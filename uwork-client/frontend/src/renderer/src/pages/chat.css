@@ -481,25 +481,89 @@ html[data-uw-font-size="large"] .uw-chat {
   cursor: col-resize;
   z-index: 1;
 }
-/* 独立面板工具栏（非聊天头样式）：文件名＋图标动作，一行 44px */
+/* 双行头部（形态对齐「工作区文件」）：第一行面板名＋布局组，第二行面包屑＋工具组 */
 .uw-attachment-panel-head {
   flex: none;
   display: flex;
-  align-items: center;
-  gap: var(--uw-space-1);
-  min-height: 44px;
-  padding: 0 var(--uw-space-1) 0 var(--uw-space-3);
+  flex-direction: column;
   border-bottom: 1px solid var(--uw-border-divider);
 }
-.uw-attachment-panel-title {
+.uw-attachment-panel-head-row {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  padding: 0 var(--uw-space-2) 0 var(--uw-space-3);
+}
+.uw-attachment-panel-head-row.is-title {
+  min-height: 44px;
+}
+.uw-attachment-panel-head-row.is-tools {
+  min-height: 36px;
+}
+.uw-attachment-panel-name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+/* 面包屑：弱色路径＋当前文件名加深，chevron 分隔（共享细箭头图标） */
+.uw-attachment-panel-crumbs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+.uw-attachment-panel-crumb {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.uw-attachment-panel-crumb.is-current {
+  flex: 0 1 auto;
+  color: var(--uw-text-secondary);
+}
+.uw-attachment-panel-crumb-sep {
+  flex: none;
+  font-size: var(--uw-text-xs);
+  color: var(--uw-text-quaternary);
+}
+/* 工具组：细线图标弱色，激活态加深（视图切换/清单树共用） */
+.uw-attachment-panel-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.uw-attachment-panel-tools .ant-btn {
+  color: var(--uw-text-tertiary);
+}
+.uw-attachment-panel-tools .ant-btn:hover {
   color: var(--uw-text-primary);
-  font-size: var(--uw-text-sm);
-  font-weight: 500;
+}
+.uw-attachment-panel-tools .ant-btn.is-active {
+  color: var(--uw-text-primary);
+}
+/* 内容区：主内容＋右侧可收起清单内栏 */
+.uw-attachment-panel-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.uw-attachment-panel-content {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 .uw-attachment-panel-frame {
   flex: 1;
@@ -512,6 +576,69 @@ html[data-uw-font-size="large"] .uw-chat {
   padding: var(--uw-space-4);
   color: var(--uw-text-tertiary);
   font-size: var(--uw-text-sm);
+}
+/* 全屏停靠：占满窗口宽，拖宽手柄隐藏 */
+.uw-attachment-panel.is-fullscreen {
+  max-width: none;
+  min-width: 0;
+}
+/* 附件清单内栏（形态对齐「工作区文件」树侧栏）：宽约 260＋左分隔；顶部筛选框 */
+.uw-attachment-tree {
+  flex: none;
+  width: 260px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--uw-border-divider);
+}
+.uw-attachment-tree-search {
+  flex: none;
+  padding: var(--uw-space-2);
+}
+.uw-attachment-tree-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 var(--uw-space-2) var(--uw-space-2);
+}
+.uw-attachment-tree-row {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  min-height: 28px;
+  padding: 0 var(--uw-space-2);
+  border: none;
+  border-radius: var(--uw-radius-sm);
+  background: transparent;
+  color: var(--uw-text-secondary);
+  font: inherit;
+  font-size: var(--uw-text-xs);
+  text-align: left;
+  cursor: pointer;
+}
+.uw-attachment-tree-row:hover,
+.uw-attachment-tree-row.is-active {
+  background: var(--uw-bg-subtle);
+  color: var(--uw-text-primary);
+}
+.uw-attachment-tree-icon {
+  flex: none;
+  color: var(--uw-text-tertiary);
+}
+.uw-attachment-tree-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.uw-attachment-tree-empty {
+  padding: var(--uw-space-2);
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
 }
 /* 编辑态（设计 §13.8）：Monaco 占满面板，头部承载状态文字与保存/取消 */
 .uw-attachment-editor {

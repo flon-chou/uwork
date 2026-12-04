@@ -1,10 +1,14 @@
 // 附件整改 R 泳道：消息区纯卡点击开右侧预览面板（无问询动作）；面板经 preview 桥取
 // 沙箱 iframe，关闭/切换撤销预览会话；动作只传 attachment_id，不传路径。
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useEffect } from "react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ComposerAttachments, MessageAttachmentList } from "../AttachmentList";
 import { AttachmentPanel } from "../../../components/AttachmentPanel";
+import {
+  AttachmentPanelProvider, useAttachmentPanel,
+} from "../../../components/attachmentPanelStore";
 import type { AttachmentView } from "../../../api";
 
 vi.mock("@monaco-editor/react", () => ({
@@ -117,6 +121,14 @@ describe("MessageAttachmentList", () => {
 });
 
 describe("AttachmentPanel", () => {
+  /** 窗口级挂具：模拟 App 右槽（provider 持有目标，卡点击经 openAttachment 打开）。 */
+  function PanelHarness({ initial }: { initial: AttachmentView }) {
+    const { attachment, close, width, setWidth, openAttachment } = useAttachmentPanel();
+    useEffect(() => { openAttachment(initial); }, []);
+    if (attachment === null) return null;
+    return <AttachmentPanel attachment={attachment} onClose={close} width={width} onWidthChange={setWidth} />;
+  }
+
   function stubBridge(overrides: Record<string, unknown> = {}) {
     const bridge = {
       preview: vi.fn((id: string) => Promise.resolve({
@@ -130,6 +142,8 @@ describe("AttachmentPanel", () => {
       openSystem: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
       editContent: vi.fn().mockResolvedValue({ status: 200, body: { content: "# 标题", file_identity: "i1" } }),
       saveContent: vi.fn().mockResolvedValue({ status: 200, body: { ok: true, size: 8, file_identity: "i2" } }),
+      list: vi.fn().mockResolvedValue({ status: 200, body: { attachments: [] } }),
+      onChanged: vi.fn(() => () => {}),
       ...overrides,
     };
     vi.stubGlobal("uwork", { attachments: bridge });
@@ -153,20 +167,117 @@ describe("AttachmentPanel", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("系统打开图标走 openSystem 桥", async () => {
+  it("系统打开为下拉：选「系统默认应用」走 openSystem 桥", async () => {
     const bridge = stubBridge();
     render(<AttachmentPanel attachment={view()} onClose={vi.fn()} width={520} onWidthChange={vi.fn()} />);
     await waitFor(() => {
       expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
     });
     fireEvent.click(screen.getByRole("button", { name: "系统打开" }));
+    fireEvent.click(await screen.findByText("系统默认应用"));
     expect(bridge.openSystem).toHaveBeenCalledWith("att-1");
+  });
+
+  it("双行头部：面板名＋面包屑（本会话附件 › 文件名）", async () => {
+    stubBridge();
+    render(
+      <AttachmentPanel attachment={view({ name: "纪要.md", mime: "text/markdown" })}
+        onClose={vi.fn()} width={520} onWidthChange={vi.fn()} />,
+    );
+    expect(screen.getByText("附件预览")).toBeInTheDocument();
+    expect(screen.getByText("本会话附件")).toBeInTheDocument();
+    expect(document.querySelector(".uw-attachment-panel-crumb.is-current")?.textContent).toBe("纪要.md");
+    expect(document.querySelector(".uw-attachment-panel-head-row.is-title")).not.toBeNull();
+    expect(document.querySelector(".uw-attachment-panel-head-row.is-tools")).not.toBeNull();
+  });
+
+  it("Markdown 源码/预览切换：源码经 editContent 取全文并由只读编辑器承载", async () => {
+    const bridge = stubBridge();
+    render(
+      <AttachmentPanel attachment={view({ name: "纪要.md", mime: "text/markdown" })}
+        onClose={vi.fn()} width={520} onWidthChange={vi.fn()} />,
+    );
+    await waitFor(() => {
+      expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "源码视图" }));
+    await waitFor(() => expect(bridge.editContent).toHaveBeenCalledWith("att-1"));
+    expect(await screen.findByTestId("monaco")).toHaveValue("# 标题");
+    fireEvent.click(screen.getByRole("button", { name: "预览视图" }));
+    await waitFor(() => {
+      expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
+    });
+  });
+
+  it("··· 菜单：刷新预览重新签发预览会话", async () => {
+    const bridge = stubBridge();
+    render(<AttachmentPanel attachment={view()} onClose={vi.fn()} width={520} onWidthChange={vi.fn()} />);
+    await waitFor(() => {
+      expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    fireEvent.click(await screen.findByText("刷新预览"));
+    await waitFor(() => expect(bridge.preview).toHaveBeenCalledTimes(2));
+    expect(bridge.closePreview).toHaveBeenCalledWith("s-att-1"); // 旧会话先撤销
+  });
+
+  it("附件清单内栏：list 渲染、筛选与点击切换预览目标", async () => {
+    const bridge = stubBridge({
+      list: vi.fn().mockResolvedValue({
+        status: 200,
+        body: {
+          attachments: [
+            view({ name: "纪要.md", mime: "text/markdown" }),
+            view({ attachment_id: "att-2", name: "通知.pdf", mime: "application/pdf" }),
+            view({ attachment_id: "att-3", name: "旧稿.md", mime: "text/markdown", status: "removed" }),
+          ],
+        },
+      }),
+    });
+    render(
+      <AttachmentPanelProvider>
+        <PanelHarness initial={view({ name: "纪要.md", mime: "text/markdown" })} />
+      </AttachmentPanelProvider>,
+    );
+    await waitFor(() => {
+      expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "附件清单" }));
+    await waitFor(() => expect(bridge.list).toHaveBeenCalled());
+    const tree = await screen.findByRole("complementary", { name: "附件清单" });
+    expect(within(tree).getByText("通知.pdf")).toBeInTheDocument();
+    expect(within(tree).queryByText("旧稿.md")).toBeNull(); // removed 过滤
+    fireEvent.change(screen.getByPlaceholderText("筛选文件…"), { target: { value: "通知" } });
+    expect(within(tree).queryByText("纪要.md")).toBeNull();
+    fireEvent.click(within(tree).getByText("通知.pdf"));
+    await waitFor(() => expect(bridge.preview).toHaveBeenCalledWith("att-2"));
+  });
+
+  it("全屏切换：占满窗口宽并在退出后恢复拖宽宽度", async () => {
+    stubBridge();
+    render(
+      <AttachmentPanelProvider>
+        <PanelHarness initial={view()} />
+      </AttachmentPanelProvider>,
+    );
+    await waitFor(() => {
+      expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
+    });
+    const panel = document.querySelector<HTMLElement>(".uw-attachment-panel");
+    expect(panel?.style.width).toBe("520px");
+    fireEvent.click(screen.getByRole("button", { name: "全屏" }));
+    expect(panel?.classList.contains("is-fullscreen")).toBe(true);
+    expect(panel?.style.width).toBe("100%");
+    fireEvent.click(screen.getByRole("button", { name: "退出全屏" }));
+    expect(panel?.style.width).toBe("520px");
   });
 
   it("切换附件撤销旧预览会话并重开", async () => {
     const bridge = stubBridge();
     const { rerender } = render(<AttachmentPanel attachment={view()} onClose={vi.fn()} width={520} onWidthChange={vi.fn()} />);
-    await screen.findByTitle("纪要.docx");
+    await waitFor(() => {
+      expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
+    });
     rerender(
       <AttachmentPanel
         attachment={view({ attachment_id: "att-2", name: "通知.pdf", mime: "application/pdf" })}
@@ -205,6 +316,8 @@ describe("AttachmentPanel", () => {
       expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
     });
     expect(screen.queryByRole("button", { name: "编辑" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "源码视图" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "预览视图" })).toBeNull();
   });
 
   it("宽度受控：拖拽手柄只上报期望宽度", async () => {

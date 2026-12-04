@@ -215,6 +215,8 @@ interface UworkBridge {
   capabilities: {
     market: (kind: string) => Promise<AuthCallResult>;
     installed: () => Promise<AuthCallResult>;
+    /** C7：已安装详情（事实＋入口内容＋凭证键态＋组件；内容读本地安装目录，零凭证值）。 */
+    detail: (capabilityId: string) => Promise<AuthCallResult>;
     install: (item: {capability_id: string; version: string; archive_sha256?: string | null}) =>
       Promise<AuthCallResult>;
     uninstall: (capabilityId: string) => Promise<AuthCallResult>;

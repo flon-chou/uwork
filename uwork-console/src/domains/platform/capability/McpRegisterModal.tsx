@@ -1,5 +1,5 @@
-import {App, Button, Flex, Form, Input, Modal, theme, type GlobalToken} from 'antd';
-import {useState, type CSSProperties, type ReactNode} from 'react';
+import {App, Button, Flex, Form, Input, Modal, theme} from 'antd';
+import {useState, type ReactNode} from 'react';
 import {capabilityErrorText, importManualMcp} from '@/api/catalog';
 import {formatApiError} from '@/api/http';
 import CapabilityIconPicker, {
@@ -29,7 +29,7 @@ import '@/theme/market.css';
  * 不再创建后二次 PUT 或先查现值。
  * 描述（C6/D8，2026-12-04）：可选，随注册请求一次提交（maxLength 与编辑信息口径一致＝1000）；
  * 留空由服务端落 null，卡片沿用「暂无摘要」。
- * 版式（2026-12-02 L-B）：市场 recipe 弹窗表面＋分区卡＋底部操作条右对齐。
+ * 版式（2026-12-04 T3-3）：市场 recipe 弹窗表面＋组标题＋间距（无内层分区卡）＋底部操作条右对齐。
  */
 
 /** 幂等键：同一次提交一个键（RFC 4122；旧浏览器回落时间基）。 */
@@ -183,17 +183,6 @@ interface FormValues {
   url?: string;
   category_code?: string;
   jsonConfig?: string;
-}
-
-/** 分区卡（market recipe：实色内容面＋弱描边＋r14＋padding16）。 */
-function sectionCard(token: GlobalToken): CSSProperties {
-  return {
-    background: 'var(--mk-bg-container)',
-    border: '1px solid var(--mk-border-subtle)',
-    borderRadius: 14,
-    padding: token.padding,
-    marginBottom: token.marginMD,
-  };
 }
 
 /** 分区标题（小字次要）。 */
@@ -442,7 +431,7 @@ export default function McpRegisterModal({
         },
       }}>
       <Form form={form} layout="vertical" onFinish={submitForm} disabled={busy}>
-        <section style={sectionCard(token)}>
+        <section style={{marginBottom: token.marginMD}}>
           <SectionTitle>录入方式</SectionTitle>
           <div style={{marginTop: token.marginSM}}>
             <MarketSegmented
@@ -457,7 +446,7 @@ export default function McpRegisterModal({
           </div>
         </section>
 
-        <section style={sectionCard(token)}>
+        <section style={{marginBottom: token.marginMD}}>
           <SectionTitle>基本信息</SectionTitle>
           <Flex align="flex-start" gap={token.marginMD} style={{marginTop: token.marginSM}}>
             <CapabilityIconPicker
@@ -491,7 +480,7 @@ export default function McpRegisterModal({
         </section>
 
         {inputMode === 'json' ? (
-          <section style={sectionCard(token)}>
+          <section style={{marginBottom: token.marginMD}}>
             <SectionTitle>JSON 配置</SectionTitle>
             <Form.Item
               name="jsonConfig"
@@ -519,7 +508,7 @@ export default function McpRegisterModal({
             </Form.Item>
           </section>
         ) : (
-          <section style={sectionCard(token)}>
+          <section style={{marginBottom: token.marginMD}}>
             <SectionTitle>连接信息</SectionTitle>
             <div style={{marginTop: token.marginSM, marginBottom: token.marginSM}}>
               <MarketSegmented
@@ -615,7 +604,7 @@ export default function McpRegisterModal({
           </section>
         )}
 
-        <section style={{...sectionCard(token), marginBottom: 0}}>
+        <section>
           <SectionTitle>分类</SectionTitle>
           <Form.Item
             name="category_code"

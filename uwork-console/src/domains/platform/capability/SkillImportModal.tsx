@@ -1,6 +1,6 @@
 // 技能导入弹窗（§7.4 Task 16）：支持含 SKILL.md 的 .zip 包（服务端解析建草稿）与单个 SKILL.md
 // （客户端解析 frontmatter 预览后调 skills/draft 建草稿）；导入成功跳编辑器。文件 ≤100MB。
-// 版式（2026-12-02 L-B）：市场 recipe 弹窗表面＋分区卡＋底部操作条按阶段右对齐。
+// 版式（2026-12-04 T3-3）：市场 recipe 弹窗表面＋组标题＋间距（无内层分区卡）＋底部操作条按阶段右对齐。
 
 import {InboxOutlined, ReloadOutlined} from '@ant-design/icons';
 import {
@@ -12,9 +12,8 @@ import {
   Typography,
   Upload,
   theme,
-  type GlobalToken,
 } from 'antd';
-import {useState, type CSSProperties, type ReactNode} from 'react';
+import {useState, type ReactNode} from 'react';
 import {ApiRequestError} from '@/api/http';
 import {capabilityErrorText, createSkillDraft, importSkillZip} from '@/api/catalog';
 import CapabilityIconPicker, {
@@ -35,17 +34,6 @@ function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
-/** 分区卡（market recipe：实色内容面＋弱描边＋r14＋padding16）。 */
-function sectionCard(token: GlobalToken): CSSProperties {
-  return {
-    background: 'var(--mk-bg-container)',
-    border: '1px solid var(--mk-border-subtle)',
-    borderRadius: 14,
-    padding: token.padding,
-    marginBottom: token.marginMD,
-  };
 }
 
 /** 元数据键值行（标签定宽、值对齐；键名小字次要）。 */
@@ -234,7 +222,7 @@ export default function SkillImportModal({
           boxShadow: token.boxShadowSecondary,
         },
       }}>
-      <section style={sectionCard(token)}>
+      <section style={{marginBottom: token.marginMD}}>
         <div style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM, marginBottom: token.marginSM}}>
           选择文件
         </div>
@@ -278,7 +266,7 @@ export default function SkillImportModal({
 
       {/* 批次补录分类（.md 预览与 .zip 确认共用；留空＝未分类） */}
       {(isZip || stage === 'parsed') && (
-        <section style={sectionCard(token)}>
+        <section style={{marginBottom: token.marginMD}}>
           <Flex align="flex-start" gap={token.marginMD}>
             <CapabilityIconPicker
               value={null}
@@ -301,7 +289,7 @@ export default function SkillImportModal({
       )}
 
       {stage === 'parsed' && parsed && (
-        <section style={sectionCard(token)}>
+        <section style={{marginBottom: token.marginMD}}>
           <Flex align="center" justify="space-between" style={{marginBottom: token.marginSM}}>
             <span style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>
               检测到 SKILL.md 元数据
@@ -342,7 +330,7 @@ export default function SkillImportModal({
       )}
 
       {isZip && stage !== 'importing' && (
-        <section style={{...sectionCard(token), marginBottom: 0}}>
+        <section>
           <Flex align="center" gap={token.marginSM} wrap>
             <span style={{color: 'var(--mk-text-primary)', fontSize: token.fontSize}}>
               {selectedFile.name}

@@ -9,10 +9,9 @@ import {
   Pagination,
   Spin,
   theme,
-  type GlobalToken,
 } from 'antd';
 import {useQuery} from '@tanstack/react-query';
-import {useState, type CSSProperties, type ReactNode} from 'react';
+import {useState, type ReactNode} from 'react';
 import {
   capabilityErrorText,
   previewExternalSkill,
@@ -64,17 +63,6 @@ function useMarketModalSurface() {
         boxShadow: token.boxShadowSecondary,
       },
     },
-  };
-}
-
-/** 分区卡（market recipe：实色内容面＋弱描边＋r14＋padding16）。 */
-function sectionCard(token: GlobalToken): CSSProperties {
-  return {
-    background: 'var(--mk-bg-container)',
-    border: '1px solid var(--mk-border-subtle)',
-    borderRadius: 14,
-    padding: token.padding,
-    marginBottom: token.marginMD,
   };
 }
 
@@ -228,7 +216,7 @@ function SkillDirectoryModal({
         />
       ) : step === 'settings' ? (
         <>
-          <section style={sectionCard(token)}>
+          <section style={{marginBottom: token.marginMD}}>
             <Alert
               type="info"
               showIcon
@@ -281,7 +269,7 @@ function SkillDirectoryModal({
             </div>
           ) : (
             <>
-              <section style={sectionCard(token)}>
+              <section style={{marginBottom: token.marginMD}}>
                 <div
                   className="mk-scroll"
                   style={{maxHeight: '46vh', overflowY: 'auto'}}>
@@ -500,7 +488,7 @@ function ImportResults({
           + `${results.filter(item => item.status === 'failed').length} 项失败（新建/更新为草稿，`
           + `刷新项仅更新元数据；默认未发布）`}
       />
-      <section style={{...sectionCard(token), marginTop: token.marginMD}}>
+      <section style={{marginTop: token.marginMD}}>
         <div className="mk-scroll" style={{maxHeight: '40vh', overflowY: 'auto'}}>
           {results.map(item => (
             <div

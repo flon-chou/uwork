@@ -1,6 +1,6 @@
-import {Button, Flex, Form, Input, Modal, theme, type GlobalToken} from 'antd';
+import {Button, Flex, Form, Input, Modal, theme} from 'antd';
 import {App} from 'antd';
-import {useState, type CSSProperties, type ReactNode} from 'react';
+import {useState, type ReactNode} from 'react';
 import {
   capabilityErrorText,
   updateCapabilityInfo,
@@ -33,7 +33,7 @@ import '@/theme/market.css';
  * 认证声明（D9；B-4）：auth_type=none/bearer/custom-header（oauth2 置灰预留）＋键元数据；
  * key_ref 为 name→key_ref 映射（§3.10 纠错，与 C1 服务端/内核同锚）。
  * 平台零密钥值：表单只收命令/URL/参数/键名与元数据，值走客户端钥匙串。
- * 版式（2026-12-02 L-B）：市场 recipe 弹窗表面＋分区卡＋底部操作条右对齐。
+ * 版式（2026-12-04 T3-3）：市场 recipe 弹窗表面＋组标题＋间距（无内层分区卡）＋底部操作条右对齐。
  */
 
 type Transport = 'stdio' | 'http';
@@ -216,17 +216,6 @@ interface FormValues {
   category_code?: string;
 }
 
-/** 分区卡（market recipe：实色内容面＋弱描边＋r14＋padding16）。 */
-function sectionCard(token: GlobalToken): CSSProperties {
-  return {
-    background: 'var(--mk-bg-container)',
-    border: '1px solid var(--mk-border-subtle)',
-    borderRadius: 14,
-    padding: token.padding,
-    marginBottom: token.marginMD,
-  };
-}
-
 /** 分区标题（小字次要）。 */
 function SectionTitle({children}: {children: ReactNode}) {
   const {token} = theme.useToken();
@@ -371,7 +360,7 @@ export default function ConnectorEditModal({
           version: nextPatchVersion(latest?.version),
           category_code: capability.category_code ?? undefined,
         }}>
-        <section style={sectionCard(token)}>
+        <section style={{marginBottom: token.marginMD}}>
           <SectionTitle>基本信息</SectionTitle>
           <Flex align="flex-start" gap={token.marginMD} style={{marginTop: token.marginSM}}>
             <CapabilityIconPicker
@@ -394,7 +383,7 @@ export default function ConnectorEditModal({
             </Flex>
           </Flex>
         </section>
-        <section style={sectionCard(token)}>
+        <section style={{marginBottom: token.marginMD}}>
           <SectionTitle>版本与传输形态</SectionTitle>
           <Form.Item
             name="version"
@@ -417,7 +406,7 @@ export default function ConnectorEditModal({
             />
           </Form.Item>
         </section>
-        <section style={sectionCard(token)}>
+        <section style={{marginBottom: token.marginMD}}>
           <SectionTitle>连接声明（只登记键名，值走客户端钥匙串）</SectionTitle>
           <div style={{marginTop: token.marginSM}}>
             {transport === 'stdio' ? (
@@ -483,7 +472,7 @@ export default function ConnectorEditModal({
             )}
           </div>
         </section>
-        <section style={{...sectionCard(token), marginBottom: 0}}>
+        <section>
           <SectionTitle>分类</SectionTitle>
           <Form.Item label="能力类别" style={{marginTop: token.marginSM, marginBottom: 0}}>
             <CategorySelect kind="connector" />

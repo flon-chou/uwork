@@ -27,6 +27,8 @@ import '@/theme/market.css';
  * 只登记命令、URL、参数与密钥键名/元数据——粘贴 JSON 里出现的密钥值一律丢弃，平台不收集、不存储、不回显。
  * 图标（2026-12-04 R1/R4）：内嵌基本信息区（图标＋名称同排），随注册请求一次保存（保存时才上传注册），
  * 不再创建后二次 PUT 或先查现值。
+ * 描述（C6/D8，2026-12-04）：可选，随注册请求一次提交（maxLength 与编辑信息口径一致＝1000）；
+ * 留空由服务端落 null，卡片沿用「暂无摘要」。
  * 版式（2026-12-02 L-B）：市场 recipe 弹窗表面＋分区卡＋底部操作条右对齐。
  */
 
@@ -175,6 +177,7 @@ export function credentialsFromParsed(parsed: ParsedMcpJson): ParsedCredentials 
 
 interface FormValues {
   display_name?: string;
+  summary?: string;
   command?: string;
   args?: string;
   url?: string;
@@ -238,6 +241,8 @@ export default function McpRegisterModal({
     declaration: {
       transport: 'stdio' | 'http';
       display_name: string;
+      /** 可选描述（C6）：空白由服务端落 null。 */
+      summary?: string;
       command?: string;
       args?: string[];
       url?: string;
@@ -303,6 +308,7 @@ export default function McpRegisterModal({
       {
         transport,
         display_name: displayName,
+        summary: values.summary?.trim() || undefined,
         ...(transport === 'stdio'
           ? {
               command: values.command?.trim(),
@@ -350,6 +356,7 @@ export default function McpRegisterModal({
       {
         transport: parsed.transport,
         display_name: displayName,
+        summary: String(form.getFieldValue('summary') ?? '').trim() || undefined,
         ...(parsed.transport === 'stdio'
           ? {command: parsed.command, args: parsed.args}
           : {url: parsed.url}),
@@ -471,6 +478,16 @@ export default function McpRegisterModal({
               <Input />
             </Form.Item>
           </Flex>
+          <Form.Item
+            name="summary"
+            label="描述"
+            style={{marginTop: token.marginMD, marginBottom: 0}}>
+            <Input.TextArea
+              rows={3}
+              maxLength={1000}
+              placeholder="一句话说明能力用途（可留空）"
+            />
+          </Form.Item>
         </section>
 
         {inputMode === 'json' ? (

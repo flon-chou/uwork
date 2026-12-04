@@ -186,4 +186,29 @@ describe('McpRegisterModal（R3）', () => {
       expect.objectContaining({key: 'API_TOKEN', name: 'X-Api-Key', prefix: 'Token '}),
     ]);
   });
+
+  it('T3-1：描述随注册一次提交（maxLength 与编辑信息口径一致＝1000）', async () => {
+    renderModal();
+    const summaryInput = screen.getByLabelText('描述');
+    expect(summaryInput).toHaveAttribute('maxlength', '1000');
+    fireEvent.change(screen.getByLabelText('名称'), {target: {value: '描述服务器'}});
+    fireEvent.change(screen.getByLabelText('启动命令'), {target: {value: 'npx'}});
+    fireEvent.change(summaryInput, {target: {value: '  整理政务文稿的检索连接  '}});
+    submit();
+
+    await waitFor(() => expect(importManualMcp).toHaveBeenCalled());
+    const payload = vi.mocked(importManualMcp).mock.calls[0][0];
+    expect(payload).toMatchObject({summary: '整理政务文稿的检索连接'});
+  });
+
+  it('T3-1：描述留空不携带摘要字段（服务端落 null）', async () => {
+    renderModal();
+    fireEvent.change(screen.getByLabelText('名称'), {target: {value: '无描述服务器'}});
+    fireEvent.change(screen.getByLabelText('启动命令'), {target: {value: 'npx'}});
+    submit();
+
+    await waitFor(() => expect(importManualMcp).toHaveBeenCalled());
+    const payload = vi.mocked(importManualMcp).mock.calls[0][0];
+    expect((payload as {summary?: string}).summary).toBeUndefined();
+  });
 });

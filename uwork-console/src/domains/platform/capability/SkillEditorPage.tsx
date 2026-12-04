@@ -1,8 +1,10 @@
 // 技能在线编辑器（§7.4 Task 17）：左文件树＋右 Monaco 编辑/预览（按扩展名映射语言）；
 // SKILL.md 全文含 frontmatter 即事实源；显式保存＋脏标记；「更新技能」复用 EditInfoModal；
 // published 进入须先生成草稿基线（revert）；发布＝版本号＋changelog→draft/publish（二次确认展示
-// 扫描/签名闸与版本不可变影响）；预览 Markdown 一律以 React 节点渲染，不注入 HTML。
-// 版式（2026-12-02 L-B）：市场 recipe 工具栏＋分区卡（r14/padding16）＋底部固定操作条。
+// 扫描/签名闸与版本不可变影响）。
+// 预览（2026-12-04 T2-1）：react-markdown＋remark-gfm 渲染正文，原文 HTML 按文本展示、不注入；
+// frontmatter 经 parseFrontmatterBlocks 分离为元信息卡。
+// 版式（2026-12-04 T2-2）：单一描边工作面，顶栏/主体/底栏以分隔线分区；返回入口与状态位全页唯一。
 
 import {
   ArrowLeftOutlined,
@@ -12,7 +14,8 @@ import {
   FileTextOutlined,
   FolderAddOutlined,
   FolderOpenOutlined,
-  ReloadOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
   SaveOutlined,
   SendOutlined,
   UploadOutlined,
@@ -36,7 +39,9 @@ import {
 } from 'antd';
 import type {DataNode} from 'antd/es/tree';
 import {useQuery} from '@tanstack/react-query';
-import {createElement, useEffect, useMemo, useState, type CSSProperties, type ReactNode} from 'react';
+import {Fragment, useEffect, useMemo, useState, type CSSProperties} from 'react';
+import ReactMarkdown, {type Components} from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {useNavigate, useParams} from 'react-router';
 import {
   capabilityErrorText,
@@ -58,13 +63,45 @@ import SimpleCodeEditor from '@/components/SimpleCodeEditor';
 import StatusTag from '@/components/StatusTag';
 import {useThemeMode} from '@/theme/ThemeProvider';
 import EditInfoModal from './EditInfoModal';
+import {parseFrontmatterBlocks} from './skillParser';
 import '@/theme/market.css';
 
 type PreviewMode = 'edit' | 'preview';
 /** 文件夹上传剔除的打包噪声（与 zip 导入/插件目录同口径）。 */
 const PACK_NOISE = new Set(['.DS_Store', 'Thumbs.db', '__MACOSX']);
-/** antd token 按字符串取值（样式派生用；禁硬编码色值）。 */
-type TokenMap = Record<string, string | number>;
+
+/** 预览链接口径：仅放行 http(s)、站内绝对路径与页内锚点；其余协议一律降级为纯文本。 */
+const SAFE_LINK = /^(https?:\/\/|\/|#)/i;
+
+function safeUrlTransform(url: string): string {
+  return SAFE_LINK.test(url) ? url : '';
+}
+
+/** 链接降级：无 href（被 protocol 过滤）时不渲染可点击锚点。 */
+const markdownComponents: Components = {
+  a({href, children}) {
+    return href ? (
+      <a href={href} target="_blank" rel="noreferrer">
+        {children}
+      </a>
+    ) : (
+      <span>{children}</span>
+    );
+  },
+};
+
+/** frontmatter 常用键的中文标签（未登记键按原文展示）。 */
+const META_LABELS: Record<string, string> = {
+  name: '名称',
+  'display-name': '展示名称',
+  displayName: '展示名称',
+  description: '描述',
+  tags: '标签',
+  keywords: '关键词',
+  license: '许可',
+  version: '版本',
+  author: '作者',
+};
 
 function errorText(cause: unknown, fallback: string): string {
   return cause instanceof ApiRequestError
@@ -131,17 +168,6 @@ function buildFileTree(
   return toNodes(roots);
 }
 
-/** 分区卡（market recipe：实色内容面＋弱描边＋r14＋padding16）。 */
-function sectionCard(token: GlobalToken): CSSProperties {
-  return {
-    background: 'var(--mk-bg-container)',
-    border: '1px solid var(--mk-border-subtle)',
-    borderRadius: 14,
-    padding: token.padding,
-    marginBottom: token.marginMD,
-  };
-}
-
 /** 工具条控件几何（对齐工作台编辑器工具栏：h28 / r8 / 12.5px / 500）。 */
 function controlStyle(token: GlobalToken): CSSProperties {
   return {
@@ -184,6 +210,7 @@ export default function SkillEditorPage() {
   const [pathForm] = Form.useForm<{path: string}>();
   const [pendingFolders, setPendingFolders] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [treeCollapsed, setTreeCollapsed] = useState(false);
 
   const dirty = selectedPath !== null && editorValue !== savedValue;
   const isMarkdown = selectedPath !== null && selectedPath.toLowerCase().endsWith('.md');
@@ -379,283 +406,259 @@ export default function SkillEditorPage() {
     publishForm.resetFields();
     setPublishOpen(true);
   };
-  const saveStateLabel = saving ? '保存中…' : dirty ? '未保存修改' : '已保存';
+  // 全页唯一状态位：保存态与发布提示合并（底栏左侧）
+  const statusText = saving
+    ? '保存中…'
+    : dirty
+      ? '未保存修改；发布前须先保存草稿'
+      : hasDraft
+        ? '已保存；草稿保存后可发布版本'
+        : '草稿保存后即可发布版本';
+  const statusState = saving ? 'saving' : dirty ? 'dirty' : 'saved';
+  // 告警栈按需渲染（含无草稿三态与加载/失败），避免空容器留下分隔线
+  const showAlertStack = draft.isError
+    || draft.isLoading
+    || Boolean(draft.data && capability && !hasDraft);
 
   return (
-    <div
-      data-mk-theme={resolved}
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: token.marginMD,
-        height: '100%',
-        minHeight: 0,
-      }}>
-      {/* 工具栏：返回＋可编辑标题＋状态胶囊＋保存态；右侧编辑/预览与编辑信息（保存/发布恒在底部固定栏，h28 r8） */}
-      <div
-        style={{
-          flex: 'none',
-          display: 'flex',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: token.marginSM,
-          background: 'var(--mk-bg-container)',
-          border: '1px solid var(--mk-border-subtle)',
-          borderRadius: 14,
-          paddingBlock: token.paddingSM,
-          paddingInline: token.padding,
-        }}>
-        <Button
-          type="text"
-          icon={<ArrowLeftOutlined />}
-          aria-label="返回市场"
-          style={controlStyle(token)}
-          onClick={() => navigate('/ops/capability-market')}
-        />
-        <Typography.Text
-          ellipsis
-          style={{
-            // 标题最大宽（对齐工作台编辑器工具栏标题 360）
-            maxWidth: token.controlHeightLG * 9,
-            margin: 0,
-            color: 'var(--mk-text-primary)',
-            fontSize: token.fontSizeLG,
-            fontWeight: token.fontWeightStrong,
-            letterSpacing: '-0.015em',
-          }}>
-          {capability?.display_name ?? '技能编辑器'}
-        </Typography.Text>
-        {capability && <StatusTag status={capability.status} />}
-        {hasDraft && draft.data?.base_version && (
-          <MarketChip tone="muted">基于 v{draft.data.base_version} 的草稿</MarketChip>
-        )}
-        <span
-          style={{
-            color: dirty ? 'var(--mk-warning-fg)' : 'var(--mk-text-tertiary)',
-            fontSize: token.fontSizeSM,
-            whiteSpace: 'nowrap',
-          }}>
-          {saveStateLabel}
-        </span>
-        <div style={{flex: 1}} />
-        {isMarkdown && (
-          <MarketSegmented
-            ariaLabel="编辑或预览"
-            value={previewMode}
-            onChange={value => setPreviewMode(value as PreviewMode)}
-            options={[
-              {label: '编辑', value: 'edit'},
-              {label: '预览', value: 'preview'},
-            ]}
+    <div data-mk-theme={resolved} className="mk-editor-page">
+      <div className="mk-editor-shell">
+        {/* 顶栏（无独立卡面）：返回＋标题＋状态标签；右侧编辑/预览与编辑信息（保存/发布在底栏） */}
+        <div className="mk-editor-topbar">
+          <Button
+            type="text"
+            icon={<ArrowLeftOutlined />}
+            aria-label="返回市场"
+            style={controlStyle(token)}
+            onClick={() => navigate('/ops/capability-market')}
           />
-        )}
-        {capabilityForInfo && (
-          <Tooltip title="编辑信息（图标/描述/分类）">
-            <Button
-              type="text"
-              icon={<EditOutlined />}
-              aria-label="编辑信息"
-              style={controlStyle(token)}
-              onClick={() => setInfoOpen(true)}
-            />
-          </Tooltip>
-        )}
-      </div>
-
-      {draft.isError && (
-        <Alert
-          type="error"
-          showIcon
-          title={errorText(draft.error, '草稿信息加载失败，请稍后重试')}
-          action={<Button onClick={() => void draft.refetch()}>重试</Button>}
-        />
-      )}
-
-      {draft.isLoading && <Skeleton active paragraph={{rows: 6}} />}
-
-      {draft.data && capability && !hasDraft && capability.status === 'published' && (
-        <Alert
-          type="info"
-          showIcon
-          title="该技能已发布；编辑前须从最新已发布版本生成草稿基线"
-          description="生成后将复制最新已发布版本的 SKILL.md 与资源到草稿工作区，不会影响线上版本。"
-          action={
-            <Button type="primary" loading={reverting} onClick={() => void revert()}>
-              生成草稿基线
-            </Button>
-          }
-        />
-      )}
-
-      {draft.data && capability && !hasDraft && capability.status === 'retired' && (
-        <Alert type="warning" showIcon title="该技能已下架，不能编辑或发布草稿" />
-      )}
-
-      {draft.data && capability && !hasDraft && capability.status === 'draft' && (
-        <Alert type="error" showIcon title="草稿工作区缺失，请重新创建技能草稿" />
-      )}
-
-      {draft.data && hasDraft && (
-        <Flex gap={token.marginMD} align="stretch" style={{flex: 1, minHeight: 0}}>
-          <section
+          <Typography.Text
+            ellipsis
+            className="mk-editor-title"
             style={{
-              ...sectionCard(token),
-              width: token.controlHeightLG * 6,
-              flexShrink: 0,
-              marginBottom: 0,
-              minHeight: 0,
-              overflow: 'auto',
+              maxWidth: token.controlHeightLG * 9,
+              color: 'var(--mk-text-primary)',
+              fontSize: token.fontSizeLG,
+              fontWeight: token.fontWeightStrong,
+              letterSpacing: '-0.015em',
             }}>
-            <Flex align="center" gap={token.marginXS} style={{flex: 'none'}}>
-              <div style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM, flex: 1}}>
-                工作区文件
-              </div>
-              <Tooltip title="新建文件">
-                <Button type="text" size="small" icon={<FileAddOutlined />}
-                  aria-label="新建文件" disabled={uploading}
-                  onClick={() => openPathModal('file')} />
-              </Tooltip>
-              <Tooltip title="新建文件夹">
-                <Button type="text" size="small" icon={<FolderAddOutlined />}
-                  aria-label="新建文件夹" disabled={uploading}
-                  onClick={() => openPathModal('folder')} />
-              </Tooltip>
-              <Upload
-                showUploadList={false}
-                multiple
-                beforeUpload={file => {
-                  handleUpload(file as File, false);
-                  return Upload.LIST_IGNORE;
-                }}>
-                <Tooltip title="上传文件">
-                  <Button type="text" size="small" icon={<UploadOutlined />}
-                    aria-label="上传文件" disabled={uploading} />
-                </Tooltip>
-              </Upload>
-              <Upload
-                showUploadList={false}
-                directory
-                beforeUpload={file => {
-                  handleUpload(file as File, true);
-                  return Upload.LIST_IGNORE;
-                }}>
-                <Tooltip title="上传文件夹">
-                  <Button type="text" size="small" icon={<FolderOpenOutlined />}
-                    aria-label="上传文件夹" disabled={uploading} />
-                </Tooltip>
-              </Upload>
-            </Flex>
-            <Tree
-              showIcon={false}
-              defaultExpandAll
-              blockNode
-              selectedKeys={selectedPath ? [selectedPath] : []}
-              treeData={treeData}
-              onSelect={keys => {
-                const key = String(keys[0] ?? '');
-                if (key && files.some(file => file.path === key)) {
-                  switchFile(key);
+            {capability?.display_name ?? '技能编辑器'}
+          </Typography.Text>
+          {capability && <StatusTag status={capability.status} />}
+          {hasDraft && draft.data?.base_version && (
+            <MarketChip tone="muted">基于 v{draft.data.base_version} 的草稿</MarketChip>
+          )}
+          <div style={{flex: 1, minWidth: 0}} />
+          {isMarkdown && (
+            <MarketSegmented
+              ariaLabel="编辑或预览"
+              value={previewMode}
+              onChange={value => setPreviewMode(value as PreviewMode)}
+              options={[
+                {label: '编辑', value: 'edit'},
+                {label: '预览', value: 'preview'},
+              ]}
+            />
+          )}
+          {capabilityForInfo && (
+            <Tooltip title="编辑信息（图标/描述/分类）">
+              <Button
+                type="text"
+                icon={<EditOutlined />}
+                aria-label="编辑信息"
+                style={controlStyle(token)}
+                onClick={() => setInfoOpen(true)}
+              />
+            </Tooltip>
+          )}
+        </div>
+
+        {showAlertStack && (
+          <div className="mk-editor-alerts">
+            {draft.isError && (
+              <Alert
+                type="error"
+                showIcon
+                title={errorText(draft.error, '草稿信息加载失败，请稍后重试')}
+                action={<Button onClick={() => void draft.refetch()}>重试</Button>}
+              />
+            )}
+
+            {draft.isLoading && <Skeleton active paragraph={{rows: 6}} />}
+
+            {draft.data && capability && !hasDraft && capability.status === 'published' && (
+              <Alert
+                type="info"
+                showIcon
+                title="该技能已发布；编辑前须从最新已发布版本生成草稿基线"
+                description="生成后将复制最新已发布版本的 SKILL.md 与资源到草稿工作区，不会影响线上版本。"
+                action={
+                  <Button type="primary" loading={reverting} onClick={() => void revert()}>
+                    生成草稿基线
+                  </Button>
                 }
-              }}
-            />
-          </section>
-          <section
-            style={{
-              ...sectionCard(token),
-              flex: 1,
-              minWidth: 0,
-              minHeight: 0,
-              marginBottom: 0,
-              display: 'flex',
-              flexDirection: 'column',
-            }}>
-            <Flex align="center" gap={token.marginSM} wrap style={{flex: 'none'}}>
-              <Typography.Text code>{selectedPath ?? '未选择文件'}</Typography.Text>
-              {selectedPath === 'SKILL.md' && (
-                <span style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>
-                  frontmatter 为名称/描述事实源
-                </span>
-              )}
-              {selectedPath !== null && selectedPath !== 'SKILL.md' && (
-                <Tooltip title="删除当前文件">
-                  <Button type="text" size="small" danger icon={<DeleteOutlined />}
-                    aria-label="删除当前文件" disabled={uploading}
-                    onClick={() => void removeSelectedFile()} />
-                </Tooltip>
-              )}
-            </Flex>
-            <div style={{flex: 1, minHeight: 0, display: 'flex', marginTop: token.marginSM}}>
-              {fileQuery.isLoading && selectedPath !== null ? (
-                <Skeleton active paragraph={{rows: 6}} />
-              ) : fileQuery.isError ? (
-                <Alert
-                  type="error"
-                  showIcon
-                  title={errorText(fileQuery.error, '文件读取失败')}
-                  action={<Button onClick={() => void fileQuery.refetch()}>重试</Button>}
-                />
-              ) : selectedPath === null ? (
-                <Empty description="工作区暂无文件" />
-              ) : (
-                <>
-                  {(previewMode === 'edit' || !isMarkdown) && (
-                    <div style={{flex: 1, minWidth: 0, minHeight: 0}}>
-                      <SimpleCodeEditor
-                        value={editorValue}
-                        fileName={selectedPath}
-                        onChange={setEditorValue}
-                      />
-                    </div>
-                  )}
-                  {isMarkdown && previewMode === 'preview' && (
-                    <div style={{flex: 1, minWidth: 0, minHeight: 0, overflow: 'auto'}}>
-                      <MarkdownPreview source={editorValue} />
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          </section>
-        </Flex>
-      )}
+              />
+            )}
 
-      {/* 底部固定操作条：保存草稿 / 发布 / 返回（页面内恒可见） */}
-      <div
-        style={{
-          flex: 'none',
-          display: 'flex',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: token.marginSM,
-          background: 'var(--mk-bg-container)',
-          border: '1px solid var(--mk-border-subtle)',
-          borderRadius: 14,
-          paddingBlock: token.paddingSM,
-          paddingInline: token.padding,
-        }}>
-        <Button style={controlStyle(token)} onClick={() => navigate('/ops/capability-market')}>
-          返回
-        </Button>
-        <span style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>
-          {dirty ? '存在未保存修改；发布前须先保存草稿' : '草稿保存后即可发布版本'}
-        </span>
-        <div style={{flex: 1}} />
-        <Button
-          icon={<SaveOutlined />}
-          disabled={!dirty}
-          loading={saving}
-          style={controlStyle(token)}
-          onClick={() => void save()}>
-          保存草稿
-        </Button>
-        <Button
-          type="primary"
-          icon={<SendOutlined />}
-          disabled={!hasDraft || dirty}
-          style={controlStyle(token)}
-          onClick={openPublish}>
-          发布
-        </Button>
+            {draft.data && capability && !hasDraft && capability.status === 'retired' && (
+              <Alert type="warning" showIcon title="该技能已下架，不能编辑或发布草稿" />
+            )}
+
+            {draft.data && capability && !hasDraft && capability.status === 'draft' && (
+              <Alert type="error" showIcon title="草稿工作区缺失，请重新创建技能草稿" />
+            )}
+          </div>
+        )}
+
+        {draft.data && hasDraft && (
+          <div className="mk-editor-body">
+            {treeCollapsed ? (
+              <div className="mk-editor-rail">
+                <Tooltip title="展开文件树">
+                  <Button
+                    type="text"
+                    icon={<MenuUnfoldOutlined />}
+                    aria-label="展开文件树"
+                    style={controlStyle(token)}
+                    onClick={() => setTreeCollapsed(false)}
+                  />
+                </Tooltip>
+              </div>
+            ) : (
+              <aside className="mk-editor-tree" aria-label="工作区文件">
+                <Flex align="center" gap={token.marginXS} className="mk-editor-tree-head">
+                  <span className="mk-editor-tree-title">工作区文件</span>
+                  <div style={{flex: 1, minWidth: 0}} />
+                  <Tooltip title="折叠文件树">
+                    <Button type="text" size="small" icon={<MenuFoldOutlined />}
+                      aria-label="折叠文件树" onClick={() => setTreeCollapsed(true)} />
+                  </Tooltip>
+                  <Tooltip title="新建文件">
+                    <Button type="text" size="small" icon={<FileAddOutlined />}
+                      aria-label="新建文件" disabled={uploading}
+                      onClick={() => openPathModal('file')} />
+                  </Tooltip>
+                  <Tooltip title="新建文件夹">
+                    <Button type="text" size="small" icon={<FolderAddOutlined />}
+                      aria-label="新建文件夹" disabled={uploading}
+                      onClick={() => openPathModal('folder')} />
+                  </Tooltip>
+                  <Upload
+                    showUploadList={false}
+                    multiple
+                    beforeUpload={file => {
+                      handleUpload(file as File, false);
+                      return Upload.LIST_IGNORE;
+                    }}>
+                    <Tooltip title="上传文件">
+                      <Button type="text" size="small" icon={<UploadOutlined />}
+                        aria-label="上传文件" disabled={uploading} />
+                    </Tooltip>
+                  </Upload>
+                  <Upload
+                    showUploadList={false}
+                    directory
+                    beforeUpload={file => {
+                      handleUpload(file as File, true);
+                      return Upload.LIST_IGNORE;
+                    }}>
+                    <Tooltip title="上传文件夹">
+                      <Button type="text" size="small" icon={<FolderOpenOutlined />}
+                        aria-label="上传文件夹" disabled={uploading} />
+                    </Tooltip>
+                  </Upload>
+                </Flex>
+                <div className="mk-editor-tree-scroll">
+                  <Tree
+                    className="mk-editor-tree-view"
+                    showLine={{showLeafIcon: false}}
+                    showIcon={false}
+                    defaultExpandAll
+                    blockNode
+                    selectedKeys={selectedPath ? [selectedPath] : []}
+                    treeData={treeData}
+                    onSelect={keys => {
+                      const key = String(keys[0] ?? '');
+                      if (key && files.some(file => file.path === key)) {
+                        switchFile(key);
+                      }
+                    }}
+                  />
+                </div>
+              </aside>
+            )}
+            <div className="mk-editor-main">
+              <Flex align="center" gap={token.marginSM} className="mk-editor-main-head">
+                <Typography.Text code>{selectedPath ?? '未选择文件'}</Typography.Text>
+                {selectedPath === 'SKILL.md' && (
+                  <span className="mk-editor-hint">frontmatter 为名称/描述事实源</span>
+                )}
+                {selectedPath !== null && selectedPath !== 'SKILL.md' && (
+                  <Tooltip title="删除当前文件">
+                    <Button type="text" size="small" danger icon={<DeleteOutlined />}
+                      aria-label="删除当前文件" disabled={uploading}
+                      onClick={() => void removeSelectedFile()} />
+                  </Tooltip>
+                )}
+              </Flex>
+              <div className="mk-editor-content">
+                {fileQuery.isLoading && selectedPath !== null ? (
+                  <Skeleton active paragraph={{rows: 6}} />
+                ) : fileQuery.isError ? (
+                  <Alert
+                    type="error"
+                    showIcon
+                    title={errorText(fileQuery.error, '文件读取失败')}
+                    action={<Button onClick={() => void fileQuery.refetch()}>重试</Button>}
+                  />
+                ) : selectedPath === null ? (
+                  <Empty description="工作区暂无文件" />
+                ) : (
+                  <>
+                    {(previewMode === 'edit' || !isMarkdown) && (
+                      <div className="mk-editor-pane">
+                        <SimpleCodeEditor
+                          value={editorValue}
+                          fileName={selectedPath}
+                          onChange={setEditorValue}
+                        />
+                      </div>
+                    )}
+                    {isMarkdown && previewMode === 'preview' && (
+                      <div className="mk-editor-pane mk-editor-preview">
+                        <MarkdownPreview source={editorValue} />
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 底部操作区（并入同一容器）：唯一状态位＋保存/发布 */}
+        <div className="mk-editor-footer">
+          <span className="mk-editor-status" role="status" data-state={statusState}>
+            {statusText}
+          </span>
+          <div style={{flex: 1, minWidth: 0}} />
+          <Button
+            icon={<SaveOutlined />}
+            disabled={!dirty}
+            loading={saving}
+            style={controlStyle(token)}
+            onClick={() => void save()}>
+            保存草稿
+          </Button>
+          <Button
+            type="primary"
+            icon={<SendOutlined />}
+            disabled={!hasDraft || dirty}
+            style={controlStyle(token)}
+            onClick={openPublish}>
+            发布
+          </Button>
+        </div>
       </div>
 
       {capabilityForInfo && (
@@ -758,176 +761,60 @@ export default function SkillEditorPage() {
   );
 }
 
-/** 极简 Markdown 预览：全部以 React 节点渲染（原文 HTML 一律当文本），不注入 HTML，天然净化。 */
-function MarkdownPreview({source}: {source: string}) {
-  const token = theme.useToken().token as unknown as TokenMap;
-  const blocks = useMemo(() => renderMarkdown(source, token), [source, token]);
+/** frontmatter 元信息卡：展示顶层字段（tags/keywords 以 chips 呈现），样式走 market token。 */
+function FrontmatterMeta({fields}: {fields: Record<string, string>}) {
   return (
-    <div style={{fontSize: token.fontSize, lineHeight: token.lineHeight}}>
-      {blocks.length > 0 ? blocks : <Empty description="暂无内容" />}
-    </div>
+    <section className="mk-md-meta" aria-label="元信息">
+      <div className="mk-md-meta-head">元信息</div>
+      <dl className="mk-md-meta-grid">
+        {Object.entries(fields).map(([key, value]) => (
+          <Fragment key={key}>
+            <dt className="mk-md-meta-key">{META_LABELS[key] ?? key}</dt>
+            <dd className="mk-md-meta-value">
+              {key === 'tags' || key === 'keywords' ? (
+                <span className="mk-md-meta-chips">
+                  {splitMetaTags(value).map(tag => (
+                    <span key={tag} className="mk-md-tag">{tag}</span>
+                  ))}
+                </span>
+              ) : (
+                value
+              )}
+            </dd>
+          </Fragment>
+        ))}
+      </dl>
+    </section>
   );
 }
 
-function isBlockStart(line: string): boolean {
-  return /^(#{1,6}\s|```|---+\s*$|>\s?|[-*+]\s|\d+\.\s)/.test(line);
+/** tags 值三种写法兼容：[a, b] / a, b / 单值（与 skillParser 同口径）。 */
+function splitMetaTags(value: string): string[] {
+  return value
+    .trim()
+    .replace(/^\[|\]$/g, '')
+    .split(',')
+    .map(tag => tag.trim().replace(/^['"]|['"]$/g, ''))
+    .filter(tag => tag.length > 0);
 }
 
-function renderMarkdown(source: string, token: TokenMap): ReactNode[] {
-  const lines = source.split(/\r?\n/);
-  const nodes: ReactNode[] = [];
-  let index = 0;
-  let key = 0;
-  while (index < lines.length) {
-    const line = lines[index];
-    if (line.trim() === '') {
-      index++;
-      continue;
-    }
-    const fence = line.match(/^```(\w*)\s*$/);
-    if (fence) {
-      const code: string[] = [];
-      index++;
-      while (index < lines.length && !lines[index].startsWith('```')) {
-        code.push(lines[index]);
-        index++;
-      }
-      index++; // 跳过闭合围栏
-      nodes.push(
-        <pre
-          key={key++}
-          style={{
-            background: String(token.colorFillTertiary),
-            borderRadius: Number(token.borderRadius),
-            padding: token.paddingSM,
-            overflow: 'auto',
-          }}>
-          <code>{code.join('\n')}</code>
-        </pre>,
-      );
-      continue;
-    }
-    const heading = line.match(/^(#{1,6})\s+(.*)$/);
-    if (heading) {
-      nodes.push(
-        createElement(
-          `h${heading[1].length}`,
-          {key: key++, style: {margin: `${token.marginSM}px 0`}},
-          renderInline(heading[2], token),
-        ),
-      );
-      index++;
-      continue;
-    }
-    if (/^---+$/.test(line.trim())) {
-      nodes.push(<hr key={key++} style={{borderColor: String(token.colorBorderSecondary)}} />);
-      index++;
-      continue;
-    }
-    if (line.startsWith('>')) {
-      const quote: string[] = [];
-      while (index < lines.length && lines[index].startsWith('>')) {
-        quote.push(lines[index].replace(/^>\s?/, ''));
-        index++;
-      }
-      nodes.push(
-        <blockquote
-          key={key++}
-          style={{
-            borderLeft: `3px solid ${String(token.colorBorder)}`,
-            margin: 0,
-            paddingLeft: token.paddingSM,
-            color: String(token.colorTextSecondary),
-          }}>
-          {renderInline(quote.join('\n'), token)}
-        </blockquote>,
-      );
-      continue;
-    }
-    if (/^[-*+]\s+/.test(line)) {
-      const items: string[] = [];
-      while (index < lines.length && /^[-*+]\s+/.test(lines[index])) {
-        items.push(lines[index].replace(/^[-*+]\s+/, ''));
-        index++;
-      }
-      nodes.push(
-        <ul key={key++} style={{margin: `${token.marginXS}px 0`, paddingLeft: token.paddingLG}}>
-          {items.map((item, itemIndex) => (
-            <li key={itemIndex}>{renderInline(item, token)}</li>
-          ))}
-        </ul>,
-      );
-      continue;
-    }
-    if (/^\d+\.\s+/.test(line)) {
-      const items: string[] = [];
-      while (index < lines.length && /^\d+\.\s+/.test(lines[index])) {
-        items.push(lines[index].replace(/^\d+\.\s+/, ''));
-        index++;
-      }
-      nodes.push(
-        <ol key={key++} style={{margin: `${token.marginXS}px 0`, paddingLeft: token.paddingLG}}>
-          {items.map((item, itemIndex) => (
-            <li key={itemIndex}>{renderInline(item, token)}</li>
-          ))}
-        </ol>,
-      );
-      continue;
-    }
-    const paragraph: string[] = [line];
-    index++;
-    while (index < lines.length && lines[index].trim() !== '' && !isBlockStart(lines[index])) {
-      paragraph.push(lines[index]);
-      index++;
-    }
-    nodes.push(<p key={key++}>{renderInline(paragraph.join(' '), token)}</p>);
-  }
-  return nodes;
-}
-
-/** 行内解析：**加粗**、`code`、[文本](URL)；链接仅放行 http(s)/站内路径，其余按纯文本展示。 */
-function renderInline(text: string, token: TokenMap): ReactNode[] {
-  const nodes: ReactNode[] = [];
-  const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
-  let lastIndex = 0;
-  let key = 0;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      nodes.push(text.slice(lastIndex, match.index));
-    }
-    const piece = match[0];
-    if (piece.startsWith('**')) {
-      nodes.push(<strong key={key++}>{piece.slice(2, -2)}</strong>);
-    } else if (piece.startsWith('`')) {
-      nodes.push(
-        <code
-          key={key++}
-          style={{
-            background: String(token.colorFillTertiary),
-            borderRadius: Number(token.borderRadiusSM),
-            padding: '0 4px',
-          }}>
-          {piece.slice(1, -1)}
-        </code>,
-      );
-    } else {
-      const label = piece.slice(1, piece.indexOf(']'));
-      const url = piece.slice(piece.indexOf('](') + 2, -1);
-      if (/^(https?:\/\/|\/|#)/.test(url)) {
-        nodes.push(
-          <a key={key++} href={url} target="_blank" rel="noreferrer">
-            {label}
-          </a>,
-        );
-      } else {
-        nodes.push(<span key={key++}>{label}（{url}）</span>);
-      }
-    }
-    lastIndex = pattern.lastIndex;
-  }
-  if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex));
-  }
-  return nodes;
+/** Markdown 预览：frontmatter 元信息卡＋react-markdown 正文；原文 HTML 由渲染器按文本输出。 */
+function MarkdownPreview({source}: {source: string}) {
+  const {topLevel, body} = useMemo(() => parseFrontmatterBlocks(source), [source]);
+  const fields = Object.keys(topLevel).length > 0 ? topLevel : null;
+  return (
+    <div className="mk-md">
+      {fields && <FrontmatterMeta fields={fields} />}
+      {body.trim() ? (
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          urlTransform={safeUrlTransform}
+          components={markdownComponents}>
+          {body}
+        </ReactMarkdown>
+      ) : (
+        <Empty description="暂无内容" />
+      )}
+    </div>
+  );
 }

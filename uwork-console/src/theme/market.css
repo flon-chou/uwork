@@ -708,3 +708,403 @@
   justify-content: flex-end;
   margin-top: 12px;
 }
+/* ─── 技能编辑器工作面（2026-12-04 T2-2）：单描边容器＋内部分隔线 ─── */
+.mk-editor-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.mk-editor-shell {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--mk-border-subtle);
+  border-radius: var(--mk-radius-card);
+  background: var(--mk-bg-container);
+}
+
+.mk-editor-topbar {
+  display: flex;
+  flex: none;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--mk-gap);
+  min-width: 0;
+  padding: 10px var(--mk-gap) 10px 12px;
+  border-bottom: 1px solid var(--mk-border-subtle);
+}
+
+.mk-editor-title {
+  flex: none;
+  margin: 0;
+}
+
+.mk-editor-alerts {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-bottom: 1px solid var(--mk-border-subtle);
+}
+
+.mk-editor-body {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mk-editor-tree {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 256px;
+  min-height: 0;
+  border-inline-end: 1px solid var(--mk-border-subtle);
+}
+
+.mk-editor-tree-head {
+  flex: none;
+  min-width: 0;
+  padding: 8px 8px 6px 12px;
+}
+
+.mk-editor-tree-title {
+  flex: none;
+  overflow: hidden;
+  color: var(--mk-text-tertiary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mk-editor-tree-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 8px 8px;
+}
+
+.mk-editor-tree-view {
+  background: transparent;
+  font-size: 12.5px;
+}
+
+.mk-editor-tree-view .ant-tree-treenode {
+  width: 100%;
+  padding-block: 1px;
+}
+
+.mk-editor-tree-view .ant-tree-node-content-wrapper {
+  border-radius: 6px;
+  color: var(--mk-text-secondary);
+}
+
+.mk-editor-tree-view .ant-tree-node-content-wrapper:hover {
+  background: var(--mk-hover-bg);
+  color: var(--mk-text-primary);
+}
+
+.mk-editor-tree-view .ant-tree-node-selected {
+  background: var(--mk-selected-bg);
+  color: var(--mk-selected-fg);
+  font-weight: 600;
+}
+
+.mk-editor-tree-view .ant-tree-switcher {
+  color: var(--mk-text-tertiary);
+}
+
+.mk-editor-rail {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  width: 44px;
+  padding-top: 8px;
+  border-inline-end: 1px solid var(--mk-border-subtle);
+}
+
+.mk-editor-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  gap: 8px;
+  padding: 10px 12px 12px;
+}
+
+.mk-editor-main-head {
+  flex: none;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.mk-editor-hint {
+  overflow: hidden;
+  color: var(--mk-text-tertiary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mk-editor-content {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mk-editor-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mk-editor-preview {
+  overflow: auto;
+  padding: 4px 2px 16px;
+}
+
+.mk-editor-footer {
+  display: flex;
+  flex: none;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--mk-gap);
+  min-width: 0;
+  padding: 10px 12px;
+  border-top: 1px solid var(--mk-border-subtle);
+}
+
+.mk-editor-status {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--mk-text-tertiary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mk-editor-status[data-state='dirty'] {
+  color: var(--mk-warning-fg);
+}
+
+/* ─── Markdown 预览（2026-12-04 T2-1）：frontmatter 元信息卡＋正文排版 ─── */
+.mk-md {
+  color: var(--mk-text-primary);
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.mk-md > :first-child {
+  margin-top: 0;
+}
+
+.mk-md > :last-child {
+  margin-bottom: 0;
+}
+
+.mk-md h1,
+.mk-md h2,
+.mk-md h3,
+.mk-md h4,
+.mk-md h5,
+.mk-md h6 {
+  margin: 20px 0 10px;
+  color: var(--mk-text-primary);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.mk-md h1 {
+  font-size: 20px;
+}
+
+.mk-md h2 {
+  font-size: 17px;
+}
+
+.mk-md h3 {
+  font-size: 15px;
+}
+
+.mk-md h4,
+.mk-md h5,
+.mk-md h6 {
+  font-size: 13.5px;
+}
+
+.mk-md p,
+.mk-md ul,
+.mk-md ol,
+.mk-md pre,
+.mk-md table,
+.mk-md blockquote {
+  margin: 0 0 12px;
+}
+
+.mk-md ul,
+.mk-md ol {
+  padding-inline-start: 22px;
+}
+
+.mk-md li + li {
+  margin-top: 3px;
+}
+
+.mk-md li > ul,
+.mk-md li > ol {
+  margin: 4px 0 0;
+}
+
+.mk-md a {
+  color: var(--mk-primary-text);
+  text-decoration: none;
+}
+
+.mk-md a:hover {
+  text-decoration: underline;
+}
+
+.mk-md strong {
+  font-weight: 600;
+}
+
+.mk-md blockquote {
+  margin-inline: 0;
+  padding: 2px 12px;
+  border-inline-start: 3px solid var(--mk-border-strong);
+  background: var(--mk-bg-subtle);
+  color: var(--mk-text-secondary);
+}
+
+.mk-md code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--mk-bg-subtle);
+  color: var(--mk-text-primary);
+  font-size: 12px;
+}
+
+.mk-md pre {
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--mk-border-subtle);
+  border-radius: 8px;
+  background: var(--mk-bg-subtle);
+}
+
+.mk-md pre code {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.mk-md table {
+  display: block;
+  width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.mk-md th,
+.mk-md td {
+  padding: 6px 10px;
+  border: 1px solid var(--mk-border-default);
+  text-align: start;
+}
+
+.mk-md th {
+  background: var(--mk-bg-subtle);
+  font-weight: 600;
+}
+
+.mk-md hr {
+  margin: 16px 0;
+  border: none;
+  border-top: 1px solid var(--mk-border-subtle);
+}
+
+.mk-md img {
+  max-width: 100%;
+}
+
+.mk-md input[type='checkbox'] {
+  margin-inline-end: 6px;
+  accent-color: var(--mk-primary);
+}
+
+.mk-md .contains-task-list {
+  padding-inline-start: 4px;
+  list-style: none;
+}
+
+.mk-md .task-list-item > .contains-task-list {
+  padding-inline-start: 20px;
+}
+
+.mk-md-meta {
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--mk-border-subtle);
+  border-radius: 10px;
+  background: var(--mk-bg-subtle);
+}
+
+.mk-md-meta-head {
+  margin-bottom: 8px;
+  color: var(--mk-text-tertiary);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.mk-md-meta-grid {
+  display: grid;
+  grid-template-columns: minmax(72px, 132px) minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 0;
+}
+
+.mk-md-meta-key {
+  color: var(--mk-text-tertiary);
+  font-size: 12px;
+}
+
+.mk-md-meta-value {
+  margin: 0;
+  color: var(--mk-text-secondary);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+.mk-md-meta-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.mk-md-tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding-inline: 8px;
+  border: 1px solid var(--mk-border-default);
+  border-radius: 999px;
+  background: var(--mk-bg-container);
+  color: var(--mk-text-secondary);
+  font-size: 11.5px;
+  line-height: 1;
+}

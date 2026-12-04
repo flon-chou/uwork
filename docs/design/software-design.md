@@ -3267,7 +3267,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | POST | `/v1/chat/attachments/{id}/grants` | 签发单次授权（attachment_grant：operation 值域 `preview/system_open/preview_network/edit`；nonce 只存哈希、绑定文件身份与 policy_version；preview_network 另绑规范化目标 URL） |
 | POST | `/v1/chat/attachments/{id}/grants/consume` | 条件更新原子消费（重复 nonce `ATTACHMENT_GRANT_REPLAY`、文件身份变化 `ATTACHMENT_STALE`、目标 URL 变化 `ATTACHMENT_GRANT_TARGET_MISMATCH`） |
 | POST | `/v1/chat/attachments/{id}/preview/resolve` | 校验 preview 授权，返回 main 专用路径/MIME（`uwork-preview` 协议处理器按 preview_session_id 校验该行与文件身份，不重复消费） |
-| POST | `/v1/chat/attachments/{id}/system-open/resolve` | 校验 system_open 授权，返回 main 专用 exact path（`shell.openPath` 前消费） |
+| POST | `/v1/chat/attachments/{id}/system-open/resolve` | 校验 system_open 授权，返回 main 专用 exact path（`shell.openPath` 前消费）；main `attachments:showInFolder` IPC 复用同一单次 grant（消费后 `shell.showItemInFolder` 定位文件，2026-12-04 预览面板「在访达中显示」登记） |
 | GET/PUT | `/v1/chat/attachments/{id}/content` | 编辑内容通道（2026-12-04 附件整改登记，行为见[聊天窗口重设计](chat-window-redesign-2026-11.md) §13.8）：GET 携 `grant_id/nonce` 读全文（仅 text/*，返回 `{content,mime,size,file_identity}`）；PUT body `{grant_id,nonce,content,base_identity}` 校验已消费 edit grant＋身份＋hard deny＋`base_identity` 与当前 `file_identity` 一致后原子写回（tmp＋`os.replace`），返回 `{size,file_identity}`；外部改动 409 `ATTACHMENT_EDIT_CONFLICT` 不静默覆盖；校验失败 422；文件正文进 renderer 仅经此通道与预览协议两个受控开口 |
 | DELETE | `/v1/chat/owners/{owner_type}/{owner_id}/attachments` | 清理 owner 附件引用与授权，不删源文件（存在 dispatching/unknown dispatch 的草稿先 reconcile，不直接清理） |
 | DELETE | `/v1/sessions/{session_id}` | 任务永久删除（§8.15）：官方删除＋本地关联/附件/授权/dispatch/终态 pending 清理；账单、账本与审计保留；重复删除返回 204；阻塞 409 `SPACE_DELETE_BLOCKED`（reason=in_flight/editing/settling）；外部托管会话 409 `MANAGED_SESSION_DELETE_FORBIDDEN`；官方删除不可达/本地清理失败 503（可重试） |

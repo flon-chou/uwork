@@ -36,7 +36,9 @@ import {
 } from 'antd';
 import type {DataNode} from 'antd/es/tree';
 import {useQuery} from '@tanstack/react-query';
-import {createElement, useEffect, useMemo, useState, type CSSProperties, type ReactNode} from 'react';
+import {Fragment, useEffect, useMemo, useState, type CSSProperties} from 'react';
+import ReactMarkdown, {type Components} from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {useNavigate, useParams} from 'react-router';
 import {
   capabilityErrorText,
@@ -58,14 +60,12 @@ import SimpleCodeEditor from '@/components/SimpleCodeEditor';
 import StatusTag from '@/components/StatusTag';
 import {useThemeMode} from '@/theme/ThemeProvider';
 import EditInfoModal from './EditInfoModal';
+import {parseFrontmatterBlocks} from './skillParser';
 import '@/theme/market.css';
 
 type PreviewMode = 'edit' | 'preview';
 /** 文件夹上传剔除的打包噪声（与 zip 导入/插件目录同口径）。 */
 const PACK_NOISE = new Set(['.DS_Store', 'Thumbs.db', '__MACOSX']);
-/** antd token 按字符串取值（样式派生用；禁硬编码色值）。 */
-type TokenMap = Record<string, string | number>;
-
 function errorText(cause: unknown, fallback: string): string {
   return cause instanceof ApiRequestError
     ? capabilityErrorText(cause.problem.code, cause.problem.detail)
@@ -758,176 +758,93 @@ export default function SkillEditorPage() {
   );
 }
 
-/** 极简 Markdown 预览：全部以 React 节点渲染（原文 HTML 一律当文本），不注入 HTML，天然净化。 */
-function MarkdownPreview({source}: {source: string}) {
-  const token = theme.useToken().token as unknown as TokenMap;
-  const blocks = useMemo(() => renderMarkdown(source, token), [source, token]);
+/** 预览链接口径：仅放行 http(s)、站内绝对路径与页内锚点；其余协议一律降级为纯文本。 */
+const SAFE_LINK = /^(https?:\/\/|\/|#)/i;
+
+function safeUrlTransform(url: string): string {
+  return SAFE_LINK.test(url) ? url : '';
+}
+
+/** 链接降级：无 href（被 protocol 过滤）时不渲染可点击锚点。 */
+const markdownComponents: Components = {
+  a({href, children}) {
+    return href ? (
+      <a href={href} target="_blank" rel="noreferrer">
+        {children}
+      </a>
+    ) : (
+      <span>{children}</span>
+    );
+  },
+};
+
+/** frontmatter 常用键的中文标签（未登记键按原文展示）。 */
+const META_LABELS: Record<string, string> = {
+  name: '名称',
+  'display-name': '展示名称',
+  displayName: '展示名称',
+  description: '描述',
+  tags: '标签',
+  keywords: '关键词',
+  license: '许可',
+  version: '版本',
+  author: '作者',
+};
+
+/** frontmatter 元信息卡：展示顶层字段（tags/keywords 以 chips 呈现），样式走 market token。 */
+function FrontmatterMeta({fields}: {fields: Record<string, string>}) {
   return (
-    <div style={{fontSize: token.fontSize, lineHeight: token.lineHeight}}>
-      {blocks.length > 0 ? blocks : <Empty description="暂无内容" />}
-    </div>
+    <section className="mk-md-meta" aria-label="元信息">
+      <div className="mk-md-meta-head">元信息</div>
+      <dl className="mk-md-meta-grid">
+        {Object.entries(fields).map(([key, value]) => (
+          <Fragment key={key}>
+            <dt className="mk-md-meta-key">{META_LABELS[key] ?? key}</dt>
+            <dd className="mk-md-meta-value">
+              {key === 'tags' || key === 'keywords' ? (
+                <span className="mk-md-meta-chips">
+                  {splitMetaTags(value).map(tag => (
+                    <span key={tag} className="mk-md-tag">{tag}</span>
+                  ))}
+                </span>
+              ) : (
+                value
+              )}
+            </dd>
+          </Fragment>
+        ))}
+      </dl>
+    </section>
   );
 }
 
-function isBlockStart(line: string): boolean {
-  return /^(#{1,6}\s|```|---+\s*$|>\s?|[-*+]\s|\d+\.\s)/.test(line);
+/** tags 值三种写法兼容：[a, b] / a, b / 单值（与 skillParser 同口径）。 */
+function splitMetaTags(value: string): string[] {
+  return value
+    .trim()
+    .replace(/^\[|\]$/g, '')
+    .split(',')
+    .map(tag => tag.trim().replace(/^['"]|['"]$/g, ''))
+    .filter(tag => tag.length > 0);
 }
 
-function renderMarkdown(source: string, token: TokenMap): ReactNode[] {
-  const lines = source.split(/\r?\n/);
-  const nodes: ReactNode[] = [];
-  let index = 0;
-  let key = 0;
-  while (index < lines.length) {
-    const line = lines[index];
-    if (line.trim() === '') {
-      index++;
-      continue;
-    }
-    const fence = line.match(/^```(\w*)\s*$/);
-    if (fence) {
-      const code: string[] = [];
-      index++;
-      while (index < lines.length && !lines[index].startsWith('```')) {
-        code.push(lines[index]);
-        index++;
-      }
-      index++; // 跳过闭合围栏
-      nodes.push(
-        <pre
-          key={key++}
-          style={{
-            background: String(token.colorFillTertiary),
-            borderRadius: Number(token.borderRadius),
-            padding: token.paddingSM,
-            overflow: 'auto',
-          }}>
-          <code>{code.join('\n')}</code>
-        </pre>,
-      );
-      continue;
-    }
-    const heading = line.match(/^(#{1,6})\s+(.*)$/);
-    if (heading) {
-      nodes.push(
-        createElement(
-          `h${heading[1].length}`,
-          {key: key++, style: {margin: `${token.marginSM}px 0`}},
-          renderInline(heading[2], token),
-        ),
-      );
-      index++;
-      continue;
-    }
-    if (/^---+$/.test(line.trim())) {
-      nodes.push(<hr key={key++} style={{borderColor: String(token.colorBorderSecondary)}} />);
-      index++;
-      continue;
-    }
-    if (line.startsWith('>')) {
-      const quote: string[] = [];
-      while (index < lines.length && lines[index].startsWith('>')) {
-        quote.push(lines[index].replace(/^>\s?/, ''));
-        index++;
-      }
-      nodes.push(
-        <blockquote
-          key={key++}
-          style={{
-            borderLeft: `3px solid ${String(token.colorBorder)}`,
-            margin: 0,
-            paddingLeft: token.paddingSM,
-            color: String(token.colorTextSecondary),
-          }}>
-          {renderInline(quote.join('\n'), token)}
-        </blockquote>,
-      );
-      continue;
-    }
-    if (/^[-*+]\s+/.test(line)) {
-      const items: string[] = [];
-      while (index < lines.length && /^[-*+]\s+/.test(lines[index])) {
-        items.push(lines[index].replace(/^[-*+]\s+/, ''));
-        index++;
-      }
-      nodes.push(
-        <ul key={key++} style={{margin: `${token.marginXS}px 0`, paddingLeft: token.paddingLG}}>
-          {items.map((item, itemIndex) => (
-            <li key={itemIndex}>{renderInline(item, token)}</li>
-          ))}
-        </ul>,
-      );
-      continue;
-    }
-    if (/^\d+\.\s+/.test(line)) {
-      const items: string[] = [];
-      while (index < lines.length && /^\d+\.\s+/.test(lines[index])) {
-        items.push(lines[index].replace(/^\d+\.\s+/, ''));
-        index++;
-      }
-      nodes.push(
-        <ol key={key++} style={{margin: `${token.marginXS}px 0`, paddingLeft: token.paddingLG}}>
-          {items.map((item, itemIndex) => (
-            <li key={itemIndex}>{renderInline(item, token)}</li>
-          ))}
-        </ol>,
-      );
-      continue;
-    }
-    const paragraph: string[] = [line];
-    index++;
-    while (index < lines.length && lines[index].trim() !== '' && !isBlockStart(lines[index])) {
-      paragraph.push(lines[index]);
-      index++;
-    }
-    nodes.push(<p key={key++}>{renderInline(paragraph.join(' '), token)}</p>);
-  }
-  return nodes;
-}
-
-/** 行内解析：**加粗**、`code`、[文本](URL)；链接仅放行 http(s)/站内路径，其余按纯文本展示。 */
-function renderInline(text: string, token: TokenMap): ReactNode[] {
-  const nodes: ReactNode[] = [];
-  const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
-  let lastIndex = 0;
-  let key = 0;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      nodes.push(text.slice(lastIndex, match.index));
-    }
-    const piece = match[0];
-    if (piece.startsWith('**')) {
-      nodes.push(<strong key={key++}>{piece.slice(2, -2)}</strong>);
-    } else if (piece.startsWith('`')) {
-      nodes.push(
-        <code
-          key={key++}
-          style={{
-            background: String(token.colorFillTertiary),
-            borderRadius: Number(token.borderRadiusSM),
-            padding: '0 4px',
-          }}>
-          {piece.slice(1, -1)}
-        </code>,
-      );
-    } else {
-      const label = piece.slice(1, piece.indexOf(']'));
-      const url = piece.slice(piece.indexOf('](') + 2, -1);
-      if (/^(https?:\/\/|\/|#)/.test(url)) {
-        nodes.push(
-          <a key={key++} href={url} target="_blank" rel="noreferrer">
-            {label}
-          </a>,
-        );
-      } else {
-        nodes.push(<span key={key++}>{label}（{url}）</span>);
-      }
-    }
-    lastIndex = pattern.lastIndex;
-  }
-  if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex));
-  }
-  return nodes;
+/** Markdown 预览：frontmatter 元信息卡＋react-markdown 正文；原文 HTML 由渲染器按文本输出。 */
+function MarkdownPreview({source}: {source: string}) {
+  const {topLevel, body} = useMemo(() => parseFrontmatterBlocks(source), [source]);
+  const fields = Object.keys(topLevel).length > 0 ? topLevel : null;
+  return (
+    <div className="mk-md">
+      {fields && <FrontmatterMeta fields={fields} />}
+      {body.trim() ? (
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          urlTransform={safeUrlTransform}
+          components={markdownComponents}>
+          {body}
+        </ReactMarkdown>
+      ) : (
+        <Empty description="暂无内容" />
+      )}
+    </div>
+  );
 }

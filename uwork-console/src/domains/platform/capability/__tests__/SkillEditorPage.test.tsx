@@ -1,6 +1,6 @@
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {MemoryRouter, Route, Routes} from 'react-router';
-import {fireEvent, render, screen, waitFor} from '@/test/render';
+import {fireEvent, render, screen, waitFor, within} from '@/test/render';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {
@@ -165,5 +165,98 @@ describe('SkillEditorPage（B-3：文件管理＋动作条 D6/D7）', () => {
 
     await waitFor(() => expect(deleteSkillDraftFile)
       .toHaveBeenCalledWith('cap-skill-1', 'scripts/run.py'));
+  });
+});
+
+describe('SkillEditorPage（T2：Markdown 渲染与单工作面）', () => {
+  /** 切到预览并等待正文加载（文件内容异步读取）。 */
+  async function openPreview() {
+    await screen.findByText('frontmatter 为名称/描述事实源');
+    fireEvent.click(await screen.findByRole('radio', {name: '预览'}));
+  }
+
+  it('预览支持表格、嵌套任务列表与斜体，链接仅放行安全地址', async () => {
+    const source = [
+      '---',
+      'name: 表格演示',
+      'description: 元信息卡描述',
+      'tags: [工具, 演示]',
+      '---',
+      '',
+      '# 用法',
+      '',
+      '| 列A | 列B |',
+      '| --- | --- |',
+      '| 甲 | 乙 |',
+      '',
+      '- [x] 已完成',
+      '  - [ ] 子任务',
+      '',
+      '*斜体* 与 [站内](/ops/docs) 与 [外链](https://example.com/docs) 与 [危险](javascript:void-0)',
+    ].join('\n');
+    vi.mocked(readSkillDraftFile).mockResolvedValueOnce({path: 'SKILL.md', content: source});
+
+    const {container} = renderEditor();
+    await openPreview();
+
+    expect(await screen.findByRole('table')).toBeInTheDocument();
+    expect(screen.getByText('列A')).toBeInTheDocument();
+    expect(screen.getByText('甲')).toBeInTheDocument();
+    expect(container.querySelector('.mk-md em')).toHaveTextContent('斜体');
+    expect(container.querySelectorAll('.mk-md input[type="checkbox"]')).toHaveLength(2);
+    expect(container.querySelector('.mk-md .contains-task-list .contains-task-list'))
+      .not.toBeNull();
+    expect(screen.getByText('站内').closest('a')).toHaveAttribute('href', '/ops/docs');
+    expect(screen.getByText('外链').closest('a')).toHaveAttribute(
+      'href', 'https://example.com/docs');
+    // 非 http(s)/站内/锚点协议降级为纯文本，不产生可点击锚点
+    expect(screen.getByText('危险').closest('a')).toBeNull();
+    expect(container.querySelector('.mk-md a[href^="javascript"]')).toBeNull();
+  });
+
+  it('frontmatter 分离为元信息卡，正文不再混入分页线与键值段落', async () => {
+    const source = [
+      '---',
+      'name: 演示',
+      'description: 描述文本',
+      'tags: [甲, 乙]',
+      '---',
+      '',
+      '## 正文标题',
+      '',
+      '正文段落。',
+    ].join('\n');
+    vi.mocked(readSkillDraftFile).mockResolvedValueOnce({path: 'SKILL.md', content: source});
+
+    const {container} = renderEditor();
+    await openPreview();
+
+    const meta = await screen.findByLabelText('元信息');
+    expect(within(meta).getByText('名称')).toBeInTheDocument();
+    expect(within(meta).getByText('演示')).toBeInTheDocument();
+    expect(within(meta).getByText('描述')).toBeInTheDocument();
+    expect(within(meta).getByText('描述文本')).toBeInTheDocument();
+    expect(within(meta).getByText('甲')).toBeInTheDocument();
+    expect(within(meta).getByText('乙')).toBeInTheDocument();
+    // 正文不再出现 frontmatter 的 --- 分页线
+    expect(container.querySelector('.mk-md hr')).toBeNull();
+    expect(screen.getByRole('heading', {level: 2, name: '正文标题'})).toBeInTheDocument();
+    expect(screen.getByText('正文段落。')).toBeInTheDocument();
+  });
+
+  it('原文 HTML 按文本展示，不执行不注入', async () => {
+    const source = '# 安全\n\n<script>alert(1)</script>\n\n<b>不是粗体</b>';
+    vi.mocked(readSkillDraftFile).mockResolvedValueOnce({path: 'SKILL.md', content: source});
+
+    const {container} = renderEditor();
+    await openPreview();
+
+    const preview = await screen.findByRole('heading', {level: 1, name: '安全'});
+    expect(preview).toBeInTheDocument();
+    const body = container.querySelector('.mk-md') as HTMLElement;
+    expect(body.textContent).toContain('<script>alert(1)</script>');
+    expect(body.textContent).toContain('<b>不是粗体</b>');
+    expect(container.querySelector('.mk-md script')).toBeNull();
+    expect(container.querySelector('.mk-md b')).toBeNull();
   });
 });

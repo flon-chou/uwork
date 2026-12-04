@@ -1,2 +1,0 @@
-$ tsc --noEmit
-TC_EXIT=0

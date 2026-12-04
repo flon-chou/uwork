@@ -1,8 +1,0 @@
-# D8 静止态同轴取证（smoke 隔离 workdir，被中断运行保留）
-## monitor summary（platform.db）
-d0fb235656b74c9c9c27ec8e6ab07e8c|["24f253d07823441da3897db7f5e5c84b"]
-## 官方持久化 assistant 内容块（engine.db messages.payload）
-hint 53ea4e1e6f5a450cb273f928f61574ff 
-tool_call call-read 
-tool_result call-read 
-text 41728a043a714dad8d19b2373bbe6ab9 真实内核工具帧渲染通过

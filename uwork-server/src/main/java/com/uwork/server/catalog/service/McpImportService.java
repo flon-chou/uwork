@@ -1,5 +1,6 @@
 package com.uwork.server.catalog.service;
 
+import cn.hutool.core.util.StrUtil;
 import com.uwork.server.catalog.dao.CapabilityRepository;
 import com.uwork.server.catalog.dto.CapabilityExternalDtos;
 import com.uwork.server.catalog.model.CapabilityDO;
@@ -36,6 +37,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 图标与重复导入（2026-12-04 D1/D2）：搜索逐条下载 FromSiteIcon 登记本地资产（V16 映射去重）；
  * 导入优先复用已登记键；同来源已存在不拒绝——仅刷新元数据（图标/最近同步时间），展示字段与连接声明不变；
  * 手动注册支持随请求提交 icon_key（R4）。逐项结果 result∈created/refreshed/unchanged。
+ * 摘要（2026-12-04 C6/D8）：手动注册 body 可选 summary，空白→null；不再写硬编码占位摘要。
  */
 @Service
 public class McpImportService {
@@ -288,7 +290,7 @@ public class McpImportService {
             source.put("type", "modelscope");
             source.put("external_id", "mcp/" + publisher);
             source.put("url", "https://www.modelscope.cn/mcps/" + publisher);
-            registerConnector(capabilityId, "modelscope", displayName, source,
+            registerConnector(capabilityId, "modelscope", displayName, null, source,
                     "modelscope", "mcp/" + publisher, "1.0.0", connectorManifest,
                     iconBytes, cachedIconKey, categoryCode, registryWarning);
             if (iconWarning == null) {
@@ -397,6 +399,8 @@ public class McpImportService {
             String transport = String.valueOf(request.get("transport"));
             String authType = requireAuthType(request);
             String displayName = String.valueOf(request.getOrDefault("display_name", ""));
+            // 描述（C6/D8）：可选，空白→null（不再写硬编码占位摘要）
+            String summary = StrUtil.trimToNull(text(request.get("summary")));
             String command = String.valueOf(request.getOrDefault("command", ""));
             String url = String.valueOf(request.getOrDefault("url", ""));
             List<String> args = stringList(request.get("args"));
@@ -434,7 +438,7 @@ public class McpImportService {
             // 手动注册非外部来源：capability.json 不写 source 节（扫描要求 source.type/external_id
             // 非空；来源归属只落 business_capability 行 source_type='mcp'，external_id 为 NULL）
             Map<String, Object> source = Map.of();
-            registerConnector(capabilityId, "mcp", displayName, source,
+            registerConnector(capabilityId, "mcp", displayName, summary, source,
                     "mcp", null, "1.0.0", connectorManifest, null, iconKey, categoryCode, null);
             audit.write(
                     "admin.capability.external.mcp_imported",
@@ -459,12 +463,13 @@ public class McpImportService {
         return resultOf("mcp", rows);
     }
 
-    /** 建能力行（kind=connector；来源与图标）＋包转换＋统一上传流水线落 draft（逐项事务；
+    /** 建能力行（kind=connector；来源、图标与描述）＋包转换＋统一上传流水线落 draft（逐项事务；
      * 批次分类已整批校验，仅对成功项在同事务回写 category_code）。 */
     private void registerConnector(
             String capabilityId,
             String publisher,
             String displayName,
+            String summary,
             Map<String, Object> source,
             String sourceType,
             String sourceExternalId,
@@ -497,7 +502,7 @@ public class McpImportService {
                     "connector",
                     publisher,
                     displayName,
-                    "MCP 连接器（" + connectorManifest.get("mcp_type") + "）",
+                    summary,
                     "draft",
                     sourceType,
                     sourceExternalId,

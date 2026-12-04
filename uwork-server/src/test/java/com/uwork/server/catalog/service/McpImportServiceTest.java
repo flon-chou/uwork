@@ -302,6 +302,47 @@ void repeatModelscopeImportRefreshesIconOnly() {
                 .contains("\"icon_key\":\"icon-manual1\"");
     }
 
+    // ---- T3-1：手动注册可选描述（C6/D8） ----
+
+    @Test
+    void manualRegistrationStoresSubmittedSummary() {
+        Map<String, Object> result = importManual(Map.of(
+                "transport", "stdio", "display_name", "摘要MCP", "command", "npx",
+                "summary", "  整理政务文稿的检索连接  "));
+
+        succeeded(result);
+        ArgumentCaptor<com.uwork.server.catalog.model.CapabilityDO> inserted =
+                ArgumentCaptor.forClass(com.uwork.server.catalog.model.CapabilityDO.class);
+        verify(capabilities).insertCapability(inserted.capture());
+        assertThat(inserted.getValue().summary()).isEqualTo("整理政务文稿的检索连接");
+    }
+
+    @Test
+    void manualRegistrationWithoutSummaryStoresNull() {
+        Map<String, Object> result = importManual(Map.of(
+                "transport", "stdio", "display_name", "无摘要MCP", "command", "npx"));
+
+        succeeded(result);
+        ArgumentCaptor<com.uwork.server.catalog.model.CapabilityDO> inserted =
+                ArgumentCaptor.forClass(com.uwork.server.catalog.model.CapabilityDO.class);
+        verify(capabilities).insertCapability(inserted.capture());
+        // D8：留空落 null，不再写硬编码占位摘要
+        assertThat(inserted.getValue().summary()).isNull();
+    }
+
+    @Test
+    void manualRegistrationBlankSummaryStoresNull() {
+        Map<String, Object> result = importManual(Map.of(
+                "transport", "stdio", "display_name", "空白摘要MCP", "command", "npx",
+                "summary", "   "));
+
+        succeeded(result);
+        ArgumentCaptor<com.uwork.server.catalog.model.CapabilityDO> inserted =
+                ArgumentCaptor.forClass(com.uwork.server.catalog.model.CapabilityDO.class);
+        verify(capabilities).insertCapability(inserted.capture());
+        assertThat(inserted.getValue().summary()).isNull();
+    }
+
     // ---- helpers ----
 
     @SuppressWarnings("unchecked")

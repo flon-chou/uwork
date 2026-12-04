@@ -4,6 +4,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { dataRoot } from "./paths";
 import { isPortFree } from "./port-check";
+import { ARTIFACT_PUBLIC_KEY } from "./artifact-key";
 
 const clientRoot = path.resolve(__dirname, "..", "..");
 
@@ -99,6 +100,8 @@ export class KernelSupervisor {
         UWORK_KERNEL_SECRET: this.secret.toString("base64"),
         UWORK_DATA_ROOT: root,
         UWORK_SERVER_URL: process.env.UWORK_SERVER_URL ?? "http://127.0.0.1:8080",
+        UWORK_PLATFORM_PUBLIC_KEY:
+          process.env.UWORK_PLATFORM_PUBLIC_KEY ?? ARTIFACT_PUBLIC_KEY,
         ...(auth.loginToken === undefined ? {} : { UWORK_KERNEL_BEARER: auth.loginToken }),
         ...(auth.gatewayToken === undefined ? {} : { UWORK_GATEWAY_TOKEN: auth.gatewayToken }),
       },

@@ -331,8 +331,10 @@ public class SkillDraftService {
         }
         String skillMd = new String(store.read(capabilityId, SKILL_MD), StandardCharsets.UTF_8);
         Frontmatter fm = parseFrontmatter(skillMd);
-        if (!fm.hasFrontmatter() || fm.name() == null || fm.name().isBlank()) {
-            throw skillMdInvalid("SKILL.md 缺 frontmatter 或 name 缺失/非法");
+        // 发布闸（C4/D4）：与官方 LocalSkillLoader 同判据——name 与 description 缺一即跳过技能
+        if (!fm.hasFrontmatter() || fm.name() == null || fm.name().isBlank()
+                || fm.description() == null || fm.description().isBlank()) {
+            throw skillMdInvalid("SKILL.md 缺 frontmatter 或 name/description 缺失");
         }
         List<CapabilityVersionDO> versions = capabilities.listVersions(capabilityId, false);
         for (CapabilityVersionDO row : versions) {
@@ -654,17 +656,18 @@ public class SkillDraftService {
         return null;
     }
 
-    /** 占位 SKILL.md（照 AC SkillDraftService:1080-1095）。 */
+    /** 占位 SKILL.md（照 AC SkillDraftService:1080-1095）。
+     * description 恒生成非空文本（发布闸 C4 要求），空白时写入补充提示占位。 */
     static String placeholderSkillMd(String displayName, String description) {
+        String resolvedDescription = description != null && !description.isBlank()
+                ? description : "请补充本技能的用途说明";
         StringBuilder sb = new StringBuilder();
         sb.append("---\n");
         sb.append("name: my-skill\n");
         if (displayName != null && !displayName.isBlank()) {
             sb.append("display-name: \"").append(displayName.replace("\"", "\\\"")).append("\"\n");
         }
-        if (description != null && !description.isBlank()) {
-            sb.append("description: \"").append(description.replace("\"", "\\\"")).append("\"\n");
-        }
+        sb.append("description: \"").append(resolvedDescription.replace("\"", "\\\"")).append("\"\n");
         sb.append("---\n\n");
         sb.append("# my-skill\n\n");
         sb.append("## When to use this skill\n\n");

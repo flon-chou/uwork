@@ -97,6 +97,8 @@ class SkillDraftServiceTest {
         assertThat(md).startsWith("---\n");
         assertThat(md).contains("name: my-skill");
         assertThat(md).contains("display-name: \"演示技能\"");
+        // 发布闸（C4）：空白创建模板须含非空 description 占位
+        assertThat(md).contains("description: \"请补充本技能的用途说明\"");
         assertThat(md).contains("## When to use this skill");
     }
 
@@ -338,6 +340,58 @@ class SkillDraftServiceTest {
         assertThat(store.find(CAPABILITY_ID)).isPresent();
         assertThat(store.list(CAPABILITY_ID)).isNotEmpty();
         verify(admin, never()).publish(any(), any());
+    }
+
+    // ---- 发布闸（2026-12-04 D4/C4） ----
+
+    @Test
+    void publishRejectsMissingDescriptionAndKeepsDraft() {
+        prepareDraftWorkspace("---\nname: report\n---\n# 周报\n");
+
+        assertThatThrownBy(() -> service.publish(ACTOR, CAPABILITY_ID, "1.0.0", "首版"))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_SKILL_MD_INVALID);
+                    assertThat(e.getMessage()).contains("name/description");
+                });
+        verify(admin, never()).uploadBytes(any(), any(), any());
+        assertThat(store.find(CAPABILITY_ID)).isPresent();
+    }
+
+    @Test
+    void publishSucceedsAfterAddingDescriptionAtSameVersion() {
+        prepareDraftWorkspace("---\nname: report\n---\n# 周报\n");
+        assertThatThrownBy(() -> service.publish(ACTOR, CAPABILITY_ID, "1.0.0", null))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_SKILL_MD_INVALID));
+
+        // 补齐 description 后同版本重试成功（发布失败未回收版本行，可继续编辑）
+        store.write(CAPABILITY_ID, "SKILL.md", validSkillMd());
+        when(capabilities.listVersions(CAPABILITY_ID, false)).thenReturn(List.of());
+        when(admin.uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), any()))
+                .thenReturn(versionRow("1.0.0", "draft", "k1"));
+        when(admin.publish(CAPABILITY_ID, "1.0.0"))
+                .thenReturn(versionRow("1.0.0", "published", "k1"));
+
+        Map<String, Object> result = service.publish(ACTOR, CAPABILITY_ID, "1.0.0", null);
+
+        assertThat(result.get("status")).isEqualTo("published");
+        assertThat(store.find(CAPABILITY_ID)).isEmpty();
+    }
+
+    @Test
+    void blankCreatedDraftPublishesWithPlaceholderDescription() {
+        when(capabilities.findCapability(anyString())).thenReturn(Optional.empty());
+        Map<String, Object> created = service.createDraft(ACTOR, null, "占位技能", null, null);
+        String id = (String) created.get("capability_id");
+        when(capabilities.findCapability(id)).thenReturn(Optional.of(capabilityRow("draft")));
+        when(capabilities.listVersions(id, false)).thenReturn(List.of());
+        when(admin.uploadBytes(eq(id), eq("1.0.0"), any()))
+                .thenReturn(versionRow("1.0.0", "draft", "k1"));
+        when(admin.publish(id, "1.0.0")).thenReturn(versionRow("1.0.0", "published", "k1"));
+
+        Map<String, Object> result = service.publish(ACTOR, id, "1.0.0", null);
+
+        assertThat(result.get("status")).isEqualTo("published");
     }
 
     // ---- 夹具 ----

@@ -72,16 +72,6 @@ export function projectMonitorRound(raw: unknown): MonitorRound | null {
   const monitor: TaskMonitor = {
     schema_version: 1, capability_references: referenceList(input.capability_references), capabilities,
     resources,
-    calls: list(input.calls).flatMap((value) => {
-      const call = obj(value);
-      if (!text(call.tool_call_id) || !["requested", "awaiting_permission", "invoked", "succeeded", "failed", "denied", "interrupted"].includes(text(call.state))) return [];
-      return [{ tool_call_id: text(call.tool_call_id), name: label(call.name), state: call.state as CapabilityCall["state"], executed: call.executed === true }];
-    }),
-    tasks: list(input.tasks).flatMap((value) => {
-      const task = obj(value);
-      if (!text(task.task_id) || !["pending", "in_progress", "completed"].includes(text(task.state))) return [];
-      return [{ task_id: text(task.task_id), name: label(task.name), state: task.state as "pending" | "in_progress" | "completed", dependencies: strings(task.dependencies), reused: task.reused === true }];
-    }),
     coverage: list(input.coverage).map((value) => {
       const gap = obj(value);
       return { tool_call_id: text(gap.tool_call_id), name: label(gap.name), reason: "未提供可核验的资料记录" };

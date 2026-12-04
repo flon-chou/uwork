@@ -21,8 +21,6 @@ from uwork_kernel.chat_monitor import (
     add_call,
     observe_round_event,
     record_monitor,
-    task_values,
-    tasks_after,
 )
 from uwork_kernel.chat_send import ChatSendPayload
 from uwork_kernel.chat_store import ChatStore
@@ -328,7 +326,6 @@ class CapabilityRoundMiddleware(MiddlewareBase):
             self.reply_id,
             lambda monitor: add_call(monitor, call.id, mapped_name, "invoked", executed=True),
         )
-        before = task_values(agent.state.tasks_context.tasks)
         path = arguments.get("file_path")
         existed: bool | None = None
         if isinstance(path, str):
@@ -357,10 +354,6 @@ class CapabilityRoundMiddleware(MiddlewareBase):
                 ) -> None:
                     add_call(monitor, call.id, mapped_name, state, executed=True)
                     merge_resources(monitor, resources)
-                    if name in ("TaskCreate", "TaskUpdate") and state == "succeeded":
-                        tasks_after(
-                            monitor, before, agent.state.tasks_context.tasks, call.id, self.reply_id
-                        )
                     if not resources and (
                         name in ("Bash", "PowerShell", "Read", "Write", "Edit", "read_attachment")
                         or name.startswith("mcp__")

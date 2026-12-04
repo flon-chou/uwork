@@ -43,9 +43,6 @@ export interface TaskMonitor {
   schema_version: 1;
   capability_references: CapabilityReference[];
   capabilities: AssembledCapability[];
-  tasks: Array<{ task_id: string; name: string; state: "pending" | "in_progress" | "completed"; dependencies: string[]; reused: boolean }>;
-  /** 默认/内置工具执行证据（能力归属仅算能力工具）。 */
-  calls: CapabilityCall[];
   resources: MonitorResource[];
   coverage: Array<{ tool_call_id: string; name: string; reason: string }>;
 }

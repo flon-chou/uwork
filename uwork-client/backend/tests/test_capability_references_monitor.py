@@ -240,9 +240,13 @@ def test_monitor_store_versions_and_terminal_facts(tmp_path: Path) -> None:
     store.upsert_started(
         "r-1", "s-1", billable=False, batch_state="no", admission_status="accepted"
     )
-    first = store.update_monitor("r-1", lambda monitor: monitor["tasks"].append({"task_id": "t1"}))
+    first = store.update_monitor(
+        "r-1", lambda monitor: monitor["coverage"].append({"tool_call_id": "t1"})
+    )
     assert first.local_version == 2
-    again = store.update_monitor("r-1", lambda monitor: monitor["tasks"].append({"task_id": "t1"}))
+    again = store.update_monitor(
+        "r-1", lambda monitor: monitor["coverage"].append({"tool_call_id": "t1"})
+    )
     assert again.local_version == 3  # 内容不同即新版本；重复同内容不递增见下
     same = store.update_monitor("r-1", lambda monitor: None)
     assert same.local_version == 3
@@ -304,8 +308,8 @@ def test_truncation_clears_round_evidence_not_files(tmp_path: Path) -> None:
     store.upsert_started(
         "r-keep", "s-1", billable=False, batch_state="no", admission_status="accepted"
     )
-    store.update_monitor("r-victim", lambda m: m["tasks"].append({"task_id": "t"}))
-    store.update_monitor("r-keep", lambda m: m["tasks"].append({"task_id": "k"}))
+    store.update_monitor("r-victim", lambda m: m["coverage"].append({"tool_call_id": "t"}))
+    store.update_monitor("r-keep", lambda m: m["coverage"].append({"tool_call_id": "k"}))
     source = tmp_path / "out.txt"
     source.write_text("产物")
     tool_row, _ = attachments.register(
@@ -719,11 +723,10 @@ def test_relative_write_overwrite_recorded_as_modify(
     assert outputs and outputs[0]["change"] == "modify"
 
 
-def test_merge_resources_dedup_and_tasks_current_round_only() -> None:
-    from uwork_kernel.chat_monitor import tasks_after
+def test_merge_resources_dedup() -> None:
     from uwork_kernel.monitor_resources import merge_resources
 
-    monitor: dict[str, Any] = {"resources": [], "tasks": []}
+    monitor: dict[str, Any] = {"resources": []}
     a = {
         "resource_id": "x",
         "role": "output",
@@ -738,20 +741,6 @@ def test_merge_resources_dedup_and_tasks_current_round_only() -> None:
     merge_resources(monitor, [b])
     assert len(monitor["resources"]) == 1
     assert len(monitor["resources"][0]["evidence"]) == 2
-
-    class _Task:
-        def __init__(self, tid: str, state: str) -> None:
-            self.id, self.subject, self.state, self.blocked_by = tid, tid, state, []
-
-    old = _Task("t-old", "completed")
-    before = {
-        "t-old": {"task_id": "t-old", "name": "t-old", "state": "completed", "dependencies": []}
-    }
-    tasks_after(monitor, before, [old, _Task("t-new", "in_progress")], "c3", "r")
-    assert [t["task_id"] for t in monitor["tasks"]] == ["t-new"]
-    tasks_after(monitor, before, [_Task("t-old", "in_progress")], "c4", "r")
-    reused = next(t for t in monitor["tasks"] if t["task_id"] == "t-old")
-    assert reused["reused"] is True
 
 
 def test_mcp_capability_awaiting_and_resume_result_attributed(
@@ -863,36 +852,6 @@ def test_mcp_capability_awaiting_and_resume_result_attributed(
     call2 = monitor2["capabilities"][0]["calls"][0]
     assert call2["state"] == "succeeded"
     assert call2["executed"] is True
-
-
-def test_builtin_tool_execution_recorded_in_monitor_calls(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """D9：默认/内置工具执行落 monitor.calls（进展区据此显示实际执行）。"""
-    from agentscope.message import ToolCallBlock
-    from agentscope.tool import Toolkit
-
-    env = _round_env(tmp_path, monkeypatch, "r-1")
-    target = Path(env["ws"].workdir) / "note.txt"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text("内容")
-    call = ToolCallBlock(id="r1", name="Read", input=json.dumps({"file_path": str(target)}))
-    toolkit = Toolkit(tools=asyncio.run(env["ws"].list_tools()))
-    env["mw"].reply_id = "r-1"
-
-    async def drive() -> None:
-        async for _ in env["mw"].on_acting(
-            _AgentShell(env), {"tool_call": call},
-            lambda **kw: toolkit.call_tool(call, AgentState(session_id="s-1")),
-        ):
-            pass
-
-    asyncio.run(drive())
-    monitor = json.loads(env["store"].get("r-1").monitor_json)
-    assert monitor["capabilities"] == []
-    assert monitor["calls"][0]["name"] == "Read"
-    assert monitor["calls"][0]["state"] == "succeeded"
-    assert monitor["calls"][0]["executed"] is True
 
 
 def test_resume_reconnect_failure_fail_closed_deny_reachable(

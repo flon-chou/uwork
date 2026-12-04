@@ -311,7 +311,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 ### 8.16.1 唯一归属与持久化
 
 - 归属链为账号 → `session_id` → `client_message_id` → 官方 `reply_id` → `tool_call_id`/任务 ID/资源 ID。不得以「当前页面」「最后一条消息」猜迟到事件所属轮。产品 `chat_dispatch_started` 建立幂等键与轮 ID 映射；没有映射的证据先留在其真实归属下，不塞入另一轮。
-- `business_pending_reply` 增加可空 `monitor_json TEXT`，仅存本轮监控快照；复用该行 `local_version` 的事务递增/CAS，不设新业务执行状态机。内容为 `{schema_version:1, capability_references[], capabilities[], tasks[], resources[], summary, coverage}`。`summary` 为 `{message_id,block_ids[],kind:"model_final"}` 或 null，正文仍取官方历史，不另存一份模型回答。
+- `business_pending_reply` 增加可空 `monitor_json TEXT`，仅存本轮监控快照；复用该行 `local_version` 的事务递增/CAS，不设新业务执行状态机。内容为 `{schema_version:1, capability_references[], capabilities[], resources[], coverage}`。正文仍取官方历史，不另存一份模型回答。
 - 能力项保留 ID、类型、名称/图标键/版本/摘要快照、组件关系、可用工具映射及装配结果。调用证据单独按 `tool_call_id` 保存 `requested/awaiting_permission/invoked/succeeded/failed/denied/interrupted`，并保留 `executed` 布尔证据；不能用单一「已使用」覆盖失败或未执行。技能加载记录含实际加载版本和摘要，且不自动算成业务工具调用。
 - 任务项为官方 Task 的安全投影（ID、名称、pending/in_progress/completed、依赖），另保留本轮首次出现/实际更新证据。官方 `tasks_context` 跨轮留存，本轮只收本轮创建或更新的任务；之前的任务被本轮继续更新时标记「沿用计划」，不复制所有旧完成项当成本轮进度。只读 TaskList 不等于重新执行整份计划。
 - 资源项为 `{resource_id,role:source|output,origin:upload|file_read|web_fetch|tool_output,attachment_id?,url?,title,change?,evidence[]}`。每条 evidence 含 `reply_id`、消息/块或 `tool_call_id`、事实类型与结果状态；本地文件定位复用附件登记表，不在 renderer 或监控事件暴露绝对路径。URL 仅保留可安全展示/打开的 http/https 地址，去除用户信息、敏感查询值，无法安全表达则只展示标题并禁打开。
@@ -321,12 +321,11 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 ### 8.16.2 事件与快照流程
 
 1. 发送预校验后持久化原命令，官方 REPLY_START 后关联 dispatch/pending；首次模型调用前完成 §3.19 装配并记录结果。装配失败使本轮显式失败，不另开隐藏轮，不停整个内核。
-2. 计划复用官方 TaskCreate/TaskUpdate 与 `agent.state.tasks_context`。官方 `StateChangeMiddleware` 已发 `CUSTOM:state_updated`，但值含 `permission_context`，且无 `reply_id`，不能整包开白名单后绑定当前可见轮。产品薄中间件从官方状态与调用上下文提取本轮安全投影，官方 state_updated 只作为同会话失效刷新提示；不新造计划工具或重复维护计划真源。
-3. 内部实际执行与结果经公开 `on_acting` 观测；外部回投及后台卸载须从官方已校验结果/持久历史补齐，不只盯 UI 当前连接。每个有变化的监控快照先提交本地事务，再用**现有官方总线**发布 `CustomEvent(name="chat_monitor_updated", value={session_id,reply_id,local_version,monitor})`；main 显式字段白名单安全投影后仍走唯一 `chat:event`。不得把任意工具 metadata 原样投递。
-4. 扩充现有 `/v1/chat/{session_id}/snapshot`、`history` 与 `rounds/{reply_id}` 的读响应，带对应轮的 `monitor` 与 `local_version`（包含终态轮）。快照失败保留已有内容并提示待核对；不能以空态掩盖失败。history 分页只附该页相关轮，不全量拉整个工作空间。
-5. `useActiveChat` 同一 store 内按会话/轮持有监控投影；面板只派生，不自行订阅另一条 SSE。相同 `local_version` 幂等，较旧版本丢弃；工具/资源按稳定 ID 去重。现有 `event_id` 包含 `stream_id/seq`，只能处理代际内投递身份，不能用它跨重连去重业务事实。业务快照版本与官方 cursor 是不同轴，二者都要校验。
-6. 断线与切换复用「关旧代际 → 快照＋cursor → 新代际挂流」；监控事务可能与官方历史游标有时间差，重连后再读目标轮快照收敛，终态同样补读一次。重连追溯粒度为快照级 event_cursor（钉版官方 live 流不发逐事件 SSE id，主进程不做死透传）；不能靠本地 seq 推算丢失事件。A 的异步返回只更新 A，切账号清所有活动引用。
-7. `RoundCloseCoordinator`/`RoundRecoveryService` 仍决定轮终态；完成、失败、打断、拒绝均保留已确认资料及能力证据。终态不自动把 pending 计划项改成完成；允许补齐迟到的已发生结果，但不得从终态恢复执行或增长无证据进度。截断重发清理被截断轮的监控/资源关联，永久删除随既有会话清理，不删用户文件。
+2. 内部实际执行与结果经公开 `on_acting` 观测；外部回投及后台卸载须从官方已校验结果/持久历史补齐，不只盯 UI 当前连接。每个有变化的监控快照先提交本地事务，再用**现有官方总线**发布 `CustomEvent(name="chat_monitor_updated", value={session_id,reply_id,local_version,monitor})`；main 显式字段白名单安全投影后仍走唯一 `chat:event`。不得把任意工具 metadata 原样投递。
+3. 扩充现有 `/v1/chat/{session_id}/snapshot`、`history` 与 `rounds/{reply_id}` 的读响应，带对应轮的 `monitor` 与 `local_version`（包含终态轮）。快照失败保留已有内容并提示待核对；不能以空态掩盖失败。history 分页只附该页相关轮，不全量拉整个工作空间。
+4. `useActiveChat` 同一 store 内按会话/轮持有监控投影；面板只派生，不自行订阅另一条 SSE。相同 `local_version` 幂等，较旧版本丢弃；工具/资源按稳定 ID 去重。现有 `event_id` 包含 `stream_id/seq`，只能处理代际内投递身份，不能用它跨重连去重业务事实。业务快照版本与官方 cursor 是不同轴，二者都要校验。
+5. 断线与切换复用「关旧代际 → 快照＋cursor → 新代际挂流」；监控事务可能与官方历史游标有时间差，重连后再读目标轮快照收敛，终态同样补读一次。重连追溯粒度为快照级 event_cursor（钉版官方 live 流不发逐事件 SSE id，主进程不做死透传）；不能靠本地 seq 推算丢失事件。A 的异步返回只更新 A，切账号清所有活动引用。
+6. `RoundCloseCoordinator`/`RoundRecoveryService` 仍决定轮终态；完成、失败、打断、拒绝均保留已确认资料及能力证据。允许补齐迟到的已发生结果，但不得从终态恢复执行或增长无证据进度。截断重发清理被截断轮的监控/资源关联，永久删除随既有会话清理，不删用户文件。
 
 ### 8.16.3 资源证据与安全
 
@@ -347,7 +346,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 ### 8.16.4 界面与组件方向
 
 - 现有 `Chat.tsx` 的聊天工作台内承载唯一右侧监控视图；取证版本尚无独立右侧面板组件，不把计划中的 UI 声称为已实现。只补薄展示组件和布局，复用 ChatView 执行链、顶栏、品牌 token、图标与现有权限卡。
-- 四区为进展、输出产物、资料来源、本轮能力；默认当前/最近轮，历史选择不影响执行。无数据给各区诚实空态，加载和失败独立。无需新增百分比进度条；官方 MCP progress/total 只有当二者真实有效且同一工具时才可显示该工具的局部进度，不外推整轮完成率。
+- 三区为输出产物、本轮能力、资料来源；默认当前/最近轮，历史选择不影响执行。无数据给各区诚实空态，加载和失败独立。
 - Sender 采用已装 2.10.0 的 `slotConfig` tag/custom ＋ `ref.insert/getValue/clear`；不采用只能承载单一前置项的 `skill` 来模拟多能力混排，不另建富文本编辑器。分类浮层复用官方 AntD 组件：Suggestion 的本版实现为 Cascader，上下/左右是级联导航且无 Tab 完成，不假定原生满足横向三类；用官方 Popover/Tabs/List 组合承载最薄触发/键盘逻辑，不同时叠两套键盘控制器。
 - 输出文件优先用已装 FileCard（name/byte/icon/onClick），目录先用同一紧凑资源行与文件夹图标；Sources（items/onClick）只收已校验资料，均经安全打开桥，不让组件默认 href 直通。Folder 是树＋预览组件，不是产物发现器，不为单个输出目录引入全量文件树。
 

@@ -1,18 +1,10 @@
-// 当前任务监控（US-CLI-71/60）：唯一聊天状态的只读派生视图，四区紧凑呈现。
-// 不另订阅 SSE、不建 store；进展不造百分比。
+// 当前任务监控（US-CLI-71/60）：唯一聊天状态的只读派生视图，三区紧凑呈现。
+// 不另订阅 SSE、不建 store。
 import { Empty, Select, Typography } from "antd";
 import { FileCard, Sources } from "@ant-design/x";
 import { FolderOutlined, LinkOutlined } from "@ant-design/icons";
 import type { MonitorRound, MonitorResource } from "../../../../shared/chat-capabilities";
 import { CapabilityChip } from "../../components/CapabilityChip";
-
-const CALL_STATE_LABEL: Record<string, string> = {
-  requested: "已请求", awaiting_permission: "等待确认", invoked: "调用中",
-  succeeded: "已成功", failed: "失败", denied: "已拒绝，未执行", interrupted: "已中断",
-};
-const TASK_STATE_LABEL: Record<string, string> = {
-  pending: "待开始", in_progress: "进行中", completed: "已完成",
-};
 
 function ResourceRow({ resource, onOpen }: { resource: MonitorResource; onOpen: (resource: MonitorResource) => void }) {
   if (resource.entry_kind === "website") {
@@ -85,59 +77,11 @@ export function TaskMonitorPanel({ rounds, selectedReplyId, onSelect, loading, e
       )}
       {monitor !== null && (
         <div className="uw-monitor-zones">
-          <section aria-label="进展">
-            <Typography.Text type="secondary" className="uw-monitor-zone-title">进展</Typography.Text>
-            {monitor.tasks.length === 0 && (monitor.calls ?? []).length === 0
-              && monitor.capabilities.every((cap) => cap.calls.length === 0) && (
-              <Typography.Text type="secondary">{terminal ? "暂无计划与调用记录" : "等待模型行动"}</Typography.Text>
-            )}
-            <ul className="uw-monitor-list">
-              {monitor.tasks.map((task) => (
-                <li key={task.task_id}>
-                  <span>{task.name}</span>
-                  <span className="uw-monitor-row-note">
-                    {TASK_STATE_LABEL[task.state]}{task.reused ? "·沿用计划" : ""}
-                  </span>
-                </li>
-              ))}
-              {(monitor.calls ?? []).map((call) => (
-                <li key={call.tool_call_id}>
-                  <span>{call.name}</span>
-                  <span className="uw-monitor-row-note">{CALL_STATE_LABEL[call.state] ?? call.state}</span>
-                </li>
-              ))}
-              {monitor.capabilities.flatMap((cap) => cap.calls.map((call) => (
-                <li key={call.tool_call_id}>
-                  <span>{call.name}</span>
-                  <span className="uw-monitor-row-note">{CALL_STATE_LABEL[call.state] ?? call.state}</span>
-                </li>
-              )))}
-            </ul>
-          </section>
           <section aria-label="产物">
             <Typography.Text type="secondary" className="uw-monitor-zone-title">产物</Typography.Text>
             {outputs.length === 0
               ? <Typography.Text type="secondary">暂无已核验产物</Typography.Text>
               : outputs.map((resource) => <ResourceRow key={resource.resource_id} resource={resource} onOpen={onOpen} />)}
-          </section>
-          <section aria-label="来源">
-            <Typography.Text type="secondary" className="uw-monitor-zone-title">来源</Typography.Text>
-            {sources.length === 0 && <Typography.Text type="secondary">暂无已核验来源</Typography.Text>}
-            {fileSources.map((resource) => <ResourceRow key={resource.resource_id} resource={resource} onOpen={onOpen} />)}
-            {webSources.length > 0 && (
-              <Sources
-                items={webSources.map((resource) => ({ key: resource.resource_id, title: resource.title }))}
-                onClick={(item) => {
-                  const target = webSources.find((resource) => resource.resource_id === item.key);
-                  if (target) onOpen(target);
-                }}
-              />
-            )}
-            {monitor.coverage.length > 0 && (
-              <Typography.Text type="secondary" className="uw-monitor-coverage">
-                {monitor.coverage.length} 次工具调用未提供可核验的资料记录
-              </Typography.Text>
-            )}
           </section>
           <section aria-label="能力">
             <Typography.Text type="secondary" className="uw-monitor-zone-title">能力</Typography.Text>
@@ -160,6 +104,25 @@ export function TaskMonitorPanel({ rounds, selectedReplyId, onSelect, loading, e
                 );
               })}
             </ul>
+          </section>
+          <section aria-label="来源">
+            <Typography.Text type="secondary" className="uw-monitor-zone-title">来源</Typography.Text>
+            {sources.length === 0 && <Typography.Text type="secondary">暂无已核验来源</Typography.Text>}
+            {fileSources.map((resource) => <ResourceRow key={resource.resource_id} resource={resource} onOpen={onOpen} />)}
+            {webSources.length > 0 && (
+              <Sources
+                items={webSources.map((resource) => ({ key: resource.resource_id, title: resource.title }))}
+                onClick={(item) => {
+                  const target = webSources.find((resource) => resource.resource_id === item.key);
+                  if (target) onOpen(target);
+                }}
+              />
+            )}
+            {monitor.coverage.length > 0 && (
+              <Typography.Text type="secondary" className="uw-monitor-coverage">
+                {monitor.coverage.length} 次工具调用未提供可核验的资料记录
+              </Typography.Text>
+            )}
           </section>
         </div>
       )}

@@ -198,7 +198,7 @@ class PendingReplyStore:
                 raise PendingReplyStateError(f"pending 不存在：{reply_id}")
             monitor = json.loads(current.monitor_json) if current.monitor_json else {
                 "schema_version": 1, "capability_references": [], "capabilities": [],
-                "tasks": [], "calls": [], "resources": [], "coverage": [],
+                "resources": [], "coverage": [],
             }
             before = json.dumps(monitor, sort_keys=True, ensure_ascii=False)
             change(monitor)

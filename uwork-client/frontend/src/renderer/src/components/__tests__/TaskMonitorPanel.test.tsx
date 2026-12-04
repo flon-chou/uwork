@@ -17,7 +17,7 @@ const round = (overrides: Partial<MonitorRound["monitor"]> = {}): MonitorRound =
       summary: "", icon_key: "", version: "1.0.0", origin: "marketplace", selectable: true,
       assembly: "loaded", tools: ["Skill:cap_aaaaaaaaaaaa"], calls: [],
     }],
-    tasks: [], calls: [], resources: [], coverage: [],
+    resources: [], coverage: [],
     ...overrides,
   },
 });

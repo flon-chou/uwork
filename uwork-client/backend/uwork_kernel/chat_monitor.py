@@ -75,11 +75,9 @@ def upsert(items: list[dict[str, Any]], key: str, value: dict[str, Any]) -> None
 def add_call(
     monitor: dict[str, Any], call_id: str, name: str, state: str, *, executed: bool = False
 ) -> None:
-    matched = False
     for capability in monitor["capabilities"]:
         if name not in capability.get("tools", []):
             continue
-        matched = True
         calls = capability.setdefault("calls", [])
         old: dict[str, Any] = next(
             (call for call in calls if call["tool_call_id"] == call_id), {}
@@ -97,56 +95,6 @@ def add_call(
                 "executed": executed or old.get("executed", False),
             },
         )
-    if not matched:
-        # D9：默认/内置工具执行也落 calls（能力使用归因仍只算能力工具）。
-        builtin = monitor.setdefault("calls", [])
-        old_b: dict[str, Any] = next(
-            (call for call in builtin if call["tool_call_id"] == call_id), {}
-        )
-        if old_b.get("state") in ("succeeded", "failed", "denied", "interrupted"):
-            return
-        upsert(
-            builtin,
-            "tool_call_id",
-            {
-                "tool_call_id": call_id,
-                "name": name,
-                "state": state,
-                "executed": executed or old_b.get("executed", False),
-            },
-        )
-
-
-def tasks_after(
-    monitor: dict[str, Any], before: dict[str, Any], tasks: list[Any], call_id: str, reply_id: str
-) -> None:
-    for task in tasks:
-        value = {
-            "task_id": task.id,
-            "name": task.subject,
-            "state": task.state,
-            "dependencies": list(task.blocked_by),
-        }
-        if before.get(task.id) == value:
-            continue
-        old = next((item for item in monitor["tasks"] if item["task_id"] == task.id), None)
-        value.update(
-            reused=old["reused"] if old else task.id in before,
-            evidence={"reply_id": reply_id, "tool_call_id": call_id},
-        )
-        upsert(monitor["tasks"], "task_id", value)
-
-
-def task_values(tasks: list[Any]) -> dict[str, Any]:
-    return {
-        task.id: {
-            "task_id": task.id,
-            "name": task.subject,
-            "state": task.state,
-            "dependencies": list(task.blocked_by),
-        }
-        for task in tasks
-    }
 
 
 async def observe_round_event(

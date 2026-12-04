@@ -1,7 +1,7 @@
 # 阶段 5：客户端核心能力 任务级实施计划
 
 > 文档角色：阶段 5 任务级实施计划初稿——四泳道任务分解、验收门映射、补验项挂载、预算估算与待裁定登记。**只做编排与映射，不复制判据**；与真源冲突时以真源为准并回报。本文件已于 2026-11-22 完成裁定落盘：Q-1～Q-7、P-1～P-10 全部裁定（§2/§3 表内注记）；D-1/D-3 随 Q-5/Q-2 落地、D-2/D-4 按建议处置；登记回写由 T01 执行。本文件不自行定规则（总纲 §8-4）。
-> 真源声明：范围与验收判据以总纲 [implementation-plan-2026-11.md](implementation-plan-2026-11.md) §4 阶段 5 与三端故事 GWT 为准（[client.md](../specs/client/README.md) 43 条＋[platform.md](../specs/platform.md) US-PLT-17）；模块、表、接口、状态机与错误码以 [software-design.md](../design/software-design/README.md) 为准；链路定义见 [design/README.md](../specs/README.md) §4；术语以 [glossary.md](../specs/glossary.md) 为准；红验口径见 [architecture.md](../design/architecture.md) §13.7。
+> 真源声明：范围与验收判据以总纲 [implementation-plan-2026-11.md](implementation-plan-2026-11.md) §4 阶段 5 与三端故事 GWT 为准（[client/](../specs/client/README.md) 43 条＋[platform.md](../specs/platform.md) US-PLT-17）；模块、表、接口、状态机与错误码以 [software-design/](../design/software-design/README.md) 为准；链路定义见 [design/README.md](../specs/README.md) §4；术语以 [glossary.md](../specs/glossary.md) 为准；红验口径见 [architecture.md](../design/architecture.md) §13.7。
 > 执行方式标注位（总纲 §8-3）：**闲时任务·单会话统筹＋泳道并行子代理（worktree）＋共享文件串行合并**（2026-11-23 开工守卫通过后回填）。按复选框跟踪；本文档不维护执行进度（GUARDRAIL-04）。
 > 自检结论标注位（见 §11，初稿编制轮回填）：①`make guardrails` 通过；②任务引用路径/命令对仓库现状逐一核实；③43＋1 条映射表齐；④阶段 4 两项补验已挂任务。
 > 排期纪律：以验收门推进，不设日历排期与工作量承诺（总纲 §1）。
@@ -12,7 +12,7 @@
 
 **Tech Stack:** 沿总纲 §2 钉版：Python 3.12＋AgentScope 2.0.12 钉版不动（ruff＋mypy strict）、React 19＋antd ^6.7.1（实装核对）＋AntD X（**未引入，Q-3 核证后引入**）＋TanStack Query＋Vite＋Electron 三层、Java 25/Spring Boot/JDBC/MySQL、console（US-PLT-17 聚合页）。测试：内核 pytest（真起内核＋仿真上游先例 `tests/test_e2e_foundation.py`）、server IT（真实 MySQL＋FakeUpstreamServer 先例）、前端类型检查（`make client-check`）＋**组件测试基建待建（Q-4）**、console Vitest 三件套。无新增出网点（内核出网仍只经控制面代理与模型网关）。
 
-**Spec:** 总纲 §4 阶段 5（泳道与验收门唯一口径）＋§2 全局约束；[client.md](../specs/client/README.md) 43 条 GWT（§1.1 映射）；[platform.md](../specs/platform.md) US-PLT-17；[software-design.md](../design/software-design/README.md) §1.3/§1.7/§1.8（目录树/操作影响矩阵/旧根迁移）、§3（能力安装全域）、§4（专家）、§5.3/§5.4/§5.5/§5.6/§5.7/§5.9/§5.12（计费与订阅）、§7.8（接口契约）、§8（工作空间全域含 §8.3/8.4/8.5/8.6/8.7/8.12）、§9（模型偏好全域）、§11.1/§11.3（设备级设置/自动更新）；[architecture.md](../design/architecture.md) §6（消费边界/离线不执行）、§8（EVIDENCE-11/15）、§9（预算）、§12（实现前验证项）、§13.5（界面四硬规则）；[AGENTS.md](../../AGENTS.md)。
+**Spec:** 总纲 §4 阶段 5（泳道与验收门唯一口径）＋§2 全局约束；[client/](../specs/client/README.md) 43 条 GWT（§1.1 映射）；[platform.md](../specs/platform.md) US-PLT-17；[software-design/](../design/software-design/README.md) §1.3/§1.7/§1.8（目录树/操作影响矩阵/旧根迁移）、§3（能力安装全域）、§4（专家）、§5.3/§5.4/§5.5/§5.6/§5.7/§5.9/§5.12（计费与订阅）、§7.8（接口契约）、§8（工作空间全域含 §8.3/8.4/8.5/8.6/8.7/8.12）、§9（模型偏好全域）、§11.1/§11.3（设备级设置/自动更新）；[architecture.md](../design/architecture.md) §6（消费边界/离线不执行）、§8（EVIDENCE-11/15）、§9（预算）、§12（实现前验证项）、§13.5（界面四硬规则）；[AGENTS.md](../../AGENTS.md)。
 
 ---
 
@@ -24,7 +24,7 @@
 
 | 故事 | 判据真源 | 承载任务 | 备注 |
 |---|---|---|---|
-| US-CLI-11 创建工作空间 | client.md §3.2 | T-a01/T-a02 | 上限 20/同账号活跃名唯一（部分索引已落 local_schema） |
+| US-CLI-11 创建工作空间 | client/ §3.2 | T-a01/T-a02 | 上限 20/同账号活跃名唯一（部分索引已落 local_schema） |
 | US-CLI-12 绑定文件夹 | §3.2 | T-a03 | 数据根/记忆根红线（§8.5 L1）；**补验 BV-1 挂载** |
 | US-CLI-13 设置主文件夹 | §3.2 | T-a03 | 每设备一主、并发唯一索引、执行根回落规则 |
 | US-CLI-14 路径安全边界 | §3.2 | T-a04 | 八样本 1~6 进门禁、7~8 登记残留 R-1/R-2、bypass 403 |
@@ -168,7 +168,7 @@ T-d01 → T-d02；T-d03 独立；T-a07 ＋ T-d01 → T-d04 → T-d06；T-d05 独
 ### T01 执行前置：登记回写与基线核对
 
 **目标**：Q-1/Q-2（及其连带 D-1/D-3）裁定结果回写真源；开工 HEAD 与本计划差异核对。
-**Files**：修改 docs/design/software-design.md（§2.6.1/§2.7.1/§2.7.2 核对、§3/§4/§8/§9 各域端点与错误码增量登记）、docs/design/README.md（§4 链路表如需 L1 后半/L2/L4/L6/L10 判据补充——只补链路行不含新链路）、docs/plans/implementation-plan-2026-11.md（§7 移入 Q-7 的行如裁定收口则注记）；uwork-server/src/main/java/com/uwork/server/api/ApiError.java（已裁定码落常量，注释指向登记节）。
+**Files**：修改 docs/design/software-design/（§2.6.1/§2.7.1/§2.7.2 核对、§3/§4/§8/§9 各域端点与错误码增量登记）、docs/specs/README.md（§4 链路表如需 L1 后半/L2/L4/L6/L10 判据补充——只补链路行不含新链路）、docs/plans/implementation-plan-2026-11.md（§7 移入 Q-7 的行如裁定收口则注记）；uwork-server/src/main/java/com/uwork/server/api/ApiError.java（已裁定码落常量，注释指向登记节）。
 **Interfaces**：无产品接口；产出＝登记完备的端点/错误码/内核端点清单。
 **TDD**：
 - [x] Q-1/Q-2 裁定回写（含 D-1/D-3 闭环或登记延后理由）；新端点与 §3.17/§4.9/§5.9/§5.12/§7.8 既有登记无重复无冲突
@@ -603,7 +603,7 @@ make client-check
 
 ### T-z 验收门：L1~L6/L10 逐链路＋红验汇总＋预算总核算＋报告
 
-**Files**：修改 Makefile（增 `e2e-l2/e2e-l4/e2e-l6/e2e-l10`，形制沿既有；L1 扩全链、L5 扩链）；修改 docs/design/README.md（报告导航）、docs/plans/implementation-plan-2026-11.md（阶段 4 验收门补验收口注记＝P-7、§7 待确认行如收口则注记）；创建 `docs/reports/verify-phase5-client-core-2026-11.md`。
+**Files**：修改 Makefile（增 `e2e-l2/e2e-l4/e2e-l6/e2e-l10`，形制沿既有；L1 扩全链、L5 扩链）；修改 docs/specs/README.md（报告导航）、docs/plans/implementation-plan-2026-11.md（阶段 4 验收门补验收口注记＝P-7、§7 待确认行如收口则注记）；创建 `docs/reports/verify-phase5-client-core-2026-11.md（历史件，已清理）`。
 
 - [x] **L1 全链**：注册→邮箱验证→登录→体验套餐发放→首轮对话→尾部消耗（T-a08；`make e2e-l1` 扩段全绿）
 - [x] **L2**：市场安装→启用→会话调用→计费扣减→展示（T-b03/T-b04；IT＋内核 pytest 组合——`CAPABILITY_NOT_INSTALLED` 负例、阶段扣减、一轮一批次 N 明细）
@@ -614,7 +614,7 @@ make client-check
 - [x] **内核预算总核算**：产品层 ≤9,600 行、单文件 ≤400 行、测试与生成物不计（GUARDRAIL-16；台账逐任务汇总＋超限处置留痕）——**TC-1 已裁定（2026-11-23 选项 B）：上限 9,600＋GUARDRAIL-16 脚本化＋瘦身轮落地，实测 9,449；当前基线 9,593/9,600**
 - [x] **GUARDRAIL-19 红验**：数据根与导出物无凭证明文/人设正文/禁止上传正文（凭证目录扫描＋人设全树扫描，test_e2e_l1.py 先例扩展）
 - [x] **EVIDENCE-11 红验**：官方技能种子副本与运行副本撤销、停用过滤不进下次输入（T-b04 用例归档）
-- [x] **43＋1 条逐条 GWT 核对表**（分泳道；回指 client.md/platform.md 编号不复制判据；阶段 4 补验项单列——§6 五项）
+- [x] **43＋1 条逐条 GWT 核对表**（分泳道；回指 client//platform.md 编号不复制判据；阶段 4 补验项单列——§6 五项）
 - [x] **阻断清单**：真机类（Q-6）与真实渠道联调遗留（阶段 4 阻断沿用：个人购买真实渠道未注入商户号——Fake 门不冒称）如实登记
 - [x] 全量门复跑：`make check` 退出码 0＋新增 e2e 门全绿＋console/client 三件套＋`git diff --check`
 

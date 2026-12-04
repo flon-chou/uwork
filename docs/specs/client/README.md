@@ -1,7 +1,7 @@
 # UWork 客户端详细需求（用户故事）
 
 > 文档角色：三端详细 PRD 之「客户端」（故事编号前缀 `US-CLI`）。把 overview.md 中落在客户端的需求细化为用户故事，每条含 Given/When/Then 验收标准，可直接转为测试用例与任务拆解。
-> 关联文档：[README.md](../README.md)（总览与 REQ↔US 双向映射）｜需求总纲 [overview.md](../overview.md)（定位/非目标/迁移专章）｜术语表 [glossary.md](../glossary.md)｜`software-design.md`（各故事标注的 § 落点）。
+> 关联文档：[README.md](../README.md)（总览与 REQ↔US 双向映射）｜需求总纲 [overview.md](../overview.md)（定位/非目标/迁移专章）｜术语表 [glossary.md](../glossary.md)｜`software-design/`（各故事标注的 § 落点）。
 > 聊天窗口重设计（2026-11-29 登记，US-CLI-83/87 等）：已实施并验收（2026-12-01，分支 feat/chat-window-redesign-2026-11）。
 > 编号规则：`US-CLI-NN` 数字递增不复用；优先级（P0/P1/P2）与原 REQ 一致，不擅自升降。REQ-MODEL-08 与 REQ-WORKSPACE-12 两条新增需求已于 2026-11-05 经用户逐项评审采纳为正式需求（裁定记录见 [README.md](../README.md) §5）；US-CLI-53~71 为旧仓对照增补故事（无源 REQ 映射，2026-11-05 第二轮裁定合并，见 [README.md](../README.md) §5.3）；US-CLI-72~73 为 2026-11-06 完善增补故事（无源 REQ 映射，见 §3.9 与 refine-prd-2026-11.md）；US-CLI-74 与 US-CLI-75~76 为 2026-11-10 第三轮增补故事（无源 REQ 映射：修改密码见 §3.1，个人本地知识库见 §3.10，裁定记录见 [README.md](../README.md) §5.4 与 audit-us-2026-11.md §3）；US-CLI-77~78 为 2026-11-13 第四轮增补故事（无源 REQ 映射：文档解析连接器与政务文档整理插件见 §3.11，裁定记录见 [README.md](../README.md) §5.5 与 [research-ocr-tech-2026-11.md](../../reports/research-ocr-tech-2026-11.md) §5.3）；US-CLI-79~82 为 2026-11-18 第五轮增补故事（无源 REQ 映射：端侧追问、待发队列与引导、录音转写见 §3.12，裁定记录见 [README.md](../README.md) §5.7 与 [research-kernel-upgrade-2.0.12-2026-11.md](../../reports/research-kernel-upgrade-2.0.12-2026-11.md) §5）。
 > 术语纪律：全文遵守 [glossary.md](../glossary.md)（组织/积分/专家/启用/上游供应商/模型渠道/模型网关/额度/主 Agent/Leader 等标准词；禁用词见 glossary.md A.5）。

@@ -1,6 +1,6 @@
 # 客户端需求·基础设施与体验（US-CLI）
 
-> 自原 client.md 按域迁移，故事编号与 GWT 逐字不变；端概述、旅程与覆盖率索引见 [README.md](../README.md)。
+> 自原 client/ 按域迁移，故事编号与 GWT 逐字不变；端概述、旅程与覆盖率索引见 [README.md](../README.md)。
 
 ### 3.8 客户端基础设施与体验（US-CLI-53~71）
 

@@ -1,6 +1,6 @@
 # 服务端架构与 AgentScope Java 复用评估（2026-11）
 
-> 元信息：日期=2026-11-28｜类型=调研报告（证据级）｜状态=**v3：包结构目标已裁定（两级：限界上下文→手册分层），agentscope-java 限时 PoC 已完成；实施计划与处置项待批准，批准不等于开工**。本报告不改 architecture.md / software-design.md。
+> 元信息：日期=2026-11-28｜类型=调研报告（证据级）｜状态=**v3：包结构目标已裁定（两级：限界上下文→手册分层），agentscope-java 限时 PoC 已完成；实施计划与处置项待批准，批准不等于开工**。本报告不改 architecture.md / software-design/。
 > 调研触发：用户四问——①uwork-server 架构（包结构、软件设计）是否合理；②模型网关能否改用 agentscope-java 最新版模型层；③官方 agentscope-extensions-studio 能否作审计追踪底座；④官方 agentscope-extensions-training 有无用处。并要求区分内核（AgentScope Python 2.0.12 钉版）与管理端两侧场景。
 > 调研方法：① 服务端结构量化（包树、import 矩阵、分层构成、事务/鉴权/测试分布）＋关键类源码阅读；② agentscope-java **v2.0.5 源码**（浅克隆 tag `5df96ea`）逐类核对＋官方模型文档页全文；③ Studio、Training 两模块源码树、类说明与依赖；④ 三路并行文档级调研（供应商逐页、Studio 服务端仓库、Training 与 Python 侧对应物）；⑤ 既往裁定回查（软件设计 §6、阶段 2 计划 P-1、自进化调研裁定）。
 > 证据纪律：【实证】=主会话读到源码或原文；【子代理取证】=并行调研返回、主会话未逐条复核；【推断】=基于资料推理；【未取证】在 §7 列出。
@@ -113,7 +113,7 @@
 
 **F-7 文档与实现的漂移——文档治理**
 
-- a) **DDL 双写**：AGENTS.md 同时声明「表、字段唯一登记在 software-design.md」与「库结构唯一真源＝Flyway 迁移链」；设计文档 §2.7.1 内嵌 48 张表的 DDL，V1 迁移建 49 张。抽样对账 `system_audit_event` 列定义一致，V5/V6 之后是否逐列同步未核验。建议设计文档只留表清单＋关键约束＋业务规则，DDL 以迁移链为真源。
+- a) **DDL 双写**：AGENTS.md 同时声明「表、字段唯一登记在 software-design/」与「库结构唯一真源＝Flyway 迁移链」；设计文档 §2.7.1 内嵌 48 张表的 DDL，V1 迁移建 49 张。抽样对账 `system_audit_event` 列定义一致，V5/V6 之后是否逐列同步未核验。建议设计文档只留表清单＋关键约束＋业务规则，DDL 以迁移链为真源。
 - b) 阶段 2 计划 P-1 写「JDK HttpClient」，实现是 OkHttp 4.12（`uwork-server/pom.xml:115-118`）。计划是历史件，仅提示。
 - c) 端侧审计链，见 §5.3。
 
@@ -125,7 +125,7 @@
 
 ### 3.5 软件设计文档层面的观察（不建议现在动）
 
-- [software-design.md](../design/software-design/README.md) 3336 行，按主题而非按系统组织：§5、§6、§7 绑定云端，§1、§3、§4、§8～§11 绑定客户端，读者难以一眼判断哪节约束服务端。
+- [software-design/](../design/software-design/README.md) 3336 行，按主题而非按系统组织：§5、§6、§7 绑定云端，§1、§3、§4、§8～§11 绑定客户端，读者难以一眼判断哪节约束服务端。
 - 正文里大量「（2026-11-xx 裁定）」日期注记承担了变更记录的职责，密度已影响阅读。
 - 只登记为观察；文档重整按用户既定的调研、设计、计划三级口径另行处理。
 
@@ -250,7 +250,7 @@
 
 ### 5.3 审计的真实缺口（顺带发现，不在四问范围内）
 
-- 云端按设计公式完整实现：`SHA-256(hex_decode(prev_hash) ‖ uint64_be(chain_index) ‖ UTF8(payload_json))`，创世 64 个零、链位置从 1 起（[software-design.md](../design/software-design/README.md) §2.6.1；`AuditChainValidator.java:22`），含设备行锁、幂等重传、断链整批拒绝。
+- 云端按设计公式完整实现：`SHA-256(hex_decode(prev_hash) ‖ uint64_be(chain_index) ‖ UTF8(payload_json))`，创世 64 个零、链位置从 1 起（[software-design/](../design/software-design/README.md) §2.6.1；`AuditChainValidator.java:22`），含设备行锁、幂等重传、断链整批拒绝。
 - 内核侧只有 `uwork_kernel/spaces.py:272-296` 一个本地写入器，公式是十六进制字符串拼接 `sha256(prev_hash + chain_index + payload_json)`、链位置从 0 起，与云端不一致；**没有任何上传器**调用 `POST /api/v1/audit/events`，`business_audit_outbox` 只有写入没有读取方。
 - `tests/test_audit_payload.py:20-23` 按设计公式与 golden vectors 断言，但断言对象是测试内自己实现的函数，不是产品代码。
 - 搜索 docs/plans 全部计划，未找到端侧上传器的对应任务（`AuditChainValidator` 注释写「端侧内核阶段 5 按同公式上送」，阶段 5 计划与验证里只有诊断通道的类比提及）。请核对是计划内未排还是遗漏。
@@ -293,7 +293,7 @@
 
 ## 8. 来源
 
-- 本仓：`uwork-server/pom.xml`；`src/main/java/com/uwork/server/**`（网关、审计、鉴权相关类）；`src/main/resources/db/**`；`src/test/**`；[software-design.md](../design/software-design/README.md) §2.6.1、§6；[architecture.md](../design/architecture.md) §7、§11；[phase-2-consumption-infra-2026-11.md](../plans/phase-2-consumption-infra-2026-11.md) P-1；[research-self-evolution-local-kb-2026-11.md](research-self-evolution-local-kb-2026-11.md)；`uwork-client/backend/uwork_kernel/spaces.py`、`tests/test_audit_payload.py`、`pyproject.toml`。
+- 本仓：`uwork-server/pom.xml`；`src/main/java/com/uwork/server/**`（网关、审计、鉴权相关类）；`src/main/resources/db/**`；`src/test/**`；[software-design/](../design/software-design/README.md) §2.6.1、§6；[architecture.md](../design/architecture.md) §7、§11；[phase-2-consumption-infra-2026-11.md](../plans/phase-2-consumption-infra-2026-11.md) P-1；[research-self-evolution-local-kb-2026-11.md](research-self-evolution-local-kb-2026-11.md)；`uwork-client/backend/uwork_kernel/spaces.py`、`tests/test_audit_payload.py`、`pyproject.toml`。
 - agentscope-java v2.0.5 源码（github.com/agentscope-ai/agentscope-java，tag `5df96ea`）：`agentscope-core/…/model/{ChatUsage,ChatResponse,GenerateOptions,Model}.java`；`agentscope-extensions-model-openai/…/compat/{minimax/MiniMaxFormatter,glm/GLMFormatter}.java`；`agentscope-extensions-model-anthropic/**`；`agentscope-extensions-studio/**`；`agentscope-extensions-training/**`。
 - 官方文档：https://java.agentscope.io/v2/zh/docs/building-blocks/model ；https://java.agentscope.io/v2/zh/integration/model/index （及各供应商子页）；https://java.agentscope.io/v2/zh/integration/ecosystem/studio 。
 - Studio 服务端：https://github.com/agentscope-ai/agentscope-studio （Archive Notice 原文）。

@@ -37,7 +37,7 @@
   - 清单 `capability.json` 的可选 `summary` 是**作者声明面**（三类统一登记，D9）：服务端组包的 skill/connector 写入，插件随包作者；主要服务 custom/本机能力的本地展示。
   - 展示元数据分层取数：市场能力以云端 DB 为准（运营可编辑，制品内值会过时），客户端用既有 market 查询按 capability_id 合并覆盖；custom 能力以本地清单为准；云端不可达时回退本地值，读路径不失败。
   - 已安装内容一律读本地（制品不可变 ⇒ 本地内容≡云端内容），一条路径、离线可用；市场页安装前预览走云端内容端点。
-- 接口与契约变更先登记 `docs/design/software-design.md` 再实现；本轮不动库表，不新增迁移。
+- 接口与契约变更先登记 `docs/design/software-design/` 再实现；本轮不动库表，不新增迁移。
 - 视觉收敛只动能力域页面与弹窗，不动市场列表栅格形态，不改其他管理端域。
 
 ## 2. 范围与不做项
@@ -63,8 +63,8 @@
 
 ## 3. 全局约束（每个任务隐含）
 
-- 文档与代码注释一律中文；禁用词清单见 `docs/design/glossary.md` A.5。
-- 表、字段、状态机、接口、错误码唯一登记在 `docs/design/software-design.md`：新增先登记再实现。
+- 文档与代码注释一律中文；禁用词清单见 `docs/specs/glossary.md` A.5。
+- 表、字段、状态机、接口、错误码唯一登记在 `docs/design/software-design/`：新增先登记再实现。
 - 本轮不新增 Flyway 迁移；当前最大版本 `V16__capability_external_icon.sql` 保持不变，已应用迁移不修改。
 - 错误体统一 RFC 9457；成功响应直接返回资源 JSON，无包装。
 - 渲染层禁止导入 electron，须经 preload 暴露的 API（GUARDRAIL-14）；内核禁止导入 `agentscope.*._*` 私有模块、禁止 monkeypatch。
@@ -174,7 +174,7 @@
 - **目标**：三类能力的清单契约统一登记可选 `summary`，服务端组包类型写入，为 custom/本机能力提供本地摘要声明位（D1/D9/D11）。
 - **现状与根因**：`CapabilityPackageBuilder.baseManifest`（L88-110）只写 capability_id/kind/version/display_name/icon_key/source/permissions，无摘要；已安装的插件/连接器本地没有摘要来源。插件制品是上传 zip 原样透传（`PluginUploadService` staging→confirm→`uploadBytes`，L109/L246），服务端不组包，**不存在给插件注入 summary 的组包落点，也不做重打包**（D11）。
 - **改动点（服务端 + 契约 + 内核）**：
-  - 契约登记：`capability.json` 新增可选 `summary`（字符串，长度上限与 DB `summary` 列口径一致），三类统一；登记 `docs/design/software-design.md` §3.17 能力包契约，注明「作者声明面：市场能力展示以云端 DB 为准，本字段服务 custom/本机能力与离线回退」。
+  - 契约登记：`capability.json` 新增可选 `summary`（字符串，长度上限与 DB `summary` 列口径一致），三类统一；登记 `docs/design/software-design/` §3.17 能力包契约，注明「作者声明面：市场能力展示以云端 DB 为准，本字段服务 custom/本机能力与离线回退」。
   - `CapabilityPackageBuilder`：`baseManifest` 增 `summary` 入参（空白不写该键）；解析在调用方，构建器只接收值。四个调用点逐一补传：
     - `SkillDraftService.publish` L362：传 `fm.description()`；
     - `CapabilitySyncService.syncItem` L255（首次同步）：传 T0-2 解析出的 description；
@@ -365,7 +365,7 @@
 - **风险与回滚**：纯视觉；回滚＝还原 7 个文件的分组容器。
 - **预估人日**：1
 
-## 5. 接口与契约变更清单（须先登记 `docs/design/software-design.md` 再实现）
+## 5. 接口与契约变更清单（须先登记 `docs/design/software-design/` 再实现）
 
 | 编号 | 类型 | 内容 | 登记位置 | 关联任务 |
 |---|---|---|---|---|
@@ -375,8 +375,8 @@
 | C4 | 校验判据（收紧） | 技能发布必填 frontmatter `description`（与官方 `LocalSkillLoader` 同判据），复用 `CAPABILITY_SKILL_MD_INVALID`；空白创建模板生成非空 description 占位 | §3.17 技能草稿发布口径 + §4 | T0-3 |
 | C5 | 校验判据（收紧） | 外部同步**首次入库**条目缺 `description` 拒绝，复用 `CAPABILITY_EXTERNAL_ITEM_UNSUPPORTED`（登记语义扩展注明「含技能缺 description」）；批量逐条计入结果；refresh 路径不受影响 | §3.17 外部同步口径 + §4 | T0-2 |
 | C6 | 接口（字段新增） | `POST /api/v1/admin/capabilities/import/mcp` body 增可选 `summary`（空白→null，删除硬编码占位） | §3.17 该端点行（现有登记已含 categories/auth_type/icon_key，追加 summary） | T3-1 |
-| C7 | 内核接口（新增） | `GET /v1/capabilities/{id}/detail`：已安装详情（名称/摘要/入口内容/凭证键态/组件） | `docs/design/client.md` 内核端点登记 | T1-5 |
-| C8 | 内核视图（字段新增） | `GET /v1/capabilities` 行增 `display_name`、`summary` | `docs/design/client.md` | T1-4 |
+| C7 | 内核接口（新增） | `GET /v1/capabilities/{id}/detail`：已安装详情（名称/摘要/入口内容/凭证键态/组件） | `docs/specs/client/` 内核端点登记 | T1-5 |
+| C8 | 内核视图（字段新增） | `GET /v1/capabilities` 行增 `display_name`、`summary` | `docs/specs/client/` | T1-4 |
 | C9 | 客户端桥（新增） | preload `capabilities.detail` + 主进程 `capabilities:detail` IPC | 客户端桥登记处（沿用现有能力桥登记口径） | T1-5 |
 
 **本轮无表结构变更、无新增 Flyway 迁移**：changelog 不入库（D2）、存量修复备份表不做（D10）；`summary` 列已存在，清单 summary 存于既有 `manifest` JSON 列内。当前最大迁移 `V16` 保持不变。
@@ -426,7 +426,7 @@ D10 裁定：存量 `summary='---'` 由用户自行清理，本轮不实现修�
 ### 8.2 每批完成定义（DoD）
 
 - M1：技能可从卡片/抽屉进编辑器；新同步技能 summary 正确且缺描述条目被拒；无描述技能发布被拦；`make console-check`、`make cloud-test`、`make guardrails` 绿。
-- M2：两个内容读端点可用；三类新制品清单含 summary；`make cloud-test`、`make kernel-test`、`make guardrails` 绿；`docs/design/software-design.md` 登记与实现一致。
+- M2：两个内容读端点可用；三类新制品清单含 summary；`make cloud-test`、`make kernel-test`、`make guardrails` 绿；`docs/design/software-design/` 登记与实现一致。
 - M3：已安装列表显示真实名称与摘要，详情含全文内容；`make kernel-test`、`make kernel-lint`、`make client-check`、`make guardrails` 绿。
 - M4：管理端抽屉与客户端市场详情均可见内容；两端组件测试与门禁绿。
 - M5：编辑器预览支持表格/嵌套列表/frontmatter 分离，页面收敛为单工作面；`make console-check` + `pnpm build` 绿。

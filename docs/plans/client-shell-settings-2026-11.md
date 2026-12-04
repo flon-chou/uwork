@@ -44,14 +44,14 @@ T0 → T1 → T2 可并行于 T3 → T4；T5 之后依次 T6、T7、T8、T9。T1
 ### Task 0: 登记回写
 
 **Files:**
-- Modify: `docs/design/client.md`（新增 US-CLI-94～99）
+- Modify: `docs/specs/client/`（新增 US-CLI-94～99）
 - Modify: `docs/design/client-ui.md`（§2、§5、§7、§10）
-- Modify: `docs/design/software-design.md`（内核端点登记处）
-- Modify: `docs/design/README.md`（故事数）
+- Modify: `docs/design/software-design/`（内核端点登记处）
+- Modify: `docs/specs/README.md`（故事数）
 
 - [ ] **Step 1: 写故事**
 
-`client.md` 新增 §3.17「设置中心与外壳（US-CLI-94～99，2026-11-28）」：
+`client/` 新增 §3.17「设置中心与外壳（US-CLI-94～99，2026-11-28）」：
    - US-CLI-94 设置中心导航与版式：Given 打开设置，When 浏览导航，Then 分组为 偏好（外观、模型）｜集成（我的能力、专家）｜工作空间（记忆、归档）｜应用（数据与迁移、关于与更新），内容靠左通栏；「我的能力」「专家」各自成页，行尾开关启停下一轮生效。
    - US-CLI-95 归档页：Given 存在已归档的工作空间或任务，When 打开「归档」，Then 两组分别列出并可「恢复」；恢复后侧栏重新出现。
    - US-CLI-96 侧栏空间操作：Given 侧栏有空间节点，When 点「…」，Then 可重命名、改图标与颜色、管理文件夹、归档（默认空间可转普通空间）；分组标题行「+」新建；会话行「…」可归档。
@@ -65,7 +65,7 @@ T0 → T1 → T2 可并行于 T3 → T4；T5 之后依次 T6、T7、T8、T9。T1
 
 - [ ] **Step 3: 登记内核接口**
 
-`software-design.md` 内核端点登记处：`GET /v1/sessions/archived`、`POST /v1/sessions/{session_id}/archive`、`POST /v1/sessions/{session_id}/unarchive`（软标记 `archived_at`，置空即恢复）；`GET /v1/capabilities` 行新增 `enabled` 字段（来源：云端偏好 `enabled_capability_ids` 的本地缓存）。
+`software-design/` 内核端点登记处：`GET /v1/sessions/archived`、`POST /v1/sessions/{session_id}/archive`、`POST /v1/sessions/{session_id}/unarchive`（软标记 `archived_at`，置空即恢复）；`GET /v1/capabilities` 行新增 `enabled` 字段（来源：云端偏好 `enabled_capability_ids` 的本地缓存）。
 
 - [ ] **Step 4: 护栏与提交**
 
@@ -297,7 +297,7 @@ Expected: FAIL，浮窗仍含账号 ID。
 
 - [ ] **Step 3: 登录态补 `display_name`**
 
-云端：登录响应与会话恢复响应的 DTO 增 `display_name`（取 `AccountRepository.AccountRow.displayName`），接口登记回写 `software-design.md` §6 对应行。客户端主进程 `auth.ts`／`auth-session-store.ts`：会话对象增 `display_name?: string` 并随安全存储持久化；`authStore.ts` 的会话类型增 `displayName?: string`，`App.tsx:75` 恢复登录时写入。
+云端：登录响应与会话恢复响应的 DTO 增 `display_name`（取 `AccountRepository.AccountRow.displayName`），接口登记回写 `software-design/` §6 对应行。客户端主进程 `auth.ts`／`auth-session-store.ts`：会话对象增 `display_name?: string` 并随安全存储持久化；`authStore.ts` 的会话类型增 `displayName?: string`，`App.tsx:75` 恢复登录时写入。
 
 - [ ] **Step 4: 实现浮窗**
 
@@ -330,7 +330,7 @@ Run: `make client-check && make cloud-test`
 Expected: PASS
 
 ```bash
-git add uwork-server/src/main/java/com/uwork/server/auth uwork-client/frontend/src docs/design/software-design.md
+git add uwork-server/src/main/java/com/uwork/server/auth uwork-client/frontend/src docs/design/software-design/
 git commit -m "feat(client): 账户浮窗改为用户名、外观快捷与退出登录"
 ```
 

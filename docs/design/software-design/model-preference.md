@@ -190,7 +190,7 @@ buffer  = min(0.20, trigger - 0.05)
 
 接口（2026-11-23 阶段 5 Q-1 裁定登记）：`GET/PUT /api/v1/me/model-preferences`（本人登录态；GET 返回 `{pref_version, defaults, overrides}`；PUT 全量替换、`pref_version+1` 后写胜出无 CAS——§3.11.1 缓存与写入契约同型，本地缓存落 `system_preference_cache.payload_json.model` 域）。空态与错误码（2026-11-23 T-c01 登记）：无行 GET 返回 `pref_version=0`＋`defaults/overrides` 空对象（版本语义与 §3.11.1 两端点同型）；PUT 载荷非法（缺 `defaults/overrides` 或非 JSON 对象）拒 `PREFERENCE_INVALID`（400，与 §3.11.1 能力偏好端点共用）——`defaults/overrides` 内部结构由客户端自持（ADR-022 无契约层），云端不做平行校验。
 
-验收：REQ-MODEL-01~07 逐条判据见 design/client.md US-CLI-22~29（全部内联展开）；关键断言——在途 PATCH 409 不中断、下一轮参数生效（会话配置快照断言）、窗口压缩三规则、思考诊断与空正文错误码、经网关的参数保真回归（PoC-1 判据集纳入 CI 冒烟，每渠道关键请求组装断言）；另加两条：①**未配置用例**——思考开关未显式传值时请求体不含该字段，产品路径不得依赖厂商默认；②**记忆链档位**——一次真实 `auto_memory`/`dream` 请求体断言注入实例的 `thinking_enable=False` 生效（§9.9 末行）。
+验收：REQ-MODEL-01~07 逐条判据见 specs/client/ US-CLI-22~29（全部内联展开）；关键断言——在途 PATCH 409 不中断、下一轮参数生效（会话配置快照断言）、窗口压缩三规则、思考诊断与空正文错误码、经网关的参数保真回归（PoC-1 判据集纳入 CI 冒烟，每渠道关键请求组装断言）；另加两条：①**未配置用例**——思考开关未显式传值时请求体不含该字段，产品路径不得依赖厂商默认；②**记忆链档位**——一次真实 `auto_memory`/`dream` 请求体断言注入实例的 `thinking_enable=False` 生效（§9.9 末行）。
 
 ---
 

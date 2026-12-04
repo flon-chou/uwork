@@ -8,12 +8,12 @@
 
 **Tech Stack:** Electron 45、React 19、TypeScript 7、AntD 6.7.1、AntD X 2.10.0、TanStack Query 5、Vitest 5；Python 3.12、AgentScope 2.0.12、pytest、ruff、mypy；Java 25、Spring Boot、Maven、Flyway、MySQL 8。
 
-**Spec:** [client-ui.md](../design/client-ui.md)、[console-ui.md](../design/console-ui.md)、[software-design.md](../design/software-design/README.md)、[client.md](../specs/client/README.md)、[platform.md](../specs/platform.md)、客户端改版前审计、运营端改版前审计，以及 2026-11-29 用户裁定：系统栅格整改；默认 200K tokens；小模型取最大安全窗口；运营端不配置窗口；用户可在客户端覆盖。
+**Spec:** [client-ui.md](../design/client-ui.md)、[console-ui.md](../design/console-ui.md)、[software-design/](../design/software-design/README.md)、[client/](../specs/client/README.md)、[platform.md](../specs/platform.md)、客户端改版前审计、运营端改版前审计，以及 2026-11-29 用户裁定：系统栅格整改；默认 200K tokens；小模型取最大安全窗口；运营端不配置窗口；用户可在客户端覆盖。
 
 ## Global Constraints
 
-- 文档与代码注释一律中文；新术语先登记 `docs/design/glossary.md`。
-- 表、字段、接口、错误码先回写 `docs/design/software-design.md` 再实现；已应用 Flyway 迁移不修改，只新增 `V8__default_window_tokens.sql`。
+- 文档与代码注释一律中文；新术语先登记 `docs/specs/glossary.md`。
+- 表、字段、接口、错误码先回写 `docs/design/software-design/` 再实现；已应用 Flyway 迁移不修改，只新增 `V8__default_window_tokens.sql`。
 - 运营端视觉只走 AntD token/组件 API；不新增 CSS 文件，不在 feature 页写色值字面量、静态硬编码内联样式或 `!important`。
 - 客户端维持纸墨方向、明度单轴、实色表面；组件层零色值字面量，静态样式进入类与 token。
 - 默认窗口规则：`default_window_tokens = min(200000, floor(context_size × 0.90))`；`context_size` 未知时返回 null，不伪造默认值。
@@ -128,13 +128,13 @@
 ### Task 0: 设计回写与术语登记
 
 **Files:**
-- Modify: `docs/design/software-design.md`
-- Modify: `docs/design/client.md`
-- Modify: `docs/design/platform.md`
+- Modify: `docs/design/software-design/`
+- Modify: `docs/specs/client/`
+- Modify: `docs/specs/platform.md`
 - Modify: `docs/design/console-ui.md`
 - Modify: `docs/design/client-ui.md`
 - Modify: `docs/design/model-commercial-domain-redesign-2026-11.md`
-- Modify: `docs/design/glossary.md`
+- Modify: `docs/specs/glossary.md`
 - Modify: `docs/README.md`
 - Modify: `docs/plans/implementation-plan-2026-11.md`
 
@@ -144,7 +144,7 @@
 
 - [x] **Step 1: 回写软件设计**
 
-在 `software-design.md` 完成以下修改：
+在 `software-design/` 完成以下修改：
 
 1. §2.7.1 Flyway 表新增 `V8__default_window_tokens.sql`。
 2. `business_model_overlay` 字段清单删除 `default_window_ratio`，只保留 `model_id/is_available/default_level/updated_at`。
@@ -161,7 +161,7 @@ context_size 未知时返回 null
 
 - [x] **Step 2: 回写三端故事**
 
-- `client.md` US-CLI-24/27：默认档读取 `default_window_tokens`；客户端滑杆仍按 tokens，区间 `[max(0.30×context_size,8192),0.90×context_size]`；界面不再显示“占模型上限百分比”。
+- `client/` US-CLI-24/27：默认档读取 `default_window_tokens`；客户端滑杆仍按 tokens，区间 `[max(0.30×context_size,8192),0.90×context_size]`；界面不再显示“占模型上限百分比”。
 - `platform.md` US-PLT-06：运营端只维护上架状态、默认思考档和价格；删除默认窗口比例控件。
 - `client-ui.md`：Credits 文案统一为“积分”；补充设置标题唯一性、空态恢复、控件热区要求。
 - `console-ui.md`：新增 §4.1 栅格规则；§7.3.2 删除窗口比例，新增模型抽屉两列/2×2/独立折叠规格。
@@ -481,7 +481,7 @@ Expected: PASS。
 
 ### Task 4: 客户端模型偏好改为 tokens
 
-> **2026-11-29 执行期裁定（用户）**：窗口滑杆/运行时下限改为**混合地板** max(8192, min(0.30×context, 200000))——官方源码复核（agentscope 2.0.12 _config.py:57、_agent.py:670、_config.py:195）证实 trigger 有效域仅 (0, 0.9] 且 reserve/buffer < trigger，0.30×size 为自设产品地板、只对中小模型保留；大窗口模型地板降至出厂默认 200K，名义默认＝运行生效。已回写 software-design §9.2/§9.4 与 client.md US-CLI-24。Step 1 测试夹具 slider_bounds 按新内核输出同步为 [200000, 900000]。
+> **2026-11-29 执行期裁定（用户）**：窗口滑杆/运行时下限改为**混合地板** max(8192, min(0.30×context, 200000))——官方源码复核（agentscope 2.0.12 _config.py:57、_agent.py:670、_config.py:195）证实 trigger 有效域仅 (0, 0.9] 且 reserve/buffer < trigger，0.30×size 为自设产品地板、只对中小模型保留；大窗口模型地板降至出厂默认 200K，名义默认＝运行生效。已回写 software-design §9.2/§9.4 与 client/ US-CLI-24。Step 1 测试夹具 slider_bounds 按新内核输出同步为 [200000, 900000]。
 
 **Files:**
 - Modify: `uwork-client/frontend/src/renderer/src/api.ts`
@@ -1551,7 +1551,7 @@ Expected: PASS。
 ### Task 18: 全量回归、真实验收与报告
 
 **Files:**
-- Create: `docs/reports/verify-client-console-ui-remediation-2026-11.md`
+- Create: `docs/reports/verify-client-console-ui-remediation-2026-11.md（历史件，已清理）`
 - Modify: `docs/README.md`
 - Modify: `docs/plans/client-console-ui-systematic-remediation-2026-11.md`
 

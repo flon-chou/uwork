@@ -12,7 +12,7 @@
 - 官方符号面（钉版 2.0.12 实测）：`ChatRequest.client_builtin_tools`（`app/_router/_schema/_chat.py:40`，max_length=1，类型 `ClientBuiltinToolName`）、`AskUser`（`tool/_builtin/_ask_user.py`：`AskUserParams.questions{question,header≤12,context,options{label,description,preview},multi_select}`、`AskUserAnswer{question,selected,other}`、`AskUserMetadata{answers}`、`is_external_tool=True`、`check_permissions` 恒 ALLOW）、`ExternalExecutionResultEvent.execution_results: List[ToolResultBlock]`、`on_system_prompt`/`on_reply` middleware 面。
 
 **锚点漂移（非阻断，就地按实际处置）**：
-1. 计划 T0.2「software-design.md §4 路由表」——swd §4 实为专家团域；聊天域端点唯一登记处＝§8.14（其头部自述＋聊天窗口设计 §4 表）。answer 路由登记落 **swd §8.14 ＋ chat-window 设计 §4** 两处，口径同 resume 体态六态。
+1. 计划 T0.2「software-design/ §4 路由表」——swd §4 实为专家团域；聊天域端点唯一登记处＝§8.14（其头部自述＋聊天窗口设计 §4 表）。answer 路由登记落 **swd §8.14 ＋ chat-window 设计 §4** 两处，口径同 resume 体态六态。
 2. 计划 T4 Step 4「删 `.uw-attachment-composer-actions`」——该类在 `chat.css:321`（非 chat-composer.css）；T4 文件域本含 chat.css，落点按实际位置。
 3. 计划 T3 Step 1「哨兵增 N03」——N03 已被占用（`test_n03_chat_queue_endpoints`）；新增项改用下一个空号 **N09**（ChatRequest.client_builtin_tools 字段＋AskUser 装配分支源码断言），`test_sentinel_registry_count` 计数同步 41→42。
 
@@ -60,8 +60,8 @@
    - §13.3：hard deny 增账号 DB 两条＋Bash 子串；§13.5：text 视图语义/解析器桥接/`text_size`/工具说明与系统提示 bridging。
    - §5.3/§17：执行链行区限高 320px；组头「已工作 N 分钟」净执行口径与显示规则（<60s＝「已工作不足 1 分钟」，≥60s 向下取整分钟；运行中本地 1s tick＝内核基线＋当前段起点，终态定格）。
    - §7.2：`business_pending_reply` 增列登记；§5.4：`chat_awaiting_external` 增 AskUser 安全载荷（tool_call_id＋questions 结构，显式白名单挑选）；§10：answer 回投编排（复用锁/准入/失败分类）；§17：问答卡入链形态（四轮预留登记位兑现）＋用户气泡附件卡行/正文限高弹窗＋发送框 header 化。
-2. `docs/design/software-design.md`：§2.7 表增列与 `user_version=2` 迁移登记；§4 路由表 `POST /v1/chat/{session_id}/answer`；§8.14 附件投影契约/text 视图/hard deny；§11.6 `read_attachment` 口径同步。
-3. `docs/design/glossary.md`：新术语「文本视图」「净执行时长」登记（先查 A.5 禁用词零命中）。
+2. `docs/design/software-design/`：§2.7 表增列与 `user_version=2` 迁移登记；§4 路由表 `POST /v1/chat/{session_id}/answer`；§8.14 附件投影契约/text 视图/hard deny；§11.6 `read_attachment` 口径同步。
+3. `docs/specs/glossary.md`：新术语「文本视图」「净执行时长」登记（先查 A.5 禁用词零命中）。
 
 ## T1 内核附件域（泳道 K1：契约＋提取＋安全）
 

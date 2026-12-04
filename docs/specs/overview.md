@@ -1,6 +1,6 @@
 # 产品需求总纲（UWork）
 
-> 角色：需求总纲——产品定位、角色与权限模型、非目标、旧仓迁移专章、验收总则。**REQ 需求条目与验收判据的真源为三端用户故事 GWT**（[client.md](client/README.md) / [enterprise.md](enterprise.md) / [platform.md](platform.md)；REQ↔US 索引见 [README.md](README.md) §2，判据无删减经 ../reports/audit-prd-2026-11.md §4 逐域认证）。
+> 角色：需求总纲——产品定位、角色与权限模型、非目标、旧仓迁移专章、验收总则。**REQ 需求条目与验收判据的真源为三端用户故事 GWT**（[client/](client/README.md) / [enterprise.md](enterprise.md) / [platform.md](platform.md)；REQ↔US 索引见 [README.md](README.md) §2，判据无删减经 ../reports/audit-prd-2026-11.md §4 逐域认证）。
 > 沿革：本文件原含 §3 功能全景与 §4 需求条目表（2026-11-04 重整产物），2026-11-10 经用户裁定删除（已被三端故事覆盖），同日由 `prd.md` 更名 `overview.md`（历史报告中的 prd.md 指本文件）；**§5~§7 编号保留不复用**（外部 § 引用稳定）。术语表见 [glossary.md](glossary.md)（唯一）。
 > 编号规则：`REQ-<域>-NN`（域=ACCOUNT/BILLING/WORKSPACE/MODEL/EXPERT/CAPABILITY/ADMIN/MIGRATION/QUALITY），编号不复用不重排。
 > 优先级：**P0=MVP 必须**；**P1=GA 后第一个版本**；**P2=演进位**（只留接口位不实现）。
@@ -67,7 +67,7 @@
 | 通知中心 | **放弃** | — | 旧仓本就不存在（仅密码重置邮件+单邮箱配置），无存量无迁移 | MVP 用邮件+应用内横幅最小通知 |
 | 子 Agent 委派（旧词见 [glossary.md](glossary.md) A.4） | **继承概念** | P1（随专家团） | 官方 Team/子 Agent 模板已覆盖（OFFICIAL-18/28）；旧「内置委派角色+归因标识」经验吸收进委派档案与 reply_id 归因 | REQ-EXPERT-03 |
 | 知识库 | **个人本地库重做；云端企业库延后** | 本地 P0 / 云端企业 P2 | 本地库由 US-CLI-75/76 承载；官方知识库能力（OFFICIAL-22）复用 | 留云端企业库 seam；旧知识库表废弃不迁（data-model §4.1） |
-| 记忆 | **继承** | P0（新平台 MVP 已含） | 官方 ReMe 中间件按空间目录隔离（OFFICIAL-19） | software-design.md §workspace.md |
+| 记忆 | **继承** | P0（新平台 MVP 已含） | 官方 ReMe 中间件按空间目录隔离（OFFICIAL-19） | software-design/ §workspace.md |
 | 应用编排（旧流程编排资产） | **放弃（永不）** | — | 原需求 ⑦ 定案 | §5 非目标 |
 | 设备身份 | **重做（轻量）** | P0 | 新目录体系设备层与安装记录需要设备标识；旧表设计过重（票据/审计整套） | 软件设计 §1.3、data-model |
 | 审计 | **继承概念** | P0 最小 | 元数据级、只追加、云端对账的口径延续；旧分区与检索思路吸收 | architecture.md、data-model |
@@ -99,7 +99,7 @@
 
 ## 7. 验收总则
 
-0. 判据只引用已登记字段/事件（software-design.md § 各文档或官方事件表）；引用不存在字段视为缺陷。
+0. 判据只引用已登记字段/事件（software-design/ § 各文档或官方事件表）；引用不存在字段视为缺陷。
 1. 每个 P0 需求至少一条自动化用例；跨层链路（安装→启用→调用→计费）必须有集成用例。
 2. 所有错误路径有语义错误码；禁止 500 泛化。
 3. 「设置类」需求必须验证**生效时机**，不只验证保存成功。

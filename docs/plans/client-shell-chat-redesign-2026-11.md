@@ -3,7 +3,7 @@
 > 状态＝**16 项裁定已全部确认（2026-11-24，见 §0.2）；v1.6 已补退役矩阵、唯一真源与零旧引用门，待用户指示开工**｜参考基准＝WorkDeck 仓 `dev@265d4dd1`（client 0.5.6；本机已装的 WorkDeck.app 为 0.5.5，比仓库旧，不采用）
 > 裁定链＝2026-11-24 用户五项整改要求（①左侧导航布局参考 WorkDeck 最新版 ②主题参考 WorkDeck 方式、不再多套色系 ③会话列表样式 ④默认页改为对话窗口页 ⑤输入区支持选模型、多行文本；已选工作空间的会话不允许更改工作空间）＋同日补充「要注意使用官方能力，不要过多自研」＋新增六项问题（侧栏展开收起、无分组底部导航、计费套餐参考、残留页面报错、记住上次账号、记住登录态）＋沿用 2026-11-23 既有裁定（设置入口在左下角个人信息行；A-1 Token 重设计；A-6 Chat 模型选择按组织策略过滤；A-8 渲染层接线单列小计划）
 > 代码基线＝`main@d5f45ef`；v1.5 仅修订计划，不新增代码改动
-> 关联=[client-ui.md](../design/client-ui.md)、[client.md](../specs/client/README.md)（US-CLI-01/02/16/17/22/27/29/42/43/44/45/48/51/52/53/54/59/61/70/72/73/83/84/85）、[software-design.md](../design/software-design/README.md)（§1.4/§3.10/§5.6/§5.9/§7.1/§8.5/§8.6/§8.13/§9.3/§11.1）、[glossary.md](../specs/glossary.md) A.2.8、[implementation-plan-2026-11.md](implementation-plan-2026-11.md) §2/§5/§8、审核报告 §10
+> 关联=[client-ui.md](../design/client-ui.md)、[client/](../specs/client/README.md)（US-CLI-01/02/16/17/22/27/29/42/43/44/45/48/51/52/53/54/59/61/70/72/73/83/84/85）、[software-design/](../design/software-design/README.md)（§1.4/§3.10/§5.6/§5.9/§7.1/§8.5/§8.6/§8.13/§9.3/§11.1）、[glossary.md](../specs/glossary.md) A.2.8、[implementation-plan-2026-11.md](implementation-plan-2026-11.md) §2/§5/§8、审核报告 §10
 
 ## 0. 裁定与边界
 
@@ -12,7 +12,7 @@
 | # | 内容 |
 |---|---|
 | 裁定-1 | 外壳、会话列表、输入区、默认页、主题机制五项按 §2 目标形态整改；WorkDeck 只借结构与机制 |
-| 裁定-2 | 会话列表保留需求判据的两组结构（上组「按会话」平铺、下组「自定义空间」，均可收起，client.md:458）——WorkDeck 的单一平铺列表不照搬 |
+| 裁定-2 | 会话列表保留需求判据的两组结构（上组「按会话」平铺、下组「自定义空间」，均可收起，client/）——WorkDeck 的单一平铺列表不照搬 |
 | 裁定-3 | 色系＝纸墨（Q2）；不做「政务文书」主题化包装 |
 | 裁定-4 | 凭证红线不让步：官方凭证存储已实证明文落库（§1 D6），按 software-design §1.4／§3.10 的预定口径「禁用官方明文存储、产品层转钥匙串」处置 |
 | 裁定-5 | **官方能力优先**（用户 2026-11-24 补充）：官方框架与组件库已有的机制直接装配使用，不自研平行实现。落实点见 §0.1.1 |
@@ -92,11 +92,11 @@
 | D3 | **内核从未持有登录态** | `main/kernel.ts` 启动内核只注入密钥、数据根、云端地址，未注入 `UWORK_KERNEL_BEARER`；内核在该变量缺失时按开发形态透传计费门（`uwork-client/backend/uwork_kernel/billing_round.py:174-184`、`billing_gate.py:1-12`） | 计费门形同虚设；模型调用缺轮次标识会被云端网关拒 |
 | D4 | **发送前没有开轮** | 内核持登录态时 `POST /chat/` 无预检轮直接 409（`billing_gate.py` 入口门）；主进程 `chat:send` 直调官方 `/chat/`；前端对 `/round` 零引用。标准写法见 `test_e2e_l1b.py:432-437` | 武装后对话必然被拒 |
 | D5 | **登录态续期机制缺失，且读法分散** | 登录 access token 有效期为 15 分钟，客户端在 14 分钟进入刷新窗口（`main/auth.ts:47`）；内核在两处各自读环境变量（`billing_round.py:176`、`app.py:248`），无更新通道；软件设计未规定 | 武装后过期即失效 |
-| D6 | **官方凭证明文落库** | 探针实测：经 `POST /credential/` 写入的密钥在账号库 `accounts/<account_id>/engine.db` 里可直接读出（`strings` 命中）。红线原文 software-design.md:90、:1387；GUARDRAIL-19 要求数据根无凭证明文 | 网关令牌若照内核测试的写法建凭证，即触红线 |
+| D6 | **官方凭证明文落库** | 探针实测：经 `POST /credential/` 写入的密钥在账号库 `accounts/<account_id>/engine.db` 里可直接读出（`strings` 命中）。红线原文 software-design/、:1387；GUARDRAIL-19 要求数据根无凭证明文 | 网关令牌若照内核测试的写法建凭证，即触红线 |
 | D7 | 打开有历史的会话显示空态 | `Chat.tsx:52` 消息初值为空；无历史消息桥。官方 `GET /sessions/{id}/messages` 可用（实测 200），带游标与分页字段 | 历史会话不可回看 |
 | D8 | 历史与流重放没有衔接 | 官方流接口带 `after` 游标，不带则重放当前轮整段日志；`main/chat.ts` 打流时不带游标 | 末条回复会重复渲染；长会话只有最近 50 条 |
 | D9 | 工具请求确认与计费轮生命周期冲突 | 官方 `REQUIRE_USER_CONFIRM` 暂停后，计费中间件已封账；确认仍走 `/chat/`，入口门会 409。当前对话页也无承接面 | 通用确认卡不能直接纳入本期，需独立 HITL 计费轮设计（边界-5） |
-| D10 | 默认页是概览页 | `renderer/src/App.tsx:120` `/` 转 `/home`；「概览」在需求判据零命中，client.md:41 早已裁定默认进新会话空态 | 与裁定相反 |
+| D10 | 默认页是概览页 | `renderer/src/App.tsx:120` `/` 转 `/home`；「概览」在需求判据零命中，client/ 早已裁定默认进新会话空态 | 与裁定相反 |
 | D11 | 概览页挂着四项唯一入口 | 退出登录 `pages/Home.tsx:52-59,89-97`（全渲染层唯一）；旧数据导入引导 `:116-130`（设置页也无入口）；数据根展示 `:150-156`；工作空间页入口 `:69,110`（无自定义空间时该页不可达） | 删页前须安置 |
 | D12 | 两套色系与判据不一致 | `theme/skins.ts`、`main/settings.ts:20`；US-CLI-70:1650 写明主题包「本故事不实现，仅登记」。该皮肤机制移植自 WorkDeck（注册表、白名单、覆盖层同构） | 去掉多套色系即回到判据原位 |
 | D13 | 侧栏结构 | 实底大按钮「新会话」、会话树限高 40%、三个带小标题的导航组挤在下方（`components/shell.css`、`components/AppShell.tsx`） | 与 WorkDeck「动作在上、列表居中、目的在下」相反 |
@@ -135,7 +135,7 @@
 | `create_failed` | 建会话／绑定明确失败 | 保留消息、空间、模型与 `draftId`，允许重试 | 不丢草稿、不静默吞错；已建会话但绑定失败时重试只补绑定 |
 | `create_unknown` | 建会话请求超时或响应丢失 | 不自动重放；提示刷新会话列表，由用户决定是否重试 | 明确披露可能产生空会话，不假装幂等 |
 
-进程重启不重放未确认的 `draftId`；同一进程内重复发送必须只创建一个会话。`ensureSession` 保存 `draftId → {session_id, bind_status}`，创建成功但绑定失败时复用同一 `session_id`。T0 将该状态机登记到软件设计，并在 client.md 新增 US-CLI-83「会话草稿与首轮创建」。
+进程重启不重放未确认的 `draftId`；同一进程内重复发送必须只创建一个会话。`ensureSession` 保存 `draftId → {session_id, bind_status}`，创建成功但绑定失败时复用同一 `session_id`。T0 将该状态机登记到软件设计，并在 client/ 新增 US-CLI-83「会话草稿与首轮创建」。
 
 #### 2.1.2 内核运行时认证状态（唯一的内核改动，Q12）
 
@@ -199,7 +199,7 @@
 
 ### 2.5 默认页与新会话空态（④）
 
-- `/` 与 `/chat` 落到新会话空态：AntD X `Welcome`（一句按时段的基本问候语）加 `Prompts`（预置问题，点击只填入输入框）加居中输入卡。按 client.md:41，只此一句问候，不做问候系统、氛围层或壁纸。
+- `/` 与 `/chat` 落到新会话空态：AntD X `Welcome`（一句按时段的基本问候语）加 `Prompts`（预置问题，点击只填入输入框）加居中输入卡。按 client/，只此一句问候，不做问候系统、氛围层或壁纸。
 - 点「新会话」与 ⌘N 只回到这里，不建会话；会话在首条消息发送时创建，标题由官方自动生成（Q9）。
 - 草稿态到会话态的切换不丢首条消息（单一聊天路由元素，或把消息状态提到路由之外）。
 - 概览页移除，四项功能按 Q8 落位。
@@ -242,11 +242,11 @@
 | 文档 | 回写内容 |
 |---|---|
 | client-ui.md | §1 艺术方向去主题化：删「政务文书」表述与朱砂印的品牌职责，改写为中性的「纸墨」（暖纸表面、墨色文字、青绿主色），取值不动；§2 外壳按 §2.2 重写（含 Q6/Q13 无分组底部导航、macOS 与 Windows 差异、拖拽区、展开钮避让量、账户区用量入口）；§3 改为单套 token 加明度，删皮肤覆盖层与白名单；§5 删「概览」，按真源用语「新会话空态」登记对话页、会话列表、输入区形制（注明 `Conversations` 能力边界、`Welcome`、`Prompts`、`Sender`），设置页删外观段；新增 §2.7 登录记忆、§2.8 用量与套餐升级、§2.9 页面完整性；§7、§9 相应改写；§8「皮肤扩展流程」整节删除，改为「主题演进位（P2）」说明 |
-| software-design.md | §1.4 与 §3.10：把「实现前验证项」改写为已验证结论（官方凭证明文落库）与产品层处置，含存量网关凭证原位清成占位串；§5.6 或 §7.1 登记 `RuntimeAuthState`、`PUT /v1/kernel/auth` 的字段／校验／原子性／错误码／票据门与占位解析（含 `KERNEL_AUTH_INVALID`、`KERNEL_AUTH_UNAVAILABLE`）；§3/§11 登记账号专属网关令牌文件、原子替换、重签吊销与清理矩阵；§8.13 补登开轮端点、认证更新端点、历史与流游标语义；登记会话草稿五态与 `draftId` 边界；§8.13/§9.3 统一模型切换五结果与四呈现分支，并登记 `ROUND_MODEL_MISMATCH`；§5.3 明确组织模型策略仅作用于组织空间；§8.10 注明本期只提前迁移菜单容器；§3.11.1/§11.1 登记四个设备键：`composer.last_model_id` 为按账号键控的映射，`migration.hint_dismissed` 为本设备所有账号一次性布尔值，`sidebar.collapsed` 为设备级布尔值，`auth.last_account_email` 只存规范化邮箱；§3.2 登记登录恢复顺序、错误分类、generation 竞态与 `restore_status` 契约；§5.9 登记用量摘要只读契约与套餐内／资源包归因口径，若现有数据不足则先补聚合读模型；客户端未知路由统一 404，不回退首页 |
-| client.md | :37 信息架构树按 Q6/Q13 改写为无分组底部四项导航；US-CLI-48 改为登录后一次性引导条＋设置常驻入口；US-CLI-52/61 补账户菜单、数据根与退出登录落点；US-CLI-54 增「行菜单容器提前」；US-CLI-70/72 同步外观入口与设备设置清单；US-CLI-22 补“按账号记住默认模型并重新校验”；新增 US-CLI-83「会话草稿与首轮创建」（含 §2.1.1 五态 GWT）、US-CLI-84「登录记忆与冷启动恢复」、US-CLI-85「用量摘要与个人套餐升级」；US-CLI-29 补五结果／四呈现分支，:734 交叉引用由 46 改 45；US-CLI-42/43/44/73 补用量浮层、真实套餐卡片与订阅状态文案 |
+| software-design/ | §1.4 与 §3.10：把「实现前验证项」改写为已验证结论（官方凭证明文落库）与产品层处置，含存量网关凭证原位清成占位串；§5.6 或 §7.1 登记 `RuntimeAuthState`、`PUT /v1/kernel/auth` 的字段／校验／原子性／错误码／票据门与占位解析（含 `KERNEL_AUTH_INVALID`、`KERNEL_AUTH_UNAVAILABLE`）；§3/§11 登记账号专属网关令牌文件、原子替换、重签吊销与清理矩阵；§8.13 补登开轮端点、认证更新端点、历史与流游标语义；登记会话草稿五态与 `draftId` 边界；§8.13/§9.3 统一模型切换五结果与四呈现分支，并登记 `ROUND_MODEL_MISMATCH`；§5.3 明确组织模型策略仅作用于组织空间；§8.10 注明本期只提前迁移菜单容器；§3.11.1/§11.1 登记四个设备键：`composer.last_model_id` 为按账号键控的映射，`migration.hint_dismissed` 为本设备所有账号一次性布尔值，`sidebar.collapsed` 为设备级布尔值，`auth.last_account_email` 只存规范化邮箱；§3.2 登记登录恢复顺序、错误分类、generation 竞态与 `restore_status` 契约；§5.9 登记用量摘要只读契约与套餐内／资源包归因口径，若现有数据不足则先补聚合读模型；客户端未知路由统一 404，不回退首页 |
+| client/ | :37 信息架构树按 Q6/Q13 改写为无分组底部四项导航；US-CLI-48 改为登录后一次性引导条＋设置常驻入口；US-CLI-52/61 补账户菜单、数据根与退出登录落点；US-CLI-54 增「行菜单容器提前」；US-CLI-70/72 同步外观入口与设备设置清单；US-CLI-22 补“按账号记住默认模型并重新校验”；新增 US-CLI-83「会话草稿与首轮创建」（含 §2.1.1 五态 GWT）、US-CLI-84「登录记忆与冷启动恢复」、US-CLI-85「用量摘要与个人套餐升级」；US-CLI-29 补五结果／四呈现分支，:734 交叉引用由 46 改 45；US-CLI-42/43/44/73 补用量浮层、真实套餐卡片与订阅状态文案 |
 | glossary.md | A.2.8「外观」去掉皮肤轴表述；「皮肤」条改为 P2 演进位登记；新增或保留「纸墨」作为艺术方向定义；统一「账号」标准词。回写时避开术语表登记的禁用同义词 |
 | implementation-plan-2026-11.md | §5 P1 表为 US-CLI-54 留「容器部分提前」痕；登记“HITL 工具确认与计费轮生命周期”后续整改及其独立设计前置；统一阶段 5 内核预算口径，消除 3500/9600 双值；Q12 若上调预算，§2 同步 |
-| docs/design/README.md | :28 对 client-ui.md 的描述同步 |
+| docs/specs/README.md | :28 对 client-ui.md 的描述同步 |
 | 审核报告 | §10 增补勘误：对话链路在前端半边未接通，阶段 5 相关「通过」结论对前端不成立；关联引用由 §12 改 §10 |
 
 ### 3.1 退役矩阵（零双轨契约）
@@ -484,7 +484,7 @@
 - 零双轨门：`node scripts/client-retirement-check.mjs` 通过；`routes.ts` 之外零路由声明；Chat、会话 IPC、导航、主题、登录恢复与套餐购买均无旧符号或第二入口。
 - 更新预览桩 `preview/main.tsx`：补新桥成员、改用真实帧形状；`pnpm exec vite --config preview/vite.config.ts --port 5297 --strictPort`（5199 可能被占用）。
 - 亮暗两档全页截图入 `docs/reports/assets/client-shell-chat-redesign-2026-11/`；DOM 对比度审计脚本入库为 `scripts/dom-audit.js`。
-- 收尾门：`make check`、`node scripts/client-retirement-check.mjs`、`pnpm smoke:kernel`；收尾报告 `docs/reports/verify-client-shell-chat-redesign-2026-11.md`；`docs/README.md` 加索引。
+- 收尾门：`make check`、`node scripts/client-retirement-check.mjs`、`pnpm smoke:kernel`；收尾报告 `docs/reports/verify-client-shell-chat-redesign-2026-11.md（历史件，已清理）`；`docs/README.md` 加索引。
 
 执行记录（2026-11-24）：`make check` 通过（内核 313、客户端 252、console 132、云端无失败退出）；零双轨门与 `smoke:kernel` 通过；`test_e2e_l1b.py` 通过；身份冒烟驱动器通过；预览桩补齐新桥与真实帧形状；`scripts/dom-audit.js` 完成 9 条路由亮暗截图、对比度与控制台审计，0 违规。**Electron 真实窗口逐键聊天冒烟未执行**，不作为通过证据，已在收尾报告列为阻断待补。
 

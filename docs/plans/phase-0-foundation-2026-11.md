@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.12 + uv 0.12（kernel）；Electron + electron-vite + TypeScript strict（client 最小壳）；Java 25（本机 JDK 26 按 release 25 编译）+ Spring Boot 4.1 + Maven 3.9（cloud 最小工程）；python3 + rg（护栏脚本）。
 
-**Spec:** [implementation-plan-2026-11.md](implementation-plan-2026-11.md) 阶段 0；[architecture.md](../design/architecture.md) §8/§13；[software-design.md](../design/software-design/README.md) 目录与表登记（阶段 1 才落地，本阶段不建）。
+**Spec:** [implementation-plan-2026-11.md](implementation-plan-2026-11.md) 阶段 0；[architecture.md](../design/architecture.md) §8/§13；[software-design/](../design/software-design/README.md) 目录与表登记（阶段 1 才落地，本阶段不建）。
 
 ## 实测事实（2026-11-18 探针环境实证，执行者可直接依赖）
 
@@ -96,8 +96,8 @@ trim_trailing_whitespace = false
 
 以通用「专家工作台」为底座、主聚焦政务文档整理的桌面 Agent 平台。
 
-- 需求：[docs/design/](docs/design/README.md)
-- 设计：[docs/design/](docs/design/README.md)
+- 需求：[docs/design/](docs/specs/README.md)
+- 设计：[docs/design/](docs/specs/README.md)
 - 实施计划：[docs/plans/implementation-plan-2026-11.md](docs/plans/implementation-plan-2026-11.md)
 ```
 
@@ -987,7 +987,7 @@ git commit -m "build(cloud): Spring Boot 最小工程与 RFC 9457 错误体基�
 
 **Files:**
 - Create: `scripts/guardrails/terms.py`、`scripts/guardrails/doc-links.py`、`scripts/guardrails/dep-direction.py`、`scripts/hooks/commit-msg`、`Makefile`
-- Modify: `docs/design/glossary.md`（A.5 允许区两处）
+- Modify: `docs/specs/glossary.md`（A.5 允许区两处）
 
 **Interfaces:**
 - Produces: `make guardrails`（GUARDRAIL-01 由钩子承载）、`make check` 一键全查；`git config core.hooksPath scripts/hooks`（bootstrap 一次）。
@@ -1002,7 +1002,7 @@ git commit -m "build(cloud): Spring Boot 最小工程与 RFC 9457 错误体基�
 #!/usr/bin/env python3
 """GUARDRAIL-06 术语扫描：glossary A.5 禁用词在活文档与代码零命中。
 
-允许区按 A.5：glossary.md 全文（A.4/A.5 自身）、overview.md §6、software-design.md §2.5。
+允许区按 A.5：glossary.md 全文（A.4/A.5 自身）、overview.md §6、software-design/ §2.5。
 docs/reports/ 为冻结过程证据，不在扫描面。A.5 原文为固定字符串口径，扫描面扩至代码后
 旧表前缀类按标识符边界匹配（避免 code_/node_ 类误报）；auto_renew/auto_memory/auto_dream
 为已登记字段名豁免（README §6.1「官方字段名必要引用除外」）。
@@ -1037,10 +1037,10 @@ SCAN_ROOTS = [
     "docs/requirements", "docs/design", "docs/plans", "README.md",
     "uwork-client/backend/uwork_kernel", "uwork-client/frontend/src", "uwork-server/src", "uwork-console",
 ]
-SKIP_FILES = {Path("docs/design/glossary.md")}
+SKIP_FILES = {Path("docs/specs/glossary.md")}
 SECTION_ALLOWS = {
-    Path("docs/design/overview.md"): r"^## 6\. ",
-    Path("docs/design/software-design.md"): r"^## 2\.5 ",
+    Path("docs/specs/overview.md"): r"^## 6\. ",
+    Path("docs/design/software-design/"): r"^## 2\.5 ",
 }
 SIBLING_HEADING = re.compile(r"^## ")
 TEXT_SUFFIXES = {
@@ -1280,15 +1280,15 @@ check: guardrails kernel-test kernel-lint client-check cloud-test
 
 - [x] **Step 4: glossary A.5 允许区修正（两处）**
 
-`docs/design/glossary.md` A.5 列表：
+`docs/specs/glossary.md` A.5 列表：
 
 旧（第 3 行）：
 ```
-3. software-design.md §4 旧表处置总表（原 data-model §4「旧表映射总表」）；
+3. software-design/ §4 旧表处置总表（原 data-model §4「旧表映射总表」）；
 ```
 新：
 ```
-3. software-design.md §2.5 旧表映射总表（原 data-model §4，并入软件设计后节号为 §2.5）；
+3. software-design/ §2.5 旧表映射总表（原 data-model §4，并入软件设计后节号为 §2.5）；
 ```
 
 末尾追加：
@@ -1308,7 +1308,7 @@ Expected: 四项护栏通过 + kernel 测试/静态检查 + client typecheck + c
 - [x] **Step 6: 提交**
 
 ```bash
-git add scripts/ Makefile docs/design/glossary.md
+git add scripts/ Makefile docs/specs/glossary.md
 git commit -m "chore: 本机护栏脚本、提交钩子与 glossary 允许区修正"
 ```
 
@@ -1317,7 +1317,7 @@ git commit -m "chore: 本机护栏脚本、提交钩子与 glossary 允许区修
 ### Task 8: 红验收口与验证报告
 
 **Files:**
-- Create: `docs/reports/verify-foundation-phase0-2026-11.md`
+- Create: `docs/reports/verify-foundation-phase0-2026-11.md（历史件，已清理）`
 
 **Interfaces:** 产出阶段 0 验收门证据（总纲 §3 阶段 0 行）；报告命名按 docs/README「类型-主题-YYYY-MM」。
 
@@ -1356,7 +1356,7 @@ Expected: 全绿 + `SMOKE_PASS agentscope=2.0.12`。
 
 - [x] **Step 3: 写验证报告**
 
-`docs/reports/verify-foundation-phase0-2026-11.md` 按以下结构（全部填实测值，不留占位）：
+`docs/reports/verify-foundation-phase0-2026-11.md（历史件，已清理）` 按以下结构（全部填实测值，不留占位）：
 
 ```markdown
 # 阶段 0 工程底座验证报告（2026-11）
@@ -1388,7 +1388,7 @@ uvicorn 端口随机分配，并行跑测试套件需注意端口隔离）
 - [x] **Step 4: 提交**
 
 ```bash
-git add docs/reports/verify-foundation-phase0-2026-11.md
+git add docs/reports/verify-foundation-phase0-2026-11.md（历史件，已清理）
 git commit -m "docs: 阶段 0 红验与验证报告"
 ```
 

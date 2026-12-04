@@ -1,6 +1,6 @@
 # UWork 内核框架选型调研报告（2026-11）
 
-> 元信息：日期=2026-11-11｜类型=调研报告（证据级）｜状态=**v3 增量（2026-11-11）：调研分析交付物，方向未拍板**；本报告只做证据级对比，不改任何架构基线文档（architecture.md / software-design.md 仍以 AgentScope 为基线）
+> 元信息：日期=2026-11-11｜类型=调研报告（证据级）｜状态=**v3 增量（2026-11-11）：调研分析交付物，方向未拍板**；本报告只做证据级对比，不改任何架构基线文档（architecture.md / software-design/ 仍以 AgentScope 为基线）
 > 重整说明：经用户裁定（2026-11-11），全文移除 Claude Agent SDK 与 OpenAI Agents SDK 的全部评估内容（表格列、方案、证据条目、OQ 项均删），结论编号重排；本版为唯一有效版本，此前零散修订作废。
 > 调研触发：用户提出重新评估内核框架（旧产品 WorkDeck 用 AgentScope，UWork 继承同栈），点名候选 DeepSeek Harness、CoworkOS、LangChain、CoWork-OS、Qwen Code；动因两条：①客户端 TS，希望内核语言统一；②被 DeepSeek Harness「一切皆插件」吸引。不考虑旧产品兼容。
 > 调研方法（分批并行，均证据级）：① dsh 全仓 shallow clone 源码级取证（两路侦察：能力面 12 问 + 模型层/协议/桌面形态 10 问）；② CoWork-OS 全仓源码级取证（两路侦察，2026-11-11 补证轮）；③ Mastra 全仓源码级补证（2026-11-11）；④ AgentScope Java 2.0 应用骨架调研（官方文档+源码）；⑤ qwen-code 全仓源码级取证（两路侦察，含 v1.0.0-preview tag 核查）；⑥ LangChain/LangGraph、Microsoft Agent Framework、CrewAI 官方文档级横扫（未做源码级，见 §8 OQ-2）。

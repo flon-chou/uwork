@@ -10,14 +10,14 @@
 
 **Spec:**
 - `docs/design/console-ui.md` §5、§7、§11
-- `docs/design/software-design.md` §2.7.1、§6.5.4、§6.5.5、§6.9、§7.13
-- `docs/design/platform.md` US-PLT-05、US-PLT-11、US-PLT-19
-- `docs/design/glossary.md` A.2.8
+- `docs/design/software-design/` §2.7.1、§6.5.4、§6.5.5、§6.9、§7.13
+- `docs/specs/platform.md` US-PLT-05、US-PLT-11、US-PLT-19
+- `docs/specs/glossary.md` A.2.8
 
 ## Global Constraints
 
-- 文档与代码注释一律中文；新增术语先登记 `docs/design/glossary.md`。
-- 表、字段、接口、错误码只登记在 `docs/design/software-design.md`；改表新增 Flyway 迁移，不修改已应用迁移。
+- 文档与代码注释一律中文；新增术语先登记 `docs/specs/glossary.md`。
+- 表、字段、接口、错误码只登记在 `docs/design/software-design/`；改表新增 Flyway 迁移，不修改已应用迁移。
 - 凭证不明文回显，不进入日志、审计metadata 或导出；留空编辑不误清空。
 - 管理面前端不平行手搓后端 mock 契约；集成测试直调真实接口。
 - 原生 JSON 只作高级逃生口，默认配置面必须使用强类型结构化控件。
@@ -574,8 +574,8 @@ Expected: 通过。
 
 **Files:**
 - Modify: `docs/design/console-ui.md` §11 验收记录
-- Modify: `docs/design/software-design.md` §6.5、§7.13 实施回写
-- Modify: `docs/design/platform.md` US-PLT-05、US-PLT-19 验证结论
+- Modify: `docs/design/software-design/` §6.5、§7.13 实施回写
+- Modify: `docs/specs/platform.md` US-PLT-05、US-PLT-19 验证结论
 - Modify: `docs/plans/config-domain-remediation-2026-11.md` 勾选完成项
 
 **Interfaces:**

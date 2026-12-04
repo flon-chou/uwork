@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - 文档与代码注释一律中文。
-- 表、字段、接口、错误码唯一登记在 `docs/design/software-design.md`；新增先登记再实现。
+- 表、字段、接口、错误码唯一登记在 `docs/design/software-design/`；新增先登记再实现。
 - Flyway 迁移链是库结构唯一真源；已应用迁移不修改；本轮新增 `V9__model_display_name.sql`。
 - 接口无契约层；后端实现为真源，客户端/内核自持类型，不手搓平行 mock 契约夹具。
 - 错误体统一 RFC 9457；成功响应直接返回资源 JSON。
@@ -31,8 +31,8 @@
 
 | 文件 | 职责 |
 |---|---|
-| `docs/design/software-design.md` | 回写参考价、显示名字段、接口与配置键删除 |
-| `docs/design/client.md` / `platform.md` / `console-ui.md` / `client-ui.md` | 回写三端故事与 UI 口径 |
+| `docs/design/software-design/` | 回写参考价、显示名字段、接口与配置键删除 |
+| `docs/specs/client/` / `platform.md` / `console-ui.md` / `client-ui.md` | 回写三端故事与 UI 口径 |
 | `uwork-server/src/main/resources/db/migration/V9__model_display_name.sql` | 新增 overlay 显示名覆盖列 |
 | `uwork-server/src/main/java/com/uwork/server/pricing/ReferencePriceMaterializer.java` | 绝对参考结构单价纯函数 |
 | `uwork-server/src/main/java/com/uwork/server/gateway/ModelDisplayName.java` | 模型 ID 自动显示名纯函数 |
@@ -57,13 +57,13 @@
 ### Task 0: 设计真源回写
 
 **Files:**
-- Modify: `docs/design/software-design.md`
-- Modify: `docs/design/client.md`
-- Modify: `docs/design/platform.md`
+- Modify: `docs/design/software-design/`
+- Modify: `docs/specs/client/`
+- Modify: `docs/specs/platform.md`
 - Modify: `docs/design/console-ui.md`
 - Modify: `docs/design/client-ui.md`
-- Modify: `docs/design/glossary.md`
-- Modify: `docs/design/README.md`
+- Modify: `docs/specs/glossary.md`
+- Modify: `docs/specs/README.md`
 
 **Interfaces:**
 - Consumes: 已批准设计 §9 回写清单。
@@ -71,7 +71,7 @@
 
 - [ ] **Step 1: 回写 software-design 价格口径**
 
-在 `software-design.md` §5.2.2 将相对倍率定义替换为：
+在 `software-design/` §5.2.2 将相对倍率定义替换为：
 
 ```markdown
 ### 5.2.2 用户口径「参考结构单价」（全平台唯一口径）
@@ -93,7 +93,7 @@
 
 - [ ] **Step 2: 回写表与接口登记**
 
-在 `software-design.md` §2.7.1 `business_model_overlay` 登记：
+在 `software-design/` §2.7.1 `business_model_overlay` 登记：
 
 ```sql
 display_name VARCHAR(96) NULL  -- 运营覆盖显示名；NULL＝按 model_id 自动命名（V9）
@@ -103,7 +103,7 @@ display_name VARCHAR(96) NULL  -- 运营覆盖显示名；NULL＝按 model_id �
 
 - [ ] **Step 3: 回写三端故事与 UI**
 
-- `client.md` US-CLI-45：标题与判据从“模型倍率”改为“模型参考价”；`x.x×` 改为积分/千 token；缺价文案“价格未配置”。
+- `client/` US-CLI-45：标题与判据从“模型倍率”改为“模型参考价”；`x.x×` 改为积分/千 token；缺价文案“价格未配置”。
 - `platform.md` US-PLT-06/07：模型配置增加显示名编辑；倍率只读改为参考价只读。
 - `console-ui.md` 模型配置页：显示名输入、参考价、分时价新增表单默认收起。
 - `client-ui.md` 模型选择器/偏好页：参考价悬浮与详情。
@@ -117,7 +117,7 @@ Expected: GUARDRAIL-12 与 GUARDRAIL-06 通过。
 - [ ] **Step 5: 提交（需用户授权）**
 
 ```bash
-git add docs/design/software-design.md docs/design/client.md docs/design/platform.md docs/design/console-ui.md docs/design/client-ui.md docs/design/glossary.md docs/design/README.md docs/design/model-pricing-display-simplification-2026-11.md
+git add docs/design/software-design/ docs/specs/client/ docs/specs/platform.md docs/design/console-ui.md docs/design/client-ui.md docs/specs/glossary.md docs/specs/README.md docs/design/model-pricing-display-simplification-2026-11.md
 git commit -m "docs(design): 回写模型参考价与显示名简化口径"
 ```
 
@@ -988,10 +988,10 @@ Expected: 顶层无 `base_model_id`；`qwen3.8-flash` 行无 `ratio`，`referenc
 
 - [ ] **Step 5: 提交验证证据（需用户授权）**
 
-如产生报告，放 `docs/reports/verify-model-pricing-display-simplification-2026-11.md`，命名与链接遵守文档纪律。
+如产生报告，放 `docs/reports/verify-model-pricing-display-simplification-2026-11.md（历史件，已清理）`，命名与链接遵守文档纪律。
 
 ```bash
-git add docs/reports/verify-model-pricing-display-simplification-2026-11.md
+git add docs/reports/verify-model-pricing-display-simplification-2026-11.md（历史件，已清理）
 git commit -m "docs(reports): 模型参考价与显示名简化验证证据"
 ```
 

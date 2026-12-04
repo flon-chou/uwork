@@ -11,16 +11,16 @@
 1. `AGENTS.md`：仓库纪律、命令、文档与提交规则。
 2. `docs/plans/client-workspace-settings-center-2026-11.md`：**实施真源**，按 T0→T13 顺序执行，不要跳任务或反向消费接口。
 3. `docs/design/client-ui.md` v1.7：视觉与交互真源。
-4. `docs/design/client.md`：重点读 US-CLI-11/12/16/21/22/29/70/72/86。
-5. `docs/design/software-design.md`：重点读 §2.7.2、§8.2、§8.6、§8.13、§9.2、§9.7、§11.15。
+4. `docs/specs/client/`：重点读 US-CLI-11/12/16/21/22/29/70/72/86。
+5. `docs/design/software-design/`：重点读 §2.7.2、§8.2、§8.6、§8.13、§9.2、§9.7、§11.15。
 6. `docs/design/architecture.md` §9 与 ADR-004：内核预算 9,650、单文件 400。
 
 ### 2. 当前工作区状态与安全边界
 
 - 当前分支 `main`；有 4 份未提交文档改动：
   - `docs/design/client-ui.md`
-  - `docs/design/client.md`
-  - `docs/design/software-design.md`
+  - `docs/specs/client/`
+  - `docs/design/software-design/`
   - `docs/plans/client-workspace-settings-center-2026-11.md`（未跟踪）
 - 先跑 `git status --short` 并记录；**不得丢弃、覆盖或清理这些改动**。
 - 开始改代码前，询问用户是否允许在 `main` 当前工作区原位实施。
@@ -70,4 +70,4 @@
 - 设置中心为三组六页，外观入口唯一，记忆与工作空间维护页可操作。
 - 工作空间弹层支持搜索、不指定、失效置灰、重命名、管理；新建支持系统目录、名称、图标、颜色与内联确认。
 - `make check`、零双轨门、内核预算门全绿；真实应用七步有证据。
-- 收尾写 `docs/reports/verify-client-workspace-settings-center-2026-11.md` 并更新 `docs/README.md` 索引；最终向用户报告改动文件、验证输出、截图、遗留阻断与所有裁定。
+- 收尾写 `docs/reports/verify-client-workspace-settings-center-2026-11.md（历史件，已清理）` 并更新 `docs/README.md` 索引；最终向用户报告改动文件、验证输出、截图、遗留阻断与所有裁定。

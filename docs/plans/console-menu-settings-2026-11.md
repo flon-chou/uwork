@@ -41,7 +41,7 @@ T0 → T1 → T2 → T3 → T4 → T5（线性；T3 与 T4 可并行）。
 
 **Files:**
 - Modify: `docs/design/console-ui.md`（§5.2、§5.5、§5.7、§7）
-- Modify: `docs/design/platform.md`（登录配置与邮件服务故事里的页面名称）
+- Modify: `docs/specs/platform.md`（登录配置与邮件服务故事里的页面名称）
 
 - [ ] **Step 1: 回写 console-ui.md**
 

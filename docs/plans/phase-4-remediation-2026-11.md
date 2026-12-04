@@ -9,7 +9,7 @@
 
 **Tech Stack:** 沿用总纲 §2 钉版（Java 25/Spring Boot/JDBC/MySQL、React 19＋antd 6＋Vite、Electron 三层、AgentScope 2.0.12 不动）；不引入新依赖。
 
-**Spec:** [software-design.md](../design/software-design/README.md)（§5.3/§5.9/§5.12/§7.4/§7.8/§7.11 登记为真源，R0 先回写）；[enterprise.md](../specs/enterprise.md) §3.1/§3.2（席位判据：md:115「席位已满→邀请拒」＋§7.11「pending 不占席」）；[console-ui.md](../design/console-ui.md) §6（状态注册表单源）；[AGENTS.md](../../AGENTS.md)；[阶段 4 计划](phase-4-enterprise-2026-11.md)（P-3/P-6/P-10/P-11/P-12 原裁定不推翻）。
+**Spec:** [software-design/](../design/software-design/README.md)（§5.3/§5.9/§5.12/§7.4/§7.8/§7.11 登记为真源，R0 先回写）；[enterprise.md](../specs/enterprise.md) §3.1/§3.2（席位判据：md:115「席位已满→邀请拒」＋§7.11「pending 不占席」）；[console-ui.md](../design/console-ui.md) §6（状态注册表单源）；[AGENTS.md](../../AGENTS.md)；[阶段 4 计划](phase-4-enterprise-2026-11.md)（P-3/P-6/P-10/P-11/P-12 原裁定不推翻）。
 
 ## 1. 发现清单与根因归组（判据真源）
 
@@ -75,7 +75,7 @@ R0 → R1 ∥ R2 → R5；R0 → R3 ∥ R4 → R5
 
 ### R0/T01 登记回写与错误码（铁律先行）
 
-**修改文件**：docs/design/software-design.md（§5.3/§5.12/§7.4.4/§7.4.6/§7.8）、docs/design/console-ui.md（§6.1）、uwork-server/src/main/java/com/uwork/server/api/ApiError.java。
+**修改文件**：docs/design/software-design/（§5.3/§5.12/§7.4.4/§7.4.6/§7.8）、docs/design/console-ui.md（§6.1）、uwork-server/src/main/java/com/uwork/server/api/ApiError.java。
 
 - [x] §5.12 回写四条：①business_key 未决语义（P-R1 全文：回读仅 created、终态释放键含 `#订单ID` 改写式、conflict 未处置保留键、DuplicateKeyException 回读）；②回调金额比对（验签后金额与订单应付不等→payment_conflict 原因「金额不符」，不入账）；③回调状态机（仅 created 可入账；paid/payment_conflict/closed 幂等 ack 不重跑履约；人工处置=终态 closed 不得复活）；④催缴在途单超时（当日窗口内未支付→closed 并计入尝试次数）＋催缴通知文案口径（引导控制台完成支付，不宣称已扣款——P-R6）。
 - [x] §5.3 回写：GET subscription 空态语义——存在 canceled 行→返回最新行（含 status/period_end，前端渲染存续态与续费引导）；无任何订阅行→404 `ORG_SUBSCRIPTION_NOT_FOUND`；错误码随登记节登记。
@@ -266,7 +266,7 @@ make client-check && pnpm --dir uwork-client/frontend smoke:identity
 
 ### R5/T18 整改验证报告
 
-- [x] docs/reports/verify-phase4-remediation-2026-11.md：逐 F 编号修复证据（红→绿）、全量门真实退出码、走查证据、F-23 注记（阶段 4 报告 IT 文件数勘误：实际 62，不回改历史报告）。
+- [x] docs/reports/verify-phase4-remediation-2026-11.md（历史件，已清理）：逐 F 编号修复证据（红→绿）、全量门真实退出码、走查证据、F-23 注记（阶段 4 报告 IT 文件数勘误：实际 62，不回改历史报告）。
 
 ### R5/T19 仓库清理（F-22；用户裁定全部清理）
 

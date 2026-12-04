@@ -173,7 +173,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 自研（属 SELFBUILD-08 口径）：`spaces.py`（SpaceWorkspaceManager + 空间/文件夹/默认空间/迁移 ≈300 行）、偏好中间件内注入段（≈60 行）、记忆注册表（≈40 行）、ASGI 过滤器（≈30 行）、KB 句柄注册表与中间件挂接（`knowledge_base.py` ≈60 行，2026-11-10 同步轮增补，§8.12），合计 ≈490 行。**不做**：cwd 覆写、自研路径守卫、自研记忆引擎、自研 RAG 管线/向量库适配、文件同步、每轮新建记忆实例。
 
-验收：REQ-WORKSPACE-01~11 逐条判据见 design/client.md US-CLI-11~21（全部内联展开）。
+验收：REQ-WORKSPACE-01~11 逐条判据见 specs/client/ US-CLI-11~21（全部内联展开）。
 
 ---
 

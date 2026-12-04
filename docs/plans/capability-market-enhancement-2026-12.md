@@ -4,7 +4,7 @@
 > **Goal:** 落地能力市场八项完善（同步图标/缺省样式/删除/Skill 编辑/图标上传/MCP 认证声明/客户端 UI/全生命周期装配链），D1–D12 已拍板（推荐默认全采纳）。
 > **Architecture:** 设计登记已回写正文（先登记再实现成立）；本计划按需求 §11 分五泳道 C1/A/B/C2/D，文件域互斥见 §2；key_ref 契约修复与装配接线同落点归 C1。
 > **Tech Stack:** uwork-server（Java 25 · Spring Boot · Flyway · Hutool）；uwork-console（React · TS · Vite · antd 6 · vitest）；uwork-client/frontend（Electron 三层 · TS）；uwork-client/backend（Python 3.12 · uv · AgentScope 2.0.12 钉版 · pytest · ruff · mypy strict）。
-> **Spec:** 需求真源 capability-market-enhancement-2026-12.md（§10 裁决/§11 分组/§12 回写）；设计真源 [software-design.md](../design/software-design/README.md) §2.6/§2.7.1(V15)/§3.2/§3.3.1/§3.10/§3.17/§3.18、[console-ui.md](../design/console-ui.md) §6/§7.4/UI-15、[client-ui.md](../design/client-ui.md) §5/§6.3、[platform.md](../specs/platform.md) US-PLT-02/03、[client.md](../specs/client/README.md) US-CLI-35~41。前序体裁参考 [capability-market-agentcore-port-2026-12.md](capability-market-agentcore-port-2026-12.md)。
+> **Spec:** 需求真源 capability-market-enhancement-2026-12.md（§10 裁决/§11 分组/§12 回写）；设计真源 [software-design/](../design/software-design/README.md) §2.6/§2.7.1(V15)/§3.2/§3.3.1/§3.10/§3.17/§3.18、[console-ui.md](../design/console-ui.md) §6/§7.4/UI-15、[client-ui.md](../design/client-ui.md) §5/§6.3、[platform.md](../specs/platform.md) US-PLT-02/03、[client/](../specs/client/README.md) US-CLI-35~41。前序体裁参考 [capability-market-agentcore-port-2026-12.md](capability-market-agentcore-port-2026-12.md)。
 
 ## Global Constraints
 
@@ -152,7 +152,7 @@
 - [ ] 合入后 main 终门：`make cloud-test`＋`make console-check`＋`make client-check`＋`make kernel-test`＋`make kernel-lint`＋`make guardrails` 全绿。
 - [ ] 浏览器/真机走查：管理端三 Tab 空态/删除/编辑器文件管理/动作条/MCP 认证表单/图标上传；客户端市场图标/详情/反馈＋我的能力授权三态/卸载影响面；亮暗×壁纸。
 - [ ] 跨域一致性：key_ref 映射服务端生成×内核解析共锚测试；装配下一轮生效红验（运行中安装/启用/停用不重启）；凭证零明文扫描。
-- [ ] 验收报告落 docs/reports/verify-capability-market-enhancement-2026-12.md（实施期）。
+- [ ] 验收报告落 docs/reports/verify-capability-market-enhancement-2026-12.md（历史件，已清理）（实施期）。
 
 ## 9 执行机制建议（供负责人拍板）
 

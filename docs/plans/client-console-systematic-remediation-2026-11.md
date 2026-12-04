@@ -10,18 +10,18 @@
 **Tech Stack:** Electron 45、React 19、AntD 6.7.1、AntD X 2.10.0、TanStack Query 5、Vitest 5；Python 3.12、FastAPI、AgentScope 2.0.12（钉版）；Java 25、Spring Boot 4.1、MySQL 8、Flyway。
 
 **Spec:**
-- `docs/design/client-ui.md`、`docs/design/client.md`
-- `docs/design/console-ui.md`、`docs/design/platform.md`
-- `docs/design/software-design.md` §2.7.2、§8.13、§9.2、§9.4
-- `docs/design/glossary.md`
-- 前序证据：`docs/reports/verify-client-workspace-settings-center-2026-11.md`
+- `docs/design/client-ui.md`、`docs/specs/client/`
+- `docs/design/console-ui.md`、`docs/specs/platform.md`
+- `docs/design/software-design/` §2.7.2、§8.13、§9.2、§9.4
+- `docs/specs/glossary.md`
+- 前序证据：`docs/reports/verify-client-workspace-settings-center-2026-11.md（历史件，已清理）`
 
 ## Global Constraints
 
 - 文档与代码注释一律中文；修改当前口径直接回写需求与设计正文，不叠加平行修订稿。
-- 新术语先登记 `docs/design/glossary.md`；界面文案禁止出现 `§`、`US-*`、`REQ-*`、`D-*`、`Q-*`、`P-*` 等内部编号。
+- 新术语先登记 `docs/specs/glossary.md`；界面文案禁止出现 `§`、`US-*`、`REQ-*`、`D-*`、`Q-*`、`P-*` 等内部编号。
 - AgentScope 严格钉版 2.0.12；禁止导入官方私有模块、禁止 monkeypatch。
-- 渲染层禁止导入 electron；新增 IPC 必须先登记 `software-design.md`，且只经 preload 白名单暴露。
+- 渲染层禁止导入 electron；新增 IPC 必须先登记 `software-design/`，且只经 preload 白名单暴露。
 - 本地库改表仍按开发期“改 `local_schema.sql` 并重建库”执行；已有账号库的备份、移动、重建必须由用户明确授权，计划本身不授权删库或改库。
 - 云端表结构只改 Flyway 新迁移；本计划默认不改云端表结构。
 - 管理端沿用 AntD token 单源；结构性布局样式可写入 `global.css`，业务页不得新增平行主题或硬编码色值。
@@ -90,7 +90,7 @@ T1 只增加“结构不兼容时明确失败”的保护，不自动迁移、�
 | 共享卡片标题 | `uwork-client/frontend/src/renderer/src/components/ui/CardTitleButton.tsx`、`components/ui/ui.css` | 替换未定义的原生按钮类 |
 | 文案与占位页 | `FolderPanel.tsx`、`DefinitionEditor.tsx`、`PolicyPage.tsx`、`IneffectivenessPage.tsx`、`OverviewPage.tsx`、`App.tsx` | 清理内部编号；删除审计占位路由 |
 | 视觉 token | 客户端 `theme/tokens.css`、`theme/solids.ts`；控制台 `theme/tokens.ts`、`theme/presets.ts` | 字重、间距、环境色阴影单源 |
-| 设计真源 | `docs/design/client-ui.md`、`client.md`、`console-ui.md`、`platform.md`、`software-design.md`、`glossary.md`、`docs/README.md` | 先登记口径、错误码与验收判据 |
+| 设计真源 | `docs/design/client-ui.md`、`client/`、`console-ui.md`、`platform.md`、`software-design/`、`glossary.md`、`docs/README.md` | 先登记口径、错误码与验收判据 |
 
 ---
 
@@ -100,11 +100,11 @@ T1 只增加“结构不兼容时明确失败”的保护，不自动迁移、�
 
 **Files:**
 - Modify: `docs/design/client-ui.md`
-- Modify: `docs/design/client.md`
+- Modify: `docs/specs/client/`
 - Modify: `docs/design/console-ui.md`
-- Modify: `docs/design/platform.md`
-- Modify: `docs/design/software-design.md`
-- Modify: `docs/design/glossary.md`
+- Modify: `docs/specs/platform.md`
+- Modify: `docs/design/software-design/`
+- Modify: `docs/specs/glossary.md`
 - Modify: `docs/README.md`
 
 **Interfaces:**
@@ -113,12 +113,12 @@ T1 只增加“结构不兼容时明确失败”的保护，不自动迁移、�
 
 - [x] **Step 1: 回写客户端口径**
   - `client-ui.md`：展开按钮为顶栏纯图标、无边框/投影且必须 `no-drag`；套餐页删除价格表与精算器；已安装管理统一到 `/library`“我的能力”；市场页只保留安装状态徽标。
-  - `client.md`：US-CLI-35 的已安装管理跳转改为“我的能力”；US-CLI-45 删除计费页价格表/精算器入口，仅保留模型选择器与模型偏好页倍率详情；US-CLI-22 明确 `overlay_available=false` 时不可选、不可发送。
+  - `client/`：US-CLI-35 的已安装管理跳转改为“我的能力”；US-CLI-45 删除计费页价格表/精算器入口，仅保留模型选择器与模型偏好页倍率详情；US-CLI-22 明确 `overlay_available=false` 时不可选、不可发送。
 - [x] **Step 2: 回写管理端口径**
   - `console-ui.md`：Sider/Header 固定，主内容独立滚动；“协同配置”更名“系统配置”，页内改为左侧二级导航＋右侧配置卡片；未实现入口不占有效导航；概览指标按供给/商业化/治理分组。
   - `platform.md`：US-PLT-11/19 的界面载体更名“系统配置”，保留原路由。
 - [x] **Step 3: 回写结构与错误码**
-  - `software-design.md` §2.7.2：登记 `LOCAL_SCHEMA_INCOMPATIBLE` 及启动期校验位置；明确保护只失败、不自动改库。
+  - `software-design/` §2.7.2：登记 `LOCAL_SCHEMA_INCOMPATIBLE` 及启动期校验位置；明确保护只失败、不自动改库。
   - `glossary.md`：将“协同配置”当前口径改为“系统配置”，旧称列为禁用别名。
 - [x] **Step 4: 建立索引与工作树**
   - `docs/README.md` 的 plans 行增加本计划链接。
@@ -135,7 +135,7 @@ Expected: 全部通过。
 **Files:**
 - Modify: `uwork-client/backend/uwork_kernel/db.py`
 - Create: `uwork-client/backend/tests/test_db_compat.py`
-- Modify: `docs/design/software-design.md`（T0 已登记，本任务只核对）
+- Modify: `docs/design/software-design/`（T0 已登记，本任务只核对）
 
 **Interfaces:**
 - Produces: `assert_local_schema(account_dir: Path) -> None`。
@@ -223,7 +223,7 @@ Expected: 全部通过；`test_spaces.py` 使用新临时库，不复用旧账�
 - Modify: `uwork-client/backend/uwork_kernel/device.py`、`tests/test_device_identity.py`
 - Modify: `uwork-server/src/main/java/com/uwork/server/gateway/GatewayTokenService.java`、`DeviceRepository.java`、`DeviceController.java`
 - Modify: `uwork-server/src/test/java/com/uwork/server/it/GatewayTokenIT.java`、`DeviceIT.java`
-- Modify: `docs/design/software-design.md`、`docs/reports/investigate-device-identity-409-2026-11.md`
+- Modify: `docs/design/software-design/`、`docs/reports/investigate-device-identity-409-2026-11.md（历史件，已清理）`
 
 **Interfaces:**
 - Produces: `configureAppIdentity(app: App): void`，固定 `name=uwork-client` 与 `userData=<appData>/uwork-client`。
@@ -846,7 +846,7 @@ Expected: 全部通过。
 ### T10：全量回归与真实环境验收
 
 **Files:**
-- Create: `docs/reports/verify-client-console-systematic-remediation-2026-11.md`
+- Create: `docs/reports/verify-client-console-systematic-remediation-2026-11.md（历史件，已清理）`
 - Modify: `docs/README.md`（报告索引）
 - Modify: `Makefile`（仅在现有命令确实不足时；不得为验收新造假门）
 

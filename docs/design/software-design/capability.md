@@ -256,7 +256,7 @@
 
 ## 3.15 文档解析连接器与政务场景包（US-CLI-77/78，2026-11-13 第四轮同步）
 
-> 上游：design README §2.13/§5.5（R-J~R-N）、client.md §3.11｜裁定与技术依据：[research-ocr-tech-2026-11.md](../../reports/research-ocr-tech-2026-11.md) §5.2/§5.3（MinerU 选型与许可核实）、[research-scenario-focus-2026-11.md](../../reports/research-scenario-focus-2026-11.md) §6.3。
+> 上游：design README §2.13/§5.5（R-J~R-N）、client/ §3.11｜裁定与技术依据：[research-ocr-tech-2026-11.md](../../reports/research-ocr-tech-2026-11.md) §5.2/§5.3（MinerU 选型与许可核实）、[research-scenario-focus-2026-11.md](../../reports/research-scenario-focus-2026-11.md) §6.3。
 > 本节只登记新增设计落点；安装/启用/授权/补装/卸载全部复用本章既有机制（§3.1~§3.12），零新机制。
 
 | 项 | 落点 |
@@ -272,7 +272,7 @@
 **服务责任契约（P1，GA 后）**：MinerU 官方 MCP + 双栈工具容器仍为唯一方案，端侧不做 OCR。① 客户端先按 §8.5 检查输入路径和授权，向用户告知上传对象/目标栈；② 内核经连接器上传到所属栈的临时处理区，服务端鉴权、限额、任务关联与临时生命周期由容器服务负责；③ 服务返回产物与校验元数据，内核下载到 staging，校验后经工作空间写权限确认回写（原文件不覆盖，失败不宣称完成）；④ 成功确认或任务失败/超时后服务端清理临时输入与中间产物，内核清理本次无引用 staging；⑤ 失败重试显式发起并关联原任务，已成功回写产物不得重复覆盖。清理失败必须告警并可重试，不能以「无状态」代替清理责任。镜像来源/版本、依赖模型、CPU/GPU、存储额度、上传上限、TTL、幂等支持与端点参数均待实际部署验证；本文不捏造已部署或实测结果。
 
 - **错误码登记（capability-installation 域唯一落点，architecture §4 口径）**：`CONNECTOR_ENDPOINT_UNREACHABLE`——栈内文档解析服务端点未部署/不可达；处置=显式报错＋重试入口与依赖说明，不静默降级、不编造内容（缺授权仍为既有 `CONNECTOR_AUTHORIZATION_MISSING`，US-CLI-31）。
-- **验收判据增补（US-CLI-77/78，对应 client.md §3.11 分场景表）**：①未部署服务的环境调用 → `CONNECTOR_ENDPOINT_UNREACHABLE`（负例红验）；②解析输入/产物不经公网第三方（SaaS 栈=平台自有栈、政务网栈=栈内闭环，抓包断言）；③场景包补装/复用/缺件/卸载全链引用 SCENARIO-01~07 既有断言（零豁免）。
+- **验收判据增补（US-CLI-77/78，对应 client/ §3.11 分场景表）**：①未部署服务的环境调用 → `CONNECTOR_ENDPOINT_UNREACHABLE`（负例红验）；②解析输入/产物不经公网第三方（SaaS 栈=平台自有栈、政务网栈=栈内闭环，抓包断言）；③场景包补装/复用/缺件/卸载全链引用 SCENARIO-01~07 既有断言（零豁免）。
 
 ---
 
@@ -281,7 +281,7 @@
 ## 3.16 端侧工具与澄清式追问（官方客户端声明通道，OFFICIAL-29 / ADR-018 / 2026-11-18）
 
 > 元信息：角色=域设计·端侧执行与追问｜状态=基线 v3 修订｜更新=2026-11-18
-> 上游：design client.md US-CLI-79｜关联：§8.4（每轮注入权限目录）、US-CLI-14（路径安全边界与 bypass 403 负例）、§5.4.3（辅助调用计量）、§9.5（完成原因分型）｜落点：AgentScope 2.0.12 `app/_client_external_tool.py`、`ChatRequest.client_external_tools`
+> 上游：design client/ US-CLI-79｜关联：§8.4（每轮注入权限目录）、US-CLI-14（路径安全边界与 bypass 403 负例）、§5.4.3（辅助调用计量）、§9.5（完成原因分型）｜落点：AgentScope 2.0.12 `app/_client_external_tool.py`、`ChatRequest.client_external_tools`
 
 | 项 | 官方/产品落点 | 约束与生效边界 |
 |---|---|---|

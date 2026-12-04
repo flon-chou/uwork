@@ -19,7 +19,7 @@
 - 渲染层禁止导入 electron，须经 preload 暴露的 API。
 - 云端：错误体 RFC 9457；通用操作优先 Hutool；已应用的 Flyway 迁移不修改；审计与日志不含密钥与正文。
 - 提交信息 Conventional Commits，作用域小写，首行 ≤100 字符；禁止 `--no-verify`。
-- 文档禁用词零命中（`make guardrails` 的 GUARDRAIL-06，词表见 `docs/design/glossary.md` A.5）。
+- 文档禁用词零命中（`make guardrails` 的 GUARDRAIL-06，词表见 `docs/specs/glossary.md` A.5）。
 - 新增表、接口、错误码先登记进设计正文再实现（本计划 T0）。
 
 ---
@@ -50,11 +50,11 @@ T0 → T1 → T2 → T3 → T4 → T5 → T6 → T7（云端）；T8 → T9 → 
 
 **Files:**
 - Modify: `scripts/guardrails/kernel_budget.py:2-15,29-37`
-- Modify: `docs/design/software-design.md`（§2.5.1、§2.7.1、§6.9、§8 内核端点与本地表登记处、§9.2、部署配置登记处）
-- Modify: `docs/design/client.md`（新增 §3.16）
-- Modify: `docs/design/glossary.md`（A.1、A.2）
+- Modify: `docs/design/software-design/`（§2.5.1、§2.7.1、§6.9、§8 内核端点与本地表登记处、§9.2、部署配置登记处）
+- Modify: `docs/specs/client/`（新增 §3.16）
+- Modify: `docs/specs/glossary.md`（A.1、A.2）
 - Modify: `docs/design/architecture.md`（§11 新增 ADR-023；§9 与 ADR-004 的预算口径）
-- Modify: `docs/design/overview.md:48`
+- Modify: `docs/specs/overview.md:48`
 - Modify: `docs/design/byok-and-experience-redesign-2026-11.md`（§4.4 错误码清单）
 
 - [ ] **Step 1: 取消内核预算门总量上限**
@@ -87,12 +87,12 @@ KERNEL_BUDGET_LIMIT: int | None = None  # None＝总量不设限
 
 逐项写入（内容取自设计文档 §4，不新增口径）：
 
-1. `software-design.md` §2.5.1 与 §9.2：把「客户端自定义模型为 P2 演进位，本期不实现」改为「自定义模型（BYOK）已于 2026-11-28 实现，来源 `source='custom'`，仅在内核本地登记、经独立 BYOK 网关通道、不进账务；合并规则：`GET /v1/models` 在平台合并视图之后追加本机启用的自定义模型」。
-2. `software-design.md` §2.7.1：登记 `business_byok_call_record`（DDL 照设计文档 §4.1），迁移 `V7__byok_call_record.sql`。
-3. `software-design.md` §6.9：登记四个端点（`POST /api/v1/model-gateway/byok/v1/chat/completions`、`POST /api/v1/model-gateway/byok/anthropic/v1/messages`、`POST /api/v1/me/byok/models`、`GET /api/v1/me/byok/providers`）、请求头 `X-UWork-Byok-Base-Url`／`X-UWork-Byok-Key`、Anthropic BYOK 白名单 13 字段、错误码沿用网关码面。
-4. `software-design.md` 内核端点与本地表登记处：`/v1/custom-models` 组（GET／POST 201／PATCH／DELETE 204／`PUT {id}/secret` 204）、本地表 `business_custom_model`、免计费轮语义（开轮识别 `byok:` 前缀本地登记，不调预检，跳过逐调用守卫与封账）、错误码 `CUSTOM_MODEL_NOT_FOUND`（404）、`CUSTOM_MODEL_SECRET_MISSING`（409）、`CUSTOM_MODEL_CREDENTIAL_REUSED`（409）。
-5. `software-design.md` 部署配置登记处：`uwork.byok.allow-private-network`（默认 `false`）。
-6. `client.md` 新增 §3.16「自定义模型与模型管理（US-CLI-90～93，2026-11-28）」，四条故事按 Given／When／Then 写：
+1. `software-design/` §2.5.1 与 §9.2：把「客户端自定义模型为 P2 演进位，本期不实现」改为「自定义模型（BYOK）已于 2026-11-28 实现，来源 `source='custom'`，仅在内核本地登记、经独立 BYOK 网关通道、不进账务；合并规则：`GET /v1/models` 在平台合并视图之后追加本机启用的自定义模型」。
+2. `software-design/` §2.7.1：登记 `business_byok_call_record`（DDL 照设计文档 §4.1），迁移 `V7__byok_call_record.sql`。
+3. `software-design/` §6.9：登记四个端点（`POST /api/v1/model-gateway/byok/v1/chat/completions`、`POST /api/v1/model-gateway/byok/anthropic/v1/messages`、`POST /api/v1/me/byok/models`、`GET /api/v1/me/byok/providers`）、请求头 `X-UWork-Byok-Base-Url`／`X-UWork-Byok-Key`、Anthropic BYOK 白名单 13 字段、错误码沿用网关码面。
+4. `software-design/` 内核端点与本地表登记处：`/v1/custom-models` 组（GET／POST 201／PATCH／DELETE 204／`PUT {id}/secret` 204）、本地表 `business_custom_model`、免计费轮语义（开轮识别 `byok:` 前缀本地登记，不调预检，跳过逐调用守卫与封账）、错误码 `CUSTOM_MODEL_NOT_FOUND`（404）、`CUSTOM_MODEL_SECRET_MISSING`（409）、`CUSTOM_MODEL_CREDENTIAL_REUSED`（409）。
+5. `software-design/` 部署配置登记处：`uwork.byok.allow-private-network`（默认 `false`）。
+6. `client/` 新增 §3.16「自定义模型与模型管理（US-CLI-90～93，2026-11-28）」，四条故事按 Given／When／Then 写：
    - US-CLI-90 添加自定义模型：Given 登录且在个人空间，When 在设置 → 模型点「+ 添加模型」并完成供应商、密钥、模型选择，Then 校验通过后模型出现在自定义列表且可启用；校验失败时明确报错且不写入。
    - US-CLI-91 选择与管理自定义模型：Given 已有启用的自定义模型，When 打开模型选择器，Then 「自定义」页列出它并可切换；组织空间会话不显示「自定义」页。
    - US-CLI-92 免积分且经网关：Given 选中自定义模型，When 发送一轮对话，Then 请求经 BYOK 网关端点、`business_byok_call_record` 有用量记录、轮次与账本无新行、界面显示「不消耗积分」。

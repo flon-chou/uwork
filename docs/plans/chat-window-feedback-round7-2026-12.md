@@ -48,7 +48,7 @@
 - **T4b 附件首读＋卡不显示（项8/项5 同根）**：按 T1 定案修草稿→会话附件归属迁移/清理链（`chat_store.migrate_owner`／绑定后清理／pick owner 解析），修后端须跑 `make kernel-test`＋哨兵；投影补 attachment 块以登记行为准（登记缺失时附件行不得注入模型上下文，fail-closed 于执行边界）；`range` 数组形态属模型入参偏差，工具描述补「range 为对象非数组」一句指引（不改 schema 兼容层）。
 - **T5 空态**：空态不渲染会话标题行（拖拽区改挂空态顶部条，保留 `uw-drag`）；hero＋输入卡＋预置网格同簇垂直居中（hero 紧贴输入卡上方）。
 - **T6 外观入口**：恢复外观子菜单三行＝语言（**置灰占位＋Tooltip「即将上线」，用户裁定加**）／主题（右显当前名→开弹窗）／字体大小（右显当前档→三级子菜单：小/标准/大＋px 提示＋勾选）；画廊删字号段（设置外观页同步）；字号存储/IPC/仅对话区缩放链路沿用第六轮。
-- **T7 收尾**：既有测试同步新契约（rounds/ChatView/askuser/AccountMenu/AppearanceGallery/Chat）；`make client-check`＋前端测试＋guardrails（doc-links 既有红单独归因不捆修）；设计回写 client-ui.md／聊天窗口重设计正典／software-design.md（链口径、空态、外观入口、字号入口）；真机走查清单交用户（Cmd+Q 完全重启）。
+- **T7 收尾**：既有测试同步新契约（rounds/ChatView/askuser/AccountMenu/AppearanceGallery/Chat）；`make client-check`＋前端测试＋guardrails（doc-links 既有红单独归因不捆修）；设计回写 client-ui.md／聊天窗口重设计正典／software-design/（链口径、空态、外观入口、字号入口）；真机走查清单交用户（Cmd+Q 完全重启）。
 
 ## 4. 裁定记录（2026-12-02 AskUserQuestion）
 

@@ -15,7 +15,7 @@
 - 不变量：入口协议与路径、请求头、成功响应形态、计费列与结算算法、既有错误码语义、响应侧逐帧原样中继、未知顶层字段显式拒绝、调用持久化先于发送、失败尝试不计费、云端不落会话正文。
 - 产品未发布：不保留新旧两套逻辑，不做兼容期，废弃的类与错误码直接删。
 - 策略参数（退避常量、健康度阈值、空闲超时默认值）写在代码里，不新增配置面；空闲超时沿用既有属性 `uwork.upstream.body-idle-ms` 供测试注入。
-- 文档与代码注释一律中文；新错误码、字段面、阈值先回写 software-design.md 再实现（Task 0）。
+- 文档与代码注释一律中文；新错误码、字段面、阈值先回写 software-design/ 再实现（Task 0）。
 - 提交信息用 Conventional Commits，作用域小写（`gateway`、`kernel`、`docs`），首行不超过 100 字符；每任务一次提交；禁止 `--no-verify`。
 - 服务端 JSON 一律 `tools.jackson.databind.*`；日志只用 SLF4J 门面。
 - 单元测试命令：`cd uwork-server && mvn -q test -Dtest=<类名>`；集成测试命令：`cd uwork-server && mvn -q test -Dtest='<类名>' -Dgroups=it -Dsurefire.exclude.it=`（必须带 `-Dtest=`，否则 0 选中假绿）；全量 IT：`make full-it`；PoC：`make poc-gateway`（需上游密钥经 env 注入）。
@@ -49,7 +49,7 @@
 ## Task 0：设计回写（动代码前先登记）
 
 **Files:**
-- Modify: `docs/design/software-design.md`（锚点：§5.4.2「厂商口径归一」代码块、§6.3.3「无预检轮、伪造归属、closed 轮重放均拒绝」、§6.5.2 表行「上游报错透传与错误分类」、§6.5.4「适配器定义供应商标识…」要点、§6.5.5、§6.9「请求头沿用」段与「错误码（唯一登记）」段）
+- Modify: `docs/design/software-design/`（锚点：§5.4.2「厂商口径归一」代码块、§6.3.3「无预检轮、伪造归属、closed 轮重放均拒绝」、§6.5.2 表行「上游报错透传与错误分类」、§6.5.4「适配器定义供应商标识…」要点、§6.5.5、§6.9「请求头沿用」段与「错误码（唯一登记）」段）
 - Modify: `docs/design/architecture.md` §13.6 护栏清单
 
 - [x] **Step 1：§5.4.2 在「厂商口径归一」代码块后追加用量字段面登记**
@@ -2095,7 +2095,7 @@ public final class Protocol {
 ## Task E1：收口验收
 
 **Files:**
-- Modify: `docs/design/model-gateway-relay-redesign-2026-11.md`（状态行与 §14）、`docs/reports/audit-model-gateway-design-2026-11.md`（§3 各 G 项末尾标注处置状态）、`docs/design/README.md`（设计稿状态）
+- Modify: `docs/design/model-gateway-relay-redesign-2026-11.md`（状态行与 §14）、`docs/reports/audit-model-gateway-design-2026-11.md（历史件，已清理）`（§3 各 G 项末尾标注处置状态）、`docs/specs/README.md`（设计稿状态）
 
 - [ ] ※未按原步骤达成 **Step 1：`make check`，预期全绿**（kernel-test 段为 main 既有红，`make check` 在该段中断，按逐项单跑替代；见执行审核记录与设计稿 §14）
 

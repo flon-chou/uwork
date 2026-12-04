@@ -1,6 +1,6 @@
 # 客户端需求·账号与登录（US-CLI）
 
-> 自原 client.md 按域迁移，故事编号与 GWT 逐字不变；端概述、旅程与覆盖率索引见 [README.md](../README.md)。
+> 自原 client/ 按域迁移，故事编号与 GWT 逐字不变；端概述、旅程与覆盖率索引见 [README.md](../README.md)。
 
 ### 3.1 账号与登录（US-CLI-01~10、74）
 

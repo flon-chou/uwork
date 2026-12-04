@@ -1,6 +1,6 @@
 # 客户端需求·专家（US-CLI）
 
-> 自原 client.md 按域迁移，故事编号与 GWT 逐字不变；端概述、旅程与覆盖率索引见 [README.md](../README.md)。
+> 自原 client/ 按域迁移，故事编号与 GWT 逐字不变；端概述、旅程与覆盖率索引见 [README.md](../README.md)。
 
 ### 3.4 专家（US-CLI-30~34）
 

@@ -1,6 +1,6 @@
 # 客户端需求·能力与文档解析（US-CLI）
 
-> 自原 client.md 按域迁移，故事编号与 GWT 逐字不变；端概述、旅程与覆盖率索引见 [README.md](../README.md)。
+> 自原 client/ 按域迁移，故事编号与 GWT 逐字不变；端概述、旅程与覆盖率索引见 [README.md](../README.md)。
 
 ### 3.5 能力（US-CLI-35~41）
 
@@ -157,7 +157,7 @@
 
 ### 3.11 第四轮增补：文档解析与政务场景包（US-CLI-77~78，2026-11-13）
 
-> 本组 2 条故事无源 REQ 映射：来自 2026-11-13 场景聚焦与 OCR 技术调研轮（裁定记录见 [README.md](../README.md) §5.5；证据依据见 [research-scenario-focus-2026-11.md](../../reports/research-scenario-focus-2026-11.md) v2.1 §5/§6 与 [research-ocr-tech-2026-11.md](../../reports/research-ocr-tech-2026-11.md) §5.2/§5.3）。技术口径（§5.5 裁定）：文档解析主路径=MinerU（官方 MCP Server 打包为连接器制品，服务本体=公网 SaaS 栈与政务网栈各一套栈内工具容器）；**端侧 OCR 完全不做**（Q-OCR-1）。栈内工具容器的部署/观测登记属架构文档事（已同步：sync-design-scenario-2026-11.md——software-design.md §3.15 与 architecture.md §2 增补；观测口径细化列下轮设计轮待办），不设用户故事。「场景包」为插件运营简称，正文一律用标准词「插件」。
+> 本组 2 条故事无源 REQ 映射：来自 2026-11-13 场景聚焦与 OCR 技术调研轮（裁定记录见 [README.md](../README.md) §5.5；证据依据见 [research-scenario-focus-2026-11.md](../../reports/research-scenario-focus-2026-11.md) v2.1 §5/§6 与 [research-ocr-tech-2026-11.md](../../reports/research-ocr-tech-2026-11.md) §5.2/§5.3）。技术口径（§5.5 裁定）：文档解析主路径=MinerU（官方 MCP Server 打包为连接器制品，服务本体=公网 SaaS 栈与政务网栈各一套栈内工具容器）；**端侧 OCR 完全不做**（Q-OCR-1）。栈内工具容器的部署/观测登记属架构文档事（已同步：sync-design-scenario-2026-11.md——software-design/ §3.15 与 architecture.md §2 增补；观测口径细化列下轮设计轮待办），不设用户故事。「场景包」为插件运营简称，正文一律用标准词「插件」。
 
 #### US-CLI-77 文档解析连接器：安装、授权与栈内解析调用
 - **故事**：作为用户，我希望安装平台发布的文档解析连接器（官方文档解析 MCP Server 打包），让专家在会话中把扫描件/PDF 解析为结构化文本（Markdown/JSON），以便完成档案数字化等文档整理任务，且解析全程在栈内服务执行、文件不经过公网第三方。

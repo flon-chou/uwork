@@ -1,6 +1,6 @@
 # 客户端需求·工作空间与知识库（US-CLI）
 
-> 自原 client.md 按域迁移，故事编号与 GWT 逐字不变；端概述、旅程与覆盖率索引见 [README.md](../README.md)。
+> 自原 client/ 按域迁移，故事编号与 GWT 逐字不变；端概述、旅程与覆盖率索引见 [README.md](../README.md)。
 
 ### 3.2 工作空间（US-CLI-11~21）
 
@@ -249,7 +249,7 @@ flowchart TD
 
 ### 3.10 第三轮增补：个人本地知识库（US-CLI-75~76，2026-11-10）
 
-> 本组 2 条故事无源 REQ 映射：来自 2026-11-10 自进化与本地知识库调研轮，经用户裁定采纳为 P0 · MVP 必须（裁定记录见 [README.md](../README.md) §5.4 R-C~R-E；证据依据见 [research-self-evolution-local-kb-2026-11.md](../../reports/research-self-evolution-local-kb-2026-11.md) §3/§4 S-3~S-7）。overview.md §5 非目标「本地知识库」行已同日改判（云端企业知识库维持 P2 seam 不变，enterprise.md §4）。设计落点已同日同步（2026-11-10 同步轮：architecture.md §2 内核增补、software-design.md §8.12/§8.7）。
+> 本组 2 条故事无源 REQ 映射：来自 2026-11-10 自进化与本地知识库调研轮，经用户裁定采纳为 P0 · MVP 必须（裁定记录见 [README.md](../README.md) §5.4 R-C~R-E；证据依据见 [research-self-evolution-local-kb-2026-11.md](../../reports/research-self-evolution-local-kb-2026-11.md) §3/§4 S-3~S-7）。overview.md §5 非目标「本地知识库」行已同日改判（云端企业知识库维持 P2 seam 不变，enterprise.md §4）。设计落点已同日同步（2026-11-10 同步轮：architecture.md §2 内核增补、software-design/ §8.12/§8.7）。
 
 #### US-CLI-75 个人本地知识库：创建与建库
 - **故事**：作为用户，我希望在桌面端创建本地知识库、导入文档并完成建库，以便 Agent 检索使用我的私有资料（原文件与索引本地保存；云嵌入/云重排的数据外发另行明示）。

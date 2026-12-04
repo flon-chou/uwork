@@ -2,7 +2,7 @@
 
 > 状态=已实施并并入 main（2026-11-23；分支 `feat/ops-dual-entrance` 经不快进合并为 `b925445`，合并后 main 的树与已验证的分支 HEAD `aede22d` 一致；dev 库重建、真机浏览器走查仍待执行。执行审核与计划—代码偏差处置见 §10，验证证据见 verify-ops-console-dual-entrance-2026-11.md） ｜ v1=双入口＋脚本 bootstrap（已废）；v2 按用户细化要求重写：**数据库 Flyway 迁移化、去「体验套餐」种子、种子化超管运营账号、任务细化到文件级**
 > 裁定链=2026-11-23 ①前后端双入口＋管理端改密/授权能力 ②DB 去脏种子＋Flyway＋超管初始化数据
-> 关联=[software-design.md §2.7.1/§7.8/§7.10](../design/software-design/README.md)、[console-ui.md §2/§5.1/§5.2](../design/console-ui.md)
+> 关联=[software-design/ §2.7.1/§7.8/§7.10](../design/software-design/README.md)、[console-ui.md §2/§5.1/§5.2](../design/console-ui.md)
 
 ## 0. 裁定与边界
 
@@ -85,10 +85,10 @@
 
 | 文档 | 变更 |
 |---|---|
-| software-design.md §7.10 | bootstrap 改判：Flyway V3 种子首账号（替代部署脚本）；「不设人工提升入口」→「后续授权/回收走管理端 /accounts」；operator.sh 退役注记 |
-| software-design.md §7.8 | 登记 `POST /api/v1/admin/auth/login`、`PUT /api/v1/admin/me/password`、`GET /api/v1/admin/accounts`；admin 会话域口径（channel 校验）与错误码注记 |
-| software-design.md §2.7.1 | `business_auth_session` 增 `channel` 列；建库方式改 Flyway（迁移目录为唯一真源，`cloud_schema.sql` 删除） |
-| software-design.md §5.3 | 体验套餐初始化来源改判：种子行删除，trial 版本经运营端配置发布（US-PLT-10 对齐；DECISION-29 发放口径不变） |
+| software-design/ §7.10 | bootstrap 改判：Flyway V3 种子首账号（替代部署脚本）；「不设人工提升入口」→「后续授权/回收走管理端 /accounts」；operator.sh 退役注记 |
+| software-design/ §7.8 | 登记 `POST /api/v1/admin/auth/login`、`PUT /api/v1/admin/me/password`、`GET /api/v1/admin/accounts`；admin 会话域口径（channel 校验）与错误码注记 |
+| software-design/ §2.7.1 | `business_auth_session` 增 `channel` 列；建库方式改 Flyway（迁移目录为唯一真源，`cloud_schema.sql` 删除） |
+| software-design/ §5.3 | 体验套餐初始化来源改判：种子行删除，trial 版本经运营端配置发布（US-PLT-10 对齐；DECISION-29 发放口径不变） |
 | console-ui.md §2/§5.1/§5.2 | 双入口 IA（`/login`、`/ops/login`、`/ops` 前缀路由表）；`/accounts` 占位转实现；两份登录页形态 |
 
 ## 7. 测试矩阵与验收
@@ -132,7 +132,7 @@
 
 ## 10. 执行审核（实施代理逐批登记，2026-11-23）
 
-> 本节为执行期审核记录，不改写 §0～§9 裁定正文。落点复核发现的计划—代码事实偏差逐项登记（证据＋候选处置＋所选项与理由）；批次执行记录按批追加，提交哈希汇总见收尾报告 `docs/reports/verify-ops-console-dual-entrance-2026-11.md`。
+> 本节为执行期审核记录，不改写 §0～§9 裁定正文。落点复核发现的计划—代码事实偏差逐项登记（证据＋候选处置＋所选项与理由）；批次执行记录按批追加，提交哈希汇总见收尾报告 `docs/reports/verify-ops-console-dual-entrance-2026-11.md（历史件，已清理）`。
 
 ### 10.1 落点复核结论
 

@@ -9,7 +9,7 @@
 
 **Tech Stack:** 沿用总纲 §2 钉版（Java 25/Spring Boot/JDBC/MySQL、React 19＋antd 6＋Vite、Electron 三层、AgentScope 2.0.12 钉版不动）；支付渠道依赖形态与版本见 Q-3（裁定前不引入第三方依赖）；测试沿用真实 MySQL IT、console Vitest、客户端类型检查与冒烟；支付回调为唯一新增入站端点，无新增出网点（渠道调用经 payment 适配层）。
 
-**Spec:** 总纲 §4 阶段 4（七条工作流与验收门唯一口径）；[enterprise.md](../specs/enterprise.md)（US-ENT 判据真源，不复制）；[client.md](../specs/client/README.md) US-CLI-04；[platform.md](../specs/platform.md) US-PLT-12/16；[software-design.md](../design/software-design/README.md) §2.6.1/§2.7.1（DDL 唯一真源）、§3.12.3（企业策略）、§5.3/§5.5/§5.6/§5.9/§5.12（套餐/账本/额度/订阅订单）、§7.4/§7.8/§7.11/§7.12（邀请/接口/组织生命周期/角色）、§8.8（组织空间）；[architecture.md](../design/architecture.md) §6 三层拒绝、§10 HAZARD-24/25、§13.7 红验；[console-ui.md](../design/console-ui.md) §2/§5/§6（企业管理域规范）；[AGENTS.md](../../AGENTS.md)。
+**Spec:** 总纲 §4 阶段 4（七条工作流与验收门唯一口径）；[enterprise.md](../specs/enterprise.md)（US-ENT 判据真源，不复制）；[client/](../specs/client/README.md) US-CLI-04；[platform.md](../specs/platform.md) US-PLT-12/16；[software-design/](../design/software-design/README.md) §2.6.1/§2.7.1（DDL 唯一真源）、§3.12.3（企业策略）、§5.3/§5.5/§5.6/§5.9/§5.12（套餐/账本/额度/订阅订单）、§7.4/§7.8/§7.11/§7.12（邀请/接口/组织生命周期/角色）、§8.8（组织空间）；[architecture.md](../design/architecture.md) §6 三层拒绝、§10 HAZARD-24/25、§13.7 红验；[console-ui.md](../design/console-ui.md) §2/§5/§6（企业管理域规范）；[AGENTS.md](../../AGENTS.md)。
 
 ## 1. 范围与闭合口径
 
@@ -25,7 +25,7 @@
 | US-ENT-15 开通入驻 | §3.5 | 建团首购回调链＋信息维护＋暂停判据＋存续态 | — |
 | US-ENT-16 组织套餐 | §3.5 | 下单/支付/履约/席位变更/催缴全链 | — |
 | US-ENT-17 角色变更 | §3.2 | 端点＋保护负例＋即时失效 | — |
-| US-CLI-04 被邀侧 | client.md §US-CLI-04 | 落地页＋客户端设密码页＋已登录接受 | — |
+| US-CLI-04 被邀侧 | client/ §US-CLI-04 | 落地页＋客户端设密码页＋已登录接受 | — |
 | US-PLT-12/16 补验 | platform.md＋总纲阶段 3 验收门注记 | 建组织/CSV 收口＋每月口径报表 | — |
 
 P1 不做：US-ENT-12（组织用量页菜单不展示）、US-ENT-13/14（转让/解散——owner 保护负例 `ORG_OWNER_TRANSFER_REQUIRED` 在 US-ENT-06/17 侧覆盖，转让/解散流程本体不实施）。
@@ -110,7 +110,7 @@ T02 + T04 + T08 → T11
 
 ### T01 执行前置：登记回写与基线核对
 
-**修改文件**：docs/design/software-design.md（§5.3/§5.9/§5.12/§5.5.3/§7.4/§7.8/§7.11/§8.8 按 Q-1/Q-2/Q-5 增量）、docs/design/console-ui.md（§5.2 路由命名落定）、docs/plans/implementation-plan-2026-11.md（阶段 4 验收门 Q-4 补验注记）、docs/design/README.md；uwork-server/src/main/java/com/uwork/server/api/ApiError.java（Q-2 清单落码）。
+**修改文件**：docs/design/software-design/（§5.3/§5.9/§5.12/§5.5.3/§7.4/§7.8/§7.11/§8.8 按 Q-1/Q-2/Q-5 增量）、docs/design/console-ui.md（§5.2 路由命名落定）、docs/plans/implementation-plan-2026-11.md（阶段 4 验收门 Q-4 补验注记）、docs/specs/README.md；uwork-server/src/main/java/com/uwork/server/api/ApiError.java（Q-2 清单落码）。
 
 - [x] Q-1～Q-5 裁定结果回写真源；错误码常量注释指向登记节；新端点与 §7.8/§5.3 既有登记无重复无冲突。（2026-11-22 统筹者执行：software-design §5.3/§5.5.3/§5.9/§5.12/§7.4/§7.8/§7.11/§8.8 全量登记；console-ui §5.2 路由落定＋/orgs 占位收回；总纲阶段 4 验收门 Q-4 注记；design/README.md 经核对无需增量——L3/L8/L9 链路已登记、无新设计文件，根 docs/README.md 当前阶段行已刷新为解禁口径；12 新增码分域落节＋复用 9 码随 Q-2 统一落 ApiError，注释指向登记节）
 - [x] 核对解禁后 HEAD 与本计划文件清单差异（DDL、包结构、Makefile 门），新发现归入对应任务，不开平行清单。（2026-11-22 亲验：组织域六表＋订单增量字段（order_type/purchase_context/renewal_*）全在 cloud_schema.sql，零 DDL 增量成立；Makefile 已有 e2e-l1/l5/l7 且 -Dtest= 过滤形制一致，T14 增 e2e-l3/l8/l9 有依托；uwork-server 尚无 organization/payment 包＝P-1 如期由 T02/T07 新建；ItAccounts 原有账号/operator 播种、本轮增组织域。**无新发现，不另开清单**）
@@ -388,8 +388,8 @@ mvn -f uwork-server/pom.xml -q test -Dtest='OrgMigrationFlowIT,MonthlyReportIT,R
 
 ### T14 验收门：L3/L8/L9 E2E＋红验汇总＋报告
 
-**修改文件**：Makefile（增 `e2e-l3/e2e-l8/e2e-l9`；形制沿届时 e2e-l1/l5/l7 载体）、docs/design/README.md（报告导航）、docs/plans/implementation-plan-2026-11.md（Q-4 补验注记）。
-**创建文件**：`docs/reports/verify-phase4-enterprise-2026-11.md`。
+**修改文件**：Makefile（增 `e2e-l3/e2e-l8/e2e-l9`；形制沿届时 e2e-l1/l5/l7 载体）、docs/specs/README.md（报告导航）、docs/plans/implementation-plan-2026-11.md（Q-4 补验注记）。
+**创建文件**：`docs/reports/verify-phase4-enterprise-2026-11.md（历史件，已清理）`。
 
 - [x] L3：邀请（单个/CSV）→一步注册加入→额度生效（US-ENT-02/03→US-CLI-04→US-ENT-08；链路定义 design/README.md §4）。（make e2e-l3＝InvitationIT/InvitedRegisterIT/QuotaIT/MemberQuotaGuardIT 14/14）
 - [x] L8：策略变更→三层拒绝（网关 403＋预检拒＋客户端授权模型视图置灰）＋「更严格者胜」＋在途快照/耗尽立即停。（make e2e-l8＝PolicyIT/L8PolicyChainIT 5/5；置灰视图数据源=/me/organization.allowed_model_ids＋客户端页）

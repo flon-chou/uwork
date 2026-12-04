@@ -8,7 +8,7 @@
 
 **Tech Stack:** Electron 45、React 19、TypeScript 7、Ant Design 6.7.1、Ant Design X 2.10.0、Vitest 5、Chrome DevTools Protocol。
 
-**Spec:** [主计划](client-console-ui-systematic-remediation-2026-11.md)、[client-ui.md](../design/client-ui.md)、[client.md](../specs/client/README.md)、[glossary.md](../specs/glossary.md)、2026-11-29 用户截图与追加裁定。
+**Spec:** [主计划](client-console-ui-systematic-remediation-2026-11.md)、[client-ui.md](../design/client-ui.md)、[client/](../specs/client/README.md)、[glossary.md](../specs/glossary.md)、2026-11-29 用户截图与追加裁定。
 
 ## Global Constraints
 
@@ -113,8 +113,8 @@
 - `uwork-client/frontend/src/renderer/src/pages/__tests__/Chat.test.tsx`
 - `scripts/dom-audit.js`
 - `docs/design/client-ui.md`
-- `docs/design/client.md`
-- `docs/design/glossary.md`
+- `docs/specs/client/`
+- `docs/specs/glossary.md`
 
 ---
 
@@ -130,8 +130,8 @@
 - Test: `uwork-client/frontend/src/renderer/src/pages/__tests__/MemoryPage.test.tsx`
 - Test: `uwork-client/frontend/src/renderer/src/pages/__tests__/Chat.test.tsx`
 - Modify: `docs/design/client-ui.md`
-- Modify: `docs/design/client.md`
-- Modify: `docs/design/glossary.md`
+- Modify: `docs/specs/client/`
+- Modify: `docs/specs/glossary.md`
 
 **Interfaces:**
 - Produces:
@@ -195,7 +195,7 @@ export const DEFAULT_SPACE_LABEL = '任务默认工作空间';
 - [x] **Step 6: 回写设计**
 
 - `client-ui.md`：侧栏展示名改“最近任务/工作空间”；保留“最近任务对应按会话默认空间”的技术说明。
-- `client.md` US-CLI-16：界面组名改新词，数据语义仍写 `kind=default|normal`。
+- `client/` US-CLI-16：界面组名改新词，数据语义仍写 `kind=default|normal`。
 - `glossary.md` A.4 增加旧词归一，不把旧词当新术语使用。
 
 - [x] **Step 7: 跑绿**
@@ -394,7 +394,7 @@ Expected: PASS。
 - Modify: `uwork-client/frontend/src/renderer/src/components/shell.css`
 - Modify: `uwork-client/frontend/src/renderer/src/components/SessionTree.tsx`
 - Test: `uwork-client/frontend/src/renderer/src/components/__tests__/SidebarLayout.test.tsx`
-- Modify: `docs/design/client-ui.md`、`docs/design/client.md`（随 S4 一并回写）
+- Modify: `docs/design/client-ui.md`、`docs/specs/client/`（随 S4 一并回写）
 
 **Interfaces:**
 - Consumes: S0 的稳定 group ID、S1 的 20/44 对齐线、S2 的箭头隐藏机制。
@@ -503,7 +503,7 @@ Expected: PASS。
 - Modify: `uwork-client/frontend/src/renderer/src/components/SessionTree.tsx`
 - Test: `uwork-client/frontend/src/renderer/src/components/__tests__/SidebarLayout.test.tsx`
 - Test: `uwork-client/frontend/src/renderer/src/components/__tests__/SessionList.test.tsx`
-- Modify: `scripts/dom-audit.js`、`docs/design/client-ui.md`、`docs/design/client.md`
+- Modify: `scripts/dom-audit.js`、`docs/design/client-ui.md`、`docs/specs/client/`
 
 **Interfaces:**
 - Consumes: S1 的 20/44 对齐线、S5 的图标槽与折叠机制。
@@ -517,7 +517,7 @@ Expected: PASS。
   - 工作空间图标板与图标取 `--uw-text-sm`（13px）；名称字号显式绑定 `--uw-text-base`（14px，中文墨迹高 13px）。
   - 分组名 13px / 400 / `--uw-text-quaternary`；设置导航分组名同步。
 - [x] **Step 4: 跑绿与浏览器量测**：37/37、tsc 0；实测最近任务 x=20、子会话 x=44、图标板 13px ≤ 名称墨迹 13px、分组名 13px/400、`+` 静止 `opacity=0`。
-- [x] **Step 5: 审计与回写**：`dom-audit.js` 按 `rowKind`（recent / child / workspace）断言 20 或 44，新增图标板不超字高与分组名 13px 两条；client-ui.md §2/§7/§10 与 client.md 同步。
+- [x] **Step 5: 审计与回写**：`dom-audit.js` 按 `rowKind`（recent / child / workspace）断言 20 或 44，新增图标板不超字高与分组名 13px 两条；client-ui.md §2/§7/§10 与 client/ 同步。
 
 ---
 
@@ -529,7 +529,7 @@ Expected: PASS。
 - Modify: `uwork-client/frontend/src/renderer/src/components/SessionTree.tsx`
 - Create: `uwork-client/frontend/src/renderer/src/components/ui/NewTaskIcon.tsx`（对话气泡＋加号，与 ChevronIcon 同一套细线风格）
 - Test: `SidebarLayout.test.tsx`、`SessionList.test.tsx`
-- Modify: `scripts/dom-audit.js`、`docs/design/client-ui.md`、`docs/design/client.md`
+- Modify: `scripts/dom-audit.js`、`docs/design/client-ui.md`、`docs/specs/client/`
 
 **Interfaces:**
 - Consumes: S1 对齐线 token、S2/S5 隐藏机制、S6 图标槽。
@@ -541,7 +541,7 @@ Expected: PASS。
 - [x] **Step 2: 跑红**：13 条失败，均为待实现项。
 - [x] **Step 3: 实现**：见 Files；迁移入口移除只动界面（`migrate` mutation 与菜单项），IPC 与接口保留。
 - [x] **Step 4: 跑绿与浏览器量测**：类型检查与测试通过；实测分组顺序、16/40、图标间距 8、导航上方 1px 线且与账户行留白 21px、菜单归档 `rgb(179,38,30)`、点击整行/图标区域/键盘 Enter 各切换一次、新建会话后该行选中并常显行尾钮。
-- [x] **Step 5: 审计与回写**：审计按 16/40 断言，新增分组顺序、底部分割线与留白、图标间距、整行切换不残留选中态、新建会话选中态；client-ui.md 与 client.md（含 US-CLI-17 入口移除记录）同步。
+- [x] **Step 5: 审计与回写**：审计按 16/40 断言，新增分组顺序、底部分割线与留白、图标间距、整行切换不残留选中态、新建会话选中态；client-ui.md 与 client/（含 US-CLI-17 入口移除记录）同步。
 
 ---
 
@@ -554,13 +554,13 @@ Expected: PASS。
 - Test: `uwork-client/backend/tests/test_spaces.py`（原 T-a05 四个迁移测试替换为两条下线守护）
 - Modify: `uwork-client/frontend/src/main/workspace.ts`、`src/preload/index.ts`、`src/renderer/src/api.ts`、`src/renderer/src/copy/errors.ts`
 - Modify: `scripts/client-retirement-check.mjs`（新增“旧会话迁移入口”退役项）
-- Modify: `docs/design/software-design.md`、`client.md`、`enterprise.md`、`README.md`、`client-ui.md`
+- Modify: `docs/design/software-design/`、`client/`、`enterprise.md`、`README.md`、`client-ui.md`
 
 - [x] **Step 1: 内核守护跑红**：`POST /v1/sessions/{id}/migrate` 应 404；`migrate_session`、`SPACE_MIGRATE_FORBIDDEN`、`SPACE_SESSION_BUSY`、路由工厂的 `is_session_running`/`evict_session_workspace` 均不得残留。
 - [x] **Step 2: 移除内核实现**：路由与请求体、`migrate_session` 与只被它调用的 `_append_audit`、两个错误码、`app.py` 的会话锁探测装配；解绑文件夹的占用提示改为“不能解绑：会话仍以该目录为执行根”。ruff 清理 6 个随之未用的导入。
 - [x] **Step 3: 内核跑绿**：`tests/test_spaces.py` 18 通过；ruff、mypy strict 通过；全量 pytest 327 通过、10 项失败与 main 基线逐条一致（既有：云端模型元数据、哨兵本地库结构、运行时鉴权、官方骨架生命周期），无新增。
 - [x] **Step 4: 前端退役门先红后绿**：零双轨门新增“旧会话迁移入口”（IPC 名、端点路径、API 类型、专属错误码）→ 拦下 3 个文件 → 移除后通过；`make client-check` 522 通过、`pnpm build` 通过。
-- [x] **Step 5: 文档回写**：软件设计端点表删行、错误码段标注移除、§8.3 迁移段改为换机＋解绑说明、§8.6 迁移段改为下线记录；client.md US-CLI-17 改为已下线；README 需求索引、enterprise.md 故事与分场景表、client-ui.md 同步。
+- [x] **Step 5: 文档回写**：软件设计端点表删行、错误码段标注移除、§8.3 迁移段改为换机＋解绑说明、§8.6 迁移段改为下线记录；client/ US-CLI-17 改为已下线；README 需求索引、enterprise.md 故事与分场景表、client-ui.md 同步。
 
 **遗留提示**：被执行根引用的目录不可解绑（US-CLI-15 安全规则，保持不变）；迁移下线后归档或删除会话都不清除关联行，该目录将无法解绑。是否给归档会话释放占用，待用户裁定。
 

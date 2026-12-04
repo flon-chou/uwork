@@ -2,7 +2,7 @@
 
 > 元信息：角色=uwork-console 界面设计落地细化｜状态=基线 v6（2026-11-30 审查闭环：能力包、来源幂等、钥匙串前置、深色链接与单层浮层）｜更新=2026-11-30（运营端双入口 IA 保留，裁定见 [ops-console-dual-entrance-2026-11.md](../plans/ops-console-dual-entrance-2026-11.md)）
 > 上游真源：[architecture.md](architecture.md) §13.5（界面规范）、[glossary.md](../specs/glossary.md)（术语）、[README.md](../specs/README.md) §1（分端与工程结构）
-> 关联：[software-design.md](software-design/README.md) §7（接口唯一登记）、[platform.md](../specs/platform.md)（US-PLT 判据）、[enterprise.md](../specs/enterprise.md)（US-ENT 判据）、[../plans/phase-0-3-foundation-remediation-2026-11.md](../plans/phase-0-3-foundation-remediation-2026-11.md)（历史整改载体）
+> 关联：[software-design/](software-design/README.md) §7（接口唯一登记）、[platform.md](../specs/platform.md)（US-PLT 判据）、[enterprise.md](../specs/enterprise.md)（US-ENT 判据）、[../plans/phase-0-3-foundation-remediation-2026-11.md](../plans/phase-0-3-foundation-remediation-2026-11.md)（历史整改载体）
 > 本文是 §13.5 在 console 的**落地细化**，不推翻 §13.5；如有冲突以 §13.5 为准并回写正文，不另立平行口径。
 
 ## 0. 文档角色与范围
@@ -521,7 +521,7 @@ uwork-console/src/
 ## 13. 与既有文档关系
 
 - **§13.5 是界面规范真源**，本文为 console 落地细化，不推翻；新增 console 特有规则（如 Menu 选中文字 override）属细化，冲突回写 §13.5。
-- **接口唯一登记 software-design.md**：本文不定义接口；邮件 GET 引 T01/T12，概览组合现有接口不新增。
+- **接口唯一登记 software-design/**：本文不定义接口；邮件 GET 引 T01/T12，概览组合现有接口不新增。
 - **需求判据真源＝三端故事 GWT**：逐页验收回指 US-PLT（platform.md）/US-ENT（enterprise.md）。
 - **实施授权**：本文只定义设计基线，不构成生产代码、测试、分支、提交或部署授权；后续实施须单独确认。
 - **本目录 README §0 设计正文表**登记本文；术语沿 glossary，无新增业务术语。

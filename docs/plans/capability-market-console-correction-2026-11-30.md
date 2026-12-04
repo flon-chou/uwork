@@ -12,8 +12,8 @@
 
 **Spec:**
 - `docs/design/console-ui.md` §5.2、§5.5、§7.1、§7.2
-- `docs/design/platform.md` §1.1、§1.2、§3.1
-- `docs/design/software-design.md` §3.17
+- `docs/specs/platform.md` §1.1、§1.2、§3.1
+- `docs/design/software-design/` §3.17
 
 ## Global Constraints
 

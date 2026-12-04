@@ -1,6 +1,6 @@
 # 客户端需求·模型偏好与自定义模型（US-CLI）
 
-> 自原 client.md 按域迁移，故事编号与 GWT 逐字不变；端概述、旅程与覆盖率索引见 [README.md](../README.md)。
+> 自原 client/ 按域迁移，故事编号与 GWT 逐字不变；端概述、旅程与覆盖率索引见 [README.md](../README.md)。
 
 ### 3.3 模型偏好（US-CLI-22~29）
 
@@ -170,7 +170,7 @@
 
 ### 3.16 自定义模型与模型管理（US-CLI-90～93，2026-11-28）
 
-> 本组故事无源 REQ 映射；设计真源见 [software-design.md](../../design/software-design/README.md)（BYOK 通道、`business_custom_model`/`business_byok_call_record` 与内核 `/v1/custom-models` 组登记）与 [client-ui.md](../../design/client-ui.md)（模型选择器与管理弹窗）。
+> 本组故事无源 REQ 映射；设计真源见 [software-design/](../../design/software-design/README.md)（BYOK 通道、`business_custom_model`/`business_byok_call_record` 与内核 `/v1/custom-models` 组登记）与 [client-ui.md](../../design/client-ui.md)（模型选择器与管理弹窗）。
 
 #### US-CLI-90 添加自定义模型
 

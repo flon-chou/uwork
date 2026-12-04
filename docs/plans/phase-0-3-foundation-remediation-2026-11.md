@@ -49,7 +49,7 @@
 - 运行探针复现：提取的 usage 载荷带回复正文、截断制品被重试复用、非开发 profile 缺少 `DevLogMailSender` 而启动失败。
 - 云端 45 张、本地 13 张表定义经去注释/空白比较与设计一致；这只能证明结构同步，不能证明事务与行为正确。
 
-上述为审查时证据，不代替修复后的红绿记录。临时日志不作为执行前置依赖；执行者必须把复现收敛为仓内回归用例。报告输出统一落 `docs/reports/verify-foundation-remediation-2026-11.md`，由 T16 创建并引用测试记录，不回改旧验证报告制造历史全绿。
+上述为审查时证据，不代替修复后的红绿记录。临时日志不作为执行前置依赖；执行者必须把复现收敛为仓内回归用例。报告输出统一落 `docs/reports/verify-foundation-remediation-2026-11.md（历史件，已清理）`，由 T16 创建并引用测试记录，不回改旧验证报告制造历史全绿。
 
 ### 2.2 问题 → 唯一主责任务 → 验收映射
 
@@ -200,7 +200,7 @@ T03～T13 + T17 全部通过 → T14 → T15 → T16
 
 ### T01：冻结生效登记与可信执行基线
 
-**修改文件**：`docs/design/software-design.md`、`docs/design/architecture.md`、`docs/design/glossary.md`、`docs/design/client.md`、`docs/design/enterprise.md`、`docs/design/platform.md`；`uwork-server/src/main/resources/db/cloud_schema.sql`、`uwork-client/backend/uwork_kernel/schema/local_schema.sql`、`uwork-server/src/main/java/com/uwork/server/api/ApiError.java`；`tools/gen_runtime_paths.py`、`Makefile`、`scripts/dev/mysql.sh`；`uwork-client/backend/tests/conftest.py`、`uwork-client/backend/tests/test_e2e_l1.py`、`uwork-client/backend/tests/poc/conftest.py`、`uwork-client/backend/tests/poc/test_poc6_attribution.py`。
+**修改文件**：`docs/design/software-design/`、`docs/design/architecture.md`、`docs/specs/glossary.md`、`docs/specs/client/`、`docs/specs/enterprise.md`、`docs/specs/platform.md`；`uwork-server/src/main/resources/db/cloud_schema.sql`、`uwork-client/backend/uwork_kernel/schema/local_schema.sql`、`uwork-server/src/main/java/com/uwork/server/api/ApiError.java`；`tools/gen_runtime_paths.py`、`Makefile`、`scripts/dev/mysql.sh`；`uwork-client/backend/tests/conftest.py`、`uwork-client/backend/tests/test_e2e_l1.py`、`uwork-client/backend/tests/poc/conftest.py`、`uwork-client/backend/tests/poc/test_poc6_attribution.py`。
 
 **新增文件**：`uwork-client/backend/tests/cloud_stack.py`，仅统一测试用真实server的启动/关闭、数据库名与日志路径传递，不承担产品运行职责。
 
@@ -692,7 +692,7 @@ uv run --project uwork-client/backend python uwork-client/backend/tests/poc/poc2
 
 ### T16：独立复审、报告与阶段4解禁申请
 
-**创建文件**：`docs/reports/verify-foundation-remediation-2026-11.md`。
+**创建文件**：`docs/reports/verify-foundation-remediation-2026-11.md（历史件，已清理）`。
 
 **修改文件**：本计划、`docs/plans/implementation-plan-2026-11.md`、`docs/README.md`；只在用户确认解禁后修改总纲的暂停状态。
 

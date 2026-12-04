@@ -8,7 +8,7 @@
 
 **Tech Stack:** uwork-server（Java 25 · Spring Boot · Flyway · Hutool）；uwork-console（React · TypeScript · Vite · antd 6 · vitest）；新增依赖 `jszip`、`@monaco-editor/react`（仅 console）。
 
-**Spec:** 设计真源 [docs/design/software-design.md](../design/software-design/README.md) §2.6/§3.17、[docs/design/console-ui.md](../design/console-ui.md) §5.2/§7.4、[docs/design/platform.md](../specs/platform.md) US-PLT-02/03；移植源 `/Users/flonchou/Code/GitCode/lthink/agentcore`（下文简称 AC）。
+**Spec:** 设计真源 [docs/design/software-design/](../design/software-design/README.md) §2.6/§3.17、[docs/design/console-ui.md](../design/console-ui.md) §5.2/§7.4、[docs/specs/platform.md](../specs/platform.md) US-PLT-02/03；移植源 `/Users/flonchou/Code/GitCode/lthink/agentcore`（下文简称 AC）。
 
 ## Global Constraints
 
@@ -123,7 +123,7 @@ CREATE TABLE business_capability_draft (
 
 ### Task 0: 设计登记回写（先于一切代码，主会话执行）
 
-**Files:** Modify `docs/design/software-design.md`（§2.6 新表清单＋§3.17 端点/错误码/校验口径）、`docs/design/console-ui.md`（§5.2 菜单＋§7.4 交互规格）、`docs/design/platform.md`（US-PLT-02/03 判据：草稿默认＋一键发布、分类、编辑器、两阶段上传）。
+**Files:** Modify `docs/design/software-design/`（§2.6 新表清单＋§3.17 端点/错误码/校验口径）、`docs/design/console-ui.md`（§5.2 菜单＋§7.4 交互规格）、`docs/specs/platform.md`（US-PLT-02/03 判据：草稿默认＋一键发布、分类、编辑器、两阶段上传）。
 
 - [ ] 把 §1 锚点逐条回写正文（不另立平行修订稿）；glossary 核对无新禁用词。
 - [ ] `make guardrails`（文档链接/禁用词）绿。
@@ -365,7 +365,7 @@ CREATE TABLE business_capability_draft (
 
 - [ ] `make guardrails`＋`make cloud-test`＋`make console-check`＋`make client-check`（内核零改动，client-check 防误伤）全绿；红先归因。
 - [ ] 浏览器走查清单（1440/1024 × 深/浅）：三 Tab 筛选/URL/卡片四段/2x2 新建；插件 zip＋目录两阶段；技能空白→编辑→发布、zip/单 md 导入、同步→草稿→一键发布；连接器双模式注册/魔搭导入/禁用卡；分类侧栏与维护页；编辑信息；下架确认。
-- [ ] 真实上游联调证据（Task 5 curl 清单＋弹窗截图）落 `docs/reports/verify-capability-market-agentcore-port-2026-12.md`。
+- [ ] 真实上游联调证据（Task 5 curl 清单＋弹窗截图）落 `docs/reports/verify-capability-market-agentcore-port-2026-12.md（历史件，已清理）`。
 - [ ]  design 回写核对：§1 锚点全部已落正文；glossary 无新禁用词命中。
 - [ ] Commit `docs: 能力市场整改验收报告与设计回写核对`
 

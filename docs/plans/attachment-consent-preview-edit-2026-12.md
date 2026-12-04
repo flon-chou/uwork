@@ -9,7 +9,7 @@
 
 **Tech Stack:** Python 3.12 · uv · AgentScope 2.0.12（钉版）· FastAPI 内核；Electron 三层（main/preload/renderer）· electron-vite · React · Ant Design X · vitest；main 侧新增 highlight.js＋markdown-it；renderer 新增 @monaco-editor/react（懒加载）。
 
-**Spec:** docs/design/聊天窗口重设计正典（§5.4/§13/§19.7）、docs/design/software-design.md（§8.14＋附件投影段）、docs/design/client.md（附件 GWT）。Task 1 先回写这三处作为实施真源。
+**Spec:** docs/design/聊天窗口重设计正典（§5.4/§13/§19.7）、docs/design/software-design/（§8.14＋附件投影段）、docs/specs/client/（附件 GWT）。Task 1 先回写这三处作为实施真源。
 
 ## Global Constraints
 
@@ -17,7 +17,7 @@
 - 渲染层禁 import electron，一律经 preload 桥（GUARDRAIL-14）。
 - 内核 ruff（行宽 100，E/F/I/UP/B）＋mypy strict（范围 uwork_kernel）＋pytest；客户端 `tsc --noEmit`＋`vitest run`（**不是** node --test）。
 - 文档与代码注释一律中文；代码注释禁编号/叙事/任务引用，只写非显然的 WHY。
-- 表/字段/状态机/接口/错误码唯一登记 docs/design/software-design.md：新增先登记再实现（Task 1 先行）。
+- 表/字段/状态机/接口/错误码唯一登记 docs/design/software-design/：新增先登记再实现（Task 1 先行）。
 - 错误体内核沿用 `{code,message}` detail 风格；grant/身份/hard deny 语义不降级。
 - 提交 Conventional Commits、作用域小写、首行 ≤100 字符；禁 `--no-verify`；gate 红先归因。
 - 策略常量不开放配置面；无实证依据的常量须标注「经验值」。
@@ -51,9 +51,9 @@
 
 **Files:**
 - Modify: docs/design/聊天窗口重设计正典（§5.4/§219/§13.2/§13.3/§13.4/§13.5/§13.6/§19.7）
-- Modify: docs/design/software-design.md（§8.14 附件端点组＋附件投影段＋迁移登记 v4）
-- Modify: docs/design/client.md（附件 GWT：上传免确认/点击预览/编辑保存/工具结果全文）
-- Modify: docs/design/glossary.md（登记「上传即同意」「显示披露」术语；A.5 禁用词零命中）
+- Modify: docs/design/software-design/（§8.14 附件端点组＋附件投影段＋迁移登记 v4）
+- Modify: docs/specs/client/（附件 GWT：上传免确认/点击预览/编辑保存/工具结果全文）
+- Modify: docs/specs/glossary.md（登记「上传即同意」「显示披露」术语；A.5 禁用词零命中）
 
 - [ ] **Step 1: 回写状态机与 profile**
 
@@ -65,7 +65,7 @@
 
 - [ ] **Step 3: 回写端点与迁移**
 
-software-design §8.14：删除 confirm 类端点与 `attachment_add` 值域；新增 `POST /v1/chat/attachments/{id}/content`（GET 读全文供编辑、PUT 写回，校验 edit grant＋身份＋hard deny）；登记 v4 迁移（ask_required→ready、CHECK 重建、grant operation 值域去 attachment_add）。client.md 增 GWT：上传后读取无确认卡／点击文件卡右面板预览／text 编辑保存回写／工具结果展开滚动看全文。
+software-design §8.14：删除 confirm 类端点与 `attachment_add` 值域；新增 `POST /v1/chat/attachments/{id}/content`（GET 读全文供编辑、PUT 写回，校验 edit grant＋身份＋hard deny）；登记 v4 迁移（ask_required→ready、CHECK 重建、grant operation 值域去 attachment_add）。client/ 增 GWT：上传后读取无确认卡／点击文件卡右面板预览／text 编辑保存回写／工具结果展开滚动看全文。
 
 - [ ] **Step 4: 护栏与提交**
 

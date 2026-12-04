@@ -174,7 +174,7 @@
 
 ### 2.10 旧仓对照增补故事（19 条，无源 REQ 映射）
 
-> 来源：[research-legacy-2026-11.md](../reports/research-legacy-2026-11.md)（旧仓 57 项对照）的 D 类缺口与 2026-11-05 第二轮裁定翻案项（R1~R4）；全部并入 [client.md](client/README.md) §3.8，裁定与合并记录见 §5.3。此类故事无源 REQ 可映射——**后续设计与测试以 US 编号追溯**（见 §6 第 5 条）。
+> 来源：[research-legacy-2026-11.md](../reports/research-legacy-2026-11.md)（旧仓 57 项对照）的 D 类缺口与 2026-11-05 第二轮裁定翻案项（R1~R4）；全部并入 [client/](client/README.md) §3.8，裁定与合并记录见 §5.3。此类故事无源 REQ 可映射——**后续设计与测试以 US 编号追溯**（见 §6 第 5 条）。
 
 | 编号 | 名称 | 优先级 | 交付范围 | 来源 |
 |---|---|---|---|---|
@@ -328,7 +328,7 @@
 | R7 | CLI shim 与 PATH 注入 | 用户已确认 2026-11-05：维持不补 | research-legacy-2026-11 §7 #1（补充口径：命令行能力在固定安装目录中执行，不向系统 PATH 注入） |
 | R8 | 钉钉扫码身份集成 | 用户已确认 2026-11-05：维持范围外 | research-legacy-2026-11 §7 #2 |
 | R9 | 语音转录输入 | **已改判（2026-11-18，§5.7 R9′）**：仅「录音转写为输入文本」纳入 P1（US-CLI-82）；会议/访谈纪要与说话人分离仍为不做项（场景聚焦裁定 v2 修正 ① 维持）。原「不补」的成本动因失效——内核底座 2.0.12 已官方内置转写端点，自研成本不再是要素 | research-legacy-2026-11 §7 #3；research-kernel-upgrade-2.0.12-2026-11.md §5、D-3 |
-| R10 | 欢迎页氛围层/问候系统 | 用户已确认 2026-11-05：维持不补（独立欢迎页不做） | research-legacy-2026-11 §7 #4；新会话空态形态已落 client.md §1.2 |
+| R10 | 欢迎页氛围层/问候系统 | 用户已确认 2026-11-05：维持不补（独立欢迎页不做） | research-legacy-2026-11 §7 #4；新会话空态形态已落 client/ §1.2 |
 | R11 | 站内通知中心 | 用户已确认 2026-11-05：维持放弃 | research-legacy-2026-11 §7 #5；降噪由 US-CLI-57 系统通知+免打扰承接 |
 | R12 | 消息渠道机器人管理 UI | 用户已确认 2026-11-05：维持 P2 | research-legacy-2026-11 §7 #6 |
 | R13 | 策略包/云端票据准入/交付收据三件套 | 用户已确认 2026-11-05：维持废止 | research-legacy-2026-11 §7 #7 |
@@ -336,7 +336,7 @@
 | R15 | Alembic 链与内部工程机制 | 用户已确认 2026-11-05：维持不入需求文档 | research-legacy-2026-11 §7 #9（由 DECISION-28 与 GUARDRAIL 体系承接） |
 | R16 | 渠道探活（research-legacy-2026-11 §4 尾注建议） | **采纳合并**：并入 US-PLT-05 验收，不单开编号 | platform.md US-PLT-05（上游连通性检查；展示最近探活时间与结果；复用渠道配置，不发用户流量） |
 
-**19 条合并说明**：US-CLI-53~67 自 research-legacy-2026-11 §4 原样迁入 [client.md](client/README.md) §3.8（保留 GWT 与论证；标题去掉合并前的评审占位标注；来源由本表与故事关联保留；文内值级评审占位统一改标【待定】，语义不变）；US-CLI-68~71 为 R1~R4 翻案新写（旧仓取证：`browser-tabs.cjs`、`remote-preview.cjs`、`settings-appearance.cjs`、UC-08）。client.md 覆盖率表已追加 19 行（REQ 列=「—（research-legacy-2026-11 来源）」）；research-legacy-2026-11.md 状态改为「已合并，保留为对照底稿」，§3 计数调整为 A×28/B×6/C×9/D×14（L52 C→D、L54 A→D）。
+**19 条合并说明**：US-CLI-53~67 自 research-legacy-2026-11 §4 原样迁入 [client/](client/README.md) §3.8（保留 GWT 与论证；标题去掉合并前的评审占位标注；来源由本表与故事关联保留；文内值级评审占位统一改标【待定】，语义不变）；US-CLI-68~71 为 R1~R4 翻案新写（旧仓取证：`browser-tabs.cjs`、`remote-preview.cjs`、`settings-appearance.cjs`、UC-08）。client/ 覆盖率表已追加 19 行（REQ 列=「—（research-legacy-2026-11 来源）」）；research-legacy-2026-11.md 状态改为「已合并，保留为对照底稿」，§3 计数调整为 A×28/B×6/C×9/D×14（L52 C→D、L54 A→D）。
 
 **US-PLT-05 探活合并说明**：US-PLT-05（模型渠道管理）验收标准追加「渠道探活入口」一条（R16），源自旧仓管理端探活实证（research-legacy-2026-11 §4 尾注），随第二轮裁定合并，不单开编号。
 
@@ -370,7 +370,7 @@
 
 ### 5.5 第四轮裁定与合并记录（2026-11-13）
 
-对 [research-scenario-focus-2026-11.md](../reports/research-scenario-focus-2026-11.md) v2.1 与 [research-ocr-tech-2026-11.md](../reports/research-ocr-tech-2026-11.md) §5.3 的第四轮裁定（用户经选择题逐项拍板），并落需求版本位（US-CLI-77/78，见 §2.13 与 client.md §3.11）：
+对 [research-scenario-focus-2026-11.md](../reports/research-scenario-focus-2026-11.md) v2.1 与 [research-ocr-tech-2026-11.md](../reports/research-ocr-tech-2026-11.md) §5.3 的第四轮裁定（用户经选择题逐项拍板），并落需求版本位（US-CLI-77/78，见 §2.13 与 client/ §3.11）：
 
 | # | 项 | 裁定 | 落点 |
 |---|---|---|---|
@@ -382,7 +382,7 @@
 
 **新增登记（依 §6.2 纪律）**：
 - 错误码 `CONNECTOR_ENDPOINT_UNREACHABLE`：语义=栈内文档解析服务端点未部署/不可达；处置=显式报错＋重试入口与依赖说明，不静默降级、不编造内容。落 US-CLI-77。
-- client.md 覆盖率表追加 2 行（REQ 列=「—（2026-11-13 第四轮增补）」）；故事总数 112→**114**（client 76→**78**；当前优先级统计见 §3.1）。
+- client/ 覆盖率表追加 2 行（REQ 列=「—（2026-11-13 第四轮增补）」）；故事总数 112→**114**（client 76→**78**；当前优先级统计见 §3.1）。
 
 **本轮明确不做（登记防重开）**：端侧 OCR 永不（R-L）；场景包内容（著录规则文本、模板版式）不锁死于需求，属制品运营层（US-CLI-78 边界）；overview §5 非目标表无改动；glossary.md 无新增条目（「场景包」为插件运营简称，故事正文一律用标准词「插件」）。
 

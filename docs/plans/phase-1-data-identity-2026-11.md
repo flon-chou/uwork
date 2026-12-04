@@ -8,7 +8,7 @@
 
 **Tech Stack:** Java 25（release 编译）/ Spring Boot 4.1.2 / spring-boot-starter-jdbc + HikariCP / spring-security-crypto（Argon2id，BouncyCastle）/ jjwt（HMAC JWT）；Python 3.12（uv）/ FastAPI 官方装配；React 19 + AntD 5 + TanStack Query + electron-vite；MySQL 8（Docker 开发容器）+ SQLite。
 
-**Spec:** [implementation-plan-2026-11.md](implementation-plan-2026-11.md) 阶段 1；[software-design.md](../design/software-design/README.md) §1（目录树）/§2.3（short_id）/§2.6/§2.7（DDL 唯一真源）/§5.3（主体差异，仅读边界）/§7.1-7.3、§7.5、§7.8、§7.13；[client.md](../specs/client/README.md) US-CLI-01/02/03/05 GWT；[architecture.md](../design/architecture.md) §2/§4/ADR-022；[AGENTS.md](../../AGENTS.md)。
+**Spec:** [implementation-plan-2026-11.md](implementation-plan-2026-11.md) 阶段 1；[software-design/](../design/software-design/README.md) §1（目录树）/§2.3（short_id）/§2.6/§2.7（DDL 唯一真源）/§5.3（主体差异，仅读边界）/§7.1-7.3、§7.5、§7.8、§7.13；[client/](../specs/client/README.md) US-CLI-01/02/03/05 GWT；[architecture.md](../design/architecture.md) §2/§4/ADR-022；[AGENTS.md](../../AGENTS.md)。
 
 ## 已定工程决策（本计划拍板，依据注明；与真源冲突以真源为准并回报）
 
@@ -87,7 +87,7 @@ Expected: `8.4.x/8.0.x`、`utf8mb4`、`0`（UTC，容器加 `--default-time-zone
 **Interfaces:**
 - Produces: 内核 `runtime_paths.py` 导出 `DATA_ROOT`、`ACCOUNTS_ROOT`、`account_dir(account_id: str) -> Path`、`capabilities_dir(kind: str) -> Path` 等；前端 `paths.ts` 同构常量。数据根：生产 `~/.uwork`、开发 `~/.uwork-dev`（env `UWORK_DATA_ROOT` 覆盖，测试用）。
 
-- [x] **Step 1: 写生成器**——`tools/gen_runtime_paths.py` 内含规范路径清单（结构化数据，源自 §1.3/§1.4），并**解析 software-design.md §1.3 代码块**做一致性比对（树中路径 ⊆ 清单；新增目录先改设计再生成，§1.6 规则 4）；双端生成 Python/TS 两产物
+- [x] **Step 1: 写生成器**——`tools/gen_runtime_paths.py` 内含规范路径清单（结构化数据，源自 §1.3/§1.4），并**解析 software-design/ §1.3 代码块**做一致性比对（树中路径 ⊆ 清单；新增目录先改设计再生成，§1.6 规则 4）；双端生成 Python/TS 两产物
 - [x] **Step 2: 写失败测试**——`uwork-client/backend/tests/test_runtime_paths.py`：常量与 §1.3 抽样断言（`accounts/<key>/platform.db`、`capabilities/skills/<id>/`、`quarantine/`）；`account_dir` 拒绝非 `^[a-z2-7]{12}$` 键（§2.3.4 目录名规则）
 - [x] **Step 3: 跑红 → 生成 → 跑绿**；`make paths-check` 入 `make check`
 - [x] **Step 4: 红验**——手改生成物一行 → `make paths-check` exit=1 → 还原
@@ -190,7 +190,7 @@ Expected: `8.4.x/8.0.x`、`utf8mb4`、`0`（UTC，容器加 `--default-time-zone
 ### Task 12: L1 前半链路集成与验收门
 
 **Files:**
-- Create: `uwork-server/src/test/java/com/uwork/server/it/L1FirstHalfIT.java`、`uwork-client/backend/tests/test_e2e_l1.py`、`docs/reports/verify-phase1-data-identity-2026-11.md`
+- Create: `uwork-server/src/test/java/com/uwork/server/it/L1FirstHalfIT.java`、`uwork-client/backend/tests/test_e2e_l1.py`、`docs/reports/verify-phase1-data-identity-2026-11.md（历史件，已清理）`
 - Modify: `Makefile`（`e2e-l1`：起 dev-mysql＋server（dev profile）＋内核 → 跑两侧链路测试）
 
 **Interfaces:** 验收门=总纲阶段 1 行：L1 前半 E2E＋GUARDRAIL-19 红验＋HAZARD-18 负例。

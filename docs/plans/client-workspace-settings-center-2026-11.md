@@ -3,7 +3,7 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development（推荐）或 superpowers:executing-plans，按任务逐项实施。步骤用复选框记录。
 > 状态＝**设计已批准、设计文档已回写（2026-11-24/25）；2026-11-25 已在隔离工作树开工**。
 > 代码基线＝`main@7d39ccb`（原 `0bc6f59` 后的新增提交只包含 3 份设计文档，代码基线未变）。
-> 关联=[client-ui.md](../design/client-ui.md) v1.7、[client.md](../specs/client/README.md)（US-CLI-11/12/16/21/22/29/70/72/86）、[software-design.md](../design/software-design/README.md)（§2.7.2/§8.2/§8.6/§8.13/§9.2/§9.7/§11.15）、[architecture.md](../design/architecture.md) §9/ADR-004、[client-shell-chat-redesign-2026-11.md](client-shell-chat-redesign-2026-11.md)。
+> 关联=[client-ui.md](../design/client-ui.md) v1.7、[client/](../specs/client/README.md)（US-CLI-11/12/16/21/22/29/70/72/86）、[software-design/](../design/software-design/README.md)（§2.7.2/§8.2/§8.6/§8.13/§9.2/§9.7/§11.15）、[architecture.md](../design/architecture.md) §9/ADR-004、[client-shell-chat-redesign-2026-11.md](client-shell-chat-redesign-2026-11.md)。
 
 **Goal:** 修复输入卡、模型可选性与会话列表缺陷；把工作空间从导航移到输入卡内选择与新建；把设置改成带独立左栏导航的多页设置中心。
 
@@ -11,7 +11,7 @@
 
 **Tech Stack:** Electron、React 19、AntD 6.7.1、AntD X 2.10.0（`Sender`/`Conversations`）、TanStack Query、Vitest；内核 Python 3.12、FastAPI、SQLite、pytest、ruff、mypy strict。
 
-**Spec:** client-ui.md v1.7＋software-design.md §11.15；需求判据见 client.md US-CLI-86 及被修订故事。
+**Spec:** client-ui.md v1.7＋software-design/ §11.15；需求判据见 client/ US-CLI-86 及被修订故事。
 
 ## Global Constraints
 
@@ -199,11 +199,11 @@ export interface WorkspaceUpdatePatch {
 
 ### T0 设计回写与登记（已部分完成，实施前收口）
 
-**Files:** `docs/design/client-ui.md`、`client.md`、`software-design.md`、`architecture.md`、`implementation-plan-2026-11.md`。
+**Files:** `docs/design/client-ui.md`、`client/`、`software-design/`、`architecture.md`、`implementation-plan-2026-11.md`。
 
 - [x] client-ui.md v1.7：导航、输入区、工作空间弹层/新建、设置中心、圆角 16、验收判据。
-- [x] client.md：信息架构；US-CLI-11/12/16/21/22/29/70/72；新增 US-CLI-86；覆盖率表 86 条。
-- [x] software-design.md：business_space 两列、§8.6 元数据/原子创建、§8.13 端点、§9.2 未部署判据、§11.15 设置中心。
+- [x] client/：信息架构；US-CLI-11/12/16/21/22/29/70/72；新增 US-CLI-86；覆盖率表 86 条。
+- [x] software-design/：business_space 两列、§8.6 元数据/原子创建、§8.13 端点、§9.2 未部署判据、§11.15 设置中心。
 - [x] T1 同步预算 9,650 到 architecture.md 与 GUARDRAIL-16（历史记录不改）。
 - [x] `make guardrails` 四门全绿；术语、链接、依赖方向、预算均通过。
 
@@ -850,7 +850,7 @@ T12 会把类型扩为六项，并在「偏好」与「应用」之间插入「�
   6. 会话列表：左线、无行图标、hover/focus 相对时间、状态常显。
   7. 全部路由与关键按钮无控制台 error、缺失 IPC、未处理 Promise。
   （阻断：既有账号库缺 `icon/color` 列，七步均未执行。）
-- [ ] 亮暗截图入 `docs/reports/assets/client-workspace-settings-center-2026-11/`，视觉核对后写 `docs/reports/verify-client-workspace-settings-center-2026-11.md`，`docs/README.md` 加索引；未执行项标阻断。（部分完成：报告与索引已写，最终亮暗截图阻断。）
+- [ ] 亮暗截图入 `docs/reports/assets/client-workspace-settings-center-2026-11/`，视觉核对后写 `docs/reports/verify-client-workspace-settings-center-2026-11.md（历史件，已清理）`，`docs/README.md` 加索引；未执行项标阻断。（部分完成：报告与索引已写，最终亮暗截图阻断。）
 - [x] 已授权才提交。
 
 > T13 实施记录（2026-11-25）：`make check` 退出码 0（内核 319 项、客户端 318 项、控制台 182 项、云端 Maven 测试通过），零双轨门通过，`pnpm smoke:kernel` 返回 `SMOKE_PASS agentscope=2.0.12`。只读核对 6 个既有 `platform.db`，`business_space` 均为 14 列且缺 `icon/color`；未改库，真实 Electron 七步保持阻断。验收报告与 `docs/README.md` 索引已落，阶段 A 三张截图仅作为既有证据引用。

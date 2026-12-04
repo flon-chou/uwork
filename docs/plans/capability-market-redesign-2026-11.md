@@ -11,7 +11,7 @@
 **Spec:**
 - [console-ui.md](../design/console-ui.md) §3、§5.6、§6、§7.1、§7.3.1、§7.4、§11、§12
 - [platform.md](../specs/platform.md) US-PLT-02
-- [software-design.md](../design/software-design/README.md) §2.6.1、§2.7.1、§3.3.1、§3.10、§3.17、§3.18、§4.6
+- [software-design/](../design/software-design/README.md) §2.6.1、§2.7.1、§3.3.1、§3.10、§3.17、§3.18、§4.6
 
 ## Global Constraints
 
@@ -24,8 +24,8 @@
 - 平台运营端不收集、不存储、不回显连接器密钥；只生成 `key_ref`。本计划不实现客户端授权，连接器导入成功仅表示草稿与 key_ref 已生成，不得宣称客户端可用。
 - 客户端技能/插件/连接器的安装、授权、钥匙串桥、内核注入与运行验收全部另立计划；本计划禁止修改 `uwork-client/**`。
 - OpenAPI 连接器在内核适配完成前不开放可点击入口。
-- 文档与代码注释一律中文；新术语先登记 `docs/design/glossary.md`。
-- 表、字段、接口、错误码先回写 `software-design.md` 再实现；已应用 Flyway 迁移不修改。
+- 文档与代码注释一律中文；新术语先登记 `docs/specs/glossary.md`。
+- 表、字段、接口、错误码先回写 `software-design/` 再实现；已应用 Flyway 迁移不修改。
 - 控制台视觉只走 Ant Design 6 token/组件 API；不新增 CSS 文件，不在 feature 页写色值字面量和静态硬编码内联样式。
 - Java scoped 命令带 `-am`，IT 同时带 `-Dtest`、`-Dgroups=it`、`-Dsurefire.exclude.it=`、`-Dsurefire.failIfNoSpecifiedTests=false`，清 surefire 报告后以 XML 用例数为证据。
 - 未经授权不得运行 `make cloud-db-reset`、手动清库、数据库重建、真实外部同步、真实 SMTP/上传或提交/推送/合并。
@@ -41,7 +41,7 @@
 | main | `a2ae1e4`，含最新设计文档与模型图标整改 | 作为本计划最终基线 |
 | 聊天重设计 worktree | `feat/chat-window-redesign-2026-11`，98 个未提交文件，占用 V10/V11 | 只读参照，不修改、不复用 |
 | 旧能力市场 worktree | `feat/console-capability-market-2026-11`，`cd3f698` 已合入 main | 废弃，不复用 |
-| 共享文件 | `software-design.md`、`main/index.ts`、preload/index.ts`、`renderer/src/api.ts` 被聊天 worktree 修改 | 聊天分支先合入，本计划从合入后的 main 建树 |
+| 共享文件 | `software-design/`、`main/index.ts`、preload/index.ts`、`renderer/src/api.ts` 被聊天 worktree 修改 | 聊天分支先合入，本计划从合入后的 main 建树 |
 | 本计划范围 | 仅 `uwork-console` 与 `uwork-server` | 不修改 `uwork-client/**` |
 
 ### 0.2 Worktree 创建命令（实施时执行，本计划阶段不执行）
@@ -62,7 +62,7 @@ git worktree add .worktrees/capability-redesign-2026-11 -b feat/capability-redes
 
 - **立即可执行**：T7 → T8 → T9，仅修改 `uwork-console/**`，从 main `a2ae1e4` 建隔离 worktree。
 - **暂缓**：T0～T6、T10、T11，等待聊天重设计 V10/V11 合入 main，并具备服务端新契约后再实施。
-- **隔离结论**：聊天重设计 worktree 当前未修改 `uwork-console/**`；T7～T9 也不修改 `software-design.md`、`uwork-client/**` 或 Flyway 迁移，因此与并行会话无文件重叠。
+- **隔离结论**：聊天重设计 worktree 当前未修改 `uwork-console/**`；T7～T9 也不修改 `software-design/`、`uwork-client/**` 或 Flyway 迁移，因此与并行会话无文件重叠。
 - **禁止**：复用旧 `uwork-capability-market-2026-11` worktree；在 main 工作树直接实施；修改聊天重设计 worktree；提前创建 V12。
 
 ### 0.4 实施前审核（ZCode 无人值守，2026-12-01）
@@ -79,7 +79,7 @@ git worktree add .worktrees/capability-redesign-2026-11 -b feat/capability-redes
 
 **事实偏差（非阻断，就地适配）**：
 1. Task 5 接口 `CapabilityAdminService.uploadBytes(capabilityId, version, byte[])` 当前不存在，现有 `uploadVersion(String, String, MultipartFile)`（`CapabilityAdminService.java:107`）。处置：从 `uploadVersion` 抽出字节核心方法 `uploadBytes`，`uploadVersion` 委托之，审计/扫描/签名/落盘链路不变。
-2. 迁移号引用实际形态：`software-design.md:334` 为完整文件名 `V10__capability_external_source.sql`；`console-ui.md:500` 为「目标迁移 V10」。T0 两处均改 V12。
+2. 迁移号引用实际形态：`software-design/` 为完整文件名 `V10__capability_external_source.sql`；`console-ui.md:500` 为「目标迁移 V10」。T0 两处均改 V12。
 3. `business_capability` 建表位于 `V1__init_schema.sql:611`（非 V5）；`display_name VARCHAR(128)`，与 T1 迁移脚本无冲突。
 4. `ArtifactScanner.ScanResult` 当前字段名 `manifestJson`，T2 更名 `capabilityJson` 并按计划扩展校验。
 5. 控制台 `capability/__tests__/` 现有 5 文件（含 Task 10 所列 CapabilityMarketPage/CapabilityPanel 测试），Task 10 在其上修改并新增 ExternalMarketModal 测试。
@@ -177,7 +177,7 @@ git worktree add .worktrees/capability-redesign-2026-11 -b feat/capability-redes
 ### Task 0: 执行前置门、worktree 与设计迁移号修正
 
 **Files:**
-- Modify: `docs/design/software-design.md`
+- Modify: `docs/design/software-design/`
 - Modify: `docs/design/console-ui.md`
 - Create: `docs/plans/capability-market-redesign-2026-11.md`（本文件）
 
@@ -197,7 +197,7 @@ Expected: 新 worktree 路径存在，分支为 `feat/capability-redesign-2026-1
 
 - [x] **Step 3: 修正设计迁移号**
 
-将 `software-design.md` §2.7.1 与 `console-ui.md` §12 中 `V10__capability_external_source.sql` 改为 `V12__capability_external_source.sql`，保留“若实施前迁移号变化顺延”说明。
+将 `software-design/` §2.7.1 与 `console-ui.md` §12 中 `V10__capability_external_source.sql` 改为 `V12__capability_external_source.sql`，保留“若实施前迁移号变化顺延”说明。
 
 - [x] **Step 4: 文档门**
 
@@ -750,7 +750,7 @@ Expected: PASS。
 ### Task 11: 管理端包契约、第三方同步/导入、浏览器验收与报告
 
 **Files:**
-- Create: `docs/reports/verify-capability-market-redesign-2026-11.md`
+- Create: `docs/reports/verify-capability-market-redesign-2026-11.md（历史件，已清理）`
 - Modify: `docs/README.md`
 - Modify: `docs/plans/capability-market-redesign-2026-11.md`
 
@@ -789,7 +789,7 @@ Expected: 除既有 `docs/reports/` 附件断链外全部退出码 0；所有失
 
 ---
 
-**T11 执行结果（2026-12-01）**：包契约 E2E＝CapabilityPackageContractIT（三类包上传→发布→市场下载字节逐位一致＋sha256/签名一致＋根清单唯一 capability.json 无 manifest.json）；第三方同步/导入 E2E 由 CapabilitySkillSyncIT＋CapabilityConnectorImportIT 本地假上游覆盖；最终六门禁：make terms 0、make guardrails 仅 doc-links 既有基线红（对照 main 逐条 diff 零新增，2 条为主树 untracked 资产在 worktree 缺席的伪红）、make console-check 0（294 用例）、make cloud-test 0（246 XML）、pnpm build 0、git diff --check 0；报告＝docs/reports/verify-capability-market-redesign-2026-11.md；浏览器交互走查与客户端安装/授权登记「未执行，移交后续独立计划」。
+**T11 执行结果（2026-12-01）**：包契约 E2E＝CapabilityPackageContractIT（三类包上传→发布→市场下载字节逐位一致＋sha256/签名一致＋根清单唯一 capability.json 无 manifest.json）；第三方同步/导入 E2E 由 CapabilitySkillSyncIT＋CapabilityConnectorImportIT 本地假上游覆盖；最终六门禁：make terms 0、make guardrails 仅 doc-links 既有基线红（对照 main 逐条 diff 零新增，2 条为主树 untracked 资产在 worktree 缺席的伪红）、make console-check 0（294 用例）、make cloud-test 0（246 XML）、pnpm build 0、git diff --check 0；报告＝docs/reports/verify-capability-market-redesign-2026-11.md（历史件，已清理）；浏览器交互走查与客户端安装/授权登记「未执行，移交后续独立计划」。
 
 ## 3. 风险与闭环
 

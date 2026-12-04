@@ -8,7 +8,7 @@
 
 **Tech Stack:** Java 25、Spring Boot、Maven、Python 3.12、uv、AgentScope 2.0.12、TypeScript、React、Vite、Ant Design、Vitest。
 
-**Spec:** 本次对话已批准的目标设计；当前设计真源为 `docs/design/software-design.md` §2.7.1.1、§6.5.4、§9.2、§9.9，本计划 Task 1 先将其回写为删除能力种子后的口径。
+**Spec:** 本次对话已批准的目标设计；当前设计真源为 `docs/design/software-design/` §2.7.1.1、§6.5.4、§9.2、§9.9，本计划 Task 1 先将其回写为删除能力种子后的口径。
 
 ## Global Constraints
 
@@ -16,7 +16,7 @@
 - 服务端禁止引用 `uwork-client` 资产；跨端只通过现有 HTTP 接口交换部署与商业配置。
 - 不保留旧名、旧字段或双读兼容；删除即从接口、DTO、测试与文档同步消失。
 - 不为能力元数据新增数据库表或字段；`business_model_overlay.display_name` 沿用 T2 已批准实现，不重复造命名逻辑。
-- 文档与代码注释一律中文；新增术语先登记 `docs/design/glossary.md`。
+- 文档与代码注释一律中文；新增术语先登记 `docs/specs/glossary.md`。
 - 前端不新增自动化测试文件；只更新既有夹具/断言以保持编译与既有测试通过，页面交互由用户手动验收。
 - 实施不使用子代理；当前会话按任务串行执行。
 - 提交仅在用户明确授权后执行；每个任务完成先验证，再按授权提交。
@@ -47,11 +47,11 @@ git grep -n 'display_name' -- \
 ### Task 1: 回写设计真源与关闭 G-08
 
 **Files:**
-- Modify: `docs/design/software-design.md`
-- Modify: `docs/design/client.md`
-- Modify: `docs/design/platform.md`
+- Modify: `docs/design/software-design/`
+- Modify: `docs/specs/client/`
+- Modify: `docs/specs/platform.md`
 - Modify: `docs/design/console-ui.md`
-- Modify: `docs/design/glossary.md`
+- Modify: `docs/specs/glossary.md`
 - Modify: `docs/design/model-commercial-domain-redesign-2026-11.md`
 - Modify: `docs/design/model-pricing-display-simplification-2026-11.md`
 - Modify: `docs/design/model-gateway-relay-redesign-2026-11.md`
@@ -62,7 +62,7 @@ git grep -n 'display_name' -- \
 
 - [ ] **Step 1: 更新软件设计**
 
-在 `docs/design/software-design.md` 的 §2.7.1.1、§6.5.4、§9.2、§9.9 中删除或改写以下旧口径：
+在 `docs/design/software-design/` 的 §2.7.1.1、§6.5.4、§9.2、§9.9 中删除或改写以下旧口径：
 
 - 删除“模型族显示信息、上下文窗口、思考档位映射与已知风险由代码拥有的模型适配元数据提供”。
 - 改为“平台模型能力由客户端钉版 AgentScope `ModelCard` 提供；服务端只拥有渠道目录、业务覆盖层、价格与就绪状态”。
@@ -73,7 +73,7 @@ git grep -n 'display_name' -- \
 
 - [ ] **Step 2: 更新需求与界面设计**
 
-在 `docs/design/platform.md` US-PLT-06 与 `docs/design/console-ui.md` §7.3.2 中：
+在 `docs/specs/platform.md` US-PLT-06 与 `docs/design/console-ui.md` §7.3.2 中：
 
 - 运营端只维护上架、默认档、显示名与价格。
 - 删除上下文窗口、思考能力、默认窗口、系统默认档等只读展示。
@@ -82,7 +82,7 @@ git grep -n 'display_name' -- \
 
 - [ ] **Step 3: 更新术语与历史设计**
 
-在 `docs/design/glossary.md` 删除或改写“模型适配元数据”为历史术语，不再作为当前架构概念。
+在 `docs/specs/glossary.md` 删除或改写“模型适配元数据”为历史术语，不再作为当前架构概念。
 
 在 `docs/design/model-commercial-domain-redesign-2026-11.md`、`docs/design/model-pricing-display-simplification-2026-11.md` 与 `docs/design/model-gateway-relay-redesign-2026-11.md` 中：
 
@@ -101,8 +101,8 @@ make terms doc-links
 - [ ] **Step 5: 按授权提交文档**
 
 ```bash
-git add docs/design/software-design.md docs/design/client.md docs/design/platform.md docs/design/console-ui.md \
-  docs/design/glossary.md docs/design/model-commercial-domain-redesign-2026-11.md \
+git add docs/design/software-design/ docs/specs/client/ docs/specs/platform.md docs/design/console-ui.md \
+  docs/specs/glossary.md docs/design/model-commercial-domain-redesign-2026-11.md \
   docs/design/model-pricing-display-simplification-2026-11.md \
   docs/design/model-gateway-relay-redesign-2026-11.md
 git commit -m "docs(server): 模型能力真源收敛到客户端官方卡"

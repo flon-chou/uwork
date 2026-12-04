@@ -12,8 +12,8 @@
 
 ## Global Constraints
 
-- 文档与代码注释一律中文；新增术语先登记 `docs/design/glossary.md`。
-- 表、字段、接口、错误码只登记在 `docs/design/software-design.md`；改表新增 Flyway 迁移，不修改 V1–V4。
+- 文档与代码注释一律中文；新增术语先登记 `docs/specs/glossary.md`。
+- 表、字段、接口、错误码只登记在 `docs/design/software-design/`；改表新增 Flyway 迁移，不修改 V1–V4。
 - 不保留旧字段兼容、旧接口回放、双写或历史迁移逻辑。
 - API 密钥只写不回显，不进入日志、审计 metadata、异常响应或前端持久化。
 - 管理端不平行手搓后端 mock 契约；集成测试直调真实接口。
@@ -31,7 +31,7 @@
 
 | 单元 | 文件 | 职责 |
 |---|---|---|
-| 设计真源 | `docs/design/software-design.md`、`platform.md`、`console-ui.md`、`client.md`、`enterprise.md`、`glossary.md` | 表、接口、错误码、故事与界面口径 |
+| 设计真源 | `docs/design/software-design/`、`platform.md`、`console-ui.md`、`client/`、`enterprise.md`、`glossary.md` | 表、接口、错误码、故事与界面口径 |
 | 错误码 | `uwork-server/src/main/java/com/uwork/server/api/ApiError.java` | 新错误码唯一登记 |
 | 迁移守卫 | `uwork-server/src/main/resources/application.yml` | Flyway placeholder 默认关闭破坏性重置 |
 | 商业化迁移 | `uwork-server/src/main/resources/db/migration/V5__rebuild_commercial_domain.sql` | 守卫、清空商业化数据并落地新结构 |
@@ -61,12 +61,12 @@
 ### Task 1：回写设计真源并登记新错误码
 
 **Files:**
-- Modify: `docs/design/glossary.md`
-- Modify: `docs/design/software-design.md`
-- Modify: `docs/design/platform.md`
+- Modify: `docs/specs/glossary.md`
+- Modify: `docs/design/software-design/`
+- Modify: `docs/specs/platform.md`
 - Modify: `docs/design/console-ui.md`
-- Modify: `docs/design/client.md`
-- Modify: `docs/design/enterprise.md`
+- Modify: `docs/specs/client/`
+- Modify: `docs/specs/enterprise.md`
 - Modify: `uwork-server/src/main/java/com/uwork/server/api/ApiError.java`
 
 **Interfaces:**
@@ -99,7 +99,7 @@
 
 - [ ] **Step 3: 回写三端故事**
 
-`platform.md` 将 US-PLT-05～10 改为抽屉与业务配置口径；`client.md` 将公开套餐和下单改为 `plan_id + config_version`；`enterprise.md` 将组织套餐、固定席位与续费改为快照口径；`console-ui.md` 写入三个页面的卡片、抽屉与状态规格。
+`platform.md` 将 US-PLT-05～10 改为抽屉与业务配置口径；`client/` 将公开套餐和下单改为 `plan_id + config_version`；`enterprise.md` 将组织套餐、固定席位与续费改为快照口径；`console-ui.md` 写入三个页面的卡片、抽屉与状态规格。
 
 - [ ] **Step 4: 登记错误码常量**
 
@@ -1193,8 +1193,8 @@ Expected: 当前套餐下单、冲突刷新、旧快照积分归因通过。
 - Modify: `uwork-console/src/layout/AdminLayout.tsx`
 - Modify: `uwork-console/src/__tests__/routing.test.tsx`
 - Modify: `uwork-server/src/test/java/com/uwork/server/it/CloudSchemaIT.java`
-- Modify: `docs/design/glossary.md`
-- Modify: `docs/design/software-design.md`
+- Modify: `docs/specs/glossary.md`
+- Modify: `docs/design/software-design/`
 
 **Interfaces:**
 - Removes: `RetryPolicy/ParamMapping/PlanVersion/PlanLimit/PublicPlanVersion` 等旧前端导出。

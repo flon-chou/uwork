@@ -4,7 +4,7 @@
 > 状态＝**v1.3：2026-11-27 实施收口；自动化门、亮暗界面审计、真实内核帧看守与隔离 Electron 聊天冒烟通过。既有账号库七步真机走查仍受备份/重建前置条件阻断，未声明完成**。
 > 代码基线＝`main@45c18af`（客户端源码与 `7a64228` 相同；内核产品层 9,649/9,650）。
 > 来源＝2026-11-26 客户端界面全面审核，76 项清单见附录 A。审核项编号沿用审核清单；设置中心一组记 `E`，以免与任务号冲突。
-> 关联＝[client-ui.md](../design/client-ui.md) v1.8、[client.md](../specs/client/README.md)、[software-design.md](../design/software-design/README.md)、[architecture.md](../design/architecture.md)、[glossary.md](../specs/glossary.md)；验证报告＝verify-client-ui-systematic-remediation-2026-11.md；前序计划＝[client-shell-chat-redesign-2026-11.md](client-shell-chat-redesign-2026-11.md)、[client-workspace-settings-center-2026-11.md](client-workspace-settings-center-2026-11.md)、[implementation-plan-2026-11.md](implementation-plan-2026-11.md)。
+> 关联＝[client-ui.md](../design/client-ui.md) v1.8、[client/](../specs/client/README.md)、[software-design/](../design/software-design/README.md)、[architecture.md](../design/architecture.md)、[glossary.md](../specs/glossary.md)；验证报告＝verify-client-ui-systematic-remediation-2026-11.md；前序计划＝[client-shell-chat-redesign-2026-11.md](client-shell-chat-redesign-2026-11.md)、[client-workspace-settings-center-2026-11.md](client-workspace-settings-center-2026-11.md)、[implementation-plan-2026-11.md](implementation-plan-2026-11.md)。
 
 **目标（Goal）：** 修完 2026-11-26 审核出的界面问题。修法上取消逐页打补丁，改为在边界契约、消息模型、数据层、文案、令牌、基础组件六个层面各建一套单源机制，并把「不能再犯」写成会红的守护测试。有三类问题经核实不是界面层能修的（工具确认、轮次消耗归因、知识库管线），本计划如实移交，不伪造入口。
 
@@ -12,13 +12,13 @@
 
 **技术栈（Tech Stack）：** Electron 45、React 19、AntD 6.7.1、AntD X 2.10.0、TanStack Query 5、Vitest 5；候选新增依赖只有 `@ant-design/x-markdown@2.10.0`（T1 核实后定）；内核 Python 3.12、FastAPI、AgentScope 2.0.12（钉版）。
 
-**规格（Spec）：** client-ui.md（回写至 v1.8）＋ client.md；需求判据见各故事的 Given/When/Then。
+**规格（Spec）：** client-ui.md（回写至 v1.8）＋ client/；需求判据见各故事的 Given/When/Then。
 
 ## 全局约束（Global Constraints）
 
 - 内核产品层上限 **9,650 行**、单文件 **≤400 行**（GUARDRAIL-16）；现为 9,649/9,650。**本计划不改内核产品代码**，阶段 0 的核实与看守测试只落在测试目录。超限即停并上报。
 - AgentScope 严格钉版 2.0.12；禁官方私有模块、禁 monkeypatch。
-- 渲染层禁导入 electron；窗口能力只经 preload 白名单 IPC；新增 IPC 先登记 software-design.md 再实现。
+- 渲染层禁导入 electron；窗口能力只经 preload 白名单 IPC；新增 IPC 先登记 software-design/ 再实现。
 - 组件层零色值字面量，色值只在 `theme/tokens.css`；字号、圆角只取阶梯值。
 - 官方能力优先：动手前先查已装的 antd、AntD X、AgentScope 有没有现成机制；有就用，没有才自研，并在任务里写明查证结果。
 - 系统化修复纪律：每个问题修到机制层。同类问题由同一个组件、同一条令牌或同一道守护测试管住。禁止只改症状的局部补丁，例如在归约器里到处判空、追加 `!important`、写按文本匹配样式的看守测试。
@@ -188,7 +188,7 @@
 
 #### T0　口径回写（不受裁定影响的部分）
 
-**Files**：`docs/design/client-ui.md`、`docs/design/client.md`、`docs/design/software-design.md`、`docs/design/glossary.md`。
+**Files**：`docs/design/client-ui.md`、`docs/specs/client/`、`docs/design/software-design/`、`docs/specs/glossary.md`。
 
 **登记项（先登记再实现）**
 
@@ -208,9 +208,9 @@
 | §5 认证页 | 单一登录方式不渲染页签，未开放方式不展示（US-CLI-05）；「仅本次登录有效」改在应用内常驻；找回密码分两步；密码规则三处共用 |
 | §10 | 删除「会话行悬停相对时间」判据；新增会话详情浮窗、内部边界一致性测试、守护测试判据 |
 
-- [x] client.md：新增 US-CLI-87 回复内容渲染、US-CLI-88 界面状态与文案纪律、US-CLI-89 会话详情浮窗；US-CLI-83 补发送返回契约与「只补绑定」；US-CLI-52 补「登出清理界面缓存」；US-CLI-61 补「换号不显示上一账号数据」；US-CLI-16 的会话行判据改为「行内不显示时间，悬停或键盘聚焦显示会话详情浮窗」。
-- [x] client.md 末尾的故事总数与优先级计数同步更新。
-- [x] software-design.md：登记上述 IPC 变更与挂起语义。
+- [x] client/：新增 US-CLI-87 回复内容渲染、US-CLI-88 界面状态与文案纪律、US-CLI-89 会话详情浮窗；US-CLI-83 补发送返回契约与「只补绑定」；US-CLI-52 补「登出清理界面缓存」；US-CLI-61 补「换号不显示上一账号数据」；US-CLI-16 的会话行判据改为「行内不显示时间，悬停或键盘聚焦显示会话详情浮窗」。
+- [x] client/ 末尾的故事总数与优先级计数同步更新。
+- [x] software-design/：登记上述 IPC 变更与挂起语义。
 - [x] glossary.md：登记「归一事件」「块模型」「会话详情」；修正「外观」条目里「账户菜单外观画廊」的陈旧表述（入口已在设置中心）。
 - [x] 其余各节的回写内容随 §0.2 的裁定结果，由对应任务的第一个步骤完成。
 
@@ -728,7 +728,7 @@
 
 #### T23　验证报告与收口
 
-- [x] `docs/reports/verify-client-ui-systematic-remediation-2026-11.md`：逐项核对 §0.3 的收口证据，明确哪些有真实窗口证据、哪些只有预览桩或单测证据。
+- [x] `docs/reports/verify-client-ui-systematic-remediation-2026-11.md（历史件，已清理）`：逐项核对 §0.3 的收口证据，明确哪些有真实窗口证据、哪些只有预览桩或单测证据。
 - [x] `docs/README.md` 登记本计划与验证报告。
 - [x] 本计划全部复选框收口；`make check` 绿。
 

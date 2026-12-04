@@ -30,7 +30,7 @@
 - 权限允许仅本次，官方 `rules=[]`；hard deny 不能被附件选择、预览、系统打开或用户确认覆盖。
 - 编辑采用“截断后续并重发”：产品 edit lock 与 snapshot/history 共用，官方 run lock TTL 600 秒；新发送 accepted 前 renderer 保留稳定旧视图，unknown 不自动重发。
 - 只保留归档和永久删除；组织空间只归档，在途/编辑中/未结清会话拒绝删除，永久删除不删除用户磁盘文件、不调用 `Workspace.reset()`。
-- 文档与代码注释一律中文；新术语先登记 `docs/design/glossary.md`；接口/表/状态先回写 `docs/design/software-design.md` 再实现。
+- 文档与代码注释一律中文；新术语先登记 `docs/specs/glossary.md`；接口/表/状态先回写 `docs/design/software-design/` 再实现。
 - 内核单文件不超过 400 行；超过时按职责拆文件。
 - 禁止未经授权的数据库重建/清库；Maven scoped 命令带 `-am`，IT 过滤同时带 `-Dtest`，以真实退出码和 surefire XML 为证据。
 - 提交只在用户明确授权后执行；未授权时任务停在“验证通过、待提交”。不得 `--no-verify`、不得强推、不得跳过签名或钩子。
@@ -889,10 +889,10 @@ const createSurface: () => unknown;
 ## 3. Task 1：登记契约、术语、依赖与 1 MiB 校准门
 
 **Files:**
-- Modify: `docs/design/software-design.md`
+- Modify: `docs/design/software-design/`
 - Modify: `docs/design/client-ui.md`
-- Modify: `docs/design/client.md`
-- Modify: `docs/design/glossary.md`
+- Modify: `docs/specs/client/`
+- Modify: `docs/specs/glossary.md`
 - Modify: `uwork-client/frontend/package.json`
 - Modify: `uwork-client/frontend/pnpm-lock.yaml`
 - Create: `uwork-client/backend/tests/test_attachment_output_calibration.py`
@@ -904,7 +904,7 @@ const createSurface: () => unknown;
 
 - [ ] **Step 1: 回写软件设计**
 
-在 `software-design.md` 写入：
+在 `software-design/` 写入：
 - `business_chat_dispatch/business_pending_reply/business_chat_attachment/business_attachment_grant` 完整字段。
 - 本地 `local_version` 与云端 `state_version` 的区别。
 - §4 全部产品端点，包括单次 send、reconcile、snapshot、history、model、edit-and-resend、session/space delete。
@@ -919,7 +919,7 @@ const createSurface: () => unknown;
 
 `client-ui.md`：附件入口、权限卡、awaiting_external_result、轮次归因、closing/mixed/error/nonbillable、单 XProvider。
 
-`client.md`：
+`client/`：
 - US-CLI-59 删除 1GB 提示，改 50 项（含 selected/validating）、范围读取、校准后输出上限。
 - US-CLI-14/53/83 补充同轮 HITL、持久判重、启动恢复、统一封账。
 - 删除“确认能力尚未开放”。
@@ -975,7 +975,7 @@ cd uwork-client/frontend && pnpm typecheck
 - [ ] **Step 7: 获得提交授权后提交**
 
 ```bash
-git add docs/design/software-design.md docs/design/client-ui.md docs/design/client.md docs/design/glossary.md uwork-client/frontend/package.json uwork-client/frontend/pnpm-lock.yaml uwork-client/backend/tests/test_attachment_output_calibration.py uwork-client/backend/uwork_kernel/attachment_tool.py
+git add docs/design/software-design/ docs/design/client-ui.md docs/specs/client/ docs/specs/glossary.md uwork-client/frontend/package.json uwork-client/frontend/pnpm-lock.yaml uwork-client/backend/tests/test_attachment_output_calibration.py uwork-client/backend/uwork_kernel/attachment_tool.py
 git commit -m "docs: register chat contracts and calibrate attachment output"
 ```
 
@@ -3415,7 +3415,7 @@ git commit -m "feat: add permanent delete entries and chat cleanup"
 - Modify: 所有仍引用旧 `/round`、round_registry、旧 pending 列、旧 precheck body、旧 IPC 的活跃测试与夹具。
 - Verify absent: `docs/plans/workspace-session-permanent-delete-2026-11.md`（裁定与任务已并入本计划）。
 - Delete: `main/draft-session.ts`、`main/__tests__/draft-session.test.ts`、`chat/useDraftSend.ts`、`chat/__tests__/useDraftSend.test.ts`、`renderer/src/useChatDraft.ts`。
-- Modify: `docs/design/software-design.md`、`client-ui.md`、`client.md`。
+- Modify: `docs/design/software-design/`、`client-ui.md`、`client/`。
 
 **Interfaces:**
 - Consumes: T1～T18。
@@ -3475,7 +3475,7 @@ make cloud-test
 - [ ] **Step 7: 获得提交授权后提交**
 
 ```bash
-git add docs/design/software-design.md docs/design/client-ui.md docs/design/client.md
+git add docs/design/software-design/ docs/design/client-ui.md docs/specs/client/
 git add uwork-client/backend/tests uwork-client/frontend/src/main/__tests__ uwork-client/frontend/src/renderer/src/pages/chat/__tests__ uwork-client/frontend/src/renderer/src/pages/__tests__ uwork-server/src/test/java/com/uwork/server/it
 git commit -m "test: retire legacy chat contracts and verify gates"
 ```

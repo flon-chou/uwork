@@ -1,18 +1,22 @@
 import { SearchOutlined } from "@ant-design/icons";
-import { App as AntdApp, Button, Input, Segmented, Typography } from "antd";
+import { XMarkdown } from "@ant-design/x-markdown";
+import { App as AntdApp, Button, Input, Segmented, Skeleton, Typography } from "antd";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { capabilityOriginLabel } from "../copy/labels";
 import { formatDateTime } from "../format/datetime";
 import {
   useCapabilityMarket,
+  useCapabilityVersionContent,
   useInstalledCapabilities,
   type CapabilityMarketItem,
+  type CapabilityVersionContent,
 } from "../queries/capabilities";
 import { useOrgMe } from "../queries/identity";
 import { CardTitleButton } from "../components/ui/CardTitleButton";
 import { CapabilityDefaultIcon, capabilityDisplayType } from "../components/CapabilityDefaultIcon";
 import { DetailDrawer } from "../components/ui/DetailDrawer";
+import { markdownConfig, markdownStreaming } from "./chat/markdownConfig";
 
 interface InstalledItem {
   capability_id: string;
@@ -272,9 +276,15 @@ function CapabilitiesView() {
   );
 }
 
-/** 详情（D10b）：图标／来源／许可／版本历史／制品摘要。 */
+/** 详情（D10b）：图标／来源／许可／版本历史／制品摘要；内容预览（T1-6：所选版本入口内容）。 */
 function CapabilityDetail({ item }: { item: CapabilityMarketItem }) {
   const latest = item.versions[0];
+  const [previewVersion, setPreviewVersion] = useState<string | null>(latest?.version ?? null);
+  // 列表刷新后旧选择可能已退役：回退最新已发布版本，不请求过期版本
+  const selectedVersion = previewVersion !== null
+    && item.versions.some((version) => version.version === previewVersion)
+    ? previewVersion
+    : latest?.version ?? null;
   return (
     <div className="uw-market-detail">
       <div className="uw-market-detail-head">
@@ -329,6 +339,203 @@ function CapabilityDetail({ item }: { item: CapabilityMarketItem }) {
           ))}
         </ul>
       )}
+      <div className="uw-market-detail-section">内容预览</div>
+      {selectedVersion === null ? (
+        <Typography.Text type="secondary">暂无已发布版本，无内容可预览</Typography.Text>
+      ) : (
+        <>
+          {item.versions.length > 1 && (
+            <Segmented
+              aria-label="内容预览版本"
+              size="small"
+              value={selectedVersion}
+              onChange={(value) => setPreviewVersion(String(value))}
+              options={item.versions.map((version) => ({
+                label: `v${version.version}`,
+                value: version.version,
+              }))}
+            />
+          )}
+          <VersionContentPanel
+            capabilityId={item.capability_id}
+            version={selectedVersion}
+            kind={item.kind}
+          />
+        </>
+      )}
     </div>
   );
+}
+
+/** 入口 JSON 解析（connector.json/plugin.json；非法 JSON 回退 null，由调用方按原文展示）。 */
+function parseEntryJson(content: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(content);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** JSON 内对象数组读取（过滤非对象元素）。 */
+function readObjectArray(value: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (item): item is Record<string, unknown> =>
+      typeof item === "object" && item !== null && !Array.isArray(item));
+}
+
+/** name→key_ref 映射读取（connector.json env_key_refs/headers_key_refs）。 */
+function readStringMap(value: unknown): Record<string, string> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  const result: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item === "string") result[key] = item;
+  }
+  return result;
+}
+
+/** 截断提示（入口文件超 256KB 上限时由服务端置 truncated）。 */
+function TruncatedHint() {
+  return <Typography.Text type="secondary">内容超过展示上限，已截断展示。</Typography.Text>;
+}
+
+/** 连接器入口结构化（connector.json）：只呈键名/用途/key_ref，零凭证值。 */
+function ConnectorEntryView({ entry, truncated }: {
+  entry: Record<string, unknown>;
+  truncated: boolean;
+}) {
+  const declared = readObjectArray(entry.credential_keys);
+  const keyRefs = {
+    ...readStringMap(entry.env_key_refs),
+    ...readStringMap(entry.headers_key_refs),
+  };
+  // 声明键优先取 credential_keys；旧制品无该节时回退 key_ref 映射的键名
+  const rows = declared.length > 0
+    ? declared.map((key) => ({
+        name: typeof key.name === "string" ? key.name : "",
+        description: typeof key.description === "string" ? key.description : "",
+        optional: key.isRequired !== true,
+        secret: key.isSecret === true,
+        keyRef: typeof key.name === "string" ? keyRefs[key.name] ?? "" : "",
+      }))
+    : Object.entries(keyRefs).map(([name, keyRef]) => ({
+        name, description: "", optional: false, secret: false, keyRef,
+      }));
+  return (
+    <section aria-label="连接器凭证键">
+      {rows.length === 0 ? (
+        <Typography.Text type="secondary">该连接器未声明凭证键。</Typography.Text>
+      ) : (
+        <ul /* style-dynamic：内容列表缩进 */ style={{ margin: 0, paddingLeft: 18 }}>
+          {rows.map((row, index) => (
+            <li key={`${row.name}-${index}`}>
+              <Typography.Text strong>{row.name !== "" ? row.name : "未命名键"}</Typography.Text>
+              {row.description !== "" && (
+                <> <Typography.Text type="secondary">{row.description}</Typography.Text></>
+              )}
+              {row.secret && (
+                <> <Typography.Text type="secondary">· 密钥</Typography.Text></>
+              )}
+              {row.optional && (
+                <> <Typography.Text type="secondary">· 可选</Typography.Text></>
+              )}
+              {row.keyRef !== "" && (
+                <> <Typography.Text className="uw-market-mono" type="secondary">{row.keyRef}</Typography.Text></>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {truncated && <TruncatedHint />}
+    </section>
+  );
+}
+
+/** 插件入口结构化（plugin.json）：组件清单（skills[]/connectors[]）。 */
+function PluginEntryView({ entry, truncated }: {
+  entry: Record<string, unknown>;
+  truncated: boolean;
+}) {
+  const groups = [
+    { label: "技能", items: readObjectArray(entry.skills) },
+    { label: "连接器", items: readObjectArray(entry.connectors) },
+  ];
+  const total = groups.reduce((count, group) => count + group.items.length, 0);
+  return (
+    <section aria-label="插件组件">
+      {total === 0 ? (
+        <Typography.Text type="secondary">该插件未声明组件。</Typography.Text>
+      ) : (
+        <ul /* style-dynamic：内容列表缩进 */ style={{ margin: 0, paddingLeft: 18 }}>
+          {groups.flatMap((group) => group.items.map((item, index) => {
+            const componentId = typeof item.capability_id === "string" ? item.capability_id : "";
+            const componentVersion = typeof item.version === "string" ? item.version : "";
+            const componentPath = typeof item.path === "string" ? item.path : "";
+            return (
+              <li key={`${group.label}-${componentId}-${index}`}>
+                {group.label} <span className="uw-market-mono">{componentId}</span>
+                {componentVersion !== "" && ` · v${componentVersion}`}
+                {componentPath !== "" && (
+                  <> <Typography.Text className="uw-market-mono" type="secondary">{componentPath}</Typography.Text></>
+                )}
+              </li>
+            );
+          }))}
+        </ul>
+      )}
+      {truncated && <TruncatedHint />}
+    </section>
+  );
+}
+
+/** 内容预览面板（T1-6，C2 消费面）：技能 XMarkdown 全文；连接器/插件入口结构化（零凭证值）。 */
+function VersionContentPanel({ capabilityId, version, kind }: {
+  capabilityId: string;
+  version: string;
+  kind: string;
+}) {
+  const content = useCapabilityVersionContent(capabilityId, version);
+  if (content.isPending) {
+    return (
+      <div aria-busy="true" aria-label="内容加载中">
+        <Skeleton active title={false} paragraph={{ rows: 4 }} />
+      </div>
+    );
+  }
+  if (content.isError || content.data === undefined) {
+    return (
+      <div role="alert">
+        <Typography.Text type="danger">内容读取失败，请重试。</Typography.Text>{" "}
+        <Button size="small" onClick={() => void content.refetch()}>重试</Button>
+      </div>
+    );
+  }
+  const data: CapabilityVersionContent = content.data;
+  if (kind === "skill") {
+    return (
+      <section aria-label="技能内容">
+        <XMarkdown {...markdownConfig} content={data.content}
+          streaming={markdownStreaming(false)} />
+        {data.truncated && <TruncatedHint />}
+      </section>
+    );
+  }
+  const entry = parseEntryJson(data.content);
+  if (entry === null) {
+    return (
+      <section aria-label="能力内容">
+        <pre /* style-dynamic：入口 JSON 解析失败/截断时按原文回退展示 */
+          style={{ margin: 0, maxHeight: 320, overflow: "auto", whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
+          {data.content}
+        </pre>
+        {data.truncated && <TruncatedHint />}
+      </section>
+    );
+  }
+  return kind === "connector"
+    ? <ConnectorEntryView entry={entry} truncated={data.truncated} />
+    : <PluginEntryView entry={entry} truncated={data.truncated} />;
 }

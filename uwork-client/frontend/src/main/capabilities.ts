@@ -70,6 +70,18 @@ export function registerCapabilitiesIpc(): void {
     },
   );
 
+  // T1-6：市场版本入口内容（§3.17 C2 消费面公开端点；内容为制品公开材料，零凭证值）
+  ipcMain.handle(
+    "capabilities:versionContent",
+    async (_e, capabilityId: string, version: string): Promise<IpcResult> => {
+      if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+      return authedJsonDirect(
+        `/v1/capabilities/${encodeURIComponent(capabilityId)}` +
+          `/versions/${encodeURIComponent(version)}/content`,
+      );
+    },
+  );
+
   // 能力资产图标（D10a）：登录态读云端图标资产 → 数据 URL；失败回退 null（渲染层回退类型默认）
   ipcMain.handle("capabilities:iconDataUrl", async (_e, iconKey: string): Promise<string | null> => {
     const accountId = activeAccountId();

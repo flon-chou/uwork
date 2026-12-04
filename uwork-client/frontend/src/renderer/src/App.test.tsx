@@ -140,6 +140,7 @@ const uworkStub: Window["uwork"] = {
     market: () => ok({}),
     installed: () => ok({}),
     detail: () => ok({}),
+    versionContent: () => ok({}),
     install: () => ok({}),
     uninstall: () => ok({}),
     setEnabled: () => ok({}),

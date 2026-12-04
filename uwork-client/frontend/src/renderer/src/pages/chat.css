@@ -155,9 +155,26 @@ html[data-uw-font-size="large"] .uw-chat {
 }
 /* 空态顶缘拖拽条（2026-12-02 七轮反馈）：空态不渲染会话标题行，
    窗口拖拽改由顶条承担（交互元素沿用全局 no-drag 兜底） */
+.uw-chat-empty-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding-right: 8px;
+}
+.uw-chat-empty-head .uw-chat-empty-drag {
+  flex: 1;
+}
 .uw-chat-empty-drag {
   flex: none;
   height: 28px;
+}
+/* 顶栏 dock 开关：细线面板图标靠右，弱色随明暗轴 */
+.uw-chat-dock-toggle {
+  margin-left: auto;
+  color: var(--uw-text-tertiary);
+}
+.uw-chat-dock-toggle:hover {
+  color: var(--uw-text-primary);
 }
 /* 空态同簇（2026-12-02 七轮反馈 R7）：hero＋输入卡＋预置网格同属一列，整列垂直居中 */
 .uw-chat-empty {
@@ -458,8 +475,19 @@ html[data-uw-font-size="large"] .uw-chat {
   min-width: 0;
   height: 100%;
 }
-/* 附件预览面板：独立表面（提亮底色区分聊天区）＋左缘分隔线；宽度受 store 控制，最小 420px */
-.uw-attachment-panel {
+/* 全屏态：主区（聊天列）隐藏，停靠内容占满窗口宽 */
+.uw-app-dock.is-fullscreen .uw-app-dock-main {
+  display: none;
+}
+/* 停靠区打开时与主卡融合成同一表面：主卡右缘贴齐、右圆角与右边框让给 dock 分隔线 */
+.uw-app-dock:has(> .uw-dock-surface) > .uw-app-dock-main .uw-main {
+  margin-right: 0;
+  border-right: none;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+/* 停靠区表面：与聊天内容区同 token（同一整体只靠 1px 分隔线分界），宽度受 store 控制，最小 420px */
+.uw-dock-surface {
   position: relative;
   flex: none;
   display: flex;
@@ -469,10 +497,10 @@ html[data-uw-font-size="large"] .uw-chat {
   min-height: 0;
   height: 100%;
   border-left: 1px solid var(--uw-border-subtle);
-  background: var(--uw-bg-elevated);
+  background: var(--uw-bg-container);
 }
 /* 左缘拖宽手柄：6px 热区跨全高，视觉不占位 */
-.uw-attachment-panel-drag {
+.uw-dock-drag {
   position: absolute;
   top: 0;
   left: -3px;
@@ -481,7 +509,108 @@ html[data-uw-font-size="large"] .uw-chat {
   cursor: col-resize;
   z-index: 1;
 }
-/* 双行头部（形态对齐「工作区文件」）：第一行面板名＋布局组，第二行面包屑＋工具组 */
+/* 头行1：tab 栏（左）＋打开面板/全屏/收起图标组（右），与面板工具行同位对齐 */
+.uw-dock-tabs {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  min-height: 44px;
+  padding: 0 var(--uw-space-2) 0 var(--uw-space-3);
+}
+.uw-dock-tab-list {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-3);
+  overflow-x: auto;
+}
+.uw-dock-tab {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 220px;
+}
+.uw-dock-tab-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--uw-text-tertiary);
+  font: inherit;
+  font-size: var(--uw-text-base);
+  cursor: pointer;
+}
+.uw-dock-tab.is-active .uw-dock-tab-label {
+  color: var(--uw-text-primary);
+  font-weight: 600;
+}
+.uw-dock-tab-label:hover {
+  color: var(--uw-text-primary);
+}
+.uw-dock-tab-close {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: var(--uw-radius-sm);
+  background: transparent;
+  color: var(--uw-text-quaternary);
+  font-size: 0.625rem;
+  cursor: pointer;
+  opacity: 0;
+}
+.uw-dock-tab:hover .uw-dock-tab-close,
+.uw-dock-tab-close:focus-visible {
+  opacity: 1;
+}
+.uw-dock-tab-close:hover {
+  background: var(--uw-bg-subtle);
+  color: var(--uw-text-primary);
+}
+.uw-dock-tab-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.uw-dock-tab-actions .ant-btn {
+  color: var(--uw-text-tertiary);
+}
+.uw-dock-tab-actions .ant-btn:hover {
+  color: var(--uw-text-primary);
+}
+/* 内容体：各 tab 常驻挂载、只切可见性（保留预览/树路径/浏览器地址等面板状态） */
+.uw-dock-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.uw-dock-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.uw-dock-pane[hidden] {
+  display: none;
+}
+/* 附件预览内容体：工具行（面包屑＋工具组）＋正文 */
+.uw-attachment-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .uw-attachment-panel-head {
   flex: none;
   display: flex;
@@ -494,20 +623,8 @@ html[data-uw-font-size="large"] .uw-chat {
   gap: var(--uw-space-1);
   padding: 0 var(--uw-space-2) 0 var(--uw-space-3);
 }
-.uw-attachment-panel-head-row.is-title {
-  min-height: 44px;
-}
 .uw-attachment-panel-head-row.is-tools {
   min-height: 36px;
-}
-.uw-attachment-panel-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--uw-text-tertiary);
-  font-size: var(--uw-text-xs);
 }
 /* 面包屑：弱色路径＋当前文件名加深，chevron 分隔（共享细箭头图标） */
 .uw-attachment-panel-crumbs {
@@ -570,7 +687,7 @@ html[data-uw-font-size="large"] .uw-chat {
   width: 100%;
   min-height: 0;
   border: none;
-  background: var(--uw-bg-elevated);
+  background: var(--uw-bg-container);
 }
 .uw-attachment-panel-status {
   padding: var(--uw-space-4);
@@ -578,9 +695,57 @@ html[data-uw-font-size="large"] .uw-chat {
   font-size: var(--uw-text-sm);
 }
 /* 全屏停靠：占满窗口宽，拖宽手柄隐藏 */
-.uw-attachment-panel.is-fullscreen {
+.uw-dock-surface.is-fullscreen {
   max-width: none;
   min-width: 0;
+}
+/* 启动卡（无 tab 占位，形态参照 Qoder 工具列表）：同表面居中纵排白砖卡，图标砖＋标题 */
+.uw-dock-launcher {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: var(--uw-space-3);
+  padding: var(--uw-space-4);
+}
+.uw-dock-launcher-card {
+  width: min(360px, 100%);
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-3);
+  padding: 10px 12px;
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-lg);
+  background: var(--uw-bg-elevated);
+  color: var(--uw-text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.uw-dock-launcher-card:hover {
+  border-color: var(--uw-border-strong);
+}
+.uw-dock-launcher-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-subtle);
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-md);
+}
+.uw-dock-launcher-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--uw-text-base);
 }
 /* 附件清单内栏（形态对齐「工作区文件」树侧栏）：宽约 260＋左分隔；顶部筛选框 */
 .uw-attachment-tree {

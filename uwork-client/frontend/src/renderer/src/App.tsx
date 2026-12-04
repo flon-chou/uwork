@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
 import { Alert, Button } from "antd";
 import { Login } from "./pages/Login";
@@ -18,6 +18,9 @@ import { NotFound } from "./pages/NotFound";
 import { routeItems } from "./routes";
 import { AppShell } from "./components/AppShell";
 import { AttachmentPanel } from "./components/AttachmentPanel";
+import { DockLauncher, DockTabBar } from "./components/DockLauncher";
+import { WorkspaceFilesPanel } from "./components/WorkspaceFilesPanel";
+import { BrowserPanel } from "./components/BrowserPanel";
 import { AttachmentPanelProvider, useAttachmentPanel } from "./components/attachmentPanelStore";
 import { authStore, useAuthStore, useRestoreStatus } from "./authStore";
 import { appearanceStore } from "./appearanceStore";
@@ -25,15 +28,82 @@ import { isAppearanceFontSize, isAppearanceSelection } from "../../shared/appear
 import { SETTINGS_HOME, settingsPath, settingsSections } from "./components/SettingsNav";
 import { dismissStartupScreen } from "./startup";
 
-/** 窗口级右停靠槽：附件预览面板与路由内容平级，占窗口右侧并挤压主区宽度。 */
-function AttachmentDockSlot(): React.ReactNode {
-  const { attachment, close, width, setWidth } = useAttachmentPanel();
-  const { pathname } = useLocation();
-  // 路由变化即收起（切会话/离开聊天页后旧附件不属于当前工作面；面板卸载撤销预览会话）
-  useEffect(() => { close(); }, [pathname, close]);
-  if (attachment === null) return null;
+/** 窗口级右停靠区（设计 §13.7）：与路由内容平级，占窗口右侧并挤压主区宽度。
+ *  头行1 为 tab 栏＋全屏/收起图标；无 tab 时展示启动卡；各 tab 常驻挂载、只切可见性，
+ *  切 tab 保留面板状态；全屏时由外层隐藏主区，收起时不渲染。 */
+function DockSurface(): React.ReactNode {
+  const {
+    tabs, activeTabId, dockHidden, fullscreen, width, setWidth, spaceId, openAttachment,
+  } = useAttachmentPanel();
+  const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  const beginDrag = (event: React.PointerEvent<HTMLDivElement>): void => {
+    dragRef.current = { startX: event.clientX, startWidth: width };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  };
+  const moveDrag = (event: React.PointerEvent<HTMLDivElement>): void => {
+    const drag = dragRef.current;
+    if (drag === null) return;
+    setWidth(drag.startWidth + drag.startX - event.clientX);
+  };
+  const endDrag = (event: React.PointerEvent<HTMLDivElement>): void => {
+    if (dragRef.current === null) return;
+    dragRef.current = null;
+    event.currentTarget.releasePointerCapture?.(event.pointerId);
+  };
+  if (dockHidden) return null;
+  // style-dynamic：宽度由拖拽与全屏切换驱动
+  const surfaceStyle = { width: fullscreen ? "100%" : width };
   return (
-    <AttachmentPanel attachment={attachment} onClose={close} width={width} onWidthChange={setWidth} />
+    <aside
+      className={`uw-dock-surface${fullscreen ? " is-fullscreen" : ""}`}
+      style={surfaceStyle}
+      aria-label="工作面"
+    >
+      {!fullscreen && (
+        <div
+          className="uw-dock-drag"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整停靠区宽度"
+          onPointerDown={beginDrag}
+          onPointerMove={moveDrag}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+        />
+      )}
+      <DockTabBar />
+      <div className="uw-dock-body">
+        {tabs.length === 0 ? (
+          <DockLauncher />
+        ) : (
+          tabs.map((tab) => (
+            <div key={tab.id} className="uw-dock-pane" hidden={tab.id !== activeTabId}>
+              {tab.kind === "preview" ? (
+                <AttachmentPanel attachment={tab.attachment} />
+              ) : tab.kind === "files" ? (
+                <WorkspaceFilesPanel spaceId={spaceId} onOpenAttachment={openAttachment} />
+              ) : (
+                <BrowserPanel />
+              )}
+            </div>
+          ))
+        )}
+      </div>
+    </aside>
+  );
+}
+
+/** 停靠布局框：全屏态隐藏主区（聊天列）而停靠内容占满窗口宽；路由变化清空 tab 回启动卡。 */
+function AppDock({ loggedIn, children }: { loggedIn: boolean; children: React.ReactNode }) {
+  const { fullscreen, backToLauncher } = useAttachmentPanel();
+  const { pathname } = useLocation();
+  // 路由变化即回启动卡（切会话/离开聊天页后旧工作面不属于当前路由；tab 卸载撤销预览会话）
+  useEffect(() => { backToLauncher(); }, [pathname, backToLauncher]);
+  return (
+    <div className={`uw-app-dock${fullscreen ? " is-fullscreen" : ""}`}>
+      <div className="uw-app-dock-main">{children}</div>
+      {loggedIn && <DockSurface />}
+    </div>
   );
 }
 
@@ -124,16 +194,13 @@ export function App() {
 
   return (
     <AttachmentPanelProvider>
-      <div className="uw-app-dock">
-        <div className="uw-app-dock-main">
-          <Routes>
-            {routeItems.map((item) => (
-              <Route key={item.path} path={item.path} element={elementFor(item.path)} />
-            ))}
-          </Routes>
-        </div>
-        <AttachmentDockSlot />
-      </div>
+      <AppDock loggedIn={loggedIn}>
+        <Routes>
+          {routeItems.map((item) => (
+            <Route key={item.path} path={item.path} element={elementFor(item.path)} />
+          ))}
+        </Routes>
+      </AppDock>
     </AttachmentPanelProvider>
   );
 }

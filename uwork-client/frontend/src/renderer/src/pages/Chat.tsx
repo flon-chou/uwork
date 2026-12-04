@@ -12,7 +12,7 @@
 */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button, message, Typography } from "antd";
+import { Button, message, Tooltip, Typography } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { Prompts } from "@ant-design/x";
 import { ArrowUpOutlined, ClockCircleOutlined, HourglassOutlined, LoadingOutlined } from "@ant-design/icons";
@@ -31,6 +31,7 @@ import { isTerminalLifecycle } from "./chat/blocks/Blocks";
 import type { PermissionDecisionInput, RoundSummary } from "./chat/model";
 import { ChatComposer, type ComposerSpace } from "../components/ChatComposer";
 import { useAttachmentPanel } from "../components/attachmentPanelStore";
+import { IconDockPanel } from "../components/DockLauncher";
 import type { PickerSpace } from "../components/WorkspacePicker";
 import { invalidateSidebar } from "../components/SessionTree";
 import { ModelManagementModal } from "../components/models/ModelManagementModal";
@@ -676,7 +677,28 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     if (result.status === 200 && Array.isArray(result.body?.attachments)) setAttachments(result.body?.attachments ?? []);
   }, []);
 
-  const { openAttachment } = useAttachmentPanel();
+  const { openAttachment, dockHidden, setDockHidden, setSpaceId: setDockSpaceId } = useAttachmentPanel();
+
+  // 停靠区工作区文件面板跟随当前会话绑定空间（离开聊天页清空）
+  useEffect(() => {
+    setDockSpaceId(effectiveSpaceId);
+    return () => setDockSpaceId(null);
+  }, [effectiveSpaceId, setDockSpaceId]);
+
+  // 顶栏 dock 开关：收起整个工作面（聊天占全宽），展开恢复上次内容面板
+  const dockToggleNode = (
+    <Tooltip title={dockHidden ? "展开工作面" : "收起工作面"}>
+      <Button
+        type="text"
+        size="small"
+        className="uw-chat-dock-toggle"
+        aria-label={dockHidden ? "展开工作面" : "收起工作面"}
+        onClick={() => setDockHidden(!dockHidden)}
+      >
+        <IconDockPanel />
+      </Button>
+    </Tooltip>
+  );
 
   const attachmentActions = {
     // 卡点击只回传 attachment_id：从消息块还原安全元数据快照交给窗口级面板（正文不经此处）
@@ -774,7 +796,10 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     <div className={`uw-chat${emptyDraft ? " uw-chat-empty-page" : ""}`}>
       {emptyDraft ? (
         // 空态不渲染会话标题行（七轮反馈 R7）：窗口拖拽改由顶缘透明条承担
-        <div className="uw-chat-empty-drag uw-drag" aria-hidden />
+        <div className="uw-chat-empty-head uw-drag">
+          <div className="uw-chat-empty-drag uw-drag" aria-hidden />
+          {dockToggleNode}
+        </div>
       ) : (
         <div className="uw-chat-head uw-drag">
           <WorkspaceIcon icon={headerSpace?.icon ?? null} color={headerSpace?.color ?? null} />
@@ -796,6 +821,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
           {waitingAdmission && savedDecisions !== null && (
             <Button size="small" onClick={retryAdmission}>重试</Button>
           )}
+          {dockToggleNode}
         </div>
       )}
       <div className={`uw-chat-body${sessionId === null ? " uw-chat-body-draft" : ""}`}>

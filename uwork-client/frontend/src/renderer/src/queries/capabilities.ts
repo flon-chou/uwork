@@ -90,3 +90,28 @@ export function useInstalledCapabilityDetail(capabilityId: string | null) {
     },
   });
 }
+
+/** 市场版本入口内容（C2 消费面：技能 SKILL.md／连接器 connector.json／插件 plugin.json）。 */
+export interface CapabilityVersionContent {
+  capability_id: string;
+  version: string;
+  kind: string;
+  entry_file: string;
+  content: string;
+  size: number;
+  truncated: boolean;
+}
+
+/** 市场详情内容预览（T1-6）：按 capability_id＋version 读消费面 C2 端点（仅 published）。 */
+export function useCapabilityVersionContent(capabilityId: string | null, version: string | null) {
+  return useQuery({
+    queryKey: publicKey("capability-version-content", capabilityId, version),
+    enabled: capabilityId !== null && version !== null,
+    queryFn: async (): Promise<CapabilityVersionContent> => {
+      const result = await window.uwork.capabilities.versionContent(
+        capabilityId ?? "", version ?? "");
+      if (result.status !== 200) throw new Error("能力内容读取失败");
+      return result.body as unknown as CapabilityVersionContent;
+    },
+  });
+}

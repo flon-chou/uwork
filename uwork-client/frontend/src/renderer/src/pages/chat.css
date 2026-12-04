@@ -447,19 +447,29 @@ html[data-uw-font-size="large"] .uw-chat {
   display: flex;
   gap: var(--uw-space-1);
 }
-/* 右侧预览面板（设计 §13.7）：uw-chat-body 内与阅读列同排；宽度由拖拽手柄控制，
-   最小 420px；文件正文只经 uwork-preview 协议在沙箱 iframe 内呈现 */
+/* 窗口级右停靠区（附件预览，设计 §13.7）：与路由内容平级，占窗口右侧并挤压主区宽度 */
+.uw-app-dock {
+  display: flex;
+  height: 100%;
+  overflow: hidden;
+}
+.uw-app-dock-main {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+/* 附件预览面板：独立表面（提亮底色区分聊天区）＋左缘分隔线；宽度受 store 控制，最小 420px */
 .uw-attachment-panel {
   position: relative;
   flex: none;
   display: flex;
   flex-direction: column;
   min-width: 420px;
-  max-width: 70%;
+  max-width: 70vw;
   min-height: 0;
   height: 100%;
   border-left: 1px solid var(--uw-border-subtle);
-  background: var(--uw-bg-container);
+  background: var(--uw-bg-elevated);
 }
 /* 左缘拖宽手柄：6px 热区跨全高，视觉不占位 */
 .uw-attachment-panel-drag {
@@ -471,12 +481,14 @@ html[data-uw-font-size="large"] .uw-chat {
   cursor: col-resize;
   z-index: 1;
 }
+/* 独立面板工具栏（非聊天头样式）：文件名＋图标动作，一行 44px */
 .uw-attachment-panel-head {
   flex: none;
   display: flex;
   align-items: center;
   gap: var(--uw-space-1);
-  padding: var(--uw-space-1) var(--uw-space-1) var(--uw-space-1) var(--uw-space-3);
+  min-height: 44px;
+  padding: 0 var(--uw-space-1) 0 var(--uw-space-3);
   border-bottom: 1px solid var(--uw-border-divider);
 }
 .uw-attachment-panel-title {
@@ -487,13 +499,14 @@ html[data-uw-font-size="large"] .uw-chat {
   white-space: nowrap;
   color: var(--uw-text-primary);
   font-size: var(--uw-text-sm);
+  font-weight: 500;
 }
 .uw-attachment-panel-frame {
   flex: 1;
   width: 100%;
   min-height: 0;
   border: none;
-  background: var(--uw-bg-container);
+  background: var(--uw-bg-elevated);
 }
 .uw-attachment-panel-status {
   padding: var(--uw-space-4);

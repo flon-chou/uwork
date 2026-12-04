@@ -139,7 +139,7 @@ describe("AttachmentPanel", () => {
   it("打开经 preview 桥取沙箱 iframe；关闭撤销预览会话并回调 onClose", async () => {
     const bridge = stubBridge();
     const onClose = vi.fn();
-    render(<AttachmentPanel attachment={view()} onClose={onClose} />);
+    render(<AttachmentPanel attachment={view()} onClose={onClose} width={520} onWidthChange={vi.fn()} />);
     const frame = await waitFor(() => {
       const node = document.querySelector<HTMLIFrameElement>("iframe.uw-attachment-panel-frame");
       expect(node).not.toBeNull();
@@ -155,7 +155,7 @@ describe("AttachmentPanel", () => {
 
   it("系统打开图标走 openSystem 桥", async () => {
     const bridge = stubBridge();
-    render(<AttachmentPanel attachment={view()} onClose={vi.fn()} />);
+    render(<AttachmentPanel attachment={view()} onClose={vi.fn()} width={520} onWidthChange={vi.fn()} />);
     await waitFor(() => {
       expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
     });
@@ -165,12 +165,12 @@ describe("AttachmentPanel", () => {
 
   it("切换附件撤销旧预览会话并重开", async () => {
     const bridge = stubBridge();
-    const { rerender } = render(<AttachmentPanel attachment={view()} onClose={vi.fn()} />);
+    const { rerender } = render(<AttachmentPanel attachment={view()} onClose={vi.fn()} width={520} onWidthChange={vi.fn()} />);
     await screen.findByTitle("纪要.docx");
     rerender(
       <AttachmentPanel
         attachment={view({ attachment_id: "att-2", name: "通知.pdf", mime: "application/pdf" })}
-        onClose={vi.fn()} />,
+        onClose={vi.fn()} width={520} onWidthChange={vi.fn()} />,
     );
     await waitFor(() => {
       const node = document.querySelector<HTMLIFrameElement>("iframe.uw-attachment-panel-frame");
@@ -185,7 +185,7 @@ describe("AttachmentPanel", () => {
     render(
       <AttachmentPanel
         attachment={view({ name: "纪要.md", mime: "text/markdown" })}
-        onClose={vi.fn()} />,
+        onClose={vi.fn()} width={520} onWidthChange={vi.fn()} />,
     );
     const editButton = await screen.findByRole("button", { name: "编辑" });
     await waitFor(() => expect(editButton).toBeEnabled());
@@ -200,11 +200,31 @@ describe("AttachmentPanel", () => {
 
   it("二进制附件不提供编辑入口", async () => {
     stubBridge();
-    render(<AttachmentPanel attachment={view({ mime: "application/pdf" })} onClose={vi.fn()} />);
+    render(<AttachmentPanel attachment={view({ mime: "application/pdf" })} onClose={vi.fn()} width={520} onWidthChange={vi.fn()} />);
     await waitFor(() => {
       expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
     });
     expect(screen.queryByRole("button", { name: "编辑" })).toBeNull();
+  });
+
+  it("宽度受控：拖拽手柄只上报期望宽度", async () => {
+    stubBridge();
+    const onWidthChange = vi.fn();
+    render(
+      <AttachmentPanel attachment={view()} onClose={vi.fn()} width={520} onWidthChange={onWidthChange} />,
+    );
+    await waitFor(() => {
+      expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
+    });
+    const panel = document.querySelector<HTMLElement>(".uw-attachment-panel");
+    expect(panel?.style.width).toBe("520px");
+    const handle = screen.getByRole("separator", { name: "调整预览宽度" });
+    fireEvent.pointerDown(handle, { clientX: 800 });
+    fireEvent.pointerMove(handle, { clientX: 700 });
+    expect(onWidthChange).toHaveBeenCalledWith(620);
+    fireEvent.pointerUp(handle, { clientX: 700 });
+    fireEvent.pointerMove(handle, { clientX: 600 });
+    expect(onWidthChange).toHaveBeenCalledTimes(1); // 松手后不再上报
   });
 
   it("预览失败展示错误文案且不渲染 iframe", async () => {
@@ -214,7 +234,7 @@ describe("AttachmentPanel", () => {
         body: { detail: { code: "ATTACHMENT_PREVIEW_UNSUPPORTED", message: "仅图片/文本/Markdown/PDF/HTML 支持预览" } },
       }),
     });
-    render(<AttachmentPanel attachment={view({ mime: "application/msword" })} onClose={vi.fn()} />);
+    render(<AttachmentPanel attachment={view({ mime: "application/msword" })} onClose={vi.fn()} width={520} onWidthChange={vi.fn()} />);
     expect(await screen.findByText("仅图片/文本/Markdown/PDF/HTML 支持预览")).toBeInTheDocument();
     expect(document.querySelector("iframe")).toBeNull();
   });

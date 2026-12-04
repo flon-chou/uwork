@@ -580,6 +580,49 @@ describe("Chat 会话工作台（新桥）", () => {
     expect(stub.chat.send).not.toHaveBeenCalled();
   });
 
+  it("已发送（attached）附件不回显输入区，仅消息条呈现", async () => {
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue({
+        status: 200,
+        body: {
+          ...SESSION_SNAPSHOT.body,
+          messages: [
+            {
+              message_id: "u-1", role: "user", client_message_id: "cmid-1",
+              blocks: [
+                { type: "attachment", id: "att-1", attachment_id: "att-1", name: "纪要.docx", size: 2048, mime: "text/markdown", status: "attached" },
+                { type: "text", id: "b-1", markdown: "请看纪要", stream_state: "done" },
+              ],
+            },
+            SESSION_SNAPSHOT.body.messages[1],
+          ],
+        },
+      }),
+      send: sessionEchoSend(),
+    });
+    const uwork = (window as unknown as { uwork: { attachments: { list: ReturnType<typeof vi.fn> } } }).uwork;
+    uwork.attachments.list.mockResolvedValue({
+      status: 200,
+      body: {
+        attachments: [
+          { attachment_id: "att-1", name: "纪要.docx", size: 2048, mime: "text/markdown", status: "attached" },
+          { attachment_id: "att-2", name: "通知.pdf", size: 1024, mime: "application/pdf", status: "ready" },
+        ],
+      },
+    });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
+    const composerList = await waitFor(() => {
+      const list = document.querySelector(".uw-attachment-composer");
+      expect(list).not.toBeNull();
+      return list as HTMLElement;
+    });
+    await waitFor(() => expect(composerList.textContent).toContain("通知.pdf"));
+    expect(composerList.textContent).not.toContain("纪要.docx");
+    const strip = document.querySelector(".uw-chat-user-attachments");
+    expect(strip?.textContent).toContain("纪要.docx");
+  });
+
   it("预置问题只填入输入框，不直接发送", async () => {
     const stub = stubChat();
     renderWorkspace(["/chat"]);

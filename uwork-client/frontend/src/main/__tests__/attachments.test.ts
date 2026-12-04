@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   realpath: vi.fn<(p: string) => Promise<string>>(),
   lstat: vi.fn<(p: string) => Promise<{ isDirectory: () => boolean; isSymbolicLink: () => boolean }>>(),
   createReadStream: vi.fn<(p: string) => unknown>(),
+  readFile: vi.fn<(p: string) => Promise<string>>(),
   dnsLookup: vi.fn<
     (
       host: string,
@@ -92,6 +93,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     ...actual,
     realpath: (p: string) => mocks.realpath(p),
     lstat: (p: string) => mocks.lstat(p),
+    readFile: (p: string) => mocks.readFile(p),
   };
 });
 
@@ -233,6 +235,7 @@ beforeEach(async () => {
     isSymbolicLink: () => false,
   }));
   mocks.createReadStream.mockReset().mockImplementation(() => Readable.from([Buffer.from("file-body")]));
+  mocks.readFile.mockReset().mockResolvedValue("file-body");
   mocks.dnsLookup.mockReset();
   mocks.httpsRequest.mockReset();
   mocks.execFile.mockReset().mockImplementation(
@@ -724,8 +727,70 @@ describe("grant 与预览", () => {
 
     const fetched = await previewFetch(url);
     expect(fetched.status).toBe(200);
-    expect(fetched.headers.get("content-type")).toBe("text/markdown");
-    expect(await fetched.text()).toBe("file-body");
+    expect(fetched.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(await fetched.text()).toContain("file-body");
+  });
+
+  it("markdown 预览由 main 预渲染为静态 HTML：CSP 禁脚本且正文无 script 标签", async () => {
+    kernelRoute((url, method) => {
+      if (method === "POST" && url.endsWith("/validate")) {
+        return response(200, {
+          attachment: { attachment_id: "att-md", name: "brief.md", size: 30, mime: "text/markdown", status: "ready" },
+        });
+      }
+      if (method === "POST" && url.endsWith("/grants")) return response(200, { grant_id: "g-md" });
+      if (method === "POST" && url.endsWith("/grants/consume")) return response(200, { ok: true });
+      if (method === "POST" && url.endsWith("/preview/resolve")) {
+        return response(200, { path: "/tmp/brief.md", mime: "text/markdown" });
+      }
+      return undefined;
+    });
+    mocks.readFile.mockResolvedValue("# 一级标题\n\n<script>alert(1)</script>\n\n- 列表项\n");
+    await setDraftOwner();
+
+    const opened = await invoke("attachments:preview", "att-md");
+    expect(opened.body.preview_url).toBeDefined();
+    const fetched = await previewFetch(String(opened.body.preview_url));
+
+    expect(fetched.status).toBe(200);
+    expect(fetched.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    const csp = fetched.headers.get("content-security-policy") ?? "";
+    expect(csp).toContain("script-src 'none'");
+    const body = await fetched.text();
+    expect(body).toContain("<h1");
+    expect(body).toContain("一级标题");
+    expect(body).toContain("<li>");
+    expect(body).not.toContain("<script");
+    expect(body).toContain("&lt;script&gt;");
+  });
+
+  it("text/* 预览高亮为静态 HTML 并转义标签", async () => {
+    kernelRoute((url, method) => {
+      if (method === "POST" && url.endsWith("/validate")) {
+        return response(200, {
+          attachment: { attachment_id: "att-txt", name: "notes.txt", size: 12, mime: "text/plain", status: "ready" },
+        });
+      }
+      if (method === "POST" && url.endsWith("/grants")) return response(200, { grant_id: "g-txt" });
+      if (method === "POST" && url.endsWith("/grants/consume")) return response(200, { ok: true });
+      if (method === "POST" && url.endsWith("/preview/resolve")) {
+        return response(200, { path: "/tmp/notes.txt", mime: "text/plain" });
+      }
+      return undefined;
+    });
+    mocks.readFile.mockResolvedValue('if (a < b) { console.log("<script>"); }');
+    await setDraftOwner();
+
+    const opened = await invoke("attachments:preview", "att-txt");
+    const fetched = await previewFetch(String(opened.body.preview_url));
+
+    expect(fetched.status).toBe(200);
+    expect(fetched.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(fetched.headers.get("content-security-policy")).toContain("script-src 'none'");
+    const body = await fetched.text();
+    expect(body).toContain('<pre class="hljs">');
+    expect(body).toContain("&lt;script&gt;");
+    expect(body).not.toContain("<script");
   });
 
   it("grant 重放（nonce 复用）在 consume 阶段拒绝并透出错误码", async () => {
@@ -799,7 +864,7 @@ describe("grant 与预览", () => {
     expect(await missing.text()).not.toContain("/tmp/cross-secret.md");
   });
 
-  it("HTML 附件开独立沙箱预览窗：无特权桥、window.open 一律 deny、CSP 禁脚本、关窗撤销 grant", async () => {
+  it("HTML 附件统一返回 preview_url 进面板：协议原文直出＋CSP 禁脚本，不创建独立窗", async () => {
     kernelRoute((url, method) => {
       if (method === "POST" && url.endsWith("/validate")) {
         return response(200, {
@@ -815,42 +880,21 @@ describe("grant 与预览", () => {
     });
     await setDraftOwner();
 
-    const result = await invoke("attachments:confirmPreview", "att-8");
+    const result = await invoke("attachments:preview", "att-8");
 
     expect(result.body.ok).toBe(true);
     expect(result.body.preview_kind).toBe("html");
-    expect(mocks.createdWindows).toHaveLength(1);
-    const prefs = mocks.windowCtorArgs[0].webPreferences as Record<string, unknown>;
-    expect(prefs.sandbox).toBe(true);
-    expect(prefs.contextIsolation).toBe(true);
-    expect(prefs.nodeIntegration).toBe(false);
-    // P0 守护：预览窗不挂任何 preload——不可信 HTML 拿不到 window.uwork 特权桥
-    expect(prefs.preload).toBeUndefined();
-    const win = mocks.createdWindows[0] as unknown as {
-      loadURL: ReturnType<typeof vi.fn>;
-      on: ReturnType<typeof vi.fn>;
-      webContents: {
-        setWindowOpenHandler: ReturnType<typeof vi.fn>;
-      };
-    };
-    expect(win.loadURL.mock.calls[0][0]).toMatch(/^uwork-preview:\/\/attachment\/att-8\?session=/);
-    // P0 守护：window.open 一律 deny（不可信内容不得外传数据或加载远程内容）
-    expect(win.webContents.setWindowOpenHandler).toHaveBeenCalledTimes(1);
-    const openHandler = win.webContents.setWindowOpenHandler.mock.calls[0][0] as () => unknown;
-    expect(openHandler()).toEqual({ action: "deny" });
-    // 关窗即撤销：closed 回调触发后协议面拒绝同一 session
-    const closed = win.on.mock.calls.find(([event]) => event === "closed")?.[1] as () => void;
-    const url = String(result.body.preview_session_id);
-    const sessionUrl = `uwork-preview://attachment/att-8?session=${url}`;
-    const served = await previewFetch(sessionUrl);
+    expect(String(result.body.preview_url)).toMatch(/^uwork-preview:\/\/attachment\/att-8\?session=/);
+    // HTML 独立沙箱窗已删除：一律在面板沙箱 iframe 内呈现
+    expect(mocks.createdWindows).toHaveLength(0);
+    const served = await previewFetch(String(result.body.preview_url));
     expect(served.status).toBe(200);
     // P0 守护：CSP 禁脚本（script-src 'none'）且无 unsafe-inline
     const csp = served.headers.get("content-security-policy") ?? "";
     expect(csp).toContain("script-src 'none'");
     expect(csp).not.toContain("unsafe-inline");
     expect(csp).toContain("connect-src 'none'");
-    closed();
-    expect((await previewFetch(sessionUrl)).status).toBe(403);
+    expect(await served.text()).toBe("file-body");
   });
 
   it("内置预览关闭通道 closePreview：renderer 关闭即撤销授权面（幂等）", async () => {

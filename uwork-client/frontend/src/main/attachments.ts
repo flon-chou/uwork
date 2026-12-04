@@ -16,7 +16,7 @@
 import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createReadStream, readFileSync } from "node:fs";
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { hostname } from "node:os";
 import http from "node:http";
@@ -25,6 +25,9 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from "electron";
 import type { IpcMainInvokeEvent } from "electron";
+import hljs from "highlight.js/lib/common";
+import MarkdownIt from "markdown-it";
+import type { WindowLike } from "dompurify";
 import { activeAccountId, supervisor } from "./auth";
 
 interface IpcResult {
@@ -49,6 +52,133 @@ const HTML_PREVIEW_CSP =
   "default-src 'none'; img-src uwork-preview: data: blob:; " +
   "style-src uwork-preview: data: blob:; font-src data:; script-src 'none'; " +
   "connect-src 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'";
+
+// —— main 侧预渲染（文本/代码高亮、Markdown 渲染；设计 §13.7）——
+// 预渲染产物是 main 自己生成的静态 HTML：脚本一律禁执行，内联样式仅服务高亮与排版，
+// 不加载任何外部资源（文档内图片经 data: 或受限通道）。
+
+const GENERATED_PREVIEW_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; img-src data:; " +
+  "font-src data:; script-src 'none'; connect-src 'none'; form-action 'none'; " +
+  "frame-src 'none'; object-src 'none'; base-uri 'none'";
+
+const HTML_ESCAPES: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch]);
+}
+
+/** 高亮 token 取 GitHub 亮/暗同源口径；页面零外部资源。 */
+const TEXT_PREVIEW_CSS = `
+:root{color-scheme:light dark}
+body{margin:0;padding:16px;font:14px/1.6 ui-sans-serif,system-ui,-apple-system,"PingFang SC",sans-serif;color:#1f2328;background:#ffffff}
+@media (prefers-color-scheme: dark){body{color:#e6edf3;background:#0d1117}}
+pre{margin:0;white-space:pre-wrap;word-break:break-word}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;font-size:13px}
+.hljs-comment,.hljs-quote{color:#6e7781}
+.hljs-keyword,.hljs-selector-tag,.hljs-type{color:#cf222e}
+.hljs-string,.hljs-attr,.hljs-template-tag{color:#0a3069}
+.hljs-number,.hljs-literal,.hljs-variable,.hljs-template-variable{color:#0550ae}
+.hljs-title,.hljs-section,.hljs-name{color:#8250df}
+.hljs-built_in,.hljs-symbol{color:#953800}
+.hljs-meta,.hljs-doctag{color:#116329}
+.hljs-deletion{color:#82071e;background:#ffebe9}
+.hljs-addition{color:#116329;background:#dafbe1}
+a{color:#0969da}
+img{max-width:100%}
+h1,h2,h3{margin:0.6em 0 0.4em;line-height:1.3}
+p{margin:0.4em 0}
+blockquote{margin:0.4em 0;padding:0 0.8em;border-left:3px solid #d0d7de}
+`;
+
+function previewDocument(title: string, bodyHtml: string): string {
+  return [
+    "<!doctype html>",
+    '<html lang="zh-CN">',
+    "<head>",
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<title>${escapeHtml(title)}</title>`,
+    `<style>${TEXT_PREVIEW_CSS}</style>`,
+    "</head>",
+    `<body>${bodyHtml}</body>`,
+    "</html>",
+  ].join("");
+}
+
+const LANGUAGE_BY_EXTENSION: Record<string, string> = {
+  c: "c", cc: "cpp", cpp: "cpp", cs: "csharp", css: "css", go: "go",
+  h: "c", hpp: "cpp", html: "xml", java: "java", js: "javascript",
+  json: "json", jsx: "javascript", kt: "kotlin", md: "markdown", php: "php",
+  py: "python", rb: "ruby", rs: "rust", sh: "shell", sql: "sql",
+  swift: "swift", toml: "ini", ts: "typescript", tsx: "typescript",
+  xml: "xml", yaml: "yaml", yml: "yaml",
+};
+
+const LANGUAGE_BY_MIME_SUBTYPE: Record<string, string> = {
+  "x-python": "python", "x-typescript": "typescript", typescript: "typescript",
+  javascript: "javascript", "x-javascript": "javascript", json: "json",
+  css: "css", xml: "xml", "x-sh": "shell", "x-shellscript": "shell",
+  yaml: "yaml", "x-yaml": "yaml", sql: "sql", "x-java": "java",
+  "x-c": "c", "x-c++": "cpp", markdown: "markdown", "x-markdown": "markdown",
+};
+
+function languageOf(name: string, mime: string): string | null {
+  const extension = path.extname(name).slice(1).toLowerCase();
+  if (LANGUAGE_BY_EXTENSION[extension] !== undefined) return LANGUAGE_BY_EXTENSION[extension];
+  const subtype = mime.split("/")[1] ?? "";
+  return LANGUAGE_BY_MIME_SUBTYPE[subtype] ?? null;
+}
+
+function renderTextHtml(name: string, text: string, language: string | null): string {
+  const body = language !== null && hljs.getLanguage(language) !== undefined
+    ? hljs.highlight(text, { language, ignoreIllegals: true }).value
+    : escapeHtml(text);
+  return previewDocument(name, `<pre class="hljs"><code>${body}</code></pre>`);
+}
+
+let markdownRenderer: InstanceType<typeof MarkdownIt> | null = null;
+let sanitizerPromise: Promise<(html: string) => string> | null = null;
+
+/** DOMPurify 需要 DOM：renderer 测试环境直接用全局 window；
+ * 主进程无 DOM，按 dompurify 官方 Node 用法按需装配 jsdom。 */
+async function getSanitizer(): Promise<(html: string) => string> {
+  sanitizerPromise ??= (async () => {
+    const { default: createDOMPurify } = await import("dompurify");
+    let purify: ReturnType<typeof createDOMPurify>;
+    if (typeof window !== "undefined") {
+      purify = createDOMPurify(window as unknown as WindowLike);
+    } else {
+      const { JSDOM } = await import("jsdom");
+      purify = createDOMPurify(new JSDOM("").window as unknown as WindowLike);
+    }
+    return (html: string) => purify.sanitize(html, { USE_PROFILES: { html: true } }) as string;
+  })();
+  return sanitizerPromise;
+}
+
+async function renderMarkdownHtml(name: string, text: string): Promise<string> {
+  markdownRenderer ??= new MarkdownIt({ html: false, linkify: true });
+  const sanitize = await getSanitizer();
+  return previewDocument(name, sanitize(markdownRenderer.render(text)));
+}
+
+function generatedPreviewResponse(html: string): Response {
+  return new Response(html, {
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy": GENERATED_PREVIEW_CSP,
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
 
 // —— 内核本地产品端点通道（票据绑定活跃账号；与 workspace/auth 同形）——
 
@@ -150,7 +280,6 @@ function resolveOwner(explicit?: Partial<OwnerRef>): OwnerRef | null {
 
 interface PreviewSession {
   attachmentId: string;
-  window: BrowserWindow | null;
   /** preview_network 单次抓取缓存：hash(url) → 限上 body（内容经 uwork-preview 通道返回，不直连 renderer）。 */
   network: Map<string, { mime: string; bytes: Buffer }>;
 }
@@ -162,8 +291,6 @@ function revokePreviewSession(previewSessionId: string): void {
   if (session === undefined) return;
   previewSessions.delete(previewSessionId);
   session.network.clear();
-  // 关窗触发 closed → 再次 revoke（此时已删除，幂等返回）
-  if (session.window !== null && !session.window.isDestroyed()) session.window.close();
 }
 
 function revokeAllPreviewSessions(): void {
@@ -482,33 +609,9 @@ function previewUrlOf(attachmentId: string, previewSessionId: string): string {
   return `uwork-preview://attachment/${encodeURIComponent(attachmentId)}?session=${encodeURIComponent(previewSessionId)}`;
 }
 
-function openHtmlPreviewWindow(attachmentId: string, previewSessionId: string): void {
-  const session = previewSessions.get(previewSessionId);
-  // HTML 走独立 sandbox 窗口：不挂任何 preload——预览内容不可信，窗内拿不到
-  // window.uwork 等特权桥（票据/内核调用只在主窗口桥面）；内容仅经 uwork-preview:// 加载，
-  // 默认禁网 CSP 由协议响应头下发。
-  const win = new BrowserWindow({
-    width: 960,
-    height: 720,
-    title: "附件预览",
-    webPreferences: {
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
-  });
-  if (session !== undefined) session.window = win;
-  // window.open 一律 deny：不可信内容不得外传数据或加载远程内容
-  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  // 沙箱窗口禁止导航逃逸：外链一律经主窗口 chat:openExternal 白名单
-  win.webContents.on("will-navigate", (event) => event.preventDefault());
-  void win.loadURL(previewUrlOf(attachmentId, previewSessionId));
-  win.on("closed", () => revokePreviewSession(previewSessionId));
-}
-
 async function openPreview(attachmentId: string, mime: string): Promise<IpcResult> {
   const kind = previewKindOf(mime);
-  // 内置预览集合＝图片/文本/Markdown/PDF（＋HTML 沙箱窗）；其余类型不签发授权、不返回预览 URL
+  // 内置预览集合＝图片/文本/Markdown/PDF/HTML；其余类型不签发授权、不返回预览 URL
   if (kind === "other") {
     return {
       status: 422,
@@ -526,11 +629,8 @@ async function openPreview(attachmentId: string, mime: string): Promise<IpcResul
   if (!outcome.ok) {
     return { status: outcome.status, body: { ok: false, code: outcome.code, detail: "预览授权失败" } };
   }
-  previewSessions.set(previewSessionId, { attachmentId, window: null, network: new Map() });
-  if (kind === "html") {
-    openHtmlPreviewWindow(attachmentId, previewSessionId);
-    return { status: 200, body: { ok: true, preview_kind: kind, preview_session_id: previewSessionId } };
-  }
+  previewSessions.set(previewSessionId, { attachmentId, network: new Map() });
+  // HTML 与其他类型同口径：一律返回 preview_url，由面板沙箱 iframe 加载
   return {
     status: 200,
     body: {
@@ -975,6 +1075,22 @@ async function handlePreviewRequest(request: { url: string }): Promise<Response>
   }
   if (stat.isDirectory()) return previewDeny(403);
   const mime = typeof resolved.body.mime === "string" ? resolved.body.mime : "application/octet-stream";
+  const kind = previewKindOf(mime);
+  // 文本/代码与 Markdown 在 main 预渲染为静态 HTML（脚本禁执行，CSP 随响应下发）
+  if (kind === "text" || kind === "markdown") {
+    let text: string;
+    try {
+      text = await readFile(filePath, "utf8");
+    } catch {
+      return previewDeny(404);
+    }
+    const name = path.basename(filePath);
+    return generatedPreviewResponse(
+      kind === "markdown"
+        ? await renderMarkdownHtml(name, text)
+        : renderTextHtml(name, text, languageOf(name, mime)),
+    );
+  }
   const headers: Record<string, string> = {
     "content-type": mime,
     "cache-control": "no-store",

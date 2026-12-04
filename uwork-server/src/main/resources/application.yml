@@ -48,6 +48,13 @@ uwork:
   artifacts:
     storage:
       type: ${UWORK_ARTIFACTS_STORAGE_TYPE:local}
+    oss:
+      endpoint: ${UWORK_ARTIFACTS_OSS_ENDPOINT:}
+      internal-endpoint: ${UWORK_ARTIFACTS_OSS_INTERNAL_ENDPOINT:}
+      access-key-id: ${UWORK_ARTIFACTS_OSS_ACCESS_KEY_ID:}
+      access-key-secret: ${UWORK_ARTIFACTS_OSS_ACCESS_KEY_SECRET:}
+      bucket: ${UWORK_ARTIFACTS_OSS_BUCKET:}
+      key-prefix: ${UWORK_ARTIFACTS_OSS_KEY_PREFIX:}
   capability:
     sources:
       # 第三方来源 base URL 只由部署注入（§3.17；服务端代理，前端不直连外部域名）

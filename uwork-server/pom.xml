@@ -32,6 +32,7 @@
 		<jjwt.version>0.12.6</jjwt.version>
 		<bcprov.version>1.80</bcprov.version>
 		<hutool.version>5.8.38</hutool.version>
+		<aliyun-oss.version>3.18.1</aliyun-oss.version>
 	</properties>
 	<dependencies>
 		<dependency>
@@ -124,6 +125,12 @@
 			<groupId>com.squareup.okhttp3</groupId>
 			<artifactId>okhttp</artifactId>
 			<version>4.12.0</version>
+		</dependency>
+		<!-- 制品对象存储 OSS 后端（uwork.artifacts.storage.type=oss 时启用） -->
+		<dependency>
+			<groupId>com.aliyun.oss</groupId>
+			<artifactId>aliyun-sdk-oss</artifactId>
+			<version>${aliyun-oss.version}</version>
 		</dependency>
 
 		<dependency>

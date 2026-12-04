@@ -1704,6 +1704,86 @@ describe("工具结果全文（显示披露）", () => {
   });
 });
 
+describe("工作区文件面板通道（W 泳道）", () => {
+  it("openSpaceFile 未设 owner 时 409，不触内核", async () => {
+    const result = await invoke("attachments:openSpaceFile", "space-1", "材料/报告.txt");
+    expect(result.status).toBe(409);
+    expect(kernelCalls()).toHaveLength(0);
+  });
+
+  it("openSpaceFile 以当前 owner 登记空间文件并安全投影", async () => {
+    await setDraftOwner();
+    const bodies: Record<string, unknown>[] = [];
+    kernelRoute((url, method, body) => {
+      if (method === "POST" && url === "/v1/chat/attachments/space-file") {
+        bodies.push(body);
+        return response(200, {
+          attachment: {
+            attachment_id: "att-space-1",
+            owner_type: "draft",
+            owner_id: "draft-1",
+            real_path: "/秘密/绝对路径/报告.txt",
+            name: "报告.txt",
+            size: 12,
+            mime: "text/plain",
+            status: "ready",
+          },
+          deduplicated: false,
+        });
+      }
+      return undefined;
+    });
+
+    const result = await invoke("attachments:openSpaceFile", "space-1", "材料/报告.txt");
+
+    expect(result.status).toBe(200);
+    expect(bodies).toEqual([
+      {
+        owner_type: "draft",
+        owner_id: "draft-1",
+        space_id: "space-1",
+        rel_path: "材料/报告.txt",
+      },
+    ]);
+    const attachment = result.body.attachment as Record<string, unknown>;
+    expect(attachment.attachment_id).toBe("att-space-1");
+    expect(attachment.real_path).toBeUndefined(); // 绝对路径不出 main
+    expect(mocks.webSend).toHaveBeenCalledWith(
+      "attachments:changed",
+      expect.objectContaining({ owner: OWNER }),
+    );
+  });
+
+  it("listSpaceFiles 透传相对路径查询与清单条目", async () => {
+    const queries: string[] = [];
+    kernelRoute((url, method) => {
+      if (method === "GET" && url.startsWith("/v1/spaces/space-1/files?")) {
+        queries.push(new URL(url, "http://kernel").searchParams.get("path") ?? "");
+        return response(200, {
+          path: "材料",
+          entries: [
+            { name: "子文件.txt", rel_path: "材料/子文件.txt", is_dir: false, size: 3, mime: "text/plain" },
+          ],
+        });
+      }
+      return undefined;
+    });
+
+    const result = await invoke("attachments:listSpaceFiles", "space-1", "材料");
+
+    expect(result.status).toBe(200);
+    expect(queries).toEqual(["材料"]);
+    expect(result.body.entries).toEqual([
+      { name: "子文件.txt", rel_path: "材料/子文件.txt", is_dir: false, size: 3, mime: "text/plain" },
+    ]);
+  });
+
+  it("listSpaceFiles 缺参 422", async () => {
+    expect((await invoke("attachments:listSpaceFiles", "", "")).status).toBe(422);
+    expect((await invoke("attachments:openSpaceFile", "space-1", "")).status).toBe(422);
+  });
+});
+
 describe("preload 桥", () => {
   it("暴露 attachments 全量桥接口与 chat.openExternal", async () => {
     const api = mocks.bridges.get("uwork") as {
@@ -1718,7 +1798,9 @@ describe("preload 桥", () => {
         "editContent",
         "grantPreviewNetwork",
         "list",
+        "listSpaceFiles",
         "onChanged",
+        "openSpaceFile",
         "openSystem",
         "pick",
         "preview",

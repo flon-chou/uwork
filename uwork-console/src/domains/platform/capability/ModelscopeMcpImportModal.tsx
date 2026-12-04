@@ -10,10 +10,9 @@ import {
   Spin,
   theme,
   Tooltip,
-  type GlobalToken,
 } from 'antd';
 import {useQuery} from '@tanstack/react-query';
-import {useState, type CSSProperties, type ReactNode} from 'react';
+import {useState, type ReactNode} from 'react';
 import {
   capabilityErrorText,
   importExternalMcp,
@@ -65,17 +64,6 @@ function useMarketModalSurface() {
         boxShadow: token.boxShadowSecondary,
       },
     },
-  };
-}
-
-/** 分区卡（market recipe：实色内容面＋弱描边＋r14＋padding16）。 */
-function sectionCard(token: GlobalToken): CSSProperties {
-  return {
-    background: 'var(--mk-bg-container)',
-    border: '1px solid var(--mk-border-subtle)',
-    borderRadius: 14,
-    padding: token.padding,
-    marginBottom: token.marginMD,
   };
 }
 
@@ -178,7 +166,7 @@ export default function ModelscopeMcpImportModal({
             </div>
           ) : (
             <>
-              <section style={sectionCard(token)}>
+              <section style={{marginBottom: token.marginMD}}>
                 <div className="mk-scroll" style={{maxHeight: '46vh', overflowY: 'auto'}}>
                   <Checkbox.Group
                     style={{display: 'block', width: '100%'}}
@@ -207,7 +195,7 @@ export default function ModelscopeMcpImportModal({
                   </div>
                 )}
               </section>
-              <section style={sectionCard(token)}>
+              <section style={{marginBottom: token.marginMD}}>
                 <div style={{color: 'var(--mk-text-secondary)', fontSize: token.fontSizeSM}}>
                   批次分类（仅新导入生效；可空＝未分类）
                 </div>
@@ -445,7 +433,7 @@ function ImportResults({
         title={`完成：${results.filter(item => item.status === 'succeeded').length} 项成功，`
           + `${results.filter(item => item.status === 'failed').length} 项失败（新建/刷新结果逐项标注）`}
       />
-      <section style={{...sectionCard(token), marginTop: token.marginMD}}>
+      <section style={{marginTop: token.marginMD}}>
         <div className="mk-scroll" style={{maxHeight: '40vh', overflowY: 'auto'}}>
           {results.map(item => (
             <div

@@ -225,7 +225,7 @@ main 只发送以下安全事件：
 
 原始 `REQUIRE_USER_CONFIRM`、`TOOL_CALL_DELTA`、`TOOL_RESULT_*_DELTA`（delta 原文不直接进 renderer，main 全量累积后的正文随 `chat_tool_result_summary` 进）、未知 CUSTOM、error stack/cause 不进入 renderer。
 
-**显示披露（术语表 A.2.4；2026-12-04 附件整改登记）**：工具结果与文件正文全文可达、零字节截断——main 不做字节上限截断，展示边界一律视觉化：执行链工具行单行截断（行点击展开）、展开全文限高滚动（320px，§17 同档常量）、用户消息正文 160px 限高＋「查看详情」弹窗（已存在）、附件正文进右侧预览面板（§13.7）。任何位置删除字节截断逻辑与常量登记。
+**显示披露（术语表 A.2.4；2026-12-04 附件整改登记）**：工具结果与文件正文全文可达、零字节截断——main 不做字节上限截断，展示边界一律视觉化：执行链工具行单行截断（行点击展开）、展开全文限高滚动（320px，§17 同档常量）、用户消息正文 160px 限高＋「查看详情」弹窗（已存在）、附件正文进窗口级预览停靠区（§13.7）。任何位置删除字节截断逻辑与常量登记。
 
 ---
 
@@ -697,26 +697,27 @@ stateDiagram-v2
 
 - 发送前、预览、系统打开、会话重开重验；不做高频轮询。
 - `uwork-preview` URL 只含 attachment_id+preview_session_id。
-- 图片/PDF 原始字节、文本/代码高亮、Markdown 渲染、HTML 原文统一在右侧预览面板的沙箱 iframe 呈现（§13.7）；HTML 默认禁网，外联经 preview_network 单次授权。
+- 图片/PDF 原始字节、文本/代码高亮、Markdown 渲染、HTML 原文统一在窗口级预览停靠区的沙箱 iframe 呈现（§13.7）；HTML 默认禁网，外联经 preview_network 单次授权。
+- 输入区附件清单只呈现未发送态（draft owner 的 selected/validating/ready/checking/stale/denied）；attached（已随消息发送）行不再进入输入区，只经消息附件条呈现（§17）。
 - 聊天消息/事件不得包含文件正文；文件正文进 renderer 仅两个受控开口——预览经 `uwork-preview` 协议、编辑经 edit 内容通道（§13.8，须持已消费 edit grant）。
 - 删除会话、放弃草稿、退出当前草稿只清 owner 附件行、grant、预览授权，不删源文件；存在 dispatching/accepted/unknown dispatch 的草稿先 reconcile，不得直接清理；归档保留；导出仅元数据。
 - 会话删除产品端点必须调用同一 cleanup；草稿清理 IPC 在新建草稿、切账号、退出时调用。
 - 编辑重发截断消息时，只删除被截断消息的 `business_chat_attachment_ref`；不删仍被保留消息引用的附件元数据，也不因单条消息截断撤销仍属该 owner 的附件/grant。本次显式复用的附件为新消息块建立新引用。
 
-### 13.7 预览面板（2026-12-04 附件整改登记）
+### 13.7 预览面板（2026-12-04 附件整改登记；真机走查裁定窗口级停靠）
 
-- 形态：聊天页右侧可拖宽面板（最小 420px）；标题行＝文件名＋系统打开图标＋关闭。
-- 打开链：点击附件卡 → main 校验身份与 hard deny 后 issue+consume preview grant（无询问）→ 面板以沙箱 iframe（`sandbox=""`）加载 `uwork-preview://attachment/{id}?session=…`；关闭或切换附件即 revoke。
+- 形态（2026-12-04 真机走查裁定）：预览面板为**窗口级独立停靠区**（参照 Qoder「工作区文件」面板），不是聊天页内嵌右栏——占 App 布局右槽，独立表面（容器底色）＋与聊天区的分隔线＋自己的标题工具栏行（文件名＋系统打开图标＋关闭）；打开时挤压聊天列宽度（非覆盖浮层），可拖宽，最小 420px；不与聊天列混排、不共用聊天头。
+- 打开链：点击附件卡 → main 校验身份与 hard deny 后 issue+consume preview grant（无询问）→ 停靠区以沙箱 iframe（`sandbox=""`）加载 `uwork-preview://attachment/{id}?session=…`；关闭或切换附件即 revoke。
 - main 侧预渲染（静态 HTML，CSP `script-src 'none'` 不变）：text/* 经 highlight.js 高亮；Markdown 经 markdown-it 渲染＋sanitize 后输出静态 HTML；HTML 原文直出；图片/PDF 返回原始字节；主窗 `plugins:true` 供 PDF 内置查看器。
 - 导航守卫：主窗 `will-frame-navigate` 仅放行 `uwork-preview:`，其余一律 preventDefault；删除 HTML 独立沙箱窗（原 `openHtmlPreviewWindow`），HTML 一律在面板 iframe 内呈现。
 
 ### 13.8 编辑（2026-12-04 附件整改登记）
 
 - 范围：仅 text/*（含 Markdown）可编辑；图片/PDF/office 只读，不提供编辑入口。
-- 编辑链：面板标题行「编辑」→ main issue+consume `edit` grant → 内核 `GET /v1/chat/attachments/{id}/content` 校验已消费 edit grant＋身份＋hard deny 后返回全文＋`file_identity` → renderer 以 Monaco 渲染（`@monaco-editor/react` 懒加载，语言按 mime/扩展名推断）。
+- 编辑链：停靠区标题工具栏「编辑」入口 → main issue+consume `edit` grant → 内核 `GET /v1/chat/attachments/{id}/content` 校验已消费 edit grant＋身份＋hard deny 后返回全文＋`file_identity` → renderer 以 Monaco 渲染（`@monaco-editor/react` 懒加载，语言按 mime/扩展名推断）。
 - 正文进 renderer 的唯一受控开口：除 `uwork-preview` 协议外，仅此 edit 内容通道把文件正文送入 renderer，且必须持有已消费 edit grant（§19.7 验收同口径）。
 - 写回：保存调内核 `PUT /v1/chat/attachments/{id}/content`（body `{grant_id,nonce,content,base_identity}`）；内核校验已消费 edit grant＋hard deny＋`base_identity` 与当前 `file_identity` 一致（外部改动返回 `ATTACHMENT_EDIT_CONFLICT`，不静默覆盖）→ tmp 文件＋`os.replace` 原子写回→重算 `file_identity` 返回；冲突时保留用户编辑内容供复制/重试。
-- Markdown 增源码/预览切换（预览复用面板 iframe）；未保存内容不写盘；外部改动检测止于保存时点，不做文件监听轮询。
+- Markdown 增源码/预览切换（预览复用停靠区 iframe）；未保存内容不写盘；外部改动检测止于保存时点，不做文件监听轮询。
 
 ---
 
@@ -868,7 +869,7 @@ stateDiagram-v2
 
 - 执行链行区限高常量＝**320px**（`.uw-step-rows` max-height，超出纵向滚动，组头常驻）；用户消息正文限高常量＝**160px**（超出隐藏）。两值为校准值，实施走查后可调，调整须回写本节。
 - 回合头状态行追加净执行时长段（运行中「 · 已工作 N 分钟」、终态「 · 耗时 M分S秒」；口径与显示规则见 §5.3；运行中本地 1s tick＝内核基线＋当前段起点，终态定格）。
-- 用户气泡附件卡行：用户消息的附件以官方 FileCard 卡行渲染在**正文上方**（attached/ready/checking 态纯卡）；卡点击开右侧预览面板（§13.7）；AI 消息 flat 附件块同口径可达。
+- 用户气泡附件卡行：用户消息的附件以官方 FileCard 卡行渲染在**正文上方**（attached/ready/checking 态纯卡）；卡点击开窗口级预览停靠区（§13.7）；AI 消息 flat 附件块同口径可达。
 - 用户消息正文限高＋弹窗：正文容器 160px 限高＋弱化「查看详情」入口，点击开受控 Modal 查看全文（全文走 markdownConfig 安全配置＋附件卡行；footer 仅关闭）。
 - 发送框附件 header 化：文件卡经官方 `Sender.header` 槽渲染（root 内 textarea 上方），`FileCard.List`（`size="small"`、`overflow="scrollX"`、`removable=!busy`、卡内右上角移除 icon），stale/denied 警示走 FileCard `description`；外置「移除」文字按钮行与 `.uw-attachment-composer-actions` 废除。
 - 问答卡（AskUser，四轮预留登记位兑现）：官方 AskUser 问答以卡面渲染在**发送框位置**（同权限卡形制）；每问显示 header chip＋题干＋选项按钮组（multi_select 为勾选）＋「Other」自由文本输入；**整包一次提交**（官方协议要求原子校验，不得逐问发送），提交中防重复、失败回退可交互；已答问答凭 tool_result 证据收口为执行链「问答 · 首问 header · 已回答」行。

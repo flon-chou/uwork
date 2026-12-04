@@ -86,8 +86,8 @@ export function BrowserPanel() {
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 12px" }}>
+    <div className="uw-browser-root">
+      <div className="uw-browser-bar">
         <Button
           aria-label="后退"
           icon={<ArrowLeftOutlined />}
@@ -121,7 +121,7 @@ export function BrowserPanel() {
       {addressError === null ? null : (
         <div
           role="alert"
-          style={{ padding: "0 12px 8px", color: "var(--uw-status-error-text)", fontSize: 12 }}
+          className="uw-browser-alert"
         >
           {addressError}
         </div>
@@ -129,23 +129,15 @@ export function BrowserPanel() {
       {loadError === null ? null : (
         <div
           role="alert"
-          style={{ padding: "0 12px 8px", color: "var(--uw-status-error-text)", fontSize: 12 }}
+          className="uw-browser-alert"
         >
           页面加载失败：{loadError.description}（{loadError.code}） {loadError.url}
         </div>
       )}
-      <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
+      <div className="uw-browser-body">
         {src === null ? (
           <div
-            style={{
-              flex: 1,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              color: "var(--uw-text-secondary)",
-              background: "var(--uw-bg-container)",
-              fontSize: 13,
-            }}
+            className="uw-browser-empty"
           >
             输入网址开始浏览
           </div>
@@ -154,7 +146,7 @@ export function BrowserPanel() {
             ref={webviewRef}
             partition={PARTITION}
             src={src}
-            style={{ flex: 1, width: "100%", border: "none" }}
+            className="uw-browser-frame"
           />
         )}
       </div>

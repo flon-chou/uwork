@@ -63,7 +63,7 @@ describe("BrowserPanel", () => {
     expect(view.getAttribute("partition")).toBe("uwork-browser");
     expect(view.getAttribute("src")).toBe("https://example.com/");
     expect(view.hasAttribute("preload")).toBe(false);
-    expect(view.getAttribute("style")).toContain("flex: 1");
+    expect(view.className).toContain("uw-browser-frame");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 

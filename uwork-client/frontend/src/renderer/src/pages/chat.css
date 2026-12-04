@@ -1288,3 +1288,11 @@ html[data-uw-font-size="large"] .uw-chat {
     padding-right: var(--uw-space-2);
   }
 }
+
+/* 内置浏览器面板（设计 §13.10）：静态样式入 CSS，样式棘轮禁未标注内联 */
+.uw-browser-root { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.uw-browser-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
+.uw-browser-alert { padding: 0 12px 8px; color: var(--uw-status-error-text); font-size: 12px; }
+.uw-browser-body { flex: 1; min-height: 0; display: flex; }
+.uw-browser-empty { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--uw-text-secondary); background: var(--uw-bg-container); font-size: 13px; }
+.uw-browser-frame { flex: 1; width: 100%; border: none; }

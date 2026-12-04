@@ -10,7 +10,7 @@
 ## 风格与静态门
 
 - ruff：行宽 100，规则 E/F/I/UP/B，target py312；mypy strict，范围＝`uwork_kernel` 包。
-- 单文件 ≤400 行（GUARDRAIL-16 预算门，生成物 `__init__.py`/`runtime_paths.py` 不计）；超限先拆模块再动代码。
+- 单文件 ≤400 行（GUARDRAIL-16 预算门，生成物 `__init__.py`/`runtime_paths.py` 不计）；**已顶格时先拆模块再新增代码**，不靠放宽门禁。
 - `from __future__ import annotations` 统一；类型注解完整，禁 `Any` 逃逸。
 
 ## 错误与日志

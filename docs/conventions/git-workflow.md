@@ -4,7 +4,7 @@
 
 ## 提交
 
-- Conventional Commits：`feat/fix/docs/test/refactor/perf/build/ci/chore/revert`，作用域小写，首行 ≤100 字符。
+- Conventional Commits：`feat/fix/docs/test/refactor/perf/build/ci/chore/revert`，作用域小写，首行 ≤100 字符——钩子按**字节**计数（中文 3 字节），中文标题实际约 30 字即触顶。
 - 提交前跑 `make guardrails`＋所改子项目测试；gate 红先归因再修，禁 `--no-verify`。
 - 只入本批：提交前复核并行会话写入（status/mtime 归因），hunk 手术只 stage 自己的改动；不裹挟他人暂存。
 - 未经用户授权不提交、不 push；force push 到 main 禁止；破坏性命令（reset --hard／checkout 覆盖／clean）未经批准不用。

@@ -2,7 +2,7 @@
 
 UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的桌面 Agent 平台。三个顶层项目协作：uwork-client（桌面客户端，含本地内核）↔ uwork-server（云端后台服务）↔ uwork-console（企业管理与平台运营共用的前端包）。部署形态为同栈双部署：公网 SaaS 与政务网各一套，非版本分叉。
 
-本文件是项目规约唯一入口，覆盖文档治理、架构、技术、编码与验证提交五域。细则住 docs/specs/ 与 docs/design/ 正典、docs/conventions/ 规约细则与 Makefile，本文只登记铁律与指针、不内联展开；规约变更先回写本文再执行，不在别处平行定义。
+本文件是项目规约唯一入口，覆盖文档治理、架构、技术、编码与验证提交五域。铁律住本文，细则住 docs/conventions/ 与 docs/specs/、docs/design/ 正典，本文不内联展开；改细则改 conventions/，改铁律改本文，先回写再执行，不在别处平行定义。
 
 ## 仓库布局
 
@@ -13,6 +13,7 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 | uwork-server/ | Java 25 · Spring Boot · Maven | 云端后台服务：账号、组织、制品市场、计费、模型网关（平台域与企业域） |
 | uwork-console/ | TypeScript · React · Vite · Ant Design | 企业管理与平台运营共用的前端包，业务与权限边界独立 |
 | docs/ | Markdown | specs/ 需求、design/ 设计、conventions/ 规约细则、plans/ 计划、reports/ 调研（导航见 [docs/README.md](docs/README.md)） |
+| tmp/ | 任意（已 gitignore） | 任务期过程产物：过程报告、日志、截图、会话转储；任务结束即清理 |
 | scripts/ | Python · Bash | 护栏脚本与 git 钩子 |
 
 ## 环境与命令
@@ -21,7 +22,7 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 
 | 命令 | 作用 |
 |---|---|
-| `make guardrails` | 护栏五项：禁用词（GUARDRAIL-06）、文档链接（GUARDRAIL-12）、文档入库边界（GUARDRAIL-21）、依赖方向（GUARDRAIL-14）、内核预算门（GUARDRAIL-16） |
+| `make guardrails` | 护栏六项：禁用词（GUARDRAIL-06）、文档链接（GUARDRAIL-12）、文档入库边界（GUARDRAIL-21）、依赖方向（GUARDRAIL-14）、内核预算门（GUARDRAIL-16）、客户端零双轨门（`make client-retirement`） |
 | `make kernel-test` / `make kernel-lint` | 内核 pytest / ruff + mypy |
 | `make client-check` | 客户端 `tsc --noEmit` |
 | `make console-check` | 控制台类型检查与组件测试 |
@@ -42,11 +43,13 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 | 计划 | docs/plans/ | 实施总纲与阶段/战役计划；设计与计划不混置 |
 | 调研 | docs/reports/ research-* | 支撑裁定的证据与建议；裁定拍板后回写需求/设计正典，报告本身不回改。仅长期基线类（战略/选型/钉版/架构裁定）保留入库；战役类调研裁定回写后随任务清理 |
 | 过程报告 | **不入库**；任务期间放 tmp/（已 gitignore），任务结束即清理 | 测试、验收、审核的过程证据；不是当前需求、设计或完成状态的替代来源，不长期留存 |
+| 规约细则 | docs/conventions/ | 编码分栈、测试与 Git 工作流细则；铁律入口＝本文，细则不得与铁律冲突或重复 |
 
 入库边界与回写纪律：
 
 - **specs/ 与 design/ 只留无日期正典**。带日期的战役文档（需求/设计草案）裁定与登记回写正典后删除（git 历史可追），不叠加平行修订稿；**reports/ 只留长期基线类 research-* 调研报告**。**过程产物有生命周期**：过程报告与测试证据（日志、截图、会话转储）任务期间放 tmp/（已 gitignore），任务结束即清理，不入库、不长期留存；报告引用证据用文字描述，不链接仓外文件（GUARDRAIL-21 扫描）。仓外取证底稿不是交付文档集。
 - 新增表/字段/接口/错误码**先登记 software-design 再实现**，不在代码或别处平行定义。
+- **§号全局不变**：软件设计按 §1–§11 分域文件，§号不随拆分重编；新增或拆分域文件须同步更新 [software-design/README.md](docs/design/software-design/README.md) 登记索引。改需求只改 specs/，改设计只改 design/，两者不互串。
 - 修改当前口径直接回写需求与设计正文；历史报告只是当时证据，不作为当前依据。
 - 新术语先登记 docs/specs/glossary.md 再使用；禁用词清单见其 A.5，全文零命中。
 - 文档与代码注释一律中文。

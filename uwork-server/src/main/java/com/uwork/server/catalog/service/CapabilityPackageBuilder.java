@@ -14,7 +14,8 @@ import tools.jackson.databind.ObjectMapper;
 /**
  * UWork 能力包生成器（§3.17 能力包唯一契约）：只生成 capability.json＋类型入口文件
  * （skill→SKILL.md、connector→connector.json）；capability.json 含
- * capability_id/kind/version/display_name/icon_key/source/permissions，组件清单只写 plugin.json。
+ * capability_id/kind/version/display_name/icon_key/source/permissions，可选 summary
+ * （作者声明面，空白不写该键），组件清单只写 plugin.json。
  * 第三方同步/导入经本生成器转换为统一包字节，再交 uploadBytes 复用扫描/签名/draft 链路。
  */
 @Component
@@ -31,11 +32,12 @@ public class CapabilityPackageBuilder {
             String capabilityId,
             String version,
             String displayName,
+            String summary,
             String iconKey,
             Map<String, Object> source,
             List<String> permissions,
             String skillMarkdown) {
-        return skill(capabilityId, version, displayName, iconKey, source, permissions,
+        return skill(capabilityId, version, displayName, summary, iconKey, source, permissions,
                 skillMarkdown, Map.of());
     }
 
@@ -47,13 +49,14 @@ public class CapabilityPackageBuilder {
             String capabilityId,
             String version,
             String displayName,
+            String summary,
             String iconKey,
             Map<String, Object> source,
             List<String> permissions,
             String skillMarkdown,
             Map<String, byte[]> extraFiles) {
         Map<String, Object> manifest = baseManifest(
-                capabilityId, "skill", version, displayName, iconKey, source, permissions);
+                capabilityId, "skill", version, displayName, summary, iconKey, source, permissions);
         Map<String, byte[]> entries = new LinkedHashMap<>();
         entries.put("capability.json", toJson(manifest).getBytes(StandardCharsets.UTF_8));
         entries.put("SKILL.md", (skillMarkdown == null ? "" : skillMarkdown)
@@ -74,12 +77,14 @@ public class CapabilityPackageBuilder {
             String capabilityId,
             String version,
             String displayName,
+            String summary,
             String iconKey,
             Map<String, Object> source,
             List<String> permissions,
             Map<String, Object> connectorManifest) {
         Map<String, Object> manifest = baseManifest(
-                capabilityId, "connector", version, displayName, iconKey, source, permissions);
+                capabilityId, "connector", version, displayName, summary, iconKey, source,
+                permissions);
         return zipOf(Map.of(
                 "capability.json", toJson(manifest),
                 "connector.json", connectorManifest == null ? "{}" : toJson(connectorManifest)));
@@ -90,6 +95,7 @@ public class CapabilityPackageBuilder {
             String kind,
             String version,
             String displayName,
+            String summary,
             String iconKey,
             Map<String, Object> source,
             List<String> permissions) {
@@ -99,6 +105,10 @@ public class CapabilityPackageBuilder {
         manifest.put("kind", kind);
         manifest.put("version", version);
         manifest.put("display_name", displayName);
+        // summary 为作者声明面（C3/D9）：空白不写该键；值与调用方写入 DB 的口径一致
+        if (summary != null && !summary.isBlank()) {
+            manifest.put("summary", summary);
+        }
         if (iconKey != null && !iconKey.isBlank()) {
             manifest.put("icon_key", iconKey);
         }

@@ -362,7 +362,8 @@ public class SkillDraftService {
             extras.put(file.path(), store.read(capabilityId, file.path()));
         }
         byte[] packageBytes = packageBuilder.skill(
-                capabilityId, version, displayName, null, null, List.of(), skillMd, extras);
+                capabilityId, version, displayName, fm.description(), null, null, List.of(),
+                skillMd, extras);
         CapabilityVersionDO uploaded = admin.uploadBytes(capabilityId, version, packageBytes);
         try {
             admin.publish(capabilityId, version);

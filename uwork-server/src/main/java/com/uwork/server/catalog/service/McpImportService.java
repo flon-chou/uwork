@@ -495,7 +495,7 @@ public class McpImportService {
                 }
             }
             byte[] packageBytes = packageBuilder.connector(
-                    capabilityId, version, displayName, iconKey,
+                    capabilityId, version, displayName, summary, iconKey,
                     source, List.of(), connectorManifest);
             CapabilityDO capability = new CapabilityDO(
                     capabilityId,

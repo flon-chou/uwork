@@ -265,6 +265,7 @@ public class CapabilitySyncService {
                         capabilityId,
                         resolvedVersion,
                         resolvedDisplayName,
+                        resolvedSummary,
                         iconKey,
                         pkg.source(),
                         List.of(),
@@ -362,10 +363,12 @@ public class CapabilitySyncService {
                 }
             }
             if (versionAdded) {
+                // 展示字段不在刷新面：重建制品沿用既有 DB summary（运营维护值）
                 byte[] packageBytes = packageBuilder.skill(
                         capabilityId,
                         versionToAdd,
                         existing.displayName(),
+                        existing.summary(),
                         iconKey,
                         pkg.source(),
                         List.of(),

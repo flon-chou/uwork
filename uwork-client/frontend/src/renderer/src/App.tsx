@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Navigate, Route, Routes, useNavigate } from "react-router";
+import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
 import { Alert, Button } from "antd";
 import { Login } from "./pages/Login";
 import { Forgot } from "./pages/Forgot";
@@ -17,11 +17,25 @@ import MigrationWizard from "./pages/MigrationWizard";
 import { NotFound } from "./pages/NotFound";
 import { routeItems } from "./routes";
 import { AppShell } from "./components/AppShell";
+import { AttachmentPanel } from "./components/AttachmentPanel";
+import { AttachmentPanelProvider, useAttachmentPanel } from "./components/attachmentPanelStore";
 import { authStore, useAuthStore, useRestoreStatus } from "./authStore";
 import { appearanceStore } from "./appearanceStore";
 import { isAppearanceFontSize, isAppearanceSelection } from "../../shared/appearance";
 import { SETTINGS_HOME, settingsPath, settingsSections } from "./components/SettingsNav";
 import { dismissStartupScreen } from "./startup";
+
+/** 窗口级右停靠槽：附件预览面板与路由内容平级，占窗口右侧并挤压主区宽度。 */
+function AttachmentDockSlot(): React.ReactNode {
+  const { attachment, close, width, setWidth } = useAttachmentPanel();
+  const { pathname } = useLocation();
+  // 路由变化即收起（切会话/离开聊天页后旧附件不属于当前工作面；面板卸载撤销预览会话）
+  useEffect(() => { close(); }, [pathname, close]);
+  if (attachment === null) return null;
+  return (
+    <AttachmentPanel attachment={attachment} onClose={close} width={width} onWidthChange={setWidth} />
+  );
+}
 
 export function App() {
   const loggedIn = useAuthStore((s) => s !== null);
@@ -109,10 +123,17 @@ export function App() {
   };
 
   return (
-    <Routes>
-      {routeItems.map((item) => (
-        <Route key={item.path} path={item.path} element={elementFor(item.path)} />
-      ))}
-    </Routes>
+    <AttachmentPanelProvider>
+      <div className="uw-app-dock">
+        <div className="uw-app-dock-main">
+          <Routes>
+            {routeItems.map((item) => (
+              <Route key={item.path} path={item.path} element={elementFor(item.path)} />
+            ))}
+          </Routes>
+        </div>
+        <AttachmentDockSlot />
+      </div>
+    </AttachmentPanelProvider>
   );
 }

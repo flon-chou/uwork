@@ -1,7 +1,8 @@
-/** 附件预览面板（设计 §13.7；附件整改）：聊天页右侧可拖宽，最小 420px。
+/** 附件预览面板（设计 §13.7）：窗口级右停靠区的独立表面，最小 420px。
 
+- 由 App 右槽按 attachmentPanelStore 状态渲染；标题工具栏＝文件名＋系统打开＋关闭；
 - 打开经 preload 附件桥签预览授权，沙箱 iframe 加载 uwork-preview 协议 URL；
-- 标题行＝文件名＋系统打开图标＋关闭；关闭或切换附件即撤销预览会话；
+- 关闭或切换附件即撤销预览会话；宽度受控（store 收口），拖拽手柄只报增量；
 - 文件正文只经 uwork-preview 协议进 renderer，本组件不读文件、不持有路径。
 */
 
@@ -10,9 +11,6 @@ import { Button, message } from "antd";
 import { CloseOutlined, EditOutlined, ExportOutlined } from "@ant-design/icons";
 import type { AttachmentView } from "../api";
 import { AttachmentEditor } from "./AttachmentEditor";
-
-const MIN_PANEL_WIDTH = 420;
-const DEFAULT_PANEL_WIDTH = 520;
 
 interface PreviewSession {
   url: string;
@@ -52,15 +50,17 @@ function errorTextOf(body: unknown): string {
 export interface AttachmentPanelProps {
   attachment: AttachmentView;
   onClose: () => void;
+  /** 面板宽度（store 受控；拖拽只上报期望值，下限由 store 收口）。 */
+  width: number;
+  onWidthChange: (width: number) => void;
 }
 
-export function AttachmentPanel({ attachment, onClose }: AttachmentPanelProps) {
+export function AttachmentPanel({ attachment, onClose, width, onWidthChange }: AttachmentPanelProps) {
   const [session, setSession] = useState<PreviewSession | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   /** 保存后重建 iframe（预览呈现盘上内容，写回后需重新加载）。 */
   const [reloadTick, setReloadTick] = useState(0);
-  const [width, setWidth] = useState(DEFAULT_PANEL_WIDTH);
   const sessionRef = useRef<PreviewSession | null>(null);
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
@@ -129,7 +129,7 @@ export function AttachmentPanel({ attachment, onClose }: AttachmentPanelProps) {
   const moveDrag = (event: React.PointerEvent<HTMLDivElement>): void => {
     const drag = dragRef.current;
     if (drag === null) return;
-    setWidth(Math.max(MIN_PANEL_WIDTH, drag.startWidth + drag.startX - event.clientX));
+    onWidthChange(drag.startWidth + drag.startX - event.clientX);
   };
   const endDrag = (event: React.PointerEvent<HTMLDivElement>): void => {
     if (dragRef.current === null) return;

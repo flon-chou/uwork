@@ -2,7 +2,7 @@
 // restore 无持久会话 → 路由落登录页，antd 登录卡与邮箱密码表单真实渲染。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -224,6 +224,63 @@ describe("App 冒烟", () => {
     await userEvent.click(screen.getByRole("button", { name: "重试恢复" }));
     expect(await screen.findByLabelText("新会话空态")).toBeInTheDocument();
     expect(restore).toHaveBeenCalledTimes(2);
+  });
+
+  it("附件面板停靠窗口右槽，不嵌入聊天区", async () => {
+    vi.stubGlobal("uwork", {
+      ...uworkStub,
+      auth: {
+        ...uworkStub.auth,
+        restore: () => Promise.resolve({
+          account: { account_id: "account-a", email: "a@example.com", display_name: "冯工" },
+          restore_status: "restored" as const,
+        }),
+      },
+      chat: {
+        ...uworkStub.chat,
+        snapshot: () => Promise.resolve({
+          status: 200,
+          body: {
+            session_id: "s-chat-1", agent_id: "agent-1", editing: false, active_edit: null,
+            lifecycle: "completed", event_cursor: "cursor-1", model_id: "m-a",
+            permission_mode: "accept_edits",
+            messages: [{
+              message_id: "u-1", role: "user", client_message_id: "cmid-1",
+              blocks: [
+                { type: "attachment", id: "att-1", attachment_id: "att-1", name: "纪要.docx", size: 2048, mime: "text/markdown", status: "attached" },
+                { type: "text", id: "b-1", markdown: "请看纪要", stream_state: "done" },
+              ],
+            }],
+          },
+        }),
+      },
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/chat/s-chat-1/agent-1"]}><App /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    // 右槽为路由内容的平级 sibling；初始无面板
+    const dock = await waitFor(() => {
+      const node = document.querySelector<HTMLElement>(".uw-app-dock");
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    expect(document.querySelector(".uw-app-dock > .uw-app-dock-main .uw-shell")).not.toBeNull();
+    expect(dock.querySelector(".uw-app-dock > .uw-attachment-panel")).toBeNull();
+    // 点击消息条附件卡：面板渲染在窗口右槽，聊天区内不出现面板
+    const card = await waitFor(() => {
+      const node = [...document.querySelectorAll<HTMLElement>(".uw-chat-user-attachments .ant-file-card-file")]
+        .find((el) => el.textContent?.includes("纪要.docx"));
+      expect(node).toBeDefined();
+      return node!;
+    });
+    fireEvent.click(card);
+    await waitFor(() => {
+      expect(document.querySelector(".uw-app-dock > .uw-attachment-panel")).not.toBeNull();
+    });
+    expect(document.querySelector(".uw-chat-body .uw-attachment-panel")).toBeNull();
   });
 
   it.each(["/", "/chat"])("登录后 %s 直接渲染新会话空态", async (route) => {

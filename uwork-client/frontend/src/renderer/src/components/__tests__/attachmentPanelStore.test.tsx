@@ -87,12 +87,12 @@ afterEach(() => {
 });
 
 describe("attachmentPanelStore 内容三态与文档 tab", () => {
-  it("缺省＝启动卡，无文件与网页，未收起、未全屏", () => {
+  it("缺省＝启动卡、收起态：无文件与网页，未全屏", () => {
     const probe = renderProbe();
     expect(probe.content()).toBe("launcher");
     expect(probe.files()).toBe("none");
     expect(probe.pages()).toBe("none");
-    expect(probe.hidden()).toBe("false");
+    expect(probe.hidden()).toBe("true");
     expect(probe.fullscreen()).toBe("false");
   });
 

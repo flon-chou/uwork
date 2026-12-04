@@ -23,10 +23,10 @@ const round = (overrides: Partial<MonitorRound["monitor"]> = {}): MonitorRound =
 });
 
 describe("TaskMonitorPanel", () => {
-  it("终态已装配未调用：派生「本轮未调用」，不冒充已使用", () => {
+  it("终态已装配未调用：派生「未调用」，不冒充已使用", () => {
     render(<TaskMonitorPanel rounds={[round()]} selectedReplyId="r-1" onSelect={() => {}}
       loading={false} error={false} onRetry={() => {}} onOpen={() => {}} />);
-    expect(screen.getByText(/本轮未调用/)).toBeInTheDocument();
+    expect(screen.getByText(/未调用/)).toBeInTheDocument();
     expect(screen.queryByText("·已调用")).toBeNull();
   });
 

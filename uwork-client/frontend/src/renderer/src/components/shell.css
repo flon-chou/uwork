@@ -1075,7 +1075,8 @@
 
 .uw-main {
   flex: 1;
-  min-width: 0;
+  /* 聊天卡最小宽（2026-12-05 走查）：右侧停靠区展开夹击时不透缩；窗口最小宽同步保证 */
+  min-width: 520px;
   /* 主卡四边 4px 间隙（2026-11-30 用户裁定收窄，原 8px） */
   margin: var(--uw-space-1);
   border: 1px solid var(--uw-border-subtle);

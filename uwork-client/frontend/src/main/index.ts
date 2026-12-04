@@ -243,9 +243,10 @@ async function bootstrap(): Promise<void> {
     ? "system"
     : appearanceSeed;
   const win = new BrowserWindow({
+    // 最小宽随布局契约（2026-12-05 走查）：侧栏 232＋聊天卡 520＋停靠区 420＋卡缘
     width: 1280,
     height: 820,
-    minWidth: 960,
+    minWidth: 1200,
     minHeight: 640,
     // 首帧契约（T16/C10）：渲染完成再显示，不出现空白窗跳变
     show: false,

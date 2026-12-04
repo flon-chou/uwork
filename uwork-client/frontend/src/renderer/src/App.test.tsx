@@ -12,6 +12,11 @@ import type { AuthCallResult } from "./api";
 
 const ok = (body: AuthCallResult["body"]): Promise<AuthCallResult> => Promise.resolve({ status: 200, body });
 
+/** jsdom 默认窗口宽 1024：停靠拖宽上限按 1440 口径验证（与 .uw-dock-surface max-width 同源）。 */
+const setWindowWidth = (width: number): void => {
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+};
+
 // 桩体按 api.ts 的 UworkBridge 全量签名构造（Window["uwork"]，ADR-022 消费方自持类型），防接口漂移
 const uworkStub: Window["uwork"] = {
   auth: {
@@ -165,6 +170,7 @@ const uworkStub: Window["uwork"] = {
 describe("App 冒烟", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    setWindowWidth(1024);
     authStore.set(null);
     authStore.setRestoreStatus("idle");
   });
@@ -272,6 +278,7 @@ describe("App 冒烟", () => {
     });
     expect(document.querySelector(".uw-app-dock > .uw-app-dock-main .uw-shell")).not.toBeNull();
     expect(dock.querySelector(".uw-attachment-pane")).toBeNull();
+    expect(dock.getAttribute("data-dock")).toBe("closed");
     // 点击消息条附件卡：面板渲染在窗口右槽，聊天区内不出现面板
     const card = await waitFor(() => {
       const node = [...document.querySelectorAll<HTMLElement>(".uw-chat-user-attachments .ant-file-card-file")]
@@ -284,10 +291,12 @@ describe("App 冒烟", () => {
       expect(document.querySelector(".uw-app-dock .uw-dock-surface .uw-workspace-panel")).not.toBeNull();
       expect(document.querySelector(".uw-app-dock .uw-dock-surface .uw-attachment-pane")).not.toBeNull();
     });
+    expect(document.querySelector(".uw-app-dock")?.getAttribute("data-dock")).toBe("open");
     expect(document.querySelector(".uw-chat-body .uw-attachment-pane")).toBeNull();
   });
 
   it("dock 三态：启动卡开工作区、拖宽、切文件 tab 保留状态、收起/全屏", async () => {
+    setWindowWidth(1440);
     vi.stubGlobal("uwork", {
       ...uworkStub,
       auth: {
@@ -315,7 +324,9 @@ describe("App 冒烟", () => {
         <MemoryRouter initialEntries={["/chat/s-chat-1/agent-1"]}><App /></MemoryRouter>
       </QueryClientProvider>,
     );
-    // 启动卡两卡；开工作区＝单面板空态（未绑定空间）＋两来源树
+    // 缺省收起：经聊天顶栏开关展开后再走启动卡两卡；开工作区＝单面板空态（未绑定空间）＋两来源树
+    expect(document.querySelector(".uw-dock-surface")).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "展开工作面" }));
     const launcherCard = await screen.findByRole("button", { name: "打开工作区文件" });
     expect(document.querySelector(".uw-dock-surface")).not.toBeNull();
     fireEvent.click(launcherCard);
@@ -378,6 +389,7 @@ describe("App 冒烟", () => {
         <MemoryRouter initialEntries={["/chat/s-chat-1/agent-1"]}><App /></MemoryRouter>
       </QueryClientProvider>,
     );
+    fireEvent.click(await screen.findByRole("button", { name: "展开工作面" }));
     fireEvent.click(await screen.findByRole("button", { name: "打开内置浏览器" }));
     await waitFor(() => {
       expect(document.querySelector(".uw-browser-root")).not.toBeNull();

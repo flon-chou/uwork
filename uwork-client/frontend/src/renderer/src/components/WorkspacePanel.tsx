@@ -1,22 +1,21 @@
-/** 单工作区面板（附件整改 R5；设计 §13.7）：文件文档 tab 栏＋预览/编辑正文＋两来源文件树。
+/** 单工作区面板（附件整改 R5；设计 §13.7）：文件文档 tab 栏＋预览/源码编辑正文＋两来源文件树。
 
-- 头行1 为已打开文件 tab 栏（可关/可切，各 tab 独立保留预览与编辑状态）与
-  全屏/收起图标；头行2 为当前文件面包屑与工具组（视图切换/编辑/更多/树开关/
-  系统打开两项）；
+- 头行1 为已打开文件 tab 栏（可关/可切，各 tab 独立保留预览与源码态）与
+  全屏/收起图标；头行2 为当前文件面包屑与工具组（预览/源码切换（选中态）、
+  源码态编辑保存（Cmd/Ctrl+S）、更多、树开关、系统打开两项）；
 - 附件与空间文件同面板打开：附件经 preload 附件桥签预览授权，沙箱 iframe 加载
   uwork-preview；空间文件先由 store 经附件桥登记，再以同一预览通道呈现；
-- 源码视图经 edit 内容通道取全文、Monaco 只读承载；编辑沿用 R4 编辑器（冲突
-  保留内容＋重新加载）；
+- 源码视图经 edit 内容通道取全文、Monaco 直接编辑（不再有独立编辑态）；有改动
+  时工具行出现「保存」，写回冲突（409）保留内容并可重新加载；
 - 未打开文件时正文让位给文件树，便于直接挑选；本组件不读文件、不持有路径。
 */
 
-import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
-import { Button, Dropdown, Tooltip, message } from "antd";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Button, Dropdown, Tooltip, Typography, message } from "antd";
 import {
-  CloseOutlined, CodeOutlined, EditOutlined, ExportOutlined, EyeOutlined, FolderOpenOutlined,
+  CloseOutlined, CodeOutlined, ExportOutlined, EyeOutlined, FolderOpenOutlined,
   MoreOutlined, ProfileOutlined,
 } from "@ant-design/icons";
-import { AttachmentEditor } from "./AttachmentEditor";
 import { AttachmentTree } from "./AttachmentTree";
 import { DockWindowActions } from "./DockLauncher";
 import { useAttachmentPanel, type WorkspaceFileTab } from "./attachmentPanelStore";
@@ -47,6 +46,10 @@ interface PanelBridge {
   editContent?: (attachmentId: string) => Promise<{
     status: number;
     body?: { content?: string; file_identity?: string; detail?: unknown };
+  }>;
+  saveContent?: (attachmentId: string, content: string, baseIdentity: string) => Promise<{
+    status: number;
+    body?: { ok?: boolean; file_identity?: string; code?: string; detail?: unknown };
   }>;
 }
 
@@ -138,6 +141,7 @@ export function WorkspacePanel() {
               hidden={file.key !== workspace.activeKey}>
               <WorkspaceFilePane
                 file={file}
+                active={file.key === workspace.activeKey}
                 treeVisible={treeVisible}
                 onToggleTree={() => setTreeVisible((visible) => !visible)}
               />
@@ -152,17 +156,24 @@ export function WorkspacePanel() {
 
 interface WorkspaceFilePaneProps {
   file: WorkspaceFileTab;
+  /** 激活 tab：仅激活 pane 响应 Cmd/Ctrl+S（隐藏 pane 不抢快捷键）。 */
+  active: boolean;
   treeVisible: boolean;
   onToggleTree: () => void;
 }
 
-function WorkspaceFilePane({ file, treeVisible, onToggleTree }: WorkspaceFilePaneProps) {
+function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: WorkspaceFilePaneProps) {
   const [session, setSession] = useState<PreviewSession | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
   const [view, setView] = useState<"preview" | "source">("preview");
   const [sourceText, setSourceText] = useState<string | null>(null);
+  const [sourceIdentity, setSourceIdentity] = useState<string | null>(null);
   const [sourceError, setSourceError] = useState<string | null>(null);
+  const [sourceDirty, setSourceDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  /** 409 冲突：保留编辑内容，开放「重新加载」刷新盘上内容与身份基线。 */
+  const [conflict, setConflict] = useState(false);
+  const [reloading, setReloading] = useState(false);
   /** 保存写回/刷新预览后重建加载（预览始终呈现盘上内容）。 */
   const [reloadTick, setReloadTick] = useState(0);
   const sessionRef = useRef<PreviewSession | null>(null);
@@ -212,31 +223,104 @@ function WorkspaceFilePane({ file, treeVisible, onToggleTree }: WorkspaceFilePan
     };
   }, [attachmentId, reloadTick]);
 
-  // 切换文件：回到预览态并清空源码/编辑态
+  // 切换文件：回到预览态并清空源码态
   useEffect(() => {
-    setEditing(false);
     setView("preview");
     setSourceText(null);
+    setSourceIdentity(null);
     setSourceError(null);
+    setSourceDirty(false);
+    setConflict(false);
   }, [file.key]);
 
-  // 源码视图：经 edit 内容通道取全文（main 唯一文本开口），Monaco 只读承载
+  // 源码视图：经 edit 内容通道取全文（main 唯一文本开口），Monaco 直接编辑；
+  // 已有缓冲区（含未保存改动）时不在视图往返间重取，避免丢失编辑内容
   useEffect(() => {
-    if (view !== "source" || attachmentId === undefined) return undefined;
+    if (view !== "source" || attachmentId === undefined || sourceText !== null) return undefined;
     let disposed = false;
-    setSourceText(null);
     setSourceError(null);
+    setSourceDirty(false);
+    setConflict(false);
     void (async () => {
       const result = await attachmentBridge()?.editContent?.(attachmentId);
       if (disposed) return;
       if (result !== undefined && result.status === 200 && typeof result.body?.content === "string") {
         setSourceText(result.body.content);
+        setSourceIdentity(result.body.file_identity ?? null);
         return;
       }
       setSourceError(result === undefined ? "源码通道不可用" : errorTextOf(result.body));
     })();
     return () => { disposed = true; };
-  }, [view, attachmentId, reloadTick]);
+  }, [view, attachmentId, sourceText]);
+
+  const saveSource = useCallback(async (): Promise<void> => {
+    if (attachmentId === undefined || sourceText === null || saving || reloading) return;
+    setSaving(true);
+    setSourceError(null);
+    setConflict(false);
+    const result = await attachmentBridge()?.saveContent?.(attachmentId, sourceText, sourceIdentity ?? "");
+    setSaving(false);
+    if (result === undefined) {
+      setSourceError("编辑通道不可用");
+      return;
+    }
+    if (result.status === 200) {
+      setSourceDirty(false);
+      if (typeof result.body?.file_identity === "string" && result.body.file_identity !== "") {
+        setSourceIdentity(result.body.file_identity);
+      }
+      // 预览 iframe 呈现盘上内容：写回成功后重建以加载最新文本
+      setReloadTick((tick) => tick + 1);
+      void message.success("已保存");
+      // 写回即消耗本次 edit 授权：后台静默重签，源码态可继续编辑并再次保存；
+      // 不回写正文——用户可能在响应间隙继续输入，身份只取盘上新基线
+      void attachmentBridge()?.editContent?.(attachmentId).then((renewed) => {
+        if (renewed !== undefined && renewed.status === 200
+          && typeof renewed.body?.file_identity === "string" && renewed.body.file_identity !== "") {
+          setSourceIdentity(renewed.body.file_identity);
+        }
+      });
+      return;
+    }
+    if (result.status === 409) {
+      setConflict(true);
+      setSourceError(result.body?.code === "ATTACHMENT_EDIT_CONFLICT"
+        ? "文件已被外部改动，未覆盖保存；可复制编辑内容或重新加载"
+        : errorTextOf(result.body));
+      return;
+    }
+    setSourceError(errorTextOf(result.body));
+  }, [attachmentId, sourceText, sourceIdentity, saving, reloading]);
+
+  const reloadSource = useCallback(async (): Promise<void> => {
+    if (attachmentId === undefined || reloading) return;
+    setReloading(true);
+    const result = await attachmentBridge()?.editContent?.(attachmentId);
+    setReloading(false);
+    if (result !== undefined && result.status === 200 && typeof result.body?.content === "string") {
+      setSourceText(result.body.content);
+      setSourceIdentity(result.body.file_identity ?? null);
+      setSourceDirty(false);
+      setSourceError(null);
+      setConflict(false);
+      return;
+    }
+    setSourceError(result === undefined ? "编辑通道不可用" : errorTextOf(result.body));
+  }, [attachmentId, reloading]);
+
+  // 源码态快捷键保存：仅激活 tab 响应（隐藏 pane 不抢 Cmd/Ctrl+S）
+  useEffect(() => {
+    if (!active || view !== "source" || !textLike) return undefined;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        void saveSource();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [active, view, textLike, saveSource]);
 
   const openSystem = (): void => {
     if (attachmentId === undefined) return;
@@ -295,46 +379,42 @@ function WorkspaceFilePane({ file, treeVisible, onToggleTree }: WorkspaceFilePan
   };
 
   const contentNode = ((): ReactNode => {
-    if (editing && session !== null && attachmentId !== undefined) {
-      return (
-        <AttachmentEditor
-          attachmentId={attachmentId}
-          mime={file.mime}
-          name={file.name}
-          previewUrl={session.url}
-          onCancel={() => setEditing(false)}
-          onSaved={() => {
-            setEditing(false);
-            // 预览 iframe 呈现盘上内容：写回成功后重建以加载最新文本
-            setReloadTick((tick) => tick + 1);
-          }}
-        />
-      );
-    }
     if (view === "source") {
-      if (sourceError !== null) {
-        return <div className="uw-attachment-panel-status" role="status">{sourceError}</div>;
-      }
       if (sourceText === null) {
-        return <div className="uw-attachment-panel-status" role="status">正在载入源码…</div>;
+        return <div className="uw-attachment-panel-status" role="status">{sourceError ?? "正在载入源码…"}</div>;
       }
       return (
-        <Suspense fallback={<div className="uw-attachment-panel-status">源码加载中…</div>}>
-          <MonacoEditor
-            language={sourceLanguageOf(file.mime)}
-            value={sourceText}
-            theme={monacoTheme()}
-            height="100%"
-            options={{
-              readOnly: true,
-              minimap: { enabled: false },
-              fontSize: 12,
-              wordWrap: "off",
-              scrollBeyondLastLine: false,
-              automaticLayout: true,
-            }}
-          />
-        </Suspense>
+        <div className="uw-source-view">
+          {sourceError !== null && (
+            <div className="uw-source-notice" role="alert">
+              <Typography.Text type="danger">{sourceError}</Typography.Text>
+              {conflict && (
+                <Button size="small" onClick={() => void reloadSource()} loading={reloading}>
+                  重新加载
+                </Button>
+              )}
+            </div>
+          )}
+          <Suspense fallback={<div className="uw-attachment-panel-status">源码加载中…</div>}>
+            <MonacoEditor
+              language={sourceLanguageOf(file.mime)}
+              value={sourceText}
+              onChange={(next) => {
+                setSourceText(next ?? "");
+                setSourceDirty(true);
+              }}
+              theme={monacoTheme()}
+              height="100%"
+              options={{
+                minimap: { enabled: false },
+                fontSize: 12,
+                wordWrap: "off",
+                scrollBeyondLastLine: false,
+                automaticLayout: true,
+              }}
+            />
+          </Suspense>
+        </div>
       );
     }
     if (error !== null) {
@@ -374,54 +454,51 @@ function WorkspaceFilePane({ file, treeVisible, onToggleTree }: WorkspaceFilePan
               </span>
             ))}
           </div>
-          {!editing && (
-            <div className="uw-attachment-panel-tools">
-              {textLike && (
-                <>
-                  <Tooltip title="源码视图">
-                    <Button type="text" size="small" aria-label="源码视图"
-                      className={view === "source" ? "is-active" : undefined}
-                      disabled={attachmentId === undefined}
-                      onClick={() => setView("source")}>
-                      <CodeOutlined />
-                    </Button>
-                  </Tooltip>
-                  <Tooltip title="预览视图">
-                    <Button type="text" size="small" aria-label="预览视图"
-                      className={view === "preview" ? "is-active" : undefined}
-                      onClick={() => setView("preview")}>
-                      <EyeOutlined />
-                    </Button>
-                  </Tooltip>
-                  <Tooltip title="编辑">
-                    <Button type="text" size="small" aria-label="编辑"
-                      disabled={session === null || error !== null}
-                      onClick={() => setEditing(true)}>
-                      <EditOutlined />
-                    </Button>
-                  </Tooltip>
-                </>
-              )}
+          <div className="uw-attachment-panel-tools">
+            {textLike && (
+              <>
+                <Tooltip title="预览">
+                  <Button type="text" size="small" aria-label="预览"
+                    className={view === "preview" ? "is-active" : undefined}
+                    onClick={() => setView("preview")}>
+                    <EyeOutlined />
+                  </Button>
+                </Tooltip>
+                <Tooltip title="源码（可编辑）">
+                  <Button type="text" size="small" aria-label="源码"
+                    className={view === "source" ? "is-active" : undefined}
+                    disabled={attachmentId === undefined}
+                    onClick={() => setView("source")}>
+                    <CodeOutlined />
+                  </Button>
+                </Tooltip>
+                {view === "source" && sourceDirty && (
+                  <Button size="small" type="primary" className="uw-source-save"
+                    loading={saving} onClick={() => void saveSource()}>
+                    保存
+                  </Button>
+                )}
+              </>
+            )}
               <Dropdown trigger={["click"]} placement="bottomRight" menu={moreMenu}>
-                <Button type="text" size="small" aria-label="更多" title="更多">
-                  <MoreOutlined />
-                </Button>
-              </Dropdown>
-              <Tooltip title="文件列表">
-                <Button type="text" size="small" aria-label="文件列表"
-                  className={treeVisible ? "is-active" : undefined}
-                  onClick={onToggleTree}>
-                  <ProfileOutlined />
-                </Button>
-              </Tooltip>
-              <Dropdown trigger={["click"]} placement="bottomRight" menu={systemMenu}>
-                <Button type="text" size="small" aria-label="系统打开" title="系统打开"
-                  disabled={attachmentId === undefined}>
-                  <ExportOutlined />
-                </Button>
-              </Dropdown>
-            </div>
-          )}
+              <Button type="text" size="small" aria-label="更多" title="更多">
+                <MoreOutlined />
+              </Button>
+            </Dropdown>
+            <Tooltip title="文件列表">
+              <Button type="text" size="small" aria-label="文件列表"
+                className={treeVisible ? "is-active" : undefined}
+                onClick={onToggleTree}>
+                <ProfileOutlined />
+              </Button>
+            </Tooltip>
+            <Dropdown trigger={["click"]} placement="bottomRight" menu={systemMenu}>
+              <Button type="text" size="small" aria-label="系统打开" title="系统打开"
+                disabled={attachmentId === undefined}>
+                <ExportOutlined />
+              </Button>
+            </Dropdown>
+          </div>
         </div>
       </div>
       <div className="uw-attachment-panel-body">

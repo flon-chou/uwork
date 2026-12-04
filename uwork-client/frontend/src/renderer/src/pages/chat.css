@@ -74,6 +74,7 @@ html[data-uw-font-size="large"] .uw-chat {
   gap: 12px;
 }
 .uw-chat-body {
+  position: relative;
   display: flex;
   flex: 1;
   min-height: 0;
@@ -85,6 +86,8 @@ html[data-uw-font-size="large"] .uw-chat {
 .uw-chat-col {
   width: 100%;
   max-width: 860px;
+  /* 内容列最小宽（2026-12-05 走查）：侧栏＋停靠区夹击下消息列与输入卡不继续透缩 */
+  min-width: 480px;
   height: 100%;
   min-height: 0;
   margin: 0 auto;
@@ -473,10 +476,6 @@ html[data-uw-font-size="large"] .uw-chat {
   align-items: center;
   gap: var(--uw-space-2);
 }
-.uw-attachment-message-actions {
-  display: flex;
-  gap: var(--uw-space-1);
-}
 /* 窗口级右停靠区（附件预览，设计 §13.7）：与路由内容平级，占窗口右侧并挤压主区宽度 */
 .uw-app-dock {
   display: flex;
@@ -488,24 +487,39 @@ html[data-uw-font-size="large"] .uw-chat {
   min-width: 0;
   height: 100%;
 }
-/* 全屏态：主区（聊天列）隐藏，停靠内容占满窗口宽 */
+/* 全屏态（2026-12-05 走查）：只隐藏聊天卡，侧栏保留；停靠卡占满余下宽度
+   （同档边距圆角卡，不铺满整窗） */
 .uw-app-dock.is-fullscreen .uw-app-dock-main {
+  flex: none;
+  width: auto;
+}
+.uw-app-dock.is-fullscreen .uw-main {
   display: none;
 }
-/* 停靠区与聊天列为两张同表面圆角卡：卡间留 gap，不再贴边融合 */
-/* 停靠区表面：与聊天内容区同配方底色（同一表面色），四周同档边距＋圆角卡 */
+/* 停靠区与聊天主卡同表面融合（2026-12-05 走查裁定）：两区贴边，仅以 1px 分割线分界；
+   主卡右缘让出边框与圆角，停靠区左缘同档让位；全屏态除外（独占整窗仍为独立圆角卡） */
+.uw-app-dock[data-dock="open"]:not(.is-fullscreen) .uw-main {
+  margin-right: 0;
+  border-right: none;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+/* 停靠区表面：同配方底色；贴边侧（左）无圆角无外边距，左缘 1px 分割线承接分界；
+   宽度上限＝窗口宽扣除侧栏 232、聊天卡最小宽 520 与卡缘 16（与 store 拖宽上限同口径） */
 .uw-dock-surface {
   position: relative;
   flex: none;
   display: flex;
   flex-direction: column;
   min-width: 420px;
-  max-width: 70vw;
+  max-width: min(70vw, calc(100vw - 232px - 520px - 16px));
   min-height: 0;
   margin: var(--uw-space-1);
+  margin-left: 0;
   border: 1px solid var(--uw-border-subtle);
-  border-radius: var(--uw-radius-xl);
-  box-shadow: var(--uw-shadow-md);
+  border-left: 1px solid var(--uw-border-divider);
+  border-radius: 0 var(--uw-radius-xl) var(--uw-radius-xl) 0;
+  box-shadow: none;
   overflow: hidden;
   background: var(--uw-ambient-field) var(--uw-bg-container) fixed;
 }
@@ -711,8 +725,13 @@ html[data-uw-font-size="large"] .uw-chat {
 .uw-attachment-panel-tools .ant-btn:hover {
   color: var(--uw-text-primary);
 }
+/* 工具组激活态：视图切换选中档位用面染＋主文字（2026-12-05 走查：需可见选中效果） */
 .uw-attachment-panel-tools .ant-btn.is-active {
   color: var(--uw-text-primary);
+  background: var(--uw-selected-bg);
+}
+.uw-source-save {
+  margin-left: var(--uw-space-1);
 }
 /* 内容区：主内容＋右侧可收起清单内栏 */
 .uw-attachment-panel-body {
@@ -739,12 +758,31 @@ html[data-uw-font-size="large"] .uw-chat {
   color: var(--uw-text-tertiary);
   font-size: var(--uw-text-sm);
 }
-/* 全屏停靠：占满窗口宽（仍保留同档边距），拖宽手柄隐藏 */
+/* 源码态：编辑器直接可编辑；冲突/错误条贴顶，重新加载动作随文案 */
+.uw-source-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.uw-source-notice {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  padding: 6px var(--uw-space-3);
+  border-bottom: 1px solid var(--uw-border-divider);
+}
+/* 全屏停靠：占满窗口宽（独立圆角卡，保留同档边距与阴影），拖宽手柄隐藏 */
 .uw-dock-surface.is-fullscreen {
   flex: 1;
   width: auto;
   max-width: none;
   min-width: 0;
+  margin: var(--uw-space-1);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-xl);
+  box-shadow: var(--uw-shadow-md);
 }
 /* 启动卡（无 tab 占位，形态参照 Qoder 工具列表）：同表面居中纵排白砖卡，图标砖＋标题 */
 .uw-dock-launcher {
@@ -1374,13 +1412,9 @@ html[data-uw-font-size="large"] .uw-chat {
   }
 }
 
-/* 当前任务监控（US-CLI-71）：聊天工作区内通高右列；输入框只属消息列；
-   无面板时保持原 860px 居中阅读列（U1/U2/U5 布局契约）。 */
-.uw-chat-body.has-monitor {
-  display: flex;
-  align-items: stretch;
-  gap: var(--uw-space-2);
-}
+/* 当前任务监控（US-CLI-71；2026-12-05 走查对齐 WorkDeck 贴边融合变体）：
+   停靠区收起＝聊天卡内右栏满高贴右缘、方角、无分割线、背景随画布（不浮、不盖发送框）；
+   停靠区展开时由渲染条件隐藏。 */
 .uw-chat-main {
   flex: 1;
   min-width: 0;
@@ -1390,22 +1424,17 @@ html[data-uw-font-size="large"] .uw-chat {
   flex-direction: column;
   gap: var(--uw-space-2);
 }
-.uw-chat-body.has-monitor .uw-chat-col {
-  width: 100%;
-  max-width: none;
-  margin: 0;
-}
 .uw-chat-main > .uw-chat-col {
   flex: 1;
   height: auto;
   min-height: 0;
 }
 .uw-monitor {
-  width: 280px;
+  width: 300px;
   flex: none;
+  align-self: stretch;
   overflow-y: auto;
   padding: var(--uw-space-2) var(--uw-space-3);
-  border-left: 1px solid var(--uw-border-divider);
   display: flex;
   flex-direction: column;
   gap: var(--uw-space-2);
@@ -1493,22 +1522,11 @@ html[data-uw-font-size="large"] .uw-chat {
   cursor: pointer;
   font: inherit;
 }
-.uw-monitor-toggle {
-  margin-left: auto;
-}
-@container (max-width: 900px) {
-  .uw-monitor {
-    position: absolute;
-    right: 0;
-    top: 0;
-    bottom: 0;
-    z-index: 5;
-    background: var(--uw-bg-container);
-    box-shadow: var(--uw-shadow-md);
-  }
-  .uw-chat-body {
-    position: relative;
-  }
+/* 任务监控开关紧邻停靠区开关成组（停靠开关自带 margin-left:auto 推右） */
+.uw-monitor-toggle.is-active,
+.uw-monitor-toggle.is-active:not(:disabled):hover {
+  color: var(--uw-text-primary);
+  background: var(--uw-selected-bg);
 }
 /* 内置浏览器面板（设计 §13.10）：静态样式入 CSS，样式棘轮禁未标注内联 */
 .uw-browser-root { display: flex; flex-direction: column; flex: 1; min-height: 0; }

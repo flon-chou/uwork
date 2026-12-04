@@ -12,8 +12,9 @@ import {
 import type { AttachmentView } from "../../../api";
 
 vi.mock("@monaco-editor/react", () => ({
-  default: ({ value }: { value?: string }) => (
-    <textarea data-testid="monaco" value={value ?? ""} readOnly />
+  default: ({ value, onChange }: { value?: string; onChange?: (next?: string) => void }) => (
+    <textarea data-testid="monaco" value={value ?? ""}
+      onChange={(event) => onChange?.(event.target.value)} />
   ),
 }));
 
@@ -30,7 +31,7 @@ function fileCardOf(container: HTMLElement, name: string): HTMLElement {
 }
 
 const actionsOf = () => ({
-  onOpenPanel: vi.fn(), onRemove: vi.fn(), onReselect: vi.fn(),
+  onOpenPanel: vi.fn(),
 });
 
 afterEach(() => {
@@ -94,22 +95,19 @@ describe("MessageAttachmentList", () => {
     expect(actions.onOpenPanel).toHaveBeenCalledTimes(2);
   });
 
-  it("stale 提供移除＋重选；denied 仅移除；二者卡点击不开面板", () => {
+  it("stale/denied 恒纯卡：只有弱警示文案，无移除/重选动作，卡点击不开面板", () => {
     const actions = actionsOf();
     const { container, rerender } = render(
       <MessageAttachmentList attachments={[view({ status: "stale" })]} actions={actions} />,
     );
     expect(screen.getByText("附件已失效")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "移除 纪要.docx" }));
-    expect(actions.onRemove).toHaveBeenCalledWith("att-1");
-    fireEvent.click(screen.getByRole("button", { name: "重选 纪要.docx" }));
-    expect(actions.onReselect).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: /移除|重选/ })).toBeNull();
     fireEvent.click(fileCardOf(container, "纪要.docx"));
     expect(actions.onOpenPanel).not.toHaveBeenCalled();
 
     rerender(<MessageAttachmentList attachments={[view({ status: "denied" })]} actions={actions} />);
     expect(screen.getByText("附件被策略拒绝")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /重选/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /移除|重选/ })).toBeNull();
     fireEvent.click(fileCardOf(container, "纪要.docx"));
     expect(actions.onOpenPanel).not.toHaveBeenCalled();
   });
@@ -208,19 +206,54 @@ describe("WorkspacePanel 文档面板", () => {
     expect(screen.queryByRole("button", { name: "关闭预览" })).toBeNull();
   });
 
-  it("Markdown 源码/预览切换：源码经 editContent 取全文并由只读编辑器承载", async () => {
+  it("预览/源码切换带选中态；源码直接可编辑，改动后出现保存并写回身份基线", async () => {
     const bridge = stubBridge();
     renderPanel(view({ name: "纪要.md", mime: "text/markdown" }));
     await waitFor(() => {
       expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
     });
-    fireEvent.click(screen.getByRole("button", { name: "源码视图" }));
+    const previewButton = screen.getByRole("button", { name: "预览" });
+    const sourceButton = screen.getByRole("button", { name: "源码" });
+    expect(previewButton.className).toContain("is-active");
+    fireEvent.click(sourceButton);
     await waitFor(() => expect(bridge.editContent).toHaveBeenCalledWith("att-1"));
-    expect(await screen.findByTestId("monaco")).toHaveValue("# 标题");
-    fireEvent.click(screen.getByRole("button", { name: "预览视图" }));
+    const editor = await screen.findByTestId("monaco");
+    expect(editor).toHaveValue("# 标题");
+    expect(sourceButton.className).toContain("is-active");
+    expect(previewButton.className).not.toContain("is-active");
+    expect(screen.queryByRole("button", { name: /保\s*存/ })).toBeNull();
+    fireEvent.change(editor, { target: { value: "# 新标题" } });
+    fireEvent.click(await screen.findByRole("button", { name: /保\s*存/ }));
+    await waitFor(() => expect(bridge.saveContent).toHaveBeenCalledWith("att-1", "# 新标题", "i1"));
+    fireEvent.click(previewButton);
     await waitFor(() => {
       expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
     });
+  });
+
+  it("源码态 Cmd/Ctrl+S 保存", async () => {
+    const bridge = stubBridge();
+    renderPanel(view({ name: "纪要.md", mime: "text/markdown" }));
+    fireEvent.click(await screen.findByRole("button", { name: "源码" }));
+    const editor = await screen.findByTestId("monaco");
+    fireEvent.change(editor, { target: { value: "改动" } });
+    fireEvent.keyDown(window, { key: "s", metaKey: true });
+    await waitFor(() => expect(bridge.saveContent).toHaveBeenCalledWith("att-1", "改动", "i1"));
+  });
+
+  it("保存冲突：不覆盖、保留编辑内容并可重新加载", async () => {
+    const bridge = stubBridge();
+    bridge.saveContent.mockResolvedValue({ status: 409, body: { code: "ATTACHMENT_EDIT_CONFLICT" } });
+    renderPanel(view({ name: "纪要.md", mime: "text/markdown" }));
+    fireEvent.click(await screen.findByRole("button", { name: "源码" }));
+    const editor = await screen.findByTestId("monaco");
+    fireEvent.change(editor, { target: { value: "改动" } });
+    fireEvent.click(await screen.findByRole("button", { name: /保\s*存/ }));
+    expect(await screen.findByText(/外部改动/)).toBeInTheDocument();
+    expect(editor).toHaveValue("改动");
+    fireEvent.click(screen.getByRole("button", { name: "重新加载" }));
+    await waitFor(() => expect(bridge.editContent).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByTestId("monaco")).toHaveValue("# 标题"));
   });
 
   it("··· 菜单：刷新预览重新签发预览会话", async () => {
@@ -290,29 +323,14 @@ describe("WorkspacePanel 文档面板", () => {
     expect(bridge.closePreview).not.toHaveBeenCalledWith("s-att-1");
   });
 
-  it("text/* 附件提供编辑入口，切入编辑态经 editContent 取全文", async () => {
-    const bridge = stubBridge();
-    renderPanel(view({ name: "纪要.md", mime: "text/markdown" }));
-    const editButton = await screen.findByRole("button", { name: "编辑" });
-    await waitFor(() => expect(editButton).toBeEnabled());
-    fireEvent.click(editButton);
-    await waitFor(() => expect(bridge.editContent).toHaveBeenCalledWith("att-1"));
-    expect(await screen.findByTestId("monaco")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /取\s*消/ }));
-    await waitFor(() => {
-      expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
-    });
-  });
-
-  it("二进制附件不提供编辑入口", async () => {
+  it("二进制附件不提供源码/预览切换", async () => {
     stubBridge();
     renderPanel(view({ mime: "application/pdf" }));
     await waitFor(() => {
       expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
     });
-    expect(screen.queryByRole("button", { name: "编辑" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "源码视图" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "预览视图" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "源码" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "预览" })).toBeNull();
   });
 
   it("预览失败展示错误文案且不渲染 iframe", async () => {

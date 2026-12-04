@@ -1,5 +1,5 @@
 // 附件整改 R5：单工作区面板——文件文档 tab 开/关/切换/状态保留、两来源树、
-// 预览/编辑工具行与圆角卡边距样式契约。
+// 预览/编辑工具行与「与聊天主卡融合」样式契约。
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -181,15 +181,40 @@ describe("WorkspacePanel", () => {
   });
 });
 
-describe("停靠区圆角卡与同档边距（样式契约）", () => {
+describe("停靠区与聊天主卡融合（样式契约）", () => {
   const css = readFileSync(path.resolve(__dirname, "../../pages/chat.css"), "utf8");
 
-  it("dock 表面为圆角卡：同档边距＋圆角＋卡间不再贴边融合", () => {
+  it("展开态主卡让出右缘，停靠区贴边并以 1px 分割线分界（全屏恢复独立圆角卡）", () => {
+    expect(css).toMatch(
+      /\.uw-app-dock\[data-dock="open"\]:not\(\.is-fullscreen\) \.uw-main \{[^}]*margin-right: 0[^}]*border-right: none[^}]*border-top-right-radius: 0[^}]*border-bottom-right-radius: 0/s,
+    );
     const block = css.match(/\.uw-dock-surface \{[^}]*\}/s)?.[0] ?? "";
-    expect(block).toContain("margin: var(--uw-space-1)");
-    expect(block).toContain("border-radius: var(--uw-radius-xl)");
+    expect(block).toContain("margin: var(--uw-space-1);");
+    expect(block).toContain("margin-left: 0;");
+    expect(block).toContain("border-left: 1px solid var(--uw-border-divider)");
+    expect(block).toContain("border-radius: 0 var(--uw-radius-xl) var(--uw-radius-xl) 0");
     expect(block).toContain("background: var(--uw-ambient-field) var(--uw-bg-container) fixed");
-    expect(css).not.toContain("border-left: 1px solid var(--uw-border-subtle)");
-    expect(css).not.toContain(".uw-app-dock:has(");
+    const full = css.match(/\.uw-dock-surface\.is-fullscreen \{[^}]*\}/s)?.[0] ?? "";
+    expect(full).toContain("border-radius: var(--uw-radius-xl)");
+    expect(full).toContain("box-shadow: var(--uw-shadow-md)");
+  });
+
+  it("最小宽与监控形态契约：聊天卡 520／内容列 480／停靠上限留足保底；监控贴边融合且无浮窗变体", () => {
+    expect(css).toMatch(/\.uw-chat-col \{[^}]*min-width: 480px/s);
+    expect(css).toMatch(/\.uw-dock-surface \{[^}]*max-width: min\(70vw, calc\(100vw - 232px - 520px - 16px\)\)/s);
+    const monitor = css.match(/\.uw-monitor \{[^}]*\}/s)?.[0] ?? "";
+    expect(monitor).toContain("width: 300px");
+    expect(monitor).toContain("align-self: stretch");
+    expect(monitor).not.toContain("border-radius");
+    expect(monitor).not.toContain("box-shadow");
+    // 停靠区展开时监控由渲染条件隐藏，不再保留浮窗变体
+    expect(css).not.toContain('.uw-app-dock[data-dock="open"] .uw-monitor');
+    // 任务监控开关不自带 auto 外边距（与停靠开关成组靠右）
+    expect(css).not.toMatch(/\.uw-monitor-toggle \{[^}]*margin-left: auto/s);
+    expect(css).toMatch(/\.uw-monitor-toggle\.is-active[^{]*\{[^}]*background: var\(--uw-selected-bg\)/s);
+    expect(css).toMatch(/\.uw-app-dock\.is-fullscreen \.uw-app-dock-main \{[^}]*flex: none/s);
+    expect(css).toMatch(/\.uw-app-dock\.is-fullscreen \.uw-main \{[^}]*display: none/s);
+    const shell = readFileSync(path.resolve(__dirname, "../shell.css"), "utf8");
+    expect(shell).toMatch(/\.uw-main \{[^}]*min-width: 520px/s);
   });
 });

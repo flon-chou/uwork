@@ -155,7 +155,7 @@ function fileCardOf(container: HTMLElement, name: string): HTMLElement {
 }
 
 const attachmentActionsStub = () => ({
-  onOpenPanel: vi.fn(), onRemove: vi.fn(), onReselect: vi.fn(),
+  onOpenPanel: vi.fn(),
 });
 
 function userMessage(blocks: ChatMessage["blocks"]): ChatMessage {

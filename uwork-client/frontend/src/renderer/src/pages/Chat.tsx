@@ -15,7 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, message, Tooltip, Typography } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { Prompts } from "@ant-design/x";
-import { ArrowUpOutlined, ClockCircleOutlined, HourglassOutlined, LoadingOutlined, MenuFoldOutlined, MenuUnfoldOutlined } from "@ant-design/icons";
+import { ArrowUpOutlined, ClockCircleOutlined, HourglassOutlined, LoadingOutlined } from "@ant-design/icons";
 import { useLocation } from "react-router";
 import { fromHistory } from "./chat/fromHistory";
 import type { SafeHistorySnapshot } from "./chat/fromHistory";
@@ -34,6 +34,7 @@ import { TaskMonitorPanel } from "./chat/TaskMonitorPanel";
 import { contentText, trimContentParts, type CapabilityReference, type ContentPart, type MonitorResource, type MonitorRound } from "../../../shared/chat-capabilities";
 import { useAttachmentPanel } from "../components/attachmentPanelStore";
 import { IconDockPanel } from "../components/DockLauncher";
+import { IconTaskMonitor } from "../components/ui/TaskMonitorIcon";
 import type { PickerSpace } from "../components/WorkspacePicker";
 import { invalidateSidebar } from "../components/SessionTree";
 import { ModelManagementModal } from "../components/models/ModelManagementModal";
@@ -831,8 +832,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
         mime: block.mime, status: block.status,
       });
     },
-    onRemove: (attachmentId: string) => { void window.uwork.attachments?.remove?.(attachmentId).then(refreshAttachments); },
-    onReselect: () => { void window.uwork.attachments?.pick?.().then(refreshAttachments); },
   };
 
   const assistantExtras = (message: ChatMessage) => {
@@ -949,17 +948,20 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
           {waitingAdmission && savedDecisions !== null && (
             <Button size="small" onClick={retryAdmission}>重试</Button>
           )}
-<Button
-            size="small" type="text" className="uw-monitor-toggle"
-            aria-label={monitorOpen ? "收起任务监控" : "展开任务监控"}
-            aria-expanded={monitorOpen}
-            icon={monitorOpen ? <MenuFoldOutlined /> : <MenuUnfoldOutlined />}
-            onClick={() => setMonitorOpen((open) => !open)}
-          />
+{dockHidden && (
+            <Button
+              size="small" type="text"
+              className={`uw-monitor-toggle${monitorOpen ? " is-active" : ""}`}
+              aria-label={monitorOpen ? "收起任务监控" : "展开任务监控"}
+              aria-pressed={monitorOpen}
+              icon={<IconTaskMonitor />}
+              onClick={() => setMonitorOpen((open) => !open)}
+            />
+          )}
           {dockToggleNode}
         </div>
       )}
-      <div className={`uw-chat-body${sessionId === null ? " uw-chat-body-draft" : ""}${monitorOpen && !emptyDraft ? " has-monitor" : ""}`}>
+      <div className={`uw-chat-body${sessionId === null ? " uw-chat-body-draft" : ""}`}>
         <div className="uw-chat-main">
         <div className="uw-chat-col" ref={listRef}>
           {loadingEarlier && (
@@ -1009,7 +1011,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
         )}
         {!emptyDraft && (askSlotNode ?? composerNode)}
         </div>
-        {monitorOpen && !emptyDraft && (
+        {monitorOpen && dockHidden && !emptyDraft && (
           <TaskMonitorPanel
             rounds={monitorRounds}
             selectedReplyId={monitorReplyId}

@@ -79,14 +79,16 @@ function DockSurface(): React.ReactNode {
   );
 }
 
-/** 停靠布局框：全屏态隐藏主区（聊天列）而停靠内容占满窗口宽；路由变化清空 tab 回启动卡。 */
+/** 停靠布局框：全屏态隐藏主区（聊天列）而停靠内容占满窗口宽；路由变化清空 tab 回启动卡。
+ *  data-dock 供融合样式切换：展开时聊天主卡与停靠区贴边、以 1px 分割线分界。 */
 function AppDock({ loggedIn, children }: { loggedIn: boolean; children: React.ReactNode }) {
-  const { fullscreen, backToLauncher } = useAttachmentPanel();
+  const { fullscreen, dockHidden, backToLauncher } = useAttachmentPanel();
   const { pathname } = useLocation();
   // 路由变化即回启动卡（切会话/离开聊天页后旧工作面不属于当前路由；tab 卸载撤销预览会话）
   useEffect(() => { backToLauncher(); }, [pathname, backToLauncher]);
   return (
-    <div className={`uw-app-dock${fullscreen ? " is-fullscreen" : ""}`}>
+    <div className={`uw-app-dock${fullscreen ? " is-fullscreen" : ""}`}
+      data-dock={loggedIn && !dockHidden ? "open" : "closed"}>
       <div className="uw-app-dock-main">{children}</div>
       {loggedIn && <DockSurface />}
     </div>

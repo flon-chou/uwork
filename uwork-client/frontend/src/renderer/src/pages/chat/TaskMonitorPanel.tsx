@@ -79,9 +79,9 @@ export function TaskMonitorPanel({ rounds, selectedReplyId, onSelect, loading, e
           <button type="button" className="uw-monitor-retry" onClick={onRetry}>重试</button>
         </div>
       )}
-      {round === null && !loading && !error && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} styles={{ image: { height: 40 } }} description="暂无本轮记录" />}
+      {round === null && !loading && !error && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} styles={{ image: { height: 40 } }} description="暂无当前任务记录" />}
       {round !== null && monitor === null && !loading && (
-        <Typography.Text type="secondary">历史轮未记录监控</Typography.Text>
+        <Typography.Text type="secondary">历史任务未记录监控</Typography.Text>
       )}
       {monitor !== null && (
         <div className="uw-monitor-zones">
@@ -89,7 +89,7 @@ export function TaskMonitorPanel({ rounds, selectedReplyId, onSelect, loading, e
             <Typography.Text type="secondary" className="uw-monitor-zone-title">进展</Typography.Text>
             {monitor.tasks.length === 0 && (monitor.calls ?? []).length === 0
               && monitor.capabilities.every((cap) => cap.calls.length === 0) && (
-              <Typography.Text type="secondary">{terminal ? "本轮无计划与调用记录" : "等待模型行动"}</Typography.Text>
+              <Typography.Text type="secondary">{terminal ? "暂无计划与调用记录" : "等待模型行动"}</Typography.Text>
             )}
             <ul className="uw-monitor-list">
               {monitor.tasks.map((task) => (
@@ -114,14 +114,14 @@ export function TaskMonitorPanel({ rounds, selectedReplyId, onSelect, loading, e
               )))}
             </ul>
           </section>
-          <section aria-label="输出产物">
-            <Typography.Text type="secondary" className="uw-monitor-zone-title">输出产物</Typography.Text>
+          <section aria-label="产物">
+            <Typography.Text type="secondary" className="uw-monitor-zone-title">产物</Typography.Text>
             {outputs.length === 0
               ? <Typography.Text type="secondary">暂无已核验产物</Typography.Text>
               : outputs.map((resource) => <ResourceRow key={resource.resource_id} resource={resource} onOpen={onOpen} />)}
           </section>
-          <section aria-label="资料来源">
-            <Typography.Text type="secondary" className="uw-monitor-zone-title">资料来源</Typography.Text>
+          <section aria-label="来源">
+            <Typography.Text type="secondary" className="uw-monitor-zone-title">来源</Typography.Text>
             {sources.length === 0 && <Typography.Text type="secondary">暂无已核验来源</Typography.Text>}
             {fileSources.map((resource) => <ResourceRow key={resource.resource_id} resource={resource} onOpen={onOpen} />)}
             {webSources.length > 0 && (
@@ -139,9 +139,9 @@ export function TaskMonitorPanel({ rounds, selectedReplyId, onSelect, loading, e
               </Typography.Text>
             )}
           </section>
-          <section aria-label="本轮能力">
-            <Typography.Text type="secondary" className="uw-monitor-zone-title">本轮能力</Typography.Text>
-            {monitor.capability_references.length === 0 && <Typography.Text type="secondary">本轮未引用能力</Typography.Text>}
+          <section aria-label="能力">
+            <Typography.Text type="secondary" className="uw-monitor-zone-title">能力</Typography.Text>
+            {monitor.capability_references.length === 0 && <Typography.Text type="secondary">未引用能力</Typography.Text>}
             <ul className="uw-monitor-list">
               {monitor.capability_references.map((ref) => {
                 const assembled = monitor.capabilities.find((cap) => cap.capability_id === ref.capability_id);
@@ -154,7 +154,7 @@ export function TaskMonitorPanel({ rounds, selectedReplyId, onSelect, loading, e
                         : assembled.assembly === "failed" ? "装配失败"
                           : assembled.assembly === "loaded" ? "已加载" : "已装配"}
                       {assembled !== undefined && assembled.assembly !== "failed"
-                        ? (used ? "·已调用" : terminal ? "·本轮未调用" : "") : ""}
+                        ? (used ? "·已调用" : terminal ? "·未调用" : "") : ""}
                     </span>
                   </li>
                 );

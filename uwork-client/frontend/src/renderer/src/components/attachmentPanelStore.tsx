@@ -2,6 +2,7 @@
  *  App 右槽渲染；宽度为窗口级偏好，最小 420px。
  *
  * 内容三态：启动卡（launcher）／单工作区面板（workspace）／内置浏览器（browser）；
+ *  缺省收起（2026-12-05 走查裁定：启动不占右侧空间），经聊天顶栏开关或打开附件展开；
  *  全屏（内容占满窗口宽、聊天列隐藏）与收起（dockHidden，保留已开文件与网页）。
  * 工作区面板内以文件文档 tab 组织：本会话附件与绑定空间文件同面板打开，各 tab
  *  独立保留预览/编辑状态；浏览器以网页 tab 组织，切页保留各自地址。
@@ -12,6 +13,11 @@ import type { AttachmentView } from "../api";
 
 export const MIN_PANEL_WIDTH = 420;
 const DEFAULT_PANEL_WIDTH = 520;
+/** 拖宽上限口径（与 chat.css `.uw-dock-surface` max-width 同源）：窗口宽扣除侧栏 232、
+ *  聊天卡最小宽 520 与卡缘 16，余量给停靠区且不低于 MIN_PANEL_WIDTH。 */
+const SIDEBAR_WIDTH = 232;
+const CHAT_MIN_WIDTH = 520;
+const DOCK_GUTTER = 16;
 
 export type DockContent = "launcher" | "workspace" | "browser";
 
@@ -71,7 +77,7 @@ const detachedStore: AttachmentPanelStore = {
   dockContent: "launcher",
   workspace: { openFiles: [], activeKey: null },
   browser: { pages: [], activeKey: null },
-  dockHidden: false,
+  dockHidden: true,
   fullscreen: false,
   width: DEFAULT_PANEL_WIDTH,
   spaceId: null,
@@ -150,7 +156,7 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
     pages: [],
     activeKey: null,
   });
-  const [dockHidden, setDockHiddenState] = useState(false);
+  const [dockHidden, setDockHiddenState] = useState(true);
   const [width, setWidthState] = useState(DEFAULT_PANEL_WIDTH);
   const [fullscreen, setFullscreenState] = useState(false);
   const [spaceId, setSpaceIdState] = useState<string | null>(null);
@@ -274,7 +280,9 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
     if (hidden) setFullscreenState(false);
   }, []);
   const setWidth = useCallback((next: number) => {
-    setWidthState(Math.max(MIN_PANEL_WIDTH, next));
+    const ceiling = Math.max(MIN_PANEL_WIDTH,
+      window.innerWidth - SIDEBAR_WIDTH - CHAT_MIN_WIDTH - DOCK_GUTTER);
+    setWidthState(Math.min(Math.max(MIN_PANEL_WIDTH, next), ceiling));
   }, []);
   const setFullscreen = useCallback((next: boolean) => setFullscreenState(next), []);
   const setSpaceId = useCallback((next: string | null) => setSpaceIdState(next), []);

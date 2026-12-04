@@ -199,6 +199,26 @@ class AttachmentStore:
         """写入一次状态机迁移（§13.2 checking/ready 等；availability 记 available）。"""
         return self.validate(account_id, attachment_id, status=status, availability="available")
 
+    def refresh_file(
+        self, account_id: str, attachment_id: str, *, file_identity: str, size: int
+    ) -> AttachmentRecord:
+        """编辑写回后刷新身份列（附件行保持同一 ID，身份/大小随内容更新，§13.8）。"""
+        with tx_db(self._db_path) as conn:
+            cursor = conn.execute(
+                "UPDATE business_chat_attachment SET file_identity=?, size=?,"
+                " availability='available' WHERE account_id=? AND attachment_id=?",
+                (file_identity, size, account_id, attachment_id),
+            )
+            if cursor.rowcount == 0:
+                raise AttachmentStoreError("ATTACHMENT_STALE", "附件不存在或不可见")
+            row = conn.execute(
+                "SELECT " + _ATTACHMENT_COLUMNS + " FROM business_chat_attachment"
+                " WHERE attachment_id=?",
+                (attachment_id,),
+            ).fetchone()
+            assert row is not None
+            return record_from_row(row)
+
     def mark_attached(self, account_id: str, attachment_ids: list[str]) -> None:
         """send accepted 后把随消息发送的附件置 attached（§13.2 ready→attached）。
 

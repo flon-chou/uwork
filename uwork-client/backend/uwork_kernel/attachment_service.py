@@ -7,14 +7,18 @@ file_identity 单源；活跃上限 50（含 selected/validating）由存储层�
 grant nonce 只存哈希；issue 前置硬拒拒绝与 preview_network URL 签发校验（规范化
 ＋协议＋私网）；consume 前做磁盘身份重验，URL 以签发 hash 绑定校验（非签发 URL
 一律 TARGET_MISMATCH，逐跳在 main 重验）；审计只记元数据（§13.4）。resolve 校验
-已消费授权行＋身份＋策略，不重复消费；cleanup 释放未被消息引用的附件行（带消息
-引用行的登记行保留）；dispatching/unknown dispatch 先 reconcile、零改动拒绝。
+已消费授权行＋身份＋策略，不重复消费；edit 内容通道（read/write_content）校验
+已消费 edit grant＋身份＋hard deny，写回以 base_identity 防外部改动（§13.8）；
+cleanup 释放未被消息引用的附件行（带消息引用行的登记行保留）；dispatching/
+unknown dispatch 先 reconcile、零改动拒绝。
 """
 
 from __future__ import annotations
 
 import hashlib
 import mimetypes
+import os
+import secrets
 from collections.abc import Sequence
 from pathlib import Path, PureWindowsPath
 from typing import Any, Final, Protocol
@@ -264,6 +268,76 @@ class AttachmentService:
             raise AttachmentServiceError("ATTACHMENT_STALE", "系统打开授权不存在或未消费")
         return self._resolve_view(record)
 
+    # —— 编辑内容通道（§13.8：已消费 edit grant＋身份＋hard deny）——
+
+    async def read_content(
+        self, attachment_id: str, grant_id: str, *, nonce: str
+    ) -> dict[str, Any]:
+        """编辑读链：返回全文与当前 file_identity（仅 text/*，§13.8）。"""
+        record = self._require(attachment_id)
+        self._require_consumed_edit_grant(attachment_id, grant_id, nonce)
+        self._require_editable(record)
+        try:
+            content = Path(record.real_path).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise AttachmentServiceError(
+                "ATTACHMENT_PREVIEW_UNSUPPORTED", "附件不是可读的 UTF-8 文本"
+            ) from exc
+        return {
+            "content": content,
+            "mime": record.mime,
+            "size": record.size,
+            "file_identity": record.file_identity,
+        }
+
+    async def write_content(
+        self,
+        attachment_id: str,
+        grant_id: str,
+        content: str,
+        *,
+        base_identity: str,
+        nonce: str,
+    ) -> dict[str, Any]:
+        """编辑写回（§13.8）：base_identity 与当前文件身份不符＝冲突不覆盖；
+        通过后同目录 tmp＋``os.replace`` 原子替换并刷新身份/大小。"""
+        record = self._require(attachment_id)
+        self._require_consumed_edit_grant(attachment_id, grant_id, nonce)
+        if self._policy.hard_denied(record.real_path):
+            raise AttachmentServiceError("ATTACHMENT_DENIED", "附件路径策略已拒绝")
+        if not record.mime.startswith("text/"):
+            raise AttachmentServiceError(
+                "ATTACHMENT_PREVIEW_UNSUPPORTED", "仅 text/* 附件支持编辑"
+            )
+        current_identity = self._current_identity(record)
+        if current_identity is None:
+            self._mark_stale(record)
+            raise AttachmentServiceError("ATTACHMENT_STALE", "文件身份已变化或不可读")
+        if base_identity != current_identity:
+            raise AttachmentServiceError(
+                "ATTACHMENT_EDIT_CONFLICT", "文件已被外部改动，拒绝覆盖"
+            )
+        payload = content.encode("utf-8")
+        target = Path(record.real_path)
+        temp = target.with_name(f".{target.name}.edit-{secrets.token_hex(6)}.tmp")
+        try:
+            temp.write_bytes(payload)
+            os.replace(temp, target)
+        except OSError as exc:
+            temp.unlink(missing_ok=True)
+            raise AttachmentServiceError(
+                "ATTACHMENT_STALE", f"写回失败：{record.name}"
+            ) from exc
+        canonical = path_policy.canonical_file(record.real_path)
+        identity = path_policy.file_identity(
+            canonical.real_path, record.device_id, canonical.stat
+        )
+        self._attachments.refresh_file(
+            self._account_id, attachment_id,
+            file_identity=identity, size=canonical.size,
+        )
+        return {"size": canonical.size, "file_identity": identity}
+
     # —— 清理（§13.6：释放无引用行，不删源文件） ——
 
     async def cleanup_owner(self, owner: tuple[str, str]) -> int:
@@ -296,13 +370,49 @@ class AttachmentService:
             self._account_id, record.attachment_id, _BEHAVIOR_STATUS[decision.behavior.name]
         )
 
-    def _identity_ok(self, record: AttachmentRecord) -> bool:
+    def _require_consumed_edit_grant(
+        self, attachment_id: str, grant_id: str, nonce: str
+    ) -> None:
+        """编辑通道入场券：edit 操作且已消费、nonce 绑定、附件一致（§13.8）。"""
+        with connect_db(self._db_path) as conn:
+            row = conn.execute(
+                "SELECT attachment_id, operation, status, nonce_hash"
+                " FROM business_attachment_grant WHERE grant_id=? AND account_id=?",
+                (grant_id, self._account_id),
+            ).fetchone()
+        if row is None or str(row[0]) != attachment_id or str(row[1]) != "edit":
+            raise AttachmentServiceError("ATTACHMENT_STALE", "编辑授权不存在或与附件不符")
+        if str(row[2]) != "consumed" or nonce_hash_of(nonce) != str(row[3]):
+            raise AttachmentServiceError(
+                "ATTACHMENT_GRANT_REPLAY", "编辑授权未消费或 nonce 不符"
+            )
+
+    def _require_editable(self, record: AttachmentRecord) -> None:
+        """编辑读链硬门：hard deny→DENIED；非 text/*→UNSUPPORTED；身份→stale。"""
+        if self._policy.hard_denied(record.real_path):
+            raise AttachmentServiceError("ATTACHMENT_DENIED", "附件路径策略已拒绝")
+        if not record.mime.startswith("text/"):
+            raise AttachmentServiceError(
+                "ATTACHMENT_PREVIEW_UNSUPPORTED", "仅 text/* 附件支持编辑读取"
+            )
+        if not self._identity_ok(record):
+            self._mark_stale(record)
+            raise AttachmentServiceError("ATTACHMENT_STALE", "文件身份已变化或不可读")
+
+    def _current_identity(self, record: AttachmentRecord) -> str | None:
+        """磁盘当前文件身份（不可读/非常规文件返回 None）。"""
         try:
             canonical = path_policy.canonical_file(record.real_path)
         except OSError:
-            return False
-        identity = path_policy.file_identity(canonical.real_path, record.device_id, canonical.stat)
-        return canonical.is_regular and identity == record.file_identity
+            return None
+        if not canonical.is_regular:
+            return None
+        return path_policy.file_identity(
+            canonical.real_path, record.device_id, canonical.stat
+        )
+
+    def _identity_ok(self, record: AttachmentRecord) -> bool:
+        return self._current_identity(record) == record.file_identity
 
     def _mark_stale(self, record: AttachmentRecord | None) -> None:
         if record is None:

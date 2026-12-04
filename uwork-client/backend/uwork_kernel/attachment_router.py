@@ -1,11 +1,13 @@
 """附件域薄路由（聊天窗口重设计 Task 7；软件设计 §8.14 附件端点组）。
 
 只做参数解析与错误映射，编排逻辑在 ``AttachmentService``：登记/移除、owner
-清单、重验、单次 grant 签发与消费、preview/system_open 解析、owner 清理。
+清单、重验、单次 grant 签发与消费、preview/system_open 解析、编辑内容读写、
+owner 清理。
 
 错误体沿用内核既有风格（chat_router 同口径）：已登记错误码带
 ``detail={code,message}``；状态映射：冲突类 409（LIMIT/REPLAY/TARGET_MISMATCH/
-SPACE_DELETE_BLOCKED），校验类 422（STALE/DENIED/NETWORK_DENIED）。
+EDIT_CONFLICT/SPACE_DELETE_BLOCKED），校验类 422（STALE/DENIED/NETWORK_DENIED/
+PREVIEW_UNSUPPORTED）。
 
 app.py 贴线（GUARDRAIL-16）：装配辅助（roots 解析、服务构造）内聚本 builder，
 主装配只保留 import＋include_router 两行。
@@ -34,6 +36,7 @@ _CONFLICT_CODES = frozenset(
         "ATTACHMENT_LIMIT",
         "ATTACHMENT_GRANT_REPLAY",
         "ATTACHMENT_GRANT_TARGET_MISMATCH",
+        "ATTACHMENT_EDIT_CONFLICT",
         "SPACE_DELETE_BLOCKED",
     }
 )
@@ -62,6 +65,13 @@ class ConsumeGrantRequest(BaseModel):
 
 class PreviewResolveRequest(BaseModel):
     preview_session_id: str
+
+
+class WriteContentRequest(BaseModel):
+    grant_id: str
+    nonce: str
+    content: str
+    base_identity: str
 
 
 def build_attachment_router(
@@ -201,6 +211,31 @@ def build_attachment_router(
     async def post_system_open_resolve(attachment_id: str) -> dict[str, Any]:
         try:
             return await _service_for_attachment(attachment_id).system_open_resolve(attachment_id)
+        except (AttachmentServiceError, AttachmentStoreError) as exc:
+            raise _http(exc) from exc
+
+    @router.get("/v1/chat/attachments/{attachment_id}/content")
+    async def get_attachment_content(
+        attachment_id: str, grant_id: str, nonce: str
+    ) -> dict[str, Any]:
+        try:
+            return await _service_for_attachment(attachment_id).read_content(
+                attachment_id, grant_id, nonce=nonce
+            )
+        except (AttachmentServiceError, AttachmentStoreError) as exc:
+            raise _http(exc) from exc
+
+    @router.put("/v1/chat/attachments/{attachment_id}/content")
+    async def put_attachment_content(attachment_id: str, request: Request) -> dict[str, Any]:
+        command = await _parse(request, WriteContentRequest)
+        try:
+            return await _service_for_attachment(attachment_id).write_content(
+                attachment_id,
+                command.grant_id,
+                command.content,
+                base_identity=command.base_identity,
+                nonce=command.nonce,
+            )
         except (AttachmentServiceError, AttachmentStoreError) as exc:
             raise _http(exc) from exc
 

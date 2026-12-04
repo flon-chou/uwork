@@ -27,4 +27,6 @@ uwork:
   # IT 制品落 target（不污染源码树）；签名种子与 dev 同
   artifacts:
     dir: target/it-artifacts
+    local:
+      dir: ${user.dir}/target/it-artifacts
     signing-key: "MC4CAQAwBQYDK2VwBCIEIG1Wmts2AdFmVnknLqMQXy34EAZXyyrvTCT3inkSKl+4"

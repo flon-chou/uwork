@@ -16,3 +16,5 @@ uwork:
   # 制品签名 Ed25519 私钥：PKCS#8 DER base64；生产 env 名 UWORK_ARTIFACT_SIGNING_KEY（A 级留云端）
   artifacts:
     signing-key: MC4CAQAwBQYDK2VwBCIEIG1Wmts2AdFmVnknLqMQXy34EAZXyyrvTCT3inkSKl+4
+    local:
+      dir: ${UWORK_ARTIFACTS_DIR:${user.home}/.uwork-cloud/artifacts}

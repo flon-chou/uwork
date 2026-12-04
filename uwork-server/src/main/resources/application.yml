@@ -45,6 +45,9 @@ uwork:
     channel: ${UWORK_PAYMENT_CHANNEL:fake}
     fake:
       secret: ${UWORK_FAKE_PAYMENT_SECRET:it-fake-channel-secret}
+  artifacts:
+    storage:
+      type: ${UWORK_ARTIFACTS_STORAGE_TYPE:local}
   capability:
     sources:
       # 第三方来源 base URL 只由部署注入（§3.17；服务端代理，前端不直连外部域名）

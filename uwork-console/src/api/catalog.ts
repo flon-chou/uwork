@@ -176,7 +176,7 @@ export function capabilityErrorText(code?: string, detail?: string): string {
     case 'CAPABILITY_EXTERNAL_ITEM_UNSUPPORTED':
       return '条目缺可导入连接配置或形态不受支持（hosted-only 禁选）';
     case 'CAPABILITY_EXTERNAL_DUPLICATE':
-      return '来源条目或名称已存在（重复导入拒绝覆盖）';
+      return '名称已存在（同类型/发布者/展示名唯一，重复导入拒绝覆盖）';
     case 'CAPABILITY_EXTERNAL_IMPORT_FAILED':
       return `第三方导入失败：${detail ?? ''}`;
     case 'CAPABILITY_CONNECTOR_CONFIG_INVALID':
@@ -229,6 +229,7 @@ export interface PluginExistingCapability {
   display_name: string;
   summary?: string | null;
   status: CapabilityStatus;
+  icon_key?: string | null;
   category_code?: string | null;
   versions: Array<{version: string; status: CapabilityStatus}>;
 }
@@ -253,6 +254,8 @@ export function confirmPluginUpload(body: {
   category_code?: string | null;
   display_name?: string | null;
   summary?: string | null;
+  /** 2026-12-04 R4：携带即改（空串＝清除），未携带＝沿用既有。 */
+  icon_key?: string | null;
 }): Promise<{
   capability_id: string;
   version: string;
@@ -352,6 +355,8 @@ export interface ExternalMcpPreview {
 export interface ExternalSyncResultItem {
   external_id: string;
   status: 'succeeded' | 'failed';
+  /** 2026-12-04 D2：created/version_added/refreshed/unchanged（仅 succeeded 有意义）。 */
+  result?: 'created' | 'version_added' | 'refreshed' | 'unchanged';
   capability_id?: string;
   version?: string;
   warning?: string;
@@ -430,6 +435,8 @@ export function importManualMcp(
     header_keys?: string[];
     permissions?: string[];
     categories?: string[];
+    /** 2026-12-04 R4：图标随注册一次保存（须命中本地注册表；空/缺省＝无图标）。 */
+    icon_key?: string | null;
     /** D9 认证声明（§3.17 import/manual-mcp；与内核 connector.json 同口径，零凭证值）。 */
     auth_type?: 'none' | 'bearer' | 'custom-header';
     credential_keys?: Array<{
@@ -461,6 +468,7 @@ export interface SkillDraftCreated {
   display_name: string;
   summary?: string | null;
   status: CapabilityStatus;
+  icon_key?: string | null;
   category_code?: string | null;
   has_draft: boolean;
 }
@@ -497,24 +505,28 @@ export interface SkillDraftPublishResult {
   archive_sha256: string;
 }
 
-/** 新建草稿：空白生成占位 frontmatter；skill_md_raw 用于单 SKILL.md 导入预填。 */
+/** 新建草稿：空白生成占位 frontmatter；skill_md_raw 用于单 SKILL.md 导入预填；
+ * icon_key（2026-12-04 R4）随创建一次写入。 */
 export function createSkillDraft(body: {
   skill_md_raw?: string;
   display_name?: string;
   category_code?: string | null;
+  icon_key?: string | null;
 }): Promise<SkillDraftCreated> {
   return request('/api/v1/admin/capabilities/skills/draft', {method: 'POST', body});
 }
 
-/** zip 导入：服务端解析建草稿工作区（不建版本）；批次补录分类。 */
+/** zip 导入：服务端解析建草稿工作区（不建版本）；批次补录分类；icon_key 随导入写入。 */
 export function importSkillZip(
   file: Blob,
   filename: string,
   categoryCode?: string | null,
+  iconKey?: string | null,
 ): Promise<SkillDraftCreated> {
   const form = new FormData();
   form.append('file', file, filename);
   if (categoryCode) form.append('category_code', categoryCode);
+  if (iconKey) form.append('icon_key', iconKey);
   return request('/api/v1/admin/capabilities/skills/import-zip', {
     method: 'POST',
     rawBody: form,

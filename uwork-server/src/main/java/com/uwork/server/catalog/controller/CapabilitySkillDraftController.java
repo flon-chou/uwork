@@ -32,7 +32,8 @@ public class CapabilitySkillDraftController {
         this.sessionAuth = sessionAuth;
     }
 
-    /** 新建技能草稿：空白生成占位 frontmatter；skill_md_raw 可为单 SKILL.md 导入预填。 */
+    /** 新建技能草稿：空白生成占位 frontmatter；skill_md_raw 可为单 SKILL.md 导入预填；
+     * icon_key（2026-12-04 R4）随创建一次写入（可选，须命中本地注册表）。 */
     @PostMapping("/skills/draft")
     Map<String, Object> createDraft(
             @RequestHeader(value = "Authorization", required = false) String authorization,
@@ -41,16 +42,18 @@ public class CapabilitySkillDraftController {
                 actor(authorization),
                 stringValue(body.get("skill_md_raw")),
                 stringValue(body.get("display_name")),
-                stringValue(body.get("category_code")));
+                stringValue(body.get("category_code")),
+                stringValue(body.get("icon_key")));
     }
 
-    /** 技能 zip 导入：解析建草稿工作区，不建版本。 */
+    /** 技能 zip 导入：解析建草稿工作区，不建版本；icon_key 随导入一次写入。 */
     @PostMapping(value = "/skills/import-zip", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     Map<String, Object> importZip(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @RequestParam("file") MultipartFile file,
-            @RequestParam(value = "category_code", required = false) String categoryCode) {
-        return drafts.importZip(actor(authorization), file, categoryCode);
+            @RequestParam(value = "category_code", required = false) String categoryCode,
+            @RequestParam(value = "icon_key", required = false) String iconKey) {
+        return drafts.importZip(actor(authorization), file, categoryCode, iconKey);
     }
 
     /** 草稿文件树＋能力投影（published 无草稿时返回空树，供编辑器渲染 revert 入口）。 */

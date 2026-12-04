@@ -91,7 +91,7 @@ class ModelScopeMcpGatewayTest {
     }
 
     @Test
-    void searchSendsPutDolphinBodyAndMapsPascalCase() {
+    void searchSendsPutDolphinBodyAndMapsPascalCase() throws Exception {
         var result = gateway.search("MCP", 2);
         assertThat(lastMethod.get()).isEqualTo("PUT");
         String body = requests.get(0);
@@ -107,8 +107,11 @@ class ModelScopeMcpGatewayTest {
         assertThat(first.tool_count()).isEqualTo(2);
         assertThat(first.env_keys()).containsExactly("API_KEY", "REGION");
         assertThat(first.config_available()).isTrue();
-        // 上游 FromSiteIcon 忽略（icon_key 为 null）
+        // 上游 FromSiteIcon 仅进内部字段（服务层下载登记），网关不回 icon_key，响应不含远程地址
         assertThat(first.icon_key()).isNull();
+        assertThat(first.icon_url()).isEqualTo("https://cdn.example/icon.png");
+        assertThat(MAPPER.writeValueAsString(result))
+                .doesNotContain("icon_url").doesNotContain("cdn.example");
         // call_count＝上游 CallVolume；未提供缺省 0
         assertThat(first.call_count()).isEqualTo(100);
         var second = result.items().get(1);

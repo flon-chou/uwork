@@ -56,9 +56,10 @@ describe('ExternalMarketModal', () => {
         return jsonResponse(200, {
           source: 'skillhub',
           items: [
-            {external_id: 'demo-a', status: 'succeeded', capability_id: 'cap123456789', version: '1.0.0'},
-            {external_id: 'demo-b', status: 'failed', error_code: 'CAPABILITY_EXTERNAL_DUPLICATE',
-              error: '来源条目或名称已存在'},
+            {external_id: 'demo-a', status: 'succeeded', result: 'created',
+              capability_id: 'cap123456789', version: '1.0.0'},
+            {external_id: 'demo-b', status: 'succeeded', result: 'refreshed',
+              capability_id: 'cap987654321'},
           ],
         });
       }
@@ -68,10 +69,14 @@ describe('ExternalMarketModal', () => {
     renderModal('skills-skillhub');
 
     const checkboxA = await screen.findByRole('checkbox', {name: /演示A/});
+    // D2：已导入条目可再次选择执行更新/刷新
+    const checkboxB = await screen.findByRole('checkbox', {name: /演示B/});
+    expect(checkboxB).not.toBeDisabled();
     await userEvent.click(checkboxA);
+    await userEvent.click(checkboxB);
     // 三步流：browse→settings（批次分类）→同步
     await userEvent.click(screen.getByRole('button', {name: '下一步：导入设置'}));
-    await userEvent.click(await screen.findByRole('button', {name: '同步所选为草稿'}));
+    await userEvent.click(await screen.findByRole('button', {name: '同步或更新所选（草稿）'}));
 
     await waitFor(() => expect(screen.getByText('demo-a')).toBeInTheDocument());
     // Idempotency-Key 头存在
@@ -80,9 +85,9 @@ describe('ExternalMarketModal', () => {
     expect(syncCall).toBeDefined();
     const headers = new Headers((syncCall![1] as RequestInit).headers);
     expect(headers.get('Idempotency-Key')).toBeTruthy();
-    // 逐项结果：成功＋失败（CAPABILITY_EXTERNAL_DUPLICATE 文案）
-    expect(await screen.findByText('成功')).toBeInTheDocument();
-    expect(await screen.findByText(/来源条目或名称已存在/)).toBeInTheDocument();
+    // 逐项结果：已导入＋已刷新（D2 结果可见）
+    expect(await screen.findByText('已导入')).toBeInTheDocument();
+    expect(await screen.findByText('已刷新')).toBeInTheDocument();
     expect(screen.getByText(/cap123456789/)).toBeInTheDocument();
   });
 

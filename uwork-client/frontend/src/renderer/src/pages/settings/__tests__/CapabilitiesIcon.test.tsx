@@ -115,16 +115,18 @@ describe("我的能力资产图标（G1）", () => {
     await screen.findByText("带资产图标的插件");
 
     await waitFor(() => {
-      expect(document.querySelectorAll(".uw-model-row-icon img")).toHaveLength(1);
+      expect(document.querySelectorAll(
+        ".uw-model-row-icon img:not([data-capability-icon])")).toHaveLength(1);
     });
-    const image = document.querySelector(".uw-model-row-icon img") as HTMLImageElement;
+    const image = document.querySelector(
+      ".uw-model-row-icon img:not([data-capability-icon])") as HTMLImageElement;
     expect(image.getAttribute("src")).toBe(PNG_DATA_URL);
     expect(requested).toContain("icon-level-a");
 
     const tiles = [...document.querySelectorAll(".uw-model-row-icon")];
     expect(tiles).toHaveLength(2);
-    expect(tiles[1].querySelector("img")).toBeNull();
-    expect(tiles[1].querySelector("svg")).not.toBeNull();
+    expect(tiles[1].querySelector("img:not([data-capability-icon])")).toBeNull();
+    expect(tiles[1].querySelector('img[data-capability-icon="plugin"]')).not.toBeNull();
     expect(tiles[0].textContent).toBe("");
     expect(tiles[1].textContent).toBe("");
   });
@@ -136,8 +138,10 @@ describe("我的能力资产图标（G1）", () => {
     renderPage();
     await screen.findByText("带资产图标的插件");
     await waitFor(() => {
-      expect(document.querySelectorAll(".uw-model-row-icon img")).toHaveLength(0);
+      expect(document.querySelectorAll(
+        ".uw-model-row-icon img:not([data-capability-icon])")).toHaveLength(0);
     });
-    expect(document.querySelectorAll(".uw-model-row-icon svg").length).toBe(2);
+    expect(document.querySelectorAll(
+      ".uw-model-row-icon img[data-capability-icon]").length).toBe(2);
   });
 });

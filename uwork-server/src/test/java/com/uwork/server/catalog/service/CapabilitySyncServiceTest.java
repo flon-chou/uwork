@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -50,13 +51,13 @@ class CapabilitySyncServiceTest {
             new CapabilityCategoryService(categoryStore, mock(AuditPort.class));
     private final TransactionTemplate tx =
             new TransactionTemplate(mock(PlatformTransactionManager.class));
-    private final CapabilityIconService icons = mock(CapabilityIconService.class);
+    private final ExternalIconService externalIcons = mock(ExternalIconService.class);
     private final SourceHttpClient sourceHttp = mock(SourceHttpClient.class);
     private final SkillDraftStore drafts = mock(SkillDraftStore.class);
     private final CapabilitySyncService service = new CapabilitySyncService(
             gateway, capabilities, new CapabilityPackageBuilder(new ObjectMapper()), admin,
-            idempotency, tx, audit, ClockHolder.system(), categoryService, icons, sourceHttp,
-            drafts);
+            idempotency, tx, audit, ClockHolder.system(), categoryService, externalIcons,
+            sourceHttp, drafts);
 
     @BeforeEach
     void setUp() {
@@ -133,7 +134,8 @@ class CapabilitySyncServiceTest {
         when(gateway.download(SOURCE, "demo-a")).thenReturn(skillPackage("demo-a", "1.0.0"));
         when(gateway.iconUrl(SOURCE, "demo-a")).thenReturn("https://cdn.example.invalid/icon.png");
         when(sourceHttp.getBytes("https://cdn.example.invalid/icon.png")).thenReturn(png);
-        when(icons.registerSynced(png)).thenReturn("icon-abcdefghijk2");
+        when(externalIcons.registerImported(SOURCE, "demo-a", png))
+                .thenReturn("icon-abcdefghijk2");
 
         service.sync(ACTOR, "key-icon", SOURCE, List.of(Map.of("external_id", "demo-a")), null);
 
@@ -157,7 +159,7 @@ class CapabilitySyncServiceTest {
                 List.of(Map.of("external_id", "demo-a")), null);
 
         assertThat(firstRow(result).get("warning").toString()).contains("上游无图标字段");
-        verify(icons, never()).registerSynced(any());
+        verify(externalIcons, never()).registerImported(any(), any(), any());
     }
 
     @Test
@@ -173,6 +175,23 @@ class CapabilitySyncServiceTest {
 
         assertThat(firstRow(result).get("status")).isEqualTo("succeeded");
         assertThat(firstRow(result).get("warning").toString()).contains("图标下载失败");
+    }
+
+    @Test
+    void iconRegistrationFailureOnlyWarnsAndKeepsSync() {
+        byte[] png = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 1};
+        when(capabilities.findCapabilityBySource(eq(SOURCE), anyString())).thenReturn(Optional.empty());
+        when(gateway.download(SOURCE, "demo-a")).thenReturn(skillPackage("demo-a", "1.0.0"));
+        when(gateway.iconUrl(SOURCE, "demo-a")).thenReturn("https://cdn.example.invalid/icon.png");
+        when(sourceHttp.getBytes("https://cdn.example.invalid/icon.png")).thenReturn(png);
+        when(externalIcons.registerImported(SOURCE, "demo-a", png))
+                .thenThrow(new IllegalArgumentException("bad icon"));
+
+        Map<String, Object> result = service.sync(ACTOR, "key-badreg", SOURCE,
+                List.of(Map.of("external_id", "demo-a")), null);
+
+        assertThat(firstRow(result).get("status")).isEqualTo("succeeded");
+        assertThat(firstRow(result).get("warning").toString()).contains("图标登记失败");
     }
 
     @Test
@@ -207,6 +226,125 @@ class CapabilitySyncServiceTest {
         assertThat(entries).contains("references/a.md", "scripts/b.py", "assets/logo.svg",
                 "SKILL.md", "capability.json");
         assertThat(entries).doesNotContain("evil.exe");
+    }
+
+    // ---- 目录图标（2026-12-04 D1） ----
+
+    @Test
+    void searchReturnsResolvedLocalIconKeyOnly() {
+        var item = new CapabilityExternalDtos.ExternalSkillItem(
+                SOURCE, "demo-a", "演示技能", "uwork", "1.0.0", "s", "MIT", null, false, 3,
+                "https://cdn.example.invalid/icon.png");
+        when(gateway.search(SOURCE, "演示", 1)).thenReturn(
+                new CapabilityExternalDtos.ExternalSearchResult(SOURCE, "演示", 1, 1, List.of(item)));
+        when(externalIcons.resolveForSearch(eq(SOURCE), any())).thenReturn(
+                java.util.Map.of("demo-a", "icon-search01"));
+
+        var result = service.search(SOURCE, "演示", 1);
+
+        assertThat(result.items().get(0).icon_key()).isEqualTo("icon-search01");
+        assertThat(result.items().get(0).icon_url())
+                .isEqualTo("https://cdn.example.invalid/icon.png");
+    }
+
+    @Test
+    void importReusesRegisteredSearchIconWithoutDownload() {
+        when(capabilities.findCapabilityBySource(SOURCE, "demo-a")).thenReturn(Optional.empty());
+        when(gateway.download(SOURCE, "demo-a")).thenReturn(skillPackage("demo-a", "1.0.0"));
+        when(externalIcons.findRegistered(SOURCE, "demo-a"))
+                .thenReturn(Optional.of("icon-reused01"));
+
+        service.sync(ACTOR, "key-reuse", SOURCE, List.of(Map.of("external_id", "demo-a")), null);
+
+        verify(externalIcons, never()).registerImported(any(), any(), any());
+        verify(sourceHttp, never()).getBytes(anyString());
+        ArgumentCaptor<com.uwork.server.catalog.model.CapabilityDO> row =
+                ArgumentCaptor.forClass(com.uwork.server.catalog.model.CapabilityDO.class);
+        verify(capabilities).insertCapability(row.capture());
+        assertThat(row.getValue().iconKey()).isEqualTo("icon-reused01");
+    }
+
+    // ---- 重复同步（2026-12-04 D2） ----
+
+    @Test
+    void newUpstreamVersionAddsDraftVersionWithoutOverwritingDisplayFields() throws Exception {
+        com.uwork.server.catalog.model.CapabilityDO existing =
+                existingRow("1.0.0", "运营命名", "icon-old");
+        when(capabilities.findCapabilityBySource(SOURCE, "demo-a"))
+                .thenReturn(Optional.of(existing));
+        when(gateway.download(SOURCE, "demo-a")).thenReturn(skillPackage("demo-a", "1.2.0"));
+        when(capabilities.versionExists(existing.capabilityId(), "1.2.0")).thenReturn(false);
+        when(gateway.iconUrl(SOURCE, "demo-a")).thenReturn(null);
+
+        Map<String, Object> result = service.sync(ACTOR, "key-version", SOURCE,
+                List.of(Map.of("external_id", "demo-a")), null);
+
+        Map<String, Object> row = firstRow(result);
+        assertThat(row.get("status")).isEqualTo("succeeded");
+        assertThat(row.get("result")).isEqualTo("version_added");
+        assertThat(row.get("version")).isEqualTo("1.2.0");
+        assertThat(row.get("capability_id")).isEqualTo(existing.capabilityId());
+        // 新版本按既有版本机制落 draft；不重建能力行、不改运营展示字段
+        ArgumentCaptor<byte[]> archive = ArgumentCaptor.forClass(byte[].class);
+        verify(admin).uploadBytes(eq(existing.capabilityId()), eq("1.2.0"), archive.capture());
+        assertThat(capabilityJsonOf(archive.getValue()))
+                .contains("\"display_name\":\"运营命名\"");
+        verify(capabilities, never()).insertCapability(any());
+        verify(capabilities, never()).updateCapabilityInfo(any(), any(), any(), any());
+        verify(capabilities).updateCapabilitySyncMeta(
+                eq(existing.capabilityId()), isNull(), eq("MIT"), eq("1.2.0"));
+    }
+
+    @Test
+    void sameVersionRefreshKeepsIconAndDisplayFields() {
+        com.uwork.server.catalog.model.CapabilityDO existing =
+                existingRow("1.0.0", "运营命名", "icon-old");
+        when(capabilities.findCapabilityBySource(SOURCE, "demo-a"))
+                .thenReturn(Optional.of(existing));
+        when(gateway.download(SOURCE, "demo-a")).thenReturn(skillPackage("demo-a", "1.0.0"));
+        when(gateway.iconUrl(SOURCE, "demo-a")).thenReturn(null);
+
+        Map<String, Object> result = service.sync(ACTOR, "key-refresh", SOURCE,
+                List.of(Map.of("external_id", "demo-a")), null);
+
+        Map<String, Object> row = firstRow(result);
+        assertThat(row.get("status")).isEqualTo("succeeded");
+        assertThat(row.get("result")).isEqualTo("unchanged");
+        verify(capabilities, never()).insertCapability(any());
+        verify(admin, never()).uploadBytes(any(), any(), any());
+        verify(capabilities, never()).updateCapabilityInfo(any(), any(), any(), any());
+        verify(capabilities).updateCapabilitySyncMeta(
+                eq(existing.capabilityId()), isNull(), eq("MIT"), eq("1.0.0"));
+    }
+
+    @Test
+    void refreshRegistersNewIconWhenUpstreamChanged() {
+        com.uwork.server.catalog.model.CapabilityDO existing =
+                existingRow("1.0.0", "运营命名", "icon-old");
+        byte[] png = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 2};
+        when(capabilities.findCapabilityBySource(SOURCE, "demo-a"))
+                .thenReturn(Optional.of(existing));
+        when(gateway.download(SOURCE, "demo-a")).thenReturn(skillPackage("demo-a", "1.0.0"));
+        when(gateway.iconUrl(SOURCE, "demo-a")).thenReturn("https://cdn.example.invalid/new.png");
+        when(sourceHttp.getBytes("https://cdn.example.invalid/new.png")).thenReturn(png);
+        when(externalIcons.refresh(SOURCE, "demo-a", "icon-old", png)).thenReturn("icon-new");
+
+        Map<String, Object> result = service.sync(ACTOR, "key-refresh-icon", SOURCE,
+                List.of(Map.of("external_id", "demo-a")), null);
+
+        assertThat(firstRow(result).get("result")).isEqualTo("refreshed");
+        verify(externalIcons).refresh(SOURCE, "demo-a", "icon-old", png);
+        verify(capabilities).updateCapabilitySyncMeta(
+                eq(existing.capabilityId()), eq("icon-new"), eq("MIT"), eq("1.0.0"));
+        verify(admin, never()).uploadBytes(any(), any(), any());
+    }
+
+    private static com.uwork.server.catalog.model.CapabilityDO existingRow(
+            String upstreamVersion, String displayName, String iconKey) {
+        return new com.uwork.server.catalog.model.CapabilityDO(
+                "skabcdefghij", "skill", SOURCE, displayName, "旧摘要", "draft",
+                SOURCE, "demo-a", null, "MIT", upstreamVersion, null,
+                new java.sql.Timestamp(0L), iconKey);
     }
 
     // ---- 夹具 ----
@@ -326,7 +464,8 @@ class CapabilitySyncServiceTest {
         when(gateway.iconUrl(SOURCE, "demo-a")).thenReturn("https://cdn.example/icon.png");
         when(sourceHttp.getBytes("https://cdn.example/icon.png"))
                 .thenReturn(new byte[] {1, 2, 3});
-        when(icons.registerSynced(any())).thenReturn("icon-syncgrant1");
+        when(externalIcons.registerImported(eq(SOURCE), eq("demo-a"), any()))
+                .thenReturn("icon-syncgrant1");
 
         Map<String, Object> result = service.sync(ACTOR, "key-draft", SOURCE,
                 List.of(Map.of("external_id", "demo-a")), null);
@@ -336,7 +475,7 @@ class CapabilitySyncServiceTest {
         assertThat(rows.get(0).get("status")).isEqualTo("succeeded");
         // 图标字节经事务外下载、事务内注册（行随业务事务提交/回滚）
         verify(sourceHttp).getBytes("https://cdn.example/icon.png");
-        verify(icons).registerSynced(new byte[] {1, 2, 3});
+        verify(externalIcons).registerImported(SOURCE, "demo-a", new byte[] {1, 2, 3});
         // 草稿工作区：SKILL.md＋resources/scripts 写入可编辑草稿（编辑器首屏）
         ArgumentCaptor<String> capabilityIds = ArgumentCaptor.forClass(String.class);
         verify(drafts).open(capabilityIds.capture(), eq(null), eq(ACTOR));

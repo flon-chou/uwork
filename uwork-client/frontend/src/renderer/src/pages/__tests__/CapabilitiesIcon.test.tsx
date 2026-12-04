@@ -6,6 +6,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Capabilities, { capabilityIconKey } from "../Capabilities";
+import { capabilityDisplayType } from "../../components/CapabilityDefaultIcon";
 
 const PNG_DATA_URL = "data:image/png;base64,iVBORw0KGgo=";
 
@@ -105,22 +106,35 @@ describe("市场资产图标（D10a）", () => {
     await screen.findByText("能力级图标能力");
 
     await waitFor(() => {
-      const images = document.querySelectorAll(".uw-market-card-icon img");
+      const images = document.querySelectorAll(
+        ".uw-market-card-icon img:not([data-capability-icon])");
       expect(images).toHaveLength(1);
     });
-    const image = document.querySelector(".uw-market-card-icon img") as HTMLImageElement;
+    const image = document.querySelector(
+      ".uw-market-card-icon img:not([data-capability-icon])") as HTMLImageElement;
     expect(image.getAttribute("src")).toBe(PNG_DATA_URL);
     expect(requested).toContain("icon-level-a");
     expect(requested).toContain("icon-version-a");
 
-    // 版本级取图失败 → 类型默认图标；无图标能力 → 类型默认图标（均非文字图标）
+    // 版本级取图失败 → 技能默认；无图标能力 → 连接器默认（MCP）；均非文字图标
     const tiles = iconTiles();
     expect(tiles).toHaveLength(3);
-    expect(tiles[1].querySelector("img")).toBeNull();
-    expect(tiles[1].querySelector("svg")).not.toBeNull();
-    expect(tiles[2].querySelector("img")).toBeNull();
-    expect(tiles[2].querySelector("svg")).not.toBeNull();
+    expect(tiles[0]).toHaveClass("uw-capability-icon--asset");
+    expect(tiles[1]).toHaveClass("uw-capability-icon--default");
+    expect(tiles[1].querySelector("img:not([data-capability-icon])")).toBeNull();
+    expect(tiles[1].querySelector('img[data-capability-icon="skill"]')).not.toBeNull();
+    expect(tiles[2].querySelector("img:not([data-capability-icon])")).toBeNull();
+    expect(tiles[2].querySelector('img[data-capability-icon="mcp"]')).not.toBeNull();
+    expect(tiles[2]).toHaveClass("uw-capability-icon--default");
     expect(tiles[2].textContent).toBe("");
+  });
+
+  it("四类默认图标判定：openapi 与其余连接器区分（2026-12-04 D3）", () => {
+    expect(capabilityDisplayType("plugin")).toBe("plugin");
+    expect(capabilityDisplayType("skill", "skillhub")).toBe("skill");
+    expect(capabilityDisplayType("connector", "modelscope")).toBe("mcp");
+    expect(capabilityDisplayType("connector", "mcp")).toBe("mcp");
+    expect(capabilityDisplayType("connector", "openapi")).toBe("openapi");
   });
 
   it("图标资产桥失败不抛：整体回退类型默认图标", async () => {
@@ -130,8 +144,10 @@ describe("市场资产图标（D10a）", () => {
     renderPage();
     await screen.findByText("能力级图标能力");
     await waitFor(() => {
-      expect(document.querySelectorAll(".uw-market-card-icon img")).toHaveLength(0);
+      expect(document.querySelectorAll(
+        ".uw-market-card-icon img:not([data-capability-icon])")).toHaveLength(0);
     });
-    expect(document.querySelectorAll(".uw-market-card-icon svg").length).toBe(3);
+    expect(document.querySelectorAll(
+      ".uw-market-card-icon img[data-capability-icon]").length).toBe(3);
   });
 });

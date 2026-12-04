@@ -1,4 +1,5 @@
-// MCP 注册表单回归（R3）：F-03 JSON Bearer 导入、m1 图标保存不清分类/摘要、m2 切换认证/传输可提交。
+// MCP 注册表单回归（R3/R4）：F-03 JSON Bearer 导入、图标随注册一次保存（保存时才上传注册）、
+// m2 切换认证/传输可提交。
 
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {App as AntdApp} from 'antd';
@@ -7,7 +8,6 @@ import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   importManualMcp,
-  listCapabilities,
   updateCapabilityInfo,
   uploadCapabilityIcon,
 } from '@/api/catalog';
@@ -21,18 +21,6 @@ vi.mock('@/api/catalog', async importOriginal => ({
   updateCapabilityInfo: vi.fn(async () => ({})),
   uploadCapabilityIcon: vi.fn(async () => ({icon_key: 'icon-upload-1'})),
   fetchCapabilityIconObjectUrl: vi.fn(async () => null),
-  // m2：图标写入前查当前展示字段（服务端生成的摘要不得被空串覆盖）
-  listCapabilities: vi.fn(async () => ({
-    items: [{
-      capability_id: 'connabcdef12',
-      display_name: '图标服务器',
-      summary: 'MCP 连接器（stdio）',
-      category_code: 'data-ai',
-    }],
-    page: 0,
-    size: 50,
-    total: 1,
-  })),
 }));
 
 // 分类控件替换为可点击按钮（Form.Item 注入 value/onChange）
@@ -146,57 +134,7 @@ describe('McpRegisterModal（R3）', () => {
     expect(JSON.stringify(payload)).not.toContain('sk-live-very-secret');
   });
 
-  it('m2：图标写入回传当前摘要/分类（不因空摘要清空服务端生成值）', async () => {
-    renderModal();
-    fireEvent.change(screen.getByLabelText('名称'), {target: {value: '图标服务器'}});
-    fireEvent.change(screen.getByLabelText('启动命令'), {target: {value: 'npx'}});
-    await userEvent.click(screen.getByRole('button', {name: '选择类别'}));
-    // Modal 渲染在 body 门户（不在 render 容器内）
-    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
-    fireEvent.change(input, {
-      target: {files: [new File([new Uint8Array([1, 2, 3])], 'logo.png', {type: 'image/png'})]},
-    });
-    await waitFor(() => expect(uploadCapabilityIcon).toHaveBeenCalled());
-    submit();
-
-    await waitFor(() => expect(updateCapabilityInfo).toHaveBeenCalled());
-    expect(vi.mocked(updateCapabilityInfo).mock.calls[0]).toEqual([
-      'connabcdef12',
-      expect.objectContaining({
-        display_name: '图标服务器',
-        summary: 'MCP 连接器（stdio）',
-        category_code: 'data-ai',
-        icon_key: 'icon-upload-1',
-      }),
-    ]);
-  });
-
-  /** m2 负例：现值查询失败（抛出）——跳过图标更新（不传空摘要）并明确告警。 */
-  it('m2：现值查询失败跳过图标更新并告警', async () => {
-    vi.mocked(listCapabilities).mockRejectedValueOnce(new Error('network down'));
-    await renderWithIcon();
-    submit();
-
-    await waitFor(() => expect(importManualMcp).toHaveBeenCalled());
-    expect(vi.mocked(updateCapabilityInfo)).not.toHaveBeenCalled();
-    await screen.findByText(/图标未写入：未能读取当前展示信息/);
-  });
-
-  /** m2 负例：现值未命中（列表无该能力）——同样跳过并告警，不以空摘要覆盖。 */
-  it('m2：现值未命中（null）跳过图标更新并告警', async () => {
-    vi.mocked(listCapabilities).mockResolvedValueOnce({
-      items: [], page: 0, size: 50, total: 0,
-    });
-    await renderWithIcon();
-    submit();
-
-    await waitFor(() => expect(importManualMcp).toHaveBeenCalled());
-    expect(vi.mocked(updateCapabilityInfo)).not.toHaveBeenCalled();
-    await screen.findByText(/图标未写入：未能读取当前展示信息/);
-  });
-
-  /** 填最小 stdio 表单并挂图标，等待上传完成（iconKey 就绪）。 */
-  async function renderWithIcon(): Promise<void> {
+  it('R4：图标随注册一次保存（保存时才上传注册，不再二次 PUT）', async () => {
     renderModal();
     fireEvent.change(screen.getByLabelText('名称'), {target: {value: '图标服务器'}});
     fireEvent.change(screen.getByLabelText('启动命令'), {target: {value: 'npx'}});
@@ -204,8 +142,32 @@ describe('McpRegisterModal（R3）', () => {
     fireEvent.change(input, {
       target: {files: [new File([new Uint8Array([1, 2, 3])], 'logo.png', {type: 'image/png'})]},
     });
-    await waitFor(() => expect(uploadCapabilityIcon).toHaveBeenCalled());
-  }
+    // 选择文件只做本地预览，不上传
+    expect(uploadCapabilityIcon).not.toHaveBeenCalled();
+
+    submit();
+
+    await waitFor(() => expect(importManualMcp).toHaveBeenCalled());
+    expect(uploadCapabilityIcon).toHaveBeenCalledTimes(1);
+    const payload = vi.mocked(importManualMcp).mock.calls[0][0];
+    expect(payload.icon_key).toBe('icon-upload-1');
+    expect(vi.mocked(updateCapabilityInfo)).not.toHaveBeenCalled();
+  });
+
+  it('R4：图标上传失败停留表单且不创建连接器', async () => {
+    vi.mocked(uploadCapabilityIcon).mockRejectedValueOnce(new Error('boom'));
+    renderModal();
+    fireEvent.change(screen.getByLabelText('名称'), {target: {value: '图标服务器'}});
+    fireEvent.change(screen.getByLabelText('启动命令'), {target: {value: 'npx'}});
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, {
+      target: {files: [new File([new Uint8Array([1, 2, 3])], 'logo.png', {type: 'image/png'})]},
+    });
+    submit();
+
+    await screen.findByText(/注册失败/);
+    expect(vi.mocked(importManualMcp)).not.toHaveBeenCalled();
+  });
 
   it('B2：自定义头声明前缀随提交载荷下发', async () => {
     renderModal();

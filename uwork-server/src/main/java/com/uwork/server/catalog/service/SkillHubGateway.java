@@ -23,16 +23,25 @@ import tools.jackson.databind.ObjectMapper;
  * SkillHub 技能网关（§3.17 目标契约；真实上游契约，curl 实证）。
  * 搜索：GET {base}/api/skills?page={1起}&order=desc&sortBy=score&size=20[&keyword={enc}] →
  * {code==0,message,data:{skills[],total}}；上游忽略 size 恒 20 条/页；条目字段
- * slug/name/description/iconUrl/version/ownerName/downloads（iconUrl 忽略，icon_key 置 null）。
- * 下载：GET {base}/api/v1/download?slug={enc}&source=dsh → zip 字节；
- * 上游无单条详情端点，预览/下载元信息＝按 slug 召回首页精确匹配（缺失时以 slug 兜底），
- * SKILL.md 一律从 zip 包内提取。标识 slug 仅 ^[a-zA-Z0-9._-]{1,128}$；URL 由固定路径＋白名单标识拼接。
+ * slug/name/description/iconUrl/version/ownerName/downloads/namespace.canonicalName。
+ * 身份键（2026-12-04 D-2）：external_id＝namespace.canonicalName（形如 @handle/slug，上游唯一；
+ * 同 slug 不同发布者不同条目）；slug 仅用于召回/展示，不作身份键；旧 slug 键无别名/双读。
+ * 图标：搜索条目携带的上游 iconUrl 仅服务端内部消费；搜索侧逐条下载→CapabilityIconService
+ * 规范化（超限栅格缩放重编码）→登记本地资产→响应只回本地 icon_key（@JsonIgnore 不进响应）。
+ * 下载：GET {base}/api/v1/download?slug={enc(canonicalName)}&source=dsh → zip 字节（上游接受
+ * canonicalName）；上游无单条详情端点，预览/下载元信息＝按 publicSlug 分页召回并匹配
+ * canonicalName（最多 5 页），SKILL.md 一律从 zip 包内提取。
+ * 标识 canonicalName 仅 ^@[a-zA-Z0-9._-]{1,128}/[a-zA-Z0-9._-]{1,128}$；URL 由固定路径＋白名单标识拼接。
  */
 @Component
 public class SkillHubGateway implements SkillMarketGateway.Gateway {
 
     static final int PAGE_SIZE = 20;
-    static final Pattern SLUG = Pattern.compile("[a-zA-Z0-9._-]{1,128}");
+    /** 召回最多翻页数（同 slug 条目通常集中在首页；上限防上游异常分页）。 */
+    static final int MAX_RECALL_PAGES = 5;
+    /** 上游唯一身份键：namespace.canonicalName（@handle/slug）。 */
+    static final Pattern CANONICAL_NAME =
+            Pattern.compile("@[a-zA-Z0-9._-]{1,128}/[a-zA-Z0-9._-]{1,128}");
 
     private final CapabilitySourceProperties properties;
     private final SourceHttpClient http;
@@ -55,22 +64,25 @@ public class SkillHubGateway implements SkillMarketGateway.Gateway {
         JsonNode items = requireArray(data, "skills");
         List<CapabilityExternalDtos.ExternalSkillItem> result = new ArrayList<>();
         for (JsonNode item : items) {
-            String slug = textOrNull(item, "slug");
-            if (slug == null) {
+            // D-2：身份键＝namespace.canonicalName；缺失即无法唯一定位，跳过而非回退 slug
+            String canonicalName = textOrNull(item.path("namespace"), "canonicalName");
+            if (canonicalName == null) {
                 continue;
             }
-            requireValid(slug, SLUG, "slug");
+            requireValid(canonicalName, CANONICAL_NAME, "canonicalName");
             result.add(new CapabilityExternalDtos.ExternalSkillItem(
                     source(),
-                    slug,
-                    firstNonBlank(textOrNull(item, "name"), slug),
+                    canonicalName,
+                    firstNonBlank(textOrNull(item, "name"), slugOf(canonicalName)),
                     textOrNull(item, "ownerName"),
                     textOrNull(item, "version"),
                     textOrNull(item, "description"),
                     null,
                     null,
                     false,
-                    item.path("downloads").asLong(0)));
+                    item.path("downloads").asLong(0),
+                    // 上游图标地址仅供服务端搜索侧下载登记（@JsonIgnore，不进 API 响应）
+                    textOrNull(item, "iconUrl")));
         }
         return new CapabilityExternalDtos.ExternalSearchResult(
                 source(), keyword == null ? "" : keyword, safePage,
@@ -78,7 +90,7 @@ public class SkillHubGateway implements SkillMarketGateway.Gateway {
     }
 
     public CapabilityExternalDtos.ExternalSkillPreview preview(String externalId) {
-        requireValid(externalId, SLUG, "slug");
+        slugOf(externalId);
         CapabilityExternalDtos.ExternalSkillItem meta = recall(externalId);
         String skillMd = extractSkillMd(
                 http.getBytes(downloadUrl(externalId)), properties.maxResponseBytes());
@@ -91,7 +103,7 @@ public class SkillHubGateway implements SkillMarketGateway.Gateway {
         return new CapabilityExternalDtos.ExternalSkillPreview(
                 source(),
                 externalId,
-                meta == null ? externalId : meta.display_name(),
+                meta == null ? slugOf(externalId) : meta.display_name(),
                 meta == null ? null : meta.publisher(),
                 meta == null ? null : meta.version(),
                 null,
@@ -101,7 +113,7 @@ public class SkillHubGateway implements SkillMarketGateway.Gateway {
     }
 
     public CapabilityExternalDtos.SkillPackage download(String externalId) {
-        requireValid(externalId, SLUG, "slug");
+        slugOf(externalId);
         CapabilityExternalDtos.ExternalSkillItem meta = recall(externalId);
         byte[] archive = http.getBytes(downloadUrl(externalId));
         String skillMd = extractSkillMd(archive, properties.maxResponseBytes());
@@ -113,7 +125,7 @@ public class SkillHubGateway implements SkillMarketGateway.Gateway {
         source.put("external_id", externalId);
         return new CapabilityExternalDtos.SkillPackage(
                 externalId,
-                meta == null ? externalId : meta.display_name(),
+                meta == null ? slugOf(externalId) : meta.display_name(),
                 meta == null ? null : meta.version(),
                 null,
                 null,
@@ -124,16 +136,11 @@ public class SkillHubGateway implements SkillMarketGateway.Gateway {
 
     /**
      * 上游图标地址（同步下载落本地注册表用；仅服务端内部消费，不进 API 响应）。
-     * 无单条详情端点：按标识召回首页精确匹配图标字段（条目缺失/无图标返回 null）。
+     * 无单条详情端点：按 publicSlug 分页召回并匹配 canonicalName（缺失/无图标返回 null）。
      */
     public String iconUrl(String externalId) {
-        requireValid(externalId, SLUG, "slug");
-        for (JsonNode item : requireArray(searchData(externalId, 1), "skills")) {
-            if (externalId.equals(textOrNull(item, "slug"))) {
-                return textOrNull(item, "iconUrl");
-            }
-        }
-        return null;
+        CapabilityExternalDtos.ExternalSkillItem item = recall(externalId);
+        return item == null ? null : item.icon_url();
     }
 
     /** 搜索数据节（search 与图标取址共用；业务码非零即上游不可用）。 */
@@ -148,19 +155,36 @@ public class SkillHubGateway implements SkillMarketGateway.Gateway {
         return root.path("data");
     }
 
-    /** 无单条详情端点：按标识召回首页并精确匹配（缺失返回 null，由调用方兜底）。 */
-    private CapabilityExternalDtos.ExternalSkillItem recall(String externalId) {
-        for (var item : search(externalId, 1).items()) {
-            if (externalId.equals(item.external_id())) {
-                return item;
+    /**
+     * 无单条详情端点：按 publicSlug 分页召回并精确匹配 canonicalName（最多 5 页；
+     * 缺失返回 null，由调用方兜底）。
+     */
+    private CapabilityExternalDtos.ExternalSkillItem recall(String canonicalName) {
+        String slug = slugOf(canonicalName);
+        for (int page = 1; page <= MAX_RECALL_PAGES; page++) {
+            var result = search(slug, page);
+            for (var item : result.items()) {
+                if (canonicalName.equals(item.external_id())) {
+                    return item;
+                }
+            }
+            if (result.items().isEmpty() || (long) page * PAGE_SIZE >= result.total()) {
+                break;
             }
         }
         return null;
     }
 
-    private String downloadUrl(String slug) {
+    /** canonicalName → publicSlug（仅召回/展示；身份仍用 canonicalName）。 */
+    static String slugOf(String canonicalName) {
+        requireValid(canonicalName, CANONICAL_NAME, "canonicalName");
+        return canonicalName.substring(canonicalName.indexOf('/') + 1);
+    }
+
+    /** 下载地址：上游接受 canonicalName 作为 slug 参数（2026-12-04 实证）。 */
+    private String downloadUrl(String canonicalName) {
         return properties.skillHubBaseUrl() + "/api/v1/download?slug="
-                + urlEncode(slug) + "&source=dsh";
+                + urlEncode(canonicalName) + "&source=dsh";
     }
 
     // ---- 共用解析与校验（脱敏：失败不回显上游响应体）----

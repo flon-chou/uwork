@@ -57,6 +57,20 @@ class CapabilityIconServiceTest {
         return out.toByteArray();
     }
 
+    /** 随机像素 PNG（体积随尺寸显著增长；同步规范化测试用）。 */
+    private static byte[] noisyPng(int width, int height) throws Exception {
+        BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        java.util.Random random = new java.util.Random(20261204L);
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                image.setRGB(x, y, random.nextInt(0x1000000));
+            }
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ImageIO.write(image, "png", out);
+        return out.toByteArray();
+    }
+
     private static byte[] svg(String content) {
         return content.getBytes(StandardCharsets.UTF_8);
     }
@@ -111,6 +125,40 @@ class CapabilityIconServiceTest {
         verify(capabilities).insertIcon(row.capture());
         assertThat(row.getValue().iconKey()).isEqualTo(iconKey);
         assertThat(row.getValue().origin()).isEqualTo("sync");
+    }
+
+    @Test
+    void syncedOversizedRasterNormalizedThenRegistered() throws Exception {
+        // D-1：上游 1024×1024 PNG 超 512KB → 规范化（长边 ≤512px 且 ≤512KB）后登记
+        byte[] oversizeBytes = noisyPng(1024, 1024);
+        assertThat(oversizeBytes.length).isGreaterThan(CapabilityIconService.MAX_ICON_BYTES);
+        String iconKey = service.registerSynced(oversizeBytes);
+
+        ArgumentCaptor<CapabilityRepository.CapabilityIconRow> row =
+                ArgumentCaptor.forClass(CapabilityRepository.CapabilityIconRow.class);
+        verify(capabilities).insertIcon(row.capture());
+        assertThat(row.getValue().iconKey()).isEqualTo(iconKey);
+        assertThat(row.getValue().origin()).isEqualTo("sync");
+        assertThat(row.getValue().contentType()).isEqualTo("image/png");
+        assertThat(row.getValue().byteSize()).isLessThanOrEqualTo(CapabilityIconService.MAX_ICON_BYTES);
+        byte[] stored = Files.readAllBytes(store.resolve(row.getValue().assetRelpath()));
+        BufferedImage image = ImageIO.read(new java.io.ByteArrayInputStream(stored));
+        assertThat(image).isNotNull();
+        assertThat(Math.max(image.getWidth(), image.getHeight()))
+                .isLessThanOrEqualTo(CapabilityIconService.SYNC_ICON_MAX_DIMENSION);
+
+        // 仅尺寸超限（字节很小）的栅格同样规范化
+        String wideKey = service.registerSynced(raster("png", 1600, 8));
+        ArgumentCaptor<CapabilityRepository.CapabilityIconRow> rows =
+                ArgumentCaptor.forClass(CapabilityRepository.CapabilityIconRow.class);
+        verify(capabilities, org.mockito.Mockito.times(2)).insertIcon(rows.capture());
+        CapabilityRepository.CapabilityIconRow wideRow = rows.getAllValues().stream()
+                .filter(item -> item.iconKey().equals(wideKey)).findFirst().orElseThrow();
+        BufferedImage wide = ImageIO.read(new java.io.ByteArrayInputStream(
+                Files.readAllBytes(store.resolve(wideRow.assetRelpath()))));
+        assertThat(wide).isNotNull();
+        assertThat(Math.max(wide.getWidth(), wide.getHeight()))
+                .isLessThanOrEqualTo(CapabilityIconService.SYNC_ICON_MAX_DIMENSION);
     }
 
     // ---- 拒绝面（CAPABILITY_ICON_UPLOAD_INVALID） ----

@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -49,11 +51,12 @@ class McpImportServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final TransactionTemplate tx =
             new TransactionTemplate(mock(PlatformTransactionManager.class));
-    private final CapabilityIconService icons = mock(CapabilityIconService.class);
+    private final ExternalIconService externalIcons = mock(ExternalIconService.class);
     private final SourceHttpClient sourceHttp = mock(SourceHttpClient.class);
     private final McpImportService service = new McpImportService(
             gateway, capabilities, new CapabilityPackageBuilder(new ObjectMapper()), admin,
-            idempotency, categoryService, tx, audit, ClockHolder.system(), jdbc, icons, sourceHttp);
+            idempotency, categoryService, tx, audit, ClockHolder.system(), jdbc, externalIcons,
+            sourceHttp);
 
     // m3：HTTP header 名大小写不敏感——重复名会静默覆盖 key_ref，必须显式拒绝
     @Test
@@ -217,7 +220,8 @@ class McpImportServiceTest {
                         "org/demo-mcp", "npx", List.of("-y", "demo"), List.of()));
         when(gateway.iconUrl("org/demo-mcp")).thenReturn("https://cdn.example.invalid/mcp.png");
         when(sourceHttp.getBytes("https://cdn.example.invalid/mcp.png")).thenReturn(png);
-        when(icons.registerSynced(png)).thenReturn("icon-mcpicon1234");
+        when(externalIcons.registerImported("modelscope", "mcp/org/demo-mcp", png))
+                .thenReturn("icon-mcpicon1234");
 
         Map<String, Object> result = service.importModelScopeMcp(ACTOR, "key-ms-icon",
                 List.of(Map.of("publisher", "org/demo-mcp")), null);
@@ -249,6 +253,53 @@ class McpImportServiceTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> row = (Map<String, Object>) items(result).get(0);
         assertThat(String.valueOf(row.get("warning"))).contains("图标下载失败");
+    }
+
+    @Test
+void repeatModelscopeImportRefreshesIconOnly() {
+        com.uwork.server.catalog.model.CapabilityDO existing =
+                new com.uwork.server.catalog.model.CapabilityDO(
+                        "connabcdef12", "connector", "modelscope", "运营命名", "旧摘要", "draft",
+                        "modelscope", "mcp/org/demo-mcp", null, null, "1.0.0", null,
+                        new java.sql.Timestamp(0L), "icon-old");
+        byte[] png = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 3};
+        when(capabilities.findCapabilityBySource("modelscope", "mcp/org/demo-mcp"))
+                .thenReturn(java.util.Optional.of(existing));
+        when(gateway.iconUrl("org/demo-mcp")).thenReturn("https://cdn.example.invalid/new.png");
+        when(sourceHttp.getBytes("https://cdn.example.invalid/new.png")).thenReturn(png);
+        when(externalIcons.refresh("modelscope", "mcp/org/demo-mcp", "icon-old", png))
+                .thenReturn("icon-new");
+
+        Map<String, Object> result = service.importModelScopeMcp(ACTOR, "key-ms-refresh",
+                List.of(Map.of("publisher", "org/demo-mcp")), null);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> row = (Map<String, Object>) items(result).get(0);
+        assertThat(row.get("status")).isEqualTo("succeeded");
+        assertThat(row.get("result")).isEqualTo("refreshed");
+        assertThat(row.get("capability_id")).isEqualTo("connabcdef12");
+        verify(capabilities, never()).insertCapability(any());
+        verify(admin, never()).uploadBytes(any(), any(), any());
+        verify(capabilities, never()).updateCapabilityInfo(any(), any(), any(), any());
+        verify(capabilities).updateCapabilitySyncMeta(
+                eq("connabcdef12"), eq("icon-new"), isNull(), isNull());
+    }
+
+    @Test
+    void manualRegistrationCarriesSubmittedIconKey() {
+        when(admin.requireOptionalIconKey("icon-manual1")).thenReturn("icon-manual1");
+
+        Map<String, Object> result = service.importManualMcp(ACTOR, "key-manual-icon", Map.of(
+                "transport", "stdio", "display_name", "图标MCP", "command", "npx",
+                "icon_key", "icon-manual1"));
+
+        String capabilityId = succeeded(result);
+        ArgumentCaptor<com.uwork.server.catalog.model.CapabilityDO> inserted =
+                ArgumentCaptor.forClass(com.uwork.server.catalog.model.CapabilityDO.class);
+        verify(capabilities).insertCapability(inserted.capture());
+        assertThat(inserted.getValue().iconKey()).isEqualTo("icon-manual1");
+        assertThat(entryOf(capabilityId, "capability.json"))
+                .contains("\"icon_key\":\"icon-manual1\"");
     }
 
     // ---- helpers ----
@@ -342,15 +393,16 @@ class McpImportServiceTest {
                         "org/demo-mcp", "npx", List.of("-y", "demo"), List.of()));
         when(gateway.iconUrl("org/demo-mcp")).thenReturn("https://cdn.example.invalid/mcp.png");
         when(sourceHttp.getBytes("https://cdn.example.invalid/mcp.png")).thenReturn(png);
-        when(icons.registerSynced(png)).thenReturn("icon-in-tx-01");
+        when(externalIcons.registerImported("modelscope", "mcp/org/demo-mcp", png))
+                .thenReturn("icon-in-tx-01");
 
         Map<String, Object> result = service.importModelScopeMcp(ACTOR, "key-ms-tx",
                 List.of(Map.of("publisher", "org/demo-mcp")), null);
 
         succeeded(result);
         // 图标注册在能力建行同一事务内（先 register 后 insert；回滚由事务同步器删文件）
-        var order = inOrder(icons, capabilities);
-        order.verify(icons).registerSynced(png);
+        var order = inOrder(externalIcons, capabilities);
+        order.verify(externalIcons).registerImported("modelscope", "mcp/org/demo-mcp", png);
         order.verify(capabilities).insertCapability(any());
     }
 
@@ -362,7 +414,8 @@ class McpImportServiceTest {
                         "org/demo-mcp", "npx", List.of("-y", "demo"), List.of()));
         when(gateway.iconUrl("org/demo-mcp")).thenReturn("https://cdn.example.invalid/mcp.png");
         when(sourceHttp.getBytes("https://cdn.example.invalid/mcp.png")).thenReturn(png);
-        when(icons.registerSynced(png)).thenThrow(new IllegalArgumentException("bad icon"));
+        when(externalIcons.registerImported("modelscope", "mcp/org/demo-mcp", png))
+                .thenThrow(new IllegalArgumentException("bad icon"));
 
         Map<String, Object> result = service.importModelScopeMcp(ACTOR, "key-ms-badreg",
                 List.of(Map.of("publisher", "org/demo-mcp")), null);

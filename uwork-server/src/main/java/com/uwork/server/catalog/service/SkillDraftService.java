@@ -91,9 +91,10 @@ public class SkillDraftService {
         this.mapper = mapper;
     }
 
-    /** 新建草稿：空白生成占位 frontmatter；带 skill_md_raw 时按 frontmatter 预填展示字段。 */
+    /** 新建草稿：空白生成占位 frontmatter；带 skill_md_raw 时按 frontmatter 预填展示字段。
+     * iconKey（2026-12-04 R4）：可选，须命中本地注册表，随创建一次写入。 */
     public Map<String, Object> createDraft(
-            String actor, String skillMdRaw, String displayName, String categoryCode) {
+            String actor, String skillMdRaw, String displayName, String categoryCode, String iconKey) {
         requireActor(actor);
         // 原始 SKILL.md 是事实源，保留原文不 trim；仅用空白判定走占位生成
         String raw = skillMdRaw == null || skillMdRaw.isBlank() ? null : skillMdRaw;
@@ -105,11 +106,12 @@ public class SkillDraftService {
         String summary = trimToNull(fm.description());
         String category = normalizeCategory(categoryCode);
         categories.validateSingle("skill", category, null);
+        String resolvedIcon = admin.requireOptionalIconKey(iconKey);
         String mdContent = raw != null ? raw : placeholderSkillMd(resolvedDisplay, summary);
 
         final String finalDisplay = resolvedDisplay;
         tx.execute(status -> {
-            insertCapabilityRow(capabilityId, finalDisplay, summary, category);
+            insertCapabilityRow(capabilityId, finalDisplay, summary, category, resolvedIcon);
             return null;
         });
         store.open(capabilityId, null, actor);
@@ -120,11 +122,13 @@ public class SkillDraftService {
                 capabilityId,
                 null,
                 Map.of("display_name", finalDisplay, "has_raw_md", raw != null));
-        return createdView(capabilityId, finalDisplay, summary, category);
+        return createdView(capabilityId, finalDisplay, summary, category, resolvedIcon);
     }
 
-    /** zip 导入：≤100MB、拒路径穿越/绝对路径/符号链接、剥共同顶层包装目录、必含 frontmatter 开头 SKILL.md。 */
-    public Map<String, Object> importZip(String actor, MultipartFile file, String categoryCode) {
+    /** zip 导入：≤100MB、拒路径穿越/绝对路径/符号链接、剥共同顶层包装目录、必含 frontmatter 开头 SKILL.md。
+     * iconKey（2026-12-04 R4）：可选，须命中本地注册表，随导入一次写入。 */
+    public Map<String, Object> importZip(
+            String actor, MultipartFile file, String categoryCode, String iconKey) {
         requireActor(actor);
         byte[] bytes = readMultipart(file);
         if (bytes.length == 0) {
@@ -143,12 +147,13 @@ public class SkillDraftService {
         }
         String category = normalizeCategory(categoryCode);
         categories.validateSingle("skill", category, null);
+        String resolvedIcon = admin.requireOptionalIconKey(iconKey);
         String capabilityId = ShortId.next();
         String display = firstNonBlank(fm.displayName(), fm.name());
         String summary = trimToNull(fm.description());
 
         tx.execute(status -> {
-            insertCapabilityRow(capabilityId, display, summary, category);
+            insertCapabilityRow(capabilityId, display, summary, category, resolvedIcon);
             return null;
         });
         store.open(capabilityId, null, actor);
@@ -162,7 +167,7 @@ public class SkillDraftService {
                 capabilityId,
                 null,
                 Map.of("display_name", display, "file_count", parsed.files().size()));
-        return createdView(capabilityId, display, summary, category);
+        return createdView(capabilityId, display, summary, category, resolvedIcon);
     }
 
     /** 编辑器首屏：能力投影＋草稿存在性＋文件树（published 无草稿时返回空树供前端渲染 revert 入口）。 */
@@ -512,10 +517,11 @@ public class SkillDraftService {
     }
 
     private void insertCapabilityRow(
-            String capabilityId, String displayName, String summary, String categoryCode) {
+            String capabilityId, String displayName, String summary, String categoryCode,
+            String iconKey) {
         CapabilityDO row = new CapabilityDO(
                 capabilityId, "skill", MANUAL_PUBLISHER, displayName, summary, "draft",
-                "manual", null, null, null, null, null, Timestamp.from(clock.now()));
+                "manual", null, null, null, null, null, Timestamp.from(clock.now()), iconKey);
         try {
             capabilities.insertCapability(row);
         } catch (DuplicateKeyException e) {
@@ -579,7 +585,8 @@ public class SkillDraftService {
     }
 
     private Map<String, Object> createdView(
-            String capabilityId, String displayName, String summary, String categoryCode) {
+            String capabilityId, String displayName, String summary, String categoryCode,
+            String iconKey) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("capability_id", capabilityId);
         view.put("kind", "skill");
@@ -587,6 +594,7 @@ public class SkillDraftService {
         view.put("display_name", displayName);
         view.put("summary", summary);
         view.put("status", "draft");
+        view.put("icon_key", iconKey);
         view.put("category_code", categoryCode);
         view.put("has_draft", true);
         return view;

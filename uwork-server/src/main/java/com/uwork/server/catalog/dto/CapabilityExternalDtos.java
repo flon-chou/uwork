@@ -1,5 +1,6 @@
 package com.uwork.server.catalog.dto;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -13,7 +14,8 @@ public final class CapabilityExternalDtos {
     private CapabilityExternalDtos() {}
 
     /** 外部技能目录条目（搜索/预览共用；exists＝本库同来源 external_id 已存在；
-     * downloads＝上游下载/安装量，缺省 0，仅目录行展示）。 */
+     * downloads＝上游下载/安装量，缺省 0，仅目录行展示）。
+     * icon_url 为上游图标地址的内部传递字段（搜索侧下载登记用），绝不出现在 API 响应中。 */
     public record ExternalSkillItem(
             String source,
             String external_id,
@@ -24,7 +26,8 @@ public final class CapabilityExternalDtos {
             String license,
             String icon_key,
             boolean exists,
-            long downloads) {}
+            long downloads,
+            @JsonIgnore String icon_url) {}
 
     /** 外部技能搜索结果（keyword/page 原样回显）。 */
     public record ExternalSearchResult(
@@ -54,7 +57,7 @@ public final class CapabilityExternalDtos {
             byte[] archive) {}
 
     /** 外部 MCP 目录条目（魔搭 MCP 广场；config_available＝存在权威 stdio 配置；
-     * call_count＝上游 CallVolume，缺省 0，仅目录行展示）。 */
+     * call_count＝上游 CallVolume，缺省 0，仅目录行展示）。icon_url 同技能条目：仅服务端内部消费。 */
     public record ExternalMcpItem(
             String publisher,
             String display_name,
@@ -65,7 +68,8 @@ public final class CapabilityExternalDtos {
             int tool_count,
             boolean config_available,
             boolean exists,
-            long call_count) {}
+            long call_count,
+            @JsonIgnore String icon_url) {}
 
     /** 外部 MCP 搜索结果。 */
     public record ExternalMcpSearchResult(

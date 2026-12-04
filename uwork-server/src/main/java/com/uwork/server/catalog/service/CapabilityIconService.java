@@ -1,10 +1,14 @@
 package com.uwork.server.catalog.service;
 
+import cn.hutool.core.img.ImgUtil;
 import com.uwork.server.catalog.dao.CapabilityRepository;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.ShortId;
+import java.awt.Image;
+import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -49,10 +53,14 @@ public class CapabilityIconService {
 
     private static final Logger LOG = LoggerFactory.getLogger(CapabilityIconService.class);
 
-    /** 图标体积上限（技术安全界：设计未给数值，512KB）。 */
+    /** 图标体积上限（技术安全界：设计未给数值，512KB）。上传面严格按此拒绝。 */
     static final int MAX_ICON_BYTES = 512 * 1024;
     /** 栅格图标单边尺寸上限（1024px；SVG 为矢量不设像素上限，体积上限同一口径）。 */
     static final int MAX_RASTER_DIMENSION = 1024;
+    /** 同步 ingestion 规范化目标：长边 ≤512px（2026-12-04 D-1）。 */
+    static final int SYNC_ICON_MAX_DIMENSION = 512;
+    /** 同步解码内存界：上游声明的单边超过该值直接拒绝（不解码）。 */
+    static final int MAX_SYNC_DECODE_DIMENSION = 4096;
 
     /** SVG 命名空间（无命名空间视为 SVG；其余命名空间一律拒）。 */
     private static final Set<String> SVG_NAMESPACES =
@@ -119,9 +127,135 @@ public class CapabilityIconService {
         return register(bytes, "upload");
     }
 
-    /** 同步下载图标（origin=sync）：同一校验与注册面；失败由调用方按 warning 处理，不阻断同步。 */
+    /**
+     * 同步下载图标（origin=sync）：上游栅格超限时先规范化再走同一校验/注册面；
+     * 失败由调用方按 warning 处理，不阻断同步。
+     */
     public String registerSynced(byte[] bytes) {
-        return register(bytes, "sync");
+        return register(normalizeSynced(bytes), "sync");
+    }
+
+    /**
+     * 同步 ingestion 规范化（2026-12-04 D-1）：与上传限额区分——
+     * 上游栅格超过 512KB 或单边 >1024px 时，用 Hutool ImgUtil 缩放并重编码为
+     * 长边 ≤512px 且 ≤512KB（保持图形可辨）；仍超体积则拒绝。
+     * SVG 不做栅格化（原样交既有白名单校验），未超限栅格原样返回。
+     */
+    public byte[] normalizeSynced(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) {
+            return bytes;
+        }
+        ImageType type = detect(bytes);
+        if (".svg".equals(type.extension())) {
+            return bytes;
+        }
+        int[] dimensions = readRasterDimensions(bytes);
+        boolean overLimit = bytes.length > MAX_ICON_BYTES
+                || dimensions[0] > MAX_RASTER_DIMENSION
+                || dimensions[1] > MAX_RASTER_DIMENSION;
+        if (!overLimit) {
+            return bytes;
+        }
+        return normalizeRaster(bytes, type);
+    }
+
+    /** 超限栅格规范化：有界解码（头校验＋子采样）→ ImgUtil 缩放/重编码 → 体积收敛。 */
+    private static byte[] normalizeRaster(byte[] bytes, ImageType type) {
+        BufferedImage decoded = decodeBounded(bytes);
+        byte[] encoded = encodeAtLongEdge(decoded, SYNC_ICON_MAX_DIMENSION, type);
+        int target = SYNC_ICON_MAX_DIMENSION;
+        while (encoded.length > MAX_ICON_BYTES && target > 64) {
+            target = Math.max(64, target * 3 / 4);
+            encoded = encodeAtLongEdge(decoded, target, type);
+        }
+        if (encoded.length > MAX_ICON_BYTES) {
+            throw invalid("上游图标规范化后仍超过体积上限（512KB）");
+        }
+        return encoded;
+    }
+
+    /** 长边缩放到目标尺寸（不大于原图）并用 ImgUtil 重编码为原格式。 */
+    private static byte[] encodeAtLongEdge(BufferedImage source, int target, ImageType type) {
+        int maxSide = Math.max(source.getWidth(), source.getHeight());
+        float scale = Math.min(1f, (float) target / maxSide);
+        Image scaled = scale < 1f ? ImgUtil.scale(source, scale) : source;
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try {
+            if (".jpg".equals(type.extension())) {
+                ImgUtil.writeJpg(scaled, out);
+            } else {
+                ImgUtil.writePng(scaled, out);
+            }
+        } catch (RuntimeException e) {
+            throw invalid("上游图标重编码失败");
+        }
+        return out.toByteArray();
+    }
+
+    /**
+     * 同步解码（R1/M9 口径的内存界）：先读头校验尺寸，再按子采样解码（解码后单边 ≤1024），
+     * 使 2048/4096 级上游图不会先分配巨量内存。
+     */
+    private static BufferedImage decodeBounded(byte[] bytes) {
+        try (ImageInputStream stream = ImageIO.createImageInputStream(
+                new ByteArrayInputStream(bytes))) {
+            if (stream == null) {
+                throw invalid("图标图片无法解码");
+            }
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(stream);
+            if (!readers.hasNext()) {
+                throw invalid("图标图片无法解码");
+            }
+            ImageReader reader = readers.next();
+            try {
+                reader.setInput(stream, true, true);
+                int width = reader.getWidth(0);
+                int height = reader.getHeight(0);
+                if (width > MAX_SYNC_DECODE_DIMENSION || height > MAX_SYNC_DECODE_DIMENSION) {
+                    throw invalid("上游图标尺寸过大（单边 >" + MAX_SYNC_DECODE_DIMENSION + "px）");
+                }
+                int subsampling = Math.max(1,
+                        (int) Math.ceil(Math.max(width, height) / 1024.0));
+                javax.imageio.ImageReadParam param = reader.getDefaultReadParam();
+                param.setSourceSubsampling(subsampling, subsampling, 0, 0);
+                BufferedImage image = reader.read(0, param);
+                if (image == null) {
+                    throw invalid("上游图标无法解码");
+                }
+                return image;
+            } finally {
+                reader.dispose();
+            }
+        } catch (ApiException e) {
+            throw e;
+        } catch (IOException | RuntimeException e) {
+            throw invalid("上游图标无法解码");
+        }
+    }
+
+    /** 仅读栅格头尺寸（不解码像素；损坏/非栅格拒绝）。 */
+    private static int[] readRasterDimensions(byte[] bytes) {
+        try (ImageInputStream stream = ImageIO.createImageInputStream(
+                new ByteArrayInputStream(bytes))) {
+            if (stream == null) {
+                throw invalid("图标图片无法解码");
+            }
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(stream);
+            if (!readers.hasNext()) {
+                throw invalid("图标图片无法解码");
+            }
+            ImageReader reader = readers.next();
+            try {
+                reader.setInput(stream, true, true);
+                return new int[] {reader.getWidth(0), reader.getHeight(0)};
+            } finally {
+                reader.dispose();
+            }
+        } catch (ApiException e) {
+            throw e;
+        } catch (IOException | RuntimeException e) {
+            throw invalid("图标图片无法解码");
+        }
     }
 
     private String register(byte[] bytes, String origin) {

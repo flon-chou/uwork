@@ -1,6 +1,6 @@
-import { ApiOutlined, AppstoreOutlined, SearchOutlined, ThunderboltOutlined } from "@ant-design/icons";
+import { SearchOutlined } from "@ant-design/icons";
 import { App as AntdApp, Button, Input, Segmented, Typography } from "antd";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { capabilityOriginLabel } from "../copy/labels";
 import { formatDateTime } from "../format/datetime";
@@ -11,6 +11,7 @@ import {
 } from "../queries/capabilities";
 import { useOrgMe } from "../queries/identity";
 import { CardTitleButton } from "../components/ui/CardTitleButton";
+import { CapabilityDefaultIcon, capabilityDisplayType } from "../components/CapabilityDefaultIcon";
 import { DetailDrawer } from "../components/ui/DetailDrawer";
 
 interface InstalledItem {
@@ -28,13 +29,6 @@ const KINDS = [
   { key: "connector", label: "连接器" },
 ];
 const KIND_LABEL: Record<string, string> = { plugin: "插件", skill: "技能", connector: "连接器" };
-
-/** 类型默认图标（D1 兜底层：与管理端 capabilityMeta 同源；禁文字图标）。 */
-const KIND_ICON: Record<string, ReactNode> = {
-  plugin: <AppstoreOutlined />,
-  skill: <ThunderboltOutlined />,
-  connector: <ApiOutlined />,
-};
 
 /** 资产图标键解析（管理端同源口径）：能力级 icon_key → 版本 capability_json.icon_key。 */
 export function capabilityIconKey(item: CapabilityMarketItem): string | null {
@@ -91,13 +85,20 @@ function useIconDataUrl(iconKey: string | null): string | null {
 
 function CapabilityIconMark({ item, className }: { item: CapabilityMarketItem; className: string }) {
   const dataUrl = useIconDataUrl(capabilityIconKey(item));
+  const asset = dataUrl !== null;
   return (
-    <span className={className} aria-hidden="true">
-      {dataUrl === null
-        ? (KIND_ICON[item.kind] ?? <AppstoreOutlined />)
-        : <img src={dataUrl} alt="" draggable={false}
-          /* style-dynamic：资产图标铺满图标砖 */
-          style={{width: "100%", height: "100%", objectFit: "contain", borderRadius: "inherit"}} />}
+    <span
+      className={`${className} uw-capability-icon--${asset ? "asset" : "default"}`}
+      aria-hidden="true"
+    >
+      {asset
+        ? <img src={dataUrl} alt="" draggable={false}
+          /* style-dynamic：资产图标直渲、占满图标位（无底无内边距不裁切，F2） */
+          style={{width: "100%", height: "100%", objectFit: "contain"}} />
+        : <CapabilityDefaultIcon
+            type={capabilityDisplayType(item.kind, item.source_type)}
+            size={24}
+          />}
     </span>
   );
 }

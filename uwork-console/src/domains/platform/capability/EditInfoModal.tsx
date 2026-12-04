@@ -1,12 +1,18 @@
-// 编辑信息弹窗（§7.4：插件/技能/连接器三类共用）：仅改能力级 display_name/summary/category_code，
+// 编辑信息弹窗（§7.4：插件/技能/连接器三类共用）：仅改能力级 display_name/summary/category_code/icon_key，
 // 身份锚点（capability_id/kind/publisher/manifest）禁改（服务端强制，界面不提供入口）。
+// 版式（2026-12-04 R5）：图标左上、只读身份「名称」与「展示名称」同排、「描述」在下、能力类别同表单；
+// 图标保存时才注册（R4），与字段同一次保存提交。
 // 版式（2026-12-02 L-B）：市场 recipe 弹窗表面＋分区卡＋底部操作条右对齐。
 
 import {Alert, App, Button, Flex, Form, Input, Modal, theme, type GlobalToken} from 'antd';
 import {useEffect, useState, type CSSProperties, type ReactNode} from 'react';
 import {ApiRequestError} from '@/api/http';
 import {capabilityErrorText, updateCapabilityInfo, type Capability} from '@/api/catalog';
-import CapabilityIconPicker from '@/components/capability/CapabilityIconPicker';
+import CapabilityIconPicker, {
+  EMPTY_ICON_SELECTION,
+  resolveIconSelection,
+  type CapabilityIconSelection,
+} from '@/components/capability/CapabilityIconPicker';
 import CategorySelect from '@/components/capability/CategorySelect';
 import {useThemeMode} from '@/theme/ThemeProvider';
 import '@/theme/market.css';
@@ -40,7 +46,8 @@ export default function EditInfoModal({
   const [displayName, setDisplayName] = useState('');
   const [summary, setSummary] = useState('');
   const [categoryCode, setCategoryCode] = useState<string | null>(null);
-  const [iconKey, setIconKey] = useState<string | null>(null);
+  const [iconSelection, setIconSelection] =
+    useState<CapabilityIconSelection>(EMPTY_ICON_SELECTION);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -50,7 +57,7 @@ export default function EditInfoModal({
       setDisplayName(capability.display_name);
       setSummary(capability.summary ?? '');
       setCategoryCode(capability.category_code ?? null);
-      setIconKey(capability.icon_key ?? null);
+      setIconSelection(EMPTY_ICON_SELECTION);
       setError(null);
     }
   }, [open, capability]);
@@ -63,6 +70,9 @@ export default function EditInfoModal({
     setBusy(true);
     setError(null);
     try {
+      // R4：保存时才注册新图标（取消不改动资产）；上传失败停留表单并可见
+      const iconKey = await resolveIconSelection(
+        capability.icon_key ?? null, iconSelection);
       await updateCapabilityInfo(capability.capability_id, {
         display_name: displayName.trim(),
         summary,
@@ -114,18 +124,34 @@ export default function EditInfoModal({
       <Form layout="vertical">
         <section style={sectionCard(token)}>
           <div style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>基本信息</div>
-          <Form.Item
-            label="名称"
-            required
-            style={{marginTop: token.marginSM, marginBottom: token.marginSM}}>
-            <Input
-              value={displayName}
-              maxLength={128}
-              placeholder="展示名称"
-              onChange={event => setDisplayName(event.target.value)}
+          <Flex align="flex-start" gap={token.marginMD} style={{marginTop: token.marginSM}}>
+            <CapabilityIconPicker
+              value={capability.icon_key ?? null}
+              kind={capability.kind}
+              sourceType={capability.source_type}
+              onChange={setIconSelection}
+              disabled={busy}
+              busy={busy}
             />
-          </Form.Item>
-          <Form.Item label="摘要" style={{marginBottom: 0}}>
+            <Flex vertical gap={token.marginSM} style={{flex: 1, minWidth: 0}}>
+              <Form.Item label="名称" style={{marginBottom: 0}}>
+                <Input
+                  value={capability.capability_id}
+                  disabled
+                  aria-label="名称（身份，不可修改）"
+                />
+              </Form.Item>
+              <Form.Item label="展示名称" required style={{marginBottom: 0}}>
+                <Input
+                  value={displayName}
+                  maxLength={128}
+                  placeholder="展示名称"
+                  onChange={event => setDisplayName(event.target.value)}
+                />
+              </Form.Item>
+            </Flex>
+          </Flex>
+          <Form.Item label="描述" style={{marginTop: token.marginMD, marginBottom: 0}}>
             <Input.TextArea
               value={summary}
               rows={3}
@@ -134,17 +160,6 @@ export default function EditInfoModal({
               onChange={event => setSummary(event.target.value)}
             />
           </Form.Item>
-        </section>
-        <section style={sectionCard(token)}>
-          <div style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>图标</div>
-          <div style={{marginTop: token.marginSM}}>
-            <CapabilityIconPicker
-              value={iconKey}
-              kind={capability.kind}
-              onChange={setIconKey}
-              disabled={busy}
-            />
-          </div>
         </section>
         <section style={{...sectionCard(token), marginBottom: 0}}>
           <div style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>分类</div>

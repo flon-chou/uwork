@@ -131,6 +131,20 @@ describe('CapabilityActions 下架与回滚', () => {
 });
 
 describe('VersionUploadWizard 三分类报错文案', () => {
+  it('D-3：草稿步骤含图标入口并回显能力当前图标', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(404, {status: 404})));
+    render(
+      <VersionUploadWizard
+        open
+        capabilityId="cap123"
+        capability={{...CAPABILITY, icon_key: 'icon-keep'}}
+        onCancel={() => {}}
+        onDone={() => {}}
+      />,
+    );
+    expect(await screen.findByRole('button', {name: '替换图标'})).toBeInTheDocument();
+    expect(screen.getByText('支持 PNG/JPG/SVG，最大 512KB')).toBeInTheDocument();
+  });
   async function uploadWithError(code: string, detail: string) {
     vi.stubGlobal(
       'fetch',

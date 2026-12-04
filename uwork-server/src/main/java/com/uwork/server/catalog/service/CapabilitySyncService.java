@@ -31,12 +31,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * 技能同步服务（§3.17「技能第三方同步」目标契约）：搜索/预览经服务端代理；
  * 同步＝下载外部包→CapabilityPackageBuilder 转换为 UWork 能力包→复用 uploadBytes 的
- * 扫描/签名/draft/审计链路。逐项独立事务，单项失败不中断整批；来源/名称唯一冲突映射
+ * 扫描/签名/draft/审计链路。逐项独立事务，单项失败不中断整批；名称唯一冲突映射
  * CAPABILITY_EXTERNAL_DUPLICATE；上游无有效 SemVer 时首次同步回退 1.0.0（warning），非法版本号拒绝改写。
+ * 重复同步（2026-12-04 D2）：同来源已存在不拒绝——上游新版本新增草稿版本，无新版本刷新元数据
+ * （图标/许可/上游版本/最近同步时间）；运营维护的展示字段与批次分类不被覆盖。
  * 批次分类（categories）：单选、整批先校验再执行（非法分类不触达上游），只对成功项落库。
- * 图标与资源（2026-12-02 D4/D8）：下载上游图标落本地注册表并写 capability.json.icon_key
- * （能力级 icon_key 同写；缺失/失败仅 warning 不阻断）；上游包内资源按扩展名白名单保留入
- * extraFiles（与 zip 导入同口径，剥单层包装目录）。
+ * 图标与资源（2026-12-02 D4/D8；2026-12-04 D1）：搜索阶段逐条取图登记本地资产（V16 映射去重），
+ * 同步优先复用同 source+external_id 已登记键；未命中再下载上游图标落注册表并写
+ * capability.json.icon_key（能力级 icon_key 同写；缺失/失败仅 warning 不阻断）；上游包内资源按
+ * 扩展名白名单保留入 extraFiles（与 zip 导入同口径，剥单层包装目录）。
  */
 @Service
 public class CapabilitySyncService {
@@ -54,7 +57,7 @@ public class CapabilitySyncService {
     private final AuditPort audit;
     private final ClockHolder clock;
     private final CapabilityCategoryService categories;
-    private final CapabilityIconService icons;
+    private final ExternalIconService externalIcons;
     private final SourceHttpClient sourceHttp;
     private final SkillDraftStore drafts;
 
@@ -68,7 +71,7 @@ public class CapabilitySyncService {
             AuditPort audit,
             ClockHolder clock,
             CapabilityCategoryService categories,
-            CapabilityIconService icons,
+            ExternalIconService externalIcons,
             SourceHttpClient sourceHttp,
             SkillDraftStore drafts) {
         this.gateway = gateway;
@@ -80,21 +83,32 @@ public class CapabilitySyncService {
         this.audit = audit;
         this.clock = clock;
         this.categories = categories;
-        this.icons = icons;
+        this.externalIcons = externalIcons;
         this.sourceHttp = sourceHttp;
         this.drafts = drafts;
     }
 
-    /** 搜索（服务端代理；返回 icon_key 而非远程图片；exists＝本库同来源 external_id 已存在）。 */
+    /**
+     * 搜索（服务端代理；返回本地 icon_key 而非远程图片；exists＝本库同来源 external_id 已存在）。
+     * 图标（2026-12-04 D1）：逐条取上游地址下载→注册本地资产→回 icon_key；同 source+external_id
+     * 已登记则复用；取图失败/无图/超时不阻断搜索（条目 icon_key 为 null，前端回退类型默认）。
+     */
     public CapabilityExternalDtos.ExternalSearchResult search(String source, String keyword, int page) {
         CapabilityExternalDtos.ExternalSearchResult result = gateway.search(source, keyword, page);
         Set<String> existing = capabilities.listSourceExternalIds(result.source());
+        Map<String, String> iconKeys = externalIcons.resolveForSearch(
+                result.source(),
+                result.items().stream()
+                        .map(item -> new ExternalIconService.IconCandidate(
+                                item.external_id(), item.icon_url()))
+                        .toList());
         List<CapabilityExternalDtos.ExternalSkillItem> annotated = new ArrayList<>();
         for (var item : result.items()) {
             annotated.add(new CapabilityExternalDtos.ExternalSkillItem(
                     item.source(), item.external_id(), item.display_name(), item.publisher(),
-                    item.version(), item.summary(), item.license(), item.icon_key(),
-                    existing.contains(item.external_id()), item.downloads()));
+                    item.version(), item.summary(), item.license(),
+                    iconKeys.getOrDefault(item.external_id(), item.icon_key()),
+                    existing.contains(item.external_id()), item.downloads(), item.icon_url()));
         }
         return new CapabilityExternalDtos.ExternalSearchResult(
                 result.source(), result.keyword(), result.page(), result.total(), annotated);
@@ -179,7 +193,11 @@ public class CapabilitySyncService {
         return result;
     }
 
-    /** 单项同步（独立事务；失败不中断整批，错误映射为逐项结果；分类仅成功项落库）。 */
+    /**
+     * 单项同步（独立事务；失败不中断整批，错误映射为逐项结果；分类仅成功项落库）。
+     * 重复同步（2026-12-04 D2）：同来源已存在不再拒绝——上游新版本→新增草稿版本；
+     * 无新版本→刷新元数据（图标/许可/上游版本/最近同步时间），运营维护的展示字段不被覆盖。
+     */
     private Map<String, Object> syncItem(
             String source, Map<String, Object> item, String batchCategory, String actor) {
         String externalId = String.valueOf(item.getOrDefault("external_id", ""));
@@ -190,24 +208,24 @@ public class CapabilitySyncService {
                 throw new ApiException(ApiError.CAPABILITY_EXTERNAL_IMPORT_FAILED,
                         HttpStatus.BAD_REQUEST, "external_id 必填");
             }
-            // 来源唯一：同来源 external_id 已存在则拒绝覆盖（§3.17 重复导入拒绝）
-            if (capabilities.findCapabilityBySource(source, externalId).isPresent()) {
-                throw new ApiException(ApiError.CAPABILITY_EXTERNAL_DUPLICATE,
-                        HttpStatus.CONFLICT, "来源条目已存在：" + externalId);
-            }
             CapabilityExternalDtos.SkillPackage pkg = gateway.download(source, externalId);
             List<String> warnings = new ArrayList<>();
-            // 版本口径：无有效 SemVer 回退 1.0.0（warning）；非法非空版本拒绝，不静默改写
-            String version = pkg.version();
-            if (version == null || version.isBlank()) {
-                version = FALLBACK_VERSION;
-                warnings.add("上游无有效版本，首次同步回退 " + FALLBACK_VERSION);
-            } else if (!version.matches(SEMVER)) {
-                throw new ApiException(ApiError.CAPABILITY_EXTERNAL_IMPORT_FAILED,
-                        HttpStatus.BAD_REQUEST, "上游版本非法且不静默改写：" + version);
+            // 版本口径：无有效 SemVer 视为上游未声明（首次同步回退 1.0.0；重复同步走元数据刷新）；
+            // 非法非空版本拒绝，不静默改写
+            String upstreamVersion = resolveUpstreamVersion(pkg);
+            java.util.Optional<CapabilityDO> existing =
+                    capabilities.findCapabilityBySource(source, externalId);
+            if (existing.isPresent()) {
+                return refreshKnownItem(
+                        source, externalId, existing.get(), pkg, upstreamVersion, row, warnings);
             }
-            // 图标（D4）：先下载字节（网络在事务外），注册行随业务事务提交
-            byte[] iconBytes = downloadIcon(source, externalId, warnings);
+            String version = upstreamVersion == null ? FALLBACK_VERSION : upstreamVersion;
+            if (upstreamVersion == null) {
+                warnings.add("上游无有效版本，首次同步回退 " + FALLBACK_VERSION);
+            }
+            // 图标（D4）：搜索阶段已登记则复用，否则下载字节（网络在事务外），注册随业务事务提交
+            String cachedIconKey = externalIcons.findRegistered(source, externalId).orElse(null);
+            byte[] iconBytes = cachedIconKey == null ? downloadIcon(source, externalId, warnings) : null;
             // 资源保留（D8）：白名单扩展名随包，与 zip 导入同口径
             Map<String, byte[]> extraFiles = syncResources(pkg.archive(), warnings);
             String capabilityId = ShortId.next();
@@ -217,9 +235,23 @@ public class CapabilitySyncService {
             final String resolvedVersion = version;
             final String resolvedDisplayName = displayName;
             final String resolvedSummary = pkg.skill_md() == null ? "" : firstLine(pkg.skill_md());
+            final String reusedIconKey = cachedIconKey;
             tx.execute(status -> {
-                // m4：图标注册纳入业务事务（业务回滚时行回滚＋文件经同步器删除）
-                String iconKey = iconBytes == null ? null : icons.registerSynced(iconBytes);
+                // m4：图标注册纳入业务事务（业务回滚时行回滚＋文件经同步器删除）；
+                // 校验拒绝/登记失败仅降级为 warning（图标可选，不阻断同步）
+                String iconKey;
+                if (reusedIconKey != null) {
+                    iconKey = reusedIconKey;
+                } else if (iconBytes == null) {
+                    iconKey = null;
+                } else {
+                    try {
+                        iconKey = externalIcons.registerImported(source, externalId, iconBytes);
+                    } catch (RuntimeException e) {
+                        iconKey = null;
+                        warnings.add("上游图标登记失败，icon_key 缺省：" + e.getMessage());
+                    }
+                }
                 byte[] packageBytes = packageBuilder.skill(
                         capabilityId,
                         resolvedVersion,
@@ -251,6 +283,7 @@ public class CapabilitySyncService {
             audit.write(
                     "admin.capability.external.synced", "capability", capabilityId, null, auditAfter);
             row.put("status", "succeeded");
+            row.put("result", "created");
             row.put("capability_id", capabilityId);
             row.put("version", version);
             if (!warnings.isEmpty()) {
@@ -260,13 +293,114 @@ public class CapabilitySyncService {
         } catch (ApiException e) {
             return failedRow(row, e.code(), e.getMessage());
         } catch (DuplicateKeyException e) {
-            // 名称唯一键 (kind,publisher,display_name) 冲突 → 来源/名称重复
+            // 名称唯一键 (kind,publisher,display_name) 冲突（含并发首建同一来源）
             return failedRow(row, ApiError.CAPABILITY_EXTERNAL_DUPLICATE,
-                    "来源条目或名称已存在：" + externalId);
+                    "名称已存在（同类型/发布者/展示名唯一）：" + externalId);
         } catch (RuntimeException e) {
             return failedRow(row, ApiError.CAPABILITY_EXTERNAL_IMPORT_FAILED,
                     "导入失败：" + e.getMessage());
         }
+    }
+
+    /** 上游版本归一：空白视为未声明（null）；非法非空版本拒绝，不静默改写。 */
+    private static String resolveUpstreamVersion(CapabilityExternalDtos.SkillPackage pkg) {
+        String version = pkg.version();
+        if (version == null || version.isBlank()) {
+            return null;
+        }
+        if (!version.matches(SEMVER)) {
+            throw new ApiException(ApiError.CAPABILITY_EXTERNAL_IMPORT_FAILED,
+                    HttpStatus.BAD_REQUEST, "上游版本非法且不静默改写：" + version);
+        }
+        return version;
+    }
+
+    /**
+     * 已导入条目的重复同步（D2）：上游版本与已登记 upstream_version 不同且同版本行不存在
+     * →按既有版本机制新增 draft 版本（携带刷新后的图标）；否则只刷新元数据。
+     * display_name/summary/category_code 属运营维护展示字段，不在刷新面；批次分类也不覆盖。
+     */
+    private Map<String, Object> refreshKnownItem(
+            String source,
+            String externalId,
+            CapabilityDO existing,
+            CapabilityExternalDtos.SkillPackage pkg,
+            String upstreamVersion,
+            Map<String, Object> row,
+            List<String> warnings) {
+        String capabilityId = existing.capabilityId();
+        boolean addVersion = upstreamVersion != null
+                && !upstreamVersion.equals(existing.upstreamVersion())
+                && !capabilities.versionExists(capabilityId, upstreamVersion);
+        // 刷新恒重新取上游图标（上游非空才更新；内容同哈希时复用原键）
+        byte[] iconBytes = refreshIconBytes(source, externalId, warnings);
+        Map<String, byte[]> extraFiles = addVersion
+                ? syncResources(pkg.archive(), warnings) : Map.of();
+        java.util.concurrent.atomic.AtomicReference<String> resolvedIconKey =
+                new java.util.concurrent.atomic.AtomicReference<>(existing.iconKey());
+        final boolean versionAdded = addVersion;
+        final String versionToAdd = upstreamVersion;
+        tx.execute(status -> {
+            String iconKey = existing.iconKey();
+            if (iconBytes != null) {
+                try {
+                    iconKey = externalIcons.refresh(
+                            source, externalId, existing.iconKey(), iconBytes);
+                    resolvedIconKey.set(iconKey);
+                } catch (RuntimeException e) {
+                    // 上游图标非法/登记失败：保留原图标，仅 warning（不阻断刷新）
+                    warnings.add("上游图标登记失败，保留原图标：" + e.getMessage());
+                }
+            }
+            if (versionAdded) {
+                byte[] packageBytes = packageBuilder.skill(
+                        capabilityId,
+                        versionToAdd,
+                        existing.displayName(),
+                        iconKey,
+                        pkg.source(),
+                        List.of(),
+                        pkg.skill_md(),
+                        extraFiles);
+                admin.uploadBytes(capabilityId, versionToAdd, packageBytes);
+            }
+            capabilities.updateCapabilitySyncMeta(
+                    capabilityId,
+                    iconBytes == null ? null : iconKey,
+                    pkg.license(),
+                    versionToAdd);
+            return null;
+        });
+        boolean iconChanged = iconBytes != null
+                && !java.util.Objects.equals(resolvedIconKey.get(), existing.iconKey());
+        boolean versionChanged = versionToAdd != null
+                && !versionToAdd.equals(existing.upstreamVersion());
+        boolean licenseChanged = pkg.license() != null && !pkg.license().isBlank()
+                && !pkg.license().equals(existing.sourceLicense());
+        String result = versionAdded ? "version_added"
+                : (iconChanged || versionChanged || licenseChanged ? "refreshed" : "unchanged");
+        Map<String, Object> auditAfter = new LinkedHashMap<>();
+        auditAfter.put("source", source);
+        auditAfter.put("external_id", externalId);
+        auditAfter.put("result", result);
+        if (versionAdded) {
+            auditAfter.put("version", versionToAdd);
+        }
+        audit.write(versionAdded
+                        ? "admin.capability.external.version_added"
+                        : "admin.capability.external.refreshed",
+                "capability", capabilityId, null, auditAfter);
+        row.put("status", "succeeded");
+        row.put("result", result);
+        row.put("capability_id", capabilityId);
+        String currentVersion = versionAdded ? versionToAdd : existing.upstreamVersion();
+        if (currentVersion != null) {
+            row.put("version", currentVersion);
+        }
+        if (!warnings.isEmpty()) {
+            row.put("warning", String.join("；", warnings));
+        }
+        return row;
     }
 
     private void insertCapabilityRow(
@@ -316,6 +450,33 @@ public class CapabilitySyncService {
             return sourceHttp.getBytes(iconUrl);
         } catch (RuntimeException e) {
             warnings.add("上游图标下载失败，icon_key 缺省：" + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 刷新图标（D2 重复同步）：上游非空才更新；取址/下载失败保留原图标（warning）。
+     * 与首次导入不同，上游无图标不算异常，不产生 warning。
+     */
+    private byte[] refreshIconBytes(String source, String externalId, List<String> warnings) {
+        String iconUrl;
+        try {
+            iconUrl = gateway.iconUrl(source, externalId);
+        } catch (RuntimeException e) {
+            warnings.add("上游图标取址失败，保留原图标：" + e.getMessage());
+            return null;
+        }
+        if (iconUrl == null || iconUrl.isBlank()) {
+            return null;
+        }
+        if (!isHttpUrl(iconUrl)) {
+            warnings.add("上游图标地址非法（仅接受 http(s)），保留原图标");
+            return null;
+        }
+        try {
+            return sourceHttp.getBytes(iconUrl);
+        } catch (RuntimeException e) {
+            warnings.add("上游图标下载失败，保留原图标：" + e.getMessage());
             return null;
         }
     }

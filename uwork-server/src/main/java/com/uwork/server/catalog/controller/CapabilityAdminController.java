@@ -105,7 +105,9 @@ public class CapabilityAdminController {
                 stringValue(body.get("publisher")),
                 stringValue(body.get("category_code")),
                 stringValue(body.get("display_name")),
-                stringValue(body.get("summary"))));
+                stringValue(body.get("summary")),
+                // 图标（R4）：未携带＝不改（沿用既有），空串＝清除，非空＝注册表键
+                body.containsKey("icon_key") ? stringValue(body.get("icon_key")) : null));
     }
 
     /** 编辑信息（§3.17 PUT info；D5）：能力级展示字段含 icon_key，身份锚点禁改（服务层强制）。 */

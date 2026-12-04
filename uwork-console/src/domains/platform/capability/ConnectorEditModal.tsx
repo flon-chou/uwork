@@ -8,6 +8,11 @@ import {
   type Capability,
 } from '@/api/catalog';
 import {ApiRequestError, formatApiError} from '@/api/http';
+import CapabilityIconPicker, {
+  EMPTY_ICON_SELECTION,
+  resolveIconSelection,
+  type CapabilityIconSelection,
+} from '@/components/capability/CapabilityIconPicker';
 import CategorySelect from '@/components/capability/CategorySelect';
 import CredentialKeyEditor, {
   type AuthType,
@@ -248,6 +253,8 @@ export default function ConnectorEditModal({
   const [transport, setTransport] = useState<Transport>('stdio');
   const [authType, setAuthType] = useState<AuthType>('none');
   const [credentialKeys, setCredentialKeys] = useState<CredentialKeyDraft[]>([]);
+  const [iconSelection, setIconSelection] =
+    useState<CapabilityIconSelection>(EMPTY_ICON_SELECTION);
   const [busy, setBusy] = useState(false);
 
   const versions = capability.versions ?? [];
@@ -273,6 +280,9 @@ export default function ConnectorEditModal({
         setBusy(false);
         return;
       }
+      // R4：图标保存时才注册；先于版本入库执行，失败不产生半成品版本
+      const iconKey = await resolveIconSelection(
+        capability.icon_key ?? null, iconSelection);
       const manifest = composeCapabilityJson(
         capability,
         latest?.capability_json as Record<string, unknown> | undefined,
@@ -290,20 +300,22 @@ export default function ConnectorEditModal({
       );
       await uploadVersion(capability.capability_id, version, file);
 
-      // 分类补录（§3.17 编辑信息端点）；失败不吞掉已成功的版本入库
+      // 分类/图标补录（§3.17 编辑信息端点）；失败不吞掉已成功的版本入库
       const nextCategory = values.category_code || null;
       const categoryChanged = (capability.category_code ?? null) !== nextCategory;
-      if (categoryChanged) {
+      const iconChanged = (capability.icon_key ?? null) !== iconKey;
+      if (categoryChanged || iconChanged) {
         try {
-          // 服务端 PUT info 要求 display_name；摘要随当前值回传（不误清），图标未携带＝不改
+          // 服务端 PUT info 要求 display_name；摘要随当前值回传（不误清）
           await updateCapabilityInfo(capability.capability_id, {
             display_name: capability.display_name,
             summary: capability.summary ?? '',
             category_code: nextCategory ?? '',
+            icon_key: iconKey ?? '',
           });
         } catch (cause) {
-          const failure = formatApiError(cause, '分类更新失败');
-          message.warning(`声明版本已入库，但分类更新失败：${failure.detail}`);
+          const failure = formatApiError(cause, '分类/图标更新失败');
+          message.warning(`声明版本已入库，但分类或图标更新失败：${failure.detail}`);
         }
       }
       message.success(`连接声明已保存为草稿版本 v${version}；可在版本历史中发布`);
@@ -359,6 +371,29 @@ export default function ConnectorEditModal({
           version: nextPatchVersion(latest?.version),
           category_code: capability.category_code ?? undefined,
         }}>
+        <section style={sectionCard(token)}>
+          <SectionTitle>基本信息</SectionTitle>
+          <Flex align="flex-start" gap={token.marginMD} style={{marginTop: token.marginSM}}>
+            <CapabilityIconPicker
+              value={capability.icon_key ?? null}
+              kind="connector"
+              sourceType={capability.source_type}
+              onChange={setIconSelection}
+              disabled={busy}
+              busy={busy}
+              label="图标"
+            />
+            <Flex vertical gap={token.marginSM} style={{flex: 1, minWidth: 0}}>
+              <Form.Item label="名称" style={{marginBottom: 0}}>
+                <Input value={capability.capability_id} disabled
+                  aria-label="名称（身份，不可修改）" />
+              </Form.Item>
+              <Form.Item label="展示名称" style={{marginBottom: 0}}>
+                <Input value={capability.display_name} disabled />
+              </Form.Item>
+            </Flex>
+          </Flex>
+        </section>
         <section style={sectionCard(token)}>
           <SectionTitle>版本与传输形态</SectionTitle>
           <Form.Item

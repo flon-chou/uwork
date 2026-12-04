@@ -82,7 +82,7 @@ class SkillDraftServiceTest {
         categoryStore.seed("data-ai", List.of("skill"), "published");
         when(capabilities.findCapability(anyString())).thenReturn(Optional.empty());
 
-        Map<String, Object> result = service.createDraft(ACTOR, null, "演示技能", "data-ai");
+        Map<String, Object> result = service.createDraft(ACTOR, null, "演示技能", "data-ai", null);
 
         String id = (String) result.get("capability_id");
         ArgumentCaptor<CapabilityDO> inserted = ArgumentCaptor.forClass(CapabilityDO.class);
@@ -101,11 +101,25 @@ class SkillDraftServiceTest {
     }
 
     @Test
+    void createDraftCarriesSubmittedIconKey() {
+        when(capabilities.findCapability(anyString())).thenReturn(Optional.empty());
+        when(admin.requireOptionalIconKey("icon-skill1234")).thenReturn("icon-skill1234");
+
+        Map<String, Object> result = service.createDraft(
+                ACTOR, null, "图标技能", null, "icon-skill1234");
+
+        assertThat(result.get("icon_key")).isEqualTo("icon-skill1234");
+        ArgumentCaptor<CapabilityDO> inserted = ArgumentCaptor.forClass(CapabilityDO.class);
+        verify(capabilities).insertCapability(inserted.capture());
+        assertThat(inserted.getValue().iconKey()).isEqualTo("icon-skill1234");
+    }
+
+    @Test
     void createDraftWithRawParsesFrontmatterIntoDisplayFields() {
         when(capabilities.findCapability(anyString())).thenReturn(Optional.empty());
         String raw = "---\nname: weekly-report\ndisplay-name: 周报助手\ndescription: 汇总一周文档\n---\n\n# 周报\n";
 
-        Map<String, Object> result = service.createDraft(ACTOR, raw, null, null);
+        Map<String, Object> result = service.createDraft(ACTOR, raw, null, null, null);
 
         String id = (String) result.get("capability_id");
         ArgumentCaptor<CapabilityDO> inserted = ArgumentCaptor.forClass(CapabilityDO.class);
@@ -119,7 +133,7 @@ class SkillDraftServiceTest {
 
     @Test
     void createDraftRejectsInvalidCategoryBeforeInsert() {
-        assertThatThrownBy(() -> service.createDraft(ACTOR, null, null, "ghost"))
+        assertThatThrownBy(() -> service.createDraft(ACTOR, null, null, "ghost", null))
                 .isInstanceOfSatisfying(ApiException.class, e ->
                         assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_CATEGORY_INVALID));
         verify(capabilities, never()).insertCapability(any());
@@ -135,7 +149,7 @@ class SkillDraftServiceTest {
                 "my-skill/LICENSE", "MIT")));
 
         Map<String, Object> result = service.importZip(
-                ACTOR, new MockMultipartFile("file", "skill.zip", "application/zip", zip), null);
+                ACTOR, new MockMultipartFile("file", "skill.zip", "application/zip", zip), null, null);
 
         String id = (String) result.get("capability_id");
         assertThat(store.list(id)).extracting(SkillDraftStore.FileEntry::path)
@@ -155,7 +169,7 @@ class SkillDraftServiceTest {
         byte[] zip = zipOf(new LinkedHashMap<>(Map.of("SKILL.md", "# 无 frontmatter\n")));
 
         assertThatThrownBy(() -> service.importZip(
-                ACTOR, new MockMultipartFile("file", "skill.zip", "application/zip", zip), null))
+                ACTOR, new MockMultipartFile("file", "skill.zip", "application/zip", zip), null, null))
                 .isInstanceOfSatisfying(ApiException.class, e ->
                         assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_SKILL_MD_INVALID));
         verify(capabilities, never()).insertCapability(any());
@@ -167,7 +181,7 @@ class SkillDraftServiceTest {
                 "SKILL.md", "---\ndescription: 无名字\n---\n# x\n")));
 
         assertThatThrownBy(() -> service.importZip(
-                ACTOR, new MockMultipartFile("file", "skill.zip", "application/zip", zip), null))
+                ACTOR, new MockMultipartFile("file", "skill.zip", "application/zip", zip), null, null))
                 .isInstanceOfSatisfying(ApiException.class, e ->
                         assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_SKILL_MD_INVALID));
     }
@@ -177,13 +191,13 @@ class SkillDraftServiceTest {
         byte[] traversal = zipOf(new LinkedHashMap<>(Map.of(
                 "SKILL.md", "---\nname: x\n---\n", "../evil.md", "x")));
         assertThatThrownBy(() -> service.importZip(
-                ACTOR, new MockMultipartFile("file", "s.zip", "application/zip", traversal), null))
+                ACTOR, new MockMultipartFile("file", "s.zip", "application/zip", traversal), null, null))
                 .isInstanceOfSatisfying(ApiException.class, e ->
                         assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_DRAFT_PATH_INVALID));
 
         byte[] symlink = symlinkZip("link.md", "SKILL.md");
         assertThatThrownBy(() -> service.importZip(
-                ACTOR, new MockMultipartFile("file", "s.zip", "application/zip", symlink), null))
+                ACTOR, new MockMultipartFile("file", "s.zip", "application/zip", symlink), null, null))
                 .isInstanceOfSatisfying(ApiException.class, e ->
                         assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_SYMLINK_FOUND));
     }

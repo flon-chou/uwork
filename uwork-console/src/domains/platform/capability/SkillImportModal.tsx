@@ -17,6 +17,11 @@ import {
 import {useState, type CSSProperties, type ReactNode} from 'react';
 import {ApiRequestError} from '@/api/http';
 import {capabilityErrorText, createSkillDraft, importSkillZip} from '@/api/catalog';
+import CapabilityIconPicker, {
+  EMPTY_ICON_SELECTION,
+  resolveIconSelection,
+  type CapabilityIconSelection,
+} from '@/components/capability/CapabilityIconPicker';
 import CategorySelect from '@/components/capability/CategorySelect';
 import MarketChip from '@/components/market/MarketChip';
 import {useThemeMode} from '@/theme/ThemeProvider';
@@ -84,6 +89,9 @@ export default function SkillImportModal({
   const [rawMd, setRawMd] = useState('');
   /** zip 导入补录的能力类别（单选；留空＝未分类）。 */
   const [category, setCategory] = useState<string | null>(null);
+  /** 图标（2026-12-04 R4）：保存时才注册，随导入请求一次写入。 */
+  const [iconSelection, setIconSelection] =
+    useState<CapabilityIconSelection>(EMPTY_ICON_SELECTION);
 
   const reset = () => {
     setStage('idle');
@@ -91,6 +99,7 @@ export default function SkillImportModal({
     setParsed(null);
     setRawMd('');
     setCategory(null);
+    setIconSelection(EMPTY_ICON_SELECTION);
   };
 
   const close = () => {
@@ -148,9 +157,12 @@ export default function SkillImportModal({
     }
     setBusy(true);
     try {
+      // R4：保存时先注册图标；失败停留表单并可见
+      const iconKey = await resolveIconSelection(null, iconSelection);
       const created = await createSkillDraft({
         skill_md_raw: rawMd,
         category_code: category,
+        icon_key: iconKey,
       });
       message.success('已创建技能草稿');
       reset();
@@ -167,7 +179,10 @@ export default function SkillImportModal({
     if (!selectedFile || stage === 'importing') return;
     setStage('importing');
     try {
-      const created = await importSkillZip(selectedFile, selectedFile.name, category);
+      // R4：保存时先注册图标；失败回到可重试态并可见
+      const iconKey = await resolveIconSelection(null, iconSelection);
+      const created = await importSkillZip(
+        selectedFile, selectedFile.name, category, iconKey);
       message.success('技能包已导入为草稿');
       reset();
       onImported(created.capability_id);
@@ -264,11 +279,21 @@ export default function SkillImportModal({
       {/* 批次补录分类（.md 预览与 .zip 确认共用；留空＝未分类） */}
       {(isZip || stage === 'parsed') && (
         <section style={sectionCard(token)}>
-          <Flex align="center" gap={token.marginSM}>
-            <span style={{flexShrink: 0, color: 'var(--mk-text-secondary)', fontSize: token.fontSize}}>
-              能力类别
-            </span>
-            <div style={{flex: 1}}>
+          <Flex align="flex-start" gap={token.marginMD}>
+            <CapabilityIconPicker
+              value={null}
+              kind="skill"
+              sourceType="skill"
+              onChange={setIconSelection}
+              disabled={busy || stage === 'importing'}
+              busy={busy && stage !== 'importing'}
+              label="图标"
+            />
+            <div style={{flex: 1, minWidth: 0}}>
+              <div style={{color: 'var(--mk-text-secondary)', fontSize: token.fontSizeSM,
+                marginBottom: token.marginXXS}}>
+                能力类别
+              </div>
               <CategorySelect kind="skill" value={category} onChange={setCategory} />
             </div>
           </Flex>

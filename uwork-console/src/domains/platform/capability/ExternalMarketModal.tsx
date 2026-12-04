@@ -170,6 +170,8 @@ function SkillDirectoryModal({
       item.status === 'succeeded'
       && item.capability_id
       && item.version
+      && (item.result === undefined
+        || item.result === 'created' || item.result === 'version_added')
       && publishState[item.external_id] !== 'published');
     const next = {...publishState};
     let succeeded = 0;
@@ -194,10 +196,14 @@ function SkillDirectoryModal({
   };
 
   const title = mode === 'skills-skillhub' ? 'SkillHub 技能目录' : '魔搭技能目录';
+  // 只有产生新版本的结果可发布；refreshed/unchanged 无新版本
+  const hasNewVersion = (item: ExternalSyncResultItem) =>
+    item.result === undefined || item.result === 'created' || item.result === 'version_added';
   const publishTargets = (results ?? []).filter(item =>
     item.status === 'succeeded'
     && item.capability_id
     && item.version
+    && hasNewVersion(item)
     && publishState[item.external_id] !== 'published');
 
   return (
@@ -226,8 +232,8 @@ function SkillDirectoryModal({
             <Alert
               type="info"
               showIcon
-              title={`已选 ${selected.length} 项，导入后默认存为草稿（不会直接上架）`}
-              description="批次分类单选，整批先校验再对成功项落库；导入完成后可在结果页一键发布。"
+              title={`已选 ${selected.length} 项，导入/更新后默认存为草稿（不会直接上架）`}
+              description="已导入条目按上游版本更新：有新版本则新增草稿版本，无新版本时刷新图标等元数据（不覆盖展示名称/分类）。批次分类仅对新导入项生效；产生新版本的结果可在结果页一键发布。"
             />
             <Flex align="center" gap={token.marginSM} style={{marginTop: token.marginMD}}>
               <span style={{flexShrink: 0, color: 'var(--mk-text-secondary)', fontSize: token.fontSize}}>
@@ -241,7 +247,7 @@ function SkillDirectoryModal({
           <Flex justify="flex-end" gap={token.marginSM}>
             <Button onClick={() => setStep('browse')}>返回目录</Button>
             <Button type="primary" loading={busy} onClick={() => void runImport()}>
-              同步所选为草稿
+              同步或更新所选（草稿）
             </Button>
           </Flex>
         </>
@@ -359,7 +365,6 @@ function DirectoryRow({
       }}>
       <Checkbox
         value={item.external_id}
-        disabled={item.exists}
         aria-label={item.display_name}
         style={{marginTop: token.marginXXS}}
       />
@@ -382,7 +387,7 @@ function DirectoryRow({
           </span>
           {item.version && <MarketChip tone="muted">v{item.version}</MarketChip>}
           {item.license && <MarketChip tone="neutral">{item.license}</MarketChip>}
-          {item.exists && <MarketChip tone="warning">已存在（禁选）</MarketChip>}
+          {item.exists && <MarketChip tone="neutral">已导入（可更新）</MarketChip>}
         </div>
         <p className="mk-card-desc" title={item.summary ?? undefined}>
           {item.summary ?? '暂无简介'}
@@ -450,6 +455,25 @@ function InlinePreview({source, externalId}: {source: 'skillhub' | 'modelscope';
   );
 }
 
+/** 逐项结果标签（D2）：created/version_added/refreshed/unchanged 可读呈现。 */
+function syncResultChip(item: ExternalSyncResultItem): {
+  text: string;
+  tone: 'success' | 'primary' | 'neutral';
+} {
+  switch (item.result) {
+    case 'created':
+      return {text: '已导入', tone: 'success'};
+    case 'version_added':
+      return {text: '已更新（新版本）', tone: 'success'};
+    case 'refreshed':
+      return {text: '已刷新', tone: 'primary'};
+    case 'unchanged':
+      return {text: '无变化', tone: 'neutral'};
+    default:
+      return {text: '成功', tone: 'success'};
+  }
+}
+
 /** 逐项结果（§3.17：success/error/warning；已成功草稿保留）＋结果页一键发布。 */
 function ImportResults({
   results,
@@ -473,8 +497,8 @@ function ImportResults({
         type={results.some(item => item.status === 'failed') ? 'warning' : 'success'}
         showIcon
         title={`完成：${results.filter(item => item.status === 'succeeded').length} 项成功，`
-          + `${results.filter(item => item.status === 'failed').length} 项失败（已成功草稿保留，`
-          + `默认未发布）`}
+          + `${results.filter(item => item.status === 'failed').length} 项失败（新建/更新为草稿，`
+          + `刷新项仅更新元数据；默认未发布）`}
       />
       <section style={{...sectionCard(token), marginTop: token.marginMD}}>
         <div className="mk-scroll" style={{maxHeight: '40vh', overflowY: 'auto'}}>
@@ -494,7 +518,7 @@ function ImportResults({
               </span>
               {item.status === 'succeeded' ? (
                 <>
-                  <MarketChip tone="success">成功</MarketChip>
+                  <MarketChip tone={syncResultChip(item).tone}>{syncResultChip(item).text}</MarketChip>
                   <span style={{color: 'var(--mk-text-secondary)', fontSize: token.fontSizeSM}}>
                     {item.capability_id}{item.version ? ` · v${item.version}` : ''}
                   </span>

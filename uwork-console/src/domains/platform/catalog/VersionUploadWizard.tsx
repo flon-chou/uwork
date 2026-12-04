@@ -1,35 +1,48 @@
 // 版本上传向导（US-PLT-02 界面）：上传→解析结果（三分类错误文案）→扫描结论摘要→草稿→发布。
 
-import {Alert, App, Button, Form, Input, Modal, Steps, Upload} from 'antd';
+import {Alert, App, Button, Form, Input, Modal, Steps, Upload, theme} from 'antd';
 import {useState} from 'react';
 import {ApiRequestError} from '@/api/http';
 import {
+  type Capability,
   CapabilityVersion,
   capabilityErrorText,
   publishVersion,
+  updateCapabilityInfo,
   uploadVersion,
 } from '@/api/catalog';
+import CapabilityIconPicker, {
+  EMPTY_ICON_SELECTION,
+  resolveIconSelection,
+  type CapabilityIconSelection,
+} from '@/components/capability/CapabilityIconPicker';
 import ConfirmChange from '@/components/ConfirmChange';
 
 export default function VersionUploadWizard({
   open,
   capabilityId,
+  capability,
   kindLabel = '能力',
   onCancel,
   onDone,
 }: {
   open: boolean;
   capabilityId: string | null;
+  /** 目标能力（回显当前图标并在保存时按需更新；缺省时仅上传版本、不提供图标入口） */
+  capability?: Capability | null;
   kindLabel?: string;
   onCancel: () => void;
   onDone: () => void;
 }) {
   const {message} = App.useApp(); // 反馈走 hook 版（禁静态 message，吃主题 context，UI-13）
+  const {token} = theme.useToken();
   const [file, setFile] = useState<File | null>(null);
   const [uploaded, setUploaded] = useState<CapabilityVersion | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [iconSelection, setIconSelection] =
+    useState<CapabilityIconSelection>(EMPTY_ICON_SELECTION);
 
   const submit = async ({version}: {version: string}) => {
     if (!capabilityId || !file || !version) {
@@ -38,7 +51,26 @@ export default function VersionUploadWizard({
     setBusy(true);
     setError(null);
     try {
+      // D-3（R4 口径）：保存时先注册图标；失败停留在表单，不产生半成品版本
+      const iconKey = capability
+        ? await resolveIconSelection(capability.icon_key ?? null, iconSelection)
+        : null;
       const result = await uploadVersion(capabilityId, version, file);
+      if (capability && (capability.icon_key ?? null) !== iconKey) {
+        try {
+          await updateCapabilityInfo(capabilityId, {
+            display_name: capability.display_name,
+            summary: capability.summary ?? '',
+            category_code: capability.category_code ?? '',
+            icon_key: iconKey ?? '',
+          });
+        } catch (cause) {
+          const failure = cause instanceof ApiRequestError
+            ? capabilityErrorText(cause.problem.code, cause.problem.detail)
+            : '图标更新失败，请稍后在编辑信息中重试';
+          message.warning(`版本已入库，但图标更新失败：${failure}`);
+        }
+      }
       setUploaded(result);
       message.success(`版本 ${version} 已入库为草稿`);
     } catch (e) {
@@ -63,6 +95,7 @@ export default function VersionUploadWizard({
     setUploaded(null);
     setError(null);
     setPublishing(false);
+    setIconSelection(EMPTY_ICON_SELECTION);
   };
 
   const scan = uploaded?.capability_json?.uwork_scan;
@@ -90,6 +123,25 @@ export default function VersionUploadWizard({
       {error && <Alert type="error" showIcon title={error} style={{marginTop: 16}} />}
       {!uploaded && (
         <Form layout="vertical" onFinish={submit} style={{marginTop: 16}}>
+          {capability && (
+            <div style={{marginBottom: token.marginMD}}>
+              <div style={{
+                fontSize: token.fontSizeSM,
+                color: 'var(--mk-text-secondary)',
+                marginBottom: token.marginXXS,
+              }}>
+                草稿图标（回显当前图标；可更换或删除，随本次保存注册）
+              </div>
+              <CapabilityIconPicker
+                value={capability.icon_key ?? null}
+                kind={capability.kind}
+                sourceType={capability.source_type}
+                onChange={setIconSelection}
+                disabled={busy}
+                busy={busy}
+              />
+            </div>
+          )}
           <Form.Item
             name="version"
             label="版本号（语义化，如 1.2.0）"

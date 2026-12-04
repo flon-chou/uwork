@@ -331,7 +331,7 @@ business_space、business_space_folder、business_space_session、business_space
 | `V7__byok_call_record.sql` | 新增 `business_byok_call_record`，只记 BYOK 用量，不进轮次、账务、结算与中断清扫（[BYOK 设计](byok-and-experience-redesign-2026-11.md) §4.1） |
 | `V8__default_window_tokens.sql` | 删除 `business_model_overlay.default_window_ratio`；默认窗口改由客户端按官方卡 `context_size` 计算 tokens（§9.4），服务端不下发，不迁移、不覆盖用户既有 `window_tokens` 偏好 |
 
-下列 DDL 为非商业化域的目标态镜像；商业化域以 V5＋V6 落地后的 §2.7.1.1 与下列目标表为准。改表一律新增 `V{n}__x.sql` 迁移，**已应用迁移不得修改**（`flyway_schema_history` 校验和即变更记录；开发期净库重建走 `make cloud-db-reset`，迁移冒烟门禁=`CloudSchemaIT`）。能力来源字段与 `business_capability_import_request` 的目标迁移为 `V12__capability_external_source.sql`；若实施前迁移号变化顺延，本次设计不创建或修改 SQL 文件。能力市场完善（图标资产注册表 `business_capability_icon`＋能力级 `icon_key` 列）目标迁移为 `V15__capability_icon_asset.sql`（2026-12-02 登记；迁移目录实际最大 V14 顺延，单迁移覆盖两变更，号段与用途见下方 DDL 镜像 V15 注释）。框架表 `flyway_schema_history` 的豁免见 §2.8。
+下列 DDL 为非商业化域的目标态镜像；商业化域以 V5＋V6 落地后的 §2.7.1.1 与下列目标表为准。改表一律新增 `V{n}__x.sql` 迁移，**已应用迁移不得修改**（`flyway_schema_history` 校验和即变更记录；开发期净库重建走 `make cloud-db-reset`，迁移冒烟门禁=`CloudSchemaIT`）。能力来源字段与 `business_capability_import_request` 的目标迁移为 `V12__capability_external_source.sql`；若实施前迁移号变化顺延，本次设计不创建或修改 SQL 文件。能力市场完善（图标资产注册表 `business_capability_icon`＋能力级 `icon_key` 列）目标迁移为 `V15__capability_icon_asset.sql`（2026-12-02 登记；迁移目录实际最大 V14 顺延，单迁移覆盖两变更，号段与用途见下方 DDL 镜像 V15 注释）。第三方条目图标登记表 `business_capability_external_icon` 目标迁移为 `V16__capability_external_icon.sql`（2026-12-04 图标整改 D1 登记）。框架表 `flyway_schema_history` 的豁免见 §2.8。
 
 ```sql
 -- 前置：CREATE DATABASE uwork CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
@@ -1068,6 +1068,21 @@ ALTER TABLE business_capability ADD COLUMN icon_key VARCHAR(64) NULL AFTER requi
 -- 自定义/同步图标键＝icon-{short_id}；icon_key 命名约束 ^[a-z0-9-]{1,64}$，禁远程 URL。
 -- 能力级 icon_key 为展示字段（PUT info 可改，须命中注册表）；展示解析优先能力级、回退版本 capability_json.icon_key。
 
+-- V16：第三方条目图标登记（2026-12-04 图标整改 D1 登记）
+CREATE TABLE business_capability_external_icon (
+  source_type VARCHAR(16) NOT NULL,
+  external_id VARCHAR(255) NOT NULL,
+  icon_key VARCHAR(64) NOT NULL,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (source_type, external_id),
+  INDEX ix_external_icon_key (icon_key)
+) ENGINE=InnoDB;
+-- 目录搜索逐条下载上游图标→注册 business_capability_icon→记本表（同 source+external_id 复用去重）；
+-- 导出/导入侧先查本表，再查 business_capability(icon_key)，命中即复用，不重复下载。
+-- 保留口径（本轮不做定时回收）：本表行与资产随引用长期保留；后续回收须同时排除能力级 icon_key、
+-- 版本 capability_json.icon_key 与本表引用，且仅清理无引用且超过保留期的资产（另期登记后实施）。
+
 CREATE TABLE business_expert (
   expert_id VARCHAR(12) PRIMARY KEY,
   kind VARCHAR(16) NOT NULL DEFAULT 'expert' CHECK (kind IN ('expert','team')),
@@ -1777,22 +1792,22 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | GET | `/api/v1/capabilities`（`?kind=` 分页） | 消费面市场列表（仅 published 能力与其 published 版本，元数据分页；返回能力级 `source_*` 与版本 `capability_json`） |
 | GET | `/api/v1/capabilities/{id}` | 能力详情＋版本列表；返回能力级 `source_*` 与版本 `capability_json` |
 | GET | `/api/v1/capabilities/{id}/versions/{v}/archive` | 制品下载（登录态流式返回，响应头含 Content-Length 与 sha256；响应头 `X-UWork-Signature` 与版本 DTO `signature` 随制品下发，内核 marketplace 源凭其验签） |
-| GET | `/api/v1/admin/capabilities/external/skills/search` | **目标**：`source=skillhub\|modelscope`，后端代理搜索外部技能市场；`keyword/page` 分页，返回 `icon_key`、名称、发布者、版本、简介、许可、可同步状态与已存在标记；条目附 `downloads`（上游下载/安装量，缺省 0；2026-12-02 目录行元信息登记） |
-| GET | `/api/v1/admin/capabilities/external/skills/preview` | **目标**：按 `source/external_id` 返回技能元信息与 SKILL.md 原文；前端渲染前必须净化 |
-| POST | `/api/v1/admin/capabilities/external/skills/sync` | **目标**：批量同步技能，`Idempotency-Key` 必填，单批 ≤20；服务端下载包→转换为 UWork 能力包→复用扫描/签名/草稿链路，逐项返回成功/失败/警告，默认落草稿；上游无有效 SemVer 时首次同步回退 `1.0.0`，非法版本号不静默改写。body 增 `categories`（批次单选分类，整批先校验再对成功项落库；2026-12-02）；结果页「发布所选」走既有 publish 端点逐项发布；保留上游包内资源入草稿（D8，§3.3.1）；上游图标字段下载落图标资产注册表并写 `icon_key`（D4） |
-| GET | `/api/v1/admin/capabilities/external/connectors/modelscope/search` | **目标**：后端代理搜索魔搭 MCP 广场，返回 `icon_key`、发布者、连接配置可用性、EnvSchema 键、算子数、许可与已存在标记；条目附 `call_count`（上游 CallVolume，缺省 0；2026-12-02 目录行元信息登记） |
+| GET | `/api/v1/admin/capabilities/external/skills/search` | **目标**：`source=skillhub\|modelscope`，后端代理搜索外部技能市场；`keyword/page` 分页，返回 `icon_key`、名称、发布者、版本、简介、许可、可同步状态与已存在标记；条目附 `downloads`（上游下载/安装量，缺省 0；2026-12-02 目录行元信息登记）。**图标（2026-12-04 D1）**：逐条取上游图标地址下载→注册本地资产→回本地 `icon_key`（同 `source+external_id` 已有键复用，见 `business_capability_external_icon`）；取图失败/上游无图/超时不阻断搜索，`icon_key=null` 由前端回退类型默认；响应绝不出现远程图标地址（网关条目携带的内部字段标注 `@JsonIgnore`）。**SkillHub 身份键（2026-12-04 D-2）**：`external_id`＝`namespace.canonicalName`（形如 `@handle/slug`，上游唯一；同 slug 不同发布者不同条目）；slug 不作身份键。 |
+| GET | `/api/v1/admin/capabilities/external/skills/preview` | **目标**：按 `source/external_id` 返回技能元信息与 SKILL.md 原文；SkillHub 的 `external_id` 为 `namespace.canonicalName`（按 publicSlug 召回并匹配该身份）；前端渲染前必须净化 |
+| POST | `/api/v1/admin/capabilities/external/skills/sync` | **目标**：批量同步技能，`Idempotency-Key` 必填，单批 ≤20；服务端下载包→转换为 UWork 能力包→复用扫描/签名/草稿链路，逐项返回成功/失败/警告，默认落草稿；上游无有效 SemVer 时首次同步回退 `1.0.0`，非法版本号不静默改写。body 增 `categories`（批次单选分类，整批先校验再对成功项落库；2026-12-02）；结果页「发布所选」走既有 publish 端点逐项发布；保留上游包内资源入草稿（D8，§3.3.1）；上游图标字段下载落图标资产注册表并写 `icon_key`（D4，导入复用搜索登记键）。**重复同步语义（2026-12-04 D2）**：同 `source+external_id` 已存在不再拒绝——上游版本与已登记 `upstream_version` 不同且同版本行不存在时按既有版本机制新增 draft 版本（含新图标）；否则刷新元数据（图标/许可/上游版本/最近同步时间，上游图标非空才更新）；运营维护的 `display_name/summary/category_code` 不被覆盖，批次分类只对新导入项落库。逐项结果增 `result`∈`created/version_added/refreshed/unchanged`，`status` 仍为 `succeeded/failed`。旧 `CAPABILITY_EXTERNAL_DUPLICATE` 拒绝分支删除，不保留双路径。 |
+| GET | `/api/v1/admin/capabilities/external/connectors/modelscope/search` | **目标**：后端代理搜索魔搭 MCP 广场，返回 `icon_key`、发布者、连接配置可用性、EnvSchema 键、算子数、许可与已存在标记；条目附 `call_count`（上游 CallVolume，缺省 0；2026-12-02 目录行元信息登记）。**图标（2026-12-04 D1）**：同技能搜索——逐条下载 `FromSiteIcon`→注册本地资产→回本地 `icon_key`，失败不阻断、响应不含远程地址。 |
 | GET | `/api/v1/admin/capabilities/external/connectors/modelscope/preview` | **目标**：按 `publisher` 返回 Readme 与权威 stdio 配置摘要；前端渲染前必须净化 |
-| POST | `/api/v1/admin/capabilities/external/connectors/modelscope/import` | **目标**：批量导入 MCP 连接器，`Idempotency-Key` 必填，单批 ≤20；请求只含 `publisher/display_name/env_keys` 等非敏感元数据，服务端生成 `env_key_refs`，逐项返回结果，默认落草稿。body 增 `categories`（批次单选分类，整批先校验再对成功项落库；2026-12-02） |
-| POST | `/api/v1/admin/capabilities/import/mcp` | **目标**：手动注册 MCP，`Idempotency-Key` 必填；只接收命令/URL/参数/权限与环境变量键名；生成 `key_ref` 清单，不接收凭证值。body 增 `categories`（批次单选分类，校验口径同技能同步；2026-12-02）；body 增认证声明 `auth_type`（none/bearer/custom-header，oauth2 置灰预留）与键元数据（header/env 名、description、isRequired、isSecret；D9）；`env_key_refs/headers_key_refs` 落 name→key_ref 映射（§3.10 纠错） |
+| POST | `/api/v1/admin/capabilities/external/connectors/modelscope/import` | **目标**：批量导入 MCP 连接器，`Idempotency-Key` 必填，单批 ≤20；请求只含 `publisher/display_name/env_keys` 等非敏感元数据，服务端生成 `env_key_refs`，逐项返回结果，默认落草稿。body 增 `categories`（批次单选分类，整批先校验再对成功项落库；2026-12-02）。**重复导入语义（2026-12-04 D2）**：同来源已存在时刷新元数据（上游图标非空才更新；展示名/分类不动），结果 `result`∈`created/refreshed/unchanged`，不再报 `CAPABILITY_EXTERNAL_DUPLICATE`。 |
+| POST | `/api/v1/admin/capabilities/import/mcp` | **目标**：手动注册 MCP，`Idempotency-Key` 必填；只接收命令/URL/参数/权限与环境变量键名；生成 `key_ref` 清单，不接收凭证值。body 增 `categories`（批次单选分类，校验口径同技能同步；2026-12-02）；body 增认证声明 `auth_type`（none/bearer/custom-header，oauth2 置灰预留）与键元数据（header/env 名、description、isRequired、isSecret；D9）；`env_key_refs/headers_key_refs` 落 name→key_ref 映射（§3.10 纠错）。body 增可选 `icon_key`（2026-12-04 R4：随注册一次保存，须命中本地注册表；空/缺省＝无图标）。 |
 | POST | `/api/v1/admin/capabilities/import/openapi` | **目标且阻塞**：内核当前只支持 MCP `stdio/http`，须先补 OpenAPI 连接器适配与制品契约，未满足前管理端不得开放可点击入口 |
 | GET | `/api/v1/admin/capability-categories?appliesTo=` | 分类字典读面（仅 published；侧栏与表单选择器消费；2026-12-02 登记） |
 | GET | `/api/v1/admin/capability-categories/manage` | 字典维护读面（全量含 unpublished＋referenceCount；平台运营专属） |
 | POST/PUT/DELETE | `/api/v1/admin/capability-categories`、`/{code}` | 字典新建/编辑（code 不可改）/逻辑下架；写面 operator 鉴权＋审计 |
 | POST | `/api/v1/admin/capability-categories/{code}/restore` | 字典恢复 |
 | POST | `/api/v1/admin/capabilities/plugins/upload` | 插件两阶段之一：multipart zip→扫描解析预览＋暂存 `staging/{uuid}.zip`，**不落库**；回 `staging_key/parse_result/existing_capability` |
-| POST | `/api/v1/admin/capabilities/plugins/confirm` | 插件两阶段之二：`staging_key/publisher/category_code?/display_name?/summary?`→建能力＋draft 版本（复用扫描/签名链路）→删暂存；同版本拒 `CAPABILITY_VERSION_EXISTS`（不覆盖线上） |
-| POST | `/api/v1/admin/capabilities/skills/draft` | 技能草稿创建：`skill_md_raw?/display_name?/category_code?`；空白生成占位 frontmatter；建能力＋草稿工作区 |
-| POST | `/api/v1/admin/capabilities/skills/import-zip` | 技能 zip 导入：multipart file＋category_code；≤100MB、剥共同顶层包装目录、必含 frontmatter 开头 SKILL.md；建草稿工作区不建版本 |
+| POST | `/api/v1/admin/capabilities/plugins/confirm` | 插件两阶段之二：`staging_key/publisher/category_code?/display_name?/summary?`→建能力＋draft 版本（复用扫描/签名链路）→删暂存；同版本拒 `CAPABILITY_VERSION_EXISTS`（不覆盖线上）。body 增可选 `icon_key`（2026-12-04 R4）：新建能力随确认一次写入；既有能力携带即改（空串＝清除，缺省＝不变），须命中本地注册表。 |
+| POST | `/api/v1/admin/capabilities/skills/draft` | 技能草稿创建：`skill_md_raw?/display_name?/category_code?/icon_key?`；空白生成占位 frontmatter；建能力＋草稿工作区；`icon_key` 随创建一次写入（可选，须命中本地注册表）。 |
+| POST | `/api/v1/admin/capabilities/skills/import-zip` | 技能 zip 导入：multipart file＋category_code＋可选 icon_key；≤100MB、剥共同顶层包装目录、必含 frontmatter 开头 SKILL.md；建草稿工作区不建版本；`icon_key` 随导入一次写入。 |
 | GET/POST/PUT/DELETE | `/api/v1/admin/capabilities/{id}/draft/files…` | 草稿文件树/读/写/建/删；仅草稿态（published 须先 revert）；路径越界与扩展名白名单校验 |
 | POST | `/api/v1/admin/capabilities/{id}/draft/revert` | published→草稿基线：解最新 published 版本制品回工作区 |
 | POST | `/api/v1/admin/capabilities/{id}/draft/publish` | `version/changelog?`：读工作区→建包→扫描→签名→draft 版本→发布→清草稿；SemVer 严格递增；扫描/签名失败不清草稿 |
@@ -1806,7 +1821,13 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 >
 > **能力包唯一契约**：zip 根清单为 `capability.json`，必填 `capability_id/kind/version/display_name`，可选 `icon_key/source/permissions`；入口文件按 §3.3.1。`business_capability_version.manifest` 列存该清单的规范化 JSON，API 字段名为 `capability_json`。不再接受 `manifest.json` 作为第二清单。
 >
-> **图标与来源**：`icon_key` 只命中本地图标注册表（动态表 `business_capability_icon`，V15），禁远程 URL；卡片图标解析顺序为 能力级 `icon_key` → 版本 `capability_json.icon_key` → 已知发布者品牌图标 → 类型默认图标（2026-12-02 D1/D5，禁文字图标）。来源真源为能力级 `source_type/source_external_id/source_url/source_license/upstream_version/last_synced_at`，`(source_type,source_external_id)` 唯一；`(kind,publisher,display_name)` 唯一，重复导入拒绝覆盖。
+> **SkillHub 身份键与图标映射（2026-12-04 D-2）**：SkillHub 条目的 `external_id` 统一取上游 `namespace.canonicalName`（`@handle/slug`），用于图标映射键、`exists`/去重、同步定位与能力级 `source_external_id`；slug 仅用于召回/展示，不唯一。下载地址以 `slug={canonicalName}&source=dsh` 调用（上游接受 canonicalName）；预览/图标召回按 publicSlug 分页检索并匹配 canonicalName（最多 5 页）。开发期未发布口径：不做 slug 旧键双读、别名或迁移；dev 库既有 slug 行为历史残留，不删不迁。ModelScope 技能与 MCP 的 `external_id` 本已唯一，不变。
+>
+> **同步图标规范化（2026-12-04 D-1）**：搜索/同步 ingestion 与上传限额分离——上游栅格图标超过 512KB 或单边 >1024px 时，先以 Hutool `ImgUtil` 缩放并重编码为长边 ≤512px 且 ≤512KB（仍超体积/损坏/非图片才回退 null）；SVG 上游不做栅格化，仍走既有严格白名单校验。取图失败日志为 `warn`（含 source/externalId/原因）；队列满与 8s 批量超时回退同样 `warn`。上传面仍严格按 512KB/1024px 拒绝。
+>
+> **图标与来源**：`icon_key` 只命中本地图标注册表（动态表 `business_capability_icon`，V15），禁远程 URL；卡片图标解析顺序为 能力级 `icon_key` → 版本 `capability_json.icon_key` → 已知发布者品牌图标 → 类型默认图标（2026-12-02 D1/D5，禁文字图标）。**四类默认图标（2026-12-04 D3）**＝两端内置静态 SVG 资产（插件/技能/MCP 连接器/OpenAPI 连接器，不经上传校验链路）；判定口径：`source_type=openapi` → OpenAPI 图标，其余 connector → MCP 图标；连接器 Tab 用 MCP 图标。来源真源为能力级 `source_type/source_external_id/source_url/source_license/upstream_version/last_synced_at`，`(source_type,source_external_id)` 唯一；`(kind,publisher,display_name)` 唯一，重复导入拒绝覆盖。目录条目图标另登记于 `business_capability_external_icon`（V16）：搜索时取图登记、导入复用，保留口径见 §2.7.1 V16 注释。
+>
+> **图标保存时机（2026-12-04 R4）**：表单内选择图标只生成本地对象 URL 预览；保存时先上传注册资产再随创建/导入/confirm/编辑信息请求提交 `icon_key`，取消表单不产生资产。上传失败停留在表单并可见报错，不得静默丢弃图标或留下「已创建但无图标」的能力；创建请求失败时已注册的图标资产不回滚（无删除端点，按无引用资产保留）。服务端隐藏约束（栅格单边 ≤1024px、SVG 白名单）以 `CAPABILITY_ICON_UPLOAD_INVALID` 的可读 `detail` 返回，前端在控件附近呈现并保留原图标。
 >
 > **凭证边界**：平台运营端只管理插件、技能、连接器及其非敏感配置；连接器密钥全部走客户端 OS 钥匙串。同步/导入请求、`capability.json`、响应、日志与审计均不得包含凭证值，只允许 `env_key_refs/headers_key_refs`。key_ref 格式与授权生命周期见 §3.10；客户端钥匙串桥未完成前，连接器第三方入口保持 blocker。
 >
@@ -1820,7 +1841,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 >
 > **幂等与结果**：同步/导入请求必须携带 `Idempotency-Key`，服务端按“操作者 + key”写入 `business_capability_import_request`。请求哈希为去除 `Idempotency-Key` 后的规范化 JSON 的 SHA-256：对象键按字典序、数组保序、UTF-8、无空白；请求体不得含凭证值。同 key 同请求哈希返回首次结果；同 key 不同哈希返回 `CAPABILITY_IDEMPOTENCY_CONFLICT`；处理中重复请求返回 `CAPABILITY_IMPORT_IN_PROGRESS`。逐项独立事务，单项失败不中断整批；响应逐项给出 `success/error/warning`，已成功草稿按真实状态保留。
 
-错误码（能力管理域，本节唯一登记）：`CAPABILITY_MANIFEST_MISSING`（制品缺 `capability.json`）、`CAPABILITY_MANIFEST_INVALID`（`capability.json` 字段非法或入口文件缺失）、`CAPABILITY_SYMLINK_FOUND`（制品含符号链接）、`CAPABILITY_VERSION_EXISTS`（同版本重复发布，版本不可变）、`CAPABILITY_NOT_FOUND`（能力或版本不存在/未发布）、`CAPABILITY_ICON_KEY_INVALID`（图标键不在本地注册表）、`CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE`（第三方来源不可用）、`CAPABILITY_EXTERNAL_ITEM_NOT_FOUND`（第三方条目不存在）、`CAPABILITY_EXTERNAL_ITEM_UNSUPPORTED`（条目缺可导入连接配置或形态不受支持）、`CAPABILITY_EXTERNAL_DUPLICATE`（来源条目或名称已存在）、`CAPABILITY_EXTERNAL_IMPORT_FAILED`（单项导入失败，detail 给脱敏原因）、`CAPABILITY_CONNECTOR_CONFIG_INVALID`（连接器非敏感配置非法）、`CAPABILITY_IDEMPOTENCY_CONFLICT`（同一幂等键对应不同请求哈希）、`CAPABILITY_IMPORT_IN_PROGRESS`（同一幂等请求仍在处理中）、`CAPABILITY_CATEGORY_INVALID`（分类非法：多选/不存在/未发布/appliesTo 不覆盖，存量持有豁免）、`CAPABILITY_STAGING_NOT_FOUND`（插件暂存制品不存在或已消费）、`CAPABILITY_DRAFT_NOT_FOUND`（技能草稿工作区不存在）、`CAPABILITY_DRAFT_PATH_INVALID`（草稿文件路径越界或扩展名不在白名单）、`CAPABILITY_DRAFT_STATE_INVALID`（草稿态不符：published 未 revert 即编辑/非草稿即发布）、`CAPABILITY_SKILL_MD_INVALID`（SKILL.md 缺 frontmatter 或 name 非法）、`CAPABILITY_DELETE_STATE_INVALID`（能力含 published 版本未下架即删，409）、`CAPABILITY_ICON_UPLOAD_INVALID`（图标类型/尺寸/体积非法，400）。
+错误码（能力管理域，本节唯一登记）：`CAPABILITY_MANIFEST_MISSING`（制品缺 `capability.json`）、`CAPABILITY_MANIFEST_INVALID`（`capability.json` 字段非法或入口文件缺失）、`CAPABILITY_SYMLINK_FOUND`（制品含符号链接）、`CAPABILITY_VERSION_EXISTS`（同版本重复发布，版本不可变）、`CAPABILITY_NOT_FOUND`（能力或版本不存在/未发布）、`CAPABILITY_ICON_KEY_INVALID`（图标键不在本地注册表）、`CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE`（第三方来源不可用）、`CAPABILITY_EXTERNAL_ITEM_NOT_FOUND`（第三方条目不存在）、`CAPABILITY_EXTERNAL_ITEM_UNSUPPORTED`（条目缺可导入连接配置或形态不受支持）、`CAPABILITY_EXTERNAL_DUPLICATE`（名称已存在：`(kind,publisher,display_name)` 唯一冲突；同来源条目重复同步自 2026-12-04 起按更新/刷新处理，不再返回本码）、`CAPABILITY_EXTERNAL_IMPORT_FAILED`（单项导入失败，detail 给脱敏原因）、`CAPABILITY_CONNECTOR_CONFIG_INVALID`（连接器非敏感配置非法）、`CAPABILITY_IDEMPOTENCY_CONFLICT`（同一幂等键对应不同请求哈希）、`CAPABILITY_IMPORT_IN_PROGRESS`（同一幂等请求仍在处理中）、`CAPABILITY_CATEGORY_INVALID`（分类非法：多选/不存在/未发布/appliesTo 不覆盖，存量持有豁免）、`CAPABILITY_STAGING_NOT_FOUND`（插件暂存制品不存在或已消费）、`CAPABILITY_DRAFT_NOT_FOUND`（技能草稿工作区不存在）、`CAPABILITY_DRAFT_PATH_INVALID`（草稿文件路径越界或扩展名不在白名单）、`CAPABILITY_DRAFT_STATE_INVALID`（草稿态不符：published 未 revert 即编辑/非草稿即发布）、`CAPABILITY_SKILL_MD_INVALID`（SKILL.md 缺 frontmatter 或 name 非法）、`CAPABILITY_DELETE_STATE_INVALID`（能力含 published 版本未下架即删，409）、`CAPABILITY_ICON_UPLOAD_INVALID`（图标类型/尺寸/体积非法，400）。
 
 ## 3.18 内核本地端点登记（能力安装域；2026-11-23 阶段 5 Q-2 裁定登记——D-3 闭环）
 

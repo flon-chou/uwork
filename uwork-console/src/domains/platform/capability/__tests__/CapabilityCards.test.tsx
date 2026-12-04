@@ -83,7 +83,7 @@ describe('CapabilityCards', () => {
     // 资产读取面无资产时回退类型默认图标：不出现远程 <img>、无首字符文字
     expect(tile!.querySelector('img')).toBeNull();
     expect(tile!.textContent).toBe('');
-    expect(tile!.querySelector('.anticon')).not.toBeNull();
+    expect(tile!.querySelector('svg[data-capability-icon]')).not.toBeNull();
   });
 
   it('卡片层次＝图标砖→标题按钮→标签行→两行描述→元信息/操作', () => {

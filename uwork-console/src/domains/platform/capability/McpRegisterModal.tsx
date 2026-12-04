@@ -1,13 +1,12 @@
 import {App, Button, Flex, Form, Input, Modal, theme, type GlobalToken} from 'antd';
 import {useState, type CSSProperties, type ReactNode} from 'react';
-import {
-  capabilityErrorText,
-  importManualMcp,
-  listCapabilities,
-  updateCapabilityInfo,
-} from '@/api/catalog';
+import {capabilityErrorText, importManualMcp} from '@/api/catalog';
 import {formatApiError} from '@/api/http';
-import CapabilityIconPicker from '@/components/capability/CapabilityIconPicker';
+import CapabilityIconPicker, {
+  EMPTY_ICON_SELECTION,
+  resolveIconSelection,
+  type CapabilityIconSelection,
+} from '@/components/capability/CapabilityIconPicker';
 import CategorySelect from '@/components/capability/CategorySelect';
 import CredentialKeyEditor, {
   type AuthType,
@@ -26,7 +25,8 @@ import '@/theme/market.css';
  * 认证声明（D9；B-4）：auth_type=none/bearer/custom-header（oauth2 置灰预留）＋键元数据
  * （header/env 名、description、isRequired、isSecret）；key_ref 由服务端按 C1 契约生成映射。
  * 只登记命令、URL、参数与密钥键名/元数据——粘贴 JSON 里出现的密钥值一律丢弃，平台不收集、不存储、不回显。
- * 图标（D4）：可选上传，创建成功后经编辑信息端点写入 icon_key。
+ * 图标（2026-12-04 R1/R4）：内嵌基本信息区（图标＋名称同排），随注册请求一次保存（保存时才上传注册），
+ * 不再创建后二次 PUT 或先查现值。
  * 版式（2026-12-02 L-B）：市场 recipe 弹窗表面＋分区卡＋底部操作条右对齐。
  */
 
@@ -216,7 +216,8 @@ export default function McpRegisterModal({
   const [transport, setTransport] = useState<'stdio' | 'http'>('stdio');
   const [authType, setAuthType] = useState<AuthType>('none');
   const [credentialKeys, setCredentialKeys] = useState<CredentialKeyDraft[]>([]);
-  const [iconKey, setIconKey] = useState<string | null>(null);
+  const [iconSelection, setIconSelection] =
+    useState<CapabilityIconSelection>(EMPTY_ICON_SELECTION);
   const [busy, setBusy] = useState(false);
 
   const reset = () => {
@@ -225,7 +226,7 @@ export default function McpRegisterModal({
     setTransport('stdio');
     setAuthType('none');
     setCredentialKeys([]);
-    setIconKey(null);
+    setIconSelection(EMPTY_ICON_SELECTION);
   };
 
   const closeAndReset = () => {
@@ -254,9 +255,12 @@ export default function McpRegisterModal({
   ) => {
     setBusy(true);
     try {
+      // R4：保存时才注册图标；注册失败停留表单并可见（不创建无图标能力）
+      const iconKey = await resolveIconSelection(null, iconSelection);
       const outcome = await importManualMcp(
         {
           ...declaration,
+          icon_key: iconKey ?? '',
           // 分类单选（§3.17；空＝未分类由服务端落 null）
           categories: categoryCode ? [categoryCode] : [],
         },
@@ -267,32 +271,6 @@ export default function McpRegisterModal({
         message.error(capabilityErrorText(row.error_code, row.error));
         return;
       }
-      // 图标（D4）：创建成功后经编辑信息端点写入（失败不吞掉已成功的草稿）
-      if (iconKey && row?.capability_id) {
-        try {
-          // m2：回传**当前**展示字段——新建 MCP 的摘要由服务端生成（MCP 连接器（…）），
-          // 不能以空串覆盖；分类以创建参数兜底
-          const current = await currentDisplayFields(
-            row.capability_id, declaration.display_name);
-          if (current === null) {
-            // m2：现值查询失败/未命中——跳过图标更新（绝不传空摘要覆盖服务端生成值），
-            // 明确告警由用户稍后在能力编辑中补设图标
-            message.warning(
-              '连接器草稿已创建，但图标未写入：未能读取当前展示信息（摘要/分类），'
-              + '请稍后在能力编辑中重新设置图标');
-          } else {
-            await updateCapabilityInfo(row.capability_id, {
-              display_name: declaration.display_name,
-              summary: current.summary ?? '',
-              category_code: current.category_code ?? categoryCode ?? '',
-              icon_key: iconKey,
-            });
-          }
-        } catch (cause) {
-          const failure = formatApiError(cause, '图标写入失败');
-          message.warning(`连接器草稿已创建，但图标写入失败：${failure.detail}`);
-        }
-      }
       message.success('MCP 连接器草稿已创建（只登记键名；密钥值走客户端钥匙串）');
       closeAndReset();
     } catch (cause) {
@@ -302,21 +280,6 @@ export default function McpRegisterModal({
       setBusy(false);
     }
   };
-
-  /** 新建后的当前展示字段（m2：图标写入需回传现值，避免清空服务端生成的摘要/分类）。 */
-async function currentDisplayFields(
-  capabilityId: string,
-  displayName: string,
-): Promise<{summary?: string | null; category_code?: string | null} | null> {
-  try {
-    const list = await listCapabilities('connector', undefined, 0, 50, {
-      keyword: displayName.trim(),
-    });
-    return list.items.find(item => item.capability_id === capabilityId) ?? null;
-  } catch {
-    return null;
-  }
-}
 
 /** 当前键集校验（stdio=env 且 auth none；http 按认证方式）。 */
   const currentKeysError = () => validateCredentialKeys(
@@ -487,6 +450,29 @@ async function currentDisplayFields(
           </div>
         </section>
 
+        <section style={sectionCard(token)}>
+          <SectionTitle>基本信息</SectionTitle>
+          <Flex align="flex-start" gap={token.marginMD} style={{marginTop: token.marginSM}}>
+            <CapabilityIconPicker
+              value={null}
+              kind="connector"
+              sourceType="mcp"
+              onChange={setIconSelection}
+              disabled={busy}
+              busy={busy}
+              label="图标"
+            />
+            <Form.Item
+              name="display_name"
+              label={inputMode === 'json' ? '名称（留空取 mcpServers 键名）' : '名称'}
+              rules={inputMode === 'form'
+                ? [{required: true, message: '请输入名称'}] : []}
+              style={{flex: 1, marginBottom: 0}}>
+              <Input />
+            </Form.Item>
+          </Flex>
+        </section>
+
         {inputMode === 'json' ? (
           <section style={sectionCard(token)}>
             <SectionTitle>JSON 配置</SectionTitle>
@@ -514,9 +500,6 @@ async function currentDisplayFields(
                 style={{fontFamily: 'monospace'}}
               />
             </Form.Item>
-            <Form.Item name="display_name" label="名称（留空取 mcpServers 键名）" style={{marginBottom: 0}}>
-              <Input />
-            </Form.Item>
           </section>
         ) : (
           <section style={sectionCard(token)}>
@@ -536,12 +519,6 @@ async function currentDisplayFields(
                 options={[{label: 'stdio', value: 'stdio'}, {label: 'http', value: 'http'}]}
               />
             </div>
-            <Form.Item
-              name="display_name"
-              label="名称"
-              rules={[{required: true, message: '请输入名称'}]}>
-              <Input />
-            </Form.Item>
             {transport === 'stdio' ? (
               <>
                 <Form.Item
@@ -620,18 +597,6 @@ async function currentDisplayFields(
             )}
           </section>
         )}
-
-        <section style={sectionCard(token)}>
-          <SectionTitle>图标（可选）</SectionTitle>
-          <div style={{marginTop: token.marginSM}}>
-            <CapabilityIconPicker
-              value={iconKey}
-              kind="connector"
-              onChange={setIconKey}
-              disabled={busy}
-            />
-          </div>
-        </section>
 
         <section style={{...sectionCard(token), marginBottom: 0}}>
           <SectionTitle>分类</SectionTitle>

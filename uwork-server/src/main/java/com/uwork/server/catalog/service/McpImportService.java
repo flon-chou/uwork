@@ -33,6 +33,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * credential_keys[] 携 header/env 名、description、isRequired、isSecret、prefix 元数据。
  * 批次分类（2026-12-02）：请求体 categories 单选；整批先校验（字典存在＋published＋appliesTo 覆盖），
  * 通过后仅对成功项落 business_capability.category_code。
+ * 图标与重复导入（2026-12-04 D1/D2）：搜索逐条下载 FromSiteIcon 登记本地资产（V16 映射去重）；
+ * 导入优先复用已登记键；同来源已存在不拒绝——仅刷新元数据（图标/最近同步时间），展示字段与连接声明不变；
+ * 手动注册支持随请求提交 icon_key（R4）。逐项结果 result∈created/refreshed/unchanged。
  */
 @Service
 public class McpImportService {
@@ -57,7 +60,7 @@ public class McpImportService {
     private final AuditPort audit;
     private final ClockHolder clock;
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
-    private final CapabilityIconService icons;
+    private final ExternalIconService externalIcons;
     private final SourceHttpClient sourceHttp;
 
     public McpImportService(
@@ -71,7 +74,7 @@ public class McpImportService {
             AuditPort audit,
             ClockHolder clock,
             org.springframework.jdbc.core.JdbcTemplate jdbc,
-            CapabilityIconService icons,
+            ExternalIconService externalIcons,
             SourceHttpClient sourceHttp) {
         this.gateway = gateway;
         this.capabilities = capabilities;
@@ -83,21 +86,31 @@ public class McpImportService {
         this.audit = audit;
         this.clock = clock;
         this.jdbc = jdbc;
-        this.icons = icons;
+        this.externalIcons = externalIcons;
         this.sourceHttp = sourceHttp;
     }
 
-    /** 魔搭 MCP 广场搜索（hosted-only 标记 config_available=false，禁选）。 */
+    /**
+     * 魔搭 MCP 广场搜索（hosted-only 标记 config_available=false，禁选）。
+     * 图标（2026-12-04 D1）：逐条下载 FromSiteIcon→注册本地资产→回 icon_key；失败不阻断搜索。
+     */
     public CapabilityExternalDtos.ExternalMcpSearchResult search(String keyword, int page) {
         CapabilityExternalDtos.ExternalMcpSearchResult result = gateway.search(keyword, page);
+        Map<String, String> iconKeys = externalIcons.resolveForSearch(
+                "modelscope",
+                result.items().stream()
+                        .map(item -> new ExternalIconService.IconCandidate(
+                                "mcp/" + item.publisher(), item.icon_url()))
+                        .toList());
         List<CapabilityExternalDtos.ExternalMcpItem> annotated = new ArrayList<>();
         for (var item : result.items()) {
             annotated.add(new CapabilityExternalDtos.ExternalMcpItem(
                     item.publisher(), item.display_name(), item.summary(), item.license(),
-                    item.icon_key(), item.env_keys(), item.tool_count(), item.config_available(),
+                    iconKeys.getOrDefault("mcp/" + item.publisher(), item.icon_key()),
+                    item.env_keys(), item.tool_count(), item.config_available(),
                     capabilities.findCapabilityBySource("modelscope", "mcp/" + item.publisher())
                             .isPresent(),
-                    item.call_count()));
+                    item.call_count(), item.icon_url()));
         }
         return new CapabilityExternalDtos.ExternalMcpSearchResult(
                 result.keyword(), result.page(), result.total(), annotated);
@@ -147,8 +160,11 @@ public class McpImportService {
         }
         requireAuthType(request);
         String categoryCode = requireBatchCategory(request.get("categories"));
+        // 图标（2026-12-04 R4）：随注册一次保存；空/缺省＝无图标，非空须命中本地注册表
+        String iconKey = admin.requireOptionalIconKey(
+                request.get("icon_key") == null ? null : String.valueOf(request.get("icon_key")));
         return idempotency.execute(actorAccountId, idempotencyKey, "mcp",
-                request, () -> doImportManual(request, categoryCode), Map.class,
+                request, () -> doImportManual(request, categoryCode, iconKey), Map.class,
                 result -> overallStatus(result));
     }
 
@@ -213,6 +229,12 @@ public class McpImportService {
                 throw new ApiException(ApiError.CAPABILITY_EXTERNAL_IMPORT_FAILED,
                         HttpStatus.BAD_REQUEST, "publisher 必填");
             }
+            // 重复导入（2026-12-04 D2）：同来源已存在不再拒绝，只刷新元数据（图标），不改连接声明
+            java.util.Optional<CapabilityDO> existing =
+                    capabilities.findCapabilityBySource("modelscope", "mcp/" + publisher);
+            if (existing.isPresent()) {
+                return refreshModelScopeItem(existing.get(), publisher, row);
+            }
             // 权威配置回读：config 缺失或缺 command＝hosted-only，禁选
             ModelScopeMcpGateway.McpAuthorityConfig config = gateway.authorityConfig(publisher);
             // EnvSchema 键白名单：请求 env_keys 必须是上游声明的子集
@@ -230,20 +252,25 @@ public class McpImportService {
             String displayName = item.get("display_name") != null
                     && !String.valueOf(item.get("display_name")).isBlank()
                     ? String.valueOf(item.get("display_name")) : publisher;
-            // 图标（§1.5 B-5/D4）：只在此处**下载**（网络在事务外）；注册随建行事务（SEC2/m1）
+            // 图标（§1.5 B-5/D4；2026-12-04 D1）：搜索阶段已登记则复用，否则在此**下载**
+            // （网络在事务外）；注册随建行事务（SEC2/m1）
+            String cachedIconKey = externalIcons
+                    .findRegistered("modelscope", "mcp/" + publisher).orElse(null);
             byte[] iconBytes = null;
             String iconWarning = null;
-            try {
-                String iconUrl = gateway.iconUrl(publisher);
-                if (iconUrl == null || iconUrl.isBlank()) {
-                    iconWarning = "上游无图标字段，icon_key 缺省";
-                } else if (!CapabilitySyncService.isHttpUrl(iconUrl)) {
-                    iconWarning = "上游图标地址非法（仅接受 http(s)），icon_key 缺省";
-                } else {
-                    iconBytes = sourceHttp.getBytes(iconUrl);
+            if (cachedIconKey == null) {
+                try {
+                    String iconUrl = gateway.iconUrl(publisher);
+                    if (iconUrl == null || iconUrl.isBlank()) {
+                        iconWarning = "上游无图标字段，icon_key 缺省";
+                    } else if (!CapabilitySyncService.isHttpUrl(iconUrl)) {
+                        iconWarning = "上游图标地址非法（仅接受 http(s)），icon_key 缺省";
+                    } else {
+                        iconBytes = sourceHttp.getBytes(iconUrl);
+                    }
+                } catch (RuntimeException e) {
+                    iconWarning = "上游图标下载失败，icon_key 缺省：" + e.getMessage();
                 }
-            } catch (RuntimeException e) {
-                iconWarning = "上游图标下载失败，icon_key 缺省：" + e.getMessage();
             }
             java.util.concurrent.atomic.AtomicReference<String> registryWarning =
                     new java.util.concurrent.atomic.AtomicReference<>();
@@ -263,7 +290,7 @@ public class McpImportService {
             source.put("url", "https://www.modelscope.cn/mcps/" + publisher);
             registerConnector(capabilityId, "modelscope", displayName, source,
                     "modelscope", "mcp/" + publisher, "1.0.0", connectorManifest,
-                    iconBytes, categoryCode, registryWarning);
+                    iconBytes, cachedIconKey, categoryCode, registryWarning);
             if (iconWarning == null) {
                 iconWarning = registryWarning.get();
             }
@@ -277,6 +304,7 @@ public class McpImportService {
                             "env_keys", envKeys,
                             "key_refs", keyRefMap(capabilityId, credentialKeys)));
             Map<String, Object> succeeded = succeededRow(row, capabilityId, "1.0.0");
+            succeeded.put("result", "created");
             if (iconWarning != null) {
                 succeeded.put("warning", iconWarning);
             }
@@ -285,14 +313,83 @@ public class McpImportService {
             return failedRow(row, e.code(), e.getMessage());
         } catch (DuplicateKeyException e) {
             return failedRow(row, ApiError.CAPABILITY_EXTERNAL_DUPLICATE,
-                    "来源条目或名称已存在：" + publisher);
+                    "名称已存在（同类型/发布者/展示名唯一）：" + publisher);
         } catch (RuntimeException e) {
             return failedRow(row, ApiError.CAPABILITY_EXTERNAL_IMPORT_FAILED,
                     "导入失败：" + e.getMessage());
         }
     }
 
-    private Map<String, Object> doImportManual(Map<String, Object> request, String categoryCode) {
+    /**
+     * 已导入魔搭 MCP 的重复导入（D2）：不改连接声明与展示字段，仅刷新图标与最近同步时间；
+     * 上游无图/取图失败保留原图标。结果 refreshed/unchanged。
+     */
+    private Map<String, Object> refreshModelScopeItem(
+            CapabilityDO existing, String publisher, Map<String, Object> row) {
+        List<String> warnings = new ArrayList<>();
+        byte[] iconBytes = refreshPublisherIcon(publisher, warnings);
+        java.util.concurrent.atomic.AtomicReference<String> resolvedIconKey =
+                new java.util.concurrent.atomic.AtomicReference<>(existing.iconKey());
+        tx.execute(status -> {
+            String iconKey = existing.iconKey();
+            if (iconBytes != null) {
+                try {
+                    iconKey = externalIcons.refresh(
+                            "modelscope", "mcp/" + publisher, existing.iconKey(), iconBytes);
+                    resolvedIconKey.set(iconKey);
+                } catch (RuntimeException e) {
+                    // 上游图标非法/登记失败：保留原图标，仅 warning（不阻断刷新）
+                    warnings.add("上游图标登记失败，保留原图标：" + e.getMessage());
+                }
+            }
+            capabilities.updateCapabilitySyncMeta(
+                    existing.capabilityId(), iconBytes == null ? null : iconKey, null, null);
+            return null;
+        });
+        boolean iconChanged = iconBytes != null
+                && !java.util.Objects.equals(resolvedIconKey.get(), existing.iconKey());
+        row.put("status", "succeeded");
+        row.put("result", iconChanged ? "refreshed" : "unchanged");
+        row.put("capability_id", existing.capabilityId());
+        if (!warnings.isEmpty()) {
+            row.put("warning", String.join("；", warnings));
+        }
+        audit.write(
+                "admin.capability.external.mcp_refreshed",
+                "capability",
+                existing.capabilityId(),
+                null,
+                Map.of("source", "modelscope", "publisher", publisher,
+                        "result", iconChanged ? "refreshed" : "unchanged"));
+        return row;
+    }
+
+    /** 刷新用图标下载（事务外）：上游非空才更新；失败保留原图标（warning）。 */
+    private byte[] refreshPublisherIcon(String publisher, List<String> warnings) {
+        String iconUrl;
+        try {
+            iconUrl = gateway.iconUrl(publisher);
+        } catch (RuntimeException e) {
+            warnings.add("上游图标取址失败，保留原图标：" + e.getMessage());
+            return null;
+        }
+        if (iconUrl == null || iconUrl.isBlank()) {
+            return null;
+        }
+        if (!CapabilitySyncService.isHttpUrl(iconUrl)) {
+            warnings.add("上游图标地址非法（仅接受 http(s)），保留原图标");
+            return null;
+        }
+        try {
+            return sourceHttp.getBytes(iconUrl);
+        } catch (RuntimeException e) {
+            warnings.add("上游图标下载失败，保留原图标：" + e.getMessage());
+            return null;
+        }
+    }
+
+    private Map<String, Object> doImportManual(
+            Map<String, Object> request, String categoryCode, String iconKey) {
         List<Map<String, Object>> rows = new ArrayList<>();
         Map<String, Object> row = new LinkedHashMap<>();
         rows.add(row);
@@ -338,7 +435,7 @@ public class McpImportService {
             // 非空；来源归属只落 business_capability 行 source_type='mcp'，external_id 为 NULL）
             Map<String, Object> source = Map.of();
             registerConnector(capabilityId, "mcp", displayName, source,
-                    "mcp", null, "1.0.0", connectorManifest, null, categoryCode, null);
+                    "mcp", null, "1.0.0", connectorManifest, null, iconKey, categoryCode, null);
             audit.write(
                     "admin.capability.external.mcp_imported",
                     "capability",
@@ -349,6 +446,7 @@ public class McpImportService {
                             "header_keys", stdio ? List.of() : declared,
                             "key_refs", keyRefMap(capabilityId, credentialKeys)));
             succeededRow(row, capabilityId, "1.0.0");
+            row.put("result", "created");
         } catch (ApiException e) {
             failedRow(row, e.code(), e.getMessage());
         } catch (DuplicateKeyException e) {
@@ -373,15 +471,18 @@ public class McpImportService {
             String version,
             Map<String, Object> connectorManifest,
             byte[] iconBytes,
+            String presetIconKey,
             String categoryCode,
             java.util.concurrent.atomic.AtomicReference<String> iconWarning) {
         tx.execute(status -> {
             // m1：图标注册与能力建行同事务——回滚时图标行回滚、文件经事务同步器删除；
-            // 登记失败仅降级为 warning（图标可选），不阻断导入
-            String iconKey = null;
-            if (iconBytes != null) {
+            // 登记失败仅降级为 warning（图标可选），不阻断导入。
+            // presetIconKey：搜索阶段已登记键 / 手动注册随请求提交的 icon_key（不再重复注册）
+            String iconKey = presetIconKey;
+            if (iconKey == null && iconBytes != null) {
                 try {
-                    iconKey = icons.registerSynced(iconBytes);
+                    iconKey = externalIcons.registerImported(
+                            sourceType, sourceExternalId, iconBytes);
                 } catch (RuntimeException e) {
                     if (iconWarning != null) {
                         iconWarning.set("上游图标登记失败，icon_key 缺省：" + e.getMessage());

@@ -8,6 +8,7 @@ import {
   App,
   Button,
   Descriptions,
+  Flex,
   Form,
   Input,
   Modal,
@@ -26,6 +27,11 @@ import {
   type PluginExistingCapability,
   type PluginUploadStaging,
 } from '@/api/catalog';
+import CapabilityIconPicker, {
+  EMPTY_ICON_SELECTION,
+  resolveIconSelection,
+  type CapabilityIconSelection,
+} from '@/components/capability/CapabilityIconPicker';
 import CategorySelect from '@/components/capability/CategorySelect';
 import StatusTag from '@/components/StatusTag';
 import {PLUGIN_UPLOAD_MAX_BYTES, packDirectoryToZip} from './pluginDirectoryPack';
@@ -60,6 +66,8 @@ export default function PluginUploadModal({
   const [displayName, setDisplayName] = useState('');
   const [summary, setSummary] = useState('');
   const [categoryCode, setCategoryCode] = useState<string | null>(null);
+  const [iconSelection, setIconSelection] =
+    useState<CapabilityIconSelection>(EMPTY_ICON_SELECTION);
   const directoryInputRef = useRef<HTMLInputElement | null>(null);
 
   const resetAll = () => {
@@ -72,6 +80,7 @@ export default function PluginUploadModal({
     setDisplayName('');
     setSummary('');
     setCategoryCode(null);
+    setIconSelection(EMPTY_ICON_SELECTION);
   };
   const handleClose = () => {
     resetAll();
@@ -85,6 +94,7 @@ export default function PluginUploadModal({
     setDisplayName('');
     setSummary('');
     setCategoryCode(null);
+    setIconSelection(EMPTY_ICON_SELECTION);
     setStage('select');
   };
 
@@ -148,6 +158,9 @@ export default function PluginUploadModal({
     setBusy(true);
     setError(null);
     try {
+      // R4：保存时才注册图标；失败停留确认页并可见（不静默丢图标）
+      const iconKey = await resolveIconSelection(
+        existing?.icon_key ?? null, iconSelection);
       const result = await confirmPluginUpload({
         staging_key: staging.staging_key,
         publisher: publisher.trim(),
@@ -155,6 +168,8 @@ export default function PluginUploadModal({
         category_code: categoryCode ?? '',
         display_name: displayName.trim() || undefined,
         summary,
+        // 携带即改（空串＝清除）；沿用态未改动时回传原键
+        icon_key: iconKey ?? '',
       });
       message.success(
         result.replaced_draft_version
@@ -377,14 +392,30 @@ export default function PluginUploadModal({
                   onChange={event => setPublisher(event.target.value)}
                 />
               </Form.Item>
-              <Form.Item label="展示名称" style={{marginBottom: token.marginSM}}>
-                <Input
-                  value={displayName}
-                  maxLength={128}
-                  placeholder="已按包内清单预填，可修订"
-                  onChange={event => setDisplayName(event.target.value)}
+              <Flex align="flex-start" gap={token.marginMD} style={{marginBottom: token.marginSM}}>
+                <CapabilityIconPicker
+                  value={existing?.icon_key ?? null}
+                  kind="plugin"
+                  sourceType="plugin"
+                  onChange={setIconSelection}
+                  disabled={busy}
+                  busy={busy}
+                  label="图标"
                 />
-              </Form.Item>
+                <div style={{flex: 1, minWidth: 0}}>
+                  <div style={{color: 'var(--mk-text-secondary)', fontSize: token.fontSizeSM,
+                    marginBottom: token.marginXXS}}>
+                    展示名称
+                  </div>
+                  <Input
+                    aria-label="展示名称"
+                    value={displayName}
+                    maxLength={128}
+                    placeholder="已按包内清单预填，可修订"
+                    onChange={event => setDisplayName(event.target.value)}
+                  />
+                </div>
+              </Flex>
               <Form.Item label="摘要" style={{marginBottom: token.marginSM}}>
                 <Input.TextArea
                   value={summary}

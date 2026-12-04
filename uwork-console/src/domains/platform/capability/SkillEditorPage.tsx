@@ -450,7 +450,7 @@ export default function SkillEditorPage() {
           />
         )}
         {capabilityForInfo && (
-          <Tooltip title="编辑信息（摘要/分类）">
+          <Tooltip title="编辑信息（图标/描述/分类）">
             <Button
               type="text"
               icon={<EditOutlined />}

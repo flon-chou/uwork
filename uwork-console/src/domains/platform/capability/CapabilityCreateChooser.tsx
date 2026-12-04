@@ -6,17 +6,20 @@ import {
   StopOutlined,
   UploadOutlined,
 } from '@ant-design/icons';
-import {App, Button, Flex, Modal, theme} from 'antd';
+import {App, Button, Flex, Form, Input, Modal, theme} from 'antd';
 import {useState, type ReactNode} from 'react';
 import {useNavigate} from 'react-router';
 import {ApiRequestError} from '@/api/http';
 import {
   capabilityErrorText,
   createSkillDraft,
-  updateCapabilityInfo,
   type CapabilityKind,
 } from '@/api/catalog';
-import CapabilityIconPicker from '@/components/capability/CapabilityIconPicker';
+import CapabilityIconPicker, {
+  EMPTY_ICON_SELECTION,
+  resolveIconSelection,
+  type CapabilityIconSelection,
+} from '@/components/capability/CapabilityIconPicker';
 import MarketChip from '@/components/market/MarketChip';
 import {useThemeMode} from '@/theme/ThemeProvider';
 import {capabilityMeta} from './capabilityMeta';
@@ -62,14 +65,12 @@ export default function CapabilityCreateChooser({
 }) {
   const {token} = theme.useToken();
   const {resolved} = useThemeMode();
-  const {message} = App.useApp();
   const navigate = useNavigate();
   const meta = capabilityMeta(kind);
   const [pluginOpen, setPluginOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [externalMode, setExternalMode] = useState<ExternalModalMode | null>(null);
-  const [creatingBlank, setCreatingBlank] = useState(false);
-  const [iconKey, setIconKey] = useState<string | null>(null);
+  const [blankOpen, setBlankOpen] = useState(false);
 
   const closeExternal = () => {
     setExternalMode(null);
@@ -82,41 +83,10 @@ export default function CapabilityCreateChooser({
     setPluginOpen(true);
   };
 
-  /** 从空白创建：先建草稿工作区，再跳在线编辑器。 */
-  const createBlank = async () => {
-    if (creatingBlank) return;
-    setCreatingBlank(true);
-    try {
-      const created = await createSkillDraft({});
-      // 图标（D4/D5）：创建成功后经编辑信息端点写入；失败不阻断进入编辑器
-      if (iconKey) {
-        try {
-          await updateCapabilityInfo(created.capability_id, {
-            display_name: created.display_name,
-            summary: created.summary ?? '',
-            category_code: created.category_code ?? '',
-            icon_key: iconKey,
-          });
-        } catch (cause) {
-          message.warning(
-            `技能草稿已创建，但图标写入失败：${cause instanceof ApiRequestError
-              ? capabilityErrorText(cause.problem.code, cause.problem.detail)
-              : '请稍后重试'}`,
-          );
-        }
-        setIconKey(null);
-      }
-      onClose();
-      navigate(skillEditorPath(created.capability_id));
-    } catch (cause) {
-      message.error(
-        cause instanceof ApiRequestError
-          ? capabilityErrorText(cause.problem.code, cause.problem.detail)
-          : '创建草稿失败，请稍后重试',
-      );
-    } finally {
-      setCreatingBlank(false);
-    }
+  /** 从空白创建：先打开创建表单（图标＋展示名称），保存后才建草稿并进编辑器。 */
+  const openBlank = () => {
+    onClose();
+    setBlankOpen(true);
   };
 
   const openImport = () => {
@@ -141,7 +111,7 @@ export default function CapabilityCreateChooser({
             icon: <EditOutlined />,
             title: '从空白创建',
             description: '创建草稿后在在线编辑器填写 SKILL.md',
-            onClick: () => void createBlank(),
+            onClick: openBlank,
           },
           {
             key: 'import',
@@ -222,20 +192,6 @@ export default function CapabilityCreateChooser({
             boxShadow: token.boxShadowSecondary,
           },
         }}>
-        {kind === 'skill' && (
-          <div style={{marginBottom: token.marginMD}}>
-            <div style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM,
-              marginBottom: token.marginXS}}>
-              新技能图标（可选；从空白创建时应用）
-            </div>
-            <CapabilityIconPicker
-              value={iconKey}
-              kind="skill"
-              onChange={setIconKey}
-              disabled={creatingBlank}
-            />
-          </div>
-        )}
         <div
           style={{
             display: 'grid',
@@ -278,6 +234,15 @@ export default function CapabilityCreateChooser({
           ))}
         </div>
       </Modal>
+      <BlankSkillCreateModal
+        open={blankOpen}
+        onClose={() => setBlankOpen(false)}
+        onCreated={capabilityId => {
+          setBlankOpen(false);
+          onCreated();
+          navigate(skillEditorPath(capabilityId));
+        }}
+      />
       <PluginUploadModal
         open={pluginOpen}
         onClose={() => setPluginOpen(false)}
@@ -299,5 +264,123 @@ export default function CapabilityCreateChooser({
         <ExternalMarketModal mode={externalMode} open onClose={closeExternal} />
       )}
     </>
+  );
+}
+
+/**
+ * 从空白创建技能的表单（2026-12-04 R1/R4）：图标内嵌基本信息区，随创建请求一次保存；
+ * 展示名称留空时由服务端生成占位名（编辑器内可改）。
+ */
+function BlankSkillCreateModal({
+  open,
+  onClose,
+  onCreated,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onCreated: (capabilityId: string) => void;
+}) {
+  const {token} = theme.useToken();
+  const {resolved} = useThemeMode();
+  const {message} = App.useApp();
+  const [displayName, setDisplayName] = useState('');
+  const [iconSelection, setIconSelection] =
+    useState<CapabilityIconSelection>(EMPTY_ICON_SELECTION);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const reset = () => {
+    setDisplayName('');
+    setIconSelection(EMPTY_ICON_SELECTION);
+    setError(null);
+    setBusy(false);
+  };
+
+  const close = () => {
+    if (busy) return;
+    reset();
+    onClose();
+  };
+
+  const submit = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      // R4：保存时才注册图标；上传失败停留表单并可见
+      const iconKey = await resolveIconSelection(null, iconSelection);
+      const created = await createSkillDraft({
+        display_name: displayName.trim() || undefined,
+        icon_key: iconKey,
+      });
+      message.success('技能草稿已创建');
+      reset();
+      onCreated(created.capability_id);
+    } catch (cause) {
+      setError(
+        cause instanceof ApiRequestError
+          ? capabilityErrorText(cause.problem.code, cause.problem.detail)
+          : '创建草稿失败，请稍后重试',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      title="从空白创建技能"
+      onCancel={close}
+      width={520}
+      destroyOnHidden
+      centered
+      modalRender={node => <div data-mk-theme={resolved}>{node}</div>}
+      styles={{
+        container: {
+          background: 'var(--mk-bg-elevated)',
+          border: '1px solid var(--mk-border-default)',
+          boxShadow: token.boxShadowSecondary,
+        },
+      }}
+      footer={(
+        <Flex justify="flex-end" gap={token.marginSM}>
+          <Button onClick={close} disabled={busy}>取消</Button>
+          <Button type="primary" loading={busy} onClick={() => void submit()}>
+            创建并进入编辑器
+          </Button>
+        </Flex>
+      )}>
+      <Flex align="flex-start" gap={token.marginMD}>
+        <CapabilityIconPicker
+          value={null}
+          kind="skill"
+          sourceType="skill"
+          onChange={setIconSelection}
+          disabled={busy}
+          busy={busy}
+          label="图标"
+        />
+        <div style={{flex: 1, minWidth: 0}}>
+          <div style={{color: 'var(--mk-text-secondary)', fontSize: token.fontSizeSM,
+            marginBottom: token.marginXXS}}>
+            展示名称
+          </div>
+          <Input
+            aria-label="展示名称"
+            value={displayName}
+            maxLength={128}
+            placeholder="未命名技能（可稍后在编辑器中修改）"
+            onChange={event => setDisplayName(event.target.value)}
+          />
+        </div>
+      </Flex>
+      {error && (
+        <div role="alert" style={{marginTop: token.marginMD, color: token.colorError,
+          fontSize: token.fontSizeSM}}>
+          {error}
+        </div>
+      )}
+    </Modal>
   );
 }

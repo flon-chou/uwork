@@ -292,6 +292,49 @@ public class CapabilityRepository {
                 sourceType));
     }
 
+    /**
+     * 第三方条目图标登记读取（V16；搜索/导入复用同一映射）。
+     * source_type 取来源标识（skillhub/modelscope），external_id 为上游条目标识。
+     */
+    public Optional<String> findExternalIcon(String sourceType, String externalId) {
+        return jdbc.query(
+                        "SELECT icon_key FROM business_capability_external_icon"
+                                + " WHERE source_type = ? AND external_id = ?",
+                        (rs, i) -> rs.getString("icon_key"),
+                        sourceType,
+                        externalId)
+                .stream()
+                .findFirst();
+    }
+
+    /** 第三方条目图标登记写入（V16；同 source+external_id 以最新注册键覆盖）。 */
+    public int upsertExternalIcon(String sourceType, String externalId, String iconKey) {
+        return jdbc.update(
+                "INSERT INTO business_capability_external_icon (source_type, external_id, icon_key)"
+                        + " VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE icon_key = VALUES(icon_key)",
+                sourceType,
+                externalId,
+                iconKey);
+    }
+
+    /**
+     * 重复同步的元数据刷新（§3.17 2026-12-04 D2）：空值保持原列，最近同步时间恒更新；
+     * 展示字段（display_name/summary/category_code）不在本更新面（运营维护值不被覆盖）。
+     */
+    public int updateCapabilitySyncMeta(
+            String capabilityId, String iconKey, String sourceLicense, String upstreamVersion) {
+        return jdbc.update(
+                "UPDATE business_capability SET"
+                        + " icon_key = COALESCE(?, icon_key),"
+                        + " source_license = COALESCE(?, source_license),"
+                        + " upstream_version = COALESCE(?, upstream_version),"
+                        + " last_synced_at = NOW(6) WHERE capability_id = ?",
+                iconKey,
+                sourceLicense,
+                upstreamVersion,
+                capabilityId);
+    }
+
     public int updateCapabilityStatus(String capabilityId, String status) {
         return jdbc.update(
                 "UPDATE business_capability SET status = ? WHERE capability_id = ?", status, capabilityId);

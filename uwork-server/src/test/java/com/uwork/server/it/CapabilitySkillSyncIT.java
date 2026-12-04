@@ -37,10 +37,11 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * 技能第三方同步 IT（§3.17 真实上游契约；本地假上游，不调用真实外部服务）：
- * 搜索映射（远程 iconUrl 不回传，icon_key 为 null）；同步落 draft＋来源/许可；
+ * 搜索映射（external_id＝namespace.canonicalName，远程 iconUrl 不回传）；同步落 draft＋来源/许可；
  * 图标下载落本地注册表并写 capability.json.icon_key 与能力级 icon_key（D4）；
+ * 超限上游图先规范化（长边 ≤512px、≤512KB）再登记（D-1）；
  * 上游资源保留入包（D8）；图标缺失/下载失败仅 warning 不阻断；无版本回退 1.0.0；
- * 非法非空版本拒绝；幂等重放返回首次结果；同来源重复拒绝；部分失败不中断。
+ * 非法非空版本拒绝；幂等重放返回首次结果；同来源重复刷新；部分失败不中断。
  */
 @Tag("it")
 @SpringBootTest
@@ -73,6 +74,7 @@ class CapabilitySkillSyncIT extends ItBase {
         jdbc.update("DELETE FROM business_capability_version");
         jdbc.update("DELETE FROM business_capability");
         jdbc.update("DELETE FROM business_capability_icon");
+        jdbc.update("DELETE FROM business_capability_external_icon");
         operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "sync-op@example.com");
     }
 
@@ -82,12 +84,14 @@ class CapabilitySkillSyncIT extends ItBase {
             server.createContext("/api/skills", exchange -> {
                 String query = exchange.getRequestURI().getQuery() == null
                         ? "" : exchange.getRequestURI().getQuery();
-                byte[] body = ("{\"code\":0,\"message\":\"ok\",\"data\":{\"total\":5,\"skills\":["
+                byte[] body = ("{\"code\":0,\"message\":\"ok\",\"data\":{\"total\":6,\"skills\":["
                         + entry("demo-skill", "同步演示技能", "1.2.3", "cdn/demo.png", 42)
                         + "," + entry("noicon-skill", "无图标技能", "1.0.0", null, 1)
                         + "," + entry("badicon-skill", "坏图标技能", "1.0.0", "cdn/missing.png", 2)
                         + "," + entry("fallback-skill", "回退技能", "", null, 3)
                         + "," + entry("badver-skill", "坏版本技能", "abc", null, 4)
+                        + "," + entry("oversize-skill", "超限图标技能", "1.0.0",
+                                "cdn/oversize.png", 5)
                         + "]}}").getBytes(StandardCharsets.UTF_8);
                 if (query.contains("keyword=broken-skill")) {
                     body = "{\"code\":0,\"message\":\"ok\",\"data\":{\"total\":0,\"skills\":[]}}"
@@ -98,7 +102,7 @@ class CapabilitySkillSyncIT extends ItBase {
             server.createContext("/api/v1/download", exchange -> {
                 String query = exchange.getRequestURI().getQuery() == null
                         ? "" : exchange.getRequestURI().getQuery();
-                if (query.contains("slug=broken-skill")) {
+                if (query.contains("broken-skill")) {
                     exchange.sendResponseHeaders(404, -1);
                     exchange.close();
                     return;
@@ -107,6 +111,14 @@ class CapabilitySkillSyncIT extends ItBase {
             });
             server.createContext("/cdn/demo.png", exchange -> respond(
                     exchange, "image/png", png()));
+            server.createContext("/cdn/oversize.png", exchange -> {
+                try {
+                    respond(exchange, "image/png", pngNoise(1024, 1024));
+                } catch (IOException e) {
+                    exchange.sendResponseHeaders(500, -1);
+                    exchange.close();
+                }
+            });
             server.createContext("/cdn/missing.png", exchange -> {
                 exchange.sendResponseHeaders(404, -1);
                 exchange.close();
@@ -120,12 +132,19 @@ class CapabilitySkillSyncIT extends ItBase {
 
     private static String entry(String slug, String name, String version, String iconPath,
                                 long downloads) {
-        // SkillHub 契约：iconUrl 为上游 CDN 绝对地址（同步侧下载；不向 API 回传远程地址）
+        // SkillHub 契约：external_id 取 namespace.canonicalName（唯一）；iconUrl 为上游 CDN
+        // 绝对地址（同步侧下载；不向 API 回传远程地址）
         String icon = iconPath == null ? "null"
                 : "\"http://127.0.0.1:" + UPSTREAM_PORT + "/" + iconPath + "\"";
         return "{\"slug\":\"" + slug + "\",\"name\":\"" + name + "\",\"ownerName\":\"uwork\","
+                + "\"namespace\":{\"canonicalName\":\"@uwork/" + slug + "\"},"
                 + "\"version\":\"" + version + "\",\"description\":\"s\",\"iconUrl\":" + icon
                 + ",\"downloads\":" + downloads + "}";
+    }
+
+    /** 身份键（D-2）：SkillHub external_id＝namespace.canonicalName。 */
+    private static String canonical(String slug) {
+        return "@uwork/" + slug;
     }
 
     private static void respond(com.sun.net.httpserver.HttpExchange exchange, String type,
@@ -137,10 +156,26 @@ class CapabilitySkillSyncIT extends ItBase {
         }
     }
 
-    /** 最小 PNG（1×1）。 */
+    /** 最小 PNG（8×8）。 */
     private static byte[] png() throws IOException {
         java.awt.image.BufferedImage image =
                 new java.awt.image.BufferedImage(8, 8, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(image, "png", out);
+        return out.toByteArray();
+    }
+
+    /** 超限 PNG（随机像素，1024×1024，体积 >512KB；D-1 规范化夹具）。 */
+    private static byte[] pngNoise(int width, int height) throws IOException {
+        java.awt.image.BufferedImage image =
+                new java.awt.image.BufferedImage(width, height,
+                        java.awt.image.BufferedImage.TYPE_INT_RGB);
+        java.util.Random random = new java.util.Random(20261204L);
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                image.setRGB(x, y, random.nextInt(0x1000000));
+            }
+        }
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         javax.imageio.ImageIO.write(image, "png", out);
         return out.toByteArray();
@@ -165,23 +200,56 @@ class CapabilitySkillSyncIT extends ItBase {
     }
 
     @Test
-    void searchMapsItemsWithoutRemoteIconEcho() throws Exception {
-        mvc.perform(get("/api/v1/admin/capabilities/external/skills/search")
+    void searchReturnsLocalIconKeyAndNeverRemoteUrl() throws Exception {
+        String body = mvc.perform(get("/api/v1/admin/capabilities/external/skills/search")
                         .param("source", "skillhub")
                         .param("keyword", "技能")
                         .param("page", "1")
                         .header("Authorization", ItAccounts.bearer(operatorToken)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].external_id").value("demo-skill"))
-                // 远程 iconUrl 不回传（icon_key 由同步下载后落本地注册表）
-                .andExpect(jsonPath("$.items[0].icon_key").value(org.hamcrest.Matchers.nullValue()))
+                // D-2：external_id＝namespace.canonicalName（不再用 slug）
+                .andExpect(jsonPath("$.items[0].external_id").value("@uwork/demo-skill"))
+                // D1：搜索逐条下载上游图标→注册本地资产→回 icon_key
+                .andExpect(jsonPath("$.items[0].icon_key")
+                        .value(org.hamcrest.Matchers.matchesPattern("icon-[a-z2-7]{12}")))
+                .andExpect(jsonPath("$.items[1].icon_key")
+                        .value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.items[5].external_id").value("@uwork/oversize-skill"))
+                .andExpect(jsonPath("$.items[5].icon_key")
+                        .value(org.hamcrest.Matchers.matchesPattern("icon-[a-z2-7]{12}")))
                 .andExpect(jsonPath("$.items[0].downloads").value(42))
-                .andExpect(jsonPath("$.items[0].exists").value(false));
+                .andExpect(jsonPath("$.items[0].exists").value(false))
+                .andReturn().getResponse().getContentAsString();
+        // 响应绝不出现远程图标地址或内部字段
+        assertThat(body).doesNotContain("127.0.0.1").doesNotContain("icon_url");
+        Integer registered = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_capability_external_icon"
+                        + " WHERE source_type='skillhub' AND external_id='@uwork/demo-skill'",
+                Integer.class);
+        assertThat(registered).isEqualTo(1);
+        // D-1：超限上游图（1024×1024 PNG >512KB）经规范化后登记：长边 ≤512px 且 ≤512KB
+        JsonNode oversize = null;
+        for (JsonNode item : JSON.readTree(body).path("items")) {
+            if ("@uwork/oversize-skill".equals(item.path("external_id").asString())) {
+                oversize = item;
+                break;
+            }
+        }
+        assertThat(oversize).isNotNull();
+        String oversizeKey = oversize.path("icon_key").asString();
+        String relpath = jdbc.queryForObject(
+                "SELECT asset_relpath FROM business_capability_icon WHERE icon_key = ?",
+                String.class, oversizeKey);
+        byte[] iconBytes = Files.readAllBytes(Path.of("target/it-artifacts").resolve(relpath));
+        assertThat(iconBytes.length).isLessThanOrEqualTo(512 * 1024);
+        var image = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(iconBytes));
+        assertThat(image).isNotNull();
+        assertThat(Math.max(image.getWidth(), image.getHeight())).isLessThanOrEqualTo(512);
     }
 
     @Test
     void syncDownloadsIconAndKeepsResources() throws Exception {
-        Map<String, Object> row = syncRow("it-sync-icon", "demo-skill");
+        Map<String, Object> row = syncRow("it-sync-icon", canonical("demo-skill"));
         assertThat(row.get("status")).isEqualTo("succeeded");
         assertThat(row.get("version")).isEqualTo("1.2.3");
         String capabilityId = String.valueOf(row.get("capability_id"));
@@ -206,7 +274,7 @@ class CapabilitySkillSyncIT extends ItBase {
 
     @Test
     void syncCreatesEditableDraftWorkspaceWithResources() throws Exception {
-        Map<String, Object> row = syncRow("it-sync-draft", "demo-skill");
+        Map<String, Object> row = syncRow("it-sync-draft", canonical("demo-skill"));
         assertThat(row.get("status")).isEqualTo("succeeded");
         String capabilityId = String.valueOf(row.get("capability_id"));
         // M4：同步即建草稿工作区（编辑器首屏可见 SKILL.md＋资源）
@@ -227,51 +295,88 @@ class CapabilitySkillSyncIT extends ItBase {
 
     @Test
     void missingIconSyncSucceedsWithWarning() throws Exception {
-        Map<String, Object> row = syncRow("it-sync-noicon", "noicon-skill");
+        Map<String, Object> row = syncRow("it-sync-noicon", canonical("noicon-skill"));
         assertThat(row.get("status")).isEqualTo("succeeded");
         assertThat(String.valueOf(row.get("warning"))).contains("上游无图标字段");
         assertThat(jdbc.queryForObject(
                 "SELECT icon_key FROM business_capability WHERE source_external_id = ?",
-                String.class, "noicon-skill")).isNull();
+                String.class, "@uwork/noicon-skill")).isNull();
     }
 
     @Test
     void iconDownloadFailureOnlyWarns() throws Exception {
-        Map<String, Object> row = syncRow("it-sync-badicon", "badicon-skill");
+        Map<String, Object> row = syncRow("it-sync-badicon", canonical("badicon-skill"));
         assertThat(row.get("status")).isEqualTo("succeeded");
         assertThat(String.valueOf(row.get("warning"))).contains("图标下载失败");
     }
 
     @Test
-    void duplicateSourceItemRejectedOnSecondSync() throws Exception {
-        syncOk("it-sync-dup-a", "demo-skill");
+    void repeatSyncSameVersionRefreshesInsteadOfDuplicateError() throws Exception {
+        syncOk("it-sync-dup-a", canonical("demo-skill"));
+        // D2：同来源再次同步不再拒绝——上游无新版本，仅刷新元数据（图标同哈希→无变化）
         mvc.perform(post("/api/v1/admin/capabilities/external/skills/sync")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .header("Idempotency-Key", "it-sync-dup-b")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(asJson("skillhub", "demo-skill")))
+                        .content(asJson("skillhub", canonical("demo-skill"))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].status").value("failed"))
-                .andExpect(jsonPath("$.items[0].error_code").value("CAPABILITY_EXTERNAL_DUPLICATE"));
+                .andExpect(jsonPath("$.items[0].status").value("succeeded"))
+                .andExpect(jsonPath("$.items[0].result").value("unchanged"))
+                .andExpect(jsonPath("$.items[0].capability_id").isNotEmpty());
         Integer rows = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM business_capability WHERE source_external_id='demo-skill'",
+                "SELECT COUNT(*) FROM business_capability WHERE source_external_id='@uwork/demo-skill'",
                 Integer.class);
         assertThat(rows).isEqualTo(1);
+        Integer versions = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_capability_version v"
+                        + " JOIN business_capability c ON c.capability_id = v.capability_id"
+                        + " WHERE c.source_external_id='@uwork/demo-skill'",
+                Integer.class);
+        assertThat(versions).isEqualTo(1);
+    }
+
+    @Test
+    void newerUpstreamVersionAddsDraftVersionKeepingOperatorDisplayName() throws Exception {
+        // 预置存量能力：上游旧版本 1.0.0，运营已改展示名
+        jdbc.update("INSERT INTO business_capability (capability_id, kind, publisher,"
+                        + " display_name, summary, status, source_type, source_external_id,"
+                        + " source_license, upstream_version, last_synced_at, icon_key)"
+                        + " VALUES ('skupgradefgh', 'skill', 'skillhub', '运营改名', NULL, 'draft',"
+                        + " 'skillhub', '@uwork/demo-skill', 'MIT', '1.0.0', NOW(6), NULL)");
+        Map<String, Object> row = syncRow("it-sync-upgrade", canonical("demo-skill"));
+        assertThat(row.get("status")).isEqualTo("succeeded");
+        assertThat(row.get("result")).isEqualTo("version_added");
+        assertThat(row.get("version")).isEqualTo("1.2.3");
+        // 展示字段不被刷新覆盖
+        String displayName = jdbc.queryForObject(
+                "SELECT display_name FROM business_capability WHERE capability_id='skupgradefgh'",
+                String.class);
+        assertThat(displayName).isEqualTo("运营改名");
+        // 按既有版本机制新增 draft 版本（含图标）
+        String versionStatus = jdbc.queryForObject(
+                "SELECT status FROM business_capability_version"
+                        + " WHERE capability_id='skupgradefgh' AND version='1.2.3'",
+                String.class);
+        assertThat(versionStatus).isEqualTo("draft");
+        String iconKey = jdbc.queryForObject(
+                "SELECT icon_key FROM business_capability WHERE capability_id='skupgradefgh'",
+                String.class);
+        assertThat(iconKey).matches("icon-[a-z2-7]{12}");
     }
 
     @Test
     void sameIdempotencyKeyReplaysFirstResult() throws Exception {
-        String first = syncOk("it-sync-replay", "demo-skill");
+        String first = syncOk("it-sync-replay", canonical("demo-skill"));
         String replay = mvc.perform(post("/api/v1/admin/capabilities/external/skills/sync")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .header("Idempotency-Key", "it-sync-replay")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(asJson("skillhub", "demo-skill")))
+                        .content(asJson("skillhub", canonical("demo-skill"))))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         assertThat(JSON.readTree(replay)).isEqualTo(JSON.readTree(first));
         Integer rows = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM business_capability WHERE source_external_id='demo-skill'",
+                "SELECT COUNT(*) FROM business_capability WHERE source_external_id='@uwork/demo-skill'",
                 Integer.class);
         assertThat(rows).isEqualTo(1);
     }
@@ -282,21 +387,21 @@ class CapabilitySkillSyncIT extends ItBase {
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .header("Idempotency-Key", "it-sync-partial")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(asJsonMulti("skillhub", "fallback-skill", "broken-skill")))
+                        .content(asJsonMulti("skillhub", canonical("fallback-skill"), canonical("broken-skill"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].status").value("succeeded"))
                 .andExpect(jsonPath("$.items[1].status").value("failed"))
                 .andExpect(jsonPath("$.items[1].error_code")
                         .value("CAPABILITY_EXTERNAL_ITEM_NOT_FOUND"));
         Integer okRows = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM business_capability WHERE source_external_id='fallback-skill'",
+                "SELECT COUNT(*) FROM business_capability WHERE source_external_id='@uwork/fallback-skill'",
                 Integer.class);
         assertThat(okRows).isEqualTo(1);
     }
 
     @Test
     void missingUpstreamVersionFallsBackTo1_0_0() throws Exception {
-        Map<String, Object> row = syncRow("it-sync-fallback", "fallback-skill");
+        Map<String, Object> row = syncRow("it-sync-fallback", canonical("fallback-skill"));
         assertThat(row.get("status")).isEqualTo("succeeded");
         assertThat(row.get("version")).isEqualTo("1.0.0");
         assertThat(String.valueOf(row.get("warning"))).contains("回退 1.0.0");
@@ -308,13 +413,13 @@ class CapabilitySkillSyncIT extends ItBase {
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .header("Idempotency-Key", "it-sync-badver")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(asJson("skillhub", "badver-skill")))
+                        .content(asJson("skillhub", canonical("badver-skill"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].status").value("failed"))
                 .andExpect(jsonPath("$.items[0].error_code")
                         .value("CAPABILITY_EXTERNAL_IMPORT_FAILED"));
         Integer rows = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM business_capability WHERE source_external_id='badver-skill'",
+                "SELECT COUNT(*) FROM business_capability WHERE source_external_id='@uwork/badver-skill'",
                 Integer.class);
         assertThat(rows).isZero();
     }
@@ -361,6 +466,7 @@ class CapabilitySkillSyncIT extends ItBase {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("status", item.path("status").asString());
         row.put("version", item.path("version").asString());
+        row.put("result", item.path("result").asString());
         row.put("capability_id", item.path("capability_id").asString());
         row.put("warning", item.path("warning").asString());
         return row;

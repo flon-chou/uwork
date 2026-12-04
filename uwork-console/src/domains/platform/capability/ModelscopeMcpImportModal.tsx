@@ -34,7 +34,7 @@ import '@/theme/market.css';
 /**
  * 从魔搭导入 MCP（§3.17 modelscope/import；§7.4 第三方目录口径）：
  * 服务端代理搜索（前端不直连外部域名），多选后逐项导入为草稿。
- * hosted-only（config_available=false）与已存在条目禁选并说明原因；
+ * hosted-only（config_available=false）禁选并说明原因；已导入条目可再次选择执行刷新（2026-12-04 D2）；
  * EnvSchema 键只渲染为「待授权键名」chips——平台不收集任何密钥值，密钥由客户端 OS 钥匙串授权；
  * 批次分类 CategorySelect 单选；Readme 行内预览以纯文本展示（不渲染 HTML，前端不执行）。
  */
@@ -209,7 +209,7 @@ export default function ModelscopeMcpImportModal({
               </section>
               <section style={sectionCard(token)}>
                 <div style={{color: 'var(--mk-text-secondary)', fontSize: token.fontSizeSM}}>
-                  批次分类（可空＝未分类）
+                  批次分类（仅新导入生效；可空＝未分类）
                 </div>
                 <CategorySelect kind="connector" value={categoryCode} onChange={setCategoryCode} />
               </section>
@@ -220,7 +220,7 @@ export default function ModelscopeMcpImportModal({
                   disabled={selected.length === 0 || busy}
                   loading={busy}
                   onClick={() => void runImport(selected)}>
-                  导入所选为草稿（仅 stdio）
+                  导入或刷新所选（仅 stdio）
                 </Button>
               </Flex>
             </>
@@ -231,7 +231,7 @@ export default function ModelscopeMcpImportModal({
   );
 }
 
-/** 目录行：图标砖＋可读名＋如实 chips（stdio/算子数/需环境变量/已存在）＋两行描述＋
+/** 目录行：图标砖＋可读名＋如实 chips（stdio/算子数/需环境变量/已导入可刷新）＋两行描述＋
  * 元信息行（@来源包名 · 调用 N · 详情展开净化 Readme）。 */
 function DirectoryRow({
   item,
@@ -244,10 +244,8 @@ function DirectoryRow({
 }) {
   const {token} = theme.useToken();
   const hostedOnly = !item.config_available;
-  const disabled = hostedOnly || item.exists;
-  const reason = hostedOnly
-    ? '仅托管：上游未提供本机启动配置，禁选'
-    : item.exists ? '已存在同名连接器，禁选' : '';
+  const disabled = hostedOnly;
+  const reason = hostedOnly ? '仅托管：上游未提供本机启动配置，禁选' : '';
   const name = item.display_name ?? item.publisher;
   const envKeys = item.env_keys ?? [];
   return (
@@ -288,7 +286,7 @@ function DirectoryRow({
             <MarketChip tone="muted">{item.tool_count} 个算子</MarketChip>
           )}
           {envKeys.length > 0 && <MarketChip tone="warning">需环境变量</MarketChip>}
-          {item.exists && !hostedOnly && <MarketChip tone="warning">已存在</MarketChip>}
+          {item.exists && !hostedOnly && <MarketChip tone="neutral">已导入（可刷新）</MarketChip>}
         </div>
         <p className="mk-card-desc" title={item.summary ?? undefined}>
           {item.summary ?? '暂无简介'}
@@ -375,8 +373,27 @@ function ReadmePreview({publisher}: {publisher: string}) {
   );
 }
 
+/** 逐项结果标签（D2）：created/refreshed/unchanged 可读呈现。 */
+function syncResultChip(item: ExternalSyncResultItem): {
+  text: string;
+  tone: 'success' | 'primary' | 'neutral';
+} {
+  switch (item.result) {
+    case 'created':
+      return {text: '已导入', tone: 'success'};
+    case 'refreshed':
+      return {text: '已刷新', tone: 'primary'};
+    case 'unchanged':
+      return {text: '无变化', tone: 'neutral'};
+    case 'version_added':
+      return {text: '已更新（新版本）', tone: 'success'};
+    default:
+      return {text: '成功', tone: 'success'};
+  }
+}
+
 /** 逐项结果（§3.17：success/error/warning；已成功草稿保留，单项失败不中断整批）；
- * 结果页「发布所选」与技能同步同口径：仅对成功且未发布项逐项发版，失败项保持草稿。 */
+ * 结果页「发布所选」与技能同步同口径：仅对产生新版本且未发布项逐项发版，失败项保持草稿。 */
 function ImportResults({
   results,
   onBack,
@@ -395,6 +412,8 @@ function ImportResults({
     item.status === 'succeeded'
     && item.capability_id
     && item.version
+    && (item.result === undefined
+      || item.result === 'created' || item.result === 'version_added')
     && publishState[item.external_id] !== 'published');
 
   const publishSelected = async () => {
@@ -424,7 +443,7 @@ function ImportResults({
         type={results.some(item => item.status === 'failed') ? 'warning' : 'success'}
         showIcon
         title={`完成：${results.filter(item => item.status === 'succeeded').length} 项成功，`
-          + `${results.filter(item => item.status === 'failed').length} 项失败（已成功草稿保留）`}
+          + `${results.filter(item => item.status === 'failed').length} 项失败（新建/刷新结果逐项标注）`}
       />
       <section style={{...sectionCard(token), marginTop: token.marginMD}}>
         <div className="mk-scroll" style={{maxHeight: '40vh', overflowY: 'auto'}}>
@@ -444,7 +463,7 @@ function ImportResults({
               </span>
               {item.status === 'succeeded' ? (
                 <>
-                  <MarketChip tone="success">成功</MarketChip>
+                  <MarketChip tone={syncResultChip(item).tone}>{syncResultChip(item).text}</MarketChip>
                   <span style={{color: 'var(--mk-text-secondary)', fontSize: token.fontSizeSM}}>
                     {item.capability_id}{item.version ? ` · v${item.version}` : ''}
                   </span>

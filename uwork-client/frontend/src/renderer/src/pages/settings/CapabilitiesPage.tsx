@@ -1,7 +1,7 @@
-import { ApiOutlined, AppstoreOutlined, PlusOutlined, ThunderboltOutlined } from "@ant-design/icons";
+import { PlusOutlined } from "@ant-design/icons";
 import { useQueryClient } from "@tanstack/react-query";
 import { App, Button, Input, Segmented, Typography } from "antd";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { useAuthStore } from "../../authStore";
 import { capabilityOriginLabel } from "../../copy/labels";
@@ -11,6 +11,7 @@ import {
   type CapabilityMarketItem,
 } from "../../queries/capabilities";
 import { accountKey } from "../../queries/keys";
+import { CapabilityDefaultIcon, capabilityDisplayType } from "../../components/CapabilityDefaultIcon";
 import { DetailDrawer } from "../../components/ui/DetailDrawer";
 import { QueryState } from "../../components/QueryState";
 import { InstalledList, type InstalledListItem } from "../../components/InstalledList";
@@ -54,12 +55,6 @@ const KIND_LABEL: Record<CapabilityKind, string> = {
   plugin: "插件",
   skill: "技能",
   connector: "连接器",
-};
-
-const KIND_ICON: Record<CapabilityKind, ReactNode> = {
-  plugin: <AppstoreOutlined />,
-  skill: <ThunderboltOutlined />,
-  connector: <ApiOutlined />,
 };
 
 /** 图标资产缓存（渲染层内存；键 → 数据 URL），同键不重复取数。 */
@@ -118,10 +113,19 @@ export function useIconDataUrl(iconKey: string | null): string | null {
 }
 
 /**
- * 行图标（D1 三端同源）：能力级 icon_key → 版本 capability_json.icon_key → 类型默认；
+ * 行图标（D1 三端同源）：能力级 icon_key → 版本 capability_json.icon_key → 四类默认 SVG；
  * 资产经 D10a 桥读取本地资产图标，取图失败/无图标回退类型默认（禁文字图标）。
+ * sourceType 优先取市场映射（已安装行自身无 source_type；缺省按 MCP 连接器兜底）。
  */
-function CapabilityRowIcon({ iconKey, kind }: { iconKey: string | null; kind: CapabilityKind }) {
+function CapabilityRowIcon({
+  iconKey,
+  kind,
+  sourceType,
+}: {
+  iconKey: string | null;
+  kind: CapabilityKind;
+  sourceType: string | null;
+}) {
   const dataUrl = useIconDataUrl(iconKey);
   if (dataUrl !== null) {
     return (
@@ -130,7 +134,7 @@ function CapabilityRowIcon({ iconKey, kind }: { iconKey: string | null; kind: Ca
         style={{width: "100%", height: "100%", objectFit: "contain"}} />
     );
   }
-  return KIND_ICON[kind];
+  return <CapabilityDefaultIcon type={capabilityDisplayType(kind, sourceType)} size={24} />;
 }
 
 /** 图标键解析（与管理端同源口径）：能力级 icon_key → 版本 capability_json.icon_key。 */
@@ -173,12 +177,14 @@ export function CapabilitiesPage() {
   const invalidate = () => void queryClient.invalidateQueries({
     queryKey: accountKey(accountId, "capabilities-installed"),
   });
-  const iconKeyById = useMemo(() => {
-    const map = new Map<string, string>();
+  const iconMetaById = useMemo(() => {
+    const map = new Map<string, { iconKey: string | null; sourceType: string | null }>();
     const items = (market.data?.body.items ?? []) as CapabilityMarketItem[];
     for (const item of items) {
-      const key = iconKeyOfItem(item);
-      if (key !== null) map.set(item.capability_id, key);
+      map.set(item.capability_id, {
+        iconKey: iconKeyOfItem(item),
+        sourceType: item.source_type ?? null,
+      });
     }
     return map;
   }, [market.data]);
@@ -225,13 +231,20 @@ export function CapabilitiesPage() {
   };
   const items: InstalledListItem[] = filtered.map((row) => {
     const auth = row.kind === "connector" ? statusText(secretRowsOf(row.capability_id)) : null;
+    const iconMeta = iconMetaById.get(row.capability_id);
     return {
       key: row.capability_id,
       title: row.display_name ?? row.capability_id,
-      // 连接器行展示授权三态（§3.10 D12）；图标消费 icon_key 资产，取图失败回退类型默认（D1）
+      // 连接器行展示授权三态（§3.10 D12）；图标消费 icon_key 资产，取图失败回退四类默认（D1/D3）
       description: `${capabilityOriginLabel(row.origin)} · v${row.version}${auth ? ` · ${auth}` : ""}`,
       enabled: row.enabled,
-      icon: <CapabilityRowIcon iconKey={iconKeyById.get(row.capability_id) ?? null} kind={row.kind} />,
+      icon: (
+        <CapabilityRowIcon
+          iconKey={iconMeta?.iconKey ?? null}
+          kind={row.kind}
+          sourceType={iconMeta?.sourceType ?? null}
+        />
+      ),
     };
   });
 

@@ -64,6 +64,8 @@ class CapabilityConnectorImportIT extends ItBase {
         jdbc.update("DELETE FROM system_audit_event");
         jdbc.update("DELETE FROM business_capability_version");
         jdbc.update("DELETE FROM business_capability");
+        jdbc.update("DELETE FROM business_capability_icon");
+        jdbc.update("DELETE FROM business_capability_external_icon");
         operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "mcp-op@example.com");
     }
 
@@ -136,17 +138,23 @@ class CapabilityConnectorImportIT extends ItBase {
     }
 
     @Test
-    void searchMarksHostedOnlyAndExisting() throws Exception {
-        mvc.perform(get("/api/v1/admin/capabilities/external/connectors/modelscope/search")
-                        .param("keyword", "MCP")
-                        .param("page", "1")
-                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+    void searchReturnsLocalIconKeyAndNeverRemoteUrl() throws Exception {
+        String body = mvc.perform(
+                        get("/api/v1/admin/capabilities/external/connectors/modelscope/search")
+                                .param("keyword", "MCP")
+                                .param("page", "1")
+                                .header("Authorization", ItAccounts.bearer(operatorToken)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].config_available").value(true))
                 .andExpect(jsonPath("$.items[1].config_available").value(false))
-                // 上游 FromSiteIcon 忽略：icon_key 恒 null（§3.17 禁远程图标）
-                .andExpect(jsonPath("$.items[0].icon_key").value(org.hamcrest.Matchers.nullValue()))
-                .andExpect(jsonPath("$.items[0].env_keys[0]").value("API_KEY"));
+                // D1：FromSiteIcon 下载→注册本地资产→回 icon_key；无图标条目回退 null
+                .andExpect(jsonPath("$.items[0].icon_key")
+                        .value(org.hamcrest.Matchers.matchesPattern("icon-[a-z2-7]{12}")))
+                .andExpect(jsonPath("$.items[1].icon_key")
+                        .value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.items[0].env_keys[0]").value("API_KEY"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(body).doesNotContain("127.0.0.1").doesNotContain("icon_url");
     }
 
     @Test
@@ -246,16 +254,18 @@ class CapabilityConnectorImportIT extends ItBase {
     }
 
     @Test
-    void duplicateSourceAndNameRejected() throws Exception {
+    void repeatImportRefreshesAndManualNameDuplicateRejected() throws Exception {
         importOk("it-mcp-dup-a", "org/demo-mcp", "演示MCP");
-        // 同来源重复
+        // 同来源重复（D2）：不再拒绝，刷新元数据（图标同哈希→无变化）
         mvc.perform(post("/api/v1/admin/capabilities/external/connectors/modelscope/import")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .header("Idempotency-Key", "it-mcp-dup-b")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"items\":[{\"publisher\":\"org/demo-mcp\"}]}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].error_code").value("CAPABILITY_EXTERNAL_DUPLICATE"));
+                .andExpect(jsonPath("$.items[0].status").value("succeeded"))
+                .andExpect(jsonPath("$.items[0].result").value("unchanged"))
+                .andExpect(jsonPath("$.items[0].capability_id").isNotEmpty());
         // 手动注册同名重名（uq_capability_name：同 kind/publisher=mcp/display_name）
         mvc.perform(post("/api/v1/admin/capabilities/import/mcp")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
@@ -530,24 +540,30 @@ class CapabilityConnectorImportIT extends ItBase {
         throw new IllegalStateException("包内缺入口文件：" + entryName);
     }
 
-    /** SEC2/m1：重复导入在事务内失败回滚——本次尝试注册的图标行/文件无残留。 */
+    /** D2：重复导入按刷新处理——图标同哈希复用原键，不新增图标行、不改能力键。 */
     @Test
-    void failedDuplicateImportLeavesNoIconResidue() throws Exception {
+    void repeatImportReusesIconWithoutNewAssetRows() throws Exception {
         importOk("it-mcp-icon-a", "org/demo-mcp", "演示MCP图标");
         Integer before = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM business_capability_icon", Integer.class);
-        // 同来源再导入：图标已下载并（在同一事务内）注册，建行终态失败 → 回滚不新增图标行
+        String iconBefore = jdbc.queryForObject(
+                "SELECT icon_key FROM business_capability"
+                        + " WHERE source_external_id='mcp/org/demo-mcp'", String.class);
         mvc.perform(post("/api/v1/admin/capabilities/external/connectors/modelscope/import")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .header("Idempotency-Key", "it-mcp-icon-b")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"items\":[{\"publisher\":\"org/demo-mcp\"}]}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].error_code")
-                        .value("CAPABILITY_EXTERNAL_DUPLICATE"));
+                .andExpect(jsonPath("$.items[0].status").value("succeeded"))
+                .andExpect(jsonPath("$.items[0].result").value("unchanged"));
         Integer after = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM business_capability_icon", Integer.class);
         assertThat(after).isEqualTo(before);
+        String iconAfter = jdbc.queryForObject(
+                "SELECT icon_key FROM business_capability"
+                        + " WHERE source_external_id='mcp/org/demo-mcp'", String.class);
+        assertThat(iconAfter).isEqualTo(iconBefore);
     }
 
     private void importOk(String key, String publisher, String displayName) throws Exception {

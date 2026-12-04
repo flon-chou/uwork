@@ -1,4 +1,4 @@
-import { AppstoreOutlined, EllipsisOutlined } from "@ant-design/icons";
+import { EllipsisOutlined } from "@ant-design/icons";
 import { Button, Dropdown, Empty, Switch, Typography, type MenuProps } from "antd";
 import type { ReactNode } from "react";
 
@@ -7,7 +7,8 @@ export interface InstalledListItem {
   title: string;
   description?: string;
   enabled?: boolean;
-  icon?: ReactNode;
+  /** 调用方必须显式提供图标（能力行＝四类默认 SVG/资产，专家行＝专家图标；不再内建 AntD 兜底）。 */
+  icon: ReactNode;
 }
 
 export function InstalledList({ items, onToggle, actionsFor }: {
@@ -19,7 +20,7 @@ export function InstalledList({ items, onToggle, actionsFor }: {
     <div className="uw-installed-list" role="list">
       {items.map((item) => (
         <div key={item.key} role="listitem" className="uw-model-row">
-          <span className="uw-model-row-icon" aria-hidden="true">{item.icon ?? <AppstoreOutlined />}</span>
+          <span className="uw-model-row-icon" aria-hidden="true">{item.icon}</span>
           <div className="uw-model-row-main">
             <span className="uw-model-row-name">{item.title}</span>
             {item.description && <Typography.Text type="secondary" ellipsis>{item.description}</Typography.Text>}

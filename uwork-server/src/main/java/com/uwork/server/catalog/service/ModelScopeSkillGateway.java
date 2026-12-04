@@ -71,7 +71,9 @@ public class ModelScopeSkillGateway implements SkillMarketGateway.Gateway {
                     SkillHubGateway.textOrNull(item, "license"),
                     null,
                     false,
-                    item.path("downloads").asLong(0)));
+                    item.path("downloads").asLong(0),
+                    // 上游图标地址仅供服务端搜索侧下载登记（@JsonIgnore，不进 API 响应）
+                    SkillHubGateway.textOrNull(item, "logo_url")));
         }
         return new CapabilityExternalDtos.ExternalSearchResult(
                 source(), keyword == null ? "" : keyword, safePage,

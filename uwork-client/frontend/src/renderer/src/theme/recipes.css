@@ -212,6 +212,55 @@
   line-height: 1;
 }
 
+/* 四类默认图标的前景适配（2026-12-04 F1）：浅色用原 SVG 资产；暗色把同一资产作遮罩，
+   前景继承容器既有图标前景 token（市场砖 accent-text／行图标 text-secondary），图形路径不变。 */
+.uw-cap-default-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+
+.uw-cap-default-icon-dark {
+  display: none;
+}
+
+[data-uw-brightness="dark"] .uw-cap-default-icon-light {
+  display: none;
+}
+
+[data-uw-brightness="dark"] .uw-cap-default-icon-dark {
+  display: inline-block;
+  width: 100%;
+  height: 100%;
+  background-color: currentColor;
+  -webkit-mask: var(--uw-cap-default-icon-src) center / contain no-repeat;
+  mask: var(--uw-cap-default-icon-src) center / contain no-repeat;
+}
+
+.uw-cap-icon-plugin {
+  --uw-cap-default-icon-src: url("./assets/capability-icons/plugin.svg");
+}
+
+.uw-cap-icon-skill {
+  --uw-cap-default-icon-src: url("./assets/capability-icons/skill.svg");
+}
+
+.uw-cap-icon-mcp {
+  --uw-cap-default-icon-src: url("./assets/capability-icons/mcp.svg");
+}
+
+.uw-cap-icon-openapi {
+  --uw-cap-default-icon-src: url("./assets/capability-icons/openapi.svg");
+}
+
+/* 资产图标直渲（2026-12-04 F2）：有 icon_key/品牌图标时无背景无内边距、占满图标位、不强制圆角；
+   回退四类默认 SVG 时保留主题软底图标砖。 */
+.uw-market-card-icon.uw-capability-icon--asset {
+  background: transparent;
+  border-radius: 0;
+}
+
 .uw-market-card-headtext {
   display: flex;
   flex: 1;

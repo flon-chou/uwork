@@ -5,6 +5,7 @@ import {useState} from 'react';
 import {useSearchParams} from 'react-router';
 import {
   listCapabilities,
+  type Capability,
   type CapabilityKind,
   type CapabilityStatus,
 } from '@/api/catalog';
@@ -67,7 +68,8 @@ export default function CapabilityPanel({kind}: {kind: CapabilityKind}) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [uploadFor, setUploadFor] = useState<string | null>(null);
+  // D-3：向导需要能力现值回显图标与展示字段（上传后在保存面按需 PUT info）
+  const [uploadFor, setUploadFor] = useState<Capability | null>(null);
   const meta = capabilityMeta(kind);
   const ns = URL_NAMESPACE[capabilityTab(kind)];
   const keyword = searchParams.get(`${ns}q`) ?? '';
@@ -170,7 +172,7 @@ export default function CapabilityPanel({kind}: {kind: CapabilityKind}) {
                     key={capability.capability_id}
                     capability={capability}
                     onOpen={item => setSelectedId(item.capability_id)}
-                    onUpload={item => setUploadFor(item.capability_id)}
+                    onUpload={item => setUploadFor(item)}
                     onChanged={refresh}
                   />
                 ))}
@@ -226,11 +228,12 @@ export default function CapabilityPanel({kind}: {kind: CapabilityKind}) {
         open={selected !== null}
         onClose={() => setSelectedId(null)}
         onChanged={refresh}
-        onUpload={capability => setUploadFor(capability.capability_id)}
+        onUpload={capability => setUploadFor(capability)}
       />
       <VersionUploadWizard
         open={uploadFor !== null}
-        capabilityId={uploadFor}
+        capabilityId={uploadFor?.capability_id ?? null}
+        capability={uploadFor}
         kindLabel={meta.label}
         onCancel={() => setUploadFor(null)}
         onDone={() => {

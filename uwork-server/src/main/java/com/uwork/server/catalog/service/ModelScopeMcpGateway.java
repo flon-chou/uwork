@@ -60,7 +60,9 @@ public class ModelScopeMcpGateway {
                     item.path("Tools").size(),
                     !stdio(item).command().isBlank(),
                     false,
-                    item.path("CallVolume").asLong(0)));
+                    item.path("CallVolume").asLong(0),
+                    // 上游图标地址仅供服务端搜索侧下载登记（@JsonIgnore，不进 API 响应）
+                    SkillHubGateway.textOrNull(item, "FromSiteIcon")));
         }
         return new CapabilityExternalDtos.ExternalMcpSearchResult(
                 keyword == null ? "" : keyword, safePage,

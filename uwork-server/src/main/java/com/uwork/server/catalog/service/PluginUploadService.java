@@ -77,9 +77,11 @@ public class PluginUploadService {
         this.mapper = mapper;
     }
 
-    /** 确认页补录元数据（null＝沿用既有值或未分类；空串＝清除摘要/分类）。 */
+    /** 确认页补录元数据（null＝沿用既有值或未分类；空串＝清除摘要/分类）。
+     * iconKey：null＝不改（既有能力沿用），空串＝清除，非空＝命中本地注册表的图标键（2026-12-04 R4）。 */
     public record ConfirmInput(
-            String stagingKey, String publisher, String categoryCode, String displayName, String summary) {}
+            String stagingKey, String publisher, String categoryCode, String displayName,
+            String summary, String iconKey) {}
 
     /**
      * 阶段一：扫描校验并暂存（不落库）。回带既有能力投影（按 manifest.capability_id 命中），
@@ -184,6 +186,10 @@ public class PluginUploadService {
             effectiveCategory = input.categoryCode().trim();
             categories.validateSingle("plugin", effectiveCategory, existingCategory);
         }
+        // 图标（R4）：缺省＝不改（既有沿用）；空串＝清除；非空须命中注册表
+        boolean iconProvided = input.iconKey() != null;
+        String effectiveIcon = iconProvided
+                ? admin.requireOptionalIconKey(input.iconKey()) : null;
 
         Optional<CapabilityVersionDO> clash = capabilities.findVersion(capabilityId, version);
         boolean replaceDraft = false;
@@ -208,7 +214,7 @@ public class PluginUploadService {
                 CapabilityDO row = new CapabilityDO(
                         capabilityId, "plugin", finalPublisher, finalDisplayName,
                         finalSummary, "draft", "manual", null, null, null, null, null,
-                        Timestamp.from(clock.now()));
+                        Timestamp.from(clock.now()), effectiveIcon);
                 try {
                     capabilities.insertCapability(row);
                 } catch (DuplicateKeyException e) {
@@ -227,6 +233,10 @@ public class PluginUploadService {
                     || !java.util.Objects.equals(finalCategory, existingCategory)) {
                 capabilities.updateCapabilityInfo(
                         capabilityId, finalDisplayName, finalSummary, finalCategory);
+            }
+            if (existing != null && iconProvided
+                    && !java.util.Objects.equals(effectiveIcon, existing.iconKey())) {
+                capabilities.updateCapabilityIconKey(capabilityId, effectiveIcon);
             }
             if (replaceDraftRow) {
                 capabilities.deleteVersion(capabilityId, version);
@@ -301,6 +311,7 @@ public class PluginUploadService {
         view.put("display_name", row.displayName());
         view.put("summary", row.summary());
         view.put("status", row.status());
+        view.put("icon_key", row.iconKey());
         view.put("category_code", info.categoryCode());
         List<Map<String, Object>> versions = new ArrayList<>();
         for (CapabilityVersionDO version : capabilities.listVersions(row.capabilityId(), false)) {

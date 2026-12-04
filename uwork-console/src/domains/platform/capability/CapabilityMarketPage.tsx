@@ -29,7 +29,7 @@ export default function CapabilityMarketPage() {
           key: item.tab,
           label: (
             <span>
-              <item.icon aria-hidden="true" /> {item.label}
+              {item.icon} {item.label}
             </span>
           ),
           children: item.tab === 'plugins'

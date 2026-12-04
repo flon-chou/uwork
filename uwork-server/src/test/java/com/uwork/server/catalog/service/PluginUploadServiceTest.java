@@ -127,7 +127,7 @@ class PluginUploadServiceTest {
         String stagingKey = uploadStagingKey("1.0.0");
 
         Map<String, Object> result = service.confirm(
-                new PluginUploadService.ConfirmInput(stagingKey, "uwork", "data-ai", null, null));
+                new PluginUploadService.ConfirmInput(stagingKey, "uwork", "data-ai", null, null, null));
 
         assertThat(result.get("capability_id")).isEqualTo(CAPABILITY_ID);
         assertThat(result.get("version")).isEqualTo("1.0.0");
@@ -144,13 +144,50 @@ class PluginUploadServiceTest {
     }
 
     @Test
+    void confirmWritesSubmittedIconOnCreate() throws Exception {
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.empty());
+        when(capabilities.findVersion(eq(CAPABILITY_ID), anyString())).thenReturn(Optional.empty());
+        when(admin.uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), any()))
+                .thenReturn(versionRow("1.0.0", "draft"));
+        when(admin.requireOptionalIconKey("icon-plugin123")).thenReturn("icon-plugin123");
+        String stagingKey = uploadStagingKey("1.0.0");
+
+        service.confirm(new PluginUploadService.ConfirmInput(
+                stagingKey, "uwork", null, null, null, "icon-plugin123"));
+
+        ArgumentCaptor<CapabilityDO> inserted = ArgumentCaptor.forClass(CapabilityDO.class);
+        verify(capabilities).insertCapability(inserted.capture());
+        assertThat(inserted.getValue().iconKey()).isEqualTo("icon-plugin123");
+    }
+
+    @Test
+    void confirmClearsIconOnUpgradeWhenEmptyStringProvided() throws Exception {
+        CapabilityDO existing = new CapabilityDO(
+                CAPABILITY_ID, "plugin", "acme", "既有插件", "既有摘要", "draft",
+                "manual", null, null, null, null, null, Timestamp.from(Instant.now()), "icon-old");
+        String stagingKey = uploadStagingKey("1.0.0");
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.of(
+                new CapabilityRepository.CapabilityInfoRow(existing, null)));
+        when(capabilities.findVersion(eq(CAPABILITY_ID), anyString())).thenReturn(Optional.empty());
+        when(admin.uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), any()))
+                .thenReturn(versionRow("1.0.0", "draft"));
+        when(admin.requireOptionalIconKey("")).thenReturn(null);
+
+        service.confirm(new PluginUploadService.ConfirmInput(
+                stagingKey, "acme", null, null, null, ""));
+
+        verify(capabilities).updateCapabilityIconKey(CAPABILITY_ID, null);
+        verify(capabilities, never()).insertCapability(any());
+    }
+
+    @Test
     void confirmRejectsMissingOrNonStagingKey() {
         assertThatThrownBy(() -> service.confirm(new PluginUploadService.ConfirmInput(
-                "staging/00000000-0000-0000-0000-000000000000.zip", "uwork", null, null, null)))
+                "staging/00000000-0000-0000-0000-000000000000.zip", "uwork", null, null, null, null)))
                 .isInstanceOfSatisfying(ApiException.class, e ->
                         assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_STAGING_NOT_FOUND));
         assertThatThrownBy(() -> service.confirm(new PluginUploadService.ConfirmInput(
-                "pluginabc234/1.0.0/abc.zip", "uwork", null, null, null)))
+                "pluginabc234/1.0.0/abc.zip", "uwork", null, null, null, null)))
                 .isInstanceOfSatisfying(ApiException.class, e ->
                         assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_STAGING_NOT_FOUND));
         verify(capabilities, never()).insertCapability(any());
@@ -166,7 +203,7 @@ class PluginUploadServiceTest {
         when(admin.uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), any()))
                 .thenReturn(versionRow("1.0.0", "draft"));
 
-        service.confirm(new PluginUploadService.ConfirmInput(stagingKey, "acme", null, null, null));
+        service.confirm(new PluginUploadService.ConfirmInput(stagingKey, "acme", null, null, null, null));
 
         // draft 行内替换：先删旧草稿行再走统一上传链路；既有能力行不重建
         verify(capabilities).deleteVersion(CAPABILITY_ID, "1.0.0");
@@ -183,7 +220,7 @@ class PluginUploadServiceTest {
                 .thenReturn(Optional.of(versionRow("1.0.0", "published")));
 
         assertThatThrownBy(() -> service.confirm(
-                new PluginUploadService.ConfirmInput(stagingKey, "acme", null, null, null)))
+                new PluginUploadService.ConfirmInput(stagingKey, "acme", null, null, null, null)))
                 .isInstanceOfSatisfying(ApiException.class, e ->
                         assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_VERSION_EXISTS));
         verify(admin, never()).uploadBytes(any(), any(), any());
@@ -196,7 +233,7 @@ class PluginUploadServiceTest {
         String stagingKey = uploadStagingKey("1.0.0");
 
         assertThatThrownBy(() -> service.confirm(
-                new PluginUploadService.ConfirmInput(stagingKey, "uwork", "ghost", null, null)))
+                new PluginUploadService.ConfirmInput(stagingKey, "uwork", "ghost", null, null, null)))
                 .isInstanceOfSatisfying(ApiException.class, e ->
                         assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_CATEGORY_INVALID));
         verify(capabilities, never()).insertCapability(any());

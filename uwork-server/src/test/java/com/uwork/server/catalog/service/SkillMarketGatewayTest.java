@@ -84,8 +84,25 @@ class SkillMarketGatewayTest {
             } else if (query != null && query.contains("keyword=demo")) {
                 body = ("{\"code\":0,\"message\":\"ok\",\"data\":{\"skills\":["
                         + "{\"slug\":\"demo\",\"name\":\"演示技能\",\"description\":\"d\","
+                        + "\"namespace\":{\"canonicalName\":\"@uwork/demo\"},"
                         + "\"iconUrl\":\"https://cdn.example/demo.png\",\"version\":\"1.2.3\","
                         + "\"ownerName\":\"uwork\",\"downloads\":42}],\"total\":1}}")
+                        .getBytes(StandardCharsets.UTF_8);
+            } else if (query != null && query.contains("keyword=dup")) {
+                // D-2 夹具：同 slug 三个不同 canonicalName，图标各异（C 无图）
+                body = ("{\"code\":0,\"message\":\"ok\",\"data\":{\"skills\":["
+                        + "{\"slug\":\"dup\",\"name\":\"重复A\",\"description\":\"a\","
+                        + "\"namespace\":{\"canonicalName\":\"@org-a/dup\"},"
+                        + "\"iconUrl\":\"https://cdn.example/a.png\",\"version\":\"1.0.0\","
+                        + "\"ownerName\":\"org-a\",\"downloads\":10},"
+                        + "{\"slug\":\"dup\",\"name\":\"重复B\",\"description\":\"b\","
+                        + "\"namespace\":{\"canonicalName\":\"@org-b/dup\"},"
+                        + "\"iconUrl\":\"https://cdn.example/b.png\",\"version\":\"1.0.1\","
+                        + "\"ownerName\":\"org-b\",\"downloads\":9},"
+                        + "{\"slug\":\"dup\",\"name\":\"重复C\",\"description\":\"c\","
+                        + "\"namespace\":{\"canonicalName\":\"@org-c/dup\"},"
+                        + "\"iconUrl\":null,\"version\":\"1.0.2\","
+                        + "\"ownerName\":\"org-c\",\"downloads\":8}],\"total\":3}}")
                         .getBytes(StandardCharsets.UTF_8);
             } else {
                 StringBuilder items = new StringBuilder();
@@ -95,6 +112,8 @@ class SkillMarketGatewayTest {
                     }
                     items.append("{\"slug\":\"skill-").append(i).append("\",\"name\":\"技能")
                             .append(i).append("\",\"description\":\"s\","
+                                    + "\"namespace\":{\"canonicalName\":\"@uwork/skill-")
+                            .append(i).append("\"},"
                                     + "\"iconUrl\":\"https://cdn.example/i.png\",\"version\":\"1.0.")
                             .append(i).append("\",\"ownerName\":\"uwork\",\"downloads\":10}");
                 }
@@ -116,10 +135,10 @@ class SkillMarketGatewayTest {
                 return;
             }
             byte[] zip;
-            if (query.contains("slug=broken")) {
+            if (query.contains("broken")) {
                 exchange.sendResponseHeaders(500, -1);
                 return;
-            } else if (query.contains("slug=no-skill-md")) {
+            } else if (query.contains("no-skill-md")) {
                 zip = zipOf(Map.of("demo/readme.txt", "x"));
             } else {
                 zip = zipOf(Map.of("demo-skill-master/SKILL.md", "# demo"));
@@ -188,7 +207,7 @@ class SkillMarketGatewayTest {
     }
 
     @Test
-    void skillHubSearchAlignsRealContract() {
+    void skillHubSearchAlignsRealContract() throws Exception {
         var result = gateway.search("skillhub", "技能", 1);
         assertThat(result.items()).hasSize(20);
         assertThat(result.page()).isEqualTo(1);
@@ -197,15 +216,19 @@ class SkillMarketGatewayTest {
                 .findFirst().orElse("");
         assertThat(searchRequest).contains("page=1").contains("order=desc")
                 .contains("sortBy=score").contains("size=20").contains("keyword=");
-        // 条目映射：slug→external_id、name→display_name、ownerName→publisher、description→summary；
-        // 上游 iconUrl 忽略（icon_key 为 null）
+        // 条目映射：namespace.canonicalName→external_id（D-2 唯一身份）、name→display_name、
+        // ownerName→publisher、description→summary；上游 iconUrl 仅进内部字段
         var first = result.items().get(0);
-        assertThat(first.external_id()).isEqualTo("skill-0");
+        assertThat(first.external_id()).isEqualTo("@uwork/skill-0");
         assertThat(first.display_name()).isEqualTo("技能0");
         assertThat(first.publisher()).isEqualTo("uwork");
         assertThat(first.summary()).isEqualTo("s");
         assertThat(first.version()).isEqualTo("1.0.0");
         assertThat(first.icon_key()).isNull();
+        assertThat(first.icon_url()).isEqualTo("https://cdn.example/i.png");
+        // 远程图标地址绝不进入 API 响应（@JsonIgnore）
+        assertThat(MAPPER.writeValueAsString(result))
+                .doesNotContain("icon_url").doesNotContain("cdn.example");
         // downloads 目录行元信息：上游 downloads 原样映射
         assertThat(first.downloads()).isEqualTo(10);
         // page 0 归一到 1
@@ -214,17 +237,18 @@ class SkillMarketGatewayTest {
     }
 
     @Test
-    void skillHubPreviewAndDownloadUseDownloadEndpoint() {
-        var preview = gateway.preview("skillhub", "demo");
+    void skillHubPreviewAndDownloadUseCanonicalIdentity() {
+        var preview = gateway.preview("skillhub", "@uwork/demo");
         assertThat(preview.display_name()).isEqualTo("演示技能");
         assertThat(preview.publisher()).isEqualTo("uwork");
         assertThat(preview.version()).isEqualTo("1.2.3");
         assertThat(preview.skill_md()).isEqualTo("# demo");
         assertThat(preview.icon_key()).isNull();
         assertThat(requests.stream().filter(r -> r.startsWith("/api/v1/download?"))
-                .findFirst().orElse("")).contains("slug=demo").contains("source=dsh");
+                .findFirst().orElse(""))
+                .contains("slug=@uwork/demo").contains("source=dsh");
 
-        var pkg = gateway.download("skillhub", "demo");
+        var pkg = gateway.download("skillhub", "@uwork/demo");
         assertThat(pkg.display_name()).isEqualTo("演示技能");
         assertThat(pkg.skill_md()).isEqualTo("# demo");
         assertThat(pkg.icon_key()).isNull();
@@ -234,8 +258,25 @@ class SkillMarketGatewayTest {
     }
 
     @Test
+    void duplicateSlugItemsKeepDistinctCanonicalIdentityAndIcon() throws Exception {
+        var result = gateway.search("skillhub", "dup", 1);
+        assertThat(result.items()).extracting(item -> item.external_id())
+                .containsExactly("@org-a/dup", "@org-b/dup", "@org-c/dup");
+        // 召回按 publicSlug 搜索并匹配 canonicalName：各条目取各自图标，无图条目为 null
+        assertThat(gateway.iconUrl("skillhub", "@org-a/dup"))
+                .isEqualTo("https://cdn.example/a.png");
+        assertThat(gateway.iconUrl("skillhub", "@org-b/dup"))
+                .isEqualTo("https://cdn.example/b.png");
+        assertThat(gateway.iconUrl("skillhub", "@org-c/dup")).isNull();
+        // 旧 slug 键不做双读/别名：非法身份键直接拒绝
+        assertThatThrownBy(() -> gateway.iconUrl("skillhub", "dup"))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_EXTERNAL_ITEM_NOT_FOUND));
+    }
+
+    @Test
     void skillHubPackageWithoutSkillMdIsUnsupported() {
-        assertThatThrownBy(() -> gateway.preview("skillhub", "no-skill-md"))
+        assertThatThrownBy(() -> gateway.preview("skillhub", "@uwork/no-skill-md"))
                 .isInstanceOfSatisfying(ApiException.class, e ->
                         assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_EXTERNAL_ITEM_UNSUPPORTED));
     }
@@ -257,6 +298,7 @@ class SkillMarketGatewayTest {
         assertThat(first.license()).isEqualTo("MIT");
         assertThat(first.version()).isNull();
         assertThat(first.icon_key()).isNull();
+        assertThat(first.icon_url()).isEqualTo("https://x/logo.png");
         // downloads 映射（缺省 0：第二条上游未提供）
         assertThat(first.downloads()).isEqualTo(5);
         // display_name 空回退 id 的 name 段；description 空回退 locales.zh.description；
@@ -290,7 +332,7 @@ class SkillMarketGatewayTest {
     @Test
     void upstreamFailuresMapToSanitizedErrors() {
         // 非 2xx（下载端点 500）
-        assertThatThrownBy(() -> gateway.preview("skillhub", "broken"))
+        assertThatThrownBy(() -> gateway.preview("skillhub", "@uwork/broken"))
                 .isInstanceOfSatisfying(ApiException.class, e ->
                         assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE))
                 .hasMessageNotContaining("500");
@@ -331,8 +373,11 @@ class SkillMarketGatewayTest {
         assertThatThrownBy(() -> gateway.search("http://evil.example", "x", 1))
                 .isInstanceOfSatisfying(ApiException.class, e ->
                         assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE));
-        // 标识白名单外（含路径穿越）拒绝
+        // 标识白名单外（含路径穿越）拒绝；旧 slug 键（非 canonicalName）同样拒绝（无别名）
         assertThatThrownBy(() -> gateway.preview("skillhub", "../escape"))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_EXTERNAL_ITEM_NOT_FOUND));
+        assertThatThrownBy(() -> gateway.preview("skillhub", "demo"))
                 .isInstanceOfSatisfying(ApiException.class, e ->
                         assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_EXTERNAL_ITEM_NOT_FOUND));
         assertThatThrownBy(() -> gateway.preview("modelscope", "org@user/na me"))

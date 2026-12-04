@@ -314,6 +314,21 @@ public class CapabilityAdminService {
         });
     }
 
+    /**
+     * 可选图标键归一与校验（2026-12-04 R4 创建/导入/confirm 共用）：
+     * 空白归一为 null（无图标）；非空须命中本地注册表，否则拒 CAPABILITY_ICON_KEY_INVALID。
+     */
+    public String requireOptionalIconKey(String iconKey) {
+        String normalized = iconKey == null || iconKey.isBlank() ? null : iconKey.trim();
+        if (normalized != null && !icons.isValid(normalized)) {
+            throw new ApiException(
+                    ApiError.CAPABILITY_ICON_KEY_INVALID,
+                    HttpStatus.BAD_REQUEST,
+                    "图标键不在本地注册表：" + normalized);
+        }
+        return normalized;
+    }
+
     /** 编辑信息（V15 前口径：不带图标变更；既有调用与测试沿用）。 */
     public CapabilityDO updateInfo(
             String capabilityId, String displayName, String summary, String categoryCode) {

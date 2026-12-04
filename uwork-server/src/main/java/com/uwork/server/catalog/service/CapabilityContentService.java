@@ -14,6 +14,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
@@ -21,11 +23,13 @@ import org.springframework.stereotype.Service;
  * 版本入口内容读（§3.17 C1/C2，D3）：打开制品 zip 只读固定入口文件，
  * 不接受 path 参数、不开放任意条目读取；单文件上限 256KB，超限截断并置 truncated。
  * 管理面可读任意当前版本；消费面仅 published 能力与 published 版本（与市场 list/detail 同口径）。
- * 错误码复用 CAPABILITY_NOT_FOUND（能力/版本不存在、未发布或制品文件缺失）与
- * CAPABILITY_MANIFEST_MISSING（制品缺类型入口文件），不新增错误码；detail 不回显服务器路径。
+ * 错误码复用 CAPABILITY_NOT_FOUND（能力/版本不存在或未发布）、CAPABILITY_MANIFEST_MISSING（制品缺类型
+ * 入口文件）与 CAPABILITY_ARTIFACT_MISSING（制品对象缺失或不可读，500），不新增其他错误码；detail 不回显服务器路径。
  */
 @Service
 public class CapabilityContentService {
+
+    private static final Logger LOG = LoggerFactory.getLogger(CapabilityContentService.class);
 
     /** 单文件返回上限；超限只回前缀并置 truncated=true。 */
     static final int MAX_CONTENT_BYTES = 256 * 1024;
@@ -159,7 +163,8 @@ public class CapabilityContentService {
     }
 
     private static ApiException artifactMissing(CapabilityDO capability, CapabilityVersionDO row) {
-        return new ApiException(ApiError.CAPABILITY_NOT_FOUND, HttpStatus.NOT_FOUND,
+        LOG.warn("制品对象缺失：capability={} version={}", capability.capabilityId(), row.version());
+        return new ApiException(ApiError.CAPABILITY_ARTIFACT_MISSING, HttpStatus.INTERNAL_SERVER_ERROR,
                 "制品文件缺失：" + capability.capabilityId() + "@" + row.version());
     }
 

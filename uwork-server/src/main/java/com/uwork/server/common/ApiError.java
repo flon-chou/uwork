@@ -60,6 +60,7 @@ public final class ApiError {
     public static final String CAPABILITY_DRAFT_PATH_INVALID = "CAPABILITY_DRAFT_PATH_INVALID"; // §3.17（草稿文件路径越界或扩展名不在白名单）
     public static final String CAPABILITY_DRAFT_STATE_INVALID = "CAPABILITY_DRAFT_STATE_INVALID"; // §3.17（草稿态不符：published 未 revert 即编辑/非草稿即发布）
     public static final String CAPABILITY_SKILL_MD_INVALID = "CAPABILITY_SKILL_MD_INVALID"; // §3.17（SKILL.md 缺 frontmatter 或 name 非法）
+    public static final String CAPABILITY_ARTIFACT_MISSING = "CAPABILITY_ARTIFACT_MISSING"; // §3.17（制品对象缺失或不可读，500；2026-12-05）
 
     // 专家域（§4.9；EXPERT_NOT_FOUND/EXPERT_DEFINITION_CONFLICT 为既有登记，EXPERT_RATE_LIMITED 为 2026-11-20 Q-2 裁定登记）
     public static final String EXPERT_NOT_FOUND = "EXPERT_NOT_FOUND"; // §4.9

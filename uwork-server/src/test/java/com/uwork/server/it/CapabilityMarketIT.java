@@ -197,6 +197,29 @@ class CapabilityMarketIT extends ItBase {
         assertThat(message).doesNotContain(malformed);
     }
 
+    /** 制品对象缺失：归档下载与内容预览均 500＋CAPABILITY_ARTIFACT_MISSING（detail 不回显存储路径）。 */
+    @Test
+    void missingArtifactReturns500WithDedicatedCode() throws Exception {
+        String capabilityId = createCapability("skill");
+        upload(capabilityId, "skill", "1.0.0");
+        publish(capabilityId, "1.0.0");
+        String archiveUrl = jdbc.queryForObject(
+                "SELECT archive_url FROM business_capability_version"
+                        + " WHERE capability_id = ? AND version = '1.0.0'",
+                String.class, capabilityId);
+        java.nio.file.Files.delete(java.nio.file.Path.of("target/it-artifacts").resolve(archiveUrl));
+
+        mvc.perform(get("/api/v1/capabilities/" + capabilityId + "/versions/1.0.0/archive")
+                        .header("Authorization", ItAccounts.bearer(userToken)))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_ARTIFACT_MISSING"))
+                .andExpect(jsonPath("$.detail").value("制品文件缺失：" + capabilityId + "@1.0.0"));
+
+        mvc.perform(get("/api/v1/capabilities/" + capabilityId + "/versions/1.0.0/content"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_ARTIFACT_MISSING"));
+    }
+
     private static byte[] hexToBytes(String hex) {
         byte[] out = new byte[hex.length() / 2];
         for (int i = 0; i < out.length; i++) {

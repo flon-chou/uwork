@@ -17,6 +17,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.core.io.FileSystemResource;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -28,6 +30,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/capabilities")
 public class CapabilityMarketController {
+
+    private static final Logger LOG = LoggerFactory.getLogger(CapabilityMarketController.class);
 
     private final CapabilityAdminService repository;
     private final ArtifactStore store;
@@ -87,14 +91,19 @@ public class CapabilityMarketController {
                         "能力版本不存在或未发布：" + id + "@" + version));
         java.nio.file.Path file = store.resolve(row.archiveUrl());
         if (!java.nio.file.Files.exists(file)) {
+            LOG.warn("制品对象缺失：capability={} version={} key={}", id, version, row.archiveUrl());
             throw new ApiException(
-                    ApiError.CAPABILITY_NOT_FOUND, HttpStatus.NOT_FOUND, "制品文件缺失：" + row.archiveUrl());
+                    ApiError.CAPABILITY_ARTIFACT_MISSING, HttpStatus.INTERNAL_SERVER_ERROR,
+                    "制品文件缺失：" + id + "@" + version);
         }
         long length;
         try {
             length = java.nio.file.Files.size(file);
         } catch (java.io.IOException e) {
-            throw new IllegalStateException("制品读取失败", e);
+            LOG.warn("制品对象缺失：capability={} version={} key={}", id, version, row.archiveUrl());
+            throw new ApiException(
+                    ApiError.CAPABILITY_ARTIFACT_MISSING, HttpStatus.INTERNAL_SERVER_ERROR,
+                    "制品文件缺失：" + id + "@" + version);
         }
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_LENGTH, String.valueOf(length))

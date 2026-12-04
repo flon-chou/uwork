@@ -156,7 +156,7 @@ class CapabilityContentServiceTest {
     }
 
     @Test
-    void 制品文件缺失返回NOT_FOUND且不回显服务器路径() {
+    void 制品文件缺失返回ARTIFACT_MISSING且不回显服务器路径() {
         when(capabilities.findCapability(CAPABILITY_ID))
                 .thenReturn(Optional.of(capability("skill", "published")));
         when(capabilities.findVersion(CAPABILITY_ID, VERSION))
@@ -164,8 +164,8 @@ class CapabilityContentServiceTest {
 
         assertThatThrownBy(() -> service.readPublished(CAPABILITY_ID, VERSION))
                 .isInstanceOfSatisfying(ApiException.class, e -> {
-                    assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_NOT_FOUND);
-                    assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND);
+                    assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_ARTIFACT_MISSING);
+                    assertThat(e.status()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
                     assertThat(e.getMessage()).doesNotContain(artifactsDir.toString());
                 });
     }

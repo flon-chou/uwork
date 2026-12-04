@@ -2,7 +2,7 @@
 
 UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的桌面 Agent 平台。三个顶层项目协作：uwork-client（桌面客户端，含本地内核）↔ uwork-server（云端后台服务）↔ uwork-console（企业管理与平台运营共用的前端包）。部署形态为同栈双部署：公网 SaaS 与政务网各一套，非版本分叉。
 
-本文件是项目规约唯一入口，覆盖文档治理、架构、技术、编码与验证提交五域。细则住 docs/design/ 正典与 Makefile，本文只登记铁律与指针、不内联展开；规约变更先回写本文再执行，不在别处平行定义。
+本文件是项目规约唯一入口，覆盖文档治理、架构、技术、编码与验证提交五域。细则住 docs/specs/ 与 docs/design/ 正典、docs/conventions/ 规约细则与 Makefile，本文只登记铁律与指针、不内联展开；规约变更先回写本文再执行，不在别处平行定义。
 
 ## 仓库布局
 
@@ -12,7 +12,7 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 | uwork-client/backend/ | Python 3.12 · uv · AgentScope 2.0.12（钉版） | 客户端后端·本地内核：会话、能力装配、记忆、计费预检 |
 | uwork-server/ | Java 25 · Spring Boot · Maven | 云端后台服务：账号、组织、制品市场、计费、模型网关（平台域与企业域） |
 | uwork-console/ | TypeScript · React · Vite · Ant Design | 企业管理与平台运营共用的前端包，业务与权限边界独立 |
-| docs/ | Markdown | 需求、设计、计划、报告（导航见 [docs/README.md](docs/README.md)） |
+| docs/ | Markdown | specs/ 需求、design/ 设计、conventions/ 规约细则、plans/ 计划、reports/ 调研（导航见 [docs/README.md](docs/README.md)） |
 | scripts/ | Python · Bash | 护栏脚本与 git 钩子 |
 
 ## 环境与命令
@@ -37,31 +37,33 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 
 | 体裁 | 位置 | 职责与真源 |
 |---|---|---|
-| 需求 | docs/design/ overview.md＋三端故事（client/enterprise/platform.md） | REQ 判据真源＝三端故事 Given/When/Then；改需求只改故事正文；测试用例回指 REQ/US 编号 |
-| 设计 | docs/design/ architecture/software-design/client-ui/console-ui.md | 表、字段、状态机、接口、错误码唯一登记＝software-design.md；架构决策（ADR）在 architecture.md；界面规格在两份 ui 文档；派生 html 只是视图 |
+| 需求 | docs/specs/ overview.md＋glossary.md＋三端故事（client/ 按域分文件、enterprise/platform.md） | REQ 判据真源＝三端故事 Given/When/Then；改需求只改故事正文；测试用例回指 REQ/US 编号；索引与评审记录在 specs/README.md |
+| 设计 | docs/design/ architecture.md＋software-design/（§1–§11 域文件，登记索引见其 README）＋client-ui/console-ui.md | 表、字段、状态机、接口、错误码唯一登记＝software-design/；架构决策（ADR）在 architecture.md；界面规格在两份 ui 文档；派生 html 只是视图 |
 | 计划 | docs/plans/ | 实施总纲与阶段/战役计划；设计与计划不混置 |
 | 调研 | docs/reports/ research-* | 支撑裁定的证据与建议；裁定拍板后回写需求/设计正典，报告本身不回改。仅长期基线类（战略/选型/钉版/架构裁定）保留入库；战役类调研裁定回写后随任务清理 |
 | 过程报告 | **不入库**；任务期间放 tmp/（已 gitignore），任务结束即清理 | 测试、验收、审核的过程证据；不是当前需求、设计或完成状态的替代来源，不长期留存 |
 
 入库边界与回写纪律：
 
-- **design/ 只留无日期正典**。带日期的战役文档（需求/设计草案）裁定与登记回写正典后删除（git 历史可追），不叠加平行修订稿；**reports/ 只留长期基线类 research-* 调研报告**。**过程产物有生命周期**：过程报告与测试证据（日志、截图、会话转储）任务期间放 tmp/（已 gitignore），任务结束即清理，不入库、不长期留存；报告引用证据用文字描述，不链接仓外文件（GUARDRAIL-21 扫描）。仓外取证底稿不是交付文档集。
+- **specs/ 与 design/ 只留无日期正典**。带日期的战役文档（需求/设计草案）裁定与登记回写正典后删除（git 历史可追），不叠加平行修订稿；**reports/ 只留长期基线类 research-* 调研报告**。**过程产物有生命周期**：过程报告与测试证据（日志、截图、会话转储）任务期间放 tmp/（已 gitignore），任务结束即清理，不入库、不长期留存；报告引用证据用文字描述，不链接仓外文件（GUARDRAIL-21 扫描）。仓外取证底稿不是交付文档集。
 - 新增表/字段/接口/错误码**先登记 software-design 再实现**，不在代码或别处平行定义。
 - 修改当前口径直接回写需求与设计正文；历史报告只是当时证据，不作为当前依据。
-- 新术语先登记 docs/design/glossary.md 再使用；禁用词清单见其 A.5，全文零命中。
+- 新术语先登记 docs/specs/glossary.md 再使用；禁用词清单见其 A.5，全文零命中。
 - 文档与代码注释一律中文。
 
 命名：需求用功能名或端名（client/enterprise/platform）；设计用内容名；计划总纲 `implementation-plan-YYYY-MM`、阶段计划 `phase-N-主题-YYYY-MM`、战役计划 `主题-YYYY-MM`；报告 `类型-主题-YYYY-MM.md`。
 
 ## 架构规约（动代码前先读设计）
 
-- 表、字段、状态机、接口、错误码唯一登记在 docs/design/software-design.md：**新增先登记再实现**，不在代码或别处平行定义。
+- 表、字段、状态机、接口、错误码唯一登记在 docs/design/software-design/（登记索引见其 README）：**新增先登记再实现**，不在代码或别处平行定义。
 - 接口无契约层（ADR-022）：后端实现为真源，客户端/内核直接对接、自持类型；兼容性由直调真实接口的集成测试暴露，不手搓平行 mock 契约夹具。
 - 模型网关是控制面唯一出网点；任何组件不得自行直连外部模型服务。
 - 隐私上限：云端审计与运营报表不含会话正文、提示词或文件正文（REQ-QUALITY-04）。
 - 官方能力优先：AgentScope 官方已有机制（端点、中间件、字段）直接装配使用，不自研平行实现；裁定见 docs/design/（ADR-018/019/020/021）。
 
 ## 技术规约
+
+各栈细则见 [docs/conventions/](docs/conventions/)：coding-python.md（内核）、coding-typescript.md（客户端前端与控制台）、coding-java.md（云端）。以下为铁律速查。
 
 ### uwork-client/backend（客户端后端·本地内核）
 
@@ -91,9 +93,11 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 - `uwork-client/backend/tests/test_sentinel.py` 锁官方符号面；改动涉及官方能力调用时必跑。
 - 优先编辑既有文件；产品未发布，废弃命名/旧字段/旧端点直接删除，不留双轨兼容、别名或回放兜底。
 - 注释只写非显而易见的 WHY（隐藏约束、不变量、特定 bug 的 workaround），不复述代码行为；文档与注释一律中文。
+- 分栈细则（错误/日志/组件/主题/状态/包结构/数据库）见 docs/conventions/coding-*.md，本文不重复。
 
 ## 验证与提交规约
 
 - 提交前跑 `make guardrails` 加所改子项目的测试；全量用 `make check`。涉及内核联调跑 `pnpm smoke:kernel`。
 - gate 红先归因（本次改动还是既有问题）再修，禁止 `--no-verify` 绕钩子。
 - 提交信息用 Conventional Commits（feat/fix/docs/test/refactor/perf/build/ci/chore/revert），作用域小写，首行 ≤100 字符（GUARDRAIL-01）。
+- 测试纪律与证据口径见 [docs/conventions/testing.md](docs/conventions/testing.md)；提交/并行战役/破坏性操作纪律见 [docs/conventions/git-workflow.md](docs/conventions/git-workflow.md)。

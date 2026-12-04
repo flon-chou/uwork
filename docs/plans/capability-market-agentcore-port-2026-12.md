@@ -8,7 +8,7 @@
 
 **Tech Stack:** uwork-server（Java 25 · Spring Boot · Flyway · Hutool）；uwork-console（React · TypeScript · Vite · antd 6 · vitest）；新增依赖 `jszip`、`@monaco-editor/react`（仅 console）。
 
-**Spec:** 设计真源 [docs/design/software-design.md](../design/software-design.md) §2.6/§3.17、[docs/design/console-ui.md](../design/console-ui.md) §5.2/§7.4、[docs/design/platform.md](../design/platform.md) US-PLT-02/03；移植源 `/Users/flonchou/Code/GitCode/lthink/agentcore`（下文简称 AC）。
+**Spec:** 设计真源 [docs/design/software-design.md](../design/software-design/README.md) §2.6/§3.17、[docs/design/console-ui.md](../design/console-ui.md) §5.2/§7.4、[docs/design/platform.md](../specs/platform.md) US-PLT-02/03；移植源 `/Users/flonchou/Code/GitCode/lthink/agentcore`（下文简称 AC）。
 
 ## Global Constraints
 

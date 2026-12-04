@@ -8,7 +8,7 @@
 
 **Tech Stack:** Electron 45、React 19、TypeScript 7、Ant Design 6.7.1、Ant Design X 2.10.0、Vitest 5、Chrome DevTools Protocol。
 
-**Spec:** [主计划](client-console-ui-systematic-remediation-2026-11.md)、[client-ui.md](../design/client-ui.md)、[client.md](../design/client.md)、[glossary.md](../design/glossary.md)、2026-11-29 用户截图与追加裁定。
+**Spec:** [主计划](client-console-ui-systematic-remediation-2026-11.md)、[client-ui.md](../design/client-ui.md)、[client.md](../specs/client/README.md)、[glossary.md](../specs/glossary.md)、2026-11-29 用户截图与追加裁定。
 
 ## Global Constraints
 

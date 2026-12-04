@@ -9,7 +9,7 @@
 
 **Tech Stack:** 沿用总纲 §2 钉版（Java 25/Spring Boot/JDBC/MySQL、React 19＋antd 6＋Vite、Electron 三层、AgentScope 2.0.12 不动）；不引入新依赖。
 
-**Spec:** [software-design.md](../design/software-design.md)（§5.3/§5.9/§5.12/§7.4/§7.8/§7.11 登记为真源，R0 先回写）；[enterprise.md](../design/enterprise.md) §3.1/§3.2（席位判据：md:115「席位已满→邀请拒」＋§7.11「pending 不占席」）；[console-ui.md](../design/console-ui.md) §6（状态注册表单源）；[AGENTS.md](../../AGENTS.md)；[阶段 4 计划](phase-4-enterprise-2026-11.md)（P-3/P-6/P-10/P-11/P-12 原裁定不推翻）。
+**Spec:** [software-design.md](../design/software-design/README.md)（§5.3/§5.9/§5.12/§7.4/§7.8/§7.11 登记为真源，R0 先回写）；[enterprise.md](../specs/enterprise.md) §3.1/§3.2（席位判据：md:115「席位已满→邀请拒」＋§7.11「pending 不占席」）；[console-ui.md](../design/console-ui.md) §6（状态注册表单源）；[AGENTS.md](../../AGENTS.md)；[阶段 4 计划](phase-4-enterprise-2026-11.md)（P-3/P-6/P-10/P-11/P-12 原裁定不推翻）。
 
 ## 1. 发现清单与根因归组（判据真源）
 

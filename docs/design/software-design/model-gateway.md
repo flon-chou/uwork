@@ -1,0 +1,242 @@
+# 6. 模型网关（自研设计与借鉴）
+
+> 元信息：角色=域设计·模型网关选型评估｜状态=已裁定（用户 2026-11-03：不集成 new-api，借鉴其能力，自行实现；DECISION-22 已决）｜更新=2026-11-18
+> 上游：三端故事（REQ-BILLING/REQ-MODEL 相关条目）、`_work/evidence-gateway.md`（new-api 源码实证，快照 HEAD 45746eee，2026-11-02）、`_work/evidence-agentcore.md`（旧仓现状）
+> 证据分级：【实证】=源码/运行取证（附位置）；【用户实测】=用户自部署使用反馈（2026-11-03）；【推断】=基于资料推理；【未取证】=待验证。
+> 效力：方向已由用户裁定；本文 §6.5~§6.7 给出自研方案的架构边界、能力借鉴清单与 PoC 判据。计费（§5）与账号（§7） 以本文为前提撰写。
+
+---
+
+## 6.1 现状取证：旧 agentcore 的模型调用面
+
+| 事实 | 证据 |
+|---|---|
+| 两条调用路径共用出口：业务域经 `LlmGateway` 契约；端侧内核经 `/api/v1/desktop-kernel/model-gateway/v1/chat/completions`（通道凭证）→ 出口网关（严格 `providerId:modelId`，OpenAI 报文编解码） | 【实证】`_work/evidence-agentcore.md` §5 |
+| **计价、倍率、额度、订阅：98 个 Flyway 脚本零命中，代码亦无**；旧计量孤表（`acgo_metering_record`）全生命周期零写入后被整表退役，查询面重指网关留痕表 | 【实证】同上 §4 |
+| 无多供应商路由/故障转移（权重列为死列）；计量曾长期断链（71 次转发零留痕事故）；平台与旧组织体模型目录双轨不回填；单密钥无轮换 | 【实证】同上 §5 |
+| 网关留痕表已有归因三键（引用/运行/账号）与完成原因、时长、输出 token 列 | 【实证】V52/V57/V67/V82 演进 |
+
+**结论**：「维持自研」的真正含义是**从零建**渠道聚合、重试与故障转移（旧仓没有），计费层则无论选谁都在平台云端新建（基线 `04` 已设计）——自研没有可继承的存量优势。
+
+## 6.2 候选取证
+
+### 6.2.1 new-api（首要候选）
+
+| 维度 | 事实 | 等级 |
+|---|---|---|
+| 许可证 | AGPLv3 + 第 7 条附加条款（修改版须保留署名 "Frontend design and development by New API contributors." 与原仓库可见链接，并标注修改）；README 提供商业授权联系通道（条款未公开） | 【实证】LICENSE、NOTICE:16、README.md:335 |
+| 技术栈 | Go（Gin）+ React 19；SQLite / MySQL ≥5.7.8 / PostgreSQL ≥9.6，Redis 可选；Docker Compose | 【实证】仓库与文档 |
+| 接口 | OpenAI Chat Completions/Responses、Anthropic Messages、Gemini；渠道优先级、权重、重试 | 【实证】源码 relay/ |
+| **思考参数保真** | 入口反序列化为强类型 DTO 再重序列化：**已声明字段保真、未声明字段丢弃**。`enable_thinking`、`thinking_budget`、`reasoning_effort`、`reasoning` 嵌套、`think`、`thinking_token_budget` 均已声明（`relaykit/dto/openai_request.go:39-136`）。openai 透传渠道默认原样透传（`relay/channel/openai/adaptor.go:262-264`）；百炼原生渠道走兼容模式且仅钳制 top_p（`relay/channel/ali/text.go:12-36`），思考参数原样透传；Kimi 渠道零改写。**损失点**：① 全局门——非 qwen/qwq 模型强制丢弃 `thinking_budget`（`openai_request.go:138-141`）；② claude/gemini 原生跨协议转换只读 `reasoning_effort` 与嵌套 `reasoning`（`relay/common/reasoning/intent.go:361-418`），qwen 方言的 `enable_thinking/thinking_budget` **不映射直接丢失**；③ `thinking_display`、`bidirectional` 全仓库零命中（按未知字段丢弃） | 【实证】源码 |
+| 用量回传 | Log 表记 prompt/completion tokens、quota、渠道、令牌、request_id、upstream_request_id；缓存 token 记入 other JSON（`model/log.go:57-79`、`service/log_info_generate.go:103-112`）；`reasoning_tokens` 在 usage DTO 中存在但**不单独落日志**；有 `GET /api/log/`、`/api/log/stat`、`/api/log/self/stat` 查询接口 | 【实证】源码 |
+| 倍率与计费 | 模型倍率 × 补全倍率 × 分组倍率（含组×组矩阵）、缓存倍率、表达式阶梯计费；**以美元额度（quota）为口径** | 【实证】`model_ratio.go`、`model/pricing.go`、`billing_setting/`；【用户实测】「都是以美元计算的」 |
+| 账号与多组织管理 | 自带用户/令牌/分组/额度/订阅体系 | 【实证】 |
+| 注册与登录配置 | 注册设置（开放注册、邮箱白名单、人机验证）、OAuth/OIDC、通行密钥、两步验证 | 【实证】文档与设置代码 |
+| 运营复杂度 | 配置面大（渠道/倍率/分组/令牌/日志多屏），自部署使用复杂 | 【用户实测】「使用起来很复杂」 |
+| 计费模型 | 无积分制，quota 美元额度体系，与平台「积分锚定法币、批次、复式账本」模型不匹配 | 【用户实测】+【实证】 |
+| 活跃度 | 约 51.2k stars / 12.4k forks，持续更新 | 【实证】GitHub（2026-11-03） |
+
+### 6.2.2 对照组
+
+| 候选 | 要点 | 等级 |
+|---|---|---|
+| One API（MIT，new-api 前身） | 37.3k stars 但 2026-01 起停更（末版 2025-02）；渠道齐全、三层额度；无思考参数与缓存计价记载 | 【实证】仓库状态；能力【推断，未读源码】 |
+| LiteLLM（主体 MIT，enterprise 目录企业功能） | 62.6k stars、日更；思考参数跨厂商翻译最体系化（effort↔budget 换算、统一思考内容输出）；虚拟键/团队/预算限流最细；**安全记录差**：CVE-2026-42208（CVSS 9.3 预认证 SQL 注入，在野利用）等；PostgreSQL 强依赖、Python 性能存疑 | 【实证】文档与 CVE 数据库；性能【推断】 |
+| Higress AI 网关（Apache-2.0） | 9.7k stars、活跃；Envoy 数据面性能最强（百炼生产验证）；40+ 供应商以 OpenAI 协议为中间格式，**不做参数级翻译**（qwen 思考参数无专用配置，靠透传）；**是流量网关而非账号计费系统**，无注册/订阅/倍率运营面 | 【实证】文档 |
+| 维持自研（基于旧 agentcore 出口网关） | 现有：OpenAI 兼容出口、留痕、严格模型身份；缺：渠道聚合、权重路由、故障转移、重试、密钥轮换（全部要新建） | 【实证】旧仓取证 |
+
+## 6.3 必答问题的现行结论
+
+候选比较仅解释不集成的历史决策，不保留可误执行的部署方案。当前只用平台云端既有 model-gateway 域，不引入 new-api 进程、第二网关或自研模型 SDK。
+
+### 6.3.1 许可证边界
+
+不集成 new-api，因其源码引入才产生的许可义务不适用于当前实现；候选许可证事实保留在 §6.2。不得把旧「部署未修改版优先」当现行方案。
+
+### 6.3.2 三个真源
+
+账号、积分账本、价格均在平台 MySQL 8。网关原生上游 usage 为实际收费依据，内核官方事件只用于展示与归因对账；用户参考结构单价唯一来自 §5.2，不沿用美元 quota。
+
+### 6.3.3 设备、会话与轮次鉴权
+
+每设备既有网关令牌存 OS 钥匙串，结合当前有效登录会话绑定账号/设备。每请求必须携带已登记 reply_id 与 request_id；网关从轮次记录读取主体，不信任客户端自报 owner。查设备吊销、会话撤销、轮 open/有效期/stop_reason、组织成员资格与模型许可；不通过不得触达上游。无预检轮、伪造归属、closed 轮重放均拒绝（错误登记 §5.6）。不恢复已废止云端票据准入/收据体系。同 request_id 且摘要与归属一致的重复请求返回 409 `BILLING_CALL_REPLAYED`（不再返回 200 标记体）；内核网关客户端关闭 SDK 自动重试（`max_retries=0`），重试策略只保留内核自身一层。
+
+### 6.3.4 参数保真
+
+官方模型类构造请求，网关按 §6.5.3/§9.9 数据映射透传；不另写 SDK。逐上游抓包/事件验收，不把候选源码能力当作本平台已实测。
+
+### 6.3.5 计量与归因
+
+持久化 (request_id,retry_seq) 为唯一尝试；一次尝试的多条明细以 seq 幂等，全部关联云端 reply_id。流中 usage 原样归一；缺失时 estimated 在途观测，结束用原生 usage 校正。未知最终 usage 不据内核上报收费。每调用结束锁主体/成员额度推进累计扣减，轮末只封账；计量、尾差、失败与对账唯一算法见 §5.4~§5.6。
+
+### 6.3.6 管理面
+
+渠道/模型目录/价格/用量在本平台管理端，运营权限校验与审计统一，无候选网关控制台。厂商密钥只在云端加密存储，永不下端。
+
+### 6.3.7 升级边界
+
+官方框架零 fork；锁定版本后重跑参数、装配、计量与权限负例。旧仓仅作为已裁定的代码平移来源，本仓无实现代码，不声称已有运行能力。
+
+### 6.3.8 运维边界
+
+平台云端 MySQL 8；无独立 Go 服务/配套 PG 库。网关、计费同部署面，调用持久化先于上游发送；云端不可用则拒绝新执行。高可用随平台演进，不通过第二调用通道绕过资金守卫。
+
+## 6.4 评估矩阵
+
+| 维度 | new-api | One API | LiteLLM | Higress | 自研 |
+|---|---|---|---|---|---|
+| OpenAI 兼容接口 | 完整+多协议入口【实证】 | 完整【推断】 | 完整【实证】 | 完整（中间格式）【实证】 | 现有单出口【实证】 |
+| 国内外厂商覆盖 | 广（含百炼/DeepSeek/Kimi/智谱/豆包原生渠道）【实证】 | 广【推断】 | 最广【实证】 | 40+ 供应商【实证】 | 逐个自接 |
+| 思考参数保真 | 大部分保真；跨协议有损（§6.2.1）【实证】 | 【未取证】 | 翻译最体系化【实证】 | 仅透传不翻译【实证】 | 可控但要自建 |
+| 用量统计精度 | 四类 token+缓存明细；思考不独立【实证】 | 【未取证】 | 细【实证】 | 明细粒度【未取证】 | 自建 |
+| 流式保真 | 原生支持（PoC 验证）【推断】 | 支持【推断】 | 支持【推断】 | 强【实证】 | 已有 |
+| 多组织与限流 | 自带（但与积分制不匹配，仅作技术限流）【实证+用户实测】 | 三层额度【推断】 | 最细【实证】 | 无账号面【实证】 | 自建 |
+| 故障转移与重试 | 渠道优先级/权重/重试【实证】 | 有【推断】 | 有【实证】 | 强【实证】 | **无（要新建）** |
+| 审计日志 | 请求级日志+查询接口【实证】 | 有【推断】 | 有【实证】 | 访问日志【实证】 | 已有留痕 |
+| 管理界面 | 功能全但复杂（内部运维面用）【实证+用户实测】 | 简【推断】 | 全【实证】 | 控制台范围【未取证】 | 无（要建） |
+| 部署与技术栈 | Go+Docker，轻【实证】 | 同【推断】 | Python+PG 依赖【实证】 | Envoy+控制面，重【实证】 | Java 内嵌 |
+| 性能开销 | Go 转发，低【推断】 | 低【推断】 | Python 存疑【推断】 | 最低【实证】 | — |
+| 许可证商用风险 | AGPLv3+署名条款（不修改可控）【实证】 | MIT+页脚署名 | MIT（企业功能除外） | Apache-2.0 | 无 |
+| 社区活跃度 | 51.2k★持续更新【实证】 | 停更【实证】 | 62.6k★日更【实证】 | 9.7k★活跃【实证】 | — |
+| 安全记录 | 【未取证】 | 【未取证】 | 2026 高危 CVE 在野利用【实证】 | 【未取证】 | 自担 |
+| 可退出性 | 高（OpenAI 兼容出口可替换） | 高 | 高 | 高 | — |
+
+外部事实来源：https://github.com/QuantumNous/new-api （2026-11-03）；https://docs.newapi.pro/zh/docs （2026-11-03）；https://github.com/songquanpeng/one-api （2026-11-03）；https://github.com/BerriAI/litellm 与 CVE-2026-42208 公告（2026-11-03）；https://github.com/alibaba/higress （2026-11-03）。源码级证据明细见 `_work/evidence-gateway.md`。
+
+## 6.5 自研模型网关：架构与能力边界
+
+**裁定（用户，2026-11-03）：不集成 new-api；借鉴其能力，自行实现。** DECISION-22 已决（README「已决要点」）。
+
+### 6.5.1 架构位置
+
+```
+内核（AgentScope 官方模型类）
+   │ OpenAI 兼容请求（每设备一个网关令牌，自研签发，OS 钥匙串）
+   ▼
+平台云端（Java 25 / Spring Boot 4.1）· model-gateway 域（自研）
+   ├─ 通道鉴权（设备令牌+登录会话、账号/设备/轮次归属与当前权限）
+   ├─ 模型路由：模型标识 → 单请求候选快照（上架/协议/启用/价格/成本过滤，等权随机，再按渠道健康度排序）
+   ├─ 上游适配：入口报文 → 模型适配器提供的上游端点与协议（白名单即入口 DTO 字段面）
+   ├─ 重试与故障转移：失败处置矩阵＋退避＋切换前守卫复检，失败切换复用同一候选快照
+   ├─ 密钥管理：渠道密钥（云端 KMS/加密存储）、轮换
+   └─ 计量与守卫：持久化尝试、实时观测、统一并发/余额守卫、每调用幂等记账
+   同库（MySQL 8）：账号/组织/登录配置、积分账本+四维价格（business_model_price）、管理端
+```
+
+- 预检走既有控制面，模型调用走既有网关；网关不是只转发，必须校验有效轮与权限、守卫余额/额度/并发并驱动实际用量扣减（§5.5）；三个真源（账号、积分账本、四维计价）天然全部在平台侧，**不存在双真源问题**。
+- 起点复用：旧 agentcore 出口网关（OpenAI 报文编解码、严格模型身份、调用留痕、归因三键）**代码平移**（overview.md §6.4）；**新建**：渠道聚合模型、单请求候选快照与等权随机、适配器错误分类重试、密钥轮换、渠道管理界面。
+- 部署：无额外 Go 服务，运维面比集成方案更简；管理端「模型渠道」配置页对平台运营开放（内网与权限控制）。
+- BYOK 私网策略由部署配置 `uwork.byok.allow-private-network` 控制，默认 `false`：公网部署只放行公网地址，政务网部署可显式放开内网；不设运营配置界面。
+
+### 6.5.2 从 new-api 借鉴的能力清单（对照源码实证）
+
+| 借鉴项 | 参照（new-api 实证） | 自研落点 |
+|---|---|---|
+| 强类型请求 DTO + 字段白名单透传 | 入口反序列化为 DTO 再重序列化，已声明字段保真（`relaykit/dto/openai_request.go:39-136`） | 网关入口同样的 DTO 白名单：`reasoning_effort`、`enable_thinking`、`thinking_budget`、嵌套 `reasoning`、`think` 等全部声明，杜绝「未知字段静默丢弃」 |
+| 故障转移与重试 | 参照 new-api 的渠道优先级/权重/重试【实证】 | 自研落点=模型适配器提供重试默认值，同模型启用渠道等权随机，复用单请求候选快照；不暴露优先级/权重 |
+| 请求级日志字段面 | prompt/completion tokens、渠道、令牌、request_id、upstream_request_id、缓存明细入 other（`model/log.go:57-79`） | `business_gateway_call_record`（承旧仓留痕表演进）：加缓存四类 token 明细列（不塞 JSON）、错误分类、时长 |
+| 注册/登录配置的开关形态 | 注册设置（开放注册、白名单、人机验证）整页开关 | 平台登录配置（REQ-ACCOUNT-08/REQ-ADMIN-08）的配置项形态参照 |
+| 倍率配置的版本化思想 | 模型倍率按输入/输出分设 | 已有 `business_model_price` 版本化设计（§5.4），不需要其美元倍率语义 |
+| 上游报错透传与错误分类 | 渠道错误码分类决定重试/切换 | 网关失败处置矩阵（2026-11-28 中继链路重设计）：首字节前——网络/超时/408/429/5xx 同渠道重试一次（500 毫秒起倍增、上限 8 秒、抖动 ±20%、尊重 Retry-After 上限 30 秒）后切换；401/403 渠道故障（冷却、切换、审计）；404 渠道×模型故障（该组合冷却、切换）；400/413/422 用户参数错误不重试不切换，返回 400 `GATEWAY_UPSTREAM_REJECTED` 附 `http_status` 与脱敏首行摘要（不落日志）。首字节后一律现行收尾。候选穷尽：503 `GATEWAY_CHANNEL_UNAVAILABLE`；全部为渠道×模型故障时 404 `GATEWAY_MODEL_NOT_FOUND`。失败响应体一律关闭，仅用户参数错误读取错误体取摘要，其余失败立即处置、不被停滞的错误体拖到空闲超时 |
+
+**不借鉴**：其用户/令牌/额度/订阅体系（与积分制冲突）、美元 quota 口径、多协议入口聚合（内核统一以 OpenAI 兼容形态调用，跨协议转换由上游适配层按厂商映射表处理）。
+
+### 6.5.3 思考参数保真（自研方案设计约束）
+
+- 请求字段面即入口 DTO（`GatewayChatRequest`、`AnthropicMessagesRequest`），上游编码不做逐渠道过滤与字段改名；思考档位映射由客户端基于官方 `ModelCard.parameter_schema` 与现有协议默认表推导；管理端不编辑协议映射、透传白名单或原始限额键值。
+- 不做「非特定模型族强制丢弃参数」的全局门；入口协议与候选渠道协议必须一致，不做跨协议转换；未登记字段显式拒绝，不静默丢弃。
+- 适配器变更通过代码评审与上游契约测试发布；验收仍以 PoC 实测为准，不接受文档推断。
+
+### 6.5.4 模型适配器与渠道运行配置（2026-11-25 重构）
+
+- 六家预设百炼、DeepSeek、智谱、Kimi、MiniMax、OpenAI 收口为代码资产，由 `ChannelAdapterService` 加载；适配器定义供应商标识、显示名、默认地址、协议、重试默认值，不含密钥。服务端不维护模型族能力元数据；`ModelCatalogService` 只从渠道目录、覆盖层与价格合并部署视图。
+- 预设渠道创建只提交供应商、名称与密钥，服务端解析适配器生成运行配置；自定义渠道提交地址与协议，服务端补统一默认策略。删除渠道表的 `priority/weight/retry_policy/param_mapping`，管理端不提供这些字段。
+- 自定义地址允许政务私网与本地回环部署；应用层校验 URL 语法、用户信息、查询串、片段、链路本地、云元数据、IPv4/IPv6 别名与转换地址。DNS 解析后对全部结果逐一校验，并由 HTTP 客户端直连同一地址列表，禁止二次解析造成的 rebinding；重定向与代理明确关闭，生产 SSRF 边界继续由 egress ACL/网络策略共同保证。地址变化必须同时提供新密钥，旧密钥不得转发到新地址。
+- 密钥只写不回显，不进入日志、审计 metadata、异常响应或前端持久化。连接预检、创建复检、同步与探活均不记录密钥或原始上游响应。
+- 白名单即入口 DTO 字段面（`GatewayChatRequest` 与 `AnthropicMessagesRequest` 的全部字段）；不再维护逐渠道透传列表与字段改名。各渠道已验证字段以 PoC-1 金样本请求测试登记。
+
+### 6.5.5 模型同步、单请求候选与可用性（2026-11-25 重构）
+
+- 同步只读上游模型列表，候选支持「新增平台模型」或「关联已有平台模型」；新增时平台模型 ID 默认为上游 ID 且允许创建前修改，创建后只读。同一平台模型可映射多个上游 ID，不同平台模型不得按上游字符串合并。编辑请求只受理 `upstream_model_id`，不出现平台模型 ID，因此不需要 `CHANNEL_MODEL_ID_LOCKED` 错误码。
+- 每个请求只生成一次候选列表，筛选模型 ID、入口协议、渠道启用、模型上架、用户价格与候选渠道供应商成本价；随机洗牌一次并贯穿协议校验、准入记录与实际发送。同模型启用渠道等权随机，失败切换复用同一快照；准入记录的首渠道、上游 ID 与成本必须等于实际首次发送。备渠道编码失败时立即把该尝试标记为 `failed/is_billable=0`，继续后续候选；穷尽时显式返回 `GATEWAY_CHANNEL_UNAVAILABLE`，不得遗留永久 `admitted`。
+- 模型状态按 `disabled → pending_config → missing_channel → missing_price → ready` 顺序推导。展示分组与排序由系统计算；能力、窗口与思考映射由客户端官方 `ModelCard` 提供。覆盖层只保存上架状态、默认思考档与显示名，默认窗口 tokens 由客户端按官方卡 `context_size` 计算（§9.4）。
+- 模型上架状态进入预检与每次新调用准入：预检返回 `MODEL_NOT_READY`，网关返回 `GATEWAY_MODEL_NOT_FOUND` 并标注下线原因。已打开轮次的下一次新调用同样检查；已发出的单次上游请求按既有收尾规则完成，不中断在途响应。
+
+渠道健康度（2026-11-28）：内存态，每渠道 10 分钟滑动窗口，连续失败 3 次冷却 60 秒，401/403 视为计满，探活成功复位；404 只冷却渠道×模型组合。只影响候选排序，候选全部冷却时按原序放行。排序在路由阶段、准入之前完成——准入记录的首渠道、上游 ID 与成本因此恒等于实际首次发送，尝试环按准入落库的候选序发送、不另行排序。
+
+## 6.6 结论（已裁定）与子决策（均已决，2026-11-03）
+
+**结论：维持自研。模型网关为平台云端 model-gateway 域：复用旧 agentcore 出口网关代码起点，新建渠道聚合/路由/重试/密钥轮换，请求 DTO 白名单与日志字段面按 §6.5.2 借鉴 new-api 实证设计。不引入任何外部网关进程。**
+
+裁定依据：用户 2026-11-03 决定（结合其实测反馈：部署使用复杂、美元计价、无积分制，与平台积分账本模型不匹配）；叠加许可证（AGPLv3+署名条款）与集成边界复杂度的评估（§6.2）。
+
+剩余子决策（低紧急度，实施期拍板，不阻塞其他文档）：
+
+| 编号 | 议题 | 推荐 |
+|---|---|---|
+| DECISION-24 | 自研网关是否平移旧 agentcore 出口网关代码为起点 | **已决（2026-11-03）：平移**（OpenAI 编解码与留痕已验证；重构渠道模型后并入） |
+| DECISION-27 | 首批接入的上游供应商清单与顺序 | **已决（2026-11-03；2026-11-19 阶段 2 裁定更新）：百炼、DeepSeek、智谱、Kimi、MiniMax、OpenAI（含海外）**；跨境网络与密钥合规为渠道开通前置确认项；PoC-1 按全清单覆盖；Anthropic 移出首批，纳入前须独立核证 |
+
+## 6.7 验证（PoC）计划与通过判据（对象=自研网关）
+
+| # | 项目 | 方法 | 通过判据 |
+|---|---|---|---|
+| PoC-1 | 上游思考参数保真（百炼、DeepSeek、智谱、Kimi、MiniMax、OpenAI 六家，DECISION-27 2026-11-19 更新口径） | 内核→自研网关→上游；抓上游回显或以思考事件断言；覆盖开/关/三档与预算型 | 期望参数到达上游且行为断言通过；任一组合失败即修复后复测，不得带病上线 |
+| PoC-2 | 用量与上游账单偏差 | 7 天样本：网关原生 usage/账本 vs 上游账单，内核事件仅对账 | 输入/输出/缓存 token 偏差 ≤0.5%（缓存口径归一后） |
+| PoC-3 | 流式保真 | 长回复+工具调用+思考块混合流 | 首 token 延迟、分块顺序、思考/正文/工具事件无丢失错序 |
+| PoC-4 | 延迟开销 | 同请求直连上游 vs 经自研网关 | P50 新增 ≤50ms、P99 新增 ≤150ms【示例阈值，可调】 |
+| PoC-5 | 渠道故障转移 | 主渠道注入 5xx/超时 | 切换前重新检查轮次/余额/额度；同模型启用渠道等权随机且复用候选快照，每次实际尝试独立 retry_seq，重复用量不重复计费；已停止不得重试，错误显式 |
+| PoC-6 | 官方扩展点与归因链 | 实现前验证官方公开 metadata/header 扩展能传 reply_id/request_id，且模型调用前、每次工具执行前均可挂云端守卫；覆盖标题/压缩/记忆等后台路径 | 伪归属、旧轮与漏预检均拒绝；耗尽后零新工具/模型/总结，仅已发出单次调用完成；公开钩子未核证或覆盖不全不得宣称通过，不另造 SDK 或第二网关 |
+
+## 6.8 风险与缓解
+
+| 风险 | 缓解 |
+|---|---|
+| 自研工作量（渠道聚合/重试为全新开发，旧仓没有） | 以旧出口网关为起点；能力范围严格限定 §6.5.1（复用账号计费域，不另建体系）；SELFBUILD 预算单列并受 GUARDRAIL-16 约束 |
+| 参数适配错误（改错/丢字段） | 渠道映射表数据化 + DTO 白名单透传 + PoC-1 门禁 + 事件断言防线（REQ-MODEL-07） |
+| 上游接口变更 | 渠道适配层独立模块（一渠道一文件）；哨兵测试覆盖已接入渠道的关键请求组装 |
+| 网关单点 | 云端同部署面无特殊单点；渠道级故障转移缓解上游侧；多实例随云端整体弹性（P2 评估） |
+| 日志与结算偏差 | 每小时对账告警（§5.5.3）；`business_gateway_call_record` 与 usage_record 以 request_id/reply_id 双键关联 |
+
+## 6.9 接口登记（端点唯一登记处；2026-11-25 商业化域重构）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/v1/model-gateway/v1/chat/completions` | OpenAI 协议网关出口；四关联鉴权与计量见 §5.5.2 |
+| POST | `/api/v1/model-gateway/anthropic/v1/messages` | Anthropic 协议网关出口；鉴权双头兼容，协议与用量映射沿用既有契约 |
+| POST | `/api/v1/model-gateway/byok/v1/chat/completions` | OpenAI 协议 BYOK 独立出口；只记用量，不进轮次、守卫、结算与清扫 |
+| POST | `/api/v1/model-gateway/byok/anthropic/v1/messages` | Anthropic 协议 BYOK 独立出口；白名单与上游编码见本节末 |
+| POST | `/api/v1/me/byok/models` | 登录态；入参 `{base_url, protocol, api_key}`，返回 `{models:[{id}]}`；同时承担模型列表拉取与校验 |
+| GET | `/api/v1/me/byok/providers` | 登录态返回供应商预设；代码资产 `db/byok_provider_presets.json`，不含密钥；返回 `icon_url` 品牌图标绝对地址 |
+| POST / DELETE | `/api/v1/devices`、`/api/v1/gateway-tokens`、`/api/v1/gateway-tokens/{id}` | 设备注册、网关令牌签发与吊销；签发要求登录会话绑定设备与请求 `device_id` 一致 |
+| GET | `/api/v1/models` | 登录态模型目录：业务默认值、系统计算的适配元数据与生效用户价格；返回 `provider/icon_url`，模型复用所属供应商品牌图标 |
+| GET / POST | `/api/v1/admin/channels` | 渠道卡片列表与创建；创建落库前强制连接预检；返回 `provider_label/icon_url` |
+| POST | `/api/v1/admin/channels/preflight` | 保存密钥前的一次性连接预检，不落库、不保存密钥 |
+| PATCH | `/api/v1/admin/channels/{id}` | 重命名、轮换密钥、启停；自定义渠道可改地址与协议 |
+| POST | `/api/v1/admin/channels/{id}/probe` | 探活并持久化时间、结果、HTTP 状态与耗时 |
+| POST | `/api/v1/admin/channels/{id}/models/sync` | 只读同步候选，不自动写目录或上架 |
+| POST / DELETE | `/api/v1/admin/channels/{id}/models`、`/api/v1/admin/channels/{id}/models/{model_id}` | 批量添加与单条移除；重复提交幂等跳过 |
+| PATCH | `/api/v1/admin/channels/{id}/models/{model_id}` | 受理 `upstream_model_id` 或 `capabilities`（至少一项，缺省字段不修改）；平台模型 ID 不在请求中出现 |
+| GET | `/api/v1/admin/channel-presets` | 六家供应商适配器摘要，不含连接技术字段编辑能力；返回 `icon_url` |
+| GET | `/api/v1/admin/models` | 聚合模型状态、业务默认值、最终显示名与可空 `display_name` 覆盖、参考结构单价、用户价格与供应商成本价；返回 `provider/icon_url` |
+| PUT | `/api/v1/admin/models/{model_id}/defaults` | 受理 `is_available/default_level` 与可选 `display_name`；缺省不修改显示名，空字符串清空覆盖，`default_window_ratio` 为已删除字段，请求携带即 400 |
+| POST | `/api/v1/admin/model-prices`、`/api/v1/admin/time-bands`、`/api/v1/admin/provider-prices`、`/api/v1/admin/billing-items` | 用户价格、分时价、供应商成本价与计费项；前两类在模型配置抽屉维护，成本价默认收起 |
+| GET / POST / PATCH | `/api/v1/admin/plans`、`/api/v1/admin/plans/{id}` | 当前套餐商品要素与上下架；PATCH 必须携带 `expected_config_version` |
+| GET | `/api/v1/admin/trial-metrics` | 体验发放摘要 |
+| GET | `/api/v1/public/plans` | 免登录返回当前在售套餐平铺字段与 `plan_id/config_version`，不返回版本集合 |
+| POST | `/api/v1/orders` | 提交 `plan_id + config_version`；组织首购另提交组织名称与可选信用代码，不提交 `seats/channel` |
+
+请求头沿用 `X-UWork-Reply-Id` 与 `X-UWork-Request-Id`。价格展示采用绝对参考结构单价（§5.2.2），不再指定基准模型。渠道管理响应包含非敏感的 `base_url/custom_base_url/custom_protocol/model_catalog/last_probe_*`；`base_url` 为按供应商适配器或自定义配置解析后的生效 API 地址（只读，不落库），不返回优先级、权重、重试策略；`model_catalog` 为 `{model_id, upstream_model_id, capabilities?}` 对象数组，`capabilities` 为运营标注的模型能力标签（`text/thinking/multimodal/embedding/rerank/speech/image/video`，非空时按固定顺序落库），仅列表展示、不参与路由与计费；平台模型 ID 创建后不可修改。
+
+供应商与模型品牌图标由服务端 `static/model-icons` 统一提供，公开路径为 `/model-icons/{asset}`；接口返回按当前请求源生成的绝对 `icon_url`。模型图标复用所属供应商品牌图标，未知供应商返回 `null`，客户端与管理端使用通用模型图标回退，不缓存或推断模型 ID 前缀。管理端本地 Vite 代理与生产同源反向代理必须转发 `/model-icons` 到服务端，避免图片请求落入前端应用入口。
+
+Anthropic 出口鉴权双头兼容：`x-api-key` 优先，回落 `Authorization: Bearer`；两类请求头在两口同义。上游协议由模型适配器解析，`openai` 转发至 `{base_url}/chat/completions`，`anthropic` 转发至 `{base_url}/v1/messages` 并附 `anthropic-version: 2023-06-01`，鉴权使用渠道密钥。入口协议与候选渠道协议必须一致，不一致显式 400 拒绝。Anthropic 请求 DTO 白名单为 `model/messages/system/max_tokens/stream/thinking/temperature/top_p`，白名单外顶层字段显式拒绝。用量映射为 `input_tokens/output_tokens → prompt_tokens/completion_tokens`、`cache_read_input_tokens/cache_creation_input_tokens → 缓存读/写`；流式在 `message_start` 吸收输入与缓存字段，在 `message_delta` 归并输出字段。
+
+BYOK 出口必需头为 `X-UWork-Request-Id`、`X-UWork-Reply-Id`、`X-UWork-Byok-Base-Url`、`X-UWork-Byok-Key`，鉴权与现有网关出口的双头一致。密钥只随请求交给网关，云端不落盘、不保管、不进日志与审计；调用记录只存上游主机名，不存完整地址与正文。Anthropic BYOK 请求白名单为 `model/messages/system/max_tokens/stream/thinking/output_config/tools/tool_choice/stop_sequences/metadata/temperature/top_p` 共 13 字段，白名单外顶层字段显式拒绝；平台端点的 8 字段白名单不变。BYOK 错误码沿用网关码面，不新增错误码：`GATEWAY_TOKEN_INVALID`、`GATEWAY_PARAM_REJECTED`、`GATEWAY_CHANNEL_UNAVAILABLE`。
+
+错误码（唯一登记）：`GATEWAY_TOKEN_INVALID`（401/403/404，会话无效、设备不属于当前账号/会话绑定设备不一致、设备或令牌不存在）、`GATEWAY_MODEL_NOT_FOUND`（404，模型不在可用目录或已下架并附原因）、`GATEWAY_CHANNEL_UNAVAILABLE`（503，无可用渠道或切换穷尽）、`GATEWAY_PARAM_REJECTED`（400，白名单外字段）、`GATEWAY_UPSTREAM_REJECTED`（400，上游拒绝用户参数，附 `http_status` 与脱敏摘要）、`BILLING_CALL_REPLAYED`（409，同 request_id 重放）、`MODEL_NOT_READY`（409，模型未上架或缺适配元数据、启用渠道、用户价格或供应商成本价）、`PLAN_CONFIG_CHANGED`（409，套餐配置在浏览与下单或编辑之间变化）。
+
+可观测（2026-11-28）：actuator＋micrometer，指标 `uwork.gateway.call.duration`（结果、协议、是否流式）、`uwork.gateway.attempt`（结果、渠道）、`uwork.gateway.retry/switch/replay/conflict/reject/channel_fault`、`uwork.gateway.channel_health`；每次调用一行访问日志（request_id、reply_id、model_id、channel_id、protocol、stream、attempts、outcome、http_status、ttfb_ms、total_ms、四类 token、precision），不含正文、提示词与上游原始响应；结果取值 `ended／interrupted／rejected（上游拒绝用户参数）／unavailable（候选穷尽或均无该模型）`，尝试环终局失败同样留一行；`http_status` 为回给客户端的状态，`ttfb_ms` 为上游受理时延；`reject` 按错误码计（`GATEWAY_PARAM_REJECTED`、`GATEWAY_UPSTREAM_REJECTED`），`conflict` 计同 request_id 异摘要；指标端点只在既有内网边界暴露。体流空闲超时默认 180 秒（PoC-3 实测后再定）。
+
+---
+

@@ -1,7 +1,7 @@
 # 阶段 5：客户端核心能力 任务级实施计划
 
 > 文档角色：阶段 5 任务级实施计划初稿——四泳道任务分解、验收门映射、补验项挂载、预算估算与待裁定登记。**只做编排与映射，不复制判据**；与真源冲突时以真源为准并回报。本文件已于 2026-11-22 完成裁定落盘：Q-1～Q-7、P-1～P-10 全部裁定（§2/§3 表内注记）；D-1/D-3 随 Q-5/Q-2 落地、D-2/D-4 按建议处置；登记回写由 T01 执行。本文件不自行定规则（总纲 §8-4）。
-> 真源声明：范围与验收判据以总纲 [implementation-plan-2026-11.md](implementation-plan-2026-11.md) §4 阶段 5 与三端故事 GWT 为准（[client.md](../design/client.md) 43 条＋[platform.md](../design/platform.md) US-PLT-17）；模块、表、接口、状态机与错误码以 [software-design.md](../design/software-design.md) 为准；链路定义见 [design/README.md](../design/README.md) §4；术语以 [glossary.md](../design/glossary.md) 为准；红验口径见 [architecture.md](../design/architecture.md) §13.7。
+> 真源声明：范围与验收判据以总纲 [implementation-plan-2026-11.md](implementation-plan-2026-11.md) §4 阶段 5 与三端故事 GWT 为准（[client.md](../specs/client/README.md) 43 条＋[platform.md](../specs/platform.md) US-PLT-17）；模块、表、接口、状态机与错误码以 [software-design.md](../design/software-design/README.md) 为准；链路定义见 [design/README.md](../specs/README.md) §4；术语以 [glossary.md](../specs/glossary.md) 为准；红验口径见 [architecture.md](../design/architecture.md) §13.7。
 > 执行方式标注位（总纲 §8-3）：**闲时任务·单会话统筹＋泳道并行子代理（worktree）＋共享文件串行合并**（2026-11-23 开工守卫通过后回填）。按复选框跟踪；本文档不维护执行进度（GUARDRAIL-04）。
 > 自检结论标注位（见 §11，初稿编制轮回填）：①`make guardrails` 通过；②任务引用路径/命令对仓库现状逐一核实；③43＋1 条映射表齐；④阶段 4 两项补验已挂任务。
 > 排期纪律：以验收门推进，不设日历排期与工作量承诺（总纲 §1）。
@@ -12,7 +12,7 @@
 
 **Tech Stack:** 沿总纲 §2 钉版：Python 3.12＋AgentScope 2.0.12 钉版不动（ruff＋mypy strict）、React 19＋antd ^6.7.1（实装核对）＋AntD X（**未引入，Q-3 核证后引入**）＋TanStack Query＋Vite＋Electron 三层、Java 25/Spring Boot/JDBC/MySQL、console（US-PLT-17 聚合页）。测试：内核 pytest（真起内核＋仿真上游先例 `tests/test_e2e_foundation.py`）、server IT（真实 MySQL＋FakeUpstreamServer 先例）、前端类型检查（`make client-check`）＋**组件测试基建待建（Q-4）**、console Vitest 三件套。无新增出网点（内核出网仍只经控制面代理与模型网关）。
 
-**Spec:** 总纲 §4 阶段 5（泳道与验收门唯一口径）＋§2 全局约束；[client.md](../design/client.md) 43 条 GWT（§1.1 映射）；[platform.md](../design/platform.md) US-PLT-17；[software-design.md](../design/software-design.md) §1.3/§1.7/§1.8（目录树/操作影响矩阵/旧根迁移）、§3（能力安装全域）、§4（专家）、§5.3/§5.4/§5.5/§5.6/§5.7/§5.9/§5.12（计费与订阅）、§7.8（接口契约）、§8（工作空间全域含 §8.3/8.4/8.5/8.6/8.7/8.12）、§9（模型偏好全域）、§11.1/§11.3（设备级设置/自动更新）；[architecture.md](../design/architecture.md) §6（消费边界/离线不执行）、§8（EVIDENCE-11/15）、§9（预算）、§12（实现前验证项）、§13.5（界面四硬规则）；[AGENTS.md](../../AGENTS.md)。
+**Spec:** 总纲 §4 阶段 5（泳道与验收门唯一口径）＋§2 全局约束；[client.md](../specs/client/README.md) 43 条 GWT（§1.1 映射）；[platform.md](../specs/platform.md) US-PLT-17；[software-design.md](../design/software-design/README.md) §1.3/§1.7/§1.8（目录树/操作影响矩阵/旧根迁移）、§3（能力安装全域）、§4（专家）、§5.3/§5.4/§5.5/§5.6/§5.7/§5.9/§5.12（计费与订阅）、§7.8（接口契约）、§8（工作空间全域含 §8.3/8.4/8.5/8.6/8.7/8.12）、§9（模型偏好全域）、§11.1/§11.3（设备级设置/自动更新）；[architecture.md](../design/architecture.md) §6（消费边界/离线不执行）、§8（EVIDENCE-11/15）、§9（预算）、§12（实现前验证项）、§13.5（界面四硬规则）；[AGENTS.md](../../AGENTS.md)。
 
 ---
 

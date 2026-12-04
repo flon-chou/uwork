@@ -10,5 +10,5 @@
 
 ## 项目文档
 
-- 需求与设计：[docs/design/](docs/design/README.md)
+- 需求与设计：[docs/design/](docs/specs/README.md)
 - 实施计划：[docs/plans/implementation-plan-2026-11.md](docs/plans/implementation-plan-2026-11.md)

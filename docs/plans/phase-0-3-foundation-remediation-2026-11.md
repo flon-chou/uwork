@@ -10,7 +10,7 @@
 
 **技术栈**：沿用 AgentScope 2.0.12、Python 3.12/uv、Electron/React/antd 6、Java 25 release/Spring Boot/JDBC/MySQL；验证沿用 pytest、Vitest、真实 MySQL IT 与 Electron 冒烟。第三方能力以本机安装版本和官方公开接口为准，不升级技术栈来掩盖问题。
 
-**设计依据**：[实施总纲](implementation-plan-2026-11.md)、[架构总览](../design/architecture.md)、[软件设计](../design/software-design.md)、[客户端故事](../design/client.md)、[企业端故事](../design/enterprise.md)、[平台端故事](../design/platform.md)、[console 界面设计](../design/console-ui.md)、[仓库约定](../../AGENTS.md)。本计划给出执行方案与验收安排；表、字段、状态、接口、错误码的生效登记仍只在软件设计正文，由 T01 先行回写。
+**设计依据**：[实施总纲](implementation-plan-2026-11.md)、[架构总览](../design/architecture.md)、[软件设计](../design/software-design/README.md)、[客户端故事](../specs/client/README.md)、[企业端故事](../specs/enterprise.md)、[平台端故事](../specs/platform.md)、[console 界面设计](../design/console-ui.md)、[仓库约定](../../AGENTS.md)。本计划给出执行方案与验收安排；表、字段、状态、接口、错误码的生效登记仍只在软件设计正文，由 T01 先行回写。
 
 ## 1. 范围与完成口径
 

@@ -1,4 +1,4 @@
-// 运行时数据根路径常量（生成物：tools/gen_runtime_paths.py；真源=software-design.md §1.3，勿手改）
+// 运行时数据根路径常量（生成物：tools/gen_runtime_paths.py；真源=software-design/data-root.md §1.3，勿手改）
 // 数据根：env UWORK_DATA_ROOT 覆盖；无 env 时开发（未打包）用 ~/.uwork-dev，生产用 ~/.uwork
 import { homedir } from "node:os";
 import path from "node:path";

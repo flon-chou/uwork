@@ -3,7 +3,7 @@
 > 状态＝**16 项裁定已全部确认（2026-11-24，见 §0.2）；v1.6 已补退役矩阵、唯一真源与零旧引用门，待用户指示开工**｜参考基准＝WorkDeck 仓 `dev@265d4dd1`（client 0.5.6；本机已装的 WorkDeck.app 为 0.5.5，比仓库旧，不采用）
 > 裁定链＝2026-11-24 用户五项整改要求（①左侧导航布局参考 WorkDeck 最新版 ②主题参考 WorkDeck 方式、不再多套色系 ③会话列表样式 ④默认页改为对话窗口页 ⑤输入区支持选模型、多行文本；已选工作空间的会话不允许更改工作空间）＋同日补充「要注意使用官方能力，不要过多自研」＋新增六项问题（侧栏展开收起、无分组底部导航、计费套餐参考、残留页面报错、记住上次账号、记住登录态）＋沿用 2026-11-23 既有裁定（设置入口在左下角个人信息行；A-1 Token 重设计；A-6 Chat 模型选择按组织策略过滤；A-8 渲染层接线单列小计划）
 > 代码基线＝`main@d5f45ef`；v1.5 仅修订计划，不新增代码改动
-> 关联=[client-ui.md](../design/client-ui.md)、[client.md](../design/client.md)（US-CLI-01/02/16/17/22/27/29/42/43/44/45/48/51/52/53/54/59/61/70/72/73/83/84/85）、[software-design.md](../design/software-design.md)（§1.4/§3.10/§5.6/§5.9/§7.1/§8.5/§8.6/§8.13/§9.3/§11.1）、[glossary.md](../design/glossary.md) A.2.8、[implementation-plan-2026-11.md](implementation-plan-2026-11.md) §2/§5/§8、审核报告 §10
+> 关联=[client-ui.md](../design/client-ui.md)、[client.md](../specs/client/README.md)（US-CLI-01/02/16/17/22/27/29/42/43/44/45/48/51/52/53/54/59/61/70/72/73/83/84/85）、[software-design.md](../design/software-design/README.md)（§1.4/§3.10/§5.6/§5.9/§7.1/§8.5/§8.6/§8.13/§9.3/§11.1）、[glossary.md](../specs/glossary.md) A.2.8、[implementation-plan-2026-11.md](implementation-plan-2026-11.md) §2/§5/§8、审核报告 §10
 
 ## 0. 裁定与边界
 

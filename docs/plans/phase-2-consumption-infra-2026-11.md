@@ -8,7 +8,7 @@
 
 **Tech Stack:** 既有栈（Java 25 release 编译 / Spring Boot 4.1.2 / JdbcTemplate + record 映射 / RFC 9457 错误体 / jjwt / Hutool）＋ JDK 内置 `java.net.http.HttpClient`（上游调用）＋ Servlet `StreamingResponseBody`（SSE 中继）；不新增第三方依赖。
 
-**Spec:** [implementation-plan-2026-11.md](implementation-plan-2026-11.md) §4 阶段 2（范围唯一口径）＋§2 全局约束（隐含继承，不重述）；[software-design.md](../design/software-design.md) §5 全节（计费）、§6 全节（模型网关）、§9.2/§9.9/§9.10（能力注册表与思考参数映射）、§2.6.1/§2.7.1（DDL 唯一真源）；[architecture.md](../design/architecture.md) §4（四关联消费校验）、ADR-013/016、HAZARD-03/22、SELFBUILD-01/02；[platform.md](../design/platform.md) US-PLT-05/06/07/08；[client.md](../design/client.md) US-CLI-43/45/46（云端层判据）；[AGENTS.md](../../AGENTS.md)。
+**Spec:** [implementation-plan-2026-11.md](implementation-plan-2026-11.md) §4 阶段 2（范围唯一口径）＋§2 全局约束（隐含继承，不重述）；[software-design.md](../design/software-design/README.md) §5 全节（计费）、§6 全节（模型网关）、§9.2/§9.9/§9.10（能力注册表与思考参数映射）、§2.6.1/§2.7.1（DDL 唯一真源）；[architecture.md](../design/architecture.md) §4（四关联消费校验）、ADR-013/016、HAZARD-03/22、SELFBUILD-01/02；[platform.md](../specs/platform.md) US-PLT-05/06/07/08；[client.md](../specs/client/README.md) US-CLI-43/45/46（云端层判据）；[AGENTS.md](../../AGENTS.md)。
 
 ## 已定工程决策（本计划拍板，依据注明；与真源冲突以真源为准并回报）
 

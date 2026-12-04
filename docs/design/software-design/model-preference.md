@@ -1,0 +1,196 @@
+# 9. 模型偏好
+
+> 元信息：角色=域设计·模型能力与用户偏好｜状态=基线 v2 修订 3（自包含化：全部设计细节内联于本文）｜更新=2026-11-18
+> 上游：design README §2（REQ-MODEL↔US 索引）、本文 §6（参数保真 PoC 门禁）、§2.7.1/§2.7.2（云偏好与本地缓存 DDL）
+> 关键裁定：默认档=逐模型配置（D-15）；思考五档+映射表（D-12）；档位/窗口不受套餐约束（D-13）；偏好云端为准+本地缓存（D-14）；模型平台级统一管理，客户端自定义模型（BYOK）按设备本地登记并经独立网关通道，已于 2026-11-28 纳入实现口径。
+
+---
+
+## 9.1 四控件 → 官方字段
+
+| 控件 | 官方字段 | 落点 | 生效时机 |
+|---|---|---|---|
+| 思考开关 | `Parameters.thinking_enable: bool \| None`（2.0.12 起为三态：未配置即不下发，交回厂商默认）；Anthropic 另有 `thinking_mode: adaptive/enabled/disabled` | 会话聊天模型配置的 parameters | 下一轮（中间件应用，§9.3）；**偏好不发 PATCH**，仅模型切换走 PATCH（运行中 409） |
+| 思考强度 | OpenAI `reasoning_effort`；Anthropic 新模型用原生 effort（`thinking_budget` 仅旧模型/兼容端点）；百炼 `thinking_budget`；Kimi `reasoning_effort` | 同上 | 同上 |
+| 显示状态 | 客户端过滤官方思考块事件（`ThinkingBlock*`）；Anthropic 新模型开显示须联动厂商参数 `thinking_display=summarized`（否则服务端默认省略，思考块为空） | 客户端 + 厂商参数（必填条件） | 渲染立即；参数下一轮 |
+| 上下文窗口 | 官方 `ContextConfig.trigger_ratio`（0.30–0.90，与保留/缓冲比联动钳位） | Agent 上下文配置的**每轮覆盖**（中间件） | 下一轮（运行前） |
+
+**核心结论（源码实证）**：不需要自研「厂商参数注入」——官方模型类已把参数写进请求：百炼把 `enable_thinking` 写进扩展请求体（AgentScope 2.0.9 `model/_dashscope/_model.py:258-267`）、OpenAI 把 `reasoning_effort` 写进请求（`model/_openai_chat/_model.py:242-244`）、Anthropic 把 `thinking/budget_tokens` 写进请求（`model/_anthropic/_model.py:259-264`）。产品要做的只是把「平台五档」翻译成各厂商字段值（§9.9 映射表）+ 经自研网关保真转发。
+
+**语义并不统一，必须逐厂商标注**：
+- 2.0.12 复核：思考开关三态化后，「不填即关思考」的隐含语义不再成立——平台五档映射必须显式传值，参数保真回归需覆盖「未配置」用例；ReMe 记忆链的内部模型调用按已裁定口径处理（2026-11-18，2.0.12 升级报告 D-5 / ADR-021）：我方经官方公开字段 `ReMeMiddleware.Parameters.chat_model` 注入网关模型实例，注入时官方不消费内部 config 参数，因此该链的思考档位**由我方注入实例显式钉 `False`**，不跟厂商默认，并纳入参数保真断言；零 monkeypatch。生效性须以一次真实 `auto_memory`/`dream` 请求体确认。
+- OpenAI：`reasoning_effort` **只在思考开时发送**（`_openai_chat/_model.py:239-244`）；关闭只是停发强度，部分模型仍可能思考。界面必须把「开关开 + 强度空」视为非法组合。
+- Anthropic：新模型**只接受 `thinking_mode=adaptive`**，预算字段会被忽略；关闭必须**同时清空 `thinking_mode`**——它优先于开关字段，只关开关会被覆盖。
+- DeepSeek：思考开+强度，原生只支持 `high/max`（官方自带 low/medium→high、更高档→max 映射）。
+- Kimi 旗舰（K3）：恒开（能力卡把开关字段标隐藏=强制思考），强度原生 `low/high/max`；上一代仅布尔。
+- 智谱 GLM：官方包**无智谱模型类**；只能作为自定义 OpenAI 兼容端点接入，参数无官方保证——界面标注「兼容端点」。
+
+## 9.2 能力注册表：官方能力卡为基线 + 云端覆盖层
+
+官方 `ModelCard`（`model/_model_card.py`）字段与用法：
+
+| 字段 | 用途 |
+|---|---|
+| `context_size` / `output_size` | 上下文与输出上限；**界面滑杆区间 = [max(8192, min(0.30×context_size, 200000)), 0.90×context_size]**（混合地板 §9.4；不是 0–100%） |
+| `input_types` / `output_types` / `parameter_schema` | 含 `application/x-thinking`，或 schema 声明 `reasoning_effort/thinking_enable/thinking_budget/thinking`，即「支持思考」 |
+| `parameter_schema` / `parameters_overrides` | 每个模型的参数可用性与范围（如思考预算上限） |
+| `status` / `deprecated_at` | 上下线状态 |
+
+每厂商 `_models/*.yaml` 是官方已核实的数据（例：旗舰恒开思考的卡片把开关字段标 `hidden: true`；轻量模型的思考预算上限 393216）。
+
+平台覆盖承载三类业务配置（`business_model_overlay`，DDL 见 §2.7.1）：
+
+| 覆盖字段 | 为什么官方没有 | 内容 |
+|---|---|---|
+| `is_available` | 商业化规则 | 平台运营上架/下架 |
+| `default_level` | 产品默认体验 | 默认思考档；默认窗口按 §9.4 公式由 `context_size` 计算并经 `/v1/models` 下发，不在覆盖表存储 |
+| `display_name` | 运营展示口径 | 可空覆盖显示名；空值按模型 ID 的 ASCII 分段规则自动生成，例 `qwen3.8-flash → Qwen3.8-Flash` |
+
+模型展示分组与排序由系统计算；能力、窗口与思考档位映射由客户端官方 `ModelCard` 提供，均不存入覆盖表，也不再由服务端种子维护。用户价格与供应商成本价按 §5.4 双轨维护。渠道目录条目可携带运营标注的 `capabilities` 展示标签（枚举见 §6.9），仅控制台列表展示，不进入覆盖表，也不参与客户端能力判定。
+
+**合并规则**：客户端展示 = 官方能力卡（能力/窗口/思考映射的唯一真源）+ 云端部署与商业覆盖（渠道目录/上架/价格/默认档/显示名）；平台合并视图之后追加本机启用的自定义模型。冲突时平台模型能力以官方卡为准，商业配置与显示名以云端为准；自定义模型只在本机登记，不进入平台覆盖表。云端可达但平台模型未上架或缺就绪条件时不可选；仅云端不可达时沿用既有明确失败口径，不把不可达伪装成可用目录。
+
+**模型为平台级统一管理**（用户裁定 2026-11-03）：不同供应商的平台模型由平台统一目录（网关渠道 `model_catalog` + 覆盖层）管理与计价。自定义模型（BYOK）已于 2026-11-28 实现，来源 `source='custom'`，仅在内核本地登记、经独立 BYOK 网关通道、不进账务；`GET /v1/models` 在平台合并视图之后追加本机启用的自定义模型。
+
+## 9.3 生效时机：中间件每轮应用，不用 PATCH
+
+**官方已给的机制（源码实证）**：聊天服务每次运行都重新构造 Agent（`app/_service/_chat.py:1162-1173`）；会话更新接口在运行中直接返回 **409**，注释写明「Agent 在运行开始时快照配置，中途修改也会被忽略」（`app/_router/_session.py:470-508`）——「在途不打断、下一轮生效」是官方语义，无需自研快照。
+
+**为什么不走 PATCH**（2.0.12 实证口径，2026-11-23 核证回写——原「整对象替换四字段必填」为 2.0.9 旧口径）：官方 ``PATCH /sessions/{id}`` 是 ``exclude_unset`` **字段级部分更新**（省略=保持不变、显式 null=清除），并非整对象替换；但偏好仍不走 PATCH——每轮中间件应用无需持久化会话配置，且避免与运行快照竞争。因此偏好不走 PATCH：
+
+```
+偏好存云端（business_model_preference，按账号）
+  → 中间件工厂按账号取偏好（60s 缓存；本地缓存表 system_preference_cache）
+  → 计费中间件预检（§5.5）
+  → 偏好中间件 on_reply：
+       agent.model.parameters = merge(当前参数, 本轮偏好)   # 类型保持官方参数类
+       agent.context_config.trigger_ratio 等 = 按窗口换算并钳位（§9.4 公式）
+  → 官方引擎用改写后的模型/配置执行本轮；本轮内稳定
+```
+
+**为什么成立**：官方每轮重建 Agent 与模型实例（`_chat.py:1162`）；模型参数在调用时读取（如 `_dashscope/_model.py:258`）；在 `next_handler()` 之前改写即生效。
+
+**模型切换（用户改选模型）是唯一例外**：仍走官方 PATCH。渲染层只传 `model_id`，内核经 `PATCH /v1/sessions/{session_id}/model`（§8.14）按 `model_id` 解析配置后做官方 PATCH 整对象替换（类型/凭证引用/模型/参数四字段全量）。主进程返回五结果 `applied|conflict|invalid|not_found|failed`，分别对应 200/409/422/404/502。客户端四呈现：`applied`→立即显示新模型、下一轮生效；`conflict`→「本轮不可切换，请结束后重试」并回落实际值；`invalid`→「参数无效」；`not_found/failed`→「切换未生效」及原因。后三类不改本地状态、不排队、不自动重试；下一轮 `REPLY_START` 一律显示实际值。
+
+## 9.4 上下文窗口：换算与钳位
+
+**平台默认窗口（2026-11-29 裁定；云端计算，经 `/v1/models` 下发）**：
+
+```text
+default_window_tokens = min(200000, floor(context_size × 0.90))
+context_size 未知时返回 null
+用户 window_tokens 偏好优先于平台默认值
+运行时 trigger_ratio = clamp(window_tokens / context_size, min(0.30, 200000 / context_size), 0.90)
+```
+
+运营端不再配置默认窗口比例；`business_model_overlay.default_window_ratio` 已由 `V8__default_window_tokens.sql` 删除，默认体验端点受理 `is_available/default_level` 与可选 `display_name`（缺省保持、空串清空、非空校验后保存）。用户既有 `window_tokens` 偏好不迁移、不覆盖。窗口滑杆/运行时下限采用**混合地板** `max(8192, min(0.30 × context_size, 200000))`（2026-11-29 源码复核裁定：官方 trigger 有效域 `(0, 0.9]`，`0.30×size` 为自设产品地板只对中小模型保留；大窗口模型地板降至出厂默认，名义默认＝运行生效）。
+
+官方 `ContextConfig` 字段（`agent/_config.py:51-192`）与平台用法：
+
+| 字段 | 官方默认 | 平台用法 |
+|---|---|---|
+| `trigger_ratio` | 0.8 | `有效窗口 / model.context_size`，上限 0.9（官方构造校验：超过即压缩） |
+| `reserve_ratio` | 0.1 | 按 `min(0.10, trigger/2)` 计算，不单独手调 |
+| `context_buffer_ratio` | 0.2 | 保持默认（提前提示模型接近压缩） |
+| `tool_result_limit` | 50000 | 保持默认；可配 |
+| `compression_fallback_to_truncation` | True | **设为 False**：压缩失败宁可报错，不静默截断（「调小不静默丢」） |
+| `compression_tool_enabled` | False | 可选开启：让 Agent 自行在任务间压缩 |
+| `max_image_num` | 5 | 保持默认 |
+
+**换算与钳位公式（必钳位，否则官方构造期校验直接抛错——`agent/_agent.py:248-283`：保留比 ≥ 触发比或缓冲比 ≥ 触发比即失败，每轮重建→每轮失败）**：
+
+```
+trigger = clamp(window_tokens / model.context_size, min(0.30, 200000 / context_size), 0.90)
+reserve = min(0.10, trigger / 2)
+buffer  = min(0.20, trigger - 0.05)
+# 界面滑杆下限 = max(8192, min(0.30 × context_size, 200000))；上限 = 0.90 × context_size
+```
+
+示例（2026-11-29 混合地板后）：1M 上下文模型出厂默认 200K → trigger=0.20、reserve=0.10、buffer=0.15（恰在下限，合法——官方硬约束仅 `trigger ∈ (0, 0.9]` 且 reserve/buffer < trigger，见 `agent/_config.py:57`、`_agent.py:670`；0.30×size 是自设产品地板，仅对中小模型保留）；设 300K → trigger=0.30；150K 以下 → 抬到 200K 并提示。
+
+**三条硬规则**：
+
+| 规则 | 实现 |
+|---|---|
+| 调小不静默丢 | 关闭截断回退；压缩失败抛错并映射 `CONTEXT_COMPRESSION_FAILED`，界面提示「请新建会话或调大窗口」 |
+| 压缩可见 | 监听官方压缩事件/自定义事件；在消息流插入「已压缩 N 条历史」提示；无官方事件则在中间件压缩钩子前后记日志并推产品事件 |
+| 不可行则拒绝 | 压缩后仍超限：返回 413 语义错误，不截断继续 |
+
+> 滑杆区间与置灰说明：滑杆下限＝混合地板 `max(8192, min(0.30 × context_size, 200000))`；低于下限置灰并说明「系统至少保留输出与压缩缓冲」；高于上限说明「保留 10% 给输出」。**保存端与运行前双钳位**（防旧值/多端写入）。
+
+## 9.5 参数不生效：「空正文」防线
+
+背景：旧仓「空输出」工单最初被疑为思考参数未生效；排障定案的**真实根因是超时被官方库吞掉取消**（`model/_base.py:219-224` 捕获取消异常后返回空内容），参数本身端侧已透传、上游认读与否未定证。教训：参数生效与否必须**以事件断言取证**，不接受文档推断；错误按完成原因分型（超时/中断/完成），不断言错因。
+
+另一个必须知道的官方坑：百炼模型类的思考开关默认值是 **False（不是未设）**，而请求组装处判断「非空即写入」扩展体（`_dashscope/_model.py:53-57,258-262`）。含义：① 即使关闭也会发送 `enable_thinking=false`——上游可能不认（历史上空正文的一种形态）；② 无法「不发这个字段」（除非改官方类）；③ 「不支持该参数的模型」只能靠能力卡隐藏界面控件，不能阻止请求携带。因此**必须做响应侧校验**，不能假设参数生效。
+
+**三道防线**：
+
+| # | 机制 | 实现 |
+|---|---|---|
+| 一 | 思考是否发生，看官方思考块事件，不看请求参数 | 中间件在 `on_reply` 包装事件流，记录 `thinking_seen` |
+| 二 | 期望关但出现思考块 → 记 `param_ineffective` 诊断事件（不含正文） | 中间件 |
+| 三 | 空正文 → 显式错误：`EMPTY_ASSISTANT_OUTPUT`（有输出 token 但无文本）/ `UPSTREAM_EMPTY`（输出 token≈0） | 回复结束事件判定 + 错误码 |
+
+> 不用重试掩盖：思考挤占导致空正文时重试必复发；仅输出 token≈0 的真偶发允许单次重试。
+
+**诊断事件上送与聚合（Q-5 已裁 2026-11-22；2026-11-23 阶段 5 T01 登记——D-1 闭环）**：端侧（内核 `model_guard` 中间件）产生元数据级诊断事件（防线二 `param_ineffective`、防线三空正文两码等；字段＝事件类型/模型/渠道/完成原因分型/时间，**无正文**，REQ-QUALITY-04），经独立通道 `POST /api/v1/diagnostics/events`（登录态 Bearer＋设备一致校验，形制同 `POST /api/v1/audit/events` 但**不进审计哈希链**；body=批量 events[]；载荷白名单/结构校验失败整批拒 `DIAGNOSTIC_EVENT_INVALID`——本节登记）上送，云端聚合表 `business_diagnostic_event`（DDL §2.7.1）承载。管理面聚合 `GET /api/v1/admin/model-ineffectiveness`（operator；按模型聚合事件率＋`EMPTY_ASSISTANT_OUTPUT`/`UPSTREAM_EMPTY` 两码占比、完成原因分型统计（不断言错因）；时间与模型渠道过滤——US-PLT-17 数据源；告警形态 MVP=聚合视图阈值标记 P-8，不新建通知通道）。
+
+## 9.6 显示状态
+
+| 层 | 行为 |
+|---|---|
+| 模型调用 | 不受影响（是否思考由开关/模式字段决定；显示状态与思考解耦） |
+| 厂商参数 | Anthropic 新模型默认省略思考内容，**开启显示时必须显式设摘要档**；老模型默认摘要、设省略才略省 token——方向随模型而异（§9.9 表） |
+| 事件流 | 官方始终发思考块开始/增量/结束事件；客户端按用户开关决定是否渲染 |
+| 审计/计费 | 思考正文不入审计；计费按网关取得的最终原生 usage 输出 token（内核事件仅展示/对账）（思考计入输出） |
+| 切换时机 | 立即影响渲染；若同时改厂商显示参数，下一轮生效 |
+
+## 9.7 界面规格
+
+设置 → 模型偏好（AntD 5 + AntD X 组件族）：
+
+- **两页签**：默认 / 自定义。
+- **表格列**：模型（图标+名称）、思考开关、强度下拉（五档；预算型显示「高 · 16K」）、显示状态开关、窗口滑杆（区间刻度 + 「占模型上限 x%」）。
+- **默认档**：逐模型配置（`default_level` 管理端可调 + 默认窗口按 §9.4 平台公式计算，D-15）；三预设（极速=关/off/关、均衡=开/medium/开、深度=开/high/开）降级为**用户可选的批量设置入口**（一键套用后仍可逐模型改；预设不再携带窗口比例）。
+- **参考价列**（§5.7）：来自 `GET /api/v1/pricing` 的 `reference_price_credits_per_ktok`，悬浮展开四维单价与分时价。
+- **交互**：不可用模型整行置灰 + 原因（套餐不含/组织未授权/模型下线/未配置模型渠道）；保存反馈「已保存，下一轮生效」，在途附「当前轮仍使用旧设置」；非法组合不可提交；强制思考模型开关锁定显示锁图标。
+
+## 9.8 与计费联动（思考档位系数唯一落点）
+
+| 偏好 | 成本影响 | 预检系数 |
+|---|---|---|
+| 思考开+强度 | 输出 token 增加（思考计入输出） | `effort_factor`：off 0.6 / low 0.8 / medium 1.0 / high 1.8 / max 2.5（可配） |
+| 窗口调大 | 输入 token 增加（历史更长） | 预估输入按 `min(有效窗口, 历史+新增)` |
+| 厂商显示参数切换 | 输出可能微增/微降（估算，未实测） | 不计入预检系数（实测后修订） |
+| 压缩 | 一次模型调用 | 单列压缩计费项 |
+
+预检系数是**成本预估口径，不是约束**（D-13 已决不约束档位与窗口）；偏好面板在强度与窗口控件旁展示成本提示（如「高强度约使输出 token 增加 ~1.8×」）。
+
+## 9.9 厂商思考参数映射表（唯一权威表）
+
+平台档位：`off / low / medium / high / max`。供应商协议映射由官方模型类与现有协议默认表提供，模型族档位映射由客户端按官方 `ModelCard.parameter_schema` 推导；新增模型不再要求维护服务端种子，新增供应商或协议适配仍通过代码评审与上游契约测试发布，不在管理端编辑。经自研网关的保真以白名单透传与 PoC 门禁保证（§6.5.3/§6.7）。
+
+| 厂商（官方字段） | off | low | medium | high | max | 网关映射 |
+|---|---|---|---|---|---|---|
+| OpenAI `reasoning_effort` | `none` | `low` | `medium` | `high` | `xhigh` | 顶层强度原样透传（官方枚举无 max，平台 max 映射 xhigh——产品取舍非遗漏） |
+| Anthropic | 清 `thinking_mode`+关开关 | 自适应+low | 自适应+medium | 自适应+high | 自适应+max（原生更高档归并到 max） | 强度映射 thinking 配置；显示参数白名单透传（PoC 验证） |
+| 百炼 `thinking_budget` | `enable_thinking=false` | 4096 | 8192 | 16384 | 32768 | 开关与预算原样透传（兼容模式直发）；超预算即截断出终稿（厂商语义，界面注明） |
+| Kimi 旗舰（恒开） | 不可选 | low | high | high | max | 零改写透传；切档可能破坏前缀缓存（厂商语义，帮助文档注明） |
+| DeepSeek | 关 | high | high | high | max | 按模型后缀显式设置（映射表驱动；原生仅 high/max，低档由官方映射到 high） |
+| 智谱 GLM（兼容端点） | 关 | low | high | high | max | 透传；无官方模型类，参数不保证，界面标「兼容端点」 |
+| MiniMax `thinking_enable`（布尔，无档位强度） | `thinking_enable=false`（type='disabled'，能否关取决于模型） | 自适应开 | 自适应开 | 自适应开 | 自适应开 | 开关原样透传（True→`thinking.type='adaptive'`；官方类 `MiniMaxChatModel`，2026-11-19 核证）；布尔语义无档位差异，界面注明。网关路径（2026-11-22 用户裁定网关兼容 Anthropic 协议，§6.9）：官方类直指网关 Anthropic 出口（鉴权双头，钉版 SDK 实发 Authorization Bearer——实测核证），`thinking.type` 经 Anthropic DTO 白名单原样透传 |
+| ReMe 记忆链（注入实例，非用户档位） | 恒 `False` | 不适用 | 不适用 | 不适用 | 不适用 | 记忆内部调用不跟随用户五档：构造记忆专用网关模型实例并经公开字段 `ReMeMiddleware.Parameters.chat_model` 注入，实例显式钉 `thinking_enable=False`；官方内部 config 的默认参数在注入路径不被消费（EVIDENCE-15），故档位只由注入实例决定 |
+
+> 未配置语义（2.0.12）：`thinking_enable` 为 `bool | None`，未配置即不下发、交回厂商默认。因此本表每一档都必须是**显式值**，PoC-1 判据集需覆盖「未配置」用例——断言未配置时请求体不含该字段，且产品路径不会出现空值落到厂商默认。
+
+## 9.10 数据与验收
+
+数据：云端 `business_model_preference`（账号主键；默认档、逐模型覆盖、版本号）+ 本地 `system_preference_cache`（缓存，真相在云端）；会话参数以官方会话配置为准。
+
+接口（2026-11-23 阶段 5 Q-1 裁定登记）：`GET/PUT /api/v1/me/model-preferences`（本人登录态；GET 返回 `{pref_version, defaults, overrides}`；PUT 全量替换、`pref_version+1` 后写胜出无 CAS——§3.11.1 缓存与写入契约同型，本地缓存落 `system_preference_cache.payload_json.model` 域）。空态与错误码（2026-11-23 T-c01 登记）：无行 GET 返回 `pref_version=0`＋`defaults/overrides` 空对象（版本语义与 §3.11.1 两端点同型）；PUT 载荷非法（缺 `defaults/overrides` 或非 JSON 对象）拒 `PREFERENCE_INVALID`（400，与 §3.11.1 能力偏好端点共用）——`defaults/overrides` 内部结构由客户端自持（ADR-022 无契约层），云端不做平行校验。
+
+验收：REQ-MODEL-01~07 逐条判据见 design/client.md US-CLI-22~29（全部内联展开）；关键断言——在途 PATCH 409 不中断、下一轮参数生效（会话配置快照断言）、窗口压缩三规则、思考诊断与空正文错误码、经网关的参数保真回归（PoC-1 判据集纳入 CI 冒烟，每渠道关键请求组装断言）；另加两条：①**未配置用例**——思考开关未显式传值时请求体不含该字段，产品路径不得依赖厂商默认；②**记忆链档位**——一次真实 `auto_memory`/`dream` 请求体断言注入实例的 `thinking_enable=False` 生效（§9.9 末行）。
+
+---
+

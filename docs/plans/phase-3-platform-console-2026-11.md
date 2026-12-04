@@ -8,7 +8,7 @@
 
 **Tech Stack:** console＝React 19 + Vite + antd（版本口径 Q-4）+ TanStack Query + react-router + TypeScript strict + Vitest/jsdom（对齐 uwork-client/frontend 实装版本族）；server 既有栈零新增第三方依赖（Ed25519 签名与 zip 结构校验用 JDK 内置；multipart 上传用 Spring MVC 内置支持）。
 
-**Spec:** [implementation-plan-2026-11.md](implementation-plan-2026-11.md) §4 阶段 3（八条工作流与验收门唯一口径）＋§2 全局约束（隐含继承，不重述）；[platform.md](../design/platform.md) US-PLT-01~19（判据真源，不复制）；[software-design.md](../design/software-design.md) §3（制品与安装——zip 规范保留见 §4.8、三防 §3.3/§3.6）、§4（专家：本地 schema §4.2、五接口 §4.9、资产边界 §4.8/§4.9）、§5.3/§5.9/§5.12（套餐实体/公开套餐/订阅）、§5.5.3（对账三口径与异常主体恢复）、§5.7（倍率可见）、§6.9（已登记 admin 端点）、§7.2（登录配置九项）、§7.4.6（迁入手册）、§7.8（账号域接口与错误码登记）、§7.13（邮件配置）、§1.8（旧资产迁移范围）、§2.6.1/§2.7.1（DDL 唯一真源）；[architecture.md](../design/architecture.md) §3（console 资产边界：平台供给/配置/运营治理，不做成员工作台）、§10 HAZARD-05/11、ADR-014、§13.5/§13.7；[AGENTS.md](../../AGENTS.md)。
+**Spec:** [implementation-plan-2026-11.md](implementation-plan-2026-11.md) §4 阶段 3（八条工作流与验收门唯一口径）＋§2 全局约束（隐含继承，不重述）；[platform.md](../specs/platform.md) US-PLT-01~19（判据真源，不复制）；[software-design.md](../design/software-design/README.md) §3（制品与安装——zip 规范保留见 §4.8、三防 §3.3/§3.6）、§4（专家：本地 schema §4.2、五接口 §4.9、资产边界 §4.8/§4.9）、§5.3/§5.9/§5.12（套餐实体/公开套餐/订阅）、§5.5.3（对账三口径与异常主体恢复）、§5.7（倍率可见）、§6.9（已登记 admin 端点）、§7.2（登录配置九项）、§7.4.6（迁入手册）、§7.8（账号域接口与错误码登记）、§7.13（邮件配置）、§1.8（旧资产迁移范围）、§2.6.1/§2.7.1（DDL 唯一真源）；[architecture.md](../design/architecture.md) §3（console 资产边界：平台供给/配置/运营治理，不做成员工作台）、§10 HAZARD-05/11、ADR-014、§13.5/§13.7；[AGENTS.md](../../AGENTS.md)。
 
 ## 已定工程决策（本计划拍板，依据注明；与真源冲突以真源为准并回报）
 

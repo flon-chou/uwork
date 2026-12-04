@@ -2,13 +2,13 @@
 
 > 文档角色：多阶段实施总纲——阶段划分、范围（US 映射）、依赖关系、验收门与执行纪律。任务级计划不入本文件，每阶段开工前按 §8 约定另行编写。
 > 授权沿革：R-Q（2026-11-18）裁定删除旧实施计划后重新编写，本文件即该计划；架构 §13.2「新实施计划须在本基线稳定后另行编写」的前提已满足（设计基线同步至 2026-11-18）。
-> 真源声明：需求范围与验收判据以三端故事 GWT 为准（[client.md](../design/client.md) / [enterprise.md](../design/enterprise.md) / [platform.md](../design/platform.md)，索引见 [design/README.md](../design/README.md) §2）；模块、表、接口、状态机与错误码以 [software-design.md](../design/software-design.md) 为准；术语以 [glossary.md](../design/glossary.md) 为准。本文件只做阶段编排与映射，不复制判据；与真源冲突时以真源为准并回改本文件。
+> 真源声明：需求范围与验收判据以三端故事 GWT 为准（[client.md](../specs/client/README.md) / [enterprise.md](../specs/enterprise.md) / [platform.md](../specs/platform.md)，索引见 [design/README.md](../specs/README.md) §2）；模块、表、接口、状态机与错误码以 [software-design.md](../design/software-design/README.md) 为准；术语以 [glossary.md](../specs/glossary.md) 为准。本文件只做阶段编排与映射，不复制判据；与真源冲突时以真源为准并回改本文件。
 > 排期纪律：阶段以验收门推进，不设日历排期与工作量承诺（架构 §9）；产品优先级不绑定工程排期（overview §1）。
 > 当前准入（2026-11-22 更新）：阶段 4 已收口（验收门 T14 收口＋整改轮 F-01～F-28 全修复、收官门全绿；验证报告 verify-phase4-enterprise-2026-11.md 与 verify-phase4-remediation-2026-11.md）；阶段 5 计划已裁定落盘（[phase-5-client-core-2026-11.md](phase-5-client-core-2026-11.md)，Q-1～Q-7 与 P-1～P-10 于 2026-11-22 全裁定）；**阶段 5 已收官（2026-11-23 闲时任务终裁轮：43＋1 条全闭合、BV-1~5 补验收口、e2e-l1/l2/l4/l5/l6/l10 全绿与 `make check` 退出码 0，验证报告 verify-phase5-client-core-2026-11.md；遗留=内核预算 TC-1 已裁定收口（2026-11-23 选项 B：上限上调 9,600＋GUARDRAIL-16 脚本化＋瘦身轮 9,540→9,449，见 audit-kernel-budget-2026-11.md）与 Q-6 真机类/真实渠道阻断移交阶段 6**。六家供应商功能实测与七天账单核算维持运营按需，不阻断任何阶段。历史阶段通过记录不代替回归验收。
 
 ## 1. 目标与交付主线
 
-**目标**：交付 MVP = P0 全部 79 条故事（客户端 48、企业端 14、平台端 17），达成 [overview.md](../design/overview.md) §7 验收总则；P1（36 条）与 P2（3 条）按 §5/§6 处理。
+**目标**：交付 MVP = P0 全部 79 条故事（客户端 48、企业端 14、平台端 17），达成 [overview.md](../specs/overview.md) §7 验收总则；P1（36 条）与 P2（3 条）按 §5/§6 处理。
 
 **主线**（用户裁定 2026-11-18：后端治理先行）：工程底座 → 数据与身份 → 消费基础设施（模型网关与计费）→ 平台端 → 企业端 → 客户端核心 → 集成验收。依据：模型目录、计费、组织策略等云端能力是客户端会话链路的前置依赖；最大集成风险（官方骨架在桌面环境可用性）已前置到阶段 0 空跑消化（ADR-003 实现前条件）。
 

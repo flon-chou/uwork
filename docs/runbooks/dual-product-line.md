@@ -2,7 +2,7 @@
 
 > 文档角色：运营操作手册级（Q-9 裁定载体；docs/README.md 导航登记）。对外文案口径随本 runbook 锁定，
 > 帮助文档侧载体随阶段 5 客户端帮助中心落地。更新=2026-11-20（阶段 3 T14）。
-> 关联：[software-design.md §1.8](../design/software-design.md)（旧数据根迁移范围）、US-PLT-14（platform.md）。
+> 关联：[software-design.md §1.8](../design/software-design/README.md)（旧数据根迁移范围）、US-PLT-14（platform.md）。
 
 ## 1. 边界口径（三条红线）
 

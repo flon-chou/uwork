@@ -1,0 +1,1340 @@
+# 2. 数据模型：短 ID、表前缀与初始化脚本
+
+> 元信息：角色=域设计·数据模型（**ID 规范与全部业务表 DDL 的唯一落点**）｜状态=基线 v2 修订 3（自包含化；DECISION-23 已决 MySQL 8）｜更新=2026-11-18
+> 上游：三端故事（全部 REQ）、各域设计｜取证：`_work/evidence-agentcore.md` §2、`_work/evidence-workdeck.md` §8
+> 数据库引擎：云端 **MySQL 8.0+（DECISION-23 已决）**；本地 SQLite。PostgreSQL 专有机制的等价替换见 §2.1.1。
+
+---
+
+## 2.1 盘点口径与引擎定案
+
+- 旧 agentcore：98 个 Flyway 脚本，**逻辑表 115 张（现存 93 / 已删 22）**【实证，`_work/evidence-agentcore.md` §2】；旧 workdeck 内核 Alembic **终态 19 张**【实证】。逐表处置见 §2.5（100%）。
+- **引擎=MySQL 8.0+**（用户裁定）。DDL 方言与并发机制按 MySQL 书写。
+
+### 2.1.1 PostgreSQL 专有机制的 MySQL 等价替换（设计定案）
+
+| 原依赖（PG） | MySQL 8 等价 | 落点 |
+|---|---|---|
+| citext（邮箱大小写不敏感唯一） | `utf8mb4_0900_ai_ci` 排序规则（ci=大小写不敏感）+ 入库前归一（去空格） | 邮箱/邀请邮箱列 |
+| 部分唯一索引（`WHERE status='pending'` 等） | **生成列 + 唯一索引**：条件成立时取业务键、否则 NULL（MySQL 唯一索引允许多 NULL） | invitation/subscription/membership-owner 等处 |
+| `pg_advisory_xact_lock`（同主体扣减串行化） | **主体行锁**：事务内 `SELECT ... FOR UPDATE` 锁 `business_billing_subject` 行 + `FOR UPDATE SKIP LOCKED`（MySQL 8 支持） | §5.5.3 |
+| timestamptz | `TIMESTAMP(6)`，统一存 UTC（连接时区 `+00:00`） | 全部时间列 |
+| jsonb / text[] | JSON | 对应列 |
+| bigserial | `BIGINT AUTO_INCREMENT` | 流水表 |
+| append-only 触发器函数 | BEFORE UPDATE/DELETE 触发器 + `SIGNAL SQLSTATE '45000'` | 账本表 |
+
+## 2.2 （口径见 §2.1）旧表盘点
+
+见 §2.1 第一条（取证口径与结论不变）。
+
+## 2.3 短 ID 规范（全部平台 ID 统一一种格式）
+
+### 2.3.1 总则
+
+| 项 | 规定 |
+|---|---|
+| 字符集 | 字母、数字、下划线；**全小写**（大小写不敏感文件系统与 URL 安全） |
+| 唯一格式 `short_id` | `^[a-z2-7]{12}$`（base32 小写字母表） |
+| 生成算法 | **纯随机 60 bit**（加密安全随机源）；不用时间序——业务排序一律用 `created_at` 列 |
+| 碰撞概率 | 60 bit ≈ 1.15×10¹⁸；单表百万级生日碰撞概率 ≈ 4×10⁻⁷；表内 UNIQUE 兜底、目录创建查存在性兜底，冲突重生成 |
+| 适用范围 | **全部平台生成 ID**：账号、组织、空间、订单、批次、制品、专家、能力、安装记录、渠道、令牌、设备、审计事件——含能力目录名与专家标识 |
+| 类型前缀 | 不带 |
+| 内外分离 | 不分离；例外见 §2.3.3 |
+| 展示 | 人可读名称用 `display_name` 等名称字段；ID 仅作标识 |
+
+### 2.3.2 能力与专家的标识
+
+`capability_id`、`expert_id` 与其他 ID 同格式（12 字符），云端（市场发布）或内核（自定义/Agent 创建）生成。来源区分靠安装记录 `origin` 字段（marketplace / organization / custom / agent_created / plugin_component / migration）。兼作目录名（12 字符小写，文件系统安全）。
+
+### 2.3.3 例外与豁免
+
+| 对象 | 规定 |
+|---|---|
+| `business_credit_ledger_entry.id` | `BIGINT AUTO_INCREMENT`（只追加、不对外） |
+| 官方组件生成 ID（会话、Agent、`reply_id`、事件 id，位于 engine 库） | 豁免：官方格式直接透传 |
+
+### 2.3.4 各类 ID 一览（契约登记表）
+
+| 类别 | 示例 | 正则 | 长度 | 生成方 | 唯一性范围 |
+|---|---|---|---|---|---|
+| 平台 ID（含能力/专家/目录名/附件） | `qz4m2xk7ab3c` | `^[a-z2-7]{12}$` | 12 | 云端/内核 | 单表或单目录（附件 `attachment_id` 为内核生成，2026-11-29 登记） |
+| 官方组件 ID（会话/轮次/Agent） | 官方 UUID 形态 | 官方定义 | — | 官方组件 | 官方库 |
+| `reply_id` | 官方事件字段 | 官方定义 | — | 官方组件 | 全局（计费幂等键） |
+| `client_message_id` | UUID（渲染层生成，2026-11-29 聊天窗口重设计登记） | UUID 形态 | — | 渲染层生成、main 校验、内核持久化 | 全局（发送/编辑重发幂等键，`business_chat_dispatch` 主键；不是轮 ID） |
+
+## 2.4 表前缀方案（business_ / system_；用户裁定 2026-11-03）
+
+| 类别 | 判定规则 | 前缀 |
+|---|---|---|
+| **系统表** | 平台支撑与治理表：不承载产品业务实体（平台配置、审计） | **`system_`** |
+| **业务表** | 承载产品业务实体（身份、组织、计费、定价、网关、目录、专家、空间、能力、任务） | **`business_`** |
+| **官方组件表** | 底座框架自建自管的表（engine 库 13 张）：不加前缀、不改名、不改结构（禁 fork） | 无前缀 |
+
+- 库隔离：云端=平台库（`business_`/`system_`，MySQL）；本地三库——`engine.db`（官方组件）、`platform.db`（账号级业务表）、`install.db`（设备级安装记录），均 SQLite。跨库不建外键。
+- **底座不可见原则**：运行时一切可见命名（库文件、目录、进程、接口、日志、界面）不出现技术底座名称；底座名称只出现在工程文档内部。
+- 命名细则：单数实体、snake_case、布尔 `is_/has_`、外键 `<entity>_id`、状态 `varchar+CHECK`、金额 `DECIMAL(20,4)`、时间 `TIMESTAMP(6)`(UTC)、索引 `ix_/uq_`。项目前缀仍禁止。
+
+## 2.5 旧表映射总表（100% 覆盖；本节为禁用词扫描允许区）
+
+> 处置枚举：保留改名（承接数据语义）、合并、废弃、「概念承接·表重建」。**旧云端数据一律不迁移**（用户裁定；组织成员清单 CSV 导出供邀请除外）；唯一例外=旧智能体定义经转换导入（REQ-MIGRATION-04）。
+
+### 2.5.1 agentcore 现存 93 张（去向表名按本修订 MySQL 方案）
+
+| 旧表 | 处置 | 去向 / 理由 |
+|---|---|---|
+| acgo_tenant | 概念承接·表重建 | `business_organization` |
+| acgo_user | 概念承接·表重建 | `business_account` + `business_account_identity` |
+| acgo_role / acgo_role_binding / acgo_role_permission | 概念承接·表重建 | `business_membership.role` + 权限常量 |
+| acgo_session | 废弃 | `business_auth_session` 承接 |
+| acgo_principal | 废弃（V8 已删） | 历史表 |
+| acgo_audit_event | 概念承接·表重建 | `system_audit_event`（**MVP 即含防篡改哈希链校验字段**，用户裁定） |
+| acgo_audit_archive / acgo_topic_cluster | 废弃 | P2 再议 |
+| acgo_rate_limit_rule | 延后 | 应用层内置，规则外置 P2 |
+| acgo_metering_record | 废弃（V73 已删） | 计量断链反面教材（HAZARD-22）；`business_usage_record` 承接 |
+| acgo_model_provider | 保留改名 | `business_model_channel` |
+| acgo_model | 保留改名（合并） | `business_model_price`/`business_model_overlay`/渠道 `model_catalog` |
+| acgo_provider_template / acgo_platform_model | 概念承接·表重建 | 渠道模板字段 + `business_model_overlay`（模型平台级统一管理）；自定义模型（BYOK）已于 2026-11-28 实现，来源 `source='custom'`，仅在内核本地登记、经独立 BYOK 网关通道、不进账务；`GET /v1/models` 在平台合并视图之后追加本机启用的自定义模型 |
+| acgo_pii_policy / acgo_tenant_settings / acgo_idempotency_record | 废弃（表） | 字段化进 `business_organization_policy`；幂等由各表幂等键承载 |
+| acgo_auth_flow / acgo_password_reset_token | 概念承接·表重建 | `business_registration_ticket` |
+| acgo_employee_profile / acgo_external_identity / acgo_external_link_request | 废弃 | 范围外（消息渠道 P2 另立） |
+| acgo_action_auth_rule | 概念承接 | 能力 manifest 权限声明 + 授权状态 |
+| acgo_dingtalk_oauth_state | 废弃（V60 已删） | 历史表 |
+| digital_employee / de_version | 概念承接·表重建 | `business_expert` + `business_expert_version`（旧定义经 REQ-MIGRATION-04 转换导入） |
+| de_user_enablement | 概念承接·表重建 | `business_expert_install.status` |
+| de_skill_binding / de_tool_binding / de_agent_task_binding | 概念承接·表重建 | `business_expert_version.bindings` |
+| de_sop_flow_binding / de_kb_binding | 废弃 | 编排不做；知识库 P2 |
+| de_trigger / de_auto_task | 废弃（旧链） | `business_automation_task_*`（P1） |
+| de_tool_allowance | 概念承接 | manifest 权限 + 组织白名单 |
+| de_robot / de_robot_binding | 废弃（表） | 消息渠道 P2 |
+| de_invocation / de_sop_progress / de_sop_run / de_execution_run / de_execution_state / de_execution_step / de_feedback / de_pending_confirm / de_clarify_discriminant（历史已删） | 废弃 | 云端执行面已退役 |
+| sop_flow / sop_flow_version / sop_grant / sop_execution_projection | 废弃 | 应用编排永不 |
+| dk_auth_ticket | 概念承接·表重建 | `business_gateway_token` + 内核票据本地化 |
+| dk_device_audit_event / dk_review_event | 概念承接·表重建 | 端侧审计**哈希链**（旧仓机制平移）→ `business_audit_outbox` + `system_audit_event` 链校验 |
+| dk_gateway_call_record | 保留改名 | `business_gateway_call_record`（DECISION-24 起点） |
+| dk_kernel_device / dk_device_identity | 概念承接·表重建 | `business_device` |
+| dk_schedule_mirror / dk_schedule_missed | 概念承接·表重建 | P1 自动任务校验面（MVP 不建表） |
+| dk_kpb_bundle | 废弃 | 旧装配包无后继 |
+| dk_session_summary | 废弃 | 端侧持有；云端不存正文类数据 |
+| act_tool / act_tool_descriptor | 概念承接·表重建 | `business_capability(kind=connector)` + manifest |
+| act_call_record | 废弃 | 事件流审计 |
+| act_auth_profile / act_tool_credential / act_oauth_flow / act_endside_credential_presence | 概念承接 | 端侧钥匙串 + `key_ref` |
+| act_local_connector / act_user_disabled_connector | 概念承接·表重建 | `business_capability_install` |
+| act_plugin_artifact | 概念承接·表重建 | `business_capability_version` |
+| acm_conversation / acm_memory_item / acm_memory_tag / acm_ttl_config / acm_memory_entry / acm_memory_audit / acm_memory_extract_cursor | 废弃（表） | 官方 ReMe 按空间目录 |
+| ack_knowledge_base / ack_document / ack_chunk / ack_kb_version / ack_tag / ack_tag_binding / ack_kb_share | 废弃（表） | 知识库 P2 用官方能力 |
+| aco_app / aco_app_version / aco_app_api_key / aco_run / aco_node_execution / aco_run_checkpoint | 废弃 | 应用编排不做 |
+| acsm_skill / acsm_skill_version / acsm_skill_install / acsm_skill_resource / acsm_skill_load_log | 概念承接·表重建 | `business_capability` + `business_capability_version`；安装态本地 |
+| auto_task_definition / auto_task_owner_revision / auto_task_template / auto_task_execution_summary / auto_task_report_receipt | 概念承接·表重建 | P1 `business_automation_task_*` |
+| expert_team / expert_team_version | 概念承接·表重建 | `business_expert(kind=team)` + `business_expert_version.team_config` |
+| todo_task | 废弃 | 放弃 |
+| obs_v82_block | 废弃 | 哨兵临时表 |
+
+### 2.5.2 agentcore 历史已删 22 张
+
+均废弃（无后继）：acgo_principal、acgo_metering_record、acgo_dingtalk_oauth_state、de_invocation、de_sop_progress、de_sop_run、de_execution_run、de_execution_state、de_execution_step、de_feedback、de_pending_confirm、de_clarify_discriminant、sop_trial_request、sop_v78_step、sop_v78_edge、sop_v78_node、sop_v78_stage、sop_v78_input、sop_v78_tool、sop_v78_def、sop_v78_block、obs_v82_block。
+
+### 2.5.3 workdeck 本地 19 张
+
+| 旧表 | 处置 | 去向 |
+|---|---|---|
+| kpb_meta / kpb_segment / kpb_segment_version | 废弃 | 官方装配替代 |
+| tool_receipt | 废弃 | 事件流审计 |
+| sop_execution | 废弃 | 编排不做 |
+| todo_task_outbox | 废弃 | 放弃 |
+| channel_pairing_request / channel_expert_pending / channel_group_task / channel_group_task_anchor | 废弃 | 消息渠道 P2 另建 |
+| work_turn | 废弃 | `business_usage_record` |
+| work_run | 废弃 | 专家团 P1 官方 Team |
+| session_ext | 概念承接·表重建 | `business_space_session` |
+| execution_event | 废弃 | 官方事件流+审计上报（哈希链承接留痕要求） |
+| auto_task_definition / auto_task_user_state / auto_task_occurrence / auto_task_report_outbox / auto_task_directory_binding | 概念承接·表重建 | P1 `business_automation_task_*`；目录绑定→`business_space_folder` |
+| workdeck_alembic_version | 废弃 | 单一初始化脚本 |
+
+> 迁移范围（用户裁定）：仅技能/插件/连接器（REQ-MIGRATION-02）与旧智能体定义（REQ-MIGRATION-04）。
+
+## 2.6 新表清单
+
+### 2.6.1 云端（52 张，MySQL 8）
+
+| 域 | 表 |
+|---|---|
+| 系统 | system_auth_config、system_audit_event（含链校验列）、system_email_config（2026-11-20 阶段 3 Q-5 裁定登记）、system_pricing_config（公告配置，2026-11-20 底座整改 T12 登记）、system_reconcile_run（对账任务结果，2026-11-20 底座整改 T09 登记） |
+| 身份 | business_account、business_account_identity、business_registration_ticket、business_auth_session、business_auth_refresh_token（轮换历史，2026-11-20 底座整改 T02 登记）、business_account_deletion_request、business_email_reuse_blocklist、business_account_merge_log |
+| 组织 | business_organization、business_membership、business_organization_invitation、business_organization_policy、business_organization_member_quota、business_organization_space |
+| 计费 | business_plan、business_plan_snapshot、business_subscription、business_order、business_refund、business_invoice、business_billing_subject、business_credit_lot、business_credit_ledger_entry、business_settle_batch（status 含 closing）、business_usage_record |
+| 定价 | business_provider_price、business_model_price、business_model_time_band（分时计价）、business_model_overlay（含 default_level；default_window_ratio 已由 V8 删除）、business_model_preference、business_billing_item、business_discount_rule、business_exchange_rate |
+| 模型网关 | business_model_channel、business_gateway_token、business_gateway_call_record、business_byok_call_record、business_device |
+| 目录与专家 | business_capability_preference、business_capability、business_capability_version、business_capability_import_request、business_capability_icon（图标资产注册表，2026-12-02 能力市场完善 D4 登记）、business_expert、business_expert_version |
+| 诊断 | business_diagnostic_event（参数不生效聚合，US-PLT-17；2026-11-23 阶段 5 Q-5 裁定登记——D-1 闭环） |
+
+**审计查询与端侧上送关联（2026-11-20 阶段 3 Q-1 裁定登记；`system_audit_event` 唯一承载）**：管理面 `GET /api/v1/admin/audit-events`（operator 鉴权；按时间/操作人/对象筛选，响应只读元数据列白名单——不含提示词、会话与文件正文，元数据级上限 REQ-QUALITY-04）；端侧上送 `POST /api/v1/audit/events`（登录态 Bearer＋设备一致校验，形制同 §7.14 设备注册；body=设备批次 events[]，逐条校验 entry_hash/prev_hash 哈希链——断链批次整体拒绝并写告警审计）。错误码（审计域，本段登记，2026-11-20 阶段 3 裁定登记）：`AUDIT_CHAIN_BROKEN`（端侧链断链批次拒绝）。**链协议与写入边界（2026-11-20 底座整改 T01/T04 登记）**：链作用域为账号在该设备上的连续链，创世前哈希为 64 个零、`chain_index` 从 1 递增；采用明确字节协议 `SHA-256(hex_decode(prev_hash) || uint64_be(chain_index) || UTF8(payload_json))`，`payload_json` 为原始传输字符串——服务端按同一字节串验摘要，再以标准 JSON 解析器做 action 字段/类型/嵌套白名单校验与重复键检查，不手写第二套跨语言规范化算法；批次传输 `chain_index/prev_hash/entry_hash/payload_json`，在对应设备行锁下校验跨批续接并整批写入（`uq_audit_chain (source_device, chain_index)` 数据库兜底链位置唯一）；完全相同的重传只确认不追加，不同摘要占同链位置整批拒绝；白名单外的 metadata/嵌套正文整批拒绝（`AUDIT_PAYLOAD_INVALID`）且零正文落库。
+
+### 2.6.2 本地（18 张逻辑表，SQLite；安装表与操作表按 scope 分库）
+
+business_space、business_space_folder、business_space_session、business_space_member（P1 位）、business_custom_model、business_capability_install、business_capability_install_operation、business_expert_install、business_chat_dispatch（发送/编辑重发幂等，2026-11-29 聊天窗口重设计登记）、business_pending_reply、business_settle_outbox、business_chat_attachment、business_chat_attachment_ref、business_attachment_grant（附件与单次授权，2026-11-29 聊天窗口重设计登记，§8.14）、**business_audit_outbox（审计哈希链）**、system_preference_cache、business_automation_task_definition（P1）、business_automation_task_occurrence（P1）。
+
+## 2.7 初始化与迁移（云端 Flyway 迁移链；本地每库一个脚本）
+
+### 2.7.1 云端建库：Flyway 迁移链（MySQL 8 方言；迁移目录为唯一真源）
+
+**建库方式（2026-11-23 运营端双入口计划 T1 改判，裁定见 [ops-console-dual-entrance-2026-11.md](../../plans/ops-console-dual-entrance-2026-11.md)）**：云端库结构由 Flyway 迁移链建立，迁移目录 `uwork-server/src/main/resources/db/migration/` 为唯一结构真源（原 `cloud_schema.sql` 删除，不留平行副本）；服务启动自动迁移（`spring.flyway.locations=classpath:db/migration`），**不开 baseline-on-migrate**——未发布，全环境自净库起，存量 dev/test 库一次性重建。
+
+| 迁移 | 内容 |
+|---|---|
+| `V1__init_schema.sql` | 非商业化域 DDL 全量；原体验套餐种子不迁入，商业化域由 V5 清空并重建 |
+| `V2__admin_session_channel.sql` | `business_auth_session` 增 `channel` 列（会话域，§7.10） |
+| `V3__seed_bootstrap_admin.sql` | 首个运营账号种子行＋bootstrap 审计行（§7.10） |
+| `V4__email_from_address.sql` | `system_email_config.from_domain` 改为完整 `from_email`；旧域名行迁移为 `noreply@域名`，旧完整邮箱原样保留（§7.13） |
+| `V5__rebuild_commercial_domain.sql` | 显式守卫的商业化域清空与重建；普通启动和普通迁移必须拒绝，结构与重置边界见 §2.7.1.1 |
+| `V6__plan_snapshot_contract.sql` | 补齐套餐快照内部 `code` 与唯一在售体验套餐约束，使 V5 落地结构与 §2.7.1.1 目标一致 |
+| `V7__byok_call_record.sql` | 新增 `business_byok_call_record`，只记 BYOK 用量，不进轮次、账务、结算与中断清扫 |
+| `V8__default_window_tokens.sql` | 删除 `business_model_overlay.default_window_ratio`；默认窗口改由客户端按官方卡 `context_size` 计算 tokens（§9.4），服务端不下发，不迁移、不覆盖用户既有 `window_tokens` 偏好 |
+
+下列 DDL 为非商业化域的目标态镜像；商业化域以 V5＋V6 落地后的 §2.7.1.1 与下列目标表为准。改表一律新增 `V{n}__x.sql` 迁移，**已应用迁移不得修改**（`flyway_schema_history` 校验和即变更记录；开发期净库重建走 `make cloud-db-reset`，迁移冒烟门禁=`CloudSchemaIT`）。能力来源字段与 `business_capability_import_request` 的目标迁移为 `V12__capability_external_source.sql`；若实施前迁移号变化顺延，本次设计不创建或修改 SQL 文件。能力市场完善（图标资产注册表 `business_capability_icon`＋能力级 `icon_key` 列）目标迁移为 `V15__capability_icon_asset.sql`（2026-12-02 登记；迁移目录实际最大 V14 顺延，单迁移覆盖两变更，号段与用途见下方 DDL 镜像 V15 注释）。第三方条目图标登记表 `business_capability_external_icon` 目标迁移为 `V16__capability_external_icon.sql`（2026-12-04 图标整改 D1 登记）。框架表 `flyway_schema_history` 的豁免见 §2.8。
+
+```sql
+-- 前置：CREATE DATABASE uwork CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+-- 约定：连接时区 UTC（time_zone='+00:00'）；InnoDB；时间列 TIMESTAMP(6) 存 UTC。
+
+-- ===== 系统 =====
+CREATE TABLE system_auth_config (
+  version INT PRIMARY KEY,
+  login_methods JSON NOT NULL,
+  registration JSON NOT NULL,
+  login_page JSON NOT NULL,
+  updated_by VARCHAR(64) NOT NULL,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB;
+
+CREATE TABLE system_audit_event (
+  id VARCHAR(12) PRIMARY KEY,
+  occurred_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  actor_type VARCHAR(16) NOT NULL CHECK (actor_type IN ('account','operator','system','device')),
+  actor_id VARCHAR(64) NOT NULL,
+  action VARCHAR(64) NOT NULL,
+  subject_type VARCHAR(32), subject_id VARCHAR(64),
+  outcome VARCHAR(16) NOT NULL CHECK (outcome IN ('success','denied','error')),
+  source_device VARCHAR(12),            -- 端侧事件来源设备
+  batch_id VARCHAR(12),                 -- 端侧上送批次
+  chain_index INT,                      -- 批内序号（链位置）
+  entry_hash CHAR(64),                  -- 本条哈希（端侧链）
+  prev_hash CHAR(64),                   -- 前条哈希
+  metadata JSON NOT NULL,               -- 不含提示词与文件正文
+  UNIQUE KEY uq_audit_chain (source_device, chain_index)   -- 设备链位置唯一（T04；§3.5 整改计划；系统事件 source_device 为 NULL 不受限）
+) ENGINE=InnoDB;
+CREATE INDEX ix_audit_time ON system_audit_event (occurred_at);
+CREATE INDEX ix_audit_subject ON system_audit_event (subject_type, subject_id);
+CREATE INDEX ix_audit_batch ON system_audit_event (batch_id, chain_index);
+
+CREATE TABLE system_email_config (              -- 邮件配置（US-PLT-19；2026-11-20 阶段 3 Q-5 裁定登记）
+  version INT PRIMARY KEY,                      -- 版本化行：version 递增，最新行即当前生效配置
+  provider_type VARCHAR(16) NOT NULL CHECK (provider_type IN ('smtp','api')),
+  connection JSON NOT NULL,                     -- provider/host/port/security_mode/username（§7.13 email.connection）
+  credential_cipher BLOB NOT NULL,              -- 信封加密凭证，永不回显（先例 api_key_cipher）
+  from_email VARCHAR(320) NOT NULL,              -- 完整发件邮箱；域名由严格地址解析提取校验
+  from_display VARCHAR(64) NOT NULL,
+  updated_by VARCHAR(64) NOT NULL,
+  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB;
+
+CREATE TABLE system_pricing_config (            -- 公告配置（T12；2026-11-20 底座整改 §3.6 登记）
+  version INT PRIMARY KEY,                      -- 版本化行：version 递增，最新行即当前生效配置
+  announcements JSON NOT NULL,                  -- 公告内容与展示参数；无凭据、无正文
+  updated_by VARCHAR(64) NOT NULL,
+  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB;
+
+CREATE TABLE system_reconcile_run (             -- 对账任务结果（T09；2026-11-20 底座整改 §3.5 登记）
+  id VARCHAR(12) PRIMARY KEY,
+  job_kind VARCHAR(16) NOT NULL CHECK (job_kind IN ('daily','hourly','unpaired')),
+  period_key VARCHAR(16) NOT NULL,              -- 周期标识：日 YYYY-MM-DD／小时 YYYY-MM-DDTHH（UTC）
+  status VARCHAR(16) NOT NULL CHECK (status IN ('running','succeeded','failed')),
+  scan_cursor JSON,                             -- 有界扫描游标；崩溃后可续扫
+  lease_owner VARCHAR(64),                      -- 双实例工作领取
+  lease_expires_at TIMESTAMP(6),                -- 租期；超期可被重新领取
+  result_meta JSON NOT NULL,                    -- 元数据汇总与差异引用；不含请求/响应正文
+  started_at TIMESTAMP(6) NOT NULL,
+  finished_at TIMESTAMP(6),
+  UNIQUE KEY uq_reconcile_run (job_kind, period_key)
+) ENGINE=InnoDB;
+
+-- ===== 身份 =====
+CREATE TABLE business_account (
+  id VARCHAR(12) PRIMARY KEY,
+  primary_email VARCHAR(320) NOT NULL,          -- 归一后小写存储；唯一性靠 collation ci
+  email_verified_at TIMESTAMP(6) NOT NULL,
+  phone VARCHAR(32), phone_verified_at TIMESTAMP(6),
+  phone_active_key VARCHAR(32) GENERATED ALWAYS AS (IF(phone IS NULL, NULL, phone)) STORED,
+  password_hash VARCHAR(255),
+  display_name VARCHAR(64) NOT NULL,
+  avatar_url VARCHAR(512),
+  platform_role VARCHAR(16) NOT NULL DEFAULT 'none' CHECK (platform_role IN ('none','operator')),
+  status VARCHAR(16) NOT NULL CHECK (status IN ('active','locked','disabled','merged')),
+  merged_into VARCHAR(12),
+  policy_version INT NOT NULL DEFAULT 1,
+  locked_until TIMESTAMP(6),
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  UNIQUE KEY uq_account_email (primary_email),
+  UNIQUE KEY uq_account_phone (phone_active_key),
+  CONSTRAINT ck_account_merged CHECK ((status='merged') = (merged_into IS NOT NULL))
+) ENGINE=InnoDB;
+
+CREATE TABLE business_account_identity (
+  id VARCHAR(12) PRIMARY KEY,
+  account_id VARCHAR(12) NOT NULL,
+  provider VARCHAR(16) NOT NULL CHECK (provider IN ('email','phone','wechat')),
+  external_id VARCHAR(191) NOT NULL,
+  app_id VARCHAR(64),
+  openid VARCHAR(191),
+  verified_at TIMESTAMP(6) NOT NULL,
+  metadata JSON NOT NULL,
+  UNIQUE KEY uq_identity_provider (provider, external_id),   -- 同 provider 同标识唯一
+  UNIQUE KEY uq_identity_openid (app_id, openid),            -- NULL 可多行
+  INDEX ix_identity_account (account_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_registration_ticket (
+  id VARCHAR(12) PRIMARY KEY,
+  token_hash CHAR(64) NOT NULL,
+  channel VARCHAR(16) NOT NULL CHECK (channel IN ('email_code','password_reset','phone','wechat','bind')),
+  target VARCHAR(191) NOT NULL,
+  payload JSON NOT NULL,
+  attempt_count INT NOT NULL DEFAULT 0,
+  human_verification_digest CHAR(64),    -- 人机验证证明摘要（T12；§3.6 整改计划）：仅摘要防并发重复使用，原始 token 不落库
+  expires_at TIMESTAMP(6) NOT NULL,
+  consumed_at TIMESTAMP(6),
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  UNIQUE KEY uq_reg_ticket_token (token_hash),
+  UNIQUE KEY uq_reg_ticket_hv (human_verification_digest),   -- NULL（未启用）可多行
+  INDEX ix_reg_ticket_expiry (expires_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_auth_session (
+  id VARCHAR(12) PRIMARY KEY,            -- 一次登录生命周期的稳定标识（2026-11-20 底座整改 T02）
+  account_id VARCHAR(12) NOT NULL,
+  channel VARCHAR(16) NOT NULL DEFAULT 'user' CHECK (channel IN ('user','admin')),  -- 会话域（V2 增列）：user=公共登录方式签发，admin=运营登录端点签发；刷新轮换沿会话行不漂移（§7.10）
+  device_id VARCHAR(12),                 -- 桌面会话必填，网关拒绝无设备绑定的会话
+  policy_version INT NOT NULL,           -- 会话签发时策略版本；正常刷新不更新
+  expires_at TIMESTAMP(6) NOT NULL,      -- 30 天滚动推进（与 refresh 消费同事务更新）
+  revoked_at TIMESTAMP(6),
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  INDEX ix_auth_session_account (account_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_auth_refresh_token (     -- 轮换历史（2026-11-20 底座整改 T02 登记）
+  id VARCHAR(12) PRIMARY KEY,
+  session_id VARCHAR(12) NOT NULL,       -- 引用稳定会话；会话撤销即全部失效
+  token_hash CHAR(64) NOT NULL,
+  parent_id VARCHAR(12),                 -- 轮换链前驱
+  consumed_at TIMESTAMP(6),              -- 原子消费；复用检测依据
+  expires_at TIMESTAMP(6) NOT NULL,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  UNIQUE KEY uq_refresh_token (token_hash),
+  INDEX ix_refresh_session (session_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_account_deletion_request (
+  id VARCHAR(12) PRIMARY KEY,
+  account_id VARCHAR(12) NOT NULL,
+  execute_after TIMESTAMP(6) NOT NULL,
+  status VARCHAR(16) NOT NULL CHECK (status IN ('pending','executed','canceled')),
+  reason TEXT,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_email_reuse_blocklist (
+  email_hash CHAR(64) PRIMARY KEY,
+  blocked_until TIMESTAMP(6) NOT NULL,
+  reason VARCHAR(32) NOT NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE business_account_merge_log (
+  id VARCHAR(12) PRIMARY KEY,
+  primary_account_id VARCHAR(12) NOT NULL,
+  merged_account_id VARCHAR(12) NOT NULL,
+  evidence_hash CHAR(64) NOT NULL,
+  rollback_until TIMESTAMP(6) NOT NULL,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB;
+
+-- ===== 组织 =====
+CREATE TABLE business_organization (
+  id VARCHAR(12) PRIMARY KEY,
+  name VARCHAR(128) NOT NULL,
+  credit_code VARCHAR(32),
+  owner_account_id VARCHAR(12) NOT NULL,
+  status VARCHAR(16) NOT NULL CHECK (status IN ('active','suspended','dissolved')),
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_membership (
+  id VARCHAR(12) PRIMARY KEY,
+  organization_id VARCHAR(12) NOT NULL,
+  account_id VARCHAR(12) NOT NULL,
+  role VARCHAR(16) NOT NULL CHECK (role IN ('owner','admin','member')),
+  status VARCHAR(16) NOT NULL CHECK (status IN ('invited','active','suspended','leaving','left')),
+  membership_version INT NOT NULL DEFAULT 1,
+  joined_at TIMESTAMP(6), left_at TIMESTAMP(6),
+  owner_unique VARCHAR(12) GENERATED ALWAYS AS
+    (IF(role='owner' AND status IN ('active','leaving'), organization_id, NULL)) STORED,
+  membership_org_unique VARCHAR(12) GENERATED ALWAYS AS
+    (IF(status IN ('active','suspended','leaving'), account_id, NULL)) STORED,
+  UNIQUE KEY uq_membership (organization_id, account_id),
+  UNIQUE KEY uq_membership_one_owner (owner_unique),     -- 一组织一在任 owner
+  UNIQUE KEY uq_membership_one_org_per_account (membership_org_unique)  -- P-3 裁定：MVP 单组织归属（2026-11-07 源文档同步增补，US-ENT-15）——一账号同一时刻至多一个占用态归属（active/suspended/leaving）
+) ENGINE=InnoDB;
+
+CREATE TABLE business_organization_invitation (
+  id VARCHAR(12) PRIMARY KEY,
+  organization_id VARCHAR(12) NOT NULL,
+  invited_email VARCHAR(320) NOT NULL,
+  role VARCHAR(16) NOT NULL CHECK (role IN ('admin','member')),
+  token_hash CHAR(64) NOT NULL,
+  invited_by VARCHAR(12) NOT NULL,
+  expires_at TIMESTAMP(6) NOT NULL,
+  accepted_by VARCHAR(12),
+  accepted_at TIMESTAMP(6),
+  status VARCHAR(16) NOT NULL CHECK (status IN ('pending','accepted','expired','revoked')),
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  pending_unique VARCHAR(704) GENERATED ALWAYS AS
+    (IF(status='pending', CONCAT(organization_id, ':', invited_email), NULL)) STORED,
+  UNIQUE KEY uq_invitation_token (token_hash),
+  UNIQUE KEY uq_invitation_pending (pending_unique)      -- 同组织同邮箱仅一条待接受
+) ENGINE=InnoDB;
+
+CREATE TABLE business_organization_space (
+  id VARCHAR(12) PRIMARY KEY,             -- 云端生成，客户端不得自造组织空间 ID
+  organization_id VARCHAR(12) NOT NULL,
+  name VARCHAR(128) NOT NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived','deleted')),
+  version INT NOT NULL DEFAULT 1,
+  created_by VARCHAR(12) NOT NULL,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  live_name VARCHAR(128) GENERATED ALWAYS AS (IF(status<>'deleted', name, NULL)) STORED,
+  UNIQUE KEY uq_org_space_name (organization_id, live_name),
+  INDEX ix_org_space_sync (organization_id, updated_at, id)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_organization_policy (
+  organization_id VARCHAR(12) PRIMARY KEY,
+  allowed_capability_ids JSON,
+  allowed_model_ids JSON,
+  custom_capability_disabled TINYINT(1) NOT NULL DEFAULT 0,
+  max_effort_level VARCHAR(8),                          -- D-13 已决不约束：保留预留位，默认 NULL 不启用
+  max_window_ratio DECIMAL(4,2),                        -- 同上
+  max_concurrent_runs INT,
+  monthly_credit_limit DECIMAL(20,4)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_organization_member_quota (
+  id VARCHAR(12) PRIMARY KEY,
+  organization_id VARCHAR(12) NOT NULL,
+  account_id VARCHAR(12) NOT NULL,
+  period CHAR(7) NOT NULL,
+  quota_credits DECIMAL(20,4) NOT NULL,
+  used_credits DECIMAL(20,4) NOT NULL DEFAULT 0,
+  CHECK (quota_credits >= 0 AND used_credits >= 0 AND used_credits <= quota_credits),
+  UNIQUE KEY uq_org_member_quota (organization_id, account_id, period)
+) ENGINE=InnoDB;
+
+-- ===== 计费 =====
+CREATE TABLE business_plan (
+  id VARCHAR(12) PRIMARY KEY,
+  code VARCHAR(64) NOT NULL,
+  name VARCHAR(128) NOT NULL,
+  audience VARCHAR(16) NOT NULL CHECK (audience IN ('personal','organization','trial')),
+  status VARCHAR(16) NOT NULL DEFAULT 'disabled' CHECK (status IN ('active','disabled')),
+  price DECIMAL(12,2) NOT NULL,
+  currency CHAR(3) NOT NULL DEFAULT 'CNY' CHECK (currency = 'CNY'),
+  billing_cycle VARCHAR(16) NOT NULL CHECK (billing_cycle IN ('one_time','monthly','yearly')),
+  credits_included DECIMAL(20,4) NOT NULL,
+  bonus_credits DECIMAL(20,4) NOT NULL DEFAULT 0,
+  validity_days INT,
+  seat_count INT,
+  config_version INT NOT NULL DEFAULT 1 CHECK (config_version >= 1),
+  active_trial TINYINT GENERATED ALWAYS AS
+    (IF(audience = 'trial' AND status = 'active', 1, NULL)) STORED,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  UNIQUE KEY uq_plan_code (code),
+  UNIQUE KEY uq_plan_active_trial (active_trial),
+  CHECK ((audience = 'organization' AND seat_count > 0) OR (audience <> 'organization' AND seat_count IS NULL))
+) ENGINE=InnoDB;
+
+CREATE TABLE business_plan_snapshot (
+  id VARCHAR(12) PRIMARY KEY,
+  plan_id VARCHAR(12) NOT NULL,
+  config_version INT NOT NULL CHECK (config_version >= 1),
+  code VARCHAR(64) NOT NULL,
+  name VARCHAR(128) NOT NULL,
+  audience VARCHAR(16) NOT NULL CHECK (audience IN ('personal','organization','trial')),
+  price DECIMAL(12,2) NOT NULL,
+  currency CHAR(3) NOT NULL CHECK (currency = 'CNY'),
+  billing_cycle VARCHAR(16) NOT NULL CHECK (billing_cycle IN ('one_time','monthly','yearly')),
+  credits_included DECIMAL(20,4) NOT NULL,
+  bonus_credits DECIMAL(20,4) NOT NULL DEFAULT 0,
+  validity_days INT,
+  seat_count INT,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  CHECK ((audience = 'organization' AND seat_count > 0) OR (audience <> 'organization' AND seat_count IS NULL))
+) ENGINE=InnoDB;
+
+CREATE TRIGGER plan_snapshot_no_update BEFORE UPDATE ON business_plan_snapshot
+FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'business_plan_snapshot is immutable';
+CREATE TRIGGER plan_snapshot_no_delete BEFORE DELETE ON business_plan_snapshot
+FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'business_plan_snapshot is immutable';
+
+CREATE TABLE business_subscription (
+  id VARCHAR(12) PRIMARY KEY,
+  owner_type VARCHAR(16) NOT NULL CHECK (owner_type IN ('account','organization')),
+  owner_id VARCHAR(12) NOT NULL,
+  plan_snapshot_id VARCHAR(12) NOT NULL,
+  status VARCHAR(16) NOT NULL CHECK (status IN ('active','past_due','canceled','expired')),
+  period_start TIMESTAMP(6), period_end TIMESTAMP(6),
+  auto_renew TINYINT(1) NOT NULL DEFAULT 0,
+  revision INT NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  active_unique VARCHAR(29) GENERATED ALWAYS AS
+    (IF(status IN ('active','past_due'), CONCAT(owner_type, ':', owner_id), NULL)) STORED,
+  UNIQUE KEY uq_subscription_active (active_unique)     -- active/past_due 均占用；不能代替版本校验
+) ENGINE=InnoDB;
+
+CREATE TABLE business_order (
+  id VARCHAR(12) PRIMARY KEY,
+  owner_type VARCHAR(16) NOT NULL CHECK (owner_type IN ('account','organization')),
+  owner_id VARCHAR(12) NOT NULL,
+  plan_snapshot_id VARCHAR(12) NOT NULL,
+  out_trade_no VARCHAR(64) NOT NULL,
+  amount DECIMAL(12,2) NOT NULL,
+  currency CHAR(3) NOT NULL DEFAULT 'CNY',
+  fx_rate_snapshot DECIMAL(12,6),
+  status VARCHAR(24) NOT NULL CHECK (status IN ('created','paid','payment_conflict','refunding','refunded','closed')),
+  order_type VARCHAR(16) NOT NULL DEFAULT 'first' CHECK (order_type IN ('first','renewal','upgrade')),
+  subscription_id VARCHAR(12),           -- one_time 为 NULL；试用转正式记录试用订阅 ID
+  expected_subscription_revision INT,   -- 有目标订阅必填；无订阅 first 用 NULL 表达预期空位
+  business_key VARCHAR(128) NOT NULL,     -- 同业务意图幂等，不等同于支付渠道号
+  purchase_context JSON NOT NULL,
+  renewal_period_end TIMESTAMP(6),       -- 催缴目标周期（不随订阅顺延改变）
+  renewal_attempt_date DATE,             -- UTC 自然日；同周期同日仅一笔
+  fulfillment_at TIMESTAMP(6),           -- 权益/批次入账完成；重复回调只回读
+  conflict_reason VARCHAR(64),           -- 已支付但版本/资格冲突，人工处置，不自动退款
+  fulfillment_owner_type VARCHAR(16), fulfillment_owner_id VARCHAR(12), -- 建团回调后的实际主体
+  paid_at TIMESTAMP(6),
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  UNIQUE KEY uq_order_trade_no (out_trade_no),
+  UNIQUE KEY uq_order_business (business_key),
+  UNIQUE KEY uq_order_renewal_day (subscription_id, renewal_period_end, renewal_attempt_date),
+  CHECK (expected_subscription_revision IS NULL OR expected_subscription_revision >= 1),
+  CHECK (status <> 'payment_conflict' OR (paid_at IS NOT NULL AND conflict_reason IS NOT NULL))
+) ENGINE=InnoDB;
+
+CREATE TABLE business_refund (
+  id VARCHAR(12) PRIMARY KEY,
+  order_id VARCHAR(12) NOT NULL,
+  credit_lot_id VARCHAR(12),
+  amount DECIMAL(12,2) NOT NULL,
+  reason TEXT,
+  status VARCHAR(16) NOT NULL CHECK (status IN ('pending','approved','returned','rejected')),
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_invoice (
+  id VARCHAR(12) PRIMARY KEY,
+  order_id VARCHAR(12) NOT NULL,
+  invoice_type VARCHAR(16) NOT NULL CHECK (invoice_type IN ('general','special')),
+  title VARCHAR(128) NOT NULL,
+  tax_no VARCHAR(32),
+  status VARCHAR(16) NOT NULL CHECK (status IN ('pending','issued','reversed')),
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_billing_subject (
+  owner_type VARCHAR(16) NOT NULL CHECK (owner_type IN ('account','organization')),
+  owner_id VARCHAR(12) NOT NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'active' CHECK (status IN ('active','frozen')), -- frozen 为主体治理禁用，不冻结/预占积分
+  version BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (owner_type, owner_id)                    -- 行锁即同主体串行化锚（§5.5.3）
+) ENGINE=InnoDB;
+
+CREATE TABLE business_credit_lot (
+  id VARCHAR(12) PRIMARY KEY,
+  owner_type VARCHAR(16) NOT NULL CHECK (owner_type IN ('account','organization')),
+  owner_id VARCHAR(12) NOT NULL,
+  source VARCHAR(16) NOT NULL CHECK (source IN ('purchase','bonus','refund','grant','trial','compensation')),
+  amount DECIMAL(20,4) NOT NULL CHECK (amount > 0),
+  remaining DECIMAL(20,4) NOT NULL CHECK (remaining >= 0),
+  status VARCHAR(16) NOT NULL DEFAULT 'active' CHECK (status IN ('active','void','expired')),
+  expires_at TIMESTAMP(6),
+  rate_snapshot JSON NOT NULL,
+  plan_snapshot_id VARCHAR(12),
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  INDEX ix_credit_lot_owner_expiry (owner_type, owner_id, expires_at),
+  INDEX ix_credit_lot_plan_snapshot (plan_snapshot_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_credit_ledger_entry (
+  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  lot_id VARCHAR(12),
+  owner_type VARCHAR(16) NOT NULL CHECK (owner_type IN ('account','organization')),
+  owner_id VARCHAR(12) NOT NULL,
+  entry_type VARCHAR(16) NOT NULL CHECK (entry_type IN ('grant','consume','refund','expire','adjust','transfer','reverse')),
+  delta DECIMAL(20,4) NOT NULL,
+  balance_after DECIMAL(20,4) NOT NULL,
+  ref_type VARCHAR(32) NOT NULL, ref_id VARCHAR(64) NOT NULL,
+  rate_version INT NOT NULL CHECK (rate_version >= 1),
+  transfer_group_id VARCHAR(12), merge_group_id VARCHAR(12),
+  idempotency_key VARCHAR(128) NOT NULL,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  UNIQUE KEY uq_ledger_idempotency (idempotency_key)
+) ENGINE=InnoDB;
+
+CREATE TRIGGER ledger_no_update BEFORE UPDATE ON business_credit_ledger_entry
+FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'business_credit_ledger_entry is append-only';
+CREATE TRIGGER ledger_no_delete BEFORE DELETE ON business_credit_ledger_entry
+FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'business_credit_ledger_entry is append-only';
+
+CREATE TABLE business_settle_batch (
+  reply_id VARCHAR(64) PRIMARY KEY,       -- 预检先登记 open；同轮永不另建批次
+  account_id VARCHAR(12) NOT NULL, device_id VARCHAR(12) NOT NULL,
+  auth_session_id VARCHAR(12) NOT NULL,
+  space_id VARCHAR(12) NOT NULL,
+  owner_type VARCHAR(16) NOT NULL CHECK (owner_type IN ('account','organization')),
+  owner_id VARCHAR(12) NOT NULL,
+  membership_version INT, quota_period CHAR(7),
+  status VARCHAR(16) NOT NULL DEFAULT 'open' CHECK (status IN ('open','closing','closed')),  -- closing：结束请求后拒绝新调用、在途收尾中（T08；§3.4 整改计划）
+  stop_reason VARCHAR(32) CHECK (stop_reason IN ('credit_exhausted','quota_exhausted','permission_revoked','expired','error','billing_stopped')), -- 非 NULL 禁止新调用/工具
+  rate_version INT NOT NULL CHECK (rate_version >= 1),
+  rules_version INT NOT NULL CHECK (rules_version >= 1),
+  rules_snapshot JSON NOT NULL,          -- 许可、并发、重试收费、一次轮次最低费规则
+  pricing_snapshot JSON NOT NULL,        -- 当轮允许模型四维价/时段/非 token 项/计价版本
+  accrued_credits DECIMAL(20,4) NOT NULL DEFAULT 0 CHECK (accrued_credits >= 0), -- 累计确认应计
+  settled_credits DECIMAL(20,4) NOT NULL DEFAULT 0 CHECK (settled_credits >= 0), -- 用户累计实扣
+  platform_covered_credits DECIMAL(20,4) NOT NULL DEFAULT 0 CHECK (platform_covered_credits >= 0),
+  finished_reason VARCHAR(24) CHECK (finished_reason IN ('completed','error','interrupted','partial_due_to_credit')),
+  usage_digest CHAR(64),
+  opened_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  expires_at TIMESTAMP(6) NOT NULL, last_activity_at TIMESTAMP(6) NOT NULL,
+  settled_at TIMESTAMP(6),                -- 封账时间，不代表此刻才扣减
+  CHECK (accrued_credits = settled_credits + platform_covered_credits),
+  CHECK ((status IN ('open','closing') AND settled_at IS NULL) OR (status='closed' AND settled_at IS NOT NULL)),
+  INDEX ix_settle_subject_open (owner_type, owner_id, status)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_usage_record (
+  id VARCHAR(12) PRIMARY KEY,
+  reply_id VARCHAR(64) NOT NULL,
+  request_id VARCHAR(64) NOT NULL, retry_seq INT NOT NULL DEFAULT 0,
+  model_id VARCHAR(96) NOT NULL,
+  seq INT NOT NULL,                       -- 同一次尝试的明细序号，累计快照更新而非重复相加
+  source VARCHAR(24) NOT NULL CHECK (source IN ('model_call','compaction','memory','title','embedding','rerank','asr','other')),
+  `precision` VARCHAR(12) NOT NULL CHECK (`precision` IN ('measured','estimated','unknown')),
+  is_billable TINYINT(1) NOT NULL DEFAULT 1,
+  input_tokens BIGINT, output_tokens BIGINT,
+  cache_read_tokens BIGINT, cache_write_tokens BIGINT, -- NULL=未知，不冒充 0
+  has_thinking TINYINT(1) NOT NULL DEFAULT 0,
+  provider_request_id VARCHAR(128),
+  non_token_items JSON NOT NULL,
+  pricing_snapshot JSON NOT NULL,
+  raw_credits DECIMAL(20,8),              -- 确认用量的未取整应计；estimated 不扣用户
+  charged_credits DECIMAL(20,4) NOT NULL DEFAULT 0,
+  platform_covered_credits DECIMAL(20,4) NOT NULL DEFAULT 0,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  UNIQUE KEY uq_usage_record (request_id, retry_seq, seq),
+  INDEX ix_usage_reply (reply_id)
+) ENGINE=InnoDB;
+
+-- ===== 定价 =====
+CREATE TABLE business_provider_price (
+  id VARCHAR(12) PRIMARY KEY,
+  provider VARCHAR(32) NOT NULL, model_id VARCHAR(96) NOT NULL,
+  currency CHAR(3) NOT NULL,
+  input_per_mtok DECIMAL(12,4) NOT NULL, output_per_mtok DECIMAL(12,4) NOT NULL,
+  cache_read_per_mtok DECIMAL(12,4) NOT NULL DEFAULT 0, cache_write_per_mtok DECIMAL(12,4) NOT NULL DEFAULT 0,
+  source_url VARCHAR(512), verified_at TIMESTAMP(6),
+  effective_from TIMESTAMP(6) NOT NULL, effective_to TIMESTAMP(6),
+  UNIQUE KEY uq_provider_price (provider, model_id, currency, effective_from)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_model_price (
+  id VARCHAR(12) PRIMARY KEY,
+  model_id VARCHAR(96) NOT NULL,
+  rate_version INT NOT NULL,
+  input_credits_per_ktok DECIMAL(12,4) NOT NULL,
+  output_credits_per_ktok DECIMAL(12,4) NOT NULL,
+  cache_read_credits_per_ktok DECIMAL(12,4) NOT NULL DEFAULT 0,
+  cache_write_credits_per_ktok DECIMAL(12,4) NOT NULL DEFAULT 0,
+  min_charge_credits DECIMAL(12,4) NOT NULL DEFAULT 0,
+  effective_from TIMESTAMP(6) NOT NULL, effective_to TIMESTAMP(6),
+  UNIQUE KEY uq_model_price (model_id, rate_version)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_model_time_band (   -- 分时计价规则（REQ-BILLING-11）
+  id VARCHAR(12) PRIMARY KEY,
+  model_id VARCHAR(96) NOT NULL,
+  band_start TIME NOT NULL,               -- 时段起（支持跨零点：band_start > band_end）
+  band_end TIME NOT NULL,
+  weekdays JSON NOT NULL,                 -- 星期范围 [1..7]，空数组=每天
+  pricing_mode VARCHAR(16) NOT NULL CHECK (pricing_mode IN ('multiplier','absolute')),
+  multiplier DECIMAL(6,4),                -- multiplier 模式：对基础四维单价的统一系数（如 0.5）
+  input_credits_per_ktok DECIMAL(12,4),   -- absolute 模式：四维时段单价
+  output_credits_per_ktok DECIMAL(12,4),
+  cache_read_credits_per_ktok DECIMAL(12,4),
+  cache_write_credits_per_ktok DECIMAL(12,4),
+  rate_version INT NOT NULL CHECK (rate_version >= 1),
+  effective_from TIMESTAMP(6) NOT NULL, effective_to TIMESTAMP(6),
+  status VARCHAR(16) NOT NULL DEFAULT 'active' CHECK (status IN ('draft','active','retired')),
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  INDEX ix_time_band_model (model_id, rate_version, effective_from)
+) ENGINE=InnoDB;
+-- 约束语义（应用层与 CI 校验）：multiplier 模式四维绝对列必须为 NULL，absolute 模式反之；
+-- 同一 model_id + rate_version 下时段带不得重叠（含跨零点展平后比较）——重叠检测在发布服务端做，
+-- 不用数据库唯一键表达（跨零点与 weekdays 组合无法用生成列唯一键干净表达）；
+-- 结算匹配顺序：命中的多条规则按 (生效区间最新, multiplier 更小) 取第一条，无命中用基础价。
+
+CREATE TABLE business_model_overlay (
+  model_id VARCHAR(96) PRIMARY KEY,
+  is_available TINYINT(1) NOT NULL DEFAULT 0,
+  default_level VARCHAR(8) NOT NULL DEFAULT 'medium',
+  display_name VARCHAR(96) NULL,                 -- 运营覆盖显示名；NULL＝按 model_id 自动命名（V9）
+  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB;
+-- default_window_ratio 已由 V8__default_window_tokens.sql 删除；默认窗口按 §9.4 公式由 context_size 计算，不在覆盖表存储。
+
+CREATE TABLE business_model_preference (
+  account_id VARCHAR(12) PRIMARY KEY,
+  default_preset VARCHAR(16) NOT NULL DEFAULT 'balanced',
+  defaults JSON NOT NULL,
+  overrides JSON NOT NULL,
+  pref_version INT NOT NULL DEFAULT 1,
+  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_billing_item (
+  id VARCHAR(12) PRIMARY KEY,
+  item_key VARCHAR(64) NOT NULL,
+  rate_version INT NOT NULL,
+  credits_per_unit DECIMAL(12,4) NOT NULL,
+  unit VARCHAR(16) NOT NULL DEFAULT 'count',
+  effective_from TIMESTAMP(6) NOT NULL,
+  UNIQUE KEY uq_billing_item (item_key, rate_version)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_discount_rule (
+  id VARCHAR(12) PRIMARY KEY,
+  model_id VARCHAR(96) NOT NULL,
+  kind VARCHAR(24) NOT NULL CHECK (kind IN ('batch','nightly','promo')),
+  discount_ratio DECIMAL(6,4) NOT NULL,
+  effective_from TIMESTAMP(6) NOT NULL, effective_to TIMESTAMP(6)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_exchange_rate (
+  currency CHAR(3) NOT NULL, period_month CHAR(7) NOT NULL,
+  rate_to_cny DECIMAL(12,6) NOT NULL,
+  PRIMARY KEY (currency, period_month)
+) ENGINE=InnoDB;
+
+-- ===== 模型网关（自研；DECISION-22/24） =====
+CREATE TABLE business_device (
+  id VARCHAR(12) PRIMARY KEY,
+  account_id VARCHAR(12),
+  public_key_fingerprint CHAR(64) NOT NULL,
+  name VARCHAR(64), platform VARCHAR(16),
+  status VARCHAR(16) NOT NULL DEFAULT 'active' CHECK (status IN ('active','revoked')),
+  last_seen_at TIMESTAMP(6),
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  UNIQUE KEY uq_device_account_key (account_id, public_key_fingerprint)   -- 账号内指纹唯一（T03；§3.2 整改计划）：吊销后同指纹不复用新建设备
+) ENGINE=InnoDB;
+
+CREATE TABLE business_model_channel (
+  id VARCHAR(12) PRIMARY KEY,
+  name VARCHAR(64) NOT NULL,
+  provider VARCHAR(32) NOT NULL,
+  custom_base_url VARCHAR(512),
+  custom_protocol VARCHAR(16) CHECK (custom_protocol IN ('openai','anthropic')),
+  api_key_cipher VARBINARY(1024) NOT NULL,
+  model_catalog JSON NOT NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'active' CHECK (status IN ('active','disabled')),
+  last_probe_at TIMESTAMP(6),
+  last_probe_ok TINYINT(1),
+  last_probe_http_status INT,
+  last_probe_latency_ms INT,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  CHECK ((custom_base_url IS NULL AND custom_protocol IS NULL)
+      OR (custom_base_url IS NOT NULL AND custom_protocol IS NOT NULL))
+) ENGINE=InnoDB;
+
+CREATE TABLE business_gateway_token (
+  id VARCHAR(12) PRIMARY KEY,
+  device_id VARCHAR(12) NOT NULL,
+  token_hash CHAR(64) NOT NULL,
+  rate_limit JSON NOT NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'active' CHECK (status IN ('active','revoked')),
+  expires_at TIMESTAMP(6), revoked_at TIMESTAMP(6),
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  UNIQUE KEY uq_gateway_token (token_hash),
+  INDEX ix_gateway_token_device (device_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_gateway_call_record (
+  id VARCHAR(12) PRIMARY KEY,
+  reply_id VARCHAR(64) NOT NULL,
+  account_id VARCHAR(12) NOT NULL, device_id VARCHAR(12) NOT NULL,
+  auth_session_id VARCHAR(12) NOT NULL,
+  owner_type VARCHAR(16) NOT NULL CHECK (owner_type IN ('account','organization')),
+  owner_id VARCHAR(12) NOT NULL, quota_period CHAR(7),
+  channel_id VARCHAR(12) NOT NULL,
+  model_id VARCHAR(96) NOT NULL, upstream_model_id VARCHAR(96),
+  request_id VARCHAR(64) NOT NULL, upstream_request_id VARCHAR(128),
+  request_digest CHAR(64) NOT NULL,        -- 同请求 ID 不允许替换模型/归属/请求内容
+  retry_seq INT NOT NULL DEFAULT 0,
+  status VARCHAR(16) NOT NULL CHECK (status IN ('admitted','streaming','ended','failed','interrupted','unknown')),
+  usage_precision VARCHAR(12) NOT NULL CHECK (usage_precision IN ('measured','estimated','unknown')),
+  usage_revision INT NOT NULL DEFAULT 0,
+  input_tokens BIGINT, output_tokens BIGINT,
+  cache_read_tokens BIGINT, cache_write_tokens BIGINT, reasoning_tokens BIGINT,
+  observed_credits DECIMAL(20,8) NOT NULL DEFAULT 0, -- 未记账的在途累计观测估值，只供守卫
+  final_usage_json JSON,                 -- 网关取得的上游最终原生 usage，无正文
+  pricing_snapshot JSON NOT NULL,        -- 调用时刻命中价及上游成本价版本
+  upstream_cost DECIMAL(20,8), upstream_currency CHAR(3), -- 实际成本独立于用户实扣
+  is_billable TINYINT(1) NOT NULL DEFAULT 1,
+  error_class VARCHAR(32), http_status INT,
+  duration_ms INT, is_stream TINYINT(1) NOT NULL DEFAULT 0,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  observed_at TIMESTAMP(6), finished_at TIMESTAMP(6), accounted_at TIMESTAMP(6),
+  UNIQUE KEY uq_gateway_call (request_id, retry_seq),
+  INDEX ix_gateway_call_reply (reply_id),
+  INDEX ix_gateway_call_subject (owner_type, owner_id, accounted_at, status),
+  INDEX ix_gateway_call_time (created_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_byok_call_record (
+  id VARCHAR(12) PRIMARY KEY,
+  reply_id VARCHAR(64) NOT NULL,
+  account_id VARCHAR(12) NOT NULL, device_id VARCHAR(12) NOT NULL,
+  request_id VARCHAR(64) NOT NULL, request_digest CHAR(64) NOT NULL,
+  retry_seq INT NOT NULL DEFAULT 0,
+  protocol VARCHAR(16) NOT NULL CHECK (protocol IN ('openai','anthropic')),
+  upstream_host VARCHAR(255) NOT NULL,
+  model_id VARCHAR(96) NOT NULL,
+  status VARCHAR(16) NOT NULL CHECK (status IN ('admitted','streaming','ended','failed','interrupted')),
+  usage_precision VARCHAR(12) NOT NULL CHECK (usage_precision IN ('measured','unknown')),
+  input_tokens BIGINT, output_tokens BIGINT, cache_read_tokens BIGINT, cache_write_tokens BIGINT,
+  is_stream TINYINT(1) NOT NULL DEFAULT 0,
+  error_class VARCHAR(32), http_status INT, duration_ms INT,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  finished_at TIMESTAMP(6),
+  UNIQUE KEY uq_byok_call (request_id, retry_seq),
+  INDEX ix_byok_call_account (account_id, created_at)
+) ENGINE=InnoDB;
+
+-- ===== 目录与专家 =====
+CREATE TABLE business_capability_preference (
+  account_id VARCHAR(12) PRIMARY KEY,
+  enabled_capability_ids JSON NOT NULL,
+  pref_version INT NOT NULL DEFAULT 1,
+  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_capability (
+  capability_id VARCHAR(12) PRIMARY KEY,
+  kind VARCHAR(16) NOT NULL CHECK (kind IN ('skill','connector','plugin')),
+  publisher VARCHAR(32) NOT NULL,
+  display_name VARCHAR(128) NOT NULL,
+  summary TEXT,
+  category_code VARCHAR(32) NULL,
+  requires_credential TINYINT(1) NOT NULL DEFAULT 0,
+  status VARCHAR(16) NOT NULL CHECK (status IN ('draft','published','retired')),
+  source_type VARCHAR(16) NOT NULL DEFAULT 'manual' CHECK (source_type IN ('manual','skillhub','modelscope','mcp','openapi')),
+  source_external_id VARCHAR(255) NULL,
+  source_url VARCHAR(1024) NULL,
+  source_license VARCHAR(128) NULL,
+  upstream_version VARCHAR(64) NULL,
+  last_synced_at TIMESTAMP(6) NULL,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  UNIQUE KEY uq_capability_source (source_type, source_external_id),
+  UNIQUE KEY uq_capability_name (kind, publisher, display_name)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_capability_version (
+  id VARCHAR(12) PRIMARY KEY,
+  capability_id VARCHAR(12) NOT NULL,
+  version VARCHAR(32) NOT NULL,
+  archive_sha256 CHAR(64) NOT NULL,
+  archive_url VARCHAR(512) NOT NULL,
+  signature VARCHAR(512) NOT NULL,
+  permissions JSON NOT NULL,
+  manifest JSON NOT NULL,
+  status VARCHAR(16) NOT NULL CHECK (status IN ('draft','published','retired')),
+  published_at TIMESTAMP(6),
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  UNIQUE KEY uq_capability_version (capability_id, version)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_capability_import_request (
+  actor_account_id VARCHAR(12) NOT NULL,
+  idempotency_key VARCHAR(128) NOT NULL,
+  source_type VARCHAR(16) NOT NULL CHECK (source_type IN ('manual','skillhub','modelscope','mcp','openapi')),
+  request_hash CHAR(64) NOT NULL,
+  status VARCHAR(16) NOT NULL CHECK (status IN ('processing','succeeded','partial','failed')),
+  result_json JSON NOT NULL,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  completed_at TIMESTAMP(6) NULL,
+  PRIMARY KEY (actor_account_id, idempotency_key),
+  INDEX ix_capability_import_actor (actor_account_id, created_at)
+) ENGINE=InnoDB;
+
+-- V13：能力分类字典（2026-12-02 登记；平台级可维护记录，非枚举非树形）
+CREATE TABLE business_capability_category (
+  code VARCHAR(32) PRIMARY KEY,
+  label VARCHAR(64) NOT NULL,
+  description VARCHAR(255),
+  applies_to JSON NOT NULL,
+  sort_order INT NOT NULL DEFAULT 0,
+  status VARCHAR(16) NOT NULL CHECK (status IN ('published','unpublished')),
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB;
+-- 种子 15 项（applies_to 为 kind 闭集子集）：product-design/engineering/data-ai/marketing-growth/
+-- content-creative/sales-commerce/finance-investment/operations-hr/project-quality/security-compliance/
+-- education/other 覆盖三类；game-spatial 仅 plugin+skill；industry-consultant/world-wise 仅 skill+connector。
+-- 校验：单选（size≤1，空＝未分类）；新选 code 须存在＋published＋applies_to 覆盖 kind；存量持有 code 豁免。
+-- business_capability.category_code 存单值；requires_credential 由 uploadBytes 扫描包内 connector.json
+-- 的 env_key_refs/headers_key_refs 非空置 1（「需授权」标签唯一后端支撑，仅连接器）。
+
+-- V14：技能草稿工作区登记（文件本体落 ArtifactStore baseDir 下 drafts/{capability_id}/ 相对键）
+CREATE TABLE business_capability_draft (
+  capability_id VARCHAR(12) PRIMARY KEY,
+  base_version VARCHAR(32) NULL,
+  updated_by VARCHAR(12) NOT NULL,
+  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB;
+
+-- V15：能力图标资产注册表＋能力级图标键（2026-12-02 能力市场完善 D4/D5 登记）
+CREATE TABLE business_capability_icon (
+  icon_key VARCHAR(64) PRIMARY KEY,
+  asset_relpath VARCHAR(255) NOT NULL,
+  content_type VARCHAR(32) NOT NULL,
+  byte_size INT NOT NULL,
+  sha256 CHAR(64) NOT NULL,
+  origin VARCHAR(16) NOT NULL CHECK (origin IN ('upload','sync')),
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB;
+ALTER TABLE business_capability ADD COLUMN icon_key VARCHAR(64) NULL AFTER requires_credential;
+-- 资产本体落 ArtifactStore baseDir 下 icons/{icon_key}.{ext} 相对键（复用 resolve() 越界校验），不入库正文。
+-- 注册表动态化：CapabilityIconRegistry 改由本表读取（替换硬编码白名单）；品牌键 skillhub/modelscope 沿用；
+-- 自定义/同步图标键＝icon-{short_id}；icon_key 命名约束 ^[a-z0-9-]{1,64}$，禁远程 URL。
+-- 能力级 icon_key 为展示字段（PUT info 可改，须命中注册表）；展示解析优先能力级、回退版本 capability_json.icon_key。
+
+-- V16：第三方条目图标登记（2026-12-04 图标整改 D1 登记）
+CREATE TABLE business_capability_external_icon (
+  source_type VARCHAR(16) NOT NULL,
+  external_id VARCHAR(255) NOT NULL,
+  icon_key VARCHAR(64) NOT NULL,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (source_type, external_id),
+  INDEX ix_external_icon_key (icon_key)
+) ENGINE=InnoDB;
+-- 目录搜索逐条下载上游图标→注册 business_capability_icon→记本表（同 source+external_id 复用去重）；
+-- 导出/导入侧先查本表，再查 business_capability(icon_key)，命中即复用，不重复下载。
+-- 保留口径（本轮不做定时回收）：本表行与资产随引用长期保留；后续回收须同时排除能力级 icon_key、
+-- 版本 capability_json.icon_key 与本表引用，且仅清理无引用且超过保留期的资产（另期登记后实施）。
+
+CREATE TABLE business_expert (
+  expert_id VARCHAR(12) PRIMARY KEY,
+  kind VARCHAR(16) NOT NULL DEFAULT 'expert' CHECK (kind IN ('expert','team')),
+  display_name VARCHAR(128) NOT NULL,
+  icon_url VARCHAR(512), summary TEXT,
+  publisher VARCHAR(32) NOT NULL,
+  status VARCHAR(16) NOT NULL CHECK (status IN ('draft','published','retired')),
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_expert_version (
+  id VARCHAR(12) PRIMARY KEY,
+  expert_id VARCHAR(12) NOT NULL,
+  definition_version INT NOT NULL,
+  definition_hash CHAR(64) NOT NULL,
+  bindings JSON NOT NULL,
+  permissions JSON NOT NULL,
+  authorization_requirements JSON NOT NULL,
+  team_config JSON,
+  persona TEXT NOT NULL,
+  status VARCHAR(16) NOT NULL CHECK (status IN ('draft','published','retired')),
+  published_at TIMESTAMP(6),
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  UNIQUE KEY uq_expert_version (expert_id, definition_version)
+) ENGINE=InnoDB;
+
+-- ===== 诊断（US-PLT-17 聚合；2026-11-23 阶段 5 Q-5 裁定登记——D-1 闭环）=====
+CREATE TABLE business_diagnostic_event (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  account_id VARCHAR(12) NOT NULL,
+  source_device VARCHAR(12) NOT NULL,
+  event_type VARCHAR(32) NOT NULL,          -- param_ineffective / empty_output / thinking_risk（§9.5 防线枚举）
+  model_id VARCHAR(64) NOT NULL,
+  channel_id VARCHAR(32) NOT NULL,
+  finish_reason VARCHAR(32) NOT NULL,       -- 完成原因分型（timeout/interrupted/complete），不断言错因
+  detail_json JSON NOT NULL,                -- 元数据级白名单字段（如空正文两码区分、标记来源），无正文（REQ-QUALITY-04）
+  occurred_at TIMESTAMP(6) NOT NULL,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  KEY idx_diag_model_time (model_id, occurred_at),
+  KEY idx_diag_event_type (event_type, occurred_at)
+) ENGINE=InnoDB;
+```
+
+### 2.7.1.1 商业化域目标结构与破坏性重建（2026-11-25 裁定）
+
+- **配置归属**：供应商地址、协议、重试默认值由代码拥有的模型适配器提供；平台模型能力（上下文、输出、思考支持与参数 schema）由客户端钉版 AgentScope `ModelCard` 提供。服务端只拥有渠道目录、业务覆盖层、价格与就绪状态，不维护模型能力种子。管理接口不受理能力技术字段，也不受理覆盖层的展示分组、排序、`level_map` 与风险标记。
+- **渠道**：`business_model_channel` 仅保留 `id/name/provider/custom_base_url/custom_protocol/api_key_cipher/model_catalog/status/last_probe_*/created_at/updated_at`。删除 `base_url/priority/weight/retry_policy/param_mapping`；预设渠道运行配置由适配器解析，自定义渠道使用统一默认重试与超时。
+- **模型覆盖**：`business_model_overlay` 仅保留 `model_id/is_available/default_level/display_name/updated_at`；`display_name` 为可空运营显示名覆盖，空值按模型 ID 自动命名。默认窗口不落库，由客户端按官方卡 `context_size` 计算 `default_window_tokens = min(200000, floor(context_size × 0.90))`（§9.4），服务端不下发该字段。展示分组与排序由系统计算。
+- **套餐当前配置**：`business_plan` 直接保存商品要素与 `config_version`，状态仅 `active/disabled`，币种固定 `CNY`；`seat_count` 仅组织套餐允许非空且必须大于零。不同席位是不同套餐，下单不接收 `seats`。V6 增加生成列 `active_trial` 与唯一索引 `uq_plan_active_trial`，数据库强制同一时间最多一个在售体验套餐；激活第二个返回 409 `ORDER_INVALID_STATE`。
+- **套餐快照**：下单、续费、升级与体验发放在同一事务内锁定当前配置并生成 `business_plan_snapshot`；快照保存内部稳定 `code`，V6 按 `plan_id` 回填当前套餐 `code` 后改为非空。订单、订阅与积分批次引用 `plan_snapshot_id`，非套餐来源批次该字段为空。快照创建后不可变，UPDATE/DELETE 由触发器拒绝，仓储只暴露插入与查询。
+- **删除结构**：删除 `business_plan_version` 与 `business_plan_version_limit`；不保留旧字段兼容、旧接口回放、双写或历史迁移逻辑。
+- **价格双轨**：`business_model_price` 与 `business_model_time_band` 维护用户四维价格、最低计费与分时价；`business_provider_price` 按供应商维护四维成本价与生效区间，仅供成本与毛利核算。候选渠道缺生效成本价时不得参与路由。
+- **迁移守卫**：V5 位于默认迁移目录，通过 Flyway placeholder `commercial_reset_authorized` 强制守卫；普通启动与普通迁移该值为 `false`，V5 必须报错退出且不清数据。仅专用 `cloud-commercial-reset` 命令在停机窗口、目标库与环境确认、备份与恢复方案齐备后允许授权执行；dev 库同时满足 `UWORK_DEV_DB_CONFIRM` 守卫。
+- **清空范围**：模型渠道、覆盖、偏好、用户价格、分时价、供应商成本价、计费项、折扣与汇率；套餐、快照、订单、退款、发票、订阅、结算批次；积分批次、账本、计费主体缓存、用量；网关调用、模型诊断与 `system_reconcile_run`。组织策略旧模型白名单清空，成员额度行保留但 `used_credits` 清零。
+- **保留范围**：账号、身份、登录会话、注册与账号治理数据；组织、成员、邀请、空间、组织策略与成员额度；设备与网关令牌；能力、专家与制品；系统配置、引导管理员与审计链。重置后账号余额、组织席位均为 0，净库不自动写入体验套餐。
+- **未知支付回调**：重置前关闭所有未决支付单。未知但验签合法的回调只写审计/告警并返回成功 ack，不触发履约；非法签名仍拒绝。MySQL DDL 非事务化，执行与恢复步骤见 Task 14 runbook。
+
+### 2.7.2 本地 `local_schema.sql`（SQLite 方言；platform.db 全量，install.db 裁剪规则见下）
+
+本段为本地逻辑表完整 DDL。platform.db 创建全部表，其中 install/operation 仅写 account scope；install.db 仅提取 `business_capability_install`、`business_capability_install_operation` 及其 `uq_capability_active`、`uq_install_operation_active` 索引，且仅写 device scope。应用层按库校验 scope，禁止跨库外键；每个 SQLite 连接均须执行 `PRAGMA foreign_keys=ON`，包括 install.db 裁剪脚本的执行连接；官方 engine.db 不在本脚本中。
+
+启动期结构保护：`init_databases` 完成新库初始化后必须调用 `assert_local_schema(account_dir)`，校验 `business_space.icon` 与 `business_space.color`。账号库缺表或缺少任一新列时抛出 `LocalSchemaError`，`code=LOCAL_SCHEMA_INCOMPATIBLE`，消息列出缺失列并要求备份后重建账号库或执行经批准的迁移。该保护只明确失败，不自动补列、迁移、备份、移动或删除既有账号库；真实账号库处置须由用户单独授权。
+
+```sql
+PRAGMA foreign_keys=ON;
+PRAGMA journal_mode=WAL;
+
+CREATE TABLE business_space (
+  id TEXT PRIMARY KEY,
+  owner_type TEXT NOT NULL CHECK (owner_type IN ('account','organization')),
+  owner_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('normal','default')),
+  default_session_id TEXT,               -- D-09：按会话粒度，记录归属会话；normal 为 NULL
+  status TEXT NOT NULL CHECK (status IN ('active','archived')),
+  folder_limit INTEGER NOT NULL DEFAULT 16,
+  cloud_version INTEGER, synced_at TEXT, -- 组织空间为云元数据缓存；个人空间 NULL
+  icon TEXT, color TEXT,               -- 工作空间展示元数据：图标/色板编号（登记集合见 §8.6）；NULL=缺省
+  deleted_at TEXT, purge_after TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  CHECK (owner_type <> 'organization' OR cloud_version IS NOT NULL)
+);
+CREATE UNIQUE INDEX uq_space_name ON business_space (owner_type, owner_id, name) WHERE deleted_at IS NULL;
+
+CREATE TABLE business_space_folder (
+  id TEXT PRIMARY KEY,
+  space_id TEXT NOT NULL REFERENCES business_space(id),
+  path TEXT NOT NULL, real_path TEXT NOT NULL, alias TEXT,
+  mode TEXT NOT NULL DEFAULT 'readwrite' CHECK (mode IN ('readwrite','read')),  -- 只读位预留（基线附录裁定）
+  is_primary INTEGER NOT NULL DEFAULT 0 CHECK (is_primary IN (0,1)),
+  device_id TEXT NOT NULL, added_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX uq_space_folder ON business_space_folder (space_id, device_id, real_path);
+CREATE UNIQUE INDEX uq_space_primary ON business_space_folder (space_id, device_id) WHERE is_primary=1;
+
+CREATE TABLE business_space_session (
+  session_id TEXT PRIMARY KEY,
+  space_id TEXT NOT NULL REFERENCES business_space(id) ON DELETE CASCADE,
+  execution_root TEXT NOT NULL,
+  archived_at TEXT,                      -- 2026-11-07 设计轮增补（US-CLI-54，用户已确认）：归档软标记；置空即恢复
+  device_id TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX ix_space_session_space ON business_space_session (space_id);
+
+CREATE TABLE business_custom_model (
+  id TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  protocol TEXT NOT NULL CHECK (protocol IN ('openai','anthropic')),
+  base_url TEXT NOT NULL,
+  upstream_model TEXT NOT NULL,
+  context_size INTEGER NOT NULL CHECK (context_size >= 1024),
+  supports_thinking INTEGER NOT NULL DEFAULT 0,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  credential_id TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE business_space_member (      -- P2 组织共享空间模型位
+  space_id TEXT NOT NULL REFERENCES business_space(id) ON DELETE CASCADE,
+  account_id TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('owner','editor','viewer')),
+  memory_scope TEXT NOT NULL CHECK (memory_scope IN ('private','shared')),
+  derived_from_membership_version INTEGER NOT NULL,
+  PRIMARY KEY (space_id, account_id)
+);
+
+CREATE TABLE business_capability_install (
+  id TEXT PRIMARY KEY,
+  capability_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('skill','connector','plugin')),
+  version TEXT NOT NULL,
+  origin TEXT NOT NULL CHECK (origin IN ('marketplace','organization','custom','agent_created','plugin_component','migration')),
+  origin_ref TEXT,
+  scope TEXT NOT NULL CHECK (scope IN ('device','account')),
+  status TEXT NOT NULL CHECK (status IN ('installed','broken','uninstalled')), -- 仅物理安装态
+  directory TEXT NOT NULL,
+  archive_sha256 TEXT NOT NULL CHECK (length(archive_sha256)=64),
+  links_json TEXT NOT NULL DEFAULT '[]',
+  references_json TEXT NOT NULL DEFAULT '[]', -- 完整引用来源，结构见 §3.9
+  conflict TEXT,
+  installed_at TEXT NOT NULL, deleted_at TEXT
+);
+CREATE UNIQUE INDEX uq_capability_active ON business_capability_install (scope, capability_id)
+  WHERE status NOT IN ('uninstalled') AND deleted_at IS NULL;
+
+CREATE TABLE business_capability_install_operation (
+  id TEXT PRIMARY KEY,
+  install_id TEXT NOT NULL REFERENCES business_capability_install(id),
+  scope TEXT NOT NULL CHECK (scope IN ('device','account')),
+  capability_id TEXT NOT NULL,
+  operation_type TEXT NOT NULL CHECK (operation_type IN ('install','update','uninstall')),
+  stage TEXT NOT NULL CHECK (stage IN ('downloading','verifying','staging','installing','committed','failed')),
+  target_version TEXT NOT NULL, target_archive_sha256 TEXT NOT NULL CHECK (length(target_archive_sha256)=64),
+  previous_version TEXT, previous_archive_sha256 TEXT,
+  target_path TEXT NOT NULL, staging_path TEXT NOT NULL, backup_path TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, finished_at TEXT
+);
+CREATE UNIQUE INDEX uq_install_operation_active ON business_capability_install_operation(scope, capability_id)
+  WHERE stage NOT IN ('committed','failed');
+
+CREATE TABLE business_expert_install (
+  id TEXT PRIMARY KEY,
+  expert_id TEXT NOT NULL,
+  name TEXT NOT NULL, icon_url TEXT, summary TEXT,
+  definition_version INTEGER NOT NULL,
+  definition_hash TEXT NOT NULL,
+  bindings_json TEXT NOT NULL,
+  permissions_json TEXT NOT NULL,
+  authorization_requirements_json TEXT NOT NULL DEFAULT '[]',
+  team_summary_json TEXT,
+  status TEXT NOT NULL CHECK (status IN ('installed','enabled','disabled','pending_authorization','broken')),
+  installed_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  deleted_at TEXT
+);
+CREATE UNIQUE INDEX uq_expert_active ON business_expert_install (expert_id) WHERE deleted_at IS NULL;
+
+CREATE TABLE business_chat_dispatch (     -- 发送/编辑重发幂等与草稿建会话进度（2026-11-29 聊天窗口重设计登记，§8.14）
+  client_message_id TEXT PRIMARY KEY,     -- 发送幂等键（术语表 A.2.4）：renderer 生成、main 校验、内核持久化；不是轮 ID
+  account_id TEXT NOT NULL,
+  owner_type TEXT NOT NULL CHECK (owner_type IN ('draft','session')),
+  owner_id TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  payload_digest TEXT NOT NULL,           -- send 绑 owner+operation+payload；edit_resend 绑 session+operation+target/target_created_at/anchor+payload
+  operation TEXT NOT NULL DEFAULT 'send' CHECK (operation IN ('send','edit_resend')),
+  target_message_id TEXT,                 -- 仅 edit_resend：截断目标用户消息 ID
+  target_created_at TEXT,                 -- 仅 edit_resend：目标已删除后按 (target_created_at,target_message_id) 恢复定位
+  anchor_message_id TEXT,                 -- 仅 edit_resend：目标之前最后一条消息 ID，目标为首条时为空
+  status TEXT NOT NULL CHECK (status IN ('prepared','dispatching','accepted','unknown')),
+  session_id TEXT,                        -- 草稿建会话进度：官方 session_id（创建后立即持久化）
+  agent_id TEXT,
+  bind_status INTEGER,                    -- 空间绑定进度（§8.3）；失败保留 draft owner+session，重试只补绑定
+  queue_item_id TEXT,                     -- 官方 /chat/ queued 受理标识
+  reply_id TEXT,                          -- 官方轮 ID（REPLY_START 后回填；经 metadata.client_message_id 关联）
+  error_code TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX ix_chat_dispatch_owner ON business_chat_dispatch (account_id, owner_type, owner_id, status, created_at);
+-- 同 ID 同摘要幂等返回既有状态、异摘要拒绝（CHAT_DISPATCH_CONFLICT）；accepted 历史行不阻止新发送；
+-- 仅 dispatching/unknown 的 edit_resend 阻止会话删除；unknown 只显式 reconcile（§8.14），不自动重发。
+
+CREATE TABLE business_pending_reply (     -- 产品执行轮：官方 reply_id 贯穿执行/HITL/计费/审计；interrupt 同样使用 run_state
+  reply_id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  space_id TEXT,
+  model_id TEXT,
+  billable INTEGER NOT NULL CHECK (billable IN (0,1)),
+  batch_state TEXT NOT NULL CHECK (batch_state IN ('yes','no','unknown')),
+  admission_status TEXT NOT NULL CHECK (admission_status IN ('in_progress','accepted','rejected','unknown')),
+  rejection_code TEXT,
+  run_state TEXT NOT NULL CHECK (run_state IN ('running','awaiting_permission','resumed','waiting_admission','admission_rejected','terminal')),
+  stop_reason TEXT,
+  expires_at TEXT,
+  local_version INTEGER NOT NULL DEFAULT 1,  -- 本地执行版本（术语表 A.2.4）：本地状态 CAS 轴，每次状态更新递增；与云端 state_version 不同轴，互不充当对方 CAS 值
+  worked_ms INTEGER NOT NULL DEFAULT 0,     -- 净执行时长累计毫秒（术语表 A.2.4，2026-12-01 五轮反馈登记）：挂起等待不计，user_version=2 迁移段新增
+  segment_started_at TEXT,                  -- 当前段起点墙钟（执行段内为段起点；段外挂起/终态为 NULL），user_version=2 迁移段新增
+  monitor_json TEXT,                        -- user_version=3 增量列：本轮监控证据快照（§8.16）；NULL=历史未记录
+  close_intent TEXT,                        -- 统一封账（RoundCloseCoordinator）意图标记；batch unknown 不可达时保留
+  close_finished_reason TEXT,
+  started_at TEXT NOT NULL,
+  committed_at TEXT,                        -- 财务封账完成时刻（settle outbox ack 后）
+  terminal_at TEXT                          -- 终态落定时刻
+);
+
+CREATE TABLE business_settle_outbox (
+  id TEXT PRIMARY KEY,
+  reply_id TEXT NOT NULL UNIQUE,
+  payload_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','sent','acked','dead')),
+  attempt_count INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at TEXT NOT NULL, created_at TEXT NOT NULL
+);
+
+CREATE TABLE business_chat_attachment (   -- 附件元数据按 owner（draft/session）登记；引用式落点不复制文件（2026-11-29 聊天窗口重设计登记，§11.6）
+  account_id TEXT NOT NULL,
+  owner_type TEXT NOT NULL CHECK (owner_type IN ('draft','session')),
+  owner_id TEXT NOT NULL,
+  attachment_id TEXT PRIMARY KEY,
+  registration_origin TEXT NOT NULL DEFAULT 'upload' CHECK (registration_origin IN ('upload','tool')), -- user_version=3 增量列，§8.16
+  entry_kind TEXT NOT NULL DEFAULT 'file' CHECK (entry_kind IN ('file','directory')), -- user_version=3 增量列，§8.16；目录不作正文预览
+  real_path TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  file_identity TEXT NOT NULL,            -- canonical path＋device＋平台文件 id/inode＋size/mtime_ns；重验身份以此为准
+  name TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  mime TEXT NOT NULL,
+  added_at TEXT NOT NULL,
+  availability TEXT,                      -- 存在性/可读性核验结论
+  preview_kind TEXT,                      -- 内置预览类型分派（§11.7）
+  status TEXT NOT NULL CHECK (status IN ('selected','validating','ready','attached','checking','stale','denied','removed')),
+  removed_at TEXT
+);
+CREATE INDEX ix_chat_attachment_owner ON business_chat_attachment (account_id, owner_type, owner_id, status);
+-- 同 owner 的 upload 活跃引用上限 50：selected/validating/ready/attached/checking/stale 计数，denied/removed 不计；
+-- tool 登记只供来源/产物安全访问，不自动成为下一条消息附件（§8.16）；不另设权限引擎；
+-- 同 file_identity 去重不重复计数；同账号草稿行跨草稿轮换改属复用（attachment_id 稳定；
+-- file_identity 变＝新行新 ID 保 stale 语义；会话持有行不被新 owner 抢走）；
+-- owner 清理选择性：带消息引用行的登记行不删（已发送附件不消失）；清理目标＝草稿 owner
+-- （main 留档 draftOwner），会话附件不随合成区收尾清理；
+-- 发送期附件门：登记行缺失＝fail-closed 不注入模型上下文（只留 DEBUG 日志），
+-- 归属/状态/策略不符按产品错误码硬拒（执行边界，不全局抛错）；模型读取走官方 Toolkit 工具 read_attachment（§11.6）；
+-- 上传即同意（2026-12-04）：上传来源无询问中间态，登记/重验结论＝hard deny→denied、身份/存在失败→stale、否则 ready。
+
+CREATE TABLE business_chat_attachment_ref ( -- 消息块↔附件多对多引用（投影以登记行为准：attref_<attachment_id> 块 ID 取 attachment_id、元数据取登记行白名单字段；引用行映射只作兜底）
+  attachment_id TEXT NOT NULL REFERENCES business_chat_attachment(attachment_id) ON DELETE CASCADE,
+  source_message_id TEXT NOT NULL,
+  source_block_id TEXT NOT NULL,
+  client_message_id TEXT,
+  PRIMARY KEY (attachment_id, source_message_id, source_block_id)
+);
+CREATE INDEX ix_attachment_ref_message
+  ON business_chat_attachment_ref (source_message_id, source_block_id);
+
+CREATE TABLE business_attachment_grant (  -- 单次授权（术语表 A.2.4）：预览/系统打开/预览联网/编辑共用一张表（2026-12-04 附件整改去 attachment_add）
+  grant_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  attachment_id TEXT NOT NULL REFERENCES business_chat_attachment(attachment_id) ON DELETE CASCADE,
+  operation TEXT NOT NULL CHECK (operation IN ('preview','system_open','preview_network','edit')),
+  target_hash TEXT NOT NULL,              -- 必含文件身份＋operation＋policy_version；preview_network 另含规范化目标 URL 的 SHA-256
+  target_url_hash TEXT,                   -- 仅 preview_network：绑定目标 URL，逐跳重验
+  policy_version INTEGER NOT NULL,
+  nonce_hash TEXT NOT NULL,               -- main 生成高熵 nonce，内核只落哈希
+  status TEXT NOT NULL CHECK (status IN ('issued','consumed','expired','revoked')),
+  expires_at TEXT NOT NULL,               -- 初版 TTL：preview/system_open/preview_network/edit 5 分钟（edit 为经验值，不开放配置面）
+  consumed_at TEXT,
+  audit_id TEXT,
+  preview_session_id TEXT,                -- preview：main 生成，issue+consume 后同一行写入，协议处理器校验不重复消费
+  parent_grant_id TEXT                    -- preview_network：绑定的 parent preview 授权
+);
+CREATE UNIQUE INDEX uq_grant_nonce ON business_attachment_grant (account_id, nonce_hash);
+CREATE INDEX ix_grant_attachment ON business_attachment_grant (attachment_id, status, expires_at);
+
+CREATE TABLE business_audit_outbox (      -- 端侧审计哈希链（MVP 立项，DECISION 裁定）
+  id TEXT PRIMARY KEY,
+  chain_index INTEGER NOT NULL,           -- 全局递增链位置
+  event_type TEXT NOT NULL,
+  payload_json TEXT NOT NULL,             -- 元数据级，无正文
+  prev_hash TEXT NOT NULL,                -- 前条 entry_hash（创世为 64 个 0）
+  entry_hash TEXT NOT NULL,               -- sha256(prev_hash || chain_index || payload)
+  created_at TEXT NOT NULL,
+  flushed_at TEXT
+);
+CREATE UNIQUE INDEX uq_audit_outbox_chain ON business_audit_outbox (chain_index);
+CREATE INDEX ix_audit_outbox_pending ON business_audit_outbox (id) WHERE flushed_at IS NULL;
+
+CREATE TABLE system_preference_cache (
+  account_id TEXT PRIMARY KEY,
+  payload_json TEXT NOT NULL,             -- {model:{pref_version,value},capability:{pref_version,enabled_capability_ids}}
+  pref_version INTEGER NOT NULL,         -- 本地缓存修订号，不混作两个云端版本
+  pending_write_json TEXT NOT NULL DEFAULT '{}', -- 按 model/capability 存待覆盖值与本地写入 ID/时间
+  has_unsynced_write INTEGER NOT NULL DEFAULT 0 CHECK (has_unsynced_write IN (0,1)),
+  fetched_at TEXT NOT NULL
+);
+
+CREATE TABLE business_automation_task_definition (   -- P1
+  id TEXT PRIMARY KEY,
+  space_id TEXT NOT NULL REFERENCES business_space(id),
+  name TEXT NOT NULL,
+  schedule_json TEXT NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  schedule_effective_at TEXT NOT NULL,
+  reconciled_through_at TEXT NOT NULL,    -- 当前 revision 已完整处理的应触发区间水位
+  next_due_at TEXT,                      -- 官方表达式计算器算出的下一应触发 UTC 时刻
+  once_consumed_at TEXT,                 -- once 已产生 pending 或 missed，永不自动重触
+  prompt TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
+  deleted_at TEXT,                       -- 2026-11-07 设计轮增补（US-CLI-65，用户已确认）：墓碑软删，删除任务后历史执行记录保留可查
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+
+CREATE TABLE business_automation_task_occurrence (   -- P1
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES business_automation_task_definition(id), -- 墓碑保留历史，不级联删
+  definition_revision INTEGER NOT NULL,
+  trigger_key TEXT NOT NULL,             -- scheduled:<revision>:<UTC> / missed:<revision>:<from>:<to> / manual:<idempotency_id>
+  trigger_type TEXT NOT NULL CHECK (trigger_type IN ('scheduled','manual','reconciliation')),
+  planned_at TEXT NOT NULL,
+  covered_from TEXT, covered_through TEXT, missed_count INTEGER NOT NULL DEFAULT 0,
+  definition_snapshot_json TEXT NOT NULL, -- 本次 prompt/schedule/space 快照，仅本地
+  rerun_of TEXT REFERENCES business_automation_task_occurrence(id),
+  session_id TEXT,
+  status TEXT NOT NULL CHECK (status IN ('pending','running','done','failed','missed')),
+  started_at TEXT, finished_at TEXT,
+  report_json TEXT, created_at TEXT NOT NULL,
+  UNIQUE (task_id, trigger_key),
+  CHECK (missed_count >= 0)
+);
+CREATE INDEX ix_task_occurrence_queue ON business_automation_task_occurrence(status, planned_at);
+CREATE TRIGGER task_occurrence_terminal BEFORE UPDATE OF status ON business_automation_task_occurrence
+WHEN OLD.status IN ('done','failed','missed') AND NEW.status <> OLD.status
+BEGIN SELECT RAISE(ABORT, 'terminal occurrence'); END;
+CREATE TRIGGER task_occurrence_transition BEFORE UPDATE OF status ON business_automation_task_occurrence
+WHEN NEW.status <> OLD.status AND NOT (
+  (OLD.status='pending' AND NEW.status IN ('running','failed')) OR
+  (OLD.status='running' AND NEW.status IN ('done','failed')))
+BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
+```
+
+**聊天执行域一次性迁移（2026-11-29 聊天窗口重设计登记；`db.py` 唯一实现）**：以 `PRAGMA user_version` 为门，`user_version>=1` 的既有账号库直接返回，不重放整段 schema；新库单事务建表并置 `user_version=1`。既有账号库升级在同一事务内完成：① 旧 `business_pending_reply` 重命名后建新表复制——旧 `status='pending'`→`run_state='running'`，旧 `status='interrupted'`→`run_state='terminal'`＋`close_finished_reason='interrupted'`，旧 `status='committed'`→`run_state='terminal'`＋`close_finished_reason='completed'`；`batch_state` 置 `'unknown'`、`admission_status` 置 `'accepted'`，`batch_state` 由启动恢复核对（§8.14 统一封账与启动恢复）；旧 `committed_at` 列值迁入 `terminal_at`；删除旧 `status`/`billed_msg_ids` 列。② 旧空间墓碑（`business_space.deleted_at` 非空）迁移为 `status='archived'` 并清空 `deleted_at`/`purge_after`——30 天回收站作废后不留隐形软删行（§8.15 删除裁定）。③ 新增 `business_chat_dispatch`/`business_chat_attachment`/`business_chat_attachment_ref`/`business_attachment_grant` 四表。
+
+**聊天执行域增量迁移 `user_version=2`（2026-12-01 五轮反馈登记；`db.py` 同一实现内的后续迁移段）**：`user_version>=2` 直接返回；`user_version<2` 的库（含刚建好的 v1 新库与既有账号库）在同一事务内对 `business_pending_reply` 执行 `ALTER TABLE ADD COLUMN worked_ms INTEGER NOT NULL DEFAULT 0` 与 `ALTER TABLE ADD COLUMN segment_started_at TEXT` 两条，随后置 `user_version=2`；无数据行改写、单事务、失败整体回滚。真机账号库升级前整目录备份＋SHA-256 登记，失败从备份恢复（非重建）。
+
+**聊天执行域增量迁移 `user_version=4`（2026-12-04 附件上传即同意整改登记；`db.py` 同一实现内的后续迁移段）**：`user_version>=4` 直接返回；`user_version<4` 的库在同一事务内完成：① 存量询问中间态归一——`UPDATE business_chat_attachment SET status='ready' WHERE status='ask_required'`（上传即同意，历史询问结果不保留）；② 重建 `business_chat_attachment` 与 `business_attachment_grant` 两表——SQLite 无法修改 CHECK 值域，唯一途径＝建新表→`INSERT SELECT` 复制→删旧表→改名，status 值域去 `ask_required`、grant operation 值域去 `attachment_add` 增 `edit`；③ 置 `user_version=4`。新表 DDL 常量与 `local_schema.sql` 新定义同源，不平行维护第二份；真机账号库升级前整目录备份＋SHA-256 登记，失败从备份恢复（同 v2 口径）。
+
+## 2.8 第三方与官方表的豁免边界
+
+| 对象 | 豁免内容 | 边界 |
+|---|---|---|
+| 官方组件表（engine 库；2.0.11 为 13 张，2.0.12 新增 `voice_profiles` 成 14 张） | 不改名、不改结构、不加前缀 | 平台只经官方接口读写；本地脚本不含；库文件名中性 `engine.db`。表数属版本相关事实，钉版升级须按官方 `app/storage/_sql/_tables.py` 重数，不沿用旧计数 |
+| 模型网关 | 无第三方表（自研裁定） | — |
+| `flyway_schema_history`（Flyway 迁移历史，2026-11-23 §2.7.1 改判登记） | 不改名、不改结构、不加前缀 | 由 Flyway 独占读写；与业务表同库；不计入 §2.6.1 的 49 张业务表，测试库表级重建随表一并 DROP 后重放迁移 |
+
+## 2.9 演进策略与规约联动
+
+- 开发期：云端改表=新增 `V{n}__x.sql` 迁移并重建库（§2.7.1；已应用迁移不修改，校验和即变更记录）；本地改表=改 `local_schema.sql`（SQLite）并重建库。
+- 首个生产版本后（DECISION-28 已决）：初始化脚本冻结为「新建库专用」，演进走增量迁移链（每库一条，重启往返/幂等门禁=GUARDRAIL-10）——云端部分已随 2026-11-23 §2.7.1 改判提前落地为 Flyway 迁移链，本地仍按原口径。
+- 初始化脚本验证：从本文 SQL 围栏提取 DDL，分别在 SQLite 内存库执行 platform.db 全量与 install.db 裁剪脚本，验证状态、唯一键、外键、事务回滚、`integrity_check` 和 `foreign_key_check`。内存验证不覆盖 WAL 持久性、磁盘 rename 崩溃恢复或调度器实现；实际结果随验证记录报告，不在设计正文维护检查项计数副本。
+- 云端迁移链（MySQL 方言）以真库迁移冒烟为门禁：`CloudSchemaIT` 自净库重放 `V1`～`V3`，断言表集、`business_auth_session.channel` 列与首个运营账号种子行；MySQL 8 空库建表、主体/成员行锁与并发记账、支付回调、官方框架钩子及真实供应商用量均以集成测试实测为据，不把 SQLite 或公式检查当成这些机制已实测的证据。
+- **上游成本侧时段价取舍**：`business_provider_price` 不另设时段带表——上游厂商公告的时段价（若有）按「生效区间多行」承载（一行=一个价格区间，近似时段粒度）；与平台售价侧 `business_model_time_band` 的精确时段带分离，避免把上游公告粒度误当成平台承诺粒度；毛利核算按两张表实际命中行计算。
+
+## 2.10 验收判据
+
+| 判据 | 方式 |
+|---|---|
+| 旧表映射覆盖率 100% | 对照取证清单脚本核对 |
+| 建表脚本与关键约束可执行 | SQLite 两库执行、状态/唯一键/外键/回滚探针及完整性检查；MySQL 空库与并发事务须单独实测（边界见 §2.9） |
+| 分时计价规则（REQ-BILLING-11） | 时段带发布重叠检测拦截（红验）；跨零点时段匹配用例（23:30 发起、00:10 返回的调用按各自时刻分价）；无命中回落基础价 |
+| 全部业务表 business_/system_ 前缀；官方表经公开接口管理且在 engine.db | 扫描+diff+文件名断言 |
+| ID 规范落进接口层 | short_id 正则进接口校验；生成函数单测覆盖格式与唯一性 |
+| 底座不可见 | 数据根与库文件名扫描无技术底座名称 |
+| 账本只追加 | UPDATE/DELETE 被 SIGNAL 触发器拦（MySQL 红验） |
+| 审计链完整 | 端侧链断链注入用例被云端 ingest 校验拒绝（红验） |
+
+---
+

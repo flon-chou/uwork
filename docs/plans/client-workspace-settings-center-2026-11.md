@@ -3,7 +3,7 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development（推荐）或 superpowers:executing-plans，按任务逐项实施。步骤用复选框记录。
 > 状态＝**设计已批准、设计文档已回写（2026-11-24/25）；2026-11-25 已在隔离工作树开工**。
 > 代码基线＝`main@7d39ccb`（原 `0bc6f59` 后的新增提交只包含 3 份设计文档，代码基线未变）。
-> 关联=[client-ui.md](../design/client-ui.md) v1.7、[client.md](../design/client.md)（US-CLI-11/12/16/21/22/29/70/72/86）、[software-design.md](../design/software-design.md)（§2.7.2/§8.2/§8.6/§8.13/§9.2/§9.7/§11.15）、[architecture.md](../design/architecture.md) §9/ADR-004、[client-shell-chat-redesign-2026-11.md](client-shell-chat-redesign-2026-11.md)。
+> 关联=[client-ui.md](../design/client-ui.md) v1.7、[client.md](../specs/client/README.md)（US-CLI-11/12/16/21/22/29/70/72/86）、[software-design.md](../design/software-design/README.md)（§2.7.2/§8.2/§8.6/§8.13/§9.2/§9.7/§11.15）、[architecture.md](../design/architecture.md) §9/ADR-004、[client-shell-chat-redesign-2026-11.md](client-shell-chat-redesign-2026-11.md)。
 
 **Goal:** 修复输入卡、模型可选性与会话列表缺陷；把工作空间从导航移到输入卡内选择与新建；把设置改成带独立左栏导航的多页设置中心。
 
@@ -19,7 +19,7 @@
 - AgentScope 严格钉版 2.0.12；禁官方私有模块、禁 monkeypatch。
 - 渲染层禁导入 electron；窗口能力只经 preload 白名单 IPC。
 - 组件层零色值字面量（色值只在 `theme/tokens.css`）；圆角单源见 client-ui.md §7。
-- 界面术语沿用「工作空间」；文档与代码注释中文；禁用词见 [glossary.md](../design/glossary.md) A.5。
+- 界面术语沿用「工作空间」；文档与代码注释中文；禁用词见 [glossary.md](../specs/glossary.md) A.5。
 - 零双轨：旧实现删除，不留隐藏、兼容分支、旧别名或双读。
 - TDD：先写失败测试并确认失败原因，再写最小实现；每项任务以可独立测试的交付收口。
 - 提交须用户显式授权；未授权时保留工作区改动，不 commit。

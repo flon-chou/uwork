@@ -10,8 +10,8 @@
 
 **Spec:**
 - [console-ui.md](../design/console-ui.md) §3、§5.6、§6、§7.1、§7.3.1、§7.4、§11、§12
-- [platform.md](../design/platform.md) US-PLT-02
-- [software-design.md](../design/software-design.md) §2.6.1、§2.7.1、§3.3.1、§3.10、§3.17、§3.18、§4.6
+- [platform.md](../specs/platform.md) US-PLT-02
+- [software-design.md](../design/software-design/README.md) §2.6.1、§2.7.1、§3.3.1、§3.10、§3.17、§3.18、§4.6
 
 ## Global Constraints
 

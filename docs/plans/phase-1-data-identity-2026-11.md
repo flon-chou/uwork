@@ -8,7 +8,7 @@
 
 **Tech Stack:** Java 25（release 编译）/ Spring Boot 4.1.2 / spring-boot-starter-jdbc + HikariCP / spring-security-crypto（Argon2id，BouncyCastle）/ jjwt（HMAC JWT）；Python 3.12（uv）/ FastAPI 官方装配；React 19 + AntD 5 + TanStack Query + electron-vite；MySQL 8（Docker 开发容器）+ SQLite。
 
-**Spec:** [implementation-plan-2026-11.md](implementation-plan-2026-11.md) 阶段 1；[software-design.md](../design/software-design.md) §1（目录树）/§2.3（short_id）/§2.6/§2.7（DDL 唯一真源）/§5.3（主体差异，仅读边界）/§7.1-7.3、§7.5、§7.8、§7.13；[client.md](../design/client.md) US-CLI-01/02/03/05 GWT；[architecture.md](../design/architecture.md) §2/§4/ADR-022；[AGENTS.md](../../AGENTS.md)。
+**Spec:** [implementation-plan-2026-11.md](implementation-plan-2026-11.md) 阶段 1；[software-design.md](../design/software-design/README.md) §1（目录树）/§2.3（short_id）/§2.6/§2.7（DDL 唯一真源）/§5.3（主体差异，仅读边界）/§7.1-7.3、§7.5、§7.8、§7.13；[client.md](../specs/client/README.md) US-CLI-01/02/03/05 GWT；[architecture.md](../design/architecture.md) §2/§4/ADR-022；[AGENTS.md](../../AGENTS.md)。
 
 ## 已定工程决策（本计划拍板，依据注明；与真源冲突以真源为准并回报）
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""runtime_paths 生成器（GUARDRAIL-05；真源=software-design.md §1.3）。
+"""runtime_paths 生成器（GUARDRAIL-05；真源=software-design/data-root.md §1.3）。
 
 内含规范路径清单（结构化）；生成前解析 §1.3 目录树代码块做一致性比对
 （树中路径 ⊆ 清单，归一占位符后比较），不一致退出非零——新增目录先改
@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-DESIGN_MD = REPO / "docs" / "design" / "software-design.md"
+DESIGN_MD = REPO / "docs" / "design" / "software-design" / "data-root.md"
 PY_OUT = REPO / "uwork-client" / "backend" / "uwork_kernel" / "runtime_paths.py"
 TS_OUT = REPO / "uwork-client" / "frontend" / "src" / "main" / "paths.ts"
 
@@ -51,7 +51,7 @@ SPEC = [
     "tmp/",
 ]
 
-PY_TEMPLATE = '''"""运行时数据根路径常量（生成物：tools/gen_runtime_paths.py；真源=software-design.md §1.3）。
+PY_TEMPLATE = '''"""运行时数据根路径常量（生成物：tools/gen_runtime_paths.py；真源=software-design/data-root.md §1.3）。
 
 勿手改；新增目录先改设计正文与生成器清单再重新生成（§1.6 规则 4）。
 数据根：env UWORK_DATA_ROOT 覆盖（开发与测试用）；无 env 缺省开发根
@@ -95,7 +95,7 @@ def quarantine_dir() -> Path:
     return data_root() / "quarantine"
 '''
 
-TS_TEMPLATE = '''// 运行时数据根路径常量（生成物：tools/gen_runtime_paths.py；真源=software-design.md §1.3，勿手改）
+TS_TEMPLATE = '''// 运行时数据根路径常量（生成物：tools/gen_runtime_paths.py；真源=software-design/data-root.md §1.3，勿手改）
 // 数据根：env UWORK_DATA_ROOT 覆盖；无 env 时开发（未打包）用 ~/.uwork-dev，生产用 ~/.uwork
 import { homedir } from "node:os";
 import path from "node:path";

@@ -125,7 +125,7 @@
 
 ### 3.5 软件设计文档层面的观察（不建议现在动）
 
-- [software-design.md](../design/software-design.md) 3336 行，按主题而非按系统组织：§5、§6、§7 绑定云端，§1、§3、§4、§8～§11 绑定客户端，读者难以一眼判断哪节约束服务端。
+- [software-design.md](../design/software-design/README.md) 3336 行，按主题而非按系统组织：§5、§6、§7 绑定云端，§1、§3、§4、§8～§11 绑定客户端，读者难以一眼判断哪节约束服务端。
 - 正文里大量「（2026-11-xx 裁定）」日期注记承担了变更记录的职责，密度已影响阅读。
 - 只登记为观察；文档重整按用户既定的调研、设计、计划三级口径另行处理。
 
@@ -250,7 +250,7 @@
 
 ### 5.3 审计的真实缺口（顺带发现，不在四问范围内）
 
-- 云端按设计公式完整实现：`SHA-256(hex_decode(prev_hash) ‖ uint64_be(chain_index) ‖ UTF8(payload_json))`，创世 64 个零、链位置从 1 起（[software-design.md](../design/software-design.md) §2.6.1；`AuditChainValidator.java:22`），含设备行锁、幂等重传、断链整批拒绝。
+- 云端按设计公式完整实现：`SHA-256(hex_decode(prev_hash) ‖ uint64_be(chain_index) ‖ UTF8(payload_json))`，创世 64 个零、链位置从 1 起（[software-design.md](../design/software-design/README.md) §2.6.1；`AuditChainValidator.java:22`），含设备行锁、幂等重传、断链整批拒绝。
 - 内核侧只有 `uwork_kernel/spaces.py:272-296` 一个本地写入器，公式是十六进制字符串拼接 `sha256(prev_hash + chain_index + payload_json)`、链位置从 0 起，与云端不一致；**没有任何上传器**调用 `POST /api/v1/audit/events`，`business_audit_outbox` 只有写入没有读取方。
 - `tests/test_audit_payload.py:20-23` 按设计公式与 golden vectors 断言，但断言对象是测试内自己实现的函数，不是产品代码。
 - 搜索 docs/plans 全部计划，未找到端侧上传器的对应任务（`AuditChainValidator` 注释写「端侧内核阶段 5 按同公式上送」，阶段 5 计划与验证里只有诊断通道的类比提及）。请核对是计划内未排还是遗漏。
@@ -293,7 +293,7 @@
 
 ## 8. 来源
 
-- 本仓：`uwork-server/pom.xml`；`src/main/java/com/uwork/server/**`（网关、审计、鉴权相关类）；`src/main/resources/db/**`；`src/test/**`；[software-design.md](../design/software-design.md) §2.6.1、§6；[architecture.md](../design/architecture.md) §7、§11；[phase-2-consumption-infra-2026-11.md](../plans/phase-2-consumption-infra-2026-11.md) P-1；[research-self-evolution-local-kb-2026-11.md](research-self-evolution-local-kb-2026-11.md)；`uwork-client/backend/uwork_kernel/spaces.py`、`tests/test_audit_payload.py`、`pyproject.toml`。
+- 本仓：`uwork-server/pom.xml`；`src/main/java/com/uwork/server/**`（网关、审计、鉴权相关类）；`src/main/resources/db/**`；`src/test/**`；[software-design.md](../design/software-design/README.md) §2.6.1、§6；[architecture.md](../design/architecture.md) §7、§11；[phase-2-consumption-infra-2026-11.md](../plans/phase-2-consumption-infra-2026-11.md) P-1；[research-self-evolution-local-kb-2026-11.md](research-self-evolution-local-kb-2026-11.md)；`uwork-client/backend/uwork_kernel/spaces.py`、`tests/test_audit_payload.py`、`pyproject.toml`。
 - agentscope-java v2.0.5 源码（github.com/agentscope-ai/agentscope-java，tag `5df96ea`）：`agentscope-core/…/model/{ChatUsage,ChatResponse,GenerateOptions,Model}.java`；`agentscope-extensions-model-openai/…/compat/{minimax/MiniMaxFormatter,glm/GLMFormatter}.java`；`agentscope-extensions-model-anthropic/**`；`agentscope-extensions-studio/**`；`agentscope-extensions-training/**`。
 - 官方文档：https://java.agentscope.io/v2/zh/docs/building-blocks/model ；https://java.agentscope.io/v2/zh/integration/model/index （及各供应商子页）；https://java.agentscope.io/v2/zh/integration/ecosystem/studio 。
 - Studio 服务端：https://github.com/agentscope-ai/agentscope-studio （Archive Notice 原文）。

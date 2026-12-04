@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.12 + uv 0.12（kernel）；Electron + electron-vite + TypeScript strict（client 最小壳）；Java 25（本机 JDK 26 按 release 25 编译）+ Spring Boot 4.1 + Maven 3.9（cloud 最小工程）；python3 + rg（护栏脚本）。
 
-**Spec:** [implementation-plan-2026-11.md](implementation-plan-2026-11.md) 阶段 0；[architecture.md](../design/architecture.md) §8/§13；[software-design.md](../design/software-design.md) 目录与表登记（阶段 1 才落地，本阶段不建）。
+**Spec:** [implementation-plan-2026-11.md](implementation-plan-2026-11.md) 阶段 0；[architecture.md](../design/architecture.md) §8/§13；[software-design.md](../design/software-design/README.md) 目录与表登记（阶段 1 才落地，本阶段不建）。
 
 ## 实测事实（2026-11-18 探针环境实证，执行者可直接依赖）
 

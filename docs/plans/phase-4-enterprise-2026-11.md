@@ -9,7 +9,7 @@
 
 **Tech Stack:** 沿用总纲 §2 钉版（Java 25/Spring Boot/JDBC/MySQL、React 19＋antd 6＋Vite、Electron 三层、AgentScope 2.0.12 钉版不动）；支付渠道依赖形态与版本见 Q-3（裁定前不引入第三方依赖）；测试沿用真实 MySQL IT、console Vitest、客户端类型检查与冒烟；支付回调为唯一新增入站端点，无新增出网点（渠道调用经 payment 适配层）。
 
-**Spec:** 总纲 §4 阶段 4（七条工作流与验收门唯一口径）；[enterprise.md](../design/enterprise.md)（US-ENT 判据真源，不复制）；[client.md](../design/client.md) US-CLI-04；[platform.md](../design/platform.md) US-PLT-12/16；[software-design.md](../design/software-design.md) §2.6.1/§2.7.1（DDL 唯一真源）、§3.12.3（企业策略）、§5.3/§5.5/§5.6/§5.9/§5.12（套餐/账本/额度/订阅订单）、§7.4/§7.8/§7.11/§7.12（邀请/接口/组织生命周期/角色）、§8.8（组织空间）；[architecture.md](../design/architecture.md) §6 三层拒绝、§10 HAZARD-24/25、§13.7 红验；[console-ui.md](../design/console-ui.md) §2/§5/§6（企业管理域规范）；[AGENTS.md](../../AGENTS.md)。
+**Spec:** 总纲 §4 阶段 4（七条工作流与验收门唯一口径）；[enterprise.md](../specs/enterprise.md)（US-ENT 判据真源，不复制）；[client.md](../specs/client/README.md) US-CLI-04；[platform.md](../specs/platform.md) US-PLT-12/16；[software-design.md](../design/software-design/README.md) §2.6.1/§2.7.1（DDL 唯一真源）、§3.12.3（企业策略）、§5.3/§5.5/§5.6/§5.9/§5.12（套餐/账本/额度/订阅订单）、§7.4/§7.8/§7.11/§7.12（邀请/接口/组织生命周期/角色）、§8.8（组织空间）；[architecture.md](../design/architecture.md) §6 三层拒绝、§10 HAZARD-24/25、§13.7 红验；[console-ui.md](../design/console-ui.md) §2/§5/§6（企业管理域规范）；[AGENTS.md](../../AGENTS.md)。
 
 ## 1. 范围与闭合口径
 

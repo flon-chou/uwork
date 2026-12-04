@@ -1,0 +1,144 @@
+# 4. 专家与专家团实时同步
+
+> 元信息：角色=域设计·专家域｜状态=基线 v2 起草（重写基线 `07`：制品+加密+设备绑定许可模型废止，改为 API 实时同步模型）｜更新=2026-11-18
+> 上游：design README §2（REQ-EXPERT↔US 索引）、本文 §3（绑定能力安装共用流程）、glossary.md A.2.1（主 Agent/Leader/委派档案）
+> 硬约束（用户原文）：专家/专家团定义通过 API 实时拉取；安装时只写入基本 schema 与绑定关系；只安装其绑定的技能、连接器、插件；需授权的连接器与插件在安装时自动检测。
+
+---
+
+## 4.1 形态定位（相对基线 `07` 的重定义）
+
+| 维度 | 基线 v1.1（废止） | 基线 v2 |
+|---|---|---|
+| 专家定义载体 | zip 自包含制品（加密载荷） | **云端定义，经 API 实时拉取** |
+| 本地留存 | 制品解包 + 技能明文 + 人设加密卷 | **仅基本 schema 与绑定关系** |
+| 资产保护 | 分发加密 + 设备绑定许可租约 | 人设等正文**不落盘**（内存态）；API 鉴权与频控；保护边界诚实披露（§4.8） |
+| 安装动作 | 下载/验签/解密/解包 | 下发 schema+绑定 → 按绑定装能力（§3.3） |
+
+## 4.2 本地基本 schema（逐字段）
+
+落盘位置：账号级本地库 `business_expert_install`（DDL 见 §2.7.2）。
+
+| 字段 | 含义 | 类型 | 来源 |
+|---|---|---|---|
+| `expert_id` | 专家标识（short_id，12 字符） | varchar(12) | 云端 |
+| `name` / `icon_url` / `summary` | 展示名/图标/一句话简介 | text | 云端 |
+| `definition_version` | 定义版本（单调递增） | integer | 云端 |
+| `definition_hash` | 定义内容摘要（变更检测） | char(64) | 云端 |
+| `bindings` | 绑定清单：`[{kind: skill/connector/plugin, capability_id, compat_range}]` | JSON（SQLite TEXT） | 云端 |
+| `permissions` | 权限声明（文件范围/网络域/命令/凭证引用，闭集） | JSON（SQLite TEXT） | 云端 |
+| `authorization_requirements` | 需授权项：`[{capability_id, auth_kind: oauth/api_key/…, key_ref 约定}]` | JSON（SQLite TEXT） | 云端 |
+| `team_summary` | 若为专家团：成员 expert_id 列表与角色提示（正文不落盘） | JSON（SQLite TEXT） | 云端 |
+| `status` | 安装态 `installed/enabled/disabled/pending_authorization/broken` | 枚举 | 本地 |
+| `installed_at` / `updated_at` | 时间戳 | UTC ISO8601 TEXT | 本地 |
+
+**不落盘、只在运行时经 API 获取**：人设正文（system prompt）、指令与示例（few-shot）、团队委派规则正文、评估与运营元数据。
+
+**内存生命周期**：会话装配时按需拉取 → 解析注入本轮 `Agent.system_prompt`（经官方 `on_system_prompt` 中间件）→ 会话存续期间驻留内存（TTL 10 分钟无使用即释放，重新使用再拉取）→ 会话结束即释放。约束：不写日志、不写磁盘、不进诊断事件（脱敏红线）；进程内存防护依赖 OS 进程隔离（§4.8 边界如实披露）。
+
+## 4.3 「实时」机制
+
+| 项 | 设计 |
+|---|---|
+| 拉取时机 | ① 选用专家时拉 `GET /api/v1/experts/{id}/detail`：仅当前进程仍持有有效、同版本内存正文时可带 `If-None-Match`；只有磁盘 hash/schema 或内存已过期/释放时必须无条件请求 200；② 每轮前距上次校验 >60s 发批量版本探测（§4.9），变化则重拉；③ SSE 失效推送是 P1 优化 |
+| 缓存策略 | 人设正文**只放内存**（TTL 同上），永不落盘；schema 落盘但每次安装/校验时以云端为准刷新；ETag/`definition_version` 双保险 |
+| 拉取失败 | **明确报错不降级**：`EXPERT_SYNC_FAILED`（区分网络失败/鉴权失败/不存在/版本冲突），会话不启动该专家；与「离线不执行」一致（REQ-QUALITY-03）。禁止使用过期人设静默继续 |
+
+收到 304 但内存正文缺失时，必须去掉条件头无条件重取一次；仍未取得 200 正文或请求失败则 `EXPERT_SYNC_FAILED`，不能拿 schema/hash 编造正文。验收覆盖首次启动仅磁盘 hash、TTL 释放、304 后内存丢失、无条件重取失败；扫描确认正文不落盘。展示字段实际存于 §2.7.2 `business_expert_install.name/icon_url/summary`，其余 JSON 对应 `*_json` 列，不依赖未登记的缓存表。
+
+## 4.4 云端定义变更的对账
+
+| 变更 | 本地行为 | 生效时机 |
+|---|---|---|
+| 人设改版（definition_version ↑） | 会话内提示「专家定义已更新」+ 桌面通知 | **下一轮生效**（在途回复不中断） |
+| 绑定新增（新 skill/connector） | 检测未安装 → **市场能力自动补装**（默认开，可在设置关闭；关闭或自定义能力则提示手动安装）；补装完成前该能力调用按「未安装」拒绝（REQ-CAPABILITY-05） | 补装完成后的下一轮 |
+| 绑定移除 | 本地对应能力**不自动卸载**（可能被其他专家/插件共享），仅从该专家装配清单移除 | 下一轮 |
+| 授权要求新增 | 进入待授权状态并引导（§4.6） | 授权完成即生效 |
+| 专家下架 | 云端标记下架 → 本地提示；已安装者可继续使用当前版本（无新更新）；purge 引导 | 提示即达 |
+
+## 4.5 专家团
+
+- **成员展开**：team_summary 中成员 expert_id 列表 → 逐个解析其 bindings；**绑定去重**：跨成员同 capability_id 取并集，版本区间取交集与云端指定版本策略（云端下发即已去重的规范清单，本地不再二次合并）。
+- **Leader 来源**：**发起会话的主 Agent 担任 Leader**（glossary.md）；平台提供预置**委派档案**（delegation_profile：委派策略提示词；旧方案「内置委派角色」的归宿，旧词归一关系见 glossary.md A.4），安装专家团时默认装配、用户可关闭。不再存在独立的内置委派角色 Agent。
+- 运行时需求：委派事件含成员标识与任务摘要；成员能力边界独立（越权拒并留痕）；成员独立上下文并行不串（负例）；Leader 只读成员汇报（结论/证据/未决固定结构）；任一成员失败不阻断他人、Leader 可重派或降级；全链路按 `reply_id` 归因，任务面板可查每个子任务状态/耗时/消耗积分；每轮预检兜底（团队预算 P2）。
+
+## 4.6 授权检测（与 本文 §3 共用逻辑）
+
+```
+安装/变更时：扫描 authorization_requirements
+  → 每项生成授权状态：missing（无凭证）/ configured（钥匙串有 key_ref 且校验通过）/ invalid（凭证过期、失效或校验失败）
+  → missing/invalid → 安装完成即引导授权（界面步骤条）
+用户跳过授权：专家照常安装与启用（status 不阻塞）
+  → 会话中调用该连接器/插件：明确报错 CONNECTOR_AUTHORIZATION_MISSING（不静默降级、不跳过）
+  → 专家详情与选择器标「缺授权」徽标
+```
+
+## 4.7 卸载与共享能力保留
+
+默认卸载=将 `business_expert_install.status` 置 `disabled`，保留展示 schema/绑定与会话，立即释放内存正文并撤销装配；不删除安装记录。只有用户二次确认 purge 才删除该记录及相应官方 AgentRecord（经官方 API），释放其引用；历史会话按明确删除选项处理。绑定能力一律保留，孤儿仍需用户主动确认清理（§3.9）。
+
+## 4.8 基线 `07` 逐项判定与资产保护边界（诚实披露）
+
+| 基线项 | 判定 | 说明 |
+|---|---|---|
+| zip 制品规范（专家分发） | **废止** | 专家定义走 API；**插件制品 zip 规范保留**（§3.3，仅插件/技能/连接器市场分发用） |
+| 加密载荷（XChaCha20 分块、密文条目） | **废止** | 无本地制品即无加密对象；人设不落盘优于加密落盘 |
+| 设备绑定许可（license/wrappedKey/X25519 设备密钥对） | **废止** | 资格与授权由云端账号+组织策略承载；API 鉴权（会话令牌）+ 频控替代 |
+| 本地人设加密卷表（旧方案遗留表名，不沿用） | **废止**（随制品加密模型一并作废） | 人设内存态 |
+| 许可水印（canary 注入） | **可选保留 → P2** | 新模型下可改为 API 响应级水印，非 MVP |
+| 打包/验签流水线（专家部分） | **废止**；插件上架流水线保留 | 管理端能力审核保留用于插件/技能/连接器 |
+| 历史基线 `07` 的防提取天花板清单 | **保留口径、更新事实** | 见下 |
+| 专家团运行时 TR-1~8 | 保留（P1） | §4.5 |
+
+**新模型下资产保护的边界（对外文案口径）**：
+> 「专家的人设与指令存储在云端并在会话中实时下发，**不在本地磁盘留存**；本地仅保存名称、图标、绑定关系等基本信息。由于专家需在会话中运行，具备技术能力的用户仍可能从本机进程内存或模型请求中截获其内容，平台不对此做不可提取承诺。对商业价值最高的逻辑，建议以云端服务（工具/API）方式提供。」
+
+禁止表述：「绝对安全」「无法提取」「加密不可破解」。防提取天花板的「防不了」清单（进程内存 dump、请求体截获、对话诱导复述、截屏）继续有效并写入帮助文档。
+
+## 4.9 API 契约
+
+| 方法 | 路径 | 请求/响应要点 |
+|---|---|---|
+| GET | `/api/v1/experts` | 市场列表（元数据分页，鉴权可选） |
+| GET | `/api/v1/experts/{id}/schema` | 基本 schema（§4.2 字段；可缓存，带 `definition_version`） |
+| GET | `/api/v1/experts/{id}/detail` | schema + 人设正文 + 委派规则正文；**必须鉴权**（会话令牌）+ `Cache-Control: no-store` + 频控（单账号 60 次/分钟【示例】）；支持 `If-None-Match` |
+| GET | `/api/v1/experts/{id}/bindings` | 规范化绑定清单（已去重，含兼容区间与补装提示标记） |
+| POST | `/api/v1/experts/version-check` | 批量：`[{expert_id, definition_version}]` → `[{expert_id, changed, latest_version}]`（轮前轻校验用，廉价） |
+| POST/GET/PUT | `/api/v1/admin/experts`（建草稿/列表）、`GET /api/v1/admin/experts/{id}`（**管理面详情，2026-11-20 底座整改 T01 登记**：完整定义含人设/绑定/团队配置正文与版本历史摘要，operator 鉴权＋`Cache-Control: no-store`；console 编辑目标 ID 来自该读取，列表保持摘要职责——F36）、`PUT /api/v1/admin/experts/{id}/definitions`（新 definition_version 草稿）、`POST /api/v1/admin/experts/{id}/versions/{v}/publish`、`POST /api/v1/admin/experts/{id}/retire`、`POST /api/v1/admin/experts/import-preview` / `import`（旧定义转换导入，REQ-MIGRATION-04） | 管理面（operator 鉴权＋写审计；2026-11-20 阶段 3 Q-1 裁定登记）。retire=下架：列表不可见、已安装者无新更新（§4.4 表）；同 definition_version 重复发布拒绝（`uq_expert_version` 版本不可变）；导入预览分别返回展示摘要与完整转换定义，确认导入使用完整定义，不从摘要回造原文（2026-11-20 底座整改 T01 登记） |
+
+错误码：`EXPERT_SYNC_FAILED`（网络/服务不可用，附原因分类）、`EXPERT_NOT_FOUND`、`EXPERT_NOT_PURCHASEABLE`（套餐/策略外）、`EXPERT_DEFINITION_CONFLICT`（本地版本高于云端，服务端数据异常）、`EXPERT_RATE_LIMITED`（detail 频控超限；2026-11-20 阶段 3 裁定登记）。响应不含评估集与运营元数据。资产分层口径：制品签名私钥、渠道密钥、评估集与基准答案、内部风控规则与水印映射=**A 级（留云端永不下发）**；许可签发体系已废止，不作为现行密钥类型。公开四维价格与参考结构单价按 §5.7 下发，不属 A 类内部机密；人设正文仅经鉴权接口内存态下发；manifest/图标/许可文本可明文下发。
+
+**EXPERT_NOT_PURCHASEABLE 契约位（2026-11-20 阶段 3 Q-11 裁定登记）**：MVP 已发布专家对登录账号均可用（无套餐门控面），该码保留契约位、不在本阶段实现判定；US-PLT-04 对应 GWT 以「未发布→`EXPERT_NOT_FOUND`」负例替代验证；后续引入门控时再落判定源（专家↔套餐/策略关联数据模型与专家自由定价均为 P2 演进位）。
+
+**内核本地端点（专家域；2026-11-23 阶段 5 Q-2 裁定登记——D-3 闭环；命名空间与登记格式见 §3.18 引言）**：
+
+| 方法 | 路径 | 语义 |
+|---|---|---|
+| GET | `/v1/experts` | 本地安装清单（`business_expert_install` 视图：id/definition_version/授权三态） |
+| POST | `/v1/experts/{id}/install` | 安装：拉取 detail（内存正文，§4.3）→schema+绑定落 `business_expert_install`→绑定补装（复用 §3.3 安装器）→授权三态检测（§4.6） |
+| POST | `/v1/experts/{id}/uninstall` · `/purge` | 卸载（§4.7：disabled 留 schema/绑定）/purge 二次确认后删记录（界面确认，内核校验） |
+| POST | `/v1/experts/version-check` | 批量轻校验（>60s 窗口）：读本地安装版本比对云端 `POST /api/v1/experts/version-check`，返回变更清单（§4.4 对账） |
+
+## 4.10 场景期望结果表（六场景）
+
+| # | 场景 | 期望结果 |
+|---|---|---|
+| SCENARIO-01 | 首次安装专家 E（绑定 s1、c1、插件 P1） | schema+绑定落本地；s1/c1/P1 按 §3.3 装（未装补装/已装跳过）；c1 需 OAuth → 安装完成进入授权引导；安装记录 `installed` |
+| SCENARIO-02 | 云端改人设（definition_version ↑） | 会话内提示+桌面通知；下一轮装配拉取新 detail；本地磁盘无人设文件（断言） |
+| SCENARIO-03 | 云端新增绑定 s2 | 检测未装 → 自动补装（市场能力，默认开）；补装完成前调用 s2 返回 `CAPABILITY_NOT_INSTALLED`；完成后下一轮可用 |
+| SCENARIO-04 | 需授权连接器 c1 未授权即会话 | 专家可选、会话可开；调用 c1 报 `CONNECTOR_AUTHORIZATION_MISSING`；界面「缺授权」徽标；补授权后当轮即恢复 |
+| SCENARIO-05 | 断网时启动专家会话 | detail 拉取失败 → `EXPERT_SYNC_FAILED` 明确报错，会话不启动；不使用过期缓存人设 |
+| SCENARIO-06 | 卸载专家 E | 安装记录 disabled、schema/绑定保留、内存释放；s1/c1/P1 保留；purge 二次确认后才删记录并释放引用 |
+
+## 4.11 验收判据（对应 REQ-EXPERT）
+
+| 需求 | 判据 |
+|---|---|
+| REQ-EXPERT-01 | SCENARIO-01 通过；安装失败不得留下可启用半记录，已提交共享能力按 §3.9 保留；策略外专家被拒（云端+内核双层） |
+| REQ-EXPERT-02 | SCENARIO-04 通过；越权调用拒绝且审计可见 |
+| REQ-EXPERT-04 | SCENARIO-02/03/05 通过；磁盘扫描断言无人设正文（含临时文件与日志）；304 复用与版本变更重拉各有用例 |
+| REQ-EXPERT-05 | SCENARIO-06 通过；共享能力保留（引用计数负例） |
+| REQ-EXPERT-03 | 委派事件含成员标识与 reply_id 归因；成员并行上下文隔离负例（P1 验收） |
+
+---
+

@@ -1,8 +1,8 @@
 # console 统一界面设计（平台运营 + 企业管理）
 
 > 元信息：角色=uwork-console 界面设计落地细化｜状态=基线 v6（2026-11-30 审查闭环：能力包、来源幂等、钥匙串前置、深色链接与单层浮层）｜更新=2026-11-30（运营端双入口 IA 保留，裁定见 [ops-console-dual-entrance-2026-11.md](../plans/ops-console-dual-entrance-2026-11.md)）
-> 上游真源：[architecture.md](architecture.md) §13.5（界面规范）、[glossary.md](glossary.md)（术语）、[README.md](README.md) §1（分端与工程结构）
-> 关联：[software-design.md](software-design.md) §7（接口唯一登记）、[platform.md](platform.md)（US-PLT 判据）、[enterprise.md](enterprise.md)（US-ENT 判据）、[../plans/phase-0-3-foundation-remediation-2026-11.md](../plans/phase-0-3-foundation-remediation-2026-11.md)（历史整改载体）
+> 上游真源：[architecture.md](architecture.md) §13.5（界面规范）、[glossary.md](../specs/glossary.md)（术语）、[README.md](../specs/README.md) §1（分端与工程结构）
+> 关联：[software-design.md](software-design/README.md) §7（接口唯一登记）、[platform.md](../specs/platform.md)（US-PLT 判据）、[enterprise.md](../specs/enterprise.md)（US-ENT 判据）、[../plans/phase-0-3-foundation-remediation-2026-11.md](../plans/phase-0-3-foundation-remediation-2026-11.md)（历史整改载体）
 > 本文是 §13.5 在 console 的**落地细化**，不推翻 §13.5；如有冲突以 §13.5 为准并回写正文，不另立平行口径。
 
 ## 0. 文档角色与范围
@@ -230,7 +230,7 @@ uwork-console/src/
 
 - 未实现入口不占有效导航；已实现入口保持可达，不用占位页冒充功能。
 
-> 重做依据 [platform.md](platform.md) §1.1 平台供给侧叙事「有货/有价/有规则/有账/有退路」，按运营心智模型分组，而非平铺功能清单。每组配图标，概览为域首页。
+> 重做依据 [platform.md](../specs/platform.md) §1.1 平台供给侧叙事「有货/有价/有规则/有账/有退路」，按运营心智模型分组，而非平铺功能清单。每组配图标，概览为域首页。
 
 **平台运营域**（运营入口；`platform_role='operator'`；路由统一 `/ops` 前缀——2026-11-23 运营端双入口裁定，旧无前缀运营路由删除、不留兼容）：
 | 分组 | 菜单项 → 路由 |
@@ -251,7 +251,7 @@ uwork-console/src/
 | 治理 | 组织策略 `/ent/policy`、组织空间 `/ent/spaces` |
 | 套餐与用量 | 组织套餐 `/ent/plan`（当前订阅卡/席位变更/续费/自动续费开关/支付跳转回跳）；组织用量与审计**菜单不展示**（US-ENT-12 P1） |
 
-> 企业管理 IA 源 [enterprise.md](enterprise.md) §1.2；本文定视觉/布局/组件/工作台规范，路由与接口以 software-design 登记为准（2026-11-22 Q-1 落定）。
+> 企业管理 IA 源 [enterprise.md](../specs/enterprise.md) §1.2；本文定视觉/布局/组件/工作台规范，路由与接口以 software-design 登记为准（2026-11-22 Q-1 落定）。
 
 ### 5.3 Header（`colorBgContainer`，细底边框，64px 高）
 - 左：**面包屑**（域 / 分组 / 页）；非末级 `colorTextDescription`、末级 `colorText`，分隔符 `/`。折叠触发已移到 Sider 右边框（§5.1），顶栏不再重复放置。
@@ -335,7 +335,7 @@ uwork-console/src/
 ## 7. 逐页规格（平台运营域）
 
 > 每页：PageHeader + 业务内容；表格走 DataTable，商业配置卡片/模型表格配单个 DetailDrawer；高风险变更走 ConfirmChange + Feedback；状态走 StatusTag；形态按 §5.5/§5.6。
-> **功能接线整改**（创建入口可达/编辑目标ID/专家版本/套餐发布/导入全文/GET body→POST/邮件GET预填）已由整改计划 **T13/T12** 承载，本表只定**视觉与形态**，不重复其功能验收。US 回指 [platform.md](platform.md)。
+> **功能接线整改**（创建入口可达/编辑目标ID/专家版本/套餐发布/导入全文/GET body→POST/邮件GET预填）已由整改计划 **T13/T12** 承载，本表只定**视觉与形态**，不重复其功能验收。US 回指 [platform.md](../specs/platform.md)。
 
 ### 7.1 运营概览页 `/ops/overview`（域首页）
 

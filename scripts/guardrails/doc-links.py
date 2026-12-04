@@ -27,7 +27,7 @@ def md_files():
         f = ROOT / name
         if f.is_file():
             yield f
-    for directory in ("docs/design", "docs/plans", "docs/reports"):
+    for directory in ("docs/specs", "docs/design", "docs/plans", "docs/reports", "docs/conventions"):
         d = ROOT / directory
         if d.is_dir():
             yield from sorted(d.rglob("*.md"))

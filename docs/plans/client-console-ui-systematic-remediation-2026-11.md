@@ -8,7 +8,7 @@
 
 **Tech Stack:** Electron 45、React 19、TypeScript 7、AntD 6.7.1、AntD X 2.10.0、TanStack Query 5、Vitest 5；Python 3.12、AgentScope 2.0.12、pytest、ruff、mypy；Java 25、Spring Boot、Maven、Flyway、MySQL 8。
 
-**Spec:** [client-ui.md](../design/client-ui.md)、[console-ui.md](../design/console-ui.md)、[software-design.md](../design/software-design.md)、[client.md](../design/client.md)、[platform.md](../design/platform.md)、客户端改版前审计、运营端改版前审计，以及 2026-11-29 用户裁定：系统栅格整改；默认 200K tokens；小模型取最大安全窗口；运营端不配置窗口；用户可在客户端覆盖。
+**Spec:** [client-ui.md](../design/client-ui.md)、[console-ui.md](../design/console-ui.md)、[software-design.md](../design/software-design/README.md)、[client.md](../specs/client/README.md)、[platform.md](../specs/platform.md)、客户端改版前审计、运营端改版前审计，以及 2026-11-29 用户裁定：系统栅格整改；默认 200K tokens；小模型取最大安全窗口；运营端不配置窗口；用户可在客户端覆盖。
 
 ## Global Constraints
 

@@ -1,6 +1,7 @@
 import { PlusOutlined } from "@ant-design/icons";
-import { useQueryClient } from "@tanstack/react-query";
-import { App, Button, Input, Segmented, Typography } from "antd";
+import { XMarkdown } from "@ant-design/x-markdown";
+import { useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { App, Button, Descriptions, Input, Segmented, Skeleton, Tag, Typography } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { useAuthStore } from "../../authStore";
@@ -8,16 +9,22 @@ import { capabilityOriginLabel } from "../../copy/labels";
 import {
   useCapabilityMarket,
   useInstalledCapabilities,
+  useInstalledCapabilityDetail,
   type CapabilityMarketItem,
+  type InstalledCapabilityDetail,
 } from "../../queries/capabilities";
 import { accountKey } from "../../queries/keys";
 import { CapabilityDefaultIcon, capabilityDisplayType } from "../../components/CapabilityDefaultIcon";
 import { DetailDrawer } from "../../components/ui/DetailDrawer";
 import { QueryState } from "../../components/QueryState";
 import { InstalledList, type InstalledListItem } from "../../components/InstalledList";
+import { markdownConfig, markdownStreaming } from "../chat/markdownConfig";
 import ConnectorAuthorizationModal, {
+  STATUS_LABEL,
   statusText,
   type SecretConnectorRow,
+  type SecretKeyRow,
+  type SecretStatus,
 } from "./ConnectorAuthorizationModal";
 
 type CapabilityKind = "plugin" | "skill" | "connector";
@@ -30,6 +37,8 @@ interface InstalledCapability {
   status: string;
   directory: string;
   display_name?: string;
+  summary?: string;
+  installed_at?: string;
   enabled?: boolean;
   /** 引用登记（§3.9 references_json；卸载影响面数据源）。 */
   references?: Array<{ kind?: string; ref_id?: string }>;
@@ -51,10 +60,36 @@ export function uninstallImpact(references: InstalledCapability["references"]): 
   return lines;
 }
 
+/**
+ * D11 展示元数据分层合并：市场来源行用云端运营维护值（市场缓存按 capability_id 命中即覆盖），
+ * custom/其他来源行用本地清单值；云端不可达/未命中回退本地值（不报错、不白屏）。
+ */
+export function mergeDisplayMeta(
+  row: { origin: string; display_name?: string; summary?: string },
+  cloud: CapabilityMarketItem | undefined,
+): { displayName: string; summary: string } {
+  const localName = row.display_name ?? "";
+  const localSummary = row.summary ?? "";
+  if (row.origin !== "marketplace" || cloud === undefined) {
+    return { displayName: localName, summary: localSummary };
+  }
+  return {
+    displayName: cloud.display_name !== "" ? cloud.display_name : localName,
+    summary: cloud.summary !== null && cloud.summary !== "" ? cloud.summary : localSummary,
+  };
+}
+
 const KIND_LABEL: Record<CapabilityKind, string> = {
   plugin: "插件",
   skill: "技能",
   connector: "连接器",
+};
+
+/** 连接器凭证状态着色（与授权弹窗三态同义；颜色只用于详情 Tag）。 */
+const SECRET_STATUS_COLOR: Record<SecretStatus, string> = {
+  missing: "warning",
+  configured: "success",
+  invalid: "error",
 };
 
 /** 图标资产缓存（渲染层内存；键 → 数据 URL），同键不重复取数。 */
@@ -145,6 +180,113 @@ export function iconKeyOfItem(item: CapabilityMarketItem): string | null {
   return typeof versionKey === "string" && versionKey !== "" ? versionKey : null;
 }
 
+/** 安装时间展示（ISO → 本地可读；缺失给占位）。 */
+function formatInstalledAt(value: string | undefined): string {
+  return value !== undefined && value !== "" ? value.slice(0, 19).replace("T", " ") : "未知";
+}
+
+/** 凭证键的配置态（真源在主进程安全存储；按 key_ref 与声明键合并）。 */
+function secretKeyOf(
+  secretRows: SecretConnectorRow[],
+  keyRef: string,
+): SecretKeyRow | undefined {
+  for (const connector of secretRows) {
+    const hit = connector.keys.find((key) => key.key_ref === keyRef);
+    if (hit !== undefined) return hit;
+  }
+  return undefined;
+}
+
+/** 详情内容区（C7）：技能渲染 SKILL.md 全文；连接器呈凭证键态；插件呈组件清单。 */
+function InstalledDetailBody({
+  row,
+  query,
+  secretRows,
+}: {
+  row: InstalledCapability;
+  query: UseQueryResult<InstalledCapabilityDetail, Error>;
+  secretRows: SecretConnectorRow[];
+}) {
+  const data = query.data;
+  if (query.isPending) {
+    return (
+      <div aria-busy="true">
+        <Skeleton active paragraph={{ rows: 4 }} />
+      </div>
+    );
+  }
+  if (query.isError || data === undefined) {
+    return (
+      <div role="alert">
+        <Typography.Text type="danger">内容读取失败，请重试。</Typography.Text>
+        <Button size="small" onClick={() => void query.refetch()}>重试</Button>
+      </div>
+    );
+  }
+  if (row.kind === "connector") {
+    return (
+      <section aria-label="连接器凭证键">
+        <Typography.Title level={5}>凭证键</Typography.Title>
+        {data.credential_keys.length === 0 ? (
+          <Typography.Text type="secondary">该连接器未声明凭证键。</Typography.Text>
+        ) : (
+          <ul /* style-dynamic：内容列表缩进 */ style={{margin: 0, paddingLeft: 18}}>
+            {data.credential_keys.map((key) => {
+              const secret = secretKeyOf(secretRows, key.key_ref);
+              return (
+                <li key={key.key_ref}>
+                  <Typography.Text strong>{key.name}</Typography.Text>{" "}
+                  <Typography.Text type="secondary">
+                    {key.target === "header" ? "请求头" : "环境变量"}
+                    {key.description !== "" ? ` · ${key.description}` : ""}
+                    {key.is_required ? "" : " · 可选"}
+                  </Typography.Text>{" "}
+                  {secret !== undefined ? (
+                    <Tag color={SECRET_STATUS_COLOR[secret.status]}>
+                      {STATUS_LABEL[secret.status]}
+                    </Tag>
+                  ) : (
+                    <Typography.Text type="secondary">状态未同步</Typography.Text>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    );
+  }
+  if (row.kind === "plugin") {
+    return (
+      <section aria-label="插件组件">
+        <Typography.Title level={5}>组件</Typography.Title>
+        {data.components.length === 0 ? (
+          <Typography.Text type="secondary">该插件未声明组件。</Typography.Text>
+        ) : (
+          <ul /* style-dynamic：内容列表缩进 */ style={{margin: 0, paddingLeft: 18}}>
+            {data.components.map((component) => (
+              <li key={`${component.kind}-${component.capability_id}`}>
+                {KIND_LABEL[component.kind as CapabilityKind] ?? component.kind}{" "}
+                {component.capability_id} · v{component.version}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    );
+  }
+  return (
+    <section aria-label="技能内容">
+      <Typography.Title level={5}>内容</Typography.Title>
+      <XMarkdown {...markdownConfig} content={data.content.text}
+        streaming={markdownStreaming(false)} />
+      {data.content.truncated && (
+        <Typography.Text type="secondary">内容超过展示上限，已截断展示。</Typography.Text>
+      )}
+    </section>
+  );
+}
+
 export function CapabilitiesPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -171,23 +313,22 @@ export function CapabilitiesPage() {
   const [search, setSearch] = useState("");
   const [detail, setDetail] = useState<InstalledCapability | null>(null);
   const [authFor, setAuthFor] = useState<InstalledCapability | null>(null);
-  // 图标键来源：市场（已发布能力）列表——能力级 icon_key → 版本 capability_json.icon_key
+  // 详情数据（C7）：内核读本地安装目录；内容/凭证键态/组件
+  const detailQuery = useInstalledCapabilityDetail(detail?.capability_id ?? null);
+  // 展示元数据来源：市场（已发布能力）列表——D11 按 capability_id 合并（图标键/名称/摘要同源）
   const market = useCapabilityMarket(kind);
   const rows = (installed.data?.body.capabilities ?? []) as InstalledCapability[];
   const invalidate = () => void queryClient.invalidateQueries({
     queryKey: accountKey(accountId, "capabilities-installed"),
   });
-  const iconMetaById = useMemo(() => {
-    const map = new Map<string, { iconKey: string | null; sourceType: string | null }>();
+  const marketMetaById = useMemo(() => {
+    const map = new Map<string, CapabilityMarketItem>();
     const items = (market.data?.body.items ?? []) as CapabilityMarketItem[];
-    for (const item of items) {
-      map.set(item.capability_id, {
-        iconKey: iconKeyOfItem(item),
-        sourceType: item.source_type ?? null,
-      });
-    }
+    for (const item of items) map.set(item.capability_id, item);
     return map;
   }, [market.data]);
+  const mergedOf = (row: InstalledCapability) =>
+    mergeDisplayMeta(row, marketMetaById.get(row.capability_id));
   const counts = useMemo(() => rows.reduce<Record<CapabilityKind, number>>((result, row) => {
     result[row.kind] += 1;
     return result;
@@ -198,7 +339,7 @@ export function CapabilitiesPage() {
   }, [counts, kind, rows]);
 
   const filtered = rows.filter((row) => row.kind === kind && (
-    search.trim() === "" || (row.display_name ?? row.capability_id).includes(search.trim())
+    search.trim() === "" || (mergedOf(row).displayName || row.capability_id).includes(search.trim())
   ));
   const setEnabled = async (item: InstalledListItem, enabled: boolean) => {
     const result = await window.uwork.capabilities.setEnabled(item.key, enabled);
@@ -207,7 +348,7 @@ export function CapabilitiesPage() {
   };
   const uninstall = (item: InstalledCapability) => {
     modal.confirm({
-      title: `确认卸载 ${item.display_name ?? item.capability_id}`,
+      title: `确认卸载 ${mergedOf(item).displayName || item.capability_id}`,
       okText: "卸载",
       okButtonProps: { danger: true },
       cancelText: "取消",
@@ -230,23 +371,29 @@ export function CapabilitiesPage() {
     });
   };
   const items: InstalledListItem[] = filtered.map((row) => {
+    const merged = mergedOf(row);
     const auth = row.kind === "connector" ? statusText(secretRowsOf(row.capability_id)) : null;
-    const iconMeta = iconMetaById.get(row.capability_id);
+    const meta = marketMetaById.get(row.capability_id);
+    const summaryLine = merged.summary !== "" ? `${merged.summary} · ` : "";
     return {
       key: row.capability_id,
-      title: row.display_name ?? row.capability_id,
-      // 连接器行展示授权三态（§3.10 D12）；图标消费 icon_key 资产，取图失败回退四类默认（D1/D3）
-      description: `${capabilityOriginLabel(row.origin)} · v${row.version}${auth ? ` · ${auth}` : ""}`,
+      title: merged.displayName !== "" ? merged.displayName : row.capability_id,
+      // 摘要（D11 合并）＋来源/版本；连接器行再附授权三态（§3.10 D12）
+      description: `${summaryLine}${capabilityOriginLabel(row.origin)} · v${row.version}${auth ? ` · ${auth}` : ""}`,
       enabled: row.enabled,
       icon: (
         <CapabilityRowIcon
-          iconKey={iconMeta?.iconKey ?? null}
+          iconKey={meta === undefined ? null : iconKeyOfItem(meta)}
           kind={row.kind}
-          sourceType={iconMeta?.sourceType ?? null}
+          sourceType={meta?.source_type ?? null}
         />
       ),
     };
   });
+  const detailMerged = detail === null ? null : mergedOf(detail);
+  const detailName = detailMerged === null
+    ? ""
+    : (detailMerged.displayName !== "" ? detailMerged.displayName : detail?.capability_id ?? "");
 
   return (
     <QueryState query={installed} empty={() => rows.length === 0}>{() => (
@@ -292,7 +439,7 @@ export function CapabilitiesPage() {
         {authFor && (
           <ConnectorAuthorizationModal
             capabilityId={authFor.capability_id}
-            displayName={authFor.display_name ?? authFor.capability_id}
+            displayName={mergedOf(authFor).displayName || authFor.capability_id}
             open={authFor !== null}
             onClose={() => setAuthFor(null)}
             onChanged={refreshSecrets}
@@ -300,14 +447,28 @@ export function CapabilitiesPage() {
         )}
         <DetailDrawer
           open={detail !== null}
-          title={detail ? `已安装 · ${detail.display_name ?? detail.capability_id}` : "详情"}
+          title={detail ? `已安装 · ${detailName}` : "详情"}
           onClose={() => setDetail(null)}
         >
           {detail && (
             <>
-              <Typography.Text>版本：{detail.version}</Typography.Text>
-              <br />
-              <Typography.Text>来源：{capabilityOriginLabel(detail.origin)}</Typography.Text>
+              {detailMerged !== null && detailMerged.summary !== "" && (
+                <Typography.Paragraph>{detailMerged.summary}</Typography.Paragraph>
+              )}
+              <Descriptions
+                column={1}
+                size="small"
+                items={[
+                  { key: "version", label: "版本", children: `v${detail.version}` },
+                  { key: "origin", label: "来源", children: capabilityOriginLabel(detail.origin) },
+                  {
+                    key: "installed_at",
+                    label: "安装时间",
+                    children: formatInstalledAt(detail.installed_at),
+                  },
+                ]}
+              />
+              <InstalledDetailBody row={detail} query={detailQuery} secretRows={secretRows} />
             </>
           )}
         </DetailDrawer>

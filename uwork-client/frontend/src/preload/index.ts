@@ -118,6 +118,12 @@ const api = {
     installed: () => ipcRenderer.invoke("capabilities:installed"),
     references: (input: { owner_type: "draft" | "session"; owner_id: string; space_id?: string }) =>
       ipcRenderer.invoke("capabilities:references", input),
+    // C7：已安装详情（内核读本地安装目录；内容/凭证键态/组件回渲染层，零凭证值）
+    detail: (capabilityId: string) =>
+      ipcRenderer.invoke("capabilities:detail", capabilityId),
+    // T1-6：市场版本入口内容（主进程代理云端 C2 公开端点；内容为制品公开材料，零凭证值）
+    versionContent: (capabilityId: string, version: string) =>
+      ipcRenderer.invoke("capabilities:versionContent", capabilityId, version),
     install: (item: {capability_id: string; version: string; archive_sha256?: string | null}) =>
       ipcRenderer.invoke("capabilities:install", item),
     uninstall: (capabilityId: string) =>

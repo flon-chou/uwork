@@ -43,6 +43,58 @@ import { resolveAppearanceBrightness } from "../shared/appearance";
 
 configureAppIdentity(app);
 
+// 内置浏览器面板：webview 挂载面在主进程收口——分区前缀限定面板专用会话，
+// 渲染层无论声明什么预加载/Node 面一律剥除，目标地址只放行 http(s)。
+export interface WebviewAttachEvent {
+  preventDefault(): void;
+}
+
+export interface WebviewAttachPreferences {
+  preload?: string;
+  nodeIntegration?: boolean;
+  contextIsolation?: boolean;
+  sandbox?: boolean;
+}
+
+export interface WebviewAttachParams {
+  partition?: string;
+  src?: string;
+}
+
+const WEBVIEW_PARTITION_PREFIX = "uwork-browser";
+
+function isWebviewUrlAllowed(src: string | undefined): boolean {
+  // src 缺省＝面板空态尚未导航，允许先挂载；后续导航地址由地址栏校验保证 http(s)
+  if (src === undefined || src === "") return true;
+  try {
+    const protocol = new URL(src).protocol;
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export function guardWebviewAttach(
+  event: WebviewAttachEvent,
+  webPreferences: WebviewAttachPreferences,
+  params: WebviewAttachParams,
+): void {
+  const partitionAllowed = params.partition?.startsWith(WEBVIEW_PARTITION_PREFIX) === true;
+  if (!partitionAllowed || !isWebviewUrlAllowed(params.src)) {
+    event.preventDefault();
+    return;
+  }
+  delete webPreferences.preload;
+  webPreferences.nodeIntegration = false;
+  webPreferences.contextIsolation = true;
+  webPreferences.sandbox = true;
+}
+
+// 所有新建 WebContents 统一挂守卫：webview 只有通过分区与地址校验后才完成挂载
+app.on("web-contents-created", (_event, contents) => {
+  contents.on("will-attach-webview", guardWebviewAttach);
+});
+
 const smokeKernel = process.argv.includes("--smoke-kernel");
 const smokeIdentity = process.argv.includes("--smoke-identity");
 const smokeAppIdentity = process.argv.includes("--smoke-app-identity");
@@ -202,8 +254,13 @@ async function bootstrap(): Promise<void> {
     trafficLightPosition: { x: 16, y: 18 },
     // 中性首帧底色（与 tokens.css 中性表面梯同源：亮 #E6E6E6 / 暗 #080808）
     backgroundColor: appearanceSeed === "dark" ? "#080808" : "#E6E6E6",
-    // plugins:true 供 PDF 内置查看器承载附件预览（§11.7/§13.7）
-    webPreferences: { preload: path.join(__dirname, "..", "preload", "index.js"), plugins: true },
+    // plugins:true 供 PDF 内置查看器承载附件预览（§11.7/§13.7）；
+    // webviewTag 供内置浏览器面板承载网页（挂载面见上方 will-attach-webview 守卫）
+    webPreferences: {
+      preload: path.join(__dirname, "..", "preload", "index.js"),
+      plugins: true,
+      webviewTag: true,
+    },
   });
   // 预览面板沙箱 iframe 只允许加载 uwork-preview: 文档，其余子帧导航一律拦截（§13.7）
   win.webContents.on("will-frame-navigate", (details) => {

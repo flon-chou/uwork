@@ -1,6 +1,7 @@
 import {MoreOutlined, PlusOutlined} from '@ant-design/icons';
 import {App, Button, Dropdown, Tooltip} from 'antd';
 import {useState} from 'react';
+import {useNavigate} from 'react-router';
 import {publishVersion, type Capability, type CapabilityKind, type CapabilityVersion} from '@/api/catalog';
 import ConfirmChange from '@/components/ConfirmChange';
 import MarketChip from '@/components/market/MarketChip';
@@ -8,6 +9,7 @@ import CapabilityIcon from '@/components/CapabilityIcon';
 import StatusTag from '@/components/StatusTag';
 import {CapabilityActions, CapabilityDeleteDialog} from '../catalog/VersionActions';
 import {capabilityMeta} from './capabilityMeta';
+import {skillEditorPath} from './CapabilityCreateChooser';
 import ConnectorEditModal from './ConnectorEditModal';
 
 /** 来源中文名（§3.17；manual=手动创建，其余为第三方来源）。 */
@@ -36,7 +38,8 @@ function metaLine(capability: Capability, latest: CapabilityVersion | undefined)
 /**
  * 能力卡（§7.4 五段）：图标砖（36×36 品牌淡底＋首字/资产）→ 标题（13.5px 单行省略）
  * → 标签行（类型/来源/状态/vX/需授权）→ 两行摘要 → 底部元信息（发布者·sha·版本）
- * 与操作（草稿「发布」走 ConfirmChange；连接器「编辑连接」；「上传新版」；published「下架」）。
+ * 与操作（草稿「发布」走 ConfirmChange；技能「编辑」进在线编辑器；连接器「编辑连接」；
+ * 「上传新版」；published「下架」）。
  * 健康度、算子数与 URL 无后端数据不虚构，省略。
  */
 export function CapabilityCard({
@@ -55,6 +58,7 @@ export function CapabilityCard({
   const sourceLabel = SOURCE_LABELS[capability.source_type ?? 'manual'] ?? capability.source_type;
   const requiresCredential =
     capability.kind === 'connector' && capability.requires_credential === true;
+  const navigate = useNavigate();
   const [editOpen, setEditOpen] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -121,6 +125,22 @@ export function CapabilityCard({
         <div className="mk-card-actions">
           {draftVersion && (
             <Button type="text" size="small" onClick={() => setPublishOpen(true)}>发布</Button>
+          )}
+          {capability.kind === 'skill' && (
+            capability.status === 'retired' ? (
+              <Tooltip title="该技能已下架，不能编辑或发布草稿">
+                <span>
+                  <Button type="text" size="small" disabled>编辑</Button>
+                </span>
+              </Tooltip>
+            ) : (
+              <Button
+                type="text"
+                size="small"
+                onClick={() => navigate(skillEditorPath(capability.capability_id))}>
+                编辑
+              </Button>
+            )
           )}
           {capability.kind === 'connector' && (
             <Button type="text" size="small" onClick={() => setEditOpen(true)}>编辑连接</Button>

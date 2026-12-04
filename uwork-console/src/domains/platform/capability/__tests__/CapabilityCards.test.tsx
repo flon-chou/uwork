@@ -1,5 +1,6 @@
 import {render, screen, waitFor} from '@/test/render';
 import userEvent from '@testing-library/user-event';
+import {MemoryRouter, useLocation} from 'react-router';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import type {Capability} from '@/api/catalog';
 import {deleteCapability} from '@/api/catalog';
@@ -34,17 +35,25 @@ const capability: Capability = {
   }],
 };
 
+function LocationProbe() {
+  const location = useLocation();
+  return <output data-testid="location">{location.pathname}</output>;
+}
+
 function renderCard(
   item: Capability,
   handlers: {onOpen?: () => void; onUpload?: () => void; onChanged?: () => void} = {},
 ) {
   return render(
-    <CapabilityCard
-      capability={item}
-      onOpen={handlers.onOpen ?? vi.fn()}
-      onUpload={handlers.onUpload ?? vi.fn()}
-      onChanged={handlers.onChanged ?? vi.fn()}
-    />,
+    <MemoryRouter initialEntries={['/ops/capability-market']}>
+      <LocationProbe />
+      <CapabilityCard
+        capability={item}
+        onOpen={handlers.onOpen ?? vi.fn()}
+        onUpload={handlers.onUpload ?? vi.fn()}
+        onChanged={handlers.onChanged ?? vi.fn()}
+      />
+    </MemoryRouter>,
   );
 }
 
@@ -148,6 +157,28 @@ describe('CapabilityCards', () => {
     renderCard({...capability, kind: 'skill'});
     // 两张卡同屏时仅连接器卡有「编辑连接」
     expect(screen.getAllByRole('button', {name: '编辑连接'})).toHaveLength(1);
+  });
+
+  it('技能卡片 foot 提供「编辑」入口，点击进入对应能力编辑器（T0-1）', async () => {
+    renderCard({...capability, kind: 'skill'});
+
+    await userEvent.click(screen.getByRole('button', {name: '编辑'}));
+    expect(screen.getByTestId('location').textContent)
+      .toBe('/ops/capability-market/skills/cap-plugin/edit');
+  });
+
+  it('连接器卡片不渲染技能「编辑」入口（T0-1）', () => {
+    renderCard({...capability, kind: 'connector'});
+    expect(screen.queryByRole('button', {name: '编辑'})).toBeNull();
+  });
+
+  it('已下架技能「编辑」入口禁用并说明原因（T0-1）', async () => {
+    renderCard({...capability, kind: 'skill', status: 'retired'});
+
+    const edit = screen.getByRole('button', {name: '编辑'});
+    expect(edit).toBeDisabled();
+    await userEvent.hover(edit);
+    expect(await screen.findByText('该技能已下架，不能编辑或发布草稿')).toBeInTheDocument();
   });
 
   it('新建卡使用固定类型文案', async () => {

@@ -50,6 +50,9 @@ class CapabilitySkillSyncIT extends ItBase {
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    /** 上游 SKILL.md：frontmatter 含 name 与 description（首次入库闸 C5 合规）。 */
+    private static final String SKILL_MD = "---\nname: demo-skill\ndescription: 演示技能用途\n---\n\n# demo";
+
     /** 本地假上游（SkillHub 真实契约：/api/skills 搜索＋/api/v1/download 归档＋/cdn 图标）。 */
     static final HttpServer UPSTREAM = startUpstream();
     static final int UPSTREAM_PORT = UPSTREAM.getAddress().getPort();
@@ -181,10 +184,10 @@ class CapabilitySkillSyncIT extends ItBase {
         return out.toByteArray();
     }
 
-    /** 上游技能 zip：单层包装目录＋SKILL.md＋白名单资源＋白名单外文件（应被剔除）。 */
+    /** 上游技能 zip：单层包装目录＋SKILL.md（含 frontmatter description，D4 首次入库闸）＋白名单资源＋白名单外文件（应被剔除）。 */
     private static byte[] skillArchive() throws IOException {
         Map<String, String> files = new LinkedHashMap<>();
-        files.put("demo-skill/SKILL.md", "# demo");
+        files.put("demo-skill/SKILL.md", SKILL_MD);
         files.put("demo-skill/references/a.md", "ref");
         files.put("demo-skill/scripts/run.py", "print(1)");
         files.put("demo-skill/evil.exe", "MZ");
@@ -290,7 +293,7 @@ class CapabilitySkillSyncIT extends ItBase {
                         .param("path", "SKILL.md")
                         .header("Authorization", ItAccounts.bearer(operatorToken)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.content").value("# demo"));
+                .andExpect(jsonPath("$.content").value(SKILL_MD));
     }
 
     @Test

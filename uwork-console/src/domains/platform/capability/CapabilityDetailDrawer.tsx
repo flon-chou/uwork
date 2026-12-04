@@ -1,5 +1,6 @@
-import {Button, Descriptions, Flex, Space, Table, Tag, Typography, theme} from 'antd';
+import {Button, Descriptions, Flex, Space, Table, Tag, Tooltip, Typography, theme} from 'antd';
 import {useState} from 'react';
+import {useNavigate} from 'react-router';
 import type {Capability} from '@/api/catalog';
 import CapabilityIcon from '@/components/CapabilityIcon';
 import DetailDrawer from '@/components/DetailDrawer';
@@ -10,6 +11,8 @@ import {
   VersionActions,
 } from '../catalog/VersionActions';
 import {capabilityMeta} from './capabilityMeta';
+import {skillEditorPath} from './CapabilityCreateChooser';
+import ConnectorEditModal from './ConnectorEditModal';
 import EditInfoModal from './EditInfoModal';
 
 /** 来源中文名（§3.17；manual=手动创建，其余为第三方来源）。 */
@@ -35,8 +38,11 @@ export default function CapabilityDetailDrawer({
   onUpload: (capability: Capability) => void;
 }) {
   const {token} = theme.useToken();
+  const navigate = useNavigate();
   // 编辑信息弹窗（三类共用；hooks 须在 capability 判空前调用，保持顺序稳定）
   const [editOpen, setEditOpen] = useState(false);
+  // 连接器「编辑连接」弹窗（与卡片同口径，T0-1）
+  const [connectorEditOpen, setConnectorEditOpen] = useState(false);
   if (!capability) return null;
   const meta = capabilityMeta(capability.kind);
   const sourceType = capability.source_type ?? 'manual';
@@ -60,6 +66,22 @@ export default function CapabilityDetailDrawer({
       footer={
         <Space>
           <Button onClick={() => onUpload(capability)}>上传新版本</Button>
+          {capability.kind === 'skill' && (
+            capability.status === 'retired' ? (
+              <Tooltip title="该技能已下架，不能编辑或发布草稿">
+                <span>
+                  <Button disabled>编辑</Button>
+                </span>
+              </Tooltip>
+            ) : (
+              <Button onClick={() => navigate(skillEditorPath(capability.capability_id))}>
+                编辑
+              </Button>
+            )
+          )}
+          {capability.kind === 'connector' && (
+            <Button onClick={() => setConnectorEditOpen(true)}>编辑连接</Button>
+          )}
           <Button onClick={() => setEditOpen(true)}>编辑信息</Button>
           <CapabilityActions capability={capability} onChanged={onChanged} />
           {capability.status !== 'published' ? (
@@ -73,6 +95,14 @@ export default function CapabilityDetailDrawer({
         onClose={() => setEditOpen(false)}
         onSaved={onChanged}
       />
+      {capability.kind === 'connector' && connectorEditOpen && (
+        <ConnectorEditModal
+          capability={capability}
+          open={connectorEditOpen}
+          onClose={() => setConnectorEditOpen(false)}
+          onChanged={onChanged}
+        />
+      )}
       <Descriptions column={2} size="small" items={[
         {key: 'name', label: '名称', children: capability.display_name},
         {key: 'kind', label: '类型', children: meta.label},

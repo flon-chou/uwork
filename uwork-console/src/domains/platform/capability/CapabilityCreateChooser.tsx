@@ -37,8 +37,8 @@ import '@/theme/market.css';
  */
 export type ExternalModalMode = 'skills-skillhub' | 'skills-modelscope' | 'modelscope-mcp' | 'manual-mcp';
 
-/** 技能在线编辑器路由（§7.4）。 */
-function skillEditorPath(capabilityId: string): string {
+/** 技能在线编辑器路由（§7.4；卡片与详情抽屉复用，T0-1）。 */
+export function skillEditorPath(capabilityId: string): string {
   return `/ops/capability-market/skills/${capabilityId}/edit`;
 }
 

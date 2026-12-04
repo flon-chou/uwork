@@ -35,6 +35,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * CAPABILITY_EXTERNAL_DUPLICATE；上游无有效 SemVer 时首次同步回退 1.0.0（warning），非法版本号拒绝改写。
  * 重复同步（2026-12-04 D2）：同来源已存在不拒绝——上游新版本新增草稿版本，无新版本刷新元数据
  * （图标/许可/上游版本/最近同步时间）；运营维护的展示字段与批次分类不被覆盖。
+ * 首次入库闸（2026-12-04 D4/C5）：summary 取 SKILL.md frontmatter description；缺 frontmatter 或
+ * 缺 description 拒入库（CAPABILITY_EXTERNAL_ITEM_UNSUPPORTED）；refresh 路径不受本闸影响。
  * 批次分类（categories）：单选、整批先校验再执行（非法分类不触达上游），只对成功项落库。
  * 图标与资源（2026-12-02 D4/D8；2026-12-04 D1）：搜索阶段逐条取图登记本地资产（V16 映射去重），
  * 同步优先复用同 source+external_id 已登记键；未命中再下载上游图标落注册表并写
@@ -223,6 +225,14 @@ public class CapabilitySyncService {
             if (upstreamVersion == null) {
                 warnings.add("上游无有效版本，首次同步回退 " + FALLBACK_VERSION);
             }
+            // 首次入库闸（C5/D4）：summary 取 frontmatter description；缺 frontmatter 或缺
+            // description 拒入库（与官方 LocalSkillLoader 判据一致），逐条计入不中断整批
+            SkillDraftService.Frontmatter fm = SkillDraftService.parseFrontmatter(pkg.skill_md());
+            if (!fm.hasFrontmatter() || fm.description() == null || fm.description().isBlank()) {
+                throw new ApiException(ApiError.CAPABILITY_EXTERNAL_ITEM_UNSUPPORTED,
+                        HttpStatus.BAD_REQUEST, "SKILL.md 缺 description");
+            }
+            final String resolvedSummary = fm.description();
             // 图标（D4）：搜索阶段已登记则复用，否则下载字节（网络在事务外），注册随业务事务提交
             String cachedIconKey = externalIcons.findRegistered(source, externalId).orElse(null);
             byte[] iconBytes = cachedIconKey == null ? downloadIcon(source, externalId, warnings) : null;
@@ -234,7 +244,6 @@ public class CapabilitySyncService {
                     ? String.valueOf(item.get("display_name")) : pkg.display_name();
             final String resolvedVersion = version;
             final String resolvedDisplayName = displayName;
-            final String resolvedSummary = pkg.skill_md() == null ? "" : firstLine(pkg.skill_md());
             final String reusedIconKey = cachedIconKey;
             tx.execute(status -> {
                 // m4：图标注册纳入业务事务（业务回滚时行回滚＋文件经同步器删除）；
@@ -619,16 +628,6 @@ public class CapabilitySyncService {
             "py", "sh", "js", "ts", "sql", "r",
             "md", "txt", "json", "yaml", "yml", "csv", "xml", "html", "pdf",
             "png", "jpg", "jpeg", "gif", "svg", "webp", "ico", "css");
-
-    private static String firstLine(String markdown) {
-        for (String line : markdown.split("\n")) {
-            String trimmed = line.trim();
-            if (!trimmed.isEmpty()) {
-                return trimmed.replaceAll("^#+\\s*", "");
-            }
-        }
-        return "";
-    }
 
     private static Map<String, Object> failedRow(
             Map<String, Object> row, String errorCode, String message) {

@@ -138,6 +138,7 @@ renderer
 | POST | `/v1/chat/{session_id}/interrupt` | 官方 interrupt + 统一封账 |
 | GET | `/v1/chat/{session_id}/rounds/{reply_id}` | 内核聚合轮读 |
 | POST/DELETE | `/v1/chat/attachments`、`/v1/chat/attachments/{id}` | 附件登记/移除 |
+| POST | `/v1/chat/attachments/space-file` | 工作区文件转附件登记（2026-12-04 登记）：`{owner_type,owner_id,space_id,rel_path}` 内核解绑定空间根后复用 register 编排，路径不出内核/main |
 | GET | `/v1/chat/owners/{owner_type}/{owner_id}/attachments` | owner 附件列表 |
 | POST | `/v1/chat/attachments/{id}/validate` | 重验存在性/身份/策略 |
 | POST | `/v1/chat/attachments/{id}/grants` | 签发单次 grant |
@@ -729,7 +730,7 @@ stateDiagram-v2
 
 - dock 内容之一；呈现当前绑定工作空间的文件夹树（目录/文件元数据；hard deny 路径与条目不出现在树中）＋筛选（交互同 §13.7 附件清单树）。
 - 数据源：内核 `GET /v1/spaces/{space_id}/files?path=<相对路径>` → `{entries:[{name,rel_path,is_dir,size,mime}]}`（software-design §8.14；读取收窄口径同 software-design §8.5）：相对路径限绑定根内（越界 403，不允许绝对路径与 `..`）；仅元数据，不下发正文。
-- 点击文件＝经既有附件登记 `POST /v1/chat/attachments`（owner_type=session，当前会话）转为已登记附件，随后走 §13.7 预览链（复用 preview grant 与 `uwork-preview` 协议，不另造预览协议）。
+- 点击文件＝经 `POST /v1/chat/attachments/space-file`（`{owner_type,owner_id,space_id,rel_path}`）由内核解绑定空间根并复用附件登记编排转为已登记附件（路径不出内核/main），随后走 §13.7 预览链（复用 preview grant 与 `uwork-preview` 协议，不另造预览协议）。
 
 ### 13.10 内置浏览器面板（2026-12-04 附件整改登记）
 

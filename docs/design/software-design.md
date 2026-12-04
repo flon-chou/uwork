@@ -3264,6 +3264,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | POST | `/v1/chat/{session_id}/interrupt` | 官方 interrupt＋统一封账（`RoundCloseCoordinator`；已产生 usage 结算收尾 `finished_reason='interrupted'`；竞态 reply_id 幂等不重复结算，US-CLI-53） |
 | GET | `/v1/chat/{session_id}/rounds/{reply_id}` | 内核聚合轮读：校验 session 归属；目标增补本地 `monitor/local_version`（§8.16，云端账务读失败不得伪造或清空本地监控）；nonbillable/admission_rejected 直接返回本地，batch yes 调云端轮读（§5.5.2 协议登记），unknown 返回 syncing（本地 batch yes 而云端 404 时报 syncing/error，不改判 nonbillable） |
 | POST/DELETE | `/v1/chat/attachments` · `/v1/chat/attachments/{id}` | 附件登记/移除（引用式落点：main `realpath+lstat` 归一；目录/指向目录的 symlink 返回 `directory_detected` 引导绑定空间；渲染层只收 attachment_id 与安全元数据，路径不出内核/main） |
+| POST | `/v1/chat/attachments/space-file` | 工作区文件转附件登记（2026-12-04 登记，行为见[聊天窗口重设计](chat-window-redesign-2026-11.md) §13.9）：请求体 `{owner_type,owner_id,space_id,rel_path}`——内核按 space_id 解绑定空间根并拼接相对路径后复用 register 编排（realpath+lstat 归一、file_identity 落库、owner 迁移同 register），返回附件视图；路径不出内核/main（渲染层只传 space_id＋rel_path）；越界 403；hard deny 拒绝；错误码同 register：`ATTACHMENT_STALE`/`ATTACHMENT_DENIED`/`ATTACHMENT_LIMIT` |
 | GET | `/v1/chat/owners/{owner_type}/{owner_id}/attachments` | owner 附件清单（活跃引用上限 50，§11.6） |
 | POST | `/v1/chat/attachments/{id}/validate` | 重验存在性/文件身份/hard deny（结论：hard deny→denied、身份/存在失败→stale、否则 ready；上传即同意无 ask） |
 | POST | `/v1/chat/attachments/{id}/grants` | 签发单次授权（attachment_grant：operation 值域 `preview/system_open/preview_network/edit`；nonce 只存哈希、绑定文件身份与 policy_version；preview_network 另绑规范化目标 URL） |
@@ -3274,7 +3275,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | DELETE | `/v1/chat/owners/{owner_type}/{owner_id}/attachments` | 清理 owner 附件引用与授权，不删源文件（存在 dispatching/unknown dispatch 的草稿先 reconcile，不直接清理） |
 | DELETE | `/v1/sessions/{session_id}` | 任务永久删除（§8.15）：官方删除＋本地关联/附件/授权/dispatch/终态 pending 清理；账单、账本与审计保留；重复删除返回 204；阻塞 409 `SPACE_DELETE_BLOCKED`（reason=in_flight/editing/settling）；外部托管会话 409 `MANAGED_SESSION_DELETE_FORBIDDEN`；官方删除不可达/本地清理失败 503（可重试） |
 | DELETE | `/v1/spaces/{space_id}` | 空间永久删除（§8.15）：请求体必须 `{confirm:true}`，级联永久删除其下全部任务/绑定/记忆；重复删除返回 204；请求体未带 `{confirm:true}` 422 `SPACE_DELETE_CONFIRM_REQUIRED`；组织空间 409 `SPACE_DELETE_FORBIDDEN`（reason=organization）；任一任务阻塞 409 `SPACE_DELETE_BLOCKED`（reason=in_flight/editing/settling）；官方删除不可达/本地清理失败 503（可重试） |
-| GET | `/v1/spaces/{space_id}/files?path=<相对路径>` | 工作区文件面板目录列举（2026-12-04 附件整改登记，行为见[聊天窗口重设计](chat-window-redesign-2026-11.md) §13.9）：返回 `{entries:[{name,rel_path,is_dir,size,mime}]}`；相对路径必须落在该空间绑定根内（越界 403，不允许绝对路径与 `..`）；hard deny 路径与条目过滤后不出现；仅元数据，文件正文经 `POST /v1/chat/attachments` 转已登记附件后走预览链（§11.7），本端点不下发正文 |
+| GET | `/v1/spaces/{space_id}/files?path=<相对路径>` | 工作区文件面板目录列举（2026-12-04 附件整改登记，行为见[聊天窗口重设计](chat-window-redesign-2026-11.md) §13.9）：返回 `{entries:[{name,rel_path,is_dir,size,mime}]}`；相对路径必须落在该空间绑定根内（越界 403，不允许绝对路径与 `..`）；hard deny 路径与条目过滤后不出现；仅元数据，文件正文经 `POST /v1/chat/attachments/space-file` 转已登记附件后走预览链（§11.7），本端点不下发正文 |
 
 **resume 结果以响应体表达（2026-12-01 修复轮登记）**：`POST /v1/chat/{session_id}/resume` 恒 HTTP 200，结果以响应体 `status` 六态表达（`dispatched`／`dispatched_pending_validation`／`waiting_admission`／`already_applied`／`conflict`／`interrupted`），`conflict`／`waiting_admission` 附 `code`（`CHAT_PERMISSION_CONFLICT`／`CHAT_ADMISSION_WAIT`／`CHAT_ADMISSION_UNKNOWN`，实现为 `chat_hitl.HitlResumeResult`）；renderer 须按体态分支处理，不得仅凭 HTTP 200 判成功。`POST /v1/chat/{session_id}/answer` 体态同口径（2026-12-01 五轮反馈登记）。
 

@@ -7,8 +7,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Button, message } from "antd";
-import { CloseOutlined, ExportOutlined } from "@ant-design/icons";
+import { CloseOutlined, EditOutlined, ExportOutlined } from "@ant-design/icons";
 import type { AttachmentView } from "../api";
+import { AttachmentEditor } from "./AttachmentEditor";
 
 const MIN_PANEL_WIDTH = 420;
 const DEFAULT_PANEL_WIDTH = 520;
@@ -56,6 +57,9 @@ export interface AttachmentPanelProps {
 export function AttachmentPanel({ attachment, onClose }: AttachmentPanelProps) {
   const [session, setSession] = useState<PreviewSession | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  /** 保存后重建 iframe（预览呈现盘上内容，写回后需重新加载）。 */
+  const [reloadTick, setReloadTick] = useState(0);
   const [width, setWidth] = useState(DEFAULT_PANEL_WIDTH);
   const sessionRef = useRef<PreviewSession | null>(null);
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
@@ -65,6 +69,8 @@ export function AttachmentPanel({ attachment, onClose }: AttachmentPanelProps) {
     sessionRef.current = null;
     setSession(null);
     setError(null);
+    setEditing(false);
+    setReloadTick(0);
     void (async () => {
       const result = await attachmentBridge()?.preview?.(attachment.attachment_id);
       if (result === undefined) {
@@ -146,6 +152,13 @@ export function AttachmentPanel({ attachment, onClose }: AttachmentPanelProps) {
       />
       <div className="uw-attachment-panel-head">
         <span className="uw-attachment-panel-title" title={attachment.name}>{attachment.name}</span>
+        {attachment.mime.startsWith("text/") && (
+          <Button type="text" size="small" aria-label="编辑" title="编辑"
+            disabled={editing || session === null || error !== null}
+            onClick={() => setEditing(true)}>
+            <EditOutlined />
+          </Button>
+        )}
         <Button type="text" size="small" aria-label="系统打开" title="系统打开" onClick={openSystem}>
           <ExportOutlined />
         </Button>
@@ -153,12 +166,26 @@ export function AttachmentPanel({ attachment, onClose }: AttachmentPanelProps) {
           <CloseOutlined />
         </Button>
       </div>
-      {error !== null ? (
+      {editing && session !== null ? (
+        <AttachmentEditor
+          attachmentId={attachment.attachment_id}
+          mime={attachment.mime}
+          name={attachment.name}
+          previewUrl={session.url}
+          onCancel={() => setEditing(false)}
+          onSaved={() => {
+            setEditing(false);
+            // 预览 iframe 呈现盘上内容：写回成功后重建以加载最新文本
+            setReloadTick((tick) => tick + 1);
+          }}
+        />
+      ) : error !== null ? (
         <div className="uw-attachment-panel-status" role="status">{error}</div>
       ) : session === null ? (
         <div className="uw-attachment-panel-status" role="status">正在打开预览…</div>
       ) : (
         <iframe
+          key={`${session.sessionId}-${reloadTick}`}
           className="uw-attachment-panel-frame"
           sandbox=""
           src={session.url}

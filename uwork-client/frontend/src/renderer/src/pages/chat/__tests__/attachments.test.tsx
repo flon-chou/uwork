@@ -7,6 +7,12 @@ import { ComposerAttachments, MessageAttachmentList } from "../AttachmentList";
 import { AttachmentPanel } from "../../../components/AttachmentPanel";
 import type { AttachmentView } from "../../../api";
 
+vi.mock("@monaco-editor/react", () => ({
+  default: ({ value }: { value?: string }) => (
+    <textarea data-testid="monaco" value={value ?? ""} readOnly />
+  ),
+}));
+
 const view = (overrides: Partial<AttachmentView> = {}): AttachmentView => ({
   attachment_id: "att-1", name: "纪要.docx", size: 2048, mime: "docx", status: "ready",
   ...overrides,
@@ -122,6 +128,8 @@ describe("AttachmentPanel", () => {
       })),
       closePreview: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
       openSystem: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
+      editContent: vi.fn().mockResolvedValue({ status: 200, body: { content: "# 标题", file_identity: "i1" } }),
+      saveContent: vi.fn().mockResolvedValue({ status: 200, body: { ok: true, size: 8, file_identity: "i2" } }),
       ...overrides,
     };
     vi.stubGlobal("uwork", { attachments: bridge });
@@ -170,6 +178,33 @@ describe("AttachmentPanel", () => {
     });
     expect(bridge.closePreview).toHaveBeenCalledWith("s-att-1");
     expect(bridge.preview).toHaveBeenCalledWith("att-2");
+  });
+
+  it("text/* 附件提供编辑入口，切入编辑态经 editContent 取全文", async () => {
+    const bridge = stubBridge();
+    render(
+      <AttachmentPanel
+        attachment={view({ name: "纪要.md", mime: "text/markdown" })}
+        onClose={vi.fn()} />,
+    );
+    const editButton = await screen.findByRole("button", { name: "编辑" });
+    await waitFor(() => expect(editButton).toBeEnabled());
+    fireEvent.click(editButton);
+    await waitFor(() => expect(bridge.editContent).toHaveBeenCalledWith("att-1"));
+    expect(await screen.findByTestId("monaco")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /取\s*消/ }));
+    await waitFor(() => {
+      expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
+    });
+  });
+
+  it("二进制附件不提供编辑入口", async () => {
+    stubBridge();
+    render(<AttachmentPanel attachment={view({ mime: "application/pdf" })} onClose={vi.fn()} />);
+    await waitFor(() => {
+      expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
+    });
+    expect(screen.queryByRole("button", { name: "编辑" })).toBeNull();
   });
 
   it("预览失败展示错误文案且不渲染 iframe", async () => {

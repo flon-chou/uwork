@@ -500,6 +500,39 @@ html[data-uw-font-size="large"] .uw-chat {
   color: var(--uw-text-tertiary);
   font-size: var(--uw-text-sm);
 }
+/* 编辑态（设计 §13.8）：Monaco 占满面板，头部承载状态文字与保存/取消 */
+.uw-attachment-editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.uw-attachment-editor-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  padding: var(--uw-space-1) var(--uw-space-2);
+  border-bottom: 1px solid var(--uw-border-divider);
+}
+.uw-attachment-editor-state {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--uw-text-xs);
+}
+.uw-attachment-editor-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.uw-attachment-editor-body > * {
+  flex: 1;
+  min-height: 0;
+}
 /* 用户消息：正文纯文本（七轮反馈 R5）——pre-wrap 保留换行，不走 markdown：
    段落/空行不再参与撑高，气泡高度贴内容 */
 .uw-chat-user-text {

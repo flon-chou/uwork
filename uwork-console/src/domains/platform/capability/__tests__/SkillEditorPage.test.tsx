@@ -259,4 +259,28 @@ describe('SkillEditorPage（T2：Markdown 渲染与单工作面）', () => {
     expect(container.querySelector('.mk-md script')).toBeNull();
     expect(container.querySelector('.mk-md b')).toBeNull();
   });
+
+  it('单工作面：唯一容器、唯一返回入口与唯一状态位，文件树可折叠', async () => {
+    const {container} = renderEditor();
+    await screen.findByText('演示技能');
+
+    expect(container.querySelectorAll('.mk-editor-shell')).toHaveLength(1);
+    const shell = container.querySelector('.mk-editor-shell') as HTMLElement;
+    expect(shell.querySelector('.mk-editor-topbar')).not.toBeNull();
+    expect(shell.querySelector('.mk-editor-body')).not.toBeNull();
+    expect(shell.querySelector('.mk-editor-tree')).not.toBeNull();
+    expect(shell.querySelector('.mk-editor-main')).not.toBeNull();
+    expect(shell.querySelector('.mk-editor-footer')).not.toBeNull();
+    // 返回入口唯一（顶栏箭头），底栏不再重复
+    expect(screen.getAllByLabelText('返回市场')).toHaveLength(1);
+    expect(screen.queryByRole('button', {name: '返回'})).toBeNull();
+    // 状态位唯一（底栏左侧）
+    expect(container.querySelectorAll('.mk-editor-status')).toHaveLength(1);
+    expect(screen.getAllByText('已保存；草稿保存后可发布版本')).toHaveLength(1);
+
+    await userEvent.click(screen.getByLabelText('折叠文件树'));
+    await waitFor(() => expect(screen.queryByLabelText('工作区文件')).toBeNull());
+    await userEvent.click(screen.getByLabelText('展开文件树'));
+    expect(await screen.findByLabelText('工作区文件')).toBeInTheDocument();
+  });
 });

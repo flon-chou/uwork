@@ -708,6 +708,196 @@
   justify-content: flex-end;
   margin-top: 12px;
 }
+/* ─── 技能编辑器工作面（2026-12-04 T2-2）：单描边容器＋内部分隔线 ─── */
+.mk-editor-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.mk-editor-shell {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--mk-border-subtle);
+  border-radius: var(--mk-radius-card);
+  background: var(--mk-bg-container);
+}
+
+.mk-editor-topbar {
+  display: flex;
+  flex: none;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--mk-gap);
+  min-width: 0;
+  padding: 10px var(--mk-gap) 10px 12px;
+  border-bottom: 1px solid var(--mk-border-subtle);
+}
+
+.mk-editor-title {
+  flex: none;
+  margin: 0;
+}
+
+.mk-editor-alerts {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-bottom: 1px solid var(--mk-border-subtle);
+}
+
+.mk-editor-body {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mk-editor-tree {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 256px;
+  min-height: 0;
+  border-inline-end: 1px solid var(--mk-border-subtle);
+}
+
+.mk-editor-tree-head {
+  flex: none;
+  min-width: 0;
+  padding: 8px 8px 6px 12px;
+}
+
+.mk-editor-tree-title {
+  flex: none;
+  overflow: hidden;
+  color: var(--mk-text-tertiary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mk-editor-tree-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 8px 8px;
+}
+
+.mk-editor-tree-view {
+  background: transparent;
+  font-size: 12.5px;
+}
+
+.mk-editor-tree-view .ant-tree-treenode {
+  width: 100%;
+  padding-block: 1px;
+}
+
+.mk-editor-tree-view .ant-tree-node-content-wrapper {
+  border-radius: 6px;
+  color: var(--mk-text-secondary);
+}
+
+.mk-editor-tree-view .ant-tree-node-content-wrapper:hover {
+  background: var(--mk-hover-bg);
+  color: var(--mk-text-primary);
+}
+
+.mk-editor-tree-view .ant-tree-node-selected {
+  background: var(--mk-selected-bg);
+  color: var(--mk-selected-fg);
+  font-weight: 600;
+}
+
+.mk-editor-tree-view .ant-tree-switcher {
+  color: var(--mk-text-tertiary);
+}
+
+.mk-editor-rail {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  width: 44px;
+  padding-top: 8px;
+  border-inline-end: 1px solid var(--mk-border-subtle);
+}
+
+.mk-editor-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  gap: 8px;
+  padding: 10px 12px 12px;
+}
+
+.mk-editor-main-head {
+  flex: none;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.mk-editor-hint {
+  overflow: hidden;
+  color: var(--mk-text-tertiary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mk-editor-content {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mk-editor-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mk-editor-preview {
+  overflow: auto;
+  padding: 4px 2px 16px;
+}
+
+.mk-editor-footer {
+  display: flex;
+  flex: none;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--mk-gap);
+  min-width: 0;
+  padding: 10px 12px;
+  border-top: 1px solid var(--mk-border-subtle);
+}
+
+.mk-editor-status {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--mk-text-tertiary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mk-editor-status[data-state='dirty'] {
+  color: var(--mk-warning-fg);
+}
 
 /* ─── Markdown 预览（2026-12-04 T2-1）：frontmatter 元信息卡＋正文排版 ─── */
 .mk-md {

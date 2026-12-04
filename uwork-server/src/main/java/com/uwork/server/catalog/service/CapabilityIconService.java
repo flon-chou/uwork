@@ -1,7 +1,10 @@
 package com.uwork.server.catalog.service;
 
 import cn.hutool.core.img.ImgUtil;
+import cn.hutool.crypto.digest.DigestUtil;
 import com.uwork.server.catalog.dao.CapabilityRepository;
+import com.uwork.server.catalog.storage.ArtifactMissingException;
+import com.uwork.server.catalog.storage.ArtifactStorage;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.ShortId;
@@ -11,8 +14,6 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Iterator;
 import java.util.Locale;
 import java.util.Optional;
@@ -41,7 +42,7 @@ import org.w3c.dom.Node;
  * 图标资产生产/读取面（§3.17 capability-icons 端点、§5.3/U15 D4/D5；V15 注册表）：
  * 上传/同步图标 → 类型与上限校验（png/jpg/svg；体积上限、栅格先读头校验尺寸、
  * SVG 严格 XML 白名单——禁 script/事件属性/foreignObject/外部引用/javascript:）→
- * 落 ArtifactStore {@code icons/{icon_key}.{ext}} 相对键 → 注册 business_capability_icon → 回 icon_key。
+ * 落 ArtifactStorage {@code icons/{icon_key}.{ext}} 相对键 → 注册 business_capability_icon → 回 icon_key。
  * 资产读取面按「已发布消费面可读、仅草稿/未引用引用仅运营」判定（访问控制在控制器完成）。
  * 图标键命名 {@code icon-{short_id}}（^[a-z0-9-]{1,64}$）；禁远程 URL（只收字节，不收地址）。
  *
@@ -100,11 +101,11 @@ public class CapabilityIconService {
     private static final Pattern URL_FUNC = Pattern.compile("(?i)url\\(\\s*['\"]?\\s*([^)\\s'\"]*)");
 
     private final CapabilityRepository capabilities;
-    private final ArtifactStore store;
+    private final ArtifactStorage storage;
 
-    public CapabilityIconService(CapabilityRepository capabilities, ArtifactStore store) {
+    public CapabilityIconService(CapabilityRepository capabilities, ArtifactStorage storage) {
         this.capabilities = capabilities;
-        this.store = store;
+        this.storage = storage;
     }
 
     /** 图标资产读取结果（字节＋响应 Content-Type）。 */
@@ -267,14 +268,14 @@ public class CapabilityIconService {
         String iconKey = "icon-" + ShortId.next();
         String relpath = "icons/" + iconKey + type.extension();
         try {
-            store.storeAsset(relpath, bytes);
-        } catch (IOException e) {
+            storage.put(relpath, bytes);
+        } catch (RuntimeException e) {
             throw new IllegalStateException("图标资产落盘失败：" + e.getMessage(), e);
         }
         try {
             capabilities.insertIcon(new CapabilityRepository.CapabilityIconRow(
                     iconKey, relpath, type.contentType(), bytes.length,
-                    ArtifactStore.sha256Hex(bytes), origin, null));
+                    DigestUtil.sha256Hex(bytes), origin, null));
         } catch (RuntimeException e) {
             deleteQuietly(relpath);  // 注册失败立即删除文件（不留孤儿资产）
             throw e;
@@ -287,14 +288,13 @@ public class CapabilityIconService {
     public IconAsset asset(String iconKey) {
         CapabilityRepository.CapabilityIconRow row = capabilities.findIcon(iconKey)
                 .orElseThrow(() -> notFound(iconKey));
-        Path file = store.resolve(row.assetRelpath());
-        if (!Files.exists(file)) {
+        if (!storage.exists(row.assetRelpath())) {
             throw notFound(iconKey);
         }
         try {
-            return new IconAsset(Files.readAllBytes(file), row.contentType());
-        } catch (IOException e) {
-            throw new IllegalStateException("图标资产读取失败：" + iconKey, e);
+            return new IconAsset(storage.getBytes(row.assetRelpath()), row.contentType());
+        } catch (ArtifactMissingException e) {
+            throw notFound(iconKey);
         }
     }
 
@@ -326,8 +326,8 @@ public class CapabilityIconService {
 
     private void deleteQuietly(String relpath) {
         try {
-            Files.deleteIfExists(store.resolve(relpath));
-        } catch (IOException e) {
+            storage.delete(relpath);
+        } catch (RuntimeException e) {
             LOG.warn("图标资产补偿删除失败：{}", relpath, e);
         }
     }

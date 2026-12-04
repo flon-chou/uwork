@@ -138,7 +138,7 @@ class CapabilityPackageContractIT extends ItBase {
                         + " WHERE capability_id = ? AND version = ?",
                 capabilityId, version);
         assertThat(row.get("archive_sha256")).isEqualTo(sha256);
-        assertThat(sha256).isEqualTo(com.uwork.server.catalog.service.ArtifactStore.sha256Hex(zip));
+        assertThat(sha256).isEqualTo(cn.hutool.crypto.digest.DigestUtil.sha256Hex(zip));
 
         // 发布
         mvc.perform(post("/api/v1/admin/capabilities/" + capabilityId

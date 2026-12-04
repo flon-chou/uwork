@@ -7,7 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.uwork.server.catalog.service.ArtifactStore;
+import com.uwork.server.catalog.storage.ArtifactStorage;
 import com.uwork.server.catalog.service.CapabilityAdminService;
 import com.uwork.server.catalog.service.CapabilityContentService;
 import com.uwork.server.catalog.service.PluginUploadService;
@@ -41,7 +41,7 @@ class CapabilityContentEndpointTest {
     void setUp() {
         CapabilityMarketController market = new CapabilityMarketController(
                 mock(CapabilityAdminService.class),
-                mock(ArtifactStore.class),
+                mock(ArtifactStorage.class),
                 mock(SessionResolver.class),
                 new ObjectMapper(),
                 content);

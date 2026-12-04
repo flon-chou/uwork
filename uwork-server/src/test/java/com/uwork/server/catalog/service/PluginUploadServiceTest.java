@@ -13,10 +13,13 @@ import static org.mockito.Mockito.when;
 import com.uwork.server.catalog.dao.CapabilityRepository;
 import com.uwork.server.catalog.model.CapabilityDO;
 import com.uwork.server.catalog.model.CapabilityVersionDO;
+import com.uwork.server.catalog.storage.ArtifactStorage;
+import com.uwork.server.catalog.storage.LocalArtifactStorage;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ClockHolder;
+import com.uwork.server.config.ArtifactLocalProperties;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -60,12 +63,14 @@ class PluginUploadServiceTest {
     private final ArtifactScanner scanner = new ArtifactScanner(mapper, new CapabilityIconRegistry());
     private final TransactionTemplate tx = new TransactionTemplate(mock(PlatformTransactionManager.class));
 
-    private ArtifactStore store;
+    private ArtifactStorage store;
     private PluginUploadService service;
 
     @BeforeEach
     void setUp() {
-        store = new ArtifactStore(directory.toString());
+        ArtifactLocalProperties properties = new ArtifactLocalProperties();
+        properties.setDir(directory.toString());
+        store = new LocalArtifactStorage(properties);
         service = new PluginUploadService(
                 capabilities, admin, categoryService, scanner, store, tx, audit, ClockHolder.system(), mapper);
     }

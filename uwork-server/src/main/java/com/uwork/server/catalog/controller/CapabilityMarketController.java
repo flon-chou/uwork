@@ -2,13 +2,15 @@ package com.uwork.server.catalog.controller;
 
 import com.uwork.server.catalog.service.ExpertAdminService;
 import com.uwork.server.catalog.service.CapabilityAdminService;
-import com.uwork.server.catalog.service.ArtifactStore;
+import com.uwork.server.catalog.storage.ArtifactMissingException;
+import com.uwork.server.catalog.storage.ArtifactStorage;
 import com.uwork.server.catalog.service.CapabilityContentService;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.SessionResolver;
 import com.uwork.server.catalog.model.CapabilityDO;
 import com.uwork.server.catalog.model.CapabilityVersionDO;
+import java.io.InputStream;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,7 +18,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.InputStreamResource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -34,19 +36,19 @@ public class CapabilityMarketController {
     private static final Logger LOG = LoggerFactory.getLogger(CapabilityMarketController.class);
 
     private final CapabilityAdminService repository;
-    private final ArtifactStore store;
+    private final ArtifactStorage storage;
     private final SessionResolver sessionAuth;
     private final tools.jackson.databind.ObjectMapper mapper;
     private final CapabilityContentService contents;
 
     public CapabilityMarketController(
             CapabilityAdminService repository,
-            ArtifactStore store,
+            ArtifactStorage storage,
             SessionResolver sessionAuth,
             tools.jackson.databind.ObjectMapper mapper,
             CapabilityContentService contents) {
         this.repository = repository;
-        this.store = store;
+        this.storage = storage;
         this.sessionAuth = sessionAuth;
         this.mapper = mapper;
         this.contents = contents;
@@ -78,7 +80,7 @@ public class CapabilityMarketController {
 
     /** 制品下载（登录态流式返回；响应头含 Content-Length 与 sha256）。 */
     @GetMapping("/{id}/versions/{v}/archive")
-    ResponseEntity<FileSystemResource> archive(
+    ResponseEntity<InputStreamResource> archive(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("id") String id,
             @PathVariable("v") String version) {
@@ -89,20 +91,20 @@ public class CapabilityMarketController {
                 .orElseThrow(() -> new ApiException(
                         ApiError.CAPABILITY_NOT_FOUND, HttpStatus.NOT_FOUND,
                         "能力版本不存在或未发布：" + id + "@" + version));
-        java.nio.file.Path file = store.resolve(row.archiveUrl());
-        if (!java.nio.file.Files.exists(file)) {
-            LOG.warn("制品对象缺失：capability={} version={} key={}", id, version, row.archiveUrl());
-            throw new ApiException(
-                    ApiError.CAPABILITY_ARTIFACT_MISSING, HttpStatus.INTERNAL_SERVER_ERROR,
+        String key = row.archiveUrl();
+        if (!storage.exists(key)) {
+            LOG.warn("制品对象缺失：capability={} version={} key={}", id, version, key);
+            throw new ApiException(ApiError.CAPABILITY_ARTIFACT_MISSING, HttpStatus.INTERNAL_SERVER_ERROR,
                     "制品文件缺失：" + id + "@" + version);
         }
         long length;
+        InputStream stream;
         try {
-            length = java.nio.file.Files.size(file);
-        } catch (java.io.IOException e) {
-            LOG.warn("制品对象缺失：capability={} version={} key={}", id, version, row.archiveUrl());
-            throw new ApiException(
-                    ApiError.CAPABILITY_ARTIFACT_MISSING, HttpStatus.INTERNAL_SERVER_ERROR,
+            length = storage.size(key);
+            stream = storage.open(key);
+        } catch (ArtifactMissingException e) {
+            LOG.warn("制品对象缺失：capability={} version={} key={}", id, version, key);
+            throw new ApiException(ApiError.CAPABILITY_ARTIFACT_MISSING, HttpStatus.INTERNAL_SERVER_ERROR,
                     "制品文件缺失：" + id + "@" + version);
         }
         return ResponseEntity.ok()
@@ -112,7 +114,7 @@ public class CapabilityMarketController {
                 // Ed25519 验签（§3.3.1 verifying 口径），客户端主进程下载编排须原样转交
                 .header("X-UWork-Signature", row.signature())
                 .contentType(MediaType.parseMediaType("application/zip"))
-                .body(new FileSystemResource(file));
+                .body(new InputStreamResource(stream));
     }
 
     /** 版本入口内容读（§3.17 C2，D3）：公开、仅 published 能力与版本；固定入口文件，不接受 path。 */

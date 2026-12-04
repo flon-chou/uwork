@@ -1,7 +1,7 @@
 package com.uwork.server.it;
 
+import cn.hutool.crypto.digest.DigestUtil;
 import com.uwork.server.catalog.service.ArtifactSigner;
-import com.uwork.server.catalog.service.ArtifactStore;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -164,7 +164,7 @@ class CapabilityMarketIT extends ItBase {
                         + " WHERE capability_id = ? AND version = ?",
                 capabilityId,
                 version);
-        assertThat(com.uwork.server.catalog.service.ArtifactStore.sha256Hex(downloaded))
+        assertThat(DigestUtil.sha256Hex(downloaded))
                 .isEqualTo(record.get("archive_sha256"));
         // 正确公钥可验历史签名（对 sha256 摘要的 Ed25519 detached 签名）
         byte[] privBytes = java.util.Base64.getDecoder().decode(

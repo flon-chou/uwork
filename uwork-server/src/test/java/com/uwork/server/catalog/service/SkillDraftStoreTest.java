@@ -3,8 +3,10 @@ package com.uwork.server.catalog.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.uwork.server.catalog.storage.LocalArtifactStorage;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
+import com.uwork.server.config.ArtifactLocalProperties;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -17,7 +19,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * 技能草稿工作区存储单测（§3.17 draft 端点、U-12 存量数据清理口径）：drafts/{capability_id}/
- * 相对键经 ArtifactStore.resolve 越界校验；路径穿越/绝对路径/白名单外扩展名拒绝；读写删列清往返；
+ * 相对键经 ArtifactStorage 读写（键校验在 ArtifactKeys）；路径穿越/绝对路径/白名单外扩展名拒绝；读写删列清往返；
  * 草稿行登记存在性与基线版本。仓储用内存夹具，文件走真实磁盘。
  */
 class SkillDraftStoreTest {
@@ -33,7 +35,9 @@ class SkillDraftStoreTest {
     @BeforeEach
     void setUp() {
         rows = new InMemoryDraftRowStore();
-        store = new SkillDraftStore(new ArtifactStore(directory.toString()), rows);
+        ArtifactLocalProperties properties = new ArtifactLocalProperties();
+        properties.setDir(directory.toString());
+        store = new SkillDraftStore(new LocalArtifactStorage(properties), rows);
     }
 
     @Test

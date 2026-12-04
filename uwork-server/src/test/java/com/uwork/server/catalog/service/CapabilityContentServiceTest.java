@@ -6,10 +6,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import cn.hutool.crypto.digest.DigestUtil;
 import com.uwork.server.catalog.model.CapabilityDO;
 import com.uwork.server.catalog.model.CapabilityVersionDO;
+import com.uwork.server.catalog.storage.ArtifactStorage;
+import com.uwork.server.catalog.storage.LocalArtifactStorage;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
+import com.uwork.server.config.ArtifactLocalProperties;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -39,11 +43,15 @@ class CapabilityContentServiceTest {
     @TempDir Path artifactsDir;
 
     private final CapabilityAdminService capabilities = mock(CapabilityAdminService.class);
+    private ArtifactStorage storage;
     private CapabilityContentService service;
 
     @BeforeEach
     void setUp() {
-        service = new CapabilityContentService(capabilities, new ArtifactStore(artifactsDir.toString()));
+        ArtifactLocalProperties properties = new ArtifactLocalProperties();
+        properties.setDir(artifactsDir.toString());
+        storage = new LocalArtifactStorage(properties);
+        service = new CapabilityContentService(capabilities, storage);
     }
 
     @Test
@@ -185,8 +193,8 @@ class CapabilityContentServiceTest {
     private void seed(
             String kind, String capabilityStatus, String versionStatus, byte[] archive)
             throws IOException {
-        String archiveUrl = new ArtifactStore(artifactsDir.toString())
-                .store(CAPABILITY_ID, VERSION, archive);
+        String archiveUrl = storage.put(
+                CAPABILITY_ID + "/" + VERSION + "/" + DigestUtil.sha256Hex(archive) + ".zip", archive);
         when(capabilities.findCapability(CAPABILITY_ID))
                 .thenReturn(Optional.of(capability(kind, capabilityStatus)));
         when(capabilities.findVersion(CAPABILITY_ID, VERSION))

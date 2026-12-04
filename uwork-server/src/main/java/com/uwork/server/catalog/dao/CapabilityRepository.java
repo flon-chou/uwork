@@ -187,7 +187,7 @@ public class CapabilityRepository {
                 iconKey, capabilityId);
     }
 
-    /** 图标资产注册行（V15；资产本体落 ArtifactStore icons/ 相对键，不入库正文）。 */
+    /** 图标资产注册行（V15；资产本体落 ArtifactStorage icons/ 相对键，不入库正文）。 */
     public record CapabilityIconRow(
             String iconKey, String assetRelpath, String contentType, int byteSize,
             String sha256, String origin, Timestamp createdAt) {}

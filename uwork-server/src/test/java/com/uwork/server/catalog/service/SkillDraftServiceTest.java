@@ -10,13 +10,17 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import cn.hutool.crypto.digest.DigestUtil;
 import com.uwork.server.catalog.dao.CapabilityRepository;
 import com.uwork.server.catalog.model.CapabilityDO;
 import com.uwork.server.catalog.model.CapabilityVersionDO;
+import com.uwork.server.catalog.storage.ArtifactStorage;
+import com.uwork.server.catalog.storage.LocalArtifactStorage;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ClockHolder;
+import com.uwork.server.config.ArtifactLocalProperties;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -64,13 +68,15 @@ class SkillDraftServiceTest {
     private final CapabilityPackageBuilder packageBuilder = new CapabilityPackageBuilder(mapper);
     private final TransactionTemplate tx = new TransactionTemplate(mock(PlatformTransactionManager.class));
 
-    private ArtifactStore artifacts;
+    private ArtifactStorage artifacts;
     private SkillDraftStore store;
     private SkillDraftService service;
 
     @BeforeEach
     void setUp() {
-        artifacts = new ArtifactStore(directory.toString());
+        ArtifactLocalProperties properties = new ArtifactLocalProperties();
+        properties.setDir(directory.toString());
+        artifacts = new LocalArtifactStorage(properties);
         store = new SkillDraftStore(artifacts, new InMemoryDraftRowStore());
         service = new SkillDraftService(
                 capabilities, admin, categoryService, store, artifacts, packageBuilder,
@@ -249,7 +255,8 @@ class SkillDraftServiceTest {
                 "capability.json", "{}",
                 "SKILL.md", "---\nname: report\n---\n# 已发布\n",
                 "scripts/run.py", "print('v2')\n")));
-        String archiveKey = artifacts.store(CAPABILITY_ID, "2.0.0", archive);
+        String archiveKey = artifacts.put(
+                CAPABILITY_ID + "/2.0.0/" + DigestUtil.sha256Hex(archive) + ".zip", archive);
         when(capabilities.findCapability(CAPABILITY_ID))
                 .thenReturn(Optional.of(capabilityRow("published")));
         when(capabilities.listVersions(CAPABILITY_ID, true)).thenReturn(List.of(

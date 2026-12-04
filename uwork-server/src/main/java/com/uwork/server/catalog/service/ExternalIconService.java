@@ -1,6 +1,7 @@
 package com.uwork.server.catalog.service;
 
 import cn.hutool.core.util.StrUtil;
+import cn.hutool.crypto.digest.DigestUtil;
 import com.uwork.server.catalog.dao.CapabilityRepository;
 import com.uwork.server.catalog.model.CapabilityDO;
 import java.util.ArrayList;
@@ -132,7 +133,7 @@ public class ExternalIconService {
                     sourceType, externalId, e.getMessage());
             throw e;
         }
-        String sha256 = ArtifactStore.sha256Hex(normalized);
+        String sha256 = DigestUtil.sha256Hex(normalized);
         if (StrUtil.isNotBlank(existingIconKey)) {
             Optional<CapabilityRepository.CapabilityIconRow> current = icons.find(existingIconKey);
             if (current.isPresent() && sha256.equals(current.get().sha256())) {

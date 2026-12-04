@@ -1,8 +1,11 @@
 package com.uwork.server.catalog.service;
 
+import cn.hutool.crypto.digest.DigestUtil;
 import com.uwork.server.catalog.dao.CapabilityRepository;
 import com.uwork.server.catalog.model.CapabilityDO;
 import com.uwork.server.catalog.model.CapabilityVersionDO;
+import com.uwork.server.catalog.storage.ArtifactMissingException;
+import com.uwork.server.catalog.storage.ArtifactStorage;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.AuditPort;
@@ -11,7 +14,6 @@ import com.uwork.server.common.ShortId;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -61,7 +63,7 @@ public class SkillDraftService {
     private final CapabilityAdminService admin;
     private final CapabilityCategoryService categories;
     private final SkillDraftStore store;
-    private final ArtifactStore artifacts;
+    private final ArtifactStorage storage;
     private final CapabilityPackageBuilder packageBuilder;
     private final TransactionTemplate tx;
     private final AuditPort audit;
@@ -73,7 +75,7 @@ public class SkillDraftService {
             CapabilityAdminService admin,
             CapabilityCategoryService categories,
             SkillDraftStore store,
-            ArtifactStore artifacts,
+            ArtifactStorage storage,
             CapabilityPackageBuilder packageBuilder,
             TransactionTemplate tx,
             AuditPort audit,
@@ -83,7 +85,7 @@ public class SkillDraftService {
         this.admin = admin;
         this.categories = categories;
         this.store = store;
-        this.artifacts = artifacts;
+        this.storage = storage;
         this.packageBuilder = packageBuilder;
         this.tx = tx;
         this.audit = audit;
@@ -254,7 +256,7 @@ public class SkillDraftService {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("path", path);
         view.put("size", bytes.length);
-        view.put("sha256", ArtifactStore.sha256Hex(bytes));
+        view.put("sha256", DigestUtil.sha256Hex(bytes));
         return view;
     }
 
@@ -292,8 +294,8 @@ public class SkillDraftService {
                         "能力无已发布版本可用于 revert：" + capabilityId));
         byte[] archive;
         try {
-            archive = Files.readAllBytes(artifacts.resolve(latest.archiveUrl()));
-        } catch (IOException | IllegalArgumentException e) {
+            archive = storage.getBytes(latest.archiveUrl());
+        } catch (ArtifactMissingException | IllegalArgumentException e) {
             throw new IllegalStateException("已发布制品读取失败：" + e.getMessage(), e);
         }
         store.open(capabilityId, latest.version(), actor);

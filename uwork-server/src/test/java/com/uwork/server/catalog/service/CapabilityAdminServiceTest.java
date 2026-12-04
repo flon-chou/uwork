@@ -11,6 +11,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.uwork.server.catalog.dao.CapabilityRepository;
+import com.uwork.server.catalog.storage.ArtifactStorage;
 import com.uwork.server.catalog.model.CapabilityVersionDO;
 import com.uwork.server.catalog.model.CapabilityDO;
 import com.uwork.server.common.ApiError;
@@ -44,7 +45,7 @@ class CapabilityAdminServiceTest {
             new CapabilityCategoryService(categoryStore, mock(AuditPort.class));
     private final PlatformTransactionManager platformTx = mock(PlatformTransactionManager.class);
     private final TransactionTemplate tx = new TransactionTemplate(platformTx);
-    private final ArtifactStore store = mock(ArtifactStore.class);
+    private final ArtifactStorage storage = mock(ArtifactStorage.class);
     private final ArtifactScanner scanner = mock(ArtifactScanner.class);
     private final ArtifactSigner signer = mock(ArtifactSigner.class);
     private final CapabilityIconRegistry icons = mock(CapabilityIconRegistry.class);
@@ -52,7 +53,7 @@ class CapabilityAdminServiceTest {
     private final CapabilityAdminService service = new CapabilityAdminService(
             capabilities,
             tx,
-            store,
+            storage,
             scanner,
             signer,
             audit,
@@ -208,7 +209,7 @@ class CapabilityAdminServiceTest {
                 .thenReturn(Optional.of(capabilityRow("draft")));
         when(capabilities.listVersions(CAPABILITY_ID, false)).thenReturn(List.of(versionRow()));
         doThrow(new IllegalStateException("磁盘不可写"))
-                .when(store).delete("artifact/" + CAPABILITY_ID + ".zip");
+                .when(storage).delete("artifact/" + CAPABILITY_ID + ".zip");
 
         Map<String, Object> result = service.deleteCapability(CAPABILITY_ID);
 
@@ -331,8 +332,8 @@ class CapabilityAdminServiceTest {
                 .isInstanceOfSatisfying(ApiException.class, e ->
                         assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_VERSION_EXISTS));
         // 输家在建行前即被拒：绝不触碰赢家已落盘的归档
-        verify(store, never()).store(any(), any(), any());
-        verify(store, never()).delete(any());
+        verify(storage, never()).put(any(), any());
+        verify(storage, never()).delete(any());
     }
 
     @Test
@@ -345,8 +346,7 @@ class CapabilityAdminServiceTest {
         when(scanner.scan(any(), any())).thenReturn(
                 new ArtifactScanner.ScanResult("{}", 1, 8, false));
         when(signer.signDigest(any())).thenReturn("sig");
-        when(store.store(CAPABILITY_ID, "1.0.0", new byte[] {1, 2, 3}))
-                .thenReturn("artifact/v1.zip");
+        when(storage.put(any(), any())).thenReturn("artifact/v1.zip");
         doThrow(new IllegalStateException("db down")).when(capabilities).insertVersion(any());
 
         assertThatThrownBy(() -> service.uploadBytes(
@@ -354,7 +354,7 @@ class CapabilityAdminServiceTest {
                 .isInstanceOf(IllegalStateException.class);
         // m1：回滚后新事务锁能力行重读版本（不存在）→ 补偿删除自写归档
         verify(capabilities, org.mockito.Mockito.times(2)).findCapabilityForUpdate(CAPABILITY_ID);
-        verify(store).delete("artifact/v1.zip");
+        verify(storage).delete("artifact/v1.zip");
     }
 
     /** SEC3 m1：commit 异常边界——回调成功但提交失败时仍补偿（版本确认不存在才删）。 */
@@ -371,7 +371,7 @@ class CapabilityAdminServiceTest {
                 .hasMessageContaining("commit failed");
         // 补偿前新事务锁能力行重读 versionExists=false → 删除归档
         verify(capabilities, org.mockito.Mockito.times(2)).findCapabilityForUpdate(CAPABILITY_ID);
-        verify(store).delete("artifact/v1.zip");
+        verify(storage).delete("artifact/v1.zip");
     }
 
     /** SEC3 m1：提交结果不明但版本已落库（并发同内容重传赢家已提交）→ 保留归档不误删。 */
@@ -387,13 +387,13 @@ class CapabilityAdminServiceTest {
                 CAPABILITY_ID, "1.0.0", new byte[] {1, 2, 3}))
                 .isInstanceOf(IllegalStateException.class);
         verify(capabilities, org.mockito.Mockito.times(2)).findCapabilityForUpdate(CAPABILITY_ID);
-        verify(store, never()).delete(any());
+        verify(storage, never()).delete(any());
     }
 
     /**
      * FINAL M3：补偿删除在探针事务的能力行锁内完成——versionExists=false 后、锁释放前删除，
      * 并发同内容重传被同一把锁串行，不会在赢家提交后误删其归档。
-     * 以调用顺序证明：主事务 commit（失败）→ store.delete（锁内）→ 探针事务 commit（锁释放）。
+     * 以调用顺序证明：主事务 commit（失败）→ storage.delete（锁内）→ 探针事务 commit（锁释放）。
      */
     @Test
     void compensationDeletesInsideProbeLockBeforeCommit() throws Exception {
@@ -405,9 +405,9 @@ class CapabilityAdminServiceTest {
                 CAPABILITY_ID, "1.0.0", new byte[] {1, 2, 3}))
                 .isInstanceOf(IllegalStateException.class);
 
-        org.mockito.InOrder order = inOrder(platformTx, store);
+        org.mockito.InOrder order = inOrder(platformTx, storage);
         order.verify(platformTx).commit(org.mockito.ArgumentMatchers.isNull());  // 主事务（失败）
-        order.verify(store).delete("artifact/v1.zip");                          // 行锁内删除
+        order.verify(storage).delete("artifact/v1.zip");                          // 行锁内删除
         order.verify(platformTx).commit(org.mockito.ArgumentMatchers.isNull());  // 探针事务提交
     }
 
@@ -420,7 +420,6 @@ class CapabilityAdminServiceTest {
         when(scanner.scan(any(), any())).thenReturn(
                 new ArtifactScanner.ScanResult("{}", 1, 8, false));
         when(signer.signDigest(any())).thenReturn("sig");
-        when(store.store(CAPABILITY_ID, "1.0.0", new byte[] {1, 2, 3}))
-                .thenReturn("artifact/v1.zip");
+        when(storage.put(any(), any())).thenReturn("artifact/v1.zip");
     }
 }

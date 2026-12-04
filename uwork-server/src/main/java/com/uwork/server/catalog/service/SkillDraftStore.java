@@ -1,18 +1,16 @@
 package com.uwork.server.catalog.service;
 
+import com.uwork.server.catalog.storage.ArtifactMissingException;
+import com.uwork.server.catalog.storage.ArtifactStorage;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.sql.Timestamp;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
-import java.util.stream.Stream;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -20,8 +18,8 @@ import org.springframework.stereotype.Repository;
 import org.springframework.stereotype.Service;
 
 /**
- * 技能草稿工作区存储（§3.17 draft 端点、V14 登记）：文件本体落 ArtifactStore baseDir 下
- * {@code drafts/{capability_id}/} 相对键，经 {@link ArtifactStore#resolve} 越界校验后读写；
+ * 技能草稿工作区存储（§3.17 draft 端点、V14 登记）：文件本体经 ArtifactStorage 以
+ * {@code drafts/{capability_id}/} 相对键读写，键校验在 ArtifactKeys；
  * 草稿行（business_capability_draft）只登记存在性、基线版本与最近操作人。
  *
  * <p>路径安全：拒绝绝对路径与 {@code ..}/{@code .}/空路径段；写入口按 AC 白名单校验扩展名
@@ -31,7 +29,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class SkillDraftStore {
 
-    /** 草稿工作区根前缀（ArtifactStore 相对键）。 */
+    /** 草稿工作区根前缀（制品相对键）。 */
     private static final String DRAFTS_ROOT = "drafts";
 
     /**
@@ -48,10 +46,10 @@ public class SkillDraftStore {
 
     private static final int MAX_PATH_SEGMENTS = 32;
 
-    private final ArtifactStore artifacts;
+    private final ArtifactStorage artifacts;
     private final CapabilityDraftRowStore rows;
 
-    public SkillDraftStore(ArtifactStore artifacts, CapabilityDraftRowStore rows) {
+    public SkillDraftStore(ArtifactStorage artifacts, CapabilityDraftRowStore rows) {
         this.artifacts = artifacts;
         this.rows = rows;
     }
@@ -64,12 +62,7 @@ public class SkillDraftStore {
 
     /** 登记草稿工作区（新建/整包导入/revert 基线共用；已有行则刷新基线版本与操作人）。 */
     public void open(String capabilityId, String baseVersion, String actor) {
-        Path workspace = workspaceDir(capabilityId);
-        try {
-            Files.createDirectories(workspace);
-        } catch (IOException e) {
-            throw new IllegalStateException("草稿工作区创建失败：" + e.getMessage(), e);
-        }
+        requireCapabilityId(capabilityId);
         rows.upsert(capabilityId, baseVersion, actor);
     }
 
@@ -97,76 +90,53 @@ public class SkillDraftStore {
     }
 
     public byte[] read(String capabilityId, String relPath) {
-        Path target = artifacts.resolve(workspaceKey(capabilityId, normalizePath(relPath)));
-        if (!Files.isRegularFile(target)) {
-            throw draftNotFound("草稿文件不存在：" + relPath);
-        }
+        String key = workspaceKey(capabilityId, normalizePath(relPath));
         try {
-            return Files.readAllBytes(target);
-        } catch (IOException e) {
-            throw new IllegalStateException("草稿文件读取失败：" + e.getMessage(), e);
+            return artifacts.getBytes(key);
+        } catch (ArtifactMissingException e) {
+            throw draftNotFound("草稿文件不存在：" + relPath);
         }
     }
 
     public void delete(String capabilityId, String relPath) {
-        Path target = artifacts.resolve(workspaceKey(capabilityId, normalizePath(relPath)));
-        try {
-            if (!Files.deleteIfExists(target)) {
-                throw draftNotFound("草稿文件不存在：" + relPath);
-            }
-        } catch (IOException e) {
-            throw new IllegalStateException("草稿文件删除失败：" + e.getMessage(), e);
+        String key = workspaceKey(capabilityId, normalizePath(relPath));
+        if (!artifacts.exists(key)) {
+            throw draftNotFound("草稿文件不存在：" + relPath);
         }
+        artifacts.delete(key);
     }
 
     /** 工作区文件树（相对路径字典序；目录不存在返回空表）。 */
     public List<FileEntry> list(String capabilityId) {
-        Path workspace = workspaceDir(capabilityId);
-        if (!Files.isDirectory(workspace)) {
-            return List.of();
-        }
-        try (Stream<Path> walk = Files.walk(workspace)) {
-            return walk.filter(Files::isRegularFile)
-                    .map(file -> new FileEntry(
-                            workspace.relativize(file).toString().replace('\\', '/'),
-                            sizeOf(file)))
-                    .sorted(Comparator.comparing(FileEntry::path))
-                    .toList();
-        } catch (IOException e) {
-            throw new IllegalStateException("草稿工作区读取失败：" + e.getMessage(), e);
-        }
+        requireCapabilityId(capabilityId);
+        return artifacts.list(DRAFTS_ROOT + "/" + capabilityId).stream()
+                .map(info -> new FileEntry(info.path(), info.size()))
+                .sorted(Comparator.comparing(FileEntry::path))
+                .toList();
     }
 
     /** 清空工作区文件与草稿行（publish 成功与显式清理共用；幂等）。 */
     public void clear(String capabilityId) {
-        deleteRecursively(workspaceDir(capabilityId));
+        requireCapabilityId(capabilityId);
+        artifacts.deleteByPrefix(DRAFTS_ROOT + "/" + capabilityId);
         rows.delete(capabilityId);
-    }
-
-    /** 工作区目录（供 revert/publish 解包与组包遍历；capability id 非法即拒）。 */
-    public Path workspaceDir(String capabilityId) {
-        if (capabilityId == null || !capabilityId.matches("[a-z2-7]{12}")) {
-            throw new IllegalArgumentException("capability_id 非法：" + capabilityId);
-        }
-        return artifacts.resolve(DRAFTS_ROOT + "/" + capabilityId);
     }
 
     // ---- 内部 ----
 
     private void writeBytes(String capabilityId, String relPath, byte[] content) {
-        Path target = artifacts.resolve(workspaceKey(capabilityId, relPath));
-        try {
-            Files.createDirectories(target.getParent());
-            Files.write(target, content);
-        } catch (IOException e) {
-            throw new IllegalStateException("草稿文件落盘失败：" + e.getMessage(), e);
-        }
+        artifacts.put(workspaceKey(capabilityId, relPath), content);
     }
 
     private String workspaceKey(String capabilityId, String relPath) {
-        // resolve 内再次做规范化＋越界校验（双保险；路径段校验在 normalizePath）
-        workspaceDir(capabilityId);
+        requireCapabilityId(capabilityId);
         return DRAFTS_ROOT + "/" + capabilityId + "/" + relPath;
+    }
+
+    private static void requireCapabilityId(String capabilityId) {
+        if (capabilityId == null || !capabilityId.matches("[a-z2-7]{12}")) {
+            throw new IllegalArgumentException("capability_id 非法：" + capabilityId);
+        }
     }
 
     /**
@@ -200,27 +170,6 @@ public class SkillDraftStore {
                 ? fileName.substring(dot + 1).toLowerCase(Locale.ROOT) : "";
         if (ext.isEmpty() || !ALLOWED_EXTENSIONS.contains(ext)) {
             throw pathInvalid("文件类型不在白名单内，拒绝写入：" + fileName);
-        }
-    }
-
-    private static long sizeOf(Path file) {
-        try {
-            return Files.size(file);
-        } catch (IOException e) {
-            return 0L;
-        }
-    }
-
-    private static void deleteRecursively(Path root) {
-        if (!Files.exists(root)) {
-            return;
-        }
-        try (Stream<Path> walk = Files.walk(root)) {
-            for (Path path : walk.sorted(Comparator.reverseOrder()).toList()) {
-                Files.deleteIfExists(path);
-            }
-        } catch (IOException e) {
-            throw new IllegalStateException("草稿工作区清理失败：" + e.getMessage(), e);
         }
     }
 

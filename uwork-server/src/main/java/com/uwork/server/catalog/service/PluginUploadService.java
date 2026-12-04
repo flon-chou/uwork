@@ -3,14 +3,14 @@ package com.uwork.server.catalog.service;
 import com.uwork.server.catalog.dao.CapabilityRepository;
 import com.uwork.server.catalog.model.CapabilityDO;
 import com.uwork.server.catalog.model.CapabilityVersionDO;
+import com.uwork.server.catalog.storage.ArtifactMissingException;
+import com.uwork.server.catalog.storage.ArtifactStorage;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ClockHolder;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -50,7 +50,7 @@ public class PluginUploadService {
     private final CapabilityAdminService admin;
     private final CapabilityCategoryService categories;
     private final ArtifactScanner scanner;
-    private final ArtifactStore store;
+    private final ArtifactStorage storage;
     private final TransactionTemplate tx;
     private final AuditPort audit;
     private final ClockHolder clock;
@@ -61,7 +61,7 @@ public class PluginUploadService {
             CapabilityAdminService admin,
             CapabilityCategoryService categories,
             ArtifactScanner scanner,
-            ArtifactStore store,
+            ArtifactStorage storage,
             TransactionTemplate tx,
             AuditPort audit,
             ClockHolder clock,
@@ -70,7 +70,7 @@ public class PluginUploadService {
         this.admin = admin;
         this.categories = categories;
         this.scanner = scanner;
-        this.store = store;
+        this.storage = storage;
         this.tx = tx;
         this.audit = audit;
         this.clock = clock;
@@ -108,7 +108,7 @@ public class PluginUploadService {
                 })
                 .orElse(null);
         String stagingKey = "staging/" + UUID.randomUUID() + ".zip";
-        writeStaging(store.resolve(stagingKey), bytes);
+        storage.put(stagingKey, bytes);
 
         Map<String, Object> parseResult = new LinkedHashMap<>();
         parseResult.put("manifest", mapper.convertValue(manifest, Object.class));
@@ -137,15 +137,14 @@ public class PluginUploadService {
         if (stagingKey == null || !STAGING_KEY_PATTERN.matcher(stagingKey).matches()) {
             throw stagingMissing();
         }
-        Path stagingPath = store.resolve(stagingKey);
+        if (!storage.exists(stagingKey)) {
+            throw stagingMissing();
+        }
         byte[] bytes;
         try {
-            if (!Files.exists(stagingPath)) {
-                throw stagingMissing();
-            }
-            bytes = Files.readAllBytes(stagingPath);
-        } catch (IOException e) {
-            throw new IllegalStateException("暂存制品读取失败：" + e.getMessage(), e);
+            bytes = storage.getBytes(stagingKey);
+        } catch (ArtifactMissingException e) {
+            throw stagingMissing();
         }
         ArtifactScanner.ScanResult scan = scanner.scan(bytes, "plugin");
         JsonNode manifest = readManifest(scan.capabilityJson());
@@ -274,7 +273,7 @@ public class PluginUploadService {
         });
         // 事务提交后消费暂存；删除失败仅多留暂存文件（重新确认按同版本草稿替换收敛，不谎报失败）
         try {
-            store.delete(stagingKey);
+            storage.delete(stagingKey);
         } catch (RuntimeException e) {
             log.warn("插件暂存消费失败（仅多留暂存文件）：stagingKey={}, 原因={}", stagingKey, e.getMessage());
         }
@@ -296,15 +295,6 @@ public class PluginUploadService {
             return file == null ? new byte[0] : file.getBytes();
         } catch (IOException e) {
             throw new IllegalArgumentException("制品读取失败：" + e.getMessage());
-        }
-    }
-
-    private void writeStaging(Path target, byte[] bytes) {
-        try {
-            Files.createDirectories(target.getParent());
-            Files.write(target, bytes);
-        } catch (IOException e) {
-            throw new IllegalStateException("暂存制品落盘失败：" + e.getMessage(), e);
         }
     }
 

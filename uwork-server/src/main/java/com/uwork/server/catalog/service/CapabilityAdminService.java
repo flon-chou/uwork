@@ -1,6 +1,8 @@
 package com.uwork.server.catalog.service;
 
+import cn.hutool.crypto.digest.DigestUtil;
 import com.uwork.server.catalog.dao.CapabilityRepository;
+import com.uwork.server.catalog.storage.ArtifactStorage;
 import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
@@ -66,7 +68,7 @@ public class CapabilityAdminService {
     }
 
     private final org.springframework.transaction.support.TransactionTemplate tx;
-    private final ArtifactStore store;
+    private final ArtifactStorage storage;
     private final ArtifactScanner scanner;
     private final ArtifactSigner signer;
     private final AuditPort audit;
@@ -79,7 +81,7 @@ public class CapabilityAdminService {
     public CapabilityAdminService(
             CapabilityRepository capabilities,
             org.springframework.transaction.support.TransactionTemplate tx,
-            ArtifactStore store,
+            ArtifactStorage storage,
             ArtifactScanner scanner,
             ArtifactSigner signer,
             AuditPort audit,
@@ -90,7 +92,7 @@ public class CapabilityAdminService {
             SkillDraftStore drafts) {
         this.capabilities = capabilities;
         this.tx = tx;
-        this.store = store;
+        this.storage = storage;
         this.scanner = scanner;
         this.signer = signer;
         this.audit = audit;
@@ -143,7 +145,7 @@ public class CapabilityAdminService {
         if (bytes == null || bytes.length == 0) {
             throw new IllegalArgumentException("制品 zip 不能为空");
         }
-        String sha256 = ArtifactStore.sha256Hex(bytes);
+        String sha256 = DigestUtil.sha256Hex(bytes);
         // 三分类在扫描内（缺清单/字段非法/含符号链接；深路径与尺寸阈值按参数非法拒绝）
         ArtifactScanner.ScanResult scan = scanner.scan(bytes, capability.kind());
         String signature = signer.signDigest(sha256);
@@ -167,8 +169,8 @@ public class CapabilityAdminService {
                 String archiveUrl;
                 try {
                     // 落盘在锁内：同版本并发上传串行（不覆盖他事务已提交的归档）
-                    archiveUrl = store.store(capabilityId, version, bytes);
-                } catch (IOException e) {
+                    archiveUrl = storage.put(capabilityId + "/" + version + "/" + sha256 + ".zip", bytes);
+                } catch (RuntimeException e) {
                     throw new IllegalStateException("制品落盘失败：" + e.getMessage(), e);
                 }
                 storedArchive.set(archiveUrl);
@@ -225,7 +227,7 @@ public class CapabilityAdminService {
                 capabilities.findCapabilityForUpdate(capabilityId);
                 if (!capabilities.versionExists(capabilityId, version)) {
                     // FINAL M3：删除在探针事务内、行锁释放前完成（同内容重传被锁串行）
-                    store.delete(archiveUrl);
+                    storage.delete(archiveUrl);
                 }
                 return null;
             });
@@ -421,7 +423,7 @@ public class CapabilityAdminService {
         java.util.List<String> warnings = new java.util.ArrayList<>();
         for (CapabilityVersionDO version : outcome.versions()) {
             try {
-                store.delete(version.archiveUrl());
+                storage.delete(version.archiveUrl());
             } catch (RuntimeException e) {
                 warnings.add("制品删除失败（" + version.version() + "）：" + e.getMessage());
             }

@@ -81,7 +81,7 @@ class CapabilitySkillDraftIT extends ItBase {
                 .andExpect(jsonPath("$.size").value(payload.length))
                 .andExpect(jsonPath("$.sha256").value(sha));
 
-        // 工作区落盘字节一致（草稿文件本体在 ArtifactStore drafts/{id}/）
+        // 工作区落盘字节一致（草稿文件本体在 ArtifactStorage drafts/{id}/）
         Path workspaceFile = Paths.get("target/it-artifacts").resolve("drafts")
                 .resolve(capabilityId).resolve("assets/logo.png");
         assertThat(Files.readAllBytes(workspaceFile)).isEqualTo(payload);

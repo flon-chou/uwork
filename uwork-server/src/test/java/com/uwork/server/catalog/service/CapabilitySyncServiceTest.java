@@ -339,6 +339,74 @@ class CapabilitySyncServiceTest {
         verify(admin, never()).uploadBytes(any(), any(), any());
     }
 
+    // ---- 首次入库闸（2026-12-04 D4/C5） ----
+
+    @Test
+    void summaryTakenFromFrontmatterDescription() {
+        when(capabilities.findCapabilityBySource(eq(SOURCE), anyString())).thenReturn(Optional.empty());
+        when(gateway.download(SOURCE, "demo-a")).thenReturn(skillPackage("demo-a", "1.0.0"));
+
+        service.sync(ACTOR, "key-desc", SOURCE, List.of(Map.of("external_id", "demo-a")), null);
+
+        ArgumentCaptor<com.uwork.server.catalog.model.CapabilityDO> row =
+                ArgumentCaptor.forClass(com.uwork.server.catalog.model.CapabilityDO.class);
+        verify(capabilities).insertCapability(row.capture());
+        assertThat(row.getValue().summary()).isEqualTo("演示技能用途");
+    }
+
+    @Test
+    void missingDescriptionRejectedWithoutInterruptingBatch() {
+        when(capabilities.findCapabilityBySource(eq(SOURCE), anyString())).thenReturn(Optional.empty());
+        when(gateway.download(SOURCE, "demo-a")).thenReturn(skillPackageWithoutDescription("demo-a"));
+        when(gateway.download(SOURCE, "demo-b")).thenReturn(skillPackage("demo-b", "1.0.0"));
+
+        Map<String, Object> result = service.sync(ACTOR, "key-no-desc", SOURCE,
+                List.of(Map.of("external_id", "demo-a"), Map.of("external_id", "demo-b")), null);
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) result.get("items");
+        assertThat(rows).extracting(row -> row.get("status"))
+                .containsExactly("failed", "succeeded");
+        assertThat(rows.get(0).get("error_code"))
+                .isEqualTo(ApiError.CAPABILITY_EXTERNAL_ITEM_UNSUPPORTED);
+        assertThat(rows.get(0).get("error")).isEqualTo("SKILL.md 缺 description");
+        // 单条不合规不中断整批：仅合规条目建行与上传
+        verify(capabilities, times(1)).insertCapability(any());
+        verify(admin, times(1)).uploadBytes(anyString(), eq("1.0.0"), any());
+    }
+
+    @Test
+    void missingFrontmatterRejectedOnFirstImport() {
+        when(capabilities.findCapabilityBySource(eq(SOURCE), anyString())).thenReturn(Optional.empty());
+        when(gateway.download(SOURCE, "demo-a")).thenReturn(skillPackageWithoutFrontmatter("demo-a"));
+
+        Map<String, Object> result = service.sync(ACTOR, "key-no-fm", SOURCE,
+                List.of(Map.of("external_id", "demo-a")), null);
+
+        assertThat(firstRow(result).get("error_code"))
+                .isEqualTo(ApiError.CAPABILITY_EXTERNAL_ITEM_UNSUPPORTED);
+        verify(admin, never()).uploadBytes(any(), any(), any());
+    }
+
+    @Test
+    void refreshPathUnaffectedByDescriptionGate() {
+        com.uwork.server.catalog.model.CapabilityDO existing =
+                existingRow("1.0.0", "运营命名", "icon-old");
+        when(capabilities.findCapabilityBySource(SOURCE, "demo-a"))
+                .thenReturn(Optional.of(existing));
+        // 重复同步（refresh 路径）不经过首次入库闸：缺 description 仍按既有口径成功
+        when(gateway.download(SOURCE, "demo-a")).thenReturn(skillPackageWithoutDescription("demo-a"));
+        when(gateway.iconUrl(SOURCE, "demo-a")).thenReturn(null);
+
+        Map<String, Object> result = service.sync(ACTOR, "key-refresh-no-desc", SOURCE,
+                List.of(Map.of("external_id", "demo-a")), null);
+
+        assertThat(firstRow(result).get("status")).isEqualTo("succeeded");
+        verify(capabilities, never()).insertCapability(any());
+        verify(capabilities).updateCapabilitySyncMeta(
+                eq(existing.capabilityId()), isNull(), eq("MIT"), eq("1.0.0"));
+    }
+
     private static com.uwork.server.catalog.model.CapabilityDO existingRow(
             String upstreamVersion, String displayName, String iconKey) {
         return new com.uwork.server.catalog.model.CapabilityDO(
@@ -360,7 +428,8 @@ class CapabilitySyncServiceTest {
         Map<String, Object> source = new LinkedHashMap<>();
         source.put("type", SOURCE);
         return new CapabilityExternalDtos.SkillPackage(
-                externalId, "演示技能", "1.0.0", "MIT", null, "# 演示技能", source, archive);
+                externalId, "演示技能", "1.0.0", "MIT", null, skillMdWithDescription(), source,
+                archive);
     }
 
     private static byte[] zipOf(Map<String, String> entries) throws java.io.IOException {
@@ -406,6 +475,31 @@ class CapabilitySyncServiceTest {
         source.put("url", "https://example.invalid/" + externalId);
         return new CapabilityExternalDtos.SkillPackage(
                 externalId, "演示技能", version, "MIT", null,
+                skillMdWithDescription(), source, new byte[] {1});
+    }
+
+    /** 带 frontmatter description 的 SKILL.md（首次入库闸合规夹具）。 */
+    private static String skillMdWithDescription() {
+        return "---\nname: demo-skill\ndescription: 演示技能用途\n---\n\n# 演示技能\n\n正文";
+    }
+
+    /** frontmatter 但缺 description（首次入库应拒）。 */
+    private static CapabilityExternalDtos.SkillPackage skillPackageWithoutDescription(
+            String externalId) {
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("type", SOURCE);
+        return new CapabilityExternalDtos.SkillPackage(
+                externalId, "演示技能", "1.0.0", "MIT", null,
+                "---\nname: demo-skill\n---\n\n# 演示技能", source, new byte[] {1});
+    }
+
+    /** 无 frontmatter（首次入库应拒）。 */
+    private static CapabilityExternalDtos.SkillPackage skillPackageWithoutFrontmatter(
+            String externalId) {
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("type", SOURCE);
+        return new CapabilityExternalDtos.SkillPackage(
+                externalId, "演示技能", "1.0.0", "MIT", null,
                 "# 演示技能\n\n正文", source, new byte[] {1});
     }
 

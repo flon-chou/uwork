@@ -59,6 +59,17 @@ export function registerCapabilitiesIpc(): void {
     return kernelTicketJson("/v1/capabilities");
   });
 
+  // C7：已安装详情（内核读本地安装目录；内容/凭证键态/组件，零凭证值）
+  ipcMain.handle(
+    "capabilities:detail",
+    async (_e, capabilityId: string): Promise<IpcResult> => {
+      if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+      return kernelTicketJson(
+        `/v1/capabilities/${encodeURIComponent(capabilityId)}/detail`,
+      );
+    },
+  );
+
   // 能力资产图标（D10a）：登录态读云端图标资产 → 数据 URL；失败回退 null（渲染层回退类型默认）
   ipcMain.handle("capabilities:iconDataUrl", async (_e, iconKey: string): Promise<string | null> => {
     const accountId = activeAccountId();

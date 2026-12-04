@@ -116,6 +116,9 @@ const api = {
   capabilities: {
     market: (kind: string) => ipcRenderer.invoke("capabilities:market", kind),
     installed: () => ipcRenderer.invoke("capabilities:installed"),
+    // C7：已安装详情（内核读本地安装目录；内容/凭证键态/组件回渲染层，零凭证值）
+    detail: (capabilityId: string) =>
+      ipcRenderer.invoke("capabilities:detail", capabilityId),
     install: (item: {capability_id: string; version: string; archive_sha256?: string | null}) =>
       ipcRenderer.invoke("capabilities:install", item),
     uninstall: (capabilityId: string) =>

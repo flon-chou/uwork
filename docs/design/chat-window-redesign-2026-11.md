@@ -707,13 +707,14 @@ stateDiagram-v2
 
 ### 13.7 dock 三态与预览面板（2026-12-04 附件整改登记；真机走查裁定窗口级停靠）
 
-- 形态（2026-12-04 真机走查裁定）：预览面板为**窗口级独立停靠区**（参照 Qoder「工作区文件」面板），不是聊天页内嵌右栏——占 App 布局右槽，独立表面（容器底色）＋与聊天区的分隔线＋自己的双行头部（样式规格见下）；打开时挤压聊天列宽度（非覆盖浮层），可拖宽，最小 420px；不与聊天列混排、不共用聊天头。
+- 形态（2026-12-04 真机走查裁定）：预览面板为**窗口级独立停靠区**（参照 Qoder「工作区文件」面板），不是聊天页内嵌右栏——占 App 布局右槽，与聊天区同表面色＋1px 分隔线（视觉一个整体、实际两面板），自有双行头部（样式规格见下）；打开时挤压聊天列宽度（非覆盖浮层），可拖宽，最小 420px；不与聊天列混排、不共用聊天头。
+- 同表面口径（2026-12-04 验收裁定）：聊天区与右 dock 同表面色＋1px 分隔线，视觉一个整体、实际两面板；**禁整面板灰白对比**（不以底色差分区）；dock 内部卡片/输入框/树行仅在 hover 时提亮砖。
 - dock 三态（2026-12-04 真机走查裁定）：未展开＝右槽占位显示启动卡列表（两卡：打开工作区文件 §13.9／打开内置浏览器 §13.10；卡形制参照 Qoder 工作区文件入口——图标砖＋标题，快捷键副串可无）；展开＝当前内容面板（附件预览／工作区文件／内置浏览器）挤压聊天列宽度；全屏＝内容占满窗口宽、聊天列隐藏。顶栏与面板头图标组控制三态切换；收起后再开恢复上次内容面板。
 - 样式规格（2026-12-04 真机走查裁定，严格参照 Qoder 工作区文件面板）：
-  - 双行头部——第一行＝面板名「附件预览」＋全屏/关闭布局图标；第二行＝面包屑「本会话附件 > 文件名」＋视图切换（源码/预览）＋编辑＋`···` 溢出菜单（复制文件名/刷新预览）＋清单树 toggle＋系统打开下拉。
+  - 双行头部——头行1＝**多面板 Tab 栏**：preview 按 attachment 一 tab（tab 题＝文件名）、files/browser 单例 tab（题＝工作区文件／内置浏览器）；tab 可关、切换 tab 保留各自状态、关尽回启动卡；右端图标组＝全屏/dock 收起。头行2＝active 面板工具行——附件预览 tab 为面包屑「本会话附件 > 文件名」＋视图切换（源码/预览）＋编辑＋`···` 溢出菜单（复制文件名/刷新预览）＋清单树 toggle＋系统打开下拉。
   - 系统打开下拉项＝系统默认应用／在访达中显示；后者经 main `attachments:showInFolder` 桥复用 system_open 单次 grant（software-design §8.14）调 `shell.showItemInFolder`。
   - 附件清单树：面板内右侧、可收起；顶部「筛选文件…」搜索框；内容为本会话附件清单，点击切换预览目标。
-  - 全屏切换占满窗口宽度；表面、分隔、细线图标与间距参照 Qoder 工作区文件面板。
+  - 全屏切换占满窗口宽度；同表面口径、分隔线、细线图标与间距参照 Qoder 工作区文件面板。
 - 打开链：点击附件卡 → main 校验身份与 hard deny 后 issue+consume preview grant（无询问）→ 停靠区以沙箱 iframe（`sandbox=""`）加载 `uwork-preview://attachment/{id}?session=…`；关闭或切换附件即 revoke。
 - main 侧预渲染（静态 HTML，CSP `script-src 'none'` 不变）：text/* 经 highlight.js 高亮；Markdown 经 markdown-it 渲染＋sanitize 后输出静态 HTML；HTML 原文直出；图片/PDF 返回原始字节；主窗 `plugins:true` 供 PDF 内置查看器。
 - 导航守卫：主窗 `will-frame-navigate` 仅放行 `uwork-preview:`，其余一律 preventDefault；删除 HTML 独立沙箱窗（原 `openHtmlPreviewWindow`），HTML 一律在面板 iframe 内呈现。
@@ -728,13 +729,13 @@ stateDiagram-v2
 
 ### 13.9 工作区文件面板（2026-12-04 附件整改登记）
 
-- dock 内容之一；呈现当前绑定工作空间的文件夹树（目录/文件元数据；hard deny 路径与条目不出现在树中）＋筛选（交互同 §13.7 附件清单树）。
+- dock 多面板 Tab 之一（单例 tab，题「工作区文件」）；头行1 Tab 栏/右图标组与头行2 工具行（筛选）同 §13.7 口径；呈现当前绑定工作空间的文件夹树（目录/文件元数据；hard deny 路径与条目不出现在树中）＋筛选（交互同 §13.7 附件清单树）。
 - 数据源：内核 `GET /v1/spaces/{space_id}/files?path=<相对路径>` → `{entries:[{name,rel_path,is_dir,size,mime}]}`（software-design §8.14；读取收窄口径同 software-design §8.5）：相对路径限绑定根内（越界 403，不允许绝对路径与 `..`）；仅元数据，不下发正文。
 - 点击文件＝经 `POST /v1/chat/attachments/space-file`（`{owner_type,owner_id,space_id,rel_path}`）由内核解绑定空间根并复用附件登记编排转为已登记附件（路径不出内核/main），随后走 §13.7 预览链（复用 preview grant 与 `uwork-preview` 协议，不另造预览协议）。
 
 ### 13.10 内置浏览器面板（2026-12-04 附件整改登记）
 
-- dock 内容之一；renderer 以 `<webview>` 承载（主窗 `webviewTag:true`），独立 session partition（`uwork-browser` 前缀，与主应用登录态、凭证、本地文件协议面隔离）；地址栏＋前进/后退/刷新；仅允许 http/https。
+- dock 多面板 Tab 之一（单例 tab，题「内置浏览器」）；头行2 工具行＝地址栏＋前进/后退/刷新。renderer 以 `<webview>` 承载（主窗 `webviewTag:true`），独立 session partition（`uwork-browser` 前缀，与主应用登录态、凭证、本地文件协议面隔离）；仅允许 http/https。
 - main 挂 `will-attach-webview` 守卫：强制 `sandbox:true` 与 `contextIsolation:true`、禁 `nodeIntegration`、禁 preload、partition 名必须以 `uwork-browser` 前缀校验；不向 webview 注入 `window.uwork`；新窗口弹出拦截、证书错误不放行、下载须确认、网站权限默认拒绝（与 software-design §11.10 内嵌浏览器同口径）。
 - 两硬约束沿用 software-design §11.10：不提供 Agent 以浏览器读取网页的工具面，浏览器渲染结果不自动进入模型上下文。
 

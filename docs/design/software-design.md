@@ -1301,6 +1301,7 @@ CREATE TABLE business_pending_reply (     -- 产品执行轮：官方 reply_id �
   local_version INTEGER NOT NULL DEFAULT 1,  -- 本地执行版本（术语表 A.2.4）：本地状态 CAS 轴，每次状态更新递增；与云端 state_version 不同轴，互不充当对方 CAS 值
   worked_ms INTEGER NOT NULL DEFAULT 0,     -- 净执行时长累计毫秒（术语表 A.2.4，2026-12-01 五轮反馈登记）：挂起等待不计，user_version=2 迁移段新增
   segment_started_at TEXT,                  -- 当前段起点墙钟（执行段内为段起点；段外挂起/终态为 NULL），user_version=2 迁移段新增
+  monitor_json TEXT,                        -- user_version=3 增量列：本轮监控证据快照（§8.16）；NULL=历史未记录
   close_intent TEXT,                        -- 统一封账（RoundCloseCoordinator）意图标记；batch unknown 不可达时保留
   close_finished_reason TEXT,
   started_at TEXT NOT NULL,
@@ -1322,6 +1323,8 @@ CREATE TABLE business_chat_attachment (   -- 附件元数据按 owner（draft/se
   owner_type TEXT NOT NULL CHECK (owner_type IN ('draft','session')),
   owner_id TEXT NOT NULL,
   attachment_id TEXT PRIMARY KEY,
+  registration_origin TEXT NOT NULL DEFAULT 'upload' CHECK (registration_origin IN ('upload','tool')), -- user_version=3 增量列，§8.16
+  entry_kind TEXT NOT NULL DEFAULT 'file' CHECK (entry_kind IN ('file','directory')), -- user_version=3 增量列，§8.16；目录不作正文预览
   real_path TEXT NOT NULL,
   device_id TEXT NOT NULL,
   file_identity TEXT NOT NULL,            -- canonical path＋device＋平台文件 id/inode＋size/mtime_ns；重验身份以此为准
@@ -1335,7 +1338,8 @@ CREATE TABLE business_chat_attachment (   -- 附件元数据按 owner（draft/se
   removed_at TEXT
 );
 CREATE INDEX ix_chat_attachment_owner ON business_chat_attachment (account_id, owner_type, owner_id, status);
--- 同 owner 活跃引用上限 50：selected/validating/ask_required/ready/attached/checking/stale 计数，denied/removed 不计；
+-- 同 owner 的 upload 活跃引用上限 50：selected/validating/ask_required/ready/attached/checking/stale 计数，denied/removed 不计；
+-- tool 登记只供来源/产物安全访问，不自动成为下一条消息附件（§8.16）；不另设权限引擎；
 -- 同 file_identity 去重不重复计数；同账号草稿行跨草稿轮换改属复用（attachment_id 稳定；
 -- file_identity 变＝新行新 ID 保 stale 语义；会话持有行不被新 owner 抢走）；
 -- owner 清理选择性：带消息引用行的登记行不删（已发送附件不消失）；清理目标＝草稿 owner
@@ -1535,7 +1539,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 
 ### 3.3.1 单个技能/连接器（市场或自定义导入）
 
-**能力包唯一契约（2026-11-30）**：zip 根目录必须包含 `capability.json`，不再接受 `manifest.json` 作为第二清单。必填字段为 `capability_id/kind/version/display_name`；可选字段为 `icon_key/source/permissions`。`capability_id` 须符合 §2.3 短 ID，`version` 须为语义化版本，`kind` 仅允许 `skill/connector/plugin`。入口文件固定为 skill=`SKILL.md`、connector=`connector.json`、plugin=`plugin.json`。服务端上传扫描、第三方转换器与客户端安装器必须校验同一结构；未发布阶段不做双清单兼容。
+**能力包唯一契约（2026-11-30）**：zip 根目录必须包含 `capability.json`，不再接受 `manifest.json` 作为第二清单。必填字段为 `capability_id/kind/version/display_name`；可选字段为 `icon_key/source/permissions`、`summary`（**作者声明面**，2026-12-04 D9：市场能力展示以云端 DB 为准，本字段服务 custom/本机能力与离线回退；`capability_id` 须符合 §2.3 短 ID，`version` 须为语义化版本，`kind` 仅允许 `skill/connector/plugin`。入口文件固定为 skill=`SKILL.md`、connector=`connector.json`、plugin=`plugin.json`。服务端上传扫描、第三方转换器与客户端安装器必须校验同一结构；未发布阶段不做双清单兼容。
 
 `source` 仅保存非敏感溯源元数据 `{type,external_id,url,license}`；能力级来源真源仍为 `business_capability.source_*` 列。`icon_key` 只允许本地注册表键，禁远程 URL。`permissions` 沿用能力权限声明，不含凭证值。
 
@@ -1792,13 +1796,14 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | GET | `/api/v1/capabilities`（`?kind=` 分页） | 消费面市场列表（仅 published 能力与其 published 版本，元数据分页；返回能力级 `source_*` 与版本 `capability_json`） |
 | GET | `/api/v1/capabilities/{id}` | 能力详情＋版本列表；返回能力级 `source_*` 与版本 `capability_json` |
 | GET | `/api/v1/capabilities/{id}/versions/{v}/archive` | 制品下载（登录态流式返回，响应头含 Content-Length 与 sha256；响应头 `X-UWork-Signature` 与版本 DTO `signature` 随制品下发，内核 marketplace 源凭其验签） |
+| GET | `/api/v1/capabilities/{id}/versions/{v}/content` | **消费面内容读（C2，2026-12-04）**：仅 published 能力与版本；打开制品 zip 只读固定入口文件（skill=SKILL.md、connector=connector.json、plugin=plugin.json，判据以 ArtifactScanner.ENTRY_FILES 为准）；响应 `capability_id/version/kind/entry_file/content/size/truncated`；单文件上限 256KB 超限截断并置 truncated；不接受 path 参数（D3，不开放任意条目读取）；能力/版本不存在或未发布复用 `CAPABILITY_NOT_FOUND`，入口缺失复用 `CAPABILITY_MANIFEST_MISSING`；公开口径与市场 list/detail 一致（内容为公开制品材料，非会话数据） |
 | GET | `/api/v1/admin/capabilities/external/skills/search` | **目标**：`source=skillhub\|modelscope`，后端代理搜索外部技能市场；`keyword/page` 分页，返回 `icon_key`、名称、发布者、版本、简介、许可、可同步状态与已存在标记；条目附 `downloads`（上游下载/安装量，缺省 0；2026-12-02 目录行元信息登记）。**图标（2026-12-04 D1）**：逐条取上游图标地址下载→注册本地资产→回本地 `icon_key`（同 `source+external_id` 已有键复用，见 `business_capability_external_icon`）；取图失败/上游无图/超时不阻断搜索，`icon_key=null` 由前端回退类型默认；响应绝不出现远程图标地址（网关条目携带的内部字段标注 `@JsonIgnore`）。**SkillHub 身份键（2026-12-04 D-2）**：`external_id`＝`namespace.canonicalName`（形如 `@handle/slug`，上游唯一；同 slug 不同发布者不同条目）；slug 不作身份键。 |
 | GET | `/api/v1/admin/capabilities/external/skills/preview` | **目标**：按 `source/external_id` 返回技能元信息与 SKILL.md 原文；SkillHub 的 `external_id` 为 `namespace.canonicalName`（按 publicSlug 召回并匹配该身份）；前端渲染前必须净化 |
-| POST | `/api/v1/admin/capabilities/external/skills/sync` | **目标**：批量同步技能，`Idempotency-Key` 必填，单批 ≤20；服务端下载包→转换为 UWork 能力包→复用扫描/签名/草稿链路，逐项返回成功/失败/警告，默认落草稿；上游无有效 SemVer 时首次同步回退 `1.0.0`，非法版本号不静默改写。body 增 `categories`（批次单选分类，整批先校验再对成功项落库；2026-12-02）；结果页「发布所选」走既有 publish 端点逐项发布；保留上游包内资源入草稿（D8，§3.3.1）；上游图标字段下载落图标资产注册表并写 `icon_key`（D4，导入复用搜索登记键）。**重复同步语义（2026-12-04 D2）**：同 `source+external_id` 已存在不再拒绝——上游版本与已登记 `upstream_version` 不同且同版本行不存在时按既有版本机制新增 draft 版本（含新图标）；否则刷新元数据（图标/许可/上游版本/最近同步时间，上游图标非空才更新）；运营维护的 `display_name/summary/category_code` 不被覆盖，批次分类只对新导入项落库。逐项结果增 `result`∈`created/version_added/refreshed/unchanged`，`status` 仍为 `succeeded/failed`。旧 `CAPABILITY_EXTERNAL_DUPLICATE` 拒绝分支删除，不保留双路径。 |
+| POST | `/api/v1/admin/capabilities/external/skills/sync` | **目标**：批量同步技能，`Idempotency-Key` 必填，单批 ≤20；服务端下载包→转换为 UWork 能力包→复用扫描/签名/草稿链路，逐项返回成功/失败/警告，默认落草稿；上游无有效 SemVer 时首次同步回退 `1.0.0`，非法版本号不静默改写。body 增 `categories`（批次单选分类，整批先校验再对成功项落库；2026-12-02）；结果页「发布所选」走既有 publish 端点逐项发布；保留上游包内资源入草稿（D8，§3.3.1）；上游图标字段下载落图标资产注册表并写 `icon_key`（D4，导入复用搜索登记键）。**重复同步语义（2026-12-04 D2）**：同 `source+external_id` 已存在不再拒绝——上游版本与已登记 `upstream_version` 不同且同版本行不存在时按既有版本机制新增 draft 版本（含新图标）；否则刷新元数据（图标/许可/上游版本/最近同步时间，上游图标非空才更新）；运营维护的 `display_name/summary/category_code` 不被覆盖，批次分类只对新导入项落库。逐项结果增 `result`∈`created/version_added/refreshed/unchanged`，`status` 仍为 `succeeded/failed`。旧 `CAPABILITY_EXTERNAL_DUPLICATE` 拒绝分支删除，不保留双路径。**首次入库缺 description 拒绝（C5，2026-12-04 D4）**：summary 取 SKILL.md frontmatter `description`（不再取首行）；缺 frontmatter 或缺 description 拒入库并复用 `CAPABILITY_EXTERNAL_ITEM_UNSUPPORTED`（语义扩展注明「含技能缺 description」），逐条计入结果、不中断整批；已存在能力的重复同步走 refresh 路径不受本闸影响。 |
 | GET | `/api/v1/admin/capabilities/external/connectors/modelscope/search` | **目标**：后端代理搜索魔搭 MCP 广场，返回 `icon_key`、发布者、连接配置可用性、EnvSchema 键、算子数、许可与已存在标记；条目附 `call_count`（上游 CallVolume，缺省 0；2026-12-02 目录行元信息登记）。**图标（2026-12-04 D1）**：同技能搜索——逐条下载 `FromSiteIcon`→注册本地资产→回本地 `icon_key`，失败不阻断、响应不含远程地址。 |
 | GET | `/api/v1/admin/capabilities/external/connectors/modelscope/preview` | **目标**：按 `publisher` 返回 Readme 与权威 stdio 配置摘要；前端渲染前必须净化 |
 | POST | `/api/v1/admin/capabilities/external/connectors/modelscope/import` | **目标**：批量导入 MCP 连接器，`Idempotency-Key` 必填，单批 ≤20；请求只含 `publisher/display_name/env_keys` 等非敏感元数据，服务端生成 `env_key_refs`，逐项返回结果，默认落草稿。body 增 `categories`（批次单选分类，整批先校验再对成功项落库；2026-12-02）。**重复导入语义（2026-12-04 D2）**：同来源已存在时刷新元数据（上游图标非空才更新；展示名/分类不动），结果 `result`∈`created/refreshed/unchanged`，不再报 `CAPABILITY_EXTERNAL_DUPLICATE`。 |
-| POST | `/api/v1/admin/capabilities/import/mcp` | **目标**：手动注册 MCP，`Idempotency-Key` 必填；只接收命令/URL/参数/权限与环境变量键名；生成 `key_ref` 清单，不接收凭证值。body 增 `categories`（批次单选分类，校验口径同技能同步；2026-12-02）；body 增认证声明 `auth_type`（none/bearer/custom-header，oauth2 置灰预留）与键元数据（header/env 名、description、isRequired、isSecret；D9）；`env_key_refs/headers_key_refs` 落 name→key_ref 映射（§3.10 纠错）。body 增可选 `icon_key`（2026-12-04 R4：随注册一次保存，须命中本地注册表；空/缺省＝无图标）。 |
+| POST | `/api/v1/admin/capabilities/import/mcp` | **目标**：手动注册 MCP，`Idempotency-Key` 必填；只接收命令/URL/参数/权限与环境变量键名；生成 `key_ref` 清单，不接收凭证值。body 增 `categories`（批次单选分类，校验口径同技能同步；2026-12-02）；body 增认证声明 `auth_type`（none/bearer/custom-header，oauth2 置灰预留）与键元数据（header/env 名、description、isRequired、isSecret；D9）；`env_key_refs/headers_key_refs` 落 name→key_ref 映射（§3.10 纠错）。body 增可选 `icon_key`（2026-12-04 R4：随注册一次保存，须命中本地注册表；空/缺省＝无图标）。body 增可选 `summary`（C6，2026-12-04 D8：描述文本，空白→null；删除服务端硬编码占位摘要；该值同时作为连接器组包清单 `summary` 来源） |
 | POST | `/api/v1/admin/capabilities/import/openapi` | **目标且阻塞**：内核当前只支持 MCP `stdio/http`，须先补 OpenAPI 连接器适配与制品契约，未满足前管理端不得开放可点击入口 |
 | GET | `/api/v1/admin/capability-categories?appliesTo=` | 分类字典读面（仅 published；侧栏与表单选择器消费；2026-12-02 登记） |
 | GET | `/api/v1/admin/capability-categories/manage` | 字典维护读面（全量含 unpublished＋referenceCount；平台运营专属） |
@@ -1810,7 +1815,8 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | POST | `/api/v1/admin/capabilities/skills/import-zip` | 技能 zip 导入：multipart file＋category_code＋可选 icon_key；≤100MB、剥共同顶层包装目录、必含 frontmatter 开头 SKILL.md；建草稿工作区不建版本；`icon_key` 随导入一次写入。 |
 | GET/POST/PUT/DELETE | `/api/v1/admin/capabilities/{id}/draft/files…` | 草稿文件树/读/写/建/删；仅草稿态（published 须先 revert）；路径越界与扩展名白名单校验 |
 | POST | `/api/v1/admin/capabilities/{id}/draft/revert` | published→草稿基线：解最新 published 版本制品回工作区 |
-| POST | `/api/v1/admin/capabilities/{id}/draft/publish` | `version/changelog?`：读工作区→建包→扫描→签名→draft 版本→发布→清草稿；SemVer 严格递增；扫描/签名失败不清草稿 |
+| POST | `/api/v1/admin/capabilities/{id}/draft/publish` | `version/changelog?`：读工作区→建包→扫描→签名→draft 版本→发布→清草稿；SemVer 严格递增；扫描/签名失败不清草稿。**发布必填 frontmatter `description`（C4，2026-12-04 D4）**：与官方 LocalSkillLoader 同判据（name 与 description 缺一即跳过技能），缺任一复用 `CAPABILITY_SKILL_MD_INVALID`；空白创建模板生成非空 description 占位 |
+| GET | `/api/v1/admin/capabilities/{id}/versions/{v}/content` | **管理端内容读（C1，2026-12-04）**：响应与约束同 C2；`/api/v1/admin/**` 受 AdminAuthInterceptor 保护（仅平台运营） |
 | PUT | `/api/v1/admin/capabilities/{id}/info` | 编辑信息：仅能力级 `display_name/summary/category_code/icon_key`（icon_key 须命中注册表，D5）；身份锚点（capability_id/kind/publisher/manifest）禁改 |
 | DELETE | `/api/v1/admin/capabilities/{id}` | 能力删除（D3）：前置看**能力级 status**（draft/retired 可删、published 拒 409 `CAPABILITY_DELETE_STATE_INVALID`）并在 M3 能力行锁事务内重读；物理删＝版本行＋能力行＋制品＋草稿工作区；不触碰客户端已安装实体；写审计（元数据级）；制品清理失败逐项 warning（行已删、另行对账）。**当前不要求全部版本退役**（并发口径与待裁决见下） |
 | POST | `/api/v1/admin/capability-icons` | 图标上传（multipart image，D4）：png/jpg/svg；技术安全界（2026-12-02 口径化登记）：体积 1B–512KB、栅格单边 ≤1024px（SVG 矢量不设像素上限、体积同口径）、SVG 严格 XML/元素/属性白名单校验（禁 DOCTYPE/外部实体/script/style/image/foreignObject/a/animate/事件属性/style 属性/外部引用；以拒绝方式执行、不改写字节，R1）；校验通过→落 ArtifactStore icons/ 相对键＋注册 `business_capability_icon`→回 `icon_key`；非法拒 `CAPABILITY_ICON_UPLOAD_INVALID` |
@@ -1849,7 +1855,8 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 
 | 方法 | 路径 | 语义 |
 |---|---|---|
-| GET | `/v1/capabilities` | 本地安装清单（`business_capability_install` 视图：id/版本/origin/status/引用）；响应行新增 `enabled`，取自云端偏好 `enabled_capability_ids` 的本地缓存，云端不可达时仍可读 |
+| GET | `/v1/capabilities` | 本地安装清单（`business_capability_install` 视图：id/版本/origin/status/引用）；响应行新增 `enabled`，取自云端偏好 `enabled_capability_ids` 的本地缓存，云端不可达时仍可读；行增 `display_name` 与 `summary`（C8，2026-12-04：读安装目录清单 display_name 缺失回退 capability_id；summary 优先清单值，技能回退 SKILL.md frontmatter description，插件/连接器留空；与安装记录互校，读盘失败不阻断列表） |
+| GET | `/v1/capabilities/{id}/detail` | **已安装详情（C7，2026-12-04）**：display_name/summary/version/origin/installed_at＋入口文件内容（固定入口文件、大小上限、truncated）＋连接器凭证键态（键名/描述/是否必填/是否已配置，零凭证值）＋插件组件清单；内容一律读本地安装目录（制品不可变 ⇒ 本地≡云端），不依赖云端可达；渲染层经 preload `capabilities.detail`→主进程 IPC `capabilities:detail` 消费（C9，沿用能力桥票据口径） |
 | POST | `/v1/capabilities/install` | 发起安装 `{capability_id, version}`：经云端制品端点下载→`InstallerGuard` 三防校验→固定目录落位→operation 先持久化（§3.3.1/§3.3.3 状态机） |
 | POST | `/v1/capabilities/{id}/uninstall` | 卸载（§3.9；界面二次确认；内核校验引用影响面＋启用偏好失效收敛，2026-12-02） |
 | POST | `/v1/capabilities/{id}/enable` · `/disable` | 启停：写云端单源＋本地缓存（§3.11.1 契约）；装配变化下一轮生效（§3.2.1）；经官方公开面增量装配/撤销既有工作区副本兑现下一轮生效（D11） |
@@ -1879,6 +1886,42 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 - 验收 GWT（回指 US-CLI-36/37、需求 §8.5）：Given 声明凭证的 stdio 连接器已授权，When 装配并首轮调用，Then 经启动器 spawn 注入 env 成功调用且 `.mcp`/数据根/日志扫描零凭证明文；Given spawn 令牌已消费或过期，When 重放 spawn-env，Then 拒绝；Given 凭证轮换，When 推送新值，Then 旧令牌失效、stdio 进程重建后取新 env（下一轮生效）；Given 未授权，When 装配，Then 拒 `CONNECTOR_AUTHORIZATION_MISSING` 不静默。
 
 ---
+
+## 3.19 消息能力引用与本轮装配（US-CLI-37/39/41/71/98，2026-12-04）
+
+本节契约已实施（代码面与隔离库自检见 [实施交接](../reports/implementation-capability-assembly-task-monitor-2026-12.md)）；不改变 AgentScope 2.0.12、Electron/TS、Python/uv 或现有账号级启用真源。验收真源为 [客户端故事](client.md) 对应 GWT，取证见 [能力装配与任务监控调研](../reports/research-capability-assembly-task-monitor-2026-12.md)。
+
+### 3.19.1 引用范围与目录
+
+- `/` 是消息编辑入口，三类为技能、插件、连接器，不是市场导航或账号启停入口。引用只属于该消息对应的官方 `reply_id`；发送前用 `client_message_id` 关联，禁止另造 `run_id`。
+- 保留既有合格默认能力集合；显式引用表示本轮必须完成该项装配校验，技能必须加载正文，不表示其他默认能力被禁用。下一条消息不自动带上引用；resume/answer 延续原 `reply_id` 的装配快照，不按当前输入框或当前目录重新选项。
+- 目录读面复用安装记录、`capability.json`、`plugin.json`、启用偏好、组织策略和连接器凭证状态，不以市场列表（目前限 100 条）代替本机可用目录。设备级与账号级安装都覆盖；同 ID 按既有设备级优先规则取实体并校验记录与目录一致。
+- 新增只读 `GET /v1/capabilities/references?owner_type=draft|session&owner_id=…&space_id=…`：校验 owner/空间归属，返回安全候选 `capability_id/kind/display_name/summary/icon_key/version/origin/publisher?/selectable/unavailable_code?`；技能或组件运行名、磁盘路径、命令、URL 凭证与密钥不交 renderer。搜索和分类可在该安全目录内完成，不触发 MCP 业务调用。
+- 已安装但停用、缺授权、组件冲突的候选只读置灰并解释；未安装不作为候选，策略外不暴露。选中后到发送/起轮前均须重验；任何显式引用失效时阻止该次执行并保留草稿，不静默丢项继续回答。不影响普通目录读取、无关会话或内核启动。
+
+### 3.19.2 消息数据与编辑边界
+
+| 落点 | 目标契约 |
+|---|---|
+| send/edit-and-resend 的 `payload.content_parts` | 可选有序数组：文本项 `{type:"text",text}`；引用项 `{type:"capability",capability_id,kind}`，kind 仅 skill/plugin/connector；不接收客户端提供的路径、工具 schema、密钥或执行命令。未带此字段的普通文本消息不变。 |
+| `payload.text` | 保留既有正文通道；带 `content_parts` 时必须等于其全部文本项按原顺序拼接的正文，引用名称不混进正文真源；空白正文不能仅靠标签发送。内核按已解析名称生成模型侧可读引用提示，不能用这个提示替代真实装配。 |
+| `business_chat_dispatch.payload_json/payload_digest` | 有序 parts 与引用身份参与现有幂等摘要；同键异引用冲突。接受前校验结果和失败理由不得丢失；unknown 保留原命令只对账。 |
+| 官方用户 `Msg.metadata` | 沿用 `client_message_id`，加入安全 `content_parts` 与内核生成的 `capability_references` 展示快照（ID、类型、发送时名称、图标键、版本、组件引用关系）。只作为历史展示/追溯，不把历史 metadata 当成下一轮授权。 |
+| renderer 草稿 | 在现有 ChatWorkspace/useActiveChat 所有者内保存正文、parts、选中附件及发送状态；按账号＋owner 隔离，不新增消息 store。Sender 的词槽配置只用于初始化，变化回调取值，不把每次 onChange 返回数组重新灌回 slotConfig 导致重建光标。 |
+
+发送确认受理后只清理原 owner 的对应草稿；明确失败完整保留；unknown 锁定原发送意图供核对，禁止自动换键重试。会话切换不把标签带到另一会话；退出/切账号清内存草稿，未发送内容不新增磁盘持久化。历史展示与最新用户消息编辑均恢复 parts；编辑确认仍走既有截断重发锁与新幂等键，不在 renderer 乐观截断。
+
+### 3.19.3 官方装配与执行证据
+
+- **技能**：经公开 `LocalSkillLoader.list_skills()` / `LocalWorkspace.list_skills()` 取得真实 `Skill` 与 Markdown，按能力 ID 关联，校验后装入该 Agent 实例的官方 Toolkit。显式引用在首次模型推理前实际读取正文，经公开中间件上下文面交给模型，记录「已加载」；只是列出名称/描述不算加载。只读加载不执行技能脚本，技能后续动作仍为普通工具调用。恢复原轮重用固定版本与加载证据，不能改用同名新内容。
+- **插件**：复用 `PluginInstaller` 安装登记和 `plugin.json` 的 skills/connectors 组件声明、兼容版本与链接映射；组件实体仍从固定目录解析，不直接运行插件任意入口脚本。插件本体及所需组件分别通过安装、启用、策略、凭证门；共享组件按 ID＋解析版本去重，并保留父插件引用边。零可装配组件、缺件或冲突必须可解释，不把插件误报成「未安装技能」。安装/卸载/账号启停的现有三类识别缺口须在同一能力域内补通，不再把插件 ID 从启用缓存误删。
+- **连接器**：复用唯一 `ConnectorDirectory` → 官方 MCPClient → `ConnectorRuntime` 凭证注入；以真实 `list_tools` 与本轮 Toolkit schema 验证装配结果，不以 `add_mcp` 返回或进程启动即宣称工具可用。保留 http 运行时头与 stdio 一次性 spawn-env，不另建凭证路径。连接/工具发现失败显式报告，不自动调用业务工具测试「已使用」。
+- **实例隔离**：每个官方 Agent 实例的能力输入固定为本轮快照；用户引用不修改工作区/会话/账号的持久启停设置。续接时按 `reply_id` 回读原快照；当前凭证撤销、组织禁用及安全硬拒仍即时阻止新执行。不能通过全局 `add/remove` 的临时来回切换实现本轮引用。装配快照应含版本/摘要及工具到能力的映射；正在运行的实体更新/卸载必须避免让快照悄悄指向新版本，无法保留原实体时明确失败。
+- **同名**：展示名不是身份。官方 Toolkit 对同名 Skill 有后者覆盖行为，产品必须在进入 Toolkit 前确定唯一运行名并保存 `capability_id → 运行名` 映射（Skill 为公开 dataclass，可按其字段构造实例副本，不改安装文件）；不得依赖目录扫描顺序选择。同一连接器使用能力 ID 作为 MCP 名，保留工具真实命名映射，不能只按末尾工具名归因。
+- **实际调用证据**：`TOOL_CALL_START` 是模型生成请求，不是执行；`TOOL_RESULT_START` 在拒绝/参数错误路径也存在，仍不能单独证明执行。内部工具以官方 `on_acting` 进入真实工具执行链的持久记录为准，结果结合同 `tool_call_id` 的 ToolResponse/ToolResultBlock；拒绝留为「已拒绝，未执行」。外部执行须匹配已提交调用和已校验回投，不能以请求到达冒充远端成功。
+- 技能「已加载」与工具「已调用」是不同事实；插件显示已使用组件及其真实调用，不生成虚假的插件函数调用。已装配未使用是合法终态。所有真实执行保持原审批、计费和路径策略；严禁通过直接 `Toolkit.call_tool` 绕过普通工具权限检查。
+
+能力域新增错误码：`CAPABILITY_REFERENCE_INVALID`（parts/类型/身份非法，422）、`CAPABILITY_REFERENCE_UNAVAILABLE`（停用、零组件、组件缺件/冲突或发送后状态变化，409，安全 detail 指明引用与原因）、`CAPABILITY_ASSEMBLY_FAILED`（本轮目录解析/工具发现/技能加载失败，执行前阻断并记录失败项）。未安装、策略拒绝、连接器缺授权复用已有 `CAPABILITY_NOT_INSTALLED`、`CAPABILITY_POLICY_DENIED`、`CONNECTOR_AUTHORIZATION_MISSING` 等码，不输出原始异常、目录或凭证值。
 
 # 4. 专家与专家团实时同步
 
@@ -3201,20 +3244,20 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 | 方法 | 路径 | 语义 |
 |---|---|---|
-| POST | `/v1/chat/send` | 单次幂等发送：`{client_message_id, owner_type, owner_id, payload{text, space_id?, model_id, attachment_ids[], permission_mode?}}`（`permission_mode` 2026-12-01 整改轮登记：仅新会话生效，`ensure_session` 后落官方会话档，缺省 `accept_edits`）；内核在同一命令内完成幂等检查（同 ID 同摘要返回既有状态、异摘要 409 `CHAT_DISPATCH_CONFLICT`）、草稿建会话（确定性 workspace_id 可恢复）、附件 owner 迁移、官方 `/chat/` 与状态落库；超时落 `unknown`，不自动重发 |
+| POST | `/v1/chat/send` | 单次幂等发送：`{client_message_id, owner_type, owner_id, payload{text, content_parts?, space_id?, model_id, attachment_ids[], permission_mode?}}`（`permission_mode` 2026-12-01 整改轮登记：仅新会话生效，`ensure_session` 后落官方会话档，缺省 `accept_edits`）；内核在同一命令内完成幂等检查（同 ID 同摘要返回既有状态、异摘要 409 `CHAT_DISPATCH_CONFLICT`）、草稿建会话（确定性 workspace_id 可恢复）、附件 owner 迁移、官方 `/chat/` 与状态落库；超时落 `unknown`，不自动重发 |
 | PATCH | `/v1/chat/{session_id}/permission-mode` | 切换交互会话权限档（2026-12-01 整改轮登记）：请求体 `{permission_mode}`，值域 `default/accept_edits/bypass`（`explore/dont_ask` 不上 UI；`bypass` 仅此路由放行，见 §8.5 L4）；无 owner 绑定 409 `SPACE_SESSION_UNBOUND`；运行中官方 409 透传；成功返回 `{permission_mode}` |
 | GET | `/v1/chat/dispatches/{client_message_id}` | 查询发送/编辑重发状态（DispatchView：owner/operation/target/anchor/status/session/agent/bind/queue/reply/error_code） |
 | POST | `/v1/chat/dispatches/{client_message_id}/reconcile` | 核对官方 queue/history 与截断进度；确认官方未接收才恢复发送，不盲目重发；无法确认保持 `unknown` |
 | GET | `/v1/chat/owners/{owner_type}/{owner_id}/dispatches/pending` | 重启后核对未完成发送/编辑（prepared/dispatching/unknown 清单） |
-| POST | `/v1/chat/{session_id}/messages/{message_id}/edit-and-resend` | 编辑截断重发（术语表 A.2.4）：校验后获取产品 edit lock＋官方 session run lock（TTL 600 秒），截断目标用户消息及后续上下文，以新官方轮重新发送；`unknown` 只显式 reconcile，不自动重试 |
-| GET | `/v1/chat/{session_id}/snapshot` | 官方历史＋`event_cursor`＋官方 status＋当前轮＋附件＋model_id＋`active_edit` 编辑恢复状态；model_id 为产品模型 ID（BYOK 按会话凭据反查恢复 `byok:<id>`，其余为官方模型名）；与 edit lock 同锁，编辑期间返回稳定快照、不返回半截断历史 |
+| POST | `/v1/chat/{session_id}/messages/{message_id}/edit-and-resend` | payload 的 `content_parts` 与 send 同规则（§3.19），编辑时恢复引用、发送前重验；编辑截断重发（术语表 A.2.4）：校验后获取产品 edit lock＋官方 session run lock（TTL 600 秒），截断目标用户消息及后续上下文，以新官方轮重新发送；`unknown` 只显式 reconcile，不自动重试 |
+| GET | `/v1/chat/{session_id}/snapshot` | 官方历史＋`event_cursor`＋官方 status＋当前轮＋附件＋model_id＋`active_edit` 编辑恢复状态；目标增补消息能力引用与当前/最近轮 `monitor/local_version`（§3.19/§8.16，终态也返回）；model_id 为产品模型 ID（BYOK 按会话凭据反查恢复 `byok:<id>`，其余为官方模型名）；与 edit lock 同锁，编辑期间返回稳定快照、不返回半截断历史 |
 | GET | `/v1/chat/sessions` | 官方会话列表与内核空间/绑定/归档/删除阻塞原因聚合（侧栏数据半边）；会话项带本地 `delete_block_reason=in_flight/editing/settling/null`，空间项带 `session_count` |
-| GET | `/v1/chat/{session_id}/history` | 官方历史分页（参数 `before/limit`）；编辑锁内返回 409 `CHAT_EDIT_CONFLICT`（不返回半截断历史）；官方不可达 502 |
+| GET | `/v1/chat/{session_id}/history` | 官方历史分页（参数 `before/limit`）；目标增补该页消息能力引用与相关轮 `monitor/local_version`（§8.16）；编辑锁内返回 409 `CHAT_EDIT_CONFLICT`（不返回半截断历史）；官方不可达 502 |
 | PATCH | `/v1/sessions/{session_id}/model` | 会话中切换模型：按 `model_id` 解析配置并切官方会话模型（US-CLI-29：官方 PATCH 整对象替换——类型/凭证引用/模型/参数四字段全量；409/422 分支语义见 §9.3） |
 | POST | `/v1/chat/{session_id}/resume` | 多工具原子 resume：先原子校验全部决定（ID 集合＋request digest＋官方工具快照），再获取云端执行容量，最后调官方 `/chat/`；判重只依据官方持久状态，不读内存 replay log |
 | POST | `/v1/chat/{session_id}/answer` | AskUser 问答原子回投（2026-12-01 五轮反馈登记，编排见聊天窗口设计 §10.6）：请求体 `{agent_id, reply_id, answers:[{question, selected[], other?}]}`（extra=forbid，422 由 `_parse` 统一）；per-session 锁→官方 status/history 全量→收集尾部 `state=submitted` 且 `name=="AskUser"` 的 tool_calls→整包校验（ID 集合＋question 集合与官方 `AskUserParams` 一致）→云端准入（复用 resume `_acquire_running`）→`ExternalExecutionResultEvent`（`execution_results` 携 `AskUserMetadata` 形状 metadata）→官方 `/chat/`（send/resume/answer 三入口统一带 `client_builtin_tools=["AskUser"]`）→`transition(RESUMED)`；失败重读 applied 分类复用 resume 形制；体态六态同 resume、HTTP 恒 200 |
 | POST | `/v1/chat/{session_id}/interrupt` | 官方 interrupt＋统一封账（`RoundCloseCoordinator`；已产生 usage 结算收尾 `finished_reason='interrupted'`；竞态 reply_id 幂等不重复结算，US-CLI-53） |
-| GET | `/v1/chat/{session_id}/rounds/{reply_id}` | 内核聚合轮读：校验 session 归属；nonbillable/admission_rejected 直接返回本地，batch yes 调云端轮读（§5.5.2 协议登记），unknown 返回 syncing（本地 batch yes 而云端 404 时报 syncing/error，不改判 nonbillable） |
+| GET | `/v1/chat/{session_id}/rounds/{reply_id}` | 内核聚合轮读：校验 session 归属；目标增补本地 `monitor/local_version`（§8.16，云端账务读失败不得伪造或清空本地监控）；nonbillable/admission_rejected 直接返回本地，batch yes 调云端轮读（§5.5.2 协议登记），unknown 返回 syncing（本地 batch yes 而云端 404 时报 syncing/error，不改判 nonbillable） |
 | POST/DELETE | `/v1/chat/attachments` · `/v1/chat/attachments/{id}` | 附件登记/移除（引用式落点：main `realpath+lstat` 归一；目录/指向目录的 symlink 返回 `directory_detected` 引导绑定空间；渲染层只收 attachment_id 与安全元数据，路径不出内核/main） |
 | GET | `/v1/chat/owners/{owner_type}/{owner_id}/attachments` | owner 附件清单（活跃引用上限 50，§11.6） |
 | POST | `/v1/chat/attachments/{id}/validate` | 重验存在性/文件身份/路径策略（身份变化置 stale，权限变化置 ask/denied） |
@@ -3249,6 +3292,53 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 - **交互**：任务和空间统一普通危险确认弹窗，不输入名称；入口＝侧栏任务/空间菜单＋设置「归档」页；侧栏删除置灰用本地投影 `delete_block_reason`（§8.14）；删除当前打开任务时关闭 relay、中止传输、清空 store 并回到草稿。
 
 ---
+
+## 8.16 当前任务监控与资源归属（US-CLI-53/59/60/71/87，2026-12-04）
+
+本节数据与行为已实施（代码面与隔离库自检见 [实施交接](../reports/implementation-capability-assembly-task-monitor-2026-12.md)；真实账号库升级仍待备份授权）。监控是官方执行与本地证据的投影，不承担调度、不新增前端 store/事件总线/鉴权或策略配置。
+
+### 8.16.1 唯一归属与持久化
+
+- 归属链为账号 → `session_id` → `client_message_id` → 官方 `reply_id` → `tool_call_id`/任务 ID/资源 ID。不得以「当前页面」「最后一条消息」猜迟到事件所属轮。产品 `chat_dispatch_started` 建立幂等键与轮 ID 映射；没有映射的证据先留在其真实归属下，不塞入另一轮。
+- `business_pending_reply` 增加可空 `monitor_json TEXT`，仅存本轮监控快照；复用该行 `local_version` 的事务递增/CAS，不设新业务执行状态机。内容为 `{schema_version:1, capability_references[], capabilities[], tasks[], resources[], summary, coverage}`。`summary` 为 `{message_id,block_ids[],kind:"model_final"}` 或 null，正文仍取官方历史，不另存一份模型回答。
+- 能力项保留 ID、类型、名称/图标键/版本/摘要快照、组件关系、可用工具映射及装配结果。调用证据单独按 `tool_call_id` 保存 `requested/awaiting_permission/invoked/succeeded/failed/denied/interrupted`，并保留 `executed` 布尔证据；不能用单一「已使用」覆盖失败或未执行。技能加载记录含实际加载版本和摘要，且不自动算成业务工具调用。
+- 任务项为官方 Task 的安全投影（ID、名称、pending/in_progress/completed、依赖），另保留本轮首次出现/实际更新证据。官方 `tasks_context` 跨轮留存，本轮只收本轮创建或更新的任务；之前的任务被本轮继续更新时标记「沿用计划」，不复制所有旧完成项当成本轮进度。只读 TaskList 不等于重新执行整份计划。
+- 资源项为 `{resource_id,role:source|output,origin:upload|file_read|web_fetch|tool_output,attachment_id?,url?,title,change?,evidence[]}`。每条 evidence 含 `reply_id`、消息/块或 `tool_call_id`、事实类型与结果状态；本地文件定位复用附件登记表，不在 renderer 或监控事件暴露绝对路径。URL 仅保留可安全展示/打开的 http/https 地址，去除用户信息、敏感查询值，无法安全表达则只展示标题并禁打开。
+- 本地文件/目录继续用 `business_chat_attachment` 与 `business_attachment_grant`：登记表补 `registration_origin=upload|tool`（缺省 upload）与 `entry_kind=file|directory`（缺省 file）。用户选择/拖拽目录仍只引导绑定空间；仅有已核验工具证据的目录可登记为 tool/directory。目录不走 read_attachment 的 text/data 或 HTML 预览，不伪造大小，系统打开同样须校验根与单次授权。上传额度 50 项只约束 upload；工具登记不得自动进入输入框待发送附件或随下条消息再发。
+- 上述三列登记为账号本地库 `user_version=3` 增量；经既有 `db.py`/本地 schema 管线只加列、不重建、不自动清库，v2 升级不重放旧迁移。实施自检仅在显式隔离的 `UWORK_DATA_ROOT` 验证；真实账号库升级仍须既有备份授权流程。旧轮 `monitor_json=null` 表示「历史未记录」，不伪造完整监控；可由已持久化官方调用/结果补建有证据部分，并标明覆盖不完整。
+
+### 8.16.2 事件与快照流程
+
+1. 发送预校验后持久化原命令，官方 REPLY_START 后关联 dispatch/pending；首次模型调用前完成 §3.19 装配并记录结果。装配失败使本轮显式失败，不另开隐藏轮，不停整个内核。
+2. 计划复用官方 TaskCreate/TaskUpdate 与 `agent.state.tasks_context`。官方 `StateChangeMiddleware` 已发 `CUSTOM:state_updated`，但值含 `permission_context`，且无 `reply_id`，不能整包开白名单后绑定当前可见轮。产品薄中间件从官方状态与调用上下文提取本轮安全投影，官方 state_updated 只作为同会话失效刷新提示；不新造计划工具或重复维护计划真源。
+3. 内部实际执行与结果经公开 `on_acting` 观测；外部回投及后台卸载须从官方已校验结果/持久历史补齐，不只盯 UI 当前连接。每个有变化的监控快照先提交本地事务，再用**现有官方总线**发布 `CustomEvent(name="chat_monitor_updated", value={session_id,reply_id,local_version,monitor})`；main 显式字段白名单安全投影后仍走唯一 `chat:event`。不得把任意工具 metadata 原样投递。
+4. 扩充现有 `/v1/chat/{session_id}/snapshot`、`history` 与 `rounds/{reply_id}` 的读响应，带对应轮的 `monitor` 与 `local_version`（包含终态轮）。快照失败保留已有内容并提示待核对；不能以空态掩盖失败。history 分页只附该页相关轮，不全量拉整个工作空间。
+5. `useActiveChat` 同一 store 内按会话/轮持有监控投影；面板只派生，不自行订阅另一条 SSE。相同 `local_version` 幂等，较旧版本丢弃；工具/资源按稳定 ID 去重。现有 `event_id` 包含 `stream_id/seq`，只能处理代际内投递身份，不能用它跨重连去重业务事实。业务快照版本与官方 cursor 是不同轴，二者都要校验。
+6. 断线与切换复用「关旧代际 → 快照＋cursor → 新代际挂流」；监控事务可能与官方历史游标有时间差，重连后再读目标轮快照收敛，终态同样补读一次。重连追溯粒度为快照级 event_cursor（钉版官方 live 流不发逐事件 SSE id，主进程不做死透传）；不能靠本地 seq 推算丢失事件。A 的异步返回只更新 A，切账号清所有活动引用。
+7. `RoundCloseCoordinator`/`RoundRecoveryService` 仍决定轮终态；完成、失败、打断、拒绝均保留已确认资料及能力证据。终态不自动把 pending 计划项改成完成；允许补齐迟到的已发生结果，但不得从终态恢复执行或增长无证据进度。截断重发清理被截断轮的监控/资源关联，永久删除随既有会话清理，不删用户文件。
+
+### 8.16.3 资源证据与安全
+
+| 情形 | 可登记事实 | 不得推断 |
+|---|---|---|
+| 上传附件 | 原消息受理后的 `attachment_ref` → 本轮来源「已提供」；成功 read_attachment text/data 后转「已读取」 | 选择到草稿即算已读取；把全会话附件自动归本轮 |
+| Read / read_attachment | 成功结果＋经过现有策略核验的文件身份 → 来源；metadata-only 仅表示查看元数据 | 读取文件即输出产物；Grep/Glob 列举名称即已读取正文 |
+| Write / Edit | 成功调用＋写后存在性/身份核验 → 输出（写入或修改）；本轮首次存在前后的事实区分新建/覆盖，不以 Write 名字等同新建 | 工具失败或只声明将要写入即显示成功 |
+| 网站获取/爬取 | 已知工具的机器可读成功结果，含实际获取 URL/标题/获取状态并关联工具调用 → 网页来源 | 从回复 Markdown、参数中的 URL 或搜索候选列表推定网站已读取 |
+| MCP/脚本文件或目录产物 | 工具明确返回的结构化交付记录＋实际落盘/存在性与安全核验；目录仅登记已声明且核验的目录 | 从任意 stdout 提取路径、全盘监听变更、递归罗列工作空间冒充产物 |
+
+官方 `ToolChunk/ToolResponse.metadata` 可以承载产品观测元数据，但 AgentScope 2.0.12 的 MCPTool 最终转换并不原样保留所有上游 `structured_content/_meta`；有文本时还不会把 structured_content 追加为 JSON 文本。因此首发适配必须基于**实际能穿透该钉版官方转换的内容**（如工具返回 TextBlock 中有明确 JSON schema 的资料记录）及真实工具语义，不能只规定上游写 `_meta` 就宣称打通。建议产品归一记录形状为 `{role,kind:file|directory|website,target,title?,action:read|write|modify|return,success}`，由内核已知工具适配代码产出，未通过 schema 或事实校验的一律不入已确认列表。无可核验记录时 `coverage` 明示对应工具未提供资料记录，不影响真实工具结果本身；不新增供模型自报成功的通用「登记产物」工具，也不引入配置式字段映射平台。
+
+标准 MCP 首发适配走钉版真实转换：`EmbeddedResource(TextResourceContents)` 的网页正文转为 TextBlock JSON（`uri/text/mime_type`），成功获取后才登记来源；文件/目录 `ResourceLink` 转为 DataBlock URLSource，`file:` URI 经专用解码后核验实体，目录要求 `inode/directory`。Toolkit 会拼接相邻文本块；仅整段可连续解析的 JSON 文档可被结构化适配，不在自由文本中搜路径。普通路径不做 URL 解码，`file:` URI 仅按 URI 规则解码一次；其余结果明示覆盖不足。
+
+去重在同一轮、同一角色内按附件实体/规范化 URL 聚合，保留全部证据；路径与 URL 不混用规范化规则，文件名中的 `%/#` 不作 URL 解码，符号链接目标须实路径复验。来源与产物可指向同一文件，二者角色不互斥。打开动作复用附件授权与 `uwork-preview`/系统打开；主进程以资源归属解析安全 ID，不能接收任意路径。网页仅点击后复用 `chat:openExternal`，来源面限定 http/https，不自动预览联网或带密钥查询。读取/打开失败仅影响该项，禁止全局错误页。
+
+### 8.16.4 界面与组件方向
+
+- 现有 `Chat.tsx` 的聊天工作台内承载唯一右侧监控视图；取证版本尚无独立右侧面板组件，不把计划中的 UI 声称为已实现。只补薄展示组件和布局，复用 ChatView 执行链、顶栏、品牌 token、图标与现有权限卡。
+- 五区为进展、总结、输出产物、资料来源、本轮能力；默认当前/最近轮，历史选择不影响执行。无数据给各区诚实空态，加载和失败独立。无需新增百分比进度条；官方 MCP progress/total 只有当二者真实有效且同一工具时才可显示该工具的局部进度，不外推整轮完成率。
+- Sender 采用已装 2.10.0 的 `slotConfig` tag/custom ＋ `ref.insert/getValue/clear`；不采用只能承载单一前置项的 `skill` 来模拟多能力混排，不另建富文本编辑器。分类浮层复用官方 AntD 组件：Suggestion 的本版实现为 Cascader，上下/左右是级联导航且无 Tab 完成，不假定原生满足横向三类；用官方 Popover/Tabs/List 组合承载最薄触发/键盘逻辑，不同时叠两套键盘控制器。
+- 输出文件优先用已装 FileCard（name/byte/icon/onClick），目录先用同一紧凑资源行与文件夹图标；Sources（items/onClick）只收已校验资料，均经安全打开桥，不让组件默认 href 直通。Folder 是树＋预览组件，不是产物发现器，不为单个输出目录引入全量文件树。XMarkdown 复用现有净化渲染，模型总结不升级成系统核验结论。
 
 # 9. 模型偏好
 

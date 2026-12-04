@@ -497,12 +497,14 @@ html[data-uw-font-size="large"] .uw-chat {
   display: none;
 }
 /* 停靠区与聊天主卡同表面融合（2026-12-05 走查裁定）：两区贴边，仅以 1px 分割线分界；
-   主卡右缘让出边框与圆角，停靠区左缘同档让位；全屏态除外（独占整窗仍为独立圆角卡） */
+   主卡右缘让出边框与圆角，停靠区左缘同档让位；两侧同为无投影（同卡融合，投影不跨分割线）；
+   全屏态除外（独占整窗仍为独立圆角卡） */
 .uw-app-dock[data-dock="open"]:not(.is-fullscreen) .uw-main {
   margin-right: 0;
   border-right: none;
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
+  box-shadow: none;
 }
 /* 停靠区表面：同配方底色；贴边侧（左）无圆角无外边距，左缘 1px 分割线承接分界；
    宽度上限＝窗口宽扣除侧栏 232、聊天卡最小宽 520 与卡缘 16（与 store 拖宽上限同口径） */
@@ -1412,9 +1414,9 @@ html[data-uw-font-size="large"] .uw-chat {
   }
 }
 
-/* 当前任务监控（US-CLI-71；2026-12-05 走查对齐 WorkDeck 贴边融合变体）：
+/* 当前任务监控（US-CLI-71；2026-12-05 走查对齐 WorkDeck）：
    停靠区收起＝聊天卡内右栏满高贴右缘、方角、无分割线、背景随画布（不浮、不盖发送框）；
-   停靠区展开时由渲染条件隐藏。 */
+   停靠区展开＝自动收起，用户再展开时走浮窗变体（见下）。 */
 .uw-chat-main {
   flex: 1;
   min-width: 0;
@@ -1438,6 +1440,19 @@ html[data-uw-font-size="large"] .uw-chat {
   display: flex;
   flex-direction: column;
   gap: var(--uw-space-2);
+}
+/* 停靠区展开＝浮窗变体（WorkDeck 口径）：悬浮于消息区右上、不收窄对话列、
+   高度上限为聊天区一半；投影承担层级，展开默认由 Chat 自动收起 */
+.uw-app-dock[data-dock="open"] .uw-monitor {
+  position: absolute;
+  top: var(--uw-space-2);
+  right: 16px;
+  width: min(300px, calc(100% - 24px));
+  max-height: 50%;
+  z-index: 30;
+  border-radius: var(--uw-radius-lg);
+  background: var(--uw-bg-container);
+  box-shadow: var(--uw-shadow-md);
 }
 .uw-monitor-head {
   display: flex;

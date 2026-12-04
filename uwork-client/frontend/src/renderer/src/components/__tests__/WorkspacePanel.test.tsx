@@ -199,7 +199,7 @@ describe("停靠区与聊天主卡融合（样式契约）", () => {
     expect(full).toContain("box-shadow: var(--uw-shadow-md)");
   });
 
-  it("最小宽与监控形态契约：聊天卡 520／内容列 480／停靠上限留足保底；监控贴边融合且无浮窗变体", () => {
+  it("最小宽与监控形态契约：聊天卡 520／内容列 480／停靠上限留足保底；监控贴边融合＋停靠展开浮窗", () => {
     expect(css).toMatch(/\.uw-chat-col \{[^}]*min-width: 480px/s);
     expect(css).toMatch(/\.uw-dock-surface \{[^}]*max-width: min\(70vw, calc\(100vw - 232px - 520px - 16px\)\)/s);
     const monitor = css.match(/\.uw-monitor \{[^}]*\}/s)?.[0] ?? "";
@@ -207,8 +207,14 @@ describe("停靠区与聊天主卡融合（样式契约）", () => {
     expect(monitor).toContain("align-self: stretch");
     expect(monitor).not.toContain("border-radius");
     expect(monitor).not.toContain("box-shadow");
-    // 停靠区展开时监控由渲染条件隐藏，不再保留浮窗变体
-    expect(css).not.toContain('.uw-app-dock[data-dock="open"] .uw-monitor');
+    // 停靠区展开：浮窗变体（absolute、不收窄对话列、高度上限一半）
+    const float = css.match(/\.uw-app-dock\[data-dock="open"\] \.uw-monitor \{[^}]*\}/s)?.[0] ?? "";
+    expect(float).toContain("position: absolute");
+    expect(float).toContain("max-height: 50%");
+    // 同卡融合时两侧同无投影
+    expect(css).toMatch(
+      /\.uw-app-dock\[data-dock="open"\]:not\(\.is-fullscreen\) \.uw-main \{[^}]*box-shadow: none/s,
+    );
     // 任务监控开关不自带 auto 外边距（与停靠开关成组靠右）
     expect(css).not.toMatch(/\.uw-monitor-toggle \{[^}]*margin-left: auto/s);
     expect(css).toMatch(/\.uw-monitor-toggle\.is-active[^{]*\{[^}]*background: var\(--uw-selected-bg\)/s);

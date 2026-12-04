@@ -643,11 +643,37 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       if (Array.isArray(pageRounds)) chat.mergeMonitors(pageRounds);
       setHasMore(page.hasMore);
       if (page.messages.length > 0) {
-        // 幂等前插：滚动事件可能在 store 提交前带旧游标重复触发，按 message_id 去重防重页
+        // 幂等前插＋同轴归一：本地乐观行（local_/placeholder_ 前缀）与官方行 ID 不同轴，
+        // 同 role+client_message_id 的官方行只回填官方 message_id（不新增气泡、不换本地块——
+        // 历史页不带附件登记元数据，整体替换会丢附件条），游标随之推进到官方 ID；
+        // 其余更早消息按 message_id 去重前插
         chat.setMessages((prev) => {
+          const optimisticIndex = new Map<string, number>();
+          prev.forEach((info, index) => {
+            const id = info.message.message_id;
+            const cmid = info.message.client_message_id;
+            if (cmid === undefined) return;
+            if (!id.startsWith("local_") && !id.startsWith("placeholder_")) return;
+            optimisticIndex.set(`${info.message.role}:${cmid}`, index);
+          });
           const known = new Set(prev.map((info) => info.message.message_id));
-          const fresh = page.messages.filter((info) => !known.has(info.message.message_id));
-          return [...fresh, ...prev];
+          const next = [...prev];
+          const fresh: typeof page.messages = [];
+          for (const info of page.messages) {
+            const cmid = info.message.client_message_id;
+            const twin = cmid === undefined ? undefined : optimisticIndex.get(`${info.message.role}:${cmid}`);
+            if (twin !== undefined) {
+              const local = next[twin];
+              next[twin] = {
+                ...local,
+                id: info.message.message_id,
+                message: { ...local.message, message_id: info.message.message_id },
+              };
+              continue;
+            }
+            if (!known.has(info.message.message_id)) fresh.push(info);
+          }
+          return [...fresh, ...next];
         });
       } else {
         anchorRef.current = null; // 空页放弃锚定，防陈旧基准误校正
@@ -800,6 +826,15 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
 
   const { openAttachmentTab, dockHidden, setDockHidden, setSpaceId: setDockSpaceId } = useAttachmentPanel();
 
+  // 停靠区展开即自动收起任务监控（横向让位，WorkDeck 口径）；收起后解除钉住回默认展开。
+  // 只在开合跳变时生效，用户显式开合优先于该默认。
+  const dockHiddenRef = useRef(dockHidden);
+  useEffect(() => {
+    if (dockHiddenRef.current === dockHidden) return;
+    dockHiddenRef.current = dockHidden;
+    setMonitorOpen(dockHidden);
+  }, [dockHidden]);
+
   // 停靠区工作区文件面板跟随当前会话绑定空间（离开聊天页清空）
   useEffect(() => {
     setDockSpaceId(effectiveSpaceId);
@@ -948,16 +983,14 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
           {waitingAdmission && savedDecisions !== null && (
             <Button size="small" onClick={retryAdmission}>重试</Button>
           )}
-{dockHidden && (
-            <Button
-              size="small" type="text"
-              className={`uw-monitor-toggle${monitorOpen ? " is-active" : ""}`}
-              aria-label={monitorOpen ? "收起任务监控" : "展开任务监控"}
-              aria-pressed={monitorOpen}
-              icon={<IconTaskMonitor />}
-              onClick={() => setMonitorOpen((open) => !open)}
-            />
-          )}
+<Button
+            size="small" type="text"
+            className={`uw-monitor-toggle${monitorOpen ? " is-active" : ""}`}
+            aria-label={monitorOpen ? "收起任务监控" : "展开任务监控"}
+            aria-pressed={monitorOpen}
+            icon={<IconTaskMonitor />}
+            onClick={() => setMonitorOpen((open) => !open)}
+          />
           {dockToggleNode}
         </div>
       )}
@@ -1011,7 +1044,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
         )}
         {!emptyDraft && (askSlotNode ?? composerNode)}
         </div>
-        {monitorOpen && dockHidden && !emptyDraft && (
+        {monitorOpen && !emptyDraft && (
           <TaskMonitorPanel
             rounds={monitorRounds}
             selectedReplyId={monitorReplyId}

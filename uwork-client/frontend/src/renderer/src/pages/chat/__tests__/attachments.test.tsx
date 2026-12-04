@@ -170,7 +170,7 @@ describe("AttachmentPanel", () => {
 
   it("系统打开为下拉：系统默认应用走 openSystem，在访达中显示走 showInFolder", async () => {
     const bridge = stubBridge();
-    render(<AttachmentPanel attachment={view()} onClose={vi.fn()} width={520} onWidthChange={vi.fn()} />);
+    render(<AttachmentPanel attachment={view()} />);
     await waitFor(() => {
       expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
     });

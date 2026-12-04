@@ -33,7 +33,6 @@
 
 | 文件 | 类型 | 内容 |
 |---|---|---|
-| [research-org-onboarding-2026-11.md](../reports/research-org-onboarding-2026-11.md) | 调研报告 | 2026-11-07 调研轮：自助创建组织防滥用业界对照（17 产品带源：协作办公/开发者云平台/国内 AI Agent 平台）与本平台威胁建模；**§9 裁定记录：参考 Qoder/WorkBuddy 改判=付费前置建团（免费空组织路径移除），数量/频率限制不引入；US-ENT-15/16、软件设计 §7.4.7/§7.8/§5.3、架构 §12、US-PLT-15 观测已同步** |
 | [research-self-evolution-local-kb-2026-11.md](../reports/research-self-evolution-local-kb-2026-11.md) | 调研报告 | 2026-11-10 调研轮：Agent 自进化与个人本地知识库证据级调研（AgentScope 2.0.11 源码核证 + AgentEvolver/ReMe/Trinity-RFT 生态 + Cherry Studio v2/AnythingLLM 源码对照）；核心结论：自进化 MVP 载体=现行 ReMe 链（补 dream 显式触发），权重级训练不适用；本地知识库有全官方承载（Qdrant path+Ollama，原文件/索引本地保存；Ollama+无云重排+本地解析的建库/检索零外网，授权云嵌入/重排可传必要片段），嵌入模型建库锁定为三方一致铁律，双源检索=多库句柄+必配 rerank；**已裁定（2026-11-10）：Q-1~Q-4 落点见 §5.4，采纳 US-CLI-75/76** |
 | [research-scenario-focus-2026-11.md](../reports/research-scenario-focus-2026-11.md) | 战略调研 | 2026-11-13 场景聚焦对照评估（v2.1 同日两轮修订）：**主聚焦=政务文档整理**（S1b 主攻、S1a 暂不进入、S1c 顺带承接）；私有化澄清为**同栈双部署**（非版本分叉、不动 overview §5）；文档产出属技能包/知识包层（非连接器）；信创观察位待环境摸底。定位已回写 overview §1；插件版本范围见 US-CLI-77/78 |
 | [research-ocr-tech-2026-11.md](../reports/research-ocr-tech-2026-11.md) | 技术调研 | 2026-11-13 OCR/扫描件结构化抽取技术调研：**已收敛并裁定（§5.3）**——主路径=MinerU（官方仓库 LICENSE.md 核实：MinerU 开源许可证，Apache 2.0 基底+附加条款，**非 AGPL**，旧口径已更正）；挂载=连接器（官方 MCP Server 打包）+场景包插件组件+双栈各一套 Docker 工具容器；**端侧 OCR 完全不做**（Q-OCR-1）。后续：MinerU 验收基线测试、OCR 已随场景包落 P1、GA 后版本位、容器进部署清单；**§3.1 PaddleOCR×MinerU 深度对比——MinerU 裁定维持（平台层抗模型层月度迭代），PaddleOCR 升为技术对等备选（官方 MCP 已有、Apache 2.0 无附加条款），切换触发器=HO-2 政务样本显著落后或署名义务不过法务** |

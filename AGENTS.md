@@ -40,12 +40,12 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 | 需求 | docs/design/ overview.md＋三端故事（client/enterprise/platform.md） | REQ 判据真源＝三端故事 Given/When/Then；改需求只改故事正文；测试用例回指 REQ/US 编号 |
 | 设计 | docs/design/ architecture/software-design/client-ui/console-ui.md | 表、字段、状态机、接口、错误码唯一登记＝software-design.md；架构决策（ADR）在 architecture.md；界面规格在两份 ui 文档；派生 html 只是视图 |
 | 计划 | docs/plans/ | 实施总纲与阶段/战役计划；设计与计划不混置 |
-| 调研 | docs/reports/ research-* | 支撑裁定的证据与建议；裁定拍板后回写需求/设计正典，报告本身不回改 |
-| 过程报告 | **不入库**，放 artifacts/reports/（已 gitignore） | 测试、验收、审核的过程证据；不是当前需求、设计或完成状态的替代来源；历史件见 git 历史 |
+| 调研 | docs/reports/ research-* | 支撑裁定的证据与建议；裁定拍板后回写需求/设计正典，报告本身不回改。仅长期基线类（战略/选型/钉版/架构裁定）保留入库；战役类调研裁定回写后随任务清理 |
+| 过程报告 | **不入库**；任务期间放 tmp/（已 gitignore），任务结束即清理 | 测试、验收、审核的过程证据；不是当前需求、设计或完成状态的替代来源，不长期留存 |
 
 入库边界与回写纪律：
 
-- **design/ 只留无日期正典**。带日期的战役文档（需求/设计草案）裁定与登记回写正典后删除（git 历史可追），不叠加平行修订稿；**reports/ 只留 research-* 调研报告**，过程报告与测试证据（日志、截图、会话转储）不入库，放 artifacts/（已 gitignore）；报告引用证据用文字描述，不链接仓外文件（GUARDRAIL-21 扫描）。仓外取证底稿不是交付文档集。
+- **design/ 只留无日期正典**。带日期的战役文档（需求/设计草案）裁定与登记回写正典后删除（git 历史可追），不叠加平行修订稿；**reports/ 只留长期基线类 research-* 调研报告**。**过程产物有生命周期**：过程报告与测试证据（日志、截图、会话转储）任务期间放 tmp/（已 gitignore），任务结束即清理，不入库、不长期留存；报告引用证据用文字描述，不链接仓外文件（GUARDRAIL-21 扫描）。仓外取证底稿不是交付文档集。
 - 新增表/字段/接口/错误码**先登记 software-design 再实现**，不在代码或别处平行定义。
 - 修改当前口径直接回写需求与设计正文；历史报告只是当时证据，不作为当前依据。
 - 新术语先登记 docs/design/glossary.md 再使用；禁用词清单见其 A.5，全文零命中。

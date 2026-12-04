@@ -15,7 +15,7 @@ if (!token) {
   console.error("CONSOLE_OPS_TOKEN 未设置：运营端审计需要显式本地运营令牌（不静默跳过）。");
   process.exit(2);
 }
-const outDir = path.resolve(root, "docs/reports/assets/console-ui-systematic-remediation-2026-11");
+const outDir = path.resolve(root, "tmp/console-ui-audit");
 const chromeBin = process.env.CHROME_BIN ?? [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/Applications/Chromium.app/Contents/MacOS/Chromium",

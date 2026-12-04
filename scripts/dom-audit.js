@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const frontend = path.join(root, "uwork-client/frontend");
 const targetUrl = process.env.CLIENT_UI_AUDIT_URL ?? "http://127.0.0.1:5199";
-const outDir = path.resolve(root, process.env.CLIENT_UI_AUDIT_OUT ?? "docs/reports/assets/client-ui-systematic-remediation-2026-11");
+const outDir = path.resolve(root, process.env.CLIENT_UI_AUDIT_OUT ?? "tmp/client-ui-audit");
 const chromeBin = process.env.CHROME_BIN ?? [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/Applications/Chromium.app/Contents/MacOS/Chromium",

@@ -34,7 +34,4 @@ uwork-client/backend/logs/
 # tmp
 tmp/
 vibe_images/
-
-docs/reports/assets/
-
 artifacts/

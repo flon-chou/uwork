@@ -7,6 +7,7 @@ installer_core 触 P-1 单文件 400 行上限后按裁定拆出：端点层与�
 migration 随 T-b09 扩展本路由）。制品下载由客户端主进程编排入数据根
 cache/ 后交内核（§3.18 语义的实现分工）。2026-12-02 D11：安装成功即按启用
 清单增量装配；卸载前给出 references 影响面，卸载后撤销装配并收敛启用偏好。
+C7（2026-12-04）：新增已安装详情端点，内容一律读本地安装目录，不依赖云端可达。
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import json
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
+from typing import NoReturn
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
@@ -33,7 +35,11 @@ from uwork_kernel.custom_capability import (
     CustomCapabilityManager,
     OrgPolicyFetch,
 )
-from uwork_kernel.installed_meta import installed_display_meta
+from uwork_kernel.installed_meta import (
+    CAPABILITY_REFERENCE_UNAVAILABLE,
+    installed_detail_view,
+    installed_display_meta,
+)
 from uwork_kernel.installer_core import (
     CAPABILITY_ARCHIVE_LOCATION_INVALID,
     CAPABILITY_INSTALL_SWITCH_FAILED,
@@ -74,10 +80,11 @@ _STATUS_BY_CODE: dict[str, int] = {
     CAPABILITY_ARCHIVE_LOCATION_INVALID: 422,
     CAPABILITY_SIGNATURE_REQUIRED: 422,
     CAPABILITY_INSTALL_SWITCH_FAILED: 500,
+    CAPABILITY_REFERENCE_UNAVAILABLE: 409,  # C7 详情：安装实体不可用（§3.9 登记码复用）
 }
 
 
-def _raise_install_error(exc: InstallError) -> None:
+def _raise_install_error(exc: InstallError) -> NoReturn:
     raise HTTPException(
         status_code=_STATUS_BY_CODE.get(exc.code, 422),
         detail={"code": exc.code, "message": exc.message},
@@ -105,8 +112,7 @@ def list_installed_view(installer: CapabilityInstaller) -> list[dict[str, object
             "conflict": r["conflict"],
             "links": json.loads(str(r["links_json"])),
             "references": json.loads(str(r["references_json"])),
-            # C8：展示名与摘要（读安装目录清单；读盘失败仅字段缺省，不阻断列表）
-            **installed_display_meta(
+            **installed_display_meta(  # C8：展示名与摘要（读盘失败仅字段缺省，不阻断列表）
                 installer.base_dir / str(r["directory"]),
                 capability_id=str(r["capability_id"]), kind=str(r["kind"]),
                 version=str(r["version"])),
@@ -301,6 +307,14 @@ def build_installer_router(
     @router.get("/v1/capabilities/operations")
     def list_operations(scope: str = "device") -> dict[str, object]:
         return {"operations": list_operations_view(_installer(scope))}
+
+    @router.get("/v1/capabilities/{capability_id}/detail")
+    def capability_detail(capability_id: str, scope: str = "device") -> dict[str, object]:
+        """C7：已安装详情（事实＋入口内容＋凭证键态＋组件；读本地安装目录）。"""
+        try:
+            return installed_detail_view(_installer(scope), capability_id)
+        except InstallError as exc:
+            _raise_install_error(exc)
 
     return router
 

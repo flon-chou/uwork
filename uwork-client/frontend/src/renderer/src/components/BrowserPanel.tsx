@@ -1,9 +1,10 @@
-/** 内置浏览器面板（设计 §13.10）：网页 tab 栏＋地址栏与单一 webview。
+/** 内置浏览器面板（设计 §13.10）：作为顶层 tab 内容，地址栏行在上＋网页 tab 行在下＋单一 webview。
 
 - 网页 tab 由 store 承载（新建/关闭/切换保留各自地址）；地址栏只放行 http(s)，
-  非法输入显式报错不导航；
+  回车提交（无「前往」钮），非法输入显式报错不导航；关最后一个网页保留顶层 tab（内部空态）；
+- 后退/前进/刷新为细线文本钮（2026-12-05 走查对齐参考图）；
 - 单 webview 最小实现：切页按 tab key 重挂载并加载该页地址，各页浏览历史与滚动
-  不保留；页内导航经 did-navigate 回写 store 地址；
+  不保留；页内导航经 did-navigate 回写 store 地址；webview 宽高随面板自适应；
 - webview 固定 uwork-browser 分区；不注入 preload 或任何桥，挂载面由主进程
   will-attach-webview 守卫收口（剥预加载、禁 Node、地址限 http(s)）。
 */
@@ -11,9 +12,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Input, Tooltip } from "antd";
 import {
-  ArrowLeftOutlined, ArrowRightOutlined, CloseOutlined, PlusOutlined, ReloadOutlined,
+  CloseOutlined, LeftOutlined, PlusOutlined, ReloadOutlined, RightOutlined,
 } from "@ant-design/icons";
-import { DockWindowActions } from "./DockLauncher";
 import { useAttachmentPanel } from "./attachmentPanelStore";
 
 interface WebviewElement extends HTMLElement {
@@ -55,7 +55,7 @@ function normalizeAddress(raw: string): string | null {
 
 export function BrowserPanel() {
   const {
-    browser, openBrowserPage, setBrowserPageUrl, activateBrowserPage, closeTab, setDockHidden,
+    browser, openBrowserPage, setBrowserPageUrl, activateBrowserPage, closeBrowserPage,
   } = useAttachmentPanel();
   const activePage = browser.pages.find((page) => page.key === browser.activeKey);
   const activeKey = activePage?.key ?? null;
@@ -123,7 +123,60 @@ export function BrowserPanel() {
 
   return (
     <div className="uw-browser-root">
-      <div className="uw-doc-tabbar">
+      <div className="uw-browser-bar">
+        <Tooltip title="后退">
+          <Button
+            type="text"
+            size="small"
+            aria-label="后退"
+            disabled={activeUrl === ""}
+            onClick={() => callWebview("goBack")}
+          >
+            <LeftOutlined />
+          </Button>
+        </Tooltip>
+        <Tooltip title="前进">
+          <Button
+            type="text"
+            size="small"
+            aria-label="前进"
+            disabled={activeUrl === ""}
+            onClick={() => callWebview("goForward")}
+          >
+            <RightOutlined />
+          </Button>
+        </Tooltip>
+        <Tooltip title="刷新">
+          <Button
+            type="text"
+            size="small"
+            aria-label="刷新"
+            disabled={activeUrl === ""}
+            onClick={() => callWebview("reload")}
+          >
+            <ReloadOutlined />
+          </Button>
+        </Tooltip>
+        <Input
+          aria-label="地址栏"
+          placeholder="输入网址，如 https://example.com"
+          value={input}
+          status={addressError === null ? undefined : "error"}
+          onChange={(event) => setInput(event.target.value)}
+          onPressEnter={submitAddress}
+        />
+      </div>
+      {addressError === null ? null : (
+        <div role="alert" className="uw-browser-alert">
+          {addressError}
+        </div>
+      )}
+      {loadError === null ? null : (
+        <div role="alert" className="uw-browser-alert">
+          页面加载失败：{loadError.description}（{loadError.code}） {loadError.url}
+        </div>
+      )}
+      <div className="uw-doc-tabbar uw-browser-tabbar">
         <div className="uw-doc-tab-list" role="tablist" aria-label="网页标签">
           {browser.pages.map((page) => (
             <div key={page.key} className={`uw-doc-tab${page.key === browser.activeKey ? " is-active" : ""}`}>
@@ -141,7 +194,7 @@ export function BrowserPanel() {
                 type="button"
                 className="uw-doc-tab-close"
                 aria-label={`关闭${page.title}`}
-                onClick={() => closeTab("browser", page.key)}
+                onClick={() => closeBrowserPage(page.key)}
               >
                 <CloseOutlined />
               </button>
@@ -155,50 +208,8 @@ export function BrowserPanel() {
               <PlusOutlined />
             </Button>
           </Tooltip>
-          <DockWindowActions onCollapse={() => setDockHidden(true)} />
         </div>
       </div>
-      <div className="uw-browser-bar">
-        <Button
-          aria-label="后退"
-          icon={<ArrowLeftOutlined />}
-          disabled={activeUrl === ""}
-          onClick={() => callWebview("goBack")}
-        />
-        <Button
-          aria-label="前进"
-          icon={<ArrowRightOutlined />}
-          disabled={activeUrl === ""}
-          onClick={() => callWebview("goForward")}
-        />
-        <Button
-          aria-label="刷新"
-          icon={<ReloadOutlined />}
-          disabled={activeUrl === ""}
-          onClick={() => callWebview("reload")}
-        />
-        <Input
-          aria-label="地址栏"
-          placeholder="输入网址，如 https://example.com"
-          value={input}
-          status={addressError === null ? undefined : "error"}
-          onChange={(event) => setInput(event.target.value)}
-          onPressEnter={submitAddress}
-        />
-        <Button type="primary" onClick={submitAddress}>
-          前往
-        </Button>
-      </div>
-      {addressError === null ? null : (
-        <div role="alert" className="uw-browser-alert">
-          {addressError}
-        </div>
-      )}
-      {loadError === null ? null : (
-        <div role="alert" className="uw-browser-alert">
-          页面加载失败：{loadError.description}（{loadError.code}） {loadError.url}
-        </div>
-      )}
       <div className="uw-browser-body">
         {activeUrl === "" ? (
           <div className="uw-browser-empty">

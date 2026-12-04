@@ -1,22 +1,24 @@
-/** 单工作区面板（附件整改 R5；设计 §13.7）：文件文档 tab 栏＋预览/源码编辑正文＋两来源文件树。
+/** 工作面停靠区面板（附件整改 R5；设计 §13.7；2026-12-05 Qoder 同款顶层 tab 裁定）。
 
-- 头行1 为已打开文件 tab 栏（可关/可切，各 tab 独立保留预览与源码态）与
-  全屏/收起图标；头行2 为当前文件面包屑与工具组（预览/源码切换（选中态）、
-  源码态编辑保存（Cmd/Ctrl+S）、更多、树开关、系统打开两项）；
+- 头行 tab 栏＝工作区 home（「工作区文件」＋文件树）／已开文件 tab／内置浏览器顶层 tab，
+  各 tab 悬停显关闭钮；右侧「+」菜单重开 home/浏览器＋全屏/收起图标；
+- 关最后一个文件 tab 回 home；关尽顶层 tab 为空态提示；home/浏览器/文件三体常驻挂载、
+  只切可见性（保留预览会话与 webview 状态）；
 - 附件与空间文件同面板打开：附件经 preload 附件桥签预览授权，沙箱 iframe 加载
   uwork-preview；空间文件先由 store 经附件桥登记，再以同一预览通道呈现；
 - 源码视图经 edit 内容通道取全文、Monaco 直接编辑（不再有独立编辑态）；有改动
   时工具行出现「保存」，写回冲突（409）保留内容并可重新加载；
-- 未打开文件时正文让位给文件树，便于直接挑选；本组件不读文件、不持有路径。
+- 本组件不读文件、不持有路径。
 */
 
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Dropdown, Tooltip, Typography, message } from "antd";
 import {
   CloseOutlined, CodeOutlined, ExportOutlined, EyeOutlined, FolderOpenOutlined,
-  MoreOutlined, ProfileOutlined,
+  GlobalOutlined, MoreOutlined, PlusOutlined, ProfileOutlined,
 } from "@ant-design/icons";
 import { AttachmentTree } from "./AttachmentTree";
+import { BrowserPanel } from "./BrowserPanel";
 import { DockWindowActions } from "./DockLauncher";
 import { useAttachmentPanel, type WorkspaceFileTab } from "./attachmentPanelStore";
 import { IconChevronRight } from "./ui/ChevronIcon";
@@ -82,23 +84,58 @@ function monacoTheme(): string {
 
 export function WorkspacePanel() {
   const {
-    workspace, spaceId, closeTab, activateWorkspaceFile, setDockHidden,
+    homeOpen, browserOpen, workspace, activeKey, spaceId,
+    closeTab, activateTab, openHome, openBrowserPage, setDockHidden,
   } = useAttachmentPanel();
   const [treeVisible, setTreeVisible] = useState(false);
-  const activeFile = workspace.openFiles.find((file) => file.key === workspace.activeKey);
+  const activeFile = workspace.openFiles.find((file) => file.key === activeKey);
+  const fileActive = activeKey !== null && activeKey !== "home" && activeKey !== "browser";
+
+  const newTabMenu = {
+    items: [
+      { key: "home", label: "打开工作区文件", icon: <FolderOpenOutlined /> },
+      { key: "browser", label: "打开内置浏览器", icon: <GlobalOutlined /> },
+    ],
+    onClick: ({ key }: { key: string }) => {
+      if (key === "home") openHome();
+      if (key === "browser") openBrowserPage();
+    },
+  };
 
   const tabBar = (
     <div className="uw-doc-tabbar">
-      <div className="uw-doc-tab-list" role="tablist" aria-label="已打开文件">
-        {workspace.openFiles.map((file) => (
-          <div key={file.key} className={`uw-doc-tab${file.key === workspace.activeKey ? " is-active" : ""}`}>
+      <div className="uw-doc-tab-list" role="tablist" aria-label="已打开标签">
+        {homeOpen && (
+          <div className={`uw-doc-tab${activeKey === "home" ? " is-active" : ""}`}>
             <button
               type="button"
               role="tab"
-              aria-selected={file.key === workspace.activeKey}
+              aria-selected={activeKey === "home"}
+              className="uw-doc-tab-label"
+              onClick={() => activateTab("home")}
+            >
+              <span aria-hidden="true"><FolderOpenOutlined className="uw-doc-tab-icon" /></span>
+              工作区文件
+            </button>
+            <button
+              type="button"
+              className="uw-doc-tab-close"
+              aria-label="关闭工作区文件"
+              onClick={() => closeTab("home")}
+            >
+              <CloseOutlined />
+            </button>
+          </div>
+        )}
+        {workspace.openFiles.map((file) => (
+          <div key={file.key} className={`uw-doc-tab${file.key === activeKey ? " is-active" : ""}`}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={file.key === activeKey}
               className="uw-doc-tab-label"
               title={file.name}
-              onClick={() => activateWorkspaceFile(file.key)}
+              onClick={() => activateTab(file.key)}
             >
               {file.name}
             </button>
@@ -106,42 +143,82 @@ export function WorkspacePanel() {
               type="button"
               className="uw-doc-tab-close"
               aria-label={`关闭${file.name}`}
-              onClick={() => closeTab("workspace", file.key)}
+              onClick={() => closeTab(file.key)}
             >
               <CloseOutlined />
             </button>
           </div>
         ))}
+        {browserOpen && (
+          <div className={`uw-doc-tab${activeKey === "browser" ? " is-active" : ""}`}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeKey === "browser"}
+              className="uw-doc-tab-label"
+              onClick={() => activateTab("browser")}
+            >
+              <span aria-hidden="true"><GlobalOutlined className="uw-doc-tab-icon" /></span>
+              内置浏览器
+            </button>
+            <button
+              type="button"
+              className="uw-doc-tab-close"
+              aria-label="关闭内置浏览器"
+              onClick={() => closeTab("browser")}
+            >
+              <CloseOutlined />
+            </button>
+          </div>
+        )}
       </div>
       <div className="uw-doc-tab-actions">
+        <Dropdown trigger={["click"]} placement="bottomRight" menu={newTabMenu}>
+          <Button type="text" size="small" aria-label="新建标签" title="新建标签">
+            <PlusOutlined />
+          </Button>
+        </Dropdown>
         <DockWindowActions onCollapse={() => setDockHidden(true)} />
       </div>
     </div>
   );
 
-  if (workspace.openFiles.length === 0) {
-    return (
-      <section className="uw-workspace-panel" aria-label="工作区">
-        {tabBar}
-        <div className="uw-doc-body is-empty">
-          <div className="uw-doc-empty-hint" role="status">选择文件以打开预览</div>
+  return (
+    <section className="uw-workspace-panel" aria-label="工作面">
+      {tabBar}
+      {activeKey === null && (
+        // 关尽顶层 tab 的缺省页：保留两快捷入口（2026-12-05 裁定），与「+」菜单同动作
+        <div className="uw-dock-empty">
+          <button type="button" className="uw-dock-empty-card" onClick={openHome}>
+            <span className="uw-dock-empty-icon" aria-hidden="true"><FolderOpenOutlined /></span>
+            <span className="uw-dock-empty-title">打开工作区文件</span>
+          </button>
+          <button type="button" className="uw-dock-empty-card" onClick={() => openBrowserPage()}>
+            <span className="uw-dock-empty-icon" aria-hidden="true"><GlobalOutlined /></span>
+            <span className="uw-dock-empty-title">打开内置浏览器</span>
+          </button>
+        </div>
+      )}
+      {activeKey === "home" && (
+        <div className="uw-doc-body">
+          <div className="uw-doc-empty-hint" role="status">
+            <span className="uw-doc-empty-title">选择一个文件</span>
+            <span>从右侧文件树列表选择文件，在这里预览。</span>
+          </div>
           <AttachmentTree spaceId={spaceId} activeKey={null} />
         </div>
-      </section>
-    );
-  }
-
-  return (
-    <section className="uw-workspace-panel" aria-label="工作区">
-      {tabBar}
-      <div className="uw-doc-body">
+      )}
+      <div className="uw-doc-browser" hidden={activeKey !== "browser"}>
+        <BrowserPanel />
+      </div>
+      <div className="uw-doc-body" hidden={!fileActive}>
         <div className="uw-doc-panes">
           {workspace.openFiles.map((file) => (
             <div key={file.key} className="uw-doc-pane"
-              hidden={file.key !== workspace.activeKey}>
+              hidden={file.key !== activeKey}>
               <WorkspaceFilePane
                 file={file}
-                active={file.key === workspace.activeKey}
+                active={file.key === activeKey}
                 treeVisible={treeVisible}
                 onToggleTree={() => setTreeVisible((visible) => !visible)}
               />

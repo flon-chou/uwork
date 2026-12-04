@@ -598,7 +598,6 @@
 .uw-appearance-thumb-content {
   border-radius: var(--uw-radius-sm);
   background: var(--uw-bg-container);
-  box-shadow: var(--uw-shadow-xs);
 }
 .uw-appearance-thumb-accent {
   position: absolute;
@@ -715,7 +714,6 @@
   border-radius: var(--uw-radius-sm);
   background: var(--uw-bg-elevated);
   border: 1px solid var(--uw-border-subtle);
-  box-shadow: var(--uw-shadow-xs);
 }
 .uw-appearance-hero-prompt.uw-is-short {
   width: 42%;
@@ -727,7 +725,6 @@
   border-radius: var(--uw-radius-md);
   background: var(--uw-bg-elevated);
   border: 1px solid var(--uw-border-default);
-  box-shadow: var(--uw-shadow-sm);
 }
 
 /* —— 会话/空间两组列表（US-CLI-16 侧栏形态；§8.6 界面分组）——
@@ -1081,7 +1078,8 @@
   margin: var(--uw-space-1);
   border: 1px solid var(--uw-border-subtle);
   border-radius: var(--uw-radius-xl);
-  box-shadow: var(--uw-shadow-md);
+  /* 内容区多层结构统一无阴影（2026-12-05 裁定）：层级靠边框/分割线表达 */
+  box-shadow: none;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -1137,10 +1135,10 @@
   margin: 0 0 10px;
 }
 
-/* 卡片面：容器底＋subtle 边＋xs 影（antd Card 统一覆写） */
+/* 卡片面：容器底＋subtle 边（内容区多层结构统一无阴影，2026-12-05 裁定） */
 .uw-main .ant-card {
   border-color: var(--uw-border-subtle);
-  box-shadow: var(--uw-shadow-xs);
+  box-shadow: none;
 }
 .uw-main .ant-card-head {
   border-bottom-color: var(--uw-border-divider);

@@ -37,7 +37,7 @@
   border: 1px solid var(--uw-border-subtle);
   border-radius: var(--uw-radius-md);
   background: var(--uw-bg-container);
-  box-shadow: var(--uw-shadow-xs);
+  
 }
 
 .uw-model-row {
@@ -153,7 +153,7 @@
   border: 1px solid var(--uw-border-subtle);
   border-radius: var(--uw-radius-md);
   background: var(--uw-bg-container);
-  box-shadow: var(--uw-shadow-xs);
+  
 }
 
 .uw-model-inline-alert {
@@ -201,7 +201,7 @@
   border: 1px solid var(--uw-border-subtle);
   border-radius: var(--uw-radius-md);
   background: var(--uw-bg-container);
-  box-shadow: var(--uw-shadow-xs);
+  
 }
 
 .uw-settings-split-side,
@@ -236,7 +236,7 @@
   border: 1px solid var(--uw-border-subtle);
   border-radius: var(--uw-radius-md);
   background: var(--uw-bg-container);
-  box-shadow: var(--uw-shadow-xs);
+  
 }
 
 .uw-ws-panel-head {

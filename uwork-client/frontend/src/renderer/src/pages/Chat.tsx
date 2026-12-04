@@ -824,7 +824,9 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     if (result.status === 200 && Array.isArray(result.body?.attachments)) setAttachments(result.body?.attachments ?? []);
   }, []);
 
-  const { openAttachmentTab, dockHidden, setDockHidden, setSpaceId: setDockSpaceId } = useAttachmentPanel();
+  const {
+    openAttachmentTab, dockHidden, setDockHidden, setSpaceId: setDockSpaceId, setDockSession,
+  } = useAttachmentPanel();
 
   // 停靠区展开即自动收起任务监控（横向让位，WorkDeck 口径）；收起后解除钉住回默认展开。
   // 只在开合跳变时生效，用户显式开合优先于该默认。
@@ -840,6 +842,12 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     setDockSpaceId(effectiveSpaceId);
     return () => setDockSpaceId(null);
   }, [effectiveSpaceId, setDockSpaceId]);
+
+  // 停靠区开合跟随任务记录：上报当前任务，切换恢复各自开合（store 缺省收起）
+  useEffect(() => {
+    setDockSession(sessionId);
+    return () => setDockSession(null);
+  }, [sessionId, setDockSession]);
 
   // 顶栏 dock 开关：收起整个工作面（聊天占全宽），展开恢复上次内容面板
   const dockToggleNode = (
@@ -957,10 +965,9 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   return (
     <div className={`uw-chat${emptyDraft ? " uw-chat-empty-page" : ""}`}>
       {emptyDraft ? (
-        // 空态不渲染会话标题行（七轮反馈 R7）：窗口拖拽改由顶缘透明条承担
+        // 空态不渲染会话标题行（七轮反馈 R7）：窗口拖拽改由顶缘透明条承担；无停靠区开关
         <div className="uw-chat-empty-head uw-drag">
           <div className="uw-chat-empty-drag uw-drag" aria-hidden />
-          {dockToggleNode}
         </div>
       ) : (
         <div className="uw-chat-head uw-drag">
@@ -991,7 +998,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
             icon={<IconTaskMonitor />}
             onClick={() => setMonitorOpen((open) => !open)}
           />
-          {dockToggleNode}
+          {sessionId !== null && dockHidden && dockToggleNode}
         </div>
       )}
       <div className={`uw-chat-body${sessionId === null ? " uw-chat-body-draft" : ""}`}>

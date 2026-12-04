@@ -1,5 +1,5 @@
-// 附件整改 R5：单工作区面板——文件文档 tab 开/关/切换/状态保留、两来源树、
-// 预览/编辑工具行与「与聊天主卡融合」样式契约。
+// 附件整改 R5＋2026-12-05 Qoder 同款裁定：顶层 tab（home/文件/浏览器）开/关/切换/状态保留、
+// 两来源树、预览/编辑工具行与「与聊天主卡融合」样式契约。
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -55,6 +55,7 @@ function Probe() {
   const store = useAttachmentPanel();
   return (
     <div>
+      <output data-testid="content">{store.activeKey ?? "none"}</output>
       <output data-testid="hidden">{String(store.dockHidden)}</output>
       <output data-testid="fullscreen">{String(store.fullscreen)}</output>
       <output data-testid="files">{store.workspace.openFiles.map((file) => file.key).join(",") || "none"}</output>
@@ -82,15 +83,21 @@ afterEach(() => {
 });
 
 describe("WorkspacePanel", () => {
-  it("空态：头行 tab 栏为空，正文让位两来源文件树", async () => {
+  it("默认 home tab：两来源文件树；home 可关，关尽缺省页两入口可重开", async () => {
     stubBridge();
     renderPanel();
-    expect(screen.getByRole("tablist", { name: "已打开文件" })).toBeInTheDocument();
-    expect(screen.getByText("选择文件以打开预览")).toBeInTheDocument();
+    expect(screen.getByRole("tablist", { name: "已打开标签" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "工作区文件" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("选择一个文件")).toBeInTheDocument();
     expect(await screen.findByText("本会话附件")).toBeInTheDocument();
-    expect(screen.getByText("工作区文件")).toBeInTheDocument();
     expect(await screen.findByText("纪要.docx")).toBeInTheDocument();
     expect(await screen.findByText("报告.txt")).toBeInTheDocument();
+    // home tab 悬停可关：关尽顶层 tab 缺省页保留两快捷入口
+    fireEvent.click(screen.getByRole("button", { name: "关闭工作区文件" }));
+    expect(screen.getByTestId("content").textContent).toBe("none");
+    expect(screen.getByRole("button", { name: "打开内置浏览器" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "打开工作区文件" }));
+    expect(screen.getByTestId("content").textContent).toBe("home");
   });
 
   it("点附件行开文件 tab：预览 iframe＋面包屑来源", async () => {
@@ -115,7 +122,7 @@ describe("WorkspacePanel", () => {
     fireEvent.click(await screen.findByText("报告.txt"));
     expect(await screen.findByRole("tab", { name: "报告.txt" })).toHaveAttribute("aria-selected", "true");
     expect(bridge.openSpaceFile).toHaveBeenCalledWith("space-1", "报告.txt");
-    expect(screen.getByText("工作区文件")).toBeInTheDocument();
+    expect(screen.getAllByText("工作区文件").length).toBeGreaterThan(0);
     expect(await waitFor(() => {
       const node = document.querySelector<HTMLIFrameElement>("iframe.uw-attachment-panel-frame");
       expect(node).not.toBeNull();
@@ -145,15 +152,29 @@ describe("WorkspacePanel", () => {
     expect(document.querySelectorAll("iframe.uw-attachment-panel-frame")).toHaveLength(2);
   });
 
-  it("关 tab：移除文档；关尽回空态文件树", async () => {
+  it("关 tab：移除文档；关最后一个文件回 home tab", async () => {
     stubBridge();
     renderPanel();
     fireEvent.click(await screen.findByText("纪要.docx"));
     await screen.findByRole("tab", { name: "纪要.docx" });
     fireEvent.click(screen.getByRole("button", { name: "关闭纪要.docx" }));
     expect(screen.queryByRole("tab", { name: "纪要.docx" })).toBeNull();
-    expect(screen.getByText("选择文件以打开预览")).toBeInTheDocument();
-    expect(await screen.findByText("本会话附件")).toBeInTheDocument();
+    expect(screen.getByTestId("content").textContent).toBe("home");
+    expect(screen.getByRole("tab", { name: "工作区文件" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("「+」开内置浏览器：顶层 tab＋内部网页 tab；关最后网页保留顶层 tab", async () => {
+    stubBridge();
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: "新建标签" }));
+    fireEvent.click(await screen.findByText("打开内置浏览器"));
+    expect(screen.getByRole("tab", { name: "内置浏览器" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "新标签页" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "关闭新标签页" }));
+    expect(screen.getByRole("tab", { name: "内置浏览器" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("输入网址开始浏览")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "关闭内置浏览器" }));
+    expect(screen.getByTestId("content").textContent).toBe("home");
   });
 
   it("工具行：系统打开下拉两项（系统默认应用/在访达中显示）", async () => {
@@ -184,11 +205,17 @@ describe("WorkspacePanel", () => {
 describe("停靠区与聊天主卡融合（样式契约）", () => {
   const css = readFileSync(path.resolve(__dirname, "../../pages/chat.css"), "utf8");
 
-  it("展开态主卡让出右缘，停靠区贴边并以 1px 分割线分界（全屏恢复独立圆角卡）", () => {
+  it("展开态整体一张卡：外轮廓承载边框/圆角/投影，内部仅 1px 分割线（全屏恢复 overlay 独立卡）", () => {
     expect(css).toMatch(
-      /\.uw-app-dock\[data-dock="open"\]:not\(\.is-fullscreen\) \.uw-main \{[^}]*margin-right: 0[^}]*border-right: none[^}]*border-top-right-radius: 0[^}]*border-bottom-right-radius: 0/s,
+      /\.uw-app-dock\[data-dock="open"\]:not\(\.is-fullscreen\) \{[^}]*border: 1px solid var\(--uw-border-subtle\)[^}]*border-radius: var\(--uw-radius-xl\)[^}]*box-shadow: none/s,
     );
-    const block = css.match(/\.uw-dock-surface \{[^}]*\}/s)?.[0] ?? "";
+    expect(css).toMatch(
+      /\.uw-app-dock\[data-dock="open"\]:not\(\.is-fullscreen\) \.uw-main \{[^}]*margin: 0[^}]*border: none[^}]*border-radius: 0[^}]*box-shadow: none/s,
+    );
+    expect(css).toMatch(
+      /\.uw-app-dock\[data-dock="open"\]:not\(\.is-fullscreen\) \.uw-dock-surface \{[^}]*margin: 0[^}]*border: none[^}]*border-left: 1px solid var\(--uw-border-divider\)[^}]*box-shadow: none/s,
+    );
+    const block = css.match(/^\.uw-dock-surface \{[^}]*\}/ms)?.[0] ?? "";
     expect(block).toContain("margin: var(--uw-space-1);");
     expect(block).toContain("margin-left: 0;");
     expect(block).toContain("border-left: 1px solid var(--uw-border-divider)");
@@ -196,7 +223,8 @@ describe("停靠区与聊天主卡融合（样式契约）", () => {
     expect(block).toContain("background: var(--uw-ambient-field) var(--uw-bg-container) fixed");
     const full = css.match(/\.uw-dock-surface\.is-fullscreen \{[^}]*\}/s)?.[0] ?? "";
     expect(full).toContain("border-radius: var(--uw-radius-xl)");
-    expect(full).toContain("box-shadow: var(--uw-shadow-md)");
+    // 内容区多层结构统一无阴影（2026-12-05 裁定）
+    expect(full).toContain("box-shadow: none");
   });
 
   it("最小宽与监控形态契约：聊天卡 520／内容列 480／停靠上限留足保底；监控贴边融合＋停靠展开浮窗", () => {
@@ -215,11 +243,26 @@ describe("停靠区与聊天主卡融合（样式契约）", () => {
     expect(css).toMatch(
       /\.uw-app-dock\[data-dock="open"\]:not\(\.is-fullscreen\) \.uw-main \{[^}]*box-shadow: none/s,
     );
-    // 任务监控开关不自带 auto 外边距（与停靠开关成组靠右）
-    expect(css).not.toMatch(/\.uw-monitor-toggle \{[^}]*margin-left: auto/s);
+    // 会话顶栏右侧成组：任务监控开关推右，停靠开关紧随其后（两者间无 auto 空隙）
+    expect(css).toMatch(/\.uw-chat-head \.uw-monitor-toggle \{[^}]*margin-left: auto/s);
+    expect(css).toMatch(/\.uw-chat-head \.uw-chat-dock-toggle \{[^}]*margin-left: 0/s);
     expect(css).toMatch(/\.uw-monitor-toggle\.is-active[^{]*\{[^}]*background: var\(--uw-selected-bg\)/s);
-    expect(css).toMatch(/\.uw-app-dock\.is-fullscreen \.uw-app-dock-main \{[^}]*flex: none/s);
-    expect(css).toMatch(/\.uw-app-dock\.is-fullscreen \.uw-main \{[^}]*display: none/s);
+    // 全屏＝遮罩 overlay：聊天不卸载，遮罩只盖内容区（侧栏保留），overlay 卡侧栏右留 48px 条带
+    expect(css).toMatch(
+      /\.uw-app-dock\.is-fullscreen \.uw-app-dock-main::before \{[^}]*position: absolute[^}]*background: color-mix\(in srgb, var\(--uw-bg-layout\) 60%, transparent\)/s,
+    );
+    expect(css).toMatch(
+      /\.uw-dock-surface\.is-fullscreen \{[^}]*position: absolute[^}]*left: calc\(48px \+ var\(--uw-space-1\)\)/s,
+    );
+    expect(css).not.toMatch(/\.uw-app-dock\.is-fullscreen \.uw-main \{[^}]*display: none/s);
+    // overlay 叠聊天顶栏 drag 区：显式 no-drag 保按钮点击；tab 栏下缘分隔线且行高 42 与聊天顶栏对齐
+    expect(css).toMatch(/\.uw-dock-surface \{[^}]*-webkit-app-region: no-drag/s);
+    expect(css).toMatch(/\.uw-doc-tabbar \{[^}]*min-height: 42px[^}]*border-bottom: 1px solid var\(--uw-border-divider\)/s);
+    // 字号档与对话区共享重映射（dock 同内容区统一 token）
+    expect(css).toMatch(/html\[data-uw-font-size="small"\] \.uw-app-dock/s);
+    expect(css).toMatch(/html\[data-uw-font-size="large"\] \.uw-app-dock/s);
+    // 展开态收起钮选中面染
+    expect(css).toMatch(/\.uw-doc-tab-actions \.ant-btn\.is-active \{[^}]*background: var\(--uw-selected-bg\)/s);
     const shell = readFileSync(path.resolve(__dirname, "../shell.css"), "utf8");
     expect(shell).toMatch(/\.uw-main \{[^}]*min-width: 520px/s);
   });

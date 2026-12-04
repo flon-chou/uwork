@@ -182,12 +182,11 @@
   border: 1px solid var(--uw-market-border-default);
   border-radius: var(--uw-market-card-radius);
   background: var(--uw-market-bg-container);
-  transition: border-color var(--uw-t-fast) var(--uw-ease), box-shadow var(--uw-t-fast) var(--uw-ease);
+  transition: border-color var(--uw-t-fast) var(--uw-ease);
 }
 
 .uw-market-card:hover {
   border-color: var(--uw-market-border-strong);
-  box-shadow: var(--uw-market-shadow-hover);
 }
 
 .uw-market-card-head {

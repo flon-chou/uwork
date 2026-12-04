@@ -1,4 +1,4 @@
-// 附件整改 R5：停靠区内容三态（启动卡/工作区/浏览器）、文件文档 tab 与网页 tab。
+// 附件整改 R5＋2026-12-05 Qoder 同款裁定：顶层 tab（工作区 home/文件/浏览器）＋浏览器内网页 tab。
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
@@ -18,11 +18,12 @@ function Probe() {
   const [spaceError, setSpaceError] = useState("none");
   return (
     <div>
-      <output data-testid="content">{store.dockContent}</output>
+      <output data-testid="active">{store.activeKey ?? "none"}</output>
+      <output data-testid="home">{String(store.homeOpen)}</output>
+      <output data-testid="browser-open">{String(store.browserOpen)}</output>
       <output data-testid="files">
         {store.workspace.openFiles.map((file) => file.key).join(",") || "none"}
       </output>
-      <output data-testid="active-file">{store.workspace.activeKey ?? "none"}</output>
       <output data-testid="pages">
         {store.browser.pages.map((page) => `${page.key}=${page.url}`).join(",") || "none"}
       </output>
@@ -47,16 +48,21 @@ function Probe() {
       </button>
       <button onClick={() => store.openBrowserPage()}>open-browser</button>
       <button onClick={() => store.openBrowserPage("https://example.com")}>open-browser-url</button>
-      <button onClick={() => store.activateWorkspaceFile("attachment:att-1")}>activate-att-1</button>
-      <button onClick={() => store.closeTab("workspace", "attachment:att-1")}>close-att-1</button>
-      <button onClick={() => store.closeTab("workspace", "attachment:att-2")}>close-att-2</button>
-      <button onClick={() => store.closeTab("browser", store.browser.activeKey ?? "")}>close-page</button>
-      <button onClick={() => store.setDockContent("workspace")}>to-workspace</button>
-      <button onClick={store.backToLauncher}>back</button>
+      <button onClick={() => store.openHome()}>open-home</button>
+      <button onClick={() => store.activateTab("attachment:att-1")}>activate-att-1</button>
+      <button onClick={() => store.closeTab("attachment:att-1")}>close-att-1</button>
+      <button onClick={() => store.closeTab("attachment:att-2")}>close-att-2</button>
+      <button onClick={() => store.closeTab("home")}>close-home</button>
+      <button onClick={() => store.closeTab("browser")}>close-browser</button>
+      <button onClick={() => store.closeBrowserPage(store.browser.activeKey ?? "")}>close-page</button>
+      <button onClick={store.resetDock}>back</button>
       <button onClick={() => store.setDockHidden(!store.dockHidden)}>toggle-hidden</button>
       <button onClick={() => store.setFullscreen(!store.fullscreen)}>toggle-fullscreen</button>
       <button onClick={() => store.setWidth(300)}>narrow</button>
       <button onClick={() => store.setSpaceId("space-1")}>set-space</button>
+      <button onClick={() => store.setDockSession("task-a")}>enter-a</button>
+      <button onClick={() => store.setDockSession("task-b")}>enter-b</button>
+      <button onClick={() => store.setDockSession(null)}>leave-task</button>
     </div>
   );
 }
@@ -68,9 +74,10 @@ function renderProbe() {
     </AttachmentPanelProvider>,
   );
   return {
-    content: () => screen.getByTestId("content").textContent,
+    active: () => screen.getByTestId("active").textContent,
+    home: () => screen.getByTestId("home").textContent,
+    browserOpen: () => screen.getByTestId("browser-open").textContent,
     files: () => screen.getByTestId("files").textContent,
-    activeFile: () => screen.getByTestId("active-file").textContent,
     pages: () => screen.getByTestId("pages").textContent,
     activePage: () => screen.getByTestId("active-page").textContent,
     hidden: () => screen.getByTestId("hidden").textContent,
@@ -86,28 +93,30 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("attachmentPanelStore 内容三态与文档 tab", () => {
-  it("缺省＝启动卡、收起态：无文件与网页，未全屏", () => {
+describe("attachmentPanelStore 顶层 tab 与网页 tab", () => {
+  it("缺省＝home tab 激活、收起态：无文件与网页，未全屏", () => {
     const probe = renderProbe();
-    expect(probe.content()).toBe("launcher");
+    expect(probe.active()).toBe("home");
+    expect(probe.home()).toBe("true");
+    expect(probe.browserOpen()).toBe("false");
     expect(probe.files()).toBe("none");
     expect(probe.pages()).toBe("none");
     expect(probe.hidden()).toBe("true");
     expect(probe.fullscreen()).toBe("false");
   });
 
-  it("附件开文件 tab：激活并切到工作区；重复打开只激活不新增", () => {
+  it("附件开文件 tab：激活并保留 home；重复打开只激活不新增", () => {
     const probe = renderProbe();
     probe.click("open-attachment");
-    expect(probe.content()).toBe("workspace");
+    expect(probe.active()).toBe("attachment:att-1");
+    expect(probe.home()).toBe("true");
     expect(probe.files()).toBe("attachment:att-1");
-    expect(probe.activeFile()).toBe("attachment:att-1");
     probe.click("open-attachment-2");
     expect(probe.files()).toBe("attachment:att-1,attachment:att-2");
-    expect(probe.activeFile()).toBe("attachment:att-2");
+    expect(probe.active()).toBe("attachment:att-2");
     probe.click("open-attachment");
     expect(probe.files()).toBe("attachment:att-1,attachment:att-2");
-    expect(probe.activeFile()).toBe("attachment:att-1");
+    expect(probe.active()).toBe("attachment:att-1");
   });
 
   it("空间文件经桥登记后开 space tab；失败抛出错误不入 tab", async () => {
@@ -125,7 +134,7 @@ describe("attachmentPanelStore 内容三态与文档 tab", () => {
     probe.click("open-space");
     await waitFor(() => expect(probe.files()).toBe("space:材料/报告.txt"));
     expect(openSpaceFile).toHaveBeenCalledWith("space-1", "材料/报告.txt");
-    expect(probe.activeFile()).toBe("space:材料/报告.txt");
+    expect(probe.active()).toBe("space:材料/报告.txt");
 
     openSpaceFile.mockResolvedValueOnce({
       status: 422,
@@ -136,24 +145,38 @@ describe("attachmentPanelStore 内容三态与文档 tab", () => {
     expect(probe.files()).toBe("space:材料/报告.txt");
   });
 
-  it("关闭文件 tab 激活相邻；关最后一个保留工作区空态", () => {
+  it("关闭文件 tab 激活相邻；关最后一个文件回 home tab", () => {
     const probe = renderProbe();
     probe.click("open-attachment");
     probe.click("open-attachment-2");
     probe.click("activate-att-1");
     probe.click("close-att-1");
     expect(probe.files()).toBe("attachment:att-2");
-    expect(probe.activeFile()).toBe("attachment:att-2");
+    expect(probe.active()).toBe("attachment:att-2");
     probe.click("close-att-2");
     expect(probe.files()).toBe("none");
-    expect(probe.activeFile()).toBe("none");
-    expect(probe.content()).toBe("workspace");
+    expect(probe.active()).toBe("home");
+    expect(probe.home()).toBe("true");
   });
 
-  it("网页 tab：新建/切页保留各自地址；关最后一个回启动卡", () => {
+  it("home tab 可关：有文件激活邻位；关尽全部顶层 tab 为空", () => {
+    const probe = renderProbe();
+    probe.click("open-attachment");
+    probe.click("close-home");
+    expect(probe.home()).toBe("false");
+    expect(probe.active()).toBe("attachment:att-1");
+    probe.click("close-att-1");
+    expect(probe.active()).toBe("none");
+    probe.click("open-home");
+    expect(probe.home()).toBe("true");
+    expect(probe.active()).toBe("home");
+  });
+
+  it("网页 tab：新建/切页保留各自地址；关最后网页保留浏览器顶层 tab", () => {
     const probe = renderProbe();
     probe.click("open-browser");
-    expect(probe.content()).toBe("browser");
+    expect(probe.browserOpen()).toBe("true");
+    expect(probe.active()).toBe("browser");
     expect(probe.pages()).toBe("page:1=");
     probe.click("open-browser-url");
     expect(probe.pages()).toBe("page:1=,page:2=https://example.com");
@@ -163,7 +186,18 @@ describe("attachmentPanelStore 内容三态与文档 tab", () => {
     expect(probe.activePage()).toBe("page:1");
     probe.click("close-page");
     expect(probe.pages()).toBe("none");
-    expect(probe.content()).toBe("launcher");
+    expect(probe.browserOpen()).toBe("true");
+    expect(probe.active()).toBe("browser");
+  });
+
+  it("浏览器顶层 tab 可关：清空网页；关尽回空", () => {
+    const probe = renderProbe();
+    probe.click("open-browser");
+    probe.click("close-home");
+    probe.click("close-browser");
+    expect(probe.browserOpen()).toBe("false");
+    expect(probe.pages()).toBe("none");
+    expect(probe.active()).toBe("none");
   });
 
   it("收起保留内容，展开恢复；收起同时退出全屏", () => {
@@ -176,7 +210,7 @@ describe("attachmentPanelStore 内容三态与文档 tab", () => {
     expect(probe.fullscreen()).toBe("false");
     probe.click("toggle-hidden");
     expect(probe.hidden()).toBe("false");
-    expect(probe.activeFile()).toBe("attachment:att-1");
+    expect(probe.active()).toBe("attachment:att-1");
   });
 
   it("打开内容时自动展开停靠区", () => {
@@ -186,12 +220,14 @@ describe("attachmentPanelStore 内容三态与文档 tab", () => {
     expect(probe.hidden()).toBe("false");
   });
 
-  it("back 回启动卡并清空文件与网页", () => {
+  it("resetDock 回默认 home 并清空文件与网页", () => {
     const probe = renderProbe();
     probe.click("open-attachment");
     probe.click("open-browser");
     probe.click("back");
-    expect(probe.content()).toBe("launcher");
+    expect(probe.active()).toBe("home");
+    expect(probe.home()).toBe("true");
+    expect(probe.browserOpen()).toBe("false");
     expect(probe.files()).toBe("none");
     expect(probe.pages()).toBe("none");
   });
@@ -202,5 +238,24 @@ describe("attachmentPanelStore 内容三态与文档 tab", () => {
     expect(probe.width()).toBe(String(MIN_PANEL_WIDTH));
     probe.click("set-space");
     expect(probe.space()).toBe("space-1");
+  });
+
+  it("开合按任务记忆：切任务恢复各自开合、未记忆缺省收起，离开任务回默认收起", () => {
+    const probe = renderProbe();
+    probe.click("enter-a");
+    probe.click("toggle-hidden");
+    expect(probe.hidden()).toBe("false");
+    probe.click("enter-b");
+    expect(probe.hidden()).toBe("true");
+    probe.click("open-browser");
+    expect(probe.hidden()).toBe("false");
+    probe.click("enter-a");
+    expect(probe.hidden()).toBe("false");
+    probe.click("toggle-hidden");
+    expect(probe.hidden()).toBe("true");
+    probe.click("enter-b");
+    expect(probe.hidden()).toBe("false");
+    probe.click("leave-task");
+    expect(probe.hidden()).toBe("true");
   });
 });

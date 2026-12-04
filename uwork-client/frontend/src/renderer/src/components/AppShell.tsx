@@ -11,6 +11,7 @@ import { useSidebarCollapsed } from "../queries/settings";
 import { navigationItems, type RouteIcon } from "../routes";
 import { AccountMenu } from "./AccountMenu";
 import { AppErrorBoundary } from "./AppErrorBoundary";
+import { AppDock } from "./DockLayout";
 import { BrandMark } from "./BrandMark";
 import { OfflineBanner } from "./OfflineBanner";
 import { SessionTree } from "./SessionTree";
@@ -157,10 +158,12 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         )}
       </aside>
-      <div className={`uw-main uw-recipe-canvas${inChat ? "" : " uw-main-nonchat"}`}>
-        <OfflineBanner />
-        <AppErrorBoundary level="card">{children}</AppErrorBoundary>
-      </div>
+      <AppDock>
+        <div className={`uw-main uw-recipe-canvas${inChat ? "" : " uw-main-nonchat"}`}>
+          <OfflineBanner />
+          <AppErrorBoundary level="card">{children}</AppErrorBoundary>
+        </div>
+      </AppDock>
       {/* 常驻切换钮：两态同位锚定红绿灯旁，同一 DOM 节点持续存在，切换后焦点自然保留 */}
       <button type="button" className="uw-sidebar-toggle" aria-label={collapsed ? "展开侧栏" : "折叠侧栏"}
         aria-expanded={!collapsed} onClick={() => toggle(!collapsed)}>

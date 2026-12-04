@@ -1,8 +1,9 @@
 /* 会话工作台：860px 阅读列；用户实底气泡／AI 裸排画布；悬浮感输入壳 */
 
-/* 字体大小档位（2026-12-02 六轮反馈）：仅对话区作用域重映射字号 token（13/14/16px 基准），
-   侧栏/设置/弹窗等界面字号不受影响；标准档即 :root 默认 token */
-html[data-uw-font-size="small"] .uw-chat {
+/* 字体大小档位（2026-12-02 六轮反馈）：对话区与同内容区的工作面 dock 共享重映射
+   （2026-12-05 裁定：dock 与聊天面板统一主题/token），侧栏/设置/弹窗等界面字号不受影响 */
+html[data-uw-font-size="small"] .uw-chat,
+html[data-uw-font-size="small"] .uw-app-dock {
   --uw-text-xs: 0.6875rem;
   --uw-text-sm: 0.75rem;
   --uw-text-base: 0.8125rem;
@@ -10,7 +11,8 @@ html[data-uw-font-size="small"] .uw-chat {
   --uw-text-lg: 1.125rem;
   --uw-text-xl: 1.625rem;
 }
-html[data-uw-font-size="large"] .uw-chat {
+html[data-uw-font-size="large"] .uw-chat,
+html[data-uw-font-size="large"] .uw-app-dock {
   --uw-text-xs: 0.875rem;
   --uw-text-sm: 0.9375rem;
   --uw-text-base: 1rem;
@@ -192,6 +194,14 @@ html[data-uw-font-size="large"] .uw-chat {
 .uw-chat-dock-toggle:hover {
   color: var(--uw-text-primary);
 }
+/* 会话顶栏右侧成组：任务监控开关推右并紧邻停靠区开关（两者之间不留空隙）；
+   空态头行只有停靠开关，沿用上面的推右 */
+.uw-chat-head .uw-monitor-toggle {
+  margin-left: auto;
+}
+.uw-chat-head .uw-chat-dock-toggle {
+  margin-left: 0;
+}
 /* 空态同簇（2026-12-02 七轮反馈 R7）：hero＋输入卡＋预置网格同属一列，整列垂直居中 */
 .uw-chat-empty {
   display: flex;
@@ -270,7 +280,6 @@ html[data-uw-font-size="large"] .uw-chat {
   padding: var(--uw-space-2) var(--uw-space-3);
   font-size: var(--uw-text-sm);
   color: var(--uw-text-primary);
-  box-shadow: var(--uw-shadow-xs);
   transition: background var(--uw-t-fast) var(--uw-ease), border-color var(--uw-t-fast) var(--uw-ease);
 }
 .uw-chat-empty-prompts .ant-prompts-item:hover {
@@ -476,40 +485,65 @@ html[data-uw-font-size="large"] .uw-chat {
   align-items: center;
   gap: var(--uw-space-2);
 }
-/* 窗口级右停靠区（附件预览，设计 §13.7）：与路由内容平级，占窗口右侧并挤压主区宽度 */
+/* 内容区右停靠（附件预览，设计 §13.7）：AppShell 内与主卡平级，占内容区右侧并挤压主卡；
+   侧栏在 dock 之外，全屏遮罩不波及 */
 .uw-app-dock {
+  position: relative;
+  flex: 1;
+  min-width: 0;
   display: flex;
   height: 100%;
   overflow: hidden;
 }
 .uw-app-dock-main {
+  position: relative;
   flex: 1;
   min-width: 0;
+  min-height: 0;
   height: 100%;
+  /* 主卡（.uw-main 靠 flex:1 拉伸）的容器须为纵向 flex，否则卡按内容高度塌缩 */
+  display: flex;
+  flex-direction: column;
 }
-/* 全屏态（2026-12-05 走查）：只隐藏聊天卡，侧栏保留；停靠卡占满余下宽度
-   （同档边距圆角卡，不铺满整窗） */
-.uw-app-dock.is-fullscreen .uw-app-dock-main {
-  flex: none;
-  width: auto;
+/* 全屏态（2026-12-05 Qoder 同款裁定）：聊天不卸载，遮罩只盖内容区（侧栏完整保留），
+   停靠 overlay 卡左留 48px 聊天条带；遮罩实色混调、禁 backdrop-filter */
+.uw-app-dock.is-fullscreen .uw-app-dock-main::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: color-mix(in srgb, var(--uw-bg-layout) 60%, transparent);
 }
-.uw-app-dock.is-fullscreen .uw-main {
-  display: none;
+/* 停靠区与聊天主卡同表面融合（2026-12-05 裁定）：展开态整体一张卡——外轮廓（app-dock）
+   承载唯一边框/圆角/投影，消除展开/收起阴影翻转；内部主卡与停靠区无边无投影，
+   仅以 1px 分割线分界（投影不跨分割线）。全屏态除外（overlay 独立圆角卡）。 */
+.uw-app-dock[data-dock="open"]:not(.is-fullscreen) {
+  /* flex 拉伸接管高度：外层加了 4px 边距后不可再叠加 height:100% */
+  height: auto;
+  margin: var(--uw-space-1);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-xl);
+  box-shadow: none;
 }
-/* 停靠区与聊天主卡同表面融合（2026-12-05 走查裁定）：两区贴边，仅以 1px 分割线分界；
-   主卡右缘让出边框与圆角，停靠区左缘同档让位；两侧同为无投影（同卡融合，投影不跨分割线）；
-   全屏态除外（独占整窗仍为独立圆角卡） */
 .uw-app-dock[data-dock="open"]:not(.is-fullscreen) .uw-main {
-  margin-right: 0;
-  border-right: none;
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+.uw-app-dock[data-dock="open"]:not(.is-fullscreen) .uw-dock-surface {
+  margin: 0;
+  border: none;
+  border-left: 1px solid var(--uw-border-divider);
+  border-radius: 0;
   box-shadow: none;
 }
 /* 停靠区表面：同配方底色；贴边侧（左）无圆角无外边距，左缘 1px 分割线承接分界；
    宽度上限＝窗口宽扣除侧栏 232、聊天卡最小宽 520 与卡缘 16（与 store 拖宽上限同口径） */
 .uw-dock-surface {
   position: relative;
+  /* 全屏 overlay 叠在聊天顶栏 drag 区上：drag 区不被覆盖层取消，须显式 no-drag 保住按钮点击 */
+  -webkit-app-region: no-drag;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -535,14 +569,15 @@ html[data-uw-font-size="large"] .uw-chat {
   cursor: col-resize;
   z-index: 1;
 }
-/* 头行1：文件/网页 tab 栏（左）＋新建/全屏/收起图标组（右），与工具行同位对齐 */
+/* 头行1：文件/网页 tab 栏（左）＋新建/全屏/收起图标组（右）；行高 42 与聊天顶栏分割线对齐 */
 .uw-doc-tabbar {
   flex: none;
   display: flex;
   align-items: center;
   gap: var(--uw-space-2);
-  min-height: 44px;
+  min-height: 42px;
   padding: 0 var(--uw-space-2) 0 var(--uw-space-3);
+  border-bottom: 1px solid var(--uw-border-divider);
 }
 .uw-doc-tab-list {
   flex: 1;
@@ -550,19 +585,23 @@ html[data-uw-font-size="large"] .uw-chat {
   display: flex;
   align-items: center;
   gap: var(--uw-space-1);
-  overflow-x: auto;
+  overflow: hidden;
 }
 .uw-doc-tab {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 2px;
+  height: 30px;
   max-width: 220px;
-  padding: 0 var(--uw-space-2);
-  border-radius: var(--uw-radius-sm);
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--uw-radius-md);
 }
 .uw-doc-tab.is-active {
   background: var(--uw-bg-subtle);
+  border-color: var(--uw-border-subtle);
 }
 .uw-doc-tab-label {
   min-width: 0;
@@ -618,20 +657,33 @@ html[data-uw-font-size="large"] .uw-chat {
 .uw-doc-tab-actions .ant-btn:hover {
   color: var(--uw-text-primary);
 }
+/* 展开态收起钮/全屏态全屏钮：选中面染（与聊天顶栏非选中展开钮成对） */
+.uw-doc-tab-actions .ant-btn.is-active {
+  background: var(--uw-selected-bg);
+  color: var(--uw-text-primary);
+}
 /* 内容体：已开文档/网页各自常驻挂载、只切可见性（保留预览/编辑/地址等状态） */
 .uw-doc-body {
   flex: 1;
   min-height: 0;
   display: flex;
 }
-.uw-doc-body.is-empty {
-  flex-direction: column;
-}
 .uw-doc-empty-hint {
-  flex: none;
-  padding: var(--uw-space-3) var(--uw-space-3) 0;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--uw-space-1);
+  padding: var(--uw-space-4);
   color: var(--uw-text-tertiary);
   font-size: var(--uw-text-xs);
+  text-align: center;
+}
+.uw-doc-empty-title {
+  color: var(--uw-text-primary);
+  font-size: var(--uw-text-md);
 }
 .uw-doc-panes {
   flex: 1;
@@ -648,6 +700,19 @@ html[data-uw-font-size="large"] .uw-chat {
 }
 .uw-doc-pane[hidden] {
   display: none;
+}
+/* 顶层 tab 三体（home/浏览器/文件）常驻挂载只切可见性；hidden 须压过 display:flex */
+.uw-workspace-panel [hidden] {
+  display: none;
+}
+.uw-doc-browser {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+.uw-doc-tab-icon {
+  margin-right: 4px;
 }
 /* 工作区面板根：头行＋内容体纵排 */
 .uw-workspace-panel {
@@ -775,19 +840,24 @@ html[data-uw-font-size="large"] .uw-chat {
   padding: 6px var(--uw-space-3);
   border-bottom: 1px solid var(--uw-border-divider);
 }
-/* 全屏停靠：占满窗口宽（独立圆角卡，保留同档边距与阴影），拖宽手柄隐藏 */
+/* 全屏停靠：overlay 圆角卡覆于内容区遮罩上，侧栏右再留 48px 聊天条带（同档边距与阴影），拖宽手柄隐藏 */
 .uw-dock-surface.is-fullscreen {
-  flex: 1;
+  position: absolute;
+  top: var(--uw-space-1);
+  right: var(--uw-space-1);
+  bottom: var(--uw-space-1);
+  left: calc(48px + var(--uw-space-1));
+  z-index: 2;
   width: auto;
   max-width: none;
   min-width: 0;
-  margin: var(--uw-space-1);
+  margin: 0;
   border: 1px solid var(--uw-border-subtle);
   border-radius: var(--uw-radius-xl);
-  box-shadow: var(--uw-shadow-md);
+  box-shadow: none;
 }
-/* 启动卡（无 tab 占位，形态参照 Qoder 工具列表）：同表面居中纵排白砖卡，图标砖＋标题 */
-.uw-dock-launcher {
+/* 关尽顶层 tab 的缺省页：两快捷入口卡居中纵排（2026-12-05 裁定保留） */
+.uw-dock-empty {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -798,7 +868,7 @@ html[data-uw-font-size="large"] .uw-chat {
   gap: var(--uw-space-3);
   padding: var(--uw-space-4);
 }
-.uw-dock-launcher-card {
+.uw-dock-empty-card {
   width: min(360px, 100%);
   display: flex;
   align-items: center;
@@ -812,10 +882,10 @@ html[data-uw-font-size="large"] .uw-chat {
   text-align: left;
   cursor: pointer;
 }
-.uw-dock-launcher-card:hover {
+.uw-dock-empty-card:hover {
   border-color: var(--uw-border-strong);
 }
-.uw-dock-launcher-icon {
+.uw-dock-empty-icon {
   flex: none;
   display: grid;
   place-items: center;
@@ -826,7 +896,7 @@ html[data-uw-font-size="large"] .uw-chat {
   color: var(--uw-text-secondary);
   font-size: var(--uw-text-md);
 }
-.uw-dock-launcher-title {
+.uw-dock-empty-title {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -834,7 +904,7 @@ html[data-uw-font-size="large"] .uw-chat {
   white-space: nowrap;
   font-size: var(--uw-text-base);
 }
-/* 附件清单内栏（两来源树）：宽约 260＋左分隔；顶部筛选框；无已开文件时占满内容区 */
+/* 附件清单内栏（两来源树）：宽约 260＋左分隔；顶部筛选框；空态同样居右（Qoder 口径） */
 .uw-attachment-tree {
   flex: none;
   width: 260px;
@@ -842,11 +912,6 @@ html[data-uw-font-size="large"] .uw-chat {
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--uw-border-divider);
-}
-.uw-doc-body.is-empty .uw-attachment-tree {
-  flex: 1;
-  width: auto;
-  border-left: none;
 }
 .uw-attachment-tree-section {
   display: flex;
@@ -1452,7 +1517,7 @@ html[data-uw-font-size="large"] .uw-chat {
   z-index: 30;
   border-radius: var(--uw-radius-lg);
   background: var(--uw-bg-container);
-  box-shadow: var(--uw-shadow-md);
+  box-shadow: none;
 }
 .uw-monitor-head {
   display: flex;
@@ -1545,8 +1610,10 @@ html[data-uw-font-size="large"] .uw-chat {
 }
 /* 内置浏览器面板（设计 §13.10）：静态样式入 CSS，样式棘轮禁未标注内联 */
 .uw-browser-root { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.uw-browser-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
+.uw-browser-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--uw-border-divider); }
+.uw-browser-bar .ant-btn { color: var(--uw-text-tertiary); }
+.uw-browser-bar .ant-btn:hover:not(:disabled) { color: var(--uw-text-primary); }
 .uw-browser-alert { padding: 0 12px 8px; color: var(--uw-status-error-text); font-size: var(--uw-text-xs); }
 .uw-browser-body { flex: 1; min-height: 0; display: flex; }
 .uw-browser-empty { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--uw-text-secondary); background: var(--uw-bg-container); font-size: var(--uw-text-sm); }
-.uw-browser-frame { flex: 1; width: 100%; border: none; }
+.uw-browser-frame { flex: 1; min-width: 0; width: 100%; height: 100%; border: none; }

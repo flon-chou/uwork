@@ -117,7 +117,7 @@ describe("外壳分层", () => {
       path.join(process.cwd(), "src/renderer/src/components/shell.css"),
       "utf8",
     );
-    expect(css).toMatch(/\.uw-main\s*\{[^}]*margin:\s*var\(--uw-space-1\);[^}]*border:\s*1px solid var\(--uw-border-subtle\);[^}]*border-radius:\s*var\(--uw-radius-xl\);[^}]*box-shadow:\s*var\(--uw-shadow-md\)/s);
+    expect(css).toMatch(/\.uw-main\s*\{[^}]*margin:\s*var\(--uw-space-1\);[^}]*border:\s*1px solid var\(--uw-border-subtle\);[^}]*border-radius:\s*var\(--uw-radius-xl\);[^}]*box-shadow:\s*none/s);
     expect(css).toMatch(/\.uw-page-inner-narrow\s*\{[^}]*max-width:\s*1080px;[^}]*margin:\s*0;/s);
   });
 });
@@ -234,9 +234,9 @@ describe("侧栏折叠（US-CLI-16）", () => {
     await screen.findByLabelText("会话与空间列表");
     await userEvent.click(screen.getByRole("button", { name: "折叠侧栏" }));
     const expand = screen.getByRole("button", { name: "展开侧栏" });
-    const main = document.querySelector(".uw-main");
-    expect(main).not.toBeNull();
-    expect(main?.nextElementSibling).toBe(expand);
+    const content = document.querySelector(".uw-app-dock");
+    expect(content).not.toBeNull();
+    expect(content?.nextElementSibling).toBe(expand);
   });
 
   it("mac 折叠态：壳层携带切换钮锚点且可点击恢复", async () => {

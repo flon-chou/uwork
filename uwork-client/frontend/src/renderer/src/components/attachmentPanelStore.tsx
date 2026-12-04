@@ -1,11 +1,13 @@
-/** 窗口级工作面停靠区状态（设计 §13.7）：与路由内容平级，供聊天页打开、
- *  App 右槽渲染；宽度为窗口级偏好，最小 420px。
+/** 窗口级工作面停靠区状态（设计 §13.7；2026-12-05 Qoder 同款裁定）：与路由内容平级，
+ *  供聊天页打开、App 右槽渲染；宽度为窗口级偏好，最小 420px。
  *
- * 内容三态：启动卡（launcher）／单工作区面板（workspace）／内置浏览器（browser）；
- *  缺省收起（2026-12-05 走查裁定：启动不占右侧空间），经聊天顶栏开关或打开附件展开；
+ * 顶层 tab 模型（无启动卡）：工作区 home（「工作区文件」＋文件树）／已开文件 tab／
+ *  内置浏览器顶层 tab（内部再组织网页 tab）；各 tab 悬停显关闭钮。缺省 home 激活、
+ *  收起（启动不占右侧空间），经聊天顶栏开关或打开附件展开；关最后一个文件 tab 回
+ *  home，关尽顶层 tab 为空（「+」可重开）；路由变化 resetDock 回默认 home。
+ * 开合按任务记录记忆（setDockSession 上报当前任务，切换恢复各自开合、未记忆缺省收起），
+ *  停靠区仅任务路由挂载（App 层门控，新建任务页与非任务页不渲染）；
  *  全屏（内容占满窗口宽、聊天列隐藏）与收起（dockHidden，保留已开文件与网页）。
- * 工作区面板内以文件文档 tab 组织：本会话附件与绑定空间文件同面板打开，各 tab
- *  独立保留预览/编辑状态；浏览器以网页 tab 组织，切页保留各自地址。
  */
 
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
@@ -18,8 +20,6 @@ const DEFAULT_PANEL_WIDTH = 520;
 const SIDEBAR_WIDTH = 232;
 const CHAT_MIN_WIDTH = 520;
 const DOCK_GUTTER = 16;
-
-export type DockContent = "launcher" | "workspace" | "browser";
 
 /** 工作区面板内的一份已打开文档（附件来源或空间文件来源）。 */
 export interface WorkspaceFileTab {
@@ -40,10 +40,13 @@ export interface BrowserPageTab {
 }
 
 export interface AttachmentPanelStore {
-  /** 停靠区内容：启动卡／工作区／浏览器。 */
-  dockContent: DockContent;
-  workspace: { openFiles: WorkspaceFileTab[]; activeKey: string | null };
+  /** 顶层 tab 存在性：工作区 home（文件树）与内置浏览器；已开文件见 workspace.openFiles。 */
+  homeOpen: boolean;
+  browserOpen: boolean;
+  workspace: { openFiles: WorkspaceFileTab[] };
   browser: { pages: BrowserPageTab[]; activeKey: string | null };
+  /** 顶层激活 tab："home"／"browser"／文件 key；null＝关尽。 */
+  activeKey: string | null;
   /** 顶栏开关收起整个停靠区（聊天占全宽）；已开文档与网页保留，展开时恢复。 */
   dockHidden: boolean;
   /** 全屏停靠（占满窗口宽）；再次切换恢复拖宽宽度。 */
@@ -51,46 +54,56 @@ export interface AttachmentPanelStore {
   width: number;
   /** 当前会话绑定空间：工作区文件树的数据根（聊天页上报，离开清空）。 */
   spaceId: string | null;
-  setDockContent: (content: DockContent) => void;
+  /** 「+」菜单重开 home tab 并激活。 */
+  openHome: () => void;
   /** 会话附件开文件 tab（同附件已开则激活并刷新元数据）。 */
   openAttachmentTab: (attachment: AttachmentView) => void;
   /** 空间文件经附件桥登记后开文件 tab；失败抛出可展示的错误文案。 */
   openSpaceFileTab: (relPath: string) => Promise<void>;
-  /** 新建网页 tab（可带初始地址）；并切到浏览器。 */
+  /** 开浏览器顶层 tab 并新建网页 tab（可带初始地址）。 */
   openBrowserPage: (url?: string) => void;
   /** 地址变化回写网页 tab（提交地址或 webview 导航）。 */
   setBrowserPageUrl: (key: string, url: string) => void;
-  activateWorkspaceFile: (key: string) => void;
+  /** 顶层 tab 切换（home/文件/浏览器）。 */
+  activateTab: (key: string) => void;
   activateBrowserPage: (key: string) => void;
-  /** 关闭文件或网页 tab；关掉最后一个网页回启动卡。 */
-  closeTab: (kind: "workspace" | "browser", key: string) => void;
-  /** 回到启动卡并清空已开文档与网页（路由变化时调用）。 */
-  backToLauncher: () => void;
+  /** 关顶层 tab：关最后一个文件回 home；关浏览器清空其网页；关尽激活 null。 */
+  closeTab: (key: string) => void;
+  /** 关网页 tab；关最后一个网页保留浏览器顶层 tab（内部空态）。 */
+  closeBrowserPage: (key: string) => void;
+  /** 路由变化：回默认 home 并清空已开文档与网页。 */
+  resetDock: () => void;
   setDockHidden: (hidden: boolean) => void;
+  /** 任务级开合记忆：聊天页上报当前任务；切换恢复该任务开合（未记忆缺省收起），null＝非任务回默认收起。 */
+  setDockSession: (sessionId: string | null) => void;
   setWidth: (width: number) => void;
   setFullscreen: (fullscreen: boolean) => void;
   setSpaceId: (spaceId: string | null) => void;
 }
 
-/** 无 provider 时的空壳：组件测试直接渲染聊天子树，停靠区保持启动卡且无副作用。 */
+/** 无 provider 时的空壳：组件测试直接渲染聊天子树，停靠区保持默认 home 且无副作用。 */
 const detachedStore: AttachmentPanelStore = {
-  dockContent: "launcher",
-  workspace: { openFiles: [], activeKey: null },
+  homeOpen: true,
+  browserOpen: false,
+  workspace: { openFiles: [] },
   browser: { pages: [], activeKey: null },
+  activeKey: "home",
   dockHidden: true,
   fullscreen: false,
   width: DEFAULT_PANEL_WIDTH,
   spaceId: null,
-  setDockContent: () => {},
+  openHome: () => {},
   openAttachmentTab: () => {},
   openSpaceFileTab: () => Promise.resolve(),
   openBrowserPage: () => {},
   setBrowserPageUrl: () => {},
-  activateWorkspaceFile: () => {},
+  activateTab: () => {},
   activateBrowserPage: () => {},
   closeTab: () => {},
-  backToLauncher: () => {},
+  closeBrowserPage: () => {},
+  resetDock: () => {},
   setDockHidden: () => {},
+  setDockSession: () => {},
   setWidth: () => {},
   setFullscreen: () => {},
   setSpaceId: () => {},
@@ -146,26 +159,44 @@ function neighborKey<T extends { key: string }>(items: T[], index: number): stri
   return target === undefined ? null : target.key;
 }
 
+/** 顶层 tab 顺序：home → 文件（开序）→ 浏览器。 */
+function topKeys(homeOpen: boolean, files: WorkspaceFileTab[], browserOpen: boolean): string[] {
+  return [
+    ...(homeOpen ? ["home"] : []),
+    ...files.map((file) => file.key),
+    ...(browserOpen ? ["browser"] : []),
+  ];
+}
+
 export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
-  const [dockContent, setDockContentState] = useState<DockContent>("launcher");
-  const [workspace, setWorkspace] = useState<AttachmentPanelStore["workspace"]>({
-    openFiles: [],
-    activeKey: null,
-  });
+  const [homeOpen, setHomeOpen] = useState(true);
+  const [browserOpen, setBrowserOpen] = useState(false);
+  const [workspace, setWorkspace] = useState<AttachmentPanelStore["workspace"]>({ openFiles: [] });
   const [browser, setBrowser] = useState<AttachmentPanelStore["browser"]>({
     pages: [],
     activeKey: null,
   });
+  const [activeKey, setActiveKey] = useState<string | null>("home");
   const [dockHidden, setDockHiddenState] = useState(true);
   const [width, setWidthState] = useState(DEFAULT_PANEL_WIDTH);
   const [fullscreen, setFullscreenState] = useState(false);
   const [spaceId, setSpaceIdState] = useState<string | null>(null);
   const nextPageId = useRef(1);
+  const dockSessionRef = useRef<string | null>(null);
+  const hiddenBySessionRef = useRef<Record<string, boolean>>({});
 
-  const setDockContent = useCallback((content: DockContent) => {
-    setDockContentState(content);
-    if (content !== "launcher") setDockHiddenState(false);
+  // 开合跳变同时写入当前任务记忆；非任务（null）只改显隐不落记忆
+  const applyHidden = useCallback((hidden: boolean) => {
+    setDockHiddenState(hidden);
+    const session = dockSessionRef.current;
+    if (session !== null) hiddenBySessionRef.current[session] = hidden;
   }, []);
+
+  const openHome = useCallback(() => {
+    setHomeOpen(true);
+    setActiveKey("home");
+    applyHidden(false);
+  }, [applyHidden]);
 
   const openAttachmentTab = useCallback((attachment: AttachmentView) => {
     const file: WorkspaceFileTab = {
@@ -176,13 +207,10 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
       mime: attachment.mime,
       size: attachment.size,
     };
-    setWorkspace((previous) => ({
-      openFiles: upsertFile(previous.openFiles, file),
-      activeKey: file.key,
-    }));
-    setDockContentState("workspace");
-    setDockHiddenState(false);
-  }, []);
+    setWorkspace((previous) => ({ openFiles: upsertFile(previous.openFiles, file) }));
+    setActiveKey(file.key);
+    applyHidden(false);
+  }, [applyHidden]);
 
   const openSpaceFileTab = useCallback(async (relPath: string) => {
     if (spaceId === null) throw new Error("未选择空间");
@@ -207,22 +235,20 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
       mime: attachment.mime,
       size: attachment.size,
     };
-    setWorkspace((previous) => ({
-      openFiles: upsertFile(previous.openFiles, file),
-      activeKey: file.key,
-    }));
-    setDockContentState("workspace");
-    setDockHiddenState(false);
-  }, [spaceId]);
+    setWorkspace((previous) => ({ openFiles: upsertFile(previous.openFiles, file) }));
+    setActiveKey(file.key);
+    applyHidden(false);
+  }, [spaceId, applyHidden]);
 
   const openBrowserPage = useCallback((url = "") => {
     const key = `page:${nextPageId.current}`;
     nextPageId.current += 1;
     const page: BrowserPageTab = { key, url, title: pageTitleOf(url) };
     setBrowser((previous) => ({ pages: [...previous.pages, page], activeKey: key }));
-    setDockContentState("browser");
-    setDockHiddenState(false);
-  }, []);
+    setBrowserOpen(true);
+    setActiveKey("browser");
+    applyHidden(false);
+  }, [applyHidden]);
 
   const setBrowserPageUrl = useCallback((key: string, url: string) => {
     setBrowser((previous) => {
@@ -237,47 +263,62 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const activateWorkspaceFile = useCallback((key: string) => {
-    setWorkspace((previous) => ({ ...previous, activeKey: key }));
-    setDockContentState("workspace");
-    setDockHiddenState(false);
-  }, []);
+  const activateTab = useCallback((key: string) => {
+    setActiveKey(key);
+    applyHidden(false);
+  }, [applyHidden]);
 
   const activateBrowserPage = useCallback((key: string) => {
     setBrowser((previous) => ({ ...previous, activeKey: key }));
-    setDockContentState("browser");
-    setDockHiddenState(false);
-  }, []);
+    setActiveKey("browser");
+    applyHidden(false);
+  }, [applyHidden]);
 
-  const closeTab = useCallback((kind: "workspace" | "browser", key: string) => {
-    if (kind === "workspace") {
-      const index = workspace.openFiles.findIndex((file) => file.key === key);
-      if (index < 0) return;
-      const openFiles = workspace.openFiles.filter((file) => file.key !== key);
-      const activeKey = workspace.activeKey === key
-        ? neighborKey(openFiles, index)
-        : workspace.activeKey;
-      setWorkspace({ openFiles, activeKey });
-      return;
+  const closeTab = useCallback((key: string) => {
+    const nextHome = key === "home" ? false : homeOpen;
+    const nextBrowser = key === "browser" ? false : browserOpen;
+    const nextFiles = key === "home" || key === "browser"
+      ? workspace.openFiles
+      : workspace.openFiles.filter((file) => file.key !== key);
+    if (key === "home" && !homeOpen) return;
+    if (key === "browser" && !browserOpen) return;
+    if (key !== "home" && key !== "browser" && nextFiles.length === workspace.openFiles.length) return;
+    setHomeOpen(nextHome);
+    setBrowserOpen(nextBrowser);
+    setWorkspace({ openFiles: nextFiles });
+    if (key === "browser") setBrowser({ pages: [], activeKey: null });
+    if (activeKey === key) {
+      const previousKeys = topKeys(homeOpen, workspace.openFiles, browserOpen);
+      const nextKeys = topKeys(nextHome, nextFiles, nextBrowser).map((k) => ({ key: k }));
+      setActiveKey(neighborKey(nextKeys, previousKeys.indexOf(key)));
     }
+  }, [homeOpen, browserOpen, workspace, activeKey]);
+
+  const closeBrowserPage = useCallback((key: string) => {
     const index = browser.pages.findIndex((page) => page.key === key);
     if (index < 0) return;
     const pages = browser.pages.filter((page) => page.key !== key);
-    const activeKey = browser.activeKey === key ? neighborKey(pages, index) : browser.activeKey;
-    setBrowser({ pages, activeKey });
-    if (pages.length === 0) setDockContentState("launcher");
-  }, [workspace, browser]);
+    const nextActive = browser.activeKey === key ? neighborKey(pages, index) : browser.activeKey;
+    setBrowser({ pages, activeKey: nextActive });
+  }, [browser]);
 
-  const backToLauncher = useCallback(() => {
-    setDockContentState("launcher");
-    setWorkspace({ openFiles: [], activeKey: null });
+  const resetDock = useCallback(() => {
+    setHomeOpen(true);
+    setBrowserOpen(false);
+    setWorkspace({ openFiles: [] });
     setBrowser({ pages: [], activeKey: null });
+    setActiveKey("home");
     setFullscreenState(false);
   }, []);
 
   const setDockHidden = useCallback((hidden: boolean) => {
-    setDockHiddenState(hidden);
+    applyHidden(hidden);
     if (hidden) setFullscreenState(false);
+  }, [applyHidden]);
+  const setDockSession = useCallback((next: string | null) => {
+    if (dockSessionRef.current === next) return;
+    dockSessionRef.current = next;
+    setDockHiddenState(next === null ? true : hiddenBySessionRef.current[next] ?? true);
   }, []);
   const setWidth = useCallback((next: number) => {
     const ceiling = Math.max(MIN_PANEL_WIDTH,
@@ -289,16 +330,16 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(
     () => ({
-      dockContent, workspace, browser, dockHidden, fullscreen, width, spaceId,
-      setDockContent, openAttachmentTab, openSpaceFileTab, openBrowserPage, setBrowserPageUrl,
-      activateWorkspaceFile, activateBrowserPage, closeTab, backToLauncher,
-      setDockHidden, setWidth, setFullscreen, setSpaceId,
+      homeOpen, browserOpen, workspace, browser, activeKey, dockHidden, fullscreen, width, spaceId,
+      openHome, openAttachmentTab, openSpaceFileTab, openBrowserPage, setBrowserPageUrl,
+      activateTab, activateBrowserPage, closeTab, closeBrowserPage, resetDock,
+      setDockHidden, setDockSession, setWidth, setFullscreen, setSpaceId,
     }),
     [
-      dockContent, workspace, browser, dockHidden, fullscreen, width, spaceId,
-      setDockContent, openAttachmentTab, openSpaceFileTab, openBrowserPage, setBrowserPageUrl,
-      activateWorkspaceFile, activateBrowserPage, closeTab, backToLauncher,
-      setDockHidden, setWidth, setFullscreen, setSpaceId,
+      homeOpen, browserOpen, workspace, browser, activeKey, dockHidden, fullscreen, width, spaceId,
+      openHome, openAttachmentTab, openSpaceFileTab, openBrowserPage, setBrowserPageUrl,
+      activateTab, activateBrowserPage, closeTab, closeBrowserPage, resetDock,
+      setDockHidden, setDockSession, setWidth, setFullscreen, setSpaceId,
     ],
   );
   return (

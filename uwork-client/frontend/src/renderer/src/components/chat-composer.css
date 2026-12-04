@@ -13,13 +13,13 @@
   border: 1px solid var(--uw-composer-border);
   border-radius: var(--uw-radius-xl);
   background: var(--uw-bg-container);
-  box-shadow: var(--uw-shadow-sm);
+  box-shadow: none;
   transition: border-color var(--uw-t-fast) var(--uw-ease), box-shadow var(--uw-t-fast) var(--uw-ease);
 }
 
 .uw-composer-shell:focus-within {
   border-color: var(--uw-action-primary);
-  box-shadow: var(--uw-shadow-sm), 0 0 0 3px var(--uw-action-ring);
+  box-shadow: 0 0 0 3px var(--uw-action-ring);
 }
 
 .uw-composer-shell .ant-sender {

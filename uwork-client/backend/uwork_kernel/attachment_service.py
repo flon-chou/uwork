@@ -129,7 +129,7 @@ class AttachmentService:
             ),
             name=PureWindowsPath(canonical.real_path).name,
             size=canonical.size,
-            mime=self._mime_of(canonical.real_path),
+            mime=mimetypes.guess_type(canonical.real_path)[0] or "application/octet-stream",
             status="validating",
         )
         if created:
@@ -192,10 +192,10 @@ class AttachmentService:
         if record is None:
             # 早期失败与 store 层失败一致落审计（§13.4：只记元数据与结果值）。
             self._audit_grant("", nonce, operation, "stale", None)
-            return self._issue_failure(operation, version, "ATTACHMENT_STALE")
+            return GrantIssueResult("", operation, "", version, "ATTACHMENT_STALE")
         if record.status == "denied" or self._policy.hard_denied(record.real_path):
             self._audit_grant("", nonce, operation, "denied", None)
-            return self._issue_failure(operation, version, "ATTACHMENT_DENIED")
+            return GrantIssueResult("", operation, "", version, "ATTACHMENT_DENIED")
         url_hash: str | None = None
         if operation == "preview_network":
             if not target_url:
@@ -205,7 +205,7 @@ class AttachmentService:
             try:
                 target_url = self._policy.normalize_network_url(target_url)
             except path_policy.NetworkDenied:
-                return self._issue_failure(operation, version, "ATTACHMENT_NETWORK_DENIED")
+                return GrantIssueResult("", operation, "", version, "ATTACHMENT_NETWORK_DENIED")
             url_hash = hashlib.sha256(target_url.encode("utf-8")).hexdigest()
         result = self._grants.issue(
             account_id=self._account_id,
@@ -226,20 +226,26 @@ class AttachmentService:
     async def consume_grant(
         self, grant_id: str, nonce: str, *, target_url: str | None = None
     ) -> GrantConsumeResult:
-        """原子消费：issued 行先落 checking 做磁盘身份重验（统一回 ready/stale，
-        §13.2）；URL 以签发 hash 绑定校验。"""
+        """原子消费：非 edit 的 issued 行先落 checking 重验磁盘身份（回 ready/stale，
+        §13.2）；edit 免身份门、外部改动检测止于保存时点（§13.8，仍验存在性/hard deny）。"""
         row = self._grant_row(grant_id)
         if row is None:
             return GrantConsumeResult(ok=False, code="ATTACHMENT_STALE")
         attachment_id, operation, url_hash, status = row
         if status == "issued":
-            self._attachments.mark_status(self._account_id, attachment_id, "checking")
             record = self._attachments.get(self._account_id, attachment_id)
-            if record is None or not self._identity_ok(record):
-                self._mark_stale(record)
+            if operation != "edit":
+                self._attachments.mark_status(self._account_id, attachment_id, "checking")
+                if record is not None and not self._identity_ok(record):
+                    self._mark_stale(record)
+                    record = None
+            if record is None:
                 self._audit_grant(grant_id, nonce, operation, "stale", url_hash)
                 return GrantConsumeResult(ok=False, code="ATTACHMENT_STALE", grant_id=grant_id)
-            # 上传即同意：消费前重验通过即回 ready（对所有 operation 统一）。
+            if operation == "edit" and self._policy.hard_denied(record.real_path):
+                self._audit_grant(grant_id, nonce, operation, "denied", url_hash)
+                return GrantConsumeResult(ok=False, code="ATTACHMENT_DENIED", grant_id=grant_id)
+            # 上传即同意：重验通过即回 ready（edit 免身份门同样回 ready）。
             self._attachments.mark_status(self._account_id, attachment_id, "ready")
         result = self._grants.consume(
             account_id=self._account_id, grant_id=grant_id, nonce=nonce, target_url=target_url
@@ -373,9 +379,6 @@ class AttachmentService:
                 "SPACE_DELETE_BLOCKED", "存在 dispatching/unknown dispatch，先 reconcile 再清理",
             )
 
-    def _issue_failure(self, operation: str, version: int, code: str) -> GrantIssueResult:
-        return GrantIssueResult("", operation, "", version, code)  # 空 grant_id＝签发失败
-
     def _audit_grant(
         self,
         grant_id: str,
@@ -391,8 +394,3 @@ class AttachmentService:
         }
         with tx_db(self._db_path) as conn:
             self._audit.append(conn, "attachment.grant", payload)
-
-    @staticmethod
-    def _mime_of(real_path: str) -> str:
-        guessed, _ = mimetypes.guess_type(real_path)
-        return guessed or "application/octet-stream"

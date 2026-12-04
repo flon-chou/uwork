@@ -2,7 +2,7 @@
 // restore 无持久会话 → 路由落登录页，antd 登录卡与邮箱密码表单真实渲染。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -227,6 +227,166 @@ describe("App 冒烟", () => {
     await userEvent.click(screen.getByRole("button", { name: "重试恢复" }));
     expect(await screen.findByLabelText("新会话空态")).toBeInTheDocument();
     expect(restore).toHaveBeenCalledTimes(2);
+  });
+
+  it("附件面板停靠窗口右槽，不嵌入聊天区", async () => {
+    vi.stubGlobal("uwork", {
+      ...uworkStub,
+      auth: {
+        ...uworkStub.auth,
+        restore: () => Promise.resolve({
+          account: { account_id: "account-a", email: "a@example.com", display_name: "冯工" },
+          restore_status: "restored" as const,
+        }),
+      },
+      chat: {
+        ...uworkStub.chat,
+        snapshot: () => Promise.resolve({
+          status: 200,
+          body: {
+            session_id: "s-chat-1", agent_id: "agent-1", editing: false, active_edit: null,
+            lifecycle: "completed", event_cursor: "cursor-1", model_id: "m-a",
+            permission_mode: "accept_edits",
+            messages: [{
+              message_id: "u-1", role: "user", client_message_id: "cmid-1",
+              blocks: [
+                { type: "attachment", id: "att-1", attachment_id: "att-1", name: "纪要.docx", size: 2048, mime: "text/markdown", status: "attached" },
+                { type: "text", id: "b-1", markdown: "请看纪要", stream_state: "done" },
+              ],
+            }],
+          },
+        }),
+      },
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/chat/s-chat-1/agent-1"]}><App /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    // 右槽为路由内容的平级 sibling；初始无面板
+    const dock = await waitFor(() => {
+      const node = document.querySelector<HTMLElement>(".uw-app-dock");
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    expect(document.querySelector(".uw-app-dock > .uw-app-dock-main .uw-shell")).not.toBeNull();
+    expect(dock.querySelector(".uw-attachment-pane")).toBeNull();
+    // 点击消息条附件卡：面板渲染在窗口右槽，聊天区内不出现面板
+    const card = await waitFor(() => {
+      const node = [...document.querySelectorAll<HTMLElement>(".uw-chat-user-attachments .ant-file-card-file")]
+        .find((el) => el.textContent?.includes("纪要.docx"));
+      expect(node).toBeDefined();
+      return node!;
+    });
+    fireEvent.click(card);
+    await waitFor(() => {
+      expect(document.querySelector(".uw-app-dock .uw-dock-surface .uw-workspace-panel")).not.toBeNull();
+      expect(document.querySelector(".uw-app-dock .uw-dock-surface .uw-attachment-pane")).not.toBeNull();
+    });
+    expect(document.querySelector(".uw-chat-body .uw-attachment-pane")).toBeNull();
+  });
+
+  it("dock 三态：启动卡开工作区、拖宽、切文件 tab 保留状态、收起/全屏", async () => {
+    vi.stubGlobal("uwork", {
+      ...uworkStub,
+      auth: {
+        ...uworkStub.auth,
+        restore: () => Promise.resolve({
+          account: { account_id: "account-a", email: "a@example.com", display_name: "冯工" },
+          restore_status: "restored" as const,
+        }),
+      },
+      chat: {
+        ...uworkStub.chat,
+        snapshot: () => Promise.resolve({
+          status: 200,
+          body: {
+            session_id: "s-chat-1", agent_id: "agent-1", editing: false, active_edit: null,
+            lifecycle: "completed", event_cursor: "cursor-1", model_id: "m-a",
+            permission_mode: "accept_edits", messages: [],
+          },
+        }),
+      },
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/chat/s-chat-1/agent-1"]}><App /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    // 启动卡两卡；开工作区＝单面板空态（未绑定空间）＋两来源树
+    const launcherCard = await screen.findByRole("button", { name: "打开工作区文件" });
+    expect(document.querySelector(".uw-dock-surface")).not.toBeNull();
+    fireEvent.click(launcherCard);
+    await waitFor(() => {
+      expect(document.querySelector(".uw-dock-surface .uw-workspace-panel")).not.toBeNull();
+    });
+    expect(screen.getByRole("tablist", { name: "已打开文件" })).toBeInTheDocument();
+    expect(await screen.findByText("未选择空间")).toBeInTheDocument();
+    expect(screen.getByText("本会话附件")).toBeInTheDocument();
+    // 拖宽：手柄上报期望宽度，store 收口后表面宽度随动
+    const surface = document.querySelector<HTMLElement>(".uw-dock-surface")!;
+    expect(surface.style.width).toBe("520px");
+    const handle = within(surface).getByRole("separator", { name: "调整停靠区宽度" });
+    fireEvent.pointerDown(handle, { clientX: 800 });
+    fireEvent.pointerMove(handle, { clientX: 700 });
+    expect(document.querySelector<HTMLElement>(".uw-dock-surface")?.style.width).toBe("620px");
+    fireEvent.pointerUp(handle, { clientX: 700 });
+    // 头行收起：dock 不渲染，聊天主区保留；顶栏开关复原工作区内容
+    fireEvent.click(within(surface).getByRole("button", { name: "收起工作面" }));
+    await waitFor(() => { expect(document.querySelector(".uw-dock-surface")).toBeNull(); });
+    expect(document.querySelector(".uw-app-dock-main")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "展开工作面" }));
+    await waitFor(() => {
+      expect(document.querySelector(".uw-workspace-panel")).not.toBeNull();
+    });
+    // 全屏：主区隐藏、表面由全屏类占满；退出后恢复
+    const restored = document.querySelector<HTMLElement>(".uw-dock-surface")!;
+    fireEvent.click(within(restored).getByRole("button", { name: "全屏" }));
+    expect(document.querySelector(".uw-app-dock")?.classList.contains("is-fullscreen")).toBe(true);
+    expect(document.querySelector<HTMLElement>(".uw-dock-surface")?.classList.contains("is-fullscreen")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "退出全屏" }));
+    expect(document.querySelector(".uw-app-dock")?.classList.contains("is-fullscreen")).toBe(false);
+  });
+
+  it("启动卡开浏览器：网页 tab 与关闭最后一个回启动卡", async () => {
+    vi.stubGlobal("uwork", {
+      ...uworkStub,
+      auth: {
+        ...uworkStub.auth,
+        restore: () => Promise.resolve({
+          account: { account_id: "account-a", email: "a@example.com", display_name: "冯工" },
+          restore_status: "restored" as const,
+        }),
+      },
+      chat: {
+        ...uworkStub.chat,
+        snapshot: () => Promise.resolve({
+          status: 200,
+          body: {
+            session_id: "s-chat-1", agent_id: "agent-1", editing: false, active_edit: null,
+            lifecycle: "completed", event_cursor: "cursor-1", model_id: "m-a",
+            permission_mode: "accept_edits", messages: [],
+          },
+        }),
+      },
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/chat/s-chat-1/agent-1"]}><App /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "打开内置浏览器" }));
+    await waitFor(() => {
+      expect(document.querySelector(".uw-browser-root")).not.toBeNull();
+    });
+    expect(screen.getByRole("tab", { name: "新标签页" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByLabelText("地址栏")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "关闭新标签页" }));
+    // 关掉最后一个网页回启动卡
+    await screen.findByRole("button", { name: "打开工作区文件" });
   });
 
   it.each(["/", "/chat"])("登录后 %s 直接渲染新会话空态", async (route) => {

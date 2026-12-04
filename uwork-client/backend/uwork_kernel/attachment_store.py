@@ -6,9 +6,9 @@
   被新 owner 选中时改属复用（草稿轮换不产生第二个 attachment_id）。
 - 文件身份变化（size/mtime_ns 变）＝新的 file_identity：新行新 ID，旧行保 stale
   语义不被覆盖。
-- 同 owner 活跃引用上限 50：selected/validating/ask_required/ready/attached/
-  checking/stale 计数（denied/removed 不计），按 distinct file_identity 口径；
-  相同 file_identity 不重复计数。
+- 同 owner 活跃引用上限 50：selected/validating/ready/attached/checking/stale
+  计数（denied/removed 不计），按 distinct file_identity 口径；相同
+  file_identity 不重复计数。
 - 消息引用写入 ``business_chat_attachment_ref``；删除消息只删对应引用行，
   不误删仍被其他消息引用的附件元数据；``cleanup_owner`` 只删引用/授权行，
   不删源文件；带消息引用行的登记行不随 owner 清理删除（已发送附件不消失）。
@@ -22,9 +22,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
+from uwork_kernel.attachment_store_queries import (
+    attachment_meta_of as attachment_meta_of,
+)
+from uwork_kernel.attachment_store_queries import (
+    fill_refs_by_block_ids as fill_refs_by_block_ids,
+)
 from uwork_kernel.attachment_types import AttachmentRecord, record_from_row
 from uwork_kernel.db import tx_db
-from uwork_kernel.official_messages import AttachmentRefMeta
 
 _ATTACHMENT_COLUMNS = (
     "account_id, owner_type, owner_id, attachment_id, real_path, device_id,"
@@ -34,7 +39,7 @@ _ATTACHMENT_COLUMNS = (
 
 # 活跃状态集合（§13.2 上限口径；denied/removed 不计）。
 ACTIVE_STATUSES: Final[frozenset[str]] = frozenset(
-    {"selected", "validating", "ask_required", "ready", "attached", "checking", "stale"}
+    {"selected", "validating", "ready", "attached", "checking", "stale"}
 )
 
 # 每 owner 活跃引用上限（设计 §13.2，产品常量）。
@@ -183,7 +188,7 @@ class AttachmentStore:
         status: str,
         availability: str | None,
     ) -> AttachmentRecord:
-        """记录一次重验结论（ready/ask_required/denied/stale/…，状态机见设计 §13.2）。"""
+        """记录一次重验结论（ready/denied/stale/…，状态机见设计 §13.2）。"""
         with tx_db(self._db_path) as conn:
             cursor = conn.execute(
                 "UPDATE business_chat_attachment SET status=?, availability=?"
@@ -205,6 +210,26 @@ class AttachmentStore:
     def mark_status(self, account_id: str, attachment_id: str, status: str) -> AttachmentRecord:
         """写入一次状态机迁移（§13.2 checking/ready 等；availability 记 available）。"""
         return self.validate(account_id, attachment_id, status=status, availability="available")
+
+    def refresh_file(
+        self, account_id: str, attachment_id: str, *, file_identity: str, size: int
+    ) -> AttachmentRecord:
+        """编辑写回后刷新身份列（附件行保持同一 ID，身份/大小随内容更新，§13.8）。"""
+        with tx_db(self._db_path) as conn:
+            cursor = conn.execute(
+                "UPDATE business_chat_attachment SET file_identity=?, size=?,"
+                " availability='available' WHERE account_id=? AND attachment_id=?",
+                (file_identity, size, account_id, attachment_id),
+            )
+            if cursor.rowcount == 0:
+                raise AttachmentStoreError("ATTACHMENT_STALE", "附件不存在或不可见")
+            row = conn.execute(
+                "SELECT " + _ATTACHMENT_COLUMNS + " FROM business_chat_attachment"
+                " WHERE attachment_id=?",
+                (attachment_id,),
+            ).fetchone()
+            assert row is not None
+            return record_from_row(row)
 
     def mark_attached(self, account_id: str, attachment_ids: list[str]) -> None:
         """send accepted 后把随消息发送的附件置 attached（§13.2 ready→attached）。
@@ -358,43 +383,4 @@ class AttachmentStore:
                 "DELETE FROM business_chat_attachment_ref"
                 f" WHERE source_message_id IN ({placeholders})",
                 tuple(source_message_ids),
-            )
-
-
-def attachment_meta_of(
-    store: AttachmentStore, account_id: str, attachment_id: str
-) -> AttachmentRefMeta:
-    """发送/编辑重发期附件结构行元数据（裸 id 投影用；缺失即 STALE，路径不出）。
-
-    2026-12-01 五轮反馈：chat_send 与 chat_edit_recover 共用同一提取，不再各持副本。
-    """
-    record = store.get(account_id, attachment_id)
-    if record is None:
-        raise AttachmentStoreError("ATTACHMENT_STALE", "附件不存在或不属于当前 owner")
-    return AttachmentRefMeta(
-        attachment_id=record.attachment_id,
-        name=record.name,
-        mime=record.mime,
-        size=record.size,
-    )
-
-
-def fill_refs_by_block_ids(
-    store: AttachmentStore,
-    payload_attachment_ids: list[str],
-    blocks_by_id: dict[str, str],
-    source_message_id: str,
-) -> None:
-    """accepted 后按显式块 ID 回填引用消息 ID（send 与 edit_resend 共用，五轮契约）。
-
-    块 ID 保留 ``attref_<id>``：按块 ID 关联，不受投影文本变化影响；无对应块
-    （官方尚未落库）时留待 snapshot 补填。
-    """
-    for attachment_id in payload_attachment_ids:
-        block_id = blocks_by_id.get(f"attref_{attachment_id}")
-        if block_id:
-            store.fill_ref_message_id(
-                attachment_id,
-                source_block_id=block_id,
-                source_message_id=source_message_id,
             )

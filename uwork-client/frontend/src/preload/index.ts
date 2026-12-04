@@ -331,19 +331,27 @@ const api = {
     clearOwner: () => ipcRenderer.invoke("attachments:clearOwner"),
     pick: () => ipcRenderer.invoke("attachments:pick"),
     list: () => ipcRenderer.invoke("attachments:list"),
+    // 工作区文件面板（§13.7/§13.9）：绑定空间根内逐层列目录＋点击登记为当前 owner 附件
+    // （renderer 只见相对路径与安全元数据，绝对路径不出内核/main）
+    listSpaceFiles: (spaceId: string, relPath: string) =>
+      ipcRenderer.invoke("attachments:listSpaceFiles", spaceId, relPath),
+    openSpaceFile: (spaceId: string, relPath: string) =>
+      ipcRenderer.invoke("attachments:openSpaceFile", spaceId, relPath),
     validate: (attachmentId: string) => ipcRenderer.invoke("attachments:validate", attachmentId),
     remove: (attachmentId: string) => ipcRenderer.invoke("attachments:remove", attachmentId),
     cleanupOwner: () => ipcRenderer.invoke("attachments:cleanupOwner"),
-    confirmAdd: (attachmentId: string) => ipcRenderer.invoke("attachments:confirmAdd", attachmentId),
+    // 上传即同意：预览/系统打开直接执行（main 签发并消费单次 grant，无询问）
     preview: (attachmentId: string) => ipcRenderer.invoke("attachments:preview", attachmentId),
-    confirmPreview: (attachmentId: string) =>
-      ipcRenderer.invoke("attachments:confirmPreview", attachmentId),
-    // 内置预览关闭通道（main 删预览会话表项即撤销授权面；HTML 沙箱窗走 closed→revoke）
+    // 预览面板关闭通道（main 删预览会话表项即撤销授权面）
     closePreview: (previewSessionId: string) =>
       ipcRenderer.invoke("attachments:closePreview", previewSessionId),
     openSystem: (attachmentId: string) => ipcRenderer.invoke("attachments:openSystem", attachmentId),
-    confirmSystemOpen: (attachmentId: string) =>
-      ipcRenderer.invoke("attachments:confirmSystemOpen", attachmentId),
+    // 在访达中显示：复用 system_open 单次 grant（main 侧签发消费后 shell.showItemInFolder）
+    showInFolder: (attachmentId: string) => ipcRenderer.invoke("attachments:showInFolder", attachmentId),
+    // 编辑内容通道（§13.8）：正文进 renderer 的唯一受控开口，须持 main 侧编辑授权
+    editContent: (attachmentId: string) => ipcRenderer.invoke("attachments:editContent", attachmentId),
+    saveContent: (attachmentId: string, content: string, baseIdentity: string) =>
+      ipcRenderer.invoke("attachments:saveContent", attachmentId, content, baseIdentity),
     grantPreviewNetwork: (previewSessionId: string, url: string) =>
       ipcRenderer.invoke("attachments:grantPreviewNetwork", previewSessionId, url),
     onChanged: (listener: () => void) => {

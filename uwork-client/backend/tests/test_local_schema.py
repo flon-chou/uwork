@@ -168,7 +168,7 @@ def test_chat_schema_migrates_space_tombstones_to_archived(tmp_path: Path) -> No
         ("sp-live", "active", None, None),
         ("sp-tomb", "archived", None, None),
     ]
-    assert version == 3  # v2 计时两列＋v3 监控/资源三列随同一迁移链落定
+    assert version == 4  # v2 计时两列＋v3 监控/资源三列＋v4 附件去询问态随同一迁移链落定
 
 
 def test_chat_schema_renames_tombstone_colliding_with_new_same_name_space(
@@ -278,7 +278,7 @@ def _pending_reply_v1_shape(db: Path) -> None:
 
 
 def test_chat_schema_v2_adds_timing_columns_in_single_transaction(tmp_path: Path) -> None:
-    """旧库（user_version=1）升级后两列在、默认值正确、既有行保留。"""
+    """旧库（user_version=1）升级到 v4 后两列在、默认值正确、既有行保留。"""
     db = tmp_path / "platform.db"
     _pending_reply_v1_shape(db)
 
@@ -295,7 +295,7 @@ def test_chat_schema_v2_adds_timing_columns_in_single_transaction(tmp_path: Path
             " WHERE reply_id='r-v1'"
         ).fetchone()
 
-    assert version == 3
+    assert version == 4
     assert columns["monitor_json"]["type"].upper() == "TEXT"
     assert columns["worked_ms"]["type"].upper() == "INTEGER"
     assert columns["worked_ms"]["dflt"] == "0"
@@ -304,7 +304,7 @@ def test_chat_schema_v2_adds_timing_columns_in_single_transaction(tmp_path: Path
 
 
 def test_chat_schema_v2_is_idempotent_on_fresh_and_migrated(tmp_path: Path) -> None:
-    """新库直建含计时两列与监控列；user_version>=3 直接返回不重放。"""
+    """新库直建含计时两列、监控列与附件态；user_version>=4 直接返回不重放。"""
     db = tmp_path / "platform.db"
     ensure_chat_schema(db)
     with sqlite3.connect(db) as conn:
@@ -324,5 +324,5 @@ def test_chat_schema_v2_is_idempotent_on_fresh_and_migrated(tmp_path: Path) -> N
             " WHERE reply_id='r-fresh'"
         ).fetchone()
 
-    assert version == 3
+    assert version == 4
     assert row == (0, None)

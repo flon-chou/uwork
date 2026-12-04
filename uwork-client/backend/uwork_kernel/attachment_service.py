@@ -2,13 +2,14 @@
 
 编排层（设计 §13；§8.14 端点登记）：登记经 ``path_policy.canonical_file`` 归一、
 file_identity 单源；活跃上限 50（含 selected/validating）由存储层执行。策略单源
-＝``path_policy.PathPolicy``（hard deny 不可覆盖，根外 ask）；attachment_add
-grant consume 后转 ready，模型读取仍走 ask（§13.5）。grant nonce 只存哈希；
-issue 前置硬拒拒绝与 preview_network URL 签发校验（规范化＋协议＋私网）；
-consume 前做磁盘身份重验，URL 以签发 hash 绑定校验（非签发 URL 一律
-TARGET_MISMATCH，逐跳在 main 重验）；审计只记元数据（§13.4）。resolve 校验已
-消费授权行＋身份＋策略，不重复消费；cleanup 释放未被消息引用的附件行（带消息
-引用行的登记行保留）；dispatching/unknown dispatch 先 reconcile、零改动拒绝。
+＝``path_policy.PathPolicy``：上传即同意——hard deny 不可覆盖，其余视为已同意
+（登记/重验只有 denied/stale/ready，§13.2）；读取走官方只读快路径。
+grant nonce 只存哈希；issue 前置硬拒拒绝与 preview_network URL 签发校验（规范化
+＋协议＋私网）；consume 前做磁盘身份重验，URL 以签发 hash 绑定校验（非签发 URL
+一律 TARGET_MISMATCH，逐跳在 main 重验）；审计只记元数据（§13.4）。resolve 校验
+已消费授权行＋身份＋策略，不重复消费（编辑内容通道见 attachment_content）；
+cleanup 释放未被消息引用的附件行（带消息引用行的登记行保留）；dispatching/
+unknown dispatch 先 reconcile、零改动拒绝。
 """
 
 from __future__ import annotations
@@ -19,8 +20,11 @@ from collections.abc import Sequence
 from pathlib import Path, PureWindowsPath
 from typing import Any, Final, Protocol
 
+from agentscope.permission import PermissionBehavior
+
 from uwork_kernel import path_policy
 from uwork_kernel.attachment_store import AttachmentStore
+from uwork_kernel.attachment_store_queries import consumed_grant_exists, grant_row
 from uwork_kernel.attachment_types import AttachmentRecord, RegisterOutcome
 from uwork_kernel.audit import AuditWriter
 from uwork_kernel.db import connect_db, tx_db
@@ -42,11 +46,7 @@ _FAILURE_RESULTS: Final[dict[str, str]] = {
     "ATTACHMENT_GRANT_TARGET_MISMATCH": "target_mismatch",
 }
 
-_BEHAVIOR_STATUS: Final[dict[str, str]] = {
-    "DENY": "denied",
-    "ASK": "ask_required",
-    "ALLOW": "ready",
-}
+_BEHAVIOR_STATUS: Final[dict[str, str]] = {"DENY": "denied", "ALLOW": "ready"}
 
 
 def _resolve_host(host: str) -> list[str]:
@@ -61,6 +61,15 @@ class AttachmentPolicy(Protocol):
     def hard_denied(self, path: str) -> bool: ...
     def version(self) -> int: ...
     def normalize_network_url(self, url: str) -> str: ...
+
+
+def classify_attachment(
+    policy: AttachmentPolicy, record: AttachmentRecord, *, operation: str
+) -> PolicyDecision:
+    """附件身份门单点：hard deny 优先，其余视为已同意（读取走官方只读快路径）。"""
+    if policy.hard_denied(record.real_path):
+        return PolicyDecision(PermissionBehavior.DENY, f"hard-deny:{operation}")
+    return PolicyDecision(PermissionBehavior.ALLOW, f"consent:{operation}")
 
 
 class AttachmentServiceError(RuntimeError):
@@ -121,11 +130,11 @@ class AttachmentService:
             ),
             name=PureWindowsPath(canonical.real_path).name,
             size=canonical.size,
-            mime=self._mime_of(canonical.real_path),
+            mime=mimetypes.guess_type(canonical.real_path)[0] or "application/octet-stream",
             status="validating",
         )
         if created:
-            record = self._apply_policy(record, operation="attachment_add")
+            record = self._apply_policy(record, operation="upload")
         return RegisterOutcome(record, False, canonical.real_path, not created)
 
     def get(self, attachment_id: str) -> AttachmentRecord | None:
@@ -146,13 +155,13 @@ class AttachmentService:
         return self._attachments.count_active(self._account_id, owner[0], owner[1])
 
     async def classify_read(self, attachment_id: str) -> PolicyDecision:
-        """read_attachment profile 判定（§13.5：hard deny 优先，ask 先于快路径）。"""
+        """read_attachment profile 判定（§13.5：hard deny 优先，其余放行）。"""
         record = self._require(attachment_id)
-        return self._policy.classify(record.real_path, operation="read_attachment")
+        return classify_attachment(self._policy, record, operation="read_attachment")
 
     async def validate(self, attachment_id: str) -> AttachmentRecord:
         """重验存在/身份/策略（发送前/预览/系统打开/重开共用，§13.6）：
-        先短暂置 checking，再按结论回 ready/ask_required/denied/stale（§13.2）。"""
+        先短暂置 checking，再按结论回 ready/denied/stale（§13.2）。"""
         record = self._require(attachment_id)
         self._attachments.mark_status(self._account_id, attachment_id, "checking")
         if not self._identity_ok(record):
@@ -186,7 +195,7 @@ class AttachmentService:
             # 早期失败与 store 层失败一致落审计（§13.4：只记元数据与结果值）。
             self._audit_grant("", nonce, operation, "stale", None)
             return self._issue_failure(operation, version, "ATTACHMENT_STALE")
-        if record.entry_kind == "directory" and operation != "system_open":
+        if record.entry_kind == "directory" and operation not in ("system_open", "edit"):
             self._audit_grant("", nonce, operation, "denied", None)
             return self._issue_failure(operation, version, "ATTACHMENT_DENIED")
         if record.status == "denied" or self._policy.hard_denied(record.real_path):
@@ -201,7 +210,7 @@ class AttachmentService:
             try:
                 target_url = self._policy.normalize_network_url(target_url)
             except path_policy.NetworkDenied:
-                return self._issue_failure(operation, version, "ATTACHMENT_NETWORK_DENIED")
+                return GrantIssueResult("", operation, "", version, "ATTACHMENT_NETWORK_DENIED")
             url_hash = hashlib.sha256(target_url.encode("utf-8")).hexdigest()
         result = self._grants.issue(
             account_id=self._account_id,
@@ -222,28 +231,30 @@ class AttachmentService:
     async def consume_grant(
         self, grant_id: str, nonce: str, *, target_url: str | None = None
     ) -> GrantConsumeResult:
-        """原子消费：issued 行先落 checking 做磁盘身份重验（ready/stale，§13.2）；
-        URL 以签发 hash 绑定校验。"""
-        row = self._grant_row(grant_id)
+        """原子消费：非 edit 的 issued 行先落 checking 重验磁盘身份（回 ready/stale，
+        §13.2）；edit 免身份门、外部改动检测止于保存时点（§13.8，仍验存在性/hard deny）。"""
+        row = grant_row(self._db_path, grant_id)
         if row is None:
             return GrantConsumeResult(ok=False, code="ATTACHMENT_STALE")
         attachment_id, operation, url_hash, status = row
         if status == "issued":
-            self._attachments.mark_status(self._account_id, attachment_id, "checking")
             record = self._attachments.get(self._account_id, attachment_id)
-            if record is None or not self._identity_ok(record):
-                self._mark_stale(record)
+            if operation != "edit":
+                self._attachments.mark_status(self._account_id, attachment_id, "checking")
+                if record is not None and not self._identity_ok(record):
+                    self._mark_stale(record)
+                    record = None
+            if record is None:
                 self._audit_grant(grant_id, nonce, operation, "stale", url_hash)
                 return GrantConsumeResult(ok=False, code="ATTACHMENT_STALE", grant_id=grant_id)
-            if operation != "attachment_add":
-                # preview/system_open 消费前重验通过即回 ready（仍有效/本次允许）。
-                self._attachments.mark_status(self._account_id, attachment_id, "ready")
+            if operation == "edit" and self._policy.hard_denied(record.real_path):
+                self._audit_grant(grant_id, nonce, operation, "denied", url_hash)
+                return GrantConsumeResult(ok=False, code="ATTACHMENT_DENIED", grant_id=grant_id)
+            # 上传即同意：重验通过即回 ready（edit 免身份门同样回 ready）。
+            self._attachments.mark_status(self._account_id, attachment_id, "ready")
         result = self._grants.consume(
             account_id=self._account_id, grant_id=grant_id, nonce=nonce, target_url=target_url
         )
-        if result.ok and operation == "attachment_add":
-            # add ask 授权只解除「添加」门：附件转 ready，模型读取仍按 profile 走 ask。
-            self._attachments.mark_status(self._account_id, attachment_id, "ready")
         outcome = "consumed" if result.ok else _FAILURE_RESULTS.get(result.code or "", "error")
         self._audit_grant(grant_id, nonce, operation, outcome, url_hash)
         return result
@@ -254,13 +265,13 @@ class AttachmentService:
         record = self._require(attachment_id)
         if record.entry_kind == "directory":
             raise AttachmentServiceError("ATTACHMENT_DENIED", "目录仅支持系统打开")
-        if not self._consumed_grant_exists(attachment_id, "preview", preview_session_id):
+        if not consumed_grant_exists(self._db_path, attachment_id, "preview", preview_session_id):
             raise AttachmentServiceError("ATTACHMENT_STALE", "预览授权不存在或未消费")
         return self._resolve_view(record, preview_session_id=preview_session_id)
 
     async def system_open_resolve(self, attachment_id: str) -> dict[str, Any]:
         record = self._require(attachment_id)
-        if not self._consumed_grant_exists(attachment_id, "system_open", None):
+        if not consumed_grant_exists(self._db_path, attachment_id, "system_open", None):
             raise AttachmentServiceError("ATTACHMENT_STALE", "系统打开授权不存在或未消费")
         return self._resolve_view(record)
 
@@ -291,21 +302,28 @@ class AttachmentService:
         return record
 
     def _apply_policy(self, record: AttachmentRecord, *, operation: str) -> AttachmentRecord:
-        decision = self._policy.classify(record.real_path, operation=operation)
+        decision = classify_attachment(self._policy, record, operation=operation)
         return self._attachments.mark_status(
             self._account_id, record.attachment_id, _BEHAVIOR_STATUS[decision.behavior.name]
         )
 
-    def _identity_ok(self, record: AttachmentRecord) -> bool:
+    def _current_identity(self, record: AttachmentRecord) -> str | None:
+        """磁盘当前文件身份（不可读/非常规文件返回 None）。"""
         try:
             canonical = path_policy.canonical_file(record.real_path)
         except OSError:
-            return False
-        identity = path_policy.file_identity(canonical.real_path, record.device_id, canonical.stat)
+            return None
         expected_kind = (
             canonical.is_directory if record.entry_kind == "directory" else canonical.is_regular
         )
-        return expected_kind and identity == record.file_identity
+        if not expected_kind:
+            return None
+        return path_policy.file_identity(
+            canonical.real_path, record.device_id, canonical.stat
+        )
+
+    def _identity_ok(self, record: AttachmentRecord) -> bool:
+        return self._current_identity(record) == record.file_identity
 
     def _mark_stale(self, record: AttachmentRecord | None) -> None:
         if record is None:
@@ -335,32 +353,6 @@ class AttachmentService:
         if preview_session_id is not None:
             view["preview_session_id"] = preview_session_id
         return view
-
-    def _grant_row(self, grant_id: str) -> tuple[str, str, str | None, str] | None:
-        with connect_db(self._db_path) as conn:
-            row = conn.execute(
-                "SELECT attachment_id, operation, target_url_hash, status"
-                " FROM business_attachment_grant WHERE grant_id=?",
-                (grant_id,),
-            ).fetchone()
-        if row is None:
-            return None
-        url_hash = row[2] if row[2] is None else str(row[2])
-        return (str(row[0]), str(row[1]), url_hash, str(row[3]))
-
-    def _consumed_grant_exists(
-        self, attachment_id: str, operation: str, preview_session_id: str | None
-    ) -> bool:
-        # SQLite ``IS ?``：参数 None 即 IS NULL（system_open 行 preview_session_id 恒空）。
-        query = (
-            "SELECT 1 FROM business_attachment_grant WHERE attachment_id=?"
-            " AND operation=? AND status='consumed' AND preview_session_id IS ? LIMIT 1"
-        )
-        with connect_db(self._db_path) as conn:
-            row = conn.execute(
-                query, (attachment_id, operation, preview_session_id)
-            ).fetchone()
-        return row is not None
 
     def _require_reconciled(self, owner: tuple[str, str]) -> None:
         """dispatching/unknown dispatch 未收口前零改动拒绝（§13.6 先 reconcile）。"""
@@ -393,8 +385,3 @@ class AttachmentService:
         }
         with tx_db(self._db_path) as conn:
             self._audit.append(conn, "attachment.grant", payload)
-
-    @staticmethod
-    def _mime_of(real_path: str) -> str:
-        guessed, _ = mimetypes.guess_type(real_path)
-        return guessed or "application/octet-stream"

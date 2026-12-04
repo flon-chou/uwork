@@ -320,7 +320,7 @@ export function ProcessGroup({ round, status, open, onToggle }: ProcessGroupProp
         {expanded && detail.detail.length > 0 && (
           <div className="uw-step-detail">
             {detail.detail.map((text, detailIndex) => (
-              <pre key={`${row.key}_${detailIndex}`} className="uw-step-code">{text}</pre>
+              <pre key={`${row.key}_${detailIndex}`} className="uw-step-code uw-tool-result-scroll">{text}</pre>
             ))}
           </div>
         )}

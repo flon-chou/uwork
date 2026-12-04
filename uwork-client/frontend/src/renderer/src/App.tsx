@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { Navigate, Route, Routes, useNavigate } from "react-router";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
 import { Alert, Button } from "antd";
 import { Login } from "./pages/Login";
 import { Forgot } from "./pages/Forgot";
@@ -17,11 +17,81 @@ import MigrationWizard from "./pages/MigrationWizard";
 import { NotFound } from "./pages/NotFound";
 import { routeItems } from "./routes";
 import { AppShell } from "./components/AppShell";
+import { DockLauncher } from "./components/DockLauncher";
+import { WorkspacePanel } from "./components/WorkspacePanel";
+import { BrowserPanel } from "./components/BrowserPanel";
+import { AttachmentPanelProvider, useAttachmentPanel } from "./components/attachmentPanelStore";
 import { authStore, useAuthStore, useRestoreStatus } from "./authStore";
 import { appearanceStore } from "./appearanceStore";
 import { isAppearanceFontSize, isAppearanceSelection } from "../../shared/appearance";
 import { SETTINGS_HOME, settingsPath, settingsSections } from "./components/SettingsNav";
 import { dismissStartupScreen } from "./startup";
+
+/** 窗口级右停靠区（设计 §13.7）：与路由内容平级，占窗口右侧并挤压主区宽度。
+ *  内容三态：启动卡／单工作区文档面板／内置浏览器；面板自带文件或网页 tab 栏与
+ *  全屏/收起图标；全屏时由外层隐藏主区，收起时不渲染。 */
+function DockSurface(): React.ReactNode {
+  const { dockContent, dockHidden, fullscreen, width, setWidth } = useAttachmentPanel();
+  const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  const beginDrag = (event: React.PointerEvent<HTMLDivElement>): void => {
+    dragRef.current = { startX: event.clientX, startWidth: width };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  };
+  const moveDrag = (event: React.PointerEvent<HTMLDivElement>): void => {
+    const drag = dragRef.current;
+    if (drag === null) return;
+    setWidth(drag.startWidth + drag.startX - event.clientX);
+  };
+  const endDrag = (event: React.PointerEvent<HTMLDivElement>): void => {
+    if (dragRef.current === null) return;
+    dragRef.current = null;
+    event.currentTarget.releasePointerCapture?.(event.pointerId);
+  };
+  if (dockHidden) return null;
+  // style-dynamic：全屏由样式类占满（保留同档边距），展开态宽度由拖拽驱动
+  const surfaceStyle = fullscreen ? undefined : { width };
+  return (
+    <aside
+      className={`uw-dock-surface${fullscreen ? " is-fullscreen" : ""}`}
+      style={surfaceStyle}
+      aria-label="工作面"
+    >
+      {!fullscreen && (
+        <div
+          className="uw-dock-drag"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整停靠区宽度"
+          onPointerDown={beginDrag}
+          onPointerMove={moveDrag}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+        />
+      )}
+      {dockContent === "launcher" ? (
+        <DockLauncher />
+      ) : dockContent === "workspace" ? (
+        <WorkspacePanel />
+      ) : (
+        <BrowserPanel />
+      )}
+    </aside>
+  );
+}
+
+/** 停靠布局框：全屏态隐藏主区（聊天列）而停靠内容占满窗口宽；路由变化清空 tab 回启动卡。 */
+function AppDock({ loggedIn, children }: { loggedIn: boolean; children: React.ReactNode }) {
+  const { fullscreen, backToLauncher } = useAttachmentPanel();
+  const { pathname } = useLocation();
+  // 路由变化即回启动卡（切会话/离开聊天页后旧工作面不属于当前路由；tab 卸载撤销预览会话）
+  useEffect(() => { backToLauncher(); }, [pathname, backToLauncher]);
+  return (
+    <div className={`uw-app-dock${fullscreen ? " is-fullscreen" : ""}`}>
+      <div className="uw-app-dock-main">{children}</div>
+      {loggedIn && <DockSurface />}
+    </div>
+  );
+}
 
 export function App() {
   const loggedIn = useAuthStore((s) => s !== null);
@@ -109,10 +179,14 @@ export function App() {
   };
 
   return (
-    <Routes>
-      {routeItems.map((item) => (
-        <Route key={item.path} path={item.path} element={elementFor(item.path)} />
-      ))}
-    </Routes>
+    <AttachmentPanelProvider>
+      <AppDock loggedIn={loggedIn}>
+        <Routes>
+          {routeItems.map((item) => (
+            <Route key={item.path} path={item.path} element={elementFor(item.path)} />
+          ))}
+        </Routes>
+      </AppDock>
+    </AttachmentPanelProvider>
   );
 }

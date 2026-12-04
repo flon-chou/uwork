@@ -168,9 +168,26 @@ html[data-uw-font-size="large"] .uw-chat {
 }
 /* 空态顶缘拖拽条（2026-12-02 七轮反馈）：空态不渲染会话标题行，
    窗口拖拽改由顶条承担（交互元素沿用全局 no-drag 兜底） */
+.uw-chat-empty-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding-right: 8px;
+}
+.uw-chat-empty-head .uw-chat-empty-drag {
+  flex: 1;
+}
 .uw-chat-empty-drag {
   flex: none;
   height: 28px;
+}
+/* 顶栏 dock 开关：细线面板图标靠右，弱色随明暗轴 */
+.uw-chat-dock-toggle {
+  margin-left: auto;
+  color: var(--uw-text-tertiary);
+}
+.uw-chat-dock-toggle:hover {
+  color: var(--uw-text-primary);
 }
 /* 空态同簇（2026-12-02 七轮反馈 R7）：hero＋输入卡＋预置网格同属一列，整列垂直居中 */
 .uw-chat-empty {
@@ -459,6 +476,452 @@ html[data-uw-font-size="large"] .uw-chat {
 .uw-attachment-message-actions {
   display: flex;
   gap: var(--uw-space-1);
+}
+/* 窗口级右停靠区（附件预览，设计 §13.7）：与路由内容平级，占窗口右侧并挤压主区宽度 */
+.uw-app-dock {
+  display: flex;
+  height: 100%;
+  overflow: hidden;
+}
+.uw-app-dock-main {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+/* 全屏态：主区（聊天列）隐藏，停靠内容占满窗口宽 */
+.uw-app-dock.is-fullscreen .uw-app-dock-main {
+  display: none;
+}
+/* 停靠区与聊天列为两张同表面圆角卡：卡间留 gap，不再贴边融合 */
+/* 停靠区表面：与聊天内容区同配方底色（同一表面色），四周同档边距＋圆角卡 */
+.uw-dock-surface {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-width: 420px;
+  max-width: 70vw;
+  min-height: 0;
+  margin: var(--uw-space-1);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-xl);
+  box-shadow: var(--uw-shadow-md);
+  overflow: hidden;
+  background: var(--uw-ambient-field) var(--uw-bg-container) fixed;
+}
+/* 左缘拖宽手柄：6px 热区跨全高，视觉不占位（落在卡间 gap 内） */
+.uw-dock-drag {
+  position: absolute;
+  top: 0;
+  left: -5px;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 1;
+}
+/* 头行1：文件/网页 tab 栏（左）＋新建/全屏/收起图标组（右），与工具行同位对齐 */
+.uw-doc-tabbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  min-height: 44px;
+  padding: 0 var(--uw-space-2) 0 var(--uw-space-3);
+}
+.uw-doc-tab-list {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  overflow-x: auto;
+}
+.uw-doc-tab {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 220px;
+  padding: 0 var(--uw-space-2);
+  border-radius: var(--uw-radius-sm);
+}
+.uw-doc-tab.is-active {
+  background: var(--uw-bg-subtle);
+}
+.uw-doc-tab-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--uw-text-tertiary);
+  font: inherit;
+  font-size: var(--uw-text-base);
+  cursor: pointer;
+}
+.uw-doc-tab.is-active .uw-doc-tab-label {
+  color: var(--uw-text-primary);
+  font-weight: 600;
+}
+.uw-doc-tab-label:hover {
+  color: var(--uw-text-primary);
+}
+.uw-doc-tab-close {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: var(--uw-radius-sm);
+  background: transparent;
+  color: var(--uw-text-quaternary);
+  font-size: 0.625rem;
+  cursor: pointer;
+  opacity: 0;
+}
+.uw-doc-tab:hover .uw-doc-tab-close,
+.uw-doc-tab-close:focus-visible {
+  opacity: 1;
+}
+.uw-doc-tab-close:hover {
+  background: var(--uw-bg-subtle);
+  color: var(--uw-text-primary);
+}
+.uw-doc-tab-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.uw-doc-tab-actions .ant-btn {
+  color: var(--uw-text-tertiary);
+}
+.uw-doc-tab-actions .ant-btn:hover {
+  color: var(--uw-text-primary);
+}
+/* 内容体：已开文档/网页各自常驻挂载、只切可见性（保留预览/编辑/地址等状态） */
+.uw-doc-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.uw-doc-body.is-empty {
+  flex-direction: column;
+}
+.uw-doc-empty-hint {
+  flex: none;
+  padding: var(--uw-space-3) var(--uw-space-3) 0;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+.uw-doc-panes {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+.uw-doc-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.uw-doc-pane[hidden] {
+  display: none;
+}
+/* 工作区面板根：头行＋内容体纵排 */
+.uw-workspace-panel {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* 附件预览内容体：工具行（面包屑＋工具组）＋正文 */
+.uw-attachment-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.uw-attachment-panel-head {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--uw-border-divider);
+}
+.uw-attachment-panel-head-row {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  padding: 0 var(--uw-space-2) 0 var(--uw-space-3);
+}
+.uw-attachment-panel-head-row.is-tools {
+  min-height: 36px;
+}
+/* 面包屑：弱色路径＋当前文件名加深，chevron 分隔（共享细箭头图标） */
+.uw-attachment-panel-crumbs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+.uw-attachment-panel-crumb {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.uw-attachment-panel-crumb-group {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+}
+.uw-attachment-panel-crumb.is-current {
+  flex: 0 1 auto;
+  color: var(--uw-text-secondary);
+}
+.uw-attachment-panel-crumb-sep {
+  flex: none;
+  font-size: var(--uw-text-xs);
+  color: var(--uw-text-quaternary);
+}
+/* 工具组：细线图标弱色，激活态加深（视图切换/清单树共用） */
+.uw-attachment-panel-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.uw-attachment-panel-tools .ant-btn {
+  color: var(--uw-text-tertiary);
+}
+.uw-attachment-panel-tools .ant-btn:hover {
+  color: var(--uw-text-primary);
+}
+.uw-attachment-panel-tools .ant-btn.is-active {
+  color: var(--uw-text-primary);
+}
+/* 内容区：主内容＋右侧可收起清单内栏 */
+.uw-attachment-panel-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.uw-attachment-panel-content {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.uw-attachment-panel-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: none;
+  background: var(--uw-bg-container);
+}
+.uw-attachment-panel-status {
+  padding: var(--uw-space-4);
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-sm);
+}
+/* 全屏停靠：占满窗口宽（仍保留同档边距），拖宽手柄隐藏 */
+.uw-dock-surface.is-fullscreen {
+  flex: 1;
+  width: auto;
+  max-width: none;
+  min-width: 0;
+}
+/* 启动卡（无 tab 占位，形态参照 Qoder 工具列表）：同表面居中纵排白砖卡，图标砖＋标题 */
+.uw-dock-launcher {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: var(--uw-space-3);
+  padding: var(--uw-space-4);
+}
+.uw-dock-launcher-card {
+  width: min(360px, 100%);
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-3);
+  padding: 10px 12px;
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-lg);
+  background: var(--uw-bg-elevated);
+  color: var(--uw-text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.uw-dock-launcher-card:hover {
+  border-color: var(--uw-border-strong);
+}
+.uw-dock-launcher-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-subtle);
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-md);
+}
+.uw-dock-launcher-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--uw-text-base);
+}
+/* 附件清单内栏（两来源树）：宽约 260＋左分隔；顶部筛选框；无已开文件时占满内容区 */
+.uw-attachment-tree {
+  flex: none;
+  width: 260px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--uw-border-divider);
+}
+.uw-doc-body.is-empty .uw-attachment-tree {
+  flex: 1;
+  width: auto;
+  border-left: none;
+}
+.uw-attachment-tree-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.uw-attachment-tree-section + .uw-attachment-tree-section {
+  margin-top: var(--uw-space-3);
+}
+.uw-attachment-tree-section-title {
+  padding: 0 var(--uw-space-2);
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+.uw-attachment-tree-error {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  padding: var(--uw-space-2);
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+.uw-attachment-tree-error[data-tone="error"] {
+  color: var(--uw-status-error-text);
+}
+.uw-attachment-tree-retry {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--uw-action-primary-text);
+  font: inherit;
+  font-size: var(--uw-text-xs);
+  cursor: pointer;
+}
+.uw-attachment-tree-search {
+  flex: none;
+  padding: var(--uw-space-2);
+}
+.uw-attachment-tree-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 var(--uw-space-2) var(--uw-space-2);
+}
+.uw-attachment-tree-row {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  min-height: 28px;
+  padding: 0 var(--uw-space-2);
+  border: none;
+  border-radius: var(--uw-radius-sm);
+  background: transparent;
+  color: var(--uw-text-secondary);
+  font: inherit;
+  font-size: var(--uw-text-xs);
+  text-align: left;
+  cursor: pointer;
+}
+.uw-attachment-tree-row:hover,
+.uw-attachment-tree-row.is-active {
+  background: var(--uw-bg-subtle);
+  color: var(--uw-text-primary);
+}
+.uw-attachment-tree-icon {
+  flex: none;
+  color: var(--uw-text-tertiary);
+}
+.uw-attachment-tree-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.uw-attachment-tree-empty {
+  padding: var(--uw-space-2);
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+/* 编辑态（设计 §13.8）：Monaco 占满面板，头部承载状态文字与保存/取消 */
+.uw-attachment-editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.uw-attachment-editor-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  padding: var(--uw-space-1) var(--uw-space-2);
+  border-bottom: 1px solid var(--uw-border-divider);
+}
+.uw-attachment-editor-state {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--uw-text-xs);
+}
+.uw-attachment-editor-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.uw-attachment-editor-body > * {
+  flex: 1;
+  min-height: 0;
 }
 /* 用户消息：正文纯文本（七轮反馈 R5）——pre-wrap 保留换行，不走 markdown：
    段落/空行不再参与撑高，气泡高度贴内容 */
@@ -770,6 +1233,11 @@ html[data-uw-font-size="large"] .uw-chat {
   white-space: pre-wrap;
   word-break: break-word;
 }
+/* 工具结果展开全文（显示披露 §5.4）：零字节截断，限高 320px 纵向滚动（§17 校准值） */
+.uw-tool-result-scroll {
+  max-height: 320px;
+  overflow: auto;
+}
 /* markdown 渲染面：不越阅读列（min-width:0 允许代码/表格内滚收缩） */
 .uw-chat .x-markdown {
   max-width: 100%;
@@ -1049,3 +1517,10 @@ html[data-uw-font-size="large"] .uw-chat {
     position: relative;
   }
 }
+/* 内置浏览器面板（设计 §13.10）：静态样式入 CSS，样式棘轮禁未标注内联 */
+.uw-browser-root { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.uw-browser-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
+.uw-browser-alert { padding: 0 12px 8px; color: var(--uw-status-error-text); font-size: var(--uw-text-xs); }
+.uw-browser-body { flex: 1; min-height: 0; display: flex; }
+.uw-browser-empty { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--uw-text-secondary); background: var(--uw-bg-container); font-size: var(--uw-text-sm); }
+.uw-browser-frame { flex: 1; width: 100%; border: none; }

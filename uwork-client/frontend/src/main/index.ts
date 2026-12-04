@@ -1,4 +1,5 @@
 import { app, BrowserWindow, ipcMain, nativeTheme } from "electron";
+import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
@@ -41,6 +42,58 @@ import { installMainWindowGuards } from "./navigation-guard";
 import { resolveAppearanceBrightness } from "../shared/appearance";
 
 configureAppIdentity(app);
+
+// 内置浏览器面板：webview 挂载面在主进程收口——分区前缀限定面板专用会话，
+// 渲染层无论声明什么预加载/Node 面一律剥除，目标地址只放行 http(s)。
+export interface WebviewAttachEvent {
+  preventDefault(): void;
+}
+
+export interface WebviewAttachPreferences {
+  preload?: string;
+  nodeIntegration?: boolean;
+  contextIsolation?: boolean;
+  sandbox?: boolean;
+}
+
+export interface WebviewAttachParams {
+  partition?: string;
+  src?: string;
+}
+
+const WEBVIEW_PARTITION_PREFIX = "uwork-browser";
+
+function isWebviewUrlAllowed(src: string | undefined): boolean {
+  // src 缺省＝面板空态尚未导航，允许先挂载；后续导航地址由地址栏校验保证 http(s)
+  if (src === undefined || src === "") return true;
+  try {
+    const protocol = new URL(src).protocol;
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export function guardWebviewAttach(
+  event: WebviewAttachEvent,
+  webPreferences: WebviewAttachPreferences,
+  params: WebviewAttachParams,
+): void {
+  const partitionAllowed = params.partition?.startsWith(WEBVIEW_PARTITION_PREFIX) === true;
+  if (!partitionAllowed || !isWebviewUrlAllowed(params.src)) {
+    event.preventDefault();
+    return;
+  }
+  delete webPreferences.preload;
+  webPreferences.nodeIntegration = false;
+  webPreferences.contextIsolation = true;
+  webPreferences.sandbox = true;
+}
+
+// 所有新建 WebContents 统一挂守卫：webview 只有通过分区与地址校验后才完成挂载
+app.on("web-contents-created", (_event, contents) => {
+  contents.on("will-attach-webview", guardWebviewAttach);
+});
 
 const smokeKernel = process.argv.includes("--smoke-kernel");
 const smokeIdentity = process.argv.includes("--smoke-identity");
@@ -201,7 +254,17 @@ async function bootstrap(): Promise<void> {
     trafficLightPosition: { x: 16, y: 18 },
     // 中性首帧底色（与 tokens.css 中性表面梯同源：亮 #E6E6E6 / 暗 #080808）
     backgroundColor: appearanceSeed === "dark" ? "#080808" : "#E6E6E6",
-    webPreferences: { preload: path.join(__dirname, "..", "preload", "index.js") },
+    // plugins:true 供 PDF 内置查看器承载附件预览（§11.7/§13.7）；
+    // webviewTag 供内置浏览器面板承载网页（挂载面见上方 will-attach-webview 守卫）
+    webPreferences: {
+      preload: path.join(__dirname, "..", "preload", "index.js"),
+      plugins: true,
+      webviewTag: true,
+    },
+  });
+  // 预览面板沙箱 iframe 只允许加载 uwork-preview: 文档，其余子帧导航一律拦截（§13.7）
+  win.webContents.on("will-frame-navigate", (details) => {
+    if (!details.url.startsWith("uwork-preview:")) details.preventDefault();
   });
   attachFullscreenBridge(win);
   win.once('ready-to-show', () => {
@@ -240,6 +303,13 @@ async function bootstrap(): Promise<void> {
   // 整改 T13：主窗口就绪后接管唤起 token 补投（冷启动缓冲在页面加载完成后补发；
   // 页面挂载竞态由 preload earlyTokens 订阅补发兜底）
   attachInviteWindow(() => (win.isDestroyed() ? null : win));
+}
+
+// 走查/冒烟隔离：自定义 userData 目录可避开单实例锁与真实账号库（未设置时行为不变）
+const isolatedUserData = process.env.UWORK_USER_DATA_DIR;
+if (isolatedUserData !== undefined && isolatedUserData.length > 0) {
+  mkdirSync(isolatedUserData, { recursive: true });
+  app.setPath("userData", isolatedUserData);
 }
 
 // 单实例锁（整改 T13/F-17）：竞争失败＝第二实例直接退出——唤起 URL 经 second-instance

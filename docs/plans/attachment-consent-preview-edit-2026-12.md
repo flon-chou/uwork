@@ -9,7 +9,7 @@
 
 **Tech Stack:** Python 3.12 · uv · AgentScope 2.0.12（钉版）· FastAPI 内核；Electron 三层（main/preload/renderer）· electron-vite · React · Ant Design X · vitest；main 侧新增 highlight.js＋markdown-it；renderer 新增 @monaco-editor/react（懒加载）。
 
-**Spec:** docs/design/chat-window-redesign-2026-11.md（§5.4/§13/§19.7）、docs/design/software-design.md（§8.14＋附件投影段）、docs/design/client.md（附件 GWT）。Task 1 先回写这三处作为实施真源。
+**Spec:** docs/design/聊天窗口重设计正典（§5.4/§13/§19.7）、docs/design/software-design.md（§8.14＋附件投影段）、docs/design/client.md（附件 GWT）。Task 1 先回写这三处作为实施真源。
 
 ## Global Constraints
 
@@ -50,7 +50,7 @@
 ### Task 1: 设计回写（登记先于实现）
 
 **Files:**
-- Modify: docs/design/chat-window-redesign-2026-11.md（§5.4/§219/§13.2/§13.3/§13.4/§13.5/§13.6/§19.7）
+- Modify: docs/design/聊天窗口重设计正典（§5.4/§219/§13.2/§13.3/§13.4/§13.5/§13.6/§19.7）
 - Modify: docs/design/software-design.md（§8.14 附件端点组＋附件投影段＋迁移登记 v4）
 - Modify: docs/design/client.md（附件 GWT：上传免确认/点击预览/编辑保存/工具结果全文）
 - Modify: docs/design/glossary.md（登记「上传即同意」「显示披露」术语；A.5 禁用词零命中）

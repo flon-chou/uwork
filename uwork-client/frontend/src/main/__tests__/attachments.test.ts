@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   request: vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(),
   showOpenDialog: vi.fn(),
   openPath: vi.fn<(path: string) => Promise<string>>(),
+  showItemInFolder: vi.fn<(path: string) => void>(),
   openExternal: vi.fn<(url: string) => Promise<void>>(),
   webSend: vi.fn(),
   protocolHandlers: new Map<string, (request: { url: string }) => unknown>(),
@@ -20,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   realpath: vi.fn<(p: string) => Promise<string>>(),
   lstat: vi.fn<(p: string) => Promise<{ isDirectory: () => boolean; isSymbolicLink: () => boolean }>>(),
   createReadStream: vi.fn<(p: string) => unknown>(),
+  readFile: vi.fn<(p: string) => Promise<string>>(),
   dnsLookup: vi.fn<
     (
       host: string,
@@ -54,7 +56,7 @@ vi.mock("electron", () => {
         mocks.handlers.set(channel, handler);
       },
     },
-    shell: { openPath: mocks.openPath, openExternal: mocks.openExternal },
+    shell: { openPath: mocks.openPath, showItemInFolder: mocks.showItemInFolder, openExternal: mocks.openExternal },
     protocol: {
       registerSchemesAsPrivileged: (schemes: Array<Record<string, unknown>>) => {
         mocks.privilegedSchemes.push(...schemes);
@@ -92,6 +94,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     ...actual,
     realpath: (p: string) => mocks.realpath(p),
     lstat: (p: string) => mocks.lstat(p),
+    readFile: (p: string) => mocks.readFile(p),
   };
 });
 
@@ -143,6 +146,7 @@ import {
   registerPreviewScheme,
   registerPreviewStream,
 } from "../attachments";
+import { toolResultTextOf } from "../chat-event-projection";
 import "../../preload";
 
 function response(status: number, body: Record<string, unknown> = {}): Response {
@@ -225,6 +229,7 @@ beforeEach(async () => {
   mocks.windowCtorArgs.length = 0;
   mocks.showOpenDialog.mockReset();
   mocks.openPath.mockReset().mockResolvedValue("");
+  mocks.showItemInFolder.mockReset();
   mocks.openExternal.mockReset().mockResolvedValue(undefined);
   mocks.getPathForFile.mockReset();
   mocks.realpath.mockReset().mockImplementation(async (p: string) => p);
@@ -233,6 +238,7 @@ beforeEach(async () => {
     isSymbolicLink: () => false,
   }));
   mocks.createReadStream.mockReset().mockImplementation(() => Readable.from([Buffer.from("file-body")]));
+  mocks.readFile.mockReset().mockResolvedValue("file-body");
   mocks.dnsLookup.mockReset();
   mocks.httpsRequest.mockReset();
   mocks.execFile.mockReset().mockImplementation(
@@ -626,7 +632,7 @@ describe("owner 生命周期", () => {
       if (method === "POST" && url.endsWith("/grants")) return response(200, { grant_id: "g-1" });
       if (method === "POST" && url.endsWith("/grants/consume")) return response(200, { ok: true });
       if (method === "POST" && url.endsWith("/preview/resolve")) {
-        return response(200, { path: "/tmp/att-file.png", mime: "image/png" });
+        return response(200, { real_path: "/tmp/att-file.png", mime: "image/png" });
       }
       return undefined;
     });
@@ -654,16 +660,16 @@ describe("grant 与预览", () => {
     });
   });
 
-  it("ask_required 先返回确认意图，不签发 grant", async () => {
+  it("denied 附件预览硬拒绝：403 且不签发 grant", async () => {
     kernelRoute((url, method) => {
       if (method === "POST" && url.endsWith("/validate")) {
         return response(200, {
           attachment: {
-            attachment_id: "att-4",
-            name: "outside.pem.txt",
+            attachment_id: "att-deny",
+            name: "secret.pem",
             size: 4,
             mime: "text/plain",
-            status: "ask_required",
+            status: "denied",
           },
         });
       }
@@ -671,25 +677,19 @@ describe("grant 与预览", () => {
     });
     await setDraftOwner();
 
-    const result = await invoke("attachments:preview", "att-4");
+    const result = await invoke("attachments:preview", "att-deny");
 
-    expect(result.body.requires_confirm).toBe(true);
-    expect(result.body.attachment).toEqual({
-      attachment_id: "att-4",
-      name: "outside.pem.txt",
-      size: 4,
-      mime: "text/plain",
-      status: "ask_required",
-    });
+    expect(result.status).toBe(403);
+    expect(result.body.detail).toMatchObject({ code: "ATTACHMENT_DENIED" });
     expect(kernelCalls().filter(([, , body]) => "nonce" in body)).toHaveLength(0);
   });
 
-  it("preview grant 流程：确认意图 → issue+consume → 协议面 resolve 取流；nonce 不出 main", async () => {
+  it("上传即同意：预览直接 issue+consume 取流；nonce 不出 main", async () => {
     const issuedNonces: string[] = [];
     kernelRoute((url, method, body) => {
       if (method === "POST" && url.endsWith("/validate")) {
         return response(200, {
-          attachment: { attachment_id: "att-5", name: "doc.md", size: 5, mime: "text/markdown", status: "ask_required" },
+          attachment: { attachment_id: "att-5", name: "doc.md", size: 5, mime: "text/markdown", status: "ready" },
         });
       }
       if (method === "POST" && url.endsWith("/grants")) {
@@ -705,17 +705,16 @@ describe("grant 与预览", () => {
         return response(200, { ok: true });
       }
       if (method === "POST" && url.endsWith("/preview/resolve")) {
-        return response(200, { path: "/tmp/att-file.md", mime: "text/markdown" });
+        return response(200, { real_path: "/tmp/att-file.md", mime: "text/markdown" });
       }
       return undefined;
     });
     await setDraftOwner();
 
-    const ask = await invoke("attachments:preview", "att-5");
-    expect(ask.body.requires_confirm).toBe(true);
-    const confirmed = await invoke("attachments:confirmPreview", "att-5");
+    const confirmed = await invoke("attachments:preview", "att-5");
 
     expect(confirmed.body.ok).toBe(true);
+    expect(confirmed.body.requires_confirm).toBeUndefined();
     expect(confirmed.body.preview_kind).toBe("markdown");
     const url = String(confirmed.body.preview_url);
     expect(url.startsWith("uwork-preview://attachment/att-5?session=")).toBe(true);
@@ -724,8 +723,126 @@ describe("grant 与预览", () => {
 
     const fetched = await previewFetch(url);
     expect(fetched.status).toBe(200);
-    expect(fetched.headers.get("content-type")).toBe("text/markdown");
-    expect(await fetched.text()).toBe("file-body");
+    expect(fetched.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(await fetched.text()).toContain("file-body");
+  });
+
+  it("markdown 预览由 main 预渲染为静态 HTML：CSP 禁脚本且正文无 script 标签", async () => {
+    kernelRoute((url, method) => {
+      if (method === "POST" && url.endsWith("/validate")) {
+        return response(200, {
+          attachment: { attachment_id: "att-md", name: "brief.md", size: 30, mime: "text/markdown", status: "ready" },
+        });
+      }
+      if (method === "POST" && url.endsWith("/grants")) return response(200, { grant_id: "g-md" });
+      if (method === "POST" && url.endsWith("/grants/consume")) return response(200, { ok: true });
+      if (method === "POST" && url.endsWith("/preview/resolve")) {
+        return response(200, { real_path: "/tmp/brief.md", mime: "text/markdown" });
+      }
+      return undefined;
+    });
+    mocks.readFile.mockResolvedValue("# 一级标题\n\n<script>alert(1)</script>\n\n- 列表项\n");
+    await setDraftOwner();
+
+    const opened = await invoke("attachments:preview", "att-md");
+    expect(opened.body.preview_url).toBeDefined();
+    const fetched = await previewFetch(String(opened.body.preview_url));
+
+    expect(fetched.status).toBe(200);
+    expect(fetched.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    const csp = fetched.headers.get("content-security-policy") ?? "";
+    expect(csp).toContain("script-src 'none'");
+    const body = await fetched.text();
+    expect(body).toContain("<h1");
+    expect(body).toContain("一级标题");
+    expect(body).toContain("<li>");
+    expect(body).not.toContain("<script");
+    expect(body).toContain("&lt;script&gt;");
+  });
+
+  it("text/* 预览高亮为静态 HTML 并转义标签", async () => {
+    kernelRoute((url, method) => {
+      if (method === "POST" && url.endsWith("/validate")) {
+        return response(200, {
+          attachment: { attachment_id: "att-txt", name: "notes.txt", size: 12, mime: "text/plain", status: "ready" },
+        });
+      }
+      if (method === "POST" && url.endsWith("/grants")) return response(200, { grant_id: "g-txt" });
+      if (method === "POST" && url.endsWith("/grants/consume")) return response(200, { ok: true });
+      if (method === "POST" && url.endsWith("/preview/resolve")) {
+        return response(200, { real_path: "/tmp/notes.txt", mime: "text/plain" });
+      }
+      return undefined;
+    });
+    mocks.readFile.mockResolvedValue('if (a < b) { console.log("<script>"); }');
+    await setDraftOwner();
+
+    const opened = await invoke("attachments:preview", "att-txt");
+    const fetched = await previewFetch(String(opened.body.preview_url));
+
+    expect(fetched.status).toBe(200);
+    expect(fetched.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(fetched.headers.get("content-security-policy")).toContain("script-src 'none'");
+    const body = await fetched.text();
+    expect(body).toContain('<pre class="hljs">');
+    expect(body).toContain("&lt;script&gt;");
+    expect(body).not.toContain("<script");
+  });
+
+  it("内核 resolve 视图以 real_path 为真源：完整视图返回 200 且非 denied", async () => {
+    kernelRoute((url, method) => {
+      if (method === "POST" && url.endsWith("/validate")) {
+        return response(200, {
+          attachment: { attachment_id: "att-view", name: "pic.png", size: 9, mime: "image/png", status: "ready" },
+        });
+      }
+      if (method === "POST" && url.endsWith("/grants")) return response(200, { grant_id: "g-view" });
+      if (method === "POST" && url.endsWith("/grants/consume")) return response(200, { ok: true });
+      if (method === "POST" && url.endsWith("/preview/resolve")) {
+        // 内核 _resolve_view 全键（attachment_service.preview_resolve 原样返回）
+        return response(200, {
+          attachment_id: "att-view",
+          real_path: "/tmp/att-view.png",
+          mime: "image/png",
+          preview_kind: "image",
+          preview_session_id: "sess-from-kernel",
+        });
+      }
+      return undefined;
+    });
+    await setDraftOwner();
+
+    const opened = await invoke("attachments:preview", "att-view");
+    const served = await previewFetch(String(opened.body.preview_url));
+
+    expect(served.status).toBe(200);
+    const servedBody = await served.text();
+    expect(servedBody).toBe("file-body");
+    expect(servedBody).not.toContain("denied");
+  });
+
+  it("内核 resolve 视图缺 real_path 时预览拒绝为 403 denied（不回落旧 path 键）", async () => {
+    kernelRoute((url, method) => {
+      if (method === "POST" && url.endsWith("/validate")) {
+        return response(200, {
+          attachment: { attachment_id: "att-nokey", name: "legacy.md", size: 5, mime: "text/markdown", status: "ready" },
+        });
+      }
+      if (method === "POST" && url.endsWith("/grants")) return response(200, { grant_id: "g-nokey" });
+      if (method === "POST" && url.endsWith("/grants/consume")) return response(200, { ok: true });
+      if (method === "POST" && url.endsWith("/preview/resolve")) {
+        // 旧假键 path 不再被消费：缺 real_path 一律拒绝，防任意文件读取回落
+        return response(200, { path: "/tmp/legacy.md", mime: "text/markdown" });
+      }
+      return undefined;
+    });
+    await setDraftOwner();
+
+    const opened = await invoke("attachments:preview", "att-nokey");
+    const served = await previewFetch(String(opened.body.preview_url));
+
+    expect(served.status).toBe(403);
+    expect(await served.text()).toBe("denied");
   });
 
   it("grant 重放（nonce 复用）在 consume 阶段拒绝并透出错误码", async () => {
@@ -743,7 +860,7 @@ describe("grant 与预览", () => {
     });
     await setDraftOwner();
 
-    const result = await invoke("attachments:confirmPreview", "att-6");
+    const result = await invoke("attachments:preview", "att-6");
     expect(result.body.ok).toBe(false);
     expect(result.body.code).toBe("ATTACHMENT_GRANT_REPLAY");
   });
@@ -763,7 +880,7 @@ describe("grant 与预览", () => {
       return undefined;
     });
     await setDraftOwner();
-    const opened = await invoke("attachments:confirmPreview", "att-7");
+    const opened = await invoke("attachments:preview", "att-7");
     const fetched = await previewFetch(String(opened.body.preview_url));
     expect(fetched.status).toBe(403);
     expect(await fetched.text()).not.toContain("/tmp/");
@@ -786,7 +903,7 @@ describe("grant 与预览", () => {
       return undefined;
     });
     await setDraftOwner();
-    const opened = await invoke("attachments:confirmPreview", "att-12");
+    const opened = await invoke("attachments:preview", "att-12");
     const url = String(opened.body.preview_url);
 
     const forbidden = await previewFetch(url);
@@ -799,7 +916,7 @@ describe("grant 与预览", () => {
     expect(await missing.text()).not.toContain("/tmp/cross-secret.md");
   });
 
-  it("HTML 附件开独立沙箱预览窗：无特权桥、window.open 一律 deny、CSP 禁脚本、关窗撤销 grant", async () => {
+  it("HTML 附件统一返回 preview_url 进面板：协议原文直出＋CSP 禁脚本，不创建独立窗", async () => {
     kernelRoute((url, method) => {
       if (method === "POST" && url.endsWith("/validate")) {
         return response(200, {
@@ -809,48 +926,27 @@ describe("grant 与预览", () => {
       if (method === "POST" && url.endsWith("/grants")) return response(200, { grant_id: "g-5" });
       if (method === "POST" && url.endsWith("/grants/consume")) return response(200, { ok: true });
       if (method === "POST" && url.endsWith("/preview/resolve")) {
-        return response(200, { path: "/tmp/page.html", mime: "text/html" });
+        return response(200, { real_path: "/tmp/page.html", mime: "text/html" });
       }
       return undefined;
     });
     await setDraftOwner();
 
-    const result = await invoke("attachments:confirmPreview", "att-8");
+    const result = await invoke("attachments:preview", "att-8");
 
     expect(result.body.ok).toBe(true);
     expect(result.body.preview_kind).toBe("html");
-    expect(mocks.createdWindows).toHaveLength(1);
-    const prefs = mocks.windowCtorArgs[0].webPreferences as Record<string, unknown>;
-    expect(prefs.sandbox).toBe(true);
-    expect(prefs.contextIsolation).toBe(true);
-    expect(prefs.nodeIntegration).toBe(false);
-    // P0 守护：预览窗不挂任何 preload——不可信 HTML 拿不到 window.uwork 特权桥
-    expect(prefs.preload).toBeUndefined();
-    const win = mocks.createdWindows[0] as unknown as {
-      loadURL: ReturnType<typeof vi.fn>;
-      on: ReturnType<typeof vi.fn>;
-      webContents: {
-        setWindowOpenHandler: ReturnType<typeof vi.fn>;
-      };
-    };
-    expect(win.loadURL.mock.calls[0][0]).toMatch(/^uwork-preview:\/\/attachment\/att-8\?session=/);
-    // P0 守护：window.open 一律 deny（不可信内容不得外传数据或加载远程内容）
-    expect(win.webContents.setWindowOpenHandler).toHaveBeenCalledTimes(1);
-    const openHandler = win.webContents.setWindowOpenHandler.mock.calls[0][0] as () => unknown;
-    expect(openHandler()).toEqual({ action: "deny" });
-    // 关窗即撤销：closed 回调触发后协议面拒绝同一 session
-    const closed = win.on.mock.calls.find(([event]) => event === "closed")?.[1] as () => void;
-    const url = String(result.body.preview_session_id);
-    const sessionUrl = `uwork-preview://attachment/att-8?session=${url}`;
-    const served = await previewFetch(sessionUrl);
+    expect(String(result.body.preview_url)).toMatch(/^uwork-preview:\/\/attachment\/att-8\?session=/);
+    // HTML 独立沙箱窗已删除：一律在面板沙箱 iframe 内呈现
+    expect(mocks.createdWindows).toHaveLength(0);
+    const served = await previewFetch(String(result.body.preview_url));
     expect(served.status).toBe(200);
     // P0 守护：CSP 禁脚本（script-src 'none'）且无 unsafe-inline
     const csp = served.headers.get("content-security-policy") ?? "";
     expect(csp).toContain("script-src 'none'");
     expect(csp).not.toContain("unsafe-inline");
     expect(csp).toContain("connect-src 'none'");
-    closed();
-    expect((await previewFetch(sessionUrl)).status).toBe(403);
+    expect(await served.text()).toBe("file-body");
   });
 
   it("内置预览关闭通道 closePreview：renderer 关闭即撤销授权面（幂等）", async () => {
@@ -863,12 +959,12 @@ describe("grant 与预览", () => {
       if (method === "POST" && url.endsWith("/grants")) return response(200, { grant_id: "g-7" });
       if (method === "POST" && url.endsWith("/grants/consume")) return response(200, { ok: true });
       if (method === "POST" && url.endsWith("/preview/resolve")) {
-        return response(200, { path: "/tmp/att-file.md", mime: "text/markdown" });
+        return response(200, { real_path: "/tmp/att-file.md", mime: "text/markdown" });
       }
       return undefined;
     });
     await setDraftOwner();
-    const opened = await invoke("attachments:confirmPreview", "att-10");
+    const opened = await invoke("attachments:preview", "att-10");
     const url = String(opened.body.preview_url);
     expect((await previewFetch(url)).status).toBe(200);
 
@@ -899,7 +995,7 @@ describe("grant 与预览", () => {
     });
     await setDraftOwner();
     const baseline = nonceCallCount();
-    const result = await invoke("attachments:confirmPreview", "att-11");
+    const result = await invoke("attachments:preview", "att-11");
 
     expect(result.status).toBe(422);
     expect(result.body.detail).toMatchObject({ code: "ATTACHMENT_PREVIEW_UNSUPPORTED" });
@@ -931,12 +1027,12 @@ describe("预览联网（preview_network）", () => {
         return response(200, { ok: true });
       }
       if (method === "POST" && url.endsWith("/preview/resolve")) {
-        return response(200, { path: "/tmp/att-file.png", mime: "image/png" });
+        return response(200, { real_path: "/tmp/att-file.png", mime: "image/png" });
       }
       return undefined;
     });
     await setDraftOwner();
-    const opened = await invoke("attachments:confirmPreview", "att-net");
+    const opened = await invoke("attachments:preview", "att-net");
     expect(opened.body.ok).toBe(true);
     return { sessionId: String(opened.body.preview_session_id), baseline: nonceCallCount() };
   }
@@ -1227,32 +1323,10 @@ describe("系统打开（system_open）", () => {
     });
   }
 
-  it("ask_required 先返回确认意图，不触发 shell", async () => {
-    kernelRoute((url, method) => {
-      if (method === "POST" && url.endsWith("/validate")) {
-        return response(200, {
-          attachment: {
-            attachment_id: "att-9",
-            name: "report.pdf",
-            size: 99,
-            mime: "application/pdf",
-            status: "ask_required",
-          },
-        });
-      }
-      return undefined;
-    });
+  it("上传即同意：consume exact path grant 后 shell.openPath；路径不出 main", async () => {
+    stubSystemOpen(response(200, { real_path: "/tmp/secret-report.pdf", mime: "application/pdf" }));
     await setDraftOwner();
     const result = await invoke("attachments:openSystem", "att-9");
-    expect(result.body.requires_confirm).toBe(true);
-    expect(mocks.openPath).not.toHaveBeenCalled();
-    expect(kernelCalls().filter(([, , body]) => "operation" in body)).toHaveLength(0);
-  });
-
-  it("confirmSystemOpen：consume exact path grant 后 shell.openPath；路径不出 main", async () => {
-    stubSystemOpen(response(200, { path: "/tmp/secret-report.pdf", mime: "application/pdf" }));
-    await setDraftOwner();
-    const result = await invoke("attachments:confirmSystemOpen", "att-9");
 
     expect(result.body.ok).toBe(true);
     expect(JSON.stringify(result)).not.toContain("/tmp/secret-report.pdf");
@@ -1280,23 +1354,118 @@ describe("系统打开（system_open）", () => {
   it("resolve 失败不打开文件", async () => {
     stubSystemOpen(response(409, { detail: { code: "ATTACHMENT_STALE" } }));
     await setDraftOwner();
-    const result = await invoke("attachments:confirmSystemOpen", "att-9");
+    const result = await invoke("attachments:openSystem", "att-9");
     expect(result.body.ok).toBeFalsy();
     expect(mocks.openPath).not.toHaveBeenCalled();
+  });
+
+  it("系统打开 resolve 缺 real_path 时拒绝且不打开文件（不回落旧 path 键）", async () => {
+    stubSystemOpen(response(200, { path: "/tmp/secret-report.pdf", mime: "application/pdf" }));
+    await setDraftOwner();
+
+    const result = await invoke("attachments:openSystem", "att-9");
+
+    expect(result.status).toBe(502);
+    expect(mocks.openPath).not.toHaveBeenCalled();
+    expect(JSON.stringify(result)).not.toContain("/tmp/secret-report.pdf");
   });
 
   it("跨账号/授权失效（resolve 403/404）拒绝打开且不泄露 exact path", async () => {
     stubSystemOpen(response(403, { detail: { code: "ACCOUNT_MISMATCH" }, path: "/tmp/secret-report.pdf" }));
     await setDraftOwner();
-    const forbidden = await invoke("attachments:confirmSystemOpen", "att-9");
+    const forbidden = await invoke("attachments:openSystem", "att-9");
     expect(forbidden.body.ok).toBeFalsy();
     expect(JSON.stringify(forbidden)).not.toContain("/tmp/secret-report.pdf");
     expect(mocks.openPath).not.toHaveBeenCalled();
     stubSystemOpen(response(404, { detail: { code: "ATTACHMENT_NOT_FOUND" }, path: "/tmp/secret-report.pdf" }));
-    const missing = await invoke("attachments:confirmSystemOpen", "att-9");
+    const missing = await invoke("attachments:openSystem", "att-9");
     expect(missing.body.ok).toBeFalsy();
     expect(JSON.stringify(missing)).not.toContain("/tmp/secret-report.pdf");
     expect(mocks.openPath).not.toHaveBeenCalled();
+  });
+});
+
+describe("在访达中显示（showInFolder）", () => {
+  function stubShowInFolder(resolve: Response): void {
+    kernelRoute((url, method) => {
+      if (method === "POST" && url.endsWith("/validate")) {
+        return response(200, {
+          attachment: { attachment_id: "att-9", name: "report.pdf", size: 99, mime: "application/pdf", status: "ready" },
+        });
+      }
+      if (method === "POST" && url.endsWith("/grants")) return response(200, { grant_id: "g-6" });
+      if (method === "POST" && url.endsWith("/grants/consume")) return response(200, { ok: true });
+      if (method === "POST" && url.endsWith("/system-open/resolve")) return resolve;
+      return undefined;
+    });
+  }
+
+  it("复用 system_open grant：consume 后 resolve 取 real_path → shell.showItemInFolder；路径不出 main", async () => {
+    stubShowInFolder(response(200, { real_path: "/tmp/secret-report.pdf", mime: "application/pdf" }));
+    await setDraftOwner();
+
+    const result = await invoke("attachments:showInFolder", "att-9");
+
+    expect(result.body.ok).toBe(true);
+    expect(JSON.stringify(result)).not.toContain("/tmp/secret-report.pdf");
+    expect(mocks.showItemInFolder).toHaveBeenCalledTimes(1);
+    expect(mocks.showItemInFolder).toHaveBeenCalledWith("/tmp/secret-report.pdf");
+    expect(mocks.openPath).not.toHaveBeenCalled();
+    const grants = kernelCalls().filter(([, , body]) => body.operation === "system_open");
+    expect(grants).toHaveLength(1);
+    expect(typeof grants[0][2].nonce).toBe("string");
+    const calls = kernelCalls();
+    const consumeIndex = calls.findIndex(([url]) => url === "/v1/chat/attachments/att-9/grants/consume");
+    const resolveIndex = calls.findIndex(([url]) => url === "/v1/chat/attachments/att-9/system-open/resolve");
+    expect(consumeIndex).toBeGreaterThan(-1);
+    expect(resolveIndex).toBeGreaterThan(consumeIndex);
+  });
+
+  it("硬拒（denied）拒绝定位：403 且不签发 grant、不调 shell", async () => {
+    kernelRoute((url, method) => {
+      if (method === "POST" && url.endsWith("/validate")) {
+        return response(200, {
+          attachment: { attachment_id: "att-pem", name: "key.pem", size: 9, mime: "text/plain", status: "denied" },
+        });
+      }
+      return undefined;
+    });
+    await setDraftOwner();
+
+    const result = await invoke("attachments:showInFolder", "att-pem");
+
+    expect(result.status).toBe(403);
+    expect(result.body.detail).toMatchObject({ code: "ATTACHMENT_DENIED" });
+    expect(kernelCalls().filter(([, , body]) => "nonce" in body)).toHaveLength(0);
+    expect(mocks.showItemInFolder).not.toHaveBeenCalled();
+  });
+
+  it("未登记/不可见附件：透传内核拒绝且不调 shell", async () => {
+    kernelRoute((url, method) => {
+      if (method === "POST" && url.endsWith("/validate")) {
+        return response(404, { detail: { code: "ATTACHMENT_STALE", message: "附件不存在或不属于当前账号" } });
+      }
+      return undefined;
+    });
+    await setDraftOwner();
+
+    const result = await invoke("attachments:showInFolder", "att-ghost");
+
+    expect(result.status).toBe(404);
+    expect(result.body.detail).toMatchObject({ code: "ATTACHMENT_STALE" });
+    expect(kernelCalls().filter(([, , body]) => "nonce" in body)).toHaveLength(0);
+    expect(mocks.showItemInFolder).not.toHaveBeenCalled();
+  });
+
+  it("resolve 缺 real_path 时拒绝定位（错误映射同系统打开）", async () => {
+    stubShowInFolder(response(200, { path: "/tmp/secret-report.pdf", mime: "application/pdf" }));
+    await setDraftOwner();
+
+    const result = await invoke("attachments:showInFolder", "att-9");
+
+    expect(result.status).toBe(502);
+    expect(mocks.showItemInFolder).not.toHaveBeenCalled();
+    expect(JSON.stringify(result)).not.toContain("/tmp/secret-report.pdf");
   });
 });
 
@@ -1433,39 +1602,186 @@ describe("owner cleanup 与外链", () => {
     expect(JSON.stringify(result)).not.toContain("/tmp/c-secret.txt");
   });
 
-  it("confirmAdd：attachment_add grant 消费后刷新列表；add 不扩大模型读取授权", async () => {
-    kernelRoute((url, method) => {
-      if (method === "POST" && url === "/v1/chat/attachments/att-add/grants") {
-        expect((kernelCalls().at(-1)?.[2] as Record<string, unknown>).operation).toBe("attachment_add");
-        return response(200, { grant_id: "g-add" });
+  // chat:openExternal 白名单测试随注册位迁入 chat 域（Task 10：main/chat.ts）；
+  // attachments.ts 不再注册该通道，避免二次 ipcMain.handle 抛错。
+});
+
+describe("编辑内容通道（edit grant）", () => {
+  function stubEditContent(): { putBodies: Array<Record<string, unknown>> } {
+    const putBodies: Array<Record<string, unknown>> = [];
+    kernelRoute((url, method, body) => {
+      if (method === "POST" && url === "/v1/chat/attachments/att-e/grants") {
+        expect(body.operation).toBe("edit");
+        return response(200, { grant_id: "g-edit" });
       }
       if (method === "POST" && url.endsWith("/grants/consume")) return response(200, { ok: true });
-      if (method === "GET" && url === "/v1/chat/owners/draft/draft-1/attachments") {
+      if (method === "GET" && url.startsWith("/v1/chat/attachments/att-e/content?")) {
+        return response(200, { content: "# 正文", mime: "text/markdown", size: 5, file_identity: "id-1" });
+      }
+      if (method === "PUT" && url === "/v1/chat/attachments/att-e/content") {
+        putBodies.push(body);
+        if (body.base_identity === "id-1") return response(200, { size: 7, file_identity: "id-2" });
+        return response(409, { detail: { code: "ATTACHMENT_EDIT_CONFLICT", message: "文件已被外部改动" } });
+      }
+      return undefined;
+    });
+    return { putBodies };
+  }
+
+  it("editContent：issue+consume edit grant 后读全文；nonce 与 grant 凭据不出 IPC", async () => {
+    stubEditContent();
+    await setDraftOwner();
+
+    const result = await invoke("attachments:editContent", "att-e");
+
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({
+      content: "# 正文", mime: "text/markdown", size: 5, file_identity: "id-1",
+    });
+    expect(JSON.stringify(result)).not.toContain("nonce");
+    expect(JSON.stringify(result)).not.toContain("grant_id");
+    const getCall = kernelCalls().find(([url]) => url.startsWith("/v1/chat/attachments/att-e/content?"));
+    expect(getCall?.[0]).toContain("grant_id=g-edit");
+    expect(getCall?.[0]).toContain("nonce=");
+  });
+
+  it("saveContent：PUT 携带已消费 edit grant 与 base_identity；成功后需重新进入编辑", async () => {
+    const { putBodies } = stubEditContent();
+    await setDraftOwner();
+    const issued = await invoke("attachments:editContent", "att-e");
+    const contentUrl = String(
+      kernelCalls().find(([url]) => url.startsWith("/v1/chat/attachments/att-e/content?"))?.[0],
+    );
+    const grantNonce = new URL(contentUrl, "http://placeholder").searchParams.get("nonce");
+
+    const saved = await invoke("attachments:saveContent", "att-e", "# 新正文", "id-1");
+
+    expect(saved.status).toBe(200);
+    expect(saved.body).toMatchObject({ ok: true, size: 7, file_identity: "id-2" });
+    expect(putBodies).toHaveLength(1);
+    expect(putBodies[0]).toMatchObject({
+      grant_id: "g-edit",
+      nonce: grantNonce,
+      content: "# 新正文",
+      base_identity: "id-1",
+    });
+    expect(JSON.stringify(issued)).not.toContain(String(grantNonce));
+
+    const again = await invoke("attachments:saveContent", "att-e", "# 再改", "id-2");
+    expect(again.status).toBe(409);
+    expect(putBodies).toHaveLength(1);
+  });
+
+  it("文件被外部改动：PUT 409 透出 ATTACHMENT_EDIT_CONFLICT，不静默覆盖", async () => {
+    stubEditContent();
+    await setDraftOwner();
+    await invoke("attachments:editContent", "att-e");
+
+    const conflicted = await invoke("attachments:saveContent", "att-e", "# 新正文", "stale-id");
+
+    expect(conflicted.status).toBe(409);
+    expect(conflicted.body.code).toBe("ATTACHMENT_EDIT_CONFLICT");
+  });
+
+  it("切 owner 后编辑授权作废", async () => {
+    const { putBodies } = stubEditContent();
+    await setDraftOwner();
+    await invoke("attachments:editContent", "att-e");
+    await invoke("attachments:clearOwner");
+
+    const result = await invoke("attachments:saveContent", "att-e", "# 新正文", "id-1");
+
+    expect(result.status).toBe(409);
+    expect(putBodies).toHaveLength(0);
+  });
+});
+
+describe("工具结果全文（显示披露）", () => {
+  it("toolResultTextOf 回传全文不截断", () => {
+    const big = "x".repeat(20000);
+    expect(toolResultTextOf(big)).toBe(big);
+    expect(toolResultTextOf([{ type: "text", text: big }])).toBe(big);
+  });
+});
+
+describe("工作区文件面板通道（W 泳道）", () => {
+  it("openSpaceFile 未设 owner 时 409，不触内核", async () => {
+    const result = await invoke("attachments:openSpaceFile", "space-1", "材料/报告.txt");
+    expect(result.status).toBe(409);
+    expect(kernelCalls()).toHaveLength(0);
+  });
+
+  it("openSpaceFile 以当前 owner 登记空间文件并安全投影", async () => {
+    await setDraftOwner();
+    const bodies: Record<string, unknown>[] = [];
+    kernelRoute((url, method, body) => {
+      if (method === "POST" && url === "/v1/chat/attachments/space-file") {
+        bodies.push(body);
         return response(200, {
-          attachments: [
-            {
-              attachment_id: "att-add",
-              name: "add.md",
-              size: 2,
-              mime: "text/markdown",
-              status: "ready",
-            },
+          attachment: {
+            attachment_id: "att-space-1",
+            owner_type: "draft",
+            owner_id: "draft-1",
+            real_path: "/秘密/绝对路径/报告.txt",
+            name: "报告.txt",
+            size: 12,
+            mime: "text/plain",
+            status: "ready",
+          },
+          deduplicated: false,
+        });
+      }
+      return undefined;
+    });
+
+    const result = await invoke("attachments:openSpaceFile", "space-1", "材料/报告.txt");
+
+    expect(result.status).toBe(200);
+    expect(bodies).toEqual([
+      {
+        owner_type: "draft",
+        owner_id: "draft-1",
+        space_id: "space-1",
+        rel_path: "材料/报告.txt",
+      },
+    ]);
+    const attachment = result.body.attachment as Record<string, unknown>;
+    expect(attachment.attachment_id).toBe("att-space-1");
+    expect(attachment.real_path).toBeUndefined(); // 绝对路径不出 main
+    expect(mocks.webSend).toHaveBeenCalledWith(
+      "attachments:changed",
+      expect.objectContaining({ owner: OWNER }),
+    );
+  });
+
+  it("listSpaceFiles 透传相对路径查询与清单条目", async () => {
+    const queries: string[] = [];
+    kernelRoute((url, method) => {
+      if (method === "GET" && url.startsWith("/v1/spaces/space-1/files?")) {
+        queries.push(new URL(url, "http://kernel").searchParams.get("path") ?? "");
+        return response(200, {
+          path: "材料",
+          entries: [
+            { name: "子文件.txt", rel_path: "材料/子文件.txt", is_dir: false, size: 3, mime: "text/plain" },
           ],
         });
       }
       return undefined;
     });
-    await setDraftOwner();
-    const result = await invoke("attachments:confirmAdd", "att-add");
-    expect(result.body.ok).toBe(true);
-    expect(result.body.attachments).toEqual([
-      { attachment_id: "att-add", name: "add.md", size: 2, mime: "text/markdown", status: "ready" },
+
+    const result = await invoke("attachments:listSpaceFiles", "space-1", "材料");
+
+    expect(result.status).toBe(200);
+    expect(queries).toEqual(["材料"]);
+    expect(result.body.entries).toEqual([
+      { name: "子文件.txt", rel_path: "材料/子文件.txt", is_dir: false, size: 3, mime: "text/plain" },
     ]);
-    expect(mocks.webSend).toHaveBeenCalledWith("attachments:changed", expect.anything());
   });
 
-  // chat:openExternal 白名单测试随注册位迁入 chat 域（Task 10：main/chat.ts）；
-  // attachments.ts 不再注册该通道，避免二次 ipcMain.handle 抛错。
+  it("listSpaceFiles 缺参 422", async () => {
+    expect((await invoke("attachments:listSpaceFiles", "", "")).status).toBe(422);
+    expect((await invoke("attachments:openSpaceFile", "space-1", "")).status).toBe(422);
+  });
 });
 
 describe("preload 桥", () => {
@@ -1479,17 +1795,19 @@ describe("preload 桥", () => {
         "cleanupOwner",
         "clearOwner",
         "closePreview",
-        "confirmAdd",
-        "confirmPreview",
-        "confirmSystemOpen",
+        "editContent",
         "grantPreviewNetwork",
         "list",
+        "listSpaceFiles",
         "onChanged",
+        "openSpaceFile",
         "openSystem",
         "pick",
         "preview",
         "remove",
+        "saveContent",
         "setOwner",
+        "showInFolder",
         "validate",
       ].sort(),
     );

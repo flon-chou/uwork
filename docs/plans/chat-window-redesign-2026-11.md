@@ -3487,7 +3487,7 @@ git commit -m "test: retire legacy chat contracts and verify gates"
 **Files:**
 - Create: `uwork-client/backend/tests/test_e2e_chat_redesign.py`
 - Modify: `uwork-client/frontend/src/main/chat-smoke.ts`、`uwork-client/frontend/src/renderer/chat-smoke.tsx`
-- Modify: `docs/design/chat-window-redesign-2026-11.md`
+- Modify: `docs/design/聊天窗口重设计正典`
 
 **Interfaces:**
 - Consumes: T1～T19。
@@ -3560,7 +3560,7 @@ cd uwork-server && mvn -am -q -Dtest='*IT' -Dgroups=it -Dsurefire.exclude.it= -D
 - [ ] **Step 7: 获得提交授权后提交**
 
 ```bash
-git add uwork-client/backend/tests/test_e2e_chat_redesign.py uwork-client/frontend/src/main/chat-smoke.ts uwork-client/frontend/src/renderer/chat-smoke.tsx docs/design/chat-window-redesign-2026-11.md
+git add uwork-client/backend/tests/test_e2e_chat_redesign.py uwork-client/frontend/src/main/chat-smoke.ts uwork-client/frontend/src/renderer/chat-smoke.tsx docs/design/聊天窗口重设计正典
 git commit -m "test: verify end-to-end chat window redesign"
 ```
 

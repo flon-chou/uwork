@@ -1,13 +1,11 @@
-"""官方 Toolkit read_attachment 与权限注入判据（Task 8；设计 §13.3/§13.5）。
+"""官方 Toolkit read_attachment 判据（Task 8；设计 §13.3/§13.5）。
 
 计划 Step 1 红测形状保留（caps_output_and_requires_range）；另覆盖：action 仅
 metadata/text/data（非法 action 拒绝）、range 为字节 [start,end) 且
 end≤start+上限（超出明确要求缩小）、encoding 仅 utf-8（含非 UTF-8 字节拒绝）、
 metadata 不含路径、hard deny 优先于一切（.pem 不可读）、stale 身份拒绝、
-跨 session owner 拒绝、data 返回官方 DataBlock、ask 先于只读快路径（官方
-PermissionEngine 真实评估，ask 语义不是内容）、policy_version 注入官方引擎
-（tool-specific deny/ask，按版本每轮重建）、用户允许 rules=[]（不添加
-round-scoped allow）、跨会话附件不进规则面。
+跨 session owner 拒绝、data 返回官方 DataBlock、附件域不注入规则（中间件仅余
+系统提示段；官方只读快路径全档放行）、跨会话附件不可见。
 
 策略面用真实 ``PathPolicy``（单源）或版本可控测试桩注入；权限判定全部经官方
 ``PermissionEngine.check_permission`` 真实评估，不自研判定。
@@ -17,7 +15,6 @@ from __future__ import annotations
 
 import base64
 import json
-from collections.abc import AsyncGenerator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -34,15 +31,10 @@ from agentscope.rag import PDFParser
 from agentscope.tool import ToolChunk
 
 from uwork_kernel.attachment_policy import (
-    ATTACHMENT_RULE_SOURCE,
     AttachmentPolicyMiddleware,
     build_attachment_assembly,
 )
-from uwork_kernel.attachment_service import (
-    AttachmentService,
-    PathPolicy,
-    PolicyDecision,
-)
+from uwork_kernel.attachment_service import AttachmentService, PathPolicy
 from uwork_kernel.attachment_store import AttachmentStore
 from uwork_kernel.attachment_tool import (
     ATTACHMENT_OUTPUT_LIMIT_BYTES,
@@ -52,26 +44,6 @@ from uwork_kernel.attachment_tool import (
 from uwork_kernel.db import ensure_chat_schema
 
 ACCOUNT = "qz4m2xk7ab3c"
-
-
-class RecordingPolicy:
-    """测试桩策略：所有路径返回同一 behavior，硬拒与版本可配置。"""
-
-    def __init__(self, behavior: PermissionBehavior, *, deny: bool = False) -> None:
-        self.behavior = behavior
-        self.deny = deny
-        self.version_value = 1
-
-    def classify(self, path: str, *, operation: str) -> PolicyDecision:
-        if self.deny:
-            return PolicyDecision(PermissionBehavior.DENY, "recording-deny")
-        return PolicyDecision(self.behavior, "recording")
-
-    def hard_denied(self, path: str) -> bool:
-        return self.deny
-
-    def version(self) -> int:
-        return self.version_value
 
 
 def _service(tmp_path: Path, **kwargs: Any) -> AttachmentService:
@@ -298,7 +270,7 @@ async def test_unknown_account_scoped_id_rejected(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 权限注入：AttachmentPolicyMiddleware → 官方 PermissionEngine
+# 权限面减法：附件域不注入规则（官方只读快路径）
 # ---------------------------------------------------------------------------
 
 
@@ -310,156 +282,40 @@ def _context(execution_root: Path) -> PermissionContext:
     return context
 
 
-async def _run_reply(
-    middleware: AttachmentPolicyMiddleware, context: PermissionContext
-) -> list[Any]:
-    events: list[Any] = []
+async def test_middleware_no_longer_injects_rules(tmp_path: Path) -> None:
+    """附件域退出 PermissionEngine：中间件仅余系统提示段，无规则注入覆写。"""
+    middleware = AttachmentPolicyMiddleware(
+        store=AttachmentStore(tmp_path / "a.db"),
+        policy=PathPolicy(execution_root=None),
+        account_id=ACCOUNT,
+        session_id="s-1",
+    )
+    # 官方 MiddlewareBase 自带 on_reply 默认实现：断言本类不再覆写注入面。
+    assert "on_reply" not in type(middleware).__dict__
+    assert "_apply" not in type(middleware).__dict__
+    assert not hasattr(middleware, "_apply")
+    prompt = await middleware.on_system_prompt(agent=None, current_prompt="base")
+    assert prompt.startswith("base") and "附件使用" in prompt
 
-    async def next_handler(**kwargs: Any) -> AsyncGenerator[str, None]:
-        for index in range(3):
-            yield f"event-{index}"
 
-    agent = SimpleNamespace(state=SimpleNamespace(permission_context=context))
-    async for item in middleware.on_reply(agent, {}, next_handler):
-        events.append(item)
-    return events
-
-
-async def test_ask_behavior_returns_ask_semantics_not_content(
+async def test_official_engine_allows_read_attachment_without_rules(
     tmp_path: Path,
 ) -> None:
-    """根外附件：注入 ask 后官方引擎先询问（ask 先于只读快路径，不是直放内容）。"""
+    """根外附件（上传即同意）：无规则注入时官方引擎只读快路径直接放行。"""
     root = tmp_path / "space"
     root.mkdir()
     service = _service(tmp_path, execution_root=root)
-    policy = PathPolicy(execution_root=root, folder_paths=[])
     outside = tmp_path / "outside.txt"
     outside.write_text("secret?", encoding="utf-8")
     added = await service.register(("session", "s-1"), str(outside), "device")
-    assert added.status == "ask_required"
+    assert added.status == "ready"
     tool = ReadAttachmentTool(service=service)
     tool_input = {
         "attachment_id": added.attachment_id, "action": "text",
         "range": {"start": 0, "end": 4}, "encoding": "utf-8",
     }
-
-    bare = _context(root)
-    bare_decision = await PermissionEngine(bare).check_permission(tool, tool_input)
-    assert bare_decision.behavior == PermissionBehavior.ALLOW  # 负控：无规则只读快路径
-
-    context = _context(root)
-    middleware = AttachmentPolicyMiddleware(
-        store=AttachmentStore(tmp_path / "platform.db"), policy=policy,
-        account_id=ACCOUNT, session_id="s-1",
-    )
-    await _run_reply(middleware, context)
-    decision = await PermissionEngine(context).check_permission(tool, tool_input)
-    assert decision.behavior == PermissionBehavior.ASK
-
-
-async def test_policy_version_injected_as_tool_specific_rules(
-    tmp_path: Path,
-) -> None:
-    policy = RecordingPolicy(PermissionBehavior.ASK)
-    policy.version_value = 7
-    db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
-    service = AttachmentService(
-        db_path=db, account_id=ACCOUNT, execution_root=tmp_path / "space",
-        policy=policy,
-    )
-    inside = await service.register(
-        ("session", "s-1"), str(_inside_file(tmp_path)), "device"
-    )
-    outside = tmp_path / "outside.txt"
-    outside.write_text("x", encoding="utf-8")
-    await service.register(("session", "s-1"), str(outside), "device")
-    middleware = AttachmentPolicyMiddleware(
-        store=AttachmentStore(db), policy=policy,
-        account_id=ACCOUNT, session_id="s-1",
-    )
-    context = _context(tmp_path / "space")
-    await _run_reply(middleware, context)
-
-    rules = context.ask_rules.get("read_attachment", []) + context.deny_rules.get(
-        "read_attachment", []
-    )
-    assert rules, "tool-specific 规则必须注入官方引擎"
-    assert all(rule.source == f"{ATTACHMENT_RULE_SOURCE}:7" for rule in rules)
-    assert {rule.rule_content for rule in rules} >= {inside.attachment_id}
-
-    policy.version_value = 9
-    await _run_reply(middleware, context)
-    rules = context.ask_rules.get("read_attachment", []) + context.deny_rules.get(
-        "read_attachment", []
-    )
-    assert {rule.source for rule in rules} == {f"{ATTACHMENT_RULE_SOURCE}:9"}
-    assert len(rules) == 2  # 每轮重建：两个附件各一条，不叠加旧版本规则
-
-
-async def test_hard_deny_rule_added_for_denied_path(tmp_path: Path) -> None:
-    policy = RecordingPolicy(PermissionBehavior.ALLOW, deny=True)
-    db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
-    service = AttachmentService(
-        db_path=db, account_id=ACCOUNT, execution_root=tmp_path / "space",
-        policy=policy,
-    )
-    added = await service.register(
-        ("session", "s-1"), str(_inside_file(tmp_path)), "device"
-    )
-    middleware = AttachmentPolicyMiddleware(
-        store=AttachmentStore(db), policy=policy,
-        account_id=ACCOUNT, session_id="s-1",
-    )
-    context = _context(tmp_path / "space")
-    await _run_reply(middleware, context)
-    rules = context.deny_rules.get("read_attachment", [])
-    assert [rule.rule_content for rule in rules] == [added.attachment_id]
-
-
-async def test_user_allow_adds_no_round_scoped_rules(tmp_path: Path) -> None:
-    """用户允许语义＝官方 rules=[]：ALLOW 行为不注入 allow 规则。"""
-    policy = RecordingPolicy(PermissionBehavior.ALLOW)
-    db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
-    service = AttachmentService(
-        db_path=db, account_id=ACCOUNT, execution_root=tmp_path / "space",
-        policy=policy,
-    )
-    await service.register(("session", "s-1"), str(_inside_file(tmp_path)), "device")
-    middleware = AttachmentPolicyMiddleware(
-        store=AttachmentStore(db), policy=policy,
-        account_id=ACCOUNT, session_id="s-1",
-    )
-    context = _context(tmp_path / "space")
-    await _run_reply(middleware, context)
-    assert context.allow_rules == {}
-
-
-async def test_other_session_attachments_stay_out_of_rules(tmp_path: Path) -> None:
-    policy = RecordingPolicy(PermissionBehavior.ASK)
-    db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
-    service = AttachmentService(
-        db_path=db, account_id=ACCOUNT, execution_root=tmp_path / "space",
-        policy=policy,
-    )
-    other = await service.register(
-        ("session", "s-9"), str(_inside_file(tmp_path, "other.txt")), "device"
-    )
-    middleware = AttachmentPolicyMiddleware(
-        store=AttachmentStore(db), policy=policy,
-        account_id=ACCOUNT, session_id="s-1",
-    )
-    context = _context(tmp_path / "space")
-    await _run_reply(middleware, context)
-    rule_ids = {
-        rule.rule_content
-        for rules in (context.ask_rules, context.deny_rules)
-        for rule in rules.get("read_attachment", [])
-    }
-    assert other.attachment_id not in rule_ids
+    decision = await PermissionEngine(_context(root)).check_permission(tool, tool_input)
+    assert decision.behavior == PermissionBehavior.ALLOW
 
 
 # ---------------------------------------------------------------------------

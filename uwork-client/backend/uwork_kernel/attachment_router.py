@@ -1,11 +1,13 @@
 """附件域薄路由（聊天窗口重设计 Task 7；软件设计 §8.14 附件端点组）。
 
 只做参数解析与错误映射，编排逻辑在 ``AttachmentService``：登记/移除、owner
-清单、重验、单次 grant 签发与消费、preview/system_open 解析、owner 清理。
+清单、重验、单次 grant 签发与消费、preview/system_open 解析、编辑内容读写、
+owner 清理。
 
 错误体沿用内核既有风格（chat_router 同口径）：已登记错误码带
 ``detail={code,message}``；状态映射：冲突类 409（LIMIT/REPLAY/TARGET_MISMATCH/
-SPACE_DELETE_BLOCKED），校验类 422（STALE/DENIED/NETWORK_DENIED）。
+EDIT_CONFLICT/SPACE_DELETE_BLOCKED），校验类 422（STALE/DENIED/NETWORK_DENIED/
+PREVIEW_UNSUPPORTED）。
 
 app.py 贴线（GUARDRAIL-16）：装配辅助（roots 解析、服务构造）内聚本 builder，
 主装配只保留 import＋include_router 两行。
@@ -21,12 +23,19 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ValidationError
 
+from uwork_kernel import attachment_content, space_files
 from uwork_kernel.attachment_service import (
     AttachmentService,
     AttachmentServiceError,
     PathPolicy,
 )
 from uwork_kernel.attachment_store import AttachmentStoreError
+from uwork_kernel.errors import error_to_http
+from uwork_kernel.spaces_crud import (
+    SPACE_EXECUTION_ROOT_UNAVAILABLE,
+    STATUS_BY_CODE,
+    SpaceError,
+)
 
 # 冲突类错误码 → 409；其余已登记附件错误码 → 422（§8.14 错误语义）。
 _CONFLICT_CODES = frozenset(
@@ -34,6 +43,7 @@ _CONFLICT_CODES = frozenset(
         "ATTACHMENT_LIMIT",
         "ATTACHMENT_GRANT_REPLAY",
         "ATTACHMENT_GRANT_TARGET_MISMATCH",
+        "ATTACHMENT_EDIT_CONFLICT",
         "SPACE_DELETE_BLOCKED",
     }
 )
@@ -46,8 +56,17 @@ class RegisterRequest(BaseModel):
     device_id: str
 
 
+class SpaceFileRequest(BaseModel):
+    """空间文件登记请求：rel_path 由内核解回绑定空间根内真实路径（绝对路径不入载荷）。"""
+
+    owner_type: Literal["draft", "session"]
+    owner_id: str
+    space_id: str
+    rel_path: str
+
+
 class IssueGrantRequest(BaseModel):
-    operation: Literal["attachment_add", "preview", "system_open", "preview_network"]
+    operation: Literal["preview", "system_open", "preview_network", "edit"]
     nonce: str
     preview_session_id: str | None = None
     parent_grant_id: str | None = None
@@ -64,6 +83,13 @@ class PreviewResolveRequest(BaseModel):
     preview_session_id: str
 
 
+class WriteContentRequest(BaseModel):
+    grant_id: str
+    nonce: str
+    content: str
+    base_identity: str
+
+
 def build_attachment_router(
     *,
     account_id: str,
@@ -74,9 +100,8 @@ def build_attachment_router(
 ) -> APIRouter:
     """账号运行时附件路由（服务按请求 owner 构造，策略单源=PathPolicy）。
 
-    session owner 经 ``spaces.policy_inputs`` 解析执行根/附加文件夹（无绑定=
-    无根，全走 ask）；draft 的空间绑定在 send 时才建立，无执行根——登记一律
-    ask_required，由 attachment_add 单次 grant 解除（§13.4）。
+    session owner 经 ``spaces.policy_inputs`` 解析执行根/附加文件夹；上传即同意：
+    登记/读取不因无执行根而询问，执行根仅收窄 preview/system_open（根外拒绝）。
     """
 
     def _service(owner_type: str, owner_id: str) -> AttachmentService:
@@ -128,6 +153,51 @@ def build_attachment_router(
         except (AttachmentServiceError, AttachmentStoreError) as exc:
             raise _http(exc) from exc
         return Response(status_code=204)
+
+    @router.post("/v1/chat/attachments/space-file")
+    async def post_space_file(request: Request) -> dict[str, Any]:
+        """空间文件登记：内核解根后复用既有登记编排（上传即同意同口径）。"""
+        command = await _parse(request, SpaceFileRequest)
+        if spaces is None:
+            raise HTTPException(
+                409,
+                detail={
+                    "code": SPACE_EXECUTION_ROOT_UNAVAILABLE,
+                    "message": "空间域未装配，无法登记空间文件",
+                },
+            )
+        try:
+            real_path = space_files.resolve_space_file(
+                spaces, command.space_id, command.rel_path
+            )
+        except SpaceError as exc:
+            raise error_to_http(
+                exc, STATUS_BY_CODE | space_files.SPACE_FILES_STATUS_BY_CODE
+            ) from exc
+        except LookupError as exc:
+            raise HTTPException(404, detail={"message": str(exc)}) from exc
+        device_id = space_files.current_device_id(account_id)
+        if device_id is None:
+            raise HTTPException(
+                409,
+                detail={
+                    "code": SPACE_EXECUTION_ROOT_UNAVAILABLE,
+                    "message": "设备身份未登记（先完成设备登记再登记空间文件）",
+                },
+            )
+        try:
+            outcome = await _service(command.owner_type, command.owner_id).register(
+                (command.owner_type, command.owner_id), str(real_path), device_id
+            )
+        except (AttachmentServiceError, AttachmentStoreError) as exc:
+            raise _http(exc) from exc
+        return {
+            "attachment": (
+                asdict(outcome.attachment) if outcome.attachment is not None else None
+            ),
+            "directory_detected": outcome.directory_detected,
+            "deduplicated": outcome.deduplicated,
+        }
 
     @router.get("/v1/chat/owners/{owner_type}/{owner_id}/attachments")
     async def get_owner_attachments(owner_type: str, owner_id: str) -> dict[str, Any]:
@@ -202,6 +272,35 @@ def build_attachment_router(
     async def post_system_open_resolve(attachment_id: str) -> dict[str, Any]:
         try:
             return await _service_for_attachment(attachment_id).system_open_resolve(attachment_id)
+        except (AttachmentServiceError, AttachmentStoreError) as exc:
+            raise _http(exc) from exc
+
+    @router.get("/v1/chat/attachments/{attachment_id}/content")
+    async def get_attachment_content(
+        attachment_id: str, grant_id: str, nonce: str
+    ) -> dict[str, Any]:
+        try:
+            return await attachment_content.read_content(
+                _service_for_attachment(attachment_id),
+                attachment_id,
+                grant_id,
+                nonce=nonce,
+            )
+        except (AttachmentServiceError, AttachmentStoreError) as exc:
+            raise _http(exc) from exc
+
+    @router.put("/v1/chat/attachments/{attachment_id}/content")
+    async def put_attachment_content(attachment_id: str, request: Request) -> dict[str, Any]:
+        command = await _parse(request, WriteContentRequest)
+        try:
+            return await attachment_content.write_content(
+                _service_for_attachment(attachment_id),
+                attachment_id,
+                command.grant_id,
+                command.content,
+                base_identity=command.base_identity,
+                nonce=command.nonce,
+            )
         except (AttachmentServiceError, AttachmentStoreError) as exc:
             raise _http(exc) from exc
 

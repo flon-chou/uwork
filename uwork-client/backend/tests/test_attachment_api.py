@@ -1,12 +1,13 @@
 """附件登记、单次 grant、清理与审计判据（聊天窗口重设计 Task 7；设计 §13）。
 
-计划 Step 1 两红测形状保留（attachment_add 单次 grant 形、preview_network
-URL 绑定与私网拒绝形）；另覆盖：50 项计数含 selected/validating、同 device+
-real_path 去重、hard deny .pem 不可被 grant 覆盖、nonce 重放/文件替换/URL
-替换三错误码、SSRF loopback/private/link-local/逐跳、preview/system_open
-resolve 行与身份校验、cleanup_owner 不删源文件、grant 审计入
-business_audit_outbox（只含 grant_id/nonce_hash/operation/result/
-target_url_hash）与附件路由端点错误映射。
+上传即同意（2026-12-04 附件整改）：登记/重验只有 hard deny→denied、
+身份/存在失败→stale、否则 ready 三态，无 ask_required。计划 Step 1 形状改述为
+「根外登记即 ready」；preview_network URL 绑定与私网拒绝形保留。另覆盖：
+50 项计数含 selected/validating、同 device+real_path 去重、hard deny .pem 不可
+被 grant 覆盖、nonce 重放/文件替换/URL 替换三错误码、SSRF loopback/private/
+link-local/逐跳、preview/system_open resolve 行与身份校验、cleanup_owner 不删
+源文件、grant 审计入 business_audit_outbox（只含 grant_id/nonce_hash/operation/
+result/target_url_hash）、附件路由端点错误映射与 v4 迁移。
 
 DNS 判定用注入式假解析器（attachment_service._resolve_host），离线确定性；
 不依赖真实网络。
@@ -15,6 +16,7 @@ DNS 判定用注入式假解析器（attachment_service._resolve_host），离�
 from __future__ import annotations
 
 import secrets
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -57,27 +59,6 @@ def _deterministic_dns(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(attachment_service, "_resolve_host", _fake_resolve)
 
 
-class RecordingPolicy:
-    """测试桩策略：所有路径返回同一 behavior，硬拒可配置。"""
-
-    def __init__(self, behavior: PermissionBehavior, *, deny: bool = False) -> None:
-        self.behavior = behavior
-        self.deny = deny
-        self.calls: list[tuple[str, str]] = []
-
-    def classify(self, path: str, *, operation: str) -> PolicyDecision:
-        self.calls.append((path, operation))
-        if self.deny:
-            return PolicyDecision(PermissionBehavior.DENY, "recording-deny")
-        return PolicyDecision(self.behavior, "recording")
-
-    def hard_denied(self, path: str) -> bool:
-        return self.deny
-
-    def version(self) -> int:
-        return 1
-
-
 class SwitchablePolicy:
     """用例内可切换判定/故障注入的策略桩（观察 checking 短暂态与终态迁移）。"""
 
@@ -91,6 +72,8 @@ class SwitchablePolicy:
         return PolicyDecision(self.behavior, "switchable")
 
     def hard_denied(self, path: str) -> bool:
+        if self.explode:
+            raise RuntimeError("策略判定失败")
         return self.behavior == PermissionBehavior.DENY
 
     def version(self) -> int:
@@ -115,31 +98,19 @@ def _inside_file(tmp_path: Path, name: str = "page.html") -> Path:
 
 
 # ---------------------------------------------------------------------------
-# 计划 Step 1 红测形状（保留）
+# 计划 Step 1 红测形状（上传即同意：根外登记即 ready）
 # ---------------------------------------------------------------------------
 
 
-async def test_attachment_add_ask_requires_one_time_grant(tmp_path: Path) -> None:
-    db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
-    outside = tmp_path / "outside.txt"
-    outside.write_text("hello", encoding="utf-8")
-    service = AttachmentService(
-        db_path=db, account_id=ACCOUNT,
-        execution_root=tmp_path / "space",
-        policy=RecordingPolicy(behavior=PermissionBehavior.ASK),
+async def test_upload_outside_root_registers_ready(tmp_path: Path) -> None:
+    outside = tmp_path / "outside.md"
+    outside.write_text("hi", encoding="utf-8")
+    service = _service(tmp_path, execution_root=None)  # 无执行根＝全部根外
+    outcome = await service.register(("session", "s1"), str(outside), "dev")
+    assert outcome.attachment is not None and outcome.attachment.status == "ready"
+    assert (await service.classify_read(outcome.attachment.attachment_id)).behavior == (
+        PermissionBehavior.ALLOW
     )
-
-    added = await service.register(("draft", "draft-1"), str(outside), "device-1")
-    assert added.status == "ask_required"
-    assert (await service.classify_read(added.attachment_id)).behavior == PermissionBehavior.ASK
-
-    nonce = secrets.token_urlsafe(32)
-    grant = await service.issue_grant(added.attachment_id, "attachment_add", nonce)
-    consumed = await service.consume_grant(grant.grant_id, nonce)
-    assert consumed.ok is True
-    assert service.get(added.attachment_id).status == "ready"
-    assert (await service.classify_read(added.attachment_id)).behavior == PermissionBehavior.ASK
 
 
 async def test_preview_network_grant_is_bound_to_url_and_rejects_private_target(
@@ -271,7 +242,7 @@ async def test_hard_deny_pem_cannot_be_overridden_by_grant(tmp_path: Path) -> No
     added = await service.register(("draft", "d-1"), str(key), "device-1")
     assert added.status == "denied"
     nonce = secrets.token_urlsafe(32)
-    grant = await service.issue_grant(added.attachment_id, "attachment_add", nonce)
+    grant = await service.issue_grant(added.attachment_id, "preview", nonce)
     assert grant.error_code == "ATTACHMENT_DENIED"
     consumed = await service.consume_grant("any-grant", nonce)
     assert consumed.ok is False
@@ -309,16 +280,14 @@ async def test_file_replacement_returns_stale_before_consume(tmp_path: Path) -> 
 
 
 async def test_consume_recheck_marks_checking_then_ready(tmp_path: Path) -> None:
-    """preview 消费前重验：ask_required → checking → ready（仍有效/本次允许，§13.2）。"""
+    """消费前重验（§13.2）：短暂 checking 后统一回 ready（上传即同意）。"""
     db = tmp_path / "platform.db"
     ensure_chat_schema(db)
     path = tmp_path / "doc.txt"
     path.write_text("v1", encoding="utf-8")
-    policy = SwitchablePolicy()
-    policy.behavior = PermissionBehavior.ASK
-    service = AttachmentService(db_path=db, account_id=ACCOUNT, policy=policy)
+    service = AttachmentService(db_path=db, account_id=ACCOUNT)
     added = await service.register(("draft", "d-1"), str(path), "device-1")
-    assert added.status == "ask_required"
+    AttachmentStore(db).mark_status(ACCOUNT, added.attachment_id, "attached")
     nonce = secrets.token_urlsafe(32)
     grant = await service.issue_grant(added.attachment_id, "preview", nonce)
     assert grant.grant_id
@@ -328,7 +297,7 @@ async def test_consume_recheck_marks_checking_then_ready(tmp_path: Path) -> None
 
 
 async def test_validate_writes_checking_then_final_status(tmp_path: Path) -> None:
-    """重验点先短暂置 checking，完成按结论回 ready/stale/denied/ask_required（§13.2）。"""
+    """重验点先短暂置 checking，完成按结论回 ready/denied/stale（§13.2）。"""
     db = tmp_path / "platform.db"
     ensure_chat_schema(db)
     path = tmp_path / "doc.txt"
@@ -340,8 +309,8 @@ async def test_validate_writes_checking_then_final_status(tmp_path: Path) -> Non
 
     policy.behavior = PermissionBehavior.DENY  # 权限变化硬拒
     assert (await service.validate(added.attachment_id)).status == "denied"
-    policy.behavior = PermissionBehavior.ASK  # 权限变化 ask
-    assert (await service.validate(added.attachment_id)).status == "ask_required"
+    policy.behavior = PermissionBehavior.ASK  # 询问语义已删除：非硬拒一律 ready
+    assert (await service.validate(added.attachment_id)).status == "ready"
     policy.explode = True  # 终判中断：短暂 checking 态落库可查
     with pytest.raises(RuntimeError):
         await service.validate(added.attachment_id)
@@ -568,7 +537,7 @@ async def test_issue_grant_early_failures_write_audit(tmp_path: Path) -> None:
     key.write_text("KEY", encoding="utf-8")
     denied = await service.register(("draft", "d-1"), str(key), "device-1")
     nonce_denied = secrets.token_urlsafe(32)
-    denied_grant = await service.issue_grant(denied.attachment_id, "attachment_add", nonce_denied)
+    denied_grant = await service.issue_grant(denied.attachment_id, "preview", nonce_denied)
     assert denied_grant.error_code == "ATTACHMENT_DENIED"
     nonce_stale = secrets.token_urlsafe(32)
     stale_grant = await service.issue_grant("missing-attachment", "preview", nonce_stale)
@@ -733,7 +702,7 @@ async def test_router_register_directory_and_hard_deny(api_client: Any) -> None:
     nonce_denied = secrets.token_urlsafe(32)
     grant_denied = await client.post(
         f"/v1/chat/attachments/{denied.json()['attachment']['attachment_id']}/grants",
-        json={"operation": "attachment_add", "nonce": nonce_denied},
+        json={"operation": "preview", "nonce": nonce_denied},
     )
     assert grant_denied.status_code == 422  # 硬拒不授 grant（任何确认不可覆盖）
     assert grant_denied.json()["detail"]["code"] == "ATTACHMENT_DENIED"
@@ -867,3 +836,122 @@ async def test_account_db_registration_is_hard_denied(
         target.write_bytes(b"sqlite")
         added = await service.register(("draft", "d-1"), str(target), "device-1")
         assert added.status == "denied", name
+
+
+# ---------------------------------------------------------------------------
+# v4 迁移：ask_required 归一 与 CHECK 值域重建
+# ---------------------------------------------------------------------------
+
+
+def _downgrade_attachment_tables_v3(db: Path) -> None:
+    """把当前库降回 v3 形状：旧 CHECK 值域＋存量 ask_required/attachment_add 行。"""
+    ensure_chat_schema(db)
+    with sqlite3.connect(db) as conn:
+        conn.executescript(
+            "DROP TABLE business_chat_attachment_ref;"
+            "DROP TABLE business_attachment_grant;"
+            "DROP TABLE business_chat_attachment;"
+            "CREATE TABLE business_chat_attachment ("
+            " account_id TEXT NOT NULL, owner_type TEXT NOT NULL, owner_id TEXT NOT NULL,"
+            " attachment_id TEXT PRIMARY KEY, real_path TEXT NOT NULL,"
+            " device_id TEXT NOT NULL, file_identity TEXT NOT NULL, name TEXT NOT NULL,"
+            " size INTEGER NOT NULL, mime TEXT NOT NULL, added_at TEXT NOT NULL,"
+            " availability TEXT, preview_kind TEXT,"
+            " status TEXT NOT NULL CHECK (status IN ('selected','validating',"
+            "'ask_required','ready','attached','checking','stale','denied','removed')),"
+            " removed_at TEXT);"
+            "CREATE INDEX ix_chat_attachment_owner ON business_chat_attachment"
+            " (account_id, owner_type, owner_id, status);"
+            "CREATE TABLE business_chat_attachment_ref ("
+            " attachment_id TEXT NOT NULL REFERENCES business_chat_attachment(attachment_id)"
+            " ON DELETE CASCADE,"
+            " source_message_id TEXT NOT NULL, source_block_id TEXT NOT NULL,"
+            " client_message_id TEXT,"
+            " PRIMARY KEY (attachment_id, source_message_id, source_block_id));"
+            "CREATE INDEX ix_attachment_ref_message"
+            " ON business_chat_attachment_ref (source_message_id, source_block_id);"
+            "CREATE TABLE business_attachment_grant ("
+            " grant_id TEXT PRIMARY KEY, account_id TEXT NOT NULL,"
+            " attachment_id TEXT NOT NULL REFERENCES business_chat_attachment(attachment_id)"
+            " ON DELETE CASCADE,"
+            " operation TEXT NOT NULL CHECK (operation IN"
+            " ('attachment_add','preview','system_open','preview_network')),"
+            " target_hash TEXT NOT NULL, target_url_hash TEXT,"
+            " policy_version INTEGER NOT NULL, nonce_hash TEXT NOT NULL,"
+            " status TEXT NOT NULL CHECK (status IN ('issued','consumed','expired','revoked')),"
+            " expires_at TEXT NOT NULL, consumed_at TEXT, audit_id TEXT,"
+            " preview_session_id TEXT, parent_grant_id TEXT);"
+            "CREATE UNIQUE INDEX uq_grant_nonce ON business_attachment_grant"
+            " (account_id, nonce_hash);"
+            "CREATE INDEX ix_grant_attachment ON business_attachment_grant"
+            " (attachment_id, status, expires_at);"
+            "INSERT INTO business_chat_attachment VALUES ('acc-1','session','s-1','att-ask',"
+            "'/tmp/x.md','dev','ident-1','x.md',2,'text/markdown',"
+            "'2026-12-01T00:00:00+00:00','available',NULL,'ask_required',NULL);"
+            "INSERT INTO business_chat_attachment_ref VALUES ('att-ask','msg-1','blk-1',NULL);"
+            "INSERT INTO business_attachment_grant VALUES ('g-add','acc-1','att-ask',"
+            "'attachment_add','hash',NULL,1,'nonce-hash','issued',"
+            "'2026-12-01T00:01:00+00:00',NULL,NULL,NULL,NULL);"
+            "INSERT INTO business_attachment_grant VALUES ('g-prev','acc-1','att-ask',"
+            "'preview','hash',NULL,1,'nonce-hash-2','consumed',"
+            "'2026-12-01T00:06:00+00:00','2026-12-01T00:02:00+00:00',NULL,'pv-1',NULL);"
+        )
+        conn.execute("PRAGMA user_version=3")
+
+
+def test_chat_schema_v4_normalizes_ask_required_and_rebuilds_checks(
+    tmp_path: Path,
+) -> None:
+    """v4 迁移：ask_required→ready、attachment_add 授权行清除、引用行保留、CHECK 重建。"""
+    db = tmp_path / "platform.db"
+    _downgrade_attachment_tables_v3(db)
+
+    ensure_chat_schema(db)
+
+    with sqlite3.connect(db) as conn:
+        (version,) = conn.execute("PRAGMA user_version").fetchone()
+        (status,) = conn.execute(
+            "SELECT status FROM business_chat_attachment WHERE attachment_id='att-ask'"
+        ).fetchone()
+        operations = [
+            row[0]
+            for row in conn.execute(
+                "SELECT operation FROM business_attachment_grant ORDER BY grant_id"
+            )
+        ]
+        refs = conn.execute(
+            "SELECT COUNT(*) FROM business_chat_attachment_ref WHERE attachment_id='att-ask'"
+        ).fetchone()[0]
+        table_checks = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE name IN"
+            " ('business_chat_attachment','business_attachment_grant')"
+        ).fetchall()
+    assert version == 4
+    assert status == "ready"
+    assert operations == ["preview"]  # 一次性 attachment_add 授权行随值域删除
+    assert refs == 1  # 重建删父表不得级联清掉消息引用行
+    assert all("__v4" not in str(row[0]) for row in table_checks)  # 临时表已改名落位
+
+    with sqlite3.connect(db) as conn:  # 重建后的 CHECK 值域生效
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO business_chat_attachment (account_id, owner_type, owner_id,"
+                " attachment_id, real_path, device_id, file_identity, name, size, mime,"
+                " added_at, availability, preview_kind, status, removed_at) VALUES"
+                " ('acc-1','session','s-1','att-bad','/tmp/y.md','dev','ident-2','y.md',"
+                " 2,'text/markdown','2026-12-01T00:00:00+00:00','available',NULL,"
+                " 'ask_required',NULL)"
+            )
+        conn.rollback()
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO business_attachment_grant VALUES ('g-bad','acc-1','att-ask',"
+                "'attachment_add','hash',NULL,1,'nonce-hash-3','issued',"
+                "'2026-12-01T00:01:00+00:00',NULL,NULL,NULL,NULL)"
+            )
+        conn.rollback()
+        conn.execute(
+            "INSERT INTO business_attachment_grant VALUES ('g-edit','acc-1','att-ask',"
+            "'edit','hash',NULL,1,'nonce-hash-4','issued',"
+            "'2026-12-01T00:01:00+00:00',NULL,NULL,NULL,NULL)"
+        )

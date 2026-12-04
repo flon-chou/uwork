@@ -12,14 +12,11 @@ import type { StreamEvent } from "../shared/chat-events";
 import { projectMonitorRound } from "./chat-monitor-projection";
 
 /** 工具临时状态：tool_call_id → 名称与原始输入（main 内存态，不投影）；
- * plus 工具结果正文累积缓冲（2026-12-01 整改轮：TEXT delta 累积，随结果摘要发出，字节上限）。 */
+ * plus 工具结果正文全量累积缓冲（显示层按限高滚动呈现，零字节截断）。 */
 export interface ProjectionState {
   toolInputs: Map<string, { name: string; input: string }>;
-  toolResults: Map<string, { text: string; bytes: number; truncated: boolean }>;
+  toolResults: Map<string, { text: string }>;
 }
-
-/** 结果正文投递上限（字节；超出截断，界面行点击展开）。 */
-export const RESULT_TEXT_BYTE_LIMIT = 8192;
 
 export function createProjectionState(): ProjectionState {
   return { toolInputs: new Map(), toolResults: new Map() };
@@ -139,25 +136,15 @@ export function summarizeToolInput(name: string, rawInput: string): string {
   }
 }
 
-/** 工具结果正文提取（快照/历史用）：官方 output 为字符串或 TextBlock 列表。 */
+/** 工具结果正文提取（快照/历史用）：官方 output 为字符串或 TextBlock 列表；全文返回。 */
 export function toolResultTextOf(output: unknown): string {
-  if (typeof output === "string") return clipResultText(output);
+  if (typeof output === "string") return output;
   if (!Array.isArray(output)) return "";
-  const text = output.flatMap((item) => {
+  return output.flatMap((item) => {
     if (typeof item !== "object" || item === null) return [];
     const record = item as Record<string, unknown>;
     return record.type === "text" && typeof record.text === "string" ? [record.text] : [];
   }).join("\n");
-  return clipResultText(text);
-}
-
-function clipResultText(text: string): string {
-  if (Buffer.byteLength(text, "utf8") <= RESULT_TEXT_BYTE_LIMIT) return text;
-  let clipped = text;
-  while (Buffer.byteLength(clipped, "utf8") > RESULT_TEXT_BYTE_LIMIT) {
-    clipped = clipped.slice(0, Math.floor(clipped.length * 0.9));
-  }
-  return `${clipped}\n…（结果过长，已截断）`;
 }
 
 const TOOL_RESULT_SUMMARIES: Record<string, string> = {
@@ -291,20 +278,11 @@ export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): 
     return [];
   }
   if (type === "TOOL_RESULT_TEXT_DELTA" || type === "TOOL_RESULT_DATA_DELTA") {
-    // 结果正文累积（字节上限；DATA_DELTA 为二进制 data/url，归一后无 delta，不累积）
+    // 结果正文全量累积（DATA_DELTA 为二进制 data/url，归一后无 delta，不累积）
     const toolCallId = typeof raw.tool_call_id === "string" ? raw.tool_call_id : "";
     if (toolCallId === "" || typeof raw.delta !== "string" || raw.delta === "") return [];
-    const buffer = state.toolResults.get(toolCallId) ?? { text: "", bytes: 0, truncated: false };
-    if (!buffer.truncated) {
-      const deltaBytes = Buffer.byteLength(raw.delta, "utf8");
-      if (buffer.bytes + deltaBytes > RESULT_TEXT_BYTE_LIMIT) {
-        buffer.truncated = true;
-        buffer.text = `${buffer.text}\n…（结果过长，已截断）`;
-      } else {
-        buffer.text += raw.delta;
-        buffer.bytes += deltaBytes;
-      }
-    }
+    const buffer = state.toolResults.get(toolCallId) ?? { text: "" };
+    buffer.text += raw.delta;
     state.toolResults.set(toolCallId, buffer);
     return [];
   }

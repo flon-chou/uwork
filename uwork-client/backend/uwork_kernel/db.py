@@ -10,10 +10,12 @@ _SCHEMA_PATH = Path(__file__).parent / "schema" / "local_schema.sql"
 # 聊天执行域在 local_schema.sql 中的标记段（唯一登记：软件设计 §2.7.2）。
 _CHAT_SECTION_START = "-- >>> 聊天执行域"
 _CHAT_SECTION_END = "-- <<< 聊天执行域结束"
-# 聊天执行域 schema 门版本：既有 v2 库只加监控/资源三列，不重放旧迁移。
-_CHAT_SCHEMA_VERSION = 3
+# 聊天执行域 schema 门版本：>=4 直接返回；v3 补监控/资源三列，v4 附件去询问态。
+_CHAT_SCHEMA_VERSION = 4
 # 旧形状 business_pending_reply 迁移期的临时表名。
 _LEGACY_PENDING_TABLE = "business_pending_reply_legacy"
+# v4 重建附件表的新表名（SQLite 修改 CHECK 值域的唯一途径）。
+_ATTACHMENT_REBUILD_TABLES = ("business_chat_attachment", "business_attachment_grant")
 
 
 class LocalSchemaError(RuntimeError):
@@ -75,10 +77,10 @@ def ensure_custom_model_table(db_path: Path) -> None:
 def ensure_chat_schema(db_path: Path) -> None:
     """聊天执行域 schema 门（软件设计 §2.7.2 一次性迁移；db.py 唯一实现）。
 
-    - ``PRAGMA user_version>=3`` 直接返回：既有账号库不重放整段 schema；
-    - v2 库仅补 monitor_json/registration_origin/entry_kind 后置版本 3；
-    - 新库/旧库（user_version<2）在单个事务内完成：
-      ① 幂等补建聊天执行域五张表（新装库已由整段脚本建好，此处为 no-op）；
+- ``PRAGMA user_version>=4`` 直接返回：既有账号库不重放整段 schema；
+    - v2 库先补 monitor_json/registration_origin/entry_kind（v3 段），再走 v4 附件重建；
+    - 新库/旧库（user_version<4）在单个事务内完成：
+      ① 幂等补建聊天执行域各表（新装库已由整段脚本建好，此处为 no-op）；
       ② 旧形状 ``business_pending_reply`` 重命名→按终态映射复制→删旧表
         （旧 pending→running；旧 interrupted→terminal＋interrupted；
         旧 committed→terminal＋completed；committed_at→terminal_at；
@@ -87,9 +89,10 @@ def ensure_chat_schema(db_path: Path) -> None:
       ③ 旧空间墓碑（deleted_at 非空）迁 status='archived' 并清空
         deleted_at/purge_after，不留隐形软删行；
       ④ user_version=2 增量段：``business_pending_reply`` 幂等补
-        ``worked_ms``/``segment_started_at`` 两列（2026-12-01 五轮反馈，
-        既有 v1 库经 ALTER ADD COLUMN，新库建表即含、跳过）；
-      ⑤ 置 ``user_version=2``。
+        ``worked_ms``/``segment_started_at`` 两列；
+      ⑤ user_version=4 增量段：附件去询问中间态（``_upgrade_attachment_v4``：
+        ask_required→ready、一次性 attachment_add 授权行清除、两表 CHECK 重建）；
+      ⑥ 置 ``user_version=4``。
     """
     db_path.parent.mkdir(parents=True, exist_ok=True)
     with connect_db(db_path) as conn:
@@ -97,6 +100,8 @@ def ensure_chat_schema(db_path: Path) -> None:
         if version >= _CHAT_SCHEMA_VERSION:
             return
         statements = _chat_domain_statements()
+        # 附件表重建删父表时不得触发子表级联删除；外键只能在事务外临时关闭。
+        conn.execute("PRAGMA foreign_keys=OFF")
         conn.execute("BEGIN IMMEDIATE")
         try:
             if version < 2:
@@ -107,11 +112,73 @@ def ensure_chat_schema(db_path: Path) -> None:
                 _migrate_space_tombstones(conn)
                 _upgrade_pending_reply_v2(conn)
             _upgrade_monitor_v3(conn)
+            _upgrade_attachment_v4(conn)
             conn.execute(f"PRAGMA user_version={_CHAT_SCHEMA_VERSION}")
         except BaseException:
             conn.rollback()
+            conn.execute("PRAGMA foreign_keys=ON")
             raise
         conn.commit()
+        conn.execute("PRAGMA foreign_keys=ON")
+        if conn.execute("PRAGMA foreign_key_check").fetchall():
+            raise RuntimeError("聊天执行域迁移后外键一致性校验失败")
+
+
+def _upgrade_attachment_v4(conn: sqlite3.Connection) -> None:
+    """user_version=4 增量段（§2.7.2）：附件域上传即同意归一与 CHECK 重建。
+
+    存量 ``ask_required`` 归一 ``ready``；一次性 ``attachment_add`` 授权行随
+    值域删除（瞬时授权无保留语义）；两表 CHECK 值域经建新表→复制→删旧→改名
+    重建，DDL 与索引取自 schema 文件同源定义。
+    """
+    conn.execute(
+        "UPDATE business_chat_attachment SET status='ready' WHERE status='ask_required'"
+    )
+    conn.execute("DELETE FROM business_attachment_grant WHERE operation='attachment_add'")
+    for table in _ATTACHMENT_REBUILD_TABLES:
+        _rebuild_table(conn, table)
+
+
+def _rebuild_table(conn: sqlite3.Connection, table: str) -> None:
+    """按 schema 同源 DDL 重建单表（SQLite 修改 CHECK 值域的唯一途径）。
+
+    旧库列面可能落后于 schema（如后续增量列由更早迁移段补齐），按旧表实际
+    列名交集复制，避免列序错位导致 NOT NULL 违例。
+    """
+    temp = f"{table}__v4"
+    conn.execute(_table_ddl(table, as_name=temp))
+    columns = [str(row[1]) for row in conn.execute(f"PRAGMA table_info({table})")]
+    column_list = ", ".join(columns)
+    conn.execute(
+        f"INSERT INTO {temp} ({column_list}) SELECT {column_list} FROM {table}"
+    )
+    conn.execute(f"DROP TABLE {table}")
+    conn.execute(f"ALTER TABLE {temp} RENAME TO {table}")
+    for statement in _index_statements(table):
+        conn.execute(statement)
+
+
+def _table_ddl(table: str, *, as_name: str) -> str:
+    """截取 schema 文件中单表 DDL 并按新表名改写（不平行维护第二份）。"""
+    script = _SCHEMA_PATH.read_text(encoding="utf-8")
+    start = script.index(f"CREATE TABLE {table} ")
+    end = script.index(";", start) + 1
+    return script[start:end].replace(
+        f"CREATE TABLE {table} ", f"CREATE TABLE {as_name} ", 1
+    )
+
+
+def _index_statements(table: str) -> list[str]:
+    """schema 中某表的索引语句（建表重建后按原名补建）。"""
+    statements: list[str] = []
+    for statement in _executable_statements(_schema_section()):
+        if "INDEX " not in statement or f" ON {table} " not in statement:
+            continue
+        statements.append(
+            statement.replace("CREATE UNIQUE INDEX ", "CREATE UNIQUE INDEX IF NOT EXISTS ", 1)
+            .replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ", 1)
+        )
+    return statements
 
 
 def _upgrade_monitor_v3(conn: sqlite3.Connection) -> None:
@@ -148,14 +215,19 @@ def _upgrade_pending_reply_v2(conn: sqlite3.Connection) -> None:
         )
 
 
+def _schema_section() -> str:
+    """local_schema.sql 聊天执行域标记段原文（DDL 唯一登记处）。"""
+    script = _SCHEMA_PATH.read_text(encoding="utf-8")
+    return script[script.index(_CHAT_SECTION_START) : script.index(_CHAT_SECTION_END)]
+
+
 def _chat_domain_statements() -> list[str]:
     """提取 local_schema.sql 聊天执行域标记段并改写为幂等建表语句。
 
     整段 DDL 唯一登记在 schema 文件（对齐软件设计 §2.7.2），此处只做
     CREATE TABLE/INDEX → IF NOT EXISTS 改写，不平行维护第二份 DDL。
     """
-    script = _SCHEMA_PATH.read_text(encoding="utf-8")
-    section = script[script.index(_CHAT_SECTION_START) : script.index(_CHAT_SECTION_END)]
+    section = _schema_section()
     section = section.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ")
     section = section.replace("CREATE UNIQUE INDEX ", "CREATE UNIQUE INDEX IF NOT EXISTS ")
     section = section.replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ")

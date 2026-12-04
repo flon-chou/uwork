@@ -323,6 +323,12 @@ const api = {
     clearOwner: () => ipcRenderer.invoke("attachments:clearOwner"),
     pick: () => ipcRenderer.invoke("attachments:pick"),
     list: () => ipcRenderer.invoke("attachments:list"),
+    // 工作区文件面板（§13.7/§13.9）：绑定空间根内逐层列目录＋点击登记为当前 owner 附件
+    // （renderer 只见相对路径与安全元数据，绝对路径不出内核/main）
+    listSpaceFiles: (spaceId: string, relPath: string) =>
+      ipcRenderer.invoke("attachments:listSpaceFiles", spaceId, relPath),
+    openSpaceFile: (spaceId: string, relPath: string) =>
+      ipcRenderer.invoke("attachments:openSpaceFile", spaceId, relPath),
     validate: (attachmentId: string) => ipcRenderer.invoke("attachments:validate", attachmentId),
     remove: (attachmentId: string) => ipcRenderer.invoke("attachments:remove", attachmentId),
     cleanupOwner: () => ipcRenderer.invoke("attachments:cleanupOwner"),

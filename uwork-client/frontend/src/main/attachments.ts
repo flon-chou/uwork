@@ -574,6 +574,46 @@ async function cleanupOwner(): Promise<IpcResult> {
   return projectAttachmentPayload(res);
 }
 
+// —— 工作区文件面板（§13.7/§13.9）：绑定空间根内逐层列目录＋点击登记为当前 owner 附件 ——
+
+async function listSpaceFiles(spaceId: unknown, relPath: unknown): Promise<IpcResult> {
+  if (typeof spaceId !== "string" || spaceId.length === 0) {
+    return { status: 422, body: { detail: "缺少 space_id" } };
+  }
+  if (typeof relPath !== "string") {
+    return { status: 422, body: { detail: "缺少相对路径" } };
+  }
+  const query = new URLSearchParams({ path: relPath });
+  return await kernelJson(
+    `/v1/spaces/${encodeURIComponent(spaceId)}/files?${query.toString()}`,
+  );
+}
+
+/** 空间文件登记：renderer 只给 space_id＋rel_path，内核解根后复用既有登记编排；
+ * 返回体经安全投影（real_path 不出内核/main），登记成功广播清单变更。 */
+async function openSpaceFile(spaceId: unknown, relPath: unknown): Promise<IpcResult> {
+  if (typeof spaceId !== "string" || spaceId.length === 0) {
+    return { status: 422, body: { detail: "缺少 space_id" } };
+  }
+  if (typeof relPath !== "string" || relPath.length === 0) {
+    return { status: 422, body: { detail: "缺少相对路径" } };
+  }
+  const owner = resolveOwner();
+  if (owner === null) return { status: 409, body: { detail: "未设置附件 owner" } };
+  const res = await kernelJson("/v1/chat/attachments/space-file", {
+    method: "POST",
+    body: {
+      owner_type: owner.owner_type,
+      owner_id: owner.owner_id,
+      space_id: spaceId,
+      rel_path: relPath,
+    },
+  });
+  const projected = attachmentBodyOf(res);
+  if (projected.status === 200 && projected.body.attachment !== undefined) notifyChanged();
+  return projected;
+}
+
 // —— 预览与系统打开：上传即同意（无询问），身份校验后 issue+consume 单次 grant ——
 
 type PreviewKind = "image" | "text" | "markdown" | "pdf" | "html" | "other";
@@ -1234,6 +1274,12 @@ export function registerAttachmentIpc(getWin: WindowGetter = () => null): void {
   );
 
   ipcMain.handle("attachments:list", (_e, owner?: Partial<OwnerRef>) => listAttachments(owner));
+  ipcMain.handle("attachments:listSpaceFiles", (_e, spaceId: unknown, relPath: unknown) =>
+    listSpaceFiles(spaceId, relPath),
+  );
+  ipcMain.handle("attachments:openSpaceFile", (_e, spaceId: unknown, relPath: unknown) =>
+    openSpaceFile(spaceId, relPath),
+  );
   ipcMain.handle("attachments:validate", (_e, attachmentId: unknown) => validateOne(attachmentId));
   ipcMain.handle("attachments:remove", (_e, attachmentId: unknown) => removeOne(attachmentId));
   ipcMain.handle("attachments:cleanupOwner", () => cleanupOwner());

@@ -6,7 +6,7 @@
 
 ## 1. 结论
 
-**14/14 任务实施完毕并逐泳道验收通过。** 11 任务已合入 main（`bbd0ab1`）；T1-4/T1-5/T1-6 在集成支 `feat/market-integration-2026-12`（`25a34c2`，已同步 main 全部改动），**合入 main 推迟**：装配战役在主树持有同文件未提交改动（`src/main/capabilities.ts`、`src/preload/index.ts`、`renderer/src/api.ts`、`App.test.tsx`），按「main 脏走集成支」裁定执行。
+**14/14 任务实施完毕并逐泳道验收通过，已全部合入 main（`3f47995`）。** T1-4/T1-5/T1-6 经集成支 `feat/market-integration-2026-12`（`25a34c2`，已同步 main 全部改动）过渡：装配轮按用户指令先行提交客户端四文件（`63ced6c`）后，主会话将集成支合入 main，四文件 additive 桥面冲突按「双方保留」解消，合并后门禁复验绿（§3）。
 
 集成支全局门禁电池：除两项**基线红**（kernel-test 的 e2e/官方骨架/runtime/哨兵/附件面、doc-links 历史报告断链）外全绿；两项红均完成归因，与本役改动零交集（§4）。真机/浏览器走查按计划 §9 另期。
 
@@ -52,6 +52,8 @@
 
 `make check` 因 doc-links 基线红会在首项中止，故按等价电池逐项跑全（上表），口径与 Makefile 真源一致。
 
+**合并后复验（main `3f47995`，装配战役未提交改动在位的组合态）**：tsc **0**；vitest **129 文件 / 978 例全绿**；内核本域 pytest **47/47**；kernel-lint（ruff＋mypy strict **91 文件**）**0**。四文件冲突解消经逐 hunk 目检＋门禁证实。
+
 ## 4. 基线红归因（非本役回归）
 
 **kernel-test（16 败＋5 错）**：失败全集＝`test_e2e_chat_redesign`×11、`test_official_skeleton`×1、`test_official_stream_frames`×1、`test_round_recovery`×1、`test_runtime_auth`×2、`test_attachment_output_calibration` 夹具错×1、`test_sentinel` 夹具错×4。根因：本机 `~/.uwork-dev` 账号库 `business_space` 缺 color/icon 触发 `LocalSchemaError`（db.py:31，夹具在构造 app 前抛出）＋e2e 外部服务依赖缺失。与本役 diff 零交集（失败清单 grep installer/installed_meta/custom_capability/capability 命中 0）；M3 泳道与附件战役独立记录同批基线红。
@@ -73,13 +75,16 @@
 
 | 项 | 归属 | 状态 |
 |---|---|---|
-| 集成支合入 main（T1-4/T1-5/T1-6＋T1-6 桥登记） | 本役 | 待装配战役提交客户端四文件后执行；或用户指令协调 |
+| 集成支合入 main（T1-4/T1-5/T1-6＋T1-6 桥登记） | 本役 | **已完成**（`3f47995`）：装配轮 `63ced6c` 提交四文件后合入，冲突双方保留解消，合并后门禁绿 |
 | 真机/浏览器走查（两端详情、编辑器亮暗、弹窗视觉） | 本役 | 计划 §9 另期；本轮以组件测试＋token 静态核算替代 |
 | 存量 `summary='---'` 清理 | 用户 | D10 裁定用户自行清理，判定口径见计划 §6 |
 | E 面凭证、v3 迁移备份授权 | 装配战役 | 非本役范围，未触碰 |
 
+**跨战役留痕**：装配轮 `63ced6c` 单独检出不可构建（依赖其未提交的 `main/chat-monitor-projection.ts`、`shared/chat-capabilities.ts`，据其回报）；本役合入在装配完整改动在位的主树执行，组合态门禁绿。装配其余改动归其后续批次，非本役范围。
+
 ## 7. 证据索引
 
 - 泳道分支（已合入者保留）：`feat/market-t11/t31/t12/t33/t13/t32-2026-12`、`feat/market-m3-2026-12`、`feat/market-t16-2026-12`、集成支 `feat/market-integration-2026-12`
+- 合入链：main `bb99394`（验收报告）← 装配轮 `63ced6c`（四文件）← 集成支合入 `3f47995`（T1-4/T1-5/T1-6）
 - 新增测试：`CapabilityContentServiceTest`/`CapabilityContentEndpointTest`、`CapabilityPackageBuilderTest`、`McpImportServiceTest`（T3-1 三例）、`PluginUploadServiceTest`（透传＋预填）、`PluginUploadModal.test.tsx`、`CapabilityFlows.test.tsx`（T1-3 六例）、`test_installed_meta.py`、`CapabilitiesDetail.test.tsx`、`CapabilitiesVersionContent.test.tsx`（六例）、`SkillEditorPage.test.tsx`（M5 扩）
 - 门禁日志（临时目录，非长期真源）：/tmp/final-ktest.log、/tmp/final-doclinks.log、/tmp/final-client.log、/tmp/final-console.log、/tmp/final-cloud.log、/tmp/t32-*、/tmp/t33-*、/tmp/t13-*、/tmp/m3-*

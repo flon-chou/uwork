@@ -310,11 +310,14 @@ void repeatModelscopeImportRefreshesIconOnly() {
                 "transport", "stdio", "display_name", "摘要MCP", "command", "npx",
                 "summary", "  整理政务文稿的检索连接  "));
 
-        succeeded(result);
+        String capabilityId = succeeded(result);
         ArgumentCaptor<com.uwork.server.catalog.model.CapabilityDO> inserted =
                 ArgumentCaptor.forClass(com.uwork.server.catalog.model.CapabilityDO.class);
         verify(capabilities).insertCapability(inserted.capture());
         assertThat(inserted.getValue().summary()).isEqualTo("整理政务文稿的检索连接");
+        // 组包写入作者声明摘要（C3）：与落库值一致
+        assertThat(entryOf(capabilityId, "capability.json"))
+                .contains("\"summary\":\"整理政务文稿的检索连接\"");
     }
 
     @Test
@@ -322,12 +325,14 @@ void repeatModelscopeImportRefreshesIconOnly() {
         Map<String, Object> result = importManual(Map.of(
                 "transport", "stdio", "display_name", "无摘要MCP", "command", "npx"));
 
-        succeeded(result);
+        String capabilityId = succeeded(result);
         ArgumentCaptor<com.uwork.server.catalog.model.CapabilityDO> inserted =
                 ArgumentCaptor.forClass(com.uwork.server.catalog.model.CapabilityDO.class);
         verify(capabilities).insertCapability(inserted.capture());
         // D8：留空落 null，不再写硬编码占位摘要
         assertThat(inserted.getValue().summary()).isNull();
+        // 摘要为空时清单不写该键（C3）
+        assertThat(entryOf(capabilityId, "capability.json")).doesNotContain("\"summary\"");
     }
 
     @Test

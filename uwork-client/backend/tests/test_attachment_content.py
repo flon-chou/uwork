@@ -18,6 +18,7 @@ import pytest
 from agentscope.permission import PermissionBehavior
 from fastapi import FastAPI
 
+from uwork_kernel import attachment_content
 from uwork_kernel.attachment_router import build_attachment_router
 from uwork_kernel.attachment_service import (
     AttachmentService,
@@ -75,7 +76,9 @@ async def test_read_content_returns_full_text_and_identity(tmp_path: Path) -> No
     record = outcome.attachment
     grant_id, nonce = await _consumed_edit(service, record.attachment_id)
 
-    view = await service.read_content(record.attachment_id, grant_id, nonce=nonce)
+    view = await attachment_content.read_content(
+        service, record.attachment_id, grant_id, nonce=nonce
+    )
 
     assert view["content"] == body
     assert view["mime"] == "text/markdown"
@@ -94,7 +97,8 @@ async def test_write_content_conflict_on_external_change(tmp_path: Path) -> None
 
     target.write_text("external", encoding="utf-8")
     with pytest.raises(AttachmentServiceError) as exc:
-        await service.write_content(
+        await attachment_content.write_content(
+            service,
             record.attachment_id,
             grant_id,
             "new",
@@ -114,7 +118,8 @@ async def test_write_content_replaces_file_and_refreshes_identity(tmp_path: Path
     record = outcome.attachment
     grant_id, nonce = await _consumed_edit(service, record.attachment_id)
 
-    saved = await service.write_content(
+    saved = await attachment_content.write_content(
+        service,
         record.attachment_id,
         grant_id,
         "新内容",
@@ -129,12 +134,15 @@ async def test_write_content_replaces_file_and_refreshes_identity(tmp_path: Path
     assert stored is not None
     assert stored.file_identity == saved["file_identity"]
     assert stored.size == saved["size"]
-    reread = await service.read_content(record.attachment_id, grant_id, nonce=nonce)
+    reread = await attachment_content.read_content(
+        service, record.attachment_id, grant_id, nonce=nonce
+    )
     assert reread["content"] == "新内容"
     assert reread["file_identity"] == saved["file_identity"]
 
     with pytest.raises(AttachmentServiceError) as stale_base:  # 旧身份再写＝冲突
-        await service.write_content(
+        await attachment_content.write_content(
+            service,
             record.attachment_id,
             grant_id,
             "again",
@@ -156,19 +164,25 @@ async def test_content_requires_consumed_edit_grant(tmp_path: Path) -> None:
     assert issued.grant_id
 
     with pytest.raises(AttachmentServiceError) as unconsumed:
-        await service.read_content(record.attachment_id, issued.grant_id, nonce=nonce)
+        await attachment_content.read_content(
+            service, record.attachment_id, issued.grant_id, nonce=nonce
+        )
     assert unconsumed.value.code == "ATTACHMENT_GRANT_REPLAY"
 
     assert (await service.consume_grant(issued.grant_id, nonce)).ok is True
     with pytest.raises(AttachmentServiceError) as wrong_nonce:
-        await service.read_content(record.attachment_id, issued.grant_id, nonce="other")
+        await attachment_content.read_content(
+            service, record.attachment_id, issued.grant_id, nonce="other"
+        )
     assert wrong_nonce.value.code == "ATTACHMENT_GRANT_REPLAY"
 
     preview_nonce = secrets.token_urlsafe(32)
     preview = await service.issue_grant(record.attachment_id, "preview", preview_nonce)
     assert (await service.consume_grant(preview.grant_id, preview_nonce)).ok is True
     with pytest.raises(AttachmentServiceError) as wrong_kind:
-        await service.read_content(record.attachment_id, preview.grant_id, nonce=preview_nonce)
+        await attachment_content.read_content(
+            service, record.attachment_id, preview.grant_id, nonce=preview_nonce
+        )
     assert wrong_kind.value.code == "ATTACHMENT_STALE"
 
 
@@ -182,10 +196,13 @@ async def test_content_rejects_non_text_mime(tmp_path: Path) -> None:
     grant_id, nonce = await _consumed_edit(service, record.attachment_id)
 
     with pytest.raises(AttachmentServiceError) as read_exc:
-        await service.read_content(record.attachment_id, grant_id, nonce=nonce)
+        await attachment_content.read_content(
+            service, record.attachment_id, grant_id, nonce=nonce
+        )
     assert read_exc.value.code == "ATTACHMENT_PREVIEW_UNSUPPORTED"
     with pytest.raises(AttachmentServiceError) as write_exc:
-        await service.write_content(
+        await attachment_content.write_content(
+            service,
             record.attachment_id,
             grant_id,
             "text",
@@ -207,7 +224,9 @@ async def test_hard_deny_revalidated_after_grant_consumed(tmp_path: Path) -> Non
 
     policy.deny = True
     with pytest.raises(AttachmentServiceError) as exc:
-        await service.read_content(record.attachment_id, grant_id, nonce=nonce)
+        await attachment_content.read_content(
+            service, record.attachment_id, grant_id, nonce=nonce
+        )
     assert exc.value.code == "ATTACHMENT_DENIED"
 
 

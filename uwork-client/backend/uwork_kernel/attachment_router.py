@@ -23,6 +23,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ValidationError
 
+from uwork_kernel import attachment_content
 from uwork_kernel.attachment_service import (
     AttachmentService,
     AttachmentServiceError,
@@ -219,8 +220,11 @@ def build_attachment_router(
         attachment_id: str, grant_id: str, nonce: str
     ) -> dict[str, Any]:
         try:
-            return await _service_for_attachment(attachment_id).read_content(
-                attachment_id, grant_id, nonce=nonce
+            return await attachment_content.read_content(
+                _service_for_attachment(attachment_id),
+                attachment_id,
+                grant_id,
+                nonce=nonce,
             )
         except (AttachmentServiceError, AttachmentStoreError) as exc:
             raise _http(exc) from exc
@@ -229,7 +233,8 @@ def build_attachment_router(
     async def put_attachment_content(attachment_id: str, request: Request) -> dict[str, Any]:
         command = await _parse(request, WriteContentRequest)
         try:
-            return await _service_for_attachment(attachment_id).write_content(
+            return await attachment_content.write_content(
+                _service_for_attachment(attachment_id),
                 attachment_id,
                 command.grant_id,
                 command.content,

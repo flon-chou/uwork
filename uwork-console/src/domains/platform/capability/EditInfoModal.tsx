@@ -2,10 +2,10 @@
 // 身份锚点（capability_id/kind/publisher/manifest）禁改（服务端强制，界面不提供入口）。
 // 版式（2026-12-04 R5）：图标左上、只读身份「名称」与「展示名称」同排、「描述」在下、能力类别同表单；
 // 图标保存时才注册（R4），与字段同一次保存提交。
-// 版式（2026-12-02 L-B）：市场 recipe 弹窗表面＋分区卡＋底部操作条右对齐。
+// 版式（2026-12-04 T3-3）：市场 recipe 弹窗表面＋组标题＋间距（无内层分区卡）＋底部操作条右对齐。
 
-import {Alert, App, Button, Flex, Form, Input, Modal, theme, type GlobalToken} from 'antd';
-import {useEffect, useState, type CSSProperties, type ReactNode} from 'react';
+import {Alert, App, Button, Flex, Form, Input, Modal, theme} from 'antd';
+import {useEffect, useState, type ReactNode} from 'react';
 import {ApiRequestError} from '@/api/http';
 import {capabilityErrorText, updateCapabilityInfo, type Capability} from '@/api/catalog';
 import CapabilityIconPicker, {
@@ -16,17 +16,6 @@ import CapabilityIconPicker, {
 import CategorySelect from '@/components/capability/CategorySelect';
 import {useThemeMode} from '@/theme/ThemeProvider';
 import '@/theme/market.css';
-
-/** 分区卡（market recipe：实色内容面＋弱描边＋r14＋padding16）。 */
-function sectionCard(token: GlobalToken): CSSProperties {
-  return {
-    background: 'var(--mk-bg-container)',
-    border: '1px solid var(--mk-border-subtle)',
-    borderRadius: 14,
-    padding: token.padding,
-    marginBottom: token.marginMD,
-  };
-}
 
 export default function EditInfoModal({
   capability,
@@ -122,7 +111,7 @@ export default function EditInfoModal({
         if (!busy) onClose();
       }}>
       <Form layout="vertical">
-        <section style={sectionCard(token)}>
+        <section style={{marginBottom: token.marginMD}}>
           <div style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>基本信息</div>
           <Flex align="flex-start" gap={token.marginMD} style={{marginTop: token.marginSM}}>
             <CapabilityIconPicker
@@ -161,7 +150,7 @@ export default function EditInfoModal({
             />
           </Form.Item>
         </section>
-        <section style={{...sectionCard(token), marginBottom: 0}}>
+        <section>
           <div style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>分类</div>
           <Form.Item label="能力类别" style={{marginTop: token.marginSM, marginBottom: 0}}>
             <CategorySelect kind={capability.kind} value={categoryCode} onChange={setCategoryCode} />

@@ -33,6 +33,7 @@ from uwork_kernel.custom_capability import (
     CustomCapabilityManager,
     OrgPolicyFetch,
 )
+from uwork_kernel.installed_meta import installed_display_meta
 from uwork_kernel.installer_core import (
     CAPABILITY_ARCHIVE_LOCATION_INVALID,
     CAPABILITY_INSTALL_SWITCH_FAILED,
@@ -104,6 +105,11 @@ def list_installed_view(installer: CapabilityInstaller) -> list[dict[str, object
             "conflict": r["conflict"],
             "links": json.loads(str(r["links_json"])),
             "references": json.loads(str(r["references_json"])),
+            # C8：展示名与摘要（读安装目录清单；读盘失败仅字段缺省，不阻断列表）
+            **installed_display_meta(
+                installer.base_dir / str(r["directory"]),
+                capability_id=str(r["capability_id"]), kind=str(r["kind"]),
+                version=str(r["version"])),
         }
         for r in rows
     ]

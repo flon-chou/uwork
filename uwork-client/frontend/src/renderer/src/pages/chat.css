@@ -1477,13 +1477,6 @@ html[data-uw-font-size="large"] .uw-chat {
   font-size: var(--uw-text-xs);
   white-space: nowrap;
 }
-.uw-monitor-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: var(--uw-text-md);
-  white-space: pre-wrap;
-}
 .uw-monitor-coverage {
   display: block;
   font-size: var(--uw-text-xs);

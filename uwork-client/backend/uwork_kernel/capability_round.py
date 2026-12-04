@@ -109,7 +109,7 @@ class CapabilityRoundMiddleware(MiddlewareBase):
                 raw = self.call_names.get(cid, "")
                 self.calls[cid] = _mapped_tool_name(raw, self.call_inputs.get(cid, ""))
             await observe_round_event(
-                self.pending, self.bus, self.reply_id, self.calls, event, agent, self.external
+                self.pending, self.bus, self.reply_id, self.calls, event, self.external
             )
             yield event
 

@@ -1,5 +1,5 @@
-// 当前任务监控（US-CLI-71/60）：唯一聊天状态的只读派生视图，五区紧凑呈现。
-// 不另订阅 SSE、不建 store；进展不造百分比；总结取本轮最终回复并标「模型总结」。
+// 当前任务监控（US-CLI-71/60）：唯一聊天状态的只读派生视图，四区紧凑呈现。
+// 不另订阅 SSE、不建 store；进展不造百分比。
 import { Empty, Select, Typography } from "antd";
 import { FileCard, Sources } from "@ant-design/x";
 import { FolderOutlined, LinkOutlined } from "@ant-design/icons";
@@ -42,11 +42,10 @@ function ResourceRow({ resource, onOpen }: { resource: MonitorResource; onOpen: 
   );
 }
 
-export function TaskMonitorPanel({ rounds, selectedReplyId, onSelect, summaryText, loading, error, onRetry, onOpen }: {
+export function TaskMonitorPanel({ rounds, selectedReplyId, onSelect, loading, error, onRetry, onOpen }: {
   rounds: MonitorRound[];
   selectedReplyId: string | null;
   onSelect: (replyId: string) => void;
-  summaryText: string | null;
   loading: boolean;
   error: boolean;
   onRetry: () => void;
@@ -114,12 +113,6 @@ export function TaskMonitorPanel({ rounds, selectedReplyId, onSelect, summaryTex
                 </li>
               )))}
             </ul>
-          </section>
-          <section aria-label="总结">
-            <Typography.Text type="secondary" className="uw-monitor-zone-title">总结</Typography.Text>
-            {summaryText !== null && summaryText !== ""
-              ? <div className="uw-monitor-summary"><Typography.Text type="secondary">模型总结</Typography.Text><div>{summaryText}</div></div>
-              : <Typography.Text type="secondary">{terminal ? "暂无总结" : "运行中，暂无总结"}</Typography.Text>}
           </section>
           <section aria-label="输出产物">
             <Typography.Text type="secondary" className="uw-monitor-zone-title">输出产物</Typography.Text>

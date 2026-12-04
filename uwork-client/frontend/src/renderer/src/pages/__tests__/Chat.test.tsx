@@ -1111,27 +1111,6 @@ describe("修正轮回归（B-1/S-1/S-5）", () => {
     });
     await waitFor(() => expect(screen.getByRole("textbox")).toHaveTextContent(""));
   });
-
-  it("S-5 有监控但 summary=null：不得把中间正文当模型总结", async () => {
-    const snapshot = {
-      status: 200,
-      body: {
-        ...SESSION_SNAPSHOT.body,
-        rounds: [{
-          session_id: "s-chat-1", reply_id: "a-1", local_version: 2, run_state: "terminal",
-          monitor: {
-            schema_version: 1, capability_references: [], capabilities: [], tasks: [],
-            resources: [], summary: null, coverage: [],
-          },
-        }],
-      },
-    };
-    stubChat({ snapshot: vi.fn().mockResolvedValue(snapshot) });
-    renderWorkspace(["/chat/s-chat-1/agent-1"]);
-    expect(await screen.findByLabelText("当前任务监控")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText("暂无总结")).toBeInTheDocument());
-    expect(screen.queryByText("模型总结")).toBeNull();
-  });
 });
 
 describe("修正轮 2：D7 跨页草稿保留", () => {
@@ -1150,52 +1129,5 @@ describe("修正轮 2：D7 跨页草稿保留", () => {
     first.unmount();
     renderWorkspace(["/chat"]);
     await waitFor(() => expect(screen.getByRole("textbox")).toHaveTextContent("跨页草稿"));
-  });
-});
-
-describe("修正轮 3：D8 live 总结同轴", () => {
-  afterEach(() => {
-    resetDraftMemory();
-    authStore.set(null);
-    vi.unstubAllGlobals();
-  });
-
-  it("D8 live 流式块 ID 与 summary 模型块 ID 不同轴时仍显示模型总结", async () => {
-    const stub = stubChat({
-      snapshot: vi.fn().mockResolvedValue({
-        ...SESSION_SNAPSHOT,
-        body: { ...SESSION_SNAPSHOT.body, lifecycle: "running" },
-      }),
-      getRound: vi.fn().mockResolvedValue({
-        status: 200,
-        body: {
-          session_id: "s-chat-1", reply_id: "a-1", local_version: 9, run_state: "terminal",
-          monitor: {
-            schema_version: 1, capability_references: [], capabilities: [], tasks: [], calls: [],
-            resources: [], coverage: [],
-            summary: { message_id: "a-1", block_ids: ["model-block-id"], kind: "model_final" },
-          },
-        },
-      }),
-    });
-    renderWorkspace(["/chat/s-chat-1/agent-1"]);
-    await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
-    act(() => {
-      stub.emit(envelope("s-chat-1", "st-1", 1, {
-        type: "TEXT_BLOCK_START", reply_id: "a-1", block_id: "stream-block-id",
-      }));
-      stub.emit(envelope("s-chat-1", "st-1", 2, {
-        type: "TEXT_BLOCK_DELTA", reply_id: "a-1", block_id: "stream-block-id", delta: "流式最终结论",
-      }));
-      stub.emit(envelope("s-chat-1", "st-1", 3, {
-        type: "TEXT_BLOCK_END", reply_id: "a-1", block_id: "stream-block-id",
-      }));
-      stub.emit(envelope("s-chat-1", "st-1", 4, {
-        type: "REPLY_END", reply_id: "a-1", finished_reason: "completed",
-      }));
-    });
-    await waitFor(() => expect(screen.queryByLabelText("当前任务监控")).not.toBeNull());
-    await waitFor(() => expect(screen.getByText("模型总结")).toBeInTheDocument());
-    expect(screen.getAllByText(/流式最终结论/).length).toBeGreaterThanOrEqual(1);
   });
 });

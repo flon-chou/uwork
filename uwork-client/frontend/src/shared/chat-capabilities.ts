@@ -47,7 +47,6 @@ export interface TaskMonitor {
   /** 默认/内置工具执行证据（能力归属仅算能力工具）。 */
   calls: CapabilityCall[];
   resources: MonitorResource[];
-  summary: { message_id: string; block_ids: string[]; kind: "model_final" } | null;
   coverage: Array<{ tool_call_id: string; name: string; reason: string }>;
 }
 export interface MonitorRound {

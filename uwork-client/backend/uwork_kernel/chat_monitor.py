@@ -8,7 +8,6 @@ from typing import Any
 
 from agentscope.app.message_bus import MessageBus, MessageBusKeys
 from agentscope.event import CustomEvent
-from agentscope.message import TextBlock
 
 from uwork_kernel.pending_reply_store import PendingReplyRecord, PendingReplyStore
 from uwork_kernel.round_contract import event_type
@@ -152,9 +151,9 @@ def task_values(tasks: list[Any]) -> dict[str, Any]:
 
 async def observe_round_event(
     pending: PendingReplyStore, bus: MessageBus, reply_id: str,
-    calls: dict[str, str], event: Any, agent: Any, external: set[str],
+    calls: dict[str, str], event: Any, external: set[str],
 ) -> None:
-    """官方事件→本轮调用/总结安全投影（请求≠执行；终态总结取最终回复块）。"""
+    """官方事件→本轮调用安全投影（请求≠执行）。"""
     kind = event_type(event)
     if not reply_id:
         return
@@ -196,21 +195,3 @@ async def observe_round_event(
                     executed=event.tool_call_id in external,
                 ),
             )
-    elif kind == "REPLY_END":
-        message = agent.state.get_reply_message(agent.name)
-        ids = (
-            [block.id for block in message.content if isinstance(block, TextBlock)]
-            if message
-            else []
-        )
-        summary = (
-            {"message_id": message.id, "block_ids": ids, "kind": "model_final"}
-            if message and ids
-            else None
-        )
-        await record_monitor(
-            pending,
-            bus,
-            reply_id,
-            lambda monitor: monitor.update(summary=summary),
-        )

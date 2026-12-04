@@ -851,26 +851,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
 
   const monitorRounds = chat.monitors;
   const monitorReplyId = selectedReply ?? visibleReplyId;
-  const summaryText = useMemo(() => {
-    if (monitorReplyId === null) return null;
-    const target = messages.find((info) => info.message.reply_id === monitorReplyId);
-    if (target === undefined) return null;
-    const monitor = monitorRounds.find((round) => round.reply_id === monitorReplyId)?.monitor;
-    // S-5：有监控但无最终正文 → 暂无总结；仅 model_final 且块 ID 非空才取最终块。
-    if (monitor !== null && monitor !== undefined) {
-      if (monitor.summary === null || monitor.summary.block_ids.length === 0) return null;
-    }
-    const ids = monitor?.summary?.block_ids;
-    let blocks = target.message.blocks.filter((block) => block.type === "text"
-      && (ids === undefined || ids.includes(block.id)));
-    // D8：live 流式块 ID 与持久模型块 ID 不同轴；target 按 reply_id 命中即本轮最终回复，
-    // 无匹配时回退该消息文本块（历史视图 ID 同轴时仍精确过滤）。
-    if (blocks.length === 0) {
-      blocks = target.message.blocks.filter((block) => block.type === "text");
-    }
-    const text = blocks.map((block) => (block.type === "text" ? block.markdown : "")).join("\n").trim();
-    return text === "" ? null : text;
-  }, [messages, monitorReplyId, monitorRounds]);
   const emptyDraft = sessionId === null && messages.length === 0;
   const accountName = useAuthStore((session) => session?.displayName ?? session?.email ?? "");
   const promptsNode = (
@@ -1034,7 +1014,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
             rounds={monitorRounds}
             selectedReplyId={monitorReplyId}
             onSelect={setSelectedReply}
-            summaryText={summaryText}
             loading={chat.transport === "reconnecting"}
             error={chat.transport === "offline"}
             onRetry={() => { if (sessionId !== null) void chat.switchTo(sessionId, agentId ?? ""); }}

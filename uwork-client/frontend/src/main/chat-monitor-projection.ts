@@ -69,7 +69,6 @@ export function projectMonitorRound(raw: unknown): MonitorRound | null {
       }),
     }];
   });
-  const summary = obj(input.summary);
   const monitor: TaskMonitor = {
     schema_version: 1, capability_references: referenceList(input.capability_references), capabilities,
     resources,
@@ -83,8 +82,6 @@ export function projectMonitorRound(raw: unknown): MonitorRound | null {
       if (!text(task.task_id) || !["pending", "in_progress", "completed"].includes(text(task.state))) return [];
       return [{ task_id: text(task.task_id), name: label(task.name), state: task.state as "pending" | "in_progress" | "completed", dependencies: strings(task.dependencies), reused: task.reused === true }];
     }),
-    summary: summary.kind === "model_final" && text(summary.message_id)
-      ? { message_id: text(summary.message_id), block_ids: strings(summary.block_ids), kind: "model_final" } : null,
     coverage: list(input.coverage).map((value) => {
       const gap = obj(value);
       return { tool_call_id: text(gap.tool_call_id), name: label(gap.name), reason: "未提供可核验的资料记录" };

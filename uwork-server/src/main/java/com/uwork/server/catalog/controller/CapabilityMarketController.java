@@ -3,6 +3,7 @@ package com.uwork.server.catalog.controller;
 import com.uwork.server.catalog.service.ExpertAdminService;
 import com.uwork.server.catalog.service.CapabilityAdminService;
 import com.uwork.server.catalog.service.ArtifactStore;
+import com.uwork.server.catalog.service.CapabilityContentService;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.SessionResolver;
@@ -32,16 +33,19 @@ public class CapabilityMarketController {
     private final ArtifactStore store;
     private final SessionResolver sessionAuth;
     private final tools.jackson.databind.ObjectMapper mapper;
+    private final CapabilityContentService contents;
 
     public CapabilityMarketController(
             CapabilityAdminService repository,
             ArtifactStore store,
             SessionResolver sessionAuth,
-            tools.jackson.databind.ObjectMapper mapper) {
+            tools.jackson.databind.ObjectMapper mapper,
+            CapabilityContentService contents) {
         this.repository = repository;
         this.store = store;
         this.sessionAuth = sessionAuth;
         this.mapper = mapper;
+        this.contents = contents;
     }
 
     /** 市场列表（仅 published 能力＋其 published 版本，元数据分页）。 */
@@ -100,6 +104,13 @@ public class CapabilityMarketController {
                 .header("X-UWork-Signature", row.signature())
                 .contentType(MediaType.parseMediaType("application/zip"))
                 .body(new FileSystemResource(file));
+    }
+
+    /** 版本入口内容读（§3.17 C2，D3）：公开、仅 published 能力与版本；固定入口文件，不接受 path。 */
+    @GetMapping("/{id}/versions/{v}/content")
+    Map<String, Object> versionContent(
+            @PathVariable("id") String id, @PathVariable("v") String version) {
+        return contents.readPublished(id, version);
     }
 
     private CapabilityDO requirePublished(String id) {

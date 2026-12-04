@@ -672,7 +672,7 @@ async function systemOpen(attachmentId: unknown): Promise<IpcResult> {
   if (resolved.status !== 200) {
     return { status: resolved.status, body: { ok: false, code: detailCode(resolved.body), detail: "系统打开授权失败" } };
   }
-  const exactPath = resolved.body.path;
+  const exactPath = resolved.body.real_path;
   if (typeof exactPath !== "string" || exactPath.length === 0) {
     return { status: 502, body: { ok: false, detail: "系统打开响应缺失路径" } };
   }
@@ -1106,7 +1106,7 @@ async function handlePreviewRequest(request: { url: string }): Promise<Response>
     { method: "POST", body: { preview_session_id: previewSessionId } },
   );
   if (resolved.status !== 200) return previewDeny(resolved.status === 409 ? 403 : 404);
-  const filePath = resolved.body.path;
+  const filePath = resolved.body.real_path;
   if (typeof filePath !== "string" || filePath.length === 0) return previewDeny(403);
   let stat: Awaited<ReturnType<typeof lstat>>;
   try {

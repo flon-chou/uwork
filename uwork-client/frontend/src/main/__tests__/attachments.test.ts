@@ -630,7 +630,7 @@ describe("owner 生命周期", () => {
       if (method === "POST" && url.endsWith("/grants")) return response(200, { grant_id: "g-1" });
       if (method === "POST" && url.endsWith("/grants/consume")) return response(200, { ok: true });
       if (method === "POST" && url.endsWith("/preview/resolve")) {
-        return response(200, { path: "/tmp/att-file.png", mime: "image/png" });
+        return response(200, { real_path: "/tmp/att-file.png", mime: "image/png" });
       }
       return undefined;
     });
@@ -703,7 +703,7 @@ describe("grant 与预览", () => {
         return response(200, { ok: true });
       }
       if (method === "POST" && url.endsWith("/preview/resolve")) {
-        return response(200, { path: "/tmp/att-file.md", mime: "text/markdown" });
+        return response(200, { real_path: "/tmp/att-file.md", mime: "text/markdown" });
       }
       return undefined;
     });
@@ -735,7 +735,7 @@ describe("grant 与预览", () => {
       if (method === "POST" && url.endsWith("/grants")) return response(200, { grant_id: "g-md" });
       if (method === "POST" && url.endsWith("/grants/consume")) return response(200, { ok: true });
       if (method === "POST" && url.endsWith("/preview/resolve")) {
-        return response(200, { path: "/tmp/brief.md", mime: "text/markdown" });
+        return response(200, { real_path: "/tmp/brief.md", mime: "text/markdown" });
       }
       return undefined;
     });
@@ -768,7 +768,7 @@ describe("grant 与预览", () => {
       if (method === "POST" && url.endsWith("/grants")) return response(200, { grant_id: "g-txt" });
       if (method === "POST" && url.endsWith("/grants/consume")) return response(200, { ok: true });
       if (method === "POST" && url.endsWith("/preview/resolve")) {
-        return response(200, { path: "/tmp/notes.txt", mime: "text/plain" });
+        return response(200, { real_path: "/tmp/notes.txt", mime: "text/plain" });
       }
       return undefined;
     });
@@ -785,6 +785,62 @@ describe("grant 与预览", () => {
     expect(body).toContain('<pre class="hljs">');
     expect(body).toContain("&lt;script&gt;");
     expect(body).not.toContain("<script");
+  });
+
+  it("内核 resolve 视图以 real_path 为真源：完整视图返回 200 且非 denied", async () => {
+    kernelRoute((url, method) => {
+      if (method === "POST" && url.endsWith("/validate")) {
+        return response(200, {
+          attachment: { attachment_id: "att-view", name: "pic.png", size: 9, mime: "image/png", status: "ready" },
+        });
+      }
+      if (method === "POST" && url.endsWith("/grants")) return response(200, { grant_id: "g-view" });
+      if (method === "POST" && url.endsWith("/grants/consume")) return response(200, { ok: true });
+      if (method === "POST" && url.endsWith("/preview/resolve")) {
+        // 内核 _resolve_view 全键（attachment_service.preview_resolve 原样返回）
+        return response(200, {
+          attachment_id: "att-view",
+          real_path: "/tmp/att-view.png",
+          mime: "image/png",
+          preview_kind: "image",
+          preview_session_id: "sess-from-kernel",
+        });
+      }
+      return undefined;
+    });
+    await setDraftOwner();
+
+    const opened = await invoke("attachments:preview", "att-view");
+    const served = await previewFetch(String(opened.body.preview_url));
+
+    expect(served.status).toBe(200);
+    const servedBody = await served.text();
+    expect(servedBody).toBe("file-body");
+    expect(servedBody).not.toContain("denied");
+  });
+
+  it("内核 resolve 视图缺 real_path 时预览拒绝为 403 denied（不回落旧 path 键）", async () => {
+    kernelRoute((url, method) => {
+      if (method === "POST" && url.endsWith("/validate")) {
+        return response(200, {
+          attachment: { attachment_id: "att-nokey", name: "legacy.md", size: 5, mime: "text/markdown", status: "ready" },
+        });
+      }
+      if (method === "POST" && url.endsWith("/grants")) return response(200, { grant_id: "g-nokey" });
+      if (method === "POST" && url.endsWith("/grants/consume")) return response(200, { ok: true });
+      if (method === "POST" && url.endsWith("/preview/resolve")) {
+        // 旧假键 path 不再被消费：缺 real_path 一律拒绝，防任意文件读取回落
+        return response(200, { path: "/tmp/legacy.md", mime: "text/markdown" });
+      }
+      return undefined;
+    });
+    await setDraftOwner();
+
+    const opened = await invoke("attachments:preview", "att-nokey");
+    const served = await previewFetch(String(opened.body.preview_url));
+
+    expect(served.status).toBe(403);
+    expect(await served.text()).toBe("denied");
   });
 
   it("grant 重放（nonce 复用）在 consume 阶段拒绝并透出错误码", async () => {
@@ -868,7 +924,7 @@ describe("grant 与预览", () => {
       if (method === "POST" && url.endsWith("/grants")) return response(200, { grant_id: "g-5" });
       if (method === "POST" && url.endsWith("/grants/consume")) return response(200, { ok: true });
       if (method === "POST" && url.endsWith("/preview/resolve")) {
-        return response(200, { path: "/tmp/page.html", mime: "text/html" });
+        return response(200, { real_path: "/tmp/page.html", mime: "text/html" });
       }
       return undefined;
     });
@@ -901,7 +957,7 @@ describe("grant 与预览", () => {
       if (method === "POST" && url.endsWith("/grants")) return response(200, { grant_id: "g-7" });
       if (method === "POST" && url.endsWith("/grants/consume")) return response(200, { ok: true });
       if (method === "POST" && url.endsWith("/preview/resolve")) {
-        return response(200, { path: "/tmp/att-file.md", mime: "text/markdown" });
+        return response(200, { real_path: "/tmp/att-file.md", mime: "text/markdown" });
       }
       return undefined;
     });
@@ -969,7 +1025,7 @@ describe("预览联网（preview_network）", () => {
         return response(200, { ok: true });
       }
       if (method === "POST" && url.endsWith("/preview/resolve")) {
-        return response(200, { path: "/tmp/att-file.png", mime: "image/png" });
+        return response(200, { real_path: "/tmp/att-file.png", mime: "image/png" });
       }
       return undefined;
     });
@@ -1266,7 +1322,7 @@ describe("系统打开（system_open）", () => {
   }
 
   it("上传即同意：consume exact path grant 后 shell.openPath；路径不出 main", async () => {
-    stubSystemOpen(response(200, { path: "/tmp/secret-report.pdf", mime: "application/pdf" }));
+    stubSystemOpen(response(200, { real_path: "/tmp/secret-report.pdf", mime: "application/pdf" }));
     await setDraftOwner();
     const result = await invoke("attachments:openSystem", "att-9");
 
@@ -1299,6 +1355,17 @@ describe("系统打开（system_open）", () => {
     const result = await invoke("attachments:openSystem", "att-9");
     expect(result.body.ok).toBeFalsy();
     expect(mocks.openPath).not.toHaveBeenCalled();
+  });
+
+  it("系统打开 resolve 缺 real_path 时拒绝且不打开文件（不回落旧 path 键）", async () => {
+    stubSystemOpen(response(200, { path: "/tmp/secret-report.pdf", mime: "application/pdf" }));
+    await setDraftOwner();
+
+    const result = await invoke("attachments:openSystem", "att-9");
+
+    expect(result.status).toBe(502);
+    expect(mocks.openPath).not.toHaveBeenCalled();
+    expect(JSON.stringify(result)).not.toContain("/tmp/secret-report.pdf");
   });
 
   it("跨账号/授权失效（resolve 403/404）拒绝打开且不泄露 exact path", async () => {

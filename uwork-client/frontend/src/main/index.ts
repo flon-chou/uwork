@@ -1,4 +1,5 @@
 import { app, BrowserWindow, ipcMain, nativeTheme } from "electron";
+import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
@@ -245,6 +246,13 @@ async function bootstrap(): Promise<void> {
   // 整改 T13：主窗口就绪后接管唤起 token 补投（冷启动缓冲在页面加载完成后补发；
   // 页面挂载竞态由 preload earlyTokens 订阅补发兜底）
   attachInviteWindow(() => (win.isDestroyed() ? null : win));
+}
+
+// 走查/冒烟隔离：自定义 userData 目录可避开单实例锁与真实账号库（未设置时行为不变）
+const isolatedUserData = process.env.UWORK_USER_DATA_DIR;
+if (isolatedUserData !== undefined && isolatedUserData.length > 0) {
+  mkdirSync(isolatedUserData, { recursive: true });
+  app.setPath("userData", isolatedUserData);
 }
 
 // 单实例锁（整改 T13/F-17）：竞争失败＝第二实例直接退出——唤起 URL 经 second-instance

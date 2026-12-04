@@ -3,6 +3,7 @@ package com.uwork.server.catalog.controller;
 import com.uwork.server.catalog.service.ExpertAdminService;
 import com.uwork.server.catalog.dto.CapabilityDtos;
 import com.uwork.server.catalog.service.CapabilityAdminService;
+import com.uwork.server.catalog.service.CapabilityContentService;
 import com.uwork.server.catalog.service.PluginUploadService;
 import com.uwork.server.catalog.model.CapabilityDO;
 import com.uwork.server.catalog.model.CapabilityListRow;
@@ -35,16 +36,19 @@ public class CapabilityAdminController {
     private final CapabilityAdminService repository;
     private final PluginUploadService pluginUpload;
     private final ObjectMapper mapper;
+    private final CapabilityContentService contents;
 
     public CapabilityAdminController(
             CapabilityAdminService service,
             CapabilityAdminService repository,
             PluginUploadService pluginUpload,
-            ObjectMapper mapper) {
+            ObjectMapper mapper,
+            CapabilityContentService contents) {
         this.service = service;
         this.repository = repository;
         this.pluginUpload = pluginUpload;
         this.mapper = mapper;
+        this.contents = contents;
     }
 
     @PostMapping("/capabilities")
@@ -108,6 +112,13 @@ public class CapabilityAdminController {
                 stringValue(body.get("summary")),
                 // 图标（R4）：未携带＝不改（沿用既有），空串＝清除，非空＝注册表键
                 body.containsKey("icon_key") ? stringValue(body.get("icon_key")) : null));
+    }
+
+    /** 版本入口内容读（§3.17 C1，D3）：管理面可读任意当前版本；固定入口文件，不接受 path。 */
+    @GetMapping("/capabilities/{id}/versions/{v}/content")
+    Map<String, Object> versionContent(
+            @PathVariable("id") String id, @PathVariable("v") String version) {
+        return contents.readAdmin(id, version);
     }
 
     /** 编辑信息（§3.17 PUT info；D5）：能力级展示字段含 icon_key，身份锚点禁改（服务层强制）。 */

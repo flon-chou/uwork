@@ -140,6 +140,7 @@ describe("AttachmentPanel", () => {
       })),
       closePreview: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
       openSystem: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
+      showInFolder: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
       editContent: vi.fn().mockResolvedValue({ status: 200, body: { content: "# 标题", file_identity: "i1" } }),
       saveContent: vi.fn().mockResolvedValue({ status: 200, body: { ok: true, size: 8, file_identity: "i2" } }),
       list: vi.fn().mockResolvedValue({ status: 200, body: { attachments: [] } }),
@@ -167,7 +168,20 @@ describe("AttachmentPanel", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("系统打开为下拉：选「系统默认应用」走 openSystem 桥", async () => {
+  it("系统打开为下拉：系统默认应用走 openSystem，在访达中显示走 showInFolder", async () => {
+    const bridge = stubBridge();
+    render(<AttachmentPanel attachment={view()} onClose={vi.fn()} width={520} onWidthChange={vi.fn()} />);
+    await waitFor(() => {
+      expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "系统打开" }));
+    expect(await screen.findByText("系统默认应用")).toBeInTheDocument();
+    expect(screen.getByText("在访达中显示")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("在访达中显示"));
+    expect(bridge.showInFolder).toHaveBeenCalledWith("att-1");
+  });
+
+  it("系统打开下拉：系统默认应用走 openSystem 桥", async () => {
     const bridge = stubBridge();
     render(<AttachmentPanel attachment={view()} onClose={vi.fn()} width={520} onWidthChange={vi.fn()} />);
     await waitFor(() => {

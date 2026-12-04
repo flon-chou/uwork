@@ -3,7 +3,7 @@
 - 挂载经 main 附件桥 editContent 取全文与 file_identity，编辑基线优先取通道返回值，
   缺省回退调用方传入的 baseIdentity；
 - 保存经 saveContent 写回（内核校验已消费 edit grant＋身份基线），409 冲突不覆盖、
-  保留当前编辑内容；
+  保留当前编辑内容并给出「重新加载」动作（经 editContent 刷新内容与身份基线）；
 - Markdown 支持源码/预览切换，预览复用面板的 uwork-preview 沙箱 iframe（呈现盘上
   已保存内容，未保存内容不写盘）。
 */
@@ -103,6 +103,9 @@ export function AttachmentEditor({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  /** 409 冲突/授权失效：保留编辑内容，开放「重新加载」以刷新基线。 */
+  const [needsReload, setNeedsReload] = useState(false);
+  const [reloading, setReloading] = useState(false);
   const [markdownMode, setMarkdownMode] = useState<"source" | "preview">("source");
   // 桥在挂载时定格：面板传 window 桥或测试桩，二者生命周期都长于本次编辑
   const bridgeRef = useRef<AttachmentEditorBridge | undefined>(bridge ?? defaultBridge());
@@ -132,9 +135,10 @@ export function AttachmentEditor({
   }, [attachmentId]);
 
   const save = async (): Promise<void> => {
-    if (content === null || saving) return;
+    if (content === null || saving || reloading) return;
     setSaving(true);
     setSaveError(null);
+    setNeedsReload(false);
     const result = await bridgeRef.current?.saveContent?.(attachmentId, content, identity ?? "");
     setSaving(false);
     if (result === undefined) {
@@ -146,12 +150,31 @@ export function AttachmentEditor({
       return;
     }
     if (result.status === 409) {
+      // 冲突不清空编辑内容：显式文案＋重新加载动作（刷新盘上内容与身份基线）
+      setNeedsReload(true);
       setSaveError(result.body?.code === "ATTACHMENT_EDIT_CONFLICT"
-        ? "文件已被外部修改，本次未覆盖保存；当前编辑内容已保留"
+        ? "文件已被外部改动，未覆盖保存；可复制编辑内容或重新加载"
         : errorTextOf(result.body, "保存冲突，请重新进入编辑后再保存"));
       return;
     }
     setSaveError(errorTextOf(result.body, "保存失败"));
+  };
+
+  const reloadContent = async (): Promise<void> => {
+    if (reloading) return;
+    setReloading(true);
+    const result = await bridgeRef.current?.editContent?.(attachmentId);
+    setReloading(false);
+    if (result !== undefined && result.status === 200 && typeof result.body?.content === "string") {
+      setContent(result.body.content);
+      if (typeof result.body.file_identity === "string" && result.body.file_identity !== "") {
+        setIdentity(result.body.file_identity);
+      }
+      setSaveError(null);
+      setNeedsReload(false);
+      return;
+    }
+    setSaveError(result === undefined ? "编辑通道不可用" : errorTextOf(result.body, "重新加载失败"));
   };
 
   const stateText = loadError ?? saveError ?? (content === null ? "正在载入正文…" : "");
@@ -174,9 +197,12 @@ export function AttachmentEditor({
         >
           {stateText}
         </Typography.Text>
-        <Button size="small" onClick={onCancel} disabled={saving}>取消</Button>
+        {needsReload && (
+          <Button size="small" onClick={() => void reloadContent()} loading={reloading}>重新加载</Button>
+        )}
+        <Button size="small" onClick={onCancel} disabled={saving || reloading}>取消</Button>
         <Button size="small" type="primary" onClick={() => void save()}
-          disabled={content === null} loading={saving}>保存</Button>
+          disabled={content === null || reloading} loading={saving}>保存</Button>
       </div>
       <div className="uw-attachment-editor-body">
         {markdown && markdownMode === "preview" ? (

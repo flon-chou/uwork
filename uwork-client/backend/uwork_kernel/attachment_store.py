@@ -6,9 +6,9 @@
   被新 owner 选中时改属复用（草稿轮换不产生第二个 attachment_id）。
 - 文件身份变化（size/mtime_ns 变）＝新的 file_identity：新行新 ID，旧行保 stale
   语义不被覆盖。
-- 同 owner 活跃引用上限 50：selected/validating/ask_required/ready/attached/
-  checking/stale 计数（denied/removed 不计），按 distinct file_identity 口径；
-  相同 file_identity 不重复计数。
+- 同 owner 活跃引用上限 50：selected/validating/ready/attached/checking/stale
+  计数（denied/removed 不计），按 distinct file_identity 口径；相同
+  file_identity 不重复计数。
 - 消息引用写入 ``business_chat_attachment_ref``；删除消息只删对应引用行，
   不误删仍被其他消息引用的附件元数据；``cleanup_owner`` 只删引用/授权行，
   不删源文件；带消息引用行的登记行不随 owner 清理删除（已发送附件不消失）。
@@ -34,7 +34,7 @@ _ATTACHMENT_COLUMNS = (
 
 # 活跃状态集合（§13.2 上限口径；denied/removed 不计）。
 ACTIVE_STATUSES: Final[frozenset[str]] = frozenset(
-    {"selected", "validating", "ask_required", "ready", "attached", "checking", "stale"}
+    {"selected", "validating", "ready", "attached", "checking", "stale"}
 )
 
 # 每 owner 活跃引用上限（设计 §13.2，产品常量）。
@@ -176,7 +176,7 @@ class AttachmentStore:
         status: str,
         availability: str | None,
     ) -> AttachmentRecord:
-        """记录一次重验结论（ready/ask_required/denied/stale/…，状态机见设计 §13.2）。"""
+        """记录一次重验结论（ready/denied/stale/…，状态机见设计 §13.2）。"""
         with tx_db(self._db_path) as conn:
             cursor = conn.execute(
                 "UPDATE business_chat_attachment SET status=?, availability=?"

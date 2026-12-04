@@ -169,11 +169,11 @@ CREATE TABLE business_chat_attachment (   -- 附件元数据按 owner（draft/se
   added_at TEXT NOT NULL,
   availability TEXT,                      -- 存在性/可读性核验结论
   preview_kind TEXT,                      -- 内置预览类型分派（§11.7）
-  status TEXT NOT NULL CHECK (status IN ('selected','validating','ask_required','ready','attached','checking','stale','denied','removed')),
+  status TEXT NOT NULL CHECK (status IN ('selected','validating','ready','attached','checking','stale','denied','removed')),
   removed_at TEXT
 );
 CREATE INDEX ix_chat_attachment_owner ON business_chat_attachment (account_id, owner_type, owner_id, status);
--- 同 owner 活跃引用上限 50：selected/validating/ask_required/ready/attached/checking/stale 计数，denied/removed 不计；
+-- 同 owner 活跃引用上限 50：selected/validating/ready/attached/checking/stale 计数，denied/removed 不计；
 -- 同 device+real_path 去重不重复计数；模型读取走官方 Toolkit 工具 read_attachment（§11.6）。
 
 CREATE TABLE business_chat_attachment_ref ( -- 消息块↔附件多对多引用（UI 唯一真源：按官方消息块 ID 关联，不解析文本前缀）
@@ -186,17 +186,17 @@ CREATE TABLE business_chat_attachment_ref ( -- 消息块↔附件多对多引用
 CREATE INDEX ix_attachment_ref_message
   ON business_chat_attachment_ref (source_message_id, source_block_id);
 
-CREATE TABLE business_attachment_grant (  -- 单次授权（术语表 A.2.4）：附件添加/预览/系统打开/预览联网共用一张表
+CREATE TABLE business_attachment_grant (  -- 单次授权（术语表 A.2.4）：附件预览/系统打开/预览联网/编辑共用一张表
   grant_id TEXT PRIMARY KEY,
   account_id TEXT NOT NULL,
   attachment_id TEXT NOT NULL REFERENCES business_chat_attachment(attachment_id) ON DELETE CASCADE,
-  operation TEXT NOT NULL CHECK (operation IN ('attachment_add','preview','system_open','preview_network')),
+  operation TEXT NOT NULL CHECK (operation IN ('preview','system_open','preview_network','edit')),
   target_hash TEXT NOT NULL,              -- 必含文件身份＋operation＋policy_version；preview_network 另含规范化目标 URL 的 SHA-256
   target_url_hash TEXT,                   -- 仅 preview_network：绑定目标 URL，逐跳重验
   policy_version INTEGER NOT NULL,
   nonce_hash TEXT NOT NULL,               -- main 生成高熵 nonce，内核只落哈希
   status TEXT NOT NULL CHECK (status IN ('issued','consumed','expired','revoked')),
-  expires_at TEXT NOT NULL,               -- 初版 TTL：attachment_add 60 秒、preview/system_open/preview_network 5 分钟（不开放配置面）
+  expires_at TEXT NOT NULL,               -- 初版 TTL：preview/system_open/preview_network/edit 5 分钟（edit 为经验值，不开放配置面）
   consumed_at TEXT,
   audit_id TEXT,
   preview_session_id TEXT,                -- preview：main 生成，issue+consume 后同一行写入，协议处理器校验不重复消费

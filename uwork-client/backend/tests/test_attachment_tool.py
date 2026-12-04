@@ -336,7 +336,7 @@ async def test_ask_behavior_returns_ask_semantics_not_content(
     outside = tmp_path / "outside.txt"
     outside.write_text("secret?", encoding="utf-8")
     added = await service.register(("session", "s-1"), str(outside), "device")
-    assert added.status == "ask_required"
+    assert added.status == "ready"
     tool = ReadAttachmentTool(service=service)
     tool_input = {
         "attachment_id": added.attachment_id, "action": "text",

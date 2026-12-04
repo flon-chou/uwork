@@ -189,7 +189,7 @@ def test_cleanup_owner_deletes_rows_but_not_source_file(
     )
     issued = grants.issue(
         account_id=ACCOUNT, attachment_id=record.attachment_id,
-        operation="attachment_add", nonce="nonce-keeper",
+        operation="preview", nonce="nonce-keeper",
     )
     assert issued.error_code is None
     attachments.add_ref(
@@ -255,10 +255,10 @@ def test_issue_and_consume_single_use(grants: GrantStore, attachments: Attachmen
     record = _ready_attachment(attachments)
     issued = grants.issue(
         account_id=ACCOUNT, attachment_id=record.attachment_id,
-        operation="attachment_add", nonce="nonce-1",
+        operation="preview", nonce="nonce-1",
     )
     assert issued.error_code is None
-    assert issued.operation == "attachment_add"
+    assert issued.operation == "preview"
 
     consumed = grants.consume(account_id=ACCOUNT, grant_id=issued.grant_id, nonce="nonce-1")
     assert consumed.ok is True
@@ -398,10 +398,9 @@ def test_issue_unknown_attachment_returns_stale(grants: GrantStore) -> None:
 def test_issue_ttl_matches_registered_constants(
     grants: GrantStore, attachments: AttachmentStore
 ) -> None:
-    """初版 TTL：attachment_add 60 秒、preview/system_open/preview_network 5 分钟。"""
+    """初版 TTL：preview/system_open/preview_network 5 分钟。"""
     record = _ready_attachment(attachments)
     expected_ttl = {
-        "attachment_add": 60,
         "preview": 300,
         "system_open": 300,
         "preview_network": 300,

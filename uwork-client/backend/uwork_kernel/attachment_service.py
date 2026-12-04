@@ -2,12 +2,12 @@
 
 编排层（设计 §13；§8.14 端点登记）：登记经 ``path_policy.canonical_file`` 归一、
 file_identity 单源；活跃上限 50（含 selected/validating）由存储层执行。策略单源
-＝``path_policy.PathPolicy``（hard deny 不可覆盖，根外 ask）；attachment_add
-grant consume 后转 ready，模型读取仍走 ask（§13.5）。grant nonce 只存哈希；
-issue 前置硬拒拒绝与 preview_network URL 签发校验（规范化＋协议＋私网）；
-consume 前做磁盘身份重验，URL 以签发 hash 绑定校验（非签发 URL 一律
-TARGET_MISMATCH，逐跳在 main 重验）；审计只记元数据（§13.4）。resolve 校验已
-消费授权行＋身份＋策略，不重复消费；cleanup 释放未被消息引用的附件行（带消息
+＝``path_policy.PathPolicy``：上传即同意——hard deny 不可覆盖，其余一律视为
+已同意（登记/重验只有 denied/stale/ready 三态，§13.2）；读取走官方只读快路径。
+grant nonce 只存哈希；issue 前置硬拒拒绝与 preview_network URL 签发校验（规范化
+＋协议＋私网）；consume 前做磁盘身份重验，URL 以签发 hash 绑定校验（非签发 URL
+一律 TARGET_MISMATCH，逐跳在 main 重验）；审计只记元数据（§13.4）。resolve 校验
+已消费授权行＋身份＋策略，不重复消费；cleanup 释放未被消息引用的附件行（带消息
 引用行的登记行保留）；dispatching/unknown dispatch 先 reconcile、零改动拒绝。
 """
 
@@ -18,6 +18,8 @@ import mimetypes
 from collections.abc import Sequence
 from pathlib import Path, PureWindowsPath
 from typing import Any, Final, Protocol
+
+from agentscope.permission import PermissionBehavior
 
 from uwork_kernel import path_policy
 from uwork_kernel.attachment_store import AttachmentStore
@@ -44,7 +46,6 @@ _FAILURE_RESULTS: Final[dict[str, str]] = {
 
 _BEHAVIOR_STATUS: Final[dict[str, str]] = {
     "DENY": "denied",
-    "ASK": "ask_required",
     "ALLOW": "ready",
 }
 
@@ -61,6 +62,15 @@ class AttachmentPolicy(Protocol):
     def hard_denied(self, path: str) -> bool: ...
     def version(self) -> int: ...
     def normalize_network_url(self, url: str) -> str: ...
+
+
+def classify_attachment(
+    policy: AttachmentPolicy, record: AttachmentRecord, *, operation: str
+) -> PolicyDecision:
+    """附件身份门单点：hard deny 优先，其余视为已同意（读取走官方只读快路径）。"""
+    if policy.hard_denied(record.real_path):
+        return PolicyDecision(PermissionBehavior.DENY, f"hard-deny:{operation}")
+    return PolicyDecision(PermissionBehavior.ALLOW, f"consent:{operation}")
 
 
 class AttachmentServiceError(RuntimeError):
@@ -125,7 +135,7 @@ class AttachmentService:
             status="validating",
         )
         if created:
-            record = self._apply_policy(record, operation="attachment_add")
+            record = self._apply_policy(record, operation="upload")
         return RegisterOutcome(record, False, canonical.real_path, not created)
 
     def get(self, attachment_id: str) -> AttachmentRecord | None:
@@ -145,13 +155,13 @@ class AttachmentService:
         return self._attachments.count_active(self._account_id, owner[0], owner[1])
 
     async def classify_read(self, attachment_id: str) -> PolicyDecision:
-        """read_attachment profile 判定（§13.5：hard deny 优先，ask 先于快路径）。"""
+        """read_attachment profile 判定（§13.5：hard deny 优先，其余放行）。"""
         record = self._require(attachment_id)
-        return self._policy.classify(record.real_path, operation="read_attachment")
+        return classify_attachment(self._policy, record, operation="read_attachment")
 
     async def validate(self, attachment_id: str) -> AttachmentRecord:
         """重验存在/身份/策略（发送前/预览/系统打开/重开共用，§13.6）：
-        先短暂置 checking，再按结论回 ready/ask_required/denied/stale（§13.2）。"""
+        先短暂置 checking，再按结论回 ready/denied/stale（§13.2）。"""
         record = self._require(attachment_id)
         self._attachments.mark_status(self._account_id, attachment_id, "checking")
         if not self._identity_ok(record):
@@ -285,7 +295,7 @@ class AttachmentService:
         return record
 
     def _apply_policy(self, record: AttachmentRecord, *, operation: str) -> AttachmentRecord:
-        decision = self._policy.classify(record.real_path, operation=operation)
+        decision = classify_attachment(self._policy, record, operation=operation)
         return self._attachments.mark_status(
             self._account_id, record.attachment_id, _BEHAVIOR_STATUS[decision.behavior.name]
         )

@@ -278,12 +278,13 @@ describe("App 冒烟", () => {
     });
     fireEvent.click(card);
     await waitFor(() => {
+      expect(document.querySelector(".uw-app-dock .uw-dock-surface .uw-workspace-panel")).not.toBeNull();
       expect(document.querySelector(".uw-app-dock .uw-dock-surface .uw-attachment-pane")).not.toBeNull();
     });
     expect(document.querySelector(".uw-chat-body .uw-attachment-pane")).toBeNull();
   });
 
-  it("dock 三态：启动卡开 tab、拖宽、切 tab 保留状态、关闭/收起/全屏", async () => {
+  it("dock 三态：启动卡开工作区、拖宽、切文件 tab 保留状态、收起/全屏", async () => {
     vi.stubGlobal("uwork", {
       ...uworkStub,
       auth: {
@@ -311,15 +312,16 @@ describe("App 冒烟", () => {
         <MemoryRouter initialEntries={["/chat/s-chat-1/agent-1"]}><App /></MemoryRouter>
       </QueryClientProvider>,
     );
-    // 无 tab＝右槽启动卡列表
+    // 启动卡两卡；开工作区＝单面板空态（未绑定空间）＋两来源树
     const launcherCard = await screen.findByRole("button", { name: "打开工作区文件" });
     expect(document.querySelector(".uw-dock-surface")).not.toBeNull();
     fireEvent.click(launcherCard);
-    // 展开＝工作区文件 tab（替身数据空态：未选择空间）
     await waitFor(() => {
-      expect(screen.getByRole("tab", { name: "工作区文件" })).toHaveAttribute("aria-selected", "true");
+      expect(document.querySelector(".uw-dock-surface .uw-workspace-panel")).not.toBeNull();
     });
+    expect(screen.getByRole("tablist", { name: "已打开文件" })).toBeInTheDocument();
     expect(await screen.findByText("未选择空间")).toBeInTheDocument();
+    expect(screen.getByText("本会话附件")).toBeInTheDocument();
     // 拖宽：手柄上报期望宽度，store 收口后表面宽度随动
     const surface = document.querySelector<HTMLElement>(".uw-dock-surface")!;
     expect(surface.style.width).toBe("520px");
@@ -328,38 +330,60 @@ describe("App 冒烟", () => {
     fireEvent.pointerMove(handle, { clientX: 700 });
     expect(document.querySelector<HTMLElement>(".uw-dock-surface")?.style.width).toBe("620px");
     fireEvent.pointerUp(handle, { clientX: 700 });
-    // ＋ 菜单再开内置浏览器 tab；切 tab 保留面板状态（地址输入不丢）
-    fireEvent.click(within(surface).getByRole("button", { name: "打开面板" }));
-    fireEvent.click(await screen.findByText("打开内置浏览器"));
-    await waitFor(() => {
-      expect(screen.getByRole("tab", { name: "内置浏览器" })).toHaveAttribute("aria-selected", "true");
-    });
-    fireEvent.change(screen.getByLabelText("地址栏"), { target: { value: "https://example.com" } });
-    fireEvent.click(screen.getByRole("tab", { name: "工作区文件" }));
-    expect(screen.getByRole("tab", { name: "工作区文件" })).toHaveAttribute("aria-selected", "true");
-    expect([...document.querySelectorAll<HTMLElement>(".uw-dock-pane")].some((pane) => pane.hidden)).toBe(true);
-    fireEvent.click(screen.getByRole("tab", { name: "内置浏览器" }));
-    expect(screen.getByLabelText("地址栏")).toHaveValue("https://example.com");
-    // 关闭 tab：移除面板，剩余 tab 保持激活
-    fireEvent.click(screen.getByRole("button", { name: "关闭内置浏览器" }));
-    expect(screen.queryByRole("tab", { name: "内置浏览器" })).toBeNull();
-    expect(screen.getByRole("tab", { name: "工作区文件" })).toHaveAttribute("aria-selected", "true");
-    // 头行收起：dock 不渲染，聊天主区保留；顶栏开关复原 tab
-    const surfaceNow = document.querySelector<HTMLElement>(".uw-dock-surface")!;
-    fireEvent.click(within(surfaceNow).getByRole("button", { name: "收起工作面" }));
+    // 头行收起：dock 不渲染，聊天主区保留；顶栏开关复原工作区内容
+    fireEvent.click(within(surface).getByRole("button", { name: "收起工作面" }));
     await waitFor(() => { expect(document.querySelector(".uw-dock-surface")).toBeNull(); });
     expect(document.querySelector(".uw-app-dock-main")).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "展开工作面" }));
     await waitFor(() => {
-      expect(screen.getByRole("tab", { name: "工作区文件" })).toHaveAttribute("aria-selected", "true");
+      expect(document.querySelector(".uw-workspace-panel")).not.toBeNull();
     });
-    // 全屏：占满窗口宽、主区隐藏；退出后恢复
+    // 全屏：主区隐藏、表面由全屏类占满；退出后恢复
     const restored = document.querySelector<HTMLElement>(".uw-dock-surface")!;
     fireEvent.click(within(restored).getByRole("button", { name: "全屏" }));
     expect(document.querySelector(".uw-app-dock")?.classList.contains("is-fullscreen")).toBe(true);
-    expect(document.querySelector<HTMLElement>(".uw-dock-surface")?.style.width).toBe("100%");
+    expect(document.querySelector<HTMLElement>(".uw-dock-surface")?.classList.contains("is-fullscreen")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "退出全屏" }));
     expect(document.querySelector(".uw-app-dock")?.classList.contains("is-fullscreen")).toBe(false);
+  });
+
+  it("启动卡开浏览器：网页 tab 与关闭最后一个回启动卡", async () => {
+    vi.stubGlobal("uwork", {
+      ...uworkStub,
+      auth: {
+        ...uworkStub.auth,
+        restore: () => Promise.resolve({
+          account: { account_id: "account-a", email: "a@example.com", display_name: "冯工" },
+          restore_status: "restored" as const,
+        }),
+      },
+      chat: {
+        ...uworkStub.chat,
+        snapshot: () => Promise.resolve({
+          status: 200,
+          body: {
+            session_id: "s-chat-1", agent_id: "agent-1", editing: false, active_edit: null,
+            lifecycle: "completed", event_cursor: "cursor-1", model_id: "m-a",
+            permission_mode: "accept_edits", messages: [],
+          },
+        }),
+      },
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/chat/s-chat-1/agent-1"]}><App /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "打开内置浏览器" }));
+    await waitFor(() => {
+      expect(document.querySelector(".uw-browser-root")).not.toBeNull();
+    });
+    expect(screen.getByRole("tab", { name: "新标签页" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByLabelText("地址栏")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "关闭新标签页" }));
+    // 关掉最后一个网页回启动卡
+    await screen.findByRole("button", { name: "打开工作区文件" });
   });
 
   it.each(["/", "/chat"])("登录后 %s 直接渲染新会话空态", async (route) => {

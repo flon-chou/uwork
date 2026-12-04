@@ -1,23 +1,25 @@
-/** 附件预览面板内容（设计 §13.7）：停靠区 tab 的内容体，头部只保留工具行
- *  （面包屑＋视图切换/编辑/更多/附件清单/系统打开），tab 栏与全屏/收起由停靠区头行承担。
+/** 单工作区面板（附件整改 R5；设计 §13.7）：文件文档 tab 栏＋预览/编辑正文＋两来源文件树。
 
-- 打开经 preload 附件桥签预览授权，沙箱 iframe 加载 uwork-preview 协议 URL；
-- 源码视图经 edit 内容通道取全文、Monaco 只读承载（正文进 renderer 仅预览与编辑两开口）；
-- 内容区右侧可收起附件清单内栏（筛选＋点击切换预览目标，点击开/激活对应附件 tab）；
-- 关闭由 tab 关闭承担（卸载即撤销预览会话）；
-- 本组件不读文件、不持有路径。
+- 头行1 为已打开文件 tab 栏（可关/可切，各 tab 独立保留预览与编辑状态）与
+  全屏/收起图标；头行2 为当前文件面包屑与工具组（视图切换/编辑/更多/树开关/
+  系统打开两项）；
+- 附件与空间文件同面板打开：附件经 preload 附件桥签预览授权，沙箱 iframe 加载
+  uwork-preview；空间文件先由 store 经附件桥登记，再以同一预览通道呈现；
+- 源码视图经 edit 内容通道取全文、Monaco 只读承载；编辑沿用 R4 编辑器（冲突
+  保留内容＋重新加载）；
+- 未打开文件时正文让位给文件树，便于直接挑选；本组件不读文件、不持有路径。
 */
 
 import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Dropdown, Tooltip, message } from "antd";
 import {
-  CodeOutlined, EditOutlined, ExportOutlined, EyeOutlined, FolderOpenOutlined, MoreOutlined,
-  ProfileOutlined,
+  CloseOutlined, CodeOutlined, EditOutlined, ExportOutlined, EyeOutlined, FolderOpenOutlined,
+  MoreOutlined, ProfileOutlined,
 } from "@ant-design/icons";
-import type { AttachmentView } from "../api";
 import { AttachmentEditor } from "./AttachmentEditor";
 import { AttachmentTree } from "./AttachmentTree";
-import { useAttachmentPanel } from "./attachmentPanelStore";
+import { DockWindowActions } from "./DockLauncher";
+import { useAttachmentPanel, type WorkspaceFileTab } from "./attachmentPanelStore";
 import { IconChevronRight } from "./ui/ChevronIcon";
 
 const MonacoEditor = lazy(() => import("@monaco-editor/react"));
@@ -75,31 +77,109 @@ function monacoTheme(): string {
   return document.documentElement.dataset.uwBrightness === "dark" ? "vs-dark" : "light";
 }
 
-export interface AttachmentPanelProps {
-  attachment: AttachmentView;
+export function WorkspacePanel() {
+  const {
+    workspace, spaceId, closeTab, activateWorkspaceFile, setDockHidden,
+  } = useAttachmentPanel();
+  const [treeVisible, setTreeVisible] = useState(false);
+  const activeFile = workspace.openFiles.find((file) => file.key === workspace.activeKey);
+
+  const tabBar = (
+    <div className="uw-doc-tabbar">
+      <div className="uw-doc-tab-list" role="tablist" aria-label="已打开文件">
+        {workspace.openFiles.map((file) => (
+          <div key={file.key} className={`uw-doc-tab${file.key === workspace.activeKey ? " is-active" : ""}`}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={file.key === workspace.activeKey}
+              className="uw-doc-tab-label"
+              title={file.name}
+              onClick={() => activateWorkspaceFile(file.key)}
+            >
+              {file.name}
+            </button>
+            <button
+              type="button"
+              className="uw-doc-tab-close"
+              aria-label={`关闭${file.name}`}
+              onClick={() => closeTab("workspace", file.key)}
+            >
+              <CloseOutlined />
+            </button>
+          </div>
+        ))}
+      </div>
+      <div className="uw-doc-tab-actions">
+        <DockWindowActions onCollapse={() => setDockHidden(true)} />
+      </div>
+    </div>
+  );
+
+  if (workspace.openFiles.length === 0) {
+    return (
+      <section className="uw-workspace-panel" aria-label="工作区">
+        {tabBar}
+        <div className="uw-doc-body is-empty">
+          <div className="uw-doc-empty-hint" role="status">选择文件以打开预览</div>
+          <AttachmentTree spaceId={spaceId} activeKey={null} />
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="uw-workspace-panel" aria-label="工作区">
+      {tabBar}
+      <div className="uw-doc-body">
+        <div className="uw-doc-panes">
+          {workspace.openFiles.map((file) => (
+            <div key={file.key} className="uw-doc-pane"
+              hidden={file.key !== workspace.activeKey}>
+              <WorkspaceFilePane
+                file={file}
+                treeVisible={treeVisible}
+                onToggleTree={() => setTreeVisible((visible) => !visible)}
+              />
+            </div>
+          ))}
+        </div>
+        {treeVisible && <AttachmentTree spaceId={spaceId} activeKey={activeFile?.key ?? null} />}
+      </div>
+    </section>
+  );
 }
 
-export function AttachmentPanel({ attachment }: AttachmentPanelProps) {
-  const { openAttachment } = useAttachmentPanel();
+interface WorkspaceFilePaneProps {
+  file: WorkspaceFileTab;
+  treeVisible: boolean;
+  onToggleTree: () => void;
+}
+
+function WorkspaceFilePane({ file, treeVisible, onToggleTree }: WorkspaceFilePaneProps) {
   const [session, setSession] = useState<PreviewSession | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [view, setView] = useState<"preview" | "source">("preview");
   const [sourceText, setSourceText] = useState<string | null>(null);
   const [sourceError, setSourceError] = useState<string | null>(null);
-  const [treeVisible, setTreeVisible] = useState(false);
   /** 保存写回/刷新预览后重建加载（预览始终呈现盘上内容）。 */
   const [reloadTick, setReloadTick] = useState(0);
   const sessionRef = useRef<PreviewSession | null>(null);
-  const textLike = attachment.mime.startsWith("text/");
+  const attachmentId = file.attachmentId;
+  const textLike = file.mime.startsWith("text/");
 
   useEffect(() => {
     let disposed = false;
     sessionRef.current = null;
     setSession(null);
     setError(null);
+    if (attachmentId === undefined) {
+      setError("文件尚未登记，无法预览");
+      return undefined;
+    }
     void (async () => {
-      const result = await attachmentBridge()?.preview?.(attachment.attachment_id);
+      const result = await attachmentBridge()?.preview?.(attachmentId);
       if (result === undefined) {
         if (!disposed) setError("预览通道不可用");
         return;
@@ -112,7 +192,7 @@ export function AttachmentPanel({ attachment }: AttachmentPanelProps) {
       ) {
         const next = { url: body.preview_url, sessionId: body.preview_session_id };
         if (disposed) {
-          // 面板已关闭或已切换附件：撤销这次迟到的预览会话
+          // tab 已关闭或切换文件：撤销这次迟到的预览会话
           void attachmentBridge()?.closePreview?.(next.sessionId);
           return;
         }
@@ -130,24 +210,24 @@ export function AttachmentPanel({ attachment }: AttachmentPanelProps) {
         void attachmentBridge()?.closePreview?.(current.sessionId);
       }
     };
-  }, [attachment.attachment_id, reloadTick]);
+  }, [attachmentId, reloadTick]);
 
-  // 切换附件：回到预览态并清空源码/编辑态
+  // 切换文件：回到预览态并清空源码/编辑态
   useEffect(() => {
     setEditing(false);
     setView("preview");
     setSourceText(null);
     setSourceError(null);
-  }, [attachment.attachment_id]);
+  }, [file.key]);
 
   // 源码视图：经 edit 内容通道取全文（main 唯一文本开口），Monaco 只读承载
   useEffect(() => {
-    if (view !== "source") return undefined;
+    if (view !== "source" || attachmentId === undefined) return undefined;
     let disposed = false;
     setSourceText(null);
     setSourceError(null);
     void (async () => {
-      const result = await attachmentBridge()?.editContent?.(attachment.attachment_id);
+      const result = await attachmentBridge()?.editContent?.(attachmentId);
       if (disposed) return;
       if (result !== undefined && result.status === 200 && typeof result.body?.content === "string") {
         setSourceText(result.body.content);
@@ -156,10 +236,11 @@ export function AttachmentPanel({ attachment }: AttachmentPanelProps) {
       setSourceError(result === undefined ? "源码通道不可用" : errorTextOf(result.body));
     })();
     return () => { disposed = true; };
-  }, [view, attachment.attachment_id, reloadTick]);
+  }, [view, attachmentId, reloadTick]);
 
   const openSystem = (): void => {
-    void attachmentBridge()?.openSystem?.(attachment.attachment_id).then((result) => {
+    if (attachmentId === undefined) return;
+    void attachmentBridge()?.openSystem?.(attachmentId).then((result) => {
       if (result !== undefined && result.status !== 200) {
         void message.error(errorTextOf(result.body));
       }
@@ -167,7 +248,8 @@ export function AttachmentPanel({ attachment }: AttachmentPanelProps) {
   };
 
   const showInFolder = (): void => {
-    void attachmentBridge()?.showInFolder?.(attachment.attachment_id).then((result) => {
+    if (attachmentId === undefined) return;
+    void attachmentBridge()?.showInFolder?.(attachmentId).then((result) => {
       if (result === undefined) {
         void message.error("在访达中显示不可用");
         return;
@@ -180,7 +262,7 @@ export function AttachmentPanel({ attachment }: AttachmentPanelProps) {
 
   const copyFileName = (): void => {
     if (typeof navigator !== "undefined" && navigator.clipboard !== undefined) {
-      void navigator.clipboard.writeText(attachment.name).then(
+      void navigator.clipboard.writeText(file.name).then(
         () => void message.success("已复制文件名"),
         () => void message.error("复制失败"),
       );
@@ -213,12 +295,12 @@ export function AttachmentPanel({ attachment }: AttachmentPanelProps) {
   };
 
   const contentNode = ((): ReactNode => {
-    if (editing && session !== null) {
+    if (editing && session !== null && attachmentId !== undefined) {
       return (
         <AttachmentEditor
-          attachmentId={attachment.attachment_id}
-          mime={attachment.mime}
-          name={attachment.name}
+          attachmentId={attachmentId}
+          mime={file.mime}
+          name={file.name}
           previewUrl={session.url}
           onCancel={() => setEditing(false)}
           onSaved={() => {
@@ -239,7 +321,7 @@ export function AttachmentPanel({ attachment }: AttachmentPanelProps) {
       return (
         <Suspense fallback={<div className="uw-attachment-panel-status">源码加载中…</div>}>
           <MonacoEditor
-            language={sourceLanguageOf(attachment.mime)}
+            language={sourceLanguageOf(file.mime)}
             value={sourceText}
             theme={monacoTheme()}
             height="100%"
@@ -267,20 +349,30 @@ export function AttachmentPanel({ attachment }: AttachmentPanelProps) {
         className="uw-attachment-panel-frame"
         sandbox=""
         src={session.url}
-        title={attachment.name}
+        title={file.name}
       />
     );
   })();
 
-  const panelClassName = "uw-attachment-pane";
+  const trail = file.source === "space" && file.relPath !== undefined
+    ? file.relPath.split("/")
+    : [file.name];
+  const sourceLabel = file.source === "space" ? "工作区文件" : "本会话附件";
+
   return (
-    <div className={panelClassName}>
+    <div className="uw-attachment-pane">
       <div className="uw-attachment-panel-head">
         <div className="uw-attachment-panel-head-row is-tools">
-          <div className="uw-attachment-panel-crumbs" title={attachment.name}>
-            <span className="uw-attachment-panel-crumb">本会话附件</span>
-            <IconChevronRight className="uw-attachment-panel-crumb-sep" />
-            <span className="uw-attachment-panel-crumb is-current">{attachment.name}</span>
+          <div className="uw-attachment-panel-crumbs" title={trail.join(" / ")}>
+            <span className="uw-attachment-panel-crumb">{sourceLabel}</span>
+            {trail.map((segment, index) => (
+              <span key={`${segment}-${index}`} className="uw-attachment-panel-crumb-group">
+                <IconChevronRight className="uw-attachment-panel-crumb-sep" />
+                <span className={`uw-attachment-panel-crumb${index === trail.length - 1 ? " is-current" : ""}`}>
+                  {segment}
+                </span>
+              </span>
+            ))}
           </div>
           {!editing && (
             <div className="uw-attachment-panel-tools">
@@ -289,6 +381,7 @@ export function AttachmentPanel({ attachment }: AttachmentPanelProps) {
                   <Tooltip title="源码视图">
                     <Button type="text" size="small" aria-label="源码视图"
                       className={view === "source" ? "is-active" : undefined}
+                      disabled={attachmentId === undefined}
                       onClick={() => setView("source")}>
                       <CodeOutlined />
                     </Button>
@@ -314,15 +407,16 @@ export function AttachmentPanel({ attachment }: AttachmentPanelProps) {
                   <MoreOutlined />
                 </Button>
               </Dropdown>
-              <Tooltip title="附件清单">
-                <Button type="text" size="small" aria-label="附件清单"
+              <Tooltip title="文件列表">
+                <Button type="text" size="small" aria-label="文件列表"
                   className={treeVisible ? "is-active" : undefined}
-                  onClick={() => setTreeVisible((visibleNow) => !visibleNow)}>
+                  onClick={onToggleTree}>
                   <ProfileOutlined />
                 </Button>
               </Tooltip>
               <Dropdown trigger={["click"]} placement="bottomRight" menu={systemMenu}>
-                <Button type="text" size="small" aria-label="系统打开" title="系统打开">
+                <Button type="text" size="small" aria-label="系统打开" title="系统打开"
+                  disabled={attachmentId === undefined}>
                   <ExportOutlined />
                 </Button>
               </Dropdown>
@@ -332,9 +426,6 @@ export function AttachmentPanel({ attachment }: AttachmentPanelProps) {
       </div>
       <div className="uw-attachment-panel-body">
         <div className="uw-attachment-panel-content">{contentNode}</div>
-        {treeVisible && !editing && (
-          <AttachmentTree activeId={attachment.attachment_id} onSelect={openAttachment} />
-        )}
       </div>
     </div>
   );

@@ -1,9 +1,26 @@
-// 内置浏览器面板：地址校验、导航按钮、webview 挂载属性与加载失败显式状态。
+// 内置浏览器面板（R5）：地址校验、导航按钮、webview 挂载属性、加载失败与网页 tab。
 
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useEffect } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { BrowserPanel } from "../BrowserPanel";
+import { AttachmentPanelProvider, useAttachmentPanel } from "../attachmentPanelStore";
+
+/** 挂具：浏览器面板依赖 store 的网页 tab，先开一页再渲染面板。 */
+function Harness() {
+  const { openBrowserPage } = useAttachmentPanel();
+  useEffect(() => { openBrowserPage(); }, [openBrowserPage]);
+  return <BrowserPanel />;
+}
+
+function renderBrowser() {
+  render(
+    <AttachmentPanelProvider>
+      <Harness />
+    </AttachmentPanelProvider>,
+  );
+}
 
 interface WebviewStub extends HTMLElement {
   goBack: ReturnType<typeof vi.fn>;
@@ -48,16 +65,17 @@ function dispatchWebviewEvent(name: string, detail: Record<string, unknown> = {}
 
 describe("BrowserPanel", () => {
   it("默认空态提示输入地址，不挂载 webview，导航按钮禁用", () => {
-    render(<BrowserPanel />);
+    renderBrowser();
     expect(screen.getByText("输入网址开始浏览")).toBeInTheDocument();
     expect(webviews()).toHaveLength(0);
     expect(screen.getByRole("button", { name: "后退" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "刷新" })).toBeDisabled();
+    expect(screen.getByRole("tab", { name: "新标签页" })).toBeInTheDocument();
   });
 
   it("合法 http(s) 地址导航：webview 挂 uwork-browser 分区且不携带预加载", async () => {
     const user = userEvent.setup();
-    render(<BrowserPanel />);
+    renderBrowser();
     await typeAddress(user, "https://example.com");
     const view = currentWebview();
     expect(view.getAttribute("partition")).toBe("uwork-browser");
@@ -65,11 +83,13 @@ describe("BrowserPanel", () => {
     expect(view.hasAttribute("preload")).toBe(false);
     expect(view.className).toContain("uw-browser-frame");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    // 页面标题按地址回写 tab
+    expect(screen.getByRole("tab", { name: "example.com" })).toBeInTheDocument();
   });
 
   it("非法地址显式报错且不导航（含已加载页面时保留原地址）", async () => {
     const user = userEvent.setup();
-    render(<BrowserPanel />);
+    renderBrowser();
     await typeAddress(user, "https://example.com");
     await typeAddress(user, "javascript:alert(1)");
     expect(screen.getByRole("alert")).toHaveTextContent("仅支持 http/https 网址");
@@ -82,7 +102,7 @@ describe("BrowserPanel", () => {
 
   it("后退/前进/刷新按钮调用 webview 对应方法", async () => {
     const user = userEvent.setup();
-    render(<BrowserPanel />);
+    renderBrowser();
     await typeAddress(user, "https://example.com");
     const view = currentWebview();
     await user.click(screen.getByRole("button", { name: "后退" }));
@@ -93,9 +113,27 @@ describe("BrowserPanel", () => {
     expect(view.reload).toHaveBeenCalledTimes(1);
   });
 
+  it("网页 tab：新建页/切页保留各自地址/关闭", async () => {
+    const user = userEvent.setup();
+    renderBrowser();
+    await typeAddress(user, "https://a.example");
+    await user.click(screen.getByRole("button", { name: "新建网页" }));
+    expect(screen.getByRole("tab", { name: "新标签页" })).toHaveAttribute("aria-selected", "true");
+    await typeAddress(user, "https://b.example");
+    expect(screen.getByRole("tab", { name: "b.example" })).toHaveAttribute("aria-selected", "true");
+
+    await user.click(screen.getByRole("tab", { name: "a.example" }));
+    expect(screen.getByLabelText("地址栏")).toHaveValue("https://a.example/");
+    expect(currentWebview().getAttribute("src")).toBe("https://a.example/");
+
+    await user.click(screen.getByRole("button", { name: "关闭a.example" }));
+    expect(screen.queryByRole("tab", { name: "a.example" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "b.example" })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("主帧加载失败显式展示错误码与描述，重新加载时清除", async () => {
     const user = userEvent.setup();
-    render(<BrowserPanel />);
+    renderBrowser();
     await typeAddress(user, "https://broken.example");
     dispatchWebviewEvent("did-fail-load", {
       errorCode: -105,
@@ -113,7 +151,7 @@ describe("BrowserPanel", () => {
 
   it("子帧加载失败不进入面板级错误状态", async () => {
     const user = userEvent.setup();
-    render(<BrowserPanel />);
+    renderBrowser();
     await typeAddress(user, "https://example.com");
     dispatchWebviewEvent("did-fail-load", {
       errorCode: -3,

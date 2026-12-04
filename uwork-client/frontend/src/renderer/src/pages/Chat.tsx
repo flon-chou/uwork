@@ -677,7 +677,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     if (result.status === 200 && Array.isArray(result.body?.attachments)) setAttachments(result.body?.attachments ?? []);
   }, []);
 
-  const { openAttachment, dockHidden, setDockHidden, setSpaceId: setDockSpaceId } = useAttachmentPanel();
+  const { openAttachmentTab, dockHidden, setDockHidden, setSpaceId: setDockSpaceId } = useAttachmentPanel();
 
   // 停靠区工作区文件面板跟随当前会话绑定空间（离开聊天页清空）
   useEffect(() => {
@@ -706,7 +706,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       const block = messages.flatMap((info) => info.message.blocks)
         .find((candidate) => candidate.type === "attachment" && candidate.attachment_id === attachmentId);
       if (block === undefined || block.type !== "attachment") return;
-      openAttachment({
+      openAttachmentTab({
         attachment_id: block.attachment_id, name: block.name, size: block.size,
         mime: block.mime, status: block.status,
       });

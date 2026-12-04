@@ -17,9 +17,8 @@ import MigrationWizard from "./pages/MigrationWizard";
 import { NotFound } from "./pages/NotFound";
 import { routeItems } from "./routes";
 import { AppShell } from "./components/AppShell";
-import { AttachmentPanel } from "./components/AttachmentPanel";
-import { DockLauncher, DockTabBar } from "./components/DockLauncher";
-import { WorkspaceFilesPanel } from "./components/WorkspaceFilesPanel";
+import { DockLauncher } from "./components/DockLauncher";
+import { WorkspacePanel } from "./components/WorkspacePanel";
 import { BrowserPanel } from "./components/BrowserPanel";
 import { AttachmentPanelProvider, useAttachmentPanel } from "./components/attachmentPanelStore";
 import { authStore, useAuthStore, useRestoreStatus } from "./authStore";
@@ -29,12 +28,10 @@ import { SETTINGS_HOME, settingsPath, settingsSections } from "./components/Sett
 import { dismissStartupScreen } from "./startup";
 
 /** 窗口级右停靠区（设计 §13.7）：与路由内容平级，占窗口右侧并挤压主区宽度。
- *  头行1 为 tab 栏＋全屏/收起图标；无 tab 时展示启动卡；各 tab 常驻挂载、只切可见性，
- *  切 tab 保留面板状态；全屏时由外层隐藏主区，收起时不渲染。 */
+ *  内容三态：启动卡／单工作区文档面板／内置浏览器；面板自带文件或网页 tab 栏与
+ *  全屏/收起图标；全屏时由外层隐藏主区，收起时不渲染。 */
 function DockSurface(): React.ReactNode {
-  const {
-    tabs, activeTabId, dockHidden, fullscreen, width, setWidth, spaceId, openAttachment,
-  } = useAttachmentPanel();
+  const { dockContent, dockHidden, fullscreen, width, setWidth } = useAttachmentPanel();
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const beginDrag = (event: React.PointerEvent<HTMLDivElement>): void => {
     dragRef.current = { startX: event.clientX, startWidth: width };
@@ -51,8 +48,8 @@ function DockSurface(): React.ReactNode {
     event.currentTarget.releasePointerCapture?.(event.pointerId);
   };
   if (dockHidden) return null;
-  // style-dynamic：宽度由拖拽与全屏切换驱动
-  const surfaceStyle = { width: fullscreen ? "100%" : width };
+  // style-dynamic：全屏由样式类占满（保留同档边距），展开态宽度由拖拽驱动
+  const surfaceStyle = fullscreen ? undefined : { width };
   return (
     <aside
       className={`uw-dock-surface${fullscreen ? " is-fullscreen" : ""}`}
@@ -71,24 +68,13 @@ function DockSurface(): React.ReactNode {
           onPointerCancel={endDrag}
         />
       )}
-      <DockTabBar />
-      <div className="uw-dock-body">
-        {tabs.length === 0 ? (
-          <DockLauncher />
-        ) : (
-          tabs.map((tab) => (
-            <div key={tab.id} className="uw-dock-pane" hidden={tab.id !== activeTabId}>
-              {tab.kind === "preview" ? (
-                <AttachmentPanel attachment={tab.attachment} />
-              ) : tab.kind === "files" ? (
-                <WorkspaceFilesPanel spaceId={spaceId} onOpenAttachment={openAttachment} />
-              ) : (
-                <BrowserPanel />
-              )}
-            </div>
-          ))
-        )}
-      </div>
+      {dockContent === "launcher" ? (
+        <DockLauncher />
+      ) : dockContent === "workspace" ? (
+        <WorkspacePanel />
+      ) : (
+        <BrowserPanel />
+      )}
     </aside>
   );
 }

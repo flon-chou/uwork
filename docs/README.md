@@ -1,12 +1,12 @@
 # UWork 文档集导航
 
-| 目录 | 内容与权威来源 |
+项目规约唯一入口＝根 [AGENTS.md](../AGENTS.md)（文档治理/架构/技术/编码/验证提交）；本文件只做导航，不承载规约与任务状态。
+
+| 目录 | 内容 |
 |---|---|
-| [design/](design/README.md) | 需求与设计：需求总纲、唯一术语表、三端用户故事与裁定（REQ 判据真源=三端故事 GWT）、架构与软件设计及其派生图示；表、字段、状态与接口在软件设计登记。 |
-| [plans/](plans/implementation-plan-2026-11.md) | 实施计划总纲与阶段级任务计划；范围映射与验收门在总纲。[客户端界面系统化整改](plans/client-ui-systematic-remediation-2026-11.md)已实施收口（2026-11-27，自动化门、亮暗界面审计与隔离 Electron 聊天冒烟通过；账号库真机走查仍受前置条件阻断，报告见 [verify-client-ui-systematic-remediation](reports/verify-client-ui-systematic-remediation-2026-11.md)）；[客户端与管理端系统整改](plans/client-console-systematic-remediation-2026-11.md)已完成 T0～T10（2026-11-28，自动化门、两端构建、界面审计、canonical Electron 与隔离 Chromium 验收通过；未提交、未合并，报告见 [verify-client-console-systematic-remediation](reports/verify-client-console-systematic-remediation-2026-11.md)）；[阶段 4：企业端管理能力](plans/phase-4-enterprise-2026-11.md)已实施完毕（2026-11-22 单代理轮，验收门全绿、报告见 [verify-phase4](reports/verify-phase4-enterprise-2026-11.md)；真实支付渠道联调阻断待密钥注入）；[运营端双入口与运营账号管理整改](plans/ops-console-dual-entrance-2026-11.md)已实施并并入 main（2026-11-23，验收门全绿、报告见 [verify-ops-console-dual-entrance](reports/verify-ops-console-dual-entrance-2026-11.md)；dev 库重建与真机浏览器走查移交）；[阶段 0～3 底座整改与真实链路复验](plans/phase-0-3-foundation-remediation-2026-11.md)已完结留档；[客户端与运营端 UI 系统整改](plans/client-console-ui-systematic-remediation-2026-11.md)自动化门全绿（2026-11-29，验收报告见 [verify-client-console-ui-remediation](reports/verify-client-console-ui-remediation-2026-11.md)；运营端浏览器审计与真实 Electron/BYOK/SMTP/Windows 验收待用户侧条件补齐）；[客户端与运营端 UI 系统整改](plans/client-console-ui-systematic-remediation-2026-11.md)待执行（2026-11-29 批准，T0～T18＋T11A/T12A 共 21 任务逐个执行）；[能力市场与第三方导入整改](plans/capability-market-redesign-2026-11.md)剩余任务（T0～T6、T10、T11；T7～T9 已合入只复核）已实施收口（2026-12-01 单代理无人值守轮：V12 迁移、capability.json 统一根清单、幂等请求、SkillHub/魔搭技能同步与 MCP 连接器导入、控制台第三方目录 UI；自动化门与构建全绿，能力域 IT 29 用例；浏览器交互走查与客户端安装/授权移交后续独立计划，报告见 [verify-capability-market-redesign](reports/verify-capability-market-redesign-2026-11.md)）。 |
-| reports/ | 调研与过程记录，保留形成决策的证据；不是当前需求、设计或完成状态的替代来源。[阶段 1～6 全量审核](reports/audit-phase1-6-full-2026-11.md)（2026-11-23 闲时轮：79 条 P0 逐条核对、验收门复跑、阶段 6 就绪度；用户点名三处客户端缺陷已修复；成果在分支 `feat/phase1-6-audit-2026-11` 未合并未推送，待用户审）。[客户端外壳与对话工作台整改验证](reports/verify-client-shell-chat-redesign-2026-11.md)（2026-11-24：T0～T13 自动化门通过；Electron 真实窗口聊天逐键冒烟未执行，报告列明）。[客户端工作空间与设置中心修订验证](reports/verify-client-workspace-settings-center-2026-11.md)（2026-11-25：T0～T12 已实施、T13 自动化门通过；真实 Electron 七步因既有账号库缺 `icon/color` 列阻断，未改库）。[客户端与管理端系统整改阶段验证](reports/verify-client-console-systematic-remediation-2026-11.md)（T1～T10 已完成；canonical 账号库备份重建、真实 Electron 与隔离 Chromium 验收通过，未提交未合并）。[设备身份 HTTP 409 根因调查](reports/investigate-device-identity-409-2026-11.md)（默认 Electron userData 密钥与共享 device.json 指纹分裂，云端新建设备后本地 409，登录路径未短路并以账号 ID 签发令牌；T1b P0/P1 已实施，canonical 重建与真实 Electron 核心验收通过，侧栏键盘焦点顺序已在 T9/T10 闭环）。 |
-| runbooks/ | 运营操作手册级文档（Q-9 裁定载体，2026-11-20 起）：[双产品线边界](runbooks/dual-product-line.md)。 |
+| [design/](design/README.md) | 需求与设计正典：需求总纲、唯一术语表、三端用户故事（REQ 判据真源＝GWT）、架构与软件设计、客户端/控制台界面规格及派生视图。表、字段、状态与接口在软件设计登记。 |
+| [plans/](plans/implementation-plan-2026-11.md) | 实施计划总纲与阶段/战役计划；范围映射与验收门在总纲，任务状态由各计划自身承载。 |
+| reports/ | 调研（research-*）与过程记录（verify/audit/acceptance 等）：保留形成决策的证据与验收历史，不是当前需求、设计或完成状态的替代来源。 |
+| runbooks/ | 运营操作手册级文档：[双产品线边界](runbooks/dual-product-line.md)。 |
 
-旧实施计划已按用户要求删除；新实施计划总纲见 [plans/implementation-plan-2026-11.md](plans/implementation-plan-2026-11.md)，阶段以验收门推进、不设日历排期。历史报告中的旧工作项、里程碑和完成声明仅对应当时范围，不能据此开工或认定当前方案已验证。2026-11-18 需求目录（原 requirements/）并入 design/，全仓路径已对齐。
-
-命名：需求用功能名或端名（client / enterprise / platform），设计用内容名，计划总纲用 `implementation-plan-YYYY-MM`、阶段计划用 `phase-N-主题-YYYY-MM`；报告用 `类型-主题-YYYY-MM.md`。修改当前口径直接回写需求与设计，不继续叠加一份平行修订稿。仓外取证底稿不是交付文档集。
+体裁定义、入库边界、命名与回写纪律见 AGENTS.md 文档治理规约。历史报告中的旧工作项、里程碑和完成声明仅对应当时范围，不能据此开工或认定当前方案已验证。

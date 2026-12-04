@@ -8,7 +8,7 @@
 
 **Tech Stack:** TypeScript + Electron + React + Ant Design + AntD X + vitest（客户端）；Python 3.12 + FastAPI + sqlite3（内核，仅会话归档与能力启用态）。
 
-**Spec:** [../design/byok-and-experience-redesign-2026-11.md](../design/byok-and-experience-redesign-2026-11.md)（§6、§7、§9、§10、§12、§13）
+**Spec:** ../design/byok-and-experience-redesign-2026-11.md（§6、§7、§9、§10、§12、§13）
 
 ## Global Constraints
 

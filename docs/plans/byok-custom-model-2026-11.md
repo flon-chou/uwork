@@ -8,7 +8,7 @@
 
 **Tech Stack:** Java 25 + Spring Boot + JdbcTemplate + Flyway（云端）；Python 3.12 + FastAPI + AgentScope 2.0.12 + sqlite3（内核）；TypeScript + Electron + React + Ant Design + vitest（客户端）。
 
-**Spec:** [../design/byok-and-experience-redesign-2026-11.md](../design/byok-and-experience-redesign-2026-11.md)（§2、§4、§5、§9 G 节触发器样式、§11、§12、§13）
+**Spec:** ../design/byok-and-experience-redesign-2026-11.md（§2、§4、§5、§9 G 节触发器样式、§11、§12、§13）
 
 ## Global Constraints
 

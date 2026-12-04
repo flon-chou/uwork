@@ -2,6 +2,8 @@
 
 UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的桌面 Agent 平台。三个顶层项目协作：uwork-client（桌面客户端，含本地内核）↔ uwork-server（云端后台服务）↔ uwork-console（企业管理与平台运营共用的前端包）。部署形态为同栈双部署：公网 SaaS 与政务网各一套，非版本分叉。
 
+本文件是项目规约唯一入口，覆盖文档治理、架构、技术、编码与验证提交五域。细则住 docs/design/ 正典与 Makefile，本文只登记铁律与指针、不内联展开；规约变更先回写本文再执行，不在别处平行定义。
+
 ## 仓库布局
 
 | 目录 | 技术栈 | 职责 |
@@ -19,7 +21,7 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 
 | 命令 | 作用 |
 |---|---|
-| `make guardrails` | 护栏四项：禁用词（GUARDRAIL-06）、文档链接（GUARDRAIL-12）、依赖方向（GUARDRAIL-14）、内核预算门（GUARDRAIL-16，2026-11-23 TC-1 裁定后脚本化） |
+| `make guardrails` | 护栏五项：禁用词（GUARDRAIL-06）、文档链接（GUARDRAIL-12）、文档入库边界（GUARDRAIL-21）、依赖方向（GUARDRAIL-14）、内核预算门（GUARDRAIL-16） |
 | `make kernel-test` / `make kernel-lint` | 内核 pytest / ruff + mypy |
 | `make client-check` | 客户端 `tsc --noEmit` |
 | `make console-check` | 控制台类型检查与组件测试 |
@@ -29,25 +31,50 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 
 命令的完整定义以 [Makefile](Makefile) 为真源；改命令先改 Makefile，本文只做速查。uwork-client/frontend 另有 `pnpm dev`（开发）、`pnpm smoke:kernel`（内核冒烟）。
 
-## 各子项目约定
+## 文档治理规约
+
+体裁五分，各司其职，**禁止跨体裁混写**（调研报告不承载当前设计、设计文档不承载需求裁定过程、过程报告不充当当前口径）：
+
+| 体裁 | 位置 | 职责与真源 |
+|---|---|---|
+| 需求 | docs/design/ overview.md＋三端故事（client/enterprise/platform.md） | REQ 判据真源＝三端故事 Given/When/Then；改需求只改故事正文；测试用例回指 REQ/US 编号 |
+| 设计 | docs/design/ architecture/software-design/client-ui/console-ui.md | 表、字段、状态机、接口、错误码唯一登记＝software-design.md；架构决策（ADR）在 architecture.md；界面规格在两份 ui 文档；派生 html 只是视图 |
+| 计划 | docs/plans/ | 实施总纲与阶段/战役计划；设计与计划不混置 |
+| 调研 | docs/reports/ research-* | 支撑裁定的证据与建议；裁定拍板后回写需求/设计正典，报告本身不回改 |
+| 过程报告 | **不入库**，放 artifacts/reports/（已 gitignore） | 测试、验收、审核的过程证据；不是当前需求、设计或完成状态的替代来源；历史件见 git 历史 |
+
+入库边界与回写纪律：
+
+- **design/ 只留无日期正典**。带日期的战役文档（需求/设计草案）裁定与登记回写正典后删除（git 历史可追），不叠加平行修订稿；**reports/ 只留 research-* 调研报告**，过程报告与测试证据（日志、截图、会话转储）不入库，放 artifacts/（已 gitignore）；报告引用证据用文字描述，不链接仓外文件（GUARDRAIL-21 扫描）。仓外取证底稿不是交付文档集。
+- 新增表/字段/接口/错误码**先登记 software-design 再实现**，不在代码或别处平行定义。
+- 修改当前口径直接回写需求与设计正文；历史报告只是当时证据，不作为当前依据。
+- 新术语先登记 docs/design/glossary.md 再使用；禁用词清单见其 A.5，全文零命中。
+- 文档与代码注释一律中文。
+
+命名：需求用功能名或端名（client/enterprise/platform）；设计用内容名；计划总纲 `implementation-plan-YYYY-MM`、阶段计划 `phase-N-主题-YYYY-MM`、战役计划 `主题-YYYY-MM`；报告 `类型-主题-YYYY-MM.md`。
+
+## 架构规约（动代码前先读设计）
+
+- 表、字段、状态机、接口、错误码唯一登记在 docs/design/software-design.md：**新增先登记再实现**，不在代码或别处平行定义。
+- 接口无契约层（ADR-022）：后端实现为真源，客户端/内核直接对接、自持类型；兼容性由直调真实接口的集成测试暴露，不手搓平行 mock 契约夹具。
+- 模型网关是控制面唯一出网点；任何组件不得自行直连外部模型服务。
+- 隐私上限：云端审计与运营报表不含会话正文、提示词或文件正文（REQ-QUALITY-04）。
+- 官方能力优先：AgentScope 官方已有机制（端点、中间件、字段）直接装配使用，不自研平行实现；裁定见 docs/design/（ADR-018/019/020/021）。
+
+## 技术规约
 
 ### uwork-client/backend（客户端后端·本地内核）
 
 - AgentScope 严格钉版 2.0.12，不随手升级；升级须走调研轮并核对哨兵。
-- 风格：ruff（行宽 100，规则 E/F/I/UP/B）、mypy strict（范围=`uwork_kernel` 包）、pytest。
-- `uwork-client/backend/tests/test_sentinel.py` 锁官方符号面；改动涉及官方能力调用时必跑。
-- 官方能力优先：官方已有机制（端点、中间件、字段）直接装配使用，不自研平行实现；裁定见 docs/design/（ADR-018/019/020/021）。
 - 禁止导入 `agentscope.*._*` 私有模块、禁止 monkeypatch（GUARDRAIL-14 扫描）。
 
 ### uwork-client/frontend（客户端前端）
 
 - Electron 三层：主进程 src/main、桥接 src/preload、渲染层 src/renderer。
 - 渲染层禁止导入 electron，须经 preload 暴露的 API（GUARDRAIL-14 扫描）。
-- 提交前 `make client-check`；涉及内核联调跑 `pnpm smoke:kernel`。
 
 ### uwork-server（云端后台服务）
 
-- Java 25 + Spring Boot；测试 `make cloud-test`。
 - 库结构唯一真源＝Flyway 迁移链（`src/main/resources/db/migration`，软件设计 §2.7.1）：改表先登记再新增 `V{n}__x.sql`，已应用迁移不修改；本地库经 `make cloud-db-reset` 重建，服务启动自动迁移。
 - 错误体统一 RFC 9457（`{type,title,status,code,detail,trace_id}`，ProblemDetail 实现，`GlobalExceptionHandler` 已落）；成功响应直接返回资源 JSON，无 `{code,message,data}` 包装（架构 §4、ADR-022）。
 - 字符串/集合/日期/加密/脱敏等通用操作优先用 Hutool，禁自造工具轮子。
@@ -56,26 +83,17 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 ### uwork-console（平台和企业端管理控制台）
 
 - 企业管理与平台运营共用一个前端包、依赖与构建，不另建独立前端包；业务入口与权限边界保持独立。
-- React、TypeScript、Vite、Ant Design；当前平台运营功能已落地，企业管理功能按阶段 4 计划在本包内补充。
 - 本目录用 `pnpm dev` 开发、`pnpm build` 构建；根目录用 `make console-check` 执行类型检查与组件测试。
 
-## 架构铁律（动代码前先读设计）
+## 编码规约
 
-- 表、字段、状态机、接口、错误码唯一登记在 docs/design/software-design.md：**新增先登记再实现**，不在代码或别处平行定义。
-- 接口无契约层（ADR-022）：后端实现为真源，客户端/内核直接对接、自持类型；兼容性由直调真实接口的集成测试暴露，不手搓平行 mock 契约夹具。
-- 模型网关是控制面唯一出网点；任何组件不得自行直连外部模型服务。
-- 隐私上限：云端审计与运营报表不含会话正文、提示词或文件正文（REQ-QUALITY-04）。
-- 需求判据真源=三端故事 Given/When/Then（docs/design/ 下 client / enterprise / platform.md）；测试用例回指 REQ/US 编号。
+- 风格工具：内核 ruff（行宽 100，规则 E/F/I/UP/B）＋mypy strict（范围=`uwork_kernel` 包）＋pytest；客户端与控制台 TypeScript strict＋`tsc --noEmit`。
+- `uwork-client/backend/tests/test_sentinel.py` 锁官方符号面；改动涉及官方能力调用时必跑。
+- 优先编辑既有文件；产品未发布，废弃命名/旧字段/旧端点直接删除，不留双轨兼容、别名或回放兜底。
+- 注释只写非显而易见的 WHY（隐藏约束、不变量、特定 bug 的 workaround），不复述代码行为；文档与注释一律中文。
 
-## 文档纪律
+## 验证与提交规约
 
-- 文档与代码注释一律中文。
-- 修改当前口径直接回写需求与设计正文，不叠加平行修订稿；历史报告（docs/reports/）只是当时证据，不作为当前依据。
-- 新术语先登记 docs/design/glossary.md 再使用；禁用词清单见其 A.5，全文零命中。
-- 报告命名 `类型-主题-YYYY-MM.md`，放 docs/reports/。
-
-## 提交与验证
-
-- 提交前跑 `make guardrails` 加所改子项目的测试；全量用 `make check`。
+- 提交前跑 `make guardrails` 加所改子项目的测试；全量用 `make check`。涉及内核联调跑 `pnpm smoke:kernel`。
 - gate 红先归因（本次改动还是既有问题）再修，禁止 `--no-verify` 绕钩子。
 - 提交信息用 Conventional Commits（feat/fix/docs/test/refactor/perf/build/ci/chore/revert），作用域小写，首行 ≤100 字符（GUARDRAIL-01）。

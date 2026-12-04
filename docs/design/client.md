@@ -3,7 +3,7 @@
 > 文档角色：三端详细 PRD 之「客户端」（故事编号前缀 `US-CLI`）。把 overview.md 中落在客户端的需求细化为用户故事，每条含 Given/When/Then 验收标准，可直接转为测试用例与任务拆解。
 > 关联文档：[README.md](README.md)（总览与 REQ↔US 双向映射）｜需求总纲 [overview.md](overview.md)（定位/非目标/迁移专章）｜术语表 [glossary.md](glossary.md)｜`software-design.md`（各故事标注的 § 落点）。
 > 聊天窗口重设计（2026-11-29 登记，US-CLI-83/87 等）：已实施并验收（2026-12-01，分支 feat/chat-window-redesign-2026-11）。
-> 编号规则：`US-CLI-NN` 数字递增不复用；优先级（P0/P1/P2）与原 REQ 一致，不擅自升降。REQ-MODEL-08 与 REQ-WORKSPACE-12 两条新增需求已于 2026-11-05 经用户逐项评审采纳为正式需求（裁定记录见 [README.md](README.md) §5）；US-CLI-53~71 为旧仓对照增补故事（无源 REQ 映射，2026-11-05 第二轮裁定合并，见 [README.md](README.md) §5.3）；US-CLI-72~73 为 2026-11-06 完善增补故事（无源 REQ 映射，见 §3.9 与 [refine-prd-2026-11.md](../reports/refine-prd-2026-11.md)）；US-CLI-74 与 US-CLI-75~76 为 2026-11-10 第三轮增补故事（无源 REQ 映射：修改密码见 §3.1，个人本地知识库见 §3.10，裁定记录见 [README.md](README.md) §5.4 与 [audit-us-2026-11.md](../reports/audit-us-2026-11.md) §3）；US-CLI-77~78 为 2026-11-13 第四轮增补故事（无源 REQ 映射：文档解析连接器与政务文档整理插件见 §3.11，裁定记录见 [README.md](README.md) §5.5 与 [research-ocr-tech-2026-11.md](../reports/research-ocr-tech-2026-11.md) §5.3）；US-CLI-79~82 为 2026-11-18 第五轮增补故事（无源 REQ 映射：端侧追问、待发队列与引导、录音转写见 §3.12，裁定记录见 [README.md](README.md) §5.7 与 [research-kernel-upgrade-2.0.12-2026-11.md](../reports/research-kernel-upgrade-2.0.12-2026-11.md) §5）。
+> 编号规则：`US-CLI-NN` 数字递增不复用；优先级（P0/P1/P2）与原 REQ 一致，不擅自升降。REQ-MODEL-08 与 REQ-WORKSPACE-12 两条新增需求已于 2026-11-05 经用户逐项评审采纳为正式需求（裁定记录见 [README.md](README.md) §5）；US-CLI-53~71 为旧仓对照增补故事（无源 REQ 映射，2026-11-05 第二轮裁定合并，见 [README.md](README.md) §5.3）；US-CLI-72~73 为 2026-11-06 完善增补故事（无源 REQ 映射，见 §3.9 与 refine-prd-2026-11.md）；US-CLI-74 与 US-CLI-75~76 为 2026-11-10 第三轮增补故事（无源 REQ 映射：修改密码见 §3.1，个人本地知识库见 §3.10，裁定记录见 [README.md](README.md) §5.4 与 audit-us-2026-11.md §3）；US-CLI-77~78 为 2026-11-13 第四轮增补故事（无源 REQ 映射：文档解析连接器与政务文档整理插件见 §3.11，裁定记录见 [README.md](README.md) §5.5 与 [research-ocr-tech-2026-11.md](../reports/research-ocr-tech-2026-11.md) §5.3）；US-CLI-79~82 为 2026-11-18 第五轮增补故事（无源 REQ 映射：端侧追问、待发队列与引导、录音转写见 §3.12，裁定记录见 [README.md](README.md) §5.7 与 [research-kernel-upgrade-2.0.12-2026-11.md](../reports/research-kernel-upgrade-2.0.12-2026-11.md) §5）。
 > 术语纪律：全文遵守 [glossary.md](glossary.md)（组织/积分/专家/启用/上游供应商/模型渠道/模型网关/额度/主 Agent/Leader 等标准词；禁用词见 glossary.md A.5）。
 
 ---
@@ -1435,7 +1435,7 @@ flowchart TD
   - Given 拖拽文件到会话区，When 拖入，Then 同附件路径；拖拽**目录**时提示「绑定到当前空间」（引导走 US-CLI-12，不逐文件拷贝）。
   - Given 附件落点，When 登记，Then 会话数据目录（官方 offload 面，本地保存；模型处理可传所需上下文，OCR 输入按 US-CLI-77 进入栈内服务）；大文件**不复制**入数据根、登记引用路径（已决 2026-11-06：引用式，业界惯例）；引用失效（原文件移动/删除）时界面明确提示，不静默。
   - Given 上限，When 添加超出，Then 每 owner 附件活跃引用上限 **50 项**并提示（selected/validating 也计入；同文件去重不重复计数，2026-11-29 聊天窗口重设计修订）；单文件大小不设硬上限（引用式落点无复制成本），**不设固定 1GB 警告**（原「超 1GB 提示一次」废止——引用式无复制成本，固定容量提示不构成安全边界）。
-  - Given Agent 处理附件，When 模型读取，Then 走官方 Toolkit 工具 `read_attachment`：入参 `attachment_id/action/range/encoding`，range 为**字节区间** `[start,end)`；单次输出上限暂定 **1 MiB**（实施前必须用真实模型/工具限制校准，不开放配置面）；用户允许仅本次，不添加轮内长期放行。
+  - Given Agent 处理附件，When 模型读取，Then 走官方 Toolkit 工具 `read_attachment`：入参 `attachment_id/action/range/encoding`，range 为**字节区间** `start,end)`；单次输出上限暂定 **1 MiB**（实施前必须用真实模型/工具限制校准，不开放配置面）；用户允许仅本次，不添加轮内长期放行。
   - Given 敏感路径附件（§8.5），When 添加，Then 硬 deny（含 .pem 样本）一律拒绝，不因手动选择或拖拽而放行；仅 ask 可本次确认并留痕。
 - **异常与边界**：附件不进审计正文（元数据：文件名/大小）；会话删除后附件随会话清理（US-CLI-54）。
 
@@ -1722,7 +1722,7 @@ flowchart TD
 
 ### 3.9 完善增补：设置中心与订阅生命周期（US-CLI-72~73，2026-11-06）
 
-> 本组 2 条故事无源 REQ 映射：审核发现客户端设置项分散于 6+ 故事而缺统一清单与多端同步规则（US-CLI-23 仅覆盖模型偏好）；订阅型套餐的升降级/续费/退订无承载（REQ-BILLING-01 仅首购、REQ-BILLING-06/07 仅退款，`business_subscription.auto_renew/past_due` 已登记无故事）。来源与论证见 [refine-prd-2026-11.md](../reports/refine-prd-2026-11.md) F-3/F-5。后续设计与测试以 US 编号追溯。
+> 本组 2 条故事无源 REQ 映射：审核发现客户端设置项分散于 6+ 故事而缺统一清单与多端同步规则（US-CLI-23 仅覆盖模型偏好）；订阅型套餐的升降级/续费/退订无承载（REQ-BILLING-01 仅首购、REQ-BILLING-06/07 仅退款，`business_subscription.auto_renew/past_due` 已登记无故事）。来源与论证见 [refine-prd-2026-11.md F-3/F-5。后续设计与测试以 US 编号追溯。
 
 #### US-CLI-72 设置中心总览与多端同步
 - **故事**：作为多设备用户，我希望在设置中心一处看清全部设置项的存储位置、生效范围与同步行为，以便偏好一处配置、多端一致、生效可预期。
@@ -1892,7 +1892,7 @@ flowchart TD
 
 ### 3.11 第四轮增补：文档解析与政务场景包（US-CLI-77~78，2026-11-13）
 
-> 本组 2 条故事无源 REQ 映射：来自 2026-11-13 场景聚焦与 OCR 技术调研轮（裁定记录见 [README.md](README.md) §5.5；证据依据见 [research-scenario-focus-2026-11.md](../reports/research-scenario-focus-2026-11.md) v2.1 §5/§6 与 [research-ocr-tech-2026-11.md](../reports/research-ocr-tech-2026-11.md) §5.2/§5.3）。技术口径（§5.5 裁定）：文档解析主路径=MinerU（官方 MCP Server 打包为连接器制品，服务本体=公网 SaaS 栈与政务网栈各一套栈内工具容器）；**端侧 OCR 完全不做**（Q-OCR-1）。栈内工具容器的部署/观测登记属架构文档事（已同步：[sync-design-scenario-2026-11.md](../reports/sync-design-scenario-2026-11.md)——software-design.md §3.15 与 architecture.md §2 增补；观测口径细化列下轮设计轮待办），不设用户故事。「场景包」为插件运营简称，正文一律用标准词「插件」。
+> 本组 2 条故事无源 REQ 映射：来自 2026-11-13 场景聚焦与 OCR 技术调研轮（裁定记录见 [README.md](README.md) §5.5；证据依据见 [research-scenario-focus-2026-11.md](../reports/research-scenario-focus-2026-11.md) v2.1 §5/§6 与 [research-ocr-tech-2026-11.md](../reports/research-ocr-tech-2026-11.md) §5.2/§5.3）。技术口径（§5.5 裁定）：文档解析主路径=MinerU（官方 MCP Server 打包为连接器制品，服务本体=公网 SaaS 栈与政务网栈各一套栈内工具容器）；**端侧 OCR 完全不做**（Q-OCR-1）。栈内工具容器的部署/观测登记属架构文档事（已同步：sync-design-scenario-2026-11.md——software-design.md §3.15 与 architecture.md §2 增补；观测口径细化列下轮设计轮待办），不设用户故事。「场景包」为插件运营简称，正文一律用标准词「插件」。
 
 #### US-CLI-77 文档解析连接器：安装、授权与栈内解析调用
 - **故事**：作为用户，我希望安装平台发布的文档解析连接器（官方文档解析 MCP Server 打包），让专家在会话中把扫描件/PDF 解析为结构化文本（Markdown/JSON），以便完成档案数字化等文档整理任务，且解析全程在栈内服务执行、文件不经过公网第三方。
@@ -2165,7 +2165,7 @@ flowchart TD
 
 ### 3.16 自定义模型与模型管理（US-CLI-90～93，2026-11-28）
 
-> 本组故事无源 REQ 映射；设计真源见 [byok-and-experience-redesign-2026-11.md](byok-and-experience-redesign-2026-11.md) §4、§5。
+> 本组故事无源 REQ 映射；设计真源见 [software-design.md](software-design.md)（BYOK 通道、`business_custom_model`/`business_byok_call_record` 与内核 `/v1/custom-models` 组登记）与 [client-ui.md](client-ui.md)（模型选择器与管理弹窗）。
 
 #### US-CLI-90 添加自定义模型
 
@@ -2193,7 +2193,7 @@ flowchart TD
 
 ### 3.17 设置中心与外壳（US-CLI-94～99，2026-11-28）
 
-> 本组故事无源 REQ 映射；设计真源见 [byok-and-experience-redesign-2026-11.md](byok-and-experience-redesign-2026-11.md) §6、§7、§9、§10。
+> 本组故事无源 REQ 映射；设计真源见 [client-ui.md](client-ui.md)（设置中心版式、账户浮窗与侧栏对齐、对话输入区、外壳分层）。
 
 #### US-CLI-94 设置中心导航与版式
 
@@ -2341,5 +2341,5 @@ flowchart TD
 | US-CLI-88 | —（2026-11-26 界面系统化整改） | P0 | MVP 必须（GA 前） | 界面状态、文案与缓存隔离纪律 |
 | US-CLI-89 | —（2026-11-26 界面系统化整改） | P0 | MVP 必须（GA 前） | 会话详情浮窗与行几何 |
 
-> 客户端共 89 条故事：P0×55、P1×31、P2×3。其中 US-CLI-01~52 对应源 REQ（REQ-MODEL-08、REQ-WORKSPACE-12 已于 2026-11-05 经用户评审采纳为正式需求）；US-CLI-53~71 为旧仓对照增补（19 条，无源 REQ 映射，2026-11-05 第二轮裁定合并，见 [README.md](README.md) §2.10/§5.3）；US-CLI-72~73 为完善增补（2 条，无源 REQ 映射，2026-11-06，见 [README.md](README.md) §2.11）；US-CLI-74~76 为第三轮增补（3 条，无源 REQ 映射，2026-11-10，见 [README.md](README.md) §2.12 与 [audit-us-2026-11.md](../reports/audit-us-2026-11.md)）；US-CLI-77~78 为第四轮增补（2 条，无源 REQ 映射，2026-11-13，见 [README.md](README.md) §2.13/§5.5）。
+> 客户端共 89 条故事：P0×55、P1×31、P2×3。其中 US-CLI-01~52 对应源 REQ（REQ-MODEL-08、REQ-WORKSPACE-12 已于 2026-11-05 经用户评审采纳为正式需求）；US-CLI-53~71 为旧仓对照增补（19 条，无源 REQ 映射，2026-11-05 第二轮裁定合并，见 [README.md](README.md) §2.10/§5.3）；US-CLI-72~73 为完善增补（2 条，无源 REQ 映射，2026-11-06，见 [README.md](README.md) §2.11）；US-CLI-74~76 为第三轮增补（3 条，无源 REQ 映射，2026-11-10，见 [README.md](README.md) §2.12 与 audit-us-2026-11.md）；US-CLI-77~78 为第四轮增补（2 条，无源 REQ 映射，2026-11-13，见 [README.md](README.md) §2.13/§5.5）。
 > 原 REQ 中不在本端主责的条目（组织管理、平台配置、上架、对账等）见 enterprise.md 与 platform.md 的覆盖率表；72 条 REQ 的全量双向映射见 [README.md](README.md)。

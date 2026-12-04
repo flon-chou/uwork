@@ -1,4 +1,4 @@
-.PHONY: bootstrap guardrails client-retirement client-ui-audit console-ui-audit terms doc-links dep-direction kernel-budget kernel-test kernel-lint client-check console-check cloud-test cloud-migrate cloud-db-reset cloud-commercial-reset check paths-check e2e-l1 e2e-l2 e2e-l4 e2e-l5 e2e-l6 e2e-l7 e2e-l3 e2e-l8 e2e-l9 e2e-l10 e2e-foundation foundation-check full-it poc-gateway
+.PHONY: bootstrap guardrails client-retirement client-ui-audit console-ui-audit terms doc-links doc-boundary dep-direction kernel-budget kernel-test kernel-lint client-check console-check cloud-test cloud-migrate cloud-db-reset cloud-commercial-reset check paths-check e2e-l1 e2e-l2 e2e-l4 e2e-l5 e2e-l6 e2e-l7 e2e-l3 e2e-l8 e2e-l9 e2e-l10 e2e-foundation foundation-check full-it poc-gateway
 
 bootstrap:
 	git config core.hooksPath scripts/hooks
@@ -93,13 +93,16 @@ client-ui-audit:
 console-ui-audit:
 	node scripts/console-dom-audit.js
 
-guardrails: terms doc-links dep-direction kernel-budget client-retirement
+guardrails: terms doc-links doc-boundary dep-direction kernel-budget client-retirement
 
 terms:
 	python3 scripts/guardrails/terms.py
 
 doc-links:
 	python3 scripts/guardrails/doc-links.py
+
+doc-boundary:
+	python3 scripts/guardrails/doc-boundary.py
 
 dep-direction:
 	python3 scripts/guardrails/dep-direction.py

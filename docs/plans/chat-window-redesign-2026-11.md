@@ -10,7 +10,7 @@
 
 **Tech Stack:** Python 3.12、AgentScope 2.0.12、FastAPI、SQLite、httpx；Electron 45、React 19、TypeScript 7、Vite、Ant Design 6.7.1、Ant Design X 2.10.0、`@ant-design/x-sdk@2.10.0`、`@ant-design/x-markdown@2.10.0`；Java 25、Spring Boot 4.1.2、MySQL、Flyway、Hutool。
 
-**Spec:** [聊天窗口重设计](../design/chat-window-redesign-2026-11.md)
+**Spec:** 聊天窗口重设计
 
 ## Global Constraints
 

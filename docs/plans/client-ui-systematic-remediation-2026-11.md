@@ -4,7 +4,7 @@
 > 状态＝**v1.3：2026-11-27 实施收口；自动化门、亮暗界面审计、真实内核帧看守与隔离 Electron 聊天冒烟通过。既有账号库七步真机走查仍受备份/重建前置条件阻断，未声明完成**。
 > 代码基线＝`main@45c18af`（客户端源码与 `7a64228` 相同；内核产品层 9,649/9,650）。
 > 来源＝2026-11-26 客户端界面全面审核，76 项清单见附录 A。审核项编号沿用审核清单；设置中心一组记 `E`，以免与任务号冲突。
-> 关联＝[client-ui.md](../design/client-ui.md) v1.8、[client.md](../design/client.md)、[software-design.md](../design/software-design.md)、[architecture.md](../design/architecture.md)、[glossary.md](../design/glossary.md)；验证报告＝[verify-client-ui-systematic-remediation-2026-11.md](../reports/verify-client-ui-systematic-remediation-2026-11.md)；前序计划＝[client-shell-chat-redesign-2026-11.md](client-shell-chat-redesign-2026-11.md)、[client-workspace-settings-center-2026-11.md](client-workspace-settings-center-2026-11.md)、[implementation-plan-2026-11.md](implementation-plan-2026-11.md)。
+> 关联＝[client-ui.md](../design/client-ui.md) v1.8、[client.md](../design/client.md)、[software-design.md](../design/software-design.md)、[architecture.md](../design/architecture.md)、[glossary.md](../design/glossary.md)；验证报告＝verify-client-ui-systematic-remediation-2026-11.md；前序计划＝[client-shell-chat-redesign-2026-11.md](client-shell-chat-redesign-2026-11.md)、[client-workspace-settings-center-2026-11.md](client-workspace-settings-center-2026-11.md)、[implementation-plan-2026-11.md](implementation-plan-2026-11.md)。
 
 **目标（Goal）：** 修完 2026-11-26 审核出的界面问题。修法上取消逐页打补丁，改为在边界契约、消息模型、数据层、文案、令牌、基础组件六个层面各建一套单源机制，并把「不能再犯」写成会红的守护测试。有三类问题经核实不是界面层能修的（工具确认、轮次消耗归因、知识库管线），本计划如实移交，不伪造入口。
 

@@ -8,7 +8,7 @@
 
 **Tech Stack:** TypeScript + React + Vite + Ant Design 6 + vitest（uwork-console）。
 
-**Spec:** [../design/byok-and-experience-redesign-2026-11.md](../design/byok-and-experience-redesign-2026-11.md)（§8、§11、§12）
+**Spec:** ../design/byok-and-experience-redesign-2026-11.md（§8、§11、§12）
 
 ## Global Constraints
 
@@ -498,7 +498,7 @@ Expected: PASS，`dist/` 不入库（照 `.gitignore` 现状）。
 `implementation-plan-2026-11.md` §3 表格之后加小节（§2 内核预算行已在 BYOK 计划的 T0 改写）：
 
 ```markdown
-### 体验整改轮（2026-11-28 用户逐项反馈，设计见 [byok-and-experience-redesign-2026-11.md](../design/byok-and-experience-redesign-2026-11.md)）
+### 体验整改轮（2026-11-28 用户逐项反馈，设计见 byok-and-experience-redesign-2026-11.md）
 
 三份计划按泳道并行，各自以自动化门与浏览器量测收口，不替代回归验收：
 

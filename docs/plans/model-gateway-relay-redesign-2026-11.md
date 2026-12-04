@@ -2,13 +2,13 @@
 
 > **For agentic workers:** 执行方式＝Qoder 新会话按任务顺序串行（中继链路互相牵连，不并行）；步骤用 checkbox（`- [x]`）跟踪。**开工前置：自定义模型整改的并行泳道全部合并 main，且 `make check` 基线绿。** 执行者对仓库零上下文：每个任务写明了文件、接口、测试代码与真实命令；「计划里的代码会被逐字转录」，不要临场改签名。
 
-**Goal:** 按 [设计稿](../design/model-gateway-relay-redesign-2026-11.md) 把网关中继链路按职责重切：用量归一点、失败分类＋退避＋渠道健康度、候选尝试环、重放 409 契约、指标与访问日志，并删除已退化的逐渠道透传白名单。
+**Goal:** 按 设计稿 把网关中继链路按职责重切：用量归一点、失败分类＋退避＋渠道健康度、候选尝试环、重放 409 契约、指标与访问日志，并删除已退化的逐渠道透传白名单。
 
 **Architecture:** 现有 `GatewayController.serve`＋`sendWithFailover` 里的解析与判定逻辑抽到六个只管一件事的组件，控制器只剩编排；响应侧仍逐帧原样中继；准入与结算不动。内核侧两处 `__init__` 各加一行关闭 SDK 自动重试。
 
 **Tech Stack:** Java 25、Spring Boot 4.1（MVC、actuator）、Micrometer、Jackson 3（`tools.jackson`）、JUnit 5＋AssertJ＋Mockito、MockMvc 集成测试直连真实 MySQL；内核 Python 3.12＋pytest。
 
-**Spec:** [docs/design/model-gateway-relay-redesign-2026-11.md](../design/model-gateway-relay-redesign-2026-11.md)；审计依据 [audit-model-gateway-design-2026-11.md](../reports/audit-model-gateway-design-2026-11.md)。
+**Spec:** docs/design/model-gateway-relay-redesign-2026-11.md；审计依据 audit-model-gateway-design-2026-11.md。
 
 ## Global Constraints
 

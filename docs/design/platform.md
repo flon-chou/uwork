@@ -1,6 +1,6 @@
 # UWork 平台端（管理端）详细需求（用户故事）
 
-> 文档角色：三端详细 PRD 之「平台端」（故事编号前缀 `US-PLT`）。面向平台运营（`platform_role='operator'`）的管理端：上架、专家发布、模型与定价、套餐、登录配置、审计报表、迁移工具、运营账号治理、平台服务配置。US-PLT-18 为 2026-11-06 完善增补（无源 REQ 映射，见 [refine-prd-2026-11.md](../reports/refine-prd-2026-11.md)）；US-PLT-19 为 2026-11-10 第三轮增补（邮件服务配置，OQ-08 专项裁定承载，见 [README.md](README.md) §5.4）。
+> 文档角色：三端详细 PRD 之「平台端」（故事编号前缀 `US-PLT`）。面向平台运营（`platform_role='operator'`）的管理端：上架、专家发布、模型与定价、套餐、登录配置、审计报表、迁移工具、运营账号治理、平台服务配置。US-PLT-18 为 2026-11-06 完善增补（无源 REQ 映射，见 refine-prd-2026-11.md）；US-PLT-19 为 2026-11-10 第三轮增补（邮件服务配置，OQ-08 专项裁定承载，见 [README.md](README.md) §5.4）。
 > 关联文档：[README.md](README.md)（总览与 REQ↔US 双向映射）｜需求总纲 [overview.md](overview.md)｜术语表 [glossary.md](glossary.md)｜`software-design.md`（各故事标注的 § 落点）。
 > 载体形态：管理控制台（`uwork-console/`，企业管理与平台运营共用一个前端包，业务与权限边界独立，企业功能尚未完整落地；antd 6 Web 应用（2026-11-20 Q-4 裁定，对齐客户端实装 6.7.1），架构 §3 资产表；平台运营入口保持内网/权限控制，不暴露公网）+ 云端管理域接口。全部变更类操作遵循「二次确认 + 写审计（操作人/对象/前后值）」模式（`system_audit_event`）。
 

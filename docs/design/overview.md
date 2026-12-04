@@ -1,6 +1,6 @@
 # 产品需求总纲（UWork）
 
-> 角色：需求总纲——产品定位、角色与权限模型、非目标、旧仓迁移专章、验收总则。**REQ 需求条目与验收判据的真源为三端用户故事 GWT**（[client.md](client.md) / [enterprise.md](enterprise.md) / [platform.md](platform.md)；REQ↔US 索引见 [README.md](README.md) §2，判据无删减经 [../reports/audit-prd-2026-11.md](../reports/audit-prd-2026-11.md) §4 逐域认证）。
+> 角色：需求总纲——产品定位、角色与权限模型、非目标、旧仓迁移专章、验收总则。**REQ 需求条目与验收判据的真源为三端用户故事 GWT**（[client.md](client.md) / [enterprise.md](enterprise.md) / [platform.md](platform.md)；REQ↔US 索引见 [README.md](README.md) §2，判据无删减经 ../reports/audit-prd-2026-11.md §4 逐域认证）。
 > 沿革：本文件原含 §3 功能全景与 §4 需求条目表（2026-11-04 重整产物），2026-11-10 经用户裁定删除（已被三端故事覆盖），同日由 `prd.md` 更名 `overview.md`（历史报告中的 prd.md 指本文件）；**§5~§7 编号保留不复用**（外部 § 引用稳定）。术语表见 [glossary.md](glossary.md)（唯一）。
 > 编号规则：`REQ-<域>-NN`（域=ACCOUNT/BILLING/WORKSPACE/MODEL/EXPERT/CAPABILITY/ADMIN/MIGRATION/QUALITY），编号不复用不重排。
 > 优先级：**P0=MVP 必须**；**P1=GA 后第一个版本**；**P2=演进位**（只留接口位不实现）。

@@ -2,7 +2,7 @@
 
 > 文档角色：三端详细 PRD 之「企业端」（故事编号前缀 `US-ENT`）。面向组织管理员与组织成员的组织能力。
 > 关联文档：[README.md](README.md)（总览与 REQ↔US 双向映射）｜需求总纲 [overview.md](overview.md)｜术语表 [glossary.md](glossary.md)｜`software-design.md`（各故事标注的 § 落点）。
-> 端名说明：源 overview.md 中 REQ-ADMIN-06（组织策略）与 REQ-ADMIN-07（组织转让与解散）由**组织管理员**使用，属本端；REQ-ADMIN-01~05/08 中平台运营使用的部分属平台端（platform.md）。ADMIN 域编号沿用不迁移，按「使用角色」分端。US-ENT-15~16 为 2026-11-06 完善增补（无源 REQ 映射，见 [refine-prd-2026-11.md](../reports/refine-prd-2026-11.md)）；US-ENT-17 为 2026-11-10 第三轮增补（成员角色变更，见 §3.2，裁定记录见 [README.md](README.md) §5.4 与 [audit-us-2026-11.md](../reports/audit-us-2026-11.md) §3）。
+> 端名说明：源 overview.md 中 REQ-ADMIN-06（组织策略）与 REQ-ADMIN-07（组织转让与解散）由**组织管理员**使用，属本端；REQ-ADMIN-01~05/08 中平台运营使用的部分属平台端（platform.md）。ADMIN 域编号沿用不迁移，按「使用角色」分端。US-ENT-15~16 为 2026-11-06 完善增补（无源 REQ 映射，见 refine-prd-2026-11.md）；US-ENT-17 为 2026-11-10 第三轮增补（成员角色变更，见 §3.2，裁定记录见 [README.md](README.md) §5.4 与 audit-us-2026-11.md §3）。
 > 载体形态：组织管理页面统一由 **uwork-console 企业管理入口**承载，与平台运营共用一个前端包，业务与权限边界独立；后端为**云端组织域接口**（`/api/v1/organizations/**`）。成员接受邀请、自助退出与本地空间操作保留在客户端；每个故事标注载体。企业管理功能按阶段 4 计划落地，不另建前端包。
 
 ---
@@ -419,7 +419,7 @@ owner 发起转让给同组织 active 成员 → 双方确认 → 写审计 → 
 
 ### 3.5 组织入驻与组织套餐（US-ENT-15~16，2026-11-06 完善增补）
 
-> 本组 2 条故事无源 REQ 映射：审核发现组织实体仅经运营迁入路径（US-PLT-12）创建，非迁入企业无自助入驻路径；组织套餐的购买主体与席位变更流程亦无承载（`business_subscription.auto_renew/past_due` 已登记无故事）。来源与论证见 [refine-prd-2026-11.md](../reports/refine-prd-2026-11.md) F-1/F-2。后续设计与测试以 US 编号追溯。
+> 本组 2 条故事无源 REQ 映射：审核发现组织实体仅经运营迁入路径（US-PLT-12）创建，非迁入企业无自助入驻路径；组织套餐的购买主体与席位变更流程亦无承载（`business_subscription.auto_renew/past_due` 已登记无故事）。来源与论证见 refine-prd-2026-11.md F-1/F-2。后续设计与测试以 US 编号追溯。
 
 #### US-ENT-15 组织开通与入驻（含认证信息登记）
 - **故事**：作为已验证邮箱的个人账号用户，我希望选择固定席位组织套餐并完成支付开通组织，以便以组织形态管理成员、额度与策略。

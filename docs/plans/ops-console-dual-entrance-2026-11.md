@@ -1,6 +1,6 @@
 # 运营端双入口与运营账号管理整改计划 v2（2026-11）
 
-> 状态=已实施并并入 main（2026-11-23；分支 `feat/ops-dual-entrance` 经不快进合并为 `b925445`，合并后 main 的树与已验证的分支 HEAD `aede22d` 一致；dev 库重建、真机浏览器走查仍待执行。执行审核与计划—代码偏差处置见 §10，验证证据见 [verify-ops-console-dual-entrance-2026-11.md](../reports/verify-ops-console-dual-entrance-2026-11.md)） ｜ v1=双入口＋脚本 bootstrap（已废）；v2 按用户细化要求重写：**数据库 Flyway 迁移化、去「体验套餐」种子、种子化超管运营账号、任务细化到文件级**
+> 状态=已实施并并入 main（2026-11-23；分支 `feat/ops-dual-entrance` 经不快进合并为 `b925445`，合并后 main 的树与已验证的分支 HEAD `aede22d` 一致；dev 库重建、真机浏览器走查仍待执行。执行审核与计划—代码偏差处置见 §10，验证证据见 verify-ops-console-dual-entrance-2026-11.md） ｜ v1=双入口＋脚本 bootstrap（已废）；v2 按用户细化要求重写：**数据库 Flyway 迁移化、去「体验套餐」种子、种子化超管运营账号、任务细化到文件级**
 > 裁定链=2026-11-23 ①前后端双入口＋管理端改密/授权能力 ②DB 去脏种子＋Flyway＋超管初始化数据
 > 关联=[software-design.md §2.7.1/§7.8/§7.10](../design/software-design.md)、[console-ui.md §2/§5.1/§5.2](../design/console-ui.md)
 

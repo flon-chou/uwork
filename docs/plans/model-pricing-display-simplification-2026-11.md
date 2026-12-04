@@ -8,7 +8,7 @@
 
 **Tech Stack:** Java 25 / Spring Boot / Flyway / Maven；Python 3.12 / uv / AgentScope 2.0.12；TypeScript / React / Vite / Ant Design / Vitest。
 
-**Spec:** [docs/design/model-pricing-display-simplification-2026-11.md](../design/model-pricing-display-simplification-2026-11.md)
+**Spec:** docs/design/model-pricing-display-simplification-2026-11.md
 
 ## Global Constraints
 

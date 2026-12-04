@@ -11,7 +11,8 @@
 import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Dropdown, Tooltip, message } from "antd";
 import {
-  CodeOutlined, EditOutlined, ExportOutlined, EyeOutlined, MoreOutlined, ProfileOutlined,
+  CodeOutlined, EditOutlined, ExportOutlined, EyeOutlined, FolderOpenOutlined, MoreOutlined,
+  ProfileOutlined,
 } from "@ant-design/icons";
 import type { AttachmentView } from "../api";
 import { AttachmentEditor } from "./AttachmentEditor";
@@ -36,6 +37,10 @@ interface PanelBridge {
   openSystem?: (attachmentId: string) => Promise<{
     status: number;
     body?: { ok?: boolean; detail?: unknown };
+  }>;
+  showInFolder?: (attachmentId: string) => Promise<{
+    status: number;
+    body?: { ok?: boolean; code?: string; detail?: unknown };
   }>;
   editContent?: (attachmentId: string) => Promise<{
     status: number;
@@ -161,6 +166,18 @@ export function AttachmentPanel({ attachment }: AttachmentPanelProps) {
     });
   };
 
+  const showInFolder = (): void => {
+    void attachmentBridge()?.showInFolder?.(attachment.attachment_id).then((result) => {
+      if (result === undefined) {
+        void message.error("在访达中显示不可用");
+        return;
+      }
+      if (result.status !== 200) {
+        void message.error(errorTextOf(result.body));
+      }
+    });
+  };
+
   const copyFileName = (): void => {
     if (typeof navigator !== "undefined" && navigator.clipboard !== undefined) {
       void navigator.clipboard.writeText(attachment.name).then(
@@ -183,10 +200,16 @@ export function AttachmentPanel({ attachment }: AttachmentPanelProps) {
     },
   };
 
-  // 「在访达中显示」需 main 新增 showInFolder IPC，属本泳道越界面，暂以「系统默认应用」单项承载
+  // 打开方式下拉（参考图4 形态）：系统默认应用＋在访达中显示（复用 system_open 授权）
   const systemMenu = {
-    items: [{ key: "system-default", label: "系统默认应用", icon: <ExportOutlined /> }],
-    onClick: () => openSystem(),
+    items: [
+      { key: "system-default", label: "系统默认应用", icon: <ExportOutlined /> },
+      { key: "show-in-folder", label: "在访达中显示", icon: <FolderOpenOutlined /> },
+    ],
+    onClick: ({ key }: { key: string }) => {
+      if (key === "system-default") openSystem();
+      if (key === "show-in-folder") showInFolder();
+    },
   };
 
   const contentNode = ((): ReactNode => {

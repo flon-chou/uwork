@@ -2,8 +2,8 @@
 // SKILL.md 全文含 frontmatter 即事实源；显式保存＋脏标记；「更新技能」复用 EditInfoModal；
 // published 进入须先生成草稿基线（revert）；发布＝版本号＋changelog→draft/publish（二次确认展示
 // 扫描/签名闸与版本不可变影响）。
-// 预览（2026-12-04 T2-1）：react-markdown＋remark-gfm 渲染正文，原文 HTML 按文本展示、不注入；
-// frontmatter 经 parseFrontmatterBlocks 分离为元信息卡。
+// 预览（2026-12-04 T2-1/T1-3）：共用 MarketMarkdown（react-markdown＋remark-gfm 渲染正文，
+// 原文 HTML 按文本展示、不注入；frontmatter 分离为元信息卡）。
 // 版式（2026-12-04 T2-2）：单一描边工作面，顶栏/主体/底栏以分隔线分区；返回入口与状态位全页唯一。
 
 import {
@@ -39,9 +39,7 @@ import {
 } from 'antd';
 import type {DataNode} from 'antd/es/tree';
 import {useQuery} from '@tanstack/react-query';
-import {Fragment, useEffect, useMemo, useState, type CSSProperties} from 'react';
-import ReactMarkdown, {type Components} from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import {useEffect, useMemo, useState, type CSSProperties} from 'react';
 import {useNavigate, useParams} from 'react-router';
 import {
   capabilityErrorText,
@@ -63,45 +61,12 @@ import SimpleCodeEditor from '@/components/SimpleCodeEditor';
 import StatusTag from '@/components/StatusTag';
 import {useThemeMode} from '@/theme/ThemeProvider';
 import EditInfoModal from './EditInfoModal';
-import {parseFrontmatterBlocks} from './skillParser';
+import MarketMarkdown from './MarketMarkdown';
 import '@/theme/market.css';
 
 type PreviewMode = 'edit' | 'preview';
 /** 文件夹上传剔除的打包噪声（与 zip 导入/插件目录同口径）。 */
 const PACK_NOISE = new Set(['.DS_Store', 'Thumbs.db', '__MACOSX']);
-
-/** 预览链接口径：仅放行 http(s)、站内绝对路径与页内锚点；其余协议一律降级为纯文本。 */
-const SAFE_LINK = /^(https?:\/\/|\/|#)/i;
-
-function safeUrlTransform(url: string): string {
-  return SAFE_LINK.test(url) ? url : '';
-}
-
-/** 链接降级：无 href（被 protocol 过滤）时不渲染可点击锚点。 */
-const markdownComponents: Components = {
-  a({href, children}) {
-    return href ? (
-      <a href={href} target="_blank" rel="noreferrer">
-        {children}
-      </a>
-    ) : (
-      <span>{children}</span>
-    );
-  },
-};
-
-/** frontmatter 常用键的中文标签（未登记键按原文展示）。 */
-const META_LABELS: Record<string, string> = {
-  name: '名称',
-  'display-name': '展示名称',
-  displayName: '展示名称',
-  description: '描述',
-  tags: '标签',
-  keywords: '关键词',
-  license: '许可',
-  version: '版本',
-  author: '作者',
-};
 
 function errorText(cause: unknown, fallback: string): string {
   return cause instanceof ApiRequestError
@@ -626,7 +591,7 @@ export default function SkillEditorPage() {
                     )}
                     {isMarkdown && previewMode === 'preview' && (
                       <div className="mk-editor-pane mk-editor-preview">
-                        <MarkdownPreview source={editorValue} />
+                        <MarketMarkdown source={editorValue} />
                       </div>
                     )}
                   </>
@@ -757,64 +722,6 @@ export default function SkillEditorPage() {
         }}
         onCancel={() => setPendingPublish(null)}
       />
-    </div>
-  );
-}
-
-/** frontmatter 元信息卡：展示顶层字段（tags/keywords 以 chips 呈现），样式走 market token。 */
-function FrontmatterMeta({fields}: {fields: Record<string, string>}) {
-  return (
-    <section className="mk-md-meta" aria-label="元信息">
-      <div className="mk-md-meta-head">元信息</div>
-      <dl className="mk-md-meta-grid">
-        {Object.entries(fields).map(([key, value]) => (
-          <Fragment key={key}>
-            <dt className="mk-md-meta-key">{META_LABELS[key] ?? key}</dt>
-            <dd className="mk-md-meta-value">
-              {key === 'tags' || key === 'keywords' ? (
-                <span className="mk-md-meta-chips">
-                  {splitMetaTags(value).map(tag => (
-                    <span key={tag} className="mk-md-tag">{tag}</span>
-                  ))}
-                </span>
-              ) : (
-                value
-              )}
-            </dd>
-          </Fragment>
-        ))}
-      </dl>
-    </section>
-  );
-}
-
-/** tags 值三种写法兼容：[a, b] / a, b / 单值（与 skillParser 同口径）。 */
-function splitMetaTags(value: string): string[] {
-  return value
-    .trim()
-    .replace(/^\[|\]$/g, '')
-    .split(',')
-    .map(tag => tag.trim().replace(/^['"]|['"]$/g, ''))
-    .filter(tag => tag.length > 0);
-}
-
-/** Markdown 预览：frontmatter 元信息卡＋react-markdown 正文；原文 HTML 由渲染器按文本输出。 */
-function MarkdownPreview({source}: {source: string}) {
-  const {topLevel, body} = useMemo(() => parseFrontmatterBlocks(source), [source]);
-  const fields = Object.keys(topLevel).length > 0 ? topLevel : null;
-  return (
-    <div className="mk-md">
-      {fields && <FrontmatterMeta fields={fields} />}
-      {body.trim() ? (
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm]}
-          urlTransform={safeUrlTransform}
-          components={markdownComponents}>
-          {body}
-        </ReactMarkdown>
-      ) : (
-        <Empty description="暂无内容" />
-      )}
     </div>
   );
 }

@@ -127,6 +127,30 @@ export function retireCapability(capabilityId: string): Promise<Capability> {
   return request(`/api/v1/admin/capabilities/${capabilityId}/retire`, {method: 'POST'});
 }
 
+// ---- 版本入口内容读（§3.17 C1，2026-12-04）：固定入口文件，不接受 path 参数（D3） ----
+
+/** 版本入口内容（skill→SKILL.md、connector→connector.json、plugin→plugin.json）。 */
+export interface CapabilityVersionContent {
+  capability_id: string;
+  version: string;
+  kind: CapabilityKind;
+  entry_file: string;
+  content: string;
+  /** 入口文件完整字节数；content 为不超过 256KB 的 UTF-8 前缀。 */
+  size: number;
+  /** 超上限截断标记（仅前缀返回）。 */
+  truncated: boolean;
+}
+
+export function readVersionContent(
+  capabilityId: string,
+  version: string,
+): Promise<CapabilityVersionContent> {
+  return request(
+    `/api/v1/admin/capabilities/${encodeURIComponent(capabilityId)}/versions/${encodeURIComponent(version)}/content`,
+  );
+}
+
 /** 能力删除结果（§3.17 DELETE，D3）：行/版本/制品清除；warnings 为制品或工作区清理失败项。 */
 export interface CapabilityDeleteResult {
   capability_id: string;

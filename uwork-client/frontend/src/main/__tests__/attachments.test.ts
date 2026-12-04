@@ -145,6 +145,7 @@ import {
   registerPreviewScheme,
   registerPreviewStream,
 } from "../attachments";
+import { toolResultTextOf } from "../chat-event-projection";
 import "../../preload";
 
 function response(status: number, body: Record<string, unknown> = {}): Response {
@@ -657,16 +658,16 @@ describe("grant 与预览", () => {
     });
   });
 
-  it("ask_required 先返回确认意图，不签发 grant", async () => {
+  it("denied 附件预览硬拒绝：403 且不签发 grant", async () => {
     kernelRoute((url, method) => {
       if (method === "POST" && url.endsWith("/validate")) {
         return response(200, {
           attachment: {
-            attachment_id: "att-4",
-            name: "outside.pem.txt",
+            attachment_id: "att-deny",
+            name: "secret.pem",
             size: 4,
             mime: "text/plain",
-            status: "ask_required",
+            status: "denied",
           },
         });
       }
@@ -674,25 +675,19 @@ describe("grant 与预览", () => {
     });
     await setDraftOwner();
 
-    const result = await invoke("attachments:preview", "att-4");
+    const result = await invoke("attachments:preview", "att-deny");
 
-    expect(result.body.requires_confirm).toBe(true);
-    expect(result.body.attachment).toEqual({
-      attachment_id: "att-4",
-      name: "outside.pem.txt",
-      size: 4,
-      mime: "text/plain",
-      status: "ask_required",
-    });
+    expect(result.status).toBe(403);
+    expect(result.body.detail).toMatchObject({ code: "ATTACHMENT_DENIED" });
     expect(kernelCalls().filter(([, , body]) => "nonce" in body)).toHaveLength(0);
   });
 
-  it("preview grant 流程：确认意图 → issue+consume → 协议面 resolve 取流；nonce 不出 main", async () => {
+  it("上传即同意：预览直接 issue+consume 取流；nonce 不出 main", async () => {
     const issuedNonces: string[] = [];
     kernelRoute((url, method, body) => {
       if (method === "POST" && url.endsWith("/validate")) {
         return response(200, {
-          attachment: { attachment_id: "att-5", name: "doc.md", size: 5, mime: "text/markdown", status: "ask_required" },
+          attachment: { attachment_id: "att-5", name: "doc.md", size: 5, mime: "text/markdown", status: "ready" },
         });
       }
       if (method === "POST" && url.endsWith("/grants")) {
@@ -714,11 +709,10 @@ describe("grant 与预览", () => {
     });
     await setDraftOwner();
 
-    const ask = await invoke("attachments:preview", "att-5");
-    expect(ask.body.requires_confirm).toBe(true);
-    const confirmed = await invoke("attachments:confirmPreview", "att-5");
+    const confirmed = await invoke("attachments:preview", "att-5");
 
     expect(confirmed.body.ok).toBe(true);
+    expect(confirmed.body.requires_confirm).toBeUndefined();
     expect(confirmed.body.preview_kind).toBe("markdown");
     const url = String(confirmed.body.preview_url);
     expect(url.startsWith("uwork-preview://attachment/att-5?session=")).toBe(true);
@@ -808,7 +802,7 @@ describe("grant 与预览", () => {
     });
     await setDraftOwner();
 
-    const result = await invoke("attachments:confirmPreview", "att-6");
+    const result = await invoke("attachments:preview", "att-6");
     expect(result.body.ok).toBe(false);
     expect(result.body.code).toBe("ATTACHMENT_GRANT_REPLAY");
   });
@@ -828,7 +822,7 @@ describe("grant 与预览", () => {
       return undefined;
     });
     await setDraftOwner();
-    const opened = await invoke("attachments:confirmPreview", "att-7");
+    const opened = await invoke("attachments:preview", "att-7");
     const fetched = await previewFetch(String(opened.body.preview_url));
     expect(fetched.status).toBe(403);
     expect(await fetched.text()).not.toContain("/tmp/");
@@ -851,7 +845,7 @@ describe("grant 与预览", () => {
       return undefined;
     });
     await setDraftOwner();
-    const opened = await invoke("attachments:confirmPreview", "att-12");
+    const opened = await invoke("attachments:preview", "att-12");
     const url = String(opened.body.preview_url);
 
     const forbidden = await previewFetch(url);
@@ -912,7 +906,7 @@ describe("grant 与预览", () => {
       return undefined;
     });
     await setDraftOwner();
-    const opened = await invoke("attachments:confirmPreview", "att-10");
+    const opened = await invoke("attachments:preview", "att-10");
     const url = String(opened.body.preview_url);
     expect((await previewFetch(url)).status).toBe(200);
 
@@ -943,7 +937,7 @@ describe("grant 与预览", () => {
     });
     await setDraftOwner();
     const baseline = nonceCallCount();
-    const result = await invoke("attachments:confirmPreview", "att-11");
+    const result = await invoke("attachments:preview", "att-11");
 
     expect(result.status).toBe(422);
     expect(result.body.detail).toMatchObject({ code: "ATTACHMENT_PREVIEW_UNSUPPORTED" });
@@ -980,7 +974,7 @@ describe("预览联网（preview_network）", () => {
       return undefined;
     });
     await setDraftOwner();
-    const opened = await invoke("attachments:confirmPreview", "att-net");
+    const opened = await invoke("attachments:preview", "att-net");
     expect(opened.body.ok).toBe(true);
     return { sessionId: String(opened.body.preview_session_id), baseline: nonceCallCount() };
   }
@@ -1271,32 +1265,10 @@ describe("系统打开（system_open）", () => {
     });
   }
 
-  it("ask_required 先返回确认意图，不触发 shell", async () => {
-    kernelRoute((url, method) => {
-      if (method === "POST" && url.endsWith("/validate")) {
-        return response(200, {
-          attachment: {
-            attachment_id: "att-9",
-            name: "report.pdf",
-            size: 99,
-            mime: "application/pdf",
-            status: "ask_required",
-          },
-        });
-      }
-      return undefined;
-    });
-    await setDraftOwner();
-    const result = await invoke("attachments:openSystem", "att-9");
-    expect(result.body.requires_confirm).toBe(true);
-    expect(mocks.openPath).not.toHaveBeenCalled();
-    expect(kernelCalls().filter(([, , body]) => "operation" in body)).toHaveLength(0);
-  });
-
-  it("confirmSystemOpen：consume exact path grant 后 shell.openPath；路径不出 main", async () => {
+  it("上传即同意：consume exact path grant 后 shell.openPath；路径不出 main", async () => {
     stubSystemOpen(response(200, { path: "/tmp/secret-report.pdf", mime: "application/pdf" }));
     await setDraftOwner();
-    const result = await invoke("attachments:confirmSystemOpen", "att-9");
+    const result = await invoke("attachments:openSystem", "att-9");
 
     expect(result.body.ok).toBe(true);
     expect(JSON.stringify(result)).not.toContain("/tmp/secret-report.pdf");
@@ -1324,7 +1296,7 @@ describe("系统打开（system_open）", () => {
   it("resolve 失败不打开文件", async () => {
     stubSystemOpen(response(409, { detail: { code: "ATTACHMENT_STALE" } }));
     await setDraftOwner();
-    const result = await invoke("attachments:confirmSystemOpen", "att-9");
+    const result = await invoke("attachments:openSystem", "att-9");
     expect(result.body.ok).toBeFalsy();
     expect(mocks.openPath).not.toHaveBeenCalled();
   });
@@ -1332,12 +1304,12 @@ describe("系统打开（system_open）", () => {
   it("跨账号/授权失效（resolve 403/404）拒绝打开且不泄露 exact path", async () => {
     stubSystemOpen(response(403, { detail: { code: "ACCOUNT_MISMATCH" }, path: "/tmp/secret-report.pdf" }));
     await setDraftOwner();
-    const forbidden = await invoke("attachments:confirmSystemOpen", "att-9");
+    const forbidden = await invoke("attachments:openSystem", "att-9");
     expect(forbidden.body.ok).toBeFalsy();
     expect(JSON.stringify(forbidden)).not.toContain("/tmp/secret-report.pdf");
     expect(mocks.openPath).not.toHaveBeenCalled();
     stubSystemOpen(response(404, { detail: { code: "ATTACHMENT_NOT_FOUND" }, path: "/tmp/secret-report.pdf" }));
-    const missing = await invoke("attachments:confirmSystemOpen", "att-9");
+    const missing = await invoke("attachments:openSystem", "att-9");
     expect(missing.body.ok).toBeFalsy();
     expect(JSON.stringify(missing)).not.toContain("/tmp/secret-report.pdf");
     expect(mocks.openPath).not.toHaveBeenCalled();
@@ -1477,39 +1449,106 @@ describe("owner cleanup 与外链", () => {
     expect(JSON.stringify(result)).not.toContain("/tmp/c-secret.txt");
   });
 
-  it("confirmAdd：attachment_add grant 消费后刷新列表；add 不扩大模型读取授权", async () => {
-    kernelRoute((url, method) => {
-      if (method === "POST" && url === "/v1/chat/attachments/att-add/grants") {
-        expect((kernelCalls().at(-1)?.[2] as Record<string, unknown>).operation).toBe("attachment_add");
-        return response(200, { grant_id: "g-add" });
+  // chat:openExternal 白名单测试随注册位迁入 chat 域（Task 10：main/chat.ts）；
+  // attachments.ts 不再注册该通道，避免二次 ipcMain.handle 抛错。
+});
+
+describe("编辑内容通道（edit grant）", () => {
+  function stubEditContent(): { putBodies: Array<Record<string, unknown>> } {
+    const putBodies: Array<Record<string, unknown>> = [];
+    kernelRoute((url, method, body) => {
+      if (method === "POST" && url === "/v1/chat/attachments/att-e/grants") {
+        expect(body.operation).toBe("edit");
+        return response(200, { grant_id: "g-edit" });
       }
       if (method === "POST" && url.endsWith("/grants/consume")) return response(200, { ok: true });
-      if (method === "GET" && url === "/v1/chat/owners/draft/draft-1/attachments") {
-        return response(200, {
-          attachments: [
-            {
-              attachment_id: "att-add",
-              name: "add.md",
-              size: 2,
-              mime: "text/markdown",
-              status: "ready",
-            },
-          ],
-        });
+      if (method === "GET" && url.startsWith("/v1/chat/attachments/att-e/content?")) {
+        return response(200, { content: "# 正文", mime: "text/markdown", size: 5, file_identity: "id-1" });
+      }
+      if (method === "PUT" && url === "/v1/chat/attachments/att-e/content") {
+        putBodies.push(body);
+        if (body.base_identity === "id-1") return response(200, { size: 7, file_identity: "id-2" });
+        return response(409, { detail: { code: "ATTACHMENT_EDIT_CONFLICT", message: "文件已被外部改动" } });
       }
       return undefined;
     });
+    return { putBodies };
+  }
+
+  it("editContent：issue+consume edit grant 后读全文；nonce 与 grant 凭据不出 IPC", async () => {
+    stubEditContent();
     await setDraftOwner();
-    const result = await invoke("attachments:confirmAdd", "att-add");
-    expect(result.body.ok).toBe(true);
-    expect(result.body.attachments).toEqual([
-      { attachment_id: "att-add", name: "add.md", size: 2, mime: "text/markdown", status: "ready" },
-    ]);
-    expect(mocks.webSend).toHaveBeenCalledWith("attachments:changed", expect.anything());
+
+    const result = await invoke("attachments:editContent", "att-e");
+
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({
+      content: "# 正文", mime: "text/markdown", size: 5, file_identity: "id-1",
+    });
+    expect(JSON.stringify(result)).not.toContain("nonce");
+    expect(JSON.stringify(result)).not.toContain("grant_id");
+    const getCall = kernelCalls().find(([url]) => url.startsWith("/v1/chat/attachments/att-e/content?"));
+    expect(getCall?.[0]).toContain("grant_id=g-edit");
+    expect(getCall?.[0]).toContain("nonce=");
   });
 
-  // chat:openExternal 白名单测试随注册位迁入 chat 域（Task 10：main/chat.ts）；
-  // attachments.ts 不再注册该通道，避免二次 ipcMain.handle 抛错。
+  it("saveContent：PUT 携带已消费 edit grant 与 base_identity；成功后需重新进入编辑", async () => {
+    const { putBodies } = stubEditContent();
+    await setDraftOwner();
+    const issued = await invoke("attachments:editContent", "att-e");
+    const contentUrl = String(
+      kernelCalls().find(([url]) => url.startsWith("/v1/chat/attachments/att-e/content?"))?.[0],
+    );
+    const grantNonce = new URL(contentUrl, "http://placeholder").searchParams.get("nonce");
+
+    const saved = await invoke("attachments:saveContent", "att-e", "# 新正文", "id-1");
+
+    expect(saved.status).toBe(200);
+    expect(saved.body).toMatchObject({ ok: true, size: 7, file_identity: "id-2" });
+    expect(putBodies).toHaveLength(1);
+    expect(putBodies[0]).toMatchObject({
+      grant_id: "g-edit",
+      nonce: grantNonce,
+      content: "# 新正文",
+      base_identity: "id-1",
+    });
+    expect(JSON.stringify(issued)).not.toContain(String(grantNonce));
+
+    const again = await invoke("attachments:saveContent", "att-e", "# 再改", "id-2");
+    expect(again.status).toBe(409);
+    expect(putBodies).toHaveLength(1);
+  });
+
+  it("文件被外部改动：PUT 409 透出 ATTACHMENT_EDIT_CONFLICT，不静默覆盖", async () => {
+    stubEditContent();
+    await setDraftOwner();
+    await invoke("attachments:editContent", "att-e");
+
+    const conflicted = await invoke("attachments:saveContent", "att-e", "# 新正文", "stale-id");
+
+    expect(conflicted.status).toBe(409);
+    expect(conflicted.body.code).toBe("ATTACHMENT_EDIT_CONFLICT");
+  });
+
+  it("切 owner 后编辑授权作废", async () => {
+    const { putBodies } = stubEditContent();
+    await setDraftOwner();
+    await invoke("attachments:editContent", "att-e");
+    await invoke("attachments:clearOwner");
+
+    const result = await invoke("attachments:saveContent", "att-e", "# 新正文", "id-1");
+
+    expect(result.status).toBe(409);
+    expect(putBodies).toHaveLength(0);
+  });
+});
+
+describe("工具结果全文（显示披露）", () => {
+  it("toolResultTextOf 回传全文不截断", () => {
+    const big = "x".repeat(20000);
+    expect(toolResultTextOf(big)).toBe(big);
+    expect(toolResultTextOf([{ type: "text", text: big }])).toBe(big);
+  });
 });
 
 describe("preload 桥", () => {
@@ -1523,9 +1562,7 @@ describe("preload 桥", () => {
         "cleanupOwner",
         "clearOwner",
         "closePreview",
-        "confirmAdd",
-        "confirmPreview",
-        "confirmSystemOpen",
+        "editContent",
         "grantPreviewNetwork",
         "list",
         "onChanged",
@@ -1533,6 +1570,7 @@ describe("preload 桥", () => {
         "pick",
         "preview",
         "remove",
+        "saveContent",
         "setOwner",
         "validate",
       ].sort(),

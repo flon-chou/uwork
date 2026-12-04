@@ -311,7 +311,7 @@ function notifyChanged(): void {
 // —— 单次 grant：main 生成高熵 nonce（仅本次操作内存）→ issue → 原子 consume ——
 
 interface GrantRequest {
-  operation: "attachment_add" | "preview" | "system_open" | "preview_network";
+  operation: "preview" | "system_open" | "preview_network" | "edit";
   preview_session_id?: string;
   target_url?: string;
 }
@@ -321,6 +321,9 @@ interface GrantOutcome {
   status: number;
   code?: string;
   body: Record<string, unknown>;
+  /** 成功签发并消费的凭据（仅 main 内部复用：edit 内容通道读取/写回同一授权）。 */
+  grantId?: string;
+  nonce?: string;
 }
 
 async function runGrant(attachmentId: string, request: GrantRequest): Promise<GrantOutcome> {
@@ -354,7 +357,7 @@ async function runGrant(attachmentId: string, request: GrantRequest): Promise<Gr
   if (consumed.status !== 200) {
     return { ok: false, status: consumed.status, code: detailCode(consumed.body), body: consumed.body };
   }
-  return { ok: true, status: 200, body: consumed.body };
+  return { ok: true, status: 200, body: consumed.body, grantId, nonce };
 }
 
 // —— 路径归一与登记（main realpath+lstat；目录/symlink→目录提示 directory_detected）——
@@ -571,28 +574,7 @@ async function cleanupOwner(): Promise<IpcResult> {
   return projectAttachmentPayload(res);
 }
 
-// —— attachment_add 确认：issue+consume 后附件转 ready（模型读取授权不扩大）——
-
-async function confirmAdd(attachmentId: unknown): Promise<IpcResult> {
-  if (typeof attachmentId !== "string" || attachmentId.length === 0) {
-    return { status: 422, body: { detail: "缺少 attachment_id" } };
-  }
-  const outcome = await runGrant(attachmentId, { operation: "attachment_add" });
-  if (!outcome.ok) {
-    return { status: outcome.status, body: { ok: false, code: outcome.code, detail: "附件添加确认失败" } };
-  }
-  const list = await listAttachments();
-  notifyChanged();
-  return {
-    status: 200,
-    body: {
-      ok: true,
-      attachments: (list.body as { attachments?: unknown }).attachments ?? [],
-    },
-  };
-}
-
-// —— 预览：ask_required 先返回确认意图；确认后 issue+consume preview 写同一行 ——
+// —— 预览与系统打开：上传即同意（无询问），身份校验后 issue+consume 单次 grant ——
 
 type PreviewKind = "image" | "text" | "markdown" | "pdf" | "html" | "other";
 
@@ -653,10 +635,6 @@ async function checkBeforeSensitiveOp(attachmentId: unknown): Promise<
   const attachment = (checked.body.attachment ?? {}) as Record<string, unknown>;
   const status = typeof attachment.status === "string" ? attachment.status : "";
   const mime = typeof attachment.mime === "string" ? attachment.mime : "";
-  if (status === "ask_required") {
-    // ask_required 只返回确认意图，不签发 grant（确认经 confirm* 入口）
-    return { kind: "result", result: { status: 200, body: { requires_confirm: true, attachment } } };
-  }
   if (status === "denied") {
     return {
       kind: "result",
@@ -675,32 +653,12 @@ async function preview(attachmentId: unknown): Promise<IpcResult> {
   return await openPreview(checked.attachmentId, checked.mime);
 }
 
-async function confirmPreview(attachmentId: unknown): Promise<IpcResult> {
-  // 用户已确认：不再询问；仍取 mime 决定内置/沙箱窗口（校验失败透传内核错误）
-  if (typeof attachmentId !== "string" || attachmentId.length === 0) {
-    return { status: 422, body: { detail: "缺少 attachment_id" } };
-  }
-  const checked = await validateOne(attachmentId);
-  if (checked.status !== 200) return checked;
-  const attachment = (checked.body.attachment ?? {}) as Record<string, unknown>;
-  const mime = typeof attachment.mime === "string" ? attachment.mime : "";
-  return await openPreview(attachmentId, mime);
-}
+// —— 系统打开：身份校验后 consume exact path grant → shell.openPath；路径不过 renderer ——
 
-// —— 系统打开：consume exact path grant → shell.openPath；路径不过 renderer ——
-
-async function systemOpen(attachmentId: unknown, skipAskCheck: boolean): Promise<IpcResult> {
-  let id: string;
-  if (skipAskCheck) {
-    if (typeof attachmentId !== "string" || attachmentId.length === 0) {
-      return { status: 422, body: { detail: "缺少 attachment_id" } };
-    }
-    id = attachmentId;
-  } else {
-    const checked = await checkBeforeSensitiveOp(attachmentId);
-    if (checked.kind === "result") return checked.result;
-    id = checked.attachmentId;
-  }
+async function systemOpen(attachmentId: unknown): Promise<IpcResult> {
+  const checked = await checkBeforeSensitiveOp(attachmentId);
+  if (checked.kind === "result") return checked.result;
+  const id = checked.attachmentId;
   // 内核契约（T20 归一）：system_open grant 必须 issue→consume（exact path 在消费前定），
   // system-open/resolve 只校验 consumed 行并返回 main 专用 exact path（不重复消费）
   const outcome = await runGrant(id, { operation: "system_open" });
@@ -720,6 +678,89 @@ async function systemOpen(attachmentId: unknown, skipAskCheck: boolean): Promise
   }
   await shell.openPath(exactPath);
   return { status: 200, body: { ok: true } };
+}
+
+// —— 编辑内容通道（§13.8）：正文进 renderer 的唯一受控开口；edit grant 由 main 持有 ——
+
+interface EditGrant {
+  grantId: string;
+  nonce: string;
+}
+
+const editGrants = new Map<string, EditGrant>();
+
+async function editContent(attachmentId: unknown): Promise<IpcResult> {
+  if (typeof attachmentId !== "string" || attachmentId.length === 0) {
+    return { status: 422, body: { detail: "缺少 attachment_id" } };
+  }
+  const outcome = await runGrant(attachmentId, { operation: "edit" });
+  if (!outcome.ok || outcome.grantId === undefined || outcome.nonce === undefined) {
+    return { status: outcome.status, body: { ok: false, code: outcome.code, detail: "编辑授权失败" } };
+  }
+  const query = new URLSearchParams({ grant_id: outcome.grantId, nonce: outcome.nonce });
+  const res = await kernelJson(
+    `/v1/chat/attachments/${encodeURIComponent(attachmentId)}/content?${query.toString()}`,
+  );
+  if (res.status !== 200) return res;
+  const content = typeof res.body.content === "string" ? res.body.content : null;
+  const fileIdentity = typeof res.body.file_identity === "string" ? res.body.file_identity : null;
+  if (content === null || fileIdentity === null) {
+    return { status: 502, body: { detail: "编辑内容响应不完整" } };
+  }
+  // 已消费的 edit 授权留在 main（不随 IPC 出进程），供保存写回同一授权
+  editGrants.set(attachmentId, { grantId: outcome.grantId, nonce: outcome.nonce });
+  return {
+    status: 200,
+    body: {
+      content,
+      mime: typeof res.body.mime === "string" ? res.body.mime : "",
+      size: typeof res.body.size === "number" ? res.body.size : 0,
+      file_identity: fileIdentity,
+    },
+  };
+}
+
+async function saveContent(
+  attachmentId: unknown,
+  content: unknown,
+  baseIdentity: unknown,
+): Promise<IpcResult> {
+  if (typeof attachmentId !== "string" || attachmentId.length === 0) {
+    return { status: 422, body: { detail: "缺少 attachment_id" } };
+  }
+  if (typeof content !== "string") {
+    return { status: 422, body: { detail: "缺少编辑内容" } };
+  }
+  if (typeof baseIdentity !== "string" || baseIdentity.length === 0) {
+    return { status: 422, body: { detail: "缺少文件身份基线" } };
+  }
+  const grant = editGrants.get(attachmentId);
+  if (grant === undefined) {
+    return { status: 409, body: { detail: "编辑授权已失效，请重新进入编辑" } };
+  }
+  const res = await kernelJson(`/v1/chat/attachments/${encodeURIComponent(attachmentId)}/content`, {
+    method: "PUT",
+    body: { grant_id: grant.grantId, nonce: grant.nonce, content, base_identity: baseIdentity },
+  });
+  if (res.status === 200) {
+    editGrants.delete(attachmentId); // 写回后本次编辑使命结束，再编辑重新签发
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        size: typeof res.body.size === "number" ? res.body.size : 0,
+        file_identity: typeof res.body.file_identity === "string" ? res.body.file_identity : "",
+      },
+    };
+  }
+  return {
+    status: res.status,
+    body: {
+      ok: false,
+      ...(detailCode(res.body) !== undefined ? { code: detailCode(res.body) } : {}),
+      detail: res.body.detail ?? "保存失败",
+    },
+  };
 }
 
 // —— preview_network：URL 白名单/规范化/DNS 私网拒绝 → 单次授权 → 固定 IP 受限抓取 ——
@@ -1176,11 +1217,8 @@ export function registerAttachmentIpc(getWin: WindowGetter = () => null): void {
   ipcMain.handle("attachments:remove", (_e, attachmentId: unknown) => removeOne(attachmentId));
   ipcMain.handle("attachments:cleanupOwner", () => cleanupOwner());
 
-  ipcMain.handle("attachments:confirmAdd", (_e, attachmentId: unknown) => confirmAdd(attachmentId));
   ipcMain.handle("attachments:preview", (_e, attachmentId: unknown) => preview(attachmentId));
-  ipcMain.handle("attachments:confirmPreview", (_e, attachmentId: unknown) => confirmPreview(attachmentId));
-  // 内置预览（image/text/markdown/pdf）关闭通道：renderer 关预览即删会话表项（授权面失效）；
-  // HTML 沙箱窗走 closed→revoke，无需 renderer 参与
+  // 预览面板关闭通道：renderer 关面板/切附件即删会话表项（授权面失效）
   ipcMain.handle("attachments:closePreview", (_e, sid: unknown) => {
     if (typeof sid !== "string" || sid.length === 0) {
       return { status: 422, body: { detail: "缺少 preview_session_id" } };
@@ -1188,9 +1226,12 @@ export function registerAttachmentIpc(getWin: WindowGetter = () => null): void {
     revokePreviewSession(sid); // 未知 sid 幂等成功，不泄露存在性
     return { status: 200, body: { ok: true } };
   });
-  ipcMain.handle("attachments:openSystem", (_e, attachmentId: unknown) => systemOpen(attachmentId, false));
-  ipcMain.handle("attachments:confirmSystemOpen", (_e, attachmentId: unknown) =>
-    systemOpen(attachmentId, true),
+  ipcMain.handle("attachments:openSystem", (_e, attachmentId: unknown) => systemOpen(attachmentId));
+  ipcMain.handle("attachments:editContent", (_e, attachmentId: unknown) => editContent(attachmentId));
+  ipcMain.handle(
+    "attachments:saveContent",
+    (_e, attachmentId: unknown, content: unknown, baseIdentity: unknown) =>
+      saveContent(attachmentId, content, baseIdentity),
   );
   ipcMain.handle("attachments:grantPreviewNetwork", (_e, sid: unknown, url: unknown) =>
     grantPreviewNetwork(sid, url),
@@ -1203,4 +1244,5 @@ export function registerAttachmentIpc(getWin: WindowGetter = () => null): void {
 function clearOwnerLocked(): void {
   currentOwner = null;
   revokeAllPreviewSessions();
+  editGrants.clear(); // 编辑授权随 owner 切换作废（不跨 owner 复用）
 }

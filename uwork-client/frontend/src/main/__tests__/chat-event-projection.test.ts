@@ -50,7 +50,7 @@ describe("原始工具载荷隔离", () => {
     expect(String(again[0].summary)).not.toContain("/tmp/a.txt");
   });
 
-  it("TOOL_RESULT 文本增量不逐帧转发，END 随结果摘要发出正文（字节上限内）", () => {
+  it("TOOL_RESULT 文本增量不逐帧转发，END 随结果摘要发出正文（全量）", () => {
     const state = createProjectionState();
     expect(projectRendererEvent({
       type: "TOOL_RESULT_TEXT_DELTA", reply_id: "r1", tool_call_id: "t1", delta: "命令输出第一行\n",
@@ -73,17 +73,16 @@ describe("原始工具载荷隔离", () => {
     expect(String(again[0].result_text)).toBe("");
   });
 
-  it("结果正文超字节上限时截断并标注", () => {
+  it("结果正文全量累积回传（显示层视觉限高，零字节截断）", () => {
     const state = createProjectionState();
+    const big = "x".repeat(9000);
     projectRendererEvent({
-      type: "TOOL_RESULT_TEXT_DELTA", reply_id: "r1", tool_call_id: "t1", delta: "x".repeat(9000),
+      type: "TOOL_RESULT_TEXT_DELTA", reply_id: "r1", tool_call_id: "t1", delta: big,
     }, state);
     const projected = projectRendererEvent({
       type: "TOOL_RESULT_END", reply_id: "r1", tool_call_id: "t1", state: "success",
     }, state);
-    const text = String(projected[0].result_text);
-    expect(text).toContain("结果过长，已截断");
-    expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(8192 + 64);
+    expect(String(projected[0].result_text)).toBe(big);
   });
 
   it("执行链摘要截断披露约 80 字符；权限摘要保持脱敏口径", () => {

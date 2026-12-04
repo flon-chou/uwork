@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel
 
+from uwork_kernel import space_files
 from uwork_kernel.errors import error_to_http
 from uwork_kernel.spaces_crud import (
     STATUS_BY_CODE,
@@ -39,7 +40,10 @@ class BindSessionPayload(BaseModel):
 
 def _space_http(exc: Exception) -> HTTPException:
     if isinstance(exc, SpaceError):
-        return error_to_http(exc, STATUS_BY_CODE | FOLDER_STATUS_BY_CODE)
+        return error_to_http(
+            exc,
+            STATUS_BY_CODE | FOLDER_STATUS_BY_CODE | space_files.SPACE_FILES_STATUS_BY_CODE,
+        )
     if isinstance(exc, LookupError):
         return HTTPException(status_code=404, detail={"message": str(exc)})
     if isinstance(exc, ValueError):
@@ -80,6 +84,14 @@ def build_spaces_router(
     def list_bindings() -> dict[str, object]:
         """会话→空间归属全量清单（US-CLI-16 侧栏两组列表的数据半边；§8.13）。"""
         return {"bindings": manager.list_bindings()}
+
+    @router.get("/v1/spaces/{space_id}/files")
+    def list_space_files(space_id: str, path: str = "") -> dict[str, object]:
+        """绑定根内逐层列目录（工作区文件面板；相对路径寻址，越界与硬拒不呈现）。"""
+        try:
+            return space_files.list_space_files(manager, space_id, path)
+        except Exception as exc:
+            raise _space_http(exc) from exc
 
     @router.get("/v1/sessions/archived")
     def list_archived_sessions() -> dict[str, object]:

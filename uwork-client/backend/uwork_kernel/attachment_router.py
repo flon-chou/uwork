@@ -23,13 +23,19 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ValidationError
 
-from uwork_kernel import attachment_content
+from uwork_kernel import attachment_content, space_files
 from uwork_kernel.attachment_service import (
     AttachmentService,
     AttachmentServiceError,
     PathPolicy,
 )
 from uwork_kernel.attachment_store import AttachmentStoreError
+from uwork_kernel.errors import error_to_http
+from uwork_kernel.spaces_crud import (
+    SPACE_EXECUTION_ROOT_UNAVAILABLE,
+    STATUS_BY_CODE,
+    SpaceError,
+)
 
 # 冲突类错误码 → 409；其余已登记附件错误码 → 422（§8.14 错误语义）。
 _CONFLICT_CODES = frozenset(
@@ -48,6 +54,15 @@ class RegisterRequest(BaseModel):
     owner_id: str
     path: str
     device_id: str
+
+
+class SpaceFileRequest(BaseModel):
+    """空间文件登记请求：rel_path 由内核解回绑定空间根内真实路径（绝对路径不入载荷）。"""
+
+    owner_type: Literal["draft", "session"]
+    owner_id: str
+    space_id: str
+    rel_path: str
 
 
 class IssueGrantRequest(BaseModel):
@@ -138,6 +153,51 @@ def build_attachment_router(
         except (AttachmentServiceError, AttachmentStoreError) as exc:
             raise _http(exc) from exc
         return Response(status_code=204)
+
+    @router.post("/v1/chat/attachments/space-file")
+    async def post_space_file(request: Request) -> dict[str, Any]:
+        """空间文件登记：内核解根后复用既有登记编排（上传即同意同口径）。"""
+        command = await _parse(request, SpaceFileRequest)
+        if spaces is None:
+            raise HTTPException(
+                409,
+                detail={
+                    "code": SPACE_EXECUTION_ROOT_UNAVAILABLE,
+                    "message": "空间域未装配，无法登记空间文件",
+                },
+            )
+        try:
+            real_path = space_files.resolve_space_file(
+                spaces, command.space_id, command.rel_path
+            )
+        except SpaceError as exc:
+            raise error_to_http(
+                exc, STATUS_BY_CODE | space_files.SPACE_FILES_STATUS_BY_CODE
+            ) from exc
+        except LookupError as exc:
+            raise HTTPException(404, detail={"message": str(exc)}) from exc
+        device_id = space_files.current_device_id(account_id)
+        if device_id is None:
+            raise HTTPException(
+                409,
+                detail={
+                    "code": SPACE_EXECUTION_ROOT_UNAVAILABLE,
+                    "message": "设备身份未登记（先完成设备登记再登记空间文件）",
+                },
+            )
+        try:
+            outcome = await _service(command.owner_type, command.owner_id).register(
+                (command.owner_type, command.owner_id), str(real_path), device_id
+            )
+        except (AttachmentServiceError, AttachmentStoreError) as exc:
+            raise _http(exc) from exc
+        return {
+            "attachment": (
+                asdict(outcome.attachment) if outcome.attachment is not None else None
+            ),
+            "directory_detected": outcome.directory_detected,
+            "deduplicated": outcome.deduplicated,
+        }
 
     @router.get("/v1/chat/owners/{owner_type}/{owner_id}/attachments")
     async def get_owner_attachments(owner_type: str, owner_id: str) -> dict[str, Any]:

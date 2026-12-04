@@ -447,6 +447,92 @@ html[data-uw-font-size="large"] .uw-chat {
   display: flex;
   gap: var(--uw-space-1);
 }
+/* 右侧预览面板（设计 §13.7）：uw-chat-body 内与阅读列同排；宽度由拖拽手柄控制，
+   最小 420px；文件正文只经 uwork-preview 协议在沙箱 iframe 内呈现 */
+.uw-attachment-panel {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-width: 420px;
+  max-width: 70%;
+  min-height: 0;
+  height: 100%;
+  border-left: 1px solid var(--uw-border-subtle);
+  background: var(--uw-bg-container);
+}
+/* 左缘拖宽手柄：6px 热区跨全高，视觉不占位 */
+.uw-attachment-panel-drag {
+  position: absolute;
+  top: 0;
+  left: -3px;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 1;
+}
+.uw-attachment-panel-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  padding: var(--uw-space-1) var(--uw-space-1) var(--uw-space-1) var(--uw-space-3);
+  border-bottom: 1px solid var(--uw-border-divider);
+}
+.uw-attachment-panel-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--uw-text-primary);
+  font-size: var(--uw-text-sm);
+}
+.uw-attachment-panel-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: none;
+  background: var(--uw-bg-container);
+}
+.uw-attachment-panel-status {
+  padding: var(--uw-space-4);
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-sm);
+}
+/* 编辑态（设计 §13.8）：Monaco 占满面板，头部承载状态文字与保存/取消 */
+.uw-attachment-editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.uw-attachment-editor-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  padding: var(--uw-space-1) var(--uw-space-2);
+  border-bottom: 1px solid var(--uw-border-divider);
+}
+.uw-attachment-editor-state {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--uw-text-xs);
+}
+.uw-attachment-editor-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.uw-attachment-editor-body > * {
+  flex: 1;
+  min-height: 0;
+}
 /* 用户消息：正文纯文本（七轮反馈 R5）——pre-wrap 保留换行，不走 markdown：
    段落/空行不再参与撑高，气泡高度贴内容 */
 .uw-chat-user-text {
@@ -756,6 +842,11 @@ html[data-uw-font-size="large"] .uw-chat {
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
+}
+/* 工具结果展开全文（显示披露 §5.4）：零字节截断，限高 320px 纵向滚动（§17 校准值） */
+.uw-tool-result-scroll {
+  max-height: 320px;
+  overflow: auto;
 }
 /* markdown 渲染面：不越阅读列（min-width:0 允许代码/表格内滚收缩） */
 .uw-chat .x-markdown {

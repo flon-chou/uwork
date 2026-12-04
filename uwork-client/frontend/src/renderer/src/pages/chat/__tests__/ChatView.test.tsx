@@ -155,8 +155,7 @@ function fileCardOf(container: HTMLElement, name: string): HTMLElement {
 }
 
 const attachmentActionsStub = () => ({
-  onConfirmAdd: vi.fn(), onPreview: vi.fn(), onSystemOpen: vi.fn(),
-  onRemove: vi.fn(), onReselect: vi.fn(),
+  onOpenPanel: vi.fn(), onRemove: vi.fn(), onReselect: vi.fn(),
 });
 
 function userMessage(blocks: ChatMessage["blocks"]): ChatMessage {
@@ -168,7 +167,7 @@ function userMessage(blocks: ChatMessage["blocks"]): ChatMessage {
 }
 
 describe("用户气泡附件与正文限高（五轮反馈）", () => {
-  it("附件卡挂 Bubble header 槽（气泡背景之外）；卡点击触发 preview 桥", () => {
+  it("附件卡挂 Bubble header 槽（气泡背景之外）；卡点击打开预览面板", () => {
     const actions = attachmentActionsStub();
     render(<MemoryRouter><ChatView attachmentActions={actions} messages={[{
       id: "u-1", status: "success", message: userMessage([
@@ -181,7 +180,7 @@ describe("用户气泡附件与正文限高（五轮反馈）", () => {
     expect(card.closest(".ant-bubble-header")).not.toBeNull();
     expect(document.querySelector(".ant-bubble-content")?.contains(card)).toBe(false);
     fireEvent.click(card);
-    expect(actions.onPreview).toHaveBeenCalledWith("att-1");
+    expect(actions.onOpenPanel).toHaveBeenCalledWith("att-1");
   });
 
   it("用户正文纯文本渲染（不走 markdown，换行保留）", () => {
@@ -214,7 +213,7 @@ describe("用户气泡附件与正文限高（五轮反馈）", () => {
       ]),
     }]} /></MemoryRouter>);
     fireEvent.click(fileCardOf(container, "台账.xlsx"));
-    expect(actions.onPreview).toHaveBeenCalledWith("att-9");
+    expect(actions.onOpenPanel).toHaveBeenCalledWith("att-9");
   });
 
   it("超长用户正文限高截断＋查看详情弹窗含全文＋footer 关闭", async () => {
@@ -438,5 +437,29 @@ describe("空态布局样式契约（七轮反馈）", () => {
     expect(css).toMatch(/\.uw-chat-empty-stack\s*\{[^}]*gap:\s*var\(--uw-space-4\)/s);
     expect(css).toMatch(/\.uw-chat-empty-hero\s*\{/);
     expect(css).toMatch(/\.uw-chat-empty-drag\s*\{[^}]*height:\s*28px/s);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 显示披露（§5.4/§17）：工具结果全文回传、零字节截断，展开限高滚动
+// ---------------------------------------------------------------------------
+
+describe("工具结果全文与限高滚动（显示披露）", () => {
+  const chatCss = () => readFileSync(`${process.cwd()}/src/renderer/src/pages/chat.css`, "utf8");
+
+  it("展开渲染全文不限字节且限高滚动", () => {
+    const big = "y".repeat(20000);
+    render(<MemoryRouter><ChatView messages={[{
+      id: "a-1", status: "success", message: assistant([
+        { type: "tool", id: "t1", tool_call_id: "t1", title: "读取", summary: "读取文件", state: "success", result_summary: "成功", result_text: big },
+      ]),
+    }]} /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
+    fireEvent.click(screen.getByText("读取"));
+    const pres = [...document.querySelectorAll("pre.uw-step-code.uw-tool-result-scroll")];
+    expect(pres.some((pre) => pre.textContent === big)).toBe(true);
+    const css = chatCss();
+    expect(css).toMatch(/\.uw-tool-result-scroll\s*\{[^}]*max-height:\s*320px/s);
+    expect(css).toMatch(/\.uw-tool-result-scroll\s*\{[^}]*overflow:\s*auto/s);
   });
 });

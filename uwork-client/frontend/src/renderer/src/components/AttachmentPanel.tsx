@@ -1,19 +1,17 @@
-/** 附件预览面板（设计 §13.7）：窗口级右停靠区的独立表面，头部严格对齐「工作区文件」形态。
+/** 附件预览面板内容（设计 §13.7）：停靠区 tab 的内容体，头部只保留工具行
+ *  （面包屑＋视图切换/编辑/更多/附件清单/系统打开），tab 栏与全屏/收起由停靠区头行承担。
 
-- 双行头部：第一行＝面板名＋全屏/关闭；第二行＝面包屑（本会话附件 › 文件名）＋
-  视图切换（源码/预览）/编辑/更多/附件清单/系统打开下拉；
 - 打开经 preload 附件桥签预览授权，沙箱 iframe 加载 uwork-preview 协议 URL；
 - 源码视图经 edit 内容通道取全文、Monaco 只读承载（正文进 renderer 仅预览与编辑两开口）；
-- 内容区右侧可收起附件清单内栏（筛选＋点击切换预览目标）；
-- 宽度受控（store 收口），全屏占满窗口宽；关闭或切换附件即撤销预览会话；
+- 内容区右侧可收起附件清单内栏（筛选＋点击切换预览目标，点击开/激活对应附件 tab）；
+- 关闭由 tab 关闭承担（卸载即撤销预览会话）；
 - 本组件不读文件、不持有路径。
 */
 
 import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Dropdown, Tooltip, message } from "antd";
 import {
-  CloseOutlined, CodeOutlined, EditOutlined, ExportOutlined, EyeOutlined, FullscreenExitOutlined,
-  FullscreenOutlined, MoreOutlined, ProfileOutlined,
+  CodeOutlined, EditOutlined, ExportOutlined, EyeOutlined, MoreOutlined, ProfileOutlined,
 } from "@ant-design/icons";
 import type { AttachmentView } from "../api";
 import { AttachmentEditor } from "./AttachmentEditor";
@@ -74,14 +72,10 @@ function monacoTheme(): string {
 
 export interface AttachmentPanelProps {
   attachment: AttachmentView;
-  onClose: () => void;
-  /** 面板宽度（store 受控；拖拽只上报期望值，下限由 store 收口）。 */
-  width: number;
-  onWidthChange: (width: number) => void;
 }
 
-export function AttachmentPanel({ attachment, onClose, width, onWidthChange }: AttachmentPanelProps) {
-  const { fullscreen, setFullscreen, openAttachment } = useAttachmentPanel();
+export function AttachmentPanel({ attachment }: AttachmentPanelProps) {
+  const { openAttachment } = useAttachmentPanel();
   const [session, setSession] = useState<PreviewSession | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -92,9 +86,7 @@ export function AttachmentPanel({ attachment, onClose, width, onWidthChange }: A
   /** 保存写回/刷新预览后重建加载（预览始终呈现盘上内容）。 */
   const [reloadTick, setReloadTick] = useState(0);
   const sessionRef = useRef<PreviewSession | null>(null);
-  const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const textLike = attachment.mime.startsWith("text/");
-  const effectiveWidth = fullscreen ? "100%" : width;
 
   useEffect(() => {
     let disposed = false;
@@ -161,15 +153,6 @@ export function AttachmentPanel({ attachment, onClose, width, onWidthChange }: A
     return () => { disposed = true; };
   }, [view, attachment.attachment_id, reloadTick]);
 
-  const closePanel = (): void => {
-    const current = sessionRef.current;
-    if (current !== null) {
-      sessionRef.current = null;
-      void attachmentBridge()?.closePreview?.(current.sessionId);
-    }
-    onClose();
-  };
-
   const openSystem = (): void => {
     void attachmentBridge()?.openSystem?.(attachment.attachment_id).then((result) => {
       if (result !== undefined && result.status !== 200) {
@@ -204,21 +187,6 @@ export function AttachmentPanel({ attachment, onClose, width, onWidthChange }: A
   const systemMenu = {
     items: [{ key: "system-default", label: "系统默认应用", icon: <ExportOutlined /> }],
     onClick: () => openSystem(),
-  };
-
-  const beginDrag = (event: React.PointerEvent<HTMLDivElement>): void => {
-    dragRef.current = { startX: event.clientX, startWidth: width };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-  };
-  const moveDrag = (event: React.PointerEvent<HTMLDivElement>): void => {
-    const drag = dragRef.current;
-    if (drag === null) return;
-    onWidthChange(drag.startWidth + drag.startX - event.clientX);
-  };
-  const endDrag = (event: React.PointerEvent<HTMLDivElement>): void => {
-    if (dragRef.current === null) return;
-    dragRef.current = null;
-    event.currentTarget.releasePointerCapture?.(event.pointerId);
   };
 
   const contentNode = ((): ReactNode => {
@@ -281,37 +249,10 @@ export function AttachmentPanel({ attachment, onClose, width, onWidthChange }: A
     );
   })();
 
-  const panelClassName = `uw-attachment-panel${fullscreen ? " is-fullscreen" : ""}`;
+  const panelClassName = "uw-attachment-pane";
   return (
-    // style-dynamic：宽度由拖拽与全屏切换驱动
-    <aside className={panelClassName} style={{ width: effectiveWidth }} aria-label="附件预览">
-      {!fullscreen && (
-        <div
-          className="uw-attachment-panel-drag"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="调整预览宽度"
-          onPointerDown={beginDrag}
-          onPointerMove={moveDrag}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
-        />
-      )}
+    <div className={panelClassName}>
       <div className="uw-attachment-panel-head">
-        <div className="uw-attachment-panel-head-row is-title">
-          <span className="uw-attachment-panel-name">附件预览</span>
-          <Tooltip title={fullscreen ? "退出全屏" : "全屏"}>
-            <Button type="text" size="small" aria-label={fullscreen ? "退出全屏" : "全屏"}
-              onClick={() => setFullscreen(!fullscreen)}>
-              {fullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
-            </Button>
-          </Tooltip>
-          <Tooltip title="关闭">
-            <Button type="text" size="small" aria-label="关闭预览" onClick={closePanel}>
-              <CloseOutlined />
-            </Button>
-          </Tooltip>
-        </div>
         <div className="uw-attachment-panel-head-row is-tools">
           <div className="uw-attachment-panel-crumbs" title={attachment.name}>
             <span className="uw-attachment-panel-crumb">本会话附件</span>
@@ -372,6 +313,6 @@ export function AttachmentPanel({ attachment, onClose, width, onWidthChange }: A
           <AttachmentTree activeId={attachment.attachment_id} onSelect={openAttachment} />
         )}
       </div>
-    </aside>
+    </div>
   );
 }

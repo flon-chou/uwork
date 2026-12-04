@@ -121,12 +121,14 @@ describe("MessageAttachmentList", () => {
 });
 
 describe("AttachmentPanel", () => {
-  /** 窗口级挂具：模拟 App 右槽（provider 持有目标，卡点击经 openAttachment 打开）。 */
+  /** 停靠区 tab 内容体挂具：模拟 App 右槽的激活预览 pane（清单点击开/激活附件 tab）。 */
   function PanelHarness({ initial }: { initial: AttachmentView }) {
-    const { attachment, close, width, setWidth, openAttachment } = useAttachmentPanel();
-    useEffect(() => { openAttachment(initial); }, []);
-    if (attachment === null) return null;
-    return <AttachmentPanel attachment={attachment} onClose={close} width={width} onWidthChange={setWidth} />;
+    const { tabs, activeTabId, openAttachment } = useAttachmentPanel();
+    useEffect(() => { openAttachment(initial); }, []); // 仅挂载时开一次，避免对象引用触发循环
+    const active = tabs.find((tab) => tab.id === activeTabId);
+    return active !== undefined && active.kind === "preview"
+      ? <AttachmentPanel attachment={active.attachment} />
+      : null;
   }
 
   function stubBridge(overrides: Record<string, unknown> = {}) {
@@ -150,10 +152,9 @@ describe("AttachmentPanel", () => {
     return bridge;
   }
 
-  it("打开经 preview 桥取沙箱 iframe；关闭撤销预览会话并回调 onClose", async () => {
+  it("打开经 preview 桥取沙箱 iframe；tab 关闭（卸载）撤销预览会话", async () => {
     const bridge = stubBridge();
-    const onClose = vi.fn();
-    render(<AttachmentPanel attachment={view()} onClose={onClose} width={520} onWidthChange={vi.fn()} />);
+    const { unmount } = render(<AttachmentPanel attachment={view()} />);
     const frame = await waitFor(() => {
       const node = document.querySelector<HTMLIFrameElement>("iframe.uw-attachment-panel-frame");
       expect(node).not.toBeNull();
@@ -162,14 +163,13 @@ describe("AttachmentPanel", () => {
     expect(frame.getAttribute("sandbox")).toBe("");
     expect(frame.getAttribute("src")).toBe("uwork-preview://attachment/att-1?session=s-att-1");
     expect(bridge.preview).toHaveBeenCalledWith("att-1");
-    fireEvent.click(screen.getByRole("button", { name: "关闭预览" }));
+    unmount();
     expect(bridge.closePreview).toHaveBeenCalledWith("s-att-1");
-    expect(onClose).toHaveBeenCalled();
   });
 
   it("系统打开为下拉：选「系统默认应用」走 openSystem 桥", async () => {
     const bridge = stubBridge();
-    render(<AttachmentPanel attachment={view()} onClose={vi.fn()} width={520} onWidthChange={vi.fn()} />);
+    render(<AttachmentPanel attachment={view()} />);
     await waitFor(() => {
       expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
     });
@@ -178,25 +178,19 @@ describe("AttachmentPanel", () => {
     expect(bridge.openSystem).toHaveBeenCalledWith("att-1");
   });
 
-  it("双行头部：面板名＋面包屑（本会话附件 › 文件名）", async () => {
+  it("工具行：面包屑（本会话附件 › 文件名）＋工具组；面板名与全屏/关闭归 tab 栏", async () => {
     stubBridge();
-    render(
-      <AttachmentPanel attachment={view({ name: "纪要.md", mime: "text/markdown" })}
-        onClose={vi.fn()} width={520} onWidthChange={vi.fn()} />,
-    );
-    expect(screen.getByText("附件预览")).toBeInTheDocument();
+    render(<AttachmentPanel attachment={view({ name: "纪要.md", mime: "text/markdown" })} />);
     expect(screen.getByText("本会话附件")).toBeInTheDocument();
     expect(document.querySelector(".uw-attachment-panel-crumb.is-current")?.textContent).toBe("纪要.md");
-    expect(document.querySelector(".uw-attachment-panel-head-row.is-title")).not.toBeNull();
     expect(document.querySelector(".uw-attachment-panel-head-row.is-tools")).not.toBeNull();
+    expect(document.querySelector(".uw-attachment-panel-head-row.is-title")).toBeNull();
+    expect(screen.queryByRole("button", { name: "关闭预览" })).toBeNull();
   });
 
   it("Markdown 源码/预览切换：源码经 editContent 取全文并由只读编辑器承载", async () => {
     const bridge = stubBridge();
-    render(
-      <AttachmentPanel attachment={view({ name: "纪要.md", mime: "text/markdown" })}
-        onClose={vi.fn()} width={520} onWidthChange={vi.fn()} />,
-    );
+    render(<AttachmentPanel attachment={view({ name: "纪要.md", mime: "text/markdown" })} />);
     await waitFor(() => {
       expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
     });
@@ -211,7 +205,7 @@ describe("AttachmentPanel", () => {
 
   it("··· 菜单：刷新预览重新签发预览会话", async () => {
     const bridge = stubBridge();
-    render(<AttachmentPanel attachment={view()} onClose={vi.fn()} width={520} onWidthChange={vi.fn()} />);
+    render(<AttachmentPanel attachment={view()} />);
     await waitFor(() => {
       expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
     });
@@ -253,35 +247,15 @@ describe("AttachmentPanel", () => {
     await waitFor(() => expect(bridge.preview).toHaveBeenCalledWith("att-2"));
   });
 
-  it("全屏切换：占满窗口宽并在退出后恢复拖宽宽度", async () => {
-    stubBridge();
-    render(
-      <AttachmentPanelProvider>
-        <PanelHarness initial={view()} />
-      </AttachmentPanelProvider>,
-    );
-    await waitFor(() => {
-      expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
-    });
-    const panel = document.querySelector<HTMLElement>(".uw-attachment-panel");
-    expect(panel?.style.width).toBe("520px");
-    fireEvent.click(screen.getByRole("button", { name: "全屏" }));
-    expect(panel?.classList.contains("is-fullscreen")).toBe(true);
-    expect(panel?.style.width).toBe("100%");
-    fireEvent.click(screen.getByRole("button", { name: "退出全屏" }));
-    expect(panel?.style.width).toBe("520px");
-  });
-
   it("切换附件撤销旧预览会话并重开", async () => {
     const bridge = stubBridge();
-    const { rerender } = render(<AttachmentPanel attachment={view()} onClose={vi.fn()} width={520} onWidthChange={vi.fn()} />);
+    const { rerender } = render(<AttachmentPanel attachment={view()} />);
     await waitFor(() => {
       expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
     });
     rerender(
       <AttachmentPanel
-        attachment={view({ attachment_id: "att-2", name: "通知.pdf", mime: "application/pdf" })}
-        onClose={vi.fn()} width={520} onWidthChange={vi.fn()} />,
+        attachment={view({ attachment_id: "att-2", name: "通知.pdf", mime: "application/pdf" })} />,
     );
     await waitFor(() => {
       const node = document.querySelector<HTMLIFrameElement>("iframe.uw-attachment-panel-frame");
@@ -293,11 +267,7 @@ describe("AttachmentPanel", () => {
 
   it("text/* 附件提供编辑入口，切入编辑态经 editContent 取全文", async () => {
     const bridge = stubBridge();
-    render(
-      <AttachmentPanel
-        attachment={view({ name: "纪要.md", mime: "text/markdown" })}
-        onClose={vi.fn()} width={520} onWidthChange={vi.fn()} />,
-    );
+    render(<AttachmentPanel attachment={view({ name: "纪要.md", mime: "text/markdown" })} />);
     const editButton = await screen.findByRole("button", { name: "编辑" });
     await waitFor(() => expect(editButton).toBeEnabled());
     fireEvent.click(editButton);
@@ -311,33 +281,13 @@ describe("AttachmentPanel", () => {
 
   it("二进制附件不提供编辑入口", async () => {
     stubBridge();
-    render(<AttachmentPanel attachment={view({ mime: "application/pdf" })} onClose={vi.fn()} width={520} onWidthChange={vi.fn()} />);
+    render(<AttachmentPanel attachment={view({ mime: "application/pdf" })} />);
     await waitFor(() => {
       expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
     });
     expect(screen.queryByRole("button", { name: "编辑" })).toBeNull();
     expect(screen.queryByRole("button", { name: "源码视图" })).toBeNull();
     expect(screen.queryByRole("button", { name: "预览视图" })).toBeNull();
-  });
-
-  it("宽度受控：拖拽手柄只上报期望宽度", async () => {
-    stubBridge();
-    const onWidthChange = vi.fn();
-    render(
-      <AttachmentPanel attachment={view()} onClose={vi.fn()} width={520} onWidthChange={onWidthChange} />,
-    );
-    await waitFor(() => {
-      expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
-    });
-    const panel = document.querySelector<HTMLElement>(".uw-attachment-panel");
-    expect(panel?.style.width).toBe("520px");
-    const handle = screen.getByRole("separator", { name: "调整预览宽度" });
-    fireEvent.pointerDown(handle, { clientX: 800 });
-    fireEvent.pointerMove(handle, { clientX: 700 });
-    expect(onWidthChange).toHaveBeenCalledWith(620);
-    fireEvent.pointerUp(handle, { clientX: 700 });
-    fireEvent.pointerMove(handle, { clientX: 600 });
-    expect(onWidthChange).toHaveBeenCalledTimes(1); // 松手后不再上报
   });
 
   it("预览失败展示错误文案且不渲染 iframe", async () => {
@@ -347,7 +297,7 @@ describe("AttachmentPanel", () => {
         body: { detail: { code: "ATTACHMENT_PREVIEW_UNSUPPORTED", message: "仅图片/文本/Markdown/PDF/HTML 支持预览" } },
       }),
     });
-    render(<AttachmentPanel attachment={view({ mime: "application/msword" })} onClose={vi.fn()} width={520} onWidthChange={vi.fn()} />);
+    render(<AttachmentPanel attachment={view({ mime: "application/msword" })} />);
     expect(await screen.findByText("仅图片/文本/Markdown/PDF/HTML 支持预览")).toBeInTheDocument();
     expect(document.querySelector("iframe")).toBeNull();
   });

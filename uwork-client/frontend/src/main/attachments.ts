@@ -653,30 +653,51 @@ async function preview(attachmentId: unknown): Promise<IpcResult> {
   return await openPreview(checked.attachmentId, checked.mime);
 }
 
-// —— 系统打开：身份校验后 consume exact path grant → shell.openPath；路径不过 renderer ——
+// —— 系统打开/在访达中显示：身份校验后 consume exact path grant → 取内核 real_path ——
 
-async function systemOpen(attachmentId: unknown): Promise<IpcResult> {
+type SystemTargetOutcome =
+  | { kind: "ok"; exactPath: string }
+  | { kind: "result"; result: IpcResult };
+
+async function resolveSystemTarget(attachmentId: unknown): Promise<SystemTargetOutcome> {
   const checked = await checkBeforeSensitiveOp(attachmentId);
-  if (checked.kind === "result") return checked.result;
+  if (checked.kind === "result") return checked;
   const id = checked.attachmentId;
   // 内核契约（T20 归一）：system_open grant 必须 issue→consume（exact path 在消费前定），
   // system-open/resolve 只校验 consumed 行并返回 main 专用 exact path（不重复消费）
   const outcome = await runGrant(id, { operation: "system_open" });
   if (!outcome.ok) {
-    return { status: outcome.status, body: { ok: false, code: outcome.code, detail: "系统打开授权失败" } };
+    return { kind: "result", result: { status: outcome.status, body: { ok: false, code: outcome.code, detail: "系统打开授权失败" } } };
   }
   const encoded = encodeURIComponent(id);
   const resolved = await kernelJson(`/v1/chat/attachments/${encoded}/system-open/resolve`, {
     method: "POST",
   });
   if (resolved.status !== 200) {
-    return { status: resolved.status, body: { ok: false, code: detailCode(resolved.body), detail: "系统打开授权失败" } };
+    return {
+      kind: "result",
+      result: { status: resolved.status, body: { ok: false, code: detailCode(resolved.body), detail: "系统打开授权失败" } },
+    };
   }
   const exactPath = resolved.body.real_path;
   if (typeof exactPath !== "string" || exactPath.length === 0) {
-    return { status: 502, body: { ok: false, detail: "系统打开响应缺失路径" } };
+    return { kind: "result", result: { status: 502, body: { ok: false, detail: "系统打开响应缺失路径" } } };
   }
-  await shell.openPath(exactPath);
+  return { kind: "ok", exactPath };
+}
+
+async function systemOpen(attachmentId: unknown): Promise<IpcResult> {
+  const target = await resolveSystemTarget(attachmentId);
+  if (target.kind === "result") return target.result;
+  await shell.openPath(target.exactPath);
+  return { status: 200, body: { ok: true } };
+}
+
+/** 在访达中显示复用 system_open 授权（同一 exact path 单次 grant，不新增操作值域）。 */
+async function showInFolder(attachmentId: unknown): Promise<IpcResult> {
+  const target = await resolveSystemTarget(attachmentId);
+  if (target.kind === "result") return target.result;
+  shell.showItemInFolder(target.exactPath);
   return { status: 200, body: { ok: true } };
 }
 
@@ -1227,6 +1248,7 @@ export function registerAttachmentIpc(getWin: WindowGetter = () => null): void {
     return { status: 200, body: { ok: true } };
   });
   ipcMain.handle("attachments:openSystem", (_e, attachmentId: unknown) => systemOpen(attachmentId));
+  ipcMain.handle("attachments:showInFolder", (_e, attachmentId: unknown) => showInFolder(attachmentId));
   ipcMain.handle("attachments:editContent", (_e, attachmentId: unknown) => editContent(attachmentId));
   ipcMain.handle(
     "attachments:saveContent",

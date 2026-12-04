@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   request: vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(),
   showOpenDialog: vi.fn(),
   openPath: vi.fn<(path: string) => Promise<string>>(),
+  showItemInFolder: vi.fn<(path: string) => void>(),
   openExternal: vi.fn<(url: string) => Promise<void>>(),
   webSend: vi.fn(),
   protocolHandlers: new Map<string, (request: { url: string }) => unknown>(),
@@ -55,7 +56,7 @@ vi.mock("electron", () => {
         mocks.handlers.set(channel, handler);
       },
     },
-    shell: { openPath: mocks.openPath, openExternal: mocks.openExternal },
+    shell: { openPath: mocks.openPath, showItemInFolder: mocks.showItemInFolder, openExternal: mocks.openExternal },
     protocol: {
       registerSchemesAsPrivileged: (schemes: Array<Record<string, unknown>>) => {
         mocks.privilegedSchemes.push(...schemes);
@@ -228,6 +229,7 @@ beforeEach(async () => {
   mocks.windowCtorArgs.length = 0;
   mocks.showOpenDialog.mockReset();
   mocks.openPath.mockReset().mockResolvedValue("");
+  mocks.showItemInFolder.mockReset();
   mocks.openExternal.mockReset().mockResolvedValue(undefined);
   mocks.getPathForFile.mockReset();
   mocks.realpath.mockReset().mockImplementation(async (p: string) => p);
@@ -1383,6 +1385,90 @@ describe("系统打开（system_open）", () => {
   });
 });
 
+describe("在访达中显示（showInFolder）", () => {
+  function stubShowInFolder(resolve: Response): void {
+    kernelRoute((url, method) => {
+      if (method === "POST" && url.endsWith("/validate")) {
+        return response(200, {
+          attachment: { attachment_id: "att-9", name: "report.pdf", size: 99, mime: "application/pdf", status: "ready" },
+        });
+      }
+      if (method === "POST" && url.endsWith("/grants")) return response(200, { grant_id: "g-6" });
+      if (method === "POST" && url.endsWith("/grants/consume")) return response(200, { ok: true });
+      if (method === "POST" && url.endsWith("/system-open/resolve")) return resolve;
+      return undefined;
+    });
+  }
+
+  it("复用 system_open grant：consume 后 resolve 取 real_path → shell.showItemInFolder；路径不出 main", async () => {
+    stubShowInFolder(response(200, { real_path: "/tmp/secret-report.pdf", mime: "application/pdf" }));
+    await setDraftOwner();
+
+    const result = await invoke("attachments:showInFolder", "att-9");
+
+    expect(result.body.ok).toBe(true);
+    expect(JSON.stringify(result)).not.toContain("/tmp/secret-report.pdf");
+    expect(mocks.showItemInFolder).toHaveBeenCalledTimes(1);
+    expect(mocks.showItemInFolder).toHaveBeenCalledWith("/tmp/secret-report.pdf");
+    expect(mocks.openPath).not.toHaveBeenCalled();
+    const grants = kernelCalls().filter(([, , body]) => body.operation === "system_open");
+    expect(grants).toHaveLength(1);
+    expect(typeof grants[0][2].nonce).toBe("string");
+    const calls = kernelCalls();
+    const consumeIndex = calls.findIndex(([url]) => url === "/v1/chat/attachments/att-9/grants/consume");
+    const resolveIndex = calls.findIndex(([url]) => url === "/v1/chat/attachments/att-9/system-open/resolve");
+    expect(consumeIndex).toBeGreaterThan(-1);
+    expect(resolveIndex).toBeGreaterThan(consumeIndex);
+  });
+
+  it("硬拒（denied）拒绝定位：403 且不签发 grant、不调 shell", async () => {
+    kernelRoute((url, method) => {
+      if (method === "POST" && url.endsWith("/validate")) {
+        return response(200, {
+          attachment: { attachment_id: "att-pem", name: "key.pem", size: 9, mime: "text/plain", status: "denied" },
+        });
+      }
+      return undefined;
+    });
+    await setDraftOwner();
+
+    const result = await invoke("attachments:showInFolder", "att-pem");
+
+    expect(result.status).toBe(403);
+    expect(result.body.detail).toMatchObject({ code: "ATTACHMENT_DENIED" });
+    expect(kernelCalls().filter(([, , body]) => "nonce" in body)).toHaveLength(0);
+    expect(mocks.showItemInFolder).not.toHaveBeenCalled();
+  });
+
+  it("未登记/不可见附件：透传内核拒绝且不调 shell", async () => {
+    kernelRoute((url, method) => {
+      if (method === "POST" && url.endsWith("/validate")) {
+        return response(404, { detail: { code: "ATTACHMENT_STALE", message: "附件不存在或不属于当前账号" } });
+      }
+      return undefined;
+    });
+    await setDraftOwner();
+
+    const result = await invoke("attachments:showInFolder", "att-ghost");
+
+    expect(result.status).toBe(404);
+    expect(result.body.detail).toMatchObject({ code: "ATTACHMENT_STALE" });
+    expect(kernelCalls().filter(([, , body]) => "nonce" in body)).toHaveLength(0);
+    expect(mocks.showItemInFolder).not.toHaveBeenCalled();
+  });
+
+  it("resolve 缺 real_path 时拒绝定位（错误映射同系统打开）", async () => {
+    stubShowInFolder(response(200, { path: "/tmp/secret-report.pdf", mime: "application/pdf" }));
+    await setDraftOwner();
+
+    const result = await invoke("attachments:showInFolder", "att-9");
+
+    expect(result.status).toBe(502);
+    expect(mocks.showItemInFolder).not.toHaveBeenCalled();
+    expect(JSON.stringify(result)).not.toContain("/tmp/secret-report.pdf");
+  });
+});
+
 describe("owner cleanup 与外链", () => {
   it("cleanupOwner 调内核 owner 级清理端点并广播变更", async () => {
     kernelRoute((url, method) => {
@@ -1639,6 +1725,7 @@ describe("preload 桥", () => {
         "remove",
         "saveContent",
         "setOwner",
+        "showInFolder",
         "validate",
       ].sort(),
     );

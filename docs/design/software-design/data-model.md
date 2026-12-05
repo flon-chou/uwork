@@ -44,7 +44,7 @@
 
 ### 2.3.2 能力与专家的标识
 
-`capability_id`、`expert_id` 与其他 ID 同格式（12 字符），云端（市场发布）或内核（自定义/Agent 创建）生成。来源区分靠安装记录 `origin` 字段（marketplace / organization / custom / agent_created / plugin_component / migration）。兼作目录名（12 字符小写，文件系统安全）。
+`capability_id`、`expert_id` 与其他 ID 同格式（12 字符），云端（市场发布）或内核（自定义）生成。来源区分靠安装记录 `origin` 字段（marketplace / organization / custom / plugin_component / migration）。兼作目录名（12 字符小写，文件系统安全）。
 
 ### 2.3.3 例外与豁免
 
@@ -1080,7 +1080,7 @@ CREATE TABLE business_capability_install (
   capability_id TEXT NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('skill','connector','plugin')),
   version TEXT NOT NULL,
-  origin TEXT NOT NULL CHECK (origin IN ('marketplace','organization','custom','agent_created','plugin_component','migration')),
+  origin TEXT NOT NULL CHECK (origin IN ('marketplace','organization','custom','plugin_component','migration')),
   origin_ref TEXT,
   scope TEXT NOT NULL CHECK (scope IN ('device','account')),
   status TEXT NOT NULL CHECK (status IN ('installed','broken','uninstalled')), -- 仅物理安装态

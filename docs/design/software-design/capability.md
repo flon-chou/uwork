@@ -15,9 +15,9 @@
 | 设备级 | `<data_root>/capabilities/skills/<capability_id>/` | 市场与组织分发的技能（多账号共享、按 ID 去重） |
 | 设备级 | `<data_root>/capabilities/connectors/<capability_id>/` | 市场与组织分发的连接器 |
 | 设备级 | `<data_root>/capabilities/plugins/<plugin_id>/` | 插件本体（含自身资源与入口） |
-| 账号级 | `<data_root>/accounts/<account_key>/capabilities/skills/<capability_id>/` | 自定义与 Agent 创建的技能（私有） |
-| 账号级 | `<data_root>/accounts/<account_key>/capabilities/connectors/<capability_id>/` | 自定义与 Agent 创建的连接器 |
-| 账号级 | `<data_root>/accounts/<account_key>/capabilities/plugins/<plugin_id>/` | 自定义与 Agent 创建的插件 |
+| 账号级 | `<data_root>/accounts/<account_key>/capabilities/skills/<capability_id>/` | 自定义技能（私有） |
+| 账号级 | `<data_root>/accounts/<account_key>/capabilities/connectors/<capability_id>/` | 自定义连接器 |
+| 账号级 | `<data_root>/accounts/<account_key>/capabilities/plugins/<plugin_id>/` | 自定义插件 |
 
 - **目录名 = 能力 ID（`capability_id`）**，即 `short_id`（12 字符纯随机小写 base32，`^[a-z2-7]{12}$`，见 §2.3）——大小写不敏感文件系统（Windows/macOS 默认）上安全，URL 安全；人可读名称用 `display_name` 字段。
 - 设备级与账号级目录同名不冲突（路径不同）；装配顺序设备级在前（同 ID 时以安装记录判定归属，见 §3.9）。
@@ -190,7 +190,7 @@
 | 设备级能力实体 | 同机所有账号共享磁盘实体（去重） |
 | 启用状态 | **账号级云端单源** `business_capability_preference.enabled_capability_ids`；本地仅缓存与未同步写，设备上存在 ≠ 本账号启用 ≠ 已获授权 |
 | 组织分发能力 | 云端组织策略决定该账号**能否启用**（策略外启用被拒，三层拒绝：① 云端对策略外能力下发拒绝；② 界面过滤置灰并说明；③ 内核装配前校验启用清单——绕过界面直调内核同样被拒）；同机其他账号不可见的场景不存在「隐藏磁盘文件」承诺——界面只显示本账号可启用项 |
-| 自定义/Agent 创建 | 账号级目录，其他账号不可见（文件系统层面隔离于其账号目录之外） |
+| 自定义能力 | 账号级目录，其他账号不可见（文件系统层面隔离于其账号目录之外） |
 
 ### 3.11.1 设置存储层级与多端同步（US-CLI-72，P1；2026-11-07 源文档同步增补）
 
@@ -211,27 +211,28 @@
 
 ## 3.12 自定义能力（REQ-CAPABILITY-06，P0）
 
-### 3.12.1 三类能力 × 三种创建方式
+### 3.12.1 三类能力 × 两种创建方式
 
 | 方式 | 技能 | 连接器 | 插件 |
 |---|---|---|---|
 | **界面创建与编辑** | 表单：名称/描述/指令正文（SKILL.md 生成）/脚本上传；校验后生成短 ID（origin=custom） | 表单：MCP 类型/命令或 URL/参数/所需凭证（存钥匙串）/权限声明；生成短 ID（origin=custom）与 connector.json | 表单：组合已装技能/连接器 + 自身资源上传 → 打包为短 ID 插件（origin=custom）（走 §3.3 安装） |
 | **本地导入（zip/目录）** | 导入含 SKILL.md 的 zip/目录 → 自签（本地密钥）→ 标「未验证发布者」→ 装入账号级目录（origin=custom） | 导入含 connector.json 的 zip/目录 → 同上 | 导入插件包 → 自签 → 走插件安装七步 |
-| **Agent 经内置「能力创建」技能** | 内置技能引导：Agent 生成草案（指令/脚本/清单）→ **用户确认后**落盘启用（origin=agent_created） | Agent 只能生成**草案**；因连接器可执行本地命令，**必须用户显式授权**（逐项确认命令/URL/权限）后才落盘启用 | Agent 起草组合方案 → 用户确认后按插件流程创建 |
+
+**导入解析单源与确认门禁（2026-12-06 生命周期整改裁定）**：导入解析（zip 与目录双形态）单源归内核 `custom_staging.parse_import_manifest`（kind 按入口文件判定、display_name、entries 文件清单、authorization 逐项授权要素）；装配 `_stage_import` 与预览端点共消费同一纯函数，主进程仅传输暂存（选件复制入 cache/，零解析零转换）。预览端点 `POST /v1/capabilities/import/preview`（§3.18）不落盘，且必须先过 cache/ 白名单校验（防任意路径读）。**确认门禁为通用红线**：`create_custom` 任何 origin 须 `confirmed=true` 方可落盘（内核层强制，绕界面直调同样拒），错误码 `CAPABILITY_CONFIRM_REQUIRED`。导入确认披露逐项授权要素：连接器命令/args/URL/凭证键逐项；技能名称/描述/入口与资源清单；插件组件绑定清单；不披露制品正文。导入入口仅能力页「导入」按钮＋Modal（选择→预览逐项披露→确认导入）；导入落盘＝installed 不自动启用，启用走既有启停面（用户独立动作）。Agent 执行产物落工作空间，安装是用户事后独立产品动作——执行链路零安装/确认机制（原「Agent 经内置能力创建技能」方式已取消，2026-12-06）。
 
 ### 3.12.2 来源标识与 ID 冲突（用户裁定 2026-11-03：统一机器 ID）
 
-- 来源枚举（安装记录 `origin`）：`marketplace / organization / custom / agent_created / plugin_component / migration`（组织分发=设备级市场类；migration=旧仓能力导入，REQ-MIGRATION-02）；界面徽标区分。
-- **ID 不分命名空间**：全部为机器生成 `short_id`（12 字符随机），随机 60 bit 使市场、自定义、Agent 创建、旧仓导入之间冲突概率可忽略；市场 ID 云端唯一（`business_capability` 唯一索引），本地创建 ID 在所在目录查存在性兜底。来源区分靠 `origin` 字段而非 ID 前缀。
+- 来源枚举（安装记录 `origin`）：`marketplace / organization / custom / plugin_component / migration`（组织分发=设备级市场类；migration=旧仓能力导入，REQ-MIGRATION-02）；界面徽标区分。
+- **ID 不分命名空间**：全部为机器生成 `short_id`（12 字符随机），随机 60 bit 使市场、自定义、旧仓导入之间冲突概率可忽略；市场 ID 云端唯一（`business_capability` 唯一索引），本地创建 ID 在所在目录查存在性兜底。来源区分靠 `origin` 字段而非 ID 前缀。
 - 跨设备同步=非目标（P2 再议）；发布到市场=非目标。
 
 ### 3.12.3 企业策略与安全
 
-- 组织策略 `custom_capability_disabled=1` 时：三种创建方式全部关闭（服务端+内核双层强制，内核校验安装来源），界面入口隐藏并说明。**作用域=该组织成员账号全域（含个人空间；OQ-09 已裁 2026-11-10）**——能力安装/启用为设备/账号级（§3.11），仅组织空间禁用会留下「个人空间创建→组织空间启用」的跨空间装配绕过路径。
-- 安全校验：自签+「未验证发布者」标记；导入件执行与市场件同级的安全扫描（脚本静态分析、网络域、敏感路径读取）；Agent 创建产物同样过扫描。
+- 组织策略 `custom_capability_disabled=1` 时：两种创建方式全部关闭（服务端+内核双层强制，内核校验安装来源），界面入口隐藏并说明。**作用域=该组织成员账号全域（含个人空间；OQ-09 已裁 2026-11-10）**——能力安装/启用为设备/账号级（§3.11），仅组织空间禁用会留下「个人空间创建→组织空间启用」的跨空间装配绕过路径。
+- 安全校验：自签+「未验证发布者」标记；导入件执行与市场件同级的安全扫描（脚本静态分析、网络域、敏感路径读取），zip 与目录双形态同一校验路径。
 - 编辑产生新版本（版本号自增，旧版可回滚——各版本制品存于能力目录内 `.uwork-versions/`，回滚＝以旧版内容产生新版本号）；删除需确认且被插件/专家引用时提示影响面（§3.9 孤儿规则）。
 
-**错误码登记（本节，2026-11-23 阶段 5 T-b06）**：`CAPABILITY_AGENT_CONFIRM_REQUIRED`（Agent 创建未经用户确认不落盘——内核层红线，先校验后落盘零残留）、`CAPABILITY_CUSTOM_INVALID`（创建/编辑载荷非法：字段缺失、三类形态不符、导入路径越界）、`CAPABILITY_CUSTOM_SCAN_REJECTED`（同级安全扫描拒——载荷含疑似凭证明文，§3.10 红线前置）；组织策略禁用复用 §3.11.1 `CAPABILITY_POLICY_DENIED`（内核层：经控制面以调用方令牌核验 /me/organization，`custom_capability_disabled=1` 时三方式全拒——绕过界面直调内核同样被拒）。**自签实现口径（本节）**：自签＝内核进程密钥 HMAC-SHA256 摘要签名（私钥不入数据根，§1.4；账号级钥匙串签名密钥为主进程基建演进位），安装行 `origin_ref='未验证发布者'`＋随目录清单留签名值。
+**错误码登记（本节，2026-11-23 阶段 5 T-b06；2026-12-06 改名升通用门禁）**：`CAPABILITY_CONFIRM_REQUIRED`（创建未经用户确认不落盘——内核层通用红线，任何 origin 须 confirmed=true，先校验后落盘零残留，绕界面直调同样拒；409 映射沿用）、`CAPABILITY_CUSTOM_INVALID`（创建/编辑载荷非法：字段缺失、三类形态不符、导入路径越界）、`CAPABILITY_CUSTOM_SCAN_REJECTED`（同级安全扫描拒——载荷含疑似凭证明文，§3.10 红线前置）；组织策略禁用复用 §3.11.1 `CAPABILITY_POLICY_DENIED`（内核层：经控制面以调用方令牌核验 /me/organization，`custom_capability_disabled=1` 时两方式全拒——绕过界面直调内核同样被拒）。**自签实现口径（本节）**：自签＝内核进程密钥 HMAC-SHA256 摘要签名（私钥不入数据根，§1.4；账号级钥匙串签名密钥为主进程基建演进位），安装行 `origin_ref='未验证发布者'`＋随目录清单留签名值。
 
 ## 3.13 场景期望结果表（七场景）
 
@@ -250,7 +251,7 @@
 | 需求 | 判据 |
 |---|---|
 | REQ-CAPABILITY-02 | 制品含符号链接的 zip 被拒；失败无可装配半版本，操作/备份证据保留到恢复终态，不误删共享组件 |
-| REQ-CAPABILITY-06 | 三类×三方式矩阵（§3.12.1）逐格可用；组织禁用时内核层拒绝（绕过界面直调内核验证）；Agent 创建未经确认不落盘 |
+| REQ-CAPABILITY-06 | 三类×两方式矩阵（§3.12.1）逐格可用；组织禁用时内核层拒绝（绕过界面直调内核验证）；创建未经确认不落盘（通用门禁） |
 | REQ-CAPABILITY-07 | SCENARIO-01~07 全部通过（自动化用例）；卸载后其他插件不受影响（负例） |
 | 安全 | 固定目录内出现链接 → 启动自检告警（红验）；链接 target 越出数据根 → 拒绝（红验）；连接器目录无凭证明文（扫描断言） |
 
@@ -390,7 +391,8 @@
 | POST | `/v1/capabilities/install` | 发起安装 `{capability_id, version}`：经云端制品端点下载→`InstallerGuard` 三防校验→固定目录落位→operation 先持久化（§3.3.1/§3.3.3 状态机） |
 | POST | `/v1/capabilities/{id}/uninstall` | 卸载（§3.9；界面二次确认；内核校验引用影响面＋启用偏好失效收敛，2026-12-02） |
 | POST | `/v1/capabilities/{id}/enable` · `/disable` | 启停：写云端单源＋本地缓存（§3.11.1 契约）；装配变化下一轮生效（§3.2.1）；经官方公开面增量装配/撤销既有工作区副本兑现下一轮生效（D11） |
-| POST | `/v1/capabilities/custom` | 创建自定义能力 `{kind, payload, origin:'custom'|'agent_created', confirmed, method:'form'|'import'}`（§3.12；Agent 创建未经确认不落盘红线在内核层强制；编辑＝同 `capability_id` 再创建走更新语义新版本；删除影响面经 GET /v1/capabilities 的 references 视图；2026-11-23 T-b06 语义回写） |
+| POST | `/v1/capabilities/custom` | 创建自定义能力 `{kind, payload, origin:'custom', confirmed, method:'form'|'import'}`（§3.12；**通用确认门禁**：任何 origin 未经 confirmed=true 不落盘，红线在内核层强制；编辑＝同 `capability_id` 再创建走更新语义新版本；删除影响面经 GET /v1/capabilities 的 references 视图；2026-11-23 T-b06 语义回写、2026-12-06 门禁升通用） |
+| POST | `/v1/capabilities/import/preview` | **导入预览（2026-12-06 生命周期整改）**：`{archive_path}` → `{kind, display_name, entries, authorization[]}`；消费内核 `parse_import_manifest` 纯函数（zip/目录同治），不落盘；必须先过 cache/ 白名单校验；authorization 逐项授权要素（连接器命令/args/URL/凭证键；技能名称/描述/入口与资源清单；插件组件绑定清单），零制品正文；渲染层经 preload `capabilities.importPreview`→主进程 IPC `capabilities:importPreview`（主进程仅传输暂存＋转发，零解析） |
 | GET | `/v1/capabilities/migration/scan` · POST `/v1/capabilities/migration/import` | 旧根只读扫描/导入（§1.8；origin=migration；范围红线负例在内核层强制） |
 | GET | `/v1/capabilities/operations` | 安装操作对账视图（§3.7 恢复协议状态：非终态操作/隔离区/quarantine） |
 | PUT · POST | `/v1/connector-secrets` | 钥匙串桥内核端点（C2，§3.10 D12）：主进程全量推送 `{secrets: key_ref→值}`；只接受已声明 key_ref（未声明丢弃）；空值＝撤销；内核仅内存持有（不落盘/不写日志/零回显）；推送后触发装配刷新回调（http 活实例 `set_runtime_headers`）；POST 与 PUT 同义（主进程票据通道以 body 存在判定 POST）；单值上限 8KB |

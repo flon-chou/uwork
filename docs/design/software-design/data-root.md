@@ -37,7 +37,7 @@
 ├── accounts/<account_key>/                # 账号层（account_key=云端不可变 account_id）
 │   ├── engine.db                          #   官方组件库（表结构由组件自管；文件名中性）
 │   ├── platform.db                        #   平台业务库（business_/system_ 表）
-│   ├── capabilities/                      #   自定义与 Agent 创建能力（账号私有）
+│   ├── capabilities/                      #   自定义能力（账号私有）
 │   │   ├── skills/<capability_id>/ · connectors/ · plugins/
 │   ├── agents/<agent_id>/                 #   官方工作区（组件 basedir）
 │   ├── spaces/<space_id>/                 #   工作空间目录（默认空间落点）

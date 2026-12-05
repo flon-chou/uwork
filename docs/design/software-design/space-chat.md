@@ -59,6 +59,8 @@ P0 云端组织空间元数据为 `business_organization_space`（DDL 唯一落�
 
 **产物 cwd 与能力分区根解耦（2026-12-05 全生命周期整改战役）**：本节 workdir＝execution_root 为既定设计，但实现曾 diverge 为 `basedir/agent_id`（官方 `LocalWorkspaceManager` 默认），致 Agent 相对路径产物落账号内部目录而非空间文件夹。重构须正确实现 workdir＝execution_root（默认空间＝`spaces/<space_id>/`，用户绑定＝主文件夹），并把**能力分区根**（§3.1 skills/.seed、skills/{agent_id}、mcps 装配）与**产物 cwd** 解耦——能力分区落账号内部根，不随产物 cwd 迁入用户空间文件夹（避免污染用户工作空间）。**钉版 spike 结论（2026-12-05）**：官方 LocalWorkspace 的 `data/`、`skills/`、`sessions/`、`.mcp` 均经可覆写路径访问器由 workdir 派生，故注入点＝（a）工作区子类把上述内部状态根重定向到 `accounts/<key>/agents/<agent_id>/`（workdir 仍为执行根）；（b）管理器子类 `get_workspace` 按会话执行根快照构造工作区，隔离粒度 PER_SESSION、缓存键含执行根，不复用可被覆盖执行根的工作区实例；能力管理面（空 session）落内部根。验收＝装配/不装配能力两路径产物均落空间文件夹、能力分区仍在内部根。
 
+**工作区描述单源（2026-12-06 生命周期整改）**：执行根事实与行为边界的唯一 owner＝工作区子类经官方 `instructions` 公开参数自述真实布局（`SPACE_WORKSPACE_INSTRUCTIONS`，`{workdir}` 由官方格式化）；内容＝事实＋边界＋正向引导（执行根＝产物与用户文件、在此目录内工作；平台内部目录由平台管理不得自建；能力安装/创建是用户的产品动作、用户想装时引导至能力页导入入口；根外写入与破坏性操作先确认、不删非本会话文件），**零结构约定**（不写布局树，project-dir/README/git worktree/scratch 全删）。官方默认模板假设 workdir＝状态根，本产品重定向后破产，禁沿用。L3 运行时快照不再重复 cwd 事实（删「产物工作目录」行与 execution_root 传参，只留权限档/可写根/计费/时间，§4.12）；合成系统提示仅一个 workspace 块。防复发断言锁：官方模板标记缺席／边界与引导在场／workdir 格式化／状态根重定向不变量／合成提示单 workspace 块／sentinel 锁官方 instructions/get_instructions 缝。
+
 ## 8.4 附加文件夹：每轮注入权限目录
 
 官方不会因为 workdir 之外还有目录就自动放行。产品中间件在每轮 `on_reply` 写入权限上下文：

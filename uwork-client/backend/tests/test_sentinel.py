@@ -162,7 +162,9 @@ def test_chat_model_base_has_parameters():
 
 
 def test_sentinel_registry_count():
-    assert len(SYMBOL_ITEMS) + len(ASSEMBLY_ITEMS) + len(MEMBER_ITEMS) + 10 == 50
+    # 注册项＋独立哨兵测试（workspace_manager 隔离参数、ChatModelBase.Parameters、
+    # N-01～N-09、ConfirmResult.rules、官方部分确认语义）
+    assert len(SYMBOL_ITEMS) + len(ASSEMBLY_ITEMS) + len(MEMBER_ITEMS) + 12 == 52
 
 
 def walk_routes(routes):
@@ -261,3 +263,68 @@ def test_n09_client_builtin_tools_ask_user():
     toolkit_source = Path(toolkit.__file__).read_text(encoding="utf-8")
     assert '"AskUser"' in toolkit_source
     assert "client_builtin_tools" in toolkit_source
+
+
+def test_confirm_result_rules_field_accepts_official_rules():
+    """D4 依据：ConfirmResult.rules 携官方 PermissionRule（确认后经引擎沉淀）。"""
+    from agentscope.event import ConfirmResult
+    from agentscope.message import ToolCallBlock
+    from agentscope.permission import PermissionRule
+
+    assert "rules" in ConfirmResult.model_fields
+    rule = PermissionRule(
+        tool_name="Bash", rule_content="npm install",
+        behavior="allow", source="userSettings",
+    )
+    result = ConfirmResult(
+        confirmed=True,
+        tool_call=ToolCallBlock(id="call-1", name="Bash", input="{}"),
+        rules=[rule],
+    )
+    assert result.model_dump(mode="json")["rules"] == [rule.model_dump(mode="json")]
+
+
+async def test_official_partial_confirmation_accepts_subset_rejects_extra():
+    """D3 依据：官方 _check_incoming_event 只拒多余 id——子集合法、剩余再挂起。"""
+    from agentscope.agent import Agent
+    from agentscope.credential import OpenAICredential
+    from agentscope.event import ConfirmResult, UserConfirmResultEvent
+    from agentscope.message import Msg, TextBlock, ToolCallBlock
+    from agentscope.model import OpenAIChatModel
+
+    agent = Agent(
+        name="sentinel-agent",
+        system_prompt="",
+        model=OpenAIChatModel(
+            credential=OpenAICredential(api_key="sk-sentinel"), model="gpt-4o"
+        ),
+    )
+    asking = [
+        ToolCallBlock(id="call-1", name="demo", input='{"path": "/tmp/a.txt"}',
+                      state="asking"),
+        ToolCallBlock(id="call-2", name="demo", input='{"path": "/tmp/b.txt"}',
+                      state="asking"),
+    ]
+    agent.state.context.append(
+        Msg(
+            name="sentinel-agent", role="assistant", id="r-1",
+            content=[TextBlock(type="text", text=""), *asking],
+        )
+    )
+    agent.state.reply_id = "r-1"
+
+    def event(*call_ids: str) -> UserConfirmResultEvent:
+        return UserConfirmResultEvent(
+            reply_id="r-1",
+            confirm_results=[
+                ConfirmResult(
+                    confirmed=True,
+                    tool_call=ToolCallBlock(id=call_id, name="demo", input="{}"),
+                )
+                for call_id in call_ids
+            ],
+        )
+
+    assert await agent._check_incoming_event(event("call-1")) is True
+    with pytest.raises(ValueError, match="not waiting for confirmation"):
+        await agent._check_incoming_event(event("call-1", "call-9"))

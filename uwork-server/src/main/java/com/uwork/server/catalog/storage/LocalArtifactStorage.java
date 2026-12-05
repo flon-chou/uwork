@@ -37,7 +37,9 @@ public class LocalArtifactStorage implements ArtifactStorage {
                 return key;  // 同内容幂等复用，不重写
             }
             Files.createDirectories(target.getParent());
-            Path tmp = target.resolveSibling(target.getFileName() + ".tmp-" + System.nanoTime());
+            // 临时名须并发唯一：nanoTime 分辨率不足会撞名，一方 finally 删除另一方的临时文件
+            Path tmp = target.resolveSibling(target.getFileName() + ".tmp-"
+                    + Long.toUnsignedString(java.util.concurrent.ThreadLocalRandom.current().nextLong()));
             try {
                 Files.write(tmp, content);
                 if (!DigestUtil.sha256Hex(tmp.toFile()).equals(DigestUtil.sha256Hex(content))) {

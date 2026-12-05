@@ -810,8 +810,8 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     else maybeLoadEarlier(); // 前插后仍在顶部则续读下一页（topGap 自增长，链式自终止）
   }, [chat.messages]);
 
-  /** 决定集 → 对应权限块的 permission_request_id（decisions 只含内核安全三字段，B 修按
-   * tool_call_id 回查同 reply 的权限块）。 */
+  /** 决定集 → 对应权限块的 permission_request_id（决定只含 tool_call_id/request_digest/
+   * confirmed 与可选规则，按 tool_call_id 回查同 reply 的权限块）。 */
   const requestIdsOfDecisions = (replyId: string, decisions: PermissionDecision[]): string[] => {
     const toolCallIds = new Set(decisions.map((decision) => decision.tool_call_id));
     return chat.messages

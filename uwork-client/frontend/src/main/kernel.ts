@@ -94,9 +94,13 @@ export class KernelSupervisor {
       args.push("--account", accountId);
     }
     this.child = spawn("uv", args, {
-      stdio: ["ignore", "ignore", "pipe"],
+      // stdin 为父持有 pipe：父崩溃/强退时内核 watchdog 读 EOF 自退（§11.8）；
+      // detached 建独立进程组，停止时按组回收 uv→python 孙进程（组 kill）
+      stdio: ["pipe", "ignore", "pipe"],
+      detached: process.platform !== "win32",
       env: {
         ...process.env,
+        UWORK_KERNEL_PARENT_WATCH: "1",
         UWORK_KERNEL_SECRET: this.secret.toString("base64"),
         UWORK_DATA_ROOT: root,
         UWORK_SERVER_URL: process.env.UWORK_SERVER_URL ?? "http://127.0.0.1:8080",
@@ -177,18 +181,37 @@ export class KernelSupervisor {
   private async stopLocked(): Promise<void> {
     if (this.child !== null) {
       const child = this.child;
-      child.kill();
+      this.signalGroup("SIGTERM");
       const deadline = Date.now() + 10_000;
       while (child.exitCode === null && Date.now() < deadline) {
         await sleep(100);
       }
-      if (child.exitCode === null) child.kill("SIGKILL");
+      if (child.exitCode === null) this.signalGroup("SIGKILL");
       if (this.exitWait !== null) await this.exitWait;
     }
     this.child = null;
     this.port = null;
     this.exitWait = null;
     this.activeAccount = null;
+  }
+
+  /** 杀整个进程组：uv 与 python 孙进程同组回收（单杀 uv 会留下孙进程孤儿）。 */
+  private signalGroup(signal: NodeJS.Signals): void {
+    const child = this.child;
+    if (child === null) return;
+    try {
+      if (process.platform !== "win32" && child.pid !== undefined) {
+        process.kill(-child.pid, signal);
+        return;
+      }
+    } catch {
+      // 组已退出：回落单进程信号
+    }
+    try {
+      child.kill(signal);
+    } catch {
+      // 进程已退出
+    }
   }
 }
 

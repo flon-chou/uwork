@@ -39,12 +39,23 @@ export interface MonitorResource {
   change?: string;
   evidence: Array<{ reply_id: string; tool_call_id?: string; message_id?: string; fact: string; state: string }>;
 }
+/** 供应商错误透传（software-design §8.16.2；零凭据/正文）：稳定类型＋业务码＋公开原文＋建议。 */
+export type ProviderErrorType =
+  | "authentication" | "permission" | "invalid_request" | "rate_limit"
+  | "upstream" | "connection" | "unknown";
+export interface ProviderError {
+  error_type: ProviderErrorType;
+  provider_code: string;
+  detail: string;
+  suggestion: string;
+}
 export interface TaskMonitor {
   schema_version: 1;
   capability_references: CapabilityReference[];
   capabilities: AssembledCapability[];
   resources: MonitorResource[];
   coverage: Array<{ tool_call_id: string; name: string; reason: string }>;
+  provider_error?: ProviderError;
 }
 export interface MonitorRound {
   session_id: string;

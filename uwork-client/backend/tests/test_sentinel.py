@@ -101,6 +101,39 @@ SYMBOL_ITEMS = [
     ),
 ]
 
+# 2026-12-05 全生命周期整改新增依赖的官方 protected/公开成员面（子类覆写与混入截获点）。
+# 仅断言公开类上的成员存在/签名，不导入私有模块；钉版升级时此处暴露符号漂移。
+MEMBER_ITEMS = [
+    ("S-34", "agentscope.workspace", "LocalWorkspace",
+     ["_data_dir", "_skills_dir", "_sessions_dir", "_mcp_file"]),
+    ("S-35", "agentscope.app.workspace_manager", "LocalWorkspaceManager",
+     ["_pop_expired", "_safe_close", "get_workspace", "close"]),
+    ("S-36", "agentscope.model", "OpenAIChatModel", ["_call_api"]),
+    ("S-37", "agentscope.model", "AnthropicChatModel", ["_call_api"]),
+    ("S-38", "agentscope.middleware", "MiddlewareBase",
+     ["on_system_prompt", "on_model_call"]),
+    ("S-39", "agentscope.app.message_bus", "MessageBusKeys",
+     ["session_events", "SESSION_REPLAY_MAX_LEN"]),
+    ("S-40", "agentscope.app.workspace_manager", "IsolationPolicy", ["PER_SESSION"]),
+]
+
+
+@pytest.mark.parametrize(
+    "item_id,module_name,class_name,members", MEMBER_ITEMS, ids=[i[0] for i in MEMBER_ITEMS]
+)
+def test_official_member_exists(item_id, module_name, class_name, members):
+    module = importlib.import_module(module_name)
+    cls = getattr(module, class_name)
+    for member in members:
+        assert hasattr(cls, member), f"{item_id}: {class_name}.{member} 不存在"
+
+
+def test_workspace_manager_isolation_param():
+    from agentscope.app.workspace_manager import LocalWorkspaceManager
+
+    assert "isolation" in inspect.signature(LocalWorkspaceManager.__init__).parameters
+
+
 ASSEMBLY_ITEMS = ["S-29:skill_paths", "S-30:default_mcps"]
 
 
@@ -129,7 +162,7 @@ def test_chat_model_base_has_parameters():
 
 
 def test_sentinel_registry_count():
-    assert len(SYMBOL_ITEMS) + len(ASSEMBLY_ITEMS) + 9 == 42
+    assert len(SYMBOL_ITEMS) + len(ASSEMBLY_ITEMS) + len(MEMBER_ITEMS) + 10 == 50
 
 
 def walk_routes(routes):

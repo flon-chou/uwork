@@ -258,23 +258,21 @@ def test_monitor_store_versions_and_terminal_facts(tmp_path: Path) -> None:
     assert json.loads(late.monitor_json)["resources"] == [{"resource_id": "x"}]
 
 
-def test_v2_to_v3_migration_is_additive(tmp_path: Path) -> None:
+def test_v2_migration_is_additive(tmp_path: Path) -> None:
+    """v2 形状库升级：增量列补齐、既有行保留、user_version 落当前版本。"""
     db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
     with sqlite3.connect(db) as conn:
+        # 回退到 v2 形状：v3/v5 增量列移除（表级 CHECK 不引用这些列）
+        for column in ("monitor_json", "owner_pid", "owner_epoch"):
+            conn.execute(f"ALTER TABLE business_pending_reply DROP COLUMN {column}")
+        for column in ("registration_origin", "entry_kind"):
+            conn.execute(f"ALTER TABLE business_chat_attachment DROP COLUMN {column}")
         conn.execute(
-            "CREATE TABLE business_pending_reply (reply_id TEXT PRIMARY KEY, session_id TEXT,"
-            " local_version INTEGER NOT NULL DEFAULT 1, run_state TEXT NOT NULL DEFAULT 'running',"
-            " worked_ms INTEGER NOT NULL DEFAULT 0, segment_started_at TEXT)"
-        )
-        conn.execute(
-            "CREATE TABLE business_chat_attachment (attachment_id TEXT PRIMARY KEY,"
-            " account_id TEXT,"
-            " owner_type TEXT, owner_id TEXT, real_path TEXT, device_id TEXT, file_identity TEXT,"
-            " name TEXT, size INTEGER, mime TEXT, added_at TEXT, status TEXT)"
-        )
-        conn.execute(
-            "INSERT INTO business_pending_reply (reply_id, session_id, run_state)"
-            " VALUES ('r-old', 's-1', 'terminal')"
+            "INSERT INTO business_pending_reply (reply_id, session_id, billable,"
+            " batch_state, admission_status, run_state, started_at)"
+            " VALUES ('r-old', 's-1', 0, 'no', 'accepted', 'terminal',"
+            " '2026-12-01T00:00:00+00:00')"
         )
         conn.execute("PRAGMA user_version=2")
         conn.commit()
@@ -285,9 +283,13 @@ def test_v2_to_v3_migration_is_additive(tmp_path: Path) -> None:
             "SELECT run_state, monitor_json FROM business_pending_reply WHERE reply_id='r-old'"
         ).fetchone()
         columns = {r[1] for r in conn.execute("PRAGMA table_info(business_chat_attachment)")}
-    assert version == 3
+        pending_columns = {
+            r[1] for r in conn.execute("PRAGMA table_info(business_pending_reply)")
+        }
+    assert version == 5
     assert row == ("terminal", None)
     assert {"registration_origin", "entry_kind"} <= columns
+    assert {"owner_pid", "owner_epoch"} <= pending_columns
 
 
 def test_truncation_clears_round_evidence_not_files(tmp_path: Path) -> None:

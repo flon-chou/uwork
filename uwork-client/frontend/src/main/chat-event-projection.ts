@@ -9,7 +9,7 @@ CUSTOM / error stack+cause 不进入 renderer。
 
 import { createHash } from "node:crypto";
 import type { StreamEvent } from "../shared/chat-events";
-import { projectMonitorRound } from "./chat-monitor-projection";
+import { projectMonitorRound, projectProviderError } from "./chat-monitor-projection";
 
 /** 工具临时状态：tool_call_id → 名称与原始输入（main 内存态，不投影）；
  * plus 工具结果正文全量累积缓冲（显示层按限高滚动呈现，零字节截断）。 */
@@ -184,6 +184,7 @@ const SAFE_CUSTOM_NAMES = new Set([
   "rerank_failed",
   "context_compacted", "context_compaction_failed",
   "assistant_output_rejected",
+  "model_provider_error",
 ]);
 
 function pickSafeFields(raw: StreamEvent): StreamEvent {
@@ -395,6 +396,14 @@ export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): 
   if (customName !== null) {
     const name = customName;
     if (!SAFE_CUSTOM_NAMES.has(name)) return [];
+    if (name === "model_provider_error") {
+      const value = (typeof raw.value === "object" && raw.value !== null ? raw.value : {}) as Record<string, unknown>;
+      const error = projectProviderError(value);
+      if (error === null) return [];
+      const replyId = typeof value.reply_id === "string" ? value.reply_id
+        : typeof raw.reply_id === "string" ? raw.reply_id : "";
+      return [customEvent(name, { reply_id: replyId, value: error })];
+    }
     if (name === "chat_dispatch_started") {
       const value = (typeof raw.value === "object" && raw.value !== null ? raw.value : {}) as Record<string, unknown>;
       return [customEvent(name, {

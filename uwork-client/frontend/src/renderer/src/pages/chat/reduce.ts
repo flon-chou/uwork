@@ -110,6 +110,9 @@ function terminalBlockOf(item: ChatItem): TerminalBlock | null {
     stop_reason: item.terminal.stop_reason,
     user_text: userText,
     retryable: item.lifecycle === "error",
+    ...(item.terminal.provider_error !== undefined
+      ? { provider_error: item.terminal.provider_error }
+      : {}),
   };
 }
 

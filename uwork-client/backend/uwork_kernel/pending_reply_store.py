@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -22,13 +23,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
+from uwork_kernel import lifecycle
 from uwork_kernel.db import tx_db
 
 _PENDING_COLUMNS = (
     "reply_id, session_id, space_id, model_id, billable, batch_state,"
     " admission_status, rejection_code, run_state, stop_reason, expires_at,"
     " local_version, close_intent, close_finished_reason, started_at,"
-    " committed_at, terminal_at, worked_ms, segment_started_at, monitor_json"
+    " committed_at, terminal_at, worked_ms, segment_started_at, monitor_json,"
+    " owner_pid, owner_epoch"
 )
 
 # 恢复/封账视为终态的 run_state（设计 §11.4：admission_rejected 不重复预检）。
@@ -63,6 +66,8 @@ class PendingReplyRecord:
     worked_ms: int
     segment_started_at: str | None
     monitor_json: str | None = None
+    owner_pid: int | None = None
+    owner_epoch: str | None = None
 
 
 class _Unset:
@@ -97,6 +102,8 @@ def _record_from_row(row: tuple[object, ...]) -> PendingReplyRecord:
         worked_ms=int(str(row[17])),
         segment_started_at=row[18] if row[18] is None else str(row[18]),
         monitor_json=row[19] if row[19] is None else str(row[19]),
+        owner_pid=int(str(row[20])) if row[20] is not None else None,
+        owner_epoch=row[21] if row[21] is None else str(row[21]),
     )
 
 
@@ -124,10 +131,11 @@ class PendingReplyStore:
     ) -> PendingReplyRecord:
         """REPLY_START 首次写入（running/in_progress/local_version=1）；同 reply 读既有。"""
         with tx_db(self._db_path) as conn:
+            # 归属进程随行落库（pid＋启动墙钟，§11.8 恢复扫描跨进程防护）
             conn.execute(
                 "INSERT INTO business_pending_reply (" + _PENDING_COLUMNS + ") VALUES"
                 " (?, ?, ?, ?, ?, ?, ?, NULL, 'running', NULL, ?, 1, NULL, NULL, ?,"
-                " NULL, NULL, 0, NULL, NULL) ON CONFLICT(reply_id) DO NOTHING",
+                " NULL, NULL, 0, NULL, NULL, ?, ?) ON CONFLICT(reply_id) DO NOTHING",
                 (
                     reply_id,
                     session_id,
@@ -138,6 +146,8 @@ class PendingReplyStore:
                     admission_status,
                     expires_at,
                     _utc_now(),
+                    os.getpid(),
+                    lifecycle.owner_epoch(),
                 ),
             )
             return self._read(conn, reply_id)  # type: ignore[return-value]

@@ -127,6 +127,8 @@
 
   /* 动作（默认＝中性石墨：填充与文字双职分离） */
   --uw-action-primary: #202020;
+  /* 用户气泡品牌淡染实底（2026-12-05 R8）：面级品牌淡染，随主题 action-primary 派生 */
+  --uw-bubble-user-bg: color-mix(in srgb, var(--uw-action-primary) 9%, var(--uw-bg-container));
   --uw-action-primary-text: #202020;
   --uw-action-primary-hover: #0F0F0F;
   --uw-action-primary-active: #050505;
@@ -283,6 +285,7 @@
   --uw-border-divider: color-mix(in srgb, var(--uw-text-primary) 10%, transparent);
 
   --uw-action-primary: #EDEDED;
+  --uw-bubble-user-bg: color-mix(in srgb, var(--uw-action-primary) 16%, var(--uw-bg-container));
   --uw-action-primary-text: #EDEDED;
   --uw-action-primary-hover: #F5F5F5;
   --uw-action-primary-active: #FFFFFF;

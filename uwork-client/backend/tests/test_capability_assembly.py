@@ -154,6 +154,12 @@ def test_skill_name_of_reads_frontmatter(env) -> None:
 # —— 运行时增量装配（§3.18 D11） ——
 
 
+def _mark_agent_partitions(account_dir: Path, *agents: str) -> None:
+    """登记既有 Agent 分区（§1.3 agents/<agent_id>/skills；装配发现面）。"""
+    for agent in agents:
+        (account_dir / "agents" / agent / "skills").mkdir(parents=True, exist_ok=True)
+
+
 async def _runtime(env) -> tuple[RuntimeAssembly, object, LiveSeedList[str]]:
     root, account_dir, _, _ = env
     live_skills: LiveSeedList[str] = LiveSeedList()
@@ -174,6 +180,7 @@ async def test_runtime_enable_injects_existing_and_seeds_new_workspace(env) -> N
     runtime, manager, live_skills = await _runtime(env)
     # 既有工作区（启用前已建）：注入后 default 分区立即持该技能
     workspace = await manager.get_workspace(ACCOUNT, "agent1", "")
+    _mark_agent_partitions(account_dir, "agent1")
     await workspace.list_skills(agent_id=None)  # 装备 default 分区（空）
     assert [s.name for s in await workspace.list_skills()] == []
 
@@ -193,6 +200,7 @@ async def test_runtime_disable_revokes_default_and_agent_partitions(env) -> None
     root, account_dir, _, _ = env
     runtime, manager, live_skills = await _runtime(env)
     workspace = await manager.get_workspace(ACCOUNT, "agent1", "")
+    _mark_agent_partitions(account_dir, "agent1")
     skill_dir = str(root / "capabilities" / "skills" / SKILL_A)
     await workspace.add_skill(skill_dir)
     await workspace.add_skill(skill_dir, agent_id="agent1")
@@ -251,6 +259,7 @@ async def test_runtime_connector_sync_injects_into_diverged_session(env) -> None
         {"version": 2, "mcps": {"agent1": {"s1": []}}}), encoding="utf-8")
     runtime, manager, _ = await _runtime(env)
     await manager.get_workspace(ACCOUNT, "agent1", "")
+    _mark_agent_partitions(account_dir, "agent1")
     _set_enabled(account_dir, [CONNECTOR])
 
     summary = await runtime.apply_enabled(CONNECTOR)  # 连接器：交集重建＋add_mcp
@@ -276,6 +285,7 @@ async def test_install_while_enabled_injects_immediately(env) -> None:
     _set_enabled(account_dir, [skill_c])
     runtime, manager, _ = await _runtime(env)
     workspace = await manager.get_workspace(ACCOUNT, "agent1", "")
+    _mark_agent_partitions(account_dir, "agent1")
     cache = root / "cache"
     cache.mkdir(exist_ok=True)
     archive = cache / f"{skill_c}.zip"
@@ -384,6 +394,7 @@ async def test_enable_with_runtime_injects_immediately(env) -> None:
 
     runtime, manager, _ = await _runtime(env)
     workspace = await manager.get_workspace(ACCOUNT, "agent1", "")
+    _mark_agent_partitions(env[1], "agent1")
     cloud = FakeCloud(allowed=None)
     app = FastAPI()
     app.include_router(build_enable_disable_router(
@@ -546,7 +557,7 @@ async def test_uninstall_revokes_equipped_skill_after_entity_removed(env) -> Non
     cloud = FakeCloud(allowed=None)
     _set_enabled(account_dir, [])
     runtime, manager, _ = await _runtime(env)
-    (account_dir / "agent1" / "skills").mkdir(parents=True, exist_ok=True)
+    (account_dir / "agents" / "agent1" / "skills").mkdir(parents=True, exist_ok=True)
     await manager.get_workspace(ACCOUNT, "agent1", "")
     await runtime.apply_enabled(SKILL_A)
     assert await _partition_skills_async(account_dir / "agent1") == ["skill-a"]

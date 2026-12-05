@@ -15,7 +15,7 @@ import { useNavigate } from "react-router";
 import { XRequest } from "@ant-design/x-sdk";
 import type { MessageInfo, SSEOutput } from "@ant-design/x-sdk";
 import type { StreamEnvelope } from "../../../../shared/chat-events";
-import type { MonitorRound } from "../../../../shared/chat-capabilities";
+import type { MonitorRound, ProviderError } from "../../../../shared/chat-capabilities";
 import type { AuthCallResult, EditResendCommand, PendingDispatchView } from "../../api";
 import { useAuthStore } from "../../authStore";
 import { snapshotLifecycleOf } from "./fromHistory";
@@ -50,6 +50,36 @@ import type {
 export interface ActiveSessionRef {
   session_id: string;
   agent_id: string;
+}
+
+/** 快照/重连补读：轮 monitor 已落供应商错误时回填失败终态卡（§8.16.2 快照重读）。 */
+function attachMonitorProviderErrors(
+  messages: MessageInfo<ChatMessage>[],
+  rounds: MonitorRound[],
+): MessageInfo<ChatMessage>[] {
+  const errors = new Map<string, ProviderError>();
+  for (const round of rounds) {
+    const error = round.monitor?.provider_error;
+    if (error !== undefined) errors.set(round.reply_id, error);
+  }
+  if (errors.size === 0) return messages;
+  let changed = false;
+  const next = messages.map((info) => {
+    const message = info.message;
+    const error = message.reply_id !== undefined ? errors.get(message.reply_id) : undefined;
+    if (error === undefined || message.lifecycle !== "error"
+        || message.terminal === undefined || message.terminal.provider_error !== undefined) return info;
+    changed = true;
+    return {
+      ...info,
+      message: {
+        ...message,
+        provider_error: error,
+        terminal: { ...message.terminal, provider_error: error },
+      },
+    };
+  });
+  return changed ? next : messages;
 }
 
 /** owner 引用：draft（草稿发送直达）或 session（既有会话）。 */
@@ -280,6 +310,12 @@ export function useActiveChat(): UseActiveChatApi {
     const next = [...byId.values()];
     monitorsRef.current = next;
     setMonitors(next);
+    const messages = attachMonitorProviderErrors(stateRef.current.messages, next);
+    if (messages !== stateRef.current.messages) {
+      const value = { ...stateRef.current, messages };
+      stateRef.current = value;
+      setStream(value);
+    }
   }, []);
   const mergeMonitor = useCallback((round: MonitorRound): void => {
     mergeMonitors([round]);
@@ -300,8 +336,10 @@ export function useActiveChat(): UseActiveChatApi {
     setActiveSessionState(next);
   }, []);
   const commitState = useCallback((next: ChatStreamState): void => {
-    stateRef.current = next;
-    setStream(next);
+    const messages = attachMonitorProviderErrors(next.messages, monitorsRef.current);
+    const value = messages === next.messages ? next : { ...next, messages };
+    stateRef.current = value;
+    setStream(value);
   }, []);
 
   /** 当前会话复核（修复域 B2）：卸载或已切换后，在途 IPC 的收尾一律作废。 */

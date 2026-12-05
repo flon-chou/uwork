@@ -81,8 +81,10 @@ def _middleware(
     cloud = _Billing() if model.preference_key.startswith("byok:") else billing
     coordinator = RoundCloseCoordinator(store, db_path=db, cloud=cloud)
     resolver = RoundContextResolver(lambda _sid: ("space-a", "active"))
+    from agentscope.app.message_bus import InMemoryMessageBus
+
     middleware = BillingRoundMiddleware(
-        billing, store, coordinator, resolver, "session-a", db
+        billing, store, coordinator, resolver, "session-a", db, InMemoryMessageBus()
     )
     return middleware, store
 

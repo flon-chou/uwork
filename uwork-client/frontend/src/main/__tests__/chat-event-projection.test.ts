@@ -311,3 +311,38 @@ describe("AskUser 问答载荷白名单（五轮反馈）", () => {
     expect(JSON.stringify(mixed)).not.toContain("https://x");
   });
 });
+
+describe("供应商错误透传投影（§8.16.2）", () => {
+  it("只投影白名单字段，凭据与任意附加键不外发", () => {
+    const state = createProjectionState();
+    const projected = projectRendererEvent({
+      type: "CUSTOM:model_provider_error",
+      name: "model_provider_error",
+      reply_id: "r1",
+      value: {
+        reply_id: "r1", error_type: "invalid_request", provider_code: "2056",
+        detail: "Token Plan 用量上限", suggestion: "check_request",
+        api_key: "sk-must-not-leak",
+      },
+    }, state);
+    expect(projected).toEqual([{
+      type: "CUSTOM:model_provider_error",
+      name: "model_provider_error",
+      reply_id: "r1",
+      value: {
+        error_type: "invalid_request", provider_code: "2056",
+        detail: "Token Plan 用量上限", suggestion: "check_request",
+      },
+    }]);
+    expect(JSON.stringify(projected)).not.toContain("sk-must-not-leak");
+  });
+
+  it("未知错误类型丢弃，不外发原始载荷", () => {
+    const state = createProjectionState();
+    const projected = projectRendererEvent({
+      type: "CUSTOM:model_provider_error", name: "model_provider_error", reply_id: "r1",
+      value: { error_type: "made_up", detail: "x" },
+    }, state);
+    expect(projected).toEqual([]);
+  });
+});

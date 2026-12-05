@@ -220,6 +220,7 @@ async def test_runtime_injects_and_revokes_existing_workspace(data_root: Path) -
     account_dir.mkdir(parents=True)
     workdir = account_dir / "agentA"
     (workdir / "skills").mkdir(parents=True)
+    (account_dir / "agents" / workdir.name / "skills").mkdir(parents=True, exist_ok=True)
     # 已分叉会话（.mcp 显式声明为空）：运行时须逐对 add_mcp/remove_mcp
     (workdir / ".mcp").write_text(json.dumps(
         {"version": 2, "mcps": {"agentA": {"s1": []}}}), encoding="utf-8")

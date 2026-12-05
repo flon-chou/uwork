@@ -57,7 +57,7 @@ P0 云端组织空间元数据为 `business_organization_space`（DDL 唯一落�
 
 **依据与验收**：原 2.0.9 取证表明工具使用 workspace.workdir，权限上下文自动并入该根（`app/_service/_chat.py:912-922`）；目标版本仍须行为验证。固定用例为：S1 在根 A 创建，切主到 B 后新建 S2；S1 始终使用 A、S2 使用 B，清缓存和重启后仍成立。另验收在途迁移拒绝、跨空间迁移驱逐缓存、换机未绑定拒绝执行及跨账号不复用工作区。错误码在本节登记：`SPACE_SESSION_UNBOUND`（会话未建立业务关联）、`SPACE_EXECUTION_ROOT_UNAVAILABLE`（设备或执行根尚未就绪）。
 
-**产物 cwd 与能力分区根解耦（2026-12-05 全生命周期整改战役）**：本节 workdir＝execution_root 为既定设计，但实现曾 diverge 为 `basedir/agent_id`（官方 `LocalWorkspaceManager` 默认），致 Agent 相对路径产物落账号内部目录而非空间文件夹。重构须正确实现 workdir＝execution_root（默认空间＝`spaces/<space_id>/`，用户绑定＝主文件夹），并把**能力分区根**（§3.1 skills/.seed、skills/{agent_id}、mcps 装配）与**产物 cwd** 解耦——能力分区落账号内部根，不随产物 cwd 迁入用户空间文件夹（避免污染用户工作空间）。官方 `skill_paths`/`default_mcps` 与 workdir 的耦合机制须在钉版 spike 验证后选定注入点（官方优先，不自研覆写管理器）；验收＝装配/不装配能力两路径产物均落空间文件夹、能力分区仍在内部根。
+**产物 cwd 与能力分区根解耦（2026-12-05 全生命周期整改战役）**：本节 workdir＝execution_root 为既定设计，但实现曾 diverge 为 `basedir/agent_id`（官方 `LocalWorkspaceManager` 默认），致 Agent 相对路径产物落账号内部目录而非空间文件夹。重构须正确实现 workdir＝execution_root（默认空间＝`spaces/<space_id>/`，用户绑定＝主文件夹），并把**能力分区根**（§3.1 skills/.seed、skills/{agent_id}、mcps 装配）与**产物 cwd** 解耦——能力分区落账号内部根，不随产物 cwd 迁入用户空间文件夹（避免污染用户工作空间）。**钉版 spike 结论（2026-12-05）**：官方 LocalWorkspace 的 `data/`、`skills/`、`sessions/`、`.mcp` 均经可覆写路径访问器由 workdir 派生，故注入点＝（a）工作区子类把上述内部状态根重定向到 `accounts/<key>/agents/<agent_id>/`（workdir 仍为执行根）；（b）管理器子类 `get_workspace` 按会话执行根快照构造工作区，隔离粒度 PER_SESSION、缓存键含执行根，不复用可被覆盖执行根的工作区实例；能力管理面（空 session）落内部根。验收＝装配/不装配能力两路径产物均落空间文件夹、能力分区仍在内部根。
 
 ## 8.4 附加文件夹：每轮注入权限目录
 

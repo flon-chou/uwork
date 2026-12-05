@@ -24,6 +24,7 @@ from agentscope.model import OpenAIChatModel
 from fastapi import HTTPException
 from pydantic import SecretStr
 
+from uwork_kernel.provider_errors import ProviderErrorCapture
 from uwork_kernel.runtime_auth import (
     GATEWAY_TOKEN_PLACEHOLDER,
     KERNEL_AUTH_UNAVAILABLE,
@@ -98,8 +99,8 @@ class GatewayChatFormatter(OpenAIChatFormatter):
         return formatted
 
 
-class GatewayChatModel(OpenAIChatModel):
-    """网关模型子类：逐调用注入轮/调用标识头（§5.6 协议头）。"""
+class GatewayChatModel(ProviderErrorCapture, OpenAIChatModel):
+    """网关模型子类：逐调用注入轮/调用标识头（§5.6 协议头）＋供应商错误透传。"""
 
     # 官方基类钉 type=Literal['openai_chat']（实例化不传 type，类默认即生效——
     # get_model 只传 credential/model/parameters，探针同款子类自定义 type）

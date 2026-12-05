@@ -51,7 +51,8 @@ SPEC = [
     "tmp/",
 ]
 
-PY_TEMPLATE = '''"""运行时数据根路径常量（生成物：tools/gen_runtime_paths.py；真源=software-design/data-root.md §1.3）。
+PY_TEMPLATE = '''"""运行时数据根路径常量（生成物：tools/gen_runtime_paths.py；
+真源=software-design/data-root.md §1.3）。
 
 勿手改；新增目录先改设计正文与生成器清单再重新生成（§1.6 规则 4）。
 数据根：env UWORK_DATA_ROOT 覆盖（开发与测试用）；无 env 缺省开发根
@@ -93,6 +94,14 @@ def capabilities_dir(kind: str) -> Path:
 
 def quarantine_dir() -> Path:
     return data_root() / "quarantine"
+
+
+def logs_dir() -> Path:
+    return data_root() / "logs"
+
+
+def tmp_dir() -> Path:
+    return data_root() / "tmp"
 '''
 
 TS_TEMPLATE = '''// 运行时数据根路径常量（生成物：tools/gen_runtime_paths.py；真源=software-design/data-root.md §1.3，勿手改）
@@ -131,6 +140,14 @@ export function capabilitiesDir(kind: string): string {
 
 export function quarantineDir(): string {
   return path.join(dataRoot(), "quarantine");
+}
+
+export function logsDir(): string {
+  return path.join(dataRoot(), "logs");
+}
+
+export function tmpDir(): string {
+  return path.join(dataRoot(), "tmp");
 }
 '''
 

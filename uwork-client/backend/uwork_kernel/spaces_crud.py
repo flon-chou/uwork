@@ -43,7 +43,6 @@ SPACE_COLORS = frozenset(
 # 短 ID 规范（§2.3.1）：纯随机 60 bit、base32 小写、12 字符，表内 PK 兜底
 _SPACE_ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
 _SPACE_ID_LENGTH = 12
-_DEFAULT_SPACE_NAME = "默认空间"
 SPACE_ACTIVE_LIMIT = 20  # US-CLI-11：同账号活跃自定义空间上限（默认 20）
 
 class SpaceError(CodeMessageError):
@@ -297,12 +296,22 @@ class SpaceCrudManager:
         return _row_to_space(row)
 
     def _next_default_name(self, conn: sqlite3.Connection) -> str:
-        (count,) = conn.execute(
-            "SELECT COUNT(*) FROM business_space"
-            " WHERE owner_id=? AND kind='default'",
-            (self.account_id,),
-        ).fetchone() or (0,)
-        return f"{_DEFAULT_SPACE_NAME} · {int(count) + 1}"
+        """默认空间名 ``YYYYMMDDHHMM-X``（§8.6）：创建时刻本地时区。
+
+        X 按同前缀既有默认空间数量从 0 递增；同分钟删除留空洞时继续递增
+        直到不撞名（活跃名唯一约束兜底）。
+        """
+        prefix = datetime.now().strftime("%Y%m%d%H%M")
+        rows = conn.execute(
+            "SELECT name FROM business_space"
+            " WHERE owner_id=? AND kind='default' AND name LIKE ?",
+            (self.account_id, f"{prefix}-%"),
+        ).fetchall()
+        taken = {str(row[0]) for row in rows}
+        index = len(taken)
+        while f"{prefix}-{index}" in taken:
+            index += 1
+        return f"{prefix}-{index}"
 
 class PatchSpacePayload(BaseModel):
     """PATCH 请求体（§8.13：名称/展示元数据/转普通/归档，至少一项）。"""

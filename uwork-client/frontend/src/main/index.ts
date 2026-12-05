@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
-import { registerAuthIpc } from "./auth";
+import { registerAuthIpc, supervisor } from "./auth";
 import { registerOrgIpc } from "./org";
 import { registerCapabilitiesIpc } from "./capabilities";
 import { registerExpertsIpc } from "./experts";
@@ -342,4 +342,13 @@ if (!app.requestSingleInstanceLock()) {
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
+});
+
+// 退出钩子（§11.8）：优雅停内核（整进程组），不留 python 孙进程孤儿
+let quitting = false;
+app.on("will-quit", (event) => {
+  if (quitting) return;
+  quitting = true;
+  event.preventDefault();
+  void supervisor.stop().finally(() => app.quit());
 });

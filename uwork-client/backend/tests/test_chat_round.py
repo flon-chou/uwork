@@ -517,8 +517,11 @@ class MiddlewareRig:
             coordinator = RoundCloseCoordinator(store, db_path=db, cloud=cloud)
         self.coordinator = coordinator
         self.resolver = RoundContextResolver(lambda _sid: session_space)
+        from agentscope.app.message_bus import InMemoryMessageBus
+
         self.middleware = BillingRoundMiddleware(
-            billing, store, self.coordinator, self.resolver, SESSION, db
+            billing, store, self.coordinator, self.resolver, SESSION, db,
+            InMemoryMessageBus(),
         )
         self.emitted: list[Any] = []
         self.released: list[str] = []

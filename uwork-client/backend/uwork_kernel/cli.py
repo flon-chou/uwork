@@ -9,12 +9,23 @@ from __future__ import annotations
 
 import argparse
 import base64
+import logging
 import os
 from pathlib import Path
 
 import uvicorn
 
 from uwork_kernel import runtime_paths
+from uwork_kernel.lifecycle import (
+    KernelAlreadyRunning,
+    KernelLock,
+    acquire_account_lock,
+    configure_kernel_logging,
+    instance_id,
+    start_parent_watchdog,
+)
+
+logger = logging.getLogger("uwork_kernel.cli")
 
 
 def load_platform_public_key() -> bytes | None:
@@ -46,15 +57,36 @@ def main() -> None:
     data_root = Path(runtime_paths.data_root())
     server_url = os.environ.get("UWORK_SERVER_URL", "http://127.0.0.1:8080")
     account_id = args.account or os.environ.get("UWORK_ACTIVE_ACCOUNT") or None
-    # 延迟导入避免 cli↔app 环（app.py 顶层导入本模块的 load_platform_public_key）
-    from uwork_kernel.app import build_app
+    log_path = configure_kernel_logging(account_id)
+    lock: KernelLock | None = None
+    try:
+        if account_id is not None:  # 账号级单例锁（§11.8；引导运行时无账号无需互斥）
+            try:
+                lock = acquire_account_lock(account_id, args.port)
+            except KernelAlreadyRunning as exc:
+                logger.error("%s", exc)
+                raise SystemExit(str(exc)) from None
+        # 延迟导入避免 cli↔app 环（app.py 顶层导入本模块的 load_platform_public_key）
+        from uwork_kernel.app import build_app
 
-    uvicorn.Server(
-        uvicorn.Config(
-            build_app(data_root, secret, server_url=server_url, account_id=account_id,
-                      kernel_base_url=f"http://{args.host}:{args.port}"),
-            host=args.host,
-            port=args.port,
-            lifespan="on",
+        server = uvicorn.Server(
+            uvicorn.Config(
+                build_app(data_root, secret, server_url=server_url, account_id=account_id,
+                          kernel_base_url=f"http://{args.host}:{args.port}"),
+                host=args.host,
+                port=args.port,
+                lifespan="on",
+                log_config=None,  # 统一走根日志（持久滚动文件＋stderr）
+            )
         )
-    ).run()
+        watching = start_parent_watchdog(lambda: setattr(server, "should_exit", True))
+        logger.info(
+            "kernel starting account=%s port=%s pid=%s instance=%s watch=%s log=%s",
+            account_id or "bootstrap", args.port, os.getpid(), instance_id(),
+            watching, log_path,
+        )
+        server.run()
+        logger.info("kernel stopped account=%s port=%s", account_id or "bootstrap", args.port)
+    finally:
+        if lock is not None:
+            lock.release()

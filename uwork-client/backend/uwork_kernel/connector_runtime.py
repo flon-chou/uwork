@@ -43,6 +43,11 @@ from uwork_kernel.connector_secrets import (
     runtime_headers,
 )
 
+
+def _state_root(workspace: LocalWorkspace) -> Path:
+    """内部状态根：执行根工作区的 skills/sessions/.mcp 落账号内部（§8.3 解耦）。"""
+    return Path(getattr(workspace, "state_root", workspace.workdir))
+
 LOGGER = logging.getLogger("uwork_kernel.connector_runtime")
 CONNECTOR_SECRET_INJECTION_UNSUPPORTED = "CONNECTOR_SECRET_INJECTION_UNSUPPORTED"
 CONNECTOR_OPERATION_TIMEOUT = 30.0  # m5：单能力连接/注入上限（慢 MCP 不无限占账号级锁）
@@ -238,7 +243,7 @@ class ConnectorRuntime:
             workspace = await self._manager.get_workspace(self._user_id, agent_id, "")
             workspace.default_mcps = list(self.default_mcps)  # 未分叉会话继承面
             for (mcp_agent, session_id), names in declared_mcp_sessions(
-                    Path(workspace.workdir)).items():
+                    _state_root(workspace)).items():
                 for name in sorted(set(templates) - names):
                     await self._add(workspace, mcp_agent, session_id, name, applied, errors)
                 for name in sorted(seeded - names):
@@ -314,7 +319,7 @@ class ConnectorRuntime:
         """
         key = (agent_id, session_id)
         seen = self._ensured.setdefault(workspace, set())
-        declared = declared_mcp_sessions(Path(workspace.workdir))
+        declared = declared_mcp_sessions(_state_root(workspace))
         explicit = declared.get(key)
         failed = False
         if key not in seen:

@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import inspect
+import re
 import shutil
 import sqlite3
 import threading
@@ -128,7 +129,7 @@ def _session_config(client: httpx.Client, agent_id: str, session_id: str) -> dic
 def test_a01_1_unspecified_space_falls_to_per_session_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """a01-1：未指定空间 → 各自落 kind=default 默认空间、账号层目录、序号命名。"""
+    """a01-1：未指定空间 → 各自落 kind=default 默认空间、账号层目录、YYYYMMDDHHMM-X 命名。"""
     stack = _setup(tmp_path, monkeypatch)
     try:
         with _client(stack) as c:
@@ -137,7 +138,7 @@ def test_a01_1_unspecified_space_falls_to_per_session_default(
             assert first.status_code == 200, first.text
             body = first.json()
             assert body["kind"] == "default"
-            assert body["space_name"] == "默认空间 · 1"
+            assert re.fullmatch(r"\d{12}-0", body["space_name"]), body["space_name"]
             root1 = Path(body["execution_root"])
             assert root1 == stack.account_dir / "spaces" / body["space_id"]
             assert root1.is_dir()
@@ -147,7 +148,7 @@ def test_a01_1_unspecified_space_falls_to_per_session_default(
             second = c.post(f"/v1/sessions/{s2}/bind", json={})
             assert second.status_code == 200, second.text
             second_body = second.json()
-            assert second_body["space_name"] == "默认空间 · 2"
+            assert re.fullmatch(r"\d{12}-1", second_body["space_name"]), second_body["space_name"]
             assert second_body["space_id"] != body["space_id"]
 
             # §8.6 消费形态核验：官方会话 cwd 保持空（查看锚点不使用，§8.1）
@@ -398,7 +399,9 @@ def test_a02_1_space_crud_endpoint_chain(
             listed = c.get("/v1/spaces")
             assert listed.status_code == 200, listed.text
             rows = {row["name"]: row for row in listed.json()["spaces"]}
-            assert set(rows) == {"政务文档", "默认空间 · 1"}  # 两组数据面：kind 供前端分组
+            default_names = {name for name in rows if re.fullmatch(r"\d{12}-\d+", name)}
+            assert set(rows) - default_names == {"政务文档"}  # 两组数据面：kind 供前端分组
+            assert len(default_names) == 1
 
             renamed = c.patch(f"/v1/spaces/{space['id']}", json={"name": "政务文档二"})
             assert renamed.status_code == 200, renamed.text

@@ -10,6 +10,7 @@ reply 级快照：running 的 active reply 取最新 assistant Msg.id，持久
 from __future__ import annotations
 
 import asyncio
+import os
 import sqlite3
 from collections.abc import Callable
 from contextlib import asynccontextmanager
@@ -18,6 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
+from uwork_kernel import lifecycle
 from uwork_kernel.billing_round import CloudRoundUnavailable, parse_precheck
 from uwork_kernel.db import connect_db
 from uwork_kernel.pending_reply_store import PendingReplyRecord, PendingReplyStore
@@ -167,6 +169,13 @@ class RoundRecoveryService:
                 continue
 
     async def _recover_one(self, record: PendingReplyRecord) -> None:
+        # 跨进程防护（§11.8）：归属进程仍存活时不碰它的轮次——孤儿内核看不到
+        # 当前进程的 bus 运行锁，误判 idle 会把在跑轮次批量标 error（毒杀根因）。
+        # 归属进程死亡（含 pid 复用）才接管，崩溃恢复语义不变。
+        if await asyncio.get_running_loop().run_in_executor(
+            None, _foreign_live_owner, record
+        ):
+            return
         reply_id = record.reply_id
         snapshot = await self._official.snapshot(reply_id, record.session_id)
         if snapshot.status == "unknown":
@@ -283,6 +292,16 @@ class RoundRecoveryService:
                 finished_reason=None,
                 stop_reason=verdict.code,
             )
+
+
+def _foreign_live_owner(record: PendingReplyRecord) -> bool:
+    """轮次是否归属另一存活内核进程（pid＋启动墙钟双要素）。"""
+    pid, epoch = record.owner_pid, record.owner_epoch
+    if pid is None:
+        return False  # 历史未登记：按可接管处理
+    if pid == os.getpid() and (epoch is None or epoch == lifecycle.owner_epoch()):
+        return False
+    return lifecycle.process_running(pid, epoch)
 
 
 def _elapsed(expires_at: str) -> bool:

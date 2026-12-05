@@ -10,8 +10,9 @@ _SCHEMA_PATH = Path(__file__).parent / "schema" / "local_schema.sql"
 # 聊天执行域在 local_schema.sql 中的标记段（唯一登记：软件设计 §2.7.2）。
 _CHAT_SECTION_START = "-- >>> 聊天执行域"
 _CHAT_SECTION_END = "-- <<< 聊天执行域结束"
-# 聊天执行域 schema 门版本：>=4 直接返回；v3 补监控/资源三列，v4 附件去询问态。
-_CHAT_SCHEMA_VERSION = 4
+# 聊天执行域 schema 门版本：>=5 直接返回；v3 补监控/资源三列，v4 附件去询问态，
+# v5 轮次归属进程两列（§11.8 恢复扫描跨进程防护）。
+_CHAT_SCHEMA_VERSION = 5
 # 旧形状 business_pending_reply 迁移期的临时表名。
 _LEGACY_PENDING_TABLE = "business_pending_reply_legacy"
 # v4 重建附件表的新表名（SQLite 修改 CHECK 值域的唯一途径）。
@@ -48,6 +49,13 @@ def tx_db(db_path: Path) -> Iterator[sqlite3.Connection]:
     with connect_db(db_path) as conn:
         with conn:
             yield conn
+
+
+def enable_engine_wal(engine_db: Path) -> None:
+    """engine.db 启 WAL（§1.4；官方存储建库前后均可幂等设置）。"""
+    engine_db.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(engine_db) as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
 
 
 def init_databases(account_dir: Path) -> None:
@@ -92,7 +100,9 @@ def ensure_chat_schema(db_path: Path) -> None:
         ``worked_ms``/``segment_started_at`` 两列；
       ⑤ user_version=4 增量段：附件去询问中间态（``_upgrade_attachment_v4``：
         ask_required→ready、一次性 attachment_add 授权行清除、两表 CHECK 重建）；
-      ⑥ 置 ``user_version=4``。
+      ⑥ user_version=5 增量段：``business_pending_reply`` 补轮次归属进程两列
+        （``_upgrade_owner_v5``：owner_pid/owner_epoch，恢复扫描跨进程防护）；
+      ⑦ 置 ``user_version=5``。
     """
     db_path.parent.mkdir(parents=True, exist_ok=True)
     with connect_db(db_path) as conn:
@@ -113,6 +123,7 @@ def ensure_chat_schema(db_path: Path) -> None:
                 _upgrade_pending_reply_v2(conn)
             _upgrade_monitor_v3(conn)
             _upgrade_attachment_v4(conn)
+            _upgrade_owner_v5(conn)
             conn.execute(f"PRAGMA user_version={_CHAT_SCHEMA_VERSION}")
         except BaseException:
             conn.rollback()
@@ -179,6 +190,21 @@ def _index_statements(table: str) -> list[str]:
             .replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ", 1)
         )
     return statements
+
+
+def _upgrade_owner_v5(conn: sqlite3.Connection) -> None:
+    """轮次归属进程两列（§11.8）：旧行 NULL＝历史未登记，恢复按可接管处理。"""
+    columns = {
+        str(row[1]) for row in conn.execute("PRAGMA table_info(business_pending_reply)")
+    }
+    for name, declaration in (
+        ("owner_pid", "INTEGER"),
+        ("owner_epoch", "TEXT"),
+    ):
+        if name not in columns:
+            conn.execute(
+                f"ALTER TABLE business_pending_reply ADD COLUMN {name} {declaration}"
+            )
 
 
 def _upgrade_monitor_v3(conn: sqlite3.Connection) -> None:

@@ -18,6 +18,7 @@ best-effort（官方事件原样 yield 不投影）。``REPLY_END`` 先 yield �
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ import httpx
 from agentscope.event import CustomEvent
 from agentscope.middleware import MiddlewareBase
 
+from uwork_kernel import provider_errors
 from uwork_kernel.billing_round import (
     BILLING_PRECHECK_REQUIRED,
     BILLING_ROUND_INVALID,
@@ -54,6 +56,8 @@ from uwork_kernel.round_contract import (
 )
 from uwork_kernel.spaces_crud import SPACE_SESSION_UNBOUND
 
+logger = logging.getLogger("uwork_kernel.billing_gate")
+
 
 class BillingStopError(Exception):
     """内核层计费拒绝（§5.6 三层拦截之内核层）。"""
@@ -79,6 +83,7 @@ class BillingRoundMiddleware(MiddlewareBase):
         resolver: RoundContextResolver,
         session_id: str,
         db_path: Path,
+        bus: Any,
     ) -> None:
         self._db_path = db_path
         self._billing = billing
@@ -86,6 +91,7 @@ class BillingRoundMiddleware(MiddlewareBase):
         self._coordinator = coordinator
         self._resolver = resolver
         self._session_id = session_id
+        self._bus = bus
         self._reply_id: str | None = None
         self._billable = False
 
@@ -104,6 +110,7 @@ class BillingRoundMiddleware(MiddlewareBase):
             if record is None or record.session_id != self._session_id:
                 raise BillingStopError(BILLING_PRECHECK_REQUIRED, "续接轮登记不存在")
             self._reply_id, self._billable = reply_id, record.billable
+            self._seed_reply_hint(agent, reply_id)
             async for event in self._forward_rest(reply_id, agen):
                 yield event
             return
@@ -122,6 +129,8 @@ class BillingRoundMiddleware(MiddlewareBase):
             async for event in agen:
                 yield event
             return
+        # W0 延迟取证锚点（零正文）：send 落库→REPLY_START 的链路时间可对日志核算
+        logger.info("round start reply_id=%s session_id=%s", reply_id, session_id)
         # 映射事件不受计费武装门控（2026-12-01 修正）：client_message_id↔reply_id
         # 唯一载体，未武装运行时缺失会导致 renderer 占位消息永远停留 draft。
         client_message_id = client_message_id_of(input_kwargs)
@@ -132,6 +141,7 @@ class BillingRoundMiddleware(MiddlewareBase):
         if not self._billing.armed():
             # 未武装开发运行时：写 billable=false/batch_state=no 后透传（§8.3）
             self._start_local_round(reply_id, session_id, agent, billable=False)
+            self._seed_reply_hint(agent, reply_id)
             rest = self._forward_rest(reply_id, agen)
             try:
                 async for event in rest:
@@ -198,11 +208,15 @@ class BillingRoundMiddleware(MiddlewareBase):
 
     async def _forward_rest(self, reply_id: str, agen: Any) -> AsyncGenerator[Any, None]:
         """消费方关闭外层生成器时，先关闭内层流以保留已记录终态。"""
+        provider_errors.register_provider_error_sink(
+            reply_id, bus=self._bus, pending=self._pending, session_id=self._session_id
+        )
         stream = self._stream_rest(reply_id, agen)
         try:
             async for event in stream:
                 yield event
         finally:
+            provider_errors.unregister_provider_error_sink(reply_id)
             await stream.aclose()
 
     async def _stream_rest(
@@ -372,13 +386,14 @@ def build_billing_middleware_factory(
     coordinator: RoundCloseCoordinator,
     resolver: RoundContextResolver,
     db_path: Path,
+    bus: Any,
 ) -> Callable[[str, str, str], Awaitable[list[Any]]]:
     """AgentMiddlewareFactory 公开签名（create_app extra_agent_middlewares）。"""
 
     async def factory(user_id: str, agent_id: str, session_id: str) -> list[Any]:
         return [
             BillingRoundMiddleware(
-                billing, pending, coordinator, resolver, session_id, db_path
+                billing, pending, coordinator, resolver, session_id, db_path, bus
             )
         ]
 

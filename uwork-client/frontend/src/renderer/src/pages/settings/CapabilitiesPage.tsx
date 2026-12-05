@@ -26,6 +26,7 @@ import ConnectorAuthorizationModal, {
   type SecretKeyRow,
   type SecretStatus,
 } from "./ConnectorAuthorizationModal";
+import ImportCapabilityModal from "./ImportCapabilityModal";
 
 type CapabilityKind = "plugin" | "skill" | "connector";
 
@@ -313,6 +314,7 @@ export function CapabilitiesPage() {
   const [search, setSearch] = useState("");
   const [detail, setDetail] = useState<InstalledCapability | null>(null);
   const [authFor, setAuthFor] = useState<InstalledCapability | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
   // 详情数据（C7）：内核读本地安装目录；内容/凭证键态/组件
   const detailQuery = useInstalledCapabilityDetail(detail?.capability_id ?? null);
   // 展示元数据来源：市场（已发布能力）列表——D11 按 capability_id 合并（图标键/名称/摘要同源）
@@ -396,83 +398,97 @@ export function CapabilitiesPage() {
     : (detailMerged.displayName !== "" ? detailMerged.displayName : detail?.capability_id ?? "");
 
   return (
-    <QueryState query={installed} empty={() => rows.length === 0}>{() => (
-      <>
-        <div className="uw-installed-toolbar">
-          <Segmented
-            aria-label="能力类型"
-            value={kind}
-            onChange={(next) => setKind(next as CapabilityKind)}
-            options={(["plugin", "skill", "connector"] as const).map((value) => ({
-              value,
-              label: `${KIND_LABEL[value]} ${counts[value]}`,
-            }))}
-          />
-          <div className="uw-page-head-actions">
-            <Input
-              className="uw-installed-search"
-              aria-label="搜索已安装能力"
-              allowClear
-              placeholder="搜索名称"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-            <Button icon={<PlusOutlined aria-hidden />} onClick={() => navigate("/capabilities")}>添加</Button>
-          </div>
-        </div>
-        <InstalledList
-          items={items}
-          onToggle={setEnabled}
-          actionsFor={(item) => [
-            ...(rows.find((row) => row.capability_id === item.key)?.kind === "connector"
-              ? [{
-                  key: "authorize",
-                  label: "授权",
-                  onClick: () => setAuthFor(
-                    rows.find((row) => row.capability_id === item.key) ?? null),
-                }]
-              : []),
-            { key: "detail", label: "详情", onClick: () => setDetail(rows.find((row) => row.capability_id === item.key) ?? null) },
-            { key: "uninstall", label: "卸载", danger: true, onClick: () => uninstall(rows.find((row) => row.capability_id === item.key) as InstalledCapability) },
-          ]}
-        />
-        {authFor && (
-          <ConnectorAuthorizationModal
-            capabilityId={authFor.capability_id}
-            displayName={mergedOf(authFor).displayName || authFor.capability_id}
-            open={authFor !== null}
-            onClose={() => setAuthFor(null)}
-            onChanged={refreshSecrets}
-          />
-        )}
-        <DetailDrawer
-          open={detail !== null}
-          title={detail ? `已安装 · ${detailName}` : "详情"}
-          onClose={() => setDetail(null)}
-        >
-          {detail && (
-            <>
-              {detailMerged !== null && detailMerged.summary !== "" && (
-                <Typography.Paragraph>{detailMerged.summary}</Typography.Paragraph>
-              )}
-              <Descriptions
-                column={1}
-                size="small"
-                items={[
-                  { key: "version", label: "版本", children: `v${detail.version}` },
-                  { key: "origin", label: "来源", children: capabilityOriginLabel(detail.origin) },
-                  {
-                    key: "installed_at",
-                    label: "安装时间",
-                    children: formatInstalledAt(detail.installed_at),
-                  },
-                ]}
+    <>
+      <QueryState
+        query={installed}
+        empty={() => rows.length === 0}
+        emptyAction={<Button onClick={() => setImportOpen(true)}>导入</Button>}
+      >
+        {() => (
+          <>
+            <div className="uw-installed-toolbar">
+              <Segmented
+                aria-label="能力类型"
+                value={kind}
+                onChange={(next) => setKind(next as CapabilityKind)}
+                options={(["plugin", "skill", "connector"] as const).map((value) => ({
+                  value,
+                  label: `${KIND_LABEL[value]} ${counts[value]}`,
+                }))}
               />
-              <InstalledDetailBody row={detail} query={detailQuery} secretRows={secretRows} />
-            </>
-          )}
-        </DetailDrawer>
-      </>
-    )}</QueryState>
+              <div className="uw-page-head-actions">
+                <Input
+                  className="uw-installed-search"
+                  aria-label="搜索已安装能力"
+                  allowClear
+                  placeholder="搜索名称"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                />
+                <Button onClick={() => setImportOpen(true)}>导入</Button>
+                <Button icon={<PlusOutlined aria-hidden />} onClick={() => navigate("/capabilities")}>添加</Button>
+              </div>
+            </div>
+        <InstalledList
+              items={items}
+              onToggle={setEnabled}
+              actionsFor={(item) => [
+                ...(rows.find((row) => row.capability_id === item.key)?.kind === "connector"
+                  ? [{
+                      key: "authorize",
+                      label: "授权",
+                      onClick: () => setAuthFor(
+                        rows.find((row) => row.capability_id === item.key) ?? null),
+                    }]
+                  : []),
+                { key: "detail", label: "详情", onClick: () => setDetail(rows.find((row) => row.capability_id === item.key) ?? null) },
+                { key: "uninstall", label: "卸载", danger: true, onClick: () => uninstall(rows.find((row) => row.capability_id === item.key) as InstalledCapability) },
+              ]}
+            />
+            {authFor && (
+              <ConnectorAuthorizationModal
+                capabilityId={authFor.capability_id}
+                displayName={mergedOf(authFor).displayName || authFor.capability_id}
+                open={authFor !== null}
+                onClose={() => setAuthFor(null)}
+                onChanged={refreshSecrets}
+              />
+            )}
+            <DetailDrawer
+              open={detail !== null}
+              title={detail ? `已安装 · ${detailName}` : "详情"}
+              onClose={() => setDetail(null)}
+            >
+              {detail && (
+                <>
+                  {detailMerged !== null && detailMerged.summary !== "" && (
+                    <Typography.Paragraph>{detailMerged.summary}</Typography.Paragraph>
+                  )}
+                  <Descriptions
+                    column={1}
+                    size="small"
+                    items={[
+                      { key: "version", label: "版本", children: `v${detail.version}` },
+                      { key: "origin", label: "来源", children: capabilityOriginLabel(detail.origin) },
+                      {
+                        key: "installed_at",
+                        label: "安装时间",
+                        children: formatInstalledAt(detail.installed_at),
+                      },
+                    ]}
+                  />
+                  <InstalledDetailBody row={detail} query={detailQuery} secretRows={secretRows} />
+                </>
+              )}
+            </DetailDrawer>
+          </>
+        )}
+      </QueryState>
+      <ImportCapabilityModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={invalidate}
+      />
+    </>
   );
 }

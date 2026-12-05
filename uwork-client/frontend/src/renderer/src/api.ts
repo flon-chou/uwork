@@ -225,6 +225,11 @@ interface UworkBridge {
     versionContent: (capabilityId: string, version: string) => Promise<AuthCallResult>;
     install: (item: {capability_id: string; version: string; archive_sha256?: string | null}) =>
       Promise<AuthCallResult>;
+    /** F：导入预览（主进程弹选择框＋传输暂存→内核解析单源；取消时 body.canceled=true）。 */
+    importPreview: (mode: "zip" | "directory") => Promise<AuthCallResult>;
+    /** F：导入落盘（origin=custom、confirmed=true、method=import；installed 不自动启用）。 */
+    import: (input: {archive_path: string; kind: string; display_name?: string}) =>
+      Promise<AuthCallResult>;
     uninstall: (capabilityId: string) => Promise<AuthCallResult>;
     setEnabled: (capabilityId: string, enabled: boolean) => Promise<AuthCallResult>;
     // D10a：能力资产图标数据 URL（主进程持登录态取资产；失败回退 null → 类型默认图标）

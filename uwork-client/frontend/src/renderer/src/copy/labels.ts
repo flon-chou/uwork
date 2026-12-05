@@ -18,7 +18,7 @@ export const subscriptionStatusLabel = label({
 export const orgRoleLabel = label({ owner: "所有者", admin: "管理员", member: "成员" });
 export const orgStatusLabel = label({ active: "生效中", archived: "已归档", deleted: "已删除", suspended: "已停用" });
 export const capabilityOriginLabel = label({
-  marketplace: "能力市场", organization: "组织分发", custom: "自定义", agent_created: "助手创建",
+  marketplace: "能力市场", organization: "组织分发", custom: "自定义",
   migration: "旧版导入", plugin_component: "插件补装",
   // 能力级来源真源（server source_type）：外部市场同步与手工/MCP 导入
   skillhub: "SkillHub", modelscope: "魔搭", mcp: "MCP 导入", manual: "手工创建",

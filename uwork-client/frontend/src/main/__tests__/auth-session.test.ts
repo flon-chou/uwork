@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   ensureDeviceRegistered: vi.fn(),
@@ -47,7 +47,9 @@ vi.mock("../auth-restore", () => ({
   restoreAccount: vi.fn(),
 }));
 
-import { establishSession } from "../auth";
+import { currentBearerToken, establishSession } from "../auth";
+import { loadSession } from "../auth-session-store";
+import { refreshPersistedSession } from "../auth-restore";
 
 describe("登录会话设备失败短路", () => {
   beforeEach(() => {
@@ -89,5 +91,75 @@ describe("登录会话设备失败短路", () => {
 
     expect(mocks.issueGatewayToken).not.toHaveBeenCalled();
     expect(mocks.start).not.toHaveBeenCalled();
+  });
+});
+
+describe("凭证轮换单一事务", () => {
+  const BASE_TIME = Date.parse("2026-12-06T08:00:00Z");
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.saveSession.mockResolvedValue(true);
+    mocks.issueGatewayToken.mockResolvedValue({ id: "token-a", token: "secret" });
+    mocks.start.mockResolvedValue(18100);
+    mocks.pushAuthState.mockResolvedValue(undefined);
+    mocks.ensureDeviceRegistered.mockResolvedValue({ device_id: "device-a" });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  // 建立活跃账号后把时钟推过 access 有效期：currentBearerToken 走刷新路径
+  async function establishWithExpiredAccess(): Promise<void> {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(BASE_TIME);
+    await establishSession(
+      { account_id: "acct-1", refresh_token: "r1", access_token: "old", expires_in: 900 },
+      "a@b.c",
+    );
+    vi.mocked(loadSession).mockResolvedValueOnce({
+      account_id: "acct-1",
+      email: "a@b.c",
+      refresh_token: "r1",
+    });
+    mocks.pushAuthState.mockClear();
+    vi.setSystemTime(BASE_TIME + 901_000);
+  }
+
+  it("刷新成功后同步内核令牌（轮换单一事务）", async () => {
+    await establishWithExpiredAccess();
+    vi.mocked(refreshPersistedSession).mockResolvedValueOnce({
+      kind: "refreshed",
+      access_token: "new-token",
+      refresh_token: "r2",
+      expires_at: BASE_TIME + 901_000 + 900_000,
+      session_persistence: "encrypted",
+    });
+
+    expect(await currentBearerToken()).toBe("new-token");
+    expect(mocks.pushAuthState).toHaveBeenCalledWith({ loginToken: "new-token" });
+  });
+
+  it("内核推送失败不阻断刷新，下次取令牌补推", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await establishWithExpiredAccess();
+    vi.mocked(refreshPersistedSession).mockResolvedValueOnce({
+      kind: "refreshed",
+      access_token: "new-token",
+      refresh_token: "r2",
+      expires_at: BASE_TIME + 901_000 + 900_000,
+      session_persistence: "encrypted",
+    });
+    mocks.pushAuthState.mockRejectedValueOnce(new Error("内核未启动"));
+
+    expect(await currentBearerToken()).toBe("new-token");
+    expect(mocks.pushAuthState).toHaveBeenCalledWith({ loginToken: "new-token" });
+
+    // access 仍有效：再次取令牌时把待补推令牌收敛到内核
+    expect(await currentBearerToken()).toBe("new-token");
+    expect(mocks.pushAuthState).toHaveBeenLastCalledWith({ loginToken: "new-token" });
+    expect(mocks.pushAuthState).toHaveBeenCalledTimes(2);
   });
 });

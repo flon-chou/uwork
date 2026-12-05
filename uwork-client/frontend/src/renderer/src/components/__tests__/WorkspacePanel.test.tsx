@@ -220,25 +220,35 @@ describe("停靠区与聊天主卡融合（样式契约）", () => {
     expect(block).toContain("margin-left: 0;");
     expect(block).toContain("border-left: 1px solid var(--uw-border-divider)");
     expect(block).toContain("border-radius: 0 var(--uw-radius-xl) var(--uw-radius-xl) 0");
-    expect(block).toContain("background: var(--uw-ambient-field) var(--uw-bg-container) fixed");
+    // 停靠区与聊天卡同一平铺底色（禁氛围渐变）
+    expect(block).toContain("background: var(--uw-bg-container)");
     const full = css.match(/\.uw-dock-surface\.is-fullscreen \{[^}]*\}/s)?.[0] ?? "";
     expect(full).toContain("border-radius: var(--uw-radius-xl)");
     // 内容区多层结构统一无阴影（2026-12-05 裁定）
     expect(full).toContain("box-shadow: none");
   });
 
-  it("最小宽与监控形态契约：聊天卡 520／内容列 480／停靠上限留足保底；监控贴边融合＋停靠展开浮窗", () => {
+  it("最小宽与监控形态契约：聊天卡 520／内容列 480／停靠上限留足保底；监控收起右栏／展开浮卡两态", () => {
     expect(css).toMatch(/\.uw-chat-col \{[^}]*min-width: 480px/s);
     expect(css).toMatch(/\.uw-dock-surface \{[^}]*max-width: min\(70vw, calc\(100vw - 232px - 520px - 16px\)\)/s);
+    // 收起态＝右栏（不浮）：窄栏 260、满高、与输入卡留 16 间距、无浮卡描边/实底
     const monitor = css.match(/\.uw-monitor \{[^}]*\}/s)?.[0] ?? "";
-    expect(monitor).toContain("width: 300px");
+    expect(monitor).toContain("width: 260px");
     expect(monitor).toContain("align-self: stretch");
+    expect(monitor).toContain("margin-left: var(--uw-space-4)");
+    expect(monitor).not.toContain("position: absolute");
     expect(monitor).not.toContain("border-radius");
-    expect(monitor).not.toContain("box-shadow");
-    // 停靠区展开：浮窗变体（absolute、不收窄对话列、高度上限一半）
+    expect(monitor).not.toContain("background:");
+    // 展开态＝右上浮卡：absolute 不占布局列、靠右留距、窄卡、高上限一半；
+    // 底色与聊天卡/停靠区同一平铺 Token，浮空感只靠投影
     const float = css.match(/\.uw-app-dock\[data-dock="open"\] \.uw-monitor \{[^}]*\}/s)?.[0] ?? "";
     expect(float).toContain("position: absolute");
+    expect(float).toContain("right: 16px");
+    expect(float).toContain("width: min(260px, calc(100% - 32px))");
     expect(float).toContain("max-height: 50%");
+    expect(float).toContain("border-radius: var(--uw-radius-xl)");
+    expect(float).toContain("background: var(--uw-bg-container)");
+    expect(float).toContain("box-shadow: var(--uw-shadow-md)");
     // 同卡融合时两侧同无投影
     expect(css).toMatch(
       /\.uw-app-dock\[data-dock="open"\]:not\(\.is-fullscreen\) \.uw-main \{[^}]*box-shadow: none/s,

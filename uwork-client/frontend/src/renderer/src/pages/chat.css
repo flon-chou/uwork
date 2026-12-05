@@ -107,9 +107,14 @@ html[data-uw-font-size="large"] .uw-app-dock {
 .uw-chat-col > .ant-bubble-list > .ant-bubble-list-scroll-box {
   height: 100%;
   max-height: 100%;
-  /* 滚动条弱化（2026-12 走查）：AntD X 官方默认 thumb 取 colorTextTertiary 偏深，
-     覆盖为主题淡档（宽度保持官方 thin 档；长短由内容比例决定，不可调） */
-  scrollbar-color: var(--uw-border-strong) transparent;
+  /* 滚动条随全局口径视觉隐藏（recipes.css）；AntD X 官方在此节点写了 thin 档
+     常显滚动条（scrollbar-color＋8px ::-webkit-scrollbar），类选择器压过全局 *，
+     须同选择器显式归零；保留滚动能力，不重设可见颜色 */
+  scrollbar-width: none;
+}
+.uw-chat-col > .ant-bubble-list > .ant-bubble-list-scroll-box::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 /* 滚动下缘渐隐（2026-12 走查）：消息内容在滚动容器底缘被硬裁切出一条切线，
    溢出侧挂 24px alpha 渐隐带（半透明渐隐，替代切线）；上缘不渐隐（用户裁定回原样）。
@@ -557,7 +562,8 @@ html[data-uw-font-size="large"] .uw-app-dock {
   border-radius: 0 var(--uw-radius-xl) var(--uw-radius-xl) 0;
   box-shadow: none;
   overflow: hidden;
-  background: var(--uw-ambient-field) var(--uw-bg-container) fixed;
+  /* 与聊天卡同一背景 Token（平铺），禁氛围渐变造成左右明暗差 */
+  background: var(--uw-bg-container);
 }
 /* 左缘拖宽手柄：6px 热区跨全高，视觉不占位（落在卡间 gap 内） */
 .uw-dock-drag {
@@ -1479,9 +1485,11 @@ html[data-uw-font-size="large"] .uw-app-dock {
   }
 }
 
-/* 当前任务监控（US-CLI-71；2026-12-05 走查对齐 WorkDeck）：
-   停靠区收起＝聊天卡内右栏满高贴右缘、方角、无分割线、背景随画布（不浮、不盖发送框）；
-   停靠区展开＝自动收起，用户再展开时走浮窗变体（见下）。 */
+/* 当前任务监控（US-CLI-71；2026-12-05 四轮走查对齐 WorkDeck）：两态不同形——
+   停靠区收起＝聊天卡内右栏（不浮）：满高、与输入卡留 16 间距、窄栏 260、右缘随 body 内边距留距；
+   停靠区展开＝右上浮卡：absolute 不占布局列、靠右留 16、高上限为聊天区一半；
+   底色与聊天卡/停靠区同一 Token（--uw-bg-container 平铺，禁 elevated 白与氛围渐变），
+   浮空感只由 md 投影承担。 */
 .uw-chat-main {
   flex: 1;
   min-width: 0;
@@ -1497,27 +1505,28 @@ html[data-uw-font-size="large"] .uw-app-dock {
   min-height: 0;
 }
 .uw-monitor {
-  width: 300px;
+  width: 260px;
   flex: none;
   align-self: stretch;
+  margin-left: var(--uw-space-4);
   overflow-y: auto;
   padding: var(--uw-space-2) var(--uw-space-3);
   display: flex;
   flex-direction: column;
   gap: var(--uw-space-2);
 }
-/* 停靠区展开＝浮窗变体（WorkDeck 口径）：悬浮于消息区右上、不收窄对话列、
-   高度上限为聊天区一半；投影承担层级，展开默认由 Chat 自动收起 */
 .uw-app-dock[data-dock="open"] .uw-monitor {
   position: absolute;
   top: var(--uw-space-2);
   right: 16px;
-  width: min(300px, calc(100% - 24px));
+  width: min(260px, calc(100% - 32px));
   max-height: 50%;
   z-index: 30;
-  border-radius: var(--uw-radius-lg);
+  margin-left: 0;
+  padding: var(--uw-space-3);
+  border-radius: var(--uw-radius-xl);
   background: var(--uw-bg-container);
-  box-shadow: none;
+  box-shadow: var(--uw-shadow-md);
 }
 .uw-monitor-head {
   display: flex;

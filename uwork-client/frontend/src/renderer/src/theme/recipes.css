@@ -12,7 +12,9 @@
 }
 
 .uw-recipe-canvas {
-  background: var(--uw-ambient-field) var(--uw-bg-container) fixed;
+  /* 平铺容器色：聊天卡/任务监控/停靠区同一背景 Token，禁用氛围渐变（大面积极淡
+     径向渐变会形成环带与左右明暗差，浮层与输入区无法与之逐像素同色） */
+  background: var(--uw-bg-container);
 }
 
 /* 窗口拖拽区（macOS hidden 标题栏）；交互子元素一律 no-drag */

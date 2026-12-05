@@ -109,7 +109,9 @@ describe("外壳分层", () => {
       "utf8",
     );
     expect(recipes).toMatch(/\.uw-recipe-shell\s*\{[^}]*background:\s*var\(--uw-bg-sidebar\)/s);
-    expect(recipes).toMatch(/\.uw-recipe-canvas\s*\{[^}]*background:\s*var\(--uw-ambient-field\)\s+var\(--uw-bg-container\)/s);
+    // 聊天卡平铺容器色：与任务监控/停靠区同一背景 Token，禁氛围渐变（会形成环带与明暗差）
+    expect(recipes).toMatch(/\.uw-recipe-canvas\s*\{[^}]*background:\s*var\(--uw-bg-container\)/s);
+    expect(recipes).not.toMatch(/--uw-ambient-field/);
   });
 
   it("主卡使用八像素缝隙、十六像素圆角与柔和投影，设置页靠左通栏", () => {

@@ -2,7 +2,9 @@
   position: sticky;
   bottom: 0;
   padding: var(--uw-space-3) 0 var(--uw-space-1);
-  background: linear-gradient(to bottom, transparent, var(--uw-bg-canvas) 24%);
+  /* 渐隐带终点须与聊天卡表面同源（.uw-recipe-canvas 的 --uw-bg-container）；
+     用 --uw-bg-canvas 会在输入卡两侧与下方露出灰带，与对话区不同色 */
+  background: linear-gradient(to bottom, transparent, var(--uw-bg-container) 24%);
 }
 
 .uw-composer-shell {

@@ -159,7 +159,8 @@ def _remove_if_unchanged(path: Path, holder: dict[str, object] | None) -> bool:
     """并发安全接管：文件内容（instance/pid）未变才删除 stale 锁。"""
     current = _read_lock(path)
     if current is None:
-        return True  # 已被其他实例处理
+        path.unlink(missing_ok=True)  # 损坏/不可读锁文件同样接管，避免永久阻塞启动
+        return True
     if holder is None or (
         current.get("instance") == holder.get("instance")
         and current.get("pid") == holder.get("pid")

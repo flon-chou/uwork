@@ -208,6 +208,9 @@ class BillingRoundMiddleware(MiddlewareBase):
 
     async def _forward_rest(self, reply_id: str, agen: Any) -> AsyncGenerator[Any, None]:
         """消费方关闭外层生成器时，先关闭内层流以保留已记录终态。"""
+        provider_errors.register_provider_error_sink(
+            reply_id, bus=self._bus, pending=self._pending, session_id=self._session_id
+        )
         stream = self._stream_rest(reply_id, agen)
         try:
             async for event in stream:
@@ -331,9 +334,6 @@ class BillingRoundMiddleware(MiddlewareBase):
         判据：模型对象带 ``reply_hint`` 归属槽位（平台网关模型与 BYOK 网关
         模型家族同面）；非网关模型不种。
         """
-        provider_errors.register_provider_error_sink(
-            reply_id, bus=self._bus, pending=self._pending, session_id=self._session_id
-        )
         model = getattr(agent, "model", None)
         if model is None or getattr(model, "reply_hint", None) is None:
             return

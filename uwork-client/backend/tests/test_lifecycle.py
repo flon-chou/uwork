@@ -146,3 +146,13 @@ async def test_recovery_adopts_legacy_row_without_owner(tmp_path: Path) -> None:
     close = _RecordingClose()
     await _recover(db, store, close)
     assert close.calls and close.calls[0]["reply_id"] == "reply-legacy"
+
+def test_account_lock_takes_over_corrupt_lock_file(data_root: Path) -> None:
+    path = data_root / "tmp" / f"kernel-{ACCOUNT}.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{not-json", encoding="utf-8")
+    lock = lifecycle.acquire_account_lock(ACCOUNT, 18030)
+    try:
+        assert json.loads(path.read_text(encoding="utf-8"))["port"] == 18030
+    finally:
+        lock.release()

@@ -99,3 +99,57 @@ async def test_report_publishes_event_and_persists_monitor(tmp_path: Path) -> No
 @pytest.mark.parametrize("reply_id", ["", "missing"])
 def test_report_without_sink_is_silent(reply_id: str) -> None:
     report_provider_error(reply_id, _ProviderError())  # 不抛
+
+async def test_rejected_precheck_does_not_leak_provider_sink(tmp_path: Path) -> None:
+    """预检拒绝/未知不进入流式阶段：sink 不得残留（防进程内泄漏）。"""
+    import httpx
+    from agentscope.app.message_bus import InMemoryMessageBus
+
+    from uwork_kernel import provider_errors
+    from uwork_kernel.billing_gate import BillingRoundMiddleware, BillingStopError
+    from uwork_kernel.chat_round import RoundCloseCoordinator
+    from uwork_kernel.db import ensure_chat_schema
+    from uwork_kernel.pending_reply_store import PendingReplyStore
+    from uwork_kernel.round_contract import RoundContextResolver
+
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    store = PendingReplyStore(db)
+
+    class _Rejecting:
+        def armed(self) -> bool:
+            return True
+
+        async def precheck(self, *args: object, **kwargs: object) -> httpx.Response:
+            return httpx.Response(200, json={"status": "rejected", "code": "NO_CREDIT"})
+
+        async def get_round(self, reply_id: str) -> dict:
+            return {"reply_id": reply_id, "status": "open"}
+
+    class _Model:
+        reply_hint = "unattributed"
+        preference_key = ""
+
+    class _Agent:
+        model = _Model()
+
+    class _Event:
+        type = "REPLY_START"
+        reply_id = "reply-reject"
+        session_id = SESSION
+
+    coordinator = RoundCloseCoordinator(store, db_path=db, cloud=_Rejecting())
+    middleware = BillingRoundMiddleware(
+        _Rejecting(), store, coordinator,
+        RoundContextResolver(lambda _sid: ("sp-1", "active")),
+        SESSION, db, InMemoryMessageBus(),
+    )
+
+    async def next_handler(**_kwargs: object):
+        yield _Event()
+
+    before = dict(provider_errors._SINKS)
+    with pytest.raises(BillingStopError):
+        async for _ in middleware.on_reply(_Agent(), {}, next_handler):
+            pass
+    assert provider_errors._SINKS == before  # 拒绝路径零残留

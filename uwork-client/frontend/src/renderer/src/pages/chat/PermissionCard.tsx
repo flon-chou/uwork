@@ -15,7 +15,8 @@ import { StopOutlined } from "@ant-design/icons";
 import type { PermissionBlock, SuggestedPermissionRule } from "./UWorkChatProvider";
 import type { PermissionDecisionInput } from "./model";
 
-/** 权限决定（内核 PermissionDecisionInput 同形；rules 仅「总是允许」携带，空数组不产字段）。 */
+/** 权限决定（内核 PermissionDecisionInput 同形；rules 仅「总是允许」携带，
+ * 每项为官方 PermissionRule 四字段——内核直入 ConfirmResult.rules 不再造数）。 */
 export interface PermissionDecision extends PermissionDecisionInput {
   rules?: SuggestedPermissionRule[];
 }

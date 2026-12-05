@@ -197,7 +197,7 @@ function pickSafeFields(raw: StreamEvent): StreamEvent {
 
 function toolCallOf(raw: unknown): {
   id: string; name: string; input: string; state?: string;
-  suggestedRules: Array<{ tool_name: string; rule_content: string | null; behavior: string }>;
+  suggestedRules: Array<{ tool_name: string; rule_content: string | null; behavior: string; source: string }>;
 } | null {
   if (typeof raw !== "object" || raw === null) return null;
   const record = raw as Record<string, unknown>;
@@ -212,20 +212,26 @@ function toolCallOf(raw: unknown): {
   };
 }
 
-/** 官方 suggested_rules 安全子集（D4）：只留 tool_name/rule_content/behavior；
- * source 与其余键不进 renderer，非法项丢弃（行为语义由官方 PermissionEngine 承担）。 */
-function suggestedRulesOf(raw: unknown): Array<{ tool_name: string; rule_content: string | null; behavior: string }> {
+/** 官方 suggested_rules 安全子集（D4）：留官方 PermissionRule 四字段
+ * tool_name/rule_content/behavior/source（source 为规则来源标签，安全 provenance，随规则
+ * 原样回传——内核按官方边界校验、不臆造字段）；其余扩展键剥除，非法项丢弃
+ * （匹配与持久语义由官方 PermissionEngine 承担）。 */
+function suggestedRulesOf(raw: unknown): Array<{
+  tool_name: string; rule_content: string | null; behavior: string; source: string;
+}> {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((item) => {
     if (typeof item !== "object" || item === null) return [];
     const record = item as Record<string, unknown>;
     const toolName = typeof record.tool_name === "string" ? record.tool_name : "";
     const behavior = typeof record.behavior === "string" ? record.behavior : "";
-    if (toolName === "" || behavior === "") return [];
+    const source = typeof record.source === "string" ? record.source : "";
+    if (toolName === "" || behavior === "" || source === "") return [];
     return [{
       tool_name: toolName,
       rule_content: typeof record.rule_content === "string" ? record.rule_content : null,
       behavior,
+      source,
     }];
   });
 }

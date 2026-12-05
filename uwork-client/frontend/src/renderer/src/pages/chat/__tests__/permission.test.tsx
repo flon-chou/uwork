@@ -63,9 +63,10 @@ describe("PermissionCard", () => {
     release();
   });
 
-  it("有 suggested_rules 时增「总是允许」：点击携所选规则独立提交", async () => {
+  it("有 suggested_rules 时增「总是允许」：点击回传完整官方规则独立提交", async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);
-    const rules = [{ tool_name: "Read", rule_content: "/workspace/**", behavior: "allow" }];
+    // 回传即官方 PermissionRule 四字段（source 为规则来源标签，内核按官方边界校验）
+    const rules = [{ tool_name: "Read", rule_content: "/workspace/**", behavior: "allow", source: "suggested" }];
     render(<PermissionCard blocks={[block({ suggested_rules: rules })]} onSubmit={onSubmit} />);
     fireEvent.click(screen.getByRole("button", { name: "总是允许 读取文件" }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));

@@ -133,7 +133,7 @@ describe("REQUIRE_USER_CONFIRM → chat_permission_request", () => {
     expect(requestDigestOf('{"a":1}')).toBe(sha256('{"a":1}'));
   });
 
-  it("suggested_rules 只透传安全子集 {tool_name, rule_content, behavior}，source 与其余键不外发", () => {
+  it("suggested_rules 透传官方四字段 {tool_name, rule_content, behavior, source}，扩展键剥除", () => {
     const state = createProjectionState();
     const projected = projectRendererEvent({
       type: "REQUIRE_USER_CONFIRM", reply_id: "r1",
@@ -145,13 +145,25 @@ describe("REQUIRE_USER_CONFIRM → chat_permission_request", () => {
       }],
     }, state);
     expect(projected).toHaveLength(1);
+    // source 为规则来源标签（安全 provenance），随规则原样透传：回传即官方 PermissionRule，
+    // 内核按官方边界校验、不臆造字段
     expect((projected[0] as Record<string, unknown>).suggested_rules).toEqual([
-      { tool_name: "Read", rule_content: "/workspace/**", behavior: "allow" },
+      { tool_name: "Read", rule_content: "/workspace/**", behavior: "allow", source: "suggested" },
     ]);
     const serialized = JSON.stringify(projected);
-    expect(serialized).not.toContain("source");
     expect(serialized).not.toContain('"extra"');
     expect(serialized).not.toContain("/workspace/公文.docx"); // 原始工具输入仍不外发
+  });
+
+  it("缺 source 的建议规则视为非法项丢弃（回传必须构成完整官方规则）", () => {
+    const projected = projectRendererEvent({
+      type: "REQUIRE_USER_CONFIRM", reply_id: "r1",
+      tool_calls: [{
+        type: "tool_call", id: "t1", name: "Read", input: rawInput,
+        suggested_rules: [{ tool_name: "Read", rule_content: "/w/**", behavior: "allow" }],
+      }],
+    }, createProjectionState());
+    expect(projected[0]).not.toHaveProperty("suggested_rules");
   });
 
   it("无 suggested_rules 时不产出该字段（卡面维持两键）", () => {

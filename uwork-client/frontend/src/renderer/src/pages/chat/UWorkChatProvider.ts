@@ -58,12 +58,13 @@ export interface ToolBlock {
   result_text?: string;
 }
 
-/** 官方建议权限规则安全子集（main 投影白名单；source 与其余键不进 renderer，
- * 规则匹配与持久由官方会话级 PermissionEngine 承担）。 */
+/** 官方建议权限规则安全子集＝官方 PermissionRule 四字段（main 投影白名单；source 为规则
+ * 来源标签随规则原样回传，扩展键不进 renderer；匹配与持久由官方会话级 PermissionEngine 承担）。 */
 export interface SuggestedPermissionRule {
   tool_name: string;
   rule_content: string | null;
   behavior: string;
+  source: string;
 }
 
 export interface PermissionBlock {
@@ -419,7 +420,8 @@ function providerErrorOf(event: StreamEvent): ProviderError | null {
   };
 }
 
-/** 权限块建议规则安全子集（main 已白名单投影；渲染侧按类型再防一道）。 */
+/** 权限块建议规则安全子集（main 已按官方四字段白名单投影；渲染侧按类型再防一道，
+ * 缺 source 的项视同非法丢弃——回传必须是完整官方规则）。 */
 function suggestedRulesOf(event: StreamEvent): SuggestedPermissionRule[] {
   if (!Array.isArray(event.suggested_rules)) return [];
   return event.suggested_rules.flatMap((item) => {
@@ -427,11 +429,13 @@ function suggestedRulesOf(event: StreamEvent): SuggestedPermissionRule[] {
     const record = item as Record<string, unknown>;
     const toolName = typeof record.tool_name === "string" ? record.tool_name : "";
     const behavior = typeof record.behavior === "string" ? record.behavior : "";
-    if (toolName === "" || behavior === "") return [];
+    const source = typeof record.source === "string" ? record.source : "";
+    if (toolName === "" || behavior === "" || source === "") return [];
     return [{
       tool_name: toolName,
       rule_content: typeof record.rule_content === "string" ? record.rule_content : null,
       behavior,
+      source,
     }];
   });
 }

@@ -277,24 +277,25 @@ describe("权限块 suggested_rules", () => {
     }));
   }
 
-  it("只保留安全子集 {tool_name, rule_content, behavior}，非法项丢弃", () => {
+  it("保留官方四字段 {tool_name, rule_content, behavior, source}，非法项丢弃、扩展键剥除", () => {
     const state = permissionRequestWith([
-      { tool_name: "Read", rule_content: "/w/**", behavior: "allow" },
-      { tool_name: "Read", rule_content: null, behavior: "allow" },
-      { tool_name: "", behavior: "allow" },
-      { tool_name: "Bash", rule_content: "npm", behavior: "" },
+      { tool_name: "Read", rule_content: "/w/**", behavior: "allow", source: "suggested" },
+      { tool_name: "Read", rule_content: null, behavior: "allow", source: "suggested" },
+      { tool_name: "Read", rule_content: "/w/**", behavior: "allow" }, // 缺 source：非法
+      { tool_name: "", behavior: "allow", source: "suggested" }, // 缺 tool_name：非法
+      { tool_name: "Bash", rule_content: "npm", behavior: "", source: "suggested" }, // 缺 behavior：非法
       { tool_name: "Read", rule_content: "/w/**", behavior: "allow", source: "suggested", extra: "x" },
       "junk",
     ]);
     const block = state.messages[0]?.message.blocks.find((item) => item.type === "permission");
     expect(block).toMatchObject({
       suggested_rules: [
-        { tool_name: "Read", rule_content: "/w/**", behavior: "allow" },
-        { tool_name: "Read", rule_content: null, behavior: "allow" },
-        { tool_name: "Read", rule_content: "/w/**", behavior: "allow" },
+        { tool_name: "Read", rule_content: "/w/**", behavior: "allow", source: "suggested" },
+        { tool_name: "Read", rule_content: null, behavior: "allow", source: "suggested" },
+        { tool_name: "Read", rule_content: "/w/**", behavior: "allow", source: "suggested" },
       ],
     });
-    expect(JSON.stringify(block)).not.toContain("source");
+    expect(JSON.stringify(block)).not.toContain('"extra"');
   });
 
   it("无建议规则时块不带该字段（卡面维持两键）", () => {

@@ -1203,16 +1203,17 @@ describe("总是允许规则通道（2026-12-06 契约）", () => {
         type: "CUSTOM:chat_permission_request", reply_id: "r1",
         permission_request_id: "p1", tool_call_id: "t1", request_digest: "d1",
         title: "读取文件", summary: "读取", risk: "低", scope: "本次",
-        suggested_rules: [{ tool_name: "Read", rule_content: "/workspace/**", behavior: "allow" }],
+        suggested_rules: [{ tool_name: "Read", rule_content: "/workspace/**", behavior: "allow", source: "suggested" }],
       }));
     });
     fireEvent.click(await screen.findByRole("button", { name: "总是允许 读取文件" }));
     await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
+    // 回传即官方 PermissionRule 四字段（source 必填；内核只透传不造数）
     expect(stub.chat.resume).toHaveBeenCalledWith({
       session_id: "s-chat-1", agent_id: "agent-1", reply_id: "r1",
       decisions: [{
         tool_call_id: "t1", request_digest: "d1", confirmed: true,
-        rules: [{ tool_name: "Read", rule_content: "/workspace/**", behavior: "allow" }],
+        rules: [{ tool_name: "Read", rule_content: "/workspace/**", behavior: "allow", source: "suggested" }],
       }],
     });
   });

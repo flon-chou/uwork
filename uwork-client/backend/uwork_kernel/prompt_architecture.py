@@ -7,8 +7,9 @@
   不可覆盖 L0）。
 - L2 能力：skill 注入沿用装配层；本模块只按**已装配工具**条件注入工具纪律
   （未装不注入，省 token 抑幻觉）。
-- L3 运行时上下文：cwd/工作空间、权限模式、可写根、计费态、当前时间；
-  以独立 user-role 快照在每次模型调用前追加，不进缓存系统头、不落历史。
+- L3 运行时上下文：权限模式、可写根、计费态、当前时间（cwd 事实归工作区
+  instructions 单源，§8.3，本层不重复）；以独立 user-role 快照在每次模型调用
+  前追加，不进缓存系统头、不落历史。
 
 软提示≠硬约束：危险操作的真实拦截在官方权限引擎与产品策略（§8.5）。
 """
@@ -48,6 +49,8 @@ L0_DISCIPLINE = """# 第一方工作纪律（最高优先级）
 - 优先使用专用工具而非 shell 拼接；读后编辑，编辑须唯一匹配目标片段。
 - 独立调用可并行；有依赖的调用按序执行。
 - 命令后检查退出码与输出，失败如实上报；不制造噪音输出。
+- 技能或连接器指令引用本会话不存在的工具、路径或环境机制时，映射到平台等价动作或如实报告不可用；
+  不得臆造路径、不得盲执行。
 
 ## 输出规范
 - 按交付物分档：简单问题直接回答，复杂任务给出结构化结果；不写空泛总结。
@@ -111,7 +114,6 @@ def tool_discipline(names: set[str]) -> str:
 
 def runtime_snapshot(
     *,
-    execution_root: str | None,
     permission_mode: str | None,
     working_directories: list[str],
     billable: bool,
@@ -128,7 +130,6 @@ def runtime_snapshot(
     return (
         "<runtime_context>\n"
         f"当前时间：{moment}（本地时区）\n"
-        f"产物工作目录：{execution_root or '未知'}\n"
         f"权限模式：{mode}\n"
         f"可写根：\n{root_lines or '  - 未登记'}\n"
         f"计费：{'平台计费（经模型网关）' if billable else '自带密钥（BYOK，免平台计费）'}\n"
@@ -138,23 +139,6 @@ def runtime_snapshot(
 
 class PromptLayeringMiddleware(MiddlewareBase):
     """L0/L1/L2（系统提示）＋L3（模型调用前用户快照）装配。"""
-
-    def __init__(
-        self,
-        *,
-        resolve_execution_root: Callable[[str], str] | None,
-        session_id: str,
-    ) -> None:
-        self._resolve_execution_root = resolve_execution_root
-        self._session_id = session_id
-
-    def _execution_root(self) -> str | None:
-        if self._resolve_execution_root is None:
-            return None
-        try:
-            return self._resolve_execution_root(self._session_id)
-        except Exception:
-            return None  # 无归属/失效：不带 cwd 事实，不伪造
 
     async def on_system_prompt(self, agent: Any, current_prompt: str) -> str:
         parts = [L0_DISCIPLINE, L1_DEFAULT_PERSONA, current_prompt]
@@ -174,7 +158,6 @@ class PromptLayeringMiddleware(MiddlewareBase):
         model = input_kwargs.get("current_model")
         preference_key = str(getattr(model, "preference_key", "") or "")
         snapshot = runtime_snapshot(
-            execution_root=self._execution_root(),
             permission_mode=str(getattr(context, "mode", "") or ""),
             working_directories=working,
             billable=not preference_key.startswith("byok:"),
@@ -188,18 +171,11 @@ class PromptLayeringMiddleware(MiddlewareBase):
         return await next_handler(**{**input_kwargs, "messages": messages})
 
 
-def build_prompt_layering_factory(
-    resolve_execution_root: Callable[[str], str] | None,
-) -> Callable[..., Any]:
+def build_prompt_layering_factory() -> Callable[..., Any]:
     async def factory(
         user_id: str, agent_id: str, session_id: str, workspace: Any = None
     ) -> list[MiddlewareBase]:
-        del user_id, agent_id, workspace
-        return [
-            PromptLayeringMiddleware(
-                resolve_execution_root=resolve_execution_root,
-                session_id=session_id,
-            )
-        ]
+        del user_id, agent_id, session_id, workspace
+        return [PromptLayeringMiddleware()]
 
     return factory

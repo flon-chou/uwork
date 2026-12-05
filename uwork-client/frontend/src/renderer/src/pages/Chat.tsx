@@ -5,8 +5,9 @@
 - 发送走 chat.send（草稿首轮由 hook 内部迁移 owner/session 并 replace 导航，不清 store）；
 - 停止＝chat.stop 一次收口；模型切换＝chat.setModel({sessionId, model_id})，不取凭据配置；
 - 历史分页滚动触顶自动加载（chat.history＋fromHistory 前插 store＋scrollHeight 锚定校正，U-1）；
-- 权限卡一次提交走 chat.resume（恒 HTTP 200，按 body.status 体态分支）；「已派发」按
-  本轮已成功提交的 permission_request_id 集合派生；waiting_admission 重试复用同一组决定；
+- 权限卡逐卡决定即独立 chat.resume（恒 HTTP 200，body.status 按认证/传输/权限/生命周期
+  四域分流文案与动作）；「已派发」按本轮已成功提交的 permission_request_id 集合派生，
+  失败回退只作用本次决定的请求；waiting_admission 重试复用同一组决定；
 - useRoundPolling 仅当前可见轮，权威 expires_at 回填权限块（计费展示已移除，2026-12-01）；
 - 不渲染「消耗明细」链接；LLM 回复无操作按钮（红线）。
 */
@@ -16,7 +17,7 @@ import { App, Button, Tooltip, Typography } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { Prompts } from "@ant-design/x";
 import { ArrowUpOutlined, ClockCircleOutlined, HourglassOutlined, LoadingOutlined } from "@ant-design/icons";
-import { useLocation } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { fromHistory } from "./chat/fromHistory";
 import type { SafeHistorySnapshot } from "./chat/fromHistory";
 import { ChatView } from "./chat/ChatView";
@@ -77,17 +78,20 @@ interface DraftContext {
 
 const ACTIVE_RUN_STATES = new Set(["running", "awaiting_permission", "awaiting_external_result", "waiting_admission"]);
 
-/** 内核 resume 结果的 UI 分支（C-1：HTTP 恒 200，结果在 body.status 六态；
- * 见内核 chat_hitl.py HitlResumeResult）。 */
+/** 内核 resume 结果的 UI 分支（HTTP 恒 200，结果在 body.status 按四域表达；
+ * 见 space-chat §10 登记与内核 chat_hitl.py HitlResumeResult）。 */
 type ResumeOutcome =
   | { kind: "accepted" }
   | { kind: "waiting_admission" }
-  | { kind: "conflict"; code: string }
+  | { kind: "admission_unknown" }
+  | { kind: "credential_invalid" }
+  | { kind: "permission_conflict" }
+  | { kind: "round_terminal" }
   | { kind: "interrupted" }
   | { kind: "http_error"; status: number };
 
-/** resume 响应 → UI 分支：dispatched/dispatched_pending_validation/already_applied 视作已受理；
- * 体态缺失或六态之外按失败处理——不可视作已派发（旧实现只看 HTTP 码，conflict 死分支即此根因）。 */
+/** resume/answer 响应 → UI 域分支：dispatched/dispatched_pending_validation/already_applied
+ * 视作已受理；体态缺失或域集之外按失败处理——不可视作已派发。 */
 function resumeOutcomeOf(result: { status: number; body?: Record<string, unknown> }): ResumeOutcome {
   if (result.status !== 200) return { kind: "http_error", status: result.status };
   const body = result.body ?? {};
@@ -98,8 +102,14 @@ function resumeOutcomeOf(result: { status: number; body?: Record<string, unknown
       return { kind: "accepted" };
     case "waiting_admission":
       return { kind: "waiting_admission" };
-    case "conflict":
-      return { kind: "conflict", code: typeof body.code === "string" ? body.code : "" };
+    case "admission_unknown":
+      return { kind: "admission_unknown" };
+    case "credential_invalid":
+      return { kind: "credential_invalid" };
+    case "permission_conflict":
+      return { kind: "permission_conflict" };
+    case "round_terminal":
+      return { kind: "round_terminal" };
     case "interrupted":
       return { kind: "interrupted" };
     default:
@@ -122,6 +132,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const location = useLocation();
+  const navigate = useNavigate();
   const [parts, setParts] = useState<ContentPart[]>(() => {
     const acc = authStore.get()?.accountId ?? null;
     return (acc !== null ? draftMemory.get(`account:${acc}`)?.parts : undefined)
@@ -467,8 +478,60 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   }, [latestAssistant, visibleReplyId]);
   const [askSubmitting, setAskSubmitting] = useState(false);
 
+  /** 凭证失效的重登入口：先本地登出清态再回登录页（不做静默刷新重试链，轮换由主进程单一事务保证）。 */
+  const relogin = (): void => {
+    void Promise.resolve(window.uwork.auth?.logout?.()).catch(() => undefined).finally(() => {
+      authStore.set(null);
+      authStore.setRestoreStatus("logged_out");
+      navigate("/login", { replace: true });
+    });
+  };
+
+  /** 快照刷新（权限域/生命周期域的收口动作）：重读权威快照重建消息与权限卡。 */
+  const refreshSession = async (): Promise<void> => {
+    if (sessionId === null || agentId === null) return;
+    await chat.switchTo(sessionId, agentId);
+  };
+
+  /** resume/answer 非成功域按域分流文案与动作：认证/传输/权限/生命周期各域独立，
+   * 不得把非权限域显示为「权限校验冲突」。 */
+  const reportResumeFailure = (
+    outcome: Exclude<ResumeOutcome, { kind: "accepted" } | { kind: "waiting_admission" }>,
+    options: { conflictText: string; fallbackText: string },
+  ): void => {
+    switch (outcome.kind) {
+      case "credential_invalid":
+        message.error(
+          <span>
+            登录态已失效，请重新登录
+            <Button size="small" type="link" className="uw-chat-relogin" onClick={relogin}>
+              重新登录
+            </Button>
+          </span>,
+        );
+        return;
+      case "admission_unknown":
+        // 传输域：决定未下发、不占容量，保持卡可重试；不做静默自动重发
+        message.warning("云端暂不可达，请稍后重试");
+        return;
+      case "permission_conflict":
+        message.warning(options.conflictText);
+        void refreshSession();
+        return;
+      case "round_terminal":
+        message.info("本轮已结束");
+        void refreshSession();
+        return;
+      case "interrupted":
+        message.error("本轮已打断");
+        return;
+      default:
+        message.error(options.fallbackText);
+    }
+  };
+
   /** AskUser 整包回投（§10.6）：成功＝dispatched（等 tool_result 收口）；waiting_admission
-   * 保持卡 submitting 由准入恢复；失败体态＝回退 pending＋报错（revertSubmittedToPending 同形制）。 */
+   * 保持卡 submitting 由准入恢复；失败体态按域分流（共享 resume 准入域拆分）。 */
   const submitAnswers = async (payload: Array<{
     tool_call_id: string;
     answers: Array<{ question: string; selected: string[]; other: string | null }>;
@@ -477,18 +540,20 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     const replyId = visibleReplyId;
     setAskSubmitting(true);
     const answers = payload.flatMap((item) => item.answers);
-    const result = await chat.answer({
-      session_id: sessionId, agent_id: agentId, reply_id: replyId, answers,
-    });
-    const outcome = resumeOutcomeOf(result);
-    if (outcome.kind === "accepted" || outcome.kind === "waiting_admission") {
-      setAskSubmitting(false);
-      return;
+    let outcome: ResumeOutcome;
+    try {
+      outcome = resumeOutcomeOf(await chat.answer({
+        session_id: sessionId, agent_id: agentId, reply_id: replyId, answers,
+      }));
+    } catch {
+      outcome = { kind: "http_error", status: 0 };
     }
     setAskSubmitting(false);
-    message.error(outcome.kind === "conflict" ? "问答校验冲突，请重新作答后提交"
-      : outcome.kind === "interrupted" ? "本轮已打断"
-      : "回答提交失败，请重试或打断本轮");
+    if (outcome.kind === "accepted" || outcome.kind === "waiting_admission") return;
+    reportResumeFailure(outcome, {
+      conflictText: "问答内容已变化，请重新作答",
+      fallbackText: "回答提交失败，请重试或打断本轮",
+    });
   };
 
   // 终态/会话切换收口：清 savedDecisions 与已提交集合（B 修；卸载随组件状态消亡）
@@ -817,9 +882,10 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     }
     unmarkSubmitted(replyId, requestIds);
     revertSubmittedToPending(replyId, decisions.map((decision) => decision.tool_call_id));
-    message.error(outcome.kind === "conflict" ? "权限校验冲突，请重新确认后重试"
-      : outcome.kind === "interrupted" ? "本轮已打断"
-      : "决定提交失败，请重试或打断本轮");
+    reportResumeFailure(outcome, {
+      conflictText: "权限请求已变化，正在刷新确认信息",
+      fallbackText: "决定提交失败，请重试或打断本轮",
+    });
   };
 
   const retryAdmission = () => {
@@ -843,9 +909,10 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       // 重试失败只回退本次决定的请求，与 submitDecisions 失败路径对齐（复审 P2-2）
       unmarkSubmitted(replyId, requestIds);
       revertSubmittedToPending(replyId, decisions.map((decision) => decision.tool_call_id));
-      message.error(outcome.kind === "conflict" ? "权限校验冲突，请重新确认后重试"
-        : outcome.kind === "interrupted" ? "本轮已打断"
-        : "准入重试失败，请稍后重试或打断本轮");
+      reportResumeFailure(outcome, {
+        conflictText: "权限请求已变化，正在刷新确认信息",
+        fallbackText: "准入重试失败，请稍后重试或打断本轮",
+      });
     })();
   };
 

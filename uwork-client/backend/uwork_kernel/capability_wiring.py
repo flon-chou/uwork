@@ -18,13 +18,13 @@ from uwork_kernel.cli import load_platform_public_key
 from uwork_kernel.connector_launcher import LauncherFactory, build_spawn_env_router
 from uwork_kernel.connector_runtime import ConnectorRuntime, connector_refresh
 from uwork_kernel.connector_secrets import ConnectorSecretStore, build_connector_secrets_router
-from uwork_kernel.expert_api import build_experts_router
-from uwork_kernel.expert_sync import ExpertSync
-from uwork_kernel.installer_api import (
+from uwork_kernel.custom_api import (
     _default_org_policy_fetch,
     build_custom_router,
-    build_installer_router,
 )
+from uwork_kernel.expert_api import build_experts_router
+from uwork_kernel.expert_sync import ExpertSync
+from uwork_kernel.installer_api import build_installer_router
 from uwork_kernel.installer_core import CapabilityInstaller
 from uwork_kernel.migration_import import build_migration_router
 from uwork_kernel.runtime_auth import RuntimeAuthState

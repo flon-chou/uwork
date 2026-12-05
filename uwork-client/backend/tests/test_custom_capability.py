@@ -1,10 +1,13 @@
 """自定义能力判据（T-b06；US-CLI-40；§3.12；补验 BV-3）。
 
-- 三类（skill/connector/plugin）×三方式（界面创建/本地导入/Agent 草案）矩阵逐格；
+- 三类（skill/connector/plugin）×两方式（界面创建/本地导入）矩阵逐格；
 - 12 字符随机短 ID 本地查重；
 - 本地导入自签＋「未验证发布者」＋同级安全扫描（凭证明文拒）；
-- 红线红验：Agent 创建未经确认不落盘（先校验后落盘零残留）；
-- **BV-3**：组织 custom_capability_disabled=1 时内核三方式全拒——绕过界面直调
+- 通用确认门禁红验：任何来源未经 confirmed 不落盘（先校验后落盘零残留）；
+  agent_created 来源随内置 Agent 创建旅程取消（2026-12-06）拒非法；
+- 导入解析单源：parse_import_manifest 目录/zip 同治、授权要素逐项零正文，
+  预览端点不落盘且先过 cache/ 白名单；
+- **BV-3**：组织 custom_capability_disabled=1 时内核两方式全拒——绕过界面直调
   内核被拒负例（内核经控制面核验 /me/organization，不信任调用方自报）；
 - 编辑产生新版本旧版可回滚；删除引用影响面可见。
 """
@@ -20,14 +23,16 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from uwork_kernel.custom_api import build_custom_router
 from uwork_kernel.custom_capability import (
-    CAPABILITY_AGENT_CONFIRM_REQUIRED,
+    CAPABILITY_CONFIRM_REQUIRED,
     CAPABILITY_CUSTOM_INVALID,
     CAPABILITY_CUSTOM_SCAN_REJECTED,
     CustomCapabilityError,
     CustomCapabilityManager,
 )
-from uwork_kernel.installer_api import build_custom_router, list_installed_view
+from uwork_kernel.custom_staging import parse_import_manifest
+from uwork_kernel.installer_api import list_installed_view
 from uwork_kernel.installer_core import CapabilityInstaller
 
 ACCOUNT = "qz4m2xk7ab3c"
@@ -101,7 +106,7 @@ def _rows(account_dir: Path) -> list[sqlite3.Row]:
         ).fetchall())
 
 
-# —— 矩阵 9 格 ——
+# —— 矩阵逐格（三类×两方式） ——
 
 
 @pytest.mark.parametrize("kind,payload_builder", [
@@ -152,52 +157,160 @@ def test_matrix_import_connector(env) -> None:
     assert result.kind == "connector"
 
 
-def test_matrix_agent_confirmed_creates(env) -> None:
-    manager = _manager(env, _enabled_org())
-    result = manager.create_custom(_skill_payload("Agent 草案"), "agent_created",
-                                   confirmed=True, method="form")
-    row = next(r for r in _rows(env[1]) if r["capability_id"] == result.capability_id)
-    assert row["origin"] == "agent_created"
-
-
-def test_matrix_agent_plugin_and_import_variants(env) -> None:
-    """矩阵余格：plugin×import、agent×import、agent×plugin（组合草案）。"""
+def test_matrix_import_plugin(env) -> None:
+    """矩阵余格：plugin×import。"""
     root, _, _ = env
     manager = _manager(env, _enabled_org())
     archive = _import_archive(
         root, "import-plugin.zip",
         {"plugin.json": json.dumps({"skills": [], "connectors": []}).encode()})
-    r1 = manager.create_custom({"kind": "plugin", "archive_path": str(archive)},
-                               "custom", confirmed=True, method="import")
-    assert r1.kind == "plugin"
-    r2 = manager.create_custom(
-        {"kind": "plugin", "display_name": "Agent 组合", "components": []},
-        "agent_created", confirmed=True, method="form")
-    assert r2.kind == "plugin"
-    skill_zip = _import_archive(
-        root, "agent-skill.zip", {"SKILL.md": b"---\nname: a\n---\nbody"})
-    r3 = manager.create_custom(
-        {"kind": "skill", "archive_path": str(skill_zip)},
-        "agent_created", confirmed=True, method="import")
-    assert r3.kind == "skill"
+    result = manager.create_custom({"kind": "plugin", "archive_path": str(archive)},
+                                   "custom", confirmed=True, method="import")
+    assert result.kind == "plugin"
 
 
-# —— 红线红验：Agent 未确认不落盘 ——
+def test_matrix_import_directory(env) -> None:
+    """目录形态：cache/ 内目录直接导入（与 zip 同一校验路径）。"""
+    source = env[0] / "cache" / "dir-skill"
+    source.mkdir(parents=True)
+    (source / "SKILL.md").write_text(
+        "---\nname: 目录导入\n---\n# 指令\n", encoding="utf-8")
+    manager = _manager(env, _enabled_org())
+    result = manager.create_custom(
+        {"kind": "skill", "archive_path": str(source)}, "custom",
+        confirmed=True, method="import")
+    row = next(r for r in _rows(env[1]) if r["capability_id"] == result.capability_id)
+    assert row["origin_ref"] == "未验证发布者"
 
 
-def test_agent_unconfirmed_never_writes(env) -> None:
+def test_import_directory_symlink_rejected(env) -> None:
+    """目录形态与 zip 同一安全面：符号链接必拒（三防口径）。"""
+    source = env[0] / "cache" / "link-skill"
+    source.mkdir(parents=True)
+    (source / "SKILL.md").write_text("---\nname: x\n---\nb", encoding="utf-8")
+    (source / "escape").symlink_to(env[0])
+    manager = _manager(env, _enabled_org())
+    with pytest.raises(CustomCapabilityError) as ei:
+        manager.create_custom({"kind": "skill", "archive_path": str(source)},
+                              "custom", confirmed=True, method="import")
+    assert ei.value.code == "CAPABILITY_SYMLINK_FOUND"
+    assert _rows(env[1]) == []
+
+
+# —— 通用确认门禁（2026-12-06 取消 Agent 创建旅程） ——
+
+
+def test_unconfirmed_create_rejected(env) -> None:
     manager = _manager(env, _enabled_org())
     before = _rows(env[1])
     with pytest.raises(CustomCapabilityError) as ei:
-        manager.create_custom(_skill_payload(), "agent_created", confirmed=False,
+        manager.create_custom(_skill_payload(), "custom", confirmed=False,
                               method="form")
-    assert ei.value.code == CAPABILITY_AGENT_CONFIRM_REQUIRED
+    assert ei.value.code == CAPABILITY_CONFIRM_REQUIRED
     assert _rows(env[1]) == before  # 先校验后落盘：零残留
     assert not (env[1] / "capabilities" / "skills").exists() or not any(
         (env[1] / "capabilities" / "skills").iterdir())
 
 
-# —— BV-3：组织禁用三方式全拒（绕过界面直调内核） ——
+def test_agent_created_origin_rejected(env) -> None:
+    manager = _manager(env, _enabled_org())
+    with pytest.raises(CustomCapabilityError) as ei:
+        manager.create_custom(_skill_payload("Agent 草案"), "agent_created",
+                              confirmed=True, method="form")
+    assert ei.value.code == CAPABILITY_CUSTOM_INVALID
+    assert _rows(env[1]) == []
+
+
+# —— 导入解析单源：目录/zip 同治、授权要素逐项、零正文 ——
+
+
+def test_parse_import_manifest_directory_skill(env) -> None:
+    source = env[0] / "cache" / "import-dir" / "dir-skill"
+    (source / "scripts").mkdir(parents=True)
+    (source / "SKILL.md").write_text(
+        "---\nname: 目录技能\ndescription: 演示\n---\n# 正文不外泄\n",
+        encoding="utf-8")
+    (source / "scripts" / "run.py").write_text("print('ok')", encoding="utf-8")
+    manifest = parse_import_manifest(source)
+    assert manifest.kind == "skill"
+    assert manifest.display_name == "目录技能"
+    assert "SKILL.md" in manifest.entries
+    assert "scripts/run.py" in manifest.entries
+    labels = {item["label"]: item["values"] for item in manifest.authorization}
+    assert labels["技能名称"] == ["目录技能"]
+    assert "正文不外泄" not in json.dumps(
+        list(manifest.authorization), ensure_ascii=False)  # 不披露制品正文
+
+
+def test_parse_import_manifest_connector_authorization(env) -> None:
+    root, _, _ = env
+    stdio = _import_archive(root, "conn-stdio.zip", {"connector.json": json.dumps({
+        "mcp_type": "stdio", "command": "parser", "args": ["--serve"],
+        "env_key_refs": {"PARSE_TOKEN": "uwork/parse/token"}}).encode()})
+    manifest = parse_import_manifest(stdio)
+    assert manifest.kind == "connector"
+    labels = {item["label"]: item["values"] for item in manifest.authorization}
+    assert labels["命令"] == ["parser"]
+    assert labels["参数"] == ["--serve"]
+    assert labels["凭证键"] == ["PARSE_TOKEN"]  # 键名披露、零凭证值
+    assert set(labels) == {"命令", "参数", "凭证键"}  # 逐项要素，无制品正文
+
+    http = _import_archive(root, "conn-http.zip", {"connector.json": json.dumps({
+        "mcp_type": "http", "url": "https://parse.internal/mcp"}).encode()})
+    labels = {item["label"]: item["values"]
+              for item in parse_import_manifest(http).authorization}
+    assert labels["URL"] == ["https://parse.internal/mcp"]
+
+
+def test_import_kind_mismatch_rejected(env) -> None:
+    archive = _import_archive(env[0], "kind-mismatch.zip",
+                              {"SKILL.md": b"---\nname: x\n---\nb"})
+    manager = _manager(env, _enabled_org())
+    with pytest.raises(CustomCapabilityError) as ei:
+        manager.create_custom({"kind": "connector", "archive_path": str(archive)},
+                              "custom", confirmed=True, method="import")
+    assert ei.value.code == "CAPABILITY_MANIFEST_INVALID"
+    assert _rows(env[1]) == []
+
+
+# —— 导入预览端点：解析投影、不落盘、白名单 ——
+
+
+def _custom_app(installer: CapabilityInstaller) -> FastAPI:
+    app = FastAPI()
+    app.include_router(build_custom_router(
+        installer, org_policy_fetch=_org_fetcher(_enabled_org()),
+        signing_secret=b"t-b06-secret"))
+    return app
+
+
+def test_preview_endpoint_zero_persist(env) -> None:
+    root, account_dir, installer = env
+    archive = _import_archive(
+        root, "preview-skill.zip",
+        {"SKILL.md": "---\nname: 预览技能\n---\n# 正文\n".encode()})
+    resp = TestClient(_custom_app(installer)).post(
+        "/v1/capabilities/import/preview", json={"archive_path": str(archive)})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["kind"] == "skill"
+    assert body["display_name"] == "预览技能"
+    assert "SKILL.md" in body["entries"]
+    assert body["authorization"]
+    assert _rows(account_dir) == []  # 预览不落盘：安装表零行
+
+
+def test_preview_outside_cache_rejected(env, tmp_path: Path) -> None:
+    outside = tmp_path / "outside-skill"
+    outside.mkdir()
+    (outside / "SKILL.md").write_text("---\nname: x\n---\nb", encoding="utf-8")
+    resp = TestClient(_custom_app(env[2])).post(
+        "/v1/capabilities/import/preview", json={"archive_path": str(outside)})
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["code"] == CAPABILITY_CUSTOM_INVALID
+
+
+# —— BV-3：组织禁用两方式全拒（绕过界面直调内核） ——
 
 
 @pytest.mark.parametrize("method,payload_kind", [

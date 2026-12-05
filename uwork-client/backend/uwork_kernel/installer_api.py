@@ -3,8 +3,9 @@
 installer_core 触 P-1 单文件 400 行上限后按裁定拆出：端点层与只读视图在此，
 阶段机/切换留在 installer_core。基座端点：GET /v1/capabilities、POST
 /v1/capabilities/install、POST /v1/capabilities/{id}/uninstall、GET
-/v1/capabilities/operations（enable/disable 随 T-b04、custom 随 T-b06、
-migration 随 T-b09 扩展本路由）。制品下载由客户端主进程编排入数据根
+/v1/capabilities/operations（enable/disable 随 T-b04、migration 随 T-b09
+扩展本路由；custom 与 import/preview 端点按 P-1 先例拆至 custom_api，
+2026-12-06）。制品下载由客户端主进程编排入数据根
 cache/ 后交内核（§3.18 语义的实现分工）。2026-12-02 D11：安装成功即按启用
 清单增量装配；卸载前给出 references 影响面，卸载后撤销装配并收敛启用偏好。
 C7（2026-12-04）：新增已安装详情端点，内容一律读本地安装目录，不依赖云端可达。
@@ -26,15 +27,6 @@ from pydantic import BaseModel
 
 from uwork_kernel.capability_assembly import RuntimeAssembly, skill_name_of
 from uwork_kernel.capability_prefs import PrefGet, PrefPut
-from uwork_kernel.custom_capability import (
-    CAPABILITY_AGENT_CONFIRM_REQUIRED,
-    CAPABILITY_CUSTOM_INVALID,
-    CAPABILITY_CUSTOM_SCAN_REJECTED,
-    CAPABILITY_POLICY_DENIED,
-    CustomCapabilityError,
-    CustomCapabilityManager,
-    OrgPolicyFetch,
-)
 from uwork_kernel.installed_meta import (
     CAPABILITY_REFERENCE_UNAVAILABLE,
     installed_detail_view,
@@ -315,86 +307,5 @@ def build_installer_router(
             return installed_detail_view(_installer(scope), capability_id)
         except InstallError as exc:
             _raise_install_error(exc)
-
-    return router
-
-
-# —— T-b06：自定义能力端点（§3.18 POST /v1/capabilities/custom；扩展本路由） ——
-
-
-def _default_org_policy_fetch(server_url: str) -> OrgPolicyFetch:
-    """内核层策略核验：以调用方令牌经控制面读 /me/organization（不自报可信）。"""
-
-    def fetch(token: str) -> dict[str, object] | None:
-        import httpx
-
-        try:
-            resp = httpx.get(
-                f"{server_url}/api/v1/me/organization",
-                headers={"Authorization": token},
-                trust_env=False, timeout=10,
-            )
-        except httpx.HTTPError:
-            raise CustomCapabilityError(
-                CAPABILITY_POLICY_DENIED, "组织策略核验不可达，请联网后重试") from None
-        if resp.status_code == 200:
-            value: dict[str, object] | None = resp.json()
-            return value
-        if resp.status_code == 404:  # 无组织归属（§3.11.1：无上下文跳过判定）
-            return None
-        raise CustomCapabilityError(
-            CAPABILITY_POLICY_DENIED, f"组织策略核验失败：{resp.status_code}")
-
-    return fetch
-
-
-class CustomPayload(BaseModel):
-    """§3.18 POST /v1/capabilities/custom 请求体（语义回写见同节）。"""
-
-    kind: str
-    payload: dict[str, object]
-    origin: str = "custom"
-    confirmed: bool = False
-    method: str = "form"
-
-
-_CUSTOM_STATUS_BY_CODE: dict[str, int] = {
-    CAPABILITY_POLICY_DENIED: 403,
-    CAPABILITY_AGENT_CONFIRM_REQUIRED: 409,
-    CAPABILITY_CUSTOM_INVALID: 422,
-    CAPABILITY_CUSTOM_SCAN_REJECTED: 422,
-    CAPABILITY_MANIFEST_INVALID: 422,
-    CAPABILITY_NOT_INSTALLED: 404,
-}
-
-
-def build_custom_router(installer: CapabilityInstaller, *,
-                        org_policy_fetch: OrgPolicyFetch | None = None,
-                        signing_secret: bytes = b"",
-                        ) -> APIRouter:
-    """自定义能力路由（§3.18 custom 端点；账号运行时挂接）。
-
-    内核层策略核验令牌取 ``x-uwork-cloud-token`` 请求头（渲染层经 preload
-    白名单透传云端会话令牌；内核以之向控制面核验，不信任自报策略）。
-    """
-    manager = CustomCapabilityManager(
-        installer, org_policy_fetch=org_policy_fetch, signing_secret=signing_secret)
-    router = APIRouter()
-
-    @router.post("/v1/capabilities/custom")
-    async def create_custom(payload: CustomPayload,
-                            request: Request) -> dict[str, object]:
-        token = request.headers.get("x-uwork-cloud-token", "")
-        try:
-            result = manager.create_custom(
-                payload.payload, payload.origin, confirmed=payload.confirmed,
-                method=payload.method, cloud_token=token)
-        except CustomCapabilityError as exc:
-            raise HTTPException(
-                status_code=_CUSTOM_STATUS_BY_CODE.get(exc.code, 422),
-                detail={"code": exc.code, "message": exc.message}) from exc
-        return {"capability_id": result.capability_id, "kind": result.kind,
-                "version": result.version, "origin": result.origin,
-                "directory": result.directory}
 
     return router

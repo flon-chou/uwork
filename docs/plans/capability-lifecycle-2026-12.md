@@ -84,27 +84,27 @@
 
 **Files:** §1.2 登记面全部＋space-chat.md §8.3（单源条款＋C2）＋client-ui.md（导入入口/Modal/逐项披露＋AskUser 段 R9 一次一题/逐题导航/自动前进/原子提交不变）＋expert.md §4.12（L0 环境契约纪律条款）＋capability.md §3.18（import/preview 端点）＋specs client/capability.md REQ-CAPABILITY-06 验收 bullets 同步（三方式改两方式、徽标五类改四类、Agent 连接器授权条改导入逐项授权）
 
-- [ ] **Step 1: 回写** 按 §1.2 删改＋R2-R8/C1-C3 条款入正典（无日期、中文）。
-- [ ] **Step 2: 门禁** Run: `make guardrails` Expected: 绿。
-- [ ] **Step 3: 提交** `git commit -m "docs: 取消 Agent 创建旅程登记并回写生命周期整改口径"`
+- [x] **Step 1: 回写** 按 §1.2 删改＋R2-R8/C1-C3 条款入正典（无日期、中文）。
+- [x] **Step 2: 门禁** Run: `make guardrails` Expected: 绿。
+- [x] **Step 3: 提交** `git commit -m "docs: 取消 Agent 创建旅程登记并回写生命周期整改口径"`
 
 ### Task 1: 泳道 K1——清理、通用门禁与导入解析单源
 
 **Files:** §1.2 内核面＋custom_staging.py（parse_import_manifest/目录支持）＋custom_api.py（建：T-b06 custom 段迁入＋预览路由）＋capability_wiring.py（import 改指）＋tests/test_custom_capability.py
 **Interfaces:** Produces: `CAPABILITY_CONFIRM_REQUIRED`；`parse_import_manifest(archive: Path) -> ImportManifest`（kind/display_name/entries/authorization，zip 与目录同治）；`POST /v1/capabilities/import/preview`；`create_custom(payload, origin="custom", *, confirmed, method, cloud_token)` 通用门禁
 
-- [ ] **Step 1: 红验** ① 未确认拒：`create_custom(_skill_payload(), "custom", confirmed=False, method="form")` 抛 CAPABILITY_CONFIRM_REQUIRED；② origin="agent_created" 拒非法；③ 目录形态：cache/ 内目录含 SKILL.md → parse_import_manifest 返回 kind=skill 与文件清单；④ 连接器 zip → authorization 含命令/URL/凭证键逐项、无正文；⑤ 预览端点不落盘（调用后安装表零行）。
-- [ ] **Step 2: 跑红** Run: `cd uwork-client/backend && uv run pytest tests/test_custom_capability.py -q` Expected: FAIL。
-- [ ] **Step 3: 实现** §1.2 内核面删改；红线改 `if not confirmed: raise CustomCapabilityError(CAPABILITY_CONFIRM_REQUIRED, "创建未经用户确认不落盘")`；T-b06 custom 段整体迁出 installer_api 入 custom_api.py（沿 P-1 先例，installer_api 回到 ≤400），capability_wiring/test_custom_capability import 改指；_stage_import 重构消费 parse_import_manifest（消除平行解析）；_validated_import 收 cache/ 内文件或目录；预览路由消费同一纯函数。**安全单源（审核指引）**：预览端点必须先过 _validated_import cache/ 白名单（防任意路径读）；目录形态与 zip 走同一 InstallerGuard 校验路径（目录可先归一为 staging zip 再过 guard，禁双套安全实现）；kind 单源＝parse_import_manifest 按入口文件判定，载荷 kind 与制品不符拒（防预览与落盘不一致）。
-- [ ] **Step 4: 跑绿＋lint** Run: Step 2 命令＋`make kernel-lint` Expected: 绿。
-- [ ] **Step 5: 提交** `git commit -m "refactor(kernel): 取消 agent_created 并单源化导入解析与确认门禁"`
+- [x] **Step 1: 红验** ① 未确认拒：`create_custom(_skill_payload(), "custom", confirmed=False, method="form")` 抛 CAPABILITY_CONFIRM_REQUIRED；② origin="agent_created" 拒非法；③ 目录形态：cache/ 内目录含 SKILL.md → parse_import_manifest 返回 kind=skill 与文件清单；④ 连接器 zip → authorization 含命令/URL/凭证键逐项、无正文；⑤ 预览端点不落盘（调用后安装表零行）。
+- [x] **Step 2: 跑红** Run: `cd uwork-client/backend && uv run pytest tests/test_custom_capability.py -q` Expected: FAIL。
+- [x] **Step 3: 实现** §1.2 内核面删改；红线改 `if not confirmed: raise CustomCapabilityError(CAPABILITY_CONFIRM_REQUIRED, "创建未经用户确认不落盘")`；T-b06 custom 段整体迁出 installer_api 入 custom_api.py（沿 P-1 先例，installer_api 回到 ≤400），capability_wiring/test_custom_capability import 改指；_stage_import 重构消费 parse_import_manifest（消除平行解析）；_validated_import 收 cache/ 内文件或目录；预览路由消费同一纯函数。**安全单源（审核指引）**：预览端点必须先过 _validated_import cache/ 白名单（防任意路径读）；目录形态与 zip 走同一 InstallerGuard 校验路径（目录可先归一为 staging zip 再过 guard，禁双套安全实现）；kind 单源＝parse_import_manifest 按入口文件判定，载荷 kind 与制品不符拒（防预览与落盘不一致）。
+- [x] **Step 4: 跑绿＋lint** Run: Step 2 命令＋`make kernel-lint` Expected: 绿。
+- [x] **Step 5: 提交** `git commit -m "refactor(kernel): 取消 agent_created 并单源化导入解析与确认门禁"`
 
 ### Task 2: 泳道 K2——工作区描述单源、L0 环境契约与事实单源
 
 **Files:** uwork_kernel/space_workspace.py · prompt_architecture.py · app.py · tests/test_space_workspace.py · tests/test_sentinel.py · tests/test_prompt_architecture.py（execution_root 形参/「产物工作目录」断言重锚＋单 workspace 块断言）
 **Interfaces:** Produces: `SPACE_WORKSPACE_INSTRUCTIONS: Final[str]`（{workdir} 占位）；L0_DISCIPLINE 环境契约条；runtime_snapshot 删 execution_root 形参
 
-- [ ] **Step 1: 红验**
+- [x] **Step 1: 红验**
 
 ```python
 async def test_session_instructions_true_layout_and_boundary(tmp_path: Path) -> None:
@@ -123,8 +123,8 @@ def test_runtime_snapshot_no_cwd_duplication() -> None:
     assert "产物工作目录" not in text
 ```
 
-- [ ] **Step 2: 跑红** Run: `cd uwork-client/backend && uv run pytest tests/test_space_workspace.py -q` Expected: FAIL。
-- [ ] **Step 3: 实现** 常量（事实＋边界＋正向引导、零结构约定）：
+- [x] **Step 2: 跑红** Run: `cd uwork-client/backend && uv run pytest tests/test_space_workspace.py -q` Expected: FAIL。
+- [x] **Step 3: 实现** 常量（事实＋边界＋正向引导、零结构约定）：
 
 ```python
 SPACE_WORKSPACE_INSTRUCTIONS: Final[str] = """<workspace>你的产物工作目录为 {workdir}（本地文件系统）。
@@ -135,38 +135,38 @@ SPACE_WORKSPACE_INSTRUCTIONS: Final[str] = """<workspace>你的产物工作目�
 ```
 
 `__init__` 内 `kwargs.setdefault("instructions", SPACE_WORKSPACE_INSTRUCTIONS)`；L0「工具使用」节增：「技能或连接器指令引用本会话不存在的工具、路径或环境机制时，映射到平台等价动作或如实报告不可用；不得臆造路径、不得盲执行。」；runtime_snapshot 删 execution_root 行与形参、PromptLayeringMiddleware/app.py 传参连带清理；sentinel 增 instructions/get_instructions 缝锁；合成提示单 workspace 块断言加 prompt 面既有测试。
-- [ ] **Step 4: 跑绿** Run: Step 2 命令＋`uv run pytest tests/test_sentinel.py -q` Expected: PASS。
-- [ ] **Step 5: 提交** `git commit -m "fix(kernel): 工作区描述与 cwd 事实单源并增环境契约纪律"`
+- [x] **Step 4: 跑绿** Run: Step 2 命令＋`uv run pytest tests/test_sentinel.py -q` Expected: PASS。
+- [x] **Step 5: 提交** `git commit -m "fix(kernel): 工作区描述与 cwd 事实单源并增环境契约纪律"`
 
 ### Task 3: 泳道 F——导入面接线与徽标清理
 
 **Files:** frontend/src/main/capabilities.ts · preload/index.ts · renderer CapabilitiesPage.tsx · ImportCapabilityModal.tsx（建）· copy/labels.ts · queries/capabilities.ts（IPC 消费封装）· api.ts（UworkBridge 接口＋declare global 扩型）· App.test.tsx（全量签名桥桩补新成员；其余测试 partial cast 无需动）
 **Interfaces:** Consumes: K1 预览端点投影字段／custom 端点 confirmed 语义；Produces: IPC `capabilities:importPreview`／`capabilities:import`（主进程仅传输暂存＋转发，零解析）
 
-- [ ] **Step 1: 红验**（主进程传输暂存纯函数定向测试：选目录/选 zip 均落 cache/ 白名单内、越界源拒；形制沿 main 既有测试，建 capabilities-import.test.ts）
-- [ ] **Step 2: 跑红** Run: `cd uwork-client/frontend && pnpm test src/main/__tests__/capabilities-import.test.ts` Expected: FAIL。
-- [ ] **Step 3: 实现** 主进程 stageIntoCache 传输暂存＋两 IPC 转发内核；Modal 两步（选择→消费内核预览逐项授权要素→确认导入）；CapabilitiesPage「导入」按钮；labels.ts 删 agent_created。
-- [ ] **Step 4: 跑绿＋类型** Run: Step 2 命令＋`make client-check` Expected: 绿。
-- [ ] **Step 5: 提交** `git commit -m "feat(client): 能力导入面接线与逐项授权确认"`
+- [x] **Step 1: 红验**（主进程传输暂存纯函数定向测试：选目录/选 zip 均落 cache/ 白名单内、越界源拒；形制沿 main 既有测试，建 capabilities-import.test.ts）
+- [x] **Step 2: 跑红** Run: `cd uwork-client/frontend && pnpm test src/main/__tests__/capabilities-import.test.ts` Expected: FAIL。
+- [x] **Step 3: 实现** 主进程 stageIntoCache 传输暂存＋两 IPC 转发内核；Modal 两步（选择→消费内核预览逐项授权要素→确认导入）；CapabilitiesPage「导入」按钮；labels.ts 删 agent_created。
+- [x] **Step 4: 跑绿＋类型** Run: Step 2 命令＋`make client-check` Expected: 绿。
+- [x] **Step 5: 提交** `git commit -m "feat(client): 能力导入面接线与逐项授权确认"`
 
 ### Task 3Q: 泳道 Q——AskUser 问答卡一次一题与逐题导航
 
 **Files:** renderer/src/pages/chat/AskUserCard.tsx · pages/chat/__tests__/askuser.test.tsx · components/chat-composer.css（仅 uw-askuser 区域，276-376 行段）· components/ui/ChevronIcon.tsx（仅新增 IconChevronLeft 导出，既有导出逐字不动）· pages/Chat.tsx（仅删 AskUserCard 的 onInterrupt 传参行，composer/权限面板打断不动）
 **Interfaces:** Consumes: AskBlock/AskQuestion 载荷不变；Produces: onSubmit 整包载荷同形（tool_call_id＋answers[]，原子一次）；卡内导航/自动前进为纯本地状态
 
-- [ ] **Step 1: 红验**（askuser.test.tsx 定向）① 两问卡初始仅第一问题干在场、第二问缺席；② 右箭头切到第二问、左箭头回第一问且草稿保留；③ 单选点选项自动前进到下一问；④ 多选勾两选项不前进、footer「下一题」前进；⑤ 末题 footer＝「提交回答」且整包 onSubmit 恰一次含两问答案；⑥ 边界箭头禁用（首左/末右）；⑦ 卡面无打断按钮（queryByLabelText 打断当前轮 为 null）；⑧ 「无偏好」点击＝onSubmit 恰一次、全问 selected=[]/other=null。
-- [ ] **Step 2: 跑红** Run: `cd uwork-client/frontend && pnpm test src/renderer/src/pages/chat/__tests__/askuser.test.tsx` Expected: FAIL。
-- [ ] **Step 3: 实现** 扁平问题序＝asks×questions 既有渲染序；currentIndex 状态；head 右侧＝左/右细箭头（IconChevronLeft 新增导出＋IconChevronRight，共享细箭头形制，禁 CSS 旋转与 AntD 实心箭头）＋「i/N」指示；**删 StopOutlined 打断按钮与 onInterrupt prop**（Chat.tsx 仅删对应传参行）；**增「无偏好」次按钮**＝整包提交全问 selected=[]/other=null（Agent 不终止）；单选 toggleOption 改为选定＋setCurrentIndex(min(i+1, N-1))（末题停留）；多选/Other 不自动前进，本题 footer 主按钮非末题「下一题」/末题「提交回答」（submit 整包同形）；Other input onKeyDown Enter 同 footer；导航切换不清草稿；移除全局 uw-askuser-actions 底部行（末题 footer 承载提交）；样式仅改 uw-askuser 区域（head 导航组/footer 按钮），禁碰 uw-cap-* 区域（F 无关但同文件他区）。既有「多问整包」用例按新交互重锚（经下一题/箭头前进），禁放宽断言。
-- [ ] **Step 4: 跑绿＋类型** Run: Step 2 命令＋`make client-check` Expected: 绿。
-- [ ] **Step 5: 提交** `git commit -m "feat(client): AskUser 问答卡一次一题与逐题导航自动前进"`
+- [x] **Step 1: 红验**（askuser.test.tsx 定向）① 两问卡初始仅第一问题干在场、第二问缺席；② 右箭头切到第二问、左箭头回第一问且草稿保留；③ 单选点选项自动前进到下一问；④ 多选勾两选项不前进、footer「下一题」前进；⑤ 末题 footer＝「提交回答」且整包 onSubmit 恰一次含两问答案；⑥ 边界箭头禁用（首左/末右）；⑦ 卡面无打断按钮（queryByLabelText 打断当前轮 为 null）；⑧ 「无偏好」点击＝onSubmit 恰一次、全问 selected=[]/other=null。
+- [x] **Step 2: 跑红** Run: `cd uwork-client/frontend && pnpm test src/renderer/src/pages/chat/__tests__/askuser.test.tsx` Expected: FAIL。
+- [x] **Step 3: 实现** 扁平问题序＝asks×questions 既有渲染序；currentIndex 状态；head 右侧＝左/右细箭头（IconChevronLeft 新增导出＋IconChevronRight，共享细箭头形制，禁 CSS 旋转与 AntD 实心箭头）＋「i/N」指示；**删 StopOutlined 打断按钮与 onInterrupt prop**（Chat.tsx 仅删对应传参行）；**增「无偏好」次按钮**＝整包提交全问 selected=[]/other=null（Agent 不终止）；单选 toggleOption 改为选定＋setCurrentIndex(min(i+1, N-1))（末题停留）；多选/Other 不自动前进，本题 footer 主按钮非末题「下一题」/末题「提交回答」（submit 整包同形）；Other input onKeyDown Enter 同 footer；导航切换不清草稿；移除全局 uw-askuser-actions 底部行（末题 footer 承载提交）；样式仅改 uw-askuser 区域（head 导航组/footer 按钮），禁碰 uw-cap-* 区域（F 无关但同文件他区）。既有「多问整包」用例按新交互重锚（经下一题/箭头前进），禁放宽断言。
+- [x] **Step 4: 跑绿＋类型** Run: Step 2 命令＋`make client-check` Expected: 绿。
+- [x] **Step 5: 提交** `git commit -m "feat(client): AskUser 问答卡一次一题与逐题导航自动前进"`
 
 ### Task 4: 集成门禁与真机走查收口
 
 **Files:** 无新增；清理 worktree/分支/tmp
-- [ ] **Step 1: 集成** K1/K2/F/Q 合集成支（文件零重叠）；解冲突后逐文件重读＋精确 add。
+- [x] **Step 1: 集成** K1/K2/F/Q 合集成支（文件零重叠）；解冲突后逐文件重读＋精确 add。
 - [ ] **Step 2: 全量门** Run: `make guardrails && make kernel-test && make kernel-lint && make client-check` Expected: 绿；红先归因。
-- [ ] **Step 3: 冒烟** Run: `cd uwork-client/frontend && pnpm smoke:kernel` Expected: 绿。
-- [ ] **Step 4: 真机走查（人工）** ① 导入 zip 与目录各一：预览逐项、确认落盘、未验证发布者徽标、installed 未启用；② 绕界面直调 custom confirmed=false 拒（409）；③ skill-creator 会话：执行根无自建 skills/、产物正常落工作空间、Claude 机制被映射或如实报告；④ 系统提示快照仅一套工作区描述、L3 无 cwd 重复、含环境契约条；⑤ 连接器导入预览命令/URL/凭证键逐项；⑥ 启用走既有启停面下一轮生效。
+- [x] **Step 3: 冒烟** Run: `cd uwork-client/frontend && pnpm smoke:kernel` Expected: 绿。
+- [ ] **Step 4: 真机走查（人工）** ① 导入 zip 与目录各一：预览逐项、确认落盘、未验证发布者徽标、installed 未启用；② 绕界面直调 custom confirmed=false 拒（409）；③ skill-creator 会话：执行根无自建 skills/、产物正常落工作空间、Claude 机制被映射或如实报告；④ 系统提示快照仅一套工作区描述、L3 无 cwd 重复、含环境契约条；⑤ 连接器导入预览命令/URL/凭证键逐项（多值凭证键全披露）；⑥ 启用走既有启停面下一轮生效；⑦ R9：多问卡一次一题、箭头/i-N 切换、单选自动前进、多选「下一题」、末题整包提交、「无偏好」空答后 Agent 不终止继续、卡面无打断按钮。
 - [ ] **Step 5: 合 main 与清理** 门绿＋走查通过后合 main；push 另询；worktree/分支/tmp 清理。
 
 ## 4 泳道编排（实施期）
@@ -187,3 +187,5 @@ K1/K2/F/Q 零文件重叠可并行（app.py 仅 K2 触碰；capability_wiring.py
 - 硬约束核：无官方平行逻辑（instructions 官方缝/解析单源内核/主进程零解析）；无补丁（根因层修复、干净断言）；无兼容降质（直删无双轨）。
 - 类型一致：CAPABILITY_CONFIRM_REQUIRED／parse_import_manifest／ImportManifest／SPACE_WORKSPACE_INSTRUCTIONS／stageIntoCache 产消对齐。
 - 2026-12-06 系统化审核修正（用户确认）：①installer_api.py 满 400/400，T-b06 custom 段按 P-1 先例拆入 custom_api.py，K1 所有权 += capability_wiring.py；②K2 所有权 += tests/test_prompt_architecture.py（execution_root 消费方）；③④⑤F 所有权 += queries/capabilities.ts、api.ts（UworkBridge）、App.test.tsx（唯一全量签名桥桩）。裁定设计 R1-R8/C1-C3 逐项核证通过（官方 2.0.12 instructions 缝/_get_system_prompt 注入链/默认模板标记/migration 不受通用门禁影响均实证）；全仓 agent_created 扫描＝§1.2 清单无漏。基线 e2e 红归因＝遗留进程占端口（已清理），非代码问题。
+- 基线既有红声明（2026-12-06，端口清理后重跑 862 过 7 败，均与本战役文件零关联，不捆包修）：test_runtime_auth×2/test_round_recovery/test_official_skeleton 等＝测试只传 data_root 未设 UWORK_DATA_ROOT，账号就绪钩子（app.py:375 runtime_paths）落开发者 dev 旧库（business_space 缺 icon/color）抛 LOCAL_SCHEMA_INCOMPATIBLE；test_e2e_l1/l1b＝注册后账号双库未就位断言（provisioning 触发点/时序既有问题）；test_official_stream_frames:161 既有断言红。T4 全量门对此 7 红先归因声明，战役 scoped 门（custom_capability/space_workspace/prompt_architecture/sentinel/前端定向＋client-check）须全绿。
+- 收口记录（2026-12-06）：集成支 feat/cap-life-int＝K1 e15fcd8＋K2 b9ede1d＋F 47b4c6f/4bdb30e＋Q 5553743＋合并/卫生提交（头 9f82331）。跨泳道 authorization 形状分歧（K1 values[] vs F value）由编排者裁定 K1 胜出、F 跟进对齐并增多值披露定向测试。集成门：护栏六项绿（单文件最大 400/400）、kernel-lint 绿（100 文件）、四域定向 95 过、client-check 全量绿、smoke:kernel SMOKE_PASS（隔离根与默认根双证）。dev 旧库经用户授权备份重建（~/.uwork-dev.backup-2026-12-06＋224 文件 SHA-256 清单），重建后 5 个 dev 根红转 4 绿；终版全量预期仅余 3 既有红（e2e_l1/l1b provisioning、official_stream_frames 夹具漂移——后者 K2 已基线副本实证基线同红）。真机走查七项移交人工（Step 4）；合 main 待门绿＋走查裁定（Step 5）。

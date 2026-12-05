@@ -1,11 +1,12 @@
 """自定义能力（T-b06；US-CLI-40；§3.12；账号级 scope=account）。
 
-三类×三方式矩阵；短 ID 查重；本地导入自签（内核进程密钥 HMAC，§3.12.3 口径）
-＋「未验证发布者」＋同级安全扫描（三防＋凭证明文拒）。红线：Agent 创建未经
-confirmed 先校验后拒绝零落盘；BV-3：组织禁用经控制面核验 /me/organization
-后三方式全拒（不自报可信）。编辑＝同 ID 再创建走更新语义（版本自增、
-``.uwork-versions/`` 留档可回滚）；插件经 PluginInstaller 七步；删除影响面经
-安装清单 references 视图。端点面在 installer_api（§3.18）。
+三类×两方式矩阵；短 ID 查重；本地导入自签（内核进程密钥 HMAC，§3.12.3 口径）
+＋「未验证发布者」＋同级安全扫描（三防＋凭证明文拒）。红线：确认门禁升通用
+（2026-12-06）——任何来源未经 confirmed 先校验后拒绝零落盘；BV-3：组织禁用
+经控制面核验 /me/organization 后两方式全拒（不自报可信）。编辑＝同 ID 再创建
+走更新语义（版本自增、``.uwork-versions/`` 留档可回滚）；插件经
+PluginInstaller 七步；删除影响面经安装清单 references 视图。端点面在
+custom_api（§3.18）。
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from pathlib import Path
 from typing import cast
 
 from uwork_kernel.custom_staging import (
-    CAPABILITY_AGENT_CONFIRM_REQUIRED,
+    CAPABILITY_CONFIRM_REQUIRED,
     CAPABILITY_CUSTOM_INVALID,
     CAPABILITY_CUSTOM_SCAN_REJECTED,
     CAPABILITY_POLICY_DENIED,
@@ -32,7 +33,7 @@ from uwork_kernel.custom_staging import (
 )
 
 __all__ = [  # 再导出（域错误面单一入口，消费方不直连 staging）
-    "CAPABILITY_AGENT_CONFIRM_REQUIRED", "CAPABILITY_CUSTOM_INVALID",
+    "CAPABILITY_CONFIRM_REQUIRED", "CAPABILITY_CUSTOM_INVALID",
     "CAPABILITY_CUSTOM_SCAN_REJECTED", "CAPABILITY_POLICY_DENIED",
     "CustomCapabilityError", "CustomCapabilityManager", "CustomResult",
 ]
@@ -78,17 +79,16 @@ class CustomCapabilityManager:
 
     def create_custom(self, payload: dict[str, object], origin: str, *, confirmed: bool,
                       method: str, cloud_token: str = "") -> CustomResult:
-        if origin not in ("custom", "agent_created"):
+        if origin != "custom":
             raise CustomCapabilityError(
                 CAPABILITY_CUSTOM_INVALID, f"非法自定义来源：{origin!r}")
         if method not in ("form", "import"):
             raise CustomCapabilityError(
                 CAPABILITY_CUSTOM_INVALID, f"非法创建方式：{method!r}")
-        # 红线：Agent 创建未经确认不落盘（先校验后落盘，零残留）
-        if origin == "agent_created" and not confirmed:
+        # 通用确认门禁：任何来源未经用户确认不落盘（先校验后落盘，零残留）
+        if not confirmed:
             raise CustomCapabilityError(
-                CAPABILITY_AGENT_CONFIRM_REQUIRED,
-                "Agent 创建的能力须经用户确认后才可落盘（§3.12.1 红线）")
+                CAPABILITY_CONFIRM_REQUIRED, "创建未经用户确认不落盘（§3.12.1）")
         self._enforce_org_policy(cloud_token)
         kind = payload.get("kind")
         if kind not in ("skill", "connector", "plugin"):
@@ -153,7 +153,7 @@ class CustomCapabilityManager:
     # —— 内部设施：策略/ID/扫描 ——
 
     def _enforce_org_policy(self, cloud_token: str) -> None:
-        """BV-3 内核层：组织禁用三方式全拒（§3.12.3/§3.11.1）。"""
+        """BV-3 内核层：组织禁用两方式全拒（§3.12.3/§3.11.1）。"""
         if self._org_policy_fetch is None:
             return  # 未接线（无组织上下文判定能力）时由云端层把关
         org = self._org_policy_fetch(cloud_token)

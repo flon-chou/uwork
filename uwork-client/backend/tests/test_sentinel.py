@@ -105,7 +105,7 @@ SYMBOL_ITEMS = [
 # 仅断言公开类上的成员存在/签名，不导入私有模块；钉版升级时此处暴露符号漂移。
 MEMBER_ITEMS = [
     ("S-34", "agentscope.workspace", "LocalWorkspace",
-     ["_data_dir", "_skills_dir", "_sessions_dir", "_mcp_file"]),
+     ["_data_dir", "_skills_dir", "_sessions_dir", "_mcp_file", "get_instructions"]),
     ("S-35", "agentscope.app.workspace_manager", "LocalWorkspaceManager",
      ["_pop_expired", "_safe_close", "get_workspace", "close"]),
     ("S-36", "agentscope.model", "OpenAIChatModel", ["_call_api"]),
@@ -132,6 +132,12 @@ def test_workspace_manager_isolation_param():
     from agentscope.app.workspace_manager import LocalWorkspaceManager
 
     assert "isolation" in inspect.signature(LocalWorkspaceManager.__init__).parameters
+
+
+def test_local_workspace_instructions_param():
+    from agentscope.workspace import LocalWorkspace
+
+    assert "instructions" in inspect.signature(LocalWorkspace.__init__).parameters
 
 
 ASSEMBLY_ITEMS = ["S-29:skill_paths", "S-30:default_mcps"]
@@ -162,9 +168,9 @@ def test_chat_model_base_has_parameters():
 
 
 def test_sentinel_registry_count():
-    # 注册项＋独立哨兵测试（workspace_manager 隔离参数、ChatModelBase.Parameters、
-    # N-01～N-09、ConfirmResult.rules、官方部分确认语义）
-    assert len(SYMBOL_ITEMS) + len(ASSEMBLY_ITEMS) + len(MEMBER_ITEMS) + 12 == 52
+    # 注册项＋独立哨兵测试（workspace_manager 隔离参数、LocalWorkspace instructions 参数、
+    # ChatModelBase.Parameters、N-01～N-09、ConfirmResult.rules、官方部分确认语义）
+    assert len(SYMBOL_ITEMS) + len(ASSEMBLY_ITEMS) + len(MEMBER_ITEMS) + 13 == 53
 
 
 def walk_routes(routes):

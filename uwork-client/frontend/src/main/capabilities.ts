@@ -3,17 +3,20 @@
  * renderer → preload → main：市场列表经 authedJsonDirect 直连云端（P-R3 口径），
  * 安装编排＝主进程流式下载制品入数据根 cache/browser-downloads/（§1.4）→
  * 内核 POST /v1/capabilities/install（三防校验与阶段机在内核，§3.3）；
+ * 导入编排＝选择框＋传输暂存入 cache/import-staging/（零解析）→ 内核
+ * import/preview 单源解析 → custom 端点（origin=custom、confirmed=true、method=import）；
  * 本地清单/卸载经内核票据端点。渲染层零 electron 导入（GUARDRAIL-14）。
  *
  * D10a：能力资产图标经主进程取数（GET /api/v1/capability-icons/{key} 需登录态，
  * 渲染层无令牌）→ 私有内存缓存的数据 URL；失败/未授权回退 null，由渲染层回退类型默认。
  */
 
-import { createWriteStream, mkdirSync } from "node:fs";
+import { copyFileSync, cpSync, createWriteStream, mkdirSync, statSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { ipcMain } from "electron";
+import { app, BrowserWindow, dialog, ipcMain } from "electron";
 import { activeAccountId, authedJsonDirect, currentBearerToken, kernelTicketJson } from "./auth";
 import { dataRoot } from "./paths";
 import { projectReference } from "./chat-monitor-projection";
@@ -45,6 +48,46 @@ function cacheIcon(cacheKey: string, dataUrl: string): void {
     if (oldest !== undefined) iconCache.delete(oldest);
   }
   iconCache.set(cacheKey, dataUrl);
+}
+
+/**
+ * 导入传输暂存（C1 解析单源归内核）：把用户选中的 zip/目录原样复制入
+ * 数据根 cache/import-staging/，供内核预览与导入端点按 cache/ 白名单消费；
+ * 主进程零解析零转换。源与模式不符、源目录包含数据根（复制会自我嵌套）、
+ * 落点越出 cache/ 一律拒。
+ */
+export function stageIntoCache(
+  source: string,
+  mode: "zip" | "directory",
+  root: string,
+): string {
+  const sourcePath = path.resolve(source);
+  const rootPath = path.resolve(root);
+  const info = statSync(sourcePath, { throwIfNoEntry: false });
+  if (info === undefined) throw new Error("所选路径不存在或不可读，请重试");
+  if (mode === "zip") {
+    if (!info.isFile()) throw new Error("请选择 zip 文件");
+    if (path.extname(sourcePath).toLowerCase() !== ".zip") {
+      throw new Error("仅支持 zip 格式的能力包");
+    }
+  } else {
+    if (!info.isDirectory()) throw new Error("请选择目录");
+    const relative = path.relative(sourcePath, rootPath);
+    if (relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))) {
+      throw new Error("所选目录包含 UWork 数据目录，无法暂存；请另选目录");
+    }
+  }
+  const cacheRoot = path.join(rootPath, "cache");
+  const tokenDir = path.join(cacheRoot, "import-staging", randomBytes(6).toString("hex"));
+  const staged = path.join(tokenDir, path.basename(sourcePath));
+  const relative = path.relative(path.resolve(cacheRoot), staged);
+  if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) {
+    throw new Error("暂存落点越出数据根 cache/");
+  }
+  mkdirSync(tokenDir, { recursive: true });
+  if (mode === "zip") copyFileSync(sourcePath, staged);
+  else cpSync(sourcePath, staged, { recursive: true });
+  return staged;
 }
 
 export function registerCapabilitiesIpc(): void {
@@ -165,6 +208,76 @@ export function registerCapabilitiesIpc(): void {
         scope: "device",
         signature: signature ?? null,
       });
+    },
+  );
+
+  // 导入预览（§3.18 POST /v1/capabilities/import/preview）：主进程弹选择框→
+  // 传输暂存入 cache/→内核解析单源出预览投影（零解析零转换，零制品正文）
+  ipcMain.handle(
+    "capabilities:importPreview",
+    async (event, mode: unknown): Promise<IpcResult> => {
+      if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+      if (mode !== "zip" && mode !== "directory") {
+        return { status: 422, body: { detail: "导入选件模式非法" } };
+      }
+      const win = BrowserWindow.fromWebContents(event.sender);
+      if (win === null) return { status: 409, body: { detail: "窗口不可用" } };
+      const picked = await dialog.showOpenDialog(win, mode === "zip"
+        ? {
+            title: "选择能力包 zip",
+            defaultPath: app.getPath("home"),
+            properties: ["openFile"],
+            filters: [{ name: "ZIP", extensions: ["zip"] }],
+          }
+        : {
+            title: "选择能力目录",
+            defaultPath: app.getPath("home"),
+            properties: ["openDirectory"],
+          });
+      if (picked.canceled || picked.filePaths.length === 0) {
+        return { status: 200, body: { canceled: true } };
+      }
+      let staged: string;
+      try {
+        staged = stageIntoCache(picked.filePaths[0] ?? "", mode, dataRoot());
+      } catch (error) {
+        return {
+          status: 422,
+          body: { detail: error instanceof Error ? error.message : "选件暂存失败，请重试" },
+        };
+      }
+      const preview = await kernelTicketJson(
+        "/v1/capabilities/import/preview", { archive_path: staged });
+      if (preview.status !== 200) return preview;
+      // archive_path 随预览回传：确认导入时原样作为 custom 端点载荷
+      return { status: 200, body: { ...preview.body, archive_path: staged } };
+    },
+  );
+
+  // 导入落盘（§3.18 POST /v1/capabilities/custom；origin=custom、confirmed=true、
+  // method=import）：kind 取预览结果；落盘＝installed 不自动启用（启用走既有启停面）
+  ipcMain.handle(
+    "capabilities:import",
+    async (_e, input: unknown): Promise<IpcResult> => {
+      if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+      const token = await currentBearerToken();
+      if (token === null) return { status: 401, body: { detail: "会话失效，请重新登录" } };
+      const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
+      const archivePath = source.archive_path;
+      const kind = source.kind;
+      if (typeof archivePath !== "string" || archivePath === ""
+        || (kind !== "skill" && kind !== "connector" && kind !== "plugin")) {
+        return { status: 422, body: { detail: "导入参数非法" } };
+      }
+      const payload: Record<string, unknown> = { archive_path: archivePath };
+      if (typeof source.display_name === "string" && source.display_name !== "") {
+        payload.display_name = source.display_name;
+      }
+      return kernelTicketJson(
+        "/v1/capabilities/custom",
+        { kind, payload, origin: "custom", confirmed: true, method: "import" },
+        { "x-uwork-cloud-token": token },
+      );
     },
   );
 

@@ -186,10 +186,7 @@ def build_app(
 
         # 泳道 a 工厂与本段同分支（account_id 非 None）——窄化供合成调用
         assert policy_factory is not None
-        execution_root_of = spaces_manager.resolve_execution_root
-        prompt_factory = build_prompt_layering_factory(
-            lambda session_id: str(execution_root_of(session_id))
-        )
+        prompt_factory = build_prompt_layering_factory()
 
         async def extra_agent_middlewares(
             user_id: str,

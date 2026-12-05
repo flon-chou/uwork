@@ -126,6 +126,11 @@ const api = {
       ipcRenderer.invoke("capabilities:versionContent", capabilityId, version),
     install: (item: {capability_id: string; version: string; archive_sha256?: string | null}) =>
       ipcRenderer.invoke("capabilities:install", item),
+    // F：导入面（选择框在主进程；传输暂存零解析，预览解析单源在内核）
+    importPreview: (mode: "zip" | "directory") =>
+      ipcRenderer.invoke("capabilities:importPreview", mode),
+    import: (input: {archive_path: string; kind: string; display_name?: string}) =>
+      ipcRenderer.invoke("capabilities:import", input),
     uninstall: (capabilityId: string) =>
       ipcRenderer.invoke("capabilities:uninstall", capabilityId),
     setEnabled: (capabilityId: string, enabled: boolean) =>

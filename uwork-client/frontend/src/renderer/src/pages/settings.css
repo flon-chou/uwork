@@ -316,3 +316,30 @@
 .uw-empty-note {
   margin-top: var(--uw-space-1);
 }
+
+/* —— 能力导入弹窗（F 泳道；§3.12.1）：两步选择与逐项授权披露 —— */
+.uw-import-actions {
+  display: flex;
+  gap: var(--uw-space-2);
+}
+
+.uw-import-head {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+}
+
+.uw-import-hint {
+  margin-top: var(--uw-space-2);
+}
+
+.uw-import-section {
+  margin-top: var(--uw-space-4);
+}
+
+.uw-import-list {
+  max-height: 200px;
+  margin: 0;
+  padding-left: var(--uw-space-4);
+  overflow: auto;
+}

@@ -16,7 +16,7 @@ import asyncio
 import os
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Final
 
 from agentscope.app.workspace_manager import (
     IsolationPolicy,
@@ -24,12 +24,23 @@ from agentscope.app.workspace_manager import (
 )
 from agentscope.workspace import LocalWorkspace
 
+# 官方默认模板假设 workdir＝状态根，本产品重定向后破产；执行根事实与行为边界
+# 的唯一 owner＝本常量（经官方 instructions 缝注入，{workdir} 由官方格式化）。
+SPACE_WORKSPACE_INSTRUCTIONS: Final[str] = (
+    """<workspace>你的产物工作目录为 {workdir}（本地文件系统）。
+任务产物与用户文件存放于此；在此目录内工作。
+平台内部数据（技能、连接器、会话状态等）由平台管理，不在本目录内，不得在本目录自建对应目录。
+能力的安装与创建是用户的产品动作（能力页）；你只产出产物，用户想安装时引导至能力页导入入口。
+根外写入与破坏性操作先说明并取得确认；不删除非本会话创建的文件。</workspace>"""
+)
+
 
 class SpaceExecutionWorkspace(LocalWorkspace):
     """workdir＝执行根；内部状态根（data/skills/sessions/.mcp）留账号内部根。"""
 
     def __init__(self, *, workdir: str, state_root: str, **kwargs: Any) -> None:
         self.state_root = os.path.abspath(state_root)
+        kwargs.setdefault("instructions", SPACE_WORKSPACE_INSTRUCTIONS)
         super().__init__(workdir=workdir, **kwargs)
 
     def _state_path(self, derived: str) -> str:

@@ -4,7 +4,6 @@ import cn.hutool.crypto.digest.DigestUtil;
 import com.uwork.server.config.ArtifactLocalProperties;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -34,7 +33,7 @@ public class LocalArtifactStorage implements ArtifactStorage {
     public String put(String key, byte[] content) {
         Path target = resolve(key);
         try {
-            if (Files.exists(target) && DigestUtil.sha256Hex(target.toFile()).equals(DigestUtil.sha256Hex(content))) {
+            if (Files.isRegularFile(target) && DigestUtil.sha256Hex(target.toFile()).equals(DigestUtil.sha256Hex(content))) {
                 return key;  // 同内容幂等复用，不重写
             }
             Files.createDirectories(target.getParent());
@@ -50,7 +49,7 @@ public class LocalArtifactStorage implements ArtifactStorage {
             }
             return key;
         } catch (IOException e) {
-            throw new UncheckedIOException("制品落盘失败：" + key, e);
+            throw new IllegalStateException("制品落盘失败：" + key, e);
         }
     }
 
@@ -60,7 +59,7 @@ public class LocalArtifactStorage implements ArtifactStorage {
         try {
             return Files.newInputStream(target);
         } catch (IOException e) {
-            throw new ArtifactMissingException(key, e);
+            throw new IllegalStateException("制品读取失败：" + key, e);
         }
     }
 
@@ -70,7 +69,7 @@ public class LocalArtifactStorage implements ArtifactStorage {
         try {
             return Files.readAllBytes(target);
         } catch (IOException e) {
-            throw new ArtifactMissingException(key, e);
+            throw new IllegalStateException("制品读取失败：" + key, e);
         }
     }
 
@@ -80,7 +79,7 @@ public class LocalArtifactStorage implements ArtifactStorage {
         try {
             return Files.size(target);
         } catch (IOException e) {
-            throw new ArtifactMissingException(key, e);
+            throw new IllegalStateException("制品读取失败：" + key, e);
         }
     }
 
@@ -94,7 +93,7 @@ public class LocalArtifactStorage implements ArtifactStorage {
         try {
             Files.deleteIfExists(resolve(key));
         } catch (IOException e) {
-            throw new UncheckedIOException("制品删除失败：" + key, e);
+            throw new IllegalStateException("制品删除失败：" + key, e);
         }
     }
 
@@ -111,7 +110,7 @@ public class LocalArtifactStorage implements ArtifactStorage {
                     .sorted(Comparator.comparing(ObjectInfo::path))
                     .toList();
         } catch (IOException e) {
-            throw new UncheckedIOException("制品列举失败：" + prefix, e);
+            throw new IllegalStateException("制品列举失败：" + prefix, e);
         }
     }
 
@@ -126,7 +125,7 @@ public class LocalArtifactStorage implements ArtifactStorage {
                 Files.deleteIfExists(path);
             }
         } catch (IOException e) {
-            throw new UncheckedIOException("制品前缀删除失败：" + prefix, e);
+            throw new IllegalStateException("制品前缀删除失败：" + prefix, e);
         }
     }
 

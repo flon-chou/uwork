@@ -92,17 +92,15 @@ public class CapabilityMarketController {
                         ApiError.CAPABILITY_NOT_FOUND, HttpStatus.NOT_FOUND,
                         "能力版本不存在或未发布：" + id + "@" + version));
         String key = row.archiveUrl();
-        if (!storage.exists(key)) {
-            LOG.warn("制品对象缺失：capability={} version={} key={}", id, version, key);
-            throw new ApiException(ApiError.CAPABILITY_ARTIFACT_MISSING, HttpStatus.INTERNAL_SERVER_ERROR,
-                    "制品文件缺失：" + id + "@" + version);
-        }
         long length;
         InputStream stream;
         try {
+            if (!storage.exists(key)) {
+                throw new ArtifactMissingException(key);
+            }
             length = storage.size(key);
             stream = storage.open(key);
-        } catch (ArtifactMissingException e) {
+        } catch (ArtifactMissingException | IllegalArgumentException e) {
             LOG.warn("制品对象缺失：capability={} version={} key={}", id, version, key);
             throw new ApiException(ApiError.CAPABILITY_ARTIFACT_MISSING, HttpStatus.INTERNAL_SERVER_ERROR,
                     "制品文件缺失：" + id + "@" + version);

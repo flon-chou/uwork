@@ -374,6 +374,7 @@
 - local：`uwork.artifacts.local.dir` **必须为绝对路径**，启动即校验可创建/可写并记 INFO；空值或相对路径启动失败（相对路径随启动工作目录漂移，2026-12-05 审核实证导致制品与图标全量 404）。
 - oss：`uwork.artifacts.oss.endpoint` / `access-key-id` / `access-key-secret` / `bucket` / `key-prefix`（可选，桶内命名空间）/ `internal-endpoint`（可选，VPC 优先）；仅 `type=oss` 时绑定，缺凭证启动即失败，不降级到本地。
 - 键校验：空键、绝对路径、反斜杠、盘符、`.`/`..`/空路径段一律拒（两后端同口径）；本地后端另做根目录包含性断言。
+- 异常翻译：仅对象真缺失（本地非常规文件／OSS `NoSuchKey`）映射 `CAPABILITY_ARTIFACT_MISSING`；其余存储故障（IO／网络／凭证／非缺失服务端错）统一 500 `INTERNAL_ERROR`，不误报缺失、不回显对象键。OSS 前缀删除按 1000 键分批（SDK 单请求上限）；`key-prefix` 去首尾斜杠后经键校验，非法启动即拒；`storage.type` 仅允许 `local`/`oss`，非法值启动即失败。
 - 内容预览与归档下载一律流式读（不整档入内存）；内容预览按顺序扫描 zip 定位入口文件。
 
 ## 3.18 内核本地端点登记（能力安装域；2026-11-23 阶段 5 Q-2 裁定登记——D-3 闭环）

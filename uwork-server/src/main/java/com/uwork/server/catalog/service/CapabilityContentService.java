@@ -87,10 +87,16 @@ public class CapabilityContentService {
         return view;
     }
 
-    /** 制品对象键（与 archive 下载同款）：缺失或空键统一按「制品对象缺失」口径。 */
+    /** 制品对象键（与 archive 下载同款）：缺失、空键或非法键统一按「制品对象缺失」口径，不回显键。 */
     private String resolveArchiveKey(CapabilityDO capability, CapabilityVersionDO row) {
         String archiveUrl = row.archiveUrl();
-        if (archiveUrl == null || archiveUrl.isBlank() || !storage.exists(archiveUrl)) {
+        boolean present;
+        try {
+            present = archiveUrl != null && !archiveUrl.isBlank() && storage.exists(archiveUrl);
+        } catch (IllegalArgumentException e) {
+            present = false;
+        }
+        if (!present) {
             throw artifactMissing(capability, row);
         }
         return archiveUrl;

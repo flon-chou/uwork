@@ -1,5 +1,7 @@
 package com.uwork.server.catalog.storage;
 
+import cn.hutool.core.collection.CollUtil;
+import com.aliyun.oss.ClientException;
 import com.aliyun.oss.OSS;
 import com.aliyun.oss.OSSClientBuilder;
 import com.aliyun.oss.OSSException;
@@ -31,6 +33,9 @@ public class OssArtifactStorage implements ArtifactStorage {
 
     private static final Logger LOG = LoggerFactory.getLogger(OssArtifactStorage.class);
 
+    /** OSS 批量删除单请求键数硬上限（SDK DeleteObjectsRequest.setKeys 超限即拒）。 */
+    private static final int DELETE_BATCH_SIZE = 1000;
+
     private final ArtifactOssProperties properties;
     private final String namespace;
     private final OSS oss;
@@ -46,10 +51,18 @@ public class OssArtifactStorage implements ArtifactStorage {
         this.properties = properties;
         this.oss = ossClient != null ? ossClient : new OSSClientBuilder().build(
                 properties.resolveEndpoint(), properties.getAccessKeyId(), properties.getAccessKeySecret());
-        String prefix = properties.getKeyPrefix();
-        this.namespace = prefix == null || prefix.isBlank() ? "" : prefix.replaceAll("/+$", "") + "/";
+        this.namespace = resolveNamespace(properties.getKeyPrefix());
         LOG.info("制品存储就绪（oss）：endpoint={} bucket={} namespace={}",
                 properties.resolveEndpoint(), properties.getBucket(), namespace);
+    }
+
+    /** 桶内命名空间：去首尾斜杠后复用制品键校验（拒 ..／空段／反斜杠／盘符），非法即启动失败。 */
+    private static String resolveNamespace(String keyPrefix) {
+        if (keyPrefix == null || keyPrefix.isBlank()) {
+            return "";
+        }
+        String trimmed = keyPrefix.replaceAll("^/+", "").replaceAll("/+$", "");
+        return trimmed.isEmpty() ? "" : ArtifactKeys.requireValid(trimmed) + "/";
     }
 
     /** 凭证完整性启动校验：oss 档激活但配置为空时立即失败，不静默降级到其他后端。 */
@@ -80,18 +93,26 @@ public class OssArtifactStorage implements ArtifactStorage {
 
     @Override
     public String put(String key, byte[] content) {
-        ObjectMetadata metadata = new ObjectMetadata();
-        metadata.setContentLength(content.length);
-        oss.putObject(properties.getBucket(), objectKey(key), new ByteArrayInputStream(content), metadata);
-        return key;
+        String objectKey = objectKey(key);
+        try {
+            ObjectMetadata metadata = new ObjectMetadata();
+            metadata.setContentLength(content.length);
+            oss.putObject(properties.getBucket(), objectKey, new ByteArrayInputStream(content), metadata);
+            return key;
+        } catch (OSSException | ClientException e) {
+            throw storageFailure(key, e);
+        }
     }
 
     @Override
     public InputStream open(String key) {
+        String objectKey = objectKey(key);
         try {
-            return oss.getObject(properties.getBucket(), objectKey(key)).getObjectContent();
+            return oss.getObject(properties.getBucket(), objectKey).getObjectContent();
         } catch (OSSException e) {
-            throw new ArtifactMissingException(key, e);
+            throw translate(key, e);
+        } catch (ClientException e) {
+            throw storageFailure(key, e);
         }
     }
 
@@ -102,74 +123,112 @@ public class OssArtifactStorage implements ArtifactStorage {
             in.transferTo(buffer);
             return buffer.toByteArray();
         } catch (IOException e) {
-            throw new ArtifactMissingException(key, e);
+            // 对象已确认存在，流读取中断属存储故障而非缺失
+            throw storageFailure(key, e);
         }
     }
 
     @Override
     public long size(String key) {
+        String objectKey = objectKey(key);
         try {
-            return oss.getObjectMetadata(properties.getBucket(), objectKey(key)).getContentLength();
+            return oss.getObjectMetadata(properties.getBucket(), objectKey).getContentLength();
         } catch (OSSException e) {
-            throw new ArtifactMissingException(key, e);
+            throw translate(key, e);
+        } catch (ClientException e) {
+            throw storageFailure(key, e);
         }
     }
 
     @Override
     public boolean exists(String key) {
-        return oss.doesObjectExist(properties.getBucket(), objectKey(key));
+        String objectKey = objectKey(key);
+        try {
+            return oss.doesObjectExist(properties.getBucket(), objectKey);
+        } catch (OSSException | ClientException e) {
+            throw storageFailure(key, e);
+        }
     }
 
     @Override
     public void delete(String key) {
-        oss.deleteObject(properties.getBucket(), objectKey(key));
+        String objectKey = objectKey(key);
+        try {
+            oss.deleteObject(properties.getBucket(), objectKey);
+        } catch (OSSException | ClientException e) {
+            throw storageFailure(key, e);
+        }
     }
 
     @Override
     public List<ObjectInfo> list(String prefix) {
         String fullPrefix = objectKey(prefix) + "/";
-        List<ObjectInfo> files = new ArrayList<>();
-        String continuation = null;
-        do {
-            ListObjectsV2Request request = new ListObjectsV2Request(properties.getBucket())
-                    .withPrefix(fullPrefix).withMaxKeys(1000);
-            if (continuation != null) {
-                request.setContinuationToken(continuation);
-            }
-            ListObjectsV2Result result = oss.listObjectsV2(request);
-            for (OSSObjectSummary summary : result.getObjectSummaries()) {
-                if (summary.getKey().endsWith("/")) {
-                    continue;
+        try {
+            List<ObjectInfo> files = new ArrayList<>();
+            String continuation = null;
+            do {
+                ListObjectsV2Request request = new ListObjectsV2Request(properties.getBucket())
+                        .withPrefix(fullPrefix).withMaxKeys(DELETE_BATCH_SIZE);
+                if (continuation != null) {
+                    request.setContinuationToken(continuation);
                 }
-                files.add(new ObjectInfo(summary.getKey().substring(fullPrefix.length()), summary.getSize()));
-            }
-            continuation = result.isTruncated() ? result.getNextContinuationToken() : null;
-        } while (continuation != null);
-        return files.stream().sorted(Comparator.comparing(ObjectInfo::path)).toList();
+                ListObjectsV2Result result = oss.listObjectsV2(request);
+                for (OSSObjectSummary summary : result.getObjectSummaries()) {
+                    if (summary.getKey().endsWith("/")) {
+                        continue;
+                    }
+                    files.add(new ObjectInfo(summary.getKey().substring(fullPrefix.length()), summary.getSize()));
+                }
+                continuation = result.isTruncated() ? result.getNextContinuationToken() : null;
+            } while (continuation != null);
+            return files.stream().sorted(Comparator.comparing(ObjectInfo::path)).toList();
+        } catch (OSSException | ClientException e) {
+            throw storageFailure(prefix, e);
+        }
     }
 
     @Override
     public void deleteByPrefix(String prefix) {
         String fullPrefix = objectKey(prefix) + "/";
-        List<String> keys = new ArrayList<>();
-        String continuation = null;
-        do {
-            ListObjectsV2Request request = new ListObjectsV2Request(properties.getBucket())
-                    .withPrefix(fullPrefix).withMaxKeys(1000);
-            if (continuation != null) {
-                request.setContinuationToken(continuation);
+        try {
+            List<String> keys = new ArrayList<>();
+            String continuation = null;
+            do {
+                ListObjectsV2Request request = new ListObjectsV2Request(properties.getBucket())
+                        .withPrefix(fullPrefix).withMaxKeys(DELETE_BATCH_SIZE);
+                if (continuation != null) {
+                    request.setContinuationToken(continuation);
+                }
+                ListObjectsV2Result result = oss.listObjectsV2(request);
+                result.getObjectSummaries().forEach(summary -> keys.add(summary.getKey()));
+                continuation = result.isTruncated() ? result.getNextContinuationToken() : null;
+            } while (continuation != null);
+            // 分批删除：单请求超过 SDK 1000 键上限会被客户端拒绝
+            for (List<String> batch : CollUtil.split(keys, DELETE_BATCH_SIZE)) {
+                if (!batch.isEmpty()) {
+                    oss.deleteObjects(new DeleteObjectsRequest(properties.getBucket()).withKeys(batch));
+                }
             }
-            ListObjectsV2Result result = oss.listObjectsV2(request);
-            result.getObjectSummaries().forEach(summary -> keys.add(summary.getKey()));
-            continuation = result.isTruncated() ? result.getNextContinuationToken() : null;
-        } while (continuation != null);
-        if (!keys.isEmpty()) {
-            oss.deleteObjects(new DeleteObjectsRequest(properties.getBucket()).withKeys(keys));
+        } catch (OSSException | ClientException e) {
+            throw storageFailure(prefix, e);
         }
     }
 
     private String objectKey(String key) {
         return namespace + ArtifactKeys.requireValid(key);
+    }
+
+    /** 仅对象真缺失（NoSuchKey）翻译为缺失信号；其余服务端错误属存储故障。 */
+    private static RuntimeException translate(String key, OSSException e) {
+        if ("NoSuchKey".equals(e.getErrorCode())) {
+            return new ArtifactMissingException(key, e);
+        }
+        return storageFailure(key, e);
+    }
+
+    /** 非缺失存储故障统一为 IllegalStateException（既有处理器映射 RFC9457 500 INTERNAL_ERROR）。 */
+    private static IllegalStateException storageFailure(String key, Exception e) {
+        return new IllegalStateException("制品存储访问失败：" + key, e);
     }
 
     private static boolean isBlank(String value) {

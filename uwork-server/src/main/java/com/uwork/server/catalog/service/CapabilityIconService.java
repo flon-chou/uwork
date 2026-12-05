@@ -288,12 +288,12 @@ public class CapabilityIconService {
     public IconAsset asset(String iconKey) {
         CapabilityRepository.CapabilityIconRow row = capabilities.findIcon(iconKey)
                 .orElseThrow(() -> notFound(iconKey));
-        if (!storage.exists(row.assetRelpath())) {
-            throw notFound(iconKey);
-        }
         try {
+            if (!storage.exists(row.assetRelpath())) {
+                throw notFound(iconKey);
+            }
             return new IconAsset(storage.getBytes(row.assetRelpath()), row.contentType());
-        } catch (ArtifactMissingException e) {
+        } catch (ArtifactMissingException | IllegalArgumentException e) {
             throw notFound(iconKey);
         }
     }

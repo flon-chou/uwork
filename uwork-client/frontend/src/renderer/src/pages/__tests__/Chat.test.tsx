@@ -402,7 +402,7 @@ describe("Chat 会话工作台（新桥）", () => {
     expect(screen.getAllByRole("button", { name: "打断当前轮" }).length).toBeGreaterThanOrEqual(1);
   });
 
-  it("权限卡一次提交调用 chat.resume（全部决定后整包自动提交）", async () => {
+  it("权限卡单卡决定即调用 chat.resume（单元素 decisions）", async () => {
     const stub = stubChat({
       snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
       send: sessionEchoSend(),
@@ -421,7 +421,7 @@ describe("Chat 会话工作台（新桥）", () => {
         title: "读取文件", summary: "读取附件", risk: "低", scope: "本次",
       }));
     });
-    // 逐卡点击即记本地决定；全部决定完成后一次 resume（无独立「提交决定」按钮）
+    // 单卡决定即独立 resume（无独立「提交决定」按钮）
     fireEvent.click(await screen.findByRole("button", { name: /允许一次/ }));
     await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
     expect(stub.chat.resume).toHaveBeenCalledWith({
@@ -433,7 +433,7 @@ describe("Chat 会话工作台（新桥）", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "权限确认" })).toBeNull());
   });
 
-  it("同轮两条待决请求：逐卡决定后一次整包 resume（不逐卡发送部分集合）", async () => {
+  it("同轮两条待决请求：逐卡决定即各自独立 resume（不整包等待）", async () => {
     const stub = stubChat({
       snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
       send: sessionEchoSend(),
@@ -457,17 +457,61 @@ describe("Chat 会话工作台（新桥）", () => {
         title: "写入结果", summary: "写入", risk: "中", scope: "本次",
       }));
     });
+    // 第一张卡决定即提交（官方部分确认合法：只拒多余 id，未提交 ASKING 由官方再挂起）
     fireEvent.click(await screen.findByRole("button", { name: /允许一次 读取文件/ }));
-    await act(async () => {});
-    expect(stub.chat.resume).not.toHaveBeenCalled(); // 未全部决定：不发部分集合（否则 409）
-    fireEvent.click(screen.getByRole("button", { name: /拒绝 写入结果/ }));
     await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
-    expect(stub.chat.resume).toHaveBeenCalledWith(expect.objectContaining({
-      decisions: [
-        { tool_call_id: "t1", request_digest: "d1", confirmed: true },
-        { tool_call_id: "t2", request_digest: "d2", confirmed: false },
-      ],
+    expect(stub.chat.resume).toHaveBeenNthCalledWith(1, {
+      session_id: "s-chat-1", agent_id: "agent-1", reply_id: "r1",
+      decisions: [{ tool_call_id: "t1", request_digest: "d1", confirmed: true }],
+    });
+    // 第二张卡不受第一张在途影响，仍可独立决定
+    fireEvent.click(await screen.findByRole("button", { name: /拒绝 写入结果/ }));
+    await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(2));
+    expect(stub.chat.resume).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      decisions: [{ tool_call_id: "t2", request_digest: "d2", confirmed: false }],
     }));
+    // 两张卡均已受理：卡组退场
+    await waitFor(() => expect(screen.queryByRole("region", { name: "权限确认" })).toBeNull());
+  });
+
+  it("失败回退按请求精确作用：已提交卡不因后续失败复活（防幽灵卡）", async () => {
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
+      send: sessionEchoSend(),
+    });
+    stub.chat.resume
+      .mockResolvedValueOnce({ status: 200, body: { status: "dispatched", reply_id: "r1" } })
+      .mockResolvedValueOnce({ status: 200, body: { status: "conflict", reply_id: "r1", code: "CHAT_PERMISSION_CONFLICT" } });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
+    const cmid = await sendFirst(stub, "读并写");
+    act(() => {
+      stub.emit(envelope("s-chat-1", "st-1", 1, {
+        type: "CUSTOM:chat_dispatch_started",
+        value: { client_message_id: cmid, reply_id: "r1" },
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 2, {
+        type: "CUSTOM:chat_permission_request", reply_id: "r1",
+        permission_request_id: "p1", tool_call_id: "t1", request_digest: "d1",
+        title: "读取文件", summary: "读取", risk: "低", scope: "本次",
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 3, {
+        type: "CUSTOM:chat_permission_request", reply_id: "r1",
+        permission_request_id: "p2", tool_call_id: "t2", request_digest: "d2",
+        title: "写入结果", summary: "写入", risk: "中", scope: "本次",
+      }));
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /允许一次 读取文件/ }));
+    await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
+    // 第一张卡受理后立即退场
+    await waitFor(() => expect(screen.queryByText("读取文件")).toBeNull());
+    fireEvent.click(await screen.findByRole("button", { name: /拒绝 写入结果/ }));
+    await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(2));
+    // 第二次失败只回退本次决定的请求：第一张卡不得以「幽灵」形态复活
+    expect(await screen.findByText("权限校验冲突，请重新确认后重试")).toBeInTheDocument();
+    expect(screen.queryByText("读取文件")).toBeNull();
+    const item = screen.getByText("写入结果").closest("article") as HTMLElement;
+    expect(within(item).getByRole("button", { name: /拒绝 写入结果/ })).toBeEnabled();
   });
 
   it("用户消息有复制/重新编辑，助手消息无操作按钮", async () => {

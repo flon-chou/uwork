@@ -452,10 +452,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       && !submittedRequestIds.has(block.permission_request_id)
     ));
   }, [latestAssistant, visibleReplyId, submittedRequestIds]);
-  const permissionSubmitting = visiblePermissionBlocks.length > 0
-    && visiblePermissionBlocks.every((block) => (
-      submittedRequestIds.has(block.permission_request_id)
-    ));
 
   // 待答问答卡（2026-12-01 五轮反馈）：占据发送框位置（同权限卡形制；设计 §10.5/§17）。
   // answered 凭 tool_result 证据收口入执行链；轮终态后卡失效（同权限卡口径）。
@@ -766,11 +762,18 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       return { ...prev, [replyId]: [...merged] };
     });
   };
-  const clearSubmitted = (replyId: string): void => {
+  /** 撤回指定请求的已提交标记：只作用于本次决定，不清空整轮已提交集合
+   * （整轮清空会让此前已受理的卡以「决定已派发」幽灵形态复活）。 */
+  const unmarkSubmitted = (replyId: string, requestIds: string[]): void => {
+    if (replyId === "" || requestIds.length === 0) return;
+    const drop = new Set(requestIds);
     setSubmittedByReply((prev) => {
-      if (prev[replyId] === undefined) return prev;
+      const current = prev[replyId];
+      if (current === undefined) return prev;
+      const remaining = current.filter((id) => !drop.has(id));
       const next = { ...prev };
-      delete next[replyId];
+      if (remaining.length === 0) delete next[replyId];
+      else next[replyId] = remaining;
       return next;
     });
   };
@@ -789,25 +792,30 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     }));
   };
 
-  // C-1：内核 resume 恒 HTTP 200，按 body.status 体态分支；失败体态清空该 reply 的已提交
-  // 集合并提示，不滞留「已派发」（复审 P2-2 口径延续到体态层）。
+  // C-1：内核 resume 恒 HTTP 200，按 body.status 体态分支；失败只回退本次决定的请求
+  // 与工具块（复审 P2-2 口径延续到体态层），不滞留「已派发」也不复活此前已受理的卡。
   const submitDecisions = async (decisions: PermissionDecisionInput[]): Promise<void> => {
     if (sessionId === null || agentId === null || visibleReplyId === null) return;
     const replyId = visibleReplyId;
-    const result = await chat.resume({
-      session_id: sessionId, agent_id: agentId, reply_id: replyId, decisions,
-    });
-    const outcome = resumeOutcomeOf(result);
+    let outcome: ResumeOutcome;
+    try {
+      outcome = resumeOutcomeOf(await chat.resume({
+        session_id: sessionId, agent_id: agentId, reply_id: replyId, decisions,
+      }));
+    } catch {
+      outcome = { kind: "http_error", status: 0 };
+    }
+    const requestIds = requestIdsOfDecisions(replyId, decisions);
     if (outcome.kind === "accepted") {
-      markSubmitted(replyId, requestIdsOfDecisions(replyId, decisions));
+      markSubmitted(replyId, requestIds);
       return;
     }
     if (outcome.kind === "waiting_admission") {
-      markSubmitted(replyId, requestIdsOfDecisions(replyId, decisions));
+      markSubmitted(replyId, requestIds);
       setSavedDecisions({ replyId, decisions }); // 准入重试复用同一组决定
       return;
     }
-    clearSubmitted(replyId);
+    unmarkSubmitted(replyId, requestIds);
     revertSubmittedToPending(replyId, decisions.map((decision) => decision.tool_call_id));
     message.error(outcome.kind === "conflict" ? "权限校验冲突，请重新确认后重试"
       : outcome.kind === "interrupted" ? "本轮已打断"
@@ -818,17 +826,22 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     if (savedDecisions === null || sessionId === null || agentId === null) return;
     const { replyId, decisions } = savedDecisions;
     void (async () => {
-      const result = await chat.resume({
-        session_id: sessionId, agent_id: agentId, reply_id: replyId, decisions,
-      });
-      const outcome = resumeOutcomeOf(result);
+      let outcome: ResumeOutcome;
+      try {
+        outcome = resumeOutcomeOf(await chat.resume({
+          session_id: sessionId, agent_id: agentId, reply_id: replyId, decisions,
+        }));
+      } catch {
+        outcome = { kind: "http_error", status: 0 };
+      }
+      const requestIds = requestIdsOfDecisions(replyId, decisions);
       if (outcome.kind === "accepted" || outcome.kind === "waiting_admission") {
         // waiting_admission 保持 savedDecisions，准入恢复后可再重试
-        markSubmitted(replyId, requestIdsOfDecisions(replyId, decisions));
+        markSubmitted(replyId, requestIds);
         return;
       }
-      // 重试失败不滞留「已派发」并给出反馈，与 submitDecisions 失败路径对齐（复审 P2-2）
-      clearSubmitted(replyId);
+      // 重试失败只回退本次决定的请求，与 submitDecisions 失败路径对齐（复审 P2-2）
+      unmarkSubmitted(replyId, requestIds);
       revertSubmittedToPending(replyId, decisions.map((decision) => decision.tool_call_id));
       message.error(outcome.kind === "conflict" ? "权限校验冲突，请重新确认后重试"
         : outcome.kind === "interrupted" ? "本轮已打断"
@@ -1112,7 +1125,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
           <div className="uw-chat-hitl-slot">
             <PermissionCard
               blocks={visiblePermissionBlocks}
-              submitting={permissionSubmitting}
               onSubmit={(decisions) => submitDecisions(decisions)}
               onInterrupt={() => void chat.stop()}
             />

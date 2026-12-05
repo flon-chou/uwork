@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useAuthStore } from "../authStore";
+import { describeError } from "../copy/errors";
 import { accountKey, publicKey } from "./keys";
 import type { AuthCallResult } from "../api";
 
@@ -114,4 +115,77 @@ export function useCapabilityVersionContent(capabilityId: string | null, version
       return result.body as unknown as CapabilityVersionContent;
     },
   });
+}
+
+/** 导入预览的逐项授权要素（内核 parse_import_manifest 投影；零制品正文）。 */
+export interface CapabilityImportAuthorizationItem {
+  label: string;
+  value: string;
+}
+
+/** 导入预览投影（§3.18 POST /v1/capabilities/import/preview）。 */
+export interface CapabilityImportPreview {
+  kind: "plugin" | "skill" | "connector";
+  display_name: string;
+  entries: string[];
+  authorization: CapabilityImportAuthorizationItem[];
+}
+
+export interface CapabilityImportPreviewResult {
+  preview: CapabilityImportPreview;
+  /** 主进程已复制入 cache/import-staging/ 的暂存路径；确认导入时原样回传。 */
+  archivePath: string;
+}
+
+function failureText(result: AuthCallResult): string {
+  const error = describeError(result);
+  return error.technicalDetail ?? error.message;
+}
+
+const IMPORT_KINDS = new Set(["plugin", "skill", "connector"]);
+
+/** 导入预览（选择框在主进程；用户取消返回 null；失败抛可重试原因）。 */
+export async function previewCapabilityImport(
+  mode: "zip" | "directory",
+): Promise<CapabilityImportPreviewResult | null> {
+  const result = await window.uwork.capabilities.importPreview(mode);
+  if (result.status !== 200) throw new Error(failureText(result));
+  if (result.body.canceled === true) return null;
+  const body = result.body;
+  const archivePath = body.archive_path;
+  const kind = body.kind;
+  if (typeof archivePath !== "string" || archivePath === ""
+    || typeof kind !== "string" || !IMPORT_KINDS.has(kind)) {
+    throw new Error("预览结果异常，请重试");
+  }
+  const entries = Array.isArray(body.entries)
+    ? body.entries.filter((entry): entry is string => typeof entry === "string")
+    : [];
+  const authorization = Array.isArray(body.authorization)
+    ? body.authorization.flatMap((item): CapabilityImportAuthorizationItem[] => {
+        if (typeof item !== "object" || item === null) return [];
+        const { label, value } = item as { label?: unknown; value?: unknown };
+        if (typeof label !== "string" || label === "") return [];
+        return [{ label, value: typeof value === "string" ? value : "" }];
+      })
+    : [];
+  return {
+    preview: {
+      kind: kind as CapabilityImportPreview["kind"],
+      display_name: typeof body.display_name === "string" ? body.display_name : "",
+      entries,
+      authorization,
+    },
+    archivePath,
+  };
+}
+
+/** 确认导入（origin=custom、confirmed=true、method=import；成功＝installed 不自动启用）。 */
+export async function importCapability(input: {
+  archive_path: string;
+  kind: string;
+  display_name?: string;
+}): Promise<void> {
+  const result = await window.uwork.capabilities.import(input);
+  if (result.status !== 200) throw new Error(failureText(result));
 }

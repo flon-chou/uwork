@@ -148,6 +148,9 @@ const uworkStub: Window["uwork"] = {
     detail: () => ok({}),
     versionContent: () => ok({}),
     install: () => ok({}),
+    // F：导入面（空态 stub：预览视为用户取消）
+    importPreview: () => ok({ canceled: true }),
+    import: () => ok({}),
     uninstall: () => ok({}),
     setEnabled: () => ok({}),
     // D10a：能力资产图标（无资产＝回退类型默认）

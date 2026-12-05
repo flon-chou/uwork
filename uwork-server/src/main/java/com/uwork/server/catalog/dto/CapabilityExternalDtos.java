@@ -1,6 +1,5 @@
 package com.uwork.server.catalog.dto;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,8 +14,8 @@ public final class CapabilityExternalDtos {
 
     /** 外部技能目录条目（搜索/预览共用；exists＝本库同来源 external_id 已存在；
      * downloads＝上游下载/安装量，缺省 0，仅目录行展示）。
-     * has_upstream_icon＝上游图标地址非空（未登记条目据此走浏览代理取图，2026-12-05 裁定）。
-     * icon_url 为上游图标地址的内部传递字段（搜索预热下载用），绝不出现在 API 响应中。 */
+     * icon_url＝上游图标公网直链（2026-12-05 裁定·浏览直显）：前端 img 直渲、失败回退类型默认；
+     * 服务端零下载；浏览 icon_key 恒 null。 */
     public record ExternalSkillItem(
             String source,
             String external_id,
@@ -28,8 +27,7 @@ public final class CapabilityExternalDtos {
             String icon_key,
             boolean exists,
             long downloads,
-            boolean has_upstream_icon,
-            @JsonIgnore String icon_url) {}
+            String icon_url) {}
 
     /** 外部技能搜索结果（keyword/page 原样回显）。 */
     public record ExternalSearchResult(
@@ -59,8 +57,7 @@ public final class CapabilityExternalDtos {
             byte[] archive) {}
 
     /** 外部 MCP 目录条目（魔搭 MCP 广场；config_available＝存在权威 stdio 配置；
-     * call_count＝上游 CallVolume，缺省 0，仅目录行展示）。
-     * has_upstream_icon 同技能条目；icon_url 仅服务端内部消费。 */
+     * call_count＝上游 CallVolume，缺省 0，仅目录行展示）。icon_url 同技能条目：上游直链直显。 */
     public record ExternalMcpItem(
             String publisher,
             String display_name,
@@ -72,8 +69,7 @@ public final class CapabilityExternalDtos {
             boolean config_available,
             boolean exists,
             long call_count,
-            boolean has_upstream_icon,
-            @JsonIgnore String icon_url) {}
+            String icon_url) {}
 
     /** 外部 MCP 搜索结果。 */
     public record ExternalMcpSearchResult(

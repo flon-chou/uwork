@@ -356,14 +356,10 @@ function DirectoryRow({
         aria-label={item.display_name}
         style={{marginTop: token.marginXXS}}
       />
-      {/* 图标单源（UI-15）：已登记走资产读取面；未登记有图走浏览代理；无图回退技能类型图标 */}
+      {/* 图标单源（UI-15）：浏览直显上游直链；加载失败回退技能类型图标 */}
       <CapabilityIcon
         iconKey={item.icon_key}
-        externalRef={
-          item.icon_key || !item.has_upstream_icon
-            ? null
-            : {source, externalId: item.external_id}
-        }
+        remoteUrl={item.icon_url}
         kind="skill"
         size={36}
         className="mk-icon-tile"

@@ -254,11 +254,7 @@ function DirectoryRow({
       {/* 图标单源（UI-15）：魔搭 MCP 条目按连接器类型回退 */}
       <CapabilityIcon
         iconKey={item.icon_key}
-        externalRef={
-          item.icon_key || !item.has_upstream_icon
-            ? null
-            : {source: 'modelscope', externalId: `mcp/${item.publisher}`}
-        }
+        remoteUrl={item.icon_url}
         kind="connector"
         size={36}
         className="mk-icon-tile"

@@ -37,7 +37,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * 技能第三方同步 IT（§3.17 真实上游契约；本地假上游，不调用真实外部服务）：
- * 搜索映射（external_id＝namespace.canonicalName，远程 iconUrl 不回传）；同步落 draft＋来源/许可；
+ * 搜索映射（external_id＝namespace.canonicalName；图标直链直显，2026-12-05 裁定）；同步落 draft＋来源/许可；
  * 图标下载落本地注册表并写 capability.json.icon_key 与能力级 icon_key（D4）；
  * 超限上游图先规范化（长边 ≤512px、≤512KB）再登记（D-1）；
  * 上游资源保留入包（D8）；图标缺失/下载失败仅 warning 不阻断；无版本回退 1.0.0；
@@ -203,7 +203,7 @@ class CapabilitySkillSyncIT extends ItBase {
     }
 
     @Test
-    void searchPrewarmsBrowseCacheWithoutRegistering() throws Exception {
+    void searchReturnsUpstreamIconUrlWithoutDownloading() throws Exception {
         String body = mvc.perform(get("/api/v1/admin/capabilities/external/skills/search")
                         .param("source", "skillhub")
                         .param("keyword", "技能")
@@ -212,42 +212,39 @@ class CapabilitySkillSyncIT extends ItBase {
                 .andExpect(status().isOk())
                 // D-2：external_id＝namespace.canonicalName（不再用 slug）
                 .andExpect(jsonPath("$.items[0].external_id").value("@uwork/demo-skill"))
-                // 2026-12-05 裁定：搜索预热只写缓存不注册；未登记 icon_key=null＋has_upstream_icon
+                // 2026-12-05 裁定：浏览直显上游直链，零下载零注册
                 .andExpect(jsonPath("$.items[0].icon_key")
                         .value(org.hamcrest.Matchers.nullValue()))
-                .andExpect(jsonPath("$.items[0].has_upstream_icon").value(true))
-                .andExpect(jsonPath("$.items[1].icon_key")
+                .andExpect(jsonPath("$.items[0].icon_url")
+                        .value(org.hamcrest.Matchers.endsWith("/cdn/demo.png")))
+                .andExpect(jsonPath("$.items[1].icon_url")
                         .value(org.hamcrest.Matchers.nullValue()))
-                .andExpect(jsonPath("$.items[1].has_upstream_icon").value(false))
                 .andExpect(jsonPath("$.items[5].external_id").value("@uwork/oversize-skill"))
-                .andExpect(jsonPath("$.items[5].has_upstream_icon").value(true))
                 .andExpect(jsonPath("$.items[0].downloads").value(42))
                 .andExpect(jsonPath("$.items[0].exists").value(false))
                 .andReturn().getResponse().getContentAsString();
-        // 响应绝不出现远程图标地址或内部字段
-        assertThat(body).doesNotContain("127.0.0.1").doesNotContain("icon_url");
+        assertThat(body).doesNotContain("icon_key\":\"icon-");
         Integer registered = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM business_capability_external_icon"
                         + " WHERE source_type='skillhub' AND external_id='@uwork/demo-skill'",
                 Integer.class);
         assertThat(registered).isEqualTo(0);
-        // 浏览代理命中预热缓存回字节；无图条目 404 由前端回退类型默认
-        mvc.perform(get("/api/v1/admin/capabilities/external/icon")
-                        .param("source", "skillhub")
-                        .param("external_id", "@uwork/demo-skill")
-                        .header("Authorization", ItAccounts.bearer(operatorToken)))
-                .andExpect(status().isOk())
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
-                        .header().string("Content-Type", "image/png"));
-        mvc.perform(get("/api/v1/admin/capabilities/external/icon")
-                        .param("source", "skillhub")
-                        .param("external_id", "@uwork/noicon-skill")
-                        .header("Authorization", ItAccounts.bearer(operatorToken)))
-                .andExpect(status().isNotFound());
-        // D-1：超限上游图（1024×1024 PNG >512KB）经规范化后由代理回字节：长边 ≤512px 且 ≤512KB
-        byte[] iconBytes = mvc.perform(get("/api/v1/admin/capabilities/external/icon")
-                        .param("source", "skillhub")
-                        .param("external_id", "@uwork/oversize-skill")
+        Integer iconRows = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_capability_icon", Integer.class);
+        assertThat(iconRows).isEqualTo(0);
+    }
+
+    @Test
+    void syncNormalizesOversizedIconIntoDbBase64() throws Exception {
+        Map<String, Object> row = syncRow("it-sync-oversize", canonical("oversize-skill"));
+        assertThat(row.get("status")).isEqualTo("succeeded");
+        String capabilityId = String.valueOf(row.get("capability_id"));
+        String iconKey = jdbc.queryForObject(
+                "SELECT icon_key FROM business_capability WHERE capability_id = ?",
+                String.class, capabilityId);
+        assertThat(iconKey).matches("icon-[a-z2-7]{12}");
+        // D-1：超限上游图（1024×1024 PNG >512KB）规范化后 base64 入库：长边 ≤512px 且 ≤512KB
+        byte[] iconBytes = mvc.perform(get("/api/v1/capability-icons/" + iconKey)
                         .header("Authorization", ItAccounts.bearer(operatorToken)))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsByteArray();

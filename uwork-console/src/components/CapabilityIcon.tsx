@@ -1,7 +1,7 @@
 import {theme} from 'antd';
 import {useEffect, useState} from 'react';
 import {useThemeMode} from '@/theme/ThemeProvider';
-import {brandIconKey, loadCapabilityIcon, loadExternalIcon} from './capabilityIconRegistry';
+import {brandIconKey, loadCapabilityIcon} from './capabilityIconRegistry';
 import CapabilityDefaultIcon, {
   capabilityDisplayType,
 } from './capability/CapabilityDefaultIcon';
@@ -15,8 +15,8 @@ export interface CapabilityIconProps {
   versionIconKey?: string | null;
   /** 能力级来源（品牌图标层；openapi 同时决定连接器默认图标，2026-12-04 D3） */
   sourceType?: string | null;
-  /** 外部目录浏览代理取图（§3.17 2026-12-05 裁定；键层全缺省时消费） */
-  externalRef?: {source: string; externalId: string} | null;
+  /** 外部上游图标直链（§3.17 2026-12-05 裁定·直显；键层全缺省时直渲，onError 回退） */
+  remoteUrl?: string | null;
   kind: CapabilityKind;
   size?: number;
   className?: string;
@@ -24,7 +24,7 @@ export interface CapabilityIconProps {
 
 /**
  * 能力图标单源组件（console-ui §6 / §7.4 / UI-15，2026-12-02 D1/D5；2026-12-04 D3/F2）：
- * 解析顺序＝能力级 icon_key → 版本 icon_key → 品牌图标 → 外部浏览代理 → 类型默认图标。
+ * 解析顺序＝能力级 icon_key → 版本 icon_key → 品牌图标 → 上游远程直链 → 类型默认图标。
  * 两态渲染（2026-12-04 F2）：解析到资产/品牌图标→`<img>` 直渲、占满图标位、无背景/无内边距/
  * 不强制圆角裁切；回退四类默认 SVG→保留主题软底图标砖（单色字形需衬托，暗色前景机制不变）。
  * 资产经图标资产读取面（GET /api/v1/capability-icons/{key}）三端同源消费，
@@ -34,7 +34,7 @@ export default function CapabilityIcon({
   iconKey,
   versionIconKey,
   sourceType,
-  externalRef,
+  remoteUrl,
   kind,
   size = 40,
   className = '',
@@ -46,11 +46,10 @@ export default function CapabilityIcon({
     (key, index, all): key is string => Boolean(key) && all.indexOf(key) === index,
   );
   const candidateKey = candidates.join('|');
-  const externalKey = externalRef ? `${externalRef.source}|${externalRef.externalId}` : '';
   const displayType = capabilityDisplayType(kind, sourceType);
 
   useEffect(() => {
-    if (!candidateKey && !externalKey) {
+    if (!candidateKey && !remoteUrl) {
       setSrc(null);
       return;
     }
@@ -66,19 +65,15 @@ export default function CapabilityIcon({
           return;
         }
       }
-      if (externalKey) {
-        const [source, externalId] = externalKey.split('|');
-        const url = await loadExternalIcon(source, externalId);
-        if (cancelled) return;
-        if (url) {
-          setSrc(url);
-        }
+      // 远程直链零请求直渲；加载失败由 img onError 回退类型默认
+      if (remoteUrl) {
+        setSrc(remoteUrl);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [candidateKey, externalKey]);
+  }, [candidateKey, remoteUrl]);
 
   const asset = src !== null;
   return (

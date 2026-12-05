@@ -1,10 +1,9 @@
 package com.uwork.server.catalog.service;
 
 import cn.hutool.core.img.ImgUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.hutool.crypto.digest.DigestUtil;
 import com.uwork.server.catalog.dao.CapabilityRepository;
-import com.uwork.server.catalog.storage.ArtifactMissingException;
-import com.uwork.server.catalog.storage.ArtifactStorage;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.ShortId;
@@ -14,6 +13,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.Iterator;
 import java.util.Locale;
 import java.util.Optional;
@@ -29,8 +29,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 import org.w3c.dom.Attr;
 import org.w3c.dom.Document;
@@ -42,12 +40,11 @@ import org.w3c.dom.Node;
  * 图标资产生产/读取面（§3.17 capability-icons 端点、§5.3/U15 D4/D5；V15 注册表）：
  * 上传/同步图标 → 类型与上限校验（png/jpg/svg；体积上限、栅格先读头校验尺寸、
  * SVG 严格 XML 白名单——禁 script/事件属性/foreignObject/外部引用/javascript:）→
- * 落 ArtifactStorage {@code icons/{icon_key}.{ext}} 相对键 → 注册 business_capability_icon → 回 icon_key。
+ * 落 DB base64（V17 {@code business_capability_icon.content_base64}，不落盘）→ 回 icon_key。
  * 资产读取面按「已发布消费面可读、仅草稿/未引用引用仅运营」判定（访问控制在控制器完成）。
  * 图标键命名 {@code icon-{short_id}}（^[a-z0-9-]{1,64}$）；禁远程 URL（只收字节，不收地址）。
  *
- * <p>补偿（2026-12-02 R1/m4）：注册行纳入调用方事务；注册异常立即删除已落盘文件，
- * 事务回滚经 TransactionSynchronization 删除文件——业务回滚不留图标行/文件残留。
+ * <p>注册行纳入调用方事务：业务回滚即无图标行（DB 存储无文件补偿，2026-12-05 V17）。
  */
 @Service
 public class CapabilityIconService {
@@ -101,11 +98,9 @@ public class CapabilityIconService {
     private static final Pattern URL_FUNC = Pattern.compile("(?i)url\\(\\s*['\"]?\\s*([^)\\s'\"]*)");
 
     private final CapabilityRepository capabilities;
-    private final ArtifactStorage storage;
 
-    public CapabilityIconService(CapabilityRepository capabilities, ArtifactStorage storage) {
+    public CapabilityIconService(CapabilityRepository capabilities) {
         this.capabilities = capabilities;
-        this.storage = storage;
     }
 
     /** 图标资产读取结果（字节＋响应 Content-Type）。 */
@@ -134,11 +129,6 @@ public class CapabilityIconService {
      */
     public String registerSynced(byte[] bytes) {
         return register(normalizeSynced(bytes), "sync");
-    }
-
-    /** 浏览预热缓存 Content-Type 判定（与注册面同一 magic bytes 判据，2026-12-05 裁定）。 */
-    public String contentTypeOf(byte[] bytes) {
-        return detect(bytes).contentType();
     }
 
     /**
@@ -271,36 +261,21 @@ public class CapabilityIconService {
         ImageType type = detect(bytes);
         validateContent(bytes, type);
         String iconKey = "icon-" + ShortId.next();
-        String relpath = "icons/" + iconKey + type.extension();
-        try {
-            storage.put(relpath, bytes);
-        } catch (RuntimeException e) {
-            throw new IllegalStateException("图标资产落盘失败：" + e.getMessage(), e);
-        }
-        try {
-            capabilities.insertIcon(new CapabilityRepository.CapabilityIconRow(
-                    iconKey, relpath, type.contentType(), bytes.length,
-                    DigestUtil.sha256Hex(bytes), origin, null));
-        } catch (RuntimeException e) {
-            deleteQuietly(relpath);  // 注册失败立即删除文件（不留孤儿资产）
-            throw e;
-        }
-        registerRollbackCleanup(relpath);  // 调用方业务事务回滚时删除文件
+        // V17：资产 base64 入库（不落盘）；注册行随调用方事务回滚，无文件补偿
+        capabilities.insertIcon(new CapabilityRepository.CapabilityIconRow(
+                iconKey, Base64.getEncoder().encodeToString(bytes), type.contentType(),
+                bytes.length, DigestUtil.sha256Hex(bytes), origin, null));
         return iconKey;
     }
 
-    /** 读取注册图标资产（未注册或文件缺失均 404；访问控制由控制器判定）。 */
+    /** 读取注册图标资产（未注册或空内容均 404；访问控制由控制器判定）。 */
     public IconAsset asset(String iconKey) {
         CapabilityRepository.CapabilityIconRow row = capabilities.findIcon(iconKey)
                 .orElseThrow(() -> notFound(iconKey));
-        try {
-            if (!storage.exists(row.assetRelpath())) {
-                throw notFound(iconKey);
-            }
-            return new IconAsset(storage.getBytes(row.assetRelpath()), row.contentType());
-        } catch (ArtifactMissingException | IllegalArgumentException e) {
+        if (StrUtil.isBlank(row.contentBase64())) {
             throw notFound(iconKey);
         }
+        return new IconAsset(Base64.getDecoder().decode(row.contentBase64()), row.contentType());
     }
 
     /** 消费面可读性：已发布能力（能力级或已发布版本 manifest）引用即公开；否则仅运营可见。 */
@@ -311,30 +286,6 @@ public class CapabilityIconService {
     /** 图标键是否已注册（控制器 404 判定同源）。 */
     public Optional<CapabilityRepository.CapabilityIconRow> find(String iconKey) {
         return capabilities.findIcon(iconKey);
-    }
-
-    // ---- 补偿 ----
-
-    private void registerRollbackCleanup(String relpath) {
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            return;
-        }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCompletion(int status) {
-                if (status == STATUS_ROLLED_BACK) {
-                    deleteQuietly(relpath);
-                }
-            }
-        });
-    }
-
-    private void deleteQuietly(String relpath) {
-        try {
-            storage.delete(relpath);
-        } catch (RuntimeException e) {
-            LOG.warn("图标资产补偿删除失败：{}", relpath, e);
-        }
     }
 
     // ---- 校验 ----

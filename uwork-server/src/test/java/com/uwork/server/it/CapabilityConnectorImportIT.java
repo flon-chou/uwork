@@ -138,7 +138,7 @@ class CapabilityConnectorImportIT extends ItBase {
     }
 
     @Test
-    void searchPrewarmsBrowseCacheAndNeverRemoteUrl() throws Exception {
+    void searchReturnsUpstreamIconUrlWithoutDownloading() throws Exception {
         String body = mvc.perform(
                         get("/api/v1/admin/capabilities/external/connectors/modelscope/search")
                                 .param("keyword", "MCP")
@@ -147,29 +147,19 @@ class CapabilityConnectorImportIT extends ItBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].config_available").value(true))
                 .andExpect(jsonPath("$.items[1].config_available").value(false))
-                // 2026-12-05 裁定：预热只写缓存不注册；未登记 icon_key=null＋has_upstream_icon
+                // 2026-12-05 裁定：浏览直显上游直链，零下载零注册
                 .andExpect(jsonPath("$.items[0].icon_key")
                         .value(org.hamcrest.Matchers.nullValue()))
-                .andExpect(jsonPath("$.items[0].has_upstream_icon").value(true))
-                .andExpect(jsonPath("$.items[1].icon_key")
+                .andExpect(jsonPath("$.items[0].icon_url")
+                        .value(org.hamcrest.Matchers.endsWith("/cdn/mcp.png")))
+                .andExpect(jsonPath("$.items[1].icon_url")
                         .value(org.hamcrest.Matchers.nullValue()))
-                .andExpect(jsonPath("$.items[1].has_upstream_icon").value(false))
                 .andExpect(jsonPath("$.items[0].env_keys[0]").value("API_KEY"))
                 .andReturn().getResponse().getContentAsString();
-        assertThat(body).doesNotContain("127.0.0.1").doesNotContain("icon_url");
-        // 浏览代理命中预热缓存回字节；无图条目 404
-        mvc.perform(get("/api/v1/admin/capabilities/external/icon")
-                        .param("source", "modelscope")
-                        .param("external_id", "mcp/org/demo-mcp")
-                        .header("Authorization", ItAccounts.bearer(operatorToken)))
-                .andExpect(status().isOk())
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
-                        .header().string("Content-Type", "image/png"));
-        mvc.perform(get("/api/v1/admin/capabilities/external/icon")
-                        .param("source", "modelscope")
-                        .param("external_id", "mcp/org/hosted-mcp")
-                        .header("Authorization", ItAccounts.bearer(operatorToken)))
-                .andExpect(status().isNotFound());
+        assertThat(body).doesNotContain("icon_key\":\"icon-");
+        Integer iconRows = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_capability_icon", Integer.class);
+        assertThat(iconRows).isEqualTo(0);
     }
 
     @Test

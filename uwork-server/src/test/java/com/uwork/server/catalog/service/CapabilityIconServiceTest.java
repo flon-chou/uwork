@@ -10,47 +10,33 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.uwork.server.catalog.dao.CapabilityRepository;
-import com.uwork.server.catalog.storage.ArtifactStorage;
-import com.uwork.server.catalog.storage.LocalArtifactStorage;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.config.ArtifactLocalProperties;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.util.Base64;
 import java.util.Optional;
 import java.util.zip.CRC32;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.springframework.mock.web.MockMultipartFile;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
- * 图标资产生产面判据（§3.17 capability-icons、V15；A-1）：
+ * 图标资产生产面判据（§3.17 capability-icons、V15/V17；A-1）：
  * png/jpg/svg 类型判定（magic bytes，不信声明）、体积/尺寸上限、SVG 活动内容拒绝、
- * 落 ArtifactStorage icons/ 相对键＋注册行（origin=upload/sync）、读取面 404。
+ * base64 入库注册行（origin=upload/sync，不落盘）、读取面 404。
  */
 class CapabilityIconServiceTest {
 
-    @TempDir
-    Path directory;
-
     private final CapabilityRepository capabilities = mock(CapabilityRepository.class);
     private CapabilityIconService service;
-    private ArtifactStorage store;
 
     @BeforeEach
     void setUp() {
-        ArtifactLocalProperties properties = new ArtifactLocalProperties();
-        properties.setDir(directory.toString());
-        store = new LocalArtifactStorage(properties);
-        service = new CapabilityIconService(capabilities, store);
+        service = new CapabilityIconService(capabilities);
     }
 
     // ---- 夹具 ----
@@ -87,7 +73,7 @@ class CapabilityIconServiceTest {
     // ---- 上传成功面 ----
 
     @Test
-    void uploadPngRegistersKeyAndStoresAsset() throws Exception {
+    void uploadPngRegistersKeyAndBase64Asset() throws Exception {
         byte[] png = raster("png", 64, 64);
         String iconKey = service.upload(file(png));
 
@@ -97,10 +83,9 @@ class CapabilityIconServiceTest {
         verify(capabilities).insertIcon(row.capture());
         assertThat(row.getValue().iconKey()).isEqualTo(iconKey);
         assertThat(row.getValue().contentType()).isEqualTo("image/png");
-        assertThat(row.getValue().assetRelpath()).isEqualTo("icons/" + iconKey + ".png");
         assertThat(row.getValue().origin()).isEqualTo("upload");
         assertThat(row.getValue().sha256()).hasSize(64);
-        assertThat(Files.exists(directory.resolve(row.getValue().assetRelpath()))).isTrue();
+        assertThat(Base64.getDecoder().decode(row.getValue().contentBase64())).isEqualTo(png);
 
         when(capabilities.findIcon(iconKey)).thenReturn(Optional.of(row.getValue()));
         CapabilityIconService.IconAsset asset = service.asset(iconKey);
@@ -118,7 +103,6 @@ class CapabilityIconServiceTest {
                 ArgumentCaptor.forClass(CapabilityRepository.CapabilityIconRow.class);
         verify(capabilities, org.mockito.Mockito.times(2)).insertIcon(row.capture());
         assertThat(row.getAllValues().get(1).contentType()).isEqualTo("image/svg+xml");
-        assertThat(row.getAllValues().get(1).assetRelpath()).endsWith(".svg");
     }
 
     @Test
@@ -146,7 +130,7 @@ class CapabilityIconServiceTest {
         assertThat(row.getValue().origin()).isEqualTo("sync");
         assertThat(row.getValue().contentType()).isEqualTo("image/png");
         assertThat(row.getValue().byteSize()).isLessThanOrEqualTo(CapabilityIconService.MAX_ICON_BYTES);
-        byte[] stored = Files.readAllBytes(directory.resolve(row.getValue().assetRelpath()));
+        byte[] stored = Base64.getDecoder().decode(row.getValue().contentBase64());
         BufferedImage image = ImageIO.read(new java.io.ByteArrayInputStream(stored));
         assertThat(image).isNotNull();
         assertThat(Math.max(image.getWidth(), image.getHeight()))
@@ -160,7 +144,7 @@ class CapabilityIconServiceTest {
         CapabilityRepository.CapabilityIconRow wideRow = rows.getAllValues().stream()
                 .filter(item -> item.iconKey().equals(wideKey)).findFirst().orElseThrow();
         BufferedImage wide = ImageIO.read(new java.io.ByteArrayInputStream(
-                Files.readAllBytes(directory.resolve(wideRow.assetRelpath()))));
+                Base64.getDecoder().decode(wideRow.contentBase64())));
         assertThat(wide).isNotNull();
         assertThat(Math.max(wide.getWidth(), wide.getHeight()))
                 .isLessThanOrEqualTo(CapabilityIconService.SYNC_ICON_MAX_DIMENSION);
@@ -316,36 +300,14 @@ class CapabilityIconServiceTest {
         verify(capabilities, never()).insertIcon(any());
     }
 
-    // ---- R1：注册失败/事务回滚补偿（m4） ----
+    // ---- V17：DB 存储无文件补偿（注册行随调用方事务回滚） ----
 
     @Test
-    void insertFailureDeletesStoredIconFile() throws Exception {
+    void insertFailurePropagatesWithoutFileResidue() throws Exception {
         doThrow(new IllegalStateException("db down"))
                 .when(capabilities).insertIcon(any());
         assertThatThrownBy(() -> service.upload(file(raster("png", 16, 16))))
                 .isInstanceOf(IllegalStateException.class);
-        Path iconsDir = directory.resolve("icons");
-        if (Files.exists(iconsDir)) {
-            try (java.util.stream.Stream<Path> files = Files.list(iconsDir)) {
-                assertThat(files.toList()).isEmpty();
-            }
-        }
-    }
-
-    @Test
-    void transactionRollbackDeletesStoredIconFile() throws Exception {
-        TransactionSynchronizationManager.initSynchronization();
-        String iconKey;
-        try {
-            iconKey = service.upload(file(raster("png", 16, 16)));
-            assertThat(Files.exists(directory.resolve("icons/" + iconKey + ".png"))).isTrue();
-            TransactionSynchronizationManager.getSynchronizations().forEach(
-                    synchronization -> synchronization.afterCompletion(
-                            TransactionSynchronization.STATUS_ROLLED_BACK));
-        } finally {
-            TransactionSynchronizationManager.clearSynchronization();
-        }
-        assertThat(Files.exists(directory.resolve("icons/" + iconKey + ".png"))).isFalse();
     }
 
     /** 仅含 IHDR/IEND 的 PNG：声明超大尺寸但文件极小（解码炸弹形态）。 */

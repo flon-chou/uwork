@@ -94,25 +94,19 @@ public class McpImportService {
 
     /**
      * 魔搭 MCP 广场搜索（hosted-only 标记 config_available=false，禁选）。
-     * 图标（2026-12-04 D1）：逐条下载 FromSiteIcon→注册本地资产→回 icon_key；失败不阻断搜索。
+     * 图标直回上游 FromSiteIcon 为 icon_url 由前端直渲（2026-12-05 裁定·零下载）。
      */
     public CapabilityExternalDtos.ExternalMcpSearchResult search(String keyword, int page) {
         CapabilityExternalDtos.ExternalMcpSearchResult result = gateway.search(keyword, page);
-        Map<String, String> iconKeys = externalIcons.resolveForSearch(
-                "modelscope",
-                result.items().stream()
-                        .map(item -> new ExternalIconService.IconCandidate(
-                                "mcp/" + item.publisher(), item.icon_url()))
-                        .toList());
         List<CapabilityExternalDtos.ExternalMcpItem> annotated = new ArrayList<>();
         for (var item : result.items()) {
             annotated.add(new CapabilityExternalDtos.ExternalMcpItem(
                     item.publisher(), item.display_name(), item.summary(), item.license(),
-                    iconKeys.getOrDefault("mcp/" + item.publisher(), item.icon_key()),
+                    item.icon_key(),
                     item.env_keys(), item.tool_count(), item.config_available(),
                     capabilities.findCapabilityBySource("modelscope", "mcp/" + item.publisher())
                             .isPresent(),
-                    item.call_count(), item.has_upstream_icon(), item.icon_url()));
+                    item.call_count(), item.icon_url()));
         }
         return new CapabilityExternalDtos.ExternalMcpSearchResult(
                 result.keyword(), result.page(), result.total(), annotated);

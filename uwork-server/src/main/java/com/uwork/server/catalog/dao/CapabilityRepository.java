@@ -187,26 +187,26 @@ public class CapabilityRepository {
                 iconKey, capabilityId);
     }
 
-    /** 图标资产注册行（V15；资产本体落 ArtifactStorage icons/ 相对键，不入库正文）。 */
+    /** 图标资产注册行（V15；V17 起资产本体 base64 入库，不落盘）。 */
     public record CapabilityIconRow(
-            String iconKey, String assetRelpath, String contentType, int byteSize,
+            String iconKey, String contentBase64, String contentType, int byteSize,
             String sha256, String origin, Timestamp createdAt) {}
 
     public void insertIcon(CapabilityIconRow row) {
         jdbc.update(
-                "INSERT INTO business_capability_icon (icon_key, asset_relpath, content_type,"
+                "INSERT INTO business_capability_icon (icon_key, content_base64, content_type,"
                         + " byte_size, sha256, origin) VALUES (?, ?, ?, ?, ?, ?)",
-                row.iconKey(), row.assetRelpath(), row.contentType(), row.byteSize(),
+                row.iconKey(), row.contentBase64(), row.contentType(), row.byteSize(),
                 row.sha256(), row.origin());
     }
 
     public Optional<CapabilityIconRow> findIcon(String iconKey) {
         return jdbc.query(
-                        "SELECT icon_key, asset_relpath, content_type, byte_size, sha256,"
+                        "SELECT icon_key, content_base64, content_type, byte_size, sha256,"
                                 + " origin, created_at FROM business_capability_icon"
                                 + " WHERE icon_key = ?",
                         (rs, i) -> new CapabilityIconRow(
-                                rs.getString("icon_key"), rs.getString("asset_relpath"),
+                                rs.getString("icon_key"), rs.getString("content_base64"),
                                 rs.getString("content_type"), rs.getInt("byte_size"),
                                 rs.getString("sha256"), rs.getString("origin"),
                                 rs.getTimestamp("created_at")),

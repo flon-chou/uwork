@@ -62,8 +62,7 @@ public class ModelScopeMcpGateway {
                     !stdio(item).command().isBlank(),
                     false,
                     item.path("CallVolume").asLong(0),
-                    iconUrl != null && !iconUrl.isBlank(),
-                    // 上游图标地址仅供服务端搜索预热下载（@JsonIgnore，不进 API 响应）
+                    // 上游图标公网直链：浏览直显（2026-12-05 裁定），服务端零下载
                     iconUrl));
         }
         return new CapabilityExternalDtos.ExternalMcpSearchResult(

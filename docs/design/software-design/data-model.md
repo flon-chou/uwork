@@ -189,7 +189,7 @@ business_space、business_space_folder、business_space_session、business_space
 | `V7__byok_call_record.sql` | 新增 `business_byok_call_record`，只记 BYOK 用量，不进轮次、账务、结算与中断清扫 |
 | `V8__default_window_tokens.sql` | 删除 `business_model_overlay.default_window_ratio`；默认窗口改由客户端按官方卡 `context_size` 计算 tokens（§9.4），服务端不下发，不迁移、不覆盖用户既有 `window_tokens` 偏好 |
 
-下列 DDL 为非商业化域的目标态镜像；商业化域以 V5＋V6 落地后的 §2.7.1.1 与下列目标表为准。改表一律新增 `V{n}__x.sql` 迁移，**已应用迁移不得修改**（`flyway_schema_history` 校验和即变更记录；开发期净库重建走 `make cloud-db-reset`，迁移冒烟门禁=`CloudSchemaIT`）。能力来源字段与 `business_capability_import_request` 的目标迁移为 `V12__capability_external_source.sql`；若实施前迁移号变化顺延，本次设计不创建或修改 SQL 文件。能力市场完善（图标资产注册表 `business_capability_icon`＋能力级 `icon_key` 列）目标迁移为 `V15__capability_icon_asset.sql`（2026-12-02 登记；迁移目录实际最大 V14 顺延，单迁移覆盖两变更，号段与用途见下方 DDL 镜像 V15 注释）。第三方条目图标登记表 `business_capability_external_icon` 目标迁移为 `V16__capability_external_icon.sql`（2026-12-04 图标整改 D1 登记）。框架表 `flyway_schema_history` 的豁免见 §2.8。
+下列 DDL 为非商业化域的目标态镜像；商业化域以 V5＋V6 落地后的 §2.7.1.1 与下列目标表为准。改表一律新增 `V{n}__x.sql` 迁移，**已应用迁移不得修改**（`flyway_schema_history` 校验和即变更记录；开发期净库重建走 `make cloud-db-reset`，迁移冒烟门禁=`CloudSchemaIT`）。能力来源字段与 `business_capability_import_request` 的目标迁移为 `V12__capability_external_source.sql`；若实施前迁移号变化顺延，本次设计不创建或修改 SQL 文件。能力市场完善（图标资产注册表 `business_capability_icon`＋能力级 `icon_key` 列）目标迁移为 `V15__capability_icon_asset.sql`（2026-12-02 登记；迁移目录实际最大 V14 顺延，单迁移覆盖两变更，号段与用途见下方 DDL 镜像 V15 注释）。第三方条目图标登记表 `business_capability_external_icon` 目标迁移为 `V16__capability_external_icon.sql`（2026-12-04 图标整改 D1 登记）。图标资产改 DB base64 存储（`content_base64` 列＋删 `asset_relpath`）目标迁移为 `V17__capability_icon_db_storage.sql`（2026-12-05 裁定登记）。框架表 `flyway_schema_history` 的豁免见 §2.8。
 
 ```sql
 -- 前置：CREATE DATABASE uwork CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
@@ -936,11 +936,16 @@ CREATE TABLE business_capability_external_icon (
   PRIMARY KEY (source_type, external_id),
   INDEX ix_external_icon_key (icon_key)
 ) ENGINE=InnoDB;
--- 导入/同步下载上游图标→注册 business_capability_icon→记本表（同 source+external_id 复用去重）；
--- 浏览搜索预热只写短 TTL 内存缓存、经代理端点取图，不写本表（2026-12-05 裁定）；
+-- 导入/同步下载上游图标→base64 注册 business_capability_icon（V17，不落盘）→记本表（同 source+external_id 复用去重）；
+-- 浏览直显上游 icon_url，不写本表（2026-12-05 裁定）；
 -- 导入/刷新侧先查本表，再查 business_capability(icon_key)，命中即复用，不重复下载。
 -- 保留口径（本轮不做定时回收）：本表行与资产随引用长期保留；后续回收须同时排除能力级 icon_key、
 -- 版本 capability_json.icon_key 与本表引用，且仅清理无引用且超过保留期的资产（另期登记后实施）。
+
+-- V17：图标资产改 DB base64 存储（2026-12-05 裁定）；资产本体不再落 ArtifactStorage。
+ALTER TABLE business_capability_icon
+  ADD COLUMN content_base64 MEDIUMTEXT NULL AFTER icon_key,
+  DROP COLUMN asset_relpath;
 
 CREATE TABLE business_expert (
   expert_id VARCHAR(12) PRIMARY KEY,

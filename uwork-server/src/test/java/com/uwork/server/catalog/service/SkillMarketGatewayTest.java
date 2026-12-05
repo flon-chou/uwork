@@ -217,7 +217,7 @@ class SkillMarketGatewayTest {
         assertThat(searchRequest).contains("page=1").contains("order=desc")
                 .contains("sortBy=score").contains("size=20").contains("keyword=");
         // 条目映射：namespace.canonicalName→external_id（D-2 唯一身份）、name→display_name、
-        // ownerName→publisher、description→summary；上游 iconUrl 仅进内部字段
+        // ownerName→publisher、description→summary；上游 iconUrl 直链直显（2026-12-05 裁定）
         var first = result.items().get(0);
         assertThat(first.external_id()).isEqualTo("@uwork/skill-0");
         assertThat(first.display_name()).isEqualTo("技能0");
@@ -226,9 +226,9 @@ class SkillMarketGatewayTest {
         assertThat(first.version()).isEqualTo("1.0.0");
         assertThat(first.icon_key()).isNull();
         assertThat(first.icon_url()).isEqualTo("https://cdn.example/i.png");
-        // 远程图标地址绝不进入 API 响应（@JsonIgnore）
+        // 上游图标公链原样进 API 响应（浏览直显）
         assertThat(MAPPER.writeValueAsString(result))
-                .doesNotContain("icon_url").doesNotContain("cdn.example");
+                .contains("https://cdn.example/i.png");
         // downloads 目录行元信息：上游 downloads 原样映射
         assertThat(first.downloads()).isEqualTo(10);
         // page 0 归一到 1

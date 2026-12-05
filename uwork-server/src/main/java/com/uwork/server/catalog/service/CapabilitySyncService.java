@@ -91,27 +91,19 @@ public class CapabilitySyncService {
     }
 
     /**
-     * 搜索（服务端代理；返回本地 icon_key 而非远程图片；exists＝本库同来源 external_id 已存在）。
-     * 图标（2026-12-04 D1）：逐条取上游地址下载→注册本地资产→回 icon_key；同 source+external_id
-     * 已登记则复用；取图失败/无图/超时不阻断搜索（条目 icon_key 为 null，前端回退类型默认）。
+     * 搜索（服务端代理元数据；图标直回上游 icon_url 由前端直渲，2026-12-05 裁定·零下载；
+     * exists＝本库同来源 external_id 已存在）。
      */
     public CapabilityExternalDtos.ExternalSearchResult search(String source, String keyword, int page) {
         CapabilityExternalDtos.ExternalSearchResult result = gateway.search(source, keyword, page);
         Set<String> existing = capabilities.listSourceExternalIds(result.source());
-        Map<String, String> iconKeys = externalIcons.resolveForSearch(
-                result.source(),
-                result.items().stream()
-                        .map(item -> new ExternalIconService.IconCandidate(
-                                item.external_id(), item.icon_url()))
-                        .toList());
         List<CapabilityExternalDtos.ExternalSkillItem> annotated = new ArrayList<>();
         for (var item : result.items()) {
             annotated.add(new CapabilityExternalDtos.ExternalSkillItem(
                     item.source(), item.external_id(), item.display_name(), item.publisher(),
                     item.version(), item.summary(), item.license(),
-                    iconKeys.getOrDefault(item.external_id(), item.icon_key()),
-                    existing.contains(item.external_id()), item.downloads(),
-                    item.has_upstream_icon(), item.icon_url()));
+                    item.icon_key(),
+                    existing.contains(item.external_id()), item.downloads(), item.icon_url()));
         }
         return new CapabilityExternalDtos.ExternalSearchResult(
                 result.source(), result.keyword(), result.page(), result.total(), annotated);

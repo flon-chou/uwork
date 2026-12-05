@@ -319,8 +319,8 @@ export interface ExternalSkillItem {
   exists: boolean;
   /** 上游下载/安装量（§3.17 目录行元信息；缺省 0）。 */
   downloads?: number;
-  /** 上游图标地址非空（未登记条目据此走浏览代理取图；2026-12-05 裁定）。 */
-  has_upstream_icon?: boolean;
+  /** 上游图标公网直链（2026-12-05 裁定·浏览直显；img 直渲、失败回退类型默认）。 */
+  icon_url?: string | null;
 }
 
 export interface ExternalSkillSearchResult {
@@ -355,8 +355,8 @@ export interface ExternalMcpItem {
   exists: boolean;
   /** 上游 CallVolume（§3.17 目录行元信息；缺省 0）。 */
   call_count?: number;
-  /** 上游图标地址非空（未登记条目据此走浏览代理取图；2026-12-05 裁定）。 */
-  has_upstream_icon?: boolean;
+  /** 上游图标公网直链（2026-12-05 裁定·浏览直显）。 */
+  icon_url?: string | null;
 }
 
 export interface ExternalMcpSearchResult {
@@ -669,26 +669,6 @@ export async function fetchCapabilityIconObjectUrl(iconKey: string): Promise<str
   const token = accessToken();
   const headers: Record<string, string> = token ? {Authorization: `Bearer ${token}`} : {};
   const response = await fetch(capabilityIconAssetPath(iconKey), {headers});
-  if (!response.ok) {
-    throw new ApiRequestError({status: response.status});
-  }
-  return URL.createObjectURL(await response.blob());
-}
-
-/** 浏览图标代理路径（§3.17 2026-12-05 裁定；本地路径，禁远程 URL）。 */
-export function externalIconProxyPath(source: string, externalId: string): string {
-  return `/api/v1/admin/capabilities/external/icon?source=${encodeURIComponent(source)}`
-    + `&external_id=${encodeURIComponent(externalId)}`;
-}
-
-/** 浏览图标代理取回（operator 登录态；缓存未命中 404 抛 ApiRequestError 由调用方回退）。 */
-export async function fetchExternalIconObjectUrl(
-  source: string,
-  externalId: string,
-): Promise<string> {
-  const token = accessToken();
-  const headers: Record<string, string> = token ? {Authorization: `Bearer ${token}`} : {};
-  const response = await fetch(externalIconProxyPath(source, externalId), {headers});
   if (!response.ok) {
     throw new ApiRequestError({status: response.status});
   }

@@ -2,15 +2,16 @@
 
 ``ChatHitlService.resume`` 按 §10.3 九条顺序：per-session 进程内锁串行（独立
 注册表）→ 读官方 status/history 全量持久快照 → awaiting_permission 收集尾部
-ASKING tool calls 并整包校验 ID 集合与 digest → 先云端准入（transition
-running；unknown 重查一次；429 本地 waiting_admission）→ 构造
-``UserConfirmResultEvent``（rules=[]）调官方 /chat/ → 409/unknown 重读持久
-状态分类（applied／仍 ASKING／其余 coordinator error 收尾）。
+ASKING tool calls 并子集校验（decisions ⊆ ASKING＋逐条 digest；对齐官方部分
+确认，未提交的 ASKING 留待再挂起）→ 先云端准入（transition running；unknown
+重查一次；429 本地 waiting_admission；401 认证域；云端终态生命周期域）→ 构造
+``UserConfirmResultEvent``（只含已决定 call，rules 透传）调官方 /chat/ →
+409/unknown 重读持久状态分类（applied／仍 ASKING／其余 coordinator error 收尾）。
 
 ``ChatHitlService.answer``＝AskUser 问答原子回投（2026-12-01 五轮反馈，§10.6）：
 与 resume 同形制——整包校验（ID 集合＋question 集合与官方 AskUserParams 一致）
-→云端准入（``_acquire_running`` 同源）→``ExternalExecutionResultEvent``→
-官方 ``/chat/``→失败重读分类。
+→云端准入（``_acquire_running`` 同源，准入域集与 resume 一致）→
+``ExternalExecutionResultEvent``→官方 ``/chat/``→失败重读分类。
 
 - digest：input 先校验合法 JSON，合法则 SHA-256(UTF8(raw input))，非法哈希
   ``"raw:"+input``；不重新序列化（同快照同 digest）。
@@ -25,17 +26,23 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from uwork_kernel.billing_round import CloudRoundUnreachable
+from uwork_kernel.billing_round import (
+    CloudCredentialInvalid,
+    CloudRoundUnavailable,
+    CloudRoundUnreachable,
+)
 from uwork_kernel.chat_hitl_rules import (  # re-export（既有 import 面稳定）
     _ASK_USER_TOOL,
     CHAT_ADMISSION_UNKNOWN,
-    CHAT_ADMISSION_WAIT,
+    CHAT_CREDENTIAL_INVALID,
     CHAT_PERMISSION_CONFLICT,
+    CHAT_ROUND_TERMINAL,
     AnswerCommand,
     AskUserAnswerInput,
     HitlResumeResult,
     PermissionDecisionInput,
     ResumeCommand,
+    _admission_domain_result,
     _ask_answer_event,
     _ask_user_calls_of,
     _asking_calls_of,
@@ -55,7 +62,8 @@ from uwork_kernel.pending_reply_store import PendingReplyStateError, PendingRepl
 from uwork_kernel.round_contract import CLOUD_TERMINAL_STATUSES, RunState
 
 __all__ = [
-    "CHAT_ADMISSION_UNKNOWN", "CHAT_ADMISSION_WAIT", "CHAT_PERMISSION_CONFLICT",
+    "CHAT_ADMISSION_UNKNOWN", "CHAT_CREDENTIAL_INVALID", "CHAT_PERMISSION_CONFLICT",
+    "CHAT_ROUND_TERMINAL",
     "AnswerCommand", "AskUserAnswerInput", "HitlResumeResult", "HitlSessionLocks",
     "PermissionDecisionInput", "ResumeCommand", "ChatHitlService", "request_digest_of",
 ]
@@ -166,10 +174,9 @@ class ChatHitlService:
                 return HitlResumeResult(
                     status="waiting_admission", reply_id=reply_id, cloud_state_version=None
                 )
-            if kind == "unknown":
-                return _conflict(reply_id, CHAT_ADMISSION_UNKNOWN)
-            if kind == "wait":
-                return _conflict(reply_id, CHAT_ADMISSION_WAIT)
+            domain = _admission_domain_result(reply_id, kind)
+            if domain is not None:
+                return domain
         # —— 官方 /chat/：ExternalExecutionResultEvent（answers 按 call 归属）——
         event = _ask_answer_event(reply_id, submitted, answers)
         try:
@@ -210,11 +217,10 @@ class ChatHitlService:
                 return HitlResumeResult(
                     status="waiting_admission", reply_id=reply_id, cloud_state_version=None
                 )
-            if kind == "unknown":
-                return _conflict(reply_id, CHAT_ADMISSION_UNKNOWN)
-            if kind == "wait":
-                return _conflict(reply_id, CHAT_ADMISSION_WAIT)
-        # —— 官方 /chat/（§10.3-7）：从官方历史构造事件，rules 恒空 ——
+            domain = _admission_domain_result(reply_id, kind)
+            if domain is not None:
+                return domain
+        # —— 官方 /chat/（§10.3-7）：从官方历史构造事件，只含已决定 call ——
         event = _confirm_event(reply_id, asking, {item.tool_call_id: item for item in decisions})
         try:
             await self._official.send_chat(agent_id, session_id, event)
@@ -230,7 +236,17 @@ class ChatHitlService:
     # —— 云端准入（§10.3-5/6；§10.4 幂等已获取） ——
 
     async def _acquire_running(self, reply_id: str) -> tuple[str, int | None]:
-        """读云端轮快照并以 CAS 转 running；返回 (kind, cloud_state_version)。"""
+        """读云端轮快照并以 CAS 转 running；返回 (kind, cloud_state_version)。
+
+        kind ∈ ok/waiting_admission/unknown/credential_invalid/round_terminal
+        （§10 登记域集）；401 凭证失效独立成域，不再折叠成准入未知。
+        """
+        try:
+            return await self._acquire_running_cas(reply_id)
+        except CloudCredentialInvalid:
+            return "credential_invalid", None
+
+    async def _acquire_running_cas(self, reply_id: str) -> tuple[str, int | None]:
         round_body = await self._read_round(reply_id)
         if round_body is None:
             # unknown（网络/5xx/404）：重查最新状态一次，不新建轮
@@ -239,7 +255,7 @@ class ChatHitlService:
                 return "unknown", None
         if str(round_body.get("status") or "") in CLOUD_TERMINAL_STATUSES:
             # 云端已终态：禁止重开；恢复/outbox 已在收敛本地
-            return "wait", None
+            return "round_terminal", None
         version = round_body.get("state_version")
         if str(round_body.get("execution_state") or "") == "running":
             return "ok", version if isinstance(version, int) else None
@@ -250,23 +266,29 @@ class ChatHitlService:
         except CloudRoundUnreachable as exc:
             if _is_capacity_rejected(exc):
                 return "waiting_admission", None  # 名额不足：本地 waiting_admission
-            fresh = await self._read_round(reply_id)  # unknown：重查最新状态一次
-            if fresh is not None and str(fresh.get("execution_state") or "") == "running":
-                fresh_version = fresh.get("state_version")
-                return "ok", fresh_version if isinstance(fresh_version, int) else None
+            fresh = await self._read_round(reply_id)  # 失败后重查最新状态一次
             if fresh is None:
                 return "unknown", None
-            return "wait", None
+            if str(fresh.get("execution_state") or "") == "running":
+                fresh_version = fresh.get("state_version")
+                return "ok", fresh_version if isinstance(fresh_version, int) else None
+            if str(fresh.get("status") or "") in CLOUD_TERMINAL_STATUSES or (
+                str(fresh.get("execution_state") or "") == "terminal"
+            ):
+                return "round_terminal", None
+            if str(fresh.get("execution_state") or "") == "waiting_admission":
+                return "waiting_admission", None
+            return "unknown", None
         new_version = body.get("state_version")
         return "ok", new_version if isinstance(new_version, int) else version
 
     async def _read_round(self, reply_id: str) -> dict[str, Any] | None:
-        """云端轮读；不可达（None/异常）与 404 都按 unknown 重查前先读一次。"""
+        """云端轮读；404 按存在性未知处理，401 凭证失效向上抛给准入域映射。"""
         try:
             result: dict[str, Any] | None = await self._cloud.get_round(reply_id)
             return result
-        except Exception:
-            return None  # 404/网络/5xx 均存在性未知，不据此推断
+        except CloudRoundUnavailable:
+            return None
 
     # —— 官方失败重读分类（§10.3-8） ——
 

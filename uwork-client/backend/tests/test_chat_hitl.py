@@ -2,12 +2,12 @@
 
 红测先行（计划 Step 1/2；实现落地后全绿）：
 
-- 计划 Step 1 两红测原文形状保留：多工具部分集合整包拒绝（不触云端/官方
-  /chat/）；非 awaiting 时每个决定都有 ALLOWED/FINISHED＋result/denied 证据
-  才 already_applied、不重发。
+- 子集合法（对齐官方部分确认）：部分 ASKING 集合即受理且只构造已决定 call；
+  decisions ⊄ ASKING（多余 id）或 digest 不符＝权限域 permission_conflict。
+- 准入域分流（§10 登记）：云端 401→credential_invalid、云端轮终态→
+  round_terminal、网络不可达×2→admission_unknown、429→waiting_admission。
 - 扩充：整包成功（/chat/ 恰一次＋cloud transition 恰一次＋本地 resumed）、
-  digest 不符整包 conflict、官方 409 重读持久状态、云端 429 本地
-  waiting_admission、云端 unknown 不占容量不重发、官方 interrupted 证据。
+  官方 409 重读持久状态、官方 interrupted 证据。
 - 轮读三态（设计 §12.1）：nonbillable/admission_rejected 本地形状、batch yes
   云端映射、unknown/404 syncing（R-15：404 不改判 nonbillable）。
 - asking_of 官方状态探针守护（Task 4 P2-4 移交收口）：官方
@@ -37,7 +37,9 @@ from uwork_kernel.billing_round import (
 )
 from uwork_kernel.chat_hitl import (
     CHAT_ADMISSION_UNKNOWN,
+    CHAT_CREDENTIAL_INVALID,
     CHAT_PERMISSION_CONFLICT,
+    CHAT_ROUND_TERMINAL,
     AnswerCommand,
     AskUserAnswerInput,
     ChatHitlService,
@@ -174,6 +176,8 @@ class RecordingCloud:
             return None
         if self.read_mode == "not_found":
             raise CloudRoundUnavailable(f"云端轮读取 HTTP 404：{reply_id}")
+        if self.read_mode == "credential_invalid":
+            raise CloudCredentialInvalid(f"云端轮读取 HTTP 401：{reply_id}")
         return dict(self.round_body)
 
     async def transition_execution(
@@ -254,27 +258,115 @@ async def test_get_round_401_raises_credential_invalid() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 计划 Step 1 红测（原文形状）
+# resume 子集校验与准入域分流（D1/D2/D3；§10 登记域集）
 # ---------------------------------------------------------------------------
 
 
-async def test_resume_rejects_partial_tool_set_before_cloud_or_chat(tmp_path: Path) -> None:
-    """多工具部分集合：整包 conflict，不调云端、不 POST /chat/（计划 Step 1）。"""
+async def test_resume_subset_of_asking_is_accepted(tmp_path: Path) -> None:
+    """部分 ASKING 子集：官方只拒多余 id；只构造已决定 call，其余留待再挂起。"""
     db_path = tmp_path / "platform.db"
     ensure_chat_schema(db_path)
+    store = _prepare(db_path)
     official = OfficialHistoryStub(
-        "awaiting_permission", {"call-1": RAW_INPUTS["call-1"], "call-2": RAW_INPUTS["call-2"]}
+        "awaiting_permission",
+        {"call-1": RAW_INPUTS["call-1"], "call-2": RAW_INPUTS["call-2"]},
     )
-    service = _service(official, RecordingCloud(), RecordingClose())
-    decisions = [PermissionDecisionInput(
-        tool_call_id="call-1", request_digest="digest-1", confirmed=True,
-    )]
+    service = _service(official, RecordingCloud(), RecordingClose(), store)
 
-    result = await service.resume("s-1", "a-1", "r-1", decisions)
+    result = await service.resume(SESSION, AGENT, REPLY, _decisions(["call-1"]))
 
-    assert result.status == "conflict"
+    assert result.status == "dispatched"
+    assert len(official.chat_calls) == 1
+    event = official.chat_calls[0]
+    assert [item["tool_call"]["id"] for item in event["confirm_results"]] == ["call-1"]
+
+
+async def test_resume_extra_id_is_permission_conflict(tmp_path: Path) -> None:
+    """decisions 含不在 ASKING 的 id：权限域拒绝，零副作用（官方 extra_ids 同款语义）。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    _prepare(db_path)
+    official = OfficialHistoryStub("awaiting_permission", {"call-1": RAW_INPUTS["call-1"]})
+    cloud = RecordingCloud()
+    service = _service(official, cloud, RecordingClose())
+
+    decisions = _decisions(["call-1"]) + [
+        PermissionDecisionInput(
+            tool_call_id="call-9", request_digest="digest-9", confirmed=True,
+        )
+    ]
+    result = await service.resume(SESSION, AGENT, REPLY, decisions)
+
+    assert result.status == "permission_conflict"
+    assert result.code == CHAT_PERMISSION_CONFLICT
+    assert official.chat_calls == [] and cloud.calls == []
+
+
+async def test_resume_credential_invalid_is_own_domain(tmp_path: Path) -> None:
+    """云端轮读 401：认证域 credential_invalid，不折叠成不可达/权限冲突。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = _prepare(db_path)
+    official = OfficialHistoryStub("awaiting_permission", {"call-1": RAW_INPUTS["call-1"]})
+    cloud = RecordingCloud(read_mode="credential_invalid")
+    service = _service(official, cloud, RecordingClose(), store)
+
+    result = await service.resume(SESSION, AGENT, REPLY, _decisions(["call-1"]))
+
+    assert result.status == "credential_invalid"
+    assert result.code == CHAT_CREDENTIAL_INVALID
     assert service.official.chat_calls == []
-    assert service.cloud.calls == []
+
+
+async def test_resume_cloud_terminal_is_round_terminal(tmp_path: Path) -> None:
+    """云端轮已终态：生命周期域 round_terminal，不重开、不下发决定。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = _prepare(db_path)
+    official = OfficialHistoryStub("awaiting_permission", {"call-1": RAW_INPUTS["call-1"]})
+    cloud = RecordingCloud(round_body={
+        "status": "closed", "execution_state": "terminal", "state_version": 4,
+    })
+    service = _service(official, cloud, RecordingClose(), store)
+
+    result = await service.resume(SESSION, AGENT, REPLY, _decisions(["call-1"]))
+
+    assert result.status == "round_terminal"
+    assert result.code == CHAT_ROUND_TERMINAL
+    assert service.official.chat_calls == []
+    assert cloud.calls == []
+
+
+async def test_resume_terminal_discovered_on_reread_is_round_terminal(tmp_path: Path) -> None:
+    """CAS 失败后重读见云端已终态：round_terminal，不再误报不可获取/权限冲突。"""
+    from uwork_kernel.billing_round import CloudRoundUnreachable
+
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = _prepare(db_path)
+    official = OfficialHistoryStub("awaiting_permission", {"call-1": RAW_INPUTS["call-1"]})
+
+    class _RaceTerminalCloud(RecordingCloud):
+        async def get_round(self, reply_id: str) -> dict[str, Any] | None:
+            self.reads.append(reply_id)
+            if len(self.reads) == 1:
+                return dict(self.round_body)
+            return {"status": "open", "execution_state": "terminal", "state_version": 5}
+
+    conflict = CloudRoundUnreachable("execution-state HTTP 409")
+    conflict.status_code = 409
+    cloud = _RaceTerminalCloud(transition_error=conflict)
+    service = _service(official, cloud, RecordingClose(), store)
+
+    result = await service.resume(SESSION, AGENT, REPLY, _decisions(["call-1"]))
+
+    assert result.status == "round_terminal"
+    assert service.official.chat_calls == []
+
+
+# ---------------------------------------------------------------------------
+# 非 awaiting 判重（计划 Step 1 原文形状）
+# ---------------------------------------------------------------------------
 
 
 async def test_resume_after_applied_returns_existing_state_without_repost(tmp_path: Path) -> None:
@@ -333,8 +425,8 @@ async def test_resume_full_tool_set_dispatches_once(tmp_path: Path) -> None:
     assert record.run_state == RunState.RESUMED
 
 
-async def test_resume_digest_mismatch_is_whole_package_conflict(tmp_path: Path) -> None:
-    """digest 与官方快照不符：整包 conflict（CHAT_PERMISSION_CONFLICT），零副作用。"""
+async def test_resume_digest_mismatch_is_permission_conflict(tmp_path: Path) -> None:
+    """digest 与官方快照不符：权限域拒绝（CHAT_PERMISSION_CONFLICT），零副作用。"""
     db_path = tmp_path / "platform.db"
     ensure_chat_schema(db_path)
     _prepare(db_path)
@@ -346,7 +438,7 @@ async def test_resume_digest_mismatch_is_whole_package_conflict(tmp_path: Path) 
         SESSION, AGENT, REPLY, _decisions(list(RAW_INPUTS), digest_override="deadbeef")
     )
 
-    assert result.status == "conflict"
+    assert result.status == "permission_conflict"
     assert result.code == "CHAT_PERMISSION_CONFLICT"
     assert official.chat_calls == []
     assert cloud.calls == []
@@ -426,7 +518,7 @@ async def test_resume_capacity_429_lands_local_waiting_admission(tmp_path: Path)
 
 
 async def test_resume_cloud_unknown_keeps_capacity_untouched(tmp_path: Path) -> None:
-    """云端 unknown（重查一次仍不可达）：conflict 等待态，不占容量、不重发。"""
+    """云端 unknown（重查一次仍不可达）：传输域 admission_unknown，不占容量、不重发。"""
     db_path = tmp_path / "platform.db"
     ensure_chat_schema(db_path)
     store = _prepare(db_path)
@@ -436,7 +528,7 @@ async def test_resume_cloud_unknown_keeps_capacity_untouched(tmp_path: Path) -> 
 
     result = await service.resume(SESSION, AGENT, REPLY, _decisions(["call-1"]))
 
-    assert result.status == "conflict"
+    assert result.status == "admission_unknown"
     assert result.code == "CHAT_ADMISSION_UNKNOWN"
     assert cloud.reads == [REPLY, REPLY]  # 重查一次后放弃，不新建轮
     assert cloud.calls == []
@@ -813,8 +905,8 @@ async def test_answer_dispatches_external_execution_event(tmp_path: Path) -> Non
     assert store.get(REPLY).run_state == RunState.RESUMED  # type: ignore[union-attr]
 
 
-async def test_answer_id_set_mismatch_is_whole_conflict(tmp_path: Path) -> None:
-    """ID 集合不符（多余/缺失）整包 conflict，不触云端/官方。"""
+async def test_answer_id_set_mismatch_is_permission_conflict(tmp_path: Path) -> None:
+    """ID 集合不符（多余/缺失）权限域拒绝，不触云端/官方（answer 整包校验不变）。"""
     db_path = tmp_path / "platform.db"
     ensure_chat_schema(db_path)
     store = _prepare(db_path, awaiting=False)
@@ -828,7 +920,7 @@ async def test_answer_id_set_mismatch_is_whole_conflict(tmp_path: Path) -> None:
         SESSION, _answer_command(_answers([("选哪个方案？", ["A"], None)]))
     )
 
-    assert result.status == "conflict" and result.code == CHAT_PERMISSION_CONFLICT
+    assert result.status == "permission_conflict" and result.code == CHAT_PERMISSION_CONFLICT
     assert official.chat_calls == [] and cloud.calls == []
 
 
@@ -843,7 +935,7 @@ async def test_answer_question_text_mismatch_rejected(tmp_path: Path) -> None:
     result = await service.answer(
         SESSION, _answer_command(_answers([("不存在的题？", ["A"], None)]))
     )
-    assert result.status == "conflict"
+    assert result.status == "permission_conflict"
     result = await service.answer(
         SESSION,
         _answer_command(_answers([
@@ -854,7 +946,7 @@ async def test_answer_question_text_mismatch_rejected(tmp_path: Path) -> None:
 
 
 async def test_answer_rejects_non_ask_user_submitted(tmp_path: Path) -> None:
-    """submitted 非 AskUser（外部工具非问答）不收 answer，整包 conflict。"""
+    """submitted 非 AskUser（外部工具非问答）不收 answer，权限域拒绝。"""
     db_path = tmp_path / "platform.db"
     ensure_chat_schema(db_path)
     store = _prepare(db_path, awaiting=False)
@@ -864,39 +956,49 @@ async def test_answer_rejects_non_ask_user_submitted(tmp_path: Path) -> None:
     result = await service.answer(
         SESSION, _answer_command(_answers([("选哪个方案？", ["A"], None)]))
     )
-    assert result.status == "conflict" and result.code == CHAT_PERMISSION_CONFLICT
+    assert result.status == "permission_conflict" and result.code == CHAT_PERMISSION_CONFLICT
     assert official.chat_calls == []
 
 
-async def test_answer_waiting_admission_and_unknown_branches(tmp_path: Path) -> None:
-    """云端 429→waiting_admission（本地落列）；云端 unknown→conflict 不重发。"""
+async def test_answer_admission_domains_split(tmp_path: Path) -> None:
+    """answer 共享准入域拆分：429→waiting_admission、不可达→admission_unknown、
+    401→credential_invalid、云端终态→round_terminal，均不下发官方 /chat/。"""
     from uwork_kernel.billing_round import CloudRoundUnreachable
 
     db_path = tmp_path / "platform.db"
     ensure_chat_schema(db_path)
     store = _prepare(db_path, awaiting=False)
     official = AskUserStub(submitted={"call-9": ("AskUser", _ASK_INPUT)})
+    answers = _answers([("选哪个方案？", ["A"], None), ("何时上线？", ["本周"], None)])
 
     capacity_error = CloudRoundUnreachable("execution-state HTTP 429")
     capacity_error.status_code = 429
-    capacity_cloud = RecordingCloud(transition_error=capacity_error)
-    service = _ask_user_service(official, capacity_cloud, store=store)
-    result = await service.answer(
-        SESSION, _answer_command(_answers([("选哪个方案？", ["A"], None),
-                                          ("何时上线？", ["本周"], None)]))
+    service = _ask_user_service(
+        official, RecordingCloud(transition_error=capacity_error), store=store
     )
+    result = await service.answer(SESSION, _answer_command(answers))
     assert result.status == "waiting_admission"
-    assert store.get(REPLY) is not None
     assert store.get(REPLY).run_state == RunState.WAITING_ADMISSION  # type: ignore[union-attr]
     assert official.chat_calls == []
 
-    unknown_cloud = RecordingCloud(read_mode="unreachable")
-    service = _ask_user_service(official, unknown_cloud, store=store)
-    result = await service.answer(
-        SESSION, _answer_command(_answers([("选哪个方案？", ["A"], None),
-                                          ("何时上线？", ["本周"], None)]))
+    service = _ask_user_service(official, RecordingCloud(read_mode="unreachable"), store=store)
+    result = await service.answer(SESSION, _answer_command(answers))
+    assert result.status == "admission_unknown" and result.code == CHAT_ADMISSION_UNKNOWN
+    assert official.chat_calls == []
+
+    service = _ask_user_service(
+        official, RecordingCloud(read_mode="credential_invalid"), store=store
     )
-    assert result.status == "conflict" and result.code == CHAT_ADMISSION_UNKNOWN
+    result = await service.answer(SESSION, _answer_command(answers))
+    assert result.status == "credential_invalid" and result.code == CHAT_CREDENTIAL_INVALID
+    assert official.chat_calls == []
+
+    terminal_cloud = RecordingCloud(round_body={
+        "status": "expired", "execution_state": "terminal", "state_version": 6,
+    })
+    service = _ask_user_service(official, terminal_cloud, store=store)
+    result = await service.answer(SESSION, _answer_command(answers))
+    assert result.status == "round_terminal" and result.code == CHAT_ROUND_TERMINAL
     assert official.chat_calls == []
 
 
@@ -951,9 +1053,10 @@ async def test_answer_router_registers_endpoint_with_422(tmp_path: Path) -> None
         json={"agent_id": AGENT, "reply_id": "r-x",
               "answers": [{"question": "q?", "selected": [], "other": None}]},
     )
-    assert unknown_session.status_code == 200  # 体态六态同 resume，HTTP 恒 200
+    assert unknown_session.status_code == 200  # 体态域集同 resume，HTTP 恒 200
     body = unknown_session.json()
     assert body["status"] in {
-        "dispatched", "dispatched_pending_validation", "waiting_admission",
-        "already_applied", "conflict", "interrupted",
+        "dispatched", "dispatched_pending_validation", "already_applied",
+        "waiting_admission", "admission_unknown", "credential_invalid",
+        "permission_conflict", "round_terminal", "interrupted",
     }

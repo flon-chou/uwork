@@ -7,6 +7,8 @@
  * 主进程统一续期单飞：并发遇到 access 到期只发一次 refresh，等待者共享结果；
  * 切号/退出使旧续期结果失效，迟到响应不复活旧账号；刷新响应丢失或落盘失败后
  * 不盲重放旧 refresh，明确重新登录恢复（§3.2）。
+ * 刷新成功即轮换单一事务：持久化→更新内存 access→同步内核令牌（内核为轮换订阅方），
+ * 推送失败降级待补推，不阻断云端调用。
  * 登录成功→本地指纹预检→设备幂等登记/绑定→停引导运行时→按活跃账号根装配账号运行时；设备失败立即终止。
  */
 
@@ -69,6 +71,46 @@ let refreshAccountId: string | null = null;
 let restoreInFlight: Promise<RestoreResult> | null = null;
 const ACCESS_TTL_MS = 14 * 60 * 1000; // 服务端 15 分钟；提前 1 分钟进入续期窗口
 
+// —— 轮换事务：内核为订阅方 ——
+// 内核令牌是登录时的快照；刷新后不同步则 15 分钟后内核云端调用全部 401
+// （认证失效再被误报成权限冲突）。推送失败降级为待补推，由下一次取令牌
+// 把内核收敛到最新令牌，不阻断本次调用。
+let kernelTokenDesired: string | null = null;
+let kernelTokenPush: Promise<void> | null = null;
+
+async function drainKernelTokenPush(): Promise<void> {
+  while (kernelTokenDesired !== null) {
+    const next = kernelTokenDesired;
+    try {
+      await supervisor.pushAuthState({ loginToken: next });
+    } catch (error) {
+      console.warn("凭证轮换：内核令牌同步失败，待下次取令牌补推", error);
+      return;
+    }
+    if (kernelTokenDesired === next) kernelTokenDesired = null;
+  }
+}
+
+/** 把内核令牌收敛到 token；在途推送共享同一循环，后续轮换由循环取最新值。 */
+function syncKernelLoginToken(token: string): Promise<void> {
+  kernelTokenDesired = token;
+  kernelTokenPush ??= drainKernelTokenPush().finally(() => {
+    kernelTokenPush = null;
+  });
+  return kernelTokenPush;
+}
+
+/** 待补推收敛：令牌已被新轮换或退出取代则作废，否则重试同步。 */
+async function flushPendingKernelToken(): Promise<void> {
+  const token = kernelTokenDesired;
+  if (token === null) return;
+  if (access === null || access.accessToken !== token) {
+    kernelTokenDesired = null;
+    return;
+  }
+  await syncKernelLoginToken(token);
+}
+
 function accessValid(): boolean {
   return access !== null && Date.now() < access.expiresAt;
 }
@@ -89,6 +131,7 @@ async function refreshRequest(
 /** 主进程统一续期：同一会话并发只发一次 refresh，等待者共享结果。 */
 async function ensureAccessToken(accountId: string): Promise<string | null> {
   if (access !== null && access.generation === generationOf(accountId) && accessValid()) {
+    if (kernelTokenDesired !== null) await flushPendingKernelToken();
     return access.accessToken;
   }
   await ensureKernel();
@@ -114,6 +157,8 @@ async function ensureAccessToken(accountId: string): Promise<string | null> {
       expiresAt: outcome.expires_at,
       generation,
     };
+    // 轮换＝全消费方同步：内核持登录时快照，不推送则 15min 后云端调用全 401
+    await syncKernelLoginToken(outcome.access_token);
     return { accessToken: outcome.access_token, generation };
   })();
   refreshInFlight = refresh;
@@ -330,6 +375,8 @@ async function establishAccountRuntime(
   }
   bootstrapReady = false;
   await supervisor.pushAuthState({ loginToken, gatewayToken });
+  // 新运行时已收本次登录/恢复令牌，旧待补推随之作废
+  kernelTokenDesired = null;
   const credentialId = await ensureGatewayCredential(
     (url, init) => kernelTicketJson(
       url,
@@ -420,6 +467,8 @@ function clearLocalAuthState(accountId: string | null): void {
     }
   }
   access = null;
+  // 旧会话的待补推不得在退出后复活
+  kernelTokenDesired = null;
   active = null;
   // 旧刷新由 generation 判失效；立即断开引用，允许新会话重新发起单飞刷新。
   refreshInFlight = null;

@@ -1,9 +1,10 @@
 """HITL 校验/分类/事件构造纯函数与载荷模型（2026-12-01 五轮反馈拆分；ADR-004）。
 
 resume 与 AskUser answer 共用的无副作用判定面：冲突/等待码、官方持久快照的
-ASKING/submitted 收集、整包校验、applied 证据、非 awaiting 分类、两种回投事件构造
-（UserConfirmResultEvent / ExternalExecutionResultEvent）。编排（锁序、云端准入、
-失败重读收尾）留在 ``chat_hitl.ChatHitlService``；本模块不做 I/O。
+ASKING/submitted 收集、快照校验（resume 子集、answer 整包）、applied 证据、
+非 awaiting 分类、两种回投事件构造（UserConfirmResultEvent /
+ExternalExecutionResultEvent）。编排（锁序、云端准入、失败重读收尾）留在
+``chat_hitl.ChatHitlService``；本模块不做 I/O。
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from typing import Any, Final, Literal
 
 from agentscope.event import ConfirmResult, ExternalExecutionResultEvent, UserConfirmResultEvent
 from agentscope.message import ToolCallBlock, ToolResultBlock, ToolResultState
+from agentscope.permission import PermissionRule
 from pydantic import BaseModel, ConfigDict, Field
 
 from uwork_kernel.billing_round import CloudRoundUnreachable
@@ -21,7 +23,8 @@ from uwork_kernel.billing_round import CloudRoundUnreachable
 # 冲突/等待码（result.code 字段；HTTP 面由路由层映射）
 CHAT_PERMISSION_CONFLICT = "CHAT_PERMISSION_CONFLICT"
 CHAT_ADMISSION_UNKNOWN = "CHAT_ADMISSION_UNKNOWN"
-CHAT_ADMISSION_WAIT = "CHAT_ADMISSION_WAIT"
+CHAT_CREDENTIAL_INVALID = "CHAT_CREDENTIAL_INVALID"
+CHAT_ROUND_TERMINAL = "CHAT_ROUND_TERMINAL"
 
 
 # applied 证据的 tool_call 态（§10.2：离开 ASKING）与终态 tool_result 态
@@ -45,13 +48,18 @@ def request_digest_of(raw_input: str) -> str:
 
 
 class PermissionDecisionInput(BaseModel):
-    """renderer 只回传的三个字段（§10.5；不透传工具输入原文）。"""
+    """renderer 只回传的三个字段＋可选所选规则（§10.5；不透传工具输入原文）。
+
+    ``rules`` 直接采用官方 ``PermissionRule``（边界校验形状），仅透传进
+    ``ConfirmResult.rules``；匹配与持久由官方会话级引擎承担。
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     tool_call_id: str = Field(min_length=1)
     request_digest: str = Field(min_length=1)
     confirmed: bool
+    rules: list[PermissionRule] | None = None
 
 
 class ResumeCommand(BaseModel):
@@ -85,14 +93,17 @@ class AnswerCommand(BaseModel):
 
 
 class HitlResumeResult(BaseModel):
-    """resume 结果（计划 §2.1 形状；conflict/waiting 附 code）。"""
+    """resume/answer 结果（§10 按域表达；失败域附登记 code）。"""
 
     status: Literal[
         "dispatched",
         "dispatched_pending_validation",
-        "waiting_admission",
         "already_applied",
-        "conflict",
+        "waiting_admission",
+        "admission_unknown",
+        "credential_invalid",
+        "permission_conflict",
+        "round_terminal",
         "interrupted",
     ]
     reply_id: str
@@ -114,8 +125,12 @@ def _validate_asking_snapshot(
     decisions: list[PermissionDecisionInput],
     asking: dict[str, dict[str, Any]],
 ) -> HitlResumeResult | None:
-    """整包校验：ID 集合完全一致＋digest 与官方快照一致；任一不符整包拒绝。"""
-    if {item.tool_call_id for item in decisions} != set(asking):
+    """子集校验（对齐官方部分确认）：decisions ⊆ ASKING＋逐条 digest 一致。
+
+    官方只拒多余 id，子集合法、未提交的 ASKING 留待再挂起；digest 不符属
+    快照漂移，同归权限域。
+    """
+    if not {item.tool_call_id for item in decisions} <= set(asking):
         return _conflict(reply_id, CHAT_PERMISSION_CONFLICT)
     for item in decisions:
         block = asking[item.tool_call_id]
@@ -336,14 +351,14 @@ def _confirm_event(
     asking: dict[str, dict[str, Any]],
     decided: dict[str, PermissionDecisionInput],
 ) -> dict[str, Any]:
-    """UserConfirmResultEvent（rules 恒空；tool_call 用官方历史块原样回填）。"""
+    """UserConfirmResultEvent：只构造已决定 call（子集确认；tool_call 用官方历史块原样回填）。"""
     results = [
         ConfirmResult(
-            confirmed=decided[call_id].confirmed,
-            tool_call=ToolCallBlock.model_validate(block),
-            rules=[],
+            confirmed=item.confirmed,
+            tool_call=ToolCallBlock.model_validate(asking[item.tool_call_id]),
+            rules=item.rules or [],
         )
-        for call_id, block in asking.items()
+        for item in decided.values()
     ]
     return UserConfirmResultEvent(
         reply_id=reply_id, confirm_results=results
@@ -351,7 +366,25 @@ def _confirm_event(
 
 
 def _conflict(reply_id: str, code: str) -> HitlResumeResult:
-    return HitlResumeResult(status="conflict", reply_id=reply_id, code=code)
+    """权限域拒绝（唯一使用方；认证/传输/生命周期域各有独立 status）。"""
+    return HitlResumeResult(status="permission_conflict", reply_id=reply_id, code=code)
+
+
+def _admission_domain_result(reply_id: str, kind: str) -> HitlResumeResult | None:
+    """云端准入非 ok/容量态的登记域结果（§10 域集；resume 与 answer 共用）。"""
+    if kind == "unknown":
+        return HitlResumeResult(
+            status="admission_unknown", reply_id=reply_id, code=CHAT_ADMISSION_UNKNOWN
+        )
+    if kind == "credential_invalid":
+        return HitlResumeResult(
+            status="credential_invalid", reply_id=reply_id, code=CHAT_CREDENTIAL_INVALID
+        )
+    if kind == "round_terminal":
+        return HitlResumeResult(
+            status="round_terminal", reply_id=reply_id, code=CHAT_ROUND_TERMINAL
+        )
+    return None
 
 
 def _is_capacity_rejected(exc: CloudRoundUnreachable) -> bool:

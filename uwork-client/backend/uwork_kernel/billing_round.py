@@ -163,9 +163,11 @@ class RoundBilling:
     """云端轮次端点客户端（认证状态由 RuntimeAuthState 提供）。
 
     方法面（Task 4 Interfaces 登记）：``precheck/checkpoint/transition_execution/
-    get_round/close``。``get_round`` 网络或 HTTP 失败返回 None（不可达语义，
-    coordinator/恢复侧按 unknown 处理）；``transition_execution`` 失败抛出
-    ``CloudRoundUnreachable``（调用方按尽力而为语义吞掉）。
+    get_round/close``。``get_round`` 按 HTTP 语义三分：404 抛
+    ``CloudRoundUnavailable``、401 抛 ``CloudCredentialInvalid``，网络/其余
+    非 2xx 返回 None（不可达语义，coordinator/恢复侧按 unknown 处理）；
+    ``transition_execution`` 失败抛出 ``CloudRoundUnreachable``（调用方按
+    尽力而为语义吞掉）。
     """
 
     def __init__(
@@ -256,6 +258,7 @@ class RoundBilling:
 
         - 404 → 抛 ``CloudRoundUnavailable``（不存在/跨账号/设备不符/非成员
           均不可判，区别于网络不可达的 None；不得据此推断无轮，§11.5/§11.6）；
+        - 401 → 抛 ``CloudCredentialInvalid``（凭证失效，认证域，不折叠成不可达）；
         - 其他非 2xx/网络失败/未持有登录态 → 返回 None（不可达语义）。
         """
         auth = self.authorization()
@@ -268,6 +271,8 @@ class RoundBilling:
             )
         except httpx.HTTPError:
             return None
+        if response.status_code == 401:
+            raise CloudCredentialInvalid(f"云端轮读取 HTTP 401：{reply_id}")
         if response.status_code == 404:
             raise CloudRoundUnavailable(f"云端轮读取 HTTP 404：{reply_id}")
         if response.status_code // 100 != 2:
@@ -303,6 +308,10 @@ class CloudRoundUnreachable(RuntimeError):
 
 class CloudRoundUnavailable(RuntimeError):
     """轮读 HTTP 404：存在性未知，可能是无权访问；与网络不可达 None 区分。"""
+
+
+class CloudCredentialInvalid(RuntimeError):
+    """云端轮读 401：凭证失效，区别于网络不可达的 None（认证域，提示重新登录）。"""
 
 
 @dataclass(frozen=True, slots=True)

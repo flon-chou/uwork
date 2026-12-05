@@ -164,7 +164,7 @@ SPACE_WORKSPACE_INSTRUCTIONS: Final[str] = """<workspace>你的产物工作目�
 
 **Files:** 无新增；清理 worktree/分支/tmp
 - [x] **Step 1: 集成** K1/K2/F/Q 合集成支（文件零重叠）；解冲突后逐文件重读＋精确 add。
-- [ ] **Step 2: 全量门** Run: `make guardrails && make kernel-test && make kernel-lint && make client-check` Expected: 绿；红先归因。
+- [x] **Step 2: 全量门** Run: `make guardrails && make kernel-test && make kernel-lint && make client-check` Expected: 绿；红先归因。（终版 877 过 3 败＝声明既有红：e2e_l1/l1b provisioning、official_stream_frames 夹具漂移；护栏/lint/client-check 全绿）
 - [x] **Step 3: 冒烟** Run: `cd uwork-client/frontend && pnpm smoke:kernel` Expected: 绿。
 - [ ] **Step 4: 真机走查（人工）** ① 导入 zip 与目录各一：预览逐项、确认落盘、未验证发布者徽标、installed 未启用；② 绕界面直调 custom confirmed=false 拒（409）；③ skill-creator 会话：执行根无自建 skills/、产物正常落工作空间、Claude 机制被映射或如实报告；④ 系统提示快照仅一套工作区描述、L3 无 cwd 重复、含环境契约条；⑤ 连接器导入预览命令/URL/凭证键逐项（多值凭证键全披露）；⑥ 启用走既有启停面下一轮生效；⑦ R9：多问卡一次一题、箭头/i-N 切换、单选自动前进、多选「下一题」、末题整包提交、「无偏好」空答后 Agent 不终止继续、卡面无打断按钮。
 - [ ] **Step 5: 合 main 与清理** 门绿＋走查通过后合 main；push 另询；worktree/分支/tmp 清理。

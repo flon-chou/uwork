@@ -123,7 +123,8 @@ class KernelLock:
 def acquire_account_lock(account_id: str, port: int) -> KernelLock:
     """按账号取独占锁：活持有者→KernelAlreadyRunning；stale→接管。
 
-    O_CREAT|O_EXCL 原子建档；撞档后以 pid＋启动墙钟双要素判定存活。
+    内容先写临时文件再 ``os.link`` 原子落位：目标路径从不出现空档，
+    竞争方不会读到半写锁而误删活锁；撞档后以 pid＋启动墙钟双要素判定存活。
     """
     path = _lock_path(account_id)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -135,33 +136,34 @@ def acquire_account_lock(account_id: str, port: int) -> KernelLock:
         "port": port,
         "started_at": datetime.now(UTC).isoformat(),
     }
-    content = json.dumps(payload, ensure_ascii=False)
-    for _attempt in range(3):
-        try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError:
-            holder = _read_lock(path)
-            if holder is not None and process_running(
-                _as_int(holder.get("pid")), _as_text(holder.get("epoch"))
-            ):
-                raise KernelAlreadyRunning(holder) from None
-            # stale 持有者保守接管：仅当文件仍是我们读到的同一 stale 内容才删除，
-            # 避免并发启动时误删另一实例刚建好的活锁
-            if _remove_if_unchanged(path, holder):
+    tmp = path.with_name(f".{path.name}.{_INSTANCE}.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    try:
+        for _attempt in range(3):
+            try:
+                os.link(tmp, path)
+            except FileExistsError:
+                holder = _read_lock(path)
+                if holder is not None and process_running(
+                    _as_int(holder.get("pid")), _as_text(holder.get("epoch"))
+                ):
+                    raise KernelAlreadyRunning(holder) from None
+                # stale/损坏持有者保守接管后重试；内容已变（他人活锁）也重试重读
+                _remove_if_unchanged(path, holder)
                 continue
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(content)
-        return KernelLock(account_id=account_id, path=path)
-    raise KernelAlreadyRunning(_read_lock(path) or {"pid": None})
+            return KernelLock(account_id=account_id, path=path)
+        raise KernelAlreadyRunning(_read_lock(path) or {"pid": None})
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _remove_if_unchanged(path: Path, holder: dict[str, object] | None) -> bool:
-    """并发安全接管：文件内容（instance/pid）未变才删除 stale 锁。"""
+    """并发安全接管：仅损坏锁或内容未变的 stale 锁才删除，绝不误删他人活锁。"""
     current = _read_lock(path)
     if current is None:
         path.unlink(missing_ok=True)  # 损坏/不可读锁文件同样接管，避免永久阻塞启动
         return True
-    if holder is None or (
+    if holder is not None and (
         current.get("instance") == holder.get("instance")
         and current.get("pid") == holder.get("pid")
     ):
@@ -191,7 +193,8 @@ def start_parent_watchdog(on_eof: Callable[[], None]) -> bool:
     if os.environ.get(PARENT_WATCH_ENV) != "1":
         return False
     if os.name == "nt":
-        return False  # Windows 控制台 stdin 语义不同，不以 EOF 判父死亡
+        # Windows 本期不启用（设计 §11.8 平台范围裁定）：ps epoch 缺失＋管道/组语义差异
+        return False
 
     def watch() -> None:
         try:

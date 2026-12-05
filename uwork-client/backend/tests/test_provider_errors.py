@@ -13,6 +13,7 @@ from agentscope.app.message_bus import InMemoryMessageBus, MessageBusKeys
 from uwork_kernel.db import ensure_chat_schema
 from uwork_kernel.pending_reply_store import PendingReplyStore
 from uwork_kernel.provider_errors import (
+    ProviderErrorCapture,
     extract_provider_error,
     register_provider_error_sink,
     report_provider_error,
@@ -153,3 +154,80 @@ async def test_rejected_precheck_does_not_leak_provider_sink(tmp_path: Path) -> 
         async for _ in middleware.on_reply(_Agent(), {}, next_handler):
             pass
     assert provider_errors._SINKS == before  # 拒绝路径零残留
+
+
+class _StubBase:
+    """假官方基类：仅暴露 _call_api 多态点，验证混入截获三条路径。"""
+
+    def __init__(self, mode: str) -> None:
+        self.mode = mode
+        self.reply_hint = "r-cap"
+
+    async def _call_api(self, *args: object, **kwargs: object) -> object:
+        if self.mode == "raise":
+            raise _ProviderError()
+        if self.mode == "stream_raise":
+            async def gen():
+                yield "chunk"
+                raise _ProviderError()
+            return gen()
+        if self.mode == "stream_ok":
+            async def gen():
+                yield "a"
+                yield "b"
+            return gen()
+        return "plain"
+
+
+class _Captured(ProviderErrorCapture, _StubBase):
+    pass
+
+
+async def _capture_case(tmp_path: Path, mode: str) -> None:
+    from uwork_kernel.provider_errors import ProviderErrorCapture  # noqa: F401
+
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    store = PendingReplyStore(db)
+    store.upsert_started(
+        reply_id="r-cap", session_id=SESSION, space_id="sp-1", model_id="m-1",
+        billable=False, batch_state="no", admission_status="accepted",
+    )
+    bus = InMemoryMessageBus()
+    register_provider_error_sink("r-cap", bus=bus, pending=store, session_id=SESSION)
+    model = _Captured(mode)
+    try:
+        result = await model._call_api()
+        if mode == "stream_raise":
+            with pytest.raises(_ProviderError):
+                async for _ in result:
+                    pass
+        elif mode == "stream_ok":
+            assert [x async for x in result] == ["a", "b"]
+        else:
+            assert result == "plain"
+    except _ProviderError:
+        assert mode == "raise"
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    unregister_provider_error_sink("r-cap")
+    with sqlite3.connect(db) as conn:
+        (monitor_json,) = conn.execute(
+            "SELECT monitor_json FROM business_pending_reply WHERE reply_id='r-cap'"
+        ).fetchone()
+    if mode in ("raise", "stream_raise"):
+        assert json.loads(monitor_json)["provider_error"]["provider_code"] == "2056"
+    else:
+        assert monitor_json is None or "provider_error" not in (monitor_json or "")
+
+
+async def test_capture_non_stream_raise(tmp_path: Path) -> None:
+    await _capture_case(tmp_path, "raise")
+
+
+async def test_capture_stream_mid_raise(tmp_path: Path) -> None:
+    await _capture_case(tmp_path, "stream_raise")
+
+
+async def test_capture_stream_ok_stays_asyncgen(tmp_path: Path) -> None:
+    await _capture_case(tmp_path, "stream_ok")

@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import re
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from typing import Any, Final
@@ -58,6 +59,12 @@ class _Sink:
 
 
 _SINKS: dict[str, _Sink] = {}
+_TASKS: set[asyncio.Task[None]] = set()
+_CREDENTIAL_RE = re.compile(
+    r"(sk-[A-Za-z0-9_-]{6,}|Bearer\s+[A-Za-z0-9._-]{8,}"
+    r"|api[_-]?key\s*[:=]\s*\S+)",
+    re.I,
+)
 
 
 def register_provider_error_sink(
@@ -88,6 +95,7 @@ def _clean(value: object, limit: int) -> str:
     if not isinstance(value, (str, int, float)):
         return ""
     text = " ".join(str(value).split())
+    text = _CREDENTIAL_RE.sub("[redacted]", text)
     return text[:limit]
 
 
@@ -184,7 +192,9 @@ def report_provider_error(reply_id: str, exc: BaseException) -> None:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return
-    loop.create_task(_publish(sink, reply_id, payload))
+    task = loop.create_task(_publish(sink, reply_id, payload))
+    _TASKS.add(task)
+    task.add_done_callback(_TASKS.discard)
 
 
 class ProviderErrorCapture:

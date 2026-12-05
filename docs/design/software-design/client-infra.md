@@ -82,6 +82,7 @@
 - **进程组 spawn＋组 kill**：spawn 建进程组（uv→python 孙进程同组）；优雅停止杀整组，确保 python 孙进程不残留。
 - **启动孤儿回收**：app 启动按账号 pidfile 登记回收 stale 内核（进程标识不存在或账号不匹配即清理）；退出钩子（will-quit/before-quit）确保优雅停。
 - **恢复扫描跨进程防护**：轮次恢复收口前复核归属进程（pid/启动 epoch），**归属进程仍存活时非本进程轮次一律不标 terminal**（孤儿内核看不到当前进程的 bus 运行锁，误判 idle 会毒杀在跑轮次）；归属进程已死亡（含 pid 复用鉴别）才按崩溃恢复接管，恢复语义不变（详见 §8 聊天执行域）；engine.db 启 WAL（§1）消除多进程共写阻塞。
+- **平台范围裁定（2026-12-05 审核轮登记）**：本期父存活看门狗与进程组回收仅在 macOS/Linux 生效（pipe-EOF＋POSIX 进程组）；Windows 因 `ps -o lstart=` 缺失（pid 复用鉴别退化）与管道/组语义差异**暂不启用**，登记为已知边界与后续战役（与 settings 的 Windows/macOS 行为一致口径存在偏差，须在该战役收敛），代码不得默默豁免——`start_parent_watchdog` 对 `os.name=="nt"` 显式返回不启用并留注释回指本节。
 - 验收：kill -9 父进程内核数秒自退；优雅退出/重启/dev 重载无孤儿；同账号第二内核被拒给 `KERNEL_ALREADY_RUNNING`；跨进程 pending 行不被本进程误收口。
 
 ## 11.9 崩溃转储与诊断包（US-CLI-63，P1）

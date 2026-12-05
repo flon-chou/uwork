@@ -172,7 +172,9 @@ class RoundRecoveryService:
         # 跨进程防护（§11.8）：归属进程仍存活时不碰它的轮次——孤儿内核看不到
         # 当前进程的 bus 运行锁，误判 idle 会把在跑轮次批量标 error（毒杀根因）。
         # 归属进程死亡（含 pid 复用）才接管，崩溃恢复语义不变。
-        if _foreign_live_owner(record):
+        if await asyncio.get_running_loop().run_in_executor(
+            None, _foreign_live_owner, record
+        ):
             return
         reply_id = record.reply_id
         snapshot = await self._official.snapshot(reply_id, record.session_id)

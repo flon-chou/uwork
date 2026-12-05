@@ -156,3 +156,50 @@ def test_account_lock_takes_over_corrupt_lock_file(data_root: Path) -> None:
         assert json.loads(path.read_text(encoding="utf-8"))["port"] == 18030
     finally:
         lock.release()
+
+
+def test_acquire_retries_when_reclaim_sees_changed_lock(
+    data_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """接管判定返回 False（内容已变）须重试重读，不得落出 except 触发未绑定 fd。"""
+    path = data_root / "tmp" / f"kernel-{ACCOUNT}.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"pid": 2**22, "instance": "x", "epoch": "y"}), encoding="utf-8")
+    monkeypatch.setattr(lifecycle, "process_running", lambda *a: False)
+    monkeypatch.setattr(lifecycle, "_remove_if_unchanged", lambda *a: False)
+    with pytest.raises(lifecycle.KernelAlreadyRunning):
+        lifecycle.acquire_account_lock(ACCOUNT, 18040)
+
+
+def test_remove_if_unchanged_never_deletes_valid_lock_without_holder(
+    data_root: Path,
+) -> None:
+    path = data_root / "tmp" / f"kernel-{ACCOUNT}.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"pid": 1, "instance": "live", "epoch": "e"}), encoding="utf-8")
+    assert lifecycle._remove_if_unchanged(path, None) is False
+    assert path.exists()
+
+
+def test_concurrent_acquire_has_single_winner(data_root: Path) -> None:
+    import threading
+
+    results: list[str] = []
+    barrier = threading.Barrier(4)
+
+    def attempt() -> None:
+        barrier.wait()
+        try:
+            lock = lifecycle.acquire_account_lock(ACCOUNT, 18050)
+        except lifecycle.KernelAlreadyRunning:
+            results.append("rejected")
+        else:
+            results.append("won")
+            lock.release()
+
+    threads = [threading.Thread(target=attempt) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results.count("won") == 1

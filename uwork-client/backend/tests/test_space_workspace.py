@@ -66,3 +66,40 @@ async def test_management_scope_without_session_uses_internal_root(
         assert workspace.workdir == str(account / "agents" / "agent1")
     finally:
         await manager.close_all()
+
+async def test_reset_clears_internal_state_but_keeps_user_root(tmp_path: Path) -> None:
+    account = tmp_path / "accounts" / "acc"
+    account.mkdir(parents=True)
+    space = tmp_path / "user-space"
+    space.mkdir()
+    (space / "user-file.txt").write_text("keep", encoding="utf-8")
+    manager = ExecutionWorkspaceManager(
+        str(account), resolve_execution_root=lambda _sid: str(space)
+    )
+    try:
+        ws = await manager.get_workspace("acc", "agent1", "s1")
+        assert (account / "agents" / "agent1" / "skills").is_dir()
+        await ws.reset()
+        assert (space / "user-file.txt").read_text(encoding="utf-8") == "keep"
+        assert not (account / "agents" / "agent1" / "skills").exists()
+    finally:
+        await manager.close_all()
+
+
+async def test_close_evicts_all_execution_roots_of_workspace_id(tmp_path: Path) -> None:
+    account = tmp_path / "accounts" / "acc"
+    account.mkdir(parents=True)
+    roots = {"s1": str(tmp_path / "r1"), "s2": str(tmp_path / "r2")}
+    for path in roots.values():
+        Path(path).mkdir()
+    manager = ExecutionWorkspaceManager(
+        str(account), resolve_execution_root=lambda sid: roots[sid]
+    )
+    try:
+        await manager.get_workspace("acc", "agent1", "s1", workspace_id="shared-ws")
+        await manager.get_workspace("acc", "agent1", "s2", workspace_id="shared-ws")
+        assert len(manager._cache) == 2
+        await manager.close("shared-ws")
+        assert manager._cache == {}
+    finally:
+        await manager.close_all()

@@ -926,7 +926,7 @@ def test_chat_schema_v4_normalizes_ask_required_and_rebuilds_checks(
             "SELECT sql FROM sqlite_master WHERE name IN"
             " ('business_chat_attachment','business_attachment_grant')"
         ).fetchall()
-    assert version == 4
+    assert version == 5
     assert status == "ready"
     assert operations == ["preview"]  # 一次性 attachment_add 授权行随值域删除
     assert refs == 1  # 重建删父表不得级联清掉消息引用行

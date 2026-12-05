@@ -1170,7 +1170,9 @@ CREATE TABLE business_pending_reply (     -- 产品执行轮：官方 reply_id �
   close_finished_reason TEXT,
   started_at TEXT NOT NULL,
   committed_at TEXT,                        -- 财务封账完成时刻（settle outbox ack 后）
-  terminal_at TEXT                          -- 终态落定时刻
+  terminal_at TEXT,                         -- 终态落定时刻
+  owner_pid INTEGER,                        -- user_version=5 增量列（§11.8 恢复扫描跨进程防护）：轮次归属内核进程 pid；NULL=历史未登记，恢复按可接管处理
+  owner_epoch TEXT                          -- user_version=5 增量列：归属进程启动墙钟，鉴别 pid 复用；非本进程存活持有者的轮次不标 terminal
 );
 
 CREATE TABLE business_settle_outbox (

@@ -31,7 +31,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from uwork_kernel.app import load_platform_public_key
+from uwork_kernel.cli import load_platform_public_key
 from uwork_kernel.expert_sync import ExpertSync
 from uwork_kernel.installer_api import build_installer_router
 from uwork_kernel.installer_core import (

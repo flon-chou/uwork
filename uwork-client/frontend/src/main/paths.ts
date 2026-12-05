@@ -35,3 +35,11 @@ export function capabilitiesDir(kind: string): string {
 export function quarantineDir(): string {
   return path.join(dataRoot(), "quarantine");
 }
+
+export function logsDir(): string {
+  return path.join(dataRoot(), "logs");
+}
+
+export function tmpDir(): string {
+  return path.join(dataRoot(), "tmp");
+}

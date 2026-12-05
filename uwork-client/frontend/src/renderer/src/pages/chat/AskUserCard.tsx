@@ -1,16 +1,22 @@
-/** AskUser 问答卡（2026-12-01 五轮反馈 §10.6/§17）：占据发送框位置的卡面。
+/** AskUser 问答卡（2026-12-01 五轮反馈 §10.6/§17；2026-12-06 R9 一次一题）。
 
 - 形制同权限卡：header chip＋题干＋选项按钮组（multi_select＝多选勾选）＋
   「Other」自由文本输入（官方语义：用户总可用 Other 自由作答，不自带 Other 选项）；
+- **一次仅渲染当前一题**（跨 ask 块扁平有序）：卡头右侧左/右细箭头＋「i/N」指示切换，
+  单选点选项＝选定＋自动前进（末题停留），多选/Other 由本题 footer「下一题」确认前进，
+  末题 footer＝「提交回答」；导航切换保留草稿；
+- 卡面不直接终止 Agent（打断入口在发送框与权限卡）；footer 次按钮「无偏好」＝整包空答
+  （官方 AskUserAnswer 空答合法，Agent 不终止、按用户未作答自行判断）；
 - **整包一次提交**（官方协议要求原子校验，不得逐问发送）；submitting 防重；
 - 失败回退＝ask 块保持 pending、卡片恢复可交互（Chat.tsx revertSubmittedToPending
-  同形制）；卡头保留「打断」入口。
+  同形制）。
 - 只收 questions 白名单结构（main 投影载荷），路径/凭证/原始报文不进 renderer。
 */
 
 import { useState } from "react";
 import { Button, Typography } from "antd";
-import { QuestionCircleOutlined, StopOutlined } from "@ant-design/icons";
+import { QuestionCircleOutlined } from "@ant-design/icons";
+import { IconChevronLeft, IconChevronRight } from "../../components/ui/ChevronIcon";
 import type { AskBlock, AskQuestion } from "./model";
 
 /** 单问本地作答（选中标签集合＋自由文本）。 */
@@ -26,29 +32,47 @@ export interface AskUserCardProps {
     tool_call_id: string;
     answers: Array<{ question: string; selected: string[]; other: string | null }>;
   }>) => void;
-  onInterrupt: () => void;
 }
 
-export function AskUserCard({ asks, submitting, onSubmit, onInterrupt }: AskUserCardProps) {
+export function AskUserCard({ asks, submitting, onSubmit }: AskUserCardProps) {
   const [drafts, setDrafts] = useState<Record<string, AnswerDraft>>({});
+  const [currentIndex, setCurrentIndex] = useState(0);
+
+  const flat = asks.flatMap((ask) =>
+    ask.questions.map((question) => ({
+      ask,
+      question,
+      key: answerKey(ask.tool_call_id, question.question),
+    })),
+  );
+  const total = flat.length;
+
   const draftOf = (key: string): AnswerDraft => drafts[key] ?? { selected: [], other: "" };
   const setDraft = (key: string, next: AnswerDraft): void => {
     setDrafts((prev) => ({ ...prev, [key]: next }));
   };
 
-  const toggleOption = (key: string, label: string, multiSelect: boolean): void => {
+  const goTo = (next: number): void => {
+    setCurrentIndex(Math.max(0, Math.min(next, total - 1)));
+  };
+
+  const toggleOption = (
+    key: string,
+    question: AskQuestion,
+    label: string,
+    questionIndex: number,
+  ): void => {
     if (submitting) return;
-    const current = draftOf(key);
-    if (multiSelect) {
-      const selected = current.selected.includes(label)
-        ? current.selected.filter((item) => item !== label)
-        : [...current.selected, label];
-      setDraft(key, { ...current, selected });
+    const draft = draftOf(key);
+    if (question.multi_select) {
+      const selected = draft.selected.includes(label)
+        ? draft.selected.filter((item) => item !== label)
+        : [...draft.selected, label];
+      setDraft(key, { ...draft, selected });
       return;
     }
-    // 单选：再点已选项＝取消
-    const selected = current.selected.includes(label) ? [] : [label];
-    setDraft(key, { ...current, selected });
+    setDraft(key, { ...draft, selected: [label] });
+    goTo(questionIndex + 1);
   };
 
   const submit = (): void => {
@@ -66,66 +90,107 @@ export function AskUserCard({ asks, submitting, onSubmit, onInterrupt }: AskUser
     })));
   };
 
+  const submitEmpty = (): void => {
+    if (submitting) return;
+    onSubmit(asks.map((ask) => ({
+      tool_call_id: ask.tool_call_id,
+      answers: ask.questions.map((question) => ({
+        question: question.question,
+        selected: [],
+        other: null,
+      })),
+    })));
+  };
+
+  const footAction = (questionIndex: number): void => {
+    if (submitting) return;
+    if (questionIndex < total - 1) {
+      goTo(questionIndex + 1);
+      return;
+    }
+    submit();
+  };
+
   const hasPending = asks.some((ask) => ask.state === "pending");
+
+  if (total === 0) return null;
+  const index = Math.min(currentIndex, total - 1);
+  const entry = flat[index];
+  const draft = draftOf(entry.key);
 
   return (
     <section className="uw-askuser-card" aria-label="等待回答" data-submitting={submitting ? "true" : "false"}>
       <div className="uw-askuser-head">
         <QuestionCircleOutlined className="uw-askuser-icon" />
         <Typography.Text strong>Agent 需要你的回答</Typography.Text>
-        <Button size="small" type="text" className="uw-askuser-stop"
-          icon={<StopOutlined />} aria-label="打断当前轮" onClick={onInterrupt} />
+        <div className="uw-askuser-nav">
+          <Button size="small" type="text" aria-label="上一问"
+            icon={<IconChevronLeft />} disabled={submitting || index === 0}
+            onClick={() => goTo(index - 1)} />
+          <span className="uw-askuser-position">{index + 1}/{total}</span>
+          <Button size="small" type="text" aria-label="下一问"
+            icon={<IconChevronRight />} disabled={submitting || index === total - 1}
+            onClick={() => goTo(index + 1)} />
+        </div>
       </div>
-      {asks.map((ask) => ask.questions.map((question) => {
-        const key = answerKey(ask.tool_call_id, question.question);
-        const draft = draftOf(key);
-        return (
-          <div key={key} className="uw-askuser-question">
-            <div className="uw-askuser-q-head">
-              <span className="uw-askuser-chip">{question.header}</span>
-              <span className="uw-askuser-q-text">{question.question}</span>
-            </div>
-            {question.context !== null && question.context !== "" && (
-              <Typography.Text type="secondary" className="uw-askuser-context">
-                {question.context}
-              </Typography.Text>
-            )}
-            <div className="uw-askuser-options" role={question.multi_select ? "group" : "radiogroup"}
-              aria-label={question.question}>
-              {question.options.map((option) => {
-                const selected = draft.selected.includes(option.label);
-                return (
-                  <button
-                    key={option.label}
-                    type="button"
-                    className={`uw-askuser-option${selected ? " is-selected" : ""}`}
-                    aria-pressed={question.multi_select ? selected : undefined}
-                    aria-checked={question.multi_select ? undefined : selected}
-                    disabled={submitting}
-                    title={option.description}
-                    onClick={() => toggleOption(key, option.label, question.multi_select)}
-                  >
-                    <span className="uw-askuser-option-label">{option.label}</span>
-                    <span className="uw-askuser-option-desc">{option.description}</span>
-                  </button>
-                );
-              })}
-            </div>
-            <input
-              className="uw-askuser-other"
-              aria-label={`其他（自由作答）：${question.question}`}
-              placeholder="其他…（自由作答）"
-              disabled={submitting}
-              value={draft.other}
-              onChange={(event) => setDraft(key, { ...draft, other: event.target.value })}
-            />
-          </div>
-        );
-      }))}
-      <div className="uw-askuser-actions">
-        <Button type="primary" aria-label="提交回答" disabled={submitting || !hasPending} onClick={submit}>
-          {submitting ? "提交中…" : "提交回答"}
-        </Button>
+      <div className="uw-askuser-question">
+        <div className="uw-askuser-q-head">
+          <span className="uw-askuser-chip">{entry.question.header}</span>
+          <span className="uw-askuser-q-text">{entry.question.question}</span>
+        </div>
+        {entry.question.context !== null && entry.question.context !== "" && (
+          <Typography.Text type="secondary" className="uw-askuser-context">
+            {entry.question.context}
+          </Typography.Text>
+        )}
+        <div className="uw-askuser-options" role={entry.question.multi_select ? "group" : "radiogroup"}
+          aria-label={entry.question.question}>
+          {entry.question.options.map((option) => {
+            const selected = draft.selected.includes(option.label);
+            return (
+              <button
+                key={option.label}
+                type="button"
+                className={`uw-askuser-option${selected ? " is-selected" : ""}`}
+                aria-pressed={entry.question.multi_select ? selected : undefined}
+                aria-checked={entry.question.multi_select ? undefined : selected}
+                disabled={submitting}
+                title={option.description}
+                onClick={() => toggleOption(entry.key, entry.question, option.label, index)}
+              >
+                <span className="uw-askuser-option-label">{option.label}</span>
+                <span className="uw-askuser-option-desc">{option.description}</span>
+              </button>
+            );
+          })}
+        </div>
+        <input
+          className="uw-askuser-other"
+          aria-label={`其他（自由作答）：${entry.question.question}`}
+          placeholder="其他…（自由作答）"
+          disabled={submitting}
+          value={draft.other}
+          onChange={(event) => setDraft(entry.key, { ...draft, other: event.target.value })}
+          onKeyDown={(event) => {
+            // 中文输入法确认候选词的回车不当作提交
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "Enter") footAction(index);
+          }}
+        />
+        <div className="uw-askuser-foot">
+          <Button type="text" aria-label="无偏好" disabled={submitting || !hasPending} onClick={submitEmpty}>
+            无偏好
+          </Button>
+          {index < total - 1 ? (
+            <Button type="primary" aria-label="下一题" disabled={submitting} onClick={() => footAction(index)}>
+              下一题
+            </Button>
+          ) : (
+            <Button type="primary" aria-label="提交回答" disabled={submitting || !hasPending} onClick={submit}>
+              {submitting ? "提交中…" : "提交回答"}
+            </Button>
+          )}
+        </div>
       </div>
     </section>
   );

@@ -290,8 +290,18 @@
 .uw-askuser-icon {
   color: var(--uw-text-secondary);
 }
-.uw-askuser-stop {
+.uw-askuser-nav {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-1);
   margin-inline-start: auto;
+}
+.uw-askuser-position {
+  min-width: 2.5em;
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 .uw-askuser-question {
   display: flex;
@@ -365,9 +375,10 @@
   color: var(--uw-text-primary);
   font: inherit;
 }
-.uw-askuser-actions {
+.uw-askuser-foot {
   display: flex;
   justify-content: flex-end;
+  gap: var(--uw-space-1);
 }
 
 /* 能力引用标签与 / 浮层（US-CLI-98）：浅色品牌淡染、无背景砖；选择态加描边不只靠颜色。 */

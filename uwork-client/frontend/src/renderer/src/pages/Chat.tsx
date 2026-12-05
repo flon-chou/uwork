@@ -1099,7 +1099,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
         asks={visibleAsks}
         submitting={askSubmitting}
         onSubmit={(payload) => { void submitAnswers(payload); }}
-        onInterrupt={() => void chat.stop()}
       />
     </div>
   ) : null;

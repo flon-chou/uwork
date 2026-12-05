@@ -936,7 +936,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   };
 
   const monitorRounds = chat.monitors;
-  const monitorReplyId = selectedReply ?? visibleReplyId;
   const emptyDraft = sessionId === null && messages.length === 0;
   const accountName = useAuthStore((session) => session?.displayName ?? session?.email ?? "");
   const promptsNode = (
@@ -1111,7 +1110,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
         {monitorOpen && !emptyDraft && (
           <TaskMonitorPanel
             rounds={monitorRounds}
-            selectedReplyId={monitorReplyId}
+            selectedReplyId={selectedReply}
             onSelect={setSelectedReply}
             loading={chat.transport === "reconnecting"}
             error={chat.transport === "offline"}

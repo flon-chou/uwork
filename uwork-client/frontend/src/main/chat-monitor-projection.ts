@@ -1,5 +1,22 @@
 /** live/snapshot/history/round 共用的监控白名单；拒绝透传任意工具 metadata。 */
-import type { AssembledCapability, CapabilityCall, CapabilityKind, CapabilityReference, MonitorResource, MonitorRound, TaskMonitor } from "../shared/chat-capabilities";
+import type { AssembledCapability, CapabilityCall, CapabilityKind, CapabilityReference, MonitorResource, MonitorRound, ProviderError, ProviderErrorType, TaskMonitor } from "../shared/chat-capabilities";
+
+const PROVIDER_ERROR_TYPES: ReadonlySet<string> = new Set([
+  "authentication", "permission", "invalid_request", "rate_limit", "upstream", "connection", "unknown",
+]);
+
+/** 供应商错误白名单投影：稳定类型＋业务码＋公开原文＋建议，正文长度封顶。 */
+export function projectProviderError(value: unknown): ProviderError | null {
+  const source = obj(value);
+  const errorType = text(source.error_type);
+  if (!PROVIDER_ERROR_TYPES.has(errorType)) return null;
+  return {
+    error_type: errorType as ProviderErrorType,
+    provider_code: label(source.provider_code).slice(0, 64),
+    detail: label(source.detail).slice(0, 300),
+    suggestion: label(source.suggestion).slice(0, 64),
+  };
+}
 
 const obj = (value: unknown): Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const text = (value: unknown): string => typeof value === "string" ? value : "";
@@ -69,9 +86,11 @@ export function projectMonitorRound(raw: unknown): MonitorRound | null {
       }),
     }];
   });
+  const providerError = input.provider_error !== undefined ? projectProviderError(input.provider_error) : null;
   const monitor: TaskMonitor = {
     schema_version: 1, capability_references: referenceList(input.capability_references), capabilities,
     resources,
+    ...(providerError !== null ? { provider_error: providerError } : {}),
     coverage: list(input.coverage).map((value) => {
       const gap = obj(value);
       return { tool_call_id: text(gap.tool_call_id), name: label(gap.name), reason: "未提供可核验的资料记录" };

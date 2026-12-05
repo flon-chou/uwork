@@ -17,7 +17,7 @@ USER_CONFIRM_RESULT 只把 pending 转 submitting 并把 awaiting_permission 置
 import { AbstractChatProvider } from "@ant-design/x-sdk";
 import type { MessageInfo, SSEOutput, TransformMessage, XRequestOptions } from "@ant-design/x-sdk";
 import type { StreamEnvelope, StreamEvent } from "../../../../shared/chat-events";
-import type { CapabilityReference, ContentPart } from "../../../../shared/chat-capabilities";
+import type { CapabilityReference, ContentPart, ProviderError } from "../../../../shared/chat-capabilities";
 import type { AttachmentView } from "../../api";
 
 /** 消息 schema 版本（设计 §5.2；渲染层自持，ADR-022）。 */
@@ -242,6 +242,8 @@ export interface ChatTerminal {
   stop_reason?: string;
   user_text?: string;
   retryable?: boolean;
+  /** 供应商错误（§8.16.2 透传；失败终态结构化卡的数据源）。 */
+  provider_error?: ProviderError;
 }
 
 /** 消息外层（设计 §5.2）；useXChat.MessageInfo.status 语义由 useActiveChat 维护。 */
@@ -252,6 +254,8 @@ export interface ChatMessage {
   role: "user" | "assistant" | "system";
   lifecycle: string;
   terminal?: ChatTerminal;
+  /** 错误事件可能先于 REPLY_END 抵达；终态收口时并入 terminal。 */
+  provider_error?: ProviderError;
   blocks: ChatBlock[];
   client_message_id?: string;
   /** 有序正文/引用（发送与历史共用；编辑恢复据此还原词槽）。 */
@@ -383,6 +387,25 @@ function eventValue(event: StreamEvent): Record<string, unknown> {
 
 function blockIndexOf(blocks: ChatBlock[], predicate: (block: ChatBlock) => boolean): number {
   return blocks.findIndex(predicate);
+}
+
+const PROVIDER_ERROR_TYPES = new Set<ProviderError["error_type"]>([
+  "authentication", "permission", "invalid_request", "rate_limit", "upstream", "connection", "unknown",
+]);
+
+/** 供应商错误事件载荷白名单（main 已投影；渲染侧仍按类型/长度防御）。 */
+function providerErrorOf(event: StreamEvent): ProviderError | null {
+  const value = eventValue(event);
+  const errorType = typeof value.error_type === "string" ? value.error_type : "";
+  if (!PROVIDER_ERROR_TYPES.has(errorType as ProviderError["error_type"])) return null;
+  const text = (key: string, limit: number): string =>
+    typeof value[key] === "string" ? (value[key] as string).slice(0, limit) : "";
+  return {
+    error_type: errorType as ProviderError["error_type"],
+    provider_code: text("provider_code", 64),
+    detail: text("detail", 300),
+    suggestion: text("suggestion", 64),
+  };
 }
 
 /** 终态 finished_reason → 消息 lifecycle（官方四终态；R-16 无 partial_round）。 */
@@ -630,6 +653,17 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
       else blocks[index] = block;
       break;
     }
+    case "CUSTOM:model_provider_error": {
+      const providerError = providerErrorOf(event);
+      if (providerError === null) break;
+      return {
+        ...message,
+        provider_error: providerError,
+        ...(message.terminal !== undefined
+          ? { terminal: { ...message.terminal, provider_error: providerError } }
+          : {}),
+      };
+    }
     case "REPLY_END":
     case "EXCEED_MAX_ITERS":
     case "USER_INTERRUPT": {
@@ -639,7 +673,10 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
       return {
         ...message,
         lifecycle: lifecycleOfFinished(reason),
-        terminal: { finished_reason: reason },
+        terminal: {
+          finished_reason: reason,
+          ...(message.provider_error !== undefined ? { provider_error: message.provider_error } : {}),
+        },
         blocks,
       };
     }
@@ -651,7 +688,11 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
       return {
         ...message,
         lifecycle: reason,
-        terminal: { finished_reason: reason, stop_reason: typeof event.code === "string" ? event.code : undefined },
+        terminal: {
+          finished_reason: reason,
+          stop_reason: typeof event.code === "string" ? event.code : undefined,
+          ...(message.provider_error !== undefined ? { provider_error: message.provider_error } : {}),
+        },
         blocks,
       };
     }

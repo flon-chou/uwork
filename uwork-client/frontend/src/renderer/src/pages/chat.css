@@ -302,11 +302,11 @@ html[data-uw-font-size="large"] .uw-app-dock {
    多余高度全落底部（文字未垂直居中、底部空白多）；此处归零 min-height，
    气泡高度随行数贴内容 */
 .uw-chat .ant-bubble-end .ant-bubble-content-filled {
-  background: var(--uw-action-primary);
-  color: var(--uw-text-on-primary);
+  background: var(--uw-bubble-user-bg);
+  color: var(--uw-text-primary);
   border-radius: var(--uw-radius-lg) var(--uw-radius-lg) var(--uw-radius-sm) var(--uw-radius-lg);
   padding: var(--uw-space-2) var(--uw-space-3);
-  box-shadow: var(--uw-glow-primary);
+  box-shadow: var(--uw-shadow-xs);
   min-height: 0;
 }
 .uw-chat .ant-bubble-content-borderless {
@@ -340,6 +340,29 @@ html[data-uw-font-size="large"] .uw-app-dock {
 .uw-chat-terminal {
   display: block;
   font-size: var(--uw-text-sm);
+}
+
+/* 供应商错误卡（client-ui §4；气泡内弱化呈现，非 Alert）：标题＋公开原文＋建议＋业务码 */
+.uw-chat-provider-error {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--uw-text-sm);
+}
+.uw-chat-provider-error-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.uw-chat-provider-error-title {
+  font-weight: 500;
+}
+.uw-chat-provider-error-detail {
+  word-break: break-word;
+}
+.uw-chat-provider-error-code {
+  font-size: var(--uw-text-xs);
 }
 .uw-chat-editing-banner {
   margin-left: auto;
@@ -511,7 +534,7 @@ html[data-uw-font-size="large"] .uw-app-dock {
   flex-direction: column;
 }
 /* 全屏态（2026-12-05 Qoder 同款裁定）：聊天不卸载，遮罩只盖内容区（侧栏完整保留），
-   停靠 overlay 卡左留 48px 聊天条带；遮罩实色混调、禁 backdrop-filter */
+   停靠 overlay 卡左留 48px 聊天条带；遮罩实色混调、禁背景滤镜 */
 .uw-app-dock.is-fullscreen .uw-app-dock-main::before {
   content: "";
   position: absolute;

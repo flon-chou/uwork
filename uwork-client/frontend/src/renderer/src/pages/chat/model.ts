@@ -12,7 +12,7 @@ import type {
   AskBlock, AskQuestion, AttachmentBlock, CapabilityBlock, ChatTerminal, ChatTransport, NoticeBlock,
   PermissionBlock, TextBlock, ThinkingBlock, ToolBlock,
 } from "./UWorkChatProvider";
-import type { CapabilityReference, ContentPart } from "../../../../shared/chat-capabilities";
+import type { CapabilityReference, ContentPart, ProviderError } from "../../../../shared/chat-capabilities";
 
 export type { AskBlock, AskQuestion, AttachmentBlock, CapabilityBlock, ChatTerminal, ChatTransport, NoticeBlock, PermissionBlock, TextBlock, ThinkingBlock, ToolBlock };
 
@@ -39,6 +39,8 @@ export interface TerminalBlock {
   stop_reason?: string;
   user_text: string;
   retryable: boolean;
+  /** 供应商错误卡（§8.16.2；稳定类型本地化标题＋建议＋公开原文＋业务码）。 */
+  provider_error?: ProviderError;
 }
 
 /** 未知块防御呈现：不输出原始报文/路径/凭证（设计 §5.3）。 */
@@ -107,6 +109,29 @@ export interface PermissionDecisionInput {
 
 /** 用户消息操作面（设计 §17：仅复制/重新编辑）。 */
 export type UserMessageAction = "copy" | "edit";
+
+/** 供应商错误类型 → 本地化标题（稳定 type；未知回落通用失败）。 */
+export function providerErrorTitle(errorType: ProviderError["error_type"]): string {
+  switch (errorType) {
+    case "authentication": return "模型凭证校验失败";
+    case "permission": return "模型访问被拒绝";
+    case "invalid_request": return "模型请求被供应商拒绝";
+    case "rate_limit": return "模型服务限流或额度不足";
+    case "upstream": return "模型服务异常";
+    case "connection": return "无法连接模型服务";
+    default: return "本轮失败";
+  }
+}
+
+/** 供应商错误建议键 → 可操作建议（与内核 suggestion 白名单一一对应）。 */
+export function providerErrorSuggestion(suggestion: string): string {
+  switch (suggestion) {
+    case "check_credential": return "请检查当前模型的密钥与权限后重试。";
+    case "check_request": return "请检查模型配置与请求参数；若为供应商套餐或额度限制，请调整套餐或更换模型。";
+    case "check_network": return "请检查网络连接后重试。";
+    default: return "请稍后重试。";
+  }
+}
 
 /** 终态弱化文案（气泡内；不产生操作按钮）。 */
 export function terminalUserText(lifecycle: ChatLifecycle, stopReason?: string): string {

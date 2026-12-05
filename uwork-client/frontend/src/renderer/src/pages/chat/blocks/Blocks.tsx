@@ -16,7 +16,8 @@ import { Button, Modal, Typography } from "antd";
 import { CopyOutlined, EditOutlined } from "@ant-design/icons";
 import { XMarkdown } from "@ant-design/x-markdown";
 import { markdownConfig, markdownStreaming } from "../markdownConfig";
-import { terminalUserText } from "../model";
+import { providerErrorSuggestion, providerErrorTitle, terminalUserText } from "../model";
+import type { ProviderError } from "../../../../../shared/chat-capabilities";
 import type { ChatBlock, ChatItem, TerminalBlock, UserMessageAction } from "../model";
 import { deriveRounds } from "../UWorkChatProvider";
 import { groupStatusOf, HitlReceipt, ProcessGroup, TurnHeader } from "./ProcessBlocks";
@@ -50,7 +51,36 @@ export function NoticeBlockView({ block }: { block: Extract<ChatBlock, { type: "
   );
 }
 
+/** 供应商错误卡（client-ui §4）：类型标题＋公开原文＋建议＋业务码；气泡内弱化呈现。 */
+export function ProviderErrorNotice({ error }: { error: ProviderError }) {
+  return (
+    <div className="uw-chat-provider-error" role="status" data-error-type={error.error_type}>
+      <div className="uw-chat-provider-error-head">
+        <Typography.Text type="danger" className="uw-chat-provider-error-title">
+          {providerErrorTitle(error.error_type)}
+        </Typography.Text>
+        {error.provider_code !== "" && (
+          <Typography.Text type="secondary" className="uw-chat-provider-error-code">
+            业务码 {error.provider_code}
+          </Typography.Text>
+        )}
+      </div>
+      {error.detail !== "" && (
+        <Typography.Text type="secondary" className="uw-chat-provider-error-detail">
+          {error.detail}
+        </Typography.Text>
+      )}
+      <Typography.Text type="secondary" className="uw-chat-provider-error-suggestion">
+        {providerErrorSuggestion(error.suggestion)}
+      </Typography.Text>
+    </div>
+  );
+}
+
 export function TerminalBlockView({ block }: { block: TerminalBlock }) {
+  if (block.provider_error !== undefined) {
+    return <ProviderErrorNotice error={block.provider_error} />;
+  }
   return (
     <Typography.Text type="secondary" className="uw-chat-terminal" role="status" data-reason={block.finished_reason}>
       {block.user_text}
@@ -268,6 +298,7 @@ export function AssistantMessageView({ item, extras, attachmentActions }: {
   const terminalFromMessage = !hasTerminalBlock && item.terminal !== undefined
     ? terminalUserText(item.lifecycle, item.terminal.stop_reason)
     : "";
+  const terminalProviderError = !hasTerminalBlock ? item.terminal?.provider_error : undefined;
   // 活跃 lifecycle 且尚无可见块（发送后占位期）：三点脉冲即时反馈（Item 4，2026-12-01 整改轮）
   const showTyping = running && item.blocks.length === 0;
   const segments = deriveRounds(item.blocks);
@@ -345,7 +376,8 @@ export function AssistantMessageView({ item, extras, attachmentActions }: {
           />
         );
       })}
-      {terminalFromMessage !== "" && (
+      {terminalProviderError !== undefined && <ProviderErrorNotice error={terminalProviderError} />}
+      {terminalProviderError === undefined && terminalFromMessage !== "" && (
         <Typography.Text type="secondary" className="uw-chat-terminal" role="status">
           {terminalFromMessage}
         </Typography.Text>

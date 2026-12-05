@@ -373,18 +373,20 @@
 /* 能力引用标签与 / 浮层（US-CLI-98）：浅色品牌淡染、无背景砖；选择态加描边不只靠颜色。 */
 /* U3/U4：发送框与气泡同一组件同一视觉——单层表面（仅默认图标一层软底砖），
    文字颜色继承上下文（气泡白/输入区主色），资产 logo 直渲无底砖。 */
+/* 比例协调（2026-12-05 R8）：字号继承上下文（气泡/输入区一致），brick、icon、
+   文字与内衬按 em 联动，背景框不相对图标/文字失衡。 */
 .uw-cap-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 1px 4px;
-  margin: 0 2px;
-  border-radius: 6px;
+  gap: 0.3em;
+  padding: 0.08em 0.32em;
+  margin: 0 0.15em;
+  border-radius: 0.42em;
   background: transparent;
   color: inherit;
-  font-size: var(--uw-text-md);
-  line-height: 20px;
-  vertical-align: baseline;
+  font-size: inherit;
+  line-height: 1.45;
+  vertical-align: -0.16em;
   cursor: default;
 }
 .uw-cap-chip:focus-visible {
@@ -403,18 +405,22 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 6px;
+  width: 1.25em;
+  height: 1.25em;
+  border-radius: 0.36em;
   background: var(--uw-hover-brand);
 }
+.uw-cap-chip-brick svg {
+  width: 0.8em;
+  height: 0.8em;
+}
 .uw-cap-chip-icon {
-  width: 14px;
-  height: 14px;
+  width: 0.95em;
+  height: 0.95em;
   object-fit: contain;
 }
 .uw-cap-chip-name {
-  max-width: 180px;
+  max-width: 12em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

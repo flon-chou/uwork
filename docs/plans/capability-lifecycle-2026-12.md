@@ -39,7 +39,7 @@
 | R6 | 导入入口 | 仅能力页「导入」按钮＋Modal（单入口；产物卡快捷不做） |
 | R7 | 确认披露 | 逐项授权要素：连接器命令/args/URL/凭证键逐项；技能名称/描述/入口与资源清单；插件组件绑定清单；不披露正文 |
 | R8 | 第三行登记 | 取消功能·删登记：设计§3.12.1 第三行、specs 旅程 E、glossary 词条、origin 枚举 agent_created、红线分支、错误码、测试、前端徽标连带删除 |
-| R9 | AskUser 一次一题 | 问答卡仅渲染当前索引问题（跨 asks 扁平有序）；右上角左/右细箭头＋「i/N」位置指示切换（边界禁用）＋保留「打断」；答完自动下一题：单选点选项＝选定＋自动前进（末题停留），多选/Other 由本题 footer 主按钮「下一题」确认前进（Other 回车同效），末题 footer＝「提交回答」整包原子提交；导航保留草稿；移除全局底部提交行。**整包原子提交契约不变**（官方协议禁逐问发送） |
+| R9 | AskUser 一次一题 | 问答卡仅渲染当前索引问题（跨 asks 扁平有序）；右上角左/右细箭头＋「i/N」位置指示切换（边界禁用）；答完自动下一题：单选点选项＝选定＋自动前进（末题停留），多选/Other 由本题 footer 主按钮「下一题」确认前进（Other 回车同效），末题 footer＝「提交回答」整包原子提交；导航保留草稿；移除全局底部提交行。**整包原子提交契约不变**（官方协议禁逐问发送）。**追加（用户补充终裁）**：卡面禁直接终止 Agent 的按钮（删 StopOutlined 打断与 onInterrupt）；增「无偏好」次按钮＝整包提交全问 selected=[]/other=null 中止作答，Agent 不终止、按未作答自行判断继续（官方空答合法、内核校验只核 question 集合、output 渲染「未作选择」，零内核改动） |
 | C1 | 解析单源 | 导入解析（zip/目录）单源归内核 custom_staging.parse_import_manifest；_stage_import 与预览端点共消费；主进程仅传输暂存（复制入 cache/），零解析零转换 |
 | C2 | 事实单源 | 执行根冻结＝稳定事实归 instructions；L3 快照删「产物工作目录」行（连带 runtime_snapshot/工厂 execution_root 传参清理），只留权限档/可写根/计费/时间 |
 | C3 | 无补丁断言 | 红验断言干净直接（标记缺席/在场/格式化/不变量），禁字符串手术式断言 |
@@ -151,12 +151,12 @@ SPACE_WORKSPACE_INSTRUCTIONS: Final[str] = """<workspace>你的产物工作目�
 
 ### Task 3Q: 泳道 Q——AskUser 问答卡一次一题与逐题导航
 
-**Files:** renderer/src/pages/chat/AskUserCard.tsx · pages/chat/__tests__/askuser.test.tsx · components/chat-composer.css（仅 uw-askuser 区域，276-376 行段）· components/ui/ChevronIcon.tsx（仅新增 IconChevronLeft 导出，既有导出逐字不动）
+**Files:** renderer/src/pages/chat/AskUserCard.tsx · pages/chat/__tests__/askuser.test.tsx · components/chat-composer.css（仅 uw-askuser 区域，276-376 行段）· components/ui/ChevronIcon.tsx（仅新增 IconChevronLeft 导出，既有导出逐字不动）· pages/Chat.tsx（仅删 AskUserCard 的 onInterrupt 传参行，composer/权限面板打断不动）
 **Interfaces:** Consumes: AskBlock/AskQuestion 载荷不变；Produces: onSubmit 整包载荷同形（tool_call_id＋answers[]，原子一次）；卡内导航/自动前进为纯本地状态
 
-- [ ] **Step 1: 红验**（askuser.test.tsx 定向）① 两问卡初始仅第一问题干在场、第二问缺席；② 右箭头切到第二问、左箭头回第一问且草稿保留；③ 单选点选项自动前进到下一问；④ 多选勾两选项不前进、footer「下一题」前进；⑤ 末题 footer＝「提交回答」且整包 onSubmit 恰一次含两问答案；⑥ 边界箭头禁用（首左/末右）。
+- [ ] **Step 1: 红验**（askuser.test.tsx 定向）① 两问卡初始仅第一问题干在场、第二问缺席；② 右箭头切到第二问、左箭头回第一问且草稿保留；③ 单选点选项自动前进到下一问；④ 多选勾两选项不前进、footer「下一题」前进；⑤ 末题 footer＝「提交回答」且整包 onSubmit 恰一次含两问答案；⑥ 边界箭头禁用（首左/末右）；⑦ 卡面无打断按钮（queryByLabelText 打断当前轮 为 null）；⑧ 「无偏好」点击＝onSubmit 恰一次、全问 selected=[]/other=null。
 - [ ] **Step 2: 跑红** Run: `cd uwork-client/frontend && pnpm test src/renderer/src/pages/chat/__tests__/askuser.test.tsx` Expected: FAIL。
-- [ ] **Step 3: 实现** 扁平问题序＝asks×questions 既有渲染序；currentIndex 状态；head 右侧＝左/右细箭头（IconChevronLeft 新增导出＋IconChevronRight，共享细箭头形制，禁 CSS 旋转与 AntD 实心箭头）＋「i/N」指示＋StopOutlined 打断保留；单选 toggleOption 改为选定＋setCurrentIndex(min(i+1, N-1))（末题停留）；多选/Other 不自动前进，本题 footer 主按钮非末题「下一题」/末题「提交回答」（submit 整包同形）；Other input onKeyDown Enter 同 footer；导航切换不清草稿；移除全局 uw-askuser-actions 底部行（末题 footer 承载提交）；样式仅改 uw-askuser 区域（head 导航组/footer 按钮），禁碰 uw-cap-* 区域（F 无关但同文件他区）。既有「多问整包」用例按新交互重锚（经下一题/箭头前进），禁放宽断言。
+- [ ] **Step 3: 实现** 扁平问题序＝asks×questions 既有渲染序；currentIndex 状态；head 右侧＝左/右细箭头（IconChevronLeft 新增导出＋IconChevronRight，共享细箭头形制，禁 CSS 旋转与 AntD 实心箭头）＋「i/N」指示；**删 StopOutlined 打断按钮与 onInterrupt prop**（Chat.tsx 仅删对应传参行）；**增「无偏好」次按钮**＝整包提交全问 selected=[]/other=null（Agent 不终止）；单选 toggleOption 改为选定＋setCurrentIndex(min(i+1, N-1))（末题停留）；多选/Other 不自动前进，本题 footer 主按钮非末题「下一题」/末题「提交回答」（submit 整包同形）；Other input onKeyDown Enter 同 footer；导航切换不清草稿；移除全局 uw-askuser-actions 底部行（末题 footer 承载提交）；样式仅改 uw-askuser 区域（head 导航组/footer 按钮），禁碰 uw-cap-* 区域（F 无关但同文件他区）。既有「多问整包」用例按新交互重锚（经下一题/箭头前进），禁放宽断言。
 - [ ] **Step 4: 跑绿＋类型** Run: Step 2 命令＋`make client-check` Expected: 绿。
 - [ ] **Step 5: 提交** `git commit -m "feat(client): AskUser 问答卡一次一题与逐题导航自动前进"`
 
@@ -177,7 +177,7 @@ SPACE_WORKSPACE_INSTRUCTIONS: Final[str] = """<workspace>你的产物工作目�
 | K1 | Qoder 新会话＋worktree | installer_core/local_schema/custom_staging/custom_capability/installer_api/custom_api（建）/capability_wiring（import 改指）/test_custom_capability | T0 |
 | K2 | Qoder 新会话＋worktree | space_workspace/prompt_architecture/app.py/test_space_workspace/test_sentinel/test_prompt_architecture | T0 |
 | F | Qoder 新会话＋worktree | frontend main 导入编排/preload/CapabilitiesPage/Modal/labels/queries/capabilities/api.ts（UworkBridge）/App.test.tsx（桥桩）/settings.css/导入测试 | T0 |
-| Q | Qoder 新会话＋worktree | renderer AskUserCard/askuser.test/chat-composer.css（uw-askuser 区域）/ChevronIcon（仅增 IconChevronLeft 导出） | T0 |
+| Q | Qoder 新会话＋worktree | renderer AskUserCard/askuser.test/chat-composer.css（uw-askuser 区域）/ChevronIcon（仅增 IconChevronLeft 导出）/Chat.tsx（仅删 AskUserCard onInterrupt 传参行） | T0 |
 
 K1/K2/F/Q 零文件重叠可并行（app.py 仅 K2 触碰；capability_wiring.py 仅 K1 触碰；renderer api.ts/queries/App.test.tsx/settings.css 仅 F 触碰；chat-composer.css 仅 Q 触碰）；每泳道分阶段 commit；T4 收口。
 

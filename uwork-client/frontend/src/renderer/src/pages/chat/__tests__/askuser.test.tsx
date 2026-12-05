@@ -1,6 +1,9 @@
-/** AskUser 问答链（五轮反馈）：卡面交互＋执行链回执行行＋链级头。
+/** AskUser 问答链（五轮反馈；2026-12-06 R9 一次一题）：卡面交互＋执行链回执行行＋链级头。
 
-- AskUserCard：选项按钮组（multi_select 勾选）＋Other 自由文本＋整包一次提交
+- AskUserCard：一次仅渲染当前一题（跨 ask 块扁平有序），卡头箭头＋「i/N」逐题导航、
+  单选点选项自动前进、本题 footer 主按钮（非末题「下一题」/末题「提交回答」）；
+  footer 次按钮「无偏好」＝整包空答退出；卡面无直接打断入口；
+  选项按钮组（multi_select 勾选）＋Other 自由文本＋整包一次提交
   （官方协议原子校验，不逐问发送）＋submitting 防重；失败回退＝块保持 pending、
   卡恢复可交互（Chat.tsx revertSubmittedToPending 同形制）。
 - HitlReceipt：已决回执（ask answered／permission allowed|rejected）＝链内原位一等只读行，
@@ -32,9 +35,10 @@ const ask = (overrides: Partial<AskBlock> = {}): AskBlock => ({
 });
 
 describe("AskUserCard", () => {
-  it("渲染 header chip＋题干＋选项按钮；单选提交整包一次（onSubmit 恰一次、载荷含 selected）", async () => {
+  it("渲染 header chip＋题干＋选项按钮；卡面无直接打断入口；单选提交整包一次（onSubmit 恰一次、载荷含 selected）", async () => {
     const onSubmit = vi.fn();
-    render(<AskUserCard asks={[ask()]} submitting={false} onSubmit={onSubmit} onInterrupt={vi.fn()} />);
+    render(<AskUserCard asks={[ask()]} submitting={false} onSubmit={onSubmit} />);
+    expect(screen.queryByLabelText(/打断当前轮/)).toBeNull();
     expect(screen.getByText("方案")).toBeInTheDocument();
     expect(screen.getByText("选哪个方案？")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /B/ }));
@@ -47,7 +51,7 @@ describe("AskUserCard", () => {
 
   it("Other 自由文本：未选选项时走 other 字段", () => {
     const onSubmit = vi.fn();
-    render(<AskUserCard asks={[ask()]} submitting={false} onSubmit={onSubmit} onInterrupt={vi.fn()} />);
+    render(<AskUserCard asks={[ask()]} submitting={false} onSubmit={onSubmit} />);
     fireEvent.change(screen.getByLabelText(/其他/), { target: { value: "下个月初" } });
     fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
     expect(onSubmit).toHaveBeenCalledWith([
@@ -55,7 +59,7 @@ describe("AskUserCard", () => {
     ]);
   });
 
-  it("multi_select 勾选两选项；多问整包一次提交", () => {
+  it("multi_select 勾选两选项；多问经「下一题」前进后整包一次提交", () => {
     const onSubmit = vi.fn();
     render(<AskUserCard asks={[ask({
       questions: [
@@ -64,9 +68,10 @@ describe("AskUserCard", () => {
           options: [{ label: "本周", description: "本周内" }, { label: "下周", description: "下周内" }],
           multi_select: false },
       ],
-    })]} submitting={false} onSubmit={onSubmit} onInterrupt={vi.fn()} />);
+    })]} submitting={false} onSubmit={onSubmit} />);
     fireEvent.click(screen.getByRole("button", { name: /A/ }));
     fireEvent.click(screen.getByRole("button", { name: /B/ }));
+    fireEvent.click(screen.getByRole("button", { name: "下一题" }));
     fireEvent.click(screen.getByRole("button", { name: /本周/ }));
     fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
     expect(onSubmit).toHaveBeenCalledTimes(1);
@@ -84,11 +89,129 @@ describe("AskUserCard", () => {
   it("submitting 防重：提交按钮禁用、选项禁交互；失败回退（submitting=false）恢复可交互", () => {
     const onSubmit = vi.fn();
     const { rerender } = render(
-      <AskUserCard asks={[ask()]} submitting onSubmit={onSubmit} onInterrupt={vi.fn()} />,
+      <AskUserCard asks={[ask()]} submitting onSubmit={onSubmit} />,
     );
     expect(screen.getByRole("button", { name: "提交回答" })).toBeDisabled();
-    rerender(<AskUserCard asks={[ask()]} submitting={false} onSubmit={onSubmit} onInterrupt={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "无偏好" })).toBeDisabled();
+    rerender(<AskUserCard asks={[ask()]} submitting={false} onSubmit={onSubmit} />);
     expect(screen.getByRole("button", { name: "提交回答" })).toBeEnabled();
+  });
+});
+
+describe("AskUserCard 一次一题与逐题导航（R9）", () => {
+  const nextQuestion = {
+    question: "何时上线？", header: "时间", context: null,
+    options: [{ label: "本周", description: "本周内" }, { label: "下周", description: "下周内" }],
+    multi_select: false,
+  };
+  const twoQuestions = ask({ questions: [question, nextQuestion] });
+  const multiFirst = ask({ questions: [{ ...question, multi_select: true }, nextQuestion] });
+
+  it("两问卡初始仅第一问题干在场，卡头位置指示 1/2", () => {
+    render(<AskUserCard asks={[twoQuestions]} submitting={false} onSubmit={vi.fn()} />);
+    expect(screen.getByText("选哪个方案？")).toBeInTheDocument();
+    expect(screen.queryByText("何时上线？")).toBeNull();
+    expect(screen.getByText("1/2")).toBeInTheDocument();
+  });
+
+  it("箭头逐题切换且草稿保留：右到第二问、左回第一问仍选中 A", () => {
+    render(<AskUserCard asks={[multiFirst]} submitting={false} onSubmit={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /A/ }));
+    fireEvent.click(screen.getByRole("button", { name: "下一问" }));
+    expect(screen.getByText("何时上线？")).toBeInTheDocument();
+    expect(screen.queryByText("选哪个方案？")).toBeNull();
+    expect(screen.getByText("2/2")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "上一问" }));
+    expect(screen.getByText("选哪个方案？")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /A/ })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("单选点选项＝选定并自动前进；末题停留不越界", () => {
+    const onSubmit = vi.fn();
+    render(<AskUserCard asks={[twoQuestions]} submitting={false} onSubmit={onSubmit} />);
+    fireEvent.click(screen.getByRole("button", { name: /B/ }));
+    expect(screen.getByText("何时上线？")).toBeInTheDocument();
+    expect(screen.queryByText("选哪个方案？")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /本周/ }));
+    expect(screen.getByText("何时上线？")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "提交回答" })).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("多选勾两选项不自动前进；本题 footer「下一题」前进", () => {
+    render(<AskUserCard asks={[multiFirst]} submitting={false} onSubmit={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /A/ }));
+    fireEvent.click(screen.getByRole("button", { name: /B/ }));
+    expect(screen.getByText("选哪个方案？")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /A/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /B/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: "提交回答" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "下一题" }));
+    expect(screen.getByText("何时上线？")).toBeInTheDocument();
+  });
+
+  it("末题 footer＝「提交回答」；整包 onSubmit 恰一次含两问答案", () => {
+    const onSubmit = vi.fn();
+    render(<AskUserCard asks={[twoQuestions]} submitting={false} onSubmit={onSubmit} />);
+    expect(screen.queryByRole("button", { name: "提交回答" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /B/ }));
+    fireEvent.click(screen.getByRole("button", { name: /本周/ }));
+    fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit).toHaveBeenCalledWith([
+      {
+        tool_call_id: "t9",
+        answers: [
+          { question: "选哪个方案？", selected: ["B"], other: null },
+          { question: "何时上线？", selected: ["本周"], other: null },
+        ],
+      },
+    ]);
+  });
+
+  it("「无偏好」整包空答退出：任何进度下可点，两问均 selected=[]、other=null 恰一次提交", () => {
+    const onSubmit = vi.fn();
+    render(<AskUserCard asks={[twoQuestions]} submitting={false} onSubmit={onSubmit} />);
+    fireEvent.click(screen.getByRole("button", { name: /B/ }));
+    expect(screen.getByText("何时上线？")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "无偏好" }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit).toHaveBeenCalledWith([
+      {
+        tool_call_id: "t9",
+        answers: [
+          { question: "选哪个方案？", selected: [], other: null },
+          { question: "何时上线？", selected: [], other: null },
+        ],
+      },
+    ]);
+  });
+
+  it("边界箭头禁用：首题左禁、末题右禁", () => {
+    render(<AskUserCard asks={[twoQuestions]} submitting={false} onSubmit={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "上一问" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "下一问" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "下一问" }));
+    expect(screen.getByRole("button", { name: "上一问" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "下一问" })).toBeDisabled();
+  });
+
+  it("跨 ask 块扁平有序：导航跨块、整包含两个 tool_call_id", () => {
+    const onSubmit = vi.fn();
+    const secondAsk: AskBlock = ask({
+      id: "t10", tool_call_id: "t10",
+      questions: [{ question: "何时上线？", header: "时间", context: null,
+        options: [{ label: "本周", description: "本周内" }], multi_select: false }],
+    });
+    render(<AskUserCard asks={[ask(), secondAsk]} submitting={false} onSubmit={onSubmit} />);
+    fireEvent.click(screen.getByRole("button", { name: /B/ }));
+    expect(screen.getByText("何时上线？")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /本周/ }));
+    fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
+    expect(onSubmit).toHaveBeenCalledWith([
+      { tool_call_id: "t9", answers: [{ question: "选哪个方案？", selected: ["B"], other: null }] },
+      { tool_call_id: "t10", answers: [{ question: "何时上线？", selected: ["本周"], other: null }] },
+    ]);
   });
 });
 

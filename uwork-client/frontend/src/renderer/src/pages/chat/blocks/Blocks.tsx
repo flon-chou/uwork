@@ -78,7 +78,7 @@ export function ProviderErrorNotice({ error }: { error: ProviderError }) {
 }
 
 export function TerminalBlockView({ block }: { block: TerminalBlock }) {
-  if (block.provider_error !== undefined) {
+  if (block.provider_error !== undefined && block.finished_reason === "error") {
     return <ProviderErrorNotice error={block.provider_error} />;
   }
   return (
@@ -298,7 +298,9 @@ export function AssistantMessageView({ item, extras, attachmentActions }: {
   const terminalFromMessage = !hasTerminalBlock && item.terminal !== undefined
     ? terminalUserText(item.lifecycle, item.terminal.stop_reason)
     : "";
-  const terminalProviderError = !hasTerminalBlock ? item.terminal?.provider_error : undefined;
+  const terminalProviderError = !hasTerminalBlock && item.lifecycle === "error"
+    ? item.terminal?.provider_error
+    : undefined;
   // 活跃 lifecycle 且尚无可见块（发送后占位期）：三点脉冲即时反馈（Item 4，2026-12-01 整改轮）
   const showTyping = running && item.blocks.length === 0;
   const segments = deriveRounds(item.blocks);

@@ -19,6 +19,7 @@ import type { MessageInfo, SSEOutput, TransformMessage, XRequestOptions } from "
 import type { StreamEnvelope, StreamEvent } from "../../../../shared/chat-events";
 import type { CapabilityReference, ContentPart, ProviderError } from "../../../../shared/chat-capabilities";
 import type { AttachmentView } from "../../api";
+import { permissionStateFromToolResult } from "./reduce";
 
 /** 消息 schema 版本（设计 §5.2；渲染层自持，ADR-022）。 */
 export const CHAT_MESSAGE_SCHEMA_VERSION = 1;
@@ -540,11 +541,8 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
         });
       }
       // 权限块凭工具结果证据收口（§10.2 applied 必须有结果证据）：同 tool_call_id 的
-      // pending/submitting 块按结果状态终态化，决定随即呈现进执行链、卡片不再滞留
-      const resultState = typeof event.state === "string" ? event.state : "";
-      const settled = resultState === "success"
-        ? "allowed"
-        : resultState === "denied" ? "rejected" : null;
+      // pending/submitting 块结算为终态；映射唯一权威见 reduce.permissionStateFromToolResult
+      const settled = permissionStateFromToolResult(typeof event.state === "string" ? event.state : "");
       if (settled !== null) {
         for (let i = 0; i < blocks.length; i += 1) {
           const block = blocks[i];

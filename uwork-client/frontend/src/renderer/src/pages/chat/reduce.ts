@@ -8,10 +8,10 @@ chat_admission_unknown→error＋billing syncing、awaiting_external_result、TR
 不改领域终态、既有安全 CUSTOM 保留。原始 TOOL_CALL_DELTA/TOOL_RESULT_*_DELTA 与未知
 CUSTOM 只丢弃，不解析原始载荷（renderer 红线）。
 
-【接线说明（fix-f1 2026-12）】本文件未接线：运行时归并在 UWorkChatProvider.mergeEnvelope
-（useActiveChat 调用）；本文件为旧模型，仅 reduce.test.ts 引用；后续二选一：删除并把用例
-迁至运行时，或接线。本轮已把本文件的 lifecycle 参考语义（chat_permission_request→
-awaiting_permission、USER_CONFIRM_RESULT 只转 submitting）补进运行时归并 UWorkChatProvider。
+【接线说明】运行时归并在 UWorkChatProvider.mergeEnvelope（useActiveChat 调用）；本文件的
+权限块结算权威 permissionStateFromToolResult 由运行时归并直接复用，其余归约语义与运行时
+同口径（chat_permission_request→awaiting_permission、USER_CONFIRM_RESULT 按 tool_call_ids
+只转 submitting），测试面对两实现做同态断言防漂移。
 */
 
 import type { StreamEnvelope } from "../../../../shared/chat-events";
@@ -158,8 +158,11 @@ function upsertNotice(blocks: ChatBlock[], replyId: string, name: string, text: 
   return next;
 }
 
-/** 权限决定 applied 证据（§10.2）：工具结果状态 → 权限块终态。 */
-function permissionStateFromToolResult(state: string): string | null {
+/** 权限决定 applied 证据（§10.2）：工具结果状态 → 权限块终态唯一权威实现。
+ *
+ * 运行时归并（UWorkChatProvider）与页面归并共用本函数；error/interrupted 同样是执行证据，
+ * 必须结算权限块，否则块永停 submitting 并在失败回退后以「决定已派发」幽灵卡复活。 */
+export function permissionStateFromToolResult(state: string): string | null {
   if (state === "denied") return "rejected";
   if (state === "interrupted") return "interrupted";
   if (state === "success" || state === "error" || state === "running" || state === "finished") return "allowed";
@@ -346,10 +349,29 @@ export function applyStreamEnvelope(state: ChatState, envelope: StreamEnvelope):
       )) };
     }
     case "USER_CONFIRM_RESULT": {
-      // 广播不等于 applied：只把 pending 转 submitting，等工具结果证据（§10.2）
-      return { ...base, items: patchBlocks(items, replyId, (blocks) => blocks.map((block) => (
-        block.type === "permission" && block.state === "pending" ? { ...block, state: "submitting" } : block
-      ))) };
+      // 广播不等于 applied：只把本次提交的 pending 块（tool_call_ids 匹配）转 submitting，等工具结果
+      // 证据（§10.2）；与运行时归并同口径——同轮仍有待决块保持等待，否则轮回到运行中
+      const idSet = new Set(
+        (Array.isArray(envelope.event.tool_call_ids) ? envelope.event.tool_call_ids : [])
+          .filter((id): id is string => typeof id === "string"),
+      );
+      return { ...base, items: patchItems(items, replyId, (item) => {
+        const flipped = item.blocks.map((block) => (
+          block.type === "permission" && block.state === "pending" && idSet.has(block.tool_call_id)
+            ? { ...block, state: "submitting" }
+            : block
+        ));
+        const stillAwaiting = flipped.some(
+          (block) => block.type === "permission" && block.state === "pending",
+        );
+        return {
+          ...item,
+          blocks: flipped,
+          lifecycle: item.lifecycle === "awaiting_permission" && !stillAwaiting
+            ? "running" as ChatLifecycle
+            : item.lifecycle,
+        };
+      }) };
     }
     case "CUSTOM:chat_awaiting_external": {
       return { ...base, items: patchItems(items, replyId, (item) => ({

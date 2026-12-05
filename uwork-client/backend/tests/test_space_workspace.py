@@ -6,7 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from uwork_kernel.space_workspace import ExecutionWorkspaceManager
+from uwork_kernel.prompt_architecture import runtime_snapshot
+from uwork_kernel.space_workspace import (
+    ExecutionWorkspaceManager,
+    SpaceExecutionWorkspace,
+)
 
 
 async def test_workdir_is_execution_root_and_state_stays_internal(tmp_path: Path) -> None:
@@ -84,6 +88,24 @@ async def test_reset_clears_internal_state_but_keeps_user_root(tmp_path: Path) -
         assert not (account / "agents" / "agent1" / "skills").exists()
     finally:
         await manager.close_all()
+
+
+async def test_session_instructions_true_layout_and_boundary(tmp_path: Path) -> None:
+    workspace = SpaceExecutionWorkspace(
+        workdir=str(tmp_path / "exec"), state_root=str(tmp_path / "state")
+    )
+    text = await workspace.get_instructions()
+    assert "reusable skills" not in text
+    assert str(tmp_path / "exec") in text
+    assert "导入" in text
+    assert workspace._skills_dir.startswith(str(tmp_path / "state"))
+
+
+def test_runtime_snapshot_no_cwd_duplication() -> None:
+    text = runtime_snapshot(
+        permission_mode="default", working_directories=["/x"], billable=True
+    )
+    assert "产物工作目录" not in text
 
 
 async def test_close_evicts_all_execution_roots_of_workspace_id(tmp_path: Path) -> None:

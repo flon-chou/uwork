@@ -1557,9 +1557,6 @@ html[data-uw-font-size="large"] .uw-app-dock {
   justify-content: space-between;
   gap: 8px;
 }
-.uw-monitor-select {
-  min-width: 96px;
-}
 .uw-monitor-zones {
   display: flex;
   flex-direction: column;

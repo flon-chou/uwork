@@ -1,15 +1,13 @@
 // 当前任务监控（US-CLI-71/60；software-design §8.16.4）：唯一聊天状态的只读派生视图。
-// 默认视图＝会话任务整体（聚合全部轮的能力/产物/来源并集与调用时间线，稳定 ID 去重）；
-// 轮选择降为可选下钻，不另订阅 SSE、不建 store。
-import { Empty, Select, Typography } from "antd";
+// 恒为会话任务整体（聚合全部轮的能力/产物/来源并集与调用时间线，稳定 ID 去重），
+// 不提供轮次选择（2026-12-06 走查）；不另订阅 SSE、不建 store。
+import { Empty, Typography } from "antd";
 import { FileCard, Sources } from "@ant-design/x";
 import { FolderOutlined, LinkOutlined } from "@ant-design/icons";
 import type {
   AssembledCapability, CapabilityCall, MonitorResource, MonitorRound, TaskMonitor,
 } from "../../../../shared/chat-capabilities";
 import { CapabilityChip } from "../../components/CapabilityChip";
-
-const AGGREGATE = "__all__";
 
 export interface MonitorCallView {
   round: number;
@@ -210,48 +208,25 @@ function MonitorSections({ monitor, terminal, calls, onOpen }: {
   );
 }
 
-export function TaskMonitorPanel({ rounds, selectedReplyId, onSelect, loading, error, onRetry, onOpen }: {
+export function TaskMonitorPanel({ rounds, loading, error, onRetry, onOpen }: {
   rounds: MonitorRound[];
-  selectedReplyId: string | null;
-  onSelect: (replyId: string | null) => void;
   loading: boolean;
   error: boolean;
   onRetry: () => void;
   onOpen: (resource: MonitorResource) => void;
 }) {
   const aggregate = aggregateMonitors(rounds);
-  const selected = selectedReplyId === null
-    ? null
-    : rounds.find((item) => item.reply_id === selectedReplyId) ?? null;
-  const monitor = selected === null ? aggregate.monitor : selected.monitor;
-  const calls = selected === null
-    ? aggregate.calls
-    : aggregate.calls.filter((call) => {
-        const index = rounds.findIndex((item) => item.reply_id === selected.reply_id);
-        return call.round === index + 1;
-      });
-  const allTerminal = rounds.length > 0
+  const monitor = aggregate.monitor;
+  const calls = aggregate.calls;
+  const terminal = rounds.length > 0
     && rounds.every((item) => ["terminal", "admission_rejected"].includes(item.run_state));
-  const terminal = selected === null ? allTerminal : ["terminal", "admission_rejected"].includes(selected.run_state);
-  const missingNote = selected === null && aggregate.missingRounds > 0
+  const missingNote = aggregate.missingRounds > 0
     ? rounds.length === aggregate.missingRounds ? "历史任务未记录监控" : "部分历史任务未记录监控"
     : null;
   return (
     <aside className="uw-monitor" aria-label="当前任务监控">
       <div className="uw-monitor-head">
         <Typography.Text strong>当前任务</Typography.Text>
-        {rounds.length > 1 && (
-          <Select
-            size="small"
-            className="uw-monitor-select"
-            value={selected === null ? AGGREGATE : selected.reply_id}
-            onChange={(value: string) => onSelect(value === AGGREGATE ? null : value)}
-            options={[
-              { value: AGGREGATE, label: "全部轮次" },
-              ...rounds.map((item, index) => ({ value: item.reply_id, label: `第 ${index + 1} 轮` })),
-            ]}
-          />
-        )}
       </div>
       {loading && <Typography.Text type="secondary" role="status">监控加载中…</Typography.Text>}
       {error && (

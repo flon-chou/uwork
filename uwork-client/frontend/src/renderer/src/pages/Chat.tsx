@@ -137,7 +137,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   const [historyRefs, setHistoryRefs] = useState<CapabilityReference[]>([]);
   const [referencesState, setReferencesState] = useState<"loading" | "error" | "ready">("loading");
   const [monitorOpen, setMonitorOpen] = useState(true);
-  const [selectedReply, setSelectedReply] = useState<string | null>(null);
   const [spaceId, setSpaceId] = useState<string | null>(null);
   const [modelId, setModelId] = useState<string | null>(null);
   const [draftModel, setDraftModel] = useState<string | null>(null);
@@ -317,24 +316,38 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     setResetKey((key) => key + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ownerKey, accountId]);
-  // 受理后才清对应 owner 草稿；明确失败/unknown 保留（占位 error/abort 视为未受理）。
+  // 受理即清（US-CLI-98）：占位回填 reply_id 即官方受理，不等轮结束；明确失败/unknown 保留草稿。
   useEffect(() => {
     const sent = sentRef.current;
-    if (sent === null || chat.isRequesting) return;
-    // S-1：只判本次 cmid 对应占位的终态，历史失败占位不得阻断本次受理清理。
-    const failed = chat.messages.some((info) => (
-      info.message.message_id === `placeholder_${sent.cmid}`
-      && (info.status === "error" || info.status === "abort")
+    if (sent === null) return;
+    const placeholder = chat.messages.find((info) => (
+      info.message.role === "assistant" && info.message.client_message_id === sent.cmid
     ));
+    if (placeholder === undefined) return; // S-1：只判本次 cmid 对应占位
+    const accepted = placeholder.message.reply_id !== undefined && placeholder.message.reply_id !== "";
+    const failed = placeholder.status === "error" || placeholder.status === "abort";
+    if (!accepted && !failed) return; // 受理结果未定：继续等派发或失败终态
     sentRef.current = null;
-    if (failed) return;
+    if (!accepted) return;
     draftMemory.delete(sent.key);
-    if (prevOwnerKeyRef.current === sent.key) {
-      setParts([{ type: "text", text: "" }]);
-      setAttachments([]);
-      setResetKey((key) => key + 1);
-    }
-  }, [chat.isRequesting, chat.messages]);
+    if (prevOwnerKeyRef.current !== sent.key) return;
+    // 迟到受理只清与发送时一致的内容，不覆盖发送后的新输入
+    const current = trimContentParts(partsRef.current);
+    const sameParts = current.length === sent.parts.length && current.every((part, index) => {
+      const other = sent.parts[index];
+      return part.type === "text"
+        ? other.type === "text"
+        : other.type === "capability" && part.capability_id === other.capability_id;
+    });
+    const currentIds = attachmentsRef.current.map((item) => item.attachment_id);
+    const sentIds = sent.attachments.map((item) => item.attachment_id);
+    const sameAttachments = currentIds.length === sentIds.length
+      && currentIds.every((id, index) => id === sentIds[index]);
+    if (!sameParts || contentText(current) !== contentText(sent.parts) || !sameAttachments) return;
+    setParts([{ type: "text", text: "" }]);
+    setAttachments([]);
+    setResetKey((key) => key + 1);
+  }, [chat.messages]);
   // D7：卸载（跨页导航）时保存当前 owner 草稿，回页恢复。
   useEffect(() => () => {
     const snapshot = { parts: partsRef.current, attachments: attachmentsRef.current };
@@ -1110,8 +1123,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
         {monitorOpen && !emptyDraft && (
           <TaskMonitorPanel
             rounds={monitorRounds}
-            selectedReplyId={selectedReply}
-            onSelect={setSelectedReply}
             loading={chat.transport === "reconnecting"}
             error={chat.transport === "offline"}
             onRetry={() => { if (sessionId !== null) void chat.switchTo(sessionId, agentId ?? ""); }}

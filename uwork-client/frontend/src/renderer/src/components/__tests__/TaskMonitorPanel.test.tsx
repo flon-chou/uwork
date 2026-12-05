@@ -24,7 +24,7 @@ const round = (overrides: Partial<MonitorRound["monitor"]> = {}): MonitorRound =
 
 describe("TaskMonitorPanel", () => {
   it("终态已装配未调用：派生「未调用」，不冒充已使用", () => {
-    render(<TaskMonitorPanel rounds={[round()]} selectedReplyId="r-1" onSelect={() => {}}
+    render(<TaskMonitorPanel rounds={[round()]}
       loading={false} error={false} onRetry={() => {}} onOpen={() => {}} />);
     expect(screen.getByText(/未调用/)).toBeInTheDocument();
     expect(screen.queryByText("·已调用")).toBeNull();
@@ -35,7 +35,6 @@ describe("TaskMonitorPanel", () => {
       rounds={[round({
         coverage: [{ tool_call_id: "c1", name: "Bash", reason: "未提供可核验的资料记录" }],
       })]}
-      selectedReplyId="r-1" onSelect={() => {}}
       loading={false} error={false} onRetry={() => {}} onOpen={vi.fn()} />);
     expect(screen.getByText(/未提供可核验的资料记录/)).toBeInTheDocument();
   });
@@ -72,10 +71,11 @@ describe("会话整体聚合（§8.16.4）", () => {
     expect(aggregated.missingRounds).toBe(0);
   });
 
-  it("默认显示会话整体（全部轮次），产物并集可见", () => {
-    render(<TaskMonitorPanel rounds={[first, second]} selectedReplyId={null}
-      onSelect={() => {}} loading={false} error={false} onRetry={() => {}} onOpen={() => {}} />);
-    expect(screen.getByText("全部轮次")).toBeInTheDocument();
+  it("恒为会话整体（无轮次选择），产物并集可见", () => {
+    render(<TaskMonitorPanel rounds={[first, second]}
+      loading={false} error={false} onRetry={() => {}} onOpen={() => {}} />);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByText("全部轮次")).toBeNull();
     expect(screen.getByText("报告")).toBeInTheDocument();  // FileCard 名称按扩展名拆分渲染
     expect(screen.getByText("调用时间线")).toBeInTheDocument();
   });

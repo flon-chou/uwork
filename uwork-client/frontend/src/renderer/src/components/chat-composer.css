@@ -392,6 +392,14 @@
 .uw-cap-chip:focus-visible {
   box-shadow: 0 0 0 2px var(--uw-action-ring);
 }
+/* 发送框词槽 tag 自带灰底＋描边（@ant-design/x slot-tag），与气泡内 chip 形成双层表面、
+   高度被行高压扁；去壳后在输入区与气泡内呈现同一视觉（2026-12-06 走查）。
+   三层类名压过 AntD 运行时注入的 `.ant-sender .ant-sender-slot-tag` 同权规则。 */
+.uw-chat-composer .uw-composer-shell .ant-sender-slot-tag {
+  background: transparent;
+  border: none;
+  padding-inline: 0;
+}
 .uw-composer-shell [contenteditable][data-placeholder]:empty::before {
   content: attr(data-placeholder);
   color: var(--uw-text-quaternary);

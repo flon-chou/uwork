@@ -304,6 +304,7 @@ describe("Chat 会话工作台（新桥）", () => {
     await screen.findByText("历史回答正文");
     expect(screen.queryByRole("img", { name: "运行中" })).toBeNull(); // 空闲不渲染
     const cmid = await sendFirst(stub, "开始");
+    expect(screen.getByRole("textbox").textContent).toBe("开始"); // 未受理前保留草稿
     act(() => {
       stub.emit(envelope("s-chat-1", "st-1", 1, {
         type: "CUSTOM:chat_dispatch_started",
@@ -311,6 +312,8 @@ describe("Chat 会话工作台（新桥）", () => {
       }));
       stub.emit(envelope("s-chat-1", "st-1", 2, { type: "REPLY_START", reply_id: "r1" }));
     });
+    // 受理即清：dispatch_started 回填 reply_id 即清空输入，不等 REPLY_END
+    await waitFor(() => expect(screen.getByRole("textbox").textContent).toBe(""));
     expect(await screen.findByRole("img", { name: "运行中" })).toBeInTheDocument();
     act(() => stub.emit(envelope("s-chat-1", "st-1", 3, {
       type: "REPLY_END", reply_id: "r1", finished_reason: "completed",
@@ -1124,7 +1127,7 @@ describe("修正轮回归（B-1/S-1/S-5）", () => {
       }));
       stub.emit(envelope("s-new", "st-1", 2, { type: "REPLY_END", reply_id: "r2", finished_reason: "completed" }));
     });
-    await waitFor(() => expect(screen.getByRole("textbox")).toHaveTextContent(""));
+    await waitFor(() => expect(screen.getByRole("textbox").textContent).toBe(""));
   });
 });
 

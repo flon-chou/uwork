@@ -1,49 +1,46 @@
-/** 权限卡（聊天窗口重设计 §10.5；2026-12-01 整改轮改版为逐请求独立卡）。
+/** 权限卡（聊天窗口重设计 §10.5；2026-12-06 权限契约整改改为逐卡独立提交）。
 
-- 同一 reply 的多个 ASKING 请求各渲染一张独立卡：标题、风险/范围、脱敏摘要、两键
-  「拒绝」「允许一次」（允许一次为红色主按钮）；hard deny（state=denied）只读展示「策略已拒绝」；
-- 逐卡点击只记本地决定；**全部卡决定完成后一次 onSubmit(整包 decisions)**——官方 resume
-  协议整包原子校验，严禁逐卡部分集合发送（409）；
-- 面板头部保留权威 expires_at（存在时）与「打断」入口；submitting 防重；新请求集合重置本地决定；
+- 同一 reply 的多个 ASKING 请求各渲染一张独立卡：标题、风险/范围、脱敏摘要、「拒绝」
+  「允许一次」（红色主按钮）；携官方建议规则时增「总是允许」（规则沉淀由官方引擎承担）；
+  hard deny（state=denied）只读展示「策略已拒绝」；
+- 单卡决定即独立 onSubmit（单元素 decisions）：官方部分确认合法（只拒多余 id），未提交的
+  ASKING 由官方再挂起、其余卡保持可操作；单卡在途锁只防本卡重复点击；
+- 面板头部保留权威 expires_at（存在时）与「打断」入口；新请求集合到达不重置在途锁；
 - 输入中不抢焦点：仅空闲时聚焦首个决策按钮；原始工具名/长输入不出 renderer（安全摘要直用投影字段）。
 */
 
 import { useEffect, useRef, useState } from "react";
 import { Button, Typography } from "antd";
 import { StopOutlined } from "@ant-design/icons";
-import type { PermissionBlock } from "./UWorkChatProvider";
+import type { PermissionBlock, SuggestedPermissionRule } from "./UWorkChatProvider";
 import type { PermissionDecisionInput } from "./model";
+
+/** 权限决定（内核 PermissionDecisionInput 同形；rules 仅「总是允许」携带，
+ * 每项为官方 PermissionRule 四字段——内核直入 ConfirmResult.rules 不再造数）。 */
+export interface PermissionDecision extends PermissionDecisionInput {
+  rules?: SuggestedPermissionRule[];
+}
 
 export interface PermissionCardProps {
   /** 同一 reply 的权限请求块（调用方过滤出 pending/submitting/denied）。 */
   blocks: PermissionBlock[];
-  /** 提交进行中（resume 已派发，防重复）。 */
-  submitting?: boolean;
-  onSubmit: (decisions: PermissionDecisionInput[]) => Promise<void> | void;
+  onSubmit: (decisions: PermissionDecision[]) => Promise<void> | void;
   onInterrupt?: () => void;
 }
 
-export function PermissionCard({ blocks, submitting = false, onSubmit, onInterrupt }: PermissionCardProps) {
+export function PermissionCard({ blocks, onSubmit, onInterrupt }: PermissionCardProps) {
   const pending = blocks.filter((block) => (
     block.state === "pending" || block.state === "submitting" || block.state === "denied"
   ));
-  const awaiting = pending.filter((block) => block.state === "pending");
-  // 请求集合变化（同轮补发新请求/上一组收口）即重置本地决定与提交锁
-  const requestKey = pending.map((block) => block.permission_request_id).join(",");
-  const [decisions, setDecisions] = useState<Record<string, boolean>>({});
-  const [fired, setFired] = useState(false);
+  /** 单卡在途锁（tool_call_id → 提交未结算）：只锁本卡，其余卡不等整包。 */
+  const [inFlight, setInFlight] = useState<Record<string, boolean>>({});
   const rootRef = useRef<HTMLElement | null>(null);
   const idleFocusTimer = useRef<number | null>(null);
-
-  useEffect(() => {
-    setDecisions({});
-    setFired(false);
-  }, [requestKey]);
 
   // 空闲时聚焦首个决策按钮（hard deny 卡无按钮，DOM 查询天然跳过；复审 P2-1）；
   // 输入中不抢焦点（document.activeElement 在输入类元素/组合输入时不聚焦）
   useEffect(() => {
-    if (pending.length === 0 || submitting) return;
+    if (pending.length === 0) return;
     idleFocusTimer.current = window.setTimeout(() => {
       const active = document.activeElement;
       const busy = active instanceof HTMLElement
@@ -53,22 +50,25 @@ export function PermissionCard({ blocks, submitting = false, onSubmit, onInterru
     return () => {
       if (idleFocusTimer.current !== null) clearTimeout(idleFocusTimer.current);
     };
-  }, [pending.length, submitting]);
+  }, [pending.length]);
 
   const expiresAt = pending.find((block) => block.expires_at !== null)?.expires_at ?? null;
 
-  const decide = (block: PermissionBlock, confirmed: boolean): void => {
-    if (submitting || fired) return;
-    const next = { ...decisions, [block.tool_call_id]: confirmed };
-    setDecisions(next);
-    if (!awaiting.every((item) => typeof next[item.tool_call_id] === "boolean")) return;
-    // 全部卡决定完成：整包一次 resume（官方原子校验；逐卡部分集合会 409）
-    setFired(true);
-    void Promise.resolve(onSubmit(awaiting.map((item) => ({
-      tool_call_id: item.tool_call_id,
-      request_digest: item.request_digest,
-      confirmed: next[item.tool_call_id] === true,
-    })))).finally(() => setFired(false));
+  const decide = (block: PermissionBlock, confirmed: boolean, rules?: SuggestedPermissionRule[]): void => {
+    if (block.state !== "pending" || inFlight[block.tool_call_id] === true) return;
+    setInFlight((prev) => ({ ...prev, [block.tool_call_id]: true }));
+    void Promise.resolve(onSubmit([{
+      tool_call_id: block.tool_call_id,
+      request_digest: block.request_digest,
+      confirmed,
+      ...(rules !== undefined && rules.length > 0 ? { rules } : {}),
+    }])).catch(() => undefined).finally(() => {
+      setInFlight((prev) => {
+        const next = { ...prev };
+        delete next[block.tool_call_id];
+        return next;
+      });
+    });
   };
 
   if (pending.length === 0) return null;
@@ -90,8 +90,7 @@ export function PermissionCard({ blocks, submitting = false, onSubmit, onInterru
       </div>
       <div className="uw-permission-cards">
         {pending.map((block) => {
-          const decided = decisions[block.tool_call_id];
-          const readOnly = submitting || block.state === "submitting" || fired;
+          const readOnly = block.state === "submitting" || inFlight[block.tool_call_id] === true;
           return (
             <article key={block.permission_request_id} className="uw-permission-item"
               data-state={block.state} aria-label={`权限请求 ${block.title !== "" ? block.title : "工具请求"}`}>
@@ -113,18 +112,27 @@ export function PermissionCard({ blocks, submitting = false, onSubmit, onInterru
                 <div className="uw-permission-actions">
                   <Button
                     size="small"
-                    className={`uw-permission-reject${decided === false ? " is-selected" : ""}`}
-                    aria-pressed={decided === false ? true : undefined}
+                    className="uw-permission-reject"
                     aria-label={`拒绝 ${block.title}`}
                     onClick={() => decide(block, false)}
                   >
                     拒绝
                   </Button>
+                  {block.suggested_rules !== undefined && block.suggested_rules.length > 0 && (
+                    // 「总是允许」沉淀官方建议规则（会话级 PermissionEngine 持久），同类调用不再询问
+                    <Button
+                      size="small"
+                      className="uw-permission-always"
+                      aria-label={`总是允许 ${block.title}`}
+                      onClick={() => decide(block, true, block.suggested_rules)}
+                    >
+                      总是允许
+                    </Button>
+                  )}
                   <Button
                     size="small"
                     type="primary"
                     className="uw-permission-allow"
-                    aria-pressed={decided === true ? true : undefined}
                     aria-label={`允许一次 ${block.title}`}
                     onClick={() => decide(block, true)}
                   >

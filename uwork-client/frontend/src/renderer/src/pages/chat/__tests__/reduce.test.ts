@@ -5,7 +5,9 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { normalizeStreamEvent, type StreamEnvelope } from "../../../../../shared/chat-events";
-import { initialChatState, applyStreamEnvelope } from "../reduce";
+import { initialChatState, applyStreamEnvelope, permissionStateFromToolResult } from "../reduce";
+import { applyMessageEnvelope } from "../UWorkChatProvider";
+import type { ChatMessage } from "../UWorkChatProvider";
 
 function envelope(streamId: string, seq: number, type: string): StreamEnvelope {
   return { stream_id: streamId, seq, event_id: `e-${streamId}-${seq}`, session_id: "s-1", event: { type } as StreamEnvelope["event"] };
@@ -37,7 +39,7 @@ describe("块归并不变量（计划 Step1 红测形状）", () => {
       },
     }));
     const broadcast = applyStreamEnvelope(pending, withEvent("s1", 2, {
-      type: "USER_CONFIRM_RESULT", reply_id: "r1",
+      type: "USER_CONFIRM_RESULT", reply_id: "r1", tool_call_ids: ["t1"],
     }));
     const applied = applyStreamEnvelope(broadcast, withEvent("s1", 3, {
       type: "CUSTOM:chat_tool_result_summary", reply_id: "r1",
@@ -46,6 +48,74 @@ describe("块归并不变量（计划 Step1 红测形状）", () => {
 
     expect(broadcast.items[0].blocks.find((block) => block.type === "permission")?.state).toBe("submitting");
     expect(applied.items[0].blocks.find((block) => block.type === "permission")?.state).toBe("allowed");
+  });
+});
+
+describe("权限块结算单一权威（D5）", () => {
+  it("工具结果状态映射唯一实现：error/interrupted 必结算，未知状态不结算", () => {
+    expect(permissionStateFromToolResult("success")).toBe("allowed");
+    expect(permissionStateFromToolResult("error")).toBe("allowed");
+    expect(permissionStateFromToolResult("running")).toBe("allowed");
+    expect(permissionStateFromToolResult("finished")).toBe("allowed");
+    expect(permissionStateFromToolResult("denied")).toBe("rejected");
+    expect(permissionStateFromToolResult("interrupted")).toBe("interrupted");
+    expect(permissionStateFromToolResult("unknown_state")).toBeNull();
+    expect(permissionStateFromToolResult("")).toBeNull();
+  });
+
+  it("Provider 与 reduce 对同一事件序列产出同态权限块", () => {
+    const permissionStateOf = (blocks: Array<{ type: string; state?: string }>): string => {
+      const block = blocks.find((item) => item.type === "permission");
+      return block?.state ?? "";
+    };
+    const events: StreamEnvelope["event"][] = [
+      { type: "CUSTOM:chat_permission_request", reply_id: "r1", permission_request_id: "p1",
+        tool_call_id: "t1", request_digest: "d1", title: "读取文件" },
+      { type: "USER_CONFIRM_RESULT", reply_id: "r1", tool_call_ids: ["t1"] },
+      { type: "CUSTOM:chat_tool_result_summary", reply_id: "r1", tool_call_id: "t1", state: "error" },
+    ];
+    let reduceState = initialChatState;
+    events.forEach((event, index) => {
+      reduceState = applyStreamEnvelope(reduceState, withEvent("s1", index + 1, event));
+    });
+    const reduced = reduceState.items[0];
+    expect(permissionStateOf(reduced?.blocks ?? [])).toBe("allowed");
+
+    let providerMessage: ChatMessage = {
+      schema_version: 1, message_id: "r1", reply_id: "r1", role: "assistant",
+      lifecycle: "running", blocks: [], transport: "connected",
+    };
+    events.forEach((event, index) => {
+      providerMessage = applyMessageEnvelope(providerMessage, withEvent("s1", index + 1, event));
+    });
+    expect(permissionStateOf(providerMessage.blocks)).toBe(permissionStateOf(reduced?.blocks ?? []));
+    expect(providerMessage.lifecycle).toBe(reduced?.lifecycle);
+  });
+
+  it("USER_CONFIRM_RESULT 只按 tool_call_ids 精确翻转 pending→submitting，未提交块保持可操作", () => {
+    const two = applyStreamEnvelope(
+      applyStreamEnvelope(initialChatState, withEvent("s1", 1, {
+        type: "CUSTOM:chat_permission_request", reply_id: "r1",
+        value: { permission_request_id: "p1", tool_call_id: "t1", request_digest: "d1" },
+      })),
+      withEvent("s1", 2, {
+        type: "CUSTOM:chat_permission_request", reply_id: "r1",
+        value: { permission_request_id: "p2", tool_call_id: "t2", request_digest: "d2" },
+      }),
+    );
+    const flipped = applyStreamEnvelope(two, withEvent("s1", 3, {
+      type: "USER_CONFIRM_RESULT", reply_id: "r1", tool_call_ids: ["t1"],
+    }));
+    const states = flipped.items[0].blocks
+      .filter((block) => block.type === "permission")
+      .map((block) => (block.type === "permission" ? [block.tool_call_id, block.state] : []));
+    expect(states).toEqual([["t1", "submitting"], ["t2", "pending"]]);
+    // 仍有待决块：轮保持等待用户（与运行时归并同口径）
+    expect(flipped.items[0].lifecycle).toBe("awaiting_permission");
+    const allSubmitted = applyStreamEnvelope(flipped, withEvent("s1", 4, {
+      type: "USER_CONFIRM_RESULT", reply_id: "r1", tool_call_ids: ["t2"],
+    }));
+    expect(allSubmitted.items[0].lifecycle).toBe("running");
   });
 });
 
@@ -115,7 +185,9 @@ describe("HITL 与流控语义", () => {
       type: "CUSTOM:chat_permission_request", reply_id: "r1",
       value: { permission_request_id: "p1", tool_call_id: "t1", request_digest: "d1" },
     }));
-    const submitted = applyStreamEnvelope(pending, withEvent("s1", 2, { type: "USER_CONFIRM_RESULT", reply_id: "r1" }));
+    const submitted = applyStreamEnvelope(pending, withEvent("s1", 2, {
+      type: "USER_CONFIRM_RESULT", reply_id: "r1", tool_call_ids: ["t1"],
+    }));
     const denied = applyStreamEnvelope(submitted, withEvent("s1", 3, {
       type: "CUSTOM:chat_tool_result_summary", reply_id: "r1",
       value: { tool_call_id: "t1", state: "denied", summary: "已拒绝" },

@@ -19,6 +19,7 @@ import type { MessageInfo, SSEOutput, TransformMessage, XRequestOptions } from "
 import type { StreamEnvelope, StreamEvent } from "../../../../shared/chat-events";
 import type { CapabilityReference, ContentPart, ProviderError } from "../../../../shared/chat-capabilities";
 import type { AttachmentView } from "../../api";
+import { permissionStateFromToolResult } from "./reduce";
 
 /** 消息 schema 版本（设计 §5.2；渲染层自持，ADR-022）。 */
 export const CHAT_MESSAGE_SCHEMA_VERSION = 1;
@@ -57,6 +58,15 @@ export interface ToolBlock {
   result_text?: string;
 }
 
+/** 官方建议权限规则安全子集＝官方 PermissionRule 四字段（main 投影白名单；source 为规则
+ * 来源标签随规则原样回传，扩展键不进 renderer；匹配与持久由官方会话级 PermissionEngine 承担）。 */
+export interface SuggestedPermissionRule {
+  tool_name: string;
+  rule_content: string | null;
+  behavior: string;
+  source: string;
+}
+
 export interface PermissionBlock {
   type: "permission";
   id: string;
@@ -69,6 +79,8 @@ export interface PermissionBlock {
   request_digest: string;
   state: string;
   expires_at: string | null;
+  /** 「总是允许」可选规则；无建议规则时缺省（快照/历史块不带）。 */
+  suggested_rules?: SuggestedPermissionRule[];
 }
 
 /** AskUser 问答选项（官方 AskUserParams 安全子集；preview 不进 renderer，五轮反馈 §5.4）。 */
@@ -408,6 +420,26 @@ function providerErrorOf(event: StreamEvent): ProviderError | null {
   };
 }
 
+/** 权限块建议规则安全子集（main 已按官方四字段白名单投影；渲染侧按类型再防一道，
+ * 缺 source 的项视同非法丢弃——回传必须是完整官方规则）。 */
+function suggestedRulesOf(event: StreamEvent): SuggestedPermissionRule[] {
+  if (!Array.isArray(event.suggested_rules)) return [];
+  return event.suggested_rules.flatMap((item) => {
+    if (typeof item !== "object" || item === null) return [];
+    const record = item as Record<string, unknown>;
+    const toolName = typeof record.tool_name === "string" ? record.tool_name : "";
+    const behavior = typeof record.behavior === "string" ? record.behavior : "";
+    const source = typeof record.source === "string" ? record.source : "";
+    if (toolName === "" || behavior === "" || source === "") return [];
+    return [{
+      tool_name: toolName,
+      rule_content: typeof record.rule_content === "string" ? record.rule_content : null,
+      behavior,
+      source,
+    }];
+  });
+}
+
 /** 终态 finished_reason → 消息 lifecycle（官方四终态；R-16 无 partial_round）。 */
 function lifecycleOfFinished(reason: string | undefined): string {
   switch (reason) {
@@ -540,11 +572,8 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
         });
       }
       // 权限块凭工具结果证据收口（§10.2 applied 必须有结果证据）：同 tool_call_id 的
-      // pending/submitting 块按结果状态终态化，决定随即呈现进执行链、卡片不再滞留
-      const resultState = typeof event.state === "string" ? event.state : "";
-      const settled = resultState === "success"
-        ? "allowed"
-        : resultState === "denied" ? "rejected" : null;
+      // pending/submitting 块结算为终态；映射唯一权威见 reduce.permissionStateFromToolResult
+      const settled = permissionStateFromToolResult(typeof event.state === "string" ? event.state : "");
       if (settled !== null) {
         for (let i = 0; i < blocks.length; i += 1) {
           const block = blocks[i];
@@ -560,6 +589,7 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
       const requestId = typeof event.permission_request_id === "string" ? event.permission_request_id : "";
       if (requestId === "") break;
       const index = blockIndexOf(blocks, (b) => b.type === "permission" && b.permission_request_id === requestId);
+      const suggestedRules = suggestedRulesOf(event);
       const block: PermissionBlock = {
         type: "permission",
         id: requestId,
@@ -572,6 +602,7 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
         request_digest: typeof event.request_digest === "string" ? event.request_digest : "",
         state: typeof event.state === "string" ? event.state : "pending",
         expires_at: typeof event.expires_at === "string" ? event.expires_at : null,
+        ...(suggestedRules.length > 0 ? { suggested_rules: suggestedRules } : {}),
       };
       if (index === -1) blocks.push(block);
       else blocks[index] = block;

@@ -195,7 +195,10 @@ function pickSafeFields(raw: StreamEvent): StreamEvent {
   return safe;
 }
 
-function toolCallOf(raw: unknown): { id: string; name: string; input: string; state?: string } | null {
+function toolCallOf(raw: unknown): {
+  id: string; name: string; input: string; state?: string;
+  suggestedRules: Array<{ tool_name: string; rule_content: string | null; behavior: string; source: string }>;
+} | null {
   if (typeof raw !== "object" || raw === null) return null;
   const record = raw as Record<string, unknown>;
   const id = typeof record.id === "string" ? record.id : "";
@@ -205,7 +208,32 @@ function toolCallOf(raw: unknown): { id: string; name: string; input: string; st
     name: typeof record.name === "string" ? record.name : "",
     input: typeof record.input === "string" ? record.input : "",
     state: typeof record.state === "string" ? record.state : undefined,
+    suggestedRules: suggestedRulesOf(record.suggested_rules),
   };
+}
+
+/** 官方 suggested_rules 安全子集（D4）：留官方 PermissionRule 四字段
+ * tool_name/rule_content/behavior/source（source 为规则来源标签，安全 provenance，随规则
+ * 原样回传——内核按官方边界校验、不臆造字段）；其余扩展键剥除，非法项丢弃
+ * （匹配与持久语义由官方 PermissionEngine 承担）。 */
+function suggestedRulesOf(raw: unknown): Array<{
+  tool_name: string; rule_content: string | null; behavior: string; source: string;
+}> {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item) => {
+    if (typeof item !== "object" || item === null) return [];
+    const record = item as Record<string, unknown>;
+    const toolName = typeof record.tool_name === "string" ? record.tool_name : "";
+    const behavior = typeof record.behavior === "string" ? record.behavior : "";
+    const source = typeof record.source === "string" ? record.source : "";
+    if (toolName === "" || behavior === "" || source === "") return [];
+    return [{
+      tool_name: toolName,
+      rule_content: typeof record.rule_content === "string" ? record.rule_content : null,
+      behavior,
+      source,
+    }];
+  });
 }
 
 function customEvent(name: string, extra: Record<string, unknown>): StreamEvent {
@@ -340,6 +368,8 @@ export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): 
         // 原样透传会让权限卡状态过滤永不命中，live 路径卡片不显示）
         state: "pending",
         expires_at: null,
+        // 「总是允许」规则通道：建议规则安全子集随卡下发；无规则不产字段（卡面维持两键）
+        ...(call.suggestedRules.length > 0 ? { suggested_rules: call.suggestedRules } : {}),
       }));
     }
     return events;

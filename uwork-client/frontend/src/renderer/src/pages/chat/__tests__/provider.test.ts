@@ -35,39 +35,31 @@ const DISPATCH_EVENT = {
 } as const;
 
 describe("UWorkChatProvider", () => {
-  it("工具结果证据收口权限块：success→allowed、denied→rejected（四轮反馈：决定呈现进执行链）", () => {
+  it("工具结果按单一权威结算权限块：error/interrupted 也必结算（防幽灵卡）", () => {
     const permission = (state: string) => ({
       type: "permission" as const, id: "p1", tool_call_id: "t1", permission_request_id: "p1",
       title: "读取文件", summary: "读取", risk: "低", scope: "本次",
       request_digest: "d1", state, expires_at: null,
     });
-    const base = {
+    const settle = (resultState: string, blockState = "submitting") => applyMessageEnvelope({
       schema_version: 1, message_id: "r-1", reply_id: "r-1", role: "assistant" as const,
-      lifecycle: "awaiting_permission", blocks: [permission("submitting")],
+      lifecycle: "awaiting_permission", blocks: [permission(blockState)],
       transport: "connected" as const,
-    };
-    const allowed = applyMessageEnvelope(base, envelope(1, {
+    }, envelope(1, {
       type: "CUSTOM:chat_tool_result_summary", reply_id: "r-1", tool_call_id: "t1",
-      state: "success", summary: "工具执行成功", result_text: "ok",
+      state: resultState, summary: "工具结果",
     }));
-    expect((allowed.blocks[0] as { state: string }).state).toBe("allowed");
-    const rejected = applyMessageEnvelope(
-      { ...base, blocks: [permission("pending")] },
-      envelope(2, {
-        type: "CUSTOM:chat_tool_result_summary", reply_id: "r-1", tool_call_id: "t1",
-        state: "denied", summary: "工具被拒绝执行",
-      }),
-    );
-    expect((rejected.blocks[0] as { state: string }).state).toBe("rejected");
-    // 其他结果状态（running/error）不收口，卡片过滤面不受影响
-    const untouched = applyMessageEnvelope(
-      { ...base, blocks: [permission("submitting")] },
-      envelope(3, {
-        type: "CUSTOM:chat_tool_result_summary", reply_id: "r-1", tool_call_id: "t1",
-        state: "error", summary: "工具执行失败",
-      }),
-    );
-    expect((untouched.blocks[0] as { state: string }).state).toBe("submitting");
+    const stateOf = (message: ChatMessage): string => (message.blocks[0] as { state: string }).state;
+    // success/error/running/finished 都是执行证据（工具已进入执行），权限块终态一律 allowed；
+    // interrupted 是轮级打断，denied 是策略拒绝
+    expect(stateOf(settle("success"))).toBe("allowed");
+    expect(stateOf(settle("error"))).toBe("allowed");
+    expect(stateOf(settle("running"))).toBe("allowed");
+    expect(stateOf(settle("finished"))).toBe("allowed");
+    expect(stateOf(settle("interrupted"))).toBe("interrupted");
+    expect(stateOf(settle("denied", "pending"))).toBe("rejected");
+    // 契约外状态不结算：卡片保持原态等待证据
+    expect(stateOf(settle("unknown_state"))).toBe("submitting");
   });
 
   it("placeholder merges dispatch start instead of creating a second bubble", () => {
@@ -267,5 +259,49 @@ describe("AskUser ask 块归并（五轮反馈）", () => {
     const message = state.messages[0]?.message;
     expect(message?.lifecycle).toBe("awaiting_external_result");
     expect(message?.blocks.some((block) => block.type === "ask")).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 总是允许：权限请求块透传官方建议规则安全子集（D4）
+// ---------------------------------------------------------------------------
+
+describe("权限块 suggested_rules", () => {
+  function permissionRequestWith(rules: unknown): ChatStreamState {
+    let state = emptyStreamState();
+    state = applyStreamEnvelope(state, envelope(1, { type: "REPLY_START", reply_id: "r-9" }));
+    return applyStreamEnvelope(state, envelope(2, {
+      type: "CUSTOM:chat_permission_request", reply_id: "r-9",
+      permission_request_id: "p1", tool_call_id: "t1", request_digest: "d1", title: "读取文件",
+      suggested_rules: rules,
+    }));
+  }
+
+  it("保留官方四字段 {tool_name, rule_content, behavior, source}，非法项丢弃、扩展键剥除", () => {
+    const state = permissionRequestWith([
+      { tool_name: "Read", rule_content: "/w/**", behavior: "allow", source: "suggested" },
+      { tool_name: "Read", rule_content: null, behavior: "allow", source: "suggested" },
+      { tool_name: "Read", rule_content: "/w/**", behavior: "allow" }, // 缺 source：非法
+      { tool_name: "", behavior: "allow", source: "suggested" }, // 缺 tool_name：非法
+      { tool_name: "Bash", rule_content: "npm", behavior: "", source: "suggested" }, // 缺 behavior：非法
+      { tool_name: "Read", rule_content: "/w/**", behavior: "allow", source: "suggested", extra: "x" },
+      "junk",
+    ]);
+    const block = state.messages[0]?.message.blocks.find((item) => item.type === "permission");
+    expect(block).toMatchObject({
+      suggested_rules: [
+        { tool_name: "Read", rule_content: "/w/**", behavior: "allow", source: "suggested" },
+        { tool_name: "Read", rule_content: null, behavior: "allow", source: "suggested" },
+        { tool_name: "Read", rule_content: "/w/**", behavior: "allow", source: "suggested" },
+      ],
+    });
+    expect(JSON.stringify(block)).not.toContain('"extra"');
+  });
+
+  it("无建议规则时块不带该字段（卡面维持两键）", () => {
+    const state = permissionRequestWith(undefined);
+    const block = state.messages[0]?.message.blocks.find((item) => item.type === "permission");
+    expect(block).toBeDefined();
+    expect(block).not.toHaveProperty("suggested_rules");
   });
 });

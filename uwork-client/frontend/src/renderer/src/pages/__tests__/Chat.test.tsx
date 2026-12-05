@@ -402,7 +402,7 @@ describe("Chat 会话工作台（新桥）", () => {
     expect(screen.getAllByRole("button", { name: "打断当前轮" }).length).toBeGreaterThanOrEqual(1);
   });
 
-  it("权限卡一次提交调用 chat.resume（全部决定后整包自动提交）", async () => {
+  it("权限卡单卡决定即调用 chat.resume（单元素 decisions）", async () => {
     const stub = stubChat({
       snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
       send: sessionEchoSend(),
@@ -421,7 +421,7 @@ describe("Chat 会话工作台（新桥）", () => {
         title: "读取文件", summary: "读取附件", risk: "低", scope: "本次",
       }));
     });
-    // 逐卡点击即记本地决定；全部决定完成后一次 resume（无独立「提交决定」按钮）
+    // 单卡决定即独立 resume（无独立「提交决定」按钮）
     fireEvent.click(await screen.findByRole("button", { name: /允许一次/ }));
     await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
     expect(stub.chat.resume).toHaveBeenCalledWith({
@@ -433,7 +433,7 @@ describe("Chat 会话工作台（新桥）", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "权限确认" })).toBeNull());
   });
 
-  it("同轮两条待决请求：逐卡决定后一次整包 resume（不逐卡发送部分集合）", async () => {
+  it("同轮两条待决请求：逐卡决定即各自独立 resume（不整包等待）", async () => {
     const stub = stubChat({
       snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
       send: sessionEchoSend(),
@@ -457,17 +457,61 @@ describe("Chat 会话工作台（新桥）", () => {
         title: "写入结果", summary: "写入", risk: "中", scope: "本次",
       }));
     });
+    // 第一张卡决定即提交（官方部分确认合法：只拒多余 id，未提交 ASKING 由官方再挂起）
     fireEvent.click(await screen.findByRole("button", { name: /允许一次 读取文件/ }));
-    await act(async () => {});
-    expect(stub.chat.resume).not.toHaveBeenCalled(); // 未全部决定：不发部分集合（否则 409）
-    fireEvent.click(screen.getByRole("button", { name: /拒绝 写入结果/ }));
     await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
-    expect(stub.chat.resume).toHaveBeenCalledWith(expect.objectContaining({
-      decisions: [
-        { tool_call_id: "t1", request_digest: "d1", confirmed: true },
-        { tool_call_id: "t2", request_digest: "d2", confirmed: false },
-      ],
+    expect(stub.chat.resume).toHaveBeenNthCalledWith(1, {
+      session_id: "s-chat-1", agent_id: "agent-1", reply_id: "r1",
+      decisions: [{ tool_call_id: "t1", request_digest: "d1", confirmed: true }],
+    });
+    // 第二张卡不受第一张在途影响，仍可独立决定
+    fireEvent.click(await screen.findByRole("button", { name: /拒绝 写入结果/ }));
+    await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(2));
+    expect(stub.chat.resume).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      decisions: [{ tool_call_id: "t2", request_digest: "d2", confirmed: false }],
     }));
+    // 两张卡均已受理：卡组退场
+    await waitFor(() => expect(screen.queryByRole("region", { name: "权限确认" })).toBeNull());
+  });
+
+  it("失败回退按请求精确作用：已提交卡不因后续失败复活（防幽灵卡）", async () => {
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
+      send: sessionEchoSend(),
+    });
+    stub.chat.resume
+      .mockResolvedValueOnce({ status: 200, body: { status: "dispatched", reply_id: "r1" } })
+      .mockResolvedValueOnce({ status: 200, body: { status: "admission_unknown", reply_id: "r1", code: "CHAT_ADMISSION_UNKNOWN" } });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
+    const cmid = await sendFirst(stub, "读并写");
+    act(() => {
+      stub.emit(envelope("s-chat-1", "st-1", 1, {
+        type: "CUSTOM:chat_dispatch_started",
+        value: { client_message_id: cmid, reply_id: "r1" },
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 2, {
+        type: "CUSTOM:chat_permission_request", reply_id: "r1",
+        permission_request_id: "p1", tool_call_id: "t1", request_digest: "d1",
+        title: "读取文件", summary: "读取", risk: "低", scope: "本次",
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 3, {
+        type: "CUSTOM:chat_permission_request", reply_id: "r1",
+        permission_request_id: "p2", tool_call_id: "t2", request_digest: "d2",
+        title: "写入结果", summary: "写入", risk: "中", scope: "本次",
+      }));
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /允许一次 读取文件/ }));
+    await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
+    // 第一张卡受理后立即退场
+    await waitFor(() => expect(screen.queryByText("读取文件")).toBeNull());
+    fireEvent.click(await screen.findByRole("button", { name: /拒绝 写入结果/ }));
+    await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(2));
+    // 第二次失败只回退本次决定的请求：第一张卡不得以「幽灵」形态复活
+    expect(await screen.findByText(/云端暂不可达/)).toBeInTheDocument();
+    expect(screen.queryByText("读取文件")).toBeNull();
+    const item = screen.getByText("写入结果").closest("article") as HTMLElement;
+    expect(within(item).getByRole("button", { name: /拒绝 写入结果/ })).toBeEnabled();
   });
 
   it("用户消息有复制/重新编辑，助手消息无操作按钮", async () => {
@@ -940,24 +984,23 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
     expect(statusLabel()).not.toBe("运行中");
   });
 
-  it("C-1：resume 体态 conflict 时卡片保持可交互并提示，无准入重试入口", async () => {
+  it("C-1：resume 体态 permission_conflict 提示权限请求已变化并按快照刷新确认项", async () => {
     const stub = stubChat({
       snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
       send: sessionEchoSend(),
     });
     stub.chat.resume.mockResolvedValue({
-      status: 200, body: { status: "conflict", reply_id: "r1", code: "CHAT_PERMISSION_CONFLICT" },
+      status: 200, body: { status: "permission_conflict", reply_id: "r1", code: "CHAT_PERMISSION_CONFLICT" },
     });
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
     await driveToPendingPermission(stub, { id: "pr-1", toolCallId: "t1", digest: "d1", title: "读取文件", seq: 2 });
     fireEvent.click(await screen.findByRole("button", { name: /允许一次 读取文件/ }));
     await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText("权限校验冲突，请重新确认后重试")).toBeInTheDocument();
-    // 卡片不滞留「已派发」：决定按钮仍可用
-    const item = screen.getByText("读取文件").closest("article") as HTMLElement;
-    expect(within(item).getByRole("button", { name: /允许一次 读取文件/ })).toBeEnabled();
-    expect(within(item).queryByText(/决定已派发/)).toBeNull();
+    expect(await screen.findByText(/权限请求已变化/)).toBeInTheDocument();
+    expect(screen.queryByText(/权限校验冲突/)).toBeNull();
+    // 快照刷新后按权威确认项重建（旧快照无该请求 → 卡组退场，不滞留本地派发态）
+    await waitFor(() => expect(screen.queryByRole("region", { name: "权限确认" })).toBeNull());
     // 未走 waiting_admission：无准入重试入口
     expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
   });
@@ -998,10 +1041,11 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
       stub.emit(envelope("s-chat-1", "st-1", 3, { type: "USER_CONFIRM_RESULT", reply_id: "r1", tool_call_ids: ["t1"] }));
     });
     expect(await screen.findByText(/决定已派发/)).toBeInTheDocument();
+    // 传输域失败：弱化提示，决定未下发、不占容量，卡在原地回退（不触发快照刷新）
     act(() => {
-      releaseResume?.({ status: 200, body: { status: "conflict", reply_id: "r1", code: "CHAT_PERMISSION_CONFLICT" } });
+      releaseResume?.({ status: 200, body: { status: "admission_unknown", reply_id: "r1", code: "CHAT_ADMISSION_UNKNOWN" } });
     });
-    expect(await screen.findByText("权限校验冲突，请重新确认后重试")).toBeInTheDocument();
+    expect(await screen.findByText(/云端暂不可达/)).toBeInTheDocument();
     // submitting 已回退 pending：决定按钮恢复可用
     const item = screen.getByText("读取文件").closest("article") as HTMLElement;
     expect(within(item).getByRole("button", { name: /允许一次 读取文件/ })).toBeEnabled();
@@ -1077,6 +1121,101 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
     expect(await screen.findByText("历史回答正文")).toBeInTheDocument();
     await waitFor(() => expect(statusLabel()).toBeNull()); // 空闲：状态图标不渲染
     expect(screen.queryByRole("button", { name: "打断当前轮" })).toBeNull();
+  });
+});
+
+describe("resume 按域分流（2026-12-06 契约）", () => {
+  /** 驱动到「权限请求待决 → 决定提交」并返回该次 resume 的失败体态。 */
+  async function driveFailedResume(body: Record<string, unknown>): Promise<ChatHarness> {
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
+      send: sessionEchoSend(),
+    });
+    stub.chat.resume.mockResolvedValue({ status: 200, body });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
+    const cmid = await sendFirst(stub, "读一下纪要");
+    act(() => {
+      stub.emit(envelope("s-chat-1", "st-1", 1, {
+        type: "CUSTOM:chat_dispatch_started",
+        value: { client_message_id: cmid, reply_id: "r1" },
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 2, {
+        type: "CUSTOM:chat_permission_request", reply_id: "r1",
+        permission_request_id: "p1", tool_call_id: "t1", request_digest: "d1",
+        title: "读取文件", summary: "读取", risk: "低", scope: "本次",
+      }));
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /允许一次 读取文件/ }));
+    await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    return stub;
+  }
+
+  it("credential_invalid：登录态失效文案＋重登入口，决定卡片回退可交互", async () => {
+    await driveFailedResume({ status: "credential_invalid", reply_id: "r1", code: "CHAT_CREDENTIAL_INVALID" });
+    expect(await screen.findByText(/登录态已失效，请重新登录/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "重新登录" })).toBeInTheDocument();
+    const item = screen.getByText("读取文件").closest("article") as HTMLElement;
+    expect(within(item).getByRole("button", { name: /允许一次 读取文件/ })).toBeEnabled();
+    expect(screen.queryByText(/权限校验冲突/)).toBeNull();
+  });
+
+  it("admission_unknown：弱化提示云端暂不可达，不显示权限文案", async () => {
+    await driveFailedResume({ status: "admission_unknown", reply_id: "r1", code: "CHAT_ADMISSION_UNKNOWN" });
+    expect(await screen.findByText(/云端暂不可达/)).toBeInTheDocument();
+    expect(screen.queryByText(/权限校验冲突/)).toBeNull();
+    // 决定未下发：卡留在原地，按钮恢复可重试
+    const item = screen.getByText("读取文件").closest("article") as HTMLElement;
+    expect(within(item).getByRole("button", { name: /允许一次 读取文件/ })).toBeEnabled();
+  });
+
+  it("round_terminal：提示本轮已结束并收口该轮（卡组退场）", async () => {
+    await driveFailedResume({ status: "round_terminal", reply_id: "r1", code: "CHAT_ROUND_TERMINAL" });
+    expect(await screen.findByText(/本轮已结束/)).toBeInTheDocument();
+    expect(screen.queryByText(/权限校验冲突/)).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("region", { name: "权限确认" })).toBeNull());
+  });
+
+  it("permission_conflict：提示权限请求已变化并按快照刷新卡组", async () => {
+    await driveFailedResume({ status: "permission_conflict", reply_id: "r1", code: "CHAT_PERMISSION_CONFLICT" });
+    expect(await screen.findByText(/权限请求已变化/)).toBeInTheDocument();
+    expect(screen.queryByText(/权限校验冲突/)).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("region", { name: "权限确认" })).toBeNull());
+  });
+});
+
+describe("总是允许规则通道（2026-12-06 契约）", () => {
+  it("live 权限请求携 suggested_rules：卡面出现「总是允许」，决定携规则经 resume 下发", async () => {
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
+      send: sessionEchoSend(),
+    });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
+    const cmid = await sendFirst(stub, "读一下纪要");
+    act(() => {
+      stub.emit(envelope("s-chat-1", "st-1", 1, {
+        type: "CUSTOM:chat_dispatch_started",
+        value: { client_message_id: cmid, reply_id: "r1" },
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 2, {
+        type: "CUSTOM:chat_permission_request", reply_id: "r1",
+        permission_request_id: "p1", tool_call_id: "t1", request_digest: "d1",
+        title: "读取文件", summary: "读取", risk: "低", scope: "本次",
+        suggested_rules: [{ tool_name: "Read", rule_content: "/workspace/**", behavior: "allow", source: "suggested" }],
+      }));
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "总是允许 读取文件" }));
+    await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
+    // 回传即官方 PermissionRule 四字段（source 必填；内核只透传不造数）
+    expect(stub.chat.resume).toHaveBeenCalledWith({
+      session_id: "s-chat-1", agent_id: "agent-1", reply_id: "r1",
+      decisions: [{
+        tool_call_id: "t1", request_digest: "d1", confirmed: true,
+        rules: [{ tool_name: "Read", rule_content: "/workspace/**", behavior: "allow", source: "suggested" }],
+      }],
+    });
   });
 });
 

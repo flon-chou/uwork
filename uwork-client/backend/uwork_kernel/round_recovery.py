@@ -20,7 +20,11 @@ from pathlib import Path
 from typing import Any, Final
 
 from uwork_kernel import lifecycle
-from uwork_kernel.billing_round import CloudRoundUnavailable, parse_precheck
+from uwork_kernel.billing_round import (
+    CloudCredentialInvalid,
+    CloudRoundUnavailable,
+    parse_precheck,
+)
 from uwork_kernel.db import connect_db
 from uwork_kernel.pending_reply_store import PendingReplyRecord, PendingReplyStore
 from uwork_kernel.round_contract import (
@@ -227,13 +231,19 @@ class RoundRecoveryService:
             if snapshot.status == "awaiting_permission":
                 if record.run_state != RunState.AWAITING_PERMISSION:
                     self._store.transition(reply_id, run_state=RunState.AWAITING_PERMISSION)
-                if record.billable:
-                    try:
-                        await self._cloud.transition_execution(
-                            reply_id, "awaiting_permission", 1
-                        )
-                    except Exception:
-                        pass
+                if record.billable and cloud_round is not None:
+                    version = cloud_round.get("state_version")
+                    if (
+                        str(cloud_round.get("execution_state") or "")
+                        != "awaiting_permission"
+                        and isinstance(version, int)
+                    ):
+                        try:
+                            await self._cloud.transition_execution(
+                                reply_id, "awaiting_permission", version
+                            )
+                        except Exception:
+                            pass
             return  # 外部执行器挂起同样不是 error，不补过期（预检未决已在上方补预检）
         if (
             record.billable
@@ -259,8 +269,9 @@ class RoundRecoveryService:
         try:
             result: dict[str, Any] | None = await self._cloud.get_round(reply_id)
             return result
-        except CloudRoundUnavailable:
-            return None  # 404 存在性未知，不能当作无轮
+        except (CloudRoundUnavailable, CloudCredentialInvalid):
+            # 404 存在性未知、401 凭证失效：均不作终态证据（按不可达降级）
+            return None
         except Exception:
             return None
 

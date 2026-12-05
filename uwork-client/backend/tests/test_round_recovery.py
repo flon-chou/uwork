@@ -29,7 +29,7 @@ from agentscope.types import ReplyFinishedReason
 from fastapi import FastAPI
 
 from uwork_kernel.app import build_app
-from uwork_kernel.billing_round import CloudRoundUnavailable
+from uwork_kernel.billing_round import CloudCredentialInvalid, CloudRoundUnavailable
 from uwork_kernel.chat_round import RoundCloseCoordinator
 from uwork_kernel.db import ensure_chat_schema
 from uwork_kernel.pending_reply_store import PendingReplyStore
@@ -55,13 +55,16 @@ class RecordingCloud:
     def __init__(
         self, status: str = "open", finished_reason: str = "interrupted", *,
         stop_reason: str | None = None, close_status: int = 200,
-        read_mode: str = "reachable",
+        read_mode: str = "reachable", state_version: int = 1,
+        execution_state: str | None = None,
     ) -> None:
         self.status = status
         self.finished_reason = finished_reason
         self.stop_reason = stop_reason
         self.close_status = close_status
         self.read_mode = read_mode  # "reachable"｜"not_found"（轮读 404 语义）
+        self.state_version = state_version
+        self.execution_state = execution_state
         self.calls: list[dict] = []
         self.closes: list[dict] = []
         self.close_calls = 0
@@ -78,7 +81,8 @@ class RecordingCloud:
             "status": self.status,
             "finished_reason": self.finished_reason,
             "stop_reason": self.stop_reason,
-            "state_version": 1,
+            "state_version": self.state_version,
+            "execution_state": self.execution_state,
         }
 
     async def transition_execution(
@@ -501,6 +505,61 @@ async def test_recovery_keeps_official_asking_as_awaiting(db: Path) -> None:
         {"reply_id": "reply-ask", "state": "awaiting_permission",
          "expected_state_version": 1},
     ]
+
+
+async def test_recovery_cas_uses_read_state_version(db: Path) -> None:
+    """云端对齐 awaiting_permission 用读到的 state_version 做 CAS（不盲转常量 1）。"""
+    store = _prepare(db, "reply-cas")
+    cloud = RecordingCloud(execution_state="running", state_version=2)
+    recovery = RoundRecoveryService(
+        store=store, db_path=db,
+        official=OfficialHistoryStub("awaiting_permission", {"reply-cas": "tool-1"}),
+        cloud=cloud, close=RecordingClose(),
+    )
+    await recovery.recover_once()
+    assert cloud.calls == [{
+        "reply_id": "reply-cas", "state": "awaiting_permission",
+        "expected_state_version": 2,
+    }]
+
+
+async def test_recovery_skips_transition_when_already_awaiting(db: Path) -> None:
+    """云端已处 awaiting_permission：幂等前置跳过转换（不做无效 CAS）。"""
+    store = _prepare(db, "reply-skip")
+    cloud = RecordingCloud(execution_state="awaiting_permission", state_version=2)
+    recovery = RoundRecoveryService(
+        store=store, db_path=db,
+        official=OfficialHistoryStub("awaiting_permission", {"reply-skip": "tool-1"}),
+        cloud=cloud, close=RecordingClose(),
+    )
+    await recovery.recover_once()
+    assert cloud.calls == []
+    record = store.get("reply-skip")
+    assert record is not None
+    assert record.run_state == "awaiting_permission"
+
+
+async def test_recovery_credential_invalid_degrades_to_unreachable(db: Path) -> None:
+    """云端轮读 401：按不可达降级，不作终态证据、不盲转执行态。"""
+    class CredentialInvalidCloud(RecordingCloud):
+        async def get_round(self, reply_id: str) -> dict:
+            self.reads.append(reply_id)
+            raise CloudCredentialInvalid(f"云端轮读取 HTTP 401：{reply_id}")
+
+    store = _prepare(db, "reply-401")
+    cloud = CredentialInvalidCloud()
+    close = RecordingClose()
+    recovery = RoundRecoveryService(
+        store=store, db_path=db,
+        official=OfficialHistoryStub("awaiting_permission", {"reply-401": "tool-1"}),
+        cloud=cloud, close=close,
+    )
+    await recovery.recover_once()
+    record = store.get("reply-401")
+    assert record is not None
+    assert record.run_state == "awaiting_permission"  # 不标终态
+    assert close.calls == []
+    assert cloud.calls == []  # 无版本可 CAS，不盲转
 
 
 async def test_recovery_expires_elapsed_billable_round(db: Path) -> None:

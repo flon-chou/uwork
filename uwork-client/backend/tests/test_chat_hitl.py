@@ -26,10 +26,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 from agentscope.message import Msg, TextBlock, ToolCallBlock
 
-from uwork_kernel.billing_round import CloudRoundUnavailable
+from uwork_kernel.billing_round import (
+    CloudCredentialInvalid,
+    CloudRoundUnavailable,
+    RoundBilling,
+)
 from uwork_kernel.chat_hitl import (
     CHAT_ADMISSION_UNKNOWN,
     CHAT_PERMISSION_CONFLICT,
@@ -225,6 +230,27 @@ def _service(
     return ChatHitlService(
         official=official, cloud=cloud, close=close, store=store, locks=HitlSessionLocks()
     )
+
+
+# ---------------------------------------------------------------------------
+# 云端轮读边界（D1：401 与网络不可达分属不同语义）
+# ---------------------------------------------------------------------------
+
+
+async def test_get_round_401_raises_credential_invalid() -> None:
+    """云端轮读 401：凭证失效抛 CloudCredentialInvalid，不折叠成不可达 None。"""
+    from uwork_kernel.runtime_auth import RuntimeAuthState
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"code": "UNAUTHORIZED"})
+
+    billing = RoundBilling(
+        "http://cloud.test",
+        transport=httpx.MockTransport(handler),
+        auth_state=RuntimeAuthState(login_token="t"),
+    )
+    with pytest.raises(CloudCredentialInvalid):
+        await billing.get_round("r1")
 
 
 # ---------------------------------------------------------------------------

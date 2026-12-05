@@ -63,6 +63,24 @@ describe("PermissionCard", () => {
     release();
   });
 
+  it("有 suggested_rules 时增「总是允许」：点击携所选规则独立提交", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const rules = [{ tool_name: "Read", rule_content: "/workspace/**", behavior: "allow" }];
+    render(<PermissionCard blocks={[block({ suggested_rules: rules })]} onSubmit={onSubmit} />);
+    fireEvent.click(screen.getByRole("button", { name: "总是允许 读取文件" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit).toHaveBeenCalledWith([{
+      tool_call_id: "t1", request_digest: "d1", confirmed: true, rules,
+    }]);
+  });
+
+  it("无 suggested_rules 维持两键（不出现总是允许）", () => {
+    render(<PermissionCard blocks={[block()]} onSubmit={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: /总是允许/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "拒绝 读取文件" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "允许一次 读取文件" })).toBeInTheDocument();
+  });
+
   it("hard deny（state=denied）只读展示策略拒绝，不显示任何决定动作", () => {
     render(<PermissionCard blocks={[block({ state: "denied" })]}
       onSubmit={vi.fn().mockResolvedValue(undefined)} />);

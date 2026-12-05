@@ -11,13 +11,18 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Typography } from "antd";
 import { StopOutlined } from "@ant-design/icons";
-import type { PermissionBlock } from "./UWorkChatProvider";
+import type { PermissionBlock, SuggestedPermissionRule } from "./UWorkChatProvider";
 import type { PermissionDecisionInput } from "./model";
+
+/** 权限决定（内核 PermissionDecisionInput 同形；rules 仅「总是允许」携带，空数组不产字段）。 */
+export interface PermissionDecision extends PermissionDecisionInput {
+  rules?: SuggestedPermissionRule[];
+}
 
 export interface PermissionCardProps {
   /** 同一 reply 的权限请求块（调用方过滤出 pending/submitting/denied）。 */
   blocks: PermissionBlock[];
-  onSubmit: (decisions: PermissionDecisionInput[]) => Promise<void> | void;
+  onSubmit: (decisions: PermissionDecision[]) => Promise<void> | void;
   onInterrupt?: () => void;
 }
 
@@ -47,13 +52,14 @@ export function PermissionCard({ blocks, onSubmit, onInterrupt }: PermissionCard
 
   const expiresAt = pending.find((block) => block.expires_at !== null)?.expires_at ?? null;
 
-  const decide = (block: PermissionBlock, confirmed: boolean): void => {
+  const decide = (block: PermissionBlock, confirmed: boolean, rules?: SuggestedPermissionRule[]): void => {
     if (block.state !== "pending" || inFlight[block.tool_call_id] === true) return;
     setInFlight((prev) => ({ ...prev, [block.tool_call_id]: true }));
     void Promise.resolve(onSubmit([{
       tool_call_id: block.tool_call_id,
       request_digest: block.request_digest,
       confirmed,
+      ...(rules !== undefined && rules.length > 0 ? { rules } : {}),
     }])).catch(() => undefined).finally(() => {
       setInFlight((prev) => {
         const next = { ...prev };
@@ -110,6 +116,17 @@ export function PermissionCard({ blocks, onSubmit, onInterrupt }: PermissionCard
                   >
                     拒绝
                   </Button>
+                  {block.suggested_rules !== undefined && block.suggested_rules.length > 0 && (
+                    // 「总是允许」沉淀官方建议规则（会话级 PermissionEngine 持久），同类调用不再询问
+                    <Button
+                      size="small"
+                      className="uw-permission-always"
+                      aria-label={`总是允许 ${block.title}`}
+                      onClick={() => decide(block, true, block.suggested_rules)}
+                    >
+                      总是允许
+                    </Button>
+                  )}
                   <Button
                     size="small"
                     type="primary"

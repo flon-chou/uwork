@@ -133,6 +133,35 @@ describe("REQUIRE_USER_CONFIRM → chat_permission_request", () => {
     expect(requestDigestOf('{"a":1}')).toBe(sha256('{"a":1}'));
   });
 
+  it("suggested_rules 只透传安全子集 {tool_name, rule_content, behavior}，source 与其余键不外发", () => {
+    const state = createProjectionState();
+    const projected = projectRendererEvent({
+      type: "REQUIRE_USER_CONFIRM", reply_id: "r1",
+      tool_calls: [{
+        type: "tool_call", id: "t1", name: "Read", input: rawInput,
+        suggested_rules: [
+          { tool_name: "Read", rule_content: "/workspace/**", behavior: "allow", source: "suggested", extra: "x" },
+        ],
+      }],
+    }, state);
+    expect(projected).toHaveLength(1);
+    expect((projected[0] as Record<string, unknown>).suggested_rules).toEqual([
+      { tool_name: "Read", rule_content: "/workspace/**", behavior: "allow" },
+    ]);
+    const serialized = JSON.stringify(projected);
+    expect(serialized).not.toContain("source");
+    expect(serialized).not.toContain('"extra"');
+    expect(serialized).not.toContain("/workspace/公文.docx"); // 原始工具输入仍不外发
+  });
+
+  it("无 suggested_rules 时不产出该字段（卡面维持两键）", () => {
+    const projected = projectRendererEvent({
+      type: "REQUIRE_USER_CONFIRM", reply_id: "r1",
+      tool_calls: [{ type: "tool_call", id: "t1", name: "Read", input: rawInput }],
+    }, createProjectionState());
+    expect(projected[0]).not.toHaveProperty("suggested_rules");
+  });
+
   it("未知工具标题使用安全工具名，不拼接路径", () => {
     const state = createProjectionState();
     const projected = projectRendererEvent({

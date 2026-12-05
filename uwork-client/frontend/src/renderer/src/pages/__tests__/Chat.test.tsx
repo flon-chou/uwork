@@ -1185,6 +1185,39 @@ describe("resume 按域分流（2026-12-06 契约）", () => {
   });
 });
 
+describe("总是允许规则通道（2026-12-06 契约）", () => {
+  it("live 权限请求携 suggested_rules：卡面出现「总是允许」，决定携规则经 resume 下发", async () => {
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
+      send: sessionEchoSend(),
+    });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
+    const cmid = await sendFirst(stub, "读一下纪要");
+    act(() => {
+      stub.emit(envelope("s-chat-1", "st-1", 1, {
+        type: "CUSTOM:chat_dispatch_started",
+        value: { client_message_id: cmid, reply_id: "r1" },
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 2, {
+        type: "CUSTOM:chat_permission_request", reply_id: "r1",
+        permission_request_id: "p1", tool_call_id: "t1", request_digest: "d1",
+        title: "读取文件", summary: "读取", risk: "低", scope: "本次",
+        suggested_rules: [{ tool_name: "Read", rule_content: "/workspace/**", behavior: "allow" }],
+      }));
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "总是允许 读取文件" }));
+    await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
+    expect(stub.chat.resume).toHaveBeenCalledWith({
+      session_id: "s-chat-1", agent_id: "agent-1", reply_id: "r1",
+      decisions: [{
+        tool_call_id: "t1", request_digest: "d1", confirmed: true,
+        rules: [{ tool_name: "Read", rule_content: "/workspace/**", behavior: "allow" }],
+      }],
+    });
+  });
+});
+
 describe("修正轮回归（B-1/S-1/S-5）", () => {
   afterEach(() => {
     authStore.set(null);

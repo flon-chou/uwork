@@ -23,13 +23,14 @@ import type { SafeHistorySnapshot } from "./chat/fromHistory";
 import { ChatView } from "./chat/ChatView";
 import { EditGateContext } from "./chat/blocks/Blocks";
 import { PermissionCard } from "./chat/PermissionCard";
+import type { PermissionDecision } from "./chat/PermissionCard";
 import { useRoundPolling } from "./chat/useRoundPolling";
 import type { UseActiveChatApi } from "./chat/useActiveChat";
 import type { AskBlock, ChatMessage, PermissionMode, PermissionBlock } from "./chat/UWorkChatProvider";
 import { AskUserCard } from "./chat/AskUserCard";
 import { isPermissionMode } from "./chat/UWorkChatProvider";
 import { isTerminalLifecycle } from "./chat/blocks/Blocks";
-import type { PermissionDecisionInput, RoundSummary } from "./chat/model";
+import type { RoundSummary } from "./chat/model";
 import { ChatComposer, type ComposerSpace } from "../components/ChatComposer";
 import { TaskMonitorPanel } from "./chat/TaskMonitorPanel";
 import { contentText, trimContentParts, type CapabilityReference, type ContentPart, type MonitorResource, type MonitorRound } from "../../../shared/chat-capabilities";
@@ -170,7 +171,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   const sentRef = useRef<{ key: string; cmid: string; parts: ContentPart[]; attachments: AttachmentView[] } | null>(null);
   /** 编辑重发受理中（横幅「正在恢复编辑」立即可见；请求期间不乐观截断）。 */
   const [editBusy, setEditBusy] = useState(false);
-  const [savedDecisions, setSavedDecisions] = useState<{ replyId: string; decisions: PermissionDecisionInput[] } | null>(null);
+  const [savedDecisions, setSavedDecisions] = useState<{ replyId: string; decisions: PermissionDecision[] } | null>(null);
   /** 本轮已成功提交的 permission_request_id（按 replyId 记录；B 修：「已派发」按请求派生，
    * 替代布尔 resumeDispatched——新到达的请求 ID 天然不在集合内，卡片立即可交互）。 */
   const [submittedByReply, setSubmittedByReply] = useState<Record<string, string[]>>({});
@@ -811,7 +812,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
 
   /** 决定集 → 对应权限块的 permission_request_id（decisions 只含内核安全三字段，B 修按
    * tool_call_id 回查同 reply 的权限块）。 */
-  const requestIdsOfDecisions = (replyId: string, decisions: PermissionDecisionInput[]): string[] => {
+  const requestIdsOfDecisions = (replyId: string, decisions: PermissionDecision[]): string[] => {
     const toolCallIds = new Set(decisions.map((decision) => decision.tool_call_id));
     return chat.messages
       .filter((info) => info.message.reply_id === replyId)
@@ -859,7 +860,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
 
   // C-1：内核 resume 恒 HTTP 200，按 body.status 体态分支；失败只回退本次决定的请求
   // 与工具块（复审 P2-2 口径延续到体态层），不滞留「已派发」也不复活此前已受理的卡。
-  const submitDecisions = async (decisions: PermissionDecisionInput[]): Promise<void> => {
+  const submitDecisions = async (decisions: PermissionDecision[]): Promise<void> => {
     if (sessionId === null || agentId === null || visibleReplyId === null) return;
     const replyId = visibleReplyId;
     let outcome: ResumeOutcome;

@@ -58,6 +58,14 @@ export interface ToolBlock {
   result_text?: string;
 }
 
+/** 官方建议权限规则安全子集（main 投影白名单；source 与其余键不进 renderer，
+ * 规则匹配与持久由官方会话级 PermissionEngine 承担）。 */
+export interface SuggestedPermissionRule {
+  tool_name: string;
+  rule_content: string | null;
+  behavior: string;
+}
+
 export interface PermissionBlock {
   type: "permission";
   id: string;
@@ -70,6 +78,8 @@ export interface PermissionBlock {
   request_digest: string;
   state: string;
   expires_at: string | null;
+  /** 「总是允许」可选规则；无建议规则时缺省（快照/历史块不带）。 */
+  suggested_rules?: SuggestedPermissionRule[];
 }
 
 /** AskUser 问答选项（官方 AskUserParams 安全子集；preview 不进 renderer，五轮反馈 §5.4）。 */
@@ -409,6 +419,23 @@ function providerErrorOf(event: StreamEvent): ProviderError | null {
   };
 }
 
+/** 权限块建议规则安全子集（main 已白名单投影；渲染侧按类型再防一道）。 */
+function suggestedRulesOf(event: StreamEvent): SuggestedPermissionRule[] {
+  if (!Array.isArray(event.suggested_rules)) return [];
+  return event.suggested_rules.flatMap((item) => {
+    if (typeof item !== "object" || item === null) return [];
+    const record = item as Record<string, unknown>;
+    const toolName = typeof record.tool_name === "string" ? record.tool_name : "";
+    const behavior = typeof record.behavior === "string" ? record.behavior : "";
+    if (toolName === "" || behavior === "") return [];
+    return [{
+      tool_name: toolName,
+      rule_content: typeof record.rule_content === "string" ? record.rule_content : null,
+      behavior,
+    }];
+  });
+}
+
 /** 终态 finished_reason → 消息 lifecycle（官方四终态；R-16 无 partial_round）。 */
 function lifecycleOfFinished(reason: string | undefined): string {
   switch (reason) {
@@ -558,6 +585,7 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
       const requestId = typeof event.permission_request_id === "string" ? event.permission_request_id : "";
       if (requestId === "") break;
       const index = blockIndexOf(blocks, (b) => b.type === "permission" && b.permission_request_id === requestId);
+      const suggestedRules = suggestedRulesOf(event);
       const block: PermissionBlock = {
         type: "permission",
         id: requestId,
@@ -570,6 +598,7 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
         request_digest: typeof event.request_digest === "string" ? event.request_digest : "",
         state: typeof event.state === "string" ? event.state : "pending",
         expires_at: typeof event.expires_at === "string" ? event.expires_at : null,
+        ...(suggestedRules.length > 0 ? { suggested_rules: suggestedRules } : {}),
       };
       if (index === -1) blocks.push(block);
       else blocks[index] = block;

@@ -261,3 +261,46 @@ describe("AskUser ask 块归并（五轮反馈）", () => {
     expect(message?.blocks.some((block) => block.type === "ask")).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// 总是允许：权限请求块透传官方建议规则安全子集（D4）
+// ---------------------------------------------------------------------------
+
+describe("权限块 suggested_rules", () => {
+  function permissionRequestWith(rules: unknown): ChatStreamState {
+    let state = emptyStreamState();
+    state = applyStreamEnvelope(state, envelope(1, { type: "REPLY_START", reply_id: "r-9" }));
+    return applyStreamEnvelope(state, envelope(2, {
+      type: "CUSTOM:chat_permission_request", reply_id: "r-9",
+      permission_request_id: "p1", tool_call_id: "t1", request_digest: "d1", title: "读取文件",
+      suggested_rules: rules,
+    }));
+  }
+
+  it("只保留安全子集 {tool_name, rule_content, behavior}，非法项丢弃", () => {
+    const state = permissionRequestWith([
+      { tool_name: "Read", rule_content: "/w/**", behavior: "allow" },
+      { tool_name: "Read", rule_content: null, behavior: "allow" },
+      { tool_name: "", behavior: "allow" },
+      { tool_name: "Bash", rule_content: "npm", behavior: "" },
+      { tool_name: "Read", rule_content: "/w/**", behavior: "allow", source: "suggested", extra: "x" },
+      "junk",
+    ]);
+    const block = state.messages[0]?.message.blocks.find((item) => item.type === "permission");
+    expect(block).toMatchObject({
+      suggested_rules: [
+        { tool_name: "Read", rule_content: "/w/**", behavior: "allow" },
+        { tool_name: "Read", rule_content: null, behavior: "allow" },
+        { tool_name: "Read", rule_content: "/w/**", behavior: "allow" },
+      ],
+    });
+    expect(JSON.stringify(block)).not.toContain("source");
+  });
+
+  it("无建议规则时块不带该字段（卡面维持两键）", () => {
+    const state = permissionRequestWith(undefined);
+    const block = state.messages[0]?.message.blocks.find((item) => item.type === "permission");
+    expect(block).toBeDefined();
+    expect(block).not.toHaveProperty("suggested_rules");
+  });
+});

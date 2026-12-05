@@ -70,6 +70,7 @@ public class SkillHubGateway implements SkillMarketGateway.Gateway {
                 continue;
             }
             requireValid(canonicalName, CANONICAL_NAME, "canonicalName");
+            String iconUrl = textOrNull(item, "iconUrl");
             result.add(new CapabilityExternalDtos.ExternalSkillItem(
                     source(),
                     canonicalName,
@@ -81,8 +82,9 @@ public class SkillHubGateway implements SkillMarketGateway.Gateway {
                     null,
                     false,
                     item.path("downloads").asLong(0),
-                    // 上游图标地址仅供服务端搜索侧下载登记（@JsonIgnore，不进 API 响应）
-                    textOrNull(item, "iconUrl")));
+                    iconUrl != null && !iconUrl.isBlank(),
+                    // 上游图标地址仅供服务端搜索预热下载（@JsonIgnore，不进 API 响应）
+                    iconUrl));
         }
         return new CapabilityExternalDtos.ExternalSearchResult(
                 source(), keyword == null ? "" : keyword, safePage,

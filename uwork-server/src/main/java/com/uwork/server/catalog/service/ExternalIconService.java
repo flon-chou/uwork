@@ -1,5 +1,7 @@
 package com.uwork.server.catalog.service;
 
+import cn.hutool.cache.CacheUtil;
+import cn.hutool.cache.impl.TimedCache;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.crypto.digest.DigestUtil;
 import com.uwork.server.catalog.dao.CapabilityRepository;
@@ -19,10 +21,11 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
- * 第三方条目图标登记服务（§3.17 2026-12-04 D1；V16 映射表）：
- * 目录搜索逐条下载上游图标→注册本地资产（复用 {@link CapabilityIconService} 类型/尺寸/SVG 校验）
- * →记 {@code business_capability_external_icon}；同 source+external_id 已有键复用，导入/刷新同源读取。
- * 取图失败、上游无图、地址非法、注册校验拒绝与批量超时一律收敛为 null（不阻断搜索）；
+ * 第三方条目图标服务（§3.17 2026-12-05 裁定；V16 映射表）：
+ * 目录搜索预热逐条下载上游图标→校验/规范化→**只写短 TTL 内存缓存**（不注册、不落盘），
+ * 浏览展示经代理端点读缓存；导入/同步才注册本地资产（复用 {@link CapabilityIconService} 校验）
+ * 并记 {@code business_capability_external_icon}，同 source+external_id 已有键复用。
+ * 取图失败、上游无图、地址非法、校验拒绝与批量超时一律收敛为无图（不阻断搜索）；
  * 远程地址只在本服务内部消费，绝不进入 API 响应。
  */
 @Service
@@ -36,6 +39,16 @@ public class ExternalIconService {
     private static final long SEARCH_TIMEOUT_SECONDS = 8;
     /** 排队上限：超出即丢弃本次任务（条目回退类型默认），避免搜索请求堆积。 */
     private static final int MAX_QUEUED = 256;
+    /** 浏览预热缓存 TTL（毫秒）：覆盖单次目录浏览会话，过期回退类型默认。 */
+    private static final long BROWSE_CACHE_TTL_MILLIS = 30 * 60 * 1000L;
+    /** 浏览预热缓存条数上限：超上限先 prune 过期项、仍超则跳过写入（内存界）。 */
+    private static final int MAX_CACHED = 256;
+
+    /** 浏览预热缓存值（字节＋Content-Type，代理端点直回）。 */
+    public record CachedIcon(byte[] bytes, String contentType) {}
+
+    private final TimedCache<String, CachedIcon> browseCache =
+            CacheUtil.newTimedCache(BROWSE_CACHE_TTL_MILLIS);
 
     private final CapabilityRepository capabilities;
     private final CapabilityIconService icons;
@@ -145,8 +158,9 @@ public class ExternalIconService {
     }
 
     /**
-     * 搜索批量解析：命中登记直接复用；未命中且地址合法（http/https）时下载→注册→登记。
-     * 单项异常与整体超时均不抛出；返回 externalId→icon_key（未解析项不出现）。
+     * 搜索批量解析：命中登记直接复用回 icon_key；未命中且地址合法（http/https）时
+     * 下载→规范化→只写浏览预热缓存（不注册，2026-12-05 裁定）。
+     * 单项异常与整体超时均不抛出；返回 externalId→icon_key（仅已登记项出现）。
      */
     public Map<String, String> resolveForSearch(String sourceType, List<IconCandidate> candidates) {
         Map<String, String> resolved = new ConcurrentHashMap<>();
@@ -185,7 +199,7 @@ public class ExternalIconService {
         return resolved;
     }
 
-    /** 单项解析（永不抛出）：登记命中→复用；否则校验地址→下载→注册→登记。 */
+    /** 单项解析（永不抛出）：登记命中→复用；否则校验地址→下载→规范化→预热缓存。 */
     private String resolveOne(String sourceType, IconCandidate candidate) {
         try {
             Optional<String> cached = findRegistered(sourceType, candidate.externalId());
@@ -197,11 +211,31 @@ public class ExternalIconService {
                 return null;
             }
             byte[] bytes = sourceHttp.getBytes(iconUrl);
-            return registerImported(sourceType, candidate.externalId(), bytes);
+            putBrowseCache(sourceType, candidate.externalId(), icons.normalizeSynced(bytes));
+            return null;
         } catch (RuntimeException e) {
             LOG.warn("搜索图标解析失败（回退类型默认）：source={}, externalId={}, 原因={}",
                     sourceType, candidate.externalId(), e.getMessage());
             return null;
         }
+    }
+
+    /** 浏览代理读（2026-12-05 裁定）：命中搜索预热缓存即回；未命中空（控制器 404 前端回退）。 */
+    public Optional<CachedIcon> browseIcon(String sourceType, String externalId) {
+        if (StrUtil.isBlank(sourceType) || StrUtil.isBlank(externalId)) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(browseCache.get(sourceType + "|" + externalId));
+    }
+
+    private void putBrowseCache(String sourceType, String externalId, byte[] bytes) {
+        if (browseCache.size() >= MAX_CACHED) {
+            browseCache.prune();
+            if (browseCache.size() >= MAX_CACHED) {
+                return;
+            }
+        }
+        browseCache.put(sourceType + "|" + externalId,
+                new CachedIcon(bytes, icons.contentTypeOf(bytes)));
     }
 }

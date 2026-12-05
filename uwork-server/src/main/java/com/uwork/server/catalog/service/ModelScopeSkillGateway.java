@@ -54,6 +54,7 @@ public class ModelScopeSkillGateway implements SkillMarketGateway.Gateway {
                 continue;
             }
             SkillHubGateway.requireValid(id, EXTERNAL_ID, "owner/name");
+            String iconUrl = SkillHubGateway.textOrNull(item, "logo_url");
             int slash = id.indexOf('/');
             String ownerSegment = id.substring(0, slash);
             String nameSegment = id.substring(slash + 1);
@@ -72,8 +73,9 @@ public class ModelScopeSkillGateway implements SkillMarketGateway.Gateway {
                     null,
                     false,
                     item.path("downloads").asLong(0),
-                    // 上游图标地址仅供服务端搜索侧下载登记（@JsonIgnore，不进 API 响应）
-                    SkillHubGateway.textOrNull(item, "logo_url")));
+                    iconUrl != null && !iconUrl.isBlank(),
+                    // 上游图标地址仅供服务端搜索预热下载（@JsonIgnore，不进 API 响应）
+                    iconUrl));
         }
         return new CapabilityExternalDtos.ExternalSearchResult(
                 source(), keyword == null ? "" : keyword, safePage,

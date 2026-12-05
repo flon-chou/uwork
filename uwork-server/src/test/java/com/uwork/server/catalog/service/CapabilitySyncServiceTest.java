@@ -228,12 +228,12 @@ class CapabilitySyncServiceTest {
         assertThat(entries).doesNotContain("evil.exe");
     }
 
-    // ---- 目录图标（2026-12-04 D1） ----
+    // ---- 目录图标（2026-12-05 裁定：浏览预热不注册） ----
 
     @Test
     void searchReturnsResolvedLocalIconKeyOnly() {
         var item = new CapabilityExternalDtos.ExternalSkillItem(
-                SOURCE, "demo-a", "演示技能", "uwork", "1.0.0", "s", "MIT", null, false, 3,
+                SOURCE, "demo-a", "演示技能", "uwork", "1.0.0", "s", "MIT", null, false, 3, true,
                 "https://cdn.example.invalid/icon.png");
         when(gateway.search(SOURCE, "演示", 1)).thenReturn(
                 new CapabilityExternalDtos.ExternalSearchResult(SOURCE, "演示", 1, 1, List.of(item)));
@@ -243,8 +243,24 @@ class CapabilitySyncServiceTest {
         var result = service.search(SOURCE, "演示", 1);
 
         assertThat(result.items().get(0).icon_key()).isEqualTo("icon-search01");
+        assertThat(result.items().get(0).has_upstream_icon()).isTrue();
         assertThat(result.items().get(0).icon_url())
                 .isEqualTo("https://cdn.example.invalid/icon.png");
+    }
+
+    @Test
+    void searchUnregisteredEntryExposesUpstreamFlagWithoutKey() {
+        var item = new CapabilityExternalDtos.ExternalSkillItem(
+                SOURCE, "demo-a", "演示技能", "uwork", "1.0.0", "s", "MIT", null, false, 3, true,
+                "https://cdn.example.invalid/icon.png");
+        when(gateway.search(SOURCE, "演示", 1)).thenReturn(
+                new CapabilityExternalDtos.ExternalSearchResult(SOURCE, "演示", 1, 1, List.of(item)));
+        when(externalIcons.resolveForSearch(eq(SOURCE), any())).thenReturn(java.util.Map.of());
+
+        var result = service.search(SOURCE, "演示", 1);
+
+        assertThat(result.items().get(0).icon_key()).isNull();
+        assertThat(result.items().get(0).has_upstream_icon()).isTrue();
     }
 
     @Test

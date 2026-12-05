@@ -136,6 +136,11 @@ public class CapabilityIconService {
         return register(normalizeSynced(bytes), "sync");
     }
 
+    /** 浏览预热缓存 Content-Type 判定（与注册面同一 magic bytes 判据，2026-12-05 裁定）。 */
+    public String contentTypeOf(byte[] bytes) {
+        return detect(bytes).contentType();
+    }
+
     /**
      * 同步 ingestion 规范化（2026-12-04 D-1）：与上传限额区分——
      * 上游栅格超过 512KB 或单边 >1024px 时，用 Hutool ImgUtil 缩放并重编码为

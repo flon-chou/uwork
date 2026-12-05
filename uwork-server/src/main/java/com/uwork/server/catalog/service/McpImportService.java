@@ -112,7 +112,7 @@ public class McpImportService {
                     item.env_keys(), item.tool_count(), item.config_available(),
                     capabilities.findCapabilityBySource("modelscope", "mcp/" + item.publisher())
                             .isPresent(),
-                    item.call_count(), item.icon_url()));
+                    item.call_count(), item.has_upstream_icon(), item.icon_url()));
         }
         return new CapabilityExternalDtos.ExternalMcpSearchResult(
                 result.keyword(), result.page(), result.total(), annotated);

@@ -203,7 +203,7 @@ class CapabilitySkillSyncIT extends ItBase {
     }
 
     @Test
-    void searchReturnsLocalIconKeyAndNeverRemoteUrl() throws Exception {
+    void searchPrewarmsBrowseCacheWithoutRegistering() throws Exception {
         String body = mvc.perform(get("/api/v1/admin/capabilities/external/skills/search")
                         .param("source", "skillhub")
                         .param("keyword", "技能")
@@ -212,14 +212,15 @@ class CapabilitySkillSyncIT extends ItBase {
                 .andExpect(status().isOk())
                 // D-2：external_id＝namespace.canonicalName（不再用 slug）
                 .andExpect(jsonPath("$.items[0].external_id").value("@uwork/demo-skill"))
-                // D1：搜索逐条下载上游图标→注册本地资产→回 icon_key
+                // 2026-12-05 裁定：搜索预热只写缓存不注册；未登记 icon_key=null＋has_upstream_icon
                 .andExpect(jsonPath("$.items[0].icon_key")
-                        .value(org.hamcrest.Matchers.matchesPattern("icon-[a-z2-7]{12}")))
+                        .value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.items[0].has_upstream_icon").value(true))
                 .andExpect(jsonPath("$.items[1].icon_key")
                         .value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.items[1].has_upstream_icon").value(false))
                 .andExpect(jsonPath("$.items[5].external_id").value("@uwork/oversize-skill"))
-                .andExpect(jsonPath("$.items[5].icon_key")
-                        .value(org.hamcrest.Matchers.matchesPattern("icon-[a-z2-7]{12}")))
+                .andExpect(jsonPath("$.items[5].has_upstream_icon").value(true))
                 .andExpect(jsonPath("$.items[0].downloads").value(42))
                 .andExpect(jsonPath("$.items[0].exists").value(false))
                 .andReturn().getResponse().getContentAsString();
@@ -229,21 +230,27 @@ class CapabilitySkillSyncIT extends ItBase {
                 "SELECT COUNT(*) FROM business_capability_external_icon"
                         + " WHERE source_type='skillhub' AND external_id='@uwork/demo-skill'",
                 Integer.class);
-        assertThat(registered).isEqualTo(1);
-        // D-1：超限上游图（1024×1024 PNG >512KB）经规范化后登记：长边 ≤512px 且 ≤512KB
-        JsonNode oversize = null;
-        for (JsonNode item : JSON.readTree(body).path("items")) {
-            if ("@uwork/oversize-skill".equals(item.path("external_id").asString())) {
-                oversize = item;
-                break;
-            }
-        }
-        assertThat(oversize).isNotNull();
-        String oversizeKey = oversize.path("icon_key").asString();
-        String relpath = jdbc.queryForObject(
-                "SELECT asset_relpath FROM business_capability_icon WHERE icon_key = ?",
-                String.class, oversizeKey);
-        byte[] iconBytes = Files.readAllBytes(Path.of("target/it-artifacts").resolve(relpath));
+        assertThat(registered).isEqualTo(0);
+        // 浏览代理命中预热缓存回字节；无图条目 404 由前端回退类型默认
+        mvc.perform(get("/api/v1/admin/capabilities/external/icon")
+                        .param("source", "skillhub")
+                        .param("external_id", "@uwork/demo-skill")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .header().string("Content-Type", "image/png"));
+        mvc.perform(get("/api/v1/admin/capabilities/external/icon")
+                        .param("source", "skillhub")
+                        .param("external_id", "@uwork/noicon-skill")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isNotFound());
+        // D-1：超限上游图（1024×1024 PNG >512KB）经规范化后由代理回字节：长边 ≤512px 且 ≤512KB
+        byte[] iconBytes = mvc.perform(get("/api/v1/admin/capabilities/external/icon")
+                        .param("source", "skillhub")
+                        .param("external_id", "@uwork/oversize-skill")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
         assertThat(iconBytes.length).isLessThanOrEqualTo(512 * 1024);
         var image = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(iconBytes));
         assertThat(image).isNotNull();

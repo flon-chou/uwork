@@ -110,7 +110,8 @@ public class CapabilitySyncService {
                     item.source(), item.external_id(), item.display_name(), item.publisher(),
                     item.version(), item.summary(), item.license(),
                     iconKeys.getOrDefault(item.external_id(), item.icon_key()),
-                    existing.contains(item.external_id()), item.downloads(), item.icon_url()));
+                    existing.contains(item.external_id()), item.downloads(),
+                    item.has_upstream_icon(), item.icon_url()));
         }
         return new CapabilityExternalDtos.ExternalSearchResult(
                 result.source(), result.keyword(), result.page(), result.total(), annotated);

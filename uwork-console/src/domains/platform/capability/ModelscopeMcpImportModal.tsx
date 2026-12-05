@@ -252,7 +252,17 @@ function DirectoryRow({
         style={{marginTop: token.marginXXS}}
       />
       {/* 图标单源（UI-15）：魔搭 MCP 条目按连接器类型回退 */}
-      <CapabilityIcon iconKey={item.icon_key} kind="connector" size={36} className="mk-icon-tile" />
+      <CapabilityIcon
+        iconKey={item.icon_key}
+        externalRef={
+          item.icon_key || !item.has_upstream_icon
+            ? null
+            : {source: 'modelscope', externalId: `mcp/${item.publisher}`}
+        }
+        kind="connector"
+        size={36}
+        className="mk-icon-tile"
+      />
       <div style={{minWidth: 0, flex: 1}}>
         <div style={{display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: token.marginXS}}>
           <span

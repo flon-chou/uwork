@@ -50,6 +50,7 @@ public class ModelScopeMcpGateway {
                 continue;
             }
             SkillHubGateway.requireValid(publisher, PUBLISHER, "publisher");
+            String iconUrl = SkillHubGateway.textOrNull(item, "FromSiteIcon");
             result.add(new CapabilityExternalDtos.ExternalMcpItem(
                     publisher,
                     displayName(item, publisher),
@@ -61,8 +62,9 @@ public class ModelScopeMcpGateway {
                     !stdio(item).command().isBlank(),
                     false,
                     item.path("CallVolume").asLong(0),
-                    // 上游图标地址仅供服务端搜索侧下载登记（@JsonIgnore，不进 API 响应）
-                    SkillHubGateway.textOrNull(item, "FromSiteIcon")));
+                    iconUrl != null && !iconUrl.isBlank(),
+                    // 上游图标地址仅供服务端搜索预热下载（@JsonIgnore，不进 API 响应）
+                    iconUrl));
         }
         return new CapabilityExternalDtos.ExternalMcpSearchResult(
                 keyword == null ? "" : keyword, safePage,

@@ -936,8 +936,9 @@ CREATE TABLE business_capability_external_icon (
   PRIMARY KEY (source_type, external_id),
   INDEX ix_external_icon_key (icon_key)
 ) ENGINE=InnoDB;
--- 目录搜索逐条下载上游图标→注册 business_capability_icon→记本表（同 source+external_id 复用去重）；
--- 导出/导入侧先查本表，再查 business_capability(icon_key)，命中即复用，不重复下载。
+-- 导入/同步下载上游图标→注册 business_capability_icon→记本表（同 source+external_id 复用去重）；
+-- 浏览搜索预热只写短 TTL 内存缓存、经代理端点取图，不写本表（2026-12-05 裁定）；
+-- 导入/刷新侧先查本表，再查 business_capability(icon_key)，命中即复用，不重复下载。
 -- 保留口径（本轮不做定时回收）：本表行与资产随引用长期保留；后续回收须同时排除能力级 icon_key、
 -- 版本 capability_json.icon_key 与本表引用，且仅清理无引用且超过保留期的资产（另期登记后实施）。
 

@@ -356,8 +356,18 @@ function DirectoryRow({
         aria-label={item.display_name}
         style={{marginTop: token.marginXXS}}
       />
-      {/* 图标单源（UI-15）：外部条目经资产读取面；无资产回退技能类型图标 */}
-      <CapabilityIcon iconKey={item.icon_key} kind="skill" size={36} className="mk-icon-tile" />
+      {/* 图标单源（UI-15）：已登记走资产读取面；未登记有图走浏览代理；无图回退技能类型图标 */}
+      <CapabilityIcon
+        iconKey={item.icon_key}
+        externalRef={
+          item.icon_key || !item.has_upstream_icon
+            ? null
+            : {source, externalId: item.external_id}
+        }
+        kind="skill"
+        size={36}
+        className="mk-icon-tile"
+      />
       <div style={{minWidth: 0, flex: 1}}>
         <div style={{display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: token.marginXS}}>
           <span

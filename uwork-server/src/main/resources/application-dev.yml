@@ -17,4 +17,6 @@ uwork:
   artifacts:
     signing-key: MC4CAQAwBQYDK2VwBCIEIG1Wmts2AdFmVnknLqMQXy34EAZXyyrvTCT3inkSKl+4
     local:
-      dir: ${UWORK_ARTIFACTS_DIR:${user.home}/.uwork-cloud/artifacts}
+      # dev 无默认目录：UWORK_ARTIFACTS_DIR 必填绝对路径（建议仓内 gitignore 的 uwork-server/artifacts）；
+      # 服务端数据不占客户端数据根族 ~/.uwork*（data-root.md §1.3，2026-12-05 裁定）
+      dir: ${UWORK_ARTIFACTS_DIR:}

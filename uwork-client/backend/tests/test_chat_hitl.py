@@ -281,6 +281,29 @@ async def test_resume_subset_of_asking_is_accepted(tmp_path: Path) -> None:
     assert [item["tool_call"]["id"] for item in event["confirm_results"]] == ["call-1"]
 
 
+async def test_resume_passes_selected_rules_to_confirm_result(tmp_path: Path) -> None:
+    """决定携 rules：「总是允许」经官方 ConfirmResult.rules 通道透传，不二次校验。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = _prepare(db_path)
+    official = OfficialHistoryStub("awaiting_permission", {"call-1": RAW_INPUTS["call-1"]})
+    service = _service(official, RecordingCloud(), RecordingClose(), store)
+    rule = {
+        "tool_name": "demo", "rule_content": None,
+        "behavior": "allow", "source": "userSettings",
+    }
+    decisions = [PermissionDecisionInput(
+        tool_call_id="call-1", request_digest=_digest("call-1"),
+        confirmed=True, rules=[rule],
+    )]
+
+    result = await service.resume(SESSION, AGENT, REPLY, decisions)
+
+    assert result.status == "dispatched"
+    event = official.chat_calls[0]
+    assert event["confirm_results"][0]["rules"] == [rule]
+
+
 async def test_resume_extra_id_is_permission_conflict(tmp_path: Path) -> None:
     """decisions 含不在 ASKING 的 id：权限域拒绝，零副作用（官方 extra_ids 同款语义）。"""
     db_path = tmp_path / "platform.db"

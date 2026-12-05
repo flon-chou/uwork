@@ -15,6 +15,7 @@ from typing import Any, Final, Literal
 
 from agentscope.event import ConfirmResult, ExternalExecutionResultEvent, UserConfirmResultEvent
 from agentscope.message import ToolCallBlock, ToolResultBlock, ToolResultState
+from agentscope.permission import PermissionRule
 from pydantic import BaseModel, ConfigDict, Field
 
 from uwork_kernel.billing_round import CloudRoundUnreachable
@@ -47,13 +48,18 @@ def request_digest_of(raw_input: str) -> str:
 
 
 class PermissionDecisionInput(BaseModel):
-    """renderer 只回传的三个字段（§10.5；不透传工具输入原文）。"""
+    """renderer 只回传的三个字段＋可选所选规则（§10.5；不透传工具输入原文）。
+
+    ``rules`` 直接采用官方 ``PermissionRule``（边界校验形状），仅透传进
+    ``ConfirmResult.rules``；匹配与持久由官方会话级引擎承担。
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     tool_call_id: str = Field(min_length=1)
     request_digest: str = Field(min_length=1)
     confirmed: bool
+    rules: list[PermissionRule] | None = None
 
 
 class ResumeCommand(BaseModel):
@@ -350,7 +356,7 @@ def _confirm_event(
         ConfirmResult(
             confirmed=item.confirmed,
             tool_call=ToolCallBlock.model_validate(asking[item.tool_call_id]),
-            rules=[],
+            rules=item.rules or [],
         )
         for item in decided.values()
     ]

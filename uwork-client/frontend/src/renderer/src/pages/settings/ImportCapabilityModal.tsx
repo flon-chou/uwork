@@ -150,7 +150,7 @@ export default function ImportCapabilityModal({
                 {preview.authorization.map((item, index) => (
                   <li key={`${item.label}-${index}`}>
                     <Typography.Text strong>{item.label}</Typography.Text>
-                    {item.value !== "" && `：${item.value}`}
+                    {item.values.length > 0 && `：${item.values.join("、")}`}
                   </li>
                 ))}
               </ul>

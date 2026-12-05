@@ -117,10 +117,10 @@ export function useCapabilityVersionContent(capabilityId: string | null, version
   });
 }
 
-/** 导入预览的逐项授权要素（内核 parse_import_manifest 投影；零制品正文）。 */
+/** 导入预览的逐项授权要素（内核 parse_import_manifest 投影；values 多值，零制品正文）。 */
 export interface CapabilityImportAuthorizationItem {
   label: string;
-  value: string;
+  values: string[];
 }
 
 /** 导入预览投影（§3.18 POST /v1/capabilities/import/preview）。 */
@@ -164,9 +164,15 @@ export async function previewCapabilityImport(
   const authorization = Array.isArray(body.authorization)
     ? body.authorization.flatMap((item): CapabilityImportAuthorizationItem[] => {
         if (typeof item !== "object" || item === null) return [];
-        const { label, value } = item as { label?: unknown; value?: unknown };
+        const { label, values } = item as { label?: unknown; values?: unknown };
         if (typeof label !== "string" || label === "") return [];
-        return [{ label, value: typeof value === "string" ? value : "" }];
+        // 与内核 values:string[] 对齐：逐元素过滤非串值，保留有标签的项（不静默丢项）
+        return [{
+          label,
+          values: Array.isArray(values)
+            ? values.filter((value): value is string => typeof value === "string")
+            : [],
+        }];
       })
     : [];
   return {

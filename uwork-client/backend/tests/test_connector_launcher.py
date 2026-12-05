@@ -198,7 +198,7 @@ async def test_stdio_spawn_env_full_chain_rotation_and_revoke(tmp_path: Path) ->
     """真实启动器子进程：换取 env→exec 真实 MCP 服务；零明文；轮换重建；撤销收敛。"""
     data_root = tmp_path / "data-root"
     account_dir = data_root / "accounts" / ACCOUNT
-    (account_dir / "agentA" / "skills").mkdir(parents=True)
+    (account_dir / "agents" / "agentA" / "skills").mkdir(parents=True)
     script = tmp_path / "probe_server.py"
     script.write_text(PROBE_SERVER, encoding="utf-8")
     specs = load_specs([_connector_dir(data_root, script)])

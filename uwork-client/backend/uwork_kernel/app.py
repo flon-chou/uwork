@@ -44,7 +44,7 @@ from uwork_kernel.custom_models import (
     ByokGatewayCredential,
     configure_custom_models,
 )
-from uwork_kernel.db import init_databases
+from uwork_kernel.db import enable_engine_wal, init_databases
 from uwork_kernel.device import build_device_router, read_device_record
 from uwork_kernel.dream import DreamService, build_dream_router
 from uwork_kernel.identity import ticket_middleware_entry
@@ -64,6 +64,7 @@ from uwork_kernel.model_preference import (
 )
 from uwork_kernel.official_client import OfficialClient
 from uwork_kernel.pending_reply_store import PendingReplyStore
+from uwork_kernel.prompt_architecture import build_prompt_layering_factory
 from uwork_kernel.proxy import account_ready_hook, build_proxy_router
 from uwork_kernel.rag_hooks import SessionKbAttachments, build_rag_middleware_factory
 from uwork_kernel.round_contract import RoundContextResolver
@@ -80,6 +81,7 @@ from uwork_kernel.space_policy import (
     PermissionModeWhitelistFilter,
     build_space_policy_factory,
 )
+from uwork_kernel.space_workspace import ExecutionWorkspaceManager
 from uwork_kernel.spaces import SpaceWorkspaceManager, build_spaces_router
 from uwork_kernel.spaces_delete_space import (
     OfficialDeleteGateway,
@@ -116,6 +118,8 @@ def build_app(
         spaces_manager = SpaceWorkspaceManager(account_dir)
         policy_factory = build_space_policy_factory(spaces_manager.policy_inputs)
     engine_db.parent.mkdir(parents=True, exist_ok=True)
+    # engine.db 启 WAL（§1.4）：官方存储建库前后均可幂等设置，消除多进程共写阻塞
+    enable_engine_wal(engine_db)
     message_bus = InMemoryMessageBus()
     diagnostics_sink = DiagnosticsQueue()
     kb_registry: KnowledgeBaseRegistry | None = None
@@ -133,7 +137,7 @@ def build_app(
         platform_db = account_dir / "platform.db"
         coordinator = RoundCloseCoordinator(pending_store, db_path=platform_db, cloud=billing)
         billing_factory = build_billing_middleware_factory(
-            billing, pending_store, coordinator, resolver, platform_db
+            billing, pending_store, coordinator, resolver, platform_db, message_bus
         )
         attachment_assembly = build_attachment_assembly(account_id, platform_db, spaces_manager)
         kb_registry = KnowledgeBaseRegistry(
@@ -182,6 +186,10 @@ def build_app(
 
         # 泳道 a 工厂与本段同分支（account_id 非 None）——窄化供合成调用
         assert policy_factory is not None
+        execution_root_of = spaces_manager.resolve_execution_root
+        prompt_factory = build_prompt_layering_factory(
+            lambda session_id: str(execution_root_of(session_id))
+        )
 
         async def extra_agent_middlewares(
             user_id: str,
@@ -197,6 +205,8 @@ def build_app(
             middlewares.extend(
                 await build_round_timing_factory(pending_store)(user_id, agent_id, session_id)
             )
+            # §4.12：L0/L1 与条件化 L2 工具纪律先于能力技能注入（稳定指令前置）
+            middlewares.extend(await prompt_factory(user_id, agent_id, session_id, workspace))
             middlewares.extend(await billing_factory(user_id, agent_id, session_id))
             if capability_round_factory is not None:
                 middlewares.extend(
@@ -251,13 +261,24 @@ def build_app(
         secrets = CustomModelSecretStore()
         app_state_extras["custom_model_secrets"] = secrets
         configure_custom_models(custom_store, secrets)
+    if account_id is not None and spaces_manager is not None:
+        workspace_manager: Any = ExecutionWorkspaceManager(
+            str(basedir),
+            resolve_execution_root=lambda session_id: str(
+                spaces_manager.resolve_execution_root(session_id)
+            ),
+            skill_paths=skill_paths,
+            default_mcps=connectors.default_mcps if connectors is not None else None,
+        )
+    else:
+        workspace_manager = LocalWorkspaceManager(
+            basedir=str(basedir), skill_paths=skill_paths,
+            default_mcps=connectors.default_mcps if connectors is not None else None
+        )
     app = create_app(
         storage=AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{engine_db}"),
         message_bus=message_bus,
-        workspace_manager=LocalWorkspaceManager(
-            basedir=str(basedir), skill_paths=skill_paths,
-            default_mcps=connectors.default_mcps if connectors is not None else None
-        ),
+        workspace_manager=workspace_manager,
         extra_credentials=[
             GatewayCredential,
             ByokGatewayCredential,

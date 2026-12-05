@@ -25,6 +25,7 @@ from uwork_kernel.custom_model_store import (
 )
 from uwork_kernel.model_preference import window_bounds
 from uwork_kernel.model_window import default_window_tokens as compute_default_window_tokens
+from uwork_kernel.provider_errors import ProviderErrorCapture
 from uwork_kernel.runtime_auth import (
     GATEWAY_TOKEN_PLACEHOLDER,
     KERNEL_AUTH_UNAVAILABLE,
@@ -159,7 +160,7 @@ class ByokGatewayChatModel(GatewayChatModel):
         return {**super()._gateway_headers(), **_byok_headers(self.credential.id)}
 
 
-class ByokAnthropicGatewayModel(AnthropicChatModel):
+class ByokAnthropicGatewayModel(ProviderErrorCapture, AnthropicChatModel):
     type: Literal["uwork_byok_anthropic_model"] = "uwork_byok_anthropic_model"  # type: ignore[assignment]
     reply_hint: str = "unattributed"
     preference_key: str = ""

@@ -1,0 +1,159 @@
+"""会话执行根工作区（§8.3 产物 cwd＝execution_root；能力分区根解耦）。
+
+官方 ``LocalWorkspace`` 把 ``data/``、``skills/``、``sessions/``、``.mcp`` 派生
+自 workdir。本模块子类把 workdir 定为会话执行根（用户空间文件夹或默认
+``accounts/<id>/spaces/<space_id>``），把上述内部状态根重定向到账号内部
+``agents/<agent_id>/``——能力分区（skills/.seed、skills/{agent_id}、mcps）
+不随产物迁入用户工作空间（避免污染），工具执行与产物仍落执行根。
+
+管理器复用官方公开扩展点：``get_workspace`` 返回以执行根为 workdir 的
+工作区实例；隔离粒度 PER_SESSION（不同会话不共享可被覆盖执行根的工作区）。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import time
+from collections.abc import Callable
+from typing import Any
+
+from agentscope.app.workspace_manager import (
+    IsolationPolicy,
+    LocalWorkspaceManager,
+)
+from agentscope.workspace import LocalWorkspace
+
+
+class SpaceExecutionWorkspace(LocalWorkspace):
+    """workdir＝执行根；内部状态根（data/skills/sessions/.mcp）留账号内部根。"""
+
+    def __init__(self, *, workdir: str, state_root: str, **kwargs: Any) -> None:
+        self.state_root = os.path.abspath(state_root)
+        super().__init__(workdir=workdir, **kwargs)
+
+    def _state_path(self, derived: str) -> str:
+        """把基类按 workdir 派生的路径映射到同一相对名下的状态根。"""
+        return os.path.join(self.state_root, os.path.relpath(derived, self.workdir))
+
+    @property
+    def _data_dir(self) -> str:
+        return self._state_path(super()._data_dir)
+
+    @property
+    def _skills_dir(self) -> str:
+        return self._state_path(super()._skills_dir)
+
+    @property
+    def _sessions_dir(self) -> str:
+        return self._state_path(super()._sessions_dir)
+
+    @property
+    def _mcp_file(self) -> str:
+        return self._state_path(super()._mcp_file)
+
+    async def reset(self) -> None:
+        """工厂重置只清账号内部状态根；用户执行根内的文件不动。"""
+        backend = self.get_backend()
+        async with self._mcp_lock:
+            await self._close_all_mcp_instances()
+            self._mcp_specs.clear()
+            await backend.delete_path(self._mcp_file)
+        async with self._skill_lock:
+            self._equipped_partitions.clear()
+            await backend.delete_path(self._skills_dir)
+        for path in (self._sessions_dir, self._data_dir):
+            await backend.delete_path(path)
+
+
+class ExecutionWorkspaceManager(LocalWorkspaceManager):
+    """按会话执行根装配工作区（workdir＝execution_root）。
+
+    ``resolve_execution_root(session_id)`` 由空间域提供（已冻结快照）；无绑定
+    会话抛 ``SPACE_SESSION_UNBOUND``（fail-closed，无归属不运行）。空
+    session_id 为能力管理面（技能/MCP 非执行用途）——workdir 落内部根。
+    """
+
+    def __init__(
+        self,
+        basedir: str,
+        *,
+        resolve_execution_root: Callable[[str], str],
+        **kwargs: Any,
+    ) -> None:
+        kwargs.setdefault("isolation", IsolationPolicy.PER_SESSION)
+        super().__init__(basedir, **kwargs)
+        self._resolve_execution_root = resolve_execution_root
+
+    def _workdir_for(self, agent_id: str, session_id: str) -> str:
+        if session_id == "":
+            return os.path.join(self._basedir, "agents", agent_id)
+        return self._resolve_execution_root(session_id)
+
+    def _cache_key(self, workspace_id: str, workdir: str) -> str:
+        # 官方 workspace_id 在旧数据里按 agent 共享；复合键防止不同执行根共用实例
+        return f"{workspace_id}|{workdir}"
+
+    async def get_workspace(
+        self,
+        user_id: str,
+        agent_id: str,
+        session_id: str,
+        workspace_id: str | None = None,
+    ) -> LocalWorkspace:
+        if not workspace_id:
+            workspace_id = (
+                f"agent:{agent_id}"
+                if session_id == ""
+                else await self.assign_workspace_id(
+                    user_id=user_id, agent_id=agent_id, session_id=session_id
+                )
+            )
+        workdir = self._workdir_for(agent_id, session_id)
+        key = self._cache_key(workspace_id, workdir)
+
+        async with self._lock:
+            now = time.monotonic()
+            expired = self._pop_expired(now)
+            cached = self._cache.get(key)
+            if cached is not None:
+                ws, _ = cached
+                self._cache[key] = (ws, now)
+                hit: LocalWorkspace | None = ws
+            else:
+                hit = None
+        if expired:
+            await asyncio.gather(
+                *(self._safe_close(ws) for ws in expired), return_exceptions=True
+            )
+        if hit is not None:
+            return hit
+
+        async with self._lock:
+            cached = self._cache.get(key)
+            if cached is not None:
+                ws, _ = cached
+                self._cache[key] = (ws, time.monotonic())
+                return ws
+            workspace = SpaceExecutionWorkspace(
+                workspace_id=workspace_id,
+                workdir=workdir,
+                state_root=os.path.join(self._basedir, "agents", agent_id),
+                default_mcps=self._default_mcps,
+                skill_paths=self._skill_paths,
+            )
+            await workspace.initialize()
+            self._cache[key] = (workspace, time.monotonic())
+            return workspace
+
+    async def close(self, workspace_id: str) -> None:
+        """按官方 workspace_id 关闭其全部执行根实例（复合键前缀匹配）。"""
+        prefix = f"{workspace_id}|"
+        async with self._lock:
+            keys = [key for key in self._cache if key == workspace_id or key.startswith(prefix)]
+            entries = [self._cache.pop(key) for key in keys]
+        if not entries:
+            return
+        await asyncio.gather(
+            *(self._safe_close(ws) for ws, _ in entries), return_exceptions=True
+        )

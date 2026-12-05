@@ -155,6 +155,7 @@ async def test_eligibility_and_runtime_header_injection(env, tmp_path: Path) -> 
     account_dir = root / "accounts" / "acct"
     workdir = account_dir / "agentA"
     (workdir / "skills").mkdir(parents=True)
+    (account_dir / "agents" / workdir.name / "skills").mkdir(parents=True, exist_ok=True)
     (workdir / ".mcp").write_text(json.dumps(
         {"version": 2, "mcps": {"agentA": {"s1": []}}}), encoding="utf-8")
 
@@ -520,6 +521,7 @@ async def test_refresh_failure_surfaces_in_assembly_errors(env, monkeypatch) -> 
     account_dir = root / "accounts" / "acct-r"
     workdir = account_dir / "agentR"
     (workdir / "skills").mkdir(parents=True)
+    (account_dir / "agents" / workdir.name / "skills").mkdir(parents=True, exist_ok=True)
     (workdir / ".mcp").write_text(json.dumps(
         {"version": 2, "mcps": {"agentR": {"s1": []}}}), encoding="utf-8")
 
@@ -553,6 +555,7 @@ async def test_slow_mcp_times_out_without_holding_account_lock(env, monkeypatch)
     account_dir = root / "accounts" / "slow-acct"
     workdir = account_dir / "agentS"
     (workdir / "skills").mkdir(parents=True)
+    (account_dir / "agents" / workdir.name / "skills").mkdir(parents=True, exist_ok=True)
     (workdir / ".mcp").write_text(json.dumps(
         {"version": 2, "mcps": {"agentS": {"s1": []}}}), encoding="utf-8")
 
@@ -601,6 +604,7 @@ async def _refresh_runtime(root: Path, *, op_timeout: float):  # noqa: ANN001
     account_dir = root / "accounts" / "acct-refresh"
     workdir = account_dir / "agentR2"
     (workdir / "skills").mkdir(parents=True)
+    (account_dir / "agents" / workdir.name / "skills").mkdir(parents=True, exist_ok=True)
     store = ConnectorSecretStore()
     store.replace({KEY_STDIO: "value"})
     registry = SpawnTokenRegistry()

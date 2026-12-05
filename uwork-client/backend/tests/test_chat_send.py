@@ -26,6 +26,7 @@ from uwork_kernel.custom_model_store import CustomModelSecretStore, CustomModelS
 from uwork_kernel.db import init_databases
 from uwork_kernel.model_config import ModelConfigResolver, ModelConfigUnavailable
 from uwork_kernel.official_client import OfficialClient, OfficialClientError
+from uwork_kernel.pending_reply_store import PendingReplyStore
 
 ACCOUNT = "account-send"
 SECRET = b"send-test-secret-01234567890123456789"
@@ -55,6 +56,7 @@ class RecordingOfficialClient:
         ]
         self.chat_count = 0
         self.permission_patches: list[tuple[str, str, str]] = []
+        self.interrupted: list[tuple[str, str]] = []
 
     async def update_session_permission(
         self, agent_id: str, session_id: str, mode: str
@@ -133,6 +135,10 @@ class RecordingOfficialClient:
     async def status(self, agent_id: str, session_id: str) -> dict[str, Any]:
         self.requests.append({"path": f"/sessions/{session_id}/status", "method": "GET"})
         return {"status": self.status_after_timeout}
+
+    async def interrupt(self, agent_id: str, session_id: str) -> None:
+        self.interrupted.append((agent_id, session_id))
+        self.status_after_timeout = "idle"
 
     async def history(
         self, agent_id: str, session_id: str, *, before: str | None = None, limit: int = 200
@@ -261,6 +267,54 @@ async def test_send_idempotent_and_accepted_history_allows_new_message(tmp_path:
     assert replay.queue_item_id == "queue-1"
     assert official.chat_count == 2
     assert len(service.get(CMID).session_id or "") > 0
+
+
+async def test_send_repairs_stale_parked_before_dispatch(tmp_path: Path) -> None:
+    """失败轮残留官方停驻态：发送前经官方 interrupt 收敛再投递。"""
+    official = RecordingOfficialClient(status_after_timeout="awaiting_permission")
+    service = _service(tmp_path, official, RecordingSpaces([200]))
+
+    result = await service.send(_command())
+
+    assert result.status == "accepted"
+    assert official.interrupted == [("agent-1", "session-1")]
+    assert official.chat_count == 1
+
+
+async def test_send_keeps_parked_round_queued_without_interrupt(tmp_path: Path) -> None:
+    """真实 HITL 挂起（非终态 pending）不打断，新消息按官方队列排队。"""
+    official = RecordingOfficialClient(status_after_timeout="awaiting_permission")
+    service = _service(tmp_path, official, RecordingSpaces([200]))
+    PendingReplyStore(tmp_path / "platform.db").upsert_started(
+        "reply-live", "session-1", billable=False, batch_state="no"
+    )
+
+    result = await service.send(_command())
+
+    assert result.status == "accepted"
+    assert official.interrupted == []
+    assert official.chat_count == 1
+
+
+async def test_send_skips_repair_when_other_dispatch_in_flight(tmp_path: Path) -> None:
+    """同会话存在 dispatching dispatch（如对账/并发发送）时不打断、不误判陈旧。"""
+    official = RecordingOfficialClient(status_after_timeout="awaiting_permission")
+    service = _service(tmp_path, official, RecordingSpaces([200]))
+    store = ChatStore(tmp_path / "platform.db")
+    other, _ = store.put_prepared(
+        account_id=ACCOUNT,
+        client_message_id=CMID2,
+        owner_type="session",
+        owner_id="session-1",
+        payload_json='{"text":"并发"}',
+    )
+    store.mark_dispatching(other.client_message_id)
+
+    result = await service.send(_command())
+
+    assert result.status == "accepted"
+    assert official.interrupted == []
+    assert official.chat_count == 1
 
 
 async def test_same_id_different_digest_is_conflict(tmp_path: Path) -> None:
@@ -596,6 +650,21 @@ async def test_reconcile_confirmed_absence_restores_prepared_without_posting(
     assert service.pending("session", "session-1")[0].client_message_id == CMID
 
 
+async def test_reconcile_repairs_stale_parked_before_restore(tmp_path: Path) -> None:
+    """unknown 行对账时若官方为陈旧停驻，先收尾再恢复 prepared（不死循环）。"""
+    official = RecordingOfficialClient(unknown_chat=True, status_after_timeout="idle")
+    service = _service(tmp_path, official, RecordingSpaces([200]))
+    assert (await service.send(_command())).status == "unknown"
+    official.status_after_timeout = "awaiting_permission"
+    official.interrupted.clear()
+
+    reconciled = await service.reconcile(CMID)
+
+    assert reconciled.status == "prepared"
+    assert official.interrupted == [("agent-1", "session-1")]
+    assert official.chat_count == 1
+
+
 async def test_reconcile_recovers_queue_item_and_attachment_message_id(tmp_path: Path) -> None:
     db = tmp_path / "platform.db"
     init_databases(tmp_path)
@@ -715,11 +784,14 @@ def test_platform_and_byok_resolve_without_exposing_secret(tmp_path: Path) -> No
 async def test_official_client_uses_only_asgi_and_authenticated_headers() -> None:
     app = FastAPI()
     seen: list[tuple[str, str, str | None]] = []
+    interrupts: list[str | None] = []
 
     @app.api_route("/{path:path}", methods=["GET", "POST", "PATCH", "DELETE"])
     async def route(path: str, request: Request) -> dict[str, Any]:
         seen.append((request.method, path.strip("/"), request.headers.get("x-user-id")))
         assert request.headers["x-uwork-kernel-ticket"] == "ticket-valid"
+        if path.strip("/") == "sessions/session-1/interrupt":
+            interrupts.append(request.query_params.get("agent_id"))
         if request.method == "GET" and path.strip("/") == "agent":
             return {"agents": [{"id": "agent-1", "data": {"name": "专家工作台"}}]}
         if request.method == "POST" and path.strip("/") == "agent":
@@ -750,6 +822,9 @@ async def test_official_client_uses_only_asgi_and_authenticated_headers() -> Non
     assert seen[-1] == ("PATCH", "sessions/session-1", ACCOUNT)
     await official.delete_session("agent-1", "session-1")
     assert seen[-1] == ("DELETE", "sessions/session-1", ACCOUNT)
+    await official.interrupt("agent-1", "session-1")
+    assert seen[-1] == ("POST", "sessions/session-1/interrupt", ACCOUNT)
+    assert interrupts == ["agent-1"]
 
 
 async def test_agent_create_unknown_recovers_by_name() -> None:

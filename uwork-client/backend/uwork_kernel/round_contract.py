@@ -51,6 +51,11 @@ CUSTOM_ADMISSION_UNKNOWN: Final = "chat_admission_unknown"
 # 云端批次终态（RoundReadResponse.status；§11.5 closed/stopped/expired 即终态证据）
 CLOUD_TERMINAL_STATUSES: Final[frozenset[str]] = frozenset({"closed", "stopped", "expired"})
 
+# 官方会话停驻态（官方 status 的两值）；无本地未收尾轮时属失败轮残留的陈旧停驻
+PARKED_STATUSES: Final[frozenset[str]] = frozenset(
+    {"awaiting_permission", "awaiting_external_result"}
+)
+
 
 @dataclass(frozen=True, slots=True)
 class PendingReplyView:

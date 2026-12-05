@@ -65,6 +65,8 @@ class StubOfficial:
         ]
         self.messages: dict[str, list[dict[str, Any]]] = {SESSION: []}
         self.status_value = "idle"
+        self.status_sequence: list[str] | None = None
+        self.interrupted: list[tuple[str, str]] = []
         self.fail_history: Exception | None = None
         self.patched: list[dict[str, Any]] = []
         self.cloud_calls = 0
@@ -115,7 +117,18 @@ class StubOfficial:
         return None
 
     async def status(self, agent_id: str, session_id: str) -> dict[str, Any]:
+        if self.status_sequence:
+            value = (
+                self.status_sequence.pop(0)
+                if len(self.status_sequence) > 1
+                else self.status_sequence[0]
+            )
+            return {"session_id": session_id, "status": value}
         return {"session_id": session_id, "status": self.status_value}
+
+    async def interrupt(self, agent_id: str, session_id: str) -> None:
+        self.interrupted.append((agent_id, session_id))
+        self.status_value = "idle"
 
     async def history(
         self, agent_id: str, session_id: str, *, before: str | None = None, limit: int = 200
@@ -252,6 +265,41 @@ async def test_snapshot_aggregates_history_status_round_attachments_model(
     assert round_view["reply_id"] == "reply-9"
     assert round_view["state"] == "running"
     assert round_view["billable"] is False and round_view["batch_state"] == "no"
+
+
+async def test_snapshot_repairs_stale_parked_without_unresolved_round(
+    tmp_path: Path,
+) -> None:
+    """失败轮残留官方停驻态：无本地未收尾轮时经 interrupt 收敛并按 idle 返回。"""
+    official = StubOfficial()
+    official.status_value = "awaiting_permission"
+    snapshot = await _snapshot_service(tmp_path, official).snapshot(SESSION)
+    assert snapshot["status"] == "idle"
+    assert official.interrupted == [("agent-1", SESSION)]
+
+
+async def test_snapshot_waits_out_cleanup_running_until_idle(tmp_path: Path) -> None:
+    """清理运行持锁期间状态为 running，不得当作收敛结果回传。"""
+    official = StubOfficial()
+    official.status_sequence = [
+        "awaiting_permission",  # gather
+        "awaiting_permission",  # interrupt 前重读
+        "running",  # 官方清理运行持锁
+        "idle",
+    ]
+    snapshot = await _snapshot_service(tmp_path, official).snapshot(SESSION)
+    assert snapshot["status"] == "idle"
+    assert official.interrupted == [("agent-1", SESSION)]
+
+
+async def test_snapshot_keeps_parked_when_round_unresolved(tmp_path: Path) -> None:
+    """真实 HITL 挂起（非终态 pending）不触发 interrupt，状态保持停驻。"""
+    official = StubOfficial()
+    official.status_value = "awaiting_permission"
+    _pending(tmp_path, "reply-live", billable=False, batch_state="no")
+    snapshot = await _snapshot_service(tmp_path, official).snapshot(SESSION)
+    assert snapshot["status"] == "awaiting_permission"
+    assert official.interrupted == []
 
 
 async def test_snapshot_restores_byok_identity_after_model_switch_and_remount(
@@ -450,6 +498,49 @@ async def test_sidebar_unblocked_sessions_carry_null_reason(
     ).aggregate()
     items = view["lists_by_agent"][0]["items"]
     assert [item["delete_block_reason"] for item in items] == [None]
+
+
+async def test_sidebar_projects_stale_parked_as_idle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """无本地未收尾轮的官方停驻态在侧栏按 idle 投影，不显示等待确认。"""
+    from uwork_kernel.chat_sidebar import ChatSidebarService
+
+    monkeypatch.setenv("UWORK_DATA_ROOT", str(tmp_path))
+    register_locally(ACCOUNT_KEY, "device-snap-1", "ab" * 32)
+    official = StubOfficial()
+    official.views[0]["status"] = "awaiting_permission"
+    account_dir = _account_dir(tmp_path)
+    view = await ChatSidebarService(
+        account_id=ACCOUNT,
+        db_path=account_dir / "platform.db",
+        official=official,
+        spaces=SpaceWorkspaceManager(account_dir),
+    ).aggregate()
+    items = view["lists_by_agent"][0]["items"]
+    assert [item["status"] for item in items] == ["idle"]
+
+
+async def test_sidebar_keeps_parked_with_unresolved_round(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """真实 HITL 挂起（非终态 pending）在侧栏保持官方停驻状态。"""
+    from uwork_kernel.chat_sidebar import ChatSidebarService
+
+    monkeypatch.setenv("UWORK_DATA_ROOT", str(tmp_path))
+    register_locally(ACCOUNT_KEY, "device-snap-1", "ab" * 32)
+    official = StubOfficial()
+    official.views[0]["status"] = "awaiting_permission"
+    account_dir = _account_dir(tmp_path)
+    _pending(tmp_path, "reply-live", billable=False, batch_state="no")
+    view = await ChatSidebarService(
+        account_id=ACCOUNT,
+        db_path=account_dir / "platform.db",
+        official=official,
+        spaces=SpaceWorkspaceManager(account_dir),
+    ).aggregate()
+    items = view["lists_by_agent"][0]["items"]
+    assert [item["status"] for item in items] == ["awaiting_permission"]
 
 
 # —— model switch（服务层五态）——

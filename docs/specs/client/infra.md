@@ -39,7 +39,9 @@
   - Given 归档，When 归档，Then 会话移入「已归档」分组（可筛选查看/恢复）；列表默认不显示已归档。
   - Given 删除，When 危险确认，Then 永久删除官方消息与会话记录（经官方接口），并清理本地 `business_space_session` 行、附件引用与授权、dispatch 与终态 pending reply；不动其他空间配置与记忆（记忆随空间，软件设计 §8.7）；该会话的计费流水、结算批次与审计**保留**（账本只追加，不随会话删除）。
   - Given 被删会话是某「按会话默认空间」的归属会话（D-09），When 删除完成，Then 该默认空间随任务一并永久删除（无其他会话时记忆目录先行清理）；已转为普通空间的保留（原「默认空间转归档态」口径废止，2026-11-29 聊天窗口重设计）。
-  - Given 会话在途/编辑中/未结清，When 查看行菜单，Then 删除入口置灰并显示原因（本地投影 `delete_block_reason=in_flight/editing/settling`）；云端最终裁决仍由删除端点返回。
+  - Given 会话存在本地未收尾执行轮（在途）/编辑中/未结清，When 查看行菜单，Then 删除入口置灰并显示原因（本地投影 `delete_block_reason=in_flight/editing/settling`）；云端最终裁决仍由删除端点返回。
+  - Given 上轮已失败但官方残留停驻态（`awaiting_permission/awaiting_external_result`）且本地无未收尾执行轮，When 删除，Then 不因陈旧停驻阻塞，直接走官方删除；行菜单不置灰（本地投影无阻塞原因）。
+  - Given 上述陈旧停驻态，When 打开会话或重试发送，Then 内核尽力经官方 `interrupt` 幂等收尾并按 idle 投影；侧栏不显示为等待确认，编辑不被阻塞（2026-12-06 失败轮残留停驻修复）。
   - Given 专家团/标准作业流程/消息渠道外部托管会话，When 删除，Then 拒绝（`MANAGED_SESSION_DELETE_FORBIDDEN`）。
   - Given 官方删除不可达或本地清理失败，When 删除未完成，Then 返回 503 可重试（保留剩余行作重试锚点）。
 - **异常与边界**：重复删除幂等返回 204；归档会话不参与记忆写入（归档空间同口径门禁，§8.7）。

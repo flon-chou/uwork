@@ -37,7 +37,9 @@ from uwork_kernel.official_client import (
     reply_after,
     user_message,
 )
+from uwork_kernel.pending_reply_store import PendingReplyStore
 from uwork_kernel.permission_mode import apply_new_session_mode
+from uwork_kernel.session_status import repair_stale_parked_before_send
 
 
 class SendPayloadInvalid(RuntimeError):
@@ -100,6 +102,7 @@ class ChatSendService:
         self._db_path = db_path
         self._store = ChatStore(db_path)
         self._attachments = AttachmentStore(db_path)
+        self._pending = PendingReplyStore(db_path)
         self._official = official
         self._spaces = spaces
         self._models = model_config
@@ -186,14 +189,16 @@ class ChatSendService:
             session_id = record.session_id
             try:
                 queue = await self._official.queue(record.agent_id, session_id)
-                official_status = await self._official.status(record.agent_id, session_id)
                 history = await self._history(record.agent_id, session_id)
             except Exception:
                 return self._unknown(record)
             evidence = queue_evidence(queue, client_message_id)
             message = history_message(history, client_message_id)
             if evidence is None and message is None:
-                if official_status.get("status") == "idle" and history.get("complete"):
+                status = await repair_stale_parked_before_send(
+                    self._official, self._pending, self._store, self._account_id,
+                    record.agent_id, session_id, client_message_id)
+                if status == "idle" and history.get("complete"):
                     return self._restore_prepared(client_message_id)
                 return self._unknown(record)
             queue_id = evidence or record.queue_item_id
@@ -264,6 +269,10 @@ class ChatSendService:
                 source_block_id=block_ids[attachment_id],
                 client_message_id=record.client_message_id,
             )
+        if record.agent_id and record.session_id:
+            await repair_stale_parked_before_send(
+                self._official, self._pending, self._store, self._account_id,
+                record.agent_id, record.session_id, record.client_message_id)
         self._store.mark_dispatching(record.client_message_id)
         try:
             accepted = await self._official.send_chat(

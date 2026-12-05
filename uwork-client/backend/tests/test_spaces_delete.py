@@ -522,6 +522,49 @@ async def test_in_flight_session_delete_is_blocked_with_zero_changes(platform_db
     assert local_rows_remaining(db, "s-1") == 1
 
 
+async def test_stale_parked_session_delete_is_allowed(platform_db: Path) -> None:
+    """失败轮残留 ASKING 的官方停驻态（本地无未收尾轮）不阻塞删除。"""
+    db = platform_db
+    seed_space(db, "sp-1", ["s-1"])
+    official = RecordingOfficialClient(
+        session_id="s-1", workspace_id="w", session_status="awaiting_permission"
+    )
+    service = SessionDeleteService(
+        account_id=ACCOUNT, db_path=db,
+        official=official, attachments=RecordingAttachmentCleanup(), audit=AuditWriter(),
+    )
+
+    result = await service.delete_session(
+        DeleteSessionCommand(session_id="s-1", agent_id="a-1")
+    )
+    assert result.already_deleted is False
+    assert official.deleted == [("a-1", "s-1")]
+    assert local_rows_remaining(db, "s-1") == 0
+
+
+async def test_parked_with_unresolved_round_still_blocks_delete(
+    platform_db: Path,
+) -> None:
+    """真实 HITL 挂起（本地非终态 pending）仍拒绝删除。"""
+    db = platform_db
+    seed_space(db, "sp-1", ["s-1"])
+    seed_pending(db, "reply-1", "s-1", run_state="awaiting_permission")
+    official = RecordingOfficialClient(
+        session_id="s-1", workspace_id="w", session_status="awaiting_permission"
+    )
+    service = SessionDeleteService(
+        account_id=ACCOUNT, db_path=db,
+        official=official, attachments=RecordingAttachmentCleanup(), audit=AuditWriter(),
+    )
+
+    with pytest.raises(SessionDeleteBlocked) as blocked:
+        await service.delete_session(DeleteSessionCommand(session_id="s-1", agent_id="a-1"))
+    assert blocked.value.extra is not None
+    assert blocked.value.extra.get("reason") == "in_flight"
+    assert official.deleted == []
+    assert local_rows_remaining(db, "s-1") == 1
+
+
 async def test_editing_session_delete_is_blocked(platform_db: Path) -> None:
     db = platform_db
     seed_space(db, "sp-1", ["s-1"])

@@ -46,6 +46,7 @@ from uwork_kernel.chat_store import ChatStore, DispatchRecord, canonical_payload
 from uwork_kernel.official_client import OfficialClientError, queue_evidence
 from uwork_kernel.path_policy import file_identity, hard_denied
 from uwork_kernel.pending_reply_store import PendingReplyStore
+from uwork_kernel.session_status import edit_block_reason
 
 
 class ChatEditRejected(RuntimeError):
@@ -277,11 +278,10 @@ class ChatEditService:
             raise ChatEditRejected("CHAT_EDIT_CONFLICT", "会话存在未收尾执行轮，禁止编辑")
 
     async def _require_idle_and_unqueued(self, agent_id: str, session_id: str) -> None:
-        status = await self._official.status(agent_id, session_id)
-        if str(status.get("status")) != "idle":
-            raise ChatEditRejected("CHAT_EDIT_CONFLICT", "会话非 idle，禁止编辑")
-        if await self._official.queue(agent_id, session_id):
-            raise ChatEditRejected("CHAT_EDIT_CONFLICT", "官方待发送队列非空，禁止编辑")
+        reason = await edit_block_reason(
+            self._official, self._pending, self._store, self._account, agent_id, session_id)
+        if reason is not None:
+            raise ChatEditRejected("CHAT_EDIT_CONFLICT", reason)
 
     async def _reject_externally_hosted(self, agent_id: str, session_id: str) -> None:
         session = await self._storage.get_session(self._account, agent_id, session_id)

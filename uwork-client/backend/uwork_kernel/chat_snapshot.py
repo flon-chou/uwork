@@ -25,6 +25,7 @@ from uwork_kernel.chat_store import ChatStore, DispatchRecord
 from uwork_kernel.custom_model_store import BYOK_MODEL_PREFIX, CustomModelStore
 from uwork_kernel.official_client import OfficialClientError, history_message
 from uwork_kernel.pending_reply_store import PendingReplyRecord, PendingReplyStore
+from uwork_kernel.session_status import PARKED_STATUSES, repair_stale_parked
 
 DEFAULT_HISTORY_LIMIT = 200
 
@@ -76,13 +77,20 @@ class ChatSnapshotService:
                 self._official.status(agent_id, session_id),
             )
             messages = list(history.get("messages", []))
+            status = str(official_status.get("status") or "")
+            if status in PARKED_STATUSES:
+                # 真实停驻由本地未收尾轮判定；陈旧停驻经官方收尾后按 idle 投影
+                status = await repair_stale_parked(
+                    self._official, self._pending, self._store, self._account,
+                    agent_id, session_id, raw_status=status,
+                )
             return {
                 "session_id": session_id,
                 "agent_id": agent_id,
                 "messages": messages,
                 "rounds": self._rounds(session_id, messages),
                 "event_cursor": history.get("event_cursor"),
-                "status": official_status.get("status"),
+                "status": status or None,
                 "current_round": self._current_round(session_id),
                 "reply_id": _last_assistant_id(messages),
                 "attachments": self._session_attachments(session_id),

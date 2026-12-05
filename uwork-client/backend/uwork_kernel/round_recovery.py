@@ -25,6 +25,7 @@ from uwork_kernel.db import connect_db
 from uwork_kernel.pending_reply_store import PendingReplyRecord, PendingReplyStore
 from uwork_kernel.round_contract import (
     CLOUD_TERMINAL_STATUSES,
+    PARKED_STATUSES,
     BatchState,
     RunState,
     product_state_of_finished,
@@ -33,15 +34,11 @@ from uwork_kernel.round_contract import (
 from uwork_kernel.settle_outbox import SettleOutboxWorker
 
 RECOVERY_INTERVAL_SECONDS: Final = 30.0
-_OFFICIAL_STATUSES: Final[frozenset[str]] = frozenset(
-    {"running", "idle", "awaiting_permission", "awaiting_external_result"}
-)
+_OFFICIAL_STATUSES: Final[frozenset[str]] = frozenset({"running", "idle"}) | PARKED_STATUSES
 # 官方挂起态（Task 6 P2-4 收口：判定只依据官方公开 status 值——
 # SessionService.get_session_status 的四值枚举；两类 awaiting 都不是 idle，
 # 恢复扫描不得把它们误判为 idle→error）
-_OFFICIAL_PARKED: Final[frozenset[str]] = frozenset(
-    {"awaiting_permission", "awaiting_external_result"}
-)
+_OFFICIAL_PARKED: Final[frozenset[str]] = PARKED_STATUSES
 _OFFICIAL_TERMINAL: Final[dict[str, tuple[str, str | None, str | None]]] = {
     "completed": ("completed", "completed", None),
     "interrupted": ("interrupted", "interrupted", None),

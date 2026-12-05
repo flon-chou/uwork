@@ -38,6 +38,7 @@ _ALLOWED_METHOD_PATHS: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/sessions/"),
         ("GET", "/sessions/{id}/messages"),
         ("GET", "/sessions/{id}/status"),
+        ("POST", "/sessions/{id}/interrupt"),
         ("PATCH", "/sessions/{id}"),
         ("DELETE", "/sessions/{id}"),
         ("POST", "/chat/"),
@@ -247,6 +248,15 @@ class OfficialClient:
     async def status(self, agent_id: str, session_id: str) -> dict[str, Any]:
         return await self._request(
             "GET", f"/sessions/{session_id}/status", params={"agent_id": agent_id}
+        )
+
+    async def interrupt(self, agent_id: str, session_id: str) -> None:
+        """官方幂等打断：运行中取消、HITL 停驻走清理路径、空闲 no-op。"""
+        await self._request(
+            "POST",
+            f"/sessions/{session_id}/interrupt",
+            params={"agent_id": agent_id},
+            expected=(200, 202),
         )
 
     async def history(

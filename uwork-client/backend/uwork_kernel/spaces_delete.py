@@ -2,8 +2,9 @@
 
 回收站作废后的唯一删除路径（端点组见 spaces_delete_space）：
 
-- 资格预检（§14.2）：官方 idle＋queue 空＋本地无 dispatching/unknown dispatch
-  ＋无非终态 pending＋billable 轮云端 closed（查询失败不删除）；官方不存在＝
+- 资格预检（§14.2）：官方非 running＋queue 空＋本地无 dispatching/unknown
+  dispatch＋无非终态 pending＋billable 轮云端 closed（查询失败不删除）；停驻态
+  由本地未收尾轮裁决（失败轮残留 ASKING 的陈旧停驻不阻塞删除）；官方不存在＝
   already_deleted；5xx 后复查不存在同口径；外部托管（team/sop/channel）拒绝；
 - 任务删除（§14.3）：官方 delete→专属默认空间级联（先关记忆实例）→本地单
   事务清理（保留 settle outbox 全状态/账本/审计）→记忆目录清理→删空间绑定行；
@@ -23,6 +24,7 @@ from uwork_kernel.db import connect_db, tx_db
 from uwork_kernel.errors import CodeMessageError
 from uwork_kernel.pending_reply_store import PendingReplyStore
 from uwork_kernel.round_contract import CLOUD_TERMINAL_STATUSES
+from uwork_kernel.session_status import PARKED_STATUSES
 
 # 错误码（SPACE_DELETE_BLOCKED/CONFIRM_REQUIRED 见软件设计 §8.14 登记）
 SPACE_DELETE_BLOCKED = "SPACE_DELETE_BLOCKED"
@@ -159,8 +161,13 @@ class SessionDeleteService:
                     "外部托管会话不允许在此删除",
                     {"reason": "managed", "session_id": session_id},
                 )
-            if str(view.get("status") or "") != "idle":
+            status = str(view.get("status") or "unknown")
+            # running 一律拒绝；停驻态由下方本地未收尾轮/队列裁决——失败轮残留
+            # ASKING 工具调用造成的陈旧停驻不构成「在途」。
+            if status == "running":
                 raise _blocked("in_flight", session_id, "会话仍在执行中，稍后再试")
+            if status != "idle" and status not in PARKED_STATUSES:
+                raise _blocked("in_flight", session_id, "会话状态未知，暂不能删除")
             if await self.official.queue(agent_id, session_id):
                 raise _blocked("in_flight", session_id, "会话仍有待发送消息")
         except (OfficialDeleteUnavailable, CodeMessageError):

@@ -31,6 +31,7 @@ from uwork_kernel.chat_send import ChatSendPayload
 from uwork_kernel.chat_snapshot import ChatSnapshotService
 from uwork_kernel.chat_store import ChatStore, canonical_payload_json
 from uwork_kernel.db import ensure_chat_schema
+from uwork_kernel.pending_reply_store import PendingReplyStore
 
 ACCOUNT = "account-edit"
 UUID_CMID = "11111111-1111-4111-8111-111111111111"
@@ -114,11 +115,13 @@ class RecordingOfficialClient:
         queue_item_id: str = "q-new",
         workspace_id: str = "uwdraft_x",
         queue_items: list[dict[str, Any]] | None = None,
+        status_value: str = "idle",
     ) -> None:
         self.session_id = session_id
         self.queue_item_id = queue_item_id
         self.workspace_id = workspace_id
         self.queue_items = list(queue_items or [])
+        self.status_value = status_value
         self.requests: list[dict[str, Any]] = []
 
     async def locate_session(self, session_id: str) -> dict[str, Any] | None:
@@ -127,7 +130,7 @@ class RecordingOfficialClient:
 
     async def status(self, agent_id: str, session_id: str) -> dict[str, Any]:
         self.requests.append({"path": f"/sessions/{session_id}/status", "method": "GET"})
-        return {"status": "idle"}
+        return {"status": self.status_value}
 
     async def queue(self, agent_id: str, session_id: str) -> list[dict[str, Any]]:
         self.requests.append({"path": "/chat/queue", "method": "GET"})
@@ -288,6 +291,72 @@ async def test_edit_resend_truncates_after_target_and_sends_once(tmp_path: Path)
         "operation": "edit_resend",
         "target_message_id": "u2",
     }
+
+
+async def test_edit_allows_stale_parked_without_unresolved_round(tmp_path: Path) -> None:
+    """失败轮残留官方停驻态（本地无未收尾轮）允许编辑，重建状态自愈。"""
+    ensure_chat_schema(tmp_path / "platform.db")
+    storage = RecordingStorage(messages=[
+        msg("u1", "user", "问题一"),
+        msg("a1", "assistant", "回答一"),
+        msg("u2", "user", "问题二"),
+        msg("a2", "assistant", "回答二"),
+    ])
+    official = RecordingOfficialClient(
+        session_id="s-1", queue_item_id="q-new", workspace_id="uwdraft_x",
+        status_value="awaiting_permission",
+    )
+    service = ChatEditService(
+        account_id=ACCOUNT,
+        db_path=tmp_path / "platform.db",
+        storage=storage,
+        official=official,
+        bus=RecordingMessageBus(),
+    )
+
+    result = await service.edit_and_resend(EditResendCommand(
+        client_message_id=UUID_CMID,
+        session_id="s-1",
+        target_message_id="u2",
+        payload=ChatSendPayload(text="改写后的问题", model_id="m-1"),
+    ))
+
+    assert result.status == "accepted"
+    sent = [r for r in official.requests if r["path"] == "/chat/"]
+    assert len(sent) == 1
+
+
+async def test_edit_parked_with_unresolved_round_is_blocked(tmp_path: Path) -> None:
+    """真实 HITL 挂起（本地非终态 pending）仍拒绝编辑且零截断。"""
+    ensure_chat_schema(tmp_path / "platform.db")
+    pending = PendingReplyStore(tmp_path / "platform.db")
+    pending.upsert_started("reply-live", "s-1", billable=False, batch_state="no")
+    pending.transition("reply-live", run_state="awaiting_permission")
+    storage = RecordingStorage(messages=[
+        msg("u1", "user", "问题一"),
+        msg("a1", "assistant", "回答一"),
+    ])
+    official = RecordingOfficialClient(
+        session_id="s-1", queue_item_id="q-new", workspace_id="uwdraft_x",
+        status_value="awaiting_permission",
+    )
+    service = ChatEditService(
+        account_id=ACCOUNT,
+        db_path=tmp_path / "platform.db",
+        storage=storage,
+        official=official,
+        bus=RecordingMessageBus(),
+    )
+
+    with pytest.raises(ChatEditRejected):
+        await service.edit_and_resend(EditResendCommand(
+            client_message_id=UUID_CMID,
+            session_id="s-1",
+            target_message_id="u1",
+            payload=ChatSendPayload(text="改写后的问题", model_id="m-1"),
+        ))
+    assert storage.deleted == []
+    assert not any(r["path"] == "/chat/" for r in official.requests)
 
 
 async def test_edit_reconcile_finishes_partial_truncate_without_resend(tmp_path: Path) -> None:

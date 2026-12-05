@@ -7,7 +7,8 @@
 - 每个 session 项附本地 ``delete_block_reason=in_flight/editing/settling/null``
   （非终态 pending→in_flight；dispatching/unknown edit_resend→editing；outbox
   未 ack 行→settling）；空间项附 ``session_count``。两者都是本地投影，删除资格
-  最终由删除端点裁决（§8.15）。
+  最终由删除端点裁决（§8.15）。官方停驻态在无本地未收尾轮时按 idle 投影，
+  避免失败轮残留 ASKING 在侧栏显示为「等待确认」。
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from typing import Any
 
 from uwork_kernel.db import connect_db
 from uwork_kernel.pending_reply_store import PendingReplyStore
+from uwork_kernel.session_status import PARKED_STATUSES, effective_status
 from uwork_kernel.spaces_crud import space_view
 
 
@@ -38,12 +40,19 @@ class ChatSidebarService:
         self._spaces = spaces
 
     async def aggregate(self) -> dict[str, Any]:
-        reasons = self._block_reasons()
+        reasons, active_sessions = self._block_reasons()
         lists_by_agent: list[dict[str, Any]] = []
         for agent_id in await self._official.list_agents():
             items = []
             for item in await self._official.list_sessions(agent_id):
-                item["delete_block_reason"] = reasons.get(_session_id_of(item))
+                session_id = _session_id_of(item)
+                item["delete_block_reason"] = reasons.get(session_id)
+                raw_status = str(item.get("status") or "")
+                if raw_status in PARKED_STATUSES:
+                    item["status"] = effective_status(
+                        raw_status,
+                        has_unresolved_round=session_id in active_sessions,
+                    )
                 items.append(item)
             lists_by_agent.append({"agent_id": str(agent_id), "items": items})
         bindings = self._spaces.list_bindings()
@@ -64,14 +73,16 @@ class ChatSidebarService:
 
     # —— 本地删除阻塞投影（批量一次查询，无 N+1） ——
 
-    def _block_reasons(self) -> dict[str, str]:
+    def _block_reasons(self) -> tuple[dict[str, str], set[str]]:
         reasons: dict[str, str] = {}
+        active_sessions: set[str] = set()
         for record in PendingReplyStore(self._db_path).list_nonterminal():
             reasons.setdefault(record.session_id, "in_flight")
+            active_sessions.add(record.session_id)
         with connect_db(self._db_path) as conn:
-            editing = conn.execute(
-                "SELECT DISTINCT owner_id FROM business_chat_dispatch"
-                " WHERE account_id=? AND operation='edit_resend'"
+            dispatching = conn.execute(
+                "SELECT DISTINCT owner_id, operation FROM business_chat_dispatch"
+                " WHERE account_id=? AND owner_type='session'"
                 " AND status IN ('dispatching','unknown')",
                 (self._account,),
             ).fetchall()
@@ -80,11 +91,13 @@ class ChatSidebarService:
                 " JOIN business_pending_reply p ON p.reply_id=o.reply_id"
                 " WHERE o.status<>'acked'"
             ).fetchall()
-        for row in editing:
-            reasons.setdefault(str(row[0]), "editing")
+        for owner_id, operation in dispatching:
+            active_sessions.add(str(owner_id))
+            reason = "editing" if operation == "edit_resend" else "in_flight"
+            reasons.setdefault(str(owner_id), reason)
         for row in settling:
             reasons.setdefault(str(row[0]), "settling")
-        return reasons
+        return reasons, active_sessions
 
 
 def _session_id_of(item: dict[str, Any]) -> str:

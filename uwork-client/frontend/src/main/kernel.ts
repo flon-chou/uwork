@@ -86,7 +86,7 @@ export class KernelSupervisor {
       kernelProject,
       "python",
       "-m",
-      "uwork_kernel.app",
+      "uwork_kernel.assembly.app",
       "--port",
       String(port),
     ];

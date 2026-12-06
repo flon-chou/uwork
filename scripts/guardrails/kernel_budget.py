@@ -19,7 +19,7 @@ EXCLUDED = {"runtime_paths.py", "__init__.py"}
 
 
 def main() -> int:
-    files = sorted(p for p in KERNEL_DIR.glob("*.py") if p.name not in EXCLUDED)
+    files = sorted(p for p in KERNEL_DIR.rglob("*.py") if p.name not in EXCLUDED)
     if not files:
         print("GUARDRAIL-16 失败：未找到内核产品文件（目录缺失？）")
         return 1

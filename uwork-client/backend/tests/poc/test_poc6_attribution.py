@@ -15,7 +15,8 @@ import asyncio
 import time
 
 import pytest
-from conftest import GATEWAY_BASE, GatewaySession, provider_key, user_msg  # noqa: F401
+
+from tests.poc.conftest import GATEWAY_BASE, GatewaySession, provider_key, user_msg  # noqa: F401
 
 
 class _FakeUpstream:
@@ -89,7 +90,7 @@ def wired(session, fake_upstream):
 
 def test_poc6_header扩展到达网关并落归因三键(session, wired, fake_upstream):
     """官方模型类 default_headers → 网关 → 四关联落痕（reply/request 归因键到达）。"""
-    from conftest import official_model
+    from tests.poc.conftest import official_model
 
     model = official_model(
         "openai", "poc-model-a", session.gateway_token,
@@ -107,7 +108,7 @@ def test_poc6_header扩展到达网关并落归因三键(session, wired, fake_up
 
 
 def test_poc6_伪归属与漏预检均拒绝(session, wired, fake_upstream):
-    from conftest import official_model
+    from tests.poc.conftest import official_model
 
     
     # 伪归属：他人 reply_id（未预检）→ 官方类收到上游错误（网关拒绝，不触达仿真上游）
@@ -190,7 +191,7 @@ def test_poc6_公开中间件钩子可挂云端守卫(session, wired):
 
 def test_poc6_耗尽后零新模型调用(stack, fake_upstream):
     """余额归零：守卫拒绝新模型调用（不触达上游），旧轮停止（独立零余额账号）。"""
-    from conftest import official_model
+    from tests.poc.conftest import official_model
 
     broke = GatewaySession(stack["server_log"], f"poc6-broke-{int(time.time())}@example.com")
     model_id = f"poc6-b-{broke.account_id}"

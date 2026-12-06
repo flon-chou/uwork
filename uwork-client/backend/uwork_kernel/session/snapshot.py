@@ -1,0 +1,277 @@
+"""会话快照与官方历史读（聊天窗口重设计 Task 5 Phase B；设计 §4/§7）。
+
+- snapshot 与 history 共用 ``SessionEditLocks.for_session``；存在
+  dispatching/unknown 的 edit_resend 时 snapshot 返回 ``editing=true`` 与
+  ``active_edit``、不返回部分历史，history 显式冲突。
+- snapshot 并行拉官方 history/status，叠加本地 pending（云端轮读调用本阶段
+  不做，billable 未结轮给 ``current_round=syncing`` 形状）、session 附件与
+  引用（空 ``source_message_id`` 按 metadata.client_message_id＋显式
+  block_id 补填）、``model_id``（官方 session 的 chat_model_config.model）。
+- 快照消息保持官方原始结构，渲染层安全投影由 main 承担，本层不投影。
+- history 用 before/limit 游标；官方失败显式错误，不回落空数组。
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+from uwork_kernel.attachment.store import AttachmentStore
+from uwork_kernel.model.custom_store import BYOK_MODEL_PREFIX, CustomModelStore
+from uwork_kernel.session.locks import SessionEditLocks
+from uwork_kernel.session.status import repair_stale_parked
+from uwork_kernel.session.store import ChatStore, DispatchRecord
+from uwork_kernel.transport.client import OfficialClientError, history_message
+from uwork_kernel.turn.contract import PARKED_STATUSES
+from uwork_kernel.turn.monitor import monitor_view
+from uwork_kernel.turn.store import PendingReplyRecord, PendingReplyStore
+
+DEFAULT_HISTORY_LIMIT = 200
+
+
+class SnapshotEditInProgress(RuntimeError):
+    """存在 dispatching/unknown 编辑重发；按设计不返回部分历史。"""
+
+
+class HistoryUnavailable(RuntimeError):
+    """官方历史读取失败；显式错误，不回落空数组。"""
+
+
+class ChatSnapshotService:
+    """单账号会话读服务；读侧串行化与编辑共用会话锁。"""
+
+    def __init__(
+        self,
+        *,
+        account_id: str,
+        db_path: Path,
+        official: Any,
+        locks: SessionEditLocks,
+        edits: Any = None,
+    ) -> None:
+        self._account = account_id
+        self._db_path = db_path
+        self._store = ChatStore(db_path)
+        self._attachments = AttachmentStore(db_path)
+        self._pending = PendingReplyStore(db_path)
+        self._official = official
+        self._locks = locks
+        # edits＝ChatEditService（Task 15）：快照屏障先显式 reconcile 活动编辑，
+        # 成功返回稳定快照，失败/unknown 返回 editing＋active_edit（设计 §9.3）。
+        self._edits = edits
+
+    async def snapshot(self, session_id: str) -> dict[str, Any]:
+        view = await self._official.locate_session(session_id)
+        if view is None:
+            raise LookupError(session_id)
+        agent_id = str(view["agent_id"])
+        async with self._locks.for_session(session_id):
+            active = self._store.active_edit(self._account, session_id)
+            if active is not None:
+                active = await self._settle_active(session_id, active)
+                if active is not None:
+                    return _editing_view(session_id, agent_id, active)
+            history, official_status = await asyncio.gather(
+                self._official.history(agent_id, session_id),
+                self._official.status(agent_id, session_id),
+            )
+            messages = list(history.get("messages", []))
+            status = str(official_status.get("status") or "")
+            if status in PARKED_STATUSES:
+                # 真实停驻由本地未收尾轮判定；陈旧停驻经官方收尾后按 idle 投影
+                status = await repair_stale_parked(
+                    self._official, self._pending, self._store, self._account,
+                    agent_id, session_id, raw_status=status,
+                )
+            return {
+                "session_id": session_id,
+                "agent_id": agent_id,
+                "messages": messages,
+                "rounds": self._rounds(session_id, messages),
+                "event_cursor": history.get("event_cursor"),
+                "status": status or None,
+                "current_round": self._current_round(session_id),
+                "reply_id": _last_assistant_id(messages),
+                "attachments": self._session_attachments(session_id),
+                "attachment_refs": self._collect_refs(session_id, messages),
+                "model_id": self._model_id_of(view),
+                "permission_mode": _permission_mode_of(view),
+                "active_edit": None,
+                "editing": False,
+            }
+
+    async def history(
+        self, session_id: str, *, before: str | None = None, limit: int = DEFAULT_HISTORY_LIMIT
+    ) -> dict[str, Any]:
+        view = await self._official.locate_session(session_id)
+        if view is None:
+            raise LookupError(session_id)
+        async with self._locks.for_session(session_id):
+            active = self._store.active_edit(self._account, session_id)
+            if active is not None:
+                active = await self._settle_active(session_id, active)
+                if active is not None:
+                    raise SnapshotEditInProgress("会话存在进行中的编辑重发，历史暂不可读")
+            try:
+                page = await self._official.history(
+                    str(view["agent_id"]), session_id, before=before, limit=limit
+                )
+            except OfficialClientError as exc:
+                raise HistoryUnavailable(f"官方历史读取失败：{exc}") from exc
+        return {
+            "messages": list(page.get("messages", [])),
+            "rounds": self._rounds(session_id, list(page.get("messages", []))),
+            "event_cursor": page.get("event_cursor"),
+            "has_more": bool(page.get("has_more")),
+        }
+
+    # —— 本地聚合面 ——
+
+    def _rounds(self, session_id: str, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        ids = [str(m["id"]) for m in messages if m.get("role") == "assistant"]
+        return [monitor_view(row) for row in self._pending.list_session(session_id, ids)]
+
+    def _model_id_of(self, view: dict[str, Any]) -> str | None:
+        """恢复产品模型身份：官方会话只存上游名，BYOK 凭据可反查本地 byok ID。"""
+        session = view.get("session", view)
+        config = session.get("config", {}) if isinstance(session.get("config", {}), dict) else {}
+        chat_config = config.get("chat_model_config", {})
+        if not isinstance(chat_config, dict):
+            return None
+        model = chat_config.get("model")
+        credential_id = chat_config.get("credential_id")
+        if isinstance(credential_id, str) and credential_id:
+            row = CustomModelStore(self._db_path).by_credential_id(credential_id)
+            if row is not None and row.upstream_model == model:
+                return BYOK_MODEL_PREFIX + row.id
+        return str(model) if model else None
+
+    async def _settle_active(
+        self, session_id: str, active: DispatchRecord
+    ) -> DispatchRecord | None:
+        """快照屏障：先显式 reconcile 活动编辑，返回仍活动的行或 None（已收口）。"""
+        if self._edits is None:
+            return active
+        try:
+            record = await self._edits.reconcile_locked(active.client_message_id)
+        except Exception:  # 官方不可达/冲突：按设计保持 editing，不返回部分历史
+            return self._store.active_edit(self._account, session_id) or active
+        if record.status != "accepted":
+            return self._store.active_edit(self._account, session_id) or active
+        return self._store.active_edit(self._account, session_id)
+
+    def _current_round(self, session_id: str) -> dict[str, Any] | None:
+        """当前非终态轮投影；billable 未结轮云端调用本阶段不做，给 syncing 形状。"""
+        record = next(
+            (item for item in self._pending.list_nonterminal() if item.session_id == session_id),
+            None,
+        )
+        if record is None:
+            return None
+        if _needs_cloud_round(record):
+            return {**monitor_view(record), "state": "syncing"}
+        return {
+            **monitor_view(record),
+            "reply_id": record.reply_id,
+            "state": record.run_state,
+            "billable": record.billable,
+            "batch_state": record.batch_state,
+            "admission_status": record.admission_status,
+            "rejection_code": record.rejection_code,
+            "stop_reason": record.stop_reason,
+            "local_version": record.local_version,
+            # 净执行时长（五轮反馈）：running 段内附段起点供 live 合成
+            "worked_ms": record.worked_ms,
+            "segment_started_at": record.segment_started_at,
+        }
+
+    def _session_attachments(self, session_id: str) -> list[dict[str, Any]]:
+        return [
+            _attachment_view(record)
+            for record in self._attachments.list_by_owner(self._account, "session", session_id)
+        ]
+
+    def _collect_refs(
+        self, session_id: str, messages: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        refs: list[dict[str, Any]] = []
+        for record in self._attachments.list_by_owner(self._account, "session", session_id):
+            for source_message_id, block_id, client_message_id in self._attachments.list_refs(
+                record.attachment_id
+            ):
+                if source_message_id == "" and client_message_id is not None:
+                    source_message_id = self._backfill_ref(
+                        record.attachment_id, block_id, client_message_id, messages
+                    )
+                refs.append(
+                    {
+                        "attachment_id": record.attachment_id,
+                        "source_message_id": source_message_id,
+                        "source_block_id": block_id,
+                        "client_message_id": client_message_id,
+                    }
+                )
+        return refs
+
+    def _backfill_ref(
+        self,
+        attachment_id: str,
+        block_id: str,
+        client_message_id: str,
+        messages: list[dict[str, Any]],
+    ) -> str:
+        """空 source_message_id 引用按官方 metadata＋显式 block_id 补填（设计 §8.1）。"""
+        message = history_message({"messages": messages}, client_message_id)
+        if message is None or not _has_block(message, block_id):
+            return ""
+        source_message_id = str(message["id"])
+        self._attachments.fill_ref_message_id(
+            attachment_id, source_block_id=block_id, source_message_id=source_message_id
+        )
+        return source_message_id
+
+
+def _needs_cloud_round(record: PendingReplyRecord) -> bool:
+    return record.billable and record.run_state != "admission_rejected"
+
+
+def _editing_view(
+    session_id: str, agent_id: str, active: DispatchRecord
+) -> dict[str, Any]:
+    return {
+        "session_id": session_id,
+        "agent_id": agent_id,
+        "editing": True,
+        "active_edit": {
+            "client_message_id": active.client_message_id,
+            "target_message_id": active.target_message_id,
+            "status": active.status,
+        },
+    }
+
+
+def _permission_mode_of(view: dict[str, Any]) -> str | None:
+    """官方会话权限档（2026-12-01 整改轮）：permission_context.mode，缺形返回 None。"""
+    session = view.get("session", view)
+    context = session.get("permission_context")
+    if isinstance(context, dict):
+        mode = context.get("mode")
+        return str(mode) if mode else None
+    return None
+
+
+def _last_assistant_id(messages: list[dict[str, Any]]) -> str | None:
+    for message in reversed(messages):
+        if message.get("role") == "assistant":
+            return str(message.get("id"))
+    return None
+
+
+def _has_block(message: dict[str, Any], block_id: str) -> bool:
+    return any(block.get("id") == block_id for block in message.get("content", []))
+
+
+def _attachment_view(record: Any) -> dict[str, Any]:
+    return asdict(record)

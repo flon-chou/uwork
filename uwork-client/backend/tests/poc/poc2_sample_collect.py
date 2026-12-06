@@ -20,6 +20,8 @@ import sys
 import time
 from pathlib import Path
 
+from tests.support.paths import BACKEND
+
 sys.path.insert(0, str(Path(__file__).parent))
 
 BASE_URLS = {
@@ -39,7 +41,7 @@ UPSTREAM_MODELS = {
     "openai": "gpt-4o-mini",
 }
 CALLS_PER_DAY = 10
-SAMPLE_DIR = Path(__file__).resolve().parents[2] / "poc2_samples"
+SAMPLE_DIR = BACKEND / "poc2_samples"
 
 
 def collect(day: int, providers: list[str]) -> None:
@@ -49,7 +51,7 @@ def collect(day: int, providers: list[str]) -> None:
     if missing:
         print(f"未执行·待密钥：{missing}（UWORK_POC_<P>_API_KEY 未注入）")
         return
-    from conftest import GatewaySession, _mysql_query
+    from tests.poc.conftest import GatewaySession, _mysql_query
 
     SAMPLE_DIR.mkdir(exist_ok=True)
     server_log = Path("/tmp/poc2-server.log")
@@ -79,7 +81,7 @@ def collect(day: int, providers: list[str]) -> None:
 
 
 def _run_one(session, provider: str, model_id: str, reply_id: str, day: int, i: int) -> None:
-    from conftest import official_model, user_msg
+    from tests.poc.conftest import official_model, user_msg
 
     model = official_model(
         provider,

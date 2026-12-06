@@ -13,7 +13,8 @@ import time
 import pytest
 from agentscope.credential import OpenAICredential
 from agentscope.model import OpenAIChatModel
-from conftest import PROVIDERS, provider_key, user_msg
+
+from tests.poc.conftest import PROVIDERS, provider_key, user_msg
 
 SAMPLES = 10
 
@@ -30,7 +31,7 @@ def test_poc4_延迟实测(provider: str, session) -> None:
     reply_id = session.unique_reply(f"reply-poc4-{provider}")
     session.precheck(reply_id, model_id)
     try:
-        from conftest import official_model
+        from tests.poc.conftest import official_model
 
         direct = OpenAIChatModel(
             credential=OpenAICredential(api_key=key, base_url=base_url),

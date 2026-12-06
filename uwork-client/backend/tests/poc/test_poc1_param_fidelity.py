@@ -15,7 +15,8 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from conftest import official_model, provider_key, user_msg
+
+from tests.poc.conftest import official_model, provider_key, user_msg
 
 # 平台目录模型 id（渠道映射到各家上游模型名；2026-11-21 实测换现役模型：
 # qwen3-turbo 对该密钥 model_not_found，MiniMax-Text-01 全端点下线 2069）

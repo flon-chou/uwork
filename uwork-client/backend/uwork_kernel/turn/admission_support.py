@@ -1,0 +1,74 @@
+"""计费中间件的轮内辅助：轮归属种入、云端预检与 best-effort 状态同步、异常路径收尾。
+
+这些动作或无中间件实例状态、或只依赖单一协作者，从 ``BillingRoundMiddleware``
+抽出后中间件本体只保留轮生命周期编排。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+
+from uwork_kernel.platform.errors import SPACE_SESSION_UNBOUND
+
+
+def latest_running_reply(pending: Any, session_id: str) -> str | None:
+    """无实例轮上下文时按会话取最近非终态轮（标题/压缩等辅助调用兜底）。"""
+    for record in pending.list_nonterminal():
+        if record.session_id == session_id:
+            return str(record.reply_id)
+    return None
+
+
+def seed_reply_hint(agent: Any, reply_id: str) -> None:
+    """网关归属模型种入官方轮归属（X-UWork-Reply-Id 协议头同源）。
+
+    判据：模型对象带 ``reply_hint`` 归属槽位（平台网关模型与 BYOK 网关
+    模型家族同面）；非网关模型不种。
+    """
+    model = getattr(agent, "model", None)
+    if model is None or getattr(model, "reply_hint", None) is None:
+        return
+    model.reply_hint = reply_id
+
+
+async def precheck_or_none(billing: Any, record: Any, session_id: str) -> httpx.Response | None:
+    """云端预检；网络失败返回 None（parse_precheck 判 unknown）。"""
+    if record.space_id is None or record.model_id is None:
+        # 无空间关联的平台模型无法预检（§8.3：会话须先绑定空间）
+        return httpx.Response(
+            409,
+            json={"code": SPACE_SESSION_UNBOUND},
+            headers={"content-type": "application/problem+json"},
+        )
+    try:
+        response: httpx.Response | None = await billing.precheck(
+            record.reply_id, session_id, record.space_id, record.model_id
+        )
+        return response
+    except Exception:
+        return None
+
+
+async def best_effort_awaiting(billing: Any, reply_id: str) -> None:
+    """云端执行状态转 awaiting_permission（新轮 state_version=1 起步）。"""
+    try:
+        await billing.transition_execution(reply_id, "awaiting_permission", 1)
+    except Exception:
+        return  # best-effort：失败不阻断 HITL，恢复/outbox 再收敛
+
+
+async def mark_quietly(
+    coordinator: Any, reply_id: str, args: tuple[str, str | None, str | None]
+) -> None:
+    """异常路径收尾：保留原始异常语义，收尾失败不掩盖主错误。"""
+    try:
+        await coordinator.mark_terminal(
+            reply_id,
+            product_state=args[0],
+            finished_reason=args[1],
+            stop_reason=args[2],
+        )
+    except Exception:
+        return

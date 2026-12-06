@@ -1,0 +1,230 @@
+"""已安装能力展示字段读取（C7/C8；§3.18；2026-12-04）。
+
+读路径不失败（fail-closed 只限执行边界）：列表面清单缺失/损坏/与安装记录不一致时仅
+展示字段缺省（display_name 回退 capability_id、summary 留空），不改行内既有
+conflict/状态语义、不抛错。summary 取值口径（D1/D9/D11）：清单 ``summary``
+（作者声明面）优先；技能回退安装目录 ``SKILL.md`` frontmatter description；
+插件/连接器无回退来源即留空（市场行由客户端按 capability_id 合并云端值）。
+
+详情面（C7）为显式取数：行不存在报 ``CAPABILITY_NOT_INSTALLED``；固定目录校验、
+清单互校或入口文件读取失败报 ``CAPABILITY_REFERENCE_UNAVAILABLE``（409，安全文案
+不泄露路径），供界面「错误＋重试」如实呈现。内容一律读本地安装目录（制品不可变
+⇒ 本地≡云端），不依赖云端可达；零凭证值（连接器只回声明键元数据）。
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import re
+import sqlite3
+from pathlib import Path
+
+from uwork_kernel.connector.directory import ConnectorDirectory, ConnectorError
+from uwork_kernel.installer.core import (
+    CAPABILITY_NOT_INSTALLED,
+    KIND_TO_DIR,
+    CapabilityInstaller,
+    InstallError,
+)
+from uwork_kernel.installer.guard import KIND_ENTRY_FILES, MANIFEST_FILENAME
+
+CAPABILITY_REFERENCE_UNAVAILABLE = "CAPABILITY_REFERENCE_UNAVAILABLE"  # §3.9 登记复用（409）
+CONTENT_MAX_BYTES = 256 * 1024  # 与服务端 C1/C2 制品内容读上限同口径
+_FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---", re.DOTALL)
+# 只读 SKILL.md 头部（frontmatter 必在文首；避免为取描述整读大文件）
+_HEAD_BYTES = 8192
+_DISPLAY_MAX = 100  # 与清单 display_name 校验面同口径（installer_guard）
+
+
+def _read_manifest(directory: Path) -> dict[str, object] | None:
+    """读 capability.json；缺失/不可解析/非对象返回 None（读路径不失败）。"""
+    try:
+        raw: object = json.loads(
+            (directory / MANIFEST_FILENAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def _consistent(manifest: dict[str, object], capability_id: str, kind: str,
+                version: str) -> bool:
+    """清单与安装记录互校（capability_id/kind/version；不一致不信任清单值）。"""
+    return (manifest.get("capability_id") == capability_id
+            and manifest.get("kind") == kind
+            and manifest.get("version") == version)
+
+
+def skill_description(directory: Path) -> str:
+    """读 SKILL.md frontmatter 的 description（旧制品摘要回退；解析失败返回空串）。"""
+    try:
+        with open(directory / KIND_ENTRY_FILES["skill"], encoding="utf-8",
+                  errors="replace") as fh:
+            head = fh.read(_HEAD_BYTES)
+    except OSError:
+        return ""
+    match = _FRONTMATTER_RE.match(head)
+    if match is None:
+        return ""
+    for line in match.group(1).splitlines():
+        name, _, value = line.partition(":")
+        if name.strip() == "description":
+            return value.strip().strip("'\"")
+    return ""
+
+
+def _display_fields(manifest: dict[str, object], directory: Path,
+                    capability_id: str, kind: str) -> dict[str, str]:
+    """清单互校通过后的展示字段（列表与详情共用同一取值口径）。"""
+    raw_display = manifest.get("display_name")
+    display = (raw_display.strip()[:_DISPLAY_MAX]
+               if isinstance(raw_display, str) and raw_display.strip() else capability_id)
+    raw_summary = manifest.get("summary")
+    summary = raw_summary.strip() if isinstance(raw_summary, str) else ""
+    if not summary and kind == "skill":
+        summary = skill_description(directory)
+    return {"display_name": display, "summary": summary}
+
+
+def installed_display_meta(directory: Path, *, capability_id: str, kind: str,
+                           version: str) -> dict[str, str]:
+    """列表行展示字段（C8）：``display_name`` 与 ``summary``（互校失败仅缺省）。"""
+    manifest = _read_manifest(directory)
+    if manifest is None or not _consistent(manifest, capability_id, kind, version):
+        return {"display_name": capability_id, "summary": ""}
+    return _display_fields(manifest, directory, capability_id, kind)
+
+
+def _entry_content(directory: Path, filename: str) -> tuple[str, bool]:
+    """读入口文件（≤CONTENT_MAX_BYTES；超限取前缀并标记 truncated）。"""
+    with open(directory / filename, "rb") as fh:
+        data = fh.read(CONTENT_MAX_BYTES + 1)
+    return (data[:CONTENT_MAX_BYTES].decode("utf-8", errors="replace"),
+            len(data) > CONTENT_MAX_BYTES)
+
+
+def _connector_credential_keys(directory: Path) -> list[dict[str, object]]:
+    """连接器声明键元数据（键名/用途/必填/密钥/目标/引用；零凭证值）。"""
+    spec = ConnectorDirectory.load(directory)
+    metas = {meta.key: meta for meta in spec.credential_keys}
+    rows: list[dict[str, object]] = []
+    for target, refs in (("env", spec.env_key_refs), ("header", spec.headers_key_refs)):
+        for name, key_ref in refs.items():
+            meta = metas.get(key_ref.rsplit(":", 1)[-1])
+            rows.append({
+                "key": key_ref.rsplit(":", 1)[-1], "name": name, "key_ref": key_ref,
+                "target": target,
+                "description": meta.description if meta else "",
+                "is_required": meta.is_required if meta else True,
+                "is_secret": meta.is_secret if meta else True,
+            })
+    return rows
+
+
+def _plugin_components(directory: Path) -> list[dict[str, str]]:
+    """插件 plugin.json 声明的组件清单（安装期已校验结构；异常上抛由调用方收敛）。"""
+    raw: object = json.loads(
+        (directory / KIND_ENTRY_FILES["plugin"]).read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError("plugin.json 须为对象")
+    components: list[dict[str, str]] = []
+    for field_name, kind in (("skills", "skill"), ("connectors", "connector")):
+        entries = raw.get(field_name)
+        if not isinstance(entries, list):
+            raise ValueError(f"plugin.json {field_name} 须为数组")
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise ValueError("插件组件项须为对象")
+            cid, version = entry.get("capability_id"), entry.get("version")
+            if not isinstance(cid, str) or not isinstance(version, str):
+                raise ValueError("插件组件项缺 capability_id/version")
+            components.append({"capability_id": cid, "kind": kind, "version": version})
+    return components
+
+
+def _unavailable() -> InstallError:
+    return InstallError(CAPABILITY_REFERENCE_UNAVAILABLE, "安装实体不可用")
+
+
+def installed_detail_view(installer: CapabilityInstaller,
+                          capability_id: str) -> dict[str, object]:
+    """C7 已安装详情（事实＋入口内容＋凭证键态＋插件组件；读本地，零凭证值）。"""
+    with contextlib.closing(installer.db_connect()) as conn:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT capability_id, kind, version, origin, directory, installed_at"
+            " FROM business_capability_install"
+            " WHERE scope=? AND capability_id=? AND status!='uninstalled'"
+            " AND deleted_at IS NULL",
+            (installer.scope, capability_id),
+        ).fetchone()
+    if row is None:
+        raise InstallError(CAPABILITY_NOT_INSTALLED, f"能力未安装：{capability_id}")
+    kind, version = str(row["kind"]), str(row["version"])
+    subdir = KIND_TO_DIR.get(kind)
+    base = installer.base_dir
+    if subdir is None:
+        raise _unavailable()
+    directory = base / "capabilities" / subdir / capability_id
+    try:  # 固定目录校验（与 capability_references 同口径）：记录不一致/链接/越界均不可用
+        if (base / str(row["directory"]) != directory or directory.is_symlink()
+                or not directory.resolve().is_relative_to(base.resolve())):
+            raise _unavailable()
+    except OSError:
+        raise _unavailable() from None
+    try:
+        manifest = _read_manifest(directory)
+        if manifest is None or not _consistent(manifest, capability_id, kind, version):
+            raise _unavailable()
+        display = _display_fields(manifest, directory, capability_id, kind)
+        text, truncated = _entry_content(directory, KIND_ENTRY_FILES[kind])
+        credential_keys: list[dict[str, object]] = []
+        components: list[dict[str, str]] = []
+        if kind == "connector":
+            credential_keys = _connector_credential_keys(directory)
+        elif kind == "plugin":
+            components = _plugin_components(directory)
+    except (OSError, ValueError, ConnectorError):
+        raise _unavailable() from None
+    return {
+        "capability_id": str(row["capability_id"]),
+        "kind": kind,
+        "version": version,
+        "origin": str(row["origin"]),
+        "installed_at": str(row["installed_at"]),
+        **display,
+        "content": {
+            "filename": KIND_ENTRY_FILES[kind], "text": text, "truncated": truncated},
+        "credential_keys": credential_keys,
+        "components": components,
+    }
+
+
+def list_installed_view(installer: CapabilityInstaller) -> list[dict[str, object]]:
+    """本地安装清单视图（§3.18 GET /v1/capabilities）。"""
+    with contextlib.closing(installer.db_connect()) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT capability_id, kind, version, origin, status, directory,"
+            " archive_sha256, conflict, links_json, references_json, installed_at"
+            " FROM business_capability_install"
+            " WHERE scope=? AND status!='uninstalled' AND deleted_at IS NULL"
+            " ORDER BY installed_at",
+            (installer.scope,),
+        ).fetchall()
+    return [
+        {
+            **{k: str(r[k]) for k in (
+                "capability_id", "kind", "version", "origin", "status",
+                "archive_sha256", "installed_at")},
+            "directory": str(installer.base_dir / str(r["directory"])),
+            "conflict": r["conflict"],
+            "links": json.loads(str(r["links_json"])),
+            "references": json.loads(str(r["references_json"])),
+            **installed_display_meta(  # C8：展示名与摘要（读盘失败仅字段缺省，不阻断列表）
+                installer.base_dir / str(r["directory"]),
+                capability_id=str(r["capability_id"]), kind=str(r["kind"]),
+                version=str(r["version"])),
+        }
+        for r in rows
+    ]

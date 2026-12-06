@@ -6,14 +6,20 @@
 
 | 门 | 命令 | 范围 |
 |---|---|---|
-| 护栏 | `make guardrails` | 禁用词/文档链接/入库边界/依赖方向/内核预算/客户端零双轨 |
+| 护栏 | `make guardrails` | 禁用词/文档链接/入库边界/依赖方向/内核预算/测试映射/客户端零双轨 |
 | 生成物一致性 | `make paths-check` | 运行时路径常量与设计目录树一致（GUARDRAIL-05） |
-| 内核 | `make kernel-test` / `make kernel-lint` | pytest / ruff＋mypy strict |
+| 内核 | `make kernel-test` / `make kernel-lint` | pytest（默认不收集 `tests/e2e`、`tests/poc`）/ ruff＋mypy strict |
 | 客户端 | `make client-check` | tsc＋vitest |
 | 控制台 | `make console-check` | tsc＋组件测试 |
 | 云端 | `make cloud-test` | 单测（默认不含 it 组；全量 IT 见 Makefile） |
 | 全量 | `make check` | 以上全部 |
-| 真实链路 | `make e2e-l1`～`e2e-l10`、`pnpm smoke:kernel`、`pnpm smoke:chat` | 跨端链路走查、内核冒烟与聊天冒烟 |
+| 真实链路 | `make e2e-python`、`make e2e-l1`～`e2e-l10`、`pnpm smoke:kernel`、`pnpm smoke:chat` | 跨端链路走查、内核冒烟与聊天冒烟 |
+
+## 目录与收集
+
+- 测试按域归位：`tests/<域>/` 与 `uwork_kernel/<域>/` 同名同源，跨域复用的夹具与路径锚点放 `tests/support/`。
+- 跨端 E2E（`tests/e2e/`，需 MySQL＋Maven＋JDK）与 PoC（`tests/poc/`）默认不收集，经 `make e2e-python` / `make poc-gateway` 显式运行；`tests/e2e/conftest.py` 对前置栈做 2 秒快速失败。
+- 每个源模块须被同域测试直接导入；确经装配/上层模块间接覆盖的，在 `tests/coverage_map.py` 登记覆盖测试与机制（GUARDRAIL-22）。
 
 ## 纪律
 

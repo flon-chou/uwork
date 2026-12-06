@@ -9,7 +9,7 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 | 目录 | 技术栈 | 职责 |
 |---|---|---|
 | uwork-client/frontend/ | TypeScript · Electron · electron-vite | 客户端前端（src/main、src/preload、src/renderer 三层） |
-| uwork-client/backend/ | Python 3.12 · uv · AgentScope 2.0.12（钉版） | 客户端后端·本地内核：会话、能力装配、记忆、计费预检 |
+| uwork-client/backend/ | Python 3.12 · uv · AgentScope 2.0.12（钉版） | 客户端后端·本地内核：会话、能力装配、记忆、计费预检；测试按域归位 `tests/<域>/` |
 | uwork-server/ | Java 25 · Spring Boot · Maven | 云端后台服务：账号、组织、制品市场、计费、模型网关（平台域与企业域） |
 | uwork-console/ | TypeScript · React · Vite · Ant Design | 企业管理与平台运营共用的前端包，业务与权限边界独立 |
 | docs/ | Markdown | specs/ 需求、design/ 设计、conventions/ 规约细则、plans/ 计划、reports/ 调研（导航见 [docs/README.md](docs/README.md)） |
@@ -22,8 +22,9 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 
 | 命令 | 作用 |
 |---|---|
-| `make guardrails` | 护栏六项：禁用词（GUARDRAIL-06）、文档链接（GUARDRAIL-12）、文档入库边界（GUARDRAIL-21）、依赖方向（GUARDRAIL-14）、内核预算门（GUARDRAIL-16）、客户端零双轨门（`make client-retirement`） |
-| `make kernel-test` / `make kernel-lint` | 内核 pytest / ruff + mypy |
+| `make guardrails` | 护栏七项：禁用词（GUARDRAIL-06）、文档链接（GUARDRAIL-12）、文档入库边界（GUARDRAIL-21）、依赖方向（GUARDRAIL-14）、内核预算门（GUARDRAIL-16）、测试映射门（GUARDRAIL-22）、客户端零双轨门（`make client-retirement`） |
+| `make kernel-test` / `make kernel-lint` | 内核 pytest（默认不收集 `tests/e2e`、`tests/poc`）/ ruff + mypy |
+| `make e2e-python` | 跨端 Python E2E 全量（需 MySQL＋Maven＋JDK；单门见 `make e2e-l1`、`make e2e-foundation`） |
 | `make client-check` | 客户端 `tsc --noEmit` |
 | `make console-check` | 控制台类型检查与组件测试 |
 | `make cloud-test` | 云端 `mvn -q test`（默认不含 `it` 组；全量 IT 见 Makefile 注释口径） |

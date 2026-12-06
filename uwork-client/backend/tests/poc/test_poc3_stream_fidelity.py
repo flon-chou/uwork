@@ -8,7 +8,8 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from conftest import PROVIDERS, official_model, provider_key, user_msg
+
+from tests.poc.conftest import PROVIDERS, official_model, provider_key, user_msg
 
 PROMPT = (
     "请用一段较长的话介绍斐波那契数列的历史，并给出前十项。"

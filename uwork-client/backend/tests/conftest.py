@@ -1,6 +1,6 @@
 import pytest
 
-from uwork_kernel.app import build_app
+from uwork_kernel.assembly.app import build_app
 
 
 @pytest.fixture

@@ -34,9 +34,11 @@ describe("官方 SSE 适配", () => {
     }
     const events = await collect(chunks);
     expect(events.map((event) => event.type)).toEqual([
-      "CUSTOM:chat_input_started", "REPLY_START", "HINT_BLOCK", "MODEL_CALL_START",
+      "CUSTOM:chat_input_started", "REPLY_START", "CUSTOM:chat_dispatch_started",
+      "CUSTOM:chat_monitor_updated", "HINT_BLOCK", "MODEL_CALL_START",
       "TOOL_CALL_START", "TOOL_CALL_DELTA", "TOOL_CALL_END", "MODEL_CALL_END",
-      "TOOL_RESULT_START", "TOOL_RESULT_TEXT_DELTA", "TOOL_RESULT_END", "MODEL_CALL_START",
+      "TOOL_RESULT_START", "CUSTOM:chat_monitor_updated", "TOOL_RESULT_TEXT_DELTA",
+      "TOOL_RESULT_END", "MODEL_CALL_START",
       "TEXT_BLOCK_START", "TEXT_BLOCK_DELTA", "TEXT_BLOCK_END", "MODEL_CALL_END", "REPLY_END",
     ]);
     expect(events.find((event) => event.type === "TEXT_BLOCK_DELTA"))

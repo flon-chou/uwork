@@ -1,4 +1,4 @@
-.PHONY: bootstrap guardrails client-retirement client-ui-audit console-ui-audit terms doc-links doc-boundary dep-direction kernel-budget kernel-test kernel-lint client-check console-check cloud-test cloud-migrate cloud-db-reset cloud-commercial-reset check paths-check e2e-l1 e2e-l2 e2e-l4 e2e-l5 e2e-l6 e2e-l7 e2e-l3 e2e-l8 e2e-l9 e2e-l10 e2e-foundation foundation-check full-it poc-gateway
+.PHONY: bootstrap guardrails client-retirement client-ui-audit console-ui-audit terms doc-links doc-boundary dep-direction kernel-budget kernel-test-map kernel-test kernel-lint client-check console-check cloud-test cloud-migrate cloud-db-reset cloud-commercial-reset check paths-check e2e-l1 e2e-l2 e2e-l4 e2e-l5 e2e-l6 e2e-l7 e2e-l3 e2e-l8 e2e-l9 e2e-l10 e2e-foundation e2e-python foundation-check full-it poc-gateway
 
 bootstrap:
 	git config core.hooksPath scripts/hooks
@@ -10,22 +10,22 @@ paths-check:
 # 阶段 5 T-a08：L1 扩全链（后半＝体验套餐→默认空间会话→首轮对话→尾部消耗→Σ流水=余额）
 e2e-l1:
 	cd uwork-server && mvn -q test -Dtest=L1FirstHalfIT -Dgroups=it -Dsurefire.exclude.it=
-	cd uwork-client/backend && uv run pytest tests/test_e2e_l1.py tests/test_e2e_l1b.py -q
+	cd uwork-client/backend && uv run pytest tests/e2e/test_e2e_l1.py tests/e2e/test_e2e_l1b.py -q
 
 # 阶段 5 验收门：L2 市场安装链（市场端点 IT＋内核装配：CAPABILITY_NOT_INSTALLED 负例/阶段扣减）。
 # IT 过滤必须带 -Dtest=（同 e2e-l1 注释口径）
 e2e-l2:
 	cd uwork-server && mvn -q test -Dtest='CapabilityMarketIT,CapabilityAdminIT' -Dgroups=it -Dsurefire.exclude.it=
-	cd uwork-client/backend && uv run pytest tests/test_capability_assembly.py tests/test_installer_core.py -q
+	cd uwork-client/backend && uv run pytest tests/capability/test_capability_assembly.py tests/installer/test_installer_core.py -q
 
 # 阶段 5 验收门：L4 专家链（发布→同步→生效；人设不落盘磁盘扫描红验＋EXPERT_SYNC_FAILED 不降级）
 e2e-l4:
 	cd uwork-server && mvn -q test -Dtest='ExpertApiIT,ExpertAdminIT' -Dgroups=it -Dsurefire.exclude.it=
-	cd uwork-client/backend && uv run pytest tests/test_expert_sync.py -q
+	cd uwork-client/backend && uv run pytest tests/expert/test_expert_sync.py -q
 
 # 阶段 5 验收门：L6 旧能力迁移导入（只读源、origin=migration、重装清单、可重试可跳过）
 e2e-l6:
-	cd uwork-client/backend && uv run pytest tests/test_migration_import.py -q
+	cd uwork-client/backend && uv run pytest tests/capability/test_migration_import.py -q
 
 # 阶段 5 验收门：L10 个人半边订阅生命周期（升级折算/无降级入口/past_due 重试→canceled/批次独立）
 e2e-l10:
@@ -58,10 +58,15 @@ e2e-l9:
 poc-gateway:
 	cd uwork-client/backend && uv run --with pymysql pytest tests/poc -q --override-ini="norecursedirs="
 
+# 跨端 Python E2E 全量门（tests/e2e/）：需 MySQL＋Maven＋Java，默认收集已排除（norecursedirs）。
+# 显式路径运行不受 norecursedirs 影响（同 poc-gateway 口径）；单门见 e2e-l1/e2e-foundation。
+e2e-python:
+	cd uwork-client/backend && uv run pytest tests/e2e -q
+
 # T14 底座真实链路复验门：官方执行链完整复验（复验-3）＋重启再读/停止轮不复活（复验-5）。
 # 该门负责测试进程/临时数据根的启动回收与证据汇总，不增加产品调度平台
 e2e-foundation:
-	cd uwork-client/backend && uv run pytest tests/test_e2e_foundation.py -q
+	cd uwork-client/backend && uv run pytest tests/e2e/test_e2e_foundation.py -q
 
 # 全量 IT 门（A-7 裁定 2026-11-23）：前置清空测试库（默认 uwork_cloud_it，白名单内）防跨类残留变量。
 # -Dtest='*IT' 防单独 -Dgroups=it 0 选中假绿（surefire 3.5.6 既有教训）
@@ -93,7 +98,7 @@ client-ui-audit:
 console-ui-audit:
 	node scripts/console-dom-audit.js
 
-guardrails: terms doc-links doc-boundary dep-direction kernel-budget client-retirement
+guardrails: terms doc-links doc-boundary dep-direction kernel-budget kernel-test-map client-retirement
 
 terms:
 	python3 scripts/guardrails/terms.py
@@ -109,6 +114,10 @@ dep-direction:
 
 kernel-budget:
 	python3 scripts/guardrails/kernel_budget.py
+
+# 源文件含 3.12 语法，系统 python3 无法解析：须在内核环境运行
+kernel-test-map:
+	cd uwork-client/backend && uv run python ../../scripts/guardrails/kernel_test_map.py
 
 kernel-test:
 	cd uwork-client/backend && uv run pytest -q

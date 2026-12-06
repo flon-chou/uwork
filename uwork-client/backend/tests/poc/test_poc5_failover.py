@@ -10,7 +10,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from conftest import official_model, provider_key, user_msg
+
+from tests.poc.conftest import official_model, provider_key, user_msg
 
 
 class _Upstream:
@@ -85,7 +86,7 @@ def test_poc5_仿真轮_注入5xx按候选快照切换且失败尝试不计费(s
         )
         result = asyncio.run(model(messages=[user_msg("hi")]))
         assert upstreams["healthy"].hits == 1
-        from conftest import _mysql_query
+        from tests.poc.conftest import _mysql_query
 
         rows = _mysql_query(
             "SELECT retry_seq, status, is_billable FROM business_gateway_call_record"

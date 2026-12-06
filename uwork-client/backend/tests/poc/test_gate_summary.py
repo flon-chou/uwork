@@ -7,7 +7,8 @@ skip 返回全门成功：六家全部待密钥时本用例显式失败（阻断
 import os
 
 import pytest
-from conftest import PROVIDERS
+
+from tests.poc.conftest import PROVIDERS
 
 REQUIRED_ENVS = {provider: spec["key_env"] for provider, spec in PROVIDERS.items()}
 

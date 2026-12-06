@@ -16,7 +16,8 @@ from pathlib import Path
 
 import httpx
 import pytest
-from cloud_stack import (
+
+from tests.support.cloud_stack import (
     database_exists,
     ensure_database,
     mysql_exec,
@@ -26,7 +27,6 @@ from cloud_stack import (
     stop_server,
 )
 
-REPO = Path(__file__).resolve().parents[4]  # tests/poc/ → 仓库根
 SERVER_PORT = 18090
 GATEWAY_BASE = f"http://127.0.0.1:{SERVER_PORT}/api/v1/model-gateway/v1"
 # Anthropic 出口（§6.9 2026-11-22）：官方 Anthropic 协议类（如 MiniMaxChatModel）直指此基址
@@ -54,7 +54,7 @@ PROVIDERS = {
 
 def _mysql_query(sql: str) -> str:
     """PoC 窗口库多行行集文本（列 tab 分隔、行 \n 分隔；poc2 采集器与 poc5 判据共用）。"""
-    from cloud_stack import _connect
+    from tests.support.cloud_stack import _connect
 
     with _connect(_poc_database()) as conn:
         with conn.cursor() as cur:

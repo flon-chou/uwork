@@ -30,8 +30,8 @@
 1. 渲染层 [Chat.tsx](../../uwork-client/frontend/src/renderer/src/pages/Chat.tsx)：`startEdit` 载入正文进入编辑模式；`submitEdit` 组装编辑命令，附件取输入区 `attachments` 状态。
 2. [useActiveChat.ts](../../uwork-client/frontend/src/renderer/src/pages/chat/useActiveChat.ts)：`editAndResend` 关 relay、生成新发送幂等键、调桥；请求期间不动 store；accepted 后 `applyStableAfterEdit` 套快照并重挂 relay。
 3. 桥 [chat.ts](../../uwork-client/frontend/src/main/chat.ts)：`parseEditResendInput` 校验并转发内核端点；[chat-snapshot.ts](../../uwork-client/frontend/src/main/chat-snapshot.ts) `projectSnapshotForRenderer` 对编辑中视图不产 `messages`。
-4. 内核 [chat_edit.py](../../uwork-client/backend/uwork_kernel/chat_edit.py)：前置校验（含附件）→ 取锁 → 定位目标 → 落 dispatch → [chat_edit_recover.py](../../uwork-client/backend/uwork_kernel/chat_edit_recover.py) 截断、重置状态、清总线、裁剪引用与派生登记 → 重发。
-5. 快照 [chat_snapshot.py](../../uwork-client/backend/uwork_kernel/chat_snapshot.py)：编辑中返回 `editing=true`＋`active_edit`，不返回部分历史。
+4. 内核 [chat_edit.py](../../uwork-client/backend/uwork_kernel/dispatch/edit.py)：前置校验（含附件）→ 取锁 → 定位目标 → 落 dispatch → [chat_edit_recover.py](../../uwork-client/backend/uwork_kernel/dispatch/recover.py) 截断、重置状态、清总线、裁剪引用与派生登记 → 重发。
+5. 快照 [chat_snapshot.py](../../uwork-client/backend/uwork_kernel/session/snapshot.py)：编辑中返回 `editing=true`＋`active_edit`，不返回部分历史。
 
 ## 2. 根因
 
@@ -59,7 +59,7 @@
 - **Q1 视图切换时机**：**提交即乐观截断**——发送后旧消息直接截断，新消息走「加载→执行→最终回复」，报错落在新消息上，**不做回滚**。口径与竞品一致，需 T0 回写两处软件设计正典（§6）。
 - **Q2 附件呈现**：**可删可增**——原消息附件还原为输入区附件条，可删除、可再追加，提交按选中附件发送。
 - **Q3 修复范围**：**一并修普通发送**的同源缺陷。
-- **Q4 内核附件来源硬门**：**不做**。选中附件只由「登记成功」与「编辑还原的消息附件块」产生，二者按构造只可能是上传登记附件；内核零改动，同时避开 `chat_edit.py` 已顶到 400 行单文件上限的预算门风险。
+- **Q4 内核附件来源硬门**：**不做**。选中附件只由「登记成功」与「编辑还原的消息附件块」产生，二者按构造只可能是上传登记附件；内核零改动，同时避开 `dispatch/edit.py` 已顶到 400 行单文件上限的预算门风险。
 
 失败处置规则（不回退）：
 
@@ -120,7 +120,7 @@
 | 1 | 乐观截断与 capability.md §3.19.2「不在 renderer 乐观截断」、client-infra.md §11.16「unknown 保持旧视图」冲突 | 用户裁定坚持乐观截断；T0 先回写两处正典再实施 |
 | 2 | 文档回写置于最后，违反「新增接口/错误码先登记再实现、先回写再执行」 | 回写前置为 T0 |
 | 3 | 测试置于 T7，违反「红测先行」与 GUARDRAIL-07 修复前失败证据 | 改为每任务内先红后绿，取证放 tmp/ |
-| 4 | 内核预算门顶格（`chat_edit.py` 400/400） | 删除全部内核改动，预算门风险消失 |
+| 4 | 内核预算门顶格（`dispatch/edit.py` 400/400） | 删除全部内核改动，预算门风险消失 |
 | 5 | 附件状态机改动与 §11.6／§8.14 已登记口径冲突，且唯一消费者只有输入区过滤 | 删除该改动，改由选中附件消除依赖 |
 | 6 | 内核「仅上传登记附件」硬门需新错误码且非必需 | 删除（Q4 裁定） |
 | 7 | 术语：正文误用「编辑重发」（术语表 A.2.4 禁用同义词）、「内容分片」、「显式选择集」 | 统一为「编辑截断重发」、`content_parts`、「选中附件」 |

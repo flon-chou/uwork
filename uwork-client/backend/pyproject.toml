@@ -14,7 +14,7 @@ dependencies = [
 
 [project.scripts]
 # §3.18 stdio spawn-env 间接层：装配面写入的启动器命令（.mcp 零凭证）
-uwork-connector-launch = "uwork_kernel.connector_launcher:main"
+uwork-connector-launch = "uwork_kernel.connector.launcher:main"
 
 [dependency-groups]
 dev = [
@@ -22,7 +22,7 @@ dev = [
     "pytest-asyncio>=0.24",
     "ruff>=0.8",
     "mypy>=1.13",
-    # 跨端测试栈（tests/cloud_stack.py）：隔离库管理与真实 server 数据源注入（T01）
+    # 跨端测试栈（tests/support/cloud_stack.py）：隔离库管理与真实 server 数据源注入（T01）
     "pymysql>=1.1",
 ]
 
@@ -40,7 +40,9 @@ files = ["uwork_kernel"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
-norecursedirs = ["poc"]  # PoC 载体（P-11）：仅 make poc-gateway 显式运行（--override-ini 解除）
+# poc 与 e2e 均需外部栈（PoC 载体 / MySQL＋Maven＋Java），默认收集排除，
+# 由 make poc-gateway 与 make e2e-python 显式 --override-ini 解除。
+norecursedirs = ["poc", "e2e"]
 markers = [
   "foundation: T14 底座真实链路复验门（make e2e-foundation）",
 ]

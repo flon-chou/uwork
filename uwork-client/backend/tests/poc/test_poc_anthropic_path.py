@@ -13,7 +13,7 @@ import asyncio
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from conftest import ANTHROPIC_GATEWAY_BASE, user_msg
+from tests.poc.conftest import ANTHROPIC_GATEWAY_BASE, user_msg
 
 MODEL_ID = "poc-ant-a"
 UPSTREAM_MODEL = "poc-ant-a-up"

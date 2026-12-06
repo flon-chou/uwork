@@ -136,6 +136,10 @@ export interface UseActiveChatApi {
     next: MessageInfo<ChatMessage>[] | ((prev: MessageInfo<ChatMessage>[]) => MessageInfo<ChatMessage>[]),
   ) => void;
   send: (input: Omit<ChatSendInput, "client_message_id">) => string;
+  /** 最近一次 send 的官方受理回执（dispatch status=accepted，含 client_message_id）：
+   * 输入草稿以它清理，不等 dispatch_started——轮 start 可能被装配（连接器凭证刷新等）
+   * 拖到分钟级，期间保留草稿会误显「已发送仍留稿」。 */
+  acceptedSend: { cmid: string } | null;
   resume: (input: ResumeInput) => Promise<AuthCallResult>;
   /** AskUser 问答原子回投（五轮反馈 §10.6）。 */
   answer: (input: AnswerInput) => Promise<AuthCallResult>;
@@ -280,6 +284,9 @@ export function useActiveChat(): UseActiveChatApi {
     () => ({ owner_type: "draft", owner_id: crypto.randomUUID() }),
   );
   const [activeSession, setActiveSessionState] = useState<ActiveSessionRef | null>(null);
+  // 最近一次 send 的受理回执（US-CLI-98）：accepted 即官方队列受理（dispatch 落库、
+  // 轮必然执行），作为输入草稿清理信号；unknown/非 200 不回执，草稿保留。
+  const [acceptedSend, setAcceptedSend] = useState<{ cmid: string } | null>(null);
 
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
@@ -682,7 +689,17 @@ export function useActiveChat(): UseActiveChatApi {
   }, [applyOwner, applySession, attachRelay, scheduleReconnect]);
   attachSessionRef.current = (sessionId, agentId) => attachSessionImpl(sessionId, agentId);
   // T12 api 收敛后 chat.send 只留内核载荷形；ipcSseFetch 入参运行期即 transformParams 产物
-  sendBridgeRef.current = (input) => window.uwork.chat.send(input as Parameters<typeof window.uwork.chat.send>[0]);
+  sendBridgeRef.current = async (input) => {
+    const result = await window.uwork.chat.send(input as Parameters<typeof window.uwork.chat.send>[0]);
+    const body = (result.body ?? {}) as { status?: unknown; error_code?: unknown };
+    const cmid = typeof (input as { client_message_id?: unknown }).client_message_id === "string"
+      ? (input as { client_message_id: string }).client_message_id : "";
+    if (result.status === 200 && body.status === "accepted"
+        && body.error_code !== "CHAT_RESULT_UNKNOWN" && cmid !== "") {
+      setAcceptedSend({ cmid });
+    }
+    return result;
+  };
 
   // —— 持久 relay 订阅（唯一；代际门→归并 store→终态等待器）——
   useEffect(() => {
@@ -915,6 +932,7 @@ export function useActiveChat(): UseActiveChatApi {
     messages: stream.messages,
     setMessages,
     send,
+    acceptedSend,
     resume,
     answer,
     roundTiming,

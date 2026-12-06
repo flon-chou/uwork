@@ -328,21 +328,17 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     setResetKey((key) => key + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ownerKey, accountId]);
-  // 受理即清（US-CLI-98）：占位回填 reply_id 即官方受理，不等轮结束；明确失败/unknown 保留草稿。
+  // 受理即清（US-CLI-98）：以内核 send 回执（dispatch status=accepted）为受理信号——回执返回
+  // 即官方队列受理，轮必然执行；不等 dispatch_started（其随 REPLY_START 才发，装配慢时——
+  // 如连接器凭证刷新超时——真机观测可拖到分钟级，期间输入区会滞留已发送草稿）。
+  // 明确失败/unknown 不回执 accepted：下方占位失败效应释放登记、草稿保留。
   useEffect(() => {
     const sent = sentRef.current;
-    if (sent === null) return;
-    const placeholder = chat.messages.find((info) => (
-      info.message.role === "assistant" && info.message.client_message_id === sent.cmid
-    ));
-    if (placeholder === undefined) return; // S-1：只判本次 cmid 对应占位
-    const accepted = placeholder.message.reply_id !== undefined && placeholder.message.reply_id !== "";
-    const failed = placeholder.status === "error" || placeholder.status === "abort";
-    if (!accepted && !failed) return; // 受理结果未定：继续等派发或失败终态
+    const accepted = chat.acceptedSend;
+    if (sent === null || accepted === null || accepted.cmid !== sent.cmid) return;
     sentRef.current = null;
-    if (!accepted) return;
     draftMemory.delete(sent.key);
-    if (prevOwnerKeyRef.current !== sent.key) return;
+    if (prevOwnerKeyRef.current !== sent.key) return; // owner 迁移（草稿首发送达）：清理由 owner 效应承担
     // 迟到受理只清与发送时一致的内容，不覆盖发送后的新输入
     const current = trimContentParts(partsRef.current);
     const sameParts = current.length === sent.parts.length && current.every((part, index) => {
@@ -359,6 +355,17 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     setParts([{ type: "text", text: "" }]);
     setAttachments([]);
     setResetKey((key) => key + 1);
+  }, [chat.acceptedSend]);
+  // 发送失败释放（US-CLI-98）：占位落 error/abort 终态即解除本次登记，草稿保留供重试。
+  useEffect(() => {
+    const sent = sentRef.current;
+    if (sent === null) return;
+    const placeholder = chat.messages.find((info) => (
+      info.message.role === "assistant" && info.message.client_message_id === sent.cmid
+    ));
+    if (placeholder === undefined) return; // S-1：只判本次 cmid 对应占位
+    if (placeholder.status !== "error" && placeholder.status !== "abort") return;
+    sentRef.current = null;
   }, [chat.messages]);
   // D7：卸载（跨页导航）时保存当前 owner 草稿，回页恢复。
   useEffect(() => () => {

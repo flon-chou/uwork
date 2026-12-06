@@ -304,7 +304,8 @@ describe("Chat 会话工作台（新桥）", () => {
     await screen.findByText("历史回答正文");
     expect(screen.queryByRole("img", { name: "运行中" })).toBeNull(); // 空闲不渲染
     const cmid = await sendFirst(stub, "开始");
-    expect(screen.getByRole("textbox").textContent).toBe("开始"); // 未受理前保留草稿
+    // 发送回执 accepted 即判受理清空输入，不等 dispatch_started（轮 start 可能被装配拖慢）
+    await waitFor(() => expect(screen.getByRole("textbox").textContent).toBe(""));
     act(() => {
       stub.emit(envelope("s-chat-1", "st-1", 1, {
         type: "CUSTOM:chat_dispatch_started",
@@ -312,13 +313,36 @@ describe("Chat 会话工作台（新桥）", () => {
       }));
       stub.emit(envelope("s-chat-1", "st-1", 2, { type: "REPLY_START", reply_id: "r1" }));
     });
-    // 受理即清：dispatch_started 回填 reply_id 即清空输入，不等 REPLY_END
-    await waitFor(() => expect(screen.getByRole("textbox").textContent).toBe(""));
     expect(await screen.findByRole("img", { name: "运行中" })).toBeInTheDocument();
     act(() => stub.emit(envelope("s-chat-1", "st-1", 3, {
       type: "REPLY_END", reply_id: "r1", finished_reason: "completed",
     })));
     await waitFor(() => expect(screen.queryByRole("img", { name: "运行中" })).toBeNull());
+  });
+
+  it("受理即清不等 dispatch_started：回执未落保留草稿，accepted 即清空；slow dispatch 期间不残留", async () => {
+    let release!: (value: { status: number; body: unknown }) => void;
+    const send = vi.fn().mockImplementation(() => new Promise<{ status: number; body: unknown }>((resolve) => {
+      release = resolve;
+    }));
+    const stub = stubChat({ snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT), send });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await screen.findByText("历史回答正文");
+    const input = screen.getByRole("textbox");
+    await userEvent.type(input, "你能干啥？");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    // 回执未落：官方未确认受理，保留草稿
+    expect(screen.getByRole("textbox").textContent).toBe("你能干啥？");
+    // 受理回执 accepted：立即清空——即使轮尚未 start（dispatch_started 未到）
+    release({ status: 200, body: { status: "accepted", session_id: "s-chat-1", agent_id: "agent-1" } });
+    await waitFor(() => expect(screen.getByRole("textbox").textContent).toBe(""));
+    // 迟到的 dispatch_started 归并不复活草稿
+    const cmid = (send.mock.calls[0][0] as { client_message_id: string }).client_message_id;
+    act(() => stub.emit(envelope("s-chat-1", "st-1", 1, {
+      type: "CUSTOM:chat_dispatch_started", value: { client_message_id: cmid, reply_id: "r1" },
+    })));
+    expect(screen.getByRole("textbox").textContent).toBe("");
   });
 
   it("发送即显生成反馈：draft 占位期顶栏状态图标与气泡三点脉冲（四轮反馈：状态提示不在发送框）", async () => {
@@ -742,6 +766,7 @@ describe("Chat 会话工作台（新桥）", () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
     expect(stub.chat.send).toHaveBeenCalledTimes(1); // 不自动重发（§7.1）
     expect(screen.queryByTestId("location")).not.toHaveTextContent("/chat/s-new");
+    expect(screen.getByRole("textbox").textContent).toBe("可能已发送"); // 未受理：保留草稿待核对
   });
 
   it("草稿期切换模型按账号保存，不触达 setModel", async () => {

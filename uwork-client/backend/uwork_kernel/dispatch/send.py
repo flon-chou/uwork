@@ -36,7 +36,6 @@ from uwork_kernel.transport.client import (
     OfficialClientError,
     history_message,
     queue_evidence,
-    reply_after,
     user_message,
 )
 from uwork_kernel.turn.store import PendingReplyStore
@@ -189,16 +188,15 @@ class ChatSendService:
                     return self._restore_prepared(client_message_id)
                 return self._unknown(record)
             queue_id = evidence or record.queue_item_id
-            reply_id = (
-                reply_after(history, message) if message is not None else record.reply_id
-            )
             if evidence is not None:
                 queue_message = next(
                     item["input"] for item in queue if str(item.get("id")) == evidence
                 )
                 history = {"messages": [queue_message]}
+            # 轮次关联不落派发表：受理后按会话/官方消息 metadata 关联
+            # business_pending_reply（§8.17.1）。
             accepted = self._store.mark_accepted(
-                client_message_id, queue_item_id=queue_id, reply_id=reply_id
+                client_message_id, queue_item_id=queue_id
             )
             accepted_payload = ChatSendPayload.model_validate_json(accepted.payload_json)
             self._attachments.mark_attached(self._account_id, accepted_payload.attachment_ids)

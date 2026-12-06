@@ -25,7 +25,7 @@ _DISPATCH_COLUMNS = (
     "client_message_id, account_id, owner_type, owner_id, payload_json,"
     " payload_digest, operation, target_message_id, target_created_at,"
     " anchor_message_id, status, session_id, agent_id, bind_status,"
-    " queue_item_id, reply_id, error_code, created_at, updated_at"
+    " queue_item_id, error_code, created_at, updated_at"
 )
 
 
@@ -58,7 +58,6 @@ class DispatchRecord:
     agent_id: str | None
     bind_status: int | None
     queue_item_id: str | None
-    reply_id: str | None
     error_code: str | None
     created_at: str
     updated_at: str
@@ -134,10 +133,9 @@ def _record_from_row(row: tuple[object, ...]) -> DispatchRecord:
         agent_id=row[12] if row[12] is None else str(row[12]),
         bind_status=row[13] if row[13] is None else int(str(row[13])),
         queue_item_id=row[14] if row[14] is None else str(row[14]),
-        reply_id=row[15] if row[15] is None else str(row[15]),
-        error_code=row[16] if row[16] is None else str(row[16]),
-        created_at=str(row[17]),
-        updated_at=str(row[18]),
+        error_code=row[15] if row[15] is None else str(row[15]),
+        created_at=str(row[16]),
+        updated_at=str(row[17]),
     )
 
 
@@ -185,7 +183,7 @@ class ChatStore:
                 conn.execute(
                     f"INSERT INTO business_chat_dispatch ({_DISPATCH_COLUMNS}) VALUES"
                     " (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'prepared', NULL, NULL, NULL,"
-                    " NULL, NULL, NULL, ?, ?)",
+                    " NULL, NULL, ?, ?)",
                     (
                         client_message_id,
                         account_id,
@@ -276,14 +274,13 @@ class ChatStore:
         client_message_id: str,
         *,
         queue_item_id: str | None = None,
-        reply_id: str | None = None,
     ) -> DispatchRecord:
         """dispatching/unknown→accepted（reconcile 确认同走此路）。"""
         return self._transition(
             client_message_id,
             "accepted",
             ("dispatching", "unknown"),
-            extra={"queue_item_id": queue_item_id, "reply_id": reply_id},
+            extra={"queue_item_id": queue_item_id},
         )
 
     def mark_unknown(

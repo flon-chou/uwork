@@ -33,6 +33,29 @@ describe("useRoundPolling 版本门", () => {
     expect(onSummary).toHaveBeenCalledTimes(1); // 等版本重复不上抛
   });
 
+  it("同 state_version 但计时变化仍上抛（计时写不递增版本）", async () => {
+    vi.useFakeTimers();
+    const getRound = vi.fn()
+      .mockResolvedValueOnce({
+        status: 200,
+        body: { ...summaryBody(2), worked_ms: 0, segment_started_at: "2026-12-07T10:00:00Z" },
+      })
+      .mockResolvedValue({
+        status: 200,
+        body: { ...summaryBody(2), worked_ms: 4_200, segment_started_at: null },
+      });
+    vi.stubGlobal("uwork", { chat: { getRound } });
+    const onSummary = vi.fn();
+    renderHook(() => useRoundPolling({ sessionId: "s-1", replyId: "r-1", enabled: true, onSummary }));
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
+    expect(onSummary).toHaveBeenCalledTimes(2);
+    expect(onSummary.mock.calls[1]?.[0]).toMatchObject({
+      state_version: 2, worked_ms: 4_200, segment_started_at: null,
+    });
+  });
+
   it("新 state_version 仍正常上抛（首拍保留）", async () => {
     vi.useFakeTimers();
     const getRound = vi.fn()

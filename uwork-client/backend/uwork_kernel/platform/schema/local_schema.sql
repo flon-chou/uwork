@@ -116,7 +116,6 @@ CREATE TABLE business_chat_dispatch (     -- 发送/编辑重发幂等与草稿�
   agent_id TEXT,
   bind_status INTEGER,                    -- 空间绑定进度（§8.3）；失败保留 draft owner+session，重试只补绑定
   queue_item_id TEXT,                     -- 官方 /chat/ queued 受理标识
-  reply_id TEXT,                          -- 官方轮 ID（REPLY_START 后回填；经 metadata.client_message_id 关联）
   error_code TEXT,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );

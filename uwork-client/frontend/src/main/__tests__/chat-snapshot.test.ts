@@ -62,6 +62,39 @@ describe("snapshot 安全投影", () => {
     });
   });
 
+  it("latest_round 经安全投影并保留计时/停止原因", () => {
+    const safe = projectSnapshotForRenderer({
+      ...RAW_SNAPSHOT,
+      latest_round: {
+        session_id: "sess-1", reply_id: "m-assistant-1", local_version: 5,
+        run_state: "terminal", finished_reason: "error", stop_reason: "error",
+        worked_ms: 125_000, segment_started_at: null,
+        monitor: {
+          schema_version: 1, capability_references: [], capabilities: [],
+          resources: [], coverage: [],
+        },
+      },
+    });
+    expect(safe.latest_round).toMatchObject({
+      reply_id: "m-assistant-1", run_state: "terminal",
+      finished_reason: "error", stop_reason: "error",
+      worked_ms: 125_000, segment_started_at: null,
+    });
+  });
+
+  it("畸形 latest_round 丢弃而非透传（与 rounds 丢弃口径一致）", () => {
+    const safe = projectSnapshotForRenderer({
+      ...RAW_SNAPSHOT,
+      latest_round: {
+        // 缺 session_id / local_version：projectMonitorRound 返回 null。
+        reply_id: "m-assistant-1",
+        monitor: { secret_tool_input: "RAW SECRET" },
+      },
+    });
+    expect(safe.latest_round).toBeNull();
+    expect(JSON.stringify(safe)).not.toContain("RAW SECRET");
+  });
+
   it("工具块按 tool_call 原位输出（四轮反馈：统一尾插会让重开后执行链聚成一个组）", () => {
     const safe = projectSnapshotForRenderer({ ...RAW_SNAPSHOT });
     const kinds = safe.messages![1].blocks.map((block) => block.type);

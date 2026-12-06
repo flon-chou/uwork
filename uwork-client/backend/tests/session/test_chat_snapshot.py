@@ -267,6 +267,13 @@ async def test_snapshot_aggregates_history_status_round_attachments_model(
     assert round_view["reply_id"] == "reply-9"
     assert round_view["state"] == "running"
     assert round_view["billable"] is False and round_view["batch_state"] == "no"
+    # 计时字段集：current_round / latest_round / rounds 一致可得（§8.17.1）。
+    for view in (round_view, snapshot["latest_round"], snapshot["rounds"][0]):
+        assert view["worked_ms"] == 0
+        assert view["segment_started_at"] is None
+        assert "stop_reason" in view
+    assert snapshot["latest_round"]["reply_id"] == "reply-9"
+    assert snapshot["latest_round"]["state"] == "running"
 
 
 async def test_snapshot_round_start_cursor_null_without_current_round(
@@ -277,8 +284,67 @@ async def test_snapshot_round_start_cursor_null_without_current_round(
     official.add_assistant("reply-9")
     snapshot = await _snapshot_service(tmp_path, official).snapshot(SESSION)
     assert snapshot["current_round"] is None
+    assert snapshot["latest_round"] is None
     assert snapshot["event_cursor"] == "cursor-2"
     assert snapshot["round_start_cursor"] is None
+
+
+async def test_snapshot_latest_round_includes_terminal_timing(tmp_path: Path) -> None:
+    """终态轮进入 latest_round/rounds，计时与停止原因与库值一致。"""
+    official = StubOfficial()
+    official.add_user(CMID, "msg-1")
+    official.add_assistant("reply-9")
+    pending = PendingReplyStore(_account_dir(tmp_path) / "platform.db")
+    pending.upsert_started("reply-9", SESSION, billable=False, batch_state="no")
+    pending.begin_segment("reply-9")
+    pending.accumulate("reply-9", 4321)
+    pending.transition(
+        "reply-9",
+        run_state="terminal",
+        stop_reason="error",
+        close_finished_reason="error",
+    )
+    snapshot = await _snapshot_service(tmp_path, official).snapshot(SESSION)
+    assert snapshot["current_round"] is None
+    latest = snapshot["latest_round"]
+    assert latest is not None
+    assert latest["reply_id"] == "reply-9"
+    assert latest["state"] == "terminal"
+    assert latest["finished_reason"] == "error"
+    assert latest["stop_reason"] == "error"
+    assert latest["worked_ms"] == 4321
+    assert latest["segment_started_at"] is None
+    assert snapshot["rounds"][0]["worked_ms"] == 4321
+    assert snapshot["rounds"][0]["stop_reason"] == "error"
+    # 重启等场景＝新服务实例读同一本地库：计时仍一致。
+    restarted = await _snapshot_service(tmp_path, official).snapshot(SESSION)
+    assert restarted["latest_round"]["worked_ms"] == 4321
+    assert restarted["latest_round"]["stop_reason"] == "error"
+
+
+async def test_snapshot_timing_isolated_per_account(tmp_path: Path) -> None:
+    """跨账号：计时来自各自账号本地库，不串账。"""
+    official = StubOfficial()
+    official.add_user(CMID, "msg-1")
+    official.add_assistant("reply-9")
+    timings = {"account-a": 1_000, "account-b": 2_000}
+    for index, (account, worked) in enumerate(timings.items()):
+        account_dir = tmp_path / f"acct-{index}"
+        init_databases(account_dir)
+        pending = PendingReplyStore(account_dir / "platform.db")
+        pending.upsert_started("reply-9", SESSION, billable=False, batch_state="no")
+        pending.accumulate("reply-9", worked)
+        pending.transition(
+            "reply-9", run_state="terminal", stop_reason=None,
+            close_finished_reason="completed",
+        )
+        snapshot = await ChatSnapshotService(
+            account_id=account,
+            db_path=account_dir / "platform.db",
+            official=official,
+            locks=SessionEditLocks(),
+        ).snapshot(SESSION)
+        assert snapshot["latest_round"]["worked_ms"] == worked
 
 
 async def test_snapshot_repairs_stale_parked_without_unresolved_round(

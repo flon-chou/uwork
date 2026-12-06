@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from dataclasses import asdict, fields
 from pathlib import Path
 
 import pytest
@@ -82,6 +83,22 @@ def test_same_id_same_digest_returns_existing_row(store: ChatStore) -> None:
     assert first.status == "prepared"
 
 
+def test_dispatch_record_has_no_round_id(store: ChatStore) -> None:
+    """§8.17.1：派发记录不承载轮次 ID（reply_id 列已删除）。"""
+    record, _ = _put_send(store, "11111111-1111-4111-8111-111111111111")
+    assert "reply_id" not in {field.name for field in fields(DispatchRecord)}
+    assert "reply_id" not in asdict(record)
+
+
+def test_local_schema_dispatch_has_no_round_id() -> None:
+    schema = (
+        Path(__file__).resolve().parents[2]
+        / "uwork_kernel" / "platform" / "schema" / "local_schema.sql"
+    ).read_text(encoding="utf-8")
+    block = schema.split("CREATE TABLE business_chat_dispatch", 1)[1].split(");", 1)[0]
+    assert "reply_id" not in block
+
+
 def test_same_id_different_digest_conflicts(store: ChatStore) -> None:
     _put_send(store, "11111111-1111-4111-8111-111111111111")
     with pytest.raises(ChatDispatchConflict) as exc:
@@ -93,7 +110,7 @@ def test_accepted_history_does_not_block_replay_or_new_id(store: ChatStore) -> N
     client_message_id = "11111111-1111-4111-8111-111111111111"
     record, _ = _put_send(store, client_message_id)
     store.mark_dispatching(record.client_message_id)
-    store.mark_accepted(client_message_id, queue_item_id="queue-1", reply_id="reply-1")
+    store.mark_accepted(client_message_id, queue_item_id="queue-1")
     # 同 ID 同摘要重放：幂等返回既有 accepted 行，不冲突。
     replay, created = _put_send(store, client_message_id)
     assert created is False
@@ -171,11 +188,10 @@ def test_dispatch_status_machine(store: ChatStore) -> None:
     assert unknown.status == "unknown"
     assert unknown.error_code == "CHAT_RESULT_UNKNOWN"
     accepted = store.mark_accepted(
-        record.client_message_id, queue_item_id="queue-9", reply_id="reply-9"
+        record.client_message_id, queue_item_id="queue-9"
     )
     assert accepted.status == "accepted"
     assert accepted.queue_item_id == "queue-9"
-    assert accepted.reply_id == "reply-9"
 
 
 def test_dispatch_state_machine_rejects_invalid_transitions(store: ChatStore) -> None:

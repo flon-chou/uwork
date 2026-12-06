@@ -84,7 +84,6 @@ export interface PendingDispatchView {
   session_id?: string | null;
   agent_id?: string | null;
   queue_item_id?: string | null;
-  reply_id?: string | null;
   error_code?: string | null;
   [key: string]: unknown;
 }

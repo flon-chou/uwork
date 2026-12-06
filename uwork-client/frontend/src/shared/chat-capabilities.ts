@@ -63,6 +63,12 @@ export interface MonitorRound {
   local_version: number;
   run_state: string;
   finished_reason?: string;
+  /** 停止原因（§8.17.1；终态/拒绝轮与 finished_reason 同源）。 */
+  stop_reason?: string | null;
+  /** 净执行时长累计毫秒（轮次记录单一计时来源）。 */
+  worked_ms: number;
+  /** 当前执行段起点；段外/终态为 null。running 段内供 live tick。 */
+  segment_started_at: string | null;
   monitor: TaskMonitor | null;
 }
 export function contentText(parts: ContentPart[]): string {

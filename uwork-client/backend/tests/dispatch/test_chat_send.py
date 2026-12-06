@@ -708,7 +708,16 @@ async def test_reconcile_finds_history_and_draft_session_without_resend(tmp_path
         )
     result = await service.reconcile(CMID)
     assert result.status == "accepted" and result.session_id == "recovered-session"
-    assert result.reply_id is None
+    assert not hasattr(result, "reply_id")  # 派发不承载轮次 ID（§8.17.1）
+    # 轮次关联按会话：同会话 pending 轮可独立关联，不依赖派发列。
+    PendingReplyStore(tmp_path / "platform.db").upsert_started(
+        "reply-reconciled", "recovered-session", billable=False, batch_state="no",
+    )
+    associated = [
+        item for item in PendingReplyStore(tmp_path / "platform.db").list_nonterminal()
+        if item.session_id == result.session_id
+    ]
+    assert [item.reply_id for item in associated] == ["reply-reconciled"]
     assert official.chat_count == 1
 
 

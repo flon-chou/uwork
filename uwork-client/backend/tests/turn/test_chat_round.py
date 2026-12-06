@@ -963,6 +963,40 @@ async def test_real_exceed_max_iters_reply_end_is_completed(
 # ---------------------------------------------------------------------------
 
 
+async def test_round_read_cloud_shape_merges_local_timing(tmp_path: Path) -> None:
+    """云端形状不丢计时：worked_ms/segment_started_at/stop_reason 来自本地轮记录。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = PendingReplyStore(db_path)
+    store.upsert_started("r-cloud", "s-cloud", billable=True, batch_state="yes")
+    store.begin_segment("r-cloud")
+    cloud = RecordingCloud(status="open")
+    service = RoundReadService(
+        account_id="account-round", db_path=db_path, cloud=cloud, pending=store
+    )
+
+    view = await service.round("s-cloud", "r-cloud")
+    assert view["status"] == "open"
+    assert view["worked_ms"] == 0
+    assert view["segment_started_at"] is not None
+    assert view["stop_reason"] is None
+
+    store.accumulate("r-cloud", 4_200)
+    store.transition(
+        "r-cloud",
+        run_state="terminal",
+        stop_reason="error",
+        close_finished_reason="error",
+    )
+    cloud.status = "closed"
+    view = await service.round("s-cloud", "r-cloud")
+    assert view["status"] == "closed"
+    assert view["worked_ms"] == 4_200
+    assert view["segment_started_at"] is None
+    assert view["stop_reason"] == "error"
+    assert view["finished_reason"] == "error"
+
+
 async def test_round_read_local_shape_includes_worked_ms(tmp_path: Path) -> None:
     """本地形状轮读增 worked_ms；running 轮附 segment_started_at。"""
     db_path = tmp_path / "platform.db"

@@ -87,6 +87,7 @@ class ChatSnapshotService:
                 )
             event_cursor = history.get("event_cursor")
             current_round = self._current_round(session_id)
+            latest_round = self._latest_round(session_id)
             return {
                 "session_id": session_id,
                 "agent_id": agent_id,
@@ -98,6 +99,8 @@ class ChatSnapshotService:
                 "round_start_cursor": event_cursor if current_round is not None else None,
                 "status": status or None,
                 "current_round": current_round,
+                # 最近一轮（含终态）：终态耗时/停止原因的唯一快照来源；不改 current_round 语义。
+                "latest_round": latest_round,
                 "reply_id": _last_assistant_id(messages),
                 "attachments": self._session_attachments(session_id),
                 "attachment_refs": self._collect_refs(session_id, messages),
@@ -177,19 +180,23 @@ class ChatSnapshotService:
             return None
         if _needs_cloud_round(record):
             return {**monitor_view(record), "state": "syncing"}
+        return self._round_projection(record)
+
+    def _latest_round(self, session_id: str) -> dict[str, Any] | None:
+        """该会话最近一轮（含终态）的完整投影；无轮为 None。"""
+        record = self._pending.latest_for_session(session_id)
+        return self._round_projection(record) if record is not None else None
+
+    @staticmethod
+    def _round_projection(record: PendingReplyRecord) -> dict[str, Any]:
+        """轮投影：计时/停止原因统一来自 monitor_view，不另设字段副本。"""
         return {
             **monitor_view(record),
-            "reply_id": record.reply_id,
             "state": record.run_state,
             "billable": record.billable,
             "batch_state": record.batch_state,
             "admission_status": record.admission_status,
             "rejection_code": record.rejection_code,
-            "stop_reason": record.stop_reason,
-            "local_version": record.local_version,
-            # 净执行时长（五轮反馈）：running 段内附段起点供 live 合成
-            "worked_ms": record.worked_ms,
-            "segment_started_at": record.segment_started_at,
         }
 
     def _session_attachments(self, session_id: str) -> list[dict[str, Any]]:

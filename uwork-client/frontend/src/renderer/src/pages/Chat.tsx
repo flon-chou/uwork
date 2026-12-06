@@ -420,20 +420,21 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   // 轮次轮询（2026-12-01 整改轮：计费展示移除，仅保留权限到期回填；§12.2）
   const pollEnabled = sessionId !== null && visibleReplyId !== null && roundRunning;
 
-  // 净执行时长基线（五轮反馈）：轮读权威值按 reply 暂存，assistantExtras 下传组头
-  const [timingByReply, setTimingByReply] = useState<Record<string, {
-    workedMs: number; segmentStartedAt: string | null;
-  }>>({});
+  // 净执行时长单一来源＝轮记录（chat.monitors，§8.17.1）：轮读摘要归并回同一 store。
   const applyRoundSummary = (summary: RoundSummary): void => {
-    if (summary.worked_ms !== undefined || summary.segment_started_at !== undefined) {
-      setTimingByReply((prev) => ({
-        ...prev,
-        [summary.reply_id]: {
-          workedMs: summary.worked_ms ?? prev[summary.reply_id]?.workedMs ?? 0,
-          segmentStartedAt: summary.segment_started_at ?? null,
-        },
-      }));
-    }
+    chat.mergeMonitor({
+      session_id: sessionId ?? "",
+      reply_id: summary.reply_id,
+      local_version: summary.local_version ?? 0,
+      run_state: summary.run_state
+        || summary.execution_state
+        || (summary.status === "closed" ? "terminal" : "running"),
+      finished_reason: summary.finished_reason ?? "",
+      stop_reason: summary.stop_reason ?? null,
+      worked_ms: summary.worked_ms ?? 0,
+      segment_started_at: summary.segment_started_at ?? null,
+      monitor: summary.monitor ?? null,
+    });
     if (summary.expires_at === null) return;
     chat.setMessages((prev) => prev.map((info) => {
       if (info.message.reply_id !== summary.reply_id) return info;
@@ -1029,15 +1030,13 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   };
 
   const assistantExtras = (message: ChatMessage) => {
-    const polled = message.reply_id !== undefined ? timingByReply[message.reply_id] : undefined;
-    const snapshot = chat.roundTiming !== null && chat.roundTiming.replyId === message.reply_id
-      ? { workedMs: chat.roundTiming.workedMs, segmentStartedAt: chat.roundTiming.segmentStartedAt }
+    const round = message.reply_id !== undefined
+      ? chat.monitors.find((item) => item.reply_id === message.reply_id)
       : undefined;
-    const timing = polled ?? snapshot;
     return {
       lifecycle: message.lifecycle,
-      ...(timing !== undefined
-        ? { workedMs: timing.workedMs, segmentStartedAt: timing.segmentStartedAt }
+      ...(round !== undefined
+        ? { workedMs: round.worked_ms, segmentStartedAt: round.segment_started_at }
         : {}),
     };
   };

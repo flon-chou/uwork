@@ -60,6 +60,8 @@ export interface SafeSnapshot {
   round_start_cursor?: unknown;
   /** 主进程记录的最后已知事件游标（本次快照写入前值，§11.17.5）。 */
   last_known_cursor?: unknown;
+  /** 该会话最近一轮（含终态，§8.17.1）；终态耗时/停止原因唯一快照来源。 */
+  latest_round?: unknown;
   model_id?: string | null;
   /** 官方会话权限档回显（2026-12-01 整改轮）：值域三档；官方缺形时 null。 */
   permission_mode?: string | null;
@@ -405,6 +407,9 @@ export function projectSnapshotForRenderer(raw: unknown): SafeSnapshot {
   if (typeof source.reply_id === "string" || source.reply_id === null) safe.reply_id = source.reply_id;
   if (source.status !== undefined) safe.status = source.status;
   if (source.current_round !== undefined) safe.current_round = source.current_round;
+  if (source.latest_round !== undefined) {
+    safe.latest_round = projectMonitorRound(source.latest_round) ?? null;
+  }
   safe.rounds = projectMonitorRounds(source.rounds);
   if (Array.isArray(source.attachment_refs)) safe.attachment_refs = source.attachment_refs;
   return safe;

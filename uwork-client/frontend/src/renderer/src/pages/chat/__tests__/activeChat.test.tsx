@@ -358,6 +358,10 @@ describe("useActiveChat 单活动槽", () => {
     await waitFor(() => expect(harness.chat.open).toHaveBeenCalledWith(
       expect.objectContaining({ session_id: "sess-1", after: "c5" }),
     ));
+    // 快照 current_round 进入轮记录 store（计时单一来源）。
+    expect(chat().monitors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ reply_id: "r-1", worked_ms: 0, segment_started_at: null }),
+    ]));
   });
 
   it("切回按三分支续订：跨轮用本轮起点游标，不用快照最新游标", async () => {

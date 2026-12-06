@@ -12,7 +12,7 @@ import type {
   AskBlock, AskQuestion, AttachmentBlock, CapabilityBlock, ChatTerminal, ChatTransport, NoticeBlock,
   PermissionBlock, TextBlock, ThinkingBlock, ToolBlock,
 } from "./UWorkChatProvider";
-import type { CapabilityReference, ContentPart, ProviderError } from "../../../../shared/chat-capabilities";
+import type { CapabilityReference, ContentPart, ProviderError, TaskMonitor } from "../../../../shared/chat-capabilities";
 
 export type { AskBlock, AskQuestion, AttachmentBlock, CapabilityBlock, ChatTerminal, ChatTransport, NoticeBlock, PermissionBlock, TextBlock, ThinkingBlock, ToolBlock };
 
@@ -98,6 +98,13 @@ export interface RoundSummary {
   /** 净执行时长（五轮反馈，术语表 A.2.4）：挂起等待不计；running 段内附段起点供本地 tick。 */
   worked_ms?: number;
   segment_started_at?: string | null;
+  /** 轮记录本地版本（归并 monitors 的去重轴；与云端 state_version 不同轴）。 */
+  local_version?: number;
+  /** 本地轮状态与停止原因/监控投影（轮读响应已由 main 安全投影）。 */
+  run_state?: string;
+  finished_reason?: string;
+  stop_reason?: string | null;
+  monitor?: TaskMonitor | null;
 }
 
 /** HITL resume 决定（设计 §10.3-3：只含 tool_call_id/request_digest/confirmed）。 */

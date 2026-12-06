@@ -198,6 +198,16 @@ class PendingReplyStore:
             ).fetchall()
         return [_record_from_row(row) for row in rows]
 
+    def latest_for_session(self, session_id: str) -> PendingReplyRecord | None:
+        """该会话最近一轮（含终态）：快照 latest_round 的唯一取数口。"""
+        with tx_db(self._db_path) as conn:
+            row = conn.execute(
+                "SELECT " + _PENDING_COLUMNS + " FROM business_pending_reply"
+                " WHERE session_id=? ORDER BY started_at DESC, reply_id DESC LIMIT 1",
+                (session_id,),
+            ).fetchone()
+        return _record_from_row(row) if row is not None else None
+
     def update_monitor(self, reply_id: str,
                        change: Callable[[dict[str, Any]], None]) -> PendingReplyRecord:
         """事务内基于最新快照归并；事实允许补齐，绝不改写轮终态。"""

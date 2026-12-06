@@ -96,13 +96,6 @@ export interface ResumeInput {
   decisions: Array<{ tool_call_id: string; request_digest: string; confirmed: boolean }>;
 }
 
-/** 快照恢复的净执行时长基线（五轮反馈 §17：快照 current_round 提取，快照恢复同消费）。 */
-export interface RoundTimingBaseline {
-  replyId: string;
-  workedMs: number;
-  segmentStartedAt: string | null;
-}
-
 /** AskUser 回答回投入参（renderer 自持形状，ADR-022）。 */
 export interface AnswerInput {
   session_id: string;
@@ -144,8 +137,6 @@ export interface UseActiveChatApi {
   resume: (input: ResumeInput) => Promise<AuthCallResult>;
   /** AskUser 问答原子回投（五轮反馈 §10.6）。 */
   answer: (input: AnswerInput) => Promise<AuthCallResult>;
-  /** 快照恢复的净执行时长基线（无轮/非当轮为 null；快照恢复同消费）。 */
-  roundTiming: RoundTimingBaseline | null;
   stop: () => Promise<void>;
   /** 外部会话切换（ChatWorkspace 路由参数效果调用；含切换屏障）。 */
   switchTo: (sessionId: string, agentId: string) => Promise<void>;
@@ -209,6 +200,7 @@ interface SafeSnapshotLike {
   event_cursor?: unknown;
   round_start_cursor?: unknown;
   last_known_cursor?: unknown;
+  latest_round?: unknown;
   lifecycle?: string;
   status?: unknown;
   current_round?: unknown;
@@ -289,6 +281,27 @@ function mergeSnapshotMessages(
   return pending.length === 0 ? official : [...official, ...pending];
 }
 
+/** 快照 current_round/latest_round → 轮记录投影（计时单一来源，§8.17.1）。 */
+function monitorRoundOf(raw: unknown): MonitorRound | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const source = raw as Record<string, unknown>;
+  const replyId = typeof source.reply_id === "string" ? source.reply_id : "";
+  if (replyId === "") return null;
+  return {
+    session_id: typeof source.session_id === "string" ? source.session_id : "",
+    reply_id: replyId,
+    local_version: typeof source.local_version === "number" ? source.local_version : 0,
+    run_state: typeof source.run_state === "string"
+      ? source.run_state
+      : typeof source.state === "string" ? source.state : "terminal",
+    finished_reason: typeof source.finished_reason === "string" ? source.finished_reason : "",
+    stop_reason: typeof source.stop_reason === "string" ? source.stop_reason : null,
+    worked_ms: typeof source.worked_ms === "number" ? source.worked_ms : 0,
+    segment_started_at: typeof source.segment_started_at === "string" ? source.segment_started_at : null,
+    monitor: (typeof source.monitor === "object" ? source.monitor : null) as MonitorRound["monitor"],
+  };
+}
+
 export function useActiveChat(): UseActiveChatApi {
   const navigate = useNavigate();
   const [isRequesting, setIsRequesting] = useState(false);
@@ -325,8 +338,6 @@ export function useActiveChat(): UseActiveChatApi {
   const scheduleReconnectRef = useRef<(sessionId: string, epoch: number) => void>(() => {});
   // 编辑恢复态（编辑流在途/重启恢复）：重读定时器与状态单一真源在 hook 内
   const [editRecovery, setEditRecoveryState] = useState<EditRecoveryState | null>(null);
-  // 净执行时长基线（五轮反馈）：快照恢复提取；轮读权威值在 Chat.tsx 侧按 reply 覆盖
-  const [roundTiming, setRoundTiming] = useState<RoundTimingBaseline | null>(null);
   const [monitors, setMonitors] = useState<MonitorRound[]>([]);
   const monitorsRef = useRef<MonitorRound[]>([]);
   const mergeMonitors = useCallback((rounds: MonitorRound[]): void => {
@@ -536,18 +547,12 @@ export function useActiveChat(): UseActiveChatApi {
       transport: stateRef.current.transport,
       pendingByReply: {},
     });
-    mergeMonitors(Array.isArray(body.rounds) ? body.rounds : []);
-    // 净执行时长基线（五轮反馈）：快照 current_round 提取（终态轮不再轮询，快照是其唯一来源）
-    const round = (body.current_round ?? null) as Record<string, unknown> | null;
-    if (round !== null && typeof round.reply_id === "string") {
-      setRoundTiming({
-        replyId: round.reply_id,
-        workedMs: typeof round.worked_ms === "number" ? round.worked_ms : 0,
-        segmentStartedAt: typeof round.segment_started_at === "string" ? round.segment_started_at : null,
-      });
-    } else {
-      setRoundTiming(null);
-    }
+    // 计时单一来源：轮记录（snapshot rounds + 进行中/最近轮）统一进 monitors。
+    const snapshotRounds = Array.isArray(body.rounds) ? body.rounds : [];
+    const snapshotExtras = [body.current_round, body.latest_round]
+      .map(monitorRoundOf)
+      .filter((round): round is MonitorRound => round !== null);
+    mergeMonitors([...snapshotRounds, ...snapshotExtras]);
     return {
       resumeCursor,
       eventCursor,
@@ -713,7 +718,6 @@ export function useActiveChat(): UseActiveChatApi {
     const keptMonitors = monitorsRef.current.filter((round) => !droppedReplyIds.has(round.reply_id));
     monitorsRef.current = keptMonitors;
     setMonitors(keptMonitors);
-    setRoundTiming(null);
     setEditRecovery({ active: true, status: null }); // 受理期横幅「正在恢复编辑」
     // 内核明确拒绝（前置校验失败、历史未被截断）：对账一次权威快照显示真实历史；
     // 编辑锁仍在或快照不可达则保持恢复态轮询。
@@ -1172,7 +1176,6 @@ export function useActiveChat(): UseActiveChatApi {
     acceptedSend,
     resume,
     answer,
-    roundTiming,
     stop,
     switchTo,
     reconnectNow,

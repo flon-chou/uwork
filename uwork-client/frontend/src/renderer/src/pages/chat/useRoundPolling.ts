@@ -46,6 +46,15 @@ export function normalizeRoundSummary(replyId: string, body: Record<string, unkn
       : "unknown",
     expires_at: typeof body.expires_at === "string" ? body.expires_at : null,
     next_poll_after_ms: typeof nextPoll === "number" ? nextPoll : null,
+    worked_ms: typeof body.worked_ms === "number" ? body.worked_ms : 0,
+    segment_started_at: typeof body.segment_started_at === "string" ? body.segment_started_at : null,
+    local_version: typeof body.local_version === "number" ? body.local_version : 0,
+    run_state: typeof body.run_state === "string" ? body.run_state : "",
+    finished_reason: typeof body.finished_reason === "string" ? body.finished_reason : "",
+    stop_reason: typeof body.stop_reason === "string" ? body.stop_reason : null,
+    monitor: typeof body.monitor === "object" && body.monitor !== null
+      ? body.monitor as RoundSummary["monitor"]
+      : null,
   };
 }
 
@@ -64,6 +73,8 @@ export function useRoundPolling({ sessionId, replyId, enabled, onSummary }: Roun
   useEffect(() => {
     if (!enabled || sessionId === null || replyId === null) return;
     const lastVersionRef = { current: -1 };
+    // 计时写不递增 local_version/state_version：同版本但计时变化也要上抛。
+    const lastTimingRef = { current: "" };
     let timer: number | null = null;
     let disposed = false;
 
@@ -86,8 +97,14 @@ export function useRoundPolling({ sessionId, replyId, enabled, onSummary }: Roun
           const body = (typeof result.body === "object" && result.body !== null
             ? result.body : {}) as Record<string, unknown>;
           const normalized = normalizeRoundSummary(replyId, body);
-          if (normalized !== null && normalized.state_version > lastVersionRef.current) { // 等版本重复不上抛（复审 P2-5）
+          const timingKey = normalized === null
+            ? ""
+            : `${normalized.worked_ms ?? 0}:${normalized.segment_started_at ?? ""}`;
+          if (normalized !== null
+              && (normalized.state_version > lastVersionRef.current
+                  || timingKey !== lastTimingRef.current)) {
             lastVersionRef.current = normalized.state_version; // 旧 state_version 响应忽略
+            lastTimingRef.current = timingKey;
             summary = normalized;
           }
         }

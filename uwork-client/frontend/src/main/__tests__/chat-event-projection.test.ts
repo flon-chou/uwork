@@ -15,6 +15,27 @@ function sha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
+describe("轮次计时事件投影", () => {
+  it("chat_monitor_updated 保留 worked_ms/segment_started_at/stop_reason", () => {
+    const [projected] = projectRendererEvent({
+      type: "CUSTOM:chat_monitor_updated",
+      value: {
+        session_id: "s1", reply_id: "r1", local_version: 2, run_state: "running",
+        finished_reason: null, stop_reason: null,
+        worked_ms: 4_200, segment_started_at: "2026-12-07T10:00:00Z",
+        monitor: {
+          schema_version: 1, capability_references: [], capabilities: [],
+          resources: [], coverage: [],
+        },
+      },
+    }, createProjectionState());
+    expect(projected?.value).toMatchObject({
+      reply_id: "r1", worked_ms: 4_200,
+      segment_started_at: "2026-12-07T10:00:00Z", stop_reason: null,
+    });
+  });
+});
+
 describe("原始工具载荷隔离", () => {
   it("raw tool input never crosses the renderer IPC boundary", () => {
     const state = createProjectionState();

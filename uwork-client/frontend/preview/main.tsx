@@ -412,7 +412,6 @@ function dispatchRecord(clientMessageId: string, session: StubSession): Record<s
     dispatch_id: `disp-preview-${String(dispatchCounter)}`,
     session_id: session.id,
     agent_id: session.agentId,
-    reply_id: null,
     queue_item_id: null,
     error_code: null,
   };

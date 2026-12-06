@@ -14,12 +14,16 @@ from uwork_kernel.turn.store import PendingReplyRecord, PendingReplyStore
 
 
 def monitor_view(record: PendingReplyRecord) -> dict[str, Any]:
+    """轮次读取统一投影：状态、计时与停止原因在所有形状一致可得（§8.17.1）。"""
     return {
         "session_id": record.session_id,
         "reply_id": record.reply_id,
         "local_version": record.local_version,
         "run_state": record.run_state,
         "finished_reason": record.close_finished_reason,
+        "stop_reason": record.stop_reason,
+        "worked_ms": record.worked_ms,
+        "segment_started_at": record.segment_started_at,
         "monitor": json.loads(record.monitor_json) if record.monitor_json else None,
     }
 

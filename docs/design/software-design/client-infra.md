@@ -177,7 +177,7 @@
 - 历史与流统一归到 `pages/chat/` 块模型：文本、思考、工具、提示四类；渲染只认块类型。删除 `ChatMessage` 旧状态、`event.kind/payload`、`reply_started/reply_finished` 与 Chat 内联 Sender/draft。
 - 会话 IPC 唯一契约＝`prepareDraft/ensureSession`、`planChatEntry`、`useChatDraft` 与对象参数 `chat:send({sessionId?, draftId?, text, spaceId?, modelId?})`；删除 `chat:enter/enterChat/useEnterChat` 与位置参数发送。
 - `chat:event` 载荷为 `{sessionKey, event}`；`event` 是 `src/shared/chat-events.ts` 单一声明的扁平归一事件，不含 `raw`。`CUSTOM` 折叠为 `CUSTOM:<name>`，工具帧使用 `tool_call_id`、`tool_call_name`、`state`。
-- `chat:send` 返回 `{status, session_id?, agent_id?, bind_status?, code?, detail?, body}`；草稿路径只要会话已创建就带回标识，失败信息放顶层 `code`/`detail`，官方返回体只放 `body`。绑定失败重试只补绑定，不重复建会话。
+- `chat:send` 返回 `{status, session_id?, agent_id?, bind_status?, code?, detail?, body}`；草稿路径只要会话已创建就带回标识，失败信息放顶层 `code`/`detail`，官方返回体只放 `body`。空间解析与默认空间创建已前置到会话创建之前，不存在用户可见的绑定失败；唯一残留的官方 `session_id` 回填按确定性 `workspace_id` 幂等补齐（2026-12 会话运行时整改登记）。
 - `/settings/billing` 是唯一计费、套餐、升级页面（设置中心「套餐与积分」页，需登录）；`?tab=usage|plans` 承载页签，有有效套餐时默认用量，无套餐时默认套餐；`PlanPurchaseFlow` 是唯一持有 `channel/order/paymentQr` 并调用 `createOrder/getOrder` 的组件。
 - 外观＝内置主题注册表（六主题）＋语义 token 覆盖（2026-12 主题库重写，US-CLI-70）：`appearance.selection`（schema v2）单值生效；`system` 只是默认明度跟随逻辑；删除皮肤目录、themeStore、settings.css、`appearance.mode`/`appearance.theme` 旧生效键与明度单轴口径（旧两轴概念由 selection→themeId/brightness 解析链取代）。
 
@@ -196,5 +196,136 @@
 - **轮次归因**：`RoundSummary.state_version` 对 billable 轮来自云端批次、对免计费轮来自本地，并以 `version_source=cloud|local` 明示；云端 `execution_state`（§5.5.2 枚举）与 `GuardService` 读取口径（§5.5.2 第 4 条）是容量提示与停止判定的唯一权威，仅当前可见聊天轮轮询，旧 `state_version` 响应忽略，不设主进程轮询服务。
 - **单 Provider**：渲染层根唯一 XProvider（主题与 zhCN locale 由其传入，不嵌套第二套 ConfigProvider）；同一时刻只持有一个 useXChat store 与一个 Provider，外部切换走 abort→清空→snapshot→attach 屏障（§8.14 snapshot）；活动流代际（术语表 A.2.4 `stream_id`）隔离旧事件。
 - **终态提示**：气泡内弱化文字承载终态原因，不用 Alert/顶部横幅；发送/编辑 unknown 只经显式 reconcile 收敛（§8.14），不伪装空态或成功。
+
+---
+
+## 11.17 会话传输与焦点订阅（2026-12 会话运行时整改前置登记）
+
+> 来源：[chat-session-runtime-remediation-2026-12.md](../../plans/chat-session-runtime-remediation-2026-12.md) §1.2/§3.1/§4 阶段 1（2026-12-06 裁定）。本节登记主进程订阅管理与渲染层焦点视图契约；内核侧轮次/游标/状态推送契约见 §8.17。本节只登记，不表示已实施。
+
+### 11.17.1 订阅注册表与代际序号
+
+主进程按账号持有订阅注册表：
+
+| 结构 | 内容 |
+|---|---|
+| `subscriptions` | `Map<stream_id, SubscriptionEntry>`；条目＝`{stream_id, session_id, generation, controller, status: establishing\|active, attached, windowId, projection, seq}` |
+| `activeBySession` | `Map<session_id, stream_id>`；每会话至多一条活跃订阅 |
+| `activeGlobal` | 任一时刻至多一条活跃订阅，归属焦点会话；打开新焦点会话时先取消上一条 |
+| `cursorBySession` | `Map<session_id, string\|null>`；每会话最后已知事件游标，跨焦点切换保留（§11.17.5） |
+| `lastCancelledBySession` | `Map<session_id, stream_id>`；最近一次已取消代际，供幂等取消返回「已取消」 |
+
+- **代际序号分配规则**：`generation` 由主进程全局单调递增计数器分配，从 1 开始、永不重用；每次实际发起新建立的 `chat:open`（不论成功与否）消耗一个序号，命中同会话幂等分支不消耗。`stream_id` 取该序号的十进制字符串（不再使用随机 UUID），因此代际新旧可直接按数值比较；事件信封的 `stream_id` 即代际标识。
+- **乱序建立**：建立响应乱序返回时，只有会话当前最大代际可以转为 `active`；较小代际的迟到响应必须自行 abort 并清理，不得覆盖、关闭或顶替更大代际。渲染层同时按 `stream_id` 做代际门，双保险。
+- **订阅身份**：会话 ID + 代际序号共同构成订阅身份；`stream_id` 即代际序号的字符串形式，身份校验同时比对两者。
+
+### 11.17.2 所有权、寿命与建立放弃
+
+- **所有者与寿命**：订阅归属焦点会话与发起它的窗口（`windowId`）；寿命＝焦点停留期。任一时刻至多一条活跃订阅；窗口销毁、登出、账号切换执行全量取消，取消后不得残留条目、缓冲区、定时器或投影状态。
+- **跟踪器**：主进程为每次 `chat:open` 登记完整生命周期（建立中 → 活跃 → 已取消/失败），建立过程的部分失败也走同一清理路径；**不存在无所有者、无回收的半成品订阅**。
+- **建立被放弃**：`chat:open` 在登记代际与跟踪器后**立即返回** `{ok:true, stream_id, generation}`，上游连接在后台建立，事件先入 attach 缓冲，`chat:attachReady` 后直通。调用方在建立完成前放弃（切走、卸载、取消）时，以同一 `(session_id, stream_id)` 调 `chat:close`：主进程 abort 上游请求、丢弃缓冲、移除跟踪器并返回 `cancelled`；不得发 `TRANSPORT_ERROR`、不得触发重连。成功交付（attach）后才解除放弃守卫。
+- **幂等订阅**：同一会话已有活跃订阅时再次 `chat:open` 走幂等分支——返回既有 `stream_id`（不新建代际），不清空视图、不重建 Provider。只有显式取消/作废后才允许新代际。
+
+### 11.17.3 身份校验注销与显式取消
+
+- **身份校验（写死）**：任何关闭、替换、作废操作一律校验会话 ID 与代际序号同时匹配，只有确认是自己这一路才执行；**绝不允许凭会话 ID 关闭或覆盖别人的代际**。主进程内部的替换/全量取消也必须先取出目标代际并确认其身份。
+- **显式取消**：IPC `chat:close({session_id, stream_id})` 返回 `{ok:true, result}`，`result` 三值：
+  - `not_loaded`：主进程未持有该会话（未加载）；
+  - `not_subscribed`：会话已加载，但给定代际既不是当前活跃代际、也不是最近一次已取消代际；
+  - `cancelled`：给定代际是当前活跃代际（本次取消）或最近一次已取消代际（重复取消幂等）。
+- 给定代际不是当前活跃代际时**不得触碰活跃订阅**；取消结果必须返回渲染层，渲染层不得把「被取消」当断线处理（不重连、不对账、不显示胶囊）。
+
+### 11.17.4 订阅作废通知与渲染层处理
+
+- **事件**：`CHAT_STREAM_SUPERSEDED`，走 `chat:event`，`stream_id` 为被作废代际；载荷 `{session_id, stream_id, generation, reason: "replaced"|"cancelled"}`。由主进程在以下时机发出：同会话出现更大代际并顶替旧代际；打开新焦点会话时取消上一条活跃订阅；主进程侧全量取消但窗口仍存活（窗口销毁不再发）。
+- **发出方 → 消费方**：主进程订阅注册表 → 渲染层。
+- **渲染层处理语义（写死）**：
+  1. 先于代际门处理：即使 `stream_id` 不等于当前代际，也按载荷定位并作废对应代际；
+  2. 清除该代际的重连定时器、编辑恢复重读定时器与退避计数；
+  3. **不重连、不对账、不显示断线胶囊、不清空消息视图**；不得把作废当失败或断线；
+  4. 若渲染层已持有更大代际，忽略（幂等）；若没有更大代际且会话仍打开，视图保持现状，下一次用户动作（发送/切换）走显式重订阅；
+  5. 已取消代际的迟到事件全部丢弃。
+- **显式取消的返回**（§11.17.3）与作废通知是两条路径：自己发起的取消看返回值；被别人顶替看本事件。二者都不触发重连。
+
+### 11.17.5 每会话游标持久与 resume 接线
+
+- **持久位置**：主进程 `cursorBySession`（按账号隔离、进程内存）；跨焦点切换保留，账号切换/登出/应用重启清空。渲染层不另设第二份持久游标，只消费主进程随快照返回的值（单一权威）。
+- **写入时机**：主进程代理 `chat:snapshot` 时，先读取该会话旧的 `cursorBySession` 值作为 `last_known_cursor` 放进响应，再把本次快照的 `event_cursor` 记为新的最后已知游标。订阅建立/续订（`chat:open` 成功）与意外终止后的对账重连同样以快照 `event_cursor` 更新。**游标不按逐事件推进**：钉版官方 live 流不发逐事件游标，快照级游标即产品口径。
+- **切换顺序**：焦点切换固定为「`chat:close`（旧会话，显式取消）→ `chat:snapshot`（新会话）→ `chat:open`（新会话）」；旧会话的 `cursorBySession` 保留不清，新会话的 `last_known_cursor` 由快照响应带回并参与下一段分支选择。
+- **resume 接线**：渲染层切回会话时先 `chat:snapshot`，拿到 `event_cursor`、`round_start_cursor`、`last_known_cursor` 与 `current_round`，按 §8.17.2 三分支选择 `after`：
+  1. 无进行中轮 → `after=null`；
+  2. 最后已知游标等于本轮起点或快照最新游标 → `after=last_known_cursor`；
+  3. 其余 → `after=round_start_cursor`（可为 null：首轮尚无 checkpoint，从 replay 日志起点重放本轮）。
+  然后以该 `after` 调 `chat:open`，`attachReady` 后恢复流。切回在形式上会产生新代际，但携带按游标选择的 `after`，语义是续订而非新建：不清空历史、不重新对账。**禁止**用快照最新游标替代本轮起点；**禁止**切回时触发快照对账。
+- **渲染层焦点纪元 `focus_epoch`**：每次焦点切换、收起草稿、草稿迁移、切账号、卸载递增；重连定时器与编辑重读定时器各至多一个，且捕获当前纪元；过期纪元的回调不执行。epoch 与主进程代际相互独立：epoch 管渲染层回调，代际管主进程订阅身份。
+
+### 11.17.6 连接态胶囊与重连上限
+
+胶囊位于消息发送框上方，不使用顶部横幅或 Alert。状态机：
+
+| 状态 | 进入 | 文案与动作 | 自动重连 |
+|---|---|---|---|
+| 隐藏 | 订阅正常或会话无活跃订阅需求 | — | — |
+| 重连中 | 订阅**意外终止**（`TRANSPORT_ERROR`/流未以 `REPLY_END` 结束） | 「连接中断，正在重连…」 | 是，最多 5 次 |
+| 已断开 | 第 5 次自动重连失败 | 「连接已断开」＋「重连」按钮 | 停止；仅手动 |
+| 手动重连中 | 用户点「重连」 | 「正在重连…」，按钮禁用 | 手动单次；成功回隐藏，失败回已断开 |
+
+- 自动重连退避沿用 1s/2s/5s/30s 封顶，总尝试次数上限 5 次；第 5 次失败后进入离线态并停止自动重连，手动重连成功后退避归零。
+- 显式取消、幂等未订阅、`CHAT_STREAM_SUPERSEDED` **不进入**本状态机；只有意外终止才进入。恢复后胶囊立即消失。
+- 焦点切换时旧会话的胶囊与定时器随统一 teardown 清理；新会话从隐藏开始（若其自身意外终止再进入）。
+
+### 11.17.7 后台会话完成告知
+
+- **触发**：内核状态推送的终态迁移（`unread_position` 变为新的终态轮 `reply_id`），来源是状态通道而非焦点订阅；焦点订阅的 `REPLY_END` 只服务当前会话视图，不作为后台告知来源。
+- **呈现**：应用窗口在前台且该会话不是当前打开的会话 → 应用内轻提示（含标题、终态、打开会话动作）；应用不在前台（最小化/失焦/托盘）→ 复用 §11.4 系统通知管线。当前打开的会话不告知（气泡内已呈现）。
+- **去重**：主进程为唯一告知决策方，按 `(session_id, reply_id)` 去重；同一轮次只告知一次，状态通道重放、重连后的全量快照、`session_status` 修订重复均不重复告知。应用从后台回到前台后，不补发已由系统通知告知过的同一轮应用内提示。
+- 失败终态同样告知（文案按终态区分），不把失败静默成完成。
+
+### 11.17.8 失败呈现、发送后状态与重试双入口
+
+- **失败轮保留**：失败轮（`finished_reason=error` 或 `admission_rejected`）保留在历史中，用户消息与已产生输出不删除；气泡内终态块给出原因（弱化文字，不用 Alert/顶部横幅），并提供两个入口：
+  - **重试**：以新 `client_message_id` 重发同内容（文本、内容片段、模型、空间、附件与原发送一致），产生新轮次；原失败轮保留。
+  - **编辑后重发**：内容回填输入框，走既有「编辑截断重发」链路（§8.14 `edit-and-resend`），截断目标用户消息及其后续上下文后以新幂等键重发。
+  - 两条入口**不共用幂等键、不复用原派发记录**；渲染层在点击时生成新 UUID，主进程校验后透传内核。
+  - 发送级失败（未形成轮次）同样在用户消息气泡内给原因与两个入口；`unknown` 例外：先「核对」再决定重试/编辑，不自动重发。
+- **发送后 5 秒可见状态**：`chat:send` 受理后 5 秒内未收到 `REPLY_START` 时，以一行可见状态替代纯转圈占位，阶段按现有事实派生：
+  - 派发带 `queue_item_id` → 「排队」；
+  - 已受理、无队列项、无 `chat_dispatch_started` → 「准备工具与连接器」；
+  - 已收到 `chat_dispatch_started`/`reply_id`、尚无首个内容事件 → 「思考中」。
+  该状态只表达进度，不判失败；`REPLY_START`/首个内容事件到达后由正常流式视图接管。
+- **错误码 → 文案映射**（定义以 §8.14 与 §11.17.10 为准；`renderer` 按码分支，不按 HTTP 状态猜）：
+
+| 错误码 | 触发 | 呈现位置 | 文案（示例） | 可用入口 |
+|---|---|---|---|---|
+| `CHAT_RESULT_UNKNOWN` | 发送/编辑超时或无官方回执 | 用户消息气泡内 | 「暂时无法确认发送结果」 | 「核对」（reconcile）；核对确认未受理后才给重试/编辑 |
+| `CHAT_DISPATCH_CONFLICT` | 发送幂等键载荷冲突 | 用户消息气泡内 | 「发送请求与已有记录冲突，请重试」 | 重试／编辑后重发（均新幂等键） |
+| `CHAT_DISPATCH_ORPHANED` | 受理记录所属轮次失活（§8.17.7） | 用户消息气泡内 | 「本轮已丢失，请重试」 | 重试／编辑后重发 |
+| `CHAT_EDIT_CONFLICT` | 编辑目标或会话状态不允许编辑 | 编辑入口就地提示 | 按内核 detail 的会话状态原因 | 重新编辑 |
+| `CHAT_PERMISSION_CONFLICT` | resume 权限域拒绝 | 权限卡 | 「权限决定已变化，请刷新后重新确认」 | 刷新卡后重新确认 |
+| `CHAT_ADMISSION_UNKNOWN` | 准入网络/5xx 不可达 | 权限卡/轮末 | 「暂时无法确认准入，决定未提交」 | 重新核对 |
+| `CHAT_CREDENTIAL_INVALID` | 云端轮读 401 | 轮末 | 「登录凭证已失效，请重新登录」 | 重新登录 |
+| `CHAT_ROUND_TERMINAL` | 云端轮已终态 | 轮末 | 「本轮已结束」 | 收口该轮 |
+| `CONNECTOR_DEGRADED` | 部分连接器本轮不可用 | 轮内弱提示 | 「以下连接器本轮不可用：{names}」 | 无（轮次继续） |
+| `CHAT_SESSION_NAMING_FAILED` | 自动命名失败 | 不呈现 | — | 保持临时标题；下次进入/列表刷新重试 |
+| `CHAT_STREAM_SUPERSEDED` | 订阅代际作废 | 不呈现 | — | 不重连、不对账（§11.17.4） |
+| `CHAT_SESSION_TITLE_INVALID` | 手动改名不合法 | 改名弹窗 | 「标题需为 1–50 个字符且不能为空」 | 就地修改后重提 |
+| `BILLING_*` / `model_provider_error` | 计费拒绝或供应商错误 | 气泡内终态块 | 沿用既有域文案 | 重试／编辑后重发（计费拒绝需先处理余额） |
+
+- **重试/编辑链路边界**：两入口都走正常发送/编辑端点，不绕过幂等、计费预检、权限确认与附件重验；不得直接重放旧派发记录或复用旧 `client_message_id`。
+
+### 11.17.9 状态推送通道所有权与 IPC
+
+- 主进程是内核状态通道 `GET /v1/chat/sessions/stream` 的**唯一订阅者**；渲染层只消费 `chat:session-status`，不直连内核 SSE。
+- IPC 载荷与内核事件同形：`{type: "sessions_snapshot"|"session_status"|"session_title_changed"|"session_removed", ...}`；会话状态条目形状见 §8.17.4。
+- 状态通道长驻、账号级、不随焦点切换；断开后由主进程独立重连，不进入聊天页胶囊，也不消耗焦点订阅的自动重连次数（两条独立通道）。连接建立/重连均先发全量快照。
+- 渲染层按会话 `status_revision` 单调合并增量、按 `session_id` 移除；`GET /v1/chat/sessions` 的状态种子与状态通道共用同一修订号轴，按每会话取较大值，首帧全量快照重置基线。任务列表不设周期性轮询，列表结构（空间/绑定/会话成员）只在导航、空间变更、删除等显式动作时重取。
+- 状态通道与焦点订阅不共用 `stream_id`、代际、定时器、teardown 或缓冲；状态通道不承载消息正文，焦点订阅不更新侧栏状态。账号切换时两者分别 teardown。
+
+### 11.17.10 错误码登记（会话传输域）
+
+本节为会话传输域错误码唯一登记：
+
+- `CHAT_STREAM_SUPERSEDED`：订阅代际作废（同会话被更大代际顶替，或打开新焦点会话时旧订阅被取消）。非用户可见失败；渲染层按 §11.17.4 清定时器、不重连、不对账、不显示胶囊。载荷见 §11.17.4。
+- `chat:close` 的 `not_loaded` / `not_subscribed` / `cancelled` 是**返回语义**而非错误码：均表示正常收口，渲染层不得转为失败提示或重连。
 
 ---

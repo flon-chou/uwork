@@ -143,7 +143,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 **会话迁移（已下线）**：2026-11-29 用户裁定整链下线（US-CLI-17 / REQ-WORKSPACE-07）。`POST /v1/sessions/{session_id}/migrate`、`SpaceWorkspaceManager.migrate_session`、错误码 `SPACE_SESSION_BUSY`/`SPACE_MIGRATE_FORBIDDEN`、审计事件 `space.session.migrated` 与客户端 IPC `workspace:migrate` 均已移除；`business_audit_outbox` 表与审计链登记保留，当前无写入方。会话的空间归属在首次发送建立后固定，记忆随原空间。内核下线守护测试（`tests/test_spaces.py`）与客户端零双轨门把守，不得回流。
 
-**创建会话**：新会话点击只进入草稿态，不调用官方 `POST /sessions/`；首条消息发送时由 `ensureSession({draftId, spaceId?, modelId})` 创建，体带 `chat_model_config {type, credential_id, model, parameters:{}}`、不带 `name`（官方自动命名），再绑定空间。同进程同 `draftId` 复用同一 Promise；维护 `draftId → {session_id, bind_status}`，绑定失败重试只补绑定。
+**创建会话**：新会话点击只进入草稿态，不调用官方 `POST /sessions/`；首条消息发送时由 `ensureSession({draftId, spaceId?, modelId})` 创建。**空间解析、执行根解析、默认空间创建与设备身份校验全部前置到官方会话创建之前**（构造参数化时序），任一失败都发生在官方会话尚不存在时，结构上不产生孤儿会话；官方 `POST /sessions/` 体带 `chat_model_config {type, credential_id, model, parameters:{}}` 与占位 `name`（临时标题，§8.17.5；传了即关闭官方自动命名），创建后再落 `business_space_session` 映射。同进程同 `draftId` 复用同一 Promise；维护 `draftId → {session_id, bind_status}`。唯一残留失败点是官方 `session_id` 回填本地映射，按确定性 `workspace_id` 向官方查回并幂等补齐，不产生用户可见的绑定失败错误码。
 
 **草稿五态**：`draft`（可编辑/选空间/选模型，无 session_id）→`creating`（禁重复发送，单飞创建）→`active`（路由切会话页，空间只读）；明确失败→`create_failed`（保留草稿并重试）；超时/响应丢失→`create_unknown`（不自动重放，提示刷新并披露可能空会话）。进程重启不重放未确认 `draftId`。官方 `POST /sessions/` 仍不把业务 space_id 传为官方 workspace_id，cwd 保持空；业务关联与 execution_root 由绑定端点落库。主进程发送错误码：`CHAT_SEND_FAILED`＝尚未尝试投递；`CHAT_RESULT_UNKNOWN`＝已尝试投递但响应丢失，界面禁止自动重发并提示刷新会话列表。
 
@@ -256,18 +256,20 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 |---|---|---|
 | POST | `/v1/chat/send` | 单次幂等发送：`{client_message_id, owner_type, owner_id, payload{text, content_parts?, space_id?, model_id, attachment_ids[], permission_mode?}}`（`permission_mode` 2026-12-01 整改轮登记：仅新会话生效，`ensure_session` 后落官方会话档，缺省 `accept_edits`）；内核在同一命令内完成幂等检查（同 ID 同摘要返回既有状态、异摘要 409 `CHAT_DISPATCH_CONFLICT`）、草稿建会话（确定性 workspace_id 可恢复）、附件 owner 迁移、官方 `/chat/` 与状态落库；超时落 `unknown`，不自动重发 |
 | PATCH | `/v1/chat/{session_id}/permission-mode` | 切换交互会话权限档（2026-12-01 整改轮登记）：请求体 `{permission_mode}`，值域 `default/accept_edits/bypass`（`explore/dont_ask` 不上 UI；`bypass` 仅此路由放行，见 §8.5 L4）；无 owner 绑定 409 `SPACE_SESSION_UNBOUND`；运行中官方 409 透传；成功返回 `{permission_mode}` |
-| GET | `/v1/chat/dispatches/{client_message_id}` | 查询发送/编辑重发状态（DispatchView：owner/operation/target/anchor/status/session/agent/bind/queue/reply/error_code） |
+| GET | `/v1/chat/dispatches/{client_message_id}` | 查询发送/编辑重发状态（DispatchView：owner/operation/target/anchor/status/session/agent/bind/queue/error_code；不含轮次 ID，2026-12 会话运行时整改登记）；孤儿受理读取路径按 §8.17.7 判定并置 `failed`＋`CHAT_DISPATCH_ORPHANED` |
 | POST | `/v1/chat/dispatches/{client_message_id}/reconcile` | 核对官方 queue/history 与截断进度；确认官方未接收才恢复发送，不盲目重发；无法确认保持 `unknown` |
 | GET | `/v1/chat/owners/{owner_type}/{owner_id}/dispatches/pending` | 重启后核对未完成发送/编辑（prepared/dispatching/unknown 清单） |
 | POST | `/v1/chat/{session_id}/messages/{message_id}/edit-and-resend` | payload 的 `content_parts` 与 send 同规则（§3.19），编辑时恢复引用、发送前重验；编辑截断重发（术语表 A.2.4）：校验后获取产品 edit lock＋官方 session run lock（TTL 600 秒），截断目标用户消息及后续上下文，以新官方轮重新发送；`unknown` 只显式 reconcile，不自动重试 |
-| GET | `/v1/chat/{session_id}/snapshot` | 官方历史＋`event_cursor`＋官方 status＋当前轮＋附件＋model_id＋`active_edit` 编辑恢复状态；目标增补消息能力引用与当前/最近轮 `monitor/local_version`（§3.19/§8.16，终态也返回）；model_id 为产品模型 ID（BYOK 按会话凭据反查恢复 `byok:<id>`，其余为官方模型名）；与 edit lock 同锁，编辑期间返回稳定快照、不返回半截断历史；官方停驻态且本地无未收尾执行轮时，尽力经官方 `interrupt` 幂等收尾失败轮残留的 ASKING 工具调用，并按产品有效状态返回（无未收尾轮按 idle 投影；真实新轮 running 如实返回；2026-12-06 失败轮残留停驻修复登记） |
-| GET | `/v1/chat/sessions` | 官方会话列表与内核空间/绑定/归档/删除阻塞原因聚合（侧栏数据半边）；会话项带本地 `delete_block_reason=in_flight/editing/settling/null`，空间项带 `session_count`；官方停驻态且无本地未收尾轮时按 idle 投影（陈旧停驻不显示为等待确认） |
-| GET | `/v1/chat/{session_id}/history` | 官方历史分页（参数 `before/limit`）；目标增补该页消息能力引用与相关轮 `monitor/local_version`（§8.16）；编辑锁内返回 409 `CHAT_EDIT_CONFLICT`（不返回半截断历史）；官方不可达 502 |
+| GET | `/v1/chat/{session_id}/snapshot` | 官方历史＋两个游标（`event_cursor` 最新事件游标、`round_start_cursor` 进行中轮起点游标，§8.17.2）＋官方 status＋`current_round`＋`latest_round`（含终态，§8.17.1）＋附件＋model_id＋`active_edit` 编辑恢复状态；目标增补消息能力引用与当前/最近轮 `monitor/local_version`（§3.19/§8.16，终态也返回）；所有轮形状携带 `worked_ms`/`segment_started_at`；model_id 为产品模型 ID（BYOK 按会话凭据反查恢复 `byok:<id>`，其余为官方模型名）；与 edit lock 同锁，编辑期间返回稳定快照、不返回半截断历史；官方停驻态且本地无未收尾执行轮时，尽力经官方 `interrupt` 幂等收尾失败轮残留的 ASKING 工具调用，并按产品有效状态返回（无未收尾轮按 idle 投影；真实新轮 running 如实返回；2026-12-06 失败轮残留停驻修复登记） |
+| GET | `/v1/chat/sessions` | 官方会话列表与内核空间/绑定/归档/删除阻塞原因聚合（侧栏数据半边）；会话项带本地 `delete_block_reason=in_flight/editing/settling/null`、`status_revision` 与五态投影（§8.17.4，作为状态通道首帧前的引导种子），空间项带 `session_count`；官方停驻态且无本地未收尾轮时按 idle 投影（陈旧停驻不显示为等待确认）；本端点不在定时器上轮询 |
+| GET | `/v1/chat/sessions/stream` | 会话状态推送（SSE）：连接先发 `sessions_snapshot` 全量，再发 `session_status`/`session_title_changed`/`session_removed` 增量；主进程唯一订阅并经 `chat:session-status` 转发渲染层（§8.17.4） |
+| GET | `/v1/chat/{session_id}/history` | 官方历史分页（参数 `before/limit`）；目标增补该页消息能力引用与相关轮 `monitor/local_version`（§8.16）；`rounds[]` 携带 `worked_ms`/`segment_started_at`；编辑锁内返回 409 `CHAT_EDIT_CONFLICT`（不返回半截断历史）；官方不可达 502 |
 | PATCH | `/v1/sessions/{session_id}/model` | 会话中切换模型：按 `model_id` 解析配置并切官方会话模型（US-CLI-29：官方 PATCH 整对象替换——类型/凭证引用/模型/参数四字段全量；409/422 分支语义见 §9.3） |
+| PATCH | `/v1/sessions/{session_id}/title` | 手动改名（2026-12 会话运行时整改登记）：请求体 `{name}`，校验 1–50 字符、禁止空、允许与其他会话重名（422 `CHAT_SESSION_TITLE_INVALID`）；成功后 PATCH 官方会话 `name`、置 `title_source=manual` 并经状态通道发 `session_title_changed`；之后自动命名不再覆盖（§8.17.5） |
 | POST | `/v1/chat/{session_id}/resume` | 子集原子 resume（2026-12-06 权限契约整改登记，对齐官方部分确认语义）：校验 `decisions ⊆ 官方 ASKING 集合`＋逐条 request digest 与官方工具快照一致（多余 id 或 digest 不符＝权限域拒绝；未提交的 ASKING 留待官方再挂起，不要求整包等值）；再获取云端执行容量，最后调官方 `/chat/`（`ConfirmResult` 只构造已决定 call，透传所选 `rules`）；判重只依据官方持久状态，不读内存 replay log |
 | POST | `/v1/chat/{session_id}/answer` | AskUser 问答原子回投（2026-12-01 五轮反馈登记）：请求体 `{agent_id, reply_id, answers:[{question, selected[], other?}]}`（extra=forbid，422 由 `_parse` 统一）；per-session 锁→官方 status/history 全量→收集尾部 `state=submitted` 且 `name=="AskUser"` 的 tool_calls→整包校验（ID 集合＋question 集合与官方 `AskUserParams` 一致）→云端准入（复用 resume `_acquire_running`）→`ExternalExecutionResultEvent`（`execution_results` 携 `AskUserMetadata` 形状 metadata）→官方 `/chat/`（send/resume/answer 三入口统一带 `client_builtin_tools=["AskUser"]`）→`transition(RESUMED)`；失败重读 applied 分类复用 resume 形制；准入体态域集同 resume（2026-12-06 域拆分登记）、HTTP 恒 200 |
 | POST | `/v1/chat/{session_id}/interrupt` | 官方 interrupt＋统一封账（`RoundCloseCoordinator`；已产生 usage 结算收尾 `finished_reason='interrupted'`；竞态 reply_id 幂等不重复结算，US-CLI-53） |
-| GET | `/v1/chat/{session_id}/rounds/{reply_id}` | 内核聚合轮读：校验 session 归属；目标增补本地 `monitor/local_version`（§8.16，云端账务读失败不得伪造或清空本地监控）；nonbillable/admission_rejected 直接返回本地，batch yes 调云端轮读（§5.5.2 协议登记），unknown 返回 syncing（本地 batch yes 而云端 404 时报 syncing/error，不改判 nonbillable） |
+| GET | `/v1/chat/{session_id}/rounds/{reply_id}` | 内核聚合轮读：校验 session 归属；`worked_ms`/`segment_started_at`/`stop_reason` 在本地与云端合并形状中一致可得（§8.17.1）；目标增补本地 `monitor/local_version`（§8.16，云端账务读失败不得伪造或清空本地监控）；nonbillable/admission_rejected 直接返回本地，batch yes 调云端轮读（§5.5.2 协议登记），unknown 返回 syncing（本地 batch yes 而云端 404 时报 syncing/error，不改判 nonbillable） |
 | POST/DELETE | `/v1/chat/attachments` · `/v1/chat/attachments/{id}` | 附件登记/移除（引用式落点：main `realpath+lstat` 归一；目录/指向目录的 symlink 返回 `directory_detected` 引导绑定空间；渲染层只收 attachment_id 与安全元数据，路径不出内核/main） |
 | POST | `/v1/chat/attachments/space-file` | 工作区文件转附件登记（2026-12-04 登记，行为见聊天窗口重设计 §13.9）：请求体 `{owner_type,owner_id,space_id,rel_path}`——内核按 space_id 解绑定空间根并拼接相对路径后复用 register 编排（realpath+lstat 归一、file_identity 落库、owner 迁移同 register），返回附件视图；路径不出内核/main（渲染层只传 space_id＋rel_path）；越界 403；hard deny 拒绝；错误码同 register：`ATTACHMENT_STALE`/`ATTACHMENT_DENIED`/`ATTACHMENT_LIMIT` |
 | GET | `/v1/chat/owners/{owner_type}/{owner_id}/attachments` | owner 附件清单（活跃引用上限 50，§11.6） |
@@ -305,7 +307,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 **统一封账与启动恢复（内核侧，2026-11-29 聊天窗口重设计登记）**：所有轮终态只经 `RoundCloseCoordinator` 与既有 `business_settle_outbox`，不由中间件/interrupt 各自直接 close。coordinator 读 pending，已 terminal/admission_rejected 直接返回；batch unknown 先核对云端，不可达保留 unknown/close_intent 由 outbox worker 再核对；单事务更新 pending 与 outbox；billable 轮尽力以云端最新 state_version 先置 terminal 拒绝新调用，失败由 close outbox 再置；admission_rejected 不创建财务 close，但恢复扫描视其为终态不重复预检。终态映射（官方 `exceed_max_iters` 为受控收尾，按完成映射，不虚构 error 财务事件）：完成=completed/completed/null；用户打断=interrupted/interrupted/null；积分耗尽=stopped/partial_due_to_credit/credit_exhausted；组织额度耗尽=stopped/error/quota_exhausted；权限撤销=stopped/error/permission_revoked；租期过期=expired/interrupted/expired；致命错误=error/error/error；预检拒绝=admission_rejected（批次否/未知，stop_reason=rejection_code）。`RoundRecoveryService` 账号运行时启动执行一次、之后每 30 秒补扫（产品常量，不开放配置面）：扫描非 terminal pending——官方已终态按官方原因收尾；官方 awaiting_permission 置本地 awaiting_permission 并 best-effort 云端 awaiting；云端 closed/stopped/expired 而官方仍 running 先官方 interrupt 再收尾、不重开；admission=in_progress/batch=unknown 且官方无在途调用用同 reply_id 补 precheck（已有批次幂等回读）；官方 idle 无终态证据标 error 不无限挂起；BYOK/expires_at 为空的轮不虚构 expired。所有恢复动作幂等，不重复建轮、不重复 close。outbox 唯一投递器：2xx 标 acked、409 重查权威终态后 acked、401/403/5xx/网络退避保留；轮读 404 不作为「无轮」证据（可能跨账号/设备不符/非成员），保留 unknown 退避、不改判 nonbillable；reply_id 唯一只 close 一次，云端租期扫描兜底。
 
-**错误码登记（聊天域，本节唯一登记，2026-11-29 聊天窗口重设计裁定）**：`CHAT_DISPATCH_CONFLICT`（同 client_message_id 但载荷摘要与既有行不一致）、`CHAT_RESULT_UNKNOWN`（发送/编辑结果无法确认——超时或无官方回执，只能显式 reconcile，不自动重发）、`CHAT_BIND_FAILED`（草稿首轮发送中空间绑定失败：保留 draft owner 与已建官方会话，重试只补绑定）、`CHAT_EDIT_CONFLICT`（编辑目标不存在且无法按 target_created_at 定位，或官方 running/存在未收尾轮/在途 dispatch/官方待发送队列非空/专家团等外部托管会话不允许编辑，或编辑锁内读取 history；官方停驻态但无本地未收尾轮属失败轮残留，放行并随状态重建自愈——2026-12-06 修复登记）、`CHAT_PERMISSION_CONFLICT`（resume 权限域拒绝——`decisions ⊄ 官方 ASKING 集合`（多余 id）或逐条 request digest 不符；子集合法、未提交 ASKING 留待再挂起，2026-12-06 收窄登记）、`CHAT_ADMISSION_UNKNOWN`（云端轮准入因网络/5xx 不可达无法确认——决定不下发、不占容量、不重发，待重查后重试；401 凭证失效另归 CHAT_CREDENTIAL_INVALID，2026-12-06 收窄登记）、`CHAT_CREDENTIAL_INVALID`（云端轮读 401 凭证失效——resume/answer 认证域，renderer 提示重新登录，2026-12-06 新增登记）、`CHAT_ROUND_TERMINAL`（云端轮已终态不可再获取执行容量——resume/answer 生命周期域，renderer 收口该轮；替代废弃的 CHAT_ADMISSION_WAIT，2026-12-06 新增登记）、`CHAT_ADMISSION_WAIT`（**废弃**，2026-12-06：原登记「容量不足」语义实由 `waiting_admission` 体态表达，原实现误用于云端终态、终态语义并入 CHAT_ROUND_TERMINAL；不再产出）、`CHAT_PERMISSION_MODE_INVALID`（`PATCH /v1/chat/{session_id}/permission-mode` 载荷缺 `permission_mode` 字符串或值域外——422；2026-12-01 整改轮补登记）、`CHAT_PERMISSION_MODE_CONFLICT`（官方会话运行中切换权限档 409 透传——「轮次结束后可切换」；2026-12-01 整改轮补登记）、`CHAT_PERMISSION_MODE_FAILED`（官方权限档切换调用失败——502；2026-12-01 整改轮补登记）、`SPACE_DELETE_BLOCKED`（在途会话、dispatching/unknown 编辑重发或未结清计费拒绝删除且零改动）、`SPACE_DELETE_FORBIDDEN`（组织空间只归档、拒绝永久删除——409，detail.reason=organization，语义独立于 `SPACE_DELETE_BLOCKED` 的阻塞三态；2026-12-01 修复轮补登记，本节为唯一权威登记）、`SPACE_DELETE_CONFIRM_REQUIRED`（空间删除请求体未携带 `{confirm:true}`——422）、`MANAGED_SESSION_DELETE_FORBIDDEN`（专家团/标准作业流程/消息渠道外部托管会话拒绝删除——官方删除会级联成员会话、超出产品清理范围；409，detail.reason=managed，语义独立于 `SPACE_DELETE_BLOCKED` 的 in_flight/editing/settling 三态；2026-12-01 Task 17 复审补登记）、`ATTACHMENT_STALE`（文件不存在或文件身份与登记不符）、`ATTACHMENT_DENIED`（路径策略硬拒绝，含 `.pem`，任何确认不可覆盖）、`ATTACHMENT_LIMIT`（同 owner 活跃附件引用超 50 项）、`ATTACHMENT_GRANT_REPLAY`（同 nonce_hash 重复消费授权）、`ATTACHMENT_GRANT_TARGET_MISMATCH`（preview_network 授权消费时目标 URL 与签发不一致）、`ATTACHMENT_NETWORK_DENIED`（preview_network 目标非 http/https、命中 loopback/私网/link-local 或重定向逐跳校验未通过）、`ATTACHMENT_EDIT_CONFLICT`（编辑写回时 `base_identity` 与当前 file_identity 不符——文件已被外部改动，拒绝覆盖、不静默写回；409；2026-12-04 附件整改登记）。
+**错误码登记（聊天域，本节唯一登记，2026-11-29 聊天窗口重设计裁定；2026-12-07 会话运行时整改更新）**：`CHAT_DISPATCH_CONFLICT`（同 client_message_id 但载荷摘要与既有行不一致；发送幂等冲突）、`CHAT_RESULT_UNKNOWN`（发送/编辑结果无法确认——超时或无官方回执，只能显式 reconcile，不自动重发；计划所称「调度超时」落到本码，不另设同义码）、`CHAT_SESSION_NAMING_FAILED`（内核自动命名失败——生成或 PATCH 失败；保持临时标题，下次进入会话或侧栏刷新重试，不向用户显示失败气泡；2026-12-07 会话运行时整改登记）、`CONNECTOR_DEGRADED`（本轮部分连接器不可用——超时/失败/未授权；轮次继续并在会话内弱提示列出连接器与原因，不算失败轮；2026-12-07 会话运行时整改登记）、`CHAT_DISPATCH_ORPHANED`（受理记录所属轮次已失活——判定条件见 §8.17.7；读取路径置派发 `failed` 并给重试/编辑后重发入口；2026-12-07 会话运行时整改登记）、`CHAT_SESSION_TITLE_INVALID`（手动改名不合法——空或超过 1–50 字符；422，弹窗内就地提示；2026-12-07 会话运行时整改登记）、`CHAT_EDIT_CONFLICT`（编辑目标不存在且无法按 target_created_at 定位，或官方 running/存在未收尾轮/在途 dispatch/官方待发送队列非空/专家团等外部托管会话不允许编辑，或编辑锁内读取 history；官方停驻态但无本地未收尾轮属失败轮残留，放行并随状态重建自愈——2026-12-06 修复登记）、`CHAT_PERMISSION_CONFLICT`（resume 权限域拒绝——`decisions ⊄ 官方 ASKING 集合`（多余 id）或逐条 request digest 不符；子集合法、未提交 ASKING 留待再挂起，2026-12-06 收窄登记）、`CHAT_ADMISSION_UNKNOWN`（云端轮准入因网络/5xx 不可达无法确认——决定不下发、不占容量、不重发，待重查后重试；401 凭证失效另归 CHAT_CREDENTIAL_INVALID，2026-12-06 收窄登记）、`CHAT_CREDENTIAL_INVALID`（云端轮读 401 凭证失效——resume/answer 认证域，renderer 提示重新登录，2026-12-06 新增登记）、`CHAT_ROUND_TERMINAL`（云端轮已终态不可再获取执行容量——resume/answer 生命周期域，renderer 收口该轮；替代废弃的 CHAT_ADMISSION_WAIT，2026-12-06 新增登记）、`CHAT_ADMISSION_WAIT`（**废弃**，2026-12-06：原登记「容量不足」语义实由 `waiting_admission` 体态表达，原实现误用于云端终态、终态语义并入 CHAT_ROUND_TERMINAL；不再产出）、`CHAT_PERMISSION_MODE_INVALID`（`PATCH /v1/chat/{session_id}/permission-mode` 载荷缺 `permission_mode` 字符串或值域外——422；2026-12-01 整改轮补登记）、`CHAT_PERMISSION_MODE_CONFLICT`（官方会话运行中切换权限档 409 透传——「轮次结束后可切换」；2026-12-01 整改轮补登记）、`CHAT_PERMISSION_MODE_FAILED`（官方权限档切换调用失败——502；2026-12-01 整改轮补登记）、`SPACE_DELETE_BLOCKED`（在途会话、dispatching/unknown 编辑重发或未结清计费拒绝删除且零改动）、`SPACE_DELETE_FORBIDDEN`（组织空间只归档、拒绝永久删除——409，detail.reason=organization，语义独立于 `SPACE_DELETE_BLOCKED` 的阻塞三态；2026-12-01 修复轮补登记，本节为唯一权威登记）、`SPACE_DELETE_CONFIRM_REQUIRED`（空间删除请求体未携带 `{confirm:true}`——422）、`MANAGED_SESSION_DELETE_FORBIDDEN`（专家团/标准作业流程/消息渠道外部托管会话拒绝删除——官方删除会级联成员会话、超出产品清理范围；409，detail.reason=managed，语义独立于 `SPACE_DELETE_BLOCKED` 的 in_flight/editing/settling 三态；2026-12-01 Task 17 复审补登记）、`ATTACHMENT_STALE`（文件不存在或文件身份与登记不符）、`ATTACHMENT_DENIED`（路径策略硬拒绝，含 `.pem`，任何确认不可覆盖）、`ATTACHMENT_LIMIT`（同 owner 活跃附件引用超 50 项）、`ATTACHMENT_GRANT_REPLAY`（同 nonce_hash 重复消费授权）、`ATTACHMENT_GRANT_TARGET_MISMATCH`（preview_network 授权消费时目标 URL 与签发不一致）、`ATTACHMENT_NETWORK_DENIED`（preview_network 目标非 http/https、命中 loopback/私网/link-local 或重定向逐跳校验未通过）、`ATTACHMENT_EDIT_CONFLICT`（编辑写回时 `base_identity` 与当前 file_identity 不符——文件已被外部改动，拒绝覆盖、不静默写回；409；2026-12-04 附件整改登记）。
 
 ## 8.15 任务与工作空间永久删除（2026-11-29 聊天窗口重设计裁定回写）
 
@@ -323,7 +325,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 ## 8.16 当前任务监控与资源归属（US-CLI-53/59/60/71/87，2026-12-04）
 
-本节数据与行为已实施（代码面与隔离库自检见 实施交接；真实账号库升级仍待备份授权）。监控是官方执行与本地证据的投影，不承担调度、不新增前端 store/事件总线/鉴权或策略配置。
+本节数据与行为已实施（代码面与隔离库自检见 实施交接；真实账号库清理重建仍待备份授权）。监控是官方执行与本地证据的投影，不承担调度、不新增前端 store/事件总线/鉴权或策略配置。
 
 ### 8.16.1 唯一归属与持久化
 
@@ -333,7 +335,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 - 任务项为官方 Task 的安全投影（ID、名称、pending/in_progress/completed、依赖），另保留本轮首次出现/实际更新证据。官方 `tasks_context` 跨轮留存，本轮只收本轮创建或更新的任务；之前的任务被本轮继续更新时标记「沿用计划」，不复制所有旧完成项当成本轮进度。只读 TaskList 不等于重新执行整份计划。
 - 资源项为 `{resource_id,role:source|output,origin:upload|file_read|web_fetch|tool_output,attachment_id?,url?,title,change?,evidence[]}`。每条 evidence 含 `reply_id`、消息/块或 `tool_call_id`、事实类型与结果状态；本地文件定位复用附件登记表，不在 renderer 或监控事件暴露绝对路径。URL 仅保留可安全展示/打开的 http/https 地址，去除用户信息、敏感查询值，无法安全表达则只展示标题并禁打开。
 - 本地文件/目录继续用 `business_chat_attachment` 与 `business_attachment_grant`：登记表补 `registration_origin=upload|tool`（缺省 upload）与 `entry_kind=file|directory`（缺省 file）。用户选择/拖拽目录仍只引导绑定空间；仅有已核验工具证据的目录可登记为 tool/directory。目录不走 read_attachment 的 text/data 或 HTML 预览，不伪造大小，系统打开同样须校验根与单次授权。上传额度 50 项只约束 upload；工具登记不得自动进入输入框待发送附件或随下条消息再发。
-- 上述三列登记为账号本地库 `user_version=3` 增量；经既有 `db.py`/本地 schema 管线只加列、不重建、不自动清库，v2 升级不重放旧迁移。实施自检仅在显式隔离的 `UWORK_DATA_ROOT` 验证；真实账号库升级仍须既有备份授权流程。旧轮 `monitor_json=null` 表示「历史未记录」，不伪造完整监控；可由已持久化官方调用/结果补建有证据部分，并标明覆盖不完整。
+- 上述三列随 `local_schema.sql` 定义（§2.7.2）；开发环境改表按 §2.7.2 清库重建，不保留 `user_version` 增量段与历史升级函数（2026-12-07 会话运行时整改登记）。实施自检仅在显式隔离的 `UWORK_DATA_ROOT` 验证；真实账号库处置须经备份授权后清库重建。旧轮 `monitor_json=null` 表示「历史未记录」，不伪造完整监控；可由已持久化官方调用/结果补建有证据部分，并标明覆盖不完整。
 
 ### 8.16.2 事件与快照流程
 
@@ -368,4 +370,176 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 - 三区为输出产物、能力、资料来源；**默认视图＝当前会话任务整体监控**（2026-12-05 全生命周期整改战役裁定，取代原「默认当前/最近轮」按轮形态）：聚合该会话全部轮的能力并集、产物并集、来源并集与调用时间线，按稳定 ID 去重。存储仍按轮 `monitor_json`（§8.16.1），聚合在展示层（前端聚合优先，必要时内核会话投影）；**不提供轮次选择**（2026-12-06 走查修订，撤销可选下钻）：监控恒为会话整体，轮次只在调用时间线行内以「第 N 轮」标注。无数据给各区诚实空态，加载和失败独立。
 - Sender 采用已装 2.10.0 的 `slotConfig` tag/custom ＋ `ref.insert/getValue/clear`；不采用只能承载单一前置项的 `skill` 来模拟多能力混排，不另建富文本编辑器。分类浮层复用官方 AntD 组件：Suggestion 的本版实现为 Cascader，上下/左右是级联导航且无 Tab 完成，不假定原生满足横向三类；用官方 Popover/Tabs/List 组合承载最薄触发/键盘逻辑，不同时叠两套键盘控制器。
 - 输出文件优先用已装 FileCard（name/byte/icon/onClick），目录先用同一紧凑资源行与文件夹图标；Sources（items/onClick）只收已校验资料，均经安全打开桥，不让组件默认 href 直通。Folder 是树＋预览组件，不是产物发现器，不为单个输出目录引入全量文件树。
+
+---
+
+## 8.17 会话运行时契约（2026-12 会话运行时整改前置登记）
+
+> 来源：[chat-session-runtime-remediation-2026-12.md](../../plans/chat-session-runtime-remediation-2026-12.md) §1.2/§3.1/§4/§8（2026-12-06 裁定）。本节只登记目标契约与错误码，不表示已实施；阶段 1～9 按该计划推进。术语见 glossary A.2.4。主进程订阅与渲染层焦点视图的契约登记在 §11.17。
+
+### 8.17.1 轮次契约与读取形状
+
+- **唯一轮次权威**：`business_pending_reply` 是轮次状态、计时、准入与终态的唯一权威；`business_chat_dispatch` 不承载轮次 ID（删 `reply_id` 列），只承载发送/编辑幂等与受理进度。轮次关联通过官方用户消息 `metadata.client_message_id` 与其后助手回复的 `reply_id` 建立；对账按会话关联 `business_pending_reply`，不依赖派发列。
+- **`business_chat_dispatch` 字段集（目标态）**：`client_message_id, account_id, owner_type, owner_id, payload_json, payload_digest, operation, target_message_id, target_created_at, anchor_message_id, status, session_id, agent_id, bind_status, queue_item_id, error_code, created_at, updated_at`。`status` 值域 `prepared|dispatching|accepted|unknown|failed`；`failed` 供孤儿受理读取路径显式落失败（§8.17.7），不是发送入口直接产出的状态。`bind_status` 只记录空间绑定完成进度：空间解析、执行根解析、默认空间创建与设备身份校验已前置到会话创建之前，剩余仅官方 `session_id` 回填，可按确定性 `workspace_id` 幂等补齐，不再存在用户可见的绑定失败。
+- **计时字段集**：全部轮次读取形状一致携带 `worked_ms: int`（净执行时长累计毫秒，缺省 0）与 `segment_started_at: string|null`（当前执行段起点，带时区 ISO8601；段外与终态为 null）。覆盖快照 `current_round` / `latest_round` / `rounds[]`、历史页 `rounds[]`、`GET /v1/chat/{session_id}/rounds/{reply_id}`、云端轮读合并形状与 `CUSTOM:chat_monitor_updated` 的 `MonitorRound`。云端形状不得覆盖或清空本地计时字段；渲染层计时单一来源为轮次记录，删除多来源兜底。
+- **快照 `latest_round`**：新增该会话最近一轮的完整投影（含终态），字段与轮次读取形状一致；无任何轮次时为 null。`current_round` 语义不变，继续只表示进行中轮。终态耗时、失败轮原因与侧栏 failed 态读 `latest_round`/`rounds`，不从 `current_round` 猜。
+- **`MonitorRound`**：补齐 `worked_ms`、`segment_started_at` 与 `stop_reason`；终态映射与停止原因沿用 §8.14 统一封账表。
+
+### 8.17.2 快照游标与续订规则
+
+快照必须同时返回两个游标：
+
+| 字段 | 语义 |
+|---|---|
+| `event_cursor` | 最新事件游标：官方消息接口返回的 replay checkpoint，表示该快照已包含的最新已持久化事件边界 |
+| `round_start_cursor` | 进行中轮起点游标：`current_round != null` 时等于同一快照的 `event_cursor`（首轮尚未产生 checkpoint 时可为 null，此时续订从 replay 日志起点重放本轮）；`current_round == null` 时为 null |
+
+依据（官方源码核对）：官方 replay checkpoint 只在消息持久化时推进；进行中轮期间 `event_cursor` 仍停在上一持久化边界，即本轮起点。因此快照以 `event_cursor` 同时充当本轮起点游标，不另设持久化列。两者必须同源判定；若读取期间轮次恰好收敛，下一次快照为准。
+
+**续订游标三分支**（`after` 参数选择）：
+
+1. `current_round == null`：`after=null`，不补读增量；历史即完整。
+2. 最后已知游标非空，且等于 `round_start_cursor` 或等于 `event_cursor`：`after=最后已知游标`（只补未消费部分，不重复）。
+3. 其余（含最后已知游标为空、早于本轮起点、跨轮）：`after=round_start_cursor`（可为 null；本轮事件整体重建，上一轮已在历史里）。
+
+游标对客户端不透明：只用等值判定映射上述三分支，不做字符串排序；判定输入只有快照的两个游标与主进程记录的最后已知游标。
+
+**禁止用快照最新游标续订**：助手消息在轮次结束才落库，`event_cursor` 之后不含本轮在途输出，直接用它续订会丢增量；只有本轮起点游标能重建完整在途输出。仅当最后已知游标恰好等于 `event_cursor`（进行中轮期间两者同值）时数值相同，语义仍是「最后已知游标」分支，而不是「用最新游标续订」。
+
+**断线对账口径**：快照对账只用于订阅意外终止后的重连（先快照对账，再按上述分支增量续订）。焦点切换是用户主动行为，只做「显式取消 + 记录最后已知游标 + 读历史 + 按分支续订」，不触发对账，不得因切回而重建订阅或丢弃游标；显式取消不触发重连、不按断线处理。
+
+### 8.17.3 时间契约
+
+- 官方返回的无时区（naive）时间字符串一律按 UTC 解释，在 `transport/` 边界**一次性**规范化为带时区 ISO8601（`Z` 或 `+08:00` 等偏移）；已有偏移的值保持其偏移。
+- 规范化是唯一一次转换：业务包、SQLite 落库、API 响应与 IPC 投影不得再出现无时区时间字符串；本地产生的时间一律带时区（UTC ISO8601）。
+- 适用于官方字段（如 `updated_at/created_at/started_at/terminal_at/finished_at/expires_at`）与新增状态推送、标题事件的时间字段。
+- 前端只有一个时间解析入口（`format/datetime.ts`）；渲染层不得直接 `new Date(value)` 解析 API 时间字符串。相对时间与绝对时间同源解析。
+
+### 8.17.4 会话状态推送
+
+- **端点与所有权**：内核 `GET /v1/chat/sessions/stream`（SSE，`text/event-stream`）。主进程为唯一订阅者，经独立 IPC 通道 `chat:session-status` 转发渲染层；渲染层不得直连。身份沿用内核票据；账号切换时主进程关闭旧连接并以新账号重连。
+- **全量 + 增量**：连接建立（含重连）先发一帧 `sessions_snapshot`（全量，范围＝侧栏可见的未归档会话），之后只发增量：
+
+  | 事件 | 载荷 |
+  |---|---|
+  | `sessions_snapshot` | `{sessions:[SessionStatusItem]}` |
+  | `session_status` | `{session: SessionStatusItem}` |
+  | `session_title_changed` | `{session_id, title, status_revision, updated_at}` |
+  | `session_removed` | `{session_id, status_revision}`（删除或归档移出列表） |
+
+  标题变化单独发 `session_title_changed`，不重复发 `session_status`；状态变化同时更新该条目的 `title` 字段。
+
+- **状态结构（阶段 + 等待标志）**：`SessionStatusItem = {session_id, agent_id, phase, waiting, title, updated_at, unread_position, status_revision, last_terminal_state}`。
+  - `phase ∈ {idle, sending, running, failed}`；`waiting: bool`。五态 UI＝`idle`→空闲；`sending`→发送中；`running && !waiting`→运行中；`running && waiting`→等待确认；`failed`→失败。
+  - `waiting=true` 仅表示本轮在等待用户动作（权限确认或 AskUser 问答）；等待云端容量（`waiting_admission`）不算等待确认。
+  - `title` 为当前标题（临时/自动/手动）；`updated_at` 带时区。
+  - `unread_position` 为该会话最近一次终态轮的 `reply_id`（不透明位置）；无终态轮为 null。渲染层维护每会话已读位置：当前打开的会话视为已读；打开会话时以该会话最新终态轮 `reply_id` 更新已读位置；`unread_position != 已读位置` 且会话未打开时显示未读标记（位置不透明，只做等值比较）。
+  - `status_revision` 为内核按会话维护的单调递增修订号，状态/标题/未读位置任一变化即 +1；内核重启后从 1 重新计数，连接首帧 `sessions_snapshot` 重置渲染层基线；渲染层丢弃不大于已见 `status_revision` 的增量。
+  - `last_terminal_state` 供后台完成告知的文案与失败态展示，告知去重键为 `(session_id, unread_position)`；`last_terminal_state ∈ {completed, failed, interrupted, stopped, expired, null}`。
+- **状态判定**（与聊天页共用同一映射函数，输入相同事实）：
+  - 存在非终态 `business_pending_reply`：`run_state ∈ {running,resumed,waiting_admission}` → `running`；官方停驻态（`awaiting_permission`/`awaiting_external_result`）且确有本地未收尾轮，或尾部 AskUser 待答 → `running && waiting=true`；其余 `running && waiting=false`。
+  - 无进行中轮，但存在 `accepted` 且尚未关联轮次的派发，或已关联轮次但尚无 `REPLY_START` → `sending`。
+  - 无进行中轮与在途受理，且最近一次结果失败——最近终态轮 `finished_reason=error`/`run_state=admission_rejected`，或最近派发 `status=failed` 且晚于最近终态轮 → `failed`。
+  - 其余 → `idle`。
+  - 官方 `is_running` 不作为判定输入（锁内命名假阳性）；官方 `status` 只用于停驻态确认，且必须与本地未收尾轮交叉校验。
+- **与聊天页生命周期映射**：同一组事实同时产出聊天页 lifecycle 与侧栏五态，禁止两套独立判定：
+
+  | 事实 | 聊天页 lifecycle | 侧栏 phase | waiting |
+  |---|---|---|---|
+  | 受理未开轮（发送占位） | `running`（占位） | `sending` | false |
+  | 进行中轮、无用户等待 | `running` / `resumed` | `running` | false |
+  | 权限确认或 AskUser 待答 | `awaiting_permission` / `awaiting_external_result`（或问答待答） | `running` | true |
+  | 终态成功 | `completed` | `idle` | false |
+  | 终态打断 | `interrupted` | `idle` | false |
+  | 积分/额度停止 | `stopped` | `idle` | false |
+  | 终态失败 | `error` / `admission_rejected` | `failed` | false |
+- **与焦点订阅的边界**：状态通道长驻、账号级、不随焦点切换；焦点订阅按会话、随焦点切换，承载消息与在途输出。两者所有权、代际、重连与回收各自独立，不共用 `stream_id`、定时器或 teardown；状态通道不承载消息正文，焦点订阅不更新侧栏状态。任务列表状态由该通道推送驱动，不轮询。
+
+### 8.17.5 会话命名
+
+- **时机**：建会话时传占位 `name`（临时标题，见下），关闭官方自动命名；内核在首轮终态后（`RoundCloseCoordinator` 封账完成）生成标题并 `PATCH /sessions/{session_id}` 写入官方会话 `name`。命名期间不持会话锁，不推迟下一条排队消息。
+- **非计费通道（写死）**：命名由内核会话域的独立命名任务执行，不进入任何轮次 middleware、事件总线投影或计费门；所用 transport 方法签名只含 `(agent_id, session_id, name)`，不接收 `reply_id`/`client_message_id`/轮次上下文，因而不可能向账本注入轮次归属或对已封账轮产生 checkpoint。不得依赖「恰好没人注入轮次标识」的约定。
+- **失败重试触发点**：只在下一次进入该会话（快照读）或侧栏列表刷新（`GET /v1/chat/sessions`）时重试；不设后台轮询。重试仍失败则保持临时标题，不得回落到时间戳或官方默认名。
+- **临时标题派生**：自动命名完成前，标题取首条用户消息文本经清洗后的全文——去首尾空白、折叠连续空白为单空格、去换行；按 Unicode 扩展字素簇（UAX #29）计数，存储上限 200 字素簇，超出截断并追加省略号；清洗后为空（纯附件、纯图片、纯空格）时为「未命名会话」。UI 层按各自容器宽度用 CSS 省略，侧栏与顶栏不共用固定字数；悬停显示完整标题。
+- **标题来源与幂等**：`business_space_session.title_source` 记录 `temp|auto|manual`（建会话写 `temp`、自动命名成功写 `auto`、手动改名写 `manual`）。自动命名任务只处理 `title_source=temp` 的会话；成功后置 `auto`，手动改名后置 `manual`，二者都不再被自动覆盖。命名任务按 `session_id` 幂等：重复触发在 `title_source≠temp` 时 no-op；同一标题重复 PATCH 不产生额外副作用。手动改名经 `PATCH /v1/sessions/{session_id}/title`（§8.14），校验 1–50 字符、禁止空、允许与其他会话重名；成功后置 `manual` 并发 `session_title_changed`。
+- **实时刷新**：命名成功与手动改名成功后，内核更新侧栏投影并经状态通道发 `session_title_changed`；侧栏与会话顶栏同时刷新，无需手动刷新。
+
+### 8.17.6 事件投影映射表
+
+| UI 概念 | 契约事件 | 发出方 → 消费方 | 载荷要点 | 渲染层处理 |
+|---|---|---|---|---|
+| 用户消息受理 / 轮次开始 | `CUSTOM:chat_dispatch_started`（既有） | 内核事件总线 → 主进程 → `chat:event` | `{client_message_id, reply_id}` | 绑定受理与轮次；助手占位转运行中；不清除已累积消息 |
+| 流式正文、思考、工具 | 官方归一事件（既有） | 官方流 → 主进程投影 → `chat:event` | `reply_id, block_id, tool_call_id, delta, state` 等既有白名单 | 按 `reply_id`/`block_id` 归并当前轮；工具块只接受快照基线与本代际增量 |
+| 轮次终态 | `REPLY_END`（既有） | 官方流 → 主进程 → `chat:event` | `{reply_id, finished_reason}` | 终态块、耗时、失败原因与双入口；失败轮保留 |
+| 监控更新 | `CUSTOM:chat_monitor_updated`（既有） | 内核 → 主进程 → `chat:event` | `{session_id, reply_id, local_version, monitor}` | 按 `local_version` 单调归并；较旧版本丢弃 |
+| 供应商错误 | `CUSTOM:model_provider_error`（既有） | 内核 → 主进程 → `chat:event` | `{reply_id, error_type, provider_code, detail, suggestion}` | 失败终态错误卡；快照重读回填 |
+| 权限确认 | 官方权限事件（既有） | 官方流 → 主进程投影 → `chat:event` | 权限块白名单 | 权限卡；逐卡提交走 `resume`（§8.14） |
+| 连接中断 | `TRANSPORT_ERROR`（既有） | 主进程 → `chat:event` | `{message}` | 仅意外终止：进入断线胶囊状态机；显式取消/作废不走此事件 |
+| **订阅代际作废** | `CHAT_STREAM_SUPERSEDED`（新增） | 主进程 → `chat:event`（旧代际） | `{session_id, stream_id, generation, reason: replaced\|cancelled}` | 先于代际门处理：作废对应代际、清定时器与退避；不重连、不对账、不显示断线、不清空消息；后续用户动作显式重订阅（§11.17.4） |
+| **会话标题变更** | `session_title_changed`（新增） | 内核状态推送 → 主进程 → `chat:session-status` | `{session_id, title, status_revision, updated_at}` | 按 `status_revision` 更新侧栏行标题；当前打开会话同时更新顶栏；不触发重订阅、不刷新消息 |
+| 会话状态变更 | `session_status`（新增） | 内核状态推送 → 主进程 → `chat:session-status` | `SessionStatusItem`（§8.17.4） | 更新侧栏五态、等待标志、未读位置与修订号；不轮询 |
+| 会话移出列表 | `session_removed`（新增） | 内核状态推送 → 主进程 → `chat:session-status` | `{session_id, status_revision}` | 移除侧栏行；当前打开会话的删除/归档走各自既有流程 |
+| 连接器降级 | `CUSTOM:connector_degraded`（新增） | 内核 → 主进程 → `chat:event` | `{session_id, reply_id, connectors:[{capability_id, name, reason}]}` | 轮内弱提示「以下连接器本轮不可用」；本轮继续，不显示为失败轮；同时落该轮 `monitor.capabilities` 的 `degraded` 状态 |
+
+**工具块形状来源**：历史快照提供已持久化消息的完整块形状（含工具块终态）；增量事件只更新当前 `reply_id`/`tool_call_id` 的块；主进程投影状态为**单代际**，重连/切换产生新代际时不跨代际累积工具摘要。重连后工具块由快照提供完整形状，再由新代际增量收敛，不做跨代际保留兜底。
+
+### 8.17.7 判据定义
+
+**侧栏五态**（与 §8.17.4 同一映射函数）：
+
+| 态 | 判定条件 |
+|---|---|
+| 空闲 | 无进行中轮、无在途受理；最近终态轮非失败（或该会话尚无轮次） |
+| 发送中 | 存在 `accepted` 派发且尚未关联轮次；或已关联轮次但尚无 `REPLY_START` |
+| 运行中 | 存在非终态 `business_pending_reply`，且不满足等待确认 |
+| 等待确认 | 存在非终态轮，且官方停驻态为 `awaiting_permission`/`awaiting_external_result` 并确有本地未收尾轮，或尾部 AskUser 待答 |
+| 失败 | 无进行中轮与在途受理；按时间取最近一次结果——最近终态轮 `finished_reason=error`/`run_state=admission_rejected`，或最近派发 `status=failed` 且晚于最近终态轮 |
+
+**孤儿受理**（读取路径显式失败，`CHAT_DISPATCH_ORPHANED`）：
+
+1. 派发 `status=accepted`；
+2. 官方 `/chat/queue` 中按 `client_message_id` 找不到该条目；
+3. 该派发无法关联到 `business_pending_reply` 的任何轮（既无进行中轮，也无法经官方历史中 `metadata.client_message_id` 的后续助手回复找到终态轮）。
+
+三条同时满足即判孤儿：读取路径把该派发置 `status=failed`、`error_code=CHAT_DISPATCH_ORPHANED`，用户可见原因与重试/编辑后重发入口；不得保持 `accepted` 或 `unknown` 悬挂。
+
+### 8.17.8 装配观测与连接器降级
+
+**分段计时口径**（官方装配第 1–6 步，`REPLY_START` 为第 7 步起点）：
+
+| 段 | 官方步骤 | 内容 |
+|---|---|---|
+| S1 | 1 / 1b / 1c | 载入 agent/会话记录、团队身份、渠道绑定、租约工作区 |
+| S2 | 2 / 2b / 2c | 框架中间件、调用方中间件、TTS、知识库 |
+| S3 | 3 | Toolkit（workspace tools、planning、skills、mcps） |
+| S4 | 4 | 模型与兜底 |
+| S5 | 5 | 组装 Agent |
+| S6 | 6 | 执行前收尾（`_skip_parked_wakeup` 等门） |
+
+- 每段以单调时钟记录耗时，`REPLY_START` 结束装配计时；`monitor.assembly = {segments:[{step, key, duration_ms}], total_ms}` 随该轮 `monitor_json` 持久化，经既有轮读形状返回，另打 DEBUG 日志。入队到开轮的总延迟减去装配各段之和＝队列/调度等待；未定位的剩余时间不得声称已解决。
+- 口径以官方第 1–6 步为准；新增/合并段必须同步本节与 `MonitorRound` 契约，不另立私有口径。
+
+**连接器预热与降级状态机**（会话/工作区生命周期，轮次内只读）：
+
+| 状态 | 进入 | 轮次行为 |
+|---|---|---|
+| `cold` | 会话创建或工作区激活前 | 触发异步预热，不阻塞发送 |
+| `warming` | 预热开始（会话/工作区生命周期或凭证变更事件） | 本轮跳过该连接器并记降级原因，不等待 |
+| `ready` | 全部启用连接器凭证与连接就绪 | 正常注入 |
+| `degraded` | 单个连接器超时/失败/未授权 | 本轮跳过并在轮内可见提示列出不可用连接器；轮次继续 |
+
+- 凭证刷新为事件驱动（凭证变更时），不得每轮同步刷新；刷新失败把对应连接器置 `degraded`，下次会话/工作区激活或凭证变更再试，不设后台轮询。
+- `CONNECTOR_OPERATION_TIMEOUT` 只是单连接器操作超时：超时只放弃该连接器并置降级，不得推迟开轮、不得阻塞其他连接器与工具装配。
+- 轮内提示事件 `CUSTOM:connector_degraded`（§8.17.6）与 `monitor.capabilities` 的 `degraded` 状态同源；`CONNECTOR_DEGRADED` 为用户可见提示，不算失败轮。
+
+### 8.17.9 错误码索引（定义以 §8.14 为准）
+
+| 错误码 | 语义 | 处置 |
+|---|---|---|
+| `CHAT_RESULT_UNKNOWN`（既有） | 发送/编辑结果无法确认（超时或无官方回执；计划所称「调度超时」落到此码，不新增同义码） | 只显式 reconcile；不自动重发；核对前不提供重试入口 |
+| `CHAT_DISPATCH_CONFLICT`（既有） | 同 `client_message_id` 载荷摘要不一致（发送幂等冲突） | 409；新幂等键重试或编辑后重发 |
+| `CHAT_SESSION_NAMING_FAILED`（新增） | 内核自动命名失败（生成或 PATCH 失败） | 内部记录＋DEBUG 日志；保持临时标题；下次进入会话或侧栏刷新重试；不向用户显示失败气泡 |
+| `CONNECTOR_DEGRADED`（新增） | 本轮部分连接器不可用（超时/失败/未授权），轮次继续 | 会话内弱提示列出连接器与原因；不阻塞开轮；不算失败轮 |
+| `CHAT_DISPATCH_ORPHANED`（新增） | 受理记录所属轮次已失活（§8.17.7 三条件） | 读取路径置 `failed`；气泡内原因＋重试/编辑后重发 |
+| `CHAT_SESSION_TITLE_INVALID`（新增） | 手动改名不合法（空或超过 1–50 字符） | 422；改名弹窗内就地提示，不关闭弹窗 |
 

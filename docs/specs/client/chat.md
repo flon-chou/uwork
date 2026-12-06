@@ -104,19 +104,28 @@
 
 ### 3.13 客户端整改增补故事（US-CLI-83~89，2026-11-24～26）
 
-#### US-CLI-83 会话草稿与首轮创建
+#### US-CLI-83 会话草稿、首轮创建与会话运行时
 
 - **优先级 / 交付范围**：P0 · MVP 必须（GA 前）
-- **关联**：US-CLI-16/22/29/53；软件设计 §8.6/§8.13/§8.14/§11.1
+- **关联**：US-CLI-16/22/29/53；软件设计 §8.6/§8.13/§8.14/§8.17/§11.1/§11.17
 - **验收标准**：
   - Given 点击新会话、⌘N 或进入 `/chat`，When 进入草稿态，Then 可编辑首条消息、选择工作空间与模型，但不调用 `POST /sessions/`。
   - Given 草稿首次发送，When 渲染层重复提交同一 `client_message_id`，Then 内核按幂等键去重：同 ID 同载荷摘要返回既有 DispatchRecord（只创建一个官方会话），同 ID 异载荷摘要拒绝（409 `CHAT_DISPATCH_CONFLICT`）。
   - Given 单次发送命令（2026-11-29 聊天窗口重设计增补），When 提交首轮，Then 渲染层生成发送幂等键 `client_message_id`（glossary A.2.4），主进程校验后透传内核 `POST /v1/chat/send`，内核在同一命令内完成幂等检查、草稿建会话、附件迁移与官方派发（软件设计 §8.14）：同 ID 同载荷摘要重放返回既有结果，异摘要冲突拒绝；超时落 unknown 只显式核对，不自动重发。
   - Given 官方 REPLY_START，When 预检，Then 以官方 `reply_id`＋session_id＋space_id＋model_id 预检（软件设计 §5.5.2），通过后才允许模型/工具调用；明确拒绝呈现原因且无费用，网络未知呈现「暂无法确认准入/费用」并等待重连核对，不推断执行终态。
   - Given 发送被接受（DispatchRecord 已带 `session_id`），When 路由切换，Then 切到会话页，首条消息与进行中回复不丢失；工作空间只读，模型可切换。
-  - Given `chat:send` 返回，When 处理结果，Then 返回 DispatchRecord（status/session/agent/bind/queue/reply/error_code，软件设计 §8.14），失败带 `error_code`；超时无回执落 `unknown`，只显式 reconcile 核对，不自动重发。
-  - Given 绑定明确失败（`CHAT_BIND_FAILED`），When 重试，Then 保留消息、空间、模型与 draft owner 及已建官方会话，重试只补绑定（确定性 workspace_id 按固定名称找回），不重复创建会话。
+  - Given `chat:send` 返回，When 处理结果，Then 返回 DispatchRecord（status/session/agent/bind/queue/error_code，软件设计 §8.14；派发不承载轮次 ID），失败带 `error_code`；超时无回执落 `unknown`，只显式 reconcile 核对，不自动重发。
   - Given 发送超时或响应丢失，When 结果落 `unknown`，Then 不自动重发；经显式 reconcile 核对官方 queue/history，确认官方未接收才恢复发送，无法确认保持 `unknown`。
   - Given 进程重启，When 存在未完成发送（prepared/dispatching/unknown），Then 经 pending 清单（`GET /v1/chat/owners/{owner_type}/{owner_id}/dispatches/pending`）核对后走 reconcile/补发，不盲目重放。
-- **界面与交互要点**：官方自动命名，客户端不自拟标题规则。
+- **会话运行时整改增补（2026-12-07，[chat-session-runtime-remediation-2026-12.md](../../plans/chat-session-runtime-remediation-2026-12.md) §3.2 回写）**：
+  - Given 发送或编辑重发失败，When 终态呈现，Then 失败原因落在消息气泡内（弱化文字，不用顶部横幅或 Alert），并提供「重试」与「编辑后重发」两个入口；「重试」以新 `client_message_id` 重发同内容并产生新轮次，「编辑后重发」回填输入框走既有编辑截断重发链路；两入口不共用幂等键、不复用原派发记录；失败轮保留在历史里。
+  - Given 首轮或后续轮执行，When 会话标题变化，Then 自动命名成功或手动改名后侧栏任务列表与会话顶栏同时刷新；自动命名完成前侧栏显示首条用户消息清洗后的临时标题（空值「未命名会话」），不显示时间戳；手动改名入口在会话行操作菜单与聊天顶栏，校验 1–50 字符、禁止空、允许重名，手动改名后不再被自动命名覆盖。
+  - Given 轮次进入终态，When 查看轮次，Then 终态耗时与本地 `worked_ms` 一致（重启、切会话、跨账号后仍一致）；进行中轮显示累计净执行时长与当前段起点。
+  - Given 焦点订阅意外终止，When 断线，Then 发送框上方出现胶囊「连接中断，正在重连…」；自动重连最多 5 次，第 5 次失败后改为「连接已断开」并给手动「重连」入口、停止自动重连；恢复后胶囊消失；显式取消订阅不得显示为断线。
+  - Given 发送被受理，When 5 秒内未开轮，Then 显示可见阶段（排队 / 准备工具与连接器 / 思考中），不再只有转圈占位。
+  - Given 后台会话跑轮次，When 到达终态，Then 应用在前台时给应用内轻提示，应用不在前台时发系统通知；同一轮次只告知一次，状态推送重放不重复。
+  - Given 焦点从会话 A 切到 B 再切回 A，When A 的运行中轮尚未结束，Then 不触发快照对账、不丢弃 A 的最后已知事件游标；切回按三分支规则续订并看到本轮完整在途输出（不丢不重），已结束会话历史完整。
+  - Given 任务列表展示状态，When 状态或标题变化，Then 由内核状态推送驱动（连接时全量一次，之后增量），不轮询；侧栏五态（空闲/发送中/运行中/等待确认/失败）与聊天页生命周期同一映射。
+  - Given 订阅意外终止后重连，When 恢复，Then 先快照对账、再按游标增量续订；焦点切换不触发对账。
+- **界面与交互要点**：内核接管命名，客户端不自拟标题规则；自动命名完成前显示临时标题，成功或手动改名后实时刷新侧栏与顶栏。
 

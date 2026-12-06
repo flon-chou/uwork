@@ -1008,7 +1008,7 @@ CREATE TABLE business_diagnostic_event (
 
 本段为本地逻辑表完整 DDL。platform.db 创建全部表，其中 install/operation 仅写 account scope；install.db 仅提取 `business_capability_install`、`business_capability_install_operation` 及其 `uq_capability_active`、`uq_install_operation_active` 索引，且仅写 device scope。应用层按库校验 scope，禁止跨库外键；每个 SQLite 连接均须执行 `PRAGMA foreign_keys=ON`，包括 install.db 裁剪脚本的执行连接；官方 engine.db 不在本脚本中。
 
-启动期结构保护：`init_databases` 完成新库初始化后必须调用 `assert_local_schema(account_dir)`，校验 `business_space.icon` 与 `business_space.color`。账号库缺表或缺少任一新列时抛出 `LocalSchemaError`，`code=LOCAL_SCHEMA_INCOMPATIBLE`，消息列出缺失列并要求备份后重建账号库或执行经批准的迁移。该保护只明确失败，不自动补列、迁移、备份、移动或删除既有账号库；真实账号库处置须由用户单独授权。
+启动期结构保护：`init_databases` 完成新库初始化后必须调用 `assert_local_schema(account_dir)`，校验 `business_space.icon`、`business_space.color` 与 `business_space_session.title_source`。账号库缺表或缺少任一新列时抛出 `LocalSchemaError`，`code=LOCAL_SCHEMA_INCOMPATIBLE`，消息列出缺失列并要求备份后按 `local_schema.sql` 清库重建。该保护只明确失败，不自动补列、迁移、备份、移动或删除既有账号库；不保留 `user_version` 增量段或经批准的迁移路径；真实账号库处置须由用户单独授权。
 
 ```sql
 PRAGMA foreign_keys=ON;
@@ -1047,6 +1047,7 @@ CREATE TABLE business_space_session (
   space_id TEXT NOT NULL REFERENCES business_space(id) ON DELETE CASCADE,
   execution_root TEXT NOT NULL,
   archived_at TEXT,                      -- 2026-11-07 设计轮增补（US-CLI-54，用户已确认）：归档软标记；置空即恢复
+  title_source TEXT NOT NULL DEFAULT 'temp' CHECK (title_source IN ('temp','auto','manual')), -- 会话标题来源（2026-12 会话运行时整改）：temp=临时标题，auto=内核自动命名成功，manual=用户手动改名；auto 只处理 temp，manual 永不被自动覆盖
   device_id TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE INDEX ix_space_session_space ON business_space_session (space_id);
@@ -1137,18 +1138,18 @@ CREATE TABLE business_chat_dispatch (     -- 发送/编辑重发幂等与草稿�
   target_message_id TEXT,                 -- 仅 edit_resend：截断目标用户消息 ID
   target_created_at TEXT,                 -- 仅 edit_resend：目标已删除后按 (target_created_at,target_message_id) 恢复定位
   anchor_message_id TEXT,                 -- 仅 edit_resend：目标之前最后一条消息 ID，目标为首条时为空
-  status TEXT NOT NULL CHECK (status IN ('prepared','dispatching','accepted','unknown')),
+  status TEXT NOT NULL CHECK (status IN ('prepared','dispatching','accepted','unknown','failed')),
   session_id TEXT,                        -- 草稿建会话进度：官方 session_id（创建后立即持久化）
   agent_id TEXT,
-  bind_status INTEGER,                    -- 空间绑定进度（§8.3）；失败保留 draft owner+session，重试只补绑定
+  bind_status INTEGER,                    -- 空间绑定进度（§8.3）；空间解析/默认空间/设备身份已前置到会话创建之前，剩余 session_id 回填按确定性 workspace_id 幂等补齐（2026-12 会话运行时整改）
   queue_item_id TEXT,                     -- 官方 /chat/ queued 受理标识
-  reply_id TEXT,                          -- 官方轮 ID（REPLY_START 后回填；经 metadata.client_message_id 关联）
-  error_code TEXT,
+  error_code TEXT,                        -- 失败/未知原因码；孤儿受理读取路径置 CHAT_DISPATCH_ORPHANED 并配套 status='failed'（§8.17.7）
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE INDEX ix_chat_dispatch_owner ON business_chat_dispatch (account_id, owner_type, owner_id, status, created_at);
 -- 同 ID 同摘要幂等返回既有状态、异摘要拒绝（CHAT_DISPATCH_CONFLICT）；accepted 历史行不阻止新发送；
--- 仅 dispatching/unknown 的 edit_resend 阻止会话删除；unknown 只显式 reconcile（§8.14），不自动重发。
+-- 仅 dispatching/unknown 的 edit_resend 阻止会话删除；unknown 只显式 reconcile（§8.14），不自动重发；
+-- failed 为终态（孤儿受理读取路径落值），不阻塞新发送；派发不承载轮次 ID（2026-12 会话运行时整改）。
 
 CREATE TABLE business_pending_reply (     -- 产品执行轮：官方 reply_id 贯穿执行/HITL/计费/审计；interrupt 同样使用 run_state
   reply_id TEXT PRIMARY KEY,
@@ -1163,16 +1164,16 @@ CREATE TABLE business_pending_reply (     -- 产品执行轮：官方 reply_id �
   stop_reason TEXT,
   expires_at TEXT,
   local_version INTEGER NOT NULL DEFAULT 1,  -- 本地执行版本（术语表 A.2.4）：本地状态 CAS 轴，每次状态更新递增；与云端 state_version 不同轴，互不充当对方 CAS 值
-  worked_ms INTEGER NOT NULL DEFAULT 0,     -- 净执行时长累计毫秒（术语表 A.2.4，2026-12-01 五轮反馈登记）：挂起等待不计，user_version=2 迁移段新增
-  segment_started_at TEXT,                  -- 当前段起点墙钟（执行段内为段起点；段外挂起/终态为 NULL），user_version=2 迁移段新增
-  monitor_json TEXT,                        -- user_version=3 增量列：本轮监控证据快照（§8.16）；NULL=历史未记录
+  worked_ms INTEGER NOT NULL DEFAULT 0,     -- 净执行时长累计毫秒（术语表 A.2.4，2026-12-01 五轮反馈登记）：挂起等待不计
+  segment_started_at TEXT,                  -- 当前段起点墙钟（执行段内为段起点；段外挂起/终态为 NULL）
+  monitor_json TEXT,                        -- 本轮监控证据快照（§8.16）；NULL=历史未记录
   close_intent TEXT,                        -- 统一封账（RoundCloseCoordinator）意图标记；batch unknown 不可达时保留
   close_finished_reason TEXT,
   started_at TEXT NOT NULL,
   committed_at TEXT,                        -- 财务封账完成时刻（settle outbox ack 后）
   terminal_at TEXT,                         -- 终态落定时刻
-  owner_pid INTEGER,                        -- user_version=5 增量列（§11.8 恢复扫描跨进程防护）：轮次归属内核进程 pid；NULL=历史未登记，恢复按可接管处理
-  owner_epoch TEXT                          -- user_version=5 增量列：归属进程启动墙钟，鉴别 pid 复用；非本进程存活持有者的轮次不标 terminal
+  owner_pid INTEGER,                        -- 轮次归属内核进程 pid（§11.8 恢复扫描跨进程防护）；NULL=未登记，恢复按可接管处理
+  owner_epoch TEXT                          -- 归属进程启动墙钟，鉴别 pid 复用；非本进程存活持有者的轮次不标 terminal
 );
 
 CREATE TABLE business_settle_outbox (
@@ -1189,8 +1190,8 @@ CREATE TABLE business_chat_attachment (   -- 附件元数据按 owner（draft/se
   owner_type TEXT NOT NULL CHECK (owner_type IN ('draft','session')),
   owner_id TEXT NOT NULL,
   attachment_id TEXT PRIMARY KEY,
-  registration_origin TEXT NOT NULL DEFAULT 'upload' CHECK (registration_origin IN ('upload','tool')), -- user_version=3 增量列，§8.16
-  entry_kind TEXT NOT NULL DEFAULT 'file' CHECK (entry_kind IN ('file','directory')), -- user_version=3 增量列，§8.16；目录不作正文预览
+  registration_origin TEXT NOT NULL DEFAULT 'upload' CHECK (registration_origin IN ('upload','tool')), -- 登记来源，§8.16
+  entry_kind TEXT NOT NULL DEFAULT 'file' CHECK (entry_kind IN ('file','directory')), -- 条目类型，§8.16；目录不作正文预览
   real_path TEXT NOT NULL,
   device_id TEXT NOT NULL,
   file_identity TEXT NOT NULL,            -- canonical path＋device＋平台文件 id/inode＋size/mtime_ns；重验身份以此为准
@@ -1309,11 +1310,7 @@ WHEN NEW.status <> OLD.status AND NOT (
 BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 ```
 
-**聊天执行域一次性迁移（2026-11-29 聊天窗口重设计登记；`db.py` 唯一实现）**：以 `PRAGMA user_version` 为门，`user_version>=1` 的既有账号库直接返回，不重放整段 schema；新库单事务建表并置 `user_version=1`。既有账号库升级在同一事务内完成：① 旧 `business_pending_reply` 重命名后建新表复制——旧 `status='pending'`→`run_state='running'`，旧 `status='interrupted'`→`run_state='terminal'`＋`close_finished_reason='interrupted'`，旧 `status='committed'`→`run_state='terminal'`＋`close_finished_reason='completed'`；`batch_state` 置 `'unknown'`、`admission_status` 置 `'accepted'`，`batch_state` 由启动恢复核对（§8.14 统一封账与启动恢复）；旧 `committed_at` 列值迁入 `terminal_at`；删除旧 `status`/`billed_msg_ids` 列。② 旧空间墓碑（`business_space.deleted_at` 非空）迁移为 `status='archived'` 并清空 `deleted_at`/`purge_after`——30 天回收站作废后不留隐形软删行（§8.15 删除裁定）。③ 新增 `business_chat_dispatch`/`business_chat_attachment`/`business_chat_attachment_ref`/`business_attachment_grant` 四表。
-
-**聊天执行域增量迁移 `user_version=2`（2026-12-01 五轮反馈登记；`db.py` 同一实现内的后续迁移段）**：`user_version>=2` 直接返回；`user_version<2` 的库（含刚建好的 v1 新库与既有账号库）在同一事务内对 `business_pending_reply` 执行 `ALTER TABLE ADD COLUMN worked_ms INTEGER NOT NULL DEFAULT 0` 与 `ALTER TABLE ADD COLUMN segment_started_at TEXT` 两条，随后置 `user_version=2`；无数据行改写、单事务、失败整体回滚。真机账号库升级前整目录备份＋SHA-256 登记，失败从备份恢复（非重建）。
-
-**聊天执行域增量迁移 `user_version=4`（2026-12-04 附件上传即同意整改登记；`db.py` 同一实现内的后续迁移段）**：`user_version>=4` 直接返回；`user_version<4` 的库在同一事务内完成：① 存量询问中间态归一——`UPDATE business_chat_attachment SET status='ready' WHERE status='ask_required'`（上传即同意，历史询问结果不保留）；② 重建 `business_chat_attachment` 与 `business_attachment_grant` 两表——SQLite 无法修改 CHECK 值域，唯一途径＝建新表→`INSERT SELECT` 复制→删旧表→改名，status 值域去 `ask_required`、grant operation 值域去 `attachment_add` 增 `edit`；③ 置 `user_version=4`。新表 DDL 常量与 `local_schema.sql` 新定义同源，不平行维护第二份；真机账号库升级前整目录备份＋SHA-256 登记，失败从备份恢复（同 v2 口径）。
+**本地库 schema 唯一真源与清库重建口径（2026-12-07 会话运行时整改前置登记，取代全部历史迁移段）**：本地 schema 唯一真源＝本节的 `local_schema.sql`（与其运行期同源常量），不保留 `PRAGMA user_version` 增量段与任何历史升级函数（含 `_upgrade_pending_reply_v2`、`_upgrade_monitor_v3`、`_upgrade_attachment_v4`、`_upgrade_owner_v5`）。开发环境改表＝直接修改 `local_schema.sql` 并清库重建：停内核 → 账号库整目录备份并登记 SHA-256 → 移走旧库 → 重启按 `local_schema.sql` 新建；失败从备份完整恢复，不自动迁移、不增量补列、不保留旧字段读取路径。存量数据按计划 §6/§8 裁定 1 一次性清理（孤儿会话、prepared 残留派发行、历史失败轮次与无用会话一并删除）。产品未发布，不做旧库兼容。
 
 ## 2.8 第三方与官方表的豁免边界
 
@@ -1325,8 +1322,8 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 
 ## 2.9 演进策略与规约联动
 
-- 开发期：云端改表=新增 `V{n}__x.sql` 迁移并重建库（§2.7.1；已应用迁移不修改，校验和即变更记录）；本地改表=改 `local_schema.sql`（SQLite）并重建库。
-- 首个生产版本后（DECISION-28 已决）：初始化脚本冻结为「新建库专用」，演进走增量迁移链（每库一条，重启往返/幂等门禁=GUARDRAIL-10）——云端部分已随 2026-11-23 §2.7.1 改判提前落地为 Flyway 迁移链，本地仍按原口径。
+- 开发期：云端改表=新增 `V{n}__x.sql` 迁移并重建库（§2.7.1；已应用迁移不修改，校验和即变更记录）；本地改表=改 `local_schema.sql`（SQLite）并清库重建（§2.7.2）。本地不保留 `user_version` 增量段与历史升级函数，不做旧库兼容；清库前整目录备份＋SHA-256 登记，失败从备份完整恢复（2026-12-07 会话运行时整改裁定）。
+- 首个生产版本后（DECISION-28 已决）：初始化脚本冻结为「新建库专用」，演进走增量迁移链（每库一条，重启往返/幂等门禁=GUARDRAIL-10）——云端部分已随 2026-11-23 §2.7.1 改判提前落地为 Flyway 迁移链；本地在进入该阶段前维持「单脚本＋清库重建」。
 - 初始化脚本验证：从本文 SQL 围栏提取 DDL，分别在 SQLite 内存库执行 platform.db 全量与 install.db 裁剪脚本，验证状态、唯一键、外键、事务回滚、`integrity_check` 和 `foreign_key_check`。内存验证不覆盖 WAL 持久性、磁盘 rename 崩溃恢复或调度器实现；实际结果随验证记录报告，不在设计正文维护检查项计数副本。
 - 云端迁移链（MySQL 方言）以真库迁移冒烟为门禁：`CloudSchemaIT` 自净库重放 `V1`～`V3`，断言表集、`business_auth_session.channel` 列与首个运营账号种子行；MySQL 8 空库建表、主体/成员行锁与并发记账、支付回调、官方框架钩子及真实供应商用量均以集成测试实测为据，不把 SQLite 或公式检查当成这些机制已实测的证据。
 - **上游成本侧时段价取舍**：`business_provider_price` 不另设时段带表——上游厂商公告的时段价（若有）按「生效区间多行」承载（一行=一个价格区间，近似时段粒度）；与平台售价侧 `business_model_time_band` 的精确时段带分离，避免把上游公告粒度误当成平台承诺粒度；毛利核算按两张表实际命中行计算。

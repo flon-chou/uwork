@@ -196,7 +196,7 @@ describe("useActiveChat 单活动槽", () => {
     (resolveSend as ((value: unknown) => void) | null)?.({ status: 200, body: {} });
     await waitFor(() => expect(switched).toBe(true));
     expect(harness.chat.open).toHaveBeenCalledWith(
-      expect.objectContaining({ session_id: "sess-2", agent_id: "agent-2", after: "cursor-2" }),
+      expect.objectContaining({ session_id: "sess-2", agent_id: "agent-2", after: null }),
     );
     expect(harness.chat.attachReady).toHaveBeenCalledWith("st-2");
     expect(chat().messages.map((info) => info.message.message_id)).toEqual(["u-1", "a-1"]);
@@ -221,11 +221,11 @@ describe("useActiveChat 单活动槽", () => {
     act(() => {
       harness.emit(envelope("sess-2", "st-1", 1, { type: "TRANSPORT_ERROR", message: "连接中断" }));
     });
-    expect(chat().transport).toBe("offline"); // 断线即 offline（P2④：transport 状态合一，offline 可达）
+    expect(chat().transport).toBe("reconnecting"); // 自动重连尝试中
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     expect(harness.chat.snapshot).toHaveBeenCalledTimes(2); // 重连前对账
     expect(harness.chat.open).toHaveBeenCalledTimes(2);
-    expect(chat().transport).toBe("offline"); // 第 1 次重连失败：仍 offline 等待下次退避
+    expect(chat().transport).toBe("reconnecting"); // 第 1 次重连失败：继续退避重连
     await act(async () => { await vi.advanceTimersByTimeAsync(2000); }); // 退避升级 2s
     expect(harness.chat.open).toHaveBeenCalledTimes(3);
     expect(harness.chat.attachReady).toHaveBeenLastCalledWith("st-2");
@@ -234,10 +234,203 @@ describe("useActiveChat 单活动槽", () => {
     act(() => {
       harness.emit(envelope("sess-2", "st-2", 1, { type: "TRANSPORT_ERROR", message: "连接中断" }));
     });
-    expect(chat().transport).toBe("offline");
+    expect(chat().transport).toBe("reconnecting");
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     expect(harness.chat.open).toHaveBeenCalledTimes(4);
     expect(harness.chat.attachReady).toHaveBeenLastCalledWith("st-3");
+    expect(chat().transport).toBe("connected");
+  });
+
+  it("建立期断线先于代际写入：按当前焦点会话调度，成功 attach 后撤销", async () => {
+    vi.useFakeTimers();
+    const harness = installBridge();
+    harness.chat.snapshot.mockResolvedValue(SESSION_SNAPSHOT);
+    let resolveOpen!: (value: unknown) => void;
+    harness.chat.open.mockImplementation(() => new Promise((resolve) => { resolveOpen = resolve; }));
+    mountChat();
+    let switchPromise!: Promise<void>;
+    act(() => { switchPromise = chat().switchTo("sess-2", "agent-2"); });
+    for (let i = 0; i < 20 && harness.chat.open.mock.calls.length === 0; i += 1) {
+      await act(async () => { await Promise.resolve(); });
+    }
+    expect(harness.chat.open).toHaveBeenCalled();
+
+    act(() => {
+      harness.emit(envelope("sess-2", "st-pending", 1, { type: "TRANSPORT_ERROR", message: "连接中断" }));
+    });
+    expect(chat().transport).toBe("reconnecting");
+
+    await act(async () => {
+      resolveOpen({ ok: true, stream_id: "st-1" });
+      await switchPromise;
+    });
+    expect(chat().transport).toBe("connected");
+    harness.chat.open.mockClear();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(harness.chat.open).not.toHaveBeenCalled(); // attach 成功撤销建立期重连
+  });
+
+  it("离线后同会话 switchTo 走正常续订：无活跃订阅不早退、不清空视图", async () => {
+    vi.useFakeTimers();
+    const harness = installBridge();
+    harness.chat.snapshot.mockResolvedValue(SESSION_SNAPSHOT);
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-1" });
+    mountChat();
+    await act(async () => { await chat().switchTo("sess-2", "agent-2"); });
+    const before = chat().messages;
+
+    harness.chat.open.mockResolvedValue({ ok: false });
+    act(() => {
+      harness.emit(envelope("sess-2", "st-1", 1, { type: "TRANSPORT_ERROR", message: "连接中断" }));
+    });
+    for (const delay of [1000, 2000, 5000, 30000, 30000]) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(delay); });
+    }
+    expect(chat().transport).toBe("offline");
+    expect(harness.chat.open).toHaveBeenCalledTimes(6); // 初始 1＋自动 5
+
+    harness.chat.snapshot.mockClear();
+    harness.chat.open.mockClear();
+    harness.chat.snapshot.mockResolvedValue(SESSION_SNAPSHOT);
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-9" });
+    await act(async () => { await chat().switchTo("sess-2", "agent-2"); });
+    expect(harness.chat.snapshot).toHaveBeenCalledWith("sess-2");
+    expect(harness.chat.open).toHaveBeenCalledWith(
+      expect.objectContaining({ session_id: "sess-2" }),
+    );
+    expect(harness.chat.attachReady).toHaveBeenLastCalledWith("st-9");
+    expect(chat().messages).toEqual(before); // 同会话不清空视图
+    expect(chat().transport).toBe("connected");
+  });
+
+  it("同会话重复 switchTo 幂等：不重建订阅、不清空视图", async () => {
+    const harness = installBridge();
+    harness.chat.snapshot.mockResolvedValue(SESSION_SNAPSHOT);
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-1" });
+    mountChat();
+    await act(async () => { await chat().switchTo("sess-2", "agent-2"); });
+    const before = chat().messages;
+    harness.chat.snapshot.mockClear();
+    harness.chat.open.mockClear();
+    harness.chat.close.mockClear();
+    await act(async () => { await chat().switchTo("sess-2", "agent-2"); });
+    expect(harness.chat.snapshot).not.toHaveBeenCalled();
+    expect(harness.chat.open).not.toHaveBeenCalled();
+    expect(harness.chat.close).not.toHaveBeenCalled();
+    expect(chat().messages).toEqual(before);
+  });
+
+  it("切账号复位定时器与退避：旧会话的自动重连不再触发", async () => {
+    vi.useFakeTimers();
+    const harness = installBridge();
+    harness.chat.snapshot.mockResolvedValue(SESSION_SNAPSHOT);
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-1" });
+    mountChat();
+    await act(async () => { await chat().switchTo("sess-2", "agent-2"); });
+    harness.chat.open.mockResolvedValue({ ok: false });
+    act(() => {
+      harness.emit(envelope("sess-2", "st-1", 1, { type: "TRANSPORT_ERROR", message: "连接中断" }));
+    });
+    harness.chat.snapshot.mockClear();
+    harness.chat.open.mockClear();
+    act(() => { authStore.set({ accountId: "account-b", email: "b@example.com" }); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+    expect(harness.chat.snapshot).not.toHaveBeenCalled();
+    expect(harness.chat.open).not.toHaveBeenCalled();
+    expect(chat().messages).toHaveLength(0);
+  });
+
+  it("草稿迁移按三分支续订：进行中轮用本轮起点游标", async () => {
+    const harness = installBridge();
+    harness.chat.snapshot.mockResolvedValue({
+      status: 200,
+      body: {
+        session_id: "sess-1", agent_id: "agent-1", editing: false, active_edit: null,
+        lifecycle: "running", event_cursor: "c9", round_start_cursor: "c5",
+        last_known_cursor: null,
+        current_round: { reply_id: "r-1", state: "running", worked_ms: 0, segment_started_at: null },
+        messages: [],
+      },
+    });
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-1" });
+    mountChat();
+    await sendAccepted(harness);
+    await waitFor(() => expect(harness.chat.open).toHaveBeenCalledWith(
+      expect.objectContaining({ session_id: "sess-1", after: "c5" }),
+    ));
+  });
+
+  it("切回按三分支续订：跨轮用本轮起点游标，不用快照最新游标", async () => {
+    const harness = installBridge();
+    harness.chat.snapshot.mockResolvedValue({
+      status: 200,
+      body: {
+        session_id: "sess-2", agent_id: "agent-2", editing: false, active_edit: null,
+        lifecycle: "running", event_cursor: "c9", round_start_cursor: "c5",
+        last_known_cursor: "c1",
+        current_round: { reply_id: "r-2", state: "running", worked_ms: 0, segment_started_at: null },
+        messages: [],
+      },
+    });
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-2" });
+    mountChat();
+    await act(async () => { await chat().switchTo("sess-2", "agent-2"); });
+    expect(harness.chat.open).toHaveBeenCalledWith(
+      expect.objectContaining({ session_id: "sess-2", after: "c5" }),
+    );
+    expect(harness.chat.open).not.toHaveBeenCalledWith(
+      expect.objectContaining({ after: "c9" }),
+    );
+  });
+
+  it("自动重连上限 5 次：用尽后离线停止自动重连，手动重连成功恢复", async () => {
+    vi.useFakeTimers();
+    const harness = installBridge();
+    harness.chat.snapshot.mockResolvedValue(SESSION_SNAPSHOT);
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-1" });
+    mountChat();
+    await act(async () => { await chat().switchTo("sess-2", "agent-2"); });
+    expect(chat().transport).toBe("connected");
+
+    harness.chat.open.mockResolvedValue({ ok: false }); // 5 次自动重连全部失败
+    act(() => {
+      harness.emit(envelope("sess-2", "st-1", 1, { type: "TRANSPORT_ERROR", message: "连接中断" }));
+    });
+    for (const delay of [1000, 2000, 5000, 30000, 30000]) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(delay); });
+    }
+    expect(chat().transport).toBe("offline");
+    expect(harness.chat.open).toHaveBeenCalledTimes(6); // 初始 1 次＋自动重连 5 次
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+    expect(harness.chat.open).toHaveBeenCalledTimes(6); // 已停止自动重连
+
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-9" });
+    await act(async () => { await chat().reconnectNow(); });
+    expect(chat().transport).toBe("connected");
+    expect(harness.chat.attachReady).toHaveBeenLastCalledWith("st-9");
+  });
+
+  it("代际作废：清定时器与退避，不重连、不对账、不清视图、不显示断线", async () => {
+    vi.useFakeTimers();
+    const harness = installBridge();
+    harness.chat.snapshot.mockResolvedValue(SESSION_SNAPSHOT);
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-1" });
+    mountChat();
+    await act(async () => { await chat().switchTo("sess-2", "agent-2"); });
+    const before = chat().messages;
+    harness.chat.snapshot.mockClear();
+    harness.chat.open.mockClear();
+
+    act(() => {
+      harness.emit(envelope("sess-2", "st-1", 1, {
+        type: "CHAT_STREAM_SUPERSEDED",
+        value: { session_id: "sess-2", stream_id: "st-1", generation: 1, reason: "replaced" },
+      }));
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+    expect(harness.chat.snapshot).not.toHaveBeenCalled();
+    expect(harness.chat.open).not.toHaveBeenCalled();
+    expect(chat().messages).toEqual(before);
     expect(chat().transport).toBe("connected");
   });
 
@@ -250,7 +443,7 @@ describe("useActiveChat 单活动槽", () => {
     await act(async () => { await chat().stop(); });
     expect(harness.chat.interrupt).toHaveBeenCalledTimes(1);
     expect(harness.chat.interrupt).toHaveBeenCalledWith("sess-1", "agent-1");
-    expect(harness.chat.close).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "sess-1" }));
+    expect(harness.chat.close).toHaveBeenCalledWith(expect.objectContaining({ session_id: "sess-1", stream_id: "st-1" }));
     expect(harness.chat.snapshot).toHaveBeenCalledWith("sess-1");
     expect(harness.chat.attachReady).toHaveBeenLastCalledWith("st-9");
     await act(async () => { await chat().stop(); });
@@ -310,9 +503,9 @@ describe("useActiveChat 单活动槽", () => {
     harness.chat.snapshot.mockResolvedValue(SESSION_SNAPSHOT);
     harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-2" });
     await act(async () => { await chat().switchTo("sess-2", "agent-2"); });
-    expect(harness.chat.close).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "sess-1" }));
+    expect(harness.chat.close).toHaveBeenCalledWith(expect.objectContaining({ session_id: "sess-1", stream_id: "st-1" }));
     expect(harness.chat.open).toHaveBeenCalledWith(
-      expect.objectContaining({ session_id: "sess-2", after: "cursor-2" }),
+      expect.objectContaining({ session_id: "sess-2", after: null }),
     );
   });
 
@@ -323,7 +516,7 @@ describe("useActiveChat 单活动槽", () => {
     harness.chat.pendingDispatches.mockResolvedValue({ status: 200, body: { dispatches: [] } });
     harness.chat.close.mockClear();
     await act(async () => { await chat().resetToDraft(); });
-    expect(harness.chat.close).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "sess-1" }));
+    expect(harness.chat.close).toHaveBeenCalledWith(expect.objectContaining({ session_id: "sess-1", stream_id: "st-1" }));
     expect(chat().activeSession).toBeNull();
     expect(chat().messages).toHaveLength(0);
   });

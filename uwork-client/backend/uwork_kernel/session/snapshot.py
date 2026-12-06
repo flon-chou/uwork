@@ -85,14 +85,19 @@ class ChatSnapshotService:
                     self._official, self._pending, self._store, self._account,
                     agent_id, session_id, raw_status=status,
                 )
+            event_cursor = history.get("event_cursor")
+            current_round = self._current_round(session_id)
             return {
                 "session_id": session_id,
                 "agent_id": agent_id,
                 "messages": messages,
                 "rounds": self._rounds(session_id, messages),
-                "event_cursor": history.get("event_cursor"),
+                "event_cursor": event_cursor,
+                # 进行中轮起点游标＝同一快照的最新事件游标（官方 checkpoint 只在
+                # 消息持久化时推进，轮内仍停在上一持久化边界，§8.17.2）。
+                "round_start_cursor": event_cursor if current_round is not None else None,
                 "status": status or None,
-                "current_round": self._current_round(session_id),
+                "current_round": current_round,
                 "reply_id": _last_assistant_id(messages),
                 "attachments": self._session_attachments(session_id),
                 "attachment_refs": self._collect_refs(session_id, messages),

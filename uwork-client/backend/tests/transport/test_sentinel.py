@@ -1,4 +1,4 @@
-"""官方 API 存在性哨兵：41 项（基础 30 + 2.0.12 采纳面 11，架构 §8）。
+"""官方 API 存在性哨兵：43 项（基础 30 + 2.0.12 采纳面 11 + 游标面 2，架构 §8）。
 
 符号→模块映射为 2026-11-18 对 agentscope==2.0.12 的实测结果。
 含私有模块的项（S-12/S-24/N-01）仅哨兵测试允许导入；
@@ -170,7 +170,7 @@ def test_chat_model_base_has_parameters():
 def test_sentinel_registry_count():
     # 注册项＋独立哨兵测试（workspace_manager 隔离参数、LocalWorkspace instructions 参数、
     # ChatModelBase.Parameters、N-01～N-09、ConfirmResult.rules、官方部分确认语义）
-    assert len(SYMBOL_ITEMS) + len(ASSEMBLY_ITEMS) + len(MEMBER_ITEMS) + 13 == 53
+    assert len(SYMBOL_ITEMS) + len(ASSEMBLY_ITEMS) + len(MEMBER_ITEMS) + 15 == 55
 
 
 def walk_routes(routes):
@@ -246,6 +246,26 @@ def test_n07_background_task_readonly_endpoints(official_app):
     assert "get" in paths["/background-tasks"]
     assert "get" in paths["/background-tasks/{task_id}"]
     assert set(paths["/background-tasks"]) == {"get"}
+
+
+def test_n10_messages_event_cursor_field(official_app):
+    """阶段1：ListMessagesResponse.event_cursor 官方公开面（OpenAPI 机器可读面）."""
+    spec = official_app.openapi()
+    response = spec["paths"]["/sessions/{session_id}/messages"]["get"]["responses"]["200"]
+    schema = response["content"]["application/json"]["schema"]
+    ref = schema["$ref"]
+    name = ref.rsplit("/", 1)[-1]
+    properties = spec["components"]["schemas"][name]["properties"]
+    assert "event_cursor" in properties
+
+
+def test_n11_stream_after_param(official_app):
+    """阶段1：官方 stream 端点 after 查询参数公开面（续订游标入口）."""
+    spec = official_app.openapi()
+    parameters = spec["paths"]["/sessions/{session_id}/stream"]["get"].get(
+        "parameters", [],
+    )
+    assert "after" in {param["name"] for param in parameters}
 
 
 def test_n09_client_builtin_tools_ask_user():

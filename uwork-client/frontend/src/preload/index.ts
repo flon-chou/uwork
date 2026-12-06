@@ -310,12 +310,13 @@ const api = {
     /** 权限档切换（2026-12-01 整改轮）：值域三档由内核校验；409＝轮次运行中可切换。 */
     setPermissionMode: (input: { sessionId: string; permission_mode: "default" | "accept_edits" | "bypass" }) =>
       ipcRenderer.invoke("chat:setPermissionMode", input),
-    /** 后台官方 SSE：响应头后返回 {ok, stream_id}。 */
+    /** 后台官方 SSE：登记代际后立即返回 {ok, stream_id, generation}，上游后台建立。 */
     open: (input: { session_id: string; agent_id: string; after?: string | null }) =>
       ipcRenderer.invoke("chat:open", input),
-    /** 登记 attach：冲刷代际缓冲。 */
+    /** 登记 attach：冲刷代际缓冲；代际已取消/作废返回 not_subscribed。 */
     attachReady: (streamId: string) => ipcRenderer.invoke("chat:attachReady", streamId),
-    close: (input: { sessionId: string }) =>
+    /** 显式取消：会话 ID＋代际双匹配；返回 not_loaded/not_subscribed/cancelled。 */
+    close: (input: { session_id: string; stream_id: string }) =>
       ipcRenderer.invoke("chat:close", input),
     // 外链白名单（Task 9 形制；注册位迁入 main/chat.ts，仅 http/https/mailto）
     openExternal: (url: string) => ipcRenderer.invoke("chat:openExternal", url),

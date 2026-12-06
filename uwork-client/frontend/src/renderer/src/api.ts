@@ -359,11 +359,14 @@ interface UworkBridge {
   // T12 已收敛：prepareDraft/ensureSession/modelConfig 与旧 (sessionId,event) onEvent 删除；
   // open/close/history/send/setModel 只留新形状；Task 10 新面收敛为必选（ADR-022 消费方自持）。
   chat: {
-    /** 后台官方 SSE：响应头后返回 {ok, stream_id}。 */
+    /** 后台官方 SSE：登记代际后立即返回 {ok, stream_id, generation}，上游后台建立。 */
     open: (input: {
       session_id: string; agent_id: string; after?: string | null;
-    }) => Promise<{ ok: boolean; stream_id?: string }>;
-    close: (input: { sessionId: string }) => Promise<{ ok: boolean }>;
+    }) => Promise<{ ok: boolean; stream_id?: string; generation?: number }>;
+    /** 显式取消：会话 ID＋代际双匹配；返回 not_loaded/not_subscribed/cancelled。 */
+    close: (input: {
+      session_id: string; stream_id: string;
+    }) => Promise<{ ok: boolean; result?: "not_loaded" | "not_subscribed" | "cancelled" }>;
     history: (input: {
       sessionId: string; before?: string; limit?: number;
     }) => Promise<AuthCallResult>;
@@ -419,7 +422,7 @@ interface UworkBridge {
       ownerId: string,
     ) => Promise<AuthCallResult>;
     /** attach 登记：冲刷该代际在 open 与 attachReady 之间的缓冲事件。 */
-    attachReady: (streamId: string) => Promise<{ ok: boolean; count?: number }>;
+    attachReady: (streamId: string) => Promise<{ ok: boolean; count?: number; result?: string }>;
     /** 安全事件订阅：投影后的 StreamEnvelope（stream_id/seq/event_id，§6.3）。 */
     onStream: (listener: (envelope: StreamEnvelope) => void) => () => void;
   };

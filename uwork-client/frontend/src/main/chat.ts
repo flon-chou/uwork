@@ -14,13 +14,17 @@ import { composeSidebar } from "./chat-sidebar";
 import {
   createAttachBuffer,
   createChatEnvelope,
-  newStreamId,
   parseEventStream,
   type StreamEnvelope,
   type StreamEvent,
 } from "./chat-stream";
 import { createProjectionState, projectRendererEvent, type ProjectionState } from "./chat-event-projection";
 import { projectHistoryForRenderer, projectSnapshotForRenderer } from "./chat-snapshot";
+import {
+  chatSubscriptionRegistry,
+  type CancelReason,
+  type SubscriptionEntry,
+} from "./chat-subscriptions";
 // 外链白名单实现留在附件域（Task 9 落点）；chat:openExternal 注册自本文件发出
 import { openExternalUrl } from "./attachments";
 
@@ -30,14 +34,10 @@ export interface ChatRuntime {
   ticket: (accountId: string) => string;
 }
 
-interface StreamState {
-  controller: AbortController;
-  streamId: string;
-  sessionId: string;
-  windowId: number | null;
+interface StreamRuntime {
+  entry: SubscriptionEntry;
   projection: ProjectionState;
   seq: number;
-  sawReplyEnd: boolean;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -165,131 +165,204 @@ export function registerChatIpc(
 ): void {
   const kernelFetch = createKernelFetch(runtime);
 
-  // —— SSE 代际 relay ——
+  // —— SSE 代际 relay（注册表见 chat-subscriptions；generation 即 stream_id）——
 
-  const streams = new Map<string, StreamState>();
   const attachBuffer = createAttachBuffer({
     onOverflow: (overflow) => {
       transportFail(overflow.streamId, "attach 缓冲溢出");
     },
   });
+  const runtimes = new Map<string, StreamRuntime>();
+  let registryAccount: string | null = null;
 
-  function emit(state: StreamState, event: StreamEvent): void {
-    const win = getWindow(state.windowId) ?? resolveWindow();
-    if (win === null) return;
-    state.seq += 1;
-    const envelope: StreamEnvelope = createChatEnvelope(state.sessionId, state.streamId, state.seq, event);
-    if (attachBuffer.accept(envelope)) {
-      win.webContents.send("chat:event", envelope);
+  /** 账号切换/登出后清空订阅与游标（registry 按账号隔离的边界）。 */
+  function syncAccount(): void {
+    const account = runtime.activeAccountId();
+    if (account !== registryAccount) {
+      chatSubscriptionRegistry.clearAccountState();
+      registryAccount = account;
     }
   }
 
-  /** 非主动断线/溢出：丢弃代际并给 renderer 安全 TRANSPORT_ERROR（触发 snapshot 重连）。 */
-  function transportFail(streamId: string, message: string): void {
-    const state = streams.get(streamId);
-    if (state === undefined) return;
-    streams.delete(streamId);
+  function runtimeOf(streamId: string): StreamRuntime | null {
+    return runtimes.get(streamId) ?? null;
+  }
+
+  function windowOf(entry: SubscriptionEntry): BrowserWindow | null {
+    const win = getWindow(entry.windowId) ?? resolveWindow();
+    return win !== null && !win.isDestroyed() ? win : null;
+  }
+
+  function cleanupRuntime(streamId: string): void {
     attachBuffer.discard(streamId);
-    state.controller.abort();
-    const win = getWindow(state.windowId) ?? resolveWindow();
-    if (win !== null) {
-      state.seq += 1;
-      win.webContents.send("chat:event", createChatEnvelope(
-        state.sessionId, streamId, state.seq, { type: "TRANSPORT_ERROR", message },
-      ));
-    }
+    runtimes.delete(streamId);
   }
 
-  function closeStream(streamId: string): void {
-    const state = streams.get(streamId);
-    if (state === undefined) return;
-    streams.delete(streamId);
-    attachBuffer.discard(streamId); // abort/close 丢弃旧代际
-    state.controller.abort(); // 主动 abort：静默，无 TRANSPORT_ERROR
+  /** 归并事件：attach 前入缓冲，attach 后直通；旧代际不再投递。 */
+  function emitEvent(entry: SubscriptionEntry, event: StreamEvent): void {
+    const runtime = runtimeOf(entry.streamId);
+    if (runtime === null) return;
+    const win = windowOf(entry);
+    if (win === null) return;
+    runtime.seq += 1;
+    const envelope: StreamEnvelope = createChatEnvelope(
+      entry.sessionId, entry.streamId, runtime.seq, event,
+    );
+    if (attachBuffer.accept(envelope)) win.webContents.send("chat:event", envelope);
   }
 
-  async function consumeStream(state: StreamState, body: ReadableStream<Uint8Array>): Promise<void> {
-    try {
-      await parseEventStream(body, {
-        onEvent: (event) => {
-          if (event.type === "REPLY_END") state.sawReplyEnd = true;
-          if (event.type === "TRANSPORT_ERROR") {
-            transportFail(state.streamId, typeof event.message === "string" ? event.message : "流事件解析失败");
-            return;
-          }
-          for (const safe of projectRendererEvent(event, state.projection)) emit(state, safe);
+  /** 控制事件（作废）：不经 attach 缓冲，直接投递，供渲染层先于代际门处理。 */
+  function emitControl(entry: SubscriptionEntry, event: StreamEvent): void {
+    const runtime = runtimeOf(entry.streamId);
+    const seq = (runtime?.seq ?? 0) + 1;
+    if (runtime !== null) runtime.seq = seq;
+    const win = windowOf(entry);
+    if (win === null) return;
+    win.webContents.send("chat:event", createChatEnvelope(
+      entry.sessionId, entry.streamId, seq, event,
+    ));
+  }
+
+  /** 作废/全量取消：发 CHAT_STREAM_SUPERSEDED 后清运行时（窗口销毁只清不发）。 */
+  function notifier(entry: SubscriptionEntry, reason: CancelReason): void {
+    if (reason !== "window") {
+      emitControl(entry, {
+        type: "CHAT_STREAM_SUPERSEDED",
+        value: {
+          session_id: entry.sessionId,
+          stream_id: entry.streamId,
+          generation: entry.generation,
+          reason,
         },
       });
-      // 流结束：非主动断线且未见 REPLY_END → 安全 TRANSPORT_ERROR；主动 abort 静默
-      if (!state.controller.signal.aborted && !state.sawReplyEnd) {
-        transportFail(state.streamId, "连接中断");
-      } else {
-        streams.delete(state.streamId);
-      }
-    } catch {
-      if (!state.controller.signal.aborted) transportFail(state.streamId, "连接中断");
-      else streams.delete(state.streamId);
     }
+    cleanupRuntime(entry.streamId);
+  }
+  chatSubscriptionRegistry.setCancelListener(notifier);
+
+  /** 非主动断线/溢出：给 renderer 安全 TRANSPORT_ERROR 后回收代际（触发 snapshot 重连）。 */
+  function transportFail(streamId: string, message: string): void {
+    const entry = chatSubscriptionRegistry.currentEntry(streamId);
+    if (entry === null) {
+      cleanupRuntime(streamId);
+      return;
+    }
+    // 直接投递（不入 attach 缓冲）：缓冲溢出时经 buffer.accept 会递归触发溢出。
+    emitControl(entry, { type: "TRANSPORT_ERROR", message });
+    chatSubscriptionRegistry.drop(streamId);
+    cleanupRuntime(streamId);
   }
 
-  ipcMain.handle("chat:open", async (_e, input: unknown) => {
-    const win = resolveWindow();
-    if (win === null) return { ok: false };
-    const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
-    const sessionId = readString(source, "session_id", "sessionId");
-    const agentId = readString(source, "agent_id", "agentId");
-    if (sessionId === undefined || agentId === undefined) return { ok: false };
-    const after = typeof source.after === "string" || source.after === null ? source.after : null;
-    // 同会话旧代际先关闭丢弃
-    const previous = attachBuffer.currentOf(sessionId);
-    if (previous !== null) closeStream(previous);
-    const streamId = newStreamId();
-    const controller = new AbortController();
-    const state: StreamState = {
-      controller, streamId, sessionId, windowId: win.id,
-      projection: createProjectionState(), seq: 0, sawReplyEnd: false,
-    };
-    streams.set(streamId, state);
-    attachBuffer.open(streamId, sessionId);
+  async function establish(
+    entry: SubscriptionEntry, agentId: string, after: string | null,
+  ): Promise<void> {
     const query = new URLSearchParams({ agent_id: agentId });
     if (after !== null) query.set("after", after);
     let response: Response;
     try {
       response = await kernelFetch(
-        `/sessions/${encodeURIComponent(sessionId)}/stream?${query}`,
-        { signal: controller.signal },
+        `/sessions/${encodeURIComponent(entry.sessionId)}/stream?${query}`,
+        { signal: entry.controller.signal },
       );
     } catch {
-      closeStream(streamId);
-      return { ok: false };
+      if (!chatSubscriptionRegistry.isCurrent(entry.streamId)) return; // 取消/作废：静默
+      transportFail(entry.streamId, "连接中断");
+      return;
+    }
+    // 乱序/放弃：响应到达时已不是当前代际，丢弃且不动新代际。
+    if (!chatSubscriptionRegistry.isCurrent(entry.streamId)) {
+      entry.controller.abort();
+      return;
     }
     if (!response.ok || response.body === null) {
-      closeStream(streamId);
-      return { ok: false };
+      transportFail(entry.streamId, "连接中断");
+      return;
     }
-    void consumeStream(state, response.body); // 响应头后返回，正文后台消费
-    return { ok: true, stream_id: streamId };
+    if (!chatSubscriptionRegistry.activate(entry.streamId)) {
+      entry.controller.abort();
+      return;
+    }
+    void consumeStream(entry, response.body);
+  }
+
+  async function consumeStream(
+    entry: SubscriptionEntry, body: ReadableStream<Uint8Array>,
+  ): Promise<void> {
+    const runtime = runtimeOf(entry.streamId);
+    if (runtime === null) return;
+    try {
+      await parseEventStream(body, {
+        onEvent: (event) => {
+          if (!chatSubscriptionRegistry.isCurrent(entry.streamId)) return;
+          if (event.type === "TRANSPORT_ERROR") {
+            transportFail(entry.streamId, typeof event.message === "string" ? event.message : "流事件解析失败");
+            return;
+          }
+          for (const safe of projectRendererEvent(event, runtime.projection)) emitEvent(entry, safe);
+        },
+      });
+      // 上游流结束：主动 abort（显式取消/作废）静默，其余一律按意外终止处理——
+      // 已收 REPLY_END 也不代表订阅寿命结束（官方流跨轮保持），必须重连续订。
+      if (!entry.controller.signal.aborted) transportFail(entry.streamId, "连接中断");
+      else cleanupRuntime(entry.streamId);
+    } catch {
+      if (!entry.controller.signal.aborted) transportFail(entry.streamId, "连接中断");
+      else cleanupRuntime(entry.streamId);
+    }
+  }
+
+  ipcMain.handle("chat:open", (_e, input: unknown) => {
+    syncAccount();
+    if (runtime.activeAccountId() === null) return { ok: false, reason: "unauthorized" };
+    const win = resolveWindow();
+    if (win === null) return { ok: false };
+    const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
+    const sessionId = readString(source, "session_id");
+    const agentId = readString(source, "agent_id");
+    if (sessionId === undefined || agentId === undefined) return { ok: false };
+    const after = typeof source.after === "string" || source.after === null ? source.after : null;
+    const opened = chatSubscriptionRegistry.open(sessionId, win.id);
+    if (opened.existing) {
+      return {
+        ok: true, stream_id: opened.entry.streamId,
+        generation: opened.entry.generation, existing: true,
+      };
+    }
+    runtimes.set(opened.entry.streamId, {
+      entry: opened.entry,
+      projection: createProjectionState(),
+      seq: 0,
+    });
+    attachBuffer.open(opened.entry.streamId, sessionId);
+    void establish(opened.entry, agentId, after); // 立即返回代际，上游后台建立
+    return {
+      ok: true, stream_id: opened.entry.streamId,
+      generation: opened.entry.generation, existing: false,
+    };
   });
 
   ipcMain.handle("chat:attachReady", (_e, streamId: unknown) => {
-    if (typeof streamId !== "string") return { ok: false };
+    if (typeof streamId !== "string") return { ok: false, result: "not_subscribed" };
+    const entry = chatSubscriptionRegistry.currentEntry(streamId);
+    if (entry === null) return { ok: false, result: "not_subscribed" };
+    chatSubscriptionRegistry.attach(streamId);
     const flushed = attachBuffer.attach(streamId);
-    const state = streams.get(streamId);
-    const win = getWindow(state?.windowId) ?? resolveWindow();
+    const win = windowOf(entry);
     if (win !== null) for (const envelope of flushed) win.webContents.send("chat:event", envelope);
     return { ok: true, count: flushed.length };
   });
 
   ipcMain.handle("chat:close", (_e, input: unknown) => {
-    const source = typeof input === "object" && input !== null
-      ? input as Record<string, unknown>
-      : {};
-    const sessionId = typeof input === "string" ? input : readString(source, "session_id", "sessionId");
-    if (sessionId !== undefined) {
-      const streamId = attachBuffer.currentOf(sessionId);
-      if (streamId !== null) closeStream(streamId);
+    syncAccount();
+    const record = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
+    const sessionId = readString(record, "session_id");
+    const streamId = readString(record, "stream_id");
+    if (sessionId === undefined || streamId === undefined) {
+      return { ok: false, result: "not_subscribed" };
     }
-    return { ok: true };
+    const outcome = chatSubscriptionRegistry.close(sessionId, streamId);
+    if (outcome.entry !== null) cleanupRuntime(outcome.entry.streamId);
+    return { ok: true, result: outcome.result };
   });
 
   // —— 内核产品端点代理 ——
@@ -313,6 +386,7 @@ export function registerChatIpc(
   });
 
   ipcMain.handle("chat:snapshot", async (_e, sessionId: unknown) => {
+    syncAccount();
     if (runtime.activeAccountId() === null) return unauthorized;
     if (typeof sessionId !== "string" || sessionId === "") {
       return { status: 422, body: { detail: "缺少 sessionId" } };
@@ -321,7 +395,17 @@ export function registerChatIpc(
       const response = await kernelFetch(`/v1/chat/${encodeURIComponent(sessionId)}/snapshot`);
       const body = await readJson(response);
       if (response.status !== 200) return { status: response.status, body }; // 错误不投影不回落
-      return { status: 200, body: projectSnapshotForRenderer(body) };
+      const cursor = body.event_cursor;
+      // 先取旧 last_known_cursor 放进响应，再把本次最新事件游标记为新的最后已知；
+      // 渲染层用旧值做三分支选择（§11.17.5）。
+      const lastKnown = chatSubscriptionRegistry.noteSnapshot(
+        sessionId,
+        typeof cursor === "string" || cursor === null ? cursor : undefined,
+      );
+      return {
+        status: 200,
+        body: projectSnapshotForRenderer({ ...body, last_known_cursor: lastKnown }),
+      };
     } catch (error) {
       return { status: 503, body: { detail: String(error) } };
     }

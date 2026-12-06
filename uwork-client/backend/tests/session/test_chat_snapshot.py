@@ -255,6 +255,8 @@ async def test_snapshot_aggregates_history_status_round_attachments_model(
     assert snapshot["session_id"] == SESSION and snapshot["agent_id"] == "agent-1"
     assert [m["id"] for m in snapshot["messages"]] == ["msg-1", "reply-9"]
     assert snapshot["event_cursor"] == "cursor-2"
+    # 进行中轮起点游标由同快照最新事件游标派生（checkpoint 轮内未推进）。
+    assert snapshot["round_start_cursor"] == "cursor-2"
     assert snapshot["status"] == "running"
     assert snapshot["model_id"] == "qwen-flash"
     assert snapshot["permission_mode"] == "accept_edits"
@@ -265,6 +267,18 @@ async def test_snapshot_aggregates_history_status_round_attachments_model(
     assert round_view["reply_id"] == "reply-9"
     assert round_view["state"] == "running"
     assert round_view["billable"] is False and round_view["batch_state"] == "no"
+
+
+async def test_snapshot_round_start_cursor_null_without_current_round(
+    tmp_path: Path,
+) -> None:
+    official = StubOfficial()
+    official.add_user(CMID, "msg-1")
+    official.add_assistant("reply-9")
+    snapshot = await _snapshot_service(tmp_path, official).snapshot(SESSION)
+    assert snapshot["current_round"] is None
+    assert snapshot["event_cursor"] == "cursor-2"
+    assert snapshot["round_start_cursor"] is None
 
 
 async def test_snapshot_repairs_stale_parked_without_unresolved_round(

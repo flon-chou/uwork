@@ -4,7 +4,7 @@
 // Task 12 补移交缺口（chat.ts IPC 层直测三分支）：4MiB 字节上限溢出广播、
 // consumeStream 主动 abort 静默、非主动断线 TRANSPORT_ERROR 广播。
 
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
@@ -31,6 +31,7 @@ vi.mock("../auth", () => ({
 }));
 
 import { registerChatIpc } from "../chat";
+import { cancelAllChatSubscriptions, cancelChatSubscriptionsForWindow, chatSubscriptionRegistry } from "../chat-subscriptions";
 import {
   computeEventId,
   createAttachBuffer,
@@ -85,6 +86,19 @@ function controlledStream() {
 
 function flushMicrotasks(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+async function waitForRequests(count: number): Promise<void> {
+  for (let i = 0; i < 50 && mocks.request.mock.calls.length < count; i += 1) {
+    await flushMicrotasks();
+  }
+}
+
+function jsonResponse(body: Record<string, unknown>): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
 }
 
 function envelope(streamId: string, seq: number, type: string): StreamEnvelope {
@@ -186,7 +200,192 @@ describe("parseEventStream：心跳与断线语义", () => {
 
 // —— Task 12 补移交缺口：chat.ts IPC 层三分支直测（T11 报告移交项）——
 
-describe("chat IPC relay：缓冲上限/断线/abort 三分支", () => {
+beforeEach(() => {
+  mocks.handlers.clear();
+  mocks.request.mockReset();
+  mocks.sent = [];
+  mocks.destroyed = false;
+  fakeWindowRef.current = null;
+  chatSubscriptionRegistry.reset();
+});
+
+describe("chat IPC relay：代际、显式取消与意外终止", () => {
+  it("chat:open 立即返回代际，上游后台建立；attachReady 后事件直通", async () => {
+    installWindow();
+    const stream = controlledStream();
+    mocks.request.mockResolvedValue(new Response(stream.body, { status: 200 }));
+    registerChatIpc(() => fakeWindowRef.current as never);
+
+    const opened = await invoke("chat:open", { session_id: "sess-1", agent_id: "agent-1", after: null });
+    expect(opened).toMatchObject({ ok: true, stream_id: "1", generation: 1, existing: false });
+    await waitForRequests(1); // 上游建立已发起
+    await invoke("chat:attachReady", "1");
+
+    stream.push(sseFrame({ type: "REPLY_START", reply_id: "r-1" }));
+    await flushMicrotasks();
+    const envelopes = rendererEnvelopes();
+    expect(envelopes).toHaveLength(1);
+    expect(envelopes[0]).toMatchObject({ stream_id: "1", seq: 1, session_id: "sess-1" });
+  });
+
+  it("同会话重复 open 幂等：返回既有 stream_id，不新建代际、不重复建立", async () => {
+    installWindow();
+    const stream = controlledStream();
+    mocks.request.mockResolvedValue(new Response(stream.body, { status: 200 }));
+    registerChatIpc(() => fakeWindowRef.current as never);
+
+    const first = await invoke("chat:open", { session_id: "sess-1", agent_id: "agent-1", after: null });
+    const second = await invoke("chat:open", { session_id: "sess-1", agent_id: "agent-1", after: null });
+    expect(second).toMatchObject({ ok: true, stream_id: first.stream_id, generation: 1, existing: true });
+    await waitForRequests(1);
+    expect(mocks.request).toHaveBeenCalledTimes(1);
+  });
+
+  it("显式取消三语义与身份校验：错误代际不动活跃订阅", async () => {
+    installWindow();
+    const stream = controlledStream();
+    mocks.request.mockResolvedValue(new Response(stream.body, { status: 200 }));
+    registerChatIpc(() => fakeWindowRef.current as never);
+
+    expect((await invoke("chat:close", { session_id: "never", stream_id: "1" })).result).toBe("not_loaded");
+    const opened = await invoke("chat:open", { session_id: "sess-1", agent_id: "agent-1", after: null });
+    const streamId = String(opened.stream_id);
+    await invoke("chat:attachReady", streamId);
+
+    const wrong = await invoke("chat:close", { session_id: "sess-1", stream_id: "999" });
+    expect(wrong.result).toBe("not_subscribed");
+    stream.push(sseFrame({ type: "REPLY_START", reply_id: "r-1" }));
+    await flushMicrotasks();
+    expect(rendererEnvelopes()).toHaveLength(1); // 活跃订阅未被误关
+
+    const closed = await invoke("chat:close", { session_id: "sess-1", stream_id: streamId });
+    expect(closed.result).toBe("cancelled");
+    const again = await invoke("chat:close", { session_id: "sess-1", stream_id: streamId });
+    expect(again.result).toBe("cancelled");
+    stream.push(sseFrame({ type: "TEXT_BLOCK_DELTA", reply_id: "r-1", block_id: "b-1", delta: "late" }));
+    await flushMicrotasks();
+    expect(rendererEnvelopes()).toHaveLength(1);
+  });
+
+  it("建立被放弃：close 先于上游响应，abort 并清理，无 TRANSPORT_ERROR、无残留代际", async () => {
+    installWindow();
+    let resolveRequest!: (response: Response) => void;
+    mocks.request.mockImplementation(() => new Promise<Response>((resolve) => { resolveRequest = resolve; }));
+    registerChatIpc(() => fakeWindowRef.current as never);
+
+    const opened = await invoke("chat:open", { session_id: "sess-1", agent_id: "agent-1", after: null });
+    await waitForRequests(1);
+    const closed = await invoke("chat:close", { session_id: "sess-1", stream_id: String(opened.stream_id) });
+    expect(closed.result).toBe("cancelled");
+
+    const stream = controlledStream();
+    resolveRequest(new Response(stream.body, { status: 200 }));
+    await flushMicrotasks();
+    expect(rendererEnvelopes()).toHaveLength(0); // 放弃路径静默
+
+    const reopened = await invoke("chat:open", { session_id: "sess-1", agent_id: "agent-1", after: null });
+    expect(reopened).toMatchObject({ ok: true, stream_id: "2", generation: 2, existing: false });
+  });
+
+  it("乱序建立：旧代际响应迟到不激活，只有当前代际可 active", async () => {
+    installWindow();
+    const pending: Array<(response: Response) => void> = [];
+    mocks.request.mockImplementation(() => new Promise<Response>((resolve) => { pending.push(resolve); }));
+    registerChatIpc(() => fakeWindowRef.current as never);
+
+    const first = await invoke("chat:open", { session_id: "sess-1", agent_id: "agent-1", after: null });
+    await invoke("chat:close", { session_id: "sess-1", stream_id: String(first.stream_id) });
+    const second = await invoke("chat:open", { session_id: "sess-1", agent_id: "agent-1", after: null });
+    await waitForRequests(2);
+
+    const oldStream = controlledStream();
+    pending[0](new Response(oldStream.body, { status: 200 })); // 旧响应迟到
+    const newStream = controlledStream();
+    pending[1](new Response(newStream.body, { status: 200 }));
+    await flushMicrotasks();
+    await invoke("chat:attachReady", String(second.stream_id));
+
+    newStream.push(sseFrame({ type: "REPLY_START", reply_id: "r-2" }));
+    oldStream.push(sseFrame({ type: "REPLY_START", reply_id: "r-1" }));
+    await flushMicrotasks();
+    const envelopes = rendererEnvelopes();
+    expect(envelopes).toHaveLength(1);
+    expect(envelopes[0]).toMatchObject({ stream_id: String(second.stream_id), seq: 1 });
+    expect(envelopes[0]?.session_id).toBe("sess-1");
+  });
+
+  it("新焦点会话顶替旧会话：旧代际收到 CHAT_STREAM_SUPERSEDED(replaced) 且不再投递", async () => {
+    installWindow();
+    const streamA = controlledStream();
+    const streamB = controlledStream();
+    mocks.request
+      .mockResolvedValueOnce(new Response(streamA.body, { status: 200 }))
+      .mockResolvedValueOnce(new Response(streamB.body, { status: 200 }));
+    registerChatIpc(() => fakeWindowRef.current as never);
+
+    const first = await invoke("chat:open", { session_id: "sess-a", agent_id: "agent-1", after: null });
+    await invoke("chat:attachReady", String(first.stream_id));
+    const second = await invoke("chat:open", { session_id: "sess-b", agent_id: "agent-1", after: null });
+    await waitForRequests(2);
+    await invoke("chat:attachReady", String(second.stream_id));
+
+    const superseded = rendererEnvelopes().find(
+      (envelope) => envelope.event.type === "CHAT_STREAM_SUPERSEDED",
+    );
+    expect(superseded).toMatchObject({ stream_id: String(first.stream_id), session_id: "sess-a" });
+    expect(superseded?.event.value).toMatchObject({
+      session_id: "sess-a", stream_id: String(first.stream_id), generation: 1, reason: "replaced",
+    });
+
+    streamA.push(sseFrame({ type: "REPLY_START", reply_id: "r-a" }));
+    await flushMicrotasks();
+    expect(rendererEnvelopes().filter((envelope) => envelope.stream_id === String(first.stream_id))).toHaveLength(1);
+  });
+
+  it("快照写游标：返回旧 last_known_cursor 并保留 round_start_cursor", async () => {
+    installWindow();
+    mocks.request.mockResolvedValue(jsonResponse({
+      session_id: "sess-1", agent_id: "agent-1", editing: false, messages: [],
+      event_cursor: "c1", round_start_cursor: "c1",
+    }));
+    registerChatIpc(() => fakeWindowRef.current as never);
+
+    const first = await invoke("chat:snapshot", "sess-1");
+    expect(first.status).toBe(200);
+    expect(first.body).toMatchObject({ event_cursor: "c1", round_start_cursor: "c1", last_known_cursor: null });
+
+    mocks.request.mockResolvedValue(jsonResponse({
+      session_id: "sess-1", agent_id: "agent-1", editing: false, messages: [],
+      event_cursor: "c2", round_start_cursor: "c1",
+    }));
+    const second = await invoke("chat:snapshot", "sess-1");
+    expect(second.body).toMatchObject({ event_cursor: "c2", round_start_cursor: "c1", last_known_cursor: "c1" });
+  });
+
+  it("登出全量取消：发 SUPERSEDED(cancelled) 并清空；窗口销毁静默清理", async () => {
+    installWindow();
+    const stream = controlledStream();
+    mocks.request.mockResolvedValue(new Response(stream.body, { status: 200 }));
+    registerChatIpc(() => fakeWindowRef.current as never);
+
+    const opened = await invoke("chat:open", { session_id: "sess-1", agent_id: "agent-1", after: null });
+    await invoke("chat:attachReady", String(opened.stream_id));
+    cancelAllChatSubscriptions();
+    const cancelled = rendererEnvelopes().find(
+      (envelope) => envelope.event.type === "CHAT_STREAM_SUPERSEDED",
+    );
+    expect(cancelled?.event.value).toMatchObject({ reason: "cancelled" });
+
+    mocks.request.mockResolvedValue(new Response(controlledStream().body, { status: 200 }));
+    const reopened = await invoke("chat:open", { session_id: "sess-1", agent_id: "agent-1", after: null });
+    mocks.sent = [];
+    cancelChatSubscriptionsForWindow(mocks.windowId);
+    expect(rendererEnvelopes()).toHaveLength(0); // 窗口销毁不再发事件
+    expect((await invoke("chat:close", {
+      session_id: "sess-1", stream_id: String(reopened.stream_id),
+    })).result).toBe("cancelled");
+  });
+
   it("attach 前 4MiB 字节上限溢出：广播 TRANSPORT_ERROR 且后续事件不再投递", async () => {
     installWindow();
     const stream = controlledStream();
@@ -194,8 +393,8 @@ describe("chat IPC relay：缓冲上限/断线/abort 三分支", () => {
     registerChatIpc(() => fakeWindowRef.current as never);
     const opened = await invoke("chat:open", { session_id: "sess-1", agent_id: "agent-1", after: null });
     expect(opened).toMatchObject({ ok: true });
+    await waitForRequests(1);
 
-    // 三段 ~1.6MiB delta：第三段使缓冲字节数越过 4MiB → 溢出 → transportFail
     const chunk = "x".repeat(1.6 * 1024 * 1024);
     for (let seq = 1; seq <= 3; seq += 1) {
       stream.push(sseFrame({ type: "TEXT_BLOCK_DELTA", reply_id: "r-1", block_id: "b-1", delta: chunk }));
@@ -205,7 +404,6 @@ describe("chat IPC relay：缓冲上限/断线/abort 三分支", () => {
     expect(envelopes).toHaveLength(1); // 溢出前不投递（未 attach），只有 TRANSPORT_ERROR
     expect(envelopes[0]?.event.type).toBe("TRANSPORT_ERROR");
 
-    // 溢出后代际已丢弃：续推帧与正常收尾均无新投递
     stream.push(sseFrame({ type: "TEXT_BLOCK_DELTA", reply_id: "r-1", block_id: "b-1", delta: "late" }));
     stream.end();
     await flushMicrotasks();
@@ -219,6 +417,7 @@ describe("chat IPC relay：缓冲上限/断线/abort 三分支", () => {
     registerChatIpc(() => fakeWindowRef.current as never);
     const opened = await invoke("chat:open", { session_id: "sess-2", agent_id: "agent-1", after: null });
     const streamId = String(opened.stream_id);
+    await waitForRequests(1);
     await invoke("chat:attachReady", streamId);
 
     stream.push(sseFrame({ type: "REPLY_START", reply_id: "r-9" }));
@@ -228,7 +427,7 @@ describe("chat IPC relay：缓冲上限/断线/abort 三分支", () => {
     expect(envelopes[0]).toMatchObject({ stream_id: streamId, seq: 1, session_id: "sess-2" });
     expect(envelopes[0]?.event.type).toBe("REPLY_START");
 
-    await invoke("chat:close", { sessionId: "sess-2" }); // 主动 abort
+    await invoke("chat:close", { session_id: "sess-2", stream_id: streamId });
     stream.push(sseFrame({ type: "TEXT_BLOCK_DELTA", reply_id: "r-9", block_id: "b-9", delta: "迟到帧" }));
     stream.end();
     await flushMicrotasks();
@@ -237,26 +436,26 @@ describe("chat IPC relay：缓冲上限/断线/abort 三分支", () => {
     expect(envelopes.some((envelope) => envelope.event.type === "TRANSPORT_ERROR")).toBe(false);
   });
 
-  it("非主动断线（流收尾未见 REPLY_END）：广播 TRANSPORT_ERROR，重开得新代际", async () => {
+  it("非主动断线：广播 TRANSPORT_ERROR，重开得新代际（已收 REPLY_END 同样重连）", async () => {
     installWindow();
     const stream = controlledStream();
     mocks.request.mockResolvedValue(new Response(stream.body, { status: 200 }));
     registerChatIpc(() => fakeWindowRef.current as never);
     const first = await invoke("chat:open", { session_id: "sess-3", agent_id: "agent-1", after: null });
+    await waitForRequests(1);
     await invoke("chat:attachReady", String(first.stream_id));
-    stream.push(sseFrame({ type: "TEXT_BLOCK_START", reply_id: "r-3", block_id: "b-3" }));
+    stream.push(sseFrame({ type: "REPLY_END", reply_id: "r-3", finished_reason: "completed" }));
     await flushMicrotasks();
 
-    stream.end(); // 内核侧连接中断：非主动、无 REPLY_END
+    stream.end(); // 流结束：订阅寿命结束，不是正常收尾
     await flushMicrotasks();
     const envelopes = rendererEnvelopes();
     expect(envelopes).toHaveLength(2);
     expect(envelopes[1]?.event.type).toBe("TRANSPORT_ERROR");
-    expect(envelopes[1]?.seq).toBe(2); // 同代际内单调递增
+    expect(envelopes[1]?.seq).toBe(2);
     expect(String(envelopes[1]?.event.message ?? "")).toContain("连接中断");
 
-    // 代际已回收：同会话重开得到新 stream_id
     const second = await invoke("chat:open", { session_id: "sess-3", agent_id: "agent-1", after: null });
-    expect(String(second.stream_id)).not.toBe(String(first.stream_id));
+    expect(second.stream_id).toBe("2");
   });
 });

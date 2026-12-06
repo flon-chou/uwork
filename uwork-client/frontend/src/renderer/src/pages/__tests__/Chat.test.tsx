@@ -180,6 +180,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   resetDraftMemory();
   authStore.set(null);
   vi.unstubAllGlobals();
@@ -217,7 +218,7 @@ describe("Chat 会话工作台（新桥）", () => {
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     await waitFor(() => expect(stub.chat.snapshot).toHaveBeenCalledWith("s-chat-1"));
     await waitFor(() => expect(stub.chat.open).toHaveBeenCalledWith(
-      expect.objectContaining({ session_id: "s-chat-1", agent_id: "agent-1", after: "cursor-1" }),
+      expect.objectContaining({ session_id: "s-chat-1", agent_id: "agent-1", after: null }),
     ));
     expect(await screen.findByText("历史回答正文")).toBeInTheDocument();
     expect(stub.chat.attachReady).toHaveBeenCalledWith("st-1");
@@ -894,8 +895,40 @@ describe("Chat 会话工作台（新桥）", () => {
     await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
     // 侧栏「新会话」＝导航回 /chat；ChatWorkspace 收起会话（pending 守卫在 hook 内）
     fireEvent.click(screen.getByRole("button", { name: "去新会话" }));
-    await waitFor(() => expect(stub.chat.close).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "s-chat-1" })));
+    await waitFor(() => expect(stub.chat.close).toHaveBeenCalledWith(expect.objectContaining({ session_id: "s-chat-1", stream_id: "st-1" })));
     expect(await screen.findByLabelText("新会话空态")).toBeInTheDocument();
+  });
+
+  it("离线态任务监控重试：走手动重连恢复 live 流", async () => {
+    vi.useFakeTimers();
+    const stub = stubChat({ snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT) });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    for (let i = 0; i < 20 && stub.chat.open.mock.calls.length === 0; i += 1) {
+      await act(async () => { await Promise.resolve(); });
+    }
+    expect(stub.chat.open).toHaveBeenCalled();
+
+    stub.chat.open.mockResolvedValue({ ok: false });
+    act(() => {
+      stub.emit(envelope("s-chat-1", "st-1", 1, {
+        type: "TRANSPORT_ERROR", message: "连接中断",
+      }));
+    });
+    for (const delay of [1000, 2000, 5000, 30000, 30000]) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(delay); });
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByText("监控读取失败，已有内容保留")).toBeInTheDocument();
+
+    stub.chat.open.mockResolvedValue({ ok: true, stream_id: "st-9" });
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    for (let i = 0; i < 20; i += 1) {
+      await act(async () => { await Promise.resolve(); });
+    }
+    expect(stub.chat.open).toHaveBeenLastCalledWith(
+      expect.objectContaining({ session_id: "s-chat-1" }),
+    );
+    expect(screen.queryByText("监控读取失败，已有内容保留")).toBeNull();
   });
 });
 

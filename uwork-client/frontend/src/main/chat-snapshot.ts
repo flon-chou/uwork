@@ -56,6 +56,10 @@ export interface SafeSnapshot {
   editing: boolean;
   active_edit: Record<string, unknown> | null;
   event_cursor?: unknown;
+  /** 进行中轮起点游标（内核 §8.17.2；无进行中轮为 null）。 */
+  round_start_cursor?: unknown;
+  /** 主进程记录的最后已知事件游标（本次快照写入前值，§11.17.5）。 */
+  last_known_cursor?: unknown;
   model_id?: string | null;
   /** 官方会话权限档回显（2026-12-01 整改轮）：值域三档；官方缺形时 null。 */
   permission_mode?: string | null;
@@ -394,6 +398,8 @@ export function projectSnapshotForRenderer(raw: unknown): SafeSnapshot {
     attachments,
   };
   if (source.event_cursor !== undefined) safe.event_cursor = source.event_cursor;
+  if (source.round_start_cursor !== undefined) safe.round_start_cursor = source.round_start_cursor;
+  if (source.last_known_cursor !== undefined) safe.last_known_cursor = source.last_known_cursor;
   if (typeof source.model_id === "string" || source.model_id === null) safe.model_id = source.model_id;
   if (typeof source.permission_mode === "string" || source.permission_mode === null) safe.permission_mode = source.permission_mode;
   if (typeof source.reply_id === "string" || source.reply_id === null) safe.reply_id = source.reply_id;

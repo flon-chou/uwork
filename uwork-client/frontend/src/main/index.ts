@@ -28,6 +28,7 @@ import { KernelSupervisor } from "./kernel";
 import { registerWorkspaceIpc } from "./workspace";
 // 阶段 5 T-a07：会话工作台 IPC（SSE 通道＋打断）
 import { registerChatIpc } from "./chat";
+import { cancelChatSubscriptionsForWindow } from "./chat-subscriptions";
 import { attachFullscreenBridge, registerWindowIpc } from "./window-ipc";
 // 聊天窗口重设计 Task 9：附件 IPC（限定区 drop/paste、grant、预览、系统打开、外链白名单）
 import {
@@ -263,6 +264,8 @@ async function bootstrap(): Promise<void> {
       webviewTag: true,
     },
   });
+  // 窗口销毁全量取消该窗口订阅（§11.17.2；不残留条目/缓冲/定时器）
+  win.on("closed", () => cancelChatSubscriptionsForWindow(win.id));
   // 预览面板沙箱 iframe 只允许加载 uwork-preview: 文档，其余子帧导航一律拦截（§13.7）
   win.webContents.on("will-frame-navigate", (details) => {
     if (!details.url.startsWith("uwork-preview:")) details.preventDefault();

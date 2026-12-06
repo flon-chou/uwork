@@ -214,7 +214,7 @@ describe("在途 IPC 返回后的会话复核守卫（修复域 B2）", () => {
     renderChat();
     await act(async () => { await chat().switchTo("s-a", "agent-a"); });
     expect(harness.chat.open).toHaveBeenCalledWith(
-      expect.objectContaining({ session_id: "s-a", agent_id: "agent-a", after: "cursor-a" }),
+      expect.objectContaining({ session_id: "s-a", agent_id: "agent-a", after: null }),
     );
     const openCallsForABefore = openCallsFor(harness, "s-a");
 
@@ -222,7 +222,7 @@ describe("在途 IPC 返回后的会话复核守卫（修复域 B2）", () => {
     act(() => {
       harness.emit(envelopeOf("s-a", "st-s-a", 1, { type: "TRANSPORT_ERROR", message: "连接中断" }));
     });
-    expect(chat().transport).toBe("offline");
+    expect(chat().transport).toBe("reconnecting");
     hangSnapshotA = true;
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     expect(harness.chat.snapshot).toHaveBeenCalledWith("s-a"); // 对账快照已发起（挂起）
@@ -252,7 +252,7 @@ describe("在途 IPC 返回后的会话复核守卫（修复域 B2）", () => {
     const view = renderChat();
     void chat().switchTo("s-a", "agent-a");
     await waitFor(() => expect(harness.chat.snapshot).toHaveBeenCalledTimes(1)); // 挂起在 snapshotApply
-    view.unmount(); // 卸载：disposedRef=true
+    view.unmount(); // 卸载：epoch 递增使在途回调作废
 
     // 快照返回：陈旧收尾不得再 chat:open（无人能关闭该流）
     await act(async () => {
@@ -302,7 +302,7 @@ describe("会话复核守卫补充（独立复核 P2-2/P2-8）", () => {
     act(() => {
       harness.emit(envelopeOf("s-b", "st-s-b", 1, { type: "TRANSPORT_ERROR", message: "连接中断" }));
     });
-    expect(chat().transport).toBe("offline");
+    expect(chat().transport).toBe("reconnecting");
   });
 
   it("switchTo 重入：B 的快照在途时切到 C，B 的陈旧收尾不覆盖 C 的 transport、不为 B 重挂 relay", async () => {

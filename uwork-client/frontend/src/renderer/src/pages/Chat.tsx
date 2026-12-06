@@ -155,6 +155,8 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   const [switchingModel, setSwitchingModel] = useState(false);
   const [modelManageOpen, setModelManageOpen] = useState(false);
   const [hasMore, setHasMore] = useState(false);
+  // 同步镜像：首批消息落地与 hasMore 置位可能同批提交，触顶探测必须读 ref 才能看到新值。
+  const hasMoreRef = useRef(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [historyModelId, setHistoryModelId] = useState<string | null>(null);
   const [draftContextModel, setDraftContextModel] = useState<string | null>(null);
@@ -272,10 +274,12 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   useEffect(() => {
     if (sessionId === null) {
       setHistoryModelId(null);
+      hasMoreRef.current = false;
       setHasMore(false);
       return;
     }
     let cancelled = false;
+    hasMoreRef.current = true;
     setHasMore(true);
     if (window.uwork === undefined) return;
     void window.uwork.chat.snapshot(sessionId).then((result) => {
@@ -495,10 +499,11 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     });
   };
 
-  /** 快照刷新（权限域/生命周期域的收口动作）：重读权威快照重建消息与权限卡。 */
+  /** 快照刷新（权限域/生命周期域的收口动作）：重读权威快照重建消息与权限卡；
+   * 不重建订阅、不清空视图（幂等订阅契约，§11.17.2）。 */
   const refreshSession = async (): Promise<void> => {
     if (sessionId === null || agentId === null) return;
-    await chat.switchTo(sessionId, agentId);
+    await chat.refreshSnapshot();
   };
 
   /** resume/answer 非成功域按域分流文案与动作：认证/传输/权限/生命周期各域独立，
@@ -714,7 +719,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   /** 滚动触顶探测：Bubble autoScroll 为列反向滚动容器（scrollTop 负坐标），距顶 gap 按方向换算；
    * 在途守卫用 ref 同步置位，防同一批滚动事件重复发起（U-1）。 */
   const maybeLoadEarlier = () => {
-    if (sessionId === null || !hasMore || editLocked || loadingEarlierRef.current) return;
+    if (sessionId === null || !hasMoreRef.current || editLocked || loadingEarlierRef.current) return;
     if (chat.messages.length === 0) return;
     const scrollBox = listRef.current?.querySelector<HTMLElement>(".ant-bubble-list-scroll-box") ?? null;
     if (scrollBox === null) return;
@@ -749,6 +754,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       const page = fromHistory(result.body as SafeHistorySnapshot);
       const pageRounds = (result.body as { rounds?: MonitorRound[] }).rounds;
       if (Array.isArray(pageRounds)) chat.mergeMonitors(pageRounds);
+      hasMoreRef.current = page.hasMore;
       setHasMore(page.hasMore);
       if (page.messages.length > 0) {
         // 幂等前插＋同轴归一：本地乐观行（local_/placeholder_ 前缀）与官方行 ID 不同轴，
@@ -1211,7 +1217,12 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
             rounds={monitorRounds}
             loading={chat.transport === "reconnecting"}
             error={chat.transport === "offline"}
-            onRetry={() => { if (sessionId !== null) void chat.switchTo(sessionId, agentId ?? ""); }}
+            onRetry={() => {
+              if (sessionId === null) return;
+              // 离线态＝无活跃订阅：走状态机手动重连；其余域只重读快照。
+              if (chat.transport === "offline") void chat.reconnectNow();
+              else void chat.refreshSnapshot();
+            }}
             onOpen={openResource}
           />
         )}

@@ -210,7 +210,7 @@ describe("SessionTree 永久删除（Task 18）", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: /永\s*久\s*删\s*除/ }));
     await waitFor(() => expect(bridge.workspace.deleteSession).toHaveBeenCalledWith("s-del"));
     // 同一套清场：关 relay、释放 owner（附件清理）、回 /chat 草稿
-    await waitFor(() => expect(bridge.chat.close).toHaveBeenCalledWith({ sessionId: "s-del" }));
+    await waitFor(() => expect(bridge.chat.close).toHaveBeenCalledWith({ session_id: "s-del", stream_id: "st-1" }));
     await waitFor(() => expect(bridge.attachments.cleanupOwner).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/chat"));
     // store 清空：会话消息不再渲染；成功回执可达（确认弹窗关闭动画在 jsdom 不收尾，不作断言面）

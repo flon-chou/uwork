@@ -7,7 +7,7 @@
 - 注释心跳与 [DONE] 不产生事件；非法 JSON 显式归入 TRANSPORT_ERROR。
 */
 
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { createParser } from "eventsource-parser";
 import { normalizeStreamEvent, type StreamEnvelope, type StreamEvent } from "../shared/chat-events";
 
@@ -188,9 +188,4 @@ export async function parseEventStream(body: ReadableStream<Uint8Array>, handler
     parser.feed(decoder.decode(value, { stream: true }));
   }
   parser.feed(decoder.decode());
-}
-
-/** 新代际 stream_id。 */
-export function newStreamId(): string {
-  return randomUUID();
 }

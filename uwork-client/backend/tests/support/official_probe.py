@@ -4,6 +4,7 @@
 ``from tests.support import official_probe as probe`` 复用同一套仿真上游。
 """
 
+import asyncio
 import json
 import threading
 import time
@@ -11,8 +12,11 @@ from typing import Literal
 
 import uvicorn
 from agentscope.credential import CredentialBase
+from agentscope.message import TextBlock
 from agentscope.middleware import MiddlewareBase
 from agentscope.model import OpenAIChatModel
+from agentscope.permission import PermissionBehavior, PermissionContext, PermissionDecision
+from agentscope.tool import ToolBase, ToolChunk
 from fastapi import FastAPI, Request
 from pydantic import SecretStr
 
@@ -27,6 +31,10 @@ _UPSTREAM_LOCK = threading.Lock()
 _MIDDLEWARE_MODEL_CALLS = [0]
 
 _READ_TARGET = ""  # fixture 注入预置文件绝对路径
+_FIRST_TOOL_NAME = "Read"  # 首轮模型请求返回的工具名（探针可切换）
+_FIRST_TOOL_ARGS: dict | None = None  # None＝按 Read 目标文件生成
+_TOOL_GATE: threading.Event | None = None  # 工具执行闸门（None＝不阻塞）
+_TOOL_ENTERED = threading.Event()  # 工具已进入执行（测试等待点）
 
 
 def _kind_of(body: dict) -> str:
@@ -39,7 +47,12 @@ def _kind_of(body: dict) -> str:
     tools = [(t.get("function") or {}).get("name", "") for t in (body.get("tools") or [])]
     if tools == ["generate_structured_output"]:
         return "structured"
-    if any(m.get("role") == "tool" for m in body.get("messages", [])):
+    messages = body.get("messages", [])
+    last_user = -1
+    for index, message in enumerate(messages):
+        if message.get("role") == "user":
+            last_user = index
+    if any(m.get("role") == "tool" for m in messages[last_user + 1:]):
         return "final"
     return "first"
 
@@ -98,17 +111,20 @@ def _build_fake_upstream() -> FastAPI:
                 }
             )
         elif kind == "first":
+            args = _FIRST_TOOL_ARGS if _FIRST_TOOL_ARGS is not None else {
+                "file_path": _READ_TARGET,
+            }
             chunks.append(
                 {
                     "delta": {
                         "tool_calls": [
                             {
                                 "index": 0,
-                                "id": "call-read",
+                                "id": "call-probe-tool",
                                 "type": "function",
                                 "function": {
-                                    "name": "Read",
-                                    "arguments": json.dumps({"file_path": _READ_TARGET}),
+                                    "name": _FIRST_TOOL_NAME,
+                                    "arguments": json.dumps(args),
                                 },
                             }
                         ]
@@ -265,6 +281,60 @@ class ProbeMiddleware(MiddlewareBase):
 async def _probe_middleware_factory(user_id, agent_id, session_id, workspace):
     """AgentMiddlewareFactory 公开签名（create_app extra_agent_middlewares）."""
     return [ProbeMiddleware()]
+
+
+class SlowProbeTool(ToolBase):
+    """探针慢工具：进入执行后等待闸门，用于锁轮中 checkpoint 不变性."""
+
+    name = "ProbeSlow"
+    description = "Probe slow tool used to hold a round in tool execution."
+    input_schema = {"type": "object", "properties": {}, "required": []}
+    is_concurrency_safe = True
+    is_read_only = True
+
+    async def call(self, **kwargs):
+        _TOOL_ENTERED.set()
+        gate = _TOOL_GATE
+        if gate is not None:
+            await asyncio.to_thread(gate.wait, 30)
+        return ToolChunk(content=[TextBlock(text="probe-slow-done")], is_last=True)
+
+    async def check_permissions(
+        self,
+        tool_input: dict,
+        context: PermissionContext,
+    ) -> PermissionDecision:
+        return PermissionDecision(
+            behavior=PermissionBehavior.ALLOW,
+            message="probe slow tool is read-only",
+            decision_reason="probe fixture",
+        )
+
+
+async def _probe_tool_factory(user_id, agent_id, session_id):
+    """AgentToolFactory 公开签名（create_app extra_agent_tools）."""
+    return [SlowProbeTool()]
+
+
+def enable_tool_gate() -> threading.Event:
+    """安装下一次工具执行的闸门并复位进入标记；返回闸门供测试释放."""
+    global _TOOL_GATE
+    _TOOL_ENTERED.clear()
+    _TOOL_GATE = threading.Event()
+    return _TOOL_GATE
+
+
+def release_tool_gate() -> None:
+    global _TOOL_GATE
+    if _TOOL_GATE is not None:
+        _TOOL_GATE.set()
+
+
+def reset_tool_gate() -> None:
+    global _TOOL_GATE
+    release_tool_gate()
+    _TOOL_GATE = None
+    _TOOL_ENTERED.clear()
 
 
 def _start_server(app, port=0):

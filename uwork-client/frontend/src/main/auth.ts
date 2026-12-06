@@ -34,6 +34,7 @@ import { ensureGatewayCredential } from "./gateway-credential";
 import { refreshPersistedSession, restoreAccount, type RestoreResult } from "./auth-restore";
 import { loadDeviceSettings, saveDeviceSettings } from "./settings";
 import { performLogout, type LogoutResult } from "./logout-flow";
+import { cancelAllChatSubscriptions } from "./chat-subscriptions";
 
 const supervisor = new KernelSupervisor();
 let started: Promise<number> | null = null;
@@ -458,6 +459,7 @@ function currentRevocationToken(accountId: string): string | null {
 
 /** 清内存态与账号专属网关令牌；文件删除失败不回滚已确认的本地登出。 */
 function clearLocalAuthState(accountId: string | null): void {
+  cancelAllChatSubscriptions();
   if (accountId !== null && accountId !== "") {
     bumpGeneration(accountId);
     try {

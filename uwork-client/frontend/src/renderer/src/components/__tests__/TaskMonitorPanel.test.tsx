@@ -1,8 +1,8 @@
-// 当前任务监控面板定向例（US-CLI-71/60）：终态未调用派生、覆盖不足提示。
+// 当前任务监控面板定向例（US-CLI-71/60）：能力行无状态标注、无覆盖计数提示、会话整体聚合。
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { TaskMonitorPanel, aggregateMonitors } from "../../pages/chat/TaskMonitorPanel";
-import type { CapabilityCall, MonitorRound } from "../../../../shared/chat-capabilities";
+import type { MonitorRound } from "../../../../shared/chat-capabilities";
 
 const round = (overrides: Partial<MonitorRound["monitor"]> = {}): MonitorRound => ({
   session_id: "s-1", reply_id: "r-1", local_version: 3, run_state: "terminal",
@@ -24,60 +24,45 @@ const round = (overrides: Partial<MonitorRound["monitor"]> = {}): MonitorRound =
 });
 
 describe("TaskMonitorPanel", () => {
-  it("终态已装配未调用：派生「未调用」，不冒充已使用", () => {
+  it("能力行只呈现能力本身，不标注装配/调用状态", () => {
     render(<TaskMonitorPanel rounds={[round()]}
       loading={false} error={false} onRetry={() => {}} onOpen={() => {}} />);
-    expect(screen.getByText(/未调用/)).toBeInTheDocument();
-    expect(screen.queryByText("·已调用")).toBeNull();
+    expect(screen.getByText("示例技能")).toBeInTheDocument();
+    expect(screen.queryByText(/已选择|已装配|已加载|已调用|未调用|装配失败|连接器降级/)).toBeNull();
   });
 
-  it("覆盖不足显式提示", () => {
+  it("工具未提供资料记录时不显示覆盖计数提示", () => {
     render(<TaskMonitorPanel
       rounds={[round({
         coverage: [{ tool_call_id: "c1", name: "Bash", reason: "未提供可核验的资料记录" }],
       })]}
-      loading={false} error={false} onRetry={() => {}} onOpen={vi.fn()} />);
-    expect(screen.getByText(/未提供可核验的资料记录/)).toBeInTheDocument();
+      loading={false} error={false} onRetry={() => {}} onOpen={() => {}} />);
+    expect(screen.queryByText(/未提供可核验的资料记录/)).toBeNull();
   });
 });
 
 describe("会话整体聚合（§8.16.4）", () => {
-  const call = (toolCallId: string, state: CapabilityCall["state"]): CapabilityCall => ({
-    tool_call_id: toolCallId, name: "Skill:cap_aaaaaaaaaaaa", state, executed: true,
-  });
-  const first = round({
-    capabilities: [{
-      ...round().monitor!.capabilities[0], calls: [call("c1", "succeeded")],
-    }],
-    resources: [{
-      resource_id: "res-out", role: "output", origin: "tool_output", entry_kind: "file",
-      title: "报告.docx", evidence: [{ reply_id: "r-1", fact: "written", state: "ok" }],
-    }],
-  });
-  const second: MonitorRound = {
-    ...round({
-      capabilities: [{
-        ...round().monitor!.capabilities[0], calls: [call("c2", "failed")],
-      }],
-    }),
-    reply_id: "r-2",
+  const output = {
+    resource_id: "res-out", role: "output" as const, origin: "tool_output" as const,
+    entry_kind: "file" as const, title: "报告.docx",
+    evidence: [{ reply_id: "r-1", fact: "written", state: "ok" }],
   };
 
-  it("能力/产物按稳定 ID 去重聚合，调用时间线合并全部轮", () => {
-    const aggregated = aggregateMonitors([first, second]);
-    expect(aggregated.monitor?.capability_references).toHaveLength(1);
-    expect(aggregated.monitor?.capabilities[0].calls).toHaveLength(2);
-    expect(aggregated.monitor?.resources).toHaveLength(1);
-    expect(aggregated.calls.map((item) => item.round)).toEqual([1, 2]);
+  it("能力引用与产物按稳定 ID 去重聚合", () => {
+    const second: MonitorRound = { ...round({ resources: [output] }), reply_id: "r-2" };
+    const aggregated = aggregateMonitors([round({ resources: [output] }), second]);
+    expect(aggregated.references).toHaveLength(1);
+    expect(aggregated.resources).toHaveLength(1);
     expect(aggregated.missingRounds).toBe(0);
+    expect(aggregated.hasData).toBe(true);
   });
 
-  it("恒为会话整体（无轮次选择），产物并集可见", () => {
-    render(<TaskMonitorPanel rounds={[first, second]}
+  it("恒为会话整体（无轮次选择），不展示调用时间线", () => {
+    render(<TaskMonitorPanel rounds={[round({ resources: [output] })]}
       loading={false} error={false} onRetry={() => {}} onOpen={() => {}} />);
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.queryByText("全部轮次")).toBeNull();
     expect(screen.getByText("报告")).toBeInTheDocument();  // FileCard 名称按扩展名拆分渲染
-    expect(screen.getByText("调用时间线")).toBeInTheDocument();
+    expect(screen.queryByText("调用时间线")).toBeNull();
   });
 });

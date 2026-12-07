@@ -358,7 +358,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | 网站获取/爬取 | 已知工具的机器可读成功结果，含实际获取 URL/标题/获取状态并关联工具调用 → 网页来源 | 从回复 Markdown、参数中的 URL 或搜索候选列表推定网站已读取 |
 | MCP/脚本文件或目录产物 | 工具明确返回的结构化交付记录＋实际落盘/存在性与安全核验；目录仅登记已声明且核验的目录 | 从任意 stdout 提取路径、全盘监听变更、递归罗列工作空间冒充产物 |
 
-官方 `ToolChunk/ToolResponse.metadata` 可以承载产品观测元数据，但 AgentScope 2.0.12 的 MCPTool 最终转换并不原样保留所有上游 `structured_content/_meta`；有文本时还不会把 structured_content 追加为 JSON 文本。因此首发适配必须基于**实际能穿透该钉版官方转换的内容**（如工具返回 TextBlock 中有明确 JSON schema 的资料记录）及真实工具语义，不能只规定上游写 `_meta` 就宣称打通。建议产品归一记录形状为 `{role,kind:file|directory|website,target,title?,action:read|write|modify|return,success}`，由内核已知工具适配代码产出，未通过 schema 或事实校验的一律不入已确认列表。无可核验记录时 `coverage` 明示对应工具未提供资料记录，不影响真实工具结果本身；不新增供模型自报成功的通用「登记产物」工具，也不引入配置式字段映射平台。
+官方 `ToolChunk/ToolResponse.metadata` 可以承载产品观测元数据，但 AgentScope 2.0.12 的 MCPTool 最终转换并不原样保留所有上游 `structured_content/_meta`；有文本时还不会把 structured_content 追加为 JSON 文本。因此首发适配必须基于**实际能穿透该钉版官方转换的内容**（如工具返回 TextBlock 中有明确 JSON schema 的资料记录）及真实工具语义，不能只规定上游写 `_meta` 就宣称打通。建议产品归一记录形状为 `{role,kind:file|directory|website,target,title?,action:read|write|modify|return,success}`，由内核已知工具适配代码产出，未通过 schema 或事实校验的一律不入已确认列表。无可核验记录时 `coverage` 记录对应工具未提供资料记录（仍随投影持久化，监控面板不展示计数），不影响真实工具结果本身；不新增供模型自报成功的通用「登记产物」工具，也不引入配置式字段映射平台。
 
 标准 MCP 首发适配走钉版真实转换：`EmbeddedResource(TextResourceContents)` 的网页正文转为 TextBlock JSON（`uri/text/mime_type`），成功获取后才登记来源；文件/目录 `ResourceLink` 转为 DataBlock URLSource，`file:` URI 经专用解码后核验实体，目录要求 `inode/directory`。Toolkit 会拼接相邻文本块；仅整段可连续解析的 JSON 文档可被结构化适配，不在自由文本中搜路径。普通路径不做 URL 解码，`file:` URI 仅按 URI 规则解码一次；其余结果明示覆盖不足。
 
@@ -367,7 +367,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 ### 8.16.4 界面与组件方向
 
 - 现有 `Chat.tsx` 的聊天工作台内承载唯一右侧监控视图；取证版本尚无独立右侧面板组件，不把计划中的 UI 声称为已实现。只补薄展示组件和布局，复用 ChatView 执行链、顶栏、品牌 token、图标与现有权限卡。
-- 三区为输出产物、能力、资料来源；**默认视图＝当前会话任务整体监控**（2026-12-05 全生命周期整改战役裁定，取代原「默认当前/最近轮」按轮形态）：聚合该会话全部轮的能力并集、产物并集、来源并集与调用时间线，按稳定 ID 去重。存储仍按轮 `monitor_json`（§8.16.1），聚合在展示层（前端聚合优先，必要时内核会话投影）；**不提供轮次选择**（2026-12-06 走查修订，撤销可选下钻）：监控恒为会话整体，轮次只在调用时间线行内以「第 N 轮」标注。无数据给各区诚实空态，加载和失败独立。
+- 三区为输出产物、能力、资料来源；**默认视图＝当前会话任务整体监控**（2026-12-05 全生命周期整改战役裁定，取代原「默认当前/最近轮」按轮形态）：聚合该会话全部轮的能力引用、产物与来源并集，按稳定 ID 去重。存储仍按轮 `monitor_json`（§8.16.1），聚合在展示层（前端聚合优先，必要时内核会话投影）；**不提供轮次选择**（2026-12-06 走查修订，撤销可选下钻）。**面板只要干净条目**（2026-12-07 走查修订）：能力行只呈现图标与名称，不标注已选择/已装配/已加载/已调用等状态；不设调用时间线，不展示 `coverage` 覆盖不足计数（数据仍随投影持久化，装配失败仍由本轮失败提示承载）。无数据给各区诚实空态，加载和失败独立。
 - Sender 采用已装 2.10.0 的 `slotConfig` tag/custom ＋ `ref.insert/getValue/clear`；不采用只能承载单一前置项的 `skill` 来模拟多能力混排，不另建富文本编辑器。分类浮层复用官方 AntD 组件：Suggestion 的本版实现为 Cascader，上下/左右是级联导航且无 Tab 完成，不假定原生满足横向三类；用官方 Popover/Tabs/List 组合承载最薄触发/键盘逻辑，不同时叠两套键盘控制器。
 - 输出文件优先用已装 FileCard（name/byte/icon/onClick），目录先用同一紧凑资源行与文件夹图标；Sources（items/onClick）只收已校验资料，均经安全打开桥，不让组件默认 href 直通。Folder 是树＋预览组件，不是产物发现器，不为单个输出目录引入全量文件树。
 

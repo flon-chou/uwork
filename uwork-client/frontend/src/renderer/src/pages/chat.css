@@ -1680,10 +1680,6 @@ html[data-uw-font-size="large"] .uw-app-dock {
   font-size: var(--uw-text-xs);
   white-space: nowrap;
 }
-.uw-monitor-coverage {
-  display: block;
-  font-size: var(--uw-text-xs);
-}
 .uw-monitor-error {
   display: flex;
   align-items: center;

@@ -124,8 +124,9 @@ html[data-uw-font-size="large"] .uw-app-dock {
 .uw-chat-col {
   width: 100%;
   max-width: 860px;
-  /* 内容列最小宽（2026-12-05 走查）：侧栏＋停靠区夹击下消息列与输入卡不继续透缩 */
-  min-width: 480px;
+  /* 内容列最小宽与主卡最小宽同口径（阶段 6）：监控右栏共存时按容器 100% 封顶，
+     消除主卡 520 与列 480 之间的裁切缝隙；侧栏＋停靠区夹击下不横向溢出 */
+  min-width: min(480px, 100%);
   height: 100%;
   min-height: 0;
   margin: 0 auto;
@@ -167,26 +168,32 @@ html[data-uw-font-size="large"] .uw-app-dock {
 .uw-chat-list-top .ant-bubble-list-autoscroll {
   justify-content: flex-end;
 }
-.uw-chat-body-draft {
+.uw-chat-body-empty {
   display: flex;
   /* U7：safe center——簇高于可用高度时退顶对齐，配合 overflow 滚动不裁切。 */
   align-items: safe center;
   justify-content: center;
   overflow-y: auto;
 }
-.uw-chat-body-draft .uw-chat-col {
+.uw-chat-body-empty .uw-chat-col {
   width: 100%;
   height: auto;
   flex: none;
 }
 /* U7：修正轮 2 的 .uw-chat-main 通高＋列 flex:1 使空态整簇贴顶；
-   draft 态 main/列恢复内容高，整簇在消息列（无右列时即工作区）内垂直居中。 */
-.uw-chat-body-draft .uw-chat-main {
+   空态 main/列恢复内容高，整簇在消息列（无右列时即工作区）内垂直居中。
+   会话态（含草稿有消息）禁止定宽 main：main 弹性收缩，监控右栏固定宽作为兄弟共存。 */
+.uw-chat-body-session .uw-chat-main {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+.uw-chat-body-empty .uw-chat-main {
   flex: none;
   height: auto;
   width: 100%;
 }
-.uw-chat-body-draft .uw-chat-main > .uw-chat-col {
+.uw-chat-body-empty .uw-chat-main > .uw-chat-col {
   flex: none;
   height: auto;
 }

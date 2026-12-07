@@ -25,6 +25,12 @@ import { EditGateContext } from "./chat/blocks/Blocks";
 import { PermissionCard } from "./chat/PermissionCard";
 import type { PermissionDecision } from "./chat/PermissionCard";
 import { normalizeRoundSummary, useRoundPolling } from "./chat/useRoundPolling";
+import {
+  chatBodyClassOf,
+  chatLayoutClassOf,
+  chatLayoutStateOf,
+  horizontalOverflowOf,
+} from "./chat/layoutState";
 import type { UseActiveChatApi } from "./chat/useActiveChat";
 import type { AskBlock, ChatMessage, PermissionMode, PermissionBlock } from "./chat/UWorkChatProvider";
 import { AskUserCard } from "./chat/AskUserCard";
@@ -1115,7 +1121,8 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   };
 
   const {
-    openAttachmentTab, dockHidden, setDockHidden, setSpaceId: setDockSpaceId, setDockSession,
+    openAttachmentTab, dockHidden, fullscreen, setDockHidden, setSpaceId: setDockSpaceId,
+    setDockSession,
   } = useAttachmentPanel();
 
   // 停靠区展开即自动收起任务监控（横向让位，WorkDeck 口径）；收起后解除钉住回默认展开。
@@ -1186,7 +1193,30 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     () => sessionId === null ? [] : chat.monitors.filter((round) => round.session_id === sessionId),
     [chat.monitors, sessionId],
   );
-  const emptyDraft = sessionId === null && messages.length === 0;
+  const layoutState = chatLayoutStateOf(sessionId, messages.length);
+  const emptyLayout = layoutState === "empty";
+  // 开发态断言：body 不得横向溢出（生产 DEV=false 直接返回，不装监听）。
+  useEffect(() => {
+    if (!import.meta.env.DEV) return undefined;
+    let frame = 0;
+    const check = (): void => {
+      frame = 0;
+      const overflow = horizontalOverflowOf(document.body);
+      console.assert(overflow === 0, `[UWork][layout] body 横向溢出 ${overflow}px`, {
+        layout: layoutState, monitorOpen, dockHidden, fullscreen,
+      });
+    };
+    const schedule = (): void => {
+      if (frame === 0) frame = window.requestAnimationFrame(check);
+    };
+    schedule();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
+    observer?.observe(document.body);
+    return () => {
+      if (frame !== 0) window.cancelAnimationFrame(frame);
+      observer?.disconnect();
+    };
+  }, [layoutState, monitorOpen, dockHidden, fullscreen]);
   const accountName = useAuthStore((session) => session?.displayName ?? session?.email ?? "");
   const promptsNode = (
     <Prompts title="试试这样开始" wrap
@@ -1260,8 +1290,8 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   ) : null;
 
   return (
-    <div className={`uw-chat${emptyDraft ? " uw-chat-empty-page" : ""}`}>
-      {emptyDraft ? (
+    <div className={chatLayoutClassOf(layoutState)}>
+      {emptyLayout ? (
         // 空态不渲染会话标题行（七轮反馈 R7）：窗口拖拽改由顶缘透明条承担；无停靠区开关
         <div className="uw-chat-empty-head uw-drag">
           <div className="uw-chat-empty-drag uw-drag" aria-hidden />
@@ -1311,13 +1341,13 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
           {sessionId !== null && dockHidden && dockToggleNode}
         </div>
       )}
-      <div className={`uw-chat-body${sessionId === null ? " uw-chat-body-draft" : ""}`}>
+      <div className={chatBodyClassOf(layoutState)}>
         <div className="uw-chat-main">
         <div className="uw-chat-col" ref={listRef}>
           {loadingEarlier && (
             <div className="uw-chat-earlier-status" role="status">正在加载更早消息…</div>
           )}
-          {emptyDraft ? (
+          {emptyLayout ? (
             // 空态同簇：hero 紧贴输入卡上方，预置网格随列下沿（七轮反馈 R7）
             <div aria-label="新会话空态" className="uw-chat-empty">
               <div className="uw-chat-empty-stack">
@@ -1369,7 +1399,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
             />
           </div>
         )}
-        {!emptyDraft && chat.transport !== "connected" && (
+        {!emptyLayout && chat.transport !== "connected" && (
           <div className={`uw-chat-connection is-${chat.transport}`} role="status">
             <span>{chat.transport === "offline" ? "连接已断开" : "连接中断，正在重连…"}</span>
             {chat.transport === "offline" && (
@@ -1379,9 +1409,9 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
             )}
           </div>
         )}
-        {!emptyDraft && (askSlotNode ?? composerNode)}
+        {!emptyLayout && (askSlotNode ?? composerNode)}
         </div>
-        {monitorOpen && !emptyDraft && (
+        {monitorOpen && !emptyLayout && (
           <TaskMonitorPanel
             rounds={monitorRounds}
             loading={chat.transport === "reconnecting"}

@@ -206,7 +206,7 @@ export async function runChatSmoke(): Promise<boolean> {
     const centerOf = (r: { top: number; height: number }) => r.top + r.height / 2;
     const tallRects = await win.webContents.executeJavaScript(`(() => {
       const stack = document.querySelector(".uw-chat-empty-stack").getBoundingClientRect();
-      const body = document.querySelector(".uw-chat-body-draft").getBoundingClientRect();
+      const body = document.querySelector(".uw-chat-body-empty").getBoundingClientRect();
       return { stack: { top: stack.top, height: stack.height },
                body: { top: body.top, height: body.height } };
     })()`, true) as { stack: { top: number; height: number }; body: { top: number; height: number } };
@@ -219,7 +219,7 @@ export async function runChatSmoke(): Promise<boolean> {
     win.setSize(1100, 320);
     await new Promise((resolve) => setTimeout(resolve, 400));
     const shortRects = await win.webContents.executeJavaScript(`(() => {
-      const body = document.querySelector(".uw-chat-body-draft");
+      const body = document.querySelector(".uw-chat-body-empty");
       const stack = document.querySelector(".uw-chat-empty-stack").getBoundingClientRect();
       const b = body.getBoundingClientRect();
       body.scrollTop = body.scrollHeight;

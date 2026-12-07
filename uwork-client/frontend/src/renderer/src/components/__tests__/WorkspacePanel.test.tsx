@@ -229,7 +229,7 @@ describe("停靠区与聊天主卡融合（样式契约）", () => {
   });
 
   it("最小宽与监控形态契约：聊天卡 520／内容列 480／停靠上限留足保底；监控收起右栏／展开浮卡两态", () => {
-    expect(css).toMatch(/\.uw-chat-col \{[^}]*min-width: 480px/s);
+    expect(css).toMatch(/\.uw-chat-col \{[^}]*min-width: min\(480px, 100%\)/s);
     expect(css).toMatch(/\.uw-dock-surface \{[^}]*max-width: min\(70vw, calc\(100vw - 232px - 520px - 16px\)\)/s);
     // 收起态＝右栏（不浮）：窄栏 260、满高、与输入卡留 16 间距、无浮卡描边/实底
     const monitor = css.match(/\.uw-monitor \{[^}]*\}/s)?.[0] ?? "";

@@ -332,6 +332,27 @@ describe("Chat 会话工作台（新桥）", () => {
     expect(stub.chat.resume).not.toHaveBeenCalled();
   });
 
+  it("布局状态机：空态→草稿有消息按会话态布局并显示监控右栏", async () => {
+    let release!: (value: { status: number; body: unknown }) => void;
+    const send = vi.fn().mockImplementation(() => new Promise<{ status: number; body: unknown }>((resolve) => {
+      release = resolve;
+    }));
+    const stub = stubChat({ snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT), send });
+    renderWorkspace(["/chat"]);
+    await waitFor(() => expect(document.querySelector(".uw-chat-layout-empty")).not.toBeNull());
+    expect(document.querySelector(".uw-chat-body-empty")).not.toBeNull();
+    expect(document.querySelector(".uw-chat-layout-session")).toBeNull();
+
+    await sendFirst(stub, "草稿消息");
+    await waitFor(() => expect(document.querySelector(".uw-chat-layout-session")).not.toBeNull());
+    expect(document.querySelector(".uw-chat-empty-page")).toBeNull();
+    expect(document.querySelector(".uw-chat-body-empty")).toBeNull();
+    expect(document.querySelector(".uw-chat-body-session")).not.toBeNull();
+    // 裁定 11：草稿有消息＝会话态，监控右栏可见（不因 sessionId=null 隐藏）
+    expect(document.querySelector(".uw-monitor")).not.toBeNull();
+    release({ status: 503, body: {} });
+  });
+
   it("顶栏运行状态图标随生命周期显示与隐藏（aria-label 保留语义）", async () => {
     const stub = stubChat({
       snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),

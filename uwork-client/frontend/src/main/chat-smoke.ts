@@ -187,7 +187,7 @@ export async function runChatSmoke(): Promise<boolean> {
       if (event.level === "error") consoleErrors.push(event.message);
     });
     await win.loadFile(path.join(__dirname, "..", "chat-smoke", "index.html"));
-    const smokeShotDir = path.resolve(__dirname, "../../../../docs/test-evidence");
+    const smokeShotDir = path.resolve(__dirname, "../../../../tmp/chat-smoke-evidence");
     mkdirSync(smokeShotDir, { recursive: true });
     try {
       await waitFor(win, `document.querySelector('[contenteditable="true"]')`);
@@ -366,7 +366,7 @@ export async function runChatSmoke(): Promise<boolean> {
     assert(!JSON.stringify(snapshot).includes(readTarget), "快照投影泄露原始文件路径");
     assert(consoleErrors.length === 0, `窗口控制台错误：${consoleErrors.join("；")}`);
     const image = await win.webContents.capturePage();
-    const reportDir = path.resolve(__dirname, "../../../../docs/reports/assets/client-ui-systematic-remediation-2026-11");
+    const reportDir = path.join(smokeShotDir, "client-ui-systematic-remediation-2026-11");
     mkdirSync(reportDir, { recursive: true });
     writeFileSync(path.join(reportDir, "electron-chat-smoke.png"), image.toPNG());
     writeFileSync(path.join(reportDir, "electron-chat-smoke.json"), `${JSON.stringify({

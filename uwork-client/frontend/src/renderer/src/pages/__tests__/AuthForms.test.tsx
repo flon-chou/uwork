@@ -22,6 +22,23 @@ describe("认证表单", () => {
     expect(screen.queryByText(/暂未开放/)).toBeNull();
   });
 
+  it("设备登记失败按错误码文案提示且登录按钮可重试", async () => {
+    vi.stubGlobal("uwork", {
+      auth: {
+        getAuthConfig: () => Promise.resolve(config),
+        getLastAccount: () => Promise.resolve({ email: "a@example.com" }),
+        login: () => Promise.resolve({
+          status: 502, body: { code: "DEVICE_REGISTRATION_FAILED", message: "设备身份登记失败" },
+        }),
+      },
+    });
+    wrap(<Login />);
+    fireEvent.change(await screen.findByLabelText("密码"), { target: { value: "password" } });
+    fireEvent.click(screen.getByRole("button", { name: /登\s*录/ }));
+    expect(await screen.findByText("设备身份初始化或登记失败，请重试。")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /登\s*录/ })).toBeEnabled();
+  });
+
   it("登录异常恢复按钮并提示", async () => {
     vi.stubGlobal("uwork", { auth: { getAuthConfig: () => Promise.resolve(config), getLastAccount: () => Promise.resolve({ email: "a@example.com" }), login: () => Promise.reject(new Error("offline")) } });
     wrap(<Login />);

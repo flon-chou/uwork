@@ -7,9 +7,8 @@
  */
 
 import { app, ipcMain, safeStorage } from "electron";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { activeAccountId, kernelTicketJson, supervisor } from "./auth";
+import { registeredDeviceId } from "./device";
 import {
   type ConnectorDeclaration,
   type ConnectorSecretEntries,
@@ -18,7 +17,6 @@ import {
   readConnectorSecrets,
   writeConnectorSecrets,
 } from "./connector-secrets-store";
-import { dataRoot } from "./paths";
 
 interface IpcResult {
   status: number;
@@ -31,15 +29,13 @@ const MAX_SECRET_BYTES = 8 * 1024;
 const encrypt = (value: string) => safeStorage.encryptStringAsync(value);
 const decrypt = async (value: Buffer) => (await safeStorage.decryptStringAsync(value)).result;
 
+/** 已登记设备号严格读取：未登记显式失败，禁止以账号 ID 冒充（§7.14）。 */
 function readDeviceId(accountId: string): string {
-  try {
-    const raw = JSON.parse(readFileSync(path.join(dataRoot(), "device.json"), "utf8")) as {
-      accounts?: Record<string, { device_id?: string }>;
-    };
-    return raw.accounts?.[accountId]?.device_id ?? accountId;
-  } catch {
-    return accountId;
+  const deviceId = registeredDeviceId(accountId);
+  if (deviceId === null) {
+    throw new Error("设备身份未登记：请重新登录完成设备登记后再读写连接器凭证");
   }
+  return deviceId;
 }
 
 /** B1：内核锚——载荷账号必须等于内核运行时账号（禁空账号回退；onReady 补推不以
@@ -86,7 +82,7 @@ function schedulePendingRetry(accountId: string, attempt = 0): void {
       const pushed = await pushSecrets(accountId, { requireActive: false })
         .catch(() => false);
       if (!pushed) schedulePendingRetry(accountId, attempt + 1);
-    });
+    }).catch(() => undefined);  // 设备身份缺失等读取失败：不产生未处理拒绝，按待补推保留
   }, PENDING_RETRY_DELAYS_MS[attempt]);
   timer.unref?.();
   pendingTimers.set(accountId, timer);

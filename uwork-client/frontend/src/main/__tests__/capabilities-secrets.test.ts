@@ -2,7 +2,7 @@
 // B1 切号代际放弃（推送前/发送后）；B4 per-account 串行与清标记不回写旧条目；M3 有界退避补推。
 // CRED3：M1 登录落定前 onReady 补推既有凭证 / 迟到回调不推旧账号；M3 内核刷新失败保留 pending。
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -99,6 +99,10 @@ describe("capabilities:secrets 推送（CRED2）", () => {
     mocks.supervisor.account = "acct-a";
     mocks.supervisor.onReady = undefined;  // 每个用例独立 onReady 链，避免跨用例叠加
     mocks.userData = mkdtempSync(path.join(tmpdir(), "uw-cred3-"));
+    writeFileSync(path.join(mocks.userData, "device.json"), JSON.stringify({
+      public_key_fingerprint: "fp",
+      accounts: { "acct-a": { device_id: "acct-a" } },
+    }), "utf8");
     mocks.push.mockReset();
     mocks.push.mockImplementation(kernelMock(async () => ({ status: 200, body: {} })));
     registerCapabilitiesSecretsIpc();
@@ -109,6 +113,12 @@ describe("capabilities:secrets 推送（CRED2）", () => {
     mocks.push.mockImplementation(kernelMock(async () => ({ status: 200, body: {} })));
     await mocks.supervisor.onReady?.("acct-a");
     rmSync(mocks.userData, { recursive: true, force: true });
+  });
+
+  it("device.json 缺失时拒绝读写连接器凭证，不回落账号 ID", async () => {
+    rmSync(path.join(mocks.userData, "device.json"));
+    await expect(invokeSet("uwork:connector:cap1:API_KEY", "sk-no-device"))
+      .rejects.toThrow(/设备身份未登记/);
   });
 
   it("B1：内核账号与载荷账号不一致——放弃推送（零凭证出网）并保留待补推", async () => {

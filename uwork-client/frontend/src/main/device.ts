@@ -16,6 +16,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { app, safeStorage } from "electron";
 import type { KernelSupervisor } from "./kernel";
+import { dataRoot } from "./paths";
 
 const PRIVATE_KEY_FILE = "device.key";
 const DEVICE_NAME = "UWork Desktop";
@@ -23,6 +24,19 @@ const DEVICE_NAME = "UWork Desktop";
 export interface DeviceIdentity {
   device_id: string;
   public_key_fingerprint: string;
+}
+
+/** 已登记设备号严格读取：缺失/损坏返回 null，禁止任何账号 ID 回落。 */
+export function registeredDeviceId(accountId: string): string | null {
+  try {
+    const raw = JSON.parse(readFileSync(path.join(dataRoot(), "device.json"), "utf8")) as {
+      accounts?: Record<string, { device_id?: unknown }>;
+    };
+    const value = raw.accounts?.[accountId]?.device_id;
+    return typeof value === "string" && value !== "" ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 export class DeviceIdentityError extends Error {
@@ -138,8 +152,25 @@ function identityError(
   );
 }
 
-/** 确保本机设备身份并按账号绑定云端设备：每次登录会话都调用（云端幂等，§3.2）。 */
+/** 确保本机设备身份并按账号绑定云端设备：登录与恢复共用唯一链路（云端幂等，§3.2）。 */
 export async function ensureDeviceRegistered(
+  supervisor: KernelSupervisor,
+  accountId: string,
+  accessToken: string,
+): Promise<DeviceIdentity> {
+  try {
+    return await ensureDeviceRegisteredInner(supervisor, accountId, accessToken);
+  } catch (error) {
+    if (error instanceof DeviceIdentityError) throw error;
+    throw new DeviceIdentityError(
+      "DEVICE_REGISTRATION_FAILED",
+      error instanceof Error ? error.message : "设备身份登记失败",
+      502,
+    );
+  }
+}
+
+async function ensureDeviceRegisteredInner(
   supervisor: KernelSupervisor,
   accountId: string,
   accessToken: string,

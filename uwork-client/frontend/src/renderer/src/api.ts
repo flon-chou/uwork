@@ -203,6 +203,7 @@ interface UworkBridge {
       account: { account_id: string; email: string; display_name?: string } | null;
       restore_status: RestoreStatus;
       detail?: string;
+      code?: string;
       session_persistence?: "encrypted" | "memory_only";
     }>;
     getLastAccount: () => Promise<{ email: string | null }>;

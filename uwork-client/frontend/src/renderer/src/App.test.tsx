@@ -232,6 +232,24 @@ describe("App 冒烟", () => {
     expect(document.querySelector(seal)).not.toBeNull();
   });
 
+  it("设备身份登记失败显式呈现错误码文案并可重试恢复", async () => {
+    const restore = vi.fn()
+      .mockResolvedValueOnce({
+        account: null, restore_status: "unavailable",
+        code: "DEVICE_REGISTRATION_FAILED", detail: "设备身份登记失败",
+      })
+      .mockResolvedValueOnce({
+        account: { account_id: "account-a", email: "a@example.com" }, restore_status: "restored",
+      });
+    vi.stubGlobal("uwork", { ...uworkStub, auth: { ...uworkStub.auth, restore } });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={queryClient}><MemoryRouter><App /></MemoryRouter></QueryClientProvider>);
+    expect(await screen.findByText("设备身份初始化或登记失败，请重试。")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "重试恢复" }));
+    expect(await screen.findByLabelText("新会话空态")).toBeInTheDocument();
+    expect(restore).toHaveBeenCalledTimes(2);
+  });
+
   it("恢复不可达时保留会话提示并允许重试", async () => {
     const restore = vi.fn()
       .mockResolvedValueOnce({ account: null, restore_status: "unavailable", detail: "offline" })

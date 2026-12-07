@@ -1,5 +1,5 @@
 import { createHash, createPrivateKey, createPublicKey } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,7 +15,7 @@ const electron = vi.hoisted(() => ({
 
 vi.mock("electron", () => electron);
 
-import { ensureDeviceRegistered } from "../device";
+import { ensureDeviceRegistered, registeredDeviceId } from "../device";
 import type { KernelSupervisor } from "../kernel";
 
 let root: string;
@@ -60,6 +60,32 @@ function supervisorStub(): KernelSupervisor {
   return { ticket: () => "kernel-ticket", request } as unknown as KernelSupervisor;
 }
 
+describe("已登记设备号严格读取", () => {
+  const previousRoot = process.env.UWORK_DATA_ROOT;
+
+  afterEach(() => {
+    if (previousRoot === undefined) delete process.env.UWORK_DATA_ROOT;
+    else process.env.UWORK_DATA_ROOT = previousRoot;
+  });
+
+  it("缺失/损坏 device.json 返回 null，不以账号 ID 冒充设备 ID", () => {
+    process.env.UWORK_DATA_ROOT = root;
+    expect(registeredDeviceId("account-a")).toBeNull();
+    writeFileSync(path.join(root, "device.json"), "{broken", "utf8");
+    expect(registeredDeviceId("account-a")).toBeNull();
+  });
+
+  it("已登记账号返回真实设备号", () => {
+    process.env.UWORK_DATA_ROOT = root;
+    writeFileSync(path.join(root, "device.json"), JSON.stringify({
+      public_key_fingerprint: "fp",
+      accounts: { "account-a": { device_id: "device-real" } },
+    }), "utf8");
+    expect(registeredDeviceId("account-a")).toBe("device-real");
+    expect(registeredDeviceId("account-b")).toBeNull();
+  });
+});
+
 describe("设备身份安全存储", () => {
   it("私钥经异步加密保存且重启复用同一身份", async () => {
     const supervisor = supervisorStub();
@@ -71,6 +97,28 @@ describe("设备身份安全存储", () => {
     await expect(ensureDeviceRegistered(supervisor, "account-a", "access-token"))
       .resolves.toEqual(first);
     expect(readFileSync(keyFile)).toEqual(cipher);
+  });
+
+  it("登记失败后重试成功（同一密钥身份，可继续建立账号运行时）", async () => {
+    const base = supervisorStub();
+    const baseRequest = base.request as (requestPath: string, init?: RequestInit) => Promise<Response>;
+    let failPreflight = true;
+    const supervisor = {
+      ticket: () => "kernel-ticket",
+      request: vi.fn(async (requestPath: string, init?: RequestInit) => {
+        if (failPreflight && requestPath.startsWith("/v1/device/identity")
+          && init?.method === "GET") {
+          failPreflight = false;
+          throw new Error("offline");
+        }
+        return baseRequest(requestPath, init);
+      }),
+    } as unknown as KernelSupervisor;
+
+    await expect(ensureDeviceRegistered(supervisor, "account-a", "access-token"))
+      .rejects.toMatchObject({ code: "DEVICE_REGISTRATION_FAILED" });
+    await expect(ensureDeviceRegistered(supervisor, "account-a", "access-token"))
+      .resolves.toMatchObject({ device_id: "device-a" });
   });
 
   it("并发首次初始化只生成一把设备私钥", async () => {
@@ -160,12 +208,12 @@ describe("设备身份安全存储", () => {
       });
   });
 
-  it("预检网络失败时不调用云端注册", async () => {
+  it("预检网络失败时不调用云端注册，并聚合为显式登记失败码", async () => {
     const request = vi.fn(async (_path: string) => { throw new Error("offline"); });
     const supervisor = { ticket: () => "kernel-ticket", request } as unknown as KernelSupervisor;
 
     await expect(ensureDeviceRegistered(supervisor, "account-a", "access-token"))
-      .rejects.toThrow("offline");
+      .rejects.toMatchObject({ code: "DEVICE_REGISTRATION_FAILED", status: 502 });
     expect(request.mock.calls.some(([path]) => path === "/v1/devices")).toBe(false);
   });
 });

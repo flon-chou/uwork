@@ -31,6 +31,7 @@ from fastapi import FastAPI
 from tests.support import official_probe as probe
 from uwork_kernel.api.spaces import build_spaces_router
 from uwork_kernel.assembly.app import build_app
+from uwork_kernel.platform.device import register_locally
 from uwork_kernel.platform.errors import SPACE_SESSION_UNBOUND
 from uwork_kernel.platform.identity import sign_ticket
 from uwork_kernel.space.crud import STATUS_BY_CODE
@@ -1020,6 +1021,28 @@ def test_retired_session_migrate_symbols_are_gone() -> None:
     parameters = inspect.signature(build_spaces_router).parameters
     assert "is_session_running" not in parameters
     assert "evict_session_workspace" not in parameters
+
+
+def test_missing_device_identity_blocks_before_session_and_retry_recovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """设备身份缺失在会话创建前置显式失败；重新登记后同一预检可重试成功。"""
+    stack = _setup(tmp_path, monkeypatch)
+    (stack.data_root / "device.json").unlink()
+
+    with pytest.raises(SpaceError, match="设备身份未登记"):
+        stack.manager.prepare_session_binding(None, owner_key="uwdraft_no_device")
+    with sqlite3.connect(stack.platform_db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM business_space").fetchone() == (0,)
+        assert conn.execute(
+            "SELECT COUNT(*) FROM business_space_session"
+        ).fetchone() == (0,)
+
+    register_locally(ACCOUNT, DEVICE_ID, "ab" * 32)
+    prepared = stack.manager.prepare_session_binding(None, owner_key="uwdraft_no_device")
+    assert prepared.device_id == DEVICE_ID
+    binding = stack.manager.bind_prepared("session-after-retry", prepared)
+    assert binding.space_id == prepared.space_id
 
 
 def test_prepare_session_binding_frontloads_and_reuses_default_space(

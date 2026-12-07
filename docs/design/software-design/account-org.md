@@ -26,7 +26,7 @@
 
 ### 7.1.2 登录恢复编排（US-CLI-84）
 
-`auth.restore()` 返回 `{account, restore_status:"restored"|"logged_out"|"unavailable", detail?}`。App 是唯一启动恢复调用点，结果写 `authStore.restoreStatus`；邀请注册页只读统一状态，重试复用单飞 `restoreSession()`。顺序＝`ensureKernel()` 启动引导运行时→刷新 access→切换账号运行时。明确 401、refresh 复用、会话撤销才清 `auth-session.enc`；网络、5xx、内核启动、安全存储故障保留密文会话并返回 `unavailable`。
+`auth.restore()` 返回 `{account, restore_status:"restored"|"logged_out"|"unavailable", detail?, code?}`；`code` 为设备身份等域失败码，渲染层按同一「错误码→文案」呈现并保留重试入口。App 是唯一启动恢复调用点，结果写 `authStore.restoreStatus`；邀请注册页只读统一状态，重试复用单飞 `restoreSession()`。顺序＝`ensureKernel()` 启动引导运行时→刷新 access→切换账号运行时。明确 401、refresh 复用、会话撤销才清 `auth-session.enc`；网络、5xx、内核启动、安全存储故障保留密文会话并返回 `unavailable`。
 
 刷新开始记录 generation，响应落盘前复核账号与 generation；退出/切号使旧刷新失效。`saveSession=false` 时继续本次内存登录并返回 `session_persistence:"memory_only"`，渲染层提示「仅本次登录有效」，绝不降明文。access 有效期采用服务端 `expires_in`。认证 401 统一清内存登录态并通知渲染层跳登录一次；网络错误不登出。
 
@@ -335,6 +335,8 @@
 - **注册**：流程固定为本地密钥读取/生成 → `GET /v1/device/identity` 预检 → `POST /api/v1/devices` → 本地 `POST /v1/device/identity` 登记；预检失败不得调用云端。云端登记返回 short_id device_id，同账号多设备各自独立注册。客户端侧设备密钥只初始化一次：仅以「明确不存在」为初始化条件，网络/读取失败不生成新私钥；并发登记收敛为一组密钥。云端成功后本地写失败可安全重试，但本次账号运行时建立立即终止，不保存会话、不签发网关令牌。
 - **本地冲突错误**：`LOCAL_DEVICE_IDENTITY_MISMATCH`（409，全局公钥指纹不一致）、`LOCAL_DEVICE_ACCOUNT_CONFLICT`（409，同账号已绑定其他云端设备）；响应 `detail` 为 `{code,message,trace_id}`，不再只返回裸文本或 `HTTP n`。客户端对未携带结构化 code 的注册/预检失败统一聚合为 `DEVICE_REGISTRATION_FAILED`，保留原始 `detail/status/trace_id`，不得静默降级。
 - **吊销与生命周期**：网关令牌吊销（§6.9）即失效该设备调用面；设备查看/下线用户面属 US-CLI-67（P2），云端本阶段提供内部吊销接口位、不做用户界面。**吊销不复活（2026-11-20 底座整改 T03 登记）**：同账号同指纹的吊销（revoked）设备行不得被注册回读、也不得新建同指纹行——注册请求拒绝（`DEVICE_REVOKED`，409）；须换新密钥对重新登记新指纹。
+- **恢复与登录唯一链路（2026-12 会话运行时整改阶段 7）**：`auth.restore()` 刷新 access 后与登录路径共用同一设备登记链路（本地密钥读取/生成 → 本地预检 → 云端幂等注册 → `device.json` 登记），不以本地映射存在跳过云端绑定。设备登记失败在账号运行时建立前终止：登录返回结构化失败码（`DEVICE_REGISTRATION_FAILED`/`LOCAL_DEVICE_*`/`DEVICE_REVOKED`），恢复返回 `restore_status=unavailable`＋同码 `code/detail`；两路径渲染同一错误码文案并保留重试入口。
+- **禁止账号 ID 冒充设备 ID**：`device.json` 缺失/损坏时严格读取结果为「未登记」，只能经本协议重新登记；任何读写路径不得回落 `account_id` 作为 device_id，也不得据此签发网关令牌或读写设备隔离凭证。
 - **令牌设备绑定**：网关令牌签发要求登录会话已绑定设备，且 `principal.device_id` 与请求 `device_id` 完全一致；不一致返回 `GATEWAY_TOKEN_INVALID` 403，且不得写令牌行。设备指纹查询按 `account_id + public_key_fingerprint` 联合条件执行，禁止跨账号 `findFirst`。
 - **调用关联**：网关四关联校验（架构 §4）取 device_id＋网关令牌；指纹用于注册时防伪造与后续安全轮升级位，不做逐调用验签（性能边界，如实披露）。
 

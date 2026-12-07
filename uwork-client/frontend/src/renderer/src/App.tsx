@@ -23,12 +23,15 @@ import { appearanceStore } from "./appearanceStore";
 import { isAppearanceFontSize, isAppearanceSelection } from "../../shared/appearance";
 import { SETTINGS_HOME, settingsPath, settingsSections } from "./components/SettingsNav";
 import { dismissStartupScreen } from "./startup";
+import { errorMessage } from "./copy/errors";
 
 export function App() {
   const loggedIn = useAuthStore((s) => s !== null);
   const restoreStatus = useRestoreStatus();
+  const [restoreFailure, setRestoreFailure] = useState<{ code?: string; detail?: string } | null>(null);
   const runRestore = useCallback(async () => {
     authStore.setRestoreStatus("restoring");
+    setRestoreFailure(null);
     try {
       const [result, appearance] = await Promise.all([
         window.uwork.auth.restore(),
@@ -42,6 +45,12 @@ export function App() {
         appearanceStore.setFontSize(appearance.font_size);
       }
       authStore.setRestoreStatus(result.restore_status);
+      if (result.restore_status === "unavailable") {
+        setRestoreFailure({
+          ...(typeof result.code === "string" ? { code: result.code } : {}),
+          ...(typeof result.detail === "string" ? { detail: result.detail } : {}),
+        });
+      }
       if (result.account !== null && result.restore_status === "restored") {
         authStore.set({
           accountId: result.account.account_id,
@@ -54,6 +63,7 @@ export function App() {
       }
     } catch {
       authStore.setRestoreStatus("unavailable");
+      setRestoreFailure({ detail: "持久会话已保留，请检查网络或本地内核后重试。" });
     }
   }, []);
   useEffect(() => { void runRestore(); }, [runRestore]);
@@ -74,11 +84,15 @@ export function App() {
   }, [navigate]);
   if (restoreStatus === "restoring" || restoreStatus === "idle") return null;
   if (restoreStatus === "unavailable") {
+    const failureMessage = restoreFailure?.code === undefined
+      ? null
+      : errorMessage({ status: 0, body: { code: restoreFailure.code } });
     return (
       <div className="uw-page">
         <div className="uw-page-inner-narrow">
-          <Alert type="warning" showIcon title="登录状态暂时无法恢复"
-            description="持久会话已保留。请检查网络或本地内核后重试。" />
+          <Alert type="warning" showIcon
+            title={failureMessage ?? "登录状态暂时无法恢复"}
+            description={restoreFailure?.detail ?? "持久会话已保留。请检查网络或本地内核后重试。"} />
           <Button className="uw-create-space" onClick={() => void runRestore()}>重试恢复</Button>
         </div>
       </div>

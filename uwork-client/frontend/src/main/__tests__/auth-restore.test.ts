@@ -110,6 +110,23 @@ describe("restoreAccount", () => {
     });
   });
 
+  it("设备身份登记失败保留错误码与 detail，供渲染层显式呈现并可重试", async () => {
+    const d = deps({
+      establishRuntime: vi.fn().mockRejectedValue(Object.assign(
+        new Error("DEVICE_REGISTRATION_FAILED: 设备身份登记失败"),
+        { code: "DEVICE_REGISTRATION_FAILED", detail: "设备身份登记失败", status: 502 },
+      )),
+    });
+    const result = await restoreAccount(session, d, 1, () => true);
+
+    expect(result).toMatchObject({
+      restore_status: "unavailable",
+      code: "DEVICE_REGISTRATION_FAILED",
+      detail: "设备身份登记失败",
+    });
+    expect(d.clearSession).not.toHaveBeenCalled();
+  });
+
   it("内核故障返回 unavailable 且不刷新", async () => {
     const d = deps({ ensureKernel: vi.fn().mockRejectedValue(new Error("kernel down")) });
     const result = await restoreAccount(session, d, 1, () => true);

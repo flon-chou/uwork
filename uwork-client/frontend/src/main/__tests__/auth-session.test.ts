@@ -6,18 +6,26 @@ const mocks = vi.hoisted(() => ({
   saveSession: vi.fn(),
   start: vi.fn(),
   pushAuthState: vi.fn(),
+  request: vi.fn(),
+  handlers: new Map<string, (...args: unknown[]) => unknown>(),
 }));
 
 vi.mock("electron", () => ({
   app: { getPath: () => "/tmp/uwork-test" },
   safeStorage: {},
-  ipcMain: { handle: vi.fn() },
+  ipcMain: {
+    handle: (channel: string, handler: (...args: unknown[]) => unknown) =>
+      mocks.handlers.set(channel, handler),
+    on: vi.fn(),
+  },
 }));
 vi.mock("../device", () => ({ ensureDeviceRegistered: mocks.ensureDeviceRegistered }));
 vi.mock("../kernel", () => ({
   KernelSupervisor: class {
     account = null;
     start = mocks.start;
+    request = mocks.request;
+    ticket = () => "kernel-ticket";
     pushAuthState = mocks.pushAuthState;
   },
 }));
@@ -47,9 +55,9 @@ vi.mock("../auth-restore", () => ({
   restoreAccount: vi.fn(),
 }));
 
-import { currentBearerToken, establishSession } from "../auth";
+import { currentBearerToken, establishSession, registerAuthIpc } from "../auth";
 import { loadSession } from "../auth-session-store";
-import { refreshPersistedSession } from "../auth-restore";
+import { refreshPersistedSession, restoreAccount } from "../auth-restore";
 
 describe("登录会话设备失败短路", () => {
   beforeEach(() => {
@@ -91,6 +99,81 @@ describe("登录会话设备失败短路", () => {
 
     expect(mocks.issueGatewayToken).not.toHaveBeenCalled();
     expect(mocks.start).not.toHaveBeenCalled();
+  });
+});
+
+describe("登录 IPC 设备失败显式返回", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.saveSession.mockResolvedValue(true);
+  });
+
+  it("登录期设备登记失败返回结构化错误码，供登录页文案与重试消费", async () => {
+    mocks.request.mockResolvedValue(new Response(JSON.stringify({
+      account_id: "account-a",
+      email: "a@example.com",
+      access_token: "access",
+      refresh_token: "refresh",
+      expires_in: 900,
+    }), { status: 200 }));
+    mocks.ensureDeviceRegistered.mockRejectedValue(Object.assign(
+      new Error("DEVICE_REGISTRATION_FAILED: 设备身份登记失败"),
+      { code: "DEVICE_REGISTRATION_FAILED", detail: "设备身份登记失败", status: 502 },
+    ));
+    registerAuthIpc();
+
+    const result = await mocks.handlers.get("auth:login")?.(
+      {}, { email: "a@example.com", password: "password" },
+    ) as { status: number; body: Record<string, unknown> };
+
+    expect(result.status).toBe(502);
+    expect(result.body).toMatchObject({
+      code: "DEVICE_REGISTRATION_FAILED", message: "设备身份登记失败",
+    });
+    expect(mocks.saveSession).not.toHaveBeenCalled();
+  });
+});
+
+describe("恢复路径设备登记统一", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.saveSession.mockResolvedValue(true);
+    mocks.issueGatewayToken.mockResolvedValue({ id: "token-a", token: "secret" });
+    mocks.start.mockResolvedValue(18100);
+    mocks.pushAuthState.mockResolvedValue(undefined);
+    mocks.ensureDeviceRegistered.mockResolvedValue({
+      device_id: "device-restored", public_key_fingerprint: "fp",
+    });
+  });
+
+  it("恢复路径与登录路径共用 ensureDeviceRegistered，并把登记设备号带入网关令牌与运行时", async () => {
+    vi.mocked(loadSession).mockResolvedValueOnce({
+      account_id: "account-a", email: "a@example.com", refresh_token: "refresh",
+    });
+    vi.mocked(restoreAccount).mockImplementationOnce(async (_session, deps) => {
+      await deps.establishRuntime({
+        account_id: "account-a",
+        email: "a@example.com",
+        access_token: "access-restored",
+        expires_at: Date.now() + 60_000,
+      });
+      return {
+        account: { account_id: "account-a", email: "a@example.com" },
+        restore_status: "restored",
+      };
+    });
+    registerAuthIpc();
+
+    const result = await mocks.handlers.get("auth:restore")?.();
+
+    expect(mocks.ensureDeviceRegistered).toHaveBeenCalledWith(
+      expect.anything(), "account-a", "access-restored",
+    );
+    expect(mocks.issueGatewayToken).toHaveBeenCalledWith(
+      "account-a", expect.any(String), "access-restored", "device-restored",
+      expect.any(Function), expect.any(Function),
+    );
+    expect(result).toMatchObject({ restore_status: "restored" });
   });
 });
 

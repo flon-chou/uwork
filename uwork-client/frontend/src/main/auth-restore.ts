@@ -35,7 +35,20 @@ export interface RestoreResult {
   account: { account_id: string; email: string; display_name?: string } | null;
   restore_status: "restored" | "logged_out" | "unavailable";
   detail?: string;
+  /** 结构化失败码（设备身份等域错误）；renderer 按既有「错误码→文案」呈现并可重试。 */
+  code?: string;
   session_persistence?: "encrypted" | "memory_only";
+}
+
+function failureOf(
+  error: unknown,
+  fallback: string,
+): { detail: string; code?: string } {
+  const source = typeof error === "object" && error !== null
+    ? error as Record<string, unknown> : {};
+  const detail = typeof source.detail === "string" ? source.detail : fallback;
+  const code = typeof source.code === "string" ? source.code : undefined;
+  return { detail, ...(code === undefined ? {} : { code }) };
 }
 
 function accessExpiry(body: Record<string, unknown>, now: number): number {
@@ -123,8 +136,12 @@ export async function restoreAccount(
       access_token: refreshed.access_token,
       expires_at: refreshed.expires_at,
     });
-  } catch {
-    return { account: null, restore_status: "unavailable", detail: "账号运行时恢复失败，持久会话已保留" };
+  } catch (error) {
+    return {
+      account: null,
+      restore_status: "unavailable",
+      ...failureOf(error, "账号运行时恢复失败，持久会话已保留"),
+    };
   }
   if (!isCurrent()) {
     return { account: null, restore_status: "unavailable", detail: "会话已切换，旧恢复结果已忽略" };

@@ -18,8 +18,6 @@ import {
   submitHumanVerificationToken,
 } from "./human-verification";
 import { ipcMain, safeStorage, app } from "electron";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { ensureDeviceRegistered } from "./device";
 import { KernelSupervisor } from "./kernel";
 import { dataRoot } from "./paths";
@@ -332,17 +330,6 @@ async function kernelJson(path: string, body?: unknown): Promise<{
   return { status: response.status, body: parsed };
 }
 
-function readDeviceId(accountId: string): string {
-  try {
-    const raw = JSON.parse(readFileSync(path.join(dataRoot(), "device.json"), "utf8")) as {
-      accounts?: Record<string, { device_id?: string }>;
-    };
-    return raw.accounts?.[accountId]?.device_id ?? accountId;
-  } catch {
-    return accountId;
-  }
-}
-
 function accessExpiry(expiresIn: unknown): number {
   return typeof expiresIn === "number" && expiresIn > 0
     ? Date.now() + expiresIn * 1000
@@ -558,12 +545,15 @@ async function restoreSession(): Promise<RestoreResult> {
       clearSession,
       ensureKernel,
       establishRuntime: async (input) => {
+        const device = await ensureDeviceRegistered(
+          supervisor, input.account_id, input.access_token,
+        );
         await establishAccountRuntime(
           input.account_id,
           input.access_token,
           input.email,
           input.display_name,
-          readDeviceId(input.account_id),
+          device.device_id,
         );
         if (isCurrent()) {
           access = {
@@ -584,6 +574,37 @@ async function restoreSession(): Promise<RestoreResult> {
     return await run;
   } finally {
     if (restoreInFlight === run) restoreInFlight = null;
+  }
+}
+
+/** 设备身份失败投影：沿既有错误码→文案口径返回，登录页保留可重试表单。 */
+function deviceFailureResult(error: unknown): { status: number; body: Record<string, unknown> } | null {
+  if (!(error instanceof Error)) return null;
+  const candidate = error as Error & {
+    code?: unknown; detail?: unknown; status?: unknown; traceId?: unknown;
+  };
+  if (typeof candidate.code !== "string" || typeof candidate.detail !== "string") return null;
+  return {
+    status: typeof candidate.status === "number" ? candidate.status : 502,
+    body: {
+      code: candidate.code,
+      message: candidate.detail,
+      ...(typeof candidate.traceId === "string" ? { trace_id: candidate.traceId } : {}),
+    },
+  };
+}
+
+async function completeLogin(
+  result: { status: number; body: Record<string, unknown> },
+  emailHint: string,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (result.status !== 200) return accountView(result, "encrypted");
+  try {
+    return accountView(result, await establishSession(result.body, emailHint));
+  } catch (error) {
+    const failure = deviceFailureResult(error);
+    if (failure !== null) return failure;
+    throw error;
   }
 }
 
@@ -621,21 +642,11 @@ export function registerAuthIpc(): void {
     },
   );
 
-  ipcMain.handle("auth:register", async (_e, payload: Record<string, string>) => {
-    const result = await kernelJson("/v1/auth/register/email", payload);
-    const persistence = result.status === 200
-      ? await establishSession(result.body, payload.email)
-      : "encrypted";
-    return accountView(result, persistence);
-  });
+  ipcMain.handle("auth:register", async (_e, payload: Record<string, string>) =>
+    completeLogin(await kernelJson("/v1/auth/register/email", payload), payload.email));
 
-  ipcMain.handle("auth:login", async (_e, payload: Record<string, string>) => {
-    const result = await kernelJson("/v1/auth/login/email", payload);
-    const persistence = result.status === 200
-      ? await establishSession(result.body, payload.email)
-      : "encrypted";
-    return accountView(result, persistence);
-  });
+  ipcMain.handle("auth:login", async (_e, payload: Record<string, string>) =>
+    completeLogin(await kernelJson("/v1/auth/login/email", payload), payload.email));
 
   ipcMain.handle("auth:restore", async () => restoreSession());
   ipcMain.handle("auth:getLastAccount", async () => ({

@@ -91,14 +91,10 @@ def build_chat_router(
     bus: Any = None,
     references: ReferenceDirectory | None = None,
     preheat: Callable[[str, str], None] | None = None,
+    status_hub: Any = None,
 ) -> APIRouter:
-    """账号运行时聊天域路由；服务实例与锁注册表随 builder 单例装配。
-
-    ``cloud``＝RoundBilling 形制、``close``＝RoundCloseCoordinator 形制
-    （Task 6 resume/轮读的云端与收尾依赖；缺省 None 仅供路由薄层测试装配）。
-    ``storage``＝官方 ``StorageBase``、``bus``＝官方 ``MessageBus``（Task 15
-    编辑截断重发依赖；缺省 None 时编辑服务不带官方 run lock，仅供薄层测试）。
-    """
+    """账号运行时聊天域路由；``cloud``/``close`` 与 ``storage``/``bus`` 为云端/官方依赖，
+    缺省 None 仅供路由薄层测试装配；``status_hub`` 提供修订号轴与标题变更推送。"""
     edit_locks = locks or SessionEditLocks()
     pending = PendingReplyStore(db_path)
     send = ChatSendService(
@@ -120,14 +116,16 @@ def build_chat_router(
         bus=bus,
         references=references,
     )
-    titles = SessionRenameService(db_path=db_path, official=official)
+    titles = SessionRenameService(
+        db_path=db_path, official=official,
+        on_renamed=status_hub.notify_title if status_hub is not None else None)
     snapshot = ChatSnapshotService(
         account_id=account_id, db_path=db_path, official=official, locks=edit_locks,
         edits=edits, preheat=preheat,
     )
     sidebar = ChatSidebarService(
-        account_id=account_id, db_path=db_path, official=official, spaces=spaces
-    )
+        account_id=account_id, db_path=db_path, official=official, spaces=spaces,
+        revision_of=status_hub.revision_of if status_hub is not None else None)
     switch = ModelSwitchService(official=official, models=models)
     permission_mode = PermissionModeService(official=official, spaces=spaces)
     hitl = ChatHitlService(

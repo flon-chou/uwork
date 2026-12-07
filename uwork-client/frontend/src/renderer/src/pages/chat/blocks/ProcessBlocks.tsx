@@ -20,6 +20,7 @@ import {
 } from "@ant-design/icons";
 import type { ChatRound, RoundStep, RoundStepKind, ThinkingBlock } from "../UWorkChatProvider";
 import { IconChevronDown, IconChevronRight } from "../../../components/ui/ChevronIcon";
+import { parseTimestamp } from "../../../format/datetime";
 import { XMarkdown } from "@ant-design/x-markdown";
 import { markdownConfig, markdownStreaming } from "../markdownConfig";
 
@@ -120,7 +121,7 @@ export function useWorkedMs(workedMs: number, segmentStartedAt: string | null, r
     return () => window.clearInterval(timer);
   }, [running, segmentStartedAt]);
   const segmentMs = running && segmentStartedAt !== null && segmentStartedAt !== ""
-    ? Math.max(0, now - Date.parse(segmentStartedAt)) : 0;
+    ? Math.max(0, now - (parseTimestamp(segmentStartedAt)?.getTime() ?? now)) : 0;
   return workedMs + (Number.isNaN(segmentMs) ? 0 : segmentMs);
 }
 

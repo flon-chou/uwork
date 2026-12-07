@@ -43,6 +43,35 @@ describe("composeSidebar：两组归类", () => {
     });
   });
 
+  it("五态种子优先于官方 is_running：phase/waiting/sending 与修订号透传", () => {
+    const view = composeSidebar(
+      [{
+        agent_id: "agent-1",
+        items: [
+          {
+            ...SESSION_A, phase: "running", waiting: true, status_revision: 7,
+            unread_position: "reply-1", last_terminal_state: "completed",
+          },
+          {
+            ...SESSION_B, phase: "sending", waiting: false, status_revision: 8,
+          },
+          {
+            ...SESSION_C, phase: "idle", waiting: false, status_revision: 9,
+            unread_position: "reply-9",
+          },
+        ],
+      }],
+      SPACES,
+      [],
+    );
+    expect(view.by_session.map((row) => [row.status, row.phase, row.waiting, row.status_revision])).toEqual([
+      ["awaiting_confirmation", "running", true, 7],
+      ["sending", "sending", false, 8],
+      ["idle", "idle", false, 9],
+    ]);
+    expect(view.by_session.map((row) => row.unread_position)).toEqual(["reply-1", undefined, "reply-9"]);
+  });
+
   it("会话 name 取内核 title 投影（官方名占位期间显示临时标题）", () => {
     const view = composeSidebar(
       [{

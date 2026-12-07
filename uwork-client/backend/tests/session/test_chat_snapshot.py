@@ -598,13 +598,15 @@ async def test_sidebar_projects_stale_parked_as_idle(
         spaces=SpaceWorkspaceManager(account_dir),
     ).aggregate()
     items = view["lists_by_agent"][0]["items"]
-    assert [item["status"] for item in items] == ["idle"]
+    assert [(item["phase"], item["waiting"], item["status"]) for item in items] == [
+        ("idle", False, "idle")
+    ]
 
 
 async def test_sidebar_keeps_parked_with_unresolved_round(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """真实 HITL 挂起（非终态 pending）在侧栏保持官方停驻状态。"""
+    """真实 HITL 挂起（非终态 pending）在侧栏投影为运行中＋等待确认。"""
     from uwork_kernel.session.sidebar import ChatSidebarService
 
     monkeypatch.setenv("UWORK_DATA_ROOT", str(tmp_path))
@@ -620,7 +622,9 @@ async def test_sidebar_keeps_parked_with_unresolved_round(
         spaces=SpaceWorkspaceManager(account_dir),
     ).aggregate()
     items = view["lists_by_agent"][0]["items"]
-    assert [item["status"] for item in items] == ["awaiting_permission"]
+    assert [(item["phase"], item["waiting"], item["status"]) for item in items] == [
+        ("running", True, "awaiting_confirmation")
+    ]
 
 
 # —— model switch（服务层五态）——

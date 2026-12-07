@@ -533,6 +533,22 @@ html[data-uw-font-size="large"] .uw-app-dock {
   color: var(--uw-text-on-status);
 }
 
+/* 断线胶囊（§11.17.6）：发送框正上方；仅意外终止进入，显式取消/作废不显示。 */
+.uw-chat-connection {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--uw-space-1);
+  width: min(860px, 100%);
+  margin: 0 auto;
+  padding: var(--uw-space-1) 0 0;
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-font-size-sm);
+}
+.uw-chat-connection.is-offline {
+  color: var(--uw-status-error-text);
+}
+
 /* 待决权限卡槽（2026-12-01 三轮反馈）：位于发送框上方，发送框保留 */
 .uw-chat-hitl-slot {
   width: min(860px, 100%);

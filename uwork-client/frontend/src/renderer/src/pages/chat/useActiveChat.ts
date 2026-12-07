@@ -29,6 +29,7 @@ type ChatFace = {
   answer: NonNullable<ChatBridge["answer"]>;
   pendingDispatches: NonNullable<ChatBridge["pendingDispatches"]>;
   getDispatch: NonNullable<ChatBridge["getDispatch"]>;
+  reconcile: NonNullable<ChatBridge["reconcile"]>;
   getRound: NonNullable<ChatBridge["getRound"]>;
   attachReady: NonNullable<ChatBridge["attachReady"]>;
   open: ChatBridge["open"];
@@ -126,6 +127,14 @@ export interface EditRecoveryState {
 
 export type SendStage = "queued" | "preparing" | "thinking";
 
+/** unknown 发送显式核对结果（设计 §11.17.8：先核对再决定重试/编辑，不自动重发）。 */
+export interface ReconcileUnknownResult {
+  outcome: "accepted" | "failed" | "unknown" | "error";
+  sessionId?: string;
+  agentId?: string;
+  code?: string;
+}
+
 export interface UseActiveChatApi {
   /** 消息列表（MessageInfo 形状；lifecycle 在消息体内，§5.2）。 */
   messages: MessageInfo<ChatMessage>[];
@@ -149,6 +158,8 @@ export interface UseActiveChatApi {
   reconnectNow: () => Promise<void>;
   /** 只重读权威快照（权限/生命周期域收口）：不重建订阅、不清空视图。 */
   refreshSnapshot: () => Promise<void>;
+  /** unknown 发送「核对」：确认受理则切会话收口，确认失败落孤儿码并露出重试/编辑。 */
+  reconcileUnknown: (clientMessageId: string) => Promise<ReconcileUnknownResult>;
   /** 新建/放弃草稿：有待核对发送（dispatching/accepted/unknown）时不清理 owner，返回 false。 */
   resetToDraft: () => Promise<boolean>;
   /** 删除当前任务后的清场（T18 §14.6）：abort→等传输收口→关 relay→清 store→释放 owner→回草稿。
@@ -168,8 +179,6 @@ export interface UseActiveChatApi {
   monitors: MonitorRound[];
   mergeMonitor: (round: MonitorRound) => void;
   mergeMonitors: (rounds: MonitorRound[]) => void;
-  /** 官方会话配置落地信号（如自动命名完成）；消费方重读侧栏，不承载标题载荷。 */
-  sessionUpdatedTick: number;
 }
 
 /** 重连退避（§6.4）：1s/2s/5s，封顶 30s；自动重连总次数上限 5（§11.17.6）。 */
@@ -348,7 +357,6 @@ export function useActiveChat(): UseActiveChatApi {
   const [editRecovery, setEditRecoveryState] = useState<EditRecoveryState | null>(null);
   const [monitors, setMonitors] = useState<MonitorRound[]>([]);
   const monitorsRef = useRef<MonitorRound[]>([]);
-  const [sessionUpdatedTick, setSessionUpdatedTick] = useState(0);
   const mergeMonitors = useCallback((rounds: MonitorRound[]): void => {
     const byId = new Map(monitorsRef.current.map((item) => [item.reply_id, item]));
     for (const round of rounds) {
@@ -1029,10 +1037,6 @@ export function useActiveChat(): UseActiveChatApi {
         const round = event.value as MonitorRound | undefined;
         if (round !== undefined && typeof round.reply_id === "string") mergeMonitor(round);
       }
-      if (event.type === "CUSTOM:session_updated") {
-        // 官方自动命名落地信号：仅递增重读 tick，标题仍从官方读面投影。
-        setSessionUpdatedTick((tick) => tick + 1);
-      }
       if (event.type === "CUSTOM:chat_dispatch_started") {
         const value = typeof event.value === "object" && event.value !== null
           ? event.value as Record<string, unknown> : {};
@@ -1043,7 +1047,8 @@ export function useActiveChat(): UseActiveChatApi {
       if (["TEXT_BLOCK_START", "THINKING_BLOCK_START", "TOOL_CALL_START"].includes(event.type)) {
         if (sendStageCmidRef.current !== null) clearSendStage();
       }
-      if (["REPLY_END", "CUSTOM:chat_admission_rejected", "error", "ERROR"].includes(event.type)) {
+      if (["REPLY_END", "CUSTOM:chat_admission_rejected", "CUSTOM:chat_admission_unknown",
+        "error", "ERROR"].includes(event.type)) {
         clearSendStage();
       }
       if (event.type === "REPLY_END" && typeof event.reply_id === "string") {
@@ -1137,6 +1142,48 @@ export function useActiveChat(): UseActiveChatApi {
     commitState({ ...stateRef.current, transport: ok ? "connected" : "offline" });
     if (!ok) scheduleReconnect(sessionId, epoch);
   }, [abortIfRequesting, applyOwner, applySession, attachRelay, commitState, isCurrent, provider, scheduleEditPoll, scheduleReconnect, setEditRecovery, snapshotApply, teardownSubscription]);
+
+  const reconcileUnknown = useCallback(async (
+    clientMessageId: string,
+  ): Promise<ReconcileUnknownResult> => {
+    const result = await chatFace().reconcile(clientMessageId);
+    if (result.status !== 200) return { outcome: "error" };
+    const body = (result.body ?? {}) as Record<string, unknown>;
+    const status = typeof body.status === "string" ? body.status : "";
+    const sessionId = typeof body.session_id === "string" ? body.session_id : "";
+    const agentId = typeof body.agent_id === "string" ? body.agent_id : "";
+    if (status === "accepted") {
+      if (sessionId !== "" && agentId !== "") {
+        if (sessionRef.current?.session_id !== sessionId) {
+          await switchTo(sessionId, agentId);
+          navigateRef.current(`/chat/${sessionId}/${agentId}`, { replace: true });
+        } else {
+          await refreshSnapshot();
+        }
+      }
+      return { outcome: "accepted", ...(sessionId ? { sessionId } : {}), ...(agentId ? { agentId } : {}) };
+    }
+    if (status === "failed") {
+      const code = typeof body.error_code === "string" && body.error_code !== ""
+        ? body.error_code : "CHAT_DISPATCH_ORPHANED";
+      setMessages((prev) => prev.map((info) => (
+        info.message.role === "assistant"
+          && info.message.client_message_id === clientMessageId
+          ? {
+            ...info,
+            status: "error",
+            message: {
+              ...info.message,
+              lifecycle: "error",
+              terminal: { finished_reason: "error", stop_reason: code },
+            },
+          }
+          : info
+      )));
+      return { outcome: "failed", code };
+    }
+    return { outcome: "unknown" };
+  }, [refreshSnapshot, setMessages, switchTo]);
 
   const stop = useCallback(async (): Promise<void> => {
     if (stoppingRef.current) return; // 并发去重
@@ -1290,6 +1337,7 @@ export function useActiveChat(): UseActiveChatApi {
     answer,
     stop,
     switchTo,
+    reconcileUnknown,
     reconnectNow,
     refreshSnapshot,
     resetToDraft,
@@ -1303,6 +1351,5 @@ export function useActiveChat(): UseActiveChatApi {
     monitors,
     mergeMonitor,
     mergeMonitors,
-    sessionUpdatedTick,
   };
 }

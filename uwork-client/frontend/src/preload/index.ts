@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { StreamEnvelope } from "../shared/chat-events";
+import type { SessionNotice, SessionStatusEvent } from "../shared/session-status";
 import { createDropPasteHandlers } from "./chat-drop-zone";
 
 // 冷启动补投缓冲（整改 T13）：preload 先于页面脚本执行——渲染层挂载前派发的 token
@@ -333,6 +334,27 @@ const api = {
       const handler = (_e: Electron.IpcRendererEvent, envelope: StreamEnvelope) => listener(envelope);
       ipcRenderer.on("chat:event", handler);
       return () => ipcRenderer.removeListener("chat:event", handler);
+    },
+    /** 会话状态通道（§11.17.9）：起停由 renderer 按账号驱动，订阅与重连全在主进程。 */
+    startSessionStatus: () => ipcRenderer.invoke("chat:startSessionStatus"),
+    stopSessionStatus: () => ipcRenderer.invoke("chat:stopSessionStatus"),
+    onSessionStatus: (listener: (event: SessionStatusEvent) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, event: SessionStatusEvent) => listener(event);
+      ipcRenderer.on("chat:session-status", handler);
+      return () => ipcRenderer.removeListener("chat:session-status", handler);
+    },
+    onSessionNotice: (listener: (notice: SessionNotice) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, notice: SessionNotice) => listener(notice);
+      ipcRenderer.on("chat:session-notice", handler);
+      return () => ipcRenderer.removeListener("chat:session-notice", handler);
+    },
+    onSessionOpen: (listener: (target: { session_id: string; agent_id: string }) => void) => {
+      const handler = (
+        _e: Electron.IpcRendererEvent,
+        target: { session_id: string; agent_id: string },
+      ) => listener(target);
+      ipcRenderer.on("chat:session-open", handler);
+      return () => ipcRenderer.removeListener("chat:session-open", handler);
     },
   },
   // 聊天窗口重设计 Task 9：附件域（白名单 IPC；renderer 只收 attachment_id 与安全元数据，

@@ -46,6 +46,11 @@ export class ChatSubscriptionRegistry {
     this.cancelListener = listener;
   }
 
+  /** 当前打开的会话（后台告知决策：该会话不告知）。 */
+  activeSessionId(): string | null {
+    return this.activeGlobal?.sessionId ?? null;
+  }
+
   /** 打开订阅；同会话已有活跃/建立中订阅走幂等分支返回既有代际。 */
   open(sessionId: string, windowId: number): OpenOutcome {
     this.loadedSessions.add(sessionId);

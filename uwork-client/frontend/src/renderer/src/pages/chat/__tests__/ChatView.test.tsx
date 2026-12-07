@@ -72,19 +72,70 @@ describe("ChatView", () => {
   });
 
   it("用户消息操作行显示时间戳，且仅最新一条可重新编辑", () => {
+    const localAt = (hour: number, minute: number): string =>
+      new Date(2026, 11, 1, hour, minute).toISOString();
     const user = (id: string, createdAt: string): ChatMessage => ({
       schema_version: 1, message_id: id, role: "user", lifecycle: "completed",
       blocks: [{ type: "text", id: `${id}-b`, markdown: id, stream_state: "done" }],
       created_at: createdAt, transport: "connected",
     });
     render(<MemoryRouter><ChatView messages={[
-      { id: "u1", status: "success", message: user("u1", "2026-12-01T17:51:00") },
-      { id: "u2", status: "success", message: user("u2", "2026-12-01T18:02:00") },
+      { id: "u1", status: "success", message: user("u1", localAt(17, 51)) },
+      { id: "u2", status: "success", message: user("u2", localAt(18, 2)) },
     ]} /></MemoryRouter>);
     expect(screen.getByText("2026-12-01 17:51")).toBeInTheDocument();
     expect(screen.getByText("2026-12-01 18:02")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "复制" })).toHaveLength(2);
     expect(screen.getAllByRole("button", { name: "重新编辑" })).toHaveLength(1); // 仅最新一条
+  });
+
+  it("unknown 发送终态只给「核对」，不给重试/编辑（§11.17.8）", () => {
+    const onReconcile = vi.fn();
+    const user: ChatMessage = {
+      schema_version: 1, message_id: "u-1", role: "user", lifecycle: "completed",
+      blocks: [{ type: "text", id: "ub", markdown: "请处理", stream_state: "done" }],
+      client_message_id: "cm-1", transport: "connected",
+    };
+    const unknown: ChatMessage = {
+      ...assistant([], "error"),
+      message_id: "placeholder_cm-1",
+      client_message_id: "cm-1",
+      terminal: { finished_reason: "error", stop_reason: "CHAT_RESULT_UNKNOWN" },
+    };
+    render(<MemoryRouter><ChatView
+      messages={[
+        { id: "u-1", status: "success", message: user },
+        { id: "placeholder_cm-1", status: "error", message: unknown },
+      ]}
+      onTerminalReconcile={onReconcile} /></MemoryRouter>);
+    expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "编辑后重发" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "核对" }));
+    expect(onReconcile).toHaveBeenCalledWith(expect.objectContaining({
+      client_message_id: "cm-1",
+    }));
+  });
+
+  it("准入 unknown 终态给「重新核对」，不给重试/编辑（不变量 10）", () => {
+    const onRecheck = vi.fn();
+    const unknown: ChatMessage = {
+      ...assistant([], "error"),
+      terminal: {
+        finished_reason: "admission_unknown",
+        stop_reason: "CHAT_ADMISSION_UNKNOWN",
+      },
+    };
+    render(<MemoryRouter><ChatView
+      messages={[{ id: "a-1", status: "error", message: unknown }]}
+      onTerminalRecheck={onRecheck} /></MemoryRouter>);
+    expect(screen.getByText("暂时无法确认准入，决定未提交。")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "编辑后重发" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "重新核对" }));
+    expect(onRecheck).toHaveBeenCalledWith(expect.objectContaining({
+      reply_id: "a-1",
+      terminal: expect.objectContaining({ stop_reason: "CHAT_ADMISSION_UNKNOWN" }),
+    }));
   });
 
   it("用户消息仅复制/重新编辑；助手消息无操作按钮；终态弱文字在气泡内", () => {

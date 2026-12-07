@@ -398,13 +398,16 @@ export function applyStreamEnvelope(state: ChatState, envelope: StreamEnvelope):
       return { ...base, items: toTerminal(items, replyId, "admission_rejected", "admission_rejected", reason) };
     }
     case "CUSTOM:chat_admission_unknown": {
-      // 预检未知：领域 error＋账本 syncing；文案不出现「无费用」（§17 准入未知）
-      const settled = toTerminal(items, replyId, "error", "admission_unknown");
+      // 预检未知：领域 error＋账本 syncing；文案不出现「无费用」（§17 准入未知）。
+      // 终态携业务码供「错误码→文案→重新核对」链路消费（不变量 10）。
+      const settled = toTerminal(
+        items, replyId, "error", "admission_unknown", "CHAT_ADMISSION_UNKNOWN",
+      );
       return {
         ...base,
         billingSyncing: true,
         items: patchBlocks(settled, replyId, (blocks) => upsertNotice(
-          blocks, replyId, "chat_admission_unknown", "暂无法确认准入与费用状态，正在重新核对，请勿重复发送。", "warning",
+          blocks, replyId, "chat_admission_unknown", "暂无法确认准入与费用状态，请重新核对，请勿重复发送。", "warning",
         )),
       };
     }

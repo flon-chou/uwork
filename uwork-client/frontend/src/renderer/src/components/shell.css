@@ -403,6 +403,19 @@
   height: 8px;
   border-radius: var(--uw-radius-pill);
 }
+.uw-session-status-sending {
+  background: transparent;
+  border: 1px solid var(--uw-status-info-icon);
+}
+.uw-session-unread {
+  display: inline-block;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-inline-end: 6px;
+  border-radius: var(--uw-radius-pill);
+  background: var(--uw-status-info-icon);
+}
 .uw-session-status-running {
   background: var(--uw-status-info-icon);
 }

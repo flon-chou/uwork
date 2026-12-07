@@ -158,21 +158,6 @@ describe("useActiveChat 单活动槽", () => {
     expect(harness.chat.attachReady).toHaveBeenCalledWith("st-1");
   });
 
-  it("官方 session_updated 递增重读 tick，不新增消息", async () => {
-    const harness = installBridge();
-    mountChat();
-    await sendAccepted(harness);
-    const before = chat().sessionUpdatedTick;
-    const messagesBefore = chat().messages.length;
-    act(() => {
-      harness.emit(envelope("sess-1", "st-1", 2, {
-        type: "CUSTOM:session_updated", name: "session_updated",
-      }));
-    });
-    expect(chat().sessionUpdatedTick).toBe(before + 1);
-    expect(chat().messages).toHaveLength(messagesBefore);
-  });
-
   it("受理后 5 秒未开轮显示排队，dispatch_started 转思考，内容到达清空", async () => {
     vi.useFakeTimers();
     const harness = installBridge();

@@ -1,5 +1,7 @@
 /** 个人订阅快照与升级差价（US-CLI-73）：差价按新套餐价与当前快照价折算。 */
 
+import { parseTimestamp } from "./format/datetime";
+
 export interface SubscriptionView {
   id: string;
   status: string;
@@ -29,7 +31,9 @@ export function cycleDays(billingCycle: string): number {
 
 /** 剩余自然日（period_end − 今天；不足一日按一日计）。 */
 export function remainingDays(periodEnd: string, now = new Date()): number {
-  const ms = Date.parse(periodEnd) - now.getTime();
+  const end = parseTimestamp(periodEnd);
+  if (end === null) return 1;
+  const ms = end.getTime() - now.getTime();
   return Math.max(1, Math.ceil(ms / 86400000));
 }
 

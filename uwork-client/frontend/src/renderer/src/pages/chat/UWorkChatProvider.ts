@@ -676,7 +676,23 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
       else blocks[index] = block;
       break;
     }
-    case "CUSTOM:chat_admission_unknown":
+    case "CUSTOM:chat_admission_unknown": {
+      // 准入未知终态：业务码进终态供「错误码→文案→重新核对」链路消费；调用方显式核对。
+      const noticeId = `${replyId}:chat_admission_unknown`;
+      const index = blockIndexOf(blocks, (b) => b.type === "notice" && b.id === noticeId);
+      const block: NoticeBlock = {
+        type: "notice", id: noticeId, level: "warning",
+        text: "暂无法确认准入与费用状态，请重新核对，请勿重复发送。",
+      };
+      if (index === -1) blocks.push(block);
+      else blocks[index] = block;
+      return {
+        ...message,
+        lifecycle: "error",
+        terminal: { finished_reason: "admission_unknown", stop_reason: "CHAT_ADMISSION_UNKNOWN" },
+        blocks,
+      };
+    }
     case "CUSTOM:chat_input_failed":
     case "CUSTOM:chat_input_cancelled":
     case "CUSTOM:billing_stopped":
@@ -807,7 +823,8 @@ function applyToInfo(info: MessageInfo<ChatMessage>, envelope: StreamEnvelope): 
 /** 立即收养的事件集：终态与权限请求（高价值事件不等第二个事件，避免"刷新后才出现"）。 */
 const ADOPT_IMMEDIATE_EVENTS = new Set([
   "REPLY_END", "EXCEED_MAX_ITERS", "USER_INTERRUPT",
-  "error", "ERROR", "CUSTOM:chat_admission_rejected", "CUSTOM:chat_permission_request",
+  "error", "ERROR", "CUSTOM:chat_admission_rejected", "CUSTOM:chat_admission_unknown",
+  "CUSTOM:chat_permission_request",
 ]);
 
 /**

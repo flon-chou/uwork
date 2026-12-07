@@ -17,6 +17,7 @@ import httpx
 
 from uwork_kernel.platform import runtime_auth as auth
 from uwork_kernel.platform.runtime_auth import RuntimeAuthState
+from uwork_kernel.transport.time import normalize_timestamps
 
 # 错误码（§5.6 登记；内核层拒绝沿用云端同一码面）
 BILLING_PRECHECK_REQUIRED = "BILLING_PRECHECK_REQUIRED"
@@ -234,4 +235,4 @@ def _json_of(response: httpx.Response) -> dict[str, Any]:
         parsed = response.json()
     except ValueError:
         return {}
-    return parsed if isinstance(parsed, dict) else {}
+    return normalize_timestamps(parsed) if isinstance(parsed, dict) else {}

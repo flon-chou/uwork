@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from agentscope.app import create_app
 from agentscope.app.message_bus import InMemoryMessageBus, MessageBusKeys
@@ -13,7 +13,6 @@ from agentscope.app.workspace_manager import LocalWorkspaceManager
 from fastapi import FastAPI
 
 from uwork_kernel.api.attachment import build_attachment_router
-from uwork_kernel.api.chat import build_chat_router
 from uwork_kernel.api.custom_models import build_custom_models_router
 from uwork_kernel.api.delete import build_spaces_delete_router
 from uwork_kernel.api.device import build_device_router
@@ -24,6 +23,7 @@ from uwork_kernel.api.models import build_models_router
 from uwork_kernel.api.proxy import build_proxy_router
 from uwork_kernel.api.runtime_auth import build_runtime_auth_router
 from uwork_kernel.api.spaces import build_spaces_router
+from uwork_kernel.assembly.chat_routes import register_account_chat_routes
 from uwork_kernel.assembly.cli import main
 from uwork_kernel.assembly.connectors import build_connector_wiring
 from uwork_kernel.assembly.middlewares import (
@@ -49,7 +49,6 @@ from uwork_kernel.knowledge.dream import DreamService
 from uwork_kernel.knowledge.memory import MemoryRegistry
 from uwork_kernel.knowledge.rag import SessionKbAttachments, build_rag_middleware_factory
 from uwork_kernel.knowledge.service import KbService, default_embedding_factory
-from uwork_kernel.model.config import ModelConfigResolver
 from uwork_kernel.model.custom import (
     ByokAnthropicGatewayCredential,
     ByokGatewayCredential,
@@ -351,26 +350,21 @@ def build_app(
         app.include_router(build_runtime_auth_router(auth_state))
         assert pending_store is not None and coordinator is not None
         app.include_router(build_interrupt_router(pending_store, coordinator))
-        app.include_router(
-            build_chat_router(
-                account_id=account_id,
-                db_path=account_dir / "platform.db",
-                official=OfficialClient(app, account_id, secret=secret),
-                spaces=spaces_manager,
-                models=ModelConfigResolver(
-                    custom_store,
-                    cast(CustomModelSecretStore, app_state_extras["custom_model_secrets"]),
-                    server_url=server_url,
-                ),
-                cloud=billing,
-                close=coordinator,
-                storage=app.state.storage,
-                bus=message_bus,
-                references=references,
-                preheat=(
-                    connector_preheat.schedule if connector_preheat is not None else None
-                ),
-            )
+        register_account_chat_routes(
+            app,
+            account_id=account_id,
+            account_dir=account_dir,
+            official=OfficialClient(app, account_id, secret=secret),
+            spaces=spaces_manager,
+            custom_store=custom_store,
+            custom_secrets=app_state_extras["custom_model_secrets"],
+            server_url=server_url,
+            cloud=billing,
+            close=coordinator,
+            storage=app.state.storage,
+            bus=message_bus,
+            references=references,
+            preheat=(connector_preheat.schedule if connector_preheat is not None else None),
         )
         app.include_router(
             build_attachment_router(

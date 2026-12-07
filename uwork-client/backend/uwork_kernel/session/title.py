@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,8 @@ UNNAMED_TITLE = "未命名会话"
 MAX_TITLE_GRAPHEMES = 200
 MAX_MANUAL_TITLE_GRAPHEMES = 50
 CHAT_SESSION_TITLE_INVALID = "CHAT_SESSION_TITLE_INVALID"
+
+logger = logging.getLogger(__name__)
 
 
 class SessionTitleInvalid(ValueError):
@@ -161,9 +164,16 @@ class SessionTitleStore:
 class SessionRenameService:
     """手动改名编排（会话行菜单与聊天顶栏共用）。"""
 
-    def __init__(self, *, db_path: Path, official: Any) -> None:
+    def __init__(
+        self,
+        *,
+        db_path: Path,
+        official: Any,
+        on_renamed: Any = None,
+    ) -> None:
         self._store = SessionTitleStore(db_path)
         self._official = official
+        self._on_renamed = on_renamed
 
     async def rename_manual(self, session_id: str, name: str) -> dict[str, Any]:
         title = validate_manual_title(name)
@@ -173,6 +183,11 @@ class SessionRenameService:
         agent_id = str(view.get("agent_id") or _agent_id_of(view))
         await self._official.rename_session(agent_id, session_id, title)
         self._store.set_manual(session_id)
+        if self._on_renamed is not None:
+            try:
+                await self._on_renamed(session_id, title)
+            except Exception:  # 推送失败不反向失败改名；下一轮扫描补发
+                logger.warning("标题变更推送失败 session=%s", session_id, exc_info=True)
         return {
             "session_id": session_id,
             "title": title,
@@ -183,3 +198,21 @@ class SessionRenameService:
 def _agent_id_of(view: dict[str, Any]) -> str:
     session = view.get("session", view)
     return str(session.get("agent_id") or view.get("agent_id") or "")
+
+
+def official_name_of(item: dict[str, Any]) -> str:
+    """官方会话 name（config.name 优先）；缺形空串，UI 兜底「未命名会话」。"""
+    session = item.get("session", item)
+    config = session.get("config", {})
+    if isinstance(config, dict) and isinstance(config.get("name"), str):
+        return str(config["name"])
+    name = session.get("name")
+    return str(name) if isinstance(name, str) else ""
+
+
+def naming_auto_of(item: dict[str, Any]) -> bool:
+    """官方公开读面 ``config.naming.auto``：True＝官方名仍是占位（§8.17.5）。"""
+    session = item.get("session", item)
+    config = session.get("config", {})
+    naming = config.get("naming") if isinstance(config, dict) else None
+    return bool(naming.get("auto")) if isinstance(naming, dict) else False

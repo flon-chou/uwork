@@ -6,11 +6,12 @@
 绝对路径与凭据不过 IPC。
 */
 
-import { ipcMain, BrowserWindow } from "electron";
+import { ipcMain, BrowserWindow, Notification } from "electron";
 import { contentText, parseContentParts } from "../shared/chat-capabilities";
 import { projectRoundRead } from "./chat-monitor-projection";
 import { activeAccountId, supervisor } from "./auth";
 import { composeSidebar } from "./chat-sidebar";
+import { SessionStatusChannel, terminalText } from "./session-status";
 import {
   createAttachBuffer,
   createChatEnvelope,
@@ -164,6 +165,65 @@ export function registerChatIpc(
   },
 ): void {
   const kernelFetch = createKernelFetch(runtime);
+  let statusAccount: string | null = null;
+
+  /** 后台完成告知：前台→应用内轻提示；失焦/最小化→系统通知（点击聚焦并打开）。 */
+  function notifySession(notice: {
+    session_id: string; agent_id: string; title: string;
+    terminal: "completed" | "failed" | "interrupted" | "stopped" | "expired";
+  }): void {
+    const win = resolveWindow();
+    if (win === null) return;
+    const title = `${terminalText(notice.terminal)}：${notice.title || "未命名会话"}`;
+    if (win.isFocused()) {
+      win.webContents.send("chat:session-notice", notice);
+      return;
+    }
+    if (!Notification.isSupported()) return;
+    const notification = new Notification({ title, body: "点击打开会话" });
+    notification.on("click", () => {
+      if (win.isDestroyed()) return;
+      win.show();
+      win.focus();
+      win.webContents.send("chat:session-open", {
+        session_id: notice.session_id,
+        agent_id: notice.agent_id,
+      });
+    });
+    notification.show();
+  }
+
+  const statusChannel = new SessionStatusChannel({
+    request: kernelFetch,
+    emit: (event) => resolveWindow()?.webContents.send("chat:session-status", event),
+    notify: notifySession,
+    activeSessionId: () => chatSubscriptionRegistry.activeSessionId(),
+  });
+
+  /** 账号切换：关闭旧账号长连接、以新账号重连（状态通道独立于焦点订阅）。 */
+  function syncStatusChannel(): void {
+    const account = runtime.activeAccountId();
+    if (account === null) {
+      if (statusAccount !== null) statusChannel.stop();
+      statusAccount = null;
+      return;
+    }
+    if (account === statusAccount) return;
+    statusChannel.start();
+    statusAccount = account;
+  }
+
+  ipcMain.handle("chat:startSessionStatus", () => {
+    syncAccount();
+    syncStatusChannel();
+    return { ok: runtime.activeAccountId() !== null };
+  });
+
+  ipcMain.handle("chat:stopSessionStatus", () => {
+    statusChannel.stop();
+    statusAccount = null;
+    return { ok: true };
+  });
 
   // —— SSE 代际 relay（注册表见 chat-subscriptions；generation 即 stream_id）——
 

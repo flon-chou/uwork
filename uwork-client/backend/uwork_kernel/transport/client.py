@@ -21,6 +21,7 @@ from uwork_kernel.transport.messages import (
 from uwork_kernel.transport.messages import (
     user_message as user_message,
 )
+from uwork_kernel.transport.time import normalize_timestamps
 
 # 客户端内置外部工具全量启用（2026-12-01 五轮反馈裁定）：send/resume/answer
 # 三入口统一经 send_chat 携带；官方按声明装配 AskUser（toolkit 分支），
@@ -110,7 +111,7 @@ class OfficialClient:
             raise OfficialClientError(
                 f"官方调用返回 {response.status_code}", status_code=response.status_code
             )
-        return dict(response.json()) if response.content else {}
+        return normalize_timestamps(dict(response.json())) if response.content else {}
 
     async def list_agents(self) -> list[str]:
         body = await self._request("GET", "/agent/")

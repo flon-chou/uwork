@@ -16,12 +16,10 @@ function sha256(text: string): string {
 }
 
 describe("官方会话更新信号", () => {
-  it("session_updated 只透传空载信号，供侧栏重读官方标题投影", () => {
-    const [projected] = projectRendererEvent({
+  it("session_updated 不再透传（阶段 5 状态推送接管标题，单一权威）", () => {
+    expect(projectRendererEvent({
       type: "CUSTOM:session_updated", name: "session_updated", value: { secret: "drop" },
-    }, createProjectionState());
-    expect(projected).toMatchObject({ type: "CUSTOM:session_updated", name: "session_updated" });
-    expect(JSON.stringify(projected)).not.toContain("drop");
+    }, createProjectionState())).toEqual([]);
   });
 });
 

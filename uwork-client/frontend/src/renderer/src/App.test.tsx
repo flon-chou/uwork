@@ -140,6 +140,11 @@ const uworkStub: Window["uwork"] = {
     getDispatch: () => ok({ status: "accepted" }),
     attachReady: () => Promise.resolve({ ok: true, count: 0 }),
     onStream: () => () => {},
+    startSessionStatus: () => Promise.resolve({ ok: true }),
+    stopSessionStatus: () => Promise.resolve({ ok: true }),
+    onSessionStatus: () => () => {},
+    onSessionNotice: () => () => {},
+    onSessionOpen: () => () => {},
     // US-CLI-16 侧栏两组列表（AppShell/SessionTree 消费；空态即可）
     listSessions: () => Promise.resolve({ status: 200, by_session: [], spaces: [] }),
   },

@@ -4,6 +4,12 @@ import { errorMessage } from "./copy/errors";
 import type { StreamEnvelope } from "../../shared/chat-events";
 import type { CapabilityReference, ContentPart } from "../../shared/chat-capabilities";
 import type { AppearanceFontSize, AppearanceSelection } from "../../shared/appearance";
+import type {
+  SessionNotice,
+  SessionStatusEvent,
+  SessionStatusItem,
+  SessionTerminalState,
+} from "../../shared/session-status";
 
 export interface AuthConfig {
   version: number;
@@ -428,6 +434,14 @@ interface UworkBridge {
     attachReady: (streamId: string) => Promise<{ ok: boolean; count?: number; result?: string }>;
     /** 安全事件订阅：投影后的 StreamEnvelope（stream_id/seq/event_id，§6.3）。 */
     onStream: (listener: (envelope: StreamEnvelope) => void) => () => void;
+    /** 会话状态通道（§11.17.9）：主进程唯一订阅，renderer 只收投影事件。 */
+    startSessionStatus: () => Promise<{ ok: boolean }>;
+    stopSessionStatus: () => Promise<{ ok: boolean }>;
+    onSessionStatus: (listener: (event: SessionStatusEvent) => void) => () => void;
+    onSessionNotice: (listener: (notice: SessionNotice) => void) => () => void;
+    onSessionOpen: (
+      listener: (target: { session_id: string; agent_id: string }) => void,
+    ) => () => void;
   };
 
   // 聊天窗口重设计 Task 9：附件域（白名单 IPC；主进程持有路径与 grant，renderer 只见安全元数据；
@@ -487,9 +501,18 @@ export interface SidebarSessionView {
   agent_id: string;
   name: string;
   updated_at: string;
-  status: "idle" | "running" | "awaiting_confirmation" | "failed";
+  /** 五态展示（running＋waiting 折叠为 awaiting_confirmation；sending 为受理未开轮）。 */
+  status: "idle" | "sending" | "running" | "awaiting_confirmation" | "failed";
   model: string;
   delete_block_reason?: string | null;
+  /** 状态通道同轴字段（§8.17.4；种子与推送共用修订号，按较大值合并）。 */
+  phase?: SessionStatusItem["phase"];
+  waiting?: boolean;
+  status_revision?: number;
+  unread_position?: string | null;
+  last_terminal_state?: SessionTerminalState | null;
+  /** 未读标记：终态位置不等于已读位置且会话未打开（渲染层维护）。 */
+  unread?: boolean;
 }
 
 /** 侧栏空间节点视图（含该空间会话；US-CLI-16 下组；session_count 为内核透传计数）。 */

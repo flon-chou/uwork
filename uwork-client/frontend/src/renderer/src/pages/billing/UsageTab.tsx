@@ -5,7 +5,7 @@ import { useBalance, useLedger, useSubscription } from "../../queries/billing";
 import { QueryState } from "../../components/QueryState";
 import { LedgerTable } from "../../components/LedgerTable";
 import { ledgerSourceLabel, subscriptionStatusLabel } from "../../copy/labels";
-import { formatDate } from "../../format/datetime";
+import { formatDate, parseTimestamp } from "../../format/datetime";
 
 export function UsageTab() {
   const balance = useBalance();
@@ -28,7 +28,11 @@ export function UsageTab() {
                   <Tag>{ledgerSourceLabel(lot.source)}</Tag>
                   <Typography.Text>剩余 {ceilCredits(lot.remaining)} 积分</Typography.Text>
                 </div>
-                {lot.expires_at !== null && <Typography.Text type="secondary">{formatDate(lot.expires_at)} 到期{Date.parse(lot.expires_at) - Date.now() <= 7 * 86400000 ? ` · ${Math.max(0, Math.ceil((Date.parse(lot.expires_at) - Date.now()) / 86400000))} 天后到期` : ""}</Typography.Text>}
+                {lot.expires_at !== null && (() => {
+                  const expires = parseTimestamp(lot.expires_at)?.getTime() ?? 0;
+                  const remaining = Math.max(0, Math.ceil((expires - Date.now()) / 86400000));
+                  return <Typography.Text type="secondary">{formatDate(lot.expires_at)} 到期{expires - Date.now() <= 7 * 86400000 ? ` · ${remaining} 天后到期` : ""}</Typography.Text>;
+                })()}
               </div>
             ))}
           </Card>

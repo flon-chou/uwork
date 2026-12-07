@@ -23,6 +23,7 @@ const MESSAGES: Record<string, string> = {
   MODEL_SWITCH_CONFLICT: "当前轮次不能切换模型，请结束后重试。",
   CHAT_SEND_FAILED: "消息发送失败，请重试。",
   CHAT_RESULT_UNKNOWN: "发送结果未知，请刷新会话列表确认，不要重复发送。",
+  CHAT_ADMISSION_UNKNOWN: "暂时无法确认准入，决定未提交。",
   CHAT_DISPATCH_CONFLICT: "发送请求与已有记录冲突，请重试。",
   CHAT_DISPATCH_ORPHANED: "本轮已丢失，请重试。",
 };

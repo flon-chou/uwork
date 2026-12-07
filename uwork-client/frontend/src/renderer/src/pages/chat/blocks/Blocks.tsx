@@ -31,12 +31,34 @@ export interface TerminalActions {
   retryable: boolean;
   onRetry?: () => void;
   onEdit?: () => void;
+  /** unknown 发送：先核对再决定重试/编辑，不自动重发（§11.17.8）。 */
+  onReconcile?: () => void;
+  /** 准入未知：重查云端轮状态后按真实状态刷新，不重发决定（§11.17.8）。 */
+  onRecheck?: () => void;
 }
 
 const TerminalActionsContext = createContext<TerminalActions | undefined>(undefined);
 
 function TerminalActionsRow({ actions }: { actions: TerminalActions }) {
   const editLocked = useContext(EditGateContext);
+  if (actions.onReconcile !== undefined) {
+    return (
+      <div className="uw-chat-terminal-actions">
+        <Button type="link" size="small" disabled={editLocked} onClick={actions.onReconcile}>
+          核对
+        </Button>
+      </div>
+    );
+  }
+  if (actions.onRecheck !== undefined) {
+    return (
+      <div className="uw-chat-terminal-actions">
+        <Button type="link" size="small" disabled={editLocked} onClick={actions.onRecheck}>
+          重新核对
+        </Button>
+      </div>
+    );
+  }
   if (!actions.retryable) return null;
   return (
     <div className="uw-chat-terminal-actions">

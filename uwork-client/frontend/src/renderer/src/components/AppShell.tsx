@@ -15,6 +15,7 @@ import { AppDock } from "./DockLayout";
 import { BrandMark } from "./BrandMark";
 import { OfflineBanner } from "./OfflineBanner";
 import { SessionTree } from "./SessionTree";
+import { SessionStatusBridge } from "./SessionStatusBridge";
 import { SettingsNav } from "./SettingsNav";
 import { UsagePopover } from "./UsagePopover";
 import { IconSidebarPanelFilled, IconSidebarPanelOutline } from "./ui/SidebarPanelIcon";
@@ -161,6 +162,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <AppDock>
         <div className={`uw-main uw-recipe-canvas${inChat ? "" : " uw-main-nonchat"}`}>
           <OfflineBanner />
+          <SessionStatusBridge />
           <AppErrorBoundary level="card">{children}</AppErrorBoundary>
         </div>
       </AppDock>

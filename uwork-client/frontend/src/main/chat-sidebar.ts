@@ -15,9 +15,15 @@ export interface SidebarSessionRow {
   agent_id: string;
   name: string;
   updated_at: string;
-  status: "idle" | "running" | "awaiting_confirmation" | "failed";
+  status: "idle" | "sending" | "running" | "awaiting_confirmation" | "failed";
   model: string;
   delete_block_reason?: string | null;
+  /** 状态通道同轴字段（§8.17.4）：种子按较大修订号与推送合并。 */
+  phase?: "idle" | "sending" | "running" | "failed";
+  waiting?: boolean;
+  status_revision?: number;
+  unread_position?: string | null;
+  last_terminal_state?: string | null;
 }
 
 export interface SidebarSpaceRow {
@@ -43,6 +49,11 @@ interface OfficialSessionItem {
   delete_block_reason?: unknown;
   /** 内核标题投影（§8.17.5）：官方名占位期间为临时标题，落地后为官方 name。 */
   title?: unknown;
+  phase?: unknown;
+  waiting?: unknown;
+  status_revision?: unknown;
+  unread_position?: unknown;
+  last_terminal_state?: unknown;
   session?: {
     id?: unknown;
     agent_id?: unknown;
@@ -87,11 +98,16 @@ export function composeSidebar(
             : "";
       const name = typeof wrapped.title === "string" ? wrapped.title : officialName;
       const rawStatus = wrapped.status;
-      const status = wrapped.is_running === true || rawStatus === "running"
-        ? "running"
-        : rawStatus === "awaiting_permission" || rawStatus === "awaiting_confirmation"
-          ? "awaiting_confirmation"
-          : rawStatus === "failed" ? "failed" : "idle";
+      const phase = wrapped.phase === "idle" || wrapped.phase === "sending"
+        || wrapped.phase === "running" || wrapped.phase === "failed" ? wrapped.phase : null;
+      const waiting = phase === "running" && wrapped.waiting === true;
+      const status = phase !== null
+        ? (waiting ? "awaiting_confirmation" : phase)
+        : wrapped.is_running === true || rawStatus === "running"
+          ? "running"
+          : rawStatus === "awaiting_permission" || rawStatus === "awaiting_confirmation"
+            ? "awaiting_confirmation"
+            : rawStatus === "sending" ? "sending" : rawStatus === "failed" ? "failed" : "idle";
       rows.push({
         session_id: sessionId,
         agent_id: rowAgentId,
@@ -104,6 +120,13 @@ export function composeSidebar(
         delete_block_reason: typeof wrapped.delete_block_reason === "string"
           ? wrapped.delete_block_reason
           : null,
+        ...(phase !== null ? { phase, waiting } : {}),
+        ...(typeof wrapped.status_revision === "number"
+          ? { status_revision: wrapped.status_revision } : {}),
+        ...(typeof wrapped.unread_position === "string" || wrapped.unread_position === null
+          ? { unread_position: wrapped.unread_position as string | null } : {}),
+        ...(typeof wrapped.last_terminal_state === "string"
+          ? { last_terminal_state: wrapped.last_terminal_state } : {}),
       });
     }
   }

@@ -297,6 +297,41 @@ describe("Chat 会话工作台（新桥）", () => {
     expect(screen.queryByText(/消耗明细/)).toBeNull();
   });
 
+  it("准入 unknown 终态「重新核对」消费既有轮读并按快照刷新，不重发决定", async () => {
+    const getRound = vi.fn().mockResolvedValue({
+      status: 200,
+      body: {
+        reply_id: "r-u", status: "closed", state_version: 1, execution_state: "terminal",
+        run_state: "terminal", finished_reason: "error", stop_reason: "BILLING_PRECHECK_REQUIRED",
+      },
+    });
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
+      send: sessionEchoSend(),
+      getRound,
+    });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
+    const cmid = await sendFirst(stub, "请处理准入");
+    act(() => {
+      stub.emit(envelope("s-chat-1", "st-1", 1, {
+        type: "CUSTOM:chat_dispatch_started",
+        value: { client_message_id: cmid, reply_id: "r-u" },
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 2, {
+        type: "CUSTOM:chat_admission_unknown", reply_id: "r-u",
+        value: { message: "准入网络不可达" },
+      }));
+    });
+    expect(await screen.findByText("暂时无法确认准入，决定未提交。")).toBeInTheDocument();
+    const snapshotCalls = stub.chat.snapshot.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "重新核对" }));
+    await waitFor(() => expect(getRound).toHaveBeenCalledWith("s-chat-1", "r-u"));
+    await waitFor(() => expect(stub.chat.snapshot.mock.calls.length).toBe(snapshotCalls + 1));
+    expect(stub.chat.send).toHaveBeenCalledTimes(1);
+    expect(stub.chat.resume).not.toHaveBeenCalled();
+  });
+
   it("顶栏运行状态图标随生命周期显示与隐藏（aria-label 保留语义）", async () => {
     const stub = stubChat({
       snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),

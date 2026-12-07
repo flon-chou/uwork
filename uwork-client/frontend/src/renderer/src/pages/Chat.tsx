@@ -24,7 +24,7 @@ import { ChatView } from "./chat/ChatView";
 import { EditGateContext } from "./chat/blocks/Blocks";
 import { PermissionCard } from "./chat/PermissionCard";
 import type { PermissionDecision } from "./chat/PermissionCard";
-import { useRoundPolling } from "./chat/useRoundPolling";
+import { normalizeRoundSummary, useRoundPolling } from "./chat/useRoundPolling";
 import type { UseActiveChatApi } from "./chat/useActiveChat";
 import type { AskBlock, ChatMessage, PermissionMode, PermissionBlock } from "./chat/UWorkChatProvider";
 import { AskUserCard } from "./chat/AskUserCard";
@@ -253,11 +253,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       invalidateSidebar(queryClient);
     }
   }, [chat.transport, queryClient]);
-  // 官方自动命名落地（session_updated）或快照标题领先时，重读侧栏收敛投影。
-  useEffect(() => {
-    if (sessionId === null) return;
-    if (chat.sessionUpdatedTick > 0) invalidateSidebar(queryClient);
-  }, [chat.sessionUpdatedTick, sessionId, queryClient]);
+  // 快照标题领先侧栏种子时按读路径兜底重读（阶段 5 实时标题由状态推送承担）。
   useEffect(() => {
     if (sessionId === null || snapshotTitle === null) return;
     if (currentSession?.name === snapshotTitle) return;
@@ -777,6 +773,45 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     }).catch(() => fallback());
   };
 
+  /** unknown 发送「核对」（§11.17.8）：确认受理切会话收口；确认失败落孤儿码后露出重试/编辑。 */
+  const reconcileFailedSend = (item: ChatItem) => {
+    const cmid = item.client_message_id;
+    if (cmid === undefined) return;
+    void chat.reconcileUnknown(cmid).then((result) => {
+      if (result.outcome === "unknown") {
+        message.warning("暂时仍无法确认发送结果，请稍后再核对");
+        return;
+      }
+      if (result.outcome === "error") {
+        message.error("核对暂不可用，请稍后重试");
+        return;
+      }
+      invalidateSidebar(queryClient);
+    });
+  };
+
+  /** 准入 unknown「重新核对」（§11.17.8）：只重查云端轮状态并刷新权威快照，不重发决定。 */
+  const recheckAdmission = (item: ChatItem) => {
+    const replyId = item.reply_id;
+    if (sessionId === null || replyId === undefined) {
+      message.warning("暂无法定位本轮，请刷新后重试");
+      return;
+    }
+    void window.uwork.chat.getRound(sessionId, replyId).then((result) => {
+      if (result.status === 200) {
+        const body = (typeof result.body === "object" && result.body !== null
+          ? result.body : {}) as Record<string, unknown>;
+        const summary = normalizeRoundSummary(replyId, body);
+        if (summary !== null) applyRoundSummary(summary);
+      } else {
+        message.warning("暂时无法确认准入状态，请稍后重试");
+      }
+      void chat.refreshSnapshot(); // 真实状态以权威快照收口；不重发决定、不自动重试
+    }).catch(() => {
+      message.warning("暂时无法确认准入状态，请稍后重试");
+    });
+  };
+
   /** 编辑截断重发确认（§9.1）：生成新发送幂等键走独立桥成员；提交即由 hook 乐观截断并补本地
    * 用户行，失败不回退、错误落在新消息。 */
   const submitEdit = () => {
@@ -1146,7 +1181,11 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     };
   };
 
-  const monitorRounds = chat.monitors;
+  // 任务监控数据源固定为聚焦会话轮次；切换焦点只改来源，不混入其他会话。
+  const monitorRounds = useMemo(
+    () => sessionId === null ? [] : chat.monitors.filter((round) => round.session_id === sessionId),
+    [chat.monitors, sessionId],
+  );
   const emptyDraft = sessionId === null && messages.length === 0;
   const accountName = useAuthStore((session) => session?.displayName ?? session?.email ?? "");
   const promptsNode = (
@@ -1300,6 +1339,8 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
                 attachmentActions={attachmentActions}
                 onListScroll={() => maybeLoadEarlier()}
                 onTerminalRetry={retryFailedTurn}
+                onTerminalReconcile={reconcileFailedSend}
+                onTerminalRecheck={recheckAdmission}
                 onUserAction={(action, item) => {
                   if (action === "copy") return; // 复制在 UserMessageView 内处理
                   if (editLocked) return; // 编辑流/恢复态期间禁用再编辑（§9.1）
@@ -1326,6 +1367,16 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
               onSubmit={(decisions) => submitDecisions(decisions)}
               onInterrupt={() => void chat.stop()}
             />
+          </div>
+        )}
+        {!emptyDraft && chat.transport !== "connected" && (
+          <div className={`uw-chat-connection is-${chat.transport}`} role="status">
+            <span>{chat.transport === "offline" ? "连接已断开" : "连接中断，正在重连…"}</span>
+            {chat.transport === "offline" && (
+              <Button size="small" type="link" onClick={() => void chat.reconnectNow()}>
+                重连
+              </Button>
+            )}
           </div>
         )}
         {!emptyDraft && (askSlotNode ?? composerNode)}

@@ -201,6 +201,7 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
           title={sessionLabel(session)}
           onClick={() => activate(session.session_id)}
         >
+          {session.unread === true && <span className="uw-session-unread" role="img" aria-label="未读" />}
           <SessionDetails session={session} spaceName={view.spaces.find((space) =>
             space.sessions.some((item) => item.session_id === session.session_id))?.name}>
             <span className="uw-session-name">{sessionLabel(session)}</span>

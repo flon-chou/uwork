@@ -14,12 +14,17 @@ import type { ChatItem, ChatLifecycle, UserMessageAction } from "./model";
 import type { MessageAttachmentActions } from "./AttachmentList";
 import { AssistantMessageView, UserAttachmentStrip, UserMessageActions, UserMessageView, SystemBubbleView } from "./blocks/Blocks";
 import type { AssistantExtras, TerminalActions } from "./blocks/Blocks";
+import { parseTimestamp } from "../../format/datetime";
 
 export interface ChatViewProps {
   messages: MessageInfo<ChatMessage>[];
   onUserAction?: (action: UserMessageAction, item: ChatItem) => void;
   /** 失败终态「重试」：以新幂等键重发该轮前的用户消息（编辑入口复用 onUserAction）。 */
   onTerminalRetry?: (item: ChatItem) => void;
+  /** unknown 发送「核对」：消费 chat.reconcile 后再决定重试/编辑。 */
+  onTerminalReconcile?: (item: ChatItem) => void;
+  /** 准入 unknown「重新核对」：消费既有轮读端点后按真实状态刷新。 */
+  onTerminalRecheck?: (item: ChatItem) => void;
   /** 助手消息附加视图（权限卡插槽/轮次账本/刷新）由 Chat 组装。 */
   assistantExtras?: (message: ChatMessage) => AssistantExtras | undefined;
   attachmentActions?: MessageAttachmentActions;
@@ -48,14 +53,15 @@ function toItem(info: MessageInfo<ChatMessage>): ChatItem {
 /** 消息时间展示（YYYY-MM-DD HH:mm，本地时区；非法/缺省返回空串）。 */
 function formatMessageTime(value?: string): string {
   if (value === undefined || value === "") return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
+  const date = parseTimestamp(value);
+  if (date === null) return "";
   const pad = (part: number): string => String(part).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 export function ChatView({
-  messages, onUserAction, onTerminalRetry, assistantExtras, attachmentActions, onListScroll,
+  messages, onUserAction, onTerminalRetry, onTerminalReconcile, onTerminalRecheck,
+  assistantExtras, attachmentActions, onListScroll,
 }: ChatViewProps) {
   const latestUserId = (() => {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -158,16 +164,22 @@ export function ChatView({
               }
             }
             const retryItem: ChatItem | null = userItem;
-            const unresolved = item.terminal?.stop_reason === "CHAT_RESULT_UNKNOWN"
+            const resultUnknown = item.terminal?.stop_reason === "CHAT_RESULT_UNKNOWN";
+            const admissionUnknown = item.terminal?.finished_reason === "admission_unknown"
               || item.terminal?.stop_reason === "CHAT_ADMISSION_UNKNOWN";
-            const terminalActions: TerminalActions | undefined = failed && !unresolved
-              && retryItem !== null
-              ? {
-                  retryable: true,
-                  onRetry: () => onTerminalRetry?.(retryItem),
-                  onEdit: () => onUserAction?.("edit", retryItem),
-                }
-              : undefined;
+            const unresolved = resultUnknown || admissionUnknown;
+            const terminalActions: TerminalActions | undefined = resultUnknown
+              && retryItem !== null && onTerminalReconcile !== undefined
+              ? { retryable: false, onReconcile: () => onTerminalReconcile(retryItem) }
+              : admissionUnknown && item.reply_id !== undefined && onTerminalRecheck !== undefined
+                ? { retryable: false, onRecheck: () => onTerminalRecheck(item) }
+                : failed && !unresolved && retryItem !== null
+                  ? {
+                      retryable: true,
+                      onRetry: () => onTerminalRetry?.(retryItem),
+                      onEdit: () => onUserAction?.("edit", retryItem),
+                    }
+                  : undefined;
             return (
               <AssistantMessageView
                 item={item}

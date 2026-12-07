@@ -14,6 +14,7 @@ import { Button, Typography } from "antd";
 import { StopOutlined } from "@ant-design/icons";
 import type { PermissionBlock, SuggestedPermissionRule } from "./UWorkChatProvider";
 import type { PermissionDecisionInput } from "./model";
+import { parseTimestamp } from "../../format/datetime";
 
 /** 权限决定（内核 PermissionDecisionInput 同形；rules 仅「总是允许」携带，
  * 每项为官方 PermissionRule 四字段——内核直入 ConfirmResult.rules 不再造数）。 */
@@ -78,7 +79,7 @@ export function PermissionCard({ blocks, onSubmit, onInterrupt }: PermissionCard
         <Typography.Text strong>需要你的确认（{pending.length} 项工具请求）</Typography.Text>
         {expiresAt !== null && (
           <Typography.Text type="secondary" className="uw-permission-expire">
-            到期：{new Date(expiresAt).toLocaleTimeString()}
+            到期：{parseTimestamp(expiresAt)?.toLocaleTimeString()}
           </Typography.Text>
         )}
         {onInterrupt !== undefined && (

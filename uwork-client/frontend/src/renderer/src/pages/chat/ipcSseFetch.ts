@@ -64,7 +64,9 @@ interface PendingWait {
 
 // 终态集：内核语义 error 终态必随 REPLY_END；error/ERROR 在此为流中断防御（投影 error 不带
 // reply_id 时不会命中匹配，携带 reply_id 的防御路径可解除等待）。
-const TERMINAL_EVENT_TYPES = new Set(["REPLY_END", "CUSTOM:chat_admission_rejected", "error", "ERROR"]);
+const TERMINAL_EVENT_TYPES = new Set([
+  "REPLY_END", "CUSTOM:chat_admission_rejected", "CUSTOM:chat_admission_unknown", "error", "ERROR",
+]);
 
 /** REQUEST_COMPLETE 单帧 SSE 响应（XRequest sseResponseHandler 消费后 onSuccess 收口）。 */
 function requestCompleteResponse(): Response {

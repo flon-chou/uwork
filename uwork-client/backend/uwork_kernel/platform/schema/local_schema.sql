@@ -116,7 +116,7 @@ CREATE TABLE business_chat_dispatch (     -- 发送/编辑重发幂等与草稿�
   status TEXT NOT NULL CHECK (status IN ('prepared','dispatching','accepted','unknown','failed')),
   session_id TEXT,                        -- 草稿建会话进度：官方 session_id（创建后立即持久化）
   agent_id TEXT,
-  bind_status INTEGER,                    -- 空间绑定进度（§8.3）；失败保留 draft owner+session，重试只补绑定
+  bind_status INTEGER,                    -- 草稿绑定结果（§8.6）：NULL=非草稿/未尝试；0=session_id 已回填但本地空间绑定未完成（保留 prepared 同 cmid 幂等重试）；1=绑定完成且 owner 已迁移
   queue_item_id TEXT,                     -- 官方 /chat/ queued 受理标识
   error_code TEXT,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL

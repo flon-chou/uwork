@@ -18,6 +18,7 @@ import pytest
 from agentscope.permission import PermissionBehavior
 from fastapi import FastAPI
 
+from tests.support.schema import create_platform_schema
 from uwork_kernel.api.attachment import build_attachment_router
 from uwork_kernel.attachment import content
 from uwork_kernel.attachment.service import (
@@ -25,7 +26,6 @@ from uwork_kernel.attachment.service import (
     AttachmentServiceError,
     PolicyDecision,
 )
-from uwork_kernel.platform.db import ensure_chat_schema
 
 ACCOUNT = "acc"
 
@@ -52,7 +52,7 @@ class FlipPolicy:
 
 def _service(tmp_path: Path, **kwargs: Any) -> AttachmentService:
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     return AttachmentService(db_path=db, account_id=ACCOUNT, **kwargs)
 
 
@@ -300,7 +300,7 @@ async def test_hard_deny_revalidated_after_grant_consumed(tmp_path: Path) -> Non
 @pytest.fixture()
 def api_client(tmp_path: Path) -> Any:
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     app = FastAPI()
     app.include_router(
         build_attachment_router(

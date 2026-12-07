@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 from agentscope.event import ReplyEndEvent, ReplyStartEvent
 
-from uwork_kernel.platform.db import ensure_chat_schema
+from tests.support.schema import create_platform_schema
 from uwork_kernel.turn.store import PendingReplyStore
 from uwork_kernel.turn.timing import RoundTimingMiddleware, build_round_timing_factory
 
@@ -27,7 +27,7 @@ ACCOUNT_DB = "timing.db"
 
 def _store(tmp_path: Path) -> PendingReplyStore:
     db = tmp_path / ACCOUNT_DB
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     return PendingReplyStore(db)
 
 

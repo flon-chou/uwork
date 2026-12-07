@@ -20,6 +20,7 @@ from agentscope.model import ChatResponse
 from agentscope.state import AgentState
 from agentscope.tool import ToolResponse
 
+from tests.support.schema import create_platform_schema
 from uwork_kernel.capability.assembly import AssemblyInput
 from uwork_kernel.capability.references import (
     CapabilityPart,
@@ -29,7 +30,7 @@ from uwork_kernel.capability.references import (
     validate_parts,
 )
 from uwork_kernel.capability.round import CapabilityRoundMiddleware
-from uwork_kernel.platform.db import ensure_chat_schema, init_databases
+from uwork_kernel.platform.db import init_databases
 from uwork_kernel.session.store import ChatStore
 from uwork_kernel.turn.resources import MonitorResources, json_documents
 from uwork_kernel.turn.store import PendingReplyStore
@@ -209,7 +210,7 @@ def test_monitor_resources_adapts_mcp_text_and_links_only(tmp_path: Path) -> Non
     target.write_text("产物")
     folder = root / "outdir"
     folder.mkdir()
-    ensure_chat_schema(tmp_path / "platform.db")
+    create_platform_schema(tmp_path / "platform.db")
     resources = MonitorResources("acc", tmp_path / "platform.db", "s-1", _Spaces(root))
     doc = {"uri": "https://example.com/a", "mime_type": "text/html", "text": "网页正文"}
     result = ToolResponse(
@@ -235,7 +236,7 @@ def test_monitor_resources_adapts_mcp_text_and_links_only(tmp_path: Path) -> Non
 
 def test_monitor_store_versions_and_terminal_facts(tmp_path: Path) -> None:
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     store = PendingReplyStore(db)
     store.upsert_started(
         "r-1", "s-1", billable=False, batch_state="no", admission_status="accepted"
@@ -258,40 +259,6 @@ def test_monitor_store_versions_and_terminal_facts(tmp_path: Path) -> None:
     assert json.loads(late.monitor_json)["resources"] == [{"resource_id": "x"}]
 
 
-def test_v2_migration_is_additive(tmp_path: Path) -> None:
-    """v2 形状库升级：增量列补齐、既有行保留、user_version 落当前版本。"""
-    db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
-    with sqlite3.connect(db) as conn:
-        # 回退到 v2 形状：v3/v5 增量列移除（表级 CHECK 不引用这些列）
-        for column in ("monitor_json", "owner_pid", "owner_epoch"):
-            conn.execute(f"ALTER TABLE business_pending_reply DROP COLUMN {column}")
-        for column in ("registration_origin", "entry_kind"):
-            conn.execute(f"ALTER TABLE business_chat_attachment DROP COLUMN {column}")
-        conn.execute(
-            "INSERT INTO business_pending_reply (reply_id, session_id, billable,"
-            " batch_state, admission_status, run_state, started_at)"
-            " VALUES ('r-old', 's-1', 0, 'no', 'accepted', 'terminal',"
-            " '2026-12-01T00:00:00+00:00')"
-        )
-        conn.execute("PRAGMA user_version=2")
-        conn.commit()
-    ensure_chat_schema(db)
-    with sqlite3.connect(db) as conn:
-        (version,) = conn.execute("PRAGMA user_version").fetchone()
-        row = conn.execute(
-            "SELECT run_state, monitor_json FROM business_pending_reply WHERE reply_id='r-old'"
-        ).fetchone()
-        columns = {r[1] for r in conn.execute("PRAGMA table_info(business_chat_attachment)")}
-        pending_columns = {
-            r[1] for r in conn.execute("PRAGMA table_info(business_pending_reply)")
-        }
-    assert version == 5
-    assert row == ("terminal", None)
-    assert {"registration_origin", "entry_kind"} <= columns
-    assert {"owner_pid", "owner_epoch"} <= pending_columns
-
-
 def test_truncation_clears_round_evidence_not_files(tmp_path: Path) -> None:
     from agentscope.message import Msg, TextBlock
 
@@ -300,7 +267,7 @@ def test_truncation_clears_round_evidence_not_files(tmp_path: Path) -> None:
     from uwork_kernel.dispatch.recover import prune_truncated_evidence
 
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     store = PendingReplyStore(db)
     attachments = AttachmentStore(db)
     grants = GrantStore(db)

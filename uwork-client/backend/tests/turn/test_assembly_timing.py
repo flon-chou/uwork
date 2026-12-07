@@ -8,8 +8,8 @@ from pathlib import Path
 
 from agentscope.app.message_bus import InMemoryMessageBus
 
+from tests.support.schema import create_platform_schema
 from uwork_kernel.platform.assembly_timing import consume_segments, mark_assembly
-from uwork_kernel.platform.db import ensure_chat_schema
 from uwork_kernel.turn.assembly import record_assembly
 from uwork_kernel.turn.contract import BatchState
 from uwork_kernel.turn.store import PendingReplyStore
@@ -31,7 +31,7 @@ def test_marks_produce_six_segments_summing_to_reply_start_window() -> None:
 
 def test_record_assembly_persists_monitor_shape(tmp_path: Path) -> None:
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     store = PendingReplyStore(db)
     store.upsert_started(
         reply_id="r-timing", session_id="s-timing", space_id="sp", model_id="m",

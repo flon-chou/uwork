@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from agentscope.app.message_bus import InMemoryMessageBus, MessageBusKeys
 
-from uwork_kernel.platform.db import ensure_chat_schema
+from tests.support.schema import create_platform_schema
 from uwork_kernel.turn.provider_error import (
     ProviderErrorCapture,
     extract_provider_error,
@@ -69,7 +69,7 @@ def test_extract_walks_wrapped_cause_chain() -> None:
 
 async def test_report_publishes_event_and_persists_monitor(tmp_path: Path) -> None:
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     store = PendingReplyStore(db)
     store.upsert_started(
         reply_id="r-1", session_id=SESSION, space_id="sp-1", model_id="m-1",
@@ -109,7 +109,7 @@ async def test_rejected_precheck_does_not_leak_provider_sink(tmp_path: Path) -> 
     import httpx
     from agentscope.app.message_bus import InMemoryMessageBus
 
-    from uwork_kernel.platform.db import ensure_chat_schema
+    from tests.support.schema import create_platform_schema
     from uwork_kernel.turn import provider_error
     from uwork_kernel.turn.admission import BillingRoundMiddleware, BillingStopError
     from uwork_kernel.turn.contract import RoundContextResolver
@@ -117,7 +117,7 @@ async def test_rejected_precheck_does_not_leak_provider_sink(tmp_path: Path) -> 
     from uwork_kernel.turn.store import PendingReplyStore
 
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     store = PendingReplyStore(db)
 
     class _Rejecting:
@@ -190,7 +190,7 @@ async def _capture_case(tmp_path: Path, mode: str) -> None:
     from uwork_kernel.turn.provider_error import ProviderErrorCapture  # noqa: F401
 
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     store = PendingReplyStore(db)
     store.upsert_started(
         reply_id="r-cap", session_id=SESSION, space_id="sp-1", model_id="m-1",

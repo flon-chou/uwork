@@ -23,7 +23,7 @@ import pytest
 from agentscope.event import CustomEvent, ReplyEndEvent, ReplyStartEvent
 from agentscope.types import ReplyFinishedReason
 
-from uwork_kernel.platform.db import ensure_chat_schema
+from tests.support.schema import create_platform_schema
 from uwork_kernel.turn.admission import (
     BillingRoundMiddleware,
     BillingStopError,
@@ -114,7 +114,7 @@ class NotFoundCloud:
 @pytest.fixture()
 def db(tmp_path: Path) -> Path:
     platform = tmp_path / "platform.db"
-    ensure_chat_schema(platform)
+    create_platform_schema(platform)
     return platform
 
 
@@ -130,7 +130,7 @@ def store(db: Path) -> PendingReplyStore:
 
 async def test_terminal_paths_share_one_outbox_row(tmp_path: Path) -> None:
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = PendingReplyStore(db_path)
     record = store.upsert_started(
         reply_id="reply-1",
@@ -967,7 +967,7 @@ async def test_real_exceed_max_iters_reply_end_is_completed(
 async def test_round_read_cloud_shape_merges_local_timing(tmp_path: Path) -> None:
     """云端形状不丢计时：worked_ms/segment_started_at/stop_reason 来自本地轮记录。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = PendingReplyStore(db_path)
     store.upsert_started("r-cloud", "s-cloud", billable=True, batch_state="yes")
     store.begin_segment("r-cloud")
@@ -1001,7 +1001,7 @@ async def test_round_read_cloud_shape_merges_local_timing(tmp_path: Path) -> Non
 async def test_round_read_local_shape_includes_worked_ms(tmp_path: Path) -> None:
     """本地形状轮读增 worked_ms；running 轮附 segment_started_at。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = PendingReplyStore(db_path)
     record = store.upsert_started("r-worked", "s-round", billable=False, batch_state="no")
     assert record is not None and record.worked_ms == 0

@@ -12,9 +12,9 @@ from typing import Any
 import pytest
 from agentscope.app.message_bus import InMemoryMessageBus
 
+from tests.support.schema import create_platform_schema
 from uwork_kernel.connector.preheat import ConnectorPreheat
 from uwork_kernel.connector.round import ConnectorRoundMiddleware
-from uwork_kernel.platform.db import ensure_chat_schema
 from uwork_kernel.turn.contract import BatchState
 from uwork_kernel.turn.store import PendingReplyStore
 
@@ -91,7 +91,7 @@ async def test_preheat_degraded_reports_reason_and_retries_on_next_activation() 
 
 def test_connector_round_event_and_monitor_are_same_source(tmp_path: Path) -> None:
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     pending = PendingReplyStore(db)
     pending.upsert_started(
         reply_id="r1", session_id="s1", space_id="sp1", model_id="m1",
@@ -162,7 +162,7 @@ async def test_ensure_session_does_not_refresh_live_instances() -> None:
 async def test_warming_connector_does_not_block_round_start(tmp_path: Path) -> None:
     """预热任务阻塞时，轮内只读状态并降级，REPLY_START 不被推迟。"""
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     pending = PendingReplyStore(db)
     pending.upsert_started(
         reply_id="r-fast", session_id="s-fast", space_id="sp", model_id="m",

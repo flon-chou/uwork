@@ -101,7 +101,7 @@ CREATE TABLE business_expert_install (
 CREATE UNIQUE INDEX uq_expert_active ON business_expert_install (expert_id) WHERE deleted_at IS NULL;
 
 -- >>> 聊天执行域（2026-11-29 聊天窗口重设计登记；整段 DDL 唯一登记为软件设计 §2.7.2，
--- >>> db.py ensure_chat_schema 按本标记提取做幂等补建与一次性迁移，既有账号库不重放其余段落）
+-- >>> 聊天执行域（唯一 schema 真源；不保留历史迁移段或旧字段兼容读取）
 CREATE TABLE business_chat_dispatch (     -- 发送/编辑重发幂等与草稿建会话进度（2026-11-29 聊天窗口重设计登记，§8.14）
   client_message_id TEXT PRIMARY KEY,     -- 发送幂等键（术语表 A.2.4）：renderer 生成、main 校验、内核持久化；不是轮 ID
   account_id TEXT NOT NULL,
@@ -138,16 +138,16 @@ CREATE TABLE business_pending_reply (     -- 产品执行轮：官方 reply_id �
   stop_reason TEXT,
   expires_at TEXT,
   local_version INTEGER NOT NULL DEFAULT 1,  -- 本地执行版本（术语表 A.2.4）：本地状态 CAS 轴，每次状态更新递增；与云端 state_version 不同轴，互不充当对方 CAS 值
-  worked_ms INTEGER NOT NULL DEFAULT 0,     -- 净执行时长累计毫秒（术语表 A.2.4，2026-12-01 五轮反馈）：挂起等待不计；user_version=2 迁移段新增
-  segment_started_at TEXT,                  -- 当前段起点墙钟（执行段内为段起点；段外挂起/终态为 NULL），user_version=2 迁移段新增
+  worked_ms INTEGER NOT NULL DEFAULT 0,     -- 净执行时长累计毫秒（术语表 A.2.4，2026-12-01 五轮反馈）：挂起等待不计；随 schema 直建
+  segment_started_at TEXT,                  -- 当前段起点墙钟（执行段内为段起点；段外挂起/终态为 NULL），随 schema 直建
   monitor_json TEXT,                        -- 本轮监控证据快照；NULL 表示历史未记录（§8.16）
   close_intent TEXT,                        -- 统一封账（RoundCloseCoordinator）意图标记；batch unknown 不可达时保留
   close_finished_reason TEXT,
   started_at TEXT NOT NULL,
   committed_at TEXT,                        -- 财务封账完成时刻（settle outbox ack 后）
   terminal_at TEXT,                         -- 终态落定时刻
-  owner_pid INTEGER,                        -- user_version=5 增量列：轮次归属内核进程 pid（§11.8）；NULL=历史未登记
-  owner_epoch TEXT                          -- user_version=5 增量列：归属进程启动墙钟（pid 复用鉴别）
+  owner_pid INTEGER,                        -- 随 schema 直建：轮次归属内核进程 pid（§11.8）；NULL=未登记
+  owner_epoch TEXT                          -- 随 schema 直建：归属进程启动墙钟（pid 复用鉴别）
 );
 
 CREATE TABLE business_settle_outbox (

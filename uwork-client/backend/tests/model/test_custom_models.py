@@ -8,12 +8,14 @@ from pathlib import Path
 
 import pytest
 
-from uwork_kernel.platform.db import ensure_custom_model_table, init_databases
+from tests.support.schema import create_platform_schema
+from uwork_kernel.platform.db import init_databases
 
 
-def test_init_databases_adds_custom_model_table_to_existing_db(
+def test_existing_db_without_custom_model_table_is_not_backfilled(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """schema 只由 local_schema.sql 新建；既有库不再后补表（清库重建口径）。"""
     monkeypatch.setenv("UWORK_DATA_ROOT", str(tmp_path / "data-root"))
     account_dir = tmp_path / "accounts" / "acct"
     account_dir.mkdir(parents=True)
@@ -25,12 +27,12 @@ def test_init_databases_adds_custom_model_table_to_existing_db(
         )
 
     init_databases(account_dir)
-    init_databases(account_dir)
 
     with sqlite3.connect(account_dir / "platform.db") as conn:
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(business_custom_model)")}
-    assert {"id", "credential_id", "enabled", "base_url"} <= columns
-    assert "api_key" not in columns
+        tables = {row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )}
+    assert "business_custom_model" not in tables
 
 
 @contextlib.contextmanager
@@ -255,7 +257,7 @@ def _custom_model_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from uwork_kernel.model.custom_store import CustomModelSecretStore, CustomModelStore
 
     db = tmp_path / "platform.db"
-    ensure_custom_model_table(db)
+    create_platform_schema(db)
     store = CustomModelStore(db)
     secrets = CustomModelSecretStore()
     monkeypatch.setattr(custom_models, "_STORE", None)

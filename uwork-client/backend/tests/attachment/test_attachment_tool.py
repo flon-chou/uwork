@@ -30,6 +30,7 @@ from agentscope.permission import (
 from agentscope.rag import PDFParser
 from agentscope.tool import ToolChunk
 
+from tests.support.schema import create_platform_schema
 from uwork_kernel.attachment.policy import (
     AttachmentPolicyMiddleware,
     build_attachment_assembly,
@@ -41,14 +42,13 @@ from uwork_kernel.attachment.tool import (
     ReadAttachmentTool,
     build_attachment_tool_factory,
 )
-from uwork_kernel.platform.db import ensure_chat_schema
 
 ACCOUNT = "qz4m2xk7ab3c"
 
 
 def _service(tmp_path: Path, **kwargs: Any) -> AttachmentService:
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     return AttachmentService(db_path=db, account_id=ACCOUNT, **kwargs)
 
 
@@ -88,7 +88,7 @@ async def test_read_attachment_caps_output_and_requires_range(tmp_path: Path) ->
     path = root / "large.txt"
     path.write_bytes(b"a" * (1024 * 1024 + 1))
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     service = AttachmentService(
         db_path=db, account_id=ACCOUNT, execution_root=root,
     )
@@ -327,7 +327,7 @@ async def test_build_attachment_tool_factory_resolves_per_session(
     tmp_path: Path,
 ) -> None:
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     built: list[str] = []
 
     def resolver(session_id: str) -> AttachmentService:
@@ -351,7 +351,7 @@ async def test_build_attachment_assembly_wires_policy_and_tools(
     tmp_path: Path,
 ) -> None:
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     spaces = SimpleNamespace(policy_inputs=lambda sid: None)
     assembly = build_attachment_assembly(ACCOUNT, db, spaces)
     middlewares = await assembly.policy("user", "agent", "s-1")

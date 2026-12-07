@@ -13,13 +13,13 @@ from pathlib import Path
 
 import pytest
 
+from tests.support.schema import create_platform_schema
 from uwork_kernel.attachment.grant import GrantStore
 from uwork_kernel.attachment.store import (
     ACTIVE_LIMIT,
     AttachmentStore,
     AttachmentStoreError,
 )
-from uwork_kernel.platform.db import ensure_chat_schema
 
 ACCOUNT = "qz4m2xk7ab3c"
 DEVICE = "device-1"
@@ -28,7 +28,7 @@ DEVICE = "device-1"
 @pytest.fixture()
 def db(tmp_path: Path) -> Path:
     platform = tmp_path / "platform.db"
-    ensure_chat_schema(platform)
+    create_platform_schema(platform)
     return platform
 
 

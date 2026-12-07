@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from uwork_kernel.platform.db import ensure_chat_schema
+from tests.support.schema import create_platform_schema
 from uwork_kernel.session.store import (
     ChatDispatchConflict,
     ChatStore,
@@ -35,7 +35,7 @@ PAYLOAD_B = {"text": "改写后的正文", "model_id": "model-1", "attachment_id
 @pytest.fixture()
 def db(tmp_path: Path) -> Path:
     platform = tmp_path / "platform.db"
-    ensure_chat_schema(platform)
+    create_platform_schema(platform)
     return platform
 
 

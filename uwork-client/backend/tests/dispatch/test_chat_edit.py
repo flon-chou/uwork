@@ -24,9 +24,9 @@ from agentscope.message import Msg
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.support.schema import create_platform_schema
 from uwork_kernel.api.chat import build_chat_router
 from uwork_kernel.dispatch.edit import ChatEditRejected, ChatEditService, EditResendCommand
-from uwork_kernel.platform.db import ensure_chat_schema
 from uwork_kernel.session.contract import ChatSendPayload
 from uwork_kernel.session.locks import SessionEditLocks
 from uwork_kernel.session.snapshot import ChatSnapshotService
@@ -245,7 +245,7 @@ def seed_partial_dispatch(
 
 
 async def test_edit_resend_truncates_after_target_and_sends_once(tmp_path: Path) -> None:
-    ensure_chat_schema(tmp_path / "platform.db")
+    create_platform_schema(tmp_path / "platform.db")
     storage = RecordingStorage(messages=[
         msg("u1", "user", "问题一"),
         msg("a1", "assistant", "回答一"),
@@ -295,7 +295,7 @@ async def test_edit_resend_truncates_after_target_and_sends_once(tmp_path: Path)
 
 async def test_edit_allows_stale_parked_without_unresolved_round(tmp_path: Path) -> None:
     """失败轮残留官方停驻态（本地无未收尾轮）允许编辑，重建状态自愈。"""
-    ensure_chat_schema(tmp_path / "platform.db")
+    create_platform_schema(tmp_path / "platform.db")
     storage = RecordingStorage(messages=[
         msg("u1", "user", "问题一"),
         msg("a1", "assistant", "回答一"),
@@ -328,7 +328,7 @@ async def test_edit_allows_stale_parked_without_unresolved_round(tmp_path: Path)
 
 async def test_edit_parked_with_unresolved_round_is_blocked(tmp_path: Path) -> None:
     """真实 HITL 挂起（本地非终态 pending）仍拒绝编辑且零截断。"""
-    ensure_chat_schema(tmp_path / "platform.db")
+    create_platform_schema(tmp_path / "platform.db")
     pending = PendingReplyStore(tmp_path / "platform.db")
     pending.upsert_started("reply-live", "s-1", billable=False, batch_state="no")
     pending.transition("reply-live", run_state="awaiting_permission")
@@ -360,7 +360,7 @@ async def test_edit_parked_with_unresolved_round_is_blocked(tmp_path: Path) -> N
 
 
 async def test_edit_reconcile_finishes_partial_truncate_without_resend(tmp_path: Path) -> None:
-    ensure_chat_schema(tmp_path / "platform.db")
+    create_platform_schema(tmp_path / "platform.db")
     storage = RecordingStorage(messages=[
         msg("u1", "user", "问题一"),
         msg("a1", "assistant", "回答一"),
@@ -394,7 +394,7 @@ async def test_edit_reconcile_finishes_partial_truncate_without_resend(tmp_path:
 
 
 async def test_first_message_edit_recovers_after_target_deleted(tmp_path: Path) -> None:
-    ensure_chat_schema(tmp_path / "platform.db")
+    create_platform_schema(tmp_path / "platform.db")
     target = msg("u1", "user", "首条")
     storage = RecordingStorage(messages=[msg("a1", "assistant", "旧回答")])
     official = RecordingOfficialClient(
@@ -423,7 +423,7 @@ async def test_first_message_edit_recovers_after_target_deleted(tmp_path: Path) 
 
 
 async def test_edit_reconcile_checks_queue_before_resend(tmp_path: Path) -> None:
-    ensure_chat_schema(tmp_path / "platform.db")
+    create_platform_schema(tmp_path / "platform.db")
     storage = RecordingStorage(messages=[])
     official = RecordingOfficialClient(
         session_id="s-1", queue_item_id="q-new", workspace_id="uwdraft_x",
@@ -446,7 +446,7 @@ async def test_edit_reconcile_checks_queue_before_resend(tmp_path: Path) -> None
 
 
 async def test_edit_rejects_non_user_target_before_truncate(tmp_path: Path) -> None:
-    ensure_chat_schema(tmp_path / "platform.db")
+    create_platform_schema(tmp_path / "platform.db")
     storage = RecordingStorage(messages=[msg("a1", "assistant", "不能编辑")])
     official = RecordingOfficialClient(session_id="s-1", workspace_id="uwdraft_x")
     service = ChatEditService(
@@ -465,7 +465,7 @@ async def test_edit_rejects_non_user_target_before_truncate(tmp_path: Path) -> N
 
 
 async def test_edit_rejects_queued_message_before_truncate(tmp_path: Path) -> None:
-    ensure_chat_schema(tmp_path / "platform.db")
+    create_platform_schema(tmp_path / "platform.db")
     storage = RecordingStorage(messages=[msg("u1", "user", "旧问题")])
     official = RecordingOfficialClient(
         session_id="s-1", workspace_id="uwdraft_x",
@@ -487,7 +487,7 @@ async def test_edit_rejects_queued_message_before_truncate(tmp_path: Path) -> No
 
 
 async def test_edit_digest_binds_target_and_rejects_reuse(tmp_path: Path) -> None:
-    ensure_chat_schema(tmp_path / "platform.db")
+    create_platform_schema(tmp_path / "platform.db")
     storage = RecordingStorage(messages=[
         msg("u1", "user", "问题一"), msg("u2", "user", "问题二"),
     ])
@@ -513,7 +513,7 @@ async def test_edit_digest_binds_target_and_rejects_reuse(tmp_path: Path) -> Non
 async def test_edit_run_lock_timeout_keeps_history_and_marks_unknown(
     tmp_path: Path,
 ) -> None:
-    ensure_chat_schema(tmp_path / "platform.db")
+    create_platform_schema(tmp_path / "platform.db")
     storage = RecordingStorage(messages=[msg("u1", "user", "旧问题")])
     official = RecordingOfficialClient(session_id="s-1", workspace_id="uwdraft_x")
     locks = RecordingOfficialLocks(acquired=False)
@@ -537,7 +537,7 @@ async def test_edit_lease_expiring_midway_keeps_history_and_marks_unknown(
     tmp_path: Path,
 ) -> None:
     """租约取得后中途到期：删除循环首删即中止、历史零删除、dispatch 置 unknown（复审 P2-3）。"""
-    ensure_chat_schema(tmp_path / "platform.db")
+    create_platform_schema(tmp_path / "platform.db")
     storage = RecordingStorage(messages=[
         msg("u1", "user", "旧问题"), msg("u2", "assistant", "旧回答"),
     ])
@@ -560,7 +560,7 @@ async def test_edit_lease_expiring_midway_keeps_history_and_marks_unknown(
 
 
 async def test_reconcile_requires_known_dispatch(tmp_path: Path) -> None:
-    ensure_chat_schema(tmp_path / "platform.db")
+    create_platform_schema(tmp_path / "platform.db")
     service = ChatEditService(
         account_id=ACCOUNT, db_path=tmp_path / "platform.db",
         storage=RecordingStorage(), official=RecordingOfficialClient(),
@@ -570,7 +570,7 @@ async def test_reconcile_requires_known_dispatch(tmp_path: Path) -> None:
 
 
 async def test_snapshot_barrier_reconciles_then_returns_stable_view(tmp_path: Path) -> None:
-    ensure_chat_schema(tmp_path / "platform.db")
+    create_platform_schema(tmp_path / "platform.db")
     db = tmp_path / "platform.db"
     official = RecordingOfficialClient(
         session_id="s-1", queue_item_id="q-new", workspace_id="uwdraft_x",
@@ -600,7 +600,7 @@ async def test_snapshot_barrier_reconciles_then_returns_stable_view(tmp_path: Pa
 
 
 def test_router_edit_and_resend_boundary(tmp_path: Path) -> None:
-    ensure_chat_schema(tmp_path / "platform.db")
+    create_platform_schema(tmp_path / "platform.db")
     official = RecordingOfficialClient(
         queue_items=[{"input": {"metadata": {"client_message_id": "cm-old"}}}],
     )

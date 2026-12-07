@@ -32,12 +32,12 @@ from tests.support.official_probe import (
     _user_text,
     _wait_calls,
 )
+from tests.support.schema import create_platform_schema
 from uwork_kernel.platform.assembly_timing import (
     TracedAgent,
     bind_assembly_session,
     mark_assembly,
 )
-from uwork_kernel.platform.db import ensure_chat_schema
 from uwork_kernel.platform.identity import sign_ticket
 from uwork_kernel.turn.admission import BillingRoundMiddleware
 from uwork_kernel.turn.contract import RoundContextResolver
@@ -239,7 +239,7 @@ async def test_close_waits_for_official_run_end_and_naming(tmp_path: Path) -> No
     """封账在官方锁释放（含命名）后；命名成本归属首轮，封账后零新网关调用。"""
     data_root, upstream_base, ticket, upstream = _prepare_probe(tmp_path)
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     pending = PendingReplyStore(db)
     billing = RecordingBilling()
     coordinator = RoundCloseCoordinator(pending, db_path=db, cloud=billing)

@@ -7,7 +7,7 @@
 被 grant 覆盖、nonce 重放/文件替换/URL 替换三错误码、SSRF loopback/private/
 link-local/逐跳、preview/system_open resolve 行与身份校验、cleanup_owner 不删
 源文件、grant 审计入 business_audit_outbox（只含 grant_id/nonce_hash/operation/
-result/target_url_hash）、附件路由端点错误映射与 v4 迁移。
+result/target_url_hash）、附件路由端点错误映射。
 
 DNS 判定用注入式假解析器（attachment_service._resolve_host），离线确定性；
 不依赖真实网络。
@@ -16,7 +16,6 @@ DNS 判定用注入式假解析器（attachment_service._resolve_host），离�
 from __future__ import annotations
 
 import secrets
-import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +24,7 @@ import pytest
 from agentscope.permission import PermissionBehavior
 from fastapi import FastAPI
 
+from tests.support.schema import create_platform_schema
 from uwork_kernel.api.attachment import build_attachment_router
 from uwork_kernel.attachment import service as attachment_service
 from uwork_kernel.attachment.service import (
@@ -32,7 +32,7 @@ from uwork_kernel.attachment.service import (
     PolicyDecision,
 )
 from uwork_kernel.attachment.store import AttachmentStore
-from uwork_kernel.platform.db import ensure_chat_schema, tx_db
+from uwork_kernel.platform.db import tx_db
 from uwork_kernel.session.store import ChatStore
 
 ACCOUNT = "qz4m2xk7ab3c"
@@ -85,7 +85,7 @@ class SwitchablePolicy:
 
 def _service(tmp_path: Path, **kwargs: Any) -> AttachmentService:
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     return AttachmentService(db_path=db, account_id=ACCOUNT, **kwargs)
 
 
@@ -117,7 +117,7 @@ async def test_preview_network_grant_is_bound_to_url_and_rejects_private_target(
     tmp_path: Path,
 ) -> None:
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     path = tmp_path / "page.html"
     path.write_text("<html></html>", encoding="utf-8")
     service = AttachmentService(db_path=db, account_id=ACCOUNT)
@@ -150,7 +150,7 @@ async def test_preview_network_grant_is_bound_to_url_and_rejects_private_target(
 
 async def test_owner_limit_counts_selected_and_validating_rows(tmp_path: Path) -> None:
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     store = AttachmentStore(db)
     for index in range(49):  # 预置 49 行 validating（活跃计数含 selected/validating）
         store.register(
@@ -188,7 +188,7 @@ async def test_register_dedupes_same_device_and_real_path(tmp_path: Path) -> Non
 async def test_register_persists_validating_before_final_verdict(tmp_path: Path) -> None:
     """register 入口先持久化 validating，终判失败时状态落库可查（§13.2）。"""
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     policy = SwitchablePolicy()
     policy.explode = True  # 终判中断，验证 validating 已先行落库
     service = AttachmentService(db_path=db, account_id=ACCOUNT, policy=policy)
@@ -282,7 +282,7 @@ async def test_file_replacement_returns_stale_before_consume(tmp_path: Path) -> 
 async def test_consume_recheck_marks_checking_then_ready(tmp_path: Path) -> None:
     """消费前重验（§13.2）：短暂 checking 后统一回 ready（上传即同意）。"""
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     path = tmp_path / "doc.txt"
     path.write_text("v1", encoding="utf-8")
     service = AttachmentService(db_path=db, account_id=ACCOUNT)
@@ -299,7 +299,7 @@ async def test_consume_recheck_marks_checking_then_ready(tmp_path: Path) -> None
 async def test_validate_writes_checking_then_final_status(tmp_path: Path) -> None:
     """重验点先短暂置 checking，完成按结论回 ready/denied/stale（§13.2）。"""
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     path = tmp_path / "doc.txt"
     path.write_text("v1", encoding="utf-8")
     policy = SwitchablePolicy()
@@ -422,7 +422,7 @@ async def test_cleanup_owner_keeps_source_file_and_revokes_grants(
     tmp_path: Path,
 ) -> None:
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     service = AttachmentService(
         db_path=db, account_id=ACCOUNT, execution_root=tmp_path / "space"
     )
@@ -447,7 +447,7 @@ async def test_cleanup_owner_keeps_source_file_and_revokes_grants(
 async def test_cleanup_owner_keeps_message_referenced_attachment(tmp_path: Path) -> None:
     """绑定后收尾清理：带消息引用行的登记行保留（模型仍能读到已发送附件）。"""
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     store = AttachmentStore(db)
     service = AttachmentService(
         db_path=db, account_id=ACCOUNT, execution_root=tmp_path / "space"
@@ -477,7 +477,7 @@ async def test_cleanup_owner_keeps_message_referenced_attachment(tmp_path: Path)
 
 async def test_cleanup_blocked_while_dispatch_in_flight(tmp_path: Path) -> None:
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     service = AttachmentService(
         db_path=db, account_id=ACCOUNT, execution_root=tmp_path / "space"
     )
@@ -500,7 +500,7 @@ async def test_cleanup_blocked_while_dispatch_in_flight(tmp_path: Path) -> None:
 
 async def test_grant_audit_written_to_outbox(tmp_path: Path) -> None:
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     service = AttachmentService(
         db_path=db, account_id=ACCOUNT, execution_root=tmp_path / "space"
     )
@@ -529,7 +529,7 @@ async def test_grant_audit_written_to_outbox(tmp_path: Path) -> None:
 async def test_issue_grant_early_failures_write_audit(tmp_path: Path) -> None:
     """issue 早期失败（STALE/DENIED）与 store 层失败一致写审计：结果值＋payload 五键。"""
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     service = AttachmentService(
         db_path=db, account_id=ACCOUNT, execution_root=tmp_path / "space"
     )
@@ -570,7 +570,7 @@ class _StubSpaces:
 @pytest.fixture()
 def api_client(tmp_path: Path) -> Any:
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     app = FastAPI()
     app.include_router(
         build_attachment_router(
@@ -836,122 +836,3 @@ async def test_account_db_registration_is_hard_denied(
         target.write_bytes(b"sqlite")
         added = await service.register(("draft", "d-1"), str(target), "device-1")
         assert added.status == "denied", name
-
-
-# ---------------------------------------------------------------------------
-# v4 迁移：ask_required 归一 与 CHECK 值域重建
-# ---------------------------------------------------------------------------
-
-
-def _downgrade_attachment_tables_v3(db: Path) -> None:
-    """把当前库降回 v3 形状：旧 CHECK 值域＋存量 ask_required/attachment_add 行。"""
-    ensure_chat_schema(db)
-    with sqlite3.connect(db) as conn:
-        conn.executescript(
-            "DROP TABLE business_chat_attachment_ref;"
-            "DROP TABLE business_attachment_grant;"
-            "DROP TABLE business_chat_attachment;"
-            "CREATE TABLE business_chat_attachment ("
-            " account_id TEXT NOT NULL, owner_type TEXT NOT NULL, owner_id TEXT NOT NULL,"
-            " attachment_id TEXT PRIMARY KEY, real_path TEXT NOT NULL,"
-            " device_id TEXT NOT NULL, file_identity TEXT NOT NULL, name TEXT NOT NULL,"
-            " size INTEGER NOT NULL, mime TEXT NOT NULL, added_at TEXT NOT NULL,"
-            " availability TEXT, preview_kind TEXT,"
-            " status TEXT NOT NULL CHECK (status IN ('selected','validating',"
-            "'ask_required','ready','attached','checking','stale','denied','removed')),"
-            " removed_at TEXT);"
-            "CREATE INDEX ix_chat_attachment_owner ON business_chat_attachment"
-            " (account_id, owner_type, owner_id, status);"
-            "CREATE TABLE business_chat_attachment_ref ("
-            " attachment_id TEXT NOT NULL REFERENCES business_chat_attachment(attachment_id)"
-            " ON DELETE CASCADE,"
-            " source_message_id TEXT NOT NULL, source_block_id TEXT NOT NULL,"
-            " client_message_id TEXT,"
-            " PRIMARY KEY (attachment_id, source_message_id, source_block_id));"
-            "CREATE INDEX ix_attachment_ref_message"
-            " ON business_chat_attachment_ref (source_message_id, source_block_id);"
-            "CREATE TABLE business_attachment_grant ("
-            " grant_id TEXT PRIMARY KEY, account_id TEXT NOT NULL,"
-            " attachment_id TEXT NOT NULL REFERENCES business_chat_attachment(attachment_id)"
-            " ON DELETE CASCADE,"
-            " operation TEXT NOT NULL CHECK (operation IN"
-            " ('attachment_add','preview','system_open','preview_network')),"
-            " target_hash TEXT NOT NULL, target_url_hash TEXT,"
-            " policy_version INTEGER NOT NULL, nonce_hash TEXT NOT NULL,"
-            " status TEXT NOT NULL CHECK (status IN ('issued','consumed','expired','revoked')),"
-            " expires_at TEXT NOT NULL, consumed_at TEXT, audit_id TEXT,"
-            " preview_session_id TEXT, parent_grant_id TEXT);"
-            "CREATE UNIQUE INDEX uq_grant_nonce ON business_attachment_grant"
-            " (account_id, nonce_hash);"
-            "CREATE INDEX ix_grant_attachment ON business_attachment_grant"
-            " (attachment_id, status, expires_at);"
-            "INSERT INTO business_chat_attachment VALUES ('acc-1','session','s-1','att-ask',"
-            "'/tmp/x.md','dev','ident-1','x.md',2,'text/markdown',"
-            "'2026-12-01T00:00:00+00:00','available',NULL,'ask_required',NULL);"
-            "INSERT INTO business_chat_attachment_ref VALUES ('att-ask','msg-1','blk-1',NULL);"
-            "INSERT INTO business_attachment_grant VALUES ('g-add','acc-1','att-ask',"
-            "'attachment_add','hash',NULL,1,'nonce-hash','issued',"
-            "'2026-12-01T00:01:00+00:00',NULL,NULL,NULL,NULL);"
-            "INSERT INTO business_attachment_grant VALUES ('g-prev','acc-1','att-ask',"
-            "'preview','hash',NULL,1,'nonce-hash-2','consumed',"
-            "'2026-12-01T00:06:00+00:00','2026-12-01T00:02:00+00:00',NULL,'pv-1',NULL);"
-        )
-        conn.execute("PRAGMA user_version=3")
-
-
-def test_chat_schema_v4_normalizes_ask_required_and_rebuilds_checks(
-    tmp_path: Path,
-) -> None:
-    """v4 迁移：ask_required→ready、attachment_add 授权行清除、引用行保留、CHECK 重建。"""
-    db = tmp_path / "platform.db"
-    _downgrade_attachment_tables_v3(db)
-
-    ensure_chat_schema(db)
-
-    with sqlite3.connect(db) as conn:
-        (version,) = conn.execute("PRAGMA user_version").fetchone()
-        (status,) = conn.execute(
-            "SELECT status FROM business_chat_attachment WHERE attachment_id='att-ask'"
-        ).fetchone()
-        operations = [
-            row[0]
-            for row in conn.execute(
-                "SELECT operation FROM business_attachment_grant ORDER BY grant_id"
-            )
-        ]
-        refs = conn.execute(
-            "SELECT COUNT(*) FROM business_chat_attachment_ref WHERE attachment_id='att-ask'"
-        ).fetchone()[0]
-        table_checks = conn.execute(
-            "SELECT sql FROM sqlite_master WHERE name IN"
-            " ('business_chat_attachment','business_attachment_grant')"
-        ).fetchall()
-    assert version == 5
-    assert status == "ready"
-    assert operations == ["preview"]  # 一次性 attachment_add 授权行随值域删除
-    assert refs == 1  # 重建删父表不得级联清掉消息引用行
-    assert all("__v4" not in str(row[0]) for row in table_checks)  # 临时表已改名落位
-
-    with sqlite3.connect(db) as conn:  # 重建后的 CHECK 值域生效
-        with pytest.raises(sqlite3.IntegrityError):
-            conn.execute(
-                "INSERT INTO business_chat_attachment (account_id, owner_type, owner_id,"
-                " attachment_id, real_path, device_id, file_identity, name, size, mime,"
-                " added_at, availability, preview_kind, status, removed_at) VALUES"
-                " ('acc-1','session','s-1','att-bad','/tmp/y.md','dev','ident-2','y.md',"
-                " 2,'text/markdown','2026-12-01T00:00:00+00:00','available',NULL,"
-                " 'ask_required',NULL)"
-            )
-        conn.rollback()
-        with pytest.raises(sqlite3.IntegrityError):
-            conn.execute(
-                "INSERT INTO business_attachment_grant VALUES ('g-bad','acc-1','att-ask',"
-                "'attachment_add','hash',NULL,1,'nonce-hash-3','issued',"
-                "'2026-12-01T00:01:00+00:00',NULL,NULL,NULL,NULL)"
-            )
-        conn.rollback()
-        conn.execute(
-            "INSERT INTO business_attachment_grant VALUES ('g-edit','acc-1','att-ask',"
-            "'edit','hash',NULL,1,'nonce-hash-4','issued',"
-            "'2026-12-01T00:01:00+00:00',NULL,NULL,NULL,NULL)"
-        )

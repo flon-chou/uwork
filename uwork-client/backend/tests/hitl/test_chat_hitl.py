@@ -30,6 +30,7 @@ import httpx
 import pytest
 from agentscope.message import Msg, TextBlock, ToolCallBlock
 
+from tests.support.schema import create_platform_schema
 from uwork_kernel.hitl.confirm import (
     CHAT_ADMISSION_UNKNOWN,
     CHAT_CREDENTIAL_INVALID,
@@ -43,7 +44,6 @@ from uwork_kernel.hitl.confirm import (
     PermissionDecisionInput,
     request_digest_of,
 )
-from uwork_kernel.platform.db import ensure_chat_schema
 from uwork_kernel.transport.client import OfficialClientError
 from uwork_kernel.turn.contract import RunState
 from uwork_kernel.turn.ledger import (
@@ -265,7 +265,7 @@ async def test_get_round_401_raises_credential_invalid() -> None:
 async def test_resume_subset_of_asking_is_accepted(tmp_path: Path) -> None:
     """部分 ASKING 子集：官方只拒多余 id；只构造已决定 call，其余留待再挂起。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = _prepare(db_path)
     official = OfficialHistoryStub(
         "awaiting_permission",
@@ -284,7 +284,7 @@ async def test_resume_subset_of_asking_is_accepted(tmp_path: Path) -> None:
 async def test_resume_passes_selected_rules_to_confirm_result(tmp_path: Path) -> None:
     """决定携 rules：「总是允许」经官方 ConfirmResult.rules 通道透传，不二次校验。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = _prepare(db_path)
     official = OfficialHistoryStub("awaiting_permission", {"call-1": RAW_INPUTS["call-1"]})
     service = _service(official, RecordingCloud(), RecordingClose(), store)
@@ -307,7 +307,7 @@ async def test_resume_passes_selected_rules_to_confirm_result(tmp_path: Path) ->
 async def test_resume_extra_id_is_permission_conflict(tmp_path: Path) -> None:
     """decisions 含不在 ASKING 的 id：权限域拒绝，零副作用（官方 extra_ids 同款语义）。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     _prepare(db_path)
     official = OfficialHistoryStub("awaiting_permission", {"call-1": RAW_INPUTS["call-1"]})
     cloud = RecordingCloud()
@@ -328,7 +328,7 @@ async def test_resume_extra_id_is_permission_conflict(tmp_path: Path) -> None:
 async def test_resume_credential_invalid_is_own_domain(tmp_path: Path) -> None:
     """云端轮读 401：认证域 credential_invalid，不折叠成不可达/权限冲突。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = _prepare(db_path)
     official = OfficialHistoryStub("awaiting_permission", {"call-1": RAW_INPUTS["call-1"]})
     cloud = RecordingCloud(read_mode="credential_invalid")
@@ -344,7 +344,7 @@ async def test_resume_credential_invalid_is_own_domain(tmp_path: Path) -> None:
 async def test_resume_cloud_terminal_is_round_terminal(tmp_path: Path) -> None:
     """云端轮已终态：生命周期域 round_terminal，不重开、不下发决定。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = _prepare(db_path)
     official = OfficialHistoryStub("awaiting_permission", {"call-1": RAW_INPUTS["call-1"]})
     cloud = RecordingCloud(round_body={
@@ -365,7 +365,7 @@ async def test_resume_terminal_discovered_on_reread_is_round_terminal(tmp_path: 
     from uwork_kernel.turn.ledger import CloudRoundUnreachable
 
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = _prepare(db_path)
     official = OfficialHistoryStub("awaiting_permission", {"call-1": RAW_INPUTS["call-1"]})
 
@@ -395,7 +395,7 @@ async def test_resume_terminal_discovered_on_reread_is_round_terminal(tmp_path: 
 async def test_resume_after_applied_returns_existing_state_without_repost(tmp_path: Path) -> None:
     """非 awaiting＋全证据：already_applied 不重发（计划 Step 1）。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     official = OfficialHistoryStub(
         "idle", {}, finished={"call-1": "denied"},
     )
@@ -419,7 +419,7 @@ async def test_resume_after_applied_returns_existing_state_without_repost(tmp_pa
 async def test_resume_full_tool_set_dispatches_once(tmp_path: Path) -> None:
     """整包成功：/chat/ 恰一次、cloud transition 恰一次、本地落 resumed。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = _prepare(db_path)
     official = OfficialHistoryStub(
         "awaiting_permission", dict(RAW_INPUTS)
@@ -451,7 +451,7 @@ async def test_resume_full_tool_set_dispatches_once(tmp_path: Path) -> None:
 async def test_resume_digest_mismatch_is_permission_conflict(tmp_path: Path) -> None:
     """digest 与官方快照不符：权限域拒绝（CHAT_PERMISSION_CONFLICT），零副作用。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     _prepare(db_path)
     official = OfficialHistoryStub("awaiting_permission", dict(RAW_INPUTS))
     cloud = RecordingCloud()
@@ -471,7 +471,7 @@ async def test_resume_digest_mismatch_is_permission_conflict(tmp_path: Path) -> 
 async def test_resume_official_409_rereads_applied_evidence(tmp_path: Path) -> None:
     """/chat/ 409：重读官方持久状态，已 applied → already_applied，不重发。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = _prepare(db_path)
 
     class ConflictThenApplied(OfficialHistoryStub):
@@ -499,7 +499,7 @@ async def test_resume_official_409_rereads_applied_evidence(tmp_path: Path) -> N
 async def test_resume_official_409_still_asking_reports_pending_validation(tmp_path: Path) -> None:
     """/chat/ unknown（超时）且重读仍 ASKING：dispatched_pending_validation。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = _prepare(db_path)
 
     class TimeoutStillAsking(OfficialHistoryStub):
@@ -521,7 +521,7 @@ async def test_resume_official_409_still_asking_reports_pending_validation(tmp_p
 async def test_resume_capacity_429_lands_local_waiting_admission(tmp_path: Path) -> None:
     """云端 429 名额不足：本地 waiting_admission、不调 /chat/、返回 waiting_admission。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = _prepare(db_path)
     official = OfficialHistoryStub("awaiting_permission", {"call-1": RAW_INPUTS["call-1"]})
     from uwork_kernel.turn.ledger import CloudRoundUnreachable
@@ -543,7 +543,7 @@ async def test_resume_capacity_429_lands_local_waiting_admission(tmp_path: Path)
 async def test_resume_cloud_unknown_keeps_capacity_untouched(tmp_path: Path) -> None:
     """云端 unknown（重查一次仍不可达）：传输域 admission_unknown，不占容量、不重发。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = _prepare(db_path)
     official = OfficialHistoryStub("awaiting_permission", {"call-1": RAW_INPUTS["call-1"]})
     cloud = RecordingCloud(read_mode="unreachable")
@@ -561,7 +561,7 @@ async def test_resume_cloud_unknown_keeps_capacity_untouched(tmp_path: Path) -> 
 async def test_resume_official_interrupted_evidence_reports_interrupted(tmp_path: Path) -> None:
     """官方 interrupted 终态证据：返回 interrupted，不重发。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     _prepare(db_path)
     official = OfficialHistoryStub(
         "idle", {}, finished={"call-1": "denied"}, reply_finished="interrupted",
@@ -577,7 +577,7 @@ async def test_resume_official_interrupted_evidence_reports_interrupted(tmp_path
 async def test_resume_serializes_on_session_lock(tmp_path: Path) -> None:
     """同一会话并发 resume 被 per-session 锁串行（独立于编辑锁注册表）。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     _prepare(db_path)
     official = OfficialHistoryStub("awaiting_permission", {"call-1": RAW_INPUTS["call-1"]})
     _service(official, RecordingCloud(), RecordingClose())
@@ -604,7 +604,7 @@ async def test_resume_serializes_on_session_lock(tmp_path: Path) -> None:
 
 async def test_round_read_nonbillable_returns_local_shape(tmp_path: Path) -> None:
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = _prepare(db_path, billable=False, batch_state="no", awaiting=False)
     service = RoundReadService(
         account_id=ACCOUNT, db_path=db_path, cloud=RecordingCloud(), pending=store
@@ -622,7 +622,7 @@ async def test_round_read_nonbillable_returns_local_shape(tmp_path: Path) -> Non
 
 async def test_round_read_admission_rejected_returns_local_shape(tmp_path: Path) -> None:
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = _prepare(db_path, batch_state="no", awaiting=False)
     store.transition(
         REPLY, run_state=RunState.ADMISSION_REJECTED, admission_status="rejected",
@@ -642,7 +642,7 @@ async def test_round_read_admission_rejected_returns_local_shape(tmp_path: Path)
 
 async def test_round_read_batch_yes_maps_cloud_round(tmp_path: Path) -> None:
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = _prepare(db_path, awaiting=False)
     store.transition(REPLY, run_state=RunState.WAITING_ADMISSION)
     cloud = RecordingCloud(round_body={
@@ -670,7 +670,7 @@ async def test_round_read_batch_yes_maps_cloud_round(tmp_path: Path) -> None:
 async def test_round_read_unknown_and_404_return_syncing(tmp_path: Path) -> None:
     """batch yes 云端不可达与 404 均返回 syncing，不改判 nonbillable（R-15）。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = _prepare(db_path, awaiting=False)
     for mode in ("unreachable", "not_found"):
         service = RoundReadService(
@@ -685,7 +685,7 @@ async def test_round_read_unknown_and_404_return_syncing(tmp_path: Path) -> None
 async def test_round_read_rejects_foreign_reply_with_same_form_404(tmp_path: Path) -> None:
     """reply 不存在或 session 不匹配：同形 404，不泄露存在性。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = _prepare(db_path)
     service = RoundReadService(
         account_id=ACCOUNT, db_path=db_path, cloud=RecordingCloud(), pending=store
@@ -740,7 +740,7 @@ async def test_probe_keeps_official_parked_states_off_idle_error(
 ) -> None:
     """官方两类 awaiting 状态：探针透传、恢复扫描不判 idle→error（P2-4）。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = PendingReplyStore(db_path)
     store.upsert_started(
         reply_id=REPLY, session_id=SESSION, space_id="sp-1", model_id="m-1",
@@ -892,7 +892,7 @@ def _ask_user_service(
 async def test_answer_dispatches_external_execution_event(tmp_path: Path) -> None:
     """正常回投：ExternalExecutionResultEvent 携 AskUserMetadata 形状 metadata。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = _prepare(db_path, awaiting=False)
     official = AskUserStub(submitted={"call-9": ("AskUser", _ASK_INPUT)})
     service = _ask_user_service(official, store=store)
@@ -931,7 +931,7 @@ async def test_answer_dispatches_external_execution_event(tmp_path: Path) -> Non
 async def test_answer_id_set_mismatch_is_permission_conflict(tmp_path: Path) -> None:
     """ID 集合不符（多余/缺失）权限域拒绝，不触云端/官方（answer 整包校验不变）。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = _prepare(db_path, awaiting=False)
     official = AskUserStub(submitted={
         "call-9": ("AskUser", _ASK_INPUT), "call-10": ("AskUser", _ASK_INPUT),
@@ -950,7 +950,7 @@ async def test_answer_id_set_mismatch_is_permission_conflict(tmp_path: Path) -> 
 async def test_answer_question_text_mismatch_rejected(tmp_path: Path) -> None:
     """question 文本与官方 input 错位拒（整包校验 question 集合一致）。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = _prepare(db_path, awaiting=False)
     official = AskUserStub(submitted={"call-9": ("AskUser", _ASK_INPUT)})
     service = _ask_user_service(official, store=store)
@@ -971,7 +971,7 @@ async def test_answer_question_text_mismatch_rejected(tmp_path: Path) -> None:
 async def test_answer_rejects_non_ask_user_submitted(tmp_path: Path) -> None:
     """submitted 非 AskUser（外部工具非问答）不收 answer，权限域拒绝。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = _prepare(db_path, awaiting=False)
     official = AskUserStub(submitted={"call-9": ("client__browser", _ASK_INPUT)})
     service = _ask_user_service(official, store=store)
@@ -989,7 +989,7 @@ async def test_answer_admission_domains_split(tmp_path: Path) -> None:
     from uwork_kernel.turn.ledger import CloudRoundUnreachable
 
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = _prepare(db_path, awaiting=False)
     official = AskUserStub(submitted={"call-9": ("AskUser", _ASK_INPUT)})
     answers = _answers([("选哪个方案？", ["A"], None), ("何时上线？", ["本周"], None)])
@@ -1028,7 +1028,7 @@ async def test_answer_admission_domains_split(tmp_path: Path) -> None:
 async def test_answer_after_failure_rereads_applied_evidence(tmp_path: Path) -> None:
     """官方 409 后重读持久状态：call finished＋终态 result＝already_applied。"""
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = _prepare(db_path, awaiting=False)
     official = AskUserStub(
         submitted={"call-9": ("AskUser", _ASK_INPUT)},
@@ -1054,7 +1054,7 @@ async def test_answer_router_registers_endpoint_with_422(tmp_path: Path) -> None
     from uwork_kernel.api.chat import build_chat_router
 
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     official = AskUserStub()
     app = FastAPI()
     app.include_router(

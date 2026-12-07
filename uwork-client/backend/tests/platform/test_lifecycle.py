@@ -11,8 +11,8 @@ from typing import Any
 
 import pytest
 
+from tests.support.schema import create_platform_schema
 from uwork_kernel.platform import lifecycle
-from uwork_kernel.platform.db import ensure_chat_schema
 from uwork_kernel.turn.contract import BatchState
 from uwork_kernel.turn.recovery import RoundRecoveryService
 from uwork_kernel.turn.store import PendingReplyStore
@@ -120,7 +120,7 @@ async def _recover(db: Path, store: PendingReplyStore, close: _RecordingClose) -
 
 async def test_recovery_skips_round_of_live_foreign_process(tmp_path: Path) -> None:
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     parent = os.getppid()
     epoch = lifecycle.process_start_time(parent)
     store = _store_with_owner(db, "reply-live", pid=parent, epoch=epoch)
@@ -132,7 +132,7 @@ async def test_recovery_skips_round_of_live_foreign_process(tmp_path: Path) -> N
 
 async def test_recovery_adopts_round_of_dead_process(tmp_path: Path) -> None:
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     store = _store_with_owner(db, "reply-dead", pid=2**22, epoch="gone")
     close = _RecordingClose()
     await _recover(db, store, close)
@@ -141,7 +141,7 @@ async def test_recovery_adopts_round_of_dead_process(tmp_path: Path) -> None:
 
 async def test_recovery_adopts_legacy_row_without_owner(tmp_path: Path) -> None:
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     store = _store_with_owner(db, "reply-legacy", pid=None, epoch=None)
     close = _RecordingClose()
     await _recover(db, store, close)

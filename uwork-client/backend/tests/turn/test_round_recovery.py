@@ -28,8 +28,8 @@ from agentscope.message import Msg, TextBlock
 from agentscope.types import ReplyFinishedReason
 from fastapi import FastAPI
 
+from tests.support.schema import create_platform_schema
 from uwork_kernel.assembly.app import build_app
-from uwork_kernel.platform.db import ensure_chat_schema
 from uwork_kernel.turn.contract import BatchState
 from uwork_kernel.turn.ledger import CloudCredentialInvalid, CloudRoundUnavailable
 from uwork_kernel.turn.recovery import (
@@ -249,7 +249,7 @@ def _prepare(db_path: Path, reply_id: str, **kwargs: Any) -> PendingReplyStore:
 @pytest.fixture()
 def db(tmp_path: Path) -> Path:
     platform = tmp_path / "platform.db"
-    ensure_chat_schema(platform)
+    create_platform_schema(platform)
     return platform
 
 
@@ -260,7 +260,7 @@ def db(tmp_path: Path) -> Path:
 
 async def test_recovery_closes_cloud_terminal_without_reopening(tmp_path: Path) -> None:
     db_path = tmp_path / "platform.db"
-    ensure_chat_schema(db_path)
+    create_platform_schema(db_path)
     store = _prepare(db_path, "reply-recover")
     close = RecordingClose()
     recovery = RoundRecoveryService(

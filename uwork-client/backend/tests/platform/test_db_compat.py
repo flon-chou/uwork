@@ -6,6 +6,33 @@ from pathlib import Path
 import pytest
 
 from uwork_kernel.platform import db
+from uwork_kernel.session.title import SessionTitleStore
+
+
+def test_legacy_migration_surface_is_removed() -> None:
+    for name in (
+        "ensure_chat_schema",
+        "ensure_custom_model_table",
+        "_upgrade_pending_reply_v2",
+        "_upgrade_monitor_v3",
+        "_upgrade_attachment_v4",
+        "_upgrade_owner_v5",
+        "_migrate_space_tombstones",
+        "_copy_legacy_pending_reply",
+    ):
+        assert not hasattr(db, name), f"历史迁移面仍存在：{name}"
+
+
+def test_title_store_does_not_soft_read_missing_title_source(tmp_path: Path) -> None:
+    account_dir = tmp_path / "account"
+    account_dir.mkdir()
+    with sqlite3.connect(account_dir / "platform.db") as conn:
+        conn.execute(
+            "CREATE TABLE business_space_session (session_id TEXT PRIMARY KEY)"
+        )
+
+    with pytest.raises(sqlite3.OperationalError):
+        SessionTitleStore(account_dir / "platform.db").source_of("session-a")
 
 
 def test_existing_space_table_without_metadata_is_rejected(tmp_path: Path) -> None:

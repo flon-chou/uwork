@@ -15,15 +15,15 @@ from pathlib import Path
 
 import pytest
 
+from tests.support.schema import create_platform_schema
 from uwork_kernel.platform.audit import AuditWriter
-from uwork_kernel.platform.db import ensure_chat_schema
 
 
 def test_audit_writer_keeps_chain_unique_under_concurrent_accounts(
     tmp_path: Path,
 ) -> None:
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
 
     def append_one(index: int) -> None:
         with sqlite3.connect(db) as conn:
@@ -54,7 +54,7 @@ def test_audit_writer_entry_hash_matches_registered_protocol(tmp_path: Path) -> 
     import json
 
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     payload = {"session_id": "s-1", "target_message_id": "u-1", "result": "ok"}
     with sqlite3.connect(db) as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -83,7 +83,7 @@ def test_audit_writer_without_write_transaction_fails_loudly(tmp_path: Path) -> 
     写进断链。
     """
     db = tmp_path / "platform.db"
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     with sqlite3.connect(db) as setup:
         setup.execute("PRAGMA journal_mode=WAL")  # WAL：提交不被等待写者阻塞
 

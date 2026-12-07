@@ -71,11 +71,8 @@ class SessionTitleStore:
 
     def __init__(self, db_path: Path) -> None:
         self._db_path = db_path
-        self._ready: bool | None = None
 
     def source_of(self, session_id: str) -> str | None:
-        if not self._ensure_ready():
-            return None
         with connect_db(self._db_path) as conn:
             row = conn.execute(
                 "SELECT title_source FROM business_space_session WHERE session_id=?",
@@ -102,8 +99,6 @@ class SessionTitleStore:
         return (name or self._temp_title(account_id, session_id)), source
 
     def set_manual(self, session_id: str) -> bool:
-        if not self._ensure_ready():
-            return False
         with tx_db(self._db_path) as conn:
             cursor = conn.execute(
                 "UPDATE business_space_session SET title_source='manual'"
@@ -113,8 +108,6 @@ class SessionTitleStore:
         return cursor.rowcount > 0
 
     def _set_auto_if_temp(self, session_id: str) -> bool:
-        if not self._ensure_ready():
-            return False
         with tx_db(self._db_path) as conn:
             cursor = conn.execute(
                 "UPDATE business_space_session SET title_source='auto'"
@@ -139,27 +132,6 @@ class SessionTitleStore:
         except ValueError:
             return UNNAMED_TITLE
         return clean_title(payload.text)
-
-    def _ensure_ready(self) -> bool:
-        if self._ready is True:
-            return True
-        try:
-            with connect_db(self._db_path) as conn:
-                table = conn.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table'"
-                    " AND name='business_space_session'"
-                ).fetchone()
-                if table is None:
-                    return False
-                columns = {
-                    str(row[1])
-                    for row in conn.execute("PRAGMA table_info(business_space_session)")
-                }
-                self._ready = "title_source" in columns
-        except Exception:
-            return False
-        return self._ready
-
 
 class SessionRenameService:
     """手动改名编排（会话行菜单与聊天顶栏共用）。"""

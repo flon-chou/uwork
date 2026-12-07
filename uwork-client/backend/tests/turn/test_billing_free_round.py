@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 
-from uwork_kernel.platform.db import ensure_chat_schema
+from tests.support.schema import create_platform_schema
 from uwork_kernel.turn.admission import BillingRoundMiddleware
 from uwork_kernel.turn.contract import RoundContextResolver
 from uwork_kernel.turn.round import RoundCloseCoordinator
@@ -76,7 +76,7 @@ class _Event:
 def _middleware(
     db: Path, billing: _Billing, model: _Model
 ) -> tuple[BillingRoundMiddleware, PendingReplyStore]:
-    ensure_chat_schema(db)
+    create_platform_schema(db)
     store = PendingReplyStore(db)
     cloud = _Billing() if model.preference_key.startswith("byok:") else billing
     coordinator = RoundCloseCoordinator(store, db_path=db, cloud=cloud)

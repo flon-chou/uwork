@@ -51,6 +51,7 @@ class ChatSnapshotService:
         official: Any,
         locks: SessionEditLocks,
         edits: Any = None,
+        preheat: Any = None,
     ) -> None:
         self._account = account_id
         self._db_path = db_path
@@ -64,12 +65,19 @@ class ChatSnapshotService:
         self._edits = edits
         # 标题投影缓存（§8.17.5）：只读官方 name/naming.auto 与本地投影，不生成标题。
         self._title_store = SessionTitleStore(db_path)
+        # 会话进入即连接器生命周期预热入口（不等待，不阻塞快照）。
+        self._preheat = preheat
 
     async def snapshot(self, session_id: str) -> dict[str, Any]:
         view = await self._official.locate_session(session_id)
         if view is None:
             raise LookupError(session_id)
         agent_id = str(view["agent_id"])
+        if self._preheat is not None:
+            try:
+                self._preheat(session_id, agent_id)
+            except Exception:
+                pass  # 预热失败由轮内降级告知，不阻断快照
         title, title_source = self._title_store.projected_title(
             self._account,
             session_id,

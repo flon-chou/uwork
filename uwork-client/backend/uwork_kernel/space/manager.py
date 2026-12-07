@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -42,6 +44,17 @@ class SessionBinding:
     created_at: str
 
 
+@dataclass(frozen=True)
+class PreparedSessionBinding:
+    """官方会话创建前的空间/执行根/设备预检快照（§8.6 构造参数化时序）。"""
+
+    space_id: str
+    execution_root: str
+    device_id: str
+    default_owner_key: str | None
+    created_default: bool
+
+
 class SpaceWorkspaceManager(SpaceFolderManager):
     """账号级工作空间管理器（account_dir=runtime_paths.account_dir 产物，
     目录名即账号键；device_id 经 §7.14 设备身份登记读取）。继承链：
@@ -68,6 +81,90 @@ class SpaceWorkspaceManager(SpaceFolderManager):
             )
 
         return self.create_space(name, icon=icon, color=color, bind=bind)
+
+    def prepare_session_binding(
+        self, space_id: str | None, *, owner_key: str
+    ) -> PreparedSessionBinding:
+        """官方会话创建前完成空间/执行根/设备预检（§8.6；失败不留官方会话）。
+
+        ``owner_key`` 为确定性 workspace_id（账号＋草稿标识）；未指定 space 时以
+        其派生确定性默认空间 ID，重试可幂等找回，不重复建空间。
+        """
+        device_id = self._require_device_id()
+        created_default = False
+        default_owner_key: str | None = None
+        with tx_db(self._db_path) as conn:
+            if space_id is None:
+                deterministic_id = _default_space_id(self.account_id, owner_key)
+                existing = conn.execute(
+                    "SELECT id FROM business_space WHERE id=?", (deterministic_id,)
+                ).fetchone()
+                if existing is None:
+                    space = self._insert_space(
+                        conn, self._next_default_name(conn), "default", owner_key,
+                        space_id=deterministic_id,
+                    )
+                    target = space.id
+                    created_default = True
+                else:
+                    target = str(existing[0])
+                default_owner_key = owner_key
+            else:
+                self._load_space(conn, space_id)
+                target = space_id
+            root = self._resolve_root_for_bind(conn, target, device_id)
+        return PreparedSessionBinding(
+            space_id=target,
+            execution_root=str(root),
+            device_id=device_id,
+            default_owner_key=default_owner_key,
+            created_default=created_default,
+        )
+
+    def bind_prepared(self, session_id: str, prepared: PreparedSessionBinding) -> SessionBinding:
+        """官方会话已建后落映射；默认空间归属从 owner_key 收口到真实 session_id。"""
+        with tx_db(self._db_path) as conn:
+            if prepared.default_owner_key is not None:
+                conn.execute(
+                    "UPDATE business_space SET default_session_id=?"
+                    " WHERE id=? AND kind='default' AND default_session_id=?",
+                    (session_id, prepared.space_id, prepared.default_owner_key),
+                )
+            now = datetime.now(UTC).isoformat()
+            conn.execute(
+                "INSERT INTO business_space_session"
+                " (session_id, space_id, execution_root, device_id, created_at)"
+                " VALUES (?, ?, ?, ?, ?)"
+                " ON CONFLICT(session_id) DO UPDATE SET"
+                "  space_id=excluded.space_id,"
+                "  execution_root=excluded.execution_root,"
+                "  device_id=excluded.device_id",
+                (session_id, prepared.space_id, prepared.execution_root,
+                 prepared.device_id, now),
+            )
+        return SessionBinding(
+            session_id=session_id,
+            space_id=prepared.space_id,
+            execution_root=prepared.execution_root,
+            device_id=prepared.device_id,
+            created_at=now,
+        )
+
+    def discard_prepared(self, prepared: PreparedSessionBinding) -> None:
+        """官方建会话失败：只清理本次预创建且尚未被任何会话绑定的默认空间。"""
+        if not prepared.created_default:
+            return
+        with tx_db(self._db_path) as conn:
+            bound = conn.execute(
+                "SELECT 1 FROM business_space_session WHERE space_id=?",
+                (prepared.space_id,),
+            ).fetchone()
+            if bound is None:
+                conn.execute(
+                    "DELETE FROM business_space WHERE id=? AND kind='default'"
+                    " AND default_session_id=?",
+                    (prepared.space_id, prepared.default_owner_key),
+                )
 
     def bind_session(self, session_id: str, space_id: str | None = None) -> SessionBinding:
         """会话关联空间：官方会话已建（§8.6 消费形态）后落业务关联。
@@ -248,9 +345,7 @@ class SpaceWorkspaceManager(SpaceFolderManager):
             created_at=str(row[4]),
         )
 
-    def _is_own_default(
-        self, conn: sqlite3.Connection, space_id: str, session_id: str
-    ) -> bool:
+    def _is_own_default(self, conn: sqlite3.Connection, space_id: str, session_id: str) -> bool:
         """判定空间是否为本会话的按会话默认空间（D-09 归属标记）。"""
         row = conn.execute(
             "SELECT kind, default_session_id FROM business_space WHERE id=?",
@@ -282,6 +377,11 @@ class SpaceWorkspaceManager(SpaceFolderManager):
         return root
 
 
+def _default_space_id(account_id: str, owner_key: str) -> str:
+    """默认空间确定性 ID（workspace_id 重试可找回，避免重复建空间）。"""
+    digest = hashlib.sha256(f"{account_id}:{owner_key}".encode()).digest()
+    return base64.b32encode(digest).decode("ascii").rstrip("=").lower()[:12]
+
 __all__ = [
     "SPACE_DELETE_FORBIDDEN",
     "SPACE_EXECUTION_ROOT_UNAVAILABLE",
@@ -292,6 +392,7 @@ __all__ = [
     "SPACE_LIMIT_REACHED",
     "SPACE_NAME_TAKEN",
     "SPACE_PRIMARY_REQUIRED",
+    "PreparedSessionBinding",
     "SessionBinding",
     "SpaceError",
     "SpaceRow",

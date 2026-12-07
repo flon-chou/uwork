@@ -13,11 +13,13 @@ import type { ChatMessage } from "./UWorkChatProvider";
 import type { ChatItem, ChatLifecycle, UserMessageAction } from "./model";
 import type { MessageAttachmentActions } from "./AttachmentList";
 import { AssistantMessageView, UserAttachmentStrip, UserMessageActions, UserMessageView, SystemBubbleView } from "./blocks/Blocks";
-import type { AssistantExtras } from "./blocks/Blocks";
+import type { AssistantExtras, TerminalActions } from "./blocks/Blocks";
 
 export interface ChatViewProps {
   messages: MessageInfo<ChatMessage>[];
   onUserAction?: (action: UserMessageAction, item: ChatItem) => void;
+  /** 失败终态「重试」：以新幂等键重发该轮前的用户消息（编辑入口复用 onUserAction）。 */
+  onTerminalRetry?: (item: ChatItem) => void;
   /** 助手消息附加视图（权限卡插槽/轮次账本/刷新）由 Chat 组装。 */
   assistantExtras?: (message: ChatMessage) => AssistantExtras | undefined;
   attachmentActions?: MessageAttachmentActions;
@@ -52,7 +54,9 @@ function formatMessageTime(value?: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-export function ChatView({ messages, onUserAction, assistantExtras, attachmentActions, onListScroll }: ChatViewProps) {
+export function ChatView({
+  messages, onUserAction, onTerminalRetry, assistantExtras, attachmentActions, onListScroll,
+}: ChatViewProps) {
   const latestUserId = (() => {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       const message = messages[index]?.message;
@@ -141,11 +145,35 @@ export function ChatView({ messages, onUserAction, assistantExtras, attachmentAc
             const entry = messages.find((candidate) => candidate.id === info.key);
             if (entry === undefined) return null;
             const item = toItem(entry);
+            const failed = item.lifecycle === "error" || item.lifecycle === "admission_rejected";
+            let userItem: ChatItem | null = null;
+            if (failed) {
+              const index = messages.findIndex((candidate) => candidate.id === info.key);
+              for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+                const candidate = messages[cursor];
+                if (candidate?.message.role === "user") {
+                  userItem = toItem(candidate);
+                  break;
+                }
+              }
+            }
+            const retryItem: ChatItem | null = userItem;
+            const unresolved = item.terminal?.stop_reason === "CHAT_RESULT_UNKNOWN"
+              || item.terminal?.stop_reason === "CHAT_ADMISSION_UNKNOWN";
+            const terminalActions: TerminalActions | undefined = failed && !unresolved
+              && retryItem !== null
+              ? {
+                  retryable: true,
+                  onRetry: () => onTerminalRetry?.(retryItem),
+                  onEdit: () => onUserAction?.("edit", retryItem),
+                }
+              : undefined;
             return (
               <AssistantMessageView
                 item={item}
                 extras={assistantExtras?.(entry.message)}
                 attachmentActions={attachmentActions}
+                terminalActions={terminalActions}
               />
             );
           },

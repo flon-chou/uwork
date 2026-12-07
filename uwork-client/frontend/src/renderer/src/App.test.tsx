@@ -137,6 +137,7 @@ const uworkStub: Window["uwork"] = {
     // Task 16：编辑截断重发桥成员（新面必选，空态 stub 补形）
     editAndResend: () => ok({ status: "accepted" }),
     pendingDispatches: () => ok({ dispatches: [] }),
+    getDispatch: () => ok({ status: "accepted" }),
     attachReady: () => Promise.resolve({ ok: true, count: 0 }),
     onStream: () => () => {},
     // US-CLI-16 侧栏两组列表（AppShell/SessionTree 消费；空态即可）

@@ -1020,3 +1020,29 @@ def test_retired_session_migrate_symbols_are_gone() -> None:
     parameters = inspect.signature(build_spaces_router).parameters
     assert "is_session_running" not in parameters
     assert "evict_session_workspace" not in parameters
+
+
+def test_prepare_session_binding_frontloads_and_reuses_default_space(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """空间/执行根/默认空间在官方会话创建前完成；同 owner_key 重试不重复建空间。"""
+    stack = _setup(tmp_path, monkeypatch)
+    first = stack.manager.prepare_session_binding(None, owner_key="uwdraft_pre_1")
+    assert first.created_default is True
+    repeat = stack.manager.prepare_session_binding(None, owner_key="uwdraft_pre_1")
+    assert repeat.space_id == first.space_id
+    assert repeat.created_default is False
+
+    binding = stack.manager.bind_prepared("session-pre-1", first)
+    assert binding.space_id == first.space_id
+    with sqlite3.connect(stack.platform_db) as conn:
+        (owner,) = conn.execute(
+            "SELECT default_session_id FROM business_space WHERE id=?",
+            (first.space_id,),
+        ).fetchone()
+        (bound,) = conn.execute(
+            "SELECT space_id FROM business_space_session WHERE session_id=?",
+            ("session-pre-1",),
+        ).fetchone()
+    assert owner == "session-pre-1"
+    assert bound == first.space_id

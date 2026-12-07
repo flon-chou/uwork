@@ -80,7 +80,7 @@ export interface PendingDispatchView {
   owner_type: "draft" | "session" | string;
   owner_id: string;
   operation: "send" | "edit_resend" | string;
-  status: "prepared" | "dispatching" | "accepted" | "unknown" | string;
+  status: "prepared" | "dispatching" | "accepted" | "unknown" | "failed" | string;
   session_id?: string | null;
   agent_id?: string | null;
   queue_item_id?: string | null;
@@ -422,6 +422,8 @@ interface UworkBridge {
       ownerType: "draft" | "session",
       ownerId: string,
     ) => Promise<AuthCallResult>;
+    /** 单派发读取（内核按 §8.17.7 判定孤儿并落 failed）。 */
+    getDispatch: (clientMessageId: string) => Promise<AuthCallResult>;
     /** attach 登记：冲刷该代际在 open 与 attachReady 之间的缓冲事件。 */
     attachReady: (streamId: string) => Promise<{ ok: boolean; count?: number; result?: string }>;
     /** 安全事件订阅：投影后的 StreamEnvelope（stream_id/seq/event_id，§6.3）。 */
@@ -485,7 +487,7 @@ export interface SidebarSessionView {
   agent_id: string;
   name: string;
   updated_at: string;
-  status: "idle" | "running" | "awaiting_confirmation";
+  status: "idle" | "running" | "awaiting_confirmation" | "failed";
   model: string;
   delete_block_reason?: string | null;
 }

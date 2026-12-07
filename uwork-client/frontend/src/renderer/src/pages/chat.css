@@ -377,6 +377,12 @@ html[data-uw-font-size="large"] .uw-app-dock {
   display: block;
   font-size: var(--uw-text-sm);
 }
+.uw-chat-terminal-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  margin-top: var(--uw-space-1);
+}
 
 /* 供应商错误卡（client-ui §4；气泡内弱化呈现，非 Alert）：标题＋公开原文＋建议＋业务码 */
 .uw-chat-provider-error {

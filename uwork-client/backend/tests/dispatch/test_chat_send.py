@@ -158,12 +158,22 @@ class RecordingSpaces:
         self.outcomes = outcomes
         self.calls: list[tuple[str, str | None]] = []
 
-    def bind_session(self, session_id: str, space_id: str | None = None) -> object:
+    def prepare_session_binding(self, space_id: str | None, *, owner_key: str) -> object:
+        return {"space_id": space_id or "space-default", "owner_key": owner_key}
+
+    def bind_prepared(self, session_id: str, prepared: object) -> object:
+        space_id = prepared["space_id"] if isinstance(prepared, dict) else None
         self.calls.append((session_id, space_id))
         status = self.outcomes.pop(0)
         if status >= 400:
             raise RuntimeError(f"绑定失败 {status}")
         return object()
+
+    def discard_prepared(self, prepared: object) -> None:
+        return None
+
+    def bind_session(self, session_id: str, space_id: str | None = None) -> object:
+        return self.bind_prepared(session_id, {"space_id": space_id})
 
 
 class RecordingModelConfig:
@@ -335,6 +345,23 @@ async def test_invalid_uuid_and_owner_are_rejected_before_dispatch(tmp_path: Pat
     assert not [r for r in official.requests if r["path"] == "/chat/"]
 
 
+async def test_space_preflight_failure_happens_before_official_session(
+    tmp_path: Path,
+) -> None:
+    """空间预检失败发生在官方会话创建前：结构上不产生孤儿会话（§8.6）。"""
+    class FailingSpaces(RecordingSpaces):
+        def prepare_session_binding(self, space_id: str | None, *, owner_key: str) -> object:
+            raise RuntimeError("执行根不可用")
+
+    official = RecordingOfficialClient()
+    service = _service(tmp_path, official, FailingSpaces([200]))
+    with pytest.raises(RuntimeError):
+        await service.send(_command(owner_type="draft", owner_id="draft-pre"))
+    assert not [
+        r for r in official.requests if r["path"] == "/sessions/" and r["method"] == "POST"
+    ]
+
+
 async def test_draft_bind_failure_reuses_persisted_session(tmp_path: Path) -> None:
     official = RecordingOfficialClient()
     spaces = RecordingSpaces([500, 200])
@@ -346,7 +373,7 @@ async def test_draft_bind_failure_reuses_persisted_session(tmp_path: Path) -> No
     assert service.pending("draft", "draft-1")[0].client_message_id == CMID
     retried = await service.send(command)
     assert models.calls == 1
-    assert failed.error_code == "CHAT_BIND_FAILED"
+    assert failed.error_code == "CHAT_RESULT_UNKNOWN"
     assert failed.status == "prepared"
     assert failed.session_id == retried.session_id == "session-1"
     assert retried.status == "accepted"
@@ -949,3 +976,37 @@ def test_attachment_ids_over_fifty_are_rejected_at_payload_boundary() -> None:
         }
     )
     assert len(command.payload.attachment_ids) == 50
+
+
+async def test_orphaned_accepted_dispatch_is_marked_failed_on_read(
+    tmp_path: Path,
+) -> None:
+    """§8.17.7 三条件：无队列项、无未收尾轮、历史无后续助手 → failed。"""
+    official = RecordingOfficialClient()
+    service = _service(tmp_path, official, RecordingSpaces([200]))
+    await service.send(_command(owner_type="session", owner_id="session-1"))
+    orphaned = await service.read(CMID)
+    assert orphaned.status == "failed"
+    assert orphaned.error_code == "CHAT_DISPATCH_ORPHANED"
+    chat_count = official.chat_count
+    retried = await service.send(_command(owner_type="session", owner_id="session-1"))
+    assert retried.status == "failed"  # 同幂等键不重发；重试必须新幂等键
+    assert official.chat_count == chat_count
+
+
+async def test_running_session_or_history_evidence_keeps_dispatch_accepted(
+    tmp_path: Path,
+) -> None:
+    official = RecordingOfficialClient()
+    service = _service(tmp_path, official, RecordingSpaces([200]))
+    await service.send(_command(owner_type="session", owner_id="session-1"))
+    official.status_after_timeout = "running"
+    assert (await service.read(CMID)).status == "accepted"
+
+    official.status_after_timeout = "idle"
+    sent = official._sent_message()
+    official.messages = [sent, {
+        "id": "reply-1", "role": "assistant",
+        "content": [{"type": "text", "text": "done"}],
+    }]
+    assert (await service.read(CMID)).status == "accepted"

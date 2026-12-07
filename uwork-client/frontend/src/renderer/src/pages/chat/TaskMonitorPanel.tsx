@@ -24,7 +24,7 @@ export interface AggregatedMonitor {
 }
 
 const _ASSEMBLY_RANK: Record<AssembledCapability["assembly"], number> = {
-  failed: 0, assembled: 1, loaded: 2,
+  failed: 0, degraded: 1, assembled: 2, loaded: 3,
 };
 
 /** 会话整体聚合（§8.16.4）：能力并集、产物/来源并集、调用时间线；稳定 ID 去重。 */
@@ -159,7 +159,8 @@ function MonitorSections({ monitor, terminal, calls, onOpen }: {
                 <span className="uw-monitor-row-note">
                   {assembled === undefined ? "已选择"
                     : assembled.assembly === "failed" ? "装配失败"
-                      : assembled.assembly === "loaded" ? "已加载" : "已装配"}
+                      : assembled.assembly === "degraded" ? "连接器降级"
+                        : assembled.assembly === "loaded" ? "已加载" : "已装配"}
                   {assembled !== undefined && assembled.assembly !== "failed"
                     ? (used ? "·已调用" : terminal ? "·未调用" : "") : ""}
                 </span>

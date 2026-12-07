@@ -13,6 +13,7 @@ import type {
   PermissionBlock, TextBlock, ThinkingBlock, ToolBlock,
 } from "./UWorkChatProvider";
 import type { CapabilityReference, ContentPart, ProviderError, TaskMonitor } from "../../../../shared/chat-capabilities";
+import { chatSendMessage } from "../../copy/errors";
 
 export type { AskBlock, AskQuestion, AttachmentBlock, CapabilityBlock, ChatTerminal, ChatTransport, NoticeBlock, PermissionBlock, TextBlock, ThinkingBlock, ToolBlock };
 
@@ -149,7 +150,9 @@ export function terminalUserText(lifecycle: ChatLifecycle, stopReason?: string):
     case "admission_rejected": return stopReason !== undefined && stopReason !== ""
       ? `本轮未获准入（${stopReason}），修正后可重新发送。`
       : "本轮未获准入，修正后可重新发送。";
-    case "error": return "本轮失败，可安全重试。";
+    case "error": return stopReason !== undefined && stopReason !== ""
+      ? chatSendMessage({ code: stopReason })
+      : "本轮失败，可安全重试。";
     default: return "";
   }
 }

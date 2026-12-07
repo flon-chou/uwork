@@ -22,6 +22,7 @@ from uwork_kernel.model.gateway import GatewayChatModel, GatewayCredential, gate
 from uwork_kernel.model.preference import window_bounds
 from uwork_kernel.model.window import default_window_tokens as compute_default_window_tokens
 from uwork_kernel.platform import runtime_auth as auth
+from uwork_kernel.platform.assembly_timing import mark_assembly
 from uwork_kernel.platform.runtime_auth import (
     GATEWAY_TOKEN_PLACEHOLDER,
     KERNEL_AUTH_UNAVAILABLE,
@@ -162,6 +163,7 @@ class ByokAnthropicGatewayModel(ProviderErrorCapture, AnthropicChatModel):
     preference_key: str = ""
 
     def __init__(self, **kwargs: Any) -> None:
+        mark_assembly("model")
         credential = kwargs.get("credential")
         row = _row_of(getattr(credential, "id", ""))
         if (

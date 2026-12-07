@@ -506,6 +506,8 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 三条同时满足即判孤儿：读取路径把该派发置 `status=failed`、`error_code=CHAT_DISPATCH_ORPHANED`，用户可见原因与重试/编辑后重发入口；不得保持 `accepted` 或 `unknown` 悬挂。
 
+判定补充：官方 `status=running`/`awaiting_permission`/`awaiting_external_result` 时视为存在进行中轮（装配阶段尚未发 `REPLY_START` 的窗口），不判孤儿。
+
 ### 8.17.8 装配观测与连接器降级
 
 **分段计时口径**（官方装配第 1–6 步，`REPLY_START` 为第 7 步起点）：
@@ -531,7 +533,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | `ready` | 全部启用连接器凭证与连接就绪 | 正常注入 |
 | `degraded` | 单个连接器超时/失败/未授权 | 本轮跳过并在轮内可见提示列出不可用连接器；轮次继续 |
 
-- 凭证刷新为事件驱动（凭证变更时），不得每轮同步刷新；刷新失败把对应连接器置 `degraded`，下次会话/工作区激活或凭证变更再试，不设后台轮询。
+- 凭证刷新为事件驱动（凭证变更时），不得每轮同步刷新；刷新失败把对应连接器置 `degraded`。降级连接器的重试触发面固定为：下次发送或进入会话时预热重试，或能力规格变更（`spec_revision` 递增）使就绪态失效后重试；不设后台轮询。
 - `CONNECTOR_OPERATION_TIMEOUT` 只是单连接器操作超时：超时只放弃该连接器并置降级，不得推迟开轮、不得阻塞其他连接器与工具装配。
 - 轮内提示事件 `CUSTOM:connector_degraded`（§8.17.6）与 `monitor.capabilities` 的 `degraded` 状态同源；`CONNECTOR_DEGRADED` 为用户可见提示，不算失败轮。
 

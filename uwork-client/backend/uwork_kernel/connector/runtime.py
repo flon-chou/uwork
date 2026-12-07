@@ -46,11 +46,12 @@ from uwork_kernel.connector.secrets import (
 
 def _state_root(workspace: LocalWorkspace) -> Path:
     """内部状态根：执行根工作区的 skills/sessions/.mcp 落账号内部（§8.3 解耦）。"""
-    return Path(getattr(workspace, "state_root", workspace.workdir))
+    state_root = getattr(workspace, "state_root", None)
+    return Path(state_root if state_root is not None else workspace.workdir)
 
 LOGGER = logging.getLogger("uwork_kernel.connector.runtime")
 CONNECTOR_SECRET_INJECTION_UNSUPPORTED = "CONNECTOR_SECRET_INJECTION_UNSUPPORTED"
-CONNECTOR_OPERATION_TIMEOUT = 30.0  # m5：单能力连接/注入上限（慢 MCP 不无限占账号级锁）
+CONNECTOR_OPERATION_TIMEOUT = 30.0  # 单连接器连接/注入上限；超时只放弃该连接器，不阻塞开轮
 DeclaredDirs = Callable[[], list[Path]]
 
 
@@ -88,6 +89,8 @@ class ConnectorRuntime:
         # 每 workspace 实例首见会话补齐集合（弱引用：工作区淘汰重建后重新播种）
         self._ensured: weakref.WeakKeyDictionary[
             LocalWorkspace, set[tuple[str, str]]] = weakref.WeakKeyDictionary()
+        self.last_apply_errors: list[dict[str, object]] = []
+        self.spec_revision = 0
 
     def bind_manager(self, manager: LocalWorkspaceManager) -> None:
         """装配入口在管理器建成后回绑（构造顺序：活列表先交给管理器）。"""
@@ -236,6 +239,9 @@ class ConnectorRuntime:
         applied: list[str] = []
         removed: list[str] = []
         if self._manager is None:
+            self.last_apply_errors = list(errors)
+            self.spec_revision += 1
+            self._ensured.clear()
             return {"applied": applied, "removed": removed, "errors": errors}
         seeded = {name for name, spec in self._specs.items()
                   if self._is_stdio_credentialed(spec)}
@@ -265,6 +271,9 @@ class ConnectorRuntime:
             for workspace, sessions in list(self._ensured.items()):
                 for (agent_id, session_id) in sorted(sessions):
                     await self._refresh_live(workspace, agent_id, session_id, errors)
+        self.last_apply_errors = list(errors)
+        self.spec_revision += 1
+        self._ensured.clear()  # 启用集合/凭证变更后，下次会话激活重新核对注入
         return {"applied": applied, "removed": removed, "errors": errors}
 
     async def _refresh_live(
@@ -309,41 +318,52 @@ class ConnectorRuntime:
             errors.extend(failures)
         return failures
 
-    async def ensure_session(
-            self, workspace: LocalWorkspace, agent_id: str, session_id: str) -> None:
-        """每轮首见会话补齐（§9.3 中间件每轮应用）：
+    def enabled_connectors(self) -> list[dict[str, str]]:
+        """当前启用连接器清单（预热未完成时的降级提示面）。"""
+        return [{"capability_id": cid, "name": cid} for cid in sorted(self._specs)]
 
-        1) http：``.mcp`` 已分叉会话补齐缺失项，凭证经 ``set_runtime_headers`` 注入；
-        2) stdio 声明凭证：按会话播种启动器客户端（已有同名先 remove 换新令牌），
-           模板面不含该类客户端，避免一次性令牌被多会话复用。
+    async def ensure_session(
+            self, workspace: LocalWorkspace, agent_id: str, session_id: str
+    ) -> list[dict[str, object]]:
+        """会话生命周期预热：只做首次补齐，不做每轮凭证刷新（§8.17.8）。
+
+        失败逐项返回 ``{capability_id,message}``；调用方置连接器状态 degraded，
+        轮次内只读状态并跳过未就绪项。
         """
         key = (agent_id, session_id)
         seen = self._ensured.setdefault(workspace, set())
         declared = declared_mcp_sessions(_state_root(workspace))
         explicit = declared.get(key)
-        failed = False
+        failures: list[dict[str, object]] = []
         if key not in seen:
             for name, spec in sorted(self._specs.items()):
                 if self._is_stdio_credentialed(spec):
                     if explicit is not None and name in explicit:
-                        await workspace.remove_mcp(
-                            name, agent_id=agent_id or None, session_id=session_id or None)
+                        await asyncio.wait_for(
+                            workspace.remove_mcp(
+                                name, agent_id=agent_id or None,
+                                session_id=session_id or None),
+                            timeout=self._op_timeout)
                 elif explicit is None or name in explicit:
                     continue
                 try:
-                    client = await workspace.add_mcp(
-                        _client_copy(self._build([spec])[0]),
-                        agent_id=agent_id or None, session_id=session_id or None)
-                    await self._set_headers(workspace, client, spec)
+                    await asyncio.wait_for(
+                        self._add_client(workspace, agent_id, session_id, name),
+                        timeout=self._op_timeout)
                 except ValueError:  # 已在位（持久化滞后）：视为补齐
                     continue
+                except TimeoutError:
+                    failures.append({
+                        "capability_id": name,
+                        "message": _timeout_message(self._op_timeout),
+                    })
                 except Exception as exc:
-                    failed = True
-                    LOGGER.warning("会话连接器补齐失败（%s/%s:%s）：%s",
+                    failures.append({"capability_id": name, "message": str(exc)})
+                    LOGGER.warning("会话连接器预热失败（%s/%s:%s）：%s",
                                    agent_id, session_id, name, exc)
-            if not failed:
+            if not failures:
                 seen.add(key)
-        await self._refresh_live(workspace, agent_id, session_id)
+        return failures
 
 
 def connector_refresh(

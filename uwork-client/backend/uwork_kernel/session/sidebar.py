@@ -41,9 +41,11 @@ class ChatSidebarService:
         self._official = official
         self._spaces = spaces
         self._title_store = SessionTitleStore(db_path)
+        self._pending = PendingReplyStore(db_path)
 
     async def aggregate(self) -> dict[str, Any]:
         reasons, active_sessions = self._block_reasons()
+        failed_dispatches = self._failed_dispatches()
         lists_by_agent: list[dict[str, Any]] = []
         for agent_id in await self._official.list_agents():
             items = []
@@ -65,6 +67,12 @@ class ChatSidebarService:
                         raw_status,
                         has_unresolved_round=session_id in active_sessions,
                     )
+                elif (
+                    raw_status in ("", "idle")
+                    and session_id not in active_sessions
+                    and self._session_failed(session_id, failed_dispatches)
+                ):
+                    item["status"] = "failed"
                 items.append(item)
             lists_by_agent.append({"agent_id": str(agent_id), "items": items})
         bindings = self._spaces.list_bindings()
@@ -82,6 +90,34 @@ class ChatSidebarService:
                 str(row["session_id"]) for row in self._spaces.list_archived_sessions()
             ],
         }
+
+    # —— 失败态判定（§8.17.7；五态完整投影属阶段 5） ——
+
+    def _failed_dispatches(self) -> dict[str, str]:
+        with connect_db(self._db_path) as conn:
+            rows = conn.execute(
+                "SELECT owner_id, MAX(updated_at) FROM business_chat_dispatch"
+                " WHERE account_id=? AND owner_type='session' AND status='failed'"
+                " GROUP BY owner_id",
+                (self._account,),
+            ).fetchall()
+        return {str(row[0]): str(row[1]) for row in rows}
+
+    def _session_failed(
+        self, session_id: str, failed_dispatches: dict[str, str]
+    ) -> bool:
+        latest = self._pending.latest_for_session(session_id)
+        failed_round = latest is not None and (
+            latest.run_state == "admission_rejected"
+            or (latest.run_state == "terminal"
+                and latest.close_finished_reason == "error")
+        )
+        if failed_round:
+            return True
+        failed_at = failed_dispatches.get(session_id)
+        if failed_at is None:
+            return False
+        return latest is None or latest.terminal_at is None or failed_at > latest.terminal_at
 
     # —— 本地删除阻塞投影（批量一次查询，无 N+1） ——
 

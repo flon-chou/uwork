@@ -29,6 +29,7 @@ function installBridge(): BridgeHarness {
     close: vi.fn().mockResolvedValue({ ok: true }),
     interrupt: vi.fn().mockResolvedValue({ status: 200, body: {} }),
     pendingDispatches: vi.fn().mockResolvedValue({ status: 200, body: { dispatches: [] } }),
+    getDispatch: vi.fn().mockResolvedValue({ status: 200, body: { status: "accepted" } }),
     getRound: vi.fn().mockResolvedValue({ status: 200, body: {} }),
     resume: vi.fn().mockResolvedValue({ status: 200, body: {} }),
     onStream: vi.fn((listener: (envelope: StreamEnvelope) => void) => {
@@ -170,6 +171,95 @@ describe("useActiveChat 单活动槽", () => {
     });
     expect(chat().sessionUpdatedTick).toBe(before + 1);
     expect(chat().messages).toHaveLength(messagesBefore);
+  });
+
+  it("受理后 5 秒未开轮显示排队，dispatch_started 转思考，内容到达清空", async () => {
+    vi.useFakeTimers();
+    const harness = installBridge();
+    let cmid = "";
+    harness.chat.send.mockImplementation((input: { client_message_id: string }) => {
+      cmid = input.client_message_id;
+      return Promise.resolve({
+        status: 200,
+        body: { status: "accepted", session_id: "sess-1", agent_id: "agent-1", queue_item_id: "q-1" },
+      });
+    });
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-1" });
+    mountChat();
+    act(() => { chat().send({ text: "你好", modelId: "m-1", attachmentIds: [] }); });
+    for (let tick = 0; tick < 50 && chat().acceptedSend === null; tick += 1) {
+      await act(async () => { await Promise.resolve(); });
+    }
+    expect(chat().acceptedSend?.cmid).toBe(cmid);
+    act(() => { vi.advanceTimersByTime(5000); });
+    await act(async () => { await Promise.resolve(); });
+    expect(chat().sendStage).toBe("queued");
+    act(() => {
+      harness.emit(envelope("sess-1", "st-1", 2, {
+        type: "CUSTOM:chat_dispatch_started",
+        value: { client_message_id: cmid, reply_id: "r-1" },
+      }));
+    });
+    await act(async () => { await Promise.resolve(); });
+    expect(chat().sendStage).toBe("thinking");
+    act(() => {
+      harness.emit(envelope("sess-1", "st-1", 3, {
+        type: "TEXT_BLOCK_START", reply_id: "r-1", block_id: "b-1",
+      }));
+    });
+    expect(chat().sendStage).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("受理后 5 秒读取派发，孤儿判定落失败终态", async () => {
+    vi.useFakeTimers();
+    const harness = installBridge();
+    let cmid = "";
+    harness.chat.send.mockImplementation((input: { client_message_id: string }) => {
+      cmid = input.client_message_id;
+      return Promise.resolve({
+        status: 200,
+        body: { status: "accepted", session_id: "sess-1", agent_id: "agent-1", queue_item_id: "q-1" },
+      });
+    });
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-1" });
+    harness.chat.getDispatch.mockResolvedValue({
+      status: 200,
+      body: { status: "failed", error_code: "CHAT_DISPATCH_ORPHANED" },
+    });
+    mountChat();
+    act(() => { chat().send({ text: "会丢失", modelId: "m-1", attachmentIds: [] }); });
+    for (let tick = 0; tick < 50 && chat().acceptedSend === null; tick += 1) {
+      await act(async () => { await Promise.resolve(); });
+    }
+    act(() => { vi.advanceTimersByTime(5000); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    const assistant = chat().messages.find(
+      (info) => info.message.role === "assistant" && info.message.client_message_id === cmid,
+    );
+    expect(assistant?.message.lifecycle).toBe("error");
+    expect(assistant?.message.terminal).toMatchObject({
+      finished_reason: "error", stop_reason: "CHAT_DISPATCH_ORPHANED",
+    });
+    expect(chat().sendStage).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("发送幂等冲突保留内核错误码落失败终态", async () => {
+    const harness = installBridge();
+    harness.chat.send.mockResolvedValue({
+      status: 409,
+      body: { detail: { code: "CHAT_DISPATCH_CONFLICT", message: "载荷冲突" } },
+    });
+    mountChat();
+    act(() => { chat().send({ text: "冲突", modelId: "m-1", attachmentIds: [] }); });
+    await waitFor(() => {
+      const assistant = chat().messages.find((info) => info.message.role === "assistant");
+      expect(assistant?.message.lifecycle).toBe("error");
+      expect(assistant?.message.terminal).toMatchObject({
+        finished_reason: "error", stop_reason: "CHAT_DISPATCH_CONFLICT",
+      });
+    });
   });
 
   it("send unknown 不重试且占位转 error", async () => {

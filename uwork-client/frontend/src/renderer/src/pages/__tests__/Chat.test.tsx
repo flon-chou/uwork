@@ -55,6 +55,7 @@ function stubChat(overrides: {
     resume: vi.fn().mockResolvedValue({ status: 200, body: { status: "dispatched", reply_id: "r1" } }),
     reconcile: vi.fn().mockResolvedValue({ status: 200, body: {} }),
     pendingDispatches: vi.fn().mockResolvedValue({ status: 200, body: { dispatches: [] } }),
+    getDispatch: vi.fn().mockResolvedValue({ status: 200, body: { status: "accepted" } }),
     setModel: (overrides.setModel as ReturnType<typeof vi.fn>) ?? vi.fn().mockResolvedValue({
       status: 200, body: { status: "applied", effective: { model: "m-b" } },
     }),

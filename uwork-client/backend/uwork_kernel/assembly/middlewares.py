@@ -1,0 +1,55 @@
+"""账号运行时 agent 中间件链装配（§8.4/§13.5 顺序）。"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+
+from uwork_kernel.platform.assembly_timing import bind_assembly_session, mark_assembly
+
+
+@dataclass(frozen=True)
+class AgentMiddlewareDeps:
+    round_timing_factory: Any
+    prompt_factory: Any
+    billing_factory: Any
+    connector_round_factory: Any
+    capability_round_factory: Any
+    attachment_policy: Callable[..., Awaitable[list[Any]]]
+    policy_factory: Any
+    preference_factory: Any
+    guard_factory: Any
+    rag_factory: Any
+
+
+def build_agent_middlewares_factory(
+    deps: AgentMiddlewareDeps,
+) -> Callable[..., Awaitable[list[Any]]]:
+    async def factory(
+        user_id: str, agent_id: str, session_id: str, workspace: Any = None
+    ) -> list[Any]:
+        mark_assembly("factory", session_id)
+        bind_assembly_session(session_id)
+        middlewares: list[Any] = []
+        middlewares.extend(
+            await deps.round_timing_factory(user_id, agent_id, session_id)
+        )
+        middlewares.extend(await deps.prompt_factory(
+            user_id, agent_id, session_id, workspace))
+        middlewares.extend(await deps.billing_factory(user_id, agent_id, session_id))
+        if deps.connector_round_factory is not None and workspace is not None:
+            middlewares.extend(await deps.connector_round_factory(
+                user_id, agent_id, session_id, workspace))
+        if deps.capability_round_factory is not None:
+            middlewares.extend(await deps.capability_round_factory(
+                user_id, agent_id, session_id, workspace))
+        middlewares.extend(await deps.attachment_policy(user_id, agent_id, session_id))
+        middlewares.extend(await deps.policy_factory(
+            user_id, agent_id, session_id, workspace))
+        middlewares.extend(await deps.preference_factory(user_id, agent_id, session_id))
+        middlewares.extend(await deps.guard_factory(user_id, agent_id, session_id))
+        middlewares.extend(await deps.rag_factory(user_id, agent_id, session_id))
+        return middlewares
+
+    return factory

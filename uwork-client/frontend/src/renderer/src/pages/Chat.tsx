@@ -30,7 +30,7 @@ import type { AskBlock, ChatMessage, PermissionMode, PermissionBlock } from "./c
 import { AskUserCard } from "./chat/AskUserCard";
 import { isPermissionMode } from "./chat/UWorkChatProvider";
 import { isTerminalLifecycle } from "./chat/blocks/Blocks";
-import type { RoundSummary } from "./chat/model";
+import type { ChatItem, RoundSummary } from "./chat/model";
 import { ChatComposer, type ComposerSpace } from "../components/ChatComposer";
 import { TaskMonitorPanel } from "./chat/TaskMonitorPanel";
 import { contentText, trimContentParts, type CapabilityReference, type ContentPart, type MonitorResource, type MonitorRound } from "../../../shared/chat-capabilities";
@@ -703,6 +703,80 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     if (ownerKey !== null) sentRef.current = { key: ownerKey, cmid, parts: sentParts, attachments: sentAttachments };
   };
 
+  /** 失败轮「重试」：新幂等键重发原用户消息（文本/内容片段/附件/模型/空间一致）。 */
+  const retryFailedTurn = (item: ChatItem) => {
+    if (chat.isRequesting || roundRunning || editLocked) return;
+    const sourceAttachments = item.blocks.flatMap((block) => (
+      block.type === "attachment"
+        ? [{
+            attachment_id: block.attachment_id, name: block.name,
+            size: block.size, mime: block.mime, status: block.status,
+          }]
+        : []
+    ));
+    const fallback = () => {
+      const text = item.blocks.filter((block) => block.type === "text")
+        .map((block) => (block.type === "text" ? block.markdown : "")).join("\n");
+      const sentParts = item.content_parts;
+      const retryModel = modelId ?? currentSession?.model ?? "";
+      if (retryModel === "") {
+        message.error("暂无可用模型，暂时无法重试");
+        return;
+      }
+      chat.send({
+        text: text !== "" ? text : (sentParts === undefined ? "" : contentText(sentParts)),
+        ...(sentParts !== undefined ? { content_parts: sentParts } : {}),
+        capabilityReferences: referencesFor(sentParts ?? []),
+        modelId: retryModel,
+        attachmentIds: sourceAttachments.map((attachment) => attachment.attachment_id),
+        ...(sourceAttachments.length > 0 ? { attachments: sourceAttachments } : {}),
+        ...(effectiveSpaceId !== null ? { spaceId: effectiveSpaceId } : {}),
+        ...(sessionId === null ? { permission_mode: permissionMode } : {}),
+      });
+    };
+    const cmid = item.client_message_id;
+    if (cmid === undefined) {
+      fallback();
+      return;
+    }
+    void window.uwork.chat.getDispatch(cmid).then((result) => {
+      if (result.status !== 200) {
+        fallback();
+        return;
+      }
+      const raw = (result.body as { payload_json?: unknown }).payload_json;
+      if (typeof raw !== "string") {
+        fallback();
+        return;
+      }
+      try {
+        const payload = JSON.parse(raw) as Record<string, unknown>;
+        const model = typeof payload.model_id === "string" ? payload.model_id : "";
+        if (model === "") {
+          fallback();
+          return;
+        }
+        const parts = Array.isArray(payload.content_parts)
+          ? payload.content_parts as ContentPart[] : undefined;
+        const attachmentIds = Array.isArray(payload.attachment_ids)
+          ? payload.attachment_ids.filter((id): id is string => typeof id === "string") : [];
+        chat.send({
+          text: typeof payload.text === "string" ? payload.text : "",
+          ...(parts !== undefined ? { content_parts: parts } : {}),
+          capabilityReferences: referencesFor(parts ?? []),
+          modelId: model,
+          attachmentIds,
+          ...(sourceAttachments.length > 0 ? { attachments: sourceAttachments } : {}),
+          ...(typeof payload.space_id === "string" ? { spaceId: payload.space_id } : {}),
+          ...(typeof payload.permission_mode === "string"
+            ? { permission_mode: payload.permission_mode as PermissionMode } : {}),
+        });
+      } catch {
+        fallback();
+      }
+    }).catch(() => fallback());
+  };
+
   /** 编辑截断重发确认（§9.1）：生成新发送幂等键走独立桥成员；提交即由 hook 乐观截断并补本地
    * 用户行，失败不回退、错误落在新消息。 */
   const submitEdit = () => {
@@ -1064,6 +1138,8 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       : undefined;
     return {
       lifecycle: message.lifecycle,
+      ...(chat.acceptedSend !== null && message.client_message_id === chat.acceptedSend.cmid
+        && chat.sendStage !== null ? { pendingStage: chat.sendStage } : {}),
       ...(round !== undefined
         ? { workedMs: round.worked_ms, segmentStartedAt: round.segment_started_at }
         : {}),
@@ -1223,6 +1299,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
                 assistantExtras={assistantExtras}
                 attachmentActions={attachmentActions}
                 onListScroll={() => maybeLoadEarlier()}
+                onTerminalRetry={retryFailedTurn}
                 onUserAction={(action, item) => {
                   if (action === "copy") return; // 复制在 UserMessageView 内处理
                   if (editLocked) return; // 编辑流/恢复态期间禁用再编辑（§9.1）

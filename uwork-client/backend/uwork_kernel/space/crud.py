@@ -254,15 +254,16 @@ class SpaceCrudManager:
         *,
         icon: str | None = None,
         color: str | None = None,
+        space_id: str | None = None,
     ) -> SpaceRow:
         now = _utc_now()
-        while True:
-            space_id = _new_space_id()
+        while space_id is None:
+            candidate = _new_space_id()
             (taken,) = conn.execute(
-                "SELECT 1 FROM business_space WHERE id=?", (space_id,)
+                "SELECT 1 FROM business_space WHERE id=?", (candidate,)
             ).fetchone() or (None,)
             if not taken:
-                break
+                space_id = candidate
         try:
             conn.execute(
                 "INSERT INTO business_space"

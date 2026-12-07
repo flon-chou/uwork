@@ -25,6 +25,11 @@ from uwork_kernel.api.proxy import build_proxy_router
 from uwork_kernel.api.runtime_auth import build_runtime_auth_router
 from uwork_kernel.api.spaces import build_spaces_router
 from uwork_kernel.assembly.cli import main
+from uwork_kernel.assembly.connectors import build_connector_wiring
+from uwork_kernel.assembly.middlewares import (
+    AgentMiddlewareDeps,
+    build_agent_middlewares_factory,
+)
 from uwork_kernel.assembly.wiring import register_capability_routers
 from uwork_kernel.attachment.policy import build_attachment_assembly
 from uwork_kernel.capability.assembly import (
@@ -63,6 +68,7 @@ from uwork_kernel.model.preference import (
 )
 from uwork_kernel.platform import runtime_paths
 from uwork_kernel.platform.account_bootstrap import account_ready_hook
+from uwork_kernel.platform.assembly_timing import TracedAgent
 from uwork_kernel.platform.db import enable_engine_wal, init_databases
 from uwork_kernel.platform.device import read_device_record
 from uwork_kernel.platform.identity import ticket_middleware_entry
@@ -92,7 +98,6 @@ from uwork_kernel.turn.timing import build_round_timing_factory
 
 BOOTSTRAP_DIR = "bootstrap"
 _LOGGER = logging.getLogger("uwork_kernel.assembly.app")
-
 
 def build_app(
     data_root: Path,
@@ -186,41 +191,10 @@ def build_app(
 
         rag_factory = build_rag_middleware_factory(kb_registry, kb_meta_of, kb_attachments)
 
-        # 泳道 a 工厂与本段同分支（account_id 非 None）——窄化供合成调用
         assert policy_factory is not None
         prompt_factory = build_prompt_layering_factory()
-
-        async def extra_agent_middlewares(
-            user_id: str,
-            agent_id: str,
-            session_id: str,
-            workspace: Any = None,
-        ) -> list[Any]:
-            middlewares: list[Any] = []
-            if runtime_assembly is not None and workspace is not None:  # C2：每轮首见会话凭证注入
-                await runtime_assembly.connectors.ensure_session(workspace, agent_id, session_id)
-            # 顺序（§8.4/§13.5）：round_timing（outermost，挂起不计）→billing→附件→
-            # 空间策略→偏好→模型守卫→RAG；policy 工厂多收 workspace，其余三参
-            middlewares.extend(
-                await build_round_timing_factory(pending_store)(user_id, agent_id, session_id)
-            )
-            # §4.12：L0/L1 与条件化 L2 工具纪律先于能力技能注入（稳定指令前置）
-            middlewares.extend(await prompt_factory(user_id, agent_id, session_id, workspace))
-            middlewares.extend(await billing_factory(user_id, agent_id, session_id))
-            if capability_round_factory is not None:
-                middlewares.extend(
-                    await capability_round_factory(user_id, agent_id, session_id, workspace))
-            middlewares.extend(await attachment_assembly.policy(user_id, agent_id, session_id))
-            middlewares.extend(await policy_factory(user_id, agent_id, session_id, workspace))
-            middlewares.extend(await preference_factory(user_id, agent_id, session_id))
-            middlewares.extend(await guard_factory(user_id, agent_id, session_id))
-            middlewares.extend(await rag_factory(user_id, agent_id, session_id))
-            return middlewares
-
         app_state_extras["kb_attachments"] = kb_attachments
-        agent_middlewares: Any = extra_agent_middlewares
-    else:
-        agent_middlewares = None
+    agent_middlewares: Any = None
     skill_paths: list[str] | None = None
     assembly_input: AssemblyInput | None = None
     runtime_assembly: RuntimeAssembly | None = None
@@ -266,6 +240,9 @@ def build_app(
             resolve_execution_root=lambda session_id: str(
                 spaces_manager.resolve_execution_root(session_id)
             ),
+            run_active=lambda session_id: message_bus.is_locked(
+                MessageBusKeys.session_lock(session_id)
+            ),
             skill_paths=skill_paths,
             default_mcps=connectors.default_mcps if connectors is not None else None,
         )
@@ -274,6 +251,30 @@ def build_app(
             basedir=str(basedir), skill_paths=skill_paths,
             default_mcps=connectors.default_mcps if connectors is not None else None
         )
+    traced_tools: Any = None
+    connector_preheat: Any = None
+    if account_id is not None and connectors is not None and pending_store is not None:
+        assert attachment_assembly is not None
+        connector_preheat, connector_round_factory, traced_tools = build_connector_wiring(
+            connectors=connectors,
+            pending=pending_store,
+            bus=message_bus,
+            workspace_manager=workspace_manager,
+            account_id=account_id,
+            attachment_tools=attachment_assembly.tools,
+        )
+        agent_middlewares = build_agent_middlewares_factory(AgentMiddlewareDeps(
+            round_timing_factory=build_round_timing_factory(pending_store),
+            prompt_factory=prompt_factory,
+            billing_factory=billing_factory,
+            connector_round_factory=connector_round_factory,
+            capability_round_factory=capability_round_factory,
+            attachment_policy=attachment_assembly.policy,
+            policy_factory=policy_factory,
+            preference_factory=preference_factory,
+            guard_factory=guard_factory,
+            rag_factory=rag_factory,
+        ))
     app = create_app(
         storage=AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{engine_db}"),
         message_bus=message_bus,
@@ -285,7 +286,8 @@ def build_app(
         ],
         extra_middlewares=[ticket_middleware_entry(secret, expected_account=official_account)],
         extra_agent_middlewares=agent_middlewares,
-        extra_agent_tools=(attachment_assembly.tools if attachment_assembly else None),
+        extra_agent_tools=traced_tools,
+        custom_agent_cls=TracedAgent,
     )
     if runtime_assembly is not None:
         runtime_assembly.bind_manager(app.state.workspace_manager)
@@ -302,7 +304,6 @@ def build_app(
             ),
             authorization=auth_state.authorization,
         )
-        # 官方 chat_service 在 lifespan 后才挂 app.state：事件链在 lifespan 就绪后启动、反序停止。
         assert pending_store is not None
         assert coordinator is not None
         agent_id_of = agent_id_lookup_of(account_dir)
@@ -348,8 +349,6 @@ def build_app(
             build_custom_models_router(custom_store, app_state_extras["custom_model_secrets"])
         )
         app.include_router(build_runtime_auth_router(auth_state))
-        # —— 打断与聊天域产品面（Task 5/6；§8.13/§8.14）——
-        # interrupt：PendingReplyStore＋coordinator 收口（R-19：不再直写旧列）
         assert pending_store is not None and coordinator is not None
         app.include_router(build_interrupt_router(pending_store, coordinator))
         app.include_router(
@@ -368,6 +367,9 @@ def build_app(
                 storage=app.state.storage,
                 bus=message_bus,
                 references=references,
+                preheat=(
+                    connector_preheat.schedule if connector_preheat is not None else None
+                ),
             )
         )
         app.include_router(
@@ -375,7 +377,6 @@ def build_app(
                 account_id=account_id, db_path=account_dir / "platform.db", spaces=spaces_manager
             )
         )
-    # 账号目录与双库已在装配前初始化；登录成功回调只做幂等补齐
     on_ready = account_ready_hook(runtime_paths.account_dir, init_databases)
     app.include_router(
         build_proxy_router(server_url, transport=proxy_transport, on_account_ready=on_ready)
@@ -393,7 +394,6 @@ def build_app(
             spawn_tokens=spawn_tokens, server_url=server_url, secret=secret,
             auth_state=auth_state, pref_get=pref_get, pref_put=pref_put, org_fetch=org_fetch)
     return app
-
 
 # 进程入口拆分至 cli.py（GUARDRAIL-16 拆文件）；`python -m uwork_kernel.assembly.app` 不变。
 if __name__ == "__main__":

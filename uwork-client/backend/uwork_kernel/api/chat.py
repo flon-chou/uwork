@@ -90,6 +90,7 @@ def build_chat_router(
     storage: Any = None,
     bus: Any = None,
     references: ReferenceDirectory | None = None,
+    preheat: Callable[[str, str], None] | None = None,
 ) -> APIRouter:
     """账号运行时聊天域路由；服务实例与锁注册表随 builder 单例装配。
 
@@ -107,6 +108,7 @@ def build_chat_router(
         spaces=spaces,
         model_config=models,
         references=references,
+        preheat=preheat,
     )
     edits = ChatEditService(
         account_id=account_id,
@@ -120,7 +122,8 @@ def build_chat_router(
     )
     titles = SessionRenameService(db_path=db_path, official=official)
     snapshot = ChatSnapshotService(
-        account_id=account_id, db_path=db_path, official=official, locks=edit_locks, edits=edits
+        account_id=account_id, db_path=db_path, official=official, locks=edit_locks,
+        edits=edits, preheat=preheat,
     )
     sidebar = ChatSidebarService(
         account_id=account_id, db_path=db_path, official=official, spaces=spaces
@@ -181,7 +184,7 @@ def build_chat_router(
     @router.get("/v1/chat/dispatches/{client_message_id}")
     async def get_dispatch(client_message_id: str) -> dict[str, Any]:
         try:
-            return asdict(send.get(client_message_id))
+            return asdict(await send.read(client_message_id))
         except LookupError as exc:
             raise _not_found() from exc
 
@@ -233,7 +236,6 @@ def build_chat_router(
         except HistoryUnavailable as exc:
             raise HTTPException(502, detail={"message": str(exc)}) from exc
 
-    # —— Task 15：编辑截断重发（§8.14；unknown 只显式 reconcile）——
 
     @router.post("/v1/chat/{session_id}/messages/{message_id}/edit-and-resend")
     async def post_edit_and_resend(
@@ -278,7 +280,6 @@ def build_chat_router(
             )
         return _json_result(await switch.switch(session_id, body.model_id))
 
-    # —— 2026-12-01 整改轮：交互会话权限档切换（§8.4 末尾/§8.5 L4）——
 
     @router.patch("/v1/chat/{session_id}/permission-mode")
     async def patch_permission_mode(session_id: str, request: Request) -> dict[str, Any]:
@@ -300,7 +301,6 @@ def build_chat_router(
             return {"permission_mode": result.mode}
         raise _permission_mode_http(result)
 
-    # —— Task 6：HITL 原子 resume 与轮读聚合（interrupt 见 interrupt.py 独立路由）——
 
     @router.post("/v1/chat/{session_id}/resume")
     async def post_resume(session_id: str, request: Request) -> dict[str, Any]:

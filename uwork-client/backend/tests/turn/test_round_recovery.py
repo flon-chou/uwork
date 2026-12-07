@@ -846,7 +846,7 @@ async def test_recovery_keeps_official_parked_round_without_error(db: Path, stat
 
 def _outbox_row(db: Path, reply_id: str, finished: str, *, attempts: int = 0) -> None:
     now = datetime.now(UTC).isoformat()
-    payload = json.dumps({"finished_reason": finished, "stop_reason": None})
+    payload = json.dumps({"session_id": SESSION, "finished_reason": finished, "stop_reason": None})
     with sqlite3.connect(db) as conn:
         conn.execute(
             "INSERT INTO business_settle_outbox"
@@ -1213,3 +1213,23 @@ def test_bootstrap_runtime_skips_round_services(tmp_path: Path) -> None:
     )
     assert not hasattr(app.state, "round_recovery")
     assert not hasattr(app.state, "settle_worker")
+
+
+async def test_worker_defers_cloud_close_until_official_run_released(db: Path) -> None:
+    """§8.14/§8.17.5：官方会话锁未释放（含命名）时不得置云端终态。"""
+    _outbox_row(db, "reply-gate", "completed")
+    cloud = RecordingCloud(status="closed")
+    active = [True]
+
+    async def run_active(session_id: str) -> bool:
+        return active[0]
+
+    worker = SettleOutboxWorker(
+        db, PendingReplyStore(db), cloud, close=RecordingClose(),
+        run_active=run_active,
+    )
+    await worker.run_once()
+    assert cloud.close_calls == 0
+    active[0] = False
+    await worker.run_once()
+    assert cloud.close_calls == 1

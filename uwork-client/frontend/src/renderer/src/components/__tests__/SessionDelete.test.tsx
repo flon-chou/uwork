@@ -69,6 +69,7 @@ function installBridge(options: {
     reconcile: vi.fn().mockResolvedValue({ status: 200, body: {} }),
     editAndResend: vi.fn().mockResolvedValue({ status: 200, body: { status: "accepted" } }),
     pendingDispatches: vi.fn().mockResolvedValue({ status: 200, body: { dispatches: [] } }),
+    getDispatch: vi.fn().mockResolvedValue({ status: 200, body: { status: "accepted" } }),
     setModel: vi.fn().mockResolvedValue({
       status: 200, body: { status: "applied", effective: { model: "m-b" } },
     }),

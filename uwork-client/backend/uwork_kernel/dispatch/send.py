@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -22,7 +23,11 @@ from uwork_kernel.capability.references import (
     ReferenceError,
     validate_parts,
 )
+from uwork_kernel.dispatch.binding import complete_binding
+from uwork_kernel.dispatch.history import read_history
+from uwork_kernel.dispatch.orphan import DispatchOrphanReader
 from uwork_kernel.hitl.mode import apply_new_session_mode
+from uwork_kernel.platform.assembly_timing import mark_assembly
 from uwork_kernel.platform.db import tx_db
 from uwork_kernel.session.contract import ChatSendPayload
 from uwork_kernel.session.status import repair_stale_parked_before_send
@@ -83,6 +88,7 @@ class ChatSendService:
         spaces: Any,
         model_config: Any,
         references: ReferenceDirectory | None = None,
+        preheat: Callable[[str, str], None] | None = None,
     ) -> None:
         self._account_id = account_id
         self._db_path = db_path
@@ -93,12 +99,13 @@ class ChatSendService:
         self._spaces = spaces
         self._models = model_config
         self._references = references
+        self._preheat = preheat  # (session_id, agent_id)；轮次内只读预热结果，不等待
+        self._orphan = DispatchOrphanReader(
+            account_id=account_id, store=self._store, pending=self._pending, official=official)
         self._locks: dict[str, asyncio.Lock] = {}
 
     async def send(self, command: SendCommand) -> DispatchRecord:
         self._validate(command)
-        # exclude_none：permission_mode 缺省不进 canonical 摘要（升级前旧 dispatch 行
-        # 的 payload_json 无该键；含 None 序列化会让同 cmid 幂等重试误判 409）
         payload_json = canonical_payload_json(command.payload.model_dump_json(exclude_none=True))
         existing = self._store.get(command.client_message_id)
         if existing is not None:
@@ -123,11 +130,13 @@ class ChatSendService:
                 )
             if not created:
                 self._require_account(record)
-                if record.status in ("accepted", "unknown", "dispatching"):
+                if record.status in ("accepted", "unknown", "dispatching", "failed"):
                     return record
             await validate_references(self._references, command.payload)
             if record.owner_type == "draft":
                 self._validate_attachments(record.owner_id, command.payload.attachment_ids)
+            elif record.session_id is not None and record.agent_id is not None:
+                self._schedule_preheat(record.session_id, record.agent_id)
             return await self._dispatch(record, command.payload)
 
     def get(self, client_message_id: str) -> DispatchRecord:
@@ -136,6 +145,9 @@ class ChatSendService:
             raise LookupError(client_message_id)
         self._require_account(record)
         return record
+
+    async def read(self, client_message_id: str) -> DispatchRecord:
+        return await self._orphan.read(client_message_id)  # 孤儿受理读取路径（§8.17.7）
 
     def pending(self, owner_type: str, owner_id: str) -> list[DispatchRecord]:
         if owner_type not in ("draft", "session"):
@@ -167,15 +179,26 @@ class ChatSendService:
                     str(session["id"]),
                     agent_id=str(session["agent_id"]),
                 )
-                if not await self._complete_binding(record):
+                if not complete_binding(
+                    self._store, self._spaces, record, None, owner_key=workspace_id
+                ):
                     return self._unknown(record)
                 record = self.get(client_message_id)
+                self._schedule_preheat(record.session_id or "", record.agent_id or "")
+            elif record.owner_type == "draft":
+                workspace_id = draft_workspace_id(self._account_id, record.owner_id)
+                if not complete_binding(
+                    self._store, self._spaces, record, None, owner_key=workspace_id
+                ):
+                    return self._unknown(record)
+                record = self.get(client_message_id)
+                self._schedule_preheat(record.session_id or "", record.agent_id or "")
             if record.agent_id is None or record.session_id is None:
                 return self._unknown(record)
             session_id = record.session_id
             try:
                 queue = await self._official.queue(record.agent_id, session_id)
-                history = await self._history(record.agent_id, session_id)
+                history = await read_history(self._official, record.agent_id or "", session_id)
             except Exception:
                 return self._unknown(record)
             evidence = queue_evidence(queue, client_message_id)
@@ -193,8 +216,6 @@ class ChatSendService:
                     item["input"] for item in queue if str(item.get("id")) == evidence
                 )
                 history = {"messages": [queue_message]}
-            # 轮次关联不落派发表：受理后按会话/官方消息 metadata 关联
-            # business_pending_reply（§8.17.1）。
             accepted = self._store.mark_accepted(
                 client_message_id, queue_item_id=queue_id
             )
@@ -217,21 +238,44 @@ class ChatSendService:
                 resolved.get("credential_data", config)
             )
             config = {**config, "credential_id": credential_id}
-            session_id = await self._official.ensure_session(agent_id, config, workspace_id)
+            prepared = self._spaces.prepare_session_binding(
+                payload.space_id, owner_key=workspace_id or record.owner_id
+            )
+            try:
+                session_id = await self._official.ensure_session(
+                    agent_id, config, workspace_id
+                )
+            except Exception:
+                self._spaces.discard_prepared(prepared)
+                raise
             if not session_id:
+                self._spaces.discard_prepared(prepared)
                 raise SendPayloadInvalid("官方会话创建失败")
             record = self._store.persist_session(
                 record.client_message_id, session_id, agent_id=agent_id
             )
+            if not complete_binding(
+                self._store, self._spaces, record, prepared,
+                owner_key=workspace_id or record.owner_id,
+            ):
+                return self._error(record, "CHAT_RESULT_UNKNOWN")
+            record = self.get(record.client_message_id)
             await apply_new_session_mode(
                 self._official, agent_id, session_id, payload.permission_mode
             )
+        else:
+            prepared = None
         if record.owner_type == "draft":
-            # 绑定收敛（Task 5 P2-3 移交）：新建会话与既有会话两条路径同走
-            # _complete_binding（bind→persist→migrate_owner），避免逐行同构。
-            if not await self._complete_binding(record):
-                return self._error(record, "CHAT_BIND_FAILED")
+            if not complete_binding(
+                self._store, self._spaces, record, prepared,
+                owner_key=workspace_id or record.owner_id,
+            ):
+                return self._error(record, "CHAT_RESULT_UNKNOWN")
             record = self.get(record.client_message_id)
+            await apply_new_session_mode(
+                self._official, record.agent_id or "", record.session_id or "",
+                payload.permission_mode)
+            self._schedule_preheat(record.session_id or "", record.agent_id or "")
         attached_ids = self._validate_attachments(
             record.owner_id, payload.attachment_ids, owner_type=record.owner_type
         )
@@ -259,6 +303,7 @@ class ChatSendService:
                 self._official, self._pending, self._store, self._account_id,
                 record.agent_id, record.session_id, record.client_message_id)
         self._store.mark_dispatching(record.client_message_id)
+        mark_assembly("sent", record.session_id)
         try:
             accepted = await self._official.send_chat(
                 record.agent_id or "", record.session_id or "", message
@@ -273,34 +318,21 @@ class ChatSendService:
         )
         self._attachments.mark_attached(self._account_id, attached_ids)
         try:
-            history = await self._history(record.agent_id or "", record.session_id or "")
+            history = await read_history(
+                self._official, record.agent_id or "", record.session_id or ""
+            )
         except Exception:
             return record
         self._fill_refs(record, history)
         return self._error(record, None)
 
-    async def _complete_binding(self, record: DispatchRecord) -> bool:
-        if record.owner_type != "draft":
-            return True
-        payload = ChatSendPayload.model_validate_json(record.payload_json)
+    def _schedule_preheat(self, session_id: str, agent_id: str) -> None:
+        if self._preheat is None or session_id == "" or agent_id == "":
+            return
         try:
-            self._spaces.bind_session(record.session_id or "", payload.space_id)
+            self._preheat(session_id, agent_id)
         except Exception:
-            self._store.persist_session(
-                record.client_message_id,
-                record.session_id or "",
-                agent_id=record.agent_id,
-                bind_status=0,
-            )
-            return False
-        self._store.persist_session(
-            record.client_message_id,
-            record.session_id or "",
-            agent_id=record.agent_id,
-            bind_status=1,
-        )
-        self._store.migrate_owner(record.client_message_id)
-        return True
+            pass  # 预热失败只影响本轮连接器注入，不得阻断发送
 
     def _validate(self, command: SendCommand) -> None:
         try:
@@ -327,23 +359,6 @@ class ChatSendService:
         return usable_attachment_ids(
             self._attachments, self._account_id, (owner_type, owner_id), attachment_ids
         )
-
-    async def _history(self, agent_id: str, session_id: str) -> dict[str, Any]:
-        messages: list[dict[str, Any]] = []
-        before = None
-        while True:
-            page = await self._official.history(agent_id, session_id, before=before, limit=200)
-            batch = list(page.get("messages", []))
-            messages = batch + messages
-            if not page.get("has_more") or not batch:
-                return {
-                    "messages": messages,
-                    "event_cursor": page.get("event_cursor"),
-                    "complete": True,
-                }
-            before = str(batch[0]["id"])
-
-
 
     def _fill_refs(self, record: DispatchRecord, history: dict[str, Any]) -> None:
         message = history_message(history, record.client_message_id)

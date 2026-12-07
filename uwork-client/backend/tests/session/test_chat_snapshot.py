@@ -812,3 +812,27 @@ async def test_snapshot_current_round_includes_worked_ms(tmp_path: Path) -> None
     store.accumulate("reply-t", 125_000)
     snapshot = await _snapshot_service(tmp_path, official).snapshot(SESSION)
     assert snapshot["current_round"]["worked_ms"] == 125_000
+
+
+async def test_sidebar_projects_failed_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from uwork_kernel.session.sidebar import ChatSidebarService
+
+    monkeypatch.setenv("UWORK_DATA_ROOT", str(tmp_path))
+    register_locally(ACCOUNT_KEY, "device-snap-1", "ab" * 32)
+    account_dir = _account_dir(tmp_path)
+    pending = PendingReplyStore(account_dir / "platform.db")
+    pending.upsert_started("reply-fail", SESSION, billable=False, batch_state="no")
+    pending.transition(
+        "reply-fail", run_state="terminal", close_finished_reason="error",
+        stop_reason="error",
+    )
+    view = await ChatSidebarService(
+        account_id=ACCOUNT,
+        db_path=account_dir / "platform.db",
+        official=StubOfficial(),
+        spaces=SpaceWorkspaceManager(account_dir),
+    ).aggregate()
+    item = view["lists_by_agent"][0]["items"][0]
+    assert item["status"] == "failed"

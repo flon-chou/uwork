@@ -46,6 +46,26 @@ describe("轮次计时事件投影", () => {
   });
 });
 
+describe("连接器降级事件", () => {
+  it("只透传 capability_id/name/reason（弱提示），丢弃其它载荷", () => {
+    const [projected] = projectRendererEvent({
+      type: "CUSTOM:connector_degraded",
+      name: "connector_degraded",
+      value: {
+        session_id: "s1",
+        reply_id: "r1",
+        connectors: [{ capability_id: "cccccccccccc", name: "文档库", reason: "连接超时", secret: "drop" }],
+      },
+    }, createProjectionState());
+    expect(projected).toMatchObject({
+      type: "CUSTOM:connector_degraded",
+      reply_id: "r1",
+      value: { connectors: [{ capability_id: "cccccccccccc", name: "文档库", reason: "连接超时" }] },
+    });
+    expect(JSON.stringify(projected)).not.toContain("drop");
+  });
+});
+
 describe("原始工具载荷隔离", () => {
   it("raw tool input never crosses the renderer IPC boundary", () => {
     const state = createProjectionState();

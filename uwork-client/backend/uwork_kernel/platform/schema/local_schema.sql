@@ -113,7 +113,7 @@ CREATE TABLE business_chat_dispatch (     -- 发送/编辑重发幂等与草稿�
   target_message_id TEXT,                 -- 仅 edit_resend：截断目标用户消息 ID
   target_created_at TEXT,                 -- 仅 edit_resend：目标已删除后按 (target_created_at,target_message_id) 恢复定位
   anchor_message_id TEXT,                 -- 仅 edit_resend：目标之前最后一条消息 ID，目标为首条时为空
-  status TEXT NOT NULL CHECK (status IN ('prepared','dispatching','accepted','unknown')),
+  status TEXT NOT NULL CHECK (status IN ('prepared','dispatching','accepted','unknown','failed')),
   session_id TEXT,                        -- 草稿建会话进度：官方 session_id（创建后立即持久化）
   agent_id TEXT,
   bind_status INTEGER,                    -- 空间绑定进度（§8.3）；失败保留 draft owner+session，重试只补绑定

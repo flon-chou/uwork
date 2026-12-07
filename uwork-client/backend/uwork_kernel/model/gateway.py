@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from pydantic import SecretStr
 
 from uwork_kernel.platform import runtime_auth as auth
+from uwork_kernel.platform.assembly_timing import mark_assembly
 from uwork_kernel.platform.runtime_auth import (
     GATEWAY_TOKEN_PLACEHOLDER,
     KERNEL_AUTH_UNAVAILABLE,
@@ -71,6 +72,7 @@ class GatewayChatModel(ProviderErrorCapture, OpenAIChatModel):
     reply_hint: str = "unattributed"
 
     def __init__(self, **kwargs: Any) -> None:
+        mark_assembly("model")
         kwargs.setdefault("context_size", 100000)
         # 重放契约（§6.3.3）：关闭 SDK 自动重试，重试只留内核自身一层
         kwargs.setdefault("max_retries", 0)

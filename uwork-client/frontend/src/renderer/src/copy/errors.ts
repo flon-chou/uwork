@@ -23,7 +23,8 @@ const MESSAGES: Record<string, string> = {
   MODEL_SWITCH_CONFLICT: "当前轮次不能切换模型，请结束后重试。",
   CHAT_SEND_FAILED: "消息发送失败，请重试。",
   CHAT_RESULT_UNKNOWN: "发送结果未知，请刷新会话列表确认，不要重复发送。",
-  CHAT_BIND_FAILED: "会话已创建，但工作空间绑定失败，请重试。",
+  CHAT_DISPATCH_CONFLICT: "发送请求与已有记录冲突，请重试。",
+  CHAT_DISPATCH_ORPHANED: "本轮已丢失，请重试。",
 };
 
 export interface DescribedError {
@@ -92,9 +93,12 @@ export function deleteBlockedMessage(result: AuthCallResult): string {
 }
 
 export function chatSendMessage(result: { code?: string; detail?: string }): string {
-  if (result.code === "CHAT_RESULT_UNKNOWN") return MESSAGES.CHAT_RESULT_UNKNOWN;
-  if (result.code === "CHAT_BIND_FAILED") return MESSAGES.CHAT_BIND_FAILED;
-  if (result.code === "CHAT_SEND_FAILED") return MESSAGES.CHAT_SEND_FAILED;
+  if (result.code !== undefined && MESSAGES[result.code] !== undefined) {
+    return MESSAGES[result.code];
+  }
+  if (result.detail !== undefined && result.detail !== "") {
+    return "消息发送失败，请重试。";
+  }
   return "消息发送失败，请重试。";
 }
 

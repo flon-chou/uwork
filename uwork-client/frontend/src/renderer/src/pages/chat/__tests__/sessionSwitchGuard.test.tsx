@@ -29,6 +29,7 @@ function installBridge(): GuardHarness {
     close: vi.fn().mockResolvedValue({ ok: true }),
     interrupt: vi.fn().mockResolvedValue({ status: 200, body: {} }),
     pendingDispatches: vi.fn().mockResolvedValue({ status: 200, body: { dispatches: [] } }),
+    getDispatch: vi.fn().mockResolvedValue({ status: 200, body: { status: "accepted" } }),
     resume: vi.fn().mockResolvedValue({ status: 200, body: {} }),
     editAndResend: vi.fn().mockResolvedValue({ status: 200, body: { status: "accepted" } }),
     onStream: vi.fn((listener: (envelope: StreamEnvelope) => void) => {

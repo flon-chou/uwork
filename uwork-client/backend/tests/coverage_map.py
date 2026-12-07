@@ -8,6 +8,26 @@
 from __future__ import annotations
 
 INDIRECT: dict[str, tuple[str, str]] = {
+    "uwork_kernel.assembly.connectors": (
+        "tests/assembly/test_official_skeleton.py",
+        "连接器预热/轮内降级装配经 build_app 装配覆盖",
+    ),
+    "uwork_kernel.assembly.middlewares": (
+        "tests/assembly/test_official_skeleton.py",
+        "agent 中间件链工厂经 build_app 装配覆盖",
+    ),
+    "uwork_kernel.dispatch.binding": (
+        "tests/dispatch/test_chat_send.py",
+        "草稿空间绑定回填经 ChatSendService._dispatch 覆盖",
+    ),
+    "uwork_kernel.dispatch.history": (
+        "tests/dispatch/test_chat_send.py",
+        "官方历史分页读取经 send/reconcile 覆盖",
+    ),
+    "uwork_kernel.dispatch.orphan": (
+        "tests/dispatch/test_chat_send.py",
+        "孤儿受理读取经 ChatSendService.read 覆盖",
+    ),
     "uwork_kernel.api.custom_models": (
         "tests/model/test_custom_models.py",
         "经 build_app 装配的 /v1/custom-models 端点族（列表/新建/改/删）覆盖",

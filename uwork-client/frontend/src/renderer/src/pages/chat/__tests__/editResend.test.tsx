@@ -40,6 +40,7 @@ function stubBridge(): EditHarness {
     resume: vi.fn().mockResolvedValue({ status: 200, body: {} }),
     reconcile: vi.fn().mockResolvedValue({ status: 200, body: {} }),
     pendingDispatches: vi.fn().mockResolvedValue({ status: 200, body: { dispatches: [] } }),
+    getDispatch: vi.fn().mockResolvedValue({ status: 200, body: { status: "accepted" } }),
     setModel: vi.fn().mockResolvedValue({ status: 200, body: { status: "applied", effective: { model: "m-a" } } }),
     listSessions: vi.fn().mockResolvedValue({ status: 200, by_session: [], spaces: [] }),
     openExternal: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),

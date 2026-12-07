@@ -111,6 +111,25 @@ describe("UWorkChatProvider", () => {
     expect(after.terminal).toBeUndefined();
   });
 
+  it("connector_degraded 落弱提示 notice，轮次继续", () => {
+    let state = stateOf(assistantWithReply("r-1"));
+    state = applyStreamEnvelope(state, envelope(1, {
+      type: "CUSTOM:connector_degraded",
+      reply_id: "r-1",
+      value: {
+        session_id: "s-1", reply_id: "r-1",
+        connectors: [{ capability_id: "cccccccccccc", name: "文档库", reason: "连接超时" }],
+      },
+    }));
+    const message = state.messages[0]?.message;
+    expect(message?.lifecycle).toBe("running");
+    const notice = message?.blocks.find((block) => block.type === "notice");
+    expect(notice).toMatchObject({
+      level: "warning",
+      text: "以下连接器本轮不可用：文档库",
+    });
+  });
+
   it("applyStreamEnvelope 块归并：TEXT_BLOCK_DELTA 累积到同块（补测）", () => {
     let state = stateOf(assistantWithReply("r-1"));
     state = applyStreamEnvelope(state, envelope(1, { type: "TEXT_BLOCK_START", reply_id: "r-1", block_id: "b-1" }));

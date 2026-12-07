@@ -28,6 +28,7 @@ type ChatFace = {
   resume: NonNullable<ChatBridge["resume"]>;
   answer: NonNullable<ChatBridge["answer"]>;
   pendingDispatches: NonNullable<ChatBridge["pendingDispatches"]>;
+  getDispatch: NonNullable<ChatBridge["getDispatch"]>;
   getRound: NonNullable<ChatBridge["getRound"]>;
   attachReady: NonNullable<ChatBridge["attachReady"]>;
   open: ChatBridge["open"];
@@ -123,6 +124,8 @@ export interface EditRecoveryState {
   status: string | null;
 }
 
+export type SendStage = "queued" | "preparing" | "thinking";
+
 export interface UseActiveChatApi {
   /** 消息列表（MessageInfo 形状；lifecycle 在消息体内，§5.2）。 */
   messages: MessageInfo<ChatMessage>[];
@@ -133,7 +136,9 @@ export interface UseActiveChatApi {
   /** 最近一次 send 的官方受理回执（dispatch status=accepted，含 client_message_id）：
    * 输入草稿以它清理，不等 dispatch_started——轮 start 可能被装配（连接器凭证刷新等）
    * 拖到分钟级，期间保留草稿会误显「已发送仍留稿」。 */
-  acceptedSend: { cmid: string } | null;
+  acceptedSend: { cmid: string; queueItemId?: string } | null;
+  /** 发送受理 5 秒后未开轮时的可见阶段（裁定 7；阶段 5 推送增强）。 */
+  sendStage: SendStage | null;
   resume: (input: ResumeInput) => Promise<AuthCallResult>;
   /** AskUser 问答原子回投（五轮反馈 §10.6）。 */
   answer: (input: AnswerInput) => Promise<AuthCallResult>;
@@ -316,7 +321,8 @@ export function useActiveChat(): UseActiveChatApi {
   const [activeSession, setActiveSessionState] = useState<ActiveSessionRef | null>(null);
   // 最近一次 send 的受理回执（US-CLI-98）：accepted 即官方队列受理（dispatch 落库、
   // 轮必然执行），作为输入草稿清理信号；unknown/非 200 不回执，草稿保留。
-  const [acceptedSend, setAcceptedSend] = useState<{ cmid: string } | null>(null);
+  const [acceptedSend, setAcceptedSend] = useState<{ cmid: string; queueItemId?: string } | null>(null);
+  const [sendStage, setSendStage] = useState<SendStage | null>(null);
 
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
@@ -402,9 +408,73 @@ export function useActiveChat(): UseActiveChatApi {
     commitState({ ...stateRef.current, messages: resolved });
   }, [commitState]);
 
-  const settleCurrent = useCallback((status: MessageInfo<ChatMessage>["status"]): void => {
+  const sendStageTimerRef = useRef<number | null>(null);
+  const sendStageVisibleRef = useRef(false);
+  const sendStageCmidRef = useRef<string | null>(null);
+  const clearSendStage = useCallback((): void => {
+    if (sendStageTimerRef.current !== null) clearTimeout(sendStageTimerRef.current);
+    sendStageTimerRef.current = null;
+    sendStageVisibleRef.current = false;
+    sendStageCmidRef.current = null;
+    setSendStage(null);
+  }, []);
+
+  const markDispatchFailed = useCallback((cmid: string, code: string): void => {
+    setMessages((prev) => prev.map((info) => (
+      info.message.client_message_id === cmid && info.message.role === "assistant"
+        ? {
+          ...info,
+          status: "error",
+          message: {
+            ...info.message,
+            lifecycle: "error",
+            terminal: { finished_reason: "error", stop_reason: code },
+          },
+        }
+        : info
+    )));
+  }, [setMessages]);
+
+  const scheduleSendStage = useCallback((cmid: string, queueItemId?: string): void => {
+    if (sendStageTimerRef.current !== null) clearTimeout(sendStageTimerRef.current);
+    sendStageCmidRef.current = cmid;
+    sendStageVisibleRef.current = false;
+    setSendStage(null);
+    sendStageTimerRef.current = window.setTimeout(() => {
+      if (sendStageCmidRef.current !== cmid) return;
+      sendStageVisibleRef.current = true;
+      const assistant = stateRef.current.messages.find(
+        (info) => info.message.role === "assistant" && info.message.client_message_id === cmid,
+      );
+      if (assistant === undefined || assistant.message.blocks.length > 0
+          || ["completed", "interrupted", "stopped", "error", "admission_rejected"]
+            .includes(assistant.message.lifecycle)) {
+        clearSendStage();
+        return;
+      }
+      setSendStage(assistant.message.reply_id !== undefined
+        ? "thinking"
+        : queueItemId !== undefined && queueItemId !== "" ? "queued" : "preparing");
+      void chatFace().getDispatch(cmid).then((result) => {
+        if (sendStageCmidRef.current !== cmid) return;
+        const body = (result.body ?? {}) as Record<string, unknown>;
+        if (result.status === 200 && body.status === "failed"
+            && body.error_code === "CHAT_DISPATCH_ORPHANED") {
+          markDispatchFailed(cmid, "CHAT_DISPATCH_ORPHANED");
+          clearSendStage();
+        }
+      }).catch(() => {});
+    }, 5000);
+  }, [clearSendStage, markDispatchFailed]);
+
+  const settleCurrent = useCallback((
+    status: MessageInfo<ChatMessage>["status"], error?: Error,
+  ): void => {
     const cmid = currentCmidRef.current;
+    clearSendStage();
     if (cmid === null) return;
+    const code = typeof (error as unknown as { code?: unknown } | undefined)?.code === "string"
+      ? (error as unknown as { code: string }).code : undefined;
     setMessages((prev) => prev.map((info) => (
       info.message.client_message_id === cmid && info.status === "loading"
         ? {
@@ -414,11 +484,14 @@ export function useActiveChat(): UseActiveChatApi {
           message: {
             ...info.message,
             lifecycle: status === "error" ? "error" : status === "abort" ? "interrupted" : info.message.lifecycle,
+            ...(status === "error"
+              ? { terminal: { finished_reason: "error", ...(code !== undefined ? { stop_reason: code } : {}) } }
+              : {}),
           },
         }
         : info
     )));
-  }, [setMessages]);
+  }, [clearSendStage, setMessages]);
 
   // —— Provider＋XRequest（单实例；草稿→会话迁移不重建，§6.2）——
   const feedRef = useRef<((envelope: StreamEnvelope) => void) | null>(null);
@@ -453,7 +526,7 @@ export function useActiveChat(): UseActiveChatApi {
       onError: (error: Error) => {
         requestingRef.current = false;
         setIsRequesting(false);
-        settleCurrent(error.name === "AbortError" ? "abort" : "error");
+        settleCurrent(error.name === "AbortError" ? "abort" : "error", error);
       },
     });
     return instance;
@@ -880,12 +953,29 @@ export function useActiveChat(): UseActiveChatApi {
   // T12 api 收敛后 chat.send 只留内核载荷形；ipcSseFetch 入参运行期即 transformParams 产物
   sendBridgeRef.current = async (input) => {
     const result = await window.uwork.chat.send(input as Parameters<typeof window.uwork.chat.send>[0]);
-    const body = (result.body ?? {}) as { status?: unknown; error_code?: unknown };
+    const body = (result.body ?? {}) as {
+      status?: unknown; error_code?: unknown; queue_item_id?: unknown;
+    };
     const cmid = typeof (input as { client_message_id?: unknown }).client_message_id === "string"
       ? (input as { client_message_id: string }).client_message_id : "";
     if (result.status === 200 && body.status === "accepted"
         && body.error_code !== "CHAT_RESULT_UNKNOWN" && cmid !== "") {
-      setAcceptedSend({ cmid });
+      const queueItemId = typeof body.queue_item_id === "string" ? body.queue_item_id : undefined;
+      setAcceptedSend({ cmid, ...(queueItemId !== undefined ? { queueItemId } : {}) });
+      scheduleSendStage(cmid, queueItemId);
+    } else if (cmid !== "") {
+      clearSendStage();
+    }
+    if (result.status !== 200) {
+      const detail = (result.body ?? {}).detail;
+      const structured = typeof detail === "object" && detail !== null
+        ? detail as Record<string, unknown> : {};
+      return {
+        ...result,
+        ...(typeof structured.code === "string" ? { code: structured.code } : {}),
+        ...(typeof structured.message === "string" ? { detail: structured.message }
+          : typeof detail === "string" ? { detail } : {}),
+      };
     }
     return result;
   };
@@ -943,6 +1033,19 @@ export function useActiveChat(): UseActiveChatApi {
         // 官方自动命名落地信号：仅递增重读 tick，标题仍从官方读面投影。
         setSessionUpdatedTick((tick) => tick + 1);
       }
+      if (event.type === "CUSTOM:chat_dispatch_started") {
+        const value = typeof event.value === "object" && event.value !== null
+          ? event.value as Record<string, unknown> : {};
+        if (value.client_message_id === sendStageCmidRef.current && sendStageVisibleRef.current) {
+          setSendStage("thinking");
+        }
+      }
+      if (["TEXT_BLOCK_START", "THINKING_BLOCK_START", "TOOL_CALL_START"].includes(event.type)) {
+        if (sendStageCmidRef.current !== null) clearSendStage();
+      }
+      if (["REPLY_END", "CUSTOM:chat_admission_rejected", "error", "ERROR"].includes(event.type)) {
+        clearSendStage();
+      }
       if (event.type === "REPLY_END" && typeof event.reply_id === "string") {
         // 终态补读目标轮：跨越监控事务与官方游标的提交时差（§8.16-6）。
         const replyId = event.reply_id;
@@ -957,11 +1060,12 @@ export function useActiveChat(): UseActiveChatApi {
       feedRef.current?.(envelope); // 再解析 ipcSseFetch 终态等待器（只消费 REQUEST_COMPLETE）
     });
     return off;
-  }, [cancelEditPoll, clearReconnectTimer, commitState, isCurrent, mergeMonitor, scheduleReconnect, setEditRecovery]);
+  }, [cancelEditPoll, clearReconnectTimer, clearSendStage, commitState, isCurrent, mergeMonitor, scheduleReconnect, setEditRecovery]);
 
   // —— 发送（单活动槽：一次一个在途发送）——
   const send = useCallback((input: Omit<ChatSendInput, "client_message_id">): string => {
     if (requestingRef.current) return "";
+    clearSendStage();
     const cmid = crypto.randomUUID(); // renderer 生成，main 校验（§5.1）
     currentCmidRef.current = cmid;
     const params: ChatSendInput = { ...input, client_message_id: cmid };
@@ -981,7 +1085,7 @@ export function useActiveChat(): UseActiveChatApi {
     setIsRequesting(true);
     provider.request.run(provider.transformParams(params, provider.request.options));
     return cmid;
-  }, [commitState, provider]);
+  }, [clearSendStage, commitState, provider]);
 
   const switchTo = useCallback(async (sessionId: string, agentId: string): Promise<void> => {
     const sameSession = sessionRef.current?.session_id === sessionId;
@@ -1181,6 +1285,7 @@ export function useActiveChat(): UseActiveChatApi {
     setMessages,
     send,
     acceptedSend,
+    sendStage,
     resume,
     answer,
     stop,

@@ -32,7 +32,7 @@ export const expertStatusLabel = label({
   enabled: "已启用", disabled: "已停用", error: "授权异常",
 });
 export const sessionStatusLabel = label({
-  idle: "空闲", running: "运行中", awaiting_confirmation: "等待工具确认",
+  idle: "空闲", running: "运行中", awaiting_confirmation: "等待工具确认", failed: "失败",
 });
 export const billingCycleLabel = label({ monthly: "月付", yearly: "年付", one_time: "一次性" });
 export const precisionLabel = label({ estimated: "在途估算", final: "最终实测" });

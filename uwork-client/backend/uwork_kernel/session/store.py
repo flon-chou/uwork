@@ -288,9 +288,12 @@ class ChatStore:
     ) -> DispatchRecord:
         """dispatching→unknown（官方响应丢失）；unknown 只显式 reconcile。"""
         return self._transition(
-            client_message_id, "unknown", ("dispatching",),
-            extra={"error_code": error_code},
-        )
+            client_message_id, "unknown", ("dispatching",), extra={"error_code": error_code})
+
+    def mark_failed(self, client_message_id: str, error_code: str) -> DispatchRecord:
+        """孤儿受理读取路径：accepted→failed（§8.17.7 三条件同时满足）。"""
+        return self._transition(
+            client_message_id, "failed", ("accepted",), extra={"error_code": error_code})
 
     def persist_session(
         self,

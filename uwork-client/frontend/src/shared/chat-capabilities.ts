@@ -23,7 +23,7 @@ export interface CapabilityCall {
   executed: boolean;
 }
 export interface AssembledCapability extends CapabilityReference {
-  assembly: "assembled" | "loaded" | "failed";
+  assembly: "assembled" | "loaded" | "failed" | "degraded";
   error_code?: string;
   tools: string[];
   calls: CapabilityCall[];
@@ -49,12 +49,23 @@ export interface ProviderError {
   detail: string;
   suggestion: string;
 }
+export interface AssemblySegment {
+  step: string;
+  key: string;
+  duration_ms: number;
+}
+export interface AssemblyTrace {
+  segments: AssemblySegment[];
+  total_ms: number;
+}
 export interface TaskMonitor {
   schema_version: 1;
   capability_references: CapabilityReference[];
   capabilities: AssembledCapability[];
   resources: MonitorResource[];
   coverage: Array<{ tool_call_id: string; name: string; reason: string }>;
+  /** 官方装配 1–6 步可观测分段（阶段 4；§8.17.8）。 */
+  assembly?: AssemblyTrace;
   provider_error?: ProviderError;
 }
 export interface MonitorRound {

@@ -410,6 +410,10 @@
   background: var(--uw-status-warning-icon);
   border: 1px solid var(--uw-status-warning-text);
 }
+.uw-session-status-failed {
+  background: var(--uw-status-error-icon);
+  border: 1px solid var(--uw-status-error-text);
+}
 .uw-session-group {
   padding-inline-start: 0;
 }

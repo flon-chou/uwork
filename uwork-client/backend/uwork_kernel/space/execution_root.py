@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any, Final
 
 from agentscope.app.workspace_manager import (
@@ -23,6 +23,8 @@ from agentscope.app.workspace_manager import (
     LocalWorkspaceManager,
 )
 from agentscope.workspace import LocalWorkspace
+
+from uwork_kernel.platform.assembly_timing import mark_assembly
 
 # 官方默认模板假设 workdir＝状态根，本产品重定向后破产；执行根事实与行为边界
 # 的唯一 owner＝本常量（经官方 instructions 缝注入，{workdir} 由官方格式化）。
@@ -90,11 +92,13 @@ class ExecutionWorkspaceManager(LocalWorkspaceManager):
         basedir: str,
         *,
         resolve_execution_root: Callable[[str], str],
+        run_active: Callable[[str], Awaitable[bool]] | None = None,
         **kwargs: Any,
     ) -> None:
         kwargs.setdefault("isolation", IsolationPolicy.PER_SESSION)
         super().__init__(basedir, **kwargs)
         self._resolve_execution_root = resolve_execution_root
+        self._run_active = run_active
 
     def _workdir_for(self, agent_id: str, session_id: str) -> str:
         if session_id == "":
@@ -121,6 +125,12 @@ class ExecutionWorkspaceManager(LocalWorkspaceManager):
                 )
             )
         workdir = self._workdir_for(agent_id, session_id)
+        if session_id and self._run_active is not None:
+            try:
+                if await self._run_active(session_id):
+                    mark_assembly("workspace", session_id)
+            except Exception:
+                pass
         key = self._cache_key(workspace_id, workdir)
 
         async with self._lock:

@@ -657,6 +657,25 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
     }
     case "CUSTOM:chat_admission_rejected":
       return { ...message, lifecycle: "admission_rejected" };
+    case "CUSTOM:connector_degraded": {
+      const value = typeof event.value === "object" && event.value !== null
+        ? event.value as Record<string, unknown> : {};
+      const connectors = Array.isArray(value.connectors) ? value.connectors : [];
+      const names = connectors.flatMap((item) => {
+        if (typeof item !== "object" || item === null) return [];
+        const name = (item as Record<string, unknown>).name;
+        return typeof name === "string" && name !== "" ? [name] : [];
+      });
+      const noticeId = `${replyId}:connector_degraded`;
+      const index = blockIndexOf(blocks, (b) => b.type === "notice" && b.id === noticeId);
+      const text = names.length > 0
+        ? `以下连接器本轮不可用：${names.join("、")}`
+        : "部分连接器本轮不可用，本轮继续。";
+      const block: NoticeBlock = { type: "notice", id: noticeId, level: "warning", text };
+      if (index === -1) blocks.push(block);
+      else blocks[index] = block;
+      break;
+    }
     case "CUSTOM:chat_admission_unknown":
     case "CUSTOM:chat_input_failed":
     case "CUSTOM:chat_input_cancelled":

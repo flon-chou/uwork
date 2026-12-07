@@ -65,7 +65,7 @@ export function projectMonitorRound(raw: unknown): MonitorRound | null {
   if (input.schema_version !== 1) return round;
   const capabilities: AssembledCapability[] = list(input.capabilities).flatMap((rawCapability) => {
     const item = obj(rawCapability), ref = projectReference(item);
-    if (!ref || !["assembled", "loaded", "failed"].includes(text(item.assembly))) return [];
+    if (!ref || !["assembled", "loaded", "failed", "degraded"].includes(text(item.assembly))) return [];
     const calls: CapabilityCall[] = list(item.calls).flatMap((value) => {
       const call = obj(value);
       if (!text(call.tool_call_id) || !["requested", "awaiting_permission", "invoked", "succeeded", "failed", "denied", "interrupted"].includes(text(call.state))) return [];
@@ -91,9 +91,23 @@ export function projectMonitorRound(raw: unknown): MonitorRound | null {
     }];
   });
   const providerError = input.provider_error !== undefined ? projectProviderError(input.provider_error) : null;
+  const rawAssembly = obj(input.assembly);
+  const assembly = Array.isArray(rawAssembly.segments)
+    ? {
+      segments: list(rawAssembly.segments).flatMap((value) => {
+        const segment = obj(value);
+        if (!["S1", "S2", "S3", "S4", "S5", "S6"].includes(text(segment.key))
+            || typeof segment.duration_ms !== "number" || !Number.isFinite(segment.duration_ms)) return [];
+        return [{ step: text(segment.step), key: text(segment.key), duration_ms: segment.duration_ms }];
+      }),
+      total_ms: typeof rawAssembly.total_ms === "number" && Number.isFinite(rawAssembly.total_ms)
+        ? rawAssembly.total_ms : 0,
+    }
+    : undefined;
   const monitor: TaskMonitor = {
     schema_version: 1, capability_references: referenceList(input.capability_references), capabilities,
     resources,
+    ...(assembly !== undefined ? { assembly } : {}),
     ...(providerError !== null ? { provider_error: providerError } : {}),
     coverage: list(input.coverage).map((value) => {
       const gap = obj(value);

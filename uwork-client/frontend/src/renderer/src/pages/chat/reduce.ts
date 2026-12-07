@@ -378,6 +378,21 @@ export function applyStreamEnvelope(state: ChatState, envelope: StreamEnvelope):
         ...item, lifecycle: "awaiting_external_result",
       })) };
     }
+    case "CUSTOM:connector_degraded": {
+      const value = eventValue(envelope);
+      const connectors = Array.isArray(value.connectors) ? value.connectors : [];
+      const names = connectors.flatMap((item) => {
+        if (typeof item !== "object" || item === null) return [];
+        const name = (item as Record<string, unknown>).name;
+        return typeof name === "string" && name !== "" ? [name] : [];
+      });
+      const text = names.length > 0
+        ? `以下连接器本轮不可用：${names.join("、")}`
+        : "部分连接器本轮不可用，本轮继续。";
+      return { ...base, items: patchBlocks(items, replyId, (blocks) => upsertNotice(
+        blocks, replyId, "connector_degraded", text, "warning",
+      )) };
+    }
     case "CUSTOM:chat_admission_rejected": {
       const reason = fieldOf(envelope, "code") || "ADMISSION_REJECTED";
       return { ...base, items: toTerminal(items, replyId, "admission_rejected", "admission_rejected", reason) };

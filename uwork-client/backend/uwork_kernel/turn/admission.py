@@ -26,6 +26,7 @@ from typing import Any
 from agentscope.event import CustomEvent
 from agentscope.middleware import MiddlewareBase
 
+from uwork_kernel.platform.assembly_timing import mark_assembly
 from uwork_kernel.turn.admission_support import (
     best_effort_awaiting,
     latest_running_reply,
@@ -33,6 +34,7 @@ from uwork_kernel.turn.admission_support import (
     precheck_or_none,
     seed_reply_hint,
 )
+from uwork_kernel.turn.assembly import record_assembly
 from uwork_kernel.turn.contract import (
     CUSTOM_ADMISSION_REJECTED,
     CUSTOM_ADMISSION_UNKNOWN,
@@ -150,6 +152,7 @@ class BillingRoundMiddleware(MiddlewareBase):
         if not self._billing.armed():
             # 未武装开发运行时：写 billable=false/batch_state=no 后透传（§8.3）
             self._start_local_round(reply_id, session_id, agent, billable=False)
+            await self._record_assembly(reply_id, session_id)
             seed_reply_hint(agent, reply_id)
             rest = self._forward_rest(reply_id, agen)
             try:
@@ -159,6 +162,7 @@ class BillingRoundMiddleware(MiddlewareBase):
                 await rest.aclose()
             return
         record = self._start_local_round(reply_id, session_id, agent, billable=True)
+        await self._record_assembly(reply_id, session_id)
         seed_reply_hint(agent, reply_id)
         if self._billable:
             verdict = parse_precheck(await precheck_or_none(self._billing, record, session_id))
@@ -316,6 +320,10 @@ class BillingRoundMiddleware(MiddlewareBase):
         return await next_handler(**input_kwargs)
 
     # —— 内部 ——
+
+    async def _record_assembly(self, reply_id: str, session_id: str) -> None:
+        mark_assembly("reply_start", session_id)
+        await record_assembly(self._pending, self._bus, reply_id, session_id)
 
     def _start_local_round(
         self, reply_id: str, session_id: str, agent: Any, *, billable: bool

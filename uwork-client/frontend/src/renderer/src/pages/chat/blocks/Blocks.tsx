@@ -27,6 +27,29 @@ import type { AttachmentView } from "../../../api";
 import { CapabilityChip } from "../../../components/CapabilityChip";
 
 /** 领域进行中生命周期（决定折叠组默认展开）。 */
+export interface TerminalActions {
+  retryable: boolean;
+  onRetry?: () => void;
+  onEdit?: () => void;
+}
+
+const TerminalActionsContext = createContext<TerminalActions | undefined>(undefined);
+
+function TerminalActionsRow({ actions }: { actions: TerminalActions }) {
+  const editLocked = useContext(EditGateContext);
+  if (!actions.retryable) return null;
+  return (
+    <div className="uw-chat-terminal-actions">
+      <Button type="link" size="small" disabled={editLocked} onClick={actions.onRetry}>
+        重试
+      </Button>
+      <Button type="link" size="small" disabled={editLocked} onClick={actions.onEdit}>
+        编辑后重发
+      </Button>
+    </div>
+  );
+}
+
 const ACTIVE_LIFECYCLES = new Set([
   "running", "awaiting_permission", "awaiting_external_result", "waiting_admission", "resumed", "draft",
 ]);
@@ -78,14 +101,15 @@ export function ProviderErrorNotice({ error }: { error: ProviderError }) {
 }
 
 export function TerminalBlockView({ block }: { block: TerminalBlock }) {
-  if (block.provider_error !== undefined && block.finished_reason === "error") {
-    return <ProviderErrorNotice error={block.provider_error} />;
-  }
-  return (
-    <Typography.Text type="secondary" className="uw-chat-terminal" role="status" data-reason={block.finished_reason}>
-      {block.user_text}
-    </Typography.Text>
-  );
+  const actions = useContext(TerminalActionsContext);
+  const body = block.provider_error !== undefined && block.finished_reason === "error"
+    ? <ProviderErrorNotice error={block.provider_error} />
+    : (
+      <Typography.Text type="secondary" className="uw-chat-terminal" role="status" data-reason={block.finished_reason}>
+        {block.user_text}
+      </Typography.Text>
+    );
+  return <>{body}{actions !== undefined && <TerminalActionsRow actions={actions} />}</>;
 }
 
 export function UnsupportedBlockView({ block }: { block: Extract<ChatBlock, { type: "unsupported" }> }) {
@@ -276,6 +300,8 @@ export function UserMessageActions({ item, time = "", editable = true, onAction 
 
 export interface AssistantExtras {
   lifecycle: string;
+  /** 发送受理后 5 秒未开轮的可见阶段（裁定 7）。 */
+  pendingStage?: "queued" | "preparing" | "thinking";
   /** 净执行时长（五轮反馈）：轮读权威基线＋当前段起点（live tick 在 StepGroup 内合成）。 */
   workedMs?: number;
   segmentStartedAt?: string | null;
@@ -288,10 +314,11 @@ export interface AssistantExtras {
 段级开合由显式记录承载（用户显式优先，不被后续帧/running 变化覆盖）。
 ``attachmentActions`` 供 flat 位附件块渲染（五轮反馈：附件分支不再落空 UnsupportedBlockView）。
 */
-export function AssistantMessageView({ item, extras, attachmentActions }: {
+export function AssistantMessageView({ item, extras, attachmentActions, terminalActions }: {
   item: ChatItem;
   extras?: AssistantExtras;
   attachmentActions?: MessageAttachmentActions;
+  terminalActions?: TerminalActions;
 }) {
   const running = ACTIVE_LIFECYCLES.has(item.lifecycle) || extras?.lifecycle === "running";
   const hasTerminalBlock = item.blocks.some((block) => block.type === "terminal");
@@ -303,6 +330,10 @@ export function AssistantMessageView({ item, extras, attachmentActions }: {
     : undefined;
   // 活跃 lifecycle 且尚无可见块（发送后占位期）：三点脉冲即时反馈（Item 4，2026-12-01 整改轮）
   const showTyping = running && item.blocks.length === 0;
+  const pendingStage = extras?.pendingStage;
+  const pendingStageText = pendingStage === "queued" ? "排队中…"
+    : pendingStage === "preparing" ? "准备工具与连接器…"
+      : pendingStage === "thinking" ? "思考中…" : "";
   const segments = deriveRounds(item.blocks);
   // 末组下标（尾组）：组头状态词与段级默认开合的判据
   let lastGroupIndex = -1;
@@ -318,6 +349,7 @@ export function AssistantMessageView({ item, extras, attachmentActions }: {
     setGroupOpenState((prev) => ({ ...prev, [key]: next }));
   };
   return (
+    <TerminalActionsContext.Provider value={terminalActions}>
     <div className="uw-chat-assistant-blocks" data-lifecycle={item.lifecycle} aria-busy={running}>
       <TurnHeader
         lifecycle={item.lifecycle}
@@ -331,7 +363,9 @@ export function AssistantMessageView({ item, extras, attachmentActions }: {
       {!running && !chainOpen && lastGroupIndex >= 0 && (
         <div className="uw-chat-chain-divider" aria-hidden="true" />
       )}
-      {showTyping && (
+      {showTyping && pendingStageText !== "" ? (
+        <span className="uw-chat-chain-status" role="status">{pendingStageText}</span>
+      ) : showTyping && (
         <span className="uw-chat-typing" role="status" aria-label="正在生成回复">
           <span /><span /><span />
         </span>
@@ -384,6 +418,9 @@ export function AssistantMessageView({ item, extras, attachmentActions }: {
           {terminalFromMessage}
         </Typography.Text>
       )}
+      {!hasTerminalBlock && terminalActions !== undefined
+        && (terminalProviderError !== undefined || terminalFromMessage !== "")
+        && <TerminalActionsRow actions={terminalActions} />}
       {running && !showTyping && (
         <span className="uw-chat-chain-status" role="status" aria-label="正在思考">
           <span className="uw-chat-turn-dot is-running" aria-hidden="true" />
@@ -391,6 +428,7 @@ export function AssistantMessageView({ item, extras, attachmentActions }: {
         </span>
       )}
     </div>
+    </TerminalActionsContext.Provider>
   );
 }
 

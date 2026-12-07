@@ -20,6 +20,8 @@ from agentscope.tool import ToolBase, ToolChunk
 from fastapi import FastAPI, Request
 from pydantic import SecretStr
 
+from uwork_kernel.platform.assembly_timing import mark_assembly
+
 SECRET = b"probe-secret-0123456789abcdef"
 ACCOUNT = "probeaccount01"  # 16 字符仅测试注入；票据验签不校验 base32 格式
 PROBE_REPLY_ID = "probe-reply-0001"
@@ -223,6 +225,7 @@ class ProbedChatModel(OpenAIChatModel):
     _seq_lock = threading.Lock()
 
     def __init__(self, **kwargs):
+        mark_assembly("model")
         # 探针压缩窗口：须显著大于 system+工具 schema 估算（~8600 token，
         # 过小会使压缩无法收敛而循环）；压缩由大工具结果超阈值触发。
         # 官方 get_model 不传 context_size，构造默认 128000 压过子类字段默认，

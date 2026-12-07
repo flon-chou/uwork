@@ -185,6 +185,7 @@ const SAFE_CUSTOM_NAMES = new Set([
   "context_compacted", "context_compaction_failed",
   "assistant_output_rejected",
   "model_provider_error",
+  "connector_degraded",
   // 官方命名/会话配置落地信号（空载荷）：仅触发侧栏重读，不是内核自建推送。
   "session_updated",
 ]);
@@ -439,6 +440,26 @@ export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): 
     if (name === "session_updated") {
       // 官方命名落地信号：载荷无业务字段；只透传类型，标题走官方读面重投影。
       return [{ type, name }];
+    }
+    if (name === "connector_degraded") {
+      const value = (typeof raw.value === "object" && raw.value !== null ? raw.value : {}) as Record<string, unknown>;
+      const connectors = (Array.isArray(value.connectors) ? value.connectors : []).flatMap((item) => {
+        if (typeof item !== "object" || item === null) return [];
+        const record = item as Record<string, unknown>;
+        const capabilityId = typeof record.capability_id === "string" ? record.capability_id : "";
+        const connectorName = typeof record.name === "string" ? record.name : capabilityId;
+        const reason = typeof record.reason === "string" ? record.reason : "";
+        return capabilityId === "" ? [] : [{ capability_id: capabilityId, name: connectorName, reason }];
+      });
+      if (connectors.length === 0) return [];
+      return [customEvent(name, {
+        reply_id: typeof value.reply_id === "string" ? value.reply_id : "",
+        value: {
+          session_id: typeof value.session_id === "string" ? value.session_id : "",
+          reply_id: typeof value.reply_id === "string" ? value.reply_id : "",
+          connectors,
+        },
+      })];
     }
     if (name === "chat_dispatch_started") {
       const value = (typeof raw.value === "object" && raw.value !== null ? raw.value : {}) as Record<string, unknown>;

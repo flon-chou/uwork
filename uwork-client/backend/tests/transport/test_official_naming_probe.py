@@ -10,12 +10,15 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 import time
 from pathlib import Path
 from typing import Any
 
 import httpx
+from agentscope.app.message_bus import InMemoryMessageBus, MessageBusKeys
+from agentscope.app.workspace_manager import LocalWorkspaceManager
 
 from tests.support import official_probe as probe
 from tests.support.official_probe import (
@@ -28,6 +31,11 @@ from tests.support.official_probe import (
     _stop_server,
     _user_text,
     _wait_calls,
+)
+from uwork_kernel.platform.assembly_timing import (
+    TracedAgent,
+    bind_assembly_session,
+    mark_assembly,
 )
 from uwork_kernel.platform.db import ensure_chat_schema
 from uwork_kernel.platform.identity import sign_ticket
@@ -72,7 +80,15 @@ class RecordingBilling:
         return {"execution_state": state, "state_version": version + 1}
 
 
-def _official_app(data_root: Path, *, extra_agent_middlewares=None):
+def _official_app(
+    data_root: Path,
+    *,
+    extra_agent_middlewares=None,
+    bus=None,
+    workspace_manager=None,
+    custom_agent_cls=None,
+    extra_agent_tools=None,
+):
     from agentscope.app import create_app
     from agentscope.app.message_bus import InMemoryMessageBus
     from agentscope.app.storage import AsyncSQLAlchemyStorage
@@ -80,14 +96,18 @@ def _official_app(data_root: Path, *, extra_agent_middlewares=None):
 
     from uwork_kernel.platform.identity import ticket_middleware_entry
 
-    bus = InMemoryMessageBus()
+    bus = bus or InMemoryMessageBus()
     app = create_app(
         storage=AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{data_root / 'engine.db'}"),
         message_bus=bus,
-        workspace_manager=LocalWorkspaceManager(basedir=str(data_root)),
+        workspace_manager=(
+            workspace_manager or LocalWorkspaceManager(basedir=str(data_root))
+        ),
         extra_middlewares=[ticket_middleware_entry(SECRET, expected_account=ACCOUNT)],
         extra_credentials=[ProbedCredential],
         extra_agent_middlewares=extra_agent_middlewares,
+        extra_agent_tools=extra_agent_tools,
+        custom_agent_cls=custom_agent_cls,
     )
     return app, bus
 
@@ -224,21 +244,44 @@ async def test_close_waits_for_official_run_end_and_naming(tmp_path: Path) -> No
     billing = RecordingBilling()
     coordinator = RoundCloseCoordinator(pending, db_path=db, cloud=billing)
     resolver = RoundContextResolver(lambda _sid: ("sp-1", "active"))
+    bus = InMemoryMessageBus()
+
+    class MarkingWorkspaceManager(LocalWorkspaceManager):
+        async def get_workspace(self, user_id, agent_id, session_id, workspace_id=None):
+            if session_id and await bus.is_locked(MessageBusKeys.session_lock(session_id)):
+                mark_assembly("workspace", session_id)
+            return await super().get_workspace(
+                user_id, agent_id, session_id, workspace_id
+            )
 
     async def factory(user_id: str, agent_id: str, session_id: str):
+        mark_assembly("factory", session_id)
+        bind_assembly_session(session_id)
         return [
             BillingRoundMiddleware(
                 billing, pending, coordinator, resolver, session_id, db, bus
             ),
         ]
 
-    app, bus = _official_app(data_root, extra_agent_middlewares=factory)
+    async def tools(user_id: str, agent_id: str, session_id: str):
+        mark_assembly("tools", session_id)
+        return []
+
+    app, bus = _official_app(
+        data_root,
+        extra_agent_middlewares=factory,
+        bus=bus,
+        workspace_manager=MarkingWorkspaceManager(basedir=str(data_root)),
+        custom_agent_cls=TracedAgent,
+        extra_agent_tools=tools,
+    )
     server = _start_server(app)
     base = f"http://127.0.0.1:{_get_port(server)}"
     try:
         with httpx.Client(base_url=base, headers={"x-uwork-kernel-ticket": ticket},
                           trust_env=False, timeout=30) as client:
             agent_id, session_id = _create_agent_and_session(client, upstream_base)
+            mark_assembly("sent", session_id)
             assert client.post("/chat/", json={
                 "agent_id": agent_id, "session_id": session_id,
                 "input": _user_text("请读取便签。"),
@@ -262,6 +305,11 @@ async def test_close_waits_for_official_run_end_and_naming(tmp_path: Path) -> No
             record = pending.get(naming_call["reply_id"])
             assert record is not None and record.run_state == "terminal"
             assert record.terminal_at is not None
+            assembly = json.loads(record.monitor_json or "{}").get("assembly")
+            assert [item["key"] for item in assembly["segments"]] == [
+                "S1", "S2", "S3", "S4", "S5", "S6",
+            ]
+            assert assembly["total_ms"] > 0
             with sqlite3.connect(db) as conn:
                 outbox = conn.execute(
                     "SELECT status FROM business_settle_outbox WHERE reply_id=?",

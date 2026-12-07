@@ -530,6 +530,21 @@ export function registerChatIpc(
     }
   });
 
+  ipcMain.handle("chat:getDispatch", async (_e, clientMessageId: unknown) => {
+    if (runtime.activeAccountId() === null) return unauthorized;
+    if (typeof clientMessageId !== "string" || clientMessageId === "") {
+      return { status: 422, body: { detail: "缺少 client_message_id" } };
+    }
+    try {
+      const response = await kernelFetch(
+        `/v1/chat/dispatches/${encodeURIComponent(clientMessageId)}`,
+      );
+      return { status: response.status, body: await readJson(response) };
+    } catch (error) {
+      return { status: 503, body: { detail: String(error) } };
+    }
+  });
+
   ipcMain.handle("chat:pendingDispatches", async (_e, ownerType: unknown, ownerId: unknown) => {
     if (runtime.activeAccountId() === null) return unauthorized;
     if ((ownerType !== "draft" && ownerType !== "session") || typeof ownerId !== "string" || ownerId === "") {

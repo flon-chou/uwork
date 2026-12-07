@@ -15,7 +15,7 @@ export interface SidebarSessionRow {
   agent_id: string;
   name: string;
   updated_at: string;
-  status: "idle" | "running" | "awaiting_confirmation";
+  status: "idle" | "running" | "awaiting_confirmation" | "failed";
   model: string;
   delete_block_reason?: string | null;
 }
@@ -91,7 +91,7 @@ export function composeSidebar(
         ? "running"
         : rawStatus === "awaiting_permission" || rawStatus === "awaiting_confirmation"
           ? "awaiting_confirmation"
-          : "idle";
+          : rawStatus === "failed" ? "failed" : "idle";
       rows.push({
         session_id: sessionId,
         agent_id: rowAgentId,

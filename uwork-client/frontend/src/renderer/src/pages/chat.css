@@ -39,9 +39,45 @@ html[data-uw-font-size="large"] .uw-app-dock {
   border-bottom: 1px solid var(--uw-border-divider);
 }
 .uw-chat-title {
+  min-width: 0;
+  max-width: min(52vw, 420px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-size: var(--uw-text-base);
   font-weight: 600;
   color: var(--uw-text-primary);
+}
+/* 顶栏标题即手动改名入口：保持标题排版，仅给可点击反馈 */
+.uw-chat-title-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: text;
+  text-align: left;
+}
+.uw-chat-title-button:hover,
+.uw-chat-title-button:focus-visible {
+  text-decoration: underline;
+  text-decoration-color: var(--uw-border-strong);
+  text-underline-offset: 3px;
+}
+.uw-session-rename-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--uw-space-3);
+  margin-top: var(--uw-space-2);
+}
+.uw-session-rename-hint {
+  min-width: 0;
+  font-size: var(--uw-text-xs);
+}
+.uw-session-rename-count {
+  flex: none;
+  font-size: var(--uw-text-xs);
+  font-variant-numeric: tabular-nums;
 }
 /* 顶栏运行状态动画图标（2026-12-01 四轮反馈）：紧随会话名之后，不再推到顶栏右缘；
    运行主色/等待确认警示/等待名额中性脉冲 */

@@ -43,6 +43,25 @@ describe("composeSidebar：两组归类", () => {
     });
   });
 
+  it("会话 name 取内核 title 投影（官方名占位期间显示临时标题）", () => {
+    const view = composeSidebar(
+      [{
+        agent_id: "agent-1",
+        items: [{
+          ...SESSION_A,
+          title: "临时标题投影",
+          session: {
+            ...SESSION_A.session,
+            config: { ...SESSION_A.session.config, name: "2026-12-07 10:00:00" },
+          },
+        }],
+      }],
+      SPACES,
+      [],
+    );
+    expect(view.by_session[0]?.name).toBe("临时标题投影");
+  });
+
   it("绑定指向不存在/非 normal 空间时按「按会话」兜底，不丢会话", () => {
     const view = composeSidebar(
       [{ agent_id: "agent-1", items: [SESSION_A] }],

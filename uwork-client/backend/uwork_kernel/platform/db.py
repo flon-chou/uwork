@@ -23,14 +23,18 @@ class LocalSchemaError(RuntimeError):
     code = "LOCAL_SCHEMA_INCOMPATIBLE"
 
     def __init__(self, missing: set[str]) -> None:
-        detail = f"business_space 缺少 {', '.join(sorted(missing))}；请备份重建或执行获批迁移"
+        detail = f"账号库缺少 {', '.join(sorted(missing))}；请备份重建或执行获批迁移"
         super().__init__(f"LOCAL_SCHEMA_INCOMPATIBLE: {detail}")
 
 
 def assert_local_schema(account_dir: Path) -> None:
+    """启动期结构保护：缺失新列只明确失败，不自动迁移（data-model §2.7.2）。"""
     with connect_db(account_dir / "platform.db") as conn:
-        columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(business_space)")}
-    if missing := {"icon", "color"} - columns:
+        space_columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(business_space)")}
+        session_columns = {str(r[1]) for r in conn.execute(
+            "PRAGMA table_info(business_space_session)")}
+    missing = ({"icon", "color"} - space_columns) | ({"title_source"} - session_columns)
+    if missing:
         raise LocalSchemaError(missing)
 
 

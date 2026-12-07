@@ -19,6 +19,10 @@ def test_init_databases_adds_custom_model_table_to_existing_db(
     account_dir.mkdir(parents=True)
     with sqlite3.connect(account_dir / "platform.db") as conn:
         conn.execute("CREATE TABLE business_space (id TEXT PRIMARY KEY, icon TEXT, color TEXT)")
+        conn.execute(
+            "CREATE TABLE business_space_session ("
+            " session_id TEXT PRIMARY KEY, title_source TEXT NOT NULL DEFAULT 'temp')"
+        )
 
     init_databases(account_dir)
     init_databases(account_dir)

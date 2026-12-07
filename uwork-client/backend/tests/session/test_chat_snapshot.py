@@ -755,6 +755,7 @@ def test_router_registers_task5_and_task6_endpoints(
         ("get", "/v1/chat/sessions"),
         ("get", "/v1/chat/{session_id}/history"),
         ("patch", "/v1/sessions/{session_id}/model"),
+        ("patch", "/v1/sessions/{session_id}/title"),
     ):
         assert method in paths.get(path, {}), f"{method.upper()} {path}"
     sidebar = client.get("/v1/chat/sessions")

@@ -41,6 +41,8 @@ interface OfficialSessionItem {
   is_running?: unknown;
   status?: unknown;
   delete_block_reason?: unknown;
+  /** 内核标题投影（§8.17.5）：官方名占位期间为临时标题，落地后为官方 name。 */
+  title?: unknown;
   session?: {
     id?: unknown;
     agent_id?: unknown;
@@ -77,12 +79,13 @@ export function composeSidebar(
           : typeof record.agent_id === "string"
             ? record.agent_id
             : agent_id;
-      const name =
+      const officialName =
         typeof record.config?.name === "string"
           ? record.config.name
           : typeof record.name === "string"
             ? record.name
             : "";
+      const name = typeof wrapped.title === "string" ? wrapped.title : officialName;
       const rawStatus = wrapped.status;
       const status = wrapped.is_running === true || rawStatus === "running"
         ? "running"

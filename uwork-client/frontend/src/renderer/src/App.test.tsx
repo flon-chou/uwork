@@ -125,6 +125,7 @@ const uworkStub: Window["uwork"] = {
     close: () => Promise.resolve({ ok: true }),
     history: () => ok({ messages: [], event_cursor: null, has_more: false }),
     setModel: () => ok({ status: "applied" }),
+    renameSession: () => ok({ title: "标题", title_source: "manual" }),
     setPermissionMode: () => ok({ permission_mode: "accept_edits" }),
     send: () => ok({ status: "prepared" }),
     interrupt: () => ok({ settled: true }),

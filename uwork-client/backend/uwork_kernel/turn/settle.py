@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
@@ -50,12 +51,15 @@ class SettleOutboxWorker:
         close: Any,
         *,
         interval_seconds: float = OUTBOX_SCAN_INTERVAL_SECONDS,
+        run_active: Callable[[str], Awaitable[bool]] | None = None,
     ) -> None:
         self._db_path = db_path
         self._store = store
         self._cloud = cloud
         self._close = close  # RoundCloseCoordinator 形制（mark_terminal）
         self._interval = interval_seconds
+        # 官方会话锁仍在（含锁内自动命名）时不得置云端终态；无门（单测）按空闲处理。
+        self._run_active = run_active
         self._task: asyncio.Task[None] | None = None
         self.stopped = False
 
@@ -102,6 +106,8 @@ class SettleOutboxWorker:
 
     async def _deliver(self, row_id: str, reply_id: str, payload_json: str) -> None:
         payload = _payload_of(payload_json)
+        if await self._blocked_by_run(payload):
+            return  # 官方仍持会话锁：本轮命名/收尾尚未结束，下一轮扫描再投递
         finished = payload.get("finished_reason")
         stop = payload.get("stop_reason")
         finished_text = str(finished) if finished else "error"
@@ -135,6 +141,8 @@ class SettleOutboxWorker:
                 record.batch_state == BatchState.UNKNOWN
                 and record.close_intent is not None
             ):
+                if await self._blocked_by_run({"session_id": record.session_id}):
+                    continue
                 try:
                     await self._close.mark_terminal(
                         reply_id=record.reply_id,
@@ -168,6 +176,15 @@ class SettleOutboxWorker:
                 )
 
     # —— 内部 ——
+
+    async def _blocked_by_run(self, payload: dict[str, Any]) -> bool:
+        session_id = payload.get("session_id")
+        if self._run_active is None or not isinstance(session_id, str) or not session_id:
+            return False
+        try:
+            return bool(await self._run_active(session_id))
+        except Exception:
+            return True  # 无法确认运行结束＝不封账（宁迟不早）
 
     def _has_outbox_row(self, reply_id: str) -> bool:
         with tx_db(self._db_path) as conn:

@@ -366,6 +366,17 @@ async def test_draft_workspace_is_deterministic(tmp_path: Path) -> None:
     assert draft_workspace_id(ACCOUNT, "draft-2") != expected
 
 
+async def test_fresh_session_does_not_pass_name_to_official(tmp_path: Path) -> None:
+    """建会话不传 name：保留官方自动命名（裁定 13；设计 §8.6/§8.17.5）。"""
+    official = RecordingOfficialClient()
+    service = _service(tmp_path, official, RecordingSpaces([200]))
+    await service.send(_command(owner_type="draft", owner_id="draft-title"))
+    created = next(
+        r for r in official.requests if r["path"] == "/sessions/" and r["method"] == "POST"
+    )
+    assert "name" not in created
+
+
 async def test_fresh_session_applies_default_permission_mode(tmp_path: Path) -> None:
     """新会话缺省落 accept_edits（§8.4 档位登记；2026-12-01 整改轮）。"""
     official = RecordingOfficialClient()

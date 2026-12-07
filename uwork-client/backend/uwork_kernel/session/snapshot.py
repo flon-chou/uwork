@@ -23,6 +23,7 @@ from uwork_kernel.model.custom_store import BYOK_MODEL_PREFIX, CustomModelStore
 from uwork_kernel.session.locks import SessionEditLocks
 from uwork_kernel.session.status import repair_stale_parked
 from uwork_kernel.session.store import ChatStore, DispatchRecord
+from uwork_kernel.session.title import SessionTitleStore
 from uwork_kernel.transport.client import OfficialClientError, history_message
 from uwork_kernel.turn.contract import PARKED_STATUSES
 from uwork_kernel.turn.monitor import monitor_view
@@ -61,18 +62,26 @@ class ChatSnapshotService:
         # edits＝ChatEditService（Task 15）：快照屏障先显式 reconcile 活动编辑，
         # 成功返回稳定快照，失败/unknown 返回 editing＋active_edit（设计 §9.3）。
         self._edits = edits
+        # 标题投影缓存（§8.17.5）：只读官方 name/naming.auto 与本地投影，不生成标题。
+        self._title_store = SessionTitleStore(db_path)
 
     async def snapshot(self, session_id: str) -> dict[str, Any]:
         view = await self._official.locate_session(session_id)
         if view is None:
             raise LookupError(session_id)
         agent_id = str(view["agent_id"])
+        title, title_source = self._title_store.projected_title(
+            self._account,
+            session_id,
+            official_name=_title_of(view),
+            naming_auto=_naming_auto_of(view),
+        )
         async with self._locks.for_session(session_id):
             active = self._store.active_edit(self._account, session_id)
             if active is not None:
                 active = await self._settle_active(session_id, active)
                 if active is not None:
-                    return _editing_view(session_id, agent_id, active)
+                    return _editing_view(session_id, agent_id, active, title, title_source)
             history, official_status = await asyncio.gather(
                 self._official.history(agent_id, session_id),
                 self._official.status(agent_id, session_id),
@@ -105,6 +114,8 @@ class ChatSnapshotService:
                 "attachments": self._session_attachments(session_id),
                 "attachment_refs": self._collect_refs(session_id, messages),
                 "model_id": self._model_id_of(view),
+                "title": title,
+                "title_source": title_source,
                 "permission_mode": _permission_mode_of(view),
                 "active_edit": None,
                 "editing": False,
@@ -250,18 +261,39 @@ def _needs_cloud_round(record: PendingReplyRecord) -> bool:
 
 
 def _editing_view(
-    session_id: str, agent_id: str, active: DispatchRecord
+    session_id: str, agent_id: str, active: DispatchRecord,
+    title: str = "", title_source: str | None = None,
 ) -> dict[str, Any]:
     return {
         "session_id": session_id,
         "agent_id": agent_id,
         "editing": True,
+        "title": title,
+        "title_source": title_source,
         "active_edit": {
             "client_message_id": active.client_message_id,
             "target_message_id": active.target_message_id,
             "status": active.status,
         },
     }
+
+
+def _title_of(view: dict[str, Any]) -> str:
+    """官方会话 name（config.name 优先）；缺形空串，UI 兜底「未命名会话」。"""
+    session = view.get("session", view)
+    config = session.get("config", {})
+    if isinstance(config, dict) and isinstance(config.get("name"), str):
+        return str(config["name"])
+    name = session.get("name")
+    return str(name) if isinstance(name, str) else ""
+
+
+def _naming_auto_of(view: dict[str, Any]) -> bool:
+    """官方公开读面 ``config.naming.auto``：True＝官方名仍是占位（§8.17.5）。"""
+    session = view.get("session", view)
+    config = session.get("config", {})
+    naming = config.get("naming") if isinstance(config, dict) else None
+    return bool(naming.get("auto")) if isinstance(naming, dict) else False
 
 
 def _permission_mode_of(view: dict[str, Any]) -> str | None:

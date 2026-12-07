@@ -26,7 +26,6 @@ from typing import Any
 from agentscope.event import CustomEvent
 from agentscope.middleware import MiddlewareBase
 
-from uwork_kernel.model import provider_errors
 from uwork_kernel.turn.admission_support import (
     best_effort_awaiting,
     latest_running_reply,
@@ -58,7 +57,11 @@ from uwork_kernel.turn.ledger import (
     BILLING_ROUND_INVALID,
     parse_precheck,
 )
-from uwork_kernel.turn.provider_error import provider_error_publisher
+from uwork_kernel.turn.provider_error import (
+    provider_error_publisher,
+    register_provider_error_sink,
+    unregister_provider_error_sink,
+)
 from uwork_kernel.turn.round import RoundCloseCoordinator
 from uwork_kernel.turn.store import PendingReplyStore
 
@@ -214,7 +217,7 @@ class BillingRoundMiddleware(MiddlewareBase):
 
     async def _forward_rest(self, reply_id: str, agen: Any) -> AsyncGenerator[Any, None]:
         """消费方关闭外层生成器时，先关闭内层流以保留已记录终态。"""
-        provider_errors.register_provider_error_sink(
+        register_provider_error_sink(
             reply_id,
             publish=provider_error_publisher(
                 self._pending, self._bus, self._session_id, reply_id
@@ -225,7 +228,7 @@ class BillingRoundMiddleware(MiddlewareBase):
             async for event in stream:
                 yield event
         finally:
-            provider_errors.unregister_provider_error_sink(reply_id)
+            unregister_provider_error_sink(reply_id)
             await stream.aclose()
 
     async def _stream_rest(

@@ -587,6 +587,24 @@ export function registerChatIpc(
     }
   });
 
+  ipcMain.handle("chat:renameSession", async (_e, input: unknown) => {
+    if (runtime.activeAccountId() === null) return unauthorized;
+    const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
+    const sessionId = readString(source, "session_id", "sessionId");
+    const name = readString(source, "name");
+    if (sessionId === undefined || name === undefined) {
+      return { status: 422, body: { detail: "renameSession 载荷需含 sessionId 与非空 name" } };
+    }
+    try {
+      const response = await kernelFetch(`/v1/sessions/${encodeURIComponent(sessionId)}/title`, {
+        method: "PATCH", body: JSON.stringify({ name }),
+      });
+      return { status: response.status, body: await readJson(response) };
+    } catch (error) {
+      return { status: 503, body: { detail: String(error) } };
+    }
+  });
+
   ipcMain.handle("chat:setPermissionMode", async (_e, input: unknown) => {
     if (runtime.activeAccountId() === null) return unauthorized;
     const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;

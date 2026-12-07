@@ -2,8 +2,9 @@
 
 全部终态路径共享 ``RoundCloseCoordinator.mark_terminal``：幂等、billable 才读
 云端轮；batch unknown 且轮读不可达/404 时保留 unknown/close_intent，由 settle
-outbox 再核对。可确认本地终态时单事务更新 pending 与 settle outbox；BYOK 与
-admission_rejected 不创建财务 close。轮契约与 helper 见 ``round_contract``。
+outbox 再核对。可确认本地终态时单事务更新 pending 与 settle outbox；云端终态
+只由 outbox 在官方运行真正结束（会话锁释放，含官方锁内命名完成）后置位
+（§8.14/§8.17.5 裁定 13）。BYOK 与 admission_rejected 不创建财务 close。
 """
 
 from __future__ import annotations
@@ -14,7 +15,6 @@ from typing import Any
 
 from uwork_kernel.platform.db import tx_db
 from uwork_kernel.turn.contract import (
-    CLOUD_TERMINAL_STATUSES,
     BatchState,
     PendingReplyView,
     RunState,
@@ -35,8 +35,8 @@ def _utc_now() -> str:
 class RoundCloseCoordinator:
     """全部终态路径的唯一收口（设计 §11.4；计划 §2.1 接口面）。
 
-    ``cloud`` 为鸭子类型：``get_round(reply_id) -> dict | None``（None＝不可达）
-    与 ``transition_execution(reply_id, state, expected_state_version) -> dict``。
+    ``cloud`` 为鸭子类型：``get_round(reply_id) -> dict | None``（None＝不可达）；
+    云端终态由 settle outbox 在官方运行结束后 ``close``，协调器不提前 transition。
     轮读 404 抛 ``CloudRoundUnavailable``，与 None 一样只能证明存在性未知。
     """
 
@@ -98,10 +98,6 @@ class RoundCloseCoordinator:
                 stop_reason=stop,
             )
             return view_of(updated)
-        if record.billable and cloud_round is not None and str(
-            cloud_round.get("status")
-        ) not in CLOUD_TERMINAL_STATUSES:
-            await self._try_transition_terminal(reply_id, cloud_round)
         self._close_locally_and_enqueue(
             record.reply_id,
             record.session_id,
@@ -120,15 +116,6 @@ class RoundCloseCoordinator:
             return result
         except Exception:
             return None
-
-    async def _try_transition_terminal(self, reply_id: str, cloud_round: dict[str, Any]) -> None:
-        version = cloud_round.get("state_version")
-        if not isinstance(version, int):
-            return
-        try:
-            await self._cloud.transition_execution(reply_id, "terminal", version)
-        except Exception:
-            return  # 尽力而为：失败不阻断本地收尾，由 close outbox 再置
 
     def _close_locally_and_enqueue(
         self,

@@ -24,6 +24,10 @@ INDIRECT: dict[str, tuple[str, str]] = {
         "tests/platform/test_runtime_auth.py",
         "PUT /v1/kernel/auth 换绑端点覆盖",
     ),
+    "uwork_kernel.api.title": (
+        "tests/session/test_session_title.py",
+        "手动改名端点经 build_chat_router 注册，测试直调 PATCH /v1/sessions/{id}/title",
+    ),
     "uwork_kernel.api.space_crud": (
         "tests/space/test_spaces.py",
         "GET /v1/spaces 与 PATCH /v1/spaces/{id} 端点覆盖",

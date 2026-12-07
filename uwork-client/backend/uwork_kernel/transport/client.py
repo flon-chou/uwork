@@ -184,8 +184,18 @@ class OfficialClient:
         }
         if workspace_id is not None:
             payload["workspace_id"] = workspace_id
+        # 不传 name：保留官方自动命名（§8.17.5 裁定 13）；内核只做显示投影。
         body = await self._request("POST", "/sessions/", json=payload, expected=(201,))
         return str(body.get("session_id", ""))
+
+    async def rename_session(self, agent_id: str, session_id: str, name: str) -> None:
+        """手动改名 transport 封装（官方 PATCH sessions；签名不含轮次上下文）。"""
+        await self._request(
+            "PATCH",
+            f"/sessions/{session_id}",
+            params={"agent_id": agent_id},
+            json={"name": name},
+        )
 
     async def list_sessions(self, agent_id: str) -> list[dict[str, Any]]:
         body = await self._request("GET", "/sessions/", params={"agent_id": agent_id})

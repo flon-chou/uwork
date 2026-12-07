@@ -28,11 +28,13 @@ function renderList(route = "/chat", view: typeof sessions | { status: number; b
   const update = vi.fn().mockResolvedValue({ status: 200, body: {} });
   const archive = vi.fn().mockResolvedValue({ status: 200, body: {} });
   const archiveSession = vi.fn().mockResolvedValue({ status: 204, body: {} });
+  const renameSession = vi.fn().mockResolvedValue({ status: 200, body: { title: "按会话一改", title_source: "manual" } });
   const folders = vi.fn().mockResolvedValue({ status: 200, body: { folders: [] } });
   vi.stubGlobal("uwork", {
     chat: {
       listSessions: vi.fn().mockResolvedValue(view),
       interrupt,
+      renameSession,
     },
     workspace: {
       update, archive, archiveSession, folders,
@@ -56,7 +58,7 @@ function renderList(route = "/chat", view: typeof sessions | { status: number; b
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  return { interrupt, update, archive, archiveSession };
+  return { interrupt, update, archive, archiveSession, renameSession };
 }
 
 beforeEach(() => vi.stubGlobal("matchMedia", vi.fn().mockImplementation(() => ({
@@ -222,14 +224,30 @@ describe("SessionList（Conversations）", () => {
     await waitFor(() => expect(update).toHaveBeenCalledWith("sp1", { name: "公文整理二" }));
   });
 
-  it("会话菜单只有归档与删除（危险项；T18 计划 Step 4.1），不再提供迁移到工作空间", async () => {
+  it("会话菜单含重命名、归档与删除（后两者危险项），不再提供迁移到工作空间", async () => {
     renderList();
     await userEvent.click(await screen.findByRole("button", { name: "会话操作 按会话一" }));
+    expect(screen.getByRole("menuitem", { name: "重命名" }))
+      .not.toHaveClass("ant-dropdown-menu-item-danger");
     const archive = await screen.findByRole("menuitem", { name: "归档" });
     expect(archive).toHaveClass("ant-dropdown-menu-item-danger");
     expect(screen.getByRole("menuitem", { name: "删除" })).toHaveClass("ant-dropdown-menu-item-danger");
-    expect(screen.getAllByRole("menuitem")).toHaveLength(2);
+    expect(screen.getAllByRole("menuitem")).toHaveLength(3);
     expect(screen.queryByText(/迁移到/)).toBeNull();
+  });
+
+  it("会话行重命名走内核改名端点", async () => {
+    const { renameSession } = renderList();
+    await userEvent.click(await screen.findByRole("button", { name: "会话操作 按会话一" }));
+    await userEvent.click(await screen.findByText("重命名"));
+    const dialog = await screen.findByRole("dialog", { name: "重命名会话" });
+    const input = within(dialog).getByLabelText("会话名称");
+    await userEvent.clear(input);
+    await userEvent.type(input, "按会话一改");
+    await userEvent.click(within(dialog).getByRole("button", { name: /保\s*存/ }));
+    await waitFor(() => expect(renameSession).toHaveBeenCalledWith({
+      sessionId: "s1", name: "按会话一改",
+    }));
   });
 
   it("会话菜单可归档会话", async () => {

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from agentscope.app import create_app
-from agentscope.app.message_bus import InMemoryMessageBus
+from agentscope.app.message_bus import InMemoryMessageBus, MessageBusKeys
 from agentscope.app.storage import AsyncSQLAlchemyStorage
 from agentscope.app.workspace_manager import LocalWorkspaceManager
 from fastapi import FastAPI
@@ -313,7 +313,12 @@ def build_app(
             cloud=billing,
             close=coordinator,
         )
-        worker = SettleOutboxWorker(platform_db, pending_store, billing, coordinator)
+        async def _run_active(session_id: str) -> bool:
+            return await message_bus.is_locked(MessageBusKeys.session_lock(session_id))
+
+        worker = SettleOutboxWorker(
+            platform_db, pending_store, billing, coordinator, run_active=_run_active
+        )
         app.state.round_recovery = recovery
         app.state.settle_worker = worker
         chain_round_services_lifespan(app, recovery, worker)

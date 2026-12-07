@@ -371,6 +371,8 @@ interface UworkBridge {
     }) => Promise<AuthCallResult>;
     /** 模型切换：只传 {model_id}，凭据配置不出 main（五态 200/409/422/404/502）。 */
     setModel: (input: { sessionId: string; model_id: string }) => Promise<AuthCallResult>;
+    /** 手动改名（内核 PATCH /v1/sessions/{id}/title；422 CHAT_SESSION_TITLE_INVALID）。 */
+    renameSession: (input: { sessionId: string; name: string }) => Promise<AuthCallResult>;
     /** 权限档切换（2026-12-01 整改轮）：409＝轮次运行中，detail={code,message} 结构化。 */
     setPermissionMode: (input: {
       sessionId: string; permission_mode: "default" | "accept_edits" | "bypass";

@@ -68,7 +68,8 @@ async def _put(app, ticket: str | None, payload: dict):
         return await client.put("/v1/kernel/auth", json=payload)
 
 
-def test_auth_endpoint_ticket_validation_and_atomic_response(tmp_path):
+def test_auth_endpoint_ticket_validation_and_atomic_response(tmp_path, monkeypatch):
+    monkeypatch.setenv("UWORK_DATA_ROOT", str(tmp_path / "data-root"))
     state = RuntimeAuthState()
     app = _app(tmp_path, ACCOUNT, state)
     assert asyncio.run(_put(app, None, {"login_token": "x"})).status_code == 401
@@ -193,6 +194,7 @@ def test_gateway_model_without_token_sends_no_request(monkeypatch):
 def test_fresh_app_does_not_inherit_previous_runtime_auth(tmp_path, monkeypatch):
     from uwork_kernel.platform import runtime_auth as auth
 
+    monkeypatch.setenv("UWORK_DATA_ROOT", str(tmp_path / "data-root"))
     monkeypatch.delenv("UWORK_KERNEL_BEARER", raising=False)
     monkeypatch.delenv("UWORK_GATEWAY_TOKEN", raising=False)
     state = RuntimeAuthState("login-a", "gateway-a")

@@ -185,6 +185,8 @@ const SAFE_CUSTOM_NAMES = new Set([
   "context_compacted", "context_compaction_failed",
   "assistant_output_rejected",
   "model_provider_error",
+  // 官方命名/会话配置落地信号（空载荷）：仅触发侧栏重读，不是内核自建推送。
+  "session_updated",
 ]);
 
 function pickSafeFields(raw: StreamEvent): StreamEvent {
@@ -433,6 +435,10 @@ export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): 
       const replyId = typeof value.reply_id === "string" ? value.reply_id
         : typeof raw.reply_id === "string" ? raw.reply_id : "";
       return [customEvent(name, { reply_id: replyId, value: error })];
+    }
+    if (name === "session_updated") {
+      // 官方命名落地信号：载荷无业务字段；只透传类型，标题走官方读面重投影。
+      return [{ type, name }];
     }
     if (name === "chat_dispatch_started") {
       const value = (typeof raw.value === "object" && raw.value !== null ? raw.value : {}) as Record<string, unknown>;

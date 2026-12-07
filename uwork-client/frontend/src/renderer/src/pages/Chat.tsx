@@ -39,6 +39,7 @@ import { IconDockPanel } from "../components/DockLauncher";
 import { IconTaskMonitor } from "../components/ui/TaskMonitorIcon";
 import type { PickerSpace } from "../components/WorkspacePicker";
 import { invalidateSidebar } from "../components/SessionTree";
+import { RenameSessionModal } from "../components/RenameSessionModal";
 import { ModelManagementModal } from "../components/models/ModelManagementModal";
 import { WorkspaceIcon } from "../components/WorkspaceIcon";
 import {
@@ -157,8 +158,11 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   const [hasMore, setHasMore] = useState(false);
   // 同步镜像：首批消息落地与 hasMore 置位可能同批提交，触顶探测必须读 ref 才能看到新值。
   const hasMoreRef = useRef(false);
+  const transportRef = useRef<typeof chat.transport>("connected");
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [historyModelId, setHistoryModelId] = useState<string | null>(null);
+  const [snapshotTitle, setSnapshotTitle] = useState<string | null>(null);
+  const [renamingSession, setRenamingSession] = useState(false);
   const [draftContextModel, setDraftContextModel] = useState<string | null>(null);
   /** 当前权限档（发送框选择器；新建会话缺省 accept_edits，会话内以快照回显为准）。 */
   const [permissionMode, setPermissionMode] = useState<PermissionMode>("accept_edits");
@@ -238,6 +242,27 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     ? [...sidebarSession.by_session, ...sidebarSession.spaces.flatMap((space) => space.sessions)]
       .find((session) => session.session_id === sessionId)
     : undefined;
+  const displayTitle = sessionId === null
+    ? "新会话"
+    : currentSession?.name || snapshotTitle || "未命名会话";
+  // 重连后重读侧栏，收敛标题与其他列表投影。
+  useEffect(() => {
+    const previous = transportRef.current;
+    transportRef.current = chat.transport;
+    if (previous !== "connected" && chat.transport === "connected") {
+      invalidateSidebar(queryClient);
+    }
+  }, [chat.transport, queryClient]);
+  // 官方自动命名落地（session_updated）或快照标题领先时，重读侧栏收敛投影。
+  useEffect(() => {
+    if (sessionId === null) return;
+    if (chat.sessionUpdatedTick > 0) invalidateSidebar(queryClient);
+  }, [chat.sessionUpdatedTick, sessionId, queryClient]);
+  useEffect(() => {
+    if (sessionId === null || snapshotTitle === null) return;
+    if (currentSession?.name === snapshotTitle) return;
+    invalidateSidebar(queryClient);
+  }, [sessionId, snapshotTitle, currentSession?.name, queryClient]);
   const catalogUnavailable = modelsQuery.isError || modelsQuery.data?.overlay_available === false;
   const visibleModels = useMemo(
     () => catalogUnavailable ? [] : applySpaceModelPolicy(modelsQuery.data?.models ?? [], selectedSpace),
@@ -274,11 +299,13 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   useEffect(() => {
     if (sessionId === null) {
       setHistoryModelId(null);
+      setSnapshotTitle(null);
       hasMoreRef.current = false;
       setHasMore(false);
       return;
     }
     let cancelled = false;
+    setSnapshotTitle(null);
     hasMoreRef.current = true;
     setHasMore(true);
     if (window.uwork === undefined) return;
@@ -287,6 +314,8 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       const page = fromHistory(result.body as SafeHistorySnapshot);
       if (cancelled) return;
       if (page.modelId !== null) setHistoryModelId(page.modelId);
+      const title = (result.body as SafeHistorySnapshot).title;
+      if (typeof title === "string" && title !== "") setSnapshotTitle(title);
       const mode = (result.body as SafeHistorySnapshot).permission_mode;
       setPermissionMode(isPermissionMode(mode) ? mode : "accept_edits");
     });
@@ -1125,7 +1154,20 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       ) : (
         <div className="uw-chat-head uw-drag">
           <WorkspaceIcon icon={headerSpace?.icon ?? null} color={headerSpace?.color ?? null} />
-          <span className="uw-chat-title">{sessionId === null ? "新会话" : currentSession?.name || "新会话"}</span>
+          {sessionId === null ? (
+            <span className="uw-chat-title">新会话</span>
+          ) : (
+            <Tooltip title={`重命名会话：${displayTitle}`} mouseEnterDelay={0.4}>
+              <button
+                type="button"
+                className="uw-chat-title uw-chat-title-button"
+                aria-label={`重命名会话 ${displayTitle}`}
+                onClick={() => setRenamingSession(true)}
+              >
+                {displayTitle}
+              </button>
+            </Tooltip>
+          )}
           {editLocked && (
             <Typography.Text type="warning" role="status" className="uw-chat-editing-banner">
               {editLockLabel}
@@ -1226,6 +1268,17 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
           />
         )}
       </div>
+      <RenameSessionModal
+        open={renamingSession}
+        sessionId={sessionId}
+        initialName={displayTitle}
+        onClose={() => setRenamingSession(false)}
+        onRenamed={(title) => {
+          setRenamingSession(false);
+          setSnapshotTitle(title);
+          invalidateSidebar(queryClient);
+        }}
+      />
       <ModelManagementModal open={modelManageOpen} onClose={() => setModelManageOpen(false)} />
     </div>
   );

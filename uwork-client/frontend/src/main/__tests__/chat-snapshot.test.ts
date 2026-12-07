@@ -11,6 +11,8 @@ const RAW_SNAPSHOT = {
   event_cursor: "cursor-9",
   status: "idle",
   model_id: "model-a",
+  title: "临时标题",
+  title_source: "temp",
   reply_id: "m-assistant-1",
   editing: false,
   active_edit: null,
@@ -54,6 +56,8 @@ describe("snapshot 安全投影", () => {
 
     const serialized = JSON.stringify(safe);
     expect(serialized).not.toContain('"input"');
+    expect(safe.title).toBe("临时标题");
+    expect(safe.title_source).toBe("temp");
     const tool = safe.messages![1].blocks.find((block) => block.type === "tool");
     expect(tool).toMatchObject({
       state: "success",

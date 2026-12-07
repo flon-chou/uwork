@@ -4134,6 +4134,7 @@ dependencies = [
     { name = "agentscope", extra = ["memory-reme", "rag", "service", "storage-sql", "tools", "vdb-qdrant"] },
     { name = "aiosqlite" },
     { name = "httpx" },
+    { name = "regex" },
 ]
 
 [package.dev-dependencies]
@@ -4150,6 +4151,7 @@ requires-dist = [
     { name = "agentscope", extras = ["service", "storage-sql", "vdb-qdrant", "memory-reme", "rag", "tools"], specifier = "==2.0.12" },
     { name = "aiosqlite", specifier = ">=0.20" },
     { name = "httpx", specifier = ">=0.27" },
+    { name = "regex", specifier = ">=2026.11.18" },
 ]
 
 [package.metadata.requires-dev]

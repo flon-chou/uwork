@@ -433,7 +433,7 @@
 | # | 登记项 | 裁定/口径 | 落点 |
 |---|---|---|---|
 | C-1 | 订阅模型 | 焦点会话唯一活跃订阅；切换焦点显式取消并记录最后已知事件游标；切回读历史后按三分支续订（无进行中轮不续订增量／落在本轮区间用最后已知游标／跨轮用本轮起点游标），禁止用快照最新游标；对账只用于订阅意外终止 | software-design §11.17、§8.17.2 |
-| C-2 | 标题与命名 | 标题生成保留官方自动命名（建会话不传 name；裁定 13 推翻内核接管命名）；临时标题为内核显示投影——首条用户消息清洗全文（200 字素簇上限、空值「未命名会话」），读时派生不新增存储；官方命名落地或手动改名后侧栏与顶栏实时刷新；手动改名 1–50 字符、禁止空、允许重名，之后不再自动覆盖（官方 PATCH name 终局化语义）；封账待官方运行真正结束，命名成本归属首轮 | software-design §8.17.5、§8.14；client/chat.md US-CLI-83 |
+| C-2 | 标题与命名 | 标题生成保留官方自动命名（建会话不传 name；裁定 13 推翻内核接管命名）；临时标题为内核显示投影——首条用户消息清洗全文（200 字素簇上限、空值「未命名会话」），读时派生不新增存储；官方命名落地或手动改名后侧栏与顶栏实时刷新；手动改名 1–50 字符（按 UAX #29 字素簇计数）、禁止空、允许重名，之后不再自动覆盖（官方 PATCH name 终局化语义）；封账待官方运行真正结束，命名成本归属首轮 | software-design §8.17.5、§8.14；client/chat.md US-CLI-83 |
 | C-3 | 失败与告知 | 失败轮保留；气泡内原因＋「重试」「编辑后重发」双入口（不共用幂等键）；发送后 5 秒未开轮显示可见阶段；断线胶囊＋自动重连上限 5 次；后台会话终态应用内轻提示／系统通知去重 | software-design §11.17.6～§11.17.8；client/chat.md US-CLI-83 |
 | C-4 | 错误码 | 新增 `CHAT_STREAM_SUPERSEDED`、`CONNECTOR_DEGRADED`、`CHAT_DISPATCH_ORPHANED`、`CHAT_SESSION_TITLE_INVALID`；删除 `CHAT_BIND_FAILED`；`CHAT_SESSION_NAMING_FAILED` 随裁定 13 删除登记（内核不再生成标题，无此失败面）；「调度超时」落到既有 `CHAT_RESULT_UNKNOWN`；`CHAT_DISPATCH_CONFLICT` 不变 | software-design §8.14、§11.17.10 |
 | C-5 | 事件契约 | 新增 `sessions_snapshot`、`session_status`、`session_title_changed`、`session_removed`（内核状态推送）与 `CHAT_STREAM_SUPERSEDED`（主进程→渲染层）；含发出方、载荷、消费方与渲染层处理语义 | software-design §8.17.4/§8.17.6、§11.17.4/§11.17.9 |

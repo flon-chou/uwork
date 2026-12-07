@@ -163,6 +163,8 @@ export interface UseActiveChatApi {
   monitors: MonitorRound[];
   mergeMonitor: (round: MonitorRound) => void;
   mergeMonitors: (rounds: MonitorRound[]) => void;
+  /** 官方会话配置落地信号（如自动命名完成）；消费方重读侧栏，不承载标题载荷。 */
+  sessionUpdatedTick: number;
 }
 
 /** 重连退避（§6.4）：1s/2s/5s，封顶 30s；自动重连总次数上限 5（§11.17.6）。 */
@@ -340,6 +342,7 @@ export function useActiveChat(): UseActiveChatApi {
   const [editRecovery, setEditRecoveryState] = useState<EditRecoveryState | null>(null);
   const [monitors, setMonitors] = useState<MonitorRound[]>([]);
   const monitorsRef = useRef<MonitorRound[]>([]);
+  const [sessionUpdatedTick, setSessionUpdatedTick] = useState(0);
   const mergeMonitors = useCallback((rounds: MonitorRound[]): void => {
     const byId = new Map(monitorsRef.current.map((item) => [item.reply_id, item]));
     for (const round of rounds) {
@@ -936,6 +939,10 @@ export function useActiveChat(): UseActiveChatApi {
         const round = event.value as MonitorRound | undefined;
         if (round !== undefined && typeof round.reply_id === "string") mergeMonitor(round);
       }
+      if (event.type === "CUSTOM:session_updated") {
+        // 官方自动命名落地信号：仅递增重读 tick，标题仍从官方读面投影。
+        setSessionUpdatedTick((tick) => tick + 1);
+      }
       if (event.type === "REPLY_END" && typeof event.reply_id === "string") {
         // 终态补读目标轮：跨越监控事务与官方游标的提交时差（§8.16-6）。
         const replyId = event.reply_id;
@@ -1191,5 +1198,6 @@ export function useActiveChat(): UseActiveChatApi {
     monitors,
     mergeMonitor,
     mergeMonitors,
+    sessionUpdatedTick,
   };
 }

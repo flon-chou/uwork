@@ -90,9 +90,10 @@ async def verify_persistence(base_url, agent_id, session_id):
         assert session_id in ids
 
 
-def test_official_skeleton_lifecycle_and_restart(tmp_path):
+def test_official_skeleton_lifecycle_and_restart(tmp_path, monkeypatch):
     data_root = tmp_path / "data"
     data_root.mkdir()
+    monkeypatch.setenv("UWORK_DATA_ROOT", str(tmp_path / "data-root"))
 
     server1 = start_server(build_app(data_root, secret=SECRET, account_id=ACCOUNT))
     base1 = f"http://127.0.0.1:{get_port(server1)}"

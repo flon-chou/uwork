@@ -15,6 +15,16 @@ function sha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
+describe("官方会话更新信号", () => {
+  it("session_updated 只透传空载信号，供侧栏重读官方标题投影", () => {
+    const [projected] = projectRendererEvent({
+      type: "CUSTOM:session_updated", name: "session_updated", value: { secret: "drop" },
+    }, createProjectionState());
+    expect(projected).toMatchObject({ type: "CUSTOM:session_updated", name: "session_updated" });
+    expect(JSON.stringify(projected)).not.toContain("drop");
+  });
+});
+
 describe("轮次计时事件投影", () => {
   it("chat_monitor_updated 保留 worked_ms/segment_started_at/stop_reason", () => {
     const [projected] = projectRendererEvent({

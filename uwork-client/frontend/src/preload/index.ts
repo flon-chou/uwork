@@ -307,6 +307,9 @@ const api = {
     /** 模型切换：只传 {model_id}，凭据配置留在内核。 */
     setModel: (input: { sessionId: string; model_id: string }) =>
       ipcRenderer.invoke("chat:setModel", input),
+    /** 手动改名（内核 PATCH /v1/sessions/{id}/title；1–50 字素簇）。 */
+    renameSession: (input: { sessionId: string; name: string }) =>
+      ipcRenderer.invoke("chat:renameSession", input),
     /** 权限档切换（2026-12-01 整改轮）：值域三档由内核校验；409＝轮次运行中可切换。 */
     setPermissionMode: (input: { sessionId: string; permission_mode: "default" | "accept_edits" | "bypass" }) =>
       ipcRenderer.invoke("chat:setPermissionMode", input),

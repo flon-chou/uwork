@@ -1189,8 +1189,9 @@ async def test_lifespan_worker_stop_failure_still_stops_recovery() -> None:
 
 
 async def test_account_runtime_registers_and_stops_round_services(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("UWORK_DATA_ROOT", str(tmp_path / "data-root"))
     app = build_app(
         tmp_path / "data", secret=b"x" * 32,
         server_url="http://127.0.0.1:1", account_id=ACCOUNT,

@@ -166,7 +166,8 @@ async def test_terminal_paths_share_one_outbox_row(tmp_path: Path) -> None:
     assert len(rows) == 1
     assert json.loads(rows[0][1])["finished_reason"] == "interrupted"
     assert pending == ("terminal", "interrupted", None, 2)
-    assert cloud.calls[-1]["state"] == "terminal"
+    # 云端终态延迟到官方运行真正结束，由 settle outbox 投递；REPLY_END 不直接 transition。
+    assert cloud.calls == []
 
 
 async def test_second_terminal_call_stays_idempotent(
@@ -190,7 +191,7 @@ async def test_second_terminal_call_stays_idempotent(
     assert first.run_state == "terminal"
     assert second.run_state == "terminal"
     assert second.local_version == first.local_version == 2
-    assert len(cloud.calls) == 1  # 幂等重入不再触发云端转换
+    assert cloud.calls == []  # 幂等重入且不提前触发云端转换
     with sqlite3.connect(db) as conn:
         (count,) = conn.execute("SELECT COUNT(*) FROM business_settle_outbox").fetchone()
     assert count == 1

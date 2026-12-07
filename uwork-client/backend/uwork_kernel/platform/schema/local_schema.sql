@@ -34,7 +34,9 @@ CREATE TABLE business_space_session (
   space_id TEXT NOT NULL REFERENCES business_space(id) ON DELETE CASCADE,
   execution_root TEXT NOT NULL,
   archived_at TEXT,                      -- 2026-11-07 设计轮增补（US-CLI-54，用户已确认）：归档软标记；置空即恢复
-  device_id TEXT NOT NULL, created_at TEXT NOT NULL
+  device_id TEXT NOT NULL, created_at TEXT NOT NULL,
+  title_source TEXT NOT NULL DEFAULT 'temp'
+    CHECK (title_source IN ('temp','auto','manual'))  -- 2026-12 会话运行时整改：temp=官方名仍占位（naming.auto=True，显示临时标题投影），auto=官方命名已落地，manual=用户手动改名
 );
 CREATE INDEX ix_space_session_space ON business_space_session (space_id);
 

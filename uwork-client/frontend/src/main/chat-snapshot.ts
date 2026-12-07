@@ -63,6 +63,9 @@ export interface SafeSnapshot {
   /** 该会话最近一轮（含终态，§8.17.1）；终态耗时/停止原因唯一快照来源。 */
   latest_round?: unknown;
   model_id?: string | null;
+  /** 当前标题（临时/自动/手动；§8.17.5）；侧栏与顶栏同源。 */
+  title?: string | null;
+  title_source?: string | null;
   /** 官方会话权限档回显（2026-12-01 整改轮）：值域三档；官方缺形时 null。 */
   permission_mode?: string | null;
   reply_id?: string | null;
@@ -403,6 +406,10 @@ export function projectSnapshotForRenderer(raw: unknown): SafeSnapshot {
   if (source.round_start_cursor !== undefined) safe.round_start_cursor = source.round_start_cursor;
   if (source.last_known_cursor !== undefined) safe.last_known_cursor = source.last_known_cursor;
   if (typeof source.model_id === "string" || source.model_id === null) safe.model_id = source.model_id;
+  if (typeof source.title === "string" || source.title === null) safe.title = source.title;
+  if (typeof source.title_source === "string" || source.title_source === null) {
+    safe.title_source = source.title_source;
+  }
   if (typeof source.permission_mode === "string" || source.permission_mode === null) safe.permission_mode = source.permission_mode;
   if (typeof source.reply_id === "string" || source.reply_id === null) safe.reply_id = source.reply_id;
   if (source.status !== undefined) safe.status = source.status;

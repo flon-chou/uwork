@@ -20,13 +20,13 @@ from uwork_kernel.model.custom_store import (
 )
 from uwork_kernel.model.gateway import GatewayChatModel, GatewayCredential, gateway_headers
 from uwork_kernel.model.preference import window_bounds
-from uwork_kernel.model.provider_errors import ProviderErrorCapture
 from uwork_kernel.model.window import default_window_tokens as compute_default_window_tokens
 from uwork_kernel.platform import runtime_auth as auth
 from uwork_kernel.platform.runtime_auth import (
     GATEWAY_TOKEN_PLACEHOLDER,
     KERNEL_AUTH_UNAVAILABLE,
 )
+from uwork_kernel.turn.provider_error import ProviderErrorCapture
 
 _STORE: CustomModelStore | None = None
 _SECRETS: CustomModelSecretStore | None = None

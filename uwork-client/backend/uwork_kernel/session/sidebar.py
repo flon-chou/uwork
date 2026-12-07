@@ -19,6 +19,7 @@ from typing import Any
 
 from uwork_kernel.platform.db import connect_db
 from uwork_kernel.session.status import effective_status
+from uwork_kernel.session.title import SessionTitleStore
 from uwork_kernel.space.crud import space_view
 from uwork_kernel.turn.contract import PARKED_STATUSES
 from uwork_kernel.turn.store import PendingReplyStore
@@ -39,6 +40,7 @@ class ChatSidebarService:
         self._db_path = db_path
         self._official = official
         self._spaces = spaces
+        self._title_store = SessionTitleStore(db_path)
 
     async def aggregate(self) -> dict[str, Any]:
         reasons, active_sessions = self._block_reasons()
@@ -47,6 +49,15 @@ class ChatSidebarService:
             items = []
             for item in await self._official.list_sessions(agent_id):
                 session_id = _session_id_of(item)
+                title, source = self._title_store.projected_title(
+                    self._account,
+                    session_id,
+                    official_name=_title_of(item),
+                    naming_auto=_naming_auto_of(item),
+                )
+                # 产品标题投影与官方 name 分离：官方字段保持公开读面原样。
+                item["title"] = title
+                item["title_source"] = source
                 item["delete_block_reason"] = reasons.get(session_id)
                 raw_status = str(item.get("status") or "")
                 if raw_status in PARKED_STATUSES:
@@ -104,3 +115,19 @@ class ChatSidebarService:
 def _session_id_of(item: dict[str, Any]) -> str:
     session = item.get("session", item)
     return str(session.get("id", ""))
+
+
+def _title_of(item: dict[str, Any]) -> str:
+    session = item.get("session", item)
+    config = session.get("config", {})
+    if isinstance(config, dict) and isinstance(config.get("name"), str):
+        return str(config["name"])
+    name = session.get("name")
+    return str(name) if isinstance(name, str) else ""
+
+
+def _naming_auto_of(item: dict[str, Any]) -> bool:
+    session = item.get("session", item)
+    config = session.get("config", {})
+    naming = config.get("naming") if isinstance(config, dict) else None
+    return bool(naming.get("auto")) if isinstance(naming, dict) else False

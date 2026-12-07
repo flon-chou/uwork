@@ -12,6 +12,7 @@ import { FolderPanel } from "../pages/settings/FolderPanel";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { useAuthStore } from "../authStore";
 import { useSidebarSessions } from "../queries/identity";
+import { RenameSessionModal } from "./RenameSessionModal";
 import { SessionDetails } from "./SessionDetails";
 import { sessionStatusClass } from "./sessionStatus";
 import { IconChevronDown, IconChevronRight } from "./ui/ChevronIcon";
@@ -59,6 +60,7 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
   const [archiveSpaceTarget, setArchiveSpaceTarget] = useState<SidebarSpaceView | null>(null);
   const [deleteSpaceTarget, setDeleteSpaceTarget] = useState<SidebarSpaceView | null>(null);
   const [deleteSessionTarget, setDeleteSessionTarget] = useState<SidebarSessionView | null>(null);
+  const [renameSessionTarget, setRenameSessionTarget] = useState<SidebarSessionView | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const { data, isPending, error, refetch } = useSidebarSessions();
   // 当前打开会话与草稿归属空间（供删除善后路由；先于 mutation 钩子求值）
@@ -196,6 +198,7 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
           className="uw-session-activate"
           aria-label={sessionLabel(session)}
           aria-current={session.session_id === currentSession ? "true" : undefined}
+          title={sessionLabel(session)}
           onClick={() => activate(session.session_id)}
         >
           <SessionDetails session={session} spaceName={view.spaces.find((space) =>
@@ -310,6 +313,7 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
     const blockReason = session.delete_block_reason ?? null;
     return {
       items: [
+        { key: "rename", label: "重命名", onClick: () => setRenameSessionTarget(session) },
         { key: "archive", label: "归档", danger: true, onClick: () => archiveSession.mutate(session.session_id) },
         {
           key: "delete",
@@ -439,6 +443,16 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
       >
         {folderSpace !== null && <FolderPanel space={{ id: folderSpace.space_id, name: folderSpace.name }} />}
       </Drawer>
+      <RenameSessionModal
+        open={renameSessionTarget !== null}
+        sessionId={renameSessionTarget?.session_id ?? null}
+        initialName={renameSessionTarget === null ? "" : sessionLabel(renameSessionTarget)}
+        onClose={() => setRenameSessionTarget(null)}
+        onRenamed={() => {
+          setRenameSessionTarget(null);
+          void invalidateSidebar(queryClient);
+        }}
+      />
       <CreateWorkspaceModal
         open={createOpen}
         onCancel={() => setCreateOpen(false)}

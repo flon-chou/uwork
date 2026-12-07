@@ -143,9 +143,9 @@ def test_billable_round_keeps_guard_and_close(tmp_path: Path) -> None:
         return await _run(middleware, _Agent(model), billing)
 
     asyncio.run(invoke())
-    assert billing.calls == [  # 工具前 checkpoint＋先云端置 terminal 再收尾
+    assert billing.calls == [
+        # 工具前 checkpoint；云端 terminal 由 outbox 在官方运行结束后置，不在 REPLY_END。
         ("checkpoint", "reply-fixed"),
-        ("transition", "terminal"),
     ]
     record = store.get("reply-fixed")
     assert record is not None

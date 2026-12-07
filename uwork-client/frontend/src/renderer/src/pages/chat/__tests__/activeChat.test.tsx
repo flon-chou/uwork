@@ -157,6 +157,21 @@ describe("useActiveChat 单活动槽", () => {
     expect(harness.chat.attachReady).toHaveBeenCalledWith("st-1");
   });
 
+  it("官方 session_updated 递增重读 tick，不新增消息", async () => {
+    const harness = installBridge();
+    mountChat();
+    await sendAccepted(harness);
+    const before = chat().sessionUpdatedTick;
+    const messagesBefore = chat().messages.length;
+    act(() => {
+      harness.emit(envelope("sess-1", "st-1", 2, {
+        type: "CUSTOM:session_updated", name: "session_updated",
+      }));
+    });
+    expect(chat().sessionUpdatedTick).toBe(before + 1);
+    expect(chat().messages).toHaveLength(messagesBefore);
+  });
+
   it("send unknown 不重试且占位转 error", async () => {
     const harness = installBridge();
     harness.chat.send.mockResolvedValue({

@@ -10,15 +10,15 @@ from pathlib import Path
 import pytest
 from agentscope.app.message_bus import InMemoryMessageBus, MessageBusKeys
 
-from uwork_kernel.model.provider_errors import (
+from uwork_kernel.platform.db import ensure_chat_schema
+from uwork_kernel.turn.provider_error import (
     ProviderErrorCapture,
     extract_provider_error,
+    provider_error_publisher,
     register_provider_error_sink,
     report_provider_error,
     unregister_provider_error_sink,
 )
-from uwork_kernel.platform.db import ensure_chat_schema
-from uwork_kernel.turn.provider_error import provider_error_publisher
 from uwork_kernel.turn.store import PendingReplyStore
 
 SESSION = "s-1"
@@ -109,8 +109,8 @@ async def test_rejected_precheck_does_not_leak_provider_sink(tmp_path: Path) -> 
     import httpx
     from agentscope.app.message_bus import InMemoryMessageBus
 
-    from uwork_kernel.model import provider_errors
     from uwork_kernel.platform.db import ensure_chat_schema
+    from uwork_kernel.turn import provider_error
     from uwork_kernel.turn.admission import BillingRoundMiddleware, BillingStopError
     from uwork_kernel.turn.contract import RoundContextResolver
     from uwork_kernel.turn.round import RoundCloseCoordinator
@@ -152,11 +152,11 @@ async def test_rejected_precheck_does_not_leak_provider_sink(tmp_path: Path) -> 
     async def next_handler(**_kwargs: object):
         yield _Event()
 
-    before = dict(provider_errors._SINKS)
+    before = dict(provider_error._SINKS)
     with pytest.raises(BillingStopError):
         async for _ in middleware.on_reply(_Agent(), {}, next_handler):
             pass
-    assert provider_errors._SINKS == before  # 拒绝路径零残留
+    assert provider_error._SINKS == before  # 拒绝路径零残留
 
 
 class _StubBase:
@@ -187,7 +187,7 @@ class _Captured(ProviderErrorCapture, _StubBase):
 
 
 async def _capture_case(tmp_path: Path, mode: str) -> None:
-    from uwork_kernel.model.provider_errors import ProviderErrorCapture  # noqa: F401
+    from uwork_kernel.turn.provider_error import ProviderErrorCapture  # noqa: F401
 
     db = tmp_path / "platform.db"
     ensure_chat_schema(db)

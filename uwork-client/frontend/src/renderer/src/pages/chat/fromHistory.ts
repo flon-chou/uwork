@@ -39,6 +39,9 @@ export interface SafeHistorySnapshot {
   active_edit?: unknown;
   event_cursor?: unknown;
   model_id?: unknown;
+  /** 当前标题（临时/自动/手动；§8.17.5）。 */
+  title?: unknown;
+  title_source?: unknown;
   /** 官方会话权限档回显（2026-12-01 整改轮）：字符串三档，renderer 用守卫归一。 */
   permission_mode?: unknown;
   lifecycle?: unknown;

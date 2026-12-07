@@ -23,6 +23,7 @@ from typing import Any, Literal, TypeVar
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ValidationError
 
+from uwork_kernel.api.title import register_title_route
 from uwork_kernel.attachment.store import AttachmentStoreError
 from uwork_kernel.capability.references import ReferenceDirectory, ReferenceError
 from uwork_kernel.dispatch.edit import (
@@ -68,6 +69,7 @@ from uwork_kernel.session.snapshot import (
     HistoryUnavailable,
     SnapshotEditInProgress,
 )
+from uwork_kernel.session.title import SessionRenameService
 from uwork_kernel.transport.client import OfficialClientError
 from uwork_kernel.turn.read import RoundReadService
 from uwork_kernel.turn.store import PendingReplyStore
@@ -116,6 +118,7 @@ def build_chat_router(
         bus=bus,
         references=references,
     )
+    titles = SessionRenameService(db_path=db_path, official=official)
     snapshot = ChatSnapshotService(
         account_id=account_id, db_path=db_path, official=official, locks=edit_locks, edits=edits
     )
@@ -132,6 +135,7 @@ def build_chat_router(
         account_id=account_id, db_path=db_path, cloud=cloud, pending=pending
     )
     router = APIRouter()
+    register_title_route(router, titles)
 
     @router.get("/v1/capabilities/references")
     async def get_references(owner_type: Literal["draft", "session"], owner_id: str,

@@ -10,6 +10,7 @@ dependencies = [
     "agentscope[service,storage-sql,vdb-qdrant,memory-reme,rag,tools]==2.0.12",
     "aiosqlite>=0.20",
     "httpx>=0.27",
+    "regex>=2026.11.18",
 ]
 
 [project.scripts]

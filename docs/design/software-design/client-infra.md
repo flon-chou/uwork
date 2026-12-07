@@ -306,7 +306,6 @@
 | `CHAT_CREDENTIAL_INVALID` | 云端轮读 401 | 轮末 | 「登录凭证已失效，请重新登录」 | 重新登录 |
 | `CHAT_ROUND_TERMINAL` | 云端轮已终态 | 轮末 | 「本轮已结束」 | 收口该轮 |
 | `CONNECTOR_DEGRADED` | 部分连接器本轮不可用 | 轮内弱提示 | 「以下连接器本轮不可用：{names}」 | 无（轮次继续） |
-| `CHAT_SESSION_NAMING_FAILED` | 自动命名失败 | 不呈现 | — | 保持临时标题；下次进入/列表刷新重试 |
 | `CHAT_STREAM_SUPERSEDED` | 订阅代际作废 | 不呈现 | — | 不重连、不对账（§11.17.4） |
 | `CHAT_SESSION_TITLE_INVALID` | 手动改名不合法 | 改名弹窗 | 「标题需为 1–50 个字符且不能为空」 | 就地修改后重提 |
 | `BILLING_*` / `model_provider_error` | 计费拒绝或供应商错误 | 气泡内终态块 | 沿用既有域文案 | 重试／编辑后重发（计费拒绝需先处理余额） |

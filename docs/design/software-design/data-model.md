@@ -1047,7 +1047,7 @@ CREATE TABLE business_space_session (
   space_id TEXT NOT NULL REFERENCES business_space(id) ON DELETE CASCADE,
   execution_root TEXT NOT NULL,
   archived_at TEXT,                      -- 2026-11-07 设计轮增补（US-CLI-54，用户已确认）：归档软标记；置空即恢复
-  title_source TEXT NOT NULL DEFAULT 'temp' CHECK (title_source IN ('temp','auto','manual')), -- 会话标题来源（2026-12 会话运行时整改）：temp=临时标题，auto=内核自动命名成功，manual=用户手动改名；auto 只处理 temp，manual 永不被自动覆盖
+  title_source TEXT NOT NULL DEFAULT 'temp' CHECK (title_source IN ('temp','auto','manual')), -- 会话标题来源（2026-12 会话运行时整改，2026-12-07 裁定 13 修订）：temp=官方名仍占位（官方 naming.auto=True，投影显示临时标题），auto=官方命名已落地，manual=用户手动改名；temp→auto 由内核读路径更新，manual 不降级；官方 name 为唯一真源（§8.17.5）
   device_id TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE INDEX ix_space_session_space ON business_space_session (space_id);

@@ -14,6 +14,7 @@ from agentscope.middleware import MiddlewareBase
 from agentscope.skill import LocalSkillLoader, Skill
 from agentscope.tool import Toolkit, ToolResponse
 
+from uwork_kernel.capability.acting import normalized_tool_arguments
 from uwork_kernel.capability.references import ReferenceDirectory, ReferenceError
 from uwork_kernel.session.contract import ChatSendPayload
 from uwork_kernel.session.store import ChatStore
@@ -146,7 +147,19 @@ class CapabilityRoundMiddleware(MiddlewareBase):
         await self._assemble(agent, resume=False)
 
     async def _assemble(self, agent: Any, *, resume: bool) -> None:
+        # 默认面与显式引用走同一本机有效集（§3.19.3）：无引用早退不证明默认集安全，
+        # 官方种子复活的工作区副本也必须在本轮可发现面里滤掉。
+        base_basic = agent.toolkit.tool_groups[0]
+        filtered = await self.directory.filter_default_face(base_basic)
+        if not self.selected and filtered is None:
+            return  # 默认面无停用项：不重建 Toolkit（本轮可发现面不变）
+        default_skills, default_mcps = filtered or (
+            base_basic.skills_or_loaders, base_basic.mcps)
         if not self.selected:
+            agent.toolkit = Toolkit(
+                tools=list(base_basic.tools), skills_or_loaders=default_skills,
+                mcps=default_mcps, tool_groups=agent.toolkit.tool_groups[1:])
+            await agent.toolkit.get_tool_schemas()
             return
         try:
             entries = await self.directory.read()
@@ -161,20 +174,11 @@ class CapabilityRoundMiddleware(MiddlewareBase):
                     required.update(ref_item.components)
                 # S-2：新轮只硬装配引用项＋组件；默认面经官方 Toolkit 原规则容错保留。
                 chosen = sorted(required)
-            base_basic = agent.toolkit.tool_groups[0]
-            ref_dirs = {
-                str(entries[cid].directory) for cid in chosen
-                if cid in entries and entries[cid].kind == "skill"
-            }
-            default_skills = [
-                x for x in base_basic.skills_or_loaders
-                if str(getattr(x, "directory", getattr(x, "dir", ""))) not in ref_dirs]
-            default_mcps = [c for c in base_basic.mcps if c.name not in required]
+            default_skills, default_mcps = self.directory.exclude_referenced(
+                default_skills, default_mcps, entries, chosen, required)
             clients = {
-                client.name: client
-                for client in await self.workspace.list_mcps(
-                    agent_id=self.agent_id, session_id=self.session
-                )
+                c.name: c for c in await self.workspace.list_mcps(
+                    agent_id=self.agent_id, session_id=self.session)
             }
             tools = list(base_basic.tools)
             self.skills = []
@@ -307,9 +311,11 @@ class CapabilityRoundMiddleware(MiddlewareBase):
         self, agent: Any, input_kwargs: dict[str, Any], next_handler: Callable[..., Any]
     ) -> AsyncGenerator[Any, None]:
         call = input_kwargs["tool_call"]
-        arguments = json.loads(call.input)
+        arguments = await normalized_tool_arguments(agent, call)
         name = call.name
-        mapped_name = "Skill:" + str(arguments.get("skill")) if name == "Skill" else name
+        mapped_name = "Skill:" + str(arguments.get("skill")) if (
+            name == "Skill" and arguments is not None and arguments.get("skill")
+        ) else name
         # 到此已通过官方参数校验和 PermissionEngine；凭证/治理策略再验不授予额外权限。
         if any(mapped_name in item.get("tools", []) for item in self.fixed):
             entries = await self.directory.read()
@@ -326,7 +332,7 @@ class CapabilityRoundMiddleware(MiddlewareBase):
             self.reply_id,
             lambda monitor: add_call(monitor, call.id, mapped_name, "invoked", executed=True),
         )
-        path = arguments.get("file_path")
+        path = arguments.get("file_path") if arguments is not None else None
         existed: bool | None = None
         if isinstance(path, str):
             # S-4：相对路径按执行根解析后预判存在性，与 _file 归一同口径。
@@ -342,9 +348,9 @@ class CapabilityRoundMiddleware(MiddlewareBase):
                     "error": "failed",
                     "denied": "denied",
                     "interrupted": "interrupted",
-                }[str(result.state)]
+                }.get(str(result.state), "failed")
                 resources = self.resources.collect(
-                    name, arguments, result, self.reply_id, call.id, existed=existed
+                    name, arguments or {}, result, self.reply_id, call.id, existed=existed
                 )
 
                 def update(
@@ -354,14 +360,17 @@ class CapabilityRoundMiddleware(MiddlewareBase):
                 ) -> None:
                     add_call(monitor, call.id, mapped_name, state, executed=True)
                     merge_resources(monitor, resources)
-                    if not resources and (
+                    if arguments is None or (not resources and (
                         name in ("Bash", "PowerShell", "Read", "Write", "Edit", "read_attachment")
                         or name.startswith("mcp__")
-                    ):
+                    )):
                         gap = {
                             "tool_call_id": call.id,
                             "name": name,
-                            "reason": "未提供可核验的资料记录",
+                            "reason": (
+                                "参数不可安全解析，未做资料归属复核"
+                                if arguments is None else "未提供可核验的资料记录"
+                            ),
                         }
                         if gap not in monitor["coverage"]:
                             monitor["coverage"].append(gap)

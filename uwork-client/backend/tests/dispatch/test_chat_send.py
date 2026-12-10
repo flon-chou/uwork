@@ -21,6 +21,7 @@ from uwork_kernel.dispatch.send import (
     SendPayloadInvalid,
     draft_workspace_id,
 )
+from uwork_kernel.hitl.mode import PermissionModeApplyError
 from uwork_kernel.model.config import ModelConfigResolver, ModelConfigUnavailable
 from uwork_kernel.model.custom_store import CustomModelSecretStore, CustomModelStore
 from uwork_kernel.platform.db import init_databases
@@ -421,6 +422,43 @@ async def test_fresh_session_applies_payload_permission_mode(
         _command(owner_type="draft", owner_id="draft-1", permission_mode="bypass")
     )
     assert official.permission_patches == [("agent-1", "session-1", "bypass")]
+
+
+async def test_fresh_session_permission_apply_failure_is_explicit(
+    tmp_path: Path,
+) -> None:
+    """官方权限落档失败不得吞掉；不得继续派发假定的档位。"""
+    class FailingModeOfficial(RecordingOfficialClient):
+        async def update_session_permission(
+            self, agent_id: str, session_id: str, mode: str
+        ) -> dict[str, Any]:
+            self.permission_patches.append((agent_id, session_id, mode))
+            raise OfficialClientError("官方权限落档失败", status_code=502)
+
+    official = FailingModeOfficial()
+    service = _service(tmp_path, official, RecordingSpaces([200]))
+
+    with pytest.raises(PermissionModeApplyError) as exc:
+        await service.send(_command(owner_type="draft", owner_id="draft-1"))
+
+    assert exc.value.code == "CHAT_PERMISSION_MODE_FAILED"
+    assert exc.value.status_code == 502
+    assert official.permission_patches == [("agent-1", "session-1", "accept_edits")]
+    assert not [item for item in official.requests if item["path"] == "/chat/"]
+
+
+async def test_fresh_session_invalid_permission_mode_is_rejected(tmp_path: Path) -> None:
+    official = RecordingOfficialClient()
+    service = _service(tmp_path, official, RecordingSpaces([200]))
+
+    with pytest.raises(PermissionModeApplyError) as exc:
+        await service.send(_command(
+            owner_type="draft", owner_id="draft-1", permission_mode="dont_ask"
+        ))
+
+    assert exc.value.code == "CHAT_PERMISSION_MODE_INVALID"
+    assert official.permission_patches == []
+    assert not [item for item in official.requests if item["path"] == "/chat/"]
 
 
 async def test_existing_session_skips_permission_apply(tmp_path: Path) -> None:

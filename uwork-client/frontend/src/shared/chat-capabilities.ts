@@ -80,6 +80,8 @@ export interface MonitorRound {
   worked_ms: number;
   /** 当前执行段起点；段外/终态为 null。running 段内供 live tick。 */
   segment_started_at: string | null;
+  /** 终态落定时刻（带时区 ISO8601）；非终态为 null。结束时间唯一来源（§8.17.1）。 */
+  terminal_at: string | null;
   monitor: TaskMonitor | null;
 }
 export function contentText(parts: ContentPart[]): string {

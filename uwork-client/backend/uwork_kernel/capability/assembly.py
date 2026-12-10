@@ -1,29 +1,24 @@
-"""启停与装配（T-b04；US-CLI-37/39/41；§3.2.1/§3.11.1/§3.18；2026-12-02 D11/M1/M2）。
+"""启停与装配（US-CLI-37/39/41；§3.2.1/§3.11.1/§3.18）。
 
-装配输入＝账号启用单源（云端真源经启停端点刷新）∩ 物理安装 ∩ 组织策略；安装/启用/
-停用/卸载经官方公开 add_skill/remove_skill/add_mcp/移除 MCP 对既有工作区增量维护，
-兑现「下一轮生效」。变更经账号级锁串行（M2）；卸载后按事前元数据强制撤销（M1）。
-种子模板 ``skills/.seed`` 无公开移除面（不私改官方存储），边界如实披露。
+装配输入＝本机启停真源（``business_capability_state``，无行＝启用）∩ 物理安装 ∩ 组织策略；
+变更经账号级锁串行（M2）。
+
+边界（2026-12-09 ``.seed`` 探针判定「残留可达」）：本模块**不做装配侧撤销**、不碰
+``skills/.seed``、不私删官方目录；新轮过滤只保证「不把停用项传入 skill_paths/default_mcps」。
+**不得据此宣称「停用即不可装配/不可调用」**——新 agent 分区仍会从官方种子复活停用技能。
 """
 
 from __future__ import annotations
 
 import contextlib
-import json
-import sqlite3
 from pathlib import Path
 
 from agentscope.app.workspace_manager import LocalWorkspaceManager
 from agentscope.skill import LocalSkillLoader
 from agentscope.workspace import LocalWorkspace
 
-from uwork_kernel.capability.prefs import (
-    OrgFetch,
-    PrefGet,
-    PrefPut,
-    enabled_of,
-    write_preference_cache,
-)
+from uwork_kernel.capability.org import OrgFetch
+from uwork_kernel.capability.state import CapabilityStateStore
 from uwork_kernel.connector.directory import (
     ConnectorError,
     existing_agent_ids,
@@ -34,7 +29,6 @@ from uwork_kernel.platform.errors import CodeMessageError
 
 CAPABILITY_NOT_INSTALLED = "CAPABILITY_NOT_INSTALLED"      # §4.10 复用
 CAPABILITY_POLICY_DENIED = "CAPABILITY_POLICY_DENIED"      # §3.11.1 复用
-PREFERENCE_SYNC_FAILED = "PREFERENCE_SYNC_FAILED"          # §3.11.1（T-b04 登记）
 
 class AssemblyError(CodeMessageError):
     """装配域产品错误（code 为登记错误码）。"""
@@ -84,31 +78,25 @@ async def _revoke_in(workspace: LocalWorkspace, capability_dir: Path) -> list[st
 
 
 class AssemblyInput:
-    """装配输入构造（账号启用单源∩物理安装∩组织策略→逐能力目录）。"""
+    """装配输入构造（本机启停真源 ∩ 物理安装 ∩ 组织策略 → 逐能力目录）。"""
 
     def __init__(self, data_root: Path, account_dir: Path, *,
-                 allowed_capability_ids: set[str] | None = None) -> None:
+                 allowed_capability_ids: set[str] | None = None,
+                 state: CapabilityStateStore | None = None) -> None:
         self.data_root = data_root
         self.account_dir = account_dir
         self._allowed = allowed_capability_ids  # 组织白名单（§3.11 三层交集）
+        self.state = state or CapabilityStateStore(account_dir / "platform.db")
+
+    def installed_ids(self) -> set[str]:
+        """物理安装面全部能力 ID（三类目录）。"""
+        return {cid for kind in ("skill", "plugin", "connector")
+                for cid in self.installed_dirs(kind)}
 
     def enabled_ids(self) -> list[str]:
-        """账号启用单源本地缓存（§3.11.1；云端真源经启停端点刷新）。"""
-        with contextlib.closing(sqlite3.connect(
-                self.account_dir / "platform.db")) as conn:
-            row = conn.execute(
-                "SELECT payload_json FROM system_preference_cache WHERE account_id=?",
-                (self.account_dir.name,)).fetchone()
-        if row is None:
-            return []
-        try:
-            payload = json.loads(str(row[0]))
-            capability = payload.get("capability")
-        except json.JSONDecodeError:
-            return []
-        enabled = capability.get("enabled_capability_ids", []) \
-            if isinstance(capability, dict) else []
-        return enabled if isinstance(enabled, list) else []
+        """有效集＝已安装 ∩ 未显式停用（无行＝未初始化＝启用；§3.11.1）。"""
+        disabled = self.state.disabled_ids()
+        return sorted(cid for cid in self.installed_ids() if cid not in disabled)
 
     def installed_dirs(self, kind: str) -> dict[str, Path]:
         """物理安装面（设备级＋账号级同 ID 时设备级在前，§3.1.1/§3.9）。"""
@@ -134,35 +122,23 @@ class AssemblyInput:
                 return kind, directory
         return None
 
-    def build(self) -> list[Path]:
-        """交集视图（未启用/未安装/策略外不进 skill_paths；不抛错）。"""
-        installed = self.installed_dirs("skill")
-        return [directory for cid, directory in installed.items()
-                if cid in self.enabled_ids()
+    def _effective(self, kind: str) -> list[Path]:
+        disabled = self.state.disabled_ids()
+        return [directory for cid, directory in self.installed_dirs(kind).items()
+                if cid not in disabled
                 and (self._allowed is None or cid in self._allowed)]
 
-    def build_or_raise(self) -> list[Path]:
-        """装配前校验（§3.2.1/US-CLI-39）：启用未安装 → CAPABILITY_NOT_INSTALLED。
-
-        不回退云端代理执行——整轮装配拒绝（含其余已装项也不输出）。
-        """
-        installed = {cid for kind in ("skill", "plugin", "connector")
-                     for cid in self.installed_dirs(kind)}
-        missing = [cid for cid in self.enabled_ids()
-                   if cid not in installed
-                   and (self._allowed is None or cid in self._allowed)]
-        if missing:
-            raise AssemblyError(
-                CAPABILITY_NOT_INSTALLED,
-                f"启用清单含未安装能力（不回退云端代理执行）：{','.join(missing)}")
-        return self.build()
+    def build(self) -> list[Path]:
+        """技能有效集逐能力目录（停用/未安装/策略外都不进 skill_paths）。"""
+        return self._effective("skill")
 
     def connector_dirs(self) -> list[Path]:
-        """连接器交集（启用∩安装∩策略）逐能力目录（§3.2.2）。"""
-        installed = self.installed_dirs("connector")
-        return [directory for cid, directory in installed.items()
-                if cid in self.enabled_ids()
-                and (self._allowed is None or cid in self._allowed)]
+        """连接器有效集逐能力目录（§3.2.2）。"""
+        return self._effective("connector")
+
+    def initialize_installed(self) -> int:
+        """首次发现幂等初始化（无行才插 enabled=1；不覆盖既有停用）。"""
+        return self.state.initialize_many(sorted(self.installed_ids()))
 
 
 class RuntimeAssembly:
@@ -240,65 +216,41 @@ class RuntimeAssembly:
         return await self.connectors.apply(specs)
 
 
-def sync_enabled(
+def set_enabled_local(
     assembly: AssemblyInput,
-    token: str,
     capability_id: str,
     enable: bool,
     *,
-    pref_get: PrefGet | None = None,
-    pref_put: PrefPut | None = None,
     org_fetch: OrgFetch | None = None,
+    token: str = "",
 ) -> dict[str, object]:
-    """启停写云端单源＋本地缓存（§3.18）；BV-4：策略外启用拒绝。"""
-    try:
-        enabled = enabled_of(pref_get(token)) if pref_get else []
-        if enable:
-            if org_fetch is not None:
-                org = org_fetch(token)
-                organization = (org or {}).get("organization")
-                if isinstance(organization, dict) and organization.get("status") == "active":
-                    allowed = (org or {}).get("allowed_capability_ids")
-                    if isinstance(allowed, list) and capability_id not in allowed:
-                        raise AssemblyError(
-                            CAPABILITY_POLICY_DENIED, f"组织策略外能力启用被拒：{capability_id}"
-                        )
-            if capability_id not in enabled:
-                enabled.append(capability_id)
-        elif capability_id in enabled:
-            enabled.remove(capability_id)
-        result = (
-            pref_put(token, {"enabled_capability_ids": enabled})
-            if pref_put
-            else {"pref_version": 1, "enabled_capability_ids": enabled}
-        )
-    except AssemblyError:
-        raise
-    except (OSError, ValueError) as exc:
-        raise AssemblyError(PREFERENCE_SYNC_FAILED, f"启停写云端单源失败：{exc}") from exc
-    # 读取时按未安装/已失效收敛（§3.18 D11；仅本地缓存，不回写云端——其他设备不受影响）
-    installed = {
-        cid for kind in ("skill", "plugin", "connector") for cid in assembly.installed_dirs(kind)
-    }
-    kept = [cid for cid in enabled_of(result) if cid in installed]
-    dropped = [cid for cid in enabled_of(result) if cid not in kept]
-    converged = {
-        **result,
-        "enabled_capability_ids": kept,
-        "converged_invalid_ids": dropped,
-    }
-    write_preference_cache(assembly.account_dir, converged)
-    return converged
+    """启停写本机真源（§3.11.1）；组织策略只读校验，策略外启用拒绝（BV-4）。
+
+    单事务写 ``business_capability_state``，不做「读全集合→改→写全集合」。
+    """
+    if enable and org_fetch is not None:
+        try:
+            org = org_fetch(token)
+        except (OSError, ValueError) as exc:
+            raise AssemblyError(
+                CAPABILITY_POLICY_DENIED, f"组织策略读取失败，启用被拒：{exc}") from exc
+        organization = (org or {}).get("organization")
+        if isinstance(organization, dict) and organization.get("status") == "active":
+            allowed = (org or {}).get("allowed_capability_ids")
+            if isinstance(allowed, list) and capability_id not in allowed:
+                raise AssemblyError(
+                    CAPABILITY_POLICY_DENIED, f"组织策略外能力启用被拒：{capability_id}"
+                )
+    assembly.state.set_enabled(capability_id, enable)
+    return {"capability_id": capability_id, "enabled": enable}
 
 
 async def apply_enable_disable(
-    assembly: AssemblyInput,
     runtime: RuntimeAssembly | None,
     capability_id: str,
     enable: bool,
-    result: dict[str, object],
 ) -> dict[str, object]:
-    """启用集合写定后按需增量装配；§3.2.1 下一轮生效。"""
+    """写定后按需增量装配；§3.2.1 下一轮生效（不做装配侧撤销，见模块头边界）。"""
     summary: dict[str, object] = {}
     if runtime is not None:
         apply = runtime.apply_enabled if enable else runtime.apply_disabled
@@ -306,9 +258,6 @@ async def apply_enable_disable(
     return {
         "capability_id": capability_id,
         "enabled": enable,
-        "enabled_capability_ids": result.get("enabled_capability_ids", []),
-        "pref_version": result.get("pref_version", 0),
-        "converged_invalid_ids": result.get("converged_invalid_ids", []),
         "assembly": summary,
         "effective": "next_round",
     }

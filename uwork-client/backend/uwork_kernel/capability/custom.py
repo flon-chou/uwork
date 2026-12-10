@@ -31,6 +31,7 @@ from uwork_kernel.capability.staging import (
     CustomCapabilityError,
     stage_custom_archive,
 )
+from uwork_kernel.capability.state import INSTALL_DEFAULT, CapabilityStateStore
 
 __all__ = [  # 再导出（域错误面单一入口，消费方不直连 staging）
     "CAPABILITY_CONFIRM_REQUIRED", "CAPABILITY_CUSTOM_INVALID",
@@ -67,12 +68,14 @@ class CustomCapabilityManager:
 
     def __init__(self, installer: CapabilityInstaller, *,
                  org_policy_fetch: OrgPolicyFetch | None = None,
-                 signing_secret: bytes = b"") -> None:
+                 signing_secret: bytes = b"",
+                 state: CapabilityStateStore | None = None) -> None:
         if installer.scope != "account":
             raise ValueError("自定义能力为账号级（§3.12）：installer 须 scope=account")
         self.installer = installer
         self._org_policy_fetch = org_policy_fetch
         self._signing_secret = signing_secret
+        self._state = state
         self._guard = InstallerGuard()
 
     # —— 产品接口 ——
@@ -106,6 +109,7 @@ class CustomCapabilityManager:
             next_version=self._next_version)
         prior_versions = self._snapshot_versions(cid)  # 编辑前快照（目录切换不丢史）
         signature = self._self_sign(archive)
+        initialized: list[str] = [cid]
         try:
             if kind == "plugin":
                 result = PluginInstaller(self.installer).install_plugin(
@@ -114,6 +118,8 @@ class CustomCapabilityManager:
                 row = self._row(cid)
                 directory = str(self.installer.base_dir / str(row["directory"])) \
                     if row is not None else ""
+                # 插件父与子各自本机状态行：新增子项首次初始化（§3.11.1）
+                initialized.extend(action.capability_id for action in result.components)
             else:
                 install_result = self.installer.install(
                     archive, cid, origin, origin_ref="未验证发布者"
@@ -121,6 +127,8 @@ class CustomCapabilityManager:
                 version, directory = install_result.version, install_result.directory
         except InstallError as exc:
             raise CustomCapabilityError(exc.code, exc.message) from exc
+        if self._state is not None:  # 安装成功才初始化；幂等插入不覆盖既有显式停用
+            self._state.initialize_many(initialized, source=INSTALL_DEFAULT)
         if method == "import":  # 自签值随目录清单留存（§3.12.3 自签口径）
             self._stamp_signature(directory, signature)
         self._restore_versions(directory, prior_versions)

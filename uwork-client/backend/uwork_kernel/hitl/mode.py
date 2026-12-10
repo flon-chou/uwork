@@ -30,6 +30,15 @@ PERMISSION_MODE_FAILED = "CHAT_PERMISSION_MODE_FAILED"
 CONFLICT_MESSAGE = "轮次运行中，暂不能切换权限模式，轮次结束后再试"
 
 
+class PermissionModeApplyError(RuntimeError):
+    """新会话权限落档失败（显式错误面；不得吞掉后按假定档位派发）。"""
+
+    def __init__(self, code: str, status_code: int, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.status_code = status_code
+
+
 @dataclass(frozen=True)
 class PermissionModeResult:
     """五态产品语义（model_switch 同族）：ok/invalid/not_found/unbound/conflict/failed。"""
@@ -50,16 +59,27 @@ async def apply_new_session_mode(
 ) -> None:
     """新会话落档（官方创建接口不收该字段，创建后补 PATCH）。
 
-    best-effort：落档失败不阻断发送（官方缺省 default=每次询问，落在安全侧），
-    实际档位以快照回显为准。值域校验复用本模块单点。
+    落档成功后才允许继续派发；失败显式抛出既有权限档错误码，不以官方缺省档冒充
+    用户选择（§8.4）。
     """
     resolved = mode if mode is not None else DEFAULT_SEND_PERMISSION_MODE
     if not validate_ui_mode(resolved):
-        return
+        raise PermissionModeApplyError(
+            PERMISSION_MODE_INVALID, 422,
+            f"权限档无效：{resolved}（值域 {'/'.join(UI_PERMISSION_MODES)}）",
+        )
     try:
         await official.update_session_permission(agent_id, session_id, resolved)
-    except Exception:
-        return
+    except OfficialClientError as exc:
+        code = PERMISSION_MODE_CONFLICT if exc.status_code == 409 else PERMISSION_MODE_FAILED
+        raise PermissionModeApplyError(
+            code, 409 if exc.status_code == 409 else 502,
+            CONFLICT_MESSAGE if exc.status_code == 409 else f"权限档落档失败：{exc}",
+        ) from exc
+    except Exception as exc:
+        raise PermissionModeApplyError(
+            PERMISSION_MODE_FAILED, 502, f"权限档落档失败：{exc}"
+        ) from exc
 
 
 class PermissionModeService:

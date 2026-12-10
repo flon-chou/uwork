@@ -6,7 +6,7 @@ import type { MonitorRound } from "../../../../shared/chat-capabilities";
 
 const round = (overrides: Partial<MonitorRound["monitor"]> = {}): MonitorRound => ({
   session_id: "s-1", reply_id: "r-1", local_version: 3, run_state: "terminal",
-  worked_ms: 0, segment_started_at: null, stop_reason: null,
+  worked_ms: 0, segment_started_at: null, terminal_at: null, stop_reason: null,
   monitor: {
     schema_version: 1,
     capability_references: [{

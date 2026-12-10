@@ -45,7 +45,8 @@ export const PERMISSION_MODE_OPTIONS: readonly PermissionModeOption[] = [
 const BYPASS_ACK_KEY = "uwork.permissionMode.bypassAcknowledged";
 
 export interface PermissionModePickerProps {
-  value: PermissionMode;
+  /** null＝官方快照未回显真实档位；不得回落 accept_edits 假装。 */
+  value: PermissionMode | null;
   onChange: (mode: PermissionMode) => void;
   /** 轮次运行中/等待确认：置灰不发请求（提示「轮次结束后可切换」）。 */
   disabled?: boolean;
@@ -58,8 +59,7 @@ export function PermissionModePicker({ value, onChange, disabled = false }: Perm
     () => window.localStorage.getItem(BYPASS_ACK_KEY) === "1",
   );
   const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const current = PERMISSION_MODE_OPTIONS.find((option) => option.mode === value)
-    ?? PERMISSION_MODE_OPTIONS[1];
+  const current = PERMISSION_MODE_OPTIONS.find((option) => option.mode === value) ?? null;
 
   const choose = (mode: PermissionMode) => {
     setOpen(false);
@@ -134,15 +134,15 @@ export function PermissionModePicker({ value, onChange, disabled = false }: Perm
           ref={triggerRef}
           size="small"
           type="text"
-          className={`uw-model-trigger uw-permission-trigger${current.danger === true ? " is-danger" : ""}`}
+          className={`uw-model-trigger uw-permission-trigger${current?.danger === true ? " is-danger" : ""}`}
           aria-label="权限模式"
           aria-haspopup="listbox"
           aria-expanded={open}
           disabled={disabled}
           title={disabled ? "轮次结束后可切换" : undefined}
         >
-          {current.icon}
-          {current.title}
+          {current?.icon ?? <QuestionCircleOutlined />}
+          {current?.title ?? "档位未知"}
           <IconChevronDown className="uw-model-trigger-caret" />
         </Button>
       </Popover>

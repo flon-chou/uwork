@@ -142,11 +142,29 @@ function toBlock(raw: SafeHistoryBlock): ChatBlock {
       const questions = Array.isArray(raw.questions)
         ? (raw.questions as AskQuestion[])
         : [];
+      const rawState = str(raw.state);
+      const state = rawState === "answered" ? "answered"
+        : rawState === "error" || rawState === "denied" || rawState === "interrupted"
+          ? rawState : "pending";
+      const answers = Array.isArray(raw.answers)
+        ? raw.answers.flatMap((item) => {
+          if (typeof item !== "object" || item === null) return [];
+          const record = item as Record<string, unknown>;
+          if (typeof record.question !== "string" || record.question === "") return [];
+          return [{
+            question: record.question,
+            selected: Array.isArray(record.selected)
+              ? record.selected.filter((label): label is string => typeof label === "string") : [],
+            other: typeof record.other === "string" && record.other !== "" ? record.other : null,
+          }];
+        })
+        : [];
       return {
         type: "ask", id,
         tool_call_id: str(raw.tool_call_id) || id,
         questions,
-        state: str(raw.state) === "answered" ? "answered" : "pending",
+        state,
+        ...(answers.length > 0 ? { answers } : {}),
       };
     }
     case "capability":

@@ -10,6 +10,7 @@ import json
 import sqlite3
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -21,6 +22,7 @@ from agentscope.state import AgentState
 from agentscope.tool import ToolResponse
 
 from tests.support.schema import create_platform_schema
+from uwork_kernel.capability.acting import normalized_tool_arguments
 from uwork_kernel.capability.assembly import AssemblyInput
 from uwork_kernel.capability.references import (
     CapabilityPart,
@@ -92,24 +94,19 @@ def _plugin(
 
 
 def _directory(
-    tmp_path: Path, enabled: list[str], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, disabled: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> ReferenceDirectory:
+    """引用目录（启停取本机状态表；``disabled`` 之外无行＝启用）。"""
     data_root = tmp_path / "data"
     account = tmp_path / "account"
     account.mkdir(parents=True)
     monkeypatch.setenv("UWORK_DATA_ROOT", str(data_root))
     init_databases(account)
-    with sqlite3.connect(account / "platform.db") as conn:
-        conn.execute(
-            "INSERT INTO system_preference_cache (account_id, payload_json,"
-            " pref_version, fetched_at)"
-            " VALUES (?, ?, 1, '2026-12-04T00:00:00+00:00')",
-            (account.name, json.dumps({"capability": {"enabled_capability_ids": enabled}})),
-        )
-        conn.commit()
+    assembly = AssemblyInput(data_root, account)
+    for cid in disabled:
+        assembly.state.set_enabled(cid, False)
     return ReferenceDirectory(
-        AssemblyInput(data_root, account),
-        pref_get=lambda token: {"enabled_capability_ids": enabled},
+        assembly,
         org_fetch=lambda token: {},
         token=lambda: "",
         secrets=lambda ref: "configured",
@@ -135,9 +132,7 @@ def test_parts_validation_rejects_mismatch_and_duplicates() -> None:
 def test_reference_directory_covers_three_kinds_and_plugin_components(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    directory = _directory(
-        tmp_path, ["aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc", "dddddddddddd"], monkeypatch
-    )
+    directory = _directory(tmp_path, [], monkeypatch)
     root = directory.assembly.data_root
     _skill(root, "aaaaaaaaaaaa")
     _connector(root, "bbbbbbbbbbbb")
@@ -182,17 +177,18 @@ def test_reference_directory_covers_three_kinds_and_plugin_components(
         ],
         [],
     )
-    entries = directory.resolve(
-        {"aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc", "dddddddddddd"}, {}
-    )
+    entries = directory.resolve({})
     assert entries["aaaaaaaaaaaa"].view["selectable"] is True
     assert entries["bbbbbbbbbbbb"].view["selectable"] is True
     assert entries["cccccccccccc"].view["selectable"] is True
     assert entries["cccccccccccc"].components == ["aaaaaaaaaaaa"]
-    # 缺件插件不得标可选；停用技能 likewise。
+    # 缺件插件不得标可选。
     assert entries["dddddddddddd"].view["selectable"] is False
-    disabled = directory.resolve({"bbbbbbbbbbbb", "cccccccccccc", "dddddddddddd"}, {})
-    assert disabled["aaaaaaaaaaaa"].view["selectable"] is False
+    # 停用项在内核响应层隐藏：候选响应根本不含该项，插件随之缺组件不可选。
+    directory.assembly.state.set_enabled("aaaaaaaaaaaa", False)
+    hidden = directory.resolve({})
+    assert "aaaaaaaaaaaa" not in hidden
+    assert hidden["cccccccccccc"].view["selectable"] is False
 
 
 class _Spaces:
@@ -364,15 +360,14 @@ def test_send_rejects_unavailable_reference_before_official(
     from uwork_kernel.connector.secrets import ConnectorSecretError
     from uwork_kernel.dispatch.send import SendCommand
 
-    enabled = ["aaaaaaaaaaaa", "bbbbbbbbbbbb"]
-    directory = _directory(tmp_path, enabled, monkeypatch)
+    directory = _directory(tmp_path, [], monkeypatch)
     root = directory.assembly.data_root
     _skill(root, "aaaaaaaaaaaa")
     _install_row(root / "install.db", "aaaaaaaaaaaa", "skill")
     _connector(root, "bbbbbbbbbbbb")
     _install_row(root / "install.db", "bbbbbbbbbbbb", "connector")
     if state == "disabled":
-        directory.pref_get = lambda token: {"enabled_capability_ids": ["bbbbbbbbbbbb"]}
+        directory.assembly.state.set_enabled("aaaaaaaaaaaa", False)
     if state == "no_auth":
         (root / "capabilities" / "connectors" / "bbbbbbbbbbbb" / "connector.json").write_text(
             json.dumps(
@@ -472,7 +467,7 @@ def _round_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply_id: str) -
     from agentscope.app.message_bus import InMemoryMessageBus
     from agentscope.workspace import LocalWorkspace
 
-    directory = _directory(tmp_path, ["aaaaaaaaaaaa", "bbbbbbbbbbbb"], monkeypatch)
+    directory = _directory(tmp_path, [], monkeypatch)
     root = directory.assembly.data_root
     _skill(root, "aaaaaaaaaaaa")
     _install_row(root / "install.db", "aaaaaaaaaaaa", "skill")
@@ -593,7 +588,7 @@ def test_resume_pins_version_and_allows_deny_after_disable(
     env = _round_env(tmp_path, monkeypatch, "r-1")
     asyncio.run(_run_round(env))
     # S-3：能力中途停用后，续接（含拒绝决定）不得被装配硬门阻断。
-    env["directory"].pref_get = lambda token: {"enabled_capability_ids": []}
+    env["directory"].assembly.state.set_enabled("aaaaaaaaaaaa", False)
     asyncio.run(
         _consume(
             env["mw"].on_reply(
@@ -604,7 +599,7 @@ def test_resume_pins_version_and_allows_deny_after_disable(
         )
     )
     # 版本/digest 钉扎：实体变化后续接装配显式失败。
-    env["directory"].pref_get = lambda token: {"enabled_capability_ids": ["aaaaaaaaaaaa"]}
+    env["directory"].assembly.state.set_enabled("aaaaaaaaaaaa", True)
     skill_md = (
         env["directory"].assembly.data_root
         / "capabilities"
@@ -659,6 +654,51 @@ def test_unrelated_broken_connector_does_not_block_referenced_round(
     monitor = json.loads(env["store"].get(env["mw"].reply_id).monitor_json)
     assert [c["capability_id"] for c in monitor["capabilities"]] == ["aaaaaaaaaaaa"]
     assert monitor["capabilities"][0]["assembly"] == "loaded"
+
+
+def test_on_acting_public_normalization_repairs_raw_input_for_observation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """官方公开 Toolkit schema + json_repair 可取规范化参数，仅供观测不改执行参数。"""
+    from agentscope.message import ToolCallBlock
+    from agentscope.tool import Glob, Toolkit
+
+    agent = SimpleNamespace(toolkit=Toolkit(tools=[Glob()]), state=AgentState(session_id="s-1"))
+    call = ToolCallBlock(id="g1", name="Glob", input='{"pattern": "*.md"')
+
+    arguments = asyncio.run(normalized_tool_arguments(agent, call))
+
+    assert arguments == {"pattern": "*.md", "offset": 0}  # 官方 schema 默认值
+
+
+def test_on_acting_unparseable_input_never_blocks_official_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """规范化不可得时记录覆盖缺口，但官方 next_handler 仍执行（不否决官方修复结果）。"""
+    from agentscope.message import ToolCallBlock
+
+    env = _round_env(tmp_path, monkeypatch, "r-1")
+    env["mw"].reply_id = "r-1"
+    call = ToolCallBlock(id="g1", name="Glob", input="{not-json")
+    called = {"value": False}
+
+    async def _result(**_kwargs: Any) -> Any:
+        called["value"] = True
+        yield ToolResponse(content=[TextBlock(text="ok")])
+
+    async def drive() -> None:
+        async for _ in env["mw"].on_acting(_AgentShell(env), {"tool_call": call}, _result):
+            pass
+
+    asyncio.run(drive())
+
+    assert called["value"] is True
+    monitor = json.loads(env["store"].get("r-1").monitor_json)
+    assert any(
+        item.get("tool_call_id") == "g1"
+        and "不可安全解析" in str(item.get("reason"))
+        for item in monitor["coverage"]
+    )
 
 
 def test_relative_write_overwrite_recorded_as_modify(
@@ -924,3 +964,39 @@ def test_resume_reconnect_failure_fail_closed_deny_reachable(
     assert cap["assembly"] == "failed"
     assert cap["calls"][0]["state"] == "denied"
     assert cap["calls"][0]["executed"] is False
+
+
+def test_new_round_default_face_excludes_disabled_without_references(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§3.19.3：无显式引用时默认面仍按本机启停过滤（官方种子复活副本不进本轮可发现面）。"""
+    import shutil
+
+    from agentscope.tool import Toolkit
+
+    env = _round_env(tmp_path, monkeypatch, "r-1")
+    directory = env["directory"]
+    install_dir = directory.assembly.data_root / "capabilities" / "skills" / "aaaaaaaaaaaa"
+    seeded = Path(env["ws"].workdir) / "skills" / "default" / "same"
+    seeded.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(install_dir, seeded, dirs_exist_ok=True)
+    from agentscope.skill import LocalSkillLoader
+
+    seeded_skills = asyncio.run(LocalSkillLoader(str(seeded)).list_skills())
+    assert [s.name for s in seeded_skills] == ["same"]
+
+    def shell_with_defaults() -> Any:
+        shell = _AgentShell(env)
+        shell.toolkit = Toolkit(skills_or_loaders=seeded_skills)
+        return shell
+
+    # 无停用项：不重建 Toolkit（默认面不变）
+    shell = shell_with_defaults()
+    asyncio.run(env["mw"]._assemble(shell, resume=False))
+    assert shell.toolkit.tool_groups[0].skills_or_loaders == seeded_skills
+
+    # 停用后：新轮可发现面不含该项
+    directory.assembly.state.set_enabled("aaaaaaaaaaaa", False)
+    shell = shell_with_defaults()
+    asyncio.run(env["mw"]._assemble(shell, resume=False))
+    assert shell.toolkit.tool_groups[0].skills_or_loaders == []

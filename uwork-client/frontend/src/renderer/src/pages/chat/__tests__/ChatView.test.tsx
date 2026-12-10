@@ -58,17 +58,18 @@ describe("ChatView", () => {
     expect(screen.getByText("正文")).toBeInTheDocument();
   });
 
-  it("活跃且无可见块时渲染三点脉冲；出现内容块后消失", () => {
+  it("活跃且无可见块时在内容外出中性「处理中」指示；出现内容块后按真实事实切换", () => {
     const { rerender } = render(<MemoryRouter><ChatView messages={[{
       id: "a-1", status: "loading", message: assistant([], "draft"),
     }]} /></MemoryRouter>);
-    expect(screen.getByRole("status", { name: "正在生成回复" })).toBeInTheDocument();
+    expect(document.querySelector(".uw-chat-activity")?.textContent).toContain("处理中");
+    expect(document.querySelector(".uw-chat-assistant-blocks .uw-chat-activity")).toBeNull();
     rerender(<MemoryRouter><ChatView messages={[{
       id: "a-1", status: "updating", message: assistant([
         { type: "text", id: "b1", markdown: "正文", stream_state: "streaming" },
       ], "running"),
     }]} /></MemoryRouter>);
-    expect(screen.queryByRole("status", { name: "正在生成回复" })).toBeNull();
+    expect(document.querySelector(".uw-chat-activity")?.textContent).toContain("正在生成回答");
   });
 
   it("用户消息操作行显示时间戳，且仅最新一条可重新编辑", () => {
@@ -350,7 +351,7 @@ describe("执行链分段与折叠（七轮反馈）", () => {
     expect(screen.getByText(/失败 1/)).toBeInTheDocument();
   });
 
-  it("忙态不出链级头、链体恒展开，末位出「正在思考…」状态行", () => {
+  it("忙态不出链级头、链体恒展开；活动指示在内容外下方", () => {
     render(<MemoryRouter><ChatView messages={[{
       id: "a-1", status: "updating", message: assistant([
         { type: "thinking", id: "b2", text: "想一想", stream_state: "streaming" },
@@ -358,7 +359,10 @@ describe("执行链分段与折叠（七轮反馈）", () => {
       ], "running"),
     }]} /></MemoryRouter>);
     expect(screen.queryByRole("button", { name: /已完成|已失败|已中断|已停止/ })).toBeNull();
-    expect(screen.getByRole("status", { name: "正在思考" })).toBeInTheDocument();
+    // 指示在 Bubble 内容之外（footer 槽），内容内不再出固定状态行
+    expect(document.querySelector(".uw-chat-assistant-blocks .uw-chat-activity")).toBeNull();
+    expect(document.querySelector(".uw-chat-assistant-footer .uw-chat-activity")?.textContent)
+      .toContain("正在执行工具");
     // 忙态末组默认展开（组头在位，行可见）
     expect(screen.getByRole("button", { name: /处理中/ })).toBeInTheDocument();
     expect(screen.getByText("读取")).toBeInTheDocument();

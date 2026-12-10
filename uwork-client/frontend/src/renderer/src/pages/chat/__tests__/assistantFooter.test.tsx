@@ -1,0 +1,175 @@
+/** 全 LLM 消息 footer 与系统结束说明（W7a/W7b/W9；设计 §11.17.8、client-ui §5）。 */
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { AssistantFooter, AssistantMessageView } from "../blocks/Blocks";
+import type { ChatItem } from "../model";
+
+const item = (overrides: Partial<ChatItem> = {}): ChatItem => ({
+  key: "reply:r-1",
+  role: "assistant",
+  message_id: "r-1",
+  reply_id: "r-1",
+  lifecycle: "error",
+  terminal: { finished_reason: "error", stop_reason: "CHAT_DISPATCH_ORPHANED" },
+  blocks: [],
+  transport: "connected",
+  ...overrides,
+});
+
+describe("系统结束说明（W7a）", () => {
+  it("失败且无模型正文：显式标注系统结束说明，给原因与真实结束时间", () => {
+    render(<AssistantMessageView item={item()} extras={{ lifecycle: "error", terminalAt: "2026-12-08T02:03:04+00:00" }} />);
+    const notice = document.querySelector("[data-system-end]");
+    expect(notice).not.toBeNull();
+    expect(notice?.textContent).toContain("系统结束说明");
+    expect(notice?.textContent).toContain("本轮已丢失，请重试。");
+    expect(notice?.textContent).toMatch(/结束于 \d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
+  });
+
+  it("终态缺记录：不猜时间，明示未记录", () => {
+    render(<AssistantMessageView item={item()} extras={{ lifecycle: "error", terminalAt: null }} />);
+    expect(document.querySelector("[data-system-end]")?.textContent).toContain("结束时间未记录");
+  });
+
+  it("有模型最终正文：不产出系统结束说明，且不隐藏已有输出", () => {
+    render(<AssistantMessageView item={item({
+      lifecycle: "error",
+      blocks: [{ type: "text", id: "b1", markdown: "我已完成前半部分", stream_state: "done" }],
+    })} extras={{ lifecycle: "error", terminalAt: "2026-12-08T02:03:04+00:00" }} />);
+    expect(document.querySelector("[data-system-end]")).toBeNull();
+    expect(screen.getByText("我已完成前半部分")).toBeInTheDocument();
+  });
+
+  it("进行中不产出系统结束说明", () => {
+    render(<AssistantMessageView item={item({ lifecycle: "running", terminal: undefined })} />);
+    expect(document.querySelector("[data-system-end]")).toBeNull();
+  });
+});
+
+describe("全 LLM 消息 footer（W7b）", () => {
+  it("失败终态在 footer 给「重试」「编辑后重发」，内容内不再出操作按钮", async () => {
+    const onRetry = vi.fn();
+    const onEdit = vi.fn();
+    render(<AssistantFooter item={item()} terminalActions={{ retryable: true, onRetry, onEdit }} />);
+    await userEvent.click(screen.getByRole("button", { name: "重试" }));
+    await userEvent.click(screen.getByRole("button", { name: "编辑后重发" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(onEdit).toHaveBeenCalledTimes(1);
+  });
+
+  it("成功终态同样有复制与真实结束时间", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    render(<AssistantFooter item={item({
+      lifecycle: "completed",
+      terminal: { finished_reason: "completed" },
+      blocks: [{ type: "text", id: "b1", markdown: "已完成", stream_state: "done" }],
+    })} extras={{ lifecycle: "completed", terminalAt: "2026-12-08T02:03:04+00:00" }} />);
+    await userEvent.click(screen.getByRole("button", { name: "复制回复" }));
+    expect(writeText).toHaveBeenCalledWith("已完成");
+    expect(screen.getByText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)).toBeInTheDocument();
+  });
+
+  it("无模型正文时不提供复制（不复制思考/工具参数/系统说明）", () => {
+    render(<AssistantFooter item={item({
+      lifecycle: "completed",
+      terminal: { finished_reason: "completed" },
+      blocks: [{ type: "thinking", id: "t1", text: "内部思考", stream_state: "done" }],
+    })} extras={{ lifecycle: "completed", terminalAt: "2026-12-08T02:03:04+00:00" }} />);
+    expect(screen.queryByRole("button", { name: "复制回复" })).toBeNull();
+  });
+
+  it("等待/运行态不显示结束时间", () => {
+    render(<AssistantFooter item={item({ lifecycle: "awaiting_external_result", terminal: undefined })} />);
+    expect(screen.queryByText(/结束时间未记录/)).toBeNull();
+    expect(document.querySelector(".uw-chat-end-time")).toBeNull();
+  });
+
+  it("unknown 发送只给「核对」；准入未知只给「重新核对」", async () => {
+    const onReconcile = vi.fn();
+    const { rerender } = render(<AssistantFooter
+      item={item({ terminal: { finished_reason: "error", stop_reason: "CHAT_RESULT_UNKNOWN" } })}
+      terminalActions={{ retryable: false, onReconcile }}
+    />);
+    expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "核对" }));
+    expect(onReconcile).toHaveBeenCalledTimes(1);
+
+    const onRecheck = vi.fn();
+    rerender(<AssistantFooter
+      item={item({ terminal: { finished_reason: "admission_unknown", stop_reason: "CHAT_ADMISSION_UNKNOWN" } })}
+      terminalActions={{ retryable: false, onRecheck }}
+    />);
+    expect(screen.queryByRole("button", { name: "编辑后重发" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "重新核对" }));
+    expect(onRecheck).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("消息外活动指示（W9）", () => {
+  it("排队/准备/思考阶段文案随真实事实切换", () => {
+    const { rerender } = render(<AssistantFooter
+      item={item({ lifecycle: "running", terminal: undefined, transport: "connected" })}
+      extras={{ lifecycle: "running", pendingStage: "queued" }}
+    />);
+    expect(screen.getByRole("status").textContent).toContain("排队中");
+    rerender(<AssistantFooter
+      item={item({ lifecycle: "running", terminal: undefined, transport: "connected" })}
+      extras={{ lifecycle: "running", pendingStage: "preparing" }}
+    />);
+    expect(screen.getByRole("status").textContent).toContain("准备工具与连接器");
+    rerender(<AssistantFooter
+      item={item({ lifecycle: "running", terminal: undefined, transport: "connected" })}
+      extras={{ lifecycle: "running", pendingStage: "thinking" }}
+    />);
+    expect(screen.getByRole("status").textContent).toContain("思考中");
+  });
+
+  it("工具/正文/思考按真实块事实切换；无事实为中性「处理中」", () => {
+    const running = (blocks: ChatItem["blocks"]): ChatItem =>
+      item({ lifecycle: "running", terminal: undefined, blocks });
+    const { rerender } = render(<AssistantFooter item={running([
+      { type: "tool", id: "t1", tool_call_id: "t1", title: "读取", summary: "", state: "running" },
+    ])} />);
+    expect(screen.getByRole("status").textContent).toContain("正在执行工具");
+    rerender(<AssistantFooter item={running([
+      { type: "text", id: "b1", markdown: "生成", stream_state: "streaming" },
+    ])} />);
+    expect(screen.getByRole("status").textContent).toContain("正在生成回答");
+    rerender(<AssistantFooter item={running([
+      { type: "thinking", id: "k1", text: "想", stream_state: "streaming" },
+    ])} />);
+    expect(screen.getByRole("status").textContent).toContain("正在思考");
+    rerender(<AssistantFooter item={running([])} />);
+    expect(screen.getByRole("status").textContent).toContain("处理中");
+  });
+
+  it("等待为静态圆点；断线如实显示；终态移除指示", () => {
+    const { rerender } = render(<AssistantFooter
+      item={item({ lifecycle: "awaiting_permission", terminal: undefined })}
+    />);
+    expect(screen.getByRole("status").textContent).toContain("等待工具确认");
+    expect(document.querySelector(".uw-chat-activity .uw-chat-turn-dot.is-muted")).not.toBeNull();
+
+    rerender(<AssistantFooter
+      item={item({ lifecycle: "running", terminal: undefined, transport: "offline" })}
+    />);
+    expect(screen.getByRole("status").textContent).toContain("连接已断开");
+
+    rerender(<AssistantFooter item={item()} />);
+    expect(document.querySelector(".uw-chat-activity")).toBeNull();
+  });
+
+  it("指示在内容外下方且与正文间距 12px（chat.css 契约）", () => {
+    render(<AssistantFooter item={item({ lifecycle: "running", terminal: undefined })} />);
+    const footer = document.querySelector(".uw-chat-assistant-footer");
+    expect(footer).not.toBeNull();
+    expect(footer?.closest(".uw-chat-assistant-blocks")).toBeNull(); // 不在消息内容内
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const css = require("node:fs").readFileSync(`${process.cwd()}/src/renderer/src/pages/chat.css`, "utf8") as string;
+    expect(css).toMatch(/\.uw-chat-assistant-footer\s*\{[^}]*margin-top:\s*var\(--uw-space-3\)/s);
+    expect(css).toMatch(/\.uw-chat-activity\s*\{[^}]*color:\s*var\(--uw-text-secondary\)/s);
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[^}]*\.uw-chat-turn-dot\.is-running\s*\{\s*animation:\s*none/s);
+  });
+});

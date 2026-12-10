@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from pathlib import Path
 from typing import Any
 
@@ -33,12 +32,11 @@ from uwork_kernel.assembly.middlewares import (
 from uwork_kernel.assembly.wiring import register_capability_routers
 from uwork_kernel.attachment.policy import build_attachment_assembly
 from uwork_kernel.capability.assembly import (
-    AssemblyError,
     AssemblyInput,
     LiveSeedList,
     RuntimeAssembly,
 )
-from uwork_kernel.capability.prefs import pref_defaults
+from uwork_kernel.capability.org import org_default
 from uwork_kernel.capability.references import build_reference_directory
 from uwork_kernel.capability.round import build_capability_round_factory
 from uwork_kernel.connector.launcher import build_indirection
@@ -96,7 +94,6 @@ from uwork_kernel.turn.store import PendingReplyStore
 from uwork_kernel.turn.timing import build_round_timing_factory
 
 BOOTSTRAP_DIR = "bootstrap"
-_LOGGER = logging.getLogger("uwork_kernel.assembly.app")
 
 def build_app(
     data_root: Path,
@@ -201,16 +198,14 @@ def build_app(
     custom_store: CustomModelStore | None = None
     references = None
     capability_round_factory = None
-    pref_get, pref_put, org_fetch = pref_defaults(server_url)
+    org_fetch = org_default(server_url)
     if account_id is not None:
         account_dir = runtime_paths.account_dir(account_id)
         init_databases(account_dir)
         assembly_input = AssemblyInput(data_root, account_dir)
-        try:  # 装配前校验接入生产：失效 ID 记警告不全局抛错（启用/卸载面收敛，US-CLI-39）
-            seeded = assembly_input.build_or_raise()
-        except AssemblyError as exc:
-            _LOGGER.warning("装配前校验未通过，按已装交集播种：%s", exc.message)
-            seeded = assembly_input.build()
+        # 首次发现已安装能力幂等初始化（仅无行时插 enabled=1；不覆盖既有显式停用）
+        assembly_input.initialize_installed()
+        seeded = assembly_input.build()
         skill_paths = LiveSeedList(str(d) for d in seeded)
         secrets_store = ConnectorSecretStore()  # C2：主进程推送的内存副本（不落盘）
         spawn_tokens, launcher = build_indirection(  # §3.18 stdio spawn-env 间接层
@@ -386,7 +381,7 @@ def build_app(
             assembly_input=assembly_input, runtime_assembly=runtime_assembly,
             connectors=connectors, secrets_store=secrets_store, launcher=launcher,
             spawn_tokens=spawn_tokens, server_url=server_url, secret=secret,
-            auth_state=auth_state, pref_get=pref_get, pref_put=pref_put, org_fetch=org_fetch)
+            auth_state=auth_state, org_fetch=org_fetch)
     return app
 
 # 进程入口拆分至 cli.py（GUARDRAIL-16 拆文件）；`python -m uwork_kernel.assembly.app` 不变。

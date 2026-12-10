@@ -14,6 +14,7 @@ PLATFORM_TABLES = {
     "business_space_member",
     "business_capability_install",
     "business_capability_install_operation",
+    "business_capability_state",
     "business_expert_install",
     "business_custom_model",
     "business_chat_dispatch",

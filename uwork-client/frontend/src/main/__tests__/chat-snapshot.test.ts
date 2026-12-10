@@ -86,6 +86,19 @@ describe("snapshot 安全投影", () => {
     });
   });
 
+  it("current_round 同样经白名单投影，畸形即丢弃而非原样透传（S6）", () => {
+    const safe = projectSnapshotForRenderer({
+      ...RAW_SNAPSHOT,
+      current_round: {
+        // 缺 session_id / local_version：projectMonitorRound 返回 null。
+        reply_id: "m-assistant-1",
+        monitor: { secret_tool_input: "RAW SECRET" },
+      },
+    });
+    expect(safe.current_round).toBeNull();
+    expect(JSON.stringify(safe)).not.toContain("RAW SECRET");
+  });
+
   it("畸形 latest_round 丢弃而非透传（与 rounds 丢弃口径一致）", () => {
     const safe = projectSnapshotForRenderer({
       ...RAW_SNAPSHOT,
@@ -267,6 +280,32 @@ describe("AskUser ask 块投影（五轮反馈）", () => {
     expect(safe.messages![0].blocks[0]).toMatchObject({
       type: "ask", tool_call_id: "t9", state: "answered",
     });
+  });
+
+  it("只有 success 标已回答；error/denied/interrupted 保真且安全答案入回执", () => {
+    for (const [state, expected] of [
+      ["error", "error"], ["denied", "denied"], ["interrupted", "interrupted"],
+    ] as const) {
+      const safe = projectSnapshotForRenderer({
+        ...RAW_SNAPSHOT,
+        messages: [{
+          id: "m-ask", role: "assistant",
+          content: [
+            { type: "tool_call", id: "t9", name: "AskUser", input: ASK_INPUT, state: "finished" },
+            {
+              type: "tool_result", id: "t9", name: "AskUser", output: "x", state,
+              metadata: { answers: [{ question: "选哪个方案？", selected: [], other: "原始", secret: "drop" }] },
+            },
+          ],
+        }],
+      });
+      const block = safe.messages![0].blocks[0];
+      expect(block).toMatchObject({
+        type: "ask", state: expected,
+        answers: [{ question: "选哪个方案？", selected: [], other: "原始" }],
+      });
+      expect(JSON.stringify(block)).not.toContain("secret");
+    }
   });
 
   it("submitted 非 AskUser 仍是 tool 块（running），不误判 ask", () => {

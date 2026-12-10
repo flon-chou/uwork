@@ -3,14 +3,15 @@
 - 执行链按段聚合（2026-12-02 七轮反馈，deriveRounds）：连续 thinking/tool 游程＝过程组
   （组头＝状态词＋计数副串、组内「深度思考」行），叙事夹间常显，链级头仅终态在位；
   不再使用 Think/ThoughtChain；
-- 终态提示＝气泡内弱化文字（TerminalBlock/notice），不用 Alert/顶部横幅；
-- 用户消息操作仅复制/重新编辑（icon 按钮，hover/焦点显现）；LLM 回复不渲染操作按钮、
-  不渲染「消耗明细」链接（红线）；
+- 结束说明＝气泡内弱化文字：仅在轮真实终止且没有模型最终正文时给出，并明确标注
+  「系统结束说明」，不冒充模型回复、不隐藏已有输出、不追加模型调用；
+- 活动指示与操作/结束时间统一置内容外下方（AssistantFooter，W7b/W9）；
+- 用户消息操作仅复制/重新编辑（icon 按钮，hover/焦点显现）；
 - 助手 text 块经 XMarkdown 渲染，安全配置（escapeRawHtml/链接门/图片屏蔽）统一来自 markdownConfig（Task 13）；
   用户正文例外＝纯文本（七轮反馈 R5），不走 markdown。
 */
 
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Bubble } from "@ant-design/x";
 import { Button, Modal, Typography } from "antd";
 import { CopyOutlined, EditOutlined } from "@ant-design/icons";
@@ -18,13 +19,19 @@ import { XMarkdown } from "@ant-design/x-markdown";
 import { markdownConfig, markdownStreaming } from "../markdownConfig";
 import { providerErrorSuggestion, providerErrorTitle, terminalUserText } from "../model";
 import type { ProviderError } from "../../../../../shared/chat-capabilities";
-import type { ChatBlock, ChatItem, TerminalBlock, UserMessageAction } from "../model";
+import type { ChatBlock, ChatItem, UserMessageAction } from "../model";
 import { deriveRounds } from "../UWorkChatProvider";
 import { groupStatusOf, HitlReceipt, ProcessGroup, TurnHeader } from "./ProcessBlocks";
+import { hasFailingStep } from "./stepRows";
 import { MessageAttachmentList } from "../AttachmentList";
 import type { MessageAttachmentActions } from "../AttachmentList";
 import type { AttachmentView } from "../../../api";
 import { CapabilityChip } from "../../../components/CapabilityChip";
+import { EditGateContext, isTerminalLifecycle } from "./chatGate";
+import { AssistantFooter, modelBodyTextOf, runningOf, systemEndOf } from "./AssistantFooter";
+import type { AssistantExtras } from "./AssistantFooter";
+export { AssistantFooter };
+export type { AssistantExtras };
 
 /** 领域进行中生命周期（决定折叠组默认展开）。 */
 export interface TerminalActions {
@@ -36,45 +43,6 @@ export interface TerminalActions {
   /** 准入未知：重查云端轮状态后按真实状态刷新，不重发决定（§11.17.8）。 */
   onRecheck?: () => void;
 }
-
-const TerminalActionsContext = createContext<TerminalActions | undefined>(undefined);
-
-function TerminalActionsRow({ actions }: { actions: TerminalActions }) {
-  const editLocked = useContext(EditGateContext);
-  if (actions.onReconcile !== undefined) {
-    return (
-      <div className="uw-chat-terminal-actions">
-        <Button type="link" size="small" disabled={editLocked} onClick={actions.onReconcile}>
-          核对
-        </Button>
-      </div>
-    );
-  }
-  if (actions.onRecheck !== undefined) {
-    return (
-      <div className="uw-chat-terminal-actions">
-        <Button type="link" size="small" disabled={editLocked} onClick={actions.onRecheck}>
-          重新核对
-        </Button>
-      </div>
-    );
-  }
-  if (!actions.retryable) return null;
-  return (
-    <div className="uw-chat-terminal-actions">
-      <Button type="link" size="small" disabled={editLocked} onClick={actions.onRetry}>
-        重试
-      </Button>
-      <Button type="link" size="small" disabled={editLocked} onClick={actions.onEdit}>
-        编辑后重发
-      </Button>
-    </div>
-  );
-}
-
-const ACTIVE_LIFECYCLES = new Set([
-  "running", "awaiting_permission", "awaiting_external_result", "waiting_admission", "resumed", "draft",
-]);
 
 /** 用户正文限高触发阈值（字符数；超限截断＋查看详情入口，五轮反馈；走查可校准）。 */
 const USER_TEXT_CLAMP_CHARS = 160;
@@ -122,18 +90,6 @@ export function ProviderErrorNotice({ error }: { error: ProviderError }) {
   );
 }
 
-export function TerminalBlockView({ block }: { block: TerminalBlock }) {
-  const actions = useContext(TerminalActionsContext);
-  const body = block.provider_error !== undefined && block.finished_reason === "error"
-    ? <ProviderErrorNotice error={block.provider_error} />
-    : (
-      <Typography.Text type="secondary" className="uw-chat-terminal" role="status" data-reason={block.finished_reason}>
-        {block.user_text}
-      </Typography.Text>
-    );
-  return <>{body}{actions !== undefined && <TerminalActionsRow actions={actions} />}</>;
-}
-
 export function UnsupportedBlockView({ block }: { block: Extract<ChatBlock, { type: "unsupported" }> }) {
   return <Typography.Text type="secondary">{block.hint}</Typography.Text>;
 }
@@ -172,7 +128,6 @@ function BlockView({ block, attachmentActions }: {
     return <CapabilityChip kind={block.kind} iconKey={block.icon_key} name={block.display_name} />;
   }
   if (block.type === "notice") return <NoticeBlockView block={block} />;
-  if (block.type === "terminal") return <TerminalBlockView block={block} />;
   if (block.type === "thinking") {
     return <TextBlockView markdown={block.text} streaming={block.stream_state === "streaming"} />;
   }
@@ -200,8 +155,7 @@ export function ItemBlocks({ blocks, attachmentActions }: ItemBlocksProps) {
   );
 }
 
-/** 编辑锁定上下文：编辑流/恢复态期间禁用用户消息「重新编辑」入口（§9.1；值＝是否锁定）。 */
-export const EditGateContext = createContext(false);
+export { EditGateContext, isTerminalLifecycle };
 
 /** 用户消息：正文纯文本贴内容＋限高详情弹窗（七轮反馈 R5/F6；操作按钮在气泡外 footer 槽）。
 
@@ -320,42 +274,26 @@ export function UserMessageActions({ item, time = "", editable = true, onAction 
   );
 }
 
-export interface AssistantExtras {
-  lifecycle: string;
-  /** 发送受理后 5 秒未开轮的可见阶段（裁定 7）。 */
-  pendingStage?: "queued" | "preparing" | "thinking";
-  /** 净执行时长（五轮反馈）：轮读权威基线＋当前段起点（live tick 在 StepGroup 内合成）。 */
-  workedMs?: number;
-  segmentStartedAt?: string | null;
-}
+/** 助手消息：回合头（头像＋名称常显＋终态链级头）＋过程区（过程组/回执行/叙事）＋系统结束说明。
 
-/** 助手消息：回合头（头像＋名称常显＋终态链级头）＋过程区（过程组/回执行/叙事）＋终态弱文字。
-
-折叠态只留回合头＋链外最终回复（末组之后的 text 游程）＋终态弱文字/notice；失败轮无正文时
-以终态弱文字如实承载，不虚构答复。忙态不出链级头、链体恒展开，消息末位出「正在思考…」状态行。
+折叠态只留回合头＋链外最终回复（末组之后的 text 游程）；轮真实终止且没有模型最终正文时，
+在内容末尾给出明确标注「系统结束说明」的收束（原因＋结束时间），不冒充模型回复、不隐藏已有输出。
+活动指示与操作/结束时间在内容外下方（AssistantFooter），内容内不再出固定状态行。
 段级开合由显式记录承载（用户显式优先，不被后续帧/running 变化覆盖）。
 ``attachmentActions`` 供 flat 位附件块渲染（五轮反馈：附件分支不再落空 UnsupportedBlockView）。
 */
-export function AssistantMessageView({ item, extras, attachmentActions, terminalActions }: {
+export function AssistantMessageView({ item, extras, attachmentActions }: {
   item: ChatItem;
   extras?: AssistantExtras;
   attachmentActions?: MessageAttachmentActions;
-  terminalActions?: TerminalActions;
 }) {
-  const running = ACTIVE_LIFECYCLES.has(item.lifecycle) || extras?.lifecycle === "running";
-  const hasTerminalBlock = item.blocks.some((block) => block.type === "terminal");
-  const terminalFromMessage = !hasTerminalBlock && item.terminal !== undefined
-    ? terminalUserText(item.lifecycle, item.terminal.stop_reason)
-    : "";
-  const terminalProviderError = !hasTerminalBlock && item.lifecycle === "error"
-    ? item.terminal?.provider_error
-    : undefined;
-  // 活跃 lifecycle 且尚无可见块（发送后占位期）：三点脉冲即时反馈（Item 4，2026-12-01 整改轮）
-  const showTyping = running && item.blocks.length === 0;
-  const pendingStage = extras?.pendingStage;
-  const pendingStageText = pendingStage === "queued" ? "排队中…"
-    : pendingStage === "preparing" ? "准备工具与连接器…"
-      : pendingStage === "thinking" ? "思考中…" : "";
+  const running = runningOf(item, extras);
+  const terminalProviderError = item.lifecycle === "error" ? item.terminal?.provider_error : undefined;
+  const hasModelBody = modelBodyTextOf(item.blocks) !== "";
+  // 等待回答/确认/名额是等待：链内行静态呈现，组头用等待词，不混作运行
+  const waiting = item.lifecycle === "awaiting_permission"
+    || item.lifecycle === "awaiting_external_result"
+    || item.lifecycle === "waiting_admission";
   const segments = deriveRounds(item.blocks);
   // 末组下标（尾组）：组头状态词与段级默认开合的判据
   let lastGroupIndex = -1;
@@ -365,13 +303,23 @@ export function AssistantMessageView({ item, extras, attachmentActions, terminal
   // 链级折叠：忙态恒展开；终态默认收起（用户显式展开优先）
   const [chainOpen, setChainOpen] = useState(false);
   const chainVisible = running || chainOpen;
-  // 段级开合：仅记录用户显式操作（键＝组 key），缺省按「忙态且末组展开、历史组收起」
-  const [groupOpenState, setGroupOpenState] = useState<Record<string, boolean>>({});
-  const toggleGroup = (key: string, next: boolean): void => {
-    setGroupOpenState((prev) => ({ ...prev, [key]: next }));
+  // 段级开合：按**步骤块 ID** 记录用户显式意图（键不受 deriveRounds 切段影响），
+  // 组内任一步骤有显式记录即以之为准——挂起卡变已决触发切段后，新尾组不会把
+  // 用户已折叠的步骤重新自动展开（§5.3「后续结果更新不抢用户显式折叠」）。
+  const [stepOpenState, setStepOpenState] = useState<Record<string, boolean>>({});
+  const toggleGroup = (steps: ReadonlyArray<{ block: { id?: string } }>, next: boolean): void => {
+    setStepOpenState((prev) => {
+      const value = { ...prev };
+      for (const step of steps) {
+        const id = String(step.block.id ?? "");
+        if (id !== "") value[id] = next;
+      }
+      return value;
+    });
   };
+  // 系统结束说明：仅轮真实终止且无模型最终正文时给出（原因＋结束时间），不冒充模型回复
+  const systemEnd = systemEndOf(item, extras);
   return (
-    <TerminalActionsContext.Provider value={terminalActions}>
     <div className="uw-chat-assistant-blocks" data-lifecycle={item.lifecycle} aria-busy={running}>
       <TurnHeader
         lifecycle={item.lifecycle}
@@ -384,13 +332,6 @@ export function AssistantMessageView({ item, extras, attachmentActions, terminal
       />
       {!running && !chainOpen && lastGroupIndex >= 0 && (
         <div className="uw-chat-chain-divider" aria-hidden="true" />
-      )}
-      {showTyping && pendingStageText !== "" ? (
-        <span className="uw-chat-chain-status" role="status">{pendingStageText}</span>
-      ) : showTyping && (
-        <span className="uw-chat-typing" role="status" aria-label="正在生成回复">
-          <span /><span /><span />
-        </span>
       )}
       {segments.map((segment, index) => {
         if (segment.kind === "flat") {
@@ -417,40 +358,49 @@ export function AssistantMessageView({ item, extras, attachmentActions, terminal
           return <HitlReceipt key={segment.block.id ?? index} kind={kind} block={segment.block} />;
         }
         const isTail = index === lastGroupIndex;
+        const failedStep = hasFailingStep(segment.round.steps);
         const status = groupStatusOf({
           busy: running,
           isTail,
           lifecycle: item.lifecycle,
           lastKind: segment.round.lastKind,
+          failedStep,
+          waiting,
         });
-        const open = groupOpenState[segment.round.key] ?? (running && isTail);
+        const explicit = segment.round.steps
+          .map((step) => stepOpenState[String(step.block.id ?? "")])
+          .find((value) => value !== undefined);
+        const open = explicit ?? (running && isTail);
         return (
           <ProcessGroup
             key={segment.round.key}
             round={segment.round}
             status={status}
             open={open}
-            onToggle={() => toggleGroup(segment.round.key, !open)}
+            onToggle={() => toggleGroup(segment.round.steps, !open)}
+            active={running && isTail}
+            settled={isTerminalLifecycle(item.lifecycle)}
+            waiting={waiting}
+            failed={item.lifecycle === "error" || item.lifecycle === "admission_rejected"}
           />
         );
       })}
       {terminalProviderError !== undefined && <ProviderErrorNotice error={terminalProviderError} />}
-      {terminalProviderError === undefined && terminalFromMessage !== "" && (
-        <Typography.Text type="secondary" className="uw-chat-terminal" role="status">
-          {terminalFromMessage}
-        </Typography.Text>
-      )}
-      {!hasTerminalBlock && terminalActions !== undefined
-        && (terminalProviderError !== undefined || terminalFromMessage !== "")
-        && <TerminalActionsRow actions={terminalActions} />}
-      {running && !showTyping && (
-        <span className="uw-chat-chain-status" role="status" aria-label="正在思考">
-          <span className="uw-chat-turn-dot is-running" aria-hidden="true" />
-          <span>正在思考…</span>
-        </span>
+      {systemEnd !== null && (
+        <div className="uw-chat-end-notice" role="status" data-system-end="true">
+          <Typography.Text type="secondary" className="uw-chat-end-notice-label">系统结束说明</Typography.Text>
+          <Typography.Text
+            type={item.lifecycle === "error" || item.lifecycle === "admission_rejected" ? "danger" : "secondary"}
+            className="uw-chat-end-notice-reason"
+          >
+            {systemEnd.reason !== "" ? systemEnd.reason : "本轮已结束，未产生模型回复正文。"}
+          </Typography.Text>
+          <Typography.Text type="secondary" className="uw-chat-end-notice-time">
+            {systemEnd.time === null ? "结束时间未记录" : `结束于 ${systemEnd.time.text}`}
+          </Typography.Text>
+        </div>
       )}
     </div>
-    </TerminalActionsContext.Provider>
   );
 }
 
@@ -458,9 +408,4 @@ export function SystemBubbleView({ item }: { item: ChatItem }) {
   return (
     <Bubble variant="borderless" content={<ItemBlocks blocks={item.blocks} />} />
   );
-}
-
-/** 终态口径（供 Chat.tsx 折叠规则/轮询判定共用）。 */
-export function isTerminalLifecycle(lifecycle: string): boolean {
-  return ["completed", "interrupted", "stopped", "error", "admission_rejected"].includes(lifecycle);
 }

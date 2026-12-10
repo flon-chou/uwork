@@ -80,9 +80,9 @@ INDIRECT: dict[str, tuple[str, str]] = {
         "tests/attachment/test_attachment_content.py",
         "附件类型契约经 content/service/store 覆盖",
     ),
-    "uwork_kernel.capability.prefs": (
+    "uwork_kernel.capability.org": (
         "tests/capability/test_capability_assembly.py",
-        "能力偏好经 capability.assembly 与 api.capabilities 覆盖",
+        "组织策略通道经 capability.assembly 与 api.capabilities 覆盖",
     ),
     "uwork_kernel.dispatch.edit_attachments": (
         "tests/dispatch/test_chat_edit.py",

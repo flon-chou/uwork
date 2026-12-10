@@ -1,4 +1,4 @@
-"""能力启停端点（§3.18：写云端单源＋本地缓存）；与安装/卸载共享账号级变更锁。"""
+"""能力启停端点（§3.18：写本机状态表＋组织策略只读校验）；与安装/卸载共享账号级变更锁。"""
 
 from __future__ import annotations
 
@@ -9,23 +9,20 @@ from fastapi import APIRouter, HTTPException, Request
 from uwork_kernel.capability.assembly import (
     CAPABILITY_NOT_INSTALLED,
     CAPABILITY_POLICY_DENIED,
-    PREFERENCE_SYNC_FAILED,
     AssemblyError,
     AssemblyInput,
     RuntimeAssembly,
     apply_enable_disable,
-    sync_enabled,
+    set_enabled_local,
 )
-from uwork_kernel.capability.prefs import OrgFetch, PrefGet, PrefPut
+from uwork_kernel.capability.org import OrgFetch
 
-_STATUS_BY_CODE = {CAPABILITY_POLICY_DENIED: 403, PREFERENCE_SYNC_FAILED: 503}
+_STATUS_BY_CODE = {CAPABILITY_POLICY_DENIED: 403}
 
 
 def build_enable_disable_router(
     assembly: AssemblyInput,
     *,
-    pref_get: PrefGet | None = None,
-    pref_put: PrefPut | None = None,
     org_fetch: OrgFetch | None = None,
     runtime: RuntimeAssembly | None = None,
     mutation_lock: asyncio.Lock | None = None,
@@ -48,27 +45,15 @@ def build_enable_disable_router(
                     },
                 )
             try:
-                result = sync_enabled(
-                    assembly,
-                    token,
-                    capability_id,
-                    enable,
-                    pref_get=pref_get,
-                    pref_put=pref_put,
-                    org_fetch=org_fetch,
+                set_enabled_local(
+                    assembly, capability_id, enable, org_fetch=org_fetch, token=token
                 )
             except AssemblyError as exc:
                 raise HTTPException(
                     status_code=_STATUS_BY_CODE.get(exc.code, 422),
                     detail={"code": exc.code, "message": exc.message},
                 ) from exc
-            return await apply_enable_disable(
-                assembly,
-                runtime,
-                capability_id,
-                enable,
-                result,
-            )
+            return await apply_enable_disable(runtime, capability_id, enable)
 
     @router.post("/v1/capabilities/{capability_id}/enable")
     async def enable_capability(capability_id: str, request: Request) -> dict[str, object]:

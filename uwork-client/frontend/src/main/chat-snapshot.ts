@@ -14,6 +14,7 @@
 import { createHash } from "node:crypto";
 import { parseContentParts, type ContentPart, type CapabilityReference, type MonitorRound } from "../shared/chat-capabilities";
 import { projectMonitorRound, projectMonitorRounds, projectReference } from "./chat-monitor-projection";
+import { safeAskAnswers } from "./ask-answers";
 import {
   askQuestionsOf,
   maskedToolInputSummary,
@@ -163,18 +164,23 @@ function askBlockOf(
 ): SafeBlock {
   const id = typeof call.id === "string" ? call.id : "";
   const questions = askQuestionsOf(typeof call.input === "string" ? call.input : "");
-  const settled = result !== null && typeof result.state === "string"
-    && ["success", "error", "denied", "interrupted"].includes(result.state);
+  const resultState = result !== null && typeof result.state === "string"
+    ? result.state : "";
+  const state = resultState === "success" ? "answered"
+    : ["error", "denied", "interrupted"].includes(resultState) ? resultState
+      : "pending";
   const block: SafeBlock = {
     type: "ask",
     id,
     tool_call_id: id,
     questions: questions ?? [],
-    state: settled ? "answered" : "pending",
+    state,
   };
   if (result !== null) {
     const text = toolResultTextOf(result.output);
     if (text !== "") block.result_text = text;
+    const answers = safeAskAnswers(result.metadata);
+    if (answers !== null) block.answers = answers;
   }
   return block;
 }
@@ -413,7 +419,10 @@ export function projectSnapshotForRenderer(raw: unknown): SafeSnapshot {
   if (typeof source.permission_mode === "string" || source.permission_mode === null) safe.permission_mode = source.permission_mode;
   if (typeof source.reply_id === "string" || source.reply_id === null) safe.reply_id = source.reply_id;
   if (source.status !== undefined) safe.status = source.status;
-  if (source.current_round !== undefined) safe.current_round = source.current_round;
+  // current_round 与 latest_round/rounds 同口径走白名单投影，不原样透传任意工具 metadata
+  if (source.current_round !== undefined) {
+    safe.current_round = projectMonitorRound(source.current_round);
+  }
   if (source.latest_round !== undefined) {
     safe.latest_round = projectMonitorRound(source.latest_round) ?? null;
   }

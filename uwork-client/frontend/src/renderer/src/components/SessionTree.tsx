@@ -44,8 +44,11 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
   const navigate = useNavigate();
   // 新会话＝导航到草稿视图并经 router state 携带 spaceId（工作空间行选中态沿用）；草稿由 /chat 自持（§6.2）
   const startDraft = useCallback((options?: { spaceId?: string }) => {
-    navigate(options?.spaceId !== undefined ? "/chat" : "/chat", {
-      ...(options?.spaceId !== undefined ? { state: { spaceId: options.spaceId } } : {}),
+    navigate("/chat", {
+      state: {
+        newDraft: true,
+        ...(options?.spaceId !== undefined ? { spaceId: options.spaceId } : {}),
+      },
     });
   }, [navigate]);
   const accountId = useAuthStore((session) => session?.accountId ?? null);

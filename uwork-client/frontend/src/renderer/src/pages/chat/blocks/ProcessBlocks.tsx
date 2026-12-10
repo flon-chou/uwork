@@ -6,104 +6,20 @@
   单行组无组头平铺）；组内「深度思考」行（行尾共享细箭头二级展开全文）；
 - 已决 HITL 回执＝链内原位一等行（不归组不折叠）；挂起卡在发送框槽（Chat.tsx 承载）；
 - 叙事正文夹在组间常显（deriveRounds 分段）；工具行点击二级展开全文（灰底代码块）；
+- 当前工具步骤开始即自动展开当前组与当前行；用户显式收起优先，后续结果帧不抢；
+- 轮终态后无结果证据的行＝静态「结果未确认」（行模型见 stepRows）；
 - 不使用 Think/ThoughtChain；颜色/动效全部走 token（chat.css）。
 */
 
 import { useEffect, useState, type ReactNode } from "react";
-import {
-  BulbOutlined,
-  CheckCircleFilled,
-  ClockCircleOutlined,
-  CloseCircleFilled,
-  LoadingOutlined,
-  MinusCircleOutlined,
-} from "@ant-design/icons";
+import { BulbOutlined, LoadingOutlined } from "@ant-design/icons";
 import type { ChatRound, RoundStep, RoundStepKind, ThinkingBlock } from "../UWorkChatProvider";
+import { rowOf, stepFailed, stepSettled } from "./stepRows";
+import type { RowBlock } from "./stepRows";
 import { IconChevronDown, IconChevronRight } from "../../../components/ui/ChevronIcon";
 import { parseTimestamp } from "../../../format/datetime";
 import { XMarkdown } from "@ant-design/x-markdown";
 import { markdownConfig, markdownStreaming } from "../markdownConfig";
-
-/** 行块的最小形状（deriveRounds 保证组内行块仅 tool/thinking；字段均可选，行渲染只读这些键）。 */
-type RowBlock = {
-  id?: string;
-  type: string;
-  state?: string;
-  title?: string;
-  summary?: string;
-  result_summary?: string;
-  result_text?: string;
-  questions?: Array<{ header?: unknown }>;
-  tool_call_id?: string;
-  permission_request_id?: string;
-  risk?: string;
-  scope?: string;
-  request_digest?: string;
-  expires_at?: string | null;
-};
-
-function stateTone(state: string): { tone: string; icon: ReactNode } {
-  switch (state) {
-    case "success": return { tone: "success", icon: <CheckCircleFilled /> };
-    case "error":
-    case "denied": return { tone: "error", icon: <CloseCircleFilled /> };
-    case "interrupted": return { tone: "muted", icon: <MinusCircleOutlined /> };
-    default: return { tone: "running", icon: <LoadingOutlined spin /> };
-  }
-}
-
-function rowOf(step: { kind: RoundStepKind; block: RowBlock }): {
-  label: string; summary: string; tone: string; icon: ReactNode; detail: string[];
-} {
-  const block = step.block as unknown as Record<string, unknown>;
-  if (step.kind === "ask") {
-    // 问答行（五轮反馈）：「问答 · 首问 header · 等待回答/已回答」，已答凭 tool_result 证据收口
-    const state = typeof block.state === "string" ? block.state : "";
-    const questions = Array.isArray(block.questions) ? block.questions as Array<{ header?: unknown }> : [];
-    const firstHeader = questions.length > 0 && typeof questions[0]?.header === "string"
-      ? questions[0].header as string : "";
-    const outcome = state === "answered" ? "已回答" : "等待回答";
-    return {
-      label: "问答",
-      summary: `${firstHeader !== "" ? firstHeader : "提问"} · ${outcome}`,
-      ...(state === "answered"
-        ? stateTone("success")
-        : { tone: "running", icon: <ClockCircleOutlined /> }),
-      detail: questions.map((item) => String(item.header ?? "")),
-    };
-  }
-  if (step.kind === "permission") {
-    // 权限确认行（四轮反馈）：决定凭工具结果证据收口（allowed/rejected）
-    const state = typeof block.state === "string" ? block.state : "";
-    const title = typeof block.title === "string" && block.title !== "" ? block.title : "工具请求";
-    const outcome = state === "allowed" ? "已允许" : state === "rejected" ? "已拒绝" : "等待确认";
-    const summary = typeof block.summary === "string" ? block.summary : "";
-    return {
-      label: "权限确认",
-      summary: `${title} · ${outcome}`,
-      ...stateTone(state === "allowed" ? "success" : state === "rejected" ? "error" : state),
-      detail: summary !== "" ? [summary] : [],
-    };
-  }
-  const state = typeof block.state === "string" ? block.state : "";
-  const label = typeof block.title === "string" && block.title !== "" ? block.title : "工具";
-  const rawSummary = typeof block.summary === "string" && block.summary !== ""
-    ? block.summary
-    : typeof block.result_summary === "string" ? block.result_summary : "";
-  // 摘要自带工具名前缀（投影统一的「标题 · 目标值」形）：行内已由标签呈现，去重
-  const summary = rawSummary.startsWith(`${label} · `) ? rawSummary.slice(label.length + 3) : rawSummary;
-  const resultText = typeof block.result_text === "string" ? block.result_text : "";
-  const detail: string[] = [];
-  if (typeof block.summary === "string" && block.summary !== "") detail.push(block.summary);
-  if (resultText !== "") detail.push(resultText);
-  else if (typeof block.result_summary === "string" && block.result_summary !== "") detail.push(block.result_summary);
-  return {
-    label,
-    summary,
-    ...stateTone(state),
-    detail,
-  };
-}
 
 /** 终态耗时文案（六轮反馈：秒级「N秒」/「M分S秒」；净执行口径不变）。 */
 export function durationTextOf(totalMs: number): string {
@@ -137,20 +53,24 @@ function chainStatusOf(lifecycle: string): { tone: string; label: string } {
 }
 
 /**
- * 组头状态词（六档闭集）：忙态末组按组内末帧分档（思考＝正在思考，其余＝处理中）；
- * 终态末组按 lifecycle（error＝已失败、interrupted＝已中断）；其余（历史组）＝已处理。
+ * 组头状态词：等待用户时＝等待中；忙态末组按组内末帧分档（思考＝正在思考，其余＝处理中）；
+ * 「已失败」只给含真实失败步骤的组（不把轮末失败摊派给已恢复的早期工具）；
+ * 终态末组按 lifecycle（interrupted＝已中断）；其余（历史组）＝已处理。
  */
 export function groupStatusOf(opts: {
   busy: boolean;
   isTail: boolean;
   lifecycle: string;
   lastKind: RoundStepKind;
+  failedStep?: boolean;
+  waiting?: boolean;
 }): string {
-  if (opts.busy && opts.isTail) return opts.lastKind === "thinking" ? "正在思考" : "处理中";
-  if (opts.isTail) {
-    if (opts.lifecycle === "error") return "已失败";
-    if (opts.lifecycle === "interrupted") return "已中断";
+  if (opts.busy && opts.isTail) {
+    if (opts.waiting === true) return "等待中";
+    return opts.lastKind === "thinking" ? "正在思考" : "处理中";
   }
+  if (opts.failedStep === true) return "已失败";
+  if (opts.isTail && opts.lifecycle === "interrupted") return "已中断";
   return "已处理";
 }
 
@@ -200,8 +120,15 @@ export function TurnHeader({
 }
 
 /** 组内「深度思考」行：行尾共享细箭头二级展开全文（弱色 prose，非代码块）。 */
-export function ThinkingRow({ blocks }: { blocks: ThinkingBlock[] }) {
+export function ThinkingRow({ blocks, settled = false, waiting = false }: {
+  blocks: ThinkingBlock[];
+  settled?: boolean;
+  waiting?: boolean;
+}) {
   const streaming = blocks.some((block) => block.stream_state === "streaming");
+  // 转圈口径同 stepRows.stateTone：轮已终态或本轮在等用户时静态呈现，
+  // 不因块仍带 streaming 标记而永久转圈
+  const active = streaming && !settled && !waiting;
   const [touched, setTouched] = useState(false);
   const [open, setOpen] = useState(streaming);
   useEffect(() => {
@@ -214,8 +141,8 @@ export function ThinkingRow({ blocks }: { blocks: ThinkingBlock[] }) {
           setTouched(true);
           setOpen((prev) => !prev);
         }}>
-        <span className={`uw-step-icon is-${streaming ? "running" : "muted"}`}>
-          {streaming ? <LoadingOutlined spin /> : <BulbOutlined />}
+        <span className={`uw-step-icon is-${active ? "running" : "muted"}`}>
+          {active ? <LoadingOutlined spin /> : <BulbOutlined />}
         </span>
         <span className="uw-step-think-title">深度思考</span>
         {open
@@ -236,7 +163,7 @@ export function ThinkingRow({ blocks }: { blocks: ThinkingBlock[] }) {
 
 /** 已决 HITL 回执（一等行）：链内原位只读留痕，不归组不折叠。 */
 export function HitlReceipt({ kind, block }: { kind: "ask" | "permission"; block: RowBlock }) {
-  const row = rowOf({ kind, block });
+  const row = rowOf({ kind, block }, true);
   return (
     <div className="uw-step-item uw-step-hitl" data-kind={kind}>
       <span className={`uw-step-icon is-${row.tone}`}>{row.icon}</span>
@@ -281,30 +208,69 @@ export interface ProcessGroupProps {
   /** 受控开合（用户显式优先，不被后续帧覆盖）。 */
   open: boolean;
   onToggle: () => void;
+  /** 轮次进行中（当前工具步骤自动展开）。 */
+  active?: boolean;
+  /** 轮次已终态（无结果证据的行显示静态「结果未确认」，禁转圈）。 */
+  settled?: boolean;
+  /** 轮次失败（自动展开真实失败步骤：最后错误或未收尾步骤）。 */
+  failed?: boolean;
+  /** 轮次在等待用户（回答/确认/名额）：行静态呈现，不转执行圈。 */
+  waiting?: boolean;
 }
 
 /** 过程组：组头＝状态词＋计数副串；单行组无组头平铺；行点击二级展开全文。 */
-export function ProcessGroup({ round, status, open, onToggle }: ProcessGroupProps) {
-  const [expandedRows, setExpandedRows] = useState<ReadonlySet<string>>(new Set());
+export function ProcessGroup({
+  round, status, open, onToggle, active = false, settled = false, failed = false, waiting = false,
+}: ProcessGroupProps) {
+  // 行级开合两轴：显式展开/显式收起都记用户意图，自动展开只在无显式记录时生效
+  const [openRows, setOpenRows] = useState<ReadonlySet<string>>(new Set());
+  const [closedRows, setClosedRows] = useState<ReadonlySet<string>>(new Set());
   const rows = groupRowsOf(round.steps);
   const countText = [
     round.executed > 0 ? `已执行 ${round.executed}` : "",
     round.failed > 0 ? `失败 ${round.failed}` : "",
   ].filter(Boolean).join(" · ");
 
+  // 当前步骤＝组内最后一个尚无终态证据的往返行（工具开始时自动展开）
+  const currentKey = (() => {
+    if (!active) return null;
+    const last = rows[rows.length - 1];
+    return last !== undefined && last.kind === "row" && !stepSettled(last.step) ? last.key : null;
+  })();
+  // 失败指向＝最后一条真实失败行；没有失败行时指向最后一条未收尾行
+  const focusKey = (() => {
+    if (!failed) return null;
+    const failedRow = [...rows].reverse().find((row) => row.kind === "row" && stepFailed(row.step));
+    if (failedRow !== undefined) return failedRow.key;
+    const unclosed = [...rows].reverse().find((row) => row.kind === "row" && !stepSettled(row.step));
+    return unclosed?.key ?? null;
+  })();
+
+  const isExpanded = (key: string): boolean => {
+    if (closedRows.has(key)) return false; // 用户显式收起优先，后续帧不抢
+    return openRows.has(key) || key === currentKey || key === focusKey;
+  };
+
   const toggleRow = (key: string): void => {
-    setExpandedRows((prev) => {
+    const expanded = isExpanded(key);
+    setOpenRows((prev) => {
       const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
+      if (expanded) next.delete(key); else next.add(key);
+      return next;
+    });
+    setClosedRows((prev) => {
+      const next = new Set(prev);
+      if (expanded) next.add(key); else next.delete(key);
       return next;
     });
   };
 
   const renderRows = (): ReactNode[] => rows.map((row) => {
-    if (row.kind === "think") return <ThinkingRow key={row.key} blocks={row.blocks} />;
-    const expanded = expandedRows.has(row.key);
-    const detail = rowOf(row.step);
+    if (row.kind === "think") {
+      return <ThinkingRow key={row.key} blocks={row.blocks} settled={settled} waiting={waiting} />;
+    }
+    const expanded = isExpanded(row.key);
+    const detail = rowOf(row.step, settled, waiting);
     return (
       <div key={row.key} className="uw-step-item" data-kind={row.step.kind}>
         <button type="button" className="uw-step-row" aria-expanded={expanded}

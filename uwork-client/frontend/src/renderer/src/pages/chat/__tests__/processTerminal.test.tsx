@@ -1,0 +1,148 @@
+/** 终态工具呈现与自动展开（W7c/W8；设计 §5.2/§5.3、client-ui §5）。 */
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { groupStatusOf, ProcessGroup } from "../blocks/ProcessBlocks";
+import type { ChatRound, RoundStep } from "../UWorkChatProvider";
+import type { RowBlock } from "../blocks/stepRows";
+
+let seq = 0;
+const tool = (state: string, extra: Partial<RowBlock> = {}): RowBlock => ({
+  type: "tool", id: `t${++seq}`, tool_call_id: `t${seq}`, title: "写入", summary: "写入文件", state, ...extra,
+});
+
+const roundOf = (blocks: RowBlock[]): ChatRound<RowBlock> => ({
+  key: `chain_${blocks[0]?.id ?? "x"}`,
+  steps: blocks.map((block): RoundStep<RowBlock> => ({ kind: "tool", block })),
+  executed: blocks.filter((block) => ["success", "error", "interrupted"].includes(block.state ?? "")).length,
+  failed: blocks.filter((block) => block.state === "error").length,
+  lastKind: "tool",
+});
+
+describe("终态工具呈现（W7c）", () => {
+  it("轮已终态而工具无结果证据：静态「结果未确认」，零转圈、不伪造成功或中断", () => {
+    render(<ProcessGroup round={roundOf([tool("running")])} status="已处理" open onToggle={() => {}} settled />);
+    expect(screen.getByText("结果未确认")).toBeInTheDocument();
+    expect(document.querySelector(".anticon-loading")).toBeNull();
+    expect(document.querySelector(".uw-step-icon.is-running")).toBeNull();
+    expect(screen.queryByText(/已中断|成功/)).toBeNull();
+  });
+
+  it("真实终态保真：success/error/denied/interrupted 各自呈现", () => {
+    render(<ProcessGroup
+      round={roundOf([tool("success"), tool("error"), tool("denied"), tool("interrupted")])}
+      status="已处理" open onToggle={() => {}} settled
+    />);
+    const icons = [...document.querySelectorAll(".uw-step-icon")].map((node) => node.className);
+    expect(icons[0]).toContain("is-success");
+    expect(icons[1]).toContain("is-error");
+    expect(icons[2]).toContain("is-error");
+    expect(icons[3]).toContain("is-muted");
+    expect(document.querySelector(".anticon-loading")).toBeNull();
+  });
+
+  it("进行中的工具行仍可显示执行状态（等待不是错误）", () => {
+    render(<ProcessGroup round={roundOf([tool("running")])} status="处理中" open onToggle={() => {}} active />);
+    expect(document.querySelector(".uw-step-icon.is-running")).not.toBeNull();
+    expect(screen.queryByText("结果未确认")).toBeNull();
+  });
+});
+
+describe("等待不算运行也不算失败（W7c）", () => {
+  it("等待用户决定时工具行静态呈现，不转执行圈、不标失败", () => {
+    render(<ProcessGroup
+      round={roundOf([tool("running")])}
+      status="等待中" open onToggle={() => {}} active waiting
+    />);
+    expect(document.querySelector(".anticon-loading")).toBeNull();
+    expect(document.querySelector(".uw-step-icon.is-running")).toBeNull();
+    expect(document.querySelector(".uw-step-icon.is-error")).toBeNull();
+    expect(screen.queryByText("结果未确认")).toBeNull(); // 等待不是「未确认」
+  });
+
+  it("等待态组头用等待词，不写「处理中」", () => {
+    expect(groupStatusOf({
+      busy: true, isTail: true, lifecycle: "awaiting_permission", lastKind: "tool", waiting: true,
+    })).toBe("等待中");
+    expect(groupStatusOf({
+      busy: true, isTail: true, lifecycle: "running", lastKind: "tool",
+    })).toBe("处理中");
+  });
+});
+
+describe("当前步骤自动展开（W8）", () => {
+  it("当前工具步骤开始即自动展开当前行", () => {
+    render(<ProcessGroup
+      round={roundOf([tool("success", { result_text: "旧结果" }), tool("running", { result_text: "进行中输出" })])}
+      status="处理中" open onToggle={() => {}} active
+    />);
+    expect(screen.getByText("进行中输出")).toBeInTheDocument();
+    expect(screen.queryByText("旧结果")).toBeNull(); // 历史行保持收起
+  });
+
+  it("结果更新不抢用户显式收起", () => {
+    // 同一 tool_call_id 的后续帧（真实流式更新），行身份不变
+    const frame = (text: string): ChatRound<RowBlock> => roundOf([{
+      type: "tool", id: "t-same", tool_call_id: "t-same", title: "写入", summary: "写入文件",
+      state: "running", result_text: text,
+    }]);
+    const { rerender } = render(
+      <ProcessGroup round={frame("第一帧")} status="处理中" open onToggle={() => {}} active />,
+    );
+    expect(screen.getByText("第一帧")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /写入/ }));
+    expect(screen.queryByText("第一帧")).toBeNull(); // 用户显式收起
+    rerender(<ProcessGroup round={frame("第二帧")} status="处理中" open onToggle={() => {}} active />);
+    expect(screen.queryByText("第二帧")).toBeNull(); // 后续帧不反复打开
+  });
+
+  it("失败轮指向真实失败步骤：最后错误行自动展开", () => {
+    render(<ProcessGroup
+      round={roundOf([
+        tool("error", { result_text: "早期已恢复的错误" }),
+        tool("success", { result_text: "成功结果" }),
+        tool("error", { result_text: "轮末失败步骤" }),
+      ])}
+      status="已失败" open onToggle={() => {}} settled failed
+    />);
+    expect(screen.getByText("轮末失败步骤")).toBeInTheDocument();
+    expect(screen.queryByText("早期已恢复的错误")).toBeNull();
+  });
+
+  it("失败轮无错误行时指向未收尾步骤", () => {
+    render(<ProcessGroup
+      round={roundOf([tool("success", { result_text: "成功结果" }), tool("running", { result_text: "未收尾输出" })])}
+      status="已处理" open onToggle={() => {}} settled failed
+    />);
+    expect(screen.getByText("未收尾输出")).toBeInTheDocument();
+    expect(screen.queryByText("成功结果")).toBeNull();
+  });
+
+  it("历史组不因失败全部展开（无失败步骤的组保持既有收起策略）", () => {
+    render(<ProcessGroup
+      round={roundOf([tool("success", { result_text: "成功结果" })])}
+      status="已处理" open onToggle={() => {}} settled failed
+    />);
+    expect(screen.queryByText("成功结果")).toBeNull();
+  });
+});
+
+describe("思考行转圈口径同 stepRows（S5）", () => {
+  const thinking = (state: string): RowBlock => ({
+    type: "thinking", id: `th-${++seq}`, text: "想", stream_state: state,
+  }) as RowBlock;
+
+  it("轮已终态而思考块仍带 streaming：静态，零转圈", () => {
+    render(<ProcessGroup round={roundOf([thinking("streaming")])} status="已处理" open onToggle={() => {}} settled />);
+    expect(document.querySelector(".anticon-loading")).toBeNull();
+  });
+
+  it("本轮在等用户（waiting）：静态，零转圈", () => {
+    render(<ProcessGroup round={roundOf([thinking("streaming")])} status="等待中" open onToggle={() => {}} waiting />);
+    expect(document.querySelector(".anticon-loading")).toBeNull();
+  });
+
+  it("真正进行中才转圈", () => {
+    render(<ProcessGroup round={roundOf([thinking("streaming")])} status="正在思考" open onToggle={() => {}} active />);
+    expect(document.querySelector(".anticon-loading")).not.toBeNull();
+  });
+});

@@ -25,6 +25,12 @@ def test_existing_db_without_custom_model_table_is_not_backfilled(
             "CREATE TABLE business_space_session ("
             " session_id TEXT PRIMARY KEY, title_source TEXT NOT NULL DEFAULT 'temp')"
         )
+        # 结构保护面（§2.7.2）所需表齐备，本用例只判「不后补 business_custom_model」
+        conn.execute(
+            "CREATE TABLE business_capability_state ("
+            " capability_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL,"
+            " source TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
 
     init_databases(account_dir)
 

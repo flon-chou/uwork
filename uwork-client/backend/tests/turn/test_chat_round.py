@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1023,3 +1024,23 @@ async def test_round_read_local_shape_includes_worked_ms(tmp_path: Path) -> None
     view = await service.round("s-round", "r-worked")
     assert view["worked_ms"] == 65_000  # 终态定格
     assert view["segment_started_at"] is None
+
+
+async def test_round_read_carries_terminal_at_only_after_terminal(tmp_path: Path) -> None:
+    """结束时间取同 reply 本地终态事实（§8.17.1）：非终态为 None，终态为带时区 ISO8601。"""
+    db_path = tmp_path / "platform.db"
+    create_platform_schema(db_path)
+    store = PendingReplyStore(db_path)
+    store.upsert_started("r-end", "s-round", billable=False, batch_state="no")
+    service = RoundReadService(
+        account_id="account-round", db_path=db_path, cloud=None, pending=store
+    )
+
+    running = await service.round("s-round", "r-end")
+    assert running["terminal_at"] is None  # 进行中不得伪造结束时间
+
+    store.transition("r-end", run_state="terminal", close_finished_reason="completed")
+    terminal = await service.round("s-round", "r-end")
+    assert terminal["terminal_at"] is not None
+    moment = datetime.fromisoformat(str(terminal["terminal_at"]))
+    assert moment.tzinfo is not None  # 带时区 ISO8601（§8.17.3）

@@ -17,12 +17,15 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from tests.support import official_probe as probe
+from uwork_kernel.assembly.app import build_app
 from uwork_kernel.hitl.mode import (
     DEFAULT_SEND_PERMISSION_MODE,
     UI_PERMISSION_MODES,
     PermissionModeService,
     validate_ui_mode,
 )
+from uwork_kernel.platform.identity import sign_ticket
 from uwork_kernel.space.policy import PermissionModeWhitelistFilter
 from uwork_kernel.transport.internal import INTERNAL_MODE_KEY, MODE_INTERNAL_HEADER
 
@@ -221,3 +224,39 @@ def test_ui_mode_whitelist_and_default() -> None:
     assert validate_ui_mode("bypass")
     for forbidden in ("dont_ask", "explore", "yolo", "", "BYPASS"):
         assert not validate_ui_mode(forbidden)
+
+
+def test_real_create_patch_snapshot_echoes_official_permission_mode(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """真实官方创建会话→PATCH→产品快照：只回显 state.permission_context.mode。"""
+    secret = b"permission-chain-secret-0123456789"
+    account = "qz4m2xk7ab3c"
+    data_root = tmp_path / "data-root"
+    data_root.mkdir()
+    monkeypatch.setenv("UWORK_DATA_ROOT", str(data_root))
+    app = build_app(
+        data_root, secret=secret, server_url="http://127.0.0.1:1", account_id=account
+    )
+    server = probe._start_server(app)
+    base = f"http://127.0.0.1:{probe._get_port(server)}"
+    headers = {"x-uwork-kernel-ticket": sign_ticket(secret, account)}
+    try:
+        with httpx.Client(base_url=base, headers=headers, trust_env=False, timeout=30) as client:
+            agent = client.post("/agent/", json={"name": "permission-chain"})
+            assert agent.status_code == 201, agent.text
+            agent_id = agent.json()["agent_id"]
+            session = client.post("/sessions/", json={"agent_id": agent_id})
+            assert session.status_code == 201, session.text
+            session_id = session.json()["session_id"]
+            patched = client.patch(
+                f"/sessions/{session_id}",
+                params={"agent_id": agent_id},
+                json={"permission_mode": "default"},
+            )
+            assert patched.status_code == 200, patched.text
+            snapshot = client.get(f"/v1/chat/{session_id}/snapshot")
+            assert snapshot.status_code == 200, snapshot.text
+            assert snapshot.json()["permission_mode"] == "default"
+    finally:
+        probe._stop_server(server)

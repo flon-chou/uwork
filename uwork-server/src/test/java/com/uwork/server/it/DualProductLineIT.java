@@ -196,8 +196,6 @@ class DualProductLineIT extends ItBase {
             // 账号级偏好（§9.10/§3.11.1，2026-11-23 阶段 5 T-c01 落码）
             "GET /api/v1/me/model-preferences",
             "PUT /api/v1/me/model-preferences",
-            "GET /api/v1/me/capability-preferences",
-            "PUT /api/v1/me/capability-preferences",
             // 个人计费面（§5.9/§5.3 Q-1 登记，2026-11-23 阶段 5 T-d01/T-d02 落码）
             "GET /api/v1/me/balance",
             "GET /api/v1/me/ledger",

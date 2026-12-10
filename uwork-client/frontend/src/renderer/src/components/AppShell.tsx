@@ -55,7 +55,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   // 新会话＝导航到聊天工作台草稿视图；pending 守卫与草稿收起由 ChatWorkspace/useActiveChat 处理（§6.2）
   const startDraft = useCallback(() => {
-    navigate("/chat");
+    // 显式新任务命令（不靠 activeSession 反向推断用户意图）
+    navigate("/chat", { state: { newDraft: true } });
   }, [navigate]);
   const lastAppRoute = useRef("/");
   const inSettings = location.pathname.startsWith("/settings");

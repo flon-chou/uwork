@@ -59,6 +59,7 @@ export function projectMonitorRound(raw: unknown): MonitorRound | null {
     stop_reason: typeof source.stop_reason === "string" ? source.stop_reason : null,
     worked_ms: Number.isSafeInteger(source.worked_ms) ? Number(source.worked_ms) : 0,
     segment_started_at: typeof source.segment_started_at === "string" ? source.segment_started_at : null,
+    terminal_at: typeof source.terminal_at === "string" ? source.terminal_at : null,
     monitor: null,
   };
   const input = obj(source.monitor);
@@ -123,7 +124,7 @@ export function projectMonitorRounds(raw: unknown): MonitorRound[] {
 /** 既有轮读计费字段也走白名单，不能把 monitor_json 原文附送出去。 */
 export function projectRoundRead(raw: Record<string, unknown>): Record<string, unknown> {
   const result: Record<string, unknown> = {};
-  for (const key of ["reply_id", "status", "execution_state", "state_version", "version_source", "observed_credits", "accrued_credits", "settled_credits", "platform_covered_credits", "effective_balance", "effective_quota", "precision_summary", "expires_at", "next_poll_after_ms", "worked_ms", "segment_started_at", "stop_reason"]) {
+  for (const key of ["reply_id", "status", "execution_state", "state_version", "version_source", "observed_credits", "accrued_credits", "settled_credits", "platform_covered_credits", "effective_balance", "effective_quota", "precision_summary", "expires_at", "next_poll_after_ms", "worked_ms", "segment_started_at", "terminal_at", "stop_reason"]) {
     if (["string", "number"].includes(typeof raw[key]) || raw[key] === null) result[key] = raw[key];
   }
   return { ...result, ...(projectMonitorRound(raw) ?? {}) };

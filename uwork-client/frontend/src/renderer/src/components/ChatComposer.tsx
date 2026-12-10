@@ -52,7 +52,7 @@ export interface ChatComposerProps {
   attachments?: AttachmentView[];
   onAttachmentPick?: () => void;
   onAttachmentRemove?: (attachmentId: string) => void;
-  permissionMode: PermissionMode;
+  permissionMode: PermissionMode | null;
   onPermissionModeChange: (mode: PermissionMode) => void;
   modelSwitching?: boolean;
   catalogUnavailable?: boolean;

@@ -12,6 +12,7 @@
   忙态不出链级头。
 */
 
+import { readFileSync } from "node:fs";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AskUserCard } from "../AskUserCard";
@@ -187,6 +188,63 @@ describe("AskUserCard 一次一题与逐题导航（R9）", () => {
     ]);
   });
 
+  it("LLM 推荐仅按原 label 后缀显示，保留原 label 提交且不默认选中", () => {
+    const onSubmit = vi.fn();
+    const recommended: AskBlock = ask({ questions: [{
+      ...question,
+      options: [
+        { label: "A (Recommended)", description: "方案A" },
+        { label: "B", description: "方案B" },
+      ],
+    }] });
+    render(<AskUserCard asks={[recommended]} submitting={false} onSubmit={onSubmit} />);
+    expect(screen.getByText("推荐")).toBeInTheDocument();
+    expect(screen.queryByText("A (Recommended)")).toBeNull();
+    expect(screen.getByRole("button", { name: /A/ })).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(screen.getByRole("button", { name: /A/ }));
+    fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
+    expect(onSubmit).toHaveBeenCalledWith([{
+      tool_call_id: "t9",
+      answers: [{ question: "选哪个方案？", selected: ["A (Recommended)"], other: null }],
+    }]);
+  });
+
+  it("选中标记不只靠颜色：单选圆点/多选勾选 class 与 ARIA 同步；IME 组合回车不提交", () => {
+    const onSubmit = vi.fn();
+    const { rerender } = render(
+      <AskUserCard asks={[ask()]} submitting={false} onSubmit={onSubmit} />,
+    );
+    const option = screen.getByRole("button", { name: /A/ });
+    fireEvent.click(option);
+    expect(option.querySelector(".uw-askuser-indicator.is-radio.is-on")).not.toBeNull();
+    rerender(<AskUserCard asks={[ask({ questions: [{ ...question, multi_select: true }] })]}
+      submitting={false} onSubmit={onSubmit} />);
+    fireEvent.click(screen.getByRole("button", { name: /B/ }));
+    expect(document.querySelector(".uw-askuser-indicator.is-checkbox.is-on")).not.toBeNull();
+    const other = screen.getByLabelText(/其他/);
+    fireEvent.keyDown(other, { key: "Enter", isComposing: true });
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("送达未确认不锁卡（2026-12-09 裁定）：选项与提交始终可用", () => {
+    const onSubmit = vi.fn();
+    render(<AskUserCard asks={[ask()]} submitting={false} onSubmit={onSubmit} />);
+    expect(screen.getByRole("button", { name: /A/ })).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "提交回答" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "核对" })).toBeNull();
+  });
+
+  it("按钮选中样式使用真实 token 且带可见控件标记", () => {
+    const css = readFileSync(`${process.cwd()}/src/renderer/src/components/chat-composer.css`, "utf8");
+    expect(css).not.toContain("var(--uw-border)");
+    expect(css).not.toContain("var(--uw-primary)");
+    expect(css).not.toContain("var(--uw-fill-secondary)");
+    expect(css).toContain("var(--uw-border-default)");
+    expect(css).toContain("var(--uw-selected-bg)");
+    expect(css).toContain(".uw-askuser-indicator");
+    expect(css).toContain("box-shadow: 0 0 0 2px var(--uw-action-ring)");
+  });
+
   it("边界箭头禁用：首题左禁、末题右禁", () => {
     render(<AskUserCard asks={[twoQuestions]} submitting={false} onSubmit={vi.fn()} />);
     expect(screen.getByRole("button", { name: "上一问" })).toBeDisabled();
@@ -237,6 +295,19 @@ describe("执行链回执行行与链级头（五轮反馈；七轮分段）", (
     }} />);
     expect(screen.getByText("权限确认")).toBeInTheDocument();
     expect(screen.getByText(/已允许/)).toBeInTheDocument();
+  });
+
+  it("问答结果保真：error/denied/interrupted 不显示已回答", () => {
+    for (const [state, text] of [
+      ["error", "已失败"], ["denied", "已拒绝"], ["interrupted", "已中断"],
+    ] as const) {
+      const { unmount } = render(
+        <HitlReceipt kind="ask" block={ask({ state })} />,
+      );
+      expect(screen.getByText(new RegExp(text))).toBeInTheDocument();
+      expect(screen.queryByText(/已回答/)).toBeNull();
+      unmount();
+    }
   });
 
   it("过程组：组头＝状态词＋计数副串；单行组无组头平铺", () => {

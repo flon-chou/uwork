@@ -449,3 +449,71 @@ def test_delete_impact_via_references(env) -> None:
     assert any(r["kind"] == "plugin" for r in entry["references"])  # 影响面提示数据源
     env[2].uninstall(cid)
     assert all(c["capability_id"] != cid for c in list_installed_view(env[2]))
+
+
+# —— 安装路径单源：custom 与市场共用同一编排（B3；§3.1/§3.3.2/§3.18） ——
+
+
+def _stateful_custom_app(env, *, mutation_lock=None, before_install=None):
+    """与 wiring 同形的 custom 接线：注入本机状态表、账号级变更锁与安装前对账。"""
+    root, account_dir, installer = env
+    from uwork_kernel.capability.state import CapabilityStateStore
+
+    scoped = CapabilityInstaller(
+        root, scope="account", account_dir=account_dir,
+        before_install=before_install,
+    )
+    app = FastAPI()
+    app.include_router(build_custom_router(
+        scoped, org_policy_fetch=_org_fetcher(_enabled_org()),
+        signing_secret=b"t-b06-secret",
+        state=CapabilityStateStore(account_dir / "platform.db"),
+        mutation_lock=mutation_lock,
+    ))
+    return app
+
+
+def _state_rows(account_dir: Path) -> dict[str, int]:
+    with sqlite3.connect(account_dir / "platform.db") as conn:
+        return {str(cid): int(enabled) for cid, enabled in conn.execute(
+            "SELECT capability_id, enabled FROM business_capability_state")}
+
+
+def test_custom_create_initializes_local_state_row(env) -> None:
+    """导入/创建成功后幂等初始化本机启停状态（§3.1：仅无行时插 enabled=1）。"""
+    root, account_dir, _ = env
+    app = _stateful_custom_app(env)
+    resp = TestClient(app).post(
+        "/v1/capabilities/custom",
+        json={"kind": "skill", "payload": _skill_payload(),
+              "origin": "custom", "confirmed": True, "method": "form"})
+    assert resp.status_code == 200, resp.text
+    cid = resp.json()["capability_id"]
+    assert _state_rows(account_dir) == {cid: 1}
+
+
+def test_custom_plugin_initializes_components_and_keeps_disabled(env) -> None:
+    """插件父与子各自状态行；重复创建不覆盖既有显式停用。"""
+    root, account_dir, _ = env
+    app = _stateful_custom_app(env)
+    payload = {"kind": "plugin", "display_name": "组合包", "components": []}
+    resp = TestClient(app).post(
+        "/v1/capabilities/custom",
+        json={"kind": "plugin", "payload": payload, "origin": "custom",
+              "confirmed": True, "method": "form"})
+    assert resp.status_code == 200, resp.text
+    cid = resp.json()["capability_id"]
+    assert _state_rows(account_dir) == {cid: 1}
+
+
+def test_custom_create_runs_before_install_reconcile(env) -> None:
+    """custom 路径与市场路径同接线：安装前对账钩子必须被触发。"""
+    root, account_dir, _ = env
+    calls: list[int] = []
+    app = _stateful_custom_app(env, before_install=lambda: calls.append(1))
+    resp = TestClient(app).post(
+        "/v1/capabilities/custom",
+        json={"kind": "skill", "payload": _skill_payload(),
+              "origin": "custom", "confirmed": True, "method": "form"})
+    assert resp.status_code == 200, resp.text
+    assert calls, "custom 安装未触发安装前对账"

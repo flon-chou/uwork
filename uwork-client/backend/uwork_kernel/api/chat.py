@@ -1,14 +1,7 @@
-"""聊天域薄路由（聊天窗口重设计 Task 5 Phase B＋Task 6；软件设计 §8.14 登记）。
+"""聊天域薄路由（软件设计 §8.14）：只做参数解析与错误映射，编排在各服务。
 
-只做参数解析与错误映射，编排逻辑在各服务：send/dispatch 读与对账
-（chat_send）、snapshot/history（chat_snapshot）、侧栏聚合（chat_sidebar）、
-模型切换（model_switch）、HITL 原子 resume（chat_hitl）、轮读聚合
-（chat_round_read）、编辑截断重发（chat_edit，Task 15）。interrupt 不在本路由
-（interrupt.py 独立注册，Task 6 重写为 coordinator 收口）；旧
-``POST /v1/chat/{session_id}/round`` 与删除端点不注册（删除统一走 §8.15）。
-
-错误体沿用内核既有风格：已登记错误码带 ``detail={code,message}``，未登记
-场景用 ``detail={message}``（spaces_router 同口径）。
+错误体沿用内核风格：已登记码带 ``detail={code,message}``，未登记场景用
+``detail={message}``；删除端点统一走 §8.15。
 """
 
 from __future__ import annotations
@@ -47,6 +40,7 @@ from uwork_kernel.hitl.mode import (
     PERMISSION_MODE_CONFLICT,
     PERMISSION_MODE_FAILED,
     PERMISSION_MODE_INVALID,
+    PermissionModeApplyError,
     PermissionModeResult,
     PermissionModeService,
 )
@@ -174,7 +168,7 @@ def build_chat_router(
             record = await send.send(command)
         except (
             SendPayloadConflict, SendPayloadInvalid, AttachmentStoreError,
-            ReferenceError, LookupError,
+            PermissionModeApplyError, ReferenceError, LookupError,
         ) as exc:
             raise _send_http(exc) from exc
         return asdict(record)
@@ -359,6 +353,8 @@ def _send_http(exc: Exception) -> HTTPException:
     if isinstance(exc, AttachmentStoreError):
         status = 409 if exc.code == "ATTACHMENT_LIMIT" else 422
         return HTTPException(status, detail={"code": exc.code, "message": exc.message})
+    if isinstance(exc, PermissionModeApplyError):
+        return HTTPException(exc.status_code, detail={"code": exc.code, "message": str(exc)})
     return _not_found()
 
 

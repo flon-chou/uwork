@@ -418,7 +418,10 @@ interface UworkBridge {
     /** AskUser 问答原子回投（五轮反馈 §10.6；体态六态同 resume）。 */
     answer: (input: {
       session_id: string; agent_id: string; reply_id: string;
-      answers: Array<{ question: string; selected: string[]; other?: string | null }>;
+      results: Array<{
+    tool_call_id: string;
+    answers: Array<{ question: string; selected: string[]; other?: string | null }>;
+  }>;
     }) => Promise<AuthCallResult>;
     /** 发送 unknown 显式对账（POST /v1/chat/dispatches/{id}/reconcile）。 */
     reconcile: (clientMessageId: string) => Promise<AuthCallResult>;

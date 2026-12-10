@@ -269,6 +269,87 @@ describe("AskUser ask 块归并（五轮反馈）", () => {
     });
   });
 
+  it("success 工具结果收口 answered＋安全 answers；error 保真不标已答", () => {
+    let state = emptyStreamState();
+    state = applyStreamEnvelope(state, envelope(1, {
+      type: "CUSTOM:chat_awaiting_external", reply_id: "r-9",
+      asks: [{ tool_call_id: "t9", questions: [{
+        question: "选哪个方案？", header: "方案", context: null,
+        options: [{ label: "A", description: "方案A" }], multi_select: false,
+      }] }],
+    }));
+    state = applyStreamEnvelope(state, envelope(2, {
+      type: "CUSTOM:chat_tool_result_summary", reply_id: "r-9", tool_call_id: "t9",
+      state: "success", summary: "ok",
+      answers: [{ question: "选哪个方案？", selected: ["A"], other: null, secret: "drop" }],
+    }));
+    let ask = state.messages[0]?.message.blocks.find((block) => block.type === "ask");
+    expect(ask).toMatchObject({
+      state: "answered",
+      answers: [{ question: "选哪个方案？", selected: ["A"], other: null }],
+    });
+    expect(JSON.stringify(ask)).not.toContain("secret");
+
+    let failed = emptyStreamState();
+    failed = applyStreamEnvelope(failed, envelope(1, {
+      type: "CUSTOM:chat_awaiting_external", reply_id: "r-8",
+      asks: [{ tool_call_id: "t8", questions: [{
+        question: "选哪个？", header: "方案", context: null,
+        options: [{ label: "A", description: "方案A" }], multi_select: false,
+      }] }],
+    }));
+    failed = applyStreamEnvelope(failed, envelope(2, {
+      type: "CUSTOM:chat_tool_result_summary", reply_id: "r-8", tool_call_id: "t8",
+      state: "error", summary: "fail",
+    }));
+    ask = failed.messages[0]?.message.blocks.find((block) => block.type === "ask");
+    expect(ask).toMatchObject({ state: "error" });
+    expect(ask).not.toMatchObject({ state: "answered" });
+  });
+
+  it("EXTERNAL_EXECUTION_RESULT success 先到也收口 answered，重复工具结果幂等", () => {
+    let state = emptyStreamState();
+    state = applyStreamEnvelope(state, envelope(1, {
+      type: "CUSTOM:chat_awaiting_external", reply_id: "r-9",
+      asks: [{ tool_call_id: "t9", questions: [{
+        question: "选哪个方案？", header: "方案", context: null,
+        options: [{ label: "A", description: "方案A" }], multi_select: false,
+      }] }],
+    }));
+    state = applyStreamEnvelope(state, envelope(2, {
+      type: "EXTERNAL_EXECUTION_RESULT", reply_id: "r-9",
+      execution_results: [{
+        id: "t9", name: "AskUser", state: "success",
+        answers: [{ question: "选哪个方案？", selected: ["A"], other: null }],
+      }],
+    }));
+    state = applyStreamEnvelope(state, envelope(3, {
+      type: "CUSTOM:chat_tool_result_summary", reply_id: "r-9", tool_call_id: "t9",
+      state: "success", summary: "ok",
+    }));
+    const ask = state.messages[0]?.message.blocks.find((block) => block.type === "ask");
+    expect(ask).toMatchObject({ state: "answered" });
+  });
+
+  it("已答后重复 awaiting_external 不把 ask 回退 pending", () => {
+    const askEvent = {
+      type: "CUSTOM:chat_awaiting_external", reply_id: "r-9",
+      asks: [{ tool_call_id: "t9", questions: [{
+        question: "选哪个方案？", header: "方案", context: null,
+        options: [{ label: "A", description: "方案A" }], multi_select: false,
+      }] }],
+    } as const;
+    let state = emptyStreamState();
+    state = applyStreamEnvelope(state, envelope(1, askEvent));
+    state = applyStreamEnvelope(state, envelope(2, {
+      type: "CUSTOM:chat_tool_result_summary", reply_id: "r-9", tool_call_id: "t9",
+      state: "success", summary: "ok",
+    }));
+    state = applyStreamEnvelope(state, envelope(3, askEvent));
+    const ask = state.messages[0]?.message.blocks.find((block) => block.type === "ask");
+    expect(ask).toMatchObject({ state: "answered" });
+  });
+
   it("无 asks 的外部等待维持仅 lifecycle 迁移（兼容非 AskUser external）", () => {
     let state = emptyStreamState();
     state = applyStreamEnvelope(state, envelope(1, { type: "REPLY_START", reply_id: "r-9", session_id: "s-1", name: "a1" }));

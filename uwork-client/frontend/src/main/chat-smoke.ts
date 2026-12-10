@@ -51,10 +51,6 @@ async function fakeUpstream(readTarget: string): Promise<Server> {
         sendJson(response, { code: "ORG_NOT_FOUND" }, 404);
         return;
       }
-      if (url.pathname === "/api/v1/me/capability-preferences") {
-        sendJson(response, { defaults: {}, overrides: {} });
-        return;
-      }
       if (url.pathname === "/api/v1/diagnostics/events") {
         sendJson(response, {});
         return;

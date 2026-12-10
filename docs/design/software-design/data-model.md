@@ -163,14 +163,14 @@
 | 计费 | business_plan、business_plan_snapshot、business_subscription、business_order、business_refund、business_invoice、business_billing_subject、business_credit_lot、business_credit_ledger_entry、business_settle_batch（status 含 closing）、business_usage_record |
 | 定价 | business_provider_price、business_model_price、business_model_time_band（分时计价）、business_model_overlay（含 default_level；default_window_ratio 已由 V8 删除）、business_model_preference、business_billing_item、business_discount_rule、business_exchange_rate |
 | 模型网关 | business_model_channel、business_gateway_token、business_gateway_call_record、business_byok_call_record、business_device |
-| 目录与专家 | business_capability_preference、business_capability、business_capability_version、business_capability_import_request、business_capability_icon（图标资产注册表，2026-12-02 能力市场完善 D4 登记）、business_expert、business_expert_version |
+| 目录与专家 | business_capability、business_capability_version、business_capability_import_request、business_capability_icon（图标资产注册表，2026-12-02 能力市场完善 D4 登记）、business_expert、business_expert_version；~~business_capability_preference~~（**退役**，2026-12-08 能力启停真源改客户端本地，见 §3.11.1；由新增前向迁移删除） |
 | 诊断 | business_diagnostic_event（参数不生效聚合，US-PLT-17；2026-11-23 阶段 5 Q-5 裁定登记——D-1 闭环） |
 
 **审计查询与端侧上送关联（2026-11-20 阶段 3 Q-1 裁定登记；`system_audit_event` 唯一承载）**：管理面 `GET /api/v1/admin/audit-events`（operator 鉴权；按时间/操作人/对象筛选，响应只读元数据列白名单——不含提示词、会话与文件正文，元数据级上限 REQ-QUALITY-04）；端侧上送 `POST /api/v1/audit/events`（登录态 Bearer＋设备一致校验，形制同 §7.14 设备注册；body=设备批次 events[]，逐条校验 entry_hash/prev_hash 哈希链——断链批次整体拒绝并写告警审计）。错误码（审计域，本段登记，2026-11-20 阶段 3 裁定登记）：`AUDIT_CHAIN_BROKEN`（端侧链断链批次拒绝）。**链协议与写入边界（2026-11-20 底座整改 T01/T04 登记）**：链作用域为账号在该设备上的连续链，创世前哈希为 64 个零、`chain_index` 从 1 递增；采用明确字节协议 `SHA-256(hex_decode(prev_hash) || uint64_be(chain_index) || UTF8(payload_json))`，`payload_json` 为原始传输字符串——服务端按同一字节串验摘要，再以标准 JSON 解析器做 action 字段/类型/嵌套白名单校验与重复键检查，不手写第二套跨语言规范化算法；批次传输 `chain_index/prev_hash/entry_hash/payload_json`，在对应设备行锁下校验跨批续接并整批写入（`uq_audit_chain (source_device, chain_index)` 数据库兜底链位置唯一）；完全相同的重传只确认不追加，不同摘要占同链位置整批拒绝；白名单外的 metadata/嵌套正文整批拒绝（`AUDIT_PAYLOAD_INVALID`）且零正文落库。
 
 ### 2.6.2 本地（18 张逻辑表，SQLite；安装表与操作表按 scope 分库）
 
-business_space、business_space_folder、business_space_session、business_space_member（P1 位）、business_custom_model、business_capability_install、business_capability_install_operation、business_expert_install、business_chat_dispatch（发送/编辑重发幂等，2026-11-29 聊天窗口重设计登记）、business_pending_reply、business_settle_outbox、business_chat_attachment、business_chat_attachment_ref、business_attachment_grant（附件与单次授权，2026-11-29 聊天窗口重设计登记，§8.14）、**business_audit_outbox（审计哈希链）**、system_preference_cache、business_automation_task_definition（P1）、business_automation_task_occurrence（P1）。
+business_space、business_space_folder、business_space_session、business_space_member（P1 位）、business_custom_model、business_capability_install、business_capability_install_operation、business_capability_state（能力启停本机真源，2026-12-08 裁定，§3.11.1）、business_expert_install、business_chat_dispatch（发送/编辑重发幂等，2026-11-29 聊天窗口重设计登记）、business_pending_reply、business_settle_outbox、business_chat_attachment、business_chat_attachment_ref、business_attachment_grant（附件与单次授权，2026-11-29 聊天窗口重设计登记，§8.14）、**business_audit_outbox（审计哈希链）**、system_preference_cache、business_automation_task_definition（P1）、business_automation_task_occurrence（P1）。
 
 ## 2.7 初始化与迁移（云端 Flyway 迁移链；本地每库一个脚本）
 
@@ -189,7 +189,7 @@ business_space、business_space_folder、business_space_session、business_space
 | `V7__byok_call_record.sql` | 新增 `business_byok_call_record`，只记 BYOK 用量，不进轮次、账务、结算与中断清扫 |
 | `V8__default_window_tokens.sql` | 删除 `business_model_overlay.default_window_ratio`；默认窗口改由客户端按官方卡 `context_size` 计算 tokens（§9.4），服务端不下发，不迁移、不覆盖用户既有 `window_tokens` 偏好 |
 
-下列 DDL 为非商业化域的目标态镜像；商业化域以 V5＋V6 落地后的 §2.7.1.1 与下列目标表为准。改表一律新增 `V{n}__x.sql` 迁移，**已应用迁移不得修改**（`flyway_schema_history` 校验和即变更记录；开发期净库重建走 `make cloud-db-reset`，迁移冒烟门禁=`CloudSchemaIT`）。能力来源字段与 `business_capability_import_request` 的目标迁移为 `V12__capability_external_source.sql`；若实施前迁移号变化顺延，本次设计不创建或修改 SQL 文件。能力市场完善（图标资产注册表 `business_capability_icon`＋能力级 `icon_key` 列）目标迁移为 `V15__capability_icon_asset.sql`（2026-12-02 登记；迁移目录实际最大 V14 顺延，单迁移覆盖两变更，号段与用途见下方 DDL 镜像 V15 注释）。第三方条目图标登记表 `business_capability_external_icon` 目标迁移为 `V16__capability_external_icon.sql`（2026-12-04 图标整改 D1 登记）。图标资产改 DB base64 存储（`content_base64` 列＋删 `asset_relpath`）目标迁移为 `V17__capability_icon_db_storage.sql`（2026-12-05 裁定登记）。框架表 `flyway_schema_history` 的豁免见 §2.8。
+下列 DDL 为非商业化域的目标态镜像；商业化域以 V5＋V6 落地后的 §2.7.1.1 与下列目标表为准。改表一律新增 `V{n}__x.sql` 迁移，**已应用迁移不得修改**（`flyway_schema_history` 校验和即变更记录；开发期净库重建走 `make cloud-db-reset`，迁移冒烟门禁=`CloudSchemaIT`）。能力来源字段与 `business_capability_import_request` 的目标迁移为 `V12__capability_external_source.sql`；若实施前迁移号变化顺延，本次设计不创建或修改 SQL 文件。能力市场完善（图标资产注册表 `business_capability_icon`＋能力级 `icon_key` 列）目标迁移为 `V15__capability_icon_asset.sql`（2026-12-02 登记；迁移目录实际最大 V14 顺延，单迁移覆盖两变更，号段与用途见下方 DDL 镜像 V15 注释）。第三方条目图标登记表 `business_capability_external_icon` 目标迁移为 `V16__capability_external_icon.sql`（2026-12-04 图标整改 D1 登记）。图标资产改 DB base64 存储（`content_base64` 列＋删 `asset_relpath`）目标迁移为 `V17__capability_icon_db_storage.sql`（2026-12-05 裁定登记）。**能力启停真源改客户端本地后，`business_capability_preference` 退役登记为下一号前向迁移 `V18__drop_capability_preference.sql`（2026-12-08 裁定；迁移目录当前最大 V17，实施前以目录实际最大号顺延）**：删除该表与其数据属破坏性操作，须用户单独授权后由实施阶段落地，本轮只登记不执行；`V1__init_schema.sql` 中该表定义不改（已应用迁移不得修改）。框架表 `flyway_schema_history` 的豁免见 §2.8。
 
 ```sql
 -- 前置：CREATE DATABASE uwork CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
@@ -829,12 +829,10 @@ CREATE TABLE business_byok_call_record (
 ) ENGINE=InnoDB;
 
 -- ===== 目录与专家 =====
-CREATE TABLE business_capability_preference (
-  account_id VARCHAR(12) PRIMARY KEY,
-  enabled_capability_ids JSON NOT NULL,
-  pref_version INT NOT NULL DEFAULT 1,
-  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
-) ENGINE=InnoDB;
+-- business_capability_preference 退役（2026-12-08 用户裁定：能力启停真源改为客户端本地，§3.11.1）：
+-- V1 已应用迁移不修改；实施时新增前向迁移 V18__drop_capability_preference.sql（迁移目录当前最大 V17，实施前顺延）
+-- 删除本表与其数据（破坏性，须单独授权，本轮只登记不执行）。
+-- 目标态镜像不再保留本表定义；云端不再提供 /api/v1/me/capability-preferences。
 
 CREATE TABLE business_capability (
   capability_id VARCHAR(12) PRIMARY KEY,
@@ -1006,9 +1004,9 @@ CREATE TABLE business_diagnostic_event (
 
 ### 2.7.2 本地 `local_schema.sql`（SQLite 方言；platform.db 全量，install.db 裁剪规则见下）
 
-本段为本地逻辑表完整 DDL。platform.db 创建全部表，其中 install/operation 仅写 account scope；install.db 仅提取 `business_capability_install`、`business_capability_install_operation` 及其 `uq_capability_active`、`uq_install_operation_active` 索引，且仅写 device scope。应用层按库校验 scope，禁止跨库外键；每个 SQLite 连接均须执行 `PRAGMA foreign_keys=ON`，包括 install.db 裁剪脚本的执行连接；官方 engine.db 不在本脚本中。
+本段为本地逻辑表完整 DDL。platform.db 创建全部表，其中 install/operation 仅写 account scope；install.db 仅提取 `business_capability_install`、`business_capability_install_operation` 及其 `uq_capability_active`、`uq_install_operation_active` 索引，且仅写 device scope；`business_capability_state` 只在 platform.db（启停为账号本机真源，不进 install.db 裁剪）。应用层按库校验 scope，禁止跨库外键；每个 SQLite 连接均须执行 `PRAGMA foreign_keys=ON`，包括 install.db 裁剪脚本的执行连接；官方 engine.db 不在本脚本中。
 
-启动期结构保护：`init_databases` 完成新库初始化后必须调用 `assert_local_schema(account_dir)`，校验 `business_space.icon`、`business_space.color` 与 `business_space_session.title_source`。账号库缺表或缺少任一新列时抛出 `LocalSchemaError`，`code=LOCAL_SCHEMA_INCOMPATIBLE`，消息列出缺失列并要求备份后按 `local_schema.sql` 清库重建。该保护只明确失败，不自动补列、迁移、备份、移动或删除既有账号库；不保留 `user_version` 增量段或经批准的迁移路径；真实账号库处置须由用户单独授权。
+启动期结构保护：`init_databases` 完成新库初始化后必须调用 `assert_local_schema(account_dir)`，校验 `business_space.icon`、`business_space.color`、`business_space_session.title_source` 与 `business_capability_state` 表存在性（2026-12-08 启停真源改本地后新增）。账号库缺表或缺少任一新列时抛出 `LocalSchemaError`，`code=LOCAL_SCHEMA_INCOMPATIBLE`，消息列出缺失项并要求备份后按 `local_schema.sql` 清库重建。该保护只明确失败，不自动补列、迁移、备份、移动或删除既有账号库；不保留 `user_version` 增量段或经批准的迁移路径；真实账号库处置须由用户单独授权。
 
 ```sql
 PRAGMA foreign_keys=ON;
@@ -1110,6 +1108,13 @@ CREATE TABLE business_capability_install_operation (
 );
 CREATE UNIQUE INDEX uq_install_operation_active ON business_capability_install_operation(scope, capability_id)
   WHERE stage NOT IN ('committed','failed');
+
+CREATE TABLE business_capability_state (      -- 能力启停本机真源（§3.11.1，2026-12-08 用户裁定；每设备独立，无云端同步）
+  capability_id TEXT PRIMARY KEY,             -- 账号库内唯一；账号隔离由库文件承担，设备级安装实体共享但状态按账号
+  enabled INTEGER NOT NULL CHECK (enabled IN (0,1)), -- 1=启用（安装成功/首次发现幂等初始化）；0=用户显式停用
+  source TEXT NOT NULL CHECK (source IN ('install_default','discovery_default','user')),
+  updated_at TEXT NOT NULL
+);
 
 CREATE TABLE business_expert_install (
   id TEXT PRIMARY KEY,
@@ -1259,9 +1264,9 @@ CREATE INDEX ix_audit_outbox_pending ON business_audit_outbox (id) WHERE flushed
 
 CREATE TABLE system_preference_cache (
   account_id TEXT PRIMARY KEY,
-  payload_json TEXT NOT NULL,             -- {model:{pref_version,value},capability:{pref_version,enabled_capability_ids}}
+  payload_json TEXT NOT NULL,             -- {model:{pref_version,value}}；capability 域随云端能力偏好退役移除（§3.11.1，2026-12-08）
   pref_version INTEGER NOT NULL,         -- 本地缓存修订号，不混作两个云端版本
-  pending_write_json TEXT NOT NULL DEFAULT '{}', -- 按 model/capability 存待覆盖值与本地写入 ID/时间
+  pending_write_json TEXT NOT NULL DEFAULT '{}', -- model 域存待覆盖值与本地写入 ID/时间；capability 域随云端能力偏好退役不再使用（§3.11.1，2026-12-08）
   has_unsynced_write INTEGER NOT NULL DEFAULT 0 CHECK (has_unsynced_write IN (0,1)),
   fetched_at TEXT NOT NULL
 );
@@ -1309,6 +1314,10 @@ WHEN NEW.status <> OLD.status AND NOT (
   (OLD.status='running' AND NEW.status IN ('done','failed')))
 BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 ```
+
+**`business_capability_state` 的隔离边界（2026-12-09 官方公开面穷举核证回写）**：本表只表达**本机启停意图**，不表达「停用即不可装配/不可调用」。钉版 AgentScope 2.0.12 的公开面上不存在安全的 `.seed` 播种移除组合（唯一入口 `LocalWorkspace.reset()` 连带删除该 agent 全部会话的 offload 数据与 `.mcp` 声明，且 reset 与重建之间任何一次技能列举会把分区永久毒化为空），故装配侧撤销不实施；停用项的隔离只由「内核响应层隐藏」与「新轮 Toolkit 默认面过滤」承担（§3.2.1 钉版判定、§3.19.3）。本表不新增列、不新增状态值，卸载也不删除既有停用行（保留停用意图），因此**不得**据本表宣称旧副本不可发现或不可调用。
+
+**卸载后停用行无法转化为过滤身份（2026-12-09 实跑核证）**：卸载保留 `enabled=0` 行，但新轮过滤的技能身份是**安装实体目录**的 `SKILL.md` 摘要（`references.py:284-296`），安装实体删除后摘要算不出 → 该停用行对过滤不再生效；官方 `skills/.seed` 独立于安装目录且只增不减，卸载不清理种子，新 `agent_id` 分区仍会从种子装备该技能并进入模型可见面（§3.19.3 B2）。因此**「停用后再卸载」当前不等于「该能力谁都不能用」**；如需改变语义须先解决过滤身份与种子清理，属待决事项，不在本表登记范围内。
 
 **本地库 schema 唯一真源与清库重建口径（2026-12-07 会话运行时整改前置登记，取代全部历史迁移段）**：本地 schema 唯一真源＝本节的 `local_schema.sql`（与其运行期同源常量），不保留 `PRAGMA user_version` 增量段与任何历史升级函数（含 `_upgrade_pending_reply_v2`、`_upgrade_monitor_v3`、`_upgrade_attachment_v4`、`_upgrade_owner_v5`）。开发环境改表＝直接修改 `local_schema.sql` 并清库重建：停内核 → 账号库整目录备份并登记 SHA-256 → 移走旧库 → 重启按 `local_schema.sql` 新建；失败从备份完整恢复，不自动迁移、不增量补列、不保留旧字段读取路径。存量数据按计划 §6/§8 裁定 1 一次性清理（孤儿会话、prepared 残留派发行、历史失败轮次与无用会话一并删除）。产品未发布，不做旧库兼容。
 

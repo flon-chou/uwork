@@ -10,6 +10,7 @@ CUSTOM / error stack+cause 不进入 renderer。
 import { createHash } from "node:crypto";
 import type { StreamEvent } from "../shared/chat-events";
 import { projectMonitorRound, projectProviderError } from "./chat-monitor-projection";
+import { safeAskAnswers } from "./ask-answers";
 
 /** 工具临时状态：tool_call_id → 名称与原始输入（main 内存态，不投影）；
  * plus 工具结果正文全量累积缓冲（显示层按限高滚动呈现，零字节截断）。 */
@@ -412,12 +413,35 @@ export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): 
     if (toolCallId !== "") state.toolInputs.delete(toolCallId);
     const resultText = toolCallId !== "" ? state.toolResults.get(toolCallId)?.text ?? "" : "";
     if (toolCallId !== "") state.toolResults.delete(toolCallId);
+    const answers = safeAskAnswers(raw.metadata);
     return [customEvent("chat_tool_result_summary", {
       reply_id: raw.reply_id, tool_call_id: toolCallId,
       state: typeof raw.state === "string" ? raw.state : "",
       summary: toolResultSummary(typeof raw.state === "string" ? raw.state : undefined),
       result_text: resultText,
+      ...(answers !== null ? { answers } : {}),
     })];
+  }
+
+  if (type === "EXTERNAL_EXECUTION_RESULT") {
+    const results = Array.isArray(raw.execution_results) ? raw.execution_results : [];
+    const safe = results.flatMap((item) => {
+      if (typeof item !== "object" || item === null) return [];
+      const record = item as Record<string, unknown>;
+      const id = typeof record.id === "string" ? record.id : "";
+      const resultName = typeof record.name === "string" ? record.name : "";
+      const resultState = typeof record.state === "string" ? record.state : "";
+      if (id === "" || resultName === "") return [];
+      const answers = resultName === "AskUser" ? safeAskAnswers(record.metadata) : null;
+      return [{
+        id, name: resultName, state: resultState,
+        ...(answers !== null ? { answers } : {}),
+      }];
+    });
+    return [{
+      type, reply_id: typeof raw.reply_id === "string" ? raw.reply_id : "",
+      execution_results: safe,
+    }];
   }
 
   // —— CUSTOM 白名单（兼容未归一的裸 CUSTOM 帧；生产入口先经 normalizeStreamEvent）——

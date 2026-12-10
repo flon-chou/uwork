@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StreamEnvelope } from "../../../../../shared/chat-events";
 import { authStore } from "../../../authStore";
 import ChatWorkspace from "../ChatWorkspace";
-import { EDIT_POLL_INTERVAL_MS, useActiveChat } from "../useActiveChat";
+import { EDIT_POLL_INTERVAL_MS, useActiveChat , mergeSnapshotMessages } from "../useActiveChat";
 import type { UseActiveChatApi } from "../useActiveChat";
 
 // —— 桥桩 ——
@@ -677,5 +677,80 @@ describe("useActiveChat 单活动槽", () => {
     expect(harness.chat.open.mock.calls.length).toBe(openCalls);
     expect(chat().messages.map((info) => info.message.message_id)).toEqual(before);
     expect(chat().editRecovery).toMatchObject({ active: true });
+  });
+});
+
+describe("W7 快照滞后不回退 reply 级终态", () => {
+  const message = (lifecycle: string, terminal?: { finished_reason: string; stop_reason?: string }) => ({
+    schema_version: 1 as const, message_id: "a-1", reply_id: "a-1", role: "assistant" as const,
+    lifecycle, blocks: [], transport: "connected" as const,
+    ...(terminal !== undefined ? { terminal } : {}),
+  });
+
+  it("已落定的失败终态不被旧 snapshot 的进行中 lifecycle 回退", () => {
+    const previous = [{
+      id: "a-1", status: "error" as const,
+      message: message("error", { finished_reason: "error", stop_reason: "UPSTREAM" }),
+    }];
+    const stale = [{ id: "a-1", status: "updating" as const, message: message("running") }];
+    const merged = mergeSnapshotMessages(previous, stale);
+    expect(merged[0]?.message.lifecycle).toBe("error");
+    expect(merged[0]?.message.terminal).toMatchObject({ finished_reason: "error", stop_reason: "UPSTREAM" });
+  });
+
+  it("已落定的成功终态不被旧 snapshot 的等待态回退", () => {
+    const previous = [{
+      id: "a-1", status: "success" as const,
+      message: message("completed", { finished_reason: "completed" }),
+    }];
+    const stale = [{ id: "a-1", status: "updating" as const, message: message("awaiting_external_result") }];
+    const merged = mergeSnapshotMessages(previous, stale);
+    expect(merged[0]?.message.lifecycle).toBe("completed");
+  });
+
+  it("官方更权威的终态仍可覆盖（终态→终态不拦截）", () => {
+    const previous = [{
+      id: "a-1", status: "success" as const,
+      message: message("completed", { finished_reason: "completed" }),
+    }];
+    const official = [{
+      id: "a-1", status: "error" as const,
+      message: message("error", { finished_reason: "error", stop_reason: "UPSTREAM" }),
+    }];
+    const merged = mergeSnapshotMessages(previous, official);
+    expect(merged[0]?.message.lifecycle).toBe("error");
+  });
+});
+
+describe("W3 快照滞后不回退已答", () => {
+  it("旧 snapshot 的 pending ask 不覆盖已收口 answered", () => {
+    const ask = (state: "pending" | "answered") => ({
+      type: "ask" as const, id: "t9", tool_call_id: "t9",
+      questions: [{ question: "选哪个方案？", header: "方案", context: null,
+        options: [{ label: "A", description: "方案A" }], multi_select: false }],
+      state,
+      ...(state === "answered" ? { answers: [{ question: "选哪个方案？", selected: ["A"], other: null }] } : {}),
+    });
+    const previous = [{
+      id: "a-1",
+      status: "success" as const,
+      message: {
+        schema_version: 1 as const, message_id: "a-1", reply_id: "a-1", role: "assistant" as const,
+        lifecycle: "completed" as const, blocks: [ask("answered")], transport: "connected" as const,
+      },
+    }];
+    const stale = [{
+      id: "a-1",
+      status: "success" as const,
+      message: {
+        schema_version: 1 as const, message_id: "a-1", reply_id: "a-1", role: "assistant" as const,
+        lifecycle: "awaiting_external_result" as const, blocks: [ask("pending")], transport: "connected" as const,
+      },
+    }];
+    const merged = mergeSnapshotMessages(previous, stale);
+    expect(merged[0]?.message.blocks[0]).toMatchObject({
+      type: "ask", state: "answered",
+      answers: [{ question: "选哪个方案？", selected: ["A"], other: null }],
+    });
   });
 });

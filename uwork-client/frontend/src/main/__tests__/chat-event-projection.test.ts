@@ -42,6 +42,24 @@ describe("轮次计时事件投影", () => {
       segment_started_at: "2026-12-07T10:00:00Z", stop_reason: null,
     });
   });
+
+  it("结束时间只取 terminal_at 事实：缺省为 null，不以其它时刻代填", () => {
+    const value = {
+      session_id: "s1", reply_id: "r1", local_version: 4, run_state: "terminal",
+      finished_reason: "completed", stop_reason: null,
+      worked_ms: 0, segment_started_at: null, terminal_at: "2026-12-08T02:03:04+00:00",
+      monitor: { schema_version: 1, capability_references: [], capabilities: [], resources: [], coverage: [] },
+    };
+    const [projected] = projectRendererEvent({
+      type: "CUSTOM:chat_monitor_updated", value,
+    }, createProjectionState());
+    expect(projected?.value).toMatchObject({ terminal_at: "2026-12-08T02:03:04+00:00" });
+
+    const [running] = projectRendererEvent({
+      type: "CUSTOM:chat_monitor_updated", value: { ...value, terminal_at: undefined },
+    }, createProjectionState());
+    expect(running?.value).toMatchObject({ terminal_at: null });
+  });
 });
 
 describe("连接器降级事件", () => {
@@ -120,6 +138,41 @@ describe("原始工具载荷隔离", () => {
       type: "TOOL_RESULT_END", reply_id: "r1", tool_call_id: "t1", state: "success",
     }, state);
     expect(String(again[0].result_text)).toBe("");
+  });
+
+  it("AskUser 结果 END 携安全 answers 子集，任意 metadata 不外泄", () => {
+    const [projected] = projectRendererEvent({
+      type: "TOOL_RESULT_END", reply_id: "r1", tool_call_id: "t9", state: "success",
+      metadata: {
+        answers: [{ question: "选哪个方案？", selected: ["A"], other: null, secret: "drop" }],
+        secret: "drop",
+      },
+    }, createProjectionState());
+    expect(projected).toMatchObject({
+      type: "CUSTOM:chat_tool_result_summary",
+      answers: [{ question: "选哪个方案？", selected: ["A"], other: null }],
+    });
+    expect(JSON.stringify(projected)).not.toContain("drop");
+  });
+
+  it("EXTERNAL_EXECUTION_RESULT 只留 id/name/state 与 AskUser answers 白名单", () => {
+    const [projected] = projectRendererEvent({
+      type: "EXTERNAL_EXECUTION_RESULT", reply_id: "r1",
+      execution_results: [{
+        id: "t9", name: "AskUser", state: "success",
+        output: "模型可读正文",
+        metadata: { answers: [{ question: "选哪个方案？", selected: ["B"], other: null }], secret: "drop" },
+      }],
+    }, createProjectionState());
+    expect(projected).toMatchObject({
+      type: "EXTERNAL_EXECUTION_RESULT",
+      execution_results: [{
+        id: "t9", name: "AskUser", state: "success",
+        answers: [{ question: "选哪个方案？", selected: ["B"], other: null }],
+      }],
+    });
+    expect(JSON.stringify(projected)).not.toContain("模型可读正文");
+    expect(JSON.stringify(projected)).not.toContain("drop");
   });
 
   it("结果正文全量累积回传（显示层视觉限高，零字节截断）", () => {

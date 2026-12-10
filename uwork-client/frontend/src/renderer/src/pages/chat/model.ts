@@ -1,11 +1,10 @@
 /** 页面消息模型（聊天窗口重设计 Task 12；计划 §2.3＋设计 §5）。
 
 块形状与 Task 11 运行时归并面（UWorkChatProvider，白名单外不改动）共用一份定义，从该
-文件取用，避免双源漂移；本文件只补页面视图侧类型（TerminalBlock/UnsupportedBlock）、
-ChatItem（归约视图条目）、RoundSummary 与权限决定输入。职责边界：
-- UWorkChatProvider.applyStreamEnvelope＝发送时「本地占位→真实消息」挂接的活流归并；
-- pages/chat/reduce.ts 的 applyStreamEnvelope＝snapshot/history→消息模型构建与权威事件
-  二次归并（测试面）；Chat.tsx 只消费 useActiveChat 的 store，两归并器不双写同一消息。
+文件取用，避免双源漂移；本文件只补页面视图侧类型（UnsupportedBlock）、ChatItem
+（归约视图条目）、RoundSummary 与权限决定输入。职责边界：UWorkChatProvider 的
+applyMessageEnvelope / applyStreamEnvelope 是唯一消息归并实现，Chat.tsx 只消费
+useActiveChat 的 store，不再有平行归约器。
 */
 
 import type {
@@ -32,18 +31,6 @@ export type ChatLifecycle =
   | "stopped"
   | "error";
 
-/** 终态弱化文字块（气泡内呈现，不用 Alert/顶部横幅；设计 §17）。 */
-export interface TerminalBlock {
-  type: "terminal";
-  id: string;
-  finished_reason: string;
-  stop_reason?: string;
-  user_text: string;
-  retryable: boolean;
-  /** 供应商错误卡（§8.16.2；稳定类型本地化标题＋建议＋公开原文＋业务码）。 */
-  provider_error?: ProviderError;
-}
-
 /** 未知块防御呈现：不输出原始报文/路径/凭证（设计 §5.3）。 */
 export interface UnsupportedBlock {
   type: "unsupported";
@@ -60,10 +47,9 @@ export type ChatBlock =
   | AttachmentBlock
   | CapabilityBlock
   | NoticeBlock
-  | TerminalBlock
   | UnsupportedBlock;
 
-/** 归约视图条目（reduce.ts 产物；官方 ID 保留）。 */
+/** 归约视图条目（生产归并产物；官方 ID 保留）。 */
 export interface ChatItem {
   key: string;
   role: "user" | "assistant" | "system";
@@ -99,6 +85,8 @@ export interface RoundSummary {
   /** 净执行时长（五轮反馈，术语表 A.2.4）：挂起等待不计；running 段内附段起点供本地 tick。 */
   worked_ms?: number;
   segment_started_at?: string | null;
+  /** 终态落定时刻（§8.17.1）：非终态为 null；结束时间唯一来源。 */
+  terminal_at?: string | null;
   /** 轮记录本地版本（归并 monitors 的去重轴；与云端 state_version 不同轴）。 */
   local_version?: number;
   /** 本地轮状态与停止原因/监控投影（轮读响应已由 main 安全投影）。 */

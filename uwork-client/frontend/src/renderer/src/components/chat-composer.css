@@ -274,13 +274,14 @@
 
 /* —— AskUser 问答卡（2026-12-01 五轮反馈）：占据发送框位置的卡面，同权限卡形制 —— */
 .uw-askuser-card {
+  -webkit-app-region: no-drag;
   display: flex;
   flex-direction: column;
   gap: var(--uw-space-2);
   padding: var(--uw-space-3);
-  border: 1px solid var(--uw-border);
+  border: 1px solid var(--uw-border-default);
   border-radius: 16px;
-  background: var(--uw-bg-elevated, transparent);
+  background: var(--uw-bg-container);
 }
 .uw-askuser-head {
   display: flex;
@@ -318,7 +319,7 @@
   flex: none;
   padding: 0 var(--uw-space-2);
   border-radius: 999px;
-  background: var(--uw-fill-secondary);
+  background: var(--uw-selected-bg);
   color: var(--uw-text-secondary);
   font-size: var(--uw-text-sm);
   line-height: 20px;
@@ -337,31 +338,85 @@
 }
 .uw-askuser-option {
   display: flex;
-  flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: var(--uw-space-2);
+  min-height: 32px;
   padding: var(--uw-space-1) var(--uw-space-2);
-  border: 1px solid var(--uw-border);
-  border-radius: 6px;
+  border: 1px solid var(--uw-border-default);
+  border-radius: var(--uw-radius-sm);
   background: transparent;
   color: var(--uw-text-primary);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
+.uw-askuser-option:focus-visible {
+  box-shadow: 0 0 0 2px var(--uw-action-ring);
+}
+.uw-askuser-indicator {
+  flex: none;
+  position: relative;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border: 1px solid var(--uw-border-default);
+  background: transparent;
+}
+.uw-askuser-indicator.is-radio { border-radius: 50%; }
+.uw-askuser-indicator.is-checkbox { border-radius: 6px; }
+.uw-askuser-indicator.is-on {
+  border-color: var(--uw-selected-fg);
+  background: var(--uw-selected-bg);
+}
+.uw-askuser-indicator.is-radio.is-on::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--uw-selected-fg);
+}
+.uw-askuser-indicator.is-checkbox.is-on::after {
+  content: "✓";
+  position: absolute;
+  inset: -3px 0 0;
+  color: var(--uw-selected-fg);
+  font-size: var(--uw-text-xs);
+  line-height: 16px;
+  text-align: center;
+  font-weight: 700;
+}
+.uw-askuser-option-body {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
 .uw-askuser-option:disabled {
   cursor: default;
   opacity: 0.6;
 }
 .uw-askuser-option:hover:not(:disabled) {
-  border-color: var(--uw-primary);
+  border-color: var(--uw-selected-fg);
 }
 .uw-askuser-option.is-selected {
-  border-color: var(--uw-primary);
-  background: var(--uw-fill-secondary);
+  border-color: var(--uw-selected-fg);
+  background: var(--uw-selected-bg);
+  color: var(--uw-selected-fg);
 }
 .uw-askuser-option-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--uw-space-1);
   font-weight: 600;
+}
+.uw-askuser-recommended {
+  padding: 0 var(--uw-space-1);
+  border: 1px solid var(--uw-border-default);
+  border-radius: var(--uw-radius-pill);
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-xs);
+  font-weight: 400;
+  line-height: 16px;
 }
 .uw-askuser-option-desc {
   color: var(--uw-text-secondary);
@@ -369,11 +424,14 @@
 }
 .uw-askuser-other {
   padding: var(--uw-space-1) var(--uw-space-2);
-  border: 1px solid var(--uw-border);
+  border: 1px solid var(--uw-border-default);
   border-radius: 6px;
   background: transparent;
   color: var(--uw-text-primary);
   font: inherit;
+}
+.uw-askuser-other:focus-visible {
+  box-shadow: 0 0 0 2px var(--uw-action-ring);
 }
 .uw-askuser-foot {
   display: flex;

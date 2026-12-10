@@ -5,6 +5,7 @@
 """
 
 import asyncio
+import hashlib
 import json
 import threading
 import time
@@ -36,6 +37,8 @@ _READ_TARGET = ""  # fixture 注入预置文件绝对路径
 _FIRST_TOOL_NAME = "Read"  # 首轮模型请求返回的工具名（探针可切换）
 _FIRST_TOOL_ARGS: dict | None = None  # None＝按 Read 目标文件生成
 _TOOL_GATE: threading.Event | None = None  # 工具执行闸门（None＝不阻塞）
+# 探针注入的提示命中标记：只记录命中与否（布尔语义），不保存提示正文。
+_SYSTEM_MARKERS: list[str] = []
 _TOOL_ENTERED = threading.Event()  # 工具已进入执行（测试等待点）
 
 
@@ -87,6 +90,34 @@ def _build_fake_upstream() -> FastAPI:
                     "tool_names": [
                         (t.get("function") or {}).get("name", "") for t in (body.get("tools") or [])
                     ],
+                    # W2a 证据门：只记摘要/名称/关联，不存提示或消息正文。
+                    "tool_schema_digest": hashlib.sha256(
+                        json.dumps(body.get("tools") or [], sort_keys=True).encode("utf-8")
+                    ).hexdigest(),
+                    "system_prompt_digest": hashlib.sha256(
+                        str(body.get("messages") or "").encode("utf-8")
+                    ).hexdigest(),
+                    "system_mentions": [
+                        name for name in ("AskUser", "AskUserQuestions")
+                        if any(
+                            name in str((m or {}).get("content") or "")
+                            for m in body.get("messages") or []
+                            if isinstance(m, dict) and m.get("role") == "system"
+                        )
+                    ],
+                    "system_contains": [
+                        marker for marker in _SYSTEM_MARKERS
+                        if any(
+                            marker in str((m or {}).get("content") or "")
+                            for m in body.get("messages") or []
+                            if isinstance(m, dict)
+                        )
+                    ],
+                    "prompt_ask_recommendation": any(
+                        "每道问题必须给出且只给出一个推荐项" in str((m or {}).get("content") or "")
+                        for m in body.get("messages") or []
+                        if isinstance(m, dict) and m.get("role") == "system"
+                    ),
                 }
             )
 

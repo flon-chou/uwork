@@ -249,7 +249,7 @@ async def test_snapshot_aggregates_history_status_round_attachments_model(
     official.add_user(CMID, "msg-1")
     official.add_assistant("reply-9")
     official.status_value = "running"
-    official.views[0]["session"]["permission_context"] = {"mode": "accept_edits"}
+    official.views[0]["session"]["state"] = {"permission_context": {"mode": "accept_edits"}}
     _pending(tmp_path, "reply-9", billable=False, batch_state="no")
     snapshot = await _snapshot_service(tmp_path, official).snapshot(SESSION)
     assert snapshot["session_id"] == SESSION and snapshot["agent_id"] == "agent-1"
@@ -314,8 +314,10 @@ async def test_snapshot_latest_round_includes_terminal_timing(tmp_path: Path) ->
     assert latest["stop_reason"] == "error"
     assert latest["worked_ms"] == 4321
     assert latest["segment_started_at"] is None
+    assert latest["terminal_at"] is not None  # 终态结束时刻来自同 reply 本地事实（§8.17.1）
     assert snapshot["rounds"][0]["worked_ms"] == 4321
     assert snapshot["rounds"][0]["stop_reason"] == "error"
+    assert snapshot["rounds"][0]["terminal_at"] == latest["terminal_at"]
     # 重启等场景＝新服务实例读同一本地库：计时仍一致。
     restarted = await _snapshot_service(tmp_path, official).snapshot(SESSION)
     assert restarted["latest_round"]["worked_ms"] == 4321

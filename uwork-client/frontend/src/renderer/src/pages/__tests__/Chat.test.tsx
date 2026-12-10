@@ -53,6 +53,7 @@ function stubChat(overrides: {
     interrupt: vi.fn().mockResolvedValue({ status: 200, body: {} }),
     getRound: (overrides.getRound as ReturnType<typeof vi.fn>) ?? vi.fn().mockResolvedValue({ status: 404, body: { detail: "none" } }),
     resume: vi.fn().mockResolvedValue({ status: 200, body: { status: "dispatched", reply_id: "r1" } }),
+    answer: vi.fn().mockResolvedValue({ status: 200, body: { status: "dispatched", reply_id: "r1" } }),
     reconcile: vi.fn().mockResolvedValue({ status: 200, body: {} }),
     pendingDispatches: vi.fn().mockResolvedValue({ status: 200, body: { dispatches: [] } }),
     getDispatch: vi.fn().mockResolvedValue({ status: 200, body: { status: "accepted" } }),
@@ -223,6 +224,38 @@ describe("Chat 会话工作台（新桥）", () => {
     ));
     expect(await screen.findByText("历史回答正文")).toBeInTheDocument();
     expect(stub.chat.attachReady).toHaveBeenCalledWith("st-1");
+  });
+
+  it("历史 LLM 消息 footer 显示轮记录的真实结束时间（不猜、不以页面时间代填）", async () => {
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue({
+        ...SESSION_SNAPSHOT,
+        body: {
+          ...SESSION_SNAPSHOT.body,
+          messages: [
+            SESSION_SNAPSHOT.body.messages[0],
+            // 官方助手消息的 reply_id 即 message_id（快照/历史同一口径）
+            { message_id: "r-old", role: "assistant",
+              blocks: [{ type: "text", id: "b-2", markdown: "历史回答正文", stream_state: "done" }] },
+          ],
+          rounds: [{
+            session_id: "s-chat-1", reply_id: "r-old", local_version: 3, run_state: "terminal",
+            finished_reason: "completed", stop_reason: null, worked_ms: 0,
+            segment_started_at: null, terminal_at: "2026-12-08T02:03:04+00:00", monitor: null,
+          }],
+        },
+      }),
+    });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    expect(await screen.findByText("历史回答正文")).toBeInTheDocument();
+    const endTime = await waitFor(() => {
+      const node = document.querySelector(".uw-chat-end-time");
+      expect(node).not.toBeNull();
+      return node;
+    });
+    expect(endTime?.textContent).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+    expect(endTime?.textContent).not.toContain("未记录");
+    void stub;
   });
 
   it("已有会话标题栏显示真实所属空间图标，不显示模型/空间/状态文字", async () => {
@@ -403,7 +436,7 @@ describe("Chat 会话工作台（新桥）", () => {
     expect(screen.getByRole("textbox").textContent).toBe("");
   });
 
-  it("发送即显生成反馈：draft 占位期顶栏状态图标与气泡三点脉冲（四轮反馈：状态提示不在发送框）", async () => {
+  it("发送即显生成反馈：draft 占位期顶栏状态图标与内容外活动指示（四轮反馈：状态提示不在发送框）", async () => {
     const stub = stubChat({
       snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
       send: sessionEchoSend(),
@@ -411,12 +444,12 @@ describe("Chat 会话工作台（新桥）", () => {
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     await screen.findByText("历史回答正文");
     const cmid = await sendFirst(stub, "开始生成");
-    // 官方事件到达前：草稿占位（lifecycle=draft）已驱动顶栏「运行中」图标与三点脉冲；
-    // 发送框不出现状态文字（uw-composer-status 已移除）
+    // 官方事件到达前：草稿占位（lifecycle=draft）已驱动顶栏「运行中」图标与内容外活动指示；
+    // 发送框不出现状态文字（uw-composer-status 已移除），内容内不再有三点脉冲
     expect(await screen.findByRole("img", { name: "运行中" })).toBeInTheDocument();
-    expect(document.querySelector(".uw-chat-typing")).not.toBeNull();
+    expect(document.querySelector(".uw-chat-assistant-footer .uw-chat-activity")).not.toBeNull();
+    expect(document.querySelector(".uw-chat-typing")).toBeNull();
     expect(document.querySelector(".uw-composer-status")).toBeNull();
-    expect(screen.queryByText("正在生成回复")).toBeNull();
     act(() => {
       stub.emit(envelope("s-chat-1", "st-1", 1, {
         type: "CUSTOM:chat_dispatch_started",
@@ -938,7 +971,7 @@ describe("Chat 会话工作台（新桥）", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     function NavToChat(): React.ReactNode {
       const navigate = useNavigate();
-      return <button onClick={() => navigate("/chat")}>去新会话</button>;
+      return <button onClick={() => navigate("/chat", { state: { newDraft: true } })}>去新会话</button>;
     }
     render(
       <QueryClientProvider client={queryClient}>
@@ -954,6 +987,94 @@ describe("Chat 会话工作台（新桥）", () => {
     fireEvent.click(screen.getByRole("button", { name: "去新会话" }));
     await waitFor(() => expect(stub.chat.close).toHaveBeenCalledWith(expect.objectContaining({ session_id: "s-chat-1", stream_id: "st-1" })));
     expect(await screen.findByLabelText("新会话空态")).toBeInTheDocument();
+  });
+
+  it("W3 AskUser 按 call ID 回投：dispatched 临时收卡，载荷 results 无扁平 answers", async () => {
+    const stub = stubChat({ snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT), send: sessionEchoSend() });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
+    const cmid = await sendFirst(stub, "请提问");
+    act(() => {
+      stub.emit(envelope("s-chat-1", "st-1", 1, {
+        type: "CUSTOM:chat_dispatch_started",
+        value: { client_message_id: cmid, reply_id: "r-ask" },
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 2, {
+        type: "CUSTOM:chat_awaiting_external", reply_id: "r-ask",
+        asks: [{ tool_call_id: "call-9", questions: [{
+          question: "选哪个方案？", header: "方案", context: null,
+          options: [{ label: "A (Recommended)", description: "方案A" },
+            { label: "B", description: "方案B" }],
+          multi_select: false,
+        }] }],
+      }));
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /B/ }));
+    fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
+    await waitFor(() => expect(stub.chat.answer).toHaveBeenCalledWith({
+      session_id: "s-chat-1", agent_id: "agent-1", reply_id: "r-ask",
+      results: [{
+        tool_call_id: "call-9",
+        answers: [{ question: "选哪个方案？", selected: ["B"], other: null }],
+      }],
+    }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "等待回答" })).toBeNull());
+  });
+
+  it("W3 waiting_admission 未送达：卡保留原答；delivery_unknown 不锁卡（2026-12-09 裁定）", async () => {
+    const stub = stubChat({ snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT), send: sessionEchoSend() });
+    stub.chat.answer.mockResolvedValueOnce({
+      status: 200, body: { status: "waiting_admission", reply_id: "r-ask" },
+    }).mockResolvedValueOnce({
+      status: 200, body: { status: "delivery_unknown", reply_id: "r-ask", code: "CHAT_RESULT_UNKNOWN" },
+    });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
+    const cmid = await sendFirst(stub, "请提问");
+    act(() => {
+      stub.emit(envelope("s-chat-1", "st-1", 1, {
+        type: "CUSTOM:chat_dispatch_started",
+        value: { client_message_id: cmid, reply_id: "r-ask" },
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 2, {
+        type: "CUSTOM:chat_awaiting_external", reply_id: "r-ask",
+        asks: [{ tool_call_id: "call-9", questions: [{
+          question: "选哪个方案？", header: "方案", context: null,
+          options: [{ label: "A", description: "方案A" }, { label: "B", description: "方案B" }],
+          multi_select: false,
+        }] }],
+      }));
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /B/ }));
+    fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
+    expect(await screen.findByText(/等待可用名额/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /B/ })).toHaveAttribute("aria-checked", "true");
+
+    fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
+    expect(await screen.findByText(/暂时无法核对官方结果/)).toBeInTheDocument();
+    // 裁定一：卡片不得永久只读，保留原答可改可重提
+    expect(screen.getByRole("button", { name: /A/ })).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "提交回答" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "核对" })).toBeNull();
+  });
+
+  it("W1 受理即导航：快照延迟/未返回也进入会话，已发消息不丢", async () => {
+    const never = new Promise<never>(() => {});
+    const stub = stubChat({
+      snapshot: vi.fn().mockReturnValue(never),
+      send: vi.fn().mockResolvedValue({
+        status: 200, body: { status: "accepted", session_id: "s-chat-1", agent_id: "agent-1" },
+      }),
+    });
+    renderWorkspace(["/chat"]);
+    await waitFor(() => expect(screen.getByRole("textbox")).toBeInTheDocument());
+    await sendFirst(stub, "受理后仍在");
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent(
+      "/chat/s-chat-1/agent-1",
+    ));
+    // 导航先于 snapshot/attach：本地已发消息仍在本会话 store 中
+    expect(screen.getByText("受理后仍在")).toBeInTheDocument();
+    expect(stub.chat.open).not.toHaveBeenCalled(); // attach 仍可异步等待
   });
 
   it("终态耗时来自 latest_round 轮记录（重启/切会话后仍可见）", async () => {
@@ -1425,5 +1546,60 @@ describe("修正轮 2：D7 跨页草稿保留", () => {
     first.unmount();
     renderWorkspace(["/chat"]);
     await waitFor(() => expect(screen.getByRole("textbox")).toHaveTextContent("跨页草稿"));
+  });
+});
+
+describe("终态补读：terminal_at 后到时 footer 即时补齐（W7 真机走查缺口）", () => {
+  it("REPLY_END 先于内核封账：首读 null、封账后可读，footer 须自行补齐而非等切走再回", async () => {
+    const getRound = vi.fn()
+      // REPLY_END 那次补读：内核尚未封账（admission.py 先 yield 再 mark_terminal）
+      .mockResolvedValueOnce({
+        status: 200,
+        body: {
+          session_id: "s-chat-1", reply_id: "r1", status: "closed", state_version: 1,
+          local_version: 5, run_state: "terminal", finished_reason: "completed",
+          terminal_at: null, monitor: null,
+        },
+      })
+      // 封账后：真实结束时间已可读
+      .mockResolvedValue({
+        status: 200,
+        body: {
+          session_id: "s-chat-1", reply_id: "r1", status: "closed", state_version: 1,
+          local_version: 6, run_state: "terminal", finished_reason: "completed",
+          terminal_at: "2026-12-09T03:00:00+00:00", monitor: null,
+        },
+      });
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
+      send: sessionEchoSend(),
+      getRound,
+    });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
+    const cmid = await sendFirst(stub, "给我一段总结");
+    act(() => {
+      stub.emit(envelope("s-chat-1", "st-1", 1, {
+        type: "CUSTOM:chat_dispatch_started",
+        value: { client_message_id: cmid, reply_id: "r1" },
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 2, { type: "REPLY_START", reply_id: "r1" }));
+      stub.emit(envelope("s-chat-1", "st-1", 3, {
+        type: "TEXT_BLOCK_DELTA", reply_id: "r1", block_id: "b1", delta: "回复正文",
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 4, {
+        type: "REPLY_END", reply_id: "r1", finished_reason: "completed",
+      }));
+    });
+    // 断言面＝本轮（r1）消息的 footer；快照里的历史消息无轮记录，不在本用例范围
+    const footerOf = (): string | null => {
+      const node = [...document.querySelectorAll(".uw-chat-end-time")].at(-1);
+      return node?.textContent ?? null;
+    };
+    // 数据已可读：footer 必须自行补齐，不得要求用户切走再回
+    await waitFor(() => expect(footerOf()).not.toContain("未记录"), { timeout: 8000 });
+    expect(footerOf()).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+    // 补读确实发生（REPLY_END 那次读到 null，真实值来自后续补读），不是碰巧首读就有
+    expect(getRound.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 });

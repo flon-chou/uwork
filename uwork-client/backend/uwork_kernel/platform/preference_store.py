@@ -29,7 +29,6 @@ from uwork_kernel.platform.db import connect_db, tx_db
 PREFERENCE_TTL_SECONDS = 60.0
 
 _MODEL_DOMAIN = "model"
-_CAPABILITY_DOMAIN = "capability"
 
 
 @dataclass(frozen=True)
@@ -85,9 +84,6 @@ class PreferenceStore:
     def model_domain(self) -> dict[str, Any]:
         """模型偏好域 ``{pref_version, value}``（无行→空对象＋版本 0）。"""
         return self._domain(_MODEL_DOMAIN)
-
-    def capability_domain(self) -> dict[str, Any]:
-        return self._domain(_CAPABILITY_DOMAIN)
 
     def current_preference(self, model_name: str) -> RoundPreference | None:
         """逐模型覆盖优先，其次默认档（§9.7 自定义页签语义的服务端镜像）。"""

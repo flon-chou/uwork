@@ -10,12 +10,13 @@ InstallerGuard 单点；§3.18 端点面在 installer_api（P-1 触 400 拆出�
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import secrets
 import shutil
 import sqlite3
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -99,6 +100,21 @@ class CapabilityInstaller:
         self._before_install = before_install
         self._platform_public_key = platform_public_key
         self._crash_hooks = crash_hooks or {}
+        self._precheck_depth = 0  # >0＝外层已对账，内层不再触发（否则会清扫本编排暂存）
+
+    @contextlib.contextmanager
+    def prechecked(self) -> Iterator[None]:
+        """安装编排内只触发一次安装前对账（§3.7）：分步安装中途再触发会清扫本编排暂存。
+
+        用深度计数而非布尔，嵌套编排退出时不提前解除外层保护。
+        """
+        if self._before_install is not None and self._precheck_depth == 0:
+            self._before_install()
+        self._precheck_depth += 1
+        try:
+            yield
+        finally:
+            self._precheck_depth -= 1
 
     @property
     def platform_public_key(self) -> bytes | None:
@@ -183,7 +199,7 @@ class CapabilityInstaller:
         require_existing: bool,
         origin_ref: str | None = None,
     ) -> InstallResult:
-        if self._before_install is not None:
+        if self._before_install is not None and self._precheck_depth == 0:
             self._before_install()  # §3.7：每次安装前对账（T-b05 接线）
         if origin not in ORIGINS:
             raise ValueError(f"非法安装来源：{origin!r}")

@@ -225,11 +225,20 @@ CREATE UNIQUE INDEX uq_audit_outbox_chain ON business_audit_outbox (chain_index)
 CREATE INDEX ix_audit_outbox_pending ON business_audit_outbox (id) WHERE flushed_at IS NULL;
 -- <<< 聊天执行域结束
 
+-- 能力启停本机真源（§3.11.1，2026-12-08 用户裁定：每设备独立，无云端同步）。
+-- 无行＝未初始化＝已安装即启用；显式停用写 enabled=0 并持久化；卸载/升级/重启/换账号均不改不删已有行。
+CREATE TABLE business_capability_state (
+  capability_id TEXT PRIMARY KEY,
+  enabled INTEGER NOT NULL CHECK (enabled IN (0,1)),
+  source TEXT NOT NULL CHECK (source IN ('install_default','discovery_default','user')),
+  updated_at TEXT NOT NULL                -- 本地 UTC ISO8601（§8.17.3 时间契约）
+);
+
 CREATE TABLE system_preference_cache (
   account_id TEXT PRIMARY KEY,
-  payload_json TEXT NOT NULL,             -- {model:{pref_version,value},capability:{pref_version,enabled_capability_ids}}
+  payload_json TEXT NOT NULL,             -- {model:{pref_version,value}}（capability 域已随云端偏好退役）
   pref_version INTEGER NOT NULL,         -- 本地缓存修订号，不混作两个云端版本
-  pending_write_json TEXT NOT NULL DEFAULT '{}', -- 按 model/capability 存待覆盖值与本地写入 ID/时间
+  pending_write_json TEXT NOT NULL DEFAULT '{}', -- 按 model 存待覆盖值与本地写入 ID/时间
   has_unsynced_write INTEGER NOT NULL DEFAULT 0 CHECK (has_unsynced_write IN (0,1)),
   fetched_at TEXT NOT NULL
 );

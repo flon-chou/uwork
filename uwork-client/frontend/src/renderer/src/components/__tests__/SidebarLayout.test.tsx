@@ -212,7 +212,7 @@ describe("SidebarLayout 工作空间行（整行切换、新建任务钮、无�
     const create = await screen.findByRole("button", { name: "在工作空间 公文整理 新建任务" });
     expect(create).toHaveClass("uw-space-new");
     await userEvent.click(create);
-    await waitFor(() => expect(locationProbe().textContent).toBe('/chat{"spaceId":"sp1"}'));
+    await waitFor(() => expect(locationProbe().textContent).toBe('/chat{"newDraft":true,"spaceId":"sp1"}'));
     expect(screen.getByText("等待工具确认")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "工作空间 公文整理" })).toHaveAttribute("aria-expanded", "true");
   });

@@ -8,6 +8,7 @@ custom_staging.scan_import_archive / parse_import_manifest（zip/目录同治）
 
 from __future__ import annotations
 
+import asyncio
 from typing import NoReturn
 
 from fastapi import APIRouter, HTTPException, Request
@@ -23,6 +24,7 @@ from uwork_kernel.capability.custom import (
     OrgPolicyFetch,
 )
 from uwork_kernel.capability.staging import scan_import_archive, validated_import_path
+from uwork_kernel.capability.state import CapabilityStateStore
 from uwork_kernel.installer.core import (
     CAPABILITY_NOT_INSTALLED,
     CapabilityInstaller,
@@ -91,26 +93,35 @@ def _raise_custom_error(exc: CustomCapabilityError) -> NoReturn:
 def build_custom_router(installer: CapabilityInstaller, *,
                         org_policy_fetch: OrgPolicyFetch | None = None,
                         signing_secret: bytes = b"",
+                        state: CapabilityStateStore | None = None,
+                        mutation_lock: asyncio.Lock | None = None,
                         ) -> APIRouter:
     """自定义能力路由（§3.18 custom 与 import/preview 端点；账号运行时挂接）。
+
+    与市场安装共用同一编排：账号级变更锁串行、``state`` 幂等初始化本机启停状态、
+    安装前对账钩子由传入的 installer 承载（§3.1/§3.3.2）。
 
     内核层策略核验令牌取 ``x-uwork-cloud-token`` 请求头（渲染层经 preload
     白名单透传云端会话令牌；内核以之向控制面核验，不信任自报策略）。
     """
     manager = CustomCapabilityManager(
-        installer, org_policy_fetch=org_policy_fetch, signing_secret=signing_secret)
+        installer, org_policy_fetch=org_policy_fetch, signing_secret=signing_secret,
+        state=state)
     router = APIRouter()
+    lock = mutation_lock if mutation_lock is not None else asyncio.Lock()
 
     @router.post("/v1/capabilities/custom")
     async def create_custom(payload: CustomPayload,
                             request: Request) -> dict[str, object]:
         token = request.headers.get("x-uwork-cloud-token", "")
-        try:
-            result = manager.create_custom(
-                payload.payload, payload.origin, confirmed=payload.confirmed,
-                method=payload.method, cloud_token=token)
-        except CustomCapabilityError as exc:
-            _raise_custom_error(exc)
+        # 账号级变更锁——与安装/启停/卸载串行（同 wiring 注入的同一把）
+        async with lock:
+            try:
+                result = manager.create_custom(
+                    payload.payload, payload.origin, confirmed=payload.confirmed,
+                    method=payload.method, cloud_token=token)
+            except CustomCapabilityError as exc:
+                _raise_custom_error(exc)
         return {"capability_id": result.capability_id, "kind": result.kind,
                 "version": result.version, "origin": result.origin,
                 "directory": result.directory}

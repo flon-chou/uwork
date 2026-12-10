@@ -305,9 +305,13 @@ def _naming_auto_of(view: dict[str, Any]) -> bool:
 
 
 def _permission_mode_of(view: dict[str, Any]) -> str | None:
-    """官方会话权限档（2026-12-01 整改轮）：permission_context.mode，缺形返回 None。"""
+    """官方会话权限档：公开读面的 ``state.permission_context.mode``，缺形返回 None。
+
+    不回落 default/accept_edits：未回显就是未知，UI 不得冒充实际档位。
+    """
     session = view.get("session", view)
-    context = session.get("permission_context")
+    state = session.get("state")
+    context = state.get("permission_context") if isinstance(state, dict) else None
     if isinstance(context, dict):
         mode = context.get("mode")
         return str(mode) if mode else None

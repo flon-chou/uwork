@@ -25,12 +25,17 @@ class LocalSchemaError(RuntimeError):
 
 
 def assert_local_schema(account_dir: Path) -> None:
-    """启动期结构保护：缺失新列只明确失败，不自动迁移（data-model §2.7.2）。"""
+    """启动期结构保护：缺失新列/新表只明确失败，不自动迁移（data-model §2.7.2）。"""
     with connect_db(account_dir / "platform.db") as conn:
         space_columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(business_space)")}
         session_columns = {str(r[1]) for r in conn.execute(
             "PRAGMA table_info(business_space_session)")}
+        tables = {str(r[0]) for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
     missing = ({"icon", "color"} - space_columns) | ({"title_source"} - session_columns)
+    # 能力启停本机真源表（§3.11.1）：缺失即不兼容，不自动补表
+    if "business_capability_state" not in tables:
+        missing = missing | {"business_capability_state"}
     if missing:
         raise LocalSchemaError(missing)
 

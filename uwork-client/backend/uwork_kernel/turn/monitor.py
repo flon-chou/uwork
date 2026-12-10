@@ -24,6 +24,7 @@ def monitor_view(record: PendingReplyRecord) -> dict[str, Any]:
         "stop_reason": record.stop_reason,
         "worked_ms": record.worked_ms,
         "segment_started_at": record.segment_started_at,
+        "terminal_at": record.terminal_at,
         "monitor": json.loads(record.monitor_json) if record.monitor_json else None,
     }
 

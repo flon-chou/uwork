@@ -10,9 +10,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
+from agentscope.skill import Skill
+
 from uwork_kernel.capability.assembly import AssemblyInput
 from uwork_kernel.capability.installed import list_installed_view
-from uwork_kernel.capability.prefs import OrgFetch, PrefGet, enabled_of
+from uwork_kernel.capability.org import OrgFetch
 from uwork_kernel.connector.directory import ConnectorDirectory, ConnectorError, SecretFetch
 from uwork_kernel.connector.secrets import missing_key_refs
 from uwork_kernel.installer.core import CapabilityInstaller
@@ -56,35 +58,39 @@ class InstalledReference:
 
 
 class ReferenceDirectory:
-    """设备优先、账号补齐；同一解析结果供目录、send/edit 与实例装配使用。"""
+    """设备优先、账号补齐；同一解析结果供目录、send/edit 与实例装配使用。
+
+    启停来自本机状态表（§3.11.1）；停用项在响应层隐藏（不进 ``found``），
+    显式引用停用项时由 ``require`` 以 ``CAPABILITY_REFERENCE_UNAVAILABLE`` 拒。
+    """
 
     def __init__(
         self,
         assembly: AssemblyInput,
         *,
-        pref_get: PrefGet,
         org_fetch: OrgFetch,
         token: Callable[[], str],
         secrets: SecretFetch,
         stdio_injectable: bool,
     ) -> None:
         self.assembly = assembly
-        self.pref_get, self.org_fetch, self.token = pref_get, org_fetch, token
+        self.org_fetch, self.token = org_fetch, token
         self.secrets, self.stdio_injectable = secrets, stdio_injectable
         self.policy_excluded: set[str] = set()
+        self.disabled: set[str] = set()
 
     async def read(self) -> dict[str, InstalledReference]:
         """目录失败与空目录不同；不在读面启动 MCP 或获取业务结果。"""
         try:
-            preference, organization = await asyncio.gather(
-                asyncio.to_thread(self.pref_get, self.token()),
-                asyncio.to_thread(self.org_fetch, self.token()),
-            )
+            organization = await asyncio.to_thread(self.org_fetch, self.token())
         except (OSError, ValueError) as exc:
-            raise ReferenceError("PREFERENCE_SYNC_FAILED", "能力状态读取失败，请稍后重试") from exc
-        return self.resolve(set(enabled_of(preference)), organization or {})
+            raise ReferenceError(
+                "CAPABILITY_REFERENCE_UNAVAILABLE", "组织策略读取失败，请稍后重试"
+            ) from exc
+        return self.resolve(organization or {})
 
-    def resolve(self, enabled: set[str], policy: dict[str, Any]) -> dict[str, InstalledReference]:
+    def resolve(self, policy: dict[str, Any]) -> dict[str, InstalledReference]:
+        self.disabled = self.assembly.state.disabled_ids()
         found: dict[str, InstalledReference] = {}
         for scope, base in (
             ("device", self.assembly.data_root),
@@ -97,6 +103,8 @@ class ReferenceDirectory:
                 cid, kind = str(row["capability_id"]), str(row["kind"])
                 if cid in found or kind not in KINDS:
                     continue
+                if cid in self.disabled:
+                    continue  # 停用项在内核响应层隐藏（§3.11.1/§3.19.3），不做前端 filter
                 allowed = policy.get("allowed_capability_ids")
                 if isinstance(allowed, list) and cid not in allowed:
                     self.policy_excluded.add(cid)
@@ -129,9 +137,7 @@ class ReferenceDirectory:
                 conflicts = json.loads(str(row.get("conflict") or "[]"))
                 if row["status"] != "installed" or conflicts:
                     code = "CAPABILITY_REFERENCE_UNAVAILABLE"
-                if cid not in enabled:
-                    code = "CAPABILITY_REFERENCE_UNAVAILABLE"
-                reason = "能力已停用" if cid not in enabled else "安装实体或组件不可用"
+                reason = "安装实体或组件不可用"
                 if code is None and kind == "connector":
                     try:
                         spec = ConnectorDirectory.load(directory)
@@ -224,12 +230,14 @@ class ReferenceDirectory:
             snapshots.append({**item.view, "components": list(item.components)})
         return snapshots
 
-    @staticmethod
     def require(
-        entries: dict[str, InstalledReference], cid: str, kind: str | None = None
+        self, entries: dict[str, InstalledReference], cid: str, kind: str | None = None
     ) -> InstalledReference:
+        """取可用引用；停用项已在响应层隐藏，此处按停用与未安装分别拒。"""
         item = entries.get(cid)
         if item is None:
+            if cid in self.disabled:
+                raise ReferenceError("CAPABILITY_REFERENCE_UNAVAILABLE", f"能力已停用：{cid}")
             raise ReferenceError("CAPABILITY_NOT_INSTALLED", f"能力不可用：{cid}")
         if kind is not None and kind != item.kind:
             raise ReferenceError("CAPABILITY_REFERENCE_INVALID", f"能力类型不一致：{cid}")
@@ -240,6 +248,67 @@ class ReferenceDirectory:
             )
         return item
 
+    # —— 新轮可发现面构造（§3.19.3：默认集与引用集走同一本机有效集） ——
+
+    async def filter_default_face(self, base_basic: Any) -> tuple[list[Any], list[Any]] | None:
+        """按本机启停滤掉默认组里的停用技能/连接器；无停用项返回 None（不重建 Toolkit）。"""
+        digests = self.disabled_skill_digests()
+        disabled_mcps = self.disabled_connector_ids()
+        if not digests and not disabled_mcps:
+            return None
+        kept: list[Any] = []
+        for entry in base_basic.skills_or_loaders:
+            skills = [entry] if isinstance(entry, Skill) else await entry.list_skills()
+            # 整条目解析出的技能全部停用才丢弃，避免连带删掉同一加载器里的启用技能
+            if skills and all(_skill_md_digest(skill) in digests for skill in skills):
+                continue
+            kept.append(entry)
+        return kept, [c for c in base_basic.mcps if c.name not in disabled_mcps]
+
+    @staticmethod
+    def exclude_referenced(
+        skills: list[Any], mcps: list[Any],
+        entries: dict[str, InstalledReference], chosen: list[str], required: set[str],
+    ) -> tuple[list[Any], list[Any]]:
+        """本轮硬装配项从默认面剔除，避免与引用项重复暴露。"""
+        ref_dirs = {
+            str(entries[cid].directory) for cid in chosen
+            if cid in entries and entries[cid].kind == "skill"
+        }
+        return (
+            [x for x in skills
+             if str(getattr(x, "directory", getattr(x, "dir", ""))) not in ref_dirs],
+            [c for c in mcps if c.name not in required],
+        )
+
+    def disabled_skill_digests(self) -> set[str]:
+        """停用技能的 SKILL.md 摘要；官方按该摘要去重，故即默认面身份。"""
+        digests: set[str] = set()
+        for cid in self.assembly.state.disabled_ids():
+            found = self.assembly.installed_capability(cid)
+            if found is None or found[0] != "skill":
+                continue
+            try:
+                raw = (found[1] / "SKILL.md").read_bytes()
+            except OSError:
+                continue
+            digests.add(hashlib.sha256(raw.decode("utf-8-sig").encode("utf-8")).hexdigest())
+        return digests
+
+    def disabled_connector_ids(self) -> set[str]:
+        """停用连接器 ID（官方 MCPClient.name 即 capability_id）。"""
+        connectors = self.assembly.installed_dirs("connector")
+        return {cid for cid in self.assembly.state.disabled_ids() if cid in connectors}
+
+
+def _skill_md_digest(skill: Skill) -> str:
+    """官方技能身份：SKILL.md 去 BOM 后 UTF-8 的 SHA-256（与官方去重口径一致）。"""
+    try:
+        raw = (Path(str(skill.dir)) / "SKILL.md").read_bytes()
+    except OSError:
+        return ""
+    return hashlib.sha256(raw.decode("utf-8-sig").encode("utf-8")).hexdigest()
+
 
 def build_reference_directory(
     assembly: AssemblyInput,
@@ -249,11 +318,10 @@ def build_reference_directory(
     secrets: SecretFetch,
     stdio_injectable: bool,
 ) -> ReferenceDirectory:
-    """账号运行时引用目录装配（偏好/组织经既有云端通道，只读）。"""
-    from uwork_kernel.capability.prefs import pref_defaults
+    """账号运行时引用目录装配（组织策略经既有云端通道只读）。"""
+    from uwork_kernel.capability.org import org_default
 
-    pref_get, _pref_put, org_fetch = pref_defaults(server_url)
     return ReferenceDirectory(
-        assembly, pref_get=pref_get, org_fetch=org_fetch, token=token,
+        assembly, org_fetch=org_default(server_url), token=token,
         secrets=secrets, stdio_injectable=stdio_injectable,
     )

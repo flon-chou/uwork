@@ -535,22 +535,25 @@ export function registerChatIpc(
   });
 
   ipcMain.handle("chat:answer", async (_e, input: unknown) => {
-    // AskUser 问答原子回投（2026-12-01 五轮反馈，§10.6）：载荷 agent_id/reply_id/answers
+    // AskUser 问答原子回投：载荷 agent_id/reply_id/results[{tool_call_id,answers}]
     if (runtime.activeAccountId() === null) return unauthorized;
     const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
     const sessionId = readString(source, "session_id", "sessionId");
     const agentId = readString(source, "agent_id", "agentId");
     const replyId = readString(source, "reply_id", "replyId");
     if (sessionId === undefined || agentId === undefined || replyId === undefined
-        || !Array.isArray(source.answers)) {
-      return { status: 422, body: { detail: "answer 载荷需含 session_id/agent_id/reply_id/answers" } };
+        || !Array.isArray(source.results)
+        || source.results.some((item) => typeof item !== "object" || item === null
+          || typeof (item as Record<string, unknown>).tool_call_id !== "string"
+          || !Array.isArray((item as Record<string, unknown>).answers))) {
+      return { status: 422, body: { detail: "answer 载荷需含 session_id/agent_id/reply_id/results" } };
     }
     try {
       const response = await kernelFetch(`/v1/chat/${encodeURIComponent(sessionId)}/answer`, {
         method: "POST",
         body: JSON.stringify({
           agent_id: agentId, reply_id: replyId,
-          answers: source.answers.filter((item) => typeof item === "object" && item !== null),
+          results: source.results,
         }),
       });
       return { status: response.status, body: await readJson(response) };

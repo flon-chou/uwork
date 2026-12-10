@@ -24,7 +24,9 @@ import { ChatView } from "./chat/ChatView";
 import { EditGateContext } from "./chat/blocks/Blocks";
 import { PermissionCard } from "./chat/PermissionCard";
 import type { PermissionDecision } from "./chat/PermissionCard";
-import { normalizeRoundSummary, useRoundPolling } from "./chat/useRoundPolling";
+import {
+  needsTerminalTimeBackfill, normalizeRoundSummary, useRoundPolling, useTerminalTimeBackfill,
+} from "./chat/useRoundPolling";
 import {
   chatBodyClassOf,
   chatLayoutClassOf,
@@ -88,6 +90,18 @@ const ACTIVE_RUN_STATES = new Set(["running", "awaiting_permission", "awaiting_e
 
 /** 内核 resume 结果的 UI 分支（HTTP 恒 200，结果在 body.status 按四域表达；
  * 见 space-chat §10 登记与内核 chat_hitl.py HitlResumeResult）。 */
+type AnswerOutcome =
+  | { kind: "delivered" }
+  | { kind: "reported_failed" }
+  | { kind: "delivery_unknown" }
+  | { kind: "waiting_admission" }
+  | { kind: "admission_unknown" }
+  | { kind: "credential_invalid" }
+  | { kind: "permission_conflict" }
+  | { kind: "round_terminal" }
+  | { kind: "interrupted" }
+  | { kind: "http_error"; status: number };
+
 type ResumeOutcome =
   | { kind: "accepted" }
   | { kind: "waiting_admission" }
@@ -98,8 +112,35 @@ type ResumeOutcome =
   | { kind: "interrupted" }
   | { kind: "http_error"; status: number };
 
-/** resume/answer 响应 → UI 域分支：dispatched/dispatched_pending_validation/already_applied
- * 视作已受理；体态缺失或域集之外按失败处理——不可视作已派发。 */
+/** answer 响应 → 送达/未送达域（dispatched=投递受理；success 结果另由 live/快照收口）。 */
+function answerOutcomeOf(result: { status: number; body?: Record<string, unknown> }): AnswerOutcome {
+  if (result.status !== 200) return { kind: "http_error", status: result.status };
+  switch (result.body?.status) {
+    case "dispatched":
+    case "already_applied":
+      return { kind: "delivered" };
+    case "reported_failed":
+      return { kind: "reported_failed" };
+    case "delivery_unknown":
+      return { kind: "delivery_unknown" };
+    case "waiting_admission":
+      return { kind: "waiting_admission" };
+    case "admission_unknown":
+      return { kind: "admission_unknown" };
+    case "credential_invalid":
+      return { kind: "credential_invalid" };
+    case "permission_conflict":
+      return { kind: "permission_conflict" };
+    case "round_terminal":
+      return { kind: "round_terminal" };
+    case "interrupted":
+      return { kind: "interrupted" };
+    default:
+      return { kind: "http_error", status: result.status };
+  }
+}
+
+/** resume 响应 → UI 域分支（保留 dispatched_pending_validation 既有 resume 分类）。 */
 function resumeOutcomeOf(result: { status: number; body?: Record<string, unknown> }): ResumeOutcome {
   if (result.status !== 200) return { kind: "http_error", status: result.status };
   const body = result.body ?? {};
@@ -171,7 +212,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   const [renamingSession, setRenamingSession] = useState(false);
   const [draftContextModel, setDraftContextModel] = useState<string | null>(null);
   /** 当前权限档（发送框选择器；新建会话缺省 accept_edits，会话内以快照回显为准）。 */
-  const [permissionMode, setPermissionMode] = useState<PermissionMode>("accept_edits");
+  const [permissionMode, setPermissionMode] = useState<PermissionMode | null>("accept_edits");
   /** 编辑模式目标（重新编辑进入；message_id＝截断目标；attachmentIds＝原消息附件）。 */
   const [editTarget, setEditTarget] = useState<{
     messageId: string; text: string; parts: ContentPart[]; attachmentIds: string[];
@@ -319,7 +360,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       const title = (result.body as SafeHistorySnapshot).title;
       if (typeof title === "string" && title !== "") setSnapshotTitle(title);
       const mode = (result.body as SafeHistorySnapshot).permission_mode;
-      setPermissionMode(isPermissionMode(mode) ? mode : "accept_edits");
+      setPermissionMode(isPermissionMode(mode) ? mode : null);
     });
     return () => { cancelled = true; };
   }, [sessionId]);
@@ -464,6 +505,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       stop_reason: summary.stop_reason ?? null,
       worked_ms: summary.worked_ms ?? 0,
       segment_started_at: summary.segment_started_at ?? null,
+      terminal_at: summary.terminal_at ?? null,
       monitor: summary.monitor ?? null,
     });
     if (summary.expires_at === null) return;
@@ -483,6 +525,19 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     sessionId,
     replyId: visibleReplyId,
     enabled: pollEnabled,
+    onSummary: applyRoundSummary,
+  });
+  // 终态补读（W7）：内核 REPLY_END 先于封账，首读常拿到 null；终态后继续读到真实结束时间。
+  const needTerminalTime = needsTerminalTimeBackfill({
+    sessionId,
+    replyId: visibleReplyId,
+    lifecycle: latestLifecycle,
+    terminalAt: chat.monitors.find((item) => item.reply_id === visibleReplyId)?.terminal_at,
+  });
+  useTerminalTimeBackfill({
+    sessionId,
+    replyId: visibleReplyId,
+    enabled: needTerminalTime,
     onSummary: applyRoundSummary,
   });
 
@@ -508,19 +563,25 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     ));
   }, [latestAssistant, visibleReplyId, submittedRequestIds]);
 
+  const [askSubmitting, setAskSubmitting] = useState(false);
+  const [submittedAskByReply, setSubmittedAskByReply] = useState<Record<string, string[]>>({});
+
   // 待答问答卡（2026-12-01 五轮反馈）：占据发送框位置（同权限卡形制；设计 §10.5/§17）。
-  // answered 凭 tool_result 证据收口入执行链；轮终态后卡失效（同权限卡口径）。
+  // answered 凭官方结果收口入执行链；已投递受理的调用不再出卡；轮终态后卡失效。
   const visibleAsks = useMemo(() => {
     const assistant = latestAssistant?.message;
     if (assistant === undefined || visibleReplyId === null || assistant.reply_id !== visibleReplyId) {
       return [];
     }
     if (isTerminalLifecycle(assistant.lifecycle)) return [];
+    const submitted = new Set(
+      visibleReplyId === null ? [] : submittedAskByReply[visibleReplyId] ?? [],
+    );
     return assistant.blocks.filter((block): block is AskBlock => (
       block.type === "ask" && block.state === "pending"
+      && !submitted.has(block.tool_call_id)
     ));
-  }, [latestAssistant, visibleReplyId]);
-  const [askSubmitting, setAskSubmitting] = useState(false);
+  }, [latestAssistant, submittedAskByReply, visibleReplyId]);
 
   /** 凭证失效的重登入口：先本地登出清态再回登录页（不做静默刷新重试链，轮换由主进程单一事务保证）。 */
   const relogin = (): void => {
@@ -575,8 +636,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     }
   };
 
-  /** AskUser 整包回投（§10.6）：成功＝dispatched（等 tool_result 收口）；waiting_admission
-   * 保持卡 submitting 由准入恢复；失败体态按域分流（共享 resume 准入域拆分）。 */
+  /** AskUser 按调用回投：dispatched 才临时收卡；未送达/未知保留原答与卡。 */
   const submitAnswers = async (payload: Array<{
     tool_call_id: string;
     answers: Array<{ question: string; selected: string[]; other: string | null }>;
@@ -584,21 +644,69 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     if (sessionId === null || agentId === null || visibleReplyId === null || askSubmitting) return;
     const replyId = visibleReplyId;
     setAskSubmitting(true);
-    const answers = payload.flatMap((item) => item.answers);
-    let outcome: ResumeOutcome;
+    let outcome: AnswerOutcome;
     try {
-      outcome = resumeOutcomeOf(await chat.answer({
-        session_id: sessionId, agent_id: agentId, reply_id: replyId, answers,
+      outcome = answerOutcomeOf(await chat.answer({
+        session_id: sessionId, agent_id: agentId, reply_id: replyId, results: payload,
       }));
     } catch {
       outcome = { kind: "http_error", status: 0 };
     }
     setAskSubmitting(false);
-    if (outcome.kind === "accepted" || outcome.kind === "waiting_admission") return;
-    reportResumeFailure(outcome, {
-      conflictText: "问答内容已变化，请重新作答",
-      fallbackText: "回答提交失败，请重试或打断本轮",
-    });
+    if (outcome.kind === "delivered") {
+      setSubmittedAskByReply((prev) => ({
+        ...prev,
+        [replyId]: [...new Set([...(prev[replyId] ?? []), ...payload.map((item) => item.tool_call_id)])],
+      }));
+      void refreshSession(); // already_applied 的结果从权威快照落回执
+      return;
+    }
+    if (outcome.kind === "reported_failed") {
+      // 已向官方回报工具失败：轮继续、LLM 自行决定是否重新提问；卡片不锁，原答可改可重提
+      message.warning("答案未送达，已告知模型本次回答失败；可修改后重新提交");
+      void refreshSession();
+      return;
+    }
+    if (outcome.kind === "delivery_unknown") {
+      // 无法核对官方状态（不能排除已送达）：不自动补发，卡片不锁，原答保留
+      message.warning("暂时无法核对官方结果，未自动重投；可稍后重新提交");
+      return;
+    }
+    if (outcome.kind === "waiting_admission") {
+      message.warning("等待可用名额，答案未送达；请稍后重试");
+      return;
+    }
+    if (outcome.kind === "admission_unknown") {
+      message.warning("暂时无法确认准入，答案未送达；请核对后重试");
+      return;
+    }
+    if (outcome.kind === "credential_invalid") {
+      message.error(
+        <span>
+          登录态已失效，请重新登录
+          <Button size="small" type="link" className="uw-chat-relogin" onClick={relogin}>
+            重新登录
+          </Button>
+        </span>,
+      );
+      return;
+    }
+    if (outcome.kind === "round_terminal") {
+      message.info("本轮已结束");
+      void refreshSession();
+      return;
+    }
+    if (outcome.kind === "interrupted") {
+      message.error("本轮已打断");
+      void refreshSession();
+      return;
+    }
+    if (outcome.kind === "permission_conflict") {
+      message.warning("问答内容已变化，请按最新问题重新作答");
+      void refreshSession();
+      return;
+    }
+    message.error("回答提交失败，请重试或打断本轮");
   };
 
   // 终态/会话切换收口：清 savedDecisions 与已提交集合（B 修；卸载随组件状态消亡）
@@ -606,6 +714,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     if (sessionId === null || isTerminalLifecycle(latestLifecycle)) {
       setSavedDecisions(null);
       setSubmittedByReply({});
+      setSubmittedAskByReply({});
     }
     invalidateSidebar(queryClient);
   }, [latestLifecycle, sessionId, queryClient]);
@@ -700,7 +809,8 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       ...(sentAttachments.length > 0 ? { attachments: sentAttachments } : {}),
       ...(effectiveSpaceId !== null ? { spaceId: effectiveSpaceId } : {}),
       // 权限档随新会话首发送出（内核仅对新会话落档；既有会话经选择器显式切换）
-      ...(sessionId === null ? { permission_mode: permissionMode } : {}),
+      ...(sessionId === null && permissionMode !== null
+        ? { permission_mode: permissionMode } : {}),
     });
     if (ownerKey !== null) sentRef.current = { key: ownerKey, cmid, parts: sentParts, attachments: sentAttachments };
   };
@@ -733,7 +843,8 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
         attachmentIds: sourceAttachments.map((attachment) => attachment.attachment_id),
         ...(sourceAttachments.length > 0 ? { attachments: sourceAttachments } : {}),
         ...(effectiveSpaceId !== null ? { spaceId: effectiveSpaceId } : {}),
-        ...(sessionId === null ? { permission_mode: permissionMode } : {}),
+        ...(sessionId === null && permissionMode !== null
+        ? { permission_mode: permissionMode } : {}),
       });
     };
     const cmid = item.client_message_id;
@@ -1183,7 +1294,11 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       ...(chat.acceptedSend !== null && message.client_message_id === chat.acceptedSend.cmid
         && chat.sendStage !== null ? { pendingStage: chat.sendStage } : {}),
       ...(round !== undefined
-        ? { workedMs: round.worked_ms, segmentStartedAt: round.segment_started_at }
+        ? {
+            workedMs: round.worked_ms,
+            segmentStartedAt: round.segment_started_at,
+            terminalAt: round.terminal_at,
+          }
         : {}),
     };
   };
@@ -1284,6 +1399,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       <AskUserCard
         asks={visibleAsks}
         submitting={askSubmitting}
+        hidden={askSubmitting}
         onSubmit={(payload) => { void submitAnswers(payload); }}
       />
     </div>

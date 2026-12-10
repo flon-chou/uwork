@@ -103,7 +103,10 @@ export interface AnswerInput {
   session_id: string;
   agent_id: string;
   reply_id: string;
-  answers: Array<{ question: string; selected: string[]; other?: string | null }>;
+  results: Array<{
+    tool_call_id: string;
+    answers: Array<{ question: string; selected: string[]; other?: string | null }>;
+  }>;
 }
 
 /** 编辑重发入参（renderer 自持；发送幂等键由 hook 确认时新生成，§9.1）。 */
@@ -278,7 +281,7 @@ function snapshotMessagesOf(body: SafeSnapshotLike): MessageInfo<ChatMessage>[] 
 /** 快照落地归一：官方消息在前，仍未落库的本地乐观行（local_/placeholder_）保留在后。
  * 截断重发后官方历史可能合法为空、或新用户消息尚未落库，整体替换会让会话变空列表；
  * 官方已落库同轮用户消息时，本地用户行与助手占位一并由官方接管。 */
-function mergeSnapshotMessages(
+export function mergeSnapshotMessages(
   prev: MessageInfo<ChatMessage>[],
   official: MessageInfo<ChatMessage>[],
 ): MessageInfo<ChatMessage>[] {
@@ -294,15 +297,63 @@ function mergeSnapshotMessages(
     if (cmid === undefined) return true;
     return !officialKeys.has(`user:${cmid}`) && !officialKeys.has(`${info.message.role}:${cmid}`);
   });
-  return pending.length === 0 ? official : [...official, ...pending];
+  // 官方快照可能滞后于已收口的问答结果：同消息同 call 的终态不得被旧 pending 回退。
+  const previousById = new Map<string, MessageInfo<ChatMessage>>();
+  for (const info of prev) {
+    previousById.set(info.message.message_id, info);
+    if (info.message.reply_id !== undefined) previousById.set(info.message.reply_id, info);
+  }
+  const TERMINAL_ASK = new Set(["answered", "error", "denied", "interrupted"]);
+  // reply 级终态不被滞后快照回退（W7）：官方块仍按快照更新，lifecycle/terminal 保持已落定终态。
+  const TERMINAL_LIFECYCLES = new Set([
+    "completed", "interrupted", "stopped", "error", "admission_rejected", "expired",
+  ]);
+  const stableOfficial = official.map((info) => {
+    const old = previousById.get(info.message.message_id)
+      ?? (info.message.reply_id !== undefined ? previousById.get(info.message.reply_id) : undefined);
+    if (old === undefined) return info;
+    const keepTerminal = TERMINAL_LIFECYCLES.has(old.message.lifecycle)
+      && !TERMINAL_LIFECYCLES.has(info.message.lifecycle);
+    let changed = keepTerminal;
+    const blocks = info.message.blocks.map((block) => {
+      if (block.type !== "ask" || block.state !== "pending") return block;
+      const previous = old.message.blocks.find((item) => (
+        item.type === "ask" && item.tool_call_id === block.tool_call_id
+      ));
+      if (previous === undefined || previous.type !== "ask" || !TERMINAL_ASK.has(previous.state)) {
+        return block;
+      }
+      changed = true;
+      return previous;
+    });
+    if (!changed) return info;
+    return {
+      ...info,
+      message: {
+        ...info.message,
+        blocks,
+        ...(keepTerminal
+          ? {
+              lifecycle: old.message.lifecycle,
+              ...(old.message.terminal !== undefined ? { terminal: old.message.terminal } : {}),
+            }
+          : {}),
+      },
+    };
+  });
+  return pending.length === 0 ? stableOfficial : [...stableOfficial, ...pending];
 }
 
 /** 快照 current_round/latest_round → 轮记录投影（计时单一来源，§8.17.1）。 */
+/** main 已按白名单投影；此处只做形状收口，monitor 未经 schema_version 校验一律丢弃。 */
 function monitorRoundOf(raw: unknown): MonitorRound | null {
   if (typeof raw !== "object" || raw === null) return null;
   const source = raw as Record<string, unknown>;
   const replyId = typeof source.reply_id === "string" ? source.reply_id : "";
   if (replyId === "") return null;
+  const monitor = source.monitor;
+  const shaped = typeof monitor === "object" && monitor !== null
+    && (monitor as Record<string, unknown>).schema_version === 1;
   return {
     session_id: typeof source.session_id === "string" ? source.session_id : "",
     reply_id: replyId,
@@ -314,8 +365,26 @@ function monitorRoundOf(raw: unknown): MonitorRound | null {
     stop_reason: typeof source.stop_reason === "string" ? source.stop_reason : null,
     worked_ms: typeof source.worked_ms === "number" ? source.worked_ms : 0,
     segment_started_at: typeof source.segment_started_at === "string" ? source.segment_started_at : null,
-    monitor: (typeof source.monitor === "object" ? source.monitor : null) as MonitorRound["monitor"],
+    terminal_at: typeof source.terminal_at === "string" ? source.terminal_at : null,
+    monitor: shaped ? (monitor as MonitorRound["monitor"]) : null,
   };
+}
+
+/**
+ * 轮记录归并（§5.2/§8.17.1）：按 local_version 整对象替换，但**已有真实结束时间
+ * 不得被 null 覆盖**——reply 级终态事实是 footer 结束时间的唯一来源，迟到 pending
+ * 或缺字段路径不得把已落定的终态回退为「未结束」。
+ */
+export function mergeMonitorRounds(prev: MonitorRound[], incoming: MonitorRound[]): MonitorRound[] {
+  const byId = new Map(prev.map((item) => [item.reply_id, item]));
+  for (const round of incoming) {
+    const old = byId.get(round.reply_id);
+    if (old !== undefined && round.local_version < old.local_version) continue;
+    byId.set(round.reply_id, old !== undefined && round.terminal_at === null
+      ? { ...round, terminal_at: old.terminal_at }
+      : round);
+  }
+  return [...byId.values()];
 }
 
 export function useActiveChat(): UseActiveChatApi {
@@ -350,6 +419,8 @@ export function useActiveChat(): UseActiveChatApi {
   const reconnectTimerRef = useRef<{ timer: number; sessionId: string; epoch: number } | null>(null);
   const currentCmidRef = useRef<string | null>(null);
   const ownerRef = useRef(activeOwner);
+  /** 本次在途发送时的 owner；迟到受理只服务同一 owner，用户切走后不抢焦点。 */
+  const sendOwnerRef = useRef<typeof activeOwner>(null);
   const sessionRef = useRef<ActiveSessionRef | null>(null);
   const lifecycleRef = useRef<string | null>(null);
   const scheduleReconnectRef = useRef<(sessionId: string, epoch: number) => void>(() => {});
@@ -358,12 +429,7 @@ export function useActiveChat(): UseActiveChatApi {
   const [monitors, setMonitors] = useState<MonitorRound[]>([]);
   const monitorsRef = useRef<MonitorRound[]>([]);
   const mergeMonitors = useCallback((rounds: MonitorRound[]): void => {
-    const byId = new Map(monitorsRef.current.map((item) => [item.reply_id, item]));
-    for (const round of rounds) {
-      const old = byId.get(round.reply_id);
-      if (old === undefined || round.local_version >= old.local_version) byId.set(round.reply_id, round);
-    }
-    const next = [...byId.values()];
+    const next = mergeMonitorRounds(monitorsRef.current, rounds);
     monitorsRef.current = next;
     setMonitors(next);
     const messages = attachMonitorProviderErrors(stateRef.current.messages, next);
@@ -926,12 +992,23 @@ export function useActiveChat(): UseActiveChatApi {
     const prev = sessionRef.current;
     if (prev?.session_id === sessionId && generationRef.current !== null
         && generationLiveRef.current) return; // 已有活跃会话不重复 open
+    const expectedOwner = sendOwnerRef.current;
+    const currentOwner = ownerRef.current;
+    if (expectedOwner !== null) {
+      if (currentOwner === null || currentOwner.owner_type !== expectedOwner.owner_type
+          || currentOwner.owner_id !== expectedOwner.owner_id) {
+        return; // 用户已切走/新建：迟到受理只登记发送结果，不抢焦点
+      }
+      sendOwnerRef.current = null;
+    }
     const epoch = focusEpochRef.current + 1;
     focusEpochRef.current = epoch;
     await teardownSubscription(); // 迁移走统一 teardown（取消旧订阅＋清定时器/退避）
     if (focusEpochRef.current !== epoch) return;
     applyOwner({ owner_type: "session", owner_id: sessionId });
     applySession({ session_id: sessionId, agent_id: agentId });
+    // 受理身份转换即提交路由；快照/建流异步随后，失败只改连接态（不退回草稿）。
+    navigateRef.current(`/chat/${sessionId}/${agentId}`, { replace: true });
     const snap = await snapshotApply(sessionId, epoch);
     if (!isCurrent(sessionId, epoch)) return;
     let result: AttachResult;
@@ -941,7 +1018,6 @@ export function useActiveChat(): UseActiveChatApi {
     } else if (snap.editing) {
       setEditRecovery({ active: true, status: null });
       scheduleEditPoll(sessionId, epoch);
-      navigateRef.current(`/chat/${sessionId}/${agentId}`, { replace: true });
       return;
     } else {
       result = await attachRelay(sessionId, agentId, snap.resumeCursor, epoch);
@@ -954,8 +1030,6 @@ export function useActiveChat(): UseActiveChatApi {
       commitState({ ...stateRef.current, transport: "offline" });
       scheduleReconnect(sessionId, epoch);
     }
-    // replace 导航（内部状态迁移，不 clear、不重建 Provider，§6.2）
-    navigateRef.current(`/chat/${sessionId}/${agentId}`, { replace: true });
   }, [applyOwner, applySession, attachRelay, commitState, isCurrent, scheduleEditPoll, scheduleReconnect, setEditRecovery, snapshotApply, teardownSubscription]);
   attachSessionRef.current = (sessionId, agentId) => attachSessionImpl(sessionId, agentId);
   // T12 api 收敛后 chat.send 只留内核载荷形；ipcSseFetch 入参运行期即 transformParams 产物
@@ -1073,6 +1147,7 @@ export function useActiveChat(): UseActiveChatApi {
     clearSendStage();
     const cmid = crypto.randomUUID(); // renderer 生成，main 校验（§5.1）
     currentCmidRef.current = cmid;
+    sendOwnerRef.current = ownerRef.current;
     const params: ChatSendInput = { ...input, client_message_id: cmid };
     // owner/session 上下文借 options.params 通道传递（transformParams 读取后合成内核载荷）
     provider.request.options.params = ownerRef.current as unknown as Partial<ChatSendBody>;

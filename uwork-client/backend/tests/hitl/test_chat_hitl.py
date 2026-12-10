@@ -31,13 +31,13 @@ import pytest
 from agentscope.message import Msg, TextBlock, ToolCallBlock
 
 from tests.support.schema import create_platform_schema
+from uwork_kernel.hitl.answer_rules import AskUserAnswerInput, AskUserCallAnswers
 from uwork_kernel.hitl.confirm import (
     CHAT_ADMISSION_UNKNOWN,
     CHAT_CREDENTIAL_INVALID,
     CHAT_PERMISSION_CONFLICT,
     CHAT_ROUND_TERMINAL,
     AnswerCommand,
-    AskUserAnswerInput,
     ChatHitlService,
     HitlResumeResult,
     HitlSessionLocks,
@@ -861,12 +861,19 @@ def _answers(
     ]
 
 
+def _result(
+    call_id: str,
+    pairs: list[tuple[str, list[str], str | None]],
+):
+    return AskUserCallAnswers(tool_call_id=call_id, answers=_answers(pairs))
+
+
 def _answer_command(
-    answers: list[AskUserAnswerInput],
+    results,
     *,
     reply_id: str = REPLY,
 ) -> AnswerCommand:
-    return AnswerCommand(agent_id=AGENT, reply_id=reply_id, answers=answers)
+    return AnswerCommand(agent_id=AGENT, reply_id=reply_id, results=results)
 
 
 def _ask_user_service(
@@ -899,10 +906,10 @@ async def test_answer_dispatches_external_execution_event(tmp_path: Path) -> Non
 
     result = await service.answer(
         SESSION,
-        _answer_command(_answers([
+        _answer_command([_result("call-9", [
             ("选哪个方案？", ["B"], None),
             ("何时上线？", [], "下个月初"),
-        ])),
+        ])]),
     )
 
     assert result.status == "dispatched" and result.reply_id == REPLY
@@ -928,6 +935,51 @@ async def test_answer_dispatches_external_execution_event(tmp_path: Path) -> Non
     assert store.get(REPLY).run_state == RunState.RESUMED  # type: ignore[union-attr]
 
 
+async def test_answer_same_question_different_calls_do_not_cross(tmp_path: Path) -> None:
+    """同题干跨 call：只回投提交的 call，不按题干反查或串答到另一调用。"""
+    db_path = tmp_path / "platform.db"
+    create_platform_schema(db_path)
+    store = _prepare(db_path, awaiting=False)
+    official = AskUserStub(submitted={
+        "call-9": ("AskUser", _ASK_INPUT), "call-10": ("AskUser", _ASK_INPUT),
+    })
+    service = _ask_user_service(official, store=store)
+
+    result = await service.answer(
+        SESSION,
+        _answer_command([_result("call-10", [
+            ("选哪个方案？", ["A"], None), ("何时上线？", ["本周"], None),
+        ])]),
+    )
+
+    assert result.status == "dispatched"
+    results = official.chat_calls[0]["execution_results"]
+    assert [item["id"] for item in results] == ["call-10"]
+
+
+async def test_answer_delivery_unknown_never_closes_official_round(tmp_path: Path) -> None:
+    """官方发送异常后仍待答/读取失败 → delivery_unknown，不封账、不冒充已送达。"""
+    db_path = tmp_path / "platform.db"
+    create_platform_schema(db_path)
+    store = _prepare(db_path, awaiting=False)
+    official = AskUserStub(
+        submitted={"call-9": ("AskUser", _ASK_INPUT)}, send_status=409,
+    )
+    close = RecordingClose()
+    service = _ask_user_service(official, close=close, store=store)
+
+    result = await service.answer(
+        SESSION, _answer_command([_result("call-9", [
+            ("选哪个方案？", ["A"], None), ("何时上线？", ["本周"], None),
+        ])])
+    )
+
+    assert result.status == "delivery_unknown"
+    assert result.code == "CHAT_RESULT_UNKNOWN"
+    assert close.calls == []
+    assert store.get(REPLY).run_state != RunState.TERMINAL  # type: ignore[union-attr]
+
+
 async def test_answer_id_set_mismatch_is_permission_conflict(tmp_path: Path) -> None:
     """ID 集合不符（多余/缺失）权限域拒绝，不触云端/官方（answer 整包校验不变）。"""
     db_path = tmp_path / "platform.db"
@@ -940,7 +992,7 @@ async def test_answer_id_set_mismatch_is_permission_conflict(tmp_path: Path) -> 
     service = _ask_user_service(official, cloud, store=store)
 
     result = await service.answer(
-        SESSION, _answer_command(_answers([("选哪个方案？", ["A"], None)]))
+        SESSION, _answer_command([_result("call-9", [("选哪个方案？", ["A"], None)])])
     )
 
     assert result.status == "permission_conflict" and result.code == CHAT_PERMISSION_CONFLICT
@@ -956,14 +1008,14 @@ async def test_answer_question_text_mismatch_rejected(tmp_path: Path) -> None:
     service = _ask_user_service(official, store=store)
 
     result = await service.answer(
-        SESSION, _answer_command(_answers([("不存在的题？", ["A"], None)]))
+        SESSION, _answer_command([_result("call-9", [("不存在的题？", ["A"], None)])])
     )
     assert result.status == "permission_conflict"
     result = await service.answer(
         SESSION,
-        _answer_command(_answers([
+        _answer_command([_result("call-9", [
             ("选哪个方案？", ["A"], None), ("何时上线？", ["本周"], None),
-        ])),
+        ])]),
     )
     assert result.status == "dispatched"  # 集合一致（顺序无关）可回投
 
@@ -977,7 +1029,7 @@ async def test_answer_rejects_non_ask_user_submitted(tmp_path: Path) -> None:
     service = _ask_user_service(official, store=store)
 
     result = await service.answer(
-        SESSION, _answer_command(_answers([("选哪个方案？", ["A"], None)]))
+        SESSION, _answer_command([_result("call-9", [("选哪个方案？", ["A"], None)])])
     )
     assert result.status == "permission_conflict" and result.code == CHAT_PERMISSION_CONFLICT
     assert official.chat_calls == []
@@ -992,27 +1044,29 @@ async def test_answer_admission_domains_split(tmp_path: Path) -> None:
     create_platform_schema(db_path)
     store = _prepare(db_path, awaiting=False)
     official = AskUserStub(submitted={"call-9": ("AskUser", _ASK_INPUT)})
-    answers = _answers([("选哪个方案？", ["A"], None), ("何时上线？", ["本周"], None)])
+    results = [_result("call-9", [
+        ("选哪个方案？", ["A"], None), ("何时上线？", ["本周"], None),
+    ])]
 
     capacity_error = CloudRoundUnreachable("execution-state HTTP 429")
     capacity_error.status_code = 429
     service = _ask_user_service(
         official, RecordingCloud(transition_error=capacity_error), store=store
     )
-    result = await service.answer(SESSION, _answer_command(answers))
+    result = await service.answer(SESSION, _answer_command(results))
     assert result.status == "waiting_admission"
     assert store.get(REPLY).run_state == RunState.WAITING_ADMISSION  # type: ignore[union-attr]
     assert official.chat_calls == []
 
     service = _ask_user_service(official, RecordingCloud(read_mode="unreachable"), store=store)
-    result = await service.answer(SESSION, _answer_command(answers))
+    result = await service.answer(SESSION, _answer_command(results))
     assert result.status == "admission_unknown" and result.code == CHAT_ADMISSION_UNKNOWN
     assert official.chat_calls == []
 
     service = _ask_user_service(
         official, RecordingCloud(read_mode="credential_invalid"), store=store
     )
-    result = await service.answer(SESSION, _answer_command(answers))
+    result = await service.answer(SESSION, _answer_command(results))
     assert result.status == "credential_invalid" and result.code == CHAT_CREDENTIAL_INVALID
     assert official.chat_calls == []
 
@@ -1020,7 +1074,7 @@ async def test_answer_admission_domains_split(tmp_path: Path) -> None:
         "status": "expired", "execution_state": "terminal", "state_version": 6,
     })
     service = _ask_user_service(official, terminal_cloud, store=store)
-    result = await service.answer(SESSION, _answer_command(answers))
+    result = await service.answer(SESSION, _answer_command(results))
     assert result.status == "round_terminal" and result.code == CHAT_ROUND_TERMINAL
     assert official.chat_calls == []
 
@@ -1039,8 +1093,9 @@ async def test_answer_after_failure_rereads_applied_evidence(tmp_path: Path) -> 
     service = _ask_user_service(official, close=close, store=store)
 
     result = await service.answer(
-        SESSION, _answer_command(_answers([("选哪个方案？", ["A"], None),
-                                          ("何时上线？", ["本周"], None)]))
+        SESSION, _answer_command([_result("call-9", [
+            ("选哪个方案？", ["A"], None), ("何时上线？", ["本周"], None),
+        ])])
     )
     assert result.status == "already_applied"
     assert close.calls == []
@@ -1074,12 +1129,99 @@ async def test_answer_router_registers_endpoint_with_422(tmp_path: Path) -> None
     unknown_session = client.post(
         f"/v1/chat/{SESSION}/answer",
         json={"agent_id": AGENT, "reply_id": "r-x",
-              "answers": [{"question": "q?", "selected": [], "other": None}]},
+              "results": [{"tool_call_id": "call-x",
+                           "answers": [{"question": "q?", "selected": [], "other": None}]}]},
     )
     assert unknown_session.status_code == 200  # 体态域集同 resume，HTTP 恒 200
     body = unknown_session.json()
     assert body["status"] in {
-        "dispatched", "dispatched_pending_validation", "already_applied",
+        "dispatched", "already_applied", "delivery_unknown",
         "waiting_admission", "admission_unknown", "credential_invalid",
         "permission_conflict", "round_terminal", "interrupted",
     }
+
+
+# —— 裁定一：确认未送达 → 向官方回报工具失败，不锁卡、不自动重发答案 ——
+
+
+class _FailFirstSendStub(AskUserStub):
+    """首次官方 /chat/ 失败（答案未送达），后续调用成功。"""
+
+    async def send_chat(
+        self, agent_id: str, session_id: str, message: dict[str, Any]
+    ) -> dict[str, Any]:
+        self.chat_calls.append(message)
+        if len(self.chat_calls) == 1:
+            raise OfficialClientError("官方调用返回 409", status_code=409)
+        return {"status": "started", "session_id": session_id}
+
+
+class _UnreadableOfficialStub(AskUserStub):
+    """发送前的首读正常；发送失败后的核对读不可达：无法核对，不得再下发任何结果。"""
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.reads = 0
+
+    async def status(self, agent_id: str, session_id: str) -> dict[str, str]:
+        self.reads += 1
+        if self.reads > 1:
+            raise OfficialClientError("官方不可达", status_code=502)
+        return {"session_id": session_id, "status": self.current_status}
+
+    async def history(
+        self, agent_id: str, session_id: str, *, before: str | None = None,
+        limit: int = 200,
+    ) -> dict[str, Any]:
+        if self.reads > 1:
+            raise OfficialClientError("官方不可达", status_code=502)
+        return await super().history(agent_id, session_id, before=before, limit=limit)
+
+
+async def test_answer_confirmed_not_delivered_reports_tool_failure(tmp_path: Path) -> None:
+    """核对确认未送达且官方仍挂起 → 回报工具失败结果让轮继续；不重发答案、不封账。"""
+    db_path = tmp_path / "platform.db"
+    create_platform_schema(db_path)
+    store = _prepare(db_path, awaiting=False)
+    official = _FailFirstSendStub(submitted={"call-9": ("AskUser", _ASK_INPUT)})
+    close = RecordingClose()
+    service = _ask_user_service(official, close=close, store=store)
+
+    result = await service.answer(
+        SESSION, _answer_command([_result("call-9", [
+            ("选哪个方案？", ["A"], None), ("何时上线？", ["本周"], None),
+        ])])
+    )
+
+    assert result.status == "reported_failed"
+    assert len(official.chat_calls) == 2
+    failure = official.chat_calls[1]["execution_results"]
+    assert [item["id"] for item in failure] == ["call-9"]
+    assert failure[0]["name"] == "AskUser"
+    assert str(failure[0]["state"]).lower().endswith("error")
+    assert not (failure[0].get("metadata") or {}).get("answers")  # 不是重发答案
+    assert close.calls == []
+    assert store.get(REPLY).run_state != RunState.TERMINAL  # type: ignore[union-attr]
+
+
+async def test_answer_unverifiable_never_sends_second_result(tmp_path: Path) -> None:
+    """核对不可达 → 无法排除已送达，不得再下发任何结果（防双答），保持 delivery_unknown。"""
+    db_path = tmp_path / "platform.db"
+    create_platform_schema(db_path)
+    store = _prepare(db_path, awaiting=False)
+    official = _UnreadableOfficialStub(
+        submitted={"call-9": ("AskUser", _ASK_INPUT)}, send_status=409,
+    )
+    close = RecordingClose()
+    service = _ask_user_service(official, close=close, store=store)
+
+    result = await service.answer(
+        SESSION, _answer_command([_result("call-9", [
+            ("选哪个方案？", ["A"], None), ("何时上线？", ["本周"], None),
+        ])])
+    )
+
+    assert result.status == "delivery_unknown"
+    assert result.code == "CHAT_RESULT_UNKNOWN"
+    assert len(official.chat_calls) == 1  # 只下发过一次（答案本身）
+    assert close.calls == []

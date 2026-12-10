@@ -295,7 +295,10 @@ const api = {
     /** AskUser 问答原子回投（五轮反馈 §10.6；载荷 agent_id/reply_id/answers）。 */
     answer: (input: {
       session_id: string; agent_id: string; reply_id: string;
-      answers: Array<{ question: string; selected: string[]; other?: string | null }>;
+      results: Array<{
+    tool_call_id: string;
+    answers: Array<{ question: string; selected: string[]; other?: string | null }>;
+  }>;
     }) => ipcRenderer.invoke("chat:answer", input),
     interrupt: (sessionId: string, agentId: string) =>
       ipcRenderer.invoke("chat:interrupt", sessionId, agentId),

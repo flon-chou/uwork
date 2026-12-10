@@ -13,8 +13,8 @@ import hashlib
 import json
 from typing import Any, Final, Literal
 
-from agentscope.event import ConfirmResult, ExternalExecutionResultEvent, UserConfirmResultEvent
-from agentscope.message import ToolCallBlock, ToolResultBlock, ToolResultState
+from agentscope.event import ConfirmResult, UserConfirmResultEvent
+from agentscope.message import ToolCallBlock
 from agentscope.permission import PermissionRule
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -25,6 +25,7 @@ CHAT_PERMISSION_CONFLICT = "CHAT_PERMISSION_CONFLICT"
 CHAT_ADMISSION_UNKNOWN = "CHAT_ADMISSION_UNKNOWN"
 CHAT_CREDENTIAL_INVALID = "CHAT_CREDENTIAL_INVALID"
 CHAT_ROUND_TERMINAL = "CHAT_ROUND_TERMINAL"
+CHAT_RESULT_UNKNOWN = "CHAT_RESULT_UNKNOWN"
 
 
 # applied 证据的 tool_call 态（§10.2：离开 ASKING）与终态 tool_result 态
@@ -72,26 +73,6 @@ class ResumeCommand(BaseModel):
     decisions: list[PermissionDecisionInput]
 
 
-class AskUserAnswerInput(BaseModel):
-    """单问回答（renderer 整包提交；形状同官方 ``AskUserAnswer``）。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    question: str = Field(min_length=1)
-    selected: list[str] = Field(default_factory=list)
-    other: str | None = None
-
-
-class AnswerCommand(BaseModel):
-    """POST /v1/chat/{session_id}/answer 载荷（五轮反馈 §10.6）。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    agent_id: str = Field(min_length=1)
-    reply_id: str = Field(min_length=1)
-    answers: list[AskUserAnswerInput] = Field(min_length=1)
-
-
 class HitlResumeResult(BaseModel):
     """resume/answer 结果（§10 按域表达；失败域附登记 code）。"""
 
@@ -99,6 +80,8 @@ class HitlResumeResult(BaseModel):
         "dispatched",
         "dispatched_pending_validation",
         "already_applied",
+        "reported_failed",
+        "delivery_unknown",
         "waiting_admission",
         "admission_unknown",
         "credential_invalid",
@@ -207,50 +190,6 @@ def _ask_user_calls_of(message: dict[str, Any] | None) -> dict[str, dict[str, An
     }
 
 
-def _validate_ask_snapshot(
-    reply_id: str,
-    answers: list[AskUserAnswerInput],
-    submitted: dict[str, dict[str, Any]],
-) -> HitlResumeResult | None:
-    """整包校验（§10.6）：ID 集合＋question 集合与官方 AskUserParams 一致。
-
-    - 必须存在 parked AskUser call，且回答的 question 集合与官方 input 中的
-      questions 集合完全一致（官方保证批内 question 文本唯一）；
-    - 官方 input 非法 JSON（无法归属）＝整包 conflict。
-    """
-    if not submitted:
-        return _conflict(reply_id, CHAT_PERMISSION_CONFLICT)
-    official_questions: set[str] = set()
-    for block in submitted.values():
-        parsed = _ask_questions_of(block)
-        if parsed is None:
-            return _conflict(reply_id, CHAT_PERMISSION_CONFLICT)
-        official_questions.update(parsed)
-    answer_questions = {item.question for item in answers}
-    if len(answers) != len(answer_questions) or answer_questions != official_questions:
-        return _conflict(reply_id, CHAT_PERMISSION_CONFLICT)
-    return None
-
-
-def _ask_questions_of(block: dict[str, Any]) -> set[str] | None:
-    """官方 AskUser call input 中的 question 文本集合；非法 JSON 返回 None。"""
-    try:
-        parsed = json.loads(str(block.get("input") or ""))
-        questions = parsed.get("questions")
-        if not isinstance(questions, list):
-            return None
-        texts = set()
-        for question in questions:
-            if not isinstance(question, dict) or not isinstance(
-                question.get("question"), str
-            ):
-                return None
-            texts.add(question["question"])
-        return texts
-    except ValueError:
-        return None
-
-
 def _classify_non_ask(
     reply_id: str,
     reply_message: dict[str, Any] | None,
@@ -281,52 +220,6 @@ def _settled_ask_ids_of(message: dict[str, Any] | None) -> set[str]:
         and block.get("type") == "tool_call"
         and str(block.get("name")) == _ASK_USER_TOOL
     }
-
-
-def _ask_answer_event(
-    reply_id: str,
-    submitted: dict[str, dict[str, Any]],
-    answers: list[AskUserAnswerInput],
-) -> dict[str, Any]:
-    """ExternalExecutionResultEvent（官方字段 execution_results，已核非 external_*）。
-
-    answers 按 question 文本归属到对应 AskUser call；metadata 满足官方
-    ``AskUserMetadata``；output 为模型可读的答案文本。
-    """
-    question_to_call: dict[str, str] = {}
-    for call_id, block in submitted.items():
-        questions = _ask_questions_of(block)
-        if questions is None:
-            continue
-        for question in questions:
-            question_to_call[question] = call_id
-    by_call: dict[str, list[AskUserAnswerInput]] = {}
-    for answer in answers:
-        by_call.setdefault(question_to_call[answer.question], []).append(answer)
-    results = [
-        ToolResultBlock(
-            id=call_id,
-            name=_ASK_USER_TOOL,
-            output=_answer_text(call_answers),
-            state=ToolResultState.SUCCESS,
-            metadata={"answers": [item.model_dump() for item in call_answers]},
-        )
-        for call_id, call_answers in by_call.items()
-    ]
-    return ExternalExecutionResultEvent(
-        reply_id=reply_id, execution_results=results
-    ).model_dump(mode="json")
-
-
-def _answer_text(answers: list[AskUserAnswerInput]) -> str:
-    """答案文本（模型可读；选中项＋自由文本，未选显式标注）。"""
-    lines: list[str] = []
-    for answer in answers:
-        choice = "；".join(answer.selected)
-        if answer.other:
-            choice = f"{choice}；其他：{answer.other}" if choice else answer.other
-        lines.append(f"{answer.question} → {choice or '（未作选择）'}")
-    return "\n".join(lines)
 
 
 def _has_applied_evidence(message: dict[str, Any], tool_call_id: str) -> bool:

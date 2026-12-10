@@ -75,6 +75,28 @@ describe("安全快照映射", () => {
     expect(snapshotLifecycleOf({ status: "idle" })).toBe("completed");
   });
 
+  it("历史 ask 只有 success 映射 answered；error/denied/interrupted 保真；answers 只留白名单", () => {
+    for (const [state, expected] of [
+      ["answered", "answered"], ["error", "error"], ["denied", "denied"], ["interrupted", "interrupted"],
+    ] as const) {
+      const result = fromHistory({ messages: [{
+        message_id: "a-ask", role: "assistant",
+        blocks: [{
+          type: "ask", id: "t9", tool_call_id: "t9", state,
+          questions: [{ question: "选哪个方案？", header: "方案", context: null,
+            options: [{ label: "A", description: "方案A" }], multi_select: false }],
+          answers: [{ question: "选哪个方案？", selected: ["A"], other: null, secret: "drop" }],
+        }],
+      }] });
+      const block = result.messages[0]?.message.blocks[0];
+      expect(block).toMatchObject({
+        type: "ask", state: expected,
+        answers: [{ question: "选哪个方案？", selected: ["A"], other: null }],
+      });
+      expect(JSON.stringify(block)).not.toContain("drop");
+    }
+  });
+
   it("未知块降为不支持的弱提示且不外发原始报文", () => {
     const result = fromHistory({
       messages: [{ message_id: "a-2", role: "assistant", blocks: [{ type: "future_block", id: "x", secret: true }] }],

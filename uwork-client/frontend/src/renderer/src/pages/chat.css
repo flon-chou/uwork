@@ -380,10 +380,6 @@ html[data-uw-font-size="large"] .uw-app-dock {
 }
 
 /* —— Task 12：权限卡／轮次账本／附件／终态弱文字／用户消息操作 —— */
-.uw-chat-terminal {
-  display: block;
-  font-size: var(--uw-text-sm);
-}
 .uw-chat-terminal-actions {
   display: flex;
   align-items: center;
@@ -1263,13 +1259,53 @@ html[data-uw-font-size="large"] .uw-app-dock {
   margin: var(--uw-space-1) 0;
   background: var(--uw-border-divider);
 }
-/* 忙态末位状态行（活动信号，不与输入区并陈） */
-.uw-chat-chain-status {
+/* 消息外下方 footer（W7b/W9）：活动指示与操作/结束时间统一在内容外，与正文间距 12px */
+.uw-chat-assistant-footer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-1);
+  margin-top: var(--uw-space-3);
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+/* 活动指示：次要色、纯圆点＋文字，不加框/渐变/底色；等待为静态圆点 */
+.uw-chat-activity {
   display: inline-flex;
   align-items: center;
   gap: var(--uw-space-1);
+  color: var(--uw-text-secondary);
+}
+.uw-chat-activity-text {
+  color: var(--uw-text-secondary);
+}
+.uw-chat-footer-row {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  min-height: var(--uw-space-6);
+}
+/* 复制随 hover/焦点显现；结束时间与终态操作始终可读（§5 交互基线） */
+.uw-chat-assistant-footer .uw-chat-user-action {
+  opacity: 0;
+  transition: opacity var(--uw-t-fast) var(--uw-ease);
+}
+.uw-chat-assistant-footer:hover .uw-chat-user-action,
+.uw-chat-assistant-footer:focus-within .uw-chat-user-action {
+  opacity: 1;
+}
+.uw-chat-end-time {
   color: var(--uw-text-tertiary);
+}
+/* 系统结束说明（W7a）：气泡内无框弱文字，显式标注来源，失败用错误色 */
+.uw-chat-end-notice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-1);
+  margin-top: var(--uw-space-2);
   font-size: var(--uw-text-sm);
+}
+.uw-chat-end-notice-label {
+  font-size: var(--uw-text-xs);
 }
 /* 思考游程折叠行：展开＝弱色 prose（非代码块） */
 .uw-thinking-row {
@@ -1515,30 +1551,6 @@ html[data-uw-font-size="large"] .uw-app-dock {
 }
 
 /* —— Task 13：XMarkdown 渲染面（§15/§18；零色值字面量，色轴全部走 token） —— */
-
-/* 三点脉冲（2026-12-01 整改轮）：活跃 lifecycle 且无可见块时的即时反馈 */
-.uw-chat-typing {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--uw-space-1);
-  padding: var(--uw-space-1) 0;
-}
-.uw-chat-typing span {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--uw-text-tertiary);
-  animation: uw-chat-typing-pulse 1.2s infinite ease-in-out;
-}
-.uw-chat-typing span:nth-child(2) { animation-delay: 0.15s; }
-.uw-chat-typing span:nth-child(3) { animation-delay: 0.3s; }
-@keyframes uw-chat-typing-pulse {
-  0%, 80%, 100% { opacity: 0.25; transform: scale(0.85); }
-  40% { opacity: 1; transform: scale(1); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .uw-chat-typing span { animation: none; opacity: 0.6; }
-}
 
 /* 围栏代码：内部滚动，长代码不撑破气泡（U-3：max-width 修全宽出血） */
 .uw-chat .uw-chat-md-code {

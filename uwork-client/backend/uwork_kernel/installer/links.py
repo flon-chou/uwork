@@ -72,8 +72,6 @@ class UninstallReport:
     kept_components: tuple[str, ...] = ()  # 保留改标的补装组件
 
 
-
-
 class PluginInstaller:
     """插件安装器（复用核心阶段机；设备域为主，域随传入安装器）。"""
 
@@ -86,7 +84,14 @@ class PluginInstaller:
         self._guard = InstallerGuard()
 
     def install_plugin(self, archive: Path, plugin_id: str, origin: str,
-                       *, signature: bytes | None = None) -> PluginInstallResult:
+                       *, signature: bytes | None = None,
+                       expected_sha256: str | None = None) -> PluginInstallResult:
+        # 七步共用一个安装编排：安装前对账只在此触发一次，避免中途清扫本编排的 tmp/ 暂存
+        with self.installer.prechecked():
+            return self._run_plugin(archive, plugin_id, origin, signature, expected_sha256)
+
+    def _run_plugin(self, archive: Path, plugin_id: str, origin: str, signature: bytes | None,
+                    expected_sha256: str | None) -> PluginInstallResult:
         existing = self._plugin_row(plugin_id)
         staging_root = self.installer.data_root / "tmp" / f"plugin-{plugin_id}"
         shutil.rmtree(staging_root, ignore_errors=True)
@@ -94,6 +99,7 @@ class PluginInstaller:
         payload = staging_root / "payload"
         try:  # 第 1/2 步：校验＋三防解包（H-2：marketplace 源 fail-closed 验签）
             report = self._guard.verify(archive, signature=signature,
+                                        expected_sha256=expected_sha256,
                                         public_key=self.installer.platform_public_key,
                                         require_signature=origin == "marketplace")
             if not report.ok or report.manifest is None:
@@ -361,8 +367,7 @@ class PluginInstaller:
         return "copy", True
 
     def _record_plugin(self, plugin_id: str, links: list[LinkAction],
-                       conflicts: list[dict[str, str]], actions: list[ComponentAction]
-                       ) -> None:
+                       conflicts: list[dict[str, str]], actions: list[ComponentAction]) -> None:
         links_json = [{"component_id": lk.component_id, "type": lk.type,
                        "target": lk.target} for lk in links]
         with contextlib.closing(self.installer.db_connect()) as conn:
@@ -380,8 +385,7 @@ class PluginInstaller:
                     if not any(r.get("kind") == "plugin"
                                and r.get("ref_id") == plugin_id for r in refs):
                         refs.append({"kind": "plugin", "ref_id": plugin_id,
-                                     "compat_range": action.required
-                                     or action.version})
+                                     "compat_range": action.required or action.version})
                         conn.execute(
                             "UPDATE business_capability_install SET"
                             " references_json=? WHERE scope=? AND capability_id=?",

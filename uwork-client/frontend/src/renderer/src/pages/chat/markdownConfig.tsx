@@ -6,7 +6,7 @@
   `chat:openExternal`（渲染层不自行开窗）；其余协议（javascript:/data:/ftp:/相对地址）不成锚点；
 - 远程图片默认不渲染（红线）：markdown 图片一律折叠为占位文本，本地附件预览走 FileCard（Blocks 层）；
 - CodeHighlighter 稳定映射：仅白名单语言走官方高亮，未知/未标注语言纯文本（不触发动态语言加载）；
-- `hasNextChunk` 由 text 块 `stream_state` 派生（reduce.ts 为唯一驱动源：DELTA 到达复位 streaming，
+- `hasNextChunk` 由 text 块 `stream_state` 派生（唯一驱动源＝生产归并 UWorkChatProvider：DELTA 到达复位 streaming，
   END/chat_permission_request/终态收口为 done/failed），本模块不另立状态；tail 恒为 false（无尾光标）；
 - 打字机尊重系统 reduced-motion 偏好（§18）。
 */
@@ -151,7 +151,7 @@ function prefersReducedMotion(): boolean {
 }
 
 /**
- * 流式参数：`hasNextChunk` 由 text 块 `stream_state` 派生（唯一驱动源＝reduce.ts 块状态机）；
+ * 流式参数：`hasNextChunk` 由 text 块 `stream_state` 派生（唯一驱动源＝UWorkChatProvider 块状态机）；
  * 权限请求/终态收口时 reduce 已把 streaming 置为 done/failed → hasNextChunk=false 刷新最终内容；
  * tail 恒 false（无尾光标）；`incompleteMarkdown:"complete"` 让半截行内语法即时可读。
  */

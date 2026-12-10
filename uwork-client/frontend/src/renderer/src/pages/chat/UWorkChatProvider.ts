@@ -9,9 +9,9 @@
   applyStreamEnvelope 经持久 relay 归并，此处不重复归并块内容）。
 applyMessageEnvelope / applyStreamEnvelope 是 relay 信封归并消息的纯入口：
 同 reply_id+block_id 只追加一次、同 ID 合成 REPLY_START 不清空块、官方 error
-终态不覆盖 admission_rejected（§5.3 不变量）；lifecycle 语义与页面权威事件归并
-（reduce.ts，测试面）同规则：chat_permission_request→awaiting_permission、
-USER_CONFIRM_RESULT 只把 pending 转 submitting 并把 awaiting_permission 置回 running。
+终态不覆盖 admission_rejected（§5.3 不变量）；lifecycle 语义：chat_permission_request
+→awaiting_permission、USER_CONFIRM_RESULT 只把 pending 转 submitting 并把
+awaiting_permission 置回 running；reply 级终态不被迟到事件覆盖。
 */
 
 import { AbstractChatProvider } from "@ant-design/x-sdk";
@@ -19,7 +19,6 @@ import type { MessageInfo, SSEOutput, TransformMessage, XRequestOptions } from "
 import type { StreamEnvelope, StreamEvent } from "../../../../shared/chat-events";
 import type { CapabilityReference, ContentPart, ProviderError } from "../../../../shared/chat-capabilities";
 import type { AttachmentView } from "../../api";
-import { permissionStateFromToolResult } from "./reduce";
 
 /** 消息 schema 版本（设计 §5.2；渲染层自持，ADR-022）。 */
 export const CHAT_MESSAGE_SCHEMA_VERSION = 1;
@@ -98,13 +97,46 @@ export interface AskQuestion {
   multi_select: boolean;
 }
 
-/** AskUser 问答块：pending＝待答（卡面提交）；answered＝已答（凭 tool_result 证据收口）。 */
+/** 官方 AskUserMetadata.answers 的安全子集（回执可审计；原 label 保留）。 */
+export interface AskAnswer {
+  question: string;
+  selected: string[];
+  other: string | null;
+}
+
+/** AskUser 问答块：pending＝待答；success 才 answered；其余结果保真不伪装已答。 */
 export interface AskBlock {
   type: "ask";
   id: string;
   tool_call_id: string;
   questions: AskQuestion[];
-  state: "pending" | "answered";
+  state: "pending" | "answered" | "error" | "denied" | "interrupted";
+  answers?: AskAnswer[];
+}
+
+/** ask 结果状态：success 才 answered；error/denied/interrupted 原样保留。 */
+function askResultState(state: string): AskBlock["state"] | null {
+  if (state === "success") return "answered";
+  if (state === "error" || state === "denied" || state === "interrupted") return state;
+  return null;
+}
+
+/** 安全答案子集（main 已白名单；renderer 再防缺形）。 */
+function askAnswersOf(value: unknown): AskAnswer[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const answers: AskAnswer[] = [];
+  for (const item of value) {
+    if (typeof item !== "object" || item === null) continue;
+    const record = item as Record<string, unknown>;
+    if (typeof record.question !== "string" || record.question === "") continue;
+    answers.push({
+      question: record.question,
+      selected: Array.isArray(record.selected)
+        ? record.selected.filter((label): label is string => typeof label === "string") : [],
+      other: typeof record.other === "string" && record.other !== "" ? record.other : null,
+    });
+  }
+  return answers.length > 0 ? answers : undefined;
 }
 
 /** 附件块：只投影安全元数据（name/size/mime/status），路径/nonce 不进 renderer（§7.3）。 */
@@ -450,8 +482,53 @@ function lifecycleOfFinished(reason: string | undefined): string {
   }
 }
 
+/** 权限决定 applied 证据（§10.2）：工具结果状态 → 权限块终态唯一权威实现。
+ *
+ * error/interrupted 同样是执行证据，必须结算权限块，否则块永停 submitting
+ * 并在失败回退后以「决定已派发」幽灵卡复活。 */
+export function permissionStateFromToolResult(state: string): string | null {
+  if (state === "denied") return "rejected";
+  if (state === "interrupted") return "interrupted";
+  if (state === "success" || state === "error" || state === "running" || state === "finished") return "allowed";
+  return null;
+}
+
+/** 轮终态闭集（§11.17.8）；终态后不再接受进行中 lifecycle 与活动指示。 */
+const TERMINAL_LIFECYCLES: ReadonlySet<string> = new Set([
+  "completed", "interrupted", "stopped", "error", "admission_rejected", "expired",
+]);
+
+/** 终态收口：流式块停止（轮终态后不得再有生成中/思考中动画）。 */
+function settleStreamingBlocks(blocks: ChatBlock[], failed: boolean): ChatBlock[] {
+  return blocks.map((block) => {
+    if (block.type === "text" && block.stream_state === "streaming") {
+      return { ...block, stream_state: (failed ? "failed" : "done") as TextBlock["stream_state"] };
+    }
+    if (block.type === "thinking" && block.stream_state === "streaming") {
+      return { ...block, stream_state: "done" as const };
+    }
+    return block;
+  });
+}
+
+/** reply 级终态不被迟到事件覆盖（§5.2）：块仍按真实结果更新，lifecycle/terminal 保持已落定终态。 */
+function keepReplyTerminal(before: ChatMessage, after: ChatMessage): ChatMessage {
+  if (!TERMINAL_LIFECYCLES.has(before.lifecycle) || TERMINAL_LIFECYCLES.has(after.lifecycle)) {
+    return after;
+  }
+  return {
+    ...after,
+    lifecycle: before.lifecycle,
+    ...(before.terminal !== undefined ? { terminal: before.terminal } : {}),
+  };
+}
+
 /** 单信封 → 单消息（纯函数；不匹配该消息的信封原样返回）。 */
 export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvelope): ChatMessage {
+  return keepReplyTerminal(message, mergeMessageEnvelope(message, envelope));
+}
+
+function mergeMessageEnvelope(message: ChatMessage, envelope: StreamEnvelope): ChatMessage {
   const event = envelope.event;
   const type = event.type;
 
@@ -571,8 +648,19 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
           result_text: typeof event.result_text === "string" ? event.result_text : "",
         });
       }
+      const askIndex = blockIndexOf(blocks, (b) => b.type === "ask" && b.tool_call_id === toolCallId);
+      if (askIndex !== -1) {
+        const nextState = askResultState(typeof event.state === "string" ? event.state : "");
+        if (nextState !== null) {
+          const answers = askAnswersOf(event.answers);
+          patchBlock(askIndex, {
+            state: nextState,
+            ...(answers !== undefined ? { answers } : {}),
+          });
+        }
+      }
       // 权限块凭工具结果证据收口（§10.2 applied 必须有结果证据）：同 tool_call_id 的
-      // pending/submitting 块结算为终态；映射唯一权威见 reduce.permissionStateFromToolResult
+      // pending/submitting 块结算为终态；映射唯一权威见本文件 permissionStateFromToolResult
       const settled = permissionStateFromToolResult(typeof event.state === "string" ? event.state : "");
       if (settled !== null) {
         for (let i = 0; i < blocks.length; i += 1) {
@@ -582,6 +670,25 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
             patchBlock(i, { state: settled });
           }
         }
+      }
+      break;
+    }
+    case "EXTERNAL_EXECUTION_RESULT": {
+      const results = Array.isArray(event.execution_results) ? event.execution_results : [];
+      for (const item of results) {
+        if (typeof item !== "object" || item === null) continue;
+        const record = item as Record<string, unknown>;
+        const callId = typeof record.id === "string" ? record.id : "";
+        if (callId === "" || record.name !== "AskUser") continue;
+        const nextState = askResultState(typeof record.state === "string" ? record.state : "");
+        if (nextState === null) continue;
+        const index = blockIndexOf(blocks, (b) => b.type === "ask" && b.tool_call_id === callId);
+        if (index === -1) continue;
+        const answers = askAnswersOf(record.answers);
+        patchBlock(index, {
+          state: nextState,
+          ...(answers !== undefined ? { answers } : {}),
+        });
       }
       break;
     }
@@ -606,7 +713,7 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
       };
       if (index === -1) blocks.push(block);
       else blocks[index] = block;
-      // 权限请求即轮等待用户决定（参考语义 reduce.ts；admission_rejected 终态不覆盖）
+      // 权限请求即轮等待用户决定（admission_rejected 终态不覆盖）
       return {
         ...message,
         blocks,
@@ -615,7 +722,7 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
     }
     case "USER_CONFIRM_RESULT": {
       // 广播≠applied：只把本次提交的权限块（tool_call_ids 匹配）由 pending 转 submitting，等工具结果证据
-      // （参考语义 reduce.ts §10.2）；同轮仍有待决块（如提交后新到达的请求）则保持 awaiting_permission，
+      // （§10.2）；同轮仍有待决块（如提交后新到达的请求）则保持 awaiting_permission，
       // 否则用户已提交、轮不再等待用户：lifecycle 置回 running（复核 P2-3）
       const idSet = new Set(
         (Array.isArray(event.tool_call_ids) ? event.tool_call_ids : [])
@@ -646,6 +753,8 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
         const toolCallId = typeof ask.tool_call_id === "string" ? ask.tool_call_id : "";
         if (toolCallId === "" || !Array.isArray(ask.questions)) continue;
         const index = blockIndexOf(nextBlocks, (b) => b.type === "ask" && b.tool_call_id === toolCallId);
+        const existing = index === -1 ? null : nextBlocks[index];
+        if (existing?.type === "ask" && existing.state !== "pending") continue; // 已答不复活
         const block: AskBlock = {
           type: "ask", id: toolCallId, tool_call_id: toolCallId,
           questions: ask.questions as AskBlock["questions"], state: "pending",
@@ -656,7 +765,11 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
       return { ...message, blocks: nextBlocks, lifecycle: "awaiting_external_result" };
     }
     case "CUSTOM:chat_admission_rejected":
-      return { ...message, lifecycle: "admission_rejected" };
+      // 终态收口：流式块停止（否则思考行按 streaming 标记继续转圈）
+      return {
+        ...message, lifecycle: "admission_rejected",
+        blocks: settleStreamingBlocks(blocks, true),
+      };
     case "CUSTOM:connector_degraded": {
       const value = typeof event.value === "object" && event.value !== null
         ? event.value as Record<string, unknown> : {};
@@ -690,7 +803,7 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
         ...message,
         lifecycle: "error",
         terminal: { finished_reason: "admission_unknown", stop_reason: "CHAT_ADMISSION_UNKNOWN" },
-        blocks,
+        blocks: settleStreamingBlocks(blocks, true),
       };
     }
     case "CUSTOM:chat_input_failed":
@@ -743,7 +856,7 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
           finished_reason: reason,
           ...(message.provider_error !== undefined ? { provider_error: message.provider_error } : {}),
         },
-        blocks,
+        blocks: settleStreamingBlocks(blocks, lifecycleOfFinished(reason) === "error"),
       };
     }
     case "error":
@@ -759,7 +872,7 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
           stop_reason: typeof event.code === "string" ? event.code : undefined,
           ...(message.provider_error !== undefined ? { provider_error: message.provider_error } : {}),
         },
-        blocks,
+        blocks: settleStreamingBlocks(blocks, true),
       };
     }
     default:
@@ -824,7 +937,7 @@ function applyToInfo(info: MessageInfo<ChatMessage>, envelope: StreamEnvelope): 
 const ADOPT_IMMEDIATE_EVENTS = new Set([
   "REPLY_END", "EXCEED_MAX_ITERS", "USER_INTERRUPT",
   "error", "ERROR", "CUSTOM:chat_admission_rejected", "CUSTOM:chat_admission_unknown",
-  "CUSTOM:chat_permission_request",
+  "CUSTOM:chat_permission_request", "EXTERNAL_EXECUTION_RESULT",
 ]);
 
 /**

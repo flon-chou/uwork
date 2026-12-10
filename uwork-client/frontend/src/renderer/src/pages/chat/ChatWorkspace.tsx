@@ -71,8 +71,10 @@ export default function ChatWorkspace(): React.ReactNode {
         }
         return;
       }
-      // /chat：无会话参数＝新会话草稿视图；已有活动会话时收起（侧栏「新会话」入口）
-      if (activeSessionId !== null && !draftResetRef.current) {
+      // /chat：只有显式「新建任务」路由命令才收起当前会话；
+      // activeSession 变化本身不反推用户意图（受理内部导航不得触发 reset）。
+      const draftIntent = (location.state as { newDraft?: unknown } | null)?.newDraft === true;
+      if (draftIntent && activeSessionId !== null && !draftResetRef.current) {
         draftResetRef.current = true;
         void resetToDraft().then((ok) => {
           if (!ok) draftResetRef.current = false; // 有待核对发送：保持现状，不强行清理
@@ -89,7 +91,7 @@ export default function ChatWorkspace(): React.ReactNode {
     }
     appliedRef.current = sessionId;
     void switchTo(sessionId, agentId !== undefined && agentId !== "" ? agentId : "");
-  }, [activeSessionId, agentId, navigate, releaseAfterDelete, releaseSessionId, releaseSpaceId, resetToDraft, sessionId, switchTo]);
+  }, [activeSessionId, agentId, location.state, navigate, releaseAfterDelete, releaseSessionId, releaseSpaceId, resetToDraft, sessionId, switchTo]);
 
   // antd App 容器提供主题化反馈（静态 message 不吃主题 context；同能力市场页口径）
   return (

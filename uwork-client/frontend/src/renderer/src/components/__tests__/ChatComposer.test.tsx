@@ -201,6 +201,13 @@ describe("ChatComposer", () => {
     expect(window.localStorage.getItem("uwork.permissionMode.bypassAcknowledged")).toBe("1");
   });
 
+  it("快照未回显权限档时显示未知，不回落自动审批", () => {
+    wrapper(<ChatComposer {...baseProps} permissionMode={null} />);
+    const trigger = screen.getByRole("button", { name: "权限模式" });
+    expect(trigger).toHaveTextContent("档位未知");
+    expect(trigger).not.toHaveTextContent("自动审批");
+  });
+
   it("运行中权限模式选择器置灰并提示轮次结束后可切换", () => {
     wrapper(<ChatComposer {...baseProps} running />);
     const trigger = screen.getByRole("button", { name: "权限模式" });

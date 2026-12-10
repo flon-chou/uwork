@@ -32,9 +32,13 @@ export interface AskUserCardProps {
     tool_call_id: string;
     answers: Array<{ question: string; selected: string[]; other: string | null }>;
   }>) => void;
+  /** 请求在途临时收起（组件不卸载，保留 draft/currentIndex）。 */
+  hidden?: boolean;
 }
 
-export function AskUserCard({ asks, submitting, onSubmit }: AskUserCardProps) {
+export function AskUserCard({
+  asks, submitting, onSubmit, hidden = false,
+}: AskUserCardProps) {
   const [drafts, setDrafts] = useState<Record<string, AnswerDraft>>({});
   const [currentIndex, setCurrentIndex] = useState(0);
 
@@ -119,17 +123,18 @@ export function AskUserCard({ asks, submitting, onSubmit }: AskUserCardProps) {
   const draft = draftOf(entry.key);
 
   return (
-    <section className="uw-askuser-card" aria-label="等待回答" data-submitting={submitting ? "true" : "false"}>
+    <section className="uw-askuser-card" aria-label="等待回答" hidden={hidden}
+      data-submitting={submitting ? "true" : "false"} >
       <div className="uw-askuser-head">
         <QuestionCircleOutlined className="uw-askuser-icon" />
         <Typography.Text strong>Agent 需要你的回答</Typography.Text>
         <div className="uw-askuser-nav">
           <Button size="small" type="text" aria-label="上一问"
-            icon={<IconChevronLeft />} disabled={submitting || index === 0}
+            icon={<IconChevronLeft />} disabled={index === 0}
             onClick={() => goTo(index - 1)} />
           <span className="uw-askuser-position">{index + 1}/{total}</span>
           <Button size="small" type="text" aria-label="下一问"
-            icon={<IconChevronRight />} disabled={submitting || index === total - 1}
+            icon={<IconChevronRight />} disabled={index === total - 1}
             onClick={() => goTo(index + 1)} />
         </div>
       </div>
@@ -147,6 +152,7 @@ export function AskUserCard({ asks, submitting, onSubmit }: AskUserCardProps) {
           aria-label={entry.question.question}>
           {entry.question.options.map((option) => {
             const selected = draft.selected.includes(option.label);
+            const recommended = isRecommendedLabel(option.label);
             return (
               <button
                 key={option.label}
@@ -158,8 +164,14 @@ export function AskUserCard({ asks, submitting, onSubmit }: AskUserCardProps) {
                 title={option.description}
                 onClick={() => toggleOption(entry.key, entry.question, option.label, index)}
               >
-                <span className="uw-askuser-option-label">{option.label}</span>
-                <span className="uw-askuser-option-desc">{option.description}</span>
+                <span className={`uw-askuser-indicator is-${entry.question.multi_select ? "checkbox" : "radio"}${selected ? " is-on" : ""}`} aria-hidden="true" />
+                <span className="uw-askuser-option-body">
+                  <span className="uw-askuser-option-label">
+                    {displayLabel(option.label)}
+                    {recommended && <span className="uw-askuser-recommended">推荐</span>}
+                  </span>
+                  <span className="uw-askuser-option-desc">{option.description}</span>
+                </span>
               </button>
             );
           })}
@@ -198,4 +210,15 @@ export function AskUserCard({ asks, submitting, onSubmit }: AskUserCardProps) {
 
 function answerKey(toolCallId: string, question: string): string {
   return `${toolCallId}::${question}`;
+}
+
+/** LLM 推荐约定：原 label 末尾 `(Recommended)` / `（推荐）`；仅显示派生，不默认选中。 */
+const RECOMMENDED_SUFFIX = /\s*[（(](?:recommended|推荐)[)）]\s*$/i;
+
+function isRecommendedLabel(label: string): boolean {
+  return RECOMMENDED_SUFFIX.test(label);
+}
+
+function displayLabel(label: string): string {
+  return label.replace(RECOMMENDED_SUFFIX, "");
 }

@@ -398,3 +398,39 @@ async def test_account_db_hard_deny_not_overridden_by_allow_rule(
     assert await _decision(context, Read(), {"file_path": str(db_path)}) == (
         PermissionBehavior.DENY
     )
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        (
+            "mkdir -p {root}/daily-report/{{scripts,references}} && ls -R {root}",
+            PermissionBehavior.ASK,
+        ),
+        (
+            "mkdir -p {root}/daily-report/{{scripts,references}}",
+            PermissionBehavior.ASK,
+        ),
+        (
+            "mkdir -p {root}/daily-report/scripts {root}/daily-report/references",
+            PermissionBehavior.ALLOW,
+        ),
+        (
+            "mkdir -p {root}/daily-report/scripts {root}/daily-report/references"
+            " && ls -R {root}",
+            PermissionBehavior.ASK,
+        ),
+        ("ls -R {root}", PermissionBehavior.ALLOW),
+    ],
+)
+async def test_w6_bash_five_variants_follow_official_engine(
+    policy_env: SimpleNamespace, command: str, expected: PermissionBehavior
+) -> None:
+    """W6：五变体只取官方 PermissionEngine 结果；brace 与混合子命令原因独立。"""
+    context = _session_like_context(policy_env.execution_root)
+    decision = await _decision(
+        context,
+        Bash(),
+        {"command": command.format(root=policy_env.execution_root)},
+    )
+    assert decision == expected

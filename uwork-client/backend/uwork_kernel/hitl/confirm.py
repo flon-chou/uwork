@@ -26,19 +26,23 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from uwork_kernel.hitl.answer_rules import (
+    AnswerCommand,
+    AskUserAnswerInput,
+    AskUserCallAnswers,
+    _ask_answer_event,
+    _ask_failure_event,
+    _validate_ask_snapshot,
+)
 from uwork_kernel.hitl.rules import (  # re-export（既有 import 面稳定）
-    _ASK_USER_TOOL,
     CHAT_ADMISSION_UNKNOWN,
     CHAT_CREDENTIAL_INVALID,
     CHAT_PERMISSION_CONFLICT,
     CHAT_ROUND_TERMINAL,
-    AnswerCommand,
-    AskUserAnswerInput,
     HitlResumeResult,
     PermissionDecisionInput,
     ResumeCommand,
     _admission_domain_result,
-    _ask_answer_event,
     _ask_user_calls_of,
     _asking_calls_of,
     _assistant_message_of,
@@ -48,7 +52,6 @@ from uwork_kernel.hitl.rules import (  # re-export（既有 import 面稳定）
     _conflict,
     _has_applied_evidence,
     _is_capacity_rejected,
-    _validate_ask_snapshot,
     _validate_asking_snapshot,
     request_digest_of,
 )
@@ -73,8 +76,7 @@ class HitlSessionLocks:
     """per-session resume 锁注册表（与 SessionEditLocks 职责分离）。
 
     同会话 resume 串行、异会话互斥不串；注册表随会话数只增不减（chat_locks
-    同裁定：微小对象、进程生命周期内会话量级有限）。
-    """
+    同裁定：微小对象、进程生命周期内会话量级有限）。"""
 
     def __init__(self) -> None:
         self._locks: dict[str, asyncio.Lock] = {}
@@ -137,7 +139,7 @@ class ChatHitlService:
         """
         async with self._locks.for_session(session_id):
             return await self._answer(
-                session_id, command.agent_id, command.reply_id, command.answers
+                session_id, command.agent_id, command.reply_id, command.results
             )
 
     async def _answer(
@@ -145,14 +147,14 @@ class ChatHitlService:
         session_id: str,
         agent_id: str,
         reply_id: str,
-        answers: list[AskUserAnswerInput],
+        results: list[AskUserCallAnswers],
     ) -> HitlResumeResult:
         official_status = await self._official_status(agent_id, session_id)
         messages = await self._history_all(agent_id, session_id)
         reply_message = _assistant_message_of(messages, reply_id)
         submitted = _ask_user_calls_of(reply_message)
         if official_status == "awaiting_external_result":
-            failure = _validate_ask_snapshot(reply_id, answers, submitted)
+            failure = _validate_ask_snapshot(reply_id, results, submitted)
             if failure is not None:
                 return failure
         else:
@@ -178,11 +180,14 @@ class ChatHitlService:
             if domain is not None:
                 return domain
         # —— 官方 /chat/：ExternalExecutionResultEvent（answers 按 call 归属）——
-        event = _ask_answer_event(reply_id, submitted, answers)
+        event = _ask_answer_event(reply_id, submitted, results)
         try:
             await self._official.send_chat(agent_id, session_id, event)
         except OfficialClientError:
-            return await self._classify_after_answer_failure(session_id, agent_id, reply_id)
+            return await self._classify_after_answer_failure(
+                session_id, agent_id, reply_id,
+                [result.tool_call_id for result in results],
+            )
         store.transition(reply_id, run_state=RunState.RESUMED)
         return HitlResumeResult(
             status="dispatched", reply_id=reply_id, cloud_state_version=version
@@ -293,52 +298,50 @@ class ChatHitlService:
     # —— 官方失败重读分类（§10.3-8） ——
 
     async def _classify_after_answer_failure(
-        self,
-        session_id: str,
-        agent_id: str,
-        reply_id: str,
+        self, session_id: str, agent_id: str, reply_id: str, result_ids: list[str],
     ) -> HitlResumeResult:
-        """answer 409/unknown 重读官方持久状态（同 resume 形制）。
+        """answer 下发异常后先核对官方实际状态再处置（2026-12-09 用户裁定：不锁卡）。
 
-        applied＝全部 AskUser call finished＋同 id 终态 result；仍
-        awaiting_external 且 submitted 集未变→dispatched_pending_validation；
-        其余 coordinator error 收尾＋conflict。
+        全部调用结果在案 → already_applied；轮 interrupted/terminal → 生命周期域；
+        核对成功且本次调用仍挂起（确认未送达）→ 回报**工具失败结果**（非重发答案）
+        让轮继续，返回 reported_failed；核对读本身失败 → 不得下发任何结果（盲目补发
+        即双答），保持 delivery_unknown。不自动重投、不调用封账协调器。
         """
         status = ""
         messages: list[dict[str, Any]] = []
+        verified = True
         try:
             status = await self._official_status(agent_id, session_id)
             messages = await self._history_all(agent_id, session_id)
         except OfficialClientError:
-            status, messages = "", []
+            verified, status, messages = False, "", []
         reply_message = _assistant_message_of(messages, reply_id)
-        ask_ids = {
-            str(block.get("id"))
-            for block in ((reply_message or {}).get("content") or [])
-            if isinstance(block, dict)
-            and block.get("type") == "tool_call"
-            and str(block.get("name")) == _ASK_USER_TOOL
-        }
-        if (
-            ask_ids
-            and reply_message is not None
-            and all(_has_applied_evidence(reply_message, call_id) for call_id in ask_ids)
+        if result_ids and reply_message is not None and all(
+            _has_applied_evidence(reply_message, call_id) for call_id in result_ids
         ):
             return HitlResumeResult(status="already_applied", reply_id=reply_id)
-        if status == "awaiting_external_result" and ask_ids:
-            return HitlResumeResult(
-                status="dispatched_pending_validation", reply_id=reply_id
-            )
+        finished = reply_message.get("finished_reason") if reply_message else None
+        if finished == "interrupted":
+            return HitlResumeResult(status="interrupted", reply_id=reply_id)
+        if status in ("idle", "running") and finished not in (None, ""):
+            return HitlResumeResult(status="round_terminal", reply_id=reply_id)
+        unknown = HitlResumeResult(
+            status="delivery_unknown", reply_id=reply_id, code="CHAT_RESULT_UNKNOWN"
+        )
+        if not verified or status != "awaiting_external_result" or reply_message is None:
+            return unknown
+        # 只对仍挂起的调用回报失败；已有结果的调用一律不碰（防覆盖已答）
+        pending = _ask_user_calls_of(reply_message)
+        unreached = [call_id for call_id in result_ids if call_id in pending]
+        if not unreached:
+            return unknown
         try:
-            await self._close.mark_terminal(
-                reply_id,
-                product_state="error",
-                finished_reason="error",
-                stop_reason="error",
+            await self._official.send_chat(
+                agent_id, session_id, _ask_failure_event(reply_id, unreached)
             )
-        except Exception:
-            pass  # 收尾失败不掩盖 conflict 返回；恢复/outbox 兜底
-        return _conflict(reply_id, CHAT_PERMISSION_CONFLICT)
+        except OfficialClientError:
+            return unknown
+        return HitlResumeResult(status="reported_failed", reply_id=reply_id)
 
     async def _classify_after_failure(self, session_id: str, agent_id: str, reply_id: str,
                                       decisions: list[PermissionDecisionInput]) -> HitlResumeResult:

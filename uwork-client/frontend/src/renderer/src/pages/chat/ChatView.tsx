@@ -12,7 +12,7 @@ import type { UIEventHandler } from "react";
 import type { ChatMessage } from "./UWorkChatProvider";
 import type { ChatItem, ChatLifecycle, UserMessageAction } from "./model";
 import type { MessageAttachmentActions } from "./AttachmentList";
-import { AssistantMessageView, UserAttachmentStrip, UserMessageActions, UserMessageView, SystemBubbleView } from "./blocks/Blocks";
+import { AssistantFooter, AssistantMessageView, isTerminalLifecycle, UserAttachmentStrip, UserMessageActions, UserMessageView, SystemBubbleView } from "./blocks/Blocks";
 import type { AssistantExtras, TerminalActions } from "./blocks/Blocks";
 import { parseTimestamp } from "../../format/datetime";
 
@@ -108,6 +108,47 @@ export function ChatView({
       listRef.current?.scrollTo({ top: "bottom" });
     }
   }, [latestUserId]);
+  // 「最新可重发终态」：仅最后一条终态助手消息给重试/编辑（§11.17.8），历史终态只复制
+  const latestTerminalKey = (() => {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const entry = messages[index];
+      if (entry === undefined || entry.message.role !== "assistant") continue;
+      if (isTerminalLifecycle(entry.message.lifecycle)) return String(entry.id);
+    }
+    return null;
+  })();
+  const precedingUserOf = (key: string): ChatItem | null => {
+    const index = messages.findIndex((candidate) => candidate.id === key);
+    for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+      const candidate = messages[cursor];
+      if (candidate?.message.role === "user") return toItem(candidate);
+    }
+    return null;
+  };
+  /**
+   * 终态操作：核对/重新核对不重发，任何终态消息都保留；重试与编辑后重发只给最新终态。
+   * 工具级非致命错误不落到这里——轮失败只由轮终态事实判定。
+   */
+  const terminalActionsOf = (item: ChatItem, entry: MessageInfo<ChatMessage>): TerminalActions | undefined => {
+    const failed = item.lifecycle === "error" || item.lifecycle === "admission_rejected";
+    const resultUnknown = item.terminal?.stop_reason === "CHAT_RESULT_UNKNOWN";
+    const admissionUnknown = item.terminal?.finished_reason === "admission_unknown"
+      || item.terminal?.stop_reason === "CHAT_ADMISSION_UNKNOWN";
+    const retryItem = precedingUserOf(String(entry.id));
+    if (resultUnknown && retryItem !== null && onTerminalReconcile !== undefined) {
+      return { retryable: false, onReconcile: () => onTerminalReconcile(retryItem) };
+    }
+    if (admissionUnknown && item.reply_id !== undefined && onTerminalRecheck !== undefined) {
+      return { retryable: false, onRecheck: () => onTerminalRecheck(item) };
+    }
+    if (!failed || resultUnknown || admissionUnknown) return undefined;
+    if (String(entry.id) !== latestTerminalKey || retryItem === null) return undefined;
+    return {
+      retryable: true,
+      onRetry: () => onTerminalRetry?.(retryItem),
+      onEdit: () => onUserAction?.("edit", retryItem),
+    };
+  };
   return (
     <Bubble.List
       ref={listRef}
@@ -147,45 +188,29 @@ export function ChatView({
         },
         assistant: {
           placement: "start", variant: "borderless",
+          footerPlacement: "outer-start",
           contentRender: (_content, info) => {
             const entry = messages.find((candidate) => candidate.id === info.key);
             if (entry === undefined) return null;
             const item = toItem(entry);
-            const failed = item.lifecycle === "error" || item.lifecycle === "admission_rejected";
-            let userItem: ChatItem | null = null;
-            if (failed) {
-              const index = messages.findIndex((candidate) => candidate.id === info.key);
-              for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
-                const candidate = messages[cursor];
-                if (candidate?.message.role === "user") {
-                  userItem = toItem(candidate);
-                  break;
-                }
-              }
-            }
-            const retryItem: ChatItem | null = userItem;
-            const resultUnknown = item.terminal?.stop_reason === "CHAT_RESULT_UNKNOWN";
-            const admissionUnknown = item.terminal?.finished_reason === "admission_unknown"
-              || item.terminal?.stop_reason === "CHAT_ADMISSION_UNKNOWN";
-            const unresolved = resultUnknown || admissionUnknown;
-            const terminalActions: TerminalActions | undefined = resultUnknown
-              && retryItem !== null && onTerminalReconcile !== undefined
-              ? { retryable: false, onReconcile: () => onTerminalReconcile(retryItem) }
-              : admissionUnknown && item.reply_id !== undefined && onTerminalRecheck !== undefined
-                ? { retryable: false, onRecheck: () => onTerminalRecheck(item) }
-                : failed && !unresolved && retryItem !== null
-                  ? {
-                      retryable: true,
-                      onRetry: () => onTerminalRetry?.(retryItem),
-                      onEdit: () => onUserAction?.("edit", retryItem),
-                    }
-                  : undefined;
             return (
               <AssistantMessageView
                 item={item}
                 extras={assistantExtras?.(entry.message)}
                 attachmentActions={attachmentActions}
-                terminalActions={terminalActions}
+              />
+            );
+          },
+          // 活动指示与操作/结束时间统一在内容外下方（W7b/W9）
+          footer: (_content, info) => {
+            const entry = messages.find((candidate) => candidate.id === info.key);
+            if (entry === undefined) return null;
+            const item = toItem(entry);
+            return (
+              <AssistantFooter
+                item={item}
+                extras={assistantExtras?.(entry.message)}
+                terminalActions={terminalActionsOf(item, entry)}
               />
             );
           },

@@ -433,10 +433,6 @@ def test_multi_device_last_write_wins(store: PreferenceStore):
     store.refresh_from_cloud("model", 5, {"defaults": {"level": "max"}})
     assert store.model_domain()["pref_version"] == 5
     assert store.model_domain()["value"]["defaults"]["level"] == "max"
-    # 双域独立版本：capability 域不受 model 域刷新影响
-    store.refresh_from_cloud("capability", 1, ["cap-1"])
-    assert store.model_domain()["pref_version"] == 5
-    assert store.capability_domain()["pref_version"] == 1
 
 
 def test_account_isolation(tmp_path, monkeypatch):

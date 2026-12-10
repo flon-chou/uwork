@@ -1551,25 +1551,24 @@ describe("修正轮 2：D7 跨页草稿保留", () => {
 
 describe("终态补读：terminal_at 后到时 footer 即时补齐（W7 真机走查缺口）", () => {
   it("REPLY_END 先于内核封账：首读 null、封账后可读，footer 须自行补齐而非等切走再回", async () => {
-    const getRound = vi.fn()
-      // REPLY_END 那次补读：内核尚未封账（admission.py 先 yield 再 mark_terminal）
-      .mockResolvedValueOnce({
+    const pendingBody = {
+      session_id: "s-chat-1", reply_id: "r1", status: "closed", state_version: 1,
+      local_version: 5, run_state: "terminal", finished_reason: "completed",
+      terminal_at: null, monitor: null,
+    };
+    // 按 replyId 确定性应答：r1 前两次读（REPLY_END 补读＋轮询首拍）内核尚未封账，
+    // 之后只有 terminal_at 后到——版本与计时都不变。
+    const reads: Record<string, number> = {};
+    const getRound = vi.fn(async (_sessionId: string, replyId: string) => {
+      if (replyId !== "r1") return { status: 404, body: { detail: "none" } };
+      const nth = (reads.r1 = (reads.r1 ?? 0) + 1);
+      return {
         status: 200,
-        body: {
-          session_id: "s-chat-1", reply_id: "r1", status: "closed", state_version: 1,
-          local_version: 5, run_state: "terminal", finished_reason: "completed",
-          terminal_at: null, monitor: null,
+        body: nth <= 2 ? pendingBody : {
+          ...pendingBody, local_version: 6, terminal_at: "2026-12-09T03:00:00+00:00",
         },
-      })
-      // 封账后：真实结束时间已可读
-      .mockResolvedValue({
-        status: 200,
-        body: {
-          session_id: "s-chat-1", reply_id: "r1", status: "closed", state_version: 1,
-          local_version: 6, run_state: "terminal", finished_reason: "completed",
-          terminal_at: "2026-12-09T03:00:00+00:00", monitor: null,
-        },
-      });
+      };
+    });
     const stub = stubChat({
       snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
       send: sessionEchoSend(),

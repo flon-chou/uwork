@@ -3,9 +3,7 @@
 
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  needsTerminalTimeBackfill, normalizeRoundSummary, useRoundPolling, useTerminalTimeBackfill,
-} from "../useRoundPolling";
+import { normalizeRoundSummary, useRoundPolling } from "../useRoundPolling";
 import type { RoundSummary } from "../model";
 
 function summaryBody(version: number): Record<string, unknown> {
@@ -126,16 +124,17 @@ describe("useRoundPolling 轮次契约", () => {
     expect(onSummary.mock.calls[0]?.[0]).toMatchObject({ state_version: 5 });
   });
 
-  it("closed 后不再轮询；失败不推断终态", async () => {
+  it("closed 且结束时间已拿到后不再轮询；失败不推断终态", async () => {
     harness({
       stub: (g) => {
-        g.mockResolvedValueOnce(cloudBody(2, { status: "closed", next_poll_after_ms: null }))
-          .mockRejectedValueOnce(new Error("offline"));
+        g.mockResolvedValueOnce(cloudBody(2, {
+          status: "closed", next_poll_after_ms: null, terminal_at: "2026-12-09T03:00:00+00:00",
+        })).mockRejectedValueOnce(new Error("offline"));
       },
     });
     await act(async () => { await vi.advanceTimersByTimeAsync(10); });
     await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
-    expect(getRound).toHaveBeenCalledTimes(1); // closed 不轮询，失败也不继续
+    expect(getRound).toHaveBeenCalledTimes(1); // 终态＋结束时间齐备：不再轮询，失败也不继续
   });
 
   it("enabled=false 不发请求", async () => {
@@ -171,86 +170,73 @@ describe("轮读归一化必须保真结束时间（B1）", () => {
   });
 });
 
-describe("终态补读启用判定（W7：不伪造结束时间、不空转）", () => {
-  it("等待/运行态不启用（不得以渲染时刻或净耗时反算结束时间）", () => {
-    for (const lifecycle of ["running", "awaiting_permission", "awaiting_external_result", "waiting_admission"]) {
-      expect(needsTerminalTimeBackfill({
-        sessionId: "s-1", replyId: "r-1", lifecycle, terminalAt: null,
-      })).toBe(false);
-    }
+describe("终态补拉（W7：轮询窗口必须与 footer 重叠）", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 
-  it("终态且结束时间缺失才启用；已有真实值即停", () => {
-    expect(needsTerminalTimeBackfill({
-      sessionId: "s-1", replyId: "r-1", lifecycle: "completed", terminalAt: null,
-    })).toBe(true);
-    expect(needsTerminalTimeBackfill({
-      sessionId: "s-1", replyId: "r-1", lifecycle: "completed", terminalAt: undefined,
-    })).toBe(true);
-    expect(needsTerminalTimeBackfill({
-      sessionId: "s-1", replyId: "r-1", lifecycle: "completed",
-      terminalAt: "2026-12-09T03:00:00+00:00",
-    })).toBe(false);
-  });
+  /** 已 closed 但结束时间还没落库的回包（内核 REPLY_END 先于封账）。 */
+  function closedBody(terminalAt: string | null): Record<string, unknown> {
+    return {
+      status: "closed", state_version: 3, local_version: 7, run_state: "terminal",
+      finished_reason: "completed", stop_reason: null,
+      worked_ms: 1200, segment_started_at: null, terminal_at: terminalAt, monitor: null,
+    };
+  }
 
-  it("admission_rejected 不启用（内核该态不写 terminal_at，补读只会空转）", () => {
-    expect(needsTerminalTimeBackfill({
-      sessionId: "s-1", replyId: "r-1", lifecycle: "admission_rejected", terminalAt: null,
-    })).toBe(false);
-  });
-
-  it("无会话或无可见轮不启用", () => {
-    expect(needsTerminalTimeBackfill({
-      sessionId: null, replyId: "r-1", lifecycle: "completed", terminalAt: null,
-    })).toBe(false);
-    expect(needsTerminalTimeBackfill({
-      sessionId: "s-1", replyId: null, lifecycle: "completed", terminalAt: null,
-    })).toBe(false);
-  });
-});
-
-describe("useTerminalTimeBackfill", () => {
-  afterEach(() => { vi.unstubAllGlobals(); });
-
-  it("未启用时不读轮", async () => {
-    const getRound = vi.fn().mockResolvedValue({ status: 200, body: {} });
-    vi.stubGlobal("uwork", { chat: { getRound } });
-    const onSummary = vi.fn();
-    renderHook(() => useTerminalTimeBackfill({
-      sessionId: "s-1", replyId: "r-1", enabled: false, onSummary,
-    }));
-    expect(getRound).not.toHaveBeenCalled();
-    expect(onSummary).not.toHaveBeenCalled();
-  });
-
-  it("启用后补读并上抛，拿到真实结束时间后停止", async () => {
+  it("已 closed 但缺 terminal_at：不得一次就停，须继续轮询到拿到结束时间", async () => {
     vi.useFakeTimers();
     const getRound = vi.fn()
-      .mockResolvedValueOnce({ status: 200, body: { status: "closed", state_version: 1, local_version: 5 } })
-      .mockResolvedValue({
-        status: 200,
-        body: { status: "closed", state_version: 1, local_version: 6,
-          terminal_at: "2026-12-09T03:00:00+00:00" },
-      });
+      .mockResolvedValueOnce({ status: 200, body: closedBody(null) })
+      .mockResolvedValue({ status: 200, body: closedBody("2026-12-09T03:00:00+00:00") });
     vi.stubGlobal("uwork", { chat: { getRound } });
     const onSummary = vi.fn();
-    const { rerender } = renderHook(
-      ({ enabled }: { enabled: boolean }) => useTerminalTimeBackfill({
-        sessionId: "s-1", replyId: "r-1", enabled, onSummary,
-      }),
-      { initialProps: { enabled: true } },
-    );
+    renderHook(() => useRoundPolling({
+      sessionId: "s-1", replyId: "r-1", enabled: true, onSummary,
+    }));
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(onSummary.mock.calls[0]?.[0]).toMatchObject({ terminal_at: null });
-    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    expect(getRound).toHaveBeenCalledTimes(1);
+
+    // 若「closed 即停」，此处不会再有第二次读，结束时间永远拿不到
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(getRound.mock.calls.length).toBeGreaterThanOrEqual(2);
     expect(onSummary.mock.calls.at(-1)?.[0]).toMatchObject({
       terminal_at: "2026-12-09T03:00:00+00:00",
     });
-    // 调用方置 false 即停：卸载/切换后不再读轮
-    rerender({ enabled: false });
-    const callsBefore = getRound.mock.calls.length;
+  });
+
+  it("仅 terminal_at 后到（版本与计时都不变）也必须上抛，不得整包丢弃", async () => {
+    vi.useFakeTimers();
+    const getRound = vi.fn()
+      .mockResolvedValueOnce({ status: 200, body: closedBody(null) })
+      .mockResolvedValue({ status: 200, body: closedBody("2026-12-09T03:00:00+00:00") });
+    vi.stubGlobal("uwork", { chat: { getRound } });
+    const onSummary = vi.fn();
+    renderHook(() => useRoundPolling({
+      sessionId: "s-1", replyId: "r-1", enabled: true, onSummary,
+    }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    // 第二拍回包只有 terminal_at 变了；变更检测键不含它就会被丢弃
+    expect(onSummary.mock.calls.some((call) => call[0].terminal_at === "2026-12-09T03:00:00+00:00"))
+      .toBe(true);
+  });
+
+  it("拿到结束时间后停止调度（不无限轮询）", async () => {
+    vi.useFakeTimers();
+    const getRound = vi.fn().mockResolvedValue({
+      status: 200, body: closedBody("2026-12-09T03:00:00+00:00"),
+    });
+    vi.stubGlobal("uwork", { chat: { getRound } });
+    const onSummary = vi.fn();
+    renderHook(() => useRoundPolling({
+      sessionId: "s-1", replyId: "r-1", enabled: true, onSummary,
+    }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const afterFirst = getRound.mock.calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-    expect(getRound.mock.calls.length).toBe(callsBefore);
-    vi.useRealTimers();
+    expect(getRound.mock.calls.length).toBe(afterFirst);
   });
 });

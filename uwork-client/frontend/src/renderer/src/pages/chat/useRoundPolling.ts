@@ -12,11 +12,10 @@ import { isTerminalLifecycle } from "./blocks/chatGate";
 
 const DEFAULT_POLL_MS = 4000;
 
-/**
- * 终态补读间隔：先快后稳（覆盖「REPLY_END 先 yield、内核随后封账」的提交时差），
- * 稳态后 15s 一次，既保证最终补齐又不持续高频读轮。
- */
-const TERMINAL_TIME_BACKFILL_MS = [500, 1500, 4000, 15_000];
+/** 内核轮读的终态状态值域（这些状态下再轮询不会产生新事实，除结束时间外）。 */
+const SETTLED_STATUSES: ReadonlySet<string> = new Set([
+  "closed", "nonbillable", "stopped", "expired", "error",
+]);
 
 /** 内核聚合读响应 → RoundSummary（缺字段兜零值；不改判 status）。 */
 export function normalizeRoundSummary(replyId: string, body: Record<string, unknown>): RoundSummary | null {
@@ -83,8 +82,9 @@ export function useRoundPolling({ sessionId, replyId, enabled, onSummary }: Roun
   useEffect(() => {
     if (!enabled || sessionId === null || replyId === null) return;
     const lastVersionRef = { current: -1 };
-    // 计时写不递增 local_version/state_version：同版本但计时变化也要上抛。
-    const lastTimingRef = { current: "" };
+    // 变更检测键：计时写不递增 local_version/state_version，结束时间后到同理——
+    // 版本与计时都不变但 terminal_at 从 null 变为有值时也必须上抛，否则 footer 拿不到。
+    const lastChangeKeyRef = { current: "" };
     let timer: number | null = null;
     let disposed = false;
 
@@ -107,14 +107,15 @@ export function useRoundPolling({ sessionId, replyId, enabled, onSummary }: Roun
           const body = (typeof result.body === "object" && result.body !== null
             ? result.body : {}) as Record<string, unknown>;
           const normalized = normalizeRoundSummary(replyId, body);
-          const timingKey = normalized === null
+          const changeKey = normalized === null
             ? ""
-            : `${normalized.worked_ms ?? 0}:${normalized.segment_started_at ?? ""}`;
+            : `${normalized.worked_ms ?? 0}:${normalized.segment_started_at ?? ""}:`
+              + `${normalized.terminal_at ?? ""}`;
           if (normalized !== null
               && (normalized.state_version > lastVersionRef.current
-                  || timingKey !== lastTimingRef.current)) {
+                  || changeKey !== lastChangeKeyRef.current)) {
             lastVersionRef.current = normalized.state_version; // 旧 state_version 响应忽略
-            lastTimingRef.current = timingKey;
+            lastChangeKeyRef.current = changeKey;
             summary = normalized;
           }
         }
@@ -124,7 +125,9 @@ export function useRoundPolling({ sessionId, replyId, enabled, onSummary }: Roun
       if (disposed) return;
       if (summary !== null) {
         onSummaryRef.current(summary);
-        if (summary.status === "closed") return; // closed 后停止调度
+        // 终态且结束时间已拿到才停：内核 REPLY_END 先于封账，收口那一刻常还没写
+        // terminal_at，此时停轮询会让 footer 永久停在「结束时间未记录」（W7）。
+        if (SETTLED_STATUSES.has(summary.status) && summary.terminal_at != null) return;
         schedule(summary.next_poll_after_ms !== null && summary.next_poll_after_ms > 0
           ? summary.next_poll_after_ms
           : DEFAULT_POLL_MS);
@@ -141,78 +144,3 @@ export function useRoundPolling({ sessionId, replyId, enabled, onSummary }: Roun
   }, [enabled, replyId, sessionId]);
 }
 
-/**
- * 终态补读启用判定：只对「已真实终态且本轮结束时间仍缺」的可见轮启用。
- *
- * 排除 `admission_rejected`：内核该态不写 `terminal_at`（`store.transition` 仅在
- * run_state=terminal 时落该列），补读只会空转。等待/运行态不启用——不得以渲染时刻或
- * 净耗时反算结束时间。
- */
-export function needsTerminalTimeBackfill(input: {
-  sessionId: string | null;
-  replyId: string | null;
-  lifecycle: string;
-  terminalAt: string | null | undefined;
-}): boolean {
-  return input.sessionId !== null
-    && input.replyId !== null
-    && isTerminalLifecycle(input.lifecycle)
-    && input.lifecycle !== "admission_rejected"
-    && (input.terminalAt ?? null) === null;
-}
-
-export interface TerminalTimeBackfillInput {
-  sessionId: string | null;
-  replyId: string | null;
-  /** 仅「轮已真实终态且 ``terminal_at`` 仍缺」为 true；拿到真实值后调用方置 false 即停。 */
-  enabled: boolean;
-  onSummary: (summary: RoundSummary) => void;
-}
-
-/**
- * 终态补读（W7）：内核在 `REPLY_END` **先 yield 再封账**，封账写 `terminal_at` 且不发
- * `chat_monitor_updated`；渲染层 REPLY_END 只补读一次，此刻多半仍读到 null。故终态后
- * 按 backfill 间隔继续读该轮，直到结束时间可读——不得要求用户切走再回。
- *
- * 不伪造结束时间：等待/运行态不启用；只把读到的真实 `terminal_at` 交回同一归并入口
- * （`mergeMonitorRounds` 保证已有真实值不被 null 覆盖）。
- */
-export function useTerminalTimeBackfill(
-  { sessionId, replyId, enabled, onSummary }: TerminalTimeBackfillInput,
-): void {
-  const onSummaryRef = useRef(onSummary);
-  onSummaryRef.current = onSummary;
-
-  useEffect(() => {
-    if (!enabled || sessionId === null || replyId === null) return;
-    let disposed = false;
-    let timer: number | null = null;
-    let attempt = 0;
-
-    const poll = async (): Promise<void> => {
-      if (disposed) return;
-      try {
-        const result = await window.uwork.chat.getRound(sessionId, replyId);
-        if (!disposed && result.status === 200) {
-          const body = (typeof result.body === "object" && result.body !== null
-            ? result.body : {}) as Record<string, unknown>;
-          const normalized = normalizeRoundSummary(replyId, body);
-          if (normalized !== null) onSummaryRef.current(normalized);
-        }
-      } catch {
-        // 读失败不推断终态（凭证过期等环境现象由用户侧刷新解决），按间隔续试
-      }
-      if (disposed) return;
-      const delay = TERMINAL_TIME_BACKFILL_MS[
-        Math.min(attempt, TERMINAL_TIME_BACKFILL_MS.length - 1)];
-      attempt += 1;
-      timer = window.setTimeout(() => { void poll(); }, delay);
-    };
-
-    void poll();
-    return () => {
-      disposed = true;
-      if (timer !== null) clearTimeout(timer);
-    };
-  }, [enabled, replyId, sessionId]);
-}

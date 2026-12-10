@@ -24,9 +24,7 @@ import { ChatView } from "./chat/ChatView";
 import { EditGateContext } from "./chat/blocks/Blocks";
 import { PermissionCard } from "./chat/PermissionCard";
 import type { PermissionDecision } from "./chat/PermissionCard";
-import {
-  needsTerminalTimeBackfill, normalizeRoundSummary, useRoundPolling, useTerminalTimeBackfill,
-} from "./chat/useRoundPolling";
+import { normalizeRoundSummary, useRoundPolling } from "./chat/useRoundPolling";
 import {
   chatBodyClassOf,
   chatLayoutClassOf,
@@ -489,8 +487,14 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       : generating
         ? { tone: "running", label: "运行中", icon: <LoadingOutlined /> }
         : null;
-  // 轮次轮询（2026-12-01 整改轮：计费展示移除，仅保留权限到期回填；§12.2）
-  const pollEnabled = sessionId !== null && visibleReplyId !== null && roundRunning;
+  // 轮次轮询（2026-12-01 整改轮：计费展示移除，仅保留权限到期回填；§12.2）。
+  // 终态后若结束时间仍缺也要拉：轮询与 footer 的时间窗口必须重叠（W7）——
+  // 内核 REPLY_END 先于封账，收口那一刻若还没拿到 terminal_at，只能靠继续读补齐。
+  const needTerminalTime = isTerminalLifecycle(latestLifecycle)
+    && latestLifecycle !== "admission_rejected"
+    && (chat.monitors.find((item) => item.reply_id === visibleReplyId)?.terminal_at ?? null) === null;
+  const pollEnabled = sessionId !== null && visibleReplyId !== null
+    && (roundRunning || needTerminalTime);
 
   // 净执行时长单一来源＝轮记录（chat.monitors，§8.17.1）：轮读摘要归并回同一 store。
   const applyRoundSummary = (summary: RoundSummary): void => {
@@ -525,19 +529,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     sessionId,
     replyId: visibleReplyId,
     enabled: pollEnabled,
-    onSummary: applyRoundSummary,
-  });
-  // 终态补读（W7）：内核 REPLY_END 先于封账，首读常拿到 null；终态后继续读到真实结束时间。
-  const needTerminalTime = needsTerminalTimeBackfill({
-    sessionId,
-    replyId: visibleReplyId,
-    lifecycle: latestLifecycle,
-    terminalAt: chat.monitors.find((item) => item.reply_id === visibleReplyId)?.terminal_at,
-  });
-  useTerminalTimeBackfill({
-    sessionId,
-    replyId: visibleReplyId,
-    enabled: needTerminalTime,
     onSummary: applyRoundSummary,
   });
 

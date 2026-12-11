@@ -459,17 +459,10 @@ interface UworkBridge {
       Promise<{ status: number; body: { attachment?: AttachmentView }; detail?: string }>;
     remove: (attachmentId: string) => Promise<{ status: number; body: Record<string, unknown> }>;
     cleanupOwner: () => Promise<{ status: number; body: Record<string, unknown> }>;
-    confirmAdd: (attachmentId: string) => Promise<{
-      status: number;
-      body: { ok: boolean; attachments: AttachmentView[] };
-      code?: string;
-    }>;
     preview: (attachmentId: string) => Promise<AttachmentPreviewResult>;
-    confirmPreview: (attachmentId: string) => Promise<AttachmentPreviewResult>;
     /** 内置预览关闭通道（main 删预览会话表项即撤销授权面；幂等）。 */
     closePreview: (previewSessionId: string) => Promise<{ status: number; body: { ok: boolean } }>;
     openSystem: (attachmentId: string) => Promise<AttachmentSystemOpenResult>;
-    confirmSystemOpen: (attachmentId: string) => Promise<AttachmentSystemOpenResult>;
     /** 预览联网单次授权（仅 http/https；main 校验 DNS/私网并受限抓取，正文经 uwork-preview 通道返回）。 */
     grantPreviewNetwork: (previewSessionId: string, url: string) => Promise<{
       status: number;
@@ -517,6 +510,8 @@ export interface SidebarSessionView {
   last_terminal_state?: SessionTerminalState | null;
   /** 未读标记：终态位置不等于已读位置且会话未打开（渲染层维护）。 */
   unread?: boolean;
+  /** 已绑定的空间（含默认空间）：工作区文件面板据此定位会话工作目录；未绑定不携带。 */
+  space_id?: string;
 }
 
 /** 侧栏空间节点视图（含该空间会话；US-CLI-16 下组；session_count 为内核透传计数）。 */

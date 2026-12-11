@@ -2,8 +2,8 @@
 // 恒为会话任务整体（聚合全部轮的能力/产物/来源并集，稳定 ID 去重），不提供轮次选择、
 // 不展示调用时间线与能力装配/调用状态（2026-12-07 走查）；不另订阅 SSE、不建 store。
 import { Empty, Typography } from "antd";
-import { FileCard, Sources } from "@ant-design/x";
-import { FolderOutlined, LinkOutlined } from "@ant-design/icons";
+import { Sources } from "@ant-design/x";
+import { FileTextOutlined, FolderOutlined, LinkOutlined } from "@ant-design/icons";
 import type { MonitorResource, MonitorRound, TaskMonitor } from "../../../../shared/chat-capabilities";
 import { CapabilityChip } from "../../components/CapabilityChip";
 
@@ -63,10 +63,10 @@ function ResourceRow({ resource, onOpen }: { resource: MonitorResource; onOpen: 
     );
   }
   return (
-    <FileCard
-      name={resource.title}
-      onClick={() => onOpen(resource)}
-    />
+    <button type="button" className="uw-monitor-row" onClick={() => onOpen(resource)} title={resource.title}>
+      <FileTextOutlined aria-hidden="true" />
+      <span className="uw-monitor-row-name">{resource.title}</span>
+    </button>
   );
 }
 

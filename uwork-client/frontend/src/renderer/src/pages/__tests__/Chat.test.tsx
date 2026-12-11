@@ -11,6 +11,7 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-rou
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StreamEnvelope } from "../../../../shared/chat-events";
 import ChatWorkspace from "../chat/ChatWorkspace";
+import { AttachmentPanelProvider, useAttachmentPanel } from "../../components/attachmentPanelStore";
 import { authStore } from "../../authStore";
 
 const model = (id: string, available = true) => ({
@@ -135,15 +136,26 @@ function LocationProbe(): React.ReactNode {
   return <div data-testid="location">{location.pathname}</div>;
 }
 
+/** 面板状态探针：聊天页测试不挂应用壳，直接读取停靠区 store 收到的空间与已开文档。 */
+function PanelProbe(): React.ReactNode {
+  const { spaceId, workspace } = useAttachmentPanel();
+  return <div data-testid="panel-probe">
+    {`${spaceId ?? "none"}|${workspace.openFiles.map((file) => file.key).join(",")}`}
+  </div>;
+}
+
 function renderWorkspace(initialEntries: string[]): { queryClient: QueryClient; unmount: () => void } {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const utils = render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={initialEntries}>
-        <Routes>
-          <Route path="/chat/*" element={<><ChatWorkspace /><LocationProbe /></>} />
-          <Route path="/" element={<div>首页</div>} />
-        </Routes>
+        <AttachmentPanelProvider>
+          <Routes>
+            <Route path="/chat/*" element={<><ChatWorkspace /><LocationProbe /></>} />
+            <Route path="/" element={<div>首页</div>} />
+          </Routes>
+          <PanelProbe />
+        </AttachmentPanelProvider>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -293,6 +305,53 @@ describe("Chat 会话工作台（新桥）", () => {
     expect(bar.querySelector(".uw-ws-icon .anticon-folder")).not.toBeNull();
     expect(bar.textContent).not.toContain("任务默认工作空间");
     expect(screen.queryByText(/按会话默认空间/)).not.toBeInTheDocument();
+  });
+
+  it("会话绑定默认空间时，停靠区工作区文件面板跟随该空间", async () => {
+    const stub = stubChat({ snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT) });
+    stub.chat.listSessions.mockResolvedValue({ status: 200, spaces: [], by_session: [{
+      session_id: "s-chat-1", agent_id: "agent-1", name: "创建日报Skill",
+      updated_at: "2026-12-11T12:01:00Z", status: "idle", model: "m-a", space_id: "sp-default-1",
+    }] });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await screen.findByText("历史回答正文");
+    await waitFor(() => expect(screen.getByTestId("panel-probe").textContent).toBe("sp-default-1|"));
+  });
+
+  it("点击产物文件：经附件校验取安全元数据后打开文档 tab", async () => {
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue({
+        ...SESSION_SNAPSHOT,
+        body: {
+          ...SESSION_SNAPSHOT.body,
+          rounds: [{
+            session_id: "s-chat-1", reply_id: "r-1", local_version: 3, run_state: "terminal",
+            finished_reason: "completed", stop_reason: null, worked_ms: 0,
+            segment_started_at: null, terminal_at: null,
+            monitor: {
+              schema_version: 1, capability_references: [], capabilities: [], coverage: [],
+              resources: [{
+                resource_id: "output_att-out", role: "output", origin: "tool_output",
+                entry_kind: "file", attachment_id: "att-out", title: "SKILL.md", change: "write",
+                evidence: [{ reply_id: "r-1", tool_call_id: "c-1", fact: "write", state: "succeeded" }],
+              }],
+            },
+          }],
+        },
+      }),
+    });
+    const bridge = (window as unknown as {
+      uwork: { attachments: Record<string, ReturnType<typeof vi.fn>> };
+    }).uwork.attachments;
+    bridge.validate = vi.fn().mockResolvedValue({
+      status: 200,
+      body: { attachment: { attachment_id: "att-out", name: "SKILL.md", size: 120, mime: "text/markdown", status: "ready" } },
+    });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    fireEvent.click(await screen.findByRole("button", { name: "SKILL.md" }));
+    await waitFor(() => expect(bridge.validate).toHaveBeenCalledWith("att-out"));
+    await waitFor(() => expect(screen.getByTestId("panel-probe").textContent).toContain("attachment:att-out"));
+    void stub;
   });
 
   it("真实信封 REPLY_START/TEXT_BLOCK_DELTA/REPLY_END 驱动流式与终态", async () => {

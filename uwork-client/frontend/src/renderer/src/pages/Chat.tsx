@@ -1211,6 +1211,12 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     if (editTarget?.attachmentIds.includes(attachmentId) === true) return;
     void window.uwork.attachments?.remove?.(attachmentId);
   };
+  const {
+    openAttachmentTab, dockHidden, fullscreen, setDockHidden, setSpaceId: setDockSpaceId,
+    setDockSession,
+  } = useAttachmentPanel();
+
+  /** 产物/来源的打开动作：文件只带附件 ID，经内核校验取回安全元数据后开文档 tab（正文走预览链）。 */
   const openResource = (resource: MonitorResource): void => {
     if (resource.entry_kind === "website") {
       if (resource.url !== undefined) void window.uwork.chat.openExternal?.(resource.url);
@@ -1218,14 +1224,27 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     }
     if (resource.attachment_id === undefined) return;
     const bridge = window.uwork.attachments;
-    if (resource.entry_kind === "directory") void bridge?.confirmSystemOpen?.(resource.attachment_id);
-    else void bridge?.confirmPreview?.(resource.attachment_id);
+    if (resource.entry_kind === "directory") {
+      void bridge?.openSystem?.(resource.attachment_id);
+      return;
+    }
+    void bridge?.validate?.(resource.attachment_id).then((result) => {
+      const attachment = result.status === 200 ? result.body.attachment : undefined;
+      if (attachment !== undefined && attachment.status !== "stale" && attachment.status !== "denied") {
+        openAttachmentTab(attachment);
+        return;
+      }
+      message.error(attachment?.status === "denied" ? "附件被策略拒绝" : "文件无法打开，可能已被移动或删除");
+    });
   };
 
-  const {
-    openAttachmentTab, dockHidden, fullscreen, setDockHidden, setSpaceId: setDockSpaceId,
-    setDockSession,
-  } = useAttachmentPanel();
+  // 停靠区工作区文件面板跟随当前会话已绑定的空间（含首页新建会话的默认空间——
+  // 这类空间不进侧栏自定义空间组，effectiveSpaceId 取不到）；离开聊天页清空
+  const boundSpaceId = currentSession?.space_id ?? null;
+  useEffect(() => {
+    setDockSpaceId(boundSpaceId ?? effectiveSpaceId);
+    return () => setDockSpaceId(null);
+  }, [boundSpaceId, effectiveSpaceId, setDockSpaceId]);
 
   // 停靠区展开即自动收起任务监控（横向让位，WorkDeck 口径）；收起后解除钉住回默认展开。
   // 只在开合跳变时生效，用户显式开合优先于该默认。
@@ -1235,12 +1254,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     dockHiddenRef.current = dockHidden;
     setMonitorOpen(dockHidden);
   }, [dockHidden]);
-
-  // 停靠区工作区文件面板跟随当前会话绑定空间（离开聊天页清空）
-  useEffect(() => {
-    setDockSpaceId(effectiveSpaceId);
-    return () => setDockSpaceId(null);
-  }, [effectiveSpaceId, setDockSpaceId]);
 
   // 停靠区开合跟随任务记录：上报当前任务，切换恢复各自开合（store 缺省收起）
   useEffect(() => {

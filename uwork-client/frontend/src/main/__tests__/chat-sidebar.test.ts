@@ -37,6 +37,10 @@ describe("composeSidebar：两组归类", () => {
       space_id: "sp-work", name: "公文整理", icon: "doc", color: "seal",
     });
     expect(view.spaces[0].sessions.map((s) => s.session_id)).toEqual(["sess-b"]);
+    // 会话行携带绑定空间 id（含默认空间）：工作区文件面板据此跟随会话工作目录；未绑定不携带
+    expect(view.by_session[1].space_id).toBe("sp-default");
+    expect(view.by_session[0].space_id).toBeUndefined();
+    expect(view.spaces[0].sessions[0].space_id).toBe("sp-work");
     expect(view.spaces[0].sessions[0]).toMatchObject({
       name: "纪要提取", status: "awaiting_confirmation", model: "model-b",
       updated_at: "2026-11-24T07:06:00Z",

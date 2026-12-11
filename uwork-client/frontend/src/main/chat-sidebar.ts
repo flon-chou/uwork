@@ -24,6 +24,8 @@ export interface SidebarSessionRow {
   status_revision?: number;
   unread_position?: string | null;
   last_terminal_state?: string | null;
+  /** 已绑定的空间（含默认空间）：工作区文件面板据此定位会话工作目录；未绑定不携带。 */
+  space_id?: string;
 }
 
 export interface SidebarSpaceRow {
@@ -73,6 +75,7 @@ export function composeSidebar(
   archivedSessionIds: Set<string> = new Set(),
 ): SidebarView {
   const rows: SidebarSessionRow[] = [];
+  const boundSpaceOf = new Map(bindings.map((b) => [b.session_id, b.space_id]));
   for (const { agent_id, items } of listsByAgent) {
     for (const item of items) {
       const wrapped = item as OfficialSessionItem;
@@ -120,6 +123,7 @@ export function composeSidebar(
         delete_block_reason: typeof wrapped.delete_block_reason === "string"
           ? wrapped.delete_block_reason
           : null,
+        ...(boundSpaceOf.has(sessionId) ? { space_id: boundSpaceOf.get(sessionId) } : {}),
         ...(phase !== null ? { phase, waiting } : {}),
         ...(typeof wrapped.status_revision === "number"
           ? { status_revision: wrapped.status_revision } : {}),
@@ -130,7 +134,6 @@ export function composeSidebar(
       });
     }
   }
-  const boundSpaceOf = new Map(bindings.map((b) => [b.session_id, b.space_id]));
   const customSpaces: SidebarSpaceRow[] = spaces
     .filter((space) => space.kind === "normal" && space.status === "active")
     .map((space) => ({

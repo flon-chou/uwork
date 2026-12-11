@@ -1,6 +1,6 @@
 // 当前任务监控面板定向例（US-CLI-71/60）：能力行无状态标注、无覆盖计数提示、会话整体聚合。
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { TaskMonitorPanel, aggregateMonitors } from "../../pages/chat/TaskMonitorPanel";
 import type { MonitorRound } from "../../../../shared/chat-capabilities";
 
@@ -62,7 +62,17 @@ describe("会话整体聚合（§8.16.4）", () => {
       loading={false} error={false} onRetry={() => {}} onOpen={() => {}} />);
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.queryByText("全部轮次")).toBeNull();
-    expect(screen.getByText("报告")).toBeInTheDocument();  // FileCard 名称按扩展名拆分渲染
+    expect(screen.getByRole("button", { name: "报告.docx" })).toBeInTheDocument();
     expect(screen.queryByText("调用时间线")).toBeNull();
+  });
+
+  it("产物文件用紧凑资源行呈现，点击回传该资源", () => {
+    const onOpen = vi.fn();
+    const resource = { ...output, attachment_id: "att-out" };
+    render(<TaskMonitorPanel rounds={[round({ resources: [resource] })]}
+      loading={false} error={false} onRetry={() => {}} onOpen={onOpen} />);
+    fireEvent.click(screen.getByRole("button", { name: "报告.docx" }));
+    expect(onOpen).toHaveBeenCalledWith(resource);
+    expect(document.querySelector(".ant-file-card")).toBeNull();
   });
 });

@@ -56,6 +56,14 @@ describe("deriveRounds", () => {
     expect(group.round.failed).toBe(1);
   });
 
+  it("被拒工具计失败不计执行；中断计执行不计失败", () => {
+    const segments = deriveRounds([tool("success"), tool("denied"), tool("interrupted")]);
+    const group = segments[0];
+    if (group.kind !== "group") return;
+    expect(group.round.executed).toBe(2);
+    expect(group.round.failed).toBe(1);
+  });
+
   it("多轮时序保持：连续过程块合为一组，叙事断组，尾部文本游程独立成段", () => {
     const segments = deriveRounds([
       think(), tool("success"), tool("error"),

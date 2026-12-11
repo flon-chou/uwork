@@ -192,9 +192,9 @@ export interface RoundStep<B extends { type: string } = ChatBlock> {
 export interface ChatRound<B extends { type: string } = ChatBlock> {
   key: string;
   steps: RoundStep<B>[];
-  /** 已结算工具往返数（success/error/interrupted 计执行；运行中不计）。 */
+  /** 已结算工具往返数（success/error/interrupted 计执行；运行中与被拒不计）。 */
   executed: number;
-  /** 已结算失败往返数（error 计失败）。 */
+  /** 失败往返数（error/denied 计失败；interrupted 不计失败）。 */
   failed: number;
   /** 组内末帧类型（决定组头状态词：末帧思考＝正在思考，其余＝处理中）。 */
   lastKind: RoundStepKind;
@@ -207,10 +207,10 @@ export type RoundSegment<B extends { type: string } = ChatBlock> =
   | { kind: "text"; block: B }
   | { kind: "flat"; block: B };
 
-/** 已结算工具往返状态（其余状态＝未结算，不计执行也不计失败）。 */
+/** 已结算工具往返状态（denied 未进入执行，不计执行；其余状态＝未结算，不计执行也不计失败）。 */
 const SETTLED_TOOL_STATES = new Set(["success", "error", "interrupted"]);
 
-/** 组内已结算工具往返计数（success/error/interrupted 计执行，error 另计失败）。 */
+/** 组内已结算工具往返计数（success/error/interrupted 计执行；error/denied 另计失败；interrupted 不计失败）。 */
 function settledCountsOf<B extends { type: string }>(steps: RoundStep<B>[]): {
   executed: number; failed: number;
 } {
@@ -220,7 +220,11 @@ function settledCountsOf<B extends { type: string }>(steps: RoundStep<B>[]): {
     if (step.kind !== "tool") continue;
     const state = typeof (step.block as unknown as { state?: unknown }).state === "string"
       ? (step.block as unknown as { state: string }).state : "";
-    if (!SETTLED_TOOL_STATES.has(state)) continue;
+    if (!SETTLED_TOOL_STATES.has(state)) {
+      // 被拒工具未进入执行：只计失败，不计执行
+      if (state === "denied") failed += 1;
+      continue;
+    }
     executed += 1;
     if (state === "error") failed += 1;
   }

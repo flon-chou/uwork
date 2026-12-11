@@ -351,6 +351,18 @@ describe("执行链分段与折叠（七轮反馈）", () => {
     expect(screen.getByText(/失败 1/)).toBeInTheDocument();
   });
 
+  it("被拒工具计入失败：组头「已失败 · 已执行 1 · 失败 1」", () => {
+    render(<MemoryRouter><ChatView messages={[{
+      id: "a-1", status: "success", message: assistant([
+        toolBlock("t1", "读取", "success"),
+        toolBlock("t2", "写入", "denied"),
+      ]),
+    }]} /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
+    expect(screen.getByRole("button", { name: /已失败/ })).toBeInTheDocument();
+    expect(screen.getByText(/已执行 1 · 失败 1/)).toBeInTheDocument();
+  });
+
   it("忙态不出链级头、链体恒展开；活动指示在内容外下方", () => {
     render(<MemoryRouter><ChatView messages={[{
       id: "a-1", status: "updating", message: assistant([

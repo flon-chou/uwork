@@ -126,6 +126,20 @@ describe("当前步骤自动展开（W8）", () => {
   });
 });
 
+describe("组头状态词闭集", () => {
+  it("含真实失败步骤＝已失败；中断轮末组＝已中断；仅中断的历史组＝已处理", () => {
+    expect(groupStatusOf({
+      busy: false, isTail: false, lifecycle: "completed", lastKind: "tool", failedStep: true,
+    })).toBe("已失败");
+    expect(groupStatusOf({
+      busy: false, isTail: true, lifecycle: "interrupted", lastKind: "tool", failedStep: false,
+    })).toBe("已中断");
+    expect(groupStatusOf({
+      busy: false, isTail: false, lifecycle: "interrupted", lastKind: "tool", failedStep: false,
+    })).toBe("已处理");
+  });
+});
+
 describe("思考行转圈口径同 stepRows（S5）", () => {
   const thinking = (state: string): RowBlock => ({
     type: "thinking", id: `th-${++seq}`, text: "想", stream_state: state,

@@ -52,15 +52,15 @@ export function stepSettled(step: StepLike): boolean {
   return SETTLED_STEP_STATES.has(state);
 }
 
-/** 行是否为真实失败证据（error/denied/interrupted）；已恢复的早期错误不算轮末失败。 */
+/** 行是否为真实失败证据（error/denied；权限 rejected 同口径）；interrupted 不计失败。 */
 export function stepFailed(step: StepLike): boolean {
   const state = stateOf(step);
   if (step.kind === "permission") return state === "rejected";
   if (step.kind === "ask") return state === "error" || state === "denied" || state === "interrupted";
-  return state === "error" || state === "denied" || state === "interrupted";
+  return state === "error" || state === "denied";
 }
 
-/** 组内是否存在真实失败步骤（组头「已失败」只据此判定，不按轮末状态摊派）。 */
+/** 组内是否存在真实失败步骤（error/denied；组头「已失败」只据此判定）。 */
 export function hasFailingStep(steps: ReadonlyArray<StepLike>): boolean {
   return steps.some(stepFailed);
 }

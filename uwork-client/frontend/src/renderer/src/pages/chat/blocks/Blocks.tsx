@@ -300,6 +300,8 @@ export function AssistantMessageView({ item, extras, attachmentActions }: {
   segments.forEach((segment, index) => {
     if (segment.kind === "group") lastGroupIndex = index;
   });
+  // 过程区是否存在（含仅有已决回执的消息）：链级头可折叠与分割线的判据
+  const hasProcess = segments.some((segment) => segment.kind === "group" || segment.kind === "hitl");
   // 链级折叠：忙态恒展开；终态默认收起（用户显式展开优先）
   const [chainOpen, setChainOpen] = useState(false);
   const chainVisible = running || chainOpen;
@@ -324,13 +326,13 @@ export function AssistantMessageView({ item, extras, attachmentActions }: {
       <TurnHeader
         lifecycle={item.lifecycle}
         running={running}
-        hasProcess={lastGroupIndex >= 0}
+        hasProcess={hasProcess}
         open={chainVisible}
         onToggle={() => setChainOpen((prev) => !prev)}
         workedMs={extras?.workedMs}
         segmentStartedAt={extras?.segmentStartedAt ?? null}
       />
-      {!running && !chainOpen && lastGroupIndex >= 0 && (
+      {!running && !chainOpen && hasProcess && (
         <div className="uw-chat-chain-divider" aria-hidden="true" />
       )}
       {segments.map((segment, index) => {

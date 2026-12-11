@@ -4,7 +4,7 @@
   收起态箭头隐藏）；忙态不出链级头，链体恒展开；
 - 过程组＝连续 thinking/tool 游程（组头＝状态词＋计数副串「已执行 N · 失败 M」；
   单行组无组头平铺）；组内「深度思考」行与工具行同款（无参数摘要，正文走同一代码块）；
-- 已决 HITL 回执＝链内原位一等行（不归组不折叠）；挂起卡在发送框槽（Chat.tsx 承载）；
+- 已决 HITL 回执＝链内原位一等行（不归组不折叠，可点击展开详情）；挂起卡在发送框槽（Chat.tsx 承载）；
 - 叙事正文夹在组间常显（deriveRounds 分段）；工具行点击二级展开全文（灰底代码块）；
 - 当前工具步骤开始即自动展开当前组与当前行；用户显式收起优先，后续结果帧不抢；
 - 轮终态后无结果证据的行＝静态「结果未确认」（行模型见 stepRows）；
@@ -151,19 +151,24 @@ function StepDetail({ texts, streaming }: { texts: string[]; streaming: boolean 
   );
 }
 
-/** 已决 HITL 回执（一等行）：链内原位只读留痕，不归组不折叠。 */
+/** 已决 HITL 回执（一等行）：链内原位可展开详情，不归组。 */
 export function HitlReceipt({ kind, block }: { kind: "ask" | "permission"; block: RowBlock }) {
+  const [open, setOpen] = useState(false);
   const row = rowOf({ kind, block }, true);
   return (
-    <div className="uw-step-item uw-step-hitl" data-kind={kind}>
-      <span className={`uw-step-icon is-${row.tone}`}>{row.icon}</span>
-      <span className="uw-step-label">{row.label}</span>
-      {row.summary !== "" && (
-        <>
-          <span className="uw-step-sep" aria-hidden="true">·</span>
-          <span className="uw-step-summary">{row.summary}</span>
-        </>
-      )}
+    <div className="uw-step-item" data-kind={kind} data-expanded={open || undefined}>
+      <button type="button" className="uw-step-row" aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}>
+        <span className={`uw-step-icon is-${row.tone}`}>{row.icon}</span>
+        <span className="uw-step-label">{row.label}</span>
+        {row.summary !== "" && (
+          <>
+            <span className="uw-step-sep" aria-hidden="true">·</span>
+            <span className="uw-step-summary">{row.summary}</span>
+          </>
+        )}
+      </button>
+      {open && row.detail.length > 0 && <StepDetail texts={row.detail} streaming={false} />}
     </div>
   );
 }

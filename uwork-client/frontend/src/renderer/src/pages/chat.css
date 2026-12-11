@@ -1372,16 +1372,6 @@ html[data-uw-font-size="large"] .uw-app-dock {
 .uw-step-item {
   min-width: 0;
 }
-/* 已决 HITL 回执（一等行）：链内原位只读留痕，不归组不折叠 */
-.uw-step-hitl {
-  display: flex;
-  align-items: center;
-  gap: var(--uw-space-1);
-  min-width: 0;
-  padding: 2px 0;
-  color: var(--uw-text-secondary);
-  font-size: var(--uw-text-xs);
-}
 .uw-step-row {
   display: flex;
   align-items: center;

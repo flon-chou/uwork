@@ -282,11 +282,15 @@ describe("执行链回执行行与链级头（五轮反馈；七轮分段）", (
       open={false} onToggle={() => {}} workedMs={workedMs} segmentStartedAt={segmentStartedAt} />
   );
 
-  it("已决回执＝链内原位一等只读行（问答已回答／权限已允许），不归组不折叠", () => {
+  it("已决回执＝链内原位一等行（问答已回答／权限已允许），不归组不折叠、可展开详情", () => {
     const { rerender } = render(<HitlReceipt kind="ask" block={ask({ state: "answered" })} />);
     expect(screen.getByText("问答")).toBeInTheDocument();
     expect(screen.getByText(/方案 · 已回答/)).toBeInTheDocument();
-    expect(screen.queryByRole("button")).toBeNull();
+    const row = screen.getByRole("button", { name: /问答.*方案 · 已回答/ });
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    expect(document.querySelector(".uw-step-code")).toBeNull();
+    fireEvent.click(row);
+    expect(document.querySelector(".uw-step-code")?.textContent).toBe("方案");
 
     rerender(<HitlReceipt kind="permission" block={{
       type: "permission", id: "p1", tool_call_id: "t1", permission_request_id: "pr1",

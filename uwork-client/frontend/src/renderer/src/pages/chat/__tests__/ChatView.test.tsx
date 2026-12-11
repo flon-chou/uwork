@@ -415,6 +415,19 @@ describe("执行链分段与折叠（七轮反馈）", () => {
     expect(screen.queryByText("等待回答")).toBeNull();
   });
 
+  it("已决回执可展开详情；仅含回执的消息终态可展开", () => {
+    render(<MemoryRouter><ChatView messages={[{
+      id: "a-1", status: "success", message: assistant([
+        { type: "ask", id: "k1", tool_call_id: "t1", state: "answered",
+          questions: [{ question: "选哪个？", header: "素材来源", context: null, options: [], multi_select: false }] },
+        { type: "text", id: "b1", markdown: "已办妥", stream_state: "done" },
+      ]),
+    }]} /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
+    fireEvent.click(screen.getByRole("button", { name: /问答/ }));
+    expect(document.querySelector(".uw-step-code")?.textContent).toBe("素材来源");
+  });
+
   it("段级显式开合优先：用户展开的组不被后续帧覆盖", () => {
     const message = (blocks: ChatMessage["blocks"]): ChatMessage["blocks"] => blocks;
     const { rerender } = render(<MemoryRouter><ChatView messages={[{

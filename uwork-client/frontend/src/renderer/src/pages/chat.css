@@ -1307,42 +1307,6 @@ html[data-uw-font-size="large"] .uw-app-dock {
 .uw-chat-end-notice-label {
   font-size: var(--uw-text-xs);
 }
-/* 思考游程折叠行：展开＝弱色 prose（非代码块） */
-.uw-thinking-row {
-  max-width: 100%;
-  min-width: 0;
-}
-.uw-step-think-head {
-  display: flex;
-  align-items: center;
-  gap: var(--uw-space-1);
-  width: 100%;
-  padding: 2px 0;
-  border: none;
-  background: transparent;
-  color: var(--uw-text-secondary);
-  font: inherit;
-  font-size: var(--uw-text-sm);
-  text-align: left;
-  cursor: pointer;
-}
-.uw-step-think-head:hover {
-  color: var(--uw-text-primary);
-}
-.uw-step-think-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.uw-thinking-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--uw-space-1);
-  margin: 2px 0 var(--uw-space-1) 2px;
-  color: var(--uw-text-secondary);
-  font-size: var(--uw-text-sm);
-}
 /* —— 执行链折叠组（2026-12-01 二轮反馈：无背景框的行式展示，仅展开内容用灰底代码块） —— */
 .uw-step-group {
   max-width: 100%;
@@ -1368,10 +1332,6 @@ html[data-uw-font-size="large"] .uw-app-dock {
 .uw-step-chevron {
   flex: none;
   color: var(--uw-text-quaternary);
-}
-/* 行尾二级展开箭头（组内「深度思考」行）：贴行右端 */
-.uw-step-chevron.is-row-end {
-  margin-left: auto;
 }
 .uw-step-group-title {
   min-width: 0;

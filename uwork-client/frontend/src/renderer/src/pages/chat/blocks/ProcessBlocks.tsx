@@ -3,7 +3,7 @@
 - 回合头＝头像＋名称行（常显）＋链级头（仅终态在位：dot＋状态词·耗时＋共享细箭头，
   收起态箭头隐藏）；忙态不出链级头，链体恒展开；
 - 过程组＝连续 thinking/tool 游程（组头＝状态词＋计数副串「已执行 N · 失败 M」；
-  单行组无组头平铺）；组内「深度思考」行（行尾共享细箭头二级展开全文）；
+  单行组无组头平铺）；组内「深度思考」行与工具行同款（无参数摘要，正文走同一代码块）；
 - 已决 HITL 回执＝链内原位一等行（不归组不折叠）；挂起卡在发送框槽（Chat.tsx 承载）；
 - 叙事正文夹在组间常显（deriveRounds 分段）；工具行点击二级展开全文（灰底代码块）；
 - 当前工具步骤开始即自动展开当前组与当前行；用户显式收起优先，后续结果帧不抢；
@@ -12,14 +12,11 @@
 */
 
 import { useEffect, useState, type ReactNode } from "react";
-import { BulbOutlined, LoadingOutlined } from "@ant-design/icons";
 import type { ChatRound, RoundStep, RoundStepKind, ThinkingBlock } from "../UWorkChatProvider";
 import { rowOf, stepFailed, stepSettled } from "./stepRows";
 import type { RowBlock } from "./stepRows";
 import { IconChevronDown, IconChevronRight } from "../../../components/ui/ChevronIcon";
 import { parseTimestamp } from "../../../format/datetime";
-import { XMarkdown } from "@ant-design/x-markdown";
-import { markdownConfig, markdownStreaming } from "../markdownConfig";
 
 /** 终态耗时文案（六轮反馈：秒级「N秒」/「M分S秒」；净执行口径不变）。 */
 export function durationTextOf(totalMs: number): string {
@@ -119,48 +116,6 @@ export function TurnHeader({
   );
 }
 
-/** 组内「深度思考」行：行尾共享细箭头二级展开全文（弱色 prose，非代码块）。 */
-export function ThinkingRow({ blocks, settled = false, waiting = false }: {
-  blocks: ThinkingBlock[];
-  settled?: boolean;
-  waiting?: boolean;
-}) {
-  const streaming = blocks.some((block) => block.stream_state === "streaming");
-  // 转圈口径同 stepRows.stateTone：轮已终态或本轮在等用户时静态呈现，
-  // 不因块仍带 streaming 标记而永久转圈
-  const active = streaming && !settled && !waiting;
-  const [touched, setTouched] = useState(false);
-  const [open, setOpen] = useState(streaming);
-  useEffect(() => {
-    if (!touched) setOpen(streaming);
-  }, [streaming, touched]);
-  return (
-    <div className="uw-thinking-row">
-      <button type="button" className="uw-step-think-head" aria-expanded={open}
-        onClick={() => {
-          setTouched(true);
-          setOpen((prev) => !prev);
-        }}>
-        <span className={`uw-step-icon is-${active ? "running" : "muted"}`}>
-          {active ? <LoadingOutlined spin /> : <BulbOutlined />}
-        </span>
-        <span className="uw-step-think-title">深度思考</span>
-        {open
-          ? <IconChevronDown className="uw-step-chevron is-row-end" />
-          : <IconChevronRight className="uw-step-chevron is-row-end" />}
-      </button>
-      {open && (
-        <div className="uw-thinking-body">
-          {blocks.map((block) => (
-            <XMarkdown key={block.id} {...markdownConfig} content={block.text}
-              streaming={markdownStreaming(block.stream_state === "streaming")} />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 /** 已决 HITL 回执（一等行）：链内原位只读留痕，不归组不折叠。 */
 export function HitlReceipt({ kind, block }: { kind: "ask" | "permission"; block: RowBlock }) {
   const row = rowOf({ kind, block }, true);
@@ -201,6 +156,23 @@ function groupRowsOf(steps: RoundStep<RowBlock>[]): GroupRow[] {
   return rows;
 }
 
+/** 组内行统一取步骤：思考行把连续思考块合并为一条无参数步骤。 */
+function stepOfRow(row: GroupRow): RoundStep<RowBlock> | null {
+  if (row.kind === "row") return row.step;
+  const first = row.blocks[0];
+  if (first === undefined) return null;
+  const last = row.blocks[row.blocks.length - 1];
+  return {
+    kind: "thinking",
+    block: {
+      id: first.id,
+      type: "thinking",
+      text: row.blocks.map((block) => block.text).join("\n\n"),
+      stream_state: last?.stream_state ?? "done",
+    },
+  };
+}
+
 export interface ProcessGroupProps {
   round: ChatRound<RowBlock>;
   /** 组头状态词（六档闭集）。 */
@@ -231,18 +203,26 @@ export function ProcessGroup({
     round.failed > 0 ? `失败 ${round.failed}` : "",
   ].filter(Boolean).join(" · ");
 
-  // 当前步骤＝组内最后一个尚无终态证据的往返行（工具开始时自动展开）
+  // 当前步骤＝组内最后一个尚无终态证据的行（工具或流式思考开始时自动展开）
   const currentKey = (() => {
     if (!active) return null;
     const last = rows[rows.length - 1];
-    return last !== undefined && last.kind === "row" && !stepSettled(last.step) ? last.key : null;
+    if (last === undefined) return null;
+    const step = stepOfRow(last);
+    return step !== null && !stepSettled(step) ? last.key : null;
   })();
   // 失败指向＝最后一条真实失败行；没有失败行时指向最后一条未收尾行
   const focusKey = (() => {
     if (!failed) return null;
-    const failedRow = [...rows].reverse().find((row) => row.kind === "row" && stepFailed(row.step));
+    const failedRow = [...rows].reverse().find((row) => {
+      const step = stepOfRow(row);
+      return step !== null && stepFailed(step);
+    });
     if (failedRow !== undefined) return failedRow.key;
-    const unclosed = [...rows].reverse().find((row) => row.kind === "row" && !stepSettled(row.step));
+    const unclosed = [...rows].reverse().find((row) => {
+      const step = stepOfRow(row);
+      return step !== null && !stepSettled(step);
+    });
     return unclosed?.key ?? null;
   })();
 
@@ -266,13 +246,12 @@ export function ProcessGroup({
   };
 
   const renderRows = (): ReactNode[] => rows.map((row) => {
-    if (row.kind === "think") {
-      return <ThinkingRow key={row.key} blocks={row.blocks} settled={settled} waiting={waiting} />;
-    }
+    const step = stepOfRow(row);
+    if (step === null) return null;
     const expanded = isExpanded(row.key);
-    const detail = rowOf(row.step, settled, waiting);
+    const detail = rowOf(step, settled, waiting);
     return (
-      <div key={row.key} className="uw-step-item" data-kind={row.step.kind}>
+      <div key={row.key} className="uw-step-item" data-kind={step.kind}>
         <button type="button" className="uw-step-row" aria-expanded={expanded}
           onClick={() => toggleRow(row.key)}>
           <span className={`uw-step-icon is-${detail.tone}`}>{detail.icon}</span>

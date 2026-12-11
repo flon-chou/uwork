@@ -12,7 +12,7 @@ const tool = (state: string, extra: Partial<RowBlock> = {}): RowBlock => ({
 
 const roundOf = (blocks: RowBlock[]): ChatRound<RowBlock> => ({
   key: `chain_${blocks[0]?.id ?? "x"}`,
-  steps: blocks.map((block): RoundStep<RowBlock> => ({ kind: "tool", block })),
+  steps: blocks.map((block): RoundStep<RowBlock> => ({ kind: block.type === "thinking" ? "thinking" : "tool", block })),
   executed: blocks.filter((block) => ["success", "error", "interrupted"].includes(block.state ?? "")).length,
   failed: blocks.filter((block) => block.state === "error").length,
   lastKind: "tool",
@@ -158,5 +158,18 @@ describe("思考行转圈口径同 stepRows（S5）", () => {
   it("真正进行中才转圈", () => {
     render(<ProcessGroup round={roundOf([thinking("streaming")])} status="正在思考" open onToggle={() => {}} active />);
     expect(document.querySelector(".anticon-loading")).not.toBeNull();
+  });
+
+  it("思考行与工具行同款：流式自动展开正文到代码块，无参数摘要", () => {
+    const { rerender } = render(<ProcessGroup
+      round={roundOf([thinking("streaming")])}
+      status="正在思考" open onToggle={() => {}} active />);
+    expect(document.querySelector(".uw-step-code")?.textContent).toContain("想");
+    expect(document.querySelector(".uw-thinking-body")).toBeNull();
+    expect(document.querySelector(".uw-step-summary")).toBeNull();
+    rerender(<ProcessGroup
+      round={roundOf([thinking("done")])}
+      status="已处理" open onToggle={() => {}} settled />);
+    expect(document.querySelector(".uw-step-code")).toBeNull();
   });
 });

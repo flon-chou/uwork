@@ -175,12 +175,12 @@ describe("块容器节奏（UI 修正轮 U-3）", () => {
       ]),
     }]} /></MemoryRouter>);
     // 思考行入过程区（终态折叠隐藏）；最终回复仍按块容器包裹
-    expect(document.querySelector(".uw-thinking-row")).toBeNull();
+    expect(document.querySelector('.uw-step-item[data-kind="thinking"]')).toBeNull();
     expect(document.querySelector('[data-block-type="thinking"]')).toBeNull();
     expect(document.querySelector('[data-block-type="text"]')).not.toBeNull();
     expect(screen.getByText("正文").tagName).toBe("STRONG");
     fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
-    expect(document.querySelector(".uw-thinking-row")).not.toBeNull();
+    expect(document.querySelector('.uw-step-item[data-kind="thinking"]')).not.toBeNull();
   });
 
   it("chat.css 块容器统一节奏：列 gap／宽度约束／代码块内滚，零色值字面量", () => {

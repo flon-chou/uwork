@@ -8,6 +8,7 @@
 
 import type { ReactNode } from "react";
 import {
+  BulbOutlined,
   CheckCircleFilled,
   ClockCircleOutlined,
   CloseCircleFilled,
@@ -25,6 +26,8 @@ export type RowBlock = {
   summary?: string;
   result_summary?: string;
   result_text?: string;
+  text?: string;
+  stream_state?: string;
   questions?: Array<{ header?: unknown }>;
   tool_call_id?: string;
   permission_request_id?: string;
@@ -44,8 +47,9 @@ type StepLike = { kind: RoundStepKind; block: RowBlock };
 const stateOf = (step: StepLike): string =>
   (typeof step.block.state === "string" ? step.block.state : "");
 
-/** 行是否已有真实终态证据（工具结果、已决权限、已答问答）。 */
+/** 行是否已有真实终态证据（思考流结束、工具结果、已决权限、已答问答）。 */
 export function stepSettled(step: StepLike): boolean {
+  if (step.kind === "thinking") return step.block.stream_state !== "streaming";
   const state = stateOf(step);
   if (step.kind === "ask") return state === "answered" || SETTLED_STEP_STATES.has(state);
   if (step.kind === "permission") return state === "allowed" || state === "rejected";
@@ -94,6 +98,19 @@ export interface ProcessRow {
 
 export function rowOf(step: StepLike, settled: boolean, waiting = false): ProcessRow {
   const block = step.block as unknown as Record<string, unknown>;
+  if (step.kind === "thinking") {
+    // 思考行与工具行同款：无输入参数摘要，正文走同一代码块
+    const text = typeof block.text === "string" ? block.text : "";
+    const streamState = typeof block.stream_state === "string" ? block.stream_state : "";
+    return {
+      label: "深度思考",
+      summary: "",
+      ...(streamState === "streaming" && !settled && !waiting
+        ? { tone: "running", icon: <LoadingOutlined spin /> }
+        : { tone: "muted", icon: <BulbOutlined /> }),
+      detail: text !== "" ? [text] : [],
+    };
+  }
   if (step.kind === "ask") {
     // 问答行（五轮反馈）：「问答 · 首问 header · 等待回答/已回答」，已答凭 tool_result 证据收口
     const state = stateOf(step);

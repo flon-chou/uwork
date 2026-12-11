@@ -27,6 +27,7 @@ import static org.mockito.Mockito.when;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.modelgateway.relay.manager.UpstreamClient.UpstreamResponse;
+import jakarta.servlet.http.HttpServletRequest;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -41,6 +42,9 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.async.AsyncWebRequest;
+import org.springframework.web.context.request.async.WebAsyncUtils;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 class ByokGatewayControllerTest {
@@ -49,7 +53,7 @@ class ByokGatewayControllerTest {
     void 缺少BYOK头返回四百() {
         ByokGatewayController controller = controller(mock(UpstreamClient.class));
         assertThatThrownBy(() -> controller.chat("Bearer t", null, "reply", "req", null, "k",
-                "{\"model\":\"m\"}".getBytes(StandardCharsets.UTF_8)))
+                "{\"model\":\"m\"}".getBytes(StandardCharsets.UTF_8), servletRequest()))
                 .isInstanceOf(ApiException.class)
                 .satisfies(e -> assertThat(((ApiException) e).code()).isEqualTo(ApiError.GATEWAY_PARAM_REJECTED));
     }
@@ -61,7 +65,7 @@ class ByokGatewayControllerTest {
         ByokGatewayController controller = controller(upstream, calls);
         assertThatThrownBy(() -> controller.chat("Bearer t", null, "reply", "req",
                 "http://127.0.0.1:9/v1", "sk-user",
-                "{\"model\":\"m-a\",\"messages\":[]}".getBytes(StandardCharsets.UTF_8)))
+                "{\"model\":\"m-a\",\"messages\":[]}".getBytes(StandardCharsets.UTF_8), servletRequest()))
                 .isInstanceOfSatisfying(ApiException.class, failure ->
                         assertThat(failure.code()).isEqualTo(ApiError.GATEWAY_PARAM_REJECTED));
         verifyNoInteractions(upstream, calls);
@@ -84,7 +88,7 @@ class ByokGatewayControllerTest {
         ResponseEntity<StreamingResponseBody> response = controller.chat("Bearer t", null, "reply", "req",
                 "https://api.example.com/v1", "sk-user",
                 "{\"model\":\"m-a\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"stream\":true}"
-                        .getBytes(StandardCharsets.UTF_8));
+                        .getBytes(StandardCharsets.UTF_8), servletRequest());
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -110,7 +114,7 @@ class ByokGatewayControllerTest {
 
         ResponseEntity<StreamingResponseBody> response = controller.chat("Bearer t", null, "reply", "req-retry",
                 "https://api.example.com/v1", "sk-user",
-                "{\"model\":\"m-a\",\"messages\":[]}".getBytes(StandardCharsets.UTF_8));
+                "{\"model\":\"m-a\",\"messages\":[]}".getBytes(StandardCharsets.UTF_8), servletRequest());
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         response.getBody().writeTo(out);
 
@@ -141,7 +145,7 @@ class ByokGatewayControllerTest {
 
         assertThatThrownBy(() -> controller.chat("Bearer t", null, "reply", "req-race",
                 "https://api.example.com/v1", "sk-user",
-                "{\"model\":\"m-a\",\"messages\":[]}".getBytes(StandardCharsets.UTF_8)))
+                "{\"model\":\"m-a\",\"messages\":[]}".getBytes(StandardCharsets.UTF_8), servletRequest()))
                 .isInstanceOfSatisfying(ApiException.class, failure -> {
                     assertThat(failure.code()).isEqualTo("BILLING_CALL_REPLAYED");
                     assertThat(failure.status()).isEqualTo(HttpStatus.CONFLICT);
@@ -156,9 +160,38 @@ class ByokGatewayControllerTest {
         ByokGatewayController controller = controller(mock(UpstreamClient.class), calls);
         assertThatThrownBy(() -> controller.chat("Bearer t", null, "reply", "req",
                 "https://api.example.com/v1", "sk-user",
-                "{\"model\":\"m-a\",\"messages\":[]}".getBytes(StandardCharsets.UTF_8)))
+                "{\"model\":\"m-a\",\"messages\":[]}".getBytes(StandardCharsets.UTF_8), servletRequest()))
                 .isInstanceOf(ApiException.class)
                 .satisfies(e -> assertThat(((ApiException) e).code()).isEqualTo(ApiError.BILLING_CALL_CONFLICT));
+    }
+
+    @Test
+    void 流式出口不套用容器异步超时() throws Exception {
+        UpstreamClient upstream = mock(UpstreamClient.class);
+        when(upstream.send(anyString(), eq("sk-user"), any(byte[].class), eq(true), eq(false),
+                any(Duration.class), eq(true)))
+                .thenReturn(new UpstreamResponse(200, "text/event-stream",
+                        new ByteArrayInputStream("data: [DONE]\n\n".getBytes(StandardCharsets.UTF_8)),
+                        HttpHeaders.of(Map.of("content-type", List.of("text/event-stream")), (n, v) -> true)));
+        ByokCallService calls = mock(ByokCallService.class);
+        when(calls.findByRequestId("req-lifetime")).thenReturn(Optional.empty());
+        AsyncWebRequest asyncWebRequest = mock(AsyncWebRequest.class);
+        HttpServletRequest servletRequest = servletRequest();
+        WebAsyncUtils.getAsyncManager(servletRequest).setAsyncWebRequest(asyncWebRequest);
+
+        controller(upstream, calls).chat("Bearer t", null, "reply", "req-lifetime",
+                "https://api.example.com/v1", "sk-user",
+                "{\"model\":\"m-a\",\"messages\":[],\"stream\":true}".getBytes(StandardCharsets.UTF_8),
+                servletRequest);
+
+        verify(asyncWebRequest).setTimeout(-1L);
+    }
+
+    /** 处理器调用前的请求态：MVC 适配器已为本次请求挂好异步请求对象。 */
+    private static HttpServletRequest servletRequest() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        WebAsyncUtils.getAsyncManager(request).setAsyncWebRequest(mock(AsyncWebRequest.class));
+        return request;
     }
 
     private static ByokGatewayController controller(UpstreamClient upstream) {

@@ -17,6 +17,7 @@ import com.uwork.server.modelgateway.relay.service.GatewayAccessLogger;
 import com.uwork.server.modelgateway.relay.service.GatewayMetrics;
 import com.uwork.server.modelgateway.relay.service.MeteringEndpoint;
 import com.uwork.server.modelgateway.relay.service.ReplayResponder;
+import com.uwork.server.modelgateway.relay.service.StreamingRelayResponses;
 import com.uwork.server.modelgateway.relay.service.UsageNormalizer;
 import com.uwork.server.common.RecoveryProbeAccessor;
 import com.uwork.server.common.ApiError;
@@ -28,6 +29,7 @@ import com.uwork.server.modelgateway.relay.service.AdmissionService.Admission;
 import com.uwork.server.modelgateway.relay.service.ChannelRouter.Candidate;
 import com.uwork.server.commerce.pricing.service.PricingCalculator;
 import com.uwork.server.commerce.pricing.dto.TokenUsage;
+import jakarta.servlet.http.HttpServletRequest;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.List;
@@ -99,14 +101,15 @@ public class GatewayController {
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @RequestHeader(value = "X-UWork-Reply-Id", required = false) String replyId,
             @RequestHeader(value = "X-UWork-Request-Id", required = false) String requestId,
-            @RequestBody byte[] rawBody) {
+            @RequestBody byte[] rawBody,
+            HttpServletRequest request) {
         if (authorization == null || !authorization.startsWith("Bearer ")) {
             throw new ApiException(
                     ApiError.GATEWAY_TOKEN_INVALID,
                     HttpStatus.UNAUTHORIZED,
                     "需要 Bearer 网关令牌与 X-UWork-Reply-Id/X-UWork-Request-Id 头");
         }
-        return serve(authorization.substring("Bearer ".length()), replyId, requestId, rawBody, false);
+        return serve(authorization.substring("Bearer ".length()), replyId, requestId, rawBody, false, request);
     }
 
     /** Anthropic 出口（§6.9 2026-11-22）：官方 Anthropic 协议类直指此端点。
@@ -118,7 +121,8 @@ public class GatewayController {
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @RequestHeader(value = "X-UWork-Reply-Id", required = false) String replyId,
             @RequestHeader(value = "X-UWork-Request-Id", required = false) String requestId,
-            @RequestBody byte[] rawBody) {
+            @RequestBody byte[] rawBody,
+            HttpServletRequest request) {
         String token = null;
         if (apiKey != null && !apiKey.isBlank()) {
             token = apiKey;
@@ -131,12 +135,13 @@ public class GatewayController {
                     HttpStatus.UNAUTHORIZED,
                     "需要 x-api-key 或 Authorization Bearer 网关令牌与 X-UWork-Reply-Id/X-UWork-Request-Id 头");
         }
-        return serve(token, replyId, requestId, rawBody, true);
+        return serve(token, replyId, requestId, rawBody, true, request);
     }
 
     /** 两口共用主链：解码→候选排序→准入→重放裁决→候选尝试环→逐帧中继观测→结算收尾＋访问日志与指标。 */
     private ResponseEntity<StreamingResponseBody> serve(
-            String token, String replyId, String requestId, byte[] rawBody, boolean anthropic) {
+            String token, String replyId, String requestId, byte[] rawBody, boolean anthropic,
+            HttpServletRequest request) {
         long startedAt = System.nanoTime();
         if (replyId == null || replyId.isBlank() || requestId == null || requestId.isBlank()) {
             throw new ApiException(
@@ -302,6 +307,7 @@ public class GatewayController {
                         Duration.ofNanos(System.nanoTime() - startedAt));
             }
         };
+        StreamingRelayResponses.withoutContainerAsyncTimeout(request);
         return ResponseEntity.ok().contentType(contentType).body(body);
     }
 

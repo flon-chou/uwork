@@ -17,6 +17,7 @@ import com.uwork.server.modelgateway.relay.model.Protocol;
 import com.uwork.server.modelgateway.relay.service.AnthropicUsageAccumulator;
 import com.uwork.server.modelgateway.relay.service.ErrorClassifier;
 import com.uwork.server.modelgateway.relay.service.ReplayResponder;
+import com.uwork.server.modelgateway.relay.service.StreamingRelayResponses;
 import com.uwork.server.modelgateway.relay.service.UsageNormalizer;
 import com.uwork.server.identity.device.service.GatewayTokenAuthenticator;
 
@@ -25,6 +26,7 @@ import com.uwork.server.common.ApiException;
 import com.uwork.server.commerce.billing.service.UsageObserver;
 import com.uwork.server.modelgateway.relay.service.ErrorClassifier.Class;
 import com.uwork.server.modelgateway.relay.manager.UpstreamClient.UpstreamResponse;
+import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.URI;
@@ -79,7 +81,8 @@ public class ByokGatewayController {
             @RequestHeader(value = "X-UWork-Request-Id", required = false) String requestId,
             @RequestHeader(value = "X-UWork-Byok-Base-Url", required = false) String baseUrl,
             @RequestHeader(value = "X-UWork-Byok-Key", required = false) String byokKey,
-            @RequestBody byte[] rawBody) {
+            @RequestBody byte[] rawBody,
+            HttpServletRequest servletRequest) {
         String token = GatewayTokenAuthenticator.bearerOrApiKey(authorization, apiKey);
         if (token == null) {
             throw new ApiException(ApiError.GATEWAY_TOKEN_INVALID, HttpStatus.UNAUTHORIZED,
@@ -93,7 +96,7 @@ public class ByokGatewayController {
         }
         return serve(token, replyId, requestId, baseUrl, byokKey, Protocol.OPENAI, request.model(),
                 Boolean.TRUE.equals(request.stream()), rawBody,
-                config -> codec.encodeUpstream(request, request.model()));
+                config -> codec.encodeUpstream(request, request.model()), servletRequest);
     }
 
     @PostMapping("/api/v1/model-gateway/byok/anthropic/v1/messages")
@@ -104,7 +107,8 @@ public class ByokGatewayController {
             @RequestHeader(value = "X-UWork-Request-Id", required = false) String requestId,
             @RequestHeader(value = "X-UWork-Byok-Base-Url", required = false) String baseUrl,
             @RequestHeader(value = "X-UWork-Byok-Key", required = false) String byokKey,
-            @RequestBody byte[] rawBody) {
+            @RequestBody byte[] rawBody,
+            HttpServletRequest servletRequest) {
         String token = GatewayTokenAuthenticator.bearerOrApiKey(authorization, apiKey);
         if (token == null) {
             throw new ApiException(ApiError.GATEWAY_TOKEN_INVALID, HttpStatus.UNAUTHORIZED,
@@ -118,14 +122,14 @@ public class ByokGatewayController {
         }
         return serve(token, replyId, requestId, baseUrl, byokKey, Protocol.ANTHROPIC, request.model(),
                 Boolean.TRUE.equals(request.stream()), rawBody,
-                config -> byokCodec.encodeUpstream(request, request.model()));
+                config -> byokCodec.encodeUpstream(request, request.model()), servletRequest);
     }
 
     /** 两协议共用主链；encoder 负责按运行配置的参数映射编码上游请求体。 */
     ResponseEntity<StreamingResponseBody> serve(
             String token, String replyId, String requestId, String baseUrl, String byokKey,
             String protocol, String model, boolean stream, byte[] rawBody,
-            Function<ChannelRuntimeConfig, byte[]> encoder) {
+            Function<ChannelRuntimeConfig, byte[]> encoder, HttpServletRequest servletRequest) {
         GatewayTokenAuthenticator.Device device = tokens.authenticate(token);
         if (replyId == null || replyId.isBlank() || requestId == null || requestId.isBlank()) {
             throw new ApiException(ApiError.GATEWAY_TOKEN_INVALID, HttpStatus.UNAUTHORIZED,
@@ -157,6 +161,7 @@ public class ByokGatewayController {
         }
         boolean anthropic = Protocol.ANTHROPIC.equals(protocol);
         StreamingResponseBody body = out -> relay(call, sent, anthropic, out);
+        StreamingRelayResponses.withoutContainerAsyncTimeout(servletRequest);
         return ResponseEntity.ok()
                 .contentType(stream ? MediaType.TEXT_EVENT_STREAM : MediaType.parseMediaType(sent.response().contentType()))
                 .body(body);

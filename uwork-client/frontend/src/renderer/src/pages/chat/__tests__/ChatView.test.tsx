@@ -327,6 +327,11 @@ describe("执行链样式契约", () => {
     expect(css).toMatch(/\.uw-step-group\.is-single \.uw-step-rows\s*\{[^}]*max-height:\s*none/s);
     expect(css).toMatch(/\.uw-step-item\[data-expanded\] \.uw-step-row\s*\{[^}]*position:\s*sticky/s);
   });
+
+  it("失败组头状态词使用错误色 token", () => {
+    const css = chatCss();
+    expect(css).toMatch(/\.uw-step-group-head\[data-status="已失败"\] \.uw-step-group-title\s*\{[^}]*color:\s*var\(--uw-status-error-text\)/s);
+  });
 });
 
 // ---------------------------------------------------------------------------

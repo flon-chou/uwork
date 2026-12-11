@@ -1329,6 +1329,10 @@ html[data-uw-font-size="large"] .uw-app-dock {
 .uw-step-group-head:hover {
   color: var(--uw-text-primary);
 }
+/* 失败组头状态词用错误色，折叠态也能一眼看到失败 */
+.uw-step-group-head[data-status="已失败"] .uw-step-group-title {
+  color: var(--uw-status-error-text);
+}
 .uw-step-chevron {
   flex: none;
   color: var(--uw-text-quaternary);

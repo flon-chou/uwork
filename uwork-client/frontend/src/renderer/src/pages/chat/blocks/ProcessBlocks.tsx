@@ -318,7 +318,7 @@ export function ProcessGroup({
   return (
     <section className="uw-step-group">
       <button type="button" className="uw-step-group-head" aria-expanded={open}
-        onClick={onToggle}>
+        data-status={status} onClick={onToggle}>
         {open ? <IconChevronDown className="uw-step-chevron" /> : <IconChevronRight className="uw-step-chevron" />}
         <span className="uw-step-group-title">
           {status}

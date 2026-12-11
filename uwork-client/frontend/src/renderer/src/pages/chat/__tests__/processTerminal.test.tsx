@@ -138,6 +138,13 @@ describe("组头状态词闭集", () => {
       busy: false, isTail: false, lifecycle: "interrupted", lastKind: "tool", failedStep: false,
     })).toBe("已处理");
   });
+
+  it("失败组头带 data-status，供错误色样式命中", () => {
+    render(<ProcessGroup
+      round={roundOf([tool("success"), tool("error", { result_text: "失败输出" })])}
+      status="已失败" open onToggle={() => {}} settled failed />);
+    expect(screen.getByRole("button", { name: /已失败/ }).getAttribute("data-status")).toBe("已失败");
+  });
 });
 
 describe("思考行转圈口径同 stepRows（S5）", () => {

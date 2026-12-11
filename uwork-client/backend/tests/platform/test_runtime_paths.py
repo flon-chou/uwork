@@ -46,5 +46,14 @@ def test_capabilities_dir(tmp_path: Path) -> None:
         runtime_paths.capabilities_dir("other")
 
 
+def test_account_skills_dir(tmp_path: Path) -> None:
+    """自持技能目录（§1.3）：账号层派生目录，入口与账号目录同口径校验。"""
+    assert runtime_paths.account_skills_dir("qz4m2xk7ab3c") == (
+        tmp_path / "accounts" / "qz4m2xk7ab3c" / "skills"
+    )
+    with pytest.raises(ValueError):
+        runtime_paths.account_skills_dir("short1")
+
+
 def test_quarantine_dir(tmp_path: Path) -> None:
     assert runtime_paths.quarantine_dir() == tmp_path / "quarantine"

@@ -31,16 +31,13 @@ from uwork_kernel.assembly.middlewares import (
 )
 from uwork_kernel.assembly.wiring import register_capability_routers
 from uwork_kernel.attachment.policy import build_attachment_assembly
-from uwork_kernel.capability.assembly import (
-    AssemblyInput,
-    LiveSeedList,
-    RuntimeAssembly,
-)
+from uwork_kernel.capability.assembly import AssemblyInput, RuntimeAssembly
 from uwork_kernel.capability.org import org_default
 from uwork_kernel.capability.references import build_reference_directory
 from uwork_kernel.capability.round import build_capability_round_factory
+from uwork_kernel.capability.skill_store import SkillStore
 from uwork_kernel.connector.launcher import build_indirection
-from uwork_kernel.connector.runtime import ConnectorRuntime
+from uwork_kernel.connector.runtime import ConnectorRuntime, LiveSeedList
 from uwork_kernel.connector.secrets import ConnectorSecretStore
 from uwork_kernel.knowledge.base import KnowledgeBaseRegistry
 from uwork_kernel.knowledge.dream import DreamService
@@ -72,7 +69,10 @@ from uwork_kernel.platform.identity import ticket_middleware_entry
 from uwork_kernel.platform.prompt_architecture import build_prompt_layering_factory
 from uwork_kernel.platform.runtime_auth import RuntimeAuthState, configure_auth
 from uwork_kernel.space.delete_space import OfficialDeleteGateway
-from uwork_kernel.space.execution_root import ExecutionWorkspaceManager
+from uwork_kernel.space.execution_root import (
+    ExecutionWorkspaceManager,
+    purge_official_skill_partitions,
+)
 from uwork_kernel.space.manager import SpaceWorkspaceManager
 from uwork_kernel.space.policy import (
     PermissionModeWhitelistFilter,
@@ -191,7 +191,7 @@ def build_app(
         prompt_factory = build_prompt_layering_factory()
         app_state_extras["kb_attachments"] = kb_attachments
     agent_middlewares: Any = None
-    skill_paths: list[str] | None = None
+    skill_store: SkillStore | None = None
     assembly_input: AssemblyInput | None = None
     runtime_assembly: RuntimeAssembly | None = None
     connectors: ConnectorRuntime | None = None
@@ -205,8 +205,8 @@ def build_app(
         assembly_input = AssemblyInput(data_root, account_dir)
         # 首次发现已安装能力幂等初始化（仅无行时插 enabled=1；不覆盖既有显式停用）
         assembly_input.initialize_installed()
-        seeded = assembly_input.build()
-        skill_paths = LiveSeedList(str(d) for d in seeded)
+        # 官方技能分区与种子退役（§3.2.1）：残留不再被读取，启动即清理
+        purge_official_skill_partitions(account_dir)
         secrets_store = ConnectorSecretStore()  # C2：主进程推送的内存副本（不落盘）
         spawn_tokens, launcher = build_indirection(  # §3.18 stdio spawn-env 间接层
             secret=secret, account_id=account_id, kernel_base_url=kernel_base_url)
@@ -214,8 +214,11 @@ def build_app(
             assembly_input, server_url=server_url,
             token=lambda: auth_state.authorization() or "",
             secrets=secrets_store.fetch, stdio_injectable=launcher is not None)
+        skill_store = SkillStore(
+            runtime_paths.account_skills_dir(account_id), references)
         capability_round_factory = build_capability_round_factory(
-            references, db_path=platform_db, bus=message_bus, spaces=spaces_manager)
+            references, skill_store, db_path=platform_db, bus=message_bus,
+            spaces=spaces_manager)
         connectors = ConnectorRuntime(basedir=account_dir, user_id=account_id,
                                       default_mcps=LiveSeedList(),
                                       secret_fetch=secrets_store.fetch,
@@ -223,7 +226,7 @@ def build_app(
         connectors.bootstrap(assembly_input.connector_dirs())  # 坏清单在适配器内记警告
         runtime_assembly = RuntimeAssembly(
             assembly_input, user_id=account_id, basedir=account_dir,
-            skill_paths=skill_paths, connectors=connectors)
+            connectors=connectors)
         custom_store = CustomModelStore(account_dir / "platform.db")
         secrets = CustomModelSecretStore()
         app_state_extras["custom_model_secrets"] = secrets
@@ -237,12 +240,12 @@ def build_app(
             run_active=lambda session_id: message_bus.is_locked(
                 MessageBusKeys.session_lock(session_id)
             ),
-            skill_paths=skill_paths,
+            skills=skill_store,
             default_mcps=connectors.default_mcps if connectors is not None else None,
         )
     else:
         workspace_manager = LocalWorkspaceManager(
-            basedir=str(basedir), skill_paths=skill_paths,
+            basedir=str(basedir),
             default_mcps=connectors.default_mcps if connectors is not None else None
         )
     traced_tools: Any = None

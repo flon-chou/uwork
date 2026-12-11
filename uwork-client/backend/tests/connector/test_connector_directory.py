@@ -31,6 +31,7 @@ from uwork_kernel.connector.directory import (
     ConnectorError,
     build_clients,
     build_configs,
+    existing_agent_ids,
     load_specs,
     scan_credential_plaintext,
 )
@@ -295,3 +296,10 @@ def test_connector_directory_is_sole_mcp_adapter() -> None:
         and re.search(r"from agentscope\.mcp|import agentscope\.mcp",
                       path.read_text(encoding="utf-8"))]
     assert offenders == []
+
+def test_existing_agent_ids_does_not_depend_on_official_skill_dir(tmp_path: Path) -> None:
+    """既有 agent 枚举不再依赖官方技能分区目录（自持技能目录上线后该目录会被清理）。"""
+    (tmp_path / "agents" / "a1" / "skills").mkdir(parents=True)
+    (tmp_path / "agents" / "a2" / "sessions").mkdir(parents=True)
+    (tmp_path / "agents" / "stray.txt").write_text("x", encoding="utf-8")
+    assert existing_agent_ids(tmp_path) == ["a1", "a2"]

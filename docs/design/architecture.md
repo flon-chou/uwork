@@ -115,8 +115,8 @@
 | OFFICIAL-11 | 模型凭证工厂 | CredentialFactory、get_model | 使用网关凭证；持久化红线另验 |
 | OFFICIAL-12 | 工具注册 | Toolkit、FunctionTool、MCPTool | 直接复用 |
 | OFFICIAL-13 | MCP 客户端 | MCPClient、Stdio/HttpMCPConfig | 目录适配器构造配置 |
-| OFFICIAL-14 | 技能装载 | LocalSkillLoader、官方技能上传/移除接口（2.0.12 已移除按服务器路径导入的旧端点） | 固定目录为安装真相，官方副本为运行派生物 |
-| OFFICIAL-15 | 工作区管理 | LocalWorkspaceManager、skill_paths、default_mcps | 按实际启用能力构造输入，验证副本刷新 |
+| OFFICIAL-14 | 技能装载 | LocalSkillLoader；官方分区技能接口（上传/移除）在产品中不使用 | 安装实体为真相；自持技能目录为可删派生物（软件设计 §3.2.1） |
+| OFFICIAL-15 | 工作区管理 | LocalWorkspaceManager、default_mcps、LocalWorkspace.list_skills | 技能不传 skill_paths（播种关闭），由产品覆写 list_skills 返回自持目录有效集；连接器按有效集构造 default_mcps 并同步已分叉会话 |
 | OFFICIAL-16 | 权限 | PermissionEngine、working_directories | 禁 BYPASS；不声称具备进程沙箱。2.0.12 起复合命令按子命令逐条匹配规则，自动放行要求每个子命令都是文件命令 |
 | OFFICIAL-17 | 工作目录与查看锚点 | workspace.workdir、SessionConfig.cwd | 工具执行根使用 workdir；cwd 只作查看锚点，不用于切换工具目录 |
 | OFFICIAL-18 | 团队 | TeamRecord、TeamMember、TeamPipeline | 专家团 P1，Leader 为主 Agent |

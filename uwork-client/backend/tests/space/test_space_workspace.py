@@ -10,6 +10,7 @@ from uwork_kernel.platform.prompt_architecture import runtime_snapshot
 from uwork_kernel.space.execution_root import (
     ExecutionWorkspaceManager,
     SpaceExecutionWorkspace,
+    purge_official_skill_partitions,
 )
 
 
@@ -125,3 +126,22 @@ async def test_close_evicts_all_execution_roots_of_workspace_id(tmp_path: Path) 
         assert manager._cache == {}
     finally:
         await manager.close_all()
+
+
+def test_purge_official_skill_partitions_removes_legacy_dirs(tmp_path: Path) -> None:
+    account = tmp_path / "account"
+    for agent in ("a1", "a2"):
+        skills = account / "agents" / agent / "skills"
+        (skills / ".seed" / "x").mkdir(parents=True)
+        (skills / agent).mkdir()
+        (account / "agents" / agent / ".mcp").write_text("{}", encoding="utf-8")
+        (account / "agents" / agent / "sessions").mkdir()
+    (account / "agents" / "a3" / "sessions").mkdir(parents=True)  # 无技能分区的 agent 不受影响
+
+    purge_official_skill_partitions(account)
+
+    assert not any((account / "agents" / a / "skills").exists() for a in ("a1", "a2", "a3"))
+    assert (account / "agents" / "a1" / ".mcp").is_file()
+    assert (account / "agents" / "a1" / "sessions").is_dir()
+    purge_official_skill_partitions(account)  # 幂等：无技能分区时无副作用
+    assert (account / "agents" / "a1" / ".mcp").is_file()

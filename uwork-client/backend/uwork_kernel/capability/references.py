@@ -10,8 +10,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
-from agentscope.skill import Skill
-
 from uwork_kernel.capability.assembly import AssemblyInput
 from uwork_kernel.capability.installed import list_installed_view
 from uwork_kernel.capability.org import OrgFetch
@@ -53,6 +51,7 @@ class InstalledReference:
     directory: Path
     view: dict[str, Any]
     digest: str
+    archive_sha256: str = ""
     links: list[dict[str, Any]] = field(default_factory=list)
     components: list[str] = field(default_factory=list)
 
@@ -169,6 +168,7 @@ class ReferenceDirectory:
                     view.update(unavailable_code=code, unavailable_reason=reason)
                 found[cid] = InstalledReference(
                     cid, kind, directory, view, digest,
+                    archive_sha256=str(row.get("archive_sha256") or ""),
                     links=cast(list[dict[str, Any]], row.get("links") or []),
                 )
         for item in found.values():
@@ -248,66 +248,19 @@ class ReferenceDirectory:
             )
         return item
 
-    # —— 新轮可发现面构造（§3.19.3：默认集与引用集走同一本机有效集） ——
+    # —— 新轮默认面过滤（§3.19.3：只保留连接器；技能可见性由自持目录有效集决定） ——
 
-    async def filter_default_face(self, base_basic: Any) -> tuple[list[Any], list[Any]] | None:
-        """按本机启停滤掉默认组里的停用技能/连接器；无停用项返回 None（不重建 Toolkit）。"""
-        digests = self.disabled_skill_digests()
+    def filter_default_mcps(self, base_basic: Any) -> list[Any] | None:
+        """按本机启停滤掉默认组里的停用连接器；无停用连接器返回 None（不重建 Toolkit）。"""
         disabled_mcps = self.disabled_connector_ids()
-        if not digests and not disabled_mcps:
+        if not disabled_mcps:
             return None
-        kept: list[Any] = []
-        for entry in base_basic.skills_or_loaders:
-            skills = [entry] if isinstance(entry, Skill) else await entry.list_skills()
-            # 整条目解析出的技能全部停用才丢弃，避免连带删掉同一加载器里的启用技能
-            if skills and all(_skill_md_digest(skill) in digests for skill in skills):
-                continue
-            kept.append(entry)
-        return kept, [c for c in base_basic.mcps if c.name not in disabled_mcps]
-
-    @staticmethod
-    def exclude_referenced(
-        skills: list[Any], mcps: list[Any],
-        entries: dict[str, InstalledReference], chosen: list[str], required: set[str],
-    ) -> tuple[list[Any], list[Any]]:
-        """本轮硬装配项从默认面剔除，避免与引用项重复暴露。"""
-        ref_dirs = {
-            str(entries[cid].directory) for cid in chosen
-            if cid in entries and entries[cid].kind == "skill"
-        }
-        return (
-            [x for x in skills
-             if str(getattr(x, "directory", getattr(x, "dir", ""))) not in ref_dirs],
-            [c for c in mcps if c.name not in required],
-        )
-
-    def disabled_skill_digests(self) -> set[str]:
-        """停用技能的 SKILL.md 摘要；官方按该摘要去重，故即默认面身份。"""
-        digests: set[str] = set()
-        for cid in self.assembly.state.disabled_ids():
-            found = self.assembly.installed_capability(cid)
-            if found is None or found[0] != "skill":
-                continue
-            try:
-                raw = (found[1] / "SKILL.md").read_bytes()
-            except OSError:
-                continue
-            digests.add(hashlib.sha256(raw.decode("utf-8-sig").encode("utf-8")).hexdigest())
-        return digests
+        return [c for c in base_basic.mcps if c.name not in disabled_mcps]
 
     def disabled_connector_ids(self) -> set[str]:
         """停用连接器 ID（官方 MCPClient.name 即 capability_id）。"""
         connectors = self.assembly.installed_dirs("connector")
         return {cid for cid in self.assembly.state.disabled_ids() if cid in connectors}
-
-
-def _skill_md_digest(skill: Skill) -> str:
-    """官方技能身份：SKILL.md 去 BOM 后 UTF-8 的 SHA-256（与官方去重口径一致）。"""
-    try:
-        raw = (Path(str(skill.dir)) / "SKILL.md").read_bytes()
-    except OSError:
-        return ""
-    return hashlib.sha256(raw.decode("utf-8-sig").encode("utf-8")).hexdigest()
 
 
 def build_reference_directory(

@@ -33,6 +33,7 @@ SPEC = [
     "accounts/<account_key>/capabilities/skills/<capability_id>/",
     "accounts/<account_key>/capabilities/connectors/",
     "accounts/<account_key>/capabilities/plugins/",
+    "accounts/<account_key>/skills/<capability_id>-<artifact_sha256_12>/",
     "accounts/<account_key>/agents/<agent_id>/",
     "accounts/<account_key>/spaces/<space_id>/",
     "accounts/<account_key>/memory/<space_id>/.reme/",
@@ -90,6 +91,12 @@ def capabilities_dir(kind: str) -> Path:
     if kind not in _CAPABILITY_KINDS:
         raise ValueError(f"非法能力种类（须 skills/connectors/plugins）：{kind!r}")
     return data_root() / "capabilities" / kind
+
+
+def account_skills_dir(account_id: str) -> Path:
+    if not _ACCOUNT_KEY_RE.match(account_id):
+        raise ValueError(f"非法账号键（须 {ACCOUNT_KEY_PATTERN}）：{account_id!r}")
+    return account_dir(account_id) / "skills"
 
 
 def quarantine_dir() -> Path:

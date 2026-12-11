@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import json
 from collections.abc import AsyncGenerator, Callable
 from pathlib import Path
@@ -11,11 +10,13 @@ from typing import Any
 from agentscope.app.message_bus import MessageBus
 from agentscope.message import Msg
 from agentscope.middleware import MiddlewareBase
-from agentscope.skill import LocalSkillLoader, Skill
+from agentscope.skill import Skill
 from agentscope.tool import Toolkit, ToolResponse
 
 from uwork_kernel.capability.acting import normalized_tool_arguments
 from uwork_kernel.capability.references import ReferenceDirectory, ReferenceError
+from uwork_kernel.capability.round_assembly import assemble_referenced
+from uwork_kernel.capability.skill_store import SkillStore
 from uwork_kernel.session.contract import ChatSendPayload
 from uwork_kernel.session.store import ChatStore
 from uwork_kernel.turn.contract import event_type
@@ -35,6 +36,7 @@ class CapabilityRoundMiddleware(MiddlewareBase):
         self,
         *,
         directory: ReferenceDirectory,
+        skill_store: SkillStore,
         account_id: str,
         db_path: Path,
         session_id: str,
@@ -44,6 +46,7 @@ class CapabilityRoundMiddleware(MiddlewareBase):
         spaces: Any,
     ) -> None:
         self.directory, self.account, self.session = directory, account_id, session_id
+        self.skill_store = skill_store
         self.workspace, self.bus, self.agent_id = workspace, bus, agent_id
         self.pending, self.dispatches = PendingReplyStore(db_path), ChatStore(db_path)
         self.resources = MonitorResources(account_id, db_path, session_id, spaces)
@@ -147,134 +150,26 @@ class CapabilityRoundMiddleware(MiddlewareBase):
         await self._assemble(agent, resume=False)
 
     async def _assemble(self, agent: Any, *, resume: bool) -> None:
-        # 默认面与显式引用走同一本机有效集（§3.19.3）：无引用早退不证明默认集安全，
-        # 官方种子复活的工作区副本也必须在本轮可发现面里滤掉。
+        # 默认面技能由自持技能目录的有效集决定（§3.2.1），中间件不再过滤技能；
+        # 连接器按本机启停过滤（存活实例的内存窗口由该过滤兜住，§3.19.3）。
         base_basic = agent.toolkit.tool_groups[0]
-        filtered = await self.directory.filter_default_face(base_basic)
-        if not self.selected and filtered is None:
-            return  # 默认面无停用项：不重建 Toolkit（本轮可发现面不变）
-        default_skills, default_mcps = filtered or (
-            base_basic.skills_or_loaders, base_basic.mcps)
+        default_mcps = self.directory.filter_default_mcps(base_basic)
+        if not self.selected and default_mcps is None:
+            return  # 默认面无停用连接器：不重建 Toolkit（本轮可发现面不变）
         if not self.selected:
             agent.toolkit = Toolkit(
-                tools=list(base_basic.tools), skills_or_loaders=default_skills,
-                mcps=default_mcps, tool_groups=agent.toolkit.tool_groups[1:])
+                tools=list(base_basic.tools),
+                skills_or_loaders=list(base_basic.skills_or_loaders),
+                mcps=default_mcps if default_mcps is not None else list(base_basic.mcps),
+                tool_groups=agent.toolkit.tool_groups[1:])
             await agent.toolkit.get_tool_schemas()
             return
         try:
-            entries = await self.directory.read()
-            required = {item["capability_id"] for item in self.selected}
-            if resume:
-                # S-3：续接入口不做可选性硬门（拒绝决定须可达官方引擎）；
-                # 可选性/撤销重验下沉 on_acting 逐调用门；此处仅版本/digest 钉扎。
-                chosen = [item["capability_id"] for item in self.fixed]
-            else:
-                for ref in self.selected:
-                    ref_item = self.directory.require(entries, ref["capability_id"], ref["kind"])
-                    required.update(ref_item.components)
-                # S-2：新轮只硬装配引用项＋组件；默认面经官方 Toolkit 原规则容错保留。
-                chosen = sorted(required)
-            default_skills, default_mcps = self.directory.exclude_referenced(
-                default_skills, default_mcps, entries, chosen, required)
-            clients = {
-                c.name: c for c in await self.workspace.list_mcps(
-                    agent_id=self.agent_id, session_id=self.session)
-            }
-            tools = list(base_basic.tools)
-            self.skills = []
-            snapshots = []
-            for cid in chosen:
-                previous = next(
-                    (value for value in self.fixed if value["capability_id"] == cid), None
-                )
-                entry = entries.get(cid)
-                if entry is None or not entry.view["selectable"]:
-                    if resume and previous is not None:
-                        snapshots.append(_failed_snapshot(
-                            previous, "CAPABILITY_REFERENCE_UNAVAILABLE",
-                            previous.get("calls", []),
-                        ))
-                        continue
-                    self.directory.require(entries, cid)
-                assert entry is not None
-                item = entry
-                if previous and (
-                    previous["version"] != item.view["version"] or previous["digest"] != item.digest
-                ):
-                    raise ReferenceError(
-                        "CAPABILITY_ASSEMBLY_FAILED", "原轮能力版本已变化，请结束后重试"
-                    )
-                names: list[str] = []
-                status = "assembled"
-                if item.kind == "skill":
-                    loaded = await LocalSkillLoader(str(item.directory)).list_skills()
-                    if len(loaded) != 1 or not loaded[0].markdown.strip():
-                        raise ReferenceError("CAPABILITY_ASSEMBLY_FAILED", "技能正文读取失败")
-                    skill = dataclasses.replace(loaded[0], name="cap_" + cid)
-                    self.skills.append(skill)
-                    names = ["Skill:" + skill.name]
-                    status = "loaded" if cid in required else "assembled"
-                elif item.kind == "connector":
-                    client = clients.get(cid)
-                    if client is None:
-                        if resume:
-                            snapshots.append(_failed_snapshot(
-                                {**item.view, "digest": item.digest,
-                                 "components": item.components},
-                                "CAPABILITY_ASSEMBLY_FAILED",
-                                previous.get("calls", []) if previous else [],
-                                previous.get("tools", []) if previous else [],
-                            ))
-                            continue
-                        raise ReferenceError("CAPABILITY_ASSEMBLY_FAILED", "连接器未进入会话工具集")
-                    try:
-                        if client.is_stateful and not client.is_connected:
-                            await client.connect()
-                        discovered = await client.list_tools()
-                    except Exception:
-                        if resume:
-                            snapshots.append(_failed_snapshot(
-                                {**item.view, "digest": item.digest,
-                                 "components": item.components},
-                                "CAPABILITY_ASSEMBLY_FAILED",
-                                previous.get("calls", []) if previous else [],
-                                previous.get("tools", []) if previous else [],
-                            ))
-                            continue
-                        raise
-                    names = [tool.name for tool in discovered]
-                    if not names or len(names) != len(set(names)):
-                        raise ReferenceError(
-                            "CAPABILITY_ASSEMBLY_FAILED", "连接器未提供可用工具或名称冲突"
-                        )
-                    fresh = {tool.name for tool in discovered}
-                    tools = [tool for tool in tools if tool.name not in fresh]
-                    tools.extend(discovered)
-                snapshots.append({
-                    **item.view,
-                    "digest": item.digest,
-                    "components": item.components,
-                    "tools": names,
-                    "assembly": status,
-                    "calls": previous.get("calls", []) if previous else [],
-                })
-            for snap in snapshots:
-                if snap["kind"] == "plugin":
-                    snap["tools"] = [
-                        name
-                        for child in snapshots
-                        if child["capability_id"] in snap["components"]
-                        for name in child["tools"]
-                    ]
-            if len({tool.name for tool in tools}) != len(tools):
-                raise ReferenceError("CAPABILITY_ASSEMBLY_FAILED", "实例工具名称冲突")
-            agent.toolkit = Toolkit(
-                tools=tools,
-                skills_or_loaders=[*default_skills, *self.skills],
-                mcps=default_mcps,
-                tool_groups=agent.toolkit.tool_groups[1:],
-            )
-            await agent.toolkit.get_tool_schemas()
+            agent.toolkit, self.skills, snapshots = await assemble_referenced(
+                base_basic, directory=self.directory, skill_store=self.skill_store,
+                workspace=self.workspace, agent_id=self.agent_id, session_id=self.session,
+                selected=self.selected, fixed=self.fixed, resume=resume,
+                default_mcps=default_mcps, other_groups=agent.toolkit.tool_groups[1:])
             self.fixed = snapshots
             await record_monitor(
                 self.pending, self.bus, self.reply_id,
@@ -381,7 +276,8 @@ class CapabilityRoundMiddleware(MiddlewareBase):
 
 
 def build_capability_round_factory(
-    directory: ReferenceDirectory, *, db_path: Path, bus: MessageBus, spaces: Any
+    directory: ReferenceDirectory, skill_store: SkillStore, *,
+    db_path: Path, bus: MessageBus, spaces: Any
 ) -> Callable[..., Any]:
     """公开中间件工厂：每轮实例装配与观测，不修改共享工作区持久设置。"""
 
@@ -391,7 +287,8 @@ def build_capability_round_factory(
         if workspace is None:
             return []
         return [CapabilityRoundMiddleware(
-            directory=directory, account_id=user_id, db_path=db_path,
+            directory=directory, skill_store=skill_store,
+            account_id=user_id, db_path=db_path,
             session_id=session_id, agent_id=agent_id, workspace=workspace,
             bus=bus, spaces=spaces,
         )]

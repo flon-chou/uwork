@@ -115,6 +115,7 @@ MEMBER_ITEMS = [
     ("S-39", "agentscope.app.message_bus", "MessageBusKeys",
      ["session_events", "SESSION_REPLAY_MAX_LEN"]),
     ("S-40", "agentscope.app.workspace_manager", "IsolationPolicy", ["PER_SESSION"]),
+    ("S-41", "agentscope.workspace", "LocalWorkspace", ["list_skills"]),
 ]
 
 
@@ -138,6 +139,15 @@ def test_local_workspace_instructions_param():
     from agentscope.workspace import LocalWorkspace
 
     assert "instructions" in inspect.signature(LocalWorkspace.__init__).parameters
+
+
+def test_local_workspace_list_skills_signature():
+    """自持技能目录经覆写公开 list_skills 供官方装配（§3.2.1），签名须与官方一致。"""
+    from agentscope.workspace import LocalWorkspace
+
+    params = inspect.signature(LocalWorkspace.list_skills).parameters
+    assert params["agent_id"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert params["agent_id"].default is None
 
 
 ASSEMBLY_ITEMS = ["S-29:skill_paths", "S-30:default_mcps"]
@@ -169,8 +179,9 @@ def test_chat_model_base_has_parameters():
 
 def test_sentinel_registry_count():
     # 注册项＋独立哨兵测试（workspace_manager 隔离参数、LocalWorkspace instructions 参数、
-    # ChatModelBase.Parameters、N-01～N-09、ConfirmResult.rules、官方部分确认语义）
-    assert len(SYMBOL_ITEMS) + len(ASSEMBLY_ITEMS) + len(MEMBER_ITEMS) + 15 == 55
+    # LocalWorkspace list_skills 签名、ChatModelBase.Parameters、N-01～N-09、
+    # ConfirmResult.rules、官方部分确认语义）
+    assert len(SYMBOL_ITEMS) + len(ASSEMBLY_ITEMS) + len(MEMBER_ITEMS) + 16 == 57
 
 
 def walk_routes(routes):

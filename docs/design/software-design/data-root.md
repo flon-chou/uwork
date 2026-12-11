@@ -39,6 +39,7 @@
 │   ├── platform.db                        #   平台业务库（business_/system_ 表）
 │   ├── capabilities/                      #   自定义能力（账号私有）
 │   │   ├── skills/<capability_id>/ · connectors/ · plugins/
+│   ├── skills/<capability_id>-<artifact_sha256_12>/  #   自持技能目录：有效技能的只读物化（按内容寻址，可整目录删除后重建）
 │   ├── agents/<agent_id>/                 #   官方工作区（组件 basedir）
 │   ├── spaces/<space_id>/                 #   工作空间目录（默认空间落点）
 │   ├── memory/<space_id>/.reme/            #   本账号本设备按空间隔离的长期记忆
@@ -56,6 +57,7 @@
 └── tmp/                                   # 临时锁与安装 staging；活动/待恢复操作占用路径不可扫
 ```
 
+- 自持技能目录 `accounts/<key>/skills/` 是派生缓存：事实源为安装记录＋本机启停状态；安装实体 `capabilities/skills/` 对模型工具硬拒（§8.5），技能正文只经自持目录暴露。官方工作区技能分区 `agents/<agent_id>/skills/` 不再使用，由内核启动时清理。
 - 内核端口握手与单实例锁为进程临时文件，放 `tmp/`（重启即失效）。
 - 同机多账号：能力共享与私有边界见 §3.11。
 - 浏览器标签确认下载落 `cache/browser-downloads/`（2026-11-07 设计轮增补 US-CLI-68；cache/「可随时删」语义内，见 §11.10）。
@@ -73,10 +75,11 @@
 | `logs/`、`crash/` | — | 主进程+内核 | 启动 | 滚动/7 天 | 可 | 中（脱敏后仍含元数据） | 日志 ≤500MB、转储 ≤1GB【示例】 |
 | `accounts/<key>/platform.db` | 本文件 | 内核 | 首次登录 | 退出登录可选清除 | 删=本地业务数据丢失 | 高 | — |
 | `accounts/<key>/engine.db` | 官方组件 | 内核（经官方接口） | 首次会话 | 随账号数据 | 删=会话与官方记录丢失 | 高（会话正文） | — |
-| `accounts/<key>/agents/**` | 官方组件 | 内核 | 首个 Agent | 官方 ttl/清理 | 可 | 中 | — |
+| `accounts/<key>/agents/**` | 官方组件 | 内核 | 首个 Agent | 官方 ttl/清理；技能分区 `skills/` 启动清理（§3.2.1） | 可 | 中 | — |
 | `accounts/<key>/spaces/**` | 空间登记 | 内核 | 默认空间/绑定 | 空间永久删除时（§8.15） | 可 | 中 | — |
 | `accounts/<key>/memory/**` | 官方记忆组件 | 内核 | 首次记忆写入 | 随空间删除 | 删=该空间记忆丢失 | 高 | — |
 | `accounts/<key>/capabilities/**` | 安装记录 | 内核 | 自定义创建/导入 | 用户删除 | 可 | 中 | — |
+| `accounts/<key>/skills/**` | 安装记录＋启停状态（派生） | 内核 | 首次轮次对账 | 对账删除非有效条目；整目录可删后重建 | 可 | 中（技能正文明文） | 有效技能总大小 |
 | `cache/`、账号内明确标为缓存的内容（不含 raw/manifest/业务库） | — | 各使用方 | 按需 | 随时/水位淘汰 | 可（自动重建） | 低 | ≤1GB【示例】 |
 | `accounts/<key>/knowledge_bases/<kb_id>/raw/`、`manifest.json` | 原始文件与建库配置；官方记录经 engine.db 接口管理 | 内核 | 建库/导入 | 用户确认删库/清除本账号 | 不可当缓存删；清除将丢源文件 | 高 | 面板可视 |
 | `accounts/<key>/knowledge_bases/index/` | raw + 配置 + 官方记录派生 | 内核单例 | 建库/重建 | 停止全部 KB 句柄后重建/清除 | 可重建；不可并发扫活跃索引 | 高（内容派生） | 面板可视 |

@@ -32,6 +32,7 @@ from uwork_kernel.capability.references import (
     validate_parts,
 )
 from uwork_kernel.capability.round import CapabilityRoundMiddleware
+from uwork_kernel.capability.skill_store import SkillStore
 from uwork_kernel.platform.db import init_databases
 from uwork_kernel.session.store import ChatStore
 from uwork_kernel.turn.resources import MonitorResources, json_documents
@@ -505,6 +506,7 @@ def _round_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply_id: str) -
     dispatch.persist_session(cmid, "s-1", agent_id="a-1")
     mw = CapabilityRoundMiddleware(
         directory=directory,
+        skill_store=SkillStore(directory.assembly.account_dir / "skills", directory),
         account_id=account,
         db_path=db,
         session_id="s-1",
@@ -966,37 +968,81 @@ def test_resume_reconnect_failure_fail_closed_deny_reachable(
     assert cap["calls"][0]["executed"] is False
 
 
-def test_new_round_default_face_excludes_disabled_without_references(
+def test_default_face_filter_only_touches_disabled_connectors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """§3.19.3：无显式引用时默认面仍按本机启停过滤（官方种子复活副本不进本轮可发现面）。"""
-    import shutil
-
-    from agentscope.tool import Toolkit
+    """§3.19.3：默认面技能由自持目录决定，中间件只按名过滤停用连接器。"""
+    from agentscope.skill import Skill
 
     env = _round_env(tmp_path, monkeypatch, "r-1")
     directory = env["directory"]
-    install_dir = directory.assembly.data_root / "capabilities" / "skills" / "aaaaaaaaaaaa"
-    seeded = Path(env["ws"].workdir) / "skills" / "default" / "same"
-    seeded.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(install_dir, seeded, dirs_exist_ok=True)
-    from agentscope.skill import LocalSkillLoader
+    skill = Skill(name="same", description="定向", dir=str(tmp_path),
+                  markdown="正文", updated_at=0.0)
+    base = SimpleNamespace(skills_or_loaders=[skill], mcps=[MCPClient(
+        name="bbbbbbbbbbbb", is_stateful=False,
+        mcp_config=HttpMCPConfig(url="http://127.0.0.1:9/mcp"))])
 
-    seeded_skills = asyncio.run(LocalSkillLoader(str(seeded)).list_skills())
-    assert [s.name for s in seeded_skills] == ["same"]
+    assert directory.filter_default_mcps(base) is None  # 无停用连接器：不重建
 
-    def shell_with_defaults() -> Any:
-        shell = _AgentShell(env)
-        shell.toolkit = Toolkit(skills_or_loaders=seeded_skills)
-        return shell
+    directory.assembly.state.set_enabled("bbbbbbbbbbbb", False)
+    assert directory.filter_default_mcps(base) == []
 
-    # 无停用项：不重建 Toolkit（默认面不变）
-    shell = shell_with_defaults()
+
+def test_new_round_keeps_default_skills_untouched_without_references(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """无显式引用时中间件不改写默认面技能：可见性由自持目录有效集决定（§3.2.1）。"""
+    from agentscope.skill import Skill
+    from agentscope.tool import Toolkit
+
+    env = _round_env(tmp_path, monkeypatch, "r-1")
+    skill = Skill(name="same", description="定向", dir=str(tmp_path),
+                  markdown="正文", updated_at=0.0)
+    shell = _AgentShell(env)
+    shell.toolkit = Toolkit(skills_or_loaders=[skill])
+
     asyncio.run(env["mw"]._assemble(shell, resume=False))
-    assert shell.toolkit.tool_groups[0].skills_or_loaders == seeded_skills
 
-    # 停用后：新轮可发现面不含该项
-    directory.assembly.state.set_enabled("aaaaaaaaaaaa", False)
-    shell = shell_with_defaults()
-    asyncio.run(env["mw"]._assemble(shell, resume=False))
-    assert shell.toolkit.tool_groups[0].skills_or_loaders == []
+    assert shell.toolkit.tool_groups[0].skills_or_loaders == [skill]
+
+
+def test_referenced_skill_replaces_its_default_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """显式引用的技能以 cap_<能力ID> 唯一出现：同一物化条目的原名默认项被剔除。"""
+    from agentscope.tool import Toolkit
+
+    env = _round_env(tmp_path, monkeypatch, "r-1")
+    mw = env["mw"]
+    default = asyncio.run(mw.skill_store.list_skills())
+    assert [s.name for s in default] == ["same"]
+    shell = _AgentShell(env)
+    shell.toolkit = Toolkit(skills_or_loaders=default)
+    mw.reply_id = env["reply_id"]
+    mw.selected = [{"capability_id": "aaaaaaaaaaaa", "kind": "skill"}]
+
+    asyncio.run(mw._assemble(shell, resume=False))
+
+    assert [s.name for s in shell.toolkit.tool_groups[0].skills_or_loaders] == [
+        "cap_aaaaaaaaaaaa"]
+
+
+def test_resume_after_disable_records_failed_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """续接时能力已停用：不硬阻断轮次，但监控如实登记装配失败（§3.19.3 S-3）。"""
+    from agentscope.event import UserConfirmResultEvent
+
+    env = _round_env(tmp_path, monkeypatch, "r-1")
+    asyncio.run(_run_round(env))
+    env["directory"].assembly.state.set_enabled("aaaaaaaaaaaa", False)
+
+    asyncio.run(_consume(env["mw"].on_reply(
+        _AgentShell(env),
+        {"inputs": UserConfirmResultEvent(reply_id=env["mw"].reply_id, confirm_results=[])},
+        _empty_next,
+    )))
+
+    monitor = json.loads(env["store"].get(env["mw"].reply_id).monitor_json)
+    assert monitor["capabilities"][0]["assembly"] == "failed"
+    assert monitor["capabilities"][0]["error_code"] == "CAPABILITY_REFERENCE_UNAVAILABLE"

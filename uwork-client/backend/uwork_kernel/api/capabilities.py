@@ -1,4 +1,7 @@
-"""能力启停端点（§3.18：写本机状态表＋组织策略只读校验）；与安装/卸载共享账号级变更锁。"""
+"""能力启停端点（§3.18：写本机状态表＋组织策略只读校验）；与安装/卸载共享账号级变更锁。
+
+技能启停不做装配动作：下一轮按自持技能目录的有效集生效（§3.2.1）。
+"""
 
 from __future__ import annotations
 
@@ -35,7 +38,8 @@ def build_enable_disable_router(
         token = request.headers.get("x-uwork-cloud-token", "")
         # M2：账号级变更锁——安装/启停/卸载串行；锁内复核启用集合与安装实体后装配
         async with lock:
-            if enable and assembly.installed_capability(capability_id) is None:
+            found = assembly.installed_capability(capability_id)
+            if enable and found is None:
                 # US-CLI-37：启用失败给具体原因（缺安装实体；缺凭证不算未安装）
                 raise HTTPException(
                     status_code=404,
@@ -53,7 +57,9 @@ def build_enable_disable_router(
                     status_code=_STATUS_BY_CODE.get(exc.code, 422),
                     detail={"code": exc.code, "message": exc.message},
                 ) from exc
-            return await apply_enable_disable(runtime, capability_id, enable)
+            # 技能下一轮按自持目录有效集生效；连接器与插件变更触发连接器同步（§3.2.1/§3.2.2）
+            return await apply_enable_disable(
+                runtime, capability_id, enable, kind=found[0] if found else None)
 
     @router.post("/v1/capabilities/{capability_id}/enable")
     async def enable_capability(capability_id: str, request: Request) -> dict[str, object]:

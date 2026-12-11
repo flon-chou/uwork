@@ -1,0 +1,127 @@
+"""自持技能目录（§3.2.1）：有效集的只读物化，按内容寻址，不设清单。
+
+模型可见技能只由有效集决定：安装记录已安装 ∩ 实体可用 ∩ 本机启停 ∩ 组织策略
+（经 ``ReferenceDirectory`` 单点解析，候选项与显式引用共用同一结果）。磁盘上的任何
+残留都不参与判定——条目名＝能力 ID＋安装记录制品摘要前 12 位，安装实体一变路径即变，
+旧条目在同一次对账中删除。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import logging
+import os
+import shutil
+import uuid
+from pathlib import Path
+
+from agentscope.skill import LocalSkillLoader, Skill
+
+from uwork_kernel.capability.references import InstalledReference, ReferenceDirectory
+
+LOGGER = logging.getLogger("uwork_kernel.capability.skill_store")
+# 安装清单与版本留档不属于技能内容，不进物化条目
+_EXCLUDED_NAMES = ("uwork-install.json", "capability.json", ".uwork-versions")
+_DIGEST_PREFIX = 12
+
+
+@dataclasses.dataclass(frozen=True)
+class SkillEntry:
+    """一个有效技能：能力身份、模型可见运行名、物化路径与官方 ``Skill`` 实例。"""
+
+    capability_id: str
+    runtime_name: str
+    path: Path
+    skill: Skill
+
+
+class SkillStore:
+    """账号级技能目录（§1.3 ``accounts/<key>/skills/``），可整目录删除后重建。"""
+
+    def __init__(self, root: Path, directory: ReferenceDirectory) -> None:
+        self.root = root
+        self._directory = directory
+        self._lock = asyncio.Lock()
+
+    async def entries(self) -> list[SkillEntry]:
+        """本轮有效集（幂等对账后）。组织策略读取失败按装配失败处理（fail-closed）。"""
+        if not self._directory.assembly.installed_dirs("skill"):
+            # 无已安装技能：有效集必为空，不读取组织策略；仍需清掉遗留条目
+            wanted: dict[str, InstalledReference] = {}
+        else:
+            wanted = {
+                cid: ref
+                for cid, ref in (await self._directory.read()).items()
+                if ref.kind == "skill" and ref.view["selectable"]
+            }
+        async with self._lock:
+            paths = await asyncio.to_thread(self._reconcile, wanted)
+            loaded: list[list[Skill]] = list(await asyncio.gather(
+                *(LocalSkillLoader(str(path)).list_skills() for path in paths.values())))
+            skills: dict[str, Skill] = {}
+            for cid, found in zip(paths, loaded, strict=True):
+                if len(found) == 1:
+                    skills[cid] = found[0]
+                    continue
+                # 条目损坏：本轮跳过并删除，下一轮从安装实体重建
+                LOGGER.warning("技能正文不可读，删除条目待下轮重建：%s", cid)
+                await asyncio.to_thread(self._remove, paths[cid])
+        names = {cid: self._runtime_name(cid, skill, skills) for cid, skill in skills.items()}
+        return [
+            SkillEntry(cid, names[cid], paths[cid],
+                       dataclasses.replace(skill, name=names[cid]))
+            for cid, skill in sorted(skills.items())
+        ]
+
+    async def list_skills(self) -> list[Skill]:
+        """工作区 ``list_skills`` 的产品实现面（官方装配与官方路由共用同一入口）。"""
+        return [entry.skill for entry in await self.entries()]
+
+    @staticmethod
+    def _runtime_name(cid: str, skill: Skill, skills: dict[str, Skill]) -> str:
+        """唯一运行名（§3.19.3）：保留原名；原名在有效集内冲突或占用回退名时改用能力 ID。"""
+        reserved = {f"cap_{other}" for other in skills}
+        duplicated = sum(1 for other in skills.values() if other.name == skill.name) > 1
+        return f"cap_{cid}" if duplicated or skill.name in reserved else skill.name
+
+    def _reconcile(self, wanted: dict[str, InstalledReference]) -> dict[str, Path]:
+        """补缺失条目、删非有效条目；删除失败只留垃圾并记日志，不影响可见性。"""
+        self.root.mkdir(parents=True, exist_ok=True)
+        names = {self._entry_name(cid, ref): cid for cid, ref in wanted.items()}
+        for child in self.root.iterdir():
+            if child.name not in names:
+                self._remove(child)
+        paths: dict[str, Path] = {}
+        for name, cid in names.items():
+            target = self.root / name
+            if not target.is_dir():
+                try:
+                    self._materialize(wanted[cid].directory, target)
+                except OSError as exc:
+                    LOGGER.warning("技能物化失败，本轮跳过：%s（%s）", cid, exc)
+                    continue
+            paths[cid] = target
+        return paths
+
+    @staticmethod
+    def _entry_name(cid: str, ref: InstalledReference) -> str:
+        return f"{cid}-{ref.archive_sha256[:_DIGEST_PREFIX]}"
+
+    def _materialize(self, source: Path, target: Path) -> None:
+        staging = self.root / f".staging-{uuid.uuid4().hex}"
+        try:
+            shutil.copytree(source, staging, ignore=shutil.ignore_patterns(*_EXCLUDED_NAMES))
+            os.rename(staging, target)
+        except OSError:
+            self._remove(staging)
+            raise
+
+    def _remove(self, path: Path) -> None:
+        try:
+            if path.is_dir():
+                shutil.rmtree(path)
+            else:
+                path.unlink(missing_ok=True)
+        except OSError as exc:
+            LOGGER.warning("技能目录条目清理失败（该条目不进可见面）：%s（%s）", path.name, exc)

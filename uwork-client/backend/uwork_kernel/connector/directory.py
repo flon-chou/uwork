@@ -292,12 +292,11 @@ def load_specs(capability_dirs: Iterable[Path]) -> list[ConnectorSpec]:
 
 
 def existing_agent_ids(basedir: Path) -> list[str]:
-    """既有工作区（basedir/agents/<agent_id>/skills 在位；§1.3 账号内部根）。"""
+    """既有工作区（basedir/agents/<agent_id> 在位；§1.3 账号内部根）。"""
     root = basedir / "agents"
     if not root.is_dir():
         return []
-    return sorted(entry.name for entry in root.iterdir()
-                  if entry.is_dir() and (entry / "skills").is_dir())
+    return sorted(entry.name for entry in root.iterdir() if entry.is_dir())
 
 
 def declared_mcp_sessions(workdir: Path) -> dict[tuple[str, str], set[str]]:

@@ -8,6 +8,10 @@
 from __future__ import annotations
 
 INDIRECT: dict[str, tuple[str, str]] = {
+    "uwork_kernel.capability.round_assembly": (
+        "tests/capability/test_capability_references_monitor.py",
+        "本轮显式引用硬装配经 CapabilityRoundMiddleware._assemble 调用覆盖",
+    ),
     "uwork_kernel.assembly.connectors": (
         "tests/assembly/test_official_skeleton.py",
         "连接器预热/轮内降级装配经 build_app 装配覆盖",

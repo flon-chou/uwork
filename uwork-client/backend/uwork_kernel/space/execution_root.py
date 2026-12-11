@@ -13,15 +13,19 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
+import shutil
 import time
 from collections.abc import Awaitable, Callable
-from typing import Any, Final
+from pathlib import Path
+from typing import Any, Final, Protocol
 
 from agentscope.app.workspace_manager import (
     IsolationPolicy,
     LocalWorkspaceManager,
 )
+from agentscope.skill import Skill
 from agentscope.workspace import LocalWorkspace
 
 from uwork_kernel.platform.assembly_timing import mark_assembly
@@ -37,13 +41,45 @@ SPACE_WORKSPACE_INSTRUCTIONS: Final[str] = (
 )
 
 
+LOGGER = logging.getLogger("uwork_kernel.space.execution_root")
+
+
+class SkillSource(Protocol):
+    """自持技能目录的消费面（§3.2.1）：工作区只认这一接口，不认官方分区。"""
+
+    async def list_skills(self) -> list[Skill]: ...
+
+
+def purge_official_skill_partitions(basedir: str | Path) -> None:
+    """清理官方工作区的技能分区与种子（§3.2.1：机制已退役，残留不再被读取）。"""
+    agents = Path(basedir) / "agents"
+    if not agents.is_dir():
+        return
+    for agent in agents.iterdir():
+        skills = agent / "skills"
+        if not skills.is_dir():
+            continue
+        try:
+            shutil.rmtree(skills)
+        except OSError as exc:
+            LOGGER.warning("官方技能分区清理失败（残留不进可见面）：%s（%s）", agent.name, exc)
+
+
 class SpaceExecutionWorkspace(LocalWorkspace):
     """workdir＝执行根；内部状态根（data/skills/sessions/.mcp）留账号内部根。"""
 
-    def __init__(self, *, workdir: str, state_root: str, **kwargs: Any) -> None:
+    def __init__(self, *, workdir: str, state_root: str,
+                 skills: SkillSource | None = None, **kwargs: Any) -> None:
         self.state_root = os.path.abspath(state_root)
+        self._skill_source = skills
         kwargs.setdefault("instructions", SPACE_WORKSPACE_INSTRUCTIONS)
         super().__init__(workdir=workdir, **kwargs)
+
+    async def list_skills(self, *, agent_id: str | None = None) -> list[Skill]:
+        """技能只来自自持技能目录（§3.2.1）；官方种子与分区不再参与可见性。"""
+        if self._skill_source is None:
+            return []
+        return await self._skill_source.list_skills()
 
     def _state_path(self, derived: str) -> str:
         """把基类按 workdir 派生的路径映射到同一相对名下的状态根。"""
@@ -92,12 +128,14 @@ class ExecutionWorkspaceManager(LocalWorkspaceManager):
         basedir: str,
         *,
         resolve_execution_root: Callable[[str], str],
+        skills: SkillSource | None = None,
         run_active: Callable[[str], Awaitable[bool]] | None = None,
         **kwargs: Any,
     ) -> None:
         kwargs.setdefault("isolation", IsolationPolicy.PER_SESSION)
         super().__init__(basedir, **kwargs)
         self._resolve_execution_root = resolve_execution_root
+        self._skills = skills
         self._run_active = run_active
 
     def _workdir_for(self, agent_id: str, session_id: str) -> str:
@@ -161,7 +199,7 @@ class ExecutionWorkspaceManager(LocalWorkspaceManager):
                 workdir=workdir,
                 state_root=os.path.join(self._basedir, "agents", agent_id),
                 default_mcps=self._default_mcps,
-                skill_paths=self._skill_paths,
+                skills=self._skills,  # 不传 skill_paths：官方播种关闭（§3.2.1）
             )
             await workspace.initialize()
             self._cache[key] = (workspace, time.monotonic())

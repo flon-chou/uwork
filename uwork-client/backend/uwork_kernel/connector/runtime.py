@@ -64,6 +64,13 @@ def _client_copy(client: MCPClient) -> MCPClient:
     return MCPClient.model_validate(client.model_dump(mode="json"))
 
 
+class LiveSeedList[T](list[T]):
+    """活列表（§3.18 D11）：管理器对假值列表自建副本，空列表亦维持引用（新工作区取其当前内容）。"""
+
+    def __bool__(self) -> bool:
+        return True
+
+
 class ConnectorRuntime:
     """运行时连接器注入面（§3.2.2/§3.18 D11；下一轮生效）。
 

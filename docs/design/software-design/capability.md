@@ -29,55 +29,18 @@
 
 ## 3.2 Agent 如何读取（官方机制实证 + 唯一适配模块）
 
-### 3.2.1 技能：官方 `skill_paths`【实证】
+### 3.2.1 技能：产品自持技能目录
 
-`LocalWorkspaceManager(basedir, isolation, default_mcps, skill_paths, ttl)` 的 `skill_paths` 参数即官方「技能固定目录」机制：构造时把列表内目录的技能种子拷入工作区 `skills/.seed`，Agent 首次技能调用经分区装载整拷到 `skills/{agent_id}`（AgentScope 2.0.9：`app/workspace_manager/_local_workspace_manager.py:24-56`、`workspace/_local_workspace.py:164-281`；技能识别 `SKILL.md` frontmatter，`skill/_local_loader.py:16`）。2.0.12 已复核 `skill_paths`/`default_mcps` 形参面仍在，且官方把 `SKILL.md` 统一按 `utf-8-sig` 读、frontmatter 校验下沉到共享安装器；旧行号不得沿用为 2.0.12 行号（见 [research-kernel-upgrade-2.0.12-2026-11.md](../../reports/research-kernel-upgrade-2.0.12-2026-11.md)）。
+技能不经过官方 `skill_paths` 播种与每 agent 分区副本。官方 `.seed` 模板只增不减、公开面无安全移除组合（特征化测试 `tests/capability/test_seed_revocation_probe.py`），无法兑现「停用后不可见、不可调用」。产品自持账号级技能目录 `accounts/<key>/skills/<capability_id>-<artifact_sha256_12>/`（§1.3）：内容是安装实体的只读物化副本，按内容寻址，不设清单文件。安装实体 `capabilities/skills/<id>` 对模型工具是读黑名单硬拒区（§8.5），技能正文与附属文件只从自持目录暴露给模型。
 
-**装配输入**：先以本机启停真源（§3.11.1）、物理安装状态、授权状态与组织策略求交集，再按每个合格 `capability_id` 的**具体目录**构造输入。不得只传设备/账号两个全根后声称完成过滤；全根播种会把未启用能力一起复制。每轮使用固定快照，启停/授权撤销后经官方公开装配/移除 API 撤销工作区中既有播种副本与 Agent 副本，再于下一轮重建快照，不能只过滤下次输入而留旧副本可调用。装配输入不得仅内核启动快照（2026-12-02 D11）：安装/启用/停用/卸载须经官方公开 `add_skill`/`remove_skill`/`add_mcp`/移除 MCP 对既有工作区增量维护并兑现「下一轮生效」，启动 `skill_paths` 仅作新工作区播种面。**装配前校验口径（2026-12-08 启停真源改本机后修订）**：启用集由本机安装面派生（`business_capability_state` 只表达停用），「启用未安装」在装配面结构性不存在，故不再设 `build_or_raise` 整轮拒绝；未安装启用改由启停端点以 404 `CAPABILITY_NOT_INSTALLED` 拒（§3.18）。**账号级变更锁（R2 M2）**：账号运行时以单一 `asyncio.Lock` 串行安装/启停/卸载；各变更在锁内复核启用集合与安装实体后再装配，卸载按事前元数据强制撤销，避免「先检查后变更」竞态。
-
-**实现前验证（未核证，不是官方 API 承诺）**：锁定版本的 `skill_paths` 是否支持逐能力目录、公开 API 如何移除已播种/已装载副本、TTL 缓存如何驱逐，必须用双能力负例取证。若公开路径粒度不满足，暂停该装配方案并回评官方支持方式；不虚构函数名、不扫描后私改官方私有存储、不 fork。连接器同样仅按合格能力逐项构造官方配置；撤销权限立即阻止新的工具执行，既有副本的重建不延迟云端守卫。
-
-**`.seed` 播种撤销探针（2026-12-08 登记；实施阶段执行，结论决定停用隔离分支）**：
-
-- **探针对象**：停用某已装配能力后，**旧副本是否仍可发现/可调用**——覆盖真实会话工作区（每会话执行根工作区实例，非仅空 session 管理实例）、已装备分区（default 与各 `agent_id` 分区）、连接器 MCP 缓存与 `default_mcps`/`.mcp` 持久面，以及官方 `.seed` 播种模板（无公开移除面）的复活影响；同时核 `remove_skill`/`remove_mcp` 公开面的实际覆盖范围。
-- **方法**（钉版 2.0.12、隔离数据根与账号目录、不触碰用户库）：
-  1. 经官方 `LocalWorkspaceManager(skill_paths=[<能力目录>], default_mcps=…)` 建工作区并真实跑通一轮，使技能/连接器完成装备；记录逐分区 `list_skills()` 与 `list_tools()` 基线。
-  2. 按产品停用路径只用官方公开面撤销：`remove_skill(name, agent_id=…)` 逐分区；连接器经 `ConnectorRuntime` 移除 MCP（含 `default_mcps` 与 `.mcp`）；管理器 `close`/驱逐缓存。
-  3. 复测：①同一会话工作区实例逐分区 `list_skills()`/`list_tools()` 不含该项；②新建工作区实例（含新会话执行根）不复活；③新建分区（`agent_id`）不复活；④重建管理器（等同内核重启）后不复活；⑤真实一轮模型调用的工具 schema 不出现该能力、技能指令不注入（不可发现/不可调用）。
-- **判定与两分支**：
-  - **残留不可达**（①–⑤全部满足）→ 按现有官方公开面（`remove_skill`/`remove_mcp`＋新轮有效集）实施停用撤销；不改官方源码、不私删官方目录。
-  - **残留可达**（任一项仍可发现/可调用，含 `.seed` 无公开移除面导致的复活）→ **停设计门**：不实施绕过、不私删官方目录；在此之前产品不得宣称「停用即不可装配/不可调用」，候选隐藏与新轮不装配仍按本节生效，既有运行副本缺口如实登记。复现材料只留存过程产物，**不向上游（AgentScope）提交 issue**（2026-12-08 用户裁定）。
-- 两分支都不得以「先隐藏界面」代替隔离；探针结论与证据随实施报告归档。
-
-**钉版判定（2026-12-09 官方公开面穷举核证，结论＝分支 B「残留可达」，装配侧撤销不实施）**：
-
-技能面穷举（钉版 2.0.12 官方源码逐项核实，非命名推测）：
-
-| 公开面 | 位置 | 真实语义 |
-|---|---|---|
-| `WorkspaceBase.reset()` | `workspace/_base.py:540` | 基类为**空实现**（docstring 明写「The default implementation is a no-op」） |
-| `LocalWorkspace.reset()` | `workspace/_local_workspace.py:430` | 关闭并清空全部 MCP 实例与 `.mcp` 声明，删除 `skills/`（含 `.seed`）整棵树、`sessions/`、`data/`；**不重播种** `skill_paths`；**不清 `is_alive`**（同一实例再 `initialize()` 早退、不重播种）；执行根内其它文件不动 |
-| 管理器重建/驱逐 | `app/workspace_manager/_base.py`、`_local_workspace_manager.py` | 公开面只有 `get_workspace`/`close`/`close_all`/`assign_workspace_id`/`bind_storage`（`create_workspace` 已 deprecated）；**无** `rebuild_workspace`/`delete_workspace`/驱逐入口，TTL 淘汰是内部 `_pop_expired` |
-| `remove_skill(name, *, agent_id=None)` | `workspace/_local_workspace.py:972` | **只作用于该 agent 分区**：按分区 `.index` 的 agent-facing `skill_name`（可能带 `(n)` 后缀）删目录并更新该分区 `.index`；**不触及 `.seed`**；找不到只记警告。`agent_id=None` 是 default 分区（基类 docstring 的「searches every partition」与实现不符） |
-| 种子重建/关闭播种入口 | — | **不存在**。`skill_paths` 只在 `WorkspaceBase.__init__`/`LocalWorkspace.__init__`/`LocalWorkspaceManager.__init__` 构造期给定；`LocalWorkspace.initialize()` 按 SHA-256 增量播种（未调用基类 `_setup_skills`）；全量符号扫描（seed/reseed/rebuild/evict/refresh）无任何相关公开符号；`purge_agent(agent_id)` 只删分区不碰 `.seed`；`_skill_partition` 拒绝以 `.` 开头的 `agent_id`，故无法把 `.seed` 当分区操作 |
-| 技能身份去重 | `workspace/_local_workspace.py:389`（`_validate_and_hash_skill`） | 工作区层＝`raw.decode("utf-8-sig")` 后 `sha256(content_str.encode("utf-8")).hexdigest()`，用于播种、`add_skill`、`_reconcile_skills_dir` 去重——**与我方 `references.py` 的 `_skill_md_digest`/`disabled_skill_digests` 逐字节一致**。Toolkit 层另按 `skill.name` 去重（`tool/_toolkit.py:415`，后者覆盖） |
-
-因此公开面上唯一能清掉 `.seed` 的入口只有 `LocalWorkspace.reset()`，而它**不构成安全组合**：
-
-1. **连带删除 offload 面**：官方 `app/_service/_chat.py:1335` 以 `offloader=workspace` 构造 Agent（我方经官方 `create_app` 走同一路径），`offload_context`（`sessions/<sid>/context.jsonl`）、`offload_tool_result`（`sessions/<sid>/tool_result-<id>.txt`）、`offload_data_block`（`data/<sha256>.<ext>`，历史消息以 `workspace://` URL 引用）均活跃。内部状态根按 **agent** 共享（`ExecutionWorkspaceManager` → `basedir/agents/<agent_id>`），reset 会波及该 agent 的**全部会话**。
-2. **连带删除 `.mcp`**：该 agent 全部 (agent, session) 连接器声明丢失并回落 `default_mcps`。
-3. **时序脆弱**：`_EQUIP_PARTITION_SHIM`（`workspace/_base.py:145`）以「分区目录已存在即视为已装备、种子缺失时只建空目录」为语义；`reset()` 之后、重建之前任何一次 `list_skills`/`add_skill` 都会把分区**永久毒化为空**——被停用技能确实消失，但**有效技能也一并消失**（实测：种子已按有效集重建为 `[.index, probe-skill-b]`，三个分区 `list_skills()` 全为空）。
-
-实测（隔离数据根、只用公开面）：`reset()` → `close()` → 按有效集重建后，default/agent-1/**新分区 agent-2** 均为 `["probe-skill-b"]`，`.seed` 只含 `probe-skill-b`——**探针③④可转绿**；但不 reset 的对照组新分区仍为 `["probe-skill-a","probe-skill-b"]`。转绿的代价即上述三点，故判定为**无安全公开组合**，走分支 B。
-
-**连接器面（2026-12-09 补齐探针，结论与技能面不同）**：连接器**没有**与 `.seed` 等价的模板复活路径——持久面只有 `.mcp` 的逐 (agent_id, session_id) 声明（可枚举、可逐个 `remove_mcp`），`default_mcps` 只在构造期给定。实测：
-
-- 只过滤 `default_mcps` **不够**：已分叉 (agent, session) 的 `.mcp` 声明继续返回被停用连接器（残留可达）。
-- **完整公开组合成立**：过滤 `default_mcps` ＋ 对 `.mcp` 每个 (agent, session) 逐个 `remove_mcp` → 未分叉会话、已分叉会话、新会话、重建管理器后均不复活；清空声明且 `default_mcps=[]` 时含全新会话在内零复活。
-- `purge_session` 忘掉声明后回落 `default_mcps`：`default_mcps` 已过滤则干净，未过滤即复活。
-- **边界**：`remove_mcp` 在管理实例上生效**不跨实例**——共享同一 `.mcp` 的存活会话实例仍按内存 `_mcp_specs` 返回被撤销连接器，直到该实例被驱逐重建（实测：管理实例 `[conn-b]`、存活会话实例仍 `[conn-a, conn-b]`、驱逐重建后 `[conn-b]`）。该窗口由本轮 Toolkit 默认面过滤兜住（§3.19.3），**不是**装配侧撤销。
-
-特征化测试：`tests/capability/test_seed_revocation_probe.py`（技能面含 `reset()` 三项）、`tests/capability/test_mcp_revocation_probe.py`（连接器面五项）。官方若补上 `.seed` 公开移除面，`test_new_partition_revives_from_seed` 会失败，届时按新结论重走设计门。
+- **唯一有效集**：安装记录已安装 ∩ 实体可用 ∩ 本机启停真源（无行＝启用，§3.11.1）∩ 组织策略（§3.11）。候选项、默认面、显式引用共用同一解析结果，不得各算各的。已安装技能为空时不读取组织策略。
+- **可见性不变量**：模型可见技能只由有效集决定。磁盘上的任何残留（旧 `.seed`、旧分区、自持目录里的多余文件）都不参与判定；自持目录可整目录删除，下次对账重建。
+- **对账**：每轮工作区列举技能时幂等执行一次——补缺失或过期的条目（制品摘要变化即新条目）、删除不在有效集的条目；并发对账经目录自身锁串行。安装器对实体的切换是原子改名：切换窗口内物化失败则本轮跳过该技能并记日志，下一轮自动补齐；条目损坏（正文不可读）时删除并重建。组织策略读取失败按装配失败处理（fail-closed），与带显式引用的轮次一致。
+- **官方面**：不向 `LocalWorkspace` 传 `skill_paths`，播种自然关闭，`initialize()` 仍恢复 `.mcp`（连接器面不变）；产品覆写公开的 `list_skills()` 返回有效集。官方 `add_skill` / `add_skill_archive` / `remove_skill` 在产品中不使用，其分区写入不进入可见面；旧分区 `agents/<agent_id>/skills/` 由内核启动时清理。
+- **生命周期**：停用、卸载后下一轮不可见、不可调用，物化条目一并删除；升级后新摘要即新条目，旧内容不可能残留；重启、换账号无状态，按有效集重建。卸载不删启停状态行（§3.11.1），重装沿用上次显式选择。
+- **在途边界**：本轮技能正文是轮初快照，附属文件实时读取；其他会话下一轮对账删除条目后，在途轮读取该文件会失败；升级时在途轮读到新版本附属文件。
+- **运行名**：默认面保留 `SKILL.md` 声明的原始名；该名在有效集内不唯一、或恰为其他有效能力的回退名时，冲突各方统一改用 `cap_<capability_id>`；显式引用沿用 `cap_<capability_id>`。
+- **连接器面不变**：无 `.seed` 等价模板；过滤 `default_mcps` ＋ 逐 (agent, session) `remove_mcp` 为完整公开撤销组合，存活实例的内存窗口由本轮默认面按名过滤兜住。
 
 ### 3.2.2 连接器：自研适配模块（唯一、可替换）
 
@@ -451,8 +414,8 @@
 | GET | `/v1/capabilities` | 本地安装清单（`business_capability_install` 视图：id/版本/origin/status/引用）；响应行 `enabled` 取自本机状态表 `business_capability_state`（§2.7.2/§3.11.1），缺行按启用并幂等初始化，不依赖云端；行增 `display_name` 与 `summary`（C8，2026-12-04：读安装目录清单 display_name 缺失回退 capability_id；summary 优先清单值，技能回退 SKILL.md frontmatter description，插件/连接器留空；与安装记录互校，读盘失败不阻断列表） |
 | GET | `/v1/capabilities/{id}/detail` | **已安装详情（C7，2026-12-04）**：display_name/summary/version/origin/installed_at＋入口文件内容（固定入口文件、大小上限、truncated）＋连接器凭证键态（键名/描述/是否必填/是否已配置，零凭证值）＋插件组件清单；内容一律读本地安装目录（制品不可变 ⇒ 本地≡云端），不依赖云端可达；渲染层经 preload `capabilities.detail`→主进程 IPC `capabilities:detail` 消费（C9，沿用能力桥票据口径） |
 | POST | `/v1/capabilities/install` | 发起安装 `{capability_id, version}`：经云端制品端点下载→`InstallerGuard` 三防校验→固定目录落位→operation 先持久化（§3.3.1/§3.3.3 状态机） |
-| POST | `/v1/capabilities/{id}/uninstall` | 卸载（§3.9；界面二次确认；内核校验引用影响面并撤销装配副本；**不删除本机启停状态行**、不做云端偏好收敛，2026-12-08 裁定） |
-| POST | `/v1/capabilities/{id}/enable` · `/disable` | 启停：写本机状态表 `business_capability_state`（§3.11.1）＋组织策略只读校验（策略外启用仍拒 `CAPABILITY_POLICY_DENIED`）；装配变化下一轮生效（§3.2.1）；经官方公开面增量装配/撤销既有工作区副本兑现下一轮生效（D11，撤销边界见 §3.2.1 探针） |
+| POST | `/v1/capabilities/{id}/uninstall` | 卸载（§3.9；界面二次确认；内核校验引用影响面；**不删除本机启停状态行**、不做云端偏好收敛）；技能副本随下一轮自持目录对账删除（§3.2.1） |
+| POST | `/v1/capabilities/{id}/enable` · `/disable` | 启停：写本机状态表 `business_capability_state`（§3.11.1）＋组织策略只读校验（策略外启用仍拒 `CAPABILITY_POLICY_DENIED`）；技能下一轮按自持目录有效集生效，连接器经公开面增量注入/撤销（§3.2.1、§3.2.2） |
 | POST | `/v1/capabilities/custom` | 创建自定义能力 `{kind, payload, origin:'custom', confirmed, method:'form'|'import'}`（§3.12；**通用确认门禁**：任何 origin 未经 confirmed=true 不落盘，红线在内核层强制；编辑＝同 `capability_id` 再创建走更新语义新版本；删除影响面经 GET /v1/capabilities 的 references 视图；2026-11-23 T-b06 语义回写、2026-12-06 门禁升通用） |
 | POST | `/v1/capabilities/import/preview` | **导入预览（2026-12-06 生命周期整改）**：`{archive_path}` → `{kind, display_name, entries, authorization[]}`；消费内核 `parse_import_manifest` 纯函数（zip/目录同治），不落盘；必须先过 cache/ 白名单校验；authorization 逐项授权要素（连接器命令/args/URL/凭证键；技能名称/描述/入口与资源清单；插件组件绑定清单），零制品正文；渲染层经 preload `capabilities.importPreview`→主进程 IPC `capabilities:importPreview`（主进程仅传输暂存＋转发，零解析） |
 | GET | `/v1/capabilities/migration/scan` · POST `/v1/capabilities/migration/import` | 旧根只读扫描/导入（§1.8；origin=migration；范围红线负例在内核层强制） |
@@ -511,18 +474,16 @@
 
 ### 3.19.3 官方装配与执行证据
 
-- **技能**：经公开 `LocalSkillLoader.list_skills()` / `LocalWorkspace.list_skills()` 取得真实 `Skill` 与 Markdown，按能力 ID 关联，校验后装入该 Agent 实例的官方 Toolkit。显式引用在首次模型推理前实际读取正文，经公开中间件上下文面交给模型，记录「已加载」；只是列出名称/描述不算加载。只读加载不执行技能脚本，技能后续动作仍为普通工具调用。恢复原轮重用固定版本与加载证据，不能改用同名新内容。
+- **技能**：经自持技能目录物化后由产品覆写的 `LocalWorkspace.list_skills()` 返回真实 `Skill`（官方 `Skill` dataclass ＋ 公开 `LocalSkillLoader`），按能力 ID 关联，校验后装入该 Agent 实例的官方 Toolkit（§3.2.1）。
 - **插件**：复用 `PluginInstaller` 安装登记和 `plugin.json` 的 skills/connectors 组件声明、兼容版本与链接映射；组件实体仍从固定目录解析，不直接运行插件任意入口脚本。插件本体及所需组件分别通过安装、启停（本机状态表）、策略、凭证门；共享组件按 ID＋解析版本去重，并保留父插件引用边。零可装配组件、缺件或冲突必须可解释，不把插件误报成「未安装技能」。安装/卸载/启停的现有三类识别缺口须在同一能力域内补通；卸载插件不得删除组件的本机启停状态行。
 - **连接器**：复用唯一 `ConnectorDirectory` → 官方 MCPClient → `ConnectorRuntime` 凭证注入；以真实 `list_tools` 与本轮 Toolkit schema 验证装配结果，不以 `add_mcp` 返回或进程启动即宣称工具可用。保留 http 运行时头与 stdio 一次性 spawn-env，不另建凭证路径。连接/工具发现失败显式报告，不自动调用业务工具测试「已使用」。
 - **实例隔离**：每个官方 Agent 实例的能力输入固定为本轮快照；用户引用不修改工作区/会话/账号的持久启停设置。续接时按 `reply_id` 回读原快照；当前凭证撤销、组织禁用及安全硬拒仍即时阻止新执行。不能通过全局 `add/remove` 的临时来回切换实现本轮引用。装配快照应含版本/摘要及工具到能力的映射；正在运行的实体更新/卸载必须避免让快照悄悄指向新版本，无法保留原实体时明确失败。
-- **同名**：展示名不是身份。官方 Toolkit 对同名 Skill 有后者覆盖行为，产品必须在进入 Toolkit 前确定唯一运行名并保存 `capability_id → 运行名` 映射（Skill 为公开 dataclass，可按其字段构造实例副本，不改安装文件）；不得依赖目录扫描顺序选择。同一连接器使用能力 ID 作为 MCP 名，保留工具真实命名映射，不能只按末尾工具名归因。
+- **同名**：展示名不是身份。官方 Toolkit 对同名 Skill 有后者覆盖行为，产品在进入 Toolkit 前确定唯一运行名：默认面保留 `SKILL.md` 声明的原始名，该名在有效集内不唯一时冲突各方统一改用 `cap_<capability_id>`；显式引用沿用 `cap_<capability_id>`（Skill 为公开 dataclass，按其字段构造实例副本，不改安装文件）；不依赖目录扫描顺序。同一连接器使用能力 ID 作为 MCP 名，保留工具真实命名映射，不能只按末尾工具名归因。
 - **实际调用证据**：`TOOL_CALL_START` 是模型生成请求，不是执行；`TOOL_RESULT_START` 在拒绝/参数错误路径也存在，仍不能单独证明执行。内部工具以官方 `on_acting` 进入真实工具执行链的持久记录为准，结果结合同 `tool_call_id` 的 ToolResponse/ToolResultBlock；拒绝留为「已拒绝，未执行」。外部执行须匹配已提交调用和已校验回投，不能以请求到达冒充远端成功。
 - 技能「已加载」与工具「已调用」是不同事实；插件显示已使用组件及其真实调用，不生成虚假的插件函数调用。已装配未使用是合法终态。所有真实执行保持原审批、计费和路径策略；严禁通过直接 `Toolkit.call_tool` 绕过普通工具权限检查。
-- **全部能力路径使用同一有效集**：默认能力与显式引用都经过本机启停/安装/策略门，不能只重验引用项。新轮实例按有效集经公开 Toolkit/技能加载器构造实际可发现面，既有运行工作区不得保留可绕过停用的分区或 MCP。原 `workspaces()` 只枚举空 session 管理实例的撤销路径不能充当每会话工作区撤销；撤销是否覆盖种子、已装备分区和缓存以 §3.2.1 探针结论为准，不能以直接删官方私有目录补洞。下一轮停用隐藏与不可调用必须同时成立；当前在途快照沿用既定边界，凭证撤销/组织禁用仍即时阻止新调用。
-- **新轮默认面过滤（2026-12-09 已实施，边界如实）**：本轮中间件按本机状态表重建该轮 Toolkit 的默认组——技能按官方去重身份（`SKILL.md` 去 BOM 后 UTF-8 的 SHA-256）识别、连接器按 `MCPClient.name`（＝`capability_id`）识别，停用项不进本轮可发现面；无停用项时不重建 Toolkit。该过滤只作用于**本轮实例的可发现面**，不做装配侧撤销、不碰官方 `skills/.seed`、不私删官方目录：`.seed` 探针已判定残留可达，故**不得据此宣称「停用即不可装配/不可调用」**。
-- **过滤是当前唯一的隔离边界（2026-12-09 公开面穷举确认）**：官方 `app/_service/_toolkit.py:313/316` 把 `workspace.list_skills(agent_id)` 与 `workspace.list_mcps(agent_id, session_id)` 直接装进 basic 组，故 `.seed` 复活的分区副本**会**进入模型面，全靠本过滤拦下；装配侧撤销因公开面无安全组合而不实施（§3.2.1 钉版判定）。连接器面已有完整公开撤销组合（过滤 `default_mcps` ＋ 逐 (agent, session) `remove_mcp`），但存活会话实例的内存 `_mcp_specs` 不随 `.mcp` 更新，该窗口同样由本过滤兜住。
-- **过滤已知失效边界（代码核对，未单独实跑，须在实现评审复核）**：①技能在分区内可写（`_base.py:420` 注释「Skills are writable in place」），agent 就地改写分区副本的 `SKILL.md` 后摘要变化 → 按摘要识别失效；②`ReferenceDirectory.disabled_skill_digests()` 以安装实体目录算摘要，卸载后安装实体不在（`installed_capability` 返回 `None` 即 `continue`）→ 新分区从旧种子复活的副本无摘要可匹配，不被过滤。两条都只影响「本轮可发现面」，不改变装配侧判定。
-- **卸载后过滤身份丢失（2026-12-09 实跑核证，代号 B2）**：上条②已由探针实证。`references.py:284-296` 的 `disabled_skill_digests()` 对每个停用 ID 取 `installed_capability(cid)`，**卸载后安装实体不存在即 `continue`**，指纹集为空 → `filter_default_face` 返回 `None` → 本轮不重建 Toolkit。而官方 `skills/.seed` 独立于安装目录、只增不减（`LocalWorkspace.initialize()` 按 SHA-256 增量播种，不删除），卸载不清理种子 → **任何新出现或从未装备过的 `agent_id` 分区仍从种子整拷装备该技能**。实测（隔离数据根、只用公开面）：停用态下 `digests=1`、可发现面为空、`tool_schemas` 无 `Skill`；卸载后 `digests=0`、`action=未重建`、新分区 `list_skills()` 含该项、`tool_schemas` 出现 `Skill`、技能指令进入系统提示——**模型可见且可调用**。`on_acting` 的能力复核只覆盖 `self.fixed`（显式引用项），默认面不受其约束。**触发条件**：该技能曾在某个工作区实例 `initialize()` 时处于有效集（进过 `.seed`）。**反例**：从未进过 `.seed`（只经 `add_skill` 装进既有分区）的技能，卸载后新分区不复活。状态行按 §3.11.1 保留停用意图（`api/installer.py:313`），但该意图当前无法转化为过滤身份。特征化测试：`tests/capability/test_uninstall_revocation_probe.py`。
+- **全部能力路径使用同一有效集**：默认能力、显式引用与候选项共用同一解析结果（§3.2.1 唯一有效集：安装 ∩ 实体可用 ∩ 本机启停 ∩ 组织策略），不能只重验引用项。技能面已无分区副本，不存在装配侧撤销；连接器面按其公开撤销组合维护。下一轮停用隐藏与不可调用同时成立；当前在途快照沿用既定边界，凭证撤销/组织禁用仍即时阻止新调用。
+- **新轮默认面过滤只保留连接器**：技能不再按摘要过滤（可见性由自持目录有效集决定，§3.2.1）；连接器按 `MCPClient.name`（＝`capability_id`）过滤停用项，存活会话实例的内存 `_mcp_specs` 不随 `.mcp` 更新的窗口由该过滤兜住；无停用连接器时不重建 Toolkit。
+- **「停用后再卸载」已根治**：该场景曾因过滤身份取自安装实体而失效（卸载后实体消失、官方 `.seed` 仍装备该技能）。自持技能目录按有效集求值，卸载后该技能不进入任何 agent 的可发现面，旧 `.seed` 与旧分区不再被读取；特征化测试见 `tests/capability/test_skill_store.py`。
 - **能力自述**：优先消费官方已提供的技能名称/描述发现与 `Toolkit.get_tool_schemas()`，仅把已核实的能力 ID/显示名/插件组件关系投影为产品语义，不另造独立发现服务/能力表。默认能力也在有效面中，显式引用的 monitor 为空不表示未装配。已安装但未就绪、缺凭证须区分，不能声称可调用；插件是组件组合而非虚构函数。
 - **参数与观测边界**：官方负责工具参数修复、schema 校验、权限与执行。我方 `on_acting` 的能力归属、产物观测不得对全部工具原始 input 再做无保护严格解析而改变执行结果。安全校验在其所属边界继续失败即拒；非安全观测无法取得参数则不输出虚假证据、补 DEBUG 元数据，不能把观测失败升级为整轮失败。仅复用公开可得的规范化数据；公开面不足须在实施设计审核中明确，禁私有导入/二次修复器。
 

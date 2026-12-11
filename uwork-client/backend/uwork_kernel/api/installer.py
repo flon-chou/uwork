@@ -6,9 +6,9 @@ installer_core 触 P-1 单文件 400 行上限后按裁定拆出：端点层与�
 /v1/capabilities/operations（enable/disable 随 T-b04、migration 随 T-b09
 扩展本路由；custom 与 import/preview 端点按 P-1 先例拆至 custom_api，
 2026-12-06）。制品下载由客户端主进程编排入数据根
-cache/ 后交内核（§3.18 语义的实现分工）。2026-12-02 D11：安装成功即按本机
-启停状态增量装配；卸载前给出 references 影响面，卸载后撤销装配副本。
-安装路径统一走 ``PluginInstaller``（插件）与核心阶段机（技能/连接器），市场与
+cache/ 后交内核（§3.18 语义的实现分工）。技能面无装配与撤销动作（§3.2.1）：
+安装、卸载只改安装记录，技能下一轮按自持技能目录的有效集生效；连接器与插件变更
+触发连接器同步。安装路径统一走 ``PluginInstaller``（插件）与核心阶段机（技能/连接器），市场与
 自定义不分叉（§3.3.2）。C7（2026-12-04）：新增已安装详情端点，内容一律读本地
 安装目录，不依赖云端可达。
 """
@@ -27,7 +27,7 @@ from typing import NoReturn, cast
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from uwork_kernel.capability.assembly import RuntimeAssembly, skill_name_of
+from uwork_kernel.capability.assembly import RuntimeAssembly
 from uwork_kernel.capability.installed import (
     CAPABILITY_REFERENCE_UNAVAILABLE,
     installed_detail_view,
@@ -110,46 +110,6 @@ def _installed_row(installer: CapabilityInstaller, capability_id: str) -> sqlite
     return None if row is None else cast(sqlite3.Row, row)
 
 
-async def _removal_metadata(
-        installer: CapabilityInstaller, capability_id: str) -> dict[str, object]:
-    """M1：卸载前保存元数据（kind/目录/技能名；实体删除后据此强制撤销副本）。"""
-    row = next((item for item in list_installed_view(installer)
-                if str(item["capability_id"]) == capability_id), None)
-    if row is None:
-        raise InstallError(CAPABILITY_NOT_INSTALLED, f"能力未安装：{capability_id}")
-    directory = str(row["directory"])
-    kind = str(row["kind"])
-    skill_name = None
-    if kind == "skill" and Path(directory).is_dir():
-        skill_name = await skill_name_of(Path(directory))
-    return {"kind": kind, "directory": directory, "skill_name": skill_name}
-
-
-async def _revoke_removed(
-        runtime: RuntimeAssembly, capability_id: str,
-        metadata: dict[str, object]) -> dict[str, object]:
-    """M1：卸载后按元数据强制撤销；失败重试一次，仍失败如实上报（不静默成功）。"""
-
-    async def revoke() -> dict[str, object]:
-        return await runtime.apply_disabled(
-            capability_id,
-            kind=str(metadata["kind"]),
-            directory=str(metadata["directory"]),
-            skill_name=(str(metadata["skill_name"])
-                        if metadata["skill_name"] is not None else None),
-        )
-
-    try:
-        return await revoke()
-    except Exception:
-        try:
-            return await revoke()  # remove_skill 幂等：重试一次
-        except Exception as retry_error:
-            return {"revoked": [], "errors": [{
-                "capability_id": capability_id,
-                "message": f"卸载后撤销失败（已重试）：{retry_error}"}]}
-
-
 def build_installer_router(
     data_root: Path,
     *,
@@ -192,10 +152,6 @@ def build_installer_router(
                 status_code=422, detail={"message": f"账号运行时未就绪，scope={scope}"}
             )
         return installer
-
-    def _is_enabled(capability_id: str) -> bool:
-        # 无状态表（无账号上下文）＝未初始化＝已安装即启用（§3.11.1）
-        return True if state is None else state.is_enabled(capability_id)
 
     def _validated_archive(payload: InstallPayload) -> Path:
         # 制品路径白名单：仅数据根 cache/ 内（§1.4 cache 属性；防任意路径安装）
@@ -260,7 +216,9 @@ def build_installer_router(
     def list_capabilities(scope: str = "device") -> dict[str, object]:
         rows = list_installed_view(_installer(scope))
         for row in rows:
-            row["enabled"] = _is_enabled(str(row["capability_id"]))
+            # 无状态表（无账号上下文）＝未初始化＝已安装即启用（§3.11.1）
+            cid = str(row["capability_id"])
+            row["enabled"] = True if state is None else state.is_enabled(cid)
         return {"capabilities": rows}
 
     @router.post("/v1/capabilities/install")
@@ -280,10 +238,9 @@ def build_installer_router(
             # 首次安装默认启用：仅无行时幂等插入 enabled=1，不覆盖既有显式停用（§3.11.1）
             if state is not None:
                 state.initialize_many(list(installed.initialized_ids), source=INSTALL_DEFAULT)
-            # D11：安装成功即注入既有工作区（下一轮生效；失败逐项上报）
-            assembly: dict[str, object] = {}
-            if runtime is not None and _is_enabled(installed.capability_id):
-                assembly = await runtime.apply_enabled(installed.capability_id)
+            # 技能下一轮按自持目录有效集生效；连接器与插件变更触发连接器同步（§3.2.1/§3.2.2）
+            if runtime is not None and installed.kind != "skill":
+                await runtime.apply_connectors()
             return {
                 "install_id": installed.install_id,
                 "capability_id": installed.capability_id,
@@ -293,7 +250,6 @@ def build_installer_router(
                 "status": installed.status,
                 "directory": installed.directory,
                 "archive_sha256": installed.archive_sha256,
-                "assembly": assembly,
             }
 
     @router.post("/v1/capabilities/{capability_id}/uninstall")
@@ -302,21 +258,22 @@ def build_installer_router(
         async with lock:
             try:
                 impact = uninstall_impact_view(installer, capability_id)  # 卸载前校验影响面
-                # M1：卸载前保存元数据（实体删除后按元数据强制撤销已装配副本）
-                metadata = await _removal_metadata(installer, capability_id)
+                row = _installed_row(installer, capability_id)
+                if row is None:
+                    raise InstallError(CAPABILITY_NOT_INSTALLED, f"能力未安装：{capability_id}")
+                kind = str(row["kind"])
                 result = installer.uninstall(capability_id)
             except InstallError as exc:
                 _raise_install_error(exc)
-            assembly: dict[str, object] = {}
-            if runtime is not None:
-                assembly = await _revoke_removed(runtime, capability_id, metadata)
+            # 技能副本随下一轮自持目录对账删除（§3.2.1）；连接器与插件变更触发连接器同步
+            if runtime is not None and kind != "skill":
+                await runtime.apply_connectors()
             # 卸载不删本机启停状态行（§3.11.1：意图不可推断，重装沿用上次显式选择）
             return {
                 "install_id": result.install_id,
-                "capability_id": result.capability_id,
+                "capability_id": capability_id,
                 "status": result.status,
                 "impact": impact,
-                "assembly": assembly,
             }
 
     @router.get("/v1/capabilities/operations")

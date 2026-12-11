@@ -402,7 +402,7 @@ describe("执行链分段与折叠（七轮反馈）", () => {
         toolBlock("t1", "读取"),
         { type: "permission", id: "p1", tool_call_id: "t2", permission_request_id: "pr1",
           title: "执行命令", summary: "执行命令（已脱敏）", risk: "低", scope: "本次",
-          request_digest: "d", state: "allowed", expires_at: null },
+          request_digest: "d", state: "allowed" },
         { type: "ask", id: "k1", tool_call_id: "t3", state: "pending",
           questions: [{ question: "选哪个？", header: "方案", context: null, options: [], multi_select: false }] },
         { type: "text", id: "b3", markdown: "已办妥", stream_state: "done" },

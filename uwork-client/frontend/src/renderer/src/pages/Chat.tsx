@@ -8,7 +8,7 @@
 - 权限卡逐卡决定即独立 chat.resume（恒 HTTP 200，body.status 按认证/传输/权限/生命周期
   四域分流文案与动作）；「已派发」按本轮已成功提交的 permission_request_id 集合派生，
   失败回退只作用本次决定的请求；waiting_admission 重试复用同一组决定；
-- useRoundPolling 仅当前可见轮，权威 expires_at 回填权限块（计费展示已移除，2026-12-01）；
+- useRoundPolling 仅当前可见轮，轮读仅用于净执行时长与结束时间回填；
 - 不渲染「消耗明细」链接；LLM 回复无操作按钮（红线）。
 */
 
@@ -487,7 +487,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       : generating
         ? { tone: "running", label: "运行中", icon: <LoadingOutlined /> }
         : null;
-  // 轮次轮询（2026-12-01 整改轮：计费展示移除，仅保留权限到期回填；§12.2）。
+  // 轮次轮询（§12.2）：轮读仅用于净执行时长与结束时间回填。
   // 终态后若结束时间仍缺也要拉：轮询与 footer 的时间窗口必须重叠（W7）——
   // 内核 REPLY_END 先于封账，收口那一刻若还没拿到 terminal_at，只能靠继续读补齐。
   const needTerminalTime = isTerminalLifecycle(latestLifecycle)
@@ -512,18 +512,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       terminal_at: summary.terminal_at ?? null,
       monitor: summary.monitor ?? null,
     });
-    if (summary.expires_at === null) return;
-    chat.setMessages((prev) => prev.map((info) => {
-      if (info.message.reply_id !== summary.reply_id) return info;
-      const blocks = info.message.blocks.map((block) => (
-        block.type === "permission"
-          && (block.state === "pending" || block.state === "submitting")
-          && summary.expires_at !== null
-          ? { ...block, expires_at: summary.expires_at }
-          : block
-      ));
-      return { ...info, message: { ...info.message, blocks } };
-    }));
   };
   useRoundPolling({
     sessionId,

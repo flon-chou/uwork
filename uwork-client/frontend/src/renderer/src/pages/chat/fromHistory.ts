@@ -135,7 +135,6 @@ function toBlock(raw: SafeHistoryBlock): ChatBlock {
         scope: str(raw.scope),
         request_digest: str(raw.request_digest),
         state: str(raw.state) === "denied" ? "denied" : "pending",
-        expires_at: typeof raw.expires_at === "string" ? raw.expires_at : null,
       };
     case "ask": {
       // AskUser 问答块（五轮反馈）：questions 为 main 白名单子集，renderer 自持形状

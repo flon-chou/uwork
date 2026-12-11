@@ -2,8 +2,7 @@
 
 - 仅当前可见聊天轮轮询（enabled 由调用方按「该 reply 是可见最新轮＋未收口」给出）；
 - 旧 state_version 响应忽略；离线/失败不推断 completed/expired（§12.2）；
-- closed 后不再轮询；open/closing 按 next_poll_after_ms 调度，缺省用兜底间隔；
-- 权威 expires_at 经 onSummary 上抛，由调用方回填同 reply 的 PermissionBlock。
+- closed 后不再轮询；open/closing 按 next_poll_after_ms 调度，缺省用兜底间隔。
 */
 
 import { useEffect, useRef } from "react";
@@ -50,7 +49,6 @@ export function normalizeRoundSummary(replyId: string, body: Record<string, unkn
     precision_summary: precision === "final" || precision === "estimated" || precision === "mixed"
       ? precision
       : "unknown",
-    expires_at: typeof body.expires_at === "string" ? body.expires_at : null,
     next_poll_after_ms: typeof nextPoll === "number" ? nextPoll : null,
     worked_ms: typeof body.worked_ms === "number" ? body.worked_ms : 0,
     segment_started_at: typeof body.segment_started_at === "string" ? body.segment_started_at : null,

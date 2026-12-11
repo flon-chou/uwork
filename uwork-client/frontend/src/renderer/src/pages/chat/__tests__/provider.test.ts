@@ -39,7 +39,7 @@ describe("UWorkChatProvider", () => {
     const permission = (state: string) => ({
       type: "permission" as const, id: "p1", tool_call_id: "t1", permission_request_id: "p1",
       title: "读取文件", summary: "读取", risk: "低", scope: "本次",
-      request_digest: "d1", state, expires_at: null,
+      request_digest: "d1", state,
     });
     const settle = (resultState: string, blockState = "submitting") => applyMessageEnvelope({
       schema_version: 1, message_id: "r-1", reply_id: "r-1", role: "assistant" as const,

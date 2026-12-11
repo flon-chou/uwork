@@ -295,7 +295,7 @@ describe("执行链回执行行与链级头（五轮反馈；七轮分段）", (
     rerender(<HitlReceipt kind="permission" block={{
       type: "permission", id: "p1", tool_call_id: "t1", permission_request_id: "pr1",
       title: "执行命令", summary: "执行命令（已脱敏）", risk: "低", scope: "本次",
-      request_digest: "d", state: "allowed", expires_at: null,
+      request_digest: "d", state: "allowed",
     }} />);
     expect(screen.getByText("权限确认")).toBeInTheDocument();
     expect(screen.getByText(/已允许/)).toBeInTheDocument();

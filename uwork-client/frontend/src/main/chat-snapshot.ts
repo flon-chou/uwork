@@ -153,7 +153,6 @@ function permissionBlock(call: Record<string, unknown>, replyId: string): SafeBl
     scope: toolScope(name),
     request_digest: digest,
     state: "pending",
-    expires_at: null,
   };
 }
 

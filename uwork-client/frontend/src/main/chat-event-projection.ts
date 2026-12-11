@@ -376,7 +376,6 @@ export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): 
         // 官方 ToolCallState.asking 归一为 renderer 的 pending（与快照投影同口径；
         // 原样透传会让权限卡状态过滤永不命中，live 路径卡片不显示）
         state: "pending",
-        expires_at: null,
         // 「总是允许」规则通道：建议规则安全子集随卡下发；无规则不产字段（卡面维持两键）
         ...(call.suggestedRules.length > 0 ? { suggested_rules: call.suggestedRules } : {}),
       }));

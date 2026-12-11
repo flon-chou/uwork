@@ -80,7 +80,6 @@ export interface RoundSummary {
   effective_balance: string | number;
   effective_quota: string | number | null;
   precision_summary: "final" | "estimated" | "mixed" | "unknown";
-  expires_at: string | null;
   next_poll_after_ms: number | null;
   /** 净执行时长（五轮反馈，术语表 A.2.4）：挂起等待不计；running 段内附段起点供本地 tick。 */
   worked_ms?: number;

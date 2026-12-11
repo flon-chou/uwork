@@ -20,7 +20,7 @@ const tool = (state = "success", extra: Partial<{ result_summary: string }> = {}
 const permission = (state = "pending"): ChatBlock => ({
   type: "permission", id: `pm-${++seq}`, tool_call_id: `tc-${seq}`,
   permission_request_id: `pr-${seq}`, title: "执行命令", summary: "执行命令（已脱敏）",
-  risk: "低", scope: "本次", request_digest: "d", state, expires_at: null,
+  risk: "低", scope: "本次", request_digest: "d", state,
 });
 const ask = (state: "pending" | "answered" = "pending"): ChatBlock => ({
   type: "ask", id: `ak-${++seq}`, tool_call_id: `tc-${seq}`,

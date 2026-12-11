@@ -1,5 +1,5 @@
 // 权限卡（2026-12-06 权限契约整改）：同 reply 逐请求独立卡、两键（拒绝/允许一次）、
-// 单卡决定即独立提交（官方部分确认合法）、hard deny 只读、单卡防重复、到期仅供权威值。
+// 单卡决定即独立提交（官方部分确认合法）、hard deny 只读、单卡防重复。
 
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -18,7 +18,6 @@ function block(overrides: Partial<PermissionBlock> = {}): PermissionBlock {
     scope: "当前会话工作区",
     request_digest: "d1",
     state: "pending",
-    expires_at: null,
     ...overrides,
   };
 }
@@ -96,15 +95,13 @@ describe("PermissionCard", () => {
     expect(screen.getByText("决定已派发，等待执行确认…")).toBeInTheDocument();
   });
 
-  it("仅权威 expires_at 存在时显示到期；头部保留打断入口", () => {
+  it("头部不显示到期时间；打断入口保留", () => {
     const onInterrupt = vi.fn();
-    const { rerender } = render(<PermissionCard blocks={[block()]} onSubmit={vi.fn()} onInterrupt={onInterrupt} />);
+    render(<PermissionCard blocks={[block()]}
+      onSubmit={vi.fn()} onInterrupt={onInterrupt} />);
     expect(screen.queryByText(/到期/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "打断当前轮" }));
     expect(onInterrupt).toHaveBeenCalledTimes(1);
-    rerender(<PermissionCard blocks={[block({ expires_at: "2026-11-30T10:00:00Z" })]}
-      onSubmit={vi.fn()} onInterrupt={onInterrupt} />);
-    expect(screen.getByText(/到期/)).toBeInTheDocument();
   });
 
   it("首块为 hard deny 时空闲聚焦落到后续 pending 块的首个决策按钮（复审 P2-1）", () => {

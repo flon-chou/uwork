@@ -5,7 +5,7 @@
   hard deny（state=denied）只读展示「策略已拒绝」；
 - 单卡决定即独立 onSubmit（单元素 decisions）：官方部分确认合法（只拒多余 id），未提交的
   ASKING 由官方再挂起、其余卡保持可操作；单卡在途锁只防本卡重复点击；
-- 面板头部保留权威 expires_at（存在时）与「打断」入口；新请求集合到达不重置在途锁；
+- 面板头部保留「打断」入口；新请求集合到达不重置在途锁；
 - 输入中不抢焦点：仅空闲时聚焦首个决策按钮；原始工具名/长输入不出 renderer（安全摘要直用投影字段）。
 */
 
@@ -14,7 +14,6 @@ import { Button, Typography } from "antd";
 import { StopOutlined } from "@ant-design/icons";
 import type { PermissionBlock, SuggestedPermissionRule } from "./UWorkChatProvider";
 import type { PermissionDecisionInput } from "./model";
-import { parseTimestamp } from "../../format/datetime";
 
 /** 权限决定（内核 PermissionDecisionInput 同形；rules 仅「总是允许」携带，
  * 每项为官方 PermissionRule 四字段——内核直入 ConfirmResult.rules 不再造数）。 */
@@ -53,8 +52,6 @@ export function PermissionCard({ blocks, onSubmit, onInterrupt }: PermissionCard
     };
   }, [pending.length]);
 
-  const expiresAt = pending.find((block) => block.expires_at !== null)?.expires_at ?? null;
-
   const decide = (block: PermissionBlock, confirmed: boolean, rules?: SuggestedPermissionRule[]): void => {
     if (block.state !== "pending" || inFlight[block.tool_call_id] === true) return;
     setInFlight((prev) => ({ ...prev, [block.tool_call_id]: true }));
@@ -77,11 +74,6 @@ export function PermissionCard({ blocks, onSubmit, onInterrupt }: PermissionCard
     <section ref={rootRef} className="uw-permission-group" aria-label="权限确认" data-count={pending.length}>
       <div className="uw-permission-group-head">
         <Typography.Text strong>需要你的确认（{pending.length} 项工具请求）</Typography.Text>
-        {expiresAt !== null && (
-          <Typography.Text type="secondary" className="uw-permission-expire">
-            到期：{parseTimestamp(expiresAt)?.toLocaleTimeString()}
-          </Typography.Text>
-        )}
         {onInterrupt !== undefined && (
           <Button size="small" type="text" className="uw-permission-interrupt"
             icon={<StopOutlined />} aria-label="打断当前轮" onClick={onInterrupt}>

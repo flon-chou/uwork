@@ -228,7 +228,6 @@ describe("REQUIRE_USER_CONFIRM → chat_permission_request", () => {
       request_digest: digest,
       // 官方 asking 归一为 pending：与快照投影同口径，权限卡状态过滤依赖该值
       state: "pending",
-      expires_at: null,
     });
     const serialized = JSON.stringify(projected);
     expect(serialized).not.toContain("/workspace/公文.docx");

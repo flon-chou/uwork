@@ -1,5 +1,5 @@
-// useRoundPolling（保留项）：可见轮轮询、旧 state_version 丢弃、closed 停轮询、
-// 权威 expires_at 上抛；等版本重复响应不重复上抛（复审 P2-5）。
+// useRoundPolling（保留项）：可见轮轮询、旧 state_version 丢弃、closed 停轮询；
+// 等版本重复响应不重复上抛（复审 P2-5）。
 
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -96,17 +96,17 @@ describe("useRoundPolling 轮次契约", () => {
       reply_id: "r-1", status: "open", state_version: version, version_source: "cloud",
       observed_credits: "1.2", accrued_credits: "1.2", settled_credits: "0",
       platform_covered_credits: "0", effective_balance: "88", effective_quota: null,
-      precision_summary: "estimated", expires_at: "2026-11-30T10:00:00Z",
+      precision_summary: "estimated",
       next_poll_after_ms: 1000, ...overrides,
     },
   });
 
-  it("可见轮轮询并把权威 summary 上抛（expires_at 回填数据源）", async () => {
+  it("可见轮轮询并把权威 summary 上抛", async () => {
     const onSummary = vi.fn();
     harness({ onSummary, stub: (g) => { g.mockResolvedValue(cloudBody(1)); } });
     await act(async () => { await vi.advanceTimersByTimeAsync(10); });
     expect(onSummary).toHaveBeenCalledWith(expect.objectContaining({
-      reply_id: "r-1", state_version: 1, expires_at: "2026-11-30T10:00:00Z",
+      reply_id: "r-1", state_version: 1,
     }));
   });
 

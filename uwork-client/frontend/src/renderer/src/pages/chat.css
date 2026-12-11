@@ -481,10 +481,8 @@ html[data-uw-font-size="large"] .uw-app-dock {
   align-items: center;
   gap: var(--uw-space-2);
 }
-.uw-permission-group-head .uw-permission-expire {
-  margin-left: auto;
-}
 .uw-permission-interrupt {
+  margin-left: auto;
   color: var(--uw-text-secondary);
 }
 .uw-permission-cards {
@@ -492,9 +490,6 @@ html[data-uw-font-size="large"] .uw-app-dock {
   display: flex;
   flex-direction: column;
   gap: var(--uw-space-2);
-}
-.uw-permission-expire {
-  font-variant-numeric: tabular-nums;
 }
 .uw-permission-item {
   padding: var(--uw-space-2);

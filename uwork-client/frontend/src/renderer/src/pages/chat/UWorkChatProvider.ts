@@ -77,7 +77,6 @@ export interface PermissionBlock {
   scope: string;
   request_digest: string;
   state: string;
-  expires_at: string | null;
   /** 「总是允许」可选规则；无建议规则时缺省（快照/历史块不带）。 */
   suggested_rules?: SuggestedPermissionRule[];
 }
@@ -720,7 +719,6 @@ function mergeMessageEnvelope(message: ChatMessage, envelope: StreamEnvelope): C
         scope: typeof event.scope === "string" ? event.scope : "",
         request_digest: typeof event.request_digest === "string" ? event.request_digest : "",
         state: typeof event.state === "string" ? event.state : "pending",
-        expires_at: typeof event.expires_at === "string" ? event.expires_at : null,
         ...(suggestedRules.length > 0 ? { suggested_rules: suggestedRules } : {}),
       };
       if (index === -1) blocks.push(block);

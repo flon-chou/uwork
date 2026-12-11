@@ -34,7 +34,6 @@ export type RowBlock = {
   risk?: string;
   scope?: string;
   request_digest?: string;
-  expires_at?: string | null;
 };
 
 /** 工具终态闭集：真实结果证据；其余状态在轮终态后一律「结果未确认」。 */

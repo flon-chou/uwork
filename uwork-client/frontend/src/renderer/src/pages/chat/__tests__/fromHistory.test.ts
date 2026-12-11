@@ -18,7 +18,7 @@ const SAFE_MESSAGE = {
     {
       type: "permission", id: "t2", tool_call_id: "t2", permission_request_id: "p-2",
       title: "写入文件", summary: "写入文件（已脱敏）", risk: "写入本地文件",
-      scope: "当前会话工作区", request_digest: "digest-2", state: "pending", expires_at: null,
+      scope: "当前会话工作区", request_digest: "digest-2", state: "pending",
     },
     { type: "attachment", id: "attref_att-1", attachment_id: "att-1", name: "纪要.docx", size: 1024, mime: "docx", status: "attached" },
   ],

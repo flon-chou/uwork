@@ -117,14 +117,20 @@ describe("原始工具载荷隔离", () => {
     expect(String(again[0].summary)).not.toContain("/tmp/a.txt");
   });
 
-  it("TOOL_RESULT 文本增量不逐帧转发，END 随结果摘要发出正文（全量）", () => {
+  it("TOOL_RESULT 文本增量逐帧投影，END 仍发全量摘要", () => {
     const state = createProjectionState();
     expect(projectRendererEvent({
       type: "TOOL_RESULT_TEXT_DELTA", reply_id: "r1", tool_call_id: "t1", delta: "命令输出第一行\n",
-    }, state)).toEqual([]);
+    }, state)).toEqual([{
+      type: "CUSTOM:chat_tool_result_delta", name: "chat_tool_result_delta",
+      reply_id: "r1", tool_call_id: "t1", delta: "命令输出第一行\n",
+    }]);
     expect(projectRendererEvent({
       type: "TOOL_RESULT_TEXT_DELTA", reply_id: "r1", tool_call_id: "t1", delta: "第二行",
-    }, state)).toEqual([]);
+    }, state)).toEqual([{
+      type: "CUSTOM:chat_tool_result_delta", name: "chat_tool_result_delta",
+      reply_id: "r1", tool_call_id: "t1", delta: "第二行",
+    }]);
     const projected = projectRendererEvent({
       type: "TOOL_RESULT_END", reply_id: "r1", tool_call_id: "t1", state: "success",
     }, state);

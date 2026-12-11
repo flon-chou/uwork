@@ -360,6 +360,26 @@ describe("AskUser ask 块归并（五轮反馈）", () => {
     expect(message?.lifecycle).toBe("awaiting_external_result");
     expect(message?.blocks.some((block) => block.type === "ask")).toBe(false);
   });
+
+  it("工具结果增量逐帧拼接，END 全量摘要幂等覆盖", () => {
+    let state = applyStreamEnvelope(emptyStreamState(), envelope(1, {
+      type: "TOOL_CALL_START", reply_id: "r-1", tool_call_id: "t1", tool_call_name: "Read",
+    }));
+    state = applyStreamEnvelope(state, envelope(2, {
+      type: "CUSTOM:chat_tool_result_delta", reply_id: "r-1", tool_call_id: "t1", delta: "第一行",
+    }));
+    state = applyStreamEnvelope(state, envelope(3, {
+      type: "CUSTOM:chat_tool_result_delta", reply_id: "r-1", tool_call_id: "t1", delta: "第二行",
+    }));
+    const toolOf = (value: ReturnType<typeof applyStreamEnvelope>) =>
+      value.messages[0]?.message.blocks.find((block) => block.type === "tool");
+    expect(toolOf(state)).toMatchObject({ result_text: "第一行第二行" });
+    state = applyStreamEnvelope(state, envelope(4, {
+      type: "CUSTOM:chat_tool_result_summary", reply_id: "r-1", tool_call_id: "t1",
+      state: "success", summary: "完成", result_text: "第一行第二行",
+    }));
+    expect(toolOf(state)).toMatchObject({ state: "success", result_text: "第一行第二行" });
+  });
 });
 
 // ---------------------------------------------------------------------------

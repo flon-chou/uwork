@@ -642,6 +642,14 @@ function mergeMessageEnvelope(message: ChatMessage, envelope: StreamEnvelope): C
       });
       break;
     }
+    case "CUSTOM:chat_tool_result_delta": {
+      const toolCallId = typeof event.tool_call_id === "string" ? event.tool_call_id : "";
+      const index = blockIndexOf(blocks, (b) => b.type === "tool" && b.tool_call_id === toolCallId);
+      if (index === -1 || typeof event.delta !== "string") break;
+      const block = blocks[index] as ToolBlock;
+      patchBlock(index, { result_text: `${block.result_text ?? ""}${event.delta}` });
+      break;
+    }
     case "CUSTOM:chat_tool_result_summary": {
       const toolCallId = typeof event.tool_call_id === "string" ? event.tool_call_id : "";
       const index = blockIndexOf(blocks, (b) => b.type === "tool" && b.tool_call_id === toolCallId);

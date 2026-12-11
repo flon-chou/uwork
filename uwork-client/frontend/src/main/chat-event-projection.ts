@@ -3,8 +3,8 @@
 main IPC 出口唯一投影点：官方归一事件 → renderer 白名单安全事件。
 原始工具输入只留在本模块临时状态（toolInputs），仅用于生成 request_digest
 （与内核同规则）与脱敏摘要；TOOL_CALL_END 摘要发出后立即清除。
-raw REQUIRE_USER_CONFIRM / TOOL_CALL_DELTA / TOOL_RESULT_*_DELTA / 未知
-CUSTOM / error stack+cause 不进入 renderer。
+raw REQUIRE_USER_CONFIRM / TOOL_CALL_DELTA / TOOL_RESULT_DATA_DELTA / 未知
+CUSTOM / error stack+cause 不进入 renderer；工具结果文本增量逐帧投影（TOOL_RESULT_TEXT_DELTA）。
 */
 
 import { createHash } from "node:crypto";
@@ -308,13 +308,20 @@ export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): 
     if (entry !== undefined && typeof raw.delta === "string") entry.input += raw.delta;
     return [];
   }
-  if (type === "TOOL_RESULT_TEXT_DELTA" || type === "TOOL_RESULT_DATA_DELTA") {
-    // 结果正文全量累积（DATA_DELTA 为二进制 data/url，归一后无 delta，不累积）
+  if (type === "TOOL_RESULT_TEXT_DELTA") {
     const toolCallId = typeof raw.tool_call_id === "string" ? raw.tool_call_id : "";
-    if (toolCallId === "" || typeof raw.delta !== "string" || raw.delta === "") return [];
+    const delta = typeof raw.delta === "string" ? raw.delta : "";
+    if (toolCallId === "" || delta === "") return [];
+    // 结果正文全量累积留给结束事件的全量摘要；同时逐帧投影供显示层流式拼接
     const buffer = state.toolResults.get(toolCallId) ?? { text: "" };
-    buffer.text += raw.delta;
+    buffer.text += delta;
     state.toolResults.set(toolCallId, buffer);
+    return [customEvent("chat_tool_result_delta", {
+      reply_id: raw.reply_id, tool_call_id: toolCallId, delta,
+    })];
+  }
+  if (type === "TOOL_RESULT_DATA_DELTA") {
+    // 二进制 data/url 增量不投影（归一后无文本，不进显示层）
     return [];
   }
 

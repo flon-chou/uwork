@@ -1353,6 +1353,18 @@ html[data-uw-font-size="large"] .uw-app-dock {
   max-height: 320px;
   overflow-y: auto;
 }
+/* 单行组不整体限高：详情块自己限高内滚，行头不随内滚消失 */
+.uw-step-group.is-single .uw-step-rows {
+  max-height: none;
+  overflow: visible;
+}
+/* 多行组行区限高内滚时，展开行头贴顶常驻 */
+.uw-step-item[data-expanded] .uw-step-row {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--uw-bg-container);
+}
 .uw-step-item {
   min-width: 0;
 }

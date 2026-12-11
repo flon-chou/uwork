@@ -11,7 +11,7 @@
 - 不使用 Think/ThoughtChain；颜色/动效全部走 token（chat.css）。
 */
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ChatRound, RoundStep, RoundStepKind, ThinkingBlock } from "../UWorkChatProvider";
 import { rowOf, stepFailed, stepSettled } from "./stepRows";
 import type { RowBlock } from "./stepRows";
@@ -111,6 +111,41 @@ export function TurnHeader({
         </button>
       ) : (
         <span className="uw-chat-turn-status is-static">{body}</span>
+      ))}
+    </div>
+  );
+}
+
+/** 流式详情贴底跟随：内容增长时，用户未上翻（距底不超过 24px）则滚到底。 */
+export function useStreamFollow(
+  ref: React.RefObject<HTMLElement | null>, active: boolean, growthKey: string,
+): void {
+  const pinnedRef = useRef(true);
+  useEffect(() => {
+    const node = ref.current;
+    if (node === null) return undefined;
+    const onScroll = (): void => {
+      pinnedRef.current = node.scrollHeight - node.scrollTop - node.clientHeight <= 24;
+    };
+    node.addEventListener("scroll", onScroll, { passive: true });
+    return () => node.removeEventListener("scroll", onScroll);
+  }, [ref]);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!active || node === null || !pinnedRef.current) return;
+    node.scrollTop = node.scrollHeight;
+  }, [active, growthKey, ref]);
+}
+
+/** 步骤详情：正文走灰底代码块，末块流式增长时贴底跟随。 */
+function StepDetail({ texts, streaming }: { texts: string[]; streaming: boolean }) {
+  const lastRef = useRef<HTMLPreElement | null>(null);
+  useStreamFollow(lastRef, streaming, texts[texts.length - 1] ?? "");
+  return (
+    <div className="uw-step-detail">
+      {texts.map((text, index) => (
+        <pre key={index} ref={index === texts.length - 1 ? lastRef : undefined}
+          className="uw-step-code uw-tool-result-scroll">{text}</pre>
       ))}
     </div>
   );
@@ -250,8 +285,9 @@ export function ProcessGroup({
     if (step === null) return null;
     const expanded = isExpanded(row.key);
     const detail = rowOf(step, settled, waiting);
+    const streaming = !stepSettled(step) && !settled && !waiting;
     return (
-      <div key={row.key} className="uw-step-item" data-kind={step.kind}>
+      <div key={row.key} className="uw-step-item" data-kind={step.kind} data-expanded={expanded || undefined}>
         <button type="button" className="uw-step-row" aria-expanded={expanded}
           onClick={() => toggleRow(row.key)}>
           <span className={`uw-step-icon is-${detail.tone}`}>{detail.icon}</span>
@@ -264,11 +300,7 @@ export function ProcessGroup({
           )}
         </button>
         {expanded && detail.detail.length > 0 && (
-          <div className="uw-step-detail">
-            {detail.detail.map((text, detailIndex) => (
-              <pre key={`${row.key}_${detailIndex}`} className="uw-step-code uw-tool-result-scroll">{text}</pre>
-            ))}
-          </div>
+          <StepDetail texts={detail.detail} streaming={streaming} />
         )}
       </div>
     );

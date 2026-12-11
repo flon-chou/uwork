@@ -319,6 +319,16 @@ describe("执行链行区限高（五轮反馈；chat.css 契约）", () => {
   });
 });
 
+describe("执行链样式契约", () => {
+  const chatCss = () => readFileSync(`${process.cwd()}/src/renderer/src/pages/chat.css`, "utf8");
+
+  it("单行组不整体限高；展开行头 sticky 常驻", () => {
+    const css = chatCss();
+    expect(css).toMatch(/\.uw-step-group\.is-single \.uw-step-rows\s*\{[^}]*max-height:\s*none/s);
+    expect(css).toMatch(/\.uw-step-item\[data-expanded\] \.uw-step-row\s*\{[^}]*position:\s*sticky/s);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // 七轮反馈：链级折叠状态机、组级分段与计数、已决 HITL 回执、忙态末位状态行
 // ---------------------------------------------------------------------------

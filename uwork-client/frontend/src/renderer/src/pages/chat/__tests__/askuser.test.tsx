@@ -277,9 +277,9 @@ describe("执行链回执行行与链级头（五轮反馈；七轮分段）", (
   const roundOf = (steps: ChatRound["steps"]): ChatRound => ({
     key: "chain_1", steps, executed: 0, failed: 0, lastKind: "tool",
   });
-  const headerOf = (workedMs: number, running: boolean, segmentStartedAt: string | null = null) => (
+  const headerOf = (workedMs: number, running: boolean) => (
     <TurnHeader lifecycle={running ? "running" : "completed"} running={running} hasProcess
-      open={false} onToggle={() => {}} workedMs={workedMs} segmentStartedAt={segmentStartedAt} />
+      open={false} onToggle={() => {}} workedMs={workedMs} />
   );
 
   it("已决回执＝链内原位一等行（问答已回答／权限已允许），不归组、可展开问题与回答", () => {
@@ -368,5 +368,15 @@ describe("执行链回执行行与链级头（五轮反馈；七轮分段）", (
 
     rerender(headerOf(0, true));
     expect(screen.queryByText(/耗时/)).toBeNull();
+  });
+
+  it("忙态不调度任何计时器（运行中不显示计时）", () => {
+    const setInterval = vi.spyOn(window, "setInterval");
+    try {
+      render(headerOf(0, true));
+      expect(setInterval).not.toHaveBeenCalled();
+    } finally {
+      setInterval.mockRestore();
+    }
   });
 });

@@ -59,9 +59,8 @@ export interface AssistantExtras {
   lifecycle: string;
   /** 发送受理后 5 秒未开轮的可见阶段（裁定 7）。 */
   pendingStage?: "queued" | "preparing" | "thinking";
-  /** 净执行时长（五轮反馈）：轮读权威基线＋当前段起点（live tick 在 StepGroup 内合成）。 */
+  /** 净执行时长（轮读权威值；终态耗时展示用）。 */
   workedMs?: number;
-  segmentStartedAt?: string | null;
   /** 同 reply 本地终态时刻（§8.17.1）；非终态或未记录为 null，结束时间唯一来源。 */
   terminalAt?: string | null;
 }

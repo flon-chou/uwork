@@ -1288,7 +1288,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       ...(round !== undefined
         ? {
             workedMs: round.worked_ms,
-            segmentStartedAt: round.segment_started_at,
             terminalAt: round.terminal_at,
           }
         : {}),

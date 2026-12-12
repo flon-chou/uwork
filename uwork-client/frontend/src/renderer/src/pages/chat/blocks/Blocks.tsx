@@ -330,7 +330,6 @@ export function AssistantMessageView({ item, extras, attachmentActions }: {
         open={chainVisible}
         onToggle={() => setChainOpen((prev) => !prev)}
         workedMs={extras?.workedMs}
-        segmentStartedAt={extras?.segmentStartedAt ?? null}
       />
       {!running && !chainOpen && hasProcess && (
         <div className="uw-chat-chain-divider" aria-hidden="true" />

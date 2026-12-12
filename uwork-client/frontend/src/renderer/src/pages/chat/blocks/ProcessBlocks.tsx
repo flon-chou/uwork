@@ -17,7 +17,6 @@ import type { ChatRound, RoundStep, RoundStepKind, ThinkingBlock } from "../UWor
 import { rowOf, stepFailed, stepSettled } from "./stepRows";
 import type { ProcessRow, RowBlock } from "./stepRows";
 import { IconChevronDown, IconChevronRight } from "../../../components/ui/ChevronIcon";
-import { parseTimestamp } from "../../../format/datetime";
 
 /** 终态耗时文案（六轮反馈：秒级「N秒」/「M分S秒」；净执行口径不变）。 */
 export function durationTextOf(totalMs: number): string {
@@ -25,18 +24,6 @@ export function durationTextOf(totalMs: number): string {
   const minutes = Math.floor(totalMs / 60_000);
   const seconds = Math.floor((totalMs % 60_000) / 1000);
   return seconds === 0 ? `${minutes}分钟` : `${minutes}分${seconds}秒`;
-}
-
-export function useWorkedMs(workedMs: number, segmentStartedAt: string | null, running: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!running || segmentStartedAt === null || segmentStartedAt === "") return undefined;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000); // 运行中本地 1s tick（§5.3）
-    return () => window.clearInterval(timer);
-  }, [running, segmentStartedAt]);
-  const segmentMs = running && segmentStartedAt !== null && segmentStartedAt !== ""
-    ? Math.max(0, now - (parseTimestamp(segmentStartedAt)?.getTime() ?? now)) : 0;
-  return workedMs + (Number.isNaN(segmentMs) ? 0 : segmentMs);
 }
 
 /** 链级头状态词（终态闭集：已完成/已失败/已中断/已停止；其余终态中性收尾）。 */
@@ -79,20 +66,19 @@ export interface TurnHeaderProps {
   hasProcess: boolean;
   open: boolean;
   onToggle: () => void;
+  /** 净执行时长（轮读权威值；状态行只在终态在位）。 */
   workedMs?: number;
-  segmentStartedAt?: string | null;
 }
 
 /** 回合头：头像＋名称行常显；链级头仅终态在位（dot＋状态·耗时＋共享细箭头）。 */
 export function TurnHeader({
-  lifecycle, running, hasProcess, open, onToggle, workedMs = 0, segmentStartedAt = null,
+  lifecycle, running, hasProcess, open, onToggle, workedMs = 0,
 }: TurnHeaderProps) {
-  const totalWorkedMs = useWorkedMs(workedMs, segmentStartedAt, running);
   const status = chainStatusOf(lifecycle);
   const body = (
     <>
       <span className={`uw-chat-turn-dot is-${status.tone}`} aria-hidden="true" />
-      <span className="uw-chat-turn-status-text">{status.label} · 耗时 {durationTextOf(totalWorkedMs)}</span>
+      <span className="uw-chat-turn-status-text">{status.label} · 耗时 {durationTextOf(workedMs)}</span>
       {hasProcess && (
         <span className={`uw-chat-turn-toggle${open ? "" : " is-hidden"}`}>
           {open ? <IconChevronDown className="uw-step-chevron" /> : <IconChevronRight className="uw-step-chevron" />}

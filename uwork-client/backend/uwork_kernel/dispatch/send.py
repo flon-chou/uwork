@@ -23,7 +23,7 @@ from uwork_kernel.capability.references import (
     ReferenceError,
     validate_parts,
 )
-from uwork_kernel.dispatch.binding import complete_binding
+from uwork_kernel.dispatch.binding import complete_binding, instance_mismatch
 from uwork_kernel.dispatch.history import read_history
 from uwork_kernel.dispatch.orphan import DispatchOrphanReader
 from uwork_kernel.hitl.mode import apply_new_session_mode
@@ -239,18 +239,17 @@ class ChatSendService:
             )
             config = {**config, "credential_id": credential_id}
             prepared = self._spaces.prepare_session_binding(
-                payload.space_id, owner_key=workspace_id or record.owner_id
+                payload.space_id, owner_key=workspace_id or record.owner_id,
+                workspace_id=workspace_id or record.owner_id,
             )
             try:
-                session_id = await self._official.ensure_session(
-                    agent_id, config, workspace_id
-                )
+                session_id = await self._official.ensure_session(agent_id, config, workspace_id)
+                reason = await instance_mismatch(self._official, agent_id, session_id, workspace_id)
+                if reason is not None:
+                    raise SendPayloadInvalid(reason)
             except Exception:
                 self._spaces.discard_prepared(prepared)
                 raise
-            if not session_id:
-                self._spaces.discard_prepared(prepared)
-                raise SendPayloadInvalid("官方会话创建失败")
             record = self._store.persist_session(
                 record.client_message_id, session_id, agent_id=agent_id
             )

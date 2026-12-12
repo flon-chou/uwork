@@ -101,9 +101,9 @@ def seed_space(
         for session_id in session_ids:
             conn.execute(
                 "INSERT INTO business_space_session "
-                "(session_id, space_id, execution_root, device_id, created_at) "
-                "VALUES (?, ?, ?, 'device-1', '2026-11-29T00:00:00Z')",
-                (session_id, space_id, f"/official/{session_id}"),
+                "(session_id, workspace_id, space_id, execution_root, device_id, "
+                " created_at) VALUES (?, ?, ?, ?, 'device-1', '2026-11-29T00:00:00Z')",
+                (session_id, f"uwdraft_{session_id}", space_id, f"/official/{session_id}"),
             )
 
 

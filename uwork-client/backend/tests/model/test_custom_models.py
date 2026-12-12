@@ -10,6 +10,7 @@ import pytest
 
 from tests.support.schema import create_platform_schema
 from uwork_kernel.platform.db import init_databases
+from uwork_kernel.space.manager import SpaceWorkspaceManager
 
 
 def test_existing_db_without_custom_model_table_is_not_backfilled(
@@ -23,7 +24,8 @@ def test_existing_db_without_custom_model_table_is_not_backfilled(
         conn.execute("CREATE TABLE business_space (id TEXT PRIMARY KEY, icon TEXT, color TEXT)")
         conn.execute(
             "CREATE TABLE business_space_session ("
-            " session_id TEXT PRIMARY KEY, title_source TEXT NOT NULL DEFAULT 'temp')"
+            " session_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL,"
+            " title_source TEXT NOT NULL DEFAULT 'temp')"
         )
         # 结构保护面（§2.7.2）所需表齐备，本用例只判「不后补 business_custom_model」
         conn.execute(
@@ -588,6 +590,7 @@ def test_byok_send_round_creates_nonbillable_pending(
                     json={
                         "agent_id": agent_id,
                         "name": "BYOK 轮会话",
+                        "workspace_id": "uwdraft_byok-round",
                         "chat_model_config": {
                             "type": "uwork_byok_credential",
                             "credential_id": "cred-byok-round",
@@ -607,8 +610,17 @@ def test_byok_send_round_creates_nonbillable_pending(
                     },
                 )
                 assert device.status_code == 200, device.text
-                bound = client.post(f"/v1/sessions/{session_id}/bind", json={})
-                assert bound.status_code == 200, bound.text
+                spaces = SpaceWorkspaceManager(
+                    tmp_path / "data-root" / "accounts" / account
+                )
+                spaces.bind_prepared(
+                    session_id,
+                    spaces.prepare_session_binding(
+                        None,
+                        owner_key="uwdraft_byok-round",
+                        workspace_id="uwdraft_byok-round",
+                    ),
+                )
 
                 client_message_id = str(uuid.uuid4())
                 sent = client.post(

@@ -89,6 +89,10 @@ class RecordingOfficialClient:
                 "config": config,
             }
         )
+        self.sessions = [
+            {"id": "session-1", "agent_id": agent_id,
+             "config": {"workspace_id": workspace_id}}
+        ]
         return "session-1"
 
     async def list_sessions(self, agent_id: str) -> list[dict[str, Any]]:
@@ -159,7 +163,9 @@ class RecordingSpaces:
         self.outcomes = outcomes
         self.calls: list[tuple[str, str | None]] = []
 
-    def prepare_session_binding(self, space_id: str | None, *, owner_key: str) -> object:
+    def prepare_session_binding(
+        self, space_id: str | None, *, owner_key: str, workspace_id: str
+    ) -> object:
         return {"space_id": space_id or "space-default", "owner_key": owner_key}
 
     def bind_prepared(self, session_id: str, prepared: object) -> object:
@@ -172,9 +178,6 @@ class RecordingSpaces:
 
     def discard_prepared(self, prepared: object) -> None:
         return None
-
-    def bind_session(self, session_id: str, space_id: str | None = None) -> object:
-        return self.bind_prepared(session_id, {"space_id": space_id})
 
 
 class RecordingModelConfig:
@@ -351,7 +354,9 @@ async def test_space_preflight_failure_happens_before_official_session(
 ) -> None:
     """空间预检失败发生在官方会话创建前：结构上不产生孤儿会话（§8.6）。"""
     class FailingSpaces(RecordingSpaces):
-        def prepare_session_binding(self, space_id: str | None, *, owner_key: str) -> object:
+        def prepare_session_binding(
+            self, space_id: str | None, *, owner_key: str, workspace_id: str
+        ) -> object:
             raise RuntimeError("执行根不可用")
 
     official = RecordingOfficialClient()
@@ -764,6 +769,9 @@ async def test_reconcile_finds_history_and_draft_session_without_resend(tmp_path
         history_after_timeout=True,
         workspace_id=draft_workspace_id(ACCOUNT, "draft-1"),
     )
+    service = _service(tmp_path, official, RecordingSpaces([200, 200]))
+    await service.send(_command(owner_type="draft", owner_id="draft-1"))
+    # 模拟官方侧会话已被换名重建：对账须按工作区实例找回该会话
     official.sessions = [
         {
             "id": "recovered-session",
@@ -771,8 +779,6 @@ async def test_reconcile_finds_history_and_draft_session_without_resend(tmp_path
             "config": {"workspace_id": draft_workspace_id(ACCOUNT, "draft-1")},
         }
     ]
-    service = _service(tmp_path, official, RecordingSpaces([200, 200]))
-    await service.send(_command(owner_type="draft", owner_id="draft-1"))
     from uwork_kernel.platform.db import tx_db
 
     with tx_db(tmp_path / "platform.db") as conn:

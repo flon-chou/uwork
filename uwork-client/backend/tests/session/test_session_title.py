@@ -101,7 +101,10 @@ def _setup(
     init_databases(account_dir)
     spaces = SpaceWorkspaceManager(account_dir)
     space = spaces.create_space("标题空间")
-    spaces.bind_session(SESSION, space.id)
+    prepared = spaces.prepare_session_binding(
+        space.id, owner_key=f"uwdraft_{SESSION}", workspace_id=f"uwdraft_{SESSION}"
+    )
+    spaces.bind_prepared(SESSION, prepared)
     return account_dir, official or TitleOfficial(), spaces
 
 

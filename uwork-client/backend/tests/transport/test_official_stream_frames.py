@@ -132,7 +132,6 @@ def test_official_stream_fixture_matches_kernel(tmp_path, monkeypatch):
                 },
             })
             session_id = session.json()["session_id"]
-            c.post(f"/v1/sessions/{session_id}/bind", json={})
             triggered = c.post("/chat/", json={
                 "agent_id": agent_id, "session_id": session_id,
                 "input": probe._user_text("fixture"),

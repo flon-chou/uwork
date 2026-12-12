@@ -528,8 +528,13 @@ async def test_sidebar_aggregates_lists_spaces_bindings_and_block_reasons(
     account_dir = _account_dir(tmp_path)
     spaces = SpaceWorkspaceManager(account_dir)
     space = spaces.create_space("自定义空间")
-    spaces.bind_session(SESSION, space.id)
-    spaces.bind_session("session-2")
+    for session_id in (SESSION, "session-2"):
+        prepared = spaces.prepare_session_binding(
+            space.id if session_id == SESSION else None,
+            owner_key=f"uwdraft_{session_id}",
+            workspace_id=f"uwdraft_{session_id}",
+        )
+        spaces.bind_prepared(session_id, prepared)
     spaces.archive_session("session-2")
     _pending(tmp_path, "reply-1", billable=False, batch_state="no")
     _dispatching_edit(tmp_path, cmid=CMID2, owner_id="session-2")

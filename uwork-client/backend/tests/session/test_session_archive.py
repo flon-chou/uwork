@@ -10,10 +10,12 @@ import pytest
 import uwork_kernel.model.custom as custom_models
 from uwork_kernel.assembly.app import build_app
 from uwork_kernel.platform.identity import sign_ticket
+from uwork_kernel.space.manager import SpaceWorkspaceManager
 
 SECRET = b"session-archive-secret-0123456789ab"
 ACCOUNT = "qz4m2xk7ab3c"
 DEVICE_ID = "spacesdev0001"
+WORKSPACE_ID = "uwdraft_archive-task"
 
 
 async def test_session_archive_and_restore(
@@ -51,14 +53,22 @@ async def test_session_archive_and_restore(
             agent = await client.post("/agent/", json={"name": "archive-agent"})
             assert agent.status_code == 201, agent.text
             session = await client.post(
-                "/sessions/", json={"agent_id": agent.json()["agent_id"], "name": "任务"}
+                "/sessions/",
+                json={
+                    "agent_id": agent.json()["agent_id"],
+                    "name": "任务",
+                    "workspace_id": WORKSPACE_ID,
+                },
             )
             assert session.status_code == 201, session.text
             session_id = session.json()["session_id"]
-            bound = await client.post(
-                f"/v1/sessions/{session_id}/bind", json={"space_id": space_id}
+            spaces = SpaceWorkspaceManager(
+                tmp_path / "data-root" / "accounts" / ACCOUNT
             )
-            assert bound.status_code == 200, bound.text
+            prepared = spaces.prepare_session_binding(
+                space_id, owner_key=WORKSPACE_ID, workspace_id=WORKSPACE_ID
+            )
+            spaces.bind_prepared(session_id, prepared)
 
             archived = await client.post(f"/v1/sessions/{session_id}/archive")
             assert archived.status_code == 204, archived.text

@@ -31,6 +31,7 @@ CREATE UNIQUE INDEX uq_space_primary ON business_space_folder (space_id, device_
 
 CREATE TABLE business_space_session (
   session_id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,             -- 官方工作区实例身份（SessionConfig.workspace_id）；执行根按实例解析，团队内子 Agent 继承 Leader 的实例（§8.3）
   space_id TEXT NOT NULL REFERENCES business_space(id) ON DELETE CASCADE,
   execution_root TEXT NOT NULL,
   archived_at TEXT,                      -- 2026-11-07 设计轮增补（US-CLI-54，用户已确认）：归档软标记；置空即恢复
@@ -39,6 +40,7 @@ CREATE TABLE business_space_session (
     CHECK (title_source IN ('temp','auto','manual'))  -- 2026-12 会话运行时整改：temp=官方名仍占位（naming.auto=True，显示临时标题投影），auto=官方命名已落地，manual=用户手动改名
 );
 CREATE INDEX ix_space_session_space ON business_space_session (space_id);
+CREATE UNIQUE INDEX uq_space_session_workspace ON business_space_session (workspace_id);
 
 CREATE TABLE business_space_member (      -- P2 组织共享空间模型位
   space_id TEXT NOT NULL REFERENCES business_space(id) ON DELETE CASCADE,

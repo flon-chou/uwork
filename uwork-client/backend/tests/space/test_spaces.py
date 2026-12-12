@@ -23,6 +23,7 @@ import sqlite3
 import threading
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import httpx
 import pytest
@@ -31,6 +32,7 @@ from fastapi import FastAPI
 from tests.support import official_probe as probe
 from uwork_kernel.api.spaces import build_spaces_router
 from uwork_kernel.assembly.app import build_app
+from uwork_kernel.platform.db import init_databases
 from uwork_kernel.platform.device import register_locally
 from uwork_kernel.platform.errors import SPACE_SESSION_UNBOUND
 from uwork_kernel.platform.identity import sign_ticket
@@ -90,20 +92,49 @@ def _client(stack: SimpleNamespace, timeout: float = 30) -> httpx.Client:
     )
 
 
-def _official_session(client: httpx.Client, name: str) -> tuple[str, str]:
-    """官方会话创建（§8.6 消费形态：不带 cwd、不带 workspace_id）。
+def _product_workspace_id(name: str) -> str:
+    """产品工作区实例身份（§8.3）：测试内按会话名派生，保持可读且唯一。"""
+    return f"uwdraft_{name}"
 
-    返回 (agent_id, session_id)：列表端点按 agent_id 过滤（foundation 先例）。
+
+def _official_session(client: httpx.Client, name: str) -> tuple[str, str]:
+    """官方会话创建（§8.6 消费形态：不带 cwd），带产品工作区实例身份。
+
+    返回 (agent_id, session_id)；实例身份由 _product_workspace_id(name) 复原。
     """
     agent = client.post("/agent/", json={"name": f"agent-{name}"})
     assert agent.status_code == 201, agent.text
     agent_id = agent.json()["agent_id"]
     created = client.post(
         "/sessions/",
-        json={"agent_id": agent_id, "name": name},
+        json={
+            "agent_id": agent_id,
+            "name": name,
+            "workspace_id": _product_workspace_id(name),
+        },
     )
     assert created.status_code == 201, created.text
     return agent_id, created.json()["session_id"]
+
+
+def _bind_session(
+    stack: SimpleNamespace, name: str, session_id: str, space_id: str | None = None
+) -> dict[str, Any]:
+    """内核绑定路径（prepare_session_binding＋bind_prepared；先建后绑端点已删除）。"""
+    workspace_id = _product_workspace_id(name)
+    prepared = stack.manager.prepare_session_binding(
+        space_id, owner_key=workspace_id, workspace_id=workspace_id
+    )
+    binding = stack.manager.bind_prepared(session_id, prepared)
+    space = stack.manager.get_space(binding.space_id)
+    return {
+        "session_id": binding.session_id,
+        "space_id": binding.space_id,
+        "space_name": space.name,
+        "kind": space.kind,
+        "execution_root": binding.execution_root,
+        "device_id": binding.device_id,
+    }
 
 
 def _seed_primary_folder(
@@ -135,9 +166,7 @@ def test_a01_1_unspecified_space_falls_to_per_session_default(
     try:
         with _client(stack) as c:
             agent1_id, s1 = _official_session(c, "会话一")
-            first = c.post(f"/v1/sessions/{s1}/bind", json={})
-            assert first.status_code == 200, first.text
-            body = first.json()
+            body = _bind_session(stack, "会话一", s1)
             assert body["kind"] == "default"
             assert re.fullmatch(r"\d{12}-0", body["space_name"]), body["space_name"]
             root1 = Path(body["execution_root"])
@@ -146,9 +175,7 @@ def test_a01_1_unspecified_space_falls_to_per_session_default(
             assert body["device_id"] == DEVICE_ID
 
             _agent2_id, s2 = _official_session(c, "会话二")
-            second = c.post(f"/v1/sessions/{s2}/bind", json={})
-            assert second.status_code == 200, second.text
-            second_body = second.json()
+            second_body = _bind_session(stack, "会话二", s2)
             assert re.fullmatch(r"\d{12}-1", second_body["space_name"]), second_body["space_name"]
             assert second_body["space_id"] != body["space_id"]
 
@@ -165,11 +192,13 @@ def test_a01_1_unspecified_space_falls_to_per_session_default(
             (body["space_id"], "account", ACCOUNT, "default", s1, "active"),
             (second_body["space_id"], "account", ACCOUNT, "default", s2, "active"),
         ]
-        # 执行根解析＝持久化快照（§8.3）
-        assert stack.manager.resolve_execution_root(s1) == root1
-        assert stack.manager.resolve_execution_root(s2) == Path(
-            second_body["execution_root"]
-        )
+        # 执行根解析＝持久化快照（§8.3），按官方工作区实例取
+        assert stack.manager.resolve_execution_root(
+            _product_workspace_id("会话一")
+        ) == root1
+        assert stack.manager.resolve_execution_root(
+            _product_workspace_id("会话二")
+        ) == Path(second_body["execution_root"])
     finally:
         probe._stop_server(stack.server)
 
@@ -184,12 +213,8 @@ def test_sidebar_bindings_listing(
             _agent1_id, s1 = _official_session(c, "会话一")
             _agent2_id, s2 = _official_session(c, "会话二")
             space = stack.manager.create_space("公文整理")
-            default_bind = c.post(f"/v1/sessions/{s1}/bind", json={})
-            assert default_bind.status_code == 200, default_bind.text
-            custom_bind = c.post(
-                f"/v1/sessions/{s2}/bind", json={"space_id": space.id}
-            )
-            assert custom_bind.status_code == 200, custom_bind.text
+            _bind_session(stack, "会话一", s1)
+            _bind_session(stack, "会话二", s2, space.id)
 
             listed = c.get("/v1/sessions/bindings")
             assert listed.status_code == 200, listed.text
@@ -219,9 +244,8 @@ def test_spaces_projection_session_count(
             _agent1_id, s1 = _official_session(c, "会话一")
             _agent2_id, s2 = _official_session(c, "会话二")
             _agent3_id, s3 = _official_session(c, "会话三")
-            for sid in (s1, s2, s3):
-                bound = c.post(f"/v1/sessions/{sid}/bind", json={"space_id": multi.id})
-                assert bound.status_code == 200, bound.text
+            for name, sid in (("会话一", s1), ("会话二", s2), ("会话三", s3)):
+                _bind_session(stack, name, sid, multi.id)
             archived = c.post(f"/v1/sessions/{s3}/archive")
             assert archived.status_code == 204, archived.text
 
@@ -258,23 +282,23 @@ def test_a01_2_write_failure_explicit_then_idempotent_repair(
             lock.isolation_level = None
             lock.execute("BEGIN EXCLUSIVE")
             try:
-                failed = c.post(f"/v1/sessions/{session_id}/bind", json={})
-                assert failed.status_code == 503, failed.text  # 显式报错，不静默吞
-                assert "关联" in failed.json()["detail"]["message"]
+                with pytest.raises(sqlite3.OperationalError):  # 显式报错，不静默吞
+                    _bind_session(stack, "中断会话", session_id)
             finally:
                 lock.execute("ROLLBACK")
                 lock.close()
 
-            # 首红判据（§8.3）：补齐前无归属会话执行被拒
+            # 首红判据（§8.3）：补齐前无归属实例执行被拒
             with pytest.raises(SpaceError) as unbound:
-                stack.manager.resolve_execution_root(session_id)
+                stack.manager.resolve_execution_root(_product_workspace_id("中断会话"))
             assert unbound.value.code == SPACE_SESSION_UNBOUND
 
             # 幂等补齐：同参重试成功，执行根就绪
-            repaired = c.post(f"/v1/sessions/{session_id}/bind", json={})
-            assert repaired.status_code == 200, repaired.text
-            root = Path(repaired.json()["execution_root"])
-            assert stack.manager.resolve_execution_root(session_id) == root
+            repaired = _bind_session(stack, "中断会话", session_id)
+            root = Path(repaired["execution_root"])
+            assert stack.manager.resolve_execution_root(
+                _product_workspace_id("中断会话")
+            ) == root
 
         with sqlite3.connect(stack.platform_db) as conn:
             (default_count,) = conn.execute(
@@ -300,16 +324,12 @@ def test_a01_3_execution_root_unavailable_requests_rebind(
         folder_a.mkdir(parents=True)
         space = stack.manager.create_space("项目空间")
         _seed_primary_folder(stack, space.id, folder_a)
-        with _client(stack) as c:
-            bound = c.post(
-                f"/v1/sessions/{session_id}/bind", json={"space_id": space.id}
-            )
-            assert bound.status_code == 200, bound.text
-            assert Path(bound.json()["execution_root"]) == folder_a.resolve()
+        bound = _bind_session(stack, "根失效会话", session_id, space.id)
+        assert Path(bound["execution_root"]) == folder_a.resolve()
 
         shutil.rmtree(folder_a)  # 执行根失效（路径删除）
         with pytest.raises(SpaceError) as unavailable:
-            stack.manager.resolve_execution_root(session_id)
+            stack.manager.resolve_execution_root(_product_workspace_id("根失效会话"))
         assert unavailable.value.code == SPACE_EXECUTION_ROOT_UNAVAILABLE
         assert "重新绑定" in unavailable.value.message
         # 不静默切账号层目录：不回落数据根账号层 spaces/<id>（该路径未被创建）
@@ -332,22 +352,24 @@ def test_a01_4_primary_switch_snapshot_persists_across_restart(
     try:
         with _client(stack) as c:
             _agent1_id, s1 = _official_session(c, "S1")
-            bind1 = c.post(f"/v1/sessions/{s1}/bind", json={"space_id": space.id})
-            assert bind1.status_code == 200, bind1.text
-            assert Path(bind1.json()["execution_root"]) == folder_a.resolve()
+            bind1 = _bind_session(stack, "S1", s1, space.id)
+            assert Path(bind1["execution_root"]) == folder_a.resolve()
 
             # 切主 A→B（真实 set_primary API；T-a03 落地后弃 SQL 种行）
             folder_b_id = _seed_primary_folder(stack, space.id, folder_b, primary=False)
             stack.manager.set_primary(space.id, folder_b_id)
 
             _agent2_id, s2 = _official_session(c, "S2")
-            bind2 = c.post(f"/v1/sessions/{s2}/bind", json={"space_id": space.id})
-            assert bind2.status_code == 200, bind2.text
-            assert Path(bind2.json()["execution_root"]) == folder_b.resolve()
+            bind2 = _bind_session(stack, "S2", s2, space.id)
+            assert Path(bind2["execution_root"]) == folder_b.resolve()
 
-        # 切主只影响之后新建的会话：S1 恒用 A（不重读当前主文件夹）
-        assert stack.manager.resolve_execution_root(s1) == folder_a.resolve()
-        assert stack.manager.resolve_execution_root(s2) == folder_b.resolve()
+        # 切主只影响之后新建的实例：S1 恒用 A（不重读当前主文件夹）
+        assert stack.manager.resolve_execution_root(
+            _product_workspace_id("S1")
+        ) == folder_a.resolve()
+        assert stack.manager.resolve_execution_root(
+            _product_workspace_id("S2")
+        ) == folder_b.resolve()
     finally:
         probe._stop_server(stack.server)
 
@@ -359,20 +381,14 @@ def test_a01_4_primary_switch_snapshot_persists_across_restart(
         account_id=ACCOUNT,
     )
     server = probe._start_server(app)
-    try:
-        base = f"http://127.0.0.1:{probe._get_port(server)}"
-        with httpx.Client(
-            base_url=base, headers=stack.ticket, trust_env=False, timeout=30
-        ) as c:
-            again = c.post(f"/v1/sessions/{s1}/bind", json={"space_id": space.id})
-            assert again.status_code == 200, again.text
-            # 同空间幂等补齐不动旧快照：仍 A 而非当前主 B
-            assert Path(again.json()["execution_root"]) == folder_a.resolve()
-    finally:
-        probe._stop_server(server)
+    probe._stop_server(server)
     fresh = SpaceWorkspaceManager(stack.account_dir)
-    assert fresh.resolve_execution_root(s1) == folder_a.resolve()
-    assert fresh.resolve_execution_root(s2) == folder_b.resolve()
+    assert fresh.resolve_execution_root(
+        _product_workspace_id("S1")
+    ) == folder_a.resolve()
+    assert fresh.resolve_execution_root(
+        _product_workspace_id("S2")
+    ) == folder_b.resolve()
 
 
 # —— T-a02 空间 CRUD 与左侧两组数据面（US-CLI-11/16；§8.2/§8.6/§8.13）——
@@ -393,9 +409,7 @@ def test_a02_1_space_crud_endpoint_chain(
             assert space["name"] == "政务文档"  # 首尾空白归一
 
             _agent_id, s1 = _official_session(c, "会话一")
-            bound = c.post(f"/v1/sessions/{s1}/bind", json={})
-            assert bound.status_code == 200, bound.text
-            default_id = bound.json()["space_id"]
+            default_id = _bind_session(stack, "会话一", s1)["space_id"]
 
             listed = c.get("/v1/spaces")
             assert listed.status_code == 200, listed.text
@@ -478,9 +492,7 @@ def test_a02_3_active_space_limit_20(
             assert recreated.status_code == 200, recreated.text
             # 上限不拦按会话默认空间（自动落位，非用户显式创建）
             _agent_id, s1 = _official_session(c, "限额期会话")
-            bound = c.post(f"/v1/sessions/{s1}/bind", json={})
-            assert bound.status_code == 200, bound.text
-            assert bound.json()["kind"] == "default"
+            assert _bind_session(stack, "限额期会话", s1)["kind"] == "default"
     finally:
         probe._stop_server(stack.server)
 
@@ -502,9 +514,7 @@ def test_a02_4_recycle_bin_retired_default_space_archive_only(
 
         with _client(stack) as c:
             _agent_id, s1 = _official_session(c, "会话")
-            bound = c.post(f"/v1/sessions/{s1}/bind", json={})
-            assert bound.status_code == 200, bound.text
-            default_id = bound.json()["space_id"]
+            default_id = _bind_session(stack, "会话", s1)["space_id"]
 
             # 默认空间只可归档（§8.6 保留语义）；归档后列表默认过滤
             archived = c.patch(f"/v1/spaces/{default_id}", json={"archived": True})
@@ -813,9 +823,8 @@ def test_a03_4_unbind_blocked_by_execution_root_occupation(
             ).json()
 
             _agent_id, s1 = _official_session(c, "占用会话")
-            bound = c.post(f"/v1/sessions/{s1}/bind", json={"space_id": space_id})
-            assert bound.status_code == 200, bound.text
-            assert Path(bound.json()["execution_root"]) == folder_main.resolve()
+            bound = _bind_session(stack, "占用会话", s1, space_id)
+            assert Path(bound["execution_root"]) == folder_main.resolve()
 
             # 主文件夹解绑未先指定新主 → SPACE_PRIMARY_REQUIRED
             rejected_primary = c.delete(
@@ -841,7 +850,9 @@ def test_a03_4_unbind_blocked_by_execution_root_occupation(
             freed = c.delete(f"/v1/spaces/{space_id}/folders/{extra['id']}")
             assert freed.status_code == 200, freed.text
             assert folder_extra.is_dir()  # 磁盘文件保留（US-CLI-15）
-            assert stack.manager.resolve_execution_root(s1) == folder_main.resolve()
+            assert stack.manager.resolve_execution_root(
+                _product_workspace_id("占用会话")
+            ) == folder_main.resolve()
     finally:
         probe._stop_server(stack.server)
 
@@ -894,7 +905,8 @@ def test_a03_5_bv1_org_space_local_folder_execution(
         extra_credentials=[probe.ProbedCredential],
     )
     app.include_router(build_device_router())  # 设备登记通道（build_app 同面）
-    app.include_router(build_spaces_router(SpaceWorkspaceManager(account_dir)))
+    spaces_manager = SpaceWorkspaceManager(account_dir)
+    app.include_router(build_spaces_router(spaces_manager))
     server = probe._start_server(app)
     base = f"http://127.0.0.1:{probe._get_port(server)}"
     ticket = {"x-uwork-kernel-ticket": sign_ticket(SECRET, ACCOUNT)}
@@ -941,6 +953,7 @@ def test_a03_5_bv1_org_space_local_folder_execution(
                 json={
                     "agent_id": agent_id,
                     "name": "BV-1 会话",
+                    "workspace_id": _product_workspace_id("BV-1 会话"),
                     "chat_model_config": {
                         "type": "uwork_probe_credential",
                         "credential_id": cred.json()["credential_id"],
@@ -951,11 +964,13 @@ def test_a03_5_bv1_org_space_local_folder_execution(
             )
             assert session.status_code == 201, session.text
             session_id = session.json()["session_id"]
-            binding = c.post(
-                f"/v1/sessions/{session_id}/bind", json={"space_id": org_space_id}
+            prepared = spaces_manager.prepare_session_binding(
+                org_space_id,
+                owner_key=_product_workspace_id("BV-1 会话"),
+                workspace_id=_product_workspace_id("BV-1 会话"),
             )
-            assert binding.status_code == 200, binding.text
-            assert Path(binding.json()["execution_root"]) == local_folder.resolve()
+            binding = spaces_manager.bind_prepared(session_id, prepared)
+            assert Path(binding.execution_root) == local_folder.resolve()
 
             # 真实 chat 执行（仿真上游：模型→Read 工具→模型）
             chat = c.post(
@@ -1031,7 +1046,9 @@ def test_missing_device_identity_blocks_before_session_and_retry_recovers(
     (stack.data_root / "device.json").unlink()
 
     with pytest.raises(SpaceError, match="设备身份未登记"):
-        stack.manager.prepare_session_binding(None, owner_key="uwdraft_no_device")
+        stack.manager.prepare_session_binding(
+            None, owner_key="uwdraft_no_device", workspace_id="uwdraft_no_device"
+        )
     with sqlite3.connect(stack.platform_db) as conn:
         assert conn.execute("SELECT COUNT(*) FROM business_space").fetchone() == (0,)
         assert conn.execute(
@@ -1039,10 +1056,32 @@ def test_missing_device_identity_blocks_before_session_and_retry_recovers(
         ).fetchone() == (0,)
 
     register_locally(ACCOUNT, DEVICE_ID, "ab" * 32)
-    prepared = stack.manager.prepare_session_binding(None, owner_key="uwdraft_no_device")
+    prepared = stack.manager.prepare_session_binding(
+        None, owner_key="uwdraft_no_device", workspace_id="uwdraft_no_device"
+    )
     assert prepared.device_id == DEVICE_ID
     binding = stack.manager.bind_prepared("session-after-retry", prepared)
     assert binding.space_id == prepared.space_id
+
+
+def test_execution_root_resolves_by_workspace_instance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    account_dir = tmp_path / "accounts" / "acc"
+    account_dir.mkdir(parents=True)
+    monkeypatch.setenv("UWORK_DATA_ROOT", str(tmp_path / "data-root"))
+    init_databases(account_dir)
+    manager = SpaceWorkspaceManager(account_dir)
+    monkeypatch.setattr(manager, "_require_device_id", lambda: "device-1")
+    prepared = manager.prepare_session_binding(
+        None, owner_key="uwdraft_leader", workspace_id="uwdraft_leader"
+    )
+    manager.bind_prepared("session-leader", prepared)
+    assert manager.resolve_execution_root("uwdraft_leader") == Path(prepared.execution_root)
+    assert manager.resolve_execution_root("official-minted") is None
+    with pytest.raises(SpaceError) as excinfo:
+        manager.resolve_execution_root("uwdraft_missing")
+    assert excinfo.value.code == SPACE_SESSION_UNBOUND
 
 
 def test_prepare_session_binding_frontloads_and_reuses_default_space(
@@ -1050,9 +1089,13 @@ def test_prepare_session_binding_frontloads_and_reuses_default_space(
 ) -> None:
     """空间/执行根/默认空间在官方会话创建前完成；同 owner_key 重试不重复建空间。"""
     stack = _setup(tmp_path, monkeypatch)
-    first = stack.manager.prepare_session_binding(None, owner_key="uwdraft_pre_1")
+    first = stack.manager.prepare_session_binding(
+        None, owner_key="uwdraft_pre_1", workspace_id="uwdraft_pre_1"
+    )
     assert first.created_default is True
-    repeat = stack.manager.prepare_session_binding(None, owner_key="uwdraft_pre_1")
+    repeat = stack.manager.prepare_session_binding(
+        None, owner_key="uwdraft_pre_1", workspace_id="uwdraft_pre_1"
+    )
     assert repeat.space_id == first.space_id
     assert repeat.created_default is False
 

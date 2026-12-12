@@ -43,6 +43,7 @@ from fastapi.responses import StreamingResponse
 from tests.support import official_probe as probe
 from uwork_kernel.assembly.app import build_app
 from uwork_kernel.platform.identity import sign_ticket
+from uwork_kernel.space.manager import SpaceWorkspaceManager
 
 SECRET = b"t-a07-interrupt-secret-01234567"
 ACCOUNT = "qz4m2xk7ab3c"
@@ -235,6 +236,7 @@ async def test_interrupt_running_round_settles_and_allows_new_round(
                 json={
                     "agent_id": agent_id,
                     "name": "打断会话",
+                    "workspace_id": "uwdraft_interrupt-1",
                     "chat_model_config": {
                         "type": "openai_credential",
                         "credential_id": cred.json()["credential_id"],
@@ -245,8 +247,15 @@ async def test_interrupt_running_round_settles_and_allows_new_round(
             )
             assert session.status_code == 201, session.text
             session_id = session.json()["session_id"]
-            bind = await c.post(f"/v1/sessions/{session_id}/bind", json={})
-            assert bind.status_code == 200, bind.text
+            spaces = SpaceWorkspaceManager(account_dir)
+            spaces.bind_prepared(
+                session_id,
+                spaces.prepare_session_binding(
+                    None,
+                    owner_key="uwdraft_interrupt-1",
+                    workspace_id="uwdraft_interrupt-1",
+                ),
+            )
 
             # 单次幂等 send：REPLY_START 后计费中间件真实落 pending（running）
             cmid_one = "11111111-1111-4111-8111-111111111111"
@@ -405,6 +414,7 @@ async def test_kernel_interrupt_endpoint_returns_200_and_settles_once(
                 json={
                     "agent_id": agent_id,
                     "name": "内核打断会话",
+                    "workspace_id": "uwdraft_interrupt-2",
                     "chat_model_config": {
                         "type": "openai_credential",
                         "credential_id": cred.json()["credential_id"],
@@ -415,8 +425,15 @@ async def test_kernel_interrupt_endpoint_returns_200_and_settles_once(
             )
             assert session.status_code == 201, session.text
             session_id = session.json()["session_id"]
-            bind = await c.post(f"/v1/sessions/{session_id}/bind", json={})
-            assert bind.status_code == 200, bind.text
+            spaces = SpaceWorkspaceManager(account_dir)
+            spaces.bind_prepared(
+                session_id,
+                spaces.prepare_session_binding(
+                    None,
+                    owner_key="uwdraft_interrupt-2",
+                    workspace_id="uwdraft_interrupt-2",
+                ),
+            )
 
             cmid = "33333333-3333-4333-8333-333333333333"
             sent = await c.post(

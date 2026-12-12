@@ -116,18 +116,19 @@ class SpaceExecutionWorkspace(LocalWorkspace):
 
 
 class ExecutionWorkspaceManager(LocalWorkspaceManager):
-    """按会话执行根装配工作区（workdir＝execution_root）。
+    """按官方工作区实例的执行根装配工作区（workdir＝execution_root）。
 
-    ``resolve_execution_root(session_id)`` 由空间域提供（已冻结快照）；无绑定
-    会话抛 ``SPACE_SESSION_UNBOUND``（fail-closed，无归属不运行）。空
-    session_id 为能力管理面（技能/MCP 非执行用途）——workdir 落内部根。
+    ``resolve_execution_root(workspace_id)`` 由空间域提供（已冻结快照）；产品实例
+    无绑定抛 ``SPACE_SESSION_UNBOUND``（fail-closed，无归属不运行），非产品实例
+    返回 ``None`` 交官方默认工作区 ``agents/{agent_id}``。空 session_id 为能力
+    管理面（技能/MCP 非执行用途）——workdir 落内部根。
     """
 
     def __init__(
         self,
         basedir: str,
         *,
-        resolve_execution_root: Callable[[str], str],
+        resolve_execution_root: Callable[[str], str | None],
         skills: SkillSource | None = None,
         run_active: Callable[[str], Awaitable[bool]] | None = None,
         **kwargs: Any,
@@ -138,10 +139,12 @@ class ExecutionWorkspaceManager(LocalWorkspaceManager):
         self._skills = skills
         self._run_active = run_active
 
-    def _workdir_for(self, agent_id: str, session_id: str) -> str:
-        if session_id == "":
-            return os.path.join(self._basedir, "agents", agent_id)
-        return self._resolve_execution_root(session_id)
+    def _workdir_for(self, agent_id: str, session_id: str, workspace_id: str | None) -> str:
+        default_root = os.path.join(self._basedir, "agents", agent_id)
+        if session_id == "" or workspace_id is None:
+            return default_root
+        root = self._resolve_execution_root(workspace_id)
+        return default_root if root is None else root
 
     def _cache_key(self, workspace_id: str, workdir: str) -> str:
         # 官方 workspace_id 在旧数据里按 agent 共享；复合键防止不同执行根共用实例
@@ -162,7 +165,7 @@ class ExecutionWorkspaceManager(LocalWorkspaceManager):
                     user_id=user_id, agent_id=agent_id, session_id=session_id
                 )
             )
-        workdir = self._workdir_for(agent_id, session_id)
+        workdir = self._workdir_for(agent_id, session_id, workspace_id)
         if session_id and self._run_active is not None:
             try:
                 if await self._run_active(session_id):

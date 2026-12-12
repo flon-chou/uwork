@@ -32,7 +32,9 @@ def assert_local_schema(account_dir: Path) -> None:
             "PRAGMA table_info(business_space_session)")}
         tables = {str(r[0]) for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}
-    missing = ({"icon", "color"} - space_columns) | ({"title_source"} - session_columns)
+    missing = ({"icon", "color"} - space_columns) | (
+        {"title_source", "workspace_id"} - session_columns
+    )
     # 能力启停本机真源表（§3.11.1）：缺失即不兼容，不自动补表
     if "business_capability_state" not in tables:
         missing = missing | {"business_capability_state"}

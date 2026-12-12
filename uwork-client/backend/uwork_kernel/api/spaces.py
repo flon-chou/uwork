@@ -29,12 +29,6 @@ class CreateSpacePayload(BaseModel):
     folder: FolderPayload | None = None
 
 
-class BindSessionPayload(BaseModel):
-    """bind 请求体：space_id 省缺＝按会话默认空间（§8.6/D-09）。"""
-
-    space_id: str | None = None
-
-
 def _space_http(exc: Exception) -> HTTPException:
     if isinstance(exc, SpaceError):
         return error_to_http(
@@ -103,26 +97,5 @@ def build_spaces_router(
     def unarchive_session(session_id: str) -> Response:
         manager.unarchive_session(session_id)
         return Response(status_code=204)
-
-    @router.post("/v1/sessions/{session_id}/bind")
-    def bind_session(
-        session_id: str, payload: BindSessionPayload | None = None
-    ) -> dict[str, object]:
-        try:
-            binding = manager.bind_session(
-                session_id, payload.space_id if payload is not None else None
-            )
-            space = manager.get_space(binding.space_id)
-        except Exception as exc:
-            raise _space_http(exc) from exc
-        return {
-            "session_id": binding.session_id,
-            "space_id": binding.space_id,
-            "space_name": space.name,
-            "kind": space.kind,
-            "execution_root": binding.execution_root,
-            "device_id": binding.device_id,
-            "created_at": binding.created_at,
-        }
 
     return router

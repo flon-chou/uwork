@@ -234,8 +234,10 @@ def build_app(
     if account_id is not None and spaces_manager is not None:
         workspace_manager: Any = ExecutionWorkspaceManager(
             str(basedir),
-            resolve_execution_root=lambda session_id: str(
-                spaces_manager.resolve_execution_root(session_id)
+            resolve_execution_root=lambda workspace_id: (
+                None
+                if (root := spaces_manager.resolve_execution_root(workspace_id)) is None
+                else str(root)
             ),
             run_active=lambda session_id: message_bus.is_locked(
                 MessageBusKeys.session_lock(session_id)

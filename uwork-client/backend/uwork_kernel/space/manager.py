@@ -32,6 +32,9 @@ from uwork_kernel.space.folders import (
     SpaceFolderManager,
 )
 
+PRODUCT_WORKSPACE_PREFIX = "uwdraft_"
+"""产品自建工作区实例前缀；非此前缀的官方实例不走产品执行根（§8.3）。"""
+
 
 @dataclass(frozen=True)
 class SessionBinding:
@@ -49,6 +52,7 @@ class PreparedSessionBinding:
     """官方会话创建前的空间/执行根/设备预检快照（§8.6 构造参数化时序）。"""
 
     space_id: str
+    workspace_id: str
     execution_root: str
     device_id: str
     default_owner_key: str | None
@@ -83,12 +87,13 @@ class SpaceWorkspaceManager(SpaceFolderManager):
         return self.create_space(name, icon=icon, color=color, bind=bind)
 
     def prepare_session_binding(
-        self, space_id: str | None, *, owner_key: str
+        self, space_id: str | None, *, owner_key: str, workspace_id: str
     ) -> PreparedSessionBinding:
         """官方会话创建前完成空间/执行根/设备预检（§8.6；失败不留官方会话）。
 
         ``owner_key`` 为确定性 workspace_id（账号＋草稿标识）；未指定 space 时以
         其派生确定性默认空间 ID，重试可幂等找回，不重复建空间。
+        ``workspace_id`` 为官方工作区实例身份，落绑定行的执行根解析键（§8.3）。
         """
         device_id = self._require_device_id()
         created_default = False
@@ -115,6 +120,7 @@ class SpaceWorkspaceManager(SpaceFolderManager):
             root = self._resolve_root_for_bind(conn, target, device_id)
         return PreparedSessionBinding(
             space_id=target,
+            workspace_id=workspace_id,
             execution_root=str(root),
             device_id=device_id,
             default_owner_key=default_owner_key,
@@ -133,14 +139,15 @@ class SpaceWorkspaceManager(SpaceFolderManager):
             now = datetime.now(UTC).isoformat()
             conn.execute(
                 "INSERT INTO business_space_session"
-                " (session_id, space_id, execution_root, device_id, created_at)"
-                " VALUES (?, ?, ?, ?, ?)"
+                " (session_id, workspace_id, space_id, execution_root, device_id, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)"
                 " ON CONFLICT(session_id) DO UPDATE SET"
+                "  workspace_id=excluded.workspace_id,"
                 "  space_id=excluded.space_id,"
                 "  execution_root=excluded.execution_root,"
                 "  device_id=excluded.device_id",
-                (session_id, prepared.space_id, prepared.execution_root,
-                 prepared.device_id, now),
+                (session_id, prepared.workspace_id, prepared.space_id,
+                 prepared.execution_root, prepared.device_id, now),
             )
         return SessionBinding(
             session_id=session_id,
@@ -165,50 +172,6 @@ class SpaceWorkspaceManager(SpaceFolderManager):
                     " AND default_session_id=?",
                     (prepared.space_id, prepared.default_owner_key),
                 )
-
-    def bind_session(self, session_id: str, space_id: str | None = None) -> SessionBinding:
-        """会话关联空间：官方会话已建（§8.6 消费形态）后落业务关联。
-
-        - space_id=None → 按会话默认空间（D-09：每会话各自一个 kind=default）；
-        - 同空间重复绑定幂等返回既有快照（切主不影响已绑定会话，§8.3）；
-        - 空间与关联同一事务：写入失败零残留、可幂等补齐（a01-2 判据）。
-        """
-        device_id = self._require_device_id()
-        with tx_db(self._db_path) as conn:
-            existing = self._load_binding(conn, session_id)
-            if space_id is None:
-                if existing is not None and self._is_own_default(
-                    conn, existing.space_id, session_id
-                ):
-                    return existing  # 本会话默认空间幂等补齐
-                space = self._insert_space(
-                    conn, self._next_default_name(conn), "default", session_id
-                )
-                target = space.id
-            else:
-                self._load_space(conn, space_id)  # 校验空间存在且未删除
-                if existing is not None and existing.space_id == space_id:
-                    return existing  # 同空间幂等：不动旧快照
-                target = space_id
-            root = self._resolve_root_for_bind(conn, target, device_id)
-            now = datetime.now(UTC).isoformat()
-            conn.execute(
-                "INSERT INTO business_space_session"
-                " (session_id, space_id, execution_root, device_id, created_at)"
-                " VALUES (?, ?, ?, ?, ?)"
-                " ON CONFLICT(session_id) DO UPDATE SET"
-                "  space_id=excluded.space_id,"
-                "  execution_root=excluded.execution_root,"
-                "  device_id=excluded.device_id",
-                (session_id, target, str(root), device_id, now),
-            )
-            return SessionBinding(
-                session_id=session_id,
-                space_id=target,
-                execution_root=str(root),
-                device_id=device_id,
-                created_at=now,
-            )
 
     def list_bindings(self) -> list[dict[str, str]]:
         """会话→空间归属未归档清单（US-CLI-16 侧栏半边；§8.13 登记端点的数据面）。
@@ -249,22 +212,24 @@ class SpaceWorkspaceManager(SpaceFolderManager):
             for row in rows
         ]
 
-    def resolve_execution_root(self, session_id: str) -> Path:
-        """按已验证账号和 session_id 读取执行根快照（§8.3 恢复或执行会话）。
+    def resolve_execution_root(self, workspace_id: str) -> Path | None:
+        """按官方工作区实例读取执行根快照（§8.3）；非产品实例返回 None（交官方默认工作区）。
 
         不重新读取当前主文件夹；设备或根未就绪显式报错提示重新绑定。
         """
+        if not workspace_id.startswith(PRODUCT_WORKSPACE_PREFIX):
+            return None
         device_id = self._require_device_id()
         with connect_db(self._db_path) as conn:
             row = conn.execute(
                 "SELECT execution_root, device_id FROM business_space_session"
-                " WHERE session_id=?",
-                (session_id,),
+                " WHERE workspace_id=?",
+                (workspace_id,),
             ).fetchone()
         if row is None:
             raise SpaceError(
                 SPACE_SESSION_UNBOUND,
-                f"会话未建立空间关联：{session_id}（请先绑定空间再执行，§8.3）",
+                f"工作区实例未建立空间关联：{workspace_id}（§8.3）",
             )
         root_text, bound_device = str(row[0]), str(row[1])
         if bound_device != device_id:
@@ -326,34 +291,6 @@ class SpaceWorkspaceManager(SpaceFolderManager):
         except LookupError:
             return None
         return space.id, space.status
-
-    def _load_binding(
-        self, conn: sqlite3.Connection, session_id: str
-    ) -> SessionBinding | None:
-        row = conn.execute(
-            "SELECT session_id, space_id, execution_root, device_id, created_at"
-            " FROM business_space_session WHERE session_id=?",
-            (session_id,),
-        ).fetchone()
-        if row is None:
-            return None
-        return SessionBinding(
-            session_id=str(row[0]),
-            space_id=str(row[1]),
-            execution_root=str(row[2]),
-            device_id=str(row[3]),
-            created_at=str(row[4]),
-        )
-
-    def _is_own_default(self, conn: sqlite3.Connection, space_id: str, session_id: str) -> bool:
-        """判定空间是否为本会话的按会话默认空间（D-09 归属标记）。"""
-        row = conn.execute(
-            "SELECT kind, default_session_id FROM business_space WHERE id=?",
-            (space_id,),
-        ).fetchone()
-        if row is None:
-            return False
-        return str(row[0]) == "default" and row[1] == session_id
 
     def _resolve_root_for_bind(
         self, conn: sqlite3.Connection, space_id: str, device_id: str

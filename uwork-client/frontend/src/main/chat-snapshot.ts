@@ -2,7 +2,7 @@
 
 内核 snapshot/history 保持官方原始结构，本模块是它们进 renderer 前的唯一投影：
 - 工具输入摘要为截断披露（目标值/正文类参数截断）；权限请求摘要维持脱敏口径；
-  历史 tool_result 正文随块回传（字节上限，界面行点击展开）；绝对路径不进附件字段；
+  历史 tool_result 正文随块全文回传（零字节截断，界面行点击展开）；绝对路径不进附件字段；
 - ASKING 工具 → permission pending 块；tool_call/tool_result 按 id 合并成 tool 块；
 - 附件块以登记行为准（attref_<attachment_id> 块 ID 取 attachment_id，元数据取
   business_chat_attachment 白名单字段；引用行映射只作兜底）；
@@ -19,6 +19,7 @@ import {
   askQuestionsOf,
   maskedToolInputSummary,
   requestDigestOf,
+  toolResultSummary,
   toolResultTextOf,
   toolRisk,
   toolScope,
@@ -237,21 +238,13 @@ function toolBlockOf(
     state: callStateOf(call.state),
   };
   if (result !== null) {
-    // 结果状态＋正文（字节上限；历史展开与活流同一展示口径）
+    // 结果状态＋正文（零字节截断；历史展开与活流同一展示口径）
     block.state = typeof result.state === "string" ? result.state : block.state;
     block.result_summary = toolResultSummary(typeof result.state === "string" ? result.state : undefined);
     const resultText = toolResultTextOf(result.output);
     if (resultText !== "") block.result_text = resultText;
   }
   return block;
-}
-
-function toolResultSummary(state: string | undefined): string {
-  if (state === "success") return "工具执行成功（正文不投递）";
-  if (state === "error") return "工具执行失败（正文不投递）";
-  if (state === "denied") return "工具被拒绝执行";
-  if (state === "interrupted") return "工具执行被中断";
-  return "工具已返回结果（正文不投递）";
 }
 
 interface RawMessage {

@@ -1,5 +1,5 @@
 // 聊天窗口重设计 Task 10：快照/历史安全投影（计划 §12 Step1；设计 §5.4/§7.3）。
-// 红测核心：工具输入摘要为截断披露（原始 input 结构不过 IPC）、结果正文按字节上限回传；
+// 红测核心：工具输入摘要为截断披露（原始 input 结构不过 IPC）、结果正文全文回传（零字节截断）；
 // 权限请求摘要维持脱敏；附件元数据不带 real_path。
 
 import { describe, expect, it } from "vitest";
@@ -51,7 +51,7 @@ const RAW_SNAPSHOT = {
 };
 
 describe("snapshot 安全投影", () => {
-  it("snapshot 工具块：输入截断披露、结果正文按上限回传，原始 input 结构不投递", () => {
+  it("snapshot 工具块：输入截断披露、结果正文全文回传（零字节截断），原始 input 结构不投递", () => {
     const safe = projectSnapshotForRenderer({ ...RAW_SNAPSHOT });
 
     const serialized = JSON.stringify(safe);
@@ -62,6 +62,7 @@ describe("snapshot 安全投影", () => {
     expect(tool).toMatchObject({
       state: "success",
       summary: "读取文件 · /tmp/a",
+      result_summary: "工具执行成功",
       result_text: "SECRET BODY",
     });
   });

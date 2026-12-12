@@ -146,6 +146,13 @@ describe("原始工具载荷隔离", () => {
     expect(String(again[0].result_text)).toBe("");
   });
 
+  it("结果摘要只描述结果状态，不承诺正文是否投递（正文由 result_text 承载）", () => {
+    const projected = projectRendererEvent({
+      type: "TOOL_RESULT_END", reply_id: "r1", tool_call_id: "t1", state: "success",
+    }, createProjectionState());
+    expect(projected[0].summary).toBe("工具执行成功");
+  });
+
   it("AskUser 结果 END 携安全 answers 子集，任意 metadata 不外泄", () => {
     const [projected] = projectRendererEvent({
       type: "TOOL_RESULT_END", reply_id: "r1", tool_call_id: "t9", state: "success",

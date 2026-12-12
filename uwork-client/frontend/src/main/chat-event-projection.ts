@@ -148,15 +148,16 @@ export function toolResultTextOf(output: unknown): string {
   }).join("\n");
 }
 
-const TOOL_RESULT_SUMMARIES: Record<string, string> = {
-  success: "工具执行成功（正文不投递）",
-  error: "工具执行失败（正文不投递）",
-  denied: "工具被拒绝执行",
-  interrupted: "工具执行被中断",
-};
-
-function toolResultSummary(state: string | undefined): string {
-  return TOOL_RESULT_SUMMARIES[state ?? ""] ?? "工具已返回结果（正文不投递）";
+/** 工具结果摘要文案（活流投影与快照共用单一真源）。只描述结果状态，不承诺正文是否投递：
+ * 正文由 result_text 独立承载，没有正文时不出现该字段。 */
+export function toolResultSummary(state: string | undefined): string {
+  switch (state) {
+    case "success": return "工具执行成功";
+    case "error": return "工具执行失败";
+    case "denied": return "工具被拒绝执行";
+    case "interrupted": return "工具执行被中断";
+    default: return "工具已返回结果";
+  }
 }
 
 // —— 事件白名单 ——

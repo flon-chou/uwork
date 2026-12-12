@@ -13,7 +13,7 @@ const SAFE_MESSAGE = {
     {
       type: "tool", id: "t1", tool_call_id: "t1", title: "读取文件",
       summary: "读取文件（含目标参数 1 项，已脱敏）", state: "success",
-      result_summary: "工具执行成功（正文不投递）",
+      result_summary: "工具执行成功",
     },
     {
       type: "permission", id: "t2", tool_call_id: "t2", permission_request_id: "p-2",

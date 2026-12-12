@@ -53,7 +53,7 @@ export interface ToolBlock {
   summary: string;
   state: string;
   result_summary?: string;
-  /** 结果正文（2026-12-01 整改轮：字节上限内投递，行点击展开；权限卡不投递）。 */
+  /** 结果正文（零字节截断投递，行点击展开）。 */
   result_text?: string;
 }
 

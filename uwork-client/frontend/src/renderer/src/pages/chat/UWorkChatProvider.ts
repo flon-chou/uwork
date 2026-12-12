@@ -199,7 +199,7 @@ export interface ChatRound<B extends { type: string } = ChatBlock> {
   lastKind: RoundStepKind;
 }
 
-/** 渲染段：group＝过程组；hitl＝已决 HITL 回执（一等行，不归组不折叠）；text＝叙事正文；flat＝非过程块常显。 */
+/** 渲染段：group＝过程组；hitl＝已决 HITL 回执（一等行，不归组，随链级开合显隐）；text＝叙事正文；flat＝非过程块常显。 */
 export type RoundSegment<B extends { type: string } = ChatBlock> =
   | { kind: "group"; round: ChatRound<B> }
   | { kind: "hitl"; block: B }
@@ -269,7 +269,7 @@ export function deriveRounds<B extends { type: string; id?: string }>(blocks: B[
       continue;
     }
     if (block.type === "permission" || block.type === "ask") {
-      // 挂起卡在发送框槽（不进链）；已决回执原位成段（一等行，不归组不折叠）
+      // 挂起卡在发送框槽（不进链）；已决回执原位成段（一等行，不归组，随链级开合显隐）
       if (!isDecidedHitl(block)) continue;
       flushRun();
       segments.push({ kind: "hitl", block });

@@ -60,7 +60,7 @@ const toolBlock = (
 const permissionBlock = (id: string, title: string, summary: string): StubBlock => ({
   type: "permission", id, tool_call_id: id, permission_request_id: `perm-${id}`,
   title, summary, risk: "medium", scope: "workspace", request_digest: `digest-${id}`,
-  state: "pending", expires_at: null,
+  state: "pending",
 });
 // 种子消息时间：操作行时间戳走查用（固定值便于截图核对）
 const SEED_TIME = "2026-12-01T17:51:00";

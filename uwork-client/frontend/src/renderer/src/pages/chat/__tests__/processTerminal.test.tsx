@@ -14,7 +14,7 @@ const roundOf = (blocks: RowBlock[]): ChatRound<RowBlock> => ({
   key: `chain_${blocks[0]?.id ?? "x"}`,
   steps: blocks.map((block): RoundStep<RowBlock> => ({ kind: block.type === "thinking" ? "thinking" : "tool", block })),
   executed: blocks.filter((block) => ["success", "error", "interrupted"].includes(block.state ?? "")).length,
-  failed: blocks.filter((block) => block.state === "error").length,
+  failed: blocks.filter((block) => ["error", "denied"].includes(block.state ?? "")).length,
   lastKind: "tool",
 });
 

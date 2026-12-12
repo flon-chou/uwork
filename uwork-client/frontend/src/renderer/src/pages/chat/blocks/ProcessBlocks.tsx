@@ -11,7 +11,7 @@
 - 不使用 Think/ThoughtChain；颜色/动效全部走 token（chat.css）。
 */
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ChatRound, RoundStep, RoundStepKind, ThinkingBlock } from "../UWorkChatProvider";
 import { rowOf, stepFailed, stepSettled } from "./stepRows";
 import type { RowBlock } from "./stepRows";
@@ -116,35 +116,43 @@ export function TurnHeader({
   );
 }
 
-/** 流式详情贴底跟随：内容增长时，用户未上翻（距底不超过 24px）则滚到底。 */
-export function useStreamFollow(
-  ref: React.RefObject<HTMLElement | null>, active: boolean, growthKey: string,
-): void {
+/** 流式详情贴底跟随：内容增长时，用户未上翻（距底不超过 24px）则滚到底。
+ *
+ * 返回回调 ref：工具行详情从「仅摘要」变成「摘要＋正文」时滚动容器会迁移，监听须跟着
+ * 节点重挂；对象 ref 的身份不变，依赖它的 effect 不会重跑，监听会留在旧块上。
+ */
+export function useStreamFollow(active: boolean, growthKey: string): (node: HTMLElement | null) => void {
+  const [node, setNode] = useState<HTMLElement | null>(null);
   const pinnedRef = useRef(true);
+  const nodeRef = useRef<HTMLElement | null>(null);
+  const attach = useCallback((next: HTMLElement | null): void => {
+    if (next === nodeRef.current) return;
+    nodeRef.current = next;
+    pinnedRef.current = true; // 换了滚动容器：用户还没对它表达过意图，重新贴底
+    setNode(next);
+  }, []);
   useEffect(() => {
-    const node = ref.current;
     if (node === null) return undefined;
     const onScroll = (): void => {
       pinnedRef.current = node.scrollHeight - node.scrollTop - node.clientHeight <= 24;
     };
     node.addEventListener("scroll", onScroll, { passive: true });
     return () => node.removeEventListener("scroll", onScroll);
-  }, [ref]);
+  }, [node]);
   useLayoutEffect(() => {
-    const node = ref.current;
     if (!active || node === null || !pinnedRef.current) return;
     node.scrollTop = node.scrollHeight;
-  }, [active, growthKey, ref]);
+  }, [active, growthKey, node]);
+  return attach;
 }
 
 /** 步骤详情：正文走灰底代码块，末块流式增长时贴底跟随。 */
 function StepDetail({ texts, streaming }: { texts: string[]; streaming: boolean }) {
-  const lastRef = useRef<HTMLPreElement | null>(null);
-  useStreamFollow(lastRef, streaming, texts[texts.length - 1] ?? "");
+  const followRef = useStreamFollow(streaming, texts[texts.length - 1] ?? "");
   return (
     <div className="uw-step-detail">
       {texts.map((text, index) => (
-        <pre key={index} ref={index === texts.length - 1 ? lastRef : undefined}
+        <pre key={index} ref={index === texts.length - 1 ? followRef : undefined}
           className="uw-step-code uw-tool-result-scroll">{text}</pre>
       ))}
     </div>

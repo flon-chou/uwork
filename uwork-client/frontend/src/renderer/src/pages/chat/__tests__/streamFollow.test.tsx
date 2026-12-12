@@ -1,12 +1,10 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { useRef } from "react";
 import { describe, expect, it } from "vitest";
 import { useStreamFollow } from "../blocks/ProcessBlocks";
 
 function Harness({ text, active }: { text: string; active: boolean }) {
-  const ref = useRef<HTMLPreElement | null>(null);
-  useStreamFollow(ref, active, text);
-  return <pre ref={ref} data-testid="stream">{text}</pre>;
+  const followRef = useStreamFollow(active, text);
+  return <pre ref={followRef} data-testid="stream">{text}</pre>;
 }
 
 describe("useStreamFollow", () => {

@@ -1357,8 +1357,8 @@ html[data-uw-font-size="large"] .uw-app-dock {
   max-height: none;
   overflow: visible;
 }
-/* 多行组行区限高内滚时，展开行头贴顶常驻 */
-.uw-step-item[data-expanded] .uw-step-row {
+/* 多行组行区限高内滚时，展开行头贴顶常驻；单行组行区不限高，sticky 会相对整个消息列表吸附 */
+.uw-step-group:not(.is-single) .uw-step-item[data-expanded] .uw-step-row {
   position: sticky;
   top: 0;
   z-index: 1;

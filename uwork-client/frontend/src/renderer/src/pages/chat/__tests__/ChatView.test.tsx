@@ -322,10 +322,13 @@ describe("执行链行区限高（五轮反馈；chat.css 契约）", () => {
 describe("执行链样式契约", () => {
   const chatCss = () => readFileSync(`${process.cwd()}/src/renderer/src/pages/chat.css`, "utf8");
 
-  it("单行组不整体限高；多行组展开行头 sticky 常驻", () => {
+  it("行区统一限高；展开行头 sticky 常驻；代码块不另起滚动层", () => {
     const css = chatCss();
-    expect(css).toMatch(/\.uw-step-group\.is-single \.uw-step-rows\s*\{[^}]*max-height:\s*none/s);
-    expect(css).toMatch(/\.uw-step-group:not\(\.is-single\) \.uw-step-item\[data-expanded\] \.uw-step-row\s*\{[^}]*position:\s*sticky/s);
+    expect(css).toMatch(/\.uw-step-rows\s*\{[^}]*max-height:\s*320px/s);
+    expect(css).toMatch(/\.uw-step-rows\s*\{[^}]*overflow-y:\s*auto/s);
+    expect(css).toMatch(/\.uw-step-rows \.uw-step-item\[data-expanded\] \.uw-step-row\s*\{[^}]*position:\s*sticky/s);
+    expect(css).toMatch(/\.uw-step-rows \.uw-step-detail\s*\{[^}]*overflow:\s*visible/s);
+    expect(css).not.toMatch(/\.uw-step-code\s*\{[^}]*max-height/s);
   });
 
   it("失败组头状态词使用错误色 token", () => {
@@ -551,10 +554,10 @@ describe("工具结果全文与限高滚动（显示披露）", () => {
     }]} /></MemoryRouter>);
     fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
     fireEvent.click(screen.getByText("读取"));
-    const pres = [...document.querySelectorAll("pre.uw-step-code.uw-tool-result-scroll")];
+    const pres = [...document.querySelectorAll("pre.uw-step-code")];
     expect(pres.some((pre) => pre.textContent === big)).toBe(true);
     const css = chatCss();
-    expect(css).toMatch(/\.uw-tool-result-scroll\s*\{[^}]*max-height:\s*320px/s);
-    expect(css).toMatch(/\.uw-tool-result-scroll\s*\{[^}]*overflow:\s*auto/s);
+    expect(css).toMatch(/\.uw-step-rows\s*\{[^}]*max-height:\s*320px/s);
+    expect(css).toMatch(/\.uw-step-rows\s*\{[^}]*overflow-y:\s*auto/s);
   });
 });

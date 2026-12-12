@@ -1347,18 +1347,13 @@ html[data-uw-font-size="large"] .uw-app-dock {
   flex-direction: column;
   gap: 2px;
   margin-top: 2px;
-  /* 顶层零左缩进、组内子项 2px 极紧（层级靠图标/颜色区分）；限高纵向滚动（五轮反馈） */
+  /* 顶层零左缩进、组内子项 2px 极紧（层级靠图标/颜色区分）；组内唯一滚动容器，限高纵向滚动 */
   padding-left: 2px;
   max-height: 320px;
   overflow-y: auto;
 }
-/* 单行组不整体限高：详情块自己限高内滚，行头不随内滚消失 */
-.uw-step-group.is-single .uw-step-rows {
-  max-height: none;
-  overflow: visible;
-}
-/* 多行组行区限高内滚时，展开行头贴顶常驻；单行组行区不限高，sticky 会相对整个消息列表吸附 */
-.uw-step-group:not(.is-single) .uw-step-item[data-expanded] .uw-step-row {
+/* 行区内滚时展开行头贴顶常驻（回执行不在行区内，不吸附） */
+.uw-step-rows .uw-step-item[data-expanded] .uw-step-row {
   position: sticky;
   top: 0;
   z-index: 1;
@@ -1382,8 +1377,11 @@ html[data-uw-font-size="large"] .uw-app-dock {
   text-align: left;
   cursor: pointer;
 }
-.uw-step-row:hover {
+button.uw-step-row:hover {
   color: var(--uw-text-primary);
+}
+.uw-step-row.is-static {
+  cursor: default;
 }
 .uw-step-icon {
   display: inline-flex;
@@ -1414,13 +1412,19 @@ html[data-uw-font-size="large"] .uw-app-dock {
   flex-direction: column;
   gap: var(--uw-space-1);
   margin: 2px 0 var(--uw-space-1) 2px;
+  /* 组外（已决回执）详情自限高内滚 */
+  max-height: 320px;
+  overflow-y: auto;
+}
+/* 组内行区已是唯一滚动容器：详情不另起滚动层 */
+.uw-step-rows .uw-step-detail {
+  max-height: none;
+  overflow: visible;
 }
 .uw-step-code {
   max-width: 100%;
-  max-height: 240px;
   margin: 0;
   padding: var(--uw-space-2);
-  overflow: auto;
   border-radius: var(--uw-radius-sm);
   background: var(--uw-bg-subtle);
   color: var(--uw-text-primary);
@@ -1428,11 +1432,6 @@ html[data-uw-font-size="large"] .uw-app-dock {
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
-}
-/* 工具结果展开全文（显示披露 §5.4）：零字节截断，限高 320px 纵向滚动（§17 校准值） */
-.uw-tool-result-scroll {
-  max-height: 320px;
-  overflow: auto;
 }
 /* markdown 渲染面：不越阅读列（min-width:0 允许代码/表格内滚收缩） */
 .uw-chat .x-markdown {

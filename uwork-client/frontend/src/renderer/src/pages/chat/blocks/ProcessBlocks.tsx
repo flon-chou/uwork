@@ -4,9 +4,10 @@
   收起态箭头隐藏）；忙态不出链级头，链体恒展开；
 - 过程组＝连续 thinking/tool 游程（组头＝状态词＋计数副串「已执行 N · 失败 M」；
   单行组无组头平铺）；组内「深度思考」行与工具行同款（无参数摘要，正文走同一代码块）；
-- 已决 HITL 回执＝链内原位一等行（不归组不折叠，可点击展开详情）；挂起卡在发送框槽（Chat.tsx 承载）；
-- 叙事正文夹在组间常显（deriveRounds 分段）；工具行点击二级展开全文（灰底代码块）；
-- 当前工具步骤开始即自动展开当前组与当前行；用户显式收起优先，后续结果帧不抢；
+- 已决 HITL 回执＝链内原位一等行（不归组，可点击展开详情）；挂起卡在发送框槽（Chat.tsx 承载）；
+- 叙事正文夹在组间常显（deriveRounds 分段）；步骤行（工具与思考）点击二级展开全文（灰底代码块）；
+- 组内行区是唯一滚动容器（限高内滚、展开行头贴顶、流式贴底跟随），代码块不自带滚动层；
+- 当前步骤开始即自动展开当前组与当前行；用户显式收起优先，后续结果帧不抢；
 - 轮终态后无结果证据的行＝静态「结果未确认」（行模型见 stepRows）；
 - 不使用 Think/ThoughtChain；颜色/动效全部走 token（chat.css）。
 */
@@ -14,7 +15,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ChatRound, RoundStep, RoundStepKind, ThinkingBlock } from "../UWorkChatProvider";
 import { rowOf, stepFailed, stepSettled } from "./stepRows";
-import type { RowBlock } from "./stepRows";
+import type { ProcessRow, RowBlock } from "./stepRows";
 import { IconChevronDown, IconChevronRight } from "../../../components/ui/ChevronIcon";
 import { parseTimestamp } from "../../../format/datetime";
 
@@ -118,8 +119,8 @@ export function TurnHeader({
 
 /** 流式详情贴底跟随：内容增长时，用户未上翻（距底不超过 24px）则滚到底。
  *
- * 返回回调 ref：工具行详情从「仅摘要」变成「摘要＋正文」时滚动容器会迁移，监听须跟着
- * 节点重挂；对象 ref 的身份不变，依赖它的 effect 不会重跑，监听会留在旧块上。
+ * 返回回调 ref：行区会随组折叠卸载、再展开重挂，监听须跟着节点重挂；对象 ref 的身份
+ * 不变，依赖它的 effect 不会重跑，监听会留在已卸载的旧节点上。
  */
 export function useStreamFollow(active: boolean, growthKey: string): (node: HTMLElement | null) => void {
   const [node, setNode] = useState<HTMLElement | null>(null);
@@ -146,15 +147,42 @@ export function useStreamFollow(active: boolean, growthKey: string): (node: HTML
   return attach;
 }
 
-/** 步骤详情：正文走灰底代码块，末块流式增长时贴底跟随。 */
-function StepDetail({ texts, streaming }: { texts: string[]; streaming: boolean }) {
-  const followRef = useStreamFollow(streaming, texts[texts.length - 1] ?? "");
+/** 步骤详情：正文走灰底代码块（滚动由所在行区或回执详情区承担）。 */
+function StepDetail({ texts }: { texts: string[] }) {
   return (
     <div className="uw-step-detail">
-      {texts.map((text, index) => (
-        <pre key={index} ref={index === texts.length - 1 ? followRef : undefined}
-          className="uw-step-code uw-tool-result-scroll">{text}</pre>
-      ))}
+      {texts.map((text, index) => <pre key={index} className="uw-step-code">{text}</pre>)}
+    </div>
+  );
+}
+
+/** 过程步骤行（工具/思考/已决回执共用）：有详情才渲染为可展开控件。 */
+function StepRow({ kind, row, expanded, onToggle }: {
+  kind: string; row: ProcessRow; expanded: boolean; onToggle: () => void;
+}) {
+  const hasDetail = row.detail.length > 0;
+  const head = (
+    <>
+      <span className={`uw-step-icon is-${row.tone}`}>{row.icon}</span>
+      <span className="uw-step-label">{row.label}</span>
+      {row.summary !== "" && (
+        <>
+          <span className="uw-step-sep" aria-hidden="true">·</span>
+          <span className="uw-step-summary">{row.summary}</span>
+        </>
+      )}
+    </>
+  );
+  return (
+    <div className="uw-step-item" data-kind={kind} data-expanded={hasDetail && expanded ? "" : undefined}>
+      {hasDetail ? (
+        <button type="button" className="uw-step-row" aria-expanded={expanded} onClick={onToggle}>
+          {head}
+        </button>
+      ) : (
+        <div className="uw-step-row is-static">{head}</div>
+      )}
+      {hasDetail && expanded && <StepDetail texts={row.detail} />}
     </div>
   );
 }
@@ -163,22 +191,7 @@ function StepDetail({ texts, streaming }: { texts: string[]; streaming: boolean 
 export function HitlReceipt({ kind, block }: { kind: "ask" | "permission"; block: RowBlock }) {
   const [open, setOpen] = useState(false);
   const row = rowOf({ kind, block }, true);
-  return (
-    <div className="uw-step-item" data-kind={kind} data-expanded={open || undefined}>
-      <button type="button" className="uw-step-row" aria-expanded={open}
-        onClick={() => setOpen((prev) => !prev)}>
-        <span className={`uw-step-icon is-${row.tone}`}>{row.icon}</span>
-        <span className="uw-step-label">{row.label}</span>
-        {row.summary !== "" && (
-          <>
-            <span className="uw-step-sep" aria-hidden="true">·</span>
-            <span className="uw-step-summary">{row.summary}</span>
-          </>
-        )}
-      </button>
-      {open && row.detail.length > 0 && <StepDetail texts={row.detail} streaming={false} />}
-    </div>
-  );
+  return <StepRow kind={kind} row={row} expanded={open} onToggle={() => setOpen((prev) => !prev)} />;
 }
 
 /** 组内渲染行：连续 thinking 合并为一条「深度思考」行，其余为往返行。 */
@@ -293,52 +306,39 @@ export function ProcessGroup({
     });
   };
 
+  // 行区是组内唯一的滚动容器：末行流式增长时贴底跟随，用户上翻即停
+  const lastStep = rows.length > 0 ? stepOfRow(rows[rows.length - 1]!) : null;
+  const lastStreaming = lastStep !== null && active && !settled && !waiting
+    && !stepSettled(lastStep);
+  const followRef = useStreamFollow(
+    lastStreaming,
+    lastStreaming && lastStep !== null ? rowOf(lastStep, settled, waiting).detail.at(-1) ?? "" : "",
+  );
+
   const renderRows = (): ReactNode[] => rows.map((row) => {
     const step = stepOfRow(row);
     if (step === null) return null;
-    const expanded = isExpanded(row.key);
-    const detail = rowOf(step, settled, waiting);
-    const streaming = !stepSettled(step) && !settled && !waiting;
     return (
-      <div key={row.key} className="uw-step-item" data-kind={step.kind} data-expanded={expanded || undefined}>
-        <button type="button" className="uw-step-row" aria-expanded={expanded}
-          onClick={() => toggleRow(row.key)}>
-          <span className={`uw-step-icon is-${detail.tone}`}>{detail.icon}</span>
-          <span className="uw-step-label">{detail.label}</span>
-          {detail.summary !== "" && (
-            <>
-              <span className="uw-step-sep" aria-hidden="true">·</span>
-              <span className="uw-step-summary">{detail.summary}</span>
-            </>
-          )}
-        </button>
-        {expanded && detail.detail.length > 0 && (
-          <StepDetail texts={detail.detail} streaming={streaming} />
-        )}
-      </div>
+      <StepRow key={row.key} kind={step.kind} row={rowOf(step, settled, waiting)}
+        expanded={isExpanded(row.key)} onToggle={() => toggleRow(row.key)} />
     );
   });
 
   // 单行组无组头平铺（段头是组级语汇，单行无组可陈）
-  if (rows.length <= 1) {
-    return (
-      <section className="uw-step-group is-single">
-        <div className="uw-step-rows">{renderRows()}</div>
-      </section>
-    );
-  }
-
+  const single = rows.length <= 1;
   return (
     <section className="uw-step-group">
-      <button type="button" className="uw-step-group-head" aria-expanded={open}
-        data-status={status} onClick={onToggle}>
-        {open ? <IconChevronDown className="uw-step-chevron" /> : <IconChevronRight className="uw-step-chevron" />}
-        <span className="uw-step-group-title">
-          {status}
-          {countText !== "" && <span className="uw-step-group-counts"> · {countText}</span>}
-        </span>
-      </button>
-      {open && <div className="uw-step-rows">{renderRows()}</div>}
+      {!single && (
+        <button type="button" className="uw-step-group-head" aria-expanded={open}
+          data-status={status} onClick={onToggle}>
+          {open ? <IconChevronDown className="uw-step-chevron" /> : <IconChevronRight className="uw-step-chevron" />}
+          <span className="uw-step-group-title">
+            {status}
+            {countText !== "" && <span className="uw-step-group-counts"> · {countText}</span>}
+          </span>
+        </button>
+      )}
+      {(single || open) && <div className="uw-step-rows" ref={followRef}>{renderRows()}</div>}
     </section>
   );
 }

@@ -95,25 +95,32 @@ describe("当前步骤自动展开（W8）", () => {
     expect(screen.queryByText("第二帧")).toBeNull(); // 后续帧不反复打开
   });
 
-  it("流式详情滚动容器从摘要块迁到正文块后，上翻仍能停止跟随", () => {
-    const frame = (resultText?: string): ChatRound<RowBlock> => roundOf([{
+  it("流式详情以行区为唯一滚动容器：增长贴底，上翻后停止跟随", () => {
+    const frame = (resultText: string): ChatRound<RowBlock> => roundOf([{
       type: "tool", id: "t-stream", tool_call_id: "t-stream", title: "写入", summary: "写入文件",
-      state: "running", ...(resultText !== undefined ? { result_text: resultText } : {}),
+      state: "running", result_text: resultText,
     }]);
     const { rerender } = render(
-      <ProcessGroup round={frame()} status="处理中" open onToggle={() => {}} active />,
+      <ProcessGroup round={frame("第一帧")} status="处理中" open onToggle={() => {}} active />,
     );
-    expect(document.querySelectorAll(".uw-step-code")).toHaveLength(1); // 结果到达前只有摘要块
-    rerender(<ProcessGroup round={frame("第一帧")} status="处理中" open onToggle={() => {}} active />);
-    const blocks = document.querySelectorAll<HTMLPreElement>(".uw-step-code");
-    expect(blocks).toHaveLength(2); // 结果增量到达：滚动容器迁到正文块
-    const result = blocks[1]!;
-    Object.defineProperty(result, "scrollHeight", { configurable: true, get: () => 100 });
-    Object.defineProperty(result, "clientHeight", { configurable: true, get: () => 50 });
-    result.scrollTop = 10;
-    fireEvent.scroll(result);
+    const rows = document.querySelector<HTMLElement>(".uw-step-rows");
+    expect(rows).not.toBeNull();
+    Object.defineProperty(rows!, "scrollHeight", { configurable: true, get: () => 100 });
+    Object.defineProperty(rows!, "clientHeight", { configurable: true, get: () => 50 });
     rerender(<ProcessGroup round={frame("第一帧第二帧")} status="处理中" open onToggle={() => {}} active />);
-    expect(result.scrollTop).toBe(10); // 用户上翻后不被后续增量拽回底部
+    expect(rows!.scrollTop).toBe(100); // 增长贴底
+    rows!.scrollTop = 10;
+    fireEvent.scroll(rows!);
+    rerender(<ProcessGroup round={frame("第一帧第二帧第三帧")} status="处理中" open onToggle={() => {}} active />);
+    expect(rows!.scrollTop).toBe(10); // 上翻后不被后续增量拽回底部
+  });
+
+  it("无详情的行不渲染为可展开控件", () => {
+    render(<ProcessGroup
+      round={roundOf([tool("running", { summary: "" })])}
+      status="处理中" open onToggle={() => {}} active />);
+    expect(screen.getByText("写入")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /写入/ })).toBeNull();
   });
 
   it("失败轮指向真实失败步骤：最后错误行自动展开", () => {

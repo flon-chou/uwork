@@ -191,6 +191,8 @@ const MAX_AUTO_RECONNECT = 5;
 const SWITCH_BARRIER_MS = 5000;
 /** 编辑恢复重读周期（§9.1/§9.3）：unknown 收口只能靠持续重读 snapshot（T15 P2-4）。 */
 export const EDIT_POLL_INTERVAL_MS = 2000;
+/** 工具结果增量合并提交窗口（按一帧）：工具输出可达每秒数百帧，逐帧提交会让整棵消息树重渲染。 */
+const RESULT_DELTA_COALESCE_MS = 16;
 
 interface StreamGeneration {
   streamId: string;
@@ -1062,10 +1064,27 @@ export function useActiveChat(): UseActiveChatApi {
     return result;
   };
 
+  // 工具结果增量先入队，由一帧定时器或随后的任何其它事件结算（保证事件顺序）
+  const pendingDeltasRef = useRef<StreamEnvelope[]>([]);
+  const deltaTimerRef = useRef<number | null>(null);
+  const flushDeltas = useCallback((): void => {
+    if (deltaTimerRef.current !== null) {
+      window.clearTimeout(deltaTimerRef.current);
+      deltaTimerRef.current = null;
+    }
+    const pending = pendingDeltasRef.current;
+    if (pending.length === 0) return;
+    pendingDeltasRef.current = [];
+    let next = stateRef.current;
+    for (const envelope of pending) next = applyStreamEnvelope(next, envelope);
+    commitState(next);
+  }, [commitState]);
+
   // —— 持久 relay 订阅（唯一；代际门→归并 store→终态等待器）——
   useEffect(() => {
     const off = chatFace().onStream((envelope: StreamEnvelope) => {
       const event = envelope.event;
+      if (event.type !== "CUSTOM:chat_tool_result_delta") flushDeltas(); // 其它事件先结算挂起增量
       // 代际作废先于代际门处理：清定时器与退避，不重连、不对账、不显示断线、不清视图。
       if (event.type === "CHAT_STREAM_SUPERSEDED") {
         const value = (typeof event.value === "object" && event.value !== null
@@ -1106,6 +1125,13 @@ export function useActiveChat(): UseActiveChatApi {
       // 旧代际（切换/重连/abort 后）全部丢弃（§6.3）
       if (generation === null || envelope.stream_id !== generation.streamId
           || envelope.session_id !== generation.sessionId) return;
+      if (event.type === "CUSTOM:chat_tool_result_delta") {
+        pendingDeltasRef.current.push(envelope);
+        if (deltaTimerRef.current === null) {
+          deltaTimerRef.current = window.setTimeout(flushDeltas, RESULT_DELTA_COALESCE_MS);
+        }
+        return;
+      }
       const epoch = focusEpochRef.current;
       if (event.type === "CUSTOM:chat_monitor_updated") {
         const round = event.value as MonitorRound | undefined;
@@ -1138,8 +1164,11 @@ export function useActiveChat(): UseActiveChatApi {
       commitState(next); // 先归并 store
       feedRef.current?.(envelope); // 再解析 ipcSseFetch 终态等待器（只消费 REQUEST_COMPLETE）
     });
-    return off;
-  }, [cancelEditPoll, clearReconnectTimer, clearSendStage, commitState, isCurrent, mergeMonitor, scheduleReconnect, setEditRecovery]);
+    return () => {
+      flushDeltas();
+      off();
+    };
+  }, [cancelEditPoll, clearReconnectTimer, clearSendStage, commitState, flushDeltas, isCurrent, mergeMonitor, scheduleReconnect, setEditRecovery]);
 
   // —— 发送（单活动槽：一次一个在途发送）——
   const send = useCallback((input: Omit<ChatSendInput, "client_message_id">): string => {

@@ -11,7 +11,7 @@
   用户正文例外＝纯文本（七轮反馈 R5），不走 markdown。
 */
 
-import { useContext, useEffect, useRef, useState } from "react";
+import { memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Bubble } from "@ant-design/x";
 import { Button, Modal, Typography } from "antd";
 import { CopyOutlined, EditOutlined } from "@ant-design/icons";
@@ -274,6 +274,15 @@ export function UserMessageActions({ item, time = "", editable = true, onAction 
   );
 }
 
+/** 浅比较（React.memo 比较器）：item/extras 是每次新建的扁平对象，字段与引用全等即视为未变。 */
+function shallowEqual<T extends object>(a: T | undefined, b: T | undefined): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined) return false;
+  const keys = Object.keys(a) as Array<keyof T>;
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((key) => Object.is(a[key], b[key]));
+}
+
 /** 助手消息：回合头（头像＋名称常显＋终态链级头）＋过程区（过程组/回执行/叙事）＋系统结束说明。
 
 折叠态只留回合头＋链外最终回复与回执（末组之后的段）；轮真实终止且没有模型最终正文时，
@@ -282,7 +291,7 @@ export function UserMessageActions({ item, time = "", editable = true, onAction 
 段级开合由显式记录承载（用户显式优先，不被后续帧/running 变化覆盖）。
 ``attachmentActions`` 供 flat 位附件块渲染（五轮反馈：附件分支不再落空 UnsupportedBlockView）。
 */
-export function AssistantMessageView({ item, extras, attachmentActions }: {
+export const AssistantMessageView = memo(function AssistantMessageView({ item, extras, attachmentActions }: {
   item: ChatItem;
   extras?: AssistantExtras;
   attachmentActions?: MessageAttachmentActions;
@@ -294,7 +303,7 @@ export function AssistantMessageView({ item, extras, attachmentActions }: {
   const waiting = item.lifecycle === "awaiting_permission"
     || item.lifecycle === "awaiting_external_result"
     || item.lifecycle === "waiting_admission";
-  const segments = deriveRounds(item.blocks);
+  const segments = useMemo(() => deriveRounds(item.blocks), [item.blocks]);
   // 末组下标（尾组）：组头状态词与段级默认开合的判据
   let lastGroupIndex = -1;
   segments.forEach((segment, index) => {
@@ -401,7 +410,11 @@ export function AssistantMessageView({ item, extras, attachmentActions }: {
       )}
     </div>
   );
-}
+}, (prev, next) => (
+  shallowEqual(prev.item, next.item)
+  && shallowEqual(prev.extras, next.extras)
+  && prev.attachmentActions === next.attachmentActions
+));
 
 export function SystemBubbleView({ item }: { item: ChatItem }) {
   return (

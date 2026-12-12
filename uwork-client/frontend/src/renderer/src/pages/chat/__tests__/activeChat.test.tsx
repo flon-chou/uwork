@@ -68,15 +68,17 @@ const SESSION_SNAPSHOT = {
   },
 };
 
-// —— 渲染挂具（路由参数层之上消费 hook；记录导航结果）——
+// —— 渲染挂具（路由参数层之上消费 hook；记录导航结果与提交次数）——
 let latestChat: UseActiveChatApi | null = null;
 let latestPath = "";
+let renderCount = 0;
 
 function Harness(): null {
   const chat = useActiveChat();
   const location = useLocation();
   latestChat = chat;
   latestPath = location.pathname;
+  renderCount += 1;
   return null;
 }
 
@@ -109,6 +111,7 @@ async function sendAccepted(harness: BridgeHarness, sessionId = "sess-1", agentI
 }
 
 beforeEach(() => {
+  renderCount = 0;
   authStore.set({ accountId: "account-a", email: "a@example.com" });
 });
 
@@ -752,5 +755,54 @@ describe("W3 快照滞后不回退已答", () => {
       type: "ask", state: "answered",
       answers: [{ question: "选哪个方案？", selected: ["A"], other: null }],
     });
+  });
+});
+
+describe("useActiveChat 工具结果增量合并提交", () => {
+  it("多帧增量合并为一次提交；后续事件先结算挂起增量", async () => {
+    const harness = installBridge();
+    mountChat();
+    const cmid = await sendAccepted(harness);
+    act(() => {
+      harness.emit(envelope("sess-1", "st-1", 1, {
+        type: "CUSTOM:chat_dispatch_started",
+        value: { client_message_id: cmid, reply_id: "r-1" },
+      }));
+      harness.emit(envelope("sess-1", "st-1", 2, {
+        type: "TOOL_CALL_START", reply_id: "r-1", tool_call_id: "t1", tool_call_name: "Read",
+      }));
+    });
+    const toolText = (): string | undefined => {
+      const block = chat().messages.at(-1)?.message.blocks.find((item) => item.type === "tool");
+      return (block as { result_text?: string } | undefined)?.result_text;
+    };
+    vi.useFakeTimers();
+    try {
+      const before = renderCount;
+      for (let index = 0; index < 5; index += 1) {
+        act(() => {
+          harness.emit(envelope("sess-1", "st-1", 10 + index, {
+            type: "CUSTOM:chat_tool_result_delta", reply_id: "r-1", tool_call_id: "t1", delta: `${index}`,
+          }));
+        });
+      }
+      expect(renderCount).toBe(before); // 增量帧不逐帧提交
+      expect(toolText()).toBeUndefined();
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+      expect(renderCount).toBe(before + 1); // 一帧一次提交
+      expect(toolText()).toBe("01234");
+      act(() => {
+        harness.emit(envelope("sess-1", "st-1", 20, {
+          type: "CUSTOM:chat_tool_result_delta", reply_id: "r-1", tool_call_id: "t1", delta: "5",
+        }));
+        harness.emit(envelope("sess-1", "st-1", 21, {
+          type: "CUSTOM:chat_tool_result_summary", reply_id: "r-1", tool_call_id: "t1",
+          state: "success", summary: "工具执行成功", result_text: "012345",
+        }));
+      });
+      expect(toolText()).toBe("012345"); // 结算事件先冲掉挂起增量再归并
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

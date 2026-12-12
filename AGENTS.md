@@ -2,7 +2,7 @@
 
 UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的桌面 Agent 平台。三个顶层项目协作：uwork-client（桌面客户端，含本地内核）↔ uwork-server（云端后台服务）↔ uwork-console（企业管理与平台运营共用的前端包）。部署形态为同栈双部署：公网 SaaS 与政务网各一套，非版本分叉。
 
-本文件是项目规约唯一入口，覆盖文档治理、架构、技术、编码与验证提交五域。铁律住本文，细则住 docs/conventions/ 与 docs/specs/、docs/design/ 正典，本文不内联展开；改细则改 conventions/，改铁律改本文，先回写再执行，不在别处平行定义。
+本文件是项目规约唯一入口，覆盖红线与本地调试路径、文档治理、架构、技术、编码与验证提交。铁律住本文，细则住 docs/conventions/ 与 docs/specs/、docs/design/ 正典，本文不内联展开；改细则改 conventions/，改铁律改本文，先回写再执行，不在别处平行定义。
 
 ## 仓库布局
 
@@ -15,6 +15,7 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 | docs/ | Markdown | specs/ 需求、design/ 设计、conventions/ 规约细则、plans/ 计划、reports/ 调研（导航见 [docs/README.md](docs/README.md)） |
 | tmp/ | 任意（已 gitignore） | 任务期过程产物：过程报告、日志、截图、会话转储；任务结束即清理 |
 | scripts/ | Python · Bash | 护栏脚本与 git 钩子 |
+| tools/ | Python | 运行时路径生成器（GUARDRAIL-05；生成物见红线） |
 
 ## 环境与命令
 
@@ -23,35 +24,42 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 | 命令 | 作用 |
 |---|---|
 | `make guardrails` | 护栏七项：禁用词（GUARDRAIL-06）、文档链接（GUARDRAIL-12）、文档入库边界（GUARDRAIL-21）、依赖方向（GUARDRAIL-14）、内核预算门（GUARDRAIL-16）、测试映射门（GUARDRAIL-22）、客户端零双轨门（`make client-retirement`） |
+| `make paths-check` | 运行时路径生成物与 software-design/data-root.md §1.3 目录树一致（GUARDRAIL-05） |
 | `make kernel-test` / `make kernel-lint` | 内核 pytest（默认不收集 `tests/e2e`、`tests/poc`）/ ruff + mypy |
-| `make e2e-python` | 跨端 Python E2E 全量（需 MySQL＋Maven＋JDK；单门见 `make e2e-l1`、`make e2e-foundation`） |
-| `make client-check` | 客户端 `tsc --noEmit` |
+| `make e2e-python` | 跨端 Python E2E 全量（需 MySQL＋Maven＋JDK）；单门 `make e2e-l1`～`e2e-l10`、`make e2e-foundation`，PoC 用 `make poc-gateway` |
+| `make client-check` | 客户端 tsc＋vitest |
 | `make console-check` | 控制台类型检查与组件测试 |
-| `make cloud-test` | 云端 `mvn -q test`（默认不含 `it` 组；全量 IT 见 Makefile 注释口径） |
-| `make cloud-migrate` / `make cloud-db-reset` | 云端库 Flyway 迁移 / 清空并重放迁移链（`CLOUD_DB` 默认测试库 `uwork_cloud_it`；dev 库须显式双要素确认，见 Makefile） |
-| `make check` | 以上全量门禁 |
+| `make cloud-test` | 云端单测 `mvn -q test`（默认不含 `it` 组）；全量 IT 用 `make full-it`（含前置 `cloud-db-reset`） |
+| `make cloud-migrate` / `make cloud-db-reset` | 云端库 Flyway 迁移 / 清空并重放迁移链（`CLOUD_DB` 默认测试库 `uwork_cloud_it`；库名白名单与 dev 库限制见红线） |
+| `make check` | 护栏＋paths-check＋内核两门＋客户端＋控制台＋云端单测 |
 
-命令的完整定义以 [Makefile](Makefile) 为真源；改命令先改 Makefile，本文只做速查。uwork-client/frontend 另有 `pnpm dev`（开发）、`pnpm smoke:kernel`（内核冒烟）。
+命令的完整定义以 [Makefile](Makefile) 为真源；改命令先改 Makefile，本文只做速查。uwork-client/frontend 另有 `pnpm dev`（开发）与 `pnpm smoke:kernel` / `smoke:chat` / `smoke:identity` / `smoke:app-identity`（各含 `electron-vite build` 前置，冒烟即先构建）。
+
+## 红线（破坏性操作与验证声明）
+
+- **库名白名单**：`scripts/dev/mysql.sh` 只接受 `uwork_cloud_it`、`uwork_e2e_*`、`uwork_poc_*`；禁止操作 agentcore 及一切非白名单库名。dev 库 `uwork` 的普通 reset 一律拒绝，仅双要素通道可达：`UWORK_DEV_DB_CONFIRM=uwork UWORK_COMMERCIAL_RESET_CONFIRM=uwork make cloud-commercial-reset CLOUD_DB=uwork`。
+- **迁移链只增不改**：已应用迁移不修改；破坏性迁移走 placeholder 守卫＋专用重置命令，普通启动/迁移必须拒绝执行。重建库先授权（停进程→整目录备份＋SHA-256→失败从备份完整恢复），步骤见 coding-java.md。
+- **生成物勿手改**：`uwork_kernel/platform/runtime_paths.py` 与 `uwork-client/frontend/src/main/paths.ts` 由 `tools/gen_runtime_paths.py` 生成，真源＝software-design/data-root.md §1.3；新增目录先改设计正文与生成器清单再重新生成，`make paths-check` 校验。
+- **验证声明以真实产物为准**：没跑过的验证不声称通过；云端以 surefire XML 为权威（管道退出码不可信），scoped 验证必须带 `-am`；IT 过滤必须带 `-Dtest=`——单独 `-Dgroups=it` 会 0 选中仍 BUILD SUCCESS（假绿）。
+- **Git**：未经用户授权不提交、不 push；force push 到 main 禁止；`reset --hard`／`checkout` 覆盖／`clean` 未经批准不用。
+
+## 本地调试与日志
+
+- 内核：日志落 `<UWORK_DATA_ROOT 或 ~/.uwork-dev>/logs/kernel-<account_id 或 bootstrap>.log`（INFO、5MB×3 滚动、零正文）并双写 stderr；`account_id` 取 `--account` 或 `UWORK_ACTIVE_ACCOUNT`，缺省为引导运行时；`UWORK_DATA_ROOT` 覆盖数据根（开发与测试用，生产由主进程显式设 env）。
+- 客户端主进程：userData 固定 `<appData>/uwork-client`。
+- 云端：Spring Boot 默认日志（无自定义 logging 配置）走 stdout；错误体带 `trace_id`，按请求关联。
 
 ## 文档治理规约
 
-体裁五分，各司其职，**禁止跨体裁混写**（调研报告不承载当前设计、设计文档不承载需求裁定过程、过程报告不充当当前口径）：
+体裁五分（需求/设计/计划/调研/过程报告），位置与导航见 [docs/README.md](docs/README.md)；**禁止跨体裁混写**——调研报告不承载当前设计、设计文档不承载需求裁定过程、过程报告不充当当前口径、设计与计划不混置。
 
-| 体裁 | 位置 | 职责与真源 |
-|---|---|---|
-| 需求 | docs/specs/ overview.md＋glossary.md＋三端故事（client/ 按域分文件、enterprise/platform.md） | REQ 判据真源＝三端故事 Given/When/Then；改需求只改故事正文；测试用例回指 REQ/US 编号；索引与评审记录在 specs/README.md |
-| 设计 | docs/design/ architecture.md＋software-design/（§1–§11 域文件，登记索引见其 README）＋client-ui/console-ui.md | 表、字段、状态机、接口、错误码唯一登记＝software-design/；架构决策（ADR）在 architecture.md；界面规格在两份 ui 文档；派生 html 只是视图 |
-| 计划 | docs/plans/ | 实施总纲与阶段/战役计划；设计与计划不混置 |
-| 调研 | docs/reports/ research-* | 支撑裁定的证据与建议；裁定拍板后回写需求/设计正典，报告本身不回改。仅长期基线类（战略/选型/钉版/架构裁定）保留入库；战役类调研裁定回写后随任务清理 |
-| 过程报告 | **不入库**；任务期间放 tmp/（已 gitignore），任务结束即清理 | 测试、验收、审核的过程证据；不是当前需求、设计或完成状态的替代来源，不长期留存 |
-| 规约细则 | docs/conventions/ | 编码分栈、测试与 Git 工作流细则；铁律入口＝本文，细则不得与铁律冲突或重复 |
+真源与回写纪律：
 
-入库边界与回写纪律：
-
-- **specs/ 与 design/ 只留无日期正典**。带日期的战役文档（需求/设计草案）裁定与登记回写正典后删除（git 历史可追），不叠加平行修订稿；**reports/ 只留长期基线类 research-* 调研报告**。**过程产物有生命周期**：过程报告与测试证据（日志、截图、会话转储）任务期间放 tmp/（已 gitignore），任务结束即清理，不入库、不长期留存；报告引用证据用文字描述，不链接仓外文件（GUARDRAIL-21 扫描）。仓外取证底稿不是交付文档集。
-- 新增表/字段/接口/错误码**先登记 software-design 再实现**，不在代码或别处平行定义。
-- **§号全局不变**：软件设计按 §1–§11 分域文件，§号不随拆分重编；新增或拆分域文件须同步更新 [software-design/README.md](docs/design/software-design/README.md) 登记索引。改需求只改 specs/，改设计只改 design/，两者不互串。
-- 修改当前口径直接回写需求与设计正文；历史报告只是当时证据，不作为当前依据。
+- **判据与登记真源**：REQ 判据＝三端故事 Given/When/Then（改需求只改故事正文，测试回指 REQ/US 编号）；表、字段、状态机、接口、错误码唯一登记＝software-design/，ADR 在 architecture.md，界面规格在两份 ui 文档，派生 html 只是视图。
+- **§号全局不变**：软件设计按 §1–§11 分域文件，§号不随拆分重编；新增或拆分域文件须同步更新 [software-design/README.md](docs/design/software-design/README.md) 登记索引。
+- **只留无日期正典**：specs/ 与 design/ 不留带日期的战役稿，裁定与登记回写正典后删除（git 历史可追），不叠加平行修订稿；reports/ 只留长期基线类 research-*，战役类调研回写后随任务清理；调研报告本身不回改。
+- **过程产物不入库**：过程报告与测试证据（日志、截图、会话转储）任务期间放 tmp/（已 gitignore），任务结束即清理；报告引用证据用文字描述，不链接仓外文件（GUARDRAIL-21 扫描）。
+- 改需求只改 specs/、改设计只改 design/，两者不互串；改当前口径直接回写正文，历史报告只是当时证据，不作为当前依据。
 - 新术语先登记 docs/specs/glossary.md 再使用；禁用词清单见其 A.5，全文零命中。
 - 文档与代码注释一律中文。
 
@@ -93,7 +101,7 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 
 ## 编码规约
 
-- 风格工具：内核 ruff（行宽 100，规则 E/F/I/UP/B）＋mypy strict（范围=`uwork_kernel` 包）＋pytest；客户端与控制台 TypeScript strict＋`tsc --noEmit`。
+- 风格工具：内核 ruff（行宽 100，规则 E/F/I/UP/B）＋mypy strict（范围=`uwork_kernel` 包）＋pytest；客户端与控制台 TypeScript strict＋`tsc --noEmit`＋vitest。
 - `uwork-client/backend/tests/test_sentinel.py` 锁官方符号面；改动涉及官方能力调用时必跑。
 - 优先编辑既有文件；产品未发布，废弃命名/旧字段/旧端点直接删除，不留双轨兼容、别名或回放兜底。
 - 注释只写非显而易见的 WHY（隐藏约束、不变量、特定 bug 的 workaround），不复述代码行为；文档与注释一律中文。

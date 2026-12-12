@@ -418,7 +418,7 @@ describe("执行链分段与折叠（七轮反馈）", () => {
     expect(screen.queryByText("等待回答")).toBeNull();
   });
 
-  it("已决回执可展开详情；仅含回执的消息终态可展开", () => {
+  it("仅含回执的消息终态直接可见回执并可展开详情（无可折叠内容时链级头为静态）", () => {
     render(<MemoryRouter><ChatView messages={[{
       id: "a-1", status: "success", message: assistant([
         { type: "ask", id: "k1", tool_call_id: "t1", state: "answered",
@@ -426,9 +426,36 @@ describe("执行链分段与折叠（七轮反馈）", () => {
         { type: "text", id: "b1", markdown: "已办妥", stream_state: "done" },
       ]),
     }]} /></MemoryRouter>);
-    fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
+    expect(screen.queryByRole("button", { name: /已完成/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /问答/ }));
-    expect(document.querySelector(".uw-step-code")?.textContent).toBe("素材来源");
+    expect(document.querySelector(".uw-step-code")?.textContent).toContain("素材来源");
+  });
+
+  it("末组之后的已决回执随链外最终回复常显", () => {
+    render(<MemoryRouter><ChatView messages={[{
+      id: "a-1", status: "success", message: assistant([
+        toolBlock("t1", "读取"),
+        { type: "ask", id: "k1", tool_call_id: "t1", state: "answered",
+          questions: [{ question: "选哪个？", header: "素材来源", context: null, options: [], multi_select: false }] },
+        { type: "text", id: "b1", markdown: "已办妥", stream_state: "done" },
+      ]),
+    }]} /></MemoryRouter>);
+    expect(screen.getByText("问答")).toBeInTheDocument();
+    expect(screen.getByText("已办妥")).toBeInTheDocument();
+  });
+
+  it("组内已决回执随链级收起隐藏，展开链后可见", () => {
+    render(<MemoryRouter><ChatView messages={[{
+      id: "a-1", status: "success", message: assistant([
+        toolBlock("t1", "读取"),
+        { type: "ask", id: "k1", tool_call_id: "t1", state: "answered",
+          questions: [{ question: "选哪个？", header: "素材来源", context: null, options: [], multi_select: false }] },
+        toolBlock("t2", "写入"),
+      ]),
+    }]} /></MemoryRouter>);
+    expect(screen.queryByText("问答")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
+    expect(screen.getByText("问答")).toBeInTheDocument();
   });
 
   it("段级显式开合优先：用户展开的组不被后续帧覆盖", () => {

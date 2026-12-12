@@ -6,8 +6,8 @@
   选项按钮组（multi_select 勾选）＋Other 自由文本＋整包一次提交
   （官方协议原子校验，不逐问发送）＋submitting 防重；失败回退＝块保持 pending、
   卡恢复可交互（Chat.tsx revertSubmittedToPending 同形制）。
-- HitlReceipt：已决回执（ask answered／permission allowed|rejected）＝链内原位一等只读行，
-  不归组不折叠；挂起卡在发送框槽（Chat.tsx 承载），不进链。
+- HitlReceipt：已决回执（ask answered／permission allowed|rejected）＝链内原位一等行，
+  不归组、可点击展开详情；挂起卡在发送框槽（Chat.tsx 承载），不进链。
 - TurnHeader：头像＋名称行常显；链级头仅终态在位（dot＋状态词·耗时＋共享细箭头），
   忙态不出链级头。
 */
@@ -282,15 +282,20 @@ describe("执行链回执行行与链级头（五轮反馈；七轮分段）", (
       open={false} onToggle={() => {}} workedMs={workedMs} segmentStartedAt={segmentStartedAt} />
   );
 
-  it("已决回执＝链内原位一等行（问答已回答／权限已允许），不归组不折叠、可展开详情", () => {
-    const { rerender } = render(<HitlReceipt kind="ask" block={ask({ state: "answered" })} />);
+  it("已决回执＝链内原位一等行（问答已回答／权限已允许），不归组、可展开问题与回答", () => {
+    const { rerender } = render(<HitlReceipt kind="ask" block={ask({
+      state: "answered",
+      answers: [{ question: "选哪个方案？", selected: ["B"], other: null }],
+    })} />);
     expect(screen.getByText("问答")).toBeInTheDocument();
     expect(screen.getByText(/方案 · 已回答/)).toBeInTheDocument();
     const row = screen.getByRole("button", { name: /问答.*方案 · 已回答/ });
     expect(row).toHaveAttribute("aria-expanded", "false");
     expect(document.querySelector(".uw-step-code")).toBeNull();
     fireEvent.click(row);
-    expect(document.querySelector(".uw-step-code")?.textContent).toBe("方案");
+    const detail = document.querySelector(".uw-step-detail")?.textContent ?? "";
+    expect(detail).toContain("方案 · 选哪个方案？");
+    expect(detail).toContain("回答：B");
 
     rerender(<HitlReceipt kind="permission" block={{
       type: "permission", id: "p1", tool_call_id: "t1", permission_request_id: "pr1",
@@ -299,6 +304,19 @@ describe("执行链回执行行与链级头（五轮反馈；七轮分段）", (
     }} />);
     expect(screen.getByText("权限确认")).toBeInTheDocument();
     expect(screen.getByText(/已允许/)).toBeInTheDocument();
+  });
+
+  it("问答回执如实呈现空答与自由文本", () => {
+    const open = (answers: AskBlock["answers"]): string => {
+      const { unmount } = render(<HitlReceipt kind="ask" block={ask({ state: "answered", answers })} />);
+      fireEvent.click(screen.getByRole("button", { name: /问答/ }));
+      const text = document.querySelector(".uw-step-detail")?.textContent ?? "";
+      unmount();
+      return text;
+    };
+    expect(open([{ question: "选哪个方案？", selected: [], other: null }])).toContain("回答：未作选择");
+    expect(open([{ question: "选哪个方案？", selected: [], other: "下个月初" }])).toContain("回答：其他：下个月初");
+    expect(open([{ question: "选哪个方案？", selected: ["A", "B"], other: null }])).toContain("回答：A、B");
   });
 
   it("问答结果保真：error/denied/interrupted 不显示已回答", () => {

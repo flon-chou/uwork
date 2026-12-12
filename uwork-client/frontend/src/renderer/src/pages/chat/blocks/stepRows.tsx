@@ -28,7 +28,8 @@ export type RowBlock = {
   result_text?: string;
   text?: string;
   stream_state?: string;
-  questions?: Array<{ header?: unknown }>;
+  questions?: Array<{ header?: unknown; question?: unknown }>;
+  answers?: Array<{ question?: unknown; selected?: unknown; other?: unknown }>;
   tool_call_id?: string;
   permission_request_id?: string;
   risk?: string;
@@ -113,7 +114,10 @@ export function rowOf(step: StepLike, settled: boolean, waiting = false): Proces
   if (step.kind === "ask") {
     // 问答行（五轮反馈）：「问答 · 首问 header · 等待回答/已回答」，已答凭 tool_result 证据收口
     const state = stateOf(step);
-    const questions = Array.isArray(block.questions) ? block.questions as Array<{ header?: unknown }> : [];
+    const questions = Array.isArray(block.questions)
+      ? block.questions as Array<{ header?: unknown; question?: unknown }> : [];
+    const answers = Array.isArray(block.answers)
+      ? block.answers as Array<{ question?: unknown; selected?: unknown; other?: unknown }> : [];
     const firstHeader = questions.length > 0 && typeof questions[0]?.header === "string"
       ? questions[0].header as string : "";
     const outcome = state === "answered" ? "已回答"
@@ -122,13 +126,30 @@ export function rowOf(step: StepLike, settled: boolean, waiting = false): Proces
           : state === "interrupted" ? "已中断"
             : settled ? "结果未确认" : "等待回答";
     const terminal = ["answered", "error", "denied", "interrupted"].includes(state);
+    // 详情＝问题（header · 题干）＋官方 answers 里的真实回答；空答如实显示「未作选择」
+    const detail = questions.flatMap((item) => {
+      const header = typeof item.header === "string" ? item.header : "";
+      const question = typeof item.question === "string" ? item.question : "";
+      const line = [header, question].filter((part) => part !== "").join(" · ");
+      const answer = answers.find((candidate) => candidate.question === question);
+      if (answer === undefined) return line !== "" ? [line] : [];
+      const selected = Array.isArray(answer.selected)
+        ? answer.selected.filter((label): label is string => typeof label === "string") : [];
+      const other = typeof answer.other === "string" && answer.other !== "" ? answer.other : "";
+      const parts = [selected.length > 0 ? selected.join("、") : "", other !== "" ? `其他：${other}` : ""]
+        .filter((part) => part !== "");
+      return [
+        ...(line !== "" ? [line] : []),
+        `回答：${parts.length > 0 ? parts.join("；") : "未作选择"}`,
+      ];
+    });
     return {
       label: "问答",
       summary: `${firstHeader !== "" ? firstHeader : "提问"} · ${outcome}`,
       ...(terminal
         ? stateTone(state === "answered" ? "success" : state === "interrupted" ? "muted" : "error", settled, waiting)
         : WAITING_TONE),
-      detail: questions.map((item) => String(item.header ?? "")),
+      detail,
     };
   }
   if (step.kind === "permission") {

@@ -276,7 +276,7 @@ export function UserMessageActions({ item, time = "", editable = true, onAction 
 
 /** 助手消息：回合头（头像＋名称常显＋终态链级头）＋过程区（过程组/回执行/叙事）＋系统结束说明。
 
-折叠态只留回合头＋链外最终回复（末组之后的 text 游程）；轮真实终止且没有模型最终正文时，
+折叠态只留回合头＋链外最终回复与回执（末组之后的段）；轮真实终止且没有模型最终正文时，
 在内容末尾给出明确标注「系统结束说明」的收束（原因＋结束时间），不冒充模型回复、不隐藏已有输出。
 活动指示与操作/结束时间在内容外下方（AssistantFooter），内容内不再出固定状态行。
 段级开合由显式记录承载（用户显式优先，不被后续帧/running 变化覆盖）。
@@ -300,8 +300,8 @@ export function AssistantMessageView({ item, extras, attachmentActions }: {
   segments.forEach((segment, index) => {
     if (segment.kind === "group") lastGroupIndex = index;
   });
-  // 过程区是否存在（含仅有已决回执的消息）：链级头可折叠与分割线的判据
-  const hasProcess = segments.some((segment) => segment.kind === "group" || segment.kind === "hitl");
+  // 链级折叠的隐藏面：末组及其之前的段（过程组/链内回执/中间叙事）；末组之后＝链外最终回复与回执，常显
+  const hasProcess = segments.some((segment, index) => segment.kind !== "flat" && index <= lastGroupIndex);
   // 链级折叠：忙态恒展开；终态默认收起（用户显式展开优先）
   const [chainOpen, setChainOpen] = useState(false);
   const chainVisible = running || chainOpen;
@@ -343,9 +343,8 @@ export function AssistantMessageView({ item, extras, attachmentActions }: {
             </div>
           );
         }
+        if (!chainVisible && index <= lastGroupIndex) return null;
         if (segment.kind === "text") {
-          // 中间叙事仅过程展开时可见；末组之后的 text 游程＝链外最终回复，常显
-          if (!chainVisible && index <= lastGroupIndex) return null;
           const block = segment.block;
           if (block.type !== "text") return null;
           return (
@@ -354,7 +353,6 @@ export function AssistantMessageView({ item, extras, attachmentActions }: {
             </div>
           );
         }
-        if (!chainVisible) return null;
         if (segment.kind === "hitl") {
           const kind = segment.block.type === "ask" ? "ask" : "permission";
           return <HitlReceipt key={segment.block.id ?? index} kind={kind} block={segment.block} />;

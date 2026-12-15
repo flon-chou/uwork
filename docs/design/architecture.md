@@ -134,6 +134,9 @@
 | OFFICIAL-30 | 聊天队列与引导（2.0.12） | /chat/queue 五端点、SteeringMiddleware、SteeringInput | 待发 FIFO 与「不打断在跑调用、下一推理边界注入」复用官方；SDK 侧队列不持久，跨重启的待注入项不归官方（ADR-019） |
 | OFFICIAL-31 | 语音转写（2.0.12） | asr/_dashscope、/asr/transcriptions、/asr/realtime/token、WS /asr/realtime | 录音转写输入 P1；凭证与计量走所属栈模型网关，按辅助调用登记（软件设计 §5.4.3/§11.13） |
 | OFFICIAL-32 | 后台任务观测（2.0.12） | background_task_router（官方 docstring 自述 read-only） | 自动任务「排队中/执行中」展示复用官方只读面；错过对账、水位、空间锁与幂等补跑仍为 SELFBUILD-10 |
+| OFFICIAL-33 | 团队事件与子 Agent 人机回环投影（2.0.12 钉版源码核证，2026-12-12） | 状态变更中间件 `team_updated`、内置子 Agent 人机回环投影器、官方 `/chat/` 按 `reply_id` 转发到 worker 会话 | 子 Agent 创建/变更感知、人机回环卡片镜像与回投；不自建投影器、不绕开 `create_app`（ADR-024） |
+| OFFICIAL-34 | 会话内规划清单（2.0.12 钉版源码核证，2026-12-12） | `TaskCreate`/`TaskList`/`TaskGet`/`TaskUpdate`、`state.tasks_context`、`CUSTOM:state_updated` | 发送框上方进度胶囊的唯一数据源；只放行清单字段，权限上下文不投影（ADR-024） |
+| OFFICIAL-35 | 工作区实例身份与团队继承（2.0.12 钉版源码核证，2026-12-12） | `SessionConfig.workspace_id`、`AgentCreate` 写入 Leader 的 workspace_id、`WorkspaceManagerBase.assign_workspace_id` | 执行根按工作区实例解析；子 Agent 继承 Leader 实例、不建独立绑定行（ADR-025） |
 
 ### 取证索引（EVIDENCE-01~16）
 
@@ -244,6 +247,8 @@
 | ADR-021 | 记忆链按公开字段注入模型实例，思考档位显式钉 `False` 并纳入参数保真断言，不跟厂商默认 | 已接受（2026-11-18）；生效性需一次真实 dream 请求体确认 |
 | ADR-022 | 产品接口直接对接：后端实现为真源，客户端/内核/管理端自持类型；不建 schema 契约管线与生成物，不设契约测试类别，接口兼容性由直调真实接口的集成测试暴露 | 已接受（2026-11-18 用户裁定）；A-4 约束同日改写、ADR-010 废止 |
 | ADR-023 | BYOK 走独立网关通道、密钥仅本机、不进账务；自定义模型按设备各配各的，只在个人空间可用 | 已接受（2026-11-28 用户裁定） |
+| ADR-024 | 子 Agent 采用官方团队机制与子 Agent 模板（内置 `Explore`/`GeneralPurpose`），执行详情经附属订阅读取非 Leader 会话事件流展示；不绕开 `create_app`、不自建 `ChatService`、不接 `extra_projectors`；非 Leader 会话不进左侧会话列表；执行清单以官方 `state_updated` 为唯一数据源 | 当前设计（2026-12-12）；实施前须完成子 Agent 轮取证（software-design §8.18） |
+| ADR-025 | 执行根按官方工作区实例（`SessionConfig.workspace_id`）解析：子 Agent 继承 Leader 的实例、不建独立绑定行；旧绑定行不回填、账号库按 `local_schema.sql` 清库重建；官方内部唤醒轮的容量拒绝改为同轮有界等待复检，不以结束回复收场 | 当前设计（2026-12-12）；依据＝官方 `AgentCreate` 写入 Leader 的 workspace_id 与官方工作区管理器 docstring；实施前须用户授权清库重建 |
 
 ## 12. 验证风险与未决边界
 

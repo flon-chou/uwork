@@ -168,6 +168,8 @@ platform_tail_k = increment_k - user_charge_k
 6. **每调用结束记账**：固定锁序为主体→组织成员额度→轮次→调用→lot；锁内检查 accounted_at 与 usage 幂等键。最终原生 usage 归一后按 §5.4.2 累计差额计价，FIFO（expires_at、created_at、id；无期限最后）扣 lot。用户实扣不超过余额/成员剩余额度，差额写平台承担；同事务写 usage、consume、成员 used、批次累计、accounted_at 并清除 observed。失败事务可重放，重复结束不重复扣款。资格撤销只拒新调用，不抹掉撤销前已发送调用的费用快照。
 7. **封账**：内核轮结束事件与 outbox 仅报告展示/结束请求；**批次状态机为 `open → closing → closed`（2026-11-20 底座整改 T08 登记）**：结束请求只进入 closing 并拒绝新调用，所有尝试 accounted 或明确 unknown 处理完后才写最终 closed、finished_reason、digest/settled_at，不二次扣减；接口仍直接返回批次资源，消费方必须识别 closing，不得当作已封账。open 租期超时或流断立即阻止新调用，待上游查询/对账确认后以 interrupted/error 封账；无用量则零额。漏报端侧结束不影响网关收费；漏报网关终态必须由持久化调用扫描恢复（恢复覆盖全部 `accounted_at IS NULL` 的待处理状态含 ended；frozen 只阻断新准入、不阻断已发生费用结算）。
 
+**内部唤醒轮的容量等待（2026-12-12 登记，ADR-025）**：容量拒绝（`BILLING_CONCURRENCY_LIMIT`，429）对**官方内部唤醒/委派轮**（无 `client_message_id`、不经内核派发入口）不立即结束回复——内核在同一轮内按 500ms→5s 退避、上限 60 秒复检预检，拿到名额继续执行；额度终态（积分/额度耗尽、主体冻结、轮终态）照旧收尾，超时仍无名额按既有 `billing_stopped` 结束。交互轮语义不变（明确拒绝即结束并告知原因）。云端容量语义不变：名额只在预检申请时占用、释放以 `execution_state` 为准；该等待只改变内核对容量拒绝的处置时机，不新增云端状态、不新增错误码、不放宽逐调用守卫。
+
 ### 5.5.3 对账、校正与失败路径
 
 | 情况 | 处置与可验证判据 |

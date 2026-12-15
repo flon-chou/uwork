@@ -1006,7 +1006,7 @@ CREATE TABLE business_diagnostic_event (
 
 本段为本地逻辑表完整 DDL。platform.db 创建全部表，其中 install/operation 仅写 account scope；install.db 仅提取 `business_capability_install`、`business_capability_install_operation` 及其 `uq_capability_active`、`uq_install_operation_active` 索引，且仅写 device scope；`business_capability_state` 只在 platform.db（启停为账号本机真源，不进 install.db 裁剪）。应用层按库校验 scope，禁止跨库外键；每个 SQLite 连接均须执行 `PRAGMA foreign_keys=ON`，包括 install.db 裁剪脚本的执行连接；官方 engine.db 不在本脚本中。
 
-启动期结构保护：`init_databases` 完成新库初始化后必须调用 `assert_local_schema(account_dir)`，校验 `business_space.icon`、`business_space.color`、`business_space_session.title_source` 与 `business_capability_state` 表存在性（2026-12-08 启停真源改本地后新增）。账号库缺表或缺少任一新列时抛出 `LocalSchemaError`，`code=LOCAL_SCHEMA_INCOMPATIBLE`，消息列出缺失项并要求备份后按 `local_schema.sql` 清库重建。该保护只明确失败，不自动补列、迁移、备份、移动或删除既有账号库；不保留 `user_version` 增量段或经批准的迁移路径；真实账号库处置须由用户单独授权。
+启动期结构保护：`init_databases` 完成新库初始化后必须调用 `assert_local_schema(account_dir)`，校验 `business_space.icon`、`business_space.color`、`business_space_session.title_source`、`business_space_session.workspace_id` 与 `business_capability_state` 表存在性（2026-12-08 启停真源改本地后新增；2026-12-12 增执行根键列）。账号库缺表或缺少任一新列时抛出 `LocalSchemaError`，`code=LOCAL_SCHEMA_INCOMPATIBLE`，消息列出缺失项并要求备份后按 `local_schema.sql` 清库重建。该保护只明确失败，不自动补列、迁移、备份、移动或删除既有账号库；不保留 `user_version` 增量段或经批准的迁移路径；真实账号库处置须由用户单独授权。
 
 ```sql
 PRAGMA foreign_keys=ON;
@@ -1042,6 +1042,7 @@ CREATE UNIQUE INDEX uq_space_primary ON business_space_folder (space_id, device_
 
 CREATE TABLE business_space_session (
   session_id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,             -- 官方工作区实例身份（SessionConfig.workspace_id）；执行根按实例解析，团队内子 Agent 继承 Leader 的实例（§8.3，2026-12-12 修订）
   space_id TEXT NOT NULL REFERENCES business_space(id) ON DELETE CASCADE,
   execution_root TEXT NOT NULL,
   archived_at TEXT,                      -- 2026-11-07 设计轮增补（US-CLI-54，用户已确认）：归档软标记；置空即恢复
@@ -1049,6 +1050,7 @@ CREATE TABLE business_space_session (
   device_id TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE INDEX ix_space_session_space ON business_space_session (space_id);
+CREATE UNIQUE INDEX uq_space_session_workspace ON business_space_session (workspace_id);
 
 CREATE TABLE business_custom_model (
   id TEXT PRIMARY KEY,

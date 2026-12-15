@@ -40,22 +40,24 @@ P0 云端组织空间元数据为 `business_organization_space`（DDL 唯一落�
 ```
 创建会话关联：
   解析本机当前主文件夹；无主时取账号层 spaces/<space_id>/
-  校验真实路径后保存 business_space_session.execution_root、space_id、device_id
+  校验真实路径后保存 business_space_session.workspace_id（官方工作区实例）、execution_root、space_id、device_id
 恢复或执行会话：
-  按已验证账号和 session_id 读取会话关联
+  按官方 workspace_id 读取会话关联（官方 get_workspace 传入的实例身份）
   校验当前设备、execution_root 可用性及所属空间访问资格
   workdir = 已保存的 execution_root，不重新读取当前主文件夹
-  缓存键 = (account_id, space_id, session_id, execution_root)
+  缓存键 = (account_id, workspace_id, execution_root)
   获取或构建对应官方工作区，按本轮启用和授权清单装配
 ```
+
+**执行根归属＝官方工作区实例（2026-12-12 修订，ADR-025）**：执行根的解析键是官方工作区实例（`SessionConfig.workspace_id`），不是会话行。官方团队流程创建 worker 会话时显式写入 Leader 的 `workspace_id`（`agentscope/app/_tool/_agent_create.py` 的 `SessionConfig(workspace_id=leader_session.config.workspace_id)`），官方工作区管理器基类亦写明「A team worker's binding is its leader's workspace, which the team flow assigns on purpose」（`agentscope/app/workspace_manager/_base.py`）；官方每次运行以 `get_workspace(user_id, agent_id, session_id, workspace_id)` 取工作区（`agentscope/app/_service/_chat.py`）。产品据此把绑定行增 `workspace_id` 唯一键（§2.7.2），子 Agent 会话**无需自己的绑定行**即落到 Leader 的执行根，解析路径零特判。无显式 `workspace_id` 的官方自建会话（调度、标准作业流程、消息渠道）走官方默认（`agents/{agent_id}`）与官方 `assign_workspace_id` 兜底，不进产品绑定表。旧绑定行不回填、不做双读兼容：账号库按 `local_schema.sql` 清库重建（须用户单独授权）。错误码语义随之调整：`SPACE_SESSION_UNBOUND`＝该工作区实例未建立空间关联。
 
 **快照与生命周期**：官方会话与本地关联均成功建立后才允许第一轮执行；中断导致关联缺失时显式报错，可幂等补齐，不运行无归属会话。切换主文件夹只影响之后新建的会话，不改旧行 execution_root。进程重启、缓存过期后仍从持久化快照恢复旧根；根路径失效时提示重新绑定，不静默切到新主文件夹。
 
 **换机**：换机导入的原路径只用于重映射提示，当前设备确认绑定前不恢复执行权限。解绑文件夹时查询持久化 execution_root 引用，不以缓存是否命中判断占用；会话关联行不随归档或删除会话清除，被执行根引用的目录因此不可解绑——会话迁移已于 2026-11-29 下线，不再有迁出释放的途径（US-CLI-15）。
 
-**隔离键与共享**：官方 workspace_id 不再直接取 space_id；由管理器按上述会话根快照隔离，具体公开类型与构造行为须在钉版验证。不同会话即使属于同空间，也不共享可被覆盖执行根的工作区实例；相同根可访问相同文件，但这不是内容隔离承诺。记忆句柄仍以空间为键，保留同空间共享记忆；MCP 按 `(agent_id, session_id)` 精确装配，不引入另一套空间级 MCP 注册表。
+**隔离键与共享**：官方 `workspace_id` 是任务级确定性实例身份（`draft_workspace_id(account_id, draft_id)`），不取 space_id；执行根按实例解析并隔离。同一实例下的会话（含继承该实例的子 Agent）共享同一执行根，这是官方团队语义；不同任务即使属于同空间也不共享实例。记忆句柄仍以空间为键，保留同空间共享记忆；MCP 按 `(agent_id, session_id)` 精确装配，不引入另一套空间级 MCP 注册表。
 
-**依据与验收**：原 2.0.9 取证表明工具使用 workspace.workdir，权限上下文自动并入该根（`app/_service/_chat.py:912-922`）；目标版本仍须行为验证。固定用例为：S1 在根 A 创建，切主到 B 后新建 S2；S1 始终使用 A、S2 使用 B，清缓存和重启后仍成立。另验收在途迁移拒绝、跨空间迁移驱逐缓存、换机未绑定拒绝执行及跨账号不复用工作区。错误码在本节登记：`SPACE_SESSION_UNBOUND`（会话未建立业务关联）、`SPACE_EXECUTION_ROOT_UNAVAILABLE`（设备或执行根尚未就绪）。
+**依据与验收**：原 2.0.9 取证表明工具使用 workspace.workdir，权限上下文自动并入该根（`app/_service/_chat.py:912-922`）；目标版本仍须行为验证。固定用例为：S1 在根 A 创建，切主到 B 后新建 S2；S1 始终使用 A、S2 使用 B，清缓存和重启后仍成立。另验收在途迁移拒绝、跨空间迁移驱逐缓存、换机未绑定拒绝执行及跨账号不复用工作区。错误码在本节登记：`SPACE_SESSION_UNBOUND`（该工作区实例未建立空间关联）、`SPACE_EXECUTION_ROOT_UNAVAILABLE`（设备或执行根尚未就绪）。
 
 **产物 cwd 与能力分区根解耦（2026-12-05 全生命周期整改战役）**：本节 workdir＝execution_root 为既定设计，但实现曾 diverge 为 `basedir/agent_id`（官方 `LocalWorkspaceManager` 默认），致 Agent 相对路径产物落账号内部目录而非空间文件夹。重构须正确实现 workdir＝execution_root（默认空间＝`spaces/<space_id>/`，用户绑定＝主文件夹），并把**能力分区根**（§3.1 skills/.seed、skills/{agent_id}、mcps 装配）与**产物 cwd** 解耦——能力分区落账号内部根，不随产物 cwd 迁入用户空间文件夹（避免污染用户工作空间）。**钉版 spike 结论（2026-12-05）**：官方 LocalWorkspace 的 `data/`、`skills/`、`sessions/`、`.mcp` 均经可覆写路径访问器由 workdir 派生，故注入点＝（a）工作区子类把上述内部状态根重定向到 `accounts/<key>/agents/<agent_id>/`（workdir 仍为执行根）；（b）管理器子类 `get_workspace` 按会话执行根快照构造工作区，隔离粒度 PER_SESSION、缓存键含执行根，不复用可被覆盖执行根的工作区实例；能力管理面（空 session）落内部根。验收＝装配/不装配能力两路径产物均落空间文件夹、能力分区仍在内部根。
 
@@ -274,6 +276,8 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | POST | `/v1/chat/{session_id}/resume` | 子集原子 resume（2026-12-06 权限契约整改登记，对齐官方部分确认语义）：校验 `decisions ⊆ 官方 ASKING 集合`＋逐条 request digest 与官方工具快照一致（多余 id 或 digest 不符＝权限域拒绝；未提交的 ASKING 留待官方再挂起，不要求整包等值）；再获取云端执行容量，最后调官方 `/chat/`（`ConfirmResult` 只构造已决定 call，透传所选 `rules`）；判重只依据官方持久状态，不读内存 replay log |
 | POST | `/v1/chat/{session_id}/answer` | AskUser 回投：`{agent_id,reply_id,results:[{tool_call_id,answers:[{question,selected[],other?}]}]}`；按会话归属与官方待答调用校验，不跨调用扁平化；云端准入通过后才将公开 `ExternalExecutionResultEvent.execution_results` 下发官方 `/chat/`（仍声明 AskUser）。业务结果 HTTP 200、载荷非法 422；已下发/已应用/容量等待/准入未知/送达未知/失败语义以本节 AskUser 表为准。官方负责挂起与恢复，内核不另建问答执行器 |
 | POST | `/v1/chat/{session_id}/interrupt` | 官方 interrupt＋统一封账（`RoundCloseCoordinator`；已产生 usage 结算收尾 `finished_reason='interrupted'`；竞态 reply_id 幂等不重复结算，US-CLI-53） |
+| GET | `/v1/chat/{session_id}/team` | 当前会话的官方团队详情（2026-12-12 登记）：透传官方会话视图的 `team` 字段（Leader 与成员/子 Agent 列表及其 `session_id`），经官方会话列表按 `agent_id` 读取后筛出本会话；无团队返回 `null`；供右栏「子 Agent」标签与附属订阅的建立/撤销使用（§8.18） |
+| POST | `/v1/chat/{session_id}/subagent-resume` | 子 Agent 人机回环回投（2026-12-12 登记）：`{agent_id, reply_id, decisions[]}`（工具执行确认）或 `{agent_id, reply_id, results[]}`（澄清式追问）二选一；**不校验 Leader 会话 ASKING 子集**（待决项属子 Agent 会话），以子 Agent 的 `reply_id` 下发 Leader 会话官方 `/chat/`，由官方路由解析并转发到对应子 Agent 会话；云端准入域与既有 resume/answer 同源；官方投影中已无该待决项返回 `CHAT_SUBAGENT_TARGET_LOST`（§8.18） |
 | GET | `/v1/chat/{session_id}/rounds/{reply_id}` | 内核聚合轮读：校验 session 归属；`worked_ms`/`segment_started_at`/`stop_reason` 在本地与云端合并形状中一致可得（§8.17.1）；目标增补本地 `monitor/local_version`（§8.16，云端账务读失败不得伪造或清空本地监控）；nonbillable/admission_rejected 直接返回本地，batch yes 调云端轮读（§5.5.2 协议登记），unknown 返回 syncing（本地 batch yes 而云端 404 时报 syncing/error，不改判 nonbillable） |
 | POST/DELETE | `/v1/chat/attachments` · `/v1/chat/attachments/{id}` | 附件登记/移除（引用式落点：main `realpath+lstat` 归一；目录/指向目录的 symlink 返回 `directory_detected` 引导绑定空间；渲染层只收 attachment_id 与安全元数据，路径不出内核/main） |
 | POST | `/v1/chat/attachments/space-file` | 工作区文件转附件登记（2026-12-04 登记，行为见聊天窗口重设计 §13.9）：请求体 `{owner_type,owner_id,space_id,rel_path}`——内核按 space_id 解绑定空间根并拼接相对路径后复用 register 编排（realpath+lstat 归一、file_identity 落库、owner 迁移同 register），返回附件视图；路径不出内核/main（渲染层只传 space_id＋rel_path）；越界 403；hard deny 拒绝；错误码同 register：`ATTACHMENT_STALE`/`ATTACHMENT_DENIED`/`ATTACHMENT_LIMIT` |
@@ -338,7 +342,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 **首次错名取证约束**：先核调用前实际提示、已加载技能及嵌套内容、Toolkit schemas、网关出入请求名；未闭合证据前不把来源定为模型自造，不添加错名禁词提示补丁。若证据定位到某一源头，只修该源头；官方工具定义保持唯一。
 
-**错误码登记（聊天域，本节唯一登记，2026-11-29 聊天窗口重设计裁定；2026-12-07 会话运行时整改更新，同日裁定 13 修订命名机制——内核不再生成标题，命名失败码删除）**：`CHAT_DISPATCH_CONFLICT`（同 client_message_id 但载荷摘要与既有行不一致；发送幂等冲突）、`CHAT_RESULT_UNKNOWN`（发送/编辑结果或答案送达无法确认——超时或无官方回执；发送/编辑显式 reconcile、answer 先读官方结果核对，不自动重发；计划所称「调度超时」落到本码，不另设同义码）、`CONNECTOR_DEGRADED`（本轮部分连接器不可用——超时/失败/未授权；轮次继续并在会话内弱提示列出连接器与原因，不算失败轮；2026-12-07 会话运行时整改登记）、`CHAT_DISPATCH_ORPHANED`（受理记录所属轮次已失活——判定条件见 §8.17.7；读取路径置派发 `failed` 并给重试/编辑后重发入口；2026-12-07 会话运行时整改登记）、`CHAT_SESSION_TITLE_INVALID`（手动改名不合法——空或超过 1–50 字符；计数单位按 UAX #29 字素簇；422，弹窗内就地提示；2026-12-07 会话运行时整改登记）、`CHAT_EDIT_CONFLICT`（编辑目标不存在且无法按 target_created_at 定位，或官方 running/存在未收尾轮/在途 dispatch/官方待发送队列非空/专家团等外部托管会话不允许编辑，或编辑锁内读取 history；官方停驻态但无本地未收尾轮属失败轮残留，放行并随状态重建自愈——2026-12-06 修复登记）、`CHAT_PERMISSION_CONFLICT`（resume 权限域拒绝——`decisions ⊄ 官方 ASKING 集合`（多余 id）或逐条 request digest 不符；子集合法、未提交 ASKING 留待再挂起，2026-12-06 收窄登记）、`CHAT_ADMISSION_UNKNOWN`（云端轮准入因网络/5xx 不可达无法确认——决定不下发、不占容量、不重发，待重查后重试；401 凭证失效另归 CHAT_CREDENTIAL_INVALID，2026-12-06 收窄登记）、`CHAT_CREDENTIAL_INVALID`（云端轮读 401 凭证失效——resume/answer 认证域，renderer 提示重新登录，2026-12-06 新增登记）、`CHAT_ROUND_TERMINAL`（云端轮已终态不可再获取执行容量——resume/answer 生命周期域，renderer 收口该轮；替代废弃的 CHAT_ADMISSION_WAIT，2026-12-06 新增登记）、`CHAT_ADMISSION_WAIT`（**废弃**，2026-12-06：原登记「容量不足」语义实由 `waiting_admission` 体态表达，原实现误用于云端终态、终态语义并入 CHAT_ROUND_TERMINAL；不再产出）、`CHAT_PERMISSION_MODE_INVALID`（`PATCH /v1/chat/{session_id}/permission-mode` 载荷缺 `permission_mode` 字符串或值域外——422；2026-12-01 整改轮补登记）、`CHAT_PERMISSION_MODE_CONFLICT`（官方会话运行中切换权限档 409 透传——「轮次结束后可切换」；2026-12-01 整改轮补登记）、`CHAT_PERMISSION_MODE_FAILED`（官方权限档切换调用失败——502；2026-12-01 整改轮补登记）、`SPACE_DELETE_BLOCKED`（在途会话、dispatching/unknown 编辑重发或未结清计费拒绝删除且零改动）、`SPACE_DELETE_FORBIDDEN`（组织空间只归档、拒绝永久删除——409，detail.reason=organization，语义独立于 `SPACE_DELETE_BLOCKED` 的阻塞三态；2026-12-01 修复轮补登记，本节为唯一权威登记）、`SPACE_DELETE_CONFIRM_REQUIRED`（空间删除请求体未携带 `{confirm:true}`——422）、`MANAGED_SESSION_DELETE_FORBIDDEN`（专家团/标准作业流程/消息渠道外部托管会话拒绝删除——官方删除会级联成员会话、超出产品清理范围；409，detail.reason=managed，语义独立于 `SPACE_DELETE_BLOCKED` 的 in_flight/editing/settling 三态；2026-12-01 Task 17 复审补登记）、`ATTACHMENT_STALE`（文件不存在或文件身份与登记不符）、`ATTACHMENT_DENIED`（路径策略硬拒绝，含 `.pem`，任何确认不可覆盖）、`ATTACHMENT_LIMIT`（同 owner 活跃附件引用超 50 项）、`ATTACHMENT_GRANT_REPLAY`（同 nonce_hash 重复消费授权）、`ATTACHMENT_GRANT_TARGET_MISMATCH`（preview_network 授权消费时目标 URL 与签发不一致）、`ATTACHMENT_NETWORK_DENIED`（preview_network 目标非 http/https、命中 loopback/私网/link-local 或重定向逐跳校验未通过）、`ATTACHMENT_EDIT_CONFLICT`（编辑写回时 `base_identity` 与当前 file_identity 不符——文件已被外部改动，拒绝覆盖、不静默写回；409；2026-12-04 附件整改登记）。
+**错误码登记（聊天域，本节唯一登记，2026-11-29 聊天窗口重设计裁定；2026-12-07 会话运行时整改更新，同日裁定 13 修订命名机制——内核不再生成标题，命名失败码删除）**：`CHAT_DISPATCH_CONFLICT`（同 client_message_id 但载荷摘要与既有行不一致；发送幂等冲突）、`CHAT_RESULT_UNKNOWN`（发送/编辑结果或答案送达无法确认——超时或无官方回执；发送/编辑显式 reconcile、answer 先读官方结果核对，不自动重发；计划所称「调度超时」落到本码，不另设同义码）、`CONNECTOR_DEGRADED`（本轮部分连接器不可用——超时/失败/未授权；轮次继续并在会话内弱提示列出连接器与原因，不算失败轮；2026-12-07 会话运行时整改登记）、`CHAT_DISPATCH_ORPHANED`（受理记录所属轮次已失活——判定条件见 §8.17.7；读取路径置派发 `failed` 并给重试/编辑后重发入口；2026-12-07 会话运行时整改登记）、`CHAT_SESSION_TITLE_INVALID`（手动改名不合法——空或超过 1–50 字符；计数单位按 UAX #29 字素簇；422，弹窗内就地提示；2026-12-07 会话运行时整改登记）、`CHAT_EDIT_CONFLICT`（编辑目标不存在且无法按 target_created_at 定位，或官方 running/存在未收尾轮/在途 dispatch/官方待发送队列非空/专家团等外部托管会话不允许编辑，或编辑锁内读取 history；官方停驻态但无本地未收尾轮属失败轮残留，放行并随状态重建自愈——2026-12-06 修复登记）、`CHAT_PERMISSION_CONFLICT`（resume 权限域拒绝——`decisions ⊄ 官方 ASKING 集合`（多余 id）或逐条 request digest 不符；子集合法、未提交 ASKING 留待再挂起，2026-12-06 收窄登记）、`CHAT_ADMISSION_UNKNOWN`（云端轮准入因网络/5xx 不可达无法确认——决定不下发、不占容量、不重发，待重查后重试；401 凭证失效另归 CHAT_CREDENTIAL_INVALID，2026-12-06 收窄登记）、`CHAT_CREDENTIAL_INVALID`（云端轮读 401 凭证失效——resume/answer 认证域，renderer 提示重新登录，2026-12-06 新增登记）、`CHAT_ROUND_TERMINAL`（云端轮已终态不可再获取执行容量——resume/answer 生命周期域，renderer 收口该轮；替代废弃的 CHAT_ADMISSION_WAIT，2026-12-06 新增登记）、`CHAT_ADMISSION_WAIT`（**废弃**，2026-12-06：原登记「容量不足」语义实由 `waiting_admission` 体态表达，原实现误用于云端终态、终态语义并入 CHAT_ROUND_TERMINAL；不再产出）、`CHAT_PERMISSION_MODE_INVALID`（`PATCH /v1/chat/{session_id}/permission-mode` 载荷缺 `permission_mode` 字符串或值域外——422；2026-12-01 整改轮补登记）、`CHAT_PERMISSION_MODE_CONFLICT`（官方会话运行中切换权限档 409 透传——「轮次结束后可切换」；2026-12-01 整改轮补登记）、`CHAT_PERMISSION_MODE_FAILED`（官方权限档切换调用失败——502；2026-12-01 整改轮补登记）、`SPACE_DELETE_BLOCKED`（在途会话、dispatching/unknown 编辑重发或未结清计费拒绝删除且零改动）、`SPACE_DELETE_FORBIDDEN`（组织空间只归档、拒绝永久删除——409，detail.reason=organization，语义独立于 `SPACE_DELETE_BLOCKED` 的阻塞三态；2026-12-01 修复轮补登记，本节为唯一权威登记）、`SPACE_DELETE_CONFIRM_REQUIRED`（空间删除请求体未携带 `{confirm:true}`——422）、`MANAGED_SESSION_DELETE_FORBIDDEN`（专家团/标准作业流程/消息渠道外部托管会话拒绝删除——官方删除会级联成员会话、超出产品清理范围；409，detail.reason=managed，语义独立于 `SPACE_DELETE_BLOCKED` 的 in_flight/editing/settling 三态；2026-12-01 Task 17 复审补登记）、`ATTACHMENT_STALE`（文件不存在或文件身份与登记不符）、`ATTACHMENT_DENIED`（路径策略硬拒绝，含 `.pem`，任何确认不可覆盖）、`ATTACHMENT_LIMIT`（同 owner 活跃附件引用超 50 项）、`ATTACHMENT_GRANT_REPLAY`（同 nonce_hash 重复消费授权）、`ATTACHMENT_GRANT_TARGET_MISMATCH`（preview_network 授权消费时目标 URL 与签发不一致）、`ATTACHMENT_NETWORK_DENIED`（preview_network 目标非 http/https、命中 loopback/私网/link-local 或重定向逐跳校验未通过）、`ATTACHMENT_EDIT_CONFLICT`（编辑写回时 `base_identity` 与当前 file_identity 不符——文件已被外部改动，拒绝覆盖、不静默写回；409；2026-12-04 附件整改登记）、`CHAT_SUBAGENT_TARGET_LOST`（子 Agent 回投时官方投影中已无该待决项——子 Agent 已收尾或已取消；显式提示该子 Agent 不再需要确认，不重试、不静默成功；2026-12-12 登记）、`CHAT_SUBAGENT_REPLY_REJECTED`（子 Agent 回投被官方拒绝——409 或状态未知；按本节既有冲突/未知分类处理，不伪造已确认；2026-12-12 登记）。
 
 ## 8.15 任务与工作空间永久删除（2026-11-29 聊天窗口重设计裁定回写）
 
@@ -518,6 +522,10 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | **AskUser 问答** | `CUSTOM:chat_awaiting_external`、`CUSTOM:chat_tool_result_summary`（既有） | 官方外部执行挂起/结果 → main 投影 → `chat:event` | 挂起 `{reply_id,asks:[{tool_call_id,questions:[{question,header,context,multi_select,options:[{label,description}]}]}]}`；结果 `{reply_id,tool_call_id,state,result_text,answers?}`，answers 为官方 `AskUserMetadata.answers` 安全子集 | 官方 success 才标已回答；其他结果保真，提交状态按 §8.14；推荐由原始标签展示派生，无 recommended 协议字段 |
 | 工具结果流式增量 | `CUSTOM:chat_tool_result_delta`（新增） | 官方 `TOOL_RESULT_TEXT_DELTA` → main 投影 → `chat:event` | `{reply_id,tool_call_id,delta}`，仅文本增量；二进制 `TOOL_RESULT_DATA_DELTA` 不投影 | 显示层增量拼接 `result_text`；终态全文以 `chat_tool_result_summary` 幂等覆盖（END 携带主进程同一次订阅内累积的全文；断线重连后以快照块为准） |
 | 外部答案应用 | `EXTERNAL_EXECUTION_RESULT`（既有） | 官方广播 → main → `chat:event` | `{reply_id,execution_results:[{id,name,state,answers?}]}` 安全子集；answers 仅 AskUser 合法元数据，不透传任意 metadata | 可先收到应用广播再收到工具结果，按 reply＋call 幂等归并；不据广播伪造轮次完成；与快照/结果共用收口规则 |
+| **团队变更** | `CUSTOM:team_updated`（新增） | 官方状态变更中间件（`TeamCreate`/`AgentCreate`/`AgentInvite`/`TeamDelete` 执行后）→ main 投影 → `chat:event` | 官方载荷为空对象 | 触发读取 `GET /v1/chat/{session_id}/team`，据以建立或撤销附属订阅（§8.18）；不直接渲染 |
+| **子 Agent 人机回环** | `CUSTOM:subagent_require_user_confirm`、`CUSTOM:subagent_user_confirm_result`（新增） | 官方内置子 Agent 人机回环投影器 → main 投影 → `chat:event` | `{worker_session_id, worker_agent_id, worker_agent_name, reply_id, event_type, event}`；`event` 按既有权限卡/问答卡白名单二次投影，不透传原始事件 | 主会话原位渲染同形制卡片并标注来源子 Agent；结果事件清除对应卡片；决定经 `/v1/chat/{session_id}/subagent-resume` 回投 |
+| **执行清单变更** | `CUSTOM:state_updated`（新增） | 官方状态变更中间件 → main 投影 → `chat:event` | 只放行 `tasks_context.tasks[]` 的 `id/subject/state/blocks/blocked_by`；`permission_context` 不投影 | 更新发送框上方进度胶囊；无清单不显示胶囊，不显示空壳 |
+| **子 Agent 过程流** | 附属订阅的官方归一事件（新增） | 子 Agent 会话官方流 → main 投影（带来源会话标识）→ `chat:event` | 与主会话同款白名单，附加来源会话标识 | 右栏「子 Agent」标签按会话分桶展示；不混入主会话过程区 |
 
 **执行链终态与消息收束**：工具的真实终态仍以匹配工具结果为准。轮终态后尚无结果的 pending/running 块只改显示为静态「结果未确认」，不改写官方状态，不虚构 success/interrupted；等待回答/权限/容量不属失败、不用执行转圈。轮末原因取官方错误及内核可证业务原因，无法归因时明确未确认，禁止以最后一步或早期已恢复的错误代替根因。所有 LLM 消息下方提供对应快捷操作和真实结束时间（§11.17.8）；保留模型原文，异常无最终正文时显示系统结束说明（推荐默认；是否追加模型总结为计划待确认项，未确认前不以系统说明冒充「LLM 最终回复」），不自动补调用、不产生补话计费。`terminal_at` 仅用于结束时间，不能以当前时钟代填。问答 live 结果与快照必须共享问答收口语义，已答内容保留可审计回执。
 
@@ -583,4 +591,40 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | `CONNECTOR_DEGRADED`（新增） | 本轮部分连接器不可用（超时/失败/未授权），轮次继续 | 会话内弱提示列出连接器与原因；不阻塞开轮；不算失败轮 |
 | `CHAT_DISPATCH_ORPHANED`（新增） | 受理记录所属轮次已失活（§8.17.7 三条件） | 读取路径置 `failed`；气泡内原因＋重试/编辑后重发 |
 | `CHAT_SESSION_TITLE_INVALID`（新增） | 手动改名不合法（空或超过 1–50 字符；计数单位按 UAX #29 字素簇） | 422；改名弹窗内就地提示，不关闭弹窗 |
+| `CHAT_SUBAGENT_TARGET_LOST`（新增） | 子 Agent 回投时官方投影中已无该待决项（子 Agent 已收尾或已取消） | 显式提示该子 Agent 不再需要确认；不重试、不静默成功 |
+| `CHAT_SUBAGENT_REPLY_REJECTED`（新增） | 子 Agent 回投被官方拒绝（409 或状态未知） | 按 §8.14 既有冲突/未知分类处理；不伪造已确认 |
+
+## 8.18 子 Agent 执行详情与执行清单（2026-12-12 登记）
+
+> 来源：需求 US-CLI-100/US-CLI-101 与 [ADR-024](../architecture.md)。本节只登记目标契约，不表示已实施；实施前须先完成 S-8 取证（见本节末）。术语见 glossary A.2.1（子 Agent、子 Agent 模板）与 A.2.4（执行清单、附属订阅）。
+
+**子 Agent 执行详情**
+
+- **建立与撤销**：主进程收到 `CUSTOM:team_updated`（§8.17.6）后读 `GET /v1/chat/{session_id}/team`；对其中每个非 Leader 会话建立附属订阅（§11.17.12），官方团队删除（`TeamDelete`）、会话删除或登出时全量撤销。附属订阅只承载展示，不参与主会话的代际、attach 缓冲与重连。
+- **展示边界**：过程区只把 `AgentCreate` 呈现为「子 Agent」行（名称、角色、状态），任务原文进展开详情；子 Agent 的思考、工具与正文只在右栏「子 Agent」标签内按会话分桶展示，不混入主会话过程区。`TeamCreate`/`TeamSay`/`TeamDelete`/`AgentInvite` 一并补中文标题（工具标题映射扩展，不改工具名本身）。
+- **人机回环**：子 Agent 的工具执行确认与澄清式追问由官方内置投影器镜像到 Leader 会话，卡片与主会话同形制并标注来源子 Agent；用户决定经 `POST /v1/chat/{session_id}/subagent-resume` 回投（不经 Leader 会话 ASKING 子集校验），由官方路由转发到子 Agent 会话。
+- **侧栏**：官方团队机制内非 Leader 会话（子 Agent 与成员会话）不进入左侧会话列表；Leader 会话正常显示。删除口径不变（外部托管会话 `MANAGED_SESSION_DELETE_FORBIDDEN`，§8.14）。
+- **计费与准入**：子 Agent 轮按既有预检与计量口径独立成立（§5.5.2）；预检结论取不到时不得静默执行，也不得显示为已计费。
+- **执行根**：子 Agent 不建立自己的空间绑定行；其官方工作区实例即 Leader 的实例，执行根按实例解析（§8.3、ADR-025）。团队解散后实例随会话销毁，不留绑定垃圾。
+
+**执行清单**
+
+- **数据源唯一**：官方 `CUSTOM:state_updated` 的 `tasks_context`（实时）与官方会话记录的 `state.tasks_context`（切换会话与历史）。主进程只放行 `tasks[]` 的 `id/subject/state/blocks/blocked_by`，`permission_context` 不进渲染层。
+- **展示**：发送框上方胶囊显示「已完成 n/N」与当前项，可展开全部项与阻塞关系；无清单不显示胶囊；轮已终态而项仍为 `in_progress` 时按真实状态显示，不伪造已完成。
+- **过程区**：`TaskCreate`/`TaskList`/`TaskGet`/`TaskUpdate` 四类工具行不显示，由胶囊承载；其他工具行不受影响。
+- **不做**：不自建任务状态机、不替模型补项或改状态、不把执行清单当作轮次进度或计费进度。
+
+**内部唤醒轮的容量等待（2026-12-12 登记）**
+
+- 判据：无 `client_message_id` 的轮＝官方内部唤醒/委派轮（不经 UWork 派发入口）。
+- 容量类拒绝（`BILLING_CONCURRENCY_LIMIT`，429）对内部轮不在同一轮内立即结束回复：按 500ms→5s 退避、上限 60 秒复检预检，拿到名额继续执行；额度终态（积分/额度耗尽、主体冻结）照旧收尾；超时仍无名额按既有 `billing_stopped` 结束。
+- 交互轮（有派发行）语义不变：明确拒绝即结束并告知原因。
+- 目的：官方失败提醒与唤醒重试在「预检即结束」下会形成热循环（2026-12-12 实测 Leader 会话 22 秒 171 轮、预检 429 每秒 7–8 条）；同轮等待使同一会话只有一个在跑轮，唤醒重试被会话锁挡下，低并发上限下成员轮自然排队而非失败回流。
+- 171 条唤醒的来源构成在实施第一步用 DEBUG 日志取证，本节不作推断。
+
+**已取证结论与实施前置（2026-12-12）**
+
+- 阶段 0 取证（`tmp/sub-agent-probe-2026-12/`）：`TeamCreate` 与两次 `AgentCreate` 成功，两个成员会话在官方准备期失败（`error.type=setup`，无模型调用、无工具结果、无 TeamSay）；根因＝执行根按会话行解析而子 Agent 无绑定行（`SPACE_SESSION_UNBOUND`）；空间策略、预检与空间解析、模型守卫、提示词分层四类均已排除（均需 REPLY_START 之后才生效）。
+- 实施前置＝阶段 B0（执行根改按官方工作区实例解析、内部轮容量等待）；B0 完成并复跑取证通过后阶段 C 才进入实施。
+- 账号库结构变化（§2.7.2 增列）须用户单独授权后清库重建。
 

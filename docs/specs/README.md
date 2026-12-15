@@ -11,7 +11,7 @@
 |---|---|---|---|
 | [overview.md](overview.md) | 需求总纲 | — | 产品定位、角色与权限模型、§5 非目标、§6 旧仓迁移专章、§7 验收总则（原 §3/§4 需求条目已由三端故事承载，2026-11-10 删除） |
 | [glossary.md](glossary.md) | 术语表 | — | 全平台术语唯一登记处（A.1 白名单、A.2 术语条目、A.3 易混词簇、A.4 旧词归一、A.5 禁用词扫描清单·CI 口径） |
-| [client/README.md](client/README.md) | 客户端（US-CLI） | 99 | 注册登录、会话草稿与首轮创建、工作空间、知识库、模型偏好、自定义模型、专家、能力、计费与套餐、迁移与设置、登录恢复、用量摘要、基础设施与体验 |
+| [client/README.md](client/README.md) | 客户端（US-CLI） | 101 | 注册登录、会话草稿与首轮创建、工作空间、知识库、模型偏好、自定义模型、专家、能力、计费与套餐、迁移与设置、登录恢复、用量摘要、基础设施与体验 |
 | [enterprise.md](enterprise.md) | 企业端（US-ENT） | 17 | 组织开通、成员管理（含角色变更）、额度分配、组织策略、组织空间、组织用量、组织套餐、转让解散、演进位 |
 | [platform.md](platform.md) | 平台端/管理端（US-PLT） | 19 | 能力上架、专家发布、模型渠道与定价、分时计价、套餐、登录配置、运营账号治理、平台服务配置（邮件，第三轮增补）、迁移工具、审计对账 |
 | 本文件 | 总览 | — | 角色矩阵、REQ↔US 双向映射、优先级与交付范围统计、跨端关键链路、评审记录 |
@@ -118,7 +118,7 @@
 |---|---|---|---|---|---|---|
 | REQ-EXPERT-01 | 安装专家 | P0 | MVP 必须（GA 前） | 客户端 | — | US-CLI-30 |
 | REQ-EXPERT-02 | 使用专家 | P0 | MVP 必须（GA 前） | 客户端 | — | US-CLI-31 |
-| REQ-EXPERT-03 | 专家团协作 | P1 | GA 后首个版本 | 客户端 | — | US-CLI-34 |
+| REQ-EXPERT-03 | 专家团协作 | P1 | GA 后首个版本 | 客户端 | — | US-CLI-34；US-CLI-100 |
 | REQ-EXPERT-04 | 专家定义实时同步与资产边界 | P0 | MVP 必须（GA 前） | 客户端（同步） | 平台端（定义发布） | US-CLI-32；US-PLT-04 |
 | REQ-EXPERT-05 | 更新与卸载专家 | P1 | GA 后首个版本 | 客户端 | — | US-CLI-33 |
 
@@ -457,6 +457,32 @@
 | W9 | 内容外独立指示，按真实阶段变文案而非计时轮换 | US-CLI-83；client-ui §5 |
 
 字段/接口目标登记：answer `results` 保留 tool_call_id；结果值 `delivery_unknown` 复用 `CHAT_RESULT_UNKNOWN`；既有问答事件透传安全答案元数据；轮读 `terminal_at`；能力启停改为本机 `business_capability_state`（无行＝未初始化＝默认启用，幂等初始化不覆盖明确停用），云端 `/api/v1/me/capability-preferences`、`business_capability_preference` 与对应 IT 退役（新增前向迁移删表，须单独授权）。上述技术变更须设计审核，未动代码/数据库；未登记任何「输出截断」新错误码。
+
+### 5.11 子 Agent 与执行清单登记（2026-12-12）
+
+> 用户裁定：内置两种子 Agent 角色（Explore / GeneralPurpose）；非 Leader 会话不进左侧会话列表；过程区隐藏规划工具行、进度由发送框上方胶囊承载。本阶段只登记需求与设计口径，不改代码；实施前须先完成子 Agent 轮取证（见 S-8）。
+
+| # | 登记项 | 裁定/口径 | 落点 |
+|---|---|---|---|
+| S-1 | 子 Agent 角色 | 内置两种：`Explore`（官方 `EXPLORE` 只读权限模式，`override_leader_mode=true`，不合并 Leader 规则）与 `GeneralPurpose`（继承 Leader 会话权限档与已确认规则）；`default` 为 `GeneralPurpose` 的别名（官方恒注入该键，枚举中必然出现） | software-design §4.5；glossary A.2.1；client/expert.md US-CLI-100 |
+| S-2 | 执行详情承载 | 主进程以附属订阅读取非 Leader 会话事件流，右栏新增「子 Agent」标签展示；不绕开官方 `create_app`、不自建 `ChatService`、不接 `extra_projectors` | software-design §11.17.12、§8.18；ADR-024 |
+| S-3 | 子 Agent 人机回环 | 官方内置投影器把子 Agent 的工具执行确认与澄清式追问镜像到 Leader 会话；回投经 Leader 会话官方 `/chat/` 由官方路由转发到子 Agent，内核新增不校验 Leader ASKING 子集的通道 | software-design §8.17.6、§8.18 |
+| S-4 | 侧栏 | 官方团队机制内非 Leader 会话不进左侧会话列表；Leader 会话正常显示 | software-design §8.18；client/expert.md US-CLI-100 |
+| S-5 | 执行清单 | 数据源唯一为官方 `CUSTOM:state_updated` 的 `tasks_context`（只放行清单字段，权限上下文仍丢弃）与会话记录 `state.tasks_context`；过程区不显示 `TaskCreate`/`TaskList`/`TaskGet`/`TaskUpdate` 四类工具行 | software-design §8.17.6、§8.18；client/chat.md US-CLI-101 |
+| S-6 | 界面细化 | 助手消息复制常显、footer 与正文间距 8px（`--uw-space-2`）；已答问答回执为单张卡片并显示问题与答案。属既有 W7b/W3 判据的界面细化，不新增需求 | design/client-ui.md §5 |
+| S-7 | 术语 | 新增「子 Agent 模板」「执行清单」「附属订阅」；用户口语中的对应说法按 glossary A.4 归一为「子 Agent」或「成员」 | glossary A.2.1/A.2.4/A.3 |
+| S-8 | 未取证边界 | 子 Agent 轮在 UWork 中间件链（空间策略、预检与空间解析、模型守卫、提示词分层）是否成立未验证；取证不通过不进入界面实施 | software-design §8.18 |
+
+### 5.12 子 Agent 运行前置登记（2026-12-12）
+
+> 阶段 0 取证不通过后的整改裁定：按官方架构整改，不兼容旧业务代码、不打补丁。依据＝官方 `AgentCreate` 写入 Leader 的 `workspace_id` 与官方工作区管理器 docstring「A team worker's binding is its leader's workspace」；竞品判据＝Codex 子线程继承父上下文、结果回父轮，QwenPaw 委派须在已绑定会话内且工作区从父上下文派生。
+
+| # | 登记项 | 裁定/口径 | 落点 |
+|---|---|---|---|
+| R-1 | 执行根键 | 执行根按官方工作区实例（`SessionConfig.workspace_id`）解析；子 Agent 继承 Leader 的实例、不建独立绑定行；产品实例（`uwdraft_` 前缀）缺绑定行显式报 `SPACE_SESSION_UNBOUND`，非产品实例走官方默认工作区；旧绑定行不回填，账号库按 `local_schema.sql` 清库重建（须用户单独授权）；删除「先建后绑」的 `POST /v1/sessions/{session_id}/bind` | software-design §8.3、§2.7.2；ADR-025；US-CLI-100 |
+| R-2 | 内部轮容量等待 | 无 `client_message_id` 的官方内部唤醒/委派轮遇容量拒绝（`BILLING_CONCURRENCY_LIMIT`）时在同一轮内按 500ms→5s 退避、上限 60 秒复检预检；额度终态照旧收尾；交互轮语义不变 | software-design §5.5.2、§8.18；ADR-025；US-CLI-100 |
+| R-3 | 阶段 0 结论 | 不通过：`TeamCreate` 与 `AgentCreate` 成功，成员会话在官方准备期失败（`error.type=setup`），根因＝执行根按会话行解析；四类中间件均排除；阶段 C 暂停至 R-1/R-2 实施完成并复跑取证通过 | software-design §8.18；plans/sub-agent-and-checklist-2026-12.md 取证结论 |
+| R-4 | 术语 | 新增「工作区实例」（官方 `SessionConfig.workspace_id`） | glossary A.2.3 |
 
 ## 6. 需求写作纪律（本目录特有；通用文档治理规约见根 AGENTS.md）
 

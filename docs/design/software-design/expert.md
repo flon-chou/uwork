@@ -61,6 +61,17 @@
 - **成员展开**：team_summary 中成员 expert_id 列表 → 逐个解析其 bindings；**绑定去重**：跨成员同 capability_id 取并集，版本区间取交集与云端指定版本策略（云端下发即已去重的规范清单，本地不再二次合并）。
 - **Leader 来源**：**发起会话的主 Agent 担任 Leader**（glossary.md）；平台提供预置**委派档案**（delegation_profile：委派策略提示词；旧方案「内置委派角色」的归宿，旧词归一关系见 glossary.md A.4），安装专家团时默认装配、用户可关闭。不再存在独立的内置委派角色 Agent。
 - 运行时需求：委派事件含成员标识与任务摘要；成员能力边界独立（越权拒并留痕）；成员独立上下文并行不串（负例）；Leader 只读成员汇报（结论/证据/未决固定结构）；任一成员失败不阻断他人、Leader 可重派或降级；全链路按 `reply_id` 归因，任务面板可查每个子任务状态/耗时/消耗积分；每轮预检兜底（团队预算 P2）。
+- **子 Agent 与成员的区分**：同属官方团队机制，来源不同——`AgentCreate` 在会话内动态创建子 Agent（随团队删除而销毁），`AgentInvite` 邀请已启用专家的运行实例作为成员。两者产生的非 Leader 会话口径一致（§8.18）。
+- **子 Agent 模板注册**（官方 `SubAgentTemplate`，经 `create_app(custom_subagent_templates=…)` 传入；未注册自定义模板时官方 `AgentCreate` 不向模型暴露 `subagent_type` 枚举）：
+
+| `type` | 定位 | 权限上下文 | 继承开关 | 系统提示词要点 |
+|---|---|---|---|---|
+| `Explore` | 只读调研 | 官方 `PermissionMode.EXPLORE`（修改类操作一律拒绝，且该模式不查 allow 规则） | `override_leader_mode=true`、`extend_leader_permission_rules=false`、`extend_leader_working_directories=true` | 只读检索与汇总，不写文件、不改环境；完成后经 `TeamSay` 汇报结论与证据位置 |
+| `GeneralPurpose` | 通用全能力 | 官方默认权限上下文 | `override_leader_mode=false`、`extend_leader_permission_rules=true`、`extend_leader_working_directories=true`（等同官方默认模板） | 按委派任务执行；完成后必须经 `TeamSay` 汇报 |
+| `default` | `GeneralPurpose` 的别名 | 同 `GeneralPurpose` | 同 `GeneralPurpose` | 描述写明「等同 GeneralPurpose，未指定类型时使用」 |
+
+  - 提示词模板只用官方占位符 `{team_name}`、`{team_description}`、`{member_name}`、`{member_description}`、`{leader_name}`；不预置 `tasks_context`，不为子 Agent 单独指定模型（子 Agent 继承 Leader 会话模型配置）。
+  - `Explore` 的只读保证由官方 `EXPLORE` 模式提供，不叠加自研判定；UWork 空间读黑名单与 ask 规则仍按 §8.4/§8.5 每轮注入并优先生效。
 
 ## 4.6 授权检测（与 本文 §3 共用逻辑）
 

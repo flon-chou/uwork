@@ -387,27 +387,42 @@ html[data-uw-font-size="large"] .uw-app-dock {
   margin-top: var(--uw-space-1);
 }
 
-/* 供应商错误卡（client-ui §4；气泡内弱化呈现，非 Alert）：标题＋公开原文＋建议＋业务码 */
-.uw-chat-provider-error {
+/* 供应商错误技术详情（client-ui §4；2026-12-15 提示条整改）：原文＋业务码＋复制诊断；
+   发送框上方提示条展开区与气泡结论行就地展开共用 */
+.uw-chat-provider-details {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--uw-space-1);
+  margin-top: var(--uw-space-1);
   font-size: var(--uw-text-sm);
 }
-.uw-chat-provider-error-head {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.uw-chat-provider-error-title {
-  font-weight: 500;
-}
-.uw-chat-provider-error-detail {
+.uw-chat-provider-details-raw {
   word-break: break-word;
 }
-.uw-chat-provider-error-code {
+.uw-chat-provider-details-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--uw-space-2);
+}
+.uw-chat-provider-details-code {
   font-size: var(--uw-text-xs);
+}
+/* 行内文字动作（详情展开/复制诊断/提示条关闭后的内联重试）：无框链接式按钮 */
+.uw-chat-inline-action {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--uw-text-link);
+  font: inherit;
+  cursor: pointer;
+}
+.uw-chat-inline-action:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.uw-chat-inline-action:disabled {
+  color: var(--uw-text-disabled);
+  cursor: default;
 }
 .uw-chat-editing-banner {
   margin-left: auto;
@@ -555,6 +570,59 @@ html[data-uw-font-size="large"] .uw-app-dock {
 }
 .uw-chat-hitl-slot .uw-permission-group {
   margin-top: 0;
+}
+
+/* 待处理终态提示条（2026-12-15）：发送框正上方、与发送框同宽；外壳同权限卡，平铺底色，浮空只靠投影 */
+.uw-chat-notice-slot {
+  width: min(860px, 100%);
+  margin: 0 auto;
+  padding: var(--uw-space-2) 0 0;
+}
+.uw-chat-terminal-notice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-1);
+  padding: var(--uw-space-3) var(--uw-space-4);
+  border: 1px solid var(--uw-border-default);
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-container);
+  font-size: var(--uw-text-sm);
+}
+.uw-chat-terminal-notice-head {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+}
+.uw-chat-terminal-notice-icon {
+  display: inline-flex;
+  font-size: var(--uw-text-md);
+  line-height: 1;
+}
+.uw-chat-terminal-notice[data-tone="error"] .uw-chat-terminal-notice-icon {
+  color: var(--uw-status-error-icon);
+}
+.uw-chat-terminal-notice[data-tone="warning"] .uw-chat-terminal-notice-icon {
+  color: var(--uw-status-warning-icon);
+}
+.uw-chat-terminal-notice[data-tone="info"] .uw-chat-terminal-notice-icon {
+  color: var(--uw-text-secondary);
+}
+.uw-chat-terminal-notice-close {
+  margin-left: auto;
+  color: var(--uw-text-tertiary);
+}
+.uw-chat-terminal-notice-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-1);
+  padding-left: calc(16px + var(--uw-space-2));
+}
+.uw-chat-terminal-notice-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--uw-space-2);
+  margin-top: var(--uw-space-1);
 }
 
 /* 轮次账本：气泡内弱文字，无跳转链接 */
@@ -1291,7 +1359,7 @@ html[data-uw-font-size="large"] .uw-app-dock {
 .uw-chat-end-time {
   color: var(--uw-text-tertiary);
 }
-/* 系统结束说明（W7a）：气泡内无框弱文字，显式标注来源，失败用错误色 */
+/* 系统结束说明（W7a）：气泡内一行无框弱文字（结论＋时间＋可选详情展开），失败用错误色 */
 .uw-chat-end-notice {
   display: flex;
   flex-direction: column;
@@ -1299,8 +1367,11 @@ html[data-uw-font-size="large"] .uw-app-dock {
   margin-top: var(--uw-space-2);
   font-size: var(--uw-text-sm);
 }
-.uw-chat-end-notice-label {
-  font-size: var(--uw-text-xs);
+.uw-chat-end-notice-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--uw-space-2);
 }
 /* —— 执行链折叠组（2026-12-01 二轮反馈：无背景框的行式展示，仅展开内容用灰底代码块） —— */
 .uw-step-group {

@@ -1,7 +1,6 @@
-/** 终态操作入口与可见阶段（设计 §11.17.8；裁定 6/7）：操作与阶段文字统一在内容外 footer。 */
+/** 终态呈现（设计 §11.17.8；2026-12-15 提示条整改）：失败结论留在气泡内，动作迁至发送框上方提示条。 */
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { AssistantFooter, AssistantMessageView } from "../blocks/Blocks";
 import type { ChatItem } from "../model";
 
@@ -16,21 +15,14 @@ const failedItem = (): ChatItem => ({
   transport: "connected",
 });
 
-describe("失败终态双入口", () => {
-  it("孤儿受理在 footer 显示原因并给「重试」「编辑后重发」", async () => {
-    const onRetry = vi.fn();
-    const onEdit = vi.fn();
-    render(
-      <AssistantMessageView item={failedItem()} extras={{ lifecycle: "error" }} />,
-    );
-    expect(await screen.findByText("本轮已丢失，请重试。")).toBeInTheDocument();
-    render(
-      <AssistantFooter item={failedItem()} terminalActions={{ retryable: true, onRetry, onEdit }} />,
-    );
-    await userEvent.click(screen.getByRole("button", { name: "重试" }));
-    await userEvent.click(screen.getByRole("button", { name: "编辑后重发" }));
-    expect(onRetry).toHaveBeenCalledTimes(1);
-    expect(onEdit).toHaveBeenCalledTimes(1);
+describe("失败终态（2026-12-15 提示条整改）", () => {
+  it("气泡内保留一行结论；footer 不再承载重试/编辑按钮", () => {
+    render(<AssistantMessageView item={failedItem()} extras={{ lifecycle: "error" }} />);
+    expect(screen.getByText("本轮已丢失，请重试。")).toBeInTheDocument();
+    expect(document.querySelector("[data-system-end]")?.textContent).not.toContain("系统结束说明");
+    render(<AssistantFooter item={failedItem()} />);
+    expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "编辑后重发" })).toBeNull();
   });
 });
 

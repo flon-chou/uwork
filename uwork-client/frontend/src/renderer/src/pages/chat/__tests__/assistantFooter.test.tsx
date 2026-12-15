@@ -18,13 +18,32 @@ const item = (overrides: Partial<ChatItem> = {}): ChatItem => ({
 });
 
 describe("系统结束说明（W7a）", () => {
-  it("失败且无模型正文：显式标注系统结束说明，给原因与真实结束时间", () => {
+  it("失败且无模型正文：气泡内一行弱化结论，给原因与真实结束时间", () => {
     render(<AssistantMessageView item={item()} extras={{ lifecycle: "error", terminalAt: "2026-12-08T02:03:04+00:00" }} />);
     const notice = document.querySelector("[data-system-end]");
     expect(notice).not.toBeNull();
-    expect(notice?.textContent).toContain("系统结束说明");
     expect(notice?.textContent).toContain("本轮已丢失，请重试。");
     expect(notice?.textContent).toMatch(/结束于 \d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
+  });
+
+  it("供应商错误：结论用本地化标题，技术详情默认收起、点「详情」就地展开", async () => {
+    const providerError = {
+      error_type: "invalid_request" as const,
+      suggestion: "check_request",
+      provider_code: "GATEWAY_UPSTREAM_REJECTED",
+      detail: "Access denied, please make sure your account is in good standing.",
+    };
+    render(<AssistantMessageView
+      item={item({ terminal: { finished_reason: "error", stop_reason: "CHAT_UPSTREAM_FAILED", provider_error: providerError } })}
+      extras={{ lifecycle: "error", terminalAt: "2026-12-08T02:03:04+00:00" }}
+    />);
+    const notice = document.querySelector("[data-system-end]");
+    expect(notice?.textContent).toContain("本轮失败：模型请求被供应商拒绝");
+    expect(notice?.textContent).not.toContain("Access denied");
+    await userEvent.click(screen.getByRole("button", { name: "详情" }));
+    expect(document.querySelector("[data-system-end]")?.textContent).toContain("Access denied");
+    expect(document.querySelector("[data-system-end]")?.textContent).toContain("业务码 GATEWAY_UPSTREAM_REJECTED");
+    expect(document.querySelector("[data-system-end]")?.textContent).toContain("请检查模型配置与请求参数");
   });
 
   it("终态缺记录：不猜时间，明示未记录", () => {
@@ -48,14 +67,11 @@ describe("系统结束说明（W7a）", () => {
 });
 
 describe("全 LLM 消息 footer（W7b）", () => {
-  it("失败终态在 footer 给「重试」「编辑后重发」，内容内不再出操作按钮", async () => {
-    const onRetry = vi.fn();
-    const onEdit = vi.fn();
-    render(<AssistantFooter item={item()} terminalActions={{ retryable: true, onRetry, onEdit }} />);
-    await userEvent.click(screen.getByRole("button", { name: "重试" }));
-    await userEvent.click(screen.getByRole("button", { name: "编辑后重发" }));
-    expect(onRetry).toHaveBeenCalledTimes(1);
-    expect(onEdit).toHaveBeenCalledTimes(1);
+  it("失败终态不在 footer 给重试/编辑（动作迁至发送框上方提示条）", () => {
+    render(<AssistantFooter item={item()} />);
+    expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "编辑后重发" })).toBeNull();
+    expect(document.querySelector(".uw-chat-end-time")).not.toBeNull();
   });
 
   it("成功终态同样有复制与真实结束时间", async () => {
@@ -90,7 +106,7 @@ describe("全 LLM 消息 footer（W7b）", () => {
     const onReconcile = vi.fn();
     const { rerender } = render(<AssistantFooter
       item={item({ terminal: { finished_reason: "error", stop_reason: "CHAT_RESULT_UNKNOWN" } })}
-      terminalActions={{ retryable: false, onReconcile }}
+      terminalActions={{ onReconcile }}
     />);
     expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "核对" }));
@@ -99,7 +115,7 @@ describe("全 LLM 消息 footer（W7b）", () => {
     const onRecheck = vi.fn();
     rerender(<AssistantFooter
       item={item({ terminal: { finished_reason: "admission_unknown", stop_reason: "CHAT_ADMISSION_UNKNOWN" } })}
-      terminalActions={{ retryable: false, onRecheck }}
+      terminalActions={{ onRecheck }}
     />);
     expect(screen.queryByRole("button", { name: "编辑后重发" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "重新核对" }));

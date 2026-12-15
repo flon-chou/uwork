@@ -21,6 +21,8 @@ import { useLocation, useNavigate } from "react-router";
 import { fromHistory } from "./chat/fromHistory";
 import type { SafeHistorySnapshot } from "./chat/fromHistory";
 import { ChatView } from "./chat/ChatView";
+import { pendingTerminalOf } from "./chat/pendingTerminal";
+import { TerminalNoticeBar } from "./chat/TerminalNoticeBar";
 import { EditGateContext } from "./chat/blocks/Blocks";
 import { PermissionCard } from "./chat/PermissionCard";
 import type { PermissionDecision } from "./chat/PermissionCard";
@@ -473,6 +475,13 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     [messages],
   );
   const latestLifecycle = latestAssistant?.message.lifecycle ?? "completed";
+  // 待处理终态提示条（2026-12-15）：最新待处理终态由发送框上方承接；关闭或切会话复位
+  const pendingTerminal = useMemo(() => pendingTerminalOf(messages), [messages]);
+  const [dismissedTerminalKey, setDismissedTerminalKey] = useState<string | null>(null);
+  useEffect(() => { setDismissedTerminalKey(null); }, [sessionId]);
+  const noticePending = pendingTerminal !== null && dismissedTerminalKey !== pendingTerminal.key
+    ? pendingTerminal
+    : null;
   const visibleReplyId = latestAssistant?.message.reply_id ?? null;
   const roundRunning = ACTIVE_RUN_STATES.has(latestLifecycle);
   const awaitingPermission = latestLifecycle === "awaiting_permission";
@@ -1192,6 +1201,21 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     preEditAttachmentsRef.current = null;
     setEditTarget(null);
   };
+  /** 编辑入口：用户消息行「重新编辑」与提示条「编辑后重发」共用，回填输入区进入编辑流（§9.1）。 */
+  const editUserMessage = (item: ChatItem) => {
+    if (editLocked) return;
+    const text = item.blocks.filter((block) => block.type === "text")
+      .map((block) => (block.type === "text" ? block.markdown : "")).join("\n");
+    const sourceAttachments = item.blocks.flatMap((block) => (
+      block.type === "attachment"
+        ? [{
+            attachment_id: block.attachment_id, name: block.name,
+            size: block.size, mime: block.mime, status: block.status,
+          }]
+        : []
+    ));
+    startEdit(text, item.message_id, item.content_parts, item.capability_references, sourceAttachments);
+  };
   /** 移除选中附件：编辑还原的（已随消息发送）只从本次载荷剔除、不动登记行，
    * 避免破坏尚未被截断的历史消息；本次新加的未发送附件调内核移除。 */
   const removeAttachment = (attachmentId: string): void => {
@@ -1385,6 +1409,27 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       policySpace={selectedSpace} onManageModels={() => setModelManageOpen(true)}
     />
   );
+  const noticeBarNode = (() => {
+    const pending = noticePending;
+    if (pending === null) return null;
+    const userItem = pending.userItem;
+    return (
+      <div className="uw-chat-notice-slot">
+        <TerminalNoticeBar
+          pending={pending}
+          editLocked={editLocked}
+          {...(userItem !== null ? {
+            onRetry: () => retryFailedTurn(userItem),
+            onEdit: () => editUserMessage(userItem),
+            onReconcile: () => reconcileFailedSend(userItem),
+          } : {})}
+          onRecheck={() => recheckAdmission(pending.item)}
+          onOpenBilling={() => navigate("/settings/billing?tab=usage")}
+          onDismiss={() => setDismissedTerminalKey(pending.key)}
+        />
+      </div>
+    );
+  })();
   const askSlotNode = visibleAsks.length > 0 ? (
     <div className="uw-chat-hitl-slot">
       <AskUserCard
@@ -1478,20 +1523,11 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
                 onTerminalRetry={retryFailedTurn}
                 onTerminalReconcile={reconcileFailedSend}
                 onTerminalRecheck={recheckAdmission}
+                noticeOwnerKey={noticePending?.key ?? null}
+                inlineOwnerKey={noticePending === null && pendingTerminal !== null ? pendingTerminal.key : null}
                 onUserAction={(action, item) => {
                   if (action === "copy") return; // 复制在 UserMessageView 内处理
-                  if (editLocked) return; // 编辑流/恢复态期间禁用再编辑（§9.1）
-                  const text = item.blocks.filter((block) => block.type === "text")
-                    .map((block) => (block.type === "text" ? block.markdown : "")).join("\n");
-                  const sourceAttachments = item.blocks.flatMap((block) => (
-                    block.type === "attachment"
-                      ? [{
-                          attachment_id: block.attachment_id, name: block.name,
-                          size: block.size, mime: block.mime, status: block.status,
-                        }]
-                      : []
-                  ));
-                  startEdit(text, item.message_id, item.content_parts, item.capability_references, sourceAttachments);
+                  editUserMessage(item);
                 }}
               />
             </EditGateContext.Provider>
@@ -1516,6 +1552,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
             )}
           </div>
         )}
+        {!emptyLayout && noticeBarNode}
         {!emptyLayout && (askSlotNode ?? composerNode)}
         </div>
         {monitorOpen && !emptyLayout && (

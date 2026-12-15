@@ -2,27 +2,27 @@
 
 - 活动指示只按真实事件阶段派生（排队/准备/思考/生成回答/执行工具/等待/断线），
   无事实为中性「处理中」，不定时轮换同义词伪造活动；等待静态、终态移除；
-- 每条 LLM 消息（成功/失败/取消/历史）都有 footer：有模型正文可复制，
-  终态操作由 ChatView 按「最新可重发终态」注入，结束时间取同 reply 的 terminal_at；
+- 每条 LLM 消息（成功/失败/取消/历史）都有 footer：有正文可复制，
+  终态核对由 ChatView 按消息注入（重试/编辑已迁至发送框上方提示条），结束时间取同 reply 的 terminal_at；
 - 等待与运行态不显示结束时间；终态缺记录时明示「结束时间未记录」，不以页面时间代填。
 */
 
 import { useContext, useEffect, useRef, useState } from "react";
 import { CopyOutlined } from "@ant-design/icons";
 import { Button, Typography } from "antd";
-import { terminalUserText } from "../model";
+import { providerErrorTitle, terminalUserText } from "../model";
 import type { ChatBlock, ChatItem } from "../model";
 import { formatDateTime, parseTimestamp } from "../../../format/datetime";
 import { EditGateContext, isTerminalLifecycle } from "./chatGate";
-import type { TerminalActions } from "./Blocks";
+import type { TerminalCheckActions } from "./Blocks";
 
 /** 领域进行中生命周期（消息与轮记录同源取或）。 */
 const ACTIVE_LIFECYCLES = new Set([
   "running", "awaiting_permission", "awaiting_external_result", "waiting_admission", "resumed", "draft",
 ]);
 
-/** 终态操作（重试/编辑后重发/核对/重新核对）；由 ChatView 按最新终态注入。 */
-function TerminalActionsRow({ actions }: { actions: TerminalActions }) {
+/** 终态核对入口（核对/重新核对，按消息保留）；重试/编辑后重发已移至发送框上方提示条。 */
+function TerminalActionsRow({ actions }: { actions: TerminalCheckActions }) {
   const editLocked = useContext(EditGateContext);
   if (actions.onReconcile !== undefined) {
     return (
@@ -42,17 +42,7 @@ function TerminalActionsRow({ actions }: { actions: TerminalActions }) {
       </div>
     );
   }
-  if (!actions.retryable) return null;
-  return (
-    <div className="uw-chat-terminal-actions">
-      <Button type="link" size="small" disabled={editLocked} onClick={actions.onRetry}>
-        重试
-      </Button>
-      <Button type="link" size="small" disabled={editLocked} onClick={actions.onEdit}>
-        编辑后重发
-      </Button>
-    </div>
-  );
+  return null;
 }
 
 export interface AssistantExtras {
@@ -128,8 +118,11 @@ export function systemEndOf(
   extras?: AssistantExtras,
 ): { reason: string; time: { text: string; title: string } | null } | null {
   if (!isTerminalLifecycle(item.lifecycle) || modelBodyTextOf(item.blocks) !== "") return null;
+  const providerError = item.lifecycle === "error" ? item.terminal?.provider_error : undefined;
   return {
-    reason: terminalUserText(item.lifecycle, item.terminal?.stop_reason),
+    reason: providerError !== undefined
+      ? `本轮失败：${providerErrorTitle(providerError.error_type)}`
+      : terminalUserText(item.lifecycle, item.terminal?.stop_reason),
     time: endTimeOf(extras?.terminalAt),
   };
 }
@@ -141,7 +134,7 @@ export function systemEndOf(
 export function AssistantFooter({ item, extras, terminalActions }: {
   item: ChatItem;
   extras?: AssistantExtras;
-  terminalActions?: TerminalActions;
+  terminalActions?: TerminalCheckActions;
 }) {
   const [copyFailed, setCopyFailed] = useState(false);
   const copyTimerRef = useRef<number | null>(null);

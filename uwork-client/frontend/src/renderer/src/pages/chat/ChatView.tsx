@@ -10,10 +10,11 @@ import type { MessageInfo } from "@ant-design/x-sdk";
 import type { BubbleListRef } from "@ant-design/x/es/bubble/interface";
 import type { UIEventHandler } from "react";
 import type { ChatMessage } from "./UWorkChatProvider";
-import type { ChatItem, ChatLifecycle, UserMessageAction } from "./model";
+import type { ChatItem, UserMessageAction } from "./model";
 import type { MessageAttachmentActions } from "./AttachmentList";
 import { AssistantFooter, AssistantMessageView, isTerminalLifecycle, UserAttachmentStrip, UserMessageActions, UserMessageView, SystemBubbleView } from "./blocks/Blocks";
-import type { AssistantExtras, TerminalActions } from "./blocks/Blocks";
+import type { AssistantExtras, TerminalActions, InlineAction } from "./blocks/Blocks";
+import { toChatItem } from "./pendingTerminal";
 import { parseTimestamp } from "../../format/datetime";
 
 export interface ChatViewProps {
@@ -30,24 +31,22 @@ export interface ChatViewProps {
   attachmentActions?: MessageAttachmentActions;
   /** 滚动容器 onScroll 透传（U-1 历史触顶自动分页探测用；官方 Bubble.List 事件面）。 */
   onListScroll?: UIEventHandler;
+  /** 发送框上方提示条当前接管的待处理终态键；该条动作不在气泡 footer 重复（2026-12-15 提示条整改）。 */
+  noticeOwnerKey?: string | null;
+  /** 提示条关闭时改由气泡结论行内联承接动作的待处理终态键。 */
+  inlineOwnerKey?: string | null;
 }
 
-function toItem(info: MessageInfo<ChatMessage>): ChatItem {
-  const message = info.message;
-  return {
-    key: String(info.id),
-    role: message.role,
-    message_id: message.message_id,
-    ...(message.reply_id !== undefined ? { reply_id: message.reply_id } : {}),
-    lifecycle: message.lifecycle as ChatLifecycle,
-    ...(message.terminal !== undefined ? { terminal: message.terminal } : {}),
-    blocks: message.blocks,
-    ...(message.client_message_id !== undefined ? { client_message_id: message.client_message_id } : {}),
-    ...(message.content_parts !== undefined ? { content_parts: message.content_parts } : {}),
-    ...(message.capability_references !== undefined ? { capability_references: message.capability_references } : {}),
-    ...(message.created_at !== undefined ? { created_at: message.created_at } : {}),
-    transport: message.transport,
-  };
+/** 终态动作面 → 气泡结论行内联文字动作（提示条关闭后的替代入口）。 */
+function inlineActionsOf(actions: TerminalActions | undefined): InlineAction[] | undefined {
+  if (actions === undefined) return undefined;
+  if (actions.onReconcile !== undefined) return [{ label: "核对", onClick: actions.onReconcile }];
+  if (actions.onRecheck !== undefined) return [{ label: "重新核对", onClick: actions.onRecheck }];
+  if (!actions.retryable) return undefined;
+  const links: InlineAction[] = [];
+  if (actions.onRetry !== undefined) links.push({ label: "重试", onClick: actions.onRetry });
+  if (actions.onEdit !== undefined) links.push({ label: "编辑后重发", onClick: actions.onEdit });
+  return links.length > 0 ? links : undefined;
 }
 
 /** 消息时间展示（YYYY-MM-DD HH:mm，本地时区；非法/缺省返回空串）。 */
@@ -61,7 +60,7 @@ function formatMessageTime(value?: string): string {
 
 export function ChatView({
   messages, onUserAction, onTerminalRetry, onTerminalReconcile, onTerminalRecheck,
-  assistantExtras, attachmentActions, onListScroll,
+  assistantExtras, attachmentActions, onListScroll, noticeOwnerKey = null, inlineOwnerKey = null,
 }: ChatViewProps) {
   const latestUserId = (() => {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -121,7 +120,7 @@ export function ChatView({
     const index = messages.findIndex((candidate) => candidate.id === key);
     for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
       const candidate = messages[cursor];
-      if (candidate?.message.role === "user") return toItem(candidate);
+      if (candidate?.message.role === "user") return toChatItem(candidate);
     }
     return null;
   };
@@ -156,7 +155,7 @@ export function ChatView({
       className={topAligned ? "uw-chat-list-top" : undefined}
       onScroll={onListScroll}
       items={messages.map((info) => {
-        const item = toItem(info);
+        const item = toChatItem(info);
         return { key: String(info.id), role: item.role, content: item };
       })}
       role={{
@@ -192,25 +191,30 @@ export function ChatView({
           contentRender: (_content, info) => {
             const entry = messages.find((candidate) => candidate.id === info.key);
             if (entry === undefined) return null;
-            const item = toItem(entry);
+            const item = toChatItem(entry);
+            const key = String(entry.id);
             return (
               <AssistantMessageView
                 item={item}
                 extras={assistantExtras?.(entry.message)}
                 attachmentActions={attachmentActions}
+                inlineActions={key === inlineOwnerKey ? inlineActionsOf(terminalActionsOf(item, entry)) : undefined}
               />
             );
           },
-          // 活动指示与操作/结束时间统一在内容外下方（W7b/W9）
+          // 活动指示与结束时间统一在内容外下方（W7b/W9）；终态动作由提示条承接，
+          // 仅非最新 unknown 终态保留按消息的核对入口（2026-12-15 提示条整改）
           footer: (_content, info) => {
             const entry = messages.find((candidate) => candidate.id === info.key);
             if (entry === undefined) return null;
-            const item = toItem(entry);
+            const item = toChatItem(entry);
+            const key = String(entry.id);
+            const owned = key === noticeOwnerKey || key === inlineOwnerKey;
             return (
               <AssistantFooter
                 item={item}
                 extras={assistantExtras?.(entry.message)}
-                terminalActions={terminalActionsOf(item, entry)}
+                terminalActions={owned ? undefined : terminalActionsOf(item, entry)}
               />
             );
           },
@@ -219,7 +223,7 @@ export function ChatView({
           placement: "start", variant: "borderless",
           contentRender: (_content, info) => {
             const entry = messages.find((candidate) => candidate.id === info.key);
-            return entry !== undefined ? <SystemBubbleView item={toItem(entry)} /> : null;
+            return entry !== undefined ? <SystemBubbleView item={toChatItem(entry)} /> : null;
           },
         },
       }}

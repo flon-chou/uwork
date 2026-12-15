@@ -17,7 +17,7 @@ import { Button, Modal, Typography } from "antd";
 import { CopyOutlined, EditOutlined } from "@ant-design/icons";
 import { XMarkdown } from "@ant-design/x-markdown";
 import { markdownConfig, markdownStreaming } from "../markdownConfig";
-import { providerErrorSuggestion, providerErrorTitle, terminalUserText } from "../model";
+import { providerErrorSuggestion } from "../model";
 import type { ProviderError } from "../../../../../shared/chat-capabilities";
 import type { ChatBlock, ChatItem, UserMessageAction } from "../model";
 import { deriveRounds } from "../UWorkChatProvider";
@@ -44,6 +44,15 @@ export interface TerminalActions {
   onRecheck?: () => void;
 }
 
+/** 气泡 footer 的终态核对入口（按消息保留；重试/编辑已迁至发送框上方提示条，关闭后由气泡结论行内联承接）。 */
+export type TerminalCheckActions = Pick<TerminalActions, "onReconcile" | "onRecheck">;
+
+/** 气泡结论行尾的内联文字动作（提示条关闭后的重试/编辑替代入口）。 */
+export interface InlineAction {
+  label: string;
+  onClick: () => void;
+}
+
 /** 用户正文限高触发阈值（字符数；超限截断＋查看详情入口，五轮反馈；走查可校准）。 */
 const USER_TEXT_CLAMP_CHARS = 160;
 
@@ -64,28 +73,50 @@ export function NoticeBlockView({ block }: { block: Extract<ChatBlock, { type: "
   );
 }
 
-/** 供应商错误卡（client-ui §4）：类型标题＋公开原文＋建议＋业务码；气泡内弱化呈现。 */
-export function ProviderErrorNotice({ error }: { error: ProviderError }) {
+/**
+ * 供应商错误技术详情（client-ui §4；2026-12-15 提示条整改）：建议行（可选）＋公开原文＋业务码＋复制诊断。
+ * 发送框上方提示条的展开区与气泡结论行的就地展开共用同一份渲染；原文以纯文本呈现，不转可点击链接。
+ */
+export function ProviderErrorDetails({ error, includeSuggestion = false }: {
+  error: ProviderError;
+  includeSuggestion?: boolean;
+}) {
+  const [copyState, setCopyState] = useState<"idle" | "done" | "failed">("idle");
+  const diagnostic = [
+    error.provider_code !== "" ? `业务码 ${error.provider_code}` : "",
+    error.detail,
+  ].filter((line) => line !== "").join("\n");
+  const copy = (): void => {
+    if (typeof navigator !== "undefined" && navigator.clipboard !== undefined) {
+      navigator.clipboard.writeText(diagnostic).then(() => setCopyState("done"), () => setCopyState("failed"));
+      return;
+    }
+    setCopyState("failed");
+  };
   return (
-    <div className="uw-chat-provider-error" role="status" data-error-type={error.error_type}>
-      <div className="uw-chat-provider-error-head">
-        <Typography.Text type="danger" className="uw-chat-provider-error-title">
-          {providerErrorTitle(error.error_type)}
+    <div className="uw-chat-provider-details" data-error-type={error.error_type}>
+      {includeSuggestion && (
+        <Typography.Text type="secondary" className="uw-chat-provider-details-suggestion">
+          {providerErrorSuggestion(error.suggestion)}
         </Typography.Text>
-        {error.provider_code !== "" && (
-          <Typography.Text type="secondary" className="uw-chat-provider-error-code">
-            业务码 {error.provider_code}
-          </Typography.Text>
-        )}
-      </div>
+      )}
       {error.detail !== "" && (
-        <Typography.Text type="secondary" className="uw-chat-provider-error-detail">
+        <Typography.Text type="secondary" className="uw-chat-provider-details-raw">
           {error.detail}
         </Typography.Text>
       )}
-      <Typography.Text type="secondary" className="uw-chat-provider-error-suggestion">
-        {providerErrorSuggestion(error.suggestion)}
-      </Typography.Text>
+      {diagnostic !== "" && (
+        <div className="uw-chat-provider-details-foot">
+          {error.provider_code !== "" && (
+            <Typography.Text type="secondary" className="uw-chat-provider-details-code">
+              业务码 {error.provider_code}
+            </Typography.Text>
+          )}
+          <button type="button" className="uw-chat-inline-action" onClick={copy}>
+            {copyState === "done" ? "已复制" : copyState === "failed" ? "复制失败" : "复制诊断信息"}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -291,10 +322,12 @@ function shallowEqual<T extends object>(a: T | undefined, b: T | undefined): boo
 段级开合由显式记录承载（用户显式优先，不被后续帧/running 变化覆盖）。
 ``attachmentActions`` 供 flat 位附件块渲染（五轮反馈：附件分支不再落空 UnsupportedBlockView）。
 */
-export const AssistantMessageView = memo(function AssistantMessageView({ item, extras, attachmentActions }: {
+export const AssistantMessageView = memo(function AssistantMessageView({ item, extras, attachmentActions, inlineActions }: {
   item: ChatItem;
   extras?: AssistantExtras;
   attachmentActions?: MessageAttachmentActions;
+  /** 提示条关闭后由气泡结论行尾内联承接的终态动作（仅最新待处理终态传入）。 */
+  inlineActions?: InlineAction[];
 }) {
   const running = runningOf(item, extras);
   const terminalProviderError = item.lifecycle === "error" ? item.terminal?.provider_error : undefined;
@@ -330,6 +363,8 @@ export const AssistantMessageView = memo(function AssistantMessageView({ item, e
   };
   // 系统结束说明：仅轮真实终止且无模型最终正文时给出（原因＋结束时间），不冒充模型回复
   const systemEnd = systemEndOf(item, extras);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const editLocked = useContext(EditGateContext);
   return (
     <div className="uw-chat-assistant-blocks" data-lifecycle={item.lifecycle} aria-busy={running}>
       <TurnHeader
@@ -393,19 +428,43 @@ export const AssistantMessageView = memo(function AssistantMessageView({ item, e
           />
         );
       })}
-      {terminalProviderError !== undefined && <ProviderErrorNotice error={terminalProviderError} />}
       {systemEnd !== null && (
         <div className="uw-chat-end-notice" role="status" data-system-end="true">
-          <Typography.Text type="secondary" className="uw-chat-end-notice-label">系统结束说明</Typography.Text>
-          <Typography.Text
-            type={item.lifecycle === "error" || item.lifecycle === "admission_rejected" ? "danger" : "secondary"}
-            className="uw-chat-end-notice-reason"
-          >
-            {systemEnd.reason !== "" ? systemEnd.reason : "本轮已结束，未产生模型回复正文。"}
-          </Typography.Text>
-          <Typography.Text type="secondary" className="uw-chat-end-notice-time">
-            {systemEnd.time === null ? "结束时间未记录" : `结束于 ${systemEnd.time.text}`}
-          </Typography.Text>
+          <span className="uw-chat-end-notice-line">
+            <Typography.Text
+              type={item.lifecycle === "error" || item.lifecycle === "admission_rejected" ? "danger" : "secondary"}
+              className="uw-chat-end-notice-reason"
+            >
+              {systemEnd.reason !== "" ? systemEnd.reason : "本轮已结束，未产生模型回复正文。"}
+            </Typography.Text>
+            <Typography.Text type="secondary" className="uw-chat-end-notice-time">
+              {systemEnd.time === null ? "· 结束时间未记录" : `· 结束于 ${systemEnd.time.text}`}
+            </Typography.Text>
+            {terminalProviderError !== undefined && (
+              <button
+                type="button"
+                className="uw-chat-inline-action"
+                aria-expanded={detailOpen}
+                onClick={() => setDetailOpen((prev) => !prev)}
+              >
+                {detailOpen ? "收起详情" : "详情"}
+              </button>
+            )}
+            {(inlineActions ?? []).map((action) => (
+              <button
+                key={action.label}
+                type="button"
+                className="uw-chat-inline-action"
+                disabled={editLocked}
+                onClick={action.onClick}
+              >
+                {action.label}
+              </button>
+            ))}
+          </span>
+          {terminalProviderError !== undefined && detailOpen && (
+            <ProviderErrorDetails error={terminalProviderError} includeSuggestion />
+          )}
         </div>
       )}
     </div>
@@ -414,6 +473,7 @@ export const AssistantMessageView = memo(function AssistantMessageView({ item, e
   shallowEqual(prev.item, next.item)
   && shallowEqual(prev.extras, next.extras)
   && prev.attachmentActions === next.attachmentActions
+  && prev.inlineActions === next.inlineActions
 ));
 
 export function SystemBubbleView({ item }: { item: ChatItem }) {

@@ -285,17 +285,18 @@ class ReadAttachmentTool(ToolBase):
 
 
 def build_attachment_tool_factory(
-    service: Callable[[str], AttachmentService],
+    service: Callable[[str, str, str], Awaitable[AttachmentService]],
 ) -> Callable[[str, str, str], Awaitable[list[ReadAttachmentTool]]]:
     """extra_agent_tools 工厂（官方三参签名）。
 
-    ``service`` 为每会话附件服务解析器：按 ``session_id`` 构造带该会话执行根
-    与路径策略的 ``AttachmentService``（装配见 attachment_policy）。
+    ``service`` 为每会话附件服务解析器：按 (user_id, agent_id, session_id) 取
+    官方工作区实例并构造带该会话执行根与路径策略的 ``AttachmentService``
+    （装配见 attachment_policy）。
     """
 
     async def factory(
         user_id: str, agent_id: str, session_id: str
     ) -> list[ReadAttachmentTool]:
-        return [ReadAttachmentTool(service=service(session_id))]
+        return [ReadAttachmentTool(service=await service(user_id, agent_id, session_id))]
 
     return factory

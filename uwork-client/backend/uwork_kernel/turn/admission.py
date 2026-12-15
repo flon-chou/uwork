@@ -1,18 +1,11 @@
-"""计费内核层：官方轮生命周期、逐调用守卫与统一收尾（聊天窗口重设计 Task 4）。
+"""计费内核层：官方轮生命周期、逐调用守卫与统一收尾（§8.3/§5.5.2）。
 
-设计 §8.3 REPLY_START 预检时序：``REPLY_START`` 先 yield，随后发
-``CUSTOM:chat_dispatch_started``（只含 client_message_id/reply_id；2026-12-01
-修正＝唯一 cmid↔reply_id 映射载体，未武装运行时同样发射，不受 ``armed()``
-门控）；预检完成前不放行模型/工具事件。新 reply 建 pending→resolve→precheck：明确拒绝先 coordinator
-标 admission_rejected 再发 ``CUSTOM:chat_admission_rejected`` 并抛
-``BillingStopError``；网络/5xx 未知发 ``CUSTOM:chat_admission_unknown``、保持
-unknown 并停止模型调用（恢复/outbox 核对）。逐调用守卫：on_model_call checkpoint
-＋TOOL_CALL_START 前再 checkpoint；REQUIRE_USER_CONFIRM 本地 awaiting＋云端
-best-effort（官方事件原样 yield 不投影）。``REPLY_END`` 先 yield 再按 §11.4 映射
-调 coordinator；无 finally 无条件 close。
-
-旧 ``ChatEntryBillingGate``（POST /chat/ 入口门）随 Task 4 删除：无预检轮的
-拒绝改由中间件在 REPLY_START 内联完成，入口不再先行拦截。
+REPLY_START 先 yield 再预检：预检完成前不放行模型/工具事件；明确拒绝先标
+admission_rejected 再发 CUSTOM 事件并抛 BillingStopError；网络/5xx 未知保持
+unknown 并停止模型调用（恢复/outbox 核对）。CUSTOM:chat_dispatch_started 不受
+armed() 门控——它是唯一 cmid↔reply_id 映射载体，未武装运行时同样发射。
+逐调用守卫：on_model_call checkpoint＋TOOL_CALL_START 前再 checkpoint。
+REPLY_END 先 yield 再按 §11.4 映射调 coordinator；无 finally 无条件 close。
 """
 
 from __future__ import annotations
@@ -55,6 +48,7 @@ from uwork_kernel.turn.contract import (
     record_expires_at,
 )
 from uwork_kernel.turn.ledger import (
+    BILLING_CONCURRENCY_LIMIT,
     BILLING_PRECHECK_REQUIRED,
     BILLING_ROUND_INVALID,
     parse_precheck,
@@ -68,6 +62,11 @@ from uwork_kernel.turn.round import RoundCloseCoordinator
 from uwork_kernel.turn.store import PendingReplyStore
 
 logger = logging.getLogger("uwork_kernel.turn.admission")
+
+# 官方内部唤醒轮容量等待的有界退避参数（§5.5.2）；交互轮不等待。
+CAPACITY_WAIT_INITIAL = 0.5
+CAPACITY_WAIT_MAX = 5.0
+CAPACITY_WAIT_LIMIT = 60.0
 
 
 class BillingStopError(Exception):
@@ -95,6 +94,9 @@ class BillingRoundMiddleware(MiddlewareBase):
         session_id: str,
         db_path: Path,
         bus: Any,
+        user_id: str,
+        agent_id: str,
+        workspace_id_of: Callable[[str, str, str], Awaitable[str | None]],
     ) -> None:
         self._db_path = db_path
         self._billing = billing
@@ -103,6 +105,9 @@ class BillingRoundMiddleware(MiddlewareBase):
         self._resolver = resolver
         self._session_id = session_id
         self._bus = bus
+        self._user_id = user_id
+        self._agent_id = agent_id
+        self._workspace_id_of = workspace_id_of
         self._reply_id: str | None = None
         self._billable = False
 
@@ -151,7 +156,7 @@ class BillingRoundMiddleware(MiddlewareBase):
         )
         if not self._billing.armed():
             # 未武装开发运行时：写 billable=false/batch_state=no 后透传（§8.3）
-            self._start_local_round(reply_id, session_id, agent, billable=False)
+            await self._start_local_round(reply_id, session_id, agent, billable=False)
             await self._record_assembly(reply_id, session_id)
             seed_reply_hint(agent, reply_id)
             rest = self._forward_rest(reply_id, agen)
@@ -161,11 +166,17 @@ class BillingRoundMiddleware(MiddlewareBase):
             finally:
                 await rest.aclose()
             return
-        record = self._start_local_round(reply_id, session_id, agent, billable=True)
+        record = await self._start_local_round(reply_id, session_id, agent, billable=True)
         await self._record_assembly(reply_id, session_id)
         seed_reply_hint(agent, reply_id)
         if self._billable:
             verdict = parse_precheck(await precheck_or_none(self._billing, record, session_id))
+            if (
+                verdict.kind == "rejected"
+                and verdict.code == BILLING_CONCURRENCY_LIMIT
+                and client_message_id is None
+            ):  # 仅内部轮等待；交互轮容量拒绝即显式失败
+                verdict = await self._await_capacity(record, session_id)
             if verdict.kind == "rejected":
                 # 明确拒绝：先 coordinator 标 admission_rejected，再发 CUSTOM（§8.3）
                 await self._coordinator.mark_terminal(
@@ -321,18 +332,41 @@ class BillingRoundMiddleware(MiddlewareBase):
 
     # —— 内部 ——
 
+    async def _await_capacity(self, record: Any, session_id: str) -> Any:
+        """官方内部轮遇容量拒绝：同轮有界等待复检，不以结束回复收场（§5.5.2）。"""
+        self._pending.transition(record.reply_id, run_state=RunState.WAITING_ADMISSION)
+        delay = CAPACITY_WAIT_INITIAL
+        waited = 0.0
+        verdict = parse_precheck(await precheck_or_none(self._billing, record, session_id))
+        while (
+            verdict.kind == "rejected"
+            and verdict.code == BILLING_CONCURRENCY_LIMIT
+            and waited < CAPACITY_WAIT_LIMIT
+        ):
+            await asyncio.sleep(delay)
+            waited += delay
+            delay = min(delay * 2, CAPACITY_WAIT_MAX)
+            verdict = parse_precheck(await precheck_or_none(self._billing, record, session_id))
+        self._pending.transition(record.reply_id, run_state=RunState.RUNNING)
+        return verdict
+
     async def _record_assembly(self, reply_id: str, session_id: str) -> None:
         mark_assembly("reply_start", session_id)
         await record_assembly(self._pending, self._bus, reply_id, session_id)
 
-    def _start_local_round(
+    async def _start_local_round(
         self, reply_id: str, session_id: str, agent: Any, *, billable: bool
     ) -> Any:
-        """REPLY_START 落 pending（同 reply 读既有）；免计费轮不建云端批次认知。"""
+        """REPLY_START 落 pending（同 reply 读既有）；免计费轮不建云端批次认知。
+
+        计费主体按官方工作区实例解析（§8.3）：实例取自官方会话记录，团队内
+        子 Agent 随 Leader 的实例落到同一空间。
+        """
         effective_billable = billable and not is_byok_model(agent)
         self._reply_id = reply_id
         self._billable = effective_billable
-        ctx = self._resolver.resolve(session_id, agent)
+        workspace_id = await self._workspace_id_of(self._user_id, self._agent_id, session_id)
+        ctx = self._resolver.resolve(workspace_id, agent)
         return self._pending.upsert_started(
             reply_id,
             session_id,
@@ -350,13 +384,15 @@ def build_billing_middleware_factory(
     resolver: RoundContextResolver,
     db_path: Path,
     bus: Any,
+    workspace_id_of: Callable[[str, str, str], Awaitable[str | None]],
 ) -> Callable[[str, str, str], Awaitable[list[Any]]]:
     """AgentMiddlewareFactory 公开签名（create_app extra_agent_middlewares）。"""
 
     async def factory(user_id: str, agent_id: str, session_id: str) -> list[Any]:
         return [
             BillingRoundMiddleware(
-                billing, pending, coordinator, resolver, session_id, db_path, bus
+                billing, pending, coordinator, resolver, session_id, db_path, bus,
+                user_id, agent_id, workspace_id_of,
             )
         ]
 

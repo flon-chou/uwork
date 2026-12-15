@@ -154,13 +154,18 @@ class ModeOfficial:
 class ModeSpaces:
     def __init__(self, *, bound: bool) -> None:
         self.bound = bound
+        self.seen: list[str] = []
 
-    def session_space_status(self, session_id: str) -> tuple[str, str] | None:
+    def workspace_space_status(self, workspace_id: str) -> tuple[str, str] | None:
+        self.seen.append(workspace_id)
         return ("space-1", "normal") if self.bound else None
 
 
 def _view() -> dict[str, Any]:
-    return {"session": {"id": "s-1", "config": {}}, "agent_id": "agent-1"}
+    return {
+        "session": {"id": "s-1", "config": {"workspace_id": "uwdraft-s-1"}},
+        "agent_id": "agent-1",
+    }
 
 
 async def test_service_invalid_mode_rejected_without_official_call() -> None:
@@ -189,10 +194,12 @@ async def test_service_unbound_session_rejected_before_official() -> None:
 
 async def test_service_ok_carries_agent_and_mode() -> None:
     official = ModeOfficial(view=_view())
-    service = PermissionModeService(official=official, spaces=ModeSpaces(bound=True))
+    spaces = ModeSpaces(bound=True)
+    service = PermissionModeService(official=official, spaces=spaces)
     result = await service.set("s-1", "accept_edits")
     assert result.status == "ok" and result.mode == "accept_edits"
     assert official.calls == [("agent-1", "s-1", "accept_edits")]
+    assert spaces.seen == ["uwdraft-s-1"]  # 按官方实例查绑定，不按会话行
 
 
 async def test_service_official_409_maps_conflict() -> None:

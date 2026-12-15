@@ -49,7 +49,13 @@ class CapabilityRoundMiddleware(MiddlewareBase):
         self.skill_store = skill_store
         self.workspace, self.bus, self.agent_id = workspace, bus, agent_id
         self.pending, self.dispatches = PendingReplyStore(db_path), ChatStore(db_path)
-        self.resources = MonitorResources(account_id, db_path, session_id, spaces)
+        self.resources = MonitorResources(
+            account_id,
+            db_path,
+            session_id,
+            spaces,
+            str(getattr(workspace, "workspace_id", "") or "") or None,
+        )
         self.reply_id = ""
         self.skills: list[Skill] = []
         self.fixed: list[dict[str, Any]] = []

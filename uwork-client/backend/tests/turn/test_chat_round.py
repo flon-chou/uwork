@@ -25,6 +25,7 @@ from agentscope.event import CustomEvent, ReplyEndEvent, ReplyStartEvent
 from agentscope.types import ReplyFinishedReason
 
 from tests.support.schema import create_platform_schema
+from uwork_kernel.turn import admission
 from uwork_kernel.turn.admission import (
     BillingRoundMiddleware,
     BillingStopError,
@@ -43,6 +44,9 @@ from uwork_kernel.turn.store import PendingReplyStore
 
 SESSION = "session-1"
 SPACE = "space-1"
+WORKSPACE = "uwdraft_x"
+USER = "user-1"
+AGENT = "agent-1"
 MODEL = "model-1"
 EXPIRES = "2026-11-29T12:00:00Z"
 
@@ -507,26 +511,40 @@ class MiddlewareRig:
         agent_model: Any | None = None,
         inputs: Any = None,
         session_space: tuple[str, str] | None = (SPACE, "active"),
+        workspace_id: str | None = WORKSPACE,
         coordinator: RoundCloseCoordinator | None = None,
     ) -> None:
         self.billing = billing
         self.events = events
         self.inputs = inputs
+        self.store = store
+        self.db = db
         self.model = agent_model if agent_model is not None else SimpleModel()
         self.agent_instance = SimpleAgent(self.model)
         if coordinator is None:
             cloud = RecordingCloud() if billing.armed_value else billing
             coordinator = RoundCloseCoordinator(store, db_path=db, cloud=cloud)
         self.coordinator = coordinator
-        self.resolver = RoundContextResolver(lambda _sid: session_space)
+        self.workspace_id = workspace_id
+        self.resolver = RoundContextResolver(lambda _wid: session_space)
         from agentscope.app.message_bus import InMemoryMessageBus
 
-        self.middleware = BillingRoundMiddleware(
-            billing, store, self.coordinator, self.resolver, SESSION, db,
-            InMemoryMessageBus(),
-        )
+        self._bus = InMemoryMessageBus()
         self.emitted: list[Any] = []
         self.released: list[str] = []
+
+    @property
+    def middleware(self) -> BillingRoundMiddleware:
+        """中间件随 resolver 重建：测试可替换按官方实例解析的 resolver（§8.3）。"""
+        async def _workspace_id_of(
+            _user_id: str, _agent_id: str, _session_id: str
+        ) -> str | None:
+            return self.workspace_id
+
+        return BillingRoundMiddleware(
+            self.billing, self.store, self.coordinator, self.resolver, SESSION,
+            self.db, self._bus, USER, AGENT, _workspace_id_of,
+        )
 
     async def run(self) -> list[Any]:
         stream = [REPLY_START, *self.events]  # 官方流以 REPLY_START 起头
@@ -958,6 +976,107 @@ async def test_real_exceed_max_iters_reply_end_is_completed(
     assert record.run_state == "terminal"
     assert record.close_finished_reason == "completed"
     assert record.stop_reason is None
+
+
+async def test_round_context_uses_workspace_instance(
+    store: PendingReplyStore, db: Path,
+) -> None:
+    """计费上下文按官方工作区实例解析（§8.3）：实例键不符即无空间归属。"""
+    billing = PrecheckCloud(ACCEPTED)
+    rig = MiddlewareRig(billing, store, db, [TEXT, REPLY_END_OK])
+    rig.resolver = RoundContextResolver(
+        lambda wid: (SPACE, "active") if wid == "uwdraft_x" else None
+    )
+    await rig.run()
+    assert billing.precheck_calls[0]["space_id"] == SPACE
+
+    # 实例键与绑定实例不符：无归属会话不运行（§8.3 fail-closed，不按会话行兜底）
+    from uwork_kernel.platform.errors import SPACE_SESSION_UNBOUND
+
+    other_db = db.with_name("other-platform.db")
+    create_platform_schema(other_db)
+    other = PrecheckCloud(ACCEPTED)
+    shifted = MiddlewareRig(
+        other, PendingReplyStore(other_db), other_db, [TEXT, REPLY_END_OK]
+    )
+    shifted.workspace_id = "uwdraft_other"
+    shifted.resolver = RoundContextResolver(
+        lambda wid: (SPACE, "active") if wid == "uwdraft_x" else None
+    )
+    with pytest.raises(BillingStopError) as rejected:
+        await shifted.run()
+    assert rejected.value.code == SPACE_SESSION_UNBOUND
+    assert other.precheck_calls == []  # 无空间归属不发起云端预检
+
+class ScriptedPrecheckCloud(PrecheckCloud):
+    """按脚本回放预检响应（容量等待用例）。"""
+
+    def __init__(self, responses: list[httpx.Response]) -> None:
+        super().__init__(responses[0])
+        self._responses = list(responses)
+
+    async def precheck(
+        self, reply_id: str, session_id: str, space_id: str, model_id: str
+    ) -> httpx.Response | None:
+        self.precheck_calls.append({
+            "reply_id": reply_id, "session_id": session_id,
+            "space_id": space_id, "model_id": model_id,
+        })
+        return self._responses.pop(0) if self._responses else self.verdict
+
+
+class _CmidInput:
+    """带 client_message_id 的官方输入替身（交互轮）。"""
+
+    def __init__(self, client_message_id: str) -> None:
+        self.metadata = {"client_message_id": client_message_id}
+
+
+CAPACITY_429 = httpx.Response(
+    429, json={"code": "BILLING_CONCURRENCY_LIMIT"},
+    headers={"content-type": "application/problem+json"},
+)
+
+
+async def test_internal_round_waits_for_capacity_then_proceeds(
+    store: PendingReplyStore, db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """官方内部唤醒轮遇容量拒绝：同轮有界等待复检后继续（§5.5.2）。"""
+    monkeypatch.setattr(admission, "CAPACITY_WAIT_LIMIT", 0.3)
+    monkeypatch.setattr(admission, "CAPACITY_WAIT_INITIAL", 0.01)
+    monkeypatch.setattr(admission, "CAPACITY_WAIT_MAX", 0.01)
+    billing = ScriptedPrecheckCloud([CAPACITY_429, CAPACITY_429, ACCEPTED])
+    rig = MiddlewareRig(billing, store, db, [TEXT, REPLY_END_OK])
+    await rig.run()
+    assert len(billing.precheck_calls) == 3
+    assert rig.released == ["REPLY_START", "TEXT_BLOCK_DELTA", "REPLY_END"]
+
+
+async def test_interactive_round_rejects_capacity_immediately(
+    store: PendingReplyStore, db: Path
+) -> None:
+    """交互轮（带 client_message_id）容量拒绝即显式失败，不进入等待。"""
+    billing = ScriptedPrecheckCloud([CAPACITY_429, ACCEPTED])
+    rig = MiddlewareRig(
+        billing, store, db, [TEXT, REPLY_END_OK], inputs=[_CmidInput("cmid-1")]
+    )
+    with pytest.raises(BillingStopError):
+        await rig.run()
+    assert len(billing.precheck_calls) == 1
+
+
+async def test_capacity_wait_gives_up_after_limit(
+    store: PendingReplyStore, db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """等待上限到达仍被拒：显式失败，不无限等待。"""
+    monkeypatch.setattr(admission, "CAPACITY_WAIT_LIMIT", 0.05)
+    monkeypatch.setattr(admission, "CAPACITY_WAIT_INITIAL", 0.01)
+    monkeypatch.setattr(admission, "CAPACITY_WAIT_MAX", 0.01)
+    billing = ScriptedPrecheckCloud([CAPACITY_429] * 20)
+    rig = MiddlewareRig(billing, store, db, [TEXT, REPLY_END_OK])
+    with pytest.raises(BillingStopError):
+        await rig.run()
+    assert len(billing.precheck_calls) > 1
 
 
 # ---------------------------------------------------------------------------

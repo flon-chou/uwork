@@ -99,10 +99,14 @@ class PermissionModeService:
         if view is None:
             return PermissionModeResult("not_found", 404, "会话不存在")
         agent_id = str(view.get("agent_id", ""))
+        session = view.get("session", view)
+        workspace_id = str(session.get("config", {}).get("workspace_id") or "")
         # 交互会话判据＝owner 绑定在案（§8.3 无归属不运行；绑定读取为只读探测）
         binding = None
         try:
-            binding = self._spaces.session_space_status(session_id)
+            binding = (
+                self._spaces.workspace_space_status(workspace_id) if workspace_id else None
+            )
         except Exception:
             binding = None
         if binding is None:

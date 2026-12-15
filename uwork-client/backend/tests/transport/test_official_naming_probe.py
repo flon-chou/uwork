@@ -243,7 +243,7 @@ async def test_close_waits_for_official_run_end_and_naming(tmp_path: Path) -> No
     pending = PendingReplyStore(db)
     billing = RecordingBilling()
     coordinator = RoundCloseCoordinator(pending, db_path=db, cloud=billing)
-    resolver = RoundContextResolver(lambda _sid: ("sp-1", "active"))
+    resolver = RoundContextResolver(lambda _wid: ("sp-1", "active"))
     bus = InMemoryMessageBus()
 
     class MarkingWorkspaceManager(LocalWorkspaceManager):
@@ -254,12 +254,18 @@ async def test_close_waits_for_official_run_end_and_naming(tmp_path: Path) -> No
                 user_id, agent_id, session_id, workspace_id
             )
 
+    async def _workspace_id_of(
+        user_id: str, agent_id: str, session_id: str
+    ) -> str | None:
+        return "uwdraft-naming"
+
     async def factory(user_id: str, agent_id: str, session_id: str):
         mark_assembly("factory", session_id)
         bind_assembly_session(session_id)
         return [
             BillingRoundMiddleware(
-                billing, pending, coordinator, resolver, session_id, db, bus
+                billing, pending, coordinator, resolver, session_id, db, bus,
+                user_id, agent_id, _workspace_id_of,
             ),
         ]
 

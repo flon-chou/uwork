@@ -207,14 +207,18 @@ def build_space_policy_factory(
 ) -> Callable[..., Any]:
     """装配工厂（create_app extra_agent_middlewares 公开签名）。
 
-    ``resolve_inputs(session_id)`` 返回（执行根, 附加文件夹清单）或 None；
-    None（无绑定/空间已删除）不装配策略中间件——无归属会话不运行（§8.3）。
+    ``resolve_inputs(workspace_id)`` 按官方工作区实例返回（执行根, 附加文件夹
+    清单）或 None；None（无绑定/空间已删除）不装配策略中间件——无归属会话不运行
+    （§8.3）。
     """
 
     async def factory(
         user_id: str, agent_id: str, session_id: str, workspace: Any
     ) -> list[MiddlewareBase]:
-        inputs = resolve_inputs(session_id)
+        workspace_id = getattr(workspace, "workspace_id", None)
+        if not isinstance(workspace_id, str) or workspace_id == "":
+            return []
+        inputs = resolve_inputs(workspace_id)
         if inputs is None:
             return []
         execution_root, folder_paths = inputs

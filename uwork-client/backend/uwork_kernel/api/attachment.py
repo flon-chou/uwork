@@ -96,22 +96,29 @@ def build_attachment_router(
     account_id: str,
     db_path: Path,
     spaces: Any = None,
+    official: Any = None,
     execution_root: Path | None = None,
     folder_paths: Sequence[str] = (),
 ) -> APIRouter:
     """账号运行时附件路由（服务按请求 owner 构造，策略单源=PathPolicy）。
 
-    session owner 经 ``spaces.policy_inputs`` 解析执行根/附加文件夹；上传即同意：
-    登记/读取不因无执行根而询问，执行根仅收窄 preview/system_open（根外拒绝）。
+    session owner 先取官方工作区实例（§8.3），再按实例解析执行根/附加文件夹；
+    上传即同意：登记/读取不因无执行根而询问，执行根仅收窄 preview/system_open
+    （根外拒绝）。官方会话视图不可用时按无执行根处理，不阻断登记。
     """
 
-    def _service(owner_type: str, owner_id: str) -> AttachmentService:
+    async def _service(owner_type: str, owner_id: str) -> AttachmentService:
         root = execution_root
         folders: list[str] = list(folder_paths)
-        if owner_type == "session" and spaces is not None:
-            inputs = spaces.policy_inputs(owner_id)
-            if inputs is not None:
-                root, folders = inputs[0], [str(p) for p in inputs[1]]
+        if owner_type == "session" and spaces is not None and official is not None:
+            try:
+                workspace_id = await official.workspace_id_of(owner_id)
+            except Exception:
+                workspace_id = None
+            if workspace_id:
+                inputs = spaces.policy_inputs(workspace_id)
+                if inputs is not None:
+                    root, folders = inputs[0], [str(p) for p in inputs[1]]
         return AttachmentService(
             db_path=db_path,
             account_id=account_id,
@@ -120,18 +127,18 @@ def build_attachment_router(
             policy=PathPolicy(execution_root=root, folder_paths=folders),
         )
 
-    def _service_for_attachment(attachment_id: str) -> AttachmentService:
+    async def _service_for_attachment(attachment_id: str) -> AttachmentService:
         """按附件归属 owner 解析执行根（validate/grant/resolve 需 owner 策略面）。"""
         plain = AttachmentService(db_path=db_path, account_id=account_id)
         owner = plain.owner_of(attachment_id)
-        return _service(owner[0], owner[1]) if owner is not None else plain
+        return await _service(owner[0], owner[1]) if owner is not None else plain
 
     router = APIRouter()
 
     @router.post("/v1/chat/attachments")
     async def post_attachment(request: Request) -> dict[str, Any]:
         command = await _parse(request, RegisterRequest)
-        service = _service(command.owner_type, command.owner_id)
+        service = await _service(command.owner_type, command.owner_id)
         try:
             outcome = await service.register(
                 (command.owner_type, command.owner_id), command.path, command.device_id
@@ -150,7 +157,8 @@ def build_attachment_router(
     @router.delete("/v1/chat/attachments/{attachment_id}", status_code=204)
     async def delete_attachment(attachment_id: str) -> Response:
         try:
-            await _service_for_attachment(attachment_id).remove(attachment_id)
+            service = await _service_for_attachment(attachment_id)
+            await service.remove(attachment_id)
         except (AttachmentServiceError, AttachmentStoreError) as exc:
             raise _http(exc) from exc
         return Response(status_code=204)
@@ -187,7 +195,8 @@ def build_attachment_router(
                 },
             )
         try:
-            outcome = await _service(command.owner_type, command.owner_id).register(
+            service = await _service(command.owner_type, command.owner_id)
+            outcome = await service.register(
                 (command.owner_type, command.owner_id), str(real_path), device_id
             )
         except (AttachmentServiceError, AttachmentStoreError) as exc:
@@ -202,7 +211,7 @@ def build_attachment_router(
 
     @router.get("/v1/chat/owners/{owner_type}/{owner_id}/attachments")
     async def get_owner_attachments(owner_type: str, owner_id: str) -> dict[str, Any]:
-        service = _service(owner_type, owner_id)
+        service = await _service(owner_type, owner_id)
         owner = (owner_type, owner_id)
         return {
             "attachments": [asdict(record) for record in service.list_owner(owner)],
@@ -212,7 +221,8 @@ def build_attachment_router(
     @router.post("/v1/chat/attachments/{attachment_id}/validate")
     async def post_validate(attachment_id: str) -> dict[str, Any]:
         try:
-            record = await _service_for_attachment(attachment_id).validate(attachment_id)
+            service = await _service_for_attachment(attachment_id)
+            record = await service.validate(attachment_id)
         except (AttachmentServiceError, AttachmentStoreError) as exc:
             raise _http(exc) from exc
         return asdict(record)
@@ -221,7 +231,8 @@ def build_attachment_router(
     async def post_grants(attachment_id: str, request: Request) -> dict[str, Any]:
         command = await _parse(request, IssueGrantRequest)
         try:
-            result = await _service_for_attachment(attachment_id).issue_grant(
+            service = await _service_for_attachment(attachment_id)
+            result = await service.issue_grant(
                 attachment_id,
                 command.operation,
                 command.nonce,
@@ -247,7 +258,8 @@ def build_attachment_router(
     async def post_consume_grant(attachment_id: str, request: Request) -> dict[str, Any]:
         command = await _parse(request, ConsumeGrantRequest)
         try:
-            result = await _service_for_attachment(attachment_id).consume_grant(
+            service = await _service_for_attachment(attachment_id)
+            result = await service.consume_grant(
                 command.grant_id, command.nonce, target_url=command.target_url
             )
         except (AttachmentServiceError, AttachmentStoreError) as exc:
@@ -263,7 +275,8 @@ def build_attachment_router(
     async def post_preview_resolve(attachment_id: str, request: Request) -> dict[str, Any]:
         command = await _parse(request, PreviewResolveRequest)
         try:
-            return await _service_for_attachment(attachment_id).preview_resolve(
+            service = await _service_for_attachment(attachment_id)
+            return await service.preview_resolve(
                 attachment_id, command.preview_session_id
             )
         except (AttachmentServiceError, AttachmentStoreError) as exc:
@@ -272,7 +285,8 @@ def build_attachment_router(
     @router.post("/v1/chat/attachments/{attachment_id}/system-open/resolve")
     async def post_system_open_resolve(attachment_id: str) -> dict[str, Any]:
         try:
-            return await _service_for_attachment(attachment_id).system_open_resolve(attachment_id)
+            service = await _service_for_attachment(attachment_id)
+            return await service.system_open_resolve(attachment_id)
         except (AttachmentServiceError, AttachmentStoreError) as exc:
             raise _http(exc) from exc
 
@@ -281,8 +295,9 @@ def build_attachment_router(
         attachment_id: str, grant_id: str, nonce: str
     ) -> dict[str, Any]:
         try:
+            service = await _service_for_attachment(attachment_id)
             return await content.read_content(
-                _service_for_attachment(attachment_id),
+                service,
                 attachment_id,
                 grant_id,
                 nonce=nonce,
@@ -294,8 +309,9 @@ def build_attachment_router(
     async def put_attachment_content(attachment_id: str, request: Request) -> dict[str, Any]:
         command = await _parse(request, WriteContentRequest)
         try:
+            service = await _service_for_attachment(attachment_id)
             return await content.write_content(
-                _service_for_attachment(attachment_id),
+                service,
                 attachment_id,
                 command.grant_id,
                 command.content,
@@ -308,7 +324,8 @@ def build_attachment_router(
     @router.delete("/v1/chat/owners/{owner_type}/{owner_id}/attachments", status_code=204)
     async def delete_owner_attachments(owner_type: str, owner_id: str) -> Response:
         try:
-            await _service(owner_type, owner_id).cleanup_owner((owner_type, owner_id))
+            service = await _service(owner_type, owner_id)
+            await service.cleanup_owner((owner_type, owner_id))
         except (AttachmentServiceError, AttachmentStoreError) as exc:
             raise _http(exc) from exc
         return Response(status_code=204)

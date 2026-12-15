@@ -136,9 +136,12 @@ def build_chat_router(
     async def get_references(owner_type: Literal["draft", "session"], owner_id: str,
                              space_id: str | None = None) -> dict[str, Any]:
         if owner_type == "session":
-            if await official.locate_session(owner_id) is None:
+            view = await official.locate_session(owner_id)
+            if view is None:
                 raise _not_found()
-            bound = spaces.session_space_status(owner_id)
+            session = view.get("session", view)
+            workspace_id = str(session.get("config", {}).get("workspace_id") or "")
+            bound = spaces.workspace_space_status(workspace_id) if workspace_id else None
             if space_id and (bound is None or bound[0] != space_id):
                 raise _not_found()
         else:

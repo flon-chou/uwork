@@ -281,15 +281,19 @@ async def test_middleware_on_reply_and_factory_wiring(
     assert str(policy_env.additional) in context.working_directories
 
     factory = build_space_policy_factory(
-        lambda session_id: (
+        lambda workspace_id: (
             (policy_env.execution_root, [str(policy_env.additional)])
-            if session_id == "s-policy"
+            if workspace_id == "uwdraft-policy"
             else None
         )
     )
-    mounted = await factory(ACCOUNT, "agent-1", "s-policy", None)
+    mounted = await factory(
+        ACCOUNT, "agent-1", "s-policy", SimpleNamespace(workspace_id="uwdraft-policy")
+    )
     assert isinstance(mounted[0], SpacePolicyMiddleware)
-    assert await factory(ACCOUNT, "agent-1", "s-unbound", None) == []
+    assert await factory(
+        ACCOUNT, "agent-1", "s-unbound", SimpleNamespace(workspace_id="uwdraft-unbound")
+    ) == []
 
 
 async def test_bypass_permission_mode_rejected_at_interface(

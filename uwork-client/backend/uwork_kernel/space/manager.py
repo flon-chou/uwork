@@ -128,7 +128,11 @@ class SpaceWorkspaceManager(SpaceFolderManager):
         )
 
     def bind_prepared(self, session_id: str, prepared: PreparedSessionBinding) -> SessionBinding:
-        """官方会话已建后落映射；默认空间归属从 owner_key 收口到真实 session_id。"""
+        """官方会话已建后落映射；默认空间归属从 owner_key 收口到真实 session_id。
+
+        既有快照不覆盖（§8.3：切换主文件夹只影响之后新建的会话）：同会话重复
+        绑定按既有行幂等返回，工作区实例不一致显式报错，执行根不随主文件夹漂移。
+        """
         with tx_db(self._db_path) as conn:
             if prepared.default_owner_key is not None:
                 conn.execute(
@@ -137,25 +141,49 @@ class SpaceWorkspaceManager(SpaceFolderManager):
                     (session_id, prepared.space_id, prepared.default_owner_key),
                 )
             now = datetime.now(UTC).isoformat()
-            conn.execute(
-                "INSERT INTO business_space_session"
-                " (session_id, workspace_id, space_id, execution_root, device_id, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?)"
-                " ON CONFLICT(session_id) DO UPDATE SET"
-                "  workspace_id=excluded.workspace_id,"
-                "  space_id=excluded.space_id,"
-                "  execution_root=excluded.execution_root,"
-                "  device_id=excluded.device_id",
-                (session_id, prepared.workspace_id, prepared.space_id,
-                 prepared.execution_root, prepared.device_id, now),
+            try:
+                conn.execute(
+                    "INSERT INTO business_space_session"
+                    " (session_id, workspace_id, space_id, execution_root, device_id,"
+                    " created_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?)"
+                    " ON CONFLICT(session_id) DO NOTHING",
+                    (session_id, prepared.workspace_id, prepared.space_id,
+                     prepared.execution_root, prepared.device_id, now),
+                )
+            except sqlite3.IntegrityError as exc:
+                other = conn.execute(
+                    "SELECT session_id FROM business_space_session WHERE workspace_id=?",
+                    (prepared.workspace_id,),
+                ).fetchone()
+                if other is None:
+                    raise
+                raise SpaceError(
+                    SPACE_SESSION_UNBOUND,
+                    f"工作区实例已绑定其他会话：{prepared.workspace_id}（§8.3）",
+                ) from exc
+            row = conn.execute(
+                "SELECT space_id, execution_root, device_id, created_at, workspace_id"
+                " FROM business_space_session WHERE session_id=?",
+                (session_id,),
+            ).fetchone()
+            if row is None:
+                raise SpaceError(
+                    SPACE_SESSION_UNBOUND,
+                    f"会话未建立空间关联：{session_id}（§8.3）",
+                )
+            if str(row[4]) != prepared.workspace_id:
+                raise SpaceError(
+                    SPACE_SESSION_UNBOUND,
+                    f"会话已绑定其他工作区实例：{row[4]}（§8.3 不覆盖既有快照）",
+                )
+            return SessionBinding(
+                session_id=session_id,
+                space_id=str(row[0]),
+                execution_root=str(row[1]),
+                device_id=str(row[2]),
+                created_at=str(row[3]),
             )
-        return SessionBinding(
-            session_id=session_id,
-            space_id=prepared.space_id,
-            execution_root=prepared.execution_root,
-            device_id=prepared.device_id,
-            created_at=now,
-        )
 
     def discard_prepared(self, prepared: PreparedSessionBinding) -> None:
         """官方建会话失败：只清理本次预创建且尚未被任何会话绑定的默认空间。"""
@@ -245,8 +273,8 @@ class SpaceWorkspaceManager(SpaceFolderManager):
             )
         return root
 
-    def policy_inputs(self, session_id: str) -> tuple[Path, list[str]] | None:
-        """策略中间件输入（T-a04；§8.4）：执行根＋本设备附加文件夹清单。
+    def policy_inputs(self, workspace_id: str) -> tuple[Path, list[str]] | None:
+        """策略中间件输入（T-a04；§8.4）：按官方工作区实例取执行根＋附加文件夹。
 
         无绑定/空间已删除/设备未登记返回 None（不装配策略——无归属会话
         不运行，§8.3）；执行根快照不重读主文件夹。
@@ -256,8 +284,8 @@ class SpaceWorkspaceManager(SpaceFolderManager):
             with connect_db(self._db_path) as conn:
                 row = conn.execute(
                     "SELECT space_id, execution_root FROM business_space_session"
-                    " WHERE session_id=?",
-                    (session_id,),
+                    " WHERE workspace_id=?",
+                    (workspace_id,),
                 ).fetchone()
                 if row is None:
                     return None
@@ -274,16 +302,16 @@ class SpaceWorkspaceManager(SpaceFolderManager):
 
     # —— 内部设施 ——
 
-    def session_space_status(self, session_id: str) -> tuple[str, str] | None:
-        """会话所属空间的 (space_id, status)；无绑定/空间已删除返回 None。
+    def workspace_space_status(self, workspace_id: str) -> tuple[str, str] | None:
+        """工作区实例所属空间的 (space_id, status)；无绑定/空间已删除返回 None。
 
         供记忆注册表装配门禁（§8.7 写入门禁按空间状态判定）。
         """
         try:
             with connect_db(self._db_path) as conn:
                 row = conn.execute(
-                    "SELECT space_id FROM business_space_session WHERE session_id=?",
-                    (session_id,),
+                    "SELECT space_id FROM business_space_session WHERE workspace_id=?",
+                    (workspace_id,),
                 ).fetchone()
                 if row is None:
                     return None

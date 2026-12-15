@@ -30,6 +30,7 @@ from uwork_kernel.assembly.middlewares import (
     build_agent_middlewares_factory,
 )
 from uwork_kernel.assembly.wiring import register_capability_routers
+from uwork_kernel.assembly.workspace_instance import build_workspace_id_of
 from uwork_kernel.attachment.policy import build_attachment_assembly
 from uwork_kernel.capability.assembly import AssemblyInput, RuntimeAssembly
 from uwork_kernel.capability.org import org_default
@@ -123,6 +124,7 @@ def build_app(
     engine_db.parent.mkdir(parents=True, exist_ok=True)
     # engine.db 启 WAL（§1.4）：官方存储建库前后均可幂等设置，消除多进程共写阻塞
     enable_engine_wal(engine_db)
+    storage = AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{engine_db}")
     message_bus = InMemoryMessageBus()
     diagnostics_sink = DiagnosticsQueue()
     kb_registry: KnowledgeBaseRegistry | None = None
@@ -136,13 +138,16 @@ def build_app(
     if account_id is not None:
         assert spaces_manager is not None
         pending_store = PendingReplyStore(account_dir / "platform.db")
-        resolver = RoundContextResolver(spaces_manager.session_space_status)
+        resolver = RoundContextResolver(spaces_manager.workspace_space_status)
         platform_db = account_dir / "platform.db"
         coordinator = RoundCloseCoordinator(pending_store, db_path=platform_db, cloud=billing)
+        workspace_id_of = build_workspace_id_of(storage)
         billing_factory = build_billing_middleware_factory(
-            billing, pending_store, coordinator, resolver, platform_db, message_bus
+            billing, pending_store, coordinator, resolver, platform_db, message_bus, workspace_id_of
         )
-        attachment_assembly = build_attachment_assembly(account_id, platform_db, spaces_manager)
+        attachment_assembly = build_attachment_assembly(
+            account_id, platform_db, spaces_manager, workspace_id_of
+        )
         kb_registry = KnowledgeBaseRegistry(
             account_dir / "knowledge_bases" / "index",
             default_embedding_factory,
@@ -275,7 +280,7 @@ def build_app(
             rag_factory=rag_factory,
         ))
     app = create_app(
-        storage=AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{engine_db}"),
+        storage=storage,
         message_bus=message_bus,
         workspace_manager=workspace_manager,
         extra_credentials=[
@@ -368,7 +373,8 @@ def build_app(
         )
         app.include_router(
             build_attachment_router(
-                account_id=account_id, db_path=account_dir / "platform.db", spaces=spaces_manager
+                account_id=account_id, db_path=account_dir / "platform.db",
+                spaces=spaces_manager, official=OfficialClient(app, account_id, secret=secret),
             )
         )
     on_ready = account_ready_hook(runtime_paths.account_dir, init_databases)

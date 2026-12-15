@@ -330,7 +330,9 @@ async def test_build_attachment_tool_factory_resolves_per_session(
     create_platform_schema(db)
     built: list[str] = []
 
-    def resolver(session_id: str) -> AttachmentService:
+    async def resolver(
+        user_id: str, agent_id: str, session_id: str
+    ) -> AttachmentService:
         built.append(session_id)
         return AttachmentService(
             db_path=db, account_id=ACCOUNT, execution_root=tmp_path / "space"
@@ -352,9 +354,17 @@ async def test_build_attachment_assembly_wires_policy_and_tools(
 ) -> None:
     db = tmp_path / "platform.db"
     create_platform_schema(db)
-    spaces = SimpleNamespace(policy_inputs=lambda sid: None)
-    assembly = build_attachment_assembly(ACCOUNT, db, spaces)
-    middlewares = await assembly.policy("user", "agent", "s-1")
+    spaces = SimpleNamespace(policy_inputs=lambda workspace_id: None)
+
+    async def _workspace_id_of(
+        _user_id: str, _agent_id: str, _session_id: str
+    ) -> str | None:
+        return "uwdraft-x"
+
+    assembly = build_attachment_assembly(ACCOUNT, db, spaces, _workspace_id_of)
+    middlewares = await assembly.policy(
+        "user", "agent", "s-1", SimpleNamespace(workspace_id="uwdraft-x")
+    )
     tools = await assembly.tools("user", "agent", "s-1")
     assert len(middlewares) == 1
     assert isinstance(middlewares[0], AttachmentPolicyMiddleware)

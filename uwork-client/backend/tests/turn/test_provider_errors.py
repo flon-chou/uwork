@@ -143,10 +143,17 @@ async def test_rejected_precheck_does_not_leak_provider_sink(tmp_path: Path) -> 
         session_id = SESSION
 
     coordinator = RoundCloseCoordinator(store, db_path=db, cloud=_Rejecting())
+
+    async def _workspace_id_of(
+        _user_id: str, _agent_id: str, _session_id: str
+    ) -> str | None:
+        return "uwdraft_x"
+
     middleware = BillingRoundMiddleware(
         _Rejecting(), store, coordinator,
-        RoundContextResolver(lambda _sid: ("sp-1", "active")),
+        RoundContextResolver(lambda _wid: ("sp-1", "active")),
         SESSION, db, InMemoryMessageBus(),
+        "user-x", "agent-x", _workspace_id_of,
     )
 
     async def next_handler(**_kwargs: object):

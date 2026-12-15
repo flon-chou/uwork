@@ -229,6 +229,15 @@ class OfficialClient:
                     return merged
         return None
 
+    async def workspace_id_of(self, session_id: str) -> str | None:
+        """会话→官方工作区实例（官方会话记录来源，§8.3；子 Agent 随 Leader 实例）。"""
+        view = await self.locate_session(session_id)
+        if view is None:
+            return None
+        session = view.get("session", view)
+        workspace_id = session.get("config", {}).get("workspace_id")
+        return workspace_id if isinstance(workspace_id, str) and workspace_id != "" else None
+
     async def send_chat(
         self, agent_id: str, session_id: str, message: dict[str, Any]
     ) -> dict[str, Any]:

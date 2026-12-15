@@ -57,8 +57,16 @@ def json_documents(text: str) -> list[dict[str, Any]]:
 
 
 class MonitorResources:
-    def __init__(self, account_id: str, db_path: Path, session_id: str, spaces: Any) -> None:
+    def __init__(
+        self,
+        account_id: str,
+        db_path: Path,
+        session_id: str,
+        spaces: Any,
+        workspace_id: str | None = None,
+    ) -> None:
         self.account, self.session, self.spaces = account_id, session_id, spaces
+        self.workspace_id = workspace_id
         self.store = AttachmentStore(db_path)
 
     def provided(self, ids: list[str], message_id: str, reply_id: str) -> list[dict[str, Any]]:
@@ -191,7 +199,7 @@ class MonitorResources:
     def _file(
         self, path: str, role: str, origin: str, action: str, reply_id: str, call_id: str, kind: str
     ) -> dict[str, Any]:
-        inputs = self.spaces.policy_inputs(self.session)
+        inputs = self.spaces.policy_inputs(self.workspace_id) if self.workspace_id else None
         if inputs is None:
             return {}
         root, folders = inputs

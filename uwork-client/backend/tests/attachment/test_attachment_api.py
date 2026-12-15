@@ -585,6 +585,49 @@ def api_client(tmp_path: Path) -> Any:
     return tmp_path, client
 
 
+async def test_router_resolves_session_root_by_workspace_instance(
+    tmp_path: Path,
+) -> None:
+    """session owner 的执行根按官方工作区实例解析（§8.3），不按会话行。"""
+    db = tmp_path / "platform.db"
+    create_platform_schema(db)
+    root = tmp_path / "space-root"
+    root.mkdir()
+
+    class _Spaces:
+        def __init__(self) -> None:
+            self.seen: list[str] = []
+
+        def policy_inputs(self, workspace_id: str) -> tuple[Path, list[str]]:
+            self.seen.append(workspace_id)
+            return root, []
+
+    class _Official:
+        def __init__(self) -> None:
+            self.seen: list[str] = []
+
+        async def workspace_id_of(self, session_id: str) -> str | None:
+            self.seen.append(session_id)
+            return "uwdraft-session-1"
+
+    spaces = _Spaces()
+    official = _Official()
+    app = FastAPI()
+    app.include_router(
+        build_attachment_router(
+            account_id=ACCOUNT, db_path=db, spaces=spaces, official=official
+        )
+    )
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://kernel", trust_env=False
+    ) as client:
+        listed = await client.get("/v1/chat/owners/session/s-1/attachments")
+        assert listed.status_code == 200, listed.text
+    assert official.seen == ["s-1"]
+    assert spaces.seen == ["uwdraft-session-1"]
+
+
 async def test_router_register_list_validate_remove_flow(api_client: Any) -> None:
     tmp_path, client = api_client
     inside = _inside_file(tmp_path)

@@ -196,7 +196,7 @@ class _Spaces:
     def __init__(self, root: Path) -> None:
         self.root = root
 
-    def policy_inputs(self, session_id: str) -> tuple[Path, list[str]]:
+    def policy_inputs(self, workspace_id: str) -> tuple[Path, list[str]]:
         return self.root, []
 
 
@@ -208,7 +208,9 @@ def test_monitor_resources_adapts_mcp_text_and_links_only(tmp_path: Path) -> Non
     folder = root / "outdir"
     folder.mkdir()
     create_platform_schema(tmp_path / "platform.db")
-    resources = MonitorResources("acc", tmp_path / "platform.db", "s-1", _Spaces(root))
+    resources = MonitorResources(
+        "acc", tmp_path / "platform.db", "s-1", _Spaces(root), "uwdraft-x"
+    )
     doc = {"uri": "https://example.com/a", "mime_type": "text/html", "text": "网页正文"}
     result = ToolResponse(
         content=[
@@ -783,7 +785,7 @@ def test_mcp_capability_awaiting_and_resume_result_attributed(
     env["ws"] = ws
     env["mw"].workspace = ws
     env["mw"].resources = MonitorResources(
-        env["mw"].account, env["db"], "s-1", _Spaces(Path(ws.workdir)))
+        env["mw"].account, env["db"], "s-1", _Spaces(Path(ws.workdir)), "uwdraft-x")
     dispatch = ChatStore(env["db"])
     rec = dispatch.get(env["cmid"])
     payload = json.loads(rec.payload_json)

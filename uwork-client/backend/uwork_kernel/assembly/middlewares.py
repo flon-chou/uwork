@@ -44,7 +44,9 @@ def build_agent_middlewares_factory(
         if deps.capability_round_factory is not None:
             middlewares.extend(await deps.capability_round_factory(
                 user_id, agent_id, session_id, workspace))
-        middlewares.extend(await deps.attachment_policy(user_id, agent_id, session_id))
+        middlewares.extend(
+            await deps.attachment_policy(user_id, agent_id, session_id, workspace)
+        )
         middlewares.extend(await deps.policy_factory(
             user_id, agent_id, session_id, workspace))
         middlewares.extend(await deps.preference_factory(user_id, agent_id, session_id))

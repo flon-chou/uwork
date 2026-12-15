@@ -1084,6 +1084,80 @@ def test_execution_root_resolves_by_workspace_instance(
     assert excinfo.value.code == SPACE_SESSION_UNBOUND
 
 
+def test_repeat_bind_keeps_existing_execution_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """重复绑定不改既有 execution_root（§8.3：切主只影响之后新建的会话）。"""
+    stack = _setup(tmp_path, monkeypatch)
+    try:
+        folder_a = tmp_path / "folders" / "a"
+        folder_b = tmp_path / "folders" / "b"
+        folder_a.mkdir(parents=True)
+        folder_b.mkdir(parents=True)
+        space = stack.manager.create_space("重复绑定空间")
+        _seed_primary_folder(stack, space.id, folder_a)
+        workspace_id = _product_workspace_id("重复绑定")
+        prepared = stack.manager.prepare_session_binding(
+            space.id, owner_key=workspace_id, workspace_id=workspace_id
+        )
+        binding = stack.manager.bind_prepared("session-repeat", prepared)
+        assert Path(binding.execution_root) == folder_a.resolve()
+
+        # 切主 A→B 后重试同一会话绑定：既有快照不被覆盖（§8.3）
+        folder_b_id = _seed_primary_folder(stack, space.id, folder_b, primary=False)
+        stack.manager.set_primary(space.id, folder_b_id)
+        again = stack.manager.prepare_session_binding(
+            space.id, owner_key=workspace_id, workspace_id=workspace_id
+        )
+        assert Path(again.execution_root) == folder_b.resolve()
+        repeated = stack.manager.bind_prepared("session-repeat", again)
+        assert Path(repeated.execution_root) == folder_a.resolve()
+        assert repeated.space_id == binding.space_id
+        with sqlite3.connect(stack.platform_db) as conn:
+            (root,) = conn.execute(
+                "SELECT execution_root FROM business_space_session WHERE session_id=?",
+                ("session-repeat",),
+            ).fetchone()
+        assert Path(root) == folder_a.resolve()
+        assert stack.manager.resolve_execution_root(workspace_id) == folder_a.resolve()
+    finally:
+        probe._stop_server(stack.server)
+
+
+def test_repeat_bind_with_other_workspace_instance_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """同一会话绑到另一工作区实例显式报错，既有快照保持不变。"""
+    stack = _setup(tmp_path, monkeypatch)
+    try:
+        folder_a = tmp_path / "folders" / "a"
+        folder_a.mkdir(parents=True)
+        space = stack.manager.create_space("实例冲突空间")
+        _seed_primary_folder(stack, space.id, folder_a)
+        workspace_id = _product_workspace_id("实例冲突")
+        prepared = stack.manager.prepare_session_binding(
+            space.id, owner_key=workspace_id, workspace_id=workspace_id
+        )
+        stack.manager.bind_prepared("session-conflict", prepared)
+
+        other = stack.manager.prepare_session_binding(
+            space.id,
+            owner_key=_product_workspace_id("另一实例"),
+            workspace_id=_product_workspace_id("另一实例"),
+        )
+        with pytest.raises(SpaceError) as excinfo:
+            stack.manager.bind_prepared("session-conflict", other)
+        assert excinfo.value.code == SPACE_SESSION_UNBOUND
+        with sqlite3.connect(stack.platform_db) as conn:
+            (bound,) = conn.execute(
+                "SELECT workspace_id FROM business_space_session WHERE session_id=?",
+                ("session-conflict",),
+            ).fetchone()
+        assert bound == workspace_id
+    finally:
+        probe._stop_server(stack.server)
+
+
 def test_prepare_session_binding_frontloads_and_reuses_default_space(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

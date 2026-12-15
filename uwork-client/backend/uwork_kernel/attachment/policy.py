@@ -78,22 +78,31 @@ def build_attachment_assembly(
     account_id: str,
     db_path: Path,
     spaces: Any = None,
+    workspace_id_of: Callable[[str, str, str], Awaitable[str | None]] | None = None,
 ) -> AttachmentAssembly:
-    """账号运行时附件装配（§13.3 单源路径策略；每会话按空间绑定解析执行根）。
+    """账号运行时附件装配（§13.3 单源路径策略；按官方工作区实例解析执行根）。
 
-    session 无绑定/空间已删除＝无执行根：preview/system_open 根外拒绝（上传
-    即同意，读取不受执行根限制）。
+    会话→官方工作区实例经官方会话记录读（§8.3），再按实例取空间绑定；
+    无绑定/空间已删除＝无执行根：preview/system_open 根外拒绝（上传即同意，
+    读取不受执行根限制）。
     """
 
-    def _session_inputs(session_id: str) -> tuple[Path | None, list[str]]:
-        if spaces is not None:
-            resolved = spaces.policy_inputs(session_id)
+    def _inputs(workspace_id: str | None) -> tuple[Path | None, list[str]]:
+        if spaces is not None and workspace_id:
+            resolved = spaces.policy_inputs(workspace_id)
             if resolved is not None:
                 return resolved[0], [str(item) for item in resolved[1]]
         return None, []
 
-    def _service(session_id: str) -> AttachmentService:
-        root, folders = _session_inputs(session_id)
+    async def _instance(user_id: str, agent_id: str, session_id: str) -> str | None:
+        if workspace_id_of is None:
+            return None
+        return await workspace_id_of(user_id, agent_id, session_id)
+
+    async def _service(
+        user_id: str, agent_id: str, session_id: str
+    ) -> AttachmentService:
+        root, folders = _inputs(await _instance(user_id, agent_id, session_id))
         return AttachmentService(
             db_path=db_path,
             account_id=account_id,
@@ -103,9 +112,11 @@ def build_attachment_assembly(
         )
 
     async def policy_factory(
-        user_id: str, agent_id: str, session_id: str
+        user_id: str, agent_id: str, session_id: str, workspace: Any = None
     ) -> list[AttachmentPolicyMiddleware]:
-        root, folders = _session_inputs(session_id)
+        # 官方下发的工作区实例＝会话的实例身份（§8.3）；子 Agent 随 Leader 实例
+        workspace_id = str(getattr(workspace, "workspace_id", "") or "")
+        root, folders = _inputs(workspace_id)
         return [
             AttachmentPolicyMiddleware(
                 store=AttachmentStore(db_path),

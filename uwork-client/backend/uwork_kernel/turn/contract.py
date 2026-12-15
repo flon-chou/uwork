@@ -133,17 +133,17 @@ class ResolvedContext:
     billable: bool
 
 
-SessionSpaceOf = Callable[[str], "tuple[str, str] | None"]
+WorkspaceSpaceOf = Callable[[str], "tuple[str, str] | None"]
 
 
 class RoundContextResolver:
-    """从空间绑定与 agent.model 解析本轮计费上下文。"""
+    """从工作区实例的空间归属与 agent.model 解析本轮计费上下文。"""
 
-    def __init__(self, session_space_of: SessionSpaceOf) -> None:
-        self._session_space_of = session_space_of
+    def __init__(self, workspace_space_of: WorkspaceSpaceOf) -> None:
+        self._workspace_space_of = workspace_space_of
 
-    def resolve(self, session_id: str, agent: Any) -> ResolvedContext:
-        space = self._session_space_of(session_id)
+    def resolve(self, workspace_id: str | None, agent: Any) -> ResolvedContext:
+        space = self._workspace_space_of(workspace_id) if workspace_id else None
         space_id = space[0] if space is not None else None
         model = getattr(agent, "model", None)
         preference_key = str(getattr(model, "preference_key", "") or "")

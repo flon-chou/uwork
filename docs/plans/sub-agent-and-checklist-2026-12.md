@@ -542,7 +542,7 @@ git commit -m "feat(kernel): 官方内部唤醒轮容量拒绝改为同轮有界
 - Consumes: 现有 `.uw-chat-assistant-footer`、`.uw-chat-user-action`、`.uw-chat-user-actions` 样式
 - Produces: 助手 footer 复制按钮常显；footer 与正文间距 `--uw-space-2`；用户气泡操作仍为 hover 显现
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```ts
 import { readFileSync } from "node:fs";
@@ -568,12 +568,12 @@ describe("助手 footer 复制显隐与间距", () => {
 });
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `cd uwork-client/frontend && pnpm exec vitest run src/renderer/src/pages/chat/__tests__/chatFooterCss.test.ts`
 Expected: FAIL（现有 CSS 含 `opacity: 0` 与 `--uw-space-3`）
 
-- [ ] **Step 3: 改样式**
+- [x] **Step 3: 改样式**
 
 删除 `chat.css` 中这三条助手 footer 专属规则（约 1283–1290 行）：
 
@@ -590,7 +590,7 @@ Expected: FAIL（现有 CSS 含 `opacity: 0` 与 `--uw-space-3`）
 
 并把 `.uw-chat-assistant-footer` 的 `margin-top: var(--uw-space-3)` 改为 `margin-top: var(--uw-space-2)`。用户气泡的 `.uw-chat-user-bubble:hover .uw-chat-user-actions` 规则不动。
 
-- [ ] **Step 4: 跑测试确认通过＋组件测试不回归**
+- [x] **Step 4: 跑测试确认通过＋组件测试不回归**
 
 Run: `cd uwork-client/frontend && pnpm exec vitest run src/renderer/src/pages/chat/__tests__/chatFooterCss.test.ts src/renderer/src/pages/chat/__tests__/assistantFooter.test.tsx`
 Expected: PASS
@@ -614,7 +614,7 @@ git commit -m "fix(chat): 助手消息复制常显并收紧 footer 间距"
 - Consumes: `AskBlock.questions: AskQuestion[]`（`question/header/context/options/multi_select`）、`AskBlock.answers?: AskAnswer[]`（`question/selected[]/other`）
 - Produces: `askReceiptOf(block: RowBlock): AskReceiptItem[]`，`AskReceiptItem = { question: string; answers: string[] }`；`HitlReceipt` 在 `kind === "ask"` 时渲染 `.uw-ask-receipt` 卡片
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```tsx
 import { render, screen } from "@testing-library/react";
@@ -657,12 +657,12 @@ describe("问答回执", () => {
 });
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `cd uwork-client/frontend && pnpm exec vitest run src/renderer/src/pages/chat/__tests__/askReceipt.test.tsx`
 Expected: FAIL（`askReceiptOf` 未导出、卡片未渲染）
 
-- [ ] **Step 3: 扩 `RowBlock` 并新增 `askReceiptOf`**
+- [x] **Step 3: 扩 `RowBlock` 并新增 `askReceiptOf`**
 
 `stepRows.tsx` 的 `RowBlock` 增两个可选键（行渲染只读这些键）：
 
@@ -697,7 +697,7 @@ export function askReceiptOf(block: RowBlock): AskReceiptItem[] {
 }
 ```
 
-- [ ] **Step 4: `HitlReceipt` 渲染卡片**
+- [x] **Step 4: `HitlReceipt` 渲染卡片**
 
 `ProcessBlocks.tsx` 中 `HitlReceipt` 改为：ask 分支用 `askReceiptOf` 渲染卡片，permission 分支保持 `StepDetail`：
 
@@ -757,7 +757,7 @@ export function HitlReceipt({ kind, block }: { kind: "ask" | "permission"; block
 .uw-ask-receipt-answer { color: var(--uw-text-secondary); }
 ```
 
-- [ ] **Step 5: 跑测试确认通过＋既有问答测试不回归**
+- [x] **Step 5: 跑测试确认通过＋既有问答测试不回归**
 
 Run: `cd uwork-client/frontend && pnpm exec vitest run src/renderer/src/pages/chat/__tests__/askReceipt.test.tsx src/renderer/src/pages/chat/__tests__/askuser.test.tsx src/renderer/src/pages/chat/__tests__/processTerminal.test.tsx`
 Expected: PASS
@@ -769,9 +769,32 @@ git add uwork-client/frontend/src/renderer/src/pages/chat/blocks/stepRows.tsx uw
 git commit -m "feat(chat): 问答回执改为问题与答案卡片"
 ```
 
+**阶段 A 实施记录（2026-12-17）**
+
+- 验证：定向 vitest 5 文件 81 例通过；`pnpm typecheck` 与 preview tsc 通过；`make client-check` 退出码 0（151 文件 / 1265 例通过）；`make guardrails` 在既有基线 doc-links 红（HEAD 的 `software-design/README.md` 已链接 `observability.md`，该文件在本 worktree 基线 391594e7 树外、主仓暂存新增），terms/doc-boundary/dep-direction/kernel-budget/client-retirement 逐一通过；`make kernel-test-map` 因 uv 新建 venv 联网失败退出 2，改用现有 Python 3.12 直跑脚本通过（GUARDRAIL-22）。
+- 偏差：A1 实测 AntD X Bubble footer 槽另有默认 `margin-block-start`，新增助手气泡根类 `uw-chat-assistant-bubble` 并在 `chat.css` 归零，实测正文到 footer 间距 8px；A2 不使用 `answers[index]` 序号兜底，题干精确匹配未命中即缺答案（空数组），`AskReceiptItem.answers` 为答案行数组（多选以「、」分隔、自填另起、真实空答「未作选择」），由 `rowOf` 经 `askReceiptOf` 一次生成供行模型与卡片共用；`chatFooterCss.test.ts` 以 `process.cwd()` 解析 `pages/chat.css`。
+- 浏览器：preview 增 `sess-ask` / `sess-ask-long` 种子；实测明暗两态、展开/收起、长卡 318/350px 内滚且滚动条隐藏、无横向溢出、复制写入剪贴板、用户操作仍 hover 显现；控制台零 error/warn；证据在 `tmp/stage-a/`（`ask-light-expanded.png`、`ask-dark-expanded.png`、`ask-long-light.png`、`ask-long-dark.png`、`ask-long-light-scrolled.png`）。
+- 汇报后提交步骤未执行（主控终审前禁止提交/push/合入）。
+
 ---
 
 ## 阶段 B：执行清单与进度胶囊（US-CLI-101）
+
+> **实施状态（2026-12-17，分支 `feat/chat-process-stage-b`，未提交）**：
+> - B1/B2/B3 数据链路与定向测试完成；B2 清单读取时序按独立审查收口：snapshot 在 history/status/停驻收尾完成后于同一产品 edit 锁内，用已定位 `agent_id` 调官方公开 `list_sessions` 单 agent 读取当前会话视图，晚于同次 history checkpoint；新增确定性时序/刷新失败/缺会话/合法空数组测试，红 `3 failed / 36 passed` → 绿 `98 passed`（含 sentinel），内核 ruff/mypy 均 0；不改 TS 安全出口/useActiveChat seq。
+> - B3 旧等宽折叠胶囊已被用户最新裁定否定并移除（无旧样式双轨），重做为内容宽度悬浮胶囊＋AntD Popover 独立「执行清单」浮层（新形制见计划校准）。定向红 `7 failed / 1 passed` → 绿 `ChecklistCapsule.test.tsx` 8 passed、聊天域全量 27 files/304 passed、`tsc --noEmit` 0；preview 5298 实测 1440/720/560：胶囊 414.69/178/178px < 输入卡 860/202/202px 且居中，浮层 380px，开合前后 Composer 位置高度不变，长清单 max-height 320 内滚，状态图标语义色区分／无等待计数文案／任务标题两行溢出省略，明暗/键盘 Esc/外部点击/阻塞 Tooltip/实时更新/控制台无 error（过程证据在当前会话工作树 `tmp/`，不引用仓外路径）。
+> - 计划验收门中的客户端全量 `make client-check` 未运行（仅定向 vitest/tsc）；`make guardrails` 仅 doc-links 因基线缺失 `docs/design/software-design/observability.md`（仅主仓暂存未入本树 HEAD）报红，其余六项与 `make paths-check` 通过；真机人工走查未执行，不以此自动化走查冒充。
+> - **整体阶段 B 验收与后台独立复核未关闭**：UI 待主控验收，后台数据链路独立审查其余问题未交本轮，不宣称整体通过。
+>
+> **计划校准（实施回写）**：
+> - 清单安全数据形与展示统计（`ChecklistItem`/`checklistSummaryOf`/`CHECKLIST_TOOL_NAMES`）落在共享文件 `uwork-client/frontend/src/shared/chat-checklist.ts`（main 与 renderer 共享），不新建 `pages/chat/checklist.ts`。
+> - 主进程安全投影单一纯函数 `safeChecklistItems` 同时服务 live 事件与 snapshot：归一后的 `CUSTOM:state_updated` 与裸 `CUSTOM` 帧共用，绝不透传原始 `value`；无 `tasks_context` 或 `tasks` 非数组不产出事件（不清空），合法空数组产出 `tasks: []` 清空；非法项丢弃且不做 `String(object)` 强转。
+> - 内核快照使用真实既有 `StubOfficial` 夹具（写入 `official.views[0]["session"]["state"]`），无虚构 `_official_with_view`；`editing` 视图保持不落地；不新调云端。
+> - 快照安全出口补齐（计划遗漏）：`src/main/chat-snapshot.ts::projectSnapshotForRenderer` 显式投影 `SafeSnapshot.checklist`，否则刷新/切会话恢复胶囊会丢；renderer `SafeSnapshotLike` 按真实声明补齐。
+> - 会话级清单只走 `useActiveChat` 既有唯一 `onStream` 订阅与代际门（`stream_id`＋`session_id`），不新增第二个监听；`snapshotApply` 在成功当前非编辑视图落地，切会话/放弃草稿/删除释放/切账号与 monitors 同步清空；草稿迁移按新会话快照保留。Provider/relay 所有权与重连策略未改。
+> - 规划工具行过滤在 `UWorkChatProvider.ts::deriveRounds` 工具分支前按四个精确工具名过滤（计划原写 ProcessBlocks/stepRows 太晚，会残留空组与错误计数）；`executed/failed/lastKind` 一并只统计可见步骤，历史与 live 同走 deriveRounds；不改 `TOOL_TITLES` 映射，不改 ProcessBlocks 渲染结构。
+> - 组件交互（2026-12-17 按用户最新裁定重做旧等宽折叠样式，旧样式双轨移除）：发送框上方居中、按内容收缩的悬浮胶囊（高度约 32px、水平内衬 12px、图标 14–16px、pill 圆角、同源实底、subtle 描边＋sm 投影；禁止等宽/页面内展开）；头部为真实进度图标（待开始时钟／进行中加载／已完成完成，语义色区分）＋「已完成 n/N」（数字分级）＋单行当前项（省略号，完整原文可达），全完成显示完成图标且无当前项；无清单/合法空清单不显示胶囊，全完成保留完成态胶囊至官方清单清空或切到无清单会话，轮终态不因轮结束隐藏。点击或键盘激活 AntD Popover 独立「执行清单」非模态浮层（`arrow={false}`、placement 优先 `top`、语义 `classNames` 定制、约 380px 且受视口约束；正文 max-height 320px 内滚且滚动条隐藏；不改输入卡/消息位置）；面板标题行「执行清单」＋完成数，任务行 16px 状态图标（不同进度以形状＋语义色区分：已完成 `--uw-status-success-icon`／进行中 `--uw-status-info-icon`／待开始 `--uw-text-tertiary`）＋原始 subject（当前项 `--uw-selected-bg`/主文字强调，已完成弱化，待开始次要；不重复打印状态文案、不加 badge/行框、不显示等待计数等冗余信息），任务标题最多两行溢出省略并保留完整原文（`title`）；有未完成阻塞的未完成项在任务标题悬停/聚焦 Tooltip 按需显示实际阻塞任务 subject，已完成依赖不伪称当前阻塞；触发器可访问名「查看执行清单」，不声明 `aria-haspopup` 或 accordion `aria-expanded`，任务项以可访问名暴露真实状态与原始标题；Esc 关闭并回触发器焦点、外部点击关闭；实时项更新在浮层内同步。
+> - 测试实际落点：共享清单函数定向测试位于 `pages/chat/__tests__/checklist.test.ts`；新增 `ChecklistCapsule.test.tsx`、`activeChat.test.tsx` 清单段与 `rounds.test.ts` 过滤段；主进程事件/快照与内核快照测试在原文件追加。
 
 ### Task B1: 主进程放行执行清单事件
 
@@ -783,7 +806,7 @@ git commit -m "feat(chat): 问答回执改为问题与答案卡片"
 - Consumes: 官方 `CUSTOM:state_updated`（`value.tasks_context.tasks[]`、`value.permission_context`）
 - Produces: renderer 安全事件 `{ type: "CUSTOM:chat_checklist_updated", name: "chat_checklist_updated", tasks: Array<{ id: string; subject: string; state: string; blocks: string[]; blocked_by: string[] }> }`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 在 `chat-event-projection.test.ts` 追加：
 
@@ -815,12 +838,12 @@ it("state_updated 缺清单或形状非法时不产出事件", () => {
 });
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `cd uwork-client/frontend && pnpm exec vitest run src/main/__tests__/chat-event-projection.test.ts`
 Expected: FAIL（`state_updated` 仍返回 `[]`）
 
-- [ ] **Step 3: 实现投影**
+- [x] **Step 3: 实现投影**（实施校准：共享 `src/shared/chat-checklist.ts::safeChecklistItems` 并覆盖裸 `CUSTOM` 帧）
 
 把 `chat-event-projection.ts` 的 `if (type === "CUSTOM:state_updated") return [];` 替换为：
 
@@ -847,12 +870,12 @@ Expected: FAIL（`state_updated` 仍返回 `[]`）
   }
 ```
 
-- [ ] **Step 4: 跑测试确认通过**
+- [x] **Step 4: 跑测试确认通过**
 
 Run: `cd uwork-client/frontend && pnpm exec vitest run src/main/__tests__/chat-event-projection.test.ts`
 Expected: PASS
 
-- [ ] **Step 5: 汇报后提交**
+- [ ] **Step 5: 汇报后提交**（本轮未提交，等待主控终审）
 
 ```bash
 git add uwork-client/frontend/src/main/chat-event-projection.ts uwork-client/frontend/src/main/__tests__/chat-event-projection.test.ts
@@ -866,10 +889,15 @@ git commit -m "feat(chat): 放行官方执行清单事件并只投影清单字�
 - Test: `uwork-client/backend/tests/session/test_chat_snapshot.py`
 
 **Interfaces:**
-- Consumes: `self._official.locate_session(session_id)` 返回的官方会话视图（`session.state.tasks_context.tasks`）
+- Consumes: 初始 `locate_session` 定位 `agent_id`；history/status/停驻收尾后在同一 edit 锁内调官方公开 `list_sessions(agent_id)`，按 `session.id` 读取当前官方会话视图（`session.state.tasks_context.tasks`）
 - Produces: 快照字段 `checklist: list[dict]`，元素形状与 Task B1 的 `tasks` 一致
 
-- [ ] **Step 1: 写失败测试**
+**实施记录（2026-12-17，独立审查清单读取时序收口）**：
+- 被证实的失败交错：快照先 `locate_session` 得到旧 state 清单，再 `await history/status`；官方 history 最新页在 `session_event_checkpoint_lock` 内读取游标与消息，checkpoint 锁内更新 `session_state` 并裁剪旧事件；若等待期间 `TaskUpdate` 后模型失败且异常跳过 `StateChangeMiddleware.on_reply` 最终补发，旧清单会搭配新 `event_cursor`，已裁事件无法 replay。此结论仅指被证实的失败交错，不声称所有正常结束必丢。
+- 最小整改：`snapshot.py` 在 history/status/`repair_stale_parked` 完成后、同产品 edit 锁内，用已定位 `agent_id` 调 `OfficialClient.list_sessions(agent_id)`（单 agent 公开面）并按 `session.id` 取当前视图，`_checklist_of(fresh_view)` 作为返回清单；不跨 agent 重定位、不调用私有官方面、不加新端点/缓存/轮询/任务状态机。刷新 `list_sessions` 失败沿 `OfficialClientError`、会话缺失沿 `LookupError` 显式抛出，不回落旧视图或假空清单；不扩到标题/模型/权限档既有回写。
+- 红绿：新增 `CheckpointRaceOfficial` 确定性时序测试（初始定位 pending，history await 期间官方 state 更新 completed、游标推进 13 且旧事件已裁）与刷新失败/缺会话/合法空数组测试：红 `3 failed / 36 passed` → 绿 `tests/session/test_chat_snapshot.py`＋`tests/transport/test_sentinel.py` `98 passed`，ruff/mypy 均 0；前端 `chat-snapshot.test.ts`＋`activeChat.test.tsx` `57 passed`（TS 安全出口与 seq 未改）。
+
+- [x] **Step 1: 写失败测试**（实施校准：用既有 `StubOfficial` 夹具写 `official.views[0]["session"]["state"]`，无虚构 `_official_with_view`）
 
 在 `tests/session/test_chat_snapshot.py` 追加（沿用该文件既有夹具构造 `official` 假上游）：
 
@@ -900,12 +928,12 @@ async def test_snapshot_checklist_empty_without_tasks_context() -> None:
 
 （若该文件现有夹具命名不同，按现有夹具改名，断言不变。）
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `cd uwork-client/backend && uv run pytest tests/session/test_chat_snapshot.py -q`
 Expected: FAIL（快照无 `checklist` 键）
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**（实施校准：真实夹具 `StubOfficial`，`isinstance` 校验字符串、不做对象强转）
 
 `snapshot.py` 新增模块级纯函数并在 `snapshot()` 返回体加字段：
 
@@ -938,12 +966,12 @@ def _checklist_of(view: dict[str, Any]) -> list[dict[str, Any]]:
 
 在 `snapshot()` 的返回字典加一行 `"checklist": _checklist_of(view),`。
 
-- [ ] **Step 4: 跑测试确认通过**
+- [x] **Step 4: 跑测试确认通过**
 
 Run: `cd uwork-client/backend && uv run pytest tests/session/test_chat_snapshot.py -q`
 Expected: PASS
 
-- [ ] **Step 5: 汇报后提交**
+- [ ] **Step 5: 汇报后提交**（本轮未提交，等待主控终审）
 
 ```bash
 git add uwork-client/backend/uwork_kernel/session/snapshot.py uwork-client/backend/tests/session/test_chat_snapshot.py
@@ -952,21 +980,24 @@ git commit -m "feat(chat): 会话快照补官方执行清单"
 
 ### Task B3: 进度胶囊与规划工具行隐藏
 
-**Files:**
-- Create: `uwork-client/frontend/src/renderer/src/pages/chat/checklist.ts`
+**Files（实施校准）:**
+- Create: `uwork-client/frontend/src/shared/chat-checklist.ts`（`ChecklistItem`/`checklistSummaryOf`/`CHECKLIST_TOOL_NAMES`/`safeChecklistItems`；原计划 `pages/chat/checklist.ts` 并入共享文件）
 - Create: `uwork-client/frontend/src/renderer/src/pages/chat/ChecklistCapsule.tsx`
-- Modify: `uwork-client/frontend/src/renderer/src/pages/chat/useActiveChat.ts`（会话级 `checklist` 状态与事件拦截）
-- Modify: `uwork-client/frontend/src/renderer/src/pages/Chat.tsx`（把 `checklist` 传给输入区）
-- Modify: `uwork-client/frontend/src/renderer/src/components/ChatComposer.tsx`（渲染胶囊）
-- Modify: `uwork-client/frontend/src/renderer/src/pages/chat.css`（胶囊样式）
-- Modify: `uwork-client/frontend/src/renderer/src/pages/chat/blocks/stepRows.tsx`（隐藏四类规划工具行）
-- Test: `uwork-client/frontend/src/renderer/src/pages/chat/__tests__/checklist.test.ts`（新建）
+- Modify: `uwork-client/frontend/src/main/chat-event-projection.ts`（B1 安全投影复用共享函数）
+- Modify: `uwork-client/frontend/src/main/chat-snapshot.ts`（`SafeSnapshot.checklist` 安全出口）
+- Modify: `uwork-client/frontend/src/renderer/src/pages/chat/useActiveChat.ts`（会话级 `checklist` 状态、既有唯一 relay 订阅内消费与清理）
+- Modify: `uwork-client/frontend/src/renderer/src/pages/chat/UWorkChatProvider.ts`（`deriveRounds` 过滤规划工具与计数）
+- Modify: `uwork-client/frontend/src/renderer/src/pages/Chat.tsx`
+- Modify: `uwork-client/frontend/src/renderer/src/components/ChatComposer.tsx`
+- Modify: `uwork-client/frontend/src/renderer/src/pages/chat.css`（追加胶囊样式，不与阶段 A 改动重叠）
+- Create: `uwork-client/frontend/src/renderer/src/pages/chat/__tests__/checklist.test.ts`、`ChecklistCapsule.test.tsx`
+- Modify: 主进程事件/快照测试、`activeChat.test.tsx`、`rounds.test.ts`、`preview/main.tsx`（种子会话与安全事件演示）
 
 **Interfaces:**
 - Consumes: `CUSTOM:chat_checklist_updated`（Task B1）、快照 `checklist`（Task B2）
 - Produces: `ChecklistItem = { id: string; subject: string; state: string; blocks: string[]; blocked_by: string[] }`；`checklistSummaryOf(items): { done: number; total: number; current: string | null }`；`CHECKLIST_TOOL_NAMES: ReadonlySet<string>`；`isChecklistToolName(name: string): boolean`；`<ChecklistCapsule items={ChecklistItem[]} />`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -994,12 +1025,14 @@ describe("执行清单", () => {
 });
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+> 实施校准：断言迁至 `pages/chat/__tests__/checklist.test.ts`，导入路径为共享 `src/shared/chat-checklist.ts`。
+
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `cd uwork-client/frontend && pnpm exec vitest run src/renderer/src/pages/chat/__tests__/checklist.test.ts`
 Expected: FAIL（模块不存在）
 
-- [ ] **Step 3: 新建 `checklist.ts`**
+- [x] **Step 3: 新建 `checklist.ts`**（实施校准：落在 `src/shared/chat-checklist.ts`，见「计划校准」）
 
 ```ts
 export interface ChecklistItem {
@@ -1027,94 +1060,18 @@ export function checklistSummaryOf(items: ChecklistItem[]): { done: number; tota
 }
 ```
 
-- [ ] **Step 4: 跑测试确认通过**
+- [x] **Step 4: 跑测试确认通过**
 
 Run: `cd uwork-client/frontend && pnpm exec vitest run src/renderer/src/pages/chat/__tests__/checklist.test.ts`
 Expected: PASS
 
-- [ ] **Step 5: 新建胶囊组件**
+- [x] **Step 5: 新建胶囊组件**（2026-12-17 按用户裁定重做：内容宽度悬浮胶囊＋AntD Popover 独立浮层；旧等宽展开/收起样式已移除）
 
-`ChecklistCapsule.tsx`：
+实施形制：`ChecklistCapsule.tsx` 使用 AntD 6 `Popover`（controlled `open`、`trigger="click"`、`placement="top"`、`arrow={false}`、`destroyOnHidden`、`classNames` 语义 root/container/content）承载独立「执行清单」`role="region"` 可聚焦浮层；触发器原生 `<button aria-label="查看执行清单">` 无 `aria-haspopup`/`aria-expanded`/Chevron，胶囊 `inline-flex` 内容宽度（`max-width: min(420px, 100%)`）居中于与输入区对齐的外层槽；胶囊头与面板行均用 `ChecklistItem.state` 映射 16px 进度图标（待开始时钟／进行中加载／已完成完成，以形状与语义色区分，不重复打印文案、不显示等待计数等冗余信息），仅未完成且有未完成阻塞时在任务标题悬停/聚焦 Tooltip 显示 blocker subject，已完成依赖不伪称当前阻塞；任务标题最多两行溢出省略并保留完整原文（`title`）；Esc 关闭并回触发器焦点、外部点击关闭。原等宽 860 与页面内 `ul` 折叠骨架已作废。
 
-```tsx
-import { useState } from "react";
-import { IconChevronDown, IconChevronRight } from "../../components/ui/ChevronIcon";
-import { checklistSummaryOf, type ChecklistItem } from "./checklist";
+`chat.css` 对应胶囊/浮层段（替换旧 `.uw-checklist-capsule` 等宽规则，不保留 `.is-open` 双轨）：外层槽 `width: min(860px, 100%)` 居中、内部胶囊 `display: inline-flex; max-width: min(420px, 100%); height: 32px; padding: 0 var(--uw-space-3); border: 1px solid var(--uw-border-subtle); border-radius: var(--uw-radius-pill); background: var(--uw-bg-container); box-shadow: var(--uw-shadow-sm)`；Popover 容器约 380px 受视口约束、正文列表 `max-height: 320px; overflow-y: auto; scrollbar-width: none`；行/图标/当前项/已完成/待开始/等待均为语义 token，无静态 inline style。
 
-const STATE_LABEL: Record<string, string> = {
-  pending: "待开始",
-  in_progress: "进行中",
-  completed: "已完成",
-};
-
-export function ChecklistCapsule({ items }: { items: ChecklistItem[] }) {
-  const [open, setOpen] = useState(false);
-  if (items.length === 0) return null;
-  const summary = checklistSummaryOf(items);
-  return (
-    <div className="uw-checklist-capsule">
-      <button type="button" className="uw-checklist-head" aria-expanded={open}
-        onClick={() => setOpen((prev) => !prev)}>
-        {open ? <IconChevronDown className="uw-step-chevron" /> : <IconChevronRight className="uw-step-chevron" />}
-        <span className="uw-checklist-counts">已完成 {summary.done}/{summary.total}</span>
-        {summary.current !== null && <span className="uw-checklist-current"> · {summary.current}</span>}
-      </button>
-      {open && (
-        <ul className="uw-checklist-items">
-          {items.map((item) => (
-            <li key={item.id} className="uw-checklist-item" data-state={item.state}>
-              <span className="uw-checklist-state">{STATE_LABEL[item.state] ?? item.state}</span>
-              <span className="uw-checklist-subject">{item.subject}</span>
-              {item.blocked_by.length > 0 && (
-                <span className="uw-checklist-blocked">等待 {item.blocked_by.length} 项</span>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-```
-
-`chat.css` 增：
-
-```css
-.uw-checklist-capsule {
-  width: min(860px, 100%);
-  margin: 0 auto var(--uw-space-2);
-  border: 1px solid var(--uw-border-default);
-  border-radius: 999px;
-  background: var(--uw-bg-container);
-}
-.uw-checklist-capsule:has(.uw-checklist-items) { border-radius: 10px; }
-.uw-checklist-head {
-  display: flex;
-  align-items: center;
-  gap: var(--uw-space-1);
-  width: 100%;
-  padding: var(--uw-space-1) var(--uw-space-3);
-  border: none;
-  background: transparent;
-  color: var(--uw-text-secondary);
-  font: inherit;
-  font-size: var(--uw-text-xs);
-  text-align: left;
-  cursor: pointer;
-}
-.uw-checklist-items {
-  max-height: 320px;
-  margin: 0;
-  padding: 0 var(--uw-space-3) var(--uw-space-2);
-  overflow-y: auto;
-  list-style: none;
-}
-.uw-checklist-item { display: flex; gap: var(--uw-space-2); font-size: var(--uw-text-xs); }
-.uw-checklist-state { color: var(--uw-text-tertiary); }
-.uw-checklist-blocked { color: var(--uw-text-quaternary); }
-```
-
-- [ ] **Step 6: 接入会话级状态与输入区**
+- [x] **Step 6: 接入会话级状态与输入区**（实施校准：不新增第二个 onStream；在既有唯一 relay 订阅代际门后消费，`snapshotApply` 成功非编辑视图落地，清理路径与 monitors 同步；下方旧骨架仅保留计划历史）
 
 `useActiveChat.ts`：新增状态与两个写入点（不改 Provider 归并路径）：
 
@@ -1133,27 +1090,21 @@ useEffect(() => chatFace().onStream((envelope) => {
 
 `Chat.tsx`：把 `chat.checklist` 传给 `<ChatComposer checklist={chat.checklist} />`；`ChatComposer.tsx` 在 `.uw-composer-shell` 之前渲染 `<ChecklistCapsule items={checklist} />`（`checklist` 为新增可选 prop，缺省空数组）。
 
-- [ ] **Step 7: 隐藏四类规划工具行**
+- [x] **Step 7: 隐藏四类规划工具行（实施校准：改在 deriveRounds，不在 ProcessBlocks/stepRows）**
 
-`stepRows.tsx` 的 `rowOf` 工具分支在取 `label` 后，若 `isChecklistToolName(label)`（工具标题映射未覆盖这四类，`label` 即工具名）则返回 `null` 语义的行需要上层跳过——为避免改 `ProcessRow` 形状，改在 `ProcessBlocks.tsx` 的 `renderRows` 与 `HitlReceipt` 渲染前过滤：
+`UWorkChatProvider.ts` 的 `deriveRounds` 在 `block.type === "tool"` 分支入组前按 `isChecklistToolName(title)`（精确匹配四名，title 来自 `ToolBlock.title`）跳过；不修改官方消息、结果或执行，被隐藏工具不产生过程组、不计 `executed/failed`、不影响 `lastKind`，历史与 live 同模型共用 `deriveRounds`。不改 `TOOL_TITLES` 映射，不改 ProcessBlocks 渲染结构（与阶段 A 解耦）。
 
-```ts
-const rows = groupRowsOf(round.steps).filter((row) => {
-  if (row.kind !== "row") return true;
-  const title = typeof row.step.block.title === "string" ? row.step.block.title : "";
-  return !isChecklistToolName(title);
-});
-```
+- [x] **Step 8: 跑相关测试与类型检查**
 
-- [ ] **Step 8: 跑相关测试与类型检查**
-
-Run: `cd uwork-client/frontend && pnpm exec vitest run src/renderer/src/pages/chat/__tests__/checklist.test.ts src/renderer/src/pages/chat/__tests__/ChatView.test.tsx src/renderer/src/pages/chat/__tests__/processTerminal.test.tsx && pnpm exec tsc --noEmit`
+Run: `cd uwork-client/frontend && pnpm exec vitest run src/renderer/src/pages/chat/__tests__/checklist.test.ts src/renderer/src/pages/chat/__tests__/ChecklistCapsule.test.tsx src/renderer/src/pages/chat/__tests__/activeChat.test.tsx src/renderer/src/pages/chat/__tests__/rounds.test.ts src/renderer/src/pages/chat/__tests__/ChatView.test.tsx src/renderer/src/pages/chat/__tests__/processTerminal.test.tsx && pnpm exec tsc --noEmit`
 Expected: PASS
 
-- [ ] **Step 9: 汇报后提交**
+视觉验证（2026-12-17 新形制）：`ChecklistCapsule.test.tsx` 定向覆盖无清单、内容宽度非等宽 CSS、主页面不 render 列表、click/Enter/Space 独立 Popover 浮层、外部点击/Esc 关闭并回触发器焦点、状态图标而非重复状态文案/无等待计数文案/状态图标语义色区分、胶囊头进度图标随真实进度切换、实时项更新、阻塞 Tooltip 仅标题可达、已完成依赖不伪称当前阻塞、任务标题两行溢出省略且保留完整原文／全完成（显示边界：无清单隐藏，全完成保留完成态，轮终态不隐藏）；preview 5298 实测 1440 / 720 / 560：胶囊宽度小于输入卡且居中、浮层开合前后 Composer 位置/高度不变、旧等宽与 inline 列表不存在、明暗/状态色/两行截断滚动/键盘/无清单/全完成/实时更新/控制台无 error，截图落 `tmp/stage-b/visual-*`。
+
+- [ ] **Step 9: 汇报后提交**（本轮未提交，等待主控终审）
 
 ```bash
-git add uwork-client/frontend/src/renderer/src/pages/chat/checklist.ts uwork-client/frontend/src/renderer/src/pages/chat/ChecklistCapsule.tsx uwork-client/frontend/src/renderer/src/pages/chat/useActiveChat.ts uwork-client/frontend/src/renderer/src/pages/Chat.tsx uwork-client/frontend/src/renderer/src/components/ChatComposer.tsx uwork-client/frontend/src/renderer/src/pages/chat.css uwork-client/frontend/src/renderer/src/pages/chat/blocks/stepRows.tsx uwork-client/frontend/src/renderer/src/pages/chat/blocks/ProcessBlocks.tsx uwork-client/frontend/src/renderer/src/pages/chat/__tests__/checklist.test.ts
+git add uwork-client/frontend/src/shared/chat-checklist.ts uwork-client/frontend/src/renderer/src/pages/chat/ChecklistCapsule.tsx uwork-client/frontend/src/renderer/src/pages/chat/useActiveChat.ts uwork-client/frontend/src/renderer/src/pages/Chat.tsx uwork-client/frontend/src/renderer/src/components/ChatComposer.tsx uwork-client/frontend/src/renderer/src/pages/chat.css uwork-client/frontend/src/renderer/src/pages/chat/UWorkChatProvider.ts uwork-client/frontend/src/renderer/src/pages/chat/__tests__/checklist.test.ts uwork-client/frontend/src/renderer/src/pages/chat/__tests__/ChecklistCapsule.test.tsx
 git commit -m "feat(chat): 发送框上方进度胶囊并隐藏规划工具行"
 ```
 
@@ -2071,12 +2022,12 @@ git commit -m "feat(chat): 右栏子 Agent 标签与来源标注回投"
 - 附属订阅与焦点订阅的边界由 §11.17.12 约束，实现不得触碰 `activeGlobal`、attach 缓冲与重连语义。
 - 子 Agent 回投的权威状态在 worker 会话；Leader 会话只作投递入口，官方路由负责转发。
 - 内核 `locate_session` 为跨 agent 全量列举，成本随会话数增长；本计划不新增调用路径（团队详情与清单复用既有快照读取）。
-- **B-1 容量占用与封账竞态（已修复并端到端复验，2026-12-15）**：恢复扫描与本进程在途轮竞争准入，造成云端已建批次而本地已拒绝；outbox 又把同会话后轮占锁当作前轮未结束。修复为在途轮由执行者登记、恢复不得接管；容量等待检查本地终态；后轮已开始时前轮可封账。第六轮复验两个成员与 Leader 完整收尾，5 个云端批次均 closed/terminal、running 占用与 outbox pending 均为 0；短暂容量等待后同轮继续，无失败回流。
-- **B-2 内核令牌过期（已修复并运行时复验，2026-12-15）**：主进程原先只按需触发续期，内核自行执行时令牌无人更新。修复为主进程到期前 60 秒复用单飞刷新并推送内核，退出与切账号回收定时器。16:55:10 初始推送、17:09:07 主动推送均 HTTP 200；17:05 起观察窗口内 401 为 0。
+- **B-1 容量占用与封账竞态（已修复并端到端复验，2026-12-15；终审补漏洞 2026-12-17）**：恢复扫描与本进程在途轮竞争准入，造成云端已建批次而本地已拒绝；outbox 又把同会话后轮占锁当作前轮未结束。修复为在途轮由执行者登记、恢复不得接管；容量等待检查本地终态；后轮已开始时前轮可封账。第六轮复验两个成员与 Leader 完整收尾，5 个云端批次均 closed/terminal、running 占用与 outbox pending 均为 0；短暂容量等待后同轮继续，无失败回流。终审补：删除容量等待直接 close；accepted 回执（含恢复补预检）遇本地已收口或条件写因新收口失败统一经 coordinator 标 batch yes 并入 outbox 由 worker 退避投递/ack；睡眠期间本地终态不再预检；恢复所有异步读取后按在途+local_version 复核、条件写 CAS。本次补丁实跑：pytest tests/turn tests/space 231 passed（recovery 65 passed）、make kernel-lint 退出 0、护栏分项退出 0（make guardrails 仅既有基线 doc-links 断链退出 2）、auth 定向 27 passed、client-check 149 files/1256 tests。
+- **B-2 内核令牌过期（已修复并运行时复验，2026-12-15；终审补漏洞 2026-12-17）**：主进程原先只按需触发续期，内核自行执行时令牌无人更新。修复为主进程到期前 60 秒复用单飞刷新并推送内核，退出与切账号回收定时器。16:55:10 初始推送、17:09:07 主动推送均 HTTP 200；17:05 起观察窗口内 401 为 0。终审补：主动任务异常显式告警退避重试不 unhandled；推送后复核 generation/账号才重排定时器；落盘抛错按 memory_only 保留真新 refresh_token 于内存，不重放旧令牌。同批 auth 所有权/单飞/持久提交收口（2026-12-17 终审补）：单一账号＋epoch 所有权贯穿续期单飞/推送/定时器，单飞覆盖读源→旋转→落盘→推送；持久 save/clear 有序提交边界＋唯一临时文件，失效写不重建凭据/不覆盖新登录，stale 401 不 clearSession 误删；登录/续期/恢复重试共用当前内存 refresh 来源（冷启动无内存才读密文盘）。退出单飞/清理收口（2026-12-17 终审补）：logout 捕获自身生命周期身份，旧 logout 在 owner 为空/restore 读盘/clear 挂起/remote 等待期间不作用于新登录 B（不清盘/内存、不重启、不返回 logged_out:true），同会话重复退出共享、新会话退出独立且旧 finally 不清新 flight。实跑：auth 定向 vitest 44 passed、logout/identity 相关 18 passed、pnpm typecheck 退出 0、client-check 149 files/1264 tests 退出 0（上一轮）、make kernel-lint 退出 0。
 
 ## 自审记录
 
 - 需求覆盖：US-CLI-100 七条验收标准对应 C1–C6，另两条（执行根继承、容量等待）对应 F1a/F1b/F2；US-CLI-101 六条对应 B1–B3；W7b/W3 界面细化对应 A1–A2；§8.18 与 §11.17.12 的契约逐条落到任务。
-- 占位符扫描：无 TBD/TODO；取证结论已回写（不通过），阶段 C 暂停待 B0 完成并复跑通过。
+- 占位符扫描：无 TBD/TODO；阶段 0 经第六次端到端复验最终通过，阶段 C 满足准入。
 - 类型一致性：`ChecklistItem` 在 B1 投影、B2 快照、B3 组件三处同形；`TeamDetail`/`TeamMember` 在 C3 端点、C5 订阅、C6 面板三处同名同形；B0 的 `resolve_execution_root(workspace_id) -> Path | None` 在 F1a 定义、F1b 与 F2 不改其签名。
 - 编号：新增故事 US-CLI-100/101，未与既有 US-CLI-90~99 冲突；新增 ADR-025、OFFICIAL-35。

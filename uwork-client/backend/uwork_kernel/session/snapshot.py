@@ -8,6 +8,10 @@
   引用（空 ``source_message_id`` 按 metadata.client_message_id＋显式
   block_id 补填）、``model_id``（官方 session 的 chat_model_config.model）。
 - 快照消息保持官方原始结构，渲染层安全投影由 main 承担，本层不投影。
+- 清单读取在 history/status/停驻收尾完成后、同产品 edit 锁内用已定位的
+  ``agent_id`` 调 ``list_sessions`` 读取当前会话视图（按 ``session.id`` 取
+  ``state.tasks_context``）；晚于该次 history checkpoint，显式失败或
+  ``LookupError``，不回落初始定位视图。
 - history 用 before/limit 游标；官方失败显式错误，不回落空数组。
 """
 
@@ -102,6 +106,13 @@ class ChatSnapshotService:
                     self._official, self._pending, self._store, self._account,
                     agent_id, session_id, raw_status=status,
                 )
+            # 清单必须晚于本次 history 的官方 checkpoint：单 agent 重读当前会话视图，
+            # 不以初始定位的旧 state 搭配新 event_cursor；失败/缺会话显式抛出。
+            fresh_view = _session_view_of(
+                await self._official.list_sessions(agent_id), session_id
+            )
+            if fresh_view is None:
+                raise LookupError(session_id)
             event_cursor = history.get("event_cursor")
             current_round = self._current_round(session_id)
             latest_round = self._latest_round(session_id)
@@ -125,6 +136,7 @@ class ChatSnapshotService:
                 "title": title,
                 "title_source": title_source,
                 "permission_mode": _permission_mode_of(view),
+                "checklist": _checklist_of(fresh_view),
                 "active_edit": None,
                 "editing": False,
             }
@@ -316,6 +328,60 @@ def _permission_mode_of(view: dict[str, Any]) -> str | None:
         mode = context.get("mode")
         return str(mode) if mode else None
     return None
+
+
+def _session_view_of(
+    views: list[dict[str, Any]], session_id: str
+) -> dict[str, Any] | None:
+    for view in views:
+        if not isinstance(view, dict):
+            continue
+        session = view.get("session", view)
+        if isinstance(session, dict) and str(session.get("id")) == session_id:
+            return view
+    return None
+
+
+def _checklist_of(view: dict[str, Any]) -> list[dict[str, Any]]:
+    """官方执行清单安全投影（§8.18）：只留 id/subject/state/blocks/blocked_by。
+
+    直接消费 ``session.state.tasks_context.tasks``，不建第二权威、不调用云端。
+    """
+    session = view.get("session", view)
+    state = session.get("state") if isinstance(session, dict) else None
+    context = state.get("tasks_context") if isinstance(state, dict) else None
+    tasks = context.get("tasks") if isinstance(context, dict) else None
+    if not isinstance(tasks, list):
+        return []
+    safe: list[dict[str, Any]] = []
+    for item in tasks:
+        if not isinstance(item, dict):
+            continue
+        task_id = item.get("id")
+        subject = item.get("subject")
+        state_value = item.get("state")
+        if not isinstance(task_id, str) or not task_id:
+            continue
+        if not isinstance(subject, str) or not subject:
+            continue
+        if not isinstance(state_value, str) or not state_value:
+            continue
+        safe.append(
+            {
+                "id": task_id,
+                "subject": subject,
+                "state": state_value,
+                "blocks": _string_list_of(item.get("blocks")),
+                "blocked_by": _string_list_of(item.get("blocked_by")),
+            }
+        )
+    return safe
+
+
+def _string_list_of(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str)]
 
 
 def _last_assistant_id(messages: list[dict[str, Any]]) -> str | None:

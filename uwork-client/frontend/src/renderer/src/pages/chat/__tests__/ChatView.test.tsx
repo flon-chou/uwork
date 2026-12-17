@@ -90,6 +90,21 @@ describe("ChatView", () => {
     expect(screen.getAllByRole("button", { name: "重新编辑" })).toHaveLength(1); // 仅最新一条
   });
 
+  it("助手 footer 槽归属助手气泡根类，复制按钮与结束时间同列常显（阶段 A1）", () => {
+    render(<MemoryRouter><ChatView messages={[{
+      id: "a-1", status: "success", message: assistant([
+        { type: "text", id: "b1", markdown: "正文", stream_state: "done" },
+      ]),
+    }]} /></MemoryRouter>);
+    const footer = document.querySelector(".uw-chat-assistant-footer");
+    expect(footer).not.toBeNull();
+    expect(footer?.closest(".ant-bubble-footer")).not.toBeNull();
+    expect(footer?.closest(".uw-chat-assistant-bubble")).not.toBeNull();
+    const copy = screen.getByRole("button", { name: "复制回复" });
+    expect(copy.closest(".uw-chat-user-actions")).toBeNull();
+    expect(footer?.querySelector(".uw-chat-end-time")).not.toBeNull();
+  });
+
   it("unknown 发送终态只给「核对」，不给重试/编辑（§11.17.8）", () => {
     const onReconcile = vi.fn();
     const user: ChatMessage = {
@@ -428,7 +443,9 @@ describe("执行链分段与折叠（七轮反馈）", () => {
     }]} /></MemoryRouter>);
     expect(screen.queryByRole("button", { name: /已完成/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /问答/ }));
-    expect(document.querySelector(".uw-step-code")?.textContent).toContain("素材来源");
+    const card = document.querySelector(".uw-ask-receipt");
+    expect(card?.textContent).toContain("选哪个？");
+    expect(card?.textContent).not.toContain("未作选择");
   });
 
   it("末组之后的已决回执随链外最终回复常显", () => {

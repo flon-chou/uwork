@@ -2,6 +2,7 @@ import type { CreateOrderInput, OrderView, PublicPlanView } from "../src/rendere
 import { authStore } from "../src/renderer/src/authStore";
 import { normalizeStreamEvent } from "../src/shared/chat-events";
 import type { StreamEnvelope, StreamEvent } from "../src/shared/chat-events";
+import type { ChecklistItem } from "../src/shared/chat-checklist";
 import type { SubscriptionView } from "../src/renderer/src/subscription";
 
 // 视觉走查桩桥：种子数据驱动真实页面渲染（dev 专用，不进产品构建）
@@ -19,7 +20,7 @@ const chatListeners = new Set<StreamListener>();
 
 // —— 安全块/消息形状（renderer 消费面＝chat-snapshot.ts SafeBlock/SafeMessage，ADR-022 自持）——
 interface StubBlock {
-  type: "text" | "thinking" | "tool" | "permission";
+  type: "text" | "thinking" | "tool" | "permission" | "ask";
   id: string;
   [key: string]: unknown;
 }
@@ -44,6 +45,8 @@ interface StubSession {
   seq: number;
   /** 会话权限档（2026-12-01 整改轮：快照回显与切换走查）。 */
   permissionMode: "default" | "accept_edits" | "bypass";
+  /** 会话级执行清单（官方 state_updated 安全投影，快照同源；空数组不显示胶囊）。 */
+  checklist: ChecklistItem[];
 }
 
 const textBlock = (id: string, markdown: string): StubBlock => ({ type: "text", id, markdown, stream_state: "done" });
@@ -61,6 +64,14 @@ const permissionBlock = (id: string, title: string, summary: string): StubBlock 
   type: "permission", id, tool_call_id: id, permission_request_id: `perm-${id}`,
   title, summary, risk: "medium", scope: "workspace", request_digest: `digest-${id}`,
   state: "pending",
+});
+const askBlock = (
+  id: string, state: string,
+  questions: Array<Record<string, unknown>>,
+  answers?: Array<Record<string, unknown>>,
+): StubBlock => ({
+  type: "ask", id, tool_call_id: id, state, questions,
+  ...(answers !== undefined ? { answers } : {}),
 });
 // 种子消息时间：操作行时间戳走查用（固定值便于截图核对）
 const SEED_TIME = "2026-12-01T17:51:00";
@@ -82,7 +93,7 @@ function seedSession(
 ): StubSession {
   const session: StubSession = {
     id, agentId: "agent-preview", name, modelId: "model-a", status,
-    messages, streamId: null, seq: 0, permissionMode: "accept_edits",
+    messages, streamId: null, seq: 0, permissionMode: "accept_edits", checklist: [],
   };
   sessions.set(id, session);
   return session;
@@ -169,6 +180,52 @@ seedSession("sess-perm", "等待工具确认", "awaiting_confirmation", [
   ], "awaiting_permission"),
 ]);
 
+// 执行清单会话（阶段 B 走查）：混合状态与真实阻塞关系、规划工具行应从过程区隐藏
+const checklistMixed: ChecklistItem[] = [
+  { id: "c1", subject: "通读会议纪要并标注责任处室", state: "completed", blocks: ["c2"], blocked_by: [] },
+  { id: "c2", subject: "按公文口径整理待办事项（汇总各责任处室完成时限）", state: "in_progress", blocks: ["c3"], blocked_by: ["c1"] },
+  { id: "c3", subject: "核对引用出处与附件一致性", state: "pending", blocks: ["c4"], blocked_by: ["c2"] },
+  { id: "c4", subject: "生成最终整理稿并归档", state: "pending", blocks: [], blocked_by: ["c3"] },
+];
+const checklistMixedSession = seedSession("sess-check-mixed", "执行清单：混合状态与阻塞", "idle", [
+  userMessage("cm1", "请按执行清单整理会议纪要。"),
+  assistantMessage("cm2", [
+    thinkingBlock("cm-th", "先拆解任务清单，再逐项推进。"),
+    toolBlock("cm-task1", "TaskCreate", "TaskCreate · 参数 3 项", "工具执行成功"),
+    toolBlock("cm-read", "读取文件", "读取文件 · /公文/会议纪要.md", "工具执行成功"),
+    toolBlock("cm-task2", "TaskUpdate", "TaskUpdate · 参数 2 项", "工具执行成功"),
+    textBlock("cm-tx", "清单已建立，正在整理待办事项。"),
+  ]),
+]);
+checklistMixedSession.checklist = checklistMixed;
+
+// 全部完成：无当前项
+const checklistDoneSession = seedSession("sess-check-done", "执行清单：全部完成", "idle", [
+  userMessage("cd1", "清单进度如何？"),
+  assistantMessage("cd2", [textBlock("cd-tx", "全部清单项已完成。")]),
+]);
+checklistDoneSession.checklist = [
+  { id: "d1", subject: "通读会议纪要", state: "completed", blocks: ["d2"], blocked_by: [] },
+  { id: "d2", subject: "整理待办清单", state: "completed", blocks: ["d3"], blocked_by: ["d1"] },
+  { id: "d3", subject: "生成最终整理稿", state: "completed", blocks: [], blocked_by: ["d2"] },
+];
+
+// 长清单与长标题：展开限高 320px 内滚、长标题换行可达
+const checklistLong: ChecklistItem[] = Array.from({ length: 12 }, (_, index) => ({
+  id: `l${index + 1}`,
+  subject: index === 1
+    ? "逐项核对全部未结项报告、分支合并状态、暂存文件与审计证据，确认保留范围与清理顺序".repeat(2)
+    : `第 ${index + 1} 项：整理第 ${index + 1} 批材料并核对附件清单`,
+  state: index < 3 ? "completed" : index === 3 ? "in_progress" : "pending",
+  blocks: index < 11 ? [`l${index + 2}`] : [],
+  blocked_by: index > 0 ? [`l${index}`] : [],
+}));
+const checklistLongSession = seedSession("sess-check-long", "执行清单：长清单与长标题", "idle", [
+  userMessage("cl1", "请查看这份较长的执行清单。"),
+  assistantMessage("cl2", [textBlock("cl-tx", "长清单用于验证展开限高内滚与长标题换行可达。")]),
+]);
+checklistLongSession.checklist = checklistLong;
+
 // 统一折叠链会话（四轮反馈走查）：复刻真实多轮块序——思考/中间回复/工具（含权限回执）交织，
 // 尾部文本游程＝最终回复平铺；终态链块折叠、展开按时序可见
 seedSession("sess-chain", "广州未来7天天气预报（统一折叠链）", "idle", [
@@ -197,6 +254,40 @@ seedSession("sess-chain", "广州未来7天天气预报（统一折叠链）", "
       "",
       "**几点提示**：周末转雨，记得带伞。",
     ].join("\n")),
+  ]),
+]);
+
+// 问答回执会话（阶段 A 走查）：已答多问回执卡片（推荐原标签、自填另起、空答/缺答案、长文本限高内滚）
+const longAskQuestion = "这是一个用于验证长问题完整可读与卡片限高滚动的问题：请逐项核对所有未结项报告、分支合并状态、暂存文件与审计证据，确认保留范围与清理顺序。".repeat(3);
+const longAskAnswer = "已核对全部材料口径与附件清单，确认保留未结项报告并记录清理顺序。".repeat(4);
+seedSession("sess-ask", "问答回执卡片（阶段 A 走查）", "idle", [
+  userMessage("q1", "请确认日报 Skill 的素材来源与交付方式。"),
+  assistantMessage("q2", [
+    textBlock("q2-text", "确认到一个风险：两份调研报告只存在于 tmp，而对应的任务都还没结项；其余过程证据已结项，删除不丢提交。下面两个确认项用于走查问答回执卡片的阅读列宽度与排版，卡片应在单张描边卡片内按问题与答案相邻排布。"),
+    askBlock("q2-ask", "answered", [
+      { question: "tmp 怎么清？", header: "tmp 清理", context: null, options: [{ label: "只保留两份未结项报告（推荐）", description: "" }], multi_select: false },
+      { question: "分支删除确认？", header: "分支删除", context: null, options: [{ label: "删除两个已合入分支（推荐）", description: "" }], multi_select: false },
+    ], [
+      { question: "tmp 怎么清？", selected: ["只保留两份未结项报告（推荐）"], other: null },
+      { question: "分支删除确认？", selected: ["删除两个已合入分支（推荐）"], other: null },
+    ]),
+    textBlock("q2-tail", "已确认，开始清理。"),
+  ]),
+]);
+seedSession("sess-ask-long", "问答回执长文本（阶段 A 走查）", "idle", [
+  userMessage("ql1", "请确认长问题与多选、自填、空答和缺答案的呈现。"),
+  assistantMessage("ql2", [
+    askBlock("ql2-ask", "answered", [
+      { question: longAskQuestion, header: "长问题", context: null, options: [], multi_select: true },
+      { question: "范围？", header: "范围", context: null, options: [], multi_select: true },
+      { question: "偏好？", header: "偏好", context: null, options: [], multi_select: false },
+      { question: "缺少答案？", header: "缺少", context: null, options: [], multi_select: false },
+    ], [
+      { question: longAskQuestion, selected: [longAskAnswer], other: null },
+      { question: "范围？", selected: ["A（推荐）", "B"], other: "补充说明" },
+      { question: "偏好？", selected: [], other: null },
+    ]),
+    textBlock("ql2-tail", "完毕。"),
   ]),
 ]);
 
@@ -340,6 +431,20 @@ function runReplyScript(session: StubSession, clientMessageId: string, promptTex
   offset += 60;
   at(offset, { type: "REPLY_START", reply_id: replyId });
   offset += 130;
+  // 执行清单实时更新（安全事件形状＝main 投影后的 chat_checklist_updated；空清单不伪造）
+  const liveTasks = session.checklist;
+  const pendingIndex = liveTasks.findIndex((item) => item.state !== "completed");
+  if (pendingIndex !== -1) {
+    const nextTasks = liveTasks.map((item, index) => {
+      if (index === pendingIndex) return { ...item, state: "completed" };
+      if (index === pendingIndex + 1 && item.state === "pending") return { ...item, state: "in_progress" };
+      return item;
+    });
+    at(offset, { type: "CUSTOM", name: "chat_checklist_updated", tasks: nextTasks }, () => {
+      session.checklist = nextTasks;
+    });
+    offset += 180;
+  }
   // 思考块
   at(offset, { type: "THINKING_BLOCK_START", reply_id: replyId, block_id: "th" });
   offset += 110;
@@ -727,6 +832,7 @@ const stub = {
           current_round: null,
           messages,
           attachments: [],
+          checklist: session.checklist,
         },
       });
     },

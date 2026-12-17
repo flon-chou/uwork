@@ -436,6 +436,10 @@ html[data-uw-font-size="large"] .uw-app-dock {
 .uw-chat-user-bubble .ant-bubble-footer {
   margin-block-start: var(--uw-space-1);
 }
+/* 助手 footer 与正文间距由 .uw-chat-assistant-footer 的 8px 自持，清掉 Bubble footer 槽默认 margin */
+.uw-chat-assistant-bubble .ant-bubble-footer {
+  margin-block-start: 0;
+}
 .uw-chat-user-actions {
   display: flex;
   align-items: center;
@@ -1322,12 +1326,12 @@ html[data-uw-font-size="large"] .uw-app-dock {
   margin: var(--uw-space-1) 0;
   background: var(--uw-border-divider);
 }
-/* 消息外下方 footer（W7b/W9）：活动指示与操作/结束时间统一在内容外，与正文间距 12px */
+/* 消息外下方 footer（W7b/W9）：活动指示与操作/结束时间统一在内容外，与正文间距 8px */
 .uw-chat-assistant-footer {
   display: flex;
   flex-direction: column;
   gap: var(--uw-space-1);
-  margin-top: var(--uw-space-3);
+  margin-top: var(--uw-space-2);
   color: var(--uw-text-tertiary);
   font-size: var(--uw-text-xs);
 }
@@ -1347,15 +1351,7 @@ html[data-uw-font-size="large"] .uw-app-dock {
   gap: var(--uw-space-2);
   min-height: var(--uw-space-6);
 }
-/* 复制随 hover/焦点显现；结束时间与终态操作始终可读（§5 交互基线） */
-.uw-chat-assistant-footer .uw-chat-user-action {
-  opacity: 0;
-  transition: opacity var(--uw-t-fast) var(--uw-ease);
-}
-.uw-chat-assistant-footer:hover .uw-chat-user-action,
-.uw-chat-assistant-footer:focus-within .uw-chat-user-action {
-  opacity: 1;
-}
+/* 复制与结束时间、终态操作一样常显（§5 交互基线）；用户气泡操作仍为 hover/焦点显现 */
 .uw-chat-end-time {
   color: var(--uw-text-tertiary);
 }
@@ -1503,6 +1499,44 @@ button.uw-step-row:hover {
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
+}
+/* 问答回执卡片：单张细描边同底色卡片；问题主色＋答案次要色；限高 320 内滚、滚动条仍隐藏 */
+.uw-ask-receipt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  margin: 2px 0 var(--uw-space-1) 2px;
+  padding: var(--uw-space-3);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-container);
+  max-height: 320px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  line-height: 1.5;
+}
+.uw-ask-receipt-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.uw-ask-receipt-question {
+  margin: 0;
+  color: var(--uw-text-primary);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.uw-ask-receipt-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  color: var(--uw-text-secondary);
+  overflow-wrap: anywhere;
+}
+.uw-ask-receipt-answer-line {
+  min-width: 0;
 }
 /* markdown 渲染面：不越阅读列（min-width:0 允许代码/表格内滚收缩） */
 .uw-chat .x-markdown {
@@ -1750,3 +1784,189 @@ button.uw-step-row:hover {
 .uw-browser-body { flex: 1; min-height: 0; display: flex; }
 .uw-browser-empty { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--uw-text-secondary); background: var(--uw-bg-container); font-size: var(--uw-text-sm); }
 .uw-browser-frame { flex: 1; min-width: 0; width: 100%; height: 100%; border: none; }
+
+/* 执行清单进度胶囊（US-CLI-101）：外层槽与输入区对齐，内部胶囊按内容收缩悬浮于发送框上方 */
+.uw-checklist-slot {
+  display: flex;
+  justify-content: center;
+  width: min(860px, 100%);
+  margin: 0 auto var(--uw-space-2);
+  padding: 0 var(--uw-space-3);
+}
+.uw-checklist-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  max-width: min(420px, 100%);
+  min-width: 0;
+  height: 32px;
+  padding: 0 var(--uw-space-3);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-pill);
+  background: var(--uw-bg-container);
+  box-shadow: var(--uw-shadow-sm);
+  color: var(--uw-text-secondary);
+  font: inherit;
+  font-size: var(--uw-text-xs);
+  text-align: left;
+  cursor: pointer;
+}
+.uw-checklist-capsule:hover {
+  border-color: var(--uw-border-default);
+  color: var(--uw-text-primary);
+}
+.uw-checklist-capsule-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--uw-text-md);
+  color: var(--uw-text-secondary);
+}
+.uw-checklist-capsule[data-state="completed"] .uw-checklist-capsule-icon {
+  color: var(--uw-status-success-icon);
+}
+.uw-checklist-capsule[data-state="in_progress"] .uw-checklist-capsule-icon {
+  color: var(--uw-status-info-icon);
+}
+.uw-checklist-capsule[data-state="pending"] .uw-checklist-capsule-icon {
+  color: var(--uw-text-tertiary);
+}
+.uw-checklist-capsule-count {
+  flex: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 1px;
+  color: var(--uw-text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.uw-checklist-capsule-done {
+  color: var(--uw-text-primary);
+  font-weight: 600;
+}
+.uw-checklist-capsule-total {
+  color: var(--uw-text-tertiary);
+}
+.uw-checklist-capsule-sep {
+  flex: none;
+  color: var(--uw-text-quaternary);
+}
+.uw-checklist-capsule-current {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--uw-text-tertiary);
+}
+/* AntD Popover 独立浮层（语义 classNames：root/container/content；非模态、不占文档流） */
+.uw-checklist-popover.is-closed {
+  display: none;
+}
+.uw-checklist-popover .uw-checklist-popover-container {
+  width: min(380px, calc(100vw - var(--uw-space-8)));
+  max-width: calc(100vw - var(--uw-space-8));
+  padding: 0;
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-lg);
+  background: var(--uw-bg-container);
+  box-shadow: var(--uw-shadow-md);
+}
+.uw-checklist-popover .uw-checklist-popover-content {
+  padding: 0;
+}
+.uw-checklist-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: inherit;
+}
+.uw-checklist-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--uw-space-3);
+  padding: var(--uw-space-3) var(--uw-space-3) var(--uw-space-2);
+}
+.uw-checklist-panel-title {
+  color: var(--uw-text-primary);
+  font-size: var(--uw-text-sm);
+  font-weight: 600;
+}
+.uw-checklist-panel-count {
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.uw-checklist-panel-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 320px;
+  margin: 0;
+  padding: 0 var(--uw-space-2) var(--uw-space-2);
+  list-style: none;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.uw-checklist-panel-items::-webkit-scrollbar {
+  display: none;
+}
+.uw-checklist-panel-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--uw-space-2);
+  min-width: 0;
+  padding: var(--uw-space-1) var(--uw-space-2);
+  border-radius: var(--uw-radius-sm);
+  font-size: var(--uw-text-xs);
+  line-height: 1.5;
+}
+.uw-checklist-panel-item[data-state="in_progress"] {
+  background: var(--uw-selected-bg);
+  color: var(--uw-text-primary);
+  font-weight: var(--uw-selected-weight);
+}
+.uw-checklist-panel-item[data-state="completed"] {
+  color: var(--uw-text-tertiary);
+}
+.uw-checklist-panel-item[data-state="pending"] {
+  color: var(--uw-text-secondary);
+}
+.uw-checklist-panel-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  font-size: var(--uw-text-md);
+  color: var(--uw-text-tertiary);
+}
+.uw-checklist-panel-item[data-state="completed"] .uw-checklist-panel-icon {
+  color: var(--uw-status-success-icon);
+}
+.uw-checklist-panel-item[data-state="in_progress"] .uw-checklist-panel-icon {
+  color: var(--uw-status-info-icon);
+}
+.uw-checklist-panel-item[data-state="pending"] .uw-checklist-panel-icon {
+  color: var(--uw-text-tertiary);
+}
+.uw-checklist-panel-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+.uw-checklist-panel-subject {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}

@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Any
@@ -471,6 +472,152 @@ async def test_snapshot_editing_barrier_returns_active_edit_without_history(
 async def test_snapshot_unknown_session_is_not_found(tmp_path: Path) -> None:
     with pytest.raises(LookupError):
         await _snapshot_service(tmp_path, StubOfficial()).snapshot("ghost-session")
+
+
+async def test_snapshot_checklist_projects_official_tasks_safe_subset(tmp_path: Path) -> None:
+    official = StubOfficial()
+    official.views[0]["session"]["state"] = {
+        "tasks_context": {
+            "tasks": [
+                {
+                    "id": "t1", "subject": "整理附件", "state": "in_progress",
+                    "blocks": ["t2"], "blocked_by": ["t0"],
+                    "description": "正文", "metadata": {"path": "/secret"},
+                    "owner": "agent-1", "created_at": "2026-12-12T00:00:00Z",
+                },
+                {"id": "", "subject": "非法", "state": "pending"},
+                {"id": {"bad": True}, "subject": 123, "state": "pending"},
+                {"id": "t2", "subject": "生成目录", "state": "completed", "blocks": "bad",
+                 "blocked_by": ["t1", 2]},
+            ]
+        },
+        "permission_context": {"mode": "accept_edits"},
+    }
+    snapshot = await _snapshot_service(tmp_path, official).snapshot(SESSION)
+    assert snapshot["checklist"] == [
+        {"id": "t1", "subject": "整理附件", "state": "in_progress",
+         "blocks": ["t2"], "blocked_by": ["t0"]},
+        {"id": "t2", "subject": "生成目录", "state": "completed",
+         "blocks": [], "blocked_by": ["t1"]},
+    ]
+    serialized = json.dumps(snapshot["checklist"], ensure_ascii=False)
+    assert "description" not in serialized
+    assert "/secret" not in serialized
+    assert "accept_edits" not in serialized
+
+
+async def test_snapshot_checklist_empty_without_tasks_context(tmp_path: Path) -> None:
+    official = StubOfficial()
+    official.views[0]["session"]["state"] = {"permission_context": {"mode": "accept_edits"}}
+    snapshot = await _snapshot_service(tmp_path, official).snapshot(SESSION)
+    assert snapshot["checklist"] == []
+    official.views[0]["session"]["state"] = {"tasks_context": {"tasks": "bad"}}
+    snapshot = await _snapshot_service(tmp_path, official).snapshot(SESSION)
+    assert snapshot["checklist"] == []
+
+
+async def test_snapshot_editing_view_keeps_no_checklist(tmp_path: Path) -> None:
+    official = StubOfficial()
+    official.views[0]["session"]["state"] = {
+        "tasks_context": {"tasks": [{"id": "t1", "subject": "整理附件", "state": "pending"}]}
+    }
+    _dispatching_edit(tmp_path)
+    snapshot = await _snapshot_service(tmp_path, official).snapshot(SESSION)
+    assert snapshot["editing"] is True
+    assert "checklist" not in snapshot
+
+
+class CheckpointRaceOfficial(StubOfficial):
+    """history 等待期间官方 checkpoint 落库 state 与游标；旧事件已被裁剪不可 replay。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.history_started = asyncio.Event()
+        self.release_history = asyncio.Event()
+        self.list_agent_ids: list[str] = []
+        self.views[0]["session"]["state"] = {
+            "tasks_context": {
+                "tasks": [
+                    {
+                        "id": "t1", "subject": "整理附件", "state": "pending",
+                        "blocks": [], "blocked_by": [],
+                    }
+                ]
+            }
+        }
+
+    async def history(
+        self, agent_id: str, session_id: str, *, before: str | None = None, limit: int = 200
+    ) -> dict[str, Any]:
+        self.history_started.set()
+        await self.release_history.wait()
+        return {"messages": [], "event_cursor": "cursor-13", "has_more": False}
+
+    async def list_sessions(self, agent_id: str) -> list[dict[str, Any]]:
+        self.list_agent_ids.append(agent_id)
+        return await super().list_sessions(agent_id)
+
+
+class ListSessionsFailureOfficial(StubOfficial):
+    async def list_sessions(self, agent_id: str) -> list[dict[str, Any]]:
+        raise OfficialClientError("官方会话列表不可用", status_code=502)
+
+
+class VanishingSessionOfficial(StubOfficial):
+    async def list_sessions(self, agent_id: str) -> list[dict[str, Any]]:
+        return []
+
+
+async def test_snapshot_checklist_follows_history_checkpoint(tmp_path: Path) -> None:
+    """history 返回 cursor-13 且旧事件已裁时，清单必须是 checkpoint 后的 completed。"""
+    official = CheckpointRaceOfficial()
+    task = asyncio.create_task(_snapshot_service(tmp_path, official).snapshot(SESSION))
+    await asyncio.wait_for(official.history_started.wait(), timeout=1)
+    # 官方在 history checkpoint 锁内落库：state 更新 completed，游标推进 13，旧 8 事件已裁。
+    official.views[0]["session"]["state"] = {
+        "tasks_context": {
+            "tasks": [
+                {
+                    "id": "t1", "subject": "整理附件", "state": "completed",
+                    "blocks": [], "blocked_by": [],
+                }
+            ]
+        }
+    }
+    official.release_history.set()
+    snapshot = await asyncio.wait_for(task, timeout=1)
+    assert snapshot["event_cursor"] == "cursor-13"
+    assert snapshot["checklist"] == [
+        {"id": "t1", "subject": "整理附件", "state": "completed", "blocks": [], "blocked_by": []},
+    ]
+    assert official.list_agent_ids == ["agent-1"]
+
+
+async def test_snapshot_checklist_valid_empty_array(tmp_path: Path) -> None:
+    official = StubOfficial()
+    official.views[0]["session"]["state"] = {"tasks_context": {"tasks": []}}
+    snapshot = await _snapshot_service(tmp_path, official).snapshot(SESSION)
+    assert snapshot["checklist"] == []
+
+
+async def test_snapshot_checklist_refresh_failure_is_explicit(tmp_path: Path) -> None:
+    official = ListSessionsFailureOfficial()
+    official.views[0]["session"]["state"] = {
+        "tasks_context": {"tasks": [{"id": "t1", "subject": "整理附件", "state": "pending"}]}
+    }
+    with pytest.raises(OfficialClientError):
+        await _snapshot_service(tmp_path, official).snapshot(SESSION)
+
+
+async def test_snapshot_checklist_missing_session_on_refresh_is_lookup_error(
+    tmp_path: Path,
+) -> None:
+    official = VanishingSessionOfficial()
+    official.views[0]["session"]["state"] = {
+        "tasks_context": {"tasks": [{"id": "t1", "subject": "整理附件", "state": "pending"}]}
+    }
+    with pytest.raises(LookupError):
+        await _snapshot_service(tmp_path, official).snapshot(SESSION)
 
 
 # —— history ——

@@ -187,6 +187,7 @@ export function ChatView({
         },
         assistant: {
           placement: "start", variant: "borderless",
+          rootClassName: "uw-chat-assistant-bubble",
           footerPlacement: "outer-start",
           contentRender: (_content, info) => {
             const entry = messages.find((candidate) => candidate.id === info.key);

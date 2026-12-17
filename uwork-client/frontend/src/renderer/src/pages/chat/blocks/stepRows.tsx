@@ -94,6 +94,35 @@ export interface ProcessRow {
   tone: string;
   icon: ReactNode;
   detail: string[];
+  /** 问答行结构化回执（与行模型共用同一次题干-答案匹配，卡片直接消费）。 */
+  receipt?: AskReceiptItem[];
+}
+
+export interface AskReceiptItem {
+  question: string;
+  /** 答案行：多选一行以「、」分隔、自填另起一行；真实空答为一行「未作选择」，缺答案记录为空数组。 */
+  answers: string[];
+}
+
+/** 按问题题干精确匹配官方 answers（不按序号兜底）；未命中即缺答案，不冒充空答。 */
+export function askReceiptOf(block: RowBlock): AskReceiptItem[] {
+  const questions = Array.isArray(block.questions) ? block.questions : [];
+  const answers = Array.isArray(block.answers) ? block.answers : [];
+  return questions.map((item, index) => {
+    const stem = typeof item.question === "string" ? item.question : "";
+    const header = typeof item.header === "string" ? item.header : "";
+    const question = stem !== "" ? stem : header !== "" ? header : `问题 ${index + 1}`;
+    const answer = stem !== "" ? answers.find((entry) => entry.question === stem) : undefined;
+    if (answer === undefined) return { question, answers: [] };
+    const selected = Array.isArray(answer.selected)
+      ? answer.selected.filter((label): label is string => typeof label === "string") : [];
+    const other = typeof answer.other === "string" && answer.other !== "" ? answer.other : "";
+    const lines = [
+      ...(selected.length > 0 ? [selected.join("、")] : []),
+      ...(other !== "" ? [`其他：${other}`] : []),
+    ];
+    return { question, answers: lines.length > 0 ? lines : ["未作选择"] };
+  });
 }
 
 export function rowOf(step: StepLike, settled: boolean, waiting = false): ProcessRow {
@@ -116,8 +145,6 @@ export function rowOf(step: StepLike, settled: boolean, waiting = false): Proces
     const state = stateOf(step);
     const questions = Array.isArray(block.questions)
       ? block.questions as Array<{ header?: unknown; question?: unknown }> : [];
-    const answers = Array.isArray(block.answers)
-      ? block.answers as Array<{ question?: unknown; selected?: unknown; other?: unknown }> : [];
     const firstHeader = questions.length > 0 && typeof questions[0]?.header === "string"
       ? questions[0].header as string : "";
     const outcome = state === "answered" ? "已回答"
@@ -126,30 +153,14 @@ export function rowOf(step: StepLike, settled: boolean, waiting = false): Proces
           : state === "interrupted" ? "已中断"
             : settled ? "结果未确认" : "等待回答";
     const terminal = ["answered", "error", "denied", "interrupted"].includes(state);
-    // 详情＝问题（header · 题干）＋官方 answers 里的真实回答；空答如实显示「未作选择」
-    const detail = questions.flatMap((item) => {
-      const header = typeof item.header === "string" ? item.header : "";
-      const question = typeof item.question === "string" ? item.question : "";
-      const line = [header, question].filter((part) => part !== "").join(" · ");
-      const answer = answers.find((candidate) => candidate.question === question);
-      if (answer === undefined) return line !== "" ? [line] : [];
-      const selected = Array.isArray(answer.selected)
-        ? answer.selected.filter((label): label is string => typeof label === "string") : [];
-      const other = typeof answer.other === "string" && answer.other !== "" ? answer.other : "";
-      const parts = [selected.length > 0 ? selected.join("、") : "", other !== "" ? `其他：${other}` : ""]
-        .filter((part) => part !== "");
-      return [
-        ...(line !== "" ? [line] : []),
-        `回答：${parts.length > 0 ? parts.join("；") : "未作选择"}`,
-      ];
-    });
     return {
       label: "问答",
       summary: `${firstHeader !== "" ? firstHeader : "提问"} · ${outcome}`,
       ...(terminal
         ? stateTone(state === "answered" ? "success" : state === "interrupted" ? "muted" : "error", settled, waiting)
         : WAITING_TONE),
-      detail,
+      detail: [],
+      receipt: askReceiptOf(step.block),
     };
   }
   if (step.kind === "permission") {

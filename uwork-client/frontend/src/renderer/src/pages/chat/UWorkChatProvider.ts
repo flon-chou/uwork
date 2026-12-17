@@ -18,6 +18,7 @@ import { AbstractChatProvider } from "@ant-design/x-sdk";
 import type { MessageInfo, SSEOutput, TransformMessage, XRequestOptions } from "@ant-design/x-sdk";
 import type { StreamEnvelope, StreamEvent } from "../../../../shared/chat-events";
 import type { CapabilityReference, ContentPart, ProviderError } from "../../../../shared/chat-capabilities";
+import { isChecklistToolName } from "../../../../shared/chat-checklist";
 import type { AttachmentView } from "../../api";
 
 /** 消息 schema 版本（设计 §5.2；渲染层自持，ADR-022）。 */
@@ -264,6 +265,12 @@ export function deriveRounds<B extends { type: string; id?: string }>(blocks: B[
     runBuffer = [];
   };
   for (const block of blocks) {
+    if (block.type === "tool") {
+      // 隐藏工具须在分组前过滤，才能保持计数与 lastKind 准确。
+      const record = block as unknown as { title?: unknown };
+      const title = typeof record.title === "string" ? record.title : "";
+      if (isChecklistToolName(title)) continue;
+    }
     if (block.type === "thinking" || block.type === "tool") {
       runBuffer.push({ kind: block.type, block });
       continue;

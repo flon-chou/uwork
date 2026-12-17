@@ -9,6 +9,7 @@ CUSTOM / error stack+cause 不进入 renderer；工具结果文本增量逐帧�
 
 import { createHash } from "node:crypto";
 import type { StreamEvent } from "../shared/chat-events";
+import { safeChecklistItems } from "../shared/chat-checklist";
 import { projectMonitorRound, projectProviderError } from "./chat-monitor-projection";
 import { safeAskAnswers } from "./ask-answers";
 
@@ -243,6 +244,19 @@ function customEvent(name: string, extra: Record<string, unknown>): StreamEvent 
   return { type: `CUSTOM:${name}`, name, ...extra };
 }
 
+/** 官方 state_updated 混有权限上下文：只投影执行清单安全子集，不透传原始 value。 */
+function checklistEventOf(raw: StreamEvent): StreamEvent[] {
+  const value = typeof raw.value === "object" && raw.value !== null
+    ? raw.value as Record<string, unknown> : null;
+  const context = value !== null
+    && typeof value.tasks_context === "object" && value.tasks_context !== null
+    ? value.tasks_context as Record<string, unknown>
+    : null;
+  const tasks = safeChecklistItems(context?.tasks);
+  if (tasks === null) return [];
+  return [customEvent("chat_checklist_updated", { tasks })];
+}
+
 /** AskUser 问答载荷白名单（官方 AskUserParams 安全子集；五轮反馈 §5.4）。
 
   只留 question/header/context/options{label,description}/multi_select；
@@ -300,8 +314,8 @@ export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): 
     const round = projectMonitorRound(raw.value);
     return round ? [{ type, reply_id: round.reply_id, value: round }] : [];
   }
-  // state_updated 含权限上下文且没有 reply_id，不透传也不绑定可见轮。
-  if (type === "CUSTOM:state_updated") return [];
+  // state_updated 含权限上下文且没有 reply_id：只投影执行清单安全子集，不绑定可见轮。
+  if (type === "CUSTOM:state_updated") return checklistEventOf(raw);
 
   // —— 原始工具输入路径：只入临时状态，绝不外发 ——
   if (type === "TOOL_CALL_DELTA") {
@@ -457,6 +471,8 @@ export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): 
     : type === "CUSTOM" && typeof raw.name === "string" ? raw.name : null;
   if (customName !== null) {
     const name = customName;
+    // 裸 CUSTOM 帧入口与归一入口共用同一安全投影，不透传原始帧。
+    if (name === "state_updated") return checklistEventOf(raw);
     if (!SAFE_CUSTOM_NAMES.has(name)) return [];
     if (name === "model_provider_error") {
       const value = (typeof raw.value === "object" && raw.value !== null ? raw.value : {}) as Record<string, unknown>;

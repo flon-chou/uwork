@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ChatRound, RoundStep, RoundStepKind, ThinkingBlock } from "../UWorkChatProvider";
 import { rowOf, stepFailed, stepSettled } from "./stepRows";
-import type { ProcessRow, RowBlock } from "./stepRows";
+import type { AskReceiptItem, ProcessRow, RowBlock } from "./stepRows";
 import { IconChevronDown, IconChevronRight } from "../../../components/ui/ChevronIcon";
 
 /** 终态耗时文案（六轮反馈：秒级「N秒」/「M分S秒」；净执行口径不变）。 */
@@ -142,11 +142,31 @@ function StepDetail({ texts }: { texts: string[] }) {
   );
 }
 
-/** 过程步骤行（工具/思考/已决回执共用）：有详情才渲染为可展开控件。 */
-function StepRow({ kind, row, expanded, onToggle }: {
-  kind: string; row: ProcessRow; expanded: boolean; onToggle: () => void;
+/** 问答回执卡片：所有问题一张细描边卡片（语义 dl/dt/dd：问题主色、答案行次要色）。 */
+function AskReceiptCard({ items }: { items: AskReceiptItem[] }) {
+  return (
+    <dl className="uw-ask-receipt">
+      {items.map((item, index) => (
+        <div key={`${String(index)}:${item.question}`} className="uw-ask-receipt-item">
+          <dt className="uw-ask-receipt-question">{item.question}</dt>
+          {item.answers.length > 0 && (
+            <dd className="uw-ask-receipt-answer">
+              {item.answers.map((line, lineIndex) => (
+                <span key={lineIndex} className="uw-ask-receipt-answer-line">{line}</span>
+              ))}
+            </dd>
+          )}
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** 过程步骤行（工具/思考/已决回执共用）：有详情才渲染为可展开控件；结构化 details 复用同一头部与开合语义。 */
+function StepRow({ kind, row, expanded, onToggle, details }: {
+  kind: string; row: ProcessRow; expanded: boolean; onToggle: () => void; details?: ReactNode;
 }) {
-  const hasDetail = row.detail.length > 0;
+  const hasDetail = details !== undefined || row.detail.length > 0;
   const head = (
     <>
       <span className={`uw-step-icon is-${row.tone}`}>{row.icon}</span>
@@ -168,16 +188,18 @@ function StepRow({ kind, row, expanded, onToggle }: {
       ) : (
         <div className="uw-step-row is-static">{head}</div>
       )}
-      {hasDetail && expanded && <StepDetail texts={row.detail} />}
+      {hasDetail && expanded && (details ?? <StepDetail texts={row.detail} />)}
     </div>
   );
 }
 
-/** 已决 HITL 回执（一等行）：链内原位可展开详情，不归组。 */
+/** 已决 HITL 回执（一等行）：链内原位可展开详情，不归组；问答走结构化卡片，权限保持脱敏摘要。 */
 export function HitlReceipt({ kind, block }: { kind: "ask" | "permission"; block: RowBlock }) {
   const [open, setOpen] = useState(false);
   const row = rowOf({ kind, block }, true);
-  return <StepRow kind={kind} row={row} expanded={open} onToggle={() => setOpen((prev) => !prev)} />;
+  const receipt = row.receipt ?? [];
+  const details = receipt.length > 0 ? <AskReceiptCard items={receipt} /> : undefined;
+  return <StepRow kind={kind} row={row} expanded={open} onToggle={() => setOpen((prev) => !prev)} details={details} />;
 }
 
 /** 组内渲染行：连续 thinking 合并为一条「深度思考」行，其余为往返行。 */

@@ -213,6 +213,38 @@ describe("snapshot 安全投影", () => {
     expect(safe).toMatchObject({ status: 502, detail: { message: "官方历史读取失败" } });
     expect(safe).not.toHaveProperty("messages");
   });
+
+  it("显式投影 checklist 安全字段：剥离额外键与非法项（US-CLI-101）", () => {
+    const safe = projectSnapshotForRenderer({
+      ...RAW_SNAPSHOT,
+      checklist: [
+        {
+          id: "t1", subject: "整理附件", state: "in_progress", blocks: ["t2"], blocked_by: [],
+          description: "正文", metadata: { secret: "/secret" },
+        },
+        { id: "", subject: "非法", state: "pending" },
+        { id: { bad: true }, subject: 123, state: "pending" },
+        { id: "t2", subject: "生成目录", state: "completed", blocks: [], blocked_by: ["t1", 2] },
+      ],
+    });
+    expect(safe.checklist).toEqual([
+      { id: "t1", subject: "整理附件", state: "in_progress", blocks: ["t2"], blocked_by: [] },
+      { id: "t2", subject: "生成目录", state: "completed", blocks: [], blocked_by: ["t1"] },
+    ]);
+    const serialized = JSON.stringify(safe);
+    expect(serialized).not.toContain("/secret");
+    expect(serialized).not.toContain("description");
+  });
+
+  it("checklist 缺失或形状非法为空数组；editing 视图不落清单", () => {
+    expect(projectSnapshotForRenderer({ ...RAW_SNAPSHOT }).checklist).toEqual([]);
+    expect(projectSnapshotForRenderer({ ...RAW_SNAPSHOT, checklist: { bad: true } }).checklist).toEqual([]);
+    const editing = projectSnapshotForRenderer({
+      session_id: "sess-1", agent_id: "agent-1", editing: true, active_edit: null,
+      checklist: [{ id: "t1", subject: "整理附件", state: "pending", blocks: [], blocked_by: [] }],
+    });
+    expect(editing).not.toHaveProperty("checklist");
+  });
 });
 
 describe("history 安全投影", () => {

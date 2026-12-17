@@ -1407,6 +1407,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       permissionMode={permissionMode}
       onPermissionModeChange={(next) => void changePermissionMode(next)}
       policySpace={selectedSpace} onManageModels={() => setModelManageOpen(true)}
+      checklist={chat.checklist}
     />
   );
   const noticeBarNode = (() => {

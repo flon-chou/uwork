@@ -177,14 +177,15 @@ describe("消息外活动指示（W9）", () => {
     expect(document.querySelector(".uw-chat-activity")).toBeNull();
   });
 
-  it("指示在内容外下方且与正文间距 12px（chat.css 契约）", () => {
+  it("指示在内容外下方且与正文间距 8px（chat.css 契约）", () => {
     render(<AssistantFooter item={item({ lifecycle: "running", terminal: undefined })} />);
     const footer = document.querySelector(".uw-chat-assistant-footer");
     expect(footer).not.toBeNull();
     expect(footer?.closest(".uw-chat-assistant-blocks")).toBeNull(); // 不在消息内容内
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const css = require("node:fs").readFileSync(`${process.cwd()}/src/renderer/src/pages/chat.css`, "utf8") as string;
-    expect(css).toMatch(/\.uw-chat-assistant-footer\s*\{[^}]*margin-top:\s*var\(--uw-space-3\)/s);
+    expect(css).toMatch(/\.uw-chat-assistant-footer\s*\{[^}]*margin-top:\s*var\(--uw-space-2\)/s);
+    expect(css).toMatch(/\.uw-chat-assistant-bubble\s+\.ant-bubble-footer\s*\{[^}]*margin-block-start:\s*0/s);
     expect(css).toMatch(/\.uw-chat-activity\s*\{[^}]*color:\s*var\(--uw-text-secondary\)/s);
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[^}]*\.uw-chat-turn-dot\.is-running\s*\{\s*animation:\s*none/s);
   });

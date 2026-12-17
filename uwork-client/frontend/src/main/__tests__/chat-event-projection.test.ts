@@ -3,6 +3,7 @@
 
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import type { StreamEvent } from "../../shared/chat-events";
 import {
   createProjectionState,
   maskedToolInputSummary,
@@ -499,5 +500,96 @@ describe("供应商错误透传投影（§8.16.2）", () => {
       value: { error_type: "made_up", detail: "x" },
     }, state);
     expect(projected).toEqual([]);
+  });
+});
+
+describe("执行清单事件投影（US-CLI-101）", () => {
+  const stateEvent = (tasks: unknown) => ({
+    type: "CUSTOM:state_updated",
+    name: "state_updated",
+    value: {
+      tasks_context: { tasks },
+      permission_context: { mode: "accept_edits", allow_rules: { Bash: [] } },
+    },
+  });
+
+  it("state_updated 只投影清单字段，权限上下文与 description/metadata 不进 renderer", () => {
+    const events = projectRendererEvent({
+      ...stateEvent([{
+        id: "t1", subject: "整理附件", state: "in_progress",
+        blocks: ["t2"], blocked_by: ["t0"], description: "正文",
+        metadata: { path: "/secret" }, owner: "agent-1", created_at: "2026-12-12T00:00:00Z",
+      }]),
+    } as StreamEvent, createProjectionState());
+    expect(events).toEqual([{
+      type: "CUSTOM:chat_checklist_updated",
+      name: "chat_checklist_updated",
+      tasks: [{ id: "t1", subject: "整理附件", state: "in_progress", blocks: ["t2"], blocked_by: ["t0"] }],
+    }]);
+    const serialized = JSON.stringify(events);
+    expect(serialized).not.toContain("permission_context");
+    expect(serialized).not.toContain("accept_edits");
+    expect(serialized).not.toContain("/secret");
+    expect(serialized).not.toContain("description");
+  });
+
+  it("缺 tasks_context、tasks 非数组或载荷缺形时不产出事件（不清空已有清单）", () => {
+    expect(projectRendererEvent({
+      type: "CUSTOM:state_updated", value: { permission_context: {} },
+    }, createProjectionState())).toEqual([]);
+    expect(projectRendererEvent({
+      type: "CUSTOM:state_updated", value: { tasks_context: { tasks: "not-array" } },
+    }, createProjectionState())).toEqual([]);
+    expect(projectRendererEvent({
+      type: "CUSTOM:state_updated", value: {},
+    }, createProjectionState())).toEqual([]);
+    expect(projectRendererEvent({
+      type: "CUSTOM:state_updated",
+    }, createProjectionState())).toEqual([]);
+  });
+
+  it("合法空数组产出 tasks:[]（用于清空），非法项丢弃且不做字符串强转", () => {
+    expect(projectRendererEvent(stateEvent([]), createProjectionState())).toEqual([{
+      type: "CUSTOM:chat_checklist_updated",
+      name: "chat_checklist_updated",
+      tasks: [],
+    }]);
+    const events = projectRendererEvent(stateEvent([
+      { id: "", subject: "", state: "" },
+      { id: "t1", subject: "整理", state: "pending", blocks: "bad", blocked_by: ["x", 2, { y: 1 }] },
+      { id: { secret: "x" }, subject: "对象", state: "pending" },
+      { id: "t2", subject: 123, state: "pending" },
+      { id: "t3", subject: "状态对象", state: { bad: true } },
+    ]), createProjectionState());
+    expect(events).toEqual([{
+      type: "CUSTOM:chat_checklist_updated",
+      name: "chat_checklist_updated",
+      tasks: [{ id: "t1", subject: "整理", state: "pending", blocks: [], blocked_by: ["x"] }],
+    }]);
+  });
+
+  it("裸 CUSTOM 帧同样走安全投影，不透传原始帧或 value；未注册的 chat_checklist_updated 仍丢弃", () => {
+    const events = projectRendererEvent({
+      type: "CUSTOM", name: "state_updated",
+      value: {
+        tasks_context: {
+          tasks: [{ id: "t1", subject: "整理附件", state: "pending", blocks: [], blocked_by: [] }],
+        },
+        permission_context: { mode: "accept_edits" },
+        secret: "drop",
+      },
+    }, createProjectionState());
+    expect(events).toEqual([{
+      type: "CUSTOM:chat_checklist_updated",
+      name: "chat_checklist_updated",
+      tasks: [{ id: "t1", subject: "整理附件", state: "pending", blocks: [], blocked_by: [] }],
+    }]);
+    const serialized = JSON.stringify(events);
+    expect(serialized).not.toContain("drop");
+    expect(serialized).not.toContain("permission_context");
+    expect(projectRendererEvent({
+      type: "CUSTOM:chat_checklist_updated", name: "chat_checklist_updated",
+      value: { secret: "raw" }, tasks: [{ id: "x" }],
+    }, createProjectionState())).toEqual([]);
   });
 });

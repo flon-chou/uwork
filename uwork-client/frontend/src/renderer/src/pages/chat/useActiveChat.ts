@@ -16,6 +16,7 @@ import { XRequest } from "@ant-design/x-sdk";
 import type { MessageInfo, SSEOutput } from "@ant-design/x-sdk";
 import type { StreamEnvelope } from "../../../../shared/chat-events";
 import type { MonitorRound, ProviderError } from "../../../../shared/chat-capabilities";
+import { safeChecklistItems, type ChecklistItem } from "../../../../shared/chat-checklist";
 import type { AuthCallResult, EditResendCommand, PendingDispatchView } from "../../api";
 import { useAuthStore } from "../../authStore";
 import { snapshotLifecycleOf } from "./fromHistory";
@@ -182,6 +183,8 @@ export interface UseActiveChatApi {
   monitors: MonitorRound[];
   mergeMonitor: (round: MonitorRound) => void;
   mergeMonitors: (rounds: MonitorRound[]) => void;
+  /** 会话级执行清单（官方 state_updated 安全投影与快照同源；无清单为空数组）。 */
+  checklist: ChecklistItem[];
 }
 
 /** 重连退避（§6.4）：1s/2s/5s，封顶 30s；自动重连总次数上限 5（§11.17.6）。 */
@@ -226,6 +229,7 @@ interface SafeSnapshotLike {
   status?: unknown;
   current_round?: unknown;
   rounds?: MonitorRound[];
+  checklist?: ChecklistItem[];
   messages?: Array<{
     message_id: string;
     role: string;
@@ -430,6 +434,9 @@ export function useActiveChat(): UseActiveChatApi {
   const [editRecovery, setEditRecoveryState] = useState<EditRecoveryState | null>(null);
   const [monitors, setMonitors] = useState<MonitorRound[]>([]);
   const monitorsRef = useRef<MonitorRound[]>([]);
+  const [checklist, setChecklist] = useState<ChecklistItem[]>([]);
+  // 合法实时清单更新按序号标记，防止同会话迟到旧快照覆盖已到达的进度。
+  const checklistLiveSeqRef = useRef(0);
   const mergeMonitors = useCallback((rounds: MonitorRound[]): void => {
     const next = mergeMonitorRounds(monitorsRef.current, rounds);
     monitorsRef.current = next;
@@ -663,6 +670,7 @@ export function useActiveChat(): UseActiveChatApi {
   const snapshotApply = useCallback(async (
     sessionId: string, epoch: number,
   ): Promise<SnapshotApply | null> => {
+    const checklistLiveSeq = checklistLiveSeqRef.current;
     const result = await chatFace().snapshot(sessionId);
     if (result.status !== 200) return null; // 失败形状不回落空数组
     if (!isCurrent(sessionId, epoch)) return null; // 快照在途已切换/卸载：陈旧快照不落地
@@ -699,6 +707,9 @@ export function useActiveChat(): UseActiveChatApi {
       transport: stateRef.current.transport,
       pendingByReply: {},
     });
+    if (checklistLiveSeqRef.current === checklistLiveSeq) {
+      setChecklist(safeChecklistItems(body.checklist) ?? []);
+    }
     // 计时单一来源：轮记录（snapshot rounds + 进行中/最近轮）统一进 monitors。
     const snapshotRounds = Array.isArray(body.rounds) ? body.rounds : [];
     const snapshotExtras = [body.current_round, body.latest_round]
@@ -1125,6 +1136,15 @@ export function useActiveChat(): UseActiveChatApi {
       // 旧代际（切换/重连/abort 后）全部丢弃（§6.3）
       if (generation === null || envelope.stream_id !== generation.streamId
           || envelope.session_id !== generation.sessionId) return;
+      // 会话级执行清单：过代际门后写入，不进消息归并。
+      if (event.type === "CUSTOM:chat_checklist_updated") {
+        const tasks = safeChecklistItems(event.tasks);
+        if (tasks !== null) {
+          checklistLiveSeqRef.current += 1;
+          setChecklist(tasks);
+        }
+        return;
+      }
       if (event.type === "CUSTOM:chat_tool_result_delta") {
         pendingDeltasRef.current.push(envelope);
         if (deltaTimerRef.current === null) {
@@ -1220,6 +1240,7 @@ export function useActiveChat(): UseActiveChatApi {
       commitState(emptyStreamState());
       monitorsRef.current = [];
       setMonitors([]);
+      setChecklist([]);
     }
     applyOwner({ owner_type: "session", owner_id: sessionId });
     applySession({ session_id: sessionId, agent_id: agentId });
@@ -1363,6 +1384,7 @@ export function useActiveChat(): UseActiveChatApi {
     commitState(emptyStreamState());
     monitorsRef.current = [];
     setMonitors([]);
+    setChecklist([]);
     return true;
   }, [abortIfRequesting, applyOwner, applySession, commitState, setEditRecovery, teardownSubscription]);
 
@@ -1385,6 +1407,7 @@ export function useActiveChat(): UseActiveChatApi {
     commitState(emptyStreamState());
     monitorsRef.current = [];
     setMonitors([]);
+    setChecklist([]);
     applyOwner({ owner_type: "draft", owner_id: crypto.randomUUID() });
     applySession(null);
     await window.uwork.attachments?.cleanupOwner(); // 释放当前 owner 的附件引用
@@ -1408,6 +1431,7 @@ export function useActiveChat(): UseActiveChatApi {
       commitState(emptyStreamState()); // 切账号/退出清空（§6.2；transport 复位 connected）
       monitorsRef.current = [];
       setMonitors([]);
+      setChecklist([]);
       applyOwner({ owner_type: "draft", owner_id: crypto.randomUUID() });
       applySession(null);
       await window.uwork.attachments?.clearOwner();
@@ -1455,5 +1479,6 @@ export function useActiveChat(): UseActiveChatApi {
     monitors,
     mergeMonitor,
     mergeMonitors,
+    checklist,
   };
 }

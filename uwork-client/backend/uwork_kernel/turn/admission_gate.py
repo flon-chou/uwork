@@ -8,7 +8,11 @@ from typing import Any
 
 from agentscope.event import CustomEvent
 
-from uwork_kernel.turn.admission_support import BillingStopError, precheck_or_none
+from uwork_kernel.turn.admission_support import (
+    BillingStopError,
+    locally_closed_code,
+    precheck_or_none,
+)
 from uwork_kernel.turn.capacity_wait import await_capacity
 from uwork_kernel.turn.contract import (
     CUSTOM_ADMISSION_REJECTED,
@@ -23,6 +27,7 @@ from uwork_kernel.turn.contract import (
 from uwork_kernel.turn.ledger import (
     BILLING_CONCURRENCY_LIMIT,
     BILLING_ROUND_INVALID,
+    PrecheckVerdict,
     parse_precheck,
 )
 
@@ -49,8 +54,15 @@ async def admission_gate(
         and client_message_id is None
     ):  # 仅内部轮等待；交互轮容量拒绝即显式失败
         verdict = await await_capacity(
-            billing=billing, pending=pending, record=record, session_id=session_id,
+            billing=billing, pending=pending, coordinator=coordinator,
+            record=record, session_id=session_id,
         )
+    if verdict.kind == "accepted":
+        closed = locally_closed_code(pending, reply_id)
+        if closed is not None:
+            # 预检已建云批次而本地已收口：只持久关闭意图，交由 outbox 统一投递
+            coordinator.release_orphan_batch(reply_id)
+            verdict = PrecheckVerdict(kind="rejected", code=closed)
     if verdict.kind == "rejected":
         # 明确拒绝：先 coordinator 标 admission_rejected，再发 CUSTOM（§8.3）
         await coordinator.mark_terminal(

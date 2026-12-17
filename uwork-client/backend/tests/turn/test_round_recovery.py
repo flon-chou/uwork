@@ -30,7 +30,8 @@ from fastapi import FastAPI
 
 from tests.support.schema import create_platform_schema
 from uwork_kernel.assembly.app import build_app
-from uwork_kernel.turn.contract import BatchState
+from uwork_kernel.turn.contract import BatchState, RunState
+from uwork_kernel.turn.inflight import clear_inflight, mark_inflight
 from uwork_kernel.turn.ledger import CloudCredentialInvalid, CloudRoundUnavailable
 from uwork_kernel.turn.recovery import (
     OfficialRuntimeProbe,
@@ -172,9 +173,16 @@ class RecordingClose:
     def __init__(self) -> None:
         self.calls: list[dict] = []
 
-    async def mark_terminal(self, **kwargs: object) -> dict:
-        self.calls.append(kwargs)
-        return kwargs
+    async def mark_terminal(
+        self, reply_id: str, *, product_state: str,
+        finished_reason: str | None, stop_reason: str | None,
+        expected_local_version: int | None = None,
+    ) -> dict:
+        self.calls.append({
+            "reply_id": reply_id, "product_state": product_state,
+            "finished_reason": finished_reason, "stop_reason": stop_reason,
+        })
+        return {"reply_id": reply_id}
 
 
 class _SpyCloseCoordinator(RoundCloseCoordinator):
@@ -187,6 +195,7 @@ class _SpyCloseCoordinator(RoundCloseCoordinator):
     async def mark_terminal(
         self, reply_id: str, *, product_state: str,
         finished_reason: str | None, stop_reason: str | None,
+        expected_local_version: int | None = None,
     ) -> Any:
         self.calls.append({
             "reply_id": reply_id, "product_state": product_state,
@@ -195,6 +204,7 @@ class _SpyCloseCoordinator(RoundCloseCoordinator):
         return await super().mark_terminal(
             reply_id, product_state=product_state,
             finished_reason=finished_reason, stop_reason=stop_reason,
+            expected_local_version=expected_local_version,
         )
 
 
@@ -1237,8 +1247,6 @@ async def test_worker_defers_cloud_close_until_official_run_released(db: Path) -
 
 async def test_recovery_skips_inflight_round_during_admission_wait(db: Path) -> None:
     """在途轮不归恢复扫描：恢复不得与中间件竞争收口（云端名额泄漏根因）。"""
-    from uwork_kernel.turn.inflight import clear_inflight, mark_inflight
-
     store = _prepare(
         db, "reply-inflight", batch_state=BatchState.UNKNOWN,
         admission_status="in_progress",
@@ -1290,3 +1298,418 @@ async def test_worker_not_blocked_by_newer_reply_lock(db: Path) -> None:
     )
     await worker.run_once()
     assert cloud.close_calls == 1
+
+
+class _Barrier:
+    """挂起异步读的屏障：读返回前模拟用户恢复改变所有权与本地版本。"""
+
+    def __init__(self) -> None:
+        self.entered = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def wait(self) -> None:
+        self.entered.set()
+        await self.release.wait()
+
+
+async def _resume_during(barrier: _Barrier, store: PendingReplyStore, reply_id: str) -> None:
+    await barrier.entered.wait()
+    mark_inflight(reply_id)
+    store.transition(reply_id, run_state=RunState.RESUMED)
+    barrier.release.set()
+
+
+async def test_recovery_discards_stale_awaiting_snapshot_after_resume(db: Path) -> None:
+    """snapshot 挂起期间被 resume：旧 awaiting 快照不得改本地或触发云 awaiting。"""
+    store = _prepare(db, "reply-stale-snap")
+    barrier = _Barrier()
+
+    class _BarrierOfficial(OfficialHistoryStub):
+        async def snapshot(self, reply_id: str, session_id: str) -> Any:
+            await barrier.wait()
+            return await super().snapshot(reply_id, session_id)
+
+    cloud = RecordingCloud(execution_state="running", state_version=2)
+    close = RecordingClose()
+    recovery = RoundRecoveryService(
+        store=store, db_path=db,
+        official=_BarrierOfficial("awaiting_permission", {"reply-stale-snap": "tool-1"}),
+        cloud=cloud, close=close,
+    )
+    task = asyncio.create_task(recovery.recover_once())
+    try:
+        await _resume_during(barrier, store, "reply-stale-snap")
+        await task
+    finally:
+        clear_inflight("reply-stale-snap")
+    record = store.get("reply-stale-snap")
+    assert record is not None and record.run_state == "resumed"
+    assert cloud.calls == []
+    assert close.calls == []
+
+
+async def test_recovery_discards_stale_terminal_snapshot_after_resume(db: Path) -> None:
+    """snapshot 挂起期间被 resume：旧官方终态快照不得 mark_terminal。"""
+    store = _prepare(db, "reply-stale-fin")
+    barrier = _Barrier()
+
+    class _BarrierOfficial(OfficialHistoryStub):
+        async def snapshot(self, reply_id: str, session_id: str) -> Any:
+            await barrier.wait()
+            return await super().snapshot(reply_id, session_id)
+
+    cloud = RecordingCloud()
+    close = RecordingClose()
+    recovery = RoundRecoveryService(
+        store=store, db_path=db,
+        official=_BarrierOfficial("idle", {}, {"reply-stale-fin": "error"}),
+        cloud=cloud, close=close,
+    )
+    task = asyncio.create_task(recovery.recover_once())
+    try:
+        await _resume_during(barrier, store, "reply-stale-fin")
+        await task
+    finally:
+        clear_inflight("reply-stale-fin")
+    record = store.get("reply-stale-fin")
+    assert record is not None and record.run_state == "resumed"
+    assert close.calls == []
+    assert cloud.reads == []
+
+
+async def test_recovery_discards_stale_cloud_read_awaiting_after_resume(db: Path) -> None:
+    """云轮读挂起期间被 resume：不得本地改回 awaiting 或发云 awaiting CAS。"""
+    store = _prepare(db, "reply-stale-cloud")
+    barrier = _Barrier()
+
+    class _BarrierCloud(RecordingCloud):
+        async def get_round(self, reply_id: str) -> dict:
+            self.reads.append(reply_id)
+            await barrier.wait()
+            return {
+                "reply_id": reply_id, "status": "open",
+                "finished_reason": "interrupted", "state_version": 2,
+                "execution_state": "running",
+            }
+
+    cloud = _BarrierCloud()
+    close = RecordingClose()
+    recovery = RoundRecoveryService(
+        store=store, db_path=db,
+        official=OfficialHistoryStub("awaiting_permission", {"reply-stale-cloud": "tool-1"}),
+        cloud=cloud, close=close,
+    )
+    task = asyncio.create_task(recovery.recover_once())
+    try:
+        await _resume_during(barrier, store, "reply-stale-cloud")
+        await task
+    finally:
+        clear_inflight("reply-stale-cloud")
+    record = store.get("reply-stale-cloud")
+    assert record is not None and record.run_state == "resumed"
+    assert cloud.calls == []
+    assert close.calls == []
+
+
+async def test_recovery_discards_stale_cloud_terminal_after_resume(db: Path) -> None:
+    """云轮读挂起期间被 resume：云终态旧观测不得 mark_terminal。"""
+    store = _prepare(db, "reply-stale-closed")
+    barrier = _Barrier()
+
+    class _BarrierCloud(RecordingCloud):
+        async def get_round(self, reply_id: str) -> dict:
+            self.reads.append(reply_id)
+            await barrier.wait()
+            return {
+                "reply_id": reply_id, "status": "closed",
+                "finished_reason": "interrupted", "stop_reason": None,
+                "state_version": 2, "execution_state": None,
+            }
+
+    cloud = _BarrierCloud()
+    close = RecordingClose()
+    recovery = RoundRecoveryService(
+        store=store, db_path=db,
+        official=OfficialHistoryStub("idle", {}),
+        cloud=cloud, close=close,
+    )
+    task = asyncio.create_task(recovery.recover_once())
+    try:
+        await _resume_during(barrier, store, "reply-stale-closed")
+        await task
+    finally:
+        clear_inflight("reply-stale-closed")
+    record = store.get("reply-stale-closed")
+    assert record is not None and record.run_state == "resumed"
+    assert close.calls == []
+
+
+async def test_recovery_discards_stale_precheck_rejection_after_resume(db: Path) -> None:
+    """补预检挂起期间在途启动：不得把该轮标 admission_rejected。"""
+    store = _prepare(
+        db, "reply-stale-pre", batch_state=BatchState.UNKNOWN,
+        admission_status="in_progress", expires_at=None,
+    )
+    barrier = _Barrier()
+
+    class _BarrierPrecheckCloud(RecordingCloud):
+        async def precheck(
+            self, reply_id: str, session_id: str, space_id: str, model_id: str
+        ) -> httpx.Response:
+            self.prechecks.append({"reply_id": reply_id})
+            await barrier.wait()
+            return httpx.Response(
+                402, json={"code": "BILLING_INSUFFICIENT_CREDIT"},
+                headers={"content-type": "application/problem+json"},
+            )
+
+    cloud = _BarrierPrecheckCloud()
+    close = _SpyCloseCoordinator(store, db_path=db, cloud=cloud)
+    recovery = RoundRecoveryService(
+        store=store, db_path=db,
+        official=OfficialHistoryStub("idle", {}),
+        cloud=cloud, close=close,
+    )
+    task = asyncio.create_task(recovery.recover_once())
+    try:
+        await _resume_during(barrier, store, "reply-stale-pre")
+        await task
+    finally:
+        clear_inflight("reply-stale-pre")
+    record = store.get("reply-stale-pre")
+    assert record is not None
+    assert record.run_state == "resumed"
+    assert record.admission_status == "in_progress"
+    assert record.rejection_code is None
+    assert close.calls == []
+    with sqlite3.connect(db) as conn:
+        (count,) = conn.execute("SELECT COUNT(*) FROM business_settle_outbox").fetchone()
+    assert count == 0
+
+
+async def test_recovery_skips_terminal_write_when_resumed_during_coordinator_read(
+    db: Path,
+) -> None:
+    """coordinator 内部云轮读挂起期间被 resume：条件写按 local_version 拒绝旧终态。"""
+    store = _prepare(db, "reply-stale-inner")
+    barrier = _Barrier()
+
+    class _BarrierCloud(RecordingCloud):
+        async def get_round(self, reply_id: str) -> dict:
+            self.reads.append(reply_id)
+            await barrier.wait()
+            return await super().get_round(reply_id)
+
+    cloud = _BarrierCloud()
+    coordinator = RoundCloseCoordinator(store, db_path=db, cloud=cloud)
+    recovery = RoundRecoveryService(
+        store=store, db_path=db,
+        official=OfficialHistoryStub("idle", {}, {"reply-stale-inner": "error"}),
+        cloud=cloud, close=coordinator,
+    )
+    task = asyncio.create_task(recovery.recover_once())
+    try:
+        await _resume_during(barrier, store, "reply-stale-inner")
+        await task
+    finally:
+        clear_inflight("reply-stale-inner")
+    record = store.get("reply-stale-inner")
+    assert record is not None and record.run_state == "resumed"
+    with sqlite3.connect(db) as conn:
+        (count,) = conn.execute("SELECT COUNT(*) FROM business_settle_outbox").fetchone()
+    assert count == 0
+
+
+class _RecoveryAcceptedCloud(RecordingCloud):
+    """补预检返回 accepted，同时在读返回前把本地轮收口（模拟并发终态/拒绝）。"""
+
+    def __init__(self, on_precheck: Any, close_outcomes: list[Any] | None = None) -> None:
+        super().__init__()
+        self._on_precheck = on_precheck
+        self._close_outcomes = list(close_outcomes or [])
+
+    async def precheck(
+        self, reply_id: str, session_id: str, space_id: str, model_id: str
+    ) -> httpx.Response:
+        self.prechecks.append({"reply_id": reply_id})
+        self._on_precheck()
+        await asyncio.sleep(0)
+        return httpx.Response(200, json={})
+
+    async def close(
+        self, reply_id: str, finished_reason: str, stop_reason: str | None = None
+    ) -> httpx.Response:
+        self.close_calls += 1
+        self.closes.append({
+            "reply_id": reply_id, "finished_reason": finished_reason,
+            "stop_reason": stop_reason,
+        })
+        outcome = self._close_outcomes.pop(0) if self._close_outcomes else 200
+        if isinstance(outcome, Exception):
+            raise outcome
+        return httpx.Response(outcome, json={})
+
+
+def _outbox_rows(db: Path, reply_id: str) -> list[tuple[str, int, str]]:
+    with sqlite3.connect(db) as conn:
+        return [
+            (str(row[0]), int(row[1]), str(row[2]))
+            for row in conn.execute(
+                "SELECT status, attempt_count, payload_json FROM business_settle_outbox"
+                " WHERE reply_id=?", (reply_id,),
+            ).fetchall()
+        ]
+
+
+@pytest.mark.parametrize("local_state", [RunState.TERMINAL, RunState.ADMISSION_REJECTED])
+@pytest.mark.parametrize("first_close_failure", [503, RuntimeError("close down")])
+async def test_recovery_reprecheck_acceptance_after_local_closed_persists_close_intent(
+    db: Path, local_state: RunState, first_close_failure: Any,
+) -> None:
+    """补预检等候期间本地收口仍收到 accepted：入唯一 outbox，重试后 2xx 才 ack。"""
+    reply_id = "recovery-accepted"
+    store = _prepare(
+        db, reply_id, batch_state=BatchState.UNKNOWN,
+        admission_status="in_progress", expires_at=None,
+    )
+
+    def close_local() -> None:
+        if local_state == RunState.TERMINAL:
+            store.transition(reply_id, run_state=RunState.TERMINAL, batch_state=BatchState.NO)
+        else:
+            store.transition(
+                reply_id, run_state=RunState.ADMISSION_REJECTED,
+                admission_status="rejected", rejection_code="BILLING_CONCURRENCY_LIMIT",
+                stop_reason="BILLING_CONCURRENCY_LIMIT", batch_state=BatchState.NO,
+            )
+
+    cloud = _RecoveryAcceptedCloud(close_local, [first_close_failure, 200])
+    coordinator = _SpyCloseCoordinator(store, db_path=db, cloud=cloud)
+    recovery = RoundRecoveryService(
+        store=store, db_path=db, official=OfficialHistoryStub("idle", {}),
+        cloud=cloud, close=coordinator,
+    )
+    await recovery.recover_once()
+    assert cloud.close_calls == 0  # 恢复不得直接 close
+    record = store.get(reply_id)
+    assert record is not None
+    assert record.run_state == local_state
+    assert record.batch_state == BatchState.YES  # 标明 accepted 云批次真实存在
+    if local_state == RunState.ADMISSION_REJECTED:
+        assert record.rejection_code == "BILLING_CONCURRENCY_LIMIT"
+        assert record.stop_reason == "BILLING_CONCURRENCY_LIMIT"
+    rows = _outbox_rows(db, reply_id)
+    assert [(status, attempts) for status, attempts, _ in rows] == [("pending", 0)]
+    payload = json.loads(rows[0][2])
+    assert (payload["finished_reason"], payload["stop_reason"]) == ("interrupted", None)
+
+    # 再次恢复扫描/重复释放不产生重复行
+    version_after_release = record.local_version
+    await recovery.recover_once()
+    coordinator.release_orphan_batch(reply_id)
+    assert store.get(reply_id).local_version == version_after_release  # type: ignore[union-attr]
+    assert len(_outbox_rows(db, reply_id)) == 1
+
+    worker = SettleOutboxWorker(db, store, cloud, close=coordinator)
+    await worker.run_once()
+    assert cloud.close_calls == 1
+    rows = _outbox_rows(db, reply_id)
+    assert [(status, attempts) for status, attempts, _ in rows] == [("pending", 1)]
+    record = store.get(reply_id)
+    assert record is not None and record.committed_at is None
+    assert record.run_state == local_state
+
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "UPDATE business_settle_outbox SET next_attempt_at=? WHERE reply_id=?",
+            ((datetime.now(UTC) - timedelta(seconds=1)).isoformat(), reply_id),
+        )
+    await worker.run_once()
+    assert cloud.close_calls == 2
+    rows = _outbox_rows(db, reply_id)
+    assert [(status, attempts) for status, attempts, _ in rows] == [("acked", 1)]
+    record = store.get(reply_id)
+    assert record is not None
+    assert record.committed_at is not None
+    assert record.run_state == local_state
+
+
+async def test_recovery_reprecheck_accepted_skips_nonterminal_inflight(db: Path) -> None:
+    """非终态的 resume/inflight＋版本变化：accepted 回执不得当孤儿批次封账。"""
+    reply_id = "reply-pre-accepted-inflight"
+    store = _prepare(
+        db, reply_id, batch_state=BatchState.UNKNOWN,
+        admission_status="in_progress", expires_at=None,
+    )
+    barrier = _Barrier()
+
+    class _BarrierAcceptedCloud(RecordingCloud):
+        async def precheck(
+            self, reply_id: str, session_id: str, space_id: str, model_id: str
+        ) -> httpx.Response:
+            self.prechecks.append({"reply_id": reply_id})
+            await barrier.wait()
+            return httpx.Response(200, json={})
+
+    cloud = _BarrierAcceptedCloud()
+    coordinator = _SpyCloseCoordinator(store, db_path=db, cloud=cloud)
+    recovery = RoundRecoveryService(
+        store=store, db_path=db, official=OfficialHistoryStub("idle", {}),
+        cloud=cloud, close=coordinator,
+    )
+    task = asyncio.create_task(recovery.recover_once())
+    try:
+        await _resume_during(barrier, store, reply_id)
+        await task
+    finally:
+        clear_inflight(reply_id)
+    record = store.get(reply_id)
+    assert record is not None
+    assert record.run_state == RunState.RESUMED
+    assert record.admission_status == "in_progress"
+    assert record.batch_state == BatchState.UNKNOWN
+    assert coordinator.calls == []
+    assert _outbox_rows(db, reply_id) == []
+
+
+async def test_recovery_reprecheck_acceptance_handles_conditional_write_race(db: Path) -> None:
+    """accepted 后条件写因本地新收口失败：仍按 release_orphan_batch 补齐唯一关闭意图。"""
+    reply_id = "reply-accepted-race"
+
+    class _RaceStore(PendingReplyStore):
+        def __init__(self, db_path: Path) -> None:
+            super().__init__(db_path)
+            self._raced = False
+
+        def transition(self, reply_id: str, **kwargs: Any) -> Any:
+            expected = kwargs.get("expected_local_version")
+            if expected is not None and not self._raced:
+                self._raced = True
+                super().transition(
+                    reply_id, run_state=RunState.ADMISSION_REJECTED,
+                    admission_status="rejected", rejection_code="BILLING_CONCURRENCY_LIMIT",
+                    stop_reason="BILLING_CONCURRENCY_LIMIT", batch_state=BatchState.NO,
+                )
+            return super().transition(reply_id, **kwargs)
+
+    store = _RaceStore(db)
+    store.upsert_started(
+        reply_id=reply_id, session_id=SESSION, space_id=SPACE, model_id=MODEL,
+        billable=True, batch_state=BatchState.UNKNOWN,
+        admission_status="in_progress", expires_at=None,
+    )
+    cloud = _RecoveryAcceptedCloud(lambda: None)
+    coordinator = _SpyCloseCoordinator(store, db_path=db, cloud=cloud)
+    recovery = RoundRecoveryService(
+        store=store, db_path=db, official=OfficialHistoryStub("idle", {}),
+        cloud=cloud, close=coordinator,
+    )
+    await recovery.recover_once()
+    record = store.get(reply_id)
+    assert record is not None
+    assert record.run_state == RunState.ADMISSION_REJECTED
+    assert record.rejection_code == "BILLING_CONCURRENCY_LIMIT"
+    assert record.batch_state == BatchState.YES
+    assert cloud.close_calls == 0
+    rows = _outbox_rows(db, reply_id)
+    assert [(status, attempts) for status, attempts, _ in rows] == [("pending", 0)]

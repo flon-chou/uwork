@@ -90,6 +90,50 @@ describe("refreshPersistedSession", () => {
     const result = await refreshPersistedSession(session, d, 1, () => true);
     expect(result).toMatchObject({ kind: "refreshed", session_persistence: "memory_only" });
   });
+
+  it("已失效会话的 401 清理不执行，避免误删新会话凭据", async () => {
+    const clearSession = vi.fn().mockResolvedValue(undefined);
+    const d = deps({
+      request: vi.fn().mockResolvedValue({ status: 401, body: {} }),
+      clearSession,
+    });
+    const result = await refreshPersistedSession(session, d, 1, () => false);
+    expect(result.kind).toBe("stale");
+    expect(clearSession).not.toHaveBeenCalled();
+  });
+
+  it("落盘成功也更新内存最新 refresh 来源，不依赖旧盘", async () => {
+    const rememberSession = vi.fn();
+    const d = deps({ rememberSession });
+    const result = await refreshPersistedSession(session, d, 1, () => true);
+    expect(result.kind).toBe("refreshed");
+    expect(rememberSession).toHaveBeenCalledWith({
+      account_id: "account-a",
+      email: "a@example.com",
+      refresh_token: "refresh-new",
+    });
+  });
+
+  it("落盘抛错不丢弃已轮换凭据：按 memory_only 返回并保留新令牌到内存", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const rememberSession = vi.fn();
+    const d = deps({
+      saveSession: vi.fn().mockRejectedValue(new Error("disk full")),
+      rememberSession,
+    });
+    const result = await refreshPersistedSession(session, d, 1, () => true);
+    expect(result).toMatchObject({
+      kind: "refreshed",
+      access_token: "access-new",
+      refresh_token: "refresh-new",
+      session_persistence: "memory_only",
+    });
+    expect(rememberSession).toHaveBeenCalledWith({
+      account_id: "account-a",
+      email: "a@example.com",
+      refresh_token: "refresh-new",
+    });
+  });
 });
 
 describe("restoreAccount", () => {

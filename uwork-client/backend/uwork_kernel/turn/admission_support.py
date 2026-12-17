@@ -11,6 +11,19 @@ from typing import Any
 import httpx
 
 from uwork_kernel.platform.errors import SPACE_SESSION_UNBOUND
+from uwork_kernel.turn.contract import RunState
+from uwork_kernel.turn.ledger import BILLING_CONCURRENCY_LIMIT
+
+
+def locally_closed_code(pending: Any, reply_id: str) -> str | None:
+    """本地已终态/准入拒绝时返回停止码（优先记录 stop_reason），否则 None。"""
+    record = pending.get(reply_id)
+    if record is None or record.run_state in (
+        RunState.TERMINAL, RunState.ADMISSION_REJECTED,
+    ):
+        return (record.stop_reason if record is not None and record.stop_reason else
+                BILLING_CONCURRENCY_LIMIT)
+    return None
 
 
 def latest_running_reply(pending: Any, session_id: str) -> str | None:

@@ -29,6 +29,7 @@ vi.mock("../kernel", () => ({
 vi.mock("../device", () => ({ ensureDeviceRegistered: vi.fn() }));
 vi.mock("../auth-session-store", () => ({
   clearSession: vi.fn(),
+  invalidateSessionWrites: vi.fn(),
   loadSession: vi.fn(async () => null),
   saveSession: vi.fn(),
 }));

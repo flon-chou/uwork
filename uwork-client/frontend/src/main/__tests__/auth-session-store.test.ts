@@ -15,7 +15,7 @@ const electron = vi.hoisted(() => ({
 
 vi.mock("electron", () => electron);
 
-import { loadSession, saveSession } from "../auth-session-store";
+import { clearSession, loadSession, saveSession } from "../auth-session-store";
 
 const session = {
   account_id: "account-a",
@@ -68,5 +68,51 @@ describe("持久会话安全存储", () => {
     await expect(saveSession(session)).resolves.toBe(false);
     await expect(loadSession()).resolves.toBeNull();
     expect(existsSync(path.join(root, "auth-session.enc"))).toBe(false);
+  });
+});
+
+async function waitFor(check: () => boolean): Promise<void> {
+  for (let i = 0; i < 40 && !check(); i += 1) await Promise.resolve();
+}
+
+describe("持久会话写入提交边界", () => {
+  it("退出 clearSession 后迟到的加密写不得重建恢复凭据", async () => {
+    let releaseEncrypt!: (value: Buffer) => void;
+    let encryptStarted = false;
+    const pendingEncrypt = new Promise<Buffer>((resolve) => { releaseEncrypt = resolve; });
+    electron.safeStorage.encryptStringAsync.mockImplementationOnce(() => {
+      encryptStarted = true;
+      return pendingEncrypt;
+    });
+    const saving = saveSession({ ...session, refresh_token: "late-r" });
+    await waitFor(() => encryptStarted);
+    await clearSession();
+    releaseEncrypt(Buffer.from("late-cipher"));
+    await expect(saving).resolves.toBe(false);
+    expect(existsSync(path.join(root, "auth-session.enc"))).toBe(false);
+    await expect(loadSession()).resolves.toBeNull();
+  });
+
+  it("更早挂起的写入不得覆盖新登录的持久凭据", async () => {
+    let releaseEncrypt!: (value: Buffer) => void;
+    let encryptStarted = false;
+    const pendingEncrypt = new Promise<Buffer>((resolve) => { releaseEncrypt = resolve; });
+    electron.safeStorage.encryptStringAsync.mockImplementationOnce(() => {
+      encryptStarted = true;
+      return pendingEncrypt;
+    });
+    const savingOld = saveSession({
+      account_id: "account-old", email: "old@example.com", refresh_token: "r-old",
+    });
+    await waitFor(() => encryptStarted);
+    const savingNew = saveSession({
+      account_id: "account-new", email: "new@example.com", refresh_token: "r-new",
+    });
+    await expect(savingNew).resolves.toBe(true);
+    releaseEncrypt(Buffer.from("old-cipher"));
+    await expect(savingOld).resolves.toBe(false);
+    await expect(loadSession()).resolves.toEqual({
+      account_id: "account-new", email: "new@example.com", refresh_token: "r-new",
+    });
   });
 });

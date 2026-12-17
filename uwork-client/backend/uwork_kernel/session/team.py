@@ -1,0 +1,102 @@
+"""团队详情读（设计 §8.14 ``GET /v1/chat/{session_id}/team``；§8.18）。
+
+只读官方会话视图的 ``team`` 字段（Leader 与成员及其 ``session_id``）与成员
+官方 status；不新增官方路由、不建缓存。成员角色由渲染层从 ``AgentCreate``
+行取，这里不伪造。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+
+def _session_id_of(item: dict[str, Any]) -> str:
+    session = item.get("session", item)
+    return str(session.get("id") or "")
+
+
+def is_non_leader_session(item: dict[str, Any]) -> bool:
+    """官方团队机制内非 Leader 会话不进用户会话列表与状态推送（§8.18）。
+
+    会话视图的 team.team.session_id 是 Leader 会话 id；借用成员的会话跑在
+    source='user' 的 agent 上，仍会出现在官方会话列表里，须按此过滤。
+    侧栏聚合与状态推送共用本判定，保持种子与推送同源（§11.17.9）。
+    """
+    team = item.get("team")
+    if not isinstance(team, dict):
+        return False
+    record_value = team.get("team")
+    record: dict[str, Any] = record_value if isinstance(record_value, dict) else {}
+    leader_session_id = str(record.get("session_id") or "")
+    if leader_session_id == "":
+        return False
+    session = item.get("session", item)
+    return leader_session_id != str(session.get("id") or "")
+
+
+def _agent_name_of(agent: dict[str, Any]) -> str:
+    data_value = agent.get("data")
+    data: dict[str, Any] = data_value if isinstance(data_value, dict) else {}
+    return str(data.get("name") or "")
+
+
+class TeamDetailService:
+    """当前会话的官方团队详情投影（只读）。"""
+
+    def __init__(self, *, official: Any) -> None:
+        self._official = official
+
+    async def team_detail(self, session_id: str) -> dict[str, Any]:
+        located = await self._official.locate_session(session_id)
+        if located is None:
+            raise LookupError(session_id)
+        agent_id = str(located.get("agent_id") or "")
+        view = next(
+            (
+                item
+                for item in await self._official.list_sessions(agent_id)
+                if _session_id_of(item) == session_id
+            ),
+            None,
+        )
+        if view is None:
+            raise LookupError(session_id)
+        team_value = view.get("team")
+        if not isinstance(team_value, dict):
+            return {"team": None}
+        team: dict[str, Any] = team_value
+        record_value = team.get("team")
+        record: dict[str, Any] = record_value if isinstance(record_value, dict) else {}
+        leader_value = team.get("leader_agent")
+        leader: dict[str, Any] = leader_value if isinstance(leader_value, dict) else {}
+        members_value = team.get("members")
+        members: list[Any] = members_value if isinstance(members_value, list) else []
+        member_views: list[dict[str, Any]] = []
+        for member in members:
+            if not isinstance(member, dict):
+                continue
+            member_record: dict[str, Any] = member
+            agent_value = member_record.get("agent")
+            agent: dict[str, Any] = agent_value if isinstance(agent_value, dict) else {}
+            member_agent_id = str(agent.get("id") or "")
+            member_session_id = str(member_record.get("session_id") or "")
+            if member_agent_id == "" or member_session_id == "":
+                continue
+            status_body = await self._official.status(member_agent_id, member_session_id)
+            member_views.append({
+                "agent_id": member_agent_id,
+                "session_id": member_session_id,
+                "name": _agent_name_of(agent),
+                "status": str(status_body.get("status") or ""),
+            })
+        return {
+            "team": {
+                "id": str(record.get("id") or ""),
+                "leader": {
+                    "agent_id": str(leader.get("id") or ""),
+                    "session_id": str(record.get("session_id") or session_id),
+                    "name": _agent_name_of(leader),
+                },
+                "members": member_views,
+            },
+        }

@@ -336,14 +336,16 @@
 - **成功/失败**：accepted 不等于回复完成；后续快照/订阅失败只影响连接态，停留正确会话并保留已发消息。unknown 发送保持原意图供核对，不导航到猜测的会话、不自动重发。旧 owner/旧纪元异步返回不得清新消息或复活草稿。
 - **验收**：隔离集成场景故意延迟快照和订阅，受理返回后路由与任务选择已一致、消息仍在；点击新任务和切会话仍可正常清场。日志只能说明受理到首次可见建流的间隔，不能代替 DOM 导航时刻或证明网络阻塞原因；不设未经量测的毫秒性能承诺。
 
-### 11.17.12 附属订阅（官方团队机制内非 Leader 会话，2026-12-12 登记）
+### 11.17.12 附属订阅（官方团队机制内非 Leader 会话，2026-12-12 登记；2026-12-18 回写落地细节）
 
-> 来源：需求 US-CLI-100、[ADR-024](../architecture.md)、§8.18。本节只登记目标契约，不表示已实施。
+> 来源：需求 US-CLI-100、[ADR-024](../architecture.md)、§8.18。落地：独立模块 `uwork-client/frontend/src/main/chat-attached-subscriptions.ts`（`createAttachedSubscriptions`／`parseTeamDetail`），装配于 `chat.ts`，渲染层桥见 `src/preload/index.ts`。
 
 - **定位**：附属订阅是主进程为官方团队机制内非 Leader 会话（子 Agent 与成员会话）额外建立的**只读展示订阅**，与焦点订阅分属两套生命周期；焦点订阅的唯一性约束（§11.17.1 `activeGlobal`、§11.17.2 寿命）不变，附属订阅是其显式例外。
-- **不参与项**：不计入 `activeGlobal`；不参与 attach 缓冲与 `chat:attachReady`；不参与代际顶替、`CHAT_STREAM_SUPERSEDED`、断线胶囊与自动重连；不写 `cursorBySession` 的焦点游标语义；不触发快照对账。
-- **建立与撤销**：由 `CUSTOM:team_updated`（§8.17.6）触发，读 `GET /v1/chat/{session_id}/team`（§8.14）后按成员 `session_id` 建立；官方团队删除（`TeamDelete`）、Leader 会话删除、焦点切走、登出或窗口销毁时全量撤销，撤销后不得残留条目、缓冲区与投影状态。
-- **投影**：事件按与主会话同一套白名单投影，并附加来源会话标识；渲染层按会话分桶在右栏「子 Agent」标签内展示，不混入主会话过程区。
-- **失败面**：附属订阅建立失败只影响右栏展示，不得转为焦点会话的断线状态、不得阻断发送与主会话订阅；界面如实显示「子 Agent 详情暂不可用」，不伪造执行状态。
+- **不参与项**：不计入 `activeGlobal`；不参与 attach 缓冲与 `chat:attachReady`；不参与代际顶替、`CHAT_STREAM_SUPERSEDED`、断线胶囊与自动重连；不写 `cursorBySession` 的焦点游标语义；不触发快照对账。实现上独立小模块绝不调用 `chatSubscriptionRegistry.open()`，不改注册表/缓冲/代际/游标任何状态。
+- **所有权与建立**：归属绑定当前焦点 Leader 会话的焦点代际（主进程焦点 `stream_id`）。触发点＝焦点会话建立（焦点流激活后）与收到该焦点流投影的 `CUSTOM:chat_team_updated`；读 `GET /v1/chat/{session_id}/team`（§8.14，main 经 `parseTeamDetail` 白名单投影）后按成员 `session_id` 增删订阅（Leader 会话本身不建订阅）；成员事件复用 `kernelFetch`、`parseEventStream`、`projectRendererEvent`，每成员独立 `ProjectionState`。迟到团队详情响应按请求序号与焦点代际校验、成员流事件与迟到成员种子响应按条目身份与焦点代际校验，代际已变更一律丢弃，不串到新会话。
+- **成员种子与游标续订**：官方成员会话事件流不带 `after` 只回放当前运行 replay log（checkpoint 后裁剪），已结束轮只存在于持久化消息里；因此每个成员建立时先经 `kernelFetch` 读官方 `GET /sessions/{member}/messages?agent_id={member_agent}&limit=200`（官方经内核 ASGI 票据通道可达；归属校验按 `(user_id, agent_id, session_id)` 存储归属，`source='team'` worker 记录同属当前账号可通过），用 `projectHistoryForRenderer` 安全投影后经同一 `chat:subagent-event` 通道先发种子信封 `CUSTOM:chat_subagent_history`（`messages` 与 `has_more`），再以种子返回的 `event_cursor` 作为 `after` 打开成员流（游标为空则不带 `after`）。只送最新一页、`has_more` 如实透出、不自建分页循环；同一通道保证种子先于实时事件。内核 `GET /v1/chat/{id}/snapshot` 不能用于成员种子：其 `locate_session` 遍历 `/agent/` 列表，官方隐藏 `source='team'` worker agent，对子 Agent 会话会 404（不改内核快照、不新增 worker 支持）。
+- **撤销**：焦点代际被顶替（新焦点打开）、显式 `chat:close`、`cancelAll`（登出、切账号）、窗口销毁或焦点订阅意外终止时全量撤销，上游连接 abort，撤销后不残留条目、缓冲区与投影状态。
+- **投影与 IPC**：事件经新 IPC 通道 `chat:subagent-event` 投给渲染层，信封 `{leader_session_id, session_id, event}`；`event` 经与主会话同一套安全白名单投影（原始工具输入/结果不外发）。preload 暴露 `chat.onSubagentEvent`（订阅）与 `chat.team`（`GET /v1/chat/{session_id}/team` 代理，`team:null` 或安全团队形状）。渲染层按会话分桶在右栏「子 Agent」标签内展示，不混入主会话过程区。
+- **失败面**：附属订阅建立失败（种子读取 fetch 异常/非 2xx/缺 `messages`/非法 JSON、成员流建立 fetch 异常/非 2xx/响应无 body）或成员流意外结束（含成员流解析错误）只向该成员信封发 `CUSTOM:chat_subagent_unavailable`（界面显示「子 Agent 详情暂不可用」）并移除该成员条目；不抛错、不得转为焦点会话的断线状态、不得阻断发送与主会话订阅、不伪造执行状态、不自动重连；下次 `team_updated` 或重新进入会话（新焦点建立）时重建。
 
 ---

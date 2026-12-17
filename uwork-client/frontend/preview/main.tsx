@@ -53,13 +53,18 @@ const textBlock = (id: string, markdown: string): StubBlock => ({ type: "text", 
 const thinkingBlock = (id: string, text: string): StubBlock => ({ type: "thinking", id, text, stream_state: "done" });
 const toolBlock = (
   id: string, title: string, summary: string, resultSummary?: string,
-  extra?: { state?: string; result_text?: string },
+  extra?: { state?: string; result_text?: string; subagent?: unknown },
 ): StubBlock => ({
   type: "tool", id, tool_call_id: id, title, summary,
   state: extra?.state ?? "success",
   ...(resultSummary !== undefined ? { result_summary: resultSummary } : {}),
   ...(extra?.result_text !== undefined ? { result_text: extra.result_text } : {}),
+  ...(extra?.subagent !== undefined ? { subagent: extra.subagent } : {}),
 });
+const agentCreateBlock = (id: string, name: string, role: string, task: string): StubBlock =>
+  toolBlock(id, "子 Agent", `子 Agent · ${name} · ${role}`, "工具执行成功", {
+    subagent: { name, role, task },
+  });
 const permissionBlock = (id: string, title: string, summary: string): StubBlock => ({
   type: "permission", id, tool_call_id: id, permission_request_id: `perm-${id}`,
   title, summary, risk: "medium", scope: "workspace", request_digest: `digest-${id}`,
@@ -291,8 +296,146 @@ seedSession("sess-ask-long", "问答回执长文本（阶段 A 走查）", "idle
   ]),
 ]);
 
+// 子 Agent 团队会话（阶段 C6 走查）：两个 AgentCreate（Explore 与 GeneralPurpose）、
+// 成员历史种子与实时事件、一张子 Agent 权限卡；第三成员无 AgentCreate 且流不可用（不可用态走查）。
+const TEAM_TASK_SCOUT = [
+  "请检索全部会议纪要与通知原文，逐条核对责任处室与完成时限，并给出可追溯的出处与结论。",
+  "输出要求：按发文日期排序；同一事项在多份材料中出现时合并为一条，并列出全部出处（文件名＋段落关键词）。",
+  "对存在冲突的口径单独列出，说明冲突双方、原文措辞与建议取舍依据，不要自行裁定。",
+  "只读调研：不改写任何文件、不执行有副作用的命令；检索完成后用 TeamSay 向 Leader 汇报结论、证据位置与未决事项。",
+  "补充说明：若某份材料缺少完成时限或责任处室，保留原文并标记为「待确认」，不要推测填写；检索范围以当前工作区文件为准。",
+  "交付格式：先给 2–3 条核心结论，再按处室归类待办，最后单列冲突口径与需人工确认的问题清单。",
+].join("\n");
+const TEAM_TASK_WRITER = "汇总检索结论并提交最终报告：先列出核心结论与证据位置，再按处室归类待办，最后单列未决事项与需人工确认的问题。";
+const teamSession = seedSession("sess-team", "团队协作：检索员与汇总员（子 Agent）", "running", [
+  userMessage("tm-u1", "请建团队检索会议纪要并汇总成报告。"),
+  assistantMessage("tm-a1", [
+    toolBlock("tm-team", "组建团队", "组建团队（参数 2 项）", "工具执行成功"),
+    agentCreateBlock("tm-scout", "检索员", "Explore", TEAM_TASK_SCOUT),
+    agentCreateBlock("tm-writer", "汇总员", "GeneralPurpose", TEAM_TASK_WRITER),
+    textBlock("tm-a1-text", "已委派两位子 Agent 并行处理：检索员只读调研，汇总员整理最终报告。"),
+  ], "running"),
+]);
+teamSession.checklist = [
+  { id: "tc1", subject: "检索会议纪要与通知原文", state: "in_progress", blocks: ["tc2"], blocked_by: [] },
+  { id: "tc2", subject: "汇总检索结论并提交报告", state: "pending", blocks: [], blocked_by: ["tc1"] },
+];
+const previewTeams = new Map<string, {
+  id: string;
+  leader: { agent_id: string; session_id: string; name: string };
+  members: Array<{ agent_id: string; session_id: string; name: string; status: string }>;
+}>();
+previewTeams.set("sess-team", {
+  id: "team-preview",
+  leader: { agent_id: "agent-preview", session_id: "sess-team", name: "工作台" },
+  members: [
+    { agent_id: "a-scout", session_id: "s-scout", name: "检索员", status: "running" },
+    { agent_id: "a-writer", session_id: "s-writer", name: "汇总员", status: "awaiting_permission" },
+    { agent_id: "a-lost", session_id: "s-lost", name: "资料员", status: "idle" },
+  ],
+});
+
 // —— 代际信封推送：seq 单调递增、stream_id 每次流固定、event_id 唯一 ——
 let streamCounter = 0;
+
+// —— 附属订阅事件（阶段 C6 走查）：成员历史种子＋实时事件；按 leader_session_id 投递 ——
+interface PreviewSubagentEnvelope {
+  leader_session_id: string;
+  session_id: string;
+  event: StreamEvent;
+}
+type SubagentListener = (payload: PreviewSubagentEnvelope) => void;
+const subagentListeners = new Set<SubagentListener>();
+function emitSubagent(leaderSessionId: string, memberSessionId: string, event: StreamEvent): void {
+  const payload: PreviewSubagentEnvelope = {
+    leader_session_id: leaderSessionId, session_id: memberSessionId, event,
+  };
+  subagentListeners.forEach((listener) => listener(payload));
+}
+let subagentPreviewTimers: number[] = [];
+let previewPermissionAllowed = false;
+
+/** 团队会话挂载后回放：成员历史种子、实时增量、不可用成员与一张子 Agent 权限卡。 */
+function scheduleTeamPreview(session: StubSession): void {
+  subagentPreviewTimers.forEach((timer) => window.clearTimeout(timer));
+  subagentPreviewTimers = [];
+  const at = (delay: number, run: () => void): void => {
+    subagentPreviewTimers.push(window.setTimeout(run, delay));
+  };
+  at(180, () => {
+    emitSubagent("sess-team", "s-scout", {
+      type: "CUSTOM:chat_subagent_history", name: "chat_subagent_history", has_more: false,
+      messages: [{
+        message_id: "r-scout-1", role: "assistant",
+        blocks: [
+          thinkingBlock("rs-th", "先列出会议纪要目录，再逐篇检索责任处室与完成时限。"),
+          toolBlock("rs-t1", "搜索内容", "搜索内容 · 会议纪要目录", "工具执行成功", {
+            result_text: "命中 3 份材料：\n- 省厅季度工作会议纪要.md\n- 通知口径修订稿.md\n- 待办跟踪表.md",
+          }),
+          toolBlock("rs-t2", "读取文件", "读取文件 · 省厅季度工作会议纪要.md", "工具执行成功", {
+            result_text: "会议纪要（节选）：综合处本周五前完成政策口径核对；文档处同步更新附件材料。",
+          }),
+          textBlock("rs-tx1", "已检索 3 份材料并核对出处，检索结论已通过 TeamSay 汇报。"),
+        ],
+      }],
+    });
+  });
+  at(280, () => {
+    emitSubagent("sess-team", "s-writer", {
+      type: "CUSTOM:chat_subagent_history", name: "chat_subagent_history", has_more: false,
+      messages: [{
+        message_id: "r-writer-1", role: "assistant",
+        blocks: [
+          toolBlock("rw-t1", "读取文件", "读取文件 · 检索结论.md", "工具执行成功", {
+            result_text: "检索结论：3 份纪要共 7 条待办，其中 2 条完成时限存在冲突。",
+          }),
+          textBlock("rw-tx1", "汇总报告（初稿）：已按处室归类 7 条待办，冲突口径单列待确认。"),
+        ],
+      }],
+    });
+  });
+  at(360, () => {
+    emitSubagent("sess-team", "s-lost", {
+      type: "CUSTOM:chat_subagent_unavailable", name: "chat_subagent_unavailable",
+    });
+  });
+  // 一张子 Agent 权限卡（汇总员请求写入最终报告）：出现在发送框上方卡槽，带来源标注
+  if (!previewPermissionAllowed) {
+    at(520, () => {
+      emitFrame(session, {
+        type: "CUSTOM", name: "chat_permission_request",
+        reply_id: "r-writer-perm", tool_call_id: "perm-write-1",
+        permission_request_id: "perm-sub-1", title: "写入文件",
+        summary: "写入文件（含目标参数 1 项，已脱敏）", risk: "写入本地文件",
+        scope: "当前会话工作区", request_digest: "sub-digest-1", state: "pending",
+        subagent: { session_id: "s-writer", agent_id: "a-writer", agent_name: "汇总员" },
+      });
+    });
+  }
+  // 检索员后续轮实时增量（种子初始化后的事件归并）
+  at(900, () => {
+    emitSubagent("sess-team", "s-scout", { type: "REPLY_START", reply_id: "r-scout-2" });
+  });
+  at(1020, () => {
+    emitSubagent("sess-team", "s-scout", {
+      type: "TEXT_BLOCK_START", reply_id: "r-scout-2", block_id: "rs-live",
+    });
+  });
+  at(1140, () => {
+    emitSubagent("sess-team", "s-scout", {
+      type: "TEXT_BLOCK_DELTA", reply_id: "r-scout-2", block_id: "rs-live",
+      delta: "补充：按发文日期排序的出处清单已附在报告末尾，两条时限冲突已单列。",
+    });
+  });
+  at(1260, () => {
+    emitSubagent("sess-team", "s-scout", {
+      type: "TEXT_BLOCK_END", reply_id: "r-scout-2", block_id: "rs-live",
+    });
+    emitSubagent("sess-team", "s-scout", {
+      type: "REPLY_END", reply_id: "r-scout-2", finished_reason: "completed",
+    });
+  });
+}
 
 /** open~attachReady 之间的待发缓冲（对齐 main AttachBuffer 语义；上限 1000，超限丢最旧）。 */
 interface BufferedFrame { frame: Record<string, unknown>; onEmit?: () => void }
@@ -857,8 +1000,25 @@ const stub = {
     getRound: (_sessionId: string, _replyId: string): Promise<StubResult> =>
       Promise.resolve({ status: 404, body: { detail: "轮次不存在或已收口" } }),
     /** 权限决定提交（一次提交；桩恒受理——内核 resume 体态六态，用 dispatched）。 */
-    resume: (input: { session_id: string; agent_id: string; reply_id: string; decisions: unknown[] }): Promise<StubResult> =>
-      Promise.resolve({ status: 200, body: { ok: true, dispatch_id: `disp-resume-${String(input.reply_id)}`, status: "dispatched" } }),
+    resume: (input: { session_id: string; agent_id: string; reply_id: string; decisions: unknown[] }): Promise<StubResult> => {
+      if (input.reply_id === "r-writer-perm") {
+        previewPermissionAllowed = true;
+        // 模拟官方子 Agent 人机回环结果事件：清除 Leader 侧待决卡
+        window.setTimeout(() => {
+          const leader = sessions.get("sess-team");
+          if (leader !== undefined) {
+            emitFrame(leader, {
+              type: "CUSTOM", name: "chat_subagent_hitl_cleared",
+              worker_session_id: "s-writer", reply_id: "r-writer-perm",
+            });
+          }
+        }, 500);
+      }
+      return Promise.resolve({ status: 200, body: { ok: true, dispatch_id: `disp-resume-${String(input.reply_id)}`, status: "dispatched" } });
+    },
+    /** AskUser 原子回投（桩恒受理 dispatched；子 Agent 问答走同一桥）。 */
+    answer: (input: { reply_id: string; results: unknown[] }): Promise<StubResult> =>
+      Promise.resolve({ status: 200, body: { ok: true, dispatch_id: `disp-answer-${String(input.reply_id)}`, status: "dispatched" } }),
     /** 内核打断：在途模拟流按 interrupted 收口。 */
     interrupt: (sessionId: string, _agentId: string): Promise<StubResult> => {
       finalizeStream(sessionId, "interrupted");
@@ -917,6 +1077,7 @@ const stub = {
           item.onEmit?.();
         }
       }
+      if (session !== undefined && session.id === "sess-team") scheduleTeamPreview(session);
       return Promise.resolve({ ok: true, count: buffered?.length ?? 0 });
     },
     /** 关闭当前会话 relay：置空代际＝后续事件进入缓冲（重开后重放）。 */
@@ -951,6 +1112,14 @@ const stub = {
     onStream: (listener: StreamListener) => {
       chatListeners.add(listener);
       return () => chatListeners.delete(listener);
+    },
+    /** 当前会话官方团队详情（阶段 C6 走查；无团队返回 team:null）。 */
+    team: (sessionId: string): Promise<StubResult> =>
+      Promise.resolve({ status: 200, body: { team: previewTeams.get(sessionId) ?? null } }),
+    /** 附属订阅事件（成员历史种子与实时安全事件）。 */
+    onSubagentEvent: (listener: SubagentListener) => {
+      subagentListeners.add(listener);
+      return () => subagentListeners.delete(listener);
     },
   },
   // —— 附件域（Task 9 形制；页面全为可选链调用，桩给空安全面）——

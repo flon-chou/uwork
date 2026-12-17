@@ -25,6 +25,7 @@ from uwork_kernel.session.live_status import (
     sidebar_status,
     status_fields,
 )
+from uwork_kernel.session.team import is_non_leader_session
 from uwork_kernel.session.title import (
     SessionTitleStore,
     naming_auto_of,
@@ -60,6 +61,8 @@ class ChatSidebarService:
         for agent_id in await self._official.list_agents():
             items = []
             for item in await self._official.list_sessions(agent_id):
+                if is_non_leader_session(item):
+                    continue
                 session_id = _session_id_of(item)
                 title, source = self._title_store.projected_title(
                     self._account,

@@ -35,6 +35,8 @@ export type RowBlock = {
   risk?: string;
   scope?: string;
   request_digest?: string;
+  /** AgentCreate 行安全投影（子 Agent 卡片渲染用）。 */
+  subagent?: unknown;
 };
 
 /** 工具终态闭集：真实结果证据；其余状态在轮终态后一律「结果未确认」。 */

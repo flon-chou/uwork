@@ -322,12 +322,14 @@ function shallowEqual<T extends object>(a: T | undefined, b: T | undefined): boo
 段级开合由显式记录承载（用户显式优先，不被后续帧/running 变化覆盖）。
 ``attachmentActions`` 供 flat 位附件块渲染（五轮反馈：附件分支不再落空 UnsupportedBlockView）。
 */
-export const AssistantMessageView = memo(function AssistantMessageView({ item, extras, attachmentActions, inlineActions }: {
+export const AssistantMessageView = memo(function AssistantMessageView({ item, extras, attachmentActions, inlineActions, embedded = false }: {
   item: ChatItem;
   extras?: AssistantExtras;
   attachmentActions?: MessageAttachmentActions;
   /** 提示条关闭后由气泡结论行尾内联承接的终态动作（仅最新待处理终态传入）。 */
   inlineActions?: InlineAction[];
+  /** 右栏子 Agent 详情内嵌渲染：不出回合头身份行、过程链默认展开（成员头部已承载身份与状态）。 */
+  embedded?: boolean;
 }) {
   const running = runningOf(item, extras);
   const terminalProviderError = item.lifecycle === "error" ? item.terminal?.provider_error : undefined;
@@ -344,9 +346,9 @@ export const AssistantMessageView = memo(function AssistantMessageView({ item, e
   });
   // 链级折叠的隐藏面：末组及其之前的段（过程组/链内回执/中间叙事）；末组之后＝链外最终回复与回执，常显
   const hasProcess = segments.some((segment, index) => segment.kind !== "flat" && index <= lastGroupIndex);
-  // 链级折叠：忙态恒展开；终态默认收起（用户显式展开优先）
-  const [chainOpen, setChainOpen] = useState(false);
-  const chainVisible = running || chainOpen;
+  // 链级折叠：忙态恒展开；终态默认收起（用户显式展开优先）；内嵌成员视图默认展开过程链
+  const [chainOpen, setChainOpen] = useState(embedded);
+  const chainVisible = embedded || running || chainOpen;
   // 段级开合：按**步骤块 ID** 记录用户显式意图（键不受 deriveRounds 切段影响），
   // 组内任一步骤有显式记录即以之为准——挂起卡变已决触发切段后，新尾组不会把
   // 用户已折叠的步骤重新自动展开（§5.3「后续结果更新不抢用户显式折叠」）。
@@ -366,16 +368,19 @@ export const AssistantMessageView = memo(function AssistantMessageView({ item, e
   const [detailOpen, setDetailOpen] = useState(false);
   const editLocked = useContext(EditGateContext);
   return (
-    <div className="uw-chat-assistant-blocks" data-lifecycle={item.lifecycle} aria-busy={running}>
-      <TurnHeader
-        lifecycle={item.lifecycle}
-        running={running}
-        hasProcess={hasProcess}
-        open={chainVisible}
-        onToggle={() => setChainOpen((prev) => !prev)}
-        workedMs={extras?.workedMs}
-      />
-      {!running && !chainOpen && hasProcess && (
+    <div className="uw-chat-assistant-blocks" data-lifecycle={item.lifecycle} aria-busy={running}
+      data-embedded={embedded ? "true" : undefined}>
+      {!embedded && (
+        <TurnHeader
+          lifecycle={item.lifecycle}
+          running={running}
+          hasProcess={hasProcess}
+          open={chainVisible}
+          onToggle={() => setChainOpen((prev) => !prev)}
+          workedMs={extras?.workedMs}
+        />
+      )}
+      {!embedded && !running && !chainOpen && hasProcess && (
         <div className="uw-chat-chain-divider" aria-hidden="true" />
       )}
       {segments.map((segment, index) => {
@@ -474,6 +479,7 @@ export const AssistantMessageView = memo(function AssistantMessageView({ item, e
   && shallowEqual(prev.extras, next.extras)
   && prev.attachmentActions === next.attachmentActions
   && prev.inlineActions === next.inlineActions
+  && (prev.embedded ?? false) === (next.embedded ?? false)
 ));
 
 export function SystemBubbleView({ item }: { item: ChatItem }) {

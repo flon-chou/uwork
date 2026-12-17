@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import type { StreamEnvelope } from "../shared/chat-events";
+import type { StreamEnvelope, StreamEvent } from "../shared/chat-events";
 import type { SessionNotice, SessionStatusEvent } from "../shared/session-status";
 import { createDropPasteHandlers } from "./chat-drop-zone";
 
@@ -337,6 +337,19 @@ const api = {
       const handler = (_e: Electron.IpcRendererEvent, envelope: StreamEnvelope) => listener(envelope);
       ipcRenderer.on("chat:event", handler);
       return () => ipcRenderer.removeListener("chat:event", handler);
+    },
+    /** 当前会话的官方团队详情（§8.14；无团队为 team:null）。 */
+    team: (sessionId: string) => ipcRenderer.invoke("chat:team", sessionId),
+    /** 附属订阅事件（§11.17.12）：信封含 Leader 来源与成员会话标识，事件为同款安全投影。 */
+    onSubagentEvent: (listener: (payload: {
+      leader_session_id: string; session_id: string; event: StreamEvent;
+    }) => void) => {
+      const handler = (
+        _e: Electron.IpcRendererEvent,
+        payload: { leader_session_id: string; session_id: string; event: StreamEvent },
+      ) => listener(payload);
+      ipcRenderer.on("chat:subagent-event", handler);
+      return () => ipcRenderer.removeListener("chat:subagent-event", handler);
     },
     /** 会话状态通道（§11.17.9）：起停由 renderer 按账号驱动，订阅与重连全在主进程。 */
     startSessionStatus: () => ipcRenderer.invoke("chat:startSessionStatus"),

@@ -20,6 +20,11 @@ import {
   type StreamEvent,
 } from "./chat-stream";
 import { createProjectionState, projectRendererEvent, type ProjectionState } from "./chat-event-projection";
+import {
+  createAttachedSubscriptions,
+  parseTeamDetail,
+  type TeamDetail,
+} from "./chat-attached-subscriptions";
 import { projectHistoryForRenderer, projectSnapshotForRenderer } from "./chat-snapshot";
 import {
   chatSubscriptionRegistry,
@@ -235,11 +240,47 @@ export function registerChatIpc(
   const runtimes = new Map<string, StreamRuntime>();
   let registryAccount: string | null = null;
 
+  // 附属订阅（§11.17.12）：只读展示订阅，绑定当前焦点 Leader 代际；不碰焦点注册表/缓冲/重连
+  let attachedWindowId: number | null = null;
+  const attached = createAttachedSubscriptions({
+    kernelFetch,
+    send: (payload) => {
+      const win = getWindow(attachedWindowId) ?? resolveWindow();
+      if (win !== null) win.webContents.send("chat:subagent-event", payload);
+    },
+  });
+  let attachedTeamSeq = 0;
+
+  function clearAttached(): void {
+    attached.closeAll();
+    attachedWindowId = null;
+  }
+
+  async function syncAttachedTeam(entry: SubscriptionEntry): Promise<void> {
+    const seq = ++attachedTeamSeq;
+    try {
+      const response = await kernelFetch(
+        `/v1/chat/${encodeURIComponent(entry.sessionId)}/team`,
+        { signal: entry.controller.signal },
+      );
+      if (!response.ok) return;
+      const body = await readJson(response);
+      // 迟到响应：所属焦点代际已结束/切换即丢弃，不串到新会话
+      if (seq !== attachedTeamSeq || chatSubscriptionRegistry.currentEntry(entry.streamId) === null) return;
+      const team: TeamDetail | null = parseTeamDetail(body.team);
+      attachedWindowId = entry.windowId;
+      await attached.sync(team, entry.sessionId, entry.streamId);
+    } catch {
+      // 团队详情读取失败只影响右栏展示；不重连、不影响焦点订阅
+    }
+  }
+
   /** 账号切换/登出后清空订阅与游标（registry 按账号隔离的边界）。 */
   function syncAccount(): void {
     const account = runtime.activeAccountId();
     if (account !== registryAccount) {
       chatSubscriptionRegistry.clearAccountState();
+      clearAttached();
       registryAccount = account;
     }
   }
@@ -296,6 +337,7 @@ export function registerChatIpc(
         },
       });
     }
+    clearAttached();
     cleanupRuntime(entry.streamId);
   }
   chatSubscriptionRegistry.setCancelListener(notifier);
@@ -310,6 +352,7 @@ export function registerChatIpc(
     // 直接投递（不入 attach 缓冲）：缓冲溢出时经 buffer.accept 会递归触发溢出。
     emitControl(entry, { type: "TRANSPORT_ERROR", message });
     chatSubscriptionRegistry.drop(streamId);
+    clearAttached();
     cleanupRuntime(streamId);
   }
 
@@ -342,6 +385,8 @@ export function registerChatIpc(
       entry.controller.abort();
       return;
     }
+    // 进入会话即重建附属订阅（失败/流意外结束不自动重连，靠重进会话或下次 team_updated）
+    void syncAttachedTeam(entry);
     void consumeStream(entry, response.body);
   }
 
@@ -358,7 +403,10 @@ export function registerChatIpc(
             transportFail(entry.streamId, typeof event.message === "string" ? event.message : "流事件解析失败");
             return;
           }
-          for (const safe of projectRendererEvent(event, runtime.projection)) emitEvent(entry, safe);
+          for (const safe of projectRendererEvent(event, runtime.projection)) {
+            emitEvent(entry, safe);
+            if (safe.type === "CUSTOM:chat_team_updated") void syncAttachedTeam(entry);
+          }
         },
       });
       // 上游流结束：主动 abort（显式取消/作废）静默，其余一律按意外终止处理——
@@ -421,7 +469,10 @@ export function registerChatIpc(
       return { ok: false, result: "not_subscribed" };
     }
     const outcome = chatSubscriptionRegistry.close(sessionId, streamId);
-    if (outcome.entry !== null) cleanupRuntime(outcome.entry.streamId);
+    if (outcome.entry !== null) {
+      clearAttached();
+      cleanupRuntime(outcome.entry.streamId);
+    }
     return { ok: true, result: outcome.result };
   });
 
@@ -466,6 +517,22 @@ export function registerChatIpc(
         status: 200,
         body: projectSnapshotForRenderer({ ...body, last_known_cursor: lastKnown }),
       };
+    } catch (error) {
+      return { status: 503, body: { detail: String(error) } };
+    }
+  });
+
+  ipcMain.handle("chat:team", async (_e, sessionId: unknown) => {
+    syncAccount();
+    if (runtime.activeAccountId() === null) return unauthorized;
+    if (typeof sessionId !== "string" || sessionId === "") {
+      return { status: 422, body: { detail: "缺少 sessionId" } };
+    }
+    try {
+      const response = await kernelFetch(`/v1/chat/${encodeURIComponent(sessionId)}/team`);
+      const body = await readJson(response);
+      if (response.status !== 200) return { status: response.status, body };
+      return { status: 200, body: { team: parseTeamDetail(body.team) } };
     } catch (error) {
       return { status: 503, body: { detail: String(error) } };
     }

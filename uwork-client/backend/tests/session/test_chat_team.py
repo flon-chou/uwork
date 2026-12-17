@@ -1,0 +1,250 @@
+"""团队详情端点与侧栏过滤判据（设计 §8.14/§8.18；US-CLI-100）。
+
+- GET /v1/chat/{session_id}/team 复用 OfficialClient 公开面：locate_session 定位
+  agent_id → list_sessions(agent_id) 单 agent 读本会话视图 → 成员状态经官方 status；
+  无团队返回 {"team": null}。
+- 侧栏过滤：会话视图 team 的 Leader 会话 id 不等于本会话 id（官方团队机制内
+  非 Leader 会话）不进侧栏；Leader 会话与无团队会话照常显示。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from tests.support.schema import create_platform_schema
+from uwork_kernel.api.chat import build_chat_router
+from uwork_kernel.session.sidebar import ChatSidebarService
+from uwork_kernel.session.team import TeamDetailService
+
+ACCOUNT = "account-team"
+
+
+def _session_id_of(view: dict[str, Any]) -> str:
+    return str(view.get("session", view).get("id") or "")
+
+
+def _view(
+    session_id: str,
+    *,
+    team: dict[str, Any] | None = None,
+    agent_id: str = "a-leader",
+) -> dict[str, Any]:
+    view: dict[str, Any] = {
+        "session": {
+            "id": session_id,
+            "agent_id": agent_id,
+            "config": {
+                "name": session_id,
+                "chat_model_config": {"model": "qwen-flash"},
+            },
+            "updated_at": "2026-12-18T00:00:00Z",
+        },
+        "is_running": False,
+        "status": "idle",
+    }
+    if team is not None:
+        view["team"] = team
+    return view
+
+
+def _team(
+    *,
+    leader_session_id: str = "s-leader",
+    members: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    return {
+        "team": {"id": "team-1", "session_id": leader_session_id},
+        "leader_agent": {"id": "a-leader", "data": {"name": "工作台"}},
+        "members": members if members is not None else [
+            {
+                "agent": {"id": "a-worker", "data": {"name": "检索员"}},
+                "session_id": "s-worker",
+            },
+        ],
+    }
+
+
+class OfficialStub:
+    """官方公开面替身：按 agent 分组回放会话视图，记录调用面。"""
+
+    def __init__(
+        self,
+        agents: dict[str, list[dict[str, Any]]],
+        statuses: dict[str, str] | None = None,
+    ) -> None:
+        self.agents = agents
+        self.statuses = statuses or {}
+        self.calls: list[tuple[str, str]] = []
+
+    async def list_agents(self) -> list[str]:
+        self.calls.append(("list_agents", ""))
+        return list(self.agents)
+
+    async def list_sessions(self, agent_id: str) -> list[dict[str, Any]]:
+        self.calls.append(("list_sessions", agent_id))
+        return [dict(item) for item in self.agents.get(agent_id, [])]
+
+    async def locate_session(self, session_id: str) -> dict[str, Any] | None:
+        self.calls.append(("locate_session", session_id))
+        for agent_id, views in self.agents.items():
+            for view in views:
+                if _session_id_of(view) == session_id:
+                    return {**view, "agent_id": agent_id}
+        return None
+
+    async def status(self, agent_id: str, session_id: str) -> dict[str, Any]:
+        self.calls.append(("status", f"{agent_id}/{session_id}"))
+        return {"session_id": session_id, "status": self.statuses.get(session_id, "idle")}
+
+
+def _client(official: OfficialStub, tmp_path: Path) -> TestClient:
+    db_path = tmp_path / "platform.db"
+    create_platform_schema(db_path)
+    app = FastAPI()
+    app.include_router(
+        build_chat_router(
+            account_id=ACCOUNT,
+            db_path=db_path,
+            official=official,
+            spaces=None,
+            models=None,
+        )
+    )
+    return TestClient(app)
+
+
+def test_team_endpoint_returns_leader_and_members(tmp_path: Path) -> None:
+    official = OfficialStub(
+        {"a-leader": [_view("s-leader", team=_team())]},
+        statuses={"s-worker": "running"},
+    )
+    response = _client(official, tmp_path).get("/v1/chat/s-leader/team")
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "team": {
+            "id": "team-1",
+            "leader": {"agent_id": "a-leader", "session_id": "s-leader", "name": "工作台"},
+            "members": [{
+                "agent_id": "a-worker",
+                "session_id": "s-worker",
+                "name": "检索员",
+                "status": "running",
+            }],
+        },
+    }
+    # 定位后按单 agent 读，不遍历全部 agent；状态取官方 status 读面
+    assert ("list_sessions", "a-leader") in official.calls
+    assert [call for call in official.calls if call[0] == "list_sessions"] == [
+        ("list_sessions", "a-leader"),
+    ]
+    assert ("status", "a-worker/s-worker") in official.calls
+
+
+def test_team_endpoint_returns_null_without_team(tmp_path: Path) -> None:
+    official = OfficialStub({"a-leader": [_view("s-leader")]})
+    response = _client(official, tmp_path).get("/v1/chat/s-leader/team")
+    assert response.status_code == 200, response.text
+    assert response.json() == {"team": None}
+    assert [call for call in official.calls if call[0] == "status"] == []
+
+
+def test_team_endpoint_missing_session_maps_404(tmp_path: Path) -> None:
+    official = OfficialStub({"a-leader": []})
+    response = _client(official, tmp_path).get("/v1/chat/s-missing/team")
+    assert response.status_code == 404, response.text
+
+
+def test_team_endpoint_skips_incomplete_members_and_uses_record_leader_session(
+    tmp_path: Path,
+) -> None:
+    team = _team(members=[
+        {"agent": {"id": "a-worker", "data": {"name": "检索员"}}, "session_id": "s-worker"},
+        {"agent": {"id": "a-ghost", "data": {"name": "无会话"}}, "session_id": None},
+        {"agent": None, "session_id": "s-orphan"},
+    ])
+    # 成员会话（借用型成员跑在 source='user' 的 agent 上）也带 team 字段
+    borrowed = _view("s-borrowed", team=team, agent_id="a-inviter")
+    official = OfficialStub(
+        {"a-leader": [_view("s-leader", team=team)], "a-inviter": [borrowed]},
+        statuses={"s-worker": "idle"},
+    )
+    response = _client(official, tmp_path).get("/v1/chat/s-borrowed/team")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["team"]["leader"] == {
+        "agent_id": "a-leader",
+        "session_id": "s-leader",
+        "name": "工作台",
+    }
+    assert [member["session_id"] for member in body["team"]["members"]] == ["s-worker"]
+
+
+async def test_team_detail_service_raises_lookup_for_unknown_session() -> None:
+    service = TeamDetailService(official=OfficialStub({"a-leader": []}))
+    with pytest.raises(LookupError):
+        await service.team_detail("s-missing")
+
+
+async def test_sidebar_hides_non_leader_team_sessions(tmp_path: Path) -> None:
+    team = _team()
+    official = OfficialStub({
+        "a-leader": [
+            _view("s-leader", team=team),
+            _view("s-plain"),
+            _view("s-borrowed", team=team),
+        ],
+    })
+    db_path = tmp_path / "platform.db"
+    create_platform_schema(db_path)
+    spaces = SimpleNamespace(
+        list_bindings=lambda: [],
+        list_spaces=lambda: [],
+        list_archived_sessions=lambda: [],
+    )
+    view = await ChatSidebarService(
+        account_id=ACCOUNT,
+        db_path=db_path,
+        official=official,
+        spaces=spaces,
+    ).aggregate()
+    ids = [
+        item["session"]["id"]
+        for group in view["lists_by_agent"]
+        for item in group["items"]
+    ]
+    assert ids == ["s-leader", "s-plain"]
+
+
+async def test_sidebar_keeps_leader_when_member_listed_in_team(
+    tmp_path: Path,
+) -> None:
+    """Leader 会话视图自身带 team 且 team.session_id 等于本会话 → 保留。"""
+    team = _team(members=[
+        {"agent": {"id": "a-leader", "data": {"name": "工作台"}}, "session_id": "s-leader"},
+    ])
+    official = OfficialStub({"a-leader": [_view("s-leader", team=team)]})
+    db_path = tmp_path / "platform.db"
+    create_platform_schema(db_path)
+    spaces = SimpleNamespace(
+        list_bindings=lambda: [],
+        list_spaces=lambda: [],
+        list_archived_sessions=lambda: [],
+    )
+    view = await ChatSidebarService(
+        account_id=ACCOUNT,
+        db_path=db_path,
+        official=official,
+        spaces=spaces,
+    ).aggregate()
+    ids = [
+        item["session"]["id"]
+        for group in view["lists_by_agent"]
+        for item in group["items"]
+    ]
+    assert ids == ["s-leader"]

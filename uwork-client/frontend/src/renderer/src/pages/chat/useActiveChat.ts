@@ -185,6 +185,10 @@ export interface UseActiveChatApi {
   mergeMonitors: (rounds: MonitorRound[]) => void;
   /** 会话级执行清单（官方 state_updated 安全投影与快照同源；无清单为空数组）。 */
   checklist: ChecklistItem[];
+  /** 子 Agent 镜像待决卡（独立于 Leader 消息；由 worker 身份回投）。 */
+  subagentHitl: ChatStreamState["subagentHitl"];
+  /** 团队变更信号序号（CUSTOM:chat_team_updated 递增；渲染层据此重读团队详情）。 */
+  teamRevision: number;
 }
 
 /** 重连退避（§6.4）：1s/2s/5s，封顶 30s；自动重连总次数上限 5（§11.17.6）。 */
@@ -437,6 +441,7 @@ export function useActiveChat(): UseActiveChatApi {
   const [checklist, setChecklist] = useState<ChecklistItem[]>([]);
   // 合法实时清单更新按序号标记，防止同会话迟到旧快照覆盖已到达的进度。
   const checklistLiveSeqRef = useRef(0);
+  const [teamRevision, setTeamRevision] = useState(0);
   const mergeMonitors = useCallback((rounds: MonitorRound[]): void => {
     const next = mergeMonitorRounds(monitorsRef.current, rounds);
     monitorsRef.current = next;
@@ -706,6 +711,7 @@ export function useActiveChat(): UseActiveChatApi {
       messages: mergeSnapshotMessages(stateRef.current.messages, snapshotMessagesOf(body)),
       transport: stateRef.current.transport,
       pendingByReply: {},
+      subagentHitl: stateRef.current.subagentHitl,
     });
     if (checklistLiveSeqRef.current === checklistLiveSeq) {
       setChecklist(safeChecklistItems(body.checklist) ?? []);
@@ -877,6 +883,7 @@ export function useActiveChat(): UseActiveChatApi {
       ],
       transport: stateRef.current.transport,
       pendingByReply: {},
+      subagentHitl: stateRef.current.subagentHitl,
     });
     const keptMonitors = monitorsRef.current.filter((round) => !droppedReplyIds.has(round.reply_id));
     monitorsRef.current = keptMonitors;
@@ -1143,6 +1150,10 @@ export function useActiveChat(): UseActiveChatApi {
           checklistLiveSeqRef.current += 1;
           setChecklist(tasks);
         }
+        return;
+      }
+      if (event.type === "CUSTOM:chat_team_updated") {
+        setTeamRevision((value) => value + 1);
         return;
       }
       if (event.type === "CUSTOM:chat_tool_result_delta") {
@@ -1480,5 +1491,7 @@ export function useActiveChat(): UseActiveChatApi {
     mergeMonitor,
     mergeMonitors,
     checklist,
+    subagentHitl: stream.subagentHitl,
+    teamRevision,
   };
 }

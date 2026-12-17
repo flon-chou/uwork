@@ -10,6 +10,7 @@ import {
   projectRendererEvent,
   requestDigestOf,
   summarizeToolInput,
+  toolTitle,
 } from "../chat-event-projection";
 
 function sha256(text: string): string {
@@ -591,5 +592,179 @@ describe("执行清单事件投影（US-CLI-101）", () => {
       type: "CUSTOM:chat_checklist_updated", name: "chat_checklist_updated",
       value: { secret: "raw" }, tasks: [{ id: "x" }],
     }, createProjectionState())).toEqual([]);
+  });
+});
+
+describe("团队变更与子 Agent 事件投影（US-CLI-100）", () => {
+  it("team_updated 放行为无载荷通知（归一与裸 CUSTOM 帧同口径）", () => {
+    expect(projectRendererEvent({
+      type: "CUSTOM:team_updated", value: { secret: "drop" },
+    } as StreamEvent, createProjectionState())).toEqual([
+      { type: "CUSTOM:chat_team_updated", name: "chat_team_updated" },
+    ]);
+    expect(projectRendererEvent({
+      type: "CUSTOM", name: "team_updated", value: { secret: "drop" },
+    } as StreamEvent, createProjectionState())).toEqual([
+      { type: "CUSTOM:chat_team_updated", name: "chat_team_updated" },
+    ]);
+  });
+
+  it("子 Agent 权限请求按主会话同款白名单投影并标注来源，原始工具输入不外发", () => {
+    const rawInput = '{"file_path":"/workspace/子代理机密.docx"}';
+    const events = projectRendererEvent({
+      type: "CUSTOM:subagent_require_user_confirm",
+      value: {
+        worker_session_id: "s-worker",
+        worker_agent_id: "a-worker",
+        worker_agent_name: "检索员",
+        reply_id: "r-worker",
+        event_type: "require_user_confirm",
+        created_at: "2026-12-18T00:00:00Z",
+        event: {
+          reply_id: "r-worker",
+          tool_calls: [{ id: "c1", name: "Write", input: rawInput, state: "asking" }],
+        },
+      },
+    } as StreamEvent, createProjectionState());
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: "CUSTOM:chat_permission_request",
+      name: "chat_permission_request",
+      reply_id: "r-worker",
+      tool_call_id: "c1",
+      permission_request_id: sha256(`r-workerc1${sha256(rawInput)}`),
+      title: "写入文件",
+      state: "pending",
+      request_digest: sha256(rawInput),
+      subagent: { session_id: "s-worker", agent_id: "a-worker", agent_name: "检索员" },
+    });
+    expect(String(events[0].summary)).toContain("已脱敏");
+    const serialized = JSON.stringify(events);
+    expect(serialized).not.toContain("子代理机密");
+    expect(serialized).not.toContain("worker_session_id");
+    expect(serialized).not.toContain("event_type");
+  });
+
+  it("子 Agent 问答请求投影为 asks 并标注来源", () => {
+    const events = projectRendererEvent({
+      type: "CUSTOM:subagent_require_user_confirm",
+      value: {
+        worker_session_id: "s-worker", worker_agent_id: "a-worker", worker_agent_name: "检索员",
+        reply_id: "r-worker", event_type: "require_external_execution",
+        event: {
+          reply_id: "r-worker",
+          tool_calls: [{
+            id: "c2", name: "AskUser",
+            input: JSON.stringify({
+              questions: [{
+                question: "范围？", header: "范围",
+                options: [{ label: "全部", description: "" }], multi_select: false,
+              }],
+            }),
+          }],
+        },
+      },
+    } as StreamEvent, createProjectionState());
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: "CUSTOM:chat_awaiting_external",
+      name: "chat_awaiting_external",
+      reply_id: "r-worker",
+      asks: [{
+        tool_call_id: "c2",
+        questions: [{ question: "范围？", header: "范围" }],
+      }],
+      subagent: { session_id: "s-worker", agent_id: "a-worker", agent_name: "检索员" },
+    });
+  });
+
+  it("子 Agent 人机回环结果事件清除对应卡片", () => {
+    expect(projectRendererEvent({
+      type: "CUSTOM:subagent_user_confirm_result",
+      value: { worker_session_id: "s-worker", reply_id: "r-worker", secret: "drop" },
+    } as StreamEvent, createProjectionState())).toEqual([
+      {
+        type: "CUSTOM:chat_subagent_hitl_cleared",
+        name: "chat_subagent_hitl_cleared",
+        worker_session_id: "s-worker",
+        reply_id: "r-worker",
+      },
+    ]);
+  });
+
+  it("缺来源会话或 reply_id 的子 Agent 事件丢弃，不产出无来源卡片", () => {
+    expect(projectRendererEvent({
+      type: "CUSTOM:subagent_require_user_confirm",
+      value: { reply_id: "r-worker", event_type: "require_user_confirm", event: { tool_calls: [] } },
+    } as StreamEvent, createProjectionState())).toEqual([]);
+    expect(projectRendererEvent({
+      type: "CUSTOM:subagent_require_user_confirm",
+      value: {
+        worker_session_id: "s-worker", worker_agent_id: "a-worker", worker_agent_name: "检索员",
+        event_type: "require_user_confirm",
+        event: { reply_id: "", tool_calls: [{ id: "c1", name: "Write", input: "{}" }] },
+      },
+    } as StreamEvent, createProjectionState())).toEqual([]);
+    expect(projectRendererEvent({
+      type: "CUSTOM:subagent_user_confirm_result",
+      value: { worker_session_id: "s-worker" },
+    } as StreamEvent, createProjectionState())).toEqual([]);
+  });
+
+  it("团队工具补中文标题", () => {
+    expect(toolTitle("AgentCreate")).toBe("子 Agent");
+    expect(toolTitle("AgentInvite")).toBe("邀请成员");
+    expect(toolTitle("TeamCreate")).toBe("组建团队");
+    expect(toolTitle("TeamSay")).toBe("团队消息");
+    expect(toolTitle("TeamDelete")).toBe("解散团队");
+  });
+
+  it("AgentCreate 结束投影携带结构化子 Agent 信息：任务原文进专用字段、默认角色归一 GeneralPurpose", () => {
+    const state = createProjectionState();
+    const task = "请检索全部会议纪要与通知原文，并给出出处与结论。";
+    const input = JSON.stringify({
+      name: "检索员", description: "负责检索", subagent_type: "Explore", prompt: task,
+    });
+    projectRendererEvent({
+      type: "TOOL_CALL_START", reply_id: "r1", tool_call_id: "t1", tool_call_name: "AgentCreate",
+    }, state);
+    projectRendererEvent({
+      type: "TOOL_CALL_DELTA", reply_id: "r1", tool_call_id: "t1", delta: input,
+    }, state);
+    const [projected] = projectRendererEvent({ type: "TOOL_CALL_END", reply_id: "r1", tool_call_id: "t1" }, state);
+    expect(projected).toMatchObject({
+      type: "CUSTOM:chat_tool_summary",
+      title: "子 Agent",
+      summary: "子 Agent · 检索员 · Explore",
+      subagent: { name: "检索员", role: "Explore", task },
+    });
+    const serialized = JSON.stringify(projected);
+    expect(serialized).not.toContain("负责检索");
+    expect(serialized).not.toContain('"input"');
+
+    const defaults = createProjectionState();
+    const defaultInput = JSON.stringify({ name: "汇总员", prompt: "汇总并汇报。" });
+    projectRendererEvent({
+      type: "TOOL_CALL_START", reply_id: "r1", tool_call_id: "t2", tool_call_name: "AgentCreate",
+    }, defaults);
+    projectRendererEvent({
+      type: "TOOL_CALL_DELTA", reply_id: "r1", tool_call_id: "t2", delta: defaultInput,
+    }, defaults);
+    const [withDefault] = projectRendererEvent({ type: "TOOL_CALL_END", reply_id: "r1", tool_call_id: "t2" }, defaults);
+    expect(withDefault?.subagent).toEqual({ name: "汇总员", role: "GeneralPurpose", task: "汇总并汇报。" });
+  });
+
+  it("AgentCreate 行摘要只给成员名与角色，不裸露任务 prompt 全文", () => {
+    const prompt = "你要完成一个真实用户的日报请求，逐条核对附件并输出结论。".repeat(4);
+    const summary = summarizeToolInput("AgentCreate", JSON.stringify({
+      name: "检索员", description: "负责检索", subagent_type: "Explore", prompt,
+    }));
+    expect(summary).toBe("子 Agent · 检索员 · Explore");
+    expect(summary).not.toContain("日报");
+    expect(summary).not.toContain(prompt);
+    expect(summarizeToolInput("AgentCreate", JSON.stringify({
+      name: "汇总员", prompt,
+    }))).toBe("子 Agent · 汇总员");
+    expect(summarizeToolInput("AgentCreate", JSON.stringify({ prompt }))).toBe("子 Agent");
   });
 });

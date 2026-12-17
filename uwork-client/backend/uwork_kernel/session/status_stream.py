@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from uwork_kernel.session.live_status import SessionFacts, load_facts, status_fields
+from uwork_kernel.session.team import is_non_leader_session
 from uwork_kernel.session.title import (
     SessionTitleStore,
     naming_auto_of,
@@ -131,6 +132,8 @@ class SessionStatusHub:
         items: list[dict[str, Any]] = []
         for agent_id in await self._official.list_agents():
             for raw in await self._official.list_sessions(agent_id):
+                if is_non_leader_session(raw):
+                    continue
                 session_id = _session_id_of(raw)
                 if session_id == "" or session_id in archived:
                     continue

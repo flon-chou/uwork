@@ -94,9 +94,9 @@ async function waitForRequests(count: number): Promise<void> {
   }
 }
 
-function jsonResponse(body: Record<string, unknown>): Response {
+function jsonResponse(body: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(body), {
-    status: 200,
+    status,
     headers: { "content-type": "application/json" },
   });
 }
@@ -238,7 +238,7 @@ describe("chat IPC relay：代际、显式取消与意外终止", () => {
     const second = await invoke("chat:open", { session_id: "sess-1", agent_id: "agent-1", after: null });
     expect(second).toMatchObject({ ok: true, stream_id: first.stream_id, generation: 1, existing: true });
     await waitForRequests(1);
-    expect(mocks.request).toHaveBeenCalledTimes(1);
+    expect(mocks.request.mock.calls.filter(([url]) => String(url).includes("/stream"))).toHaveLength(1);
   });
 
   it("显式取消三语义与身份校验：错误代际不动活跃订阅", async () => {
@@ -318,15 +318,24 @@ describe("chat IPC relay：代际、显式取消与意外终止", () => {
     installWindow();
     const streamA = controlledStream();
     const streamB = controlledStream();
-    mocks.request
-      .mockResolvedValueOnce(new Response(streamA.body, { status: 200 }))
-      .mockResolvedValueOnce(new Response(streamB.body, { status: 200 }));
+    mocks.request.mockImplementation(async (url: string) => {
+      if (url === "/v1/chat/sess-a/team" || url === "/v1/chat/sess-b/team") {
+        return jsonResponse({ team: null });
+      }
+      if (url.startsWith("/sessions/sess-a/stream")) return new Response(streamA.body, { status: 200 });
+      if (url.startsWith("/sessions/sess-b/stream")) return new Response(streamB.body, { status: 200 });
+      return jsonResponse({});
+    });
     registerChatIpc(() => fakeWindowRef.current as never);
 
     const first = await invoke("chat:open", { session_id: "sess-a", agent_id: "agent-1", after: null });
     await invoke("chat:attachReady", String(first.stream_id));
     const second = await invoke("chat:open", { session_id: "sess-b", agent_id: "agent-1", after: null });
-    await waitForRequests(2);
+    for (let i = 0; i < 50; i += 1) {
+      const streams = mocks.request.mock.calls.filter(([url]) => String(url).includes("/stream"));
+      if (streams.length >= 2) break;
+      await flushMicrotasks();
+    }
     await invoke("chat:attachReady", String(second.stream_id));
 
     const superseded = rendererEnvelopes().find(
@@ -457,5 +466,163 @@ describe("chat IPC relay：代际、显式取消与意外终止", () => {
 
     const second = await invoke("chat:open", { session_id: "sess-3", agent_id: "agent-1", after: null });
     expect(second.stream_id).toBe("2");
+  });
+});
+
+describe("附属订阅接线（§11.17.12）", () => {
+  it("焦点会话建立即读团队详情，成员事件经 chat:subagent-event 投出；显式关闭全量撤销", async () => {
+    installWindow();
+    const focus = controlledStream();
+    const member = controlledStream();
+    const signals: AbortSignal[] = [];
+    mocks.request.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/v1/chat/sess-1/team") {
+        return jsonResponse({
+          team: {
+            id: "team-1",
+            leader: { agent_id: "a-leader", session_id: "sess-1", name: "工作台" },
+            members: [{ agent_id: "a-worker", session_id: "s-worker", name: "检索员", status: "running" }],
+          },
+        });
+      }
+      if (url === "/sessions/s-worker/messages?agent_id=a-worker&limit=200") {
+        return jsonResponse({
+          messages: [{
+            id: "m-seed", role: "assistant",
+            content: [{ type: "text", id: "b-seed", text: "此前汇报" }],
+          }],
+          event_cursor: null,
+          has_more: false,
+        });
+      }
+      if (url === "/sessions/s-worker/stream?agent_id=a-worker") {
+        if (init?.signal) signals.push(init.signal);
+        return new Response(member.body, { status: 200 });
+      }
+      if (url.startsWith("/sessions/sess-1/stream")) return new Response(focus.body, { status: 200 });
+      return jsonResponse({ team: null });
+    });
+    registerChatIpc(() => fakeWindowRef.current as never);
+
+    const opened = await invoke("chat:open", { session_id: "sess-1", agent_id: "a-leader", after: null });
+    await invoke("chat:attachReady", String(opened.stream_id));
+    await flushMicrotasks();
+
+    member.push(sseFrame({ type: "TEXT_BLOCK_DELTA", reply_id: "r-w", block_id: "b-w", delta: "成员输出" }));
+    await flushMicrotasks();
+    const subagentEvents = mocks.sent
+      .filter((item) => item.channel === "chat:subagent-event")
+      .map((item) => item.payload as Record<string, unknown>);
+    expect(subagentEvents).toHaveLength(2);
+    // 种子历史先于实时事件到达同一通道
+    expect(subagentEvents[0]).toMatchObject({
+      leader_session_id: "sess-1",
+      session_id: "s-worker",
+      event: {
+        type: "CUSTOM:chat_subagent_history",
+        name: "chat_subagent_history",
+        has_more: false,
+        messages: [{ message_id: "m-seed", role: "assistant" }],
+      },
+    });
+    expect(subagentEvents[1]).toMatchObject({
+      leader_session_id: "sess-1",
+      session_id: "s-worker",
+      event: { type: "TEXT_BLOCK_DELTA", reply_id: "r-w", block_id: "b-w", delta: "成员输出" },
+    });
+
+    focus.push(sseFrame({ type: "REPLY_START", reply_id: "r-focus" }));
+    await flushMicrotasks();
+    expect(rendererEnvelopes().some((envelope) => envelope.event.type === "REPLY_START")).toBe(true);
+
+    const closed = await invoke("chat:close", { session_id: "sess-1", stream_id: String(opened.stream_id) });
+    expect(closed.result).toBe("cancelled");
+    expect(signals).toHaveLength(1);
+    expect(signals[0].aborted).toBe(true);
+    member.push(sseFrame({ type: "TEXT_BLOCK_DELTA", reply_id: "r-w", block_id: "b-w", delta: "late" }));
+    await flushMicrotasks();
+    expect(mocks.sent.filter((item) => item.channel === "chat:subagent-event")).toHaveLength(2);
+  });
+
+  it("焦点流收到 team_updated 重读团队详情；切换会话顶替旧代际撤销旧成员订阅", async () => {
+    installWindow();
+    const focusA = controlledStream();
+    const focusB = controlledStream();
+    const memberA = controlledStream();
+    const teamA = {
+      id: "team-a",
+      leader: { agent_id: "a-leader", session_id: "sess-a", name: "工作台" },
+      members: [{ agent_id: "a-worker", session_id: "s-worker", name: "检索员", status: "running" }],
+    };
+    let teamReads = 0;
+    mocks.request.mockImplementation(async (url: string) => {
+      if (url === "/v1/chat/sess-a/team") {
+        teamReads += 1;
+        return jsonResponse({ team: teamA });
+      }
+      if (url === "/v1/chat/sess-b/team") return jsonResponse({ team: null });
+      if (url === "/sessions/s-worker/messages?agent_id=a-worker&limit=200") {
+        return jsonResponse({ messages: [], event_cursor: null, has_more: false });
+      }
+      if (url === "/sessions/s-worker/stream?agent_id=a-worker") {
+        return new Response(memberA.body, { status: 200 });
+      }
+      if (url.startsWith("/sessions/sess-a/stream")) return new Response(focusA.body, { status: 200 });
+      if (url.startsWith("/sessions/sess-b/stream")) return new Response(focusB.body, { status: 200 });
+      return jsonResponse({ team: null });
+    });
+    registerChatIpc(() => fakeWindowRef.current as never);
+
+    const first = await invoke("chat:open", { session_id: "sess-a", agent_id: "a-leader", after: null });
+    await invoke("chat:attachReady", String(first.stream_id));
+    await flushMicrotasks();
+    const readsAfterOpen = teamReads;
+    focusA.push(sseFrame({ type: "CUSTOM", name: "team_updated", value: {} }));
+    await flushMicrotasks();
+    await vi.waitFor(() => expect(teamReads).toBeGreaterThan(readsAfterOpen));
+    expect(rendererEnvelopes().some((envelope) => envelope.event.type === "CUSTOM:chat_team_updated")).toBe(true);
+
+    const seedCount = mocks.sent.filter((item) => item.channel === "chat:subagent-event").length;
+    expect(seedCount).toBeGreaterThan(0);
+    const second = await invoke("chat:open", { session_id: "sess-b", agent_id: "a-leader", after: null });
+    await invoke("chat:attachReady", String(second.stream_id));
+    await flushMicrotasks();
+    memberA.push(sseFrame({ type: "TEXT_BLOCK_DELTA", reply_id: "r-w", block_id: "b-w", delta: "迟到" }));
+    await flushMicrotasks();
+    expect(mocks.sent.filter((item) => item.channel === "chat:subagent-event")).toHaveLength(seedCount);
+  });
+
+  it("chat:team IPC 只透传安全团队形状，失败与非法载荷显式状态", async () => {
+    installWindow();
+    mocks.request.mockImplementation(async (url: string) => {
+      if (url === "/v1/chat/sess-1/team") {
+        return jsonResponse({
+          team: {
+            id: "team-1",
+            leader: { agent_id: "a-leader", session_id: "sess-1", name: "工作台", secret: "drop" },
+            members: [{
+              agent_id: "a-worker", session_id: "s-worker", name: "检索员",
+              status: "running", secret: "drop",
+            }],
+          },
+        });
+      }
+      if (url === "/v1/chat/sess-2/team") return jsonResponse({ team: null });
+      if (url === "/v1/chat/sess-3/team") return jsonResponse({ detail: "内核不可用" }, 404);
+      return jsonResponse({});
+    });
+    registerChatIpc(() => fakeWindowRef.current as never);
+
+    const ok = await invoke("chat:team", "sess-1") as { status: number; body: { team: Record<string, unknown> } };
+    expect(ok.status).toBe(200);
+    expect(ok.body.team).toEqual({
+      id: "team-1",
+      leader: { agent_id: "a-leader", session_id: "sess-1", name: "工作台" },
+      members: [{ agent_id: "a-worker", session_id: "s-worker", name: "检索员", status: "running" }],
+    });
+    expect(JSON.stringify(ok)).not.toContain("drop");
+    expect(await invoke("chat:team", "sess-2")).toMatchObject({ status: 200, body: { team: null } });
+    expect(await invoke("chat:team", "sess-3")).toMatchObject({ status: 404 });
+    expect(await invoke("chat:team", "")).toMatchObject({ status: 422 });
   });
 });

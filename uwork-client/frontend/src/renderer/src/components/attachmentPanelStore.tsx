@@ -40,12 +40,16 @@ export interface BrowserPageTab {
 }
 
 export interface AttachmentPanelStore {
-  /** 顶层 tab 存在性：工作区 home（文件树）与内置浏览器；已开文件见 workspace.openFiles。 */
+  /** 顶层 tab 存在性：工作区 home（文件树）、内置浏览器与子 Agent；已开文件见 workspace.openFiles。 */
   homeOpen: boolean;
   browserOpen: boolean;
+  /** 子 Agent 顶层 tab（随当前会话团队详情出现；无团队不渲染，不由「+」菜单新建）。 */
+  subAgentOpen: boolean;
+  /** 子 Agent tab 当前选中的成员 session_id。 */
+  subAgentSelected: string | null;
   workspace: { openFiles: WorkspaceFileTab[] };
   browser: { pages: BrowserPageTab[]; activeKey: string | null };
-  /** 顶层激活 tab："home"／"browser"／文件 key；null＝关尽。 */
+  /** 顶层激活 tab："home"／"browser"／已开文件 key／"subagents"；null＝关尽。 */
   activeKey: string | null;
   /** 顶栏开关收起整个停靠区（聊天占全宽）；已开文档与网页保留，展开时恢复。 */
   dockHidden: boolean;
@@ -64,10 +68,16 @@ export interface AttachmentPanelStore {
   openBrowserPage: (url?: string) => void;
   /** 地址变化回写网页 tab（提交地址或 webview 导航）。 */
   setBrowserPageUrl: (key: string, url: string) => void;
-  /** 顶层 tab 切换（home/文件/浏览器）。 */
+  /** 子 Agent tab 存在性（团队出现/消失时由聊天页同步；关闭时若激活则回邻位）。 */
+  setSubAgentOpen: (open: boolean) => void;
+  /** 打开子 Agent tab 并展开工作面（可同时选中成员；null 清空选中、未传保持）。 */
+  openSubAgentTab: (memberSessionId?: string | null) => void;
+  /** 子 Agent tab 内选中成员。 */
+  selectSubAgent: (sessionId: string | null) => void;
+  /** 顶层 tab 切换（home/文件/浏览器/子 Agent）。 */
   activateTab: (key: string) => void;
   activateBrowserPage: (key: string) => void;
-  /** 关顶层 tab：关最后一个文件回 home；关浏览器清空其网页；关尽激活 null。 */
+  /** 关顶层 tab：关最后一个文件回 home；关浏览器清空其网页；关子 Agent 回邻位；关尽激活 null。 */
   closeTab: (key: string) => void;
   /** 关网页 tab；关最后一个网页保留浏览器顶层 tab（内部空态）。 */
   closeBrowserPage: (key: string) => void;
@@ -85,6 +95,8 @@ export interface AttachmentPanelStore {
 const detachedStore: AttachmentPanelStore = {
   homeOpen: true,
   browserOpen: false,
+  subAgentOpen: false,
+  subAgentSelected: null,
   workspace: { openFiles: [] },
   browser: { pages: [], activeKey: null },
   activeKey: "home",
@@ -97,6 +109,9 @@ const detachedStore: AttachmentPanelStore = {
   openSpaceFileTab: () => Promise.resolve(),
   openBrowserPage: () => {},
   setBrowserPageUrl: () => {},
+  setSubAgentOpen: () => {},
+  openSubAgentTab: () => {},
+  selectSubAgent: () => {},
   activateTab: () => {},
   activateBrowserPage: () => {},
   closeTab: () => {},
@@ -159,18 +174,26 @@ function neighborKey<T extends { key: string }>(items: T[], index: number): stri
   return target === undefined ? null : target.key;
 }
 
-/** 顶层 tab 顺序：home → 文件（开序）→ 浏览器。 */
-function topKeys(homeOpen: boolean, files: WorkspaceFileTab[], browserOpen: boolean): string[] {
+/** 顶层 tab 顺序：home → 文件（开序）→ 浏览器 → 子 Agent。 */
+function topKeys(
+  homeOpen: boolean,
+  files: WorkspaceFileTab[],
+  browserOpen: boolean,
+  subAgentOpen = false,
+): string[] {
   return [
     ...(homeOpen ? ["home"] : []),
     ...files.map((file) => file.key),
     ...(browserOpen ? ["browser"] : []),
+    ...(subAgentOpen ? ["subagents"] : []),
   ];
 }
 
 export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
   const [homeOpen, setHomeOpen] = useState(true);
   const [browserOpen, setBrowserOpen] = useState(false);
+  const [subAgentOpen, setSubAgentOpenState] = useState(false);
+  const [subAgentSelected, setSubAgentSelectedState] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState<AttachmentPanelStore["workspace"]>({ openFiles: [] });
   const [browser, setBrowser] = useState<AttachmentPanelStore["browser"]>({
     pages: [],
@@ -274,25 +297,57 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
     applyHidden(false);
   }, [applyHidden]);
 
+  const setSubAgentOpen = useCallback((open: boolean) => {
+    if (open) {
+      setSubAgentOpenState(true);
+      return;
+    }
+    if (!subAgentOpen) return;
+    setSubAgentOpenState(false);
+    if (activeKey === "subagents") {
+      const previousKeys = topKeys(homeOpen, workspace.openFiles, browserOpen, true);
+      const nextKeys = topKeys(homeOpen, workspace.openFiles, browserOpen, false)
+        .map((key) => ({ key }));
+      setActiveKey(neighborKey(nextKeys, previousKeys.indexOf("subagents")));
+    }
+  }, [subAgentOpen, activeKey, homeOpen, browserOpen, workspace]);
+
+  const openSubAgentTab = useCallback((memberSessionId?: string | null) => {
+    if (memberSessionId !== undefined) setSubAgentSelectedState(memberSessionId);
+    setSubAgentOpenState(true);
+    setActiveKey("subagents");
+    applyHidden(false);
+  }, [applyHidden]);
+
+  const selectSubAgent = useCallback((sessionId: string | null) => {
+    setSubAgentSelectedState(sessionId);
+  }, []);
+
   const closeTab = useCallback((key: string) => {
     const nextHome = key === "home" ? false : homeOpen;
     const nextBrowser = key === "browser" ? false : browserOpen;
-    const nextFiles = key === "home" || key === "browser"
+    const nextSubAgent = key === "subagents" ? false : subAgentOpen;
+    const nextFiles = key === "home" || key === "browser" || key === "subagents"
       ? workspace.openFiles
       : workspace.openFiles.filter((file) => file.key !== key);
     if (key === "home" && !homeOpen) return;
     if (key === "browser" && !browserOpen) return;
-    if (key !== "home" && key !== "browser" && nextFiles.length === workspace.openFiles.length) return;
+    if (key === "subagents" && !subAgentOpen) return;
+    if (key !== "home" && key !== "browser" && key !== "subagents"
+      && nextFiles.length === workspace.openFiles.length) return;
     setHomeOpen(nextHome);
     setBrowserOpen(nextBrowser);
+    setSubAgentOpenState(nextSubAgent);
+    if (key === "subagents") setSubAgentSelectedState(null);
     setWorkspace({ openFiles: nextFiles });
     if (key === "browser") setBrowser({ pages: [], activeKey: null });
     if (activeKey === key) {
-      const previousKeys = topKeys(homeOpen, workspace.openFiles, browserOpen);
-      const nextKeys = topKeys(nextHome, nextFiles, nextBrowser).map((k) => ({ key: k }));
+      const previousKeys = topKeys(homeOpen, workspace.openFiles, browserOpen, subAgentOpen);
+      const nextKeys = topKeys(nextHome, nextFiles, nextBrowser, nextSubAgent)
+        .map((k) => ({ key: k }));
       setActiveKey(neighborKey(nextKeys, previousKeys.indexOf(key)));
     }
-  }, [homeOpen, browserOpen, workspace, activeKey]);
+  }, [homeOpen, browserOpen, subAgentOpen, workspace, activeKey]);
 
   const closeBrowserPage = useCallback((key: string) => {
     const index = browser.pages.findIndex((page) => page.key === key);
@@ -305,6 +360,8 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
   const resetDock = useCallback(() => {
     setHomeOpen(true);
     setBrowserOpen(false);
+    setSubAgentOpenState(false);
+    setSubAgentSelectedState(null);
     setWorkspace({ openFiles: [] });
     setBrowser({ pages: [], activeKey: null });
     setActiveKey("home");
@@ -330,14 +387,18 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(
     () => ({
-      homeOpen, browserOpen, workspace, browser, activeKey, dockHidden, fullscreen, width, spaceId,
+      homeOpen, browserOpen, subAgentOpen, subAgentSelected, workspace, browser, activeKey,
+      dockHidden, fullscreen, width, spaceId,
       openHome, openAttachmentTab, openSpaceFileTab, openBrowserPage, setBrowserPageUrl,
+      setSubAgentOpen, openSubAgentTab, selectSubAgent,
       activateTab, activateBrowserPage, closeTab, closeBrowserPage, resetDock,
       setDockHidden, setDockSession, setWidth, setFullscreen, setSpaceId,
     }),
     [
-      homeOpen, browserOpen, workspace, browser, activeKey, dockHidden, fullscreen, width, spaceId,
+      homeOpen, browserOpen, subAgentOpen, subAgentSelected, workspace, browser, activeKey,
+      dockHidden, fullscreen, width, spaceId,
       openHome, openAttachmentTab, openSpaceFileTab, openBrowserPage, setBrowserPageUrl,
+      setSubAgentOpen, openSubAgentTab, selectSubAgent,
       activateTab, activateBrowserPage, closeTab, closeBrowserPage, resetDock,
       setDockHidden, setDockSession, setWidth, setFullscreen, setSpaceId,
     ],

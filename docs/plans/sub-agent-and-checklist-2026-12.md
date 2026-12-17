@@ -4,7 +4,7 @@
 
 **Goal:** 让主 Agent 在会话内委派的子 Agent 可被创建、查看与回投确认，并在发送框上方呈现官方执行清单进度，同时修正助手消息复制显隐与问答回执形态。
 
-**Architecture:** 全部复用 AgentScope 2.0.12 官方能力：子 Agent 模板经 `create_app(custom_subagent_templates=…)` 注册；团队变更、子 Agent 人机回环、执行清单三类信号经官方中间件与内置投影器产出，主进程按白名单投影；子 Agent 过程流经主进程附属订阅读取非 Leader 会话官方事件流；回投经 Leader 会话官方 `/chat/` 由官方路由转发到子 Agent 会话。产品侧不自建执行通道、不自建投影器、不绕开 `create_app`。
+**Architecture:** 全部复用 AgentScope 2.0.12 官方能力：子 Agent 模板经 `create_app(custom_subagent_templates=…)` 注册；团队变更、子 Agent 人机回环、执行清单三类信号经官方中间件与内置投影器产出，主进程按白名单投影；子 Agent 过程流经主进程附属订阅读取非 Leader 会话官方事件流；回投以子 Agent 会话身份复用既有 `resume`/`answer` 端点下发官方 `/chat/`（官方 resume 分支找不到 Leader 侧投影即落请求会话本身）。产品侧不自建执行通道、不自建投影器、不绕开 `create_app`。
 
 **Tech Stack:** 内核 Python 3.12 · uv · AgentScope 2.0.12（钉版）· FastAPI；客户端 TypeScript · Electron · React 19 · AntD 5 + AntD X · vitest；内核 pytest + ruff + mypy strict（`files = ["uwork_kernel"]`）。
 
@@ -29,7 +29,7 @@
 | B0 | 子 Agent 运行前置修复：解析键改官方工作区实例、内部轮容量等待 | 无 | 是 |
 | A | 助手 footer 复制常显＋间距、问答回执卡片 | 无 | 是 |
 | B | 执行清单事件放行、内核快照补清单、进度胶囊 | 无 | 是 |
-| C | 子 Agent 模板、事件放行、团队详情与侧栏过滤、回投端点、附属订阅、右栏标签 | B0 完成且取证复跑通过 | 是 |
+| C | 子 Agent 模板、事件放行、团队详情与侧栏过滤、回投复用、附属订阅、右栏标签 | B0 完成且取证复跑通过 | 是 |
 
 阶段 A、B 与 B0、C 无耦合，可各自单独交付；阶段 C 未通过取证门前不进入实施。
 
@@ -1112,6 +1112,8 @@ git commit -m "feat(chat): 发送框上方进度胶囊并隐藏规划工具行"
 
 ## 阶段 C：子 Agent（US-CLI-100，阶段 0 通过后执行）
 
+> 实施状态（2026-12-18）：C1–C6 已实施并通过定向测试与门禁（未提交，等待主控审核）；真机走查未做。C4 经官方 2.0.12 源码取证改为复用既有 `resume`/`answer` 以 worker 身份回投，原「独立回投端点＋两个专属错误码」方案撤销并已回写设计（§8.14/§8.17.6/§8.17.9/§8.18、ADR-024/OFFICIAL-33）。C6 渲染层（卡片行、右栏「子 Agent」tab、来源标注与回投）已实施并完成预览走查。
+
 ### Task C1: 内核注册两种子 Agent 模板
 
 **Files:**
@@ -1123,7 +1125,7 @@ git commit -m "feat(chat): 发送框上方进度胶囊并隐藏规划工具行"
 - Consumes: 官方 `SubAgentTemplate`、`PermissionContext`、`PermissionMode`
 - Produces: `sub_agent_templates() -> list[SubAgentTemplate]`，含 `Explore`、`GeneralPurpose`、`default`（`GeneralPurpose` 别名）
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 from agentscope.permission import PermissionMode
@@ -1157,12 +1159,12 @@ def test_default_is_alias_of_general_purpose() -> None:
     assert templates["default"].permission_context.mode == templates["GeneralPurpose"].permission_context.mode
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `cd uwork-client/backend && uv run pytest tests/expert/test_sub_agent_templates.py -q`
 Expected: FAIL（模块不存在）
 
-- [ ] **Step 3: 实现模板**
+- [x] **Step 3: 实现模板**
 
 `uwork_kernel/expert/sub_agent_templates.py`：
 
@@ -1217,7 +1219,7 @@ def sub_agent_templates() -> list[SubAgentTemplate]:
     ]
 ```
 
-- [ ] **Step 4: 接入 `create_app`**
+- [x] **Step 4: 接入 `create_app`**（实施校准：`app.py` 已顶格 400 行，先将工作区管理器装配抽至 `assembly/workspace_instance.py::build_workspace_manager`，再接入 `custom_subagent_templates=sub_agent_templates()`；`app.py` 389 行。测试另验提示词含 5 个官方占位符与 TeamSay 汇报要求，并经 `official_app.state.custom_subagent_templates` 验装配）
 
 `uwork_kernel/assembly/app.py` 的 `create_app(...)` 调用增一个关键字参数：
 
@@ -1227,12 +1229,12 @@ def sub_agent_templates() -> list[SubAgentTemplate]:
 
 并在文件顶部 import：`from uwork_kernel.expert.sub_agent_templates import sub_agent_templates`。
 
-- [ ] **Step 5: 跑测试与官方符号面**
+- [x] **Step 5: 跑测试与官方符号面**
 
 Run: `cd uwork-client/backend && uv run pytest tests/expert/test_sub_agent_templates.py tests/transport/test_sentinel.py -q`
-Expected: PASS
+Expected: PASS（实测 2026-12-18：65 passed；`kernel_budget.py` 通过）
 
-- [ ] **Step 6: 汇报后提交**
+- [ ] **Step 6: 汇报后提交**（本轮未提交，等待主控审核）
 
 ```bash
 git add uwork-client/backend/uwork_kernel/expert/sub_agent_templates.py uwork-client/backend/uwork_kernel/assembly/app.py uwork-client/backend/tests/expert/test_sub_agent_templates.py
@@ -1249,7 +1251,7 @@ git commit -m "feat(kernel): 注册 Explore 与 GeneralPurpose 子 Agent 模板"
 - Consumes: 官方 `CUSTOM:team_updated`、`CUSTOM:subagent_require_user_confirm`、`CUSTOM:subagent_user_confirm_result`
 - Produces: `CUSTOM:chat_team_updated`（无载荷）；`CUSTOM:chat_permission_request` 与 `CUSTOM:chat_awaiting_external` 的子 Agent 变体，附加 `subagent: { session_id, agent_id, agent_name }`；`CUSTOM:chat_subagent_hitl_cleared`（`{worker_session_id, reply_id}`）
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```ts
 it("团队变更事件放行为无载荷通知", () => {
@@ -1314,12 +1316,12 @@ it("团队工具补中文标题", () => {
 
 （`toolTitle` 已在该测试文件同模块导入；未导入则补 import。）
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `cd uwork-client/frontend && pnpm exec vitest run src/main/__tests__/chat-event-projection.test.ts`
 Expected: FAIL（未知 CUSTOM 被丢弃、标题未映射）
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `TOOL_TITLES` 增五项：
 
@@ -1389,17 +1391,19 @@ Expected: FAIL（未知 CUSTOM 被丢弃、标题未映射）
   }
 ```
 
-- [ ] **Step 4: 跑测试确认通过**
+- [x] **Step 4: 跑测试确认通过**
 
 Run: `cd uwork-client/frontend && pnpm exec vitest run src/main/__tests__/chat-event-projection.test.ts`
 Expected: PASS
 
-- [ ] **Step 5: 汇报后提交**
+- [ ] **Step 5: 汇报后提交**（本轮未提交，等待主控审核）
 
 ```bash
 git add uwork-client/frontend/src/main/chat-event-projection.ts uwork-client/frontend/src/main/__tests__/chat-event-projection.test.ts
 git commit -m "feat(chat): 放行团队变更与子 Agent 人机回环事件"
 ```
+
+**实施校准（2026-12-18）**：权限/问答投影抽出 `permissionRequestEvents`/`awaitingExternalEvents` 供主会话与子 Agent 镜像共用，不复制第二套；子 Agent 外部执行无 AskUser 时与主会话同口径（仍出 `reply_id` 并带 `subagent` 来源标注）；`summarizeToolInput` 对 `AgentCreate` 只取 `name`/`subagent_type`（任务原文不进行摘要，缺名时回落标题、不回落 prompt 截断）；`team_updated`/`subagent_*` 在归一与裸 CUSTOM 两入口同点放行。实测 `pnpm exec vitest run src/main/__tests__/chat-event-projection.test.ts`：47 passed（新增 7 项）。
 
 ### Task C3: 内核团队详情端点与侧栏过滤
 
@@ -1412,7 +1416,7 @@ git commit -m "feat(chat): 放行团队变更与子 Agent 人机回环事件"
 - Consumes: `OfficialClient.locate_session(session_id)` 的 `team` 字段（官方 `TeamDetailResponse`：Leader + 成员及其 `session_id`）与 `OfficialClient.status(agent_id, session_id)`
 - Produces: `GET /v1/chat/{session_id}/team` → `{"team": null | {"id", "leader": {"agent_id","session_id","name"}, "members": [{"agent_id","session_id","name","status"}]}}`；侧栏不再返回非 Leader 会话
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 async def test_team_endpoint_returns_leader_and_members() -> None:
@@ -1458,12 +1462,12 @@ async def test_sidebar_hides_non_leader_sessions() -> None:
     assert ids == ["s-leader"]
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `cd uwork-client/backend && uv run pytest tests/session/test_session_sidebar.py -q`
 Expected: FAIL（端点不存在、侧栏仍含成员会话）
 
-- [ ] **Step 3: 实现端点**
+- [x] **Step 3: 实现端点**
 
 `api/chat.py` 在 `post_answer` 之后新增（`official` 为该路由工厂已注入的官方客户端；按现有工厂签名取用）：
 
@@ -1508,7 +1512,7 @@ Expected: FAIL（端点不存在、侧栏仍含成员会话）
         }
 ```
 
-- [ ] **Step 4: 实现侧栏过滤**
+- [x] **Step 4: 实现侧栏过滤**
 
 `sidebar.py` 的 `aggregate()` 中，构造 `items` 时跳过非 Leader 会话：
 
@@ -1535,366 +1539,83 @@ def _is_non_leader(item: dict[str, Any]) -> bool:
     )
 ```
 
-- [ ] **Step 5: 跑测试确认通过**
+- [x] **Step 5: 跑测试确认通过**
 
 Run: `cd uwork-client/backend && uv run pytest tests/session/test_session_sidebar.py tests/session -q`
 Expected: PASS
 
-- [ ] **Step 6: 汇报后提交**
+- [ ] **Step 6: 汇报后提交**（本轮未提交，等待主控审核）
 
 ```bash
 git add uwork-client/backend/uwork_kernel/api/chat.py uwork-client/backend/uwork_kernel/session/sidebar.py uwork-client/backend/tests/session/test_session_sidebar.py
 git commit -m "feat(kernel): 团队详情端点并从侧栏过滤非 Leader 会话"
 ```
 
-### Task C4: 内核子 Agent 回投端点
+**实施校准（2026-12-18）**：服务与路由拆为 `session/team.py`（`TeamDetailService`）与 `api/team.py`（`register_team_route`，经 `build_chat_router` 注册；`api/chat.py` 恰 400 行未超预算），`tests/coverage_map.py` 登记 `uwork_kernel.api.team` 间接覆盖。端点先 `locate_session` 定位 `agent_id` 再按该 agent 单次 `list_sessions` 读当前会话视图（不遍历全部 agent、不建缓存）；`leader.session_id` 取官方 `team.team.session_id`（缺省回落请求会话 id）；成员缺 `agent_id`/`session_id` 跳过，状态取官方 `status` 读面。侧栏过滤按「视图 `team` 存在且 `team.team.session_id` 不等于本会话 id」跳过（Leader 自身视图亦带 `team`，官方 `TeamRecord.session_id` 即 Leader 会话 id；借用成员会话 id 不同 → 隐藏）；无团队会话与 Leader 会话保留。2026-12-18 复审补：判定收为 `session/team.py::is_non_leader_session` 共享函数，`status_stream.py` 的 `_collect` 同样跳过非 Leader 会话，避免成员会话进入 `sessions_snapshot`/diff 触发后台终态通知，保持侧栏种子与状态推送同源（`test_status_stream.py` 新增 1 项）。其他全量遍历经核查非用户列表/通知路径：`dispatch/send.py::_owned_session` 按 session_id 定位校验归属、`dispatch/binding.py::instance_mismatch` 按 agent 校验单会话实例、`transport/client.py::locate_session/find_session` 按 id 定位、`session/snapshot.py` 单 agent 读取目标会话。实测 `tests/session` 115 passed（`test_chat_team.py` 7 项＋`test_status_stream.py` 1 项）。
 
-**Files:**
-- Modify: `uwork-client/backend/uwork_kernel/hitl/confirm.py`（新增 `subagent_resume` / `subagent_answer`）
-- Modify: `uwork-client/backend/uwork_kernel/api/chat.py`（新增 `POST /v1/chat/{session_id}/subagent-resume`）
-- Test: `uwork-client/backend/tests/hitl/test_chat_hitl.py`
+### Task C4: 子 Agent 回投复用既有 resume/answer（取证后撤销独立端点方案）
 
-**Interfaces:**
-- Consumes: worker 会话的官方 status/history（权威状态）、本地 `PendingReplyStore`、云端准入（`_acquire_running`）
-- Produces: `subagent_resume(leader_session_id, leader_agent_id, worker_session_id, worker_agent_id, reply_id, decisions) -> HitlResumeResult`；`subagent_answer(..., results) -> HitlResumeResult`；端点 `POST /v1/chat/{session_id}/subagent-resume`，请求体 `{agent_id, worker_session_id, worker_agent_id, reply_id, decisions[] | results[]}`
+**状态（2026-12-18）**：已完成（无新增生产代码；设计已回写、定向测试已补）。原计划「新增 `POST /v1/chat/{session_id}/subagent-resume` 与 `CHAT_SUBAGENT_TARGET_LOST`/`CHAT_SUBAGENT_REPLY_REJECTED`」方案撤销：官方 2.0.12 钉版源码三点取证均成立，直接以 worker 的 `session_id`/`agent_id`/`reply_id` 复用现有 `POST /v1/chat/{session_id}/resume` 与 `/answer` 即可。
 
-- [ ] **Step 1: 写失败测试**
+**Files（实际变更）:**
+- Modify: `docs/design/software-design/space-chat.md`（§8.14 删除 subagent-resume 行与两错误码登记；§8.17.6 回投口径；§8.17.9 删除两码索引行；§8.18 人机回环改为 worker 身份复用）
+- Modify: `docs/design/architecture.md`（ADR-024 增补回投通道复用裁定；OFFICIAL-33 措辞对齐）
+- Modify: `docs/design/software-design/README.md`（登记索引去「子 Agent 回投端点、错误码」）
+- Test: `uwork-client/backend/tests/hitl/test_subagent_reuse.py`（新建 5 项定向测试）
 
-```python
-async def test_subagent_resume_validates_worker_snapshot_and_posts_to_leader() -> None:
-    official = _official(
-        status={"s-worker": "awaiting_permission"},
-        history={"s-worker": [_reply_with_asking("r-worker", "c1")]},
-    )
-    service = _service(official, pending=_pending("r-worker"))
-    result = await service.subagent_resume(
-        "s-leader", "a-leader", "s-worker", "a-worker", "r-worker",
-        [PermissionDecisionInput(tool_call_id="c1", behavior="allow")],
-    )
-    assert result.status == "dispatched"
-    assert official.sent == [("a-leader", "s-leader", "UserConfirmResultEvent")]
+**取证结论（AgentScope 2.0.12 钉版源码，本地只读核证）:**
+- (a) **结果清卡成立**：`agentscope/app/_service/_projectors/_subagent_hitl.py:130-150` 仅对 `team_id` 且 `team.session_id != session_record.id` 的 worker 会话投影；`:153-176` 将 `RequireUserConfirmEvent`/`RequireExternalExecutionEvent` upsert 到 Leader 并在 Leader 流发布 `subagent_require_user_confirm`；`:177-195` 对 `UserConfirmResultEvent`/`ExternalExecutionResultEvent`/`ReplyEndEvent` 删除 Leader 侧投影条目并发布 `subagent_user_confirm_result`。`agentscope/app/_service/_chat.py:1457-1462`（首跑）与 `:1577-1583`（resume 续跑）对所有事件调用 `_project_event`（`:1816-1855` 调 `maybe_project`）；`agentscope/agent/_agent.py:1178-1181` 停驻 HITL 直接 `return` 不发 `ReplyEndEvent`（卡片保留），续跑完成在 `:3850-3859` 发出 `ReplyEndEvent` → 清掉 Leader 侧卡片。
+- (b) **worker 身份直投归属成立**：`agentscope/app/_router/_chat.py:476-501` 对 `UserConfirmResultEvent`/`ExternalExecutionResultEvent` 先用 `SubagentHitlProjector.resolve(SessionProjection(message_bus), request.session_id, request.input.reply_id)`（`:482-489`）在请求会话的投影里按 `reply_id` 找 worker，找到改用 worker 的 `worker_session_id`/`worker_agent_id`；找不到保持请求里的 `session_id`/`agent_id`，`enqueue_run_trigger`（`:491-500`；`app/_bus_ops.py:284-303` 仅入队，无归属校验）投给请求会话本身。以 worker 身份直投时 worker 会话无投影条目 → 落到 worker 会话；官方会话持有校验在 `ChatService.run` 以 `user_id` 加载，owner 读包含 `source='team'` worker（`app/_service/_access.py:440-462`）。
+- (c) **worker 轮有本地登记与准入**：`uwork_kernel/turn/admission.py:304-324` 的 `_start_local_round` 对任意轮（含无 `client_message_id` 的内部 worker 轮）在 `REPLY_START` 写 `PendingReplyStore.upsert_started`；`:231-237` 在 `REQUIRE_USER_CONFIRM` 置 `AWAITING_PERMISSION`（非终态）；`:129-140` 续接轮要求 `record.session_id == self._session_id`（worker resume 必须走 worker 会话，否则 `BILLING_PRECHECK_REQUIRED`）。计划第 104 行 B0 第六次复验：5 个本地轮均登记且 5 个云端批次全封账（含成员轮）。
 
+**复用链路**：`ChatHitlService._resume/_answer`（`uwork_kernel/hitl/confirm.py:145-239`）按请求 `(agent_id, session_id)` 读官方 status/history 校验快照 → 查本地 pending（`reply_id`，worker 会话）→ 云端准入（`_acquire_running`）→ 以同一 worker 身份 `send_chat` 官方 `/chat/`。
 
-async def test_subagent_resume_rejects_unknown_worker_call() -> None:
-    official = _official(status={"s-worker": "awaiting_permission"}, history={"s-worker": [_reply_with_asking("r-worker", "c1")]})
-    service = _service(official, pending=_pending("r-worker"))
-    result = await service.subagent_resume(
-        "s-leader", "a-leader", "s-worker", "a-worker", "r-worker",
-        [PermissionDecisionInput(tool_call_id="c-other", behavior="allow")],
-    )
-    assert result.status == "permission_conflict"
-
-
-async def test_subagent_resume_without_local_round_does_not_send() -> None:
-    official = _official(status={"s-worker": "awaiting_permission"}, history={"s-worker": [_reply_with_asking("r-worker", "c1")]})
-    service = _service(official, pending=None)
-    result = await service.subagent_resume(
-        "s-leader", "a-leader", "s-worker", "a-worker", "r-worker",
-        [PermissionDecisionInput(tool_call_id="c1", behavior="allow")],
-    )
-    assert result.status == "permission_conflict"
-    assert official.sent == []
-```
-
-（按该文件既有假上游夹具命名调整；断言不变。）
-
-- [ ] **Step 2: 跑测试确认失败**
-
-Run: `cd uwork-client/backend && uv run pytest tests/hitl/test_chat_hitl.py -q`
-Expected: FAIL（方法不存在）
-
-- [ ] **Step 3: 实现回投方法**
-
-`hitl/confirm.py` 的 `ChatHitlService` 新增两个方法，与 `_resume`/`_answer` 同形制，差别是**读 worker 会话做校验、下发到 Leader 会话**：
-
-```python
-    async def subagent_resume(
-        self,
-        leader_session_id: str,
-        leader_agent_id: str,
-        worker_session_id: str,
-        worker_agent_id: str,
-        reply_id: str,
-        decisions: list[PermissionDecisionInput],
-    ) -> HitlResumeResult:
-        """子 Agent 权限确认回投：校验 worker 会话权威状态，下发 Leader 会话由官方路由转发。"""
-        async with self._locks.for_session(leader_session_id):
-            official_status = await self._official_status(worker_agent_id, worker_session_id)
-            messages = await self._history_all(worker_agent_id, worker_session_id)
-            reply_message = _assistant_message_of(messages, reply_id)
-            asking = _asking_calls_of(reply_message)
-            if official_status == "awaiting_permission":
-                failure = _validate_asking_snapshot(reply_id, decisions, asking)
-                if failure is not None:
-                    return failure
-            else:
-                quick = _classify_non_asking(reply_id, decisions, reply_message)
-                if quick is not None:
-                    return quick
-            store = self._require_store()
-            record = store.get(reply_id)
-            if record is None or record.run_state in (RunState.TERMINAL, RunState.ADMISSION_REJECTED):
-                return _conflict(reply_id, CHAT_PERMISSION_CONFLICT)
-            version: int | None = None
-            if record.billable:
-                kind, version = await self._acquire_running(reply_id)
-                if kind == "waiting_admission":
-                    store.transition(reply_id, run_state=RunState.WAITING_ADMISSION)
-                    return HitlResumeResult(status="waiting_admission", reply_id=reply_id, cloud_state_version=None)
-                domain = _admission_domain_result(reply_id, kind)
-                if domain is not None:
-                    return domain
-            event = _confirm_event(reply_id, asking, {item.tool_call_id: item for item in decisions})
-            try:
-                await self._official.send_chat(leader_agent_id, leader_session_id, event)
-            except OfficialClientError as exc:
-                return HitlResumeResult(
-                    status="permission_conflict", reply_id=reply_id,
-                    code=_subagent_reject_code(exc), cloud_state_version=None,
-                )
-            store.transition(reply_id, run_state=RunState.RESUMED)
-            return HitlResumeResult(status="dispatched", reply_id=reply_id, cloud_state_version=version)
-```
-
-失败分类**不用** `_classify_after_failure`（它读 Leader 会话快照，子 Agent 场景不适用）：按官方错误码映射两码——404（官方投影中已无该待决项）→ `CHAT_SUBAGENT_TARGET_LOST`，409 或其他 → `CHAT_SUBAGENT_REPLY_REJECTED`；映射函数 `_subagent_reject_code(exc)` 放在 `hitl/rules.py`，两个错误码常量同文件登记。
-
-`subagent_answer` 同形制：校验用 `_ask_user_calls_of` + `_validate_ask_snapshot`，事件用 `_ask_answer_event`，下发到 Leader 会话。两个新错误码常量在 `hitl/rules.py` 登记并加进 `HitlResumeResult.code` 取值（`CHAT_SUBAGENT_REPLY_REJECTED`、`CHAT_SUBAGENT_TARGET_LOST`）；官方返回 404（投影中已无该待决项）映射 `CHAT_SUBAGENT_TARGET_LOST`，409 映射 `CHAT_SUBAGENT_REPLY_REJECTED`。
-
-- [ ] **Step 4: 接入端点**
-
-`api/chat.py` 新增：
-
-```python
-    @router.post("/v1/chat/{session_id}/subagent-resume")
-    async def post_subagent_resume(session_id: str, request: Request) -> dict[str, Any]:
-        command = await _parse(request, SubagentResumeCommand)
-        try:
-            if command.results is not None:
-                result = await hitl.subagent_answer(
-                    session_id, command.agent_id, command.worker_session_id,
-                    command.worker_agent_id, command.reply_id, command.results,
-                )
-            else:
-                result = await hitl.subagent_resume(
-                    session_id, command.agent_id, command.worker_session_id,
-                    command.worker_agent_id, command.reply_id, command.decisions,
-                )
-        except OfficialClientError as exc:
-            raise _official_http(exc) from exc
-        return result.model_dump()
-```
-
-`SubagentResumeCommand` 定义在 `hitl/rules.py`（与 `ResumeCommand`/`AnswerCommand` 同文件）：`agent_id`、`worker_session_id`、`worker_agent_id`、`reply_id` 必填，`decisions` 与 `results` 二选一（`extra="forbid"`）。
-
-- [ ] **Step 5: 跑测试与 lint**
-
-Run: `cd uwork-client/backend && uv run pytest tests/hitl -q && cd ../.. && make kernel-lint`
-Expected: PASS
-
-- [ ] **Step 6: 汇报后提交**
-
-```bash
-git add uwork-client/backend/uwork_kernel/hitl/confirm.py uwork-client/backend/uwork_kernel/hitl/rules.py uwork-client/backend/uwork_kernel/api/chat.py uwork-client/backend/tests/hitl/test_chat_hitl.py
-git commit -m "feat(kernel): 子 Agent 人机回环回投端点"
-```
+**定向验证（已绿）**：`tests/hitl/test_subagent_reuse.py` 5 项——worker 身份 resume 读 worker 快照、按 worker reply 走云端 CAS 准入、以 worker 身份下发 `UserConfirmResultEvent`；未知 worker 调用卡拒绝；同一 reply 以 Leader 身份回投按 Leader 快照校验被拒（证明不会误用 Leader 会话）；worker 身份 answer 走同样校验与准入下发 `ExternalExecutionResultEvent`；既有 `POST /v1/chat/{worker_session}/resume` 路由直接可用。实测 5 passed。
 
 ### Task C5: 主进程附属订阅
 
-**Files:**
+**状态（2026-12-18）**：已完成（未提交，等待主控审核）。
+
+**Files（实际变更）:**
 - Create: `uwork-client/frontend/src/main/chat-attached-subscriptions.ts`
-- Modify: `uwork-client/frontend/src/main/chat.ts`（接 `chat_team_updated`、注入依赖、发 `chat:subagent-event`）
-- Modify: `uwork-client/frontend/src/preload/index.ts`（暴露 `onSubagentEvent`、`team`、`subagentResume`）
-- Test: `uwork-client/frontend/src/main/__tests__/chat-attached-subscriptions.test.ts`（新建）
+- Modify: `uwork-client/frontend/src/main/chat.ts`（焦点激活与 `CUSTOM:chat_team_updated` 读团队详情并 `sync`；顶替/显式 close/`cancelAll`/窗口销毁/焦点意外终止 `closeAll`；`chat:team` IPC；附属事件发 `chat:subagent-event`）
+- Modify: `uwork-client/frontend/src/preload/index.ts`（暴露 `chat.team` 与 `chat.onSubagentEvent`；不暴露 `subagentResume`——C4 复用 `chat.resume`/`chat.answer`）
+- Modify: `docs/design/software-design/client-infra.md`（§11.17.12 回写落地细节）、`docs/design/software-design/space-chat.md`（§8.17.6 子 Agent 过程流与 §8.18 建立与撤销）
+- Test: `uwork-client/frontend/src/main/__tests__/chat-attached-subscriptions.test.ts`（新建 11 项：含种子/游标/迟到种子/失败面）、`uwork-client/frontend/src/main/__tests__/chat-transport.test.ts`（新增接线 3 项并校准旧断言/桩）
 
-**Interfaces:**
-- Consumes: `kernelFetch`、`parseEventStream`（`./chat-stream`）、`normalizeStreamEvent`（`../shared/chat-events`）、`projectRendererEvent`（`./chat-event-projection`）
-- Produces: `createAttachedSubscriptions({ kernelFetch, send })` → `{ sync(team, leaderSessionId), closeAll() }`；`send` 把 `{ session_id, event }` 投到 `chat:subagent-event`
+**Interfaces（实施校准）:**
+- `createAttachedSubscriptions({ kernelFetch, send })` → `{ sync(team, leaderSessionId, owner), closeAll() }`；`owner` 为焦点 Leader 会话的焦点代际（焦点流 `stream_id`）；`send` 把信封 `{ leader_session_id, session_id, event }` 投到 `chat:subagent-event`；另导出 `parseTeamDetail(raw)` 做团队详情白名单投影。
+- `sync`：`team === null` 全量撤销；`owner` 变更先撤销旧代际全部订阅再建新代际；按成员 `session_id` 增删（Leader 会话本身不建）；每成员独立 `ProjectionState`，事件经 `parseEventStream` + `normalizeStreamEvent` + `projectRendererEvent` 同款白名单。
+- 成员种子与游标续订（2026-12-18 复审补）：官方成员流不带 `after` 只回放当前运行 replay log（checkpoint 后裁剪），已结束轮只在持久化消息；每成员建立先经 `kernelFetch` 读官方 `GET /sessions/{member}/messages?agent_id={member_agent}&limit=200`（官方经内核 ASGI 票据通道可达；按 `(user_id, agent_id, session_id)` 存储归属校验，`source='team'` worker 记录可过），`projectHistoryForRenderer` 投影后经同一 `chat:subagent-event` 通道先发种子信封 `CUSTOM:chat_subagent_history`（`messages`/`has_more`，只送最新一页、不自建分页循环），再以种子 `event_cursor` 为 `after` 开流（游标为空不带 `after`）。内核 `/v1/chat/{id}/snapshot` 因 `locate_session` 遍历的 `/agent/` 隐藏 `source='team'` worker agent 而对其 404，不作成员种子、不改内核快照端点。
+- 失败面：种子读取 fetch 异常/非 2xx/缺 `messages`/非法 JSON，或成员流 fetch 异常/非 2xx/无 body/意外结束（含成员流 `TRANSPORT_ERROR`）只向该成员发 `CUSTOM:chat_subagent_unavailable` 并移除条目，不抛错、不自动重连；下次 `team_updated` 或重新进入会话重建。
+- 迟到丢弃：`chat.ts` 团队详情读取按请求序号＋焦点代际双校验；模块内成员种子响应、成员流事件与迟到响应按条目身份＋`owner` 校验。
 
-- [ ] **Step 1: 写失败测试**
-
-```ts
-import { describe, expect, it, vi } from "vitest";
-import { createAttachedSubscriptions } from "../chat-attached-subscriptions";
-
-const streamOf = (frames: string[]): ReadableStream<Uint8Array> => {
-  const encoder = new TextEncoder();
-  return new ReadableStream({
-    start(controller) {
-      for (const frame of frames) controller.enqueue(encoder.encode(frame));
-      controller.close();
-    },
-  });
-};
-
-const team = {
-  id: "team-1",
-  leader: { agent_id: "a-leader", session_id: "s-leader", name: "工作台" },
-  members: [{ agent_id: "a-worker", session_id: "s-worker", name: "检索员", status: "running" }],
-};
-
-describe("附属订阅", () => {
-  it("按成员建立订阅并把事件按会话投出", async () => {
-    const sent: Array<{ session_id: string; event: { type: string } }> = [];
-    const kernelFetch = vi.fn(async () => new Response(streamOf([
-      'data: {"type":"TEXT_BLOCK_DELTA","reply_id":"r1","block_id":"b1","delta":"好"}\n\n',
-    ])));
-    const attached = createAttachedSubscriptions({ kernelFetch, send: (payload) => sent.push(payload) });
-    await attached.sync(team, "s-leader");
-    expect(kernelFetch).toHaveBeenCalledWith("/sessions/s-worker/stream?agent_id=a-worker", expect.anything());
-    await vi.waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0].session_id).toBe("s-worker");
-    expect(sent[0].event.type).toBe("TEXT_BLOCK_DELTA");
-    attached.closeAll();
-  });
-
-  it("全量撤销后上游连接被 abort", async () => {
-    const signals: AbortSignal[] = [];
-    const kernelFetch = vi.fn(async (_url: string, init?: { signal?: AbortSignal }) => {
-      if (init?.signal !== undefined) signals.push(init.signal);
-      return new Response(streamOf([]));
-    });
-    const attached = createAttachedSubscriptions({ kernelFetch, send: () => {} });
-    await attached.sync(team, "s-leader");
-    attached.closeAll();
-    expect(signals).toHaveLength(1);
-    expect(signals[0].aborted).toBe(true);
-  });
-});
-```
-
-- [ ] **Step 2: 跑测试确认失败**
-
-Run: `cd uwork-client/frontend && pnpm exec vitest run src/main/__tests__/chat-attached-subscriptions.test.ts`
-Expected: FAIL（模块不存在）
-
-- [ ] **Step 3: 实现模块**
-
-```ts
-import { parseEventStream } from "./chat-stream";
-import { normalizeStreamEvent } from "../shared/chat-events";
-import { createProjectionState, projectRendererEvent, type ProjectionState } from "./chat-event-projection";
-
-export interface TeamMember {
-  agent_id: string;
-  session_id: string;
-  name: string;
-  status: string;
-}
-
-export interface TeamDetail {
-  id: string;
-  leader: { agent_id: string; session_id: string; name: string };
-  members: TeamMember[];
-}
-
-interface AttachedEntry {
-  controller: AbortController;
-  projection: ProjectionState;
-}
-
-export function createAttachedSubscriptions(deps: {
-  kernelFetch: (url: string, init?: { signal?: AbortSignal }) => Promise<Response>;
-  send: (payload: { session_id: string; event: Record<string, unknown> }) => void;
-}): { sync: (team: TeamDetail | null, leaderSessionId: string) => Promise<void>; closeAll: () => void } {
-  const entries = new Map<string, AttachedEntry>();
-
-  const closeAll = (): void => {
-    for (const entry of entries.values()) entry.controller.abort();
-    entries.clear();
-  };
-
-  const open = async (member: TeamMember): Promise<void> => {
-    if (entries.has(member.session_id)) return;
-    const controller = new AbortController();
-    const projection = createProjectionState();
-    entries.set(member.session_id, { controller, projection });
-    const response = await deps.kernelFetch(
-      `/sessions/${encodeURIComponent(member.session_id)}/stream?agent_id=${encodeURIComponent(member.agent_id)}`,
-      { signal: controller.signal },
-    );
-    if (response.body === null) return;
-    // 流长驻：建立后后台消费，sync 只等连接建立，不等流结束。
-    void parseEventStream(response.body, {
-      onEvent: (frame) => {
-        const event = normalizeStreamEvent(frame);
-        if (event === null) return;
-        for (const safe of projectRendererEvent(event, projection)) {
-          deps.send({ session_id: member.session_id, event: safe as Record<string, unknown> });
-        }
-      },
-    });
-  };
-
-  const sync = async (team: TeamDetail | null, leaderSessionId: string): Promise<void> => {
-    if (team === null) {
-      closeAll();
-      return;
-    }
-    const wanted = new Set(team.members.map((member) => member.session_id));
-    for (const [sessionId, entry] of entries) {
-      if (!wanted.has(sessionId)) {
-        entry.controller.abort();
-        entries.delete(sessionId);
-      }
-    }
-    await Promise.all(team.members
-      .filter((member) => member.session_id !== leaderSessionId)
-      .map((member) => open(member).catch(() => {
-        entries.delete(member.session_id);
-      })));
-  };
-
-  return { sync, closeAll };
-}
-```
-
-- [ ] **Step 4: 接入 chat.ts 与 preload**
-
-`chat.ts`：在 `registerChatIpc` 内用既有 `kernelFetch` 构造实例；焦点会话的 `chat_team_updated` 事件到达时读团队详情并 `sync`；登出、窗口销毁、焦点切换时 `closeAll()`；附属事件经 `win.webContents.send("chat:subagent-event", payload)` 投出。
-
-`preload/index.ts` 的 `chat` 桥新增三个成员：
-
-```ts
-    team: (sessionId: string) => ipcRenderer.invoke("chat:team", sessionId),
-    subagentResume: (input: unknown) => ipcRenderer.invoke("chat:subagentResume", input),
-    onSubagentEvent: (listener: (payload: { session_id: string; event: Record<string, unknown> }) => void) => {
-      const handler = (_e: Electron.IpcRendererEvent, payload: { session_id: string; event: Record<string, unknown> }) => listener(payload);
-      ipcRenderer.on("chat:subagent-event", handler);
-      return () => ipcRenderer.removeListener("chat:subagent-event", handler);
-    },
-```
-
-`chat.ts` 新增两个 `ipcMain.handle`：`chat:team`（内核 `GET /v1/chat/{session_id}/team`）与 `chat:subagentResume`（内核 `POST /v1/chat/{session_id}/subagent-resume`）。
-
-- [ ] **Step 5: 跑测试与类型检查**
-
-Run: `cd uwork-client/frontend && pnpm exec vitest run src/main/__tests__/chat-attached-subscriptions.test.ts src/main/__tests__/chat-transport.test.ts && pnpm exec tsc --noEmit`
-Expected: PASS
-
-- [ ] **Step 6: 汇报后提交**
-
-```bash
-git add uwork-client/frontend/src/main/chat-attached-subscriptions.ts uwork-client/frontend/src/main/chat.ts uwork-client/frontend/src/preload/index.ts uwork-client/frontend/src/main/__tests__/chat-attached-subscriptions.test.ts
-git commit -m "feat(chat): 主进程附属订阅读取子 Agent 会话事件流"
-```
+**验证（已绿）**：`pnpm exec vitest run src/main/__tests__/chat-attached-subscriptions.test.ts src/main/__tests__/chat-transport.test.ts` → 32 passed（复审补种子/游标/迟到种子/失败 3 项后为 11＋21）；`pnpm typecheck` 退出 0。设计回写：§11.17.12 增补落地模块/所有权/IPC/失败面；§8.17.6 子 Agent 过程流改走 `chat:subagent-event`；§8.18 建立与撤销补焦点代际绑定与不可用语义。
 
 ### Task C6: 右栏「子 Agent」标签、过程区行与来源标注
 
-**Files:**
-- Modify: `uwork-client/frontend/src/renderer/src/components/attachmentPanelStore.tsx`（`subAgentOpen`、`activeKey` 支持 `"subagents"`、`openSubAgentTab`）
-- Modify: `uwork-client/frontend/src/renderer/src/components/WorkspacePanel.tsx`（顶层 tab 与面板挂载）
-- Create: `uwork-client/frontend/src/renderer/src/components/SubAgentPanel.tsx`
-- Modify: `uwork-client/frontend/src/renderer/src/pages/chat/blocks/stepRows.tsx`（子 Agent 行摘要）
-- Modify: `uwork-client/frontend/src/renderer/src/pages/chat/UWorkChatProvider.ts`（`source_subagent` 字段与三个新事件归并）
-- Modify: `uwork-client/frontend/src/renderer/src/pages/Chat.tsx`（带来源的卡走 `subagentResume`）
-- Test: `uwork-client/frontend/src/renderer/src/pages/chat/__tests__/subAgent.test.tsx`（新建）
+**Files（实际变更）:**
+- Modify: `uwork-client/frontend/src/main/chat-event-projection.ts`（AgentCreate 安全投影 `subagent {name, role, task}` 随工具摘要事件下发）
+- Modify: `uwork-client/frontend/src/main/chat-snapshot.ts`（快照/历史工具块同源携带 `subagent`）
+- Modify: `uwork-client/frontend/src/renderer/src/api.ts`（`UworkBridge.chat` 补 `team` / `onSubagentEvent` 类型）
+- Modify: `uwork-client/frontend/src/renderer/src/components/attachmentPanelStore.tsx`（`subAgentOpen`／`subAgentSelected`、`activeKey` 支持 `"subagents"`、`openSubAgentTab`/`selectSubAgent`/`setSubAgentOpen`、关闭与 reset 处理）
+- Modify: `uwork-client/frontend/src/renderer/src/components/WorkspacePanel.tsx`（「子 Agent」顶层 tab 与面板挂载，仅当前会话有团队时渲染）
+- Create: `uwork-client/frontend/src/renderer/src/components/SubAgentPanel.tsx`（`SubAgentPanel`/`SubAgentPanelView`：成员列表/切换、头部、任务原文引用块、成员过程流与汇报）
+- Modify: `uwork-client/frontend/src/renderer/src/pages/chat/blocks/stepRows.tsx`（`RowBlock` 子 Agent 字段）、`blocks/ProcessBlocks.tsx`（子 Agent 卡片行）、`blocks/Blocks.tsx`（`AssistantMessageView` 内嵌模式）
+- Create: `uwork-client/frontend/src/renderer/src/pages/chat/subAgentModel.ts`、`subAgentStore.ts`、`useSubAgentSync.ts`（展示模型、成员流状态、团队/附属订阅同步）
+- Modify: `uwork-client/frontend/src/renderer/src/pages/chat/UWorkChatProvider.ts`（`source_subagent`/`subagent` 字段、独立子 Agent 待决集合与清除事件归并）
+- Modify: `uwork-client/frontend/src/renderer/src/pages/chat/useActiveChat.ts`（`subagentHitl` 暴露、`teamRevision`、快照/编辑保留待决集合）、`fromHistory.ts`（工具块 `subagent` 透传）
+- Modify: `uwork-client/frontend/src/renderer/src/pages/Chat.tsx`（子 Agent 待决卡槽合并、worker 身份 resume/answer、失败回退、`useSubAgentSync`）
+- Modify: `uwork-client/frontend/src/renderer/src/pages/chat/PermissionCard.tsx`、`AskUserCard.tsx`（来源标注，主会话与子 Agent 同形制）、`pages/chat.css`（卡片行/面板/来源标注/窄窗约束）
+- Modify: `uwork-client/frontend/preview/main.tsx`（团队会话种子、成员历史/实时事件、不可用成员、子 Agent 权限卡）
+- Test: `uwork-client/frontend/src/renderer/src/pages/chat/__tests__/subAgent.test.tsx`（新建 14 项）、`src/main/__tests__/chat-event-projection.test.ts`、`src/main/__tests__/chat-snapshot.test.ts`（AgentCreate 安全投影用例）
 
 **Interfaces:**
-- Consumes: `chat.team`（成员 `agent_id/session_id/name/status`，Task C3）、`chat.onSubagentEvent`（Task C5）、`chat.subagentResume`（Task C5）；`CUSTOM:chat_permission_request` / `CUSTOM:chat_awaiting_external` 的 `subagent` 字段（Task C2）
-- Produces: `SubAgentPanel`（成员列表＋按会话分桶的过程流）；`PermissionBlock.source_subagent` / `AskBlock.source_subagent`；子 Agent 行摘要「名称 · 角色 · 状态」
-- 成员 `role` 取创建该成员的 `AgentCreate` 行的 `subagent_type`（缺省按 `GeneralPurpose`）；`status` 取 `chat.team` 返回的官方会话状态
+- Consumes: `chat.team`（成员 `agent_id/session_id/name/status`，Task C3）、`chat.onSubagentEvent`（信封 `{leader_session_id, session_id, event}`，Task C5；成员过程以种子信封 `CUSTOM:chat_subagent_history` 初始化、后续实时事件增量归并，渲染层不调用 `chat.snapshot` 读成员会话）、既有 `chat.resume`/`chat.answer`（以 worker 身份回投，Task C4）；`CUSTOM:chat_permission_request` / `CUSTOM:chat_awaiting_external` 的 `subagent` 字段（Task C2）
+- Produces: 过程区子 Agent 卡片行（`SubAgentStepCard`，点击打开右栏并选中成员）；`SubAgentPanel`/`SubAgentPanelView`（成员列表＋详情＋按会话分桶的过程流）；`PermissionBlock.source_subagent` / `AskBlock.source_subagent`；`ChatStreamState.subagentHitl` 独立待决集合；`ToolBlock.subagent` 安全投影（`name/role/task`）
+- 成员 `role` 取创建该成员的 `AgentCreate` 行的 `subagent_type`（缺省/default 归一 `GeneralPurpose`；展示标签 `Explore`＝只读调研、`GeneralPurpose`＝通用，未知类型原样显示）；`status` 只由 AgentCreate 工具终态、`chat.team` 成员官方状态与成员流消息 lifecycle 推导，无耗时数据不显示耗时
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```tsx
 import { render, screen } from "@testing-library/react";
@@ -1925,14 +1646,14 @@ describe("子 Agent 面板与过程区行", () => {
 });
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `cd uwork-client/frontend && pnpm exec vitest run src/renderer/src/pages/chat/__tests__/subAgent.test.tsx`
 Expected: FAIL（组件与摘要口径不存在）
 
-- [ ] **Step 3: 过程区行摘要**
+- [x] **Step 3: 过程区行摘要**
 
-`stepRows.tsx` 工具分支：摘要去掉「标题 · 」前缀后，若标题为「子 Agent」则只保留「名称 · 角色 · 状态」部分（主进程摘要已按 `INPUT_BODY_HINTS` 取 `prompt`，需在 Task C2 的 `summarizeToolInput` 之前补一条：名称与角色优先）。具体做法：`summarizeToolInput` 对 `AgentCreate` 改为优先取 `name` 与 `subagent_type`：
+`stepRows.tsx` 工具分支：摘要去掉「标题 · 」前缀后，若标题为「子 Agent」则只保留「名称 · 角色 · 状态」部分（主进程 `summarizeToolInput` 对 `AgentCreate` 已随 Task C2 落地为只取 `name`/`subagent_type`，本任务只做渲染层前缀剥离与行展示；下方旧骨架仅保留计划历史）：
 
 ```ts
   if (name === "AgentCreate") {
@@ -1944,7 +1665,7 @@ Expected: FAIL（组件与摘要口径不存在）
 
 （该改动落在 `chat-event-projection.ts`，随本任务一并提交。）
 
-- [ ] **Step 4: 面板与标签**
+- [x] **Step 4: 面板与标签**
 
 `SubAgentPanel.tsx`：
 
@@ -1983,18 +1704,25 @@ export function SubAgentPanel({ members }: { members: SubAgentMemberView[] }) {
 
 `attachmentPanelStore.tsx`：新增 `subAgentOpen: boolean`（缺省 `false`）、`openSubAgentTab: () => void`，`activateTab`/`closeTab` 接受 `"subagents"`；`WorkspacePanel.tsx` 在顶层 tab 栏渲染「子 Agent」tab（有团队时），面板体渲染 `<SubAgentPanel />`；tab 不进「+」菜单。
 
-- [ ] **Step 5: 卡片来源标注与回投路由**
+- [x] **Step 5: 卡片来源标注与回投路由**
 
 `UWorkChatProvider.ts`：`PermissionBlock`/`AskBlock` 增可选 `source_subagent?: { session_id: string; agent_id: string; agent_name: string }`；`CUSTOM:chat_permission_request` 与 `CUSTOM:chat_awaiting_external` 分支在 `event.subagent` 形状合法时写入该字段；新增 `CUSTOM:chat_subagent_hitl_cleared` 分支，按 `worker_session_id + reply_id` 移除对应待决块。
 
-`Chat.tsx`：`resume`/`answer` 调用前判断块是否带 `source_subagent`，带则改调 `chat.subagentResume({ agent_id, worker_session_id, worker_agent_id, reply_id, decisions | results })`；卡片标题旁显示来源子 Agent 名称。
+`Chat.tsx`：`resume`/`answer` 调用前判断块是否带 `source_subagent`，带则以 `source_subagent.session_id`/`agent_id` 与 worker `reply_id` 调用既有 `chat.resume({ session_id, agent_id, reply_id, decisions })` 或 `chat.answer({ session_id, agent_id, reply_id, results })`（内核按 worker 会话校验快照与准入，官方 `/chat/` 落 worker 会话；无新端点）；卡片标题旁显示来源子 Agent 名称。
 
-- [ ] **Step 6: 跑测试与类型检查**
+- [x] **Step 6: 跑测试与类型检查**
 
 Run: `cd uwork-client/frontend && pnpm exec vitest run src/renderer/src/pages/chat/__tests__/subAgent.test.tsx src/renderer/src/pages/chat/__tests__/permission.test.tsx src/renderer/src/pages/chat/__tests__/askuser.test.tsx && pnpm exec tsc --noEmit`
 Expected: PASS
 
-- [ ] **Step 7: 汇报后提交**
+**实施校准（2026-12-18）**：
+- 主进程补充：`AgentCreate` 任务原文无法在渲染层从既有摘要获得，故在 `chat-event-projection.ts` 增 `agentCreateInfoOf`（只取 `name`/`subagent_type`/`prompt`，缺省/default 归一 GeneralPurpose，缺成员名返回 null 回落普通工具行）随 `chat_tool_summary` 下发 `subagent`，`chat-snapshot.ts` 工具块同源携带；`summarizeToolInput` 维持不取 prompt；`subagent` 仅用于右栏任务引用块，其余原始参数不外发。
+- 过程区：`AgentCreate` 改渲染为紧凑可点击卡片行（`SubAgentStepCard`，名称＋角色标签＋真实状态＋共享细箭头），非普通工具行；卡片按同名成员匹配，点击打开右栏并选中成员，匹配不到打开 tab 并提示未找到；`rowOf` 既有摘要口径保持兼容；分组成员计数仍按工具步骤统计。
+- 右栏：`attachmentPanelStore` 增 `subAgentOpen`/`subAgentSelected`/`setSubAgentOpen`/`openSubAgentTab`/`selectSubAgent`，`"subagents"` 纳入顶层 tab 顺序与关闭回邻位、`resetDock` 清空；`WorkspacePanel` 仅在当前会话有团队时渲染 tab/面板且激活时挂载 `SubAgentPanel`；无「+」菜单入口。成员数据由 `subAgentStore`（外部 store，无第二 Provider）承载：`useSubAgentSync` 跟随会话读取 `chat.team`、订阅 `chat.onSubagentEvent`（按 `leader_session_id` 过滤）、随 Leader 消息同步 `AgentCreate` 元数据、切会话/卸载/退出清空；`teamRevision` 由 `useActiveChat` 在 `CUSTOM:chat_team_updated` 递增驱动重读。成员流种子用 `fromHistory` 初始化、实时事件用 `applyStreamEnvelope` 增量归并（同一消息模型）；面板以 `AssistantMessageView embedded` 复用过程组与 markdown 渲染，任务原文块 160px 限高内滚；不可用显示「子 Agent 详情暂不可用」；角色展示中文标签登记于 client-ui §5。
+- 人机回环：`ChatStreamState` 增独立 `subagentHitl`（权限/问答待决卡），带合法 `subagent` 来源的 `CUSTOM:chat_permission_request`/`CUSTOM:chat_awaiting_external` 只入该集合（不按 worker reply_id 收养进 Leader 消息），`CUSTOM:chat_subagent_hitl_cleared` 按 `worker_session_id + reply_id` 清除，非法来源形状丢弃；`Chat.tsx` 把子 Agent 卡并入发送框上方既有卡槽，`PermissionCard`/`AskUserCard` 仅增来源名称标注，子 Agent 问答按 worker 会话分组一次一题；决定以 worker 身份调既有 `chat.resume`/`chat.answer`，沿用 `resumeOutcomeOf`/`answerOutcomeOf` 分支与失败回退，准入重试复用同一组决定并保留 worker 目标；纯子 Agent 权限卡不渲染「打断」；`useActiveChat` 快照/编辑提交保留待决集合，切会话由 `emptyStreamState` 清空（断线重连由官方投影器重放）。
+- 实施验证：`pnpm exec vitest run src/renderer/src/pages/chat/__tests__/subAgent.test.tsx` 14 passed；主进程投影/快照新增用例后定向 70 passed；`pnpm exec vitest run` 全量 155 files／1349 tests passed；`pnpm exec tsc --noEmit` 退出 0；预览（`vite --config preview/vite.config.ts --port 5298`）走查卡片行、tab/成员切换、任务块限高内滚、种子+实时归并、不可用态、子 Agent 权限卡来源标注与回投清除、明/暗主题与 720/560 窄窗无横向溢出；窄窗（<660）补停靠区宽度让步样式。未提交。
+
+- [ ] **Step 7: 汇报后提交**（本轮未提交，等待主控审核与用户视觉确认）
 
 ```bash
 git add uwork-client/frontend/src/renderer/src/components/SubAgentPanel.tsx uwork-client/frontend/src/renderer/src/components/attachmentPanelStore.tsx uwork-client/frontend/src/renderer/src/components/WorkspacePanel.tsx uwork-client/frontend/src/renderer/src/pages/chat/blocks/stepRows.tsx uwork-client/frontend/src/renderer/src/pages/chat/UWorkChatProvider.ts uwork-client/frontend/src/renderer/src/pages/Chat.tsx uwork-client/frontend/src/main/chat-event-projection.ts uwork-client/frontend/src/renderer/src/pages/chat/__tests__/subAgent.test.tsx
@@ -2020,7 +1748,7 @@ git commit -m "feat(chat): 右栏子 Agent 标签与来源标注回投"
 
 - 阶段 0 未通过时阶段 C 全部任务暂停；修复范围另立计划。
 - 附属订阅与焦点订阅的边界由 §11.17.12 约束，实现不得触碰 `activeGlobal`、attach 缓冲与重连语义。
-- 子 Agent 回投的权威状态在 worker 会话；Leader 会话只作投递入口，官方路由负责转发。
+- 子 Agent 回投的权威状态在 worker 会话：渲染层以 worker 身份复用既有 `resume`/`answer`，官方 `/chat/` resume 分支找不到 Leader 侧投影即落请求会话本身（§8.18 人机回环）。
 - 内核 `locate_session` 为跨 agent 全量列举，成本随会话数增长；本计划不新增调用路径（团队详情与清单复用既有快照读取）。
 - **B-1 容量占用与封账竞态（已修复并端到端复验，2026-12-15；终审补漏洞 2026-12-17）**：恢复扫描与本进程在途轮竞争准入，造成云端已建批次而本地已拒绝；outbox 又把同会话后轮占锁当作前轮未结束。修复为在途轮由执行者登记、恢复不得接管；容量等待检查本地终态；后轮已开始时前轮可封账。第六轮复验两个成员与 Leader 完整收尾，5 个云端批次均 closed/terminal、running 占用与 outbox pending 均为 0；短暂容量等待后同轮继续，无失败回流。终审补：删除容量等待直接 close；accepted 回执（含恢复补预检）遇本地已收口或条件写因新收口失败统一经 coordinator 标 batch yes 并入 outbox 由 worker 退避投递/ack；睡眠期间本地终态不再预检；恢复所有异步读取后按在途+local_version 复核、条件写 CAS。本次补丁实跑：pytest tests/turn tests/space 231 passed（recovery 65 passed）、make kernel-lint 退出 0、护栏分项退出 0（make guardrails 仅既有基线 doc-links 断链退出 2）、auth 定向 27 passed、client-check 149 files/1256 tests。
 - **B-2 内核令牌过期（已修复并运行时复验，2026-12-15；终审补漏洞 2026-12-17）**：主进程原先只按需触发续期，内核自行执行时令牌无人更新。修复为主进程到期前 60 秒复用单飞刷新并推送内核，退出与切账号回收定时器。16:55:10 初始推送、17:09:07 主动推送均 HTTP 200；17:05 起观察窗口内 401 为 0。终审补：主动任务异常显式告警退避重试不 unhandled；推送后复核 generation/账号才重排定时器；落盘抛错按 memory_only 保留真新 refresh_token 于内存，不重放旧令牌。同批 auth 所有权/单飞/持久提交收口（2026-12-17 终审补）：单一账号＋epoch 所有权贯穿续期单飞/推送/定时器，单飞覆盖读源→旋转→落盘→推送；持久 save/clear 有序提交边界＋唯一临时文件，失效写不重建凭据/不覆盖新登录，stale 401 不 clearSession 误删；登录/续期/恢复重试共用当前内存 refresh 来源（冷启动无内存才读密文盘）。退出单飞/清理收口（2026-12-17 终审补）：logout 捕获自身生命周期身份，旧 logout 在 owner 为空/restore 读盘/clear 挂起/remote 等待期间不作用于新登录 B（不清盘/内存、不重启、不返回 logged_out:true），同会话重复退出共享、新会话退出独立且旧 finally 不清新 flight。实跑：auth 定向 vitest 44 passed、logout/identity 相关 18 passed、pnpm typecheck 退出 0、client-check 149 files/1264 tests 退出 0（上一轮）、make kernel-lint 退出 0。

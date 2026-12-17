@@ -10,6 +10,11 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from agentscope.app.message_bus import MessageBusKeys
+from agentscope.app.workspace_manager import LocalWorkspaceManager
+
+from uwork_kernel.space.execution_root import ExecutionWorkspaceManager
+
 
 def build_workspace_id_of(
     storage: Any,
@@ -28,3 +33,29 @@ def build_workspace_id_of(
         return workspace_id
 
     return workspace_id_of
+
+
+def build_workspace_manager(
+    *,
+    basedir: str,
+    spaces_manager: Any | None,
+    message_bus: Any,
+    skill_store: Any,
+    default_mcps: Any,
+) -> Any:
+    """账号运行时按官方工作区实例解析执行根；引导运行时回落官方本地管理器。"""
+    if spaces_manager is not None:
+        return ExecutionWorkspaceManager(
+            basedir,
+            resolve_execution_root=lambda workspace_id: (
+                None
+                if (root := spaces_manager.resolve_execution_root(workspace_id)) is None
+                else str(root)
+            ),
+            run_active=lambda session_id: message_bus.is_locked(
+                MessageBusKeys.session_lock(session_id)
+            ),
+            skills=skill_store,
+            default_mcps=default_mcps,
+        )
+    return LocalWorkspaceManager(basedir=basedir, default_mcps=default_mcps)

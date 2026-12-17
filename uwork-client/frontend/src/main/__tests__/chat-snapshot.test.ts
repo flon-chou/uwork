@@ -352,3 +352,41 @@ describe("AskUser ask 块投影（五轮反馈）", () => {
     expect(safe.messages![0].blocks[0].type).toBe("tool");
   });
 });
+
+describe("AgentCreate 子 Agent 任务原文投影（US-CLI-100）", () => {
+  it("tool 块携带 subagent（name/role/task），默认角色归一，其余输入键不外发", () => {
+    const task = "请检索全部会议纪要与通知原文，并给出出处与结论。";
+    const safe = projectSnapshotForRenderer({
+      ...RAW_SNAPSHOT,
+      messages: [{
+        id: "m-agent", role: "assistant",
+        content: [{
+          type: "tool_call", id: "t-agent", name: "AgentCreate", state: "finished",
+          input: JSON.stringify({
+            name: "检索员", description: "负责检索", subagent_type: "Explore", prompt: task,
+          }),
+        }],
+      }],
+    });
+    const block = safe.messages![0].blocks[0];
+    expect(block).toMatchObject({
+      type: "tool", title: "子 Agent", summary: "子 Agent · 检索员 · Explore",
+      subagent: { name: "检索员", role: "Explore", task },
+    });
+    expect(JSON.stringify(block)).not.toContain("负责检索");
+
+    const defaults = projectSnapshotForRenderer({
+      ...RAW_SNAPSHOT,
+      messages: [{
+        id: "m-agent", role: "assistant",
+        content: [{
+          type: "tool_call", id: "t-agent2", name: "AgentCreate", state: "finished",
+          input: JSON.stringify({ name: "汇总员", prompt: "汇总" }),
+        }],
+      }],
+    });
+    expect(defaults.messages![0].blocks[0]).toMatchObject({
+      subagent: { name: "汇总员", role: "GeneralPurpose", task: "汇总" },
+    });
+  });
+});

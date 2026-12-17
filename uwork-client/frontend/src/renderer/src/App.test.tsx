@@ -140,6 +140,8 @@ const uworkStub: Window["uwork"] = {
     getDispatch: () => ok({ status: "accepted" }),
     attachReady: () => Promise.resolve({ ok: true, count: 0 }),
     onStream: () => () => {},
+    team: () => Promise.resolve({ status: 200, body: { team: null } }),
+    onSubagentEvent: () => () => {},
     startSessionStatus: () => Promise.resolve({ ok: true }),
     stopSessionStatus: () => Promise.resolve({ ok: true }),
     onSessionStatus: () => () => {},

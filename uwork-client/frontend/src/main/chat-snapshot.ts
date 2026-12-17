@@ -17,6 +17,7 @@ import { safeChecklistItems, type ChecklistItem } from "../shared/chat-checklist
 import { projectMonitorRound, projectMonitorRounds, projectReference } from "./chat-monitor-projection";
 import { safeAskAnswers } from "./ask-answers";
 import {
+  agentCreateInfoOf,
   askQuestionsOf,
   maskedToolInputSummary,
   requestDigestOf,
@@ -240,6 +241,8 @@ function toolBlockOf(
     summary: summarizeToolInput(name, typeof call.input === "string" ? call.input : ""),
     state: callStateOf(call.state),
   };
+  const subagent = agentCreateInfoOf(name, typeof call.input === "string" ? call.input : "");
+  if (subagent !== null) block.subagent = subagent;
   if (result !== null) {
     // 结果状态＋正文（零字节截断；历史展开与活流同一展示口径）
     block.state = typeof result.state === "string" ? result.state : block.state;

@@ -1970,3 +1970,266 @@ button.uw-step-row:hover {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
+
+/* 子 Agent 人机回环来源标注（阶段 C6）：与主会话卡片同形制，仅标注来源子 Agent 名称 */
+.uw-hitl-source {
+  flex: none;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+  font-weight: 400;
+}
+.uw-permission-item-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--uw-space-2);
+  min-width: 0;
+}
+
+/* 子 Agent 过程区卡片行（阶段 C6）：紧凑描边可点击卡，名称＋角色＋真实状态＋共享细箭头 */
+.uw-subagent-row {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: var(--uw-space-2) var(--uw-space-3);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-container);
+  color: var(--uw-text-primary);
+  font: inherit;
+  font-size: var(--uw-text-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--uw-t-fast) var(--uw-ease), border-color var(--uw-t-fast) var(--uw-ease);
+}
+.uw-subagent-row:hover {
+  background: var(--uw-hover-bg);
+  border-color: var(--uw-border-default);
+}
+.uw-subagent-row:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--uw-action-ring);
+}
+.uw-subagent-row-name {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--uw-text-primary);
+}
+.uw-subagent-row-role {
+  flex: none;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+.uw-subagent-row-state {
+  flex: none;
+  margin-left: auto;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+  white-space: nowrap;
+}
+.uw-subagent-row-chevron {
+  flex: none;
+  color: var(--uw-text-quaternary);
+}
+.uw-subagent-status-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--uw-radius-pill);
+  background: var(--uw-text-tertiary);
+}
+.uw-subagent-status-dot.is-running { background: var(--uw-action-primary); }
+.uw-subagent-status-dot.is-success { background: var(--uw-status-success-icon); }
+.uw-subagent-status-dot.is-error { background: var(--uw-status-error-icon); }
+.uw-subagent-status-dot.is-warning { background: var(--uw-status-warning-icon); }
+.uw-subagent-status-dot.is-muted { background: var(--uw-text-tertiary); }
+
+/* 右栏「子 Agent」面板（阶段 C6）：成员列表/切换＋详情（头部、任务原文引用块、过程流与汇报） */
+.uw-subagent-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--uw-space-3);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--uw-space-4);
+  overflow-y: auto;
+  scrollbar-width: none;
+  background: var(--uw-bg-container);
+  color: var(--uw-text-primary);
+  font-size: var(--uw-text-sm);
+}
+.uw-subagent-panel::-webkit-scrollbar {
+  display: none;
+}
+.uw-subagent-empty,
+.uw-subagent-notice,
+.uw-subagent-pending,
+.uw-subagent-unavailable {
+  padding: var(--uw-space-3);
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-subtle);
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-sm);
+  overflow-wrap: anywhere;
+}
+.uw-subagent-notice {
+  color: var(--uw-status-warning-text);
+}
+.uw-subagent-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  min-width: 0;
+}
+.uw-subagent-member {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+  padding: var(--uw-space-2) var(--uw-space-3);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-container);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.uw-subagent-member:hover {
+  background: var(--uw-hover-bg);
+  border-color: var(--uw-border-default);
+}
+.uw-subagent-member:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--uw-action-ring);
+}
+.uw-subagent-member.is-selected {
+  border-color: var(--uw-border-default);
+  background: var(--uw-selected-bg);
+}
+.uw-subagent-member-top {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  min-width: 0;
+}
+.uw-subagent-member-name {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--uw-text-primary);
+}
+.uw-subagent-role {
+  flex: none;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+.uw-subagent-status {
+  flex: none;
+  margin-left: auto;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+  white-space: nowrap;
+}
+.uw-subagent-member-report {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+.uw-subagent-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-3);
+  min-width: 0;
+}
+.uw-subagent-detail-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--uw-space-2);
+  min-width: 0;
+}
+.uw-subagent-detail-name {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--uw-text-primary);
+  font-size: var(--uw-text-md);
+  font-weight: 600;
+}
+.uw-subagent-task {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-1);
+  min-width: 0;
+}
+.uw-subagent-task-label {
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+.uw-subagent-task-body {
+  max-height: 160px;
+  margin: 0;
+  padding: var(--uw-space-2) var(--uw-space-3);
+  overflow-y: auto;
+  scrollbar-width: none;
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-subtle);
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.uw-subagent-task-body::-webkit-scrollbar {
+  display: none;
+}
+.uw-subagent-flow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-3);
+  min-width: 0;
+}
+.uw-subagent-message {
+  max-width: 100%;
+  min-width: 0;
+}
+.uw-subagent-message .uw-chat-assistant-blocks {
+  min-width: 0;
+}
+
+/* 窄窗（<660）：侧栏保留时停靠区不越过视口右缘（内容区最小宽 520 约束在窄窗让步，
+   保持单列可读、无横向溢出；仅非全屏态） */
+@media (max-width: 660px) {
+  .uw-dock-surface:not(.is-fullscreen) {
+    min-width: 0;
+    max-width: calc(100vw - 232px - var(--uw-space-2));
+  }
+  .uw-doc-tabbar {
+    padding: 0 var(--uw-space-1);
+    gap: var(--uw-space-1);
+  }
+  .uw-doc-tab {
+    padding: 0 var(--uw-space-2);
+  }
+  .uw-doc-tab-icon {
+    display: none;
+  }
+}

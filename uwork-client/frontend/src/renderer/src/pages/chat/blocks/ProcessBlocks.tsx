@@ -17,6 +17,9 @@ import type { ChatRound, RoundStep, RoundStepKind, ThinkingBlock } from "../UWor
 import { rowOf, stepFailed, stepSettled } from "./stepRows";
 import type { AskReceiptItem, ProcessRow, RowBlock } from "./stepRows";
 import { IconChevronDown, IconChevronRight } from "../../../components/ui/ChevronIcon";
+import { useAttachmentPanel } from "../../../components/attachmentPanelStore";
+import { setSubAgentMissingName, useSubAgentState } from "../subAgentStore";
+import { subAgentInfoOfBlock, subAgentRoleLabel, subAgentStatusOf } from "../subAgentModel";
 
 /** 终态耗时文案（六轮反馈：秒级「N秒」/「M分S秒」；净执行口径不变）。 */
 export function durationTextOf(totalMs: number): string {
@@ -66,19 +69,21 @@ export interface TurnHeaderProps {
   hasProcess: boolean;
   open: boolean;
   onToggle: () => void;
-  /** 净执行时长（轮读权威值；状态行只在终态在位）。 */
+  /** 净执行时长（轮读权威值；状态行只在终态在位；无数据不展示耗时）。 */
   workedMs?: number;
 }
 
 /** 回合头：头像＋名称行常显；链级头仅终态在位（dot＋状态·耗时＋共享细箭头）。 */
 export function TurnHeader({
-  lifecycle, running, hasProcess, open, onToggle, workedMs = 0,
+  lifecycle, running, hasProcess, open, onToggle, workedMs,
 }: TurnHeaderProps) {
   const status = chainStatusOf(lifecycle);
   const body = (
     <>
       <span className={`uw-chat-turn-dot is-${status.tone}`} aria-hidden="true" />
-      <span className="uw-chat-turn-status-text">{status.label} · 耗时 {durationTextOf(workedMs)}</span>
+      <span className="uw-chat-turn-status-text">
+        {status.label}{workedMs !== undefined ? ` · 耗时 ${durationTextOf(workedMs)}` : ""}
+      </span>
       {hasProcess && (
         <span className={`uw-chat-turn-toggle${open ? "" : " is-hidden"}`}>
           {open ? <IconChevronDown className="uw-step-chevron" /> : <IconChevronRight className="uw-step-chevron" />}
@@ -189,6 +194,49 @@ function StepRow({ kind, row, expanded, onToggle, details }: {
         <div className="uw-step-row is-static">{head}</div>
       )}
       {hasDetail && expanded && (details ?? <StepDetail texts={row.detail} />)}
+    </div>
+  );
+}
+
+/** 子 Agent 过程行卡片（AgentCreate）：名称＋角色＋真实状态＋共享细箭头；点击打开右栏并选中成员。 */
+function SubAgentStepCard({ block, settled }: { block: RowBlock; settled: boolean }) {
+  const info = subAgentInfoOfBlock(block);
+  const { openSubAgentTab } = useAttachmentPanel();
+  const subAgents = useSubAgentState();
+  if (info === null) return null;
+  const member = subAgents.team?.members.find((item) => item.name === info.name);
+  const stream = member !== undefined ? subAgents.streams[member.session_id] : undefined;
+  const status = subAgentStatusOf({
+    toolState: typeof block.state === "string" ? block.state : "",
+    ...(member !== undefined ? { memberStatus: member.status } : {}),
+    ...(stream !== undefined ? { messages: stream.chat.messages } : {}),
+    settled,
+  });
+  const roleLabel = subAgentRoleLabel(info.role);
+  const displayName = info.name !== "" ? info.name : "子 Agent";
+  const handleOpen = (): void => {
+    if (member !== undefined) {
+      setSubAgentMissingName(null);
+      openSubAgentTab(member.session_id);
+      return;
+    }
+    setSubAgentMissingName(info.name);
+    openSubAgentTab(null);
+  };
+  return (
+    <div className="uw-step-item" data-kind="subagent">
+      <button
+        type="button"
+        className="uw-subagent-row"
+        aria-label={`查看子 Agent ${displayName} 详情，${roleLabel}，${status.label}`}
+        onClick={handleOpen}
+      >
+        <span className={`uw-subagent-status-dot is-${status.tone}`} aria-hidden="true" />
+        <span className="uw-subagent-row-name">{displayName}</span>
+        <span className="uw-subagent-row-role">{roleLabel}</span>
+        <span className="uw-subagent-row-state">{status.label}</span>
+        <IconChevronRight className="uw-subagent-row-chevron" />
+      </button>
     </div>
   );
 }
@@ -326,6 +374,9 @@ export function ProcessGroup({
   const renderRows = (): ReactNode[] => rows.map((row) => {
     const step = stepOfRow(row);
     if (step === null) return null;
+    if (step.kind === "tool" && subAgentInfoOfBlock(step.block) !== null) {
+      return <SubAgentStepCard key={row.key} block={step.block} settled={settled} />;
+    }
     return (
       <StepRow key={row.key} kind={step.kind} row={rowOf(step, settled, waiting)}
         expanded={isExpanded(row.key)} onToggle={() => toggleRow(row.key)} />

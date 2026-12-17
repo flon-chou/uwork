@@ -54,6 +54,11 @@ const TOOL_TITLES: Record<string, string> = {
   Grep: "搜索内容",
   Glob: "查找文件",
   read_attachment: "读取附件",
+  AgentCreate: "子 Agent",
+  AgentInvite: "邀请成员",
+  TeamCreate: "组建团队",
+  TeamSay: "团队消息",
+  TeamDelete: "解散团队",
 };
 
 export function toolTitle(name: string): string {
@@ -125,6 +130,13 @@ export function summarizeToolInput(name: string, rawInput: string): string {
       return `${title}（结构化参数）`;
     }
     const record = parsed as Record<string, unknown>;
+    if (name === "AgentCreate") {
+      // 任务原文只进展开详情；行摘要只给成员名与角色，不取 prompt 正文
+      const memberName = typeof record.name === "string" ? record.name.trim() : "";
+      const role = typeof record.subagent_type === "string" ? record.subagent_type.trim() : "";
+      const parts = [memberName, role].filter((part) => part !== "");
+      return parts.length === 0 ? title : `${title} · ${parts.join(" · ")}`;
+    }
     for (const key of [...INPUT_KEY_HINTS, ...INPUT_BODY_HINTS]) {
       const value = record[key];
       if (typeof value === "string" && value.trim() !== "") {
@@ -135,6 +147,34 @@ export function summarizeToolInput(name: string, rawInput: string): string {
     return keys.length === 0 ? `${title}（无参数）` : `${title}（参数 ${keys.length} 项）`;
   } catch {
     return `${title} · ${compactLine(rawInput)}`;
+  }
+}
+
+/** 子 Agent 创建行的安全投影（任务原文供右栏引用块展示；不含其余原始输入）。 */
+export interface AgentCreateInfo {
+  name: string;
+  role: string;
+  task: string;
+}
+
+/** AgentCreate 输入白名单投影：只取 name / subagent_type / prompt；未知类型原样保留，
+ * 缺省或 default 归一为 GeneralPurpose；缺成员名返回 null（回落普通工具行）。 */
+export function agentCreateInfoOf(name: string, rawInput: string): AgentCreateInfo | null {
+  if (name !== "AgentCreate" || rawInput.trim() === "") return null;
+  try {
+    const parsed = JSON.parse(rawInput) as Record<string, unknown>;
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const memberName = typeof parsed.name === "string" ? parsed.name.trim() : "";
+    if (memberName === "") return null;
+    const rawRole = typeof parsed.subagent_type === "string" ? parsed.subagent_type.trim() : "";
+    const role = rawRole === "" || rawRole === "default" ? "GeneralPurpose" : rawRole;
+    return {
+      name: memberName,
+      role,
+      task: typeof parsed.prompt === "string" ? parsed.prompt : "",
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -304,6 +344,69 @@ export function askQuestionsOf(rawInput: string): Array<{
   }
 }
 
+/** 子 Agent 人机回环卡片的来源标注（session_id/agent_id/agent_name）。 */
+interface SubagentOrigin {
+  session_id: string;
+  agent_id: string;
+  agent_name: string;
+}
+
+/** 权限请求卡片白名单投影（主会话与子 Agent 镜像共用）。 */
+function permissionRequestEvents(
+  replyId: string,
+  calls: unknown[],
+  state: ProjectionState | null,
+  subagent?: SubagentOrigin,
+): StreamEvent[] {
+  const events: StreamEvent[] = [];
+  for (const item of calls) {
+    const call = toolCallOf(item);
+    if (call === null) continue;
+    const digest = requestDigestOf(call.input);
+    if (state !== null && replyId !== "") {
+      state.toolInputs.set(call.id, { name: call.name, input: call.input });
+    }
+    events.push(customEvent("chat_permission_request", {
+      reply_id: replyId,
+      tool_call_id: call.id,
+      permission_request_id: permissionRequestId(replyId, call.id, digest),
+      title: toolTitle(call.name),
+      // 红线：权限卡摘要维持脱敏（不得用执行链的截断披露）
+      summary: maskedToolInputSummary(call.name, call.input),
+      risk: toolRisk(call.name),
+      scope: toolScope(call.name),
+      request_digest: digest,
+      // 官方 ToolCallState.asking 归一为 renderer 的 pending（与快照投影同口径；
+      // 原样透传会让权限卡状态过滤永不命中，live 路径卡片不显示）
+      state: "pending",
+      ...(subagent !== undefined ? { subagent } : {}),
+      // 「总是允许」规则通道：建议规则安全子集随卡下发；无规则不产字段（卡面维持两键）
+      ...(call.suggestedRules.length > 0 ? { suggested_rules: call.suggestedRules } : {}),
+    }));
+  }
+  return events;
+}
+
+/** 外部执行/问答卡片白名单投影（主会话与子 Agent 镜像共用）。 */
+function awaitingExternalEvents(
+  replyId: string,
+  calls: unknown[],
+  subagent?: SubagentOrigin,
+): StreamEvent[] {
+  // AskUser 问答载荷：显式白名单挑选 question/header/context/options{label,description}/multi_select
+  // （preview 不进 renderer）；非 AskUser 的 external 维持仅来源与 reply_id，原始 tool_calls 不外发。
+  const asks = calls.flatMap((item) => {
+    const call = toolCallOf(item);
+    if (call === null || call.name !== "AskUser") return [];
+    const questions = askQuestionsOf(call.input);
+    return questions === null ? [] : [{ tool_call_id: call.id, questions }];
+  });
+  const payload: Record<string, unknown> = { reply_id: replyId };
+  if (subagent !== undefined) payload.subagent = subagent;
+  if (asks.length > 0) payload.asks = asks;
+  return [customEvent("chat_awaiting_external", payload)];
+}
+
 /**
  * 单条官方归一事件 → 零或多条 renderer 安全事件。
  * 这是 main → renderer 事件通道的唯一投影出口。
@@ -360,58 +463,24 @@ export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): 
     const summary = entry !== undefined
       ? summarizeToolInput(name, entry.input)
       : `${toolTitle(name)}（参数已脱敏）`;
+    const subagent = entry !== undefined ? agentCreateInfoOf(name, entry.input) : null;
     if (toolCallId !== "") state.toolInputs.delete(toolCallId); // 立即清除临时 input
     return [customEvent("chat_tool_summary", {
       reply_id: raw.reply_id, tool_call_id: toolCallId,
       title: toolTitle(name), summary, risk: toolRisk(name), scope: toolScope(name), state: "running",
+      ...(subagent !== null ? { subagent } : {}),
     })];
   }
 
   if (type === "REQUIRE_USER_CONFIRM") {
     const calls = Array.isArray(raw.tool_calls) ? raw.tool_calls : [];
     const replyId = typeof raw.reply_id === "string" ? raw.reply_id : "";
-    const events: StreamEvent[] = [];
-    for (const item of calls) {
-      const call = toolCallOf(item);
-      if (call === null) continue;
-      const digest = requestDigestOf(call.input);
-      if (replyId !== "") {
-        state.toolInputs.set(call.id, { name: call.name, input: call.input });
-      }
-      events.push(customEvent("chat_permission_request", {
-        reply_id: replyId,
-        tool_call_id: call.id,
-        permission_request_id: permissionRequestId(replyId, call.id, digest),
-        title: toolTitle(call.name),
-        // 红线：权限卡摘要维持脱敏（不得用执行链的截断披露）
-        summary: maskedToolInputSummary(call.name, call.input),
-        risk: toolRisk(call.name),
-        scope: toolScope(call.name),
-        request_digest: digest,
-        // 官方 ToolCallState.asking 归一为 renderer 的 pending（与快照投影同口径；
-        // 原样透传会让权限卡状态过滤永不命中，live 路径卡片不显示）
-        state: "pending",
-        // 「总是允许」规则通道：建议规则安全子集随卡下发；无规则不产字段（卡面维持两键）
-        ...(call.suggestedRules.length > 0 ? { suggested_rules: call.suggestedRules } : {}),
-      }));
-    }
-    return events;
+    return permissionRequestEvents(replyId, calls, state);
   }
   if (type === "REQUIRE_EXTERNAL_EXECUTION") {
-    // AskUser 问答载荷（2026-12-01 五轮反馈）：显式白名单挑选 question/header/
-    // context/options{label,description}/multi_select（preview 不进 renderer）；
-    // 非 AskUser 的 external 维持仅 reply_id，原始 tool_calls 不外发。
     const calls = Array.isArray(raw.tool_calls) ? raw.tool_calls : [];
     const replyId = typeof raw.reply_id === "string" ? raw.reply_id : "";
-    const asks = calls.flatMap((item) => {
-      const call = toolCallOf(item);
-      if (call === null || call.name !== "AskUser") return [];
-      const questions = askQuestionsOf(call.input);
-      if (questions === null) return [];
-      return [{ tool_call_id: call.id, questions }];
-    });
-    if (asks.length === 0) return [customEvent("chat_awaiting_external", { reply_id: replyId })];
-    return [customEvent("chat_awaiting_external", { reply_id: replyId, asks })];
+    return awaitingExternalEvents(replyId, calls);
   }
   if (type === "USER_CONFIRM_RESULT") {
     // 只留 type/reply_id 与被确认的 tool_call id 列表（renderer 据此只翻转本次提交的权限块）；
@@ -473,6 +542,34 @@ export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): 
     const name = customName;
     // 裸 CUSTOM 帧入口与归一入口共用同一安全投影，不透传原始帧。
     if (name === "state_updated") return checklistEventOf(raw);
+    if (name === "team_updated") return [customEvent("chat_team_updated", {})];
+    if (name === "subagent_user_confirm_result") {
+      const value = (typeof raw.value === "object" && raw.value !== null ? raw.value : {}) as Record<string, unknown>;
+      const workerSessionId = typeof value.worker_session_id === "string" ? value.worker_session_id : "";
+      const replyId = typeof value.reply_id === "string" ? value.reply_id : "";
+      if (workerSessionId === "" || replyId === "") return [];
+      return [customEvent("chat_subagent_hitl_cleared", {
+        worker_session_id: workerSessionId,
+        reply_id: replyId,
+      })];
+    }
+    if (name === "subagent_require_user_confirm") {
+      const value = (typeof raw.value === "object" && raw.value !== null ? raw.value : {}) as Record<string, unknown>;
+      const subagent: SubagentOrigin = {
+        session_id: typeof value.worker_session_id === "string" ? value.worker_session_id : "",
+        agent_id: typeof value.worker_agent_id === "string" ? value.worker_agent_id : "",
+        agent_name: typeof value.worker_agent_name === "string" ? value.worker_agent_name : "",
+      };
+      const event = (typeof value.event === "object" && value.event !== null ? value.event : {}) as Record<string, unknown>;
+      const replyId = typeof event.reply_id === "string" ? event.reply_id
+        : typeof value.reply_id === "string" ? value.reply_id : "";
+      const calls = Array.isArray(event.tool_calls) ? event.tool_calls : [];
+      if (subagent.session_id === "" || replyId === "") return [];
+      if (value.event_type === "require_external_execution") {
+        return awaitingExternalEvents(replyId, calls, subagent);
+      }
+      return permissionRequestEvents(replyId, calls, null, subagent);
+    }
     if (!SAFE_CUSTOM_NAMES.has(name)) return [];
     if (name === "model_provider_error") {
       const value = (typeof raw.value === "object" && raw.value !== null ? raw.value : {}) as Record<string, unknown>;

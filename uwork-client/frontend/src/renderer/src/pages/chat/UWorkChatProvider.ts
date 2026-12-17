@@ -46,6 +46,20 @@ export interface ThinkingBlock {
   stream_state: "streaming" | "done";
 }
 
+/** 子 Agent 人机回环来源标注（CUSTOM:chat_permission_request / chat_awaiting_external）。 */
+export interface SubAgentSource {
+  session_id: string;
+  agent_id: string;
+  agent_name: string;
+}
+
+/** AgentCreate 行安全投影（任务原文只用于右栏引用块，不在行摘要裸露）。 */
+export interface SubAgentTaskInfo {
+  name: string;
+  role: string;
+  task: string;
+}
+
 export interface ToolBlock {
   type: "tool";
   id: string;
@@ -56,6 +70,8 @@ export interface ToolBlock {
   result_summary?: string;
   /** 结果正文（零字节截断投递，行点击展开）。 */
   result_text?: string;
+  /** 子 Agent 创建行信息（仅 AgentCreate 携带）。 */
+  subagent?: SubAgentTaskInfo;
 }
 
 /** 官方建议权限规则安全子集＝官方 PermissionRule 四字段（main 投影白名单；source 为规则
@@ -80,6 +96,8 @@ export interface PermissionBlock {
   state: string;
   /** 「总是允许」可选规则；无建议规则时缺省（快照/历史块不带）。 */
   suggested_rules?: SuggestedPermissionRule[];
+  /** 子 Agent 镜像卡片的来源标注（主会话卡不带）。 */
+  source_subagent?: SubAgentSource;
 }
 
 /** AskUser 问答选项（官方 AskUserParams 安全子集；preview 不进 renderer，五轮反馈 §5.4）。 */
@@ -112,6 +130,37 @@ export interface AskBlock {
   questions: AskQuestion[];
   state: "pending" | "answered" | "error" | "denied" | "interrupted";
   answers?: AskAnswer[];
+  /** 子 Agent 镜像卡片的来源标注（主会话卡不带）。 */
+  source_subagent?: SubAgentSource;
+}
+
+/** 合法来源标注：session_id 与 agent_id 非空；带标注但形状非法的卡片不进入渲染。 */
+export function subAgentSourceOf(value: unknown): SubAgentSource | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const sessionId = typeof record.session_id === "string" ? record.session_id : "";
+  const agentId = typeof record.agent_id === "string" ? record.agent_id : "";
+  if (sessionId === "" || agentId === "") return null;
+  return {
+    session_id: sessionId,
+    agent_id: agentId,
+    agent_name: typeof record.agent_name === "string" ? record.agent_name : "",
+  };
+}
+
+/** AgentCreate 工具块安全字段校验（缺省类型按 GeneralPurpose）。 */
+export function subAgentTaskOf(value: unknown): SubAgentTaskInfo | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const name = typeof record.name === "string" ? record.name.trim() : "";
+  if (name === "") return null;
+  const rawRole = typeof record.role === "string" ? record.role.trim() : "";
+  const role = rawRole === "" || rawRole === "default" ? "GeneralPurpose" : rawRole;
+  return {
+    name,
+    role,
+    task: typeof record.task === "string" ? record.task : "",
+  };
 }
 
 /** ask 结果状态：success 才 answered；error/denied/interrupted 原样保留。 */
@@ -641,10 +690,12 @@ function mergeMessageEnvelope(message: ChatMessage, envelope: StreamEnvelope): C
       const toolCallId = typeof event.tool_call_id === "string" ? event.tool_call_id : "";
       const index = blockIndexOf(blocks, (b) => b.type === "tool" && b.tool_call_id === toolCallId);
       if (index === -1) break;
+      const subagent = subAgentTaskOf(event.subagent);
       patchBlock(index, {
         title: typeof event.title === "string" ? event.title : (blocks[index] as ToolBlock).title,
         summary: typeof event.summary === "string" ? event.summary : (blocks[index] as ToolBlock).summary,
         state: typeof event.state === "string" ? event.state : (blocks[index] as ToolBlock).state,
+        ...(subagent !== null ? { subagent } : {}),
       });
       break;
     }
@@ -715,6 +766,7 @@ function mergeMessageEnvelope(message: ChatMessage, envelope: StreamEnvelope): C
       if (requestId === "") break;
       const index = blockIndexOf(blocks, (b) => b.type === "permission" && b.permission_request_id === requestId);
       const suggestedRules = suggestedRulesOf(event);
+      const source = subAgentSourceOf(event.subagent);
       const block: PermissionBlock = {
         type: "permission",
         id: requestId,
@@ -727,6 +779,7 @@ function mergeMessageEnvelope(message: ChatMessage, envelope: StreamEnvelope): C
         request_digest: typeof event.request_digest === "string" ? event.request_digest : "",
         state: typeof event.state === "string" ? event.state : "pending",
         ...(suggestedRules.length > 0 ? { suggested_rules: suggestedRules } : {}),
+        ...(source !== null ? { source_subagent: source } : {}),
       };
       if (index === -1) blocks.push(block);
       else blocks[index] = block;
@@ -763,6 +816,7 @@ function mergeMessageEnvelope(message: ChatMessage, envelope: StreamEnvelope): C
     case "CUSTOM:chat_awaiting_external": {
       // AskUser 问答载荷（五轮反馈）：显式白名单 asks → ask pending 块（upsert 同 tool_call_id）
       const asks = Array.isArray(event.asks) ? event.asks : [];
+      const source = subAgentSourceOf(event.subagent);
       const nextBlocks = [...blocks];
       for (const item of asks) {
         if (typeof item !== "object" || item === null) continue;
@@ -775,6 +829,7 @@ function mergeMessageEnvelope(message: ChatMessage, envelope: StreamEnvelope): C
         const block: AskBlock = {
           type: "ask", id: toolCallId, tool_call_id: toolCallId,
           questions: ask.questions as AskBlock["questions"], state: "pending",
+          ...(source !== null ? { source_subagent: source } : {}),
         };
         if (index === -1) nextBlocks.push(block);
         else nextBlocks[index] = block;
@@ -900,16 +955,40 @@ function mergeMessageEnvelope(message: ChatMessage, envelope: StreamEnvelope): C
 
 // —— 信封 → 消息列表（useActiveChat 持久 relay 归并入口）——
 
+/** 子 Agent 人机回环待决卡（独立于 Leader 消息，不写入过程区）。 */
+export interface SubAgentPermissionEntry {
+  reply_id: string;
+  block: PermissionBlock;
+}
+
+export interface SubAgentAskEntry {
+  reply_id: string;
+  block: AskBlock;
+}
+
+export interface SubAgentHitlState {
+  permissions: SubAgentPermissionEntry[];
+  asks: SubAgentAskEntry[];
+}
+
+export function emptySubAgentHitl(): SubAgentHitlState {
+  return { permissions: [], asks: [] };
+}
+
 /** 流归并状态：messages 为 MessageInfo 形状（与 useXChat.MessageInfo 语义一致）＋
- * 未知归属事件暂存（REPLY_START 先于 dispatch_started 抵达时回放）。 */
+ * 未知归属事件暂存（REPLY_START 先于 dispatch_started 抵达时回放）；subagentHitl 为
+ * 子 Agent 镜像待决卡（reply_id 属 worker，不按 Leader reply_id 归并）。 */
 export interface ChatStreamState {
   messages: MessageInfo<ChatMessage>[];
   transport: ChatTransport;
   pendingByReply: Record<string, StreamEvent[]>;
+  subagentHitl: SubAgentHitlState;
 }
 
 export function emptyStreamState(): ChatStreamState {
-  return { messages: [], transport: "connected", pendingByReply: {} };
+  return {
+    messages: [], transport: "connected", pendingByReply: {}, subagentHitl: emptySubAgentHitl(),
+  };
 }
 
 /** 未知归属事件暂存上限（对齐 main AttachBuffer 的 1000 条语义；超限丢最旧）。 */
@@ -1007,15 +1086,124 @@ function adoptReply(
   });
 }
 
+/** 子 Agent 权限请求块（仅白名单字段；reply_id 由外层待决卡条目携带）。 */
+function subAgentPermissionBlockOf(event: StreamEvent, source: SubAgentSource): PermissionBlock | null {
+  const requestId = typeof event.permission_request_id === "string" ? event.permission_request_id : "";
+  if (requestId === "") return null;
+  const suggestedRules = suggestedRulesOf(event);
+  return {
+    type: "permission",
+    id: requestId,
+    tool_call_id: typeof event.tool_call_id === "string" ? event.tool_call_id : "",
+    permission_request_id: requestId,
+    title: typeof event.title === "string" ? event.title : "",
+    summary: typeof event.summary === "string" ? event.summary : "",
+    risk: typeof event.risk === "string" ? event.risk : "",
+    scope: typeof event.scope === "string" ? event.scope : "",
+    request_digest: typeof event.request_digest === "string" ? event.request_digest : "",
+    state: typeof event.state === "string" ? event.state : "pending",
+    source_subagent: source,
+    ...(suggestedRules.length > 0 ? { suggested_rules: suggestedRules } : {}),
+  };
+}
+
+function subAgentAskEntriesOf(
+  event: StreamEvent,
+  source: SubAgentSource,
+  replyId: string,
+): SubAgentAskEntry[] {
+  const asks = Array.isArray(event.asks) ? event.asks : [];
+  const entries: SubAgentAskEntry[] = [];
+  for (const item of asks) {
+    if (typeof item !== "object" || item === null) continue;
+    const ask = item as Record<string, unknown>;
+    const toolCallId = typeof ask.tool_call_id === "string" ? ask.tool_call_id : "";
+    if (toolCallId === "" || !Array.isArray(ask.questions)) continue;
+    entries.push({
+      reply_id: replyId,
+      block: {
+        type: "ask",
+        id: toolCallId,
+        tool_call_id: toolCallId,
+        questions: ask.questions as AskBlock["questions"],
+        state: "pending",
+        source_subagent: source,
+      },
+    });
+  }
+  return entries;
+}
+
+/**
+ * 子 Agent 人机回环事件归并（返回 null＝非本类事件，交回常规 reply_id 归并）：
+ * 带来源标注的权限/问答请求只入 subagentHitl（即使 reply_id 不属 Leader 消息也不收养
+ * 成 Leader 气泡）；清除事件按 worker_session_id + reply_id 移除待决卡。
+ */
+function applySubAgentHitl(state: ChatStreamState, event: StreamEvent): ChatStreamState | null {
+  if (event.type === "CUSTOM:chat_subagent_hitl_cleared") {
+    const workerSessionId = typeof event.worker_session_id === "string" ? event.worker_session_id : "";
+    const replyId = typeof event.reply_id === "string" ? event.reply_id : "";
+    if (workerSessionId === "" || replyId === "") return state;
+    const permissions = state.subagentHitl.permissions.filter((entry) => !(
+      entry.reply_id === replyId && entry.block.source_subagent?.session_id === workerSessionId
+    ));
+    const asks = state.subagentHitl.asks.filter((entry) => !(
+      entry.reply_id === replyId && entry.block.source_subagent?.session_id === workerSessionId
+    ));
+    if (permissions.length === state.subagentHitl.permissions.length
+      && asks.length === state.subagentHitl.asks.length) return state;
+    return { ...state, subagentHitl: { permissions, asks } };
+  }
+  const tagged = event.subagent !== undefined && event.subagent !== null;
+  const isPermission = event.type === "CUSTOM:chat_permission_request";
+  const isExternal = event.type === "CUSTOM:chat_awaiting_external";
+  if (!isPermission && !isExternal) return null;
+  if (!tagged) return null;
+  const source = subAgentSourceOf(event.subagent);
+  if (source === null) return state; // 带来源标注却形状非法：丢弃，不回落进 Leader 消息
+  const replyId = typeof event.reply_id === "string" ? event.reply_id : "";
+  if (replyId === "") return state;
+  if (isPermission) {
+    const block = subAgentPermissionBlockOf(event, source);
+    if (block === null) return state;
+    const permissions = [...state.subagentHitl.permissions];
+    const index = permissions.findIndex((entry) => (
+      entry.reply_id === replyId
+      && entry.block.source_subagent?.session_id === source.session_id
+      && entry.block.permission_request_id === block.permission_request_id
+    ));
+    const entry: SubAgentPermissionEntry = { reply_id: replyId, block };
+    if (index === -1) permissions.push(entry);
+    else permissions[index] = entry;
+    return { ...state, subagentHitl: { ...state.subagentHitl, permissions } };
+  }
+  const incoming = subAgentAskEntriesOf(event, source, replyId);
+  if (incoming.length === 0) return state;
+  const asks = [...state.subagentHitl.asks];
+  for (const entry of incoming) {
+    const index = asks.findIndex((candidate) => (
+      candidate.reply_id === replyId
+      && candidate.block.source_subagent?.session_id === source.session_id
+      && candidate.block.tool_call_id === entry.block.tool_call_id
+    ));
+    if (index === -1) asks.push(entry);
+    else if (asks[index]?.block.state === "pending") asks[index] = entry; // 已答不复活
+  }
+  return { ...state, subagentHitl: { ...state.subagentHitl, asks } };
+}
+
 function mergeEnvelope(state: ChatStreamState, envelope: StreamEnvelope, messages: MessageInfo<ChatMessage>[]): ChatStreamState {
   const event = envelope.event;
   let next: MessageInfo<ChatMessage>[] | null = null;
   let transport = state.transport;
   let pendingByReply = state.pendingByReply;
+  const subagentHitl = state.subagentHitl;
 
   if (event.type === "TRANSPORT_ERROR") {
-    return { ...state, messages, transport: "offline" };
+    return { ...state, messages, transport: "offline", subagentHitl };
   }
+  const handledSubagent = applySubAgentHitl(state, event);
+  if (handledSubagent !== null) return handledSubagent;
 
   if (event.type === "CUSTOM:chat_dispatch_started") {
     const value = eventValue(event);
@@ -1041,7 +1229,7 @@ function mergeEnvelope(state: ChatStreamState, envelope: StreamEnvelope, message
       delete rest[replyId];
       pendingByReply = rest;
     }
-    return { messages: next, transport, pendingByReply };
+    return { messages: next, transport, pendingByReply, subagentHitl };
   }
 
   const replyId = typeof event.reply_id === "string" ? event.reply_id : "";
@@ -1054,14 +1242,14 @@ function mergeEnvelope(state: ChatStreamState, envelope: StreamEnvelope, message
       next = adoptReply(messages, replyId, buffered, event, envelope);
       const rest = { ...pendingByReply };
       delete rest[replyId];
-      return { messages: next, transport, pendingByReply: rest };
+      return { messages: next, transport, pendingByReply: rest, subagentHitl };
     }
     // 首个无主事件：暂存等 dispatch_started 建立映射后回放（上限 1000，超限丢最旧）
     pendingByReply = trimPendingByReply({ ...pendingByReply, [replyId]: [event] });
-    return { messages, transport, pendingByReply };
+    return { messages, transport, pendingByReply, subagentHitl };
   }
   next = messages.map((info) => (info.message.reply_id === replyId ? applyToInfo(info, envelope) : info));
-  return { messages: next, transport, pendingByReply };
+  return { messages: next, transport, pendingByReply, subagentHitl };
 }
 
 /** 单个 relay 信封归并到流状态（纯函数；stream 代际门由 useActiveChat 把守）。 */

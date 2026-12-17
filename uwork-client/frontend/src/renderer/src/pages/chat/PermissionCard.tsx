@@ -88,7 +88,14 @@ export function PermissionCard({ blocks, onSubmit, onInterrupt }: PermissionCard
             <article key={block.permission_request_id} className="uw-permission-item"
               data-state={block.state} aria-label={`权限请求 ${block.title !== "" ? block.title : "工具请求"}`}>
               <div className="uw-permission-item-head">
-                <Typography.Text strong>{block.title !== "" ? block.title : "工具请求"}</Typography.Text>
+                <div className="uw-permission-item-title">
+                  <Typography.Text strong>{block.title !== "" ? block.title : "工具请求"}</Typography.Text>
+                  {block.source_subagent !== undefined && (
+                    <span className="uw-hitl-source">
+                      子 Agent · {block.source_subagent.agent_name !== "" ? block.source_subagent.agent_name : "子 Agent"}
+                    </span>
+                  )}
+                </div>
                 <Typography.Text type="secondary">
                   {block.risk !== "" ? block.risk : "按工具默认策略执行"}
                 </Typography.Text>

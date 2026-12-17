@@ -8,7 +8,6 @@ from typing import Any
 from agentscope.app import create_app
 from agentscope.app.message_bus import InMemoryMessageBus, MessageBusKeys
 from agentscope.app.storage import AsyncSQLAlchemyStorage
-from agentscope.app.workspace_manager import LocalWorkspaceManager
 from fastapi import FastAPI
 
 from uwork_kernel.api.attachment import build_attachment_router
@@ -30,7 +29,10 @@ from uwork_kernel.assembly.middlewares import (
     build_agent_middlewares_factory,
 )
 from uwork_kernel.assembly.wiring import register_capability_routers
-from uwork_kernel.assembly.workspace_instance import build_workspace_id_of
+from uwork_kernel.assembly.workspace_instance import (
+    build_workspace_id_of,
+    build_workspace_manager,
+)
 from uwork_kernel.attachment.policy import build_attachment_assembly
 from uwork_kernel.capability.assembly import AssemblyInput, RuntimeAssembly
 from uwork_kernel.capability.org import org_default
@@ -40,6 +42,7 @@ from uwork_kernel.capability.skill_store import SkillStore
 from uwork_kernel.connector.launcher import build_indirection
 from uwork_kernel.connector.runtime import ConnectorRuntime, LiveSeedList
 from uwork_kernel.connector.secrets import ConnectorSecretStore
+from uwork_kernel.expert.sub_agent_templates import sub_agent_templates
 from uwork_kernel.knowledge.base import KnowledgeBaseRegistry
 from uwork_kernel.knowledge.dream import DreamService
 from uwork_kernel.knowledge.memory import MemoryRegistry
@@ -70,10 +73,7 @@ from uwork_kernel.platform.identity import ticket_middleware_entry
 from uwork_kernel.platform.prompt_architecture import build_prompt_layering_factory
 from uwork_kernel.platform.runtime_auth import RuntimeAuthState, configure_auth
 from uwork_kernel.space.delete_space import OfficialDeleteGateway
-from uwork_kernel.space.execution_root import (
-    ExecutionWorkspaceManager,
-    purge_official_skill_partitions,
-)
+from uwork_kernel.space.execution_root import purge_official_skill_partitions
 from uwork_kernel.space.manager import SpaceWorkspaceManager
 from uwork_kernel.space.policy import (
     PermissionModeWhitelistFilter,
@@ -236,25 +236,13 @@ def build_app(
         secrets = CustomModelSecretStore()
         app_state_extras["custom_model_secrets"] = secrets
         configure_custom_models(custom_store, secrets)
-    if account_id is not None and spaces_manager is not None:
-        workspace_manager: Any = ExecutionWorkspaceManager(
-            str(basedir),
-            resolve_execution_root=lambda workspace_id: (
-                None
-                if (root := spaces_manager.resolve_execution_root(workspace_id)) is None
-                else str(root)
-            ),
-            run_active=lambda session_id: message_bus.is_locked(
-                MessageBusKeys.session_lock(session_id)
-            ),
-            skills=skill_store,
-            default_mcps=connectors.default_mcps if connectors is not None else None,
-        )
-    else:
-        workspace_manager = LocalWorkspaceManager(
-            basedir=str(basedir),
-            default_mcps=connectors.default_mcps if connectors is not None else None
-        )
+    workspace_manager = build_workspace_manager(
+        basedir=str(basedir),
+        spaces_manager=spaces_manager if account_id is not None else None,
+        message_bus=message_bus,
+        skill_store=skill_store,
+        default_mcps=connectors.default_mcps if connectors is not None else None,
+    )
     traced_tools: Any = None
     connector_preheat: Any = None
     if account_id is not None and connectors is not None and pending_store is not None:
@@ -292,6 +280,7 @@ def build_app(
         extra_agent_middlewares=agent_middlewares,
         extra_agent_tools=traced_tools,
         custom_agent_cls=TracedAgent,
+        custom_subagent_templates=sub_agent_templates(),
     )
     if runtime_assembly is not None:
         runtime_assembly.bind_manager(app.state.workspace_manager)

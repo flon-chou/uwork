@@ -1,7 +1,7 @@
 /** window.uwork IPC 面类型与调用封装（消费方自持类型，ADR-022；渲染层零 electron 导入）。 */
 
 import { errorMessage } from "./copy/errors";
-import type { StreamEnvelope } from "../../shared/chat-events";
+import type { StreamEnvelope, StreamEvent } from "../../shared/chat-events";
 import type { CapabilityReference, ContentPart } from "../../shared/chat-capabilities";
 import type { AppearanceFontSize, AppearanceSelection } from "../../shared/appearance";
 import type {
@@ -438,6 +438,12 @@ interface UworkBridge {
     attachReady: (streamId: string) => Promise<{ ok: boolean; count?: number; result?: string }>;
     /** 安全事件订阅：投影后的 StreamEnvelope（stream_id/seq/event_id，§6.3）。 */
     onStream: (listener: (envelope: StreamEnvelope) => void) => () => void;
+    /** 当前会话官方团队详情（无团队为 team:null；成员状态取官方读面）。 */
+    team: (sessionId: string) => Promise<{ status: number; body: Record<string, unknown> }>;
+    /** 附属订阅事件（成员历史种子与实时安全事件，§11.17.12）。 */
+    onSubagentEvent: (listener: (payload: {
+      leader_session_id: string; session_id: string; event: StreamEvent;
+    }) => void) => () => void;
     /** 会话状态通道（§11.17.9）：主进程唯一订阅，renderer 只收投影事件。 */
     startSessionStatus: () => Promise<{ ok: boolean }>;
     stopSessionStatus: () => Promise<{ ok: boolean }>;

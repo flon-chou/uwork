@@ -91,6 +91,17 @@ Leader 会话 id 从客户端会话路由取得；成员身份从内核 HTTP 面
 - 观察（与 B0 无关，另立跟踪）：内核持有登录态快照，客户端仅在刷新事件时经 pushAuthState 推送新令牌（src/main/auth.ts:84）；客户端闲置期令牌过期后，长轮次在云端调用处持续 401 并被官方归为 setup 错。取证复跑须在客户端活跃刷新窗口内进行。
 - 遗留清理：已关闭历史未封账轮（d3b76552…、probe-rep-0002、probe-42d15e9f7380），账号并发名额释放；复跑脚本 tmp/sub-agent-probe-2026-12/probe4.py（含遗留轮清理与模型固定），通道恢复后原样执行即可。
 
+
+**取证复跑结论（2026-12-15 第五次，充值＋重启客户端后，Deepseek-V4.1-Flash-1017）：子 Agent 核心链路通过，Leader 续跑被两个后续问题阻断**
+
+- **通过的核心判据**：`TeamCreate` 成功（团队「机制自检小组」`e3ea33388f6a446ab889a29ce42e9ae6`，Leader 会话 `b3608ced306c47969d68cc6f2d46d983`）；`AgentCreate` 成功（成员 scout：agent `15273bef2009474ab95350050610b836`、session `2269325c004a4e469cfff6dc539ba0a0`）；scout 轮完整执行——模型网关 `chat/completions` 200、工具 `Bash`/`Write`/`TeamSay`、轮 `completed`，产物 `scout-notes.md` 落在 **Leader 的空间执行根** `~/.uwork-dev/accounts/t35mr2rnnqxc/spaces/l4mz2ncd74wt/`（执行根继承生效），全程无 `SPACE_SESSION_UNBOUND`；`AskUser` 链路真实触发并由 probe5 代答（选中「团队机制自检（推荐）」）后 `dispatched` 续跑完成。
+- **容量等待按设计工作**：不再出现 22 秒 171 轮热循环；Leader 唤醒轮每 ~63 秒一次、单轮最多等待 60 秒后 `billing_stopped`（日志 `round start` 间隔与预检 429 频率吻合）。
+- **待跟进问题一（容量持续被占满）**：15:29:53–15:35:48 期间 107 次预检 429（`BILLING_CONCURRENCY_LIMIT`），7 个唤醒轮全部被拒；scout 轮 15:30:23 已 close 200，Leader 首轮 `cea0bcad` 本地已 `terminal/completed` 但云端 close 直到 15:36:23 才首次尝试（401 失败）。容量占用与封账时机需另查（涉及云端轮执行态与本地封账链，不在 B0 范围）。
+- **待跟进问题二（令牌约 15 分钟过期）**：内核 15:20:49 启动，15:35:53 起云调用 401（`/api/v1/me/organization` 200→401），此后唤醒轮 `AUTH_INVALID_CREDENTIALS`、close 401——既有「内核持有登录态快照、刷新不推新令牌」问题的复现。
+- **未完成部分**：Leader 收到 scout 汇报后的续跑连续被上述两点阻断，汇总成员未创建、团队最终汇报未产出。证据：`tmp/sub-agent-probe-2026-12/`（`team-5.json`、`team-5b.json`、`leader-messages-5*.json`、`member-2269325c…-messages-5b.json`、`ask-answer-5.json`、`dispatch-send-4.json`）；内核日志 15:20–15:40 段。
+- **阶段 0 判定（2026-12-15）**：第五次复跑的子 Agent 核心判据通过；第六次复跑在 B-1/B-2 修复后进一步完成两个成员及 Leader 的端到端闭环，阶段 0 最终通过。
+
+**第六次端到端复验（2026-12-15，Deepseek-V4.1-Flash-1017）**：委派发送、AskUser 作答、TeamCreate、researcher 执行与 TeamSay、Leader 续跑创建 summarizer、summarizer 执行与 TeamSay、Leader 最终汇报均完成。5 个本地轮均 terminal/completed，5 个云端批次均 closed/terminal，running 占用与 outbox pending 均为 0。16:59 的短暂容量拒绝经同轮等待后恢复；17:09:07 主进程主动续期推送内核 HTTP 200，17:05 起观察窗口内无 401。阶段 B0 与两阻断收口，后续仍按 A→B→C 实施顺序推进。
 ---
 
 ## 阶段 B0：子 Agent 运行前置修复（ADR-025）
@@ -2060,6 +2071,8 @@ git commit -m "feat(chat): 右栏子 Agent 标签与来源标注回投"
 - 附属订阅与焦点订阅的边界由 §11.17.12 约束，实现不得触碰 `activeGlobal`、attach 缓冲与重连语义。
 - 子 Agent 回投的权威状态在 worker 会话；Leader 会话只作投递入口，官方路由负责转发。
 - 内核 `locate_session` 为跨 agent 全量列举，成本随会话数增长；本计划不新增调用路径（团队详情与清单复用既有快照读取）。
+- **B-1 容量占用与封账竞态（已修复并端到端复验，2026-12-15）**：恢复扫描与本进程在途轮竞争准入，造成云端已建批次而本地已拒绝；outbox 又把同会话后轮占锁当作前轮未结束。修复为在途轮由执行者登记、恢复不得接管；容量等待检查本地终态；后轮已开始时前轮可封账。第六轮复验两个成员与 Leader 完整收尾，5 个云端批次均 closed/terminal、running 占用与 outbox pending 均为 0；短暂容量等待后同轮继续，无失败回流。
+- **B-2 内核令牌过期（已修复并运行时复验，2026-12-15）**：主进程原先只按需触发续期，内核自行执行时令牌无人更新。修复为主进程到期前 60 秒复用单飞刷新并推送内核，退出与切账号回收定时器。16:55:10 初始推送、17:09:07 主动推送均 HTTP 200；17:05 起观察窗口内 401 为 0。
 
 ## 自审记录
 

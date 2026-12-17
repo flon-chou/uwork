@@ -321,6 +321,16 @@ class PendingReplyStore:
                 raise PendingReplyStateError("pending 已 terminal，状态不可逆")
             return self._read(conn, reply_id)  # type: ignore[return-value]
 
+    def has_newer_reply_started(self, session_id: str, started_at: str) -> bool:
+        """同会话是否已有更晚开始的轮（官方按会话串行，后轮开跑即前轮锁已释放）。"""
+        with tx_db(self._db_path) as conn:
+            row = conn.execute(
+                "SELECT 1 FROM business_pending_reply"
+                " WHERE session_id=? AND started_at > ? LIMIT 1",
+                (session_id, started_at),
+            ).fetchone()
+        return row is not None
+
     def mark_committed(self, reply_id: str) -> PendingReplyRecord:
         """settle outbox ack 后写财务封账完成时刻。
 

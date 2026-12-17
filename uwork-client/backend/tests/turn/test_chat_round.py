@@ -25,7 +25,7 @@ from agentscope.event import CustomEvent, ReplyEndEvent, ReplyStartEvent
 from agentscope.types import ReplyFinishedReason
 
 from tests.support.schema import create_platform_schema
-from uwork_kernel.turn import admission
+from uwork_kernel.turn import capacity_wait
 from uwork_kernel.turn.admission import (
     BillingRoundMiddleware,
     BillingStopError,
@@ -34,6 +34,7 @@ from uwork_kernel.turn.admission import (
 from uwork_kernel.turn.contract import (
     BatchState,
     RoundContextResolver,
+    RunState,
     official_terminal_args,
     terminal_mapping,
 )
@@ -1042,9 +1043,9 @@ async def test_internal_round_waits_for_capacity_then_proceeds(
     store: PendingReplyStore, db: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """官方内部唤醒轮遇容量拒绝：同轮有界等待复检后继续（§5.5.2）。"""
-    monkeypatch.setattr(admission, "CAPACITY_WAIT_LIMIT", 0.3)
-    monkeypatch.setattr(admission, "CAPACITY_WAIT_INITIAL", 0.01)
-    monkeypatch.setattr(admission, "CAPACITY_WAIT_MAX", 0.01)
+    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_LIMIT", 0.3)
+    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_INITIAL", 0.01)
+    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_MAX", 0.01)
     billing = ScriptedPrecheckCloud([CAPACITY_429, CAPACITY_429, ACCEPTED])
     rig = MiddlewareRig(billing, store, db, [TEXT, REPLY_END_OK])
     await rig.run()
@@ -1069,9 +1070,9 @@ async def test_capacity_wait_gives_up_after_limit(
     store: PendingReplyStore, db: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """等待上限到达仍被拒：显式失败，不无限等待。"""
-    monkeypatch.setattr(admission, "CAPACITY_WAIT_LIMIT", 0.05)
-    monkeypatch.setattr(admission, "CAPACITY_WAIT_INITIAL", 0.01)
-    monkeypatch.setattr(admission, "CAPACITY_WAIT_MAX", 0.01)
+    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_LIMIT", 0.05)
+    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_INITIAL", 0.01)
+    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_MAX", 0.01)
     billing = ScriptedPrecheckCloud([CAPACITY_429] * 20)
     rig = MiddlewareRig(billing, store, db, [TEXT, REPLY_END_OK])
     with pytest.raises(BillingStopError):
@@ -1163,3 +1164,54 @@ async def test_round_read_carries_terminal_at_only_after_terminal(tmp_path: Path
     assert terminal["terminal_at"] is not None
     moment = datetime.fromisoformat(str(terminal["terminal_at"]))
     assert moment.tzinfo is not None  # 带时区 ISO8601（§8.17.3）
+
+
+class _RejectingWaitCloud(ScriptedPrecheckCloud):
+    """第二次预检时把本地轮改成 admission_rejected（模拟他方并发收口）并记录封账。"""
+
+    def __init__(self, responses: list[httpx.Response], on_second: Any) -> None:
+        super().__init__(responses)
+        self._on_second = on_second
+        self._calls = 0
+        self.close_calls: list[tuple[str, str, str | None]] = []
+
+    async def precheck(
+        self, reply_id: str, session_id: str, space_id: str, model_id: str
+    ) -> httpx.Response | None:
+        self._calls += 1
+        if self._calls == 2:
+            self._on_second()
+        return await super().precheck(reply_id, session_id, space_id, model_id)
+
+    async def close(
+        self, reply_id: str, finished_reason: str, stop_reason: str | None = None
+    ) -> httpx.Response:
+        self.close_calls.append((reply_id, finished_reason, stop_reason))
+        return httpx.Response(200, json={})
+
+
+async def test_capacity_acceptance_after_local_reject_releases_orphan_batch(
+    store: PendingReplyStore, db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """预检已接受而本地已拒绝：不覆盖本地、封账已建云批次并停止本轮（名额不泄漏）。"""
+    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_LIMIT", 5)
+    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_INITIAL", 0.01)
+    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_MAX", 0.01)
+
+    def reject_local() -> None:
+        store.transition(
+            "reply-mid", run_state=RunState.ADMISSION_REJECTED,
+            admission_status="rejected", rejection_code="BILLING_CONCURRENCY_LIMIT",
+            stop_reason="BILLING_CONCURRENCY_LIMIT", batch_state=BatchState.NO,
+        )
+
+    billing = _RejectingWaitCloud([CAPACITY_429, ACCEPTED], reject_local)
+    rig = MiddlewareRig(billing, store, db, [TEXT, REPLY_END_OK])
+    with pytest.raises(BillingStopError) as stopped:
+        await rig.run()
+    assert stopped.value.code == "BILLING_CONCURRENCY_LIMIT"
+    assert billing.close_calls == [("reply-mid", "interrupted", None)]
+    assert len(billing.precheck_calls) == 2
+    assert rig.released == ["REPLY_START"]
+    record = store.get("reply-mid")
+    assert record is not None and record.run_state == "admission_rejected"

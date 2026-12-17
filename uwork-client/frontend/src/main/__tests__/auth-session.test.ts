@@ -225,6 +225,29 @@ describe("凭证轮换单一事务", () => {
     expect(mocks.pushAuthState).toHaveBeenCalledWith({ loginToken: "new-token" });
   });
 
+  it("到期前主动续期并推送内核（主进程空闲时内核令牌不过期）", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(BASE_TIME);
+    await establishSession(
+      { account_id: "acct-pro", refresh_token: "r1", access_token: "old", expires_in: 900 },
+      "a@b.c",
+    );
+    mocks.pushAuthState.mockClear();
+    vi.mocked(loadSession).mockResolvedValueOnce({
+      account_id: "acct-pro", email: "a@b.c", refresh_token: "r1",
+    });
+    vi.mocked(refreshPersistedSession).mockResolvedValueOnce({
+      kind: "refreshed",
+      access_token: "pro-new",
+      refresh_token: "r2",
+      expires_at: BASE_TIME + 900_000 + 900_000,
+      session_persistence: "encrypted",
+    });
+    // 到期前 1 分钟（840s）主动刷新，无需任何按需取令牌调用
+    await vi.advanceTimersByTimeAsync(840_000);
+    expect(mocks.pushAuthState).toHaveBeenCalledWith({ loginToken: "pro-new" });
+  });
+
   it("内核推送失败不阻断刷新，下次取令牌补推", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     await establishWithExpiredAccess();

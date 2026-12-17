@@ -1233,3 +1233,60 @@ async def test_worker_defers_cloud_close_until_official_run_released(db: Path) -
     active[0] = False
     await worker.run_once()
     assert cloud.close_calls == 1
+
+
+async def test_recovery_skips_inflight_round_during_admission_wait(db: Path) -> None:
+    """在途轮不归恢复扫描：恢复不得与中间件竞争收口（云端名额泄漏根因）。"""
+    from uwork_kernel.turn.inflight import clear_inflight, mark_inflight
+
+    store = _prepare(
+        db, "reply-inflight", batch_state=BatchState.UNKNOWN,
+        admission_status="in_progress",
+    )
+    official = OfficialHistoryStub(status="idle", asking={})
+    cloud = RecordingCloud()
+    cloud.precheck_response = httpx.Response(
+        429, json={"code": "BILLING_CONCURRENCY_LIMIT"},
+        headers={"content-type": "application/problem+json"},
+    )
+    close = RecordingClose()
+    recovery = RoundRecoveryService(
+        store=store, db_path=db, official=official, cloud=cloud, close=close,
+    )
+    mark_inflight("reply-inflight")
+    try:
+        await recovery.recover_once()
+    finally:
+        clear_inflight("reply-inflight")
+    assert cloud.prechecks == []
+    assert close.calls == []
+    record = store.get("reply-inflight")
+    assert record is not None
+    assert record.admission_status == "in_progress"
+    assert record.run_state == "running"
+
+
+async def test_worker_not_blocked_by_newer_reply_lock(db: Path) -> None:
+    """同会话更晚的轮占用锁时前轮封账不阻塞（后轮开跑即前轮锁已释放）。"""
+    _prepare(db, "reply-old", batch_state=BatchState.YES, admission_status="accepted")
+    _outbox_row(db, "reply-old", "completed")
+    store = _prepare(db, "reply-new", batch_state=BatchState.YES, admission_status="accepted")
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "UPDATE business_pending_reply SET started_at='2026-12-15T00:00:00+00:00'"
+            " WHERE reply_id='reply-old'"
+        )
+        conn.execute(
+            "UPDATE business_pending_reply SET started_at='2026-12-15T00:00:01+00:00'"
+            " WHERE reply_id='reply-new'"
+        )
+    cloud = RecordingCloud(status="closed")
+
+    async def run_active(session_id: str) -> bool:
+        return True
+
+    worker = SettleOutboxWorker(
+        db, store, cloud, close=RecordingClose(), run_active=run_active,
+    )
+    await worker.run_once()
+    assert cloud.close_calls == 1

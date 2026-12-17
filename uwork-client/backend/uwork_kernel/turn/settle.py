@@ -106,7 +106,7 @@ class SettleOutboxWorker:
 
     async def _deliver(self, row_id: str, reply_id: str, payload_json: str) -> None:
         payload = _payload_of(payload_json)
-        if await self._blocked_by_run(payload):
+        if await self._blocked_by_run({**payload, "reply_id": reply_id}):
             return  # 官方仍持会话锁：本轮命名/收尾尚未结束，下一轮扫描再投递
         finished = payload.get("finished_reason")
         stop = payload.get("stop_reason")
@@ -141,7 +141,9 @@ class SettleOutboxWorker:
                 record.batch_state == BatchState.UNKNOWN
                 and record.close_intent is not None
             ):
-                if await self._blocked_by_run({"session_id": record.session_id}):
+                if await self._blocked_by_run(
+                    {"session_id": record.session_id, "reply_id": record.reply_id}
+                ):
                     continue
                 try:
                     await self._close.mark_terminal(
@@ -178,13 +180,23 @@ class SettleOutboxWorker:
     # —— 内部 ——
 
     async def _blocked_by_run(self, payload: dict[str, Any]) -> bool:
+        """后轮已开始即证明前轮释放了官方会话锁，不应阻塞前轮封账。"""
         session_id = payload.get("session_id")
         if self._run_active is None or not isinstance(session_id, str) or not session_id:
             return False
+        reply_id = payload.get("reply_id")
+        if not isinstance(reply_id, str) or not reply_id:
+            return True  # 无法确认本轮：宁迟不早
         try:
-            return bool(await self._run_active(session_id))
+            locked = bool(await self._run_active(session_id))
         except Exception:
             return True  # 无法确认运行结束＝不封账（宁迟不早）
+        if not locked:
+            return False
+        record = self._store.get(reply_id)
+        if record is None or record.started_at is None:
+            return True
+        return not self._store.has_newer_reply_started(session_id, record.started_at)
 
     def _has_outbox_row(self, reply_id: str) -> bool:
         with tx_db(self._db_path) as conn:

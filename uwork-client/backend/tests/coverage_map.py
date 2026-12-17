@@ -108,6 +108,10 @@ INDIRECT: dict[str, tuple[str, str]] = {
         "tests/transport/test_sentinel.py",
         "官方消息契约经 transport.client 覆盖",
     ),
+    "uwork_kernel.turn.admission_gate": (
+        "tests/turn/test_chat_round.py",
+        "预检闸门经 turn.admission 的 on_reply 覆盖",
+    ),
     "uwork_kernel.turn.admission_support": (
         "tests/turn/test_chat_round.py",
         "准入辅助经 turn.admission 覆盖",

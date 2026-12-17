@@ -72,3 +72,11 @@ async def mark_quietly(
         )
     except Exception:
         return
+
+class BillingStopError(Exception):
+    """内核层计费拒绝（§5.6 三层拦截之内核层）。"""
+
+    def __init__(self, code: str, message: str, stop_reason: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.stop_reason = stop_reason

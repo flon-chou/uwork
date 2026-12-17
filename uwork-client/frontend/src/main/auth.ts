@@ -70,6 +70,45 @@ let refreshAccountId: string | null = null;
 let restoreInFlight: Promise<RestoreResult> | null = null;
 const ACCESS_TTL_MS = 14 * 60 * 1000; // 服务端 15 分钟；提前 1 分钟进入续期窗口
 
+// 内核不自行续期，主进程空闲时也必须主动刷新并推送令牌。
+const PROACTIVE_REFRESH_AHEAD_MS = 60_000;
+const PROACTIVE_REFRESH_RETRY_MS = 30_000;
+let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+let proactiveRetry = 0;
+
+function clearRefreshTimer(): void {
+  if (refreshTimer !== null) {
+    clearTimeout(refreshTimer);
+    refreshTimer = null;
+  }
+}
+
+function armRefreshTimer(accountId: string, delay: number): void {
+  refreshTimer = setTimeout(() => {
+    refreshTimer = null;
+    void proactiveRefresh(accountId);
+  }, delay);
+  refreshTimer.unref?.();
+}
+
+function scheduleProactiveRefresh(accountId: string, expiresAt: number): void {
+  clearRefreshTimer();
+  proactiveRetry = 0;
+  armRefreshTimer(accountId, Math.max(0, expiresAt - Date.now() - PROACTIVE_REFRESH_AHEAD_MS));
+}
+
+async function proactiveRefresh(accountId: string): Promise<void> {
+  if (access === null || active === null || active.account_id !== accountId) return;
+  const generation = generationOf(accountId);
+  if (access.generation !== generation) return;
+  const token = await ensureAccessToken(accountId, { force: true });
+  if (active?.account_id !== accountId || generationOf(accountId) !== generation) return;
+  if (token !== null) return; // 成功路径由 ensureAccessToken 重排下一次主动续期
+  // 刷新失败（网络/服务暂不可用）：不清登录态，退避重试直到成功或登出/切号。
+  proactiveRetry += 1;
+  armRefreshTimer(accountId, Math.min(PROACTIVE_REFRESH_AHEAD_MS, PROACTIVE_REFRESH_RETRY_MS * proactiveRetry));
+}
+
 // —— 轮换事务：内核为订阅方 ——
 // 内核令牌是登录时的快照；刷新后不同步则 15 分钟后内核云端调用全部 401
 // （认证失效再被误报成权限冲突）。推送失败降级为待补推，由下一次取令牌
@@ -128,8 +167,14 @@ async function refreshRequest(
 }
 
 /** 主进程统一续期：同一会话并发只发一次 refresh，等待者共享结果。 */
-async function ensureAccessToken(accountId: string): Promise<string | null> {
-  if (access !== null && access.generation === generationOf(accountId) && accessValid()) {
+async function ensureAccessToken(
+  accountId: string,
+  options?: { force?: boolean },
+): Promise<string | null> {
+  if (
+    !options?.force
+    && access !== null && access.generation === generationOf(accountId) && accessValid()
+  ) {
     if (kernelTokenDesired !== null) await flushPendingKernelToken();
     return access.accessToken;
   }
@@ -158,6 +203,7 @@ async function ensureAccessToken(accountId: string): Promise<string | null> {
     };
     // 轮换＝全消费方同步：内核持登录时快照，不推送则 15min 后云端调用全 401
     await syncKernelLoginToken(outcome.access_token);
+    scheduleProactiveRefresh(accountId, outcome.expires_at);
     return { accessToken: outcome.access_token, generation };
   })();
   refreshInFlight = refresh;
@@ -418,6 +464,7 @@ export async function establishSession(
     expiresAt: accessExpiry(body.expires_in),
     generation: generationOf(accountId),
   };
+  scheduleProactiveRefresh(accountId, access.expiresAt);
   const loginToken = accessToken ?? await ensureAccessToken(accountId);
   if (loginToken === null) throw new Error("无法建立账号运行时：登录态不可用");
   deviceId ??= (await ensureDeviceRegistered(supervisor, accountId, loginToken)).device_id;
@@ -456,6 +503,8 @@ function clearLocalAuthState(accountId: string | null): void {
     }
   }
   access = null;
+  clearRefreshTimer();
+  proactiveRetry = 0;
   // 旧会话的待补推不得在退出后复活
   kernelTokenDesired = null;
   active = null;
@@ -559,6 +608,7 @@ async function restoreSession(): Promise<RestoreResult> {
           access = {
             accessToken: input.access_token, expiresAt: input.expires_at, generation,
           };
+          scheduleProactiveRefresh(persisted.account_id, input.expires_at);
         }
       },
       now: Date.now,

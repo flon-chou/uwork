@@ -483,6 +483,7 @@
 | R-2 | 内部轮容量等待 | 无 `client_message_id` 的官方内部唤醒/委派轮遇容量拒绝（`BILLING_CONCURRENCY_LIMIT`）时在同一轮内按 500ms→5s 退避、上限 60 秒复检预检；额度终态照旧收尾；交互轮语义不变 | software-design §5.5.2、§8.18；ADR-025；US-CLI-100 |
 | R-3 | 阶段 0 结论 | 不通过：`TeamCreate` 与 `AgentCreate` 成功，成员会话在官方准备期失败（`error.type=setup`），根因＝执行根按会话行解析；四类中间件均排除；阶段 C 暂停至 R-1/R-2 实施完成并复跑取证通过 | software-design §8.18；plans/sub-agent-and-checklist-2026-12.md 取证结论 |
 | R-4 | 术语 | 新增「工作区实例」（官方 `SessionConfig.workspace_id`） | glossary A.2.3 |
+| R-5 | 阶段 0 判定 | 最终通过：B-1/B-2 修复后第六次复跑完成两个成员执行、TeamSay 与 Leader 最终汇报，全部云端批次封账、容量释放；主进程主动续期已运行时验证。后续按 A→B→C 推进，不把本次通过等同于界面功能已交付 | software-design §8.18；plans/sub-agent-and-checklist-2026-12.md 取证结论与风险与未决 |
 
 ## 6. 需求写作纪律（本目录特有；通用文档治理规约见根 AGENTS.md）
 

@@ -29,6 +29,7 @@ from uwork_kernel.turn.contract import (
     product_state_of_finished,
     record_expires_at,
 )
+from uwork_kernel.turn.inflight import is_inflight
 from uwork_kernel.turn.ledger import (
     CloudCredentialInvalid,
     CloudRoundUnavailable,
@@ -170,6 +171,10 @@ class RoundRecoveryService:
                 continue
 
     async def _recover_one(self, record: PendingReplyRecord) -> None:
+        # 在途轮（本进程中间件驱动中、尚未结束）不归恢复扫描：与其竞争收口会误判
+        # admission 拒绝，随后中间件拿到 200 新建云批次却已不可写，云端名额泄漏。
+        if is_inflight(record.reply_id):
+            return
         # 跨进程防护（§11.8）：归属进程仍存活时不碰它的轮次——孤儿内核看不到
         # 当前进程的 bus 运行锁，误判 idle 会把在跑轮次批量标 error（毒杀根因）。
         # 归属进程死亡（含 pid 复用）才接管，崩溃恢复语义不变。

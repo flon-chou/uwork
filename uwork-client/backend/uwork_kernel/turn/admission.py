@@ -20,38 +20,30 @@ from agentscope.event import CustomEvent
 from agentscope.middleware import MiddlewareBase
 
 from uwork_kernel.platform.assembly_timing import mark_assembly
+from uwork_kernel.turn.admission_gate import admission_gate
 from uwork_kernel.turn.admission_support import (
+    BillingStopError,
     best_effort_awaiting,
     latest_running_reply,
     mark_quietly,
-    precheck_or_none,
     seed_reply_hint,
 )
 from uwork_kernel.turn.assembly import record_assembly
 from uwork_kernel.turn.contract import (
-    CUSTOM_ADMISSION_REJECTED,
-    CUSTOM_ADMISSION_UNKNOWN,
     CUSTOM_DISPATCH_STARTED,
-    UNKNOWN_ADMISSION_CODE,
-    UNKNOWN_ADMISSION_DETAIL,
-    UNKNOWN_ADMISSION_MESSAGE,
     BatchState,
     RoundContextResolver,
     RunState,
-    admission_detail,
     billing_stop_args,
     client_message_id_of,
     dispatch_value,
     event_type,
     is_byok_model,
     official_terminal_args,
-    record_expires_at,
 )
+from uwork_kernel.turn.inflight import clear_inflight, mark_inflight
 from uwork_kernel.turn.ledger import (
-    BILLING_CONCURRENCY_LIMIT,
     BILLING_PRECHECK_REQUIRED,
-    BILLING_ROUND_INVALID,
-    parse_precheck,
 )
 from uwork_kernel.turn.provider_error import (
     provider_error_publisher,
@@ -62,20 +54,6 @@ from uwork_kernel.turn.round import RoundCloseCoordinator
 from uwork_kernel.turn.store import PendingReplyStore
 
 logger = logging.getLogger("uwork_kernel.turn.admission")
-
-# 官方内部唤醒轮容量等待的有界退避参数（§5.5.2）；交互轮不等待。
-CAPACITY_WAIT_INITIAL = 0.5
-CAPACITY_WAIT_MAX = 5.0
-CAPACITY_WAIT_LIMIT = 60.0
-
-
-class BillingStopError(Exception):
-    """内核层计费拒绝（§5.6 三层拦截之内核层）。"""
-
-    def __init__(self, code: str, message: str, stop_reason: str | None = None) -> None:
-        super().__init__(message)
-        self.code = code
-        self.stop_reason = stop_reason
 
 
 def _billing_stop_args(exc: BillingStopError) -> tuple[str, str | None, str | None]:
@@ -112,6 +90,34 @@ class BillingRoundMiddleware(MiddlewareBase):
         self._billable = False
 
     async def on_reply(
+        self,
+        agent: Any,
+        input_kwargs: dict[str, Any],
+        next_handler: Callable[..., Any],
+    ) -> AsyncGenerator[Any, None]:
+        """在途登记包装：本进程驱动中的回复不归恢复扫描接管（turn.inflight）。"""
+        inputs = input_kwargs.get("inputs")
+        reply_id = ""
+        if event_type(inputs) in ("USER_CONFIRM_RESULT", "EXTERNAL_EXECUTION_RESULT"):
+            reply_id = str(getattr(inputs, "reply_id", "") or "")
+        if reply_id != "":
+            mark_inflight(reply_id)
+        events = self._reply_events(agent, input_kwargs, next_handler)
+        try:
+            async for event in events:
+                if reply_id == "" and event_type(event) == "REPLY_START":
+                    reply_id = str(getattr(event, "reply_id", "") or "")
+                    if reply_id != "":
+                        mark_inflight(reply_id)
+                yield event
+        finally:
+            try:
+                await events.aclose()
+            finally:
+                if reply_id != "":
+                    clear_inflight(reply_id)
+
+    async def _reply_events(
         self,
         agent: Any,
         input_kwargs: dict[str, Any],
@@ -169,59 +175,18 @@ class BillingRoundMiddleware(MiddlewareBase):
         record = await self._start_local_round(reply_id, session_id, agent, billable=True)
         await self._record_assembly(reply_id, session_id)
         seed_reply_hint(agent, reply_id)
-        if self._billable:
-            verdict = parse_precheck(await precheck_or_none(self._billing, record, session_id))
-            if (
-                verdict.kind == "rejected"
-                and verdict.code == BILLING_CONCURRENCY_LIMIT
-                and client_message_id is None
-            ):  # 仅内部轮等待；交互轮容量拒绝即显式失败
-                verdict = await self._await_capacity(record, session_id)
-            if verdict.kind == "rejected":
-                # 明确拒绝：先 coordinator 标 admission_rejected，再发 CUSTOM（§8.3）
-                await self._coordinator.mark_terminal(
-                    reply_id,
-                    product_state="admission_rejected",
-                    finished_reason=None,
-                    stop_reason=verdict.code,
-                )
-                yield CustomEvent(
-                    name=CUSTOM_ADMISSION_REJECTED,
-                    value={
-                        "reply_id": reply_id,
-                        "code": verdict.code or "",
-                        "detail": admission_detail(verdict.code),
-                    },
-                )
-                raise BillingStopError(
-                    verdict.code or BILLING_ROUND_INVALID,
-                    f"云端预检拒绝（{verdict.code}）：本轮不产生模型调用与费用",
-                    stop_reason=verdict.code,
-                )
-            if verdict.kind == "unknown":
-                # 网络/5xx 未知：保持 unknown 并停止模型调用，由恢复/outbox 核对
-                self._pending.transition(
-                    reply_id,
-                    batch_state=BatchState.UNKNOWN,
-                    admission_status="unknown",
-                )
-                yield CustomEvent(
-                    name=CUSTOM_ADMISSION_UNKNOWN,
-                    value={
-                        "reply_id": reply_id,
-                        "detail": UNKNOWN_ADMISSION_DETAIL,
-                    },
-                )
-                raise BillingStopError(
-                    UNKNOWN_ADMISSION_CODE,
-                    UNKNOWN_ADMISSION_MESSAGE,
-                )
-            self._pending.transition(
-                reply_id,
-                batch_state=BatchState.YES,
-                admission_status="accepted",
-            )
-            record_expires_at(self._db_path, reply_id, verdict.expires_at)
+        async for event in admission_gate(
+            billing=self._billing,
+            pending=self._pending,
+            coordinator=self._coordinator,
+            record=record,
+            reply_id=reply_id,
+            session_id=session_id,
+            billable=self._billable,
+            client_message_id=client_message_id,
+            db_path=self._db_path,
+        ):
+            yield event
         # ② 预检通过：继续官方事件流（模型/工具事件自此放行）
         rest = self._forward_rest(reply_id, agen)
         try:
@@ -331,24 +296,6 @@ class BillingRoundMiddleware(MiddlewareBase):
         return await next_handler(**input_kwargs)
 
     # —— 内部 ——
-
-    async def _await_capacity(self, record: Any, session_id: str) -> Any:
-        """官方内部轮遇容量拒绝：同轮有界等待复检，不以结束回复收场（§5.5.2）。"""
-        self._pending.transition(record.reply_id, run_state=RunState.WAITING_ADMISSION)
-        delay = CAPACITY_WAIT_INITIAL
-        waited = 0.0
-        verdict = parse_precheck(await precheck_or_none(self._billing, record, session_id))
-        while (
-            verdict.kind == "rejected"
-            and verdict.code == BILLING_CONCURRENCY_LIMIT
-            and waited < CAPACITY_WAIT_LIMIT
-        ):
-            await asyncio.sleep(delay)
-            waited += delay
-            delay = min(delay * 2, CAPACITY_WAIT_MAX)
-            verdict = parse_precheck(await precheck_or_none(self._billing, record, session_id))
-        self._pending.transition(record.reply_id, run_state=RunState.RUNNING)
-        return verdict
 
     async def _record_assembly(self, reply_id: str, session_id: str) -> None:
         mark_assembly("reply_start", session_id)

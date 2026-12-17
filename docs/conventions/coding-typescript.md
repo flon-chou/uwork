@@ -25,10 +25,11 @@
 
 （口径真源＝software-design/observability.md §12，本节只写执行细则）
 
-- 主进程日志唯一落 `logsDir()/main.log`（INFO、5MB×3 滚动），路径取 `src/main/paths.ts` 生成物，**禁自拼 `logs` 子路径**（GUARDRAIL-05 同源纪律，§12.3）。
-- 渲染层不写文件：未捕获错误与错误边界经既有 IPC 上报主进程归并入 `main.log`，字段只允许错误名、栈首行、路由名与 `trace_id`；用户输入、消息正文、附件名不入日志（§12.6）。
-- 主进程发起的云端与内核调用带 `X-UWork-Trace-Id`（主进程为入口边界，由它生成）；渲染层不生成、不持有 `trace_id`（§12.2）。
-- 控制台包不产运行日志：无采集、无上报，错误展示以响应体 `trace_id` 为锚点。
+- 主进程经自建单文件 logger 模块（不引第三方日志库）写唯一文件 `logsDir()/main.log`（5MB×3 轮转，路径取 `src/main/paths.ts` 生成物，**禁自拼 `logs` 子路径**，GUARDRAIL-05）；行格式同内核端侧行（§12.5/§12.8/§12.10）。
+- 装配在 `app.whenReady` 之前；挂 `uncaughtException`/`unhandledRejection`/`render-process-gone`/`child-process-gone`；崩溃转储经 `crashReporter` 落数据根 `crash/`（`uploadToServer: false`，保留 7 天）；`console-message` 仅开发态转 stderr，不落 `main.log`（§12.5）。
+- 渲染层不写文件、不持 `trace_id`：`AppErrorBoundary.componentDidCatch`、`window error`、`unhandledrejection` 经 preload `diagnostics` 单方法 IPC 上报，字段白名单＝错误名、栈首帧、路由模板；不记 `error.message`、整段栈或 console 文本（§12.5/§12.9）。
+- 主进程为出站调用入口边界：对内核与云端的每次调用生成 `trace_id` 并带 `X-UWork-Trace-Id`（下游沿用，内核/云端入口采信校验）；级别开关 `UWORK_LOG_LEVEL` 由主进程解析并透传内核（§12.3.2/§12.7）。
+- 控制台包不产运行日志：无采集、无上报，错误展示以响应体 `trace_id` 为锚点（§12.5 末）。
 
 ## 测试
 

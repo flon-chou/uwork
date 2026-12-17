@@ -18,10 +18,11 @@
 
 （口径真源＝software-design/observability.md §12，本节只写执行细则）
 
-- `trace_id` 只在入口边界生成（HTTP 请求过滤器、无请求上下文的定时任务入口）并写 MDC；响应头、错误体 `trace_id` 与日志行同源，**禁在异常处理或日志语句里自造 `trace_id`**（§12.2）。
-- 应用侧不自开日志文件、不自做滚动；stdout 为唯一交付面，`logback-spring.xml` 只承担 profile 分档（dev 人读 / prod 一行 JSON）与 MDC 字段（§12.4/§12.7）。
-- 调用级留痕走专有 logger（`GATEWAY_ACCESS` 先例），字段面以 §6.9 登记为真源；聚合量走 actuator＋micrometer，不用日志行充当指标源。
-- JDBC/连接池的 SQL 语句级日志任何档位都不开（语句含用户数据）；级别开关 `logging.level.com.uwork` 绑 `UWORK_LOG_LEVEL`，缺省 INFO（§12.5）。
+- `trace_id`（`tr`＋10 位 `[a-z2-7]`）只在最高优先级 Servlet Filter 入口采信/生成并写 MDC，`finally` 清理；响应头与 RFC 9457 错误体 `trace_id` 同源，**异常处理器读 MDC，禁在异常处理或日志语句里自造**（§12.3.2/§12.6）。
+- 用 Spring Boot 4.1 内置结构化日志：prod `logging.structured.format.console=ecs`、dev 默认人读 pattern 加 `%X{trace_id:-}`；不手写 logback 编码器、不引日志第三方依赖、不建 `logback-spring.xml`；应用侧不自开文件不自滚动，stdout 唯一交付面（§12.6）。
+- 异步与流式：`ThreadPoolTaskExecutor` 配 `TaskDecorator` 复制 MDC；`@Scheduled` 入口生成 `trace_id` 并记 `job=`；访问日志字段仍以调用对象为入参真源、不以 MDC 为真源（§12.3.3/§12.3.4）。
+- 记录规范：SLF4J `{}` 占位符、异常对象末参；禁拼接、禁把 DTO/请求体 `toString` 进日志；调用级留痕走专有 logger（`GATEWAY_ACCESS` 一行 JSON，字段真源 §6.9）；聚合量走 actuator＋micrometer。
+- JDBC/连接池/ORM 的 SQL 语句级日志任何档位都不开；级别开关 `logging.level.com.uwork` 绑 `UWORK_LOG_LEVEL`，缺省 INFO（§12.7）。
 
 ## 数据库
 

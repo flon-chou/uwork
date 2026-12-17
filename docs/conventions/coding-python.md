@@ -16,9 +16,10 @@
 ## 错误与日志
 
 - 域产品错误统一 `CodeMessageError`（code＋message＋可选 extra）基类，经 `error_to_http` 映射 HTTP；错误码**先登记 software-design 再使用**，未登记码映射 400。
-- 日志 `logging.getLogger("uwork_kernel.<module>")`，消息体用固定键值体 `动作 k=v ...`（§12.4），在请求/轮次上下文内带上 `trace_id`/`reply_id`；凭证、密钥、会话正文不进日志（隐私上限 REQ-QUALITY-04，禁写清单见 §12.6）；前端收敛展示时后端补 DEBUG 日志留痕（DEBUG 只在显式开关下生效，提级不放开正文红线，§12.5）。
+- 日志命名 `logging.getLogger(__name__)`（`uwork_kernel.<域>.<模块>`）；库内禁 addHandler/basicConfig、禁 `print` 充当日志；消息体为「固定事件短语＋k=v」端侧行（ISO-8601 毫秒带偏移，§12.8）；上下文 `trace_id`/`reply_id` 经 `contextvars`＋日志 Filter 注入，仅 ASGI 入口采信/生成（§12.3.2/§12.4）。
+- 凭证、密钥、会话正文不进日志（REQ-QUALITY-04，禁写清单见 §12.9）；异常 message 可能含用户文本时只记异常类名与错误码；DEBUG 只在显式开关下生效，提级不放开正文红线（§12.7）。
 - fail-closed 只限执行边界（run/装配/验签），非执行读路径不全局抛错；回合级错误不升级为页面错误。
-- 落盘与级别：根日志由 `configure_kernel_logging()` 落 `logs/kernel-<account_id 或 bootstrap>.log`（INFO、5MB×3 滚动＋stderr 双写），uvicorn 经 `log_config=None` 汇入同一根日志并压到 WARNING；级别开关走 `UWORK_LOG_LEVEL`（§12.3/§12.5）。
+- 落盘与级别：根日志由 `configure_kernel_logging()` 落 `logs/kernel-<account_id 或 bootstrap>.log`（INFO、5MB×3 滚动＋stderr 双写）；uvicorn/`uvicorn.access`/httpx 经 `log_config=None` 汇入同一根日志后显式压到 WARNING；级别开关走 `UWORK_LOG_LEVEL`（主进程透传）；未捕获异常经 sys/threading/asyncio 钩子转 ERROR、`faulthandler` 写 `crash/kernel-fatal-<key>.txt`（§12.4/§12.10）。
 
 ## 官方边界
 

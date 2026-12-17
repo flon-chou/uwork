@@ -278,7 +278,7 @@
 
 ### 13.3 代码与数据规范
 
-Python 3.12 使用 ruff、mypy strict、异步 I/O 和脱敏结构化日志；TypeScript strict、禁 any、组件消费语义 token；Java 25 / Spring Boot 4.1 按 api/domain/infra 分层，事务在服务层。路径常量从软件设计 §1.3/§1.4 生成，禁止散拼数据根。
+Python 3.12 使用 ruff、mypy strict、异步 I/O 和零正文键值体运行日志（跨端日志体系见软件设计 §12）；TypeScript strict、禁 any、组件消费语义 token；Java 25 / Spring Boot 4.1 按 api/domain/infra 分层，事务在服务层。路径常量从软件设计 §1.3/§1.4 生成，禁止散拼数据根。
 
 数据库方言为 MySQL 8 与 SQLite。初始化脚本分别在空库执行；首次生产发布前按单一初始化脚本维护，发布后走各库增量迁移链，不以重建库处理生产数据。不可把本地数据库更新放进云端事务。
 
@@ -323,6 +323,7 @@ AntD ConfigProvider token 是唯一主题来源，必要时桥接 CSS 变量；�
 | GUARDRAIL-21 | 文档入库边界：design/ 只留无日期正典（带日期战役文档回写后删除），reports/ 只留长期基线类 research-* 调研报告（过程报告与测试证据不入库，任务期间 tmp/、结束即清理）（`scripts/guardrails/doc-boundary.py` 机械门，2026-12-04 起） |
 | GUARDRAIL-GW-01 | 网关访问日志与渠道故障审计零正文：集成测试用唯一标记提示词调用后扫描日志事件与审计行，命中即红 |
 | GUARDRAIL-SRV-01 | 服务端包边界（ArchUnit）：上下文切片无环；分层方向（controller 不被访问、service 只被上两层访问、dao 只被 service/manager 访问）；common/config 不依赖业务上下文；分层包内顶层类名后缀一致（`uwork-server` `ArchitectureRulesTest` 机械门，纳入 `make cloud-test`，2026-11-29 起） |
+| GUARDRAIL-LOG-01 | 运行日志体系可机械核对（软件设计 §12.10）：`trace_id` 只在入口边界生成（生成点扫描）、日志行与响应体同源、三端零正文红验贯穿全链路（自 GUARDRAIL-GW-01 扩面） |
 
 ### 13.7 证据与完成判定
 

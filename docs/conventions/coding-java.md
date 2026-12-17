@@ -14,6 +14,15 @@
 - 错误码先登记 software-design 再实现；字段级契约登记在所属模块节，不设 contracts 资产。
 - 接口兼容性由消费方直调真实接口的集成测试暴露，不建 schema 契约管线。
 
+## 日志与可观测
+
+（口径真源＝software-design/observability.md §12，本节只写执行细则）
+
+- `trace_id` 只在入口边界生成（HTTP 请求过滤器、无请求上下文的定时任务入口）并写 MDC；响应头、错误体 `trace_id` 与日志行同源，**禁在异常处理或日志语句里自造 `trace_id`**（§12.2）。
+- 应用侧不自开日志文件、不自做滚动；stdout 为唯一交付面，`logback-spring.xml` 只承担 profile 分档（dev 人读 / prod 一行 JSON）与 MDC 字段（§12.4/§12.7）。
+- 调用级留痕走专有 logger（`GATEWAY_ACCESS` 先例），字段面以 §6.9 登记为真源；聚合量走 actuator＋micrometer，不用日志行充当指标源。
+- JDBC/连接池的 SQL 语句级日志任何档位都不开（语句含用户数据）；级别开关 `logging.level.com.uwork` 绑 `UWORK_LOG_LEVEL`，缺省 INFO（§12.5）。
+
 ## 数据库
 
 - 库结构唯一真源＝Flyway 迁移链（`src/main/resources/db/migration`）：改表先登记再新增 `V{n}__x.sql`，**已应用迁移不修改**；本地库经 `make cloud-db-reset` 重建。

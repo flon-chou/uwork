@@ -16,8 +16,9 @@
 ## 错误与日志
 
 - 域产品错误统一 `CodeMessageError`（code＋message＋可选 extra）基类，经 `error_to_http` 映射 HTTP；错误码**先登记 software-design 再使用**，未登记码映射 400。
-- 日志 `logging.getLogger("uwork_kernel.<module>")`；凭证、密钥、会话正文不进日志（隐私上限 REQ-QUALITY-04）；前端收敛展示时后端补 DEBUG 日志留痕。
+- 日志 `logging.getLogger("uwork_kernel.<module>")`，消息体用固定键值体 `动作 k=v ...`（§12.4），在请求/轮次上下文内带上 `trace_id`/`reply_id`；凭证、密钥、会话正文不进日志（隐私上限 REQ-QUALITY-04，禁写清单见 §12.6）；前端收敛展示时后端补 DEBUG 日志留痕（DEBUG 只在显式开关下生效，提级不放开正文红线，§12.5）。
 - fail-closed 只限执行边界（run/装配/验签），非执行读路径不全局抛错；回合级错误不升级为页面错误。
+- 落盘与级别：根日志由 `configure_kernel_logging()` 落 `logs/kernel-<account_id 或 bootstrap>.log`（INFO、5MB×3 滚动＋stderr 双写），uvicorn 经 `log_config=None` 汇入同一根日志并压到 WARNING；级别开关走 `UWORK_LOG_LEVEL`（§12.3/§12.5）。
 
 ## 官方边界
 

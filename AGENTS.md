@@ -45,9 +45,11 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 
 ## 本地调试与日志
 
+跨端日志口径唯一登记＝[software-design/observability.md](docs/design/software-design/observability.md) §12（四类留痕通道、trace 贯通、落盘命名、级别、零正文红线）；以下是当前实际落点，与 §12 目标的缺口见 §12.9。
+
 - 内核：日志落 `<UWORK_DATA_ROOT 或 ~/.uwork-dev>/logs/kernel-<account_id 或 bootstrap>.log`（INFO、5MB×3 滚动、零正文）并双写 stderr；`account_id` 取 `--account` 或 `UWORK_ACTIVE_ACCOUNT`，缺省为引导运行时；`UWORK_DATA_ROOT` 覆盖数据根（开发与测试用，生产由主进程显式设 env）。
-- 客户端主进程：userData 固定 `<appData>/uwork-client`。
-- 云端：Spring Boot 默认日志（无自定义 logging 配置）走 stdout；错误体带 `trace_id`，按请求关联。
+- 客户端主进程：userData 固定 `<appData>/uwork-client`；**自身无持久日志**（`logsDir()` 常量已生成但零调用方），内核 stdout 被丢弃、stderr 只留内存尾部 4000 字符。
+- 云端：Spring Boot 默认日志（无 logging 段、无 logback 配置）走 stdout；网关每次调用另有一行 JSON 访问日志（logger `GATEWAY_ACCESS`）；`trace_id` 当前只在错误体与邮件域临时生成，**尚未与日志行同源**。
 
 ## 文档治理规约
 
@@ -56,7 +58,7 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 真源与回写纪律：
 
 - **判据与登记真源**：REQ 判据＝三端故事 Given/When/Then（改需求只改故事正文，测试回指 REQ/US 编号）；表、字段、状态机、接口、错误码唯一登记＝software-design/，ADR 在 architecture.md，界面规格在两份 ui 文档，派生 html 只是视图。
-- **§号全局不变**：软件设计按 §1–§11 分域文件，§号不随拆分重编；新增或拆分域文件须同步更新 [software-design/README.md](docs/design/software-design/README.md) 登记索引。
+- **§号全局不变**：软件设计按 §1–§12 分域文件，§号不随拆分重编；新增或拆分域文件须同步更新 [software-design/README.md](docs/design/software-design/README.md) 登记索引。
 - **只留无日期正典**：specs/ 与 design/ 不留带日期的战役稿，裁定与登记回写正典后删除（git 历史可追），不叠加平行修订稿；reports/ 只留长期基线类 research-*，战役类调研回写后随任务清理；调研报告本身不回改。
 - **过程产物不入库**：过程报告与测试证据（日志、截图、会话转储）任务期间放 tmp/（已 gitignore），任务结束即清理；报告引用证据用文字描述，不链接仓外文件（GUARDRAIL-21 扫描）。
 - 改需求只改 specs/、改设计只改 design/，两者不互串；改当前口径直接回写正文，历史报告只是当时证据，不作为当前依据。
@@ -71,6 +73,7 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 - 接口无契约层（ADR-022）：后端实现为真源，客户端/内核直接对接、自持类型；兼容性由直调真实接口的集成测试暴露，不手搓平行 mock 契约夹具。
 - 模型网关是控制面唯一出网点；任何组件不得自行直连外部模型服务。
 - 隐私上限：云端审计与运营报表不含会话正文、提示词或文件正文（REQ-QUALITY-04）。
+- 四类留痕通道各自唯一（§12.1）：运行日志／访问日志／诊断事件／审计事件不得互相充当；日志与诊断包导出物一律零正文。
 - 官方能力优先：AgentScope 官方已有机制（端点、中间件、字段）直接装配使用，不自研平行实现；裁定见 docs/design/（ADR-018/019/020/021）。
 
 ## 技术规约

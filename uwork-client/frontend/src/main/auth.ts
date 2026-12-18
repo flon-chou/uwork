@@ -96,7 +96,11 @@ let access: AccessState | null = null;
 // 当前会话最新真实 refresh 来源（登录/续期/恢复共享）；退出或切换会话即清空。
 let memorySession: MemorySessionState | null = null;
 let refreshInFlight: RefreshFlight | null = null;
-let restoreInFlight: Promise<RestoreResult> | null = null;
+interface RestoreFlight {
+  epoch: number;
+  promise: Promise<RestoreResult>;
+}
+let restoreInFlight: RestoreFlight | null = null;
 const ACCESS_TTL_MS = 14 * 60 * 1000; // 服务端 15 分钟；提前 1 分钟进入续期窗口
 
 function isOwner(target: SessionOwner | null | undefined): target is SessionOwner {
@@ -801,27 +805,32 @@ function logoutCurrent(): Promise<LogoutResult> {
 
 /** 重启恢复：先启动内核再刷新；并发调用共享同一次恢复。 */
 async function restoreSession(): Promise<RestoreResult> {
-  if (restoreInFlight !== null) return restoreInFlight;
+  if (logoutInFlight !== null && isLogoutOwned(logoutInFlight.attempt)) {
+    return logoutInFlight.attempt.clearedEpoch !== null
+      ? { account: null, restore_status: "logged_out" }
+      : { account: null, restore_status: "unavailable", detail: "正在退出登录，旧会话不可恢复" };
+  }
+  if (restoreInFlight !== null && restoreInFlight.epoch === sessionEpoch) {
+    return restoreInFlight.promise;
+  }
+  const retained = owner !== null && memorySession !== null
+    && memorySession.owner.account_id === owner.account_id
+    && memorySession.owner.epoch === owner.epoch
+    ? memorySession.session
+    : null;
+  const lifecycleEpoch = resetRuntimeState();
   const run = (async (): Promise<RestoreResult> => {
-    const retained = owner !== null && memorySession !== null
-      && memorySession.owner.account_id === owner.account_id
-      && memorySession.owner.epoch === owner.epoch
-      ? memorySession.session
-      : null;
-    const lifecycleEpoch = resetRuntimeState();
-    const disk = await loadSession();
+    const disk = retained === null ? await loadSession() : null;
     if (sessionEpoch !== lifecycleEpoch) {
       return { account: null, restore_status: "unavailable", detail: "会话已切换，旧恢复结果已忽略" };
     }
-    const persisted = retained !== null && (disk === null || disk.account_id === retained.account_id)
-      ? retained
-      : disk;
+    const persisted = retained ?? disk;
     if (persisted === null) return { account: null, restore_status: "logged_out" };
     const restoreOwner = claimLifecycle(persisted.account_id, lifecycleEpoch);
     if (restoreOwner === null) {
       return { account: null, restore_status: "unavailable", detail: "会话已切换，旧恢复结果已忽略" };
     }
-    if (retained !== null && persisted === retained) {
+    if (retained !== null) {
       rememberSessionFor(restoreOwner, retained);
     }
     const isCurrent = () => isOwner(restoreOwner);
@@ -871,11 +880,12 @@ async function restoreSession(): Promise<RestoreResult> {
     }
     return result;
   })();
-  restoreInFlight = run;
+  const flight: RestoreFlight = { epoch: lifecycleEpoch, promise: run };
+  restoreInFlight = flight;
   try {
     return await run;
   } finally {
-    if (restoreInFlight === run) restoreInFlight = null;
+    if (restoreInFlight === flight) restoreInFlight = null;
   }
 }
 

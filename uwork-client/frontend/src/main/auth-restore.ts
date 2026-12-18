@@ -65,6 +65,7 @@ export async function refreshPersistedSession(
   _generation: number,
   isCurrent: () => boolean,
 ): Promise<RefreshOutcome> {
+  if (!isCurrent()) return { kind: "stale" };
   let response: { status: number; body: Record<string, unknown> };
   try {
     response = await deps.request("/v1/auth/refresh", {

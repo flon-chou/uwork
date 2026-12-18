@@ -64,7 +64,15 @@ export async function saveSession(session: PersistedSession): Promise<boolean> {
   const epoch = writeEpoch;
   const writeId = ++latestWriteId;
   const valid = (): boolean => epoch === writeEpoch && writeId === latestWriteId;
-  if (!(await encryptionUsable())) return false;
+  if (!(await encryptionUsable())) {
+    // 无法写入新密文时旧文件（尤其切号前的其他账号）必须按写代际退役；
+    // 留盘会在下次恢复/冷启动复活旧账号，退役失败显式抛错不伪装仅内存保存成功。
+    await serializeCommit(async () => {
+      if (!valid()) return;
+      await fs.rm(sessionFilePath(), { force: true });
+    });
+    return false;
+  }
   const cipher = await safeStorage.encryptStringAsync(JSON.stringify(session));
   if (!valid()) return false;
   const target = sessionFilePath();

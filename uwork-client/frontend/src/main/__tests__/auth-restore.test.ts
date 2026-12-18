@@ -85,6 +85,15 @@ describe("refreshPersistedSession", () => {
     expect(d.saveSession).not.toHaveBeenCalled();
   });
 
+  it("已失效会话不发起刷新请求，避免旧恢复在退出或切号后继续交易", async () => {
+    const d = deps();
+    const result = await refreshPersistedSession(session, d, 1, () => false);
+    expect(result.kind).toBe("stale");
+    expect(d.request).not.toHaveBeenCalled();
+    expect(d.saveSession).not.toHaveBeenCalled();
+    expect(d.clearSession).not.toHaveBeenCalled();
+  });
+
   it("安全存储不可用时仅本次登录有效，不降明文", async () => {
     const d = deps({ saveSession: vi.fn().mockResolvedValue(false) });
     const result = await refreshPersistedSession(session, d, 1, () => true);

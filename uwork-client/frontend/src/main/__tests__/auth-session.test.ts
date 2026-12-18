@@ -58,7 +58,7 @@ vi.mock("../auth-restore", () => ({
 
 import { activeAccountId, currentBearerToken, establishSession, registerAuthIpc } from "../auth";
 import { clearSession, loadSession } from "../auth-session-store";
-import { refreshPersistedSession, restoreAccount } from "../auth-restore";
+import { refreshPersistedSession, restoreAccount, type RestoreResult } from "../auth-restore";
 
 describe("登录会话设备失败短路", () => {
   beforeEach(() => {
@@ -565,6 +565,10 @@ describe("会话所有权与持久事务收口", () => {
   it("恢复刷新已轮换但运行时失败：重试使用内存 r2 而非旧盘 r1", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(BASE_TIME);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
+    registerAuthIpc();
+    await mocks.handlers.get("auth:logout")!({});
+    vi.unstubAllGlobals();
     vi.mocked(loadSession).mockReset();
     vi.mocked(loadSession).mockResolvedValue({
       account_id: "acct-restore", email: "r@b.c", refresh_token: "r1",
@@ -852,5 +856,236 @@ describe("退出登录所有权作用域", () => {
     expect(resultB2).toEqual({ logged_out: true, remote_confirmed: true });
     expect(activeAccountId()).toBeNull();
     expect(await currentBearerToken()).toBeNull();
+  });
+});
+
+describe("恢复与退出所有权屏障", () => {
+  const BASE_TIME = Date.parse("2026-12-06T08:00:00Z");
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(BASE_TIME);
+    vi.clearAllMocks();
+    mocks.saveSession.mockReset();
+    mocks.saveSession.mockResolvedValue(true);
+    mocks.issueGatewayToken.mockReset();
+    mocks.issueGatewayToken.mockResolvedValue({ id: "token-a", token: "secret" });
+    mocks.start.mockReset();
+    mocks.start.mockResolvedValue(18100);
+    mocks.pushAuthState.mockReset();
+    mocks.pushAuthState.mockResolvedValue(undefined);
+    mocks.ensureDeviceRegistered.mockReset();
+    mocks.ensureDeviceRegistered.mockResolvedValue({ device_id: "device-a" });
+    vi.mocked(loadSession).mockReset();
+    vi.mocked(clearSession).mockReset();
+    vi.mocked(loadSession).mockResolvedValue(null);
+    vi.mocked(clearSession).mockResolvedValue(undefined);
+    vi.mocked(restoreAccount).mockReset();
+    vi.mocked(refreshPersistedSession).mockReset();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  async function flushUntil(check: () => boolean): Promise<void> {
+    for (let i = 0; i < 60 && !check(); i += 1) await Promise.resolve();
+  }
+
+  it("退出清盘挂起期间恢复被屏障拒绝：不读旧会话、不重启恢复，退出仍完成", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
+    await establishSession(
+      { account_id: "acct-exit", refresh_token: "re", access_token: "e-access", expires_in: 900 },
+      "e@e.c",
+    );
+    registerAuthIpc();
+    let clearStarted = false;
+    let releaseClear!: () => void;
+    const clearPending = new Promise<void>((resolve) => { releaseClear = resolve; });
+    vi.mocked(clearSession).mockReset();
+    vi.mocked(clearSession).mockImplementationOnce(() => {
+      clearStarted = true;
+      return clearPending;
+    });
+    const restoreAccountMock = vi.mocked(restoreAccount).mockResolvedValue({
+      account: { account_id: "acct-exit", email: "e@e.c" },
+      restore_status: "restored",
+    });
+    mocks.start.mockClear();
+    mocks.pushAuthState.mockClear();
+
+    const logoutPending = mocks.handlers.get("auth:logout")!({}) as Promise<{
+      logged_out: boolean; remote_confirmed: boolean;
+    }>;
+    await flushUntil(() => clearStarted);
+    expect(clearStarted).toBe(true);
+
+    const restoreResult = await mocks.handlers.get("auth:restore")!({}) as RestoreResult;
+    expect(restoreResult).toMatchObject({ account: null });
+    expect(restoreResult.restore_status).not.toBe("restored");
+    expect(loadSession).not.toHaveBeenCalled();
+    expect(restoreAccountMock).not.toHaveBeenCalled();
+    expect(mocks.start).not.toHaveBeenCalled();
+    expect(activeAccountId()).toBe("acct-exit");
+
+    releaseClear();
+    await expect(logoutPending).resolves.toEqual({ logged_out: true, remote_confirmed: true });
+    expect(activeAccountId()).toBeNull();
+    expect(await currentBearerToken()).toBeNull();
+    expect(clearSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("退出本地已清、远端等待期间恢复返回登出且不夺走退出所有权", async () => {
+    await establishSession(
+      { account_id: "acct-remote", refresh_token: "rr", access_token: "r-access", expires_in: 900 },
+      "r@r.c",
+    );
+    registerAuthIpc();
+    let revokeStarted = false;
+    let releaseRevoke!: (response: Response) => void;
+    const revokePending = new Promise<Response>((resolve) => { releaseRevoke = resolve; });
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      if (String(input).includes("/v1/auth/logout")) {
+        revokeStarted = true;
+        return revokePending;
+      }
+      return Promise.resolve(new Response("{}", { status: 401 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const restoreAccountMock = vi.mocked(restoreAccount).mockResolvedValue({
+      account: { account_id: "acct-remote", email: "r@r.c" },
+      restore_status: "restored",
+    });
+
+    const logoutPending = mocks.handlers.get("auth:logout")!({}) as Promise<{
+      logged_out: boolean; remote_confirmed: boolean;
+    }>;
+    await flushUntil(() => revokeStarted);
+    expect(revokeStarted).toBe(true);
+    expect(activeAccountId()).toBeNull();
+    mocks.start.mockClear();
+    mocks.pushAuthState.mockClear();
+
+    const restoreResult = await mocks.handlers.get("auth:restore")!({}) as RestoreResult;
+    expect(restoreResult).toEqual({ account: null, restore_status: "logged_out" });
+    expect(loadSession).not.toHaveBeenCalled();
+    expect(restoreAccountMock).not.toHaveBeenCalled();
+    expect(mocks.start).not.toHaveBeenCalled();
+    expect(mocks.pushAuthState).not.toHaveBeenCalled();
+
+    releaseRevoke(new Response("{}", { status: 200 }));
+    await expect(logoutPending).resolves.toEqual({ logged_out: true, remote_confirmed: true });
+    expect(activeAccountId()).toBeNull();
+  });
+
+  it("退出挂起时显式登录 B 顶替旧退出，后续恢复只认 B 且旧退出不清 B", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
+    await establishSession(
+      { account_id: "acct-a", refresh_token: "ra", access_token: "a-access", expires_in: 900 },
+      "a@a.c",
+    );
+    registerAuthIpc();
+    let clearStarted = false;
+    let releaseClear!: () => void;
+    const clearPending = new Promise<void>((resolve) => { releaseClear = resolve; });
+    vi.mocked(clearSession).mockReset();
+    vi.mocked(clearSession).mockImplementationOnce(() => {
+      clearStarted = true;
+      return clearPending;
+    });
+    const restoreAccountMock = vi.mocked(restoreAccount).mockImplementationOnce(async (session, deps) => {
+      await deps.establishRuntime({
+        account_id: session.account_id,
+        email: session.email,
+        access_token: `access-${session.refresh_token}`,
+        expires_at: Date.now() + 600_000,
+      });
+      return {
+        account: { account_id: session.account_id, email: session.email },
+        restore_status: "restored",
+      };
+    });
+
+    const logoutPending = mocks.handlers.get("auth:logout")!({}) as Promise<{
+      logged_out: boolean; remote_confirmed: boolean;
+    }>;
+    await flushUntil(() => clearStarted);
+    const barrier = await mocks.handlers.get("auth:restore")!({}) as RestoreResult;
+    expect(barrier).toMatchObject({ account: null });
+    expect(barrier.restore_status).not.toBe("restored");
+    expect(restoreAccountMock).not.toHaveBeenCalled();
+
+    await establishSession(
+      { account_id: "acct-b", refresh_token: "rb", access_token: "b-access", expires_in: 900 },
+      "b@b.c",
+    );
+    expect(activeAccountId()).toBe("acct-b");
+    expect(await currentBearerToken()).toBe("b-access");
+
+    const restoreAfterLogin = await mocks.handlers.get("auth:restore")!({}) as RestoreResult;
+    expect(restoreAfterLogin).toMatchObject({
+      account: { account_id: "acct-b", email: "b@b.c" },
+      restore_status: "restored",
+    });
+    expect(restoreAccountMock).toHaveBeenCalledTimes(1);
+    expect(restoreAccountMock.mock.calls[0][0]).toMatchObject({
+      account_id: "acct-b", refresh_token: "rb",
+    });
+    expect(await currentBearerToken()).toBe("access-rb");
+
+    releaseClear();
+    await expect(logoutPending).resolves.toEqual({ logged_out: false, remote_confirmed: false });
+    expect(activeAccountId()).toBe("acct-b");
+    expect(await currentBearerToken()).toBe("access-rb");
+    expect(clearSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("旧恢复挂起期间显式登录 B：旧恢复返回失效且不清盘、不覆盖 B 的内存与持久凭据", async () => {
+    await establishSession(
+      { account_id: "acct-old", refresh_token: "ro", access_token: "old-access", expires_in: 900 },
+      "o@o.c",
+    );
+    registerAuthIpc();
+    let restoreStarted = false;
+    let releaseRestore!: () => void;
+    const restoreGate = new Promise<void>((resolve) => { releaseRestore = resolve; });
+    const restoreAccountMock = vi.mocked(restoreAccount).mockImplementationOnce(async (_session, deps) => {
+      restoreStarted = true;
+      await restoreGate;
+      await deps.clearSession();
+      deps.rememberSession?.({
+        account_id: "acct-old", email: "o@o.c", refresh_token: "ro-late",
+      });
+      return {
+        account: { account_id: "acct-old", email: "o@o.c" },
+        restore_status: "restored",
+      };
+    });
+    const restorePending = mocks.handlers.get("auth:restore")!({}) as Promise<RestoreResult>;
+    await flushUntil(() => restoreStarted);
+    expect(restoreStarted).toBe(true);
+
+    await establishSession(
+      { account_id: "acct-new", refresh_token: "rn", access_token: "new-access", expires_in: 900 },
+      "n@n.c",
+    );
+    mocks.start.mockClear();
+    mocks.pushAuthState.mockClear();
+    vi.mocked(clearSession).mockClear();
+    releaseRestore();
+    const restoreResult = await restorePending;
+
+    expect(restoreResult).toMatchObject({
+      account: null,
+      restore_status: "unavailable",
+      detail: "会话已切换，旧恢复结果已忽略",
+    });
+    expect(restoreAccountMock).toHaveBeenCalledTimes(1);
+    expect(clearSession).not.toHaveBeenCalled();
+    expect(mocks.start).not.toHaveBeenCalled();
+    expect(activeAccountId()).toBe("acct-new");
+    expect(await currentBearerToken()).toBe("new-access");
   });
 });

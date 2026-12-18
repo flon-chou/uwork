@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -68,6 +68,50 @@ describe("持久会话安全存储", () => {
     await expect(saveSession(session)).resolves.toBe(false);
     await expect(loadSession()).resolves.toBeNull();
     expect(existsSync(path.join(root, "auth-session.enc"))).toBe(false);
+  });
+
+  it("加密不可用保存新账号时退役旧密文文件，恢复可用后不复活旧账号", async () => {
+    await expect(saveSession(session)).resolves.toBe(true);
+    electron.safeStorage.isAsyncEncryptionAvailable.mockResolvedValue(false);
+
+    await expect(saveSession({
+      account_id: "account-b", email: "b@example.com", refresh_token: "refresh-b",
+    })).resolves.toBe(false);
+    expect(existsSync(path.join(root, "auth-session.enc"))).toBe(false);
+
+    electron.safeStorage.isAsyncEncryptionAvailable.mockResolvedValue(true);
+    await expect(loadSession()).resolves.toBeNull();
+  });
+
+  it("过期写代际退役旧文件不得删除后到新登录凭据", async () => {
+    let releaseOld!: (value: boolean) => void;
+    let oldStarted = false;
+    const oldAvailability = new Promise<boolean>((resolve) => { releaseOld = resolve; });
+    electron.safeStorage.isAsyncEncryptionAvailable.mockImplementationOnce(() => {
+      oldStarted = true;
+      return oldAvailability;
+    });
+    const staleSave = saveSession({
+      account_id: "account-old", email: "old@example.com", refresh_token: "r-old",
+    });
+    await waitFor(() => oldStarted);
+    const fresh = {
+      account_id: "account-new", email: "new@example.com", refresh_token: "r-new",
+    };
+    await expect(saveSession(fresh)).resolves.toBe(true);
+
+    releaseOld(false);
+    await expect(staleSave).resolves.toBe(false);
+    await expect(loadSession()).resolves.toEqual(fresh);
+  });
+
+  it("退役旧密文失败向调用方报错，不伪装成仅内存保存成功", async () => {
+    const target = path.join(root, "auth-session.enc");
+    mkdirSync(target, { recursive: true });
+    electron.safeStorage.isAsyncEncryptionAvailable.mockResolvedValue(false);
+
+    await expect(saveSession(session)).rejects.toThrow();
+    expect(existsSync(target)).toBe(true);
   });
 });
 

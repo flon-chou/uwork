@@ -22,11 +22,18 @@ export interface SubAgentEnvelope {
 const EMPTY_STATE: SubAgentStoreState = {
   leaderSessionId: null,
   team: null,
+  teamObservedSeq: null,
   meta: {},
   cards: {},
   activeGeneration: null,
   streams: {},
 };
+
+let evidenceSeq = 0;
+function nextEvidenceSeq(): number {
+  evidenceSeq += 1;
+  return evidenceSeq;
+}
 
 let state: SubAgentStoreState = EMPTY_STATE;
 const listeners = new Set<() => void>();
@@ -63,6 +70,7 @@ export function beginSubAgentSession(leaderSessionId: string | null): void {
   emit({
     leaderSessionId,
     team: null,
+    teamObservedSeq: null,
     meta: {},
     cards: {},
     activeGeneration: null,
@@ -73,10 +81,10 @@ export function beginSubAgentSession(leaderSessionId: string | null): void {
 export function setSubAgentTeam(team: SubAgentTeamView | null): void {
   if (state.leaderSessionId === null) return;
   if (team === null) {
-    emit({ ...state, team: null, streams: {} });
+    emit({ ...state, team: null, teamObservedSeq: null, streams: {} });
     return;
   }
-  emit({ ...state, team });
+  emit({ ...state, team, teamObservedSeq: nextEvidenceSeq() });
 }
 
 export function setSubAgentMeta(meta: Record<string, SubAgentMeta>): void {
@@ -102,6 +110,55 @@ function seedMessagesOf(event: StreamEvent): MessageInfo<ChatMessage>[] {
   return page.messages;
 }
 
+function lastAssistantOf(messages: MessageInfo<ChatMessage>[]): MessageInfo<ChatMessage> | null {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const info = messages[index];
+    if (info?.message.role === "assistant") return info;
+  }
+  return null;
+}
+
+function lifecycleFromEvent(event: StreamEvent): string | null {
+  switch (event.type) {
+    case "REPLY_START": return "running";
+    case "REPLY_END": {
+      const reason = typeof event.finished_reason === "string" ? event.finished_reason : "";
+      if (reason === "interrupted") return "interrupted";
+      if (reason === "exceed_max_iters") return "stopped";
+      if (reason === "error") return "error";
+      return "completed";
+    }
+    case "EXCEED_MAX_ITERS": return "stopped";
+    case "USER_INTERRUPT": return "interrupted";
+    case "error":
+    case "ERROR": return "error";
+    case "CUSTOM:chat_admission_rejected": return "admission_rejected";
+    case "CUSTOM:chat_permission_request": return "awaiting_permission";
+    case "CUSTOM:chat_awaiting_external": return "awaiting_external_result";
+    default: return null;
+  }
+}
+
+/** 实时 lifecycle 证据：仅生命周期事件或新生成的实时助手消息构成证据；
+ *  历史种子消息被工具结果等事件更新不算新的 lifecycle 证据（种子 lifecycle 已强制 completed）。 */
+function liveLifecycleEvidenceOf(
+  event: StreamEvent,
+  before: ChatStreamState,
+  after: ChatStreamState,
+): string | null {
+  const fromEvent = lifecycleFromEvent(event);
+  if (fromEvent !== null) return fromEvent;
+  const beforeLast = lastAssistantOf(before.messages);
+  const afterLast = lastAssistantOf(after.messages);
+  if (afterLast === null) return null;
+  if (beforeLast === null) return afterLast.message.lifecycle;
+  if (afterLast.message.message_id !== beforeLast.message.message_id
+      || afterLast.message.reply_id !== beforeLast.message.reply_id) {
+    return afterLast.message.lifecycle;
+  }
+  return null;
+}
+
 /** 附属订阅信封入口：只接受当前 Leader 会话的信封（stale 会话一律丢弃）。 */
 export function applySubAgentEnvelope(envelope: SubAgentEnvelope): void {
   if (state.leaderSessionId === null || envelope.leader_session_id !== state.leaderSessionId) return;
@@ -111,13 +168,15 @@ export function applySubAgentEnvelope(envelope: SubAgentEnvelope): void {
   const existing = state.streams[sessionId];
   if (event.type === "CUSTOM:chat_subagent_history") {
     const chat: ChatStreamState = { ...emptyStreamState(), messages: seedMessagesOf(event) };
-    const stream: SubAgentMemberStream = { chat, seeded: true, unavailable: false };
+    const stream: SubAgentMemberStream = {
+      chat, seeded: true, unavailable: false, liveLifecycle: null, liveSeq: null,
+    };
     emit({ ...state, streams: { ...state.streams, [sessionId]: stream } });
     return;
   }
   if (event.type === "CUSTOM:chat_subagent_unavailable") {
     const current: SubAgentMemberStream = existing ?? {
-      chat: emptyStreamState(), seeded: false, unavailable: false,
+      chat: emptyStreamState(), seeded: false, unavailable: false, liveLifecycle: null, liveSeq: null,
     };
     emit({
       ...state,
@@ -126,7 +185,7 @@ export function applySubAgentEnvelope(envelope: SubAgentEnvelope): void {
     return;
   }
   const current: SubAgentMemberStream = existing ?? {
-    chat: emptyStreamState(), seeded: false, unavailable: false,
+    chat: emptyStreamState(), seeded: false, unavailable: false, liveLifecycle: null, liveSeq: null,
   };
   const wrapped: StreamEnvelope = {
     stream_id: `subagent:${sessionId}`,
@@ -136,8 +195,17 @@ export function applySubAgentEnvelope(envelope: SubAgentEnvelope): void {
     event,
   };
   const nextChat = applyStreamEnvelope(current.chat, wrapped);
+  const evidence = liveLifecycleEvidenceOf(event, current.chat, nextChat);
   emit({
     ...state,
-    streams: { ...state.streams, [sessionId]: { ...current, chat: nextChat } },
+    streams: {
+      ...state.streams,
+      [sessionId]: {
+        ...current,
+        chat: nextChat,
+        liveLifecycle: evidence ?? current.liveLifecycle,
+        liveSeq: evidence !== null ? nextEvidenceSeq() : current.liveSeq,
+      },
+    },
   });
 }

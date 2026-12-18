@@ -84,6 +84,36 @@ describe("进度胶囊 ChecklistCapsule", () => {
     expect(screen.queryByRole("region", { name: "执行清单" })).toBeNull();
   });
 
+  it("浮层保留具名 region 且无 tooltip 语义；焦点移走后 Esc 不抢焦点", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <ChecklistCapsule items={mixedItems} />
+        <button type="button">外部区域</button>
+      </>,
+    );
+    const trigger = screen.getByRole("button", { name: "查看执行清单" });
+    await user.click(trigger);
+    const panel = await screen.findByRole("region", { name: "执行清单" });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(trigger).not.toHaveAttribute("aria-describedby");
+    await waitFor(() => expect(panel).toHaveFocus());
+
+    const external = screen.getByRole("button", { name: "外部区域" });
+    external.focus();
+    await user.keyboard("{Escape}");
+    expect(external).toHaveFocus();
+    expect(screen.getByRole("region", { name: "执行清单" })).toBeInTheDocument();
+
+    panel.focus();
+    await user.keyboard("{Escape}");
+    await waitFor(
+      () => expect(screen.queryByRole("region", { name: "执行清单" })).toBeNull(),
+      { timeout: 2500 },
+    );
+    expect(trigger).toHaveFocus();
+  });
+
   it("click/Enter/Space 打开独立浮层；Esc 关闭并回触发器焦点；外部点击关闭", async () => {
     const user = userEvent.setup();
     render(

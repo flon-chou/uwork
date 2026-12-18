@@ -22,7 +22,7 @@ import {
 } from "../subAgentStore";
 import type { SubAgentEnvelope } from "../subAgentStore";
 import { SubAgentPanel } from "../../../components/SubAgentPanel";
-import { subAgentRoleLabel, subAgentStatusOf } from "../subAgentModel";
+import { subAgentMemberViews, subAgentRoleLabel, subAgentStatusOf } from "../subAgentModel";
 
 function envelopeOf(seq: number, event: StreamEnvelope["event"]): StreamEnvelope {
   return { stream_id: "stream-1", seq, event_id: `e-${seq}`, session_id: "s-leader", event };
@@ -130,6 +130,78 @@ describe("子 Agent 事件归并（不污染 Leader 消息模型）", () => {
 describe("子 Agent 状态与成员流归并", () => {
   beforeEach(() => { resetSubAgents(); });
   afterEach(() => { resetSubAgents(); });
+
+  it("状态按证据新近性判定：快照等待不压过更新的成员流完成，历史种子不压过官方运行中", () => {
+    const seededMessages = [{
+      id: "r-seed", status: "success" as const,
+      message: {
+        schema_version: 1 as const, message_id: "r-seed", reply_id: "r-seed",
+        role: "assistant" as const, lifecycle: "completed" as const,
+        blocks: [{ type: "text" as const, id: "t-seed", markdown: "历史完成", stream_state: "done" as const }],
+        transport: "connected" as const,
+      },
+    }];
+    // 团队快照等待确认（序 1）旧于成员流实时完成（序 2）
+    expect(subAgentStatusOf({
+      toolState: "success", memberStatus: "awaiting_permission", teamSeq: 1,
+      liveLifecycle: "completed", liveSeq: 2, seeded: true,
+    })).toMatchObject({ label: "已完成" });
+    // 团队快照运行中（序 2）新于成员流旧完成（序 1）
+    expect(subAgentStatusOf({
+      toolState: "success", memberStatus: "running", teamSeq: 2,
+      liveLifecycle: "completed", liveSeq: 1, seeded: true,
+    })).toMatchObject({ label: "运行中" });
+    // 仅历史种子（强制 completed）不压过官方 running
+    expect(subAgentStatusOf({
+      toolState: "success", memberStatus: "running", teamSeq: 1,
+      messages: seededMessages, seeded: true, liveLifecycle: null, liveSeq: null,
+    })).toMatchObject({ label: "运行中" });
+  });
+
+  it("成员状态新近性贯穿存储：历史种子不覆盖团队运行态，实时完成覆盖旧等待快照", () => {
+    beginSubAgentSession("s-leader");
+    setSubAgentTeam({
+      id: "team-1",
+      leader: { agent_id: "a-leader", session_id: "s-leader", name: "工作台" },
+      members: [{ agent_id: "a-scout", session_id: "s-scout", name: "检索员", status: "awaiting_permission", role: "created" }],
+    });
+    setSubAgentMeta({ 检索员: { name: "检索员", role: "Explore", task: "检索任务", toolState: "success" } });
+    applySubAgentEnvelope({
+      leader_session_id: "s-leader", session_id: "s-scout",
+      event: {
+        type: "CUSTOM:chat_subagent_history", name: "chat_subagent_history", has_more: false,
+        messages: [{
+          message_id: "r-seed", role: "assistant",
+          blocks: [{ type: "text", id: "b-seed", markdown: "历史完成", stream_state: "done" }],
+        }],
+      },
+    });
+    expect(subAgentMemberViews(getSubAgentState())[0]?.statusLabel).toBe("等待确认");
+    applySubAgentEnvelope({
+      leader_session_id: "s-leader", session_id: "s-scout",
+      event: { type: "REPLY_END", reply_id: "r-live", finished_reason: "completed" },
+    });
+    expect(subAgentMemberViews(getSubAgentState())[0]?.statusLabel).toBe("已完成");
+
+    beginSubAgentSession("s-leader-2");
+    setSubAgentTeam({
+      id: "team-2",
+      leader: { agent_id: "a-leader", session_id: "s-leader-2", name: "工作台" },
+      members: [{ agent_id: "a-writer", session_id: "s-writer-2", name: "汇总员", status: "running", role: "created" }],
+    });
+    setSubAgentMeta({ 汇总员: { name: "汇总员", role: "GeneralPurpose", task: "汇总任务", toolState: "success" } });
+    applySubAgentEnvelope({
+      leader_session_id: "s-leader-2", session_id: "s-writer-2",
+      event: {
+        type: "CUSTOM:chat_subagent_history", name: "chat_subagent_history", has_more: false,
+        messages: [{
+          message_id: "r-seed-2", role: "assistant",
+          blocks: [{ type: "text", id: "b-seed-2", markdown: "历史完成", stream_state: "done" }],
+        }],
+      },
+    });
+    expect(subAgentMemberViews(getSubAgentState())[0]?.statusLabel).toBe("运行中");
+  });
 
   it("角色缺省按 GeneralPurpose；状态按真实信号推导，不伪造耗时", () => {
     expect(subAgentRoleLabel("Explore")).toBe("只读调研");
@@ -904,6 +976,54 @@ describe("子 Agent 人机回环（发送框上方卡槽）", () => {
     };
   }
 
+  function otherSnapshot(): Record<string, unknown> {
+    return {
+      status: 200,
+      body: {
+        session_id: "s-other", agent_id: "a-other", editing: false, active_edit: null,
+        lifecycle: "waiting_admission", event_cursor: "cur-other", model_id: "m-a",
+        permission_mode: "accept_edits",
+        messages: [
+          { message_id: "u-other", role: "user", blocks: [{ type: "text", id: "b-ou", markdown: "B 会话问题", stream_state: "done" }] },
+          { message_id: "a-other", role: "assistant", lifecycle: "waiting_admission",
+            blocks: [{ type: "text", id: "b-oa", markdown: "B 等待名额", stream_state: "done" }] },
+        ],
+      },
+    };
+  }
+
+  function workerPermissionEvent(input: {
+    replyId: string; toolCallId: string; requestId: string; title: string; digest: string;
+    worker: { session_id: string; agent_id: string; agent_name: string };
+  }): StreamEvent {
+    return {
+      type: "CUSTOM:chat_permission_request", reply_id: input.replyId,
+      tool_call_id: input.toolCallId, permission_request_id: input.requestId,
+      title: input.title, summary: `${input.title}（含目标参数 1 项，已脱敏）`,
+      risk: "写入本地文件", scope: "当前会话工作区",
+      request_digest: input.digest, state: "pending",
+      subagent: input.worker,
+    };
+  }
+
+  function subagentAskEvent(input: {
+    replyId: string; toolCallId: string; question: string;
+    worker: { session_id: string; agent_id: string; agent_name: string };
+  }): StreamEvent {
+    return {
+      type: "CUSTOM:chat_awaiting_external", reply_id: input.replyId,
+      asks: [{
+        tool_call_id: input.toolCallId,
+        questions: [{
+          question: input.question, header: "方案", context: null,
+          options: [{ label: "A", description: "方案A" }, { label: "B", description: "方案B" }],
+          multi_select: false,
+        }],
+      }],
+      subagent: input.worker,
+    };
+  }
+
   it("子 Agent 权限卡与主会话卡同槽、带来源标注；以 worker 身份 resume；清除事件移卡；主会话卡不受影响", async () => {
     const harness = installBridge();
     harness.chat.snapshot.mockResolvedValue(hitlSnapshot());
@@ -1049,7 +1169,7 @@ describe("子 Agent 人机回环（发送框上方卡槽）", () => {
     expect(screen.queryByText("选哪个方案？")).toBeNull();
   });
 
-  it("子 Agent 问答卡待答时由清除事件直接移除，主会话问答卡不受影响", async () => {
+  it("子 Agent 问答卡待答时由清除事件直接移除，主会话问答卡不受影响；问答卡出现时执行清单胶囊不卸载", async () => {
     const harness = installBridge();
     harness.chat.snapshot.mockResolvedValue({
       status: 200,
@@ -1066,29 +1186,25 @@ describe("子 Agent 人机回环（发送框上方卡槽）", () => {
             }],
           }],
         }],
+        checklist: [{ id: "tc1", subject: "核对会议纪要", state: "in_progress", blocks: [], blocked_by: [] }],
       },
     });
     renderChat("/chat/s-leader/a-leader");
     const streamId = await waitAttached(harness);
     expect(await screen.findByText("主会话问题？")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "查看执行清单" })).toBeInTheDocument();
     act(() => {
       harness.emit({
         stream_id: streamId, seq: 1, event_id: "e-1", session_id: "s-leader",
-        event: {
-          type: "CUSTOM:chat_awaiting_external", reply_id: "r-worker-ask-2",
-          asks: [{
-            tool_call_id: "ask-tc-2",
-            questions: [{
-              question: "子 Agent 问题？", header: "子问", context: null,
-              options: [{ label: "可以", description: "" }], multi_select: false,
-            }],
-          }],
-          subagent: { session_id: "s-writer", agent_id: "a-writer", agent_name: "汇总员" },
-        },
+        event: subagentAskEvent({
+          replyId: "r-worker-ask-2", toolCallId: "ask-tc-2", question: "子 Agent 问题？",
+          worker: { session_id: "s-writer", agent_id: "a-writer", agent_name: "汇总员" },
+        }),
       });
     });
     expect(await screen.findByText("子 Agent 问题？")).toBeInTheDocument();
     expect(screen.getByText(/子 Agent · 汇总员/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "查看执行清单" })).toBeInTheDocument();
     act(() => {
       harness.emit({
         stream_id: streamId, seq: 2, event_id: "e-2", session_id: "s-leader",
@@ -1100,6 +1216,196 @@ describe("子 Agent 人机回环（发送框上方卡槽）", () => {
     });
     await waitFor(() => expect(screen.queryByText("子 Agent 问题？")).toBeNull());
     expect(screen.getByText("主会话问题？")).toBeInTheDocument();
+  });
+
+  it("子 Agent 权限卡等待名额：保留按该请求重试入口并复用同一组决定，重试中禁用，失败回退同主会话口径", async () => {
+    const harness = installBridge();
+    harness.chat.snapshot.mockResolvedValue(hitlSnapshot());
+    let releaseRetry!: (value: unknown) => void;
+    harness.chat.resume
+      .mockResolvedValueOnce({ status: 200, body: { status: "waiting_admission", reply_id: "r-worker-1" } })
+      .mockImplementationOnce(() => new Promise((resolve) => { releaseRetry = resolve; }))
+      .mockResolvedValueOnce({ status: 200, body: { status: "dispatched", reply_id: "r-worker-1" } });
+    renderChat("/chat/s-leader/a-leader");
+    const streamId = await waitAttached(harness);
+    act(() => {
+      harness.emit({
+        stream_id: streamId, seq: 1, event_id: "e-1", session_id: "s-leader",
+        event: workerPermissionEvent({
+          replyId: "r-worker-1", toolCallId: "worker-tc-1", requestId: "worker-pr-1",
+          title: "写入文件", digest: "worker-digest-1",
+          worker: { session_id: "s-writer", agent_id: "a-writer", agent_name: "汇总员" },
+        }),
+      });
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "允许一次 写入文件" }));
+    await waitFor(() => expect(harness.chat.resume).toHaveBeenCalledTimes(1));
+    // 等待名额：卡保持可见，决定按钮让位给按该请求的重试入口
+    const card = (await screen.findByRole("article", { name: /权限请求 写入文件/ }));
+    expect(within(card).queryByRole("button", { name: /允许一次/ })).toBeNull();
+    const retry = within(card).getByRole("button", { name: "重试" });
+    expect(retry).toBeEnabled();
+    fireEvent.click(retry);
+    await waitFor(() => expect(harness.chat.resume).toHaveBeenCalledTimes(2));
+    expect(harness.chat.resume).toHaveBeenLastCalledWith({
+      session_id: "s-writer", agent_id: "a-writer", reply_id: "r-worker-1",
+      decisions: [{ tool_call_id: "worker-tc-1", request_digest: "worker-digest-1", confirmed: true }],
+    });
+    expect(within(card).getByRole("button", { name: "重试" })).toBeDisabled();
+    // 失败回退：卡恢复可交互、提示与刷新口径同主会话
+    act(() => {
+      releaseRetry({ status: 200, body: { status: "permission_conflict", reply_id: "r-worker-1" } });
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "允许一次 写入文件" })).toBeEnabled());
+    expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+    expect(await screen.findByText(/权限请求已变化/)).toBeInTheDocument();
+    await waitFor(() => expect(harness.chat.snapshot.mock.calls.length).toBeGreaterThan(1));
+    // 重新决定成功投递后移卡
+    fireEvent.click(screen.getByRole("button", { name: "允许一次 写入文件" }));
+    await waitFor(() => expect(harness.chat.resume).toHaveBeenCalledTimes(3));
+    expect(harness.chat.resume).toHaveBeenLastCalledWith({
+      session_id: "s-writer", agent_id: "a-writer", reply_id: "r-worker-1",
+      decisions: [{ tool_call_id: "worker-tc-1", request_digest: "worker-digest-1", confirmed: true }],
+    });
+    await waitFor(() => expect(screen.queryByRole("article", { name: /权限请求 写入文件/ })).toBeNull());
+  });
+
+  it("权限决定按完整身份路由：两个子 Agent 同 tool_call_id 与 digest 时投给所点卡片对应 worker", async () => {
+    const harness = installBridge();
+    harness.chat.snapshot.mockResolvedValue(hitlSnapshot());
+    renderChat("/chat/s-leader/a-leader");
+    const streamId = await waitAttached(harness);
+    act(() => {
+      harness.emit({
+        stream_id: streamId, seq: 1, event_id: "e-1", session_id: "s-leader",
+        event: workerPermissionEvent({
+          replyId: "r-a", toolCallId: "shared-tc", requestId: "pr-a",
+          title: "写入甲", digest: "shared-digest",
+          worker: { session_id: "s-worker-a", agent_id: "a-worker-a", agent_name: "甲" },
+        }),
+      });
+      harness.emit({
+        stream_id: streamId, seq: 2, event_id: "e-2", session_id: "s-leader",
+        event: workerPermissionEvent({
+          replyId: "r-b", toolCallId: "shared-tc", requestId: "pr-b",
+          title: "写入乙", digest: "shared-digest",
+          worker: { session_id: "s-worker-b", agent_id: "a-worker-b", agent_name: "乙" },
+        }),
+      });
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "允许一次 写入乙" }));
+    await waitFor(() => expect(harness.chat.resume).toHaveBeenCalledTimes(1));
+    expect(harness.chat.resume).toHaveBeenCalledWith({
+      session_id: "s-worker-b", agent_id: "a-worker-b", reply_id: "r-b",
+      decisions: [{ tool_call_id: "shared-tc", request_digest: "shared-digest", confirmed: true }],
+    });
+    await waitFor(() => expect(screen.queryByRole("article", { name: /权限请求 写入乙/ })).toBeNull());
+    expect(screen.getByRole("article", { name: /权限请求 写入甲/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "允许一次 写入甲" }));
+    await waitFor(() => expect(harness.chat.resume).toHaveBeenCalledTimes(2));
+    expect(harness.chat.resume).toHaveBeenLastCalledWith({
+      session_id: "s-worker-a", agent_id: "a-worker-a", reply_id: "r-a",
+      decisions: [{ tool_call_id: "shared-tc", request_digest: "shared-digest", confirmed: true }],
+    });
+  });
+
+  it("切会话竞态：A 的在途决定返回 waiting_admission 不向 B 写入准入重试入口", async () => {
+    const harness = installBridge();
+    harness.chat.snapshot.mockImplementation((sessionId: string) => Promise.resolve(
+      sessionId === "s-leader" ? hitlSnapshot() : otherSnapshot(),
+    ));
+    let releaseResume!: (value: unknown) => void;
+    harness.chat.resume.mockImplementation(() => new Promise((resolve) => { releaseResume = resolve; }));
+    renderChat("/chat/s-leader/a-leader");
+    await waitAttached(harness);
+    fireEvent.click(await screen.findByRole("button", { name: "允许一次 读取文件" }));
+    await waitFor(() => expect(harness.chat.resume).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "switch-session" }));
+    await waitFor(() => expect(harness.chat.attachReady).toHaveBeenLastCalledWith("st-s-other"));
+    expect(await screen.findByText("B 等待名额")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /重\s*试/ })).toBeNull();
+    act(() => {
+      releaseResume({ status: 200, body: { status: "waiting_admission", reply_id: "a-1" } });
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(screen.queryByRole("button", { name: /重\s*试/ })).toBeNull();
+    expect(screen.queryByRole("article", { name: /权限请求 读取文件/ })).toBeNull();
+  });
+
+  it("切会话竞态：A 的问答失败结果不在 B 提示或刷新", async () => {
+    const harness = installBridge();
+    harness.chat.snapshot.mockImplementation((sessionId: string) => Promise.resolve(
+      sessionId === "s-leader" ? hitlSnapshot() : otherSnapshot(),
+    ));
+    let releaseAnswer!: (value: unknown) => void;
+    harness.chat.answer.mockImplementation(() => new Promise((resolve) => { releaseAnswer = resolve; }));
+    renderChat("/chat/s-leader/a-leader");
+    const streamId = await waitAttached(harness);
+    act(() => {
+      harness.emit({
+        stream_id: streamId, seq: 1, event_id: "e-1", session_id: "s-leader",
+        event: subagentAskEvent({
+          replyId: "r-worker-ask", toolCallId: "ask-tc-1", question: "选哪个方案？",
+          worker: { session_id: "s-writer", agent_id: "a-writer", agent_name: "汇总员" },
+        }),
+      });
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /B/ }));
+    fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
+    await waitFor(() => expect(harness.chat.answer).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "switch-session" }));
+    await waitFor(() => expect(harness.chat.attachReady).toHaveBeenLastCalledWith("st-s-other"));
+    await screen.findByText("B 等待名额");
+    const snapshotCalls = harness.chat.snapshot.mock.calls.length;
+    act(() => {
+      releaseAnswer({ status: 200, body: { status: "reported_failed", reply_id: "r-worker-ask" } });
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(screen.queryByText(/答案未送达/)).toBeNull();
+    expect(harness.chat.snapshot.mock.calls.length).toBe(snapshotCalls);
+    expect(screen.queryByText("选哪个方案？")).toBeNull();
+  });
+
+  it("切会话竞态：A 的问答送达标记不隐藏 B 的同类待答卡，也不触发 B 快照刷新", async () => {
+    const harness = installBridge();
+    harness.chat.snapshot.mockImplementation((sessionId: string) => Promise.resolve(
+      sessionId === "s-leader" ? hitlSnapshot() : otherSnapshot(),
+    ));
+    let releaseAnswer!: (value: unknown) => void;
+    harness.chat.answer.mockImplementation(() => new Promise((resolve) => { releaseAnswer = resolve; }));
+    renderChat("/chat/s-leader/a-leader");
+    const streamId = await waitAttached(harness);
+    act(() => {
+      harness.emit({
+        stream_id: streamId, seq: 1, event_id: "e-1", session_id: "s-leader",
+        event: subagentAskEvent({
+          replyId: "r-worker-ask", toolCallId: "ask-tc-1", question: "选哪个方案？",
+          worker: { session_id: "s-writer", agent_id: "a-writer", agent_name: "汇总员" },
+        }),
+      });
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /B/ }));
+    fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
+    await waitFor(() => expect(harness.chat.answer).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "switch-session" }));
+    await waitFor(() => expect(harness.chat.attachReady).toHaveBeenLastCalledWith("st-s-other"));
+    await screen.findByText("B 等待名额");
+    const snapshotCalls = harness.chat.snapshot.mock.calls.length;
+    act(() => {
+      releaseAnswer({ status: 200, body: { status: "dispatched", reply_id: "r-worker-ask" } });
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(harness.chat.snapshot.mock.calls.length).toBe(snapshotCalls);
+    act(() => {
+      harness.emit({
+        stream_id: "st-s-other", seq: 1, event_id: "e-b1", session_id: "s-other",
+        event: subagentAskEvent({
+          replyId: "r-worker-ask", toolCallId: "ask-tc-1", question: "选哪个方案？",
+          worker: { session_id: "s-writer", agent_id: "a-writer", agent_name: "汇总员" },
+        }),
+      });
+    });
+    expect(await screen.findByText("选哪个方案？")).toBeInTheDocument();
   });
 });
 

@@ -44,7 +44,8 @@ function chatFace(): ChatFace {
 
 import type { ChatSendResultLike } from "./ipcSseFetch";
 import {
-  applyStreamEnvelope, emptyStreamState, localUserMessage, requestPlaceholder, UWorkChatProvider,
+  applyStreamEnvelope, emptyStreamState, emptySubAgentHitl, localUserMessage, requestPlaceholder,
+  UWorkChatProvider,
 } from "./UWorkChatProvider";
 import type {
   ChatBlock, ChatMessage, ChatSendBody, ChatSendInput, ChatStreamState, ChatTransport,
@@ -652,6 +653,11 @@ export function useActiveChat(): UseActiveChatApi {
       return "stale";
     }
     generationRef.current = { streamId: open.stream_id, sessionId };
+    // 新 relay 代际：官方重放只补仍挂起的投影、不为已消失条目发删除，先清空旧待决集合再冲刷缓冲。
+    if (stateRef.current.subagentHitl.permissions.length > 0
+        || stateRef.current.subagentHitl.asks.length > 0) {
+      commitState({ ...stateRef.current, subagentHitl: emptySubAgentHitl() });
+    }
     let ready: { ok?: unknown; result?: unknown } | null = null;
     try {
       ready = await chatFace().attachReady(open.stream_id); // 冲刷 open~attachReady 缓冲
@@ -670,7 +676,7 @@ export function useActiveChat(): UseActiveChatApi {
     generationLiveRef.current = true;
     clearReconnectTimer(); // 建立期断线若已调度重连，成功 attach 后撤销
     return "attached";
-  }, [clearReconnectTimer, isCurrent]);
+  }, [clearReconnectTimer, commitState, isCurrent]);
 
   const snapshotApply = useCallback(async (
     sessionId: string, epoch: number,

@@ -1160,6 +1160,55 @@ describe("Chat 会话工作台（新桥）", () => {
     expect(await screen.findByText(/耗时 2分5秒/)).toBeInTheDocument();
   });
 
+  it("回合头耗时只用已定格值：进行中累加值不显示", async () => {
+    const snapshot = {
+      status: 200,
+      body: {
+        session_id: "s-chat-1", agent_id: "agent-1", editing: false, active_edit: null,
+        lifecycle: "completed", event_cursor: "cursor-1", model_id: "m-a",
+        messages: [
+          { message_id: "u-1", role: "user",
+            blocks: [{ type: "text", id: "b-1", markdown: "历史问题", stream_state: "done" }] },
+          { message_id: "a-1", role: "assistant",
+            blocks: [{ type: "text", id: "b-2", markdown: "历史回答正文", stream_state: "done" }] },
+        ],
+        latest_round: {
+          session_id: "s-chat-1", reply_id: "a-1", local_version: 5, run_state: "running",
+          finished_reason: "", stop_reason: null,
+          worked_ms: 4_200, segment_started_at: null, terminal_at: null, monitor: null,
+        },
+      },
+    };
+    stubChat({ snapshot: vi.fn().mockResolvedValue(snapshot) });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    expect(await screen.findByText("历史回答正文")).toBeInTheDocument();
+    expect(screen.queryByText(/耗时/)).toBeNull();
+  });
+
+  it("回合头耗时的权威 0 仍显示（已定格）", async () => {
+    const snapshot = {
+      status: 200,
+      body: {
+        session_id: "s-chat-1", agent_id: "agent-1", editing: false, active_edit: null,
+        lifecycle: "completed", event_cursor: "cursor-1", model_id: "m-a",
+        messages: [
+          { message_id: "u-1", role: "user",
+            blocks: [{ type: "text", id: "b-1", markdown: "历史问题", stream_state: "done" }] },
+          { message_id: "a-1", role: "assistant",
+            blocks: [{ type: "text", id: "b-2", markdown: "历史回答正文", stream_state: "done" }] },
+        ],
+        latest_round: {
+          session_id: "s-chat-1", reply_id: "a-1", local_version: 5, run_state: "terminal",
+          finished_reason: "completed", stop_reason: null,
+          worked_ms: 0, segment_started_at: null, terminal_at: null, monitor: null,
+        },
+      },
+    };
+    stubChat({ snapshot: vi.fn().mockResolvedValue(snapshot) });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    expect(await screen.findByText(/耗时 0秒/)).toBeInTheDocument();
+  });
+
   it("离线态任务监控重试：走手动重连恢复 live 流", async () => {
     vi.useFakeTimers();
     const stub = stubChat({ snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT) });

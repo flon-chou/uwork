@@ -589,12 +589,11 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       .filter(([, entry]) => entry.target.worker !== undefined)
       .map(([key]) => key),
   ), [admissionRetries]);
-  const mainAdmissionKey = useMemo(() => {
-    if (visibleReplyId === null) return null;
-    for (const [key, entry] of Object.entries(admissionRetries)) {
-      if (entry.target.worker === undefined && entry.target.replyId === visibleReplyId) return key;
-    }
-    return null;
+  const mainAdmissionKeys = useMemo(() => {
+    if (visibleReplyId === null) return [];
+    return Object.entries(admissionRetries)
+      .filter(([, entry]) => entry.target.worker === undefined && entry.target.replyId === visibleReplyId)
+      .map(([key]) => key);
   }, [admissionRetries, visibleReplyId]);
 
   const [askSubmitting, setAskSubmitting] = useState(false);
@@ -1233,13 +1232,14 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     });
   };
   /** resume 失败收尾：submitting 回退 pending，卡片恢复可交互（四轮反馈：不滞留「已派发」）。 */
-  const revertSubmittedToPending = (replyId: string, toolCallIds: string[]): void => {
-    const ids = new Set(toolCallIds);
+  const revertSubmittedToPending = (replyId: string, requestIds: string[]): void => {
+    const ids = new Set(requestIds);
     if (replyId === "" || ids.size === 0) return;
     chat.setMessages((prev) => prev.map((info) => {
       if (info.message.reply_id !== replyId) return info;
       const blocks = info.message.blocks.map((block) => (
-        block.type === "permission" && block.state === "submitting" && ids.has(block.tool_call_id)
+        block.type === "permission" && block.state === "submitting"
+          && ids.has(block.permission_request_id)
           ? { ...block, state: "pending" }
           : block
       ));
@@ -1291,7 +1291,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       unmarkSubagentSubmitted([key]);
     } else {
       unmarkSubmitted(replyId, [target.permissionRequestId]);
-      revertSubmittedToPending(replyId, decisions.map((decision) => decision.tool_call_id));
+      revertSubmittedToPending(replyId, [target.permissionRequestId]);
     }
     reportResumeFailure(outcome, {
       conflictText: "权限请求已变化，正在刷新确认信息",
@@ -1353,7 +1353,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       unmarkSubagentSubmitted([key]);
     } else {
       unmarkSubmitted(saved.target.replyId, [saved.target.permissionRequestId]);
-      revertSubmittedToPending(saved.target.replyId, saved.decisions.map((decision) => decision.tool_call_id));
+      revertSubmittedToPending(saved.target.replyId, [saved.target.permissionRequestId]);
     }
     reportResumeFailure(outcome, {
       conflictText: "权限请求已变化，正在刷新确认信息",
@@ -1680,13 +1680,12 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
               {statusIcon.icon}
             </span>
           )}
-          {waitingAdmission && mainAdmissionKey !== null && (
-            <Button size="small"
-              disabled={mainAdmissionKey !== null && retryingAdmission.has(mainAdmissionKey)}
-              onClick={() => { if (mainAdmissionKey !== null) void retryAdmission(mainAdmissionKey); }}>
+          {waitingAdmission && mainAdmissionKeys.map((key) => (
+            <Button key={key} size="small" disabled={retryingAdmission.has(key)}
+              onClick={() => { void retryAdmission(key); }}>
               重试
             </Button>
-          )}
+          ))}
 <Button
             size="small" type="text"
             className={`uw-monitor-toggle${monitorOpen ? " is-active" : ""}`}

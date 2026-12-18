@@ -203,6 +203,30 @@ describe("子 Agent 状态与成员流归并", () => {
     expect(subAgentMemberViews(getSubAgentState())[0]?.statusLabel).toBe("运行中");
   });
 
+  it("获准后同一消息 lifecycle 变化构成新证据：等待确认转回运行中", () => {
+    beginSubAgentSession("s-leader");
+    setSubAgentTeam({
+      id: "team-1",
+      leader: { agent_id: "a-leader", session_id: "s-leader", name: "工作台" },
+      members: [{ agent_id: "a-scout", session_id: "s-scout", name: "检索员", status: "awaiting_permission", role: "created" }],
+    });
+    setSubAgentMeta({ 检索员: { name: "检索员", role: "Explore", task: "检索任务", toolState: "success" } });
+    applySubAgentEnvelope({
+      leader_session_id: "s-leader", session_id: "s-scout",
+      event: {
+        type: "CUSTOM:chat_permission_request", name: "chat_permission_request",
+        reply_id: "r-live", permission_request_id: "pr-1", tool_call_id: "tc-1", title: "写入文件",
+      },
+    });
+    expect(subAgentMemberViews(getSubAgentState())[0]?.statusLabel).toBe("等待确认");
+    applySubAgentEnvelope({
+      leader_session_id: "s-leader", session_id: "s-scout",
+      event: { type: "USER_CONFIRM_RESULT", reply_id: "r-live", tool_call_ids: ["tc-1"] },
+    });
+    expect(getSubAgentState().streams["s-scout"]?.liveLifecycle).toBe("running");
+    expect(subAgentMemberViews(getSubAgentState())[0]?.statusLabel).toBe("运行中");
+  });
+
   it("角色缺省按 GeneralPurpose；状态按真实信号推导，不伪造耗时", () => {
     expect(subAgentRoleLabel("Explore")).toBe("只读调研");
     expect(subAgentRoleLabel("GeneralPurpose")).toBe("通用");

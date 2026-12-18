@@ -139,7 +139,8 @@ function lifecycleFromEvent(event: StreamEvent): string | null {
   }
 }
 
-/** 实时 lifecycle 证据：仅生命周期事件或新生成的实时助手消息构成证据；
+/** 实时 lifecycle 证据：生命周期事件、新生成的实时助手消息，或同一条助手消息的 lifecycle 变化
+ *  （获准/已答后 awaiting 转回 running，官方续接不发 REPLY_START）构成证据；
  *  历史种子消息被工具结果等事件更新不算新的 lifecycle 证据（种子 lifecycle 已强制 completed）。 */
 function liveLifecycleEvidenceOf(
   event: StreamEvent,
@@ -153,7 +154,8 @@ function liveLifecycleEvidenceOf(
   if (afterLast === null) return null;
   if (beforeLast === null) return afterLast.message.lifecycle;
   if (afterLast.message.message_id !== beforeLast.message.message_id
-      || afterLast.message.reply_id !== beforeLast.message.reply_id) {
+      || afterLast.message.reply_id !== beforeLast.message.reply_id
+      || afterLast.message.lifecycle !== beforeLast.message.lifecycle) {
     return afterLast.message.lifecycle;
   }
   return null;

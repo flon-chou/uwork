@@ -322,3 +322,17 @@ def test_team_endpoint_drops_member_on_status_delete_race(tmp_path: Path) -> Non
         "status": "running",
         "role": "invited",
     }]
+
+
+def test_team_endpoint_fails_on_non_404_member_status_error(tmp_path: Path) -> None:
+    """成员 status 非 404 失败（5xx/401 等）不是删除证据：整体读取失败，不静默丢成员。"""
+    team = _team(members=[
+        {"agent": {"id": "a-worker", "data": {"name": "检索员"}}, "session_id": "s-worker"},
+        {"agent": {"id": "a-invited", "data": {"name": "写手"}}, "session_id": "s-invited"},
+    ])
+    official = OfficialStub(
+        {"a-leader": [_view("s-leader", team=team)]},
+        failures={"s-worker": 502},
+    )
+    response = _client(official, tmp_path).get("/v1/chat/s-leader/team")
+    assert response.status_code == 502, response.text

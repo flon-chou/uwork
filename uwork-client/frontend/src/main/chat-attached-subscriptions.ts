@@ -243,8 +243,12 @@ export function createAttachedSubscriptions(deps: {
       // 覆盖种子与开流之间完成并裁剪 replay log 的轮次
       const latest = await readSeed(entry.controller.signal, member);
       if (!current()) return;
+      const pending = buffered;
+      buffered = [];
+      live = true;
       if (latest === null) {
-        fail(entry);
+        // 重读失败（瞬时）：不拆健康的成员订阅，按原种子降级继续，缓冲事件照常投出
+        flush(pending, null);
         return;
       }
       const advanced = latest.cursor !== seed.cursor;
@@ -257,9 +261,6 @@ export function createAttachedSubscriptions(deps: {
         });
         dropIds = latest.messageIds;
       }
-      const pending = buffered;
-      buffered = [];
-      live = true;
       flush(pending, dropIds);
     };
 

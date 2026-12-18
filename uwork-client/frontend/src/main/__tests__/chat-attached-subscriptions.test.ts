@@ -516,6 +516,34 @@ describe("附属订阅", () => {
     attached.closeAll();
   });
 
+  it("对账重读失败不拆健康订阅：缓冲事件照常投出，后续事件继续实时", async () => {
+    const sent: SubagentEventEnvelope[] = [];
+    const stream = controlledStream();
+    let historyReads = 0;
+    const kernelFetch = vi.fn(async (url: string) => {
+      if (url === HISTORY_URL) {
+        historyReads += 1;
+        if (historyReads === 1) return jsonResponse(historyBody({ event_cursor: "cur-0" }));
+        return new Response("boom", { status: 503 });
+      }
+      if (url === `${STREAM_URL}&after=cur-0`) return new Response(stream.body, { status: 200 });
+      throw new Error(`unexpected url ${url}`);
+    });
+    const attached = createAttachedSubscriptions({ kernelFetch, send: (payload) => sent.push(payload) });
+    await attached.sync(team, "s-leader", "gen-1");
+    stream.push({ type: "TEXT_BLOCK_DELTA", reply_id: "r1", block_id: "b1", delta: "片段" });
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(historyReads).toBe(2);
+    expect(sent.map((item) => item.event.type)).toEqual([
+      "CUSTOM:chat_subagent_history",
+      "TEXT_BLOCK_DELTA",
+    ]);
+    stream.push({ type: "TEXT_BLOCK_DELTA", reply_id: "r1", block_id: "b1", delta: "续" });
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent.some((item) => item.event.type === "CUSTOM:chat_subagent_unavailable")).toBe(false);
+    attached.closeAll();
+  });
+
   it("成员流裸 CUSTOM 帧经 parseEventStream 归一后正常投影（消费端不再二次归一）", async () => {
     const sent: SubagentEventEnvelope[] = [];
     const stream = controlledStream();

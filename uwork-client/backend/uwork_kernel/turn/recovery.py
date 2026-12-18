@@ -22,6 +22,7 @@ from uwork_kernel.turn.inflight import (
     fresh_owned_record,
     has_pending_handoff,
     is_inflight,
+    pending_handoff_expired,
     reclaim_pending_handoff,
 )
 from uwork_kernel.turn.ledger import parse_precheck
@@ -42,6 +43,8 @@ __all__ = [
 ]
 
 RECOVERY_INTERVAL_SECONDS: Final = 30.0
+# 免计费轮无云端权威可核实：待接手凭证的上界（拍定的上界，非保护窗口；官方接手即撤销）
+_NON_BILLABLE_HANDOFF_MAX_AGE_SECONDS: Final = 300.0
 # 官方挂起态（两类 awaiting 都不是 idle，恢复不得误判 idle→error）
 _OFFICIAL_PARKED: Final[frozenset[str]] = PARKED_STATUSES
 _OFFICIAL_TERMINAL: Final[dict[str, tuple[str, str | None, str | None]]] = {
@@ -340,11 +343,13 @@ def _handoff_reclaimable(
     cloud_round: dict[str, Any] | None,
     record: PendingReplyRecord,
 ) -> bool:
-    """待接手 handoff 凭证回收判据：官方、云端与本地事实可核实无交接进行。"""
+    """待接手 handoff 凭证回收判据：官方、云端与本地事实可核实无交接进行。
+
+    云端 running 与本地 RESUMED 是已获准执行的权威事实，先于「官方非停驻」判断，
+    不得因官方探测为 idle/running 就回收并把已受理的轮改判为 error。
+    """
     if snapshot.finished_reason is not None:
         return True  # 官方终态证据：交恢复按终态收口
-    if snapshot.status not in _OFFICIAL_PARKED:
-        return True  # 官方已 running/终态/idle：按官方事实收敛
     if record.billable and record.expires_at is not None and _elapsed(record.expires_at):
         return True  # 本地租期已过：不得让凭证阻断过期/停驻收敛
     if record.billable:
@@ -352,11 +357,16 @@ def _handoff_reclaimable(
             return False  # 云端不可核实：保留交接保护
         if str(cloud_round.get("status") or "") in CLOUD_TERMINAL_STATUSES:
             return True  # 云端终态证据：交恢复按终态收口
-        cloud_running = str(cloud_round.get("execution_state") or "") == "running"
-    else:
-        cloud_running = False
-    if record.run_state == RunState.RESUMED and (cloud_running or not record.billable):
-        return False  # 已确认受理且云端仍 running（或无云端的免计费轮）：排队窗口保持交接
+        if record.run_state == RunState.RESUMED and (
+            str(cloud_round.get("execution_state") or "") == "running"
+        ):
+            return False  # 已确认受理且云端仍 running：排队窗口保持交接
+    elif record.run_state == RunState.RESUMED:
+        return pending_handoff_expired(
+            record.reply_id, _NON_BILLABLE_HANDOFF_MAX_AGE_SECONDS
+        )
+    if snapshot.status not in _OFFICIAL_PARKED:
+        return True  # 官方已 running/终态/idle：按官方事实收敛
     return True
 
 

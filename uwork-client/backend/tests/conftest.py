@@ -11,6 +11,7 @@ def _reset_inflight_claims():
 
     with inflight._LOCK:
         inflight._CLAIMS.clear()
+        inflight._PENDING_SINCE.clear()
 
 
 @pytest.fixture

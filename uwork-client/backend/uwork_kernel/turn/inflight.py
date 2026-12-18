@@ -7,12 +7,14 @@
 - ``adopt_inflight`` 供官方执行者（admission.on_reply）接手：先登记自身再撤销
   该 reply 的全部 handoff 凭证，保证排队窗口到真正执行的交接无空窗。
 - ``reclaim_pending_handoff`` 仅在恢复已核实无交接进行时回收待接手凭证，
-  避免官方运行始终未启动时凭证无限期阻断恢复。
+  避免官方运行始终未启动时凭证无限期阻断恢复；无云端权威可核实的免计费轮
+  由 ``pending_handoff_expired`` 按上界判定。
 """
 
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal
 
@@ -25,6 +27,7 @@ _ACTIVE_KINDS: Final[frozenset[str]] = frozenset({"handoff", "run"})
 
 _LOCK = threading.Lock()
 _CLAIMS: dict[str, dict[int, OwnerKind]] = {}
+_PENDING_SINCE: dict[int, float] = {}
 _NEXT_TOKEN = 0
 
 
@@ -56,6 +59,7 @@ def complete_handoff(claim: InflightClaim, *, keep: bool) -> None:
         if owners is None or owners.get(claim.token) != "handoff":
             return
         owners[claim.token] = "handoff_pending"
+        _PENDING_SINCE[claim.token] = time.monotonic()
 
 
 def adopt_inflight(reply_id: str, kind: OwnerKind = "run") -> InflightClaim:
@@ -68,6 +72,7 @@ def adopt_inflight(reply_id: str, kind: OwnerKind = "run") -> InflightClaim:
         for token, owner_kind in list(owners.items()):
             if owner_kind in _HANDOFF_KINDS:
                 del owners[token]
+                _PENDING_SINCE.pop(token, None)
         owners[claim.token] = kind
         _CLAIMS[reply_id] = owners
         return claim
@@ -78,6 +83,7 @@ def release_inflight(claim: InflightClaim) -> None:
         owners = _CLAIMS.get(claim.reply_id)
         if owners is None or owners.pop(claim.token, None) is None:
             return
+        _PENDING_SINCE.pop(claim.token, None)
         if not owners:
             _CLAIMS.pop(claim.reply_id, None)
 
@@ -111,9 +117,23 @@ def reclaim_pending_handoff(reply_id: str) -> bool:
         removed = [token for token, kind in owners.items() if kind == "handoff_pending"]
         for token in removed:
             del owners[token]
+            _PENDING_SINCE.pop(token, None)
         if removed and not owners:
             _CLAIMS.pop(reply_id, None)
         return bool(removed)
+
+
+def pending_handoff_expired(reply_id: str, max_age_seconds: float) -> bool:
+    """该 reply 的待接手凭证是否都已超过上界；无待接手凭证返回 False。"""
+    with _LOCK:
+        since = [
+            _PENDING_SINCE[token]
+            for token, kind in _CLAIMS.get(reply_id, {}).items()
+            if kind == "handoff_pending" and token in _PENDING_SINCE
+        ]
+    return bool(since) and all(
+        time.monotonic() - value >= max_age_seconds for value in since
+    )
 
 
 def fresh_owned_record(

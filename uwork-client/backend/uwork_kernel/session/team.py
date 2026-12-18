@@ -104,8 +104,11 @@ class TeamDetailService:
                 continue
             try:
                 status_body = await self._official.status(member_agent_id, member_session_id)
-            except OfficialClientError:
-                # 官方先删成员再解绑 Leader，已删成员 status 404 属正常竞态：丢弃该成员。
+            except OfficialClientError as exc:
+                # 官方先删成员再解绑 Leader，已删成员 status 404 属正常竞态：丢弃该成员；
+                # 其他失败（5xx/401 等）不是删除证据，仍按整体读取失败处理。
+                if exc.status_code != 404:
+                    raise
                 continue
             member_views.append({
                 "agent_id": member_agent_id,

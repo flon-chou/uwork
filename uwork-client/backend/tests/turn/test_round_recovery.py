@@ -1930,6 +1930,78 @@ async def test_recovery_keeps_pending_handoff_in_queued_resumed_window(db: Path)
     assert close.calls == []
 
 
+async def test_recovery_keeps_pending_handoff_when_official_idle_but_cloud_running(
+    db: Path,
+) -> None:
+    """官方探测 idle 但云端仍 running＋本地 RESUMED：云端权威优先，不得回收并改判 error。"""
+    reply_id = "reply-pending-idle"
+    store = _prepare(db, reply_id)
+    store.transition(reply_id, run_state=RunState.RESUMED)
+    claim = acquire_inflight(reply_id, "handoff")
+    complete_handoff(claim, keep=True)
+    cloud = RecordingCloud(execution_state="running", state_version=5)
+    close = RecordingClose()
+    recovery = RoundRecoveryService(
+        store=store, db_path=db,
+        official=OfficialHistoryStub("idle", {}),
+        cloud=cloud, close=close,
+    )
+    await recovery.recover_once()
+    assert is_inflight(reply_id)
+    record = store.get(reply_id)
+    assert record is not None
+    assert record.run_state == RunState.RESUMED
+    assert cloud.calls == []
+    assert close.calls == []
+
+
+async def test_recovery_keeps_non_billable_pending_handoff_within_bound(db: Path) -> None:
+    """免计费轮无云端权威：上界内待接手凭证保持，恢复不改已受理事实。"""
+    reply_id = "reply-pending-nonbillable-fresh"
+    store = _prepare(db, reply_id, billable=False, batch_state=BatchState.NO)
+    store.transition(reply_id, run_state=RunState.RESUMED)
+    claim = acquire_inflight(reply_id, "handoff")
+    complete_handoff(claim, keep=True)
+    close = RecordingClose()
+    recovery = RoundRecoveryService(
+        store=store, db_path=db,
+        official=OfficialHistoryStub("awaiting_permission", {reply_id: "tool-1"}),
+        cloud=RecordingCloud(), close=close,
+    )
+    await recovery.recover_once()
+    assert is_inflight(reply_id)
+    record = store.get(reply_id)
+    assert record is not None
+    assert record.run_state == RunState.RESUMED
+    assert close.calls == []
+
+
+async def test_recovery_reclaims_non_billable_pending_handoff_after_bound(
+    db: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """免计费轮超过上界：回收待接手凭证，恢复按官方停驻收敛，不改判终态。"""
+    reply_id = "reply-pending-nonbillable-expired"
+    store = _prepare(db, reply_id, billable=False, batch_state=BatchState.NO)
+    store.transition(reply_id, run_state=RunState.RESUMED)
+    claim = acquire_inflight(reply_id, "handoff")
+    complete_handoff(claim, keep=True)
+    monkeypatch.setattr(
+        "uwork_kernel.turn.recovery._NON_BILLABLE_HANDOFF_MAX_AGE_SECONDS", 0.0
+    )
+    close = RecordingClose()
+    recovery = RoundRecoveryService(
+        store=store, db_path=db,
+        official=OfficialHistoryStub("awaiting_permission", {reply_id: "tool-1"}),
+        cloud=RecordingCloud(), close=close,
+    )
+    await recovery.recover_once()
+    assert not is_inflight(reply_id)
+    record = store.get(reply_id)
+    assert record is not None
+    assert record.run_state == RunState.AWAITING_PERMISSION
+    assert close.calls == []
+
+
 async def test_recovery_reclaims_pending_handoff_and_expires_elapsed_round(
     db: Path,
 ) -> None:

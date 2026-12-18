@@ -390,3 +390,26 @@ describe("AgentCreate 子 Agent 任务原文投影（US-CLI-100）", () => {
     });
   });
 });
+
+
+describe("团队工具结构化投影（§8.18 复审阻断 1）", () => {
+  it("快照工具块携带 team_action（TeamCreate/TeamDelete），AgentCreate 不携带", () => {
+    const safe = projectSnapshotForRenderer({
+      ...RAW_SNAPSHOT,
+      messages: [{
+        id: "m-1", role: "assistant",
+        content: [
+          { type: "tool_call", id: "t-team", name: "TeamCreate", input: "{}", state: "finished" },
+          { type: "tool_result", id: "t-team", name: "TeamCreate", output: "Team x created.", state: "success" },
+          { type: "tool_call", id: "t-del", name: "TeamDelete", input: "{}", state: "finished" },
+          { type: "tool_result", id: "t-del", name: "TeamDelete", output: "Team x dissolved.", state: "success" },
+        ],
+      }],
+    });
+    const blocks = safe.messages?.[0]?.blocks ?? [];
+    const create = blocks.find((block) => block.id === "t-team");
+    const remove = blocks.find((block) => block.id === "t-del");
+    expect(create).toMatchObject({ type: "tool", team_action: "create", state: "success" });
+    expect(remove).toMatchObject({ type: "tool", team_action: "delete", state: "success" });
+  });
+});

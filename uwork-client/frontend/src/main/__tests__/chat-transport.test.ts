@@ -618,7 +618,7 @@ describe("附属订阅接线（§11.17.12）", () => {
     expect(ok.body.team).toEqual({
       id: "team-1",
       leader: { agent_id: "a-leader", session_id: "sess-1", name: "工作台" },
-      members: [{ agent_id: "a-worker", session_id: "s-worker", name: "检索员", status: "running" }],
+      members: [{ agent_id: "a-worker", session_id: "s-worker", name: "检索员", status: "running", role: "" }],
     });
     expect(JSON.stringify(ok)).not.toContain("drop");
     expect(await invoke("chat:team", "sess-2")).toMatchObject({ status: 200, body: { team: null } });

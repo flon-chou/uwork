@@ -12,7 +12,7 @@ import {
 const team: TeamDetail = {
   id: "team-1",
   leader: { agent_id: "a-leader", session_id: "s-leader", name: "工作台" },
-  members: [{ agent_id: "a-worker", session_id: "s-worker", name: "检索员", status: "running" }],
+  members: [{ agent_id: "a-worker", session_id: "s-worker", name: "检索员", status: "running", role: "created" }],
 };
 
 const HISTORY_URL = "/sessions/s-worker/messages?agent_id=a-worker&limit=200";
@@ -195,7 +195,7 @@ describe("附属订阅", () => {
     const nextTeam: TeamDetail = {
       id: "team-2",
       leader: { agent_id: "a-leader-2", session_id: "s-leader-2", name: "工作台二" },
-      members: [{ agent_id: "a-worker-2", session_id: "s-worker-2", name: "汇总员", status: "running" }],
+      members: [{ agent_id: "a-worker-2", session_id: "s-worker-2", name: "汇总员", status: "running", role: "created" }],
     };
     const newHistoryUrl = "/sessions/s-worker-2/messages?agent_id=a-worker-2&limit=200";
     const newStreamUrl = "/sessions/s-worker-2/stream?agent_id=a-worker-2&after=cur-2";
@@ -315,7 +315,7 @@ describe("附属订阅", () => {
     const withLeaderInMembers: TeamDetail = {
       ...team,
       members: [
-        { agent_id: "a-leader", session_id: "s-leader", name: "工作台", status: "running" },
+        { agent_id: "a-leader", session_id: "s-leader", name: "工作台", status: "running", role: "" },
         ...team.members,
       ],
     };
@@ -370,7 +370,7 @@ describe("附属订阅", () => {
     })).toEqual({
       id: "team-1",
       leader: { agent_id: "a-leader", session_id: "s-leader", name: "工作台" },
-      members: [{ agent_id: "a-worker", session_id: "s-worker", name: "检索员", status: "running" }],
+      members: [{ agent_id: "a-worker", session_id: "s-worker", name: "检索员", status: "running", role: "" }],
     });
   });
 });

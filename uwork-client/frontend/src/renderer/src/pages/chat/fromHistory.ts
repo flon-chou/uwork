@@ -116,6 +116,8 @@ function toBlock(raw: SafeHistoryBlock): ChatBlock {
       return { type: "thinking", id, text: str(raw.text), stream_state: "done" };
     case "tool": {
       const subagent = subAgentTaskOf(raw.subagent);
+      const teamAction = raw.team_action === "create" || raw.team_action === "delete"
+        ? raw.team_action : null;
       return {
         type: "tool", id,
         tool_call_id: str(raw.tool_call_id) || id,
@@ -125,6 +127,7 @@ function toBlock(raw: SafeHistoryBlock): ChatBlock {
         ...(str(raw.result_summary) !== "" ? { result_summary: str(raw.result_summary) } : {}),
         ...(str(raw.result_text) !== "" ? { result_text: str(raw.result_text) } : {}),
         ...(subagent !== null ? { subagent } : {}),
+        ...(teamAction !== null ? { team_action: teamAction } : {}),
       };
     }
     case "permission":

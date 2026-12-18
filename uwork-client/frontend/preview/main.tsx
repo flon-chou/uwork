@@ -54,13 +54,14 @@ const textBlock = (id: string, markdown: string): StubBlock => ({ type: "text", 
 const thinkingBlock = (id: string, text: string): StubBlock => ({ type: "thinking", id, text, stream_state: "done" });
 const toolBlock = (
   id: string, title: string, summary: string, resultSummary?: string,
-  extra?: { state?: string; result_text?: string; subagent?: unknown },
+  extra?: { state?: string; result_text?: string; subagent?: unknown; team_action?: string },
 ): StubBlock => ({
   type: "tool", id, tool_call_id: id, title, summary,
   state: extra?.state ?? "success",
   ...(resultSummary !== undefined ? { result_summary: resultSummary } : {}),
   ...(extra?.result_text !== undefined ? { result_text: extra.result_text } : {}),
   ...(extra?.subagent !== undefined ? { subagent: extra.subagent } : {}),
+  ...(extra?.team_action !== undefined ? { team_action: extra.team_action } : {}),
 });
 const agentCreateBlock = (id: string, name: string, role: string, task: string): StubBlock =>
   toolBlock(id, "子 Agent", `子 Agent · ${name} · ${role}`, "工具执行成功", {
@@ -311,7 +312,7 @@ const TEAM_TASK_WRITER = "汇总检索结论并提交最终报告：先列出核
 const teamSession = seedSession("sess-team", "团队协作：检索员与汇总员（子 Agent）", "running", [
   userMessage("tm-u1", "请建团队检索会议纪要并汇总成报告。"),
   assistantMessage("tm-a1", [
-    toolBlock("tm-team", "组建团队", "组建团队（参数 2 项）", "工具执行成功"),
+    toolBlock("tm-team", "组建团队", "组建团队（参数 2 项）", "工具执行成功", { team_action: "create" }),
     agentCreateBlock("tm-scout", "检索员", "Explore", TEAM_TASK_SCOUT),
     agentCreateBlock("tm-writer", "汇总员", "GeneralPurpose", TEAM_TASK_WRITER),
     textBlock("tm-a1-text", "已委派两位子 Agent 并行处理：检索员只读调研，汇总员整理最终报告。"),
@@ -324,15 +325,18 @@ teamSession.checklist = [
 const previewTeams = new Map<string, {
   id: string;
   leader: { agent_id: string; session_id: string; name: string };
-  members: Array<{ agent_id: string; session_id: string; name: string; status: string }>;
+  members: Array<{
+    agent_id: string; session_id: string; name: string; status: string;
+    role: "created" | "invited" | "";
+  }>;
 }>();
 previewTeams.set("sess-team", {
   id: "team-preview",
   leader: { agent_id: "agent-preview", session_id: "sess-team", name: "工作台" },
   members: [
-    { agent_id: "a-scout", session_id: "s-scout", name: "检索员", status: "running" },
-    { agent_id: "a-writer", session_id: "s-writer", name: "汇总员", status: "awaiting_permission" },
-    { agent_id: "a-lost", session_id: "s-lost", name: "资料员", status: "idle" },
+    { agent_id: "a-scout", session_id: "s-scout", name: "检索员", status: "running", role: "created" },
+    { agent_id: "a-writer", session_id: "s-writer", name: "汇总员", status: "awaiting_permission", role: "created" },
+    { agent_id: "a-lost", session_id: "s-lost", name: "资料员", status: "idle", role: "invited" },
   ],
 });
 

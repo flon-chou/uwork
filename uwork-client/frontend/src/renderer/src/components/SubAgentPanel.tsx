@@ -1,5 +1,6 @@
-/** 右栏「子 Agent」面板（US-CLI-100；§8.18）：成员列表/切换＋选中成员详情
+/** 右栏子 Agent 成员标签面板（US-CLI-200；§8.18）：按成员 session_id 展示单个成员详情
  *  （头部、任务原文引用块、过程流与最终汇报）；成员过程复用主会话消息模型与渲染。
+ *  标签以官方成员 session_id 为身份；未解析临时标签如实提示未找到，不用名称匹配其他成员。
  */
 
 import { useMemo } from "react";
@@ -10,15 +11,7 @@ import { subAgentMemberViews } from "../pages/chat/subAgentModel";
 import { useSubAgentState } from "../pages/chat/subAgentStore";
 import { toChatItem } from "../pages/chat/pendingTerminal";
 import { AssistantMessageView, ItemBlocks, UserMessageView } from "../pages/chat/blocks/Blocks";
-import { useAttachmentPanel } from "./attachmentPanelStore";
-
-export interface SubAgentPanelViewProps {
-  members: SubAgentMemberView[];
-  selectedSessionId: string | null;
-  onSelect: (sessionId: string) => void;
-  /** 卡片点击但团队中没有同名成员时的如实提示。 */
-  missingName?: string | null;
-}
+import type { SubAgentTab } from "./attachmentPanelStore";
 
 function SubAgentMessage({ info }: { info: MessageInfo<ChatMessage> }) {
   const item = toChatItem(info);
@@ -44,97 +37,51 @@ function SubAgentMessage({ info }: { info: MessageInfo<ChatMessage> }) {
   );
 }
 
-export function SubAgentPanelView({
-  members, selectedSessionId, onSelect, missingName = null,
-}: SubAgentPanelViewProps) {
-  const selected = members.find((member) => member.session_id === selectedSessionId)
-    ?? members[0]
-    ?? null;
-  const missing = missingName !== null && !members.some((member) => member.name === missingName)
-    ? missingName
-    : null;
+function SubAgentDetail({ member }: { member: SubAgentMemberView }) {
   return (
-    <section className="uw-subagent-panel" aria-label="子 Agent">
-      {missing !== null && (
-        <div className="uw-subagent-notice" role="status">
-          未找到子 Agent「{missing}」，可能尚未创建成功。
+    <article className="uw-subagent-detail" aria-label={`子 Agent ${member.name}`}>
+      <header className="uw-subagent-detail-head">
+        <h2 className="uw-subagent-detail-name">{member.name !== "" ? member.name : "子 Agent"}</h2>
+        <span className="uw-subagent-role">{member.roleLabel}</span>
+        <span className="uw-subagent-status">{member.statusLabel}</span>
+      </header>
+      {member.task !== "" && (
+        <div className="uw-subagent-task">
+          <div className="uw-subagent-task-label">任务原文</div>
+          <blockquote className="uw-subagent-task-body">{member.task}</blockquote>
         </div>
       )}
-      {members.length === 0 ? (
-        <div className="uw-subagent-empty" role="status">当前会话没有子 Agent</div>
-      ) : (
-        <>
-          {members.length > 1 && (
-            <div className="uw-subagent-list" role="group" aria-label="子 Agent 成员">
-              {members.map((member) => {
-                const active = selected?.session_id === member.session_id;
-                return (
-                  <button
-                    key={member.session_id}
-                    type="button"
-                    className={`uw-subagent-member${active ? " is-selected" : ""}`}
-                    aria-pressed={active}
-                    onClick={() => onSelect(member.session_id)}
-                  >
-                    <span className="uw-subagent-member-top">
-                      <span className={`uw-subagent-status-dot is-${member.statusTone}`} aria-hidden="true" />
-                      <span className="uw-subagent-member-name">{member.name !== "" ? member.name : "子 Agent"}</span>
-                      <span className="uw-subagent-role">{member.roleLabel}</span>
-                      <span className="uw-subagent-status">{member.statusLabel}</span>
-                    </span>
-                    <span className="uw-subagent-member-report">
-                      {member.report !== "" ? member.report : "暂无汇报"}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-          {selected !== null && (
-            <article className="uw-subagent-detail" aria-label={`子 Agent ${selected.name}`}>
-              <header className="uw-subagent-detail-head">
-                <h2 className="uw-subagent-detail-name">{selected.name !== "" ? selected.name : "子 Agent"}</h2>
-                <span className="uw-subagent-role">{selected.roleLabel}</span>
-                <span className="uw-subagent-status">{selected.statusLabel}</span>
-              </header>
-              {selected.task !== "" && (
-                <div className="uw-subagent-task">
-                  <div className="uw-subagent-task-label">任务原文</div>
-                  <blockquote className="uw-subagent-task-body">{selected.task}</blockquote>
-                </div>
-              )}
-              <div className="uw-subagent-flow">
-                {selected.unavailable && (
-                  <div className="uw-subagent-unavailable" role="status">子 Agent 详情暂不可用</div>
-                )}
-                {selected.messages.length === 0 && !selected.unavailable && (
-                  <div className="uw-subagent-pending" role="status">等待子 Agent 输出…</div>
-                )}
-                {selected.messages.map((info) => (
-                  <SubAgentMessage key={String(info.id)} info={info} />
-                ))}
-              </div>
-            </article>
-          )}
-        </>
-      )}
-    </section>
+      <div className="uw-subagent-flow">
+        {member.unavailable && (
+          <div className="uw-subagent-unavailable" role="status">子 Agent 详情暂不可用</div>
+        )}
+        {member.messages.length === 0 && !member.unavailable && (
+          <div className="uw-subagent-pending" role="status">等待子 Agent 输出…</div>
+        )}
+        {member.messages.map((info) => (
+          <SubAgentMessage key={String(info.id)} info={info} />
+        ))}
+      </div>
+    </article>
   );
 }
 
-export function SubAgentPanel() {
+export function SubAgentPanel({ tab }: { tab: SubAgentTab }) {
   const state = useSubAgentState();
-  const { subAgentSelected, selectSubAgent } = useAttachmentPanel();
   const members = useMemo(() => subAgentMemberViews(state), [state]);
-  const selectedSessionId = members.some((member) => member.session_id === subAgentSelected)
-    ? subAgentSelected
-    : members[0]?.session_id ?? null;
+  // 已解析标签固定按官方成员 session_id 匹配；未解析临时标签不按名称回退到其他成员
+  const selected = tab.sessionId !== null
+    ? members.find((member) => member.session_id === tab.sessionId) ?? null
+    : null;
   return (
-    <SubAgentPanelView
-      members={members}
-      selectedSessionId={selectedSessionId}
-      onSelect={selectSubAgent}
-      missingName={state.missingName}
-    />
+    <section className="uw-subagent-panel" aria-label="子 Agent 详情">
+      {selected === null ? (
+        <div className="uw-subagent-notice" role="status">
+          未找到子 Agent「{tab.name}」
+        </div>
+      ) : (
+        <SubAgentDetail member={selected} />
+      )}
+    </section>
   );
 }

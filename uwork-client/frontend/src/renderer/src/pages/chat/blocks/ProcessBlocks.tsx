@@ -18,8 +18,11 @@ import { rowOf, stepFailed, stepSettled } from "./stepRows";
 import type { AskReceiptItem, ProcessRow, RowBlock } from "./stepRows";
 import { IconChevronDown, IconChevronRight } from "../../../components/ui/ChevronIcon";
 import { useAttachmentPanel } from "../../../components/attachmentPanelStore";
-import { setSubAgentMissingName, useSubAgentState } from "../subAgentStore";
-import { subAgentInfoOfBlock, subAgentRoleLabel, subAgentStatusOf } from "../subAgentModel";
+import { useSubAgentState } from "../subAgentStore";
+import {
+  createdSubAgentMember, subAgentCardResolvable, subAgentInfoOfBlock,
+  subAgentRoleLabel, subAgentStatusOf,
+} from "../subAgentModel";
 
 /** 终态耗时文案（六轮反馈：秒级「N秒」/「M分S秒」；净执行口径不变）。 */
 export function durationTextOf(totalMs: number): string {
@@ -198,30 +201,59 @@ function StepRow({ kind, row, expanded, onToggle, details }: {
   );
 }
 
-/** 子 Agent 过程行卡片（AgentCreate）：名称＋角色＋真实状态＋共享细箭头；点击打开右栏并选中成员。 */
-function SubAgentStepCard({ block, settled }: { block: RowBlock; settled: boolean }) {
+/** 子 Agent 独立卡片段（AgentCreate）：名称＋角色＋真实状态＋共享细箭头。
+ *  解析证据＝当前活跃团队代际（Leader 历史成功 TeamCreate/TeamDelete 边界）内成功创建的卡片，
+ *  且只在当前团队详情中匹配同名 created 成员（官方 session_id 身份）；失败/旧代际/无边界证据
+ *  的卡片保守开未找到标签，不按名称猜跨团队归属、不误选同名邀请成员。 */
+export function SubAgentCard({ block, settled }: { block: RowBlock; settled: boolean }) {
   const info = subAgentInfoOfBlock(block);
   const { openSubAgentTab } = useAttachmentPanel();
   const subAgents = useSubAgentState();
   if (info === null) return null;
-  const member = subAgents.team?.members.find((item) => item.name === info.name);
-  const stream = member !== undefined ? subAgents.streams[member.session_id] : undefined;
+  const cardId = block.tool_call_id !== undefined && block.tool_call_id !== ""
+    ? block.tool_call_id
+    : (block.id ?? "");
+  const card = subAgents.cards[cardId];
+  const cardGeneration = card?.generation ?? null;
+  const resolvable = subAgentCardResolvable(card);
+  const member = resolvable && subAgents.team !== null
+    ? createdSubAgentMember(subAgents.team, info.name)
+    : null;
+  const stream = member !== null ? subAgents.streams[member.session_id] : undefined;
   const status = subAgentStatusOf({
     toolState: typeof block.state === "string" ? block.state : "",
-    ...(member !== undefined ? { memberStatus: member.status } : {}),
+    ...(member !== null ? { memberStatus: member.status } : {}),
     ...(stream !== undefined ? { messages: stream.chat.messages } : {}),
     settled,
   });
   const roleLabel = subAgentRoleLabel(info.role);
   const displayName = info.name !== "" ? info.name : "子 Agent";
   const handleOpen = (): void => {
-    if (member !== undefined) {
-      setSubAgentMissingName(null);
-      openSubAgentTab(member.session_id);
+    if (!resolvable) {
+      openSubAgentTab({
+        name: info.name,
+        evidence: {
+          cardId,
+          teamId: null,
+          generation: cardGeneration,
+          resolvable: false,
+        },
+      });
       return;
     }
-    setSubAgentMissingName(info.name);
-    openSubAgentTab(null);
+    if (member !== null) {
+      openSubAgentTab({ sessionId: member.session_id, name: member.name !== "" ? member.name : displayName });
+      return;
+    }
+    openSubAgentTab({
+      name: info.name,
+      evidence: {
+        cardId,
+        teamId: subAgents.team !== null ? subAgents.team.id : null,
+        generation: cardGeneration,
+        resolvable: true,
+      },
+    });
   };
   return (
     <div className="uw-step-item" data-kind="subagent">
@@ -374,9 +406,6 @@ export function ProcessGroup({
   const renderRows = (): ReactNode[] => rows.map((row) => {
     const step = stepOfRow(row);
     if (step === null) return null;
-    if (step.kind === "tool" && subAgentInfoOfBlock(step.block) !== null) {
-      return <SubAgentStepCard key={row.key} block={step.block} settled={settled} />;
-    }
     return (
       <StepRow key={row.key} kind={step.kind} row={rowOf(step, settled, waiting)}
         expanded={isExpanded(row.key)} onToggle={() => toggleRow(row.key)} />

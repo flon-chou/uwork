@@ -178,6 +178,13 @@ export function agentCreateInfoOf(name: string, rawInput: string): AgentCreateIn
   }
 }
 
+/** 官方团队工具 → 结构化动作标识（TeamCreate/TeamDelete；仅按官方工具名，不解析自然语言）。 */
+export function teamToolActionOf(name: string): "create" | "delete" | null {
+  if (name === "TeamCreate") return "create";
+  if (name === "TeamDelete") return "delete";
+  return null;
+}
+
 /** 工具结果正文提取（快照/历史用）：官方 output 为字符串或 TextBlock 列表；全文返回。 */
 export function toolResultTextOf(output: unknown): string {
   if (typeof output === "string") return output;
@@ -464,11 +471,13 @@ export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): 
       ? summarizeToolInput(name, entry.input)
       : `${toolTitle(name)}（参数已脱敏）`;
     const subagent = entry !== undefined ? agentCreateInfoOf(name, entry.input) : null;
+    const teamAction = teamToolActionOf(name);
     if (toolCallId !== "") state.toolInputs.delete(toolCallId); // 立即清除临时 input
     return [customEvent("chat_tool_summary", {
       reply_id: raw.reply_id, tool_call_id: toolCallId,
       title: toolTitle(name), summary, risk: toolRisk(name), scope: toolScope(name), state: "running",
       ...(subagent !== null ? { subagent } : {}),
+      ...(teamAction !== null ? { team_action: teamAction } : {}),
     })];
   }
 

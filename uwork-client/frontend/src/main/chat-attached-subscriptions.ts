@@ -20,6 +20,8 @@ export interface TeamMember {
   session_id: string;
   name: string;
   status: string;
+  /** 官方 TeamRecord.data.members.role：created=AgentCreate 生成，invited=借用，""=未知。 */
+  role: "created" | "invited" | "";
 }
 
 export interface TeamDetail {
@@ -63,11 +65,14 @@ export function parseTeamDetail(raw: unknown): TeamDetail | null {
       const agentId = stringOf(record.agent_id);
       const sessionId = stringOf(record.session_id);
       if (agentId === "" || sessionId === "") return [];
+      const rawRole = stringOf(record.role);
+      const role: TeamMember["role"] = rawRole === "created" || rawRole === "invited" ? rawRole : "";
       return [{
         agent_id: agentId,
         session_id: sessionId,
         name: stringOf(record.name),
         status: stringOf(record.status),
+        role,
       }];
     })
     : [];

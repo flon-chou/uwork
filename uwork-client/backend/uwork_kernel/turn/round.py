@@ -85,7 +85,8 @@ class RoundCloseCoordinator:
             return view_of(updated)
         finished, stop = terminal_mapping(product_state, finished_reason, stop_reason)
         cloud_round: dict[str, Any] | None = None
-        if record.billable:
+        # batch_state=no 是云端明确拒绝预检（未建批）：无需轮读，收口不产生财务 close
+        if record.billable and record.batch_state != BatchState.NO:
             cloud_round = await self._cloud_round(reply_id)
             # 轮读是异步边界：期间本地可能已续接或收口，过期观测不得再写终态
             latest = self._store.get(reply_id)
@@ -133,7 +134,7 @@ class RoundCloseCoordinator:
             record.session_id,
             finished,
             stop,
-            enqueue=record.billable,
+            enqueue=record.billable and record.batch_state != BatchState.NO,
             expected_local_version=expected_local_version,
         )
         latest = self._store.get(reply_id)

@@ -72,6 +72,8 @@ export interface ToolBlock {
   result_text?: string;
   /** 子 Agent 创建行信息（仅 AgentCreate 携带）。 */
   subagent?: SubAgentTaskInfo;
+  /** 官方团队工具动作（TeamCreate/TeamDelete；卡片归属代际的结构化证据，不解析自然语言）。 */
+  team_action?: "create" | "delete";
 }
 
 /** 官方建议权限规则安全子集＝官方 PermissionRule 四字段（main 投影白名单；source 为规则
@@ -249,10 +251,11 @@ export interface ChatRound<B extends { type: string } = ChatBlock> {
   lastKind: RoundStepKind;
 }
 
-/** 渲染段：group＝过程组；hitl＝已决 HITL 回执（一等行，不归组，随链级开合显隐）；text＝叙事正文；flat＝非过程块常显。 */
+/** 渲染段：group＝过程组；hitl＝已决 HITL 回执；subagent＝子 Agent 卡片段（与 hitl 同级，不归组、随链级开合显隐）；text＝叙事正文；flat＝非过程块常显。 */
 export type RoundSegment<B extends { type: string } = ChatBlock> =
   | { kind: "group"; round: ChatRound<B> }
   | { kind: "hitl"; block: B }
+  | { kind: "subagent"; block: B }
   | { kind: "text"; block: B }
   | { kind: "flat"; block: B };
 
@@ -278,6 +281,12 @@ function settledCountsOf<B extends { type: string }>(steps: RoundStep<B>[]): {
     if (state === "error") failed += 1;
   }
   return { executed, failed };
+}
+
+/** AgentCreate 工具块判定（主进程安全投影 subagent 或「子 Agent」标题）：卡片独立成段，不归过程组。 */
+function isSubAgentToolBlock(block: { type?: unknown; title?: unknown; subagent?: unknown }): boolean {
+  return block.type === "tool"
+    && (subAgentTaskOf(block.subagent) !== null || block.title === "子 Agent");
 }
 
 /** HITL 块是否已决（permission allowed|rejected／ask answered）：已决＝链内原位回执行。 */
@@ -319,6 +328,13 @@ export function deriveRounds<B extends { type: string; id?: string }>(blocks: B[
       const record = block as unknown as { title?: unknown };
       const title = typeof record.title === "string" ? record.title : "";
       if (isChecklistToolName(title)) continue;
+    }
+    if (block.type === "tool"
+        && isSubAgentToolBlock(block as unknown as { type?: unknown; title?: unknown; subagent?: unknown })) {
+      // 子 Agent 卡片段与已决回执同级：先结算当前组，不计入组「已执行 N」/末帧类型
+      flushRun();
+      segments.push({ kind: "subagent", block });
+      continue;
     }
     if (block.type === "thinking" || block.type === "tool") {
       runBuffer.push({ kind: block.type, block });
@@ -691,11 +707,14 @@ function mergeMessageEnvelope(message: ChatMessage, envelope: StreamEnvelope): C
       const index = blockIndexOf(blocks, (b) => b.type === "tool" && b.tool_call_id === toolCallId);
       if (index === -1) break;
       const subagent = subAgentTaskOf(event.subagent);
+      const teamAction = event.team_action === "create" || event.team_action === "delete"
+        ? event.team_action : null;
       patchBlock(index, {
         title: typeof event.title === "string" ? event.title : (blocks[index] as ToolBlock).title,
         summary: typeof event.summary === "string" ? event.summary : (blocks[index] as ToolBlock).summary,
         state: typeof event.state === "string" ? event.state : (blocks[index] as ToolBlock).state,
         ...(subagent !== null ? { subagent } : {}),
+        ...(teamAction !== null ? { team_action: teamAction } : {}),
       });
       break;
     }

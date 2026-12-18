@@ -40,6 +40,23 @@ def _agent_name_of(agent: dict[str, Any]) -> str:
     return str(data.get("name") or "")
 
 
+def _member_roles_of(record: dict[str, Any]) -> dict[str, str]:
+    """官方 TeamRecord.data.members 的成员 role（created/invited）按会话索引。"""
+    data_value = record.get("data")
+    data: dict[str, Any] = data_value if isinstance(data_value, dict) else {}
+    members_value = data.get("members")
+    members: list[Any] = members_value if isinstance(members_value, list) else []
+    roles: dict[str, str] = {}
+    for item in members:
+        if not isinstance(item, dict):
+            continue
+        session_id = str(item.get("session_id") or "")
+        role = str(item.get("role") or "")
+        if session_id != "" and role in ("created", "invited"):
+            roles[session_id] = role
+    return roles
+
+
 class TeamDetailService:
     """当前会话的官方团队详情投影（只读）。"""
 
@@ -71,6 +88,7 @@ class TeamDetailService:
         leader: dict[str, Any] = leader_value if isinstance(leader_value, dict) else {}
         members_value = team.get("members")
         members: list[Any] = members_value if isinstance(members_value, list) else []
+        member_roles = _member_roles_of(record)
         member_views: list[dict[str, Any]] = []
         for member in members:
             if not isinstance(member, dict):
@@ -88,6 +106,7 @@ class TeamDetailService:
                 "session_id": member_session_id,
                 "name": _agent_name_of(agent),
                 "status": str(status_body.get("status") or ""),
+                "role": member_roles.get(member_session_id, ""),
             })
         return {
             "team": {

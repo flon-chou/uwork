@@ -2,9 +2,10 @@
 
 - 活动指示只按真实事件阶段派生（排队/准备/思考/生成回答/执行工具/等待/断线），
   无事实为中性「处理中」，不定时轮换同义词伪造活动；等待静态、终态移除；
-- 每条 LLM 消息（成功/失败/取消/历史）都有 footer：有正文可复制，
-  终态核对由 ChatView 按消息注入（重试/编辑已迁至发送框上方提示条），结束时间取同 reply 的 terminal_at；
-- 等待与运行态不显示结束时间；终态缺记录时明示「结束时间未记录」，不以页面时间代填。
+- 运行态（进行中/等待/断线）footer 行只显示活动指示（点＋阶段文案，占原复制按钮位置），
+  不显示复制、结束时间与核对入口；终态才显示复制（有正文时）＋核对入口＋结束时间；
+- 终态核对由 ChatView 按消息注入（重试/编辑已迁至发送框上方提示条），结束时间取同 reply 的 terminal_at；
+- 终态缺记录时明示「结束时间未记录」，不以页面时间代填。
 */
 
 import { useContext, useEffect, useRef, useState } from "react";
@@ -128,8 +129,8 @@ export function systemEndOf(
 }
 
 /**
- * 消息外下方 footer（W7b/W9）：活动指示（仅进行中）＋正文复制＋适用操作＋真实结束时间。
- * 等待与运行态不显示结束时间；终态缺记录时明示「结束时间未记录」。
+ * 消息外下方 footer（W7b/W9；D4）：运行态 footer 行只显示活动指示（占复制位）；
+ * 终态才显示正文复制＋核对入口＋真实结束时间（缺记录明示「结束时间未记录」）。
  */
 export function AssistantFooter({ item, extras, terminalActions }: {
   item: ChatItem;
@@ -157,14 +158,20 @@ export function AssistantFooter({ item, extras, terminalActions }: {
     }
     done(false);
   };
+  if (phase !== null) {
+    return (
+      <div className="uw-chat-assistant-footer">
+        <div className="uw-chat-footer-row">
+          <span className="uw-chat-activity" role="status" data-phase={phase.key}>
+            <span className={`uw-chat-turn-dot ${phase.waiting ? "is-muted" : "is-running"}`} aria-hidden="true" />
+            <span className="uw-chat-activity-text">{phase.label}</span>
+          </span>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="uw-chat-assistant-footer">
-      {phase !== null && (
-        <span className="uw-chat-activity" role="status" data-phase={phase.key}>
-          <span className={`uw-chat-turn-dot ${phase.waiting ? "is-muted" : "is-running"}`} aria-hidden="true" />
-          <span className="uw-chat-activity-text">{phase.label}</span>
-        </span>
-      )}
       <div className="uw-chat-footer-row">
         {bodyText !== "" && (
           <button type="button" className="uw-chat-user-action" title="复制" aria-label="复制回复" onClick={copy}>

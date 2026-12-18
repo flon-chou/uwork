@@ -188,7 +188,9 @@ export function rowOf(step: StepLike, settled: boolean, waiting = false): Proces
     ? block.summary
     : typeof block.result_summary === "string" ? block.result_summary : "";
   // 摘要自带工具名前缀（投影统一的「标题 · 目标值」形）：行内已由标签呈现，去重
-  const summary = rawSummary.startsWith(`${label} · `) ? rawSummary.slice(label.length + 3) : rawSummary;
+  const stripped = rawSummary.startsWith(`${label} · `) ? rawSummary.slice(label.length + 3) : rawSummary;
+  // 摘要与标签同名（如 TeamCreate 缺团队名时摘要即标题本身）时不重复展示
+  const summary = stripped === label ? "" : stripped;
   const resultText = typeof block.result_text === "string" ? block.result_text : "";
   const detail: string[] = [];
   if (typeof block.summary === "string" && block.summary !== "") detail.push(block.summary);

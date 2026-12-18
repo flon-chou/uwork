@@ -118,13 +118,21 @@ export function maskedToolInputSummary(name: string, rawInput: string): string {
 /** 执行链行摘要（2026-12-01 整改轮）：目标值/正文类参数截断披露（约 80 字符）。 */
 export function summarizeToolInput(name: string, rawInput: string): string {
   const title = toolTitle(name);
-  if (rawInput.trim() === "") return `${title}（无参数）`;
+  if (name === "TeamCreate") {
+    if (rawInput.trim() === "") return title;
+  } else if (rawInput.trim() === "") {
+    return `${title}（无参数）`;
+  }
   try {
     const parsed = JSON.parse(rawInput);
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
       return `${title}（结构化参数）`;
     }
     const record = parsed as Record<string, unknown>;
+    if (name === "TeamCreate") {
+      const teamName = typeof record.name === "string" ? record.name.trim() : "";
+      return teamName === "" ? title : `${title} · ${compactLine(teamName)}`;
+    }
     if (name === "AgentCreate") {
       // 任务原文只进展开详情；行摘要只给成员名与角色，不取 prompt 正文
       const memberName = typeof record.name === "string" ? record.name.trim() : "";

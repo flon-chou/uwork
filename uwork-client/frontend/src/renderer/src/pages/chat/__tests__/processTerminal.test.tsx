@@ -115,6 +115,14 @@ describe("当前步骤自动展开（W8）", () => {
     expect(rows!.scrollTop).toBe(10); // 上翻后不被后续增量拽回底部
   });
 
+  it("摘要与行标签同名（团队缺名）时行内不重复展示", () => {
+    render(<ProcessGroup
+      round={roundOf([tool("success", { title: "组建团队", summary: "组建团队" })])}
+      status="已处理" open onToggle={() => {}} settled />);
+    expect(screen.getByText("组建团队")).toBeInTheDocument();
+    expect(document.querySelector(".uw-step-summary")).toBeNull();
+  });
+
   it("无详情的行不渲染为可展开控件", () => {
     render(<ProcessGroup
       round={roundOf([tool("running", { summary: "" })])}

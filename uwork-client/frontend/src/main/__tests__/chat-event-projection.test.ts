@@ -825,4 +825,22 @@ describe("团队变更与子 Agent 事件投影（US-CLI-100）", () => {
     }))).toBe("子 Agent · 汇总员");
     expect(summarizeToolInput("AgentCreate", JSON.stringify({ prompt }))).toBe("子 Agent");
   });
+
+  it("TeamCreate 行摘要取团队名；缺团队名时摘要即标题本身，不回落参数计数", () => {
+    expect(summarizeToolInput("TeamCreate", JSON.stringify({
+      name: "文档整理组", description: "负责整理",
+    }))).toBe("组建团队 · 文档整理组");
+    const longName = "团队".repeat(60);
+    const truncated = summarizeToolInput("TeamCreate", JSON.stringify({ name: longName }));
+    expect(truncated.startsWith("组建团队 · ")).toBe(true);
+    expect(truncated.length).toBeLessThanOrEqual("组建团队 · ".length + 81);
+    expect(truncated).toContain("…");
+    expect(summarizeToolInput("TeamCreate", JSON.stringify({ description: "负责整理" })))
+      .toBe("组建团队");
+    expect(summarizeToolInput("TeamCreate", JSON.stringify({}))).toBe("组建团队");
+    expect(summarizeToolInput("TeamCreate", "")).toBe("组建团队");
+    // 其他工具的通用回退保持不变
+    expect(summarizeToolInput("TeamSay", JSON.stringify({ message: "收到" })))
+      .toBe("团队消息（参数 1 项）");
+  });
 });

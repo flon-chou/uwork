@@ -10,6 +10,7 @@ __pycache__/
 node_modules/
 uwork-client/frontend/out/
 uwork-client/frontend/.emptyrun/
+uwork-client/frontend/.vitest/
 uwork-console/dist/
 uwork-server/artifacts/
 

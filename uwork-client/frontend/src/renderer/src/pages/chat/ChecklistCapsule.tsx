@@ -31,13 +31,18 @@ export function ChecklistCapsule({ items }: { items: ChecklistItem[] }) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const [panelElement, setPanelElement] = useState<HTMLDivElement | null>(null);
   const openRef = useRef(open);
   openRef.current = open;
-  /** AntD Portal 的全局 Esc 关闭也会在焦点已移走时触发：记录作用域外 Esc 以拒绝这次关闭。 */
+  /** AntD Portal 的全局 Esc 关闭也会在焦点已移走时触发：标记作用域外 Esc 以拒绝这次关闭；
+   * 回调可能同步或延后到达，标记保持到被消费或下一次交互，不依赖同任务定时器。 */
   const escapeOutsideRef = useRef(false);
   const setPanelNode = useCallback((node: HTMLDivElement | null): void => {
     panelRef.current = node;
-    if (node !== null && openRef.current) node.focus();
+    if (node !== null) {
+      setPanelElement(node);
+      if (openRef.current) node.focus();
+    }
   }, []);
   useEffect(() => {
     if (items.length === 0) setOpen(false);
@@ -51,8 +56,12 @@ export function ChecklistCapsule({ items }: { items: ChecklistItem[] }) {
   }, [open]);
   useEffect(() => {
     if (!open) return undefined;
-    const onEscape = (event: globalThis.KeyboardEvent): void => {
-      if (event.key !== "Escape") return;
+    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
+      if (event.key !== "Escape") {
+        // 新的按键交互属于新的关闭语义，不再沿用此前作用域外 Esc 的拦截
+        escapeOutsideRef.current = false;
+        return;
+      }
       const panel = panelRef.current;
       const trigger = triggerRef.current;
       const target = event.target instanceof Node ? event.target : null;
@@ -65,35 +74,36 @@ export function ChecklistCapsule({ items }: { items: ChecklistItem[] }) {
       ));
       if (!inScope) {
         escapeOutsideRef.current = true;
-        window.setTimeout(() => { escapeOutsideRef.current = false; }, 0);
         return;
       }
+      escapeOutsideRef.current = false;
       setOpen(false);
       trigger?.focus();
     };
-    document.addEventListener("keydown", onEscape, true);
-    return () => document.removeEventListener("keydown", onEscape, true);
+    const onPointerDown = (): void => { escapeOutsideRef.current = false; };
+    document.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+    };
   }, [open]);
   // AntD Popover 容器硬编码 role="tooltip" 并把浮层 id 挂到触发器 aria-describedby；
   // 清单面板是具名对话型 region，不是 tooltip，打开期间剥掉这两个语义（防组件内部重渲染复写）。
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open || panelElement === null || panelRef.current !== panelElement) return undefined;
+    const trigger = triggerRef.current;
+    const popup = panelElement.closest<HTMLElement>(".uw-checklist-popover-container");
     const normalize = (): void => {
-      const popup = panelRef.current?.closest('[role="tooltip"]');
       if (popup?.hasAttribute("role") === true) popup.removeAttribute("role");
-      const trigger = triggerRef.current;
       if (trigger?.hasAttribute("aria-describedby") === true) trigger.removeAttribute("aria-describedby");
     };
     normalize();
     const observer = new MutationObserver(normalize);
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["role", "aria-describedby"],
-    });
+    if (popup !== null) observer.observe(popup, { attributes: true, attributeFilter: ["role"] });
+    if (trigger !== null) observer.observe(trigger, { attributes: true, attributeFilter: ["aria-describedby"] });
     return () => observer.disconnect();
-  }, [open]);
+  }, [open, panelElement]);
   if (items.length === 0) return null;
   const summary = checklistSummaryOf(items);
   const allDone = summary.total > 0 && summary.done === summary.total;
@@ -164,6 +174,7 @@ export function ChecklistCapsule({ items }: { items: ChecklistItem[] }) {
             escapeOutsideRef.current = false;
             return;
           }
+          escapeOutsideRef.current = false;
           setOpen(next);
         }}
         trigger="click"

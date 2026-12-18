@@ -335,7 +335,6 @@ export function registerChatIpc(
 
   ipcMain.handle("chat:stopSessionStatus", async (_e, scope: unknown) => {
     syncAccount();
-    const epoch = ownedEpoch;
     if (typeof scope !== "string" || scope === "") return { ok: false };
     const ownerAccount = statusOwner?.accountId ?? pendingStart?.accountId ?? null;
     if (ownerAccount !== null && ownerAccount !== scope) return { ok: false };
@@ -344,8 +343,9 @@ export function registerChatIpc(
       return { ok: false };
     }
     await stopStatusOwnership();
-    if (ownedEpoch !== epoch) return { ok: false };
-    return { ok: true };
+    // 等待落盘期间账号切换会撤销本次停止目标；ok 表示该账号状态通道已不再运行
+    //（本次停止或切换撤销均成立），只有同账号又建立新归属时才不能宣称已停止。
+    return { ok: statusOwner?.accountId !== scope && pendingStart?.accountId !== scope };
   });
 
   // 会话已读位置（§8.17.4/§11.17.9）：主进程按账号持久化，renderer 只读写当前账号作用域。

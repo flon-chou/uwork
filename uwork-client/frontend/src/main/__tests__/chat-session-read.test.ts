@@ -382,6 +382,15 @@ describe("会话状态流与已读 store 同一账号所有权", () => {
     expect(requests.filter((request) => request.account === ACCOUNT_A)).toHaveLength(1);
   });
 
+  it("停止等待落盘期间账号切换：状态通道已被切换撤销，stop 返回 ok", async () => {
+    await startOwner(ACCOUNT_A);
+    const stopping = invoke("chat:stopSessionStatus", ACCOUNT_A);
+    active = ACCOUNT_B;
+    for (const listener of [...mocks.lifecycleListeners]) listener();
+    await expect(stopping).resolves.toEqual({ ok: true });
+    expect(requests.filter((request) => request.account === ACCOUNT_A)[0]?.signal?.aborted).toBe(true);
+  });
+
   it("鉴权生命周期变化主动撤销状态通道与通知：不等下一次 chat IPC", async () => {
     winFocused = false;
     await startOwner(ACCOUNT_A);

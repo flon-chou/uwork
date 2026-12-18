@@ -1,9 +1,41 @@
 import { readFileSync } from "node:fs";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import type { ComponentType } from "react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChecklistItem } from "../../../../../shared/chat-checklist";
 import { ChecklistCapsule } from "../ChecklistCapsule";
+
+const antdMock = vi.hoisted(() => ({ deferClose: false }));
+// 可选延后 Popover 的关闭回调，用于验证 Esc 处理不依赖回调同任务到达
+vi.mock("antd", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("antd")>();
+  const React = await import("react");
+  const Popover = (props: Record<string, unknown>) => {
+    const original = typeof props.onOpenChange === "function"
+      ? (props.onOpenChange as (next: boolean) => void)
+      : undefined;
+    const onOpenChange = original === undefined
+      ? undefined
+      : (next: boolean) => {
+          if (!next && antdMock.deferClose) {
+            window.setTimeout(() => original(next), 0);
+            return;
+          }
+          original(next);
+        };
+    return React.createElement(
+      actual.Popover as unknown as ComponentType<Record<string, unknown>>,
+      { ...props, onOpenChange },
+    );
+  };
+  return { ...actual, Popover };
+});
+
+afterEach(() => {
+  antdMock.deferClose = false;
+  vi.restoreAllMocks();
+});
 
 const mixedItems: ChecklistItem[] = [
   { id: "t1", subject: "整理附件", state: "completed", blocks: ["t2"], blocked_by: [] },
@@ -245,6 +277,56 @@ describe("进度胶囊 ChecklistCapsule", () => {
     expect(within(panel).queryByText(/等待/)).toBeNull();
     subject.focus();
     expect(await screen.findByText("等待：ghost-task")).toBeInTheDocument();
+  });
+
+  it("焦点在别处按 Esc 时，AntD 延后回调 onOpenChange 也不关闭且不抢焦点", async () => {
+    const user = userEvent.setup();
+    antdMock.deferClose = true;
+    render(
+      <>
+        <ChecklistCapsule items={mixedItems} />
+        <button type="button">外部区域</button>
+      </>,
+    );
+    const trigger = screen.getByRole("button", { name: "查看执行清单" });
+    await user.click(trigger);
+    const panel = await screen.findByRole("region", { name: "执行清单" });
+    await waitFor(() => expect(panel).toHaveFocus());
+    const external = screen.getByRole("button", { name: "外部区域" });
+    external.focus();
+    await user.keyboard("{Escape}");
+    // 延后回调到达：旧实现按 setTimeout(0) 清标记会被击穿
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+    expect(external).toHaveFocus();
+    expect(screen.getByRole("region", { name: "执行清单" })).toBeInTheDocument();
+    // 被拒绝的作用域外 Esc 不阻碍后续正常外部点击关闭
+    await user.click(external);
+    await waitFor(
+      () => expect(screen.queryByRole("region", { name: "执行清单" })).toBeNull(),
+      { timeout: 2500 },
+    );
+  });
+
+  it("语义归一只监听浮层容器与触发器节点，不监听整个 document.body", async () => {
+    const user = userEvent.setup();
+    const observe = vi.spyOn(MutationObserver.prototype, "observe");
+    render(<ChecklistCapsule items={mixedItems} />);
+    const trigger = screen.getByRole("button", { name: "查看执行清单" });
+    observe.mockClear();
+    await user.click(trigger);
+    const panel = await screen.findByRole("region", { name: "执行清单" });
+    const container = panel.closest(".uw-checklist-popover-container");
+    expect(container).not.toBeNull();
+    const semanticCalls = observe.mock.calls.filter(([, options]) => {
+      const filter = (options as MutationObserverInit | undefined)?.attributeFilter;
+      return Array.isArray(filter)
+        && (filter.includes("role") || filter.includes("aria-describedby"));
+    });
+    const targets = semanticCalls.map(([target]) => target);
+    expect(semanticCalls).toHaveLength(2);
+    expect(targets).not.toContain(document.body);
+    expect(targets).toContain(container);
+    expect(targets).toContain(trigger);
   });
 
   it("实时更新在浮层内同步，不重建/撑开页面列表", async () => {

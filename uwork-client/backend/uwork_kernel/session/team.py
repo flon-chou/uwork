@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from uwork_kernel.transport.client import OfficialClientError
+
 
 def _session_id_of(item: dict[str, Any]) -> str:
     session = item.get("session", item)
@@ -100,7 +102,11 @@ class TeamDetailService:
             member_session_id = str(member_record.get("session_id") or "")
             if member_agent_id == "" or member_session_id == "":
                 continue
-            status_body = await self._official.status(member_agent_id, member_session_id)
+            try:
+                status_body = await self._official.status(member_agent_id, member_session_id)
+            except OfficialClientError:
+                # 官方先删成员再解绑 Leader，已删成员 status 404 属正常竞态：丢弃该成员。
+                continue
             member_views.append({
                 "agent_id": member_agent_id,
                 "session_id": member_session_id,

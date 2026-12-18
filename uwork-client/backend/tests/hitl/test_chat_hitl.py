@@ -769,11 +769,12 @@ async def test_probe_keeps_official_parked_states_off_idle_error(
 
 
 def test_request_digest_rule_matches_design() -> None:
-    """digest 规则：合法 JSON 哈希原文；非法 JSON 前缀 raw:，不重新序列化。"""
+    """digest 规则：任何 input 一律 SHA-256(UTF-8 原文) 十六进制，不重新序列化、不回显原文。"""
     raw = '{"path": "/tmp/a.txt"}'
     assert request_digest_of(raw) == hashlib.sha256(raw.encode("utf-8")).hexdigest()
     broken = '{"path": '
-    assert request_digest_of(broken) == "raw:" + broken
+    assert request_digest_of(broken) == hashlib.sha256(broken.encode("utf-8")).hexdigest()
+    assert "raw:" not in request_digest_of(broken)
     compact = '{"path":"/tmp/a.txt"}'
     assert request_digest_of(raw) != request_digest_of(compact)  # 不重新序列化
 
@@ -1276,10 +1277,13 @@ class _GatedParkedOfficial(OfficialHistoryStub):
         super().__init__("awaiting_permission", {"call-1": RAW_INPUTS["call-1"]})
         self.entered = asyncio.Event()
         self.release = asyncio.Event()
+        self.snapshot_status = "awaiting_permission"
+        self.finished_reason: str | None = None
 
     async def snapshot(self, reply_id: str, session_id: str) -> Any:
         return SimpleNamespace(
-            status="awaiting_permission", active_reply_id=None, finished_reason=None,
+            status=self.snapshot_status, active_reply_id=None,
+            finished_reason=self.finished_reason,
         )
 
     async def send_chat(
@@ -1288,6 +1292,24 @@ class _GatedParkedOfficial(OfficialHistoryStub):
         self.entered.set()
         await self.release.wait()
         return await super().send_chat(agent_id, session_id, message)
+
+
+class _ParkedSnapshotOfficial:
+    """恢复探测替身：官方停驻快照（无运行）。"""
+
+    def __init__(self, status: str, finished_reason: str | None = None) -> None:
+        self.status = status
+        self.finished_reason = finished_reason
+        self.snapshots = 0
+
+    async def snapshot(self, reply_id: str, session_id: str) -> Any:
+        self.snapshots += 1
+        return SimpleNamespace(
+            status=self.status, active_reply_id=None, finished_reason=self.finished_reason,
+        )
+
+    async def interrupt(self, session_id: str) -> None:
+        return None
 
 
 async def test_resume_handoff_protects_running_facts_until_takeover(
@@ -1330,6 +1352,7 @@ async def test_resume_handoff_protects_running_facts_until_takeover(
         assert record is not None
         assert record.run_state == RunState.AWAITING_PERMISSION
         assert close.calls == []
+        assert is_inflight(REPLY)  # 进行中的交接凭证不被恢复回收
 
         official.release.set()
         result = await task
@@ -1342,6 +1365,7 @@ async def test_resume_handoff_protects_running_facts_until_takeover(
         await recovery.recover_once()
         record = store.get(REPLY)
         assert record is not None and record.run_state == RunState.RESUMED
+        assert is_inflight(REPLY)  # 云端 running＋本地 RESUMED：待接手凭证保持
         assert cloud.calls == [
             {"reply_id": REPLY, "state": "running", "expected_state_version": 3},
         ]
@@ -1358,15 +1382,22 @@ async def test_resume_handoff_protects_running_facts_until_takeover(
         release_inflight(run_claim)
         assert not is_inflight(REPLY)
 
-        # 模拟进程崩溃后所有权丢失：停驻态可被恢复重新收敛（不永久卡死）
+        # 进程崩溃后所有权丢失：不撤销已获准的云端 running，也不回退本地 RESUMED
         await recovery.recover_once()
         record = store.get(REPLY)
         assert record is not None
-        assert record.run_state == RunState.AWAITING_PERMISSION
-        assert cloud.calls[-1] == {
-            "reply_id": REPLY, "state": "awaiting_permission",
-            "expected_state_version": 4,
-        }
+        assert record.run_state == RunState.RESUMED
+        assert cloud.calls == [
+            {"reply_id": REPLY, "state": "running", "expected_state_version": 3},
+        ]
+        assert close.calls == []
+
+        # 官方随后真实终态：崩溃后的恢复仍可正常收口
+        official.snapshot_status = "idle"
+        official.finished_reason = "completed"
+        await recovery.recover_once()
+        assert close.calls[-1]["reply_id"] == REPLY
+        assert close.calls[-1]["product_state"] == "completed"
     finally:
         official.release.set()
         if not task.done():
@@ -1444,3 +1475,84 @@ async def test_resume_handoff_released_on_exception(
     with pytest.raises(RuntimeError, match="boom"):
         await service.resume(SESSION, AGENT, REPLY, _decisions(["call-1"]))
     assert not is_inflight(REPLY)
+
+
+async def test_answer_delivery_unknown_handoff_reclaimed_on_next_recovery(
+    tmp_path: Path,
+) -> None:
+    """delivery_unknown 且官方未运行：下一轮恢复回收待接手凭证，不永久跳过。"""
+    from uwork_kernel.turn.inflight import is_inflight
+
+    db_path = tmp_path / "platform.db"
+    create_platform_schema(db_path)
+    store = _prepare(db_path, awaiting=False)
+    official = _UnreadableOfficialStub(
+        submitted={"call-9": ("AskUser", _ASK_INPUT)}, send_status=409,
+    )
+    cloud = _StatefulCloud()
+    service = _ask_user_service(official, cloud=cloud, store=store)
+    result = await service.answer(
+        SESSION, _answer_command([_result("call-9", [
+            ("选哪个方案？", ["A"], None), ("何时上线？", ["本周"], None),
+        ])])
+    )
+    assert result.status == "delivery_unknown"
+    assert is_inflight(REPLY)
+    official_snapshot = _ParkedSnapshotOfficial("awaiting_external_result")
+    close = RecordingClose()
+    recovery = RoundRecoveryService(
+        store=store, db_path=db_path, official=official_snapshot, cloud=cloud, close=close,
+    )
+
+    await recovery.recover_once()
+
+    assert not is_inflight(REPLY)
+    record = store.get(REPLY)
+    assert record is not None and record.run_state != RunState.TERMINAL
+    # 云端已转 running：恢复不逆向回 awaiting_permission，停驻保持
+    assert cloud.calls == [
+        {"reply_id": REPLY, "state": "running", "expected_state_version": 3},
+    ]
+    assert official_snapshot.snapshots == 1
+    assert close.calls == []
+
+
+async def test_answer_delivery_unknown_handoff_reclaimed_for_cloud_terminal(
+    tmp_path: Path,
+) -> None:
+    """待接手凭证不阻断云端终态对账：下一轮恢复回收并落本地终态。"""
+    from uwork_kernel.turn.inflight import is_inflight
+
+    db_path = tmp_path / "platform.db"
+    create_platform_schema(db_path)
+    store = _prepare(db_path, awaiting=False)
+    official = _UnreadableOfficialStub(
+        submitted={"call-9": ("AskUser", _ASK_INPUT)}, send_status=409,
+    )
+    cloud = _StatefulCloud()
+    service = _ask_user_service(official, cloud=cloud, store=store)
+    result = await service.answer(
+        SESSION, _answer_command([_result("call-9", [
+            ("选哪个方案？", ["A"], None), ("何时上线？", ["本周"], None),
+        ])])
+    )
+    assert result.status == "delivery_unknown"
+    assert is_inflight(REPLY)
+    cloud.round_body = {
+        "status": "closed", "execution_state": "terminal", "state_version": 5,
+        "finished_reason": "completed", "stop_reason": None,
+    }
+    official_snapshot = _ParkedSnapshotOfficial("awaiting_external_result")
+    coordinator = RoundCloseCoordinator(store, db_path=db_path, cloud=cloud)
+    recovery = RoundRecoveryService(
+        store=store, db_path=db_path, official=official_snapshot,
+        cloud=cloud, close=coordinator,
+    )
+
+    await recovery.recover_once()
+
+    assert not is_inflight(REPLY)
+    record = store.get(REPLY)
+    assert record is not None
+    assert record.run_state == RunState.TERMINAL
+    assert record.close_finished_reason == "completed"

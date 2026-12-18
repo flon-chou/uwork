@@ -34,12 +34,14 @@ from uwork_kernel.turn.contract import BatchState, RunState
 from uwork_kernel.turn.inflight import (
     acquire_inflight,
     adopt_inflight,
+    complete_handoff,
     is_inflight,
+    reclaim_pending_handoff,
     release_inflight,
 )
 from uwork_kernel.turn.ledger import CloudCredentialInvalid, CloudRoundUnavailable
+from uwork_kernel.turn.official_probe import OfficialRuntimeProbe
 from uwork_kernel.turn.recovery import (
-    OfficialRuntimeProbe,
     RoundRecoveryService,
     chain_round_services_lifespan,
 )
@@ -523,9 +525,9 @@ async def test_recovery_keeps_official_asking_as_awaiting(db: Path) -> None:
 
 
 async def test_recovery_cas_uses_read_state_version(db: Path) -> None:
-    """云端对齐 awaiting_permission 用读到的 state_version 做 CAS（不盲转常量 1）。"""
+    """云端对齐 awaiting 用读到的 state_version 做 CAS（不盲转常量 1；仅非 running 对齐）。"""
     store = _prepare(db, "reply-cas")
-    cloud = RecordingCloud(execution_state="running", state_version=2)
+    cloud = RecordingCloud(execution_state="waiting_admission", state_version=2)
     recovery = RoundRecoveryService(
         store=store, db_path=db,
         official=OfficialHistoryStub("awaiting_permission", {"reply-cas": "tool-1"}),
@@ -536,6 +538,23 @@ async def test_recovery_cas_uses_read_state_version(db: Path) -> None:
         "reply_id": "reply-cas", "state": "awaiting_permission",
         "expected_state_version": 2,
     }]
+
+
+async def test_recovery_does_not_reverse_cloud_running_on_parked(db: Path) -> None:
+    """官方仍停驻但云端已 running：恢复不得逆向 CAS 回 awaiting，也不回退本地 RESUMED。"""
+    store = _prepare(db, "reply-running-parked")
+    store.transition("reply-running-parked", run_state=RunState.RESUMED)
+    cloud = RecordingCloud(execution_state="running", state_version=2)
+    recovery = RoundRecoveryService(
+        store=store, db_path=db,
+        official=OfficialHistoryStub("awaiting_permission", {"reply-running-parked": "tool-1"}),
+        cloud=cloud, close=RecordingClose(),
+    )
+    await recovery.recover_once()
+    assert cloud.calls == []
+    record = store.get("reply-running-parked")
+    assert record is not None
+    assert record.run_state == RunState.RESUMED
 
 
 async def test_recovery_skips_transition_when_already_awaiting(db: Path) -> None:
@@ -1836,6 +1855,104 @@ def test_inflight_claims_are_token_isolated_and_handoff_adopted() -> None:
         release_inflight(handoff)
         release_inflight(run)
         release_inflight(other)
+
+
+def test_pending_handoff_reclaim_only_removes_pending_claims() -> None:
+    reply_id = "reply-pending-reclaim"
+    pending = acquire_inflight(reply_id, "handoff")
+    complete_handoff(pending, keep=True)
+    active = acquire_inflight(reply_id, "handoff")
+    try:
+        assert reclaim_pending_handoff(reply_id) is True
+        assert is_inflight(reply_id)  # 进行中的新交接不被回收
+        assert reclaim_pending_handoff(reply_id) is False
+    finally:
+        release_inflight(active)
+    assert not is_inflight(reply_id)
+
+
+def test_adopt_removes_pending_handoff_claim() -> None:
+    reply_id = "reply-pending-adopt"
+    pending = acquire_inflight(reply_id, "handoff")
+    complete_handoff(pending, keep=True)
+    run = adopt_inflight(reply_id)
+    try:
+        assert is_inflight(reply_id)
+        release_inflight(pending)  # 已撤销待接手凭证的迟到释放不清接手者
+        assert is_inflight(reply_id)
+    finally:
+        release_inflight(run)
+    assert not is_inflight(reply_id)
+
+
+async def test_recovery_reclaims_pending_handoff_when_parked_and_cloud_non_running(
+    db: Path,
+) -> None:
+    """待接手凭证可核实回收：官方停驻＋云端非 running＋本地非 RESUMED → 停驻保持。"""
+    reply_id = "reply-pending-parked"
+    store = _prepare(db, reply_id)
+    claim = acquire_inflight(reply_id, "handoff")
+    complete_handoff(claim, keep=True)
+    cloud = RecordingCloud(execution_state="awaiting_permission", state_version=3)
+    recovery = RoundRecoveryService(
+        store=store, db_path=db,
+        official=OfficialHistoryStub("awaiting_permission", {reply_id: "tool-1"}),
+        cloud=cloud, close=RecordingClose(),
+    )
+    await recovery.recover_once()
+    assert not is_inflight(reply_id)
+    record = store.get(reply_id)
+    assert record is not None
+    assert record.run_state == RunState.AWAITING_PERMISSION
+    assert cloud.calls == []  # 云端已 awaiting_permission：不重复 CAS
+
+
+async def test_recovery_keeps_pending_handoff_in_queued_resumed_window(db: Path) -> None:
+    """云端 running＋本地 RESUMED 的排队窗口：待接手凭证保持，恢复不改事实。"""
+    reply_id = "reply-pending-queued"
+    store = _prepare(db, reply_id)
+    store.transition(reply_id, run_state=RunState.RESUMED)
+    claim = acquire_inflight(reply_id, "handoff")
+    complete_handoff(claim, keep=True)
+    cloud = RecordingCloud(execution_state="running", state_version=4)
+    close = RecordingClose()
+    recovery = RoundRecoveryService(
+        store=store, db_path=db,
+        official=OfficialHistoryStub("awaiting_permission", {reply_id: "tool-1"}),
+        cloud=cloud, close=close,
+    )
+    await recovery.recover_once()
+    assert is_inflight(reply_id)
+    record = store.get(reply_id)
+    assert record is not None
+    assert record.run_state == RunState.RESUMED
+    assert cloud.calls == []
+    assert close.calls == []
+
+
+async def test_recovery_reclaims_pending_handoff_and_expires_elapsed_round(
+    db: Path,
+) -> None:
+    """待接手凭证不阻断过期收敛：官方无运行且本地租期已过 → 回收并按 expired 收口。"""
+    reply_id = "reply-pending-expired"
+    store = _prepare(db, reply_id)
+    past = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "UPDATE business_pending_reply SET expires_at=? WHERE reply_id=?",
+            (past, reply_id),
+        )
+    claim = acquire_inflight(reply_id, "handoff")
+    complete_handoff(claim, keep=True)
+    close = RecordingClose()
+    recovery = RoundRecoveryService(
+        store=store, db_path=db,
+        official=OfficialHistoryStub("idle", {}),
+        cloud=RecordingCloud(), close=close,
+    )
+    await recovery.recover_once()
+    assert not is_inflight(reply_id)
+    assert close.calls and close.calls[0]["product_state"] == "expired"
 
 
 async def test_middleware_on_reply_adopts_handoff_claim_and_releases_own(db: Path) -> None:

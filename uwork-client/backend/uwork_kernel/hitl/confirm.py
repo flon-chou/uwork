@@ -3,7 +3,8 @@
 resume 按 §10.3：per-session 锁串行→官方 status/history 全量快照→ASKING 子集
 校验（规则/分类/事件构造在 ``hitl.rules``/``hitl.answer_rules``，经 re-export
 保持既有 import 面）→先云端准入→官方 /chat/→失败重读分类；answer 同形制。
-续接所有权：准入前取 handoff 凭证覆盖排队窗口，on_reply 接手撤销；未受理/异常释放（turn.inflight）。
+续接所有权：准入前取 handoff 凭证覆盖排队窗口，返回受理态转待接手、
+on_reply 接手撤销，未受理/异常释放（turn.inflight）。
 """
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ from uwork_kernel.hitl.rules import (  # re-export（既有 import 面稳定）
 )
 from uwork_kernel.transport.client import OfficialClientError
 from uwork_kernel.turn.contract import CLOUD_TERMINAL_STATUSES, RunState
-from uwork_kernel.turn.inflight import acquire_inflight, release_inflight
+from uwork_kernel.turn.inflight import acquire_inflight, complete_handoff, release_inflight
 from uwork_kernel.turn.ledger import (
     CloudCredentialInvalid,
     CloudRoundUnavailable,
@@ -121,8 +122,7 @@ class ChatHitlService:
         except BaseException:
             release_inflight(claim)
             raise
-        if result.status not in _HANDOFF_KEEP_STATUSES:
-            release_inflight(claim)
+        complete_handoff(claim, keep=result.status in _HANDOFF_KEEP_STATUSES)
         return result
 
     async def answer(self, session_id: str, command: AnswerCommand) -> HitlResumeResult:
@@ -141,8 +141,7 @@ class ChatHitlService:
         except BaseException:
             release_inflight(claim)
             raise
-        if result.status not in _HANDOFF_KEEP_STATUSES:
-            release_inflight(claim)
+        complete_handoff(claim, keep=result.status in _HANDOFF_KEEP_STATUSES)
         return result
 
     async def _answer(

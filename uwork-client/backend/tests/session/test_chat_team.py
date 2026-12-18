@@ -21,6 +21,7 @@ from tests.support.schema import create_platform_schema
 from uwork_kernel.api.chat import build_chat_router
 from uwork_kernel.session.sidebar import ChatSidebarService
 from uwork_kernel.session.team import TeamDetailService
+from uwork_kernel.transport.client import OfficialClientError
 
 ACCOUNT = "account-team"
 
@@ -96,9 +97,11 @@ class OfficialStub:
         self,
         agents: dict[str, list[dict[str, Any]]],
         statuses: dict[str, str] | None = None,
+        failures: dict[str, int] | None = None,
     ) -> None:
         self.agents = agents
         self.statuses = statuses or {}
+        self.failures = failures or {}
         self.calls: list[tuple[str, str]] = []
 
     async def list_agents(self) -> list[str]:
@@ -119,6 +122,11 @@ class OfficialStub:
 
     async def status(self, agent_id: str, session_id: str) -> dict[str, Any]:
         self.calls.append(("status", f"{agent_id}/{session_id}"))
+        if session_id in self.failures:
+            raise OfficialClientError(
+                f"官方调用返回 {self.failures[session_id]}",
+                status_code=self.failures[session_id],
+            )
         return {"session_id": session_id, "status": self.statuses.get(session_id, "idle")}
 
 
@@ -286,3 +294,31 @@ def test_team_endpoint_exposes_member_role_for_same_name_disambiguation(
         ("s-worker", "检索员", "created"),
         ("s-invited", "检索员", "invited"),
     ]
+
+
+def test_team_endpoint_drops_member_on_status_delete_race(tmp_path: Path) -> None:
+    """成员已被删除（status 404 删除/解绑竞态）：只丢弃该成员，其余成员与 Leader 照常返回。"""
+    team = _team(members=[
+        {"agent": {"id": "a-worker", "data": {"name": "检索员"}}, "session_id": "s-worker"},
+        {"agent": {"id": "a-invited", "data": {"name": "写手"}}, "session_id": "s-invited"},
+    ])
+    official = OfficialStub(
+        {"a-leader": [_view("s-leader", team=team)]},
+        statuses={"s-invited": "running"},
+        failures={"s-worker": 404},
+    )
+    response = _client(official, tmp_path).get("/v1/chat/s-leader/team")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["team"]["leader"] == {
+        "agent_id": "a-leader",
+        "session_id": "s-leader",
+        "name": "工作台",
+    }
+    assert body["team"]["members"] == [{
+        "agent_id": "a-invited",
+        "session_id": "s-invited",
+        "name": "写手",
+        "status": "running",
+        "role": "invited",
+    }]

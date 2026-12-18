@@ -223,7 +223,13 @@ export function SubAgentCard({ block, settled }: { block: RowBlock; settled: boo
   const status = subAgentStatusOf({
     toolState: typeof block.state === "string" ? block.state : "",
     ...(member !== null ? { memberStatus: member.status } : {}),
-    ...(stream !== undefined ? { messages: stream.chat.messages } : {}),
+    ...(stream !== undefined ? {
+      messages: stream.chat.messages,
+      seeded: stream.seeded,
+      liveLifecycle: stream.liveLifecycle,
+      liveSeq: stream.liveSeq,
+    } : {}),
+    teamSeq: subAgents.teamObservedSeq,
     settled,
   });
   const roleLabel = subAgentRoleLabel(info.role);

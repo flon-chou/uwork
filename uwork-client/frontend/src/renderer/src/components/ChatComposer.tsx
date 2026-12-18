@@ -10,12 +10,10 @@ import { WorkspacePicker, type PickerSpace } from "./WorkspacePicker";
 import { CapabilityChip } from "./CapabilityChip";
 import { CapabilityDefaultIcon, capabilityDisplayType } from "./CapabilityDefaultIcon";
 import { ComposerAttachments } from "../pages/chat/AttachmentList";
-import { ChecklistCapsule } from "../pages/chat/ChecklistCapsule";
 import type { AttachmentView } from "../api";
 import type { ModelRow } from "../api";
 import type { PermissionMode } from "../pages/chat/UWorkChatProvider";
 import { contentText, type CapabilityKind, type CapabilityReference, type ContentPart } from "../../../shared/chat-capabilities";
-import type { ChecklistItem } from "../../../shared/chat-checklist";
 import "./chat-composer.css";
 
 export type ComposerSpace = ModelPolicySpace;
@@ -61,8 +59,6 @@ export interface ChatComposerProps {
   loading?: boolean;
   policySpace?: ComposerSpace;
   onManageModels?: () => void;
-  /** 会话级执行清单（发送框上方进度胶囊；无清单不渲染）。 */
-  checklist?: ChecklistItem[];
 }
 
 function toSlots(parts: ContentPart[], refs: Map<string, CapabilityReference>): SlotConfigType[] {
@@ -109,7 +105,7 @@ export function ChatComposer(props: ChatComposerProps) {
     attachments = [], onAttachmentPick, onAttachmentRemove,
     permissionMode, onPermissionModeChange,
     modelSwitching = false, catalogUnavailable = false, loading = false,
-    policySpace, onManageModels, checklist = [] } = props;
+    policySpace, onManageModels } = props;
   const composing = useRef(false);
   const savedRange = useRef<Range | null>(null);
   const shellRef = useRef<HTMLDivElement | null>(null);
@@ -250,7 +246,6 @@ export function ChatComposer(props: ChatComposerProps) {
 
   return (
     <div className="uw-chat-composer" data-chat-composer data-chat-dropzone>
-      <ChecklistCapsule items={checklist} />
       <div className="uw-composer-shell" ref={shellRef} data-cap-layer={layer === null ? "closed" : "open"}
         onCompositionStart={() => { composing.current = true; }}
         onCompositionEnd={() => { composing.current = false; updateLayer(); }}>

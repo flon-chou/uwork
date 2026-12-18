@@ -47,13 +47,20 @@ export interface SubAgentCardFacts {
 
 export interface SubAgentMemberStream {
   chat: ChatStreamState;
+  /** 历史种子已落地（仅历史展示证据，其 lifecycle 不冒充实时状态）。 */
   seeded: boolean;
   unavailable: boolean;
+  /** 实时 lifecycle 证据（仅实时信封产生；历史种子不写入）。 */
+  liveLifecycle: string | null;
+  /** 实时 lifecycle 证据到达序（与团队快照观测序比较新近性）。 */
+  liveSeq: number | null;
 }
 
 export interface SubAgentStoreState {
   leaderSessionId: string | null;
   team: SubAgentTeamView | null;
+  /** 团队详情快照的观测序；与成员流实时证据按新近性比较（新者胜出）。 */
+  teamObservedSeq: number | null;
   meta: Record<string, SubAgentMeta>;
   cards: Record<string, SubAgentCardMeta>;
   activeGeneration: number | null;
@@ -245,21 +252,7 @@ export function memberLifecycleOf(messages: MessageInfo<ChatMessage>[]): string 
   return null;
 }
 
-/** 成员状态派生：工具终态 + 成员流 lifecycle + 团队详情成员官方状态；无信号不伪造。 */
-export function subAgentStatusOf(input: {
-  toolState?: string;
-  memberStatus?: string;
-  messages?: MessageInfo<ChatMessage>[];
-  settled?: boolean;
-}): SubAgentStatus {
-  const toolState = input.toolState ?? "";
-  if (toolState === "error") return { label: "失败", tone: "error" };
-  if (toolState === "denied") return { label: "已拒绝", tone: "error" };
-  if (toolState === "interrupted") return { label: "已中断", tone: "muted" };
-  const status = input.memberStatus ?? "";
-  if (status === "awaiting_permission") return { label: "等待确认", tone: "warning" };
-  if (status === "awaiting_external_result") return { label: "等待回答", tone: "warning" };
-  const lifecycle = input.messages !== undefined ? memberLifecycleOf(input.messages) : null;
+function statusFromLifecycle(lifecycle: string): SubAgentStatus | null {
   if (lifecycle === "running" || lifecycle === "draft" || lifecycle === "waiting_admission") {
     return { label: "运行中", tone: "running" };
   }
@@ -269,8 +262,70 @@ export function subAgentStatusOf(input: {
   if (lifecycle === "error" || lifecycle === "admission_rejected") return { label: "已失败", tone: "error" };
   if (lifecycle === "interrupted") return { label: "已中断", tone: "muted" };
   if (lifecycle === "stopped" || lifecycle === "expired") return { label: "已停止", tone: "muted" };
+  return null;
+}
+
+function statusFromMemberStatus(status: string): SubAgentStatus | null {
+  if (status === "awaiting_permission") return { label: "等待确认", tone: "warning" };
+  if (status === "awaiting_external_result") return { label: "等待回答", tone: "warning" };
   if (status === "running") return { label: "运行中", tone: "running" };
   if (status === "idle") return { label: "空闲", tone: "muted" };
+  return null;
+}
+
+/** 成员状态派生：工具终态优先，其后按证据新近性取团队快照与成员流实时 lifecycle 的最新者；
+ *  历史种子 lifecycle 仅作最旧兜底，不冒充实时状态；无信号不伪造。 */
+export function subAgentStatusOf(input: {
+  toolState?: string;
+  memberStatus?: string;
+  messages?: MessageInfo<ChatMessage>[];
+  /** 历史种子标记：种子 lifecycle 仅历史展示证据。 */
+  seeded?: boolean;
+  /** 实时 lifecycle 证据（实时信封产生）；与 liveSeq 配对。 */
+  liveLifecycle?: string | null;
+  liveSeq?: number | null;
+  /** 团队详情快照观测序。 */
+  teamSeq?: number | null;
+  settled?: boolean;
+}): SubAgentStatus {
+  const toolState = input.toolState ?? "";
+  if (toolState === "error") return { label: "失败", tone: "error" };
+  if (toolState === "denied") return { label: "已拒绝", tone: "error" };
+  if (toolState === "interrupted") return { label: "已中断", tone: "muted" };
+  let liveLifecycle: string | null = null;
+  let liveSeq: number | null = null;
+  let seedLifecycle: string | null = null;
+  if (input.liveLifecycle !== undefined) {
+    liveLifecycle = input.liveLifecycle;
+    liveSeq = input.liveSeq ?? (liveLifecycle !== null ? 1 : null);
+    if (input.seeded === true && input.messages !== undefined) {
+      seedLifecycle = memberLifecycleOf(input.messages);
+    }
+  } else if (input.seeded === true) {
+    seedLifecycle = input.messages !== undefined ? memberLifecycleOf(input.messages) : null;
+  } else if (input.messages !== undefined) {
+    liveLifecycle = memberLifecycleOf(input.messages);
+    liveSeq = liveLifecycle !== null ? input.liveSeq ?? 1 : null;
+  }
+  const evidence: Array<{ seq: number; status: SubAgentStatus }> = [];
+  if (liveLifecycle !== null && liveSeq !== null) {
+    const status = statusFromLifecycle(liveLifecycle);
+    if (status !== null) evidence.push({ seq: liveSeq, status });
+  }
+  const memberStatus = input.memberStatus ?? "";
+  if (memberStatus !== "") {
+    const status = statusFromMemberStatus(memberStatus);
+    if (status !== null) evidence.push({ seq: input.teamSeq ?? 0, status });
+  }
+  if (seedLifecycle !== null) {
+    const status = statusFromLifecycle(seedLifecycle);
+    if (status !== null) evidence.push({ seq: Number.NEGATIVE_INFINITY, status });
+  }
+  let newest: { seq: number; status: SubAgentStatus } | null = null;
+  for (const candidate of evidence) {
+    if (newest === null || candidate.seq > newest.seq) newest = candidate;
+  }
+  if (newest !== null) return newest.status;
   if (toolState === "success") return { label: "已创建", tone: "success" };
   if (input.settled === true) return { label: "结果未确认", tone: "muted" };
   return { label: "创建中", tone: "running" };
@@ -303,7 +358,11 @@ export function subAgentMemberViews(state: SubAgentStoreState): SubAgentMemberVi
     const status = subAgentStatusOf({
       ...(meta !== undefined ? { toolState: meta.toolState } : {}),
       memberStatus: member.status,
+      teamSeq: state.teamObservedSeq,
       messages,
+      seeded: stream?.seeded ?? false,
+      liveLifecycle: stream?.liveLifecycle ?? null,
+      liveSeq: stream?.liveSeq ?? null,
     });
     return {
       agent_id: member.agent_id,

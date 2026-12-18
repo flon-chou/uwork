@@ -24,8 +24,9 @@ import { ChatView } from "./chat/ChatView";
 import { pendingTerminalOf } from "./chat/pendingTerminal";
 import { TerminalNoticeBar } from "./chat/TerminalNoticeBar";
 import { EditGateContext } from "./chat/blocks/Blocks";
-import { PermissionCard } from "./chat/PermissionCard";
-import type { PermissionDecision } from "./chat/PermissionCard";
+import { PermissionCard, permissionTargetKey, permissionTargetOf } from "./chat/PermissionCard";
+import type { PermissionCardEntry, PermissionCardTarget, PermissionDecision } from "./chat/PermissionCard";
+import { ChecklistCapsule } from "./chat/ChecklistCapsule";
 import { normalizeRoundSummary, useRoundPolling } from "./chat/useRoundPolling";
 import {
   chatBodyClassOf,
@@ -85,6 +86,14 @@ function mergeAttachments(prev: AttachmentView[], incoming: AttachmentView[]): A
 interface DraftContext {
   spaceId?: string;
   modelId?: string;
+}
+
+/** 等待名额的决定保存：完整卡片身份＋发起会话/代际（切会话或终态后迟到结果与重试作废）。 */
+interface AdmissionRetry {
+  target: PermissionCardTarget;
+  decisions: PermissionDecision[];
+  sessionId: string;
+  epoch: number;
 }
 
 const ACTIVE_RUN_STATES = new Set(["running", "awaiting_permission", "awaiting_external_result", "waiting_admission"]);
@@ -227,13 +236,11 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   const sentRef = useRef<{ key: string; cmid: string; parts: ContentPart[]; attachments: AttachmentView[] } | null>(null);
   /** 编辑重发受理中（横幅「正在恢复编辑」立即可见；请求期间不乐观截断）。 */
   const [editBusy, setEditBusy] = useState(false);
-  const [savedDecisions, setSavedDecisions] = useState<{
-    replyId: string; decisions: PermissionDecision[];
-    worker?: { session_id: string; agent_id: string };
-  } | null>(null);
-  /** 本轮已成功提交的 permission_request_id（按 replyId 记录；B 修：「已派发」按请求派生，
-   * 替代布尔 resumeDispatched——新到达的请求 ID 天然不在集合内，卡片立即可交互）。 */
+  const [admissionRetries, setAdmissionRetries] = useState<Record<string, AdmissionRetry>>({});
+  const [retryingAdmission, setRetryingAdmission] = useState<ReadonlySet<string>>(new Set());
   const [submittedByReply, setSubmittedByReply] = useState<Record<string, string[]>>({});
+  /** 焦点代际：切会话递增；await 后的写入/提示/刷新必须仍属同代际。 */
+  const focusEpochRef = useRef(0);
   const [attachments, setAttachments] = useState<AttachmentView[]>(() => {
     const acc = authStore.get()?.accountId ?? null;
     return (acc !== null ? draftMemory.get(`account:${acc}`)?.attachments : undefined) ?? [];
@@ -557,20 +564,38 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     ));
   }, [latestAssistant, visibleReplyId, submittedRequestIds]);
 
-  // 子 Agent 权限卡：独立待决集合（不写入 Leader 消息过程区）；决定经 worker 身份回投、清除事件移卡
+  // 子 Agent 权限卡：独立待决集合（不写入 Leader 消息过程区）；决定经 worker 身份回投、清除事件移卡。
+  // 已提交键与准入重试键按完整卡片身份区分（worker session/agent + reply + permission_request_id）。
   const [submittedSubagentPermissions, setSubmittedSubagentPermissions] = useState<ReadonlySet<string>>(new Set());
-  const visibleSubagentPermissions = useMemo(() => chat.subagentHitl.permissions
+  const visibleSubagentPermissionEntries = useMemo<PermissionCardEntry[]>(() => chat.subagentHitl.permissions
     .filter((entry) => {
       const block = entry.block;
       const active = block.state === "pending" || block.state === "submitting" || block.state === "denied";
-      return active && !submittedSubagentPermissions.has(`${entry.reply_id}:${block.permission_request_id}`);
+      if (!active) return false;
+      const key = permissionTargetKey(permissionTargetOf({ replyId: entry.reply_id, block }));
+      return !submittedSubagentPermissions.has(key);
     })
-    .map((entry) => entry.block), [chat.subagentHitl.permissions, submittedSubagentPermissions]);
-  const visiblePermissionBlocks = useMemo(
-    () => [...visibleMainPermissions, ...visibleSubagentPermissions],
-    [visibleMainPermissions, visibleSubagentPermissions],
-  );
+    .map((entry) => ({ replyId: entry.reply_id, block: entry.block })),
+  [chat.subagentHitl.permissions, submittedSubagentPermissions]);
+  const visiblePermissionEntries = useMemo<PermissionCardEntry[]>(() => [
+    ...(visibleReplyId === null
+      ? []
+      : visibleMainPermissions.map((block) => ({ replyId: visibleReplyId, block }))),
+    ...visibleSubagentPermissionEntries,
+  ], [visibleMainPermissions, visibleSubagentPermissionEntries, visibleReplyId]);
   const hasMainPermissionCards = visibleMainPermissions.length > 0;
+  const waitingAdmissionKeys = useMemo<ReadonlySet<string>>(() => new Set(
+    Object.entries(admissionRetries)
+      .filter(([, entry]) => entry.target.worker !== undefined)
+      .map(([key]) => key),
+  ), [admissionRetries]);
+  const mainAdmissionKey = useMemo(() => {
+    if (visibleReplyId === null) return null;
+    for (const [key, entry] of Object.entries(admissionRetries)) {
+      if (entry.target.worker === undefined && entry.target.replyId === visibleReplyId) return key;
+    }
+    return null;
+  }, [admissionRetries, visibleReplyId]);
 
   const [askSubmitting, setAskSubmitting] = useState(false);
   const [submittedAskByReply, setSubmittedAskByReply] = useState<Record<string, string[]>>({});
@@ -620,11 +645,15 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     return groups;
   }, [chat.subagentHitl.asks, submittedSubagentAsks]);
 
-  // 切会话清空子 Agent 卡片的本地提交/在途标记（待决卡本身随流状态清空并由官方重放）
+  // 切会话清空子 Agent 卡片的本地提交/在途标记并递增焦点代际：在途结果不得写入新会话
   useEffect(() => {
+    focusEpochRef.current += 1;
     setSubmittedSubagentPermissions(new Set());
     setSubmittedSubagentAsks(new Set());
     setSubagentAskSubmitting({});
+    setAskSubmitting(false);
+    setAdmissionRetries({});
+    setRetryingAdmission(new Set());
   }, [sessionId]);
 
   /** 凭证失效的重登入口：先本地登出清态再回登录页（不做静默刷新重试链，轮换由主进程单一事务保证）。 */
@@ -737,6 +766,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     answers: Array<{ question: string; selected: string[]; other: string | null }>;
   }>): Promise<void> => {
     if (sessionId === null || agentId === null || visibleReplyId === null || askSubmitting) return;
+    const epoch = focusEpochRef.current;
     const replyId = visibleReplyId;
     setAskSubmitting(true);
     let outcome: AnswerOutcome;
@@ -747,6 +777,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     } catch {
       outcome = { kind: "http_error", status: 0 };
     }
+    if (focusEpochRef.current !== epoch) return;
     setAskSubmitting(false);
     if (outcome.kind === "delivered") {
       setSubmittedAskByReply((prev) => ({
@@ -766,6 +797,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   }>): Promise<void> => {
     if (group.source.session_id === "" || group.source.agent_id === "" || group.replyId === ""
         || subagentAskSubmitting[group.key] === true) return;
+    const epoch = focusEpochRef.current;
     setSubagentAskSubmitting((prev) => ({ ...prev, [group.key]: true }));
     let outcome: AnswerOutcome;
     try {
@@ -778,6 +810,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     } catch {
       outcome = { kind: "http_error", status: 0 };
     }
+    if (focusEpochRef.current !== epoch) return;
     setSubagentAskSubmitting((prev) => {
       const next = { ...prev };
       delete next[group.key];
@@ -794,10 +827,11 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     reportAnswerOutcome(outcome);
   };
 
-  // 终态/会话切换收口：清 savedDecisions 与已提交集合（B 修；卸载随组件状态消亡）
+  // 终态/会话切换收口：清准入重试与主会话已提交集合（B 修；卸载随组件状态消亡）
   useEffect(() => {
     if (sessionId === null || isTerminalLifecycle(latestLifecycle)) {
-      setSavedDecisions(null);
+      setAdmissionRetries({});
+      setRetryingAdmission(new Set());
       setSubmittedByReply({});
       setSubmittedAskByReply({});
     }
@@ -1164,26 +1198,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     else maybeLoadEarlier(); // 前插后仍在顶部则续读下一页（topGap 自增长，链式自终止）
   }, [chat.messages]);
 
-  /** 决定集 → 对应权限块的 permission_request_id（决定只含 tool_call_id/request_digest/
-   * confirmed 与可选规则，按 tool_call_id 回查同 reply 的权限块；含子 Agent 待决卡）。 */
-  const requestIdsOfDecisions = (replyId: string, decisions: PermissionDecision[]): string[] => {
-    const toolCallIds = new Set(decisions.map((decision) => decision.tool_call_id));
-    const ids = new Set<string>();
-    for (const info of chat.messages) {
-      if (info.message.reply_id !== replyId) continue;
-      for (const block of info.message.blocks) {
-        if (block.type === "permission" && toolCallIds.has(block.tool_call_id)) {
-          ids.add(block.permission_request_id);
-        }
-      }
-    }
-    for (const entry of chat.subagentHitl.permissions) {
-      if (entry.reply_id === replyId && toolCallIds.has(entry.block.tool_call_id)) {
-        ids.add(entry.block.permission_request_id);
-      }
-    }
-    return [...ids];
-  };
   const markSubmitted = (replyId: string, requestIds: string[]): void => {
     if (replyId === "" || requestIds.length === 0) return;
     setSubmittedByReply((prev) => {
@@ -1191,18 +1205,15 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       return { ...prev, [replyId]: [...merged] };
     });
   };
-  const markSubagentSubmitted = (replyId: string, requestIds: string[]): void => {
-    if (replyId === "" || requestIds.length === 0) return;
-    setSubmittedSubagentPermissions((prev) => new Set([
-      ...prev,
-      ...requestIds.map((requestId) => `${replyId}:${requestId}`),
-    ]));
+  const markSubagentSubmitted = (keys: string[]): void => {
+    if (keys.length === 0) return;
+    setSubmittedSubagentPermissions((prev) => new Set([...prev, ...keys]));
   };
-  const unmarkSubagentSubmitted = (replyId: string, requestIds: string[]): void => {
-    if (replyId === "" || requestIds.length === 0) return;
+  const unmarkSubagentSubmitted = (keys: string[]): void => {
+    if (keys.length === 0) return;
     setSubmittedSubagentPermissions((prev) => {
       const next = new Set(prev);
-      for (const requestId of requestIds) next.delete(`${replyId}:${requestId}`);
+      for (const key of keys) next.delete(key);
       return next;
     });
   };
@@ -1238,22 +1249,19 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
 
   // C-1：内核 resume 恒 HTTP 200，按 body.status 体态分支；失败只回退本次决定的请求
   // 与工具块（复审 P2-2 口径延续到体态层），不滞留「已派发」也不复活此前已受理的卡。
-  const submitDecisions = async (decisions: PermissionDecision[]): Promise<void> => {
-    if (sessionId === null || agentId === null) return;
-    const first = decisions[0];
-    const subagentEntry = first === undefined
-      ? undefined
-      : chat.subagentHitl.permissions.find((entry) => (
-        entry.block.tool_call_id === first.tool_call_id
-        && entry.block.request_digest === first.request_digest
-        && entry.block.source_subagent !== undefined
-      ));
-    const source = subagentEntry?.block.source_subagent;
-    const isSubagent = subagentEntry !== undefined && source !== undefined;
-    const replyId = isSubagent ? subagentEntry.reply_id : visibleReplyId;
+  // 路由按被点卡片完整身份（worker session/agent、reply、permission_request_id），切会话后迟到结果作废。
+  const submitDecisions = async (
+    decisions: PermissionDecision[], target: PermissionCardTarget,
+  ): Promise<void> => {
+    if (sessionId === null || agentId === null || target.permissionRequestId === "") return;
+    const epoch = focusEpochRef.current;
+    const worker = target.worker;
+    const isSubagent = worker !== undefined;
+    const replyId = target.replyId !== "" ? target.replyId : visibleReplyId;
     if (replyId === null) return;
-    const targetSessionId = isSubagent ? source.session_id : sessionId;
-    const targetAgentId = isSubagent ? source.agent_id : agentId;
+    const key = permissionTargetKey(target);
+    const targetSessionId = worker !== undefined ? worker.session_id : sessionId;
+    const targetAgentId = worker !== undefined ? worker.agent_id : agentId;
     let outcome: ResumeOutcome;
     try {
       outcome = resumeOutcomeOf(await chat.resume({
@@ -1262,25 +1270,27 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     } catch {
       outcome = { kind: "http_error", status: 0 };
     }
-    const requestIds = requestIdsOfDecisions(replyId, decisions);
+    if (focusEpochRef.current !== epoch) return; // 切会话后的迟到结果不写入新会话
     if (outcome.kind === "accepted") {
-      if (isSubagent) markSubagentSubmitted(replyId, requestIds);
-      else markSubmitted(replyId, requestIds);
+      if (isSubagent) markSubagentSubmitted([key]);
+      else markSubmitted(replyId, [target.permissionRequestId]);
       return;
     }
     if (outcome.kind === "waiting_admission") {
-      if (isSubagent) markSubagentSubmitted(replyId, requestIds);
-      else markSubmitted(replyId, requestIds);
-      setSavedDecisions({
-        replyId, decisions,
-        ...(isSubagent ? { worker: { session_id: source.session_id, agent_id: source.agent_id } } : {}),
-      }); // 准入重试复用同一组决定
+      const saved: AdmissionRetry = { target, decisions, sessionId, epoch };
+      if (isSubagent) {
+        // worker 卡保留按该请求的重试入口（复用同一组决定），不隐藏卡
+        setAdmissionRetries((prev) => ({ ...prev, [key]: saved }));
+      } else {
+        markSubmitted(replyId, [target.permissionRequestId]);
+        setAdmissionRetries((prev) => ({ ...prev, [key]: saved }));
+      }
       return;
     }
     if (isSubagent) {
-      unmarkSubagentSubmitted(replyId, requestIds);
+      unmarkSubagentSubmitted([key]);
     } else {
-      unmarkSubmitted(replyId, requestIds);
+      unmarkSubmitted(replyId, [target.permissionRequestId]);
       revertSubmittedToPending(replyId, decisions.map((decision) => decision.tool_call_id));
     }
     reportResumeFailure(outcome, {
@@ -1289,39 +1299,66 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     });
   };
 
-  const retryAdmission = () => {
-    if (savedDecisions === null || sessionId === null || agentId === null) return;
-    const { replyId, decisions, worker } = savedDecisions;
-    void (async () => {
-      let outcome: ResumeOutcome;
-      try {
-        outcome = resumeOutcomeOf(await chat.resume({
-          session_id: worker !== undefined ? worker.session_id : sessionId,
-          agent_id: worker !== undefined ? worker.agent_id : agentId,
-          reply_id: replyId, decisions,
-        }));
-      } catch {
-        outcome = { kind: "http_error", status: 0 };
-      }
-      const requestIds = requestIdsOfDecisions(replyId, decisions);
-      if (outcome.kind === "accepted" || outcome.kind === "waiting_admission") {
-        // waiting_admission 保持 savedDecisions，准入恢复后可再重试
-        if (worker !== undefined) markSubagentSubmitted(replyId, requestIds);
-        else markSubmitted(replyId, requestIds);
-        return;
-      }
-      // 重试失败只回退本次决定的请求，与 submitDecisions 失败路径对齐（复审 P2-2）
-      if (worker !== undefined) {
-        unmarkSubagentSubmitted(replyId, requestIds);
-      } else {
-        unmarkSubmitted(replyId, requestIds);
-        revertSubmittedToPending(replyId, decisions.map((decision) => decision.tool_call_id));
-      }
-      reportResumeFailure(outcome, {
-        conflictText: "权限请求已变化，正在刷新确认信息",
-        fallbackText: "准入重试失败，请稍后重试或打断本轮",
+  const retryAdmission = async (key: string): Promise<void> => {
+    const saved = admissionRetries[key];
+    if (saved === undefined || sessionId === null || agentId === null) return;
+    if (saved.sessionId !== sessionId || saved.epoch !== focusEpochRef.current) return;
+    if (retryingAdmission.has(key)) return;
+    const epoch = focusEpochRef.current;
+    const worker = saved.target.worker;
+    setRetryingAdmission((prev) => new Set(prev).add(key));
+    let outcome: ResumeOutcome;
+    try {
+      outcome = resumeOutcomeOf(await chat.resume({
+        session_id: worker !== undefined ? worker.session_id : sessionId,
+        agent_id: worker !== undefined ? worker.agent_id : agentId,
+        reply_id: saved.target.replyId, decisions: saved.decisions,
+      }));
+    } catch {
+      outcome = { kind: "http_error", status: 0 };
+    }
+    if (focusEpochRef.current !== epoch) return;
+    if (outcome.kind === "accepted") {
+      setAdmissionRetries((prev) => {
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
       });
-    })();
+      if (worker !== undefined) markSubagentSubmitted([key]);
+      else markSubmitted(saved.target.replyId, [saved.target.permissionRequestId]);
+    }
+    if (outcome.kind === "accepted" || outcome.kind === "waiting_admission") {
+      // waiting_admission 保持保存决定，准入恢复后可再重试
+      setRetryingAdmission((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+      return;
+    }
+    // 重试失败只回退本次决定，与 submitDecisions 失败路径对齐（复审 P2-2）
+    setAdmissionRetries((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    setRetryingAdmission((prev) => {
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
+    if (worker !== undefined) {
+      unmarkSubagentSubmitted([key]);
+    } else {
+      unmarkSubmitted(saved.target.replyId, [saved.target.permissionRequestId]);
+      revertSubmittedToPending(saved.target.replyId, saved.decisions.map((decision) => decision.tool_call_id));
+    }
+    reportResumeFailure(outcome, {
+      conflictText: "权限请求已变化，正在刷新确认信息",
+      fallbackText: "准入重试失败，请稍后重试或打断本轮",
+    });
   };
 
   // 重新编辑：目标正文/能力引用/附件载入输入区进入编辑模式＋覆盖提示；取消恢复旧视图与原选中附件，不调后端（§9.1）
@@ -1461,7 +1498,10 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
         && chat.sendStage !== null ? { pendingStage: chat.sendStage } : {}),
       ...(round !== undefined
         ? {
-            workedMs: round.worked_ms,
+            ...(round.terminal_at !== null || round.run_state === "terminal"
+              || round.run_state === "admission_rejected"
+              ? { workedMs: round.worked_ms }
+              : {}),
             terminalAt: round.terminal_at,
           }
         : {}),
@@ -1557,7 +1597,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       permissionMode={permissionMode}
       onPermissionModeChange={(next) => void changePermissionMode(next)}
       policySpace={selectedSpace} onManageModels={() => setModelManageOpen(true)}
-      checklist={chat.checklist}
     />
   );
   const noticeBarNode = (() => {
@@ -1641,8 +1680,12 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
               {statusIcon.icon}
             </span>
           )}
-          {waitingAdmission && savedDecisions !== null && (
-            <Button size="small" onClick={retryAdmission}>重试</Button>
+          {waitingAdmission && mainAdmissionKey !== null && (
+            <Button size="small"
+              disabled={mainAdmissionKey !== null && retryingAdmission.has(mainAdmissionKey)}
+              onClick={() => { if (mainAdmissionKey !== null) void retryAdmission(mainAdmissionKey); }}>
+              重试
+            </Button>
           )}
 <Button
             size="small" type="text"
@@ -1671,7 +1714,10 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
                   </p>
                   <h1 className="uw-chat-empty-title">今天还有什么想推进的?</h1>
                 </div>
-                <div className="uw-chat-empty-composer">{askSlotNode ?? composerNode}</div>
+                <div className="uw-chat-empty-composer">
+                  <ChecklistCapsule items={chat.checklist} />
+                  {askSlotNode ?? composerNode}
+                </div>
                 <div className="uw-chat-empty-prompts">{promptsNode}</div>
               </div>
             </div>
@@ -1695,12 +1741,15 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
             </EditGateContext.Provider>
           )}
         </div>
-        {visiblePermissionBlocks.length > 0 && (
+        {visiblePermissionEntries.length > 0 && (
           <div className="uw-chat-hitl-slot">
             <PermissionCard
-              blocks={visiblePermissionBlocks}
-              onSubmit={(decisions) => submitDecisions(decisions)}
+              entries={visiblePermissionEntries}
+              onSubmit={(decisions, target) => submitDecisions(decisions, target)}
               onInterrupt={hasMainPermissionCards ? () => void chat.stop() : undefined}
+              waitingAdmission={waitingAdmissionKeys}
+              retryingAdmission={retryingAdmission}
+              onRetryAdmission={(target) => { void retryAdmission(permissionTargetKey(target)); }}
             />
           </div>
         )}
@@ -1715,6 +1764,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
           </div>
         )}
         {!emptyLayout && noticeBarNode}
+        {!emptyLayout && <ChecklistCapsule items={chat.checklist} />}
         {!emptyLayout && (askSlotNode ?? composerNode)}
         </div>
         {monitorOpen && !emptyLayout && (

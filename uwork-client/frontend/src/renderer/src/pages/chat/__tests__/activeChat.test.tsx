@@ -297,6 +297,38 @@ describe("useActiveChat 单活动槽", () => {
     expect(chat().transport).toBe("connected");
   });
 
+  it("重连新 relay 代际先清空待决子 Agent 卡，再按官方重放补齐仍挂起项", async () => {
+    vi.useFakeTimers();
+    const harness = installBridge();
+    harness.chat.snapshot.mockResolvedValue(SESSION_SNAPSHOT);
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-1" });
+    mountChat();
+    await act(async () => { await chat().switchTo("sess-2", "agent-2"); });
+    const permissionEvent: StreamEnvelope["event"] = {
+      type: "CUSTOM:chat_permission_request", reply_id: "r-worker",
+      tool_call_id: "w-tc", permission_request_id: "w-pr", title: "写入文件",
+      summary: "写入文件（已脱敏）", risk: "写入本地文件", scope: "当前会话工作区",
+      request_digest: "w-digest", state: "pending",
+      subagent: { session_id: "s-worker", agent_id: "a-worker", agent_name: "汇总员" },
+    };
+    act(() => { harness.emit(envelope("sess-2", "st-1", 1, permissionEvent)); });
+    expect(chat().subagentHitl.permissions).toHaveLength(1);
+
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-2" });
+    act(() => {
+      harness.emit(envelope("sess-2", "st-1", 2, { type: "TRANSPORT_ERROR", message: "连接中断" }));
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(chat().transport).toBe("connected");
+    expect(harness.chat.attachReady).toHaveBeenLastCalledWith("st-2");
+    // 新代际无官方重放：已解决的旧待决卡不得滞留
+    expect(chat().subagentHitl.permissions).toHaveLength(0);
+    expect(chat().subagentHitl.asks).toHaveLength(0);
+    // 官方重放仍挂起投影：新代际接收后重新出现
+    act(() => { harness.emit(envelope("sess-2", "st-2", 1, permissionEvent)); });
+    expect(chat().subagentHitl.permissions).toHaveLength(1);
+  });
+
   it("TRANSPORT_ERROR 按 1s/2s 退避重连：失败续退避，snapshot 对账后新 stream_id 挂流", async () => {
     vi.useFakeTimers();
     const harness = installBridge();

@@ -5,7 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from uwork_kernel.platform.db import init_databases
-from uwork_kernel.turn.facts import latest_started_at, record_terminal_fact
+from uwork_kernel.turn.facts import (
+    latest_started_at_by_session,
+    record_terminal_fact,
+    sessions_with_active_round,
+)
 from uwork_kernel.turn.store import PendingReplyStore
 
 
@@ -59,14 +63,22 @@ def test_terminal_fact_is_idempotent(tmp_path: Path) -> None:
     assert record.run_state == "running"
 
 
-def test_latest_started_at_reports_session_round_time(tmp_path: Path) -> None:
-    """最近开轮时刻：有轮取该会话最近值，无轮返回 None。"""
+def test_round_facts_aggregate_by_session(tmp_path: Path) -> None:
+    """聚合查询：各会话最近开轮时刻与进行中轮会话集合。"""
     db_path = _db(tmp_path)
     store = PendingReplyStore(db_path)
-    assert latest_started_at(db_path, "session-1") is None
+
+    assert latest_started_at_by_session(db_path) == {}
+    assert sessions_with_active_round(db_path) == set()
 
     store.upsert_started("reply-1", "session-1", billable=False, batch_state="no")
+    store.upsert_started("reply-2", "session-1", billable=False, batch_state="no")
+    store.upsert_started("reply-3", "session-2", billable=False, batch_state="no")
 
-    started = latest_started_at(db_path, "session-1")
-    assert started is not None
-    assert latest_started_at(db_path, "session-2") is None
+    latest = latest_started_at_by_session(db_path)
+    assert set(latest) == {"session-1", "session-2"}
+    assert latest["session-2"] >= latest["session-1"]
+    assert sessions_with_active_round(db_path) == {"session-1", "session-2"}
+
+    store.transition("reply-3", run_state="terminal", close_finished_reason="completed")
+    assert sessions_with_active_round(db_path) == {"session-1"}

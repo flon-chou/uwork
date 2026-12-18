@@ -18,7 +18,6 @@ from typing import Any
 
 from uwork_kernel.dispatch.reconcile import DispatchReconciler
 from uwork_kernel.session.live_status import SessionFacts, load_facts, status_fields
-from uwork_kernel.session.store import ChatStore
 from uwork_kernel.session.team import is_non_leader_session
 from uwork_kernel.session.title import (
     SessionTitleStore,
@@ -59,7 +58,6 @@ class SessionStatusHub:
         self._interval = interval
         self._titles = SessionTitleStore(db_path)
         # 失活受理对账（§8.17.7）：投影前收敛悬空受理，避免长期占用「发送中」
-        self._dispatch_store = ChatStore(db_path)
         self._reconciler = DispatchReconciler(
             account_id=account_id, db_path=db_path, official=official)
         self._revisions: dict[str, int] = {}
@@ -76,6 +74,8 @@ class SessionStatusHub:
         """原子返回首帧快照与增量队列（快照先于任何新事件）。"""
         queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
         self._subscribers.add(queue)
+        # 失活受理对账在状态通道锁外执行（官方读有独立上限）：首帧快照不因对账变慢
+        await self._reconcile_stale_dispatches()
         snapshot = await self.snapshot()
         if self._task is None or self._task.done():
             self._task = asyncio.create_task(self._loop())
@@ -126,18 +126,17 @@ class SessionStatusHub:
             if not self._subscribers:
                 return
             try:
+                # 对账在锁外：状态投影只取本地事实，官方读不进状态通道锁
+                await self._reconcile_stale_dispatches()
                 await self.refresh()
             except Exception:  # 单轮失败不终止长驻通道
                 logger.warning("会话状态扫描失败", exc_info=True)
 
     async def _reconcile_stale_dispatches(self) -> None:
         """失活受理对账（§8.17.7）：受理悬空且官方已给终态证据时收敛派发。"""
-        candidates = self._dispatch_store.list_accepted(self._account)
-        if candidates:
-            await self._reconciler.reconcile_candidates(candidates)
+        await self._reconciler.reconcile_candidates()
 
     async def _collect(self) -> list[dict[str, Any]]:
-        await self._reconcile_stale_dispatches()
         archived = {
             str(row["session_id"]) for row in self._spaces.list_archived_sessions()
         }

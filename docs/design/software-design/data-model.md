@@ -1150,13 +1150,13 @@ CREATE TABLE business_chat_dispatch (     -- 发送/编辑重发幂等与草稿�
   agent_id TEXT,
   bind_status INTEGER,                    -- 空间绑定进度（§8.3）；空间解析/默认空间/设备身份已前置到会话创建之前，剩余 session_id 回填按确定性 workspace_id 幂等补齐（2026-12 会话运行时整改）
   queue_item_id TEXT,                     -- 官方 /chat/ queued 受理标识
-  error_code TEXT,                        -- 失败/未知原因码；孤儿受理读取路径置 CHAT_DISPATCH_ORPHANED 并配套 status='failed'（§8.17.7）
+  error_code TEXT,                        -- 失败/未知原因码；失活受理对账置 CHAT_DISPATCH_ORPHANED／CHAT_DISPATCH_SETUP_FAILED 并配套 status='failed'（§8.17.7）
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE INDEX ix_chat_dispatch_owner ON business_chat_dispatch (account_id, owner_type, owner_id, status, created_at);
 -- 同 ID 同摘要幂等返回既有状态、异摘要拒绝（CHAT_DISPATCH_CONFLICT）；accepted 历史行不阻止新发送；
 -- 仅 dispatching/unknown 的 edit_resend 阻止会话删除；unknown 只显式 reconcile（§8.14），不自动重发；
--- failed 为终态（孤儿受理读取路径落值），不阻塞新发送；派发不承载轮次 ID（2026-12 会话运行时整改）。
+-- failed 为终态（失活受理对账落值：状态扫描＋读取路径），不阻塞新发送；派发不承载轮次 ID（2026-12 会话运行时整改）。
 
 CREATE TABLE business_pending_reply (     -- 产品执行轮：官方 reply_id 贯穿执行/HITL/计费/审计；interrupt 同样使用 run_state
   reply_id TEXT PRIMARY KEY,

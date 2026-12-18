@@ -133,11 +133,11 @@ def test_scan_settles_stale_dispatch_into_failed_phase(
         {"id": "reply-setup", "role": "assistant", "finished_reason": "error", "metadata": {}},
     ]
 
-    items = asyncio.run(hub.snapshot())
+    snapshot, _queue = asyncio.run(hub.subscribe())
 
-    assert items[0]["phase"] == "failed"
-    assert items[0]["last_terminal_state"] == "failed"
-    assert items[0]["unread_position"] == "reply-setup"
+    assert snapshot[0]["phase"] == "failed"
+    assert snapshot[0]["last_terminal_state"] == "failed"
+    assert snapshot[0]["unread_position"] == "reply-setup"
     settled = store.get(cmid)
     assert settled is not None
     assert settled.status == "failed"

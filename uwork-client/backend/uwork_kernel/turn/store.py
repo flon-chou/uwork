@@ -26,7 +26,7 @@ from typing import Any, Final
 from uwork_kernel.platform import lifecycle
 from uwork_kernel.platform.db import tx_db
 
-_PENDING_COLUMNS = (
+PENDING_COLUMNS = (
     "reply_id, session_id, space_id, model_id, billable, batch_state,"
     " admission_status, rejection_code, run_state, stop_reason, expires_at,"
     " local_version, close_intent, close_finished_reason, started_at,"
@@ -133,7 +133,7 @@ class PendingReplyStore:
         with tx_db(self._db_path) as conn:
             # 归属进程随行落库（pid＋启动墙钟，§11.8 恢复扫描跨进程防护）
             conn.execute(
-                "INSERT INTO business_pending_reply (" + _PENDING_COLUMNS + ") VALUES"
+                "INSERT INTO business_pending_reply (" + PENDING_COLUMNS + ") VALUES"
                 " (?, ?, ?, ?, ?, ?, ?, NULL, 'running', NULL, ?, 1, NULL, NULL, ?,"
                 " NULL, NULL, 0, NULL, NULL, ?, ?) ON CONFLICT(reply_id) DO NOTHING",
                 (
@@ -192,7 +192,7 @@ class PendingReplyStore:
             return []
         with tx_db(self._db_path) as conn:
             rows = conn.execute(
-                "SELECT " + _PENDING_COLUMNS + " FROM business_pending_reply"
+                "SELECT " + PENDING_COLUMNS + " FROM business_pending_reply"
                 " WHERE session_id=? AND reply_id IN (" + ",".join("?" for _ in reply_ids)
                 + ") ORDER BY started_at, reply_id", (session_id, *reply_ids),
             ).fetchall()
@@ -202,7 +202,7 @@ class PendingReplyStore:
         """该会话最近一轮（含终态）：快照 latest_round 的唯一取数口。"""
         with tx_db(self._db_path) as conn:
             row = conn.execute(
-                "SELECT " + _PENDING_COLUMNS + " FROM business_pending_reply"
+                "SELECT " + PENDING_COLUMNS + " FROM business_pending_reply"
                 " WHERE session_id=? ORDER BY started_at DESC, reply_id DESC LIMIT 1",
                 (session_id,),
             ).fetchone()
@@ -253,7 +253,7 @@ class PendingReplyStore:
         """恢复扫描口径：排除 terminal 与 admission_rejected（设计 §11.4）。"""
         with tx_db(self._db_path) as conn:
             rows = conn.execute(
-                "SELECT " + _PENDING_COLUMNS + " FROM business_pending_reply"
+                "SELECT " + PENDING_COLUMNS + " FROM business_pending_reply"
                 " WHERE run_state NOT IN ('terminal','admission_rejected')"
                 " ORDER BY started_at, reply_id"
             ).fetchall()
@@ -362,7 +362,7 @@ class PendingReplyStore:
     @staticmethod
     def _read(conn: sqlite3.Connection, reply_id: str) -> PendingReplyRecord | None:
         row = conn.execute(
-            "SELECT " + _PENDING_COLUMNS + " FROM business_pending_reply"
+            "SELECT " + PENDING_COLUMNS + " FROM business_pending_reply"
             " WHERE reply_id=?",
             (reply_id,),
         ).fetchone()

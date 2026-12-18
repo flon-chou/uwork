@@ -437,7 +437,7 @@
 | C-3 | 失败与告知 | 失败轮保留；气泡内原因＋「重试」「编辑后重发」双入口（不共用幂等键）；发送后 5 秒未开轮显示可见阶段；断线胶囊＋自动重连上限 5 次；后台会话终态应用内轻提示／系统通知去重 | software-design §11.17.6～§11.17.8；client/chat.md US-CLI-83 |
 | C-4 | 错误码 | 新增 `CHAT_STREAM_SUPERSEDED`、`CONNECTOR_DEGRADED`、`CHAT_DISPATCH_ORPHANED`、`CHAT_DISPATCH_SETUP_FAILED`（装配阶段失败：官方已终态、本地未开轮，2026-12-18 登记）、`CHAT_SESSION_TITLE_INVALID`；删除 `CHAT_BIND_FAILED`；`CHAT_SESSION_NAMING_FAILED` 随裁定 13 删除登记（内核不再生成标题，无此失败面）；「调度超时」落到既有 `CHAT_RESULT_UNKNOWN`；`CHAT_DISPATCH_CONFLICT` 不变 | software-design §8.14、§11.17.10 |
 | C-5 | 事件契约 | 新增 `sessions_snapshot`、`session_status`、`session_title_changed`、`session_removed`（内核状态推送）与 `CHAT_STREAM_SUPERSEDED`（主进程→渲染层）；含发出方、载荷、消费方与渲染层处理语义 | software-design §8.17.4/§8.17.6、§11.17.4/§11.17.9 |
-| C-6 | 表与字段 | `business_chat_dispatch` 删 `reply_id`、`status` 增 `failed`（孤儿受理）；`business_space_session` 增 `title_source=temp\|auto\|manual`（标题来源投影，裁定 13 修订：temp=官方名仍占位 / auto=官方命名已落地 / manual=用户改名）；`business_pending_reply` 不新增列（本轮起点游标由快照 `event_cursor` 派生）；本地库删 `user_version` 增量段与四个历史升级函数，schema 只以 `local_schema.sql` 为真源、开发环境清库重建 | software-design §2.7.2、§8.17.1/§8.17.5/§8.17.7 |
+| C-6 | 表与字段 | `business_chat_dispatch` 删 `reply_id`、`status` 增 `failed`（失活受理：状态扫描＋读取路径两触发面）；`business_space_session` 增 `title_source=temp\|auto\|manual`（标题来源投影，裁定 13 修订：temp=官方名仍占位 / auto=官方命名已落地 / manual=用户改名）；`business_pending_reply` 不新增列（本轮起点游标由快照 `event_cursor` 派生）；本地库删 `user_version` 增量段与四个历史升级函数，schema 只以 `local_schema.sql` 为真源、开发环境清库重建 | software-design §2.7.2、§8.17.1/§8.17.5/§8.17.7 |
 | C-7 | 术语 | 新增订阅代际序号、事件游标、断点续订、焦点会话、焦点纪元、未读位置、状态修订号、临时标题、孤儿受理、装配分段计时、连接器降级、布局状态；更新活动流代际定义 | glossary A.2.4 |
 
 ### 5.10 九项真机问题架构基线

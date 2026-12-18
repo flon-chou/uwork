@@ -1025,7 +1025,7 @@ def test_attachment_ids_over_fifty_are_rejected_at_payload_boundary() -> None:
 async def test_orphaned_accepted_dispatch_is_marked_failed_on_read(
     tmp_path: Path,
 ) -> None:
-    """§8.17.7 三条件：无队列项、无未收尾轮、历史无后续助手 → failed。"""
+    """§8.17.7 无痕失活支：无队列项、无未收尾轮、历史无后续助手 → failed。"""
     official = RecordingOfficialClient()
     service = _service(tmp_path, official, RecordingSpaces([200]))
     await service.send(_command(owner_type="session", owner_id="session-1"))
@@ -1060,6 +1060,31 @@ async def test_setup_failed_dispatch_records_terminal_fact_and_fails(
     assert fact.stop_reason == "error"
     assert fact.billable is False
     assert fact.batch_state == "no"
+
+
+async def test_failed_reply_not_adjacent_is_orphan_not_setup_failure(
+    tmp_path: Path,
+) -> None:
+    """§8.17.7 归属证据：失败终态轮不紧邻本受理 → 受理失活（孤儿），不冒认他人轮。"""
+    official = RecordingOfficialClient()
+    service = _service(tmp_path, official, RecordingSpaces([200]))
+    await service.send(_command(owner_type="session", owner_id="session-1"))
+    await service.send(_command(cmid=CMID2, owner_type="session", owner_id="session-1"))
+    # 官方历史：第一条受理无终态轮，其后是第二条受理的失败终态轮
+    official.messages.append(
+        {"id": "reply-late", "role": "assistant", "finished_reason": "error", "metadata": {}}
+    )
+
+    first = await service.read(CMID)
+    second = await service.read(CMID2)
+
+    assert first.status == "failed"
+    assert first.error_code == "CHAT_DISPATCH_ORPHANED"
+    assert second.status == "failed"
+    assert second.error_code == "CHAT_DISPATCH_SETUP_FAILED"
+    fact = PendingReplyStore(tmp_path / "platform.db").get("reply-late")
+    assert fact is not None
+    assert fact.close_finished_reason == "error"
 
 
 async def test_running_session_or_history_evidence_keeps_dispatch_accepted(

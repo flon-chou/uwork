@@ -249,7 +249,7 @@ class ChatStore:
             client_message_id, "unknown", ("dispatching",), extra={"error_code": error_code})
 
     def mark_failed(self, client_message_id: str, error_code: str) -> DispatchRecord:
-        """孤儿受理读取路径：accepted→failed（§8.17.7 三条件同时满足）。"""
+        """失活受理对账：accepted→failed（§8.17.7 判定由对账器给出）。"""
         return self._transition(
             client_message_id, "failed", ("accepted",), extra={"error_code": error_code})
 

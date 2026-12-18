@@ -1,9 +1,9 @@
 """产品执行轮事实补记与查询（设计 §8.17.7）。
 
-business_pending_reply 的轮次状态机在 turn/store；本模块只放两类事实操作：
-失活受理对账需要补记的终态事实（官方已写失败终态轮但内核未开轮），以及会话
-最近开轮时刻查询。补记走免计费口径：不建云端批次认知、不产生财务 close，
-terminal_at 不代填。
+business_pending_reply 的轮次状态机在 turn/store（列清单 PENDING_COLUMNS 为表形状
+唯一真源）；本模块只放事实类操作：失活受理对账需要补记的终态事实（官方已写失败
+终态轮但内核未开轮），以及会话轮次事实的聚合查询（最近开轮时刻、进行中轮会话）。
+补记走免计费口径：不建云端批次认知、不产生财务 close，terminal_at 不代填。
 """
 
 from __future__ import annotations
@@ -11,24 +11,27 @@ from __future__ import annotations
 from pathlib import Path
 
 from uwork_kernel.platform.db import tx_db
-
-_PENDING_COLUMNS = (
-    "reply_id, session_id, space_id, model_id, billable, batch_state,"
-    " admission_status, rejection_code, run_state, stop_reason, expires_at,"
-    " local_version, close_intent, close_finished_reason, started_at,"
-    " committed_at, terminal_at, worked_ms, segment_started_at, monitor_json,"
-    " owner_pid, owner_epoch"
-)
+from uwork_kernel.turn.store import PENDING_COLUMNS
 
 
-def latest_started_at(db_path: Path, session_id: str) -> str | None:
-    """会话最近一次开轮时刻（无轮返回 None）。"""
+def latest_started_at_by_session(db_path: Path) -> dict[str, str]:
+    """各会话最近一次开轮时刻（无轮不在结果中）。"""
     with tx_db(db_path) as conn:
-        row = conn.execute(
-            "SELECT MAX(started_at) FROM business_pending_reply WHERE session_id=?",
-            (session_id,),
-        ).fetchone()
-    return None if row is None or row[0] is None else str(row[0])
+        rows = conn.execute(
+            "SELECT session_id, MAX(started_at) FROM business_pending_reply"
+            " GROUP BY session_id"
+        ).fetchall()
+    return {str(row[0]): str(row[1]) for row in rows if row[1] is not None}
+
+
+def sessions_with_active_round(db_path: Path) -> set[str]:
+    """存在进行中轮（未终态）的会话集合。"""
+    with tx_db(db_path) as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT session_id FROM business_pending_reply"
+            " WHERE run_state NOT IN ('terminal','admission_rejected')"
+        ).fetchall()
+    return {str(row[0]) for row in rows}
 
 
 def record_terminal_fact(
@@ -47,7 +50,7 @@ def record_terminal_fact(
     """
     with tx_db(db_path) as conn:
         conn.execute(
-            "INSERT INTO business_pending_reply (" + _PENDING_COLUMNS + ") VALUES"
+            "INSERT INTO business_pending_reply (" + PENDING_COLUMNS + ") VALUES"
             " (?, ?, NULL, NULL, 0, 'no', 'accepted', NULL, 'terminal', ?,"
             " NULL, 1, NULL, ?, ?, NULL, NULL, 0, NULL, NULL, NULL, NULL)"
             " ON CONFLICT(reply_id) DO NOTHING",

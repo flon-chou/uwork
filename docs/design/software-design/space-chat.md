@@ -263,7 +263,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 |---|---|---|
 | POST | `/v1/chat/send` | 单次幂等发送：`{client_message_id, owner_type, owner_id, payload{text, content_parts?, space_id?, model_id, attachment_ids[], permission_mode?}}`（`permission_mode` 2026-12-01 整改轮登记：仅新会话生效，`ensure_session` 后落官方会话档，缺省 `accept_edits`）；内核在同一命令内完成幂等检查（同 ID 同摘要返回既有状态、异摘要 409 `CHAT_DISPATCH_CONFLICT`）、草稿建会话（确定性 workspace_id 可恢复）、附件 owner 迁移、官方 `/chat/` 与状态落库；超时落 `unknown`，不自动重发 |
 | PATCH | `/v1/chat/{session_id}/permission-mode` | 切换交互会话权限档（2026-12-01 整改轮登记）：请求体 `{permission_mode}`，值域 `default/accept_edits/bypass`（`explore/dont_ask` 不上 UI；`bypass` 仅此路由放行，见 §8.5 L4）；无 owner 绑定 409 `SPACE_SESSION_UNBOUND`；运行中官方 409 透传；成功返回 `{permission_mode}` |
-| GET | `/v1/chat/dispatches/{client_message_id}` | 查询发送/编辑重发状态（DispatchView：owner/operation/target/anchor/status/session/agent/bind/queue/error_code；不含轮次 ID，2026-12 会话运行时整改登记）；孤儿受理读取路径按 §8.17.7 判定并置 `failed`＋`CHAT_DISPATCH_ORPHANED` |
+| GET | `/v1/chat/dispatches/{client_message_id}` | 查询发送/编辑重发状态（DispatchView：owner/operation/target/anchor/status/session/agent/bind/queue/error_code；不含轮次 ID，2026-12 会话运行时整改登记）；失活受理对账按 §8.17.7 判定并置 `failed`＋`CHAT_DISPATCH_ORPHANED`／`CHAT_DISPATCH_SETUP_FAILED` |
 | POST | `/v1/chat/dispatches/{client_message_id}/reconcile` | 核对官方 queue/history 与截断进度；确认官方未接收才恢复发送，不盲目重发；无法确认保持 `unknown` |
 | GET | `/v1/chat/owners/{owner_type}/{owner_id}/dispatches/pending` | 重启后核对未完成发送/编辑（prepared/dispatching/unknown 清单） |
 | POST | `/v1/chat/{session_id}/messages/{message_id}/edit-and-resend` | payload 的 `content_parts` 与 send 同规则（§3.19），编辑时恢复引用、发送前重验；编辑截断重发（术语表 A.2.4）：校验后获取产品 edit lock＋官方 session run lock（TTL 600 秒），截断目标用户消息及后续上下文，以新官方轮重新发送；`unknown` 只显式 reconcile，不自动重试 |
@@ -418,7 +418,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 ### 8.17.1 轮次契约与读取形状
 
 - **唯一轮次权威**：`business_pending_reply` 是轮次状态、计时、准入与终态的唯一权威；`business_chat_dispatch` 不承载轮次 ID（删 `reply_id` 列），只承载发送/编辑幂等与受理进度。轮次关联通过官方用户消息 `metadata.client_message_id` 与其后助手回复的 `reply_id` 建立；对账按会话关联 `business_pending_reply`，不依赖派发列。
-- **`business_chat_dispatch` 字段集（目标态）**：`client_message_id, account_id, owner_type, owner_id, payload_json, payload_digest, operation, target_message_id, target_created_at, anchor_message_id, status, session_id, agent_id, bind_status, queue_item_id, error_code, created_at, updated_at`。`status` 值域 `prepared|dispatching|accepted|unknown|failed`；`failed` 供孤儿受理读取路径显式落失败（§8.17.7），不是发送入口直接产出的状态。`bind_status` 只记录空间绑定完成进度：空间解析、执行根解析、默认空间创建与设备身份校验已前置到会话创建之前，剩余仅官方 `session_id` 回填，可按确定性 `workspace_id` 幂等补齐，不再存在用户可见的绑定失败。
+- **`business_chat_dispatch` 字段集（目标态）**：`client_message_id, account_id, owner_type, owner_id, payload_json, payload_digest, operation, target_message_id, target_created_at, anchor_message_id, status, session_id, agent_id, bind_status, queue_item_id, error_code, created_at, updated_at`。`status` 值域 `prepared|dispatching|accepted|unknown|failed`；`failed` 由失活受理对账显式落失败（§8.17.7；状态扫描与读取路径两个触发面），不是发送入口直接产出的状态。`bind_status` 只记录空间绑定完成进度：空间解析、执行根解析、默认空间创建与设备身份校验已前置到会话创建之前，剩余仅官方 `session_id` 回填，可按确定性 `workspace_id` 幂等补齐，不再存在用户可见的绑定失败。
 - **计时字段集**：全部轮次读取形状一致携带 `worked_ms: int`（净执行时长累计毫秒，缺省 0）、`segment_started_at: string|null`（当前执行段起点，带时区 ISO8601；段外与终态为 null）与 `terminal_at: string|null`（终态落定时刻，带时区 ISO8601；非终态为 null，来源 `business_pending_reply.terminal_at`，2026-12-07 走查登记供终态结束时刻展示）。覆盖快照 `current_round` / `latest_round` / `rounds[]`、历史页 `rounds[]`、`GET /v1/chat/{session_id}/rounds/{reply_id}`、云端轮读合并形状与 `CUSTOM:chat_monitor_updated` 的 `MonitorRound`。云端形状不得覆盖或清空本地计时字段；渲染层计时单一来源为轮次记录，删除多来源兜底。
 - **快照 `latest_round`**：新增该会话最近一轮的完整投影（含终态），字段与轮次读取形状一致；无任何轮次时为 null。`current_round` 语义不变，继续只表示进行中轮。终态耗时、失败轮原因与侧栏 failed 态读 `latest_round`/`rounds`，不从 `current_round` 猜。
 - **`MonitorRound`**：补齐 `worked_ms`、`segment_started_at` 与 `stop_reason`；终态映射与停止原因沿用 §8.14 统一封账表。
@@ -480,7 +480,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
   - 无进行中轮，但存在 `accepted` 且尚未关联轮次的派发，或已关联轮次但尚无 `REPLY_START` → `sending`。
   - 无进行中轮与在途受理，且最近一次结果失败——最近终态轮 `finished_reason=error`/`run_state=admission_rejected`，或最近派发 `status=failed` 且晚于最近终态轮 → `failed`（失活受理按 §8.17.7 收敛后同样落此支）。
   - 其余 → `idle`。
-- **失活受理先行对账**：投影前先按 §8.17.7 对账失活受理（无痕失活置派发 `failed`；装配失败补记本地终态事实并置派发 `failed`），使「最近一次结果」与聊天页同源；未对账的 `accepted` 悬挂不得长期占用 `sending`。
+- **失活受理先行对账**：投影前先按 §8.17.7 对账失活受理（无痕失活置派发 `failed`；装配失败补记本地终态事实并置派发 `failed`），使「最近一次结果」与聊天页同源；未对账的 `accepted` 悬挂不得长期占用 `sending`。对账只依据官方证据（官方队列/历史/会话状态），不做超时推断；官方不可达按「不可确认」处理，不判失活。
   - 官方 `is_running` 不作为判定输入（锁内命名假阳性）；官方 `status` 只用于停驻态确认，且必须与本地未收尾轮交叉校验。
 - **与聊天页生命周期映射**：同一组事实同时产出聊天页 lifecycle 与侧栏五态，禁止两套独立判定：
 
@@ -493,7 +493,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
   | 终态打断 | `interrupted` | `idle` | false |
   | 积分/额度停止 | `stopped` | `idle` | false |
   | 终态失败 | `error` / `admission_rejected` | `failed` | false |
-- **内核内部投影节奏（实现口径）**：内核按 1s 周期重算本地事实（`business_pending_reply`＋`business_chat_dispatch`＋官方会话 status/name），与上次投影 diff，仅变化时广播增量；投影前先做失活受理对账（§8.17.7，对账按 5 秒节流）；推送延迟约 ≤1s，远低于「发送后 5 秒可见状态」验收阈值。该周期是服务端实现细节：客户端（主进程、渲染层、任务列表）零轮询，状态感知仍由长驻推送驱动。实现见 `session/status_stream.py`（`interval=1.0`），节奏常量以代码为准。
+- **内核内部投影节奏（实现口径）**：内核按 1s 周期重算本地事实（`business_pending_reply`＋`business_chat_dispatch`＋官方会话 status/name），与上次投影 diff，仅变化时广播增量；投影前先做失活受理对账（§8.17.7，锁外执行、按 5 秒节流、单次官方读上限 5 秒）；推送延迟约 ≤1s，远低于「发送后 5 秒可见状态」验收阈值。该周期是服务端实现细节：客户端（主进程、渲染层、任务列表）零轮询，状态感知仍由长驻推送驱动。实现见 `session/status_stream.py`（`interval=1.0`），节奏常量以代码为准。
 - **与焦点订阅的边界**：状态通道长驻、账号级、不随焦点切换；焦点订阅按会话、随焦点切换，承载消息与在途输出。两者所有权、代际、重连与回收各自独立，不共用 `stream_id`、定时器或 teardown；状态通道不承载消息正文，焦点订阅不更新侧栏状态。任务列表状态由该通道推送驱动，不轮询。
 
 ### 8.17.5 会话命名
@@ -553,9 +553,9 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 派发 `status=accepted` 后，若该派发**其后没有任何本地轮行**（`business_pending_reply` 无 `started_at` 晚于受理时刻的行），即进入失活判定。判定前置排除：官方 `status=running`/`awaiting_permission`/`awaiting_external_result`（装配阶段尚未发 `REPLY_START` 的窗口）视为存在进行中轮；官方 `/chat/queue` 中按 `client_message_id` 能找到该条目＝在途受理；官方不可达＝不判失活（不得凭不可达推断）。排除后按官方证据分两支：
 
 1. **无痕失活**（`CHAT_DISPATCH_ORPHANED`）：官方历史中找不到该 `client_message_id` 的用户消息，或找到但其后没有任何助手终态轮。处置：该派发置 `status=failed`、`error_code=CHAT_DISPATCH_ORPHANED`，用户可见原因与重试/编辑后重发入口；不得保持 `accepted` 或 `unknown` 悬挂。
-2. **装配失败**（`CHAT_DISPATCH_SETUP_FAILED`）：官方历史中该 `client_message_id` 的用户消息其后有助手终态轮，且该轮 `finished_reason=error`（装配阶段失败：官方已写失败终态但无 `REPLY_START`，内核从未开轮）。处置：以该官方 `reply_id` 补记本地终态事实（`business_pending_reply` 免计费口径行：`run_state=terminal`、`close_finished_reason=error`、不建云端批次认知、不产生财务 close；`started_at` 取受理时刻，`terminal_at` 不代填），并把该派发置 `status=failed`、`error_code=CHAT_DISPATCH_SETUP_FAILED`。
+2. **装配失败**（`CHAT_DISPATCH_SETUP_FAILED`）：官方历史中该 `client_message_id` 的用户消息其后有助手终态轮，且该轮 `finished_reason=error`（装配阶段失败：官方已写失败终态但无 `REPLY_START`，内核从未开轮），且该终态轮**紧邻**该用户消息（轮相邻性＝归属证据；不紧邻说明归属不可证，可能属于更晚的受理，按无痕失活支处置，不冒认他人轮）。处置：以该官方 `reply_id` 补记本地终态事实（`business_pending_reply` 免计费口径行：`run_state=terminal`、`close_finished_reason=error`、不建云端批次认知、不产生财务 close；`started_at` 取受理时刻，`terminal_at` 不代填），并把该派发置 `status=failed`、`error_code=CHAT_DISPATCH_SETUP_FAILED`。
 
-**对账触发与节流**：失活判定由内核状态扫描（§8.17.4 投影周期）在投影前执行，候选集＝账号内 `accepted` 且其后无本地轮行的派发；判定为「在途受理」的派发按 5 秒节流重试，判定为失活后不再进入候选。读取路径（`GET /v1/chat/dispatches/{client_message_id}`）走同一判定函数，不得存在两套口径。
+**对账触发与节流**：失活判定由内核状态扫描（§8.17.4 投影周期）在投影前执行，候选集＝账号内 `accepted` 且其后无本地轮行的派发（候选集由聚合查询一次算出，成本不随历史会话量放大）；判定为「在途受理」的派发按 5 秒节流重试，判定为失活后不再进入候选。对账在状态通道锁外执行、单次官方读上限 5 秒：对账慢不得拖住状态推送与首帧快照。读取路径（`GET /v1/chat/dispatches/{client_message_id}`）走同一判定函数，不得存在两套口径。
 
 ### 8.17.8 装配观测与连接器降级
 

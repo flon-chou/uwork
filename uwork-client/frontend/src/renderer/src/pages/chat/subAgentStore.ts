@@ -10,7 +10,7 @@ import { fromHistory } from "./fromHistory";
 import { applyStreamEnvelope, emptyStreamState } from "./UWorkChatProvider";
 import type { ChatMessage, ChatStreamState } from "./UWorkChatProvider";
 import type {
-  SubAgentMeta, SubAgentMemberStream, SubAgentStoreState, SubAgentTeamView,
+  SubAgentCardMeta, SubAgentMeta, SubAgentMemberStream, SubAgentStoreState, SubAgentTeamView,
 } from "./subAgentModel";
 
 export interface SubAgentEnvelope {
@@ -23,8 +23,9 @@ const EMPTY_STATE: SubAgentStoreState = {
   leaderSessionId: null,
   team: null,
   meta: {},
+  cards: {},
+  activeGeneration: null,
   streams: {},
-  missingName: null,
 };
 
 let state: SubAgentStoreState = EMPTY_STATE;
@@ -63,8 +64,9 @@ export function beginSubAgentSession(leaderSessionId: string | null): void {
     leaderSessionId,
     team: null,
     meta: {},
+    cards: {},
+    activeGeneration: null,
     streams: {},
-    missingName: null,
   });
 }
 
@@ -82,10 +84,12 @@ export function setSubAgentMeta(meta: Record<string, SubAgentMeta>): void {
   emit({ ...state, meta });
 }
 
-export function setSubAgentMissingName(name: string | null): void {
+export function setSubAgentCards(
+  cards: Record<string, SubAgentCardMeta>,
+  activeGeneration: number | null,
+): void {
   if (state.leaderSessionId === null) return;
-  if (state.missingName === name) return;
-  emit({ ...state, missingName: name });
+  emit({ ...state, cards, activeGeneration });
 }
 
 function seedMessagesOf(event: StreamEvent): MessageInfo<ChatMessage>[] {

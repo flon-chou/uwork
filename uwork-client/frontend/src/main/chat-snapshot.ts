@@ -18,6 +18,7 @@ import { projectMonitorRound, projectMonitorRounds, projectReference } from "./c
 import { safeAskAnswers } from "./ask-answers";
 import {
   agentCreateInfoOf,
+  teamToolActionOf,
   askQuestionsOf,
   maskedToolInputSummary,
   requestDigestOf,
@@ -243,6 +244,8 @@ function toolBlockOf(
   };
   const subagent = agentCreateInfoOf(name, typeof call.input === "string" ? call.input : "");
   if (subagent !== null) block.subagent = subagent;
+  const teamAction = teamToolActionOf(name);
+  if (teamAction !== null) block.team_action = teamAction;
   if (result !== null) {
     // 结果状态＋正文（零字节截断；历史展开与活流同一展示口径）
     block.state = typeof result.state === "string" ? result.state : block.state;

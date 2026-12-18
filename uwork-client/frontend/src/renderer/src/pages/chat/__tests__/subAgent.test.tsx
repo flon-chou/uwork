@@ -6,7 +6,9 @@ import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StreamEnvelope, StreamEvent } from "../../../../../shared/chat-events";
 import { authStore } from "../../../authStore";
-import { AttachmentPanelProvider } from "../../../components/attachmentPanelStore";
+import {
+  AttachmentPanelProvider, useAttachmentPanel, type AttachmentPanelStore,
+} from "../../../components/attachmentPanelStore";
 import { WorkspacePanel } from "../../../components/WorkspacePanel";
 import ChatWorkspace from "../ChatWorkspace";
 import {
@@ -143,7 +145,7 @@ describe("子 Agent 状态与成员流归并", () => {
     setSubAgentTeam({
       id: "team-1",
       leader: { agent_id: "a-leader", session_id: "s-leader", name: "工作台" },
-      members: [{ agent_id: "a-scout", session_id: "s-scout", name: "检索员", status: "running" }],
+      members: [{ agent_id: "a-scout", session_id: "s-scout", name: "检索员", status: "running", role: "created" }],
     });
     setSubAgentMeta({ 检索员: { name: "检索员", role: "Explore", task: "检索任务", toolState: "success" } });
     const seed: SubAgentEnvelope = {
@@ -302,8 +304,8 @@ function renderChat(initialEntry: string): void {
 }
 
 const TEAM_MEMBERS = [
-  { agent_id: "a-scout", session_id: "s-scout", name: "检索员", status: "running" },
-  { agent_id: "a-writer", session_id: "s-writer", name: "汇总员", status: "idle" },
+  { agent_id: "a-scout", session_id: "s-scout", name: "检索员", status: "running", role: "created" },
+  { agent_id: "a-writer", session_id: "s-writer", name: "汇总员", status: "idle", role: "created" },
 ];
 
 const LEADER_SNAPSHOT = {
@@ -322,6 +324,7 @@ const LEADER_SNAPSHOT = {
           {
             type: "tool", id: "t-team", tool_call_id: "t-team", title: "组建团队",
             summary: "TeamCreate（参数 1 项）", state: "success", result_summary: "工具执行成功",
+            team_action: "create",
           },
           {
             type: "tool", id: "t-scout", tool_call_id: "t-scout", title: "子 Agent",
@@ -387,34 +390,53 @@ afterEach(() => {
   authStore.set(null);
 });
 
-describe("子 Agent 卡片行与右栏 tab（全页）", () => {
-  it("卡片行不裸露任务原文；点击打开 tab 并选中成员；种子+实时归并、成员切换、不可用态与关闭重开", async () => {
-    const harness = installBridge();
-    harness.chat.snapshot.mockResolvedValue(LEADER_SNAPSHOT);
-    harness.chat.team.mockResolvedValue({
+describe("子 Agent 卡片行与右栏成员标签（全页）", () => {
+  function cardsOf(name: string): HTMLElement[] {
+    return [...document.querySelectorAll<HTMLElement>(".uw-subagent-row")]
+      .filter((node) => node.getAttribute("aria-label")?.includes(`查看子 Agent ${name} 详情`));
+  }
+
+  function cardOf(name: string): HTMLElement {
+    const card = [...document.querySelectorAll<HTMLElement>(".uw-subagent-row")]
+      .find((node) => node.getAttribute("aria-label")?.includes(`查看子 Agent ${name} 详情`));
+    if (card === undefined) throw new Error(`未找到卡片：${name}`);
+    return card;
+  }
+
+  function teamBody(members: Array<Record<string, string>>): Record<string, unknown> {
+    return {
       status: 200,
       body: {
         team: {
           id: "team-1",
           leader: { agent_id: "a-leader", session_id: "s-leader", name: "工作台" },
-          members: TEAM_MEMBERS,
+          members,
         },
       },
-    });
+    };
+  }
+
+  it("点击卡片按成员 session_id 开独立标签；未点击不出标签；已开激活、可关闭并激活相邻标签", async () => {
+    const harness = installBridge();
+    harness.chat.snapshot.mockResolvedValue(LEADER_SNAPSHOT);
+    harness.chat.team.mockResolvedValue(teamBody(TEAM_MEMBERS));
     renderChat("/chat/s-leader/a-leader");
     await waitAttached(harness);
 
-    // 卡片行：名称 + 角色中文标签 + 真实状态；任务原文不在行上裸露
-    const scoutCard = await screen.findByRole("button", { name: /检索员.*只读调研/ });
+    await waitFor(() => expect(cardOf("检索员")).toBeInTheDocument);
+    const scoutCard = cardOf("检索员");
     expect(scoutCard).toHaveTextContent("运行中");
     expect(screen.queryByText(/请检索全部会议纪要与通知原文/)).toBeNull();
-    expect(screen.getByRole("button", { name: /汇总员.*通用/ })).toHaveTextContent("空闲");
-    // 团队出现即出现「子 Agent」顶层 tab（与文件/浏览器同级）
-    expect(await screen.findByRole("tab", { name: "子 Agent" })).toBeInTheDocument();
+    const writerCard = cardOf("汇总员");
+    expect(writerCard).toHaveTextContent("空闲");
+    // 未点击的成员不出现标签
+    expect(screen.queryByRole("tab", { name: "检索员" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "汇总员" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "子 Agent" })).toBeNull();
 
-    // 点击卡片：激活 tab、展开选中成员详情与任务原文引用块
+    // 点击检索员卡片：打开成员标签（标题＝成员名）并展示单个成员详情
     fireEvent.click(scoutCard);
-    expect(screen.getByRole("tab", { name: "子 Agent" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "检索员" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByText(/请检索全部会议纪要与通知原文/)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "检索员" })).toBeInTheDocument();
     expect(screen.getAllByText("只读调研").length).toBeGreaterThan(0);
@@ -431,12 +453,13 @@ describe("子 Agent 卡片行与右栏 tab（全页）", () => {
     });
     expect((await screen.findAllByText(/补充结论/)).length).toBeGreaterThan(0);
 
-    // 成员切换：点击列表成员后详情切到汇总员
-    fireEvent.click(within(screen.getByRole("group", { name: "子 Agent 成员" }))
-      .getByRole("button", { name: /汇总员/ }));
+    // 点击汇总员卡片：新开独立标签并激活，检索员标签保留
+    fireEvent.click(writerCard);
+    expect(screen.getByRole("tab", { name: "汇总员" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "检索员" })).toHaveAttribute("aria-selected", "false");
     expect(await screen.findByText("汇总检索结论并提交最终报告。")).toBeInTheDocument();
-    expect((await screen.findAllByText("汇总报告已提交")).length).toBeGreaterThan(0);
     expect(screen.getByRole("heading", { name: "汇总员" })).toBeInTheDocument();
+    expect((await screen.findAllByText("汇总报告已提交")).length).toBeGreaterThan(0);
 
     // 不可用态如实显示
     act(() => {
@@ -447,15 +470,137 @@ describe("子 Agent 卡片行与右栏 tab（全页）", () => {
     });
     expect(await screen.findByText("子 Agent 详情暂不可用")).toBeInTheDocument();
 
-    // 关闭 tab 后可由卡片重新打开并选中成员
-    fireEvent.click(screen.getByRole("button", { name: "关闭子 Agent" }));
-    expect(screen.queryByRole("tab", { name: "子 Agent" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /检索员.*只读调研/ }));
-    expect(screen.getByRole("tab", { name: "子 Agent" })).toHaveAttribute("aria-selected", "true");
+    // 再次点击已开成员卡片：只激活既有标签，不新建重复标签
+    fireEvent.click(scoutCard);
+    expect(screen.getAllByRole("tab", { name: "检索员" })).toHaveLength(1);
+    expect(screen.getByRole("tab", { name: "检索员" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByText(/请检索全部会议纪要与通知原文/)).toBeInTheDocument();
+
+    // 关闭当前检索员标签：按 neighborKey 激活原位置邻位（汇总员）
+    fireEvent.click(screen.getByRole("button", { name: "关闭检索员" }));
+    expect(screen.queryByRole("tab", { name: "检索员" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "汇总员" })).toHaveAttribute("aria-selected", "true");
+    // 关闭全部成员标签后回落相邻顶层 tab（home）
+    fireEvent.click(screen.getByRole("button", { name: "关闭汇总员" }));
+    expect(screen.queryByRole("tab", { name: "汇总员" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "工作区文件" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("卡片匹配不到团队成员：仍可打开 tab 并如实提示", async () => {
+  it("任务监控两区：执行清单同源展示；点击成员行按 session_id 开标签；同名成员独立标签不共用", async () => {
+    const harness = installBridge();
+    const teamMembers = [
+      { agent_id: "a-scout", session_id: "s-created", name: "检索员", status: "running", role: "created" },
+      { agent_id: "a-invited", session_id: "s-invited", name: "检索员", status: "idle", role: "invited" },
+    ];
+    harness.chat.snapshot.mockResolvedValue({
+      status: 200,
+      body: {
+        ...LEADER_SNAPSHOT.body,
+        checklist: [{ id: "tc1", subject: "核对会议纪要", state: "in_progress", blocks: [], blocked_by: [] }],
+      },
+    });
+    harness.chat.team.mockResolvedValue(teamBody(teamMembers));
+    renderChat("/chat/s-leader/a-leader");
+    await waitAttached(harness);
+    await waitFor(() => expect(cardOf("检索员")).toBeInTheDocument);
+
+    const monitor = await screen.findByRole("complementary", { name: "当前任务监控" });
+    expect(within(monitor).getByRole("region", { name: "执行清单" })).toBeInTheDocument();
+    expect(within(monitor).getByRole("listitem", { name: "进行中：核对会议纪要" })).toBeInTheDocument();
+    expect(within(monitor).getByRole("region", { name: "子 Agent" })).toBeInTheDocument();
+    const createdRow = within(monitor).getByRole("button", { name: /查看子 Agent 检索员 详情，只读调研，运行中/ });
+    const invitedRow = within(monitor).getByRole("button", { name: /查看子 Agent 检索员 详情，通用，空闲/ });
+    expect(createdRow).toBeInTheDocument();
+    expect(invitedRow).toBeInTheDocument();
+
+    // 点击创建成员行：打开 s-created 的标签与详情
+    act(() => {
+      harness.emitSubagent({
+        leader_session_id: "s-leader", session_id: "s-created",
+        event: {
+          type: "CUSTOM:chat_subagent_history", name: "chat_subagent_history", has_more: false,
+          messages: [{
+            message_id: "r-created-1", role: "assistant",
+            blocks: [{ type: "text", id: "c-text", markdown: "搜索内容已完成", stream_state: "done" }],
+          }],
+        },
+      });
+    });
+    fireEvent.click(createdRow);
+    expect(await screen.findByText("搜索内容已完成")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "检索员" })).toHaveAttribute("aria-selected", "true");
+    // 打开成员标签会展开停靠区并自动收起监控（既有布局口径）：重新展开监控再点同名邀请成员行
+    const reopen = screen.queryByRole("button", { name: "展开任务监控" });
+    if (reopen !== null) fireEvent.click(reopen);
+    const reopenedMonitor = await screen.findByRole("complementary", { name: "当前任务监控" });
+    fireEvent.click(within(reopenedMonitor).getByRole("button", { name: /通用，空闲/ }));
+    // 另开独立标签（标题同名但 session_id 身份不同），不共用
+    expect(screen.getAllByRole("tab", { name: "检索员" })).toHaveLength(2);
+    expect(screen.queryByText("搜索内容已完成")).toBeNull(); // 邀请成员无过程流：不是创建成员详情
+    expect(screen.getByRole("heading", { name: "检索员" })).toBeInTheDocument();
+    expect(screen.getAllByText("通用").length).toBeGreaterThan(0);
+
+    // 卡片点击 AgentCreate 名称只解析到 created 成员：激活已开的 s-created 标签，不新增第三个
+    fireEvent.click(cardOf("检索员"));
+    expect(screen.getAllByRole("tab", { name: "检索员" })).toHaveLength(2);
+    expect(await screen.findByText("搜索内容已完成")).toBeInTheDocument();
+
+    // 关闭其中一个同名标签，另一个仍在
+    fireEvent.click(screen.getAllByRole("button", { name: "关闭检索员" })[0]!);
+    expect(screen.getAllByRole("tab", { name: "检索员" })).toHaveLength(1);
+  });
+
+  it("未解析点击不误选同名邀请成员：仅邀请成员同名时卡片开未找到标签，与邀请成员标签并存", async () => {
+    const harness = installBridge();
+    const invitedOnly = [
+      { agent_id: "a-invited", session_id: "s-invited", name: "检索员", status: "idle", role: "invited" },
+    ];
+    harness.chat.snapshot.mockResolvedValue({
+      status: 200,
+      body: {
+        ...LEADER_SNAPSHOT.body,
+        messages: [LEADER_SNAPSHOT.body.messages[0], {
+          message_id: "a-1", role: "assistant", lifecycle: "running",
+          blocks: [{
+            type: "tool", id: "t-team", tool_call_id: "t-team", title: "组建团队",
+            summary: "TeamCreate（参数 1 项）", state: "success", team_action: "create",
+          }, {
+            type: "tool", id: "t-scout", tool_call_id: "t-scout", title: "子 Agent",
+            summary: "子 Agent · 检索员 · Explore", state: "success", result_summary: "工具执行成功",
+            subagent: { name: "检索员", role: "Explore", task: "请检索会议纪要。" },
+          }],
+        }],
+      },
+    });
+    harness.chat.team.mockResolvedValue(teamBody(invitedOnly));
+    renderChat("/chat/s-leader/a-leader");
+    await waitAttached(harness);
+    await waitFor(() => expect(cardOf("检索员")).toBeInTheDocument);
+
+    const monitor = await screen.findByRole("complementary", { name: "当前任务监控" });
+    await waitFor(() => expect(within(monitor).getByRole("button", { name: /通用，空闲/ })).toBeInTheDocument);
+    fireEvent.click(within(monitor).getByRole("button", { name: /通用，空闲/ }));
+    // 邀请成员标签已开（按 session_id 身份展示其详情）
+    expect(screen.getByRole("tab", { name: "检索员" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("heading", { name: "检索员" })).toBeInTheDocument();
+    expect(screen.queryByText("未找到子 Agent「检索员」")).toBeNull();
+
+    // 点击 AgentCreate 卡片：无 created 成员可解析，另开未解析标签并如实提示，不复用邀请成员标签
+    fireEvent.click(cardOf("检索员"));
+    expect(screen.getAllByRole("tab", { name: "检索员" })).toHaveLength(2);
+    expect(await screen.findByText("未找到子 Agent「检索员」")).toBeInTheDocument();
+    // 团队详情再次刷新（仍无 created 成员）也不把未解析标签解析到同名邀请成员
+    act(() => {
+      harness.emit({
+        stream_id: "st-s-leader", seq: 1, event_id: "e-1", session_id: "s-leader",
+        event: { type: "CUSTOM:chat_team_updated" },
+      });
+    });
+    expect(screen.getByText("未找到子 Agent「检索员」")).toBeInTheDocument();
+    expect(screen.getAllByRole("tab", { name: "检索员" })).toHaveLength(2);
+  });
+
+  it("成员尚未出现时开未找到标签，团队详情到达后同一标签自动解析", async () => {
     const harness = installBridge();
     harness.chat.snapshot.mockResolvedValue({
       status: 200,
@@ -464,33 +609,42 @@ describe("子 Agent 卡片行与右栏 tab（全页）", () => {
         messages: [LEADER_SNAPSHOT.body.messages[0], {
           message_id: "a-1", role: "assistant", lifecycle: "running",
           blocks: [{
+            type: "tool", id: "t-team", tool_call_id: "t-team", title: "组建团队",
+            summary: "TeamCreate（参数 1 项）", state: "success", team_action: "create",
+          }, {
             type: "tool", id: "t-ghost", tool_call_id: "t-ghost", title: "子 Agent",
-            summary: "子 Agent · 幽灵 · GeneralPurpose", state: "error", result_summary: "工具执行失败",
-            subagent: { name: "幽灵", role: "GeneralPurpose", task: "未成功的任务" },
+            summary: "子 Agent · 幽灵 · GeneralPurpose", state: "success", result_summary: "工具执行成功",
+            subagent: { name: "幽灵", role: "GeneralPurpose", task: "未成功的任务原文" },
           }],
         }],
       },
     });
-    harness.chat.team.mockResolvedValue({
-      status: 200,
-      body: {
-        team: {
-          id: "team-1",
-          leader: { agent_id: "a-leader", session_id: "s-leader", name: "工作台" },
-          members: [],
-        },
-      },
-    });
+    // 首次团队详情为空：卡片点击开未解析标签
+    harness.chat.team.mockResolvedValueOnce(teamBody([]));
     renderChat("/chat/s-leader/a-leader");
     await waitAttached(harness);
-    const ghostCard = await screen.findByRole("button", { name: /查看子 Agent 幽灵/ });
-    expect(ghostCard).toHaveTextContent("失败");
-    fireEvent.click(ghostCard);
-    expect(screen.getByRole("tab", { name: "子 Agent" })).toHaveAttribute("aria-selected", "true");
-    expect(await screen.findByText(/未找到子 Agent「幽灵」/)).toBeInTheDocument();
+    await waitFor(() => expect(cardOf("幽灵")).toBeInTheDocument);
+    fireEvent.click(cardOf("幽灵"));
+    expect(screen.getByRole("tab", { name: "幽灵" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByText("未找到子 Agent「幽灵」")).toBeInTheDocument();
+
+    // 团队详情到达（同名 created 成员）：同一标签自动解析为 session_id 身份并显示详情
+    harness.chat.team.mockResolvedValue(teamBody([
+      { agent_id: "a-ghost", session_id: "s-ghost", name: "幽灵", status: "idle", role: "created" },
+    ]));
+    act(() => {
+      harness.emit({
+        stream_id: "st-s-leader", seq: 1, event_id: "e-1", session_id: "s-leader",
+        event: { type: "CUSTOM:chat_team_updated" },
+      });
+    });
+    expect(await screen.findByText("未成功的任务原文")).toBeInTheDocument();
+    expect(screen.queryByText("未找到子 Agent「幽灵」")).toBeNull();
+    expect(screen.getAllByRole("tab", { name: "幽灵" })).toHaveLength(1);
+    expect(screen.getByRole("heading", { name: "幽灵" })).toBeInTheDocument();
   });
 
-  it("切会话清空成员数据、不串旧会话事件", async () => {
+  it("切会话清空成员数据与成员标签、不串旧会话事件", async () => {
     const harness = installBridge();
     harness.chat.snapshot.mockImplementation((sessionId: string) => Promise.resolve(
       sessionId === "s-leader"
@@ -516,14 +670,16 @@ describe("子 Agent 卡片行与右栏 tab（全页）", () => {
     }));
     renderChat("/chat/s-leader/a-leader");
     await waitAttached(harness);
-    fireEvent.click(await screen.findByRole("button", { name: /查看子 Agent 检索员/ }));
+    await waitFor(() => expect(cardOf("检索员")).toBeInTheDocument);
+    fireEvent.click(cardOf("检索员"));
     act(() => { seedSubagentEvents(harness); });
     expect((await screen.findAllByText(/已检索 3 份材料/)).length).toBeGreaterThan(0);
+    expect(screen.getByRole("tab", { name: "检索员" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "switch-session" }));
     await waitFor(() => expect(harness.chat.snapshot).toHaveBeenCalledWith("s-other"));
     expect(await screen.findByText("另一会话")).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole("tab", { name: "子 Agent" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "检索员" })).toBeNull());
     expect(screen.queryByText(/已检索 3 份材料/)).toBeNull();
 
     // 旧会话迟到的子 Agent 事件不得进入新会话
@@ -535,6 +691,186 @@ describe("子 Agent 卡片行与右栏 tab（全页）", () => {
     });
     expect(getSubAgentState().streams).toEqual({});
     expect(screen.queryByText("子 Agent 详情暂不可用")).toBeNull();
+  });
+
+  it("同 Leader 换 team id 同名 created：旧代际卡片不解析到新团队成员，新卡按新团队解析", async () => {
+    const harness = installBridge();
+    harness.chat.snapshot.mockResolvedValue({
+      status: 200,
+      body: {
+        ...LEADER_SNAPSHOT.body,
+        messages: [LEADER_SNAPSHOT.body.messages[0], {
+          message_id: "a-1", role: "assistant", lifecycle: "running",
+          blocks: [
+            {
+              type: "tool", id: "t-team-1", tool_call_id: "t-team-1", title: "组建团队",
+              summary: "TeamCreate（参数 1 项）", state: "success", team_action: "create",
+            },
+            {
+              type: "tool", id: "t-old", tool_call_id: "t-old", title: "子 Agent",
+              summary: "子 Agent · 检索员 · Explore", state: "success", result_summary: "工具执行成功",
+              subagent: { name: "检索员", role: "Explore", task: "旧团队任务" },
+            },
+            {
+              type: "tool", id: "t-delete", tool_call_id: "t-delete", title: "解散团队",
+              summary: "TeamDelete（参数 1 项）", state: "success", team_action: "delete",
+            },
+            {
+              type: "tool", id: "t-team-2", tool_call_id: "t-team-2", title: "组建团队",
+              summary: "TeamCreate（参数 1 项）", state: "success", team_action: "create",
+            },
+            {
+              type: "tool", id: "t-new", tool_call_id: "t-new", title: "子 Agent",
+              summary: "子 Agent · 检索员 · Explore", state: "success", result_summary: "工具执行成功",
+              subagent: { name: "检索员", role: "Explore", task: "新团队任务" },
+            },
+            { type: "text", id: "b-tail", markdown: "已重建团队", stream_state: "done" },
+          ],
+        }],
+      },
+    });
+    harness.chat.team.mockResolvedValue(teamBody([
+      { agent_id: "a-new", session_id: "s-new", name: "检索员", status: "running", role: "created" },
+    ]));
+    renderChat("/chat/s-leader/a-leader");
+    await waitAttached(harness);
+    await waitFor(() => expect(cardsOf("检索员")).toHaveLength(2));
+    const [oldCard, newCard] = cardsOf("检索员");
+
+    // 旧代际卡片（team-1 的 created）不得解析到新团队同名 created 成员
+    fireEvent.click(oldCard!);
+    expect(await screen.findByText("未找到子 Agent「检索员」")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "检索员" })).toBeNull();
+
+    // 新代际卡片（当前活跃团队）按新团队 session_id 解析
+    fireEvent.click(newCard!);
+    expect(await screen.findByText("新团队任务")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "检索员" })).toBeInTheDocument();
+    expect(screen.getAllByRole("tab", { name: "检索员" })).toHaveLength(2);
+
+    // 旧未解析标签保持未找到（不被改名/合并成新成员详情）
+    fireEvent.click(screen.getAllByRole("tab", { name: "检索员" })[0]!);
+    expect(await screen.findByText("未找到子 Agent「检索员」")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("tab", { name: "检索员" })[1]!);
+    expect(await screen.findByText("新团队任务")).toBeInTheDocument();
+  });
+
+  it("创建失败的同名 AgentCreate 卡片不解析到已存在的同名 created 成员", async () => {
+    const harness = installBridge();
+    harness.chat.snapshot.mockResolvedValue({
+      status: 200,
+      body: {
+        ...LEADER_SNAPSHOT.body,
+        messages: [LEADER_SNAPSHOT.body.messages[0], {
+          message_id: "a-1", role: "assistant", lifecycle: "running",
+          blocks: [
+            {
+              type: "tool", id: "t-team", tool_call_id: "t-team", title: "组建团队",
+              summary: "TeamCreate（参数 1 项）", state: "success", team_action: "create",
+            },
+            {
+              type: "tool", id: "t-ok", tool_call_id: "t-ok", title: "子 Agent",
+              summary: "子 Agent · 检索员 · Explore", state: "success", result_summary: "工具执行成功",
+              subagent: { name: "检索员", role: "Explore", task: "成功任务" },
+            },
+            {
+              type: "tool", id: "t-fail", tool_call_id: "t-fail", title: "子 Agent",
+              summary: "子 Agent · 检索员 · Explore", state: "error", result_summary: "工具执行失败",
+              subagent: { name: "检索员", role: "Explore", task: "失败任务" },
+            },
+            { type: "text", id: "b-tail", markdown: "失败重试提示", stream_state: "done" },
+          ],
+        }],
+      },
+    });
+    harness.chat.team.mockResolvedValue(teamBody([
+      { agent_id: "a-ok", session_id: "s-ok", name: "检索员", status: "idle", role: "created" },
+    ]));
+    renderChat("/chat/s-leader/a-leader");
+    await waitAttached(harness);
+    await waitFor(() => expect(cardsOf("检索员")).toHaveLength(2));
+    const cards = cardsOf("检索员");
+    const failedCard = cards.find((node) => node.getAttribute("aria-label")?.includes("失败"));
+    const okCard = cards.find((node) => node.getAttribute("aria-label")?.includes("空闲"));
+    expect(failedCard).toBeDefined();
+    expect(okCard).toBeDefined();
+
+    fireEvent.click(failedCard!);
+    expect(await screen.findByText("未找到子 Agent「检索员」")).toBeInTheDocument();
+    expect(screen.queryByText("成功任务")).toBeNull();
+
+    fireEvent.click(okCard!);
+    expect(await screen.findByText("成功任务")).toBeInTheDocument();
+    expect(screen.queryByText("失败任务")).toBeNull();
+    expect(screen.getByRole("heading", { name: "检索员" })).toBeInTheDocument();
+  });
+
+  it("已有两个同名邀请成员各自独立标签，互不覆盖", async () => {
+    const harness = installBridge();
+    harness.chat.snapshot.mockResolvedValue(LEADER_SNAPSHOT);
+    harness.chat.team.mockResolvedValue(teamBody([
+      { agent_id: "a-i1", session_id: "s-i1", name: "检索员", status: "running", role: "invited" },
+      { agent_id: "a-i2", session_id: "s-i2", name: "检索员", status: "idle", role: "invited" },
+    ]));
+    renderChat("/chat/s-leader/a-leader");
+    await waitAttached(harness);
+    const monitor = await screen.findByRole("complementary", { name: "当前任务监控" });
+    await waitFor(() => expect(within(monitor).getAllByRole("button", { name: /查看子 Agent 检索员 详情/ })).toHaveLength(2));
+    const rows = within(monitor).getAllByRole("button", { name: /查看子 Agent 检索员 详情/ });
+
+    const detailText = (): string => document.querySelector(".uw-subagent-detail")?.textContent ?? "";
+    fireEvent.click(rows.find((row) => row.getAttribute("aria-label")?.includes("运行中"))!);
+    await waitFor(() => expect(detailText()).toContain("运行中"));
+    expect(screen.getAllByRole("tab", { name: "检索员" })).toHaveLength(1);
+
+    const reopen = screen.queryByRole("button", { name: "展开任务监控" });
+    if (reopen !== null) fireEvent.click(reopen);
+    const monitorAgain = await screen.findByRole("complementary", { name: "当前任务监控" });
+    const secondRow = within(monitorAgain).getAllByRole("button", { name: /查看子 Agent 检索员 详情/ })
+      .find((row) => row.getAttribute("aria-label")?.includes("空闲"));
+    fireEvent.click(secondRow!);
+    await waitFor(() => expect(detailText()).toContain("空闲"));
+    expect(screen.getAllByRole("tab", { name: "检索员" })).toHaveLength(2);
+    // 关闭当前（第二个）标签，第一个同名邀请成员标签仍独立存在
+    fireEvent.click(screen.getAllByRole("button", { name: "关闭检索员" })[1]!);
+    expect(screen.getAllByRole("tab", { name: "检索员" })).toHaveLength(1);
+    expect(screen.queryByRole("heading", { name: "检索员" })).not.toBeNull();
+  });
+
+  it("旧 pending 标签按团队 id/代际证据绑定：团队重建同名 created 不解析，同团队刷新才解析", () => {
+    let panel: AttachmentPanelStore | null = null;
+    function Probe(): null {
+      panel = useAttachmentPanel();
+      return null;
+    }
+    render(
+      <AttachmentPanelProvider>
+        <Probe />
+      </AttachmentPanelProvider>,
+    );
+    act(() => {
+      panel!.openSubAgentTab({
+        name: "检索员",
+        evidence: { cardId: "t-old", teamId: "team-1", generation: 1, resolvable: true },
+      });
+    });
+    expect(panel!.subAgentTabs).toHaveLength(1);
+    // 换团队（新 team id 与新代际）+ 同名 created：不得解析
+    act(() => {
+      panel!.reconcileSubAgentTabs({
+        id: "team-2",
+        members: [{ session_id: "s-new", name: "检索员", role: "created" }],
+      }, 2);
+    });
+    expect(panel!.subAgentTabs[0]?.sessionId).toBeNull();
+    // 同一团队/代际刷新出现同名 created：正常解析
+    act(() => {
+      panel!.reconcileSubAgentTabs({
+        id: "team-1",
+        members: [{ session_id: "s-old", name: "检索员", role: "created" }],
+      }, 1);
+    });
+    expect(panel!.subAgentTabs[0]?.sessionId).toBe("s-old");
   });
 });
 
@@ -769,13 +1105,38 @@ describe("子 Agent 人机回环（发送框上方卡槽）", () => {
 
 // 面板独立渲染（避免进入首页空态时的组件级校验）
 describe("SubAgentPanel 组件", () => {
-  it("成员为空时显示空态", () => {
-    beginSubAgentSession("s-empty");
-    render(
+  it("未解析临时标签如实提示未找到；已解析标签按 session_id 展示对应成员详情", () => {
+    beginSubAgentSession("s-leader");
+    setSubAgentTeam({
+      id: "team-1",
+      leader: { agent_id: "a-leader", session_id: "s-leader", name: "工作台" },
+      members: [
+        { agent_id: "a-1", session_id: "s-created", name: "检索员", status: "running", role: "created" },
+        { agent_id: "a-2", session_id: "s-invited", name: "检索员", status: "idle", role: "invited" },
+      ],
+    });
+    setSubAgentMeta({ 检索员: { name: "检索员", role: "Explore", task: "创建成员任务", toolState: "success" } });
+    const { rerender } = render(
       <AttachmentPanelProvider>
-        <SubAgentPanel />
+        <SubAgentPanel tab={{ key: "subagent:name:检索员", sessionId: null, name: "检索员", pending: { cardId: "t-card", teamId: null, generation: null, resolvable: false } }} />
       </AttachmentPanelProvider>,
     );
-    expect(screen.getByText("当前会话没有子 Agent")).toBeInTheDocument();
+    expect(screen.getByText("未找到子 Agent「检索员」")).toBeInTheDocument();
+    rerender(
+      <AttachmentPanelProvider>
+        <SubAgentPanel tab={{ key: "subagent:s-created", sessionId: "s-created", name: "检索员", pending: null }} />
+      </AttachmentPanelProvider>,
+    );
+    expect(screen.getByRole("heading", { name: "检索员" })).toBeInTheDocument();
+    expect(screen.getByText("创建成员任务")).toBeInTheDocument();
+    // 邀请成员同 session_id 身份：按身份解析到邀请成员（无实例化任务原文）
+    rerender(
+      <AttachmentPanelProvider>
+        <SubAgentPanel tab={{ key: "subagent:s-invited", sessionId: "s-invited", name: "检索员", pending: null }} />
+      </AttachmentPanelProvider>,
+    );
+    expect(screen.getByRole("heading", { name: "检索员" })).toBeInTheDocument();
+    expect(screen.queryByText("创建成员任务")).toBeNull();
+    expect(screen.getByText("空闲")).toBeInTheDocument();
   });
 });

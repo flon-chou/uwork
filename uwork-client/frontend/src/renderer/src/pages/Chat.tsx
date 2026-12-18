@@ -1720,6 +1720,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
         {monitorOpen && !emptyLayout && (
           <TaskMonitorPanel
             rounds={monitorRounds}
+            checklist={chat.checklist}
             loading={chat.transport === "reconnecting"}
             error={chat.transport === "offline"}
             onRetry={() => {

@@ -433,7 +433,7 @@ describe("执行链分段与折叠（七轮反馈）", () => {
     expect(screen.queryByText("等待回答")).toBeNull();
   });
 
-  it("仅含回执的消息终态直接可见回执并可展开详情（无可折叠内容时链级头为静态）", () => {
+  it("仅含回执的消息整链收起时回执也收起（末组下标 -1 不漏）；展开可见回执并可展开详情", () => {
     render(<MemoryRouter><ChatView messages={[{
       id: "a-1", status: "success", message: assistant([
         { type: "ask", id: "k1", tool_call_id: "t1", state: "answered",
@@ -441,14 +441,18 @@ describe("执行链分段与折叠（七轮反馈）", () => {
         { type: "text", id: "b1", markdown: "已办妥", stream_state: "done" },
       ]),
     }]} /></MemoryRouter>);
-    expect(screen.queryByRole("button", { name: /已完成/ })).toBeNull();
+    // 仅回执也构成可折叠链；默认收起隐藏回执，最终正文不受影响
+    expect(screen.getByRole("button", { name: /已完成/ })).toBeInTheDocument();
+    expect(screen.queryByText("问答")).toBeNull();
+    expect(screen.getByText("已办妥")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
     fireEvent.click(screen.getByRole("button", { name: /问答/ }));
     const card = document.querySelector(".uw-ask-receipt");
     expect(card?.textContent).toContain("选哪个？");
     expect(card?.textContent).not.toContain("未作选择");
   });
 
-  it("末组之后的已决回执随链外最终回复常显", () => {
+  it("末组之后的已决回执整链收起时同样收起，最终正文仍可见；展开后可见回执", () => {
     render(<MemoryRouter><ChatView messages={[{
       id: "a-1", status: "success", message: assistant([
         toolBlock("t1", "读取"),
@@ -457,8 +461,52 @@ describe("执行链分段与折叠（七轮反馈）", () => {
         { type: "text", id: "b1", markdown: "已办妥", stream_state: "done" },
       ]),
     }]} /></MemoryRouter>);
-    expect(screen.getByText("问答")).toBeInTheDocument();
+    expect(screen.queryByText("问答")).toBeNull();
     expect(screen.getByText("已办妥")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
+    expect(screen.getByText("问答")).toBeInTheDocument();
+  });
+
+  it("仅子 Agent 卡片的消息整链收起隐藏卡片；末尾卡片之后最终正文常显；单组折叠不隐藏独立卡片", () => {
+    const agentCreate = (name: string) => ({
+      type: "tool" as const, id: `sub-${name}`, tool_call_id: `sub-${name}`,
+      title: "子 Agent", summary: `子 Agent · ${name} · Explore`, state: "success",
+      subagent: { name, role: "Explore", task: `${name} 任务` },
+    });
+    const { unmount } = render(<MemoryRouter><ChatView messages={[{
+      id: "a-1", status: "success", message: assistant([
+        agentCreate("检索员"),
+        { type: "text", id: "b1", markdown: "已委派", stream_state: "done" },
+      ]),
+    }]} /></MemoryRouter>);
+    expect(screen.getByRole("button", { name: /已完成/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /查看子 Agent 检索员/ })).toBeNull();
+    expect(screen.getByText("已委派")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
+    expect(screen.getByRole("button", { name: /查看子 Agent 检索员/ })).toBeInTheDocument();
+    unmount();
+
+    const mixed = assistant([
+      { type: "thinking", id: "th2", text: "想一想", stream_state: "done" },
+      toolBlock("t1", "读取"),
+      agentCreate("检索员"),
+      { type: "text", id: "b2", markdown: "已委派", stream_state: "done" },
+    ]);
+    render(<MemoryRouter><ChatView messages={[{ id: "a-2", status: "success", message: mixed }]} /></MemoryRouter>);
+    // 末组之后的子 Agent 卡片整链收起时也收起，最终正文仍可见
+    expect(screen.queryByRole("button", { name: /查看子 Agent 检索员/ })).toBeNull();
+    expect(screen.getByText("已委派")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
+    expect(screen.getByRole("button", { name: /查看子 Agent 检索员/ })).toBeInTheDocument();
+    // 单个工具组折叠只收组内行，不隐藏独立卡片（历史组默认收起；展开/再折叠卡片始终可见）
+    expect(screen.queryByText("读取")).toBeNull();
+    expect(screen.getByRole("button", { name: /查看子 Agent 检索员/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /已处理/ }));
+    expect(screen.getByText("读取")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /查看子 Agent 检索员/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /已处理/ }));
+    expect(screen.queryByText("读取")).toBeNull();
+    expect(screen.getByRole("button", { name: /查看子 Agent 检索员/ })).toBeInTheDocument();
   });
 
   it("组内已决回执随链级收起隐藏，展开链后可见", () => {

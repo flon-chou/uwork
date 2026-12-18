@@ -277,7 +277,8 @@ class ChatSnapshotService:
 
 
 def _needs_cloud_round(record: PendingReplyRecord) -> bool:
-    return record.billable and record.run_state != "admission_rejected"
+    billable = record.billable and record.run_state != "admission_rejected"
+    return billable and record.batch_state != "no"
 
 
 def _editing_view(

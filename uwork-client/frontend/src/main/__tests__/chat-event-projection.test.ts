@@ -96,6 +96,25 @@ describe("原始工具载荷隔离", () => {
     expect(JSON.stringify(projected)).not.toContain("/tmp/secret.txt");
   });
 
+  it("TeamCreate/TeamDelete 工具摘要携带结构化 team_action，普通工具不携带", () => {
+    const state = createProjectionState();
+    projectRendererEvent({
+      type: "TOOL_CALL_START", reply_id: "r1", tool_call_id: "t1", tool_call_name: "TeamCreate",
+    }, state);
+    const create = projectRendererEvent({ type: "TOOL_CALL_END", reply_id: "r1", tool_call_id: "t1" }, state);
+    expect(create[0]).toMatchObject({ type: "CUSTOM:chat_tool_summary", team_action: "create" });
+    projectRendererEvent({
+      type: "TOOL_CALL_START", reply_id: "r1", tool_call_id: "t2", tool_call_name: "TeamDelete",
+    }, state);
+    const remove = projectRendererEvent({ type: "TOOL_CALL_END", reply_id: "r1", tool_call_id: "t2" }, state);
+    expect(remove[0]).toMatchObject({ type: "CUSTOM:chat_tool_summary", team_action: "delete" });
+    projectRendererEvent({
+      type: "TOOL_CALL_START", reply_id: "r1", tool_call_id: "t3", tool_call_name: "Read",
+    }, state);
+    const plain = projectRendererEvent({ type: "TOOL_CALL_END", reply_id: "r1", tool_call_id: "t3" }, state);
+    expect(plain[0]).not.toHaveProperty("team_action");
+  });
+
   it("TOOL_CALL_END 发截断披露摘要，原始 input 键不出投影且即清", () => {
     const state = createProjectionState();
     projectRendererEvent({

@@ -22,3 +22,12 @@ describe("助手 footer 复制显隐与间距（阶段 A1）", () => {
     expect(css).toMatch(/\.uw-chat-assistant-bubble\s+\.ant-bubble-footer\s*\{[^}]*margin-block-start:\s*0/s);
   });
 });
+
+
+describe("运行态 footer 行内活动指示（D4）", () => {
+  it("活动指示位于 footer 行（复制同位）且无独立行容器样式", () => {
+    expect(css).toMatch(/\.uw-chat-footer-row\s*\{[^}]*display:\s*flex/s);
+    expect(css).toMatch(/\.uw-chat-activity\s*\{[^}]*color:\s*var\(--uw-text-secondary\)/s);
+    expect(css).not.toMatch(/\.uw-chat-assistant-footer\s*>\s*\.uw-chat-activity\s*\{/s);
+  });
+});

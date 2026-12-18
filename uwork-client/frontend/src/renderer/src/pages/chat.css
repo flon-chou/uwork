@@ -1724,6 +1724,62 @@ button.uw-step-row:hover {
   gap: 8px;
   font-size: var(--uw-text-md);
 }
+/* 任务监控新增两区（2026-12-18 走查）：执行清单与子 Agent（与胶囊/卡片共用同一图标映射与状态点） */
+.uw-monitor-checklist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.uw-monitor-checklist-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 0;
+  font-size: var(--uw-text-sm);
+}
+.uw-monitor-checklist-icon {
+  flex: none;
+  display: inline-flex;
+  margin-top: 2px;
+  font-size: var(--uw-text-md);
+  color: var(--uw-text-tertiary);
+}
+.uw-monitor-checklist-item[data-state="completed"] .uw-monitor-checklist-icon {
+  color: var(--uw-status-success-icon);
+}
+.uw-monitor-checklist-item[data-state="in_progress"] .uw-monitor-checklist-icon {
+  color: var(--uw-status-info-icon);
+}
+.uw-monitor-checklist-subject {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.uw-monitor-checklist-item[data-state="completed"] .uw-monitor-checklist-subject {
+  color: var(--uw-text-tertiary);
+}
+.uw-monitor-checklist-item[data-state="pending"] .uw-monitor-checklist-subject {
+  color: var(--uw-text-secondary);
+}
+.uw-monitor-subagents {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.uw-monitor-subagent {
+  min-height: 28px;
+}
+.uw-monitor-subagent .uw-subagent-status-dot {
+  flex: none;
+}
 .uw-monitor-row {
   display: flex;
   align-items: center;

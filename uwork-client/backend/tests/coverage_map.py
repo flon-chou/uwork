@@ -120,12 +120,4 @@ INDIRECT: dict[str, tuple[str, str]] = {
         "tests/turn/test_chat_round.py",
         "准入辅助经 turn.admission 覆盖",
     ),
-    "uwork_kernel.turn.interrupt": (
-        "tests/turn/test_interrupt.py",
-        "close_interrupted_round 经打断端点覆盖",
-    ),
-    "uwork_kernel.turn.monitor": (
-        "tests/turn/test_chat_round.py",
-        "轮次监控经 turn.read 与 session.snapshot 覆盖",
-    ),
 }

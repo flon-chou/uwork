@@ -21,7 +21,7 @@ import { providerErrorSuggestion } from "../model";
 import type { ProviderError } from "../../../../../shared/chat-capabilities";
 import type { ChatBlock, ChatItem, UserMessageAction } from "../model";
 import { deriveRounds } from "../UWorkChatProvider";
-import { groupStatusOf, HitlReceipt, ProcessGroup, TurnHeader } from "./ProcessBlocks";
+import { groupStatusOf, HitlReceipt, ProcessGroup, SubAgentCard, TurnHeader } from "./ProcessBlocks";
 import { hasFailingStep } from "./stepRows";
 import { MessageAttachmentList } from "../AttachmentList";
 import type { MessageAttachmentActions } from "../AttachmentList";
@@ -341,11 +341,16 @@ export const AssistantMessageView = memo(function AssistantMessageView({ item, e
   const segments = useMemo(() => deriveRounds(item.blocks), [item.blocks]);
   // 末组下标（尾组）：组头状态词与段级默认开合的判据
   let lastGroupIndex = -1;
+  // 末链段下标：过程组、已决回执、子 Agent 卡片段同属整链；末链段之后的正文＝链外最终回复
+  let lastChainIndex = -1;
   segments.forEach((segment, index) => {
     if (segment.kind === "group") lastGroupIndex = index;
+    if (segment.kind === "group" || segment.kind === "hitl" || segment.kind === "subagent") {
+      lastChainIndex = index;
+    }
   });
-  // 链级折叠的隐藏面：末组及其之前的段（过程组/链内回执/中间叙事）；末组之后＝链外最终回复与回执，常显
-  const hasProcess = segments.some((segment, index) => segment.kind !== "flat" && index <= lastGroupIndex);
+  // 链存在判定含卡片/回执（仅卡片回合也可整链收起）；仅文本不算链
+  const hasProcess = lastChainIndex >= 0;
   // 链级折叠：忙态恒展开；终态默认收起（用户显式展开优先）；内嵌成员视图默认展开过程链
   const [chainOpen, setChainOpen] = useState(embedded);
   const chainVisible = embedded || running || chainOpen;
@@ -391,7 +396,12 @@ export const AssistantMessageView = memo(function AssistantMessageView({ item, e
             </div>
           );
         }
-        if (!chainVisible && index <= lastGroupIndex) return null;
+        if (!chainVisible) {
+          // 整链收起：过程组、回执与子 Agent 卡片一律收起（不论是否在最后一组之后/末组下标 -1）；
+          // 链内中间叙事隐藏，末链段之后的最终正文仍可见
+          if (segment.kind === "group" || segment.kind === "hitl" || segment.kind === "subagent") return null;
+          if (segment.kind === "text" && index < lastChainIndex) return null;
+        }
         if (segment.kind === "text") {
           const block = segment.block;
           if (block.type !== "text") return null;
@@ -404,6 +414,19 @@ export const AssistantMessageView = memo(function AssistantMessageView({ item, e
         if (segment.kind === "hitl") {
           const kind = segment.block.type === "ask" ? "ask" : "permission";
           return <HitlReceipt key={segment.block.id ?? index} kind={kind} block={segment.block} />;
+        }
+        if (segment.kind === "subagent") {
+          const block = segment.block;
+          if (block.type !== "tool") return null;
+          return (
+            <div
+              key={`subagent_${String(block.id ?? index)}`}
+              className="uw-chat-block"
+              data-block-type="subagent"
+            >
+              <SubAgentCard block={block} settled={isTerminalLifecycle(item.lifecycle)} />
+            </div>
+          );
         }
         const isTail = index === lastGroupIndex;
         const failedStep = hasFailingStep(segment.round.steps);

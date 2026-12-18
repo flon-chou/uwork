@@ -7,10 +7,11 @@ import { useEffect, useRef } from "react";
 import type { StreamEvent } from "../../../../shared/chat-events";
 import { useAttachmentPanel } from "../../components/attachmentPanelStore";
 import type { UseActiveChatApi } from "./useActiveChat";
-import { parseTeamView, subAgentMetaOf } from "./subAgentModel";
+import { parseTeamView, subAgentCardsOf, subAgentMetaOf } from "./subAgentModel";
+import type { SubAgentTeamView } from "./subAgentModel";
 import {
   applySubAgentEnvelope, beginSubAgentSession, getSubAgentState, resetSubAgents,
-  setSubAgentMeta, setSubAgentMissingName, setSubAgentTeam,
+  setSubAgentCards, setSubAgentMeta, setSubAgentTeam,
 } from "./subAgentStore";
 
 interface SubAgentBridge {
@@ -24,20 +25,32 @@ function chatBridge(): SubAgentBridge | undefined {
   return window.uwork?.chat as unknown as SubAgentBridge | undefined;
 }
 
+function teamIdentityOf(team: SubAgentTeamView): {
+  id: string;
+  members: Array<{ session_id: string; name: string; role: "created" | "invited" | "" }>;
+} {
+  return {
+    id: team.id,
+    members: team.members.map((member) => ({
+      session_id: member.session_id,
+      name: member.name,
+      role: member.role,
+    })),
+  };
+}
+
 export function useSubAgentSync(chat: UseActiveChatApi): void {
   const sessionId = chat.activeSession?.session_id ?? null;
   const panel = useAttachmentPanel();
   const panelRef = useRef(panel);
   panelRef.current = panel;
-  const hadTeamRef = useRef(false);
   const seqRef = useRef(0);
   const connected = chat.transport === "connected";
 
   useEffect(() => {
     beginSubAgentSession(sessionId);
-    panelRef.current.setSubAgentOpen(false);
-    panelRef.current.selectSubAgent(null);
-    hadTeamRef.current = false;
+    // 切 Leader 会话清空全部子 Agent 成员标签；未点击成员不建标签
+    panelRef.current.clearSubAgentTabs();
     if (sessionId === null) {
       return () => { resetSubAgents(); };
     }
@@ -49,6 +62,7 @@ export function useSubAgentSync(chat: UseActiveChatApi): void {
     return () => {
       off?.();
       resetSubAgents();
+      panelRef.current.clearSubAgentTabs();
     };
   }, [sessionId]);
 
@@ -65,25 +79,23 @@ export function useSubAgentSync(chat: UseActiveChatApi): void {
       if (result.status !== 200) return;
       const team = parseTeamView((result.body as Record<string, unknown> | undefined)?.team);
       setSubAgentTeam(team);
-      const hadTeam = hadTeamRef.current;
-      if (team !== null && !hadTeam) panelRef.current.setSubAgentOpen(true);
-      if (team === null && hadTeam) panelRef.current.setSubAgentOpen(false);
-      hadTeamRef.current = team !== null;
-      // 卡片点击早于团队详情返回：成员到位后补选，清掉临时「未找到」提示
-      const missing = getSubAgentState().missingName;
-      if (team !== null && missing !== null) {
-        const matched = team.members.find((member) => member.name === missing);
-        if (matched !== undefined) {
-          setSubAgentMissingName(null);
-          panelRef.current.selectSubAgent(matched.session_id);
-        }
-      }
+      // 团队消失清空全部标签；团队刷新按 team id＋活跃代际证据解析，移除不在团队的成员标签
+      panelRef.current.reconcileSubAgentTabs(
+        team === null ? null : teamIdentityOf(team),
+        getSubAgentState().activeGeneration,
+      );
     }).catch(() => undefined);
     return () => { cancelled = true; };
   }, [sessionId, chat.teamRevision, connected]);
 
   useEffect(() => {
     if (sessionId === null) return;
+    const facts = subAgentCardsOf(chat.messages);
     setSubAgentMeta(subAgentMetaOf(chat.messages));
+    setSubAgentCards(facts.cards, facts.activeGeneration);
+    const team = getSubAgentState().team;
+    if (team !== null) {
+      panelRef.current.reconcileSubAgentTabs(teamIdentityOf(team), facts.activeGeneration);
+    }
   }, [sessionId, chat.messages]);
 }

@@ -59,7 +59,26 @@ def _team(
     members: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     return {
-        "team": {"id": "team-1", "session_id": leader_session_id},
+        "team": {
+            "id": "team-1",
+            "session_id": leader_session_id,
+            "data": {
+                "members": [
+                    {
+                        "owner_id": ACCOUNT,
+                        "agent_id": "a-worker",
+                        "session_id": "s-worker",
+                        "role": "created",
+                    },
+                    {
+                        "owner_id": ACCOUNT,
+                        "agent_id": "a-invited",
+                        "session_id": "s-invited",
+                        "role": "invited",
+                    },
+                ],
+            },
+        },
         "leader_agent": {"id": "a-leader", "data": {"name": "工作台"}},
         "members": members if members is not None else [
             {
@@ -135,6 +154,7 @@ def test_team_endpoint_returns_leader_and_members(tmp_path: Path) -> None:
                 "session_id": "s-worker",
                 "name": "检索员",
                 "status": "running",
+                "role": "created",
             }],
         },
     }
@@ -248,3 +268,21 @@ async def test_sidebar_keeps_leader_when_member_listed_in_team(
         for item in group["items"]
     ]
     assert ids == ["s-leader"]
+
+
+def test_team_endpoint_exposes_member_role_for_same_name_disambiguation(
+    tmp_path: Path,
+) -> None:
+    """同名生成/邀请成员经官方 TeamRecord.data.members.role 区分（渲染层只解析 created）。"""
+    team = _team(members=[
+        {"agent": {"id": "a-worker", "data": {"name": "检索员"}}, "session_id": "s-worker"},
+        {"agent": {"id": "a-invited", "data": {"name": "检索员"}}, "session_id": "s-invited"},
+    ])
+    official = OfficialStub({"a-leader": [_view("s-leader", team=team)]})
+    response = _client(official, tmp_path).get("/v1/chat/s-leader/team")
+    assert response.status_code == 200, response.text
+    members = response.json()["team"]["members"]
+    assert [(m["session_id"], m["name"], m["role"]) for m in members] == [
+        ("s-worker", "检索员", "created"),
+        ("s-invited", "检索员", "invited"),
+    ]

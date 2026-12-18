@@ -173,3 +173,34 @@ describe("deriveRounds 规划工具展示过滤（US-CLI-101）", () => {
     expect(segments[0].round.failed).toBe(0);
   });
 });
+
+
+describe("deriveRounds 子 Agent 卡片独立成段（US-CLI-100）", () => {
+  const agentCreate = (name: string, state = "success"): ChatBlock => ({
+    type: "tool", id: `sub-${++seq}`, tool_call_id: `sub-${seq}`,
+    title: "子 Agent", summary: `子 Agent · ${name} · Explore`, state,
+    subagent: { name, role: "Explore", task: `${name} 的任务` },
+  } as ChatBlock);
+
+  it("AgentCreate 切出 subagent 段并断组：不计入组已执行/失败/lastKind", () => {
+    const segments = deriveRounds([
+      think(), tool("success"), agentCreate("检索员"), tool("error"), text("最终"),
+    ]);
+    expect(segments.map((segment) => segment.kind)).toEqual(["group", "subagent", "group", "text"]);
+    if (segments[0].kind !== "group" || segments[2].kind !== "group") return;
+    expect(segments[0].round.steps.map((step) => step.kind)).toEqual(["thinking", "tool"]);
+    expect(segments[0].round.executed).toBe(1);
+    expect(segments[2].round.steps).toHaveLength(1);
+    expect(segments[2].round.executed).toBe(1);
+    expect(segments[2].round.failed).toBe(1);
+  });
+
+  it("仅 subagent 卡片（无可视工具组）也产生独立段；按 subagent 字段或「子 Agent」标题识别", () => {
+    const titleOnly = { ...agentCreate("汇总员") } as Record<string, unknown>;
+    delete titleOnly.subagent;
+    const segments = deriveRounds([titleOnly as unknown as ChatBlock]);
+    expect(segments.map((segment) => segment.kind)).toEqual(["subagent"]);
+    const plain = deriveRounds([tool("success")]);
+    expect(plain.map((segment) => segment.kind)).toEqual(["group"]);
+  });
+});

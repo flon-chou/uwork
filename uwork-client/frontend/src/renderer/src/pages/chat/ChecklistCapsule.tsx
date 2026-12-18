@@ -15,7 +15,13 @@ const STATE_LABEL: Record<string, string> = {
   completed: "已完成",
 };
 
-function stateIconOf(state: string): ReactNode {
+/** 执行清单状态文案（胶囊浮层与任务监控区共用同一映射）。 */
+export function checklistStateLabel(state: string): string {
+  return STATE_LABEL[state] ?? state;
+}
+
+/** 执行清单状态图标（胶囊浮层与任务监控区共用同一映射：完成/进行中/待开始）。 */
+export function checklistStateIcon(state: string): ReactNode {
   if (state === "completed") return <CheckCircleOutlined />;
   if (state === "in_progress") return <LoadingOutlined spin />;
   return <ClockCircleOutlined />;
@@ -96,9 +102,9 @@ export function ChecklistCapsule({ items }: { items: ChecklistItem[] }) {
               key={item.id}
               className="uw-checklist-panel-item"
               data-state={item.state}
-              aria-label={`${STATE_LABEL[item.state] ?? item.state}：${item.subject}`}
+              aria-label={`${checklistStateLabel(item.state)}：${item.subject}`}
             >
-              <span className="uw-checklist-panel-icon" aria-hidden="true">{stateIconOf(item.state)}</span>
+              <span className="uw-checklist-panel-icon" aria-hidden="true">{checklistStateIcon(item.state)}</span>
               <span className="uw-checklist-panel-body">
                 {activeBlockers.length > 0 ? (
                   <Tooltip title={`等待：${blockerSummary}`} trigger={["hover", "focus"]}>
@@ -136,7 +142,7 @@ export function ChecklistCapsule({ items }: { items: ChecklistItem[] }) {
           aria-label="查看执行清单"
         >
           <span className="uw-checklist-capsule-icon" aria-hidden="true">
-            {stateIconOf(headerState)}
+            {checklistStateIcon(headerState)}
           </span>
           <span className="uw-checklist-capsule-count">
             已完成 <strong className="uw-checklist-capsule-done">{summary.done}</strong>

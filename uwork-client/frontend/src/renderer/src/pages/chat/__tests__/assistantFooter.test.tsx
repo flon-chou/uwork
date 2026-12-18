@@ -74,6 +74,59 @@ describe("全 LLM 消息 footer（W7b）", () => {
     expect(document.querySelector(".uw-chat-end-time")).not.toBeNull();
   });
 
+  it("运行态 footer 行只显示活动指示（替代复制位）：不显示复制、结束时间与核对入口", () => {
+    const onReconcile = vi.fn();
+    render(<AssistantFooter
+      item={item({
+        lifecycle: "running", terminal: undefined,
+        blocks: [{ type: "text", id: "b1", markdown: "流式正文", stream_state: "streaming" }],
+      })}
+      extras={{ lifecycle: "running", pendingStage: "thinking" }}
+      terminalActions={{ onReconcile }}
+    />);
+    const footer = document.querySelector(".uw-chat-assistant-footer");
+    expect(footer?.querySelectorAll(".uw-chat-footer-row")).toHaveLength(1);
+    expect(footer?.querySelector(".uw-chat-activity")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "复制回复" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "核对" })).toBeNull();
+    expect(footer?.querySelector(".uw-chat-end-time")).toBeNull();
+    // 不再有独立于 footer 行的活动行：活动指示直接在唯一 footer 行内
+    expect(footer?.querySelector(".uw-chat-activity")?.parentElement).toBe(
+      footer?.querySelector(".uw-chat-footer-row"),
+    );
+  });
+
+  it("等待态同样只显示活动指示，不给复制/核对/结束时间", () => {
+    render(<AssistantFooter
+      item={item({
+        lifecycle: "awaiting_permission", terminal: undefined,
+        blocks: [{ type: "text", id: "b1", markdown: "已有正文", stream_state: "done" }],
+      })}
+      terminalActions={{ onReconcile: vi.fn() }}
+    />);
+    expect(document.querySelector(".uw-chat-activity")?.textContent).toContain("等待工具确认");
+    expect(screen.queryByRole("button", { name: "复制回复" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "核对" })).toBeNull();
+    expect(document.querySelector(".uw-chat-end-time")).toBeNull();
+  });
+
+  it("终态才显示复制（有正文时）＋核对入口＋结束时间", () => {
+    const onReconcile = vi.fn();
+    render(<AssistantFooter
+      item={item({
+        lifecycle: "completed",
+        terminal: { finished_reason: "completed" },
+        blocks: [{ type: "text", id: "b1", markdown: "已完成", stream_state: "done" }],
+      })}
+      extras={{ lifecycle: "completed", terminalAt: "2026-12-08T02:03:04+00:00" }}
+      terminalActions={{ onReconcile }}
+    />);
+    expect(screen.getByRole("button", { name: "复制回复" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "核对" })).toBeInTheDocument();
+    expect(document.querySelector(".uw-chat-end-time")?.textContent).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
+    expect(document.querySelector(".uw-chat-activity")).toBeNull();
+  });
+
   it("成功终态同样有复制与真实结束时间", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });

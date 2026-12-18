@@ -8,11 +8,15 @@ import type {
 } from "./UWorkChatProvider";
 import { subAgentTaskOf } from "./UWorkChatProvider";
 
+export type SubAgentMemberRole = "created" | "invited" | "";
+
 export interface SubAgentTeamMember {
   agent_id: string;
   session_id: string;
   name: string;
   status: string;
+  /** 官方 TeamRecord.data.members.role：created=AgentCreate 生成，invited=借用，""=未知（旧形状）。 */
+  role: SubAgentMemberRole;
 }
 
 export interface SubAgentTeamView {
@@ -28,6 +32,19 @@ export interface SubAgentMeta {
   toolState: string;
 }
 
+/** AgentCreate 卡片的结构化归属事实：团队代际来自 Leader 历史中成功的 TeamCreate/TeamDelete。 */
+export interface SubAgentCardMeta extends SubAgentMeta {
+  toolCallId: string;
+  generation: number | null;
+  /** 是否属于当前活跃团队代际（generation 非空且等于 activeGeneration）。 */
+  current: boolean;
+}
+
+export interface SubAgentCardFacts {
+  cards: Record<string, SubAgentCardMeta>;
+  activeGeneration: number | null;
+}
+
 export interface SubAgentMemberStream {
   chat: ChatStreamState;
   seeded: boolean;
@@ -38,8 +55,9 @@ export interface SubAgentStoreState {
   leaderSessionId: string | null;
   team: SubAgentTeamView | null;
   meta: Record<string, SubAgentMeta>;
+  cards: Record<string, SubAgentCardMeta>;
+  activeGeneration: number | null;
   streams: Record<string, SubAgentMemberStream>;
-  missingName: string | null;
 }
 
 export type SubAgentStatusTone = "running" | "success" | "error" | "warning" | "muted";
@@ -85,11 +103,13 @@ export function parseTeamView(raw: unknown): SubAgentTeamView | null {
       const agentId = str(record.agent_id);
       const sessionId = str(record.session_id);
       if (agentId === "" || sessionId === "") continue;
+      const rawRole = str(record.role);
       members.push({
         agent_id: agentId,
         session_id: sessionId,
         name: str(record.name),
         status: str(record.status),
+        role: rawRole === "created" || rawRole === "invited" ? rawRole : "",
       });
     }
   }
@@ -98,6 +118,17 @@ export function parseTeamView(raw: unknown): SubAgentTeamView | null {
     leader: { agent_id: leaderAgentId, session_id: leaderSessionId, name: str(leader.name) },
     members,
   };
+}
+
+/** AgentCreate 卡片 → 当前 Leader 同团队内同名生成成员（官方 TeamMember role=created，唯一才解析）。
+ *  同名邀请成员（role=invited）或其他团队同名成员不参与解析，找不到返回 null。 */
+export function createdSubAgentMember(
+  team: SubAgentTeamView | null,
+  name: string,
+): SubAgentTeamMember | null {
+  if (team === null || name === "") return null;
+  const matches = team.members.filter((member) => member.role === "created" && member.name === name);
+  return matches.length === 1 ? matches[0] : null;
 }
 
 /** 角色归一：缺省或 default 等同 GeneralPurpose（官方模板语义）。 */
@@ -130,26 +161,77 @@ export function subAgentInfoOfBlock(block: {
   return { name, role: normalizeSubAgentRole(parts[1] ?? ""), task: "" };
 }
 
-/** Leader 消息中的 AgentCreate 行 → 按成员名索引的角色/任务/工具终态（最新一条生效）。 */
-export function subAgentMetaOf(
+/** Leader 历史结构化事实：按官方团队工具边界（成功 TeamCreate 开代、成功 TeamDelete 关代）
+ *  给每条 AgentCreate 卡片标注团队代际；官方 AgentCreate 结果只有文本、team_updated 载荷为空、
+ *  TeamOrigin 不含 team id，因此没有边界/状态证据的历史卡 current=false（保守不解析）。 */
+export function subAgentCardsOf(
   messages: MessageInfo<ChatMessage>[],
-): Record<string, SubAgentMeta> {
-  const meta: Record<string, SubAgentMeta> = {};
+): SubAgentCardFacts {
+  const cards: Record<string, SubAgentCardMeta> = {};
+  let active: number | null = null;
+  let nextGeneration = 0;
   for (const info of messages) {
     for (const block of info.message.blocks) {
       if (block.type !== "tool") continue;
+      const state = typeof block.state === "string" ? block.state : "";
+      if (block.team_action === "create" && state === "success") {
+        nextGeneration += 1;
+        active = nextGeneration;
+        continue;
+      }
+      if (block.team_action === "delete" && state === "success") {
+        active = null;
+        continue;
+      }
       const subagent = subAgentInfoOfBlock(block as unknown as {
         title?: unknown; summary?: unknown; subagent?: unknown;
       });
       if (subagent === null) continue;
-      const previous = meta[subagent.name];
-      meta[subagent.name] = {
+      const toolCallId = typeof block.tool_call_id === "string" && block.tool_call_id !== ""
+        ? block.tool_call_id : block.id;
+      if (toolCallId === "") continue;
+      cards[toolCallId] = {
         name: subagent.name,
         role: normalizeSubAgentRole(subagent.role),
-        task: subagent.task !== "" ? subagent.task : previous?.task ?? "",
-        toolState: block.state,
+        task: subagent.task,
+        toolState: state,
+        toolCallId,
+        generation: active,
+        current: false,
       };
     }
+  }
+  for (const card of Object.values(cards)) {
+    card.current = card.generation !== null && card.generation === active;
+  }
+  return { cards, activeGeneration: active };
+}
+
+/** 卡片可解析证据：工具终态 success（创建成功）且属于当前活跃团队代际。 */
+export function subAgentCardResolvable(
+  card: SubAgentCardMeta | undefined,
+): card is SubAgentCardMeta {
+  return card !== undefined && card.current && card.toolState === "success";
+}
+
+/** Leader 消息中的 AgentCreate 行 → 当前团队代际成员的角色/任务/工具终态（成功卡优先）。 */
+export function subAgentMetaOf(
+  messages: MessageInfo<ChatMessage>[],
+): Record<string, SubAgentMeta> {
+  const { cards } = subAgentCardsOf(messages);
+  const meta: Record<string, SubAgentMeta> = {};
+  for (const card of Object.values(cards)) {
+    if (!card.current) continue;
+    const previous = meta[card.name];
+    if (previous !== undefined && previous.toolState === "success" && card.toolState !== "success") {
+      continue;
+    }
+    meta[card.name] = {
+      name: card.name,
+      role: card.role,
+      task: card.task !== "" ? card.task : previous?.task ?? "",
+      toolState: card.toolState,
+    };
   }
   return meta;
 }
@@ -213,7 +295,8 @@ export function latestReportOf(messages: MessageInfo<ChatMessage>[]): string {
 export function subAgentMemberViews(state: SubAgentStoreState): SubAgentMemberView[] {
   if (state.team === null) return [];
   return state.team.members.map((member) => {
-    const meta = state.meta[member.name];
+    // AgentCreate 元数据只属于同名生成成员；邀请成员即使同名也不借用其角色/任务原文
+    const meta = member.role === "invited" ? undefined : state.meta[member.name];
     const stream = state.streams[member.session_id];
     const messages = stream?.chat.messages ?? [];
     const role = normalizeSubAgentRole(meta?.role ?? "");

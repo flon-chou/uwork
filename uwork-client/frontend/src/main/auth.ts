@@ -21,7 +21,7 @@ import { ipcMain, safeStorage, app } from "electron";
 import { ensureDeviceRegistered } from "./device";
 import { KernelSupervisor } from "./kernel";
 import { dataRoot } from "./paths";
-import { clearSession, loadSession, saveSession } from "./auth-session-store";
+import { clearSession, invalidateSessionWrites, loadSession, saveSession } from "./auth-session-store";
 import {
   decryptGatewayToken,
   encryptGatewayToken,
@@ -29,7 +29,7 @@ import {
   revokeGatewayToken,
 } from "./gateway-token";
 import { ensureGatewayCredential } from "./gateway-credential";
-import { refreshPersistedSession, restoreAccount, type RestoreResult } from "./auth-restore";
+import { refreshPersistedSession, restoreAccount, type PersistedAuthSession, type RestoreResult } from "./auth-restore";
 import { loadDeviceSettings, saveDeviceSettings } from "./settings";
 import { performLogout, type LogoutResult } from "./logout-flow";
 import { cancelAllChatSubscriptions } from "./chat-subscriptions";
@@ -40,7 +40,7 @@ let started: Promise<number> | null = null;
 // 但登录页随后的认证配置请求仍会等待重启完成，避免打到正在退场的账号运行时。
 let bootstrapReady = false;
 let runtimeRestart: Promise<void> | null = null;
-let logoutInFlight: Promise<LogoutResult> | null = null;
+let logoutInFlight: LogoutFlight | null = null;
 // 账号运行时启动窗口：supervisor.start(accountId) 内部会回调 onReady 链（凭证补推等），
 // 该链中的 ensureKernel 豁免退出重启屏障（否则与排在其后的 runtimeRestart 互锁）；
 // 普通 IPC 不在此窗口内，仍必须等待重启完成（M1）。
@@ -56,19 +56,185 @@ interface ActiveAccountInfo {
 
 let active: ActiveAccountInfo | null = null;
 
-// —— 续期单飞（§3.2）——
-interface AccessState {
-  accessToken: string;
-  expiresAt: number;
-  generation: number;
+// 只读生命周期监听：仅通知活跃账号变化，不参与鉴权状态或凭据读写
+type ActiveAccountChangeListener = () => void;
+const activeAccountChangeListeners = new Set<ActiveAccountChangeListener>();
+
+/** 注册活跃账号生命周期变化监听（登录/恢复/登出）；返回取消函数。 */
+export function onActiveAccountChange(listener: ActiveAccountChangeListener): () => void {
+  activeAccountChangeListeners.add(listener);
+  return () => {
+    activeAccountChangeListeners.delete(listener);
+  };
 }
 
+function notifyActiveAccountChange(): void {
+  for (const listener of [...activeAccountChangeListeners]) {
+    try {
+      listener();
+    } catch {
+      // 监听方异常不影响鉴权生命周期
+    }
+  }
+}
+
+// —— 续期单飞（§3.2）——
+interface SessionOwner {
+  account_id: string;
+  epoch: number;
+}
+
+interface AccessState {
+  account_id: string;
+  accessToken: string;
+  expiresAt: number;
+  epoch: number;
+}
+
+interface MemorySessionState {
+  owner: SessionOwner;
+  session: PersistedAuthSession;
+}
+
+interface RefreshFlight {
+  owner: SessionOwner;
+  promise: Promise<{ accessToken: string; epoch: number } | null>;
+}
+
+interface LogoutAttempt {
+  owner: SessionOwner | null;
+  epoch: number;
+  clearedEpoch: number | null;
+}
+
+interface LogoutFlight {
+  attempt: LogoutAttempt;
+  promise: Promise<LogoutResult>;
+}
+
+let owner: SessionOwner | null = null;
+let sessionEpoch = 0;
 let access: AccessState | null = null;
-let refreshInFlight: Promise<{ accessToken: string; generation: number } | null> | null =
-  null;
-let refreshAccountId: string | null = null;
-let restoreInFlight: Promise<RestoreResult> | null = null;
+// 当前会话最新真实 refresh 来源（登录/续期/恢复共享）；退出或切换会话即清空。
+let memorySession: MemorySessionState | null = null;
+let refreshInFlight: RefreshFlight | null = null;
+interface RestoreFlight {
+  epoch: number;
+  promise: Promise<RestoreResult>;
+}
+let restoreInFlight: RestoreFlight | null = null;
 const ACCESS_TTL_MS = 14 * 60 * 1000; // 服务端 15 分钟；提前 1 分钟进入续期窗口
+
+function isOwner(target: SessionOwner | null | undefined): target is SessionOwner {
+  return target != null && owner !== null
+    && owner.account_id === target.account_id
+    && owner.epoch === target.epoch;
+}
+
+function ownerOf(accountId: string): SessionOwner | null {
+  return owner !== null && owner.account_id === accountId ? owner : null;
+}
+
+function readMemorySession(target: SessionOwner): PersistedAuthSession | null {
+  return memorySession !== null
+    && memorySession.owner.account_id === target.account_id
+    && memorySession.owner.epoch === target.epoch
+    && memorySession.session.account_id === target.account_id
+    ? memorySession.session
+    : null;
+}
+
+function rememberSessionFor(target: SessionOwner, session: PersistedAuthSession): void {
+  if (isOwner(target) && session.account_id === target.account_id) {
+    memorySession = { owner: target, session };
+  }
+}
+
+async function persistSessionFor(
+  target: SessionOwner,
+  session: PersistedAuthSession,
+): Promise<boolean> {
+  if (!isOwner(target) || session.account_id !== target.account_id) return false;
+  const persisted = await saveSession(session);
+  return persisted && isOwner(target);
+}
+
+async function clearSessionFor(target: SessionOwner): Promise<void> {
+  if (!isOwner(target)) return;
+  await clearSession();
+}
+
+function invalidateWrites(): void {
+  invalidateSessionWrites();
+}
+
+function resetRuntimeState(): number {
+  sessionEpoch += 1;
+  owner = null;
+  active = null;
+  access = null;
+  memorySession = null;
+  clearRefreshTimer();
+  proactiveRetry = 0;
+  kernelTokenDesired = null;
+  refreshInFlight = null;
+  invalidateWrites();
+  notifyActiveAccountChange();
+  return sessionEpoch;
+}
+
+function startLifecycle(accountId: string): SessionOwner {
+  const epoch = resetRuntimeState();
+  const next: SessionOwner = { account_id: accountId, epoch };
+  owner = next;
+  return next;
+}
+
+function claimLifecycle(accountId: string, epoch: number): SessionOwner | null {
+  if (sessionEpoch !== epoch) return null;
+  const next: SessionOwner = { account_id: accountId, epoch };
+  owner = next;
+  return next;
+}
+
+function beginLogoutAttempt(): LogoutAttempt {
+  const previous = owner;
+  sessionEpoch += 1;
+  let nextOwner: SessionOwner | null = null;
+  if (previous !== null) {
+    nextOwner = { account_id: previous.account_id, epoch: sessionEpoch };
+    owner = nextOwner;
+    if (access !== null && access.account_id === previous.account_id
+        && access.epoch === previous.epoch) {
+      access = { ...access, epoch: nextOwner.epoch };
+    }
+    if (memorySession !== null && memorySession.owner.account_id === previous.account_id
+        && memorySession.owner.epoch === previous.epoch) {
+      memorySession = { owner: nextOwner, session: memorySession.session };
+    }
+  }
+  refreshInFlight = null;
+  invalidateWrites();
+  return { owner: nextOwner, epoch: sessionEpoch, clearedEpoch: null };
+}
+
+function isLogoutOwned(attempt: LogoutAttempt): boolean {
+  if (attempt.clearedEpoch !== null) {
+    return sessionEpoch === attempt.clearedEpoch && owner === null;
+  }
+  if (sessionEpoch !== attempt.epoch) return false;
+  return attempt.owner === null ? owner === null : isOwner(attempt.owner);
+}
+
+function ownerLostError(): Error & { detail: string } {
+  return Object.assign(new Error("会话已切换，旧恢复结果已忽略"), {
+    detail: "会话已切换，旧恢复结果已忽略",
+  });
+}
+
+function assertOwner(target: SessionOwner): void {
+  if (!isOwner(target)) throw ownerLostError();
+}
 
 // 内核不自行续期，主进程空闲时也必须主动刷新并推送令牌。
 const PROACTIVE_REFRESH_AHEAD_MS = 60_000;
@@ -86,27 +252,37 @@ function clearRefreshTimer(): void {
 function armRefreshTimer(accountId: string, delay: number): void {
   refreshTimer = setTimeout(() => {
     refreshTimer = null;
-    void proactiveRefresh(accountId);
+    const currentOwner = ownerOf(accountId);
+    if (currentOwner === null) return;
+    void proactiveRefresh(currentOwner).catch((error) => {
+      console.warn("凭证轮换：主动续期失败", error);
+    });
   }, delay);
   refreshTimer.unref?.();
 }
 
-function scheduleProactiveRefresh(accountId: string, expiresAt: number): void {
+function scheduleProactiveRefresh(target: SessionOwner, expiresAt: number): void {
+  if (!isOwner(target)) return;
   clearRefreshTimer();
   proactiveRetry = 0;
-  armRefreshTimer(accountId, Math.max(0, expiresAt - Date.now() - PROACTIVE_REFRESH_AHEAD_MS));
+  armRefreshTimer(target.account_id, Math.max(0, expiresAt - Date.now() - PROACTIVE_REFRESH_AHEAD_MS));
 }
 
-async function proactiveRefresh(accountId: string): Promise<void> {
-  if (access === null || active === null || active.account_id !== accountId) return;
-  const generation = generationOf(accountId);
-  if (access.generation !== generation) return;
-  const token = await ensureAccessToken(accountId, { force: true });
-  if (active?.account_id !== accountId || generationOf(accountId) !== generation) return;
+async function proactiveRefresh(target: SessionOwner): Promise<void> {
+  if (!isOwner(target)) return;
+  if (access === null || access.account_id !== target.account_id
+      || access.epoch !== target.epoch) return;
+  let token: string | null = null;
+  try {
+    token = await ensureAccessToken(target.account_id, { force: true });
+  } catch (error) {
+    console.warn("凭证轮换：主动续期异常，稍后重试", error);
+  }
+  if (!isOwner(target)) return;
   if (token !== null) return; // 成功路径由 ensureAccessToken 重排下一次主动续期
   // 刷新失败（网络/服务暂不可用）：不清登录态，退避重试直到成功或登出/切号。
   proactiveRetry += 1;
-  armRefreshTimer(accountId, Math.min(PROACTIVE_REFRESH_AHEAD_MS, PROACTIVE_REFRESH_RETRY_MS * proactiveRetry));
+  armRefreshTimer(target.account_id, Math.min(PROACTIVE_REFRESH_AHEAD_MS, PROACTIVE_REFRESH_RETRY_MS * proactiveRetry));
 }
 
 // —— 轮换事务：内核为订阅方 ——
@@ -139,18 +315,20 @@ function syncKernelLoginToken(token: string): Promise<void> {
 }
 
 /** 待补推收敛：令牌已被新轮换或退出取代则作废，否则重试同步。 */
-async function flushPendingKernelToken(): Promise<void> {
+async function flushPendingKernelToken(target: SessionOwner): Promise<void> {
   const token = kernelTokenDesired;
   if (token === null) return;
-  if (access === null || access.accessToken !== token) {
+  if (!isOwner(target) || access === null || access.account_id !== target.account_id
+      || access.epoch !== target.epoch || access.accessToken !== token) {
     kernelTokenDesired = null;
     return;
   }
   await syncKernelLoginToken(token);
 }
 
-function accessValid(): boolean {
-  return access !== null && Date.now() < access.expiresAt;
+function accessValidFor(target: SessionOwner): boolean {
+  return access !== null && access.account_id === target.account_id
+    && access.epoch === target.epoch && Date.now() < access.expiresAt;
 }
 
 async function refreshRequest(
@@ -166,69 +344,84 @@ async function refreshRequest(
   }
 }
 
-/** 主进程统一续期：同一会话并发只发一次 refresh，等待者共享结果。 */
+/** 主进程统一续期：单飞覆盖读源→旋转→落盘→推送全链，结果按账号+会话代际校验。 */
 async function ensureAccessToken(
   accountId: string,
   options?: { force?: boolean },
 ): Promise<string | null> {
-  if (
-    !options?.force
-    && access !== null && access.generation === generationOf(accountId) && accessValid()
-  ) {
-    if (kernelTokenDesired !== null) await flushPendingKernelToken();
-    return access.accessToken;
+  const flightOwner = ownerOf(accountId);
+  if (flightOwner === null) return null;
+  if (!options?.force && accessValidFor(flightOwner)) {
+    if (kernelTokenDesired !== null) await flushPendingKernelToken(flightOwner);
+    if (!isOwner(flightOwner)) return null;
+    if (accessValidFor(flightOwner)) return access!.accessToken;
   }
-  await ensureKernel();
-  const persisted = await loadSession();
-  if (persisted === null || persisted.account_id !== accountId) return null;
-  if (refreshInFlight !== null && refreshAccountId === accountId) {
-    return (await refreshInFlight)?.accessToken ?? null;
+  const existing = refreshInFlight;
+  if (existing !== null && existing.owner.account_id === flightOwner.account_id
+      && existing.owner.epoch === flightOwner.epoch) {
+    const shared = await existing.promise;
+    if (!isOwner(flightOwner) || shared === null || shared.epoch !== flightOwner.epoch) {
+      return null;
+    }
+    return shared.accessToken;
   }
-  const generation = generationOf(accountId);
-  refreshAccountId = accountId;
-  const refresh = (async () => {
-    const outcome = await refreshPersistedSession(persisted, {
+  const flight: RefreshFlight = { owner: flightOwner, promise: Promise.resolve(null) };
+  flight.promise = (async (): Promise<{ accessToken: string; epoch: number } | null> => {
+    await ensureKernel();
+    if (!isOwner(flightOwner)) return null;
+    const source = readMemorySession(flightOwner) ?? await loadSession();
+    if (!isOwner(flightOwner)) return null;
+    if (source === null || source.account_id !== accountId) return null;
+    const outcome = await refreshPersistedSession(source, {
       request: refreshRequest,
-      saveSession,
-      clearSession,
+      saveSession: (session) => persistSessionFor(flightOwner, session),
+      clearSession: () => clearSessionFor(flightOwner),
       ensureKernel,
       establishRuntime: async () => {},
       now: Date.now,
-    }, generation, () => generationOf(accountId) === generation);
-    if (outcome.kind !== "refreshed") return null;
+      rememberSession: (session) => rememberSessionFor(flightOwner, session),
+    }, flightOwner.epoch, () => isOwner(flightOwner));
+    if (outcome.kind !== "refreshed") {
+      if (outcome.kind === "unauthenticated" && isOwner(flightOwner)) {
+        memorySession = null;
+        access = null;
+      }
+      return null;
+    }
+    if (!isOwner(flightOwner)) return null;
+    const rotated: PersistedAuthSession = {
+      account_id: accountId,
+      email: source.email,
+      ...(outcome.display_name === undefined ? {} : { display_name: outcome.display_name }),
+      refresh_token: outcome.refresh_token,
+    };
+    rememberSessionFor(flightOwner, rotated);
     access = {
+      account_id: accountId,
       accessToken: outcome.access_token,
       expiresAt: outcome.expires_at,
-      generation,
+      epoch: flightOwner.epoch,
     };
     // 轮换＝全消费方同步：内核持登录时快照，不推送则 15min 后云端调用全 401
     await syncKernelLoginToken(outcome.access_token);
-    scheduleProactiveRefresh(accountId, outcome.expires_at);
-    return { accessToken: outcome.access_token, generation };
-  })();
-  refreshInFlight = refresh;
-  try {
-    return (await refresh)?.accessToken ?? null;
-  } finally {
-    // 退出会主动断开旧刷新引用；迟到 finally 不得清掉同账号新登录发起的新刷新。
-    if (refreshInFlight === refresh) {
-      refreshInFlight = null;
-      refreshAccountId = null;
+    if (!isOwner(flightOwner)) return null;
+    const current = access;
+    if (current === null || current.accessToken !== outcome.access_token
+        || current.epoch !== flightOwner.epoch) {
+      return null;
     }
-  }
-}
-
-// 会话代际：切号/退出即失效旧续期结果与内存 access（迟到响应不复活旧账号）
-const generations = new Map<string, number>();
-
-function generationOf(accountId: string): number {
-  return generations.get(accountId) ?? 0;
-}
-
-function bumpGeneration(accountId: string): void {
-  generations.set(accountId, (generations.get(accountId) ?? 0) + 1);
-  if (access !== null && access.generation !== generationOf(accountId)) {
-    access = null;
+    scheduleProactiveRefresh(flightOwner, outcome.expires_at);
+    return { accessToken: outcome.access_token, epoch: flightOwner.epoch };
+  })();
+  refreshInFlight = flight;
+  try {
+    const result = await flight.promise;
+    if (!isOwner(flightOwner) || result === null || result.epoch !== flightOwner.epoch) {
+      return null;
+    }
+    return result.accessToken;
+  } finally {
+    if (refreshInFlight === flight) refreshInFlight = null;
   }
 }
 
@@ -388,30 +581,38 @@ async function establishAccountRuntime(
   email: string,
   displayName: string | undefined,
   deviceId: string,
+  sessionOwner: SessionOwner,
 ): Promise<void> {
+  assertOwner(sessionOwner);
   const root = app.getPath("userData");
   const previous = await decryptGatewayToken(root, accountId, async (value) =>
     (await safeStorage.decryptStringAsync(value)).result,
   );
+  assertOwner(sessionOwner);
   let gatewayToken = previous?.token ?? null;
   if (gatewayToken === null) {
     const issued = await issueGatewayToken(
       accountId, serverOrigin(), loginToken, deviceId, fetch, async () => {},
     );
+    assertOwner(sessionOwner);
     gatewayToken = issued.token;
     await encryptGatewayToken(root, accountId, issued, (value) => safeStorage.encryptStringAsync(value));
   }
+  assertOwner(sessionOwner);
   accountStartInFlight = true;
   try {
     await supervisor.start(accountId, { loginToken, gatewayToken });
+    assertOwner(sessionOwner);
   } finally {
     accountStartInFlight = false;
   }
   bootstrapReady = false;
+  assertOwner(sessionOwner);
   await supervisor.pushAuthState({ loginToken, gatewayToken });
+  assertOwner(sessionOwner);
   // 新运行时已收本次登录/恢复令牌，旧待补推随之作废
   kernelTokenDesired = null;
-  const credentialId = await ensureGatewayCredential(
+  await ensureGatewayCredential(
     (url, init) => kernelTicketJson(
       url,
       init?.body === undefined ? undefined : JSON.parse(String(init.body)),
@@ -420,8 +621,9 @@ async function establishAccountRuntime(
     ),
     serverOrigin(),
   );
+  assertOwner(sessionOwner);
   active = { account_id: accountId, email, display_name: displayName, runtime: "account" };
-  return;
+  notifyActiveAccountChange();
 }
 
 /**
@@ -442,33 +644,46 @@ export async function establishSession(
   if (typeof accountId !== "string" || typeof refreshToken !== "string") {
     throw new Error("登录响应缺少账号或刷新令牌");
   }
-  bumpGeneration(accountId);
+  const sessionOwner = startLifecycle(accountId);
   const email = normalizeEmail(emailHint) || normalizeEmail(body.email);
   const displayName = typeof body.display_name === "string" ? body.display_name : undefined;
   const accessToken = typeof body.access_token === "string" ? body.access_token : null;
-  let deviceId: string | null = null;
-  if (accessToken !== null) {
-    deviceId = (await ensureDeviceRegistered(supervisor, accountId, accessToken)).device_id;
-  }
-  const persisted = await saveSession({
+  const loginSession: PersistedAuthSession = {
     account_id: accountId,
     email,
     ...(displayName === undefined ? {} : { display_name: displayName }),
     refresh_token: refreshToken,
-  });
+  };
+  let deviceId: string | null = null;
+  if (accessToken !== null) {
+    deviceId = (await ensureDeviceRegistered(supervisor, accountId, accessToken)).device_id;
+    assertOwner(sessionOwner);
+  }
+  assertOwner(sessionOwner);
+  const persisted = await persistSessionFor(sessionOwner, loginSession);
+  assertOwner(sessionOwner);
+  rememberSessionFor(sessionOwner, loginSession);
   if (email !== "") {
     saveDeviceSettings(dataRoot(), { auth: { last_account_email: email } });
   }
   access = {
+    account_id: accountId,
     accessToken: accessToken ?? "",
     expiresAt: accessExpiry(body.expires_in),
-    generation: generationOf(accountId),
+    epoch: sessionOwner.epoch,
   };
-  scheduleProactiveRefresh(accountId, access.expiresAt);
+  scheduleProactiveRefresh(sessionOwner, access.expiresAt);
   const loginToken = accessToken ?? await ensureAccessToken(accountId);
+  assertOwner(sessionOwner);
   if (loginToken === null) throw new Error("无法建立账号运行时：登录态不可用");
-  deviceId ??= (await ensureDeviceRegistered(supervisor, accountId, loginToken)).device_id;
-  await establishAccountRuntime(accountId, loginToken, email, displayName, deviceId);
+  if (deviceId === null) {
+    deviceId = (await ensureDeviceRegistered(supervisor, accountId, loginToken)).device_id;
+    assertOwner(sessionOwner);
+  }
+  await establishAccountRuntime(
+    accountId, loginToken, email, displayName, deviceId, sessionOwner,
+  );
+  assertOwner(sessionOwner);
   started = null;
   return persisted ? "encrypted" : "memory_only";
 }
@@ -484,10 +699,9 @@ function authServerRequest(path: string, init: RequestInit): Promise<Response> {
 }
 
 function currentRevocationToken(accountId: string): string | null {
-  return access !== null
-    && access.generation === generationOf(accountId)
-    && accessValid()
-    ? access.accessToken
+  const currentOwner = ownerOf(accountId);
+  return currentOwner !== null && accessValidFor(currentOwner)
+    ? access!.accessToken
     : null;
 }
 
@@ -495,22 +709,13 @@ function currentRevocationToken(accountId: string): string | null {
 function clearLocalAuthState(accountId: string | null): void {
   cancelAllChatSubscriptions();
   if (accountId !== null && accountId !== "") {
-    bumpGeneration(accountId);
     try {
       revokeGatewayToken(app.getPath("userData"), accountId);
     } catch (error) {
       console.warn("退出登录：网关令牌缓存删除失败", error);
     }
   }
-  access = null;
-  clearRefreshTimer();
-  proactiveRetry = 0;
-  // 旧会话的待补推不得在退出后复活
-  kernelTokenDesired = null;
-  active = null;
-  // 旧刷新由 generation 判失效；立即断开引用，允许新会话重新发起单飞刷新。
-  refreshInFlight = null;
-  refreshAccountId = null;
+  resetRuntimeState();
 }
 
 /** 后台回引导运行时：退出 IPC 不等待冷启动；随后的内核请求经 runtimeRestart 等待屏障。 */
@@ -563,67 +768,149 @@ async function revokeRemoteSession(accessToken: string): Promise<boolean> {
  * 同一时刻的重复退出共享一次执行结果。
  */
 function logoutCurrent(): Promise<LogoutResult> {
-  if (logoutInFlight !== null) return logoutInFlight;
-  const run = performLogout({
-    loadSession,
-    currentAccountId: () => active?.account_id ?? null,
-    accessTokenFor: currentRevocationToken,
-    clearPersistedSession: clearSession,
-    clearLocalState: clearLocalAuthState,
-    restartRuntime: restartBootstrapRuntime,
-    refreshAccessToken: refreshAccessTokenForLogout,
-    revokeRemote: revokeRemoteSession,
+  if (logoutInFlight !== null && isLogoutOwned(logoutInFlight.attempt)) {
+    return logoutInFlight.promise;
+  }
+  const attempt = beginLogoutAttempt();
+  let localCleared = false;
+  const started = performLogout({
+    loadSession: async () => {
+      if (!isLogoutOwned(attempt)) return null;
+      const currentOwner = attempt.owner;
+      if (currentOwner !== null) {
+        const memory = readMemorySession(currentOwner);
+        if (memory !== null) return memory;
+      }
+      return loadSession();
+    },
+    currentAccountId: () => (isLogoutOwned(attempt) ? active?.account_id ?? null : null),
+    accessTokenFor: (accountId) =>
+      isLogoutOwned(attempt) ? currentRevocationToken(accountId) : null,
+    clearPersistedSession: async () => {
+      if (!isLogoutOwned(attempt)) return;
+      await clearSession();
+    },
+    clearLocalState: (accountId) => {
+      if (!isLogoutOwned(attempt)) return;
+      clearLocalAuthState(accountId);
+      localCleared = true;
+      attempt.clearedEpoch = sessionEpoch;
+    },
+    restartRuntime: () => {
+      if (!localCleared || attempt.clearedEpoch === null
+          || sessionEpoch !== attempt.clearedEpoch) return;
+      restartBootstrapRuntime();
+    },
+    refreshAccessToken: async (refreshToken) => {
+      if (!isLogoutOwned(attempt)) return null;
+      return refreshAccessTokenForLogout(refreshToken);
+    },
+    revokeRemote: async (accessToken) => {
+      if (!isLogoutOwned(attempt)) return false;
+      return revokeRemoteSession(accessToken);
+    },
   });
-  logoutInFlight = run.finally(() => {
-    logoutInFlight = null;
-  });
-  return logoutInFlight;
+  const flight: LogoutFlight = {
+    attempt,
+    promise: started.then((result) => {
+      if (attempt.clearedEpoch === null || sessionEpoch !== attempt.clearedEpoch) {
+        return { logged_out: false, remote_confirmed: false };
+      }
+      return result;
+    }),
+  };
+  logoutInFlight = flight;
+  const clearFlight = (): void => {
+    if (logoutInFlight === flight) logoutInFlight = null;
+  };
+  void flight.promise.then(clearFlight, clearFlight);
+  return flight.promise;
 }
 
 /** 重启恢复：先启动内核再刷新；并发调用共享同一次恢复。 */
 async function restoreSession(): Promise<RestoreResult> {
-  if (restoreInFlight !== null) return restoreInFlight;
+  if (logoutInFlight !== null && isLogoutOwned(logoutInFlight.attempt)) {
+    return logoutInFlight.attempt.clearedEpoch !== null
+      ? { account: null, restore_status: "logged_out" }
+      : { account: null, restore_status: "unavailable", detail: "正在退出登录，旧会话不可恢复" };
+  }
+  if (restoreInFlight !== null && restoreInFlight.epoch === sessionEpoch) {
+    return restoreInFlight.promise;
+  }
+  const retained = owner !== null && memorySession !== null
+    && memorySession.owner.account_id === owner.account_id
+    && memorySession.owner.epoch === owner.epoch
+    ? memorySession.session
+    : null;
+  const lifecycleEpoch = resetRuntimeState();
   const run = (async (): Promise<RestoreResult> => {
-    const persisted = await loadSession();
+    const disk = retained === null ? await loadSession() : null;
+    if (sessionEpoch !== lifecycleEpoch) {
+      return { account: null, restore_status: "unavailable", detail: "会话已切换，旧恢复结果已忽略" };
+    }
+    const persisted = retained ?? disk;
     if (persisted === null) return { account: null, restore_status: "logged_out" };
-    const generation = generationOf(persisted.account_id);
-    const isCurrent = () => generationOf(persisted.account_id) === generation;
+    const restoreOwner = claimLifecycle(persisted.account_id, lifecycleEpoch);
+    if (restoreOwner === null) {
+      return { account: null, restore_status: "unavailable", detail: "会话已切换，旧恢复结果已忽略" };
+    }
+    if (retained !== null) {
+      rememberSessionFor(restoreOwner, retained);
+    }
+    const isCurrent = () => isOwner(restoreOwner);
     const result = await restoreAccount(persisted, {
       request: refreshRequest,
-      saveSession,
-      clearSession,
+      saveSession: (session) => persistSessionFor(restoreOwner, session),
+      clearSession: () => clearSessionFor(restoreOwner),
       ensureKernel,
       establishRuntime: async (input) => {
         const device = await ensureDeviceRegistered(
           supervisor, input.account_id, input.access_token,
         );
+        assertOwner(restoreOwner);
         await establishAccountRuntime(
           input.account_id,
           input.access_token,
           input.email,
           input.display_name,
           device.device_id,
+          restoreOwner,
         );
         if (isCurrent()) {
           access = {
-            accessToken: input.access_token, expiresAt: input.expires_at, generation,
+            account_id: input.account_id,
+            accessToken: input.access_token,
+            expiresAt: input.expires_at,
+            epoch: restoreOwner.epoch,
           };
-          scheduleProactiveRefresh(persisted.account_id, input.expires_at);
+          scheduleProactiveRefresh(restoreOwner, input.expires_at);
         }
       },
+      rememberSession: (session) => rememberSessionFor(restoreOwner, session),
       now: Date.now,
-    }, generation, isCurrent);
+    }, restoreOwner.epoch, isCurrent);
+    if (!isCurrent()) {
+      return result.restore_status === "restored"
+        ? { account: null, restore_status: "unavailable", detail: "会话已切换，旧恢复结果已忽略" }
+        : result;
+    }
+    if (result.restore_status === "logged_out") {
+      resetRuntimeState();
+      return result;
+    }
     if (result.restore_status === "restored" && result.account !== null) {
       active = { ...result.account, runtime: "account" };
       started = null;
+      notifyActiveAccountChange();
     }
     return result;
   })();
-  restoreInFlight = run;
+  const flight: RestoreFlight = { epoch: lifecycleEpoch, promise: run };
+  restoreInFlight = flight;
   try {
     return await run;
   } finally {
-    if (restoreInFlight === run) restoreInFlight = null;
+    if (restoreInFlight === flight) restoreInFlight = null;
   }
 }
 

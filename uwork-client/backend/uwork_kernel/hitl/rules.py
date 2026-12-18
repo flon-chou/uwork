@@ -10,7 +10,6 @@ ExternalExecutionResultEvent）。编排（锁序、云端准入、失败重读�
 from __future__ import annotations
 
 import hashlib
-import json
 from typing import Any, Final, Literal
 
 from agentscope.event import ConfirmResult, UserConfirmResultEvent
@@ -39,11 +38,7 @@ _ASK_USER_TOOL: Final[str] = "AskUser"
 
 
 def request_digest_of(raw_input: str) -> str:
-    """权限请求摘要（§10.3-4）：合法 JSON 哈希原文，非法前缀 ``raw:``。"""
-    try:
-        json.loads(raw_input)
-    except ValueError:
-        return "raw:" + raw_input
+    """权限请求摘要（§8.14）：任何原文一律 SHA-256(UTF-8) 十六进制，不重新序列化、不回显原文。"""
     return hashlib.sha256(raw_input.encode("utf-8")).hexdigest()
 
 

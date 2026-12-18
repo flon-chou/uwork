@@ -270,12 +270,14 @@ class PendingReplyStore:
         stop_reason: FieldValue = UNSET,
         close_intent: FieldValue = UNSET,
         close_finished_reason: FieldValue = UNSET,
+        expected_local_version: int | None = None,
     ) -> PendingReplyRecord:
         """条件状态迁移：任一字段实际变化即递增 local_version；terminal 不可逆。
 
         - 显式传 None 表示清空该字段；不传（UNSET）表示不改动。
         - 落 terminal 时自动写 ``terminal_at``（若未显式提供）。
         - admission_rejected 之后 run_state 不得被覆盖（官方 error 不掩盖预检拒绝）。
+        - expected_local_version 非空时按该版本条件写，版本已变抛 PendingReplyStateError。
         """
         updates: dict[str, str | None] = {}
         for column, value in (
@@ -294,6 +296,11 @@ class PendingReplyStore:
             current = self._read(conn, reply_id)
             if current is None:
                 raise PendingReplyStateError(f"pending 不存在：{reply_id}")
+            if (
+                expected_local_version is not None
+                and current.local_version != expected_local_version
+            ):
+                raise PendingReplyStateError("local_version 已变化，条件写失败")
             changed = {
                 column: value
                 for column, value in updates.items()
@@ -311,14 +318,18 @@ class PendingReplyStore:
             if changed.get("run_state") == "terminal" and current.terminal_at is None:
                 changed["terminal_at"] = _utc_now()
             set_clause = ", ".join(f"{column}=?" for column in changed)
+            where = " WHERE reply_id=? AND run_state NOT IN ('terminal')"
+            params: list[object] = [*changed.values(), reply_id]
+            if expected_local_version is not None:
+                where += " AND local_version=?"
+                params.append(expected_local_version)
             cursor = conn.execute(
                 "UPDATE business_pending_reply SET " + set_clause
-                + ", local_version=local_version+1"
-                + " WHERE reply_id=? AND run_state NOT IN ('terminal')",
-                (*changed.values(), reply_id),
+                + ", local_version=local_version+1" + where,
+                params,
             )
-            if cursor.rowcount == 0:  # 并发竞态：以库内终态为准
-                raise PendingReplyStateError("pending 已 terminal，状态不可逆")
+            if cursor.rowcount == 0:  # 并发竞态：以库内终态/最新版本为准
+                raise PendingReplyStateError("pending 已 terminal 或版本已变，条件写失败")
             return self._read(conn, reply_id)  # type: ignore[return-value]
 
     def has_newer_reply_started(self, session_id: str, started_at: str) -> bool:

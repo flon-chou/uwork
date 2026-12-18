@@ -65,7 +65,7 @@ class RoundReadService:
             raise LookupError(reply_id)  # 404 同形：不存在/跨会话不可区分
         if record.run_state == "admission_rejected":
             return _local_shape(record, "admission_rejected")
-        if not record.billable:
+        if not record.billable or record.batch_state == "no":
             return _local_shape(record, "nonbillable")
         if record.batch_state != "yes":
             return _syncing_shape(record)

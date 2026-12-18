@@ -25,6 +25,10 @@ export function accountDir(accountId: string): string {
   return path.join(accountsRoot(), accountId);
 }
 
+export function sessionReadFile(accountId: string): string {
+  return path.join(accountDir(accountId), "session-read.json");
+}
+
 export function capabilitiesDir(kind: string): string {
   if (!CAPABILITY_KINDS.has(kind)) {
     throw new Error(`非法能力种类（须 skills/connectors/plugins）：${kind}`);

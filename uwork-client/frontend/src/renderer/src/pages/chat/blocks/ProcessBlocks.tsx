@@ -15,8 +15,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ChatRound, RoundStep, RoundStepKind, ThinkingBlock } from "../UWorkChatProvider";
 import { rowOf, stepFailed, stepSettled } from "./stepRows";
-import type { ProcessRow, RowBlock } from "./stepRows";
+import type { AskReceiptItem, ProcessRow, RowBlock } from "./stepRows";
 import { IconChevronDown, IconChevronRight } from "../../../components/ui/ChevronIcon";
+import { useAttachmentPanel } from "../../../components/attachmentPanelStore";
+import { useSubAgentState } from "../subAgentStore";
+import {
+  createdSubAgentMember, subAgentCardResolvable, subAgentInfoOfBlock,
+  subAgentRoleLabel, subAgentStatusOf,
+} from "../subAgentModel";
 
 /** 终态耗时文案（六轮反馈：秒级「N秒」/「M分S秒」；净执行口径不变）。 */
 export function durationTextOf(totalMs: number): string {
@@ -66,19 +72,21 @@ export interface TurnHeaderProps {
   hasProcess: boolean;
   open: boolean;
   onToggle: () => void;
-  /** 净执行时长（轮读权威值；状态行只在终态在位）。 */
+  /** 净执行时长（轮读权威值；状态行只在终态在位；无数据不展示耗时）。 */
   workedMs?: number;
 }
 
 /** 回合头：头像＋名称行常显；链级头仅终态在位（dot＋状态·耗时＋共享细箭头）。 */
 export function TurnHeader({
-  lifecycle, running, hasProcess, open, onToggle, workedMs = 0,
+  lifecycle, running, hasProcess, open, onToggle, workedMs,
 }: TurnHeaderProps) {
   const status = chainStatusOf(lifecycle);
   const body = (
     <>
       <span className={`uw-chat-turn-dot is-${status.tone}`} aria-hidden="true" />
-      <span className="uw-chat-turn-status-text">{status.label} · 耗时 {durationTextOf(workedMs)}</span>
+      <span className="uw-chat-turn-status-text">
+        {status.label}{workedMs !== undefined ? ` · 耗时 ${durationTextOf(workedMs)}` : ""}
+      </span>
       {hasProcess && (
         <span className={`uw-chat-turn-toggle${open ? "" : " is-hidden"}`}>
           {open ? <IconChevronDown className="uw-step-chevron" /> : <IconChevronRight className="uw-step-chevron" />}
@@ -142,11 +150,31 @@ function StepDetail({ texts }: { texts: string[] }) {
   );
 }
 
-/** 过程步骤行（工具/思考/已决回执共用）：有详情才渲染为可展开控件。 */
-function StepRow({ kind, row, expanded, onToggle }: {
-  kind: string; row: ProcessRow; expanded: boolean; onToggle: () => void;
+/** 问答回执卡片：所有问题一张细描边卡片（语义 dl/dt/dd：问题主色、答案行次要色）。 */
+function AskReceiptCard({ items }: { items: AskReceiptItem[] }) {
+  return (
+    <dl className="uw-ask-receipt">
+      {items.map((item, index) => (
+        <div key={`${String(index)}:${item.question}`} className="uw-ask-receipt-item">
+          <dt className="uw-ask-receipt-question">{item.question}</dt>
+          {item.answers.length > 0 && (
+            <dd className="uw-ask-receipt-answer">
+              {item.answers.map((line, lineIndex) => (
+                <span key={lineIndex} className="uw-ask-receipt-answer-line">{line}</span>
+              ))}
+            </dd>
+          )}
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** 过程步骤行（工具/思考/已决回执共用）：有详情才渲染为可展开控件；结构化 details 复用同一头部与开合语义。 */
+function StepRow({ kind, row, expanded, onToggle, details }: {
+  kind: string; row: ProcessRow; expanded: boolean; onToggle: () => void; details?: ReactNode;
 }) {
-  const hasDetail = row.detail.length > 0;
+  const hasDetail = details !== undefined || row.detail.length > 0;
   const head = (
     <>
       <span className={`uw-step-icon is-${row.tone}`}>{row.icon}</span>
@@ -168,16 +196,96 @@ function StepRow({ kind, row, expanded, onToggle }: {
       ) : (
         <div className="uw-step-row is-static">{head}</div>
       )}
-      {hasDetail && expanded && <StepDetail texts={row.detail} />}
+      {hasDetail && expanded && (details ?? <StepDetail texts={row.detail} />)}
     </div>
   );
 }
 
-/** 已决 HITL 回执（一等行）：链内原位可展开详情，不归组。 */
+/** 子 Agent 独立卡片段（AgentCreate）：名称＋角色＋真实状态＋共享细箭头。
+ *  解析证据＝当前活跃团队代际（Leader 历史成功 TeamCreate/TeamDelete 边界）内成功创建的卡片，
+ *  且只在当前团队详情中匹配同名 created 成员（官方 session_id 身份）；失败/旧代际/无边界证据
+ *  的卡片保守开未找到标签，不按名称猜跨团队归属、不误选同名邀请成员。 */
+export function SubAgentCard({ block, settled }: { block: RowBlock; settled: boolean }) {
+  const info = subAgentInfoOfBlock(block);
+  const { openSubAgentTab } = useAttachmentPanel();
+  const subAgents = useSubAgentState();
+  if (info === null) return null;
+  const cardId = block.tool_call_id !== undefined && block.tool_call_id !== ""
+    ? block.tool_call_id
+    : (block.id ?? "");
+  const card = subAgents.cards[cardId];
+  const cardGeneration = card?.generation ?? null;
+  const resolvable = subAgentCardResolvable(card);
+  const member = resolvable && subAgents.team !== null
+    ? createdSubAgentMember(subAgents.team, info.name)
+    : null;
+  const stream = member !== null ? subAgents.streams[member.session_id] : undefined;
+  const status = subAgentStatusOf({
+    toolState: typeof block.state === "string" ? block.state : "",
+    ...(member !== null ? { memberStatus: member.status } : {}),
+    ...(stream !== undefined ? {
+      messages: stream.chat.messages,
+      seeded: stream.seeded,
+      liveLifecycle: stream.liveLifecycle,
+      liveSeq: stream.liveSeq,
+    } : {}),
+    teamSeq: subAgents.teamObservedSeq,
+    settled,
+  });
+  const roleLabel = subAgentRoleLabel(info.role);
+  const displayName = info.name !== "" ? info.name : "子 Agent";
+  const handleOpen = (): void => {
+    if (!resolvable) {
+      openSubAgentTab({
+        name: info.name,
+        evidence: {
+          cardId,
+          teamId: null,
+          generation: cardGeneration,
+          resolvable: false,
+        },
+      });
+      return;
+    }
+    if (member !== null) {
+      openSubAgentTab({ sessionId: member.session_id, name: member.name !== "" ? member.name : displayName });
+      return;
+    }
+    openSubAgentTab({
+      name: info.name,
+      evidence: {
+        cardId,
+        teamId: subAgents.team !== null ? subAgents.team.id : null,
+        generation: cardGeneration,
+        resolvable: true,
+      },
+    });
+  };
+  return (
+    <div className="uw-step-item" data-kind="subagent">
+      <button
+        type="button"
+        className="uw-subagent-row"
+        aria-label={`查看子 Agent ${displayName} 详情，${roleLabel}，${status.label}`}
+        onClick={handleOpen}
+      >
+        <span className={`uw-subagent-status-dot is-${status.tone}`} aria-hidden="true" />
+        <span className="uw-subagent-row-name">{displayName}</span>
+        <span className="uw-subagent-row-role">{roleLabel}</span>
+        <span className="uw-subagent-row-state">{status.label}</span>
+        <IconChevronRight className="uw-subagent-row-chevron" />
+      </button>
+    </div>
+  );
+}
+
+/** 已决 HITL 回执（一等行）：链内原位可展开详情，不归组；问答走结构化卡片，权限保持脱敏摘要。 */
 export function HitlReceipt({ kind, block }: { kind: "ask" | "permission"; block: RowBlock }) {
   const [open, setOpen] = useState(false);
   const row = rowOf({ kind, block }, true);
-  return <StepRow kind={kind} row={row} expanded={open} onToggle={() => setOpen((prev) => !prev)} />;
+  const receipt = row.receipt ?? [];
+  const details = receipt.length > 0 ? <AskReceiptCard items={receipt} /> : undefined;
+  return <StepRow kind={kind} row={row} expanded={open} onToggle={() => setOpen((prev) => !prev)} details={details} />;
 }
 
 /** 组内渲染行：连续 thinking 合并为一条「深度思考」行，其余为往返行。 */

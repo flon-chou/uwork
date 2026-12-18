@@ -37,6 +37,7 @@
 ├── accounts/<account_key>/                # 账号层（account_key=云端不可变 account_id）
 │   ├── engine.db                          #   官方组件库（表结构由组件自管；文件名中性）
 │   ├── platform.db                        #   平台业务库（business_/system_ 表）
+│   ├── session-read.json                  #   会话已读位置（session_id → 最近已查看终态轮 reply_id，主进程按账号持久化，§8.17.4）
 │   ├── capabilities/                      #   自定义能力（账号私有）
 │   │   ├── skills/<capability_id>/ · connectors/ · plugins/
 │   ├── skills/<capability_id>-<artifact_sha256_12>/  #   自持技能目录：有效技能的只读物化（按内容寻址，可整目录删除后重建）
@@ -74,6 +75,7 @@
 | Electron `userData/gateway-tokens/<account_id>.enc` | 主进程网关令牌存储 | 主进程 | 登录/令牌签发 | 登出/切号/清本地数据 | 可（safeStorage 密文） | 高（凭证密文） | 单账号一个当前令牌 |
 | `logs/`、`crash/` | — | 主进程+内核 | 启动 | 滚动/7 天 | 可 | 中（脱敏后仍含元数据） | 日志 ≤500MB、转储 ≤1GB【示例】（文件族、保留与零正文口径见 §12.10） |
 | `accounts/<key>/platform.db` | 本文件 | 内核 | 首次登录 | 退出登录可选清除 | 删=本地业务数据丢失 | 高 | — |
+| `accounts/<key>/session-read.json` | §8.17.4 会话已读位置 | 主进程 | 首帧快照种子/首次标记已读 | `session_removed` 裁剪；随账号清除本地数据 | 可（删=未查看按未读重算，下次首帧快照重新种子） | 低（会话 ID 与不透明 reply 位置，无正文） | 会话数级小文件 |
 | `accounts/<key>/engine.db` | 官方组件 | 内核（经官方接口） | 首次会话 | 随账号数据 | 删=会话与官方记录丢失 | 高（会话正文） | — |
 | `accounts/<key>/agents/**` | 官方组件 | 内核 | 首个 Agent | 官方 ttl/清理；技能分区 `skills/` 启动清理（§3.2.1） | 可 | 中 | — |
 | `accounts/<key>/spaces/**` | 空间登记 | 内核 | 默认空间/绑定 | 空间永久删除时（§8.15） | 可 | 中 | — |

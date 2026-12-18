@@ -9,8 +9,9 @@
 import { ipcMain, BrowserWindow, Notification } from "electron";
 import { contentText, parseContentParts } from "../shared/chat-capabilities";
 import { projectRoundRead } from "./chat-monitor-projection";
-import { activeAccountId, supervisor } from "./auth";
+import { activeAccountId, onActiveAccountChange, supervisor } from "./auth";
 import { composeSidebar } from "./chat-sidebar";
+import { SessionReadStore } from "./session-read-store";
 import { SessionStatusChannel, terminalText } from "./session-status";
 import {
   createAttachBuffer,
@@ -20,8 +21,14 @@ import {
   type StreamEvent,
 } from "./chat-stream";
 import { createProjectionState, projectRendererEvent, type ProjectionState } from "./chat-event-projection";
+import {
+  createAttachedSubscriptions,
+  parseTeamDetail,
+  type TeamDetail,
+} from "./chat-attached-subscriptions";
 import { projectHistoryForRenderer, projectSnapshotForRenderer } from "./chat-snapshot";
 import {
+  cancelAllChatSubscriptions,
   chatSubscriptionRegistry,
   type CancelReason,
   type SubscriptionEntry,
@@ -35,10 +42,16 @@ export interface ChatRuntime {
   ticket: (accountId: string) => string;
 }
 
+interface AccountOwnership {
+  accountId: string;
+  epoch: number;
+}
+
 interface StreamRuntime {
   entry: SubscriptionEntry;
   projection: ProjectionState;
   seq: number;
+  ownership: AccountOwnership;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -165,23 +178,54 @@ export function registerChatIpc(
   },
 ): void {
   const kernelFetch = createKernelFetch(runtime);
-  let statusAccount: string | null = null;
+  const readStore = new SessionReadStore();
+  const ownedNotifications = new Set<Notification>();
+  interface StatusOwnership {
+    accountId: string;
+    epoch: number;
+    channel: SessionStatusChannel;
+  }
+  let statusOwner: StatusOwnership | null = null;
+  let statusEpoch = 0;
+  let statusTransition: Promise<void> = Promise.resolve();
+  let pendingStart: { accountId: string; epoch: number; promise: Promise<boolean> } | null = null;
+  // chat 域账号所有权代际：活跃账号变化即递增并主动撤销账号作用域状态
+  let ownedAccountId: string | null = runtime.activeAccountId();
+  let ownedEpoch = 0;
+
+  function closeOwnedNotifications(): void {
+    for (const notification of [...ownedNotifications]) {
+      ownedNotifications.delete(notification);
+      try {
+        notification.close();
+      } catch {
+        // 平台不支持 close 时忽略：click 仍有归属校验兜底
+      }
+    }
+  }
 
   /** 后台完成告知：前台→应用内轻提示；失焦/最小化→系统通知（点击聚焦并打开）。 */
   function notifySession(notice: {
     session_id: string; agent_id: string; title: string;
     terminal: "completed" | "failed" | "interrupted" | "stopped" | "expired";
-  }): void {
+  }, stillOwned: () => boolean): void {
     const win = resolveWindow();
     if (win === null) return;
     const title = `${terminalText(notice.terminal)}：${notice.title || "未命名会话"}`;
     if (win.isFocused()) {
+      if (!stillOwned()) return;
       win.webContents.send("chat:session-notice", notice);
       return;
     }
     if (!Notification.isSupported()) return;
     const notification = new Notification({ title, body: "点击打开会话" });
+    ownedNotifications.add(notification);
+    const release = (): void => { ownedNotifications.delete(notification); };
+    notification.on("close", release);
     notification.on("click", () => {
+      release();
+      // 点击是将来事件：只有创建时的账号归属仍有效才打开旧任务
+      if (!stillOwned()) return;
       if (win.isDestroyed()) return;
       win.show();
       win.focus();
@@ -193,36 +237,161 @@ export function registerChatIpc(
     notification.show();
   }
 
-  const statusChannel = new SessionStatusChannel({
-    request: kernelFetch,
-    emit: (event) => resolveWindow()?.webContents.send("chat:session-status", event),
-    notify: notifySession,
-    activeSessionId: () => chatSubscriptionRegistry.activeSessionId(),
-  });
-
-  /** 账号切换：关闭旧账号长连接、以新账号重连（状态通道独立于焦点订阅）。 */
-  function syncStatusChannel(): void {
-    const account = runtime.activeAccountId();
-    if (account === null) {
-      if (statusAccount !== null) statusChannel.stop();
-      statusAccount = null;
-      return;
-    }
-    if (account === statusAccount) return;
-    statusChannel.start();
-    statusAccount = account;
+  function isCurrentOwner(epoch: number): boolean {
+    const owner = statusOwner;
+    return owner !== null && owner.epoch === epoch && runtime.activeAccountId() === owner.accountId;
   }
 
-  ipcMain.handle("chat:startSessionStatus", () => {
-    syncAccount();
-    syncStatusChannel();
-    return { ok: runtime.activeAccountId() !== null };
+  /** 立即作废旧归属：旧流停止、旧回调/通知/种子/裁剪即刻 no-op（异步解绑由 transition 串行完成）。 */
+  function invalidateStatusOwner(): number {
+    statusEpoch += 1;
+    const previous = statusOwner;
+    statusOwner = null;
+    previous?.channel.stop();
+    closeOwnedNotifications();
+    return statusEpoch;
+  }
+
+  function createStatusChannel(epoch: number, accountId: string): SessionStatusChannel {
+    return new SessionStatusChannel({
+      request: (path, init) => {
+        if (!isCurrentOwner(epoch)) return Promise.reject(new Error("状态通道归属已变更"));
+        return kernelFetch(path, init);
+      },
+      emit: (event) => {
+        if (!isCurrentOwner(epoch)) return;
+        if (event.type === "sessions_snapshot") readStore.seedFromSnapshot(accountId, event.sessions);
+        else if (event.type === "session_removed") readStore.remove(accountId, event.session_id);
+        resolveWindow()?.webContents.send("chat:session-status", event);
+      },
+      notify: (notice) => {
+        if (!isCurrentOwner(epoch)) return;
+        notifySession(notice, () => isCurrentOwner(epoch));
+      },
+      activeSessionId: () => chatSubscriptionRegistry.activeSessionId(),
+    });
+  }
+
+  /** 启动/切换账号归属：先同步停旧流并作废旧生命周期，再等待旧写落盘后绑定新账号 store 并启动新流。 */
+  function startStatusOwnership(accountId: string): Promise<boolean> {
+    if (statusOwner !== null && statusOwner.accountId === accountId && pendingStart === null) {
+      return Promise.resolve(isCurrentOwner(statusOwner.epoch));
+    }
+    if (pendingStart !== null && pendingStart.accountId === accountId
+      && pendingStart.epoch === statusEpoch) {
+      return pendingStart.promise;
+    }
+    const epoch = invalidateStatusOwner();
+    const promise = statusTransition.catch(() => undefined).then(async (): Promise<boolean> => {
+      if (epoch !== statusEpoch) return false;
+      await readStore.flush();
+      if (epoch !== statusEpoch) return false;
+      if (runtime.activeAccountId() !== accountId) return false;
+      readStore.bindAccount(accountId);
+      if (epoch !== statusEpoch) return false;
+      const channel = createStatusChannel(epoch, accountId);
+      statusOwner = { accountId, epoch, channel };
+      channel.start();
+      return isCurrentOwner(epoch);
+    });
+    statusTransition = promise.then(() => undefined, () => undefined);
+    const flight = { accountId, epoch, promise };
+    pendingStart = flight;
+    const release = (): void => {
+      if (pendingStart === flight) pendingStart = null;
+    };
+    void promise.then(release, release);
+    return promise;
+  }
+
+  /** 停止当前归属：作废旧流并等待落盘后清空已读内存；迟到旧账号 stop 在 handler 层 no-op。 */
+  function stopStatusOwnership(): Promise<void> {
+    invalidateStatusOwner();
+    pendingStart = null;
+    const epoch = statusEpoch;
+    const promise = statusTransition.catch(() => undefined).then(async () => {
+      if (epoch !== statusEpoch) return;
+      await readStore.flush();
+      if (epoch !== statusEpoch) return;
+      readStore.bindAccount(null);
+    });
+    statusTransition = promise.then(() => undefined, () => undefined);
+    return promise;
+  }
+
+  ipcMain.handle("chat:startSessionStatus", async (_e, scope: unknown) => {
+    const ownership = captureOwnership();
+    if (ownership === null || typeof scope !== "string" || scope === ""
+      || ownership.accountId !== scope || runtime.activeAccountId() !== scope) {
+      return { ok: false };
+    }
+    const started = await startStatusOwnership(scope);
+    if (!started || !isOwned(ownership) || runtime.activeAccountId() !== scope
+      || statusOwner?.accountId !== scope) {
+      return { ok: false };
+    }
+    return { ok: true };
   });
 
-  ipcMain.handle("chat:stopSessionStatus", () => {
-    statusChannel.stop();
-    statusAccount = null;
+  ipcMain.handle("chat:stopSessionStatus", async (_e, scope: unknown) => {
+    syncAccount();
+    const epoch = ownedEpoch;
+    if (typeof scope !== "string" || scope === "") return { ok: false };
+    const ownerAccount = statusOwner?.accountId ?? pendingStart?.accountId ?? null;
+    if (ownerAccount !== null && ownerAccount !== scope) return { ok: false };
+    if (ownerAccount === null && runtime.activeAccountId() !== null
+      && runtime.activeAccountId() !== scope) {
+      return { ok: false };
+    }
+    await stopStatusOwnership();
+    if (ownedEpoch !== epoch) return { ok: false };
     return { ok: true };
+  });
+
+  // 会话已读位置（§8.17.4/§11.17.9）：主进程按账号持久化，renderer 只读写当前账号作用域。
+  ipcMain.handle("chat:getSessionRead", async (_e, scope: unknown) => {
+    const ownership = captureOwnership();
+    if (ownership === null || typeof scope !== "string" || scope === "" || runtime.activeAccountId() !== scope) {
+      return { ok: false, read_positions: {} };
+    }
+    await statusTransition;
+    const owner = statusOwner;
+    if (!isOwned(ownership) || runtime.activeAccountId() !== scope || owner === null
+      || owner.accountId !== scope || !isCurrentOwner(owner.epoch)) {
+      return { ok: false, read_positions: {} };
+    }
+    const epoch = owner.epoch;
+    // 种子/标记/裁剪均在同一提交链上：等待已入队提交完成后再返回，保证种子与首帧可见顺序
+    await readStore.flush();
+    if (!isOwned(ownership) || !isCurrentOwner(epoch) || statusOwner?.epoch !== epoch) {
+      return { ok: false, read_positions: {} };
+    }
+    const positions = readStore.positions(scope);
+    if (positions === null) return { ok: false, read_positions: {} };
+    return { ok: true, read_positions: positions };
+  });
+
+  ipcMain.handle("chat:markSessionRead", async (
+    _e, scope: unknown, sessionId: unknown, replyId: unknown,
+  ) => {
+    const ownership = captureOwnership();
+    if (ownership === null || typeof scope !== "string" || scope === "" || runtime.activeAccountId() !== scope) {
+      return { ok: false };
+    }
+    if (typeof sessionId !== "string" || sessionId === "" || sessionId.length > 512
+      || typeof replyId !== "string" || replyId === "" || replyId.length > 512) {
+      return { ok: false };
+    }
+    await statusTransition;
+    const owner = statusOwner;
+    if (!isOwned(ownership) || runtime.activeAccountId() !== scope || owner === null
+      || owner.accountId !== scope) {
+      return { ok: false };
+    }
+    const epoch = owner.epoch;
+    const acked = await readStore.markRead(scope, sessionId, replyId);
+    if (!isOwned(ownership) || !isCurrentOwner(epoch) || statusOwner?.epoch !== epoch) return { ok: false };
+    return { ok: acked };
   });
 
   // —— SSE 代际 relay（注册表见 chat-subscriptions；generation 即 stream_id）——
@@ -233,16 +402,80 @@ export function registerChatIpc(
     },
   });
   const runtimes = new Map<string, StreamRuntime>();
-  let registryAccount: string | null = null;
 
-  /** 账号切换/登出后清空订阅与游标（registry 按账号隔离的边界）。 */
-  function syncAccount(): void {
-    const account = runtime.activeAccountId();
-    if (account !== registryAccount) {
-      chatSubscriptionRegistry.clearAccountState();
-      registryAccount = account;
+  // 附属订阅（§11.17.12）：只读展示订阅，绑定当前焦点 Leader 代际；不碰焦点注册表/缓冲/重连
+  let attachedWindowId: number | null = null;
+  let attachedOwner: AccountOwnership | null = null;
+  let attachedTeamSeq = 0;
+  const attached = createAttachedSubscriptions({
+    kernelFetch,
+    send: (payload) => {
+      if (attachedOwner === null || !isOwned(attachedOwner)) return;
+      const win = getWindow(attachedWindowId) ?? resolveWindow();
+      if (win !== null) win.webContents.send("chat:subagent-event", payload);
+    },
+  });
+
+  function clearAttached(): void {
+    attached.closeAll();
+    attachedWindowId = null;
+    attachedOwner = null;
+    attachedTeamSeq += 1;
+  }
+
+  function isOwned(ownership: AccountOwnership): boolean {
+    return ownedAccountId === ownership.accountId
+      && ownedEpoch === ownership.epoch
+      && runtime.activeAccountId() === ownership.accountId;
+  }
+
+  async function syncAttachedTeam(entry: SubscriptionEntry, ownership: AccountOwnership): Promise<void> {
+    if (!isOwned(ownership)) return;
+    const seq = ++attachedTeamSeq;
+    try {
+      const response = await kernelFetch(
+        `/v1/chat/${encodeURIComponent(entry.sessionId)}/team`,
+        { signal: entry.controller.signal },
+      );
+      if (!isOwned(ownership)) return;
+      if (!response.ok) return;
+      const body = await readJson(response);
+      if (!isOwned(ownership)) return;
+      // 迟到响应：所属焦点代际已结束/切换即丢弃，不串到新会话
+      if (seq !== attachedTeamSeq || chatSubscriptionRegistry.currentEntry(entry.streamId) === null) return;
+      const team: TeamDetail | null = parseTeamDetail(body.team);
+      attachedWindowId = entry.windowId;
+      attachedOwner = ownership;
+      await attached.sync(team, entry.sessionId, entry.streamId);
+    } catch {
+      // 团队详情读取失败只影响右栏展示；不重连、不影响焦点订阅
     }
   }
+
+  /** 账号变化即主动撤销：焦点订阅、附属订阅、状态通道与游标不等待下一次 chat IPC。 */
+  function applyAccountOwnership(next: string | null): void {
+    if (next === ownedAccountId) return;
+    ownedAccountId = next;
+    ownedEpoch += 1;
+    cancelAllChatSubscriptions();
+    clearAttached();
+    void stopStatusOwnership();
+  }
+
+  function syncAccount(): void {
+    applyAccountOwnership(runtime.activeAccountId());
+  }
+
+  function captureOwnership(): AccountOwnership | null {
+    syncAccount();
+    if (ownedAccountId === null) return null;
+    return { accountId: ownedAccountId, epoch: ownedEpoch };
+  }
+
+  // 鉴权生命周期（登录/恢复/登出）只读通知：主动收口账号作用域资源
+  onActiveAccountChange(() => {
+    syncAccount();
+  });
 
   function runtimeOf(streamId: string): StreamRuntime | null {
     return runtimes.get(streamId) ?? null;
@@ -261,7 +494,7 @@ export function registerChatIpc(
   /** 归并事件：attach 前入缓冲，attach 后直通；旧代际不再投递。 */
   function emitEvent(entry: SubscriptionEntry, event: StreamEvent): void {
     const runtime = runtimeOf(entry.streamId);
-    if (runtime === null) return;
+    if (runtime === null || !isOwned(runtime.ownership)) return;
     const win = windowOf(entry);
     if (win === null) return;
     runtime.seq += 1;
@@ -296,12 +529,18 @@ export function registerChatIpc(
         },
       });
     }
+    clearAttached();
     cleanupRuntime(entry.streamId);
   }
   chatSubscriptionRegistry.setCancelListener(notifier);
 
   /** 非主动断线/溢出：给 renderer 安全 TRANSPORT_ERROR 后回收代际（触发 snapshot 重连）。 */
   function transportFail(streamId: string, message: string): void {
+    const runtime = runtimeOf(streamId);
+    if (runtime !== null && !isOwned(runtime.ownership)) {
+      cleanupRuntime(streamId);
+      return;
+    }
     const entry = chatSubscriptionRegistry.currentEntry(streamId);
     if (entry === null) {
       cleanupRuntime(streamId);
@@ -310,12 +549,22 @@ export function registerChatIpc(
     // 直接投递（不入 attach 缓冲）：缓冲溢出时经 buffer.accept 会递归触发溢出。
     emitControl(entry, { type: "TRANSPORT_ERROR", message });
     chatSubscriptionRegistry.drop(streamId);
+    clearAttached();
     cleanupRuntime(streamId);
   }
 
   async function establish(
-    entry: SubscriptionEntry, agentId: string, after: string | null,
+    entry: SubscriptionEntry,
+    agentId: string,
+    after: string | null,
+    ownership: AccountOwnership,
   ): Promise<void> {
+    if (!isOwned(ownership)) {
+      entry.controller.abort();
+      chatSubscriptionRegistry.drop(entry.streamId);
+      cleanupRuntime(entry.streamId);
+      return;
+    }
     const query = new URLSearchParams({ agent_id: agentId });
     if (after !== null) query.set("after", after);
     let response: Response;
@@ -325,11 +574,21 @@ export function registerChatIpc(
         { signal: entry.controller.signal },
       );
     } catch {
+      if (!isOwned(ownership)) {
+        cleanupRuntime(entry.streamId);
+        return;
+      }
       if (!chatSubscriptionRegistry.isCurrent(entry.streamId)) return; // 取消/作废：静默
       transportFail(entry.streamId, "连接中断");
       return;
     }
-    // 乱序/放弃：响应到达时已不是当前代际，丢弃且不动新代际。
+    // 乱序/放弃/账号切换：响应到达时已不是当前归属，丢弃且不动新代际。
+    if (!isOwned(ownership)) {
+      entry.controller.abort();
+      chatSubscriptionRegistry.drop(entry.streamId);
+      cleanupRuntime(entry.streamId);
+      return;
+    }
     if (!chatSubscriptionRegistry.isCurrent(entry.streamId)) {
       entry.controller.abort();
       return;
@@ -342,38 +601,50 @@ export function registerChatIpc(
       entry.controller.abort();
       return;
     }
-    void consumeStream(entry, response.body);
+    // 进入会话即重建附属订阅（失败/流意外结束不自动重连，靠重进会话或下次 team_updated）
+    void syncAttachedTeam(entry, ownership);
+    void consumeStream(entry, response.body, ownership);
   }
 
   async function consumeStream(
-    entry: SubscriptionEntry, body: ReadableStream<Uint8Array>,
+    entry: SubscriptionEntry,
+    body: ReadableStream<Uint8Array>,
+    ownership: AccountOwnership,
   ): Promise<void> {
     const runtime = runtimeOf(entry.streamId);
     if (runtime === null) return;
+    const owned = (): boolean =>
+      isOwned(ownership) && chatSubscriptionRegistry.isCurrent(entry.streamId);
     try {
       await parseEventStream(body, {
         onEvent: (event) => {
-          if (!chatSubscriptionRegistry.isCurrent(entry.streamId)) return;
+          if (!owned()) return;
           if (event.type === "TRANSPORT_ERROR") {
             transportFail(entry.streamId, typeof event.message === "string" ? event.message : "流事件解析失败");
             return;
           }
-          for (const safe of projectRendererEvent(event, runtime.projection)) emitEvent(entry, safe);
+          for (const safe of projectRendererEvent(event, runtime.projection)) {
+            if (!owned()) return;
+            emitEvent(entry, safe);
+            if (safe.type === "CUSTOM:chat_team_updated") void syncAttachedTeam(entry, ownership);
+          }
         },
       });
       // 上游流结束：主动 abort（显式取消/作废）静默，其余一律按意外终止处理——
       // 已收 REPLY_END 也不代表订阅寿命结束（官方流跨轮保持），必须重连续订。
-      if (!entry.controller.signal.aborted) transportFail(entry.streamId, "连接中断");
+      if (!isOwned(ownership)) cleanupRuntime(entry.streamId);
+      else if (!entry.controller.signal.aborted) transportFail(entry.streamId, "连接中断");
       else cleanupRuntime(entry.streamId);
     } catch {
-      if (!entry.controller.signal.aborted) transportFail(entry.streamId, "连接中断");
+      if (!isOwned(ownership)) cleanupRuntime(entry.streamId);
+      else if (!entry.controller.signal.aborted) transportFail(entry.streamId, "连接中断");
       else cleanupRuntime(entry.streamId);
     }
   }
 
   ipcMain.handle("chat:open", (_e, input: unknown) => {
-    syncAccount();
-    if (runtime.activeAccountId() === null) return { ok: false, reason: "unauthorized" };
+    const ownership = captureOwnership();
+    if (ownership === null) return { ok: false, reason: "unauthorized" };
     const win = resolveWindow();
     if (win === null) return { ok: false };
     const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
@@ -392,9 +663,10 @@ export function registerChatIpc(
       entry: opened.entry,
       projection: createProjectionState(),
       seq: 0,
+      ownership,
     });
     attachBuffer.open(opened.entry.streamId, sessionId);
-    void establish(opened.entry, agentId, after); // 立即返回代际，上游后台建立
+    void establish(opened.entry, agentId, after, ownership); // 立即返回代际，上游后台建立
     return {
       ok: true, stream_id: opened.entry.streamId,
       generation: opened.entry.generation, existing: false,
@@ -402,9 +674,13 @@ export function registerChatIpc(
   });
 
   ipcMain.handle("chat:attachReady", (_e, streamId: unknown) => {
+    syncAccount();
     if (typeof streamId !== "string") return { ok: false, result: "not_subscribed" };
     const entry = chatSubscriptionRegistry.currentEntry(streamId);
-    if (entry === null) return { ok: false, result: "not_subscribed" };
+    const runtime = runtimeOf(streamId);
+    if (entry === null || runtime === null || !isOwned(runtime.ownership)) {
+      return { ok: false, result: "not_subscribed" };
+    }
     chatSubscriptionRegistry.attach(streamId);
     const flushed = attachBuffer.attach(streamId);
     const win = windowOf(entry);
@@ -421,16 +697,21 @@ export function registerChatIpc(
       return { ok: false, result: "not_subscribed" };
     }
     const outcome = chatSubscriptionRegistry.close(sessionId, streamId);
-    if (outcome.entry !== null) cleanupRuntime(outcome.entry.streamId);
+    if (outcome.entry !== null) {
+      clearAttached();
+      cleanupRuntime(outcome.entry.streamId);
+    }
     return { ok: true, result: outcome.result };
   });
 
   // —— 内核产品端点代理 ——
 
   const unauthorized = { status: 401, body: { detail: "未登录" } };
+  const listUnauthorized = { status: 401, by_session: [], spaces: [], detail: "未登录" };
 
   ipcMain.handle("chat:send", async (_e, input: unknown) => {
-    if (runtime.activeAccountId() === null) return unauthorized;
+    const ownership = captureOwnership();
+    if (ownership === null) return unauthorized;
     const payload = parseSendInput(input);
     if (payload === null) {
       return { status: 422, body: { detail: "send 载荷需含 UUID client_message_id、owner 与 payload(text/model_id)" } };
@@ -439,21 +720,27 @@ export function registerChatIpc(
       const response = await kernelFetch("/v1/chat/send", {
         method: "POST", body: JSON.stringify(payload),
       });
-      return { status: response.status, body: await readJson(response) };
+      if (!isOwned(ownership)) return unauthorized;
+      const body = await readJson(response);
+      if (!isOwned(ownership)) return unauthorized;
+      return { status: response.status, body };
     } catch (error) {
+      if (!isOwned(ownership)) return unauthorized;
       return { status: 503, code: "CHAT_SEND_FAILED", detail: String(error), body: {} };
     }
   });
 
   ipcMain.handle("chat:snapshot", async (_e, sessionId: unknown) => {
-    syncAccount();
-    if (runtime.activeAccountId() === null) return unauthorized;
+    const ownership = captureOwnership();
+    if (ownership === null) return unauthorized;
     if (typeof sessionId !== "string" || sessionId === "") {
       return { status: 422, body: { detail: "缺少 sessionId" } };
     }
     try {
       const response = await kernelFetch(`/v1/chat/${encodeURIComponent(sessionId)}/snapshot`);
+      if (!isOwned(ownership)) return unauthorized;
       const body = await readJson(response);
+      if (!isOwned(ownership)) return unauthorized;
       if (response.status !== 200) return { status: response.status, body }; // 错误不投影不回落
       const cursor = body.event_cursor;
       // 先取旧 last_known_cursor 放进响应，再把本次最新事件游标记为新的最后已知；
@@ -467,12 +754,33 @@ export function registerChatIpc(
         body: projectSnapshotForRenderer({ ...body, last_known_cursor: lastKnown }),
       };
     } catch (error) {
+      if (!isOwned(ownership)) return unauthorized;
+      return { status: 503, body: { detail: String(error) } };
+    }
+  });
+
+  ipcMain.handle("chat:team", async (_e, sessionId: unknown) => {
+    const ownership = captureOwnership();
+    if (ownership === null) return unauthorized;
+    if (typeof sessionId !== "string" || sessionId === "") {
+      return { status: 422, body: { detail: "缺少 sessionId" } };
+    }
+    try {
+      const response = await kernelFetch(`/v1/chat/${encodeURIComponent(sessionId)}/team`);
+      if (!isOwned(ownership)) return unauthorized;
+      const body = await readJson(response);
+      if (!isOwned(ownership)) return unauthorized;
+      if (response.status !== 200) return { status: response.status, body };
+      return { status: 200, body: { team: parseTeamDetail(body.team) } };
+    } catch (error) {
+      if (!isOwned(ownership)) return unauthorized;
       return { status: 503, body: { detail: String(error) } };
     }
   });
 
   ipcMain.handle("chat:history", async (_e, input: unknown) => {
-    if (runtime.activeAccountId() === null) return unauthorized;
+    const ownership = captureOwnership();
+    if (ownership === null) return unauthorized;
     const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
     const sessionId = readString(source, "sessionId", "session_id");
     if (sessionId === undefined) return { status: 422, body: { detail: "缺少 sessionId" } };
@@ -486,16 +794,20 @@ export function registerChatIpc(
       const response = await kernelFetch(
         `/v1/chat/${encodeURIComponent(sessionId)}/history?${query}`,
       );
+      if (!isOwned(ownership)) return unauthorized;
       const body = await readJson(response);
+      if (!isOwned(ownership)) return unauthorized;
       if (response.status !== 200) return { status: response.status, body };
       return { status: 200, body: projectHistoryForRenderer(body) };
     } catch (error) {
+      if (!isOwned(ownership)) return unauthorized;
       return { status: 503, body: { detail: String(error) } };
     }
   });
 
   ipcMain.handle("chat:getRound", async (_e, sessionId: unknown, replyId: unknown) => {
-    if (runtime.activeAccountId() === null) return unauthorized;
+    const ownership = captureOwnership();
+    if (ownership === null) return unauthorized;
     if (typeof sessionId !== "string" || sessionId === "" || typeof replyId !== "string" || replyId === "") {
       return { status: 422, body: { detail: "缺少 sessionId 或 replyId" } };
     }
@@ -503,15 +815,19 @@ export function registerChatIpc(
       const response = await kernelFetch(
         `/v1/chat/${encodeURIComponent(sessionId)}/rounds/${encodeURIComponent(replyId)}`,
       );
+      if (!isOwned(ownership)) return unauthorized;
       const body = await readJson(response);
+      if (!isOwned(ownership)) return unauthorized;
       return { status: response.status, body: response.ok ? projectRoundRead(body) : { detail: "轮记录读取失败" } };
     } catch (error) {
+      if (!isOwned(ownership)) return unauthorized;
       return { status: 503, body: { detail: String(error) } };
     }
   });
 
   ipcMain.handle("chat:resume", async (_e, input: unknown) => {
-    if (runtime.activeAccountId() === null) return unauthorized;
+    const ownership = captureOwnership();
+    if (ownership === null) return unauthorized;
     const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
     const sessionId = readString(source, "session_id", "sessionId");
     const agentId = readString(source, "agent_id", "agentId");
@@ -528,15 +844,20 @@ export function registerChatIpc(
           decisions: source.decisions.filter((item) => typeof item === "object" && item !== null),
         }),
       });
-      return { status: response.status, body: await readJson(response) };
+      if (!isOwned(ownership)) return unauthorized;
+      const body = await readJson(response);
+      if (!isOwned(ownership)) return unauthorized;
+      return { status: response.status, body };
     } catch (error) {
+      if (!isOwned(ownership)) return unauthorized;
       return { status: 503, body: { detail: String(error) } };
     }
   });
 
   ipcMain.handle("chat:answer", async (_e, input: unknown) => {
     // AskUser 问答原子回投：载荷 agent_id/reply_id/results[{tool_call_id,answers}]
-    if (runtime.activeAccountId() === null) return unauthorized;
+    const ownership = captureOwnership();
+    if (ownership === null) return unauthorized;
     const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
     const sessionId = readString(source, "session_id", "sessionId");
     const agentId = readString(source, "agent_id", "agentId");
@@ -556,14 +877,19 @@ export function registerChatIpc(
           results: source.results,
         }),
       });
-      return { status: response.status, body: await readJson(response) };
+      if (!isOwned(ownership)) return unauthorized;
+      const body = await readJson(response);
+      if (!isOwned(ownership)) return unauthorized;
+      return { status: response.status, body };
     } catch (error) {
+      if (!isOwned(ownership)) return unauthorized;
       return { status: 503, body: { detail: String(error) } };
     }
   });
 
   ipcMain.handle("chat:interrupt", async (_e, sessionId: unknown, agentId: unknown) => {
-    if (runtime.activeAccountId() === null) return unauthorized;
+    const ownership = captureOwnership();
+    if (ownership === null) return unauthorized;
     if (typeof sessionId !== "string" || sessionId === "" || typeof agentId !== "string" || agentId === "") {
       return { status: 422, body: { detail: "缺少 sessionId 或 agentId" } };
     }
@@ -571,14 +897,19 @@ export function registerChatIpc(
       const response = await kernelFetch(`/v1/chat/${encodeURIComponent(sessionId)}/interrupt`, {
         method: "POST", body: JSON.stringify({ agent_id: agentId }),
       });
-      return { status: response.status, body: await readJson(response) };
+      if (!isOwned(ownership)) return unauthorized;
+      const body = await readJson(response);
+      if (!isOwned(ownership)) return unauthorized;
+      return { status: response.status, body };
     } catch (error) {
+      if (!isOwned(ownership)) return unauthorized;
       return { status: 503, body: { detail: String(error) } };
     }
   });
 
   ipcMain.handle("chat:reconcile", async (_e, clientMessageId: unknown) => {
-    if (runtime.activeAccountId() === null) return unauthorized;
+    const ownership = captureOwnership();
+    if (ownership === null) return unauthorized;
     if (typeof clientMessageId !== "string" || clientMessageId === "") {
       return { status: 422, body: { detail: "缺少 client_message_id" } };
     }
@@ -587,14 +918,19 @@ export function registerChatIpc(
         `/v1/chat/dispatches/${encodeURIComponent(clientMessageId)}/reconcile`,
         { method: "POST" },
       );
-      return { status: response.status, body: await readJson(response) };
+      if (!isOwned(ownership)) return unauthorized;
+      const body = await readJson(response);
+      if (!isOwned(ownership)) return unauthorized;
+      return { status: response.status, body };
     } catch (error) {
+      if (!isOwned(ownership)) return unauthorized;
       return { status: 503, body: { detail: String(error) } };
     }
   });
 
   ipcMain.handle("chat:getDispatch", async (_e, clientMessageId: unknown) => {
-    if (runtime.activeAccountId() === null) return unauthorized;
+    const ownership = captureOwnership();
+    if (ownership === null) return unauthorized;
     if (typeof clientMessageId !== "string" || clientMessageId === "") {
       return { status: 422, body: { detail: "缺少 client_message_id" } };
     }
@@ -602,14 +938,19 @@ export function registerChatIpc(
       const response = await kernelFetch(
         `/v1/chat/dispatches/${encodeURIComponent(clientMessageId)}`,
       );
-      return { status: response.status, body: await readJson(response) };
+      if (!isOwned(ownership)) return unauthorized;
+      const body = await readJson(response);
+      if (!isOwned(ownership)) return unauthorized;
+      return { status: response.status, body };
     } catch (error) {
+      if (!isOwned(ownership)) return unauthorized;
       return { status: 503, body: { detail: String(error) } };
     }
   });
 
   ipcMain.handle("chat:pendingDispatches", async (_e, ownerType: unknown, ownerId: unknown) => {
-    if (runtime.activeAccountId() === null) return unauthorized;
+    const ownership = captureOwnership();
+    if (ownership === null) return unauthorized;
     if ((ownerType !== "draft" && ownerType !== "session") || typeof ownerId !== "string" || ownerId === "") {
       return { status: 422, body: { detail: "缺少 owner_type/owner_id" } };
     }
@@ -617,8 +958,12 @@ export function registerChatIpc(
       const response = await kernelFetch(
         `/v1/chat/owners/${ownerType}/${encodeURIComponent(ownerId)}/dispatches/pending`,
       );
-      return { status: response.status, body: await readJson(response) };
+      if (!isOwned(ownership)) return unauthorized;
+      const body = await readJson(response);
+      if (!isOwned(ownership)) return unauthorized;
+      return { status: response.status, body };
     } catch (error) {
+      if (!isOwned(ownership)) return unauthorized;
       return { status: 503, body: { detail: String(error) } };
     }
   });
@@ -626,7 +971,8 @@ export function registerChatIpc(
   // 编辑截断重发（Task 15 端点：POST /v1/chat/{sid}/messages/{mid}/edit-and-resend；
   // 200 DispatchRecord、409 冲突、422、502 原样透传，不投影 DispatchRecord 正文）
   ipcMain.handle("chat:editAndResend", async (_e, input: unknown) => {
-    if (runtime.activeAccountId() === null) return unauthorized;
+    const ownership = captureOwnership();
+    if (ownership === null) return unauthorized;
     const payload = parseEditResendInput(input);
     if (payload === null) {
       return {
@@ -641,14 +987,19 @@ export function registerChatIpc(
         `/v1/chat/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(targetMessageId)}/edit-and-resend`,
         { method: "POST", body: JSON.stringify(payload) },
       );
-      return { status: response.status, body: await readJson(response) };
+      if (!isOwned(ownership)) return unauthorized;
+      const body = await readJson(response);
+      if (!isOwned(ownership)) return unauthorized;
+      return { status: response.status, body };
     } catch (error) {
+      if (!isOwned(ownership)) return unauthorized;
       return { status: 503, code: "CHAT_EDIT_FAILED", detail: String(error), body: {} };
     }
   });
 
   ipcMain.handle("chat:setModel", async (_e, input: unknown) => {
-    if (runtime.activeAccountId() === null) return unauthorized;
+    const ownership = captureOwnership();
+    if (ownership === null) return unauthorized;
     const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
     const sessionId = readString(source, "session_id", "sessionId");
     const modelId = readString(source, "model_id", "modelId");
@@ -659,14 +1010,19 @@ export function registerChatIpc(
       const response = await kernelFetch(`/v1/sessions/${encodeURIComponent(sessionId)}/model`, {
         method: "PATCH", body: JSON.stringify({ model_id: modelId }),
       });
-      return { status: response.status, body: await readJson(response) };
+      if (!isOwned(ownership)) return unauthorized;
+      const body = await readJson(response);
+      if (!isOwned(ownership)) return unauthorized;
+      return { status: response.status, body };
     } catch (error) {
+      if (!isOwned(ownership)) return unauthorized;
       return { status: 503, body: { detail: String(error) } };
     }
   });
 
   ipcMain.handle("chat:renameSession", async (_e, input: unknown) => {
-    if (runtime.activeAccountId() === null) return unauthorized;
+    const ownership = captureOwnership();
+    if (ownership === null) return unauthorized;
     const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
     const sessionId = readString(source, "session_id", "sessionId");
     const name = readString(source, "name");
@@ -677,14 +1033,19 @@ export function registerChatIpc(
       const response = await kernelFetch(`/v1/sessions/${encodeURIComponent(sessionId)}/title`, {
         method: "PATCH", body: JSON.stringify({ name }),
       });
-      return { status: response.status, body: await readJson(response) };
+      if (!isOwned(ownership)) return unauthorized;
+      const body = await readJson(response);
+      if (!isOwned(ownership)) return unauthorized;
+      return { status: response.status, body };
     } catch (error) {
+      if (!isOwned(ownership)) return unauthorized;
       return { status: 503, body: { detail: String(error) } };
     }
   });
 
   ipcMain.handle("chat:setPermissionMode", async (_e, input: unknown) => {
-    if (runtime.activeAccountId() === null) return unauthorized;
+    const ownership = captureOwnership();
+    if (ownership === null) return unauthorized;
     const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
     const sessionId = readString(source, "session_id", "sessionId");
     const mode = readString(source, "permission_mode", "permissionMode");
@@ -703,9 +1064,13 @@ export function registerChatIpc(
       const response = await kernelFetch(`/v1/chat/${encodeURIComponent(sessionId)}/permission-mode`, {
         method: "PATCH", body: JSON.stringify({ permission_mode: mode }),
       });
+      if (!isOwned(ownership)) return unauthorized;
+      const body = await readJson(response);
+      if (!isOwned(ownership)) return unauthorized;
       // 内核已按 detail={code,message} 结构化（409 运行中/422 值域/404 不存在/502 失败），原样透传
-      return { status: response.status, body: await readJson(response) };
+      return { status: response.status, body };
     } catch (error) {
+      if (!isOwned(ownership)) return unauthorized;
       return {
         status: 503,
         body: { detail: { code: "CHAT_PERMISSION_MODE_FAILED", message: String(error) } },
@@ -714,9 +1079,13 @@ export function registerChatIpc(
   });
 
   ipcMain.handle("chat:listSessions", async () => {
+    const ownership = captureOwnership();
+    if (ownership === null) return listUnauthorized;
     try {
       const response = await kernelFetch("/v1/chat/sessions");
+      if (!isOwned(ownership)) return listUnauthorized;
       const body = await readJson(response);
+      if (!isOwned(ownership)) return listUnauthorized;
       if (!response.ok) throw new Error(`内核会话聚合不可用（${response.status}）`);
       const archived = Array.isArray(body.archived_session_ids) ? body.archived_session_ids : [];
       const view = composeSidebar(
@@ -731,6 +1100,7 @@ export function registerChatIpc(
       );
       return { status: 200, ...view };
     } catch (error) {
+      if (!isOwned(ownership)) return listUnauthorized;
       return { status: 503, by_session: [], spaces: [], detail: String(error) };
     }
   });

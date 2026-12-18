@@ -2,9 +2,12 @@
  *  供聊天页打开、App 右槽渲染；宽度为窗口级偏好，最小 420px。
  *
  * 顶层 tab 模型（无启动卡）：工作区 home（「工作区文件」＋文件树）／已开文件 tab／
- *  内置浏览器顶层 tab（内部再组织网页 tab）；各 tab 悬停显关闭钮。缺省 home 激活、
- *  收起（启动不占右侧空间），经聊天顶栏开关或打开附件展开；关最后一个文件 tab 回
- *  home，关尽顶层 tab 为空（「+」可重开）；路由变化 resetDock 回默认 home。
+ *  内置浏览器顶层 tab／子 Agent 成员标签（按成员官方 session_id 开独立标签）；各 tab
+ *  悬停显关闭钮。缺省 home 激活、收起（启动不占右侧空间），经聊天顶栏开关或打开附件展开；
+ *  关最后一个文件 tab 回 home，关尽顶层 tab 为空（「+」可重开）；路由变化 resetDock 回默认 home。
+ * 子 Agent 成员标签：键 `subagent:<session_id>`，成员名仅作展示标题；点击卡片/监控成员行
+ *  未解析到成员时用临时键 `subagent:name:<name>`（仅当前 Leader 内）显示「未找到」，团队
+ *  详情到达后只按 role=created 同名唯一成员自动解析；切 Leader 会话/resetDock/团队消失清空。
  * 开合按任务记录记忆（setDockSession 上报当前任务，切换恢复各自开合、未记忆缺省收起），
  *  停靠区仅任务路由挂载（App 层门控，新建任务页与非任务页不渲染）；
  *  全屏（内容占满窗口宽、聊天列隐藏）与收起（dockHidden，保留已开文件与网页）。
@@ -20,6 +23,8 @@ const DEFAULT_PANEL_WIDTH = 520;
 const SIDEBAR_WIDTH = 232;
 const CHAT_MIN_WIDTH = 520;
 const DOCK_GUTTER = 16;
+
+const SUBAGENT_TAB_PREFIX = "subagent:";
 
 /** 工作区面板内的一份已打开文档（附件来源或空间文件来源）。 */
 export interface WorkspaceFileTab {
@@ -39,13 +44,67 @@ export interface BrowserPageTab {
   title: string;
 }
 
+/** 未解析标签的结构化归属证据：卡片工具调用身份＋团队 id/代际（不按名称猜跨团队归属）。 */
+export interface SubAgentPendingEvidence {
+  cardId: string;
+  teamId: string | null;
+  generation: number | null;
+  resolvable: boolean;
+}
+
+/** 子 Agent 成员标签：sessionId 为空＝尚未解析到成员的临时标签（只显示未找到提示）。 */
+export interface SubAgentTab {
+  key: string;
+  sessionId: string | null;
+  name: string;
+  pending: SubAgentPendingEvidence | null;
+}
+
+/** 团队详情成员（仅标签解析/清理所需安全字段；role 取官方 TeamMember.role）。 */
+export interface SubAgentTabMember {
+  session_id: string;
+  name: string;
+  role: "created" | "invited" | "";
+}
+
+export interface SubAgentTeamIdentity {
+  id: string;
+  members: SubAgentTabMember[];
+}
+
+/** 打开成员标签：带 sessionId 直接按成员身份开/激活；否则携带卡片证据开未解析标签。 */
+export type SubAgentOpenTarget =
+  | { sessionId: string; name: string }
+  | { sessionId?: null; name: string; evidence: SubAgentPendingEvidence };
+
+function subAgentKeyOf(sessionId: string): string {
+  return `${SUBAGENT_TAB_PREFIX}${sessionId}`;
+}
+
+function pendingSubAgentKeyOf(cardId: string): string {
+  return `${SUBAGENT_TAB_PREFIX}card:${cardId}`;
+}
+
+function samePending(a: SubAgentTab["pending"], b: SubAgentTab["pending"]): boolean {
+  if (a === b) return true;
+  if (a === null || b === null) return false;
+  return a.cardId === b.cardId && a.teamId === b.teamId
+    && a.generation === b.generation && a.resolvable === b.resolvable;
+}
+
+function isSubAgentTabKey(key: string): boolean {
+  return key.startsWith(SUBAGENT_TAB_PREFIX);
+}
+
 export interface AttachmentPanelStore {
-  /** 顶层 tab 存在性：工作区 home（文件树）与内置浏览器；已开文件见 workspace.openFiles。 */
+  /** 顶层 tab 存在性：工作区 home（文件树）、内置浏览器；已开文件见 workspace.openFiles，成员标签见 subAgentTabs。 */
   homeOpen: boolean;
   browserOpen: boolean;
+  /** 已打开的子 Agent 成员标签（按点击打开顺序；未点击的成员不出现）。 */
+  subAgentTabs: SubAgentTab[];
   workspace: { openFiles: WorkspaceFileTab[] };
   browser: { pages: BrowserPageTab[]; activeKey: string | null };
-  /** 顶层激活 tab："home"／"browser"／文件 key；null＝关尽。 */
+  /** 顶层激活 tab："home"／"browser"／已开文件 key／成员标签 key；null＝关尽。 */
   activeKey: string | null;
   /** 顶栏开关收起整个停靠区（聊天占全宽）；已开文档与网页保留，展开时恢复。 */
   dockHidden: boolean;
@@ -64,14 +123,20 @@ export interface AttachmentPanelStore {
   openBrowserPage: (url?: string) => void;
   /** 地址变化回写网页 tab（提交地址或 webview 导航）。 */
   setBrowserPageUrl: (key: string, url: string) => void;
-  /** 顶层 tab 切换（home/文件/浏览器）。 */
+  /** 打开/激活子 Agent 成员标签（已开则激活；未解析目标开临时标签）。 */
+  openSubAgentTab: (target: SubAgentOpenTarget) => void;
+  /** 团队详情/消息代际刷新：按团队 id＋代际证据解析未解析标签并移除已不在团队的成员标签；null＝团队消失清空全部。 */
+  reconcileSubAgentTabs: (team: SubAgentTeamIdentity | null, activeGeneration: number | null) => void;
+  /** 清空全部子 Agent 成员标签（切 Leader 会话/团队消失/resetDock）。 */
+  clearSubAgentTabs: () => void;
+  /** 顶层 tab 切换（home/文件/浏览器/成员标签）。 */
   activateTab: (key: string) => void;
   activateBrowserPage: (key: string) => void;
-  /** 关顶层 tab：关最后一个文件回 home；关浏览器清空其网页；关尽激活 null。 */
+  /** 关顶层 tab：关最后一个文件回 home；关浏览器清空其网页；关成员标签回邻位；关尽激活 null。 */
   closeTab: (key: string) => void;
   /** 关网页 tab；关最后一个网页保留浏览器顶层 tab（内部空态）。 */
   closeBrowserPage: (key: string) => void;
-  /** 路由变化：回默认 home 并清空已开文档与网页。 */
+  /** 路由变化：回默认 home 并清空已开文档、网页与成员标签。 */
   resetDock: () => void;
   setDockHidden: (hidden: boolean) => void;
   /** 任务级开合记忆：聊天页上报当前任务；切换恢复该任务开合（未记忆缺省收起），null＝非任务回默认收起。 */
@@ -85,6 +150,7 @@ export interface AttachmentPanelStore {
 const detachedStore: AttachmentPanelStore = {
   homeOpen: true,
   browserOpen: false,
+  subAgentTabs: [],
   workspace: { openFiles: [] },
   browser: { pages: [], activeKey: null },
   activeKey: "home",
@@ -97,6 +163,9 @@ const detachedStore: AttachmentPanelStore = {
   openSpaceFileTab: () => Promise.resolve(),
   openBrowserPage: () => {},
   setBrowserPageUrl: () => {},
+  openSubAgentTab: () => {},
+  reconcileSubAgentTabs: () => {},
+  clearSubAgentTabs: () => {},
   activateTab: () => {},
   activateBrowserPage: () => {},
   closeTab: () => {},
@@ -159,18 +228,25 @@ function neighborKey<T extends { key: string }>(items: T[], index: number): stri
   return target === undefined ? null : target.key;
 }
 
-/** 顶层 tab 顺序：home → 文件（开序）→ 浏览器。 */
-function topKeys(homeOpen: boolean, files: WorkspaceFileTab[], browserOpen: boolean): string[] {
+/** 顶层 tab 顺序：home → 文件（开序）→ 浏览器 → 子 Agent 成员标签（开序）。 */
+function topKeys(
+  homeOpen: boolean,
+  files: WorkspaceFileTab[],
+  browserOpen: boolean,
+  subAgentTabs: SubAgentTab[] = [],
+): string[] {
   return [
     ...(homeOpen ? ["home"] : []),
     ...files.map((file) => file.key),
     ...(browserOpen ? ["browser"] : []),
+    ...subAgentTabs.map((tab) => tab.key),
   ];
 }
 
 export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
   const [homeOpen, setHomeOpen] = useState(true);
   const [browserOpen, setBrowserOpen] = useState(false);
+  const [subAgentTabs, setSubAgentTabs] = useState<SubAgentTab[]>([]);
   const [workspace, setWorkspace] = useState<AttachmentPanelStore["workspace"]>({ openFiles: [] });
   const [browser, setBrowser] = useState<AttachmentPanelStore["browser"]>({
     pages: [],
@@ -274,7 +350,147 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
     applyHidden(false);
   }, [applyHidden]);
 
+  const openSubAgentTab = useCallback((target: SubAgentOpenTarget) => {
+    let tab: SubAgentTab;
+    if (target.sessionId !== undefined && target.sessionId !== null && target.sessionId !== "") {
+      tab = {
+        key: subAgentKeyOf(target.sessionId),
+        sessionId: target.sessionId,
+        name: target.name,
+        pending: null,
+      };
+    } else if ("evidence" in target && target.evidence !== undefined) {
+      tab = {
+        key: pendingSubAgentKeyOf(target.evidence.cardId),
+        sessionId: null,
+        name: target.name,
+        pending: target.evidence,
+      };
+    } else {
+      return;
+    }
+    setSubAgentTabs((previous) => (
+      previous.some((item) => item.key === tab.key) ? previous : [...previous, tab]
+    ));
+    setActiveKey(tab.key);
+    applyHidden(false);
+  }, [applyHidden]);
+
+  const clearSubAgentTabs = useCallback(() => {
+    if (subAgentTabs.length === 0) return;
+    const previousKeys = topKeys(homeOpen, workspace.openFiles, browserOpen, subAgentTabs);
+    const nextKeys = topKeys(homeOpen, workspace.openFiles, browserOpen, []);
+    setSubAgentTabs([]);
+    if (activeKey !== null && isSubAgentTabKey(activeKey)) {
+      setActiveKey(neighborKey(
+        nextKeys.map((key) => ({ key })),
+        previousKeys.indexOf(activeKey),
+      ));
+    }
+  }, [subAgentTabs, activeKey, homeOpen, workspace, browserOpen]);
+
+  const reconcileSubAgentTabs = useCallback((
+    team: SubAgentTeamIdentity | null,
+    activeGeneration: number | null,
+  ) => {
+    if (team === null) {
+      clearSubAgentTabs();
+      return;
+    }
+    const bySession = new Map(team.members.map((member) => [member.session_id, member]));
+    const createdByName = new Map<string, SubAgentTabMember[]>();
+    for (const member of team.members) {
+      if (member.role !== "created") continue;
+      const list = createdByName.get(member.name) ?? [];
+      list.push(member);
+      createdByName.set(member.name, list);
+    }
+    const previous = subAgentTabs;
+    const next: SubAgentTab[] = [];
+    const keys = new Set<string>();
+    const remap = new Map<string, string>();
+    const push = (tab: SubAgentTab): void => {
+      if (keys.has(tab.key)) return;
+      keys.add(tab.key);
+      next.push(tab);
+    };
+    for (const tab of previous) {
+      if (tab.sessionId !== null) {
+        const member = bySession.get(tab.sessionId);
+        if (member === undefined) continue; // 成员已不在团队：标签移除
+        push({
+          key: tab.key, sessionId: tab.sessionId,
+          name: member.name !== "" ? member.name : tab.name, pending: null,
+        });
+        continue;
+      }
+      const pending = tab.pending;
+      if (pending === null || !pending.resolvable) {
+        push(tab);
+        continue;
+      }
+      // 证据链：卡片所属代际必须仍是活跃团队代际；已绑定的团队 id 必须仍一致（团队重建不跨代绑定）
+      if (pending.generation === null || activeGeneration === null
+          || pending.generation !== activeGeneration) {
+        push(tab);
+        continue;
+      }
+      if (pending.teamId !== null && pending.teamId !== team.id) {
+        push(tab);
+        continue;
+      }
+      const bound: SubAgentPendingEvidence = pending.teamId === null
+        ? { ...pending, teamId: team.id } : pending;
+      // 仅按当前团队内 unique created 成员解析（同名邀请成员不参与，不按名称猜）
+      const matches = createdByName.get(tab.name) ?? [];
+      if (matches.length === 1) {
+        const member = matches[0]!;
+        const key = subAgentKeyOf(member.session_id);
+        remap.set(tab.key, key);
+        push({ key, sessionId: member.session_id, name: member.name, pending: null });
+      } else {
+        push({ ...tab, pending: bound });
+      }
+    }
+    const unchanged = next.length === previous.length
+      && next.every((tab, index) => (
+        tab.key === previous[index]?.key
+        && tab.sessionId === previous[index]?.sessionId
+        && tab.name === previous[index]?.name
+        && samePending(tab.pending, previous[index]?.pending ?? null)
+      ));
+    if (unchanged) return;
+    setSubAgentTabs(next);
+    if (activeKey !== null && isSubAgentTabKey(activeKey)) {
+      const mapped = remap.get(activeKey) ?? activeKey;
+      if (next.some((tab) => tab.key === mapped)) {
+        if (mapped !== activeKey) setActiveKey(mapped);
+      } else {
+        const previousKeys = topKeys(homeOpen, workspace.openFiles, browserOpen, previous);
+        const nextKeys = topKeys(homeOpen, workspace.openFiles, browserOpen, next);
+        setActiveKey(neighborKey(
+          nextKeys.map((key) => ({ key })),
+          previousKeys.indexOf(activeKey),
+        ));
+      }
+    }
+  }, [activeKey, browserOpen, clearSubAgentTabs, homeOpen, subAgentTabs, workspace]);
+
   const closeTab = useCallback((key: string) => {
+    if (isSubAgentTabKey(key)) {
+      if (!subAgentTabs.some((tab) => tab.key === key)) return;
+      const nextTabs = subAgentTabs.filter((tab) => tab.key !== key);
+      setSubAgentTabs(nextTabs);
+      if (activeKey === key) {
+        const previousKeys = topKeys(homeOpen, workspace.openFiles, browserOpen, subAgentTabs);
+        const nextKeys = topKeys(homeOpen, workspace.openFiles, browserOpen, nextTabs);
+        setActiveKey(neighborKey(
+          nextKeys.map((candidate) => ({ key: candidate })),
+          previousKeys.indexOf(key),
+        ));
+      }
+      return;
+    }
     const nextHome = key === "home" ? false : homeOpen;
     const nextBrowser = key === "browser" ? false : browserOpen;
     const nextFiles = key === "home" || key === "browser"
@@ -282,17 +498,19 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
       : workspace.openFiles.filter((file) => file.key !== key);
     if (key === "home" && !homeOpen) return;
     if (key === "browser" && !browserOpen) return;
-    if (key !== "home" && key !== "browser" && nextFiles.length === workspace.openFiles.length) return;
+    if (key !== "home" && key !== "browser"
+      && nextFiles.length === workspace.openFiles.length) return;
     setHomeOpen(nextHome);
     setBrowserOpen(nextBrowser);
     setWorkspace({ openFiles: nextFiles });
     if (key === "browser") setBrowser({ pages: [], activeKey: null });
     if (activeKey === key) {
-      const previousKeys = topKeys(homeOpen, workspace.openFiles, browserOpen);
-      const nextKeys = topKeys(nextHome, nextFiles, nextBrowser).map((k) => ({ key: k }));
+      const previousKeys = topKeys(homeOpen, workspace.openFiles, browserOpen, subAgentTabs);
+      const nextKeys = topKeys(nextHome, nextFiles, nextBrowser, subAgentTabs)
+        .map((candidate) => ({ key: candidate }));
       setActiveKey(neighborKey(nextKeys, previousKeys.indexOf(key)));
     }
-  }, [homeOpen, browserOpen, workspace, activeKey]);
+  }, [homeOpen, browserOpen, workspace, activeKey, subAgentTabs]);
 
   const closeBrowserPage = useCallback((key: string) => {
     const index = browser.pages.findIndex((page) => page.key === key);
@@ -305,6 +523,7 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
   const resetDock = useCallback(() => {
     setHomeOpen(true);
     setBrowserOpen(false);
+    setSubAgentTabs([]);
     setWorkspace({ openFiles: [] });
     setBrowser({ pages: [], activeKey: null });
     setActiveKey("home");
@@ -330,14 +549,18 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(
     () => ({
-      homeOpen, browserOpen, workspace, browser, activeKey, dockHidden, fullscreen, width, spaceId,
+      homeOpen, browserOpen, subAgentTabs, workspace, browser, activeKey,
+      dockHidden, fullscreen, width, spaceId,
       openHome, openAttachmentTab, openSpaceFileTab, openBrowserPage, setBrowserPageUrl,
+      openSubAgentTab, reconcileSubAgentTabs, clearSubAgentTabs,
       activateTab, activateBrowserPage, closeTab, closeBrowserPage, resetDock,
       setDockHidden, setDockSession, setWidth, setFullscreen, setSpaceId,
     }),
     [
-      homeOpen, browserOpen, workspace, browser, activeKey, dockHidden, fullscreen, width, spaceId,
+      homeOpen, browserOpen, subAgentTabs, workspace, browser, activeKey,
+      dockHidden, fullscreen, width, spaceId,
       openHome, openAttachmentTab, openSpaceFileTab, openBrowserPage, setBrowserPageUrl,
+      openSubAgentTab, reconcileSubAgentTabs, clearSubAgentTabs,
       activateTab, activateBrowserPage, closeTab, closeBrowserPage, resetDock,
       setDockHidden, setDockSession, setWidth, setFullscreen, setSpaceId,
     ],

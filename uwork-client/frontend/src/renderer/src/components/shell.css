@@ -403,18 +403,19 @@
   height: 8px;
   border-radius: var(--uw-radius-pill);
 }
+.uw-session-status-spinner {
+  width: var(--uw-text-xs);
+  height: var(--uw-text-xs);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--uw-text-xs);
+  background: transparent;
+  color: var(--uw-status-info-icon);
+}
 .uw-session-status-sending {
   background: transparent;
   border: 1px solid var(--uw-status-info-icon);
-}
-.uw-session-unread {
-  display: inline-block;
-  flex: none;
-  width: 6px;
-  height: 6px;
-  margin-inline-end: 6px;
-  border-radius: var(--uw-radius-pill);
-  background: var(--uw-status-info-icon);
 }
 .uw-session-status-running {
   background: var(--uw-status-info-icon);
@@ -422,6 +423,10 @@
 .uw-session-status-waiting {
   background: var(--uw-status-warning-icon);
   border: 1px solid var(--uw-status-warning-text);
+}
+.uw-session-status-completed {
+  background: var(--uw-status-success-icon);
+  border: 1px solid var(--uw-status-success-text);
 }
 .uw-session-status-failed {
   background: var(--uw-status-error-icon);
@@ -436,8 +441,9 @@
   font-size: var(--uw-text-xs);
 }
 
-/* 行尾槽位（24×24，距行右缘 row-inline）：状态点容器与「···」菜单钮共用同一位置、互斥显示——
-   未悬停且未选中显示状态点；悬停、聚焦或选中时让位给「···」（client-ui §5 悬停菜单）；隐藏时不拦点击 */
+/* 行尾槽位（24×24，距行右缘 row-inline）：状态槽与「···」菜单钮共用同一位置、互斥显示——
+   所有会话行（含当前打开的会话）未悬停且未聚焦显示状态槽，悬停/聚焦让位「···」；
+   工作空间行（当前草稿空间）选中时仍常显「···」与新建任务钮；隐藏时不拦点击 */
 .uw-tree .uw-row-affordance,
 .uw-tree .uw-row-menu {
   position: absolute;
@@ -454,8 +460,7 @@
   transition: opacity var(--uw-t-fast) var(--uw-ease);
 }
 .uw-tree .ant-conversations-item:hover .uw-row-affordance,
-.uw-tree .ant-conversations-item:focus-within .uw-row-affordance,
-.uw-tree .ant-conversations-item-active .uw-row-affordance {
+.uw-tree .ant-conversations-item:focus-within .uw-row-affordance {
   opacity: 0;
 }
 .uw-tree .uw-row-menu {
@@ -468,7 +473,7 @@
 }
 .uw-tree .ant-conversations-item:hover .uw-row-menu,
 .uw-tree .ant-conversations-item:focus-within .uw-row-menu,
-.uw-tree .ant-conversations-item-active .uw-row-menu {
+.uw-tree .uw-workspace-row.ant-conversations-item-active .uw-row-menu {
   opacity: 1;
   pointer-events: auto;
 }

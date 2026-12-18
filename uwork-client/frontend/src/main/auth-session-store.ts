@@ -40,14 +40,65 @@ async function encryptionUsable(): Promise<boolean> {
   }
 }
 
+// 写入提交边界：生命周期切换/新的保存会同步推进 epoch 与序号，迟到写不得覆盖新凭据。
+let writeEpoch = 0;
+let latestWriteId = 0;
+let commitChain: Promise<void> = Promise.resolve();
+
+function invalidateWrites(): void {
+  writeEpoch += 1;
+  latestWriteId += 1;
+}
+
+export function invalidateSessionWrites(): void {
+  invalidateWrites();
+}
+
+function serializeCommit<T>(task: () => Promise<T>): Promise<T> {
+  const run = commitChain.then(task, task);
+  commitChain = run.then(() => undefined, () => undefined);
+  return run;
+}
+
 export async function saveSession(session: PersistedSession): Promise<boolean> {
-  if (!(await encryptionUsable())) return false;
+  const epoch = writeEpoch;
+  const writeId = ++latestWriteId;
+  const valid = (): boolean => epoch === writeEpoch && writeId === latestWriteId;
+  if (!(await encryptionUsable())) {
+    // 无法写入新密文时旧文件（尤其切号前的其他账号）必须按写代际退役；
+    // 留盘会在下次恢复/冷启动复活旧账号，退役失败显式抛错不伪装仅内存保存成功。
+    await serializeCommit(async () => {
+      if (!valid()) return;
+      await fs.rm(sessionFilePath(), { force: true });
+    });
+    return false;
+  }
   const cipher = await safeStorage.encryptStringAsync(JSON.stringify(session));
+  if (!valid()) return false;
   const target = sessionFilePath();
-  const tmp = `${target}.tmp`;
-  await fs.writeFile(tmp, cipher);
-  await fs.rename(tmp, target); // 原子替换：半文件不复用（§3.6 形态）
-  return true;
+  const tmp = `${target}.${writeId}.tmp`;
+  try {
+    await fs.writeFile(tmp, cipher);
+    if (!valid()) {
+      await fs.rm(tmp, { force: true });
+      return false;
+    }
+    return await serializeCommit(async () => {
+      if (!valid()) {
+        await fs.rm(tmp, { force: true });
+        return false;
+      }
+      await fs.rename(tmp, target); // 原子替换：半文件不复用（§3.6 形态）
+      if (!valid()) {
+        await fs.rm(target, { force: true });
+        return false;
+      }
+      return true;
+    });
+  } catch (error) {
+    await fs.rm(tmp, { force: true }).catch(() => undefined);
+    throw error;
+  }
 }
 
 export async function loadSession(): Promise<PersistedSession | null> {
@@ -69,5 +120,8 @@ export async function loadSession(): Promise<PersistedSession | null> {
 }
 
 export async function clearSession(): Promise<void> {
-  await fs.rm(sessionFilePath(), { force: true });
+  invalidateWrites();
+  await serializeCommit(async () => {
+    await fs.rm(sessionFilePath(), { force: true });
+  });
 }

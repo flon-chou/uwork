@@ -1,30 +1,16 @@
-"""HITL 原子 resume 与 AskUser answer 编排（聊天窗口重设计 Task 6；五轮反馈 §10.6）。
+"""HITL 原子 resume 与 AskUser answer 编排（设计 §10：resume §10.3、answer §10.6）。
 
-``ChatHitlService.resume`` 按 §10.3 九条顺序：per-session 进程内锁串行（独立
-注册表）→ 读官方 status/history 全量持久快照 → awaiting_permission 收集尾部
-ASKING tool calls 并子集校验（decisions ⊆ ASKING＋逐条 digest；对齐官方部分
-确认，未提交的 ASKING 留待再挂起）→ 先云端准入（transition running；unknown
-重查一次；429 本地 waiting_admission；401 认证域；云端终态生命周期域）→ 构造
-``UserConfirmResultEvent``（只含已决定 call，rules 透传）调官方 /chat/ →
-409/unknown 重读持久状态分类（applied／仍 ASKING／其余 coordinator error 收尾）。
-
-``ChatHitlService.answer``＝AskUser 问答原子回投（2026-12-01 五轮反馈，§10.6）：
-与 resume 同形制——整包校验（ID 集合＋question 集合与官方 AskUserParams 一致）
-→云端准入（``_acquire_running`` 同源，准入域集与 resume 一致）→
-``ExternalExecutionResultEvent``→官方 ``/chat/``→失败重读分类。
-
-- digest：input 先校验合法 JSON，合法则 SHA-256(UTF8(raw input))，非法哈希
-  ``"raw:"+input``；不重新序列化（同快照同 digest）。
-- 不读内存 replay log，不建权限决策表；本地只经 ``PendingReplyStore`` 写
-  产品执行状态，权限态保持 submitting 不落表。
-- 校验/分类/事件构造纯函数与载荷模型在 ``chat_hitl_rules``（ADR-004 拆分；
-  本模块经 re-export 保持既有 import 面稳定）。
+resume 按 §10.3：per-session 锁串行→官方 status/history 全量快照→ASKING 子集
+校验（规则/分类/事件构造在 ``hitl.rules``/``hitl.answer_rules``，经 re-export
+保持既有 import 面）→先云端准入→官方 /chat/→失败重读分类；answer 同形制。
+续接所有权：准入前取 handoff 凭证覆盖排队窗口，返回受理态转待接手、
+on_reply 接手撤销，未受理/异常释放（turn.inflight）。
 """
 
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, Final
 
 from uwork_kernel.hitl.answer_rules import (
     AnswerCommand,
@@ -57,12 +43,18 @@ from uwork_kernel.hitl.rules import (  # re-export（既有 import 面稳定）
 )
 from uwork_kernel.transport.client import OfficialClientError
 from uwork_kernel.turn.contract import CLOUD_TERMINAL_STATUSES, RunState
+from uwork_kernel.turn.inflight import acquire_inflight, complete_handoff, release_inflight
 from uwork_kernel.turn.ledger import (
     CloudCredentialInvalid,
     CloudRoundUnavailable,
     CloudRoundUnreachable,
 )
 from uwork_kernel.turn.store import PendingReplyStateError, PendingReplyStore
+
+# 官方已受理或可能已排队（含超时/送达未知）保持交接所有权至 on_reply 接手；未受理/终态/异常释放。
+_HANDOFF_KEEP_STATUSES: Final[frozenset[str]] = frozenset({
+    "dispatched", "dispatched_pending_validation", "reported_failed", "delivery_unknown",
+})
 
 __all__ = [
     "CHAT_ADMISSION_UNKNOWN", "CHAT_CREDENTIAL_INVALID", "CHAT_PERMISSION_CONFLICT",
@@ -83,7 +75,6 @@ class HitlSessionLocks:
 
     def for_session(self, session_id: str) -> asyncio.Lock:
         return self._locks.setdefault(session_id, asyncio.Lock())
-
 
 
 class ChatHitlService:
@@ -120,15 +111,19 @@ class ChatHitlService:
         return self._cloud
 
     async def resume(
-        self,
-        session_id: str,
-        agent_id: str,
-        reply_id: str,
+        self, session_id: str, agent_id: str, reply_id: str,
         decisions: list[PermissionDecisionInput],
     ) -> HitlResumeResult:
         """按 session 串行的原子 resume（§10.3 九条顺序）。"""
-        async with self._locks.for_session(session_id):
-            return await self._resume(session_id, agent_id, reply_id, decisions)
+        claim = acquire_inflight(reply_id, "handoff")
+        try:
+            async with self._locks.for_session(session_id):
+                result = await self._resume(session_id, agent_id, reply_id, decisions)
+        except BaseException:
+            release_inflight(claim)
+            raise
+        complete_handoff(claim, keep=result.status in _HANDOFF_KEEP_STATUSES)
+        return result
 
     async def answer(self, session_id: str, command: AnswerCommand) -> HitlResumeResult:
         """按 session 串行的 AskUser 问答原子回投（五轮反馈 §10.6）。
@@ -137,16 +132,20 @@ class ChatHitlService:
         与官方 ``AskUserParams`` 一致）→云端准入（``_acquire_running`` 同源）
         →``ExternalExecutionResultEvent``→官方 ``/chat/``→失败重读分类。
         """
-        async with self._locks.for_session(session_id):
-            return await self._answer(
-                session_id, command.agent_id, command.reply_id, command.results
-            )
+        claim = acquire_inflight(command.reply_id, "handoff")
+        try:
+            async with self._locks.for_session(session_id):
+                result = await self._answer(
+                    session_id, command.agent_id, command.reply_id, command.results
+                )
+        except BaseException:
+            release_inflight(claim)
+            raise
+        complete_handoff(claim, keep=result.status in _HANDOFF_KEEP_STATUSES)
+        return result
 
     async def _answer(
-        self,
-        session_id: str,
-        agent_id: str,
-        reply_id: str,
+        self, session_id: str, agent_id: str, reply_id: str,
         results: list[AskUserCallAnswers],
     ) -> HitlResumeResult:
         official_status = await self._official_status(agent_id, session_id)

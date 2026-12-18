@@ -1,10 +1,12 @@
-"""官方 API 存在性哨兵：43 项（基础 30 + 2.0.12 采纳面 11 + 游标面 2，架构 §8）。
+"""官方 API 存在性哨兵：44 项（基础 30 + 2.0.12 采纳面 11 + 游标面 2
++ 公开 AskUser 装配 1，架构 §8）。
 
 符号→模块映射为 2026-11-18 对 agentscope==2.0.12 的实测结果。
 含私有模块的项（S-12/S-24/N-01）仅哨兵测试允许导入；
 产品层（uwork_kernel 包）由 scripts/guardrails/dep-direction.py 拦截私有导入。
 S-31~S-33/N-08 为 Task 8 增补：官方 Toolkit 工具基面、消息块面、权限规则面
 与 create_app extra_agent_tools 装配参数（read_attachment 注入通道）。
+S-42 为公开 AskUser 经 extra_agent_tools 全量装配的符号锁定。
 """
 
 import importlib
@@ -99,6 +101,7 @@ SYMBOL_ITEMS = [
             ("agentscope.permission", "PermissionContext"),
         ],
     ),
+    ("S-42", [("agentscope.tool", "AskUser")]),
 ]
 
 # 2026-12-05 全生命周期整改新增依赖的官方 protected/公开成员面（子类覆写与混入截获点）。
@@ -181,7 +184,7 @@ def test_sentinel_registry_count():
     # 注册项＋独立哨兵测试（workspace_manager 隔离参数、LocalWorkspace instructions 参数、
     # LocalWorkspace list_skills 签名、ChatModelBase.Parameters、N-01～N-09、
     # ConfirmResult.rules、官方部分确认语义）
-    assert len(SYMBOL_ITEMS) + len(ASSEMBLY_ITEMS) + len(MEMBER_ITEMS) + 16 == 57
+    assert len(SYMBOL_ITEMS) + len(ASSEMBLY_ITEMS) + len(MEMBER_ITEMS) + 16 == 58
 
 
 def walk_routes(routes):
@@ -279,27 +282,34 @@ def test_n11_stream_after_param(official_app):
     assert "after" in {param["name"] for param in parameters}
 
 
-def test_n09_client_builtin_tools_ask_user():
-    """五轮反馈：ChatRequest.client_builtin_tools＋官方 AskUser 装配分支。
+def test_n09_askuser_public_extra_agent_tools_assembly():
+    """AskUser 走官方公开符号与 extra_agent_tools 装配，不再声明 client_builtin_tools。
 
-    产品侧断言＝official_client 统一常量（send/resume/answer 三入口共用
-    send_chat 单机制）；官方侧断言＝请求 schema 字段与 toolkit 装配分支。
+    产品侧断言＝官方 AskUser 公开符号存在且由生产 extra_agent_tools 工厂装配
+    （send/resume/answer 与官方 inbox 唤醒共用同一装配面）；客户端不再发送
+    client_builtin_tools（避免同名重复注册与请求级声明双轨）。
     """
-    from agentscope.app._router._schema import ChatRequest
+    import inspect
 
-    assert "client_builtin_tools" in ChatRequest.model_fields
+    from agentscope.app import create_app
+    from agentscope.tool import AskUser, ToolBase
 
+    tool_instance = AskUser()
+    assert isinstance(tool_instance, ToolBase)
+    assert tool_instance.name == "AskUser"
+    assert tool_instance.is_external_tool is True
+    assert "extra_agent_tools" in inspect.signature(create_app).parameters
+
+    import uwork_kernel.assembly.app as assembly_app
+    import uwork_kernel.assembly.connectors as wiring
     import uwork_kernel.transport.client as kernel_client
 
-    assert getattr(kernel_client, "CLIENT_BUILTIN_TOOLS", None) == ("AskUser",)
-    kernel_source = Path(kernel_client.__file__).read_text(encoding="utf-8")
-    assert "client_builtin_tools" in kernel_source
-
-    import agentscope.app._service._toolkit as toolkit
-
-    toolkit_source = Path(toolkit.__file__).read_text(encoding="utf-8")
-    assert '"AskUser"' in toolkit_source
-    assert "client_builtin_tools" in toolkit_source
+    assert "AskUser" in Path(wiring.__file__).read_text(encoding="utf-8")
+    assert "extra_agent_tools" in Path(assembly_app.__file__).read_text(encoding="utf-8")
+    assert not hasattr(kernel_client, "CLIENT_BUILTIN_TOOLS")
+    assert '"client_builtin_tools"' not in Path(
+        kernel_client.__file__
+    ).read_text(encoding="utf-8")
 
 
 def test_confirm_result_rules_field_accepts_official_rules():

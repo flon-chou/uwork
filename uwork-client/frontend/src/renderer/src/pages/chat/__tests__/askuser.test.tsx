@@ -293,9 +293,10 @@ describe("执行链回执行行与链级头（五轮反馈；七轮分段）", (
     expect(row).toHaveAttribute("aria-expanded", "false");
     expect(document.querySelector(".uw-step-code")).toBeNull();
     fireEvent.click(row);
-    const detail = document.querySelector(".uw-step-detail")?.textContent ?? "";
-    expect(detail).toContain("方案 · 选哪个方案？");
-    expect(detail).toContain("回答：B");
+    const detail = document.querySelector(".uw-ask-receipt")?.textContent ?? "";
+    expect(detail).toContain("选哪个方案？");
+    expect(detail).toContain("B");
+    expect(document.querySelector(".uw-step-code")).toBeNull();
 
     rerender(<HitlReceipt kind="permission" block={{
       type: "permission", id: "p1", tool_call_id: "t1", permission_request_id: "pr1",
@@ -306,17 +307,18 @@ describe("执行链回执行行与链级头（五轮反馈；七轮分段）", (
     expect(screen.getByText(/已允许/)).toBeInTheDocument();
   });
 
-  it("问答回执如实呈现空答与自由文本", () => {
+  it("问答回执如实呈现空答、多选与自由文本，缺答案元数据不冒充空答", () => {
     const open = (answers: AskBlock["answers"]): string => {
       const { unmount } = render(<HitlReceipt kind="ask" block={ask({ state: "answered", answers })} />);
       fireEvent.click(screen.getByRole("button", { name: /问答/ }));
-      const text = document.querySelector(".uw-step-detail")?.textContent ?? "";
+      const text = document.querySelector(".uw-ask-receipt")?.textContent ?? "";
       unmount();
       return text;
     };
-    expect(open([{ question: "选哪个方案？", selected: [], other: null }])).toContain("回答：未作选择");
-    expect(open([{ question: "选哪个方案？", selected: [], other: "下个月初" }])).toContain("回答：其他：下个月初");
-    expect(open([{ question: "选哪个方案？", selected: ["A", "B"], other: null }])).toContain("回答：A、B");
+    expect(open([{ question: "选哪个方案？", selected: [], other: null }])).toContain("未作选择");
+    expect(open([{ question: "选哪个方案？", selected: [], other: "下个月初" }])).toContain("其他：下个月初");
+    expect(open([{ question: "选哪个方案？", selected: ["A", "B"], other: null }])).toContain("A、B");
+    expect(open(undefined)).not.toContain("未作选择");
   });
 
   it("问答结果保真：error/denied/interrupted 不显示已回答", () => {

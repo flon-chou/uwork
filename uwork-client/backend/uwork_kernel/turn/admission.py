@@ -41,7 +41,7 @@ from uwork_kernel.turn.contract import (
     is_byok_model,
     official_terminal_args,
 )
-from uwork_kernel.turn.inflight import clear_inflight, mark_inflight
+from uwork_kernel.turn.inflight import InflightClaim, adopt_inflight, release_inflight
 from uwork_kernel.turn.ledger import (
     BILLING_PRECHECK_REQUIRED,
 )
@@ -100,22 +100,23 @@ class BillingRoundMiddleware(MiddlewareBase):
         reply_id = ""
         if event_type(inputs) in ("USER_CONFIRM_RESULT", "EXTERNAL_EXECUTION_RESULT"):
             reply_id = str(getattr(inputs, "reply_id", "") or "")
-        if reply_id != "":
-            mark_inflight(reply_id)
+        claim: InflightClaim | None = (
+            adopt_inflight(reply_id) if reply_id != "" else None
+        )
         events = self._reply_events(agent, input_kwargs, next_handler)
         try:
             async for event in events:
-                if reply_id == "" and event_type(event) == "REPLY_START":
+                if claim is None and event_type(event) == "REPLY_START":
                     reply_id = str(getattr(event, "reply_id", "") or "")
                     if reply_id != "":
-                        mark_inflight(reply_id)
+                        claim = adopt_inflight(reply_id)
                 yield event
         finally:
             try:
                 await events.aclose()
             finally:
-                if reply_id != "":
-                    clear_inflight(reply_id)
+                if claim is not None:
+                    release_inflight(claim)
 
     async def _reply_events(
         self,

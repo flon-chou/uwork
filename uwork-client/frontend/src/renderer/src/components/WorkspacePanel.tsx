@@ -15,10 +15,11 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNod
 import { Button, Dropdown, Tooltip, Typography, message } from "antd";
 import {
   CloseOutlined, CodeOutlined, ExportOutlined, EyeOutlined, FolderOpenOutlined,
-  GlobalOutlined, MoreOutlined, PlusOutlined, ProfileOutlined,
+  GlobalOutlined, MoreOutlined, PlusOutlined, ProfileOutlined, TeamOutlined,
 } from "@ant-design/icons";
 import { AttachmentTree } from "./AttachmentTree";
 import { BrowserPanel } from "./BrowserPanel";
+import { SubAgentPanel } from "./SubAgentPanel";
 import { DockWindowActions } from "./DockLauncher";
 import { useAttachmentPanel, type WorkspaceFileTab } from "./attachmentPanelStore";
 import { IconChevronRight } from "./ui/ChevronIcon";
@@ -84,12 +85,14 @@ function monacoTheme(): string {
 
 export function WorkspacePanel() {
   const {
-    homeOpen, browserOpen, workspace, activeKey, spaceId,
+    homeOpen, browserOpen, subAgentTabs, workspace, activeKey, spaceId,
     closeTab, activateTab, openHome, openBrowserPage, setDockHidden,
   } = useAttachmentPanel();
   const [treeVisible, setTreeVisible] = useState(false);
   const activeFile = workspace.openFiles.find((file) => file.key === activeKey);
-  const fileActive = activeKey !== null && activeKey !== "home" && activeKey !== "browser";
+  const activeSubAgentTab = subAgentTabs.find((tab) => tab.key === activeKey) ?? null;
+  const fileActive = activeKey !== null && activeKey !== "home"
+    && activeKey !== "browser" && activeSubAgentTab === null;
 
   const newTabMenu = {
     items: [
@@ -171,6 +174,29 @@ export function WorkspacePanel() {
             </button>
           </div>
         )}
+        {subAgentTabs.map((tab) => (
+          <div key={tab.key} className={`uw-doc-tab${tab.key === activeKey ? " is-active" : ""}`}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab.key === activeKey}
+              className="uw-doc-tab-label"
+              title={tab.name}
+              onClick={() => activateTab(tab.key)}
+            >
+              <span aria-hidden="true"><TeamOutlined className="uw-doc-tab-icon" /></span>
+              {tab.name !== "" ? tab.name : "子 Agent"}
+            </button>
+            <button
+              type="button"
+              className="uw-doc-tab-close"
+              aria-label={`关闭${tab.name !== "" ? tab.name : "子 Agent"}`}
+              onClick={() => closeTab(tab.key)}
+            >
+              <CloseOutlined />
+            </button>
+          </div>
+        ))}
       </div>
       <div className="uw-doc-tab-actions">
         <Dropdown trigger={["click"]} placement="bottomRight" menu={newTabMenu}>
@@ -211,6 +237,11 @@ export function WorkspacePanel() {
       <div className="uw-doc-browser" hidden={activeKey !== "browser"}>
         <BrowserPanel />
       </div>
+      {activeSubAgentTab !== null && (
+        <div className="uw-doc-body">
+          <SubAgentPanel tab={activeSubAgentTab} />
+        </div>
+      )}
       <div className="uw-doc-body" hidden={!fileActive}>
         <div className="uw-doc-panes">
           {workspace.openFiles.map((file) => (

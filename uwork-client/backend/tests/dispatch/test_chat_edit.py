@@ -128,6 +128,10 @@ class RecordingOfficialClient:
         self.requests.append({"path": "/sessions/", "method": "GET"})
         return {"session": {"id": session_id, "agent_id": "agent-1"}, "agent_id": "agent-1"}
 
+    async def list_sessions(self, agent_id: str) -> list[dict[str, Any]]:
+        self.requests.append({"path": "/sessions/", "method": "GET"})
+        return [{"session": {"id": self.session_id, "agent_id": agent_id}}]
+
     async def status(self, agent_id: str, session_id: str) -> dict[str, Any]:
         self.requests.append({"path": f"/sessions/{session_id}/status", "method": "GET"})
         return {"status": self.status_value}

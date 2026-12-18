@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Final
+from typing import Any
 
 import httpx
 
@@ -22,11 +22,6 @@ from uwork_kernel.transport.messages import (
     user_message as user_message,
 )
 from uwork_kernel.transport.time import normalize_timestamps
-
-# 客户端内置外部工具全量启用（2026-12-01 五轮反馈裁定）：send/resume/answer
-# 三入口统一经 send_chat 携带；官方按声明装配 AskUser（toolkit 分支），
-# resume 唤醒路径同样消费该字段。
-CLIENT_BUILTIN_TOOLS: Final[tuple[str, ...]] = ("AskUser",)
 
 _ALLOWED_METHOD_PATHS: frozenset[tuple[str, str]] = frozenset(
     {
@@ -243,9 +238,8 @@ class OfficialClient:
     ) -> dict[str, Any]:
         """官方 ``/chat/``（新消息/权限 resume/问答 answer 共用单机制）。
 
-        统一携带 ``client_builtin_tools``（AskUser 全量启用，五轮反馈裁定）；
-        权限 resume 的 UserConfirmResultEvent 同 body 声明无害（官方按声明
-        装配 AskUser，与既有工具并存）。
+        AskUser 由官方 ``extra_agent_tools`` 全量装配（send/resume/answer 与官方
+        inbox 唤醒同一工具面），请求体不再携带 ``client_builtin_tools``。
         """
         return await self._request(
             "POST",
@@ -254,7 +248,6 @@ class OfficialClient:
                 "agent_id": agent_id,
                 "session_id": session_id,
                 "input": message,
-                "client_builtin_tools": list(CLIENT_BUILTIN_TOOLS),
             },
             expected=(200,),
         )

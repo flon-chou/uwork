@@ -1,12 +1,12 @@
-import { EllipsisOutlined, PlusOutlined } from "@ant-design/icons";
+import { EllipsisOutlined, LoadingOutlined, PlusOutlined } from "@ant-design/icons";
 import { Conversations } from "@ant-design/x";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Drawer, Input, Modal, Typography, message } from "antd";
-import { useCallback, useState, type ComponentProps, type KeyboardEvent } from "react";
+import { useCallback, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { detailOf, type SidebarSessionView, type SidebarSpaceView } from "../api";
 import { deleteBlockLabel, deleteBlockedMessage } from "../copy/errors";
-import { SPACE_GROUP_IDS, SPACE_GROUP_LABELS } from "../copy/labels";
+import { SPACE_GROUP_IDS, SPACE_GROUP_LABELS, sessionStatusLabel } from "../copy/labels";
 import { CreateWorkspaceModal } from "./CreateWorkspaceModal";
 import { FolderPanel } from "../pages/settings/FolderPanel";
 import { WorkspaceIcon } from "./WorkspaceIcon";
@@ -14,7 +14,7 @@ import { useAuthStore } from "../authStore";
 import { useSidebarSessions } from "../queries/identity";
 import { RenameSessionModal } from "./RenameSessionModal";
 import { SessionDetails } from "./SessionDetails";
-import { sessionStatusClass } from "./sessionStatus";
+import { rowStatusMarker } from "./sessionStatus";
 import { IconChevronDown, IconChevronRight } from "./ui/ChevronIcon";
 import { IconNewTask } from "./ui/NewTaskIcon";
 import { SpaceMetaDialog } from "./SpaceMetaDialog";
@@ -32,6 +32,40 @@ export function invalidateSidebar(queryClient: ReturnType<typeof useQueryClient>
 
 function sessionLabel(session: SidebarSessionView): string {
   return session.name === "" ? "未命名会话" : session.name;
+}
+
+/** 状态经激活按钮的可访问名暴露（槽内图形 aria-hidden，不增加视觉文案）。 */
+function sessionAccessibleName(session: SidebarSessionView): string {
+  const name = sessionLabel(session);
+  const marker = rowStatusMarker(session);
+  if (marker === "spinner") {
+    return `${name}，${sessionStatusLabel(session.status === "sending" ? "sending" : "running")}`;
+  }
+  if (marker === "waiting") return `${name}，等待确认`;
+  if (marker === "completed") return `${name}，有新结果：已完成`;
+  if (marker === "failed") return `${name}，有新结果：失败或中断`;
+  return name;
+}
+
+function statusMarkerOf(session: SidebarSessionView): ReactNode {
+  const marker = rowStatusMarker(session);
+  if (marker === "spinner") {
+    return (
+      <span className="uw-session-status uw-session-status-spinner" aria-hidden="true">
+        <LoadingOutlined spin aria-hidden="true" />
+      </span>
+    );
+  }
+  if (marker === "waiting") {
+    return <span className="uw-session-status uw-session-status-waiting" aria-hidden="true" />;
+  }
+  if (marker === "completed") {
+    return <span className="uw-session-status uw-session-status-completed" aria-hidden="true" />;
+  }
+  if (marker === "failed") {
+    return <span className="uw-session-status uw-session-status-failed" aria-hidden="true" />;
+  }
+  return null;
 }
 
 function allSessions(view: SidebarView): SidebarSessionView[] {
@@ -199,20 +233,19 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
         <button
           type="button"
           className="uw-session-activate"
-          aria-label={sessionLabel(session)}
+          aria-label={sessionAccessibleName(session)}
           aria-current={session.session_id === currentSession ? "true" : undefined}
           title={sessionLabel(session)}
           onClick={() => activate(session.session_id)}
         >
-          {session.unread === true && <span className="uw-session-unread" role="img" aria-label="未读" />}
           <SessionDetails session={session} spaceName={view.spaces.find((space) =>
             space.sessions.some((item) => item.session_id === session.session_id))?.name}>
             <span className="uw-session-name">{sessionLabel(session)}</span>
           </SessionDetails>
         </button>
-        {/* 行尾槽位承载状态点：与「···」菜单钮同位互斥（S5），显隐规则见 shell.css */}
+        {/* 行尾槽位承载状态：与「···」菜单钮同位互斥（显隐规则见 shell.css） */}
         <span className="uw-row-affordance" aria-hidden="true">
-          {session.status !== "idle" && <span className={sessionStatusClass(session.status)} />}
+          {statusMarkerOf(session)}
         </span>
       </span>
     ),

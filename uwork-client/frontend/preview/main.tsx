@@ -2,6 +2,8 @@ import type { CreateOrderInput, OrderView, PublicPlanView } from "../src/rendere
 import { authStore } from "../src/renderer/src/authStore";
 import { normalizeStreamEvent } from "../src/shared/chat-events";
 import type { StreamEnvelope, StreamEvent } from "../src/shared/chat-events";
+import type { ChecklistItem } from "../src/shared/chat-checklist";
+import type { SessionNotice, SessionStatusEvent, SessionStatusItem } from "../src/shared/session-status";
 import type { SubscriptionView } from "../src/renderer/src/subscription";
 
 // 视觉走查桩桥：种子数据驱动真实页面渲染（dev 专用，不进产品构建）
@@ -19,7 +21,7 @@ const chatListeners = new Set<StreamListener>();
 
 // —— 安全块/消息形状（renderer 消费面＝chat-snapshot.ts SafeBlock/SafeMessage，ADR-022 自持）——
 interface StubBlock {
-  type: "text" | "thinking" | "tool" | "permission";
+  type: "text" | "thinking" | "tool" | "permission" | "ask";
   id: string;
   [key: string]: unknown;
 }
@@ -44,23 +46,39 @@ interface StubSession {
   seq: number;
   /** 会话权限档（2026-12-01 整改轮：快照回显与切换走查）。 */
   permissionMode: "default" | "accept_edits" | "bypass";
+  /** 会话级执行清单（官方 state_updated 安全投影，快照同源；空数组不显示胶囊）。 */
+  checklist: ChecklistItem[];
 }
 
 const textBlock = (id: string, markdown: string): StubBlock => ({ type: "text", id, markdown, stream_state: "done" });
 const thinkingBlock = (id: string, text: string): StubBlock => ({ type: "thinking", id, text, stream_state: "done" });
 const toolBlock = (
   id: string, title: string, summary: string, resultSummary?: string,
-  extra?: { state?: string; result_text?: string },
+  extra?: { state?: string; result_text?: string; subagent?: unknown; team_action?: string },
 ): StubBlock => ({
   type: "tool", id, tool_call_id: id, title, summary,
   state: extra?.state ?? "success",
   ...(resultSummary !== undefined ? { result_summary: resultSummary } : {}),
   ...(extra?.result_text !== undefined ? { result_text: extra.result_text } : {}),
+  ...(extra?.subagent !== undefined ? { subagent: extra.subagent } : {}),
+  ...(extra?.team_action !== undefined ? { team_action: extra.team_action } : {}),
 });
+const agentCreateBlock = (id: string, name: string, role: string, task: string): StubBlock =>
+  toolBlock(id, "子 Agent", `子 Agent · ${name} · ${role}`, "工具执行成功", {
+    subagent: { name, role, task },
+  });
 const permissionBlock = (id: string, title: string, summary: string): StubBlock => ({
   type: "permission", id, tool_call_id: id, permission_request_id: `perm-${id}`,
   title, summary, risk: "medium", scope: "workspace", request_digest: `digest-${id}`,
   state: "pending",
+});
+const askBlock = (
+  id: string, state: string,
+  questions: Array<Record<string, unknown>>,
+  answers?: Array<Record<string, unknown>>,
+): StubBlock => ({
+  type: "ask", id, tool_call_id: id, state, questions,
+  ...(answers !== undefined ? { answers } : {}),
 });
 // 种子消息时间：操作行时间戳走查用（固定值便于截图核对）
 const SEED_TIME = "2026-12-01T17:51:00";
@@ -82,7 +100,7 @@ function seedSession(
 ): StubSession {
   const session: StubSession = {
     id, agentId: "agent-preview", name, modelId: "model-a", status,
-    messages, streamId: null, seq: 0, permissionMode: "accept_edits",
+    messages, streamId: null, seq: 0, permissionMode: "accept_edits", checklist: [],
   };
   sessions.set(id, session);
   return session;
@@ -169,6 +187,52 @@ seedSession("sess-perm", "等待工具确认", "awaiting_confirmation", [
   ], "awaiting_permission"),
 ]);
 
+// 执行清单会话（阶段 B 走查）：混合状态与真实阻塞关系、规划工具行应从过程区隐藏
+const checklistMixed: ChecklistItem[] = [
+  { id: "c1", subject: "通读会议纪要并标注责任处室", state: "completed", blocks: ["c2"], blocked_by: [] },
+  { id: "c2", subject: "按公文口径整理待办事项（汇总各责任处室完成时限）", state: "in_progress", blocks: ["c3"], blocked_by: ["c1"] },
+  { id: "c3", subject: "核对引用出处与附件一致性", state: "pending", blocks: ["c4"], blocked_by: ["c2"] },
+  { id: "c4", subject: "生成最终整理稿并归档", state: "pending", blocks: [], blocked_by: ["c3"] },
+];
+const checklistMixedSession = seedSession("sess-check-mixed", "执行清单：混合状态与阻塞", "idle", [
+  userMessage("cm1", "请按执行清单整理会议纪要。"),
+  assistantMessage("cm2", [
+    thinkingBlock("cm-th", "先拆解任务清单，再逐项推进。"),
+    toolBlock("cm-task1", "TaskCreate", "TaskCreate · 参数 3 项", "工具执行成功"),
+    toolBlock("cm-read", "读取文件", "读取文件 · /公文/会议纪要.md", "工具执行成功"),
+    toolBlock("cm-task2", "TaskUpdate", "TaskUpdate · 参数 2 项", "工具执行成功"),
+    textBlock("cm-tx", "清单已建立，正在整理待办事项。"),
+  ]),
+]);
+checklistMixedSession.checklist = checklistMixed;
+
+// 全部完成：无当前项
+const checklistDoneSession = seedSession("sess-check-done", "执行清单：全部完成", "idle", [
+  userMessage("cd1", "清单进度如何？"),
+  assistantMessage("cd2", [textBlock("cd-tx", "全部清单项已完成。")]),
+]);
+checklistDoneSession.checklist = [
+  { id: "d1", subject: "通读会议纪要", state: "completed", blocks: ["d2"], blocked_by: [] },
+  { id: "d2", subject: "整理待办清单", state: "completed", blocks: ["d3"], blocked_by: ["d1"] },
+  { id: "d3", subject: "生成最终整理稿", state: "completed", blocks: [], blocked_by: ["d2"] },
+];
+
+// 长清单与长标题：展开限高 320px 内滚、长标题换行可达
+const checklistLong: ChecklistItem[] = Array.from({ length: 12 }, (_, index) => ({
+  id: `l${index + 1}`,
+  subject: index === 1
+    ? "逐项核对全部未结项报告、分支合并状态、暂存文件与审计证据，确认保留范围与清理顺序".repeat(2)
+    : `第 ${index + 1} 项：整理第 ${index + 1} 批材料并核对附件清单`,
+  state: index < 3 ? "completed" : index === 3 ? "in_progress" : "pending",
+  blocks: index < 11 ? [`l${index + 2}`] : [],
+  blocked_by: index > 0 ? [`l${index}`] : [],
+}));
+const checklistLongSession = seedSession("sess-check-long", "执行清单：长清单与长标题", "idle", [
+  userMessage("cl1", "请查看这份较长的执行清单。"),
+  assistantMessage("cl2", [textBlock("cl-tx", "长清单用于验证展开限高内滚与长标题换行可达。")]),
+]);
+checklistLongSession.checklist = checklistLong;
+
 // 统一折叠链会话（四轮反馈走查）：复刻真实多轮块序——思考/中间回复/工具（含权限回执）交织，
 // 尾部文本游程＝最终回复平铺；终态链块折叠、展开按时序可见
 seedSession("sess-chain", "广州未来7天天气预报（统一折叠链）", "idle", [
@@ -200,8 +264,183 @@ seedSession("sess-chain", "广州未来7天天气预报（统一折叠链）", "
   ]),
 ]);
 
+// 问答回执会话（阶段 A 走查）：已答多问回执卡片（推荐原标签、自填另起、空答/缺答案、长文本限高内滚）
+const longAskQuestion = "这是一个用于验证长问题完整可读与卡片限高滚动的问题：请逐项核对所有未结项报告、分支合并状态、暂存文件与审计证据，确认保留范围与清理顺序。".repeat(3);
+const longAskAnswer = "已核对全部材料口径与附件清单，确认保留未结项报告并记录清理顺序。".repeat(4);
+seedSession("sess-ask", "问答回执卡片（阶段 A 走查）", "idle", [
+  userMessage("q1", "请确认日报 Skill 的素材来源与交付方式。"),
+  assistantMessage("q2", [
+    textBlock("q2-text", "确认到一个风险：两份调研报告只存在于 tmp，而对应的任务都还没结项；其余过程证据已结项，删除不丢提交。下面两个确认项用于走查问答回执卡片的阅读列宽度与排版，卡片应在单张描边卡片内按问题与答案相邻排布。"),
+    askBlock("q2-ask", "answered", [
+      { question: "tmp 怎么清？", header: "tmp 清理", context: null, options: [{ label: "只保留两份未结项报告（推荐）", description: "" }], multi_select: false },
+      { question: "分支删除确认？", header: "分支删除", context: null, options: [{ label: "删除两个已合入分支（推荐）", description: "" }], multi_select: false },
+    ], [
+      { question: "tmp 怎么清？", selected: ["只保留两份未结项报告（推荐）"], other: null },
+      { question: "分支删除确认？", selected: ["删除两个已合入分支（推荐）"], other: null },
+    ]),
+    textBlock("q2-tail", "已确认，开始清理。"),
+  ]),
+]);
+seedSession("sess-ask-long", "问答回执长文本（阶段 A 走查）", "idle", [
+  userMessage("ql1", "请确认长问题与多选、自填、空答和缺答案的呈现。"),
+  assistantMessage("ql2", [
+    askBlock("ql2-ask", "answered", [
+      { question: longAskQuestion, header: "长问题", context: null, options: [], multi_select: true },
+      { question: "范围？", header: "范围", context: null, options: [], multi_select: true },
+      { question: "偏好？", header: "偏好", context: null, options: [], multi_select: false },
+      { question: "缺少答案？", header: "缺少", context: null, options: [], multi_select: false },
+    ], [
+      { question: longAskQuestion, selected: [longAskAnswer], other: null },
+      { question: "范围？", selected: ["A（推荐）", "B"], other: "补充说明" },
+      { question: "偏好？", selected: [], other: null },
+    ]),
+    textBlock("ql2-tail", "完毕。"),
+  ]),
+]);
+
+// 子 Agent 团队会话（阶段 C6 走查）：两个 AgentCreate（Explore 与 GeneralPurpose）、
+// 成员历史种子与实时事件、一张子 Agent 权限卡；第三成员无 AgentCreate 且流不可用（不可用态走查）。
+const TEAM_TASK_SCOUT = [
+  "请检索全部会议纪要与通知原文，逐条核对责任处室与完成时限，并给出可追溯的出处与结论。",
+  "输出要求：按发文日期排序；同一事项在多份材料中出现时合并为一条，并列出全部出处（文件名＋段落关键词）。",
+  "对存在冲突的口径单独列出，说明冲突双方、原文措辞与建议取舍依据，不要自行裁定。",
+  "只读调研：不改写任何文件、不执行有副作用的命令；检索完成后用 TeamSay 向 Leader 汇报结论、证据位置与未决事项。",
+  "补充说明：若某份材料缺少完成时限或责任处室，保留原文并标记为「待确认」，不要推测填写；检索范围以当前工作区文件为准。",
+  "交付格式：先给 2–3 条核心结论，再按处室归类待办，最后单列冲突口径与需人工确认的问题清单。",
+].join("\n");
+const TEAM_TASK_WRITER = "汇总检索结论并提交最终报告：先列出核心结论与证据位置，再按处室归类待办，最后单列未决事项与需人工确认的问题。";
+const teamSession = seedSession("sess-team", "团队协作：检索员与汇总员（子 Agent）", "running", [
+  userMessage("tm-u1", "请建团队检索会议纪要并汇总成报告。"),
+  assistantMessage("tm-a1", [
+    toolBlock("tm-team", "组建团队", "组建团队（参数 2 项）", "工具执行成功", { team_action: "create" }),
+    agentCreateBlock("tm-scout", "检索员", "Explore", TEAM_TASK_SCOUT),
+    agentCreateBlock("tm-writer", "汇总员", "GeneralPurpose", TEAM_TASK_WRITER),
+    textBlock("tm-a1-text", "已委派两位子 Agent 并行处理：检索员只读调研，汇总员整理最终报告。"),
+  ], "running"),
+]);
+teamSession.checklist = [
+  { id: "tc1", subject: "检索会议纪要与通知原文", state: "in_progress", blocks: ["tc2"], blocked_by: [] },
+  { id: "tc2", subject: "汇总检索结论并提交报告", state: "pending", blocks: [], blocked_by: ["tc1"] },
+];
+const previewTeams = new Map<string, {
+  id: string;
+  leader: { agent_id: string; session_id: string; name: string };
+  members: Array<{
+    agent_id: string; session_id: string; name: string; status: string;
+    role: "created" | "invited" | "";
+  }>;
+}>();
+previewTeams.set("sess-team", {
+  id: "team-preview",
+  leader: { agent_id: "agent-preview", session_id: "sess-team", name: "工作台" },
+  members: [
+    { agent_id: "a-scout", session_id: "s-scout", name: "检索员", status: "running", role: "created" },
+    { agent_id: "a-writer", session_id: "s-writer", name: "汇总员", status: "awaiting_permission", role: "created" },
+    { agent_id: "a-lost", session_id: "s-lost", name: "资料员", status: "idle", role: "invited" },
+  ],
+});
+
 // —— 代际信封推送：seq 单调递增、stream_id 每次流固定、event_id 唯一 ——
 let streamCounter = 0;
+
+// —— 附属订阅事件（阶段 C6 走查）：成员历史种子＋实时事件；按 leader_session_id 投递 ——
+interface PreviewSubagentEnvelope {
+  leader_session_id: string;
+  session_id: string;
+  event: StreamEvent;
+}
+type SubagentListener = (payload: PreviewSubagentEnvelope) => void;
+const subagentListeners = new Set<SubagentListener>();
+function emitSubagent(leaderSessionId: string, memberSessionId: string, event: StreamEvent): void {
+  const payload: PreviewSubagentEnvelope = {
+    leader_session_id: leaderSessionId, session_id: memberSessionId, event,
+  };
+  subagentListeners.forEach((listener) => listener(payload));
+}
+let subagentPreviewTimers: number[] = [];
+let previewPermissionAllowed = false;
+
+/** 团队会话挂载后回放：成员历史种子、实时增量、不可用成员与一张子 Agent 权限卡。 */
+function scheduleTeamPreview(session: StubSession): void {
+  subagentPreviewTimers.forEach((timer) => window.clearTimeout(timer));
+  subagentPreviewTimers = [];
+  const at = (delay: number, run: () => void): void => {
+    subagentPreviewTimers.push(window.setTimeout(run, delay));
+  };
+  at(180, () => {
+    emitSubagent("sess-team", "s-scout", {
+      type: "CUSTOM:chat_subagent_history", name: "chat_subagent_history", has_more: false,
+      messages: [{
+        message_id: "r-scout-1", role: "assistant",
+        blocks: [
+          thinkingBlock("rs-th", "先列出会议纪要目录，再逐篇检索责任处室与完成时限。"),
+          toolBlock("rs-t1", "搜索内容", "搜索内容 · 会议纪要目录", "工具执行成功", {
+            result_text: "命中 3 份材料：\n- 省厅季度工作会议纪要.md\n- 通知口径修订稿.md\n- 待办跟踪表.md",
+          }),
+          toolBlock("rs-t2", "读取文件", "读取文件 · 省厅季度工作会议纪要.md", "工具执行成功", {
+            result_text: "会议纪要（节选）：综合处本周五前完成政策口径核对；文档处同步更新附件材料。",
+          }),
+          textBlock("rs-tx1", "已检索 3 份材料并核对出处，检索结论已通过 TeamSay 汇报。"),
+        ],
+      }],
+    });
+  });
+  at(280, () => {
+    emitSubagent("sess-team", "s-writer", {
+      type: "CUSTOM:chat_subagent_history", name: "chat_subagent_history", has_more: false,
+      messages: [{
+        message_id: "r-writer-1", role: "assistant",
+        blocks: [
+          toolBlock("rw-t1", "读取文件", "读取文件 · 检索结论.md", "工具执行成功", {
+            result_text: "检索结论：3 份纪要共 7 条待办，其中 2 条完成时限存在冲突。",
+          }),
+          textBlock("rw-tx1", "汇总报告（初稿）：已按处室归类 7 条待办，冲突口径单列待确认。"),
+        ],
+      }],
+    });
+  });
+  at(360, () => {
+    emitSubagent("sess-team", "s-lost", {
+      type: "CUSTOM:chat_subagent_unavailable", name: "chat_subagent_unavailable",
+    });
+  });
+  // 一张子 Agent 权限卡（汇总员请求写入最终报告）：出现在发送框上方卡槽，带来源标注
+  if (!previewPermissionAllowed) {
+    at(520, () => {
+      emitFrame(session, {
+        type: "CUSTOM", name: "chat_permission_request",
+        reply_id: "r-writer-perm", tool_call_id: "perm-write-1",
+        permission_request_id: "perm-sub-1", title: "写入文件",
+        summary: "写入文件（含目标参数 1 项，已脱敏）", risk: "写入本地文件",
+        scope: "当前会话工作区", request_digest: "sub-digest-1", state: "pending",
+        subagent: { session_id: "s-writer", agent_id: "a-writer", agent_name: "汇总员" },
+      });
+    });
+  }
+  // 检索员后续轮实时增量（种子初始化后的事件归并）
+  at(900, () => {
+    emitSubagent("sess-team", "s-scout", { type: "REPLY_START", reply_id: "r-scout-2" });
+  });
+  at(1020, () => {
+    emitSubagent("sess-team", "s-scout", {
+      type: "TEXT_BLOCK_START", reply_id: "r-scout-2", block_id: "rs-live",
+    });
+  });
+  at(1140, () => {
+    emitSubagent("sess-team", "s-scout", {
+      type: "TEXT_BLOCK_DELTA", reply_id: "r-scout-2", block_id: "rs-live",
+      delta: "补充：按发文日期排序的出处清单已附在报告末尾，两条时限冲突已单列。",
+    });
+  });
+  at(1260, () => {
+    emitSubagent("sess-team", "s-scout", {
+      type: "TEXT_BLOCK_END", reply_id: "r-scout-2", block_id: "rs-live",
+    });
+    emitSubagent("sess-team", "s-scout", {
+      type: "REPLY_END", reply_id: "r-scout-2", finished_reason: "completed",
+    });
+  });
+}
 
 /** open~attachReady 之间的待发缓冲（对齐 main AttachBuffer 语义；上限 1000，超限丢最旧）。 */
 interface BufferedFrame { frame: Record<string, unknown>; onEmit?: () => void }
@@ -340,6 +579,20 @@ function runReplyScript(session: StubSession, clientMessageId: string, promptTex
   offset += 60;
   at(offset, { type: "REPLY_START", reply_id: replyId });
   offset += 130;
+  // 执行清单实时更新（安全事件形状＝main 投影后的 chat_checklist_updated；空清单不伪造）
+  const liveTasks = session.checklist;
+  const pendingIndex = liveTasks.findIndex((item) => item.state !== "completed");
+  if (pendingIndex !== -1) {
+    const nextTasks = liveTasks.map((item, index) => {
+      if (index === pendingIndex) return { ...item, state: "completed" };
+      if (index === pendingIndex + 1 && item.state === "pending") return { ...item, state: "in_progress" };
+      return item;
+    });
+    at(offset, { type: "CUSTOM", name: "chat_checklist_updated", tasks: nextTasks }, () => {
+      session.checklist = nextTasks;
+    });
+    offset += 180;
+  }
   // 思考块
   at(offset, { type: "THINKING_BLOCK_START", reply_id: replyId, block_id: "th" });
   offset += 110;
@@ -431,6 +684,74 @@ const qaResult = (body: unknown, emptyBody: unknown = body) => qaState === "erro
 const qaDelayed = (body: unknown) => qaState === "loading"
   ? new Promise((resolve) => setTimeout(() => resolve({ status: 200, body }), 1200))
   : qaResult(body);
+
+// —— 侧栏会话状态预览种子（D5 走查：不改变团队会话与执行清单种子本身）——
+type PreviewSidebarStatus = {
+  status: "idle" | "sending" | "running" | "awaiting_confirmation" | "failed";
+  phase: "idle" | "sending" | "running" | "failed";
+  waiting: boolean;
+  unread_position: string | null;
+  last_terminal_state: SessionStatusItem["last_terminal_state"];
+  status_revision: number;
+};
+const previewReadPositions: Record<string, string> = {
+  "sess-chain": "reply-chain-1",
+};
+const previewStatusOverlay: Record<string, PreviewSidebarStatus> = {
+  "sess-long": {
+    status: "running", phase: "running", waiting: false,
+    unread_position: null, last_terminal_state: null, status_revision: 2,
+  },
+  "sess-gw": {
+    status: "idle", phase: "idle", waiting: false,
+    unread_position: "reply-gw-1", last_terminal_state: "completed", status_revision: 3,
+  },
+  "sess-notice": {
+    status: "failed", phase: "failed", waiting: false,
+    unread_position: "reply-notice-1", last_terminal_state: "failed", status_revision: 4,
+  },
+  "sess-chain": {
+    status: "idle", phase: "idle", waiting: false,
+    unread_position: "reply-chain-1", last_terminal_state: "completed", status_revision: 5,
+  },
+};
+const previewStatusListeners = new Set<(event: SessionStatusEvent) => void>();
+const previewNoticeListeners = new Set<(notice: SessionNotice) => void>();
+
+function previewSidebarStatus(session: StubSession): PreviewSidebarStatus {
+  const overlay = previewStatusOverlay[session.id];
+  if (overlay !== undefined) return overlay;
+  if (session.status === "awaiting_confirmation") {
+    return {
+      status: "awaiting_confirmation", phase: "running", waiting: true,
+      unread_position: null, last_terminal_state: null, status_revision: 1,
+    };
+  }
+  if (session.status === "running") {
+    return {
+      status: "running", phase: "running", waiting: false,
+      unread_position: null, last_terminal_state: null, status_revision: 1,
+    };
+  }
+  return {
+    status: "idle", phase: "idle", waiting: false,
+    unread_position: null, last_terminal_state: null, status_revision: 1,
+  };
+}
+
+function previewSessionStatusItems(): SessionStatusItem[] {
+  return [...sessions.values()].map((session) => ({
+    session_id: session.id,
+    agent_id: session.agentId,
+    phase: previewSidebarStatus(session).phase,
+    waiting: previewSidebarStatus(session).waiting,
+    title: session.name,
+    updated_at: "2026-11-24T09:30:00Z",
+    unread_position: previewSidebarStatus(session).unread_position,
+    status_revision: previewSidebarStatus(session).status_revision,
+    last_terminal_state: previewSidebarStatus(session).last_terminal_state,
+  }));
+}
 
 const publicPlans: PublicPlanView[] = [
   {
@@ -727,6 +1048,7 @@ const stub = {
           current_round: null,
           messages,
           attachments: [],
+          checklist: session.checklist,
         },
       });
     },
@@ -751,8 +1073,25 @@ const stub = {
     getRound: (_sessionId: string, _replyId: string): Promise<StubResult> =>
       Promise.resolve({ status: 404, body: { detail: "轮次不存在或已收口" } }),
     /** 权限决定提交（一次提交；桩恒受理——内核 resume 体态六态，用 dispatched）。 */
-    resume: (input: { session_id: string; agent_id: string; reply_id: string; decisions: unknown[] }): Promise<StubResult> =>
-      Promise.resolve({ status: 200, body: { ok: true, dispatch_id: `disp-resume-${String(input.reply_id)}`, status: "dispatched" } }),
+    resume: (input: { session_id: string; agent_id: string; reply_id: string; decisions: unknown[] }): Promise<StubResult> => {
+      if (input.reply_id === "r-writer-perm") {
+        previewPermissionAllowed = true;
+        // 模拟官方子 Agent 人机回环结果事件：清除 Leader 侧待决卡
+        window.setTimeout(() => {
+          const leader = sessions.get("sess-team");
+          if (leader !== undefined) {
+            emitFrame(leader, {
+              type: "CUSTOM", name: "chat_subagent_hitl_cleared",
+              worker_session_id: "s-writer", reply_id: "r-writer-perm",
+            });
+          }
+        }, 500);
+      }
+      return Promise.resolve({ status: 200, body: { ok: true, dispatch_id: `disp-resume-${String(input.reply_id)}`, status: "dispatched" } });
+    },
+    /** AskUser 原子回投（桩恒受理 dispatched；子 Agent 问答走同一桥）。 */
+    answer: (input: { reply_id: string; results: unknown[] }): Promise<StubResult> =>
+      Promise.resolve({ status: 200, body: { ok: true, dispatch_id: `disp-answer-${String(input.reply_id)}`, status: "dispatched" } }),
     /** 内核打断：在途模拟流按 interrupted 收口。 */
     interrupt: (sessionId: string, _agentId: string): Promise<StubResult> => {
       finalizeStream(sessionId, "interrupted");
@@ -811,6 +1150,7 @@ const stub = {
           item.onEmit?.();
         }
       }
+      if (session !== undefined && session.id === "sess-team") scheduleTeamPreview(session);
       return Promise.resolve({ ok: true, count: buffered?.length ?? 0 });
     },
     /** 关闭当前会话 relay：置空代际＝后续事件进入缓冲（重开后重放）。 */
@@ -827,7 +1167,7 @@ const stub = {
         .filter((session) => session.id !== "sess-perm")
         .map((session) => ({
           session_id: session.id, agent_id: session.agentId, name: session.name,
-          updated_at: "2026-11-24T09:30:00Z", status: session.status === "running" ? "running" : "idle",
+          updated_at: "2026-11-24T09:30:00Z", ...previewSidebarStatus(session),
           model: session.modelId,
         }));
       const spaces = [{
@@ -836,15 +1176,51 @@ const stub = {
           .filter((session) => session.id === "sess-perm")
           .map((session) => ({
             session_id: session.id, agent_id: session.agentId, name: session.name,
-            updated_at: "2026-11-24T09:10:00Z", status: session.status, model: session.modelId,
+            updated_at: "2026-11-24T09:10:00Z", ...previewSidebarStatus(session), model: session.modelId,
           })),
       }];
       return Promise.resolve({ status: 200, by_session: bySession, spaces });
+    },
+    /** 会话状态通道桩（D5 走查）：订阅后立即下发一次全量快照。 */
+    startSessionStatus: (_accountId: string) => {
+      setTimeout(() => {
+        const event: SessionStatusEvent = {
+          type: "sessions_snapshot",
+          sessions: previewSessionStatusItems(),
+        };
+        previewStatusListeners.forEach((listener) => listener(event));
+      }, 0);
+      return Promise.resolve({ ok: true });
+    },
+    stopSessionStatus: (_accountId: string) => Promise.resolve({ ok: true }),
+    onSessionStatus: (listener: (event: SessionStatusEvent) => void) => {
+      previewStatusListeners.add(listener);
+      return () => previewStatusListeners.delete(listener);
+    },
+    onSessionNotice: (listener: (notice: SessionNotice) => void) => {
+      previewNoticeListeners.add(listener);
+      return () => previewNoticeListeners.delete(listener);
+    },
+    onSessionOpen: () => () => {},
+    getSessionRead: (_accountId: string) => Promise.resolve({
+      ok: true, read_positions: { ...previewReadPositions },
+    }),
+    markSessionRead: (_accountId: string, sessionId: string, replyId: string) => {
+      previewReadPositions[sessionId] = replyId;
+      return Promise.resolve({ ok: true });
     },
     /** 安全事件订阅：注册 listener 返回退订函数（信封＝StreamEnvelope）。 */
     onStream: (listener: StreamListener) => {
       chatListeners.add(listener);
       return () => chatListeners.delete(listener);
+    },
+    /** 当前会话官方团队详情（阶段 C6 走查；无团队返回 team:null）。 */
+    team: (sessionId: string): Promise<StubResult> =>
+      Promise.resolve({ status: 200, body: { team: previewTeams.get(sessionId) ?? null } }),
+    /** 附属订阅事件（成员历史种子与实时安全事件）。 */
+    onSubagentEvent: (listener: SubagentListener) => {
+      subagentListeners.add(listener);
+      return () => subagentListeners.delete(listener);
     },
   },
   // —— 附件域（Task 9 形制；页面全为可选链调用，桩给空安全面）——

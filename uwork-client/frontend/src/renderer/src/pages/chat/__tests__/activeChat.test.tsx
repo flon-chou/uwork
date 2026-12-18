@@ -297,6 +297,38 @@ describe("useActiveChat 单活动槽", () => {
     expect(chat().transport).toBe("connected");
   });
 
+  it("重连新 relay 代际先清空待决子 Agent 卡，再按官方重放补齐仍挂起项", async () => {
+    vi.useFakeTimers();
+    const harness = installBridge();
+    harness.chat.snapshot.mockResolvedValue(SESSION_SNAPSHOT);
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-1" });
+    mountChat();
+    await act(async () => { await chat().switchTo("sess-2", "agent-2"); });
+    const permissionEvent: StreamEnvelope["event"] = {
+      type: "CUSTOM:chat_permission_request", reply_id: "r-worker",
+      tool_call_id: "w-tc", permission_request_id: "w-pr", title: "写入文件",
+      summary: "写入文件（已脱敏）", risk: "写入本地文件", scope: "当前会话工作区",
+      request_digest: "w-digest", state: "pending",
+      subagent: { session_id: "s-worker", agent_id: "a-worker", agent_name: "汇总员" },
+    };
+    act(() => { harness.emit(envelope("sess-2", "st-1", 1, permissionEvent)); });
+    expect(chat().subagentHitl.permissions).toHaveLength(1);
+
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-2" });
+    act(() => {
+      harness.emit(envelope("sess-2", "st-1", 2, { type: "TRANSPORT_ERROR", message: "连接中断" }));
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(chat().transport).toBe("connected");
+    expect(harness.chat.attachReady).toHaveBeenLastCalledWith("st-2");
+    // 新代际无官方重放：已解决的旧待决卡不得滞留
+    expect(chat().subagentHitl.permissions).toHaveLength(0);
+    expect(chat().subagentHitl.asks).toHaveLength(0);
+    // 官方重放仍挂起投影：新代际接收后重新出现
+    act(() => { harness.emit(envelope("sess-2", "st-2", 1, permissionEvent)); });
+    expect(chat().subagentHitl.permissions).toHaveLength(1);
+  });
+
   it("TRANSPORT_ERROR 按 1s/2s 退避重连：失败续退避，snapshot 对账后新 stream_id 挂流", async () => {
     vi.useFakeTimers();
     const harness = installBridge();
@@ -804,5 +836,285 @@ describe("useActiveChat 工具结果增量合并提交", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("US-CLI-101 执行清单会话级状态", () => {
+  const items = (state = "in_progress") => [{
+    id: "t1", subject: "整理附件", state, blocks: [], blocked_by: [],
+  }];
+
+  it("relay 代际门内消费清单事件：旧代际/旧会话迟到帧不串，不污染消息归并", async () => {
+    const harness = installBridge();
+    mountChat();
+    await sendAccepted(harness);
+    const before = chat().messages.length;
+    act(() => {
+      harness.emit(envelope("sess-1", "st-1", 1, {
+        type: "CUSTOM:chat_checklist_updated", name: "chat_checklist_updated",
+        tasks: items("in_progress"),
+      }));
+    });
+    expect(chat().checklist).toEqual(items("in_progress"));
+    expect(chat().messages).toHaveLength(before);
+
+    // 旧 stream 迟到帧与其他会话帧都被代际门丢弃
+    act(() => {
+      harness.emit(envelope("sess-1", "st-old", 2, {
+        type: "CUSTOM:chat_checklist_updated", name: "chat_checklist_updated", tasks: [],
+      }));
+      harness.emit(envelope("sess-2", "st-1", 3, {
+        type: "CUSTOM:chat_checklist_updated", name: "chat_checklist_updated", tasks: [],
+      }));
+    });
+    expect(chat().checklist).toEqual(items("in_progress"));
+
+    // 非数组载荷忽略（不清空），合法空数组清空
+    act(() => {
+      harness.emit(envelope("sess-1", "st-1", 4, {
+        type: "CUSTOM:chat_checklist_updated", name: "chat_checklist_updated", tasks: "bad",
+      }));
+    });
+    expect(chat().checklist).toEqual(items("in_progress"));
+    act(() => {
+      harness.emit(envelope("sess-1", "st-1", 5, {
+        type: "CUSTOM:chat_checklist_updated", name: "chat_checklist_updated", tasks: [],
+      }));
+    });
+    expect(chat().checklist).toEqual([]);
+    expect(chat().messages).toHaveLength(before);
+  });
+
+  it("成功非编辑快照覆盖清单；编辑锁内不覆盖；切会话先清旧清单再落新快照", async () => {
+    const harness = installBridge();
+    const snapA = {
+      status: 200,
+      body: {
+        ...SESSION_SNAPSHOT.body, session_id: "sess-a", agent_id: "agent-a",
+        checklist: [{ id: "a1", subject: "甲", state: "completed", blocks: [], blocked_by: [] }],
+      },
+    };
+    const snapB = {
+      status: 200,
+      body: {
+        ...SESSION_SNAPSHOT.body, session_id: "sess-b", agent_id: "agent-b",
+        checklist: [{ id: "b1", subject: "乙", state: "pending", blocks: [], blocked_by: [] }],
+      },
+    };
+    harness.chat.snapshot.mockResolvedValue(snapA);
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-a" });
+    mountChat();
+    await act(async () => { await chat().switchTo("sess-a", "agent-a"); });
+    expect(chat().checklist).toEqual(snapA.body.checklist);
+
+    harness.chat.snapshot.mockResolvedValue({
+      status: 200,
+      body: {
+        session_id: "sess-a", agent_id: "agent-a", editing: true, active_edit: null,
+        checklist: [{ id: "x", subject: "不应落地", state: "completed", blocks: [], blocked_by: [] }],
+      },
+    });
+    await act(async () => { await chat().refreshSnapshot(); });
+    expect(chat().checklist).toEqual(snapA.body.checklist);
+
+    let resolveSnapshot: ((value: unknown) => void) | null = null;
+    harness.chat.snapshot.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSnapshot = resolve; }),
+    );
+    let switching: Promise<void> = Promise.resolve();
+    act(() => { switching = chat().switchTo("sess-b", "agent-b"); });
+    await waitFor(() => expect(resolveSnapshot).not.toBeNull());
+    expect(chat().checklist).toEqual([]);
+    await act(async () => {
+      (resolveSnapshot as ((value: unknown) => void) | null)?.(snapB);
+      await switching;
+    });
+    expect(chat().checklist).toEqual(snapB.body.checklist);
+  });
+
+  it("放弃草稿、删除释放与切账号清空清单", async () => {
+    const harness = installBridge();
+    harness.chat.snapshot.mockResolvedValue({
+      ...SESSION_SNAPSHOT,
+      body: {
+        ...SESSION_SNAPSHOT.body,
+        checklist: [{ id: "t1", subject: "整理附件", state: "completed", blocks: [], blocked_by: [] }],
+      },
+    });
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-1" });
+    mountChat();
+    await act(async () => { await chat().switchTo("sess-2", "agent-2"); });
+    expect(chat().checklist).toHaveLength(1);
+
+    harness.chat.pendingDispatches.mockResolvedValue({ status: 200, body: { dispatches: [] } });
+    await act(async () => { expect(await chat().resetToDraft()).toBe(true); });
+    expect(chat().checklist).toEqual([]);
+
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-2" });
+    await act(async () => { await chat().switchTo("sess-2", "agent-2"); });
+    expect(chat().checklist).toHaveLength(1);
+    await act(async () => { await chat().releaseAfterDelete("sess-2"); });
+    expect(chat().checklist).toEqual([]);
+
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-3" });
+    await act(async () => { await chat().switchTo("sess-2", "agent-2"); });
+    expect(chat().checklist).toHaveLength(1);
+    act(() => { authStore.set({ accountId: "account-b", email: "b@example.com" }); });
+    await waitFor(() => expect(chat().checklist).toEqual([]));
+  });
+
+  it("草稿迁移按新会话快照保留清单状态", async () => {
+    const harness = installBridge();
+    harness.chat.snapshot.mockResolvedValue({
+      status: 200,
+      body: {
+        ...SESSION_SNAPSHOT.body, session_id: "sess-1", agent_id: "agent-1",
+        checklist: [{ id: "n1", subject: "迁移会话任务", state: "in_progress", blocks: [], blocked_by: [] }],
+      },
+    });
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-1" });
+    mountChat();
+    await sendAccepted(harness);
+    await waitFor(() => expect(chat().checklist).toEqual([
+      { id: "n1", subject: "迁移会话任务", state: "in_progress", blocks: [], blocked_by: [] },
+    ]));
+  });
+
+  it("请求发起后的合法实时清单更新不被同会话旧快照回退", async () => {
+    const harness = installBridge();
+    mountChat();
+    await sendAccepted(harness);
+    act(() => {
+      harness.emit(envelope("sess-1", "st-1", 1, {
+        type: "CUSTOM:chat_checklist_updated", name: "chat_checklist_updated",
+        tasks: items("pending"),
+      }));
+    });
+    expect(chat().checklist).toEqual(items("pending"));
+
+    let resolveSnapshot: ((value: unknown) => void) | null = null;
+    harness.chat.snapshot.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSnapshot = resolve; }),
+    );
+    let refreshing: Promise<void> = Promise.resolve();
+    act(() => { refreshing = chat().refreshSnapshot(); });
+    await waitFor(() => expect(resolveSnapshot).not.toBeNull());
+
+    act(() => {
+      harness.emit(envelope("sess-1", "st-1", 2, {
+        type: "CUSTOM:chat_checklist_updated", name: "chat_checklist_updated",
+        tasks: items("completed"),
+      }));
+    });
+    expect(chat().checklist).toEqual(items("completed"));
+
+    await act(async () => {
+      (resolveSnapshot as ((value: unknown) => void) | null)?.({
+        status: 200,
+        body: {
+          ...SESSION_SNAPSHOT.body, session_id: "sess-1", agent_id: "agent-1",
+          checklist: items("pending"),
+        },
+      });
+      await refreshing;
+    });
+    expect(chat().checklist).toEqual(items("completed"));
+  });
+
+  it("合法空实时清单不被旧快照复活；非法事件不阻挡有效快照", async () => {
+    const harness = installBridge();
+    mountChat();
+    await sendAccepted(harness);
+    act(() => {
+      harness.emit(envelope("sess-1", "st-1", 1, {
+        type: "CUSTOM:chat_checklist_updated", name: "chat_checklist_updated",
+        tasks: items("in_progress"),
+      }));
+    });
+    expect(chat().checklist).toEqual(items("in_progress"));
+
+    let resolveEmptySnapshot: ((value: unknown) => void) | null = null;
+    harness.chat.snapshot.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveEmptySnapshot = resolve; }),
+    );
+    let refreshingEmpty: Promise<void> = Promise.resolve();
+    act(() => { refreshingEmpty = chat().refreshSnapshot(); });
+    await waitFor(() => expect(resolveEmptySnapshot).not.toBeNull());
+    act(() => {
+      harness.emit(envelope("sess-1", "st-1", 2, {
+        type: "CUSTOM:chat_checklist_updated", name: "chat_checklist_updated", tasks: [],
+      }));
+    });
+    expect(chat().checklist).toEqual([]);
+    await act(async () => {
+      (resolveEmptySnapshot as ((value: unknown) => void) | null)?.({
+        status: 200,
+        body: {
+          ...SESSION_SNAPSHOT.body, session_id: "sess-1", agent_id: "agent-1",
+          checklist: items("in_progress"),
+        },
+      });
+      await refreshingEmpty;
+    });
+    expect(chat().checklist).toEqual([]);
+
+    let resolveValidSnapshot: ((value: unknown) => void) | null = null;
+    harness.chat.snapshot.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveValidSnapshot = resolve; }),
+    );
+    let refreshingValid: Promise<void> = Promise.resolve();
+    act(() => { refreshingValid = chat().refreshSnapshot(); });
+    await waitFor(() => expect(resolveValidSnapshot).not.toBeNull());
+    act(() => {
+      harness.emit(envelope("sess-1", "st-1", 3, {
+        type: "CUSTOM:chat_checklist_updated", name: "chat_checklist_updated", tasks: "bad",
+      }));
+    });
+    expect(chat().checklist).toEqual([]);
+    await act(async () => {
+      (resolveValidSnapshot as ((value: unknown) => void) | null)?.({
+        status: 200,
+        body: {
+          ...SESSION_SNAPSHOT.body, session_id: "sess-1", agent_id: "agent-1",
+          checklist: items("pending"),
+        },
+      });
+      await refreshingValid;
+    });
+    expect(chat().checklist).toEqual(items("pending"));
+  });
+
+  it("实时更新后新发起的快照仍可落地；切会话新快照正常初始化", async () => {
+    const harness = installBridge();
+    mountChat();
+    await sendAccepted(harness);
+    act(() => {
+      harness.emit(envelope("sess-1", "st-1", 1, {
+        type: "CUSTOM:chat_checklist_updated", name: "chat_checklist_updated",
+        tasks: items("completed"),
+      }));
+    });
+    harness.chat.snapshot.mockResolvedValue({
+      status: 200,
+      body: {
+        ...SESSION_SNAPSHOT.body, session_id: "sess-1", agent_id: "agent-1",
+        checklist: items("pending"),
+      },
+    });
+    await act(async () => { await chat().refreshSnapshot(); });
+    expect(chat().checklist).toEqual(items("pending"));
+
+    harness.chat.snapshot.mockResolvedValue({
+      status: 200,
+      body: {
+        ...SESSION_SNAPSHOT.body, session_id: "sess-b", agent_id: "agent-b",
+        checklist: [{ id: "b1", subject: "乙", state: "pending", blocks: [], blocked_by: [] }],
+      },
+    });
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-b" });
+    await act(async () => { await chat().switchTo("sess-b", "agent-b"); });
+    expect(chat().checklist).toEqual([
+      { id: "b1", subject: "乙", state: "pending", blocks: [], blocked_by: [] },
+    ]);
   });
 });

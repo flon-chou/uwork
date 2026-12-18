@@ -3,6 +3,17 @@ import pytest
 from uwork_kernel.assembly.app import build_app
 
 
+@pytest.fixture(autouse=True)
+def _reset_inflight_claims():
+    """用例间清空进程内在途所有权（派发成功保留交接权直至官方接手）。"""
+    yield
+    from uwork_kernel.turn import inflight
+
+    with inflight._LOCK:
+        inflight._CLAIMS.clear()
+        inflight._PENDING_SINCE.clear()
+
+
 @pytest.fixture
 def official_app(tmp_path, monkeypatch):
     data_root = tmp_path / "data"

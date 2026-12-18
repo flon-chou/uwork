@@ -12,10 +12,6 @@ INDIRECT: dict[str, tuple[str, str]] = {
         "tests/capability/test_capability_references_monitor.py",
         "本轮显式引用硬装配经 CapabilityRoundMiddleware._assemble 调用覆盖",
     ),
-    "uwork_kernel.assembly.connectors": (
-        "tests/assembly/test_official_skeleton.py",
-        "连接器预热/轮内降级装配经 build_app 装配覆盖",
-    ),
     "uwork_kernel.assembly.chat_routes": (
         "tests/assembly/test_official_skeleton.py",
         "账号聊天路由与状态通道装配经 build_app 覆盖",
@@ -55,6 +51,10 @@ INDIRECT: dict[str, tuple[str, str]] = {
     "uwork_kernel.api.title": (
         "tests/session/test_session_title.py",
         "手动改名端点经 build_chat_router 注册，测试直调 PATCH /v1/sessions/{id}/title",
+    ),
+    "uwork_kernel.api.team": (
+        "tests/session/test_chat_team.py",
+        "团队详情端点经 build_chat_router 注册，测试直调 GET /v1/chat/{id}/team",
     ),
     "uwork_kernel.api.space_crud": (
         "tests/space/test_spaces.py",
@@ -115,13 +115,5 @@ INDIRECT: dict[str, tuple[str, str]] = {
     "uwork_kernel.turn.admission_support": (
         "tests/turn/test_chat_round.py",
         "准入辅助经 turn.admission 覆盖",
-    ),
-    "uwork_kernel.turn.interrupt": (
-        "tests/turn/test_interrupt.py",
-        "close_interrupted_round 经打断端点覆盖",
-    ),
-    "uwork_kernel.turn.monitor": (
-        "tests/turn/test_chat_round.py",
-        "轮次监控经 turn.read 与 session.snapshot 覆盖",
     ),
 }

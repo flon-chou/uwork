@@ -16,6 +16,8 @@ export interface SessionRefreshDeps {
     account_id: string; email: string; display_name?: string; access_token: string; expires_at: number;
   }) => Promise<void>;
   now: () => number;
+  /** 记录已轮换真实会话于主进程内存；落盘失败/成功都以它作为最新 refresh 来源。 */
+  rememberSession?: (session: PersistedAuthSession) => void;
 }
 
 export type RefreshOutcome =
@@ -63,6 +65,7 @@ export async function refreshPersistedSession(
   _generation: number,
   isCurrent: () => boolean,
 ): Promise<RefreshOutcome> {
+  if (!isCurrent()) return { kind: "stale" };
   let response: { status: number; body: Record<string, unknown> };
   try {
     response = await deps.request("/v1/auth/refresh", {
@@ -78,7 +81,7 @@ export async function refreshPersistedSession(
   if (!isCurrent()) return { kind: "stale" };
   if (response.status === 401) {
     await deps.clearSession();
-    return { kind: "unauthenticated" };
+    return isCurrent() ? { kind: "unauthenticated" } : { kind: "stale" };
   }
   if (response.status !== 200) {
     return { kind: "unavailable", detail: `刷新失败（${response.status}），持久会话已保留` };
@@ -90,13 +93,22 @@ export async function refreshPersistedSession(
   }
   const displayName =
     typeof response.body.display_name === "string" ? response.body.display_name : session.display_name;
-  const persisted = await deps.saveSession({
+  const rotated: PersistedAuthSession = {
     account_id: session.account_id,
     email: session.email,
     ...(displayName === undefined ? {} : { display_name: displayName }),
     refresh_token: refreshToken,
-  });
+  };
+  let persisted: boolean;
+  try {
+    persisted = await deps.saveSession(rotated);
+  } catch (error) {
+    // 服务端已轮换：落盘失败不得丢弃新 refresh_token 重放旧令牌，按 memory_only 留内存
+    console.warn("凭证轮换：持久化失败，新令牌仅保留在内存", error);
+    persisted = false;
+  }
   if (!isCurrent()) return { kind: "stale" };
+  deps.rememberSession?.(rotated);
   return {
     kind: "refreshed",
     access_token: accessToken,

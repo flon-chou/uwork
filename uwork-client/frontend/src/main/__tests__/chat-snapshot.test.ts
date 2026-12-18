@@ -2,8 +2,13 @@
 // 红测核心：工具输入摘要为截断披露（原始 input 结构不过 IPC）、结果正文全文回传（零字节截断）；
 // 权限请求摘要维持脱敏；附件元数据不带 real_path。
 
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { projectHistoryForRenderer, projectSnapshotForRenderer } from "../chat-snapshot";
+
+function sha256(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
 
 const RAW_SNAPSHOT = {
   session_id: "sess-1",
@@ -213,6 +218,38 @@ describe("snapshot 安全投影", () => {
     expect(safe).toMatchObject({ status: 502, detail: { message: "官方历史读取失败" } });
     expect(safe).not.toHaveProperty("messages");
   });
+
+  it("显式投影 checklist 安全字段：剥离额外键与非法项（US-CLI-101）", () => {
+    const safe = projectSnapshotForRenderer({
+      ...RAW_SNAPSHOT,
+      checklist: [
+        {
+          id: "t1", subject: "整理附件", state: "in_progress", blocks: ["t2"], blocked_by: [],
+          description: "正文", metadata: { secret: "/secret" },
+        },
+        { id: "", subject: "非法", state: "pending" },
+        { id: { bad: true }, subject: 123, state: "pending" },
+        { id: "t2", subject: "生成目录", state: "completed", blocks: [], blocked_by: ["t1", 2] },
+      ],
+    });
+    expect(safe.checklist).toEqual([
+      { id: "t1", subject: "整理附件", state: "in_progress", blocks: ["t2"], blocked_by: [] },
+      { id: "t2", subject: "生成目录", state: "completed", blocks: [], blocked_by: ["t1"] },
+    ]);
+    const serialized = JSON.stringify(safe);
+    expect(serialized).not.toContain("/secret");
+    expect(serialized).not.toContain("description");
+  });
+
+  it("checklist 缺失或形状非法为空数组；editing 视图不落清单", () => {
+    expect(projectSnapshotForRenderer({ ...RAW_SNAPSHOT }).checklist).toEqual([]);
+    expect(projectSnapshotForRenderer({ ...RAW_SNAPSHOT, checklist: { bad: true } }).checklist).toEqual([]);
+    const editing = projectSnapshotForRenderer({
+      session_id: "sess-1", agent_id: "agent-1", editing: true, active_edit: null,
+      checklist: [{ id: "t1", subject: "整理附件", state: "pending", blocks: [], blocked_by: [] }],
+    });
+    expect(editing).not.toHaveProperty("checklist");
+  });
 });
 
 describe("history 安全投影", () => {
@@ -318,5 +355,94 @@ describe("AskUser ask 块投影（五轮反馈）", () => {
       }],
     });
     expect(safe.messages![0].blocks[0].type).toBe("tool");
+  });
+});
+
+describe("AgentCreate 子 Agent 任务原文投影（US-CLI-100）", () => {
+  it("tool 块携带 subagent（name/role/task），默认角色归一，其余输入键不外发", () => {
+    const task = "请检索全部会议纪要与通知原文，并给出出处与结论。";
+    const safe = projectSnapshotForRenderer({
+      ...RAW_SNAPSHOT,
+      messages: [{
+        id: "m-agent", role: "assistant",
+        content: [{
+          type: "tool_call", id: "t-agent", name: "AgentCreate", state: "finished",
+          input: JSON.stringify({
+            name: "检索员", description: "负责检索", subagent_type: "Explore", prompt: task,
+          }),
+        }],
+      }],
+    });
+    const block = safe.messages![0].blocks[0];
+    expect(block).toMatchObject({
+      type: "tool", title: "子 Agent", summary: "子 Agent · 检索员 · Explore",
+      subagent: { name: "检索员", role: "Explore", task },
+    });
+    expect(JSON.stringify(block)).not.toContain("负责检索");
+
+    const defaults = projectSnapshotForRenderer({
+      ...RAW_SNAPSHOT,
+      messages: [{
+        id: "m-agent", role: "assistant",
+        content: [{
+          type: "tool_call", id: "t-agent2", name: "AgentCreate", state: "finished",
+          input: JSON.stringify({ name: "汇总员", prompt: "汇总" }),
+        }],
+      }],
+    });
+    expect(defaults.messages![0].blocks[0]).toMatchObject({
+      subagent: { name: "汇总员", role: "GeneralPurpose", task: "汇总" },
+    });
+  });
+});
+
+
+describe("团队工具结构化投影（§8.18 复审阻断 1）", () => {
+  it("快照工具块携带 team_action（TeamCreate/TeamDelete），AgentCreate 不携带", () => {
+    const safe = projectSnapshotForRenderer({
+      ...RAW_SNAPSHOT,
+      messages: [{
+        id: "m-1", role: "assistant",
+        content: [
+          { type: "tool_call", id: "t-team", name: "TeamCreate", input: "{}", state: "finished" },
+          { type: "tool_result", id: "t-team", name: "TeamCreate", output: "Team x created.", state: "success" },
+          { type: "tool_call", id: "t-del", name: "TeamDelete", input: "{}", state: "finished" },
+          { type: "tool_result", id: "t-del", name: "TeamDelete", output: "Team x dissolved.", state: "success" },
+        ],
+      }],
+    });
+    const blocks = safe.messages?.[0]?.blocks ?? [];
+    const create = blocks.find((block) => block.id === "t-team");
+    const remove = blocks.find((block) => block.id === "t-del");
+    expect(create).toMatchObject({ type: "tool", team_action: "create", state: "success" });
+    expect(remove).toMatchObject({ type: "tool", team_action: "delete", state: "success" });
+  });
+});
+
+describe("畸形工具输入快照投影（复审收口）", () => {
+  it("工具摘要与权限摘要不含原文；request_digest 为 SHA-256(UTF-8 原文) 且不回落 raw 前缀", () => {
+    const raw = '{"file_path":"/tmp/secret.docx"';
+    const safe = projectSnapshotForRenderer({
+      ...RAW_SNAPSHOT,
+      messages: [{
+        id: "m-bad", role: "assistant",
+        content: [
+          { type: "tool_call", id: "t-bad", name: "Read", input: raw, state: "finished" },
+          { type: "tool_call", id: "t-perm", name: "Write", input: raw, state: "asking" },
+        ],
+      }],
+    });
+    const blocks = safe.messages?.[0]?.blocks ?? [];
+    const tool = blocks.find((block) => block.type === "tool");
+    expect(tool).toMatchObject({ summary: "读取文件（参数无法解析）" });
+    const permission = blocks.find((block) => block.type === "permission");
+    expect(permission).toMatchObject({
+      summary: "写入文件（参数已脱敏）",
+      request_digest: sha256(raw),
+      permission_request_id: sha256(`m-badt-perm${sha256(raw)}`),
+    });
+    const serialized = JSON.stringify(safe);
+    expect(serialized).not.toContain("secret.docx");
+    expect(serialized).not.toContain("raw:");
   });
 });

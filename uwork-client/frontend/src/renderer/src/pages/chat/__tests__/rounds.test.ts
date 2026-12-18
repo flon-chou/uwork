@@ -111,3 +111,96 @@ describe("deriveRounds", () => {
     }
   });
 });
+
+describe("deriveRounds 规划工具展示过滤（US-CLI-101）", () => {
+  const taskTool = (title: string, state = "success"): ChatBlock => ({
+    type: "tool", id: `task-${++seq}`, tool_call_id: `task-${seq}`,
+    title, summary: `${title} · 参数`, state,
+  });
+
+  it("纯规划工具调用不产生过程组、空组或计数", () => {
+    const segments = deriveRounds([
+      taskTool("TaskCreate"), taskTool("TaskList"),
+      taskTool("TaskGet", "running"), taskTool("TaskUpdate", "pending"),
+    ]);
+    expect(segments).toEqual([]);
+  });
+
+  it("混合组：规划工具的 error/denied 不计执行/失败，lastKind 取最后一个可见步骤", () => {
+    const segments = deriveRounds([
+      think(),
+      taskTool("TaskCreate", "error"),
+      tool("success"),
+      taskTool("TaskUpdate", "denied"),
+      text("最终"),
+    ]);
+    expect(segments.map((segment) => segment.kind)).toEqual(["group", "text"]);
+    if (segments[0].kind !== "group") return;
+    expect(segments[0].round.steps.map((step) => step.kind)).toEqual(["thinking", "tool"]);
+    expect(segments[0].round.executed).toBe(1);
+    expect(segments[0].round.failed).toBe(0);
+    expect(segments[0].round.lastKind).toBe("tool");
+
+    const tailHidden = deriveRounds([think(), taskTool("TaskCreate", "running")]);
+    if (tailHidden[0]?.kind !== "group") throw new Error("应产出过程组");
+    expect(tailHidden[0].round.steps.map((step) => step.kind)).toEqual(["thinking"]);
+    expect(tailHidden[0].round.lastKind).toBe("thinking");
+  });
+
+  it("仅按精确工具名过滤，不按 summary 或标题子串误杀其他工具", () => {
+    const withTaskNameInSummary = deriveRounds([{
+      type: "tool", id: "tc-visible", tool_call_id: "tc-visible",
+      title: "读取文件", summary: "读取文件 · /workspace/TaskCreate.md", state: "success",
+    }]);
+    expect(withTaskNameInSummary.map((segment) => segment.kind)).toEqual(["group"]);
+    const similar = deriveRounds([taskTool("TaskCreate 辅助工具")]);
+    expect(similar.map((segment) => segment.kind)).toEqual(["group"]);
+  });
+
+  it("隐藏工具不打断可见过程游程，text 与已决 HITL 分段保持原样", () => {
+    const segments = deriveRounds([
+      tool("success"),
+      taskTool("TaskCreate"),
+      think(),
+      taskTool("TaskUpdate", "error"),
+      permission("allowed"),
+      text("最终"),
+    ]);
+    expect(segments.map((segment) => segment.kind)).toEqual(["group", "hitl", "text"]);
+    if (segments[0].kind !== "group") return;
+    expect(segments[0].round.steps.map((step) => step.kind)).toEqual(["tool", "thinking"]);
+    expect(segments[0].round.executed).toBe(1);
+    expect(segments[0].round.failed).toBe(0);
+  });
+});
+
+
+describe("deriveRounds 子 Agent 卡片独立成段（US-CLI-100）", () => {
+  const agentCreate = (name: string, state = "success"): ChatBlock => ({
+    type: "tool", id: `sub-${++seq}`, tool_call_id: `sub-${seq}`,
+    title: "子 Agent", summary: `子 Agent · ${name} · Explore`, state,
+    subagent: { name, role: "Explore", task: `${name} 的任务` },
+  } as ChatBlock);
+
+  it("AgentCreate 切出 subagent 段并断组：不计入组已执行/失败/lastKind", () => {
+    const segments = deriveRounds([
+      think(), tool("success"), agentCreate("检索员"), tool("error"), text("最终"),
+    ]);
+    expect(segments.map((segment) => segment.kind)).toEqual(["group", "subagent", "group", "text"]);
+    if (segments[0].kind !== "group" || segments[2].kind !== "group") return;
+    expect(segments[0].round.steps.map((step) => step.kind)).toEqual(["thinking", "tool"]);
+    expect(segments[0].round.executed).toBe(1);
+    expect(segments[2].round.steps).toHaveLength(1);
+    expect(segments[2].round.executed).toBe(1);
+    expect(segments[2].round.failed).toBe(1);
+  });
+
+  it("仅 subagent 卡片（无可视工具组）也产生独立段；按 subagent 字段或「子 Agent」标题识别", () => {
+    const titleOnly = { ...agentCreate("汇总员") } as Record<string, unknown>;
+    delete titleOnly.subagent;
+    const segments = deriveRounds([titleOnly as unknown as ChatBlock]);
+    expect(segments.map((segment) => segment.kind)).toEqual(["subagent"]);
+    const plain = deriveRounds([tool("success")]);
+    expect(plain.map((segment) => segment.kind)).toEqual(["group"]);
+  });
+});

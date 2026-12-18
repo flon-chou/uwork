@@ -1,8 +1,11 @@
 // 当前任务监控面板定向例（US-CLI-71/60）：能力行无状态标注、无覆盖计数提示、会话整体聚合。
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { TaskMonitorPanel, aggregateMonitors } from "../../pages/chat/TaskMonitorPanel";
 import type { MonitorRound } from "../../../../shared/chat-capabilities";
+import type { ChecklistItem } from "../../../../shared/chat-checklist";
+import { beginSubAgentSession, resetSubAgents, setSubAgentTeam } from "../../pages/chat/subAgentStore";
 
 const round = (overrides: Partial<MonitorRound["monitor"]> = {}): MonitorRound => ({
   session_id: "s-1", reply_id: "r-1", local_version: 3, run_state: "terminal",
@@ -74,5 +77,76 @@ describe("会话整体聚合（§8.16.4）", () => {
     fireEvent.click(screen.getByRole("button", { name: "报告.docx" }));
     expect(onOpen).toHaveBeenCalledWith(resource);
     expect(document.querySelector(".ant-file-card")).toBeNull();
+  });
+});
+
+describe("任务监控新增执行清单与子 Agent 两区（D3）", () => {
+  afterEach(() => { resetSubAgents(); });
+
+  const checklist: ChecklistItem[] = [
+    { id: "c1", subject: "检索会议纪要", state: "completed", blocks: ["c2"], blocked_by: [] },
+    { id: "c2", subject: "很长的任务标题".repeat(12), state: "in_progress", blocks: [], blocked_by: ["c1"] },
+    { id: "c3", subject: "汇总报告", state: "pending", blocks: [], blocked_by: ["c2"] },
+  ];
+
+  it("执行清单区列全部任务：同源图标映射、状态：标题可访问名、title 全文、无多余状态文案", () => {
+    render(<TaskMonitorPanel rounds={[]} checklist={checklist}
+      loading={false} error={false} onRetry={() => {}} onOpen={() => {}} />);
+    expect(screen.queryByText("暂无当前任务记录")).toBeNull();
+    const zone = screen.getByRole("region", { name: "执行清单" });
+    const rows = within(zone).getAllByRole("listitem");
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toHaveAttribute("aria-label", "已完成：检索会议纪要");
+    expect(rows[1]).toHaveAttribute("aria-label", `进行中：${checklist[1]!.subject}`);
+    expect(rows[2]).toHaveAttribute("aria-label", "待开始：汇总报告");
+    expect(rows[0]?.querySelector('[aria-label="check-circle"]')).not.toBeNull();
+    expect(rows[1]?.querySelector('[aria-label="loading"]')).not.toBeNull();
+    expect(rows[2]?.querySelector('[aria-label="clock-circle"]')).not.toBeNull();
+    expect(rows[0]?.querySelector(".uw-monitor-checklist-icon")).toHaveAttribute("aria-hidden", "true");
+    const subject = within(zone).getByText(checklist[1]!.subject);
+    expect(subject).toHaveAttribute("title", checklist[1]!.subject);
+    // 不重复打印状态文案/徽标（仅 title/aria-label 可访问）
+    expect(within(zone).queryByText("已完成")).toBeNull();
+    expect(within(zone).queryByText("进行中")).toBeNull();
+    expect(within(zone).queryByText("待开始")).toBeNull();
+    // 产物/能力/来源三区无监控数据时不出区
+    expect(screen.queryByRole("region", { name: "产物" })).toBeNull();
+    // 两行省略 CSS 契约 + 语义色同源
+    const css = readFileSync(`${process.cwd()}/src/renderer/src/pages/chat.css`, "utf8");
+    expect(css).toMatch(/\.uw-monitor-checklist-subject\s*\{[^}]*-webkit-line-clamp:\s*2/s);
+    expect(css).toMatch(/\.uw-monitor-checklist-item\[data-state="completed"\]\s+\.uw-monitor-checklist-icon\s*\{[^}]*var\(--uw-status-success-icon\)/s);
+    expect(css).toMatch(/\.uw-monitor-checklist-item\[data-state="in_progress"\]\s+\.uw-monitor-checklist-icon\s*\{[^}]*var\(--uw-status-info-icon\)/s);
+  });
+
+  it("子 Agent 区列团队全部成员；同名成员按 session_id 各成一行；无数据不出区", () => {
+    beginSubAgentSession("s-leader");
+    setSubAgentTeam({
+      id: "team-1",
+      leader: { agent_id: "a-leader", session_id: "s-leader", name: "工作台" },
+      members: [
+        { agent_id: "a-1", session_id: "s-created", name: "检索员", status: "running", role: "created" },
+        { agent_id: "a-2", session_id: "s-invited", name: "检索员", status: "idle", role: "invited" },
+      ],
+    });
+    render(<TaskMonitorPanel rounds={[]} checklist={[]}
+      loading={false} error={false} onRetry={() => {}} onOpen={() => {}} />);
+    expect(screen.queryByText("暂无当前任务记录")).toBeNull();
+    const zone = screen.getByRole("region", { name: "子 Agent" });
+    const rows = within(zone).getAllByRole("button");
+    expect(rows).toHaveLength(2); // 同名两个成员各有独立行（session_id 去重，不合并）
+    expect(rows.every((row) => row.textContent?.includes("检索员"))).toBe(true);
+    expect(rows.some((row) => row.textContent?.includes("运行中"))).toBe(true);
+    expect(rows.some((row) => row.textContent?.includes("空闲"))).toBe(true);
+    expect(rows[0]?.querySelector(".uw-subagent-status-dot")).not.toBeNull();
+  });
+
+  it("无清单且无团队时保留空态；有清单或团队时不显示空态", () => {
+    const { rerender } = render(<TaskMonitorPanel rounds={[]} loading={false} error={false}
+      onRetry={() => {}} onOpen={() => {}} />);
+    expect(screen.getByText("暂无当前任务记录")).toBeInTheDocument();
+    rerender(<TaskMonitorPanel rounds={[]} checklist={checklist.slice(0, 1)} loading={false} error={false}
+      onRetry={() => {}} onOpen={() => {}} />);
+    expect(screen.queryByText("暂无当前任务记录")).toBeNull();
+    expect(screen.getByRole("region", { name: "执行清单" })).toBeInTheDocument();
   });
 });

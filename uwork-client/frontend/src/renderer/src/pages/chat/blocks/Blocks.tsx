@@ -21,7 +21,7 @@ import { providerErrorSuggestion } from "../model";
 import type { ProviderError } from "../../../../../shared/chat-capabilities";
 import type { ChatBlock, ChatItem, UserMessageAction } from "../model";
 import { deriveRounds } from "../UWorkChatProvider";
-import { groupStatusOf, HitlReceipt, ProcessGroup, TurnHeader } from "./ProcessBlocks";
+import { groupStatusOf, HitlReceipt, ProcessGroup, SubAgentCard, TurnHeader } from "./ProcessBlocks";
 import { hasFailingStep } from "./stepRows";
 import { MessageAttachmentList } from "../AttachmentList";
 import type { MessageAttachmentActions } from "../AttachmentList";
@@ -322,12 +322,14 @@ function shallowEqual<T extends object>(a: T | undefined, b: T | undefined): boo
 段级开合由显式记录承载（用户显式优先，不被后续帧/running 变化覆盖）。
 ``attachmentActions`` 供 flat 位附件块渲染（五轮反馈：附件分支不再落空 UnsupportedBlockView）。
 */
-export const AssistantMessageView = memo(function AssistantMessageView({ item, extras, attachmentActions, inlineActions }: {
+export const AssistantMessageView = memo(function AssistantMessageView({ item, extras, attachmentActions, inlineActions, embedded = false }: {
   item: ChatItem;
   extras?: AssistantExtras;
   attachmentActions?: MessageAttachmentActions;
   /** 提示条关闭后由气泡结论行尾内联承接的终态动作（仅最新待处理终态传入）。 */
   inlineActions?: InlineAction[];
+  /** 右栏子 Agent 详情内嵌渲染：不出回合头身份行、过程链默认展开（成员头部已承载身份与状态）。 */
+  embedded?: boolean;
 }) {
   const running = runningOf(item, extras);
   const terminalProviderError = item.lifecycle === "error" ? item.terminal?.provider_error : undefined;
@@ -339,14 +341,19 @@ export const AssistantMessageView = memo(function AssistantMessageView({ item, e
   const segments = useMemo(() => deriveRounds(item.blocks), [item.blocks]);
   // 末组下标（尾组）：组头状态词与段级默认开合的判据
   let lastGroupIndex = -1;
+  // 末链段下标：过程组、已决回执、子 Agent 卡片段同属整链；末链段之后的正文＝链外最终回复
+  let lastChainIndex = -1;
   segments.forEach((segment, index) => {
     if (segment.kind === "group") lastGroupIndex = index;
+    if (segment.kind === "group" || segment.kind === "hitl" || segment.kind === "subagent") {
+      lastChainIndex = index;
+    }
   });
-  // 链级折叠的隐藏面：末组及其之前的段（过程组/链内回执/中间叙事）；末组之后＝链外最终回复与回执，常显
-  const hasProcess = segments.some((segment, index) => segment.kind !== "flat" && index <= lastGroupIndex);
-  // 链级折叠：忙态恒展开；终态默认收起（用户显式展开优先）
-  const [chainOpen, setChainOpen] = useState(false);
-  const chainVisible = running || chainOpen;
+  // 链存在判定含卡片/回执（仅卡片回合也可整链收起）；仅文本不算链
+  const hasProcess = lastChainIndex >= 0;
+  // 链级折叠：忙态恒展开；终态默认收起（用户显式展开优先）；内嵌成员视图默认展开过程链
+  const [chainOpen, setChainOpen] = useState(embedded);
+  const chainVisible = embedded || running || chainOpen;
   // 段级开合：按**步骤块 ID** 记录用户显式意图（键不受 deriveRounds 切段影响），
   // 组内任一步骤有显式记录即以之为准——挂起卡变已决触发切段后，新尾组不会把
   // 用户已折叠的步骤重新自动展开（§5.3「后续结果更新不抢用户显式折叠」）。
@@ -366,16 +373,19 @@ export const AssistantMessageView = memo(function AssistantMessageView({ item, e
   const [detailOpen, setDetailOpen] = useState(false);
   const editLocked = useContext(EditGateContext);
   return (
-    <div className="uw-chat-assistant-blocks" data-lifecycle={item.lifecycle} aria-busy={running}>
-      <TurnHeader
-        lifecycle={item.lifecycle}
-        running={running}
-        hasProcess={hasProcess}
-        open={chainVisible}
-        onToggle={() => setChainOpen((prev) => !prev)}
-        workedMs={extras?.workedMs}
-      />
-      {!running && !chainOpen && hasProcess && (
+    <div className="uw-chat-assistant-blocks" data-lifecycle={item.lifecycle} aria-busy={running}
+      data-embedded={embedded ? "true" : undefined}>
+      {!embedded && (
+        <TurnHeader
+          lifecycle={item.lifecycle}
+          running={running}
+          hasProcess={hasProcess}
+          open={chainVisible}
+          onToggle={() => setChainOpen((prev) => !prev)}
+          workedMs={extras?.workedMs}
+        />
+      )}
+      {!embedded && !running && !chainOpen && hasProcess && (
         <div className="uw-chat-chain-divider" aria-hidden="true" />
       )}
       {segments.map((segment, index) => {
@@ -386,7 +396,12 @@ export const AssistantMessageView = memo(function AssistantMessageView({ item, e
             </div>
           );
         }
-        if (!chainVisible && index <= lastGroupIndex) return null;
+        if (!chainVisible) {
+          // 整链收起：过程组、回执与子 Agent 卡片一律收起（不论是否在最后一组之后/末组下标 -1）；
+          // 链内中间叙事隐藏，末链段之后的最终正文仍可见
+          if (segment.kind === "group" || segment.kind === "hitl" || segment.kind === "subagent") return null;
+          if (segment.kind === "text" && index < lastChainIndex) return null;
+        }
         if (segment.kind === "text") {
           const block = segment.block;
           if (block.type !== "text") return null;
@@ -399,6 +414,19 @@ export const AssistantMessageView = memo(function AssistantMessageView({ item, e
         if (segment.kind === "hitl") {
           const kind = segment.block.type === "ask" ? "ask" : "permission";
           return <HitlReceipt key={segment.block.id ?? index} kind={kind} block={segment.block} />;
+        }
+        if (segment.kind === "subagent") {
+          const block = segment.block;
+          if (block.type !== "tool") return null;
+          return (
+            <div
+              key={`subagent_${String(block.id ?? index)}`}
+              className="uw-chat-block"
+              data-block-type="subagent"
+            >
+              <SubAgentCard block={block} settled={isTerminalLifecycle(item.lifecycle)} />
+            </div>
+          );
         }
         const isTail = index === lastGroupIndex;
         const failedStep = hasFailingStep(segment.round.steps);
@@ -474,6 +502,7 @@ export const AssistantMessageView = memo(function AssistantMessageView({ item, e
   && shallowEqual(prev.extras, next.extras)
   && prev.attachmentActions === next.attachmentActions
   && prev.inlineActions === next.inlineActions
+  && (prev.embedded ?? false) === (next.embedded ?? false)
 ));
 
 export function SystemBubbleView({ item }: { item: ChatItem }) {

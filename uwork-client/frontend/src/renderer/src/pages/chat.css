@@ -436,6 +436,10 @@ html[data-uw-font-size="large"] .uw-app-dock {
 .uw-chat-user-bubble .ant-bubble-footer {
   margin-block-start: var(--uw-space-1);
 }
+/* 助手 footer 与正文间距由 .uw-chat-assistant-footer 的 8px 自持，清掉 Bubble footer 槽默认 margin */
+.uw-chat-assistant-bubble .ant-bubble-footer {
+  margin-block-start: 0;
+}
 .uw-chat-user-actions {
   display: flex;
   align-items: center;
@@ -1322,12 +1326,12 @@ html[data-uw-font-size="large"] .uw-app-dock {
   margin: var(--uw-space-1) 0;
   background: var(--uw-border-divider);
 }
-/* 消息外下方 footer（W7b/W9）：活动指示与操作/结束时间统一在内容外，与正文间距 12px */
+/* 消息外下方 footer（W7b/W9）：活动指示与操作/结束时间统一在内容外，与正文间距 8px */
 .uw-chat-assistant-footer {
   display: flex;
   flex-direction: column;
   gap: var(--uw-space-1);
-  margin-top: var(--uw-space-3);
+  margin-top: var(--uw-space-2);
   color: var(--uw-text-tertiary);
   font-size: var(--uw-text-xs);
 }
@@ -1347,15 +1351,7 @@ html[data-uw-font-size="large"] .uw-app-dock {
   gap: var(--uw-space-2);
   min-height: var(--uw-space-6);
 }
-/* 复制随 hover/焦点显现；结束时间与终态操作始终可读（§5 交互基线） */
-.uw-chat-assistant-footer .uw-chat-user-action {
-  opacity: 0;
-  transition: opacity var(--uw-t-fast) var(--uw-ease);
-}
-.uw-chat-assistant-footer:hover .uw-chat-user-action,
-.uw-chat-assistant-footer:focus-within .uw-chat-user-action {
-  opacity: 1;
-}
+/* 复制与结束时间、终态操作一样常显（§5 交互基线）；用户气泡操作仍为 hover/焦点显现 */
 .uw-chat-end-time {
   color: var(--uw-text-tertiary);
 }
@@ -1503,6 +1499,44 @@ button.uw-step-row:hover {
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
+}
+/* 问答回执卡片：单张细描边同底色卡片；问题主色＋答案次要色；限高 320 内滚、滚动条仍隐藏 */
+.uw-ask-receipt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  margin: 2px 0 var(--uw-space-1) 2px;
+  padding: var(--uw-space-3);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-container);
+  max-height: 320px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  line-height: 1.5;
+}
+.uw-ask-receipt-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.uw-ask-receipt-question {
+  margin: 0;
+  color: var(--uw-text-primary);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.uw-ask-receipt-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  color: var(--uw-text-secondary);
+  overflow-wrap: anywhere;
+}
+.uw-ask-receipt-answer-line {
+  min-width: 0;
 }
 /* markdown 渲染面：不越阅读列（min-width:0 允许代码/表格内滚收缩） */
 .uw-chat .x-markdown {
@@ -1690,6 +1724,62 @@ button.uw-step-row:hover {
   gap: 8px;
   font-size: var(--uw-text-md);
 }
+/* 任务监控新增两区（2026-12-18 走查）：执行清单与子 Agent（与胶囊/卡片共用同一图标映射与状态点） */
+.uw-monitor-checklist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.uw-monitor-checklist-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 0;
+  font-size: var(--uw-text-sm);
+}
+.uw-monitor-checklist-icon {
+  flex: none;
+  display: inline-flex;
+  margin-top: 2px;
+  font-size: var(--uw-text-md);
+  color: var(--uw-text-tertiary);
+}
+.uw-monitor-checklist-item[data-state="completed"] .uw-monitor-checklist-icon {
+  color: var(--uw-status-success-icon);
+}
+.uw-monitor-checklist-item[data-state="in_progress"] .uw-monitor-checklist-icon {
+  color: var(--uw-status-info-icon);
+}
+.uw-monitor-checklist-subject {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.uw-monitor-checklist-item[data-state="completed"] .uw-monitor-checklist-subject {
+  color: var(--uw-text-tertiary);
+}
+.uw-monitor-checklist-item[data-state="pending"] .uw-monitor-checklist-subject {
+  color: var(--uw-text-secondary);
+}
+.uw-monitor-subagents {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.uw-monitor-subagent {
+  min-height: 28px;
+}
+.uw-monitor-subagent .uw-subagent-status-dot {
+  flex: none;
+}
 .uw-monitor-row {
   display: flex;
   align-items: center;
@@ -1750,3 +1840,452 @@ button.uw-step-row:hover {
 .uw-browser-body { flex: 1; min-height: 0; display: flex; }
 .uw-browser-empty { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--uw-text-secondary); background: var(--uw-bg-container); font-size: var(--uw-text-sm); }
 .uw-browser-frame { flex: 1; min-width: 0; width: 100%; height: 100%; border: none; }
+
+/* 执行清单进度胶囊（US-CLI-101）：外层槽与输入区对齐，内部胶囊按内容收缩悬浮于发送框上方 */
+.uw-checklist-slot {
+  display: flex;
+  justify-content: center;
+  width: min(860px, 100%);
+  margin: 0 auto var(--uw-space-2);
+  padding: 0 var(--uw-space-3);
+}
+.uw-checklist-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  max-width: min(420px, 100%);
+  min-width: 0;
+  height: 32px;
+  padding: 0 var(--uw-space-3);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-pill);
+  background: var(--uw-bg-container);
+  box-shadow: var(--uw-shadow-sm);
+  color: var(--uw-text-secondary);
+  font: inherit;
+  font-size: var(--uw-text-xs);
+  text-align: left;
+  cursor: pointer;
+}
+.uw-checklist-capsule:hover {
+  border-color: var(--uw-border-default);
+  color: var(--uw-text-primary);
+}
+.uw-checklist-capsule-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--uw-text-md);
+  color: var(--uw-text-secondary);
+}
+.uw-checklist-capsule[data-state="completed"] .uw-checklist-capsule-icon {
+  color: var(--uw-status-success-icon);
+}
+.uw-checklist-capsule[data-state="in_progress"] .uw-checklist-capsule-icon {
+  color: var(--uw-status-info-icon);
+}
+.uw-checklist-capsule[data-state="pending"] .uw-checklist-capsule-icon {
+  color: var(--uw-text-tertiary);
+}
+.uw-checklist-capsule-count {
+  flex: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 1px;
+  color: var(--uw-text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.uw-checklist-capsule-done {
+  color: var(--uw-text-primary);
+  font-weight: 600;
+}
+.uw-checklist-capsule-total {
+  color: var(--uw-text-tertiary);
+}
+.uw-checklist-capsule-sep {
+  flex: none;
+  color: var(--uw-text-quaternary);
+}
+.uw-checklist-capsule-current {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--uw-text-tertiary);
+}
+/* AntD Popover 独立浮层（语义 classNames：root/container/content；非模态、不占文档流） */
+.uw-checklist-popover.is-closed {
+  display: none;
+}
+.uw-checklist-popover .uw-checklist-popover-container {
+  width: min(380px, calc(100vw - var(--uw-space-8)));
+  max-width: calc(100vw - var(--uw-space-8));
+  padding: 0;
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-lg);
+  background: var(--uw-bg-container);
+  box-shadow: var(--uw-shadow-md);
+}
+.uw-checklist-popover .uw-checklist-popover-content {
+  padding: 0;
+}
+.uw-checklist-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: inherit;
+}
+.uw-checklist-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--uw-space-3);
+  padding: var(--uw-space-3) var(--uw-space-3) var(--uw-space-2);
+}
+.uw-checklist-panel-title {
+  color: var(--uw-text-primary);
+  font-size: var(--uw-text-sm);
+  font-weight: 600;
+}
+.uw-checklist-panel-count {
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.uw-checklist-panel-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 320px;
+  margin: 0;
+  padding: 0 var(--uw-space-2) var(--uw-space-2);
+  list-style: none;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.uw-checklist-panel-items::-webkit-scrollbar {
+  display: none;
+}
+.uw-checklist-panel-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--uw-space-2);
+  min-width: 0;
+  padding: var(--uw-space-1) var(--uw-space-2);
+  border-radius: var(--uw-radius-sm);
+  font-size: var(--uw-text-xs);
+  line-height: 1.5;
+}
+.uw-checklist-panel-item[data-state="in_progress"] {
+  background: var(--uw-selected-bg);
+  color: var(--uw-text-primary);
+  font-weight: var(--uw-selected-weight);
+}
+.uw-checklist-panel-item[data-state="completed"] {
+  color: var(--uw-text-tertiary);
+}
+.uw-checklist-panel-item[data-state="pending"] {
+  color: var(--uw-text-secondary);
+}
+.uw-checklist-panel-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  font-size: var(--uw-text-md);
+  color: var(--uw-text-tertiary);
+}
+.uw-checklist-panel-item[data-state="completed"] .uw-checklist-panel-icon {
+  color: var(--uw-status-success-icon);
+}
+.uw-checklist-panel-item[data-state="in_progress"] .uw-checklist-panel-icon {
+  color: var(--uw-status-info-icon);
+}
+.uw-checklist-panel-item[data-state="pending"] .uw-checklist-panel-icon {
+  color: var(--uw-text-tertiary);
+}
+.uw-checklist-panel-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+.uw-checklist-panel-subject {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* 子 Agent 人机回环来源标注（阶段 C6）：与主会话卡片同形制，仅标注来源子 Agent 名称 */
+.uw-hitl-source {
+  flex: none;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+  font-weight: 400;
+}
+.uw-permission-item-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--uw-space-2);
+  min-width: 0;
+}
+
+/* 子 Agent 过程区卡片行（阶段 C6）：紧凑描边可点击卡，名称＋角色＋真实状态＋共享细箭头 */
+.uw-subagent-row {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: var(--uw-space-2) var(--uw-space-3);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-container);
+  color: var(--uw-text-primary);
+  font: inherit;
+  font-size: var(--uw-text-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--uw-t-fast) var(--uw-ease), border-color var(--uw-t-fast) var(--uw-ease);
+}
+.uw-subagent-row:hover {
+  background: var(--uw-hover-bg);
+  border-color: var(--uw-border-default);
+}
+.uw-subagent-row:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--uw-action-ring);
+}
+.uw-subagent-row-name {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--uw-text-primary);
+}
+.uw-subagent-row-role {
+  flex: none;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+.uw-subagent-row-state {
+  flex: none;
+  margin-left: auto;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+  white-space: nowrap;
+}
+.uw-subagent-row-chevron {
+  flex: none;
+  color: var(--uw-text-quaternary);
+}
+.uw-subagent-status-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--uw-radius-pill);
+  background: var(--uw-text-tertiary);
+}
+.uw-subagent-status-dot.is-running { background: var(--uw-action-primary); }
+.uw-subagent-status-dot.is-success { background: var(--uw-status-success-icon); }
+.uw-subagent-status-dot.is-error { background: var(--uw-status-error-icon); }
+.uw-subagent-status-dot.is-warning { background: var(--uw-status-warning-icon); }
+.uw-subagent-status-dot.is-muted { background: var(--uw-text-tertiary); }
+
+/* 右栏「子 Agent」面板（阶段 C6）：成员列表/切换＋详情（头部、任务原文引用块、过程流与汇报） */
+.uw-subagent-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--uw-space-3);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--uw-space-4);
+  overflow-y: auto;
+  scrollbar-width: none;
+  background: var(--uw-bg-container);
+  color: var(--uw-text-primary);
+  font-size: var(--uw-text-sm);
+}
+.uw-subagent-panel::-webkit-scrollbar {
+  display: none;
+}
+.uw-subagent-empty,
+.uw-subagent-notice,
+.uw-subagent-pending,
+.uw-subagent-unavailable {
+  padding: var(--uw-space-3);
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-subtle);
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-sm);
+  overflow-wrap: anywhere;
+}
+.uw-subagent-notice {
+  color: var(--uw-status-warning-text);
+}
+.uw-subagent-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  min-width: 0;
+}
+.uw-subagent-member {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+  padding: var(--uw-space-2) var(--uw-space-3);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-container);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.uw-subagent-member:hover {
+  background: var(--uw-hover-bg);
+  border-color: var(--uw-border-default);
+}
+.uw-subagent-member:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--uw-action-ring);
+}
+.uw-subagent-member.is-selected {
+  border-color: var(--uw-border-default);
+  background: var(--uw-selected-bg);
+}
+.uw-subagent-member-top {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  min-width: 0;
+}
+.uw-subagent-member-name {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--uw-text-primary);
+}
+.uw-subagent-role {
+  flex: none;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+.uw-subagent-status {
+  flex: none;
+  margin-left: auto;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+  white-space: nowrap;
+}
+.uw-subagent-member-report {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+.uw-subagent-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-3);
+  min-width: 0;
+}
+.uw-subagent-detail-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--uw-space-2);
+  min-width: 0;
+}
+.uw-subagent-detail-name {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--uw-text-primary);
+  font-size: var(--uw-text-md);
+  font-weight: 600;
+}
+.uw-subagent-task {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-1);
+  min-width: 0;
+}
+.uw-subagent-task-label {
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+.uw-subagent-task-body {
+  max-height: 160px;
+  margin: 0;
+  padding: var(--uw-space-2) var(--uw-space-3);
+  overflow-y: auto;
+  scrollbar-width: none;
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-subtle);
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.uw-subagent-task-body::-webkit-scrollbar {
+  display: none;
+}
+.uw-subagent-flow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-3);
+  min-width: 0;
+}
+.uw-subagent-message {
+  max-width: 100%;
+  min-width: 0;
+}
+.uw-subagent-message .uw-chat-assistant-blocks {
+  min-width: 0;
+}
+
+/* 窄窗（<660）：侧栏保留时停靠区不越过视口右缘（内容区最小宽 520 约束在窄窗让步，
+   保持单列可读、无横向溢出；仅非全屏态） */
+@media (max-width: 660px) {
+  .uw-dock-surface:not(.is-fullscreen) {
+    min-width: 0;
+    max-width: calc(100vw - 232px - var(--uw-space-2));
+  }
+  .uw-doc-tabbar {
+    padding: 0 var(--uw-space-1);
+    gap: var(--uw-space-1);
+  }
+  .uw-doc-tab {
+    padding: 0 var(--uw-space-2);
+  }
+  .uw-doc-tab-icon {
+    display: none;
+  }
+}

@@ -57,26 +57,49 @@ class RoundCloseCoordinator:
         product_state: str,
         finished_reason: str | None,
         stop_reason: str | None,
+        expected_local_version: int | None = None,
     ) -> PendingReplyView:
         record = self._store.get(reply_id)
         if record is None:
             raise PendingReplyStateError(f"pending 不存在：{reply_id}")
         if record.run_state in (RunState.TERMINAL, RunState.ADMISSION_REJECTED):
             return view_of(record)
+        if expected_local_version is not None and record.local_version != expected_local_version:
+            return view_of(record)
         if product_state == "admission_rejected":
-            updated = self._store.transition(
-                reply_id,
-                run_state=RunState.ADMISSION_REJECTED,
-                admission_status="rejected",
-                rejection_code=stop_reason,
-                stop_reason=stop_reason,
-                batch_state=BatchState.NO,
-            )
+            try:
+                updated = self._store.transition(
+                    reply_id,
+                    run_state=RunState.ADMISSION_REJECTED,
+                    admission_status="rejected",
+                    rejection_code=stop_reason,
+                    stop_reason=stop_reason,
+                    batch_state=BatchState.NO,
+                    expected_local_version=expected_local_version,
+                )
+            except PendingReplyStateError:
+                latest = self._store.get(reply_id)
+                if latest is None:
+                    raise
+                return view_of(latest)
             return view_of(updated)
         finished, stop = terminal_mapping(product_state, finished_reason, stop_reason)
         cloud_round: dict[str, Any] | None = None
-        if record.billable:
+        # batch_state=no 是云端明确拒绝预检（未建批）：无需轮读，收口不产生财务 close
+        if record.billable and record.batch_state != BatchState.NO:
             cloud_round = await self._cloud_round(reply_id)
+            # 轮读是异步边界：期间本地可能已续接或收口，过期观测不得再写终态
+            latest = self._store.get(reply_id)
+            if latest is None:
+                raise PendingReplyStateError(f"pending 不存在：{reply_id}")
+            if latest.run_state in (RunState.TERMINAL, RunState.ADMISSION_REJECTED):
+                return view_of(latest)
+            if (
+                expected_local_version is not None
+                and latest.local_version != expected_local_version
+            ):
+                return view_of(latest)
+            record = latest
         if record.batch_state == BatchState.UNKNOWN and cloud_round is None:
             if not record.billable:
                 self._close_locally_and_enqueue(
@@ -86,25 +109,56 @@ class RoundCloseCoordinator:
                     stop,
                     enqueue=False,
                     batch_state=BatchState.NO,
+                    expected_local_version=expected_local_version,
                 )
                 latest = self._store.get(reply_id)
                 assert latest is not None
                 return view_of(latest)
             # R-15：404/不可达均不能证明无轮；保留 unknown/close_intent 等重查
-            updated = self._store.transition(
-                reply_id,
-                close_intent="pending_close",
-                close_finished_reason=finished,
-                stop_reason=stop,
-            )
+            try:
+                updated = self._store.transition(
+                    reply_id,
+                    close_intent="pending_close",
+                    close_finished_reason=finished,
+                    stop_reason=stop,
+                    expected_local_version=expected_local_version,
+                )
+            except PendingReplyStateError:
+                latest = self._store.get(reply_id)
+                if latest is None:
+                    raise
+                return view_of(latest)
             return view_of(updated)
         self._close_locally_and_enqueue(
             record.reply_id,
             record.session_id,
             finished,
             stop,
-            enqueue=record.billable,
+            enqueue=record.billable and record.batch_state != BatchState.NO,
+            expected_local_version=expected_local_version,
         )
+        latest = self._store.get(reply_id)
+        assert latest is not None
+        return view_of(latest)
+
+    def release_orphan_batch(self, reply_id: str) -> PendingReplyView:
+        """预检已接受而本地已终态/拒绝：标批次存在并入列唯一关闭意图，不改本地终态。"""
+        with tx_db(self._db_path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT session_id, batch_state FROM business_pending_reply"
+                " WHERE reply_id=? AND run_state IN ('terminal','admission_rejected')",
+                (reply_id,),
+            ).fetchone()
+            if row is None:
+                raise PendingReplyStateError(f"仅已收口轮可释放孤儿批次：{reply_id}")
+            if str(row[1]) != BatchState.YES:
+                conn.execute(
+                    "UPDATE business_pending_reply SET batch_state=?,"
+                    " local_version=local_version+1 WHERE reply_id=?",
+                    (BatchState.YES, reply_id),
+                )
+            insert_outbox_row(conn, reply_id, str(row[0]), "interrupted", None)
         latest = self._store.get(reply_id)
         assert latest is not None
         return view_of(latest)
@@ -126,18 +180,22 @@ class RoundCloseCoordinator:
         *,
         enqueue: bool,
         batch_state: str | None = None,
+        expected_local_version: int | None = None,
     ) -> None:
         """单事务：pending 落 terminal＋settle outbox 入列（reply_id 唯一）。"""
+        where = " WHERE reply_id=? AND run_state NOT IN ('terminal','admission_rejected')"
+        params: list[object] = [stop, finished, _utc_now(), batch_state, reply_id]
+        if expected_local_version is not None:
+            where += " AND local_version=?"
+            params.append(expected_local_version)
         with tx_db(self._db_path) as conn:
             cursor = conn.execute(
                 "UPDATE business_pending_reply SET run_state='terminal',"
                 " stop_reason=?, close_finished_reason=?,"
                 " terminal_at=COALESCE(terminal_at, ?),"
                 " batch_state=COALESCE(?, batch_state),"
-                " local_version=local_version+1"
-                " WHERE reply_id=? AND run_state NOT IN"
-                " ('terminal','admission_rejected')",
-                (stop, finished, _utc_now(), batch_state, reply_id),
+                " local_version=local_version+1" + where,
+                params,
             )
             if cursor.rowcount == 0:
                 return

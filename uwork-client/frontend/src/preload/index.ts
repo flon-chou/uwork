@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import type { StreamEnvelope } from "../shared/chat-events";
+import type { StreamEnvelope, StreamEvent } from "../shared/chat-events";
 import type { SessionNotice, SessionStatusEvent } from "../shared/session-status";
 import { createDropPasteHandlers } from "./chat-drop-zone";
 
@@ -338,9 +338,28 @@ const api = {
       ipcRenderer.on("chat:event", handler);
       return () => ipcRenderer.removeListener("chat:event", handler);
     },
-    /** 会话状态通道（§11.17.9）：起停由 renderer 按账号驱动，订阅与重连全在主进程。 */
-    startSessionStatus: () => ipcRenderer.invoke("chat:startSessionStatus"),
-    stopSessionStatus: () => ipcRenderer.invoke("chat:stopSessionStatus"),
+    /** 当前会话的官方团队详情（§8.14；无团队为 team:null）。 */
+    team: (sessionId: string) => ipcRenderer.invoke("chat:team", sessionId),
+    /** 附属订阅事件（§11.17.12）：信封含 Leader 来源与成员会话标识，事件为同款安全投影。 */
+    onSubagentEvent: (listener: (payload: {
+      leader_session_id: string; session_id: string; event: StreamEvent;
+    }) => void) => {
+      const handler = (
+        _e: Electron.IpcRendererEvent,
+        payload: { leader_session_id: string; session_id: string; event: StreamEvent },
+      ) => listener(payload);
+      ipcRenderer.on("chat:subagent-event", handler);
+      return () => ipcRenderer.removeListener("chat:subagent-event", handler);
+    },
+    /** 会话状态通道（§11.17.9）：起停由 renderer 按账号作用域驱动，订阅与重连全在主进程。 */
+    startSessionStatus: (accountId: string) =>
+      ipcRenderer.invoke("chat:startSessionStatus", accountId),
+    stopSessionStatus: (accountId: string) =>
+      ipcRenderer.invoke("chat:stopSessionStatus", accountId),
+    /** 会话已读位置（§11.17.9）：主进程按账号持久化，只读写当前账号作用域。 */
+    getSessionRead: (accountId: string) => ipcRenderer.invoke("chat:getSessionRead", accountId),
+    markSessionRead: (accountId: string, sessionId: string, replyId: string) =>
+      ipcRenderer.invoke("chat:markSessionRead", accountId, sessionId, replyId),
     onSessionStatus: (listener: (event: SessionStatusEvent) => void) => {
       const handler = (_e: Electron.IpcRendererEvent, event: SessionStatusEvent) => listener(event);
       ipcRenderer.on("chat:session-status", handler);

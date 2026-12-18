@@ -121,6 +121,11 @@ export function AskUserCard({
   const index = Math.min(currentIndex, total - 1);
   const entry = flat[index];
   const draft = draftOf(entry.key);
+  const sourceName = asks.flatMap((item) => (
+    item.source_subagent !== undefined
+      ? [item.source_subagent.agent_name !== "" ? item.source_subagent.agent_name : "子 Agent"]
+      : []
+  ))[0] ?? "";
 
   return (
     <section className="uw-askuser-card" aria-label="等待回答" hidden={hidden}
@@ -128,6 +133,7 @@ export function AskUserCard({
       <div className="uw-askuser-head">
         <QuestionCircleOutlined className="uw-askuser-icon" />
         <Typography.Text strong>Agent 需要你的回答</Typography.Text>
+        {sourceName !== "" && <span className="uw-hitl-source">子 Agent · {sourceName}</span>}
         <div className="uw-askuser-nav">
           <Button size="small" type="text" aria-label="上一问"
             icon={<IconChevronLeft />} disabled={index === 0}

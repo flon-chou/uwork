@@ -208,3 +208,67 @@ def test_manual_title_notification_bumps_revision(
         assert await hub.notify_title("session-a", "手动标题") is None
 
     asyncio.run(scenario())
+
+
+def _team_view(
+    session_id: str,
+    leader_session_id: str,
+    *,
+    status: str = "idle",
+) -> dict[str, Any]:
+    view = _view(session_id, status=status)
+    view["team"] = {
+        "team": {"id": "team-1", "session_id": leader_session_id},
+        "leader_agent": {"id": "agent-a", "data": {"name": "工作台"}},
+        "members": [{
+            "agent": {"id": "agent-w", "data": {"name": "成员"}},
+            "session_id": "session-member",
+        }],
+    }
+    return view
+
+
+def test_snapshot_and_refresh_exclude_non_leader_team_sessions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """非 Leader 成员会话不进状态推送（与侧栏同源过滤），不触发后台终态通知。"""
+    official = FakeOfficial([
+        _team_view("session-leader", "session-leader"),
+        _view("session-plain"),
+        _team_view("session-member", "session-leader", status="running"),
+    ])
+    hub, db_path = _hub(tmp_path, monkeypatch, official)
+
+    async def scenario() -> None:
+        snapshot = await hub.snapshot()
+        assert [item["session_id"] for item in snapshot] == [
+            "session-leader", "session-plain",
+        ]
+
+        # 成员轮运行：diff 只推 Leader，不推成员
+        PendingReplyStore(db_path).upsert_started("reply-member", "session-member")
+        PendingReplyStore(db_path).upsert_started("reply-leader", "session-leader")
+        events = await hub.refresh()
+        assert [event["session"]["session_id"] for event in events] == ["session-leader"]
+
+        # 成员轮终态：不产生成员 session_status/removed 或终态告知事件
+        PendingReplyStore(db_path).transition(
+            "reply-member", run_state="terminal", close_finished_reason="completed"
+        )
+        assert await hub.refresh() == []
+
+        # 订阅首帧与增量队列同样不含成员会话
+        snapshot2, queue = await hub.subscribe()
+        assert [item["session_id"] for item in snapshot2] == [
+            "session-leader", "session-plain",
+        ]
+        PendingReplyStore(db_path).transition(
+            "reply-leader", run_state="terminal", close_finished_reason="completed"
+        )
+        await hub.refresh()
+        event = await asyncio.wait_for(queue.get(), timeout=1)
+        assert event["session"]["session_id"] == "session-leader"
+        hub.unsubscribe(queue)
+        await asyncio.sleep(0.05)
+
+    asyncio.run(scenario())

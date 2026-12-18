@@ -1,7 +1,7 @@
 /** window.uwork IPC 面类型与调用封装（消费方自持类型，ADR-022；渲染层零 electron 导入）。 */
 
 import { errorMessage } from "./copy/errors";
-import type { StreamEnvelope } from "../../shared/chat-events";
+import type { StreamEnvelope, StreamEvent } from "../../shared/chat-events";
 import type { CapabilityReference, ContentPart } from "../../shared/chat-capabilities";
 import type { AppearanceFontSize, AppearanceSelection } from "../../shared/appearance";
 import type {
@@ -438,9 +438,25 @@ interface UworkBridge {
     attachReady: (streamId: string) => Promise<{ ok: boolean; count?: number; result?: string }>;
     /** 安全事件订阅：投影后的 StreamEnvelope（stream_id/seq/event_id，§6.3）。 */
     onStream: (listener: (envelope: StreamEnvelope) => void) => () => void;
-    /** 会话状态通道（§11.17.9）：主进程唯一订阅，renderer 只收投影事件。 */
-    startSessionStatus: () => Promise<{ ok: boolean }>;
-    stopSessionStatus: () => Promise<{ ok: boolean }>;
+    /** 当前会话官方团队详情（无团队为 team:null；成员状态取官方读面）。 */
+    team: (sessionId: string) => Promise<{ status: number; body: Record<string, unknown> }>;
+    /** 附属订阅事件（成员历史种子与实时安全事件，§11.17.12）。 */
+    onSubagentEvent: (listener: (payload: {
+      leader_session_id: string; session_id: string; event: StreamEvent;
+    }) => void) => () => void;
+    /** 会话状态通道（§11.17.9）：主进程唯一订阅，renderer 只收投影事件；起停携带账号作用域。 */
+    startSessionStatus: (accountId: string) => Promise<{ ok: boolean }>;
+    stopSessionStatus: (accountId: string) => Promise<{ ok: boolean }>;
+    /** 会话已读位置（§8.17.4/§11.17.9）：读取当前账号作用域的已读位置（旧作用域返回 ok:false 空表）。 */
+    getSessionRead: (
+      accountId: string,
+    ) => Promise<{ ok: boolean; read_positions: Record<string, string> }>;
+    /** 标记某会话已读至指定终态轮 reply_id；ok 仅在主进程写入确认后为 true。 */
+    markSessionRead: (
+      accountId: string,
+      sessionId: string,
+      replyId: string,
+    ) => Promise<{ ok: boolean }>;
     onSessionStatus: (listener: (event: SessionStatusEvent) => void) => () => void;
     onSessionNotice: (listener: (notice: SessionNotice) => void) => () => void;
     onSessionOpen: (
@@ -508,7 +524,7 @@ export interface SidebarSessionView {
   status_revision?: number;
   unread_position?: string | null;
   last_terminal_state?: SessionTerminalState | null;
-  /** 未读标记：终态位置不等于已读位置且会话未打开（渲染层维护）。 */
+  /** 未查看标记：终态位置不等于已读位置且会话未打开（已读位置由主进程按账号持久化）。 */
   unread?: boolean;
   /** 已绑定的空间（含默认空间）：工作区文件面板据此定位会话工作目录；未绑定不携带。 */
   space_id?: string;

@@ -39,6 +39,7 @@ vi.mock("../device", () => ({
 }));
 vi.mock("../auth-session-store", () => ({
   clearSession: vi.fn(async () => {}),
+  invalidateSessionWrites: vi.fn(),
   loadSession: vi.fn(async () => null),
   saveSession: vi.fn(async () => true),
 }));

@@ -7,7 +7,7 @@ ASKING 权限块保持 pending、附件块按投影结果关联、active_edit �
 */
 
 import type { MessageInfo } from "@ant-design/x-sdk";
-import { CHAT_MESSAGE_SCHEMA_VERSION } from "./UWorkChatProvider";
+import { CHAT_MESSAGE_SCHEMA_VERSION, subAgentTaskOf } from "./UWorkChatProvider";
 import type { AskQuestion, ChatBlock, ChatMessage, NoticeBlock } from "./UWorkChatProvider";
 import type { ChatLifecycle } from "./model";
 import { parseContentParts, type CapabilityReference } from "../../../../shared/chat-capabilities";
@@ -114,7 +114,10 @@ function toBlock(raw: SafeHistoryBlock): ChatBlock {
       };
     case "thinking":
       return { type: "thinking", id, text: str(raw.text), stream_state: "done" };
-    case "tool":
+    case "tool": {
+      const subagent = subAgentTaskOf(raw.subagent);
+      const teamAction = raw.team_action === "create" || raw.team_action === "delete"
+        ? raw.team_action : null;
       return {
         type: "tool", id,
         tool_call_id: str(raw.tool_call_id) || id,
@@ -123,7 +126,10 @@ function toBlock(raw: SafeHistoryBlock): ChatBlock {
         state: str(raw.state) || "pending",
         ...(str(raw.result_summary) !== "" ? { result_summary: str(raw.result_summary) } : {}),
         ...(str(raw.result_text) !== "" ? { result_text: str(raw.result_text) } : {}),
+        ...(subagent !== null ? { subagent } : {}),
+        ...(teamAction !== null ? { team_action: teamAction } : {}),
       };
+    }
     case "permission":
       return {
         type: "permission", id,

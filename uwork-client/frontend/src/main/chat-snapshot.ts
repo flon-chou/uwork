@@ -13,9 +13,12 @@
 
 import { createHash } from "node:crypto";
 import { parseContentParts, type ContentPart, type CapabilityReference, type MonitorRound } from "../shared/chat-capabilities";
+import { safeChecklistItems, type ChecklistItem } from "../shared/chat-checklist";
 import { projectMonitorRound, projectMonitorRounds, projectReference } from "./chat-monitor-projection";
 import { safeAskAnswers } from "./ask-answers";
 import {
+  agentCreateInfoOf,
+  teamToolActionOf,
   askQuestionsOf,
   maskedToolInputSummary,
   requestDigestOf,
@@ -78,6 +81,8 @@ export interface SafeSnapshot {
   messages?: SafeMessage[];
   attachments?: Array<Record<string, unknown>>;
   attachment_refs?: Array<Record<string, unknown>>;
+  /** 官方执行清单安全子集（§8.18；缺失为空数组）。 */
+  checklist?: ChecklistItem[];
   [key: string]: unknown;
 }
 
@@ -237,6 +242,10 @@ function toolBlockOf(
     summary: summarizeToolInput(name, typeof call.input === "string" ? call.input : ""),
     state: callStateOf(call.state),
   };
+  const subagent = agentCreateInfoOf(name, typeof call.input === "string" ? call.input : "");
+  if (subagent !== null) block.subagent = subagent;
+  const teamAction = teamToolActionOf(name);
+  if (teamAction !== null) block.team_action = teamAction;
   if (result !== null) {
     // 结果状态＋正文（零字节截断；历史展开与活流同一展示口径）
     block.state = typeof result.state === "string" ? result.state : block.state;
@@ -419,6 +428,7 @@ export function projectSnapshotForRenderer(raw: unknown): SafeSnapshot {
     safe.latest_round = projectMonitorRound(source.latest_round) ?? null;
   }
   safe.rounds = projectMonitorRounds(source.rounds);
+  safe.checklist = safeChecklistItems(source.checklist) ?? [];
   if (Array.isArray(source.attachment_refs)) safe.attachment_refs = source.attachment_refs;
   return safe;
 }

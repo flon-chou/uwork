@@ -11,6 +11,84 @@ from typing import Any
 import httpx
 
 from uwork_kernel.platform.errors import SPACE_SESSION_UNBOUND
+from uwork_kernel.turn.contract import BatchState, RunState
+from uwork_kernel.turn.ledger import BILLING_CONCURRENCY_LIMIT
+from uwork_kernel.turn.store import PendingReplyStateError
+
+
+def closed_code_of(record: Any) -> str | None:
+    """本地记录已终态/准入拒绝时返回停止码（优先记录 stop_reason），否则 None。"""
+    if record is None or record.run_state in (
+        RunState.TERMINAL, RunState.ADMISSION_REJECTED,
+    ):
+        return (record.stop_reason if record is not None and record.stop_reason else
+                BILLING_CONCURRENCY_LIMIT)
+    return None
+
+
+def locally_closed_code(pending: Any, reply_id: str) -> str | None:
+    """本地已终态/准入拒绝时返回停止码（优先记录 stop_reason），否则 None。"""
+    return closed_code_of(pending.get(reply_id))
+
+
+def restore_precheck_unknown(pending: Any, reply_id: str) -> str | None:
+    """发起新的云端预检前：本轮未收口版本条件恢复 unknown/在途认知；已收口返回停止码。
+
+    429 只证明当次请求未建批，不能覆盖下一次在途请求的未知事实（R-15）。
+    """
+    while True:
+        record = pending.get(reply_id)
+        if (closed := closed_code_of(record)) is not None:
+            return closed
+        assert record is not None
+        if record.batch_state == BatchState.UNKNOWN:
+            return None
+        try:
+            pending.transition(
+                reply_id, batch_state=BatchState.UNKNOWN,
+                expected_local_version=record.local_version,
+            )
+            return None
+        except PendingReplyStateError:
+            continue
+
+
+def mark_precheck_no_batch(pending: Any, reply_id: str) -> str | None:
+    """明确预检拒绝（云端当次未建批）：在等待窗口条件落已确认 no-batch。"""
+    while True:
+        record = pending.get(reply_id)
+        if (closed := closed_code_of(record)) is not None:
+            return closed
+        assert record is not None
+        if record.batch_state == BatchState.NO:
+            return None
+        try:
+            pending.transition(
+                reply_id, batch_state=BatchState.NO,
+                expected_local_version=record.local_version,
+            )
+            return None
+        except PendingReplyStateError:
+            continue
+
+
+def restore_running(pending: Any, reply_id: str) -> str | None:
+    """等待结束后恢复 run_state=running（条件写；已收口返回停止码）。"""
+    while True:
+        record = pending.get(reply_id)
+        if (closed := closed_code_of(record)) is not None:
+            return closed
+        assert record is not None
+        if record.run_state == RunState.RUNNING:
+            return None
+        try:
+            pending.transition(
+                reply_id, run_state=RunState.RUNNING,
+                expected_local_version=record.local_version,
+            )
+            return None
+        except PendingReplyStateError:
+            continue
 
 
 def latest_running_reply(pending: Any, session_id: str) -> str | None:

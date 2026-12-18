@@ -1,11 +1,19 @@
-// 当前任务监控（US-CLI-71/60；software-design §8.16.4）：唯一聊天状态的只读派生视图。
+// 当前任务监控（US-CLI-71/60；software-design §8.16.4/§8.18）：唯一聊天状态的只读派生视图。
 // 恒为会话任务整体（聚合全部轮的能力/产物/来源并集，稳定 ID 去重），不提供轮次选择、
 // 不展示调用时间线与能力装配/调用状态（2026-12-07 走查）；不另订阅 SSE、不建 store。
+// 2026-12-18 走查：「产物」前新增「执行清单」（同源 chat.checklist）与「子 Agent」（团队全部成员）两区，
+// 无数据的区不出现；有清单或团队时不显示「暂无当前任务记录」空态。
+import { useMemo } from "react";
 import { Empty, Typography } from "antd";
 import { Sources } from "@ant-design/x";
 import { FileTextOutlined, FolderOutlined, LinkOutlined } from "@ant-design/icons";
 import type { MonitorResource, MonitorRound, TaskMonitor } from "../../../../shared/chat-capabilities";
+import type { ChecklistItem } from "../../../../shared/chat-checklist";
 import { CapabilityChip } from "../../components/CapabilityChip";
+import { useAttachmentPanel } from "../../components/attachmentPanelStore";
+import { checklistStateIcon, checklistStateLabel } from "./ChecklistCapsule";
+import { subAgentMemberViews, type SubAgentMemberView } from "./subAgentModel";
+import { useSubAgentState } from "./subAgentStore";
 
 export interface AggregatedMonitor {
   hasData: boolean;
@@ -70,10 +78,71 @@ function ResourceRow({ resource, onOpen }: { resource: MonitorResource; onOpen: 
   );
 }
 
-function MonitorSections({ references, resources, onOpen }: {
+/** 执行清单区（与胶囊同源状态图标/语义色；subject 两行省略且 title 可达全文）。 */
+function ChecklistZone({ items }: { items: ChecklistItem[] }) {
+  if (items.length === 0) return null;
+  return (
+    <section aria-label="执行清单">
+      <Typography.Text type="secondary" className="uw-monitor-zone-title">执行清单</Typography.Text>
+      <ul className="uw-monitor-checklist">
+        {items.map((item) => (
+          <li
+            key={item.id}
+            className="uw-monitor-checklist-item"
+            data-state={item.state}
+            aria-label={`${checklistStateLabel(item.state)}：${item.subject}`}
+          >
+            <span className="uw-monitor-checklist-icon" aria-hidden="true">
+              {checklistStateIcon(item.state)}
+            </span>
+            <span className="uw-monitor-checklist-subject" title={item.subject}>{item.subject}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** 子 Agent 区：团队全部成员（状态点＋名称＋角色展示标签＋状态文案），整行为按钮开成员标签。 */
+function SubAgentZone({ members, onOpenSubAgent }: {
+  members: SubAgentMemberView[];
+  onOpenSubAgent: (member: SubAgentMemberView) => void;
+}) {
+  if (members.length === 0) return null;
+  return (
+    <section aria-label="子 Agent">
+      <Typography.Text type="secondary" className="uw-monitor-zone-title">子 Agent</Typography.Text>
+      <div className="uw-monitor-subagents">
+        {members.map((member) => {
+          const name = member.name !== "" ? member.name : "子 Agent";
+          return (
+            <button
+              key={member.session_id}
+              type="button"
+              className="uw-monitor-row uw-monitor-subagent"
+              aria-label={`查看子 Agent ${name} 详情，${member.roleLabel}，${member.statusLabel}`}
+              onClick={() => onOpenSubAgent(member)}
+            >
+              <span className={`uw-subagent-status-dot is-${member.statusTone}`} aria-hidden="true" />
+              <span className="uw-monitor-row-name">{name}</span>
+              <span className="uw-monitor-row-note">{member.roleLabel}</span>
+              <span className="uw-monitor-row-note">{member.statusLabel}</span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function MonitorSections({ hasMonitorData, references, resources, onOpen, checklist, members, onOpenSubAgent }: {
+  hasMonitorData: boolean;
   references: TaskMonitor["capability_references"];
   resources: MonitorResource[];
   onOpen: (resource: MonitorResource) => void;
+  checklist: ChecklistItem[];
+  members: SubAgentMemberView[];
+  onOpenSubAgent: (member: SubAgentMemberView) => void;
 }) {
   const outputs = resources.filter((item) => item.role === "output");
   const sources = resources.filter((item) => item.role === "source");
@@ -81,53 +150,67 @@ function MonitorSections({ references, resources, onOpen }: {
   const fileSources = sources.filter((item) => item.entry_kind !== "website");
   return (
     <div className="uw-monitor-zones">
-      <section aria-label="产物">
-        <Typography.Text type="secondary" className="uw-monitor-zone-title">产物</Typography.Text>
-        {outputs.length === 0
-          ? <Typography.Text type="secondary">暂无已核验产物</Typography.Text>
-          : outputs.map((resource) => (
-            <ResourceRow key={`${resource.role}:${resource.resource_id}`} resource={resource} onOpen={onOpen} />
-          ))}
-      </section>
-      <section aria-label="能力">
-        <Typography.Text type="secondary" className="uw-monitor-zone-title">能力</Typography.Text>
-        {references.length === 0 && <Typography.Text type="secondary">未引用能力</Typography.Text>}
-        <ul className="uw-monitor-list">
-          {references.map((ref) => (
-            <li key={ref.capability_id}>
-              <CapabilityChip kind={ref.kind} iconKey={ref.icon_key} name={ref.display_name} />
-            </li>
-          ))}
-        </ul>
-      </section>
-      <section aria-label="来源">
-        <Typography.Text type="secondary" className="uw-monitor-zone-title">来源</Typography.Text>
-        {sources.length === 0 && <Typography.Text type="secondary">暂无已核验来源</Typography.Text>}
-        {fileSources.map((resource) => (
-          <ResourceRow key={`${resource.role}:${resource.resource_id}`} resource={resource} onOpen={onOpen} />
-        ))}
-        {webSources.length > 0 && (
-          <Sources
-            items={webSources.map((resource) => ({ key: resource.resource_id, title: resource.title }))}
-            onClick={(item) => {
-              const target = webSources.find((resource) => resource.resource_id === item.key);
-              if (target) onOpen(target);
-            }}
-          />
-        )}
-      </section>
+      <ChecklistZone items={checklist} />
+      <SubAgentZone members={members} onOpenSubAgent={onOpenSubAgent} />
+      {hasMonitorData && (
+        <>
+          <section aria-label="产物">
+            <Typography.Text type="secondary" className="uw-monitor-zone-title">产物</Typography.Text>
+            {outputs.length === 0
+              ? <Typography.Text type="secondary">暂无已核验产物</Typography.Text>
+              : outputs.map((resource) => (
+                <ResourceRow key={`${resource.role}:${resource.resource_id}`} resource={resource} onOpen={onOpen} />
+              ))}
+          </section>
+          <section aria-label="能力">
+            <Typography.Text type="secondary" className="uw-monitor-zone-title">能力</Typography.Text>
+            {references.length === 0 && <Typography.Text type="secondary">未引用能力</Typography.Text>}
+            <ul className="uw-monitor-list">
+              {references.map((ref) => (
+                <li key={ref.capability_id}>
+                  <CapabilityChip kind={ref.kind} iconKey={ref.icon_key} name={ref.display_name} />
+                </li>
+              ))}
+            </ul>
+          </section>
+          <section aria-label="来源">
+            <Typography.Text type="secondary" className="uw-monitor-zone-title">来源</Typography.Text>
+            {sources.length === 0 && <Typography.Text type="secondary">暂无已核验来源</Typography.Text>}
+            {fileSources.map((resource) => (
+              <ResourceRow key={`${resource.role}:${resource.resource_id}`} resource={resource} onOpen={onOpen} />
+            ))}
+            {webSources.length > 0 && (
+              <Sources
+                items={webSources.map((resource) => ({ key: resource.resource_id, title: resource.title }))}
+                onClick={(item) => {
+                  const target = webSources.find((resource) => resource.resource_id === item.key);
+                  if (target) onOpen(target);
+                }}
+              />
+            )}
+          </section>
+        </>
+      )}
     </div>
   );
 }
 
-export function TaskMonitorPanel({ rounds, loading, error, onRetry, onOpen }: {
+export function TaskMonitorPanel({ rounds, loading, error, checklist = [], onRetry, onOpen }: {
   rounds: MonitorRound[];
   loading: boolean;
   error: boolean;
+  /** 本会话执行清单（与进度胶囊同源 `chat.checklist`）；无数据不出区。 */
+  checklist?: ChecklistItem[];
   onRetry: () => void;
   onOpen: (resource: MonitorResource) => void;
 }) {
   const aggregate = aggregateMonitors(rounds);
+  const subAgentState = useSubAgentState();
+  const { openSubAgentTab } = useAttachmentPanel();
+  const members = useMemo(() => subAgentMemberViews(subAgentState), [subAgentState]);
+  const hasChecklist = checklist.length > 0;
+  const hasMembers = members.length > 0;
+  const hasZones = aggregate.hasData || hasChecklist || hasMembers;
   const missingNote = aggregate.missingRounds > 0
     ? rounds.length === aggregate.missingRounds ? "历史任务未记录监控" : "部分历史任务未记录监控"
     : null;
@@ -143,17 +226,28 @@ export function TaskMonitorPanel({ rounds, loading, error, onRetry, onOpen }: {
           <button type="button" className="uw-monitor-retry" onClick={onRetry}>重试</button>
         </div>
       )}
-      {rounds.length === 0 && !loading && !error && (
+      {rounds.length === 0 && !loading && !error && !hasChecklist && !hasMembers && (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} styles={{ image: { height: 40 } }} description="暂无当前任务记录" />
       )}
       {missingNote !== null && (
         <Typography.Text type="secondary">{missingNote}</Typography.Text>
       )}
-      {rounds.length > 0 && !aggregate.hasData && !loading && missingNote === null && (
+      {rounds.length > 0 && !aggregate.hasData && !loading && missingNote === null && !hasChecklist && !hasMembers && (
         <Typography.Text type="secondary">历史任务未记录监控</Typography.Text>
       )}
-      {aggregate.hasData && (
-        <MonitorSections references={aggregate.references} resources={aggregate.resources} onOpen={onOpen} />
+      {hasZones && (
+        <MonitorSections
+          hasMonitorData={aggregate.hasData}
+          references={aggregate.references}
+          resources={aggregate.resources}
+          onOpen={onOpen}
+          checklist={checklist}
+          members={members}
+          onOpenSubAgent={(member) => openSubAgentTab({
+            sessionId: member.session_id,
+            name: member.name,
+          })}
+        />
       )}
     </aside>
   );

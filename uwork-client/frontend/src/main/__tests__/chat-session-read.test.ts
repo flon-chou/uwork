@@ -16,6 +16,7 @@ interface MockNotificationRecord {
 const mocks = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   notifications: [] as MockNotificationRecord[],
+  lifecycleListeners: new Set<() => void>(),
 }));
 
 vi.mock("electron", () => ({
@@ -55,6 +56,10 @@ vi.mock("electron", () => ({
 vi.mock("../auth", () => ({
   activeAccountId: () => null,
   supervisor: { request: vi.fn(), ticket: () => "ticket" },
+  onActiveAccountChange: (listener: () => void) => {
+    mocks.lifecycleListeners.add(listener);
+    return () => { mocks.lifecycleListeners.delete(listener); };
+  },
 }));
 
 import { registerChatIpc, type ChatRuntime } from "../chat";
@@ -196,6 +201,7 @@ beforeEach(() => {
   streams.clear();
   sent.length = 0;
   mocks.notifications.length = 0;
+  mocks.lifecycleListeners.clear();
   requestOverride = null;
   active = ACCOUNT_A;
   winFocused = true;
@@ -374,6 +380,36 @@ describe("会话状态流与已读 store 同一账号所有权", () => {
     // 成功 flight 结束后同账号重复 start 幂等且不新开流
     await expect(invoke("chat:startSessionStatus", ACCOUNT_A)).resolves.toEqual({ ok: true });
     expect(requests.filter((request) => request.account === ACCOUNT_A)).toHaveLength(1);
+  });
+
+  it("鉴权生命周期变化主动撤销状态通道与通知：不等下一次 chat IPC", async () => {
+    winFocused = false;
+    await startOwner(ACCOUNT_A);
+    const aStream = latestStream(ACCOUNT_A);
+    aStream.push(snapshot([statusItem("s1")]));
+    await waitForSentSnapshot("s1");
+    aStream.push({
+      type: "session_status",
+      session: statusItem("s1", {
+        unread_position: "r1", last_terminal_state: "completed", status_revision: 2,
+      }),
+    });
+    await waitFor(() => mocks.notifications.length === 1);
+    const notice = mocks.notifications[0]!;
+    const sentBefore = sent.length;
+
+    active = null;
+    for (const listener of [...mocks.lifecycleListeners]) listener();
+    expect(requests.filter((request) => request.account === ACCOUNT_A)[0]?.signal?.aborted).toBe(true);
+    expect(notice.closed).toBe(1);
+
+    aStream.push(snapshot([statusItem("a-late", { status_revision: 2 })]));
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(sent.length).toBe(sentBefore);
+    expect(sent.some((item) => {
+      const sessions = item.payload.sessions as Array<{ session_id?: string }> | undefined;
+      return sessions?.some((session) => session.session_id === "a-late") === true;
+    })).toBe(false);
   });
 
   it("系统通知 click 纳入创建时归属校验：切账号关闭通知，迟到点击不打开旧任务", async () => {

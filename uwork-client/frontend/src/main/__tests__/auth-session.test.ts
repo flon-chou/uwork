@@ -56,7 +56,7 @@ vi.mock("../auth-restore", () => ({
   restoreAccount: vi.fn(),
 }));
 
-import { activeAccountId, currentBearerToken, establishSession, registerAuthIpc } from "../auth";
+import { activeAccountId, currentBearerToken, establishSession, onActiveAccountChange, registerAuthIpc } from "../auth";
 import { clearSession, loadSession } from "../auth-session-store";
 import { refreshPersistedSession, restoreAccount, type RestoreResult } from "../auth-restore";
 
@@ -175,6 +175,37 @@ describe("恢复路径设备登记统一", () => {
       expect.any(Function), expect.any(Function),
     );
     expect(result).toMatchObject({ restore_status: "restored" });
+  });
+
+  it("只读生命周期监听在重置与账号建立时通知活跃账号变化", async () => {
+    vi.mocked(loadSession).mockResolvedValueOnce({
+      account_id: "account-a", email: "a@example.com", refresh_token: "refresh",
+    });
+    vi.mocked(restoreAccount).mockImplementationOnce(async (_session, deps) => {
+      await deps.establishRuntime({
+        account_id: "account-a",
+        email: "a@example.com",
+        access_token: "access-restored",
+        expires_at: Date.now() + 60_000,
+      });
+      return {
+        account: { account_id: "account-a", email: "a@example.com" },
+        restore_status: "restored",
+      };
+    });
+    const seen: Array<string | null> = [];
+    const off = onActiveAccountChange(() => {
+      seen.push(activeAccountId());
+    });
+    try {
+      registerAuthIpc();
+      const result = await mocks.handlers.get("auth:restore")?.();
+      expect(result).toMatchObject({ restore_status: "restored" });
+      expect(seen[0]).toBeNull();
+      expect(seen.at(-1)).toBe("account-a");
+    } finally {
+      off();
+    }
   });
 });
 

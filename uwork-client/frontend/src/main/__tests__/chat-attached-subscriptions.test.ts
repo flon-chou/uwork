@@ -351,7 +351,194 @@ describe("附属订阅", () => {
       event: { type: "CUSTOM:chat_subagent_unavailable", name: "chat_subagent_unavailable" },
     });
     expect(sent.some((item) => item.event.type === "TRANSPORT_ERROR")).toBe(false);
-    expect(kernelFetch).toHaveBeenCalledTimes(2);
+    // 不自动重连：只多一次 checkpoint 对账读取，成员流不重开
+    expect(kernelFetch.mock.calls.filter(([url]) => String(url).startsWith(STREAM_URL))).toHaveLength(1);
+    expect(kernelFetch.mock.calls.filter(([url]) => url === HISTORY_URL)).toHaveLength(2);
+    attached.closeAll();
+  });
+
+  it("畸形种子消息投影失败转详情暂不可用并清理条目，下次同步可重建", async () => {
+    const sent: SubagentEventEnvelope[] = [];
+    const stream = controlledStream();
+    let historyCalls = 0;
+    const kernelFetch = vi.fn(async (url: string) => {
+      if (url === HISTORY_URL) {
+        historyCalls += 1;
+        if (historyCalls === 1) return jsonResponse(historyBody({ messages: [null] }));
+        return jsonResponse(historyBody({ event_cursor: null }));
+      }
+      if (url === STREAM_URL) return new Response(stream.body, { status: 200 });
+      throw new Error(`unexpected url ${url}`);
+    });
+    const attached = createAttachedSubscriptions({ kernelFetch, send: (payload) => sent.push(payload) });
+
+    await attached.sync(team, "s-leader", "gen-1");
+    expect(sent).toEqual([{
+      leader_session_id: "s-leader",
+      session_id: "s-worker",
+      event: { type: "CUSTOM:chat_subagent_unavailable", name: "chat_subagent_unavailable" },
+    }]);
+    expect(kernelFetch.mock.calls.some(([url]) => String(url).startsWith(STREAM_URL))).toBe(false);
+
+    await attached.sync(team, "s-leader", "gen-1");
+    expect(historyCalls).toBe(2);
+    expect(sent).toHaveLength(2);
+    expect(sent[1].event.type).toBe("CUSTOM:chat_subagent_history");
+    attached.closeAll();
+  });
+
+  it("失败通知发送异常仍清理条目，后续同步可重建", async () => {
+    const sent: SubagentEventEnvelope[] = [];
+    const stream = controlledStream();
+    let historyCalls = 0;
+    let throwOnUnavailable = true;
+    const kernelFetch = vi.fn(async (url: string) => {
+      if (url === HISTORY_URL) {
+        historyCalls += 1;
+        if (historyCalls === 1) return jsonResponse({ detail: "down" }, 503);
+        return jsonResponse(historyBody({ event_cursor: null }));
+      }
+      if (url === STREAM_URL) return new Response(stream.body, { status: 200 });
+      throw new Error(`unexpected url ${url}`);
+    });
+    const attached = createAttachedSubscriptions({
+      kernelFetch,
+      send: (payload) => {
+        if (throwOnUnavailable && payload.event.type === "CUSTOM:chat_subagent_unavailable") {
+          throw new Error("通知发送失败");
+        }
+        sent.push(payload);
+      },
+    });
+
+    await expect(attached.sync(team, "s-leader", "gen-1")).resolves.toBeUndefined();
+    expect(sent).toHaveLength(0);
+    throwOnUnavailable = false;
+    await attached.sync(team, "s-leader", "gen-1");
+    expect(historyCalls).toBe(2);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].event.type).toBe("CUSTOM:chat_subagent_history");
+    attached.closeAll();
+  });
+
+  it("种子与开流之间 checkpoint 推进：新种子对账先于缓冲事件，去重已含回复不漏最终回复", async () => {
+    const sent: SubagentEventEnvelope[] = [];
+    const stream = controlledStream();
+    let historyReads = 0;
+    let resolveReconcile!: (response: Response) => void;
+    const reconcileResponse = new Promise<Response>((resolve) => {
+      resolveReconcile = resolve;
+    });
+    const kernelFetch = vi.fn(async (url: string) => {
+      if (url === HISTORY_URL) {
+        historyReads += 1;
+        if (historyReads === 1) {
+          return jsonResponse(historyBody({
+            event_cursor: "cur-0",
+            messages: [{
+              id: "m-old", role: "assistant",
+              content: [{ type: "text", id: "b-old", text: "旧回复" }],
+            }],
+          }));
+        }
+        return reconcileResponse;
+      }
+      if (url === `${STREAM_URL}&after=cur-0`) return new Response(stream.body, { status: 200 });
+      throw new Error(`unexpected url ${url}`);
+    });
+    const attached = createAttachedSubscriptions({ kernelFetch, send: (payload) => sent.push(payload) });
+    await attached.sync(team, "s-leader", "gen-1");
+    expect(historyReads).toBe(1); // 开流前只有初始种子
+
+    // 开流后官方裁剪 replay log 只剩终态事件；同时有新 reply 的实时事件缓冲
+    stream.push({ type: "REPLY_END", reply_id: "m-final", finished_reason: "completed" });
+    stream.push({
+      type: "TEXT_BLOCK_DELTA", reply_id: "m-next", block_id: "b-next", delta: "后续",
+    });
+    await flushMicrotasks();
+    expect(historyReads).toBe(2); // 首个流事件确认订阅生效后触发 checkpoint 对账
+    expect(sent).toHaveLength(1); // 对账完成前实时事件不得先于新种子
+
+    resolveReconcile(jsonResponse(historyBody({
+      event_cursor: "cur-1",
+      messages: [
+        { id: "m-old", role: "assistant", content: [{ type: "text", id: "b-old", text: "旧回复" }] },
+        { id: "m-final", role: "assistant", content: [{ type: "text", id: "b-final", text: "最终回复" }] },
+      ],
+    })));
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent.map((item) => item.event.type)).toEqual([
+      "CUSTOM:chat_subagent_history",
+      "CUSTOM:chat_subagent_history",
+      "TEXT_BLOCK_DELTA",
+    ]);
+    const reconciled = sent[1].event;
+    expect((reconciled.messages as Array<{ message_id: string }>).map((m) => m.message_id))
+      .toEqual(["m-old", "m-final"]);
+    expect(JSON.stringify(reconciled)).toContain("最终回复");
+    // 已含于新种子的 m-final 终态事件被去重；新 reply 事件按序保留
+    expect(sent.some((item) => item.event.type === "REPLY_END")).toBe(false);
+    expect(sent[2]).toMatchObject({
+      event: { type: "TEXT_BLOCK_DELTA", reply_id: "m-next", delta: "后续" },
+    });
+    attached.closeAll();
+  });
+
+  it("checkpoint 未推进：确认订阅后只释放缓冲事件，不重发种子", async () => {
+    const sent: SubagentEventEnvelope[] = [];
+    const stream = controlledStream();
+    let historyReads = 0;
+    let resolveReconcile!: (response: Response) => void;
+    const reconcileResponse = new Promise<Response>((resolve) => {
+      resolveReconcile = resolve;
+    });
+    const kernelFetch = vi.fn(async (url: string) => {
+      if (url === HISTORY_URL) {
+        historyReads += 1;
+        if (historyReads === 1) return jsonResponse(historyBody({ event_cursor: "cur-0" }));
+        return reconcileResponse;
+      }
+      if (url === `${STREAM_URL}&after=cur-0`) return new Response(stream.body, { status: 200 });
+      throw new Error(`unexpected url ${url}`);
+    });
+    const attached = createAttachedSubscriptions({ kernelFetch, send: (payload) => sent.push(payload) });
+    await attached.sync(team, "s-leader", "gen-1");
+    stream.push({ type: "TEXT_BLOCK_DELTA", reply_id: "r1", block_id: "b1", delta: "片段" });
+    await flushMicrotasks();
+    expect(historyReads).toBe(2);
+    expect(sent).toHaveLength(1); // 对账完成前只发过初始种子
+    resolveReconcile(jsonResponse(historyBody({ event_cursor: "cur-0" })));
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent.map((item) => item.event.type)).toEqual([
+      "CUSTOM:chat_subagent_history",
+      "TEXT_BLOCK_DELTA",
+    ]);
+    attached.closeAll();
+  });
+
+  it("成员流裸 CUSTOM 帧经 parseEventStream 归一后正常投影（消费端不再二次归一）", async () => {
+    const sent: SubagentEventEnvelope[] = [];
+    const stream = controlledStream();
+    const kernelFetch = vi.fn(async (url: string) => {
+      if (url === HISTORY_URL) return jsonResponse(historyBody({ event_cursor: null }));
+      if (url === STREAM_URL) return new Response(stream.body, { status: 200 });
+      throw new Error(`unexpected url ${url}`);
+    });
+    const attached = createAttachedSubscriptions({ kernelFetch, send: (payload) => sent.push(payload) });
+    await attached.sync(team, "s-leader", "gen-1");
+    stream.push({
+      type: "CUSTOM", name: "state_updated",
+      value: {
+        tasks_context: {
+          tasks: [{ id: "t1", subject: "整理附件", state: "pending", blocks: [], blocked_by: [] }],
+        },
+      },
+    });
+    await vi.waitFor(() => expect(sent.length).toBeGreaterThan(1));
+    expect(sent[1].event).toMatchObject({
+      type: "CUSTOM:chat_checklist_updated",
+      tasks: [{ id: "t1", subject: "整理附件", state: "pending" }],
+    });
     attached.closeAll();
   });
 

@@ -6,7 +6,7 @@
 与事件一律丢弃。事件复用主会话同一套安全投影（每成员独立 ProjectionState）。
 */
 
-import { normalizeStreamEvent, type StreamEvent } from "../shared/chat-events";
+import type { StreamEvent } from "../shared/chat-events";
 import {
   createProjectionState,
   projectRendererEvent,
@@ -42,6 +42,12 @@ interface AttachedEntry {
   owner: string;
   controller: AbortController;
   projection: ProjectionState;
+}
+
+interface SeedResult {
+  projected: Record<string, unknown>;
+  cursor: string | null;
+  messageIds: Set<string>;
 }
 
 function stringOf(value: unknown): string {
@@ -87,6 +93,42 @@ export function parseTeamDetail(raw: unknown): TeamDetail | null {
   };
 }
 
+function historyUrlOf(member: TeamMember): string {
+  return `/sessions/${encodeURIComponent(member.session_id)}/messages`
+    + `?agent_id=${encodeURIComponent(member.agent_id)}&limit=200`;
+}
+
+function historyEventOf(projected: Record<string, unknown>): StreamEvent {
+  return {
+    type: "CUSTOM:chat_subagent_history",
+    name: "chat_subagent_history",
+    messages: Array.isArray(projected.messages) ? projected.messages : [],
+    has_more: projected.has_more === true,
+  };
+}
+
+/** 新种子已含回复集合：官方助手消息 id 即 reply_id，用于丢弃已缓冲的重复事件。 */
+function seedMessageIdsOf(projected: Record<string, unknown>): Set<string> {
+  const ids = new Set<string>();
+  if (!Array.isArray(projected.messages)) return ids;
+  for (const item of projected.messages) {
+    if (typeof item !== "object" || item === null) continue;
+    const id = (item as Record<string, unknown>).message_id;
+    if (typeof id === "string" && id !== "") ids.add(id);
+  }
+  return ids;
+}
+
+function eventReplyIdOf(event: StreamEvent): string {
+  if (typeof event.reply_id === "string") return event.reply_id;
+  const value = event.value;
+  if (typeof value === "object" && value !== null) {
+    const replyId = (value as Record<string, unknown>).reply_id;
+    if (typeof replyId === "string") return replyId;
+  }
+  return "";
+}
+
 export function createAttachedSubscriptions(deps: {
   kernelFetch: (url: string, init?: { signal?: AbortSignal }) => Promise<Response>;
   send: (payload: SubagentEventEnvelope) => void;
@@ -108,21 +150,125 @@ export function createAttachedSubscriptions(deps: {
       && entries.get(entry.sessionId) === entry
       && !entry.controller.signal.aborted;
     if (!current) return;
-    // 先发该成员「详情暂不可用」再移除：行内在事件不得迟到投出，也不自动重连
-    deps.send({
-      leader_session_id: entry.leaderSessionId,
-      session_id: entry.sessionId,
-      event: { type: "CUSTOM:chat_subagent_unavailable", name: "chat_subagent_unavailable" },
-    });
-    entries.delete(entry.sessionId);
-    entry.controller.abort();
+    try {
+      // 先发该成员「详情暂不可用」再移除：行内在事件不得迟到投出，也不自动重连
+      deps.send({
+        leader_session_id: entry.leaderSessionId,
+        session_id: entry.sessionId,
+        event: { type: "CUSTOM:chat_subagent_unavailable", name: "chat_subagent_unavailable" },
+      });
+    } catch {
+      // 通知发送失败也必须清理条目，允许下次重建
+    } finally {
+      entries.delete(entry.sessionId);
+      entry.controller.abort();
+    }
   }
 
-  async function consume(entry: AttachedEntry, body: ReadableStream<Uint8Array>): Promise<void> {
+  async function readSeed(signal: AbortSignal, member: TeamMember): Promise<SeedResult | null> {
+    let response: Response;
+    try {
+      response = await deps.kernelFetch(historyUrlOf(member), { signal });
+    } catch {
+      return null;
+    }
+    if (!response.ok) return null;
+    let rawText: string;
+    try {
+      rawText = await response.text();
+    } catch {
+      return null;
+    }
+    let raw: unknown;
+    try {
+      raw = rawText === "" ? null : JSON.parse(rawText);
+    } catch {
+      return null;
+    }
+    if (
+      typeof raw !== "object" || raw === null
+      || !Array.isArray((raw as Record<string, unknown>).messages)
+    ) {
+      return null;
+    }
+    let projected: Record<string, unknown>;
+    try {
+      projected = projectHistoryForRenderer(raw);
+    } catch {
+      // 畸形消息（如 messages:[null]）投影抛错：作为种子失败走 fail(entry)
+      return null;
+    }
+    const rawCursor = projected.event_cursor;
+    const cursor = typeof rawCursor === "string" && rawCursor !== "" ? rawCursor : null;
+    return { projected, cursor, messageIds: seedMessageIdsOf(projected) };
+  }
+
+  async function consume(
+    entry: AttachedEntry,
+    body: ReadableStream<Uint8Array>,
+    member: TeamMember,
+    seed: SeedResult,
+  ): Promise<void> {
     const current = (): boolean =>
       currentOwner === entry.owner
       && entries.get(entry.sessionId) === entry
       && !entry.controller.signal.aborted;
+
+    const sendEvent = (event: StreamEvent): void => {
+      if (!current()) return;
+      for (const safe of projectRendererEvent(event, entry.projection)) {
+        if (!current()) return;
+        deps.send({
+          leader_session_id: entry.leaderSessionId,
+          session_id: entry.sessionId,
+          event: safe,
+        });
+      }
+    };
+
+    let live = false;
+    let buffered: StreamEvent[] = [];
+    let reconciling: Promise<void> | null = null;
+
+    const flush = (events: StreamEvent[], dropIds: Set<string> | null): void => {
+      for (const event of events) {
+        if (!current()) return;
+        if (dropIds !== null && dropIds.has(eventReplyIdOf(event))) continue;
+        sendEvent(event);
+      }
+    };
+
+    const reconcile = async (): Promise<void> => {
+      // 首个流事件证官方已订阅并进入 replay/live；此后重读 messages 对 checkpoint，
+      // 覆盖种子与开流之间完成并裁剪 replay log 的轮次
+      const latest = await readSeed(entry.controller.signal, member);
+      if (!current()) return;
+      if (latest === null) {
+        fail(entry);
+        return;
+      }
+      const advanced = latest.cursor !== seed.cursor;
+      let dropIds: Set<string> | null = null;
+      if (advanced) {
+        deps.send({
+          leader_session_id: entry.leaderSessionId,
+          session_id: entry.sessionId,
+          event: historyEventOf(latest.projected),
+        });
+        dropIds = latest.messageIds;
+      }
+      const pending = buffered;
+      buffered = [];
+      live = true;
+      flush(pending, dropIds);
+    };
+
+    const startReconcile = (): Promise<void> => {
+      const task = reconcile();
+      void task.catch(() => { fail(entry); });
+      return task;
+    };
+
     try {
       await parseEventStream(body, {
         onEvent: (event) => {
@@ -131,16 +277,13 @@ export function createAttachedSubscriptions(deps: {
             fail(entry);
             return;
           }
-          const normalized = normalizeStreamEvent(event);
-          if (normalized === null) return;
-          for (const safe of projectRendererEvent(normalized, entry.projection)) {
-            if (!current()) return;
-            deps.send({
-              leader_session_id: entry.leaderSessionId,
-              session_id: entry.sessionId,
-              event: safe,
-            });
+          if (live) {
+            sendEvent(event);
+            return;
           }
+          // 订阅确认与 checkpoint 对账完成前全部缓冲：保持种子先于实时事件
+          buffered.push(event);
+          if (reconciling === null) reconciling = startReconcile();
         },
       });
     } catch {
@@ -163,76 +306,46 @@ export function createAttachedSubscriptions(deps: {
       currentOwner === owner
       && entries.get(entry.sessionId) === entry
       && !entry.controller.signal.aborted;
-    // 先读官方持久化消息做种子：replay log 在 checkpoint 后裁剪，已结束轮只存在于消息里
-    let historyResponse: Response;
     try {
-      historyResponse = await deps.kernelFetch(
-        `/sessions/${encodeURIComponent(member.session_id)}/messages`
-          + `?agent_id=${encodeURIComponent(member.agent_id)}&limit=200`,
-        { signal: entry.controller.signal },
-      );
+      // 先读官方持久化消息做种子：replay log 在 checkpoint 后裁剪，已结束轮只存在于消息里
+      const initial = await readSeed(entry.controller.signal, member);
+      // 迟到响应：所属焦点代际已变更/已撤销则丢弃，不发种子、不建流
+      if (!current()) return;
+      if (initial === null) {
+        fail(entry);
+        return;
+      }
+      deps.send({
+        leader_session_id: entry.leaderSessionId,
+        session_id: entry.sessionId,
+        event: historyEventOf(initial.projected),
+      });
+      if (!current()) return;
+      // 与焦点订阅同思路：用种子返回的 event_cursor 作为 after 续订，避免重复/漏事件
+      const query = new URLSearchParams({ agent_id: member.agent_id });
+      if (initial.cursor !== null) query.set("after", initial.cursor);
+      let response: Response;
+      try {
+        response = await deps.kernelFetch(
+          `/sessions/${encodeURIComponent(member.session_id)}/stream?${query}`,
+          { signal: entry.controller.signal },
+        );
+      } catch {
+        fail(entry);
+        return;
+      }
+      // 迟到响应：所属焦点代际已变更/已撤销则丢弃，不建立订阅
+      if (!current()) return;
+      if (!response.ok || response.body === null) {
+        fail(entry);
+        return;
+      }
+      // 流长驻：后台消费，sync 只等连接建立、不等流结束
+      void consume(entry, response.body, member, initial).catch(() => fail(entry));
     } catch {
+      // 种子上报/通知异常同样收敛为该成员不可用并清理，不向 sync 抛出
       fail(entry);
-      return;
     }
-    // 迟到响应：所属焦点代际已变更/已撤销则丢弃，不发种子、不建流
-    if (!current()) return;
-    if (!historyResponse.ok) {
-      fail(entry);
-      return;
-    }
-    let historyRaw: unknown;
-    try {
-      const rawText = await historyResponse.text();
-      historyRaw = rawText === "" ? null : JSON.parse(rawText);
-    } catch {
-      fail(entry);
-      return;
-    }
-    if (!current()) return;
-    if (
-      typeof historyRaw !== "object" || historyRaw === null
-      || !Array.isArray((historyRaw as Record<string, unknown>).messages)
-    ) {
-      fail(entry);
-      return;
-    }
-    const projected = projectHistoryForRenderer(historyRaw);
-    const cursor = typeof projected.event_cursor === "string" && projected.event_cursor !== ""
-      ? projected.event_cursor
-      : null;
-    deps.send({
-      leader_session_id: entry.leaderSessionId,
-      session_id: entry.sessionId,
-      event: {
-        type: "CUSTOM:chat_subagent_history",
-        name: "chat_subagent_history",
-        messages: Array.isArray(projected.messages) ? projected.messages : [],
-        has_more: projected.has_more === true,
-      },
-    });
-    if (!current()) return;
-    // 与焦点订阅同思路：用种子返回的 event_cursor 作为 after 续订，避免重复/漏事件
-    const query = new URLSearchParams({ agent_id: member.agent_id });
-    if (cursor !== null) query.set("after", cursor);
-    let response: Response;
-    try {
-      response = await deps.kernelFetch(
-        `/sessions/${encodeURIComponent(member.session_id)}/stream?${query}`,
-        { signal: entry.controller.signal },
-      );
-    } catch {
-      fail(entry);
-      return;
-    }
-    // 迟到响应：所属焦点代际已变更/已撤销则丢弃，不建立订阅
-    if (!current()) return;
-    if (!response.ok || response.body === null) {
-      fail(entry);
-      return;
-    }
-    // 流长驻：后台消费，sync 只等连接建立、不等流结束
-    void consume(entry, response.body);
   }
 
   async function sync(

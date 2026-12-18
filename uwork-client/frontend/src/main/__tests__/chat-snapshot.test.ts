@@ -2,8 +2,13 @@
 // 红测核心：工具输入摘要为截断披露（原始 input 结构不过 IPC）、结果正文全文回传（零字节截断）；
 // 权限请求摘要维持脱敏；附件元数据不带 real_path。
 
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { projectHistoryForRenderer, projectSnapshotForRenderer } from "../chat-snapshot";
+
+function sha256(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
 
 const RAW_SNAPSHOT = {
   session_id: "sess-1",
@@ -411,5 +416,33 @@ describe("团队工具结构化投影（§8.18 复审阻断 1）", () => {
     const remove = blocks.find((block) => block.id === "t-del");
     expect(create).toMatchObject({ type: "tool", team_action: "create", state: "success" });
     expect(remove).toMatchObject({ type: "tool", team_action: "delete", state: "success" });
+  });
+});
+
+describe("畸形工具输入快照投影（复审收口）", () => {
+  it("工具摘要与权限摘要不含原文；request_digest 为 SHA-256(UTF-8 原文) 且不回落 raw 前缀", () => {
+    const raw = '{"file_path":"/tmp/secret.docx"';
+    const safe = projectSnapshotForRenderer({
+      ...RAW_SNAPSHOT,
+      messages: [{
+        id: "m-bad", role: "assistant",
+        content: [
+          { type: "tool_call", id: "t-bad", name: "Read", input: raw, state: "finished" },
+          { type: "tool_call", id: "t-perm", name: "Write", input: raw, state: "asking" },
+        ],
+      }],
+    });
+    const blocks = safe.messages?.[0]?.blocks ?? [];
+    const tool = blocks.find((block) => block.type === "tool");
+    expect(tool).toMatchObject({ summary: "读取文件（参数无法解析）" });
+    const permission = blocks.find((block) => block.type === "permission");
+    expect(permission).toMatchObject({
+      summary: "写入文件（参数已脱敏）",
+      request_digest: sha256(raw),
+      permission_request_id: sha256(`m-badt-perm${sha256(raw)}`),
+    });
+    const serialized = JSON.stringify(safe);
+    expect(serialized).not.toContain("secret.docx");
+    expect(serialized).not.toContain("raw:");
   });
 });

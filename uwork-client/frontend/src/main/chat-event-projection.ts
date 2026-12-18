@@ -29,13 +29,8 @@ function sha256Hex(text: string): string {
 }
 
 /** 权限请求摘要（设计 §10.3-4，与内核 request_digest_of 同规则）：
- * 合法 JSON 哈希原文；非法时前缀 ``raw:``，不重新序列化。 */
+ * 一律 SHA-256(UTF-8 原文) 十六进制，不重新序列化、不带原文或前缀。 */
 export function requestDigestOf(rawInput: string): string {
-  try {
-    JSON.parse(rawInput);
-  } catch {
-    return `raw:${rawInput}`;
-  }
   return sha256Hex(rawInput);
 }
 
@@ -146,7 +141,8 @@ export function summarizeToolInput(name: string, rawInput: string): string {
     const keys = Object.keys(record);
     return keys.length === 0 ? `${title}（无参数）` : `${title}（参数 ${keys.length} 项）`;
   } catch {
-    return `${title} · ${compactLine(rawInput)}`;
+    // 畸形参数不得回落原文：只保留工具标题与解析失败口径
+    return `${title}（参数无法解析）`;
   }
 }
 

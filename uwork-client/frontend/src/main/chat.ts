@@ -11,6 +11,7 @@ import { contentText, parseContentParts } from "../shared/chat-capabilities";
 import { projectRoundRead } from "./chat-monitor-projection";
 import { activeAccountId, supervisor } from "./auth";
 import { composeSidebar } from "./chat-sidebar";
+import { SessionReadStore } from "./session-read-store";
 import { SessionStatusChannel, terminalText } from "./session-status";
 import {
   createAttachBuffer,
@@ -170,23 +171,51 @@ export function registerChatIpc(
   },
 ): void {
   const kernelFetch = createKernelFetch(runtime);
-  let statusAccount: string | null = null;
+  const readStore = new SessionReadStore();
+  const ownedNotifications = new Set<Notification>();
+  interface StatusOwnership {
+    accountId: string;
+    epoch: number;
+    channel: SessionStatusChannel;
+  }
+  let statusOwner: StatusOwnership | null = null;
+  let statusEpoch = 0;
+  let statusTransition: Promise<void> = Promise.resolve();
+  let pendingStart: { accountId: string; epoch: number; promise: Promise<boolean> } | null = null;
+
+  function closeOwnedNotifications(): void {
+    for (const notification of [...ownedNotifications]) {
+      ownedNotifications.delete(notification);
+      try {
+        notification.close();
+      } catch {
+        // 平台不支持 close 时忽略：click 仍有归属校验兜底
+      }
+    }
+  }
 
   /** 后台完成告知：前台→应用内轻提示；失焦/最小化→系统通知（点击聚焦并打开）。 */
   function notifySession(notice: {
     session_id: string; agent_id: string; title: string;
     terminal: "completed" | "failed" | "interrupted" | "stopped" | "expired";
-  }): void {
+  }, stillOwned: () => boolean): void {
     const win = resolveWindow();
     if (win === null) return;
     const title = `${terminalText(notice.terminal)}：${notice.title || "未命名会话"}`;
     if (win.isFocused()) {
+      if (!stillOwned()) return;
       win.webContents.send("chat:session-notice", notice);
       return;
     }
     if (!Notification.isSupported()) return;
     const notification = new Notification({ title, body: "点击打开会话" });
+    ownedNotifications.add(notification);
+    const release = (): void => { ownedNotifications.delete(notification); };
+    notification.on("close", release);
     notification.on("click", () => {
+      release();
+      // 点击是将来事件：只有创建时的账号归属仍有效才打开旧任务
+      if (!stillOwned()) return;
       if (win.isDestroyed()) return;
       win.show();
       win.focus();
@@ -198,36 +227,156 @@ export function registerChatIpc(
     notification.show();
   }
 
-  const statusChannel = new SessionStatusChannel({
-    request: kernelFetch,
-    emit: (event) => resolveWindow()?.webContents.send("chat:session-status", event),
-    notify: notifySession,
-    activeSessionId: () => chatSubscriptionRegistry.activeSessionId(),
-  });
-
-  /** 账号切换：关闭旧账号长连接、以新账号重连（状态通道独立于焦点订阅）。 */
-  function syncStatusChannel(): void {
-    const account = runtime.activeAccountId();
-    if (account === null) {
-      if (statusAccount !== null) statusChannel.stop();
-      statusAccount = null;
-      return;
-    }
-    if (account === statusAccount) return;
-    statusChannel.start();
-    statusAccount = account;
+  function isCurrentOwner(epoch: number): boolean {
+    const owner = statusOwner;
+    return owner !== null && owner.epoch === epoch && runtime.activeAccountId() === owner.accountId;
   }
 
-  ipcMain.handle("chat:startSessionStatus", () => {
+  /** 立即作废旧归属：旧流停止、旧回调/通知/种子/裁剪即刻 no-op（异步解绑由 transition 串行完成）。 */
+  function invalidateStatusOwner(): number {
+    statusEpoch += 1;
+    const previous = statusOwner;
+    statusOwner = null;
+    previous?.channel.stop();
+    closeOwnedNotifications();
+    return statusEpoch;
+  }
+
+  function createStatusChannel(epoch: number, accountId: string): SessionStatusChannel {
+    return new SessionStatusChannel({
+      request: (path, init) => {
+        if (!isCurrentOwner(epoch)) return Promise.reject(new Error("状态通道归属已变更"));
+        return kernelFetch(path, init);
+      },
+      emit: (event) => {
+        if (!isCurrentOwner(epoch)) return;
+        if (event.type === "sessions_snapshot") readStore.seedFromSnapshot(accountId, event.sessions);
+        else if (event.type === "session_removed") readStore.remove(accountId, event.session_id);
+        resolveWindow()?.webContents.send("chat:session-status", event);
+      },
+      notify: (notice) => {
+        if (!isCurrentOwner(epoch)) return;
+        notifySession(notice, () => isCurrentOwner(epoch));
+      },
+      activeSessionId: () => chatSubscriptionRegistry.activeSessionId(),
+    });
+  }
+
+  /** 启动/切换账号归属：先同步停旧流并作废旧生命周期，再等待旧写落盘后绑定新账号 store 并启动新流。 */
+  function startStatusOwnership(accountId: string): Promise<boolean> {
+    if (statusOwner !== null && statusOwner.accountId === accountId && pendingStart === null) {
+      return Promise.resolve(isCurrentOwner(statusOwner.epoch));
+    }
+    if (pendingStart !== null && pendingStart.accountId === accountId
+      && pendingStart.epoch === statusEpoch) {
+      return pendingStart.promise;
+    }
+    const epoch = invalidateStatusOwner();
+    const promise = statusTransition.catch(() => undefined).then(async (): Promise<boolean> => {
+      if (epoch !== statusEpoch) return false;
+      await readStore.flush();
+      if (epoch !== statusEpoch) return false;
+      if (runtime.activeAccountId() !== accountId) return false;
+      readStore.bindAccount(accountId);
+      if (epoch !== statusEpoch) return false;
+      const channel = createStatusChannel(epoch, accountId);
+      statusOwner = { accountId, epoch, channel };
+      channel.start();
+      return isCurrentOwner(epoch);
+    });
+    statusTransition = promise.then(() => undefined, () => undefined);
+    const flight = { accountId, epoch, promise };
+    pendingStart = flight;
+    const release = (): void => {
+      if (pendingStart === flight) pendingStart = null;
+    };
+    void promise.then(release, release);
+    return promise;
+  }
+
+  /** 停止当前归属：作废旧流并等待落盘后清空已读内存；迟到旧账号 stop 在 handler 层 no-op。 */
+  function stopStatusOwnership(): Promise<void> {
+    invalidateStatusOwner();
+    pendingStart = null;
+    const epoch = statusEpoch;
+    const promise = statusTransition.catch(() => undefined).then(async () => {
+      if (epoch !== statusEpoch) return;
+      await readStore.flush();
+      if (epoch !== statusEpoch) return;
+      readStore.bindAccount(null);
+    });
+    statusTransition = promise.then(() => undefined, () => undefined);
+    return promise;
+  }
+
+  ipcMain.handle("chat:startSessionStatus", async (_e, scope: unknown) => {
     syncAccount();
-    syncStatusChannel();
-    return { ok: runtime.activeAccountId() !== null };
+    if (typeof scope !== "string" || scope === "" || runtime.activeAccountId() !== scope) {
+      return { ok: false };
+    }
+    const started = await startStatusOwnership(scope);
+    if (!started || runtime.activeAccountId() !== scope || statusOwner?.accountId !== scope) {
+      return { ok: false };
+    }
+    return { ok: true };
   });
 
-  ipcMain.handle("chat:stopSessionStatus", () => {
-    statusChannel.stop();
-    statusAccount = null;
+  ipcMain.handle("chat:stopSessionStatus", async (_e, scope: unknown) => {
+    syncAccount();
+    if (typeof scope !== "string" || scope === "") return { ok: false };
+    const ownerAccount = statusOwner?.accountId ?? pendingStart?.accountId ?? null;
+    if (ownerAccount !== null && ownerAccount !== scope) return { ok: false };
+    if (ownerAccount === null && runtime.activeAccountId() !== null
+      && runtime.activeAccountId() !== scope) {
+      return { ok: false };
+    }
+    await stopStatusOwnership();
     return { ok: true };
+  });
+
+  // 会话已读位置（§8.17.4/§11.17.9）：主进程按账号持久化，renderer 只读写当前账号作用域。
+  ipcMain.handle("chat:getSessionRead", async (_e, scope: unknown) => {
+    syncAccount();
+    if (typeof scope !== "string" || scope === "" || runtime.activeAccountId() !== scope) {
+      return { ok: false, read_positions: {} };
+    }
+    await statusTransition;
+    const owner = statusOwner;
+    if (runtime.activeAccountId() !== scope || owner === null || owner.accountId !== scope
+      || !isCurrentOwner(owner.epoch)) {
+      return { ok: false, read_positions: {} };
+    }
+    const epoch = owner.epoch;
+    // 种子/标记/裁剪均在同一提交链上：等待已入队提交完成后再返回，保证种子与首帧可见顺序
+    await readStore.flush();
+    if (!isCurrentOwner(epoch) || statusOwner?.epoch !== epoch) {
+      return { ok: false, read_positions: {} };
+    }
+    const positions = readStore.positions(scope);
+    if (positions === null) return { ok: false, read_positions: {} };
+    return { ok: true, read_positions: positions };
+  });
+
+  ipcMain.handle("chat:markSessionRead", async (
+    _e, scope: unknown, sessionId: unknown, replyId: unknown,
+  ) => {
+    syncAccount();
+    if (typeof scope !== "string" || scope === "" || runtime.activeAccountId() !== scope) {
+      return { ok: false };
+    }
+    if (typeof sessionId !== "string" || sessionId === "" || sessionId.length > 512
+      || typeof replyId !== "string" || replyId === "" || replyId.length > 512) {
+      return { ok: false };
+    }
+    await statusTransition;
+    const owner = statusOwner;
+    if (runtime.activeAccountId() !== scope || owner === null || owner.accountId !== scope) {
+      return { ok: false };
+    }
+    const epoch = owner.epoch;
+    const acked = await readStore.markRead(scope, sessionId, replyId);
+    if (!isCurrentOwner(epoch) || statusOwner?.epoch !== epoch) return { ok: false };
+    return { ok: acked };
   });
 
   // —— SSE 代际 relay（注册表见 chat-subscriptions；generation 即 stream_id）——

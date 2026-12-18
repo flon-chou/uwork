@@ -1746,6 +1746,19 @@ git commit -m "feat(chat): 右栏子 Agent 标签与来源标注回投"
 ### 泳道 D-sidebar（D5）
 
 - **D5 侧栏行尾状态与未查看持久化**：行尾槽在未悬停/未聚焦时对所有行（含当前打开会话）显示：发送中/运行中＝转圈，等待确认＝橙点，否则未查看时按 `last_terminal_state`（completed 绿点，其余终态红点），已查看不显示；悬停/聚焦让位「···」。原标题前未读点撤销。已读位置由主进程按账号持久化到账号目录文件（不改本地库结构），首次无文件时以当前位置为已读种子；会话移除时裁剪。状态以可访问名暴露，图标 `aria-hidden`。
+- **状态**：已实施（2026-12-18，工作树 `chat-d-sidebar`，未提交，待主控审核与用户视觉确认）。
+- **复审补丁（2026-12-18）**：
+  - 账号所有权边界：状态流与已读 store 共用同一账号归属（epoch＋account，主进程以自身当前活跃账号为身份权威）；`chat:startSessionStatus(account_id)` 切换时先同步停旧流并作废旧归属，再等待旧写落盘后绑定新账号 store 并启动新流；`chat:stopSessionStatus(account_id)` 仅停本账号归属；旧生命周期的事件、后台告知、种子、裁剪与 IPC 异步返回/写入均 no-op；`chat:getSessionRead(account_id)` / `chat:markSessionRead(account_id, …)` 带账号作用域且不自行切换绑定，旧账号迟到读写不作用新账号。
+  - 写入确认：`markRead` 等待唯一临时文件＋rename 实际落盘才返回 `true`，落盘失败不提交内存并返回 `false`（告警零正文）；`chat:markSessionRead` 的 `ok` 仅在落盘确认且仍属当前归属时为真；正常退出/重启重读保留（临时目录测试）。
+  - 提交边界（第二轮）：seed/mark/remove 共用同一按账号顺序提交链，任务执行时基于当前已提交表构造新表，落盘成功才提交内存，杜绝预捕获旧快照覆盖较新记录；`getSessionRead` 等待提交链后返回，保持首帧种子可见顺序；同位置 mark 短路仅基于已提交状态（种子失败后仍须实际写成功才确认）；回归覆盖标读 A＋删除 B 连续入队重启后 A 为新位、B 不复活，以及首次种子失败后同位置 mark 不假确认。
+  - 通知与 flight（第二轮）：系统通知 click 回调按创建时归属校验，归属失效时原生通知随归属关闭（不支持 close 仍由校验兜底），切账号后点击不打开旧任务；`pendingStart` 在 start flight 成功或放弃结束时即清理，不残留阻塞下一次正常挂载。
+  - 渲染层桥：去掉初始与快照重复读取，每个快照只读一次；服务端读表叠加本地已确认/当前打开已读，同账号迟到整表读取不回退；延迟读取期间打开会话/重取快照回归与账号切换迟到读取隔离；`start/stop/get/mark` 全部携带账号作用域。
+- **实测（2026-12-18）**：
+  - 定向：`pnpm exec vitest run src/main/__tests__/session-read-store.test.ts src/main/__tests__/chat-session-read.test.ts src/renderer/src/components/__tests__/SessionStatusBridge.test.tsx src/renderer/src/components/__tests__/SidebarLayout.test.tsx src/renderer/src/components/__tests__/SessionList.test.tsx` → 5 files / 66 tests passed。
+  - 全量：`pnpm exec vitest run --reporter=json --outputFile=../../tmp/d-sidebar-vitest.json` 退出 0；`numTotalTests=1379`、`numFailedTests=0`、`success=true`。
+  - 类型：`pnpm typecheck` 退出 0；`pnpm exec tsc --noEmit -p preview/tsconfig.json` 退出 0。
+  - 门禁：`make guardrails` 退出 0（七项全过）；`make paths-check` 退出 0（`tools/gen_runtime_paths.py` 增 `accounts/<account_key>/session-read.json` 后重新生成，`src/main/paths.ts` 增 `sessionReadFile`，内核生成物无差异）。
+  - 浏览器走查（`preview/vite.config.ts --port 5302`，isolatedContext 新页）：预览种子覆盖等待确认橙点、运行中（含当前打开会话 `sess-long`）转圈、未查看已完成绿点（`sess-gw`）、未查看失败红点（`sess-notice`）、已查看无标记（`sess-chain`）；明暗主题截图目检一致；悬停当前运行行时状态槽 `opacity→0`、菜单 `opacity→1`（键盘聚焦菜单同样可达，`tabIndex=0` 未禁用）；点击未查看已完成会话后 `markSessionRead` 落桩、圆点消失、可访问名回落纯标题；工作空间当前草稿行「···」与新建任务钮仍常显（复审仅动通道/持久化/桥，无视觉变化，未重做走查）。
 
 ---
 

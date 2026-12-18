@@ -79,7 +79,7 @@ describe("SessionList（Conversations）", () => {
     const spaceLabel = await screen.findByText("公文整理");
     expect(screen.queryByText("运行中")).toBeNull();
     expect(screen.queryByText("25分钟前")).toBeNull();
-    expect(screen.getByText("空间会话").closest("li")?.querySelector(".uw-session-status-running")).not.toBeNull();
+    expect(screen.getByText("空间会话").closest("li")?.querySelector(".uw-session-status-spinner")).not.toBeNull();
     expect(screen.getByText("按会话一").closest("li")?.querySelector(".uw-session-status")).toBeNull();
     // 「最近任务」会话标题与分组名同线：不渲染图标位；工作空间子会话与工作空间名同线：预留图标位
     const sessionRow = screen.getByText("按会话一").closest("li");

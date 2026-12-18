@@ -3,6 +3,7 @@ import { authStore } from "../src/renderer/src/authStore";
 import { normalizeStreamEvent } from "../src/shared/chat-events";
 import type { StreamEnvelope, StreamEvent } from "../src/shared/chat-events";
 import type { ChecklistItem } from "../src/shared/chat-checklist";
+import type { SessionNotice, SessionStatusEvent, SessionStatusItem } from "../src/shared/session-status";
 import type { SubscriptionView } from "../src/renderer/src/subscription";
 
 // 视觉走查桩桥：种子数据驱动真实页面渲染（dev 专用，不进产品构建）
@@ -680,6 +681,74 @@ const qaDelayed = (body: unknown) => qaState === "loading"
   ? new Promise((resolve) => setTimeout(() => resolve({ status: 200, body }), 1200))
   : qaResult(body);
 
+// —— 侧栏会话状态预览种子（D5 走查：不改变团队会话与执行清单种子本身）——
+type PreviewSidebarStatus = {
+  status: "idle" | "sending" | "running" | "awaiting_confirmation" | "failed";
+  phase: "idle" | "sending" | "running" | "failed";
+  waiting: boolean;
+  unread_position: string | null;
+  last_terminal_state: SessionStatusItem["last_terminal_state"];
+  status_revision: number;
+};
+const previewReadPositions: Record<string, string> = {
+  "sess-chain": "reply-chain-1",
+};
+const previewStatusOverlay: Record<string, PreviewSidebarStatus> = {
+  "sess-long": {
+    status: "running", phase: "running", waiting: false,
+    unread_position: null, last_terminal_state: null, status_revision: 2,
+  },
+  "sess-gw": {
+    status: "idle", phase: "idle", waiting: false,
+    unread_position: "reply-gw-1", last_terminal_state: "completed", status_revision: 3,
+  },
+  "sess-notice": {
+    status: "failed", phase: "failed", waiting: false,
+    unread_position: "reply-notice-1", last_terminal_state: "failed", status_revision: 4,
+  },
+  "sess-chain": {
+    status: "idle", phase: "idle", waiting: false,
+    unread_position: "reply-chain-1", last_terminal_state: "completed", status_revision: 5,
+  },
+};
+const previewStatusListeners = new Set<(event: SessionStatusEvent) => void>();
+const previewNoticeListeners = new Set<(notice: SessionNotice) => void>();
+
+function previewSidebarStatus(session: StubSession): PreviewSidebarStatus {
+  const overlay = previewStatusOverlay[session.id];
+  if (overlay !== undefined) return overlay;
+  if (session.status === "awaiting_confirmation") {
+    return {
+      status: "awaiting_confirmation", phase: "running", waiting: true,
+      unread_position: null, last_terminal_state: null, status_revision: 1,
+    };
+  }
+  if (session.status === "running") {
+    return {
+      status: "running", phase: "running", waiting: false,
+      unread_position: null, last_terminal_state: null, status_revision: 1,
+    };
+  }
+  return {
+    status: "idle", phase: "idle", waiting: false,
+    unread_position: null, last_terminal_state: null, status_revision: 1,
+  };
+}
+
+function previewSessionStatusItems(): SessionStatusItem[] {
+  return [...sessions.values()].map((session) => ({
+    session_id: session.id,
+    agent_id: session.agentId,
+    phase: previewSidebarStatus(session).phase,
+    waiting: previewSidebarStatus(session).waiting,
+    title: session.name,
+    updated_at: "2026-11-24T09:30:00Z",
+    unread_position: previewSidebarStatus(session).unread_position,
+    status_revision: previewSidebarStatus(session).status_revision,
+    last_terminal_state: previewSidebarStatus(session).last_terminal_state,
+  }));
+}
+
 const publicPlans: PublicPlanView[] = [
   {
     plan_id: "plan-personal-monthly", name: "个人月付", audience: "personal", status: "active",
@@ -1094,7 +1163,7 @@ const stub = {
         .filter((session) => session.id !== "sess-perm")
         .map((session) => ({
           session_id: session.id, agent_id: session.agentId, name: session.name,
-          updated_at: "2026-11-24T09:30:00Z", status: session.status === "running" ? "running" : "idle",
+          updated_at: "2026-11-24T09:30:00Z", ...previewSidebarStatus(session),
           model: session.modelId,
         }));
       const spaces = [{
@@ -1103,10 +1172,38 @@ const stub = {
           .filter((session) => session.id === "sess-perm")
           .map((session) => ({
             session_id: session.id, agent_id: session.agentId, name: session.name,
-            updated_at: "2026-11-24T09:10:00Z", status: session.status, model: session.modelId,
+            updated_at: "2026-11-24T09:10:00Z", ...previewSidebarStatus(session), model: session.modelId,
           })),
       }];
       return Promise.resolve({ status: 200, by_session: bySession, spaces });
+    },
+    /** 会话状态通道桩（D5 走查）：订阅后立即下发一次全量快照。 */
+    startSessionStatus: (_accountId: string) => {
+      setTimeout(() => {
+        const event: SessionStatusEvent = {
+          type: "sessions_snapshot",
+          sessions: previewSessionStatusItems(),
+        };
+        previewStatusListeners.forEach((listener) => listener(event));
+      }, 0);
+      return Promise.resolve({ ok: true });
+    },
+    stopSessionStatus: (_accountId: string) => Promise.resolve({ ok: true }),
+    onSessionStatus: (listener: (event: SessionStatusEvent) => void) => {
+      previewStatusListeners.add(listener);
+      return () => previewStatusListeners.delete(listener);
+    },
+    onSessionNotice: (listener: (notice: SessionNotice) => void) => {
+      previewNoticeListeners.add(listener);
+      return () => previewNoticeListeners.delete(listener);
+    },
+    onSessionOpen: () => () => {},
+    getSessionRead: (_accountId: string) => Promise.resolve({
+      ok: true, read_positions: { ...previewReadPositions },
+    }),
+    markSessionRead: (_accountId: string, sessionId: string, replyId: string) => {
+      previewReadPositions[sessionId] = replyId;
+      return Promise.resolve({ ok: true });
     },
     /** 安全事件订阅：注册 listener 返回退订函数（信封＝StreamEnvelope）。 */
     onStream: (listener: StreamListener) => {

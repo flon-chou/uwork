@@ -30,10 +30,13 @@ const view = {
 };
 
 /** entry 为路由项：字符串或带草稿 state 的对象（新会话草稿经 router state 携带 spaceId） */
-function renderTree(entry: string | { pathname: string; state: unknown } = "/") {
+function renderTree(
+  entry: string | { pathname: string; state: unknown } = "/",
+  viewOverride: typeof view = view,
+) {
   vi.stubGlobal("uwork", {
     chat: {
-      listSessions: vi.fn().mockResolvedValue(view),
+      listSessions: vi.fn().mockResolvedValue(viewOverride),
       interrupt: vi.fn().mockResolvedValue({ status: 200, body: {} }),
     },
     workspace: {},
@@ -158,23 +161,83 @@ describe("SidebarLayout 分组折叠（箭头后置、默认隐藏）", () => {
   });
 });
 
-describe("SidebarLayout 会话行（行尾槽位互斥、图标位）", () => {
-  it("状态点与「···」同位，悬停/聚焦/选中时让位", async () => {
+describe("SidebarLayout 会话行（行尾状态槽、图标位）", () => {
+  it("状态槽与「···」同位互斥：所有会话行静止显示状态槽，悬停/聚焦让位；当前行不再常驻菜单钮", async () => {
     renderTree();
-    const running = (await screen.findByRole("button", { name: "运行中任务" })).closest("li")!;
+    const running = (await screen.findByRole("button", { name: "运行中任务，运行中" })).closest("li")!;
     const idle = screen.getByRole("button", { name: "空闲任务" }).closest("li")!;
-    expect(running.querySelector(".uw-row-affordance .uw-session-status-running")).not.toBeNull();
+    expect(running.querySelector(".uw-row-affordance .uw-session-status-spinner")).not.toBeNull();
     expect(idle.querySelector(".uw-row-affordance")).not.toBeNull();
     expect(idle.querySelector(".uw-row-affordance .uw-session-status")).toBeNull();
     const css = shellCss();
     expect(css).toMatch(/\.uw-tree \.uw-row-affordance,\s*\.uw-tree \.uw-row-menu\s*\{[^}]*right:\s*var\(--uw-sidebar-row-inline\)/s);
-    expect(css).toMatch(/\.uw-tree \.ant-conversations-item-active \.uw-row-affordance\s*\{[^}]*opacity:\s*0/s);
-    expect(css).toMatch(/\.ant-conversations-item-active \.uw-row-menu\s*\{[^}]*opacity:\s*1/s);
+    // 悬停/聚焦让位「···」；选中态不再隐藏状态槽（含当前打开会话）
+    expect(css).toMatch(/\.uw-tree \.ant-conversations-item:hover \.uw-row-affordance[^}]*opacity:\s*0/s);
+    expect(css).toMatch(/\.uw-tree \.ant-conversations-item:focus-within \.uw-row-affordance[^}]*opacity:\s*0/s);
+    expect(css).not.toMatch(/\.uw-tree \.ant-conversations-item-active \.uw-row-affordance\s*\{[^}]*opacity:\s*0/s);
+    expect(css).toMatch(/\.uw-tree \.ant-conversations-item:hover \.uw-row-menu[^}]*opacity:\s*1/s);
+    expect(css).toMatch(/\.uw-tree \.ant-conversations-item:focus-within \.uw-row-menu[^}]*opacity:\s*1/s);
+    // 工作空间行（当前草稿空间）仍常显菜单与新建任务钮；会话行选中不再常显菜单
+    expect(css).toMatch(/\.uw-tree \.uw-workspace-row\.ant-conversations-item-active \.uw-row-menu\s*\{[^}]*opacity:\s*1/s);
+    expect(css).not.toMatch(/\.uw-tree \.ant-conversations-item-active \.uw-row-menu\s*\{/s);
+    expect(css).toMatch(/\.uw-tree \.ant-conversations-item-active \.uw-space-new\s*\{[^}]*opacity:\s*1/s);
+  });
+
+  it("状态槽按优先级渲染转圈/橙点/绿点/红点，已查看不显示；图形 aria-hidden、可访问名暴露状态", async () => {
+    const statusView = {
+      status: 200,
+      by_session: [
+        {
+          session_id: "s-run", agent_id: "a1", name: "运行任务",
+          updated_at: "2026-11-24T07:05:00Z", status: "running", model: "model-a",
+        },
+        {
+          session_id: "s-done", agent_id: "a1", name: "完成任务",
+          updated_at: "2026-11-24T07:05:00Z", status: "idle", model: "model-a",
+          unread: true, last_terminal_state: "completed",
+        },
+        {
+          session_id: "s-fail", agent_id: "a1", name: "失败任务",
+          updated_at: "2026-11-24T07:05:00Z", status: "failed", model: "model-a",
+          unread: true, last_terminal_state: "failed",
+        },
+        {
+          session_id: "s-read", agent_id: "a1", name: "已读任务",
+          updated_at: "2026-11-24T07:05:00Z", status: "idle", model: "model-a",
+          unread: false, last_terminal_state: "completed",
+        },
+      ],
+      spaces: [{
+        space_id: "sp1", name: "公文整理", icon: "doc", color: "seal", sessions: [{
+          session_id: "s-wait", agent_id: "a1", name: "等待工具确认",
+          updated_at: "2026-11-24T07:07:00Z", status: "awaiting_confirmation", model: "model-a",
+          unread: false,
+        }],
+      }],
+    };
+    renderTree("/", statusView);
+    const run = (await screen.findByRole("button", { name: "运行任务，运行中" })).closest("li")!;
+    expect(run.querySelector(".uw-row-affordance .uw-session-status-spinner")?.getAttribute("aria-hidden")).toBe("true");
+    const wait = screen.getByRole("button", { name: "等待工具确认，等待确认" }).closest("li")!;
+    expect(wait.querySelector(".uw-row-affordance .uw-session-status-waiting")?.getAttribute("aria-hidden")).toBe("true");
+    const done = screen.getByRole("button", { name: "完成任务，有新结果：已完成" }).closest("li")!;
+    expect(done.querySelector(".uw-row-affordance .uw-session-status-completed")).not.toBeNull();
+    const fail = screen.getByRole("button", { name: "失败任务，有新结果：失败或中断" }).closest("li")!;
+    expect(fail.querySelector(".uw-row-affordance .uw-session-status-failed")).not.toBeNull();
+    const read = screen.getByRole("button", { name: "已读任务" }).closest("li")!;
+    expect(read.querySelector(".uw-row-affordance .uw-session-status")).toBeNull();
+    expect(document.querySelector(".uw-session-unread")).toBeNull();
+    const css = shellCss();
+    expect(css).not.toMatch(/\.uw-session-unread\s*\{/);
+    expect(css).toMatch(/\.uw-session-status-completed\s*\{[^}]*background:\s*var\(--uw-status-success-icon\)/s);
+    expect(css).toMatch(/\.uw-session-status-spinner\s*\{[^}]*color:\s*var\(--uw-status-info-icon\)/s);
+    expect(css).toMatch(/\.uw-session-status-spinner\s*\{[^}]*font-size:\s*var\(--uw-text-xs\)/s);
+    expect(css).not.toMatch(/font-size:\s*[0-9]+px/);
   });
 
   it("「最近任务」会话不留图标位与分组名同线；工作空间子会话留图标位与工作空间名同线", async () => {
     renderTree();
-    const recent = (await screen.findByRole("button", { name: "运行中任务" })).closest("li")!;
+    const recent = (await screen.findByRole("button", { name: "运行中任务，运行中" })).closest("li")!;
     const child = screen.getByText("等待工具确认").closest("li")!;
     expect(recent.querySelector(".ant-conversations-icon")).toBeNull();
     expect(child.querySelector(".ant-conversations-icon .uw-row-icon-slot")).not.toBeNull();

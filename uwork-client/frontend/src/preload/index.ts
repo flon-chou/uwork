@@ -351,9 +351,15 @@ const api = {
       ipcRenderer.on("chat:subagent-event", handler);
       return () => ipcRenderer.removeListener("chat:subagent-event", handler);
     },
-    /** 会话状态通道（§11.17.9）：起停由 renderer 按账号驱动，订阅与重连全在主进程。 */
-    startSessionStatus: () => ipcRenderer.invoke("chat:startSessionStatus"),
-    stopSessionStatus: () => ipcRenderer.invoke("chat:stopSessionStatus"),
+    /** 会话状态通道（§11.17.9）：起停由 renderer 按账号作用域驱动，订阅与重连全在主进程。 */
+    startSessionStatus: (accountId: string) =>
+      ipcRenderer.invoke("chat:startSessionStatus", accountId),
+    stopSessionStatus: (accountId: string) =>
+      ipcRenderer.invoke("chat:stopSessionStatus", accountId),
+    /** 会话已读位置（§11.17.9）：主进程按账号持久化，只读写当前账号作用域。 */
+    getSessionRead: (accountId: string) => ipcRenderer.invoke("chat:getSessionRead", accountId),
+    markSessionRead: (accountId: string, sessionId: string, replyId: string) =>
+      ipcRenderer.invoke("chat:markSessionRead", accountId, sessionId, replyId),
     onSessionStatus: (listener: (event: SessionStatusEvent) => void) => {
       const handler = (_e: Electron.IpcRendererEvent, event: SessionStatusEvent) => listener(event);
       ipcRenderer.on("chat:session-status", handler);

@@ -29,6 +29,7 @@ SPEC = [
     "accounts/<account_key>/",
     "accounts/<account_key>/engine.db",
     "accounts/<account_key>/platform.db",
+    "accounts/<account_key>/session-read.json",
     "accounts/<account_key>/capabilities/",
     "accounts/<account_key>/capabilities/skills/<capability_id>/",
     "accounts/<account_key>/capabilities/connectors/",
@@ -136,6 +137,10 @@ export function accountDir(accountId: string): string {
     throw new Error(`非法账号键（须 ^[a-z2-7]{12}$）：${accountId}`);
   }
   return path.join(accountsRoot(), accountId);
+}
+
+export function sessionReadFile(accountId: string): string {
+  return path.join(accountDir(accountId), "session-read.json");
 }
 
 export function capabilitiesDir(kind: string): string {

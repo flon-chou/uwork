@@ -144,6 +144,8 @@ const uworkStub: Window["uwork"] = {
     onSubagentEvent: () => () => {},
     startSessionStatus: () => Promise.resolve({ ok: true }),
     stopSessionStatus: () => Promise.resolve({ ok: true }),
+    getSessionRead: () => Promise.resolve({ ok: true, read_positions: {} }),
+    markSessionRead: () => Promise.resolve({ ok: true }),
     onSessionStatus: () => () => {},
     onSessionNotice: () => () => {},
     onSessionOpen: () => () => {},

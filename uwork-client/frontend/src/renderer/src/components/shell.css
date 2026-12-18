@@ -413,13 +413,6 @@
   background: transparent;
   color: var(--uw-status-info-icon);
 }
-.uw-session-status-sending {
-  background: transparent;
-  border: 1px solid var(--uw-status-info-icon);
-}
-.uw-session-status-running {
-  background: var(--uw-status-info-icon);
-}
 .uw-session-status-waiting {
   background: var(--uw-status-warning-icon);
   border: 1px solid var(--uw-status-warning-text);

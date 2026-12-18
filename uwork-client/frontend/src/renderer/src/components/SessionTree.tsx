@@ -1,4 +1,4 @@
-import { EllipsisOutlined, LoadingOutlined, PlusOutlined } from "@ant-design/icons";
+import { EllipsisOutlined, PlusOutlined } from "@ant-design/icons";
 import { Conversations } from "@ant-design/x";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Drawer, Input, Modal, Typography, message } from "antd";
@@ -14,6 +14,7 @@ import { useAuthStore } from "../authStore";
 import { useSidebarSessions } from "../queries/identity";
 import { RenameSessionModal } from "./RenameSessionModal";
 import { SessionDetails } from "./SessionDetails";
+import { SessionStatusMarker } from "./SessionStatusMarker";
 import { rowStatusMarker } from "./sessionStatus";
 import { IconChevronDown, IconChevronRight } from "./ui/ChevronIcon";
 import { IconNewTask } from "./ui/NewTaskIcon";
@@ -47,25 +48,10 @@ function sessionAccessibleName(session: SidebarSessionView): string {
   return name;
 }
 
-function statusMarkerOf(session: SidebarSessionView): ReactNode {
+function rowMarkerOf(session: SidebarSessionView): ReactNode {
   const marker = rowStatusMarker(session);
-  if (marker === "spinner") {
-    return (
-      <span className="uw-session-status uw-session-status-spinner" aria-hidden="true">
-        <LoadingOutlined spin aria-hidden="true" />
-      </span>
-    );
-  }
-  if (marker === "waiting") {
-    return <span className="uw-session-status uw-session-status-waiting" aria-hidden="true" />;
-  }
-  if (marker === "completed") {
-    return <span className="uw-session-status uw-session-status-completed" aria-hidden="true" />;
-  }
-  if (marker === "failed") {
-    return <span className="uw-session-status uw-session-status-failed" aria-hidden="true" />;
-  }
-  return null;
+  if (marker === null) return null;
+  return <SessionStatusMarker marker={marker} />;
 }
 
 function allSessions(view: SidebarView): SidebarSessionView[] {
@@ -245,7 +231,7 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
         </button>
         {/* 行尾槽位承载状态：与「···」菜单钮同位互斥（显隐规则见 shell.css） */}
         <span className="uw-row-affordance" aria-hidden="true">
-          {statusMarkerOf(session)}
+          {rowMarkerOf(session)}
         </span>
       </span>
     ),

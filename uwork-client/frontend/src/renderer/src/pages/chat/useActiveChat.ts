@@ -547,9 +547,10 @@ export function useActiveChat(): UseActiveChatApi {
       void chatFace().getDispatch(cmid).then((result) => {
         if (sendStageCmidRef.current !== cmid) return;
         const body = (result.body ?? {}) as Record<string, unknown>;
+        const code = typeof body.error_code === "string" ? body.error_code : "";
         if (result.status === 200 && body.status === "failed"
-            && body.error_code === "CHAT_DISPATCH_ORPHANED") {
-          markDispatchFailed(cmid, "CHAT_DISPATCH_ORPHANED");
+            && (code === "CHAT_DISPATCH_ORPHANED" || code === "CHAT_DISPATCH_SETUP_FAILED")) {
+          markDispatchFailed(cmid, code);
           clearSendStage();
         }
       }).catch(() => {});

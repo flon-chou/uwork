@@ -12,7 +12,8 @@ import type { ReactNode } from "react";
 import type { SidebarSessionView } from "../api";
 import { DEFAULT_SPACE_LABEL, sessionStatusLabel } from "../copy/labels";
 import { formatDateTime, relativeTime } from "../format/datetime";
-import { sessionStatusDotClass } from "./sessionStatus";
+import { SessionStatusMarker } from "./SessionStatusMarker";
+import { statusMarkerOf } from "./sessionStatus";
 
 export interface SessionDetailsProps {
   session: SidebarSessionView;
@@ -35,7 +36,7 @@ export function SessionDetails({ session, spaceName, children }: SessionDetailsP
       </div>
       <div className="uw-session-card-body">
         <span className="uw-session-card-row">
-          <span className={sessionStatusDotClass(session.status)} aria-hidden="true" />
+          <SessionStatusMarker marker={statusMarkerOf(session.status)} />
           {sessionStatusLabel(session.status)}
         </span>
         <span className="uw-session-card-row">

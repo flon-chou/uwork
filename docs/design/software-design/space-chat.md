@@ -345,7 +345,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 **首次错名取证约束**：先核调用前实际提示、已加载技能及嵌套内容、Toolkit schemas、网关出入请求名；未闭合证据前不把来源定为模型自造，不添加错名禁词提示补丁。若证据定位到某一源头，只修该源头；官方工具定义保持唯一。
 
-**错误码登记（聊天域，本节唯一登记，2026-11-29 聊天窗口重设计裁定；2026-12-07 会话运行时整改更新，同日裁定 13 修订命名机制——内核不再生成标题，命名失败码删除）**：`CHAT_DISPATCH_CONFLICT`（同 client_message_id 但载荷摘要与既有行不一致；发送幂等冲突）、`CHAT_RESULT_UNKNOWN`（发送/编辑结果或答案送达无法确认——超时或无官方回执；发送/编辑显式 reconcile、answer 先读官方结果核对，不自动重发；计划所称「调度超时」落到本码，不另设同义码）、`CONNECTOR_DEGRADED`（本轮部分连接器不可用——超时/失败/未授权；轮次继续并在会话内弱提示列出连接器与原因，不算失败轮；2026-12-07 会话运行时整改登记）、`CHAT_DISPATCH_ORPHANED`（受理记录所属轮次已失活——判定条件见 §8.17.7；读取路径置派发 `failed` 并给重试/编辑后重发入口；2026-12-07 会话运行时整改登记）、`CHAT_SESSION_TITLE_INVALID`（手动改名不合法——空或超过 1–50 字符；计数单位按 UAX #29 字素簇；422，弹窗内就地提示；2026-12-07 会话运行时整改登记）、`CHAT_EDIT_CONFLICT`（编辑目标不存在且无法按 target_created_at 定位，或官方 running/存在未收尾轮/在途 dispatch/官方待发送队列非空/专家团等外部托管会话不允许编辑，或编辑锁内读取 history；官方停驻态但无本地未收尾轮属失败轮残留，放行并随状态重建自愈——2026-12-06 修复登记）、`CHAT_PERMISSION_CONFLICT`（resume 权限域拒绝——`decisions ⊄ 官方 ASKING 集合`（多余 id）或逐条 request digest 不符；子集合法、未提交 ASKING 留待再挂起，2026-12-06 收窄登记）、`CHAT_ADMISSION_UNKNOWN`（云端轮准入因网络/5xx 不可达无法确认——决定不下发、不占容量、不重发，待重查后重试；401 凭证失效另归 CHAT_CREDENTIAL_INVALID，2026-12-06 收窄登记）、`CHAT_CREDENTIAL_INVALID`（云端轮读 401 凭证失效——resume/answer 认证域，renderer 提示重新登录，2026-12-06 新增登记）、`CHAT_ROUND_TERMINAL`（云端轮已终态不可再获取执行容量——resume/answer 生命周期域，renderer 收口该轮；替代废弃的 CHAT_ADMISSION_WAIT，2026-12-06 新增登记）、`CHAT_ADMISSION_WAIT`（**废弃**，2026-12-06：原登记「容量不足」语义实由 `waiting_admission` 体态表达，原实现误用于云端终态、终态语义并入 CHAT_ROUND_TERMINAL；不再产出）、`CHAT_PERMISSION_MODE_INVALID`（`PATCH /v1/chat/{session_id}/permission-mode` 载荷缺 `permission_mode` 字符串或值域外——422；2026-12-01 整改轮补登记）、`CHAT_PERMISSION_MODE_CONFLICT`（官方会话运行中切换权限档 409 透传——「轮次结束后可切换」；2026-12-01 整改轮补登记）、`CHAT_PERMISSION_MODE_FAILED`（官方权限档切换调用失败——502；2026-12-01 整改轮补登记）、`SPACE_DELETE_BLOCKED`（在途会话、dispatching/unknown 编辑重发或未结清计费拒绝删除且零改动）、`SPACE_DELETE_FORBIDDEN`（组织空间只归档、拒绝永久删除——409，detail.reason=organization，语义独立于 `SPACE_DELETE_BLOCKED` 的阻塞三态；2026-12-01 修复轮补登记，本节为唯一权威登记）、`SPACE_DELETE_CONFIRM_REQUIRED`（空间删除请求体未携带 `{confirm:true}`——422）、`MANAGED_SESSION_DELETE_FORBIDDEN`（专家团/标准作业流程/消息渠道外部托管会话拒绝删除——官方删除会级联成员会话、超出产品清理范围；409，detail.reason=managed，语义独立于 `SPACE_DELETE_BLOCKED` 的 in_flight/editing/settling 三态；2026-12-01 Task 17 复审补登记）、`ATTACHMENT_STALE`（文件不存在或文件身份与登记不符）、`ATTACHMENT_DENIED`（路径策略硬拒绝，含 `.pem`，任何确认不可覆盖）、`ATTACHMENT_LIMIT`（同 owner 活跃附件引用超 50 项）、`ATTACHMENT_GRANT_REPLAY`（同 nonce_hash 重复消费授权）、`ATTACHMENT_GRANT_TARGET_MISMATCH`（preview_network 授权消费时目标 URL 与签发不一致）、`ATTACHMENT_NETWORK_DENIED`（preview_network 目标非 http/https、命中 loopback/私网/link-local 或重定向逐跳校验未通过）、`ATTACHMENT_EDIT_CONFLICT`（编辑写回时 `base_identity` 与当前 file_identity 不符——文件已被外部改动，拒绝覆盖、不静默写回；409；2026-12-04 附件整改登记）。
+**错误码登记（聊天域，本节唯一登记，2026-11-29 聊天窗口重设计裁定；2026-12-07 会话运行时整改更新，同日裁定 13 修订命名机制——内核不再生成标题，命名失败码删除）**：`CHAT_DISPATCH_CONFLICT`（同 client_message_id 但载荷摘要与既有行不一致；发送幂等冲突）、`CHAT_RESULT_UNKNOWN`（发送/编辑结果或答案送达无法确认——超时或无官方回执；发送/编辑显式 reconcile、answer 先读官方结果核对，不自动重发；计划所称「调度超时」落到本码，不另设同义码）、`CONNECTOR_DEGRADED`（本轮部分连接器不可用——超时/失败/未授权；轮次继续并在会话内弱提示列出连接器与原因，不算失败轮；2026-12-07 会话运行时整改登记）、`CHAT_DISPATCH_ORPHANED`（受理记录所属轮次已失活——判定条件见 §8.17.7；对账与读取路径置派发 `failed` 并给重试/编辑后重发入口；2026-12-07 会话运行时整改登记）、`CHAT_DISPATCH_SETUP_FAILED`（装配阶段失败——官方已写该派发的失败终态轮但内核未开轮；判定条件见 §8.17.7；对账补记本地终态事实并置派发 `failed`，气泡内给重试/编辑后重发入口；2026-12-18 登记）、`CHAT_SESSION_TITLE_INVALID`（手动改名不合法——空或超过 1–50 字符；计数单位按 UAX #29 字素簇；422，弹窗内就地提示；2026-12-07 会话运行时整改登记）、`CHAT_EDIT_CONFLICT`（编辑目标不存在且无法按 target_created_at 定位，或官方 running/存在未收尾轮/在途 dispatch/官方待发送队列非空/专家团等外部托管会话不允许编辑，或编辑锁内读取 history；官方停驻态但无本地未收尾轮属失败轮残留，放行并随状态重建自愈——2026-12-06 修复登记）、`CHAT_PERMISSION_CONFLICT`（resume 权限域拒绝——`decisions ⊄ 官方 ASKING 集合`（多余 id）或逐条 request digest 不符；子集合法、未提交 ASKING 留待再挂起，2026-12-06 收窄登记）、`CHAT_ADMISSION_UNKNOWN`（云端轮准入因网络/5xx 不可达无法确认——决定不下发、不占容量、不重发，待重查后重试；401 凭证失效另归 CHAT_CREDENTIAL_INVALID，2026-12-06 收窄登记）、`CHAT_CREDENTIAL_INVALID`（云端轮读 401 凭证失效——resume/answer 认证域，renderer 提示重新登录，2026-12-06 新增登记）、`CHAT_ROUND_TERMINAL`（云端轮已终态不可再获取执行容量——resume/answer 生命周期域，renderer 收口该轮；替代废弃的 CHAT_ADMISSION_WAIT，2026-12-06 新增登记）、`CHAT_ADMISSION_WAIT`（**废弃**，2026-12-06：原登记「容量不足」语义实由 `waiting_admission` 体态表达，原实现误用于云端终态、终态语义并入 CHAT_ROUND_TERMINAL；不再产出）、`CHAT_PERMISSION_MODE_INVALID`（`PATCH /v1/chat/{session_id}/permission-mode` 载荷缺 `permission_mode` 字符串或值域外——422；2026-12-01 整改轮补登记）、`CHAT_PERMISSION_MODE_CONFLICT`（官方会话运行中切换权限档 409 透传——「轮次结束后可切换」；2026-12-01 整改轮补登记）、`CHAT_PERMISSION_MODE_FAILED`（官方权限档切换调用失败——502；2026-12-01 整改轮补登记）、`SPACE_DELETE_BLOCKED`（在途会话、dispatching/unknown 编辑重发或未结清计费拒绝删除且零改动）、`SPACE_DELETE_FORBIDDEN`（组织空间只归档、拒绝永久删除——409，detail.reason=organization，语义独立于 `SPACE_DELETE_BLOCKED` 的阻塞三态；2026-12-01 修复轮补登记，本节为唯一权威登记）、`SPACE_DELETE_CONFIRM_REQUIRED`（空间删除请求体未携带 `{confirm:true}`——422）、`MANAGED_SESSION_DELETE_FORBIDDEN`（专家团/标准作业流程/消息渠道外部托管会话拒绝删除——官方删除会级联成员会话、超出产品清理范围；409，detail.reason=managed，语义独立于 `SPACE_DELETE_BLOCKED` 的 in_flight/editing/settling 三态；2026-12-01 Task 17 复审补登记）、`ATTACHMENT_STALE`（文件不存在或文件身份与登记不符）、`ATTACHMENT_DENIED`（路径策略硬拒绝，含 `.pem`，任何确认不可覆盖）、`ATTACHMENT_LIMIT`（同 owner 活跃附件引用超 50 项）、`ATTACHMENT_GRANT_REPLAY`（同 nonce_hash 重复消费授权）、`ATTACHMENT_GRANT_TARGET_MISMATCH`（preview_network 授权消费时目标 URL 与签发不一致）、`ATTACHMENT_NETWORK_DENIED`（preview_network 目标非 http/https、命中 loopback/私网/link-local 或重定向逐跳校验未通过）、`ATTACHMENT_EDIT_CONFLICT`（编辑写回时 `base_identity` 与当前 file_identity 不符——文件已被外部改动，拒绝覆盖、不静默写回；409；2026-12-04 附件整改登记）。
 
 ## 8.15 任务与工作空间永久删除（2026-11-29 聊天窗口重设计裁定回写）
 
@@ -478,8 +478,9 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 - **状态判定**（与聊天页共用同一映射函数，输入相同事实）：
   - 存在非终态 `business_pending_reply`：`run_state ∈ {running,resumed,waiting_admission}` → `running`；官方停驻态（`awaiting_permission`/`awaiting_external_result`）且确有本地未收尾轮，或尾部 AskUser 待答 → `running && waiting=true`；其余 `running && waiting=false`。
   - 无进行中轮，但存在 `accepted` 且尚未关联轮次的派发，或已关联轮次但尚无 `REPLY_START` → `sending`。
-  - 无进行中轮与在途受理，且最近一次结果失败——最近终态轮 `finished_reason=error`/`run_state=admission_rejected`，或最近派发 `status=failed` 且晚于最近终态轮 → `failed`。
+  - 无进行中轮与在途受理，且最近一次结果失败——最近终态轮 `finished_reason=error`/`run_state=admission_rejected`，或最近派发 `status=failed` 且晚于最近终态轮 → `failed`（失活受理按 §8.17.7 收敛后同样落此支）。
   - 其余 → `idle`。
+- **失活受理先行对账**：投影前先按 §8.17.7 对账失活受理（无痕失活置派发 `failed`；装配失败补记本地终态事实并置派发 `failed`），使「最近一次结果」与聊天页同源；未对账的 `accepted` 悬挂不得长期占用 `sending`。
   - 官方 `is_running` 不作为判定输入（锁内命名假阳性）；官方 `status` 只用于停驻态确认，且必须与本地未收尾轮交叉校验。
 - **与聊天页生命周期映射**：同一组事实同时产出聊天页 lifecycle 与侧栏五态，禁止两套独立判定：
 
@@ -492,7 +493,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
   | 终态打断 | `interrupted` | `idle` | false |
   | 积分/额度停止 | `stopped` | `idle` | false |
   | 终态失败 | `error` / `admission_rejected` | `failed` | false |
-- **内核内部投影节奏（实现口径）**：内核按 1s 周期重算本地事实（`business_pending_reply`＋`business_chat_dispatch`＋官方会话 status/name），与上次投影 diff，仅变化时广播增量；推送延迟约 ≤1s，远低于「发送后 5 秒可见状态」验收阈值。该周期是服务端实现细节：客户端（主进程、渲染层、任务列表）零轮询，状态感知仍由长驻推送驱动。实现见 `session/status_stream.py`（`interval=1.0`），节奏常量以代码为准。
+- **内核内部投影节奏（实现口径）**：内核按 1s 周期重算本地事实（`business_pending_reply`＋`business_chat_dispatch`＋官方会话 status/name），与上次投影 diff，仅变化时广播增量；投影前先做失活受理对账（§8.17.7，对账按 5 秒节流）；推送延迟约 ≤1s，远低于「发送后 5 秒可见状态」验收阈值。该周期是服务端实现细节：客户端（主进程、渲染层、任务列表）零轮询，状态感知仍由长驻推送驱动。实现见 `session/status_stream.py`（`interval=1.0`），节奏常量以代码为准。
 - **与焦点订阅的边界**：状态通道长驻、账号级、不随焦点切换；焦点订阅按会话、随焦点切换，承载消息与在途输出。两者所有权、代际、重连与回收各自独立，不共用 `stream_id`、定时器或 teardown；状态通道不承载消息正文，焦点订阅不更新侧栏状态。任务列表状态由该通道推送驱动，不轮询。
 
 ### 8.17.5 会话命名
@@ -547,15 +548,14 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | 等待确认 | 存在非终态轮，且官方停驻态为 `awaiting_permission`/`awaiting_external_result` 并确有本地未收尾轮，或尾部 AskUser 待答 |
 | 失败 | 无进行中轮与在途受理；按时间取最近一次结果——最近终态轮 `finished_reason=error`/`run_state=admission_rejected`，或最近派发 `status=failed` 且晚于最近终态轮 |
 
-**孤儿受理**（读取路径显式失败，`CHAT_DISPATCH_ORPHANED`）：
+**失活受理对账**（派发受理后内核等不到本地轮行的两类形态；`CHAT_DISPATCH_ORPHANED`／`CHAT_DISPATCH_SETUP_FAILED`）：
 
-1. 派发 `status=accepted`；
-2. 官方 `/chat/queue` 中按 `client_message_id` 找不到该条目；
-3. 该派发无法关联到 `business_pending_reply` 的任何轮（既无进行中轮，也无法经官方历史中 `metadata.client_message_id` 的后续助手回复找到终态轮）。
+派发 `status=accepted` 后，若该派发**其后没有任何本地轮行**（`business_pending_reply` 无 `started_at` 晚于受理时刻的行），即进入失活判定。判定前置排除：官方 `status=running`/`awaiting_permission`/`awaiting_external_result`（装配阶段尚未发 `REPLY_START` 的窗口）视为存在进行中轮；官方 `/chat/queue` 中按 `client_message_id` 能找到该条目＝在途受理；官方不可达＝不判失活（不得凭不可达推断）。排除后按官方证据分两支：
 
-三条同时满足即判孤儿：读取路径把该派发置 `status=failed`、`error_code=CHAT_DISPATCH_ORPHANED`，用户可见原因与重试/编辑后重发入口；不得保持 `accepted` 或 `unknown` 悬挂。
+1. **无痕失活**（`CHAT_DISPATCH_ORPHANED`）：官方历史中找不到该 `client_message_id` 的用户消息，或找到但其后没有任何助手终态轮。处置：该派发置 `status=failed`、`error_code=CHAT_DISPATCH_ORPHANED`，用户可见原因与重试/编辑后重发入口；不得保持 `accepted` 或 `unknown` 悬挂。
+2. **装配失败**（`CHAT_DISPATCH_SETUP_FAILED`）：官方历史中该 `client_message_id` 的用户消息其后有助手终态轮，且该轮 `finished_reason=error`（装配阶段失败：官方已写失败终态但无 `REPLY_START`，内核从未开轮）。处置：以该官方 `reply_id` 补记本地终态事实（`business_pending_reply` 免计费口径行：`run_state=terminal`、`close_finished_reason=error`、不建云端批次认知、不产生财务 close；`started_at` 取受理时刻，`terminal_at` 不代填），并把该派发置 `status=failed`、`error_code=CHAT_DISPATCH_SETUP_FAILED`。
 
-判定补充：官方 `status=running`/`awaiting_permission`/`awaiting_external_result` 时视为存在进行中轮（装配阶段尚未发 `REPLY_START` 的窗口），不判孤儿。
+**对账触发与节流**：失活判定由内核状态扫描（§8.17.4 投影周期）在投影前执行，候选集＝账号内 `accepted` 且其后无本地轮行的派发；判定为「在途受理」的派发按 5 秒节流重试，判定为失活后不再进入候选。读取路径（`GET /v1/chat/dispatches/{client_message_id}`）走同一判定函数，不得存在两套口径。
 
 ### 8.17.8 装配观测与连接器降级
 
@@ -593,7 +593,8 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | `CHAT_RESULT_UNKNOWN`（既有） | 发送/编辑结果无法确认（超时或无官方回执；计划所称「调度超时」落到此码，不新增同义码） | 只显式 reconcile；不自动重发；核对前不提供重试入口 |
 | `CHAT_DISPATCH_CONFLICT`（既有） | 同 `client_message_id` 载荷摘要不一致（发送幂等冲突） | 409；新幂等键重试或编辑后重发 |
 | `CONNECTOR_DEGRADED`（新增） | 本轮部分连接器不可用（超时/失败/未授权），轮次继续 | 会话内弱提示列出连接器与原因；不阻塞开轮；不算失败轮 |
-| `CHAT_DISPATCH_ORPHANED`（新增） | 受理记录所属轮次已失活（§8.17.7 三条件） | 读取路径置 `failed`；气泡内原因＋重试/编辑后重发 |
+| `CHAT_DISPATCH_ORPHANED`（新增） | 受理记录所属轮次已失活（§8.17.7 无痕失活支） | 对账与读取路径置 `failed`；气泡内原因＋重试/编辑后重发 |
+| `CHAT_DISPATCH_SETUP_FAILED`（新增） | 装配阶段失败：官方已写该派发的失败终态轮但内核未开轮（§8.17.7 装配失败支） | 对账补记本地终态事实并置 `failed`；气泡内原因＋重试/编辑后重发 |
 | `CHAT_SESSION_TITLE_INVALID`（新增） | 手动改名不合法（空或超过 1–50 字符；计数单位按 UAX #29 字素簇） | 422；改名弹窗内就地提示，不关闭弹窗 |
 
 ## 8.18 子 Agent 执行详情与执行清单（2026-12-12 登记）

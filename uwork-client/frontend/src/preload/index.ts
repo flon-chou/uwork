@@ -308,7 +308,7 @@ const api = {
     editAndResend: (input: unknown) => ipcRenderer.invoke("chat:editAndResend", input),
     pendingDispatches: (ownerType: "draft" | "session", ownerId: string) =>
       ipcRenderer.invoke("chat:pendingDispatches", ownerType, ownerId),
-    /** 单派发读取（含孤儿受理判定；失败落 failed＋CHAT_DISPATCH_ORPHANED）。 */
+    /** 单派发读取（含失活受理判定；失败落 failed＋CHAT_DISPATCH_ORPHANED/CHAT_DISPATCH_SETUP_FAILED）。 */
     getDispatch: (clientMessageId: string) =>
       ipcRenderer.invoke("chat:getDispatch", clientMessageId),
     /** 模型切换：只传 {model_id}，凭据配置留在内核。 */

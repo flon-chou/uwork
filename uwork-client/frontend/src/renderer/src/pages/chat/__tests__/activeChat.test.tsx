@@ -199,6 +199,40 @@ describe("useActiveChat 单活动槽", () => {
     vi.useRealTimers();
   });
 
+  it("受理后 5 秒读取派发，装配失败判定落失败终态", async () => {
+    vi.useFakeTimers();
+    const harness = installBridge();
+    let cmid = "";
+    harness.chat.send.mockImplementation((input: { client_message_id: string }) => {
+      cmid = input.client_message_id;
+      return Promise.resolve({
+        status: 200,
+        body: { status: "accepted", session_id: "sess-1", agent_id: "agent-1", queue_item_id: "q-1" },
+      });
+    });
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-1" });
+    harness.chat.getDispatch.mockResolvedValue({
+      status: 200,
+      body: { status: "failed", error_code: "CHAT_DISPATCH_SETUP_FAILED" },
+    });
+    mountChat();
+    act(() => { chat().send({ text: "起不来", modelId: "m-1", attachmentIds: [] }); });
+    for (let tick = 0; tick < 50 && chat().acceptedSend === null; tick += 1) {
+      await act(async () => { await Promise.resolve(); });
+    }
+    act(() => { vi.advanceTimersByTime(5000); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    const assistant = chat().messages.find(
+      (info) => info.message.role === "assistant" && info.message.client_message_id === cmid,
+    );
+    expect(assistant?.message.lifecycle).toBe("error");
+    expect(assistant?.message.terminal).toMatchObject({
+      finished_reason: "error", stop_reason: "CHAT_DISPATCH_SETUP_FAILED",
+    });
+    expect(chat().sendStage).toBeNull();
+    vi.useRealTimers();
+  });
+
   it("受理后 5 秒读取派发，孤儿判定落失败终态", async () => {
     vi.useFakeTimers();
     const harness = installBridge();

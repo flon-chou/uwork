@@ -1,6 +1,10 @@
 import type { SidebarSessionView } from "../api";
 
+/** 行尾状态槽标记（client-ui §2）：运行/发送中→转圈；等待确认→橙点；未查看终态→绿/红点。 */
 export type RowStatusMarker = "spinner" | "waiting" | "completed" | "failed";
+
+/** 会话状态标记全集：行尾状态槽与「会话详情」浮窗共用同一形制（client-ui §2）。 */
+export type StatusMarker = RowStatusMarker | "idle";
 
 const FAILED_TERMINALS: ReadonlySet<string> = new Set([
   "failed", "interrupted", "stopped", "expired",
@@ -19,11 +23,10 @@ export function rowStatusMarker(
   return null;
 }
 
-/** 详情卡内的状态点：三态都带点（idle 用中性点），配色与侧栏状态点同源 */
-export function sessionStatusDotClass(status: SidebarSessionView["status"]): string {
-  if (status === "sending") return "uw-session-status uw-session-status-sending";
-  if (status === "running") return "uw-session-status uw-session-status-running";
-  if (status === "awaiting_confirmation") return "uw-session-status uw-session-status-waiting";
-  if (status === "failed") return "uw-session-status uw-session-status-failed";
-  return "uw-session-status uw-session-status-idle";
+/** 五态 → 状态标记：发送中/运行中＝转圈，等待确认＝橙点，失败＝红点，空闲＝中性点。 */
+export function statusMarkerOf(status: SidebarSessionView["status"]): StatusMarker {
+  if (status === "sending" || status === "running") return "spinner";
+  if (status === "awaiting_confirmation") return "waiting";
+  if (status === "failed") return "failed";
+  return "idle";
 }

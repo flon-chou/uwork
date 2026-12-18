@@ -25,17 +25,17 @@ from uwork_kernel.capability.references import (
 )
 from uwork_kernel.dispatch.binding import complete_binding, instance_mismatch
 from uwork_kernel.dispatch.history import read_history
-from uwork_kernel.dispatch.orphan import DispatchOrphanReader
+from uwork_kernel.dispatch.reconcile import DispatchReconciler
 from uwork_kernel.hitl.mode import apply_new_session_mode
 from uwork_kernel.platform.assembly_timing import mark_assembly
 from uwork_kernel.platform.db import tx_db
 from uwork_kernel.session.contract import ChatSendPayload
+from uwork_kernel.session.dispatch_payload import canonical_payload_json
 from uwork_kernel.session.status import repair_stale_parked_before_send
 from uwork_kernel.session.store import (
     ChatDispatchConflict,
     ChatStore,
     DispatchRecord,
-    canonical_payload_json,
 )
 from uwork_kernel.transport.client import (
     OfficialClientError,
@@ -100,8 +100,8 @@ class ChatSendService:
         self._models = model_config
         self._references = references
         self._preheat = preheat  # (session_id, agent_id)；轮次内只读预热结果，不等待
-        self._orphan = DispatchOrphanReader(
-            account_id=account_id, store=self._store, pending=self._pending, official=official)
+        self._reconciler = DispatchReconciler(
+            account_id=account_id, db_path=self._db_path, official=official)
         self._locks: dict[str, asyncio.Lock] = {}
 
     async def send(self, command: SendCommand) -> DispatchRecord:
@@ -147,7 +147,7 @@ class ChatSendService:
         return record
 
     async def read(self, client_message_id: str) -> DispatchRecord:
-        return await self._orphan.read(client_message_id)  # 孤儿受理读取路径（§8.17.7）
+        return await self._reconciler.reconcile(client_message_id)  # 失活受理对账（§8.17.7）
 
     def pending(self, owner_type: str, owner_id: str) -> list[DispatchRecord]:
         if owner_type not in ("draft", "session"):

@@ -42,9 +42,10 @@ from uwork_kernel.dispatch.recover import (
 )
 from uwork_kernel.dispatch.send import validate_references
 from uwork_kernel.session.contract import ChatSendPayload
+from uwork_kernel.session.dispatch_payload import canonical_payload_json
 from uwork_kernel.session.locks import OfficialRunLease, OfficialSessionLocks, SessionEditLocks
 from uwork_kernel.session.status import edit_block_reason
-from uwork_kernel.session.store import ChatStore, DispatchRecord, canonical_payload_json
+from uwork_kernel.session.store import ChatStore, DispatchRecord
 from uwork_kernel.transport.client import OfficialClientError, queue_evidence
 from uwork_kernel.turn.store import PendingReplyStore
 

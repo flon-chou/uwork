@@ -28,9 +28,10 @@ from tests.support.schema import create_platform_schema
 from uwork_kernel.api.chat import build_chat_router
 from uwork_kernel.dispatch.edit import ChatEditRejected, ChatEditService, EditResendCommand
 from uwork_kernel.session.contract import ChatSendPayload
+from uwork_kernel.session.dispatch_payload import canonical_payload_json
 from uwork_kernel.session.locks import SessionEditLocks
 from uwork_kernel.session.snapshot import ChatSnapshotService
-from uwork_kernel.session.store import ChatStore, canonical_payload_json
+from uwork_kernel.session.store import ChatStore
 from uwork_kernel.turn.store import PendingReplyStore
 
 ACCOUNT = "account-edit"

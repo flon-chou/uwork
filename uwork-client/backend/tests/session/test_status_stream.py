@@ -13,12 +13,15 @@ from fastapi.testclient import TestClient
 from uwork_kernel.api.session_status import build_session_status_router
 from uwork_kernel.platform import db
 from uwork_kernel.session.status_stream import SessionStatusHub
+from uwork_kernel.session.store import ChatStore
 from uwork_kernel.turn.store import PendingReplyStore
 
 
 class FakeOfficial:
     def __init__(self, views: list[dict[str, Any]]) -> None:
         self.views = views
+        self.messages: list[dict[str, Any]] = []
+        self.status_value = "idle"
 
     async def list_agents(self) -> list[str]:
         return ["agent-a"]
@@ -26,6 +29,17 @@ class FakeOfficial:
     async def list_sessions(self, agent_id: str) -> list[dict[str, Any]]:
         assert agent_id == "agent-a"
         return self.views
+
+    async def status(self, agent_id: str, session_id: str) -> dict[str, Any]:
+        return {"status": self.status_value}
+
+    async def queue(self, agent_id: str, session_id: str) -> list[dict[str, Any]]:
+        return []
+
+    async def history(
+        self, agent_id: str, session_id: str, *, before: str | None = None, limit: int = 200
+    ) -> dict[str, Any]:
+        return {"messages": self.messages, "event_cursor": None, "has_more": False}
 
 
 class FakeSpaces:
@@ -94,6 +108,45 @@ def test_stream_route_sends_snapshot_first(
             assert '"status_revision":1' in data
             assert '"updated_at":"2026-12-07T10:00:00+00:00"' in data
             assert '"phase":"idle"' in data
+
+
+def test_scan_settles_stale_dispatch_into_failed_phase(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§8.17.7 装配失败支：受理悬空且官方已写失败终态轮 → 扫描收敛为失败态。"""
+    cmid = "11111111-1111-4111-8111-111111111111"
+    official = FakeOfficial([_view("session-a")])
+    hub, db_path = _hub(tmp_path, monkeypatch, official)
+    store = ChatStore(db_path)
+    store.put_prepared(
+        account_id="account",
+        client_message_id=cmid,
+        owner_type="session",
+        owner_id="session-a",
+        payload_json='{"text":"开轮"}',
+    )
+    store.mark_dispatching(cmid)
+    store.persist_session(cmid, "session-a", agent_id="agent-a")
+    store.mark_accepted(cmid, queue_item_id="queue-1")
+    official.messages = [
+        {"id": "m-1", "role": "user", "metadata": {"client_message_id": cmid}},
+        {"id": "reply-setup", "role": "assistant", "finished_reason": "error", "metadata": {}},
+    ]
+
+    items = asyncio.run(hub.snapshot())
+
+    assert items[0]["phase"] == "failed"
+    assert items[0]["last_terminal_state"] == "failed"
+    assert items[0]["unread_position"] == "reply-setup"
+    settled = store.get(cmid)
+    assert settled is not None
+    assert settled.status == "failed"
+    assert settled.error_code == "CHAT_DISPATCH_SETUP_FAILED"
+    fact = PendingReplyStore(db_path).get("reply-setup")
+    assert fact is not None
+    assert fact.run_state == "terminal"
+    assert fact.close_finished_reason == "error"
+    assert fact.billable is False
 
 
 def test_snapshot_excludes_archived_sessions(

@@ -12,14 +12,13 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 from uwork_kernel.platform.db import tx_db
+from uwork_kernel.session.dispatch_payload import dispatch_digest, payload_attachment_ids
 
 _DISPATCH_COLUMNS = (
     "client_message_id, account_id, owner_type, owner_id, payload_json,"
@@ -61,59 +60,6 @@ class DispatchRecord:
     error_code: str | None
     created_at: str
     updated_at: str
-
-
-def canonical_payload_json(payload_json: str) -> str:
-    """载荷规范化（排序键＋紧凑分隔符）：digest 不随字段序/空白漂移。"""
-    return json.dumps(
-        json.loads(payload_json),
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-    )
-
-
-def payload_attachment_ids(payload_json: str) -> list[str]:
-    """载荷声明的附件 ID 列表（畸形载荷按空列表处理，不阻断 owner 迁移）。"""
-    try:
-        payload = json.loads(payload_json)
-    except json.JSONDecodeError:
-        return []
-    if not isinstance(payload, dict):
-        return []
-    ids = payload.get("attachment_ids")
-    if not isinstance(ids, list):
-        return []
-    return [item for item in ids if isinstance(item, str) and item != ""]
-
-
-def dispatch_digest(
-    operation: str,
-    owner_type: str,
-    owner_id: str,
-    payload_json: str,
-    *,
-    target_message_id: str | None = None,
-    target_created_at: str | None = None,
-    anchor_message_id: str | None = None,
-) -> str:
-    """按共享契约计算 dispatch 摘要（send/edit_resend 同一公式）。
-
-    send 绑定 owner+operation+payload；edit_resend 额外绑定
-    target/target_created_at/anchor（未用字段以空串参与哈希，语义等价）。
-    """
-    material = "\x1f".join(
-        (
-            operation,
-            owner_type,
-            owner_id,
-            target_message_id or "",
-            target_created_at or "",
-            anchor_message_id or "",
-            canonical_payload_json(payload_json),
-        )
-    )
-    return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
 def _record_from_row(row: tuple[object, ...]) -> DispatchRecord:
@@ -234,6 +180,18 @@ class ChatStore:
             (client_message_id,),
         ).fetchone()
         return _record_from_row(row) if row is not None else None
+
+    def list_accepted(self, account_id: str) -> list[DispatchRecord]:
+        """账号内已受理派发（失活受理对账候选集，§8.17.7）。"""
+        with tx_db(self._db_path) as conn:
+            rows = conn.execute(
+                "SELECT "
+                + _DISPATCH_COLUMNS
+                + " FROM business_chat_dispatch WHERE account_id=? AND status='accepted'"
+                " ORDER BY updated_at",
+                (account_id,),
+            ).fetchall()
+        return [_record_from_row(row) for row in rows]
 
     def list_by_owner(
         self, account_id: str, owner_type: str, owner_id: str

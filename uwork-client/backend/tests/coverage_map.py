@@ -28,9 +28,9 @@ INDIRECT: dict[str, tuple[str, str]] = {
         "tests/dispatch/test_chat_send.py",
         "官方历史分页读取经 send/reconcile 覆盖",
     ),
-    "uwork_kernel.dispatch.orphan": (
+    "uwork_kernel.dispatch.reconcile": (
         "tests/dispatch/test_chat_send.py",
-        "孤儿受理读取经 ChatSendService.read 覆盖",
+        "失活受理对账经 ChatSendService.read 覆盖",
     ),
     "uwork_kernel.api.custom_models": (
         "tests/model/test_custom_models.py",

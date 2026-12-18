@@ -14,12 +14,12 @@ from pathlib import Path
 import pytest
 
 from tests.support.schema import create_platform_schema
+from uwork_kernel.session.dispatch_payload import dispatch_digest
 from uwork_kernel.session.store import (
     ChatDispatchConflict,
     ChatStore,
     DispatchRecord,
     DispatchStateError,
-    dispatch_digest,
 )
 from uwork_kernel.turn.store import (
     PendingReplyRecord,

@@ -1038,6 +1038,30 @@ async def test_orphaned_accepted_dispatch_is_marked_failed_on_read(
     assert official.chat_count == chat_count
 
 
+async def test_setup_failed_dispatch_records_terminal_fact_and_fails(
+    tmp_path: Path,
+) -> None:
+    """§8.17.7 装配失败支：官方已写失败终态轮、本地未开轮 → 补记终态事实＋派发 failed。"""
+    official = RecordingOfficialClient()
+    service = _service(tmp_path, official, RecordingSpaces([200]))
+    await service.send(_command(owner_type="session", owner_id="session-1"))
+    official.messages.append(
+        {"id": "reply-setup", "role": "assistant", "finished_reason": "error", "metadata": {}}
+    )
+
+    settled = await service.read(CMID)
+
+    assert settled.status == "failed"
+    assert settled.error_code == "CHAT_DISPATCH_SETUP_FAILED"
+    fact = PendingReplyStore(tmp_path / "platform.db").get("reply-setup")
+    assert fact is not None
+    assert fact.run_state == "terminal"
+    assert fact.close_finished_reason == "error"
+    assert fact.stop_reason == "error"
+    assert fact.billable is False
+    assert fact.batch_state == "no"
+
+
 async def test_running_session_or_history_evidence_keeps_dispatch_accepted(
     tmp_path: Path,
 ) -> None:

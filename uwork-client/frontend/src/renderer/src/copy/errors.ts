@@ -26,6 +26,7 @@ const MESSAGES: Record<string, string> = {
   CHAT_ADMISSION_UNKNOWN: "暂时无法确认准入，决定未提交。",
   CHAT_DISPATCH_CONFLICT: "发送请求与已有记录冲突，请重试。",
   CHAT_DISPATCH_ORPHANED: "本轮已丢失，请重试。",
+  CHAT_DISPATCH_SETUP_FAILED: "本轮未能启动，请重试。",
   DEVICE_REGISTRATION_FAILED: "设备身份初始化或登记失败，请重试。",
   LOCAL_DEVICE_IDENTITY_MISMATCH: "本机设备身份与已有记录不一致，请恢复设备密钥后重试。",
   LOCAL_DEVICE_ACCOUNT_CONFLICT: "该账号已绑定其他云端设备，请先注销旧设备。",

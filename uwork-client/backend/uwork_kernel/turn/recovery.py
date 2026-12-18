@@ -4,16 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import os
-import sqlite3
-from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any, Final
 
 from uwork_kernel.platform import lifecycle
-from uwork_kernel.platform.db import connect_db
 from uwork_kernel.turn.contract import (
     CLOUD_TERMINAL_STATUSES,
     PARKED_STATUSES,
@@ -59,20 +55,29 @@ class OfficialReplySnapshot:
 class OfficialRuntimeProbe:
     """官方公开服务适配器；仅在官方 lifespan 启动后经 app.state 延迟取用。"""
 
-    def __init__(
-        self,
-        app: Any,
-        user_id: str,
-        agent_id_of: Callable[[str], str | None],
-    ) -> None:
+    def __init__(self, app: Any, user_id: str) -> None:
         self._app = app
         self._user_id = user_id
-        self._agent_id_of = agent_id_of
+
+    async def _agent_id_of(self, session_id: str) -> str | None:
+        """账号限定官方会话记录解析归属代理（官方隐藏团队 worker 同样可见）。"""
+        try:
+            record = await self._app.state.storage.get_session(
+                self._user_id, "", session_id
+            )
+        except Exception:
+            return None
+        if record is None or str(getattr(record, "user_id", "")) != self._user_id:
+            return None
+        agent_id = getattr(record, "agent_id", None)
+        if not isinstance(agent_id, str) or agent_id == "":
+            return None
+        return agent_id
 
     async def snapshot(self, reply_id: str, session_id: str) -> OfficialReplySnapshot:
         unknown = OfficialReplySnapshot("unknown", None, None)
         try:
-            agent_id = self._agent_id_of(session_id)
+            agent_id = await self._agent_id_of(session_id)
             if agent_id is None:
                 return unknown
             session_service = self._app.state.session_service
@@ -104,7 +109,7 @@ class OfficialRuntimeProbe:
         return OfficialReplySnapshot(status, active_reply_id, target_reason)
 
     async def interrupt(self, session_id: str) -> None:
-        agent_id = self._agent_id_of(session_id)
+        agent_id = await self._agent_id_of(session_id)
         if agent_id is None:
             return
         chat_service = self._app.state.chat_service
@@ -348,25 +353,6 @@ def _elapsed(expires_at: str) -> bool:
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=UTC)
     return moment <= _utc_now()
-
-
-def agent_id_lookup_of(account_dir: Path) -> Callable[[str], str | None]:
-    """会话→归属代理解析（business_chat_dispatch 最近非空 agent_id）。"""
-
-    def agent_id_of(session_id: str) -> str | None:
-        try:
-            with connect_db(account_dir / "platform.db") as conn:
-                row = conn.execute(
-                    "SELECT agent_id FROM business_chat_dispatch"
-                    " WHERE session_id=? AND agent_id IS NOT NULL"
-                    " ORDER BY updated_at DESC LIMIT 1",
-                    (session_id,),
-                ).fetchone()
-        except sqlite3.Error:
-            return None
-        return str(row[0]) if row is not None else None
-
-    return agent_id_of
 
 
 def chain_round_services_lifespan(

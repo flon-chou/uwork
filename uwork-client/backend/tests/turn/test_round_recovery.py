@@ -31,7 +31,12 @@ from fastapi import FastAPI
 from tests.support.schema import create_platform_schema
 from uwork_kernel.assembly.app import build_app
 from uwork_kernel.turn.contract import BatchState, RunState
-from uwork_kernel.turn.inflight import clear_inflight, mark_inflight
+from uwork_kernel.turn.inflight import (
+    acquire_inflight,
+    adopt_inflight,
+    is_inflight,
+    release_inflight,
+)
 from uwork_kernel.turn.ledger import CloudCredentialInvalid, CloudRoundUnavailable
 from uwork_kernel.turn.recovery import (
     OfficialRuntimeProbe,
@@ -686,6 +691,13 @@ class _OfficialServices:
         self.fail = fail
         self.status_calls: list[tuple[str, str, str]] = []
         self.message_calls: list[tuple[str, str, int]] = []
+        self.session_calls: list[tuple[str, str, str]] = []
+
+    async def get_session(self, user_id: str, agent_id: str, session_id: str) -> Any:
+        self.session_calls.append((user_id, agent_id, session_id))
+        if self.fail:
+            raise RuntimeError("官方存储不可用")
+        return SimpleNamespace(user_id="user-1", agent_id="agent-1")
 
     async def get_session_status(self, user_id: str, agent_id: str, session_id: str) -> Any:
         self.status_calls.append((user_id, agent_id, session_id))
@@ -712,7 +724,7 @@ def _probe(services: _OfficialServices) -> OfficialRuntimeProbe:
         session_service=services, storage=services,
         chat_service=SimpleNamespace(interrupt=lambda *_args: None),
     ))
-    return OfficialRuntimeProbe(app, "user-1", lambda _sid: "agent-1")
+    return OfficialRuntimeProbe(app, "user-1")
 
 
 async def test_official_probe_builds_reply_snapshot_from_public_services() -> None:
@@ -723,6 +735,7 @@ async def test_official_probe_builds_reply_snapshot_from_public_services() -> No
     assert snapshot.status == "running"
     assert snapshot.active_reply_id == "reply-b"
     assert snapshot.finished_reason is None
+    assert services.session_calls == [("user-1", "", SESSION)]
     assert services.status_calls == [("user-1", "agent-1", SESSION)]
     assert services.message_calls == [("user-1", SESSION, 50)]
 
@@ -733,6 +746,91 @@ async def test_official_probe_snapshot_failure_is_unknown(status: str | None, fa
     snapshot = await _probe(services).snapshot("reply-a", SESSION)
     assert snapshot.status == "unknown"
     assert snapshot.active_reply_id is None
+
+
+async def test_official_probe_resolves_team_worker_session_from_official_storage(
+    tmp_path: Path,
+) -> None:
+    """worker 由官方 inbox 唤醒（无业务派发行）：身份取官方存储会话记录。"""
+    from agentscope.app import create_app
+    from agentscope.app.message_bus import InMemoryMessageBus
+    from agentscope.app.storage import AsyncSQLAlchemyStorage, SessionConfig, TeamOrigin
+    from agentscope.app.workspace_manager import LocalWorkspaceManager
+    from agentscope.state import AgentState
+
+    platform_db = tmp_path / "platform.db"
+    create_platform_schema(platform_db)
+    storage = AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{tmp_path / 'engine.db'}")
+    app = create_app(
+        storage=storage,
+        message_bus=InMemoryMessageBus(),
+        workspace_manager=LocalWorkspaceManager(basedir=str(tmp_path / "ws")),
+        enable_index_worker=False,
+        enable_scheduler=False,
+    )
+    async with app.router.lifespan_context(app):
+        worker_session = await storage.upsert_session(
+            user_id=ACCOUNT,
+            agent_id="agent-worker",
+            config=SessionConfig(workspace_id="ws-worker"),
+            state=AgentState(),
+            origin=TeamOrigin(),
+        )
+        await storage.upsert_message(
+            ACCOUNT,
+            worker_session.id,
+            _message("reply-worker", ReplyFinishedReason.INTERRUPTED),
+        )
+        store = _prepare(platform_db, "reply-worker", session_id=worker_session.id)
+        probe = OfficialRuntimeProbe(app, ACCOUNT)
+
+        snapshot = await probe.snapshot("reply-worker", worker_session.id)
+
+        assert snapshot.status == "idle"
+        assert snapshot.finished_reason == "interrupted"
+        cloud = RecordingCloud(status="open")
+        coordinator = RoundCloseCoordinator(store, db_path=platform_db, cloud=cloud)
+        recovery = RoundRecoveryService(
+            store=store, db_path=platform_db, official=probe, cloud=cloud, close=coordinator,
+        )
+        await recovery.recover_once()
+        record = store.get("reply-worker")
+        assert record is not None
+        assert record.run_state == "terminal"
+        assert record.close_finished_reason == "interrupted"
+        assert record.terminal_at is not None  # 恢复核对正常进入并落终态时间
+    with sqlite3.connect(platform_db) as conn:
+        (dispatch_rows,) = conn.execute(
+            "SELECT COUNT(*) FROM business_chat_dispatch"
+        ).fetchone()
+    assert dispatch_rows == 0  # 无业务派发行
+
+
+async def test_official_probe_does_not_cross_accounts(tmp_path: Path) -> None:
+    """官方会话归属另一账号：探针保持 unknown，不跨账号取证。"""
+    from agentscope.app import create_app
+    from agentscope.app.message_bus import InMemoryMessageBus
+    from agentscope.app.storage import AsyncSQLAlchemyStorage, SessionConfig
+    from agentscope.app.workspace_manager import LocalWorkspaceManager
+
+    storage = AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{tmp_path / 'engine.db'}")
+    app = create_app(
+        storage=storage,
+        message_bus=InMemoryMessageBus(),
+        workspace_manager=LocalWorkspaceManager(basedir=str(tmp_path / "ws")),
+        enable_index_worker=False,
+        enable_scheduler=False,
+    )
+    async with app.router.lifespan_context(app):
+        foreign = await storage.upsert_session(
+            user_id="other-account",
+            agent_id="agent-foreign",
+            config=SessionConfig(workspace_id="ws-foreign"),
+        )
+        probe = OfficialRuntimeProbe(app, ACCOUNT)
+        snapshot = await probe.snapshot("reply-foreign", foreign.id)
+    assert snapshot.status == "unknown"
+    assert snapshot.finished_reason is None
 
 
 async def test_recovery_does_not_interrupt_new_reply_in_same_session(db: Path) -> None:
@@ -1261,11 +1359,11 @@ async def test_recovery_skips_inflight_round_during_admission_wait(db: Path) -> 
     recovery = RoundRecoveryService(
         store=store, db_path=db, official=official, cloud=cloud, close=close,
     )
-    mark_inflight("reply-inflight")
+    claim = acquire_inflight("reply-inflight", "run")
     try:
         await recovery.recover_once()
     finally:
-        clear_inflight("reply-inflight")
+        release_inflight(claim)
     assert cloud.prechecks == []
     assert close.calls == []
     record = store.get("reply-inflight")
@@ -1306,6 +1404,7 @@ class _Barrier:
     def __init__(self) -> None:
         self.entered = asyncio.Event()
         self.release = asyncio.Event()
+        self.claim: Any = None
 
     async def wait(self) -> None:
         self.entered.set()
@@ -1314,7 +1413,7 @@ class _Barrier:
 
 async def _resume_during(barrier: _Barrier, store: PendingReplyStore, reply_id: str) -> None:
     await barrier.entered.wait()
-    mark_inflight(reply_id)
+    barrier.claim = acquire_inflight(reply_id, "handoff")
     store.transition(reply_id, run_state=RunState.RESUMED)
     barrier.release.set()
 
@@ -1341,7 +1440,7 @@ async def test_recovery_discards_stale_awaiting_snapshot_after_resume(db: Path) 
         await _resume_during(barrier, store, "reply-stale-snap")
         await task
     finally:
-        clear_inflight("reply-stale-snap")
+        release_inflight(barrier.claim)
     record = store.get("reply-stale-snap")
     assert record is not None and record.run_state == "resumed"
     assert cloud.calls == []
@@ -1370,7 +1469,7 @@ async def test_recovery_discards_stale_terminal_snapshot_after_resume(db: Path) 
         await _resume_during(barrier, store, "reply-stale-fin")
         await task
     finally:
-        clear_inflight("reply-stale-fin")
+        release_inflight(barrier.claim)
     record = store.get("reply-stale-fin")
     assert record is not None and record.run_state == "resumed"
     assert close.calls == []
@@ -1404,7 +1503,7 @@ async def test_recovery_discards_stale_cloud_read_awaiting_after_resume(db: Path
         await _resume_during(barrier, store, "reply-stale-cloud")
         await task
     finally:
-        clear_inflight("reply-stale-cloud")
+        release_inflight(barrier.claim)
     record = store.get("reply-stale-cloud")
     assert record is not None and record.run_state == "resumed"
     assert cloud.calls == []
@@ -1438,7 +1537,7 @@ async def test_recovery_discards_stale_cloud_terminal_after_resume(db: Path) -> 
         await _resume_during(barrier, store, "reply-stale-closed")
         await task
     finally:
-        clear_inflight("reply-stale-closed")
+        release_inflight(barrier.claim)
     record = store.get("reply-stale-closed")
     assert record is not None and record.run_state == "resumed"
     assert close.calls == []
@@ -1475,7 +1574,7 @@ async def test_recovery_discards_stale_precheck_rejection_after_resume(db: Path)
         await _resume_during(barrier, store, "reply-stale-pre")
         await task
     finally:
-        clear_inflight("reply-stale-pre")
+        release_inflight(barrier.claim)
     record = store.get("reply-stale-pre")
     assert record is not None
     assert record.run_state == "resumed"
@@ -1512,7 +1611,7 @@ async def test_recovery_skips_terminal_write_when_resumed_during_coordinator_rea
         await _resume_during(barrier, store, "reply-stale-inner")
         await task
     finally:
-        clear_inflight("reply-stale-inner")
+        release_inflight(barrier.claim)
     record = store.get("reply-stale-inner")
     assert record is not None and record.run_state == "resumed"
     with sqlite3.connect(db) as conn:
@@ -1662,7 +1761,7 @@ async def test_recovery_reprecheck_accepted_skips_nonterminal_inflight(db: Path)
         await _resume_during(barrier, store, reply_id)
         await task
     finally:
-        clear_inflight(reply_id)
+        release_inflight(barrier.claim)
     record = store.get(reply_id)
     assert record is not None
     assert record.run_state == RunState.RESUMED
@@ -1713,3 +1812,75 @@ async def test_recovery_reprecheck_acceptance_handles_conditional_write_race(db:
     assert cloud.close_calls == 0
     rows = _outbox_rows(db, reply_id)
     assert [(status, attempts) for status, attempts, _ in rows] == [("pending", 0)]
+
+
+# ---------------------------------------------------------------------------
+# 在途所有权协议（handoff → 官方 on_reply 接手）
+# ---------------------------------------------------------------------------
+
+
+def test_inflight_claims_are_token_isolated_and_handoff_adopted() -> None:
+    reply_id = "reply-claims"
+    handoff = acquire_inflight(reply_id, "handoff")
+    run = adopt_inflight(reply_id)
+    other = acquire_inflight(reply_id, "run")
+    try:
+        assert is_inflight(reply_id)
+        release_inflight(handoff)  # 已撤销交接权的迟到释放不得清掉接手者
+        assert is_inflight(reply_id)
+        release_inflight(run)
+        assert is_inflight(reply_id)  # 同一 reply 另一执行者所有权仍在
+        release_inflight(other)
+        assert not is_inflight(reply_id)
+    finally:
+        release_inflight(handoff)
+        release_inflight(run)
+        release_inflight(other)
+
+
+async def test_middleware_on_reply_adopts_handoff_claim_and_releases_own(db: Path) -> None:
+    from agentscope.event import UserConfirmResultEvent
+
+    from uwork_kernel.turn.admission import BillingRoundMiddleware
+    from uwork_kernel.turn.contract import RoundContextResolver
+
+    reply_id = "reply-adopt"
+    store = _prepare(
+        db, reply_id, billable=False, batch_state=BatchState.NO,
+        admission_status="accepted",
+    )
+    handoff = acquire_inflight(reply_id, "handoff")
+    observed: list[bool] = []
+
+    async def next_handler(**kwargs: Any) -> Any:
+        observed.append(is_inflight(reply_id))
+        if False:  # 空事件流（保持异步生成器类型）
+            yield None
+
+    async def workspace_id_of(*_args: Any) -> str | None:
+        return None
+
+    middleware = BillingRoundMiddleware(
+        billing=SimpleNamespace(armed=lambda: False),
+        pending=store,
+        coordinator=SimpleNamespace(mark_terminal=None),
+        resolver=RoundContextResolver(lambda _wid: None),
+        session_id=SESSION,
+        db_path=db,
+        bus=SimpleNamespace(),
+        user_id="user-1",
+        agent_id="agent-1",
+        workspace_id_of=workspace_id_of,
+    )
+    event = UserConfirmResultEvent(reply_id=reply_id, confirm_results=[])
+    try:
+        async for _event in middleware.on_reply(
+            agent=SimpleNamespace(model=None),
+            input_kwargs={"inputs": event},
+            next_handler=next_handler,
+        ):
+            pass
+        assert observed == [True]
+        assert not is_inflight(reply_id)
+    finally:
+        release_inflight(handoff)

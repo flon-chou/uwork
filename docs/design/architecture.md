@@ -113,7 +113,7 @@
 | OFFICIAL-09 | 模型与参数 | ChatModel.Parameters | 经平台网关转发，验证参数保真 |
 | OFFICIAL-10 | 模型能力卡 | ModelCard | 官方基线加云端覆盖 |
 | OFFICIAL-11 | 模型凭证工厂 | CredentialFactory、get_model | 使用网关凭证；持久化红线另验 |
-| OFFICIAL-12 | 工具注册 | Toolkit、FunctionTool、MCPTool | 直接复用 |
+| OFFICIAL-12 | 工具注册 | Toolkit、FunctionTool、MCPTool、公开 AskUser | 直接复用；AskUser 经 `create_app(extra_agent_tools=...)` 全量装配（含 inbox 唤醒的委派 worker），不依赖请求级 `client_builtin_tools` 声明（软件设计 §8.14） |
 | OFFICIAL-13 | MCP 客户端 | MCPClient、Stdio/HttpMCPConfig | 目录适配器构造配置 |
 | OFFICIAL-14 | 技能装载 | LocalSkillLoader；官方分区技能接口（上传/移除）在产品中不使用 | 安装实体为真相；自持技能目录为可删派生物（软件设计 §3.2.1） |
 | OFFICIAL-15 | 工作区管理 | LocalWorkspaceManager、default_mcps、LocalWorkspace.list_skills | 技能不传 skill_paths（播种关闭），由产品覆写 list_skills 返回自持目录有效集；连接器按有效集构造 default_mcps 并同步已分叉会话 |
@@ -130,7 +130,7 @@
 | OFFICIAL-26 | 身份注入 | get_current_user_id | 替换明文身份头依赖，校验内核身份 |
 | OFFICIAL-27 | 资源访问策略 | ResourceAccessPolicyBase | 不能代替模型/能力白名单；企业知识库演进时再核适用面 |
 | OFFICIAL-28 | 子 Agent 模板 | SubAgentTemplate | 专家团装配，验证模板注册生命周期 |
-| OFFICIAL-29 | 端侧工具与澄清追问（2.0.12） | ChatRequest.client_external_tools、内置 AskUser、ExternalExecutionResultEvent | 客户端声明并执行端侧工具、结果回填；`read_only` 声明必须如实（真→ALLOW，否→ASK）；禁止另发自研 IPC（ADR-018） |
+| OFFICIAL-29 | 端侧工具与澄清追问（2.0.12） | ChatRequest.client_external_tools、内置 AskUser（公开 extra_agent_tools 装配）、ExternalExecutionResultEvent | 客户端声明并执行端侧工具、结果回填；`read_only` 声明必须如实（真→ALLOW，否→ASK）；禁止另发自研 IPC（ADR-018） |
 | OFFICIAL-30 | 聊天队列与引导（2.0.12） | /chat/queue 五端点、SteeringMiddleware、SteeringInput | 待发 FIFO 与「不打断在跑调用、下一推理边界注入」复用官方；SDK 侧队列不持久，跨重启的待注入项不归官方（ADR-019） |
 | OFFICIAL-31 | 语音转写（2.0.12） | asr/_dashscope、/asr/transcriptions、/asr/realtime/token、WS /asr/realtime | 录音转写输入 P1；凭证与计量走所属栈模型网关，按辅助调用登记（软件设计 §5.4.3/§11.13） |
 | OFFICIAL-32 | 后台任务观测（2.0.12） | background_task_router（官方 docstring 自述 read-only） | 自动任务「排队中/执行中」展示复用官方只读面；错过对账、水位、空间锁与幂等补跑仍为 SELFBUILD-10 |

@@ -25,11 +25,14 @@ from uwork_kernel.platform.identity import sign_ticket
 
 def test_two_first_questions_keep_official_askuser_surface(tmp_path):
     """≥2 次连续首问：实际出网 tools 含 AskUser、无 AskUserQuestions；提示不污染。"""
+    from types import SimpleNamespace
+
     from agentscope.app import create_app
     from agentscope.app.message_bus import InMemoryMessageBus
     from agentscope.app.storage import AsyncSQLAlchemyStorage
     from agentscope.app.workspace_manager import LocalWorkspaceManager
 
+    from uwork_kernel.assembly.connectors import build_connector_wiring
     from uwork_kernel.platform.identity import ticket_middleware_entry
     from uwork_kernel.platform.prompt_architecture import build_prompt_layering_factory
 
@@ -52,13 +55,29 @@ def test_two_first_questions_keep_official_askuser_surface(tmp_path):
 
     upstream = _start_server(_build_fake_upstream())
     upstream_base = f"http://127.0.0.1:{_get_port(upstream)}"
+    bus = InMemoryMessageBus()
+
+    async def _empty_attachment_tools(
+        user_id: str, agent_id: str, session_id: str
+    ) -> list:
+        return []
+
+    _preheat, _round_factory, extra_agent_tools = build_connector_wiring(
+        connectors=SimpleNamespace(),
+        pending=None,
+        bus=bus,
+        workspace_manager=SimpleNamespace(),
+        account_id=ACCOUNT,
+        attachment_tools=_empty_attachment_tools,
+    )
     app = create_app(
         storage=AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{data_root / 'engine.db'}"),
-        message_bus=InMemoryMessageBus(),
+        message_bus=bus,
         workspace_manager=LocalWorkspaceManager(basedir=str(data_root)),
         extra_middlewares=[ticket_middleware_entry(SECRET, expected_account=ACCOUNT)],
         extra_credentials=[ProbedCredential],
         extra_agent_middlewares=middlewares,
+        extra_agent_tools=extra_agent_tools,
     )
     server = _start_server(app)
     base = f"http://127.0.0.1:{_get_port(server)}"
@@ -94,7 +113,6 @@ def test_two_first_questions_keep_official_askuser_surface(tmp_path):
                     "agent_id": agent_id,
                     "session_id": session_id,
                     "input": _user_text(f"第{index}次首问：请读取便签。"),
-                    "client_builtin_tools": ["AskUser"],
                 })
                 assert trigger.status_code == 200, trigger.text
                 calls = _wait_calls(

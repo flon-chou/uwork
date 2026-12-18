@@ -12,10 +12,6 @@ INDIRECT: dict[str, tuple[str, str]] = {
         "tests/capability/test_capability_references_monitor.py",
         "本轮显式引用硬装配经 CapabilityRoundMiddleware._assemble 调用覆盖",
     ),
-    "uwork_kernel.assembly.connectors": (
-        "tests/assembly/test_official_skeleton.py",
-        "连接器预热/轮内降级装配经 build_app 装配覆盖",
-    ),
     "uwork_kernel.assembly.chat_routes": (
         "tests/assembly/test_official_skeleton.py",
         "账号聊天路由与状态通道装配经 build_app 覆盖",

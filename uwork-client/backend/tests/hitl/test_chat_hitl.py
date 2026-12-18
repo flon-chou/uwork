@@ -708,6 +708,9 @@ class _OfficialServices:
         self.status = status
         self.messages = messages
 
+    async def get_session(self, user_id: str, agent_id: str, session_id: str) -> Any:
+        return SimpleNamespace(user_id="user-1", agent_id="agent-1")
+
     async def get_session_status(self, user_id: str, agent_id: str, session_id: str) -> Any:
         return self.status
 
@@ -728,7 +731,7 @@ def _probe(services: _OfficialServices) -> OfficialRuntimeProbe:
         session_service=services, storage=services,
         chat_service=SimpleNamespace(interrupt=lambda *_args: None),
     ))
-    return OfficialRuntimeProbe(app, "user-1", lambda _sid: "agent-1")
+    return OfficialRuntimeProbe(app, "user-1")
 
 
 @pytest.mark.parametrize(
@@ -1225,3 +1228,219 @@ async def test_answer_unverifiable_never_sends_second_result(tmp_path: Path) -> 
     assert result.code == "CHAT_RESULT_UNKNOWN"
     assert len(official.chat_calls) == 1  # 只下发过一次（答案本身）
     assert close.calls == []
+
+
+# ---------------------------------------------------------------------------
+# 已获准续接保护（在途所有权 handoff → 官方 on_reply 接手）
+# ---------------------------------------------------------------------------
+
+
+class _StatefulCloud(RecordingCloud):
+    """轮状态随 CAS 更新的云端替身（running ↔ awaiting_permission）。"""
+
+    def __init__(self) -> None:
+        super().__init__(round_body={
+            "status": "open",
+            "execution_state": "awaiting_permission",
+            "state_version": 3,
+        })
+
+    async def get_round(self, reply_id: str) -> dict[str, Any] | None:
+        self.reads.append(reply_id)
+        return dict(self.round_body)
+
+    async def transition_execution(
+        self, reply_id: str, state: str, expected_state_version: int
+    ) -> dict[str, Any]:
+        self.calls.append({
+            "reply_id": reply_id,
+            "state": state,
+            "expected_state_version": expected_state_version,
+        })
+        assert expected_state_version == self.round_body["state_version"]
+        self.round_body = {
+            **self.round_body,
+            "execution_state": state,
+            "state_version": expected_state_version + 1,
+        }
+        return {
+            "execution_state": state,
+            "state_version": self.round_body["state_version"],
+        }
+
+
+class _GatedParkedOfficial(OfficialHistoryStub):
+    """官方停驻替身：send_chat 挂起模拟准入/排队交接窗口。"""
+
+    def __init__(self) -> None:
+        super().__init__("awaiting_permission", {"call-1": RAW_INPUTS["call-1"]})
+        self.entered = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def snapshot(self, reply_id: str, session_id: str) -> Any:
+        return SimpleNamespace(
+            status="awaiting_permission", active_reply_id=None, finished_reason=None,
+        )
+
+    async def send_chat(
+        self, agent_id: str, session_id: str, message: dict[str, Any]
+    ) -> dict[str, Any]:
+        self.entered.set()
+        await self.release.wait()
+        return await super().send_chat(agent_id, session_id, message)
+
+
+async def test_resume_handoff_protects_running_facts_until_takeover(
+    tmp_path: Path,
+) -> None:
+    """准入前到官方接手（含排队窗口）恢复不得反向改回 awaiting；崩溃后可恢复。"""
+    from uwork_kernel.turn.inflight import (
+        adopt_inflight,
+        is_inflight,
+        release_inflight,
+    )
+
+    db_path = tmp_path / "platform.db"
+    create_platform_schema(db_path)
+    store = _prepare(db_path)
+    official = _GatedParkedOfficial()
+    cloud = _StatefulCloud()
+    close = RecordingClose()
+    service = ChatHitlService(
+        official=official, cloud=cloud, close=close, store=store,
+        locks=HitlSessionLocks(),
+    )
+    recovery = RoundRecoveryService(
+        store=store, db_path=db_path, official=official, cloud=cloud, close=close,
+    )
+    task = asyncio.create_task(
+        service.resume(SESSION, AGENT, REPLY, _decisions(["call-1"]))
+    )
+    try:
+        await asyncio.wait_for(official.entered.wait(), timeout=2)
+        # 云端准入已转 running、本地尚未 RESUMED：恢复扫描跳过，不写回 awaiting
+        assert cloud.calls == [
+            {"reply_id": REPLY, "state": "running", "expected_state_version": 3},
+        ]
+        await recovery.recover_once()
+        assert cloud.calls == [
+            {"reply_id": REPLY, "state": "running", "expected_state_version": 3},
+        ]
+        record = store.get(REPLY)
+        assert record is not None
+        assert record.run_state == RunState.AWAITING_PERMISSION
+        assert close.calls == []
+
+        official.release.set()
+        result = await task
+        assert result.status == "dispatched"
+        record = store.get(REPLY)
+        assert record is not None and record.run_state == RunState.RESUMED
+
+        # 排队窗口：官方仍停驻 awaiting_permission，交接所有权阻止恢复回写
+        assert is_inflight(REPLY)
+        await recovery.recover_once()
+        record = store.get(REPLY)
+        assert record is not None and record.run_state == RunState.RESUMED
+        assert cloud.calls == [
+            {"reply_id": REPLY, "state": "running", "expected_state_version": 3},
+        ]
+        assert close.calls == []
+
+        # 官方实际接手：执行者 adopt 撤销交接权并持有自身 run 所有权
+        run_claim = adopt_inflight(REPLY)
+        await recovery.recover_once()
+        record = store.get(REPLY)
+        assert record is not None and record.run_state == RunState.RESUMED
+        assert cloud.calls == [
+            {"reply_id": REPLY, "state": "running", "expected_state_version": 3},
+        ]
+        release_inflight(run_claim)
+        assert not is_inflight(REPLY)
+
+        # 模拟进程崩溃后所有权丢失：停驻态可被恢复重新收敛（不永久卡死）
+        await recovery.recover_once()
+        record = store.get(REPLY)
+        assert record is not None
+        assert record.run_state == RunState.AWAITING_PERMISSION
+        assert cloud.calls[-1] == {
+            "reply_id": REPLY, "state": "awaiting_permission",
+            "expected_state_version": 4,
+        }
+    finally:
+        official.release.set()
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_resume_handoff_released_on_permission_conflict(tmp_path: Path) -> None:
+    from uwork_kernel.turn.inflight import is_inflight
+
+    db_path = tmp_path / "platform.db"
+    create_platform_schema(db_path)
+    store = _prepare(db_path)
+    official = OfficialHistoryStub(
+        "awaiting_permission", {"call-1": RAW_INPUTS["call-1"]},
+    )
+    service = _service(
+        official, _StatefulCloud(), RecordingClose(), store,
+    )
+
+    result = await service.resume(
+        SESSION, AGENT, REPLY,
+        _decisions(["call-1"]) + [
+            PermissionDecisionInput(
+                tool_call_id="call-9", request_digest="x", confirmed=True,
+            )
+        ],
+    )
+
+    assert result.status == "permission_conflict"
+    assert not is_inflight(REPLY)
+
+
+async def test_resume_handoff_released_on_waiting_admission(tmp_path: Path) -> None:
+    from uwork_kernel.turn.inflight import is_inflight
+    from uwork_kernel.turn.ledger import CloudRoundUnreachable
+
+    db_path = tmp_path / "platform.db"
+    create_platform_schema(db_path)
+    store = _prepare(db_path)
+    official = OfficialHistoryStub(
+        "awaiting_permission", {"call-1": RAW_INPUTS["call-1"]},
+    )
+    error = CloudRoundUnreachable("execution-state HTTP 429")
+    error.status_code = 429
+    service = _service(
+        official, RecordingCloud(transition_error=error), RecordingClose(), store,
+    )
+
+    result = await service.resume(SESSION, AGENT, REPLY, _decisions(["call-1"]))
+
+    assert result.status == "waiting_admission"
+    assert not is_inflight(REPLY)
+
+
+async def test_resume_handoff_released_on_exception(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from uwork_kernel.turn.inflight import is_inflight
+
+    db_path = tmp_path / "platform.db"
+    create_platform_schema(db_path)
+    store = _prepare(db_path)
+    official = OfficialHistoryStub(
+        "awaiting_permission", {"call-1": RAW_INPUTS["call-1"]},
+    )
+    service = _service(
+        official, _StatefulCloud(), RecordingClose(), store,
+    )
+
+    async def boom(reply_id: str) -> tuple[str, int | None]:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(service, "_acquire_running", boom)
+    with pytest.raises(RuntimeError, match="boom"):
+        await service.resume(SESSION, AGENT, REPLY, _decisions(["call-1"]))
+    assert not is_inflight(REPLY)

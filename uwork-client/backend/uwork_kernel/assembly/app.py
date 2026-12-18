@@ -86,7 +86,6 @@ from uwork_kernel.turn.ledger import RoundBilling
 from uwork_kernel.turn.recovery import (
     OfficialRuntimeProbe,
     RoundRecoveryService,
-    agent_id_lookup_of,
     chain_round_services_lifespan,
 )
 from uwork_kernel.turn.round import RoundCloseCoordinator
@@ -299,11 +298,10 @@ def build_app(
         )
         assert pending_store is not None
         assert coordinator is not None
-        agent_id_of = agent_id_lookup_of(account_dir)
         recovery = RoundRecoveryService(
             store=pending_store,
             db_path=platform_db,
-            official=OfficialRuntimeProbe(app, account_id, agent_id_of),
+            official=OfficialRuntimeProbe(app, account_id),
             cloud=billing,
             close=coordinator,
         )

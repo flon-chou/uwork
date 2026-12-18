@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from agentscope.tool import AskUser
+
 from uwork_kernel.connector.preheat import ConnectorPreheat
 from uwork_kernel.connector.round import build_connector_round_factory
 from uwork_kernel.platform.assembly_timing import mark_assembly
@@ -35,6 +37,7 @@ def build_connector_wiring(
             user_id: str, agent_id: str, session_id: str
         ) -> list[Any]:
             mark_assembly("tools", session_id)
-            return list(await base_tools(user_id, agent_id, session_id))
+            # 官方公开 AskUser 全量装配（官方 inbox 唤醒的委派 worker 也可见）
+            return [*await base_tools(user_id, agent_id, session_id), AskUser()]
 
     return preheat, round_factory, traced_tools

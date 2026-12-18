@@ -56,6 +56,28 @@ interface ActiveAccountInfo {
 
 let active: ActiveAccountInfo | null = null;
 
+// 只读生命周期监听：仅通知活跃账号变化，不参与鉴权状态或凭据读写
+type ActiveAccountChangeListener = () => void;
+const activeAccountChangeListeners = new Set<ActiveAccountChangeListener>();
+
+/** 注册活跃账号生命周期变化监听（登录/恢复/登出）；返回取消函数。 */
+export function onActiveAccountChange(listener: ActiveAccountChangeListener): () => void {
+  activeAccountChangeListeners.add(listener);
+  return () => {
+    activeAccountChangeListeners.delete(listener);
+  };
+}
+
+function notifyActiveAccountChange(): void {
+  for (const listener of [...activeAccountChangeListeners]) {
+    try {
+      listener();
+    } catch {
+      // 监听方异常不影响鉴权生命周期
+    }
+  }
+}
+
 // —— 续期单飞（§3.2）——
 interface SessionOwner {
   account_id: string;
@@ -157,6 +179,7 @@ function resetRuntimeState(): number {
   kernelTokenDesired = null;
   refreshInFlight = null;
   invalidateWrites();
+  notifyActiveAccountChange();
   return sessionEpoch;
 }
 
@@ -600,6 +623,7 @@ async function establishAccountRuntime(
   );
   assertOwner(sessionOwner);
   active = { account_id: accountId, email, display_name: displayName, runtime: "account" };
+  notifyActiveAccountChange();
 }
 
 /**
@@ -877,6 +901,7 @@ async function restoreSession(): Promise<RestoreResult> {
     if (result.restore_status === "restored" && result.account !== null) {
       active = { ...result.account, runtime: "account" };
       started = null;
+      notifyActiveAccountChange();
     }
     return result;
   })();

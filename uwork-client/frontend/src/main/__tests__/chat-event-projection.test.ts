@@ -263,9 +263,48 @@ describe("REQUIRE_USER_CONFIRM → chat_permission_request", () => {
     expect(serialized).not.toContain("tool_calls");
   });
 
-  it("request_digest 非法 JSON 时与内核同规则加 raw: 前缀", () => {
-    expect(requestDigestOf("not-json{")).toBe(`raw:not-json{`);
+  it("request_digest 一律为 SHA-256(UTF-8 原文) 十六进制，非法 JSON 也照哈希且不带原文/前缀", () => {
+    expect(requestDigestOf("not-json{")).toBe(sha256("not-json{"));
     expect(requestDigestOf('{"a":1}')).toBe(sha256('{"a":1}'));
+    expect(requestDigestOf('{"a":1}')).not.toBe(requestDigestOf('{ "a": 1 }'));
+  });
+
+  it("畸形工具参数摘要不回落原文：标题＋参数无法解析，AgentCreate 同口径", () => {
+    const read = summarizeToolInput("Read", '{"file_path":"/tmp/secret.docx"');
+    expect(read).toBe("读取文件（参数无法解析）");
+    expect(read).not.toContain("secret");
+    const agent = summarizeToolInput("AgentCreate", '{"name":"检索员","prompt":"机密任务"');
+    expect(agent).toBe("子 Agent（参数无法解析）");
+    expect(agent).not.toContain("机密");
+  });
+
+  it("TOOL_CALL_END 非法 JSON 摘要脱敏且不外泄原文", () => {
+    const state = createProjectionState();
+    projectRendererEvent({
+      type: "TOOL_CALL_START", reply_id: "r1", tool_call_id: "t1", tool_call_name: "Write",
+    }, state);
+    projectRendererEvent({
+      type: "TOOL_CALL_DELTA", reply_id: "r1", tool_call_id: "t1",
+      delta: '{"file_path":"/tmp/secret.docx"',
+    }, state);
+    const [projected] = projectRendererEvent({
+      type: "TOOL_CALL_END", reply_id: "r1", tool_call_id: "t1",
+    }, state);
+    expect(projected).toMatchObject({ title: "写入文件", summary: "写入文件（参数无法解析）" });
+    expect(JSON.stringify(projected)).not.toContain("secret.docx");
+  });
+
+  it("REQUIRE_USER_CONFIRM 非法 JSON：request_digest 仍为原文哈希，摘要与投影不含原文", () => {
+    const raw = '{"file_path":"/workspace/机密.docx"';
+    const projected = projectRendererEvent({
+      type: "REQUIRE_USER_CONFIRM", reply_id: "r1",
+      tool_calls: [{ type: "tool_call", id: "t1", name: "Write", input: raw, state: "asking" }],
+    }, createProjectionState());
+    expect(projected[0]).toMatchObject({
+      request_digest: sha256(raw),
+      summary: "写入文件（参数已脱敏）",
+    });
+    expect(JSON.stringify(projected)).not.toContain("机密");
   });
 
   it("suggested_rules 透传官方四字段 {tool_name, rule_content, behavior, source}，扩展键剥除", () => {

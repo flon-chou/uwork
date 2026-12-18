@@ -17,6 +17,7 @@ vi.mock("electron", () => ({
 vi.mock("../auth", () => ({
   activeAccountId: () => "account-a",
   supervisor: { request: mocks.request, ticket: () => "ticket" },
+  onActiveAccountChange: () => () => {},
 }));
 
 import { registerChatIpc } from "../chat";

@@ -117,7 +117,7 @@
 | POST | `/api/v1/experts/version-check` | 批量：`[{expert_id, definition_version}]` → `[{expert_id, changed, latest_version}]`（轮前轻校验用，廉价） |
 | POST/GET/PUT | `/api/v1/admin/experts`（建草稿/列表）、`GET /api/v1/admin/experts/{id}`（**管理面详情，2026-11-20 底座整改 T01 登记**：完整定义含人设/绑定/团队配置正文与版本历史摘要，operator 鉴权＋`Cache-Control: no-store`；console 编辑目标 ID 来自该读取，列表保持摘要职责——F36）、`PUT /api/v1/admin/experts/{id}/definitions`（新 definition_version 草稿）、`POST /api/v1/admin/experts/{id}/versions/{v}/publish`、`POST /api/v1/admin/experts/{id}/retire`、`POST /api/v1/admin/experts/import-preview` / `import`（旧定义转换导入，REQ-MIGRATION-04） | 管理面（operator 鉴权＋写审计；2026-11-20 阶段 3 Q-1 裁定登记）。retire=下架：列表不可见、已安装者无新更新（§4.4 表）；同 definition_version 重复发布拒绝（`uq_expert_version` 版本不可变）；导入预览分别返回展示摘要与完整转换定义，确认导入使用完整定义，不从摘要回造原文（2026-11-20 底座整改 T01 登记） |
 
-错误码：`EXPERT_SYNC_FAILED`（网络/服务不可用，附原因分类）、`EXPERT_NOT_FOUND`、`EXPERT_NOT_PURCHASEABLE`（套餐/策略外）、`EXPERT_DEFINITION_CONFLICT`（本地版本高于云端，服务端数据异常）、`EXPERT_RATE_LIMITED`（detail 频控超限；2026-11-20 阶段 3 裁定登记）。响应不含评估集与运营元数据。资产分层口径：制品签名私钥、渠道密钥、评估集与基准答案、内部风控规则与水印映射=**A 级（留云端永不下发）**；许可签发体系已废止，不作为现行密钥类型。公开四维价格与参考结构单价按 §5.7 下发，不属 A 类内部机密；人设正文仅经鉴权接口内存态下发；manifest/图标/许可文本可明文下发。
+错误码：`EXPERT_SYNC_FAILED`（网络/服务不可用，附原因分类）、`EXPERT_NOT_FOUND`、`EXPERT_NOT_PURCHASEABLE`（套餐/策略外）、`EXPERT_DEFINITION_CONFLICT`（本地版本高于云端，服务端数据异常）、`EXPERT_RATE_LIMITED`（detail 频控超限；2026-11-20 阶段 3 裁定登记）。响应不含评估集与运营元数据。资产分层口径：制品签名私钥、渠道密钥、评估集与基准答案、内部风控规则与水印映射=**A 级（留云端永不下发）**；许可签发体系已废止，不作为现行密钥类型。公开平台价按 §5.7 下发，不属 A 类内部机密（供应商原价为内部成本，不下发）；人设正文仅经鉴权接口内存态下发；manifest/图标/许可文本可明文下发。
 
 **EXPERT_NOT_PURCHASEABLE 契约位（2026-11-20 阶段 3 Q-11 裁定登记）**：MVP 已发布专家对登录账号均可用（无套餐门控面），该码保留契约位、不在本阶段实现判定；US-PLT-04 对应 GWT 以「未发布→`EXPERT_NOT_FOUND`」负例替代验证；后续引入门控时再落判定源（专家↔套餐/策略关联数据模型与专家自由定价均为 P2 演进位）。
 

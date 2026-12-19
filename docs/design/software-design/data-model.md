@@ -161,8 +161,8 @@
 | 身份 | business_account、business_account_identity、business_registration_ticket、business_auth_session、business_auth_refresh_token（轮换历史，2026-11-20 底座整改 T02 登记）、business_account_deletion_request、business_email_reuse_blocklist、business_account_merge_log |
 | 组织 | business_organization、business_membership、business_organization_invitation、business_organization_policy、business_organization_member_quota、business_organization_space |
 | 计费 | business_plan、business_plan_snapshot、business_subscription、business_order、business_refund、business_invoice、business_billing_subject、business_credit_lot、business_credit_ledger_entry、business_settle_batch（status 含 closing）、business_usage_record |
-| 定价 | business_provider_price、business_model_price、business_model_time_band（分时计价）、business_model_overlay（含 default_level；default_window_ratio 已由 V8 删除）、business_model_preference、business_billing_item、business_discount_rule、business_exchange_rate |
-| 模型网关 | business_model_channel、business_gateway_token、business_gateway_call_record、business_byok_call_record、business_device |
+| 定价 | business_provider_price（供应商原价版本）、business_provider_price_tier（阶梯原价）、business_provider_price_time_band（忙闲时段价）、business_model_price（平台价版本：模型系数/兑换比例/平台价）、business_model_overlay（含 default_level；default_window_ratio 已由 V8 删除）、business_model_preference、business_billing_item；~~business_model_time_band~~、~~business_discount_rule~~、~~business_exchange_rate~~（退役，由前向迁移删除/重建，见 §2.7.1） |
+| 模型网关 | business_model_sync_snapshot（上游同步快照）、business_model_sync_diff（重新同步差异）、business_model_channel、business_gateway_token、business_gateway_call_record、business_byok_call_record、business_device |
 | 目录与专家 | business_capability、business_capability_version、business_capability_import_request、business_capability_icon（图标资产注册表，2026-12-02 能力市场完善 D4 登记）、business_expert、business_expert_version；~~business_capability_preference~~（**退役**，2026-12-08 能力启停真源改客户端本地，见 §3.11.1；由新增前向迁移删除） |
 | 诊断 | business_diagnostic_event（参数不生效聚合，US-PLT-17；2026-11-23 阶段 5 Q-5 裁定登记——D-1 闭环） |
 
@@ -190,6 +190,8 @@ business_space、business_space_folder、business_space_session、business_space
 | `V8__default_window_tokens.sql` | 删除 `business_model_overlay.default_window_ratio`；默认窗口改由客户端按官方卡 `context_size` 计算 tokens（§9.4），服务端不下发，不迁移、不覆盖用户既有 `window_tokens` 偏好 |
 
 下列 DDL 为非商业化域的目标态镜像；商业化域以 V5＋V6 落地后的 §2.7.1.1 与下列目标表为准。改表一律新增 `V{n}__x.sql` 迁移，**已应用迁移不得修改**（`flyway_schema_history` 校验和即变更记录；开发期净库重建走 `make cloud-db-reset`，迁移冒烟门禁=`CloudSchemaIT`）。能力来源字段与 `business_capability_import_request` 的目标迁移为 `V12__capability_external_source.sql`；若实施前迁移号变化顺延，本次设计不创建或修改 SQL 文件。能力市场完善（图标资产注册表 `business_capability_icon`＋能力级 `icon_key` 列）目标迁移为 `V15__capability_icon_asset.sql`（2026-12-02 登记；迁移目录实际最大 V14 顺延，单迁移覆盖两变更，号段与用途见下方 DDL 镜像 V15 注释）。第三方条目图标登记表 `business_capability_external_icon` 目标迁移为 `V16__capability_external_icon.sql`（2026-12-04 图标整改 D1 登记）。图标资产改 DB base64 存储（`content_base64` 列＋删 `asset_relpath`）目标迁移为 `V17__capability_icon_db_storage.sql`（2026-12-05 裁定登记）。**能力启停真源改客户端本地后，`business_capability_preference` 退役登记为下一号前向迁移 `V18__drop_capability_preference.sql`（2026-12-08 裁定；迁移目录当前最大 V17，实施前以目录实际最大号顺延）**：删除该表与其数据属破坏性操作，须用户单独授权后由实施阶段落地，本轮只登记不执行；`V1__init_schema.sql` 中该表定义不改（已应用迁移不得修改）。框架表 `flyway_schema_history` 的豁免见 §2.8。
+
+**模型与渠道配置目标迁移（2026-12-19 登记，[ADR-026](../architecture.md)/ADR-027/ADR-028）**：新增迁移自目录实际最大号顺延（登记时最大 `V18`，候选自 `V19` 起，实施前重新核号）：`business_model_channel` 加 `provider` 唯一键（渠道与供应商一对一）；平台模型 ID 一次性回填为 `{provider}/{upstream_model_id}`（只改当前配置表：渠道目录、`business_model_overlay`、价格版本表；历史账单、调用记录、诊断事件与账单价格快照保留当时模型 ID；不留别名）；新增 `business_model_sync_snapshot`、`business_model_sync_diff`；价格三层重建（`business_provider_price`、`business_provider_price_tier`、`business_provider_price_time_band`、`business_model_price`）；`business_discount_rule`、`business_exchange_rate` 死表 DROP TABLE；`business_model_time_band` 退役；存量价格清空（`business_model_price`、`business_provider_price`、分时价）属破坏性操作，实施时先备份并单独授权；参考价相关计算与字段全部删除。本次只做设计登记，不创建或修改 SQL 文件，不执行数据操作。
 
 ```sql
 -- 前置：CREATE DATABASE uwork CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
@@ -643,58 +645,81 @@ CREATE TABLE business_usage_record (
   INDEX ix_usage_reply (reply_id)
 ) ENGINE=InnoDB;
 
--- ===== 定价 =====
-CREATE TABLE business_provider_price (
-  id VARCHAR(12) PRIMARY KEY,
-  provider VARCHAR(32) NOT NULL, model_id VARCHAR(96) NOT NULL,
-  currency CHAR(3) NOT NULL,
-  input_per_mtok DECIMAL(12,4) NOT NULL, output_per_mtok DECIMAL(12,4) NOT NULL,
-  cache_read_per_mtok DECIMAL(12,4) NOT NULL DEFAULT 0, cache_write_per_mtok DECIMAL(12,4) NOT NULL DEFAULT 0,
-  source_url VARCHAR(512), verified_at TIMESTAMP(6),
-  effective_from TIMESTAMP(6) NOT NULL, effective_to TIMESTAMP(6),
-  UNIQUE KEY uq_provider_price (provider, model_id, currency, effective_from)
-) ENGINE=InnoDB;
-
-CREATE TABLE business_model_price (
+-- ===== 定价（价格三层：供应商原价 → 模型系数 → 平台价；2026-12-19 目标态，见 ADR-027/§5.4）=====
+CREATE TABLE business_provider_price (        -- 供应商原价版本（模型级；不记录来源；生效区间随同版本 business_model_price）
   id VARCHAR(12) PRIMARY KEY,
   model_id VARCHAR(96) NOT NULL,
   rate_version INT NOT NULL,
-  input_credits_per_ktok DECIMAL(12,4) NOT NULL,
-  output_credits_per_ktok DECIMAL(12,4) NOT NULL,
-  cache_read_credits_per_ktok DECIMAL(12,4) NOT NULL DEFAULT 0,
-  cache_write_credits_per_ktok DECIMAL(12,4) NOT NULL DEFAULT 0,
+  currency CHAR(3) NOT NULL,                  -- 原价真实币种（不写死 CNY，不做无凭据换算）
+  price_unit VARCHAR(32) NOT NULL,            -- 原价真实单位（如 每百万tokens），按上游原样入库
+  input_uncached_state VARCHAR(16) NOT NULL CHECK (input_uncached_state IN ('priced','missing','declared_free')),
+  input_uncached_price DECIMAL(20,8),         -- priced 时非空且可为 0（0 只表示真免费）；missing/declared_free 为 NULL
+  cache_read_state VARCHAR(16) NOT NULL CHECK (cache_read_state IN ('priced','missing','declared_free')),
+  cache_read_price DECIMAL(20,8),
+  cache_write_state VARCHAR(16) NOT NULL CHECK (cache_write_state IN ('priced','missing','declared_free')),
+  cache_write_price DECIMAL(20,8),
+  output_state VARCHAR(16) NOT NULL CHECK (output_state IN ('priced','missing','declared_free')),
+  output_price DECIMAL(20,8),
+  thinking_output_price DECIMAL(20,8),        -- 思考模式输出价（可选；NULL＝无模式差价，按普通输出价计）
+  CHECK ((input_uncached_state='priced') = (input_uncached_price IS NOT NULL)),
+  CHECK ((cache_read_state='priced') = (cache_read_price IS NOT NULL)),
+  CHECK ((cache_write_state='priced') = (cache_write_price IS NOT NULL)),
+  CHECK ((output_state='priced') = (output_price IS NOT NULL)),
+  UNIQUE KEY uq_provider_price (model_id, rate_version)
+) ENGINE=InnoDB;
+-- 维度三态：priced=有价（含明确 0＝真免费）；missing=未提供/待补齐（告警，模型不可用）；declared_free=运营显式声明不收费（带版本，按 0 计）。
+
+CREATE TABLE business_provider_price_tier (   -- 阶梯原价：按单次请求输入长度分档
+  id VARCHAR(12) PRIMARY KEY,
+  model_id VARCHAR(96) NOT NULL,
+  rate_version INT NOT NULL,
+  up_to_input_tokens BIGINT NOT NULL,
+  input_uncached_price DECIMAL(20,8) NOT NULL,
+  cache_read_price DECIMAL(20,8) NOT NULL,
+  cache_write_price DECIMAL(20,8) NOT NULL,
+  output_price DECIMAL(20,8) NOT NULL,
+  UNIQUE KEY uq_provider_price_tier (model_id, rate_version, up_to_input_tokens)
+) ENGINE=InnoDB;
+-- 平台价由同版本 business_model_price 的系数与兑换比例按 §5.4.2 推导；智谱二维阶梯不在已选计费范围。
+
+CREATE TABLE business_provider_price_time_band (  -- 忙闲时段原价：时段 + 星期 + 法定节假日按空闲
+  id VARCHAR(12) PRIMARY KEY,
+  model_id VARCHAR(96) NOT NULL,
+  rate_version INT NOT NULL,
+  band_name VARCHAR(32) NOT NULL,
+  band_start TIME NOT NULL,                   -- 时段起（支持跨零点：band_start > band_end）
+  band_end TIME NOT NULL,
+  weekdays JSON NOT NULL,                     -- 星期范围 [1..7]，空数组=每天
+  holiday_as_idle TINYINT(1) NOT NULL DEFAULT 1, -- 法定节假日按空闲（固定规则）
+  input_uncached_price DECIMAL(20,8) NOT NULL,
+  cache_read_price DECIMAL(20,8) NOT NULL,
+  cache_write_price DECIMAL(20,8) NOT NULL,
+  output_price DECIMAL(20,8) NOT NULL,
+  INDEX ix_provider_time_band_model (model_id, rate_version)
+) ENGINE=InnoDB;
+-- 同一 model_id + rate_version 下时段带不得重叠（含跨零点展平后比较）——重叠检测在发布服务端做。
+
+CREATE TABLE business_model_price (           -- 平台价版本（模型级；系数与兑换比例随版本固化，版本可回放）
+  id VARCHAR(12) PRIMARY KEY,
+  model_id VARCHAR(96) NOT NULL,
+  rate_version INT NOT NULL,
+  coefficient DECIMAL(12,6) NOT NULL,          -- 模型级系数：必填、无缺省值、无全局默认；改系数生成新版本
+  exchange_ratio DECIMAL(18,8) NOT NULL,       -- 元→积分兑换比例：显式输入占位，与套餐定价一起重做，不写入任何测试值
+  input_uncached_credits_per_ktok DECIMAL(12,6), -- 平台价 = 原价 ÷ 1000 × 兑换比例 × 系数；原价维度 missing 时为 NULL
+  cache_read_credits_per_ktok DECIMAL(12,6),
+  cache_write_credits_per_ktok DECIMAL(12,6),
+  output_credits_per_ktok DECIMAL(12,6),
+  thinking_output_credits_per_ktok DECIMAL(12,6), -- 思考模式输出价（可选）
   min_charge_credits DECIMAL(12,4) NOT NULL DEFAULT 0,
   effective_from TIMESTAMP(6) NOT NULL, effective_to TIMESTAMP(6),
   UNIQUE KEY uq_model_price (model_id, rate_version)
 ) ENGINE=InnoDB;
-
-CREATE TABLE business_model_time_band (   -- 分时计价规则（REQ-BILLING-11）
-  id VARCHAR(12) PRIMARY KEY,
-  model_id VARCHAR(96) NOT NULL,
-  band_start TIME NOT NULL,               -- 时段起（支持跨零点：band_start > band_end）
-  band_end TIME NOT NULL,
-  weekdays JSON NOT NULL,                 -- 星期范围 [1..7]，空数组=每天
-  pricing_mode VARCHAR(16) NOT NULL CHECK (pricing_mode IN ('multiplier','absolute')),
-  multiplier DECIMAL(6,4),                -- multiplier 模式：对基础四维单价的统一系数（如 0.5）
-  input_credits_per_ktok DECIMAL(12,4),   -- absolute 模式：四维时段单价
-  output_credits_per_ktok DECIMAL(12,4),
-  cache_read_credits_per_ktok DECIMAL(12,4),
-  cache_write_credits_per_ktok DECIMAL(12,4),
-  rate_version INT NOT NULL CHECK (rate_version >= 1),
-  effective_from TIMESTAMP(6) NOT NULL, effective_to TIMESTAMP(6),
-  status VARCHAR(16) NOT NULL DEFAULT 'active' CHECK (status IN ('draft','active','retired')),
-  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-  INDEX ix_time_band_model (model_id, rate_version, effective_from)
-) ENGINE=InnoDB;
--- 约束语义（应用层与 CI 校验）：multiplier 模式四维绝对列必须为 NULL，absolute 模式反之；
--- 同一 model_id + rate_version 下时段带不得重叠（含跨零点展平后比较）——重叠检测在发布服务端做，
--- 不用数据库唯一键表达（跨零点与 weekdays 组合无法用生成列唯一键干净表达）；
--- 结算匹配顺序：命中的多条规则按 (生效区间最新, multiplier 更小) 取第一条，无命中用基础价。
+-- declared_free 维度平台价按 0 计；priced 维度按公式推导（0 只表示原价真免费）。
 
 CREATE TABLE business_model_overlay (
   model_id VARCHAR(96) PRIMARY KEY,
   is_available TINYINT(1) NOT NULL DEFAULT 0,
-  default_level VARCHAR(8) NOT NULL DEFAULT 'medium',
+  default_level VARCHAR(8),                      -- 默认思考档（平台五档 low/medium/high/xhigh/max；无思考强度或无深度思考能力时为 NULL 不设档位；由 §9.9 适配规则/官方文档预置，运营可改）
   display_name VARCHAR(96) NULL,                 -- 运营覆盖显示名；NULL＝按 model_id 自动命名（V9）
   updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
 ) ENGINE=InnoDB;
@@ -719,19 +744,10 @@ CREATE TABLE business_billing_item (
   UNIQUE KEY uq_billing_item (item_key, rate_version)
 ) ENGINE=InnoDB;
 
-CREATE TABLE business_discount_rule (
-  id VARCHAR(12) PRIMARY KEY,
-  model_id VARCHAR(96) NOT NULL,
-  kind VARCHAR(24) NOT NULL CHECK (kind IN ('batch','nightly','promo')),
-  discount_ratio DECIMAL(6,4) NOT NULL,
-  effective_from TIMESTAMP(6) NOT NULL, effective_to TIMESTAMP(6)
-) ENGINE=InnoDB;
-
-CREATE TABLE business_exchange_rate (
-  currency CHAR(3) NOT NULL, period_month CHAR(7) NOT NULL,
-  rate_to_cny DECIMAL(12,6) NOT NULL,
-  PRIMARY KEY (currency, period_month)
-) ENGINE=InnoDB;
+-- business_discount_rule、business_exchange_rate 为死表（V1 建表、V5 仅清数据、开发库 0 行、代码零引用）：
+-- 目标态退役，由前向迁移（迁移号自 V19 起，实施前核目录最大号）DROP TABLE；目标态镜像不再保留表定义。
+-- 旧 business_model_time_band（multiplier/absolute 分时计价）随价格三层重构退役：忙闲时段价改由
+-- business_provider_price_time_band 承载（绝对原价；法定节假日按空闲）；存量分时价随存量价格清空。
 
 -- ===== 模型网关（自研；DECISION-22/24） =====
 CREATE TABLE business_device (
@@ -745,6 +761,35 @@ CREATE TABLE business_device (
   UNIQUE KEY uq_device_account_key (account_id, public_key_fingerprint)   -- 账号内指纹唯一（T03；§3.2 整改计划）：吊销后同指纹不复用新建设备
 ) ENGINE=InnoDB;
 
+CREATE TABLE business_model_sync_snapshot (   -- 上游同步快照（展示与下发真源；不参与路由、计费与就绪判定）
+  model_id VARCHAR(96) PRIMARY KEY,           -- 平台模型 ID：{provider}/{upstream_model_id}
+  upstream_model_id VARCHAR(96) NOT NULL,
+  name VARCHAR(128),
+  description TEXT,
+  provider VARCHAR(64), inference_provider VARCHAR(64),
+  capabilities_raw JSON NOT NULL,             -- 上游原始能力取值（保留）
+  capabilities_norm JSON NOT NULL,            -- 平台统一能力标签集（14 项标识）
+  context_window BIGINT, max_input_tokens BIGINT, max_output_tokens BIGINT, -- NULL＝上游未提供
+  max_reasoning_tokens BIGINT, reasoning_max_input_tokens BIGINT, reasoning_max_output_tokens BIGINT,
+  request_modality JSON NOT NULL, response_modality JSON NOT NULL,
+  features JSON NOT NULL,
+  published_time VARCHAR(64), equivalent_snapshot JSON, offline_info JSON,
+  prices_raw JSON NOT NULL,                   -- 上游原始价格（仅作原价同步输入，不是计费真源）
+  synced_at TIMESTAMP(6) NOT NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE business_model_sync_diff (       -- 重新同步差异（待确认；确认后才生效）
+  id VARCHAR(12) PRIMARY KEY,
+  model_id VARCHAR(96) NOT NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','applied','discarded')),
+  candidate_snapshot JSON NOT NULL,
+  diff_json JSON NOT NULL,                    -- 逐项差异（价格/窗口/能力）
+  created_by VARCHAR(64) NOT NULL,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  decided_by VARCHAR(64), decided_at TIMESTAMP(6),
+  INDEX ix_sync_diff_model (model_id, status)
+) ENGINE=InnoDB;
+
 CREATE TABLE business_model_channel (
   id VARCHAR(12) PRIMARY KEY,
   name VARCHAR(64) NOT NULL,
@@ -752,7 +797,7 @@ CREATE TABLE business_model_channel (
   custom_base_url VARCHAR(512),
   custom_protocol VARCHAR(16) CHECK (custom_protocol IN ('openai','anthropic')),
   api_key_cipher VARBINARY(1024) NOT NULL,
-  model_catalog JSON NOT NULL,
+  model_catalog JSON NOT NULL,                -- [{model_id, upstream_model_id, capabilities?}]；model_id={provider}/{upstream_model_id}；capabilities 取 14 项平台能力标签标识
   status VARCHAR(16) NOT NULL DEFAULT 'active' CHECK (status IN ('active','disabled')),
   last_probe_at TIMESTAMP(6),
   last_probe_ok TINYINT(1),
@@ -761,7 +806,8 @@ CREATE TABLE business_model_channel (
   created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
   CHECK ((custom_base_url IS NULL AND custom_protocol IS NULL)
-      OR (custom_base_url IS NOT NULL AND custom_protocol IS NOT NULL))
+      OR (custom_base_url IS NOT NULL AND custom_protocol IS NOT NULL)),
+  UNIQUE KEY uq_model_channel_provider (provider)   -- 渠道与供应商一对一：禁止重复添加相同供应商
 ) ENGINE=InnoDB;
 
 CREATE TABLE business_gateway_token (
@@ -795,7 +841,7 @@ CREATE TABLE business_gateway_call_record (
   cache_read_tokens BIGINT, cache_write_tokens BIGINT, reasoning_tokens BIGINT,
   observed_credits DECIMAL(20,8) NOT NULL DEFAULT 0, -- 未记账的在途累计观测估值，只供守卫
   final_usage_json JSON,                 -- 网关取得的上游最终原生 usage，无正文
-  pricing_snapshot JSON NOT NULL,        -- 调用时刻命中价及上游成本价版本
+  pricing_snapshot JSON NOT NULL,        -- 调用时刻命中平台价（系数、兑换比例、三态）及供应商原价版本
   upstream_cost DECIMAL(20,8), upstream_currency CHAR(3), -- 实际成本独立于用户实扣
   is_billable TINYINT(1) NOT NULL DEFAULT 1,
   error_class VARCHAR(32), http_status INT,
@@ -990,13 +1036,13 @@ CREATE TABLE business_diagnostic_event (
 
 ### 2.7.1.1 商业化域目标结构与破坏性重建（2026-11-25 裁定）
 
-- **配置归属**：供应商地址、协议、重试默认值由代码拥有的模型适配器提供；平台模型能力（上下文、输出、思考支持与参数 schema）由客户端钉版 AgentScope `ModelCard` 提供。服务端只拥有渠道目录、业务覆盖层、价格与就绪状态，不维护模型能力种子。管理接口不受理能力技术字段，也不受理覆盖层的展示分组、排序、`level_map` 与风险标记。
-- **渠道**：`business_model_channel` 仅保留 `id/name/provider/custom_base_url/custom_protocol/api_key_cipher/model_catalog/status/last_probe_*/created_at/updated_at`。删除 `base_url/priority/weight/retry_policy/param_mapping`；预设渠道运行配置由适配器解析，自定义渠道使用统一默认重试与超时。
-- **模型覆盖**：`business_model_overlay` 仅保留 `model_id/is_available/default_level/display_name/updated_at`；`display_name` 为可空运营显示名覆盖，空值按模型 ID 自动命名。默认窗口不落库，由客户端按官方卡 `context_size` 计算 `default_window_tokens = min(200000, floor(context_size × 0.90))`（§9.4），服务端不下发该字段。展示分组与排序由系统计算。
+- **配置归属**：供应商地址、协议、重试默认值由代码拥有的模型适配器提供；上游模型的能力、上下文窗口、最大输出与原价由上游同步快照承载（展示与下发真源，不参与路由、计费与就绪判定），上游缺的由运营补齐维护（能力标签、窗口、档位、价格）；服务端拥有渠道目录、上游同步快照（含重新同步差异）、业务覆盖层、价格版本与就绪状态。管理接口不受理 `level_map`、展示分组、排序与风险标记。
+- **渠道**：`business_model_channel` 仅保留 `id/name/provider/custom_base_url/custom_protocol/api_key_cipher/model_catalog/status/last_probe_*/created_at/updated_at`。删除 `base_url/priority/weight/retry_policy/param_mapping`；预设渠道运行配置由适配器解析，自定义渠道使用统一默认重试与超时。渠道与供应商一对一：`provider` 加唯一键 `uq_model_channel_provider`，创建时校验（含自定义渠道供应商标识）。`model_catalog` 条目为 `{model_id, upstream_model_id, capabilities?}`，`model_id` 按 `{provider}/{upstream_model_id}` 生成。
+- **模型覆盖**：`business_model_overlay` 仅保留 `model_id/is_available/default_level/display_name/updated_at`；`display_name` 为可空运营显示名覆盖，空值按模型 ID 自动命名。默认窗口不落库，由客户端按模型上下文窗口（上游同步快照优先）计算 `default_window_tokens = min(200000, floor(context_size × 0.90))`（§9.4），服务端不下发该字段。展示分组与排序由系统计算。
 - **套餐当前配置**：`business_plan` 直接保存商品要素与 `config_version`，状态仅 `active/disabled`，币种固定 `CNY`；`seat_count` 仅组织套餐允许非空且必须大于零。不同席位是不同套餐，下单不接收 `seats`。V6 增加生成列 `active_trial` 与唯一索引 `uq_plan_active_trial`，数据库强制同一时间最多一个在售体验套餐；激活第二个返回 409 `ORDER_INVALID_STATE`。
 - **套餐快照**：下单、续费、升级与体验发放在同一事务内锁定当前配置并生成 `business_plan_snapshot`；快照保存内部稳定 `code`，V6 按 `plan_id` 回填当前套餐 `code` 后改为非空。订单、订阅与积分批次引用 `plan_snapshot_id`，非套餐来源批次该字段为空。快照创建后不可变，UPDATE/DELETE 由触发器拒绝，仓储只暴露插入与查询。
 - **删除结构**：删除 `business_plan_version` 与 `business_plan_version_limit`；不保留旧字段兼容、旧接口回放、双写或历史迁移逻辑。
-- **价格双轨**：`business_model_price` 与 `business_model_time_band` 维护用户四维价格、最低计费与分时价；`business_provider_price` 按供应商维护四维成本价与生效区间，仅供成本与毛利核算。候选渠道缺生效成本价时不得参与路由。
+- **价格三层**：供应商原价（`business_provider_price`＋阶梯 `business_provider_price_tier`＋忙闲时段 `business_provider_price_time_band`，模型级、按 `rate_version` 版本化，真实币种与单位，四维三态，不记录来源）→ 模型系数（落 `business_model_price.coefficient`，模型级、必填、无缺省值、无全局默认）→ 平台价（`business_model_price` 四维平台价、思考模式输出价、最低计费与生效区间，按 原价 ÷ 1000 × 兑换比例 × 系数 推导；兑换比例显式输入占位）。全平台只有供应商原价与平台价两套价格，不提供参考结构单价；未补齐价格维度或未填系数的模型为告警态不可用。
 - **迁移守卫**：V5 位于默认迁移目录，通过 Flyway placeholder `commercial_reset_authorized` 强制守卫；普通启动与普通迁移该值为 `false`，V5 必须报错退出且不清数据。仅专用 `cloud-commercial-reset` 命令在停机窗口、目标库与环境确认、备份与恢复方案齐备后允许授权执行；dev 库同时满足 `UWORK_DEV_DB_CONFIRM` 守卫。
 - **清空范围**：模型渠道、覆盖、偏好、用户价格、分时价、供应商成本价、计费项、折扣与汇率；套餐、快照、订单、退款、发票、订阅、结算批次；积分批次、账本、计费主体缓存、用量；网关调用、模型诊断与 `system_reconcile_run`。组织策略旧模型白名单清空，成员额度行保留但 `used_credits` 清零。
 - **保留范围**：账号、身份、登录会话、注册与账号治理数据；组织、成员、邀请、空间、组织策略与成员额度；设备与网关令牌；能力、专家与制品；系统配置、引导管理员与审计链。重置后账号余额、组织席位均为 0，净库不自动写入体验套餐。
@@ -1336,7 +1382,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 - 首个生产版本后（DECISION-28 已决）：初始化脚本冻结为「新建库专用」，演进走增量迁移链（每库一条，重启往返/幂等门禁=GUARDRAIL-10）——云端部分已随 2026-11-23 §2.7.1 改判提前落地为 Flyway 迁移链；本地在进入该阶段前维持「单脚本＋清库重建」。
 - 初始化脚本验证：从本文 SQL 围栏提取 DDL，分别在 SQLite 内存库执行 platform.db 全量与 install.db 裁剪脚本，验证状态、唯一键、外键、事务回滚、`integrity_check` 和 `foreign_key_check`。内存验证不覆盖 WAL 持久性、磁盘 rename 崩溃恢复或调度器实现；实际结果随验证记录报告，不在设计正文维护检查项计数副本。
 - 云端迁移链（MySQL 方言）以真库迁移冒烟为门禁：`CloudSchemaIT` 自净库重放 `V1`～`V3`，断言表集、`business_auth_session.channel` 列与首个运营账号种子行；MySQL 8 空库建表、主体/成员行锁与并发记账、支付回调、官方框架钩子及真实供应商用量均以集成测试实测为据，不把 SQLite 或公式检查当成这些机制已实测的证据。
-- **上游成本侧时段价取舍**：`business_provider_price` 不另设时段带表——上游厂商公告的时段价（若有）按「生效区间多行」承载（一行=一个价格区间，近似时段粒度）；与平台售价侧 `business_model_time_band` 的精确时段带分离，避免把上游公告粒度误当成平台承诺粒度；毛利核算按两张表实际命中行计算。
+- **忙闲时段价与原价承载**：供应商原价以 `business_provider_price` 版本行承载；上游返回的阶梯与忙闲时段价按 `business_provider_price_tier`（按单次请求输入长度分档）与 `business_provider_price_time_band`（时段＋星期＋法定节假日按空闲）承载，平台价由同版本系数与兑换比例推导；不再另设按生效区间多行近似时段的成本表，也不再保留 multiplier/absolute 双模式的分时表。
 
 ## 2.10 验收判据
 
@@ -1344,7 +1390,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 |---|---|
 | 旧表映射覆盖率 100% | 对照取证清单脚本核对 |
 | 建表脚本与关键约束可执行 | SQLite 两库执行、状态/唯一键/外键/回滚探针及完整性检查；MySQL 空库与并发事务须单独实测（边界见 §2.9） |
-| 分时计价规则（REQ-BILLING-11） | 时段带发布重叠检测拦截（红验）；跨零点时段匹配用例（23:30 发起、00:10 返回的调用按各自时刻分价）；无命中回落基础价 |
+| 忙闲时段规则（REQ-BILLING-11） | 时段带发布重叠检测拦截（红验）；跨零点时段匹配用例（23:30 发起、00:10 返回的调用按各自时刻分价）；法定节假日按空闲；无命中回落标准价 |
 | 全部业务表 business_/system_ 前缀；官方表经公开接口管理且在 engine.db | 扫描+diff+文件名断言 |
 | ID 规范落进接口层 | short_id 正则进接口校验；生成函数单测覆盖格式与唯一性 |
 | 底座不可见 | 数据根与库文件名扫描无技术底座名称 |

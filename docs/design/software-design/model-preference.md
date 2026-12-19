@@ -11,7 +11,7 @@
 | 控件 | 官方字段 | 落点 | 生效时机 |
 |---|---|---|---|
 | 思考开关 | `Parameters.thinking_enable: bool \| None`（2.0.12 起为三态：未配置即不下发，交回厂商默认）；Anthropic 另有 `thinking_mode: adaptive/enabled/disabled` | 会话聊天模型配置的 parameters | 下一轮（中间件应用，§9.3）；**偏好不发 PATCH**，仅模型切换走 PATCH（运行中 409） |
-| 思考强度 | OpenAI `reasoning_effort`；Anthropic 新模型用原生 effort（`thinking_budget` 仅旧模型/兼容端点）；百炼 `thinking_budget`；Kimi `reasoning_effort` | 同上 | 同上 |
+| 思考强度 | 平台五档 `low/medium/high/xhigh/max`，映射见 §9.9：OpenAI 兼容 `reasoning_effort`；Anthropic `output_config.effort`（`thinking_budget` 仅旧模型/兼容端点）；百炼按 `reasoning_effort` / `thinking_budget`（互斥规则见 §9.9）；Kimi `reasoning_effort` | 同上 | 同上 |
 | 显示状态 | 客户端过滤官方思考块事件（`ThinkingBlock*`）；Anthropic 新模型开显示须联动厂商参数 `thinking_display=summarized`（否则服务端默认省略，思考块为空） | 客户端 + 厂商参数（必填条件） | 渲染立即；参数下一轮 |
 | 上下文窗口 | 官方 `ContextConfig.trigger_ratio`（0.30–0.90，与保留/缓冲比联动钳位） | Agent 上下文配置的**每轮覆盖**（中间件） | 下一轮（运行前） |
 
@@ -46,9 +46,9 @@
 | `default_level` | 产品默认体验 | 默认思考档；默认窗口按 §9.4 公式由 `context_size` 计算并经 `/v1/models` 下发，不在覆盖表存储 |
 | `display_name` | 运营展示口径 | 可空覆盖显示名；空值按模型 ID 的 ASCII 分段规则自动生成，例 `qwen3.8-flash → Qwen3.8-Flash` |
 
-模型展示分组与排序由系统计算；能力、窗口与思考档位映射由客户端官方 `ModelCard` 提供，均不存入覆盖表，也不再由服务端种子维护。用户价格与供应商成本价按 §5.4 双轨维护。渠道目录条目可携带运营标注的 `capabilities` 展示标签（枚举见 §6.9），仅控制台列表展示，不进入覆盖表，也不参与客户端能力判定。
+模型展示分组与排序由系统计算；模型能力标签、上下文窗口与最大输出以上游同步快照为展示与下发真源（上游缺的由运营补齐维护，不参与路由、计费与就绪判定），思考档位按平台五档与供应商适配规则（§9.9）确定，均不存入覆盖表。供应商原价、模型系数与平台价按 §5.4 三层维护。渠道目录条目的 `capabilities` 取平台统一能力标签集（14 项标识见 §6.9），仅用于展示、筛选与识别，不进入覆盖表，也不参与路由、计费与就绪判定。
 
-**合并规则**：客户端展示 = 官方能力卡（能力/窗口/思考映射的唯一真源）+ 云端部署与商业覆盖（渠道目录/上架/价格/默认档/显示名）；平台合并视图之后追加本机启用的自定义模型。冲突时平台模型能力以官方卡为准，商业配置与显示名以云端为准；自定义模型只在本机登记，不进入平台覆盖表。云端可达但平台模型未上架或缺就绪条件时不可选；仅云端不可达时沿用既有明确失败口径，不把不可达伪装成可用目录。
+**合并规则**：客户端展示 = 上游同步快照（能力与窗口的展示与下发真源）+ 云端部署与商业覆盖（渠道目录/上架/档位/价格/默认档/显示名）；平台合并视图之后追加本机启用的自定义模型。快照缺失的能力/窗口以官方 `ModelCard` 兜底，商业配置与显示名以云端为准；自定义模型只在本机登记，不进入平台覆盖表。云端可达但平台模型未上架或缺就绪条件时不可选；仅云端不可达时沿用既有明确失败口径，不把不可达伪装成可用目录。
 
 **模型为平台级统一管理**（用户裁定 2026-11-03）：不同供应商的平台模型由平台统一目录（网关渠道 `model_catalog` + 覆盖层）管理与计价。自定义模型（BYOK）已于 2026-11-28 实现，来源 `source='custom'`，仅在内核本地登记、经独立 BYOK 网关通道、不进账务；`GET /v1/models` 在平台合并视图之后追加本机启用的自定义模型。
 
@@ -74,7 +74,7 @@
 
 ## 9.4 上下文窗口：换算与钳位
 
-**平台默认窗口（2026-11-29 裁定；云端计算，经 `/v1/models` 下发）**：
+**平台默认窗口（2026-11-29 裁定；云端计算，经 `/v1/models` 下发；`context_size` 取上游同步快照优先）**：
 
 ```text
 default_window_tokens = min(200000, floor(context_size × 0.90))
@@ -151,38 +151,49 @@ buffer  = min(0.20, trigger - 0.05)
 设置 → 模型偏好（AntD 5 + AntD X 组件族）：
 
 - **两页签**：默认 / 自定义。
-- **表格列**：模型（图标+名称）、思考开关、强度下拉（五档；预算型显示「高 · 16K」）、显示状态开关、窗口滑杆（区间刻度 + 「占模型上限 x%」）。
-- **默认档**：逐模型配置（`default_level` 管理端可调 + 默认窗口按 §9.4 平台公式计算，D-15）；三预设（极速=关/off/关、均衡=开/medium/开、深度=开/high/开）降级为**用户可选的批量设置入口**（一键套用后仍可逐模型改；预设不再携带窗口比例）。
-- **参考价列**（§5.7）：来自 `GET /api/v1/pricing` 的 `reference_price_credits_per_ktok`，悬浮展开四维单价与分时价。
+- **表格列**：模型（图标+名称）、思考开关、强度下拉（平台五档 低/中/高/极高/最大；预算型显示「高 · 16K」）、显示状态开关、窗口滑杆（区间刻度 + 「占模型上限 x%」）。
+- **默认档**：逐模型配置（`default_level` 管理端可调 + 默认窗口按 §9.4 平台公式计算，D-15）；支持档位与默认档按 §9.9 由上游档位字段或供应商官方文档预置、运营可改，无深度思考能力的模型不设档位；三预设（极速=关/off/关、均衡=开/medium/开、深度=开/high/开）降级为**用户可选的批量设置入口**（一键套用后仍可逐模型改；预设不再携带窗口比例）。
+- **平台价列**（§5.7）：来自 `GET /api/v1/pricing` 的生效平台价；只显示平台价，不显示参考结构单价；展示形式（是否展开阶梯/忙闲时段/思考模式价）属界面设计阶段待定。
 - **交互**：不可用模型整行置灰 + 原因（套餐不含/组织未授权/模型下线/未配置模型渠道）；保存反馈「已保存，下一轮生效」，在途附「当前轮仍使用旧设置」；非法组合不可提交；强制思考模型开关锁定显示锁图标。
 
 ## 9.8 与计费联动（思考档位系数唯一落点）
 
 | 偏好 | 成本影响 | 预检系数 |
 |---|---|---|
-| 思考开+强度 | 输出 token 增加（思考计入输出） | `effort_factor`：off 0.6 / low 0.8 / medium 1.0 / high 1.8 / max 2.5（可配） |
+| 思考开+强度 | 输出 token 增加（思考计入输出） | `effort_factor`：思考关 0.6 / low 0.8 / medium 1.0 / high 1.8 / xhigh 待校准（可配）/ max 2.5（可配） |
 | 窗口调大 | 输入 token 增加（历史更长） | 预估输入按 `min(有效窗口, 历史+新增)` |
 | 厂商显示参数切换 | 输出可能微增/微降（估算，未实测） | 不计入预检系数（实测后修订） |
 | 压缩 | 一次模型调用 | 单列压缩计费项 |
 
 预检系数是**成本预估口径，不是约束**（D-13 已决不约束档位与窗口）；偏好面板在强度与窗口控件旁展示成本提示（如「高强度约使输出 token 增加 ~1.8×」）。
 
-## 9.9 厂商思考参数映射表（唯一权威表）
+## 9.9 思考档位适配与厂商参数映射表（唯一权威表）
 
-平台档位：`off / low / medium / high / max`。供应商协议映射由官方模型类与现有协议默认表提供，模型族档位映射由客户端按官方 `ModelCard.parameter_schema` 推导；新增模型不再要求维护服务端种子，新增供应商或协议适配仍通过代码评审与上游契约测试发布，不在管理端编辑。经自研网关的保真以白名单透传与 PoC 门禁保证（§6.5.3/§6.7）。
+**平台统一五档（后续可扩）**：低 `low`、中 `medium`、高 `high`、极高 `xhigh`、最大 `max`；强弱顺序 `low < medium < high < xhigh < max`。模型本身无思考强度或无深度思考能力时不设档位；思考关闭由思考开关承担。
 
-| 厂商（官方字段） | off | low | medium | high | max | 网关映射 |
-|---|---|---|---|---|---|---|
-| OpenAI `reasoning_effort` | `none` | `low` | `medium` | `high` | `xhigh` | 顶层强度原样透传（官方枚举无 max，平台 max 映射 xhigh——产品取舍非遗漏） |
-| Anthropic | 清 `thinking_mode`+关开关 | 自适应+low | 自适应+medium | 自适应+high | 自适应+max（原生更高档归并到 max） | 强度映射 thinking 配置；显示参数白名单透传（PoC 验证） |
-| 百炼 `thinking_budget` | `enable_thinking=false` | 4096 | 8192 | 16384 | 32768 | 开关与预算原样透传（兼容模式直发）；超预算即截断出终稿（厂商语义，界面注明） |
-| Kimi 旗舰（恒开） | 不可选 | low | high | high | max | 零改写透传；切档可能破坏前缀缓存（厂商语义，帮助文档注明） |
-| DeepSeek | 关 | high | high | high | max | 按模型后缀显式设置（映射表驱动；原生仅 high/max，低档由官方映射到 high） |
-| 智谱 GLM（兼容端点） | 关 | low | high | high | max | 透传；无官方模型类，参数不保证，界面标「兼容端点」 |
-| MiniMax `thinking_enable`（布尔，无档位强度） | `thinking_enable=false`（type='disabled'，能否关取决于模型） | 自适应开 | 自适应开 | 自适应开 | 自适应开 | 开关原样透传（True→`thinking.type='adaptive'`；官方类 `MiniMaxChatModel`，2026-11-19 核证）；布尔语义无档位差异，界面注明。网关路径（2026-11-22 用户裁定网关兼容 Anthropic 协议，§6.9）：官方类直指网关 Anthropic 出口（鉴权双头，钉版 SDK 实发 Authorization Bearer——实测核证），`thinking.type` 经 Anthropic DTO 白名单原样透传 |
-| ReMe 记忆链（注入实例，非用户档位） | 恒 `False` | 不适用 | 不适用 | 不适用 | 不适用 | 记忆内部调用不跟随用户五档：构造记忆专用网关模型实例并经公开字段 `ReMeMiddleware.Parameters.chat_model` 注入，实例显式钉 `thinking_enable=False`；官方内部 config 的默认参数在注入路径不被消费（EVIDENCE-15），故档位只由注入实例决定 |
+**档位来源与适配规则**：
 
-> 未配置语义（2.0.12）：`thinking_enable` 为 `bool | None`，未配置即不下发、交回厂商默认。因此本表每一档都必须是**显式值**，PoC-1 判据集需覆盖「未配置」用例——断言未配置时请求体不含该字段，且产品路径不会出现空值落到厂商默认。
+| 情形 | 规则 |
+|---|---|
+| 上游接口返回支持档位（如 DeepSeek `effort.supported_levels`/`effort.default_level`、OpenRouter `reasoning.supported_efforts`/`reasoning.default_effort`） | 取与平台五档的交集；有上游默认档且属交集则用之为默认。默认档回落：上游未给默认档且支持档位里没有「高」时，取比「高」强的最近一档；没有更强的取支持档位里最强的一档。运营可改 |
+| 接口不返回档位、官方文档有档位 | 按供应商官方文档各自预置（不设全渠道统一默认），运营可改：百炼按模型族（DeepSeek-V4 系列 `high/max` 默认 `high`；qwen3.8 系列 `low/medium/xhigh` 默认 `xhigh`）；MiniMax（M4 系 `low/medium/high/xhigh/max` 默认 `max`；M3 不支持深度调节）；Kimi（`low/high/max` 默认 `max`，`kimi-k3.1-pro`） |
+| 上游模型本身无思考强度（旧模型） | 不设档位 |
+| 无深度思考能力 | 不设档位 |
+| 上游列表只返回模型 ID（如 MiniMax） | 能力、窗口、档位与价格全部走运营补齐维护 |
+| DeepSeek 快照（`-1017`/`-1214`） | 官方文档只点名基础名 `deepseek-v4.1-flash`（DeepSeek-V4 系列 `high`/`max` 默认 `high`），未点名快照；按族预置仅依据同族推断，不是已证实事实——运营配置处给提示「该族文档为高/最大」，是否对快照生效列为未取证 |
+
+**档位传递通道（公开面，不修改钉版、不 monkeypatch、不导入私有模块）**：
+
+| 渠道/模型类 | 传递规则 |
+|---|---|
+| OpenAI 兼容（`GatewayChatModel` → `OpenAIChatModel.Parameters.reasoning_effort`） | 平台五档写入 `reasoning_effort`；官方 Literal 为 `none/minimal/low/medium/high/xhigh`，不含 `max`，`max` 档经官方公开 `extra_body` 写入 `reasoning_effort=max`（公开属性赋值）；`level_map` 的字段面取实际运行参数类（`OpenAIChatModel.Parameters`），而非官方卡 schema。百炼 `deepseek-v4.1-flash` 忽略 `thinking_budget`，走 `reasoning_effort`；qwen3.8 系列 `reasoning_effort` 与 `thinking_budget` 不可同设，走 `reasoning_effort` 后不得同时带 `thinking_budget` |
+| Anthropic（`AnthropicChatModel.Parameters.reasoning_effort`，Literal 含 `max`） | 写入请求体 `output_config.effort`（不是顶层 `reasoning_effort`）；平台网关 Anthropic 入口白名单含 `output_config`（§6.9） |
+| 其他供应商 | 按各自实际字段（`reasoning_effort` / 开关字段）映射；不支持档位的模型不设档位 |
+| ReMe 记忆链（注入实例，非用户档位） | 恒 `thinking_enable=False`：构造记忆专用网关模型实例并经公开字段 `ReMeMiddleware.Parameters.chat_model` 注入，不跟随用户五档（ADR-021） |
+
+> 未配置语义（2.0.12）：`thinking_enable` 为 `bool | None`，未配置即不下发、交回厂商默认。因此产品路径每一档都必须是**显式值**，PoC-1 判据集需覆盖「未配置」用例——断言未配置时请求体不含该字段，且产品路径不会出现空值落到厂商默认。
+
+模型支持档位与默认档由上游接口或供应商官方文档预置、运营可改；新增供应商或协议适配仍通过代码评审与上游契约测试发布，不在管理端编辑协议映射。经自研网关的保真以白名单透传与 PoC 门禁保证（§6.5.3/§6.7）。
 
 ## 9.10 数据与验收
 

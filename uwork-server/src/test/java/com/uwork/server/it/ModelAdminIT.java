@@ -18,6 +18,12 @@ import com.uwork.server.modelgateway.channel.model.OverlayDO;
 import com.uwork.server.modelgateway.channel.service.OverlayAdminService;
 import com.uwork.server.platform.mail.manager.DevLogMailSender;
 import java.math.BigDecimal;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -30,25 +36,35 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** 模型配置聚合、六态推导与业务默认值维护。 */
+/**
+ * 模型配置聚合、六态推导与业务默认值维护。
+ * 按模型寻址的默认设置用例走 RANDOM_PORT＋JDK HttpClient：查询参数的 URI 解码由容器完成，MockMvc 覆盖不到。
+ */
 @Tag("it")
-@SpringBootTest
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
 class ModelAdminIT extends ItBase {
 
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final HttpClient CLIENT = HttpClient.newHttpClient();
+
+    @LocalServerPort int port;
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -89,7 +105,7 @@ class ModelAdminIT extends ItBase {
         assertThat(pending.has("default_window_tokens")).isFalse();
         assertThat(pending.has("system_default_level")).isFalse();
 
-        mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
+        mvc.perform(putDefaults("deepseek-chat")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"is_available\":true,\"default_level\":\"high\"}"))
@@ -220,7 +236,7 @@ class ModelAdminIT extends ItBase {
         String accessToken = ItAccounts.registerUser(
                 mvc, mailBox, jdbc, "model-display-viewer@example.com");
 
-        mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
+        mvc.perform(putDefaults("deepseek-chat")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"is_available\":true,\"default_level\":\"high\","
@@ -237,14 +253,14 @@ class ModelAdminIT extends ItBase {
                 .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].label").value("运营显示名"));
 
         // 缺省字段保持旧覆盖；空字符串清空覆盖并恢复自动命名。
-        mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
+        mvc.perform(putDefaults("deepseek-chat")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"is_available\":true,\"default_level\":\"high\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.label").value("运营显示名"))
                 .andExpect(jsonPath("$.display_name").value("运营显示名"));
-        mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
+        mvc.perform(putDefaults("deepseek-chat")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"is_available\":true,\"default_level\":\"high\",\"display_name\":\"\"}"))
@@ -280,7 +296,7 @@ class ModelAdminIT extends ItBase {
     @Test
     void displayNameRejectsNonTextualOverlongAndControlCharacters() throws Exception {
         createChannelWithModel("deepseek", "deepseek-chat");
-        mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
+        mvc.perform(putDefaults("deepseek-chat")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"is_available\":true,\"default_level\":\"high\","
@@ -289,7 +305,7 @@ class ModelAdminIT extends ItBase {
 
         for (String displayName : List.of("null", "123", "\"" + "名".repeat(97) + "\"",
                 "\"含\\n换行\"")) {
-            mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
+            mvc.perform(putDefaults("deepseek-chat")
                             .header("Authorization", ItAccounts.bearer(operatorToken))
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"is_available\":true,\"default_level\":\"high\","
@@ -302,7 +318,7 @@ class ModelAdminIT extends ItBase {
                 String.class, "deepseek-chat")).isEqualTo("合法显示名");
         assertThat(audits("admin.model.defaults.updated")).hasSize(1);
 
-        mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
+        mvc.perform(putDefaults("deepseek-chat")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"is_available\":true,\"default_level\":\"high\","
@@ -313,7 +329,7 @@ class ModelAdminIT extends ItBase {
 
     @Test
     void defaultsRejectTechnicalFields() throws Exception {
-        mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
+        mvc.perform(putDefaults("deepseek-chat")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"is_available\":true,\"default_level\":\"high\","
@@ -325,7 +341,7 @@ class ModelAdminIT extends ItBase {
     @Test
     void defaultsRejectRemovedWindowRatioAndAcceptPlatformLevel() throws Exception {
         // default_window_ratio 已删除：进入未知字段拒绝分支，detail 必须点名旧字段（§6.9）。
-        mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
+        mvc.perform(putDefaults("deepseek-chat")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"is_available\":true,\"default_level\":\"high\","
@@ -334,7 +350,7 @@ class ModelAdminIT extends ItBase {
                 .andExpect(jsonPath("$.code").value("GATEWAY_PARAM_REJECTED"))
                 .andExpect(jsonPath("$.detail").value(containsString("default_window_ratio")));
         createChannelWithModel("deepseek", "deepseek-chat");
-        mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
+        mvc.perform(putDefaults("deepseek-chat")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"is_available\":true,\"default_level\":\"low\"}"))
@@ -345,7 +361,7 @@ class ModelAdminIT extends ItBase {
     @Test
     void listDerivesReadyWithoutMetadataMissingChannelAndDisabledInOrder() throws Exception {
         createChannelWithModel("company-private", "custom-model");
-        mvc.perform(put("/api/v1/admin/models/custom-model/defaults")
+        mvc.perform(putDefaults("custom-model")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"is_available\":true,\"default_level\":\"low\"}"))
@@ -357,7 +373,7 @@ class ModelAdminIT extends ItBase {
                 .isEqualTo("ready");
 
         createChannelWithModel("deepseek", "deepseek-chat");
-        mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
+        mvc.perform(putDefaults("deepseek-chat")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"is_available\":true,\"default_level\":\"high\"}"))
@@ -366,13 +382,128 @@ class ModelAdminIT extends ItBase {
         assertThat(findModel(listModels(), "deepseek-chat").path("state").asText())
                 .isEqualTo("missing_channel");
 
-        mvc.perform(put("/api/v1/admin/models/custom-model/defaults")
+        mvc.perform(putDefaults("custom-model")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"is_available\":false,\"default_level\":\"off\"}"))
                 .andExpect(status().isOk());
         assertThat(findModel(listModels(), "custom-model").path("state").asText())
                 .isEqualTo("disabled");
+    }
+
+    // —— 以下默认设置寻址用例走真实嵌入式容器（US-PLT-06：含斜杠 ID 完整寻址、缺失/空白 400、旧路径不再生效）——
+
+    // 末例是平台模型 ID「供应商/上游 ID」的常见形态：上游 ID 自带斜杠、点号与冒号，须整体原样寻址。
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "deepseek-chat",
+        "MiniMax/MiniMax-M4",
+        "dashscope/MiniMax/MiniMax-M4",
+        "openrouter/anthropic/claude-sonnet-4.5:thinking"
+    })
+    void defaultsAddressedByQueryParamSurvivesRealContainerDecoding(String modelId) throws Exception {
+        createChannelWithModel("dashscope", modelId);
+
+        HttpResponse<String> saved = http("PUT", defaultsPath(modelId),
+                "{\"is_available\":true,\"default_level\":\"high\",\"display_name\":\"运营显示名\"}");
+
+        assertThat(saved.statusCode()).isEqualTo(200);
+        JsonNode view = JSON.readTree(saved.body());
+        assertThat(view.path("model_id").asText()).isEqualTo(modelId);
+        assertThat(view.path("is_available").asBoolean()).isTrue();
+        assertThat(view.path("default_level").asText()).isEqualTo("high");
+        assertThat(view.path("display_name").asText()).isEqualTo("运营显示名");
+        assertThat(jdbc.queryForMap(
+                "SELECT default_level, display_name FROM business_model_overlay WHERE model_id = ?",
+                modelId))
+                .containsEntry("default_level", "high")
+                .containsEntry("display_name", "运营显示名");
+        assertThat(jdbc.queryForObject(
+                "SELECT is_available FROM business_model_overlay WHERE model_id = ?",
+                Boolean.class, modelId))
+                .isTrue();
+        List<Map<String, Object>> audits = audits("admin.model.defaults.updated");
+        assertThat(audits).hasSize(1);
+        assertThat(audits.get(0)).containsEntry("subject_id", modelId);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "model_id=", "model_id=%20", "model_id=%09"})
+    void missingOrBlankModelIdReturns400ProblemDetailWithoutWritingDefaults(String rawQuery)
+            throws Exception {
+        createChannelWithModel("deepseek", "deepseek-chat");
+        String path = "/api/v1/admin/models/defaults" + (rawQuery.isEmpty() ? "" : "?" + rawQuery);
+
+        HttpResponse<String> response = http("PUT", path,
+                "{\"is_available\":true,\"default_level\":\"high\"}");
+
+        assertThat(response.statusCode()).isEqualTo(400);
+        JsonNode problem = JSON.readTree(response.body());
+        assertThat(problem.path("status").asInt()).isEqualTo(400);
+        assertThat(problem.path("detail").asText()).isEqualTo("model_id 必须是非空字符串");
+        assertThat(problem.path("trace_id").asText()).isNotBlank();
+        assertThat(overlayCount()).isZero();
+        assertThat(audits("admin.model.defaults.updated")).isEmpty();
+    }
+
+    @Test
+    void unknownModelIdReturns404WithExistingCodeAndWritesNothing() throws Exception {
+        createChannelWithModel("deepseek", "deepseek-chat");
+
+        HttpResponse<String> response = http("PUT", defaultsPath("no-such-model"),
+                "{\"is_available\":true,\"default_level\":\"high\"}");
+
+        assertThat(response.statusCode()).isEqualTo(404);
+        JsonNode problem = JSON.readTree(response.body());
+        assertThat(problem.path("code").asText()).isEqualTo("GATEWAY_MODEL_NOT_FOUND");
+        assertThat(problem.path("trace_id").asText()).isNotBlank();
+        assertThat(overlayCount()).isZero();
+        assertThat(audits("admin.model.defaults.updated")).isEmpty();
+    }
+
+    @Test
+    void modelIdInBodyIsStillRejectedAsUnregisteredField() throws Exception {
+        createChannelWithModel("deepseek", "deepseek-chat");
+
+        HttpResponse<String> response = http("PUT", defaultsPath("deepseek-chat"),
+                "{\"is_available\":true,\"default_level\":\"high\",\"model_id\":\"other-model\"}");
+
+        assertThat(response.statusCode()).isEqualTo(400);
+        JsonNode problem = JSON.readTree(response.body());
+        assertThat(problem.path("code").asText()).isEqualTo("GATEWAY_PARAM_REJECTED");
+        assertThat(problem.path("detail").asText()).contains("model_id");
+        assertThat(overlayCount()).isZero();
+        assertThat(audits("admin.model.defaults.updated")).isEmpty();
+    }
+
+    @Test
+    void retiredPathAddressingNoLongerSucceeds() throws Exception {
+        createChannelWithModel("dashscope", "deepseek-chat");
+        createChannelWithModel("dashscope", "MiniMax/MiniMax-M4");
+        String encodedSlash = URLEncoder.encode("MiniMax/MiniMax-M4", StandardCharsets.UTF_8);
+        String body = "{\"is_available\":true,\"default_level\":\"high\"}";
+
+        // 含编码斜杠的旧路径形态只约束「不再生效」：拒绝层（容器）不在断言范围内，
+        // 实际状态码与响应体类型写入测试输出，供复测记录。
+        HttpResponse<String> rejectedBeforeRouting = http("PUT",
+                "/api/v1/admin/models/" + encodedSlash + "/defaults", body);
+        String contentType = rejectedBeforeRouting.headers().firstValue("Content-Type").orElse("（无）");
+        System.out.printf("旧路径形态（含编码斜杠）PUT → HTTP %d，Content-Type=%s%n",
+                rejectedBeforeRouting.statusCode(), contentType);
+        assertThat(rejectedBeforeRouting.statusCode() / 100).isNotEqualTo(2);
+
+        // 无斜杠的旧路径形态落在路由层：映射已删，须为带 trace_id 的 404 标准错误体。
+        HttpResponse<String> unrouted = http("PUT", "/api/v1/admin/models/deepseek-chat/defaults", body);
+        assertThat(unrouted.statusCode()).isEqualTo(404);
+        assertThat(unrouted.headers().firstValue("Content-Type").orElse(""))
+                .startsWith("application/problem+json");
+        JsonNode problem = JSON.readTree(unrouted.body());
+        assertThat(problem.path("status").asInt()).isEqualTo(404);
+        assertThat(problem.path("detail").asText()).isNotBlank();
+        assertThat(problem.path("trace_id").asText()).isNotBlank();
+
+        assertThat(overlayCount()).isZero();
+        assertThat(audits("admin.model.defaults.updated")).isEmpty();
     }
 
     private void assertConcurrentPublishesWithoutDeadlock(boolean existingRow) throws Exception {
@@ -464,6 +595,35 @@ class ModelAdminIT extends ItBase {
 
     private static JsonNode metadata(Map<String, Object> audit) {
         return JSON.readTree(String.valueOf(audit.get("metadata")));
+    }
+
+    private Integer overlayCount() {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM business_model_overlay", Integer.class);
+    }
+
+    /** 默认设置按平台模型 ID 寻址的完整路径：model_id 走查询参数并按 UTF-8 编码。 */
+    private static String defaultsPath(String modelId) {
+        return "/api/v1/admin/models/defaults?model_id="
+                + URLEncoder.encode(modelId, StandardCharsets.UTF_8);
+    }
+
+    private MockHttpServletRequestBuilder putDefaults(String modelId) {
+        return put("/api/v1/admin/models/defaults").queryParam("model_id", modelId);
+    }
+
+    /** 经真实嵌入式容器收发，URI 解码由容器完成；operator 令牌与既有用例同走 Authorization 头。 */
+    private HttpResponse<String> http(String method, String pathAndQuery, String jsonBody)
+            throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(
+                        URI.create("http://127.0.0.1:" + port + pathAndQuery))
+                .header("Authorization", ItAccounts.bearer(operatorToken));
+        if (jsonBody == null) {
+            request.method(method, HttpRequest.BodyPublishers.noBody());
+        } else {
+            request.header("Content-Type", "application/json")
+                    .method(method, HttpRequest.BodyPublishers.ofString(jsonBody));
+        }
+        return CLIENT.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private JsonNode listModels() throws Exception {

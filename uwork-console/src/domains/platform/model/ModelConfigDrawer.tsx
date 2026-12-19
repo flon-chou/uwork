@@ -24,7 +24,7 @@ import {
   type ProviderPricePublishInput,
   type TimeBandPublishInput,
 } from '@/api/model';
-import {formatApiError} from '@/api/http';
+import {ApiRequestError, formatApiError} from '@/api/http';
 import ConfirmChange, {type DiffRow} from '@/components/ConfirmChange';
 import DetailDrawer from '@/components/DetailDrawer';
 import ModelIcon from '@/components/ModelIcon';
@@ -459,10 +459,22 @@ function formatInstant(value: string): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', {hour12: false});
 }
 
+/**
+ * 抽屉内失败文案：标准错误体展示 detail／code／trace_id；错误体既无 code 也无 trace_id
+ *（空体、HTML、容器或框架默认错误 JSON）时才补 HTTP 状态码，避免只剩固定提示。
+ */
 function formatFailure(cause: unknown, fallback: string): string {
   const failure = formatApiError(cause, fallback);
+  const nonStandardStatus =
+    cause instanceof ApiRequestError &&
+    cause.problem.status > 0 &&
+    !cause.problem.code &&
+    !cause.problem.trace_id
+      ? cause.problem.status
+      : undefined;
   const metadata = [
     failure.code,
+    nonStandardStatus ? `HTTP ${nonStandardStatus}` : undefined,
     failure.traceId ? `trace_id: ${failure.traceId}` : undefined,
   ].filter(Boolean);
   return `${failure.detail}${metadata.length > 0 ? `（${metadata.join('，')}）` : ''}`;

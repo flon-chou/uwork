@@ -428,7 +428,8 @@ def calibration_model(
     )
     assert added.status_code == 200, added.text
     defaults = httpx.put(
-        f"{SERVER_BASE}/api/v1/admin/models/{model_id}/defaults",
+        f"{SERVER_BASE}/api/v1/admin/models/defaults",
+        params={"model_id": model_id},
         headers={"Authorization": operator_bearer},
         json={"is_available": True, "default_level": "medium"},
         trust_env=False,

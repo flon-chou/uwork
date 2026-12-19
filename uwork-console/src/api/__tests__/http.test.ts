@@ -271,17 +271,39 @@ describe('模型商业化域 API', () => {
     >();
   });
 
-  it('模型默认值更新只提交两个业务字段', async () => {
+  it.each([
+    ['deepseek-chat', 'deepseek-chat'],
+    ['MiniMax/MiniMax-M4', 'MiniMax%2FMiniMax-M4'],
+    ['dashscope/MiniMax/MiniMax-M4', 'dashscope%2FMiniMax%2FMiniMax-M4'],
+    // 平台模型 ID「供应商/上游 ID」的常见形态：上游 ID 自带点号与冒号
+    ['deepseek/deepseek-v4.1-flash:thinking', 'deepseek%2Fdeepseek-v4.1-flash%3Athinking'],
+  ])('模型默认值更新以查询参数寻址「%s」，只提交两个业务字段', async (modelId, encoded) => {
     stubLocation('/ops/models');
     const fetchMock = stubFetch(200, adminModel);
     vi.stubGlobal('fetch', fetchMock);
     const defaults = {is_available: true, default_level: 'high'};
 
-    await updateModelDefaults('deepseek/chat', defaults);
+    await updateModelDefaults(modelId, defaults);
 
-    expect(requestOf(fetchMock).url).toBe('/api/v1/admin/models/deepseek%2Fchat/defaults');
+    expect(requestOf(fetchMock).url).toBe(`/api/v1/admin/models/defaults?model_id=${encoded}`);
     expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('PUT');
     expect(requestBody(fetchMock)).toEqual(defaults);
+  });
+
+  it.each([
+    ['HTML 错误页', () => new Response('<html><body>Bad Request</body></html>', {status: 400})],
+    ['空错误体', () => new Response(null, {status: 400})],
+  ])('模型默认值更新返回%s：错误体无 detail/code/trace_id 时保留 HTTP 状态码供页面层展示', async (_label, respond) => {
+    stubLocation('/ops/models');
+    vi.stubGlobal('fetch', vi.fn(async () => respond()));
+
+    const error = (await updateModelDefaults('dashscope/MiniMax/MiniMax-M4', {
+      is_available: true,
+      default_level: 'high',
+    }).catch((e: unknown) => e)) as ApiRequestError;
+
+    expect(error).toBeInstanceOf(ApiRequestError);
+    expect(error.problem).toEqual({status: 400});
   });
 
   it('渠道模型更新与移除以查询参数寻址，含斜杠的平台模型 ID 完整保留', async () => {

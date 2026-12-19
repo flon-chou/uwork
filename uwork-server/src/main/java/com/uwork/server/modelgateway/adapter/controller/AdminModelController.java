@@ -28,10 +28,10 @@ import java.util.List;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 
@@ -68,9 +68,14 @@ public class AdminModelController {
         return models.snapshots().stream().map(snapshot -> toView(snapshot, now, request)).toList();
     }
 
-    @PutMapping("/{model_id}/defaults")
-    AdminModelView updateDefaults(@PathVariable("model_id") String modelId, @RequestBody JsonNode body,
+    // 平台模型 ID 可含多个斜杠，编码进路径段会在到达应用前被拒（400）：按模型寻址一律走 model_id
+    // 查询参数（required=false，缺失或空白在触达目录前即拒绝，不落到「模型不存在」的 404）。
+    @PutMapping("/defaults")
+    AdminModelView updateDefaults(
+            @RequestParam(value = "model_id", required = false) String modelId,
+            @RequestBody JsonNode body,
             HttpServletRequest request) {
+        requireModelId(modelId);
         ModelDefaultsRequest defaults = parse(body);
         models.snapshot(modelId);
         overlayAdmin.publish(
@@ -177,5 +182,12 @@ public class AdminModelController {
 
     private static ApiException rejected(String detail) {
         return new ApiException(ApiError.GATEWAY_PARAM_REJECTED, HttpStatus.BAD_REQUEST, detail);
+    }
+
+    /** model_id 经查询参数寻址：缺失或空白先于请求体与目录查询被拒，避免落到「模型不存在」的 404。 */
+    private static void requireModelId(String modelId) {
+        if (modelId == null || modelId.isBlank()) {
+            throw new IllegalArgumentException("model_id 必须是非空字符串");
+        }
     }
 }

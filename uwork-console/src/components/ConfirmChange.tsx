@@ -41,10 +41,16 @@ export default function ConfirmChange({
     } catch (e) {
       // UI-9：mutation 失败不静默——只呈现统一脱敏后的 detail/code/trace_id；
       // 不重抛（open 由父级受控，失败时父级未变更状态＝弹层保持可重试），重抛会成为未处理拒绝。
+      // 错误体既无 code 也无 trace_id（空体、HTML、容器或框架默认错误 JSON）时才补 HTTP 状态码。
       if (e instanceof ApiRequestError) {
         const failure = formatApiError(e, '请稍后重试');
+        const nonStandardStatus =
+          e.problem.status > 0 && !e.problem.code && !e.problem.trace_id
+            ? e.problem.status
+            : undefined;
         const metadata = [
           failure.code,
+          nonStandardStatus ? `HTTP ${nonStandardStatus}` : undefined,
           failure.traceId ? `trace_id: ${failure.traceId}` : undefined,
         ].filter(Boolean);
         message.error(

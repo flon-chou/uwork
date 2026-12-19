@@ -40,7 +40,7 @@ class AdminPermissionIT extends ItBase {
             {"POST", "/api/v1/admin/provider-prices"},
             {"POST", "/api/v1/admin/billing-items"},
             {"GET", "/api/v1/admin/models"},
-            {"PUT", "/api/v1/admin/models/x/defaults"},
+            {"PUT", "/api/v1/admin/models/defaults"},
             {"GET", "/api/v1/admin/pricing-config"},
             {"PUT", "/api/v1/admin/pricing-config"},
             {"GET", "/api/v1/admin/capabilities"},

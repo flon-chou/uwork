@@ -293,8 +293,9 @@ export const removeChannelModel = (id: string, modelId: string) =>
 
 export const listAdminModels = () => request<AdminModel[]>('/api/v1/admin/models');
 
+// 默认设置同按平台模型 ID 寻址：model_id 走查询参数，请求体只含业务字段（同 channelModelUrl 的理由）。
 export const updateModelDefaults = (modelId: string, body: ModelDefaultsRequest) =>
-  request<AdminModel>(`/api/v1/admin/models/${encodeURIComponent(modelId)}/defaults`, {
+  request<AdminModel>(`/api/v1/admin/models/defaults?${new URLSearchParams({model_id: modelId})}`, {
     method: 'PUT',
     body,
   });

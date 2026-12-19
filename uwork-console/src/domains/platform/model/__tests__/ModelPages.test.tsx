@@ -1458,12 +1458,24 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
       }
       return jsonResponse(200, [model]);
     });
+    await openModelWith(fetchMock, model);
+    return fetchMock;
+  }
+
+  /** 渲染列表并打开指定模型的配置抽屉；请求行为由调用方的 fetch 桩决定。 */
+  async function openModelWith(fetchMock: ReturnType<typeof vi.fn>, model: AdminModel) {
     vi.stubGlobal('fetch', fetchMock);
     renderPage(<ModelsPage />);
     await screen.findByText(model.label);
     await userEvent.click(screen.getByRole('button', {name: '配置'}));
     await screen.findByLabelText('上架状态');
-    return fetchMock;
+  }
+
+  async function chooseDefaultLevel(level: string) {
+    await userEvent.click(screen.getByLabelText('默认思考档'));
+    await userEvent.click(
+      await screen.findByText(level, {selector: '.ant-select-item-option-content'}),
+    );
   }
 
   async function expandAdvanced() {
@@ -1569,6 +1581,124 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
       default_level: 'high',
     });
     expect(screen.queryByRole('button', {name: '确认执行'})).toBeNull();
+  });
+
+  it.each([
+    ['deepseek-chat', 'deepseek-chat'],
+    ['MiniMax/MiniMax-M4', 'MiniMax%2FMiniMax-M4'],
+    ['dashscope/MiniMax/MiniMax-M4', 'dashscope%2FMiniMax%2FMiniMax-M4'],
+  ])('默认设置按查询参数寻址「%s」，请求体不含平台模型 ID', async (modelId, encoded) => {
+    const model = adminModelFixture({model_id: modelId});
+    const fetchMock = await openModel(model);
+    await chooseDefaultLevel('high');
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(1));
+    expect(callsWithMethod(fetchMock, 'PUT')[0][0]).toBe(
+      `/api/v1/admin/models/defaults?model_id=${encoded}`,
+    );
+    expect(requestBody(callsWithMethod(fetchMock, 'PUT')[0])).toEqual({
+      is_available: true,
+      default_level: 'high',
+    });
+  });
+
+  it('默认设置保存失败展示标准错误体的 detail、code 与 trace_id，不追加 HTTP 状态码', async () => {
+    const model = adminModelFixture();
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) =>
+      init?.method === 'PUT'
+        ? jsonResponse(404, {
+            status: 404,
+            code: 'GATEWAY_MODEL_NOT_FOUND',
+            detail: '模型不在平台目录：existing-model',
+            trace_id: 'trace-defaults-404',
+          })
+        : jsonResponse(200, [model]),
+    );
+    await openModelWith(fetchMock, model);
+    await chooseDefaultLevel('high');
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+
+    expect(
+      await screen.findByText(
+        '模型不在平台目录：existing-model（GATEWAY_MODEL_NOT_FOUND，trace_id: trace-defaults-404）',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/HTTP 404/)).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', {name: `配置模型 · ${model.label}`})).toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      'HTML 错误页',
+      () =>
+        new Response('<html><body>Bad Request</body></html>', {
+          status: 400,
+          headers: {'Content-Type': 'text/html'},
+        }),
+    ],
+    ['空错误体', () => new Response(null, {status: 400})],
+    [
+      '框架默认错误 JSON',
+      () =>
+        jsonResponse(400, {
+          timestamp: '2026-12-19T00:00:00Z',
+          status: 400,
+          error: 'Bad Request',
+          path: '/api/v1/admin/models/defaults',
+        }),
+    ],
+  ])('默认设置保存返回%s时显示 HTTP 400，且不残留看似已保存的值', async (_label, respond) => {
+    const model = adminModelFixture();
+    let acceptSave = false;
+    let listReads = 0;
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return acceptSave ? jsonResponse(200, {...model, default_level: 'high'}) : respond();
+      }
+      listReads++;
+      return jsonResponse(200, acceptSave ? [{...model, default_level: 'high'}] : [model]);
+    });
+    await openModelWith(fetchMock, model);
+    await chooseDefaultLevel('high');
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+
+    // 失败：抽屉开着并给出状态码；列表仍是已保存值且未被刷新；没有成功反馈。
+    expect(await screen.findByText('模型配置保存失败，请稍后重试（HTTP 400）')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', {name: `配置模型 · ${model.label}`})).toBeInTheDocument();
+    expect(screen.getByRole('cell', {name: 'medium'})).toBeInTheDocument();
+    expect(listReads).toBe(1);
+    expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(1);
+    expect(screen.queryByText('模型配置已保存')).not.toBeInTheDocument();
+
+    // 草稿留在表单里供重试：再次保存提交的是同一份变更，成功后才刷新列表。
+    acceptSave = true;
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(2));
+    expect(requestBody(callsWithMethod(fetchMock, 'PUT')[1])).toEqual({
+      is_available: true,
+      default_level: 'high',
+    });
+    await waitFor(() => expect(listReads).toBe(2));
+  });
+
+  it('下架确认后保存返回非标准错误体：弹层提示与抽屉摘要都显示 HTTP 状态码，弹层保持可重试', async () => {
+    const model = adminModelFixture();
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) =>
+      init?.method === 'PUT' ? new Response(null, {status: 400}) : jsonResponse(200, [model]),
+    );
+    await openModelWith(fetchMock, model);
+    await userEvent.click(screen.getByLabelText('上架状态'));
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+    expect(await screen.findByText('二次确认：下架现有模型')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
+
+    expect(await screen.findByText('执行失败：请稍后重试（HTTP 400）')).toBeInTheDocument();
+    expect(await screen.findByText('模型配置保存失败，请稍后重试（HTTP 400）')).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: '确认执行'})).toBeEnabled();
+    expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(1);
+    // 下架未落库：任何地方都不得呈现「已下架」。
+    expect(screen.queryByText('已下架')).not.toBeInTheDocument();
   });
 
   it('下架保存前展示影响确认', async () => {

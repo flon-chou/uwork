@@ -330,7 +330,8 @@ def test_l1_second_half_trial_default_space_round_consumption(
     )
     assert added.status_code == 200, added.text
     defaults = httpx.put(
-        f"{SERVER_BASE}/api/v1/admin/models/{MODEL_ID}/defaults",
+        f"{SERVER_BASE}/api/v1/admin/models/defaults",
+        params={"model_id": MODEL_ID},
         headers={"Authorization": operator_bearer},
         json={"is_available": True, "default_level": "medium"},
         trust_env=False,

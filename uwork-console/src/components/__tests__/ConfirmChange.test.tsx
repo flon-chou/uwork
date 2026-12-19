@@ -84,6 +84,18 @@ describe('ConfirmChange UI-9 失败反馈', () => {
     await vi.waitFor(() => expect(screen.getByText(/执行失败：/)).toBeInTheDocument());
     expect(document.body.innerHTML).not.toContain('sk-confirm-secret');
     expect(screen.queryByText(/request failed/)).not.toBeInTheDocument();
+    expect(document.body.innerHTML).not.toContain('HTTP 0');
+  });
+
+  it('onConfirm 抛非标准错误体（无 code 与 trace_id）：提示补 HTTP 状态码，弹层保持可重试', async () => {
+    const onConfirm = vi.fn(async () => {
+      throw new ApiRequestError({status: 400});
+    });
+    render(<ConfirmChange open title="下架模型" onConfirm={onConfirm} onCancel={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
+
+    expect(await screen.findByText('执行失败：请稍后重试（HTTP 400）')).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: '确认执行'})).toBeEnabled();
   });
 
   it('onConfirm 抛非安全白名单 502：隐藏原始 detail 并保留 trace_id', async () => {

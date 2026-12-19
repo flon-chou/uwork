@@ -294,7 +294,8 @@ def _seed_channel(upstream: Any) -> None:
     )
     assert added.status_code == 200, added.text
     defaults = httpx.put(
-        f"{SERVER_BASE}/api/v1/admin/models/{MODEL_ID}/defaults",
+        f"{SERVER_BASE}/api/v1/admin/models/defaults",
+        params={"model_id": MODEL_ID},
         headers={"Authorization": authorization},
         json={"is_available": True, "default_level": "medium"},
         trust_env=False,

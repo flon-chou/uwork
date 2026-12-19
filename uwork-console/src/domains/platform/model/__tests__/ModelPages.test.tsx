@@ -553,7 +553,7 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
 
     await waitFor(() => expect(callsWithMethod(fetchMock, 'PATCH')).toHaveLength(1));
     const [target, init] = callsWithMethod(fetchMock, 'PATCH')[0];
-    expect(target).toBe('/api/v1/admin/channels/ch1/models/deepseek-chat');
+    expect(target).toBe('/api/v1/admin/channels/ch1/models?model_id=deepseek-chat');
     expect(requestBody([target, init])).toEqual({upstream_model_id: 'deepseek-chat-v2'});
     expect(screen.getByDisplayValue('deepseek-chat')).toHaveAttribute('readonly');
   });
@@ -583,7 +583,7 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
 
     await waitFor(() => expect(callsWithMethod(fetchMock, 'PATCH')).toHaveLength(1));
     const [target, init] = callsWithMethod(fetchMock, 'PATCH')[0];
-    expect(target).toBe('/api/v1/admin/channels/ch1/models/deepseek-chat');
+    expect(target).toBe('/api/v1/admin/channels/ch1/models?model_id=deepseek-chat');
     expect(requestBody([target, init])).toEqual({capabilities: ['thinking']});
     const addedRow = screen.getByRole('row', {name: /deepseek-chat/});
     expect(await within(addedRow).findByText('深度思考')).toBeInTheDocument();
@@ -606,12 +606,208 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
-        '/api/v1/admin/channels/ch1/models/deepseek-chat',
+        '/api/v1/admin/channels/ch1/models?model_id=deepseek-chat',
         expect.objectContaining({method: 'DELETE'}),
       ),
     );
     expect(callsWithMethod(fetchMock, 'PATCH')).toHaveLength(0);
     expect(await screen.findByText('尚未添加渠道模型')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['MiniMax/MiniMax-M4', 'MiniMax%2FMiniMax-M4'],
+    ['dashscope/MiniMax/MiniMax-M4', 'dashscope%2FMiniMax%2FMiniMax-M4'],
+  ])('含斜杠的平台模型 ID「%s」改上游 ID 与移除都按完整 ID 寻址', async (modelId, encoded) => {
+    let catalog = [{model_id: modelId, upstream_model_id: `up-${modelId}`}];
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        const body = requestBody([String(url), init]) as {upstream_model_id: string};
+        catalog = [{model_id: modelId, upstream_model_id: body.upstream_model_id}];
+        return jsonResponse(200, channelFixture({model_catalog: catalog}));
+      }
+      if (init?.method === 'DELETE') {
+        catalog = [];
+        return jsonResponse(200, {
+          channel_id: 'ch1',
+          model_id: modelId,
+          remaining_models: 0,
+          routing_enabled: false,
+        });
+      }
+      return jsonResponse(200, [channelFixture({model_catalog: catalog, model_count: catalog.length})]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByRole('button', {name: '编辑渠道'}));
+
+    const upstreamInput = await screen.findByLabelText(`上游模型 ID ${modelId}`);
+    await userEvent.clear(upstreamInput);
+    await userEvent.type(upstreamInput, 'upstream-renamed');
+    fireEvent.blur(upstreamInput);
+
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'PATCH')).toHaveLength(1));
+    const [target, init] = callsWithMethod(fetchMock, 'PATCH')[0];
+    expect(target).toBe(`/api/v1/admin/channels/ch1/models?model_id=${encoded}`);
+    expect(requestBody([target, init])).toEqual({upstream_model_id: 'upstream-renamed'});
+    expect(await screen.findByDisplayValue('upstream-renamed')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', {name: `移除模型 ${modelId}`}));
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'DELETE')).toHaveLength(1));
+    expect(callsWithMethod(fetchMock, 'DELETE')[0][0]).toBe(
+      `/api/v1/admin/channels/ch1/models?model_id=${encoded}`,
+    );
+    expect(await screen.findByText('尚未添加渠道模型')).toBeInTheDocument();
+  });
+
+  it('上游模型 ID 修改失败恢复已保存值并展示 detail、code 与 trace_id', async () => {
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        return jsonResponse(400, {
+          status: 400,
+          code: 'GATEWAY_PARAM_REJECTED',
+          detail: 'upstream_model_id 必须为非空字符串',
+          trace_id: 'trace-upstream-400',
+        });
+      }
+      return jsonResponse(200, [channelFixture()]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByRole('button', {name: '编辑渠道'}));
+    const upstreamInput = await screen.findByLabelText('上游模型 ID deepseek-chat');
+    await userEvent.clear(upstreamInput);
+    await userEvent.type(upstreamInput, 'deepseek-chat-v2');
+    fireEvent.blur(upstreamInput);
+
+    expect(
+      await screen.findByText(
+        'upstream_model_id 必须为非空字符串（GATEWAY_PARAM_REJECTED，trace_id: trace-upstream-400）',
+      ),
+    ).toBeInTheDocument();
+    expect(upstreamInput).toHaveValue('deepseek-chat');
+    expect(upstreamInput).toBeEnabled();
+  });
+
+  it('能力标签修改失败不残留已选标签并展示失败原因', async () => {
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        return jsonResponse(404, {
+          status: 404,
+          code: 'GATEWAY_MODEL_NOT_FOUND',
+          detail: '渠道模型不存在：deepseek-chat',
+          trace_id: 'trace-capability-404',
+        });
+      }
+      return jsonResponse(200, [channelFixture()]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByRole('button', {name: '编辑渠道'}));
+    await userEvent.click(await screen.findByLabelText('能力 deepseek-chat'));
+    await userEvent.click(await screen.findByText('深度思考'));
+
+    expect(
+      await screen.findByText(
+        '渠道模型不存在：deepseek-chat（GATEWAY_MODEL_NOT_FOUND，trace_id: trace-capability-404）',
+      ),
+    ).toBeInTheDocument();
+    const addedRow = screen.getByRole('row', {name: /deepseek-chat/});
+    expect(within(addedRow).queryByText('深度思考')).not.toBeInTheDocument();
+    expect(within(addedRow).getByLabelText('能力 deepseek-chat')).toBeEnabled();
+  });
+
+  it('移除失败展示标准错误体的 detail、code 与 trace_id 且保留模型行', async () => {
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      if (init?.method === 'DELETE') {
+        return jsonResponse(404, {
+          status: 404,
+          code: 'GATEWAY_MODEL_NOT_FOUND',
+          detail: '渠道模型不存在：deepseek-chat',
+          trace_id: 'trace-remove-404',
+        });
+      }
+      return jsonResponse(200, [channelFixture()]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByRole('button', {name: '编辑渠道'}));
+    await userEvent.click(await screen.findByRole('button', {name: '移除模型 deepseek-chat'}));
+
+    expect(
+      await screen.findByText(
+        '渠道模型不存在：deepseek-chat（GATEWAY_MODEL_NOT_FOUND，trace_id: trace-remove-404）',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('平台模型 ID deepseek-chat')).toHaveValue('deepseek-chat');
+    expect(screen.getByRole('button', {name: '移除模型 deepseek-chat'})).toBeEnabled();
+    expect(screen.queryByText('尚未添加渠道模型')).not.toBeInTheDocument();
+  });
+
+  it('移除返回标准错误体的 5xx 时只展示固定提示与 code、trace_id，不追加 HTTP 状态码', async () => {
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) =>
+      init?.method === 'DELETE'
+        ? jsonResponse(500, {
+            status: 500,
+            code: 'INTERNAL_ERROR',
+            detail: 'raw runtime detail',
+            trace_id: 'trace-remove-500',
+          })
+        : jsonResponse(200, [channelFixture()]),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByRole('button', {name: '编辑渠道'}));
+    await userEvent.click(await screen.findByRole('button', {name: '移除模型 deepseek-chat'}));
+
+    expect(
+      await screen.findByText(
+        '渠道模型移除失败，请稍后重试（INTERNAL_ERROR，trace_id: trace-remove-500）',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/HTTP 500/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/raw runtime detail/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', {name: '移除模型 deepseek-chat'})).toBeEnabled();
+  });
+
+  it.each([
+    [
+      'HTML 错误页',
+      () =>
+        new Response('<html><body>Bad Request</body></html>', {
+          status: 400,
+          headers: {'Content-Type': 'text/html'},
+        }),
+    ],
+    ['空错误体', () => new Response(null, {status: 400})],
+    [
+      '框架默认错误 JSON',
+      () =>
+        jsonResponse(400, {
+          timestamp: '2026-12-19T00:00:00Z',
+          status: 400,
+          error: 'Bad Request',
+          path: '/api/v1/admin/channels/ch1/models',
+        }),
+    ],
+  ])('移除返回%s时显示 HTTP 400 并保留模型行', async (_label, respond) => {
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) =>
+      init?.method === 'DELETE' ? respond() : jsonResponse(200, [channelFixture()]),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByRole('button', {name: '编辑渠道'}));
+    await userEvent.click(await screen.findByRole('button', {name: '移除模型 deepseek-chat'}));
+
+    expect(await screen.findByText('渠道模型移除失败，请稍后重试（HTTP 400）')).toBeInTheDocument();
+    expect(screen.getByLabelText('平台模型 ID deepseek-chat')).toHaveValue('deepseek-chat');
+    expect(screen.getByRole('button', {name: '移除模型 deepseek-chat'})).toBeEnabled();
+    expect(screen.queryByText('尚未添加渠道模型')).not.toBeInTheDocument();
   });
 
   it('卡片可停用与启用渠道且只提交状态', async () => {

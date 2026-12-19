@@ -485,7 +485,7 @@ uwork-console/src/
 | UI-6 | 形态/浮层规范：列表 DataTable、长编辑 Drawer、配置页内、高风险确认 Modal；第三方预览在 Modal 内行内展开，不叠 Drawer；行高 40/48、标题省略、空态精简、表单标签在上/错误在下/保存反馈说明生效时机 | 逐页走查 + 键盘焦点检查 |
 | UI-7 | 键盘可达 + focus 可见 + reduced-motion | 键盘走查 + 系统减弱设置 |
 | UI-8 | 状态色/图标单源（StatusTag），6 处重复映射清零 | grep STATUS_TAG 残留 |
-| UI-9 | mutation 失败不静默、展示 RFC9457 detail | 断网/错误注入走查 |
+| UI-9 | mutation 失败不静默、展示 RFC9457 detail（detail／code／trace_id）；响应非 ProblemDetail（空体、HTML、默认错误 JSON）时至少展示 HTTP 状态码 | 断网/错误注入走查 |
 | UI-10 | `make console-check`（typecheck + vitest）绿；共享组件（StatusTag/DataTable/PageHeader/MetricCard/DetailDrawer/ThemeProvider/OverviewPage/CapabilityIcon/ExternalMarketModal）有组件测试 | 门禁 + 测试 |
 | UI-11 | 术语禁用词零命中 | `make guardrails` terms |
 | UI-12 | 逐页验收回指 US-PLT 编号 | 走查记录对回 platform.md GWT |

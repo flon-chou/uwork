@@ -31,7 +31,7 @@ import {
   type ChannelProtocol,
   type ModelCapability,
 } from '@/api/model';
-import {formatApiError} from '@/api/http';
+import {ApiRequestError, formatApiError} from '@/api/http';
 import DataTable from '@/components/DataTable';
 import DetailDrawer from '@/components/DetailDrawer';
 import ModelIcon from '@/components/ModelIcon';
@@ -165,6 +165,8 @@ export default function ChannelSetupDrawer({
       onSaved(next);
       message.success('上游模型 ID 已更新');
     } catch (cause) {
+      // 失败后输入框回到已保存值，避免未落库的草稿看起来像已生效。
+      setUpstreamDrafts(previous => ({...previous, [entry.model_id]: entry.upstream_model_id}));
       setError(formatFailure(cause, '上游模型 ID 更新失败，请稍后重试'));
     } finally {
       setSavingModel(null);
@@ -581,10 +583,22 @@ function protocolLabel(protocol: ChannelProtocol) {
   return protocol === 'anthropic' ? 'Anthropic' : 'OpenAI 兼容';
 }
 
+/**
+ * 抽屉内失败文案：标准错误体展示 detail／code／trace_id；错误体既无 code 也无 trace_id
+ *（空体、HTML、容器或框架默认错误 JSON）时才补 HTTP 状态码，避免只剩固定提示。
+ */
 function formatFailure(cause: unknown, fallback: string) {
   const failure = formatApiError(cause, fallback);
+  const nonStandardStatus =
+    cause instanceof ApiRequestError &&
+    cause.problem.status > 0 &&
+    !cause.problem.code &&
+    !cause.problem.trace_id
+      ? cause.problem.status
+      : undefined;
   const metadata = [
     failure.code,
+    nonStandardStatus ? `HTTP ${nonStandardStatus}` : undefined,
     failure.traceId ? `trace_id: ${failure.traceId}` : undefined,
   ].filter(Boolean);
   return `${failure.detail}${metadata.length > 0 ? `（${metadata.join('，')}）` : ''}`;

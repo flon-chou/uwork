@@ -284,7 +284,7 @@ describe('模型商业化域 API', () => {
     expect(requestBody(fetchMock)).toEqual(defaults);
   });
 
-  it('渠道模型更新与移除使用平台模型维度路径', async () => {
+  it('渠道模型更新与移除以查询参数寻址，含斜杠的平台模型 ID 完整保留', async () => {
     stubLocation('/ops/model/channels');
     const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) =>
       init?.method === 'DELETE'
@@ -297,13 +297,44 @@ describe('模型商业化域 API', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     await updateChannelModel('ch1', 'deepseek/chat', {upstream_model_id: 'deepseek-reasoner'});
-    await removeChannelModel('ch1', 'deepseek/chat');
+    await removeChannelModel('ch1', 'dashscope/MiniMax/MiniMax-M4');
 
-    expect(requestOf(fetchMock, 0).url).toBe('/api/v1/admin/channels/ch1/models/deepseek%2Fchat');
+    expect(requestOf(fetchMock, 0).url).toBe('/api/v1/admin/channels/ch1/models?model_id=deepseek%2Fchat');
     expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('PATCH');
     expect(requestBody(fetchMock, 0)).toEqual({upstream_model_id: 'deepseek-reasoner'});
-    expect(requestOf(fetchMock, 1).url).toBe('/api/v1/admin/channels/ch1/models/deepseek%2Fchat');
+    expect(requestOf(fetchMock, 1).url).toBe(
+      '/api/v1/admin/channels/ch1/models?model_id=dashscope%2FMiniMax%2FMiniMax-M4',
+    );
     expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('DELETE');
+    expect(fetchMock.mock.calls[1]?.[1]?.body).toBeUndefined();
+  });
+
+  it.each([
+    ['HTML 错误页', () => new Response('<html><body>Bad Request</body></html>', {status: 400})],
+    ['空错误体', () => new Response(null, {status: 400})],
+    [
+      '框架默认错误 JSON',
+      () =>
+        new Response(
+          JSON.stringify({
+            timestamp: '2026-12-19T00:00:00Z',
+            status: 400,
+            error: 'Bad Request',
+            path: '/api/v1/admin/channels/ch1/models',
+          }),
+          {status: 400, headers: {'Content-Type': 'application/json'}},
+        ),
+    ],
+  ])('%s：错误体无 detail/code/trace_id 时仍保留 HTTP 状态码供页面层展示', async (_label, respond) => {
+    stubLocation('/ops/model/channels');
+    vi.stubGlobal('fetch', vi.fn(async () => respond()));
+
+    const error = (await removeChannelModel('ch1', 'MiniMax/MiniMax-M4').catch(
+      (e: unknown) => e,
+    )) as ApiRequestError;
+
+    expect(error).toBeInstanceOf(ApiRequestError);
+    expect(error.problem).toEqual({status: 400});
   });
 
   it('供应商成本价发布提交四维成本与生效时间', async () => {

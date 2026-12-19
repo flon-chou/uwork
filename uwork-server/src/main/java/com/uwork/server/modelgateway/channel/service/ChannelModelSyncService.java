@@ -189,10 +189,11 @@ public class ChannelModelSyncService {
         return new BatchResult(channel.id(), added, skipped);
     }
 
-    /** 按需替换上游模型标识与能力标注；平台模型 ID 由路径寻址且不可修改。 */
+    /** 按需替换上游模型标识与能力标注；平台模型 ID 由 model_id 查询参数寻址且不可修改。 */
     @Transactional
     public void updateModel(
             String channelId, String modelId, String upstreamModelId, List<String> capabilities) {
+        requireModelId(modelId);
         if (upstreamModelId == null && capabilities == null) {
             throw new IllegalArgumentException("至少提供 upstream_model_id 或 capabilities");
         }
@@ -233,9 +234,7 @@ public class ChannelModelSyncService {
     /** 移除平台模型映射；空目录明确不再参与路由，审计只记录模型标识与数量，不记录密钥。 */
     @Transactional
     public RemoveResult removeModel(String channelId, String modelId) {
-        if (modelId == null || modelId.isBlank()) {
-            throw new IllegalArgumentException("model_id 必须是非空字符串");
-        }
+        requireModelId(modelId);
         ChannelDO channel = admin.findForUpdate(channelId);
         List<CatalogEntry> catalog = readCatalogStrict(channel.modelCatalogJson());
         CatalogEntry removed = catalog.stream()
@@ -261,6 +260,13 @@ public class ChannelModelSyncService {
                         "removed_upstream_model_id", removed.upstreamModelId(),
                         "routing_enabled", routingEnabled));
         return new RemoveResult(channel.id(), modelId, remaining.size(), routingEnabled, warning);
+    }
+
+    /** model_id 经查询参数寻址：缺失或空白在触达目录前即拒绝，不落到「模型不存在」的 404。 */
+    private static void requireModelId(String modelId) {
+        if (modelId == null || modelId.isBlank()) {
+            throw new IllegalArgumentException("model_id 必须是非空字符串");
+        }
     }
 
     private List<ModelCandidate> parseCandidates(

@@ -215,8 +215,9 @@
 | PATCH | `/api/v1/admin/channels/{id}` | 重命名、轮换密钥、启停；自定义渠道可改地址与协议 |
 | POST | `/api/v1/admin/channels/{id}/probe` | 探活并持久化时间、结果、HTTP 状态与耗时 |
 | POST | `/api/v1/admin/channels/{id}/models/sync` | 只读同步候选，不自动写目录或上架 |
-| POST / DELETE | `/api/v1/admin/channels/{id}/models`、`/api/v1/admin/channels/{id}/models/{model_id}` | 批量添加与单条移除；重复提交幂等跳过 |
-| PATCH | `/api/v1/admin/channels/{id}/models/{model_id}` | 受理 `upstream_model_id` 或 `capabilities`（至少一项，缺省字段不修改）；平台模型 ID 不在请求中出现 |
+| POST | `/api/v1/admin/channels/{id}/models` | 批量添加；重复提交幂等跳过 |
+| DELETE | `/api/v1/admin/channels/{id}/models?model_id=<编码后的平台模型 ID>` | 单条移除，无请求体，返回 `{channel_id, model_id, remaining_models, routing_enabled, warning?}`；`model_id` 缺失或空白返回 400，不存在返回 404 `GATEWAY_MODEL_NOT_FOUND` |
+| PATCH | `/api/v1/admin/channels/{id}/models?model_id=<编码后的平台模型 ID>` | 受理 `upstream_model_id` 或 `capabilities`（至少一项，缺省字段不修改）；平台模型 ID 不在请求体中出现；`model_id` 缺失或空白返回 400，不存在返回 404 `GATEWAY_MODEL_NOT_FOUND` |
 | GET | `/api/v1/admin/channel-presets` | 六家供应商适配器摘要，不含连接技术字段编辑能力；返回 `icon_url` |
 | GET | `/api/v1/admin/models` | 聚合模型状态、业务默认值、最终显示名与可空 `display_name` 覆盖、参考结构单价、用户价格与供应商成本价；返回 `provider/icon_url` |
 | PUT | `/api/v1/admin/models/{model_id}/defaults` | 受理 `is_available/default_level` 与可选 `display_name`；缺省不修改显示名，空字符串清空覆盖，`default_window_ratio` 为已删除字段，请求携带即 400 |
@@ -226,7 +227,7 @@
 | GET | `/api/v1/public/plans` | 免登录返回当前在售套餐平铺字段与 `plan_id/config_version`，不返回版本集合 |
 | POST | `/api/v1/orders` | 提交 `plan_id + config_version`；组织首购另提交组织名称与可选信用代码，不提交 `seats/channel` |
 
-请求头沿用 `X-UWork-Reply-Id` 与 `X-UWork-Request-Id`。价格展示采用绝对参考结构单价（§5.2.2），不再指定基准模型。渠道管理响应包含非敏感的 `base_url/custom_base_url/custom_protocol/model_catalog/last_probe_*`；`base_url` 为按供应商适配器或自定义配置解析后的生效 API 地址（只读，不落库），不返回优先级、权重、重试策略；`model_catalog` 为 `{model_id, upstream_model_id, capabilities?}` 对象数组，`capabilities` 为运营标注的模型能力标签（`text/thinking/multimodal/embedding/rerank/speech/image/video`，非空时按固定顺序落库），仅列表展示、不参与路由与计费；平台模型 ID 创建后不可修改。
+请求头沿用 `X-UWork-Reply-Id` 与 `X-UWork-Request-Id`。价格展示采用绝对参考结构单价（§5.2.2），不再指定基准模型。渠道管理响应包含非敏感的 `base_url/custom_base_url/custom_protocol/model_catalog/last_probe_*`；`base_url` 为按供应商适配器或自定义配置解析后的生效 API 地址（只读，不落库），不返回优先级、权重、重试策略；`model_catalog` 为 `{model_id, upstream_model_id, capabilities?}` 对象数组，`capabilities` 为运营标注的模型能力标签（`text/thinking/multimodal/embedding/rerank/speech/image/video`，非空时按固定顺序落库），仅列表展示、不参与路由与计费；平台模型 ID 创建后不可修改。按平台模型 ID 寻址的修改与移除一律以查询参数 `model_id` 传完整 ID（可含多个斜杠，如 `dashscope/MiniMax/MiniMax-M4`），不作路径段——含编码斜杠的路径段请求会被拒绝（实测 400，拒绝层未定）；`/models/{model_id}` 映射已删除，不留兼容端点。
 
 供应商与模型品牌图标由服务端 `static/model-icons` 统一提供，公开路径为 `/model-icons/{asset}`；接口返回按当前请求源生成的绝对 `icon_url`。模型图标复用所属供应商品牌图标，未知供应商返回 `null`，客户端与管理端使用通用模型图标回退，不缓存或推断模型 ID 前缀。管理端本地 Vite 代理与生产同源反向代理必须转发 `/model-icons` 到服务端，避免图片请求落入前端应用入口。
 

@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /** 渠道模型管理入口（软件设计 §6.9）；operator 鉴权由 /api/v1/admin/** 拦截器统一收口。 */
@@ -49,10 +50,12 @@ public class ChannelModelController {
         return syncService.addModels(id, request.models());
     }
 
-    @PatchMapping("/{model_id}")
+    // 平台模型 ID 可含多个斜杠，编码进路径段会在到达应用前被拒（400）：按模型寻址一律走 model_id
+    // 查询参数（required=false，缺失或空白由服务层校验后经既有异常处理转 400 ProblemDetail）。
+    @PatchMapping
     ChannelResponse updateUpstreamId(
             @PathVariable String id,
-            @PathVariable("model_id") String modelId,
+            @RequestParam(value = "model_id", required = false) String modelId,
             @Valid @RequestBody ChannelModelPatchRequest request,
             jakarta.servlet.http.HttpServletRequest httpRequest) {
         syncService.updateModel(id, modelId, request.upstream_model_id(), request.capabilities());
@@ -62,9 +65,10 @@ public class ChannelModelController {
                 channelAdmin.runtimeConfig(row).baseUrl(), mapper);
     }
 
-    @DeleteMapping("/{model_id}")
+    @DeleteMapping
     ChannelModelSyncService.RemoveResult remove(
-            @PathVariable String id, @PathVariable("model_id") String modelId) {
+            @PathVariable String id,
+            @RequestParam(value = "model_id", required = false) String modelId) {
         return syncService.removeModel(id, modelId);
     }
 }

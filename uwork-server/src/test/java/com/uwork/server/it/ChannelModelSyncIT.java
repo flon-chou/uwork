@@ -15,6 +15,11 @@ import com.uwork.server.modelgateway.channel.service.ChannelModelSyncService;
 import com.uwork.server.it.support.GatewayProvision;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.util.List;
@@ -39,22 +44,35 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** 渠道模型同步、选择性批量添加与移除（US-PLT-05；真实 API/MySQL＋本地 HTTP 上游）。 */
+/**
+ * 渠道模型同步、选择性批量添加与移除（US-PLT-05；真实 API/MySQL＋本地 HTTP 上游）。
+ * 按模型寻址的用例走 RANDOM_PORT＋JDK HttpClient：查询参数与路径的 URI 解码由容器完成，MockMvc 覆盖不到。
+ */
 @Tag("it")
-@SpringBootTest(properties = "uwork.channel-model-sync.body-read-timeout-ms=1000")
+@SpringBootTest(
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "uwork.channel-model-sync.body-read-timeout-ms=1000")
 @AutoConfigureMockMvc
 class ChannelModelSyncIT extends ItBase {
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String TEST_KEY = "sk-local-model-sync";
+    /** 旁观模型：断言「只影响目标模型」时的落库基线。 */
+    private static final String OTHER_MODELS = "{\"model_id\":\"other-b\",\"upstream_model_id\":\"up-other-b\"},"
+            + "{\"model_id\":\"other-c\",\"upstream_model_id\":\"up-other-c\"}";
+    private static final HttpClient CLIENT = HttpClient.newHttpClient();
+
+    @LocalServerPort int port;
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -447,10 +465,10 @@ class ChannelModelSyncIT extends ItBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(batch))
                 .andExpect(status().isForbidden());
-        mvc.perform(delete("/api/v1/admin/channels/{id}/models/{model_id}", channelId, "platform-a")
+        mvc.perform(deleteModel("platform-a")
                         .header("Authorization", ItAccounts.bearer(userToken)))
                 .andExpect(status().isForbidden());
-        mvc.perform(patch("/api/v1/admin/channels/{id}/models/{model_id}", channelId, "platform-a")
+        mvc.perform(patchModel("platform-a")
                         .header("Authorization", ItAccounts.bearer(userToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"upstream_model_id\":\"upstream-a\"}"))
@@ -541,8 +559,7 @@ class ChannelModelSyncIT extends ItBase {
         addModels(channelId,
                 "{\"models\":[{\"model_id\":\"platform-a\",\"upstream_model_id\":\"upstream-a\"}]}");
 
-        mvc.perform(patch("/api/v1/admin/channels/{id}/models/{model_id}",
-                        channelId, "platform-a")
+        mvc.perform(patchModel("platform-a")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"upstream_model_id\":\"upstream-renamed\"}"))
@@ -551,8 +568,7 @@ class ChannelModelSyncIT extends ItBase {
                 .andExpect(jsonPath("$.model_catalog[0].upstream_model_id").value("upstream-renamed"));
         JsonNode before = storedCatalog(channelId);
 
-        mvc.perform(patch("/api/v1/admin/channels/{id}/models/{model_id}",
-                        channelId, "platform-a")
+        mvc.perform(patchModel("platform-a")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"model_id\":\"platform-b\",\"upstream_model_id\":\"upstream-b\"}"))
@@ -569,7 +585,7 @@ class ChannelModelSyncIT extends ItBase {
         addModels(channelId,
                 "{\"models\":[{\"model_id\":\"platform-a\",\"upstream_model_id\":\"upstream-a\"}]}");
 
-        mvc.perform(patch("/api/v1/admin/channels/{id}/models/{model_id}", channelId, "platform-a")
+        mvc.perform(patchModel("platform-a")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"capabilities\":[\"thinking\",\"multimodal\",\"text\"]}"))
@@ -582,19 +598,19 @@ class ChannelModelSyncIT extends ItBase {
         assertThat(auditMetadata("admin.channel.models.updated"))
                 .contains("\"after_capabilities\": [\"text\", \"thinking\", \"multimodal\"]");
 
-        mvc.perform(patch("/api/v1/admin/channels/{id}/models/{model_id}", channelId, "platform-a")
+        mvc.perform(patchModel("platform-a")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"capabilities\":[]}"))
                 .andExpect(status().isOk());
         assertThat(storedCatalog(channelId).get(0).has("capabilities")).isFalse();
 
-        mvc.perform(patch("/api/v1/admin/channels/{id}/models/{model_id}", channelId, "platform-a")
+        mvc.perform(patchModel("platform-a")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"capabilities\":[\"bogus\"]}"))
                 .andExpect(status().isBadRequest());
-        mvc.perform(patch("/api/v1/admin/channels/{id}/models/{model_id}", channelId, "platform-a")
+        mvc.perform(patchModel("platform-a")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
@@ -608,8 +624,7 @@ class ChannelModelSyncIT extends ItBase {
                 "{\"models\":[{\"model_id\":\"platform-a\",\"upstream_model_id\":\"model-a\"}]}");
         jdbc.update("DELETE FROM system_audit_event");
 
-        MvcResult result = mvc.perform(delete("/api/v1/admin/channels/{id}/models/{model_id}",
-                        channelId, "platform-a")
+        MvcResult result = mvc.perform(deleteModel("platform-a")
                         .header("Authorization", ItAccounts.bearer(operatorToken)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.channel_id").value(channelId))
@@ -634,7 +649,7 @@ class ChannelModelSyncIT extends ItBase {
 
     @Test
     void removeMissingModelReturns404WithoutAudit() throws Exception {
-        mvc.perform(delete("/api/v1/admin/channels/{id}/models/{model_id}", channelId, "missing")
+        mvc.perform(deleteModel("missing")
                         .header("Authorization", ItAccounts.bearer(operatorToken)))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("GATEWAY_MODEL_NOT_FOUND"));
@@ -650,7 +665,7 @@ class ChannelModelSyncIT extends ItBase {
                 + "{\"model_id\":\"platform-b\",\"upstream_model_id\":\"model-b\"}]}");
         jdbc.update("DELETE FROM system_audit_event");
 
-        mvc.perform(delete("/api/v1/admin/channels/{id}/models/{model_id}", channelId, "platform-a")
+        mvc.perform(deleteModel("platform-a")
                         .header("Authorization", ItAccounts.bearer(operatorToken)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.remaining_models").value(1))
@@ -660,6 +675,106 @@ class ChannelModelSyncIT extends ItBase {
         assertThat(storedCatalog(channelId)).isEqualTo(JSON.readTree(
                 "[{\"model_id\":\"platform-b\",\"upstream_model_id\":\"model-b\"}]"));
         assertThat(auditCount("admin.channel.models.removed")).isEqualTo(1);
+    }
+
+    // —— 以下按模型寻址用例走真实嵌入式容器（US-PLT-05：含斜杠 ID 完整寻址、缺失/空白 400、不存在 404）——
+
+    @ParameterizedTest
+    @ValueSource(strings = {"platform-a", "MiniMax/MiniMax-M4", "dashscope/MiniMax/MiniMax-M4"})
+    void modelIdAddressedByQueryParamSurvivesRealContainerDecoding(String modelId) throws Exception {
+        addModels(channelId, batch(catalog(modelId, "up-" + modelId, null)));
+        String addressed = modelsPath() + "?model_id=" + URLEncoder.encode(modelId, StandardCharsets.UTF_8);
+
+        HttpResponse<String> tagged = http("PATCH", addressed, "{\"capabilities\":[\"thinking\",\"text\"]}");
+        assertThat(tagged.statusCode()).isEqualTo(200);
+        assertThat(storedCatalog(channelId))
+                .isEqualTo(JSON.readTree(catalog(modelId, "up-" + modelId, "[\"text\",\"thinking\"]")));
+
+        HttpResponse<String> renamed = http("PATCH", addressed, "{\"upstream_model_id\":\"upstream-renamed\"}");
+        assertThat(renamed.statusCode()).isEqualTo(200);
+        assertThat(JSON.readTree(renamed.body()).path("model_catalog").get(0).path("model_id").asText())
+                .isEqualTo(modelId);
+        assertThat(storedCatalog(channelId))
+                .isEqualTo(JSON.readTree(catalog(modelId, "upstream-renamed", "[\"text\",\"thinking\"]")));
+
+        HttpResponse<String> removed = http("DELETE", addressed, null);
+        assertThat(removed.statusCode()).isEqualTo(200);
+        JsonNode result = JSON.readTree(removed.body());
+        assertThat(result.path("channel_id").asText()).isEqualTo(channelId);
+        assertThat(result.path("model_id").asText()).isEqualTo(modelId);
+        assertThat(result.path("remaining_models").asInt()).isEqualTo(2);
+        assertThat(result.path("routing_enabled").asBoolean()).isTrue();
+        assertThat(storedCatalog(channelId)).isEqualTo(JSON.readTree("[" + OTHER_MODELS + "]"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "model_id=", "model_id=%20", "model_id=%09"})
+    void missingOrBlankModelIdReturns400ProblemDetailWithoutTouchingCatalog(String rawQuery)
+            throws Exception {
+        addModels(channelId, batch(catalog("platform-a", "up-platform-a", null)));
+        JsonNode before = storedCatalog(channelId);
+        String path = modelsPath() + (rawQuery.isEmpty() ? "" : "?" + rawQuery);
+
+        HttpResponse<String> patched = http("PATCH", path, "{\"capabilities\":[\"text\"]}");
+        HttpResponse<String> deleted = http("DELETE", path, null);
+
+        for (HttpResponse<String> response : List.of(patched, deleted)) {
+            assertThat(response.statusCode()).isEqualTo(400);
+            JsonNode problem = JSON.readTree(response.body());
+            assertThat(problem.path("status").asInt()).isEqualTo(400);
+            assertThat(problem.path("detail").asText()).isEqualTo("model_id 必须是非空字符串");
+            assertThat(problem.path("trace_id").asText()).isNotBlank();
+        }
+        assertThat(storedCatalog(channelId)).isEqualTo(before);
+        assertThat(auditCount("admin.channel.models.updated")).isZero();
+        assertThat(auditCount("admin.channel.models.removed")).isZero();
+    }
+
+    @Test
+    void unknownModelIdReturns404ProblemDetailWithoutTouchingCatalog() throws Exception {
+        addModels(channelId, batch(catalog("platform-a", "up-platform-a", null)));
+        JsonNode before = storedCatalog(channelId);
+        String path = modelsPath() + "?model_id=no-such-model";
+
+        HttpResponse<String> patched = http("PATCH", path, "{\"capabilities\":[\"text\"]}");
+        HttpResponse<String> deleted = http("DELETE", path, null);
+
+        for (HttpResponse<String> response : List.of(patched, deleted)) {
+            assertThat(response.statusCode()).isEqualTo(404);
+            assertThat(JSON.readTree(response.body()).path("code").asText())
+                    .isEqualTo("GATEWAY_MODEL_NOT_FOUND");
+        }
+        assertThat(storedCatalog(channelId)).isEqualTo(before);
+        assertThat(auditCount("admin.channel.models.updated")).isZero();
+        assertThat(auditCount("admin.channel.models.removed")).isZero();
+    }
+
+    @Test
+    void retiredPathAddressingNoLongerSucceeds() throws Exception {
+        addModels(channelId, batch("[{\"model_id\":\"platform-a\",\"upstream_model_id\":\"up-platform-a\"},"
+                + "{\"model_id\":\"MiniMax/MiniMax-M4\",\"upstream_model_id\":\"up-MiniMax-M4\"},"
+                + "{\"model_id\":\"other-b\",\"upstream_model_id\":\"up-other-b\"}]"));
+        JsonNode before = storedCatalog(channelId);
+        String encodedSlash = URLEncoder.encode("MiniMax/MiniMax-M4", StandardCharsets.UTF_8);
+
+        // 旧路径形态只约束「不再生效」：拒绝层（容器、静态资源处理或路由）不在断言范围内，
+        // 实际状态码与响应体类型写入测试输出，供复测记录。
+        for (String retired : List.of("/platform-a", "/" + encodedSlash)) {
+            for (String method : List.of("PATCH", "DELETE")) {
+                HttpResponse<String> response = http(method, modelsPath() + retired,
+                        "PATCH".equals(method) ? "{\"upstream_model_id\":\"x\"}" : null);
+                String contentType = response.headers().firstValue("Content-Type").orElse("（无）");
+                System.out.printf("旧路径形态 %s %s → HTTP %d，Content-Type=%s%n",
+                        method, retired, response.statusCode(), contentType);
+                assertThat(response.statusCode() / 100)
+                        .as("%s %s 不得成功（实际 HTTP %d，%s）", method, retired, response.statusCode(), contentType)
+                        .isNotEqualTo(2);
+            }
+        }
+
+        assertThat(storedCatalog(channelId)).isEqualTo(before);
+        assertThat(auditCount("admin.channel.models.updated")).isZero();
+        assertThat(auditCount("admin.channel.models.removed")).isZero();
     }
 
     @Test
@@ -698,7 +813,7 @@ class ChannelModelSyncIT extends ItBase {
         List<MvcResult> results;
         try {
             results = runConcurrently(() -> mvc.perform(
-                    delete("/api/v1/admin/channels/{id}/models/{model_id}", channelId, "platform-a")
+                    deleteModel("platform-a")
                             .header("Authorization", ItAccounts.bearer(operatorToken)))
                     .andReturn());
         } finally {
@@ -733,8 +848,7 @@ class ChannelModelSyncIT extends ItBase {
             assertThat(storedCatalog(channelId)).isEqualTo(before);
 
             assertThatThrownBy(() -> mvc.perform(
-                    delete("/api/v1/admin/channels/{id}/models/{model_id}",
-                            channelId, "platform-seed")
+                    deleteModel("platform-seed")
                             .header("Authorization", ItAccounts.bearer(operatorToken))))
                     .isInstanceOf(ServletException.class)
                     .hasRootCauseMessage("channel model audit failure fixture");
@@ -783,6 +897,44 @@ class ChannelModelSyncIT extends ItBase {
             start.countDown();
             executor.shutdownNow();
         }
+    }
+
+    private String modelsPath() {
+        return "/api/v1/admin/channels/" + channelId + "/models";
+    }
+
+    private MockHttpServletRequestBuilder patchModel(String modelId) {
+        return patch("/api/v1/admin/channels/{id}/models", channelId).queryParam("model_id", modelId);
+    }
+
+    private MockHttpServletRequestBuilder deleteModel(String modelId) {
+        return delete("/api/v1/admin/channels/{id}/models", channelId).queryParam("model_id", modelId);
+    }
+
+    /** 经真实嵌入式容器收发，URI 解码由容器完成；operator 令牌与既有用例同走 Authorization 头。 */
+    private HttpResponse<String> http(String method, String pathAndQuery, String jsonBody) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(
+                        URI.create("http://127.0.0.1:" + port + pathAndQuery))
+                .header("Authorization", ItAccounts.bearer(operatorToken));
+        if (jsonBody == null) {
+            request.method(method, HttpRequest.BodyPublishers.noBody());
+        } else {
+            request.header("Content-Type", "application/json")
+                    .method(method, HttpRequest.BodyPublishers.ofString(jsonBody));
+        }
+        return CLIENT.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    /** 目标模型居首、旁观模型在后：断言「只影响目标模型」时逐字段比对整份落库目录。 */
+    private static String catalog(String targetModelId, String targetUpstream, String targetCapabilities) {
+        return "[{\"model_id\":\"" + targetModelId + "\",\"upstream_model_id\":\"" + targetUpstream + "\""
+                + (targetCapabilities == null ? "" : ",\"capabilities\":" + targetCapabilities) + "},"
+                + OTHER_MODELS + "]";
+    }
+
+    /** 批量添加接口的请求体形状（ModelBatchRequest）：目录数组包在 models 字段内。 */
+    private static String batch(String catalogJson) {
+        return "{\"models\":" + catalogJson + "}";
     }
 
     private void addModels(String id, String body) throws Exception {

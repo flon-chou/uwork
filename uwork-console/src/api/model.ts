@@ -272,18 +272,22 @@ export const addChannelModels = (id: string, models: CatalogEntry[]) =>
     body: {models},
   });
 
+// 按平台模型 ID 寻址走查询参数：ID 可含多个斜杠，编码进路径段会在到达应用前被拒（软件设计 §6.9）。
+const channelModelUrl = (id: string, modelId: string) =>
+  `/api/v1/admin/channels/${encodeURIComponent(id)}/models?${new URLSearchParams({model_id: modelId})}`;
+
 export const updateChannelModel = (
   id: string,
   modelId: string,
   body: ChannelModelPatchRequest,
 ) =>
-  request<Channel>(`/api/v1/admin/channels/${encodeURIComponent(id)}/models/${encodeURIComponent(modelId)}`, {
+  request<Channel>(channelModelUrl(id, modelId), {
     method: 'PATCH',
     body,
   });
 
 export const removeChannelModel = (id: string, modelId: string) =>
-  request<void>(`/api/v1/admin/channels/${encodeURIComponent(id)}/models/${encodeURIComponent(modelId)}`, {
+  request<void>(channelModelUrl(id, modelId), {
     method: 'DELETE',
   });
 

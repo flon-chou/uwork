@@ -643,12 +643,19 @@ class ModelAdminIT extends ItBase {
         throw new AssertionError("模型不存在：" + modelId);
     }
 
+    /** 直插库夹具（model_id 沿用给定字面量）；渠道与供应商一对一，同一供应商的模型追加进同一份目录。 */
     private void createChannelWithModel(String provider, String modelId) {
-        channels.insert(new ChannelDO(
-                ShortId.next(), "测试渠道", provider, null, null,
-                channelKeyCipher.encrypt("sk-it"),
-                "[{\"model_id\":\"" + modelId + "\",\"upstream_model_id\":\"" + modelId + "\"}]",
-                "active", null, null, null, null, null));
+        String entry = "{\"model_id\":\"" + modelId + "\",\"upstream_model_id\":\"" + modelId + "\"}";
+        int appended = jdbc.update(
+                "UPDATE business_model_channel SET model_catalog = JSON_ARRAY_APPEND(model_catalog, '$',"
+                        + " CAST(? AS JSON)) WHERE provider = ?",
+                entry, provider);
+        if (appended == 0) {
+            channels.insert(new ChannelDO(
+                    ShortId.next(), "测试渠道", provider, null, null,
+                    channelKeyCipher.encrypt("sk-it"), "[" + entry + "]",
+                    "active", null, null, null, null, null));
+        }
     }
 
     private void seedPrice(String modelId, int version, String input, String output,

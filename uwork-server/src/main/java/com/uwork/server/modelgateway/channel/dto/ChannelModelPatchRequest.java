@@ -1,7 +1,6 @@
 package com.uwork.server.modelgateway.channel.dto;
 
 import com.uwork.server.modelgateway.adapter.dto.StrictDtoFields;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import tools.jackson.core.JsonParser;
@@ -27,24 +26,7 @@ public record ChannelModelPatchRequest(String upstream_model_id, List<String> ca
             StrictDtoFields.validate(node, FIELDS);
             return new ChannelModelPatchRequest(
                     StrictDtoFields.text(node, "upstream_model_id"),
-                    readCapabilities(node.path("capabilities")));
-        }
-
-        private static List<String> readCapabilities(JsonNode node) {
-            if (node.isMissingNode() || node.isNull()) {
-                return null;
-            }
-            if (!node.isArray()) {
-                throw new IllegalArgumentException("capabilities 必须是数组");
-            }
-            List<String> values = new ArrayList<>();
-            for (JsonNode value : node) {
-                if (!value.isTextual()) {
-                    throw new IllegalArgumentException("capabilities 元素必须是字符串");
-                }
-                values.add(value.asText());
-            }
-            return values;
+                    StrictDtoFields.stringList(node, "capabilities"));
         }
     }
 }

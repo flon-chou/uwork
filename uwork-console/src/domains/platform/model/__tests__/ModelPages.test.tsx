@@ -880,13 +880,13 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
           : jsonResponse(200, {
               channel_id: 'chan-1',
               synced_at: '2026-11-24T00:00:00Z',
-              candidates: [{upstream_model_id: 'model-a', already_added: false, model_ids: []}],
+              candidates: [{upstream_model_id: 'model-a', already_added: false}],
             });
       }
       throw new Error(`未预期的请求：${target}`);
     });
     vi.stubGlobal('fetch', fetchMock);
-    renderPage(<ModelPicker channelId="chan-1" />);
+    renderPage(<ModelPicker channelId="chan-1" provider="deepseek" />);
 
     expect(await screen.findByText(/模型同步失败，请检查渠道连接或手动添加模型/)).toBeInTheDocument();
     expect(syncAttempts).toBe(1);
@@ -905,13 +905,13 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
         return jsonResponse(200, {
           channel_id: 'chan-1',
           synced_at: '2026-11-24T00:00:00Z',
-          candidates: [{upstream_model_id: 'model-a', already_added: false, model_ids: []}],
+          candidates: [{upstream_model_id: 'model-a', already_added: false}],
         });
       }
       throw new Error(`未预期的请求：${target}`);
     });
     vi.stubGlobal('fetch', fetchMock);
-    const {container} = renderPage(<ModelPicker channelId="chan-1" autoSync={false} />);
+    const {container} = renderPage(<ModelPicker channelId="chan-1" provider="deepseek" autoSync={false} />);
     await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
     await screen.findByRole('checkbox', {name: 'model-a'});
 
@@ -936,7 +936,7 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
         return jsonResponse(200, {
           channel_id: 'ch1',
           synced_at: '2026-11-24T00:00:00Z',
-          candidates: [{upstream_model_id: 'deepseek-chat', already_added: false, model_ids: []}],
+          candidates: [{upstream_model_id: 'deepseek-chat', already_added: false}],
         });
       }
       throw new Error(`未预期的请求：${target}`);
@@ -945,6 +945,7 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
     renderPage(
       <ModelPicker
         channelId="ch1"
+        provider="deepseek"
         iconUrl="https://cloud.test/model-icons/deepseek.svg"
         autoSync={false}
       />,
@@ -958,52 +959,7 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
     );
   });
 
-  it('同一上游 ID 可继续关联不同平台模型，不按上游 ID 禁用', async () => {
-    const addedBodies: Record<string, unknown>[] = [];
-    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
-      const target = String(url);
-      if (target === '/api/v1/admin/models') {
-        return jsonResponse(200, []);
-      }
-      if (target.endsWith('/models/sync')) {
-        return jsonResponse(200, {
-          channel_id: 'chan-1',
-          synced_at: '2026-11-24T00:00:00Z',
-          candidates: [{
-            upstream_model_id: 'shared-upstream',
-            already_added: false,
-            model_ids: ['platform-a'],
-          }],
-        });
-      }
-      if (target.endsWith('/models') && init?.method === 'POST') {
-        addedBodies.push(requestBody([target, init]));
-        return jsonResponse(200, {channel_id: 'chan-1', added: 1, skipped: 0});
-      }
-      throw new Error(`未预期的请求：${target}`);
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    renderPage(<ModelPicker channelId="chan-1" autoSync={false} />);
-    await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
-    await userEvent.click(await screen.findByRole('checkbox', {name: 'shared-upstream'}));
-    const platformId = screen.getByLabelText('shared-upstream 平台模型 ID');
-    await userEvent.clear(platformId);
-    await userEvent.type(platformId, 'platform-a');
-    await userEvent.click(screen.getByRole('button', {name: '添加所选'}));
-    expect(await screen.findByText('已添加 1，跳过 0')).toBeInTheDocument();
-    expect(screen.getByRole('checkbox', {name: 'shared-upstream'})).toBeEnabled();
-
-    await userEvent.click(screen.getByRole('checkbox', {name: 'shared-upstream'}));
-    await userEvent.clear(platformId);
-    await userEvent.type(platformId, 'platform-b');
-    await userEvent.click(screen.getByRole('button', {name: '添加所选'}));
-    await waitFor(() => expect(addedBodies).toHaveLength(2));
-    expect(addedBodies[1]).toEqual({
-      models: [{model_id: 'platform-b', upstream_model_id: 'shared-upstream'}],
-    });
-  });
-
-  it('渠道抽屉合并目录时只按平台模型 ID 去重', async () => {
+  it('渠道抽屉合并目录时按上游模型 ID 去重，平台 ID 由供应商标识派生', async () => {
     let catalog: Array<{model_id: string; upstream_model_id: string}> = [];
     const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
       const target = String(url);
@@ -1019,9 +975,22 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
       }
       if (target === '/api/v1/admin/channels/ch1/models' && init?.method === 'POST') {
         const body = requestBody([target, init]);
-        const models = body.models as Array<{model_id: string; upstream_model_id: string}>;
-        catalog = [...catalog, ...models];
-        return jsonResponse(200, {channel_id: 'ch1', added: models.length, skipped: 0});
+        const models = body.models as Array<{upstream_model_id: string}>;
+        const fresh = models.filter(
+          model => !catalog.some(entry => entry.upstream_model_id === model.upstream_model_id),
+        );
+        catalog = [
+          ...catalog,
+          ...fresh.map(model => ({
+            model_id: `deepseek/${model.upstream_model_id}`,
+            upstream_model_id: model.upstream_model_id,
+          })),
+        ];
+        return jsonResponse(200, {
+          channel_id: 'ch1',
+          added: fresh.length,
+          skipped: models.length - fresh.length,
+        });
       }
       if (!init?.method || init.method === 'GET') {
         return jsonResponse(200, [channelFixture({model_catalog: catalog, model_count: catalog.length})]);
@@ -1035,24 +1004,25 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
     await userEvent.click(await screen.findByRole('tab', {name: '所有可用模型'}));
     await waitFor(() => expect(screen.getByRole('button', {name: '同步模型'})).toBeEnabled());
     await userEvent.click(screen.getByRole('button', {name: '手动添加模型'}));
-    await userEvent.type(screen.getByLabelText('手动上游模型 ID'), 'shared-upstream');
-    await userEvent.clear(screen.getByLabelText('手动平台模型 ID'));
-    await userEvent.type(screen.getByLabelText('手动平台模型 ID'), 'platform-a');
+    await userEvent.type(screen.getByLabelText('手动上游模型 ID'), 'MiniMax/MiniMax-M4');
+    expect(screen.getByLabelText('手动平台模型 ID')).toHaveTextContent('deepseek/MiniMax/MiniMax-M4');
     await userEvent.click(screen.getByRole('button', {name: '添加手动模型'}));
     await userEvent.click(screen.getByRole('tab', {name: '已添加模型'}));
-    expect(await screen.findByLabelText('平台模型 ID platform-a')).toBeInTheDocument();
+    expect(
+      await screen.findByLabelText('平台模型 ID deepseek/MiniMax/MiniMax-M4'),
+    ).toBeInTheDocument();
 
+    // 同一上游 ID 再加一次：服务端幂等跳过，抽屉目录不重复
     await userEvent.click(screen.getByRole('tab', {name: '所有可用模型'}));
     await userEvent.click(screen.getByRole('button', {name: '手动添加模型'}));
-    await userEvent.type(screen.getByLabelText('手动上游模型 ID'), 'shared-upstream');
-    await userEvent.clear(screen.getByLabelText('手动平台模型 ID'));
-    await userEvent.type(screen.getByLabelText('手动平台模型 ID'), 'platform-b');
+    await userEvent.type(screen.getByLabelText('手动上游模型 ID'), 'MiniMax/MiniMax-M4');
     await userEvent.click(screen.getByRole('button', {name: '添加手动模型'}));
+    expect(await screen.findByText('已添加 0，跳过 1')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', {name: '已添加模型'}));
-    expect(await screen.findByLabelText('平台模型 ID platform-b')).toBeInTheDocument();
+    expect(screen.getAllByLabelText('平台模型 ID deepseek/MiniMax/MiniMax-M4')).toHaveLength(1);
   });
 
-  it('同步候选可修改平台模型 ID，仅平台 ID 已存在项禁用', async () => {
+  it('同步候选只读展示将生成的平台模型 ID，添加请求不带平台模型 ID', async () => {
     const addedBodies: Record<string, unknown>[] = [];
     const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
       const target = String(url);
@@ -1064,8 +1034,8 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
           channel_id: 'chan-1',
           synced_at: '2026-11-24T00:00:00Z',
           candidates: [
-            {upstream_model_id: 'model-a', already_added: false, model_ids: []},
-            {upstream_model_id: 'model-b', already_added: true, model_ids: ['model-b']},
+            {upstream_model_id: 'model-a', already_added: false},
+            {upstream_model_id: 'model-b', already_added: true},
           ],
         });
       }
@@ -1076,25 +1046,23 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
       throw new Error(`未预期的请求：${target}`);
     });
     vi.stubGlobal('fetch', fetchMock);
-    renderPage(<ModelPicker channelId="chan-1" autoSync={false} />);
+    renderPage(<ModelPicker channelId="chan-1" provider="deepseek" autoSync={false} />);
 
     expect(screen.getByRole('button', {name: '添加所选'})).toBeDisabled();
     await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
     expect(await screen.findByRole('checkbox', {name: 'model-a'})).toBeEnabled();
     expect(screen.getByRole('checkbox', {name: 'model-b'})).toBeDisabled();
+    const platformId = screen.getByLabelText('model-a 平台模型 ID');
+    expect(platformId).toHaveTextContent('deepseek/model-a');
+    expect(platformId.tagName).not.toBe('INPUT');
+    expect(screen.queryByRole('textbox', {name: /平台模型 ID/})).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('checkbox', {name: 'model-a'}));
-    const platformId = screen.getByLabelText('model-a 平台模型 ID');
-    expect(platformId).toHaveValue('model-a');
-    await userEvent.clear(platformId);
-    await userEvent.type(platformId, 'platform-a');
     await userEvent.click(screen.getByRole('button', {name: '添加所选'}));
 
     expect(await screen.findByText('已添加 1，跳过 0')).toBeInTheDocument();
-    expect(addedBodies).toEqual([
-      {models: [{model_id: 'platform-a', upstream_model_id: 'model-a'}]},
-    ]);
-    expect(screen.getByRole('checkbox', {name: 'model-a'})).toBeEnabled();
+    expect(addedBodies).toEqual([{models: [{upstream_model_id: 'model-a'}]}]);
+    expect(screen.getByRole('checkbox', {name: 'model-a'})).toBeDisabled();
     expect(screen.getByRole('checkbox', {name: 'model-b'})).toBeDisabled();
   });
 
@@ -1110,10 +1078,10 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
           channel_id: 'chan-1',
           synced_at: '2026-11-24T00:00:00Z',
           candidates: [
-            {upstream_model_id: 'model-a', already_added: false, model_ids: []},
-            {upstream_model_id: 'model-a-mini', already_added: false, model_ids: []},
-            {upstream_model_id: 'model-b', already_added: true, model_ids: ['model-b']},
-            {upstream_model_id: 'claude-test', already_added: false, model_ids: []},
+            {upstream_model_id: 'model-a', already_added: false},
+            {upstream_model_id: 'model-a-mini', already_added: false},
+            {upstream_model_id: 'model-b', already_added: true},
+            {upstream_model_id: 'claude-test', already_added: false},
           ],
         });
       }
@@ -1124,7 +1092,7 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
       throw new Error(`未预期的请求：${target}`);
     });
     vi.stubGlobal('fetch', fetchMock);
-    renderPage(<ModelPicker channelId="chan-1" autoSync={false} />);
+    renderPage(<ModelPicker channelId="chan-1" provider="deepseek" autoSync={false} />);
     await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
     await screen.findByRole('checkbox', {name: 'model-a'});
 
@@ -1139,15 +1107,12 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
     expect(await screen.findByText('已添加 2，跳过 0')).toBeInTheDocument();
     expect(addedBodies).toEqual([
       {
-        models: [
-          {model_id: 'model-a', upstream_model_id: 'model-a'},
-          {model_id: 'model-a-mini', upstream_model_id: 'model-a-mini'},
-        ],
+        models: [{upstream_model_id: 'model-a'}, {upstream_model_id: 'model-a-mini'}],
       },
     ]);
   });
 
-  it('同步失败仍可手动新增平台模型', async () => {
+  it('同步失败仍可按上游模型 ID 手动添加', async () => {
     const addedBodies: Record<string, unknown>[] = [];
     const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
       const target = String(url);
@@ -1168,21 +1133,18 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
       throw new Error(`未预期的请求：${target}`);
     });
     vi.stubGlobal('fetch', fetchMock);
-    renderPage(<ModelPicker channelId="chan-1" autoSync={false} />);
+    renderPage(<ModelPicker channelId="chan-1" provider="deepseek" autoSync={false} />);
     await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
     expect(
       await screen.findByText(/当前渠道协议不支持模型同步，请手动添加模型/),
     ).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', {name: '手动添加模型'}));
     await userEvent.type(screen.getByLabelText('手动上游模型 ID'), 'claude-upstream');
-    await userEvent.clear(screen.getByLabelText('手动平台模型 ID'));
-    await userEvent.type(screen.getByLabelText('手动平台模型 ID'), 'claude-platform');
+    expect(screen.getByLabelText('手动平台模型 ID')).toHaveTextContent('deepseek/claude-upstream');
     await userEvent.click(screen.getByRole('button', {name: '添加手动模型'}));
 
     expect(await screen.findByText('已添加 1，跳过 0')).toBeInTheDocument();
-    expect(addedBodies).toEqual([
-      {models: [{model_id: 'claude-platform', upstream_model_id: 'claude-upstream'}]},
-    ]);
+    expect(addedBodies).toEqual([{models: [{upstream_model_id: 'claude-upstream'}]}]);
   });
 
   it('批量添加后立即刷新抽屉目录且平台 ID 只读', async () => {
@@ -1199,11 +1161,11 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
         return jsonResponse(200, {
           channel_id: 'ch1',
           synced_at: '2026-11-24T00:00:00Z',
-          candidates: [{upstream_model_id: 'model-a', already_added: false, model_ids: []}],
+          candidates: [{upstream_model_id: 'model-a', already_added: false}],
         });
       }
       if (target === '/api/v1/admin/channels/ch1/models' && init?.method === 'POST') {
-        catalog = [...catalog, {model_id: 'model-a', upstream_model_id: 'model-a'}];
+        catalog = [...catalog, {model_id: 'deepseek/model-a', upstream_model_id: 'model-a'}];
         return jsonResponse(200, {channel_id: 'ch1', added: 1, skipped: 0});
       }
       if (!init?.method || init.method === 'GET') {
@@ -1221,7 +1183,7 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
 
     expect(await screen.findByText('已添加 1，跳过 0')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', {name: '已添加模型'}));
-    expect(await screen.findByLabelText('平台模型 ID model-a')).toHaveAttribute('readonly');
+    expect(await screen.findByLabelText('平台模型 ID deepseek/model-a')).toHaveAttribute('readonly');
     expect(callsWithMethod(fetchMock, 'PATCH')).toHaveLength(0);
   });
 
@@ -1241,7 +1203,7 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
       return jsonResponse(200, []);
     });
     vi.stubGlobal('fetch', fetchMock);
-    const {container} = renderPage(<ModelPicker channelId="chan-1" autoSync={false} />);
+    const {container} = renderPage(<ModelPicker channelId="chan-1" provider="deepseek" autoSync={false} />);
     await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
 
     expect(

@@ -67,7 +67,9 @@ SERVER_PORT = 18084  # 与 l1=18080/l1b=18081/l5c=18082/calib=18083 分栈；跑
 KERNEL_PORT = 18996  # 与 18897/18997-18999 分栈
 SERVER_DB = "uwork_e2e_redesign"  # 独立隔离库：可整体重置
 SERVER_BASE = f"http://127.0.0.1:{SERVER_PORT}"
-MODEL_ID = "qwen-flash"
+# 平台模型 ID 由服务端按「渠道供应商标识/上游模型 ID」生成（ADR-028）：渠道为 deepseek 供应商
+UPSTREAM_MODEL_ID = "qwen-flash-upstream"
+MODEL_ID = f"deepseek/{UPSTREAM_MODEL_ID}"
 
 READ_MARKER = "E2E-RED-READ-请读取样本文件后总结"
 SLOW_MARKER = "E2E-RED-SLOW-请慢速流式回答本轮"
@@ -257,7 +259,7 @@ def _seed_channel(upstream: Any) -> None:
         "INSERT INTO business_provider_price (id, provider, model_id, currency,"
         " input_per_mtok, output_per_mtok, cache_read_per_mtok,"
         " cache_write_per_mtok, effective_from) VALUES ('pprred200001', 'deepseek',"
-        " 'qwen-flash', 'USD', 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
+        " '" + MODEL_ID + "', 'USD', 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
         " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)",
     )
     mysql_exec(
@@ -266,7 +268,7 @@ def _seed_channel(upstream: Any) -> None:
         " cache_in_prompt_tokens, rate_version, input_credits_per_ktok,"
         " output_credits_per_ktok, cache_read_credits_per_ktok,"
         " cache_write_credits_per_ktok, min_charge_credits, effective_from)"
-        " VALUES ('prcred200001', 'qwen-flash', 'deepseek', 1, 1, 1.7, 5.1, 0.17, 2.0,"
+        " VALUES ('prcred200001', '" + MODEL_ID + "', 'deepseek', 1, 1, 1.7, 5.1, 0.17, 2.0,"
         " 0.1, '2026-01-01 00:00:00')"
         " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)",
     )
@@ -288,7 +290,7 @@ def _seed_channel(upstream: Any) -> None:
     added = httpx.post(
         f"{SERVER_BASE}/api/v1/admin/channels/{channel_id}/models",
         headers={"Authorization": authorization},
-        json={"models": [{"model_id": MODEL_ID, "upstream_model_id": f"{MODEL_ID}-upstream"}]},
+        json={"models": [{"upstream_model_id": UPSTREAM_MODEL_ID}]},
         trust_env=False,
         timeout=30,
     )

@@ -89,7 +89,7 @@ class GatewayRecoveryIT extends ItBase {
         registerDeviceAndIssueToken();
         seedLot("1000");
         seedChannel();
-        GatewayProvision.seedOverlay(jdbc, "deepseek-chat");
+        GatewayProvision.seedOverlay(jdbc, "deepseek/deepseek-chat-upstream");
     }
 
     @AfterEach
@@ -256,7 +256,7 @@ class GatewayRecoveryIT extends ItBase {
                     .header("X-UWork-Request-Id", "req-rc-8")
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(
-                            "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\","
+                            "{\"model\":\"deepseek/deepseek-chat-upstream\",\"messages\":[{\"role\":\"user\","
                                     + "\"content\":\"hi\"}],\"stream\":true}"))
                     .build();
             try {
@@ -420,7 +420,7 @@ class GatewayRecoveryIT extends ItBase {
                 .header("X-UWork-Request-Id", requestId)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(
-                        "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"))
+                        "{\"model\":\"deepseek/deepseek-chat-upstream\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"))
                 .build();
         try {
             client.send(request, HttpResponse.BodyHandlers.discarding());
@@ -436,7 +436,7 @@ class GatewayRecoveryIT extends ItBase {
                         .header("X-UWork-Reply-Id", replyId)
                         .header("X-UWork-Request-Id", requestId)
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\","
+                        .content("{\"model\":\"deepseek/deepseek-chat-upstream\",\"messages\":[{\"role\":\"user\","
                                 + "\"content\":\"hi\"}]}"))
                 .andReturn();
         if (result.getRequest().isAsyncStarted()) {
@@ -478,12 +478,12 @@ class GatewayRecoveryIT extends ItBase {
                 "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
                         + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
-                        + " effective_from) VALUES ('prc0000000rc', 'deepseek-chat', 'deepseek', 0, 1,"
+                        + " effective_from) VALUES ('prc0000000rc', 'deepseek/deepseek-chat-upstream', 'deepseek', 0, 1,"
                         + " 1.7, 5.1, 0.17, 2.0, 0.1, '2026-01-01 00:00:00')");
         jdbc.update(
                 "INSERT INTO business_provider_price (id, provider, model_id, currency,"
                         + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
-                        + " effective_from) VALUES ('ppr0000000rc', 'deepseek', 'deepseek-chat', 'USD', 0.27,"
+                        + " effective_from) VALUES ('ppr0000000rc', 'deepseek', 'deepseek/deepseek-chat-upstream', 'USD', 0.27,"
                         + " 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
                         + " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)");
     }

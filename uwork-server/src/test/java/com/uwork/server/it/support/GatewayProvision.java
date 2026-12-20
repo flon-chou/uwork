@@ -88,31 +88,51 @@ public final class GatewayProvision {
                 tokenResult.getResponse().getContentAsString(), "$.token");
     }
 
+    /**
+     * 经接口创建的夹具模型（ADR-028）：平台模型 ID 由服务端按「供应商标识/上游模型 ID」生成，
+     * 这里是 deepseek 渠道下的 {@code deepseek-chat-upstream}。
+     */
+    public static final String SEED_UPSTREAM_MODEL_ID = "deepseek-chat-upstream";
+    public static final String SEED_MODEL_ID = "deepseek/" + SEED_UPSTREAM_MODEL_ID;
+
     public static void seedPrice(JdbcTemplate jdbc, double minCharge) {
+        seedPrice(jdbc, SEED_MODEL_ID, minCharge);
+    }
+
+    /** 平台价＋供应商成本＋上架覆盖层；modelId 由调用方给定（经接口生成的 ID 或直插库夹具的 ID）。 */
+    public static void seedPrice(JdbcTemplate jdbc, String modelId, double minCharge) {
         jdbc.update(
                 "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
                         + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
-                        + " effective_from) VALUES ('prc00000000z', 'deepseek-chat', 'deepseek', 1, 1,"
-                        + " 1.7, 5.1, 0.17, 2.0, " + minCharge + ", '2026-01-01 00:00:00')");
+                        + " effective_from) VALUES ('prc00000000z', ?, 'deepseek', 1, 1,"
+                        + " 1.7, 5.1, 0.17, 2.0, " + minCharge + ", '2026-01-01 00:00:00')",
+                modelId);
         jdbc.update(
                 "INSERT INTO business_provider_price (id, provider, model_id, currency,"
                         + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
-                        + " effective_from) VALUES ('ppr00000000z', 'deepseek', 'deepseek-chat', 'USD',"
+                        + " effective_from) VALUES ('ppr00000000z', 'deepseek', ?, 'USD',"
                         + " 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
-                        + " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)");
-        seedOverlay(jdbc, "deepseek-chat");
+                        + " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)",
+                modelId);
+        seedOverlay(jdbc, modelId);
     }
 
-    /** 预检就绪夹具：真实元数据模型＋启用目录＋供应商成本；不提供可发送的上游密钥。 */
+    /**
+     * 预检就绪夹具：真实元数据模型＋启用目录＋供应商成本；不提供可发送的上游密钥。
+     *
+     * <p>直插库的测试数据（不经接口，故 model_id 沿用调用方给的字面量）。渠道与供应商一对一
+     * （ADR-028）：同一供应商只有一个夹具渠道，多个模型追加进同一份目录。
+     */
     public static void seedReadinessFixture(JdbcTemplate jdbc, String modelId) {
+        String entry = "{\"model_id\":\"" + modelId + "\",\"upstream_model_id\":\"" + modelId + "\"}";
         jdbc.update(
                 "INSERT INTO business_model_channel (id, name, provider, api_key_cipher,"
-                        + " model_catalog, status) VALUES (?, 'readiness-channel', 'deepseek', X'01',"
-                        + " ?, 'active') ON DUPLICATE KEY UPDATE model_catalog = VALUES(model_catalog),"
-                        + " status = 'active', provider = 'deepseek'",
-                String.format("chn%08x", modelId.hashCode()),
-                "[{\"model_id\":\"" + modelId + "\",\"upstream_model_id\":\"" + modelId + "\"}]");
+                        + " model_catalog, status) VALUES ('chnreadiness', 'readiness-channel',"
+                        + " 'deepseek', X'01', ?, 'active') ON DUPLICATE KEY UPDATE model_catalog ="
+                        + " IF(JSON_CONTAINS(model_catalog, CAST(? AS JSON), '$'), model_catalog,"
+                        + " JSON_ARRAY_APPEND(model_catalog, '$', CAST(? AS JSON))), status = 'active'",
+                "[" + entry + "]", entry, entry);
         jdbc.update(
                 "INSERT INTO business_provider_price (id, provider, model_id, currency,"
                         + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
@@ -142,6 +162,7 @@ public final class GatewayProvision {
         seedChannel(mvc, jdbc, operatorToken, "deepseek", baseUrl, protocol);
     }
 
+    /** 经接口建渠道并添加夹具模型：添加请求只带上游模型 ID，平台模型 ID 由服务端生成。 */
     public static void seedChannel(
             MockMvc mvc, JdbcTemplate jdbc, String operatorToken, String provider, String baseUrl,
             String protocol) throws Exception {
@@ -158,15 +179,14 @@ public final class GatewayProvision {
         jdbc.update(
                 "INSERT INTO business_provider_price (id, provider, model_id, currency,"
                         + " input_per_mtok, output_per_mtok, cache_read_per_mtok,"
-                        + " cache_write_per_mtok, effective_from) VALUES (?, ?, 'deepseek-chat',"
+                        + " cache_write_per_mtok, effective_from) VALUES (?, ?, ?,"
                         + " 'USD', 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
                         + " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)",
-                ShortId.next(), provider);
+                ShortId.next(), provider, provider + "/" + SEED_UPSTREAM_MODEL_ID);
         mvc.perform(post("/api/v1/admin/channels/" + channelId + "/models")
                         .header("Authorization", "Bearer " + operatorToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"models\":[{\"model_id\":\"deepseek-chat\","
-                                + "\"upstream_model_id\":\"deepseek-chat-upstream\"}]}"))
+                        .content("{\"models\":[{\"upstream_model_id\":\"" + SEED_UPSTREAM_MODEL_ID + "\"}]}"))
                 .andExpect(status().isOk());
     }
 
@@ -195,16 +215,22 @@ public final class GatewayProvision {
         }
     }
 
-    /** 预检（§5.6 2026-11-29 登记：session_id 必填；model_id 固定 deepseek-chat IT 夹具）。 */
+    /** 预检（§5.6 2026-11-29 登记：session_id 必填；缺省模型为经接口生成的夹具模型）。 */
     public static void precheck(
             MockMvc mvc, String access, String replyId, String sessionId, String spaceId)
+            throws Exception {
+        precheck(mvc, access, replyId, sessionId, spaceId, SEED_MODEL_ID);
+    }
+
+    public static void precheck(
+            MockMvc mvc, String access, String replyId, String sessionId, String spaceId, String modelId)
             throws Exception {
         mvc.perform(post("/api/v1/billing/rounds")
                         .header("Authorization", "Bearer " + access)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reply_id\":\"" + replyId + "\",\"session_id\":\"" + sessionId
                                 + "\",\"space_id\":\"" + spaceId
-                                + "\",\"model_id\":\"deepseek-chat\"}"))
+                                + "\",\"model_id\":\"" + modelId + "\"}"))
                 .andExpect(status().isOk());
     }
 }

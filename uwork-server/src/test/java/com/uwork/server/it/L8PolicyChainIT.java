@@ -80,8 +80,8 @@ class L8PolicyChainIT extends ItBase {
         jdbc.update("DELETE FROM business_provider_price");
         upstream = FakeUpstreamServer.start();
         operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "p4-l8-op@example.com");
-        seedPrice("deepseek-chat");
-        seedPrice("deepseek-reasoner");
+        seedPrice("deepseek/deepseek-chat-upstream");
+        seedPrice("deepseek/deepseek-reasoner-upstream");
         ItAccounts.seedOrganization(mvc, mailBox, jdbc, ORG_ID, "p4-l8-owner@example.com", 3);
         memberToken = ItAccounts.seedOrgMember(mvc, mailBox, jdbc, ORG_ID, "p4-l8-member@example.com", "member");
         memberId = accountId("p4-l8-member@example.com");
@@ -106,8 +106,8 @@ class L8PolicyChainIT extends ItBase {
                 period);
         registerDeviceAndIssueToken();
         seedChannel();
-        GatewayProvision.seedOverlay(jdbc, "deepseek-chat");
-        GatewayProvision.seedOverlay(jdbc, "deepseek-reasoner");
+        GatewayProvision.seedOverlay(jdbc, "deepseek/deepseek-chat-upstream");
+        GatewayProvision.seedOverlay(jdbc, "deepseek/deepseek-reasoner-upstream");
     }
 
     @AfterEach
@@ -121,25 +121,25 @@ class L8PolicyChainIT extends ItBase {
 
     @Test
     void 白名单外模型网关403预检拒_在途快照不热更_额度耗尽立即停() throws Exception {
-        seedPolicyWhitelist("[\"deepseek-chat\"]");
+        seedPolicyWhitelist("[\"deepseek/deepseek-chat-upstream\"]");
         // 白名单内：预检＋网关调用成功（上游命中）
-        precheck("reply-l8a", "deepseek-chat").andExpect(status().isOk());
+        precheck("reply-l8a", "deepseek/deepseek-chat-upstream").andExpect(status().isOk());
         int rulesVersion = jdbc.queryForObject(
                 "SELECT rules_version FROM business_settle_batch WHERE reply_id = 'reply-l8a'",
                 Integer.class);
-        call("reply-l8a", "req-l8-a1", "deepseek-chat");
+        call("reply-l8a", "req-l8-a1", "deepseek/deepseek-chat-upstream");
         assertThat(upstream.requestCount()).isEqualTo(1);
-        // 预检层：白名单外 deepseek-reasoner → 400（预检拒绝）
-        precheck("reply-l8b", "deepseek-reasoner").andExpect(status().isBadRequest());
-        // 网关层：白名单外 deepseek-reasoner 直调网关 → 403（三层拒绝第①层，US-ENT-09）
-        MvcResult denied = gatewayRaw("reply-l8a", "req-l8-b1", "deepseek-reasoner");
+        // 预检层：白名单外 deepseek/deepseek-reasoner-upstream → 400（预检拒绝）
+        precheck("reply-l8b", "deepseek/deepseek-reasoner-upstream").andExpect(status().isBadRequest());
+        // 网关层：白名单外 deepseek/deepseek-reasoner-upstream 直调网关 → 403（三层拒绝第①层，US-ENT-09）
+        MvcResult denied = gatewayRaw("reply-l8a", "req-l8-b1", "deepseek/deepseek-reasoner-upstream");
         assertThat(denied.getResponse().getStatus()).isEqualTo(403);
         assertThat(denied.getResponse().getContentAsString(StandardCharsets.UTF_8))
                 .contains("组织白名单");
         assertThat(upstream.requestCount()).isEqualTo(1); // 拒绝不达上游
-        // 在途轮快照不热更：策略改为 [deepseek-reasoner] 后，旧轮 rules_version 不变
+        // 在途轮快照不热更：策略改为 [deepseek/deepseek-reasoner-upstream] 后，旧轮 rules_version 不变
         jdbc.update(
-                "UPDATE business_organization_policy SET allowed_model_ids = '[\"deepseek-reasoner\"]'"
+                "UPDATE business_organization_policy SET allowed_model_ids = '[\"deepseek/deepseek-reasoner-upstream\"]'"
                         + " WHERE organization_id = ?",
                 ORG_ID);
         assertThat(jdbc.queryForObject(
@@ -147,17 +147,17 @@ class L8PolicyChainIT extends ItBase {
                                 + " 'reply-l8a'",
                         Integer.class))
                 .isEqualTo(rulesVersion);
-        // 新预检 deepseek-chat → 400（下一轮按新策略）；旧轮新调用 deepseek-chat → 网关 403（逐调用复验撤权）
-        precheck("reply-l8c", "deepseek-chat").andExpect(status().isBadRequest());
-        MvcResult revoked = gatewayRaw("reply-l8a", "req-l8-a2", "deepseek-chat");
+        // 新预检 deepseek/deepseek-chat-upstream → 400（下一轮按新策略）；旧轮新调用 deepseek/deepseek-chat-upstream → 网关 403（逐调用复验撤权）
+        precheck("reply-l8c", "deepseek/deepseek-chat-upstream").andExpect(status().isBadRequest());
+        MvcResult revoked = gatewayRaw("reply-l8a", "req-l8-a2", "deepseek/deepseek-chat-upstream");
         assertThat(revoked.getResponse().getStatus()).isEqualTo(403);
         // 余额/额度耗尽仍立即停新调用（并发空位仍在）：额度清零 → 网关 402 QUOTA_EXCEEDED
         // 额度耗尽＝余量清零（quota=used，避免 CHECK used≤quota 越界）
         jdbc.update(
                 "UPDATE business_organization_member_quota SET quota_credits = used_credits"
                         + " WHERE id = 'mqt00000l81'");
-        precheck("reply-l8d", "deepseek-reasoner").andExpect(status().isOk());
-        MvcResult exhausted = gatewayRaw("reply-l8d", "req-l8-b2", "deepseek-reasoner");
+        precheck("reply-l8d", "deepseek/deepseek-reasoner-upstream").andExpect(status().isOk());
+        MvcResult exhausted = gatewayRaw("reply-l8d", "req-l8-b2", "deepseek/deepseek-reasoner-upstream");
         assertThat(exhausted.getResponse().getStatus()).isEqualTo(402);
         assertThat(exhausted.getResponse().getContentAsString(StandardCharsets.UTF_8))
                 .contains("BILLING_QUOTA_EXCEEDED");
@@ -171,8 +171,8 @@ class L8PolicyChainIT extends ItBase {
                 "INSERT INTO business_organization_policy (organization_id, max_concurrent_runs)"
                         + " VALUES (?, 1)",
                 ORG_ID);
-        precheck("reply-l8e", "deepseek-chat").andExpect(status().isOk());
-        MvcResult second = precheckRaw("reply-l8f", "deepseek-chat");
+        precheck("reply-l8e", "deepseek/deepseek-chat-upstream").andExpect(status().isOk());
+        MvcResult second = precheckRaw("reply-l8f", "deepseek/deepseek-chat-upstream");
         assertThat(second.getResponse().getStatus()).isEqualTo(429);
         assertThat(second.getResponse().getContentAsString(StandardCharsets.UTF_8))
                 .contains("\"limit\":1");
@@ -180,18 +180,18 @@ class L8PolicyChainIT extends ItBase {
                 "UPDATE business_organization_policy SET max_concurrent_runs = 3"
                         + " WHERE organization_id = ?",
                 ORG_ID);
-        MvcResult third = precheckRaw("reply-l8g", "deepseek-chat");
+        MvcResult third = precheckRaw("reply-l8g", "deepseek/deepseek-chat-upstream");
         assertThat(third.getResponse().getStatus()).isEqualTo(200);
         jdbc.update("UPDATE business_organization_policy SET max_concurrent_runs = 1"
                 + " WHERE organization_id = ?", ORG_ID);
-        MvcResult narrowed = precheckRaw("reply-l8h", "deepseek-chat");
+        MvcResult narrowed = precheckRaw("reply-l8h", "deepseek/deepseek-chat-upstream");
         assertThat(narrowed.getResponse().getStatus()).isEqualTo(429);
         assertThat(narrowed.getResponse().getContentAsString(StandardCharsets.UTF_8))
                 .contains("\"limit\":1");
         jdbc.update(
                 "UPDATE business_organization_member_quota SET quota_credits = used_credits"
                         + " WHERE id = 'mqt00000l81'");
-        MvcResult quotaDenied = gatewayRaw("reply-l8e", "req-l8-i1", "deepseek-chat");
+        MvcResult quotaDenied = gatewayRaw("reply-l8e", "req-l8-i1", "deepseek/deepseek-chat-upstream");
         assertThat(quotaDenied.getResponse().getStatus()).isEqualTo(402);
     }
 
@@ -277,8 +277,8 @@ class L8PolicyChainIT extends ItBase {
         String channelId = jdbc.queryForObject("SELECT id FROM business_model_channel", String.class);
         jdbc.update(
                 "UPDATE business_model_channel SET model_catalog = ? WHERE id = ?",
-                "[{\"model_id\":\"deepseek-chat\",\"upstream_model_id\":\"deepseek-chat-upstream\"},"
-                        + "{\"model_id\":\"deepseek-reasoner\",\"upstream_model_id\":\"deepseek-reasoner-upstream\"}]",
+                "[{\"model_id\":\"deepseek/deepseek-chat-upstream\",\"upstream_model_id\":\"deepseek-chat-upstream\"},"
+                        + "{\"model_id\":\"deepseek/deepseek-reasoner-upstream\",\"upstream_model_id\":\"deepseek-reasoner-upstream\"}]",
                 channelId);
     }
 

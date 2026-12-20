@@ -41,4 +41,21 @@ class ChannelAdapterServiceTest {
         assertThatThrownBy(() -> adapters.resolveCustom("https://upstream.invalid/v1", "OPENAI"))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    /** 供应商标识是平台模型 ID 的前缀段：含「/」或空白会让 ID 无法按前缀拆分，超长则放不进渠道表列。 */
+    @Test
+    void providerIdentifierRejectsSlashWhitespaceAndOverlength() {
+        adapters.list().forEach(preset ->
+                ChannelAdapterService.requireProviderIdentifier(preset.provider()));
+        ChannelAdapterService.requireProviderIdentifier("p".repeat(32));
+
+        assertThatThrownBy(() -> ChannelAdapterService.requireProviderIdentifier(" "))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("供应商标识必须是非空字符串");
+        for (String invalid : new String[] {"my/vendor", "my vendor", "my\tvendor", "p".repeat(33)}) {
+            assertThatThrownBy(() -> ChannelAdapterService.requireProviderIdentifier(invalid))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("不含 \"/\" 与空白");
+        }
+    }
 }

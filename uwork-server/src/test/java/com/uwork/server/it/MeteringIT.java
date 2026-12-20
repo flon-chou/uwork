@@ -88,7 +88,7 @@ class MeteringIT extends ItBase {
         seedPrice();
         registerDeviceAndIssueToken();
         seedChannel();
-        GatewayProvision.seedOverlay(jdbc, "deepseek-chat");
+        GatewayProvision.seedOverlay(jdbc, "deepseek/deepseek-chat-upstream");
         seedLot("100");
         precheck(replyId);
     }
@@ -311,7 +311,7 @@ class MeteringIT extends ItBase {
     @Test
     void 恢复6_已记账unknown迟到measured只追加修订与成本不追扣() throws Exception {
         // 逐尝试成本快照（T05）：供应商成本入冻结子集，迟到证据可核实补齐
-        String snapshot = "{\"models\":{\"deepseek-chat\":{\"rate_version\":1,\"cache_in_prompt_tokens\":0,"
+        String snapshot = "{\"models\":{\"deepseek/deepseek-chat-upstream\":{\"rate_version\":1,\"cache_in_prompt_tokens\":0,"
                 + "\"input_credits_per_ktok\":\"1.7\",\"output_credits_per_ktok\":\"5.1\","
                 + "\"cache_read_credits_per_ktok\":\"0.17\",\"cache_write_credits_per_ktok\":\"2.0\","
                 + "\"min_charge_credits\":\"0.1\",\"bands\":[],"
@@ -325,7 +325,7 @@ class MeteringIT extends ItBase {
                         + " request_id, upstream_request_id, request_digest, retry_seq, status,"
                         + " usage_precision, pricing_snapshot, is_billable)"
                         + " VALUES (?, ?, ?, 'dev00000000m', 'ses00000000m', 'account', ?, 'chn00000000m',"
-                        + " 'deepseek-chat', 'deepseek-chat-upstream', 'req-mt-10', 'up-1000', ?, 0, 'ended',"
+                        + " 'deepseek/deepseek-chat-upstream', 'deepseek-chat-upstream', 'req-mt-10', 'up-1000', ?, 0, 'ended',"
                         + " 'unknown', ?, 1)",
                 "cal" + seq,
                 replyId,
@@ -408,7 +408,7 @@ class MeteringIT extends ItBase {
      */
     @Test
     void usage为null的占位帧不落库_实测行缺输出维度记零不丢成本() {
-        String snapshot = "{\"models\":{\"deepseek-chat\":{\"rate_version\":1,\"cache_in_prompt_tokens\":0,"
+        String snapshot = "{\"models\":{\"deepseek/deepseek-chat-upstream\":{\"rate_version\":1,\"cache_in_prompt_tokens\":0,"
                 + "\"input_credits_per_ktok\":\"1.7\",\"output_credits_per_ktok\":\"5.1\","
                 + "\"cache_read_credits_per_ktok\":\"0.17\",\"cache_write_credits_per_ktok\":\"2.0\","
                 + "\"min_charge_credits\":\"0.1\",\"bands\":[],"
@@ -452,7 +452,7 @@ class MeteringIT extends ItBase {
                         + " auth_session_id, owner_type, owner_id, channel_id, model_id, upstream_model_id,"
                         + " request_id, request_digest, retry_seq, status, usage_precision, pricing_snapshot, is_billable)"
                         + " VALUES (?, ?, ?, 'dev00000000m', 'ses00000000m', 'account', ?, 'chn00000000m',"
-                        + " 'deepseek-chat', 'deepseek-chat-upstream', ?, ?, 0, 'streaming', 'unknown', ?, 1)",
+                        + " 'deepseek/deepseek-chat-upstream', 'deepseek-chat-upstream', ?, ?, 0, 'streaming', 'unknown', ?, 1)",
                 "cal" + seq, replyId, accountId, accountId, requestId, "digest" + seq, snapshot);
     }
 
@@ -465,7 +465,7 @@ class MeteringIT extends ItBase {
                         + " request_id, upstream_request_id, request_digest, retry_seq, status,"
                         + " usage_precision, input_tokens, output_tokens, pricing_snapshot, is_billable)"
                         + " VALUES (?, ?, ?, 'dev00000000m', 'ses00000000m', 'account', ?, 'chn00000000m',"
-                        + " 'deepseek-chat', 'deepseek-chat-upstream', ?, ?, ?, 0, ?, ?, ?, ?, ?, 1)",
+                        + " 'deepseek/deepseek-chat-upstream', 'deepseek-chat-upstream', ?, ?, ?, 0, ?, ?, ?, ?, ?, 1)",
                 "cal" + seq,
                 replyId,
                 accountId,
@@ -478,7 +478,7 @@ class MeteringIT extends ItBase {
                 input,
                 output,
                 // T05：种子记录持模型 A 冻结子集快照（结算只读快照，F14）
-                "{\"models\":{\"deepseek-chat\":{\"rate_version\":1,\"cache_in_prompt_tokens\":0,"
+                "{\"models\":{\"deepseek/deepseek-chat-upstream\":{\"rate_version\":1,\"cache_in_prompt_tokens\":0,"
                         + "\"input_credits_per_ktok\":\"1.7\",\"output_credits_per_ktok\":\"5.1\","
                         + "\"cache_read_credits_per_ktok\":\"0.17\",\"cache_write_credits_per_ktok\":\"2.0\","
                         + "\"min_charge_credits\":\"0.1\",\"bands\":[]}}}");
@@ -490,7 +490,7 @@ class MeteringIT extends ItBase {
                         .header("X-UWork-Reply-Id", replyId)
                         .header("X-UWork-Request-Id", requestId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"))
+                        .content("{\"model\":\"deepseek/deepseek-chat-upstream\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"))
                 .andReturn();
         if (result.getRequest().isAsyncStarted()) {
             result = mvc.perform(asyncDispatch(result)).andReturn();
@@ -529,7 +529,7 @@ class MeteringIT extends ItBase {
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reply_id\":\"" + replyId + "\",\"session_id\":\"sess-" + replyId + "\",\"space_id\":\"spc000000008\","
-                                + "\"model_id\":\"deepseek-chat\"}"))
+                                + "\"model_id\":\"deepseek/deepseek-chat-upstream\"}"))
                 .andExpect(status().isOk());
     }
 
@@ -538,9 +538,9 @@ class MeteringIT extends ItBase {
                 "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
                         + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
-                        + " effective_from) VALUES ('prc00000000m', 'deepseek-chat', 'deepseek', 0, 1,"
+                        + " effective_from) VALUES ('prc00000000m', 'deepseek/deepseek-chat-upstream', 'deepseek', 0, 1,"
                         + " 1.7, 5.1, 0.17, 2.0, 0.1, '2026-01-01 00:00:00')");
-        seedProviderPrice("ppr00000000m", "deepseek", "deepseek-chat");
+        seedProviderPrice("ppr00000000m", "deepseek", "deepseek/deepseek-chat-upstream");
     }
 
     /** T05：供应商成本行种子（逐尝试冻结成本快照；provider 与渠道种子对齐）。 */

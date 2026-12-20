@@ -243,7 +243,7 @@ class LedgerIT extends ItBase {
     void 轮次账本视图_personal尾差行与分页回归() throws Exception {
         String access = ItAccounts.registerAndLogin(mvc, mailBox, "ledger-round@example.com");
         registerDeviceWith(access);
-        GatewayProvision.seedPrice(jdbc, 0.1);
+        GatewayProvision.seedPrice(jdbc, "deepseek-chat", 0.1);
         GatewayProvision.seedReadinessFixture(jdbc, "deepseek-chat");
         precheckWith(access, "reply-lv1", "spc000000002", "deepseek-chat");
         seedUsage("reply-lv1", "req-lv1-a", "measured", "6.8");
@@ -327,7 +327,7 @@ class LedgerIT extends ItBase {
                     accountIds[i],
                     period);
         }
-        GatewayProvision.seedPrice(jdbc, 0.1);
+        GatewayProvision.seedPrice(jdbc, "deepseek-chat", 0.1);
         GatewayProvision.seedReadinessFixture(jdbc, "deepseek-chat");
         registerDeviceWith(ownerToken);
         registerDeviceWith(memberToken);

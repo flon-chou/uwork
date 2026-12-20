@@ -392,7 +392,11 @@ def calibration_model(
     开轮 reply_id 种入归属（billing_gate 生产同款语义），网关令牌走占位符→
     runtime_auth 解析（产品同款装配路径），调用经云端网关准入计量到上游。
     """
-    model_id = os.environ.get("UWORK_CALIBRATION_MODEL_ID") or "uwork-calib-large"
+    upstream_model_id = (
+        os.environ.get("UWORK_CALIBRATION_MODEL_ID") or "uwork-calib-large"
+    ) + "-upstream"
+    # 平台模型 ID 由服务端按「渠道供应商标识/上游模型 ID」生成（ADR-028）
+    model_id = f"deepseek/{upstream_model_id}"
     server_log = stack["server_log"]
     data_root = stack["data_root"]
     kernel_base = stack["kernel"]
@@ -420,7 +424,7 @@ def calibration_model(
         headers={"Authorization": operator_bearer},
         json={
             "models": [
-                {"model_id": model_id, "upstream_model_id": f"{model_id}-upstream"}
+                {"upstream_model_id": upstream_model_id}
             ]
         },
         trust_env=False,

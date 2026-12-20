@@ -25,8 +25,33 @@ public record CatalogEntry(
 
     public static final Set<String> CAPABILITIES = Set.copyOf(CAPABILITY_ORDER);
 
+    /** 平台模型 ID 列宽：覆盖层、价格与调用记录表的 model_id 均为 VARCHAR(96)，超出即无法落库。 */
+    public static final int MODEL_ID_MAX_LENGTH = 96;
+
     public CatalogEntry(String modelId, String upstreamModelId) {
         this(modelId, upstreamModelId, List.of());
+    }
+
+    /**
+     * 添加渠道模型时由服务端生成平台模型 ID：供应商标识 + "/" + 上游模型 ID（ADR-028）。
+     * 上游模型 ID 本身可含斜杠；生成结果超过列宽即拒绝，不截断。
+     */
+    public static CatalogEntry forUpstream(
+            String provider, String upstreamModelId, List<String> capabilities) {
+        if (provider == null || provider.isBlank()) {
+            throw new IllegalArgumentException("供应商标识必须是非空字符串");
+        }
+        if (upstreamModelId == null || upstreamModelId.isBlank()) {
+            throw new IllegalArgumentException("upstream_model_id 必须是非空字符串");
+        }
+        String modelId = provider + "/" + upstreamModelId;
+        // 列宽按字符计（MySQL VARCHAR 语义），不能直接用 UTF-16 码元数
+        int length = modelId.codePointCount(0, modelId.length());
+        if (length > MODEL_ID_MAX_LENGTH) {
+            throw new IllegalArgumentException("平台模型 ID 超过长度上限 " + MODEL_ID_MAX_LENGTH
+                    + "（供应商标识 + \"/\" + 上游模型 ID 共 " + length + " 字符），请缩短上游模型 ID");
+        }
+        return new CatalogEntry(modelId, upstreamModelId, capabilities);
     }
 
     public CatalogEntry {

@@ -111,7 +111,7 @@ class AnthropicGatewayIT extends ItBase {
                         .header("X-UWork-Reply-Id", "reply-ant-1")
                         .header("X-UWork-Request-Id", "req-ant-1")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\","
+                        .content("{\"model\":\"deepseek/deepseek-chat-upstream\",\"messages\":[{\"role\":\"user\","
                                 + "\"content\":\"hi\"}],\"max_tokens\":100,\"stream\":true,"
                                 + "\"thinking\":{\"type\":\"enabled\",\"budget_tokens\":2048}}"))
                 .andReturn();
@@ -160,7 +160,7 @@ class AnthropicGatewayIT extends ItBase {
                         .header("X-UWork-Reply-Id", "reply-ant-2")
                         .header("X-UWork-Request-Id", "req-ant-2")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\","
+                        .content("{\"model\":\"deepseek/deepseek-chat-upstream\",\"messages\":[{\"role\":\"user\","
                                 + "\"content\":\"hi\"}],\"max_tokens\":10,"
                                 + "\"stream_options\":{\"include_usage\":true}}"))
                 .andReturn();
@@ -177,7 +177,7 @@ class AnthropicGatewayIT extends ItBase {
                         .header("X-UWork-Reply-Id", "reply-ant-3")
                         .header("X-UWork-Request-Id", "req-ant-3")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\","
+                        .content("{\"model\":\"deepseek/deepseek-chat-upstream\",\"messages\":[{\"role\":\"user\","
                                 + "\"content\":\"hi\"}],\"max_tokens\":10}"))
                 .andReturn();
         assertThat(noKey.getResponse().getStatus()).isEqualTo(401);
@@ -199,7 +199,7 @@ class AnthropicGatewayIT extends ItBase {
                         .header("X-UWork-Reply-Id", "reply-ant-5")
                         .header("X-UWork-Request-Id", "req-ant-5")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\","
+                        .content("{\"model\":\"deepseek/deepseek-chat-upstream\",\"messages\":[{\"role\":\"user\","
                                 + "\"content\":\"hi\"}],\"max_tokens\":100}"))
                 .andReturn();
         assertThat(result.getResponse().getStatus()).isEqualTo(200);
@@ -233,7 +233,7 @@ class AnthropicGatewayIT extends ItBase {
                         .header("X-UWork-Reply-Id", "reply-ant-6")
                         .header("X-UWork-Request-Id", "req-ant-6")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\","
+                        .content("{\"model\":\"deepseek/deepseek-chat-upstream\",\"messages\":[{\"role\":\"user\","
                                 + "\"content\":\"hi\"}],\"max_tokens\":100,\"stream\":true}"))
                 .andReturn();
         assertThat(result.getResponse().getStatus()).isEqualTo(200);
@@ -260,7 +260,7 @@ class AnthropicGatewayIT extends ItBase {
                         .header("X-UWork-Reply-Id", "reply-ant-4")
                         .header("X-UWork-Request-Id", "req-ant-4")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\","
+                        .content("{\"model\":\"deepseek/deepseek-chat-upstream\",\"messages\":[{\"role\":\"user\","
                                 + "\"content\":\"hi\"}],\"max_tokens\":10}"))
                 .andReturn();
         assertThat(mismatch.getResponse().getStatus()).isEqualTo(503);

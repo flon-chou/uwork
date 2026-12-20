@@ -5,6 +5,7 @@ import {
   addChannelModels,
   syncChannelModels,
   type CatalogEntry,
+  type ChannelModelAddition,
   type ChannelModelBatchResult,
   type ChannelModelCandidate,
 } from '@/api/model';
@@ -19,6 +20,8 @@ import {
 
 export interface ModelPickerProps {
   channelId: string;
+  /** 渠道供应商标识：平台模型 ID 由服务端按「供应商标识/上游模型 ID」生成，这里只做只读预览。 */
+  provider: string;
   iconUrl?: string | null;
   candidates?: ChannelModelCandidate[];
   onAdded?: (models: CatalogEntry[], result: ChannelModelBatchResult) => void;
@@ -29,6 +32,7 @@ type CandidateStatusFilter = 'all' | 'unadded' | 'added';
 
 export default function ModelPicker({
   channelId,
+  provider,
   iconUrl,
   candidates,
   onAdded,
@@ -36,7 +40,6 @@ export default function ModelPicker({
 }: ModelPickerProps) {
   const {token} = theme.useToken();
   const [items, setItems] = useState<ChannelModelCandidate[]>(candidates ?? []);
-  const [platformIds, setPlatformIds] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<CandidateStatusFilter>('all');
@@ -47,13 +50,11 @@ export default function ModelPicker({
   const [result, setResult] = useState<ChannelModelBatchResult | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
   const [manualUpstream, setManualUpstream] = useState('');
-  const [manualModelId, setManualModelId] = useState('');
   const autoSyncedChannel = useRef<string | null>(null);
 
   useEffect(() => {
     const next = candidates ?? [];
     setItems(next.map(candidate => ({...candidate})));
-    setPlatformIds(toPlatformIds(next));
     setSelected(new Set());
     setQuery('');
     setStatusFilter('all');
@@ -97,7 +98,6 @@ export default function ModelPicker({
       const synced = await syncChannelModels(channelId);
       const next = synced.candidates.map(candidate => ({...candidate}));
       setItems(next);
-      setPlatformIds(toPlatformIds(next));
       setSelected(new Set());
     } catch (cause) {
       setSyncError(formatFailure(cause, '模型同步失败，请检查渠道连接或手动添加模型'));
@@ -123,57 +123,46 @@ export default function ModelPicker({
     if (busy || selectedCandidates.length === 0) {
       return;
     }
-    const models: CatalogEntry[] = selectedCandidates.map(candidate => ({
-      model_id: platformIds[candidate.upstream_model_id]?.trim() || candidate.upstream_model_id,
-      upstream_model_id: candidate.upstream_model_id,
-    }));
-    await addModels(models);
+    await addModels(
+      selectedCandidates.map(candidate => ({upstream_model_id: candidate.upstream_model_id})),
+    );
   };
 
   const addManual = async () => {
     const upstreamModelId = manualUpstream.trim();
-    const modelId = manualModelId.trim();
-    if (!upstreamModelId || !modelId) {
-      setAddError('请填写上游模型 ID 与平台模型 ID');
+    if (!upstreamModelId) {
+      setAddError('请填写上游模型 ID');
       return;
     }
-    await addModels([{model_id: modelId, upstream_model_id: upstreamModelId}], true);
+    await addModels([{upstream_model_id: upstreamModelId}], true);
   };
 
-  const addModels = async (models: CatalogEntry[], manual = false) => {
-    const requestedByUpstream = new Map<string, string[]>();
-    for (const model of models) {
-      requestedByUpstream.set(model.upstream_model_id, [
-        ...(requestedByUpstream.get(model.upstream_model_id) ?? []),
-        model.model_id,
-      ]);
-    }
+  const addModels = async (models: ChannelModelAddition[], manual = false) => {
+    const requested = new Set(models.map(model => model.upstream_model_id));
     setAdding(true);
     setAddError(null);
     setResult(null);
     try {
       const added = await addChannelModels(channelId, models);
+      // 服务端按上游模型 ID 幂等，且整批原子提交：成功即这批上游 ID 均已在目录中
       setItems(previous =>
-        previous.map(candidate => {
-          const modelIds = [...new Set([
-            ...candidate.model_ids,
-            ...(requestedByUpstream.get(candidate.upstream_model_id) ?? []),
-          ])];
-          return {
-            ...candidate,
-            model_ids: modelIds,
-            already_added: modelIds.includes(candidate.upstream_model_id),
-          };
-        }),
+        previous.map(candidate =>
+          requested.has(candidate.upstream_model_id) ? {...candidate, already_added: true} : candidate,
+        ),
       );
       setSelected(new Set());
       setResult(added);
       if (manual) {
         setManualOpen(false);
         setManualUpstream('');
-        setManualModelId('');
       }
-      onAdded?.(models, added);
+      onAdded?.(
+        models.map(model => ({
+          model_id: platformModelId(provider, model.upstream_model_id),
+          upstream_model_id: model.upstream_model_id,
+        })),
+        added,
+      );
     } catch (cause) {
       setAddError(formatFailure(cause, '模型添加失败，请稍后重试'));
     } finally {
@@ -211,15 +200,6 @@ export default function ModelPicker({
       }
       return next;
     });
-  };
-
-  const updatePlatformId = (upstreamModelId: string, value: string) => {
-    setPlatformIds(previous => ({...previous, [upstreamModelId]: value}));
-  };
-
-  const changeManualUpstream = (value: string) => {
-    setManualModelId(previous => (!previous || previous === manualUpstream ? value : previous));
-    setManualUpstream(value);
   };
 
   return (
@@ -278,19 +258,15 @@ export default function ModelPicker({
                 aria-label="手动上游模型 ID"
                 value={manualUpstream}
                 disabled={busy}
-                onChange={event => changeManualUpstream(event.target.value)}
+                onChange={event => setManualUpstream(event.target.value)}
                 placeholder="供应商侧模型标识"
               />
             </div>
             <div>
               <Typography.Text type="secondary">平台模型 ID</Typography.Text>
-              <Input
-                aria-label="手动平台模型 ID"
-                value={manualModelId}
-                disabled={busy}
-                onChange={event => setManualModelId(event.target.value)}
-                placeholder="平台统一模型标识"
-              />
+              <Typography.Text aria-label="手动平台模型 ID" style={{display: 'block'}}>
+                {manualUpstream.trim() ? platformModelId(provider, manualUpstream) : '—'}
+              </Typography.Text>
             </div>
             <Button type="primary" loading={adding} onClick={addManual}>
               添加手动模型
@@ -347,29 +323,15 @@ export default function ModelPicker({
               title: '平台模型 ID',
               key: 'model_id',
               width: CANDIDATE_COLUMNS.platform,
-              render: (_, candidate) => {
-                if (candidate.already_added) {
-                  return <Typography.Text type="secondary">平台 ID 已存在</Typography.Text>;
-                }
-                return (
-                  <Flex vertical gap={token.marginXXS}>
-                    {candidate.model_ids.length > 0 && (
-                      <Typography.Text type="secondary">
-                        已关联：{candidate.model_ids.join('、')}
-                      </Typography.Text>
-                    )}
-                    <Input
-                      aria-label={`${candidate.upstream_model_id} 平台模型 ID`}
-                      value={platformIds[candidate.upstream_model_id] ?? ''}
-                      disabled={busy}
-                      onChange={event =>
-                        updatePlatformId(candidate.upstream_model_id, event.target.value)
-                      }
-                      placeholder={candidate.upstream_model_id}
-                    />
-                  </Flex>
-                );
-              },
+              ellipsis: true,
+              render: (_, candidate) =>
+                candidate.already_added ? (
+                  <Typography.Text type="secondary">已添加</Typography.Text>
+                ) : (
+                  <Typography.Text aria-label={`${candidate.upstream_model_id} 平台模型 ID`}>
+                    {platformModelId(provider, candidate.upstream_model_id)}
+                  </Typography.Text>
+                ),
             },
           ]}
         />
@@ -382,10 +344,9 @@ export default function ModelPicker({
   );
 }
 
-function toPlatformIds(candidates: ChannelModelCandidate[]) {
-  return Object.fromEntries(
-    candidates.map(candidate => [candidate.upstream_model_id, candidate.upstream_model_id]),
-  );
+/** 与服务端生成规则一致的只读预览（ADR-028）；最终 ID 以服务端返回为准。 */
+function platformModelId(provider: string, upstreamModelId: string) {
+  return `${provider}/${upstreamModelId.trim()}`;
 }
 
 function formatFailure(cause: unknown, fallback: string) {

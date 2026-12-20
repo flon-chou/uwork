@@ -44,7 +44,9 @@ SERVER_PORT = 18081  # 与 L1 前半（18080）分栈；跑前查端口残留
 KERNEL_PORT = 18998
 SERVER_DB = "uwork_e2e_l1b"  # T-a08 隔离库：不复用前半库，可重置
 SERVER_BASE = f"http://127.0.0.1:{SERVER_PORT}"
-MODEL_ID = "qwen-flash"
+# 平台模型 ID 由服务端按「渠道供应商标识/上游模型 ID」生成（ADR-028）：渠道为 deepseek 供应商
+UPSTREAM_MODEL_ID = "qwen-flash-upstream"
+MODEL_ID = f"deepseek/{UPSTREAM_MODEL_ID}"
 
 
 @pytest.fixture(scope="session")
@@ -324,7 +326,7 @@ def test_l1_second_half_trial_default_space_round_consumption(
     added = httpx.post(
         f"{SERVER_BASE}/api/v1/admin/channels/{channel_id}/models",
         headers={"Authorization": operator_bearer},
-        json={"models": [{"model_id": MODEL_ID, "upstream_model_id": f"{MODEL_ID}-upstream"}]},
+        json={"models": [{"upstream_model_id": UPSTREAM_MODEL_ID}]},
         trust_env=False,
         timeout=30,
     )
@@ -344,7 +346,7 @@ def test_l1_second_half_trial_default_space_round_consumption(
         " cache_in_prompt_tokens, rate_version, input_credits_per_ktok,"
         " output_credits_per_ktok, cache_read_credits_per_ktok,"
         " cache_write_credits_per_ktok, min_charge_credits, effective_from)"
-        " VALUES ('prcl1b000001', 'qwen-flash', 'deepseek', 1, 1, 1.7, 5.1, 0.17, 2.0,"
+        " VALUES ('prcl1b000001', '" + MODEL_ID + "', 'deepseek', 1, 1, 1.7, 5.1, 0.17, 2.0,"
         " 0.1, '2026-01-01 00:00:00')",
     )
     mysql_exec(
@@ -352,7 +354,7 @@ def test_l1_second_half_trial_default_space_round_consumption(
         "INSERT INTO business_provider_price (id, provider, model_id, currency,"
         " input_per_mtok, output_per_mtok, cache_read_per_mtok,"
         " cache_write_per_mtok, effective_from) VALUES ('pprl1b000001', 'deepseek',"
-        " 'qwen-flash', 'USD', 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
+        " '" + MODEL_ID + "', 'USD', 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
         " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)",
     )
     # 体验套餐：净库无种子——创建并上架后注册发放。

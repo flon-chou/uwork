@@ -38,7 +38,10 @@ import org.springframework.test.web.servlet.MvcResult;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** 等权候选快照、同渠道重试、故障转移与协议/成本过滤。 */
+/**
+ * 渠道内重试、失败处置矩阵与协议/状态过滤。渠道与供应商一对一、平台模型 ID 带供应商前缀（ADR-028），
+ * 每个模型只有一个渠道：失败只在渠道内重试，候选穷尽即返回，不跨渠道切换。
+ */
 @Tag("it")
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -100,76 +103,70 @@ class FailoverIT extends ItBase {
     }
 
     @Test
-    void 同渠道重试后按候选快照切换且失败尝试不计费() throws Exception {
+    void 渠道内重试后成功且失败尝试不计费() throws Exception {
         seedCustomChannel("first", "deepseek", upstream.baseUrl(), "openai");
-        seedCustomChannel("second", "deepseek", upstream.baseUrl(), "openai");
         precheck(replyId);
-        upstream.failRequestsBeforeSuccess(2);
+        upstream.failRequestsBeforeSuccess(1);
 
         String response = call(gatewayToken, replyId, "req-fo-1",
-                "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+                "{\"model\":\"deepseek/deepseek-chat-upstream\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
         assertThat(response).contains("\"content\":\"hi\"");
-        assertThat(upstream.requestCount()).isEqualTo(3);
+        assertThat(upstream.requestCount()).isEqualTo(2);
 
         List<Map<String, Object>> records = jdbc.queryForList(
                 "SELECT retry_seq, channel_id, status, is_billable FROM business_gateway_call_record"
                         + " WHERE request_id = 'req-fo-1' ORDER BY retry_seq");
-        assertThat(records).hasSize(3);
-        assertThat(records.get(0).get("channel_id")).isEqualTo(records.get(1).get("channel_id"));
-        assertThat(records.get(2).get("channel_id")).isNotEqualTo(records.get(0).get("channel_id"));
+        assertThat(records).hasSize(2);
+        assertThat(records.get(1).get("channel_id")).isEqualTo(records.get(0).get("channel_id"));
         assertThat(String.valueOf(records.get(0).get("status"))).isEqualTo("failed");
-        assertThat(String.valueOf(records.get(1).get("status"))).isEqualTo("failed");
         assertThat(String.valueOf(records.get(0).get("is_billable"))).isIn("false", "0");
-        assertThat(String.valueOf(records.get(1).get("is_billable"))).isIn("false", "0");
-        assertThat(String.valueOf(records.get(2).get("is_billable"))).isIn("true", "1");
+        assertThat(String.valueOf(records.get(1).get("is_billable"))).isIn("true", "1");
     }
 
     @Test
-    void 切换前守卫复检轮次已停止不继续发送() throws Exception {
+    void 重试前守卫复检轮次已停止不继续发送() throws Exception {
         stopper = startStopperUpstream();
         String baseUrl = "http://127.0.0.1:" + stopper.getAddress().getPort() + "/v1";
         seedCustomChannel("first", "deepseek", baseUrl, "openai");
-        seedCustomChannel("second", "deepseek", baseUrl, "openai");
         precheck(replyId);
 
         MvcResult result = callExpectStatus(gatewayToken, replyId, "req-fo-2",
-                "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 409);
+                "{\"model\":\"deepseek/deepseek-chat-upstream\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 409);
         assertThat(result.getResponse().getContentAsString()).contains("BILLING_ROUND_INVALID");
         Integer attempts = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM business_gateway_call_record WHERE request_id = 'req-fo-2'",
                 Integer.class);
-        assertThat(attempts).isEqualTo(2);
+        // 首次发送失败后轮次已停止：渠道内重试前复检即拒，不再发第二次
+        assertThat(attempts).isEqualTo(1);
     }
 
     @Test
-    void 候选穷尽显式CHANNEL_UNAVAILABLE() throws Exception {
+    void 渠道内重试穷尽显式CHANNEL_UNAVAILABLE() throws Exception {
         seedCustomChannel("first", "deepseek", upstream.baseUrl(), "openai");
-        seedCustomChannel("second", "deepseek", upstream.baseUrl(), "openai");
         precheck(replyId);
         upstream.setFailStatus(503);
 
         double unavailableBefore = meterCount("uwork.gateway.call.duration", "outcome", "unavailable");
         List<String> access = new java.util.ArrayList<>();
         MvcResult result = captureAccessLog(access, () -> callExpectStatus(gatewayToken, replyId, "req-fo-3",
-                "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 503));
+                "{\"model\":\"deepseek/deepseek-chat-upstream\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 503));
         assertThat(result.getResponse().getContentAsString()).contains("GATEWAY_CHANNEL_UNAVAILABLE");
         Integer failedAttempts = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM business_gateway_call_record WHERE request_id = 'req-fo-3'"
                         + " AND status = 'failed' AND is_billable = 0",
                 Integer.class);
-        assertThat(failedAttempts).isEqualTo(4);
+        assertThat(failedAttempts).isEqualTo(2);
         // 尝试环终局失败同样是已准入的调用：留一行访问日志与结果指标（§6.9「每次调用一行」）
         assertThat(access).hasSize(1);
         assertThat(access.get(0)).contains("\"request_id\":\"req-fo-3\"").contains("\"outcome\":\"unavailable\"")
-                .contains("\"http_status\":503").contains("\"attempts\":4").contains("\"precision\":\"unknown\"");
+                .contains("\"http_status\":503").contains("\"attempts\":2").contains("\"precision\":\"unknown\"");
         assertThat(meterCount("uwork.gateway.call.duration", "outcome", "unavailable") - unavailableBefore)
                 .isEqualTo(1);
     }
 
     @Test
-    void 上游用户参数错误返回4xx不切换_摘要只回客户端零日志零审计() throws Exception {
+    void 上游用户参数错误返回4xx不重试_摘要只回客户端零日志零审计() throws Exception {
         seedCustomChannel("first", "deepseek", upstream.baseUrl(), "openai");
-        seedCustomChannel("second", "deepseek", upstream.baseUrl(), "openai");
         precheck(replyId);
         // 上游错误原文带唯一标记：只允许出现在回给客户端的 detail 里
         String upstreamMarker = "UPSTREAM-ERR-MARKER-5d2b";
@@ -190,7 +187,7 @@ class FailoverIT extends ItBase {
         MvcResult result;
         try {
             result = captureAccessLog(access, () -> callExpectStatus(gatewayToken, replyId, "req-fo-4",
-                    "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\""
+                    "{\"model\":\"deepseek/deepseek-chat-upstream\",\"messages\":[{\"role\":\"user\",\"content\":\""
                             + MARKER + "\"}]}", 400));
         } finally {
             root.detachAppender(all);
@@ -215,9 +212,8 @@ class FailoverIT extends ItBase {
     }
 
     @Test
-    void 上游404按渠道模型故障切换_穷尽返回404_组合冷却() throws Exception {
+    void 上游404按渠道模型故障不重试_返回404_组合冷却() throws Exception {
         String firstId = seedCustomChannel("first", "deepseek", upstream.baseUrl(), "openai");
-        String secondId = seedCustomChannel("second", "deepseek", upstream.baseUrl(), "openai");
         precheck(replyId);
         upstream.setFailResponse(404, "{\"error\":{\"message\":\"model not found\"}}", java.util.Map.of());
         double faultsBefore = meterCount("uwork.gateway.channel_fault", "reason", "model");
@@ -227,74 +223,44 @@ class FailoverIT extends ItBase {
         for (int round = 1; round <= 3; round++) {
             String requestId = "req-fo-404-" + round;
             MvcResult result = captureAccessLog(access, () -> callExpectStatus(gatewayToken, replyId, requestId,
-                    "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 404));
+                    "{\"model\":\"deepseek/deepseek-chat-upstream\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 404));
             assertThat(result.getResponse().getContentAsString()).contains("GATEWAY_MODEL_NOT_FOUND");
         }
-        // 404 不同渠道重试、只切换：每轮每个候选各打一次
-        assertThat(upstream.requestCount()).isEqualTo(6);
+        // 404 属渠道×模型故障，不做渠道内重试：每轮只打一次
+        assertThat(upstream.requestCount()).isEqualTo(3);
         Integer failedAttempts = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM business_gateway_call_record WHERE request_id LIKE 'req-fo-404-%'"
                         + " AND status = 'failed' AND is_billable = 0",
                 Integer.class);
-        assertThat(failedAttempts).isEqualTo(6);
-        assertThat(meterCount("uwork.gateway.channel_fault", "reason", "model") - faultsBefore).isEqualTo(6);
+        assertThat(failedAttempts).isEqualTo(3);
+        assertThat(meterCount("uwork.gateway.channel_fault", "reason", "model") - faultsBefore).isEqualTo(3);
         assertThat(meterCount("uwork.gateway.call.duration", "outcome", "unavailable") - unavailableBefore).isEqualTo(3);
         assertThat(access).hasSize(3);
         assertThat(access.get(0)).contains("\"outcome\":\"unavailable\"").contains("\"http_status\":404")
-                .contains("\"attempts\":2");
+                .contains("\"attempts\":1");
         // 冷却的是渠道×模型组合：连续 3 次后该组合冷却，渠道本身对其他模型仍然健康
         assertThat(health.isCooling(firstId, "deepseek-chat-upstream")).isTrue();
-        assertThat(health.isCooling(secondId, "deepseek-chat-upstream")).isTrue();
         assertThat(health.isCooling(firstId)).isFalse();
         assertThat(health.isCooling(firstId, "other-model")).isFalse();
     }
 
     @Test
-    void 上游401切换候选并冷却渠道写审计() throws Exception {
-        FakeUpstreamServer bad = FakeUpstreamServer.start();
-        FakeUpstreamServer good = FakeUpstreamServer.start();
-        try {
-            bad.setFailResponse(401, "{\"error\":{\"message\":\"bad key\"}}", java.util.Map.of());
-            // 候选序等权随机洗牌；先让 good 指 401 服务冷却之，再换址恢复——冷却候选排尾，
-            // 使 bad 确定性排在首位，覆盖中继内 401→切换→成功全链
-            String goodId = seedCustomChannel("good", "deepseek", bad.baseUrl(), "openai");
-            precheck(replyId);
-            callExpectStatus(gatewayToken, replyId, "req-fo-401-0",
-                    "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 503);
-            mvc.perform(patch("/api/v1/admin/channels/" + goodId)
-                            .header("Authorization", ItAccounts.bearer(operatorToken))
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"custom_base_url\":\"" + good.baseUrl() + "\",\"api_key\":\"sk-upstream-it\"}"))
-                    .andExpect(status().isOk());
-            String badId = seedCustomChannel("bad", "deepseek", bad.baseUrl(), "openai");
-            String response = call(gatewayToken, replyId, "req-fo-401",
-                    "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
-            assertThat(response).contains("\"content\":\"hi\"");
-            // 准入记录的首渠道必须等于实际首次发送（软件设计 §6.5.5）：健康度排序在路由阶段完成，
-            // retry_seq 0 记实际先打且 401 的 bad，retry_seq 1 记切换后成功的 good
-            List<Map<String, Object>> records = jdbc.queryForList(
-                    "SELECT retry_seq, channel_id, status FROM business_gateway_call_record"
-                            + " WHERE request_id = 'req-fo-401' ORDER BY retry_seq");
-            assertThat(records).hasSize(2);
-            assertThat(records.get(0)).containsEntry("channel_id", badId);
-            assertThat(String.valueOf(records.get(0).get("status"))).isEqualTo("failed");
-            assertThat(records.get(1)).containsEntry("channel_id", goodId);
-            assertThat(String.valueOf(records.get(1).get("status"))).isEqualTo("ended");
-            // 上游命中：冷却探活 1 次（good→bad 服务）＋ 正式调用 bad 1 次、good 1 次
-            assertThat(bad.requestCount()).isEqualTo(2);
-            assertThat(good.requestCount()).isEqualTo(1);
-            // 渠道健康度仪表：鉴权故障的 bad 冷却＝0，成功的 good＝1
-            assertThat(registry.find("uwork.gateway.channel_health").tag("channel", badId).gauge().value()).isZero();
-            assertThat(registry.find("uwork.gateway.channel_health").tag("channel", goodId).gauge().value())
-                    .isEqualTo(1.0);
-            Integer faults = jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM system_audit_event WHERE action = 'gateway.channel_fault' AND subject_id = '"
-                            + badId + "'", Integer.class);
-            assertThat(faults).isEqualTo(1);
-        } finally {
-            bad.stop();
-            good.stop();
-        }
+    void 上游401渠道故障不重试_冷却渠道写审计() throws Exception {
+        String channelId = seedCustomChannel("only", "deepseek", upstream.baseUrl(), "openai");
+        precheck(replyId);
+        upstream.setFailResponse(401, "{\"error\":{\"message\":\"bad key\"}}", java.util.Map.of());
+
+        MvcResult result = callExpectStatus(gatewayToken, replyId, "req-fo-401",
+                "{\"model\":\"deepseek/deepseek-chat-upstream\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 503);
+        assertThat(result.getResponse().getContentAsString()).contains("GATEWAY_CHANNEL_UNAVAILABLE");
+        // 鉴权故障不做渠道内重试：只打一次，渠道直接冷却并写一条渠道故障审计
+        assertThat(upstream.requestCount()).isEqualTo(1);
+        assertThat(health.isCooling(channelId)).isTrue();
+        assertThat(registry.find("uwork.gateway.channel_health").tag("channel", channelId).gauge().value()).isZero();
+        Integer faults = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM system_audit_event WHERE action = 'gateway.channel_fault' AND subject_id = ?",
+                Integer.class, channelId);
+        assertThat(faults).isEqualTo(1);
     }
 
     @Test
@@ -304,31 +270,31 @@ class FailoverIT extends ItBase {
         upstream.setFailResponse(429, "{}", java.util.Map.of("retry-after", java.util.List.of("1")));
         long started = System.nanoTime();
         callExpectStatus(gatewayToken, replyId, "req-fo-429",
-                "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 503);
+                "{\"model\":\"deepseek/deepseek-chat-upstream\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 503);
         assertThat(java.time.Duration.ofNanos(System.nanoTime() - started)).isGreaterThanOrEqualTo(java.time.Duration.ofSeconds(1));
         assertThat(upstream.requestCount()).isEqualTo(2);
     }
 
     @Test
-    void 路由过滤停用协议不一致与缺成本价渠道() throws Exception {
-        String openaiId = seedCustomChannel("openai", "deepseek", upstream.baseUrl(), "openai");
-        String anthropicId = seedCustomChannel(
-                "anthropic", "deepseek", upstream.anthropicBaseUrl(), "anthropic");
-        String disabledId = seedCustomChannel("disabled", "deepseek", upstream.baseUrl(), "openai");
-        seedCustomChannel("no-cost", "company-private", upstream.baseUrl(), "openai");
-        mvc.perform(patch("/api/v1/admin/channels/" + disabledId)
+    void 路由只取该模型唯一渠道_协议不一致与停用即无候选() throws Exception {
+        String channelId = seedCustomChannel("openai", "deepseek", upstream.baseUrl(), "openai");
+
+        assertThat(router.route("deepseek/deepseek-chat-upstream", "openai"))
+                .extracting(candidate -> candidate.channel().id())
+                .containsExactly(channelId);
+        assertUnavailable("deepseek/deepseek-chat-upstream", "anthropic");
+        assertUnavailable("missing", "openai");
+
+        mvc.perform(patch("/api/v1/admin/channels/" + channelId)
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"status\":\"disabled\"}"))
                 .andExpect(status().isOk());
+        assertUnavailable("deepseek/deepseek-chat-upstream", "openai");
+    }
 
-        assertThat(router.route("deepseek-chat", "openai"))
-                .extracting(candidate -> candidate.channel().id())
-                .containsExactly(openaiId);
-        assertThat(router.route("deepseek-chat", "anthropic"))
-                .extracting(candidate -> candidate.channel().id())
-                .containsExactly(anthropicId);
-        assertThatThrownBy(() -> router.route("missing", "openai"))
+    private void assertUnavailable(String modelId, String protocol) {
+        assertThatThrownBy(() -> router.route(modelId, protocol))
                 .isInstanceOfSatisfying(ApiException.class, failure ->
                         assertThat(failure.code()).isEqualTo("GATEWAY_CHANNEL_UNAVAILABLE"));
     }
@@ -337,7 +303,7 @@ class FailoverIT extends ItBase {
     void 同request_id重放返回409_流式与非流式() throws Exception {
         seedCustomChannel("first", "deepseek", upstream.baseUrl(), "openai");
         precheck(replyId);
-        String body = "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+        String body = "{\"model\":\"deepseek/deepseek-chat-upstream\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
         call(gatewayToken, replyId, "req-fo-replay", body);
         MvcResult replayed = callExpectStatus(gatewayToken, replyId, "req-fo-replay", body, 409);
         assertThat(replayed.getResponse().getContentAsString()).contains("BILLING_CALL_REPLAYED");
@@ -348,7 +314,7 @@ class FailoverIT extends ItBase {
                 "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":null}]}\n\n",
                 "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}}\n\n",
                 "data: [DONE]\n\n"));
-        String streamBody = "{\"model\":\"deepseek-chat\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+        String streamBody = "{\"model\":\"deepseek/deepseek-chat-upstream\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
         assertThat(call(gatewayToken, replyId, "req-fo-replay-s", streamBody)).contains("[DONE]");
         int hits = upstream.requestCount();
         MvcResult replayedStream = callExpectStatus(gatewayToken, replyId, "req-fo-replay-s", streamBody, 409);
@@ -360,7 +326,7 @@ class FailoverIT extends ItBase {
     void 指标随调用落表_拒绝_冲突_重放_结果与渠道仪表() throws Exception {
         String channelId = seedCustomChannel("metric", "deepseek", upstream.baseUrl(), "openai");
         precheck(replyId);
-        String body = "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+        String body = "{\"model\":\"deepseek/deepseek-chat-upstream\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
         double paramRejectBefore = meterCount("uwork.gateway.reject", "code", "GATEWAY_PARAM_REJECTED");
         double conflictBefore = meterCount("uwork.gateway.conflict");
         double replayBefore = meterCount("uwork.gateway.replay");
@@ -370,7 +336,7 @@ class FailoverIT extends ItBase {
 
         // 未登记顶层字段 → 400，按错误码计入 reject
         callExpectStatus(gatewayToken, replyId, "req-fo-metric-x",
-                "{\"model\":\"deepseek-chat\",\"messages\":[],\"top_k\":5}", 400);
+                "{\"model\":\"deepseek/deepseek-chat-upstream\",\"messages\":[],\"top_k\":5}", 400);
         call(gatewayToken, replyId, "req-fo-metric", body);
         callExpectStatus(gatewayToken, replyId, "req-fo-metric", body, 409); // 同 id 同摘要：重放
         callExpectStatus(gatewayToken, replyId, "req-fo-metric", body.replace("\"hi\"", "\"ho\""), 409); // 同 id 异摘要：冲突
@@ -398,7 +364,7 @@ class FailoverIT extends ItBase {
         precheck(replyId);
         captureAccessLog(access, () -> {
             String response = call(gatewayToken, replyId, "req-fo-log",
-                    "{\"model\":\"deepseek-chat\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"" + MARKER + "\"}]}");
+                    "{\"model\":\"deepseek/deepseek-chat-upstream\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"" + MARKER + "\"}]}");
             assertThat(response).contains("[DONE]");
             return null;
         });
@@ -461,8 +427,8 @@ class FailoverIT extends ItBase {
         mvc.perform(post("/api/v1/admin/channels/" + id + "/models")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"models\":[{\"model_id\":\"deepseek-chat\","
-                                + "\"upstream_model_id\":\"deepseek-chat-upstream\"}]}"))
+                        .content("{\"models\":[{\"upstream_model_id\":\""
+                                + GatewayProvision.SEED_UPSTREAM_MODEL_ID + "\"}]}"))
                 .andExpect(status().isOk());
         return id;
     }

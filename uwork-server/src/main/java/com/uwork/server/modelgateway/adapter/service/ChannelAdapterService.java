@@ -68,6 +68,24 @@ public class ChannelAdapterService {
         return adapters.stream().filter(adapter -> adapter.provider().equals(provider)).findFirst();
     }
 
+    /** 渠道表 provider 列宽。 */
+    public static final int PROVIDER_MAX_LENGTH = 32;
+
+    /**
+     * 供应商标识是平台模型 ID 的前缀段（「供应商标识/上游模型 ID」，ADR-028），故不得含 "/" 与空白；
+     * 长度不超过渠道表列宽。预设供应商标识来自代码资产，本校验主要拦自定义渠道填写的标识。
+     */
+    public static void requireProviderIdentifier(String provider) {
+        if (provider == null || provider.isBlank()) {
+            throw new IllegalArgumentException("供应商标识必须是非空字符串");
+        }
+        if (provider.length() > PROVIDER_MAX_LENGTH || provider.indexOf('/') >= 0
+                || provider.chars().anyMatch(Character::isWhitespace)) {
+            throw new IllegalArgumentException("供应商标识须为 1–" + PROVIDER_MAX_LENGTH
+                    + " 字符，且不含 \"/\" 与空白");
+        }
+    }
+
     public ChannelRuntimeConfig resolve(
             String provider, String customBaseUrl, String customProtocol) {
         if (customBaseUrl != null || customProtocol != null) {

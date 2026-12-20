@@ -1,21 +1,23 @@
 package channel.service;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.sun.net.httpserver.HttpServer;
+import com.uwork.server.common.AuditPort;
+import com.uwork.server.modelgateway.adapter.dto.ModelAddRequest;
 import com.uwork.server.modelgateway.adapter.model.CatalogEntry;
-import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
+import com.uwork.server.modelgateway.channel.model.ChannelDO;
 import com.uwork.server.modelgateway.channel.model.ChannelRuntimeConfig;
 import com.uwork.server.modelgateway.channel.service.ChannelAdminService;
 import com.uwork.server.modelgateway.channel.service.ChannelModelSyncService;
 import com.uwork.server.modelgateway.relay.manager.SafeDns;
 import com.uwork.server.modelgateway.relay.manager.SafeUpstreamHttp;
 import com.uwork.server.modelgateway.relay.model.Protocol;
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
-
-import com.sun.net.httpserver.HttpServer;
-import com.uwork.server.common.AuditPort;
-import com.uwork.server.modelgateway.channel.model.ChannelDO;
-import com.uwork.server.modelgateway.adapter.dto.ModelCandidate;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -25,16 +27,17 @@ import org.mockito.ArgumentCaptor;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** 同步候选保留平台映射信息，幂等身份只认平台模型 ID。 */
+/** 平台模型 ID 由服务端按「供应商标识/上游模型 ID」生成；幂等身份与「已添加」都只认上游模型 ID。 */
 class ChannelModelSyncServiceTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
 
     @Test
-    void candidateExposesMappingsWithoutDisablingEqualUpstreamId() throws Exception {
+    void candidateIsMarkedAddedByUpstreamModelIdAndCarriesNoPlatformMapping() throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/models", exchange -> {
-            byte[] body = "{\"data\":[{\"id\":\"shared-upstream\"}]}".getBytes(StandardCharsets.UTF_8);
+            byte[] body = "{\"data\":[{\"id\":\"shared-upstream\"},{\"id\":\"fresh-upstream\"}]}"
+                    .getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(200, body.length);
             exchange.getResponseBody().write(body);
             exchange.close();
@@ -42,7 +45,8 @@ class ChannelModelSyncServiceTest {
         server.start();
         try {
             ChannelAdminService admin = mock(ChannelAdminService.class);
-            ChannelDO channel = channel("[{\"model_id\":\"platform-existing\","
+            // 改过上游 ID 的条目：平台 ID 保留生成时的名字，仍代表上游 shared-upstream
+            ChannelDO channel = channel("[{\"model_id\":\"openai/renamed-from\","
                     + "\"upstream_model_id\":\"shared-upstream\"}]");
             when(admin.find("ch1")).thenReturn(channel);
             when(admin.runtimeConfig(channel)).thenReturn(new ChannelRuntimeConfig(
@@ -54,36 +58,102 @@ class ChannelModelSyncServiceTest {
             ChannelModelSyncService service = new ChannelModelSyncService(
                     admin, mock(AuditPort.class), mapper, http, 1000);
 
-            List<ModelCandidate> candidates = service.syncModels("ch1").candidates();
-            JsonNode candidate = mapper.valueToTree(candidates.getFirst());
+            JsonNode candidates = mapper.valueToTree(service.syncModels("ch1").candidates());
 
-            assertThat(candidate.path("already_added").asBoolean()).isFalse();
-            assertThat(candidate.path("model_ids").size()).isEqualTo(1);
-            assertThat(candidate.path("model_ids").get(0).asText()).isEqualTo("platform-existing");
+            assertThat(candidates.get(0).path("upstream_model_id").asText()).isEqualTo("shared-upstream");
+            assertThat(candidates.get(0).path("already_added").asBoolean()).isTrue();
+            assertThat(candidates.get(1).path("upstream_model_id").asText()).isEqualTo("fresh-upstream");
+            assertThat(candidates.get(1).path("already_added").asBoolean()).isFalse();
+            assertThat(candidates.get(0).has("model_ids")).isFalse();
         } finally {
             server.stop(0);
         }
     }
 
     @Test
-    void batchAddKeepsDifferentPlatformIdsSharingUpstreamId() {
+    void addGeneratesProviderPrefixedModelIdKeepingSlashesAndCapabilities() {
+        Fixture fixture = fixture("[]");
+
+        ChannelModelSyncService.BatchResult result = fixture.service().addModels("ch1", List.of(
+                new ModelAddRequest("MiniMax/MiniMax-M4", List.of("thinking", "text"))));
+
+        assertThat(result.added()).isEqualTo(1);
+        assertThat(result.skipped()).isZero();
+        assertThat(fixture.savedCatalog()).containsExactly(new CatalogEntry(
+                "openai/MiniMax/MiniMax-M4", "MiniMax/MiniMax-M4", List.of("text", "thinking")));
+    }
+
+    @Test
+    void duplicateUpstreamModelIdIsSkippedEvenAfterTheEntryWasRenamed() {
+        Fixture fixture = fixture("[{\"model_id\":\"openai/old-name\","
+                + "\"upstream_model_id\":\"renamed\"}]");
+
+        ChannelModelSyncService.BatchResult result = fixture.service()
+                .addModels("ch1", List.of(new ModelAddRequest("renamed", null)));
+
+        assertThat(result.added()).isZero();
+        assertThat(result.skipped()).isEqualTo(1);
+        verify(fixture.admin(), never()).replaceModelCatalog(
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyList());
+    }
+
+    @Test
+    void upstreamMatchingAnOccupiedPlatformIdIsRejectedInsteadOfReplacingTheEntry() {
+        Fixture fixture = fixture("[{\"model_id\":\"openai/old-name\","
+                + "\"upstream_model_id\":\"renamed\"}]");
+
+        assertThatThrownBy(() -> fixture.service()
+                        .addModels("ch1", List.of(new ModelAddRequest("old-name", null))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("平台模型 ID 已被渠道内另一模型占用：openai/old-name");
+        verify(fixture.admin(), never()).replaceModelCatalog(
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyList());
+    }
+
+    @Test
+    void overLongGeneratedModelIdIsRejectedWithoutTruncation() {
+        // "openai/" 占 7 字符：96 字符上限内恰好放得下 89 字符的上游 ID，90 字符即超限
+        Fixture fitting = fixture("[]");
+        fitting.service().addModels("ch1", List.of(new ModelAddRequest("u".repeat(89), null)));
+        assertThat(fitting.savedCatalog().getFirst().modelId()).hasSize(96);
+
+        Fixture rejected = fixture("[]");
+        assertThatThrownBy(() -> rejected.service()
+                        .addModels("ch1", List.of(new ModelAddRequest("u".repeat(90), null))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("平台模型 ID 超过长度上限 96");
+        verify(rejected.admin(), never()).replaceModelCatalog(
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyList());
+    }
+
+    @Test
+    void blankUpstreamModelIdIsRejectedBeforeTouchingTheCatalog() {
+        Fixture fixture = fixture("[]");
+
+        assertThatThrownBy(() -> fixture.service()
+                        .addModels("ch1", List.of(new ModelAddRequest("  ", null))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("upstream_model_id 必须为非空字符串");
+        verify(fixture.admin(), never()).replaceModelCatalog(
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyList());
+    }
+
+    private Fixture fixture(String catalog) {
         ChannelAdminService admin = mock(ChannelAdminService.class);
-        ChannelDO channel = channel("[]");
+        ChannelDO channel = channel(catalog);
         when(admin.findForUpdate("ch1")).thenReturn(channel);
         ChannelModelSyncService service = new ChannelModelSyncService(
                 admin, mock(AuditPort.class), mapper, new SafeUpstreamHttp(), 1000);
+        return new Fixture(admin, service);
+    }
 
-        ChannelModelSyncService.BatchResult result = service.addModels("ch1", List.of(
-                new CatalogEntry("platform-a", "shared-upstream"),
-                new CatalogEntry("platform-b", "shared-upstream")));
-
-        assertThat(result.added()).isEqualTo(2);
+    private record Fixture(ChannelAdminService admin, ChannelModelSyncService service) {
         @SuppressWarnings("unchecked")
-        ArgumentCaptor<List<CatalogEntry>> saved =
-                ArgumentCaptor.forClass((Class) List.class);
-        org.mockito.Mockito.verify(admin).replaceModelCatalog(org.mockito.ArgumentMatchers.eq("ch1"), saved.capture());
-        assertThat(saved.getValue()).extracting(CatalogEntry::modelId)
-                .containsExactly("platform-a", "platform-b");
+        List<CatalogEntry> savedCatalog() {
+            ArgumentCaptor<List<CatalogEntry>> saved = ArgumentCaptor.forClass((Class) List.class);
+            verify(admin).replaceModelCatalog(org.mockito.ArgumentMatchers.eq("ch1"), saved.capture());
+            return saved.getValue();
+        }
     }
 
     private static ChannelDO channel(String catalog) {

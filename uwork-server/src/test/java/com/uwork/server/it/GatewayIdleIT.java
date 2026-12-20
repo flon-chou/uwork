@@ -99,7 +99,7 @@ class GatewayIdleIT extends ItBase {
                         .header("X-UWork-Reply-Id", "reply-" + requestId)
                         .header("X-UWork-Request-Id", requestId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"deepseek-chat\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"))
+                        .content("{\"model\":\"deepseek/deepseek-chat-upstream\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"))
                 .andExpect(status().isOk()).andReturn();
         result = mvc.perform(asyncDispatch(result)).andReturn();
         return result.getResponse().getContentAsString();

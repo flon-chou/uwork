@@ -175,6 +175,9 @@ public class AttemptRunner {
                 case RETRY_SAME -> {
                     onlyModelFault = false;
                     if (sameChannelRetries < config.maxRetries()) {
+                        // 每个模型只有一个渠道（ADR-028），渠道内重试是唯一的再发送路径：重试前同样复检
+                        // 轮次/余额/额度（PoC-5：已停止不得重试）
+                        deps.guard().admitCall(adm.replyId(), adm.requestId());
                         deps.metrics().retry();
                         deps.backoff().pause(sameChannelRetries, retryAfter);
                         retrySeq = deps.admission().recordSwitchAttempt(adm, candidate.channel(), candidate.upstreamModelId());

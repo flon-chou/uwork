@@ -18,6 +18,7 @@ import java.sql.Timestamp;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
@@ -51,8 +52,13 @@ public class ChannelAdminService {
 
     public ChannelDO create(
             String name, String provider, String apiKey, String customBaseUrl, String customProtocol) {
+        ChannelAdapterService.requireProviderIdentifier(provider);
         ChannelRuntimeConfig config = adapters.resolve(provider, customBaseUrl, customProtocol);
         ChannelUpstreamRequest.validateApiKey(apiKey);
+        // 渠道与供应商一对一：先于连接预检拦截，不白白打一次上游
+        channels.findByProvider(provider).ifPresent(existing -> {
+            throw providerTaken(provider, existing.name());
+        });
         preflight.requireSuccessful(preflight.check(config, apiKey));
         JsonNode modelCatalog = ChannelJson.writeModelCatalog(List.of(), mapper);
         ChannelDO row = new ChannelDO(
@@ -69,7 +75,17 @@ public class ChannelAdminService {
                 null,
                 null,
                 null);
-        channels.insert(row);
+        try {
+            channels.insert(row);
+        } catch (DuplicateKeyException e) {
+            // 校验与落库之间被并发抢先：唯一键 uq_model_channel_provider 兜底。回读确认确为该供应商
+            // 被占用才转 400 标准错误体，其余唯一键冲突（如主键）原样上抛。
+            ChannelDO existing = channels.findByProvider(provider).orElse(null);
+            if (existing == null) {
+                throw e;
+            }
+            throw providerTaken(provider, existing.name());
+        }
         audit.write(
                 "admin.channel.created",
                 "model_channel",
@@ -77,6 +93,12 @@ public class ChannelAdminService {
                 null,
                 Map.of("provider", provider, "status", row.status()));
         return row;
+    }
+
+    /** 沿用既有 400 标准错误体（IllegalArgumentException → ProblemDetail），不新增错误码。 */
+    private static IllegalArgumentException providerTaken(String provider, String existingName) {
+        return new IllegalArgumentException("该供应商已有渠道：" + provider + "（「" + existingName
+                + "」）；渠道与供应商一对一，同一供应商标识只允许一个渠道");
     }
 
     public ChannelDO patch(

@@ -12,6 +12,7 @@ import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.modelgateway.channel.model.ChannelDO;
+import com.uwork.server.modelgateway.adapter.dto.ModelAddRequest;
 import com.uwork.server.modelgateway.adapter.dto.ModelCandidate;
 import java.io.IOException;
 import java.io.InputStream;
@@ -37,6 +38,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * 渠道模型同步与目录变更：同步只读上游，批量添加幂等，移除显式提示路由影响并落 operator 审计。
+ * 平台模型 ID 由服务端生成（「供应商标识/上游模型 ID」），添加请求不受理 model_id。
  * 模型列表正文从收到响应头起受独立总截止时间约束，到期关闭流；调度线程空闲后自动回收。
  */
 @Service
@@ -150,27 +152,38 @@ public class ChannelModelSyncService {
         return new SyncResult(channel.id(), Instant.now(), candidates);
     }
 
-    /** 行锁串行化读改写；平台模型 ID 是幂等身份，不同平台模型不因上游字符串相同而合并。 */
+    /**
+     * 行锁串行化读改写。平台模型 ID 由服务端按「供应商标识/上游模型 ID」生成（ADR-028），
+     * 幂等身份因此是上游模型 ID：同一上游 ID 重复添加即跳过，改过上游 ID 的条目同样算已添加。
+     */
     @Transactional
-    public BatchResult addModels(String channelId, List<CatalogEntry> requested) {
+    public BatchResult addModels(String channelId, List<ModelAddRequest> requested) {
         ChannelDO channel = admin.findForUpdate(channelId);
         List<CatalogEntry> catalog = readCatalogStrict(channel.modelCatalogJson());
         List<CatalogEntry> merged = new ArrayList<>(catalog);
         int added = 0;
         int skipped = 0;
-        for (CatalogEntry model : requested) {
+        for (ModelAddRequest model : requested) {
             if (model == null) {
                 throw new IllegalArgumentException("models 元素必须是非空对象");
             }
-            CatalogEntry entry = new CatalogEntry(
-                    model.modelId(), model.upstreamModelId(), model.capabilities());
-            boolean duplicate = merged.stream().anyMatch(existing -> existing.modelId().equals(entry.modelId()));
-            if (duplicate) {
+            String upstreamModelId = requireUpstreamModelId(model.upstream_model_id());
+            if (merged.stream().anyMatch(existing -> existing.upstreamModelId().equals(upstreamModelId))) {
                 skipped++;
-            } else {
-                merged.add(entry);
-                added++;
+                continue;
             }
+            CatalogEntry entry = CatalogEntry.forUpstream(channel.provider(), upstreamModelId, model.capabilities());
+            // 平台模型 ID 创建后只读：改过上游 ID 的条目仍占着原 ID，不能被新条目顶替或合并
+            CatalogEntry occupied = merged.stream()
+                    .filter(existing -> existing.modelId().equals(entry.modelId()))
+                    .findFirst()
+                    .orElse(null);
+            if (occupied != null) {
+                throw new IllegalArgumentException("平台模型 ID 已被渠道内另一模型占用：" + entry.modelId()
+                        + "（上游模型 ID " + occupied.upstreamModelId() + "），请先移除该模型");
+            }
+            merged.add(entry);
+            added++;
         }
         if (added > 0) {
             List<CatalogEntry> saved = List.copyOf(merged);
@@ -197,10 +210,7 @@ public class ChannelModelSyncService {
         if (upstreamModelId == null && capabilities == null) {
             throw new IllegalArgumentException("至少提供 upstream_model_id 或 capabilities");
         }
-        String nextUpstream = upstreamModelId == null ? null : upstreamModelId.trim();
-        if (nextUpstream != null && nextUpstream.isEmpty()) {
-            throw new IllegalArgumentException("upstream_model_id 必须为非空字符串");
-        }
+        String nextUpstream = upstreamModelId == null ? null : requireUpstreamModelId(upstreamModelId);
         ChannelDO channel = admin.findForUpdate(channelId);
         List<CatalogEntry> catalog = readCatalogStrict(channel.modelCatalogJson());
         CatalogEntry before = catalog.stream()
@@ -269,6 +279,14 @@ public class ChannelModelSyncService {
         }
     }
 
+    /** 添加与编辑同一口径：上游模型 ID 去首尾空白后必须非空（它是平台模型 ID 的组成部分）。 */
+    private static String requireUpstreamModelId(String upstreamModelId) {
+        if (upstreamModelId == null || upstreamModelId.isBlank()) {
+            throw new IllegalArgumentException("upstream_model_id 必须为非空字符串");
+        }
+        return upstreamModelId.trim();
+    }
+
     private List<ModelCandidate> parseCandidates(
             String body, List<CatalogEntry> catalog, int httpStatus) {
         final JsonNode root;
@@ -301,13 +319,11 @@ public class ChannelModelSyncService {
             if (!seen.add(normalized)) {
                 continue;
             }
-            boolean alreadyAdded = catalog.stream().anyMatch(
-                    entry -> normalized.equals(entry.modelId()));
-            List<String> mappedModelIds = catalog.stream()
-                    .filter(entry -> normalized.equals(entry.upstreamModelId()))
-                    .map(entry -> entry.modelId())
-                    .toList();
-            candidates.add(new ModelCandidate(normalized, alreadyAdded, mappedModelIds));
+            // 平台模型 ID 由上游模型 ID 派生且添加后只读：目录里有同一上游 ID 的条目即为「已添加」，
+            // 候选与目录条目一一对应，不存在一个上游映射多个平台模型的关联关系
+            boolean alreadyAdded = catalog.stream()
+                    .anyMatch(entry -> normalized.equals(entry.upstreamModelId()));
+            candidates.add(new ModelCandidate(normalized, alreadyAdded));
         }
         return List.copyOf(candidates);
     }

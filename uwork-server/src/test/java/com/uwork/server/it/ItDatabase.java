@@ -160,7 +160,8 @@ final class ItDatabase {
         throw lastFailure;
     }
 
-    private static void ensureDatabase() throws Exception {
+    /** 建泳道库（已存在则不动）。包内可见：只清表不整库重建的用例（如定向迁移测试）须先确保库在。 */
+    static void ensureDatabase() throws Exception {
         try (Connection conn = DriverManager.getConnection(ROOT_URL, "uwork", "uwork");
                 Statement st = conn.createStatement()) {
             st.execute("CREATE DATABASE IF NOT EXISTS " + DB

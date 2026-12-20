@@ -133,12 +133,13 @@ export default function ChannelSetupDrawer({
     if (!currentChannel) {
       return;
     }
-    const known = new Set(currentChannel.model_catalog.map(entry => entry.model_id));
+    // 与服务端同一幂等口径：目录中已有同一上游模型 ID 即视为已添加（含改过上游 ID 的条目）
+    const known = new Set(currentChannel.model_catalog.map(entry => entry.upstream_model_id));
     const additions = models.filter(model => {
-      if (known.has(model.model_id)) {
+      if (known.has(model.upstream_model_id)) {
         return false;
       }
-      known.add(model.model_id);
+      known.add(model.upstream_model_id);
       return true;
     });
     const modelCatalog = [...currentChannel.model_catalog, ...additions];
@@ -461,6 +462,7 @@ export default function ChannelSetupDrawer({
                     <ModelPicker
                       key={currentChannel.id}
                       channelId={currentChannel.id}
+                      provider={currentChannel.provider}
                       iconUrl={currentChannel.icon_url}
                       onAdded={modelsAdded}
                     />

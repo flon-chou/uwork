@@ -177,7 +177,7 @@ class ConcurrencyIT extends ItBase {
     @Test
     void 同轮重复预检与调用结算并发固定锁序无死锁() throws Exception {
         jdbc.update("DELETE FROM business_model_price");
-        GatewayProvision.seedPrice(jdbc, 0.1);
+        GatewayProvision.seedPrice(jdbc, "deepseek-chat", 0.1);
         GatewayProvision.seedReadinessFixture(jdbc, "deepseek-chat");
         GatewayProvision.seedLot(jdbc, "lot00000dl01", "account", accountId, "1000", true);
         SessionPrincipal principal = new SessionPrincipal(accountId, "ses00000c01", "dev00000c01", 0);
@@ -219,7 +219,7 @@ class ConcurrencyIT extends ItBase {
     @Test
     void 并发结算第二笔看到首笔已确认累计不重复收最低费() throws Exception {
         jdbc.update("DELETE FROM business_model_price");
-        GatewayProvision.seedPrice(jdbc, 0.1); // 最低费 0.1（与种子快照一致；红：第二笔重复收 0.1）
+        GatewayProvision.seedPrice(jdbc, "deepseek-chat", 0.1); // 最低费 0.1（与种子快照一致；红：第二笔重复收 0.1）
         GatewayProvision.seedLot(jdbc, "lot00000dl02", "account", accountId, "1000", true);
         seedBatch("reply-dl-2");
         seedCallRecord("cdl0000dl02", "reply-dl-2", "req-dl-a", 1L, 1L);
@@ -276,7 +276,7 @@ class ConcurrencyIT extends ItBase {
     @Test
     void 最低费参与集仅含最终确认可收费调用() {
         jdbc.update("DELETE FROM business_model_price");
-        GatewayProvision.seedPrice(jdbc, 1); // deepseek-chat 最低费 1
+        GatewayProvision.seedPrice(jdbc, "deepseek-chat", 1); // deepseek-chat 最低费 1
         // deepseek-reasoner 最低费 10（不在任何已确认参与集内时不得提高轮最低费）
         jdbc.update(
                 "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"

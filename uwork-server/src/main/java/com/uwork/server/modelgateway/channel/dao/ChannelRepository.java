@@ -3,6 +3,7 @@ package com.uwork.server.modelgateway.channel.dao;
 import com.uwork.server.modelgateway.channel.model.ChannelDO;
 import java.sql.Timestamp;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -91,6 +92,19 @@ public class ChannelRepository {
         Integer count = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM business_model_channel WHERE id = ?", Integer.class, id);
         return count != null && count > 0;
+    }
+
+    /**
+     * 按供应商标识取渠道（渠道与供应商一对一）。比较交由列的排序规则，与唯一键
+     * uq_model_channel_provider 的判重口径一致；渠道表最多一行命中。
+     */
+    public Optional<ChannelDO> findByProvider(String provider) {
+        return jdbc.query(
+                        "SELECT " + COLUMNS + " FROM business_model_channel WHERE provider = ? LIMIT 1",
+                        ROW_MAPPER,
+                        provider)
+                .stream()
+                .findFirst();
     }
 
     public ChannelDO find(String id) {

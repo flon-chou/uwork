@@ -22,11 +22,16 @@ export interface CatalogEntry {
   capabilities?: ModelCapability[];
 }
 
-/** 上游同步候选包含模型标识、平台映射与目录状态，不携带渠道凭据。 */
+/** 上游同步候选：上游模型标识与目录状态，不携带渠道凭据。 */
 export interface ChannelModelCandidate {
   upstream_model_id: string;
   already_added: boolean;
-  model_ids: string[];
+}
+
+/** 添加渠道模型的请求条目：平台模型 ID 由服务端按「供应商标识/上游模型 ID」生成，请求不携带。 */
+export interface ChannelModelAddition {
+  upstream_model_id: string;
+  capabilities?: ModelCapability[];
 }
 
 export interface ChannelModelSyncResult {
@@ -266,7 +271,7 @@ export const probeChannel = (id: string) =>
 export const syncChannelModels = (id: string) =>
   request<ChannelModelSyncResult>(`/api/v1/admin/channels/${id}/models/sync`, {method: 'POST'});
 
-export const addChannelModels = (id: string, models: CatalogEntry[]) =>
+export const addChannelModels = (id: string, models: ChannelModelAddition[]) =>
   request<ChannelModelBatchResult>(`/api/v1/admin/channels/${id}/models`, {
     method: 'POST',
     body: {models},

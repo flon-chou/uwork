@@ -373,8 +373,7 @@ class ChannelAdminIT extends ItBase {
             mvc.perform(post("/api/v1/admin/channels/" + id + "/models")
                             .header("Authorization", ItAccounts.bearer(operatorToken))
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"models\":[{\"model_id\":\"platform-a\","
-                                    + "\"upstream_model_id\":\"upstream-a\"}]}"))
+                            .content("{\"models\":[{\"upstream_model_id\":\"upstream-a\"}]}"))
                     .andExpect(status().isOk());
             mvc.perform(post("/api/v1/admin/channels/" + id + "/probe")
                             .header("Authorization", ItAccounts.bearer(operatorToken)))
@@ -383,7 +382,7 @@ class ChannelAdminIT extends ItBase {
                             .header("Authorization", ItAccounts.bearer(operatorToken)))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$[0].model_count").value(1))
-                    .andExpect(jsonPath("$[0].model_catalog[0].model_id").value("platform-a"))
+                    .andExpect(jsonPath("$[0].model_catalog[0].model_id").value("company-private/upstream-a"))
                     .andExpect(jsonPath("$[0].last_probe_ok").value(true))
                     .andReturn();
             assertThat(result.getResponse().getContentAsString()).doesNotContain("sk-listed");

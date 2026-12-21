@@ -207,7 +207,7 @@ final class ItDatabase {
     static void migrate() {
         Flyway.configure()
                 .dataSource(DB_URL, "uwork", "uwork")
-                .placeholders(Map.of("commercial_reset_authorized", "true"))
+                .placeholders(Map.of("commercial_reset_authorized", "true", "model_level_reset_authorized", "true"))
                 .load()
                 .migrate();
     }

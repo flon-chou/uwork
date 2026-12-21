@@ -170,7 +170,8 @@ class PricingPublicIT extends ItBase {
         mvc.perform(get("/api/v1/models").header("Authorization", "Bearer " + accessToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].label").value("Deepseek-Chat"))
-                .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].default_level").value("medium"))
+                .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].default_level")
+                        .value(org.hamcrest.Matchers.contains(org.hamcrest.Matchers.nullValue())))
                 .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].is_available").value(false))
                 .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].context_size").doesNotExist())
                 .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].default_window_tokens").doesNotExist());

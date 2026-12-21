@@ -89,6 +89,8 @@ function adminModelFixture(overrides: Partial<AdminModel> = {}): AdminModel {
     state: 'ready',
     is_available: true,
     default_level: 'medium',
+    default_level_override: null,
+    thinking_levels: ['low', 'medium', 'high', 'xhigh', 'max'],
     min_charge_credits: 0,
     rate_version: 1,
     reference_price_credits_per_ktok: 1.25,
@@ -1525,7 +1527,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     expect(screen.queryByLabelText('排序')).toBeNull();
 
     await userEvent.click(screen.getByRole('combobox', {name: '默认思考档'}));
-    for (const level of ['off', 'low', 'medium', 'high', 'max']) {
+    for (const level of ['low', 'medium', 'high', 'xhigh', 'max']) {
       expect(
         await screen.findByText(level, {selector: '.ant-select-item-option-content'}),
       ).toBeInTheDocument();

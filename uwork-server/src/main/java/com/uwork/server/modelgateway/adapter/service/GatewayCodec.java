@@ -82,6 +82,7 @@ public class GatewayCodec {
         if (request.max_tokens() != null) out.put("max_tokens", request.max_tokens());
         if (request.stream() != null) out.put("stream", request.stream());
         if (request.thinking() != null) out.put("thinking", request.thinking());
+        if (request.output_config() != null) out.put("output_config", request.output_config());
         if (request.temperature() != null) out.put("temperature", request.temperature());
         if (request.top_p() != null) out.put("top_p", request.top_p());
         out.put("model", upstreamModelId);

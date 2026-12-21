@@ -141,7 +141,7 @@ def test_v5_requires_explicit_authorization():
     seed_identity_and_commercial_rows(name)
 
     with pytest.raises(RuntimeError, match="commercial_reset_authorized"):
-        run_schema(name, commercial_reset_authorized=False)
+        run_schema(name, commercial_reset_authorized=False, model_level_reset_authorized=False)
 
     assert mysql_query(name, "SELECT COUNT(*) FROM business_order") == 1
     assert mysql_query(name, "SELECT COUNT(*) FROM business_credit_ledger_entry") == 1
@@ -156,7 +156,10 @@ def test_v5_requires_explicit_authorization():
         "SELECT COUNT(*) FROM flyway_schema_history WHERE version = '5' AND success = FALSE",
     ) == 1
 
-    run_schema(name, commercial_reset_authorized=True, repair_failed=True)
+    run_schema(
+        name, commercial_reset_authorized=True, repair_failed=True,
+        model_level_reset_authorized=False,
+    )
 
     for table in (
         "business_order",

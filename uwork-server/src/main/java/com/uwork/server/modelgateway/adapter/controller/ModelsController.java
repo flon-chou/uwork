@@ -59,7 +59,8 @@ public class ModelsController {
 
     private ModelView toView(ModelSnapshot snapshot, EffectivePrice price, HttpServletRequest request) {
         OverlayDO overlay = snapshot.overlay();
-        String defaultLevel = overlay == null ? "medium" : overlay.defaultLevel();
+        // 有效默认档由快照/运营覆盖/预置与回落规则在 enricher 中计算（无档位时为空）
+        String defaultLevel = overlay == null ? null : overlay.defaultLevel();
         String label = overlay != null && overlay.displayName() != null
                 ? overlay.displayName()
                 : ModelDisplayName.of(snapshot.modelId());

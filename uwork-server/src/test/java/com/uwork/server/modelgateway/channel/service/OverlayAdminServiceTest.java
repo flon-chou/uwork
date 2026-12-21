@@ -1,6 +1,7 @@
 package com.uwork.server.modelgateway.channel.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -24,7 +25,37 @@ class OverlayAdminServiceTest {
 
     private final StubOverlayRepository overlays = new StubOverlayRepository();
     private final AuditPort audit = mock(AuditPort.class);
-    private final OverlayAdminService service = new OverlayAdminService(overlays, audit);
+    private final ModelSyncSnapshotService snapshots = mock(ModelSyncSnapshotService.class);
+
+    private final OverlayAdminService service = newService();
+
+    private OverlayAdminService newService() {
+        when(snapshots.supportedLevels(anyString()))
+                .thenReturn(List.of("low", "medium", "high", "xhigh", "max"));
+        return new OverlayAdminService(overlays, audit, snapshots);
+    }
+
+    @Test
+    void publishRejectsLevelOutsideSupportedLevels() {
+        when(snapshots.supportedLevels("limited-model")).thenReturn(List.of("low", "high"));
+        OverlayAdminService limited = new OverlayAdminService(overlays, audit, snapshots);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> limited.publish("limited-model", true, "max", null, false))
+                .isInstanceOf(com.uwork.server.common.ApiException.class)
+                .hasMessageContaining("default_level 必须属于模型支持档位");
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> limited.publish("limited-model", true, "xhigh", null, false))
+                .hasMessageContaining("default_level 必须属于模型支持档位");
+        // 无档位信息的模型不接受非空默认档；null 始终允许
+        when(snapshots.supportedLevels("unknown-model")).thenReturn(null);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> limited.publish("unknown-model", true, "high", null, false))
+                .hasMessageContaining("default_level 必须属于模型支持档位");
+        overlays.before = new OverlayDO("unknown-model", false, null, null, null);
+        overlays.persisted = new OverlayDO("unknown-model", true, null, null, null);
+        assertThat(limited.publish("unknown-model", true, null, null, false)).isNotNull();
+    }
 
     @Test
     void publishAcceptsPlatformLevelWithoutMetadata() {
@@ -42,11 +73,11 @@ class OverlayAdminServiceTest {
                 "deepseek-chat", true, "high", "旧显示名",
                 Timestamp.from(Instant.parse("2026-11-29T10:00:00Z")));
         overlays.persisted = new OverlayDO(
-                "deepseek-chat", false, "off", "数据库实际显示名",
+                "deepseek-chat", false, "low", "数据库实际显示名",
                 Timestamp.from(Instant.parse("2026-11-29T10:00:01Z")));
 
         OverlayDO returned = service.publish(
-                "deepseek-chat", false, "off", "请求显示名", true);
+                "deepseek-chat", false, "low", "请求显示名", true);
 
         assertThat(overlays.calls).containsExactly(
                 "ensureRowForUpdate", "findForUpdate", "updateDefaults",
@@ -54,14 +85,14 @@ class OverlayAdminServiceTest {
         assertThat(overlays.ensuredModelId).isEqualTo("deepseek-chat");
         assertThat(overlays.defaultsModelId).isEqualTo("deepseek-chat");
         assertThat(overlays.defaultsAvailable).isFalse();
-        assertThat(overlays.defaultsLevel).isEqualTo("off");
+        assertThat(overlays.defaultsLevel).isEqualTo("low");
         assertThat(overlays.displayNameUpdates).containsExactly("请求显示名");
         assertThat(returned).isEqualTo(overlays.persisted);
         assertThat(returned.updatedAt())
                 .isEqualTo(Timestamp.from(Instant.parse("2026-11-29T10:00:01Z")));
         assertAudit(
                 Map.of("is_available", true, "default_level", "high", "display_name", "旧显示名"),
-                Map.of("is_available", false, "default_level", "off",
+                Map.of("is_available", false, "default_level", "low",
                         "display_name", "数据库实际显示名"));
     }
 
@@ -71,24 +102,24 @@ class OverlayAdminServiceTest {
                 "deepseek-chat", true, "high", "并发提交显示名",
                 Timestamp.from(Instant.parse("2026-11-29T10:00:00Z")));
         overlays.persisted = new OverlayDO(
-                "deepseek-chat", false, "off", "并发提交显示名",
+                "deepseek-chat", false, "low", "并发提交显示名",
                 Timestamp.from(Instant.parse("2026-11-29T10:00:01Z")));
 
         OverlayDO returned = service.publish(
-                "deepseek-chat", false, "off", null, false);
+                "deepseek-chat", false, "low", null, false);
 
         assertThat(overlays.calls).containsExactly(
                 "ensureRowForUpdate", "findForUpdate", "updateDefaults", "findForUpdate");
         assertThat(overlays.ensuredModelId).isEqualTo("deepseek-chat");
         assertThat(overlays.defaultsModelId).isEqualTo("deepseek-chat");
         assertThat(overlays.defaultsAvailable).isFalse();
-        assertThat(overlays.defaultsLevel).isEqualTo("off");
+        assertThat(overlays.defaultsLevel).isEqualTo("low");
         assertThat(overlays.displayNameUpdates).isEmpty();
         assertThat(returned).isEqualTo(overlays.persisted);
         assertAudit(
                 Map.of("is_available", true, "default_level", "high",
                         "display_name", "并发提交显示名"),
-                Map.of("is_available", false, "default_level", "off",
+                Map.of("is_available", false, "default_level", "low",
                         "display_name", "并发提交显示名"));
     }
 

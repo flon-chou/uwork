@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from agentscope.model import (
@@ -19,7 +19,7 @@ from agentscope.model import (
 )
 
 from uwork_kernel.model.display import display_name_of
-from uwork_kernel.model.preference import LEVEL_PARAM_DEFAULT, window_bounds
+from uwork_kernel.model.preference import PLATFORM_LEVELS, level_map_for_runtime, window_bounds
 from uwork_kernel.model.window import default_window_tokens as compute_default_window_tokens
 
 # 官方公开模型类全集（能力卡唯一来源；Ollama 为本地端点不入平台目录）
@@ -36,15 +36,6 @@ OFFICIAL_MODEL_CLASSES = (
 )
 
 THINKING_OUTPUT_TYPE = "application/x-thinking"
-
-# 预算档换算文案（§9.9 百炼行：low/high/max → 4K/8K/16K/32K；映射是数据）
-BUDGET_LEVEL_LABELS = {
-    "off": "关",
-    "low": "低 · 4K",
-    "medium": "中 · 8K",
-    "high": "高 · 16K",
-    "max": "最高 · 32K",
-}
 
 # 不可用三原因（§9.7）：下线来自官方卡；商业两原因在云端 DTO 现状下合并展示
 REASON_SUNSET = "模型下线"
@@ -64,17 +55,16 @@ class MergedModelView:
     output_size: int | None
     supports_thinking: bool | None
     thinking_forced: bool
-    budget_only: bool
     is_available: bool
     unavailable_reason: str | None
     display_group: str | None
     sort_order: int
-    default_level: str
+    default_level: str | None
+    thinking_levels: list[str] | None
     default_window_tokens: int | None
     level_map: dict[str, Any]
     price: dict[str, Any] | None
     slider_bounds: tuple[int, int] | None = None
-    level_labels: dict[str, str] = field(default_factory=dict)
     has_official_card: bool = True
     provider: str | None = None
     icon_url: str | None = None
@@ -94,74 +84,32 @@ def _card_thinking_forced(card: ModelCard) -> bool:
     return isinstance(override, dict) and bool(override.get("hidden"))
 
 
-def _card_budget_only(card: ModelCard) -> bool:
-    props = card.parameter_schema.get("properties", {})
-    return "thinking_budget" in props and "reasoning_effort" not in props
+def normalize_levels(raw: Any) -> list[str] | None:
+    """服务端下发的支持档位规范化为平台五档升序子集；null/非数组＝未知。"""
+    if not isinstance(raw, list):
+        return None
+    present = [level for level in raw if isinstance(level, str) and level in PLATFORM_LEVELS]
+    return [level for level in PLATFORM_LEVELS if level in present]
 
 
-def _card_supports_thinking(card: ModelCard) -> bool:
-    props = card.parameter_schema.get("properties", {})
-    return THINKING_OUTPUT_TYPE in card.output_types or any(
-        name in props
-        for name in ("reasoning_effort", "thinking_enable", "thinking_budget", "thinking")
-    )
+def effective_default_level(levels: list[str] | None, requested: str | None) -> str | None:
+    """默认档：业务默认档属于支持档位则用之；否则按回落规则（高→比高强的最近一档→最强）。
 
-
-def _enum_values(schema: dict[str, Any]) -> set[str]:
-    values = set(schema.get("enum") or [])
-    for branch in schema.get("anyOf") or []:
-        if isinstance(branch, dict):
-            values.update(_enum_values(branch))
-    return values
-
-
-def level_map_for_card(card: ModelCard) -> dict[str, dict[str, Any]]:
-    props = card.parameter_schema.get("properties", {})
-    supports_thinking = _card_supports_thinking(card)
-    table: dict[str, dict[str, Any]] = {}
-    for level, defaults in LEVEL_PARAM_DEFAULT.items():
-        if level != "off" and not supports_thinking:
-            continue
-        params = {key: value for key, value in defaults.items() if key in props}
-        effort_schema = props.get("reasoning_effort")
-        if "reasoning_effort" in params and effort_schema:
-            allowed = _enum_values(effort_schema)
-            desired = params["reasoning_effort"]
-            if desired not in allowed:
-                if desired in {"low", "medium"} and "high" in allowed:
-                    desired = "high"
-                elif desired == "xhigh" and "max" in allowed:
-                    desired = "max"
-            if desired in allowed:
-                params["reasoning_effort"] = desired
-            else:
-                params.pop("reasoning_effort", None)
-        budget_schema = props.get("thinking_budget")
-        if "thinking_budget" in params and budget_schema:
-            maximum = budget_schema.get("maximum")
-            if isinstance(maximum, int):
-                params["thinking_budget"] = min(params["thinking_budget"], maximum)
-        if params or (level == "off" and not supports_thinking):
-            table[level] = params
-    if _card_thinking_forced(card):
-        table.pop("off", None)
-    return table
-
-
-def effective_default_level(card: ModelCard, requested: str | None) -> str:
-    table = level_map_for_card(card)
-    if requested in table:
+    无档位信息（levels 为 null/[]）时不设档位控件，保留覆盖层既有业务默认档（若有）。
+    """
+    if not isinstance(requested, str) or requested not in PLATFORM_LEVELS:
+        requested = None
+    if not levels:
         return requested
-    effort_schema = card.parameter_schema.get("properties", {}).get("reasoning_effort", {})
-    official_default = effort_schema.get("default")
-    if isinstance(official_default, str):
-        for level, params in table.items():
-            if params.get("reasoning_effort") == official_default:
-                return level
-    for preferred in ("medium", "high", "low", "max"):
-        if preferred in table:
-            return preferred
-    return "off"
+    if requested is not None and requested in levels:
+        return requested
+    if "high" in levels:
+        return "high"
+    if "xhigh" in levels:
+        return "xhigh"
+    if "max" in levels:
+        return "max"
+    return levels[-1]
 
 
 def merged_models(
@@ -182,8 +130,15 @@ def merged_models(
         context = overlay.get("context_window")
         output = overlay.get("max_output_tokens")
         card = level_cards.get(model_id)
-        budget_only = bool(supports_thinking and card and _card_budget_only(card))
         is_available = bool(overlay.get("is_available", True))
+        levels = normalize_levels(overlay.get("thinking_levels"))
+        # 平台模型经网关 OpenAI 兼容出口（GatewayChatModel → OpenAIChatModel.Parameters）：
+        # 档位映射字段面取实际运行参数类，而非 DashScope 卡 schema
+        level_map = (
+            {}
+            if supports_thinking is False
+            else level_map_for_runtime(OpenAIChatModel.Parameters, levels)
+        )
         views.append(MergedModelView(
             model_id=model_id,
             model_class=card.model_class if card else "",
@@ -193,21 +148,61 @@ def merged_models(
             output_size=output,
             supports_thinking=supports_thinking,
             thinking_forced=bool(supports_thinking and card and _card_thinking_forced(card)),
-            budget_only=budget_only,
             is_available=is_available,
             unavailable_reason=None if is_available else REASON_COMMERCIAL,
             display_group=overlay.get("display_group"),
             sort_order=int(overlay.get("sort_order", 0)),
-            default_level=effective_default_level(card, overlay.get("default_level"))
-                if card else str(overlay.get("default_level", "medium")),
+            default_level=effective_default_level(levels, overlay.get("default_level"))
+                if supports_thinking is not False else None,
+            thinking_levels=levels,
             default_window_tokens=compute_default_window_tokens(context),
-            level_map=level_map_for_card(card) if card else {},
+            level_map=level_map,
             price=overlay.get("price"),
             slider_bounds=window_bounds(context) if context else None,
-            level_labels=dict(BUDGET_LEVEL_LABELS) if budget_only else {},
             has_official_card=card is not None,
             provider=overlay.get("provider"),
             icon_url=overlay.get("icon_url"),
         ))
     views.sort(key=lambda v: (v.display_group or "", v.sort_order, v.model_id))
     return views
+
+
+class ModelLevelCatalog:
+    """目录下发 thinking_levels 的内存索引（/v1/models 刷新时更新），供偏好中间件按模型解析档位表。
+
+    平台模型经网关 OpenAI 兼容出口（GatewayChatModel → OpenAIChatModel.Parameters）；
+    无档位信息或明确无档位返回空表（只拨思考开关）。BYOK 由装配方按自定义模型协议解析。
+    """
+
+    def __init__(self) -> None:
+        self._levels: dict[str, list[str] | None] = {}
+
+    def remember(self, rows: list[dict[str, Any]] | None) -> None:
+        self._levels.clear()
+        for row in rows or []:
+            if isinstance(row, dict) and isinstance(row.get("model_id"), str):
+                self._levels[row["model_id"]] = normalize_levels(row.get("thinking_levels"))
+
+    def platform_level_map_for(self, model_id: str) -> dict[str, dict[str, Any]]:
+        levels = self._levels.get(model_id)
+        if not levels:
+            return {}
+        return level_map_for_runtime(OpenAIChatModel.Parameters, levels)
+
+
+def level_map_provider(
+    level_catalog: ModelLevelCatalog, custom_row_of: Any
+) -> Any:
+    """偏好中间件的按模型档位表解析：平台取目录索引，BYOK 按自定义模型协议与思考能力。"""
+    from uwork_kernel.model.custom_store import BYOK_MODEL_PREFIX
+    from uwork_kernel.model.level_params import byok_level_map
+
+    def resolve(model_name: str) -> dict[str, dict[str, Any]]:
+        if model_name.startswith(BYOK_MODEL_PREFIX):
+            row = custom_row_of(model_name.removeprefix(BYOK_MODEL_PREFIX))
+            if row is None or not row.enabled:
+                return {}
+            return byok_level_map(row.supports_thinking, row.protocol)
+        return level_catalog.platform_level_map_for(model_name)
+
+    return resolve

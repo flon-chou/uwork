@@ -19,12 +19,13 @@ export const CANDIDATE_COLUMNS = {
 
 /** 已添加模型表列宽：平台模型 ID／上游模型 ID／能力／操作。 */
 export const ADDED_COLUMNS = {
-  platformId: 180,
-  upstream: 172,
-  capability: 190,
-  context: 100,
-  output: 100,
-  actions: 90,
+  platformId: 160,
+  upstream: 140,
+  capability: 160,
+  context: 84,
+  output: 84,
+  thinking: 124,
+  actions: 80,
 } as const;
 
 /** 列表滚动区高度（表格内部滚动，抽屉体只滚上方固定区）。 */

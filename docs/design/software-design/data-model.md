@@ -191,6 +191,7 @@ business_space、business_space_folder、business_space_session、business_space
 
 下列 DDL 为非商业化域的目标态镜像；商业化域以 V5＋V6 落地后的 §2.7.1.1 与下列目标表为准。改表一律新增 `V{n}__x.sql` 迁移，**已应用迁移不得修改**（`flyway_schema_history` 校验和即变更记录；开发期净库重建走 `make cloud-db-reset`，迁移冒烟门禁=`CloudSchemaIT`）。能力来源字段与 `business_capability_import_request` 的目标迁移为 `V12__capability_external_source.sql`；若实施前迁移号变化顺延，本次设计不创建或修改 SQL 文件。能力市场完善（图标资产注册表 `business_capability_icon`＋能力级 `icon_key` 列）目标迁移为 `V15__capability_icon_asset.sql`（2026-12-02 登记；迁移目录实际最大 V14 顺延，单迁移覆盖两变更，号段与用途见下方 DDL 镜像 V15 注释）。第三方条目图标登记表 `business_capability_external_icon` 目标迁移为 `V16__capability_external_icon.sql`（2026-12-04 图标整改 D1 登记）。图标资产改 DB base64 存储（`content_base64` 列＋删 `asset_relpath`）目标迁移为 `V17__capability_icon_db_storage.sql`（2026-12-05 裁定登记）。**能力启停真源改客户端本地后，`business_capability_preference` 退役登记为下一号前向迁移 `V18__drop_capability_preference.sql`（2026-12-08 裁定；迁移目录当前最大 V17，实施前以目录实际最大号顺延）**：删除该表与其数据属破坏性操作，须用户单独授权后由实施阶段落地，本轮只登记不执行；`V1__init_schema.sql` 中该表定义不改（已应用迁移不得修改）。框架表 `flyway_schema_history` 的豁免见 §2.8。
 
+**阶段 4 思考档位适配迁移（2026-12-21 登记，迁移目录当前最大 V20 顺延）**：`V21__model_thinking_levels.sql` 为 `business_model_sync_snapshot` 新增可空列 `thinking_levels`（支持档位）与 `default_level`（预置默认档），`business_model_overlay.default_level` 改可空（`DEFAULT NULL`，NULL＝不设默认档）。`V22__reset_legacy_model_levels.sql` 将默认档取值收敛为平台五档 `low/medium/high/xhigh/max` 加 NULL（思考关闭由开关承担）：升级前遗留的自动默认档值（`medium` 及设计未登记的 `off` 等非平台档位值）视为未配置，改写为 NULL 属破坏性数据操作；迁移以 Flyway placeholder `model_level_reset_authorized` 守卫（默认 false），存在遗留值且未授权时在任何数据改写前失败，无遗留值的新库可直接迁移；授权后的改写只置 NULL，不改写其他列，不触碰历史账务、调用记录与价格快照。
 **模型与渠道配置目标迁移（2026-12-19 登记，[ADR-026](../architecture.md)/ADR-027/ADR-028）**：新增迁移自目录实际最大号顺延（登记时最大 `V18`，候选自 `V19` 起，实施前重新核号）：`business_model_channel` 加 `provider` 唯一键（渠道与供应商一对一）；平台模型 ID 一次性回填为 `{provider}/{upstream_model_id}`（回填规则：所在渠道供应商标识 + "/" + 原平台模型 ID；全部校验先于写入，以下任一情况迁移中止并列出明细、不猜测处理：供应商标识已有多个渠道、目录条目缺字段、原平台模型 ID 与上游模型 ID 不一致、同一平台模型 ID 出现在多个渠道目录、加前缀后超过 96 字符或冲突、当前配置表存在渠道目录之外的模型 ID；只改当前配置表：渠道目录、`business_model_overlay`、价格版本表；历史账单、调用记录、诊断事件与账单价格快照保留当时模型 ID；不留别名）；新增 `business_model_sync_snapshot`、`business_model_sync_diff`；价格三层重建（`business_provider_price`、`business_provider_price_tier`、`business_provider_price_time_band`、`business_model_price`）；`business_discount_rule`、`business_exchange_rate` 死表 DROP TABLE；`business_model_time_band` 退役；存量价格清空（`business_model_price`、`business_provider_price`、分时价）属破坏性操作，实施时先备份并单独授权；参考价相关计算与字段全部删除。本次只做设计登记，不创建或修改 SQL 文件，不执行数据操作。
 
 ```sql
@@ -769,7 +770,9 @@ CREATE TABLE business_model_sync_snapshot (   -- 上游同步快照（展示与�
   provider VARCHAR(64), inference_provider VARCHAR(64),
   capabilities_raw JSON,                      -- 上游原始能力取值；NULL＝未提供，[]＝明确无能力
   capabilities_norm JSON,                     -- 平台统一能力标签集（14 项标识）；未知原值不映射
-  operator_overrides JSON NOT NULL DEFAULT (JSON_OBJECT()), -- 运营维护 context_window/max_output_tokens；缺省 {}
+  thinking_levels JSON,                       -- 支持档位：平台五档 low/medium/high/xhigh/max 升序子集（上游档位字段或供应商官方文档预置）；NULL＝上游未提供/未知，[]＝明确无档位
+  default_level VARCHAR(8),                   -- 由上游/文档预置推导的默认档（含回落规则）；NULL＝无默认档；仅作推导兜底，运营不覆盖
+  operator_overrides JSON NOT NULL DEFAULT (JSON_OBJECT()), -- 运营维护 context_window/max_output_tokens/thinking_levels；缺省 {}（不含默认档：默认档只在覆盖层设置）
   context_window BIGINT, max_input_tokens BIGINT, max_output_tokens BIGINT, -- NULL＝上游未提供
   max_reasoning_tokens BIGINT, reasoning_max_input_tokens BIGINT, reasoning_max_output_tokens BIGINT,
   request_modality JSON NOT NULL, response_modality JSON NOT NULL,
@@ -1040,7 +1043,7 @@ CREATE TABLE business_diagnostic_event (
 
 - **配置归属**：供应商地址、协议、重试默认值由代码拥有的模型适配器提供；上游模型的能力、上下文窗口、最大输出与原价由上游同步快照承载（展示与下发真源，不参与路由、计费与就绪判定），上游缺的由运营补齐维护（能力标签、窗口、档位、价格）；服务端拥有渠道目录、上游同步快照（含重新同步差异）、业务覆盖层、价格版本与就绪状态。管理接口不受理 `level_map`、展示分组、排序与风险标记。
 - **渠道**：`business_model_channel` 仅保留 `id/name/provider/custom_base_url/custom_protocol/api_key_cipher/model_catalog/status/last_probe_*/created_at/updated_at`。删除 `base_url/priority/weight/retry_policy/param_mapping`；预设渠道运行配置由适配器解析，自定义渠道使用统一默认重试与超时。渠道与供应商一对一：`provider` 加唯一键 `uq_model_channel_provider`，创建时校验（含自定义渠道供应商标识）。`model_catalog` 条目为 `{model_id, upstream_model_id, capabilities?}`，`model_id` 按 `{provider}/{upstream_model_id}` 生成。
-- **模型覆盖**：`business_model_overlay` 仅保留 `model_id/is_available/default_level/display_name/updated_at`；`display_name` 为可空运营显示名覆盖，空值按模型 ID 自动命名。默认窗口不落库，由客户端按模型上下文窗口（上游同步快照优先）计算 `default_window_tokens = min(200000, floor(context_size × 0.90))`（§9.4），服务端不下发该字段。展示分组与排序由系统计算。
+- **模型覆盖**：`business_model_overlay` 仅保留 `model_id/is_available/default_level/display_name/updated_at`；`default_level` 为可空业务默认档（NULL＝不设默认档；取值平台五档含 `xhigh`，V21 起可空）；支持档位与预置默认档在同步快照（`thinking_levels/default_level`；支持档位的运营维护值在快照 `operator_overrides.thinking_levels`，预置默认档仅作推导兜底、不在快照层覆盖），不新增到覆盖层；`display_name` 为可空运营显示名覆盖，空值按模型 ID 自动命名。默认窗口不落库，由客户端按模型上下文窗口（上游同步快照优先）计算 `default_window_tokens = min(200000, floor(context_size × 0.90))`（§9.4），服务端不下发该字段。展示分组与排序由系统计算。
 - **套餐当前配置**：`business_plan` 直接保存商品要素与 `config_version`，状态仅 `active/disabled`，币种固定 `CNY`；`seat_count` 仅组织套餐允许非空且必须大于零。不同席位是不同套餐，下单不接收 `seats`。V6 增加生成列 `active_trial` 与唯一索引 `uq_plan_active_trial`，数据库强制同一时间最多一个在售体验套餐；激活第二个返回 409 `ORDER_INVALID_STATE`。
 - **套餐快照**：下单、续费、升级与体验发放在同一事务内锁定当前配置并生成 `business_plan_snapshot`；快照保存内部稳定 `code`，V6 按 `plan_id` 回填当前套餐 `code` 后改为非空。订单、订阅与积分批次引用 `plan_snapshot_id`，非套餐来源批次该字段为空。快照创建后不可变，UPDATE/DELETE 由触发器拒绝，仓储只暴露插入与查询。
 - **删除结构**：删除 `business_plan_version` 与 `business_plan_version_limit`；不保留旧字段兼容、旧接口回放、双写或历史迁移逻辑。

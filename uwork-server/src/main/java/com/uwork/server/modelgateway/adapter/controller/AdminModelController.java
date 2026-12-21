@@ -93,7 +93,7 @@ public class AdminModelController {
     private AdminModelView toView(ModelSnapshot snapshot, Instant now, HttpServletRequest request) {
         OverlayDO overlay = snapshot.overlay();
         PriceDO price = prices.findEffective(snapshot.modelId(), now).orElse(null);
-        String defaultLevel = overlay == null ? "medium" : overlay.defaultLevel();
+        String defaultLevel = overlay == null ? null : overlay.defaultLevel();
         List<TimeBandEntry> bands = price == null
                 ? List.of()
                 : prices.listEffectiveBands(price.modelId(), price.rateVersion(), now).stream()
@@ -172,8 +172,8 @@ public class AdminModelController {
         if (available == null || !available.isBoolean()) {
             throw rejected("is_available 必须是布尔值");
         }
-        if (level == null || !level.isTextual() || level.asText().isBlank()) {
-            throw rejected("default_level 必须是非空字符串");
+        if (level != null && !level.isNull() && (!level.isTextual() || level.asText().isBlank())) {
+            throw rejected("default_level 必须是五档之一或 null");
         }
         boolean displayNamePresent = body.has("display_name");
         JsonNode displayName = body.get("display_name");
@@ -181,7 +181,7 @@ public class AdminModelController {
             throw rejected("display_name 必须是字符串");
         }
         return new ModelDefaultsRequest(
-                available.asBoolean(), level.asText(),
+                available.asBoolean(), level == null || level.isNull() ? null : level.asText(),
                 displayNamePresent ? displayName.asText() : null, displayNamePresent);
     }
 

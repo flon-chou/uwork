@@ -74,6 +74,7 @@ class ModelAdminIT extends ItBase {
     @Autowired OverlayRepository overlays;
     @Autowired AuditPort audit;
     @Autowired PlatformTransactionManager transactionManager;
+    @Autowired com.uwork.server.modelgateway.channel.service.ModelSyncSnapshotService syncSnapshotsService;
 
     private String operatorToken;
 
@@ -99,7 +100,8 @@ class ModelAdminIT extends ItBase {
         JsonNode pending = findModel(listModels(), "deepseek-chat");
         assertThat(pending.path("state").asText()).isEqualTo("pending_config");
         assertThat(pending.path("is_available").asBoolean()).isFalse();
-        assertThat(pending.path("default_level").asText()).isEqualTo("medium");
+        // 无覆盖层：有效默认档按快照支持档位推导（含 high → high）
+        assertThat(pending.path("default_level").asText()).isEqualTo("high");
         assertThat(pending.has("context_size")).isFalse();
         assertThat(pending.has("supported_levels")).isFalse();
         assertThat(pending.has("default_window_tokens")).isFalse();
@@ -145,11 +147,11 @@ class ModelAdminIT extends ItBase {
         overlays.updateDefaults("deepseek-chat", true, "high");
         overlays.updateDisplayName("deepseek-chat", "运营显示名");
 
-        overlays.updateDefaults("deepseek-chat", false, "off");
+        overlays.updateDefaults("deepseek-chat", false, "low");
 
         OverlayDO actual = overlays.find("deepseek-chat").orElseThrow();
         assertThat(actual.isAvailable()).isFalse();
-        assertThat(actual.defaultLevel()).isEqualTo("off");
+        assertThat(actual.defaultLevel()).isEqualTo("low");
         assertThat(actual.displayName()).isEqualTo("运营显示名");
         assertThat(actual.updatedAt()).isNotNull();
     }
@@ -162,9 +164,10 @@ class ModelAdminIT extends ItBase {
     @Test
     void concurrentExplicitAndOmittedPublishesKeepExplicitDisplayName() throws Exception {
         TransactionTemplate transactions = new TransactionTemplate(transactionManager);
-        OverlayAdminService explicitService = new OverlayAdminService(overlays, audit);
+        OverlayAdminService explicitService = new OverlayAdminService(overlays, audit, syncSnapshotsService);
         for (int round = 1; round <= 3; round++) {
             String modelId = "deepseek-chat-explicit-" + round;
+            seedThinkingLevels(modelId);
             overlays.ensureRowForUpdate(modelId);
             overlays.updateDefaults(modelId, true, "high");
             overlays.updateDisplayName(modelId, "旧显示名");
@@ -179,11 +182,11 @@ class ModelAdminIT extends ItBase {
                     super.ensureRowForUpdate(modelId);
                 }
             };
-            OverlayAdminService omittedService = new OverlayAdminService(observed, audit);
+            OverlayAdminService omittedService = new OverlayAdminService(observed, audit, syncSnapshotsService);
             ExecutorService executor = Executors.newSingleThreadExecutor();
             try {
                 Future<OverlayDO> omitted = executor.submit(() -> transactions.execute(
-                        status -> omittedService.publish(modelId, false, "off", null, false)));
+                        status -> omittedService.publish(modelId, false, "low", null, false)));
                 await(omittedRead, "等待缺省发布到达持锁读");
 
                 OverlayDO explicit = transactions.execute(status -> explicitService.publish(
@@ -195,7 +198,7 @@ class ModelAdminIT extends ItBase {
                 assertThat(returned.displayName()).as("第 %d 轮缺省发布返回值", round)
                         .isEqualTo("显式显示名");
                 assertThat(returned.isAvailable()).isFalse();
-                assertThat(returned.defaultLevel()).isEqualTo("off");
+                assertThat(returned.defaultLevel()).isEqualTo("low");
                 assertThat(overlays.find(modelId).orElseThrow().displayName())
                         .isEqualTo("显式显示名");
 
@@ -214,7 +217,7 @@ class ModelAdminIT extends ItBase {
                 assertThat(omittedAudit.path("before").path("display_name").asText())
                         .isEqualTo("显式显示名");
                 assertThat(omittedAudit.path("after").path("is_available").asBoolean()).isFalse();
-                assertThat(omittedAudit.path("after").path("default_level").asText()).isEqualTo("off");
+                assertThat(omittedAudit.path("after").path("default_level").asText()).isEqualTo("low");
                 assertThat(omittedAudit.path("after").path("display_name").asText())
                         .isEqualTo("显式显示名");
             } finally {
@@ -280,7 +283,7 @@ class ModelAdminIT extends ItBase {
         assertThat(audits).hasSize(3);
         JsonNode first = metadata(audits.get(0));
         assertThat(first.path("before").path("is_available").asBoolean()).isFalse();
-        assertThat(first.path("before").path("default_level").asText()).isEqualTo("medium");
+        assertThat(first.path("before").path("default_level").isNull()).isTrue();
         assertThat(first.path("before").has("display_name")).isTrue();
         assertThat(first.path("before").path("display_name").isNull()).isTrue();
         assertThat(first.path("after").path("display_name").asText()).isEqualTo("运营显示名");
@@ -385,7 +388,7 @@ class ModelAdminIT extends ItBase {
         mvc.perform(putDefaults("custom-model")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"is_available\":false,\"default_level\":\"off\"}"))
+                        .content("{\"is_available\":false,\"default_level\":\"low\"}"))
                 .andExpect(status().isOk());
         assertThat(findModel(listModels(), "custom-model").path("state").asText())
                 .isEqualTo("disabled");
@@ -511,9 +514,10 @@ class ModelAdminIT extends ItBase {
         for (int round = 1; round <= 3; round++) {
             String modelId = "deepseek-chat-concurrent-"
                     + (existingRow ? "existing-" : "missing-") + round;
+            seedThinkingLevels(modelId);
             if (existingRow) {
                 overlays.ensureRowForUpdate(modelId);
-                overlays.updateDefaults(modelId, false, "off");
+                overlays.updateDefaults(modelId, false, "low");
                 overlays.updateDisplayName(modelId, "已有显示名");
             }
             CountDownLatch ready = new CountDownLatch(2);
@@ -528,7 +532,7 @@ class ModelAdminIT extends ItBase {
                     super.ensureRowForUpdate(modelId);
                 }
             };
-            OverlayAdminService directService = new OverlayAdminService(observed, audit);
+            OverlayAdminService directService = new OverlayAdminService(observed, audit, syncSnapshotsService);
             ExecutorService executor = Executors.newFixedThreadPool(2);
             try {
                 Future<OverlayDO> first = executor.submit(() -> {
@@ -644,7 +648,17 @@ class ModelAdminIT extends ItBase {
     }
 
     /** 直插库夹具（model_id 沿用给定字面量）；渠道与供应商一对一，同一供应商的模型追加进同一份目录。 */
+    private void seedThinkingLevels(String modelId) {
+        // 目录档位：支持五档（快照预置）；默认档不设，按回落规则推导（含 high → high）
+        jdbc.update("INSERT INTO business_model_sync_snapshot (model_id,upstream_model_id,thinking_levels,"
+                + "request_modality,response_modality,features,prices_raw,synced_at)"
+                + " VALUES (?,?,?,'[]','[]','[]','[]',CURRENT_TIMESTAMP(6))"
+                + " ON DUPLICATE KEY UPDATE thinking_levels=VALUES(thinking_levels)",
+                modelId, modelId, "[\"low\",\"medium\",\"high\",\"xhigh\",\"max\"]");
+    }
+
     private void createChannelWithModel(String provider, String modelId) {
+        seedThinkingLevels(modelId);
         String entry = "{\"model_id\":\"" + modelId + "\",\"upstream_model_id\":\"" + modelId + "\"}";
         int appended = jdbc.update(
                 "UPDATE business_model_channel SET model_catalog = JSON_ARRAY_APPEND(model_catalog, '$',"

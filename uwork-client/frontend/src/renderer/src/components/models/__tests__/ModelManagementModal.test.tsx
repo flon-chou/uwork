@@ -16,7 +16,6 @@ const platformModel = (id: string, patch: Partial<ModelRow> = {}): ModelRow => (
   output_size: 10000,
   supports_thinking: true,
   thinking_forced: false,
-  budget_only: false,
   is_available: true,
   unavailable_reason: null,
   display_group: "默认",
@@ -26,7 +25,6 @@ const platformModel = (id: string, patch: Partial<ModelRow> = {}): ModelRow => (
   level_map: {off: {}, low: {}, medium: {}, high: {}, max: {}},
   price: null,
   slider_bounds: [30000, 90000],
-  level_labels: {},
   has_official_card: true,
   ...patch,
 });
@@ -100,6 +98,20 @@ describe("ModelManagementModal", () => {
     expect(screen.getByText("不支持思考")).toBeInTheDocument();
     expect(screen.getByLabelText("thinking-unknown")).toBeDisabled();
     expect(screen.getByLabelText("thinking-plain")).toBeDisabled();
+  });
+
+  it("五档下拉按模型支持档位展示并区分无档位信息", async () => {
+    stubBridge({models: [
+      platformModel("five", {thinking_levels: ["low", "medium", "high", "xhigh", "max"], default_level: "xhigh"}),
+      platformModel("none", {thinking_levels: [], level_map: {}, default_level: "medium"}),
+    ]});
+    renderModal();
+    expect(await screen.findByText("无思考档位")).toBeInTheDocument();
+    expect(screen.queryByLabelText("level-none")).toBeNull();
+    expect(screen.getByText("默认 极高")).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText("level-five"));
+    await waitFor(() => expect(screen.getAllByText("极高").length).toBeGreaterThan(0));
+    expect(screen.getAllByText("最大").length).toBeGreaterThan(0);
   });
 
   it("有思考能力但档位为空时仍可切换并保存且不发送档位", async () => {

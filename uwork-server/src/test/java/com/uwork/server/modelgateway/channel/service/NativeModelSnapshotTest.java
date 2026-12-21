@@ -114,6 +114,49 @@ class NativeModelSnapshotTest {
     }
 
     @Test
+    void deepseekEffortFieldsBecomeSupportedLevelsAndDefaultWithFallback() throws Exception {
+        var parsed = NativeModelCatalogService.parse(json, "deepseek", json.readTree("""
+                {"id":"d","effort":{"supported_levels":["low","high","max","minimal"],"default_level":"high"}}
+                """));
+        assertThat(parsed.path("thinking_levels").toString()).isEqualTo("[\"low\",\"high\",\"max\"]");
+        assertThat(parsed.path("default_level").asText()).isEqualTo("high");
+
+        // 上游未给默认档且支持档位无 high：取比 high 强的最近一档
+        var fallback = NativeModelCatalogService.parse(json, "deepseek", json.readTree("""
+                {"id":"d","effort":{"supported_levels":["low","max"]}}
+                """));
+        assertThat(fallback.path("default_level").asText()).isEqualTo("max");
+        // 上游默认档不在交集：按未给默认档处理（仅 high/low/medium：最强 medium）
+        var outside = NativeModelCatalogService.parse(json, "deepseek", json.readTree("""
+                {"id":"d","effort":{"supported_levels":["low","medium"],"default_level":"xhigh"}}
+                """));
+        assertThat(outside.path("default_level").asText()).isEqualTo("medium");
+        // 无 effort 字段：未知（null），不按供应商猜
+        var unknown = NativeModelCatalogService.parse(json, "deepseek", json.readTree("{\"id\":\"d\"}"));
+        assertThat(unknown.path("thinking_levels").isNull()).isTrue();
+        assertThat(unknown.path("default_level").isNull()).isTrue();
+    }
+
+    @Test
+    void docPresetsApplyOnNativeParseWhileCompatibleEndpointKeepsLevelsUnknown() throws Exception {
+        var qwen = NativeModelCatalogService.parse(json, "dashscope", json.readTree("""
+                {"model":"qwen3.8-flash","capabilities":["TG","Reasoning"]}
+                """));
+        assertThat(qwen.path("thinking_levels").toString()).isEqualTo("[\"low\",\"medium\",\"xhigh\"]");
+        assertThat(qwen.path("default_level").asText()).isEqualTo("xhigh");
+        var deepseekSnapshot = NativeModelCatalogService.parse(json, "dashscope", json.readTree("""
+                {"model":"deepseek-v4.1-flash-1017","capabilities":["TG","Reasoning"]}
+                """));
+        assertThat(deepseekSnapshot.path("thinking_levels").toString()).isEqualTo("[\"high\",\"max\"]");
+        assertThat(deepseekSnapshot.path("default_level").asText()).isEqualTo("high");
+        // 兼容端点（含自定义地址）只取 ID：即使模型 ID 属文档预置族也不套用预置，档位保持未知 null
+        var compatible = NativeModelCatalogService.compatible(
+                json, json.readTree("{\"id\":\"deepseek-v4.1-flash-1017\"}"));
+        assertThat(compatible.path("thinking_levels").isNull()).isTrue();
+        assertThat(compatible.path("default_level").isNull()).isTrue();
+    }
+
+    @Test
     void nativeErrorDoesNotFallBackToCompatibilityOrEmptyResults() throws Exception {
         SafeUpstreamHttp http = mock(SafeUpstreamHttp.class);
         SafeUpstreamHttp.Handle rejected = response(403, "{}");

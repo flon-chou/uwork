@@ -28,6 +28,11 @@ from agentscope.event import CustomEvent
 from agentscope.middleware import MiddlewareBase
 from pydantic import BaseModel
 
+from uwork_kernel.model.level_params import LEVELS as LEVELS
+from uwork_kernel.model.level_params import PLATFORM_LEVELS as PLATFORM_LEVELS
+from uwork_kernel.model.level_params import apply_extra_body as apply_extra_body
+from uwork_kernel.model.level_params import degrade_level, literal_values
+from uwork_kernel.model.level_params import level_map_for_runtime as level_map_for_runtime
 from uwork_kernel.model.window import (
     DEFAULT_WINDOW_TOKENS as DEFAULT_WINDOW_TOKENS,
 )
@@ -54,7 +59,9 @@ __all__ = [
     "CONTEXT_COMPRESSION_FAILED",
     "CLEAR",
     "LEVELS",
+    "PLATFORM_LEVELS",
     "LEVEL_PARAM_DEFAULT",
+    "level_map_for_runtime",
     "PREFERENCE_TTL_SECONDS",
     "PendingWrite",
     "PreferenceStore",
@@ -148,8 +155,6 @@ def clamp_window_preference(
 # 五档 → 官方参数字段（§9.9 默认映射，数据非分支）
 # ---------------------------------------------------------------------------
 
-LEVELS = ("off", "low", "medium", "high", "max")
-
 LEVEL_PARAM_DEFAULT: dict[str, dict[str, Any]] = {
     "off": {
         "reasoning_effort": "none",
@@ -174,10 +179,15 @@ LEVEL_PARAM_DEFAULT: dict[str, dict[str, Any]] = {
         "thinking_budget": 16384,
         "thinking_mode": "adaptive",
     },
-    "max": {
+    "xhigh": {
         "reasoning_effort": "xhigh",
         "thinking_enable": True,
-        "thinking_budget": 32768,
+        "thinking_mode": "adaptive",
+    },
+    "max": {
+        # 五档即档位名；OpenAI 兼容参数类的 Literal 不含 max，经公开 extra_body 顶层携带
+        "reasoning_effort": "max",
+        "thinking_enable": True,
         "thinking_mode": "adaptive",
     },
 }
@@ -187,20 +197,29 @@ def translate_preference(
     pref: RoundPreference,
     level_map: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """把四控件偏好翻译成官方参数字段更新集（§9.9；level_map 覆盖默认表）。
+    """把四控件偏好翻译成官方参数字段更新集（§9.9；level_map 为支持档位表，None/空＝无档位信息）。
 
     仅产出候选字段；不在目标参数类上的字段由 ``merge_parameters`` 丢弃。
+    已保存但不在支持档位内的强度降级到可用档位（不抛错、不发不支持档位）；
+    无档位信息时只拨思考开关；「开关开＋强度空」同样降级或只拨开关，不抛错。
     """
     updates: dict[str, Any] = {}
-    table = level_map or LEVEL_PARAM_DEFAULT
-    if pref.level is not None:
-        if pref.level not in table:
-            raise ValueError(f"未知思考档位：{pref.level}（合法档位 {LEVELS}）")
-        updates.update(table[pref.level])
-    elif pref.thinking is not None:
-        # 只拨开关不动档位：沿用该开关语义（开＝adaptive 档字段不强制、关＝off 行）
-        updates.update(table["off"] if not pref.thinking else {})
-        if pref.thinking:
+    table = level_map or {}
+    degraded = degrade_level(table)
+    if pref.thinking is False or pref.level == "off":
+        # 思考关闭由开关承担：off 是通用语义，不依赖模型是否设有档位
+        updates.update(LEVEL_PARAM_DEFAULT["off"])
+    elif pref.level is not None:
+        if pref.level in table:
+            updates.update(table[pref.level])
+        elif degraded is not None:
+            updates.update(table[degraded])
+        else:
+            updates["thinking_enable"] = True
+    elif pref.thinking is True:
+        if degraded is not None:
+            updates.update(table[degraded])
+        else:
             updates["thinking_enable"] = True
     if pref.display is not None:
         # §9.6：Anthropic 新模型开显示必须显式设摘要档，关显示=省略
@@ -213,6 +232,9 @@ def merge_parameters(parameters: BaseModel, updates: dict[str, Any]) -> BaseMode
 
     参数类没有的字段丢弃（能力差异由卡隐藏控件，不靠请求携带，§9.5）；
     ``CLEAR`` 表示从当前值中移除该字段（回到未配置＝不下发，2.0.12 语义）。
+    ``reasoning_effort`` 超出字段 Literal（如 OpenAI 兼容参数类不含 ``max``）
+    时不写入参数类，由 ``apply_extra_body`` 经官方公开 ``extra_body`` 顶层携带；
+    走 ``reasoning_effort`` 后不再同时带 ``thinking_budget``（百炼 qwen3.8 互斥）。
     """
     fields = type(parameters).model_fields
     data: dict[str, Any] = parameters.model_dump()
@@ -221,8 +243,16 @@ def merge_parameters(parameters: BaseModel, updates: dict[str, Any]) -> BaseMode
             continue
         if isinstance(value, _Clear):
             data.pop(key, None)
+        elif key == "reasoning_effort" and isinstance(value, str):
+            allowed = literal_values(fields[key])
+            if allowed and value not in allowed:
+                data.pop("reasoning_effort", None)
+            else:
+                data[key] = value
         else:
             data[key] = value
+    if "reasoning_effort" in fields and isinstance(updates.get("reasoning_effort"), str):
+        data.pop("thinking_budget", None)
     return type(parameters).model_validate(data)
 
 
@@ -263,6 +293,7 @@ class PreferenceMiddleware(MiddlewareBase):
         if pref is not None:
             updates = translate_preference(pref, self._level_map_of(key))
             agent.model.parameters = merge_parameters(agent.model.parameters, updates)
+            apply_extra_body(agent.model, updates)
             if pref.window_tokens is not None:
                 clamp = clamp_window(pref.window_tokens, agent.model.context_size)
                 agent.context_config = ContextConfig(

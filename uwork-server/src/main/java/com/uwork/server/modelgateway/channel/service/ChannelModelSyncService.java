@@ -350,7 +350,7 @@ public class ChannelModelSyncService {
             String channelId, String modelId, String upstreamModelId, List<String> capabilities, JsonNode windows) {
         requireModelId(modelId);
         if (upstreamModelId == null && capabilities == null && windows.isEmpty()) {
-            throw new IllegalArgumentException("至少提供 upstream_model_id 或 capabilities");
+            throw new IllegalArgumentException("至少提供 upstream_model_id、capabilities 或快照覆盖字段");
         }
         String nextUpstream = upstreamModelId == null ? null : requireUpstreamModelId(upstreamModelId);
         ChannelDO channel = admin.findForUpdate(channelId);
@@ -382,7 +382,7 @@ public class ChannelModelSyncService {
                         "after_upstream_model_id", replacement.upstreamModelId(),
                         "before_capabilities", before.capabilities(),
                         "after_capabilities", replacement.capabilities(),
-                        "window_fields", windows.propertyNames()));
+                        "snapshot_override_fields", windows.propertyNames()));
     }
 
     /** 移除平台模型映射；空目录明确不再参与路由，审计只记录模型标识与数量，不记录密钥。 */

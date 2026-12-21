@@ -16,11 +16,13 @@ import tools.jackson.databind.node.ObjectNode;
 @Repository
 public class ModelSyncRepository {
     private static final String COLUMNS = "model_id,upstream_model_id,name,description,provider,inference_provider,"
-            + "capabilities_raw,capabilities_norm,operator_overrides,context_window,max_input_tokens,max_output_tokens,"
+            + "capabilities_raw,capabilities_norm,thinking_levels,default_level,operator_overrides,"
+            + "context_window,max_input_tokens,max_output_tokens,"
             + "max_reasoning_tokens,reasoning_max_input_tokens,reasoning_max_output_tokens,request_modality,response_modality,"
             + "features,published_time,equivalent_snapshot,offline_info,prices_raw,synced_at";
     private static final List<String> FIELDS = Arrays.asList(COLUMNS.split(","));
-    private static final Set<String> JSON_FIELDS = Set.of("capabilities_raw", "capabilities_norm", "operator_overrides",
+    private static final Set<String> JSON_FIELDS = Set.of("capabilities_raw", "capabilities_norm", "thinking_levels",
+            "operator_overrides",
             "request_modality", "response_modality", "features", "equivalent_snapshot", "offline_info", "prices_raw");
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;

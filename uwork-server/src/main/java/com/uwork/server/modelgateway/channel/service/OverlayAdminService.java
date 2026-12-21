@@ -17,14 +17,16 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class OverlayAdminService {
 
-    private static final Set<String> LEVELS = Set.of("off", "low", "medium", "high", "max");
+    private static final Set<String> LEVELS = Set.of("low", "medium", "high", "xhigh", "max");
 
     private final OverlayRepository overlays;
     private final AuditPort audit;
+    private final ModelSyncSnapshotService snapshots;
 
-    public OverlayAdminService(OverlayRepository overlays, AuditPort audit) {
+    public OverlayAdminService(OverlayRepository overlays, AuditPort audit, ModelSyncSnapshotService snapshots) {
         this.overlays = overlays;
         this.audit = audit;
+        this.snapshots = snapshots;
     }
 
     /** 先原子建行/取排他锁，再持锁读真实 before、写业务值，最后重读实际行。 */
@@ -41,8 +43,15 @@ public class OverlayAdminService {
         if (isAvailable == null) {
             throw rejected("is_available 必须是布尔值");
         }
-        if (defaultLevel == null || !LEVELS.contains(defaultLevel)) {
-            throw rejected("default_level 仅允许 off/low/medium/high/max");
+        if (defaultLevel != null && !LEVELS.contains(defaultLevel)) {
+            throw rejected("default_level 仅允许 low/medium/high/xhigh/max 或 null");
+        }
+        if (defaultLevel != null) {
+            // 服务层统一校验：非空默认档必须属于模型有效支持档位（直调服务与控制器同一口径）
+            java.util.List<String> supported = snapshots.supportedLevels(modelId);
+            if (supported == null || !supported.contains(defaultLevel)) {
+                throw rejected("default_level 必须属于模型支持档位：" + (supported == null ? "未知" : supported));
+            }
         }
         overlays.ensureRowForUpdate(modelId);
         OverlayDO beforeRow = overlays.findForUpdate(modelId)

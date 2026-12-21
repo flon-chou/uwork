@@ -2,8 +2,9 @@ import { LockOutlined } from "@ant-design/icons";
 import { Select, Slider, Space, Switch, Tag, Tooltip, Typography } from "antd";
 import type { ModelRow, OverrideEntry } from "../../api";
 
-const LEVELS = ["off", "low", "medium", "high", "max"] as const;
-const LEVEL_LABELS: Record<string, string> = { off: "关", low: "低", medium: "中", high: "高", max: "最高" };
+const LEVELS = ["off", "low", "medium", "high", "xhigh", "max"] as const;
+const PLATFORM_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+const LEVEL_LABELS: Record<string, string> = { off: "关", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最大" };
 const kfmt = (tokens: number) => tokens >= 1000 ? `${Math.round(tokens / 1000)}K` : String(tokens);
 
 export interface CellProps {
@@ -22,11 +23,18 @@ export function ThinkingCell({ row, value, onChange }: CellProps) {
           checked={value.thinking ?? false}
           disabled={!row.is_available || !row.supports_thinking || row.thinking_forced}
           data-testid={`switch-${row.model_id}`}
-          onChange={(checked) => onChange({
-            thinking: checked,
-            level: row.source === "custom" || Object.keys(row.level_map).length > 0
-              ? checked ? value.level ?? "medium" : "off" : undefined,
-          })}
+          onChange={(checked) => {
+            const hasLevels = row.source === "custom" || Object.keys(row.level_map).length > 0;
+            const fallback = value.level && value.level !== "off"
+              ? value.level
+              : row.default_level && row.default_level !== "off"
+                ? row.default_level
+                : (row.thinking_levels?.[0] ?? "medium");
+            onChange({
+              thinking: checked,
+              level: hasLevels ? checked ? fallback : "off" : undefined,
+            });
+          }}
         />
         {row.thinking_forced && <LockOutlined data-testid={`lock-${row.model_id}`} title="该模型强制思考" />}
       </span>
@@ -35,11 +43,21 @@ export function ThinkingCell({ row, value, onChange }: CellProps) {
 }
 
 export function LevelCell({ row, value, onChange }: CellProps) {
+  // 「上游未提供（能力未知/档位未提供）」与「明确不支持深度思考」区分展示；无档位信息不设档位控件
   if (row.supports_thinking == null) return <Tag>能力未知</Tag>;
   if (!row.supports_thinking) return <Tag>不支持思考</Tag>;
   if (!value.thinking) return <Tag>已关闭</Tag>;
-  if (row.source !== "custom" && Object.keys(row.level_map).length === 0) return <Tag>档位未提供</Tag>;
-  const labels = row.budget_only && Object.keys(row.level_labels).length > 0 ? row.level_labels : LEVEL_LABELS;
+  const platform = row.source !== "custom";
+  if (platform && Object.keys(row.level_map).length === 0) {
+    return <Tag>{Array.isArray(row.thinking_levels) && row.thinking_levels.length === 0 ? "无思考档位" : "档位未提供"}</Tag>;
+  }
+  const labels = LEVEL_LABELS;
+  const options: string[] = platform && Array.isArray(row.thinking_levels) && row.thinking_levels.length > 0
+    ? row.thinking_levels
+    : [...PLATFORM_LEVELS];
+  const defaultLabel = row.default_level
+    ? labels[row.default_level] ?? row.default_level
+    : "无";
   return (
     <Space orientation="vertical" size={0}>
       <Select
@@ -47,13 +65,13 @@ export function LevelCell({ row, value, onChange }: CellProps) {
         size="small"
         value={value.level}
         disabled={!row.is_available}
-        options={LEVELS.filter((level) => !(row.thinking_forced && level === "off")).map((level) => ({
+        options={options.map((level) => ({
           value: level,
           label: labels[level] ?? level,
         }))}
         onChange={(level) => onChange({ level })}
       />
-      <Typography.Text type="secondary">默认 {labels[row.default_level] ?? row.default_level}</Typography.Text>
+      <Typography.Text type="secondary">默认 {defaultLabel}</Typography.Text>
     </Space>
   );
 }

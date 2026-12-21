@@ -25,6 +25,9 @@ dev 库 uwork：普通 reset 一律拒绝；仅专用商业化域重置可显式
     make cloud-commercial-reset CLOUD_DB=uwork
 商业化域重置还须由调用者设置 UWORK_COMMERCIAL_RESET_CONFIRM=<库名>，例如
   UWORK_COMMERCIAL_RESET_CONFIRM=uwork_e2e_commercial_reset make cloud-commercial-reset CLOUD_DB=uwork_e2e_commercial_reset
+V22（遗留默认思考档改写为 NULL，破坏性数据操作）默认拒绝：schema / commercial-reset 遇遗留值且未授权时
+在任何数据改写前失败；显式授权须另设 UWORK_MODEL_LEVEL_RESET_CONFIRM=<库名>。前次因 V22 守卫失败留下
+失败迁移记录时，重试需加 UWORK_FLYWAY_REPAIR=1 先 repair 再 migrate（reset 为空库重建，无需授权与 repair）。
 EOF
 }
 
@@ -52,10 +55,29 @@ elif action == "commercial-reset":
         raise ValueError(
             f"商业化域重置须显式确认：UWORK_COMMERCIAL_RESET_CONFIRM={name}"
         )
-    cloud_stack.run_schema(name, commercial_reset_authorized=True, repair_failed=True)
+    cloud_stack.run_schema(
+        name,
+        commercial_reset_authorized=True,
+        repair_failed=True,
+        model_level_reset_authorized=os.environ.get("UWORK_MODEL_LEVEL_RESET_CONFIRM") == name,
+    )
     print(f"已显式重置商业化域并重放 Flyway 迁移链：{name}")
 else:
-    cloud_stack.run_schema(name)
+    try:
+        cloud_stack.run_schema(
+            name,
+            repair_failed=os.environ.get("UWORK_FLYWAY_REPAIR") == "1",
+            model_level_reset_authorized=os.environ.get("UWORK_MODEL_LEVEL_RESET_CONFIRM") == name,
+        )
+    except RuntimeError as exc:
+        print(
+            "提示：若 V22 因升级前遗留默认思考档被守卫拒绝，须另行设置 "
+            "UWORK_MODEL_LEVEL_RESET_CONFIRM=<库名> 显式授权；若前次失败留下失败迁移记录，"
+            "重试时同时设置 UWORK_FLYWAY_REPAIR=1 先 repair。原始错误：",
+            file=sys.stderr,
+        )
+        print(exc, file=sys.stderr)
+        raise SystemExit(1)
     print(f"已对 {name} 重放 Flyway 迁移链")
 PYEOF
     ;;

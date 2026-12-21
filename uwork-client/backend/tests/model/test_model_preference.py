@@ -13,15 +13,19 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
+from types import SimpleNamespace as _Model
 
 import pytest
 from agentscope.agent import Agent, ContextConfig
 from agentscope.event import CustomEvent
-from agentscope.model import DashScopeChatModel, OpenAIChatModel
+from agentscope.model import AnthropicChatModel, DashScopeChatModel, OpenAIChatModel
 
 from uwork_kernel.assembly.app import build_app
+from uwork_kernel.model.level_params import apply_extra_body, level_map_for_runtime
 from uwork_kernel.model.preference import (
     CONTEXT_COMPRESSION_FAILED,
+    LEVEL_PARAM_DEFAULT,
+    PLATFORM_LEVELS,
     PreferenceMiddleware,
     RoundPreference,
     clamp_window,
@@ -176,7 +180,8 @@ def test_translate_off_clears_anthropic_mode_and_disables():
 
 def test_translate_budget_level_and_display():
     updates = translate_preference(
-        RoundPreference(level="high", display=True, window_tokens=None)
+        RoundPreference(level="high", display=True, window_tokens=None),
+        LEVEL_PARAM_DEFAULT,
     )
     assert updates["thinking_budget"] == 16384
     assert updates["thinking_display"] == "summarized"
@@ -202,7 +207,7 @@ def _run_reply(middleware, agent, handler):
 
 def test_next_round_applies_preference_within_one_round():
     store_pref = RoundPreference(level="medium", window_tokens=500_000)
-    mw = PreferenceMiddleware(lambda _m, _c: store_pref)
+    mw = PreferenceMiddleware(lambda _m, _c: store_pref, lambda _m: LEVEL_PARAM_DEFAULT)
     model = _StubModel()
     agent = _fake_agent(model)
     _run_reply(mw, agent, _events("first"))
@@ -216,7 +221,7 @@ def test_next_round_applies_preference_within_one_round():
 def test_inflight_reply_not_interrupted_and_params_frozen():
     """在途回复期间偏好变更：本轮参数字段不变（快照语义）。"""
     prefs = [RoundPreference(level="low", window_tokens=400_000)]
-    mw = PreferenceMiddleware(lambda _m, _c: prefs[0])
+    mw = PreferenceMiddleware(lambda _m, _c: prefs[0], lambda _m: LEVEL_PARAM_DEFAULT)
 
     async def handler(**_kwargs):
         seen = []
@@ -320,7 +325,7 @@ def test_factory_wires_store_preference(tmp_path, monkeypatch):
         3,
         {"defaults": {"thinking": True, "level": "high", "window_tokens": 700_000}},
     )
-    factory = build_preference_middleware_factory(store)
+    factory = build_preference_middleware_factory(store, lambda _m: LEVEL_PARAM_DEFAULT)
     middlewares = asyncio.run(factory(ACCOUNT, "agent-1", "session-1"))
     assert len(middlewares) == 1 and isinstance(middlewares[0], PreferenceMiddleware)
     agent = _fake_agent()
@@ -472,3 +477,151 @@ def test_sixty_second_cache(store: PreferenceStore):
     assert store.current_preference("any").level == "low"
     tick[0] = 61.0  # 过期
     assert store.current_preference("any").level == "max"
+
+
+# ---------------------------------------------------------------------------
+# 阶段 4：平台五档、合规通道与互斥（§9.9）
+# ---------------------------------------------------------------------------
+
+
+FIVE = ["low", "medium", "high", "xhigh", "max"]
+
+
+def test_platform_five_levels_and_default_table_names():
+    assert PLATFORM_LEVELS == ("low", "medium", "high", "xhigh", "max")
+    for level in FIVE:
+        assert LEVEL_PARAM_DEFAULT[level]["reasoning_effort"] == level
+    # max 不再附带 thinking_budget
+    assert "thinking_budget" not in LEVEL_PARAM_DEFAULT["max"]
+    assert LEVEL_PARAM_DEFAULT["off"]["thinking_enable"] is False
+
+
+def test_max_goes_through_public_extra_body_for_openai_runtime():
+    level_map = level_map_for_runtime(OpenAIChatModel.Parameters, FIVE)
+    model = _Model(parameters=OpenAIChatModel.Parameters(), extra_body=None)
+    updates = translate_preference(RoundPreference(level="max"), level_map)
+    model.parameters = merge_parameters(model.parameters, updates)
+    apply_extra_body(model, updates)
+    # 参数类 reasoning_effort Literal 不含 max：不写入参数类，经公开 extra_body 顶层携带
+    assert model.parameters.reasoning_effort is None
+    assert model.parameters.thinking_enable is True
+    assert model.extra_body == {"reasoning_effort": "max"}
+
+    updates = translate_preference(RoundPreference(level="high"), level_map)
+    model.parameters = merge_parameters(model.parameters, updates)
+    apply_extra_body(model, updates)
+    assert model.parameters.reasoning_effort == "high"
+    assert model.extra_body is None
+
+
+def test_anthropic_runtime_uses_reasoning_effort_field_including_max():
+    level_map = level_map_for_runtime(AnthropicChatModel.Parameters, FIVE)
+    updates = translate_preference(RoundPreference(level="max"), level_map)
+    params = merge_parameters(AnthropicChatModel.Parameters(), updates)
+    assert params.reasoning_effort == "max"
+    assert params.thinking_enable is True
+    assert params.thinking_mode == "adaptive"
+    model = _Model(parameters=params, extra_body=None)
+    apply_extra_body(model, updates)
+    # AnthropicChatModel.Parameters 接受 max（发为 output_config.effort），不需要 extra_body
+    assert model.extra_body is None
+
+
+def test_reasoning_effort_never_sent_with_thinking_budget():
+    for cls in (OpenAIChatModel.Parameters, AnthropicChatModel.Parameters):
+        level_map = level_map_for_runtime(cls, FIVE)
+        for level in ("high", "xhigh", "max"):
+            updates = translate_preference(RoundPreference(level=level), level_map)
+            params = merge_parameters(cls(), updates)
+            expected = None if (cls is OpenAIChatModel.Parameters and level == "max") else level
+            assert params.reasoning_effort == expected
+            assert getattr(params, "thinking_budget", None) is None
+
+
+def test_unconfigured_preference_sends_no_thinking_fields():
+    updates = translate_preference(RoundPreference())
+    assert updates == {}
+    params = merge_parameters(OpenAIChatModel.Parameters(), updates)
+    assert params.thinking_enable is None and params.reasoning_effort is None
+    model = _Model(parameters=params, extra_body=None)
+    apply_extra_body(model, updates)
+    assert model.extra_body is None
+
+
+def test_thinking_on_without_level_degrades_or_only_toggles():
+    # 有档位模型：开关开＋强度空或已保存强度不在支持档位内 → 降级到支持档位，不抛错、不发不支持档位
+    level_map = level_map_for_runtime(OpenAIChatModel.Parameters, ["low", "max"])
+    updates = translate_preference(RoundPreference(thinking=True), level_map)
+    assert updates["reasoning_effort"] == "max"
+    saved = RoundPreference(thinking=True, level="medium")
+    assert translate_preference(saved, level_map) == updates
+    # 无档位信息（provider 返回 None/{}）：只拨开关，不下发强度
+    for empty in (None, {}):
+        only_toggle = {"thinking_enable": True}
+        assert translate_preference(RoundPreference(thinking=True), empty) == only_toggle
+        assert translate_preference(RoundPreference(level="high"), empty) == only_toggle
+
+
+def test_middleware_level_map_provider_and_degrade_production_path():
+    # 生产路径：按模型返回档位表；支持 [low, high] 时已保存 max 降级为 high；extra_body 不残留
+    level_map = level_map_for_runtime(OpenAIChatModel.Parameters, ["low", "high"])
+    mw = PreferenceMiddleware(
+        lambda _m, _c: RoundPreference(thinking=True, level="max"), lambda _m: level_map
+    )
+    model = _Model(model="dashscope/m", context_size=100000,
+                   parameters=OpenAIChatModel.Parameters(), extra_body=None)
+    agent = _fake_agent(model)
+    _run_reply(mw, agent, _events("x"))
+    assert agent.model.parameters.reasoning_effort == "high"
+    assert agent.model.parameters.thinking_enable is True
+    assert agent.model.extra_body is None
+
+    # 无档位信息模型：思考开（无强度）只拨开关，不抛错
+    mw = PreferenceMiddleware(
+        lambda _m, _c: RoundPreference(thinking=True), lambda _m: None
+    )
+    model = _Model(model="dashscope/legacy", context_size=100000,
+                   parameters=OpenAIChatModel.Parameters(), extra_body=None)
+    agent = _fake_agent(model)
+    _run_reply(mw, agent, _events("x"))
+    assert agent.model.parameters.thinking_enable is True
+    assert agent.model.parameters.reasoning_effort is None
+    assert agent.model.extra_body is None
+
+
+def test_model_level_catalog_and_provider_resolve_production_paths():
+    from uwork_kernel.model.catalog import ModelLevelCatalog, level_map_provider
+    from uwork_kernel.model.level_params import byok_level_map
+
+    catalog = ModelLevelCatalog()
+    catalog.remember([
+        {"model_id": "dashscope/deepseek-v4.1", "thinking_levels": ["low", "high", "max"]},
+        {"model_id": "dashscope/legacy", "thinking_levels": None},
+    ])
+
+    class _Byok:
+        def __init__(self, enabled, supports_thinking, protocol):
+            self.enabled = enabled
+            self.supports_thinking = supports_thinking
+            self.protocol = protocol
+
+    rows = {"a": _Byok(True, True, "anthropic"), "b": _Byok(True, True, "openai"),
+            "c": _Byok(True, False, "openai"), "d": _Byok(False, True, "openai")}
+    resolve = level_map_provider(catalog, rows.get)
+
+    platform = resolve("dashscope/deepseek-v4.1")
+    assert list(platform) == ["off", "low", "high", "max"]
+    assert platform["max"]["reasoning_effort"] == "max"
+    assert resolve("dashscope/legacy") == {}
+    assert resolve("dashscope/unknown") == {}
+    anthropic_levels = resolve("byok:a")
+    assert anthropic_levels["high"]["thinking_mode"] == "adaptive"
+    merged = merge_parameters(AnthropicChatModel.Parameters(),
+                              translate_preference(RoundPreference(level="high"), anthropic_levels))
+    assert merged.reasoning_effort == "high" and merged.thinking_budget is None
+    merged = merge_parameters(OpenAIChatModel.Parameters(),
+                              translate_preference(RoundPreference(level="max"), resolve("byok:b")))
+    assert merged.reasoning_effort is None and not hasattr(merged, "thinking_budget")
+    assert resolve("byok:c") == {}
+    assert resolve("byok:d") == {}
+    assert byok_level_map(None, "openai") == {}

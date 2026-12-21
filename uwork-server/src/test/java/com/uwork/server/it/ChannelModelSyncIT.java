@@ -644,7 +644,9 @@ class ChannelModelSyncIT extends ItBase {
         assertThat(storedCatalog(channelId))
                 .isEqualTo(JSON.readTree("[" + stored(modelId, "upstream-renamed", "[\"text\",\"thinking\"]") + "]"));
 
-        // 新 ID 的默认设置接口同样按查询参数寻址
+        // 新 ID 的默认设置接口同样按查询参数寻址（先给快照支持档位，默认档须属支持档位）
+        jdbc.update("UPDATE business_model_sync_snapshot SET thinking_levels = ? WHERE model_id = ?",
+                "[\"low\",\"medium\",\"high\",\"xhigh\",\"max\"]", modelId);
         HttpResponse<String> defaults = http("PUT", "/api/v1/admin/models/defaults?model_id="
                 + URLEncoder.encode(modelId, StandardCharsets.UTF_8),
                 "{\"is_available\":true,\"default_level\":\"high\"}");

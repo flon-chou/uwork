@@ -35,8 +35,8 @@ case "${1:-}" in
 import os
 import sys
 
-sys.path.insert(0, "uwork-client/backend/tests")
-import cloud_stack
+sys.path.insert(0, "uwork-client/backend")
+from tests.support import cloud_stack
 
 action, name = sys.argv[1], sys.argv[2]
 if action == "ensure":
@@ -63,8 +63,8 @@ PYEOF
     exec $PY - <<'PYEOF'
 import sys
 
-sys.path.insert(0, "uwork-client/backend/tests")
-import cloud_stack
+sys.path.insert(0, "uwork-client/backend")
+from tests.support import cloud_stack
 
 with cloud_stack._connect() as conn:
     with conn.cursor() as cur:

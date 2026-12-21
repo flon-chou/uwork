@@ -19,6 +19,7 @@ from uwork_kernel.model.custom_store import (
     credential_type_of,
 )
 from uwork_kernel.model.gateway import GatewayChatModel, GatewayCredential, gateway_headers
+from uwork_kernel.model.level_params import PLATFORM_LEVELS, byok_level_map
 from uwork_kernel.model.preference import window_bounds
 from uwork_kernel.model.window import default_window_tokens as compute_default_window_tokens
 from uwork_kernel.platform import runtime_auth as auth
@@ -97,18 +98,18 @@ def custom_model_views() -> list[dict[str, Any]]:
                 "output_size": None,
                 "supports_thinking": row.supports_thinking,
                 "thinking_forced": False,
-                "budget_only": False,
                 "is_available": True,
                 "unavailable_reason": None,
                 "display_group": "自定义",
                 "sort_order": 0,
                 "default_level": "medium",
+                "thinking_levels": list(PLATFORM_LEVELS) if row.supports_thinking else None,
                 # 自定义模型默认窗口与平台同规则：小模型取最大安全窗口（§9.4）
                 "default_window_tokens": compute_default_window_tokens(row.context_size),
-                "level_map": {},
+                # 视图只暴露档位键（按协议实际运行参数类）；运行时参数表由装配方解析
+                "level_map": {lv: {} for lv in byok_level_map(row.supports_thinking, row.protocol)},
                 "price": None,
                 "slider_bounds": list(window_bounds(row.context_size)),
-                "level_labels": {},
                 "has_official_card": False,
                 "provider": row.provider,
                 "icon_url": None,

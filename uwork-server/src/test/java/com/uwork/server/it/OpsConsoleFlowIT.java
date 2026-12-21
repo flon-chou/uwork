@@ -37,7 +37,8 @@ import tools.jackson.databind.ObjectMapper;
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {
     "uwork.it.context=ops-console-acceptance-flow",
-    "spring.flyway.placeholders.commercial_reset_authorized=true"
+    "spring.flyway.placeholders.commercial_reset_authorized=true",
+    "spring.flyway.placeholders.model_level_reset_authorized=true"
 })
 class OpsConsoleFlowIT {
 

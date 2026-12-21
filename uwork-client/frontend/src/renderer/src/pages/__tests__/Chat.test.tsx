@@ -18,11 +18,11 @@ const model = (id: string, available = true) => ({
   model_id: id, model_class: "openai_chat", label: id,
   provider: "deepseek", icon_url: "https://cloud.test/model-icons/deepseek.svg", status: "active",
   context_size: 100000, output_size: 10000, supports_thinking: false,
-  thinking_forced: false, budget_only: false, is_available: available,
+  thinking_forced: false, is_available: available,
   unavailable_reason: available ? null : "模型下线", display_group: null,
   sort_order: 0, default_level: "off", default_window_tokens: 102400,
   level_map: {}, price: null,
-  slider_bounds: null, level_labels: {}, has_official_card: true,
+  slider_bounds: null, has_official_card: true,
 });
 
 interface ChatHarness {

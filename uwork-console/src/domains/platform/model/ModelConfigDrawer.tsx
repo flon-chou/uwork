@@ -59,7 +59,7 @@ export interface ModelConfigDrawerProps {
 
 interface DrawerValues extends UserPriceValues, AdvancedPriceValues, ProviderCostValues {
   is_available: boolean;
-  default_level: string;
+  default_level: string | null;
   display_name: string;
 }
 
@@ -91,7 +91,8 @@ const STATE_LABELS: Record<AdminModel['state'], string> = {
   ready: '可用',
 };
 
-const DEFAULT_LEVEL_OPTIONS = ['off', 'low', 'medium', 'high', 'max'].map(level => ({
+// 平台五档 low/medium/high/xhigh/max（§9.9）；思考关闭由开关承担，null 为不设默认档
+const DEFAULT_LEVEL_OPTIONS = ['low', 'medium', 'high', 'xhigh', 'max'].map(level => ({
   value: level,
   label: level,
 }));
@@ -126,6 +127,13 @@ export default function ModelConfigDrawer({
   if (!model) {
     return null;
   }
+  // 默认档下拉按该模型支持档位过滤；覆盖层已存值不在支持集内时给出提示与清除入口（服务端校验口径不变）
+  const supportedLevels = Array.isArray(model.thinking_levels) ? model.thinking_levels : [];
+  const defaultLevelOptions = DEFAULT_LEVEL_OPTIONS.filter(option => supportedLevels.includes(option.value));
+  const storedDefault = model.default_level_override ?? null;
+  const storedInvalid = storedDefault !== null
+    && (supportedLevels.length === 0 || !supportedLevels.includes(storedDefault));
+  const supportedText = supportedLevels.length > 0 ? supportedLevels.join('/') : '该模型暂无支持档位';
 
   const submit = async (rawValues: Partial<DrawerValues>) => {
     const values = {...initialValues(model), ...rawValues} as DrawerValues;
@@ -138,12 +146,14 @@ export default function ModelConfigDrawer({
     const displayChanged = nextDisplay !== (model.display_name ?? '');
     const defaults: ModelDefaultsRequest = {
       is_available: values.is_available,
-      default_level: values.default_level,
+      default_level: values.default_level ?? null,
       ...(displayChanged ? {display_name: nextDisplay} : {}),
     };
+    // 表单与比较均以覆盖层实际存储值为准（default_level_override），不把快照推导的生效值回写覆盖存储值
+    const storedDefault = model.default_level_override ?? null;
     const defaultsChanged =
       defaults.is_available !== model.is_available ||
-      defaults.default_level !== model.default_level ||
+      defaults.default_level !== storedDefault ||
       displayChanged;
     const userPriceChanged = hasUserPriceChanges(model, values);
     const minimumChanged = hasMinimumChargeChange(model, values);
@@ -307,11 +317,27 @@ export default function ModelConfigDrawer({
                 <Form.Item name="is_available" label="上架状态" valuePropName="checked">
                   <Switch />
                 </Form.Item>
-                <Form.Item
-                  name="default_level"
-                  label="默认思考档"
-                  rules={[{required: true, message: '请选择默认思考档'}]}>
-                  <Select placeholder="请选择思考档" options={DEFAULT_LEVEL_OPTIONS} />
+                <Form.Item name="default_level" label="默认思考档"
+                  extra={(
+                    <Flex vertical gap={2}>
+                      <Typography.Text type="secondary">
+                        {`当前生效：${model.default_level ?? '未设置（随快照推导或无档位）'}`}
+                      </Typography.Text>
+                      {storedInvalid && (
+                        <Typography.Text type="warning">
+                          {`已存默认档 ${storedDefault} 不属于模型支持档位（${supportedText}），保存会被拒绝，请清除或改选`}
+                        </Typography.Text>
+                      )}
+                      {storedInvalid && (
+                        <Button size="small" type="link" style={{padding: 0, width: 'fit-content'}}
+                          onClick={() => form.setFieldValue('default_level', null)}>
+                          清除默认档覆盖
+                        </Button>
+                      )}
+                    </Flex>
+                  )}>
+                  <Select placeholder={supportedLevels.length === 0 ? '该模型无支持档位' : '不设默认档（随快照推导）'}
+                    allowClear options={defaultLevelOptions} />
                 </Form.Item>
               </FormGrid>
             </Flex>
@@ -372,7 +398,7 @@ function autoDisplayName(modelId: string): string {
 function initialValues(model: AdminModel): DrawerValues {
   return {
     is_available: model.is_available,
-    default_level: model.default_level,
+    default_level: model.default_level_override ?? null,
     display_name: model.display_name ?? '',
     ...userPriceInitialValues(model),
     ...advancedPriceInitialValues(model),
@@ -445,7 +471,7 @@ function buildChange(
   }
   if (defaultsChanged && !price && !timeBand && !providerCost) {
     diffRows.push(
-      {field: '默认思考档', before: model.default_level, after: defaults.default_level},
+      {field: '默认思考档（覆盖层）', before: model.default_level_override ?? null, after: defaults.default_level},
     );
   }
   if (takingDown) {

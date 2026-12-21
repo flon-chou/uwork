@@ -41,6 +41,7 @@ import StatusTag from '@/components/StatusTag';
 import ChannelConnectionForm from './ChannelConnectionForm';
 import ModelPicker from './ModelPicker';
 import ModelResyncButton from './ModelResyncButton';
+import ThinkingOverrideCell from './ThinkingOverrideCell';
 import WindowOverrideCell from './WindowOverrideCell';
 import ProviderCards from './ProviderCards';
 import {MODEL_CAPABILITY_OPTIONS} from './modelCapabilities';
@@ -223,6 +224,22 @@ export default function ChannelSetupDrawer({
       return true;
     } catch (cause) {
       setError(formatFailure(cause, '窗口更新失败'));
+      return false;
+    } finally {
+      setSavingModel(null);
+    }
+  };
+
+  const saveThinking = async (entry: CatalogEntry, patch: {thinking_levels?: string[] | null}) => {
+    if (!currentChannel) return false;
+    setSavingModel(entry.model_id);
+    setError(null);
+    try {
+      await updateChannelModel(currentChannel.id, entry.model_id, patch);
+      await snapshots.refetch();
+      return true;
+    } catch (cause) {
+      setError(formatFailure(cause, '思考档位更新失败'));
       return false;
     } finally {
       setSavingModel(null);
@@ -482,6 +499,20 @@ export default function ChannelSetupDrawer({
                               source={snapshotOf(entry.model_id)?.field_sources?.max_output_tokens}
                               disabled={savingModel !== null || snapshots.isFetching}
                               onSave={value => saveWindow(entry, 'max_output_tokens', value)} />,
+                          },
+                          {
+                            title: '思考档位', key: 'thinking', width: ADDED_COLUMNS.thinking,
+                            render: (_, entry) => {
+                              const snapshot = snapshotOf(entry.model_id);
+                              return <ThinkingOverrideCell modelId={entry.model_id}
+                                thinkingLevels={snapshot?.thinking_levels ?? null}
+                                levelsSource={snapshot?.field_sources?.thinking_levels}
+                                defaultLevel={snapshot?.default_level ?? null}
+                                hint={snapshot?.thinking_levels_hint ?? null}
+                                disabled={savingModel !== null || snapshots.isFetching}
+                                onSaveLevels={levels => saveThinking(entry, {thinking_levels: levels})}
+                                onFollowPreset={() => saveThinking(entry, {thinking_levels: null})} />;
+                            },
                           },
                           {
                             title: '操作',

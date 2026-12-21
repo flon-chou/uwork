@@ -9,12 +9,13 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.databind.deser.std.StdDeserializer;
 
-/** 渠道模型可编辑上游模型标识与运营标注的能力标签；至少提供一项。 */
+/** 渠道模型可编辑上游模型标识、运营标注的能力标签与快照运营覆盖（窗口、支持档位）；至少提供一项。 */
 @JsonDeserialize(using = ChannelModelPatchRequest.Deserializer.class)
 public record ChannelModelPatchRequest(String upstream_model_id, List<String> capabilities, JsonNode windowOverrides) {
 
     public static final class Deserializer extends StdDeserializer<ChannelModelPatchRequest> {
-        private static final Set<String> FIELDS = Set.of("upstream_model_id", "capabilities", "context_window", "max_output_tokens");
+        private static final Set<String> FIELDS = Set.of("upstream_model_id", "capabilities", "context_window",
+                "max_output_tokens", "thinking_levels");
 
         public Deserializer() {
             super(ChannelModelPatchRequest.class);
@@ -32,6 +33,18 @@ public record ChannelModelPatchRequest(String upstream_model_id, List<String> ca
                     throw new IllegalArgumentException(field + " 必须为正整数或 null");
                 }
                 windows.set(field, value);
+            }
+            if (node.has("thinking_levels")) {
+                JsonNode levels = node.get("thinking_levels");
+                if (!levels.isNull() && !levels.isArray()) {
+                    throw new IllegalArgumentException("thinking_levels 必须是档位数组或 null");
+                }
+                if (levels.isArray()) {
+                    for (JsonNode item : levels) {
+                        if (!item.isTextual()) throw new IllegalArgumentException("thinking_levels 元素必须是字符串");
+                    }
+                }
+                windows.set("thinking_levels", levels);
             }
             return new ChannelModelPatchRequest(
                     StrictDtoFields.text(node, "upstream_model_id"),

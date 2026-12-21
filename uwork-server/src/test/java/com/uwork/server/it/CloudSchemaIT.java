@@ -42,7 +42,8 @@ import com.uwork.server.common.PasswordHasher;
 @SpringBootTest
 @TestPropertySource(properties = {
     "uwork.it.context=flyway-startup-migration",
-    "spring.flyway.placeholders.commercial_reset_authorized=true"
+    "spring.flyway.placeholders.commercial_reset_authorized=true",
+    "spring.flyway.placeholders.model_level_reset_authorized=true"
 })
 class CloudSchemaIT {
 

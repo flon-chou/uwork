@@ -16,10 +16,13 @@ const PROTOCOL_LABEL: Record<string, string> = {
 };
 
 function baseValue(row: ModelRow): OverrideEntry {
+  const hasLevels = row.source === "custom" || Object.keys(row.level_map).length > 0;
+  const defaultLevel = row.default_level && row.default_level !== "off"
+    ? row.default_level
+    : (row.thinking_levels?.[0] ?? "medium");
   return {
     thinking: row.supports_thinking ? row.thinking_forced || row.default_level !== "off" : false,
-    level: row.source === "custom" || Object.keys(row.level_map).length > 0
-      ? row.supports_thinking ? row.default_level : "off" : undefined,
+    level: hasLevels ? (row.supports_thinking ? defaultLevel : "off") : undefined,
     display: row.supports_thinking ?? false,
     window_tokens: row.default_window_tokens ?? undefined,
   };
@@ -40,7 +43,6 @@ export function toModelRow(custom: CustomModelRow): ModelRow {
     output_size: null,
     supports_thinking: custom.supports_thinking,
     thinking_forced: false,
-    budget_only: false,
     is_available: custom.enabled,
     unavailable_reason: custom.enabled ? null : "已停用",
     display_group: "自定义",
@@ -51,7 +53,6 @@ export function toModelRow(custom: CustomModelRow): ModelRow {
     level_map: {},
     price: null,
     slider_bounds: lower <= upper ? [lower, upper] : null,
-    level_labels: {},
     has_official_card: false,
     source: "custom",
     credential_id: custom.credential_id,

@@ -18,7 +18,7 @@
 **核心结论（源码实证）**：不需要自研「厂商参数注入」——官方模型类已把参数写进请求：百炼把 `enable_thinking` 写进扩展请求体（AgentScope 2.0.9 `model/_dashscope/_model.py:258-267`）、OpenAI 把 `reasoning_effort` 写进请求（`model/_openai_chat/_model.py:242-244`）、Anthropic 把 `thinking/budget_tokens` 写进请求（`model/_anthropic/_model.py:259-264`）。产品要做的只是把「平台五档」翻译成各厂商字段值（§9.9 映射表）+ 经自研网关保真转发。
 
 **语义并不统一，必须逐厂商标注**：
-- 2.0.12 复核：思考开关三态化后，「不填即关思考」的隐含语义不再成立——平台五档映射必须显式传值，参数保真回归需覆盖「未配置」用例；ReMe 记忆链的内部模型调用按已裁定口径处理（2026-11-18，2.0.12 升级报告 D-5 / ADR-021）：我方经官方公开字段 `ReMeMiddleware.Parameters.chat_model` 注入网关模型实例，注入时官方不消费内部 config 参数，因此该链的思考档位**由我方注入实例显式钉 `False`**，不跟厂商默认，并纳入参数保真断言；零 monkeypatch。生效性须以一次真实 `auto_memory`/`dream` 请求体确认。
+- 2.0.12 复核：思考开关三态化后，「不填即关思考」的隐含语义不再成立——平台五档映射必须显式传值，参数保真回归需覆盖「未配置」用例；ReMe 记忆链的内部模型调用按已裁定口径（2026-11-18，2.0.12 升级报告 D-5 / ADR-021）应由我方经官方公开字段 `ReMeMiddleware.Parameters.chat_model` 注入网关模型实例并显式钉 `thinking_enable=False`；**2026-12-21 裁定：记忆链模型本阶段不接线、另立事项——「记忆链档位钉 thinking_enable=False」未完成，当前未注入专用实例，任何文档与汇报不得声称已满足**。
 - OpenAI：`reasoning_effort` **只在思考开时发送**（`_openai_chat/_model.py:239-244`）；关闭只是停发强度，部分模型仍可能思考。界面必须把「开关开 + 强度空」视为非法组合。
 - Anthropic：新模型**只接受 `thinking_mode=adaptive`**，预算字段会被忽略；关闭必须**同时清空 `thinking_mode`**——它优先于开关字段，只关开关会被覆盖。
 - DeepSeek：思考开+强度，原生只支持 `high/max`（官方自带 low/medium→high、更高档→max 映射）。
@@ -151,7 +151,7 @@ buffer  = min(0.20, trigger - 0.05)
 设置 → 模型偏好（AntD 5 + AntD X 组件族）：
 
 - **两页签**：默认 / 自定义。
-- **表格列**：模型（图标+名称）、思考开关、强度下拉（平台五档 低/中/高/极高/最大；预算型显示「高 · 16K」）、显示状态开关、窗口滑杆（区间刻度 + 「占模型上限 x%」）。
+- **表格列**：模型（图标+名称）、思考开关、强度下拉（平台五档 低/中/高/极高/最大，选项取模型支持档位）、显示状态开关、窗口滑杆（区间刻度 + 「占模型上限 x%」）。
 - **默认档**：逐模型配置（`default_level` 管理端可调 + 默认窗口按 §9.4 平台公式计算，D-15）；支持档位与默认档按 §9.9 由上游档位字段或供应商官方文档预置、运营可改，无深度思考能力的模型不设档位；三预设（极速=关/off/关、均衡=开/medium/开、深度=开/high/开）降级为**用户可选的批量设置入口**（一键套用后仍可逐模型改；预设不再携带窗口比例）。
 - **平台价列**（§5.7）：来自 `GET /api/v1/pricing` 的生效平台价；只显示平台价，不显示参考结构单价；展示形式（是否展开阶梯/忙闲时段/思考模式价）属界面设计阶段待定。
 - **交互**：不可用模型整行置灰 + 原因（套餐不含/组织未授权/模型下线/未配置模型渠道）；保存反馈「已保存，下一轮生效」，在途附「当前轮仍使用旧设置」；非法组合不可提交；强制思考模型开关锁定显示锁图标。
@@ -182,14 +182,17 @@ buffer  = min(0.20, trigger - 0.05)
 | 上游列表只返回模型 ID（如 MiniMax） | 能力、窗口、档位与价格全部走运营补齐维护 |
 | DeepSeek 快照（`-1017`/`-1214`） | 官方文档只点名基础名 `deepseek-v4.1-flash`（DeepSeek-V4 系列 `high`/`max` 默认 `high`），未点名快照；按族预置仅依据同族推断，不是已证实事实——运营配置处给提示「该族文档为高/最大」，是否对快照生效列为未取证 |
 
+**存储与来源**：支持档位与上游/文档预置默认档存上游同步快照（`thinking_levels`/`default_level`），支持档位的运营维护值存快照 `operator_overrides.thinking_levels`（重新同步不冲掉）；文档预置只在已登记原生端点套用，OpenAI 兼容端点（含自定义地址）只取 ID、档位保持未知 `null`。**默认档单一权威**：模型默认思考强度只在模型配置的覆盖层 `default_level` 设置（可空，取值五档 `low/medium/high/xhigh/max` 加 `null`，非空须属支持档位）；快照预置默认档仅作推导兜底，不接受运营在渠道层覆盖。生效默认档＝覆盖层 `default_level`（已设置且属支持档位）否则快照预置推导值（经回落规则）。未配置思考参数时请求体不含该字段。**记忆链档位钉 `thinking_enable=False` 未完成**（另立事项，未接线）。
+
 **档位传递通道（公开面，不修改钉版、不 monkeypatch、不导入私有模块）**：
 
 | 渠道/模型类 | 传递规则 |
 |---|---|
 | OpenAI 兼容（`GatewayChatModel` → `OpenAIChatModel.Parameters.reasoning_effort`） | 平台五档写入 `reasoning_effort`；官方 Literal 为 `none/minimal/low/medium/high/xhigh`，不含 `max`，`max` 档经官方公开 `extra_body` 写入 `reasoning_effort=max`（公开属性赋值）；`level_map` 的字段面取实际运行参数类（`OpenAIChatModel.Parameters`），而非官方卡 schema。百炼 `deepseek-v4.1-flash` 忽略 `thinking_budget`，走 `reasoning_effort`；qwen3.8 系列 `reasoning_effort` 与 `thinking_budget` 不可同设，走 `reasoning_effort` 后不得同时带 `thinking_budget` |
 | Anthropic（`AnthropicChatModel.Parameters.reasoning_effort`，Literal 含 `max`） | 写入请求体 `output_config.effort`（不是顶层 `reasoning_effort`）；平台网关 Anthropic 入口白名单含 `output_config`（§6.9） |
+| 平台默认映射（`LEVEL_PARAM_DEFAULT`） | 五档 `reasoning_effort` 即档位名（`low/medium/high/xhigh/max`），`max` 不再降为 `xhigh` 且不再附带 `thinking_budget`；`merge_parameters` 丢弃与 `reasoning_effort` 同时出现的 `thinking_budget` |
 | 其他供应商 | 按各自实际字段（`reasoning_effort` / 开关字段）映射；不支持档位的模型不设档位 |
-| ReMe 记忆链（注入实例，非用户档位） | 恒 `thinking_enable=False`：构造记忆专用网关模型实例并经公开字段 `ReMeMiddleware.Parameters.chat_model` 注入，不跟随用户五档（ADR-021） |
+| ReMe 记忆链（注入实例，非用户档位） | 目标口径为恒 `thinking_enable=False`：构造记忆专用网关模型实例并经公开字段 `ReMeMiddleware.Parameters.chat_model` 注入，不跟随用户五档（ADR-021）；**2026-12-21 裁定本阶段不接线、另立事项——未完成，当前未注入** |
 
 > 未配置语义（2.0.12）：`thinking_enable` 为 `bool | None`，未配置即不下发、交回厂商默认。因此产品路径每一档都必须是**显式值**，PoC-1 判据集需覆盖「未配置」用例——断言未配置时请求体不含该字段，且产品路径不会出现空值落到厂商默认。
 
@@ -201,7 +204,7 @@ buffer  = min(0.20, trigger - 0.05)
 
 接口（2026-11-23 阶段 5 Q-1 裁定登记）：`GET/PUT /api/v1/me/model-preferences`（本人登录态；GET 返回 `{pref_version, defaults, overrides}`；PUT 全量替换、`pref_version+1` 后写胜出无 CAS——§3.11.1 缓存与写入契约同型，本地缓存落 `system_preference_cache.payload_json.model` 域）。空态与错误码（2026-11-23 T-c01 登记）：无行 GET 返回 `pref_version=0`＋`defaults/overrides` 空对象（版本语义与 §3.11.1 两端点同型）；PUT 载荷非法（缺 `defaults/overrides` 或非 JSON 对象）拒 `PREFERENCE_INVALID`（400，与 §3.11.1 能力偏好端点共用）——`defaults/overrides` 内部结构由客户端自持（ADR-022 无契约层），云端不做平行校验。
 
-验收：REQ-MODEL-01~07 逐条判据见 specs/client/ US-CLI-22~29（全部内联展开）；关键断言——在途 PATCH 409 不中断、下一轮参数生效（会话配置快照断言）、窗口压缩三规则、思考诊断与空正文错误码、经网关的参数保真回归（PoC-1 判据集纳入 CI 冒烟，每渠道关键请求组装断言）；另加两条：①**未配置用例**——思考开关未显式传值时请求体不含该字段，产品路径不得依赖厂商默认；②**记忆链档位**——一次真实 `auto_memory`/`dream` 请求体断言注入实例的 `thinking_enable=False` 生效（§9.9 末行）。
+验收：REQ-MODEL-01~07 逐条判据见 specs/client/ US-CLI-22~29（全部内联展开）；关键断言——在途 PATCH 409 不中断、下一轮参数生效（会话配置快照断言）、窗口压缩三规则、思考诊断与空正文错误码、经网关的参数保真回归（PoC-1 判据集纳入 CI 冒烟，每渠道关键请求组装断言）；另加两条：①**未配置用例**——思考开关未显式传值时请求体不含该字段，产品路径不得依赖厂商默认；②**记忆链档位**——目标为一次真实 `auto_memory`/`dream` 请求体断言注入实例的 `thinking_enable=False` 生效（§9.9 末行）；**当前未完成（未接线，另立事项）**。
 
 ---
 

@@ -22,7 +22,8 @@ import tools.jackson.databind.node.ObjectNode;
 
 @Service
 public class ModelSyncSnapshotService {
-    private static final List<String> DIFF_FIELDS = List.of("capabilities", "context_window", "max_input_tokens",
+    private static final List<String> DIFF_FIELDS = List.of("capabilities", "thinking_levels",
+            "context_window", "max_input_tokens",
             "max_output_tokens", "max_reasoning_tokens", "reasoning_max_input_tokens", "reasoning_max_output_tokens",
             "name", "description", "provider", "inference_provider", "request_modality", "response_modality",
             "features", "published_time", "equivalent_snapshot", "offline_info");
@@ -58,13 +59,17 @@ public class ModelSyncSnapshotService {
     /** 渠道目录与快照各读一次，再逐模型组装展示值。 */
     private java.util.function.BiFunction<String, Object, ObjectNode> enricher(boolean management) {
         java.util.Map<String, CatalogEntry> entries = new java.util.HashMap<>();
-        channels.list().forEach(c -> ChannelJson.readCatalog(c.modelCatalogJson(), mapper)
-                .forEach(e -> entries.putIfAbsent(e.modelId(), e)));
+        java.util.Map<String, String> modelProviders = new java.util.HashMap<>();
+        channels.list().forEach(c -> ChannelJson.readCatalog(c.modelCatalogJson(), mapper).forEach(e -> {
+            if (entries.putIfAbsent(e.modelId(), e) == null) modelProviders.put(e.modelId(), c.provider());
+        }));
         java.util.Map<String, ObjectNode> sources = repository.findAll();
         return (modelId, view) -> {
             ObjectNode result = mapper.valueToTree(view);
-            result.setAll(display(modelId, entries.get(modelId),
-                    sources.containsKey(modelId) ? sources.get(modelId) : missing(modelId), management));
+            JsonNode overlayDefault = result.path("default_level");
+            result.setAll(display(entries.get(modelId),
+                    sources.containsKey(modelId) ? sources.get(modelId) : missing(modelId), management,
+                    modelProviders.get(modelId), overlayDefault));
             return result;
         };
     }
@@ -76,7 +81,8 @@ public class ModelSyncSnapshotService {
         return result;
     }
 
-    private ObjectNode display(String modelId, CatalogEntry entry, ObjectNode source, boolean management) {
+    private ObjectNode display(CatalogEntry entry, ObjectNode source, boolean management, String provider,
+            JsonNode overlayDefault) {
         ObjectNode result = mapper.createObjectNode();
         ObjectNode origins = mapper.createObjectNode();
         boolean capabilitiesOverridden = entry != null && !entry.capabilities().isEmpty();
@@ -90,22 +96,65 @@ public class ModelSyncSnapshotService {
             result.set(field, maintained ? override : source.path(field));
             origins.put(field, maintained ? "operator" : source.path(field).isNull() ? "unknown" : "upstream");
         }
+        // 思考档位：运营覆盖（仅支持档位）优先，其次上游/文档预置
+        // 生效默认档：覆盖层业务默认档（模型配置唯一入口，且须属支持档位）否则快照预置推导值（含回落规则）
+        JsonNode overrides = source.path("operator_overrides");
+        boolean levelsOverridden = overrides.has("thinking_levels") && !overrides.path("thinking_levels").isNull();
+        JsonNode levelsNode = levelsOverridden ? overrides.path("thinking_levels") : source.path("thinking_levels");
+        List<String> supported = levelsNode.isArray()
+                ? ThinkingLevelPolicy.intersect(levelsNode) : null;
+        result.set("thinking_levels", supported == null ? mapper.nullNode() : mapper.valueToTree(supported));
+        origins.put("thinking_levels", levelsOverridden ? "operator"
+                : source.path("thinking_levels").isNull() ? "unknown"
+                        : "deepseek".equals(provider) ? "upstream" : "preset");
+        String snapshotDefault = source.path("default_level").isTextual()
+                ? source.path("default_level").asText() : null;
+        boolean overlayText = overlayDefault != null && overlayDefault.isTextual();
+        boolean overlayApplied = overlayText && supported != null && supported.contains(overlayDefault.asText());
+        String effectiveDefault = ThinkingLevelPolicy.resolveDefault(supported,
+                overlayApplied ? overlayDefault.asText() : snapshotDefault);
+        if (effectiveDefault == null) result.putNull("default_level");
+        else result.put("default_level", effectiveDefault);
+        origins.put("default_level", overlayApplied ? "operator"
+                : snapshotDefault == null ? "unknown"
+                        : "deepseek".equals(provider) ? "upstream" : "preset");
         if (management) {
             result.set("capabilities_raw", source.path("capabilities_raw"));
             result.set("synced_at", source.path("synced_at"));
-            result.set("operator_overrides", source.path("operator_overrides"));
+            // 读时过滤历史残留的 default_level 覆盖键（默认档只在模型配置设置，不接受快照层覆盖）
+            ObjectNode shownOverrides = overrides.isObject()
+                    ? (ObjectNode) overrides.deepCopy() : mapper.createObjectNode();
+            shownOverrides.remove("default_level");
+            result.set("operator_overrides", shownOverrides);
             result.set("field_sources", origins);
+            // 覆盖层实际存储值（可空）：模型配置表单以此为准，不把生效值回写覆盖存储值
+            if (overlayText) result.put("default_level_override", overlayDefault.asText());
+            else result.putNull("default_level_override");
+            String hint = entry == null || source.path("thinking_levels").isNull() ? null
+                    : ThinkingLevelPolicy.familyInferenceHint(provider, entry.upstreamModelId());
+            if (hint == null) result.putNull("thinking_levels_hint");
+            else result.put("thinking_levels_hint", hint);
         }
         return result;
     }
 
     /** 管理端单模型视图（与 {@link #adminEnricher} 同口径）。 */
     public ObjectNode adminEnrich(String modelId, Object view) {
-        CatalogEntry entry = channels.list().stream()
-                .flatMap(c -> ChannelJson.readCatalog(c.modelCatalogJson(), mapper).stream())
-                .filter(e -> modelId.equals(e.modelId())).findFirst().orElse(null);
+        ChannelDO owner = null;
+        CatalogEntry entry = null;
+        for (ChannelDO channel : channels.list()) {
+            for (CatalogEntry candidate : ChannelJson.readCatalog(channel.modelCatalogJson(), mapper)) {
+                if (modelId.equals(candidate.modelId())) {
+                    owner = channel;
+                    entry = candidate;
+                    break;
+                }
+            }
+            if (entry != null) break;
+        }
         ObjectNode result = mapper.valueToTree(view);
-        result.setAll(display(modelId, entry, upstream(modelId), true));
+        JsonNode overlayDefault = result.path("default_level");
+        result.setAll(display(entry, upstream(modelId), true, owner == null ? null : owner.provider(), overlayDefault));
         return result;
     }
 
@@ -127,7 +176,36 @@ public class ModelSyncSnapshotService {
             if (patch.get(field).isNull()) overrides.remove(field);
             else overrides.set(field, patch.get(field));
         }
+        if (patch.has("thinking_levels")) {
+            JsonNode levels = patch.get("thinking_levels");
+            if (levels.isNull()) {
+                overrides.remove("thinking_levels");
+            } else {
+                if (!levels.isArray()) throw new IllegalArgumentException("thinking_levels 必须是档位数组或 null");
+                java.util.List<String> present = new java.util.ArrayList<>();
+                for (JsonNode item : levels) {
+                    if (!item.isTextual() || !ThinkingLevelPolicy.LEVELS.contains(item.asText())) {
+                        throw new IllegalArgumentException("thinking_levels 含未登记档位：" + item);
+                    }
+                    if (!present.contains(item.asText())) present.add(item.asText());
+                }
+                overrides.set("thinking_levels", mapper.valueToTree(
+                        ThinkingLevelPolicy.LEVELS.stream().filter(present::contains).toList()));
+            }
+        }
+        // 默认档只由模型配置（覆盖层 default_level）设置：快照不存运营默认档覆盖，清理历史残留键
+        overrides.remove("default_level");
         repository.save(value);
+    }
+
+    /** 模型有效支持档位（运营维护的档位覆盖优先，否则上游/文档预置）；未知或无档位返回 null。 */
+    public List<String> supportedLevels(String modelId) {
+        ObjectNode source = repository.find(modelId).orElse(null);
+        if (source == null) return null;
+        JsonNode overrides = source.path("operator_overrides");
+        JsonNode levels = overrides.has("thinking_levels") && !overrides.path("thinking_levels").isNull()
+                ? overrides.path("thinking_levels") : source.path("thinking_levels");
+        return levels.isArray() ? ThinkingLevelPolicy.intersect(levels) : null;
     }
 
     public ObjectNode createDiff(CatalogEntry entry, ObjectNode candidate, String actor) {
@@ -192,8 +270,13 @@ public class ModelSyncSnapshotService {
             if (!sameValue(diffValue(current, field), item.path("before"))) {
                 throw rejected("快照已变化，请重新同步");
             }
-            for (String column : "capabilities".equals(field)
-                    ? List.of("capabilities_raw", "capabilities_norm") : List.of(field)) {
+            List<String> mapped = switch (field) {
+                case "capabilities" -> List.of("capabilities_raw", "capabilities_norm");
+                // 上游默认档随支持档位一并按候选快照的推导值更新，非独立可确认项
+                case "thinking_levels" -> List.of("thinking_levels", "default_level");
+                default -> List.of(field);
+            };
+            for (String column : mapped) {
                 if (!columns.contains(column)) columns.add(column);
                 applied.set(column, candidate.path(column));
             }
@@ -223,11 +306,20 @@ public class ModelSyncSnapshotService {
     }
 
     private JsonNode diffValue(JsonNode snapshot, String field) {
-        if (!"capabilities".equals(field)) return snapshot.path(field);
-        ObjectNode result = mapper.createObjectNode();
-        result.set("raw", snapshot.path("capabilities_raw"));
-        result.set("norm", snapshot.path("capabilities_norm"));
-        return result;
+        if ("capabilities".equals(field)) {
+            ObjectNode result = mapper.createObjectNode();
+            result.set("raw", snapshot.path("capabilities_raw"));
+            result.set("norm", snapshot.path("capabilities_norm"));
+            return result;
+        }
+        if ("thinking_levels".equals(field)) {
+            // 默认档是支持档位的推导结果：并入档位差异判定，上游仅默认档变化也会生成待确认差异
+            ObjectNode result = mapper.createObjectNode();
+            result.set("levels", snapshot.path("thinking_levels"));
+            result.set("default", snapshot.path("default_level"));
+            return result;
+        }
+        return snapshot.path(field);
     }
 
     public void remove(String modelId) {

@@ -48,6 +48,7 @@ from uwork_kernel.knowledge.dream import DreamService
 from uwork_kernel.knowledge.memory import MemoryRegistry
 from uwork_kernel.knowledge.rag import SessionKbAttachments, build_rag_middleware_factory
 from uwork_kernel.knowledge.service import KbService, default_embedding_factory
+from uwork_kernel.model.catalog import ModelLevelCatalog, level_map_provider
 from uwork_kernel.model.custom import (
     ByokAnthropicGatewayCredential,
     ByokGatewayCredential,
@@ -131,6 +132,8 @@ def build_app(
     # 登录态经 UWORK_KERNEL_BEARER 注入（未注入＝离线透传）；轮登记/outbox 落 platform.db（§7.2）。
     billing = RoundBilling(server_url, auth_state=auth_state)
     app_state_extras: dict[str, Any] = {"billing": billing}
+    # 目录下发 thinking_levels 的内存索引：/v1/models 刷新时更新，偏好中间件按模型解析档位表
+    level_catalog = ModelLevelCatalog()
     pending_store: PendingReplyStore | None = None
     coordinator: RoundCloseCoordinator | None = None
     resolver: RoundContextResolver | None = None
@@ -168,7 +171,12 @@ def build_app(
                 "expected_thinking": expected,
             }
 
-        preference_factory = build_preference_middleware_factory(store)
+        # 按模型解析档位表：平台取目录 thinking_levels，BYOK 按协议参数类；无档位信息只拨开关
+        def custom_row_of(rid: str) -> Any:
+            return custom_store.get(rid) if custom_store is not None else None
+
+        preference_factory = build_preference_middleware_factory(
+            store, level_map_provider(level_catalog, custom_row_of))
         guard_factory = build_model_guard_middleware_factory(diagnostics_sink, guard_meta)
         # T-c08：RAG 挂接（agentic 模式，与记忆中间件同点；界面接线随 /v1/kb 面）
         kb_attachments = SessionKbAttachments()
@@ -369,7 +377,7 @@ def build_app(
         build_proxy_router(server_url, transport=proxy_transport, on_account_ready=on_ready)
     )
     app.include_router(build_device_router())
-    app.include_router(build_models_router(server_url))
+    app.include_router(build_models_router(server_url, on_overlay_refreshed=level_catalog.remember))
     if account_id is not None:
         assert kb_service is not None
         app.include_router(build_kb_router(kb_service))

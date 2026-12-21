@@ -28,6 +28,8 @@ public final class NativeModelCatalogService {
         WINDOW_FIELDS.forEach(field -> result.putNull(field));
         JSON_FIELDS.forEach(field -> result.putNull(field));
         result.put("upstream_model_id", upstreamId);
+        result.putNull("thinking_levels");
+        result.putNull("default_level");
         result.putObject("operator_overrides");
         for (String field : List.of("request_modality", "response_modality", "features", "prices_raw")) {
             result.putArray(field);
@@ -36,8 +38,8 @@ public final class NativeModelCatalogService {
     }
 
     /**
-     * OpenAI 兼容端点（含自定义地址）的 {@code data[]} 条目：只取 {@code id}，能力与窗口一律未知。
-     * 兼容端点的附带字段没有登记契约，不能按供应商猜原生字段。
+     * OpenAI 兼容端点（含自定义地址）的 {@code data[]} 条目：只取 {@code id}，能力、窗口与思考档位一律未知。
+     * 兼容端点的附带字段没有登记契约，不能按供应商猜原生字段，也不套用官方文档预置。
      */
     public static ObjectNode compatible(ObjectMapper mapper, JsonNode model) {
         JsonNode id = model.path("id");
@@ -102,6 +104,16 @@ public final class NativeModelCatalogService {
             if (model.has("effort")) raw.set("effort", model.get("effort"));
             result.set("capabilities_raw", raw.isEmpty() ? mapper.nullNode() : raw);
             result.set("capabilities_norm", raw.isEmpty() ? mapper.nullNode() : ordered(mapper, labels));
+            // 上游返回档位字段：与平台五档取交集，默认档不在交集或缺失时按回落规则取
+            List<String> supported = ThinkingLevelPolicy.intersect(levels);
+            if (supported != null) {
+                result.set("thinking_levels", mapper.valueToTree(supported));
+                JsonNode upstreamDefault = model.path("effort").path("default_level");
+                String defaultLevel = ThinkingLevelPolicy.resolveDefault(supported,
+                        upstreamDefault.isTextual() ? upstreamDefault.asText() : null);
+                if (defaultLevel == null) result.putNull("default_level");
+                else result.put("default_level", defaultLevel);
+            }
         } else if ("moonshot".equals(provider)) {
             result.set("context_window", number(mapper, model.path("context_length")));
             ObjectNode raw = mapper.createObjectNode();
@@ -117,7 +129,18 @@ public final class NativeModelCatalogService {
             result.set("capabilities_raw", raw.isEmpty() ? mapper.nullNode() : raw);
             result.set("capabilities_norm", raw.isEmpty() ? mapper.nullNode() : ordered(mapper, labels));
         }
+        // 仅已登记的原生端点（endpoint != null 才会调 parse）按供应商与模型族套用官方文档预置
+        if (!"deepseek".equals(provider)) applyDocPreset(mapper, result, provider, id.asText().strip());
         return result;
+    }
+
+    /** 文档预置：接口不返回档位但官方文档有档位的供应商按模型族写入支持档位与默认档。 */
+    private static void applyDocPreset(ObjectMapper mapper, ObjectNode result, String provider, String upstreamId) {
+        ThinkingLevelPolicy.Preset preset = ThinkingLevelPolicy.docPreset(provider, upstreamId);
+        if (preset == null) return;
+        result.set("thinking_levels", mapper.valueToTree(preset.levels()));
+        if (preset.defaultLevel() == null) result.putNull("default_level");
+        else result.put("default_level", preset.defaultLevel());
     }
 
     private static JsonNode dashscopeCapabilities(ObjectMapper mapper, JsonNode raw) {

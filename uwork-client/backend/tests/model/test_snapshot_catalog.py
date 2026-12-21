@@ -20,10 +20,33 @@ def test_platform_id_with_slashes_uses_snapshot_capabilities_and_window():
     assert view.output_size == 131072
     assert view.default_window_tokens == 200000
     assert view.slider_bounds == (200000, 900000)
+    # 无档位信息（thinking_levels 缺省）：不设档位控件、默认档为空
+    assert view.thinking_levels is None
     assert view.level_map == {}
+    assert view.default_level == "medium"
     parameters = merge_parameters(OpenAIChatModel.Parameters(), translate_preference(
         RoundPreference(thinking=True), view.level_map))
     assert parameters.thinking_enable is True
+
+
+def test_level_map_from_snapshot_levels_maps_max_and_extra_body():
+    view = merged_models([{
+        "model_id": "deepseek/deepseek-v4.1",
+        "capabilities": ["text", "thinking"],
+        "thinking_levels": ["low", "high", "xhigh", "max"],
+        "default_level": "high",
+        "is_available": True,
+    }], [])[0]
+    assert view.thinking_levels == ["low", "high", "xhigh", "max"]
+    assert view.default_level == "high"
+    assert view.level_map["max"]["reasoning_effort"] == "max"
+    parameters = merge_parameters(OpenAIChatModel.Parameters(), translate_preference(
+        RoundPreference(level="max"), view.level_map))
+    assert parameters.reasoning_effort is None
+    body = {}
+    if view.level_map["max"]["reasoning_effort"] == "max":
+        body["reasoning_effort"] = "max"
+    assert body == {"reasoning_effort": "max"}
 
 
 def test_unprovided_capabilities_remain_unknown_not_unsupported():

@@ -112,7 +112,7 @@ def stack(tmp_path_factory):
     if not database_exists(database):
         # 首建窗口库：建库＋整脚本建 schema；已存在则全窗保留不重置（T01）
         ensure_database(database)
-        run_schema(database)
+        run_schema(database, model_level_reset_authorized=False)
     server = start_server(
         database,
         SERVER_PORT,

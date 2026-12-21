@@ -123,6 +123,7 @@ def reset_database(name: str, target: str | None = None) -> None:
         name,
         target=target,
         commercial_reset_authorized=name != _DEV_DATABASE,
+        model_level_reset_authorized=False,
     )
 
 
@@ -131,13 +132,16 @@ def run_schema(
     target: str | None = None,
     commercial_reset_authorized: bool = False,
     repair_failed: bool = False,
+    model_level_reset_authorized: bool = False,
 ) -> None:
     """对库重放 Flyway 迁移链（结构唯一真源，软件设计 §2.7.1）。
 
     经 uwork-server 的 Maven wrapper 调 flyway-maven-plugin（与服务启动自动迁移同一迁移
     目录，连接参数复用 ``_mysql_params`` 口径、会话时区 UTC）；未应用的迁移被执行，已应用
     的校验和须一致。非空且无迁移历史的存量库会被拒（不开 baseline，须先重建）。
-    V5 默认未授权；``repair_failed`` 先清理失败迁移记录，再执行迁移。
+    V5 默认未授权；V22 默认未授权（存在升级前遗留默认思考档值时拒绝改写，需显式
+    ``model_level_reset_authorized=True``，空库重建保持 False 即可）；``repair_failed``
+    先清理失败迁移记录，再执行迁移（前次被 V22 守卫拒绝后重试须置 True）。
     """
     name = _check_db_name(name)
     params = _mysql_params()
@@ -158,6 +162,8 @@ def run_schema(
             f"-Dflyway.password={params['password']}",
             "-Dflyway.placeholders.commercial_reset_authorized="
             + str(commercial_reset_authorized).lower(),
+            "-Dflyway.placeholders.model_level_reset_authorized="
+            + str(model_level_reset_authorized).lower(),
         ]
         if target is not None:
             command.append(f"-Dflyway.target={target}")

@@ -19,7 +19,6 @@ export function platformModel(id: string, patch: Partial<ModelRow> = {}): ModelR
     output_size: 16000,
     supports_thinking: false,
     thinking_forced: false,
-    budget_only: false,
     is_available: true,
     unavailable_reason: null,
     display_group: "默认",
@@ -29,7 +28,6 @@ export function platformModel(id: string, patch: Partial<ModelRow> = {}): ModelR
     level_map: {},
     price: null,
     slider_bounds: [38400, 115200],
-    level_labels: {},
     has_official_card: true,
     ...patch,
   };

@@ -111,6 +111,7 @@ export interface ChannelModelPatchRequest {
   capabilities?: ModelCapability[];
   context_window?: number | null;
   max_output_tokens?: number | null;
+  thinking_levels?: string[] | null;
 }
 
 export interface ModelSyncDiff {
@@ -238,15 +239,18 @@ export interface AdminModel {
   capabilities_raw?: unknown;
   context_window?: number | null;
   max_output_tokens?: number | null;
+  thinking_levels?: string[] | null;
+  thinking_levels_hint?: string | null;
   synced_at?: string | null;
-  field_sources?: Record<string, 'upstream' | 'operator' | 'unknown'>;
+  field_sources?: Record<string, 'upstream' | 'preset' | 'operator' | 'unknown'>;
   model_id: string;
   label: string;
   provider: string;
   icon_url: string | null;
   state: AdminModelState;
   is_available: boolean;
-  default_level: string;
+  default_level: string | null;
+  default_level_override?: string | null;
   min_charge_credits: number | null;
   rate_version: number | null;
   reference_price_credits_per_ktok: number | null;
@@ -264,7 +268,7 @@ export interface AdminModel {
 
 export interface ModelDefaultsRequest {
   is_available: boolean;
-  default_level: string;
+  default_level: string | null;
   display_name?: string | null;
 }
 

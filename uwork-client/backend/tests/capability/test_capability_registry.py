@@ -35,6 +35,7 @@ def _overlay(**overrides):
         "display_group": "通义千问",
         "sort_order": 1,
         "default_level": "medium",
+        "thinking_levels": ["low", "medium", "high", "xhigh", "max"],
         "default_window_tokens": 200_000,
         "level_map": {},
         "price": {"rate_version": 1, "input_credits_per_ktok": "0.8"},
@@ -104,57 +105,55 @@ def test_overlay_cannot_override_official_level_map():
     assert "top_k" not in view.level_map["high"]
 
 
-def test_unsupported_default_level_falls_back_to_official_default():
-    card = ModelCard(
-        name="effort-model",
-        label="Effort Model",
-        status="active",
-        context_size=131072,
-        output_size=8192,
-        parameter_schema={
-            "properties": {
-                "reasoning_effort": {
-                    "type": "string",
-                    "enum": ["low", "max"],
-                    "default": "max",
-                },
-            },
-        },
-        parameters_overrides={},
-    )
-
+def test_unsupported_default_level_falls_back_to_higher_nearest_then_strongest():
     views = merged_models([
-        _overlay(model_id="effort-model", default_level="medium"),
-    ], [card])
+        _overlay(model_id="only-strong", thinking_levels=["low", "max"], default_level="medium"),
+        _overlay(model_id="no-high-no-stronger", thinking_levels=["low", "medium"],
+                 default_level="xhigh"),
+        _overlay(model_id="with-high", thinking_levels=["low", "high", "xhigh"],
+                 default_level="bogus"),
+    ], [])
+    by_id = {v.model_id: v for v in views}
+    # 未给默认档且无 high：比 high 强的最近一档（max）
+    assert by_id["only-strong"].default_level == "max"
+    # 无 high 也无更强档：取支持档位里最强的一档（medium）
+    assert by_id["no-high-no-stronger"].default_level == "medium"
+    # 支持档位含 high：回落 high
+    assert by_id["with-high"].default_level == "high"
 
-    assert views[0].default_level == "max"
+
+def test_level_map_uses_runtime_parameter_class_and_five_level_names():
+    view = merged_models([_overlay(
+        model_id="deepseek-v4.1-flash",
+        thinking_levels=["low", "high", "xhigh", "max"],
+    )], [])[0]
+    # 字段面取实际运行参数类 OpenAIChatModel.Parameters，不再被 DashScope 卡 schema 过滤
+    assert view.level_map["low"]["reasoning_effort"] == "low"
+    assert view.level_map["high"]["reasoning_effort"] == "high"
+    assert view.level_map["xhigh"]["reasoning_effort"] == "xhigh"
+    # max 保留档位名，不再降为 xhigh；且不带 thinking_budget（参数类无该字段）
+    assert view.level_map["max"]["reasoning_effort"] == "max"
+    assert view.level_map["max"]["thinking_enable"] is True
+    assert "thinking_budget" not in view.level_map["max"]
+    assert "thinking_budget" not in view.level_map["high"]
+    assert view.level_map["off"]["thinking_enable"] is False
+    assert view.level_map["off"]["reasoning_effort"] == "none"
 
 
-def test_level_map_uses_official_effort_compatibility_and_budget_cap():
-    deepseek = next(c for c in official_cards() if c.name == "deepseek-chat")
-    deepseek_view = merged_models([_overlay(model_id="deepseek-chat")], [deepseek])[0]
-    assert "off" not in deepseek_view.level_map
-    assert deepseek_view.level_map["low"]["reasoning_effort"] == "high"
-    assert deepseek_view.level_map["medium"]["reasoning_effort"] == "high"
-    assert deepseek_view.level_map["max"]["reasoning_effort"] == "max"
-
-    budget_card = ModelCard(
-        name="budget-model",
-        label="Budget Model",
-        status="active",
-        context_size=131072,
-        output_size=8192,
-        output_types=["text/plain", "application/x-thinking"],
-        parameter_schema={
-            "properties": {
-                "thinking_enable": {"type": "boolean"},
-                "thinking_budget": {"type": "integer", "maximum": 8192},
-            },
-        },
-        parameters_overrides={},
-    )
-    budget_view = merged_models([_overlay(model_id="budget-model")], [budget_card])[0]
-    assert budget_view.level_map["max"]["thinking_budget"] == 8192
+def test_model_without_level_info_has_no_level_controls():
+    views = merged_models([
+        _overlay(model_id="legacy", capabilities=["text", "thinking"], thinking_levels=None,
+                 default_level="medium"),
+        _overlay(model_id="no-levels", capabilities=["text", "thinking"], thinking_levels=[],
+                 default_level="medium"),
+    ], [])
+    by_id = {v.model_id: v for v in views}
+    assert by_id["legacy"].thinking_levels is None
+    assert by_id["legacy"].level_map == {}
+    assert by_id["legacy"].default_level == "medium"
+    assert by_id["no-levels"].thinking_levels == []
+    assert by_id["no-levels"].level_map == {}
+    assert by_id["no-levels"].default_level == "medium"
 
 
 def test_official_card_does_not_override_snapshot_availability():

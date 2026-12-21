@@ -157,8 +157,12 @@
 
 ### 6.5.5 模型同步、单请求候选与可用性（2026-11-25 重构）
 
-- 同步只读上游模型列表（能力、上下文窗口与原价取自供应商原生端点；OpenAI 兼容端点只用于推理）；添加请求只受理 `upstream_model_id` 与可选能力标签，平台模型 ID 由服务端按 `{provider}/{upstream_model_id}` 生成（`{provider}` 为渠道供应商标识，上游模型 ID 本身可含斜杠），请求携带 `model_id` 按未登记字段拒收；生成结果超过 96 字符返回 400，不截断；创建后只读。幂等身份为上游模型 ID：目录中已有同一上游模型 ID（含改过上游 ID 的条目）即跳过；生成的平台模型 ID 已被改过上游 ID 的条目占用时返回 400。添加模型时同步一次上游快照并保存；之后仅由运营手动「重新同步」，逐项列出差异（价格、窗口、能力），确认后才生效；运营维护过的字段（档位、补齐的价格等）不被覆盖；价格变化生成新价格版本。编辑请求只受理 `upstream_model_id`，不出现平台模型 ID，因此不需要 `CHANNEL_MODEL_ID_LOCKED` 错误码。
+- 同步只读上游模型列表（能力、上下文窗口与原价取自供应商原生端点；OpenAI 兼容端点只用于推理）；添加请求只受理 `upstream_model_id` 与可选能力标签，平台模型 ID 由服务端按 `{provider}/{upstream_model_id}` 生成（`{provider}` 为渠道供应商标识，上游模型 ID 本身可含斜杠），请求携带 `model_id` 按未登记字段拒收；生成结果超过 96 字符返回 400，不截断；创建后只读。幂等身份为上游模型 ID：目录中已有同一上游模型 ID（含改过上游 ID 的条目）即跳过；生成的平台模型 ID 已被改过上游 ID 的条目占用时返回 400。添加模型时同步一次上游快照并保存；之后仅由运营手动「重新同步」，逐项列出差异（价格、窗口、能力），确认后才生效；运营维护过的字段（档位、补齐的价格等）不被覆盖；价格变化生成新价格版本。编辑请求受理上游 ID、能力标签及窗口运营值，不出现平台模型 ID，因此不需要 `CHANNEL_MODEL_ID_LOCKED` 错误码。
 - 上游同步快照（`business_model_sync_snapshot`）按平台模型保存：名称/描述、上游原始能力取值与平台能力标签映射、上下文窗口/最大输入/最大输出/思考上限、请求与响应模态、特性、发布时间、下线信息、`prices_raw`（仅作原价同步输入，不是计费真源）与 `synced_at`；上游未提供的能力与窗口字段为 `null`/缺省（与「上游明确不支持」可区分）。能力与窗口仅用于展示与下发，不参与路由、计费与就绪判定。平台能力标签集共 14 项（后续可覆盖上游已有能力扩充）：文本模型 `text`、深度思考 `thinking`、视觉理解 `vision`、全模态 `omni`、语音识别 `speech-recognition`、语音合成 `speech-synthesis`、实时语音交互 `realtime-voice`、图像生成 `image`、视频生成 `video`、3D 生成 `3d-generation`、世界模型 `world-model`、音频理解 `audio-understanding`、向量模型 `embedding`、重排模型 `rerank`；标签只用于展示、筛选与识别上游模型，不代表新增调用或计费能力。
+- 运营维护能力标签沿用渠道目录条目的 `capabilities`：缺省/空数组跟随快照，非空为运营覆盖；窗口与最大输出维护值保存在快照的 `operator_overrides` JSON（缺省 `{}`）。展示与下发优先取运营值，否则取上游值；重新同步只更新确认的上游字段，不改运营值。阶段 3 的差异项为 `capabilities`（原值与映射一并确认）、`context_window`、`max_input_tokens`、`max_output_tokens` 及其他非价格快照字段，价格只保留 `prices_raw`，不生成价格版本。差异响应含 `id/model_id/status/items[{field,before,after,operator_maintained}]`；确认请求 `{fields:[字段名]}`，空数组表示放弃，非空只应用选中项并结束本条差异；过期差异或上游 ID 已改变须拒绝并重新同步。
+- 添加模型与重新同步时，上游列表请求在渠道行锁与数据库事务之外先行完成，再持锁写入目录、快照或差异。请求上游前先按写入规则校验：添加批次（空元素、上游 ID、生成 ID 96 字符上限、能力标签、渠道内平台 ID 占用）非法、或重新同步指定的模型不在目录中时直接拒绝，不请求上游；持锁后按当时目录再校验一次。拉取结果绑定拉取时的渠道连接（渠道、供应商、自定义地址与协议、密钥），持锁时连接已变更则拒绝写入并提示重新同步，旧连接的结果不写入快照或差异。
+- 确认差异与其他目录写入同一锁顺序：渠道 → 差异 → 快照；持锁后差异与快照以当前读取得，结束差异只对仍待确认的行生效，重复或并发确认只有一次生效，其余拒绝；确认只写所选上游字段，不改运营维护值。
+- 原生端点为适配器代码资产（`ChannelAdapterDefinition` 增可选 `native_models_url`，值登记在 `db/channel_param_mapping_seeds.json`，不新增渠道级配置项）：百炼 `GET https://dashscope.aliyuncs.com/api/v1/models?page_no=1&page_size=100`，按 `output.total` 翻页；DeepSeek 原生 `/models` 解析 `context_window/max_output_tokens/input_modalities/output_modalities/effort.supported_levels`；Kimi 原生 `/models` 解析 `context_length/supports_reasoning/supports_image_in/supports_video_in`。MiniMax、自定义渠道及其余供应商只取 ID，能力与窗口为 `null`。未知能力原值保留、不映射；原生请求失败显式报错，不退回空列表；添加时取不到快照仍保存空字段，不阻断添加。
 - 每个请求只解析一次该模型的唯一渠道，筛选模型 ID、入口协议、渠道启用、模型上架、平台价与渠道供应商原价（价格版本就绪），不满足即 `GATEWAY_CHANNEL_UNAVAILABLE`。渠道与供应商一对一、平台模型 ID 带供应商前缀，同一模型不存在多个渠道，失败只在渠道内重试、不跨渠道切换（网关中多候选与切换的遗留实现另批删除）；准入记录的渠道、上游 ID 与供应商原价必须等于实际发送。编码失败时立即把该尝试标记为 `failed/is_billable=0` 并显式返回 `GATEWAY_CHANNEL_UNAVAILABLE`，不得遗留永久 `admitted`。
 - 模型状态按 `disabled → pending_config → missing_channel → missing_price → price_incomplete（价格维度未补齐）→ missing_coefficient（系数未填）→ ready` 顺序推导；后两类为告警态，模型不可用。展示分组与排序由系统计算；能力标签、上下文窗口与最大输出以上游同步快照为展示与下发真源（上游缺的由运营补齐维护），思考档位按平台五档适配（§9.9）。覆盖层只保存上架状态、默认思考档与显示名；默认窗口 tokens 按 §9.4 公式计算，`context_size` 取同步快照优先。
 - 模型上架状态进入预检与每次新调用准入：预检返回 `MODEL_NOT_READY`，网关返回 `GATEWAY_MODEL_NOT_FOUND` 并标注下线原因。已打开轮次的下一次新调用同样检查；已发出的单次上游请求按既有收尾规则完成，不中断在途响应。
@@ -210,19 +214,19 @@
 | POST | `/api/v1/me/byok/models` | 登录态；入参 `{base_url, protocol, api_key}`，返回 `{models:[{id}]}`；同时承担模型列表拉取与校验 |
 | GET | `/api/v1/me/byok/providers` | 登录态返回供应商预设；代码资产 `db/byok_provider_presets.json`，不含密钥；返回 `icon_url` 品牌图标绝对地址 |
 | POST / DELETE | `/api/v1/devices`、`/api/v1/gateway-tokens`、`/api/v1/gateway-tokens/{id}` | 设备注册、网关令牌签发与吊销；签发要求登录会话绑定设备与请求 `device_id` 一致 |
-| GET | `/api/v1/models` | 登录态模型目录：业务默认值、上游同步快照字段（平台能力标签、上下文窗口、最大输出等）、思考档位字段（支持档位与默认档）与生效平台价；返回 `provider/icon_url`，模型复用所属供应商品牌图标 |
+| GET | `/api/v1/models` | 登录态模型目录：业务默认值、上游同步快照字段（只含 `capabilities`、`context_window`、`max_output_tokens`，运营维护值优先，`null`＝上游未提供；不含管理信息）、思考档位字段（支持档位与默认档）与生效平台价；返回 `provider/icon_url`，模型复用所属供应商品牌图标 |
 | GET / POST | `/api/v1/admin/channels` | 渠道卡片列表与创建；创建落库前强制连接预检；返回 `provider_label/icon_url` |
 | POST | `/api/v1/admin/channels/preflight` | 保存密钥前的一次性连接预检，不落库、不保存密钥 |
 | PATCH | `/api/v1/admin/channels/{id}` | 重命名、轮换密钥、启停；自定义渠道可改地址与协议 |
 | POST | `/api/v1/admin/channels/{id}/probe` | 探活并持久化时间、结果、HTTP 状态与耗时 |
 | POST | `/api/v1/admin/channels/{id}/models/sync` | 只读同步候选（取供应商原生模型端点），不自动写目录或上架；候选含平台能力标签、上下文窗口与最大输出 |
-| POST | `/api/v1/admin/channels/{id}/models` | 批量添加；重复提交幂等跳过；添加时同步一次上游快照并保存 |
-| POST | `/api/v1/admin/channels/{id}/models/resync` | 运营手动触发重新同步：按供应商原生端点拉取并逐项列出差异（价格、窗口、能力），生成待确认差异，不立即生效 |
-| POST | `/api/v1/admin/model-sync-diffs/{id}/confirm` | 确认待生效差异并应用：只应用确认项；运营维护过的字段（档位、补齐的价格等）不被覆盖；价格变化生成新价格版本 |
+| POST | `/api/v1/admin/channels/{id}/models` | 批量添加；重复提交幂等跳过；添加时同步一次上游快照并保存；返回 `{channel_id, added, skipped, snapshot_warning}`，`snapshot_warning` 在快照未取得或部分未取得时为提示文案，否则为 `null`（模型仍添加） |
+| POST | `/api/v1/admin/channels/{id}/models/resync` | 运营手动触发重新同步（可选查询参数 `model_id` 只同步一个模型）：按供应商原生端点拉取并逐项列出差异（价格、窗口、能力），生成待确认差异，不立即生效；返回 `{diffs:[差异], missing_models:[{model_id, upstream_model_id}]}`。整渠道同步时上游未返回的模型列入 `missing_models`，不生成差异、不改其快照与运营值；指定 `model_id` 而上游未返回时 503 `GATEWAY_CHANNEL_UNAVAILABLE`，不在目录中时 404 `GATEWAY_MODEL_NOT_FOUND`（均不写入）；拉取期间渠道连接被修改时 400 `GATEWAY_PARAM_REJECTED` |
+| POST | `/api/v1/admin/model-sync-diffs/{id}/confirm` | 确认待生效差异并应用：只应用确认项；运营维护过的字段（档位、补齐的价格等）不被覆盖；价格变化生成新价格版本；差异已处理（含重复与并发确认）返回 400 `GATEWAY_PARAM_REJECTED`，不重复生效与审计 |
 | DELETE | `/api/v1/admin/channels/{id}/models?model_id=<编码后的平台模型 ID>` | 单条移除，无请求体，返回 `{channel_id, model_id, remaining_models, routing_enabled, warning?}`；`model_id` 缺失或空白返回 400，不存在返回 404 `GATEWAY_MODEL_NOT_FOUND` |
-| PATCH | `/api/v1/admin/channels/{id}/models?model_id=<编码后的平台模型 ID>` | 受理 `upstream_model_id` 或 `capabilities`（至少一项，缺省字段不修改）；平台模型 ID 不在请求体中出现；`model_id` 缺失或空白返回 400，不存在返回 404 `GATEWAY_MODEL_NOT_FOUND` |
+| PATCH | `/api/v1/admin/channels/{id}/models?model_id=<编码后的平台模型 ID>` | 受理 `upstream_model_id`、`capabilities`、`context_window`、`max_output_tokens`（至少一项，缺省字段不修改）；窗口两字段为正整数，显式 `null` 清除运营值；平台模型 ID 不在请求体中出现；`model_id` 缺失或空白返回 400，不存在返回 404 `GATEWAY_MODEL_NOT_FOUND` |
 | GET | `/api/v1/admin/channel-presets` | 六家供应商适配器摘要，不含连接技术字段编辑能力；返回 `icon_url` |
-| GET | `/api/v1/admin/models` | 聚合模型状态（含「价格维度未补齐」「系数未填」告警态）、业务默认值、最终显示名与可空 `display_name` 覆盖、上游同步快照（能力标签、窗口、最大输出）、思考档位字段与三态、供应商原价、模型系数与平台价；返回 `provider/icon_url` |
+| GET | `/api/v1/admin/models` | 聚合模型状态（含「价格维度未补齐」「系数未填」告警态）、业务默认值、最终显示名与可空 `display_name` 覆盖、上游同步快照（能力标签、窗口、最大输出）及管理信息（`capabilities_raw` 上游原始能力取值、`synced_at` 最近同步时间、`operator_overrides` 运营维护的窗口值、`field_sources` 为 `capabilities/context_window/max_output_tokens` 各标 `upstream`/`operator`/`unknown`）、思考档位字段与三态、供应商原价、模型系数与平台价；返回 `provider/icon_url` |
 | PUT | `/api/v1/admin/models/defaults?model_id=<编码后的平台模型 ID>` | 受理 `is_available/default_level` 与可选 `display_name`；缺省不修改显示名，空字符串清空覆盖，`default_window_ratio` 为已删除字段，请求携带即 400；平台模型 ID 不出现在路径或请求体中，`model_id` 缺失或空白返回 400 标准错误体（RFC 9457，含 `trace_id`） |
 | POST | `/api/v1/admin/model-prices`、`/api/v1/admin/provider-prices`、`/api/v1/admin/time-bands`、`/api/v1/admin/billing-items` | 平台价版本（含模型级系数与兑换比例）、供应商原价（四维三态、思考模式输出价、阶梯档、忙闲时段价）、忙闲时段与计费项；在模型配置抽屉维护 |
 | GET / POST / PATCH | `/api/v1/admin/plans`、`/api/v1/admin/plans/{id}` | 当前套餐商品要素与上下架；PATCH 必须携带 `expected_config_version` |

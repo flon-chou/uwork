@@ -767,8 +767,9 @@ CREATE TABLE business_model_sync_snapshot (   -- 上游同步快照（展示与�
   name VARCHAR(128),
   description TEXT,
   provider VARCHAR(64), inference_provider VARCHAR(64),
-  capabilities_raw JSON NOT NULL,             -- 上游原始能力取值（保留）
-  capabilities_norm JSON NOT NULL,            -- 平台统一能力标签集（14 项标识）
+  capabilities_raw JSON,                      -- 上游原始能力取值；NULL＝未提供，[]＝明确无能力
+  capabilities_norm JSON,                     -- 平台统一能力标签集（14 项标识）；未知原值不映射
+  operator_overrides JSON NOT NULL DEFAULT (JSON_OBJECT()), -- 运营维护 context_window/max_output_tokens；缺省 {}
   context_window BIGINT, max_input_tokens BIGINT, max_output_tokens BIGINT, -- NULL＝上游未提供
   max_reasoning_tokens BIGINT, reasoning_max_input_tokens BIGINT, reasoning_max_output_tokens BIGINT,
   request_modality JSON NOT NULL, response_modality JSON NOT NULL,
@@ -797,7 +798,8 @@ CREATE TABLE business_model_channel (
   custom_base_url VARCHAR(512),
   custom_protocol VARCHAR(16) CHECK (custom_protocol IN ('openai','anthropic')),
   api_key_cipher VARBINARY(1024) NOT NULL,
-  model_catalog JSON NOT NULL,                -- [{model_id, upstream_model_id, capabilities?}]；model_id={provider}/{upstream_model_id}；capabilities 取 14 项平台能力标签标识
+  model_catalog JSON NOT NULL,                -- [{model_id, upstream_model_id, capabilities?}]；model_id={provider}/{upstream_model_id}；capabilities 为运营维护的 14 项标签，缺省/空数组跟随快照，非空覆盖上游
+  -- 展示值＝运营维护值优先，否则取上游快照；窗口运营值在快照 operator_overrides，PATCH null 清除。存量 capabilities 全部清空，其他目录字段不变；库中确有已标注的能力标签时属破坏性操作，须 commercial_reset_authorized 显式授权，无可清标签时无须授权。
   status VARCHAR(16) NOT NULL DEFAULT 'active' CHECK (status IN ('active','disabled')),
   last_probe_at TIMESTAMP(6),
   last_probe_ok TINYINT(1),

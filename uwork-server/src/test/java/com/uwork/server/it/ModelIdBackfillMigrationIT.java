@@ -99,7 +99,7 @@ class ModelIdBackfillMigrationIT {
     void backfillsCurrentConfigWithProviderPrefixAndLeavesHistoryUntouched() {
         Map<String, List<Map<String, Object>>> historyBefore = rowsOf(HISTORY);
 
-        flyway(null).migrate();
+        flyway("19").migrate();
 
         // 渠道目录：只改 model_id，能力标签等其余字段与目录内顺序不变；dev 现有 5 条按规则得到新 ID
         JsonNode catalog = catalogOf("chndashscope");
@@ -237,7 +237,7 @@ class ModelIdBackfillMigrationIT {
     private void assertAborted(String expectedDetail) {
         Map<String, List<Map<String, Object>>> before = rowsOf(allTables());
 
-        assertThatThrownBy(() -> flyway(null).migrate())
+        assertThatThrownBy(() -> flyway("19").migrate())
                 .isInstanceOf(FlywayException.class)
                 .hasStackTraceContaining(expectedDetail);
 

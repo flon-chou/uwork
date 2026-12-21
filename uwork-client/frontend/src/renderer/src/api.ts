@@ -590,7 +590,7 @@ export interface ModelRow {
   status: string;
   context_size: number | null;
   output_size: number | null;
-  supports_thinking: boolean;
+  supports_thinking: boolean | null;
   thinking_forced: boolean;
   budget_only: boolean;
   is_available: boolean;

@@ -11,10 +11,10 @@ import tools.jackson.databind.deser.std.StdDeserializer;
 
 /** 渠道模型可编辑上游模型标识与运营标注的能力标签；至少提供一项。 */
 @JsonDeserialize(using = ChannelModelPatchRequest.Deserializer.class)
-public record ChannelModelPatchRequest(String upstream_model_id, List<String> capabilities) {
+public record ChannelModelPatchRequest(String upstream_model_id, List<String> capabilities, JsonNode windowOverrides) {
 
     public static final class Deserializer extends StdDeserializer<ChannelModelPatchRequest> {
-        private static final Set<String> FIELDS = Set.of("upstream_model_id", "capabilities");
+        private static final Set<String> FIELDS = Set.of("upstream_model_id", "capabilities", "context_window", "max_output_tokens");
 
         public Deserializer() {
             super(ChannelModelPatchRequest.class);
@@ -24,9 +24,18 @@ public record ChannelModelPatchRequest(String upstream_model_id, List<String> ca
         public ChannelModelPatchRequest deserialize(JsonParser parser, DeserializationContext context) {
             JsonNode node = parser.readValueAsTree();
             StrictDtoFields.validate(node, FIELDS);
+            tools.jackson.databind.node.ObjectNode windows = tools.jackson.databind.node.JsonNodeFactory.instance.objectNode();
+            for (String field : List.of("context_window", "max_output_tokens")) {
+                if (!node.has(field)) continue;
+                JsonNode value = node.get(field);
+                if (!value.isNull() && (!value.isIntegralNumber() || !value.canConvertToLong() || value.asLong() <= 0)) {
+                    throw new IllegalArgumentException(field + " 必须为正整数或 null");
+                }
+                windows.set(field, value);
+            }
             return new ChannelModelPatchRequest(
                     StrictDtoFields.text(node, "upstream_model_id"),
-                    StrictDtoFields.stringList(node, "capabilities"));
+                    StrictDtoFields.stringList(node, "capabilities"), windows);
         }
     }
 }

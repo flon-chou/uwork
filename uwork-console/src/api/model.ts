@@ -9,12 +9,18 @@ export type ChannelProtocol = 'openai' | 'anthropic';
 export type ModelCapability =
   | 'text'
   | 'thinking'
-  | 'multimodal'
-  | 'embedding'
-  | 'rerank'
-  | 'speech'
+  | 'vision'
+  | 'omni'
+  | 'speech-recognition'
+  | 'speech-synthesis'
+  | 'realtime-voice'
   | 'image'
-  | 'video';
+  | 'video'
+  | '3d-generation'
+  | 'world-model'
+  | 'audio-understanding'
+  | 'embedding'
+  | 'rerank';
 
 export interface CatalogEntry {
   model_id: string;
@@ -26,6 +32,9 @@ export interface CatalogEntry {
 export interface ChannelModelCandidate {
   upstream_model_id: string;
   already_added: boolean;
+  capabilities?: ModelCapability[] | null;
+  context_window?: number | null;
+  max_output_tokens?: number | null;
 }
 
 /** 添加渠道模型的请求条目：平台模型 ID 由服务端按「供应商标识/上游模型 ID」生成，请求不携带。 */
@@ -44,6 +53,7 @@ export interface ChannelModelBatchResult {
   channel_id: string;
   added: number;
   skipped: number;
+  snapshot_warning?: string | null;
 }
 
 export interface Channel {
@@ -99,6 +109,21 @@ export interface ChannelPreflightRequest {
 export interface ChannelModelPatchRequest {
   upstream_model_id?: string;
   capabilities?: ModelCapability[];
+  context_window?: number | null;
+  max_output_tokens?: number | null;
+}
+
+export interface ModelSyncDiff {
+  id: string;
+  model_id: string;
+  status: 'pending' | 'applied' | 'discarded';
+  items: {field: string; before: unknown; after: unknown; operator_maintained: boolean}[];
+}
+
+/** 重新同步结果：整渠道同步时上游未返回的模型单列，不生成差异、不改其快照与运营值。 */
+export interface ModelResyncResult {
+  diffs: ModelSyncDiff[];
+  missing_models: {model_id: string; upstream_model_id: string}[];
 }
 
 export interface ProbeResult {
@@ -209,6 +234,12 @@ export interface TimeBandPublishInput {
 }
 
 export interface AdminModel {
+  capabilities?: ModelCapability[] | null;
+  capabilities_raw?: unknown;
+  context_window?: number | null;
+  max_output_tokens?: number | null;
+  synced_at?: string | null;
+  field_sources?: Record<string, 'upstream' | 'operator' | 'unknown'>;
   model_id: string;
   label: string;
   provider: string;
@@ -295,6 +326,13 @@ export const removeChannelModel = (id: string, modelId: string) =>
   request<void>(channelModelUrl(id, modelId), {
     method: 'DELETE',
   });
+
+export const resyncChannelModels = (id: string, modelId?: string) =>
+  request<ModelResyncResult>(`/api/v1/admin/channels/${encodeURIComponent(id)}/models/resync${
+    modelId ? `?${new URLSearchParams({model_id: modelId})}` : ''}`, {method: 'POST'});
+
+export const confirmModelSyncDiff = (id: string, fields: string[]) =>
+  request(`/api/v1/admin/model-sync-diffs/${encodeURIComponent(id)}/confirm`, {method: 'POST', body: {fields}});
 
 export const listAdminModels = () => request<AdminModel[]>('/api/v1/admin/models');
 

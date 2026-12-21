@@ -1,19 +1,4 @@
-"""能力注册表：官方能力卡基线＋云端覆盖合并（T-c03；US-CLI-22/23/24/26；§9.2/§9.7/§9.9）。
-
-- 官方 ``ModelCard``（各官方模型类 ``list_models()``）为能力、窗口与思考映射唯一真源；
-  云端 ``GET /api/v1/models`` 只提供部署与商业覆盖。
-- 合并规则（§9.2）：冲突时**能力以官方卡为准，商业以云端为准**——官方
-  ``status=sunset`` 无论覆盖层如何一律不可用（原因「模型下线」）；覆盖层
-  ``is_available=false`` 为商业原因（套餐不含或组织未授权——云端 DTO 现状
-  只有布尔，细化待云端泳道）。
-- 三态能力（US-CLI-26）：不支持思考（output_types 无 ``application/x-thinking``）
-  →开关置灰；强制思考（参数覆盖 ``thinking_enable.hidden``，如 Kimi 旗舰恒开）
-  →开关锁定显示锁图标；仅预算档（有 ``thinking_budget`` 无 ``reasoning_effort``）
-  →强度下拉显示「高 · 16K」预算文案（§9.9 映射驱动）。
-- 本地端点 ``GET /v1/models``（§8.13 登记，见 ``api/models.py``）：渲染层偏好页
-  消费；Authorization 由调用方透传（内核不持有 Bearer），云端不可达时降级为
-  仅官方卡＋显式标注 ``overlay_available=false``（不静默假装已同步）。
-"""
+"""能力与窗口来自云端上游同步快照，官方卡仅提供既有思考档位映射。"""
 
 from __future__ import annotations
 
@@ -77,7 +62,7 @@ class MergedModelView:
     status: str
     context_size: int | None
     output_size: int | None
-    supports_thinking: bool
+    supports_thinking: bool | None
     thinking_forced: bool
     budget_only: bool
     is_available: bool
@@ -183,98 +168,46 @@ def merged_models(
     overlay_rows: list[dict[str, Any]] | None,
     cards: list[ModelCard] | None = None,
 ) -> list[MergedModelView]:
-    """合并官方卡与云端覆盖层（§9.2 规则；overlay_rows=None 表示云端不可达）。
-
-    冲突裁定：能力字段（supports_thinking/context_size/三态）只取官方卡；
-    商业字段（is_available/默认档/展示/风险位/价格）只取覆盖层。覆盖层独有
-    （无官方卡）的目录模型照发——能力字段置未知态，窗口滑杆不可用。云端可达
-    而无覆盖行＝平台未部署，不可用。
-    """
-    cards = cards if cards is not None else official_cards()
-    overlay_by_id = {row.get("model_id"): row for row in (overlay_rows or [])}
+    """能力与窗口只消费云端快照；官方卡仅保留现有档位映射。"""
+    if not overlay_rows:
+        return []
+    level_cards = {card.name: card for card in (cards if cards is not None else official_cards())}
     views: list[MergedModelView] = []
-    matched: set[str] = set()
-    for card in cards:
-        overlay = overlay_by_id.get(card.name)
-        if overlay is not None:
-            matched.add(card.name)
-        supports_thinking = _card_supports_thinking(card)
-        forced = supports_thinking and _card_thinking_forced(card)
-        budget_only = supports_thinking and _card_budget_only(card)
-        sunset = card.status == "sunset"
-        commercial_blocked = overlay is not None and not overlay.get(
-            "is_available", True
-        )
-        not_in_catalog = overlay_rows is not None and overlay is None
-        is_available = not sunset and not commercial_blocked and not not_in_catalog
-        reason = None
-        if sunset:
-            reason = REASON_SUNSET
-        elif commercial_blocked:
-            reason = REASON_COMMERCIAL
-        elif not_in_catalog:
-            reason = REASON_NOT_DEPLOYED
-        views.append(
-            MergedModelView(
-                model_id=card.name,
-                model_class=card.model_class,
-                label=str((overlay or {}).get("label") or display_name_of(card.name)),
-                status=card.status,
-                context_size=card.context_size,
-                output_size=card.output_size,
-                supports_thinking=supports_thinking,
-                thinking_forced=forced,
-                budget_only=budget_only,
-                is_available=is_available,
-                unavailable_reason=reason,
-                display_group=(overlay or {}).get("display_group"),
-                sort_order=int((overlay or {}).get("sort_order", 0)),
-                default_level=effective_default_level(
-                    card, (overlay or {}).get("default_level")
-                ),
-                default_window_tokens=compute_default_window_tokens(card.context_size),
-                level_map=level_map_for_card(card),
-                price=(overlay or {}).get("price"),
-                slider_bounds=(
-                    window_bounds(card.context_size) if card.context_size else None
-                ),
-                level_labels=dict(BUDGET_LEVEL_LABELS) if budget_only else {},
-                provider=(overlay or {}).get("provider"),
-                icon_url=(overlay or {}).get("icon_url"),
-            )
-        )
-    for model_id, overlay in overlay_by_id.items():
-        if model_id in matched or model_id is None:
+    for overlay in overlay_rows:
+        model_id = overlay.get("model_id")
+        if not isinstance(model_id, str):
             continue
-        views.append(
-            MergedModelView(
-                model_id=model_id,
-                model_class="",
-                label=str(overlay.get("label") or display_name_of(model_id)),
-                status="active",
-                context_size=None,
-                output_size=None,
-                supports_thinking=False,
-                thinking_forced=False,
-                budget_only=False,
-                is_available=bool(overlay.get("is_available", True)),
-                unavailable_reason=(
-                    None
-                    if overlay.get("is_available", True)
-                    else REASON_COMMERCIAL
-                ),
-                display_group=overlay.get("display_group"),
-                sort_order=int(overlay.get("sort_order", 0)),
-                default_level=str(overlay.get("default_level", "medium")),
-                default_window_tokens=None,
-                level_map={},
-                price=overlay.get("price"),
-                slider_bounds=None,
-                level_labels={},
-                has_official_card=False,
-                provider=overlay.get("provider"),
-                icon_url=overlay.get("icon_url"),
-            )
-        )
+        capabilities = overlay.get("capabilities")
+        supports_thinking = None if capabilities is None else "thinking" in capabilities
+        context = overlay.get("context_window")
+        output = overlay.get("max_output_tokens")
+        card = level_cards.get(model_id)
+        budget_only = bool(supports_thinking and card and _card_budget_only(card))
+        is_available = bool(overlay.get("is_available", True))
+        views.append(MergedModelView(
+            model_id=model_id,
+            model_class=card.model_class if card else "",
+            label=str(overlay.get("label") or display_name_of(model_id)),
+            status="active",
+            context_size=context,
+            output_size=output,
+            supports_thinking=supports_thinking,
+            thinking_forced=bool(supports_thinking and card and _card_thinking_forced(card)),
+            budget_only=budget_only,
+            is_available=is_available,
+            unavailable_reason=None if is_available else REASON_COMMERCIAL,
+            display_group=overlay.get("display_group"),
+            sort_order=int(overlay.get("sort_order", 0)),
+            default_level=effective_default_level(card, overlay.get("default_level"))
+                if card else str(overlay.get("default_level", "medium")),
+            default_window_tokens=compute_default_window_tokens(context),
+            level_map=level_map_for_card(card) if card else {},
+            price=overlay.get("price"),
+            slider_bounds=window_bounds(context) if context else None,
+            level_labels=dict(BUDGET_LEVEL_LABELS) if budget_only else {},
+            has_official_card=card is not None,
+            provider=overlay.get("provider"),
+            icon_url=overlay.get("icon_url"),
+        ))
     views.sort(key=lambda v: (v.display_group or "", v.sort_order, v.model_id))
     return views

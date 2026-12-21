@@ -10,16 +10,21 @@ export const CHANNEL_CONTENT_WIDTH = CHANNEL_DRAWER_WIDTH - 48;
 /** 候选表列宽：勾选／上游模型 ID／平台模型 ID。 */
 export const CANDIDATE_COLUMNS = {
   selection: 48,
-  upstream: 300,
-  platform: 484,
+  upstream: 220,
+  platform: 180,
+  capability: 192,
+  context: 96,
+  output: 96,
 } as const;
 
 /** 已添加模型表列宽：平台模型 ID／上游模型 ID／能力／操作。 */
 export const ADDED_COLUMNS = {
-  platformId: 224,
-  upstream: 248,
-  capability: 260,
-  actions: 100,
+  platformId: 180,
+  upstream: 172,
+  capability: 190,
+  context: 100,
+  output: 100,
+  actions: 90,
 } as const;
 
 /** 列表滚动区高度（表格内部滚动，抽屉体只滚上方固定区）。 */

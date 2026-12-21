@@ -56,7 +56,7 @@ class ChannelModelSyncServiceTest {
             SafeUpstreamHttp http = new SafeUpstreamHttp(new SafeDns(
                     hostname -> List.of(InetAddress.getByName("127.0.0.1"))));
             ChannelModelSyncService service = new ChannelModelSyncService(
-                    admin, mock(AuditPort.class), mapper, http, 1000);
+                    admin, mock(AuditPort.class), mapper, http, mock(com.uwork.server.modelgateway.channel.service.ModelSyncSnapshotService.class), new com.uwork.server.modelgateway.adapter.service.ChannelAdapterService(mapper), 1000);
 
             JsonNode candidates = mapper.valueToTree(service.syncModels("ch1").candidates());
 
@@ -75,7 +75,7 @@ class ChannelModelSyncServiceTest {
         Fixture fixture = fixture("[]");
 
         ChannelModelSyncService.BatchResult result = fixture.service().addModels("ch1", List.of(
-                new ModelAddRequest("MiniMax/MiniMax-M4", List.of("thinking", "text"))));
+                new ModelAddRequest("MiniMax/MiniMax-M4", List.of("thinking", "text"))), none());
 
         assertThat(result.added()).isEqualTo(1);
         assertThat(result.skipped()).isZero();
@@ -89,7 +89,7 @@ class ChannelModelSyncServiceTest {
                 + "\"upstream_model_id\":\"renamed\"}]");
 
         ChannelModelSyncService.BatchResult result = fixture.service()
-                .addModels("ch1", List.of(new ModelAddRequest("renamed", null)));
+                .addModels("ch1", List.of(new ModelAddRequest("renamed", null)), none());
 
         assertThat(result.added()).isZero();
         assertThat(result.skipped()).isEqualTo(1);
@@ -103,7 +103,7 @@ class ChannelModelSyncServiceTest {
                 + "\"upstream_model_id\":\"renamed\"}]");
 
         assertThatThrownBy(() -> fixture.service()
-                        .addModels("ch1", List.of(new ModelAddRequest("old-name", null))))
+                        .addModels("ch1", List.of(new ModelAddRequest("old-name", null)), none()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("平台模型 ID 已被渠道内另一模型占用：openai/old-name");
         verify(fixture.admin(), never()).replaceModelCatalog(
@@ -114,12 +114,12 @@ class ChannelModelSyncServiceTest {
     void overLongGeneratedModelIdIsRejectedWithoutTruncation() {
         // "openai/" 占 7 字符：96 字符上限内恰好放得下 89 字符的上游 ID，90 字符即超限
         Fixture fitting = fixture("[]");
-        fitting.service().addModels("ch1", List.of(new ModelAddRequest("u".repeat(89), null)));
+        fitting.service().addModels("ch1", List.of(new ModelAddRequest("u".repeat(89), null)), none());
         assertThat(fitting.savedCatalog().getFirst().modelId()).hasSize(96);
 
         Fixture rejected = fixture("[]");
         assertThatThrownBy(() -> rejected.service()
-                        .addModels("ch1", List.of(new ModelAddRequest("u".repeat(90), null))))
+                        .addModels("ch1", List.of(new ModelAddRequest("u".repeat(90), null)), none()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("平台模型 ID 超过长度上限 96");
         verify(rejected.admin(), never()).replaceModelCatalog(
@@ -131,11 +131,36 @@ class ChannelModelSyncServiceTest {
         Fixture fixture = fixture("[]");
 
         assertThatThrownBy(() -> fixture.service()
-                        .addModels("ch1", List.of(new ModelAddRequest("  ", null))))
+                        .addModels("ch1", List.of(new ModelAddRequest("  ", null)), none()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("upstream_model_id 必须为非空字符串");
         verify(fixture.admin(), never()).replaceModelCatalog(
                 org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyList());
+    }
+
+    @Test
+    void invalidBatchIsRejectedBeforeAnyUpstreamRequest() throws Exception {
+        ChannelAdminService admin = mock(ChannelAdminService.class);
+        ChannelDO channel = channel("[{\"model_id\":\"openai/old-name\",\"upstream_model_id\":\"renamed\"}]");
+        when(admin.find("ch1")).thenReturn(channel);
+        SafeUpstreamHttp http = mock(SafeUpstreamHttp.class);
+        ChannelModelSyncService service = new ChannelModelSyncService(
+                admin, mock(AuditPort.class), mapper, http, mock(com.uwork.server.modelgateway.channel.service.ModelSyncSnapshotService.class), new com.uwork.server.modelgateway.adapter.service.ChannelAdapterService(mapper), 1000);
+
+        java.util.Arrays.<List<ModelAddRequest>>asList(
+                java.util.Arrays.asList(new ModelAddRequest("fresh", null), null),
+                List.of(new ModelAddRequest("  ", null)),
+                List.of(new ModelAddRequest("u".repeat(90), null)),
+                List.of(new ModelAddRequest("fresh", List.of("bogus"))),
+                List.of(new ModelAddRequest("old-name", null))).forEach(batch ->
+                assertThatThrownBy(() -> service.prefetchForAdd("ch1", batch))
+                        .isInstanceOf(IllegalArgumentException.class));
+
+        verify(http, never()).send(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
+
+    private static ChannelModelSyncService.UpstreamFetch none() {
+        return ChannelModelSyncService.UpstreamFetch.of(channel("[]"), List.of());
     }
 
     private Fixture fixture(String catalog) {
@@ -143,7 +168,7 @@ class ChannelModelSyncServiceTest {
         ChannelDO channel = channel(catalog);
         when(admin.findForUpdate("ch1")).thenReturn(channel);
         ChannelModelSyncService service = new ChannelModelSyncService(
-                admin, mock(AuditPort.class), mapper, new SafeUpstreamHttp(), 1000);
+                admin, mock(AuditPort.class), mapper, new SafeUpstreamHttp(), mock(com.uwork.server.modelgateway.channel.service.ModelSyncSnapshotService.class), new com.uwork.server.modelgateway.adapter.service.ChannelAdapterService(mapper), 1000);
         return new Fixture(admin, service);
     }
 

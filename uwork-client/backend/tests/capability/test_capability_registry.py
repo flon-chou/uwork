@@ -15,10 +15,7 @@ from agentscope.model import ModelCard
 
 from uwork_kernel.assembly.app import build_app
 from uwork_kernel.model.catalog import (
-    BUDGET_LEVEL_LABELS,
     REASON_COMMERCIAL,
-    REASON_NOT_DEPLOYED,
-    REASON_SUNSET,
     merged_models,
     official_cards,
 )
@@ -55,7 +52,7 @@ def test_default_window_tokens_uses_200k_and_small_model_ceiling():
 
 
 def test_models_view_exposes_tokens_not_ratio():
-    views = merged_models([_overlay(default_window_tokens=200_000)])
+    views = merged_models([_overlay(default_window_tokens=200_000, context_window=1_000_000)])
     view = next(v for v in views if v.model_id == "qwen3.5-plus")
     assert view.context_size == 1_000_000
     assert view.default_window_tokens == 200_000
@@ -77,10 +74,9 @@ def test_official_cards_dedupe_cross_class_same_name():
     assert len(names) == len(set(names)), "同名模型在目录中必须唯一"
 
 
-def test_merge_capability_from_official_card_commercial_from_overlay():
-    views = merged_models([_overlay()])
+def test_merge_capability_from_snapshot_and_commercial_from_overlay():
+    views = merged_models([_overlay(capabilities=["thinking"], context_window=1_000_000)])
     view = next(v for v in views if v.model_id == "qwen3.5-plus")
-    # 能力＝官方卡（思考支持、窗口、滑杆区间）
     assert view.supports_thinking is True
     assert view.context_size == 1_000_000
     assert view.slider_bounds == (200_000, 900_000)
@@ -96,8 +92,7 @@ def test_merge_capability_from_official_card_commercial_from_overlay():
 def test_cloud_label_wins_and_offline_auto_names():
     views = merged_models([_overlay(label="运营名称")])
     assert next(v for v in views if v.model_id == "qwen3.5-plus").label == "运营名称"
-    offline = merged_models(None)
-    assert next(v for v in offline if v.model_id == "qwen3.5-plus").label == "Qwen3.5-Plus"
+    assert merged_models(None) == []
 
 
 def test_overlay_cannot_override_official_level_map():
@@ -162,8 +157,8 @@ def test_level_map_uses_official_effort_compatibility_and_budget_cap():
     assert budget_view.level_map["max"]["thinking_budget"] == 8192
 
 
-def test_conflict_official_sunset_wins_over_overlay_available():
-    """冲突裁定：官方卡 sunset 时覆盖层 is_available=true 也判不可用。"""
+def test_official_card_does_not_override_snapshot_availability():
+    """能力与可用性取快照与商业覆盖，不再以官方卡状态覆盖。"""
     sunset_card = ModelCard(
         name="legacy-model",
         label="旧模型",
@@ -177,8 +172,8 @@ def test_conflict_official_sunset_wins_over_overlay_available():
         [_overlay(model_id="legacy-model", is_available=True)], [sunset_card]
     )
     view = views[0]
-    assert view.is_available is False
-    assert view.unavailable_reason == REASON_SUNSET
+    assert view.is_available is True
+    assert view.unavailable_reason is None
 
 
 def test_unavailable_overlay_marks_commercial_reason():
@@ -199,9 +194,7 @@ def test_reachable_cloud_without_catalog_row_marks_not_deployed():
         parameters_overrides={},
     )
     views = merged_models([], [card])
-    assert len(views) == 1
-    assert views[0].is_available is False
-    assert views[0].unavailable_reason == REASON_NOT_DEPLOYED
+    assert views == []
 
 
 def test_reachable_cloud_keeps_catalog_rows_selectable():
@@ -229,26 +222,19 @@ def test_reachable_cloud_keeps_catalog_rows_selectable():
     by_id = {view.model_id: view for view in views}
     assert by_id["catalog-model"].is_available is True
     assert by_id["catalog-model"].unavailable_reason is None
-    assert by_id["other-model"].is_available is False
-    assert by_id["other-model"].unavailable_reason == REASON_NOT_DEPLOYED
+    assert "other-model" not in by_id
 
 
 def test_three_capability_states():
-    cards = official_cards()
-    views = merged_models(None, cards)
+    views = merged_models([
+        _overlay(model_id="dashscope/thinking", capabilities=["text", "thinking"]),
+        _overlay(model_id="dashscope/plain", capabilities=["text"]),
+        _overlay(model_id="dashscope/unknown", capabilities=None),
+    ], official_cards())
     by_id = {v.model_id: v for v in views}
-    # ① 强制思考锁定（Kimi K3 旗舰恒开：参数覆盖 thinking_enable.hidden）
-    kimi = by_id.get("kimi-k3")
-    assert kimi is not None and kimi.thinking_forced is True
-    # ② 仅预算档（有 thinking_budget 无 reasoning_effort →「高 · 16K」文案）
-    budget_views = [v for v in views if v.budget_only]
-    assert budget_views, "官方 DashScope 系应有预算档模型"
-    sample = budget_views[0]
-    assert sample.level_labels == BUDGET_LEVEL_LABELS
-    assert sample.level_labels["high"] == "高 · 16K"
-    # ③ 不支持思考（output_types 无 x-thinking）→开关置灰
-    plain = [v for v in views if not v.supports_thinking]
-    assert plain, "官方卡全集应含不支持思考的模型"
+    assert by_id["dashscope/thinking"].supports_thinking is True
+    assert by_id["dashscope/plain"].supports_thinking is False
+    assert by_id["dashscope/unknown"].supports_thinking is None
 
 
 def test_overlay_only_catalog_model_included_with_unknown_capability():
@@ -261,14 +247,8 @@ def test_overlay_only_catalog_model_included_with_unknown_capability():
     assert view.label == "Gateway-Only-Model"
 
 
-def test_offline_degrades_to_official_cards_only():
-    views = merged_models(None)
-    assert all(v.price is None for v in views)
-    assert all(v.display_group is None for v in views)
-    # 无覆盖层时默认档回退平台缺省（medium）；默认窗口按官方卡 context_size 计算 tokens
-    view = next(v for v in views if v.model_id == "qwen3.5-plus")
-    assert view.default_level == "medium"
-    assert view.default_window_tokens == 200_000
+def test_offline_degrades_to_snapshot_only():
+    assert merged_models(None) == []
 
 
 def test_models_endpoint_forwards_authorization_and_merges(tmp_path):
@@ -285,6 +265,8 @@ def test_models_endpoint_forwards_authorization_and_merges(tmp_path):
                 _overlay(
                     model_id="glm-5.2",
                     default_level="high",
+                    capabilities=["thinking"],
+                    context_window=1_000_000,
                 )
             ],
         )
@@ -338,8 +320,7 @@ def test_models_endpoint_empty_catalog_available_but_unselectable():
     response = asyncio.run(call())
     body = response.json()
     assert body["overlay_available"] is True
-    assert body["models"]
-    assert all(model["is_available"] is False for model in body["models"])
+    assert body["models"] == []
 
 
 def test_models_endpoint_offline_marks_overlay_unavailable(tmp_path):
@@ -365,7 +346,7 @@ def test_models_endpoint_offline_marks_overlay_unavailable(tmp_path):
     response = asyncio.run(call())
     body = response.json()
     assert body["overlay_available"] is False, "断网降级必须显式标注，不静默"
-    assert len(body["models"]) >= 50
+    assert body["models"] == []
 
 
 def _mount(router):
@@ -393,7 +374,7 @@ def test_app_mounts_models_router(tmp_path, monkeypatch):
             ok = c.get("/v1/models")
             assert ok.status_code == 200
             assert ok.json()["overlay_available"] is False
-            assert len(ok.json()["models"]) >= 50
+            assert ok.json()["models"] == []
         with httpx.Client(base_url=base, trust_env=False, timeout=30) as c:
             denied = c.get("/v1/models")
             assert denied.status_code == 401, "票据门：无票据 401"

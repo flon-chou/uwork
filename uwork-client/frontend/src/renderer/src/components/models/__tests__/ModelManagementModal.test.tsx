@@ -23,7 +23,7 @@ const platformModel = (id: string, patch: Partial<ModelRow> = {}): ModelRow => (
   sort_order: 0,
   default_level: "medium",
   default_window_tokens: 50000,
-  level_map: {},
+  level_map: {off: {}, low: {}, medium: {}, high: {}, max: {}},
   price: null,
   slider_bounds: [30000, 90000],
   level_labels: {},
@@ -93,6 +93,27 @@ async function chooseCustomTab() {
 }
 
 describe("ModelManagementModal", () => {
+  it("快照能力未知与明确不支持分开显示", async () => {
+    stubBridge({models: [platformModel("unknown", {supports_thinking: null}), platformModel("plain", {supports_thinking: false})]});
+    renderModal();
+    expect(await screen.findByText("能力未知")).toBeInTheDocument();
+    expect(screen.getByText("不支持思考")).toBeInTheDocument();
+    expect(screen.getByLabelText("thinking-unknown")).toBeDisabled();
+    expect(screen.getByLabelText("thinking-plain")).toBeDisabled();
+  });
+
+  it("有思考能力但档位为空时仍可切换并保存且不发送档位", async () => {
+    const save = stubBridge({models: [platformModel("snapshot", {level_map: {}})]});
+    renderModal();
+    expect(await screen.findByText("档位未提供")).toBeInTheDocument();
+    expect(screen.queryByLabelText("level-snapshot")).toBeNull();
+    await userEvent.click(screen.getByLabelText("thinking-snapshot"));
+    await userEvent.click(screen.getByLabelText("thinking-snapshot"));
+    await userEvent.click(screen.getByRole("button", {name: /保存/}));
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(save.mock.calls[0][0].overrides.snapshot.thinking).toBe(true);
+    expect(save.mock.calls[0][0].overrides.snapshot.level).toBeUndefined();
+  });
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();

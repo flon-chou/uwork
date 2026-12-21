@@ -699,15 +699,15 @@ class ChannelModelSyncIT extends ItBase {
         mvc.perform(patchModel(modelId)
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"capabilities\":[\"thinking\",\"multimodal\",\"text\"]}"))
+                        .content("{\"capabilities\":[\"thinking\",\"vision\",\"text\"]}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.model_catalog[0].upstream_model_id").value("upstream-a"))
                 .andExpect(jsonPath("$.model_catalog[0].capabilities.length()").value(3))
                 .andExpect(jsonPath("$.model_catalog[0].capabilities[0]").value("text"))
                 .andExpect(jsonPath("$.model_catalog[0].capabilities[1]").value("thinking"))
-                .andExpect(jsonPath("$.model_catalog[0].capabilities[2]").value("multimodal"));
+                .andExpect(jsonPath("$.model_catalog[0].capabilities[2]").value("vision"));
         assertThat(auditMetadata("admin.channel.models.updated"))
-                .contains("\"after_capabilities\": [\"text\", \"thinking\", \"multimodal\"]");
+                .contains("\"after_capabilities\": [\"text\", \"thinking\", \"vision\"]");
 
         mvc.perform(patchModel(modelId)
                         .header("Authorization", ItAccounts.bearer(operatorToken))

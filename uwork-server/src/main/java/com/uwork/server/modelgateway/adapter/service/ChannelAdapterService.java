@@ -46,13 +46,15 @@ public class ChannelAdapterService {
                 if (!Protocol.OPENAI.equals(protocol) && !Protocol.ANTHROPIC.equals(protocol)) {
                     throw new IllegalStateException("供应商适配器协议非法：" + provider);
                 }
+                String nativeModelsUrl = optionalText(channel, "native_models_url");
                 loaded.add(new ChannelAdapterDefinition(
                         provider,
                         requiredText(channel, "label"),
                         requiredText(channel, "base_url"),
                         protocol,
                         requiredPositiveInt(channel, "max_retries"),
-                        requiredPositiveInt(channel, "timeout_ms")));
+                        requiredPositiveInt(channel, "timeout_ms"),
+                        nativeModelsUrl));
             }
         } catch (IOException | RuntimeException e) {
             throw new IllegalStateException("供应商适配器资源加载失败", e);
@@ -114,6 +116,15 @@ public class ChannelAdapterService {
                 protocol,
                 RetryPolicy.DEFAULT_MAX_RETRIES,
                 RetryPolicy.DEFAULT_TIMEOUT_MS);
+    }
+
+    private static String optionalText(JsonNode node, String field) {
+        JsonNode value = node.path(field);
+        if (value.isMissingNode() || value.isNull()) return null;
+        if (!value.isTextual() || value.asText().isBlank()) {
+            throw new IllegalArgumentException("供应商适配器字段格式无效：" + field);
+        }
+        return value.asText();
     }
 
     private static String requiredText(JsonNode node, String field) {

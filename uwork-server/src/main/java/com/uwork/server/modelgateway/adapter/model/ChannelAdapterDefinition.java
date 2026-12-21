@@ -7,4 +7,5 @@ public record ChannelAdapterDefinition(
         String baseUrl,
         String protocol,
         int maxRetries,
-        int timeoutMs) {}
+        int timeoutMs,
+        String nativeModelsUrl) {}

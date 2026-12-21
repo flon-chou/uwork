@@ -35,17 +35,29 @@ class ModelsControllerTest {
                         "ready", null, "company-private", List.of("ch2"), 1)));
         when(prices.listEffective(org.mockito.ArgumentMatchers.any())).thenReturn(List.of());
         ModelsController controller = new ModelsController(
-                models, prices, ClockHolder.system(), auth, new ProviderIconService());
+                models, prices, ClockHolder.system(), auth, new ProviderIconService(),
+                new com.uwork.server.modelgateway.channel.service.ModelSyncSnapshotService(
+                        mock(com.uwork.server.modelgateway.channel.dao.ModelSyncRepository.class),
+                        mock(com.uwork.server.modelgateway.channel.dao.ChannelRepository.class),
+                        mock(com.uwork.server.modelgateway.channel.service.ChannelAdminService.class),
+                        new tools.jackson.databind.ObjectMapper(), mock(com.uwork.server.common.AuditPort.class)));
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setScheme("https");
         request.setServerName("console.example.com");
         request.setServerPort(443);
         request.setRequestURI("/api/v1/models");
 
-        List<ModelView> views = controller.listModels("Bearer t", request);
+        var views = controller.listModels("Bearer t", request);
 
-        assertThat(views.getFirst().icon_url())
+        assertThat(views.getFirst().path("icon_url").asText())
                 .isEqualTo("https://console.example.com/model-icons/deepseek.svg");
-        assertThat(views.get(1).icon_url()).isNull();
+        assertThat(views.get(1).path("icon_url").isNull()).isTrue();
+        assertThat(views.getFirst().path("capabilities").isNull()).isTrue();
+        assertThat(views.getFirst().path("context_window").isNull()).isTrue();
+        // 普通目录只透出已登记业务字段，管理信息只在管理端模型列表出现
+        assertThat(views.getFirst().has("operator_overrides")).isFalse();
+        assertThat(views.getFirst().has("field_sources")).isFalse();
+        assertThat(views.getFirst().has("capabilities_raw")).isFalse();
+        assertThat(views.getFirst().has("synced_at")).isFalse();
     }
 }

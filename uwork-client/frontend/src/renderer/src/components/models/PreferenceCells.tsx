@@ -14,7 +14,7 @@ export interface CellProps {
 
 export function ThinkingCell({ row, value, onChange }: CellProps) {
   return (
-    <Tooltip title={row.supports_thinking ? row.thinking_forced ? "该模型强制思考" : undefined : "该模型不支持思考"}>
+    <Tooltip title={row.supports_thinking == null ? "上游未提供思考能力" : row.supports_thinking ? row.thinking_forced ? "该模型强制思考" : undefined : "该模型不支持思考"}>
       <span>
         <Switch
           size="small"
@@ -24,7 +24,8 @@ export function ThinkingCell({ row, value, onChange }: CellProps) {
           data-testid={`switch-${row.model_id}`}
           onChange={(checked) => onChange({
             thinking: checked,
-            level: checked ? value.level ?? "medium" : "off",
+            level: row.source === "custom" || Object.keys(row.level_map).length > 0
+              ? checked ? value.level ?? "medium" : "off" : undefined,
           })}
         />
         {row.thinking_forced && <LockOutlined data-testid={`lock-${row.model_id}`} title="该模型强制思考" />}
@@ -34,8 +35,10 @@ export function ThinkingCell({ row, value, onChange }: CellProps) {
 }
 
 export function LevelCell({ row, value, onChange }: CellProps) {
+  if (row.supports_thinking == null) return <Tag>能力未知</Tag>;
   if (!row.supports_thinking) return <Tag>不支持思考</Tag>;
   if (!value.thinking) return <Tag>已关闭</Tag>;
+  if (row.source !== "custom" && Object.keys(row.level_map).length === 0) return <Tag>档位未提供</Tag>;
   const labels = row.budget_only && Object.keys(row.level_labels).length > 0 ? row.level_labels : LEVEL_LABELS;
   return (
     <Space orientation="vertical" size={0}>

@@ -18,6 +18,13 @@ class ChannelAdapterServiceTest {
         assertThat(adapters.find("deepseek").orElseThrow().baseUrl())
                 .isEqualTo("https://api.deepseek.com/v1");
         assertThat(adapters.find("minimax").orElseThrow().protocol()).isEqualTo("openai");
+        assertThat(adapters.find("minimax").orElseThrow().nativeModelsUrl()).isNull();
+        assertThat(adapters.find("dashscope").orElseThrow().nativeModelsUrl())
+                .isEqualTo("https://dashscope.aliyuncs.com/api/v1/models");
+        assertThat(adapters.find("deepseek").orElseThrow().nativeModelsUrl())
+                .isEqualTo("https://api.deepseek.com/models");
+        assertThat(adapters.find("moonshot").orElseThrow().nativeModelsUrl())
+                .isEqualTo("https://api.moonshot.cn/v1/models");
         assertThat(adapters.resolve("deepseek", null, null).baseUrl())
                 .isEqualTo("https://api.deepseek.com/v1");
         assertThat(adapters.list()).hasSize(6);

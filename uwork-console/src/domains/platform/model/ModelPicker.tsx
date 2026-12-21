@@ -9,7 +9,8 @@ import {
   type ChannelModelBatchResult,
   type ChannelModelCandidate,
 } from '@/api/model';
-import {formatApiError} from '@/api/http';
+import {ApiRequestError, formatApiError} from '@/api/http';
+import {capabilityText} from './modelCapabilities';
 import DataTable from '@/components/DataTable';
 import ModelIcon from '@/components/ModelIcon';
 import {
@@ -243,9 +244,9 @@ export default function ModelPicker({
       {addError && <Alert type="error" showIcon title={addError} />}
       {result && (
         <Alert
-          type="success"
+          type={result.snapshot_warning ? 'warning' : 'success'}
           showIcon
-          title={`已添加 ${result.added}，跳过 ${result.skipped}`}
+          title={`已添加 ${result.added}，跳过 ${result.skipped}${result.snapshot_warning ? `；${result.snapshot_warning}` : ''}`}
         />
       )}
       {manualOpen && (
@@ -333,6 +334,19 @@ export default function ModelPicker({
                   </Typography.Text>
                 ),
             },
+            {
+              title: '能力标签', key: 'capabilities', width: CANDIDATE_COLUMNS.capability,
+              ellipsis: true,
+              render: (_, candidate) => capabilityText(candidate.capabilities),
+            },
+            {
+              title: '上下文窗口', key: 'context_window', width: CANDIDATE_COLUMNS.context,
+              render: (_, candidate) => candidate.context_window == null ? '上游未提供' : candidate.context_window.toLocaleString(),
+            },
+            {
+              title: '最大输出', key: 'max_output_tokens', width: CANDIDATE_COLUMNS.output,
+              render: (_, candidate) => candidate.max_output_tokens == null ? '上游未提供' : candidate.max_output_tokens.toLocaleString(),
+            },
           ]}
         />
         </div>
@@ -351,8 +365,16 @@ function platformModelId(provider: string, upstreamModelId: string) {
 
 function formatFailure(cause: unknown, fallback: string) {
   const failure = formatApiError(cause, fallback);
+  const nonStandardStatus =
+    cause instanceof ApiRequestError &&
+    cause.problem.status > 0 &&
+    !cause.problem.code &&
+    !cause.problem.trace_id
+      ? cause.problem.status
+      : undefined;
   const metadata = [
     failure.code,
+    nonStandardStatus ? `HTTP ${nonStandardStatus}` : undefined,
     failure.traceId ? `trace_id: ${failure.traceId}` : undefined,
   ].filter(Boolean);
   return `${failure.detail}${metadata.length > 0 ? `（${metadata.join('，')}）` : ''}`;

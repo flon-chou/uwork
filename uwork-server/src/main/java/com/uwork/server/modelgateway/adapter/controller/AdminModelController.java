@@ -48,30 +48,35 @@ public class AdminModelController {
     private final com.uwork.server.commerce.pricing.service.PriceQueryService prices;
     private final ClockHolder clock;
     private final ProviderIconService icons;
+    private final com.uwork.server.modelgateway.channel.service.ModelSyncSnapshotService syncSnapshots;
 
     public AdminModelController(
             ModelCatalogService models,
             OverlayAdminService overlayAdmin,
             com.uwork.server.commerce.pricing.service.PriceQueryService prices,
             ClockHolder clock,
-            ProviderIconService icons) {
+            ProviderIconService icons,
+            com.uwork.server.modelgateway.channel.service.ModelSyncSnapshotService syncSnapshots) {
         this.models = models;
         this.overlayAdmin = overlayAdmin;
         this.prices = prices;
         this.clock = clock;
         this.icons = icons;
+        this.syncSnapshots = syncSnapshots;
     }
 
     @GetMapping
-    public List<AdminModelView> list(HttpServletRequest request) {
+    public List<tools.jackson.databind.node.ObjectNode> list(HttpServletRequest request) {
         Instant now = clock.now();
-        return models.snapshots().stream().map(snapshot -> toView(snapshot, now, request)).toList();
+        var enrich = syncSnapshots.adminEnricher();
+        return models.snapshots().stream()
+                .map(snapshot -> enrich.apply(snapshot.modelId(), toView(snapshot, now, request))).toList();
     }
 
     // 平台模型 ID 可含多个斜杠，编码进路径段会在到达应用前被拒（400）：按模型寻址一律走 model_id
     // 查询参数（required=false，缺失或空白在触达目录前即拒绝，不落到「模型不存在」的 404）。
     @PutMapping("/defaults")
-    AdminModelView updateDefaults(
+    tools.jackson.databind.node.ObjectNode updateDefaults(
             @RequestParam(value = "model_id", required = false) String modelId,
             @RequestBody JsonNode body,
             HttpServletRequest request) {
@@ -82,7 +87,7 @@ public class AdminModelController {
                 modelId, defaults.isAvailable(), defaults.defaultLevel(),
                 defaults.displayName(), defaults.displayNamePresent());
         Instant now = clock.now();
-        return toView(models.snapshot(modelId), now, request);
+        return syncSnapshots.adminEnrich(modelId, toView(models.snapshot(modelId), now, request));
     }
 
     private AdminModelView toView(ModelSnapshot snapshot, Instant now, HttpServletRequest request) {

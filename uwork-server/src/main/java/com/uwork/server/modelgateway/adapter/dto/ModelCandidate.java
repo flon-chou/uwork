@@ -10,4 +10,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  */
 public record ModelCandidate(
         @JsonProperty("upstream_model_id") String upstreamModelId,
-        @JsonProperty("already_added") boolean alreadyAdded) {}
+        @JsonProperty("already_added") boolean alreadyAdded,
+        tools.jackson.databind.JsonNode capabilities,
+        tools.jackson.databind.JsonNode context_window,
+        tools.jackson.databind.JsonNode max_output_tokens) {}

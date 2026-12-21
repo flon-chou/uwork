@@ -862,6 +862,20 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
 });
 
 describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, () => {
+  it('候选展示快照标签与窗口，未提供不等于不支持', async () => {
+    renderPage(<ModelPicker channelId="ch1" provider="dashscope" candidates={[
+      {upstream_model_id: 'known', already_added: false, capabilities: ['thinking', 'vision'], context_window: 1000000, max_output_tokens: 131072},
+      {upstream_model_id: 'unknown', already_added: false, capabilities: null, context_window: null, max_output_tokens: null},
+      {upstream_model_id: 'plain', already_added: false, capabilities: [], context_window: 64000, max_output_tokens: 4000},
+    ]} />);
+    const known = (await screen.findByText('dashscope/known')).closest('tr') as HTMLElement;
+    expect(within(known).getByText('深度思考、视觉理解')).toBeInTheDocument();
+    expect(within(known).getByText('1,000,000')).toBeInTheDocument();
+    expect(within(known).getByText('131,072')).toBeInTheDocument();
+    const unknown = screen.getByText('dashscope/unknown').closest('tr') as HTMLElement;
+    expect(within(unknown).getAllByText('上游未提供')).toHaveLength(3);
+    expect(within(screen.getByText('dashscope/plain').closest('tr') as HTMLElement).getByText('无已知能力')).toBeInTheDocument();
+  });
   it('进入模型步骤自动同步一次，失败后可手动重试', async () => {
     let syncAttempts = 0;
     const fetchMock = vi.fn(async (url: unknown) => {

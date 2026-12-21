@@ -47,7 +47,12 @@ class AdminModelControllerTest {
         when(prices.listCurrentAndUpcomingProviderPrices("model-a", now)).thenReturn(List.of());
         AdminModelController controller = new AdminModelController(
                 models, mock(OverlayAdminService.class), prices,
-                new ClockHolder(Clock.fixed(now, Clock.systemUTC().getZone())), new ProviderIconService());
+                new ClockHolder(Clock.fixed(now, Clock.systemUTC().getZone())), new ProviderIconService(),
+                new com.uwork.server.modelgateway.channel.service.ModelSyncSnapshotService(
+                        mock(com.uwork.server.modelgateway.channel.dao.ModelSyncRepository.class),
+                        mock(com.uwork.server.modelgateway.channel.dao.ChannelRepository.class),
+                        mock(com.uwork.server.modelgateway.channel.service.ChannelAdminService.class),
+                        mapper, mock(com.uwork.server.common.AuditPort.class)));
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setScheme("https");
         request.setServerName("console.example.com");

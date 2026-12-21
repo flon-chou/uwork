@@ -21,7 +21,9 @@ public record CatalogEntry(
 
     /** 能力标签登记值（软件设计 §9.5）；仅列表展示，不参与路由、计费与就绪判定。 */
     public static final List<String> CAPABILITY_ORDER =
-            List.of("text", "thinking", "multimodal", "embedding", "rerank", "speech", "image", "video");
+            List.of("text", "thinking", "vision", "omni", "speech-recognition", "speech-synthesis",
+                    "realtime-voice", "image", "video", "3d-generation", "world-model",
+                    "audio-understanding", "embedding", "rerank");
 
     public static final Set<String> CAPABILITIES = Set.copyOf(CAPABILITY_ORDER);
 

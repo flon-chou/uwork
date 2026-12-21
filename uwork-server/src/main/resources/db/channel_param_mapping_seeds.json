@@ -7,7 +7,8 @@
       "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
       "protocol": "openai",
       "max_retries": 1,
-      "timeout_ms": 120000
+      "timeout_ms": 120000,
+      "native_models_url": "https://dashscope.aliyuncs.com/api/v1/models"
     },
     {
       "provider": "deepseek",
@@ -15,7 +16,8 @@
       "base_url": "https://api.deepseek.com/v1",
       "protocol": "openai",
       "max_retries": 1,
-      "timeout_ms": 120000
+      "timeout_ms": 120000,
+      "native_models_url": "https://api.deepseek.com/models"
     },
     {
       "provider": "zhipu",
@@ -31,7 +33,8 @@
       "base_url": "https://api.moonshot.cn/v1",
       "protocol": "openai",
       "max_retries": 1,
-      "timeout_ms": 120000
+      "timeout_ms": 120000,
+      "native_models_url": "https://api.moonshot.cn/v1/models"
     },
     {
       "provider": "minimax",

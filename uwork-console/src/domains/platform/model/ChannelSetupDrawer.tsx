@@ -20,6 +20,7 @@ import {useEffect, useState} from 'react';
 import {
   createChannel,
   listChannelPresets,
+  listAdminModels,
   patchChannel,
   preflightChannel,
   probeChannel,
@@ -39,6 +40,8 @@ import SecretConfiguredTag from '@/components/SecretConfiguredTag';
 import StatusTag from '@/components/StatusTag';
 import ChannelConnectionForm from './ChannelConnectionForm';
 import ModelPicker from './ModelPicker';
+import ModelResyncButton from './ModelResyncButton';
+import WindowOverrideCell from './WindowOverrideCell';
 import ProviderCards from './ProviderCards';
 import {MODEL_CAPABILITY_OPTIONS} from './modelCapabilities';
 import {
@@ -73,6 +76,12 @@ export default function ChannelSetupDrawer({
   const [probing, setProbing] = useState(false);
   const [statusPending, setStatusPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const snapshots = useQuery({
+    queryKey: ['channel-model-snapshots', currentChannel?.id],
+    queryFn: listAdminModels,
+    enabled: open && Boolean(currentChannel),
+  });
+  const snapshotOf = (modelId: string) => snapshots.data?.find(model => model.model_id === modelId);
   const presets = useQuery({
     queryKey: ['channel-presets'],
     queryFn: listChannelPresets,
@@ -142,6 +151,7 @@ export default function ChannelSetupDrawer({
       known.add(model.upstream_model_id);
       return true;
     });
+    void snapshots.refetch();
     const modelCatalog = [...currentChannel.model_catalog, ...additions];
     const next = {...currentChannel, model_catalog: modelCatalog, model_count: modelCatalog.length};
     setCurrentChannel(next);
@@ -193,8 +203,27 @@ export default function ChannelSetupDrawer({
       const next = await updateChannelModel(currentChannel.id, entry.model_id, {capabilities});
       setCurrentChannel(next);
       onSaved(next);
+      await snapshots.refetch();
     } catch (cause) {
       setError(formatFailure(cause, '能力标签更新失败，请稍后重试'));
+    } finally {
+      setSavingModel(null);
+    }
+  };
+
+  const saveWindow = async (entry: CatalogEntry, field: 'context_window' | 'max_output_tokens', value: number | null) => {
+    if (!currentChannel) return false;
+    setSavingModel(entry.model_id);
+    setError(null);
+    try {
+      const next = await updateChannelModel(currentChannel.id, entry.model_id, {[field]: value});
+      setCurrentChannel(next);
+      onSaved(next);
+      await snapshots.refetch();
+      return true;
+    } catch (cause) {
+      setError(formatFailure(cause, '窗口更新失败'));
+      return false;
     } finally {
       setSavingModel(null);
     }
@@ -370,6 +399,11 @@ export default function ChannelSetupDrawer({
                   label: '已添加模型',
                   children: (
                     <div className="channel-model-list-fill">
+                      <Flex gap="small" wrap>
+                        <ModelResyncButton channelId={currentChannel.id} disabled={currentChannel.model_catalog.length === 0 || savingModel !== null}
+                          onSynced={() => void snapshots.refetch()} />
+                        {snapshots.isError && <Typography.Text type="danger">{formatFailure(snapshots.error, '快照读取失败')}</Typography.Text>}
+                      </Flex>
                       <DataTable<CatalogEntry>
                         rowKey="model_id"
                         size="compact"
@@ -421,19 +455,33 @@ export default function ChannelSetupDrawer({
                             key: 'capability',
                             width: ADDED_COLUMNS.capability,
                             render: (_, entry) => (
-                              <Select<ModelCapability[]>
-                                aria-label={`能力 ${entry.model_id}`}
-                                mode="multiple"
-                                size="small"
-                                value={entry.capabilities ?? []}
-                                disabled={savingModel === entry.model_id}
-                                onChange={capabilities => void saveCapabilities(entry, capabilities)}
-                                options={MODEL_CAPABILITY_OPTIONS}
-                                maxTagCount={2}
-                                placeholder="未标注"
-                                style={{width: '100%'}}
-                              />
+                              <Space orientation="vertical" size={0} style={{width: '100%'}}>
+                                <Select<ModelCapability[]>
+                                  aria-label={`能力 ${entry.model_id}`} mode="multiple" size="small"
+                                  value={entry.capabilities?.length ? entry.capabilities : snapshotOf(entry.model_id)?.capabilities ?? []}
+                                  disabled={savingModel === entry.model_id || snapshots.isFetching}
+                                  onChange={capabilities => void saveCapabilities(entry, capabilities)}
+                                  options={MODEL_CAPABILITY_OPTIONS} maxTagCount={2} placeholder="上游未提供" style={{width: '100%'}}
+                                />
+                                <Typography.Text type="secondary">{entry.capabilities?.length ? '运营维护' : snapshotOf(entry.model_id)?.capabilities == null ? '上游未提供' : '上游同步'}</Typography.Text>
+                              </Space>
                             ),
+                          },
+                          {
+                            title: '上下文窗口', key: 'context_window', width: ADDED_COLUMNS.context,
+                            render: (_, entry) => <WindowOverrideCell label={`上下文窗口 ${entry.model_id}`}
+                              value={snapshotOf(entry.model_id)?.context_window ?? null}
+                              source={snapshotOf(entry.model_id)?.field_sources?.context_window}
+                              disabled={savingModel !== null || snapshots.isFetching}
+                              onSave={value => saveWindow(entry, 'context_window', value)} />,
+                          },
+                          {
+                            title: '最大输出', key: 'max_output_tokens', width: ADDED_COLUMNS.output,
+                            render: (_, entry) => <WindowOverrideCell label={`最大输出 ${entry.model_id}`}
+                              value={snapshotOf(entry.model_id)?.max_output_tokens ?? null}
+                              source={snapshotOf(entry.model_id)?.field_sources?.max_output_tokens}
+                              disabled={savingModel !== null || snapshots.isFetching}
+                              onSave={value => saveWindow(entry, 'max_output_tokens', value)} />,
                           },
                           {
                             title: '操作',

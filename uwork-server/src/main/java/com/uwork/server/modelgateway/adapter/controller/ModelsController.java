@@ -27,28 +27,33 @@ public class ModelsController {
     private final ClockHolder clock;
     private final SessionResolver sessionAuth;
     private final ProviderIconService icons;
+    private final com.uwork.server.modelgateway.channel.service.ModelSyncSnapshotService syncSnapshots;
 
     public ModelsController(
             ModelCatalogService models,
             com.uwork.server.commerce.pricing.service.PriceQueryService prices,
             ClockHolder clock,
             SessionResolver sessionAuth,
-            ProviderIconService icons) {
+            ProviderIconService icons,
+            com.uwork.server.modelgateway.channel.service.ModelSyncSnapshotService syncSnapshots) {
         this.models = models;
         this.prices = prices;
         this.clock = clock;
         this.sessionAuth = sessionAuth;
         this.icons = icons;
+        this.syncSnapshots = syncSnapshots;
     }
 
     @GetMapping("/api/v1/models")
-    List<ModelView> listModels(
+    List<tools.jackson.databind.node.ObjectNode> listModels(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             HttpServletRequest request) {
         sessionAuth.resolve(authorization);
         Map<String, EffectivePrice> priceByModel = effectivePrices();
+        var enrich = syncSnapshots.catalogEnricher();
         return models.snapshots().stream()
-                .map(snapshot -> toView(snapshot, priceByModel.get(snapshot.modelId()), request))
+                .map(snapshot -> enrich.apply(snapshot.modelId(),
+                        toView(snapshot, priceByModel.get(snapshot.modelId()), request)))
                 .toList();
     }
 

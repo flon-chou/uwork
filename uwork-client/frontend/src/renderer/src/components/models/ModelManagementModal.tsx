@@ -18,8 +18,9 @@ const PROTOCOL_LABEL: Record<string, string> = {
 function baseValue(row: ModelRow): OverrideEntry {
   return {
     thinking: row.supports_thinking ? row.thinking_forced || row.default_level !== "off" : false,
-    level: row.supports_thinking ? row.default_level : "off",
-    display: row.supports_thinking,
+    level: row.source === "custom" || Object.keys(row.level_map).length > 0
+      ? row.supports_thinking ? row.default_level : "off" : undefined,
+    display: row.supports_thinking ?? false,
     window_tokens: row.default_window_tokens ?? undefined,
   };
 }
@@ -99,7 +100,8 @@ export function ModelManagementModal({ open, onClose, onAdd }: {
     const value = valueOf(row);
     return Boolean(value.thinking && (
       !row.supports_thinking
-      || (edits[row.model_id] !== undefined && (!value.level || value.level === "off"))
+      || ((row.source === "custom" || Object.keys(row.level_map).length > 0)
+        && edits[row.model_id] !== undefined && (!value.level || value.level === "off"))
     ));
   });
   const applyEdit = (modelId: string, patch: OverrideEntry) => {

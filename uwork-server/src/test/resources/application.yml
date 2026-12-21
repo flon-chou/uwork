@@ -6,6 +6,10 @@ spring:
     url: "jdbc:mysql://127.0.0.1:3306/uwork_cloud_it?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true"
     username: uwork
     password: uwork
+  # 遮蔽主配置后须同步登记迁移占位符：破坏性迁移默认不授权，IT 基类重建库时显式传 true
+  flyway:
+    placeholders:
+      commercial_reset_authorized: ${COMMERCIAL_RESET_AUTHORIZED:false}
 
 # 测试配置独立成文件、遮蔽主配置，故可观测暴露面在此同步登记（软件设计 §6.9）
 management:

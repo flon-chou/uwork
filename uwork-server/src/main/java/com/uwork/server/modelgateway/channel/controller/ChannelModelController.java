@@ -27,16 +27,19 @@ public class ChannelModelController {
     private final ChannelAdminService channelAdmin;
     private final ProviderIconService icons;
     private final tools.jackson.databind.ObjectMapper mapper;
+    private final com.uwork.server.common.SessionResolver sessions;
 
     public ChannelModelController(
             ChannelModelSyncService syncService,
             ChannelAdminService channelAdmin,
             ProviderIconService icons,
-            tools.jackson.databind.ObjectMapper mapper) {
+            tools.jackson.databind.ObjectMapper mapper,
+            com.uwork.server.common.SessionResolver sessions) {
         this.syncService = syncService;
         this.channelAdmin = channelAdmin;
         this.icons = icons;
         this.mapper = mapper;
+        this.sessions = sessions;
     }
 
     @PostMapping("/sync")
@@ -44,10 +47,21 @@ public class ChannelModelController {
         return syncService.syncModels(id);
     }
 
+    @PostMapping("/resync")
+    ChannelModelSyncService.ResyncResult resync(@PathVariable String id,
+            @RequestParam(value = "model_id", required = false) String modelId,
+            @org.springframework.web.bind.annotation.RequestHeader("Authorization") String authorization) {
+        if (modelId != null && modelId.isBlank()) throw new IllegalArgumentException("model_id 不得为空白");
+        String actor = sessions.resolve(authorization).accountId();
+        // 先在锁外拉取上游，再持锁生成差异：上游请求不占用渠道行锁与数据库连接
+        return syncService.resync(id, modelId, syncService.fetchForResync(id, modelId), actor);
+    }
+
     @PostMapping
     ChannelModelSyncService.BatchResult add(
             @PathVariable String id, @Valid @RequestBody ModelBatchRequest request) {
-        return syncService.addModels(id, request.models());
+        // 先在锁外预取上游快照，再持锁写目录：上游请求不占用渠道行锁与数据库连接
+        return syncService.addModels(id, request.models(), syncService.prefetchForAdd(id, request.models()));
     }
 
     // 平台模型 ID 可含多个斜杠，编码进路径段会在到达应用前被拒（400）：按模型寻址一律走 model_id
@@ -58,7 +72,7 @@ public class ChannelModelController {
             @RequestParam(value = "model_id", required = false) String modelId,
             @Valid @RequestBody ChannelModelPatchRequest request,
             jakarta.servlet.http.HttpServletRequest httpRequest) {
-        syncService.updateModel(id, modelId, request.upstream_model_id(), request.capabilities());
+        syncService.updateModel(id, modelId, request.upstream_model_id(), request.capabilities(), request.windowOverrides());
         ChannelDO row = channelAdmin.find(id);
         return ChannelResponse.of(row, channelAdmin.providerLabel(row.provider()),
                 icons.iconUrl(row.provider(), httpRequest),

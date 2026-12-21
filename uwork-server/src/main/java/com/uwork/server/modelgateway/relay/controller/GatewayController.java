@@ -20,6 +20,7 @@ import com.uwork.server.modelgateway.relay.service.ReplayResponder;
 import com.uwork.server.modelgateway.relay.service.StreamingRelayResponses;
 import com.uwork.server.modelgateway.relay.service.UsageNormalizer;
 import com.uwork.server.common.RecoveryProbeAccessor;
+import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.commerce.billing.service.GuardService;
@@ -28,10 +29,12 @@ import com.uwork.server.commerce.billing.service.UsageObserver;
 import com.uwork.server.modelgateway.relay.service.AdmissionService.Admission;
 import com.uwork.server.modelgateway.relay.service.ChannelRouter.Candidate;
 import com.uwork.server.commerce.pricing.service.PricingCalculator;
+import com.uwork.server.commerce.pricing.dto.DimensionPrices;
 import com.uwork.server.commerce.pricing.dto.TokenUsage;
 import jakarta.servlet.http.HttpServletRequest;
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.function.Function;
 import org.springframework.http.HttpStatus;
@@ -69,6 +72,7 @@ public class GatewayController {
     private final GatewayAccessLogger accessLog;
     private final GatewayMetrics metrics;
     private final RecoveryProbeAccessor recoveryProbe;
+    private final ClockHolder clock;
 
     public GatewayController(
             AdmissionService admission,
@@ -82,7 +86,8 @@ public class GatewayController {
             GatewayAccessLogger accessLog,
             GatewayMetrics metrics,
             @org.springframework.beans.factory.annotation.Autowired(required = false)
-                    RecoveryProbeAccessor recoveryProbe) {
+                    RecoveryProbeAccessor recoveryProbe,
+            ClockHolder clock) {
         this.admission = admission;
         this.router = router;
         this.models = models;
@@ -94,6 +99,7 @@ public class GatewayController {
         this.accessLog = accessLog;
         this.metrics = metrics;
         this.recoveryProbe = recoveryProbe;
+        this.clock = clock;
     }
 
     @PostMapping(value = "/api/v1/model-gateway/v1/chat/completions")
@@ -143,6 +149,7 @@ public class GatewayController {
             String token, String replyId, String requestId, byte[] rawBody, boolean anthropic,
             HttpServletRequest request) {
         long startedAt = System.nanoTime();
+        Instant callTime = clock.now();
         if (replyId == null || replyId.isBlank() || requestId == null || requestId.isBlank()) {
             throw new ApiException(
                     ApiError.GATEWAY_TOKEN_INVALID,
@@ -241,7 +248,7 @@ public class GatewayController {
                                     anthropicUsage.onDataFrame(dataLine);
                                     NormalizedUsage partial = anthropicUsage.current();
                                     if (partial != null && partial.measured()) {
-                                        observedCredits = measuredObservedCredits(partial, attemptPrice);
+                                        observedCredits = measuredObservedCredits(partial, attemptPrice, callTime);
                                     } else if (receivedChars - lastEstimatedChars[0] < 512) {
                                         return;
                                     } else {
@@ -249,12 +256,12 @@ public class GatewayController {
                                         observedCredits = UsageObserver.estimateObservedCredits(
                                                 rawBodyLength(adm.requestDigest(), rawBody),
                                                 receivedChars,
-                                                attemptPrice.prices(),
-                                                attemptPrice.cacheInPromptTokens());
+                                                attemptPrice,
+                                                callTime);
                                     }
                                 } else if (dataLine.contains("\"usage\"")) {
                                     observedCredits = measuredObservedCredits(
-                                            usageNormalizer.normalize(dataLine), attemptPrice);
+                                            usageNormalizer.normalize(dataLine), attemptPrice, callTime);
                                 } else {
                                     if (receivedChars - lastEstimatedChars[0] < 512) {
                                         return;
@@ -263,8 +270,8 @@ public class GatewayController {
                                     observedCredits = UsageObserver.estimateObservedCredits(
                                             rawBodyLength(adm.requestDigest(), rawBody),
                                             receivedChars,
-                                            attemptPrice.prices(),
-                                            attemptPrice.cacheInPromptTokens());
+                                            attemptPrice,
+                                            callTime);
                                 }
                                 guard.observe(adm.replyId(), adm.requestId(), observedCredits);
                             } catch (Exception e) {
@@ -279,7 +286,7 @@ public class GatewayController {
                         anthropicUsage.onCompleteJson(finalUsage);
                     }
                     NormalizedUsage finalAnthropic = anthropicUsage.current();
-                    finalUsage = finalAnthropic == null ? null : UsageNormalizer.toOpenAiJson(finalAnthropic);
+                    finalUsage = finalAnthropic == null ? null : UsageNormalizer.toAnthropicJson(finalAnthropic);
                 }
                 if (finalUsage == null) {
                     // 无最终 usage：按输入与已收输出估算触发停止判定（§5.5.2-4；结束按 unknown 记账）
@@ -289,8 +296,8 @@ public class GatewayController {
                             UsageObserver.estimateObservedCredits(
                                     rawBodyLength(adm.requestDigest(), rawBody),
                                     observed.observedChars(),
-                                    attemptPrice.prices(),
-                                    attemptPrice.cacheInPromptTokens()));
+                                    attemptPrice,
+                                    callTime));
                 }
                 metering.onCallFinished(adm.requestId(), sent.retrySeq(), finalUsage);
                 accessLog.log(callLog(adm, sent.channel().id(), sent.retrySeq() + 1, stream, anthropic,
@@ -321,12 +328,25 @@ public class GatewayController {
      * 由估算路径接管；字段解析不在此处做（UsageNormalizer 的唯一职责）。
      */
     public static BigDecimal measuredObservedCredits(NormalizedUsage usage, PricingSnapshot.ModelPriceSet attemptPrice) {
+        return measuredObservedCredits(usage, attemptPrice, Instant.now());
+    }
+
+    /**
+     * 实测在途观测：归一后的累计用量 × 尝试冻结价（阶梯/时段/思考模式按发生时刻与输入长度解析）。
+     * 未实测（输入不可识别）返回 0，由估算路径接管；缓存口径按用量字段形态归一。
+     */
+    public static BigDecimal measuredObservedCredits(
+            NormalizedUsage usage, PricingSnapshot.ModelPriceSet attemptPrice, Instant occurredAt) {
         if (usage == null || !usage.measured() || attemptPrice == null) {
             return BigDecimal.ZERO;
         }
-        return PricingCalculator.rawCredits(
-                new TokenUsage(usage.input(), usage.output(), usage.cacheRead(), usage.cacheWrite()),
-                attemptPrice.prices(), List.of(), attemptPrice.cacheInPromptTokens());
+        TokenUsage tokenUsage = new TokenUsage(usage.input(), usage.output(), usage.cacheRead(), usage.cacheWrite());
+        boolean cacheInPrompt = !"anthropic".equals(usage.sourceForm());
+        long requestInputLength = PricingCalculator.requestInputLength(tokenUsage, cacheInPrompt);
+        boolean reasoningOutput = usage.reasoning() != null && usage.reasoning() > 0;
+        DimensionPrices effective = attemptPrice.resolvePrices(
+                occurredAt, requestInputLength, reasoningOutput);
+        return PricingCalculator.rawCredits(tokenUsage, effective, List.of(), cacheInPrompt);
     }
 
     /**

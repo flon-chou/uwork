@@ -46,7 +46,7 @@ class GatewayIdleIT extends ItBase {
         jdbc.update("DELETE FROM business_device");
         jdbc.update("DELETE FROM business_account");
         jdbc.update("DELETE FROM business_model_channel");
-        jdbc.update("DELETE FROM business_model_price");
+        com.uwork.server.it.support.PriceSeed.clear(jdbc);
         ItDatabase.clearLedgerEntries(jdbc);
         jdbc.update("DELETE FROM business_credit_lot");
         jdbc.update("DELETE FROM business_billing_subject");

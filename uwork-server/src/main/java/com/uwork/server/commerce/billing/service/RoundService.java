@@ -1,11 +1,9 @@
 package com.uwork.server.commerce.billing.service;
 
-import com.uwork.server.commerce.pricing.model.PriceBandDO;
 import com.uwork.server.commerce.billing.dao.BillingSubjectRepository;
 import com.uwork.server.commerce.billing.dao.CreditLotRepository;
 import com.uwork.server.commerce.billing.dao.MemberQuotaRepository;
 import com.uwork.server.commerce.billing.dao.SettleBatchRepository;
-import com.uwork.server.commerce.pricing.service.BandRules;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.SessionPrincipal;
@@ -15,8 +13,10 @@ import com.uwork.server.commerce.billing.dto.CloseRequest;
 import com.uwork.server.commerce.billing.dto.ExecutionStateRequest;
 import com.uwork.server.commerce.billing.dto.GuardVerdict;
 import com.uwork.server.commerce.billing.dto.PrecheckRequest;
-import com.uwork.server.commerce.pricing.dao.PriceRepository;
-import com.uwork.server.commerce.pricing.model.PriceDO;
+import com.uwork.server.commerce.pricing.dto.DimensionPrices;
+import com.uwork.server.commerce.pricing.model.ModelPriceVersionDO;
+import com.uwork.server.commerce.pricing.service.PriceModelCalculator;
+import com.uwork.server.commerce.pricing.service.PriceModelQueryService;
 import com.uwork.server.common.ClockHolder;
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -71,7 +71,7 @@ public class RoundService {
     private final BillingSubjectRepository subjects;
     private final CreditLotRepository lots;
     private final MemberQuotaRepository quotas;
-    private final PriceRepository prices;
+    private final PriceModelQueryService prices;
     private final com.uwork.server.commerce.model.ModelReadiness models;
     private final RulesResolver rules;
     private final GuardService guard;
@@ -85,7 +85,7 @@ public class RoundService {
             BillingSubjectRepository subjects,
             CreditLotRepository lots,
             MemberQuotaRepository quotas,
-            PriceRepository prices,
+            PriceModelQueryService prices,
             com.uwork.server.commerce.model.ModelReadiness models,
             RulesResolver rules,
             GuardService guard,
@@ -174,12 +174,13 @@ public class RoundService {
         // 主体锁内二次查重兜底
         boolean known = batches.findByReplyId(request.reply_id()).isPresent();
         final Subject subject;
-        final PriceDO price;
+        final PriceModelQueryService.EffectivePrice price;
         if (!known) {
             models.requireReady(request.model_id());
             subject = resolveSubjectFor(principal, request.space_id(), request.model_id());
             price = prices
-                    .findEffective(request.model_id(), now)
+                    .effectiveAt(request.model_id(), now)
+                    .filter(candidate -> PriceModelCalculator.isComplete(candidate.providerPrice()))
                     .orElseThrow(() -> new ApiException(
                             ApiError.BILLING_ROUND_INVALID,
                             HttpStatus.CONFLICT,
@@ -242,7 +243,7 @@ public class RoundService {
                     1L,
                     null,
                     null,
-                    price.rateVersion(),
+                    price.platformPrice().rateVersion(),
                     resolved.version(),
                     resolved.snapshotJson(),
                     fullPricingSnapshotJson(resolved.snapshotJson(), request.model_id(), price, now),
@@ -334,25 +335,14 @@ public class RoundService {
         return new Subject("account", principal.accountId(), null, null, null);
     }
 
-    private String pricingSnapshotJson(PriceDO price, String modelId) {
-        StringBuilder sb = new StringBuilder("{");
-        sb.append("\"model_id\":\"").append(modelId).append("\",");
-        sb.append("\"rate_version\":").append(price.rateVersion()).append(",");
-        sb.append("\"cache_in_prompt_tokens\":").append(price.cacheInPromptTokens()).append(",");
-        sb.append("\"input_credits_per_ktok\":\"").append(price.inputPerKtok()).append("\",");
-        sb.append("\"output_credits_per_ktok\":\"").append(price.outputPerKtok()).append("\",");
-        sb.append("\"cache_read_credits_per_ktok\":\"").append(price.cacheReadPerKtok()).append("\",");
-        sb.append("\"cache_write_credits_per_ktok\":\"").append(price.cacheWritePerKtok()).append("\",");
-        sb.append("\"min_charge_credits\":\"").append(price.minChargeCredits()).append("\"");
-        return sb.append('}').toString();
-    }
-
     /**
-     * 完整价格集（T05；§3.3 整改计划）：本轮获准模型（许可规则 allowed_model_ids 非空取该集，
-     * 否则全部有生效价模型）逐一冻结四维价/最低费/缓存口径/价格版本/完整分时规则——
-     * 结算不重读可变规则（F14）。主模型行缺失价格时明确失败（预检必须可计价）。
+     * 完整价格集（§5.5.2-1 价格集段）：本轮获准模型（许可规则 allowed_model_ids 非空取该集，
+     * 否则全部有生效价模型）逐一冻结平台价版本（系数、兑换比例、四维平台价、思考模式输出价、最低费）、
+     * 供应商原价版本（真实币种/单位、四维三态、思考模式输出价）、阶梯档与忙闲时段——
+     * 结算不重读可变规则；维度未补齐（missing）的模型不入快照（admit 时明确拒绝）。
      */
-    private String fullPricingSnapshotJson(String resolvedRulesJson, String modelId, PriceDO price, Instant now) {
+    private String fullPricingSnapshotJson(
+            String resolvedRulesJson, String modelId, PriceModelQueryService.EffectivePrice mainPrice, Instant now) {
         java.util.LinkedHashSet<String> granted = new java.util.LinkedHashSet<>();
         granted.add(modelId);
         try {
@@ -368,7 +358,7 @@ public class RoundService {
                 granted.addAll(fromRules);
             } else {
                 // 无许可收窄（§5.3 个人＝全部公开模型）：获准集＝全部有生效价模型
-                for (PriceDO row : prices.listEffective(now)) {
+                for (ModelPriceVersionDO row : prices.listEffective(now)) {
                     granted.add(row.modelId());
                 }
             }
@@ -378,58 +368,48 @@ public class RoundService {
             throw new ApiException(
                     ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT, "规则快照不可解析");
         }
-        StringBuilder sb = new StringBuilder("{\"models\":{");
-        boolean first = true;
+        Map<String, PricingSnapshot.ModelPriceSet> models = new java.util.LinkedHashMap<>();
         for (String model : granted) {
-            java.util.Optional<PriceDO> row = model.equals(modelId)
-                    ? java.util.Optional.of(price)
-                    : prices.findEffective(model, now);
-            if (row.isEmpty()) {
+            Optional<PriceModelQueryService.EffectivePrice> effective = model.equals(modelId)
+                    ? Optional.of(mainPrice)
+                    : prices.effectiveAt(model, now);
+            if (effective.isEmpty()) {
                 continue; // 许可集内无生效价模型：不入价格集（admit 时该模型明确拒绝）
             }
-            PriceDO p = row.get();
-            if (!first) {
-                sb.append(',');
+            PricingSnapshot.ModelPriceSet set = toPriceSet(model, effective.get());
+            if (set != null) {
+                models.put(model, set);
             }
-            first = false;
-            sb.append("\"").append(model).append("\":{");
-            sb.append("\"rate_version\":").append(p.rateVersion()).append(",");
-            sb.append("\"cache_in_prompt_tokens\":").append(p.cacheInPromptTokens()).append(",");
-            sb.append("\"input_credits_per_ktok\":\"").append(p.inputPerKtok()).append("\",");
-            sb.append("\"output_credits_per_ktok\":\"").append(p.outputPerKtok()).append("\",");
-            sb.append("\"cache_read_credits_per_ktok\":\"").append(p.cacheReadPerKtok()).append("\",");
-            sb.append("\"cache_write_credits_per_ktok\":\"").append(p.cacheWritePerKtok()).append("\",");
-            sb.append("\"min_charge_credits\":\"").append(p.minChargeCredits()).append("\"");
-            // 分时规则随快照固化（F14：结算不重查）
-            var bands = prices.listEffectiveBands(model, p.rateVersion(), now);
-            sb.append(",\"bands\":[");
-            for (int i = 0; i < bands.size(); i++) {
-                if (i > 0) {
-                    sb.append(',');
-                }
-                sb.append(bandJson(bands.get(i)));
-            }
-            sb.append(']');
-            sb.append('}');
         }
-        return sb.append("}}").toString();
+        return PricingSnapshot.toJson(models);
     }
 
-    /** BandRow → 快照 JSON（结算侧经 BandRules 反序列化回 TimeBandRule；不经 DB）。 */
-    private String bandJson(PriceBandDO band) {
-        StringBuilder sb = new StringBuilder("{");
-        sb.append("\"band_start\":\"").append(band.bandStart()).append("\",");
-        sb.append("\"band_end\":\"").append(band.bandEnd()).append("\",");
-        sb.append("\"weekdays\":").append(band.weekdays()).append(",");
-        sb.append("\"pricing_mode\":\"").append(band.pricingMode()).append("\",");
-        sb.append("\"multiplier\":").append(band.multiplier()).append(",");
-        sb.append("\"input_per_ktok\":").append(band.inputPerKtok() == null ? "null" : "\"" + band.inputPerKtok() + "\"").append(",");
-        sb.append("\"output_per_ktok\":").append(band.outputPerKtok() == null ? "null" : "\"" + band.outputPerKtok() + "\"").append(",");
-        sb.append("\"cache_read_per_ktok\":").append(band.cacheReadPerKtok() == null ? "null" : "\"" + band.cacheReadPerKtok() + "\"").append(",");
-        sb.append("\"cache_write_per_ktok\":").append(band.cacheWritePerKtok() == null ? "null" : "\"" + band.cacheWritePerKtok() + "\"").append(",");
-        sb.append("\"rate_version\":").append(band.rateVersion());
-        sb.append('}');
-        return sb.toString();
+    /** 单模型冻结价格集：原价维度或平台价不完整时返回 null（告警态模型不入快照）。 */
+    private static PricingSnapshot.ModelPriceSet toPriceSet(
+            String modelId, PriceModelQueryService.EffectivePrice effective) {
+        ModelPriceVersionDO platform = effective.platformPrice();
+        if (!PriceModelCalculator.isComplete(effective.providerPrice())
+                || platform.inputUncachedCreditsPerKtok() == null
+                || platform.cacheReadCreditsPerKtok() == null
+                || platform.cacheWriteCreditsPerKtok() == null
+                || platform.outputCreditsPerKtok() == null) {
+            return null;
+        }
+        DimensionPrices prices = new DimensionPrices(
+                platform.inputUncachedCreditsPerKtok(), platform.outputCreditsPerKtok(),
+                platform.cacheReadCreditsPerKtok(), platform.cacheWriteCreditsPerKtok());
+        return new PricingSnapshot.ModelPriceSet(
+                modelId,
+                platform.rateVersion(),
+                platform.coefficient(),
+                platform.exchangeRatio(),
+                prices,
+                platform.thinkingOutputCreditsPerKtok(),
+                platform.minChargeCredits(),
+                effective.providerPrice(),
+                effective.tiers(),
+                effective.timeBands(),
+                null);
     }
 
     /**

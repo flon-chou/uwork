@@ -99,22 +99,10 @@ public final class GatewayProvision {
         seedPrice(jdbc, SEED_MODEL_ID, minCharge);
     }
 
-    /** 平台价＋供应商成本＋上架覆盖层；modelId 由调用方给定（经接口生成的 ID 或直插库夹具的 ID）。 */
+    /** 平台价＋供应商原价＋上架覆盖层；modelId 由调用方给定（经接口生成的 ID 或直插库夹具的 ID）。 */
     public static void seedPrice(JdbcTemplate jdbc, String modelId, double minCharge) {
-        jdbc.update(
-                "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
-                        + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
-                        + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
-                        + " effective_from) VALUES ('prc00000000z', ?, 'deepseek', 1, 1,"
-                        + " 1.7, 5.1, 0.17, 2.0, " + minCharge + ", '2026-01-01 00:00:00')",
-                modelId);
-        jdbc.update(
-                "INSERT INTO business_provider_price (id, provider, model_id, currency,"
-                        + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
-                        + " effective_from) VALUES ('ppr00000000z', 'deepseek', ?, 'USD',"
-                        + " 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
-                        + " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)",
-                modelId);
+        PriceSeed.seedFullVersion(jdbc, modelId, 1, "1.7", "5.1", "0.17", "2.0",
+                String.valueOf(minCharge), java.time.Instant.parse("2026-01-01T00:00:00Z"));
         seedOverlay(jdbc, modelId);
     }
 
@@ -134,11 +122,19 @@ public final class GatewayProvision {
                         + " JSON_ARRAY_APPEND(model_catalog, '$', CAST(? AS JSON))), status = 'active'",
                 "[" + entry + "]", entry, entry);
         jdbc.update(
-                "INSERT INTO business_provider_price (id, provider, model_id, currency,"
-                        + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
-                        + " effective_from) VALUES (?, 'deepseek', ?, 'USD', 0.27, 1.1, 0.027, 0.27,"
-                        + " '2026-01-01 00:00:00') ON DUPLICATE KEY UPDATE"
-                        + " effective_from = VALUES(effective_from)",
+                "INSERT IGNORE INTO business_provider_price_version (id, model_id, rate_version, currency,"
+                        + " price_unit, input_uncached_state, input_uncached_price, cache_read_state,"
+                        + " cache_read_price, cache_write_state, cache_write_price, output_state,"
+                        + " output_price) VALUES (?, ?, 1, 'USD', 'per 1M tokens',"
+                        + " 'priced', 0.27, 'priced', 0.027, 'priced', 0.27, 'priced', 1.1)",
+                ShortId.next(), modelId);
+        jdbc.update(
+                "INSERT IGNORE INTO business_model_price_version (id, model_id, rate_version, coefficient,"
+                        + " exchange_ratio, input_uncached_credits_per_ktok, cache_read_credits_per_ktok,"
+                        + " cache_write_credits_per_ktok, output_credits_per_ktok,"
+                        + " thinking_output_credits_per_ktok, min_charge_credits, effective_from)"
+                        + " VALUES (?, ?, 1, 1, 1000, 0.27, 0.027, 0.27, 1.1, NULL, 0,"
+                        + " '2026-01-01 00:00:00')",
                 ShortId.next(), modelId);
         seedOverlay(jdbc, modelId);
     }
@@ -176,13 +172,6 @@ public final class GatewayProvision {
                 .andReturn();
         String channelId = com.jayway.jsonpath.JsonPath.read(
                 created.getResponse().getContentAsString(), "$.id");
-        jdbc.update(
-                "INSERT INTO business_provider_price (id, provider, model_id, currency,"
-                        + " input_per_mtok, output_per_mtok, cache_read_per_mtok,"
-                        + " cache_write_per_mtok, effective_from) VALUES (?, ?, ?,"
-                        + " 'USD', 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
-                        + " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)",
-                ShortId.next(), provider, provider + "/" + SEED_UPSTREAM_MODEL_ID);
         mvc.perform(post("/api/v1/admin/channels/" + channelId + "/models")
                         .header("Authorization", "Bearer " + operatorToken)
                         .contentType(MediaType.APPLICATION_JSON)

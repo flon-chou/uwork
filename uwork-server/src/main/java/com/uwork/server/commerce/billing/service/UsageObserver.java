@@ -1,7 +1,5 @@
 package com.uwork.server.commerce.billing.service;
 
-import com.uwork.server.commerce.pricing.service.PricingCalculator;
-import com.uwork.server.commerce.pricing.dto.DimensionPrices;
 import com.uwork.server.commerce.pricing.dto.TokenUsage;
 import java.io.IOException;
 import java.io.InputStream;
@@ -81,10 +79,13 @@ public final class UsageObserver {
 
     /** 粗估在途观测（§5.5.2-3：按输入与已收输出估算；仅守卫用，不当最终账）。 */
     public static BigDecimal estimateObservedCredits(
-            long requestChars, long receivedChars, DimensionPrices prices, boolean cacheInPrompt) {
+            long requestChars, long receivedChars, PricingSnapshot.ModelPriceSet priceSet,
+            java.time.Instant occurredAt) {
         long inputTokens = requestChars / 4;
         long outputTokens = receivedChars / 4;
+        com.uwork.server.commerce.pricing.dto.DimensionPrices prices =
+                priceSet.resolvePrices(occurredAt, inputTokens, false);
         return com.uwork.server.commerce.pricing.service.PricingCalculator.rawCredits(
-                new TokenUsage(inputTokens, outputTokens, null, null), prices, List.of(), cacheInPrompt);
+                new TokenUsage(inputTokens, outputTokens, null, null), prices, List.of(), true);
     }
 }

@@ -1,0 +1,93 @@
+package com.uwork.server.commerce.pricing.service;
+
+import com.uwork.server.commerce.pricing.dao.PriceModelRepository;
+import com.uwork.server.commerce.pricing.model.ModelPriceVersionDO;
+import com.uwork.server.commerce.pricing.model.ProviderPriceTierDO;
+import com.uwork.server.commerce.pricing.model.ProviderPriceTimeBandDO;
+import com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO;
+import com.uwork.server.common.ShortId;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 平台价版本管理。
+ * 模型系数必填、无缺省值/全局默认；兑换比例仅显式输入；平台价只由原价 ÷ 1000 × 兑换比例 × 系数推导，无手工录入入口；
+ * 改原价（新原价版本）或改系数均生成新 rate_version，立即或指定时间生效，旧版本封口可回放。
+ */
+@Service
+public class ModelPriceAdminService {
+
+    private final PriceModelRepository repository;
+
+    public ModelPriceAdminService(PriceModelRepository repository) {
+        this.repository = repository;
+    }
+
+    /**
+     * 基于当前最新原价版本发布新平台价版本：
+     * 最新原价版本尚无对应平台价版本时沿用其版本号；已有则复制原价版本/阶梯/时段到新共享版本（改系数场景）。
+     * effectiveFrom 显式传入（立即生效传当前时刻，指定时间传未来时刻）。
+     */
+    @Transactional
+    public ModelPriceVersionDO publish(String modelId, BigDecimal coefficient, BigDecimal exchangeRatio,
+            BigDecimal minChargeCredits, Instant effectiveFrom) {
+        if (modelId == null || modelId.isBlank()) throw new IllegalArgumentException("model_id 必须是非空字符串");
+        PriceModelCalculator.requireCoefficient(coefficient);
+        PriceModelCalculator.requireExchangeRatio(exchangeRatio);
+        if (effectiveFrom == null) throw new IllegalArgumentException("生效时间必须显式指定（立即或指定时间）");
+        Optional<Instant> maxEffectiveFrom = repository.findMaxModelPriceEffectiveFrom(modelId);
+        if (maxEffectiveFrom.isPresent() && !effectiveFrom.isAfter(maxEffectiveFrom.get())) {
+            throw new IllegalArgumentException(
+                    "新生效时间必须严格晚于现有最新价格版本的生效时间：" + maxEffectiveFrom.get());
+        }
+        BigDecimal minCharge = minChargeCredits == null ? BigDecimal.ZERO : minChargeCredits;
+        if (minCharge.signum() < 0) throw new IllegalArgumentException("最低计费不能为负");
+
+        ProviderPriceVersionDO provider = repository.findLatestProviderPrice(modelId)
+                .orElseThrow(() -> new IllegalArgumentException("模型尚未录入供应商原价：" + modelId));
+        int providerVersion = provider.rateVersion();
+        boolean paired = repository.findModelPrice(modelId, providerVersion).isPresent();
+        if (!paired) {
+            // 最新原价版本尚未发布平台价：直接以同版本号发布平台价
+            return insertVersion(modelId, provider, provider.rateVersion(), coefficient, exchangeRatio,
+                    minCharge, effectiveFrom);
+        }
+        // 改系数（原价版本已发布过平台价）：原价版本/阶梯/时段复制到新共享版本，再按新系数推导平台价
+        List<ProviderPriceTierDO> tiers = repository.findTiers(modelId, providerVersion);
+        List<ProviderPriceTimeBandDO> bands = repository.findTimeBands(modelId, providerVersion);
+        int newVersion = repository.nextSharedRateVersion(modelId);
+        ProviderPriceVersionDO copiedProvider = new ProviderPriceVersionDO(ShortId.next(), modelId, newVersion,
+                provider.currency(), provider.priceUnit(),
+                provider.inputUncachedState(), provider.inputUncachedPrice(),
+                provider.cacheReadState(), provider.cacheReadPrice(),
+                provider.cacheWriteState(), provider.cacheWritePrice(),
+                provider.outputState(), provider.outputPrice(), provider.thinkingOutputPrice());
+        repository.insertProviderPrice(copiedProvider);
+        for (ProviderPriceTierDO tier : tiers) {
+            repository.insertTier(new ProviderPriceTierDO(ShortId.next(), modelId, newVersion, tier.upToInputTokens(),
+                    tier.inputUncachedPrice(), tier.cacheReadPrice(), tier.cacheWritePrice(), tier.outputPrice()));
+        }
+        for (ProviderPriceTimeBandDO band : bands) {
+            repository.insertTimeBand(new ProviderPriceTimeBandDO(ShortId.next(), modelId, newVersion,
+                    band.bandName(), band.bandStart(), band.bandEnd(), band.weekdays(),
+                    band.inputUncachedPrice(), band.cacheReadPrice(), band.cacheWritePrice(), band.outputPrice()));
+        }
+        return insertVersion(modelId, copiedProvider, newVersion, coefficient, exchangeRatio, minCharge, effectiveFrom);
+    }
+
+    private ModelPriceVersionDO insertVersion(String modelId, ProviderPriceVersionDO provider, int rateVersion,
+            BigDecimal coefficient, BigDecimal exchangeRatio, BigDecimal minCharge, Instant effectiveFrom) {
+        PriceModelCalculator.PlatformPrices platform =
+                PriceModelCalculator.derivePlatformPrices(provider, exchangeRatio, coefficient);
+        repository.closeOpenModelVersions(modelId, effectiveFrom);
+        ModelPriceVersionDO row = new ModelPriceVersionDO(ShortId.next(), modelId, rateVersion, coefficient,
+                exchangeRatio, platform.inputUncached(), platform.cacheRead(), platform.cacheWrite(),
+                platform.output(), platform.thinkingOutput(), minCharge, effectiveFrom, null);
+        repository.insertModelPrice(row);
+        return row;
+    }
+}

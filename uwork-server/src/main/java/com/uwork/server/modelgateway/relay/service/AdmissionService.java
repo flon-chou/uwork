@@ -13,7 +13,7 @@ import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.commerce.billing.service.GuardService;
 import com.uwork.server.commerce.billing.service.PricingSnapshot;
-import com.uwork.server.commerce.pricing.dao.PriceRepository;
+import com.uwork.server.commerce.pricing.service.PriceModelCalculator;
 import com.uwork.server.commerce.billing.dao.SettleBatchRepository;
 import com.uwork.server.commerce.billing.model.SettleBatchDO;
 import com.uwork.server.common.ClockHolder;
@@ -61,7 +61,6 @@ public class AdmissionService {
     private final ModelCatalogService models;
     private final SettleBatchRepository batches;
     private final GuardService guard;
-    private final PriceRepository prices;
     private final com.uwork.server.commerce.billing.service.RulesResolver rules;
     private final com.uwork.server.commerce.billing.dao.BillingSubjectRepository subjects;
     private final JdbcTemplate jdbc;
@@ -75,7 +74,6 @@ public class AdmissionService {
             ModelCatalogService models,
             SettleBatchRepository batches,
             GuardService guard,
-            PriceRepository prices,
             com.uwork.server.commerce.billing.service.RulesResolver rules,
             com.uwork.server.commerce.billing.dao.BillingSubjectRepository subjects,
             JdbcTemplate jdbc,
@@ -87,7 +85,6 @@ public class AdmissionService {
         this.models = models;
         this.batches = batches;
         this.guard = guard;
-        this.prices = prices;
         this.rules = rules;
         this.subjects = subjects;
         this.jdbc = jdbc;
@@ -286,21 +283,18 @@ public class AdmissionService {
                 attemptSnapshot);
     }
 
-    /** 模型子集快照＋该渠道供应商成本（冻结进 admitted 记录；缺失即明确失败不零价兜底）。 */
+    /** 模型子集快照＋所选渠道的供应商原价版本（冻结进 admitted 记录；缺失/未补齐即明确失败不零价兜底）。 */
     private String subsetWithProviderCost(
             PricingSnapshot snapshot, String modelId, ChannelDO channel) {
-        String subset = snapshot.subsetJson(modelId);
-        var cost = prices.findEffectiveProvider(channel.provider(), modelId, clock.now())
-                .orElseThrow(() -> new ApiException(
-                        ApiError.GATEWAY_MODEL_NOT_FOUND,
-                        HttpStatus.NOT_FOUND,
-                        "渠道无该模型的生效供应商成本价（provider=" + channel.provider()
-                                + " model=" + modelId + "）"));
-        String costJson = new PricingSnapshot.ProviderCost(
-                cost.id(), cost.currency(), cost.inputPerMtok(), cost.outputPerMtok(),
-                cost.cacheReadPerMtok(), cost.cacheWritePerMtok()).toJson();
-        return subset.substring(0, subset.length() - 1)
-                + ",\"provider_cost\":" + costJson + "}";
+        PricingSnapshot.ModelPriceSet set = snapshot.model(modelId);
+        if (!PriceModelCalculator.isComplete(set.providerPrice())) {
+            throw new ApiException(
+                    ApiError.GATEWAY_MODEL_NOT_FOUND,
+                    HttpStatus.NOT_FOUND,
+                    "渠道无该模型的生效供应商原价（provider=" + channel.provider()
+                            + " model=" + modelId + "）");
+        }
+        return snapshot.subsetJsonWithProviderCost(modelId, set.providerPrice());
     }
 
     /** 渠道密钥解密透传（重试环切换候选用）。 */

@@ -65,11 +65,9 @@ class RoundIT extends ItBase {
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
-        jdbc.update("DELETE FROM business_model_time_band");
-        jdbc.update("DELETE FROM business_provider_price");
         jdbc.update("DELETE FROM business_model_overlay");
         jdbc.update("DELETE FROM business_model_channel");
-        jdbc.update("DELETE FROM business_model_price");
+        com.uwork.server.it.support.PriceSeed.clear(jdbc);
         accessToken = ItAccounts.registerAndLogin(mvc, mailBox, "round-user@example.com");
         accountId = jdbc.queryForObject("SELECT id FROM business_account", String.class);
         seedPrice("deepseek-chat", 1, "1.7", "5.1", "0.17", "2.0");
@@ -228,7 +226,7 @@ class RoundIT extends ItBase {
                 .andExpect(jsonPath("$.rate_version").value(1));
         seedPrice("deepseek-chat", 2, "2.0", "6.0", "0.20", "2.4");
         jdbc.update(
-                "UPDATE business_model_price SET effective_to = NOW(6) WHERE model_id = 'deepseek-chat'"
+                "UPDATE business_model_price_version SET effective_to = NOW(6) WHERE model_id = 'deepseek-chat'"
                         + " AND rate_version = 1 AND effective_to IS NULL");
         precheck("reply-new", "sess-reply-new", "spc000000002", "deepseek-chat")
                 .andExpect(status().isOk())
@@ -627,19 +625,8 @@ class RoundIT extends ItBase {
 
     private void seedPrice(
             String modelId, int rateVersion, String in, String out, String cacheRead, String cacheWrite) {
-        jdbc.update(
-                "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
-                        + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
-                        + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
-                        + " effective_from) VALUES (?, ?, 'deepseek', 0, ?, ?, ?, ?, ?, 0.1,"
-                        + " '2026-01-01 00:00:00')",
-                ShortId.next(),
-                modelId,
-                rateVersion,
-                in,
-                out,
-                cacheRead,
-                cacheWrite);
+        com.uwork.server.it.support.PriceSeed.seedFullVersion(jdbc, modelId, rateVersion,
+                in, out, cacheRead, cacheWrite, "0.1");
     }
 
     private void seedLot(String ownerType, String ownerId, String amount) {

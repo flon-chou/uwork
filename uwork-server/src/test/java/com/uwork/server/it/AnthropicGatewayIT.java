@@ -59,7 +59,7 @@ class AnthropicGatewayIT extends ItBase {
         jdbc.update("DELETE FROM business_credit_lot");
         jdbc.update("DELETE FROM business_billing_subject");
         jdbc.update("DELETE FROM business_model_channel");
-        jdbc.update("DELETE FROM business_model_price");
+        com.uwork.server.it.support.PriceSeed.clear(jdbc);
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization_space");
@@ -74,6 +74,10 @@ class AnthropicGatewayIT extends ItBase {
         gatewayToken = provisioned.gatewayToken();
         accountId = jdbc.queryForObject("SELECT id FROM business_account", String.class);
         GatewayProvision.seedPrice(jdbc, 0.1);
+        jdbc.update("UPDATE business_provider_price_version SET thinking_output_price = 10"
+                + " WHERE model_id = 'deepseek/deepseek-chat-upstream' AND rate_version = 1");
+        jdbc.update("UPDATE business_model_price_version SET thinking_output_credits_per_ktok = 10"
+                + " WHERE model_id = 'deepseek/deepseek-chat-upstream' AND rate_version = 1");
         operatorToken = GatewayProvision.bootstrapOperator(mvc, jdbc);
         GatewayProvision.seedChannel(mvc, jdbc, operatorToken, upstream.anthropicBaseUrl(), "anthropic");
     }
@@ -95,9 +99,15 @@ class AnthropicGatewayIT extends ItBase {
                         + "\"cache_creation_input_tokens\":2}}}\n\n",
                 "event: content_block_start\n"
                         + "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":"
-                        + "{\"type\":\"text\",\"text\":\"\"}}\n\n",
+                        + "{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n",
                 "event: content_block_delta\n"
                         + "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":"
+                        + "{\"type\":\"thinking_delta\",\"thinking\":\"推理\"}}\n\n",
+                "event: content_block_start\n"
+                        + "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":"
+                        + "{\"type\":\"text\",\"text\":\"\"}}\n\n",
+                "event: content_block_delta\n"
+                        + "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":"
                         + "{\"type\":\"text_delta\",\"text\":\"好\"}}\n\n",
                 "event: message_delta\n"
                         + "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},"
@@ -128,16 +138,57 @@ class AnthropicGatewayIT extends ItBase {
         assertThat(headerValue(sent.headers(), "x-api-key")).isEqualTo("sk-z");
         assertThat(headerValue(sent.headers(), "anthropic-version")).isEqualTo("2023-06-01");
 
-        // 用量帧归并：message_start 持 input（含缓存读/写）＋message_delta 持 output → measured 结算
+        // 用量帧归并：message_start 持 input（不含缓存读/写）＋message_delta 持 output → measured 结算
         var row = jdbc.queryForMap(
                 "SELECT status, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,"
-                        + " usage_precision FROM business_gateway_call_record WHERE request_id = 'req-ant-1'");
+                        + " reasoning_tokens, usage_precision FROM business_gateway_call_record"
+                        + " WHERE request_id = 'req-ant-1'");
         assertThat(row.get("status")).isEqualTo("ended");
         assertThat(((Number) row.get("input_tokens")).longValue()).isEqualTo(25L);
         assertThat(((Number) row.get("output_tokens")).longValue()).isEqualTo(15L);
         assertThat(((Number) row.get("cache_read_tokens")).longValue()).isEqualTo(4L);
         assertThat(((Number) row.get("cache_write_tokens")).longValue()).isEqualTo(2L);
         assertThat(row.get("usage_precision")).isEqualTo("measured");
+        // 思考块：流式 content_block_start type=thinking 持久化判定标记
+        assertThat(((Number) row.get("reasoning_tokens")).longValue()).isGreaterThan(0L);
+        // Anthropic 缓存口径：input_tokens 不含缓存读/写，不重复扣减；
+        // 思考模式输出价（原价 10 × 兑换比例 1000 × 系数 1 → 平台价 10/千 token）适用全部输出：
+        // 25×1.7/1000 + 15×10/1000 + 4×0.17/1000 + 2×2.0/1000 = 0.19718
+        var usage = jdbc.queryForMap(
+                "SELECT raw_credits FROM business_usage_record WHERE request_id = 'req-ant-1'");
+        assertThat(new java.math.BigDecimal(String.valueOf(usage.get("raw_credits"))))
+                .isEqualByComparingTo("0.19718");
+    }
+
+    @Test
+    void anthropic阶梯输入长度按输入加缓存读加缓存写匹配() throws Exception {
+        // 阶梯上限 30：Anthropic input 25 + 缓存读 4 + 缓存写 2 = 31 > 30 → 未命中回落实基础价；
+        // 若错误地只按 input=25 匹配会命中 30 档（各维 1.0）而非基础价。
+        com.uwork.server.it.support.PriceSeed.seedTier(jdbc, "deepseek/deepseek-chat-upstream", 1, 30,
+                "1", "1", "1", "1");
+        upstream.setJsonBody("{\"id\":\"msg_3\",\"type\":\"message\",\"role\":\"assistant\","
+                + "\"content\":[{\"type\":\"text\",\"text\":\"好\"}],\"model\":\"deepseek-chat-upstream\","
+                + "\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":25,\"output_tokens\":15,"
+                + "\"cache_read_input_tokens\":4,\"cache_creation_input_tokens\":2}}");
+        GatewayProvision.seedLot(jdbc, "lot0000ant06", "account", accountId, "50", false);
+        GatewayProvision.precheck(mvc, accessToken, "reply-ant-6", "sess-reply-ant-6", "spc000000010");
+        MvcResult result = mvc.perform(post(URL)
+                        .header("x-api-key", gatewayToken)
+                        .header("X-UWork-Reply-Id", "reply-ant-6")
+                        .header("X-UWork-Request-Id", "req-ant-6")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"model\":\"deepseek/deepseek-chat-upstream\",\"messages\":[{\"role\":\"user\","
+                                + "\"content\":\"hi\"}],\"max_tokens\":100}"))
+                .andReturn();
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        if (result.getRequest().isAsyncStarted()) {
+            mvc.perform(asyncDispatch(result)).andExpect(status().isOk());
+        }
+        var usage = jdbc.queryForMap(
+                "SELECT raw_credits FROM business_usage_record WHERE request_id = 'req-ant-6'");
+        // 基础价：25×1.7/1000 + 15×5.1/1000 + 4×0.17/1000 + 2×2/1000 = 0.12368
+        assertThat(new java.math.BigDecimal(String.valueOf(usage.get("raw_credits"))))
+                .isEqualByComparingTo("0.12368");
     }
 
     /** 头取值（仿真上游 Headers 键名大小写不保证与发送侧一致，按名忽略大小写取首值）。 */
@@ -189,7 +240,8 @@ class AnthropicGatewayIT extends ItBase {
     @Test
     void anthropic非流式完整响应吸收顶层usage结算() throws Exception {
         upstream.setJsonBody("{\"id\":\"msg_2\",\"type\":\"message\",\"role\":\"assistant\","
-                + "\"content\":[{\"type\":\"text\",\"text\":\"好\"}],\"model\":\"deepseek-chat-upstream\","
+                + "\"content\":[{\"type\":\"thinking\",\"thinking\":\"推理\"},"
+                + "{\"type\":\"text\",\"text\":\"好\"}],\"model\":\"deepseek-chat-upstream\","
                 + "\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":30,\"output_tokens\":18,"
                 + "\"cache_read_input_tokens\":5,\"cache_creation_input_tokens\":3}}");
         GatewayProvision.seedLot(jdbc, "lot0000ant04", "account", accountId, "50", false);
@@ -208,13 +260,21 @@ class AnthropicGatewayIT extends ItBase {
         }
         var row = jdbc.queryForMap(
                 "SELECT status, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,"
-                        + " usage_precision FROM business_gateway_call_record WHERE request_id = 'req-ant-5'");
+                        + " reasoning_tokens, usage_precision FROM business_gateway_call_record"
+                        + " WHERE request_id = 'req-ant-5'");
         assertThat(row.get("status")).isEqualTo("ended");
         assertThat(((Number) row.get("input_tokens")).longValue()).isEqualTo(30L);
         assertThat(((Number) row.get("output_tokens")).longValue()).isEqualTo(18L);
         assertThat(((Number) row.get("cache_read_tokens")).longValue()).isEqualTo(5L);
         assertThat(((Number) row.get("cache_write_tokens")).longValue()).isEqualTo(3L);
         assertThat(row.get("usage_precision")).isEqualTo("measured");
+        // 非流式 content 中 thinking 块同样识别为思考输出（模式价适用全部输出）
+        assertThat(((Number) row.get("reasoning_tokens")).longValue()).isGreaterThan(0L);
+        // 30×1.7/1000 + 18×10/1000 + 5×0.17/1000 + 3×2.0/1000 = 0.23785
+        var usage = jdbc.queryForMap(
+                "SELECT raw_credits FROM business_usage_record WHERE request_id = 'req-ant-5'");
+        assertThat(new java.math.BigDecimal(String.valueOf(usage.get("raw_credits"))))
+                .isEqualByComparingTo("0.23785");
     }
 
     /** 畸形流（缺 message_start，仅 message_delta 持 output）：input 事实缺失＝整行 unknown，

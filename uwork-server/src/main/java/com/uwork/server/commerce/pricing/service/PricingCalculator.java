@@ -16,12 +16,22 @@ public final class PricingCalculator {
 
     private PricingCalculator() {}
 
+    /**
+     * 单次请求输入长度（阶梯分档口径，全链路统一）：计费输入（缓存未命中）+ 缓存读 + 缓存写。
+     * cacheInPrompt=true 时 input 含缓存读，先扣减得到计费输入；Anthropic 形态 input 不含缓存，直接相加。
+     */
+    public static long requestInputLength(TokenUsage usage, boolean cacheInPrompt) {
+        if (usage == null) throw new IllegalArgumentException("用量必填");
+        long uncached = cacheInPrompt ? Math.max(0L, usage.input() - usage.cacheRead()) : usage.input();
+        return uncached + usage.cacheRead() + usage.cacheWrite();
+    }
+
     /** 单次调用的未取整应计（含厂商口径归一与非 token 项；§5.4.2 raw_i）。 */
     public static BigDecimal rawCredits(
             TokenUsage usage, DimensionPrices prices, List<NonTokenItem> items, boolean cacheInPromptTokens) {
         BigDecimal inputBillable = BigDecimal.valueOf(usage.input());
         if (cacheInPromptTokens) {
-            inputBillable = inputBillable.subtract(BigDecimal.valueOf(usage.cacheRead()));
+            inputBillable = inputBillable.subtract(BigDecimal.valueOf(usage.cacheRead())).max(BigDecimal.ZERO);
         }
         BigDecimal credits = inputBillable
                 .divide(THOUSAND)

@@ -47,18 +47,20 @@ function adminModel(overrides: Partial<AdminModel> = {}): AdminModel {
     is_available: true,
     default_level: 'high',
     default_level_override: null,
-    min_charge_credits: null,
     rate_version: null,
-    reference_price_credits_per_ktok: null,
-    display_name: null,
-    input_credits_per_ktok: null,
-    output_credits_per_ktok: null,
+    effective_from: null,
+    effective_to: null,
+    upcoming_effective_from: null,
+    coefficient: null,
+    exchange_ratio: null,
+    min_charge_credits: null,
+    input_uncached_credits_per_ktok: null,
     cache_read_credits_per_ktok: null,
     cache_write_credits_per_ktok: null,
-    cache_in_prompt_tokens: null,
-    upcoming_effective_from: null,
-    time_bands: [],
-    provider_costs: [],
+    output_credits_per_ktok: null,
+    thinking_output_credits_per_ktok: null,
+    provider_price: null,
+    display_name: null,
     channel_ids: ['ch1'],
     thinking_levels: ['low', 'medium', 'high', 'xhigh', 'max'],
     ...overrides,
@@ -99,7 +101,7 @@ it('模型配置默认档保存覆盖层已配置值时原样提交，且可清�
     </App>,
   );
   expect(await screen.findByText(/当前生效：high/)).toBeInTheDocument();
-  const combobox = screen.getByRole('combobox');
+  const combobox = screen.getByLabelText('默认思考档');
   await userEvent.click(combobox);
   // 选项含平台五档 xhigh
   expect(await screen.findByTitle('xhigh')).toBeInTheDocument();
@@ -130,7 +132,7 @@ it('默认档下拉按模型支持档位过滤，已存非法旧值给出提示�
     </App>,
   );
   expect(await screen.findByText(/已存默认档 max 不属于模型支持档位（low\/high）/)).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('combobox'));
+  await userEvent.click(screen.getByLabelText('默认思考档'));
   expect(await screen.findByTitle('low')).toBeInTheDocument();
   expect(screen.getByTitle('high')).toBeInTheDocument();
   const optionTexts = [...document.querySelectorAll('.ant-select-item-option-content')].map(el => el.textContent);

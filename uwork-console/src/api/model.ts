@@ -135,34 +135,79 @@ export interface ProbeResult {
   error?: string | null;
 }
 
-export interface PricingModel {
-  model_id: string;
-  rate_version: number;
-  input_credits_per_ktok: number;
-  output_credits_per_ktok: number;
-  cache_read_credits_per_ktok: number;
-  cache_write_credits_per_ktok: number;
-  min_charge_credits: number;
-  cache_in_prompt_tokens: boolean;
-  reference_price_credits_per_ktok?: number | null;
-  time_bands?: TimeBand[];
+export type PriceDimensionState = 'priced' | 'missing' | 'declared_free';
+
+export interface PriceTierView {
+  up_to_input_tokens: number;
+  input_uncached_price: number;
+  cache_read_price: number;
+  cache_write_price: number;
+  output_price: number;
 }
 
-export interface TimeBand {
-  id: string;
+export interface PriceTimeBandView {
+  band_name: string;
   band_start: string;
   band_end: string;
   weekdays: number[];
-  pricing_mode: 'multiplier' | 'absolute';
-  multiplier?: number | null;
-  input_credits_per_ktok?: number | null;
-  output_credits_per_ktok?: number | null;
-  cache_read_credits_per_ktok?: number | null;
-  cache_write_credits_per_ktok?: number | null;
+  input_uncached_price: number;
+  cache_read_price: number;
+  cache_write_price: number;
+  output_price: number;
+}
+
+export interface ProviderPriceView {
+  rate_version: number | null;
+  currency: string;
+  price_unit: string;
+  input_uncached_state: PriceDimensionState;
+  input_uncached_price: number | null;
+  cache_read_state: PriceDimensionState;
+  cache_read_price: number | null;
+  cache_write_state: PriceDimensionState;
+  cache_write_price: number | null;
+  output_state: PriceDimensionState;
+  output_price: number | null;
+  thinking_output_price: number | null;
+  tiers: PriceTierView[];
+  time_bands: PriceTimeBandView[];
+}
+
+export interface PricingTier {
+  up_to_input_tokens: number;
+  input_uncached_credits_per_ktok: number;
+  cache_read_credits_per_ktok: number;
+  cache_write_credits_per_ktok: number;
+  output_credits_per_ktok: number;
+  thinking_output_credits_per_ktok: number | null;
+}
+
+export interface PricingTimeBand {
+  band_name: string;
+  band_start: string;
+  band_end: string;
+  weekdays: number[];
+  input_uncached_credits_per_ktok: number;
+  cache_read_credits_per_ktok: number;
+  cache_write_credits_per_ktok: number;
+  output_credits_per_ktok: number;
+  thinking_output_credits_per_ktok: number | null;
+}
+
+export interface PricingModel {
+  model_id: string;
+  provider: string;
   rate_version: number;
-  effective_from?: string | null;
-  effective_to?: string | null;
-  status?: 'active' | 'disabled';
+  effective_from: string;
+  effective_to: string | null;
+  input_uncached_credits_per_ktok: number;
+  cache_read_credits_per_ktok: number;
+  cache_write_credits_per_ktok: number;
+  output_credits_per_ktok: number;
+  thinking_output_credits_per_ktok: number | null;
+  min_charge_credits: number;
+  tiers: PricingTier[];
+  time_bands: PricingTimeBand[];
 }
 
 export type AdminModelState =
@@ -170,68 +215,55 @@ export type AdminModelState =
   | 'pending_config'
   | 'missing_channel'
   | 'missing_price'
+  | 'price_incomplete'
+  | 'missing_coefficient'
   | 'disabled';
 
-export interface ProviderCost {
-  provider: string;
+export interface ProviderPricePublishInput {
   model_id: string;
   currency: string;
-  input_per_mtok: number;
-  output_per_mtok: number;
-  cache_read_per_mtok: number;
-  cache_write_per_mtok: number;
-  effective_from: string;
-  effective_to: string | null;
+  price_unit: string;
+  input_uncached_state: PriceDimensionState;
+  input_uncached_price: number | null;
+  cache_read_state: PriceDimensionState;
+  cache_read_price: number | null;
+  cache_write_state: PriceDimensionState;
+  cache_write_price: number | null;
+  output_state: PriceDimensionState;
+  output_price: number | null;
+  thinking_output_price: number | null;
+  tiers: PriceTierView[];
+  time_bands: PriceTimeBandView[];
 }
 
-export interface ProviderPricePublishInput {
-  provider: string;
+export interface ProviderPricePublishResult {
+  id: string;
   model_id: string;
-  currency: string;
-  input_per_mtok: number;
-  output_per_mtok: number;
-  cache_read_per_mtok: number;
-  cache_write_per_mtok: number;
-  source_url?: string | null;
-  effective_from: string;
-  effective_to?: string | null;
+  rate_version: number;
 }
 
 export interface ModelPricePublishInput {
   model_id: string;
-  provider?: string | null;
-  cache_in_prompt_tokens?: boolean | null;
-  input_credits_per_ktok: number;
-  output_credits_per_ktok: number;
-  cache_read_credits_per_ktok: number;
-  cache_write_credits_per_ktok: number;
+  coefficient: number;
+  exchange_ratio: number;
   min_charge_credits: number;
   effective_from: string;
-  effective_to?: string | null;
 }
 
 export interface ModelPricePublishResult {
   id: string;
   model_id: string;
   rate_version: number;
+  coefficient: number;
+  exchange_ratio: number;
+  input_uncached_credits_per_ktok: number | null;
+  cache_read_credits_per_ktok: number | null;
+  cache_write_credits_per_ktok: number | null;
+  output_credits_per_ktok: number | null;
+  thinking_output_credits_per_ktok: number | null;
+  min_charge_credits: number;
   effective_from: string;
-  effective_to?: string | null;
-}
-
-export interface TimeBandPublishInput {
-  model_id: string;
-  rate_version?: number | null;
-  band_start: string;
-  band_end: string;
-  weekdays: number[];
-  pricing_mode: 'multiplier' | 'absolute';
-  multiplier?: number | null;
-  input_credits_per_ktok?: number | null;
-  output_credits_per_ktok?: number | null;
-  cache_read_credits_per_ktok?: number | null;
-  cache_write_credits_per_ktok?: number | null;
-  effective_from: string;
-  effective_to?: string | null;
+  effective_to: string | null;
 }
 
 export interface AdminModel {
@@ -251,18 +283,20 @@ export interface AdminModel {
   is_available: boolean;
   default_level: string | null;
   default_level_override?: string | null;
-  min_charge_credits: number | null;
   rate_version: number | null;
-  reference_price_credits_per_ktok: number | null;
-  display_name: string | null;
-  input_credits_per_ktok: number | null;
-  output_credits_per_ktok: number | null;
+  effective_from: string | null;
+  effective_to: string | null;
+  upcoming_effective_from: string | null;
+  coefficient: number | null;
+  exchange_ratio: number | null;
+  min_charge_credits: number | null;
+  input_uncached_credits_per_ktok: number | null;
   cache_read_credits_per_ktok: number | null;
   cache_write_credits_per_ktok: number | null;
-  cache_in_prompt_tokens: boolean | null;
-  upcoming_effective_from: string | null;
-  time_bands: TimeBand[];
-  provider_costs: ProviderCost[];
+  output_credits_per_ktok: number | null;
+  thinking_output_credits_per_ktok: number | null;
+  provider_price: ProviderPriceView | null;
+  display_name: string | null;
   channel_ids: string[];
 }
 
@@ -351,9 +385,6 @@ export const publishModelPrice = (body: ModelPricePublishInput) =>
   request<ModelPricePublishResult>('/api/v1/admin/model-prices', {method: 'POST', body});
 
 export const publishProviderPrice = (body: ProviderPricePublishInput) =>
-  request<{published: boolean}>('/api/v1/admin/provider-prices', {method: 'POST', body});
-
-export const publishTimeBand = (body: TimeBandPublishInput) =>
-  request('/api/v1/admin/time-bands', {method: 'POST', body});
+  request<ProviderPricePublishResult>('/api/v1/admin/provider-prices', {method: 'POST', body});
 
 export const getPricing = () => request<PricingView>('/api/v1/pricing');

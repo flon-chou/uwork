@@ -65,13 +65,14 @@ public class MeteringEndpoint {
         String usageOnlyJson = extractUsageJson(usageJson);
         jdbc.update(
                 "UPDATE business_gateway_call_record SET input_tokens = ?, output_tokens = ?,"
-                        + " cache_read_tokens = ?, cache_write_tokens = ?, usage_precision = ?,"
-                        + " final_usage_json = ?, finished_at = NOW(6), status = 'ended'"
+                        + " cache_read_tokens = ?, cache_write_tokens = ?, reasoning_tokens = ?,"
+                        + " usage_precision = ?, final_usage_json = ?, finished_at = NOW(6), status = 'ended'"
                         + " WHERE request_id = ? AND retry_seq = ? AND accounted_at IS NULL",
                 input,
                 output,
                 cacheRead,
                 cacheWrite,
+                usage.measured() ? usage.reasoning() : null,
                 precision,
                 usageOnlyJson,
                 requestId,
@@ -121,7 +122,9 @@ public class MeteringEndpoint {
         if (revision == null) {
             return false;
         }
-        ProviderCostSnapshot cost = providerCostOf(requestId, retrySeq, input, output, cacheRead, cacheWrite);
+        ProviderCostSnapshot cost = providerCostOf(requestId, retrySeq, input, output, cacheRead, cacheWrite,
+                !"anthropic".equals(usage.sourceForm()),
+                usage.reasoning() != null && usage.reasoning() > 0);
         int updated = jdbc.update(
                 "UPDATE business_gateway_call_record SET"
                         + " usage_revision = usage_revision + 1,"
@@ -161,39 +164,24 @@ public class MeteringEndpoint {
     private record ProviderCostSnapshot(BigDecimal amount, String currency) {}
 
     private ProviderCostSnapshot providerCostOf(
-            String requestId, int retrySeq, Long input, Long output, Long cacheRead, Long cacheWrite) {
+            String requestId, int retrySeq, Long input, Long output, Long cacheRead, Long cacheWrite,
+            boolean cacheInPrompt, boolean reasoningOutput) {
         if (input == null || output == null) {
             return new ProviderCostSnapshot(null, null); // 未知成本保持 NULL，不写零冒充实测
         }
         try {
-            String snapshot = jdbc.queryForObject(
-                    "SELECT pricing_snapshot FROM business_gateway_call_record"
+            var record = jdbc.queryForMap(
+                    "SELECT pricing_snapshot, created_at FROM business_gateway_call_record"
                             + " WHERE request_id = ? AND retry_seq = ?",
-                    String.class,
                     requestId,
                     retrySeq);
-            JsonNode models = mapper.readTree(snapshot).path("models");
-            JsonNode costNode = null;
-            for (String key : models.propertyNames()) {
-                costNode = models.path(key).path("provider_cost"); // 子集恰一模型
-                break;
-            }
-            if (costNode == null || costNode.isMissingNode()) {
-                return new ProviderCostSnapshot(null, null);
-            }
-            BigDecimal perMtokInput = new BigDecimal(costNode.path("input_per_mtok").asString("0"));
-            BigDecimal perMtokOutput = new BigDecimal(costNode.path("output_per_mtok").asString("0"));
-            BigDecimal perMtokCacheRead = new BigDecimal(costNode.path("cache_read_per_mtok").asString("0"));
-            BigDecimal perMtokCacheWrite = new BigDecimal(costNode.path("cache_write_per_mtok").asString("0"));
-            BigDecimal amount = new BigDecimal(input).multiply(perMtokInput)
-                    .add(new BigDecimal(output).multiply(perMtokOutput))
-                    .add(new BigDecimal(cacheRead == null ? 0 : cacheRead).multiply(perMtokCacheRead))
-                    .add(new BigDecimal(cacheWrite == null ? 0 : cacheWrite).multiply(perMtokCacheWrite))
-                    .divide(new BigDecimal("1000000"), 12, java.math.RoundingMode.HALF_UP)
-                    .stripTrailingZeros();
-            String currency = costNode.path("currency").isTextual()
-                    ? costNode.path("currency").asString() : null;
-            return new ProviderCostSnapshot(amount, currency);
+            var set = com.uwork.server.commerce.billing.service.PricingSnapshot
+                    .fromJson((String) record.get("pricing_snapshot")).only();
+            java.time.Instant occurredAt = ((java.sql.Timestamp) record.get("created_at")).toInstant();
+            BigDecimal amount = set.providerCostAmount(
+                    input, output, cacheRead == null ? 0 : cacheRead, cacheWrite == null ? 0 : cacheWrite,
+                    cacheInPrompt, occurredAt, reasoningOutput);
+            return new ProviderCostSnapshot(amount, amount == null ? null : set.providerCurrency());
         } catch (Exception e) {
             return new ProviderCostSnapshot(null, null);
         }

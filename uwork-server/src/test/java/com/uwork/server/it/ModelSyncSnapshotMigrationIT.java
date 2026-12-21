@@ -24,7 +24,9 @@ class ModelSyncSnapshotMigrationIT {
         jdbc.execute("DROP PROCEDURE IF EXISTS uwork_v20_clear_capabilities");
         ItDatabase.dropAllTables();
         Flyway.configure().dataSource(ItDatabase.dbUrl(), "uwork", "uwork").target("19")
-                .placeholders(Map.of("commercial_reset_authorized", "true", "model_level_reset_authorized", "true")).load().migrate();
+                .placeholders(Map.of("commercial_reset_authorized", "true", "model_level_reset_authorized", "true", "price_legacy_reset_authorized", "false",
+                        "price_time_band_holiday_drop_authorized", "false",
+                        "legacy_pricing_snapshot_cleanup_authorized", "false")).load().migrate();
     }
 
     @Test
@@ -34,7 +36,9 @@ class ModelSyncSnapshotMigrationIT {
                 "[{\"model_id\":\"dashscope/a\",\"upstream_model_id\":\"a\",\"capabilities\":[\"multimodal\"],\"extra\":42},"
                 + "{\"model_id\":\"dashscope/b\",\"upstream_model_id\":\"b\",\"capabilities\":[\"speech\"]}]");
         Flyway.configure().dataSource(ItDatabase.dbUrl(), "uwork", "uwork")
-                .placeholders(Map.of("commercial_reset_authorized", "true", "model_level_reset_authorized", "true")).load().migrate();
+                .placeholders(Map.of("commercial_reset_authorized", "true", "model_level_reset_authorized", "true", "price_legacy_reset_authorized", "false",
+                        "price_time_band_holiday_drop_authorized", "false",
+                        "legacy_pricing_snapshot_cleanup_authorized", "false")).load().migrate();
         var catalog = new ObjectMapper().readTree(jdbc.queryForObject(
                 "SELECT model_catalog FROM business_model_channel WHERE id='migrate'", String.class));
         assertThat(catalog.get(0).has("capabilities")).isFalse();

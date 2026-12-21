@@ -8,13 +8,14 @@ import ModelIcon from '@/components/ModelIcon';
 import PageHeader from '@/components/PageHeader';
 import StatusTag from '@/components/StatusTag';
 import ModelConfigDrawer from './ModelConfigDrawer';
-import {referencePriceDisplay} from './pricingMath';
 
 const STATE_VIEW: Record<AdminModelState, {label: string; status: string}> = {
   disabled: {label: '已下架', status: 'retired'},
   pending_config: {label: '待配置', status: 'pending'},
   missing_channel: {label: '缺渠道', status: 'pending'},
   missing_price: {label: '缺价格', status: 'pending'},
+  price_incomplete: {label: '价格维度未补齐', status: 'pending'},
+  missing_coefficient: {label: '系数未填', status: 'pending'},
   ready: {label: '可用', status: 'published'},
 };
 
@@ -134,7 +135,12 @@ function PriceSummary({model}: {model: AdminModel}) {
   const {token} = theme.useToken();
   const detailsId = useId();
   const [detailsOpen, setDetailsOpen] = useState(false);
-  if (model.reference_price_credits_per_ktok == null) {
+  const hasPlatformPrice =
+    model.input_uncached_credits_per_ktok != null
+    && model.output_credits_per_ktok != null
+    && model.cache_read_credits_per_ktok != null
+    && model.cache_write_credits_per_ktok != null;
+  if (!hasPlatformPrice) {
     return (
       <Space size={token.marginXXS}>
         <Typography.Text type="secondary">价格未配置</Typography.Text>
@@ -144,7 +150,9 @@ function PriceSummary({model}: {model: AdminModel}) {
   }
   return (
     <Flex vertical gap={token.marginXXS}>
-      <Typography.Text>{referencePriceDisplay(model.reference_price_credits_per_ktok)}</Typography.Text>
+      <Typography.Text>
+        {`输入 ${formatPrice(model.input_uncached_credits_per_ktok)} / 输出 ${formatPrice(model.output_credits_per_ktok)} 积分/千 token`}
+      </Typography.Text>
       <Space size={token.marginXXS}>
         <Popover
           id={detailsId}
@@ -152,25 +160,18 @@ function PriceSummary({model}: {model: AdminModel}) {
           onOpenChange={setDetailsOpen}
           trigger={['hover', 'focus']}
           destroyOnHidden
-          title="价格详情"
+          title="平台价详情"
           content={
             <Descriptions
               size="small"
               column={1}
               items={[
-                {key: 'input', label: '输入/千 token', children: model.input_credits_per_ktok ?? '—'},
-                {key: 'output', label: '输出/千 token', children: model.output_credits_per_ktok ?? '—'},
-                {
-                  key: 'cache_read',
-                  label: '缓存读/千 token',
-                  children: model.cache_read_credits_per_ktok ?? '—',
-                },
-                {
-                  key: 'cache_write',
-                  label: '缓存写/千 token',
-                  children: model.cache_write_credits_per_ktok ?? '—',
-                },
-                {key: 'minimum', label: '最低计费', children: model.min_charge_credits ?? '—'},
+                {key: 'input', label: '输入（缓存未命中）/千 token', children: formatPrice(model.input_uncached_credits_per_ktok)},
+                {key: 'output', label: '输出/千 token', children: formatPrice(model.output_credits_per_ktok)},
+                {key: 'cache_read', label: '缓存命中/千 token', children: formatPrice(model.cache_read_credits_per_ktok)},
+                {key: 'cache_write', label: '缓存写入/千 token', children: formatPrice(model.cache_write_credits_per_ktok)},
+                {key: 'thinking', label: '思考模式输出/千 token', children: formatPrice(model.thinking_output_credits_per_ktok)},
+                {key: 'minimum', label: '最低计费', children: formatPrice(model.min_charge_credits)},
               ]}
             />
           }>
@@ -193,6 +194,10 @@ function PriceSummary({model}: {model: AdminModel}) {
       </Space>
     </Flex>
   );
+}
+
+function formatPrice(value: number | null | undefined): string {
+  return value === null || value === undefined ? '—' : String(value);
 }
 
 function formatFailure(cause: unknown, fallback: string): string {

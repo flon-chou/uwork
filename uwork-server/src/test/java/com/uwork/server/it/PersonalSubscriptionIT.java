@@ -78,7 +78,7 @@ class PersonalSubscriptionIT extends ItBase {
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
-        jdbc.update("DELETE FROM business_model_price");
+        com.uwork.server.it.support.PriceSeed.clear(jdbc);
         ItPlans.insertPlan(jdbc, V1, "personal", new BigDecimal("30"), "monthly",
                 new BigDecimal("3000"), BigDecimal.ZERO, 30, null, "active");
         ItPlans.insertPlan(jdbc, V2, "personal", new BigDecimal("90"), "monthly",
@@ -572,13 +572,8 @@ class PersonalSubscriptionIT extends ItBase {
         jdbc.update("UPDATE business_credit_lot SET remaining = 0 WHERE owner_type = 'account'"
                 + " AND owner_id = ?",
                 accountId); // 余额归零（批次保留、状态不变）
-        jdbc.update(
-                "INSERT INTO business_model_price (id, model_id, provider,"
-                        + " cache_in_prompt_tokens, rate_version, input_credits_per_ktok,"
-                        + " output_credits_per_ktok, cache_read_credits_per_ktok,"
-                        + " cache_write_credits_per_ktok, min_charge_credits, effective_from)"
-                        + " VALUES ('prc000ms0g', 'deepseek-chat', 'deepseek', 0, 1, 1.7, 5.1, 0.17,"
-                        + " 2.0, 0.1, '2026-01-01 00:00:00')");
+        com.uwork.server.it.support.PriceSeed.seedFullVersion(jdbc, "deepseek-chat", 1,
+                "1.7", "5.1", "0.17", "2.0", "0.1");
         com.uwork.server.it.support.GatewayProvision.seedReadinessFixture(jdbc, "deepseek-chat");
         registerDevice(token);
         mvc.perform(post("/api/v1/billing/rounds")

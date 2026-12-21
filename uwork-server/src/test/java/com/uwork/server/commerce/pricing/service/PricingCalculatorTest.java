@@ -35,6 +35,26 @@ class PricingCalculatorTest {
     }
 
     @Test
+    void 请求输入长度统一按计费输入加缓存读加缓存写() {
+        // OpenAI 形态：prompt_tokens 含缓存读，先扣减再合并缓存读/写 → 20000-? 50000-35000+35000+5000=55000
+        assertThat(PricingCalculator.requestInputLength(new TokenUsage(50000L, 8000L, 35000L, 5000L), true))
+                .isEqualTo(55000L);
+        // Anthropic 形态：input_tokens 不含缓存读/写 → 15000+35000+5000=55000，与 OpenAI 形态一致
+        assertThat(PricingCalculator.requestInputLength(new TokenUsage(15000L, 8000L, 35000L, 5000L), false))
+                .isEqualTo(55000L);
+    }
+
+    @Test
+    void 缓存读超过输入时计费输入下限为零不产生负输入费() {
+        DimensionPrices one = new DimensionPrices(BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE);
+        // OpenAI 形态 input=100 < cacheRead=200：计费输入 max(0,100-200)=0，仅缓存读 200×1/1000=0.2
+        BigDecimal raw = PricingCalculator.rawCredits(new TokenUsage(100L, 0L, 200L, 0L), one, List.of(), true);
+        assertThat(raw).isEqualByComparingTo("0.2");
+        assertThat(PricingCalculator.requestInputLength(new TokenUsage(100L, 0L, 200L, 0L), true))
+                .isEqualTo(200L);
+    }
+
+    @Test
     void 算例2_工具循环两次调用与非token项合并一个结算批次() {
         TokenUsage call1 = new TokenUsage(12000L, 600L, null, null);
         TokenUsage call2 = new TokenUsage(13000L, 900L, null, null);

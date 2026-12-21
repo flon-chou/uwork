@@ -76,8 +76,7 @@ class L8PolicyChainIT extends ItBase {
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
         jdbc.update("DELETE FROM business_model_channel");
-        jdbc.update("DELETE FROM business_model_price");
-        jdbc.update("DELETE FROM business_provider_price");
+        com.uwork.server.it.support.PriceSeed.clear(jdbc);
         upstream = FakeUpstreamServer.start();
         operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "p4-l8-op@example.com");
         seedPrice("deepseek/deepseek-chat-upstream");
@@ -283,21 +282,8 @@ class L8PolicyChainIT extends ItBase {
     }
 
     private void seedPrice(String modelId) {
-        jdbc.update(
-                "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
-                        + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
-                        + " cache_read_credits_per_ktok, cache_write_credits_per_ktok,"
-                        + " min_charge_credits, effective_from) VALUES (?, ?, 'deepseek', 0, 1, '1.7',"
-                        + " '5.1', '0.17', '2.0', 0.1, '2026-01-01 00:00:00')",
-                ShortId.next(),
-                modelId);
-        jdbc.update(
-                "INSERT INTO business_provider_price (id, provider, model_id, currency,"
-                        + " input_per_mtok, output_per_mtok, cache_read_per_mtok,"
-                        + " cache_write_per_mtok, effective_from) VALUES (?, 'deepseek', ?, 'USD',"
-                        + " 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')",
-                ShortId.next(),
-                modelId);
+        com.uwork.server.it.support.PriceSeed.seedFullVersion(jdbc, modelId, 1,
+                "1.7", "5.1", "0.17", "2.0", "0.1");
     }
 
     private String accountId(String email) {

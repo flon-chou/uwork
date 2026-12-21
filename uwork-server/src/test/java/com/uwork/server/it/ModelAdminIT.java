@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.uwork.server.common.AuditPort;
+import com.uwork.server.it.support.PriceSeed;
 import com.uwork.server.common.ChannelKeyCipher;
 import com.uwork.server.common.ShortId;
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
@@ -81,9 +82,7 @@ class ModelAdminIT extends ItBase {
     @BeforeEach
     void clean() throws Exception {
         jdbc.update("DELETE FROM system_audit_event");
-        jdbc.update("DELETE FROM business_model_time_band");
-        jdbc.update("DELETE FROM business_provider_price");
-        jdbc.update("DELETE FROM business_model_price");
+        com.uwork.server.it.support.PriceSeed.clear(jdbc);
         jdbc.update("DELETE FROM business_model_overlay");
         jdbc.update("DELETE FROM business_model_channel");
         jdbc.update("DELETE FROM business_auth_refresh_token");
@@ -114,29 +113,48 @@ class ModelAdminIT extends ItBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.state").value("missing_price"));
 
-        seedPrice("deepseek-chat", 1, "1.7", "5.1", "0.17", "2.0",
-                Instant.parse("2026-01-01T00:00:00Z"));
+        // 仅有原价版本、未填系数（无平台价版本）→ missing_coefficient 告警态
+        PriceSeed.seedProviderAllPriced(jdbc, "deepseek-chat", 1, "CNY", "每百万tokens",
+                "1", "2", "0.1", "1.2", null);
         assertThat(findModel(listModels(), "deepseek-chat").path("state").asText())
-                .isEqualTo("missing_price");
+                .isEqualTo("missing_coefficient");
 
-        seedProviderPrice("deepseek", "deepseek-chat");
-        seedTimeBand();
-        seedPrice("deepseek-chat", 2, "2.0", "6.0", "0.2", "2.4",
+        // 原价维度未补齐 → price_incomplete 告警态
+        PriceSeed.seedProviderVersion(jdbc, "deepseek-chat", 1, "CNY", "每百万tokens",
+                "priced", "1", "priced", "0.1", "priced", "1.2", "missing", null, null);
+        PriceSeed.seedModelVersion(jdbc, "deepseek-chat", 1, "1", "1000",
+                "1.7", "0.17", "2.0", "5.1", null, "0.1",
+                Instant.parse("2026-01-01T00:00:00Z"), null);
+        assertThat(findModel(listModels(), "deepseek-chat").path("state").asText())
+                .isEqualTo("price_incomplete");
+
+        // 补齐原价维度 → ready；加忙闲时段与未来生效版本（不影响当前生效版本）
+        PriceSeed.seedFullVersion(jdbc, "deepseek-chat", 1, "1.7", "5.1", "0.17", "2.0", "0.1",
+                Instant.parse("2026-01-01T00:00:00Z"));
+        PriceSeed.seedBand(jdbc, "deepseek-chat", 1, "idle", "00:00", "08:00", "[]",
+                "0.85", "2.55", "0.085", "1");
+        PriceSeed.seedFullVersion(jdbc, "deepseek-chat", 2, "2.0", "6.0", "0.2", "2.4", "0.1",
                 Instant.now().plusSeconds(86400));
+        PriceSeed.seedBand(jdbc, "deepseek-chat", 2, "idle", "00:00", "08:00", "[]",
+                "1.0", "3.0", "0.1", "1.2");
 
         JsonNode ready = findModel(listModels(), "deepseek-chat");
         assertThat(ready.path("state").asText()).isEqualTo("ready");
         assertThat(ready.path("label").asText()).isEqualTo("Deepseek-Chat");
         assertThat(ready.path("display_name").isNull()).isTrue();
         assertThat(ready.path("rate_version").asInt()).isEqualTo(1);
+        assertThat(ready.path("coefficient").decimalValue()).isEqualByComparingTo("1");
         assertThat(ready.path("min_charge_credits").asDouble()).isEqualTo(0.1);
-        assertThat(ready.path("cache_in_prompt_tokens").asBoolean()).isFalse();
-        assertThat(ready.path("input_credits_per_ktok").asDouble()).isEqualTo(1.7);
-        assertThat(ready.path("ratio").isMissingNode()).isTrue();
-        assertThat(ready.path("reference_price_credits_per_ktok").asDouble()).isEqualTo(2.55);
-        assertThat(ready.path("time_bands").isArray()).isTrue();
+        assertThat(ready.path("input_uncached_credits_per_ktok").asDouble()).isEqualTo(1.7);
+        assertThat(ready.path("output_credits_per_ktok").asDouble()).isEqualTo(5.1);
+        assertThat(ready.path("reference_price_credits_per_ktok").isMissingNode()).isTrue();
+        // 原价视图取最新版本（供运营编辑下一版本）；平台价视图取当前生效版本
+        assertThat(ready.path("provider_price").path("rate_version").asInt()).isEqualTo(2);
+        assertThat(ready.path("provider_price").path("currency").asText()).isEqualTo("USD");
+        assertThat(ready.path("provider_price").path("input_uncached_price").asDouble()).isEqualTo(2.0);
+        assertThat(ready.path("provider_price").path("time_bands").isArray()).isTrue();
+        assertThat(ready.path("provider_price").path("time_bands")).hasSize(1);
         assertThat(ready.path("upcoming_effective_from").isTextual()).isTrue();
-        assertThat(ready.path("provider_costs").isArray()).isTrue();
         assertThat(ready.path("channel_ids").isArray()).isTrue();
         assertThat(ready.path("channel_ids")).hasSize(1);
     }
@@ -342,6 +360,23 @@ class ModelAdminIT extends ItBase {
     }
 
     @Test
+    void futureOnlyEffectivePriceIsMissingPriceNotMissingCoefficient() throws Exception {
+        createChannelWithModel("deepseek", "future-model");
+        mvc.perform(putDefaults("future-model")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"is_available\":true,\"default_level\":\"high\"}"))
+                .andExpect(status().isOk());
+        PriceSeed.seedFullVersion(jdbc, "future-model", 1, "1.7", "5.1", "0.17", "2.0", "0.1",
+                Instant.now().plusSeconds(3600));
+
+        JsonNode view = findModel(listModels(), "future-model");
+        assertThat(view.path("state").asText()).isEqualTo("missing_price");
+        assertThat(view.path("state").asText()).isNotEqualTo("missing_coefficient");
+        assertThat(view.path("coefficient").isNull()).isTrue();
+    }
+
+    @Test
     void defaultsRejectRemovedWindowRatioAndAcceptPlatformLevel() throws Exception {
         // default_window_ratio 已删除：进入未知字段拒绝分支，detail 必须点名旧字段（§6.9）。
         mvc.perform(putDefaults("deepseek-chat")
@@ -369,9 +404,8 @@ class ModelAdminIT extends ItBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"is_available\":true,\"default_level\":\"low\"}"))
                 .andExpect(status().isOk());
-        seedPrice("custom-model", 1, "1.7", "5.1", "0.17", "2.0",
+        PriceSeed.seedFullVersion(jdbc, "custom-model", 1, "1.7", "5.1", "0.17", "2.0", "0.1",
                 Instant.parse("2026-01-01T00:00:00Z"));
-        seedProviderPrice("company-private", "custom-model");
         assertThat(findModel(listModels(), "custom-model").path("state").asText())
                 .isEqualTo("ready");
 
@@ -672,33 +706,4 @@ class ModelAdminIT extends ItBase {
         }
     }
 
-    private void seedPrice(String modelId, int version, String input, String output,
-            String cacheRead, String cacheWrite, Instant effectiveFrom) {
-        jdbc.update(
-                "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
-                        + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
-                        + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
-                        + " effective_from) VALUES (?, ?, 'deepseek', 0, ?, ?, ?, ?, ?, 0.1, ?)",
-                ShortId.next(), modelId, version, new BigDecimal(input), new BigDecimal(output),
-                new BigDecimal(cacheRead), new BigDecimal(cacheWrite),
-                java.sql.Timestamp.from(effectiveFrom));
-    }
-
-    private void seedProviderPrice(String provider, String modelId) {
-        jdbc.update(
-                "INSERT INTO business_provider_price (id, provider, model_id, currency,"
-                        + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
-                        + " effective_from) VALUES (?, ?, ?, 'CNY', 1, 2, 0.1, 1.2,"
-                        + " '2026-01-01 00:00:00')",
-                ShortId.next(), provider, modelId);
-    }
-
-    private void seedTimeBand() {
-        jdbc.update(
-                "INSERT INTO business_model_time_band (id, model_id, band_start, band_end, weekdays,"
-                        + " pricing_mode, multiplier, rate_version, effective_from, status)"
-                        + " VALUES (?, 'deepseek-chat', '00:00', '08:00', '[]', 'multiplier',"
-                        + " 0.5, 1, '2026-01-01 00:00:00', 'active')",
-                ShortId.next());
-    }
 }

@@ -231,26 +231,28 @@ class GatewaySession:
         )
 
     def seed_price(self, model_id: str, rate_version: int = 1) -> None:
-        price_id = f"prc{abs(hash(model_id)) % 10**8:08d}"
-        mysql_exec(
-            _poc_database(),
-            "INSERT INTO business_model_price (id, model_id, provider,"
-            " cache_in_prompt_tokens, rate_version, input_credits_per_ktok,"
-            " output_credits_per_ktok, cache_read_credits_per_ktok,"
-            " cache_write_credits_per_ktok, min_charge_credits, effective_from)"
-            f" VALUES ('{price_id}', '{model_id}', 'poc', 0, {rate_version},"
-            " 0.01, 0.01, 0, 0, 0, '2026-01-01 00:00:00')"
-            " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)",
-        )
-        # T05 链：网关准入要求该渠道供应商的生效成本价（缺失 409 GATEWAY_MODEL_NOT_FOUND）
+        # 新三层价格（V23）：原价版本＋平台价版本（系数 1、兑换比例 1000 显式测试输入，
+        # 平台价＝原价；旧表已由 V24 退役）
         cost_id = f"cpp{abs(hash(model_id + 'poc')) % 10**8:08d}"
         mysql_exec(
             _poc_database(),
-            "INSERT INTO business_provider_price (id, provider, model_id, currency,"
-            " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
+            "INSERT INTO business_provider_price_version (id, model_id, rate_version, currency,"
+            " price_unit, input_uncached_state, input_uncached_price, cache_read_state,"
+            " cache_read_price, cache_write_state, cache_write_price, output_state, output_price)"
+            f" VALUES ('{cost_id}', '{model_id}', {rate_version}, 'CNY', '每百万tokens',"
+            " 'priced', 0.01, 'priced', 0, 'priced', 0, 'priced', 0.01)"
+            " ON DUPLICATE KEY UPDATE input_uncached_price = VALUES(input_uncached_price),"
+            " output_price = VALUES(output_price)",
+        )
+        price_id = f"prc{abs(hash(model_id)) % 10**8:08d}"
+        mysql_exec(
+            _poc_database(),
+            "INSERT INTO business_model_price_version (id, model_id, rate_version, coefficient,"
+            " exchange_ratio, input_uncached_credits_per_ktok, cache_read_credits_per_ktok,"
+            " cache_write_credits_per_ktok, output_credits_per_ktok, min_charge_credits,"
             " effective_from)"
-            f" VALUES ('{cost_id}', 'poc', '{model_id}', 'CNY',"
-            " 0.5, 2.0, 0, 0, '2026-01-01 00:00:00')"
+            f" VALUES ('{price_id}', '{model_id}', {rate_version}, 1, 1000,"
+            " 0.01, 0, 0, 0.01, 0, '2026-01-01 00:00:00')"
             " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)",
         )
 

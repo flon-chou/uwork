@@ -256,19 +256,21 @@ def _seed_channel(upstream: Any) -> None:
     authorization = ops_login(SERVER_BASE)
     mysql_exec(
         SERVER_DB,
-        "INSERT INTO business_provider_price (id, provider, model_id, currency,"
-        " input_per_mtok, output_per_mtok, cache_read_per_mtok,"
-        " cache_write_per_mtok, effective_from) VALUES ('pprred200001', 'deepseek',"
-        " '" + MODEL_ID + "', 'USD', 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
-        " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)",
+        "INSERT INTO business_provider_price_version (id, model_id, rate_version, currency,"
+        " price_unit, input_uncached_state, input_uncached_price, cache_read_state,"
+        " cache_read_price, cache_write_state, cache_write_price, output_state, output_price)"
+        " VALUES ('ppvred200001', '" + MODEL_ID + "', 1, 'USD', '每百万tokens',"
+        " 'priced', 1.7, 'priced', 0.17, 'priced', 2.0, 'priced', 5.1)"
+        " ON DUPLICATE KEY UPDATE input_uncached_price = VALUES(input_uncached_price),"
+        " output_price = VALUES(output_price)",
     )
     mysql_exec(
         SERVER_DB,
-        "INSERT INTO business_model_price (id, model_id, provider,"
-        " cache_in_prompt_tokens, rate_version, input_credits_per_ktok,"
-        " output_credits_per_ktok, cache_read_credits_per_ktok,"
-        " cache_write_credits_per_ktok, min_charge_credits, effective_from)"
-        " VALUES ('prcred200001', '" + MODEL_ID + "', 'deepseek', 1, 1, 1.7, 5.1, 0.17, 2.0,"
+        "INSERT INTO business_model_price_version (id, model_id, rate_version, coefficient,"
+        " exchange_ratio, input_uncached_credits_per_ktok, cache_read_credits_per_ktok,"
+        " cache_write_credits_per_ktok, output_credits_per_ktok, min_charge_credits,"
+        " effective_from)"
+        " VALUES ('mpvred200001', '" + MODEL_ID + "', 1, 1, 1000, 1.7, 0.17, 2.0, 5.1,"
         " 0.1, '2026-01-01 00:00:00')"
         " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)",
     )

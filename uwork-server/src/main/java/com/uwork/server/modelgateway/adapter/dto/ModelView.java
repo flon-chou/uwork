@@ -1,8 +1,9 @@
 package com.uwork.server.modelgateway.adapter.dto;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 
-/** 模型目录消费面视图：部署状态、商业配置与生效用户价格。 */
+/** 模型目录消费面视图：部署状态、商业配置与生效平台价。 */
 public record ModelView(
         String model_id,
         String label,
@@ -14,13 +15,15 @@ public record ModelView(
         String default_level,
         EffectivePrice price) {
 
-    /** 生效价格指针（business_model_price 当前生效版本；null＝未知，禁止填假值 §5.7）。 */
+    /** 生效平台价指针（business_model_price_version 当前生效版本；null＝未配置，禁止填假值 §5.7）。 */
     public record EffectivePrice(
             int rate_version,
-            BigDecimal input_credits_per_ktok,
-            BigDecimal output_credits_per_ktok,
+            Instant effective_from,
+            Instant effective_to,
+            BigDecimal input_uncached_credits_per_ktok,
             BigDecimal cache_read_credits_per_ktok,
             BigDecimal cache_write_credits_per_ktok,
-            BigDecimal min_charge_credits,
-            boolean cache_in_prompt_tokens) {}
+            BigDecimal output_credits_per_ktok,
+            BigDecimal thinking_output_credits_per_ktok,
+            BigDecimal min_charge_credits) {}
 }

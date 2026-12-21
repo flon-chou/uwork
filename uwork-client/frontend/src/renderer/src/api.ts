@@ -611,8 +611,12 @@ export interface ModelRow {
 
 export interface ModelPrice {
   rate_version: number;
-  input_credits_per_ktok?: string;
+  input_uncached_credits_per_ktok?: string;
   output_credits_per_ktok?: string;
+  cache_read_credits_per_ktok?: string;
+  cache_write_credits_per_ktok?: string;
+  thinking_output_credits_per_ktok?: string | null;
+  min_charge_credits?: string;
   [key: string]: unknown;
 }
 
@@ -680,38 +684,44 @@ export function ceilCredits(value: string | number): number {
   return Math.ceil(Number(value));
 }
 
-/** 分时规则行（§5.4.2 时段匹配：multiplier 折扣或 absolute 自带四维价）。 */
-export interface TimeBandView {
-  id: string;
+/** 忙闲时段平台价条目（GET /api/v1/pricing；只含平台价，不含原价/系数/兑换比例）。 */
+export interface PricingTimeBandView {
+  band_name: string;
   band_start: string;
   band_end: string;
   weekdays: number[];
-  pricing_mode: "multiplier" | "absolute";
-  multiplier: number | null;
-  input_credits_per_ktok: string | null;
-  output_credits_per_ktok: string | null;
-  cache_read_credits_per_ktok: string | null;
-  cache_write_credits_per_ktok: string | null;
-  rate_version: number;
-  effective_from: string;
-  effective_to: string | null;
+  input_uncached_credits_per_ktok: string;
+  cache_read_credits_per_ktok: string;
+  cache_write_credits_per_ktok: string;
+  output_credits_per_ktok: string;
+  thinking_output_credits_per_ktok: string | null;
 }
 
-/** 当前价目行（四维单价＋最低费＋参考结构单价＋分时规则）。 */
+/** 阶梯平台价条目（按单次请求输入长度分档）。 */
+export interface PricingTierView {
+  up_to_input_tokens: number;
+  input_uncached_credits_per_ktok: string;
+  cache_read_credits_per_ktok: string;
+  cache_write_credits_per_ktok: string;
+  output_credits_per_ktok: string;
+  thinking_output_credits_per_ktok: string | null;
+}
+
+/** 当前平台价视图（四维平台价＋可选思考模式输出价＋最低费＋阶梯/忙闲时段平台价）。 */
 export interface ModelPriceView {
   model_id: string;
   provider: string;
   rate_version: number;
   effective_from: string;
   effective_to: string | null;
-  input_credits_per_ktok: string;
-  output_credits_per_ktok: string;
+  input_uncached_credits_per_ktok: string;
   cache_read_credits_per_ktok: string;
   cache_write_credits_per_ktok: string;
+  output_credits_per_ktok: string;
+  thinking_output_credits_per_ktok: string | null;
   min_charge_credits: string;
-  cache_in_prompt_tokens: boolean;
-  reference_price_credits_per_ktok: number | null;
-  time_bands: TimeBandView[];
+  tiers: PricingTierView[];
+  time_bands: PricingTimeBandView[];
 }
 
 /** 公开定价视图（GET /api/v1/pricing；upcoming 无未来版本时字段缺省）。 */
@@ -732,10 +742,11 @@ export interface PricingUpcomingView {
 }
 
 export interface PricingSnapshotView {
-  input_credits_per_ktok: string;
-  output_credits_per_ktok: string;
+  input_uncached_credits_per_ktok: string;
   cache_read_credits_per_ktok: string;
   cache_write_credits_per_ktok: string;
+  output_credits_per_ktok: string;
+  thinking_output_credits_per_ktok: string | null;
   min_charge_credits: string;
 }
 

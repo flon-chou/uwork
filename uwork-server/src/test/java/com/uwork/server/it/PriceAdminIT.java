@@ -1,7 +1,8 @@
 package com.uwork.server.it;
 
+import com.uwork.server.commerce.pricing.model.ModelPriceVersionDO;
+import com.uwork.server.commerce.pricing.service.PriceModelQueryService;
 import com.uwork.server.platform.mail.manager.DevLogMailSender;
-import com.uwork.server.commerce.pricing.service.PriceAdminService;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -22,7 +23,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
-/** 单价版本化发布与参考结构单价物化（US-PLT-07 后端半边：发布即新版本、历史不追溯）。 */
+/** 价格三层管理端发布（供应商原价 → 模型系数 → 平台价：发布即新版本、历史不追溯、参考价已删除）。 */
 @Tag("it")
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -32,63 +33,83 @@ class PriceAdminIT extends ItBase {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
-    @Autowired com.uwork.server.commerce.pricing.service.PriceAdminService priceAdmin;
-    @Autowired com.uwork.server.platform.mail.manager.DevLogMailSender mailBox;
+    @Autowired PriceModelQueryService queries;
+    @Autowired DevLogMailSender mailBox;
 
     String operatorToken;
 
     @BeforeEach
     void clean() throws Exception {
         jdbc.update("DELETE FROM system_audit_event");
-        jdbc.update("DELETE FROM business_model_price");
-        jdbc.update("DELETE FROM business_provider_price");
+        jdbc.update("DELETE FROM business_model_price_version");
+        jdbc.update("DELETE FROM business_provider_price_tier");
+        jdbc.update("DELETE FROM business_provider_price_time_band");
+        jdbc.update("DELETE FROM business_provider_price_version");
         jdbc.update("DELETE FROM business_billing_item");
         operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "price-admin-op@example.com");
     }
 
     @Test
     void publishIncrementsRateVersionAndDoesNotRetractHistory() throws Exception {
-        publishPrice("model-c", "0.21", "0.84", "0", "0", Instant.now().minusSeconds(3600), null);
-        publishPrice("model-a", "1.7", "5.1", "0.17", "2.0", Instant.now().minusSeconds(3600), null);
-
-        // 改价：发布新版本（effective_from=now），旧版本 effective_to 封口，历史时点仍取旧值
-        publishPrice("model-a", "2.0", "6.0", "0.20", "2.4", Instant.now(), null);
-
-        Integer oldTo = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM business_model_price WHERE model_id = 'model-a'"
-                        + " AND rate_version = 1 AND effective_to IS NOT NULL",
-                Integer.class);
-        assertThat(oldTo).isEqualTo(1);
-
-        var historical = priceAdmin.currentPrices("model-a", Instant.now().minusSeconds(1800));
-        assertThat(historical.inputPerKtok().doubleValue()).isEqualTo(1.7);
-        var current = priceAdmin.currentPrices("model-a", Instant.now().plusSeconds(60));
-        assertThat(current.inputPerKtok().doubleValue()).isEqualTo(2.0);
-
-        Integer audits = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM system_audit_event WHERE action = 'admin.price.published'",
-                Integer.class);
-        assertThat(audits).isEqualTo(3);
-    }
-
-    @Test
-    void publishResponseReturnsRateVersionForSubsequentTimeBand() throws Exception {
+        publishProvider("deepseek/model-a", "CNY", "1.7", "5.1", "0.17", "2.0");
+        Instant t0 = Instant.parse("2026-12-01T00:00:00Z");
+        publishModel("deepseek/model-a", "1", "1000", "0.1", t0);
+        // 改系数：新版本立即生效，旧版本封口，历史时点仍取旧值
+        Instant t1 = Instant.parse("2026-12-02T00:00:00Z");
         mvc.perform(post("/api/v1/admin/model-prices")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model_id\":\"model-a\",\"provider\":\"deepseek\","
-                                + "\"cache_in_prompt_tokens\":false,\"input_credits_per_ktok\":1.7,"
-                                + "\"output_credits_per_ktok\":5.1,\"effective_from\":"
-                                + "\"2026-12-06T00:00:00Z\"}"))
+                        .content("{\"model_id\":\"deepseek/model-a\",\"coefficient\":2,"
+                                + "\"exchange_ratio\":1000,\"min_charge_credits\":0.2,"
+                                + "\"effective_from\":\"" + t1 + "\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.rate_version").value(1));
+                .andExpect(jsonPath("$.rate_version").value(2));
+
+        ModelPriceVersionDO old = queries.findEffectiveModelPrice("deepseek/model-a", t0.plusSeconds(60))
+                .orElseThrow();
+        assertThat(old.rateVersion()).isEqualTo(1);
+        assertThat(old.effectiveTo()).isEqualTo(t1);
+        assertThat(old.inputUncachedCreditsPerKtok()).isEqualByComparingTo("1.7");
+        var current = queries.effectiveAt("deepseek/model-a", t1.plusSeconds(60)).orElseThrow();
+        assertThat(current.platformPrice().rateVersion()).isEqualTo(2);
+        // 平台价 = 原价 ÷ 1000 × 兑换比例 × 系数：1.7 ÷ 1000 × 1000 × 2 = 3.4
+        assertThat(current.platformPrice().inputUncachedCreditsPerKtok()).isEqualByComparingTo("3.4");
+        // 改系数生成新共享版本：原价版本复制到新版本号（原价数值不变），历史 v1 原价版本保留可回放
+        assertThat(current.providerPrice().rateVersion()).isEqualTo(2);
+        assertThat(current.providerPrice().inputUncachedPrice()).isEqualByComparingTo("1.7");
+
+        Integer modelAudits = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM system_audit_event WHERE action = 'admin.price.published'",
+                Integer.class);
+        assertThat(modelAudits).isEqualTo(2);
+        Integer providerAudits = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM system_audit_event WHERE action = 'admin.provider-price.published'",
+                Integer.class);
+        assertThat(providerAudits).isEqualTo(1);
     }
 
     @Test
-    void pricingViewIsPublicAndMaterializesReferencePrices() throws Exception {
-        publishPrice("model-c", "0.21", "0.84", "0", "0", Instant.now().minusSeconds(3600), null);
-        publishPrice("model-a", "1.7", "5.1", "0.17", "2.0", Instant.now().minusSeconds(3600), null);
-        publishPrice("model-a", "1.7", "5.1", "0.17", "2.0", Instant.now().minusSeconds(1800), null);
+    void publishResponseReturnsRateVersionAndDerivedPlatformPrices() throws Exception {
+        publishProvider("deepseek/model-a", "USD", "3", "6", "0.3", "0");
+        MvcResult result = mvc.perform(post("/api/v1/admin/model-prices")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"model_id\":\"deepseek/model-a\",\"coefficient\":2,"
+                                + "\"exchange_ratio\":7,\"effective_from\":\"2026-12-06T00:00:00Z\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rate_version").value(1))
+                .andReturn();
+        JsonNode body = JSON.readTree(result.getResponse().getContentAsString());
+        // 3 ÷ 1000 × 7 × 2 = 0.042；6 ÷ 1000 × 7 × 2 = 0.084
+        assertThat(body.path("input_uncached_credits_per_ktok").decimalValue()).isEqualByComparingTo("0.042");
+        assertThat(body.path("output_credits_per_ktok").decimalValue()).isEqualByComparingTo("0.084");
+        assertThat(body.path("cache_write_credits_per_ktok").decimalValue()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void pricingViewIsPublicAndExposesOnlyPlatformPrices() throws Exception {
+        publishProvider("deepseek/model-a", "CNY", "1.7", "5.1", "0.17", "2.0");
+        publishModel("deepseek/model-a", "1", "1000", "0.1", Instant.parse("2026-01-01T00:00:00Z"));
 
         MvcResult result = mvc.perform(get("/api/v1/pricing"))
                 .andExpect(status().isOk())
@@ -96,36 +117,72 @@ class PriceAdminIT extends ItBase {
                 .andExpect(jsonPath("$.models").isArray())
                 .andReturn();
         JsonNode body = JSON.readTree(result.getResponse().getContentAsString());
-        assertThat(body.path("rate_version").asInt()).isGreaterThanOrEqualTo(2);
-        java.util.Map<String, JsonNode> byId = new java.util.LinkedHashMap<>();
-        body.path("models").forEach(node -> byId.put(node.path("model_id").asText(), node));
-        // 参考结构单价：(3×输入＋输出)÷4；模型 A＝2.55，模型 C＝0.3675。
-        assertThat(byId.get("model-a").path("ratio").isMissingNode()).isTrue();
-        assertThat(byId.get("model-c").path("ratio").isMissingNode()).isTrue();
-        assertThat(byId.get("model-a").path("reference_price_credits_per_ktok").asDouble())
-                .isEqualTo(2.55);
-        assertThat(byId.get("model-c").path("reference_price_credits_per_ktok").asDouble())
-                .isEqualTo(0.3675);
-        assertThat(byId.get("model-a").path("rate_version").asInt()).isEqualTo(2);
-        assertThat(byId.get("model-a").path("min_charge_credits")).isNotNull();
+        JsonNode model = body.path("models").get(0);
+        assertThat(model.path("model_id").asString()).isEqualTo("deepseek/model-a");
+        assertThat(model.path("provider").asString()).isEqualTo("deepseek");
+        assertThat(model.path("rate_version").asInt()).isEqualTo(1);
+        assertThat(model.path("input_uncached_credits_per_ktok").decimalValue()).isEqualByComparingTo("1.7");
+        assertThat(model.path("output_credits_per_ktok").decimalValue()).isEqualByComparingTo("5.1");
+        assertThat(model.path("cache_read_credits_per_ktok").decimalValue()).isEqualByComparingTo("0.17");
+        assertThat(model.path("cache_write_credits_per_ktok").decimalValue()).isEqualByComparingTo("2.0");
+        assertThat(model.path("min_charge_credits").isMissingNode()).isFalse();
+        // 公开面不得暴露原价/系数/兑换比例/参考价
+        assertThat(model.has("coefficient")).isFalse();
+        assertThat(model.has("exchange_ratio")).isFalse();
+        assertThat(model.has("provider_price")).isFalse();
+        assertThat(model.has("reference_price_credits_per_ktok")).isFalse();
+        assertThat(model.has("time_bands")).isTrue();
+        assertThat(model.has("tiers")).isTrue();
+    }
+
+    @Test
+    void outOfOrderEffectiveTimeIsRejectedWithBadRequest() throws Exception {
+        publishProvider("deepseek/model-a", "CNY", "1.7", "5.1", "0.17", "2.0");
+        Instant now = Instant.now();
+        publishModel("deepseek/model-a", "1", "1000", "0.1", now.minusSeconds(60));
+        publishModel("deepseek/model-a", "2", "1000", "0.1", now.plusSeconds(3 * 86400));
+        mvc.perform(post("/api/v1/admin/model-prices")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"model_id\":\"deepseek/model-a\",\"coefficient\":3,"
+                                + "\"exchange_ratio\":1000,\"effective_from\":\""
+                                + now.plusSeconds(86400) + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("严格晚于")));
+        JsonNode pricing = JSON.readTree(mvc.perform(get("/api/v1/pricing"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        assertThat(pricing.path("models")).hasSize(1);
+        assertThat(pricing.path("upcoming")).hasSize(1);
+        assertThat(pricing.path("upcoming").get(0).path("rate_version").asInt()).isEqualTo(2);
     }
 
     @Test
     void providerPriceAndBillingItemPublish() throws Exception {
         mvc.perform(post("/api/v1/admin/provider-prices")
-                .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"provider\":\"deepseek\",\"model_id\":\"model-a\",\"currency\":\"CNY\","
-                                + "\"input_per_mtok\":1.0,\"output_per_mtok\":3.0,"
-                                + "\"effective_from\":\"2026-11-01T00:00:00Z\"}"))
+                        .content("{\"model_id\":\"deepseek/model-a\",\"currency\":\"CNY\","
+                                + "\"price_unit\":\"每百万tokens\","
+                                + "\"input_uncached_state\":\"priced\",\"input_uncached_price\":1.0,"
+                                + "\"cache_read_state\":\"declared_free\",\"cache_read_price\":null,"
+                                + "\"cache_write_state\":\"missing\",\"cache_write_price\":null,"
+                                + "\"output_state\":\"priced\",\"output_price\":3.0}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.published").value(true));
+                .andExpect(jsonPath("$.model_id").value("deepseek/model-a"))
+                .andExpect(jsonPath("$.rate_version").value(1));
         Integer providerRows = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM business_provider_price WHERE provider = 'deepseek'", Integer.class);
+                "SELECT COUNT(*) FROM business_provider_price_version WHERE model_id = 'deepseek/model-a'",
+                Integer.class);
         assertThat(providerRows).isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT cache_write_state FROM business_provider_price_version WHERE model_id = 'deepseek/model-a'",
+                String.class)).isEqualTo("missing");
+        // 旧表已由 V24 退役（DROP TABLE），新发布只写新表
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()"
+                + " AND table_name IN ('business_provider_price','business_model_price')", Integer.class)).isZero();
 
         mvc.perform(post("/api/v1/admin/billing-items")
-                .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"item_key\":\"web_search\",\"credits_per_unit\":2,"
                                 + "\"effective_from\":\"2026-11-01T00:00:00Z\"}"))
@@ -141,36 +198,30 @@ class PriceAdminIT extends ItBase {
         assertThat(audits).isEqualTo(2);
     }
 
-    private void publishPrice(
-            String modelId,
-            String input,
-            String output,
-            String cacheRead,
-            String cacheWrite,
-            Instant effectiveFrom,
-            Instant effectiveTo)
+    private void publishProvider(
+            String modelId, String currency, String input, String output, String cacheRead, String cacheWrite)
             throws Exception {
-        String body = "{\"model_id\":\""
-                + modelId
-                + "\",\"provider\":\"deepseek\",\"cache_in_prompt_tokens\":"
-                + (modelId.equals("model-a"))
-                + ",\"input_credits_per_ktok\":"
-                + input
-                + ",\"output_credits_per_ktok\":"
-                + output
-                + ",\"cache_read_credits_per_ktok\":"
-                + cacheRead
-                + ",\"cache_write_credits_per_ktok\":"
-                + cacheWrite
-                + ",\"min_charge_credits\":0.1,\"effective_from\":\""
-                + effectiveFrom
-                + "\""
-                + (effectiveTo == null ? "" : ",\"effective_to\":\"" + effectiveTo + "\"")
-                + "}";
-        mvc.perform(post("/api/v1/admin/model-prices")
-                .header("Authorization", ItAccounts.bearer(operatorToken))
+        mvc.perform(post("/api/v1/admin/provider-prices")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(body))
+                        .content("{\"model_id\":\"" + modelId + "\",\"currency\":\"" + currency + "\","
+                                + "\"price_unit\":\"每百万tokens\","
+                                + "\"input_uncached_state\":\"priced\",\"input_uncached_price\":" + input + ","
+                                + "\"cache_read_state\":\"priced\",\"cache_read_price\":" + cacheRead + ","
+                                + "\"cache_write_state\":\"priced\",\"cache_write_price\":" + cacheWrite + ","
+                                + "\"output_state\":\"priced\",\"output_price\":" + output + "}"))
+                .andExpect(status().isOk());
+    }
+
+    private void publishModel(
+            String modelId, String coefficient, String ratio, String minCharge, Instant effectiveFrom)
+            throws Exception {
+        mvc.perform(post("/api/v1/admin/model-prices")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"model_id\":\"" + modelId + "\",\"coefficient\":" + coefficient + ","
+                                + "\"exchange_ratio\":" + ratio + ",\"min_charge_credits\":" + minCharge + ","
+                                + "\"effective_from\":\"" + effectiveFrom + "\"}"))
                 .andExpect(status().isOk());
     }
 }

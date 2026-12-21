@@ -1,27 +1,26 @@
 package com.uwork.server.modelgateway.adapter.controller;
 
-import com.uwork.server.commerce.pricing.model.PriceBandDO;
-import com.uwork.server.commerce.pricing.model.PriceDO;
-import com.uwork.server.commerce.pricing.model.ProviderPriceDO;
+import com.uwork.server.commerce.pricing.model.ModelPriceVersionDO;
+import com.uwork.server.commerce.pricing.model.ProviderPriceTierDO;
+import com.uwork.server.commerce.pricing.model.ProviderPriceTimeBandDO;
+import com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO;
+import com.uwork.server.commerce.pricing.service.PriceModelQueryService;
 import com.uwork.server.modelgateway.channel.model.OverlayDO;
 import com.uwork.server.modelgateway.adapter.service.ModelCatalogService;
 import com.uwork.server.modelgateway.adapter.service.ModelDisplayName;
 import com.uwork.server.modelgateway.adapter.service.ProviderIconService;
 import com.uwork.server.modelgateway.channel.dao.OverlayRepository;
 import com.uwork.server.modelgateway.channel.service.OverlayAdminService;
-import com.uwork.server.commerce.pricing.dto.PricingView;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.modelgateway.adapter.service.ModelCatalogService.ModelSnapshot;
 import com.uwork.server.modelgateway.adapter.dto.AdminModelView;
-import com.uwork.server.modelgateway.adapter.dto.AdminModelView.ProviderCost;
+import com.uwork.server.modelgateway.adapter.dto.AdminModelView.ProviderPriceView;
+import com.uwork.server.modelgateway.adapter.dto.AdminModelView.TimeBandView;
+import com.uwork.server.modelgateway.adapter.dto.AdminModelView.TierView;
 import com.uwork.server.modelgateway.adapter.dto.ModelDefaultsRequest;
-import com.uwork.server.commerce.pricing.service.ReferencePriceMaterializer;
-import com.uwork.server.commerce.pricing.dto.DimensionPrices;
-import com.uwork.server.commerce.pricing.dto.PricingView.TimeBandEntry;
 import com.uwork.server.common.ClockHolder;
 import jakarta.servlet.http.HttpServletRequest;
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -45,7 +44,7 @@ public class AdminModelController {
 
     private final ModelCatalogService models;
     private final OverlayAdminService overlayAdmin;
-    private final com.uwork.server.commerce.pricing.service.PriceQueryService prices;
+    private final PriceModelQueryService prices;
     private final ClockHolder clock;
     private final ProviderIconService icons;
     private final com.uwork.server.modelgateway.channel.service.ModelSyncSnapshotService syncSnapshots;
@@ -53,7 +52,7 @@ public class AdminModelController {
     public AdminModelController(
             ModelCatalogService models,
             OverlayAdminService overlayAdmin,
-            com.uwork.server.commerce.pricing.service.PriceQueryService prices,
+            PriceModelQueryService prices,
             ClockHolder clock,
             ProviderIconService icons,
             com.uwork.server.modelgateway.channel.service.ModelSyncSnapshotService syncSnapshots) {
@@ -92,18 +91,10 @@ public class AdminModelController {
 
     private AdminModelView toView(ModelSnapshot snapshot, Instant now, HttpServletRequest request) {
         OverlayDO overlay = snapshot.overlay();
-        PriceDO price = prices.findEffective(snapshot.modelId(), now).orElse(null);
+        ModelPriceVersionDO price = prices.findEffectiveModelPrice(snapshot.modelId(), now).orElse(null);
         String defaultLevel = overlay == null ? null : overlay.defaultLevel();
-        List<TimeBandEntry> bands = price == null
-                ? List.of()
-                : prices.listEffectiveBands(price.modelId(), price.rateVersion(), now).stream()
-                        .map(AdminModelController::toBand)
-                        .toList();
-        List<ProviderCost> providerCosts = prices
-                .listCurrentAndUpcomingProviderPrices(snapshot.modelId(), now)
-                .stream()
-                .map(AdminModelController::toProviderCost)
-                .toList();
+        ProviderPriceVersionDO providerPrice = prices.findLatestProviderPrice(snapshot.modelId()).orElse(null);
+        ProviderPriceView providerView = providerPrice == null ? null : toProviderView(providerPrice);
         String displayNameOverride = overlay == null ? null : overlay.displayName();
         String label = displayNameOverride != null
                 ? displayNameOverride
@@ -117,41 +108,59 @@ public class AdminModelController {
                 snapshot.state(),
                 overlay != null && overlay.isAvailable(),
                 defaultLevel,
-                price == null ? null : price.minChargeCredits(),
                 price == null ? null : price.rateVersion(),
-                price == null ? null : ReferencePriceMaterializer.referencePrice(dimensions(price)),
-                price == null ? null : price.inputPerKtok(),
-                price == null ? null : price.outputPerKtok(),
-                price == null ? null : price.cacheReadPerKtok(),
-                price == null ? null : price.cacheWritePerKtok(),
-                price == null ? null : price.cacheInPromptTokens(),
+                price == null ? null : price.effectiveFrom(),
+                price == null ? null : price.effectiveTo(),
                 prices.findNextUpcoming(snapshot.modelId(), now)
-                        .map(PriceDO::effectiveFrom)
+                        .map(ModelPriceVersionDO::effectiveFrom)
                         .orElse(null),
-                bands,
-                providerCosts,
+                price == null ? null : price.coefficient(),
+                price == null ? null : price.exchangeRatio(),
+                price == null ? null : price.minChargeCredits(),
+                price == null ? null : price.inputUncachedCreditsPerKtok(),
+                price == null ? null : price.cacheReadCreditsPerKtok(),
+                price == null ? null : price.cacheWriteCreditsPerKtok(),
+                price == null ? null : price.outputCreditsPerKtok(),
+                price == null ? null : price.thinkingOutputCreditsPerKtok(),
+                providerView,
                 snapshot.channelIds());
     }
 
-    private static DimensionPrices dimensions(PriceDO price) {
-        return new DimensionPrices(
-                price.inputPerKtok(), price.outputPerKtok(), price.cacheReadPerKtok(),
-                price.cacheWritePerKtok());
+    private ProviderPriceView toProviderView(ProviderPriceVersionDO provider) {
+        List<TierView> tiers = prices.tiers(provider.modelId(), provider.rateVersion()).stream()
+                .map(AdminModelController::toTier)
+                .toList();
+        List<TimeBandView> bands = prices.timeBands(provider.modelId(), provider.rateVersion()).stream()
+                .map(AdminModelController::toTimeBand)
+                .toList();
+        return new ProviderPriceView(
+                provider.rateVersion(),
+                provider.currency(),
+                provider.priceUnit(),
+                provider.inputUncachedState().code(),
+                provider.inputUncachedPrice(),
+                provider.cacheReadState().code(),
+                provider.cacheReadPrice(),
+                provider.cacheWriteState().code(),
+                provider.cacheWritePrice(),
+                provider.outputState().code(),
+                provider.outputPrice(),
+                provider.thinkingOutputPrice(),
+                tiers,
+                bands);
     }
 
-    private static TimeBandEntry toBand(PriceBandDO band) {
-        return new TimeBandEntry(
-                band.id(), band.bandStart().toString(), band.bandEnd().toString(), band.weekdays(),
-                band.pricingMode(), band.multiplier(), band.inputPerKtok(), band.outputPerKtok(),
-                band.cacheReadPerKtok(), band.cacheWritePerKtok(), band.rateVersion(),
-                band.effectiveFrom(), band.effectiveTo());
+    private static TierView toTier(ProviderPriceTierDO tier) {
+        return new TierView(
+                tier.upToInputTokens(), tier.inputUncachedPrice(), tier.cacheReadPrice(),
+                tier.cacheWritePrice(), tier.outputPrice());
     }
 
-    private static ProviderCost toProviderCost(ProviderPriceDO cost) {
-        return new ProviderCost(
-                cost.provider(), cost.modelId(), cost.currency(), cost.inputPerMtok(),
-                cost.outputPerMtok(), cost.cacheReadPerMtok(), cost.cacheWritePerMtok(),
-                cost.effectiveFrom(), cost.effectiveTo());
+    private static TimeBandView toTimeBand(ProviderPriceTimeBandDO band) {
+        return new TimeBandView(
+                band.bandName(), band.bandStart().toString(), band.bandEnd().toString(),
+                band.weekdays(), band.inputUncachedPrice(),
+                band.cacheReadPrice(), band.cacheWritePrice(), band.outputPrice());
     }
 
     private static ModelDefaultsRequest parse(JsonNode body) {

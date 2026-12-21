@@ -28,6 +28,9 @@ spring:
     placeholders:
       commercial_reset_authorized: ${COMMERCIAL_RESET_AUTHORIZED:false}
       model_level_reset_authorized: ${MODEL_LEVEL_RESET_AUTHORIZED:false}
+      price_legacy_reset_authorized: ${PRICE_LEGACY_RESET_AUTHORIZED:false}
+      price_time_band_holiday_drop_authorized: ${PRICE_TIME_BAND_HOLIDAY_DROP_AUTHORIZED:false}
+      legacy_pricing_snapshot_cleanup_authorized: ${LEGACY_PRICING_SNAPSHOT_CLEANUP_AUTHORIZED:false}
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:dev}
 

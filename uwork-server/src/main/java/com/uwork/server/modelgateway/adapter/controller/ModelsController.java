@@ -1,6 +1,8 @@
 package com.uwork.server.modelgateway.adapter.controller;
 
-import com.uwork.server.commerce.pricing.model.PriceDO;
+import com.uwork.server.commerce.pricing.model.ModelPriceVersionDO;
+import com.uwork.server.commerce.pricing.service.PriceModelCalculator;
+import com.uwork.server.commerce.pricing.service.PriceModelQueryService;
 import com.uwork.server.modelgateway.adapter.dto.ModelView;
 import com.uwork.server.modelgateway.adapter.dto.ModelView.EffectivePrice;
 import com.uwork.server.modelgateway.adapter.service.ModelCatalogService;
@@ -23,7 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class ModelsController {
 
     private final ModelCatalogService models;
-    private final com.uwork.server.commerce.pricing.service.PriceQueryService prices;
+    private final PriceModelQueryService prices;
     private final ClockHolder clock;
     private final SessionResolver sessionAuth;
     private final ProviderIconService icons;
@@ -31,7 +33,7 @@ public class ModelsController {
 
     public ModelsController(
             ModelCatalogService models,
-            com.uwork.server.commerce.pricing.service.PriceQueryService prices,
+            PriceModelQueryService prices,
             ClockHolder clock,
             SessionResolver sessionAuth,
             ProviderIconService icons,
@@ -79,10 +81,16 @@ public class ModelsController {
 
     private Map<String, EffectivePrice> effectivePrices() {
         Map<String, EffectivePrice> result = new LinkedHashMap<>();
-        for (PriceDO row : prices.listEffective(clock.now())) {
+        for (ModelPriceVersionDO row : prices.listEffective(clock.now())) {
+            var providerPrice = prices.findProviderPrice(row.modelId(), row.rateVersion()).orElse(null);
+            if (!PriceModelCalculator.isComplete(providerPrice)) {
+                continue; // 未补齐原价维度不入可见平台价（客户端显示「价格未配置」）
+            }
             EffectivePrice candidate = new EffectivePrice(
-                    row.rateVersion(), row.inputPerKtok(), row.outputPerKtok(), row.cacheReadPerKtok(),
-                    row.cacheWritePerKtok(), row.minChargeCredits(), row.cacheInPromptTokens());
+                    row.rateVersion(), row.effectiveFrom(), row.effectiveTo(),
+                    row.inputUncachedCreditsPerKtok(), row.cacheReadCreditsPerKtok(),
+                    row.cacheWriteCreditsPerKtok(), row.outputCreditsPerKtok(),
+                    row.thinkingOutputCreditsPerKtok(), row.minChargeCredits());
             EffectivePrice existing = result.get(row.modelId());
             if (existing == null || candidate.rate_version() > existing.rate_version()) {
                 result.put(row.modelId(), candidate);

@@ -159,7 +159,10 @@ class ModelLevelMigrationIT {
     private static Flyway flyway(String url, String target, boolean authorized) {
         var configuration = Flyway.configure().dataSource(url, "uwork", "uwork")
                 .placeholders(Map.of("commercial_reset_authorized", "true",
-                        "model_level_reset_authorized", Boolean.toString(authorized)));
+                        "model_level_reset_authorized", Boolean.toString(authorized),
+                        "price_legacy_reset_authorized", "false",
+                        "price_time_band_holiday_drop_authorized", "false",
+                        "legacy_pricing_snapshot_cleanup_authorized", "false"));
         if (target != null) configuration.target(target);
         return configuration.load();
     }

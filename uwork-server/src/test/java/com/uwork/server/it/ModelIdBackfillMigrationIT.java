@@ -38,7 +38,10 @@ class ModelIdBackfillMigrationIT {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String DB = ItDatabase.laneDbName();
     private static final Map<String, String> PLACEHOLDERS = Map.of(
-            "commercial_reset_authorized", "true", "model_level_reset_authorized", "true");
+            "commercial_reset_authorized", "true", "model_level_reset_authorized", "true",
+            "price_legacy_reset_authorized", "false",
+                        "price_time_band_holiday_drop_authorized", "false",
+                        "legacy_pricing_snapshot_cleanup_authorized", "false");
 
     /** 回填只改当前配置；历史账单、调用记录、诊断事件、账单价格快照保持原样（D27）。 */
     private static final List<String> CURRENT_CONFIG = List.of(

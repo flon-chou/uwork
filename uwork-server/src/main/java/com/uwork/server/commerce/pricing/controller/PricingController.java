@@ -1,15 +1,20 @@
 package com.uwork.server.commerce.pricing.controller;
 
-import com.uwork.server.commerce.pricing.service.PriceQueryService;
-import com.uwork.server.commerce.pricing.service.PricingAnnounceConfig;
-import com.uwork.server.commerce.pricing.service.ReferencePriceMaterializer;
-import com.uwork.server.commerce.pricing.model.PriceBandDO;
-import com.uwork.server.commerce.pricing.model.PriceDO;
-import com.uwork.server.commerce.pricing.dto.DimensionPrices;
 import com.uwork.server.commerce.pricing.dto.PricingView;
 import com.uwork.server.commerce.pricing.dto.PricingView.ModelPriceEntry;
+import com.uwork.server.commerce.pricing.dto.PricingView.PriceSnapshot;
 import com.uwork.server.commerce.pricing.dto.PricingView.TimeBandEntry;
+import com.uwork.server.commerce.pricing.dto.PricingView.TierEntry;
+import com.uwork.server.commerce.pricing.dto.PricingView.UpcomingEntry;
+import com.uwork.server.commerce.pricing.model.ModelPriceVersionDO;
+import com.uwork.server.commerce.pricing.model.ProviderPriceTierDO;
+import com.uwork.server.commerce.pricing.model.ProviderPriceTimeBandDO;
+import com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO;
+import com.uwork.server.commerce.pricing.service.PriceModelCalculator;
+import com.uwork.server.commerce.pricing.service.PriceModelQueryService;
+import com.uwork.server.commerce.pricing.service.PricingAnnounceConfig;
 import com.uwork.server.common.ClockHolder;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -18,16 +23,16 @@ import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 公开价格接口（GET /api/v1/pricing；§5.7 免登录只读、版本缓存；参考结构单价 §5.2.2；upcoming＝Q-8）。 */
+/** 公开价格接口（GET /api/v1/pricing；免登录只读、只暴露平台价；upcoming＝Q-8 公告数据半边）。 */
 @RestController
 public class PricingController {
 
-    private final PriceQueryService prices;
+    private final PriceModelQueryService prices;
     private final ClockHolder clock;
     private final PricingAnnounceConfig announceConfig;
 
     public PricingController(
-            PriceQueryService prices,
+            PriceModelQueryService prices,
             ClockHolder clock,
             PricingAnnounceConfig announceConfig) {
         this.prices = prices;
@@ -51,87 +56,97 @@ public class PricingController {
 
     private PricingView buildView() {
         Instant now = clock.now();
-        List<PriceDO> effective = prices.listEffective(now);
-        int maxVersion = 0;
-        for (PriceDO row : effective) {
-            maxVersion = Math.max(maxVersion, row.rateVersion());
-        }
-
         List<ModelPriceEntry> entries = new ArrayList<>();
-        for (PriceDO row : effective) {
-            List<PriceBandDO> bands = prices.listEffectiveBands(row.modelId(), row.rateVersion(), now);
-            entries.add(
-                    new ModelPriceEntry(
-                            row.modelId(),
-                            row.provider(),
-                            row.rateVersion(),
-                            row.effectiveFrom(),
-                            row.effectiveTo(),
-                            row.inputPerKtok(),
-                            row.outputPerKtok(),
-                            row.cacheReadPerKtok(),
-                            row.cacheWritePerKtok(),
-                            row.minChargeCredits(),
-                            row.cacheInPromptTokens(),
-                            ReferencePriceMaterializer.referencePrice(toDimension(row)),
-                            bands.stream().map(PricingController::toBandEntry).toList()));
-        }
-        // upcoming（Q-8 裁定）：提前窗口内未来生效版本＋新旧四维价对照；无未来版本时该字段不出现
-        Map<String, PriceDO> effectiveByModel = new LinkedHashMap<>();
-        for (PriceDO row : effective) {
+        Map<String, ModelPriceVersionDO> effectiveByModel = new LinkedHashMap<>();
+        int maxVersion = 0;
+        for (ModelPriceVersionDO row : prices.listEffective(now)) {
+            PriceModelQueryService.EffectivePrice effective =
+                    prices.effectiveAt(row.modelId(), now).orElse(null);
+            if (effective == null || !PriceModelCalculator.isComplete(effective.providerPrice())) {
+                continue; // 无生效平台价/原价未补齐：不下发平台价，客户端显示「价格未配置」
+            }
             effectiveByModel.put(row.modelId(), row);
+            maxVersion = Math.max(maxVersion, row.rateVersion());
+            entries.add(toModelEntry(row, effective));
         }
+        // upcoming（Q-8 裁定）：提前窗口内未来生效版本＋新旧平台价对照；无未来版本时该字段不出现
         Instant until = now.plus(java.time.Duration.ofDays(announceConfig.announceLeadDays()));
-        List<com.uwork.server.commerce.pricing.dto.PricingView.UpcomingEntry> upcoming =
-                prices.listUpcoming(now, until).stream()
-                        .map(row -> new com.uwork.server.commerce.pricing.dto.PricingView.UpcomingEntry(
-                                row.modelId(),
-                                row.rateVersion(),
-                                row.effectiveFrom(),
-                                toSnapshot(effectiveByModel.get(row.modelId())),
-                                toSnapshot(row)))
-                        .toList();
-        return new PricingView(
-                maxVersion,
-                now,
-                entries,
-                upcoming.isEmpty() ? null : upcoming);
+        List<UpcomingEntry> upcoming = new ArrayList<>();
+        for (ModelPriceVersionDO row : prices.listUpcoming(now, until)) {
+            ProviderPriceVersionDO provider = prices.findProviderPrice(row.modelId(), row.rateVersion())
+                    .orElse(null);
+            if (!PriceModelCalculator.isComplete(provider)) {
+                continue;
+            }
+            upcoming.add(new UpcomingEntry(
+                    row.modelId(),
+                    row.rateVersion(),
+                    row.effectiveFrom(),
+                    toSnapshot(effectiveByModel.get(row.modelId())),
+                    toSnapshot(row)));
+        }
+        return new PricingView(maxVersion, now, entries, upcoming.isEmpty() ? null : upcoming);
     }
 
-    private static com.uwork.server.commerce.pricing.dto.PricingView.PriceSnapshot toSnapshot(PriceDO row) {
+    private static ModelPriceEntry toModelEntry(
+            ModelPriceVersionDO row, PriceModelQueryService.EffectivePrice effective) {
+        ProviderPriceVersionDO provider = effective.providerPrice();
+        BigDecimal ratio = row.exchangeRatio();
+        BigDecimal coefficient = row.coefficient();
+        List<TierEntry> tiers = new ArrayList<>();
+        for (ProviderPriceTierDO tier : effective.tiers()) {
+            tiers.add(new TierEntry(
+                    tier.upToInputTokens(),
+                    PriceModelCalculator.platformFromResolved(tier.inputUncachedPrice(), ratio, coefficient),
+                    PriceModelCalculator.platformFromResolved(tier.cacheReadPrice(), ratio, coefficient),
+                    PriceModelCalculator.platformFromResolved(tier.cacheWritePrice(), ratio, coefficient),
+                    PriceModelCalculator.platformFromResolved(tier.outputPrice(), ratio, coefficient),
+                    row.thinkingOutputCreditsPerKtok()));
+        }
+        List<TimeBandEntry> bands = new ArrayList<>();
+        for (ProviderPriceTimeBandDO band : effective.timeBands()) {
+            bands.add(new TimeBandEntry(
+                    band.bandName(),
+                    band.bandStart().toString(),
+                    band.bandEnd().toString(),
+                    band.weekdays(),
+                    PriceModelCalculator.platformFromResolved(band.inputUncachedPrice(), ratio, coefficient),
+                    PriceModelCalculator.platformFromResolved(band.cacheReadPrice(), ratio, coefficient),
+                    PriceModelCalculator.platformFromResolved(band.cacheWritePrice(), ratio, coefficient),
+                    PriceModelCalculator.platformFromResolved(band.outputPrice(), ratio, coefficient),
+                    row.thinkingOutputCreditsPerKtok()));
+        }
+        return new ModelPriceEntry(
+                row.modelId(),
+                providerOf(row.modelId()),
+                row.rateVersion(),
+                row.effectiveFrom(),
+                row.effectiveTo(),
+                row.inputUncachedCreditsPerKtok(),
+                row.cacheReadCreditsPerKtok(),
+                row.cacheWriteCreditsPerKtok(),
+                row.outputCreditsPerKtok(),
+                row.thinkingOutputCreditsPerKtok(),
+                row.minChargeCredits(),
+                tiers,
+                bands);
+    }
+
+    private static String providerOf(String modelId) {
+        int slash = modelId.indexOf('/');
+        return slash > 0 ? modelId.substring(0, slash) : "";
+    }
+
+    private static PriceSnapshot toSnapshot(ModelPriceVersionDO row) {
         if (row == null) {
             return null;
         }
-        return new com.uwork.server.commerce.pricing.dto.PricingView.PriceSnapshot(
-                row.inputPerKtok(),
-                row.outputPerKtok(),
-                row.cacheReadPerKtok(),
-                row.cacheWritePerKtok(),
+        return new PriceSnapshot(
+                row.inputUncachedCreditsPerKtok(),
+                row.cacheReadCreditsPerKtok(),
+                row.cacheWriteCreditsPerKtok(),
+                row.outputCreditsPerKtok(),
+                row.thinkingOutputCreditsPerKtok(),
                 row.minChargeCredits());
-    }
-
-    private static DimensionPrices toDimension(PriceDO row) {
-        return new DimensionPrices(
-                row.inputPerKtok(),
-                row.outputPerKtok(),
-                row.cacheReadPerKtok(),
-                row.cacheWritePerKtok());
-    }
-
-    private static TimeBandEntry toBandEntry(PriceBandDO band) {
-        return new TimeBandEntry(
-                band.id(),
-                band.bandStart().toString(),
-                band.bandEnd().toString(),
-                band.weekdays(),
-                band.pricingMode(),
-                band.multiplier(),
-                band.inputPerKtok(),
-                band.outputPerKtok(),
-                band.cacheReadPerKtok(),
-                band.cacheWritePerKtok(),
-                band.rateVersion(),
-                band.effectiveFrom(),
-                band.effectiveTo());
     }
 }

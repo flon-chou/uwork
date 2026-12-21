@@ -36,10 +36,13 @@ public class UsageNormalizer {
         // 输入可识别才算实测（§5.4.2「精度」行）：字段在场但不是数值同样记 unknown
         Long anthropicInput = first(usage, "input_tokens");
         if (anthropicInput != null) {
+            Long reasoning = first(usage, "reasoning_tokens");
+            if (reasoning == null) {
+                reasoning = first(usage.path("completion_tokens_details"), "reasoning_tokens");
+            }
             return new NormalizedUsage(anthropicInput, first(usage, "output_tokens"),
                     first(usage, "cache_read_input_tokens"), first(usage, "cache_creation_input_tokens"),
-                    first(usage.path("completion_tokens_details"), "reasoning_tokens"),
-                    NormalizedUsage.Precision.MEASURED, "anthropic");
+                    reasoning, NormalizedUsage.Precision.MEASURED, "anthropic");
         }
         Long input = first(usage, "prompt_tokens");
         if (input == null) {
@@ -58,6 +61,27 @@ public class UsageNormalizer {
         return new NormalizedUsage(input, first(usage, "completion_tokens"), cacheRead, cacheWrite,
                 first(usage.path("completion_tokens_details"), "reasoning_tokens"),
                 NormalizedUsage.Precision.MEASURED, form);
+    }
+
+    /** Anthropic 形态用量 JSON（final_usage_json 落库用）：保留 input_tokens 不含缓存的形态与思考判定标记。 */
+    public static String toAnthropicJson(NormalizedUsage usage) {
+        ObjectNode node = MAPPER.createObjectNode();
+        if (usage.input() != null) {
+            node.put("input_tokens", usage.input());
+        }
+        if (usage.output() != null) {
+            node.put("output_tokens", usage.output());
+        }
+        if (usage.cacheRead() != null) {
+            node.put("cache_read_input_tokens", usage.cacheRead());
+        }
+        if (usage.cacheWrite() != null) {
+            node.put("cache_creation_input_tokens", usage.cacheWrite());
+        }
+        if (usage.reasoning() != null) {
+            node.put("reasoning_tokens", usage.reasoning());
+        }
+        return node.toString();
     }
 
     /** 转回 OpenAI 形态，供 final_usage_json 与旧消费者使用（只写已知键）。 */

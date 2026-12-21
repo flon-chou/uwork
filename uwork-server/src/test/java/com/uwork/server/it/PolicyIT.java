@@ -62,7 +62,7 @@ class PolicyIT extends ItBase {
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
-        jdbc.update("DELETE FROM business_model_price");
+        com.uwork.server.it.support.PriceSeed.clear(jdbc);
         seedPrice("deepseek-chat");
         seedPrice("deepseek-reasoner");
         com.uwork.server.it.support.GatewayProvision.seedReadinessFixture(jdbc, "deepseek-chat");
@@ -273,13 +273,7 @@ class PolicyIT extends ItBase {
     }
 
     private void seedPrice(String modelId) {
-        jdbc.update(
-                "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
-                        + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
-                        + " cache_read_credits_per_ktok, cache_write_credits_per_ktok,"
-                        + " min_charge_credits, effective_from) VALUES (?, ?, 'deepseek', 0, 1, '1.7',"
-                        + " '5.1', '0.17', '2.0', 0.1, '2026-01-01 00:00:00')",
-                ShortId.next(),
-                modelId);
+        com.uwork.server.it.support.PriceSeed.seedFullVersion(jdbc, modelId, 1,
+                "1.7", "5.1", "0.17", "2.0", "0.1");
     }
 }

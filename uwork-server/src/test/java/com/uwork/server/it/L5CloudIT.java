@@ -56,7 +56,7 @@ class L5CloudIT extends ItBase {
         jdbc.update("DELETE FROM business_credit_lot");
         jdbc.update("DELETE FROM business_billing_subject");
         jdbc.update("DELETE FROM business_model_channel");
-        jdbc.update("DELETE FROM business_model_price");
+        com.uwork.server.it.support.PriceSeed.clear(jdbc);
         ItPlans.clear(jdbc);
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_membership");

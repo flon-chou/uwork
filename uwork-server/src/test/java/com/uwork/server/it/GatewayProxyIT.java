@@ -64,11 +64,9 @@ class GatewayProxyIT extends ItBase {
         jdbc.update("DELETE FROM business_credit_lot");
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_billing_subject");
-        jdbc.update("DELETE FROM business_model_time_band");
-        jdbc.update("DELETE FROM business_provider_price");
         jdbc.update("DELETE FROM business_model_overlay");
         jdbc.update("DELETE FROM business_model_channel");
-        jdbc.update("DELETE FROM business_model_price");
+        com.uwork.server.it.support.PriceSeed.clear(jdbc);
         jdbc.update("DELETE FROM business_auth_refresh_token");
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_registration_ticket");
@@ -190,19 +188,9 @@ class GatewayProxyIT extends ItBase {
     @Test
     void precheckAThenCallBSettlesAtBFrozenPrice() throws Exception {
         // 种子 B：用户价＋供应商成本行（都在有生效价模型集→进冻结价格集）
-        jdbc.update(
-                "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
-                        + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
-                        + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
-                        + " effective_from) VALUES ('prc0000000b2', 'deepseek/deepseek-reasoner-upstream', 'deepseek', 0, 1,"
-                        + " 0.21, 0.84, 0, 0, 0, '2026-01-01 00:00:00')"
-                        + " ON DUPLICATE KEY UPDATE input_credits_per_ktok = VALUES(input_credits_per_ktok)");
-        jdbc.update(
-                "INSERT INTO business_provider_price (id, provider, model_id, currency,"
-                        + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
-                        + " effective_from) VALUES ('ppr0000000b2', 'deepseek', 'deepseek/deepseek-reasoner-upstream', 'USD',"
-                        + " 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
-                        + " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)");
+        com.uwork.server.it.support.PriceSeed.seedFullVersion(jdbc,
+                "deepseek/deepseek-reasoner-upstream", 1, "0.21", "0.84", "0", "0", "0",
+                java.time.Instant.parse("2026-01-01T00:00:00Z"));
         // 渠道目录登记 deepseek/deepseek-reasoner-upstream 映射（严格身份 P-3）
         String channelId = jdbc.queryForObject(
                 "SELECT id FROM business_model_channel LIMIT 1", String.class);
@@ -225,7 +213,8 @@ class GatewayProxyIT extends ItBase {
                         + " WHERE request_id = 'req-bprice' AND retry_seq = 0",
                 String.class);
         assertThat(recordSnapshot).contains("\"deepseek/deepseek-reasoner-upstream\"").doesNotContain("\"deepseek/deepseek-chat-upstream\"");
-        assertThat(recordSnapshot).contains("0.21").contains("ppr0000000b2");
+        // 逐尝试冻结供应商原价快照（币种/四维原价随该模型版本）
+        assertThat(recordSnapshot).contains("\"provider_cost\"").contains("0.21").contains("\"currency\": \"USD\"");
         // 结算按 B 冻结价（仿真上游 usage=10/5：raw=10/1000×0.21+5/1000×0.84=0.0063；
         // 若错用 A 价 1.7/5.1 则得 0.0255——两价数值可区分）
         var usage = jdbc.queryForMap(
@@ -282,13 +271,6 @@ class GatewayProxyIT extends ItBase {
                 "[{\"model_id\":\"deepseek/deepseek-chat-upstream\","
                         + "\"upstream_model_id\":\"deepseek-chat-upstream\"}]",
                 "active", null, null, null, null, null));
-        jdbc.update(
-                "INSERT INTO business_provider_price (id, provider, model_id, currency,"
-                        + " input_per_mtok, output_per_mtok, cache_read_per_mtok,"
-                        + " cache_write_per_mtok, effective_from) VALUES ('pprdead00001',"
-                        + " 'deepseek', 'deepseek/deepseek-chat-upstream', 'USD', 0.27, 1.1, 0.027, 0.27,"
-                        + " '2026-01-01 00:00:00') ON DUPLICATE KEY UPDATE effective_from ="
-                        + " VALUES(effective_from)");
         precheck(replyId + "b", "spc000000006");
         callExpectStatus(gatewayToken, replyId + "b", "req-dead",
                 "{\"model\":\"deepseek/deepseek-chat-upstream\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 503);
@@ -587,24 +569,8 @@ class GatewayProxyIT extends ItBase {
     }
 
     private void seedPrice() {
-        jdbc.update(
-                "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
-                        + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
-                        + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
-                        + " effective_from) VALUES ('prc00000000w', 'deepseek/deepseek-chat-upstream', 'deepseek', 0, 1,"
-                        + " 1.7, 5.1, 0.17, 2.0, 0.1, '2026-01-01 00:00:00')");
-        seedProviderPrice("ppr00000000w", "deepseek", "deepseek/deepseek-chat-upstream");
-    }
-
-    /** T05：供应商成本行种子（逐尝试冻结成本快照；provider 与渠道种子对齐）。 */
-    private void seedProviderPrice(String id, String provider, String modelId) {
-        jdbc.update(
-                "INSERT INTO business_provider_price (id, provider, model_id, currency,"
-                        + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
-                        + " effective_from) VALUES (?, ?, ?, 'USD', 0.27, 1.1, 0.027, 0.27,"
-                        + " '2026-01-01 00:00:00') ON DUPLICATE KEY UPDATE effective_from ="
-                        + " VALUES(effective_from)",
-                id, provider, modelId);
+        com.uwork.server.it.support.PriceSeed.seedFullVersion(jdbc, "deepseek/deepseek-chat-upstream", 1,
+                "1.7", "5.1", "0.17", "2.0", "0.1");
     }
 
 

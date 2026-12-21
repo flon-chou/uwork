@@ -161,7 +161,7 @@
 | 身份 | business_account、business_account_identity、business_registration_ticket、business_auth_session、business_auth_refresh_token（轮换历史，2026-11-20 底座整改 T02 登记）、business_account_deletion_request、business_email_reuse_blocklist、business_account_merge_log |
 | 组织 | business_organization、business_membership、business_organization_invitation、business_organization_policy、business_organization_member_quota、business_organization_space |
 | 计费 | business_plan、business_plan_snapshot、business_subscription、business_order、business_refund、business_invoice、business_billing_subject、business_credit_lot、business_credit_ledger_entry、business_settle_batch（status 含 closing）、business_usage_record |
-| 定价 | business_provider_price（供应商原价版本）、business_provider_price_tier（阶梯原价）、business_provider_price_time_band（忙闲时段价）、business_model_price（平台价版本：模型系数/兑换比例/平台价）、business_model_overlay（含 default_level；default_window_ratio 已由 V8 删除）、business_model_preference、business_billing_item；~~business_model_time_band~~、~~business_discount_rule~~、~~business_exchange_rate~~（退役，由前向迁移删除/重建，见 §2.7.1） |
+| 定价 | business_provider_price_version（供应商原价版本）、business_provider_price_tier（阶梯原价）、business_provider_price_time_band（忙闲时段价）、business_model_price_version（平台价版本：模型系数/兑换比例/平台价）、business_model_overlay（含 default_level；default_window_ratio 已由 V8 删除）、business_model_preference、business_billing_item；新价格表 V23 新建独立表 business_provider_price_version、business_provider_price_tier、business_provider_price_time_band、business_model_price_version；旧价格表（~~business_provider_price~~、~~business_model_price~~）与死表 ~~business_model_time_band~~、~~business_discount_rule~~、~~business_exchange_rate~~ 已由 V24 守卫清空并 DROP TABLE 退役 |
 | 模型网关 | business_model_sync_snapshot（上游同步快照）、business_model_sync_diff（重新同步差异）、business_model_channel、business_gateway_token、business_gateway_call_record、business_byok_call_record、business_device |
 | 目录与专家 | business_capability、business_capability_version、business_capability_import_request、business_capability_icon（图标资产注册表，2026-12-02 能力市场完善 D4 登记）、business_expert、business_expert_version；~~business_capability_preference~~（**退役**，2026-12-08 能力启停真源改客户端本地，见 §3.11.1；由新增前向迁移删除） |
 | 诊断 | business_diagnostic_event（参数不生效聚合，US-PLT-17；2026-11-23 阶段 5 Q-5 裁定登记——D-1 闭环） |
@@ -191,6 +191,10 @@ business_space、business_space_folder、business_space_session、business_space
 
 下列 DDL 为非商业化域的目标态镜像；商业化域以 V5＋V6 落地后的 §2.7.1.1 与下列目标表为准。改表一律新增 `V{n}__x.sql` 迁移，**已应用迁移不得修改**（`flyway_schema_history` 校验和即变更记录；开发期净库重建走 `make cloud-db-reset`，迁移冒烟门禁=`CloudSchemaIT`）。能力来源字段与 `business_capability_import_request` 的目标迁移为 `V12__capability_external_source.sql`；若实施前迁移号变化顺延，本次设计不创建或修改 SQL 文件。能力市场完善（图标资产注册表 `business_capability_icon`＋能力级 `icon_key` 列）目标迁移为 `V15__capability_icon_asset.sql`（2026-12-02 登记；迁移目录实际最大 V14 顺延，单迁移覆盖两变更，号段与用途见下方 DDL 镜像 V15 注释）。第三方条目图标登记表 `business_capability_external_icon` 目标迁移为 `V16__capability_external_icon.sql`（2026-12-04 图标整改 D1 登记）。图标资产改 DB base64 存储（`content_base64` 列＋删 `asset_relpath`）目标迁移为 `V17__capability_icon_db_storage.sql`（2026-12-05 裁定登记）。**能力启停真源改客户端本地后，`business_capability_preference` 退役登记为下一号前向迁移 `V18__drop_capability_preference.sql`（2026-12-08 裁定；迁移目录当前最大 V17，实施前以目录实际最大号顺延）**：删除该表与其数据属破坏性操作，须用户单独授权后由实施阶段落地，本轮只登记不执行；`V1__init_schema.sql` 中该表定义不改（已应用迁移不得修改）。框架表 `flyway_schema_history` 的豁免见 §2.8。
 
+**阶段 5 价格模型迁移（2026-12-21 登记，迁移目录当前最大 V22 顺延）**：`V23__price_three_layer_tables.sql` 只新增独立命名的新价格四表 `business_provider_price_version`（供应商原价版本）、`business_provider_price_tier`（阶梯原价）、`business_provider_price_time_band`（忙闲时段原价）、`business_model_price_version`（平台价版本）（DDL 见下方 §2.7.1 定价段）；旧表 `business_provider_price`、`business_model_price` 保持原名、原结构、原数据不动（随后由 V24 守卫清空并退役，见下）。本迁移不改写或删除任何既有数据，不触碰历史账务与调用记录；本批不动 `business_model_time_band`、`business_discount_rule`、`business_exchange_rate`。
+**V24 旧价格表退役迁移（2026-12-21 登记，迁移目录当前最大 V23 顺延）**：`V24__retire_legacy_price_tables.sql` 清空 `business_model_price`、`business_provider_price`、`business_model_time_band` 并 DROP TABLE 五张旧/死表（含 `business_discount_rule`、`business_exchange_rate`）；以 Flyway placeholder `price_legacy_reset_authorized` 守卫（默认 false，旧价格表或死表存在数据且未授权时在任何数据改写前失败，空库可直接迁移）；历史账单、调用记录、账本与价格快照不动。
+**V25 忙闲时段移除节假日列（2026-12-21 登记，迁移目录当前最大 V24 顺延）**：`V25__drop_time_band_holiday.sql` 删除 `business_provider_price_time_band.holiday_as_idle` 列（本阶段不实现法定节假日按空闲，另立事项）；以 Flyway placeholder `price_time_band_holiday_drop_authorized` 守卫（默认 false，表内存在时段行且未授权时在任何结构或数据改写前失败，空库可直接迁移）；仅删列，保留时段行与其它列。
+**V26 运行态旧格式定价快照清理（2026-12-21 登记，迁移目录当前最大 V25 顺延）**：`V26__cleanup_legacy_pricing_snapshots.sql` 仅清理 `business_settle_batch` 中非终态运行轮次（open/closing）的旧格式定价快照（无 `$.models.*.provider_price` 新三层结构）；以 Flyway placeholder `legacy_pricing_snapshot_cleanup_authorized` 守卫（默认 false，存在旧格式运行态快照且未授权时在任何改写前失败，空库可直接迁移）；若旧格式运行态轮次存在非零账务金额或关联 `business_usage_record`/`business_gateway_call_record`，即使授权也中止报告、不触碰账务与调用记录；已封账轮次、历史账务与调用记录的价格快照一律不动；运行时继续拒绝旧格式快照。
 **阶段 4 思考档位适配迁移（2026-12-21 登记，迁移目录当前最大 V20 顺延）**：`V21__model_thinking_levels.sql` 为 `business_model_sync_snapshot` 新增可空列 `thinking_levels`（支持档位）与 `default_level`（预置默认档），`business_model_overlay.default_level` 改可空（`DEFAULT NULL`，NULL＝不设默认档）。`V22__reset_legacy_model_levels.sql` 将默认档取值收敛为平台五档 `low/medium/high/xhigh/max` 加 NULL（思考关闭由开关承担）：升级前遗留的自动默认档值（`medium` 及设计未登记的 `off` 等非平台档位值）视为未配置，改写为 NULL 属破坏性数据操作；迁移以 Flyway placeholder `model_level_reset_authorized` 守卫（默认 false），存在遗留值且未授权时在任何数据改写前失败，无遗留值的新库可直接迁移；授权后的改写只置 NULL，不改写其他列，不触碰历史账务、调用记录与价格快照。
 **模型与渠道配置目标迁移（2026-12-19 登记，[ADR-026](../architecture.md)/ADR-027/ADR-028）**：新增迁移自目录实际最大号顺延（登记时最大 `V18`，候选自 `V19` 起，实施前重新核号）：`business_model_channel` 加 `provider` 唯一键（渠道与供应商一对一）；平台模型 ID 一次性回填为 `{provider}/{upstream_model_id}`（回填规则：所在渠道供应商标识 + "/" + 原平台模型 ID；全部校验先于写入，以下任一情况迁移中止并列出明细、不猜测处理：供应商标识已有多个渠道、目录条目缺字段、原平台模型 ID 与上游模型 ID 不一致、同一平台模型 ID 出现在多个渠道目录、加前缀后超过 96 字符或冲突、当前配置表存在渠道目录之外的模型 ID；只改当前配置表：渠道目录、`business_model_overlay`、价格版本表；历史账单、调用记录、诊断事件与账单价格快照保留当时模型 ID；不留别名）；新增 `business_model_sync_snapshot`、`business_model_sync_diff`；价格三层重建（`business_provider_price`、`business_provider_price_tier`、`business_provider_price_time_band`、`business_model_price`）；`business_discount_rule`、`business_exchange_rate` 死表 DROP TABLE；`business_model_time_band` 退役；存量价格清空（`business_model_price`、`business_provider_price`、分时价）属破坏性操作，实施时先备份并单独授权；参考价相关计算与字段全部删除。本次只做设计登记，不创建或修改 SQL 文件，不执行数据操作。
 
@@ -646,8 +650,8 @@ CREATE TABLE business_usage_record (
   INDEX ix_usage_reply (reply_id)
 ) ENGINE=InnoDB;
 
--- ===== 定价（价格三层：供应商原价 → 模型系数 → 平台价；2026-12-19 目标态，见 ADR-027/§5.4）=====
-CREATE TABLE business_provider_price (        -- 供应商原价版本（模型级；不记录来源；生效区间随同版本 business_model_price）
+-- ===== 定价（价格三层：供应商原价 → 模型系数 → 平台价；2026-12-19 目标态，见 ADR-027/§5.4；V23 落地为独立命名新表，旧表保持原样由 V24 守卫清空并退役）=====
+CREATE TABLE business_provider_price_version (        -- 供应商原价版本（模型级；不记录来源；生效区间随同版本 business_model_price_version）
   id VARCHAR(12) PRIMARY KEY,
   model_id VARCHAR(96) NOT NULL,
   rate_version INT NOT NULL,
@@ -681,9 +685,9 @@ CREATE TABLE business_provider_price_tier (   -- 阶梯原价：按单次请求�
   output_price DECIMAL(20,8) NOT NULL,
   UNIQUE KEY uq_provider_price_tier (model_id, rate_version, up_to_input_tokens)
 ) ENGINE=InnoDB;
--- 平台价由同版本 business_model_price 的系数与兑换比例按 §5.4.2 推导；智谱二维阶梯不在已选计费范围。
+-- 平台价由同版本 business_model_price_version 的系数与兑换比例按 §5.4.2 推导；智谱二维阶梯不在已选计费范围。
 
-CREATE TABLE business_provider_price_time_band (  -- 忙闲时段原价：时段 + 星期 + 法定节假日按空闲
+CREATE TABLE business_provider_price_time_band (  -- 忙闲时段原价：时段（按北京时间 UTC+8 匹配）+ 星期
   id VARCHAR(12) PRIMARY KEY,
   model_id VARCHAR(96) NOT NULL,
   rate_version INT NOT NULL,
@@ -691,7 +695,6 @@ CREATE TABLE business_provider_price_time_band (  -- 忙闲时段原价：时段
   band_start TIME NOT NULL,                   -- 时段起（支持跨零点：band_start > band_end）
   band_end TIME NOT NULL,
   weekdays JSON NOT NULL,                     -- 星期范围 [1..7]，空数组=每天
-  holiday_as_idle TINYINT(1) NOT NULL DEFAULT 1, -- 法定节假日按空闲（固定规则）
   input_uncached_price DECIMAL(20,8) NOT NULL,
   cache_read_price DECIMAL(20,8) NOT NULL,
   cache_write_price DECIMAL(20,8) NOT NULL,
@@ -700,7 +703,7 @@ CREATE TABLE business_provider_price_time_band (  -- 忙闲时段原价：时段
 ) ENGINE=InnoDB;
 -- 同一 model_id + rate_version 下时段带不得重叠（含跨零点展平后比较）——重叠检测在发布服务端做。
 
-CREATE TABLE business_model_price (           -- 平台价版本（模型级；系数与兑换比例随版本固化，版本可回放）
+CREATE TABLE business_model_price_version (           -- 平台价版本（模型级；系数与兑换比例随版本固化，版本可回放）
   id VARCHAR(12) PRIMARY KEY,
   model_id VARCHAR(96) NOT NULL,
   rate_version INT NOT NULL,
@@ -748,7 +751,7 @@ CREATE TABLE business_billing_item (
 -- business_discount_rule、business_exchange_rate 为死表（V1 建表、V5 仅清数据、开发库 0 行、代码零引用）：
 -- 目标态退役，由前向迁移（迁移号自 V19 起，实施前核目录最大号）DROP TABLE；目标态镜像不再保留表定义。
 -- 旧 business_model_time_band（multiplier/absolute 分时计价）随价格三层重构退役：忙闲时段价改由
--- business_provider_price_time_band 承载（绝对原价；法定节假日按空闲）；存量分时价随存量价格清空。
+-- business_provider_price_time_band 承载（绝对原价；按北京时间 UTC+8 匹配时段/星期，跨零点环绕，起止不得相同；法定节假日按空闲未实现、另立事项）；存量分时价随存量价格清空。
 
 -- ===== 模型网关（自研；DECISION-22/24） =====
 CREATE TABLE business_device (
@@ -1047,7 +1050,7 @@ CREATE TABLE business_diagnostic_event (
 - **套餐当前配置**：`business_plan` 直接保存商品要素与 `config_version`，状态仅 `active/disabled`，币种固定 `CNY`；`seat_count` 仅组织套餐允许非空且必须大于零。不同席位是不同套餐，下单不接收 `seats`。V6 增加生成列 `active_trial` 与唯一索引 `uq_plan_active_trial`，数据库强制同一时间最多一个在售体验套餐；激活第二个返回 409 `ORDER_INVALID_STATE`。
 - **套餐快照**：下单、续费、升级与体验发放在同一事务内锁定当前配置并生成 `business_plan_snapshot`；快照保存内部稳定 `code`，V6 按 `plan_id` 回填当前套餐 `code` 后改为非空。订单、订阅与积分批次引用 `plan_snapshot_id`，非套餐来源批次该字段为空。快照创建后不可变，UPDATE/DELETE 由触发器拒绝，仓储只暴露插入与查询。
 - **删除结构**：删除 `business_plan_version` 与 `business_plan_version_limit`；不保留旧字段兼容、旧接口回放、双写或历史迁移逻辑。
-- **价格三层**：供应商原价（`business_provider_price`＋阶梯 `business_provider_price_tier`＋忙闲时段 `business_provider_price_time_band`，模型级、按 `rate_version` 版本化，真实币种与单位，四维三态，不记录来源）→ 模型系数（落 `business_model_price.coefficient`，模型级、必填、无缺省值、无全局默认）→ 平台价（`business_model_price` 四维平台价、思考模式输出价、最低计费与生效区间，按 原价 ÷ 1000 × 兑换比例 × 系数 推导；兑换比例显式输入占位）。全平台只有供应商原价与平台价两套价格，不提供参考结构单价；未补齐价格维度或未填系数的模型为告警态不可用。
+- **价格三层**：供应商原价（`business_provider_price_version`＋阶梯 `business_provider_price_tier`＋忙闲时段 `business_provider_price_time_band`，模型级、按 `rate_version` 版本化，真实币种与单位，四维三态，不记录来源）→ 模型系数（落 `business_model_price_version.coefficient`，模型级、必填、无缺省值、无全局默认）→ 平台价（`business_model_price_version` 四维平台价、思考模式输出价、最低计费与生效区间，按 原价 ÷ 1000 × 兑换比例 × 系数 推导；兑换比例显式输入占位）。全平台只有供应商原价与平台价两套价格，不提供参考结构单价；未补齐价格维度或未填系数的模型为告警态不可用。
 - **迁移守卫**：V5 位于默认迁移目录，通过 Flyway placeholder `commercial_reset_authorized` 强制守卫；普通启动与普通迁移该值为 `false`，V5 必须报错退出且不清数据。仅专用 `cloud-commercial-reset` 命令在停机窗口、目标库与环境确认、备份与恢复方案齐备后允许授权执行；dev 库同时满足 `UWORK_DEV_DB_CONFIRM` 守卫。
 - **清空范围**：模型渠道、覆盖、偏好、用户价格、分时价、供应商成本价、计费项、折扣与汇率；套餐、快照、订单、退款、发票、订阅、结算批次；积分批次、账本、计费主体缓存、用量；网关调用、模型诊断与 `system_reconcile_run`。组织策略旧模型白名单清空，成员额度行保留但 `used_credits` 清零。
 - **保留范围**：账号、身份、登录会话、注册与账号治理数据；组织、成员、邀请、空间、组织策略与成员额度；设备与网关令牌；能力、专家与制品；系统配置、引导管理员与审计链。重置后账号余额、组织席位均为 0，净库不自动写入体验套餐。
@@ -1387,7 +1390,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 - 首个生产版本后（DECISION-28 已决）：初始化脚本冻结为「新建库专用」，演进走增量迁移链（每库一条，重启往返/幂等门禁=GUARDRAIL-10）——云端部分已随 2026-11-23 §2.7.1 改判提前落地为 Flyway 迁移链；本地在进入该阶段前维持「单脚本＋清库重建」。
 - 初始化脚本验证：从本文 SQL 围栏提取 DDL，分别在 SQLite 内存库执行 platform.db 全量与 install.db 裁剪脚本，验证状态、唯一键、外键、事务回滚、`integrity_check` 和 `foreign_key_check`。内存验证不覆盖 WAL 持久性、磁盘 rename 崩溃恢复或调度器实现；实际结果随验证记录报告，不在设计正文维护检查项计数副本。
 - 云端迁移链（MySQL 方言）以真库迁移冒烟为门禁：`CloudSchemaIT` 自净库重放 `V1`～`V3`，断言表集、`business_auth_session.channel` 列与首个运营账号种子行；MySQL 8 空库建表、主体/成员行锁与并发记账、支付回调、官方框架钩子及真实供应商用量均以集成测试实测为据，不把 SQLite 或公式检查当成这些机制已实测的证据。
-- **忙闲时段价与原价承载**：供应商原价以 `business_provider_price` 版本行承载；上游返回的阶梯与忙闲时段价按 `business_provider_price_tier`（按单次请求输入长度分档）与 `business_provider_price_time_band`（时段＋星期＋法定节假日按空闲）承载，平台价由同版本系数与兑换比例推导；不再另设按生效区间多行近似时段的成本表，也不再保留 multiplier/absolute 双模式的分时表。
+- **忙闲时段价与原价承载**：供应商原价以 `business_provider_price_version` 版本行承载；上游返回的阶梯与忙闲时段价按 `business_provider_price_tier`（按单次请求输入长度分档）与 `business_provider_price_time_band`（时段＋星期，按北京时间 UTC+8 匹配；法定节假日按空闲未实现，另立事项）承载，平台价由同版本系数与兑换比例推导；不再另设按生效区间多行近似时段的成本表，也不再保留 multiplier/absolute 双模式的分时表。
 
 ## 2.10 验收判据
 
@@ -1395,7 +1398,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 |---|---|
 | 旧表映射覆盖率 100% | 对照取证清单脚本核对 |
 | 建表脚本与关键约束可执行 | SQLite 两库执行、状态/唯一键/外键/回滚探针及完整性检查；MySQL 空库与并发事务须单独实测（边界见 §2.9） |
-| 忙闲时段规则（REQ-BILLING-11） | 时段带发布重叠检测拦截（红验）；跨零点时段匹配用例（23:30 发起、00:10 返回的调用按各自时刻分价）；法定节假日按空闲；无命中回落标准价 |
+| 忙闲时段规则（REQ-BILLING-11） | 时段带发布重叠检测拦截（红验）；跨零点时段匹配用例（按北京时间 UTC+8，23:30 发起、00:10 返回的调用按各自时刻分价）；起止相同校验拒绝；法定节假日按空闲未实现（另立事项）；无命中回落标准价 |
 | 全部业务表 business_/system_ 前缀；官方表经公开接口管理且在 engine.db | 扫描+diff+文件名断言 |
 | ID 规范落进接口层 | short_id 正则进接口校验；生成函数单测覆盖格式与唯一性 |
 | 底座不可见 | 数据根与库文件名扫描无技术底座名称 |

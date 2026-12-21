@@ -59,11 +59,9 @@ class GuardIT extends ItBase {
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
-        jdbc.update("DELETE FROM business_model_time_band");
-        jdbc.update("DELETE FROM business_provider_price");
         jdbc.update("DELETE FROM business_model_overlay");
         jdbc.update("DELETE FROM business_model_channel");
-        jdbc.update("DELETE FROM business_model_price");
+        com.uwork.server.it.support.PriceSeed.clear(jdbc);
         accessToken = ItAccounts.registerAndLogin(mvc, mailBox, "guard-user@example.com");
         accountId = jdbc.queryForObject("SELECT id FROM business_account", String.class);
         seedPrice();
@@ -293,16 +291,14 @@ class GuardIT extends ItBase {
                         + " usage_precision, input_tokens, output_tokens, pricing_snapshot, is_billable)"
                         + " VALUES (?, ?, ?, 'dev00000000g', 'ses00000000g', 'organization',"
                         + " 'org000000001', ?, 'chn00000000g', 'deepseek-chat', 'deepseek-chat', ?, 'digestold1', 0,"
-                        + " 'ended', 'measured', 1000, 1000, '{\"models\":{\"deepseek-chat\":{\"rate_version\":1,"
-                        + "\"cache_in_prompt_tokens\":false,\"input_credits_per_ktok\":\"1.7\","
-                        + "\"output_credits_per_ktok\":\"5.1\",\"cache_read_credits_per_ktok\":\"0.17\","
-                        + "\"cache_write_credits_per_ktok\":\"2.0\",\"min_charge_credits\":\"0.1\","
-                        + "\"bands\":[]}}}', 1)",
+                        + " 'ended', 'measured', 1000, 1000, ?, 1)",
                 id,
                 replyId,
                 accountId,
                 period,
-                requestId);
+                requestId,
+                com.uwork.server.it.support.PriceSeed.modelSnapshotJson("deepseek-chat",
+                        "1.7", "5.1", "0.17", "2.0", "0.1", true));
     }
 
     /** T06 守卫-6：无个人订阅但有有效余额 → 个人默认 2（不因 null 放行无限）。 */
@@ -500,19 +496,8 @@ class GuardIT extends ItBase {
     }
 
     private void seedPrice() {
-        jdbc.update(
-                "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
-                        + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
-                        + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
-                        + " effective_from) VALUES ('prc00000000g', 'deepseek-chat', 'deepseek', 0, 1,"
-                        + " 1.7, 5.1, 0.17, 2.0, 0.1, '2026-01-01 00:00:00')");
-        // T05：供应商成本行种子（逐尝试冻结成本快照）
-        jdbc.update(
-                "INSERT INTO business_provider_price (id, provider, model_id, currency,"
-                        + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
-                        + " effective_from) VALUES ('ppr00000000g', 'deepseek', 'deepseek-chat', 'USD', 0.27,"
-                        + " 1.1, 0.027, 0.27, '2026-01-01 00:00:00') ON DUPLICATE KEY UPDATE"
-                        + " effective_from = VALUES(effective_from)");
+        com.uwork.server.it.support.PriceSeed.seedFullVersion(jdbc, "deepseek-chat", 1,
+                "1.7", "5.1", "0.17", "2.0", "0.1");
     }
 
     private static int lotSeq = 0;
@@ -606,15 +591,13 @@ class GuardIT extends ItBase {
                         + " quota_period, status, rate_version, rules_version, rules_snapshot,"
                         + " pricing_snapshot, opened_at, expires_at, last_activity_at)"
                         + " VALUES (?, ?, 'dev00000000g', 'ses00000000g', 'spc000000004',"
-                        + " 'organization', 'org000000001', 1, ?, 'open', 1, 1, '{}',"
-                        + " '{\"models\":{\"deepseek-chat\":{\"rate_version\":1,\"cache_in_prompt_tokens\":false,"
-                        + "\"input_credits_per_ktok\":\"1.7\",\"output_credits_per_ktok\":\"5.1\","
-                        + "\"cache_read_credits_per_ktok\":\"0.17\",\"cache_write_credits_per_ktok\":"
-                        + "\"2.0\",\"min_charge_credits\":\"0.1\",\"bands\":[]}}}',"
+                        + " 'organization', 'org000000001', 1, ?, 'open', 1, 1, '{}', ?,"
                         + " NOW(6), NOW(6) + INTERVAL 2 HOUR, NOW(6))",
                 replyId,
                 accountId,
-                period);
+                period,
+                com.uwork.server.it.support.PriceSeed.modelSnapshotJson("deepseek-chat",
+                        "1.7", "5.1", "0.17", "2.0", "0.1", false));
     }
 
     /** 个人订阅快照；个人并发固定平台默认，不读取套餐限额。 */

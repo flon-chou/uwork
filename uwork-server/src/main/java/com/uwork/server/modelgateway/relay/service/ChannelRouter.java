@@ -9,7 +9,8 @@ import com.uwork.server.modelgateway.channel.service.ChannelAdminService;
 import com.uwork.server.modelgateway.channel.service.ChannelHealth;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.commerce.pricing.dao.PriceRepository;
+import com.uwork.server.commerce.pricing.service.PriceModelCalculator;
+import com.uwork.server.commerce.pricing.service.PriceModelQueryService;
 import com.uwork.server.common.ClockHolder;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -30,14 +31,14 @@ public class ChannelRouter {
     public record Candidate(ChannelDO channel, String upstreamModelId) {}
 
     private final ChannelAdminService channelAdmin;
-    private final PriceRepository prices;
+    private final PriceModelQueryService prices;
     private final ClockHolder clock;
     private final ObjectMapper mapper;
     private final ChannelHealth health;
 
     public ChannelRouter(
             ChannelAdminService channelAdmin,
-            PriceRepository prices,
+            PriceModelQueryService prices,
             ClockHolder clock,
             ObjectMapper mapper,
             ChannelHealth health) {
@@ -50,13 +51,19 @@ public class ChannelRouter {
 
     public List<Candidate> route(String modelId, String requiredProtocol) {
         Instant now = clock.now();
+        boolean priceEffective = prices.effectiveAt(modelId, now)
+                .filter(effective -> PriceModelCalculator.isComplete(effective.providerPrice()))
+                .isPresent();
+        if (!priceEffective) {
+            throw new ApiException(
+                    ApiError.GATEWAY_CHANNEL_UNAVAILABLE,
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "模型没有协议一致且原价生效的启用渠道：" + modelId);
+        }
         List<Candidate> candidates = new ArrayList<>();
         for (ChannelDO channel : channelAdmin.listActive()) {
             ChannelRuntimeConfig config = channelAdmin.runtimeConfig(channel);
             if (!config.protocol().equals(requiredProtocol)) {
-                continue;
-            }
-            if (prices.findEffectiveProvider(channel.provider(), modelId, now).isEmpty()) {
                 continue;
             }
             for (CatalogEntry entry : ChannelJson.readCatalog(channel.modelCatalogJson(), mapper)) {
@@ -69,7 +76,7 @@ public class ChannelRouter {
             throw new ApiException(
                     ApiError.GATEWAY_CHANNEL_UNAVAILABLE,
                     HttpStatus.SERVICE_UNAVAILABLE,
-                    "模型没有协议一致且成本价生效的启用渠道：" + modelId);
+                    "模型没有协议一致且原价生效的启用渠道：" + modelId);
         }
         Collections.shuffle(candidates);
         return List.copyOf(health.order(candidates, c -> c.channel().id(), Candidate::upstreamModelId));

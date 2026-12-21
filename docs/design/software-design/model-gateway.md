@@ -120,7 +120,7 @@
    ├─ 重试：失败处置矩阵＋退避＋重试前守卫复检；只在渠道内重试，不跨渠道切换
    ├─ 密钥管理：渠道密钥（云端 KMS/加密存储）、轮换
    └─ 计量与守卫：持久化尝试、实时观测、统一并发/余额守卫、每调用幂等记账
-   同库（MySQL 8）：账号/组织/登录配置、积分账本+四维价格（business_model_price）、管理端
+   同库（MySQL 8）：账号/组织/登录配置、积分账本+四维价格（business_model_price_version）、管理端
 ```
 
 - 预检走既有控制面，模型调用走既有网关；网关不是只转发，必须校验有效轮与权限、守卫余额/额度/并发并驱动实际用量扣减（§5.5）；三个真源（账号、积分账本、四维计价）天然全部在平台侧，**不存在双真源问题**。
@@ -136,7 +136,7 @@
 | 故障转移与重试 | 参照 new-api 的渠道优先级/权重/重试【实证】 | 自研落点=模型适配器提供重试默认值；渠道与供应商一对一，每个模型只有一个渠道，只做渠道内重试、不跨渠道切换；不暴露优先级/权重 |
 | 请求级日志字段面 | prompt/completion tokens、渠道、令牌、request_id、upstream_request_id、缓存明细入 other（`model/log.go:57-79`） | `business_gateway_call_record`（承旧仓留痕表演进）：加缓存四类 token 明细列（不塞 JSON）、错误分类、时长 |
 | 注册/登录配置的开关形态 | 注册设置（开放注册、白名单、人机验证）整页开关 | 平台登录配置（REQ-ACCOUNT-08/REQ-ADMIN-08）的配置项形态参照 |
-| 倍率配置的版本化思想 | 模型倍率按输入/输出分设 | 已有 `business_model_price` 版本化设计（§5.4），不需要其美元倍率语义 |
+| 倍率配置的版本化思想 | 模型倍率按输入/输出分设 | 已有 `business_model_price_version` 版本化设计（§5.4），不需要其美元倍率语义 |
 | 上游报错透传与错误分类 | 渠道错误码分类决定是否渠道内重试 | 网关失败处置矩阵：每个模型只有一个渠道，不跨渠道切换。首字节前——网络/超时/408/429/5xx 渠道内重试一次（500 毫秒起倍增、上限 8 秒、抖动 ±20%、尊重 Retry-After 上限 30 秒），重试前复检轮次/余额/额度；401/403 渠道故障（冷却、审计，不重试）；404 渠道×模型故障（该组合冷却，不重试）；400/413/422 用户参数错误不重试，返回 400 `GATEWAY_UPSTREAM_REJECTED` 附 `http_status` 与脱敏首行摘要（不落日志）。首字节后一律现行收尾。重试用尽或渠道故障：503 `GATEWAY_CHANNEL_UNAVAILABLE`；渠道×模型故障：404 `GATEWAY_MODEL_NOT_FOUND`。失败响应体一律关闭，仅用户参数错误读取错误体取摘要，其余失败立即处置、不被停滞的错误体拖到空闲超时 |
 
 **不借鉴**：其用户/令牌/额度/订阅体系（与积分制冲突）、美元 quota 口径、多协议入口聚合（内核统一以 OpenAI 兼容形态调用，跨协议转换由上游适配层按厂商映射表处理）。
@@ -228,7 +228,10 @@
 | GET | `/api/v1/admin/channel-presets` | 六家供应商适配器摘要，不含连接技术字段编辑能力；返回 `icon_url` |
 | GET | `/api/v1/admin/models` | 聚合模型状态（含「价格维度未补齐」「系数未填」告警态）、业务默认值、最终显示名与可空 `display_name` 覆盖、上游同步快照（能力标签、窗口、最大输出）及管理信息（`capabilities_raw` 上游原始能力取值、`synced_at` 最近同步时间、`operator_overrides` 运营维护值（窗口、`thinking_levels`；不含 `default_level`）、`field_sources` 为 `capabilities/context_window/max_output_tokens/thinking_levels/default_level` 各标 `upstream`/`preset`/`operator`/`unknown`、`default_level_override` 为覆盖层实际存储值（可空；`default_level` 为生效值＝覆盖层存储值属支持档位时取之，否则取快照预置推导值）、`thinking_levels_hint` 文档仅点名基础名而快照按同族推断时的提示）、思考档位字段与三态、供应商原价、模型系数与平台价；返回 `provider/icon_url` |
 | PUT | `/api/v1/admin/models/defaults?model_id=<编码后的平台模型 ID>` | 受理 `is_available/default_level`（五档 `low/medium/high/xhigh/max` 之一或 `null`＝不设默认档；非空值须属于该模型有效支持档位，否则 400 `GATEWAY_PARAM_REJECTED`）与可选 `display_name`；缺省不修改显示名，空字符串清空覆盖，`default_window_ratio` 为已删除字段，请求携带即 400；平台模型 ID 不出现在路径或请求体中，`model_id` 缺失或空白返回 400 标准错误体（RFC 9457，含 `trace_id`） |
-| POST | `/api/v1/admin/model-prices`、`/api/v1/admin/provider-prices`、`/api/v1/admin/time-bands`、`/api/v1/admin/billing-items` | 平台价版本（含模型级系数与兑换比例）、供应商原价（四维三态、思考模式输出价、阶梯档、忙闲时段价）、忙闲时段与计费项；在模型配置抽屉维护 |
+| GET | `/api/v1/pricing` | 公开只读、免登录；响应含 `rate_version`、`generated_at`、`models[]`（`model_id`、`provider`、`rate_version`、`effective_from`、`effective_to`、平台价四维 `input_uncached_credits_per_ktok`/`cache_read_credits_per_ktok`/`cache_write_credits_per_ktok`/`output_credits_per_ktok`、可选 `thinking_output_credits_per_ktok`、`min_charge_credits`、阶梯与忙闲时段平台价条目）与 `upcoming[]`（未来生效版本与新旧平台价对照）；不含供应商原价、模型系数、兑换比例、币种原价与网关成本参数；无生效平台价时客户端显示「价格未配置」，不填假值 |
+| POST | `/api/v1/admin/provider-prices` | 发布供应商原价版本（版本号服务端递增）：`model_id`、`currency`（真实币种）、`price_unit`（真实单位）、四维各自 `*_state`（`priced`/`missing`/`declared_free`）与 `*_price`（`priced` 时非空且可为 0＝真免费；`declared_free` 按 0 计且显式记录）、可选 `thinking_output_price`（思考模式输出价）、可选 `tiers[]`（`up_to_input_tokens`＋四维原价，按单次请求输入长度分档）、可选 `time_bands[]`（`band_name`/`band_start`/`band_end`/`weekdays`＋四维原价，按北京时间 UTC+8 匹配、跨零点环绕、起止不得相同不按全天处理；法定节假日按空闲未实现，另立事项）；不记录来源；原价版本本身不携带生效区间，生效区间随同版本平台价版本（由 `/api/v1/admin/model-prices` 指定 `effective_from`，新版本生效时间必须严格晚于现有最新版本并封口旧开放版本） |
+| POST | `/api/v1/admin/model-prices` | 发布平台价版本（版本号服务端递增）：`model_id`、`coefficient`（模型系数，必填，无缺省值、无全局默认；改系数生成新版本）、`exchange_ratio`（元→积分兑换比例显式输入占位，不设测试值/默认值）、由服务端按 `原价 ÷ 1000 × 兑换比例 × 系数` 推导的四维平台价与可选 `thinking_output_credits_per_ktok`、`min_charge_credits`、生效区间（立即或指定时间生效）；原价维度 `missing` 时对应平台价为空并触发 `price_incomplete` 告警态 |
+| POST | `/api/v1/admin/billing-items` | 计费项发布与维护（非 token 计费项；忙闲时段并入原价版本的 `time_bands[]`） |
 | GET / POST / PATCH | `/api/v1/admin/plans`、`/api/v1/admin/plans/{id}` | 当前套餐商品要素与上下架；PATCH 必须携带 `expected_config_version` |
 | GET | `/api/v1/admin/trial-metrics` | 体验发放摘要 |
 | GET | `/api/v1/public/plans` | 免登录返回当前在售套餐平铺字段与 `plan_id/config_version`，不返回版本集合 |

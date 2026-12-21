@@ -5,7 +5,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import com.uwork.server.commerce.pricing.service.PriceQueryService;
+import com.uwork.server.commerce.pricing.service.PriceModelQueryService;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.SessionPrincipal;
 import com.uwork.server.common.SessionResolver;
@@ -25,7 +25,7 @@ class ModelsControllerTest {
     @Test
     void 模型目录返回供应商品牌图标且未知供应商回退为空() {
         ModelCatalogService models = mock(ModelCatalogService.class);
-        PriceQueryService prices = mock(PriceQueryService.class);
+        PriceModelQueryService prices = mock(PriceModelQueryService.class);
         SessionResolver auth = mock(SessionResolver.class);
         when(auth.resolve(anyString())).thenReturn(new SessionPrincipal("acct", "s", "d", 1));
         when(models.snapshots()).thenReturn(List.of(

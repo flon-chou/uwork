@@ -1,6 +1,9 @@
 package com.uwork.server.modelgateway.adapter.service;
 
-import com.uwork.server.commerce.pricing.model.PriceDO;
+import com.uwork.server.commerce.pricing.model.ModelPriceVersionDO;
+import com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO;
+import com.uwork.server.commerce.pricing.service.PriceModelCalculator;
+import com.uwork.server.commerce.pricing.service.PriceModelQueryService;
 import com.uwork.server.modelgateway.adapter.model.CatalogEntry;
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
 import com.uwork.server.modelgateway.channel.dao.OverlayRepository;
@@ -9,7 +12,6 @@ import com.uwork.server.modelgateway.channel.model.OverlayDO;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.ClockHolder;
-import com.uwork.server.commerce.pricing.dao.PriceRepository;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -21,21 +23,21 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 
-/** 平台模型部署目录与商业就绪状态。 */
+/** 平台模型部署目录与商业就绪状态（价格维度未补齐/系数未填为告警态，模型不可用）。 */
 @Service
 public class ModelCatalogService implements com.uwork.server.commerce.model.ModelReadiness {
 
     private final ObjectMapper mapper;
     private final OverlayRepository overlays;
     private final ChannelRepository channels;
-    private final PriceRepository prices;
+    private final PriceModelQueryService prices;
     private final ClockHolder clock;
 
     public ModelCatalogService(
             ObjectMapper mapper,
             OverlayRepository overlays,
             ChannelRepository channels,
-            PriceRepository prices,
+            PriceModelQueryService prices,
             ClockHolder clock) {
         this.mapper = mapper;
         this.overlays = overlays;
@@ -111,11 +113,13 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
             }
         }
         if (provider == null) {
-            provider = prices.findEffective(modelId, now).map(PriceDO::provider).orElse("");
+            provider = providerOf(modelId);
         }
 
         String state;
         String reason;
+        Optional<ModelPriceVersionDO> effective = prices.findEffectiveModelPrice(modelId, now);
+        Optional<ProviderPriceVersionDO> latestProvider = prices.findLatestProviderPrice(modelId);
         if (overlay != null && !overlay.isAvailable()) {
             state = "disabled";
             reason = "模型已下架";
@@ -125,24 +129,36 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
         } else if (channelIds.isEmpty()) {
             state = "missing_channel";
             reason = "没有包含该模型的启用渠道";
-        } else if (prices.findEffective(modelId, now).isEmpty()) {
-            state = "missing_price";
-            reason = "模型无生效用户价格";
-        } else {
-            boolean costReady = activeChannels.stream()
-                    .filter(channel -> containsModel(channel, modelId))
-                    .anyMatch(channel -> prices.findEffectiveProvider(channel.provider(), modelId, now).isPresent());
-            if (costReady) {
-                state = "ready";
-                reason = null;
+        } else if (effective.isEmpty()) {
+            boolean hasAnyModelPrice = prices.findLatestModelPrice(modelId).isPresent();
+            if (!hasAnyModelPrice && latestProvider.isPresent()) {
+                state = "missing_coefficient";
+                reason = "模型系数未填（尚未发布平台价版本）";
             } else {
                 state = "missing_price";
-                reason = "候选渠道无生效供应商成本价";
+                reason = hasAnyModelPrice ? "模型无当前生效平台价（存在未生效版本）" : "模型无生效平台价";
+            }
+        } else {
+            Optional<PriceModelQueryService.EffectivePrice> pair = prices.effectiveAt(modelId, now);
+            if (pair.isEmpty()) {
+                state = "price_incomplete";
+                reason = "缺少同版本供应商原价";
+            } else if (!PriceModelCalculator.isComplete(pair.get().providerPrice())) {
+                state = "price_incomplete";
+                reason = "价格维度未补齐（存在未提供原价维度）";
+            } else {
+                state = "ready";
+                reason = null;
             }
         }
         return new ModelSnapshot(
                 modelId, overlay, state, reason, provider == null ? "" : provider,
                 List.copyOf(channelIds), sortOrder);
+    }
+
+    private static String providerOf(String modelId) {
+        int slash = modelId.indexOf('/');
+        return slash > 0 ? modelId.substring(0, slash) : "";
     }
 
     private boolean containsModel(ChannelDO channel, String modelId) {

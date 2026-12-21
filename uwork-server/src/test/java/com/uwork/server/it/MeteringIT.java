@@ -76,7 +76,7 @@ class MeteringIT extends ItBase {
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_billing_subject");
         jdbc.update("DELETE FROM business_model_channel");
-        jdbc.update("DELETE FROM business_model_price");
+        com.uwork.server.it.support.PriceSeed.clear(jdbc);
         jdbc.update("DELETE FROM business_auth_refresh_token");
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_registration_ticket");
@@ -311,13 +311,8 @@ class MeteringIT extends ItBase {
     @Test
     void 恢复6_已记账unknown迟到measured只追加修订与成本不追扣() throws Exception {
         // 逐尝试成本快照（T05）：供应商成本入冻结子集，迟到证据可核实补齐
-        String snapshot = "{\"models\":{\"deepseek/deepseek-chat-upstream\":{\"rate_version\":1,\"cache_in_prompt_tokens\":0,"
-                + "\"input_credits_per_ktok\":\"1.7\",\"output_credits_per_ktok\":\"5.1\","
-                + "\"cache_read_credits_per_ktok\":\"0.17\",\"cache_write_credits_per_ktok\":\"2.0\","
-                + "\"min_charge_credits\":\"0.1\",\"bands\":[],"
-                + "\"provider_cost\":{\"price_id\":\"ppr0000000m\",\"currency\":\"USD\","
-                + "\"input_per_mtok\":0.27,\"output_per_mtok\":1.1,\"cache_read_per_mtok\":0.027,"
-                + "\"cache_write_per_mtok\":0.27}}}}";
+        String snapshot = com.uwork.server.it.support.PriceSeed.modelSnapshotJson(
+                "deepseek/deepseek-chat-upstream", "1.7", "5.1", "0.17", "2.0", "0.1", true);
         String seq = String.format("%09d", ++calSeq);
         jdbc.update(
                 "INSERT INTO business_gateway_call_record (id, reply_id, account_id, device_id,"
@@ -359,9 +354,9 @@ class MeteringIT extends ItBase {
                         + " FROM business_gateway_call_record WHERE request_id = 'req-mt-10'");
         assertThat(((Number) record.get("usage_revision")).intValue()).isEqualTo(1);
         assertThat(String.valueOf(record.get("final_usage_json"))).contains("prompt_tokens");
-        // 核实成本：(5000×0.27 + 1000×1.1)/1e6 = 0.00245 USD（成本可补齐）
+        // 核实成本：(5000×1.7 + 1000×5.1)/1e6 = 0.0136 USD（成本可补齐）
         assertThat(new java.math.BigDecimal(String.valueOf(record.get("upstream_cost"))))
-                .isEqualByComparingTo("0.00245");
+                .isEqualByComparingTo("0.0136");
         assertThat(record.get("upstream_currency")).isEqualTo("USD");
         // 原结算事实不被覆盖、不追扣
         assertThat(record.get("usage_precision")).isEqualTo("unknown");
@@ -408,13 +403,8 @@ class MeteringIT extends ItBase {
      */
     @Test
     void usage为null的占位帧不落库_实测行缺输出维度记零不丢成本() {
-        String snapshot = "{\"models\":{\"deepseek/deepseek-chat-upstream\":{\"rate_version\":1,\"cache_in_prompt_tokens\":0,"
-                + "\"input_credits_per_ktok\":\"1.7\",\"output_credits_per_ktok\":\"5.1\","
-                + "\"cache_read_credits_per_ktok\":\"0.17\",\"cache_write_credits_per_ktok\":\"2.0\","
-                + "\"min_charge_credits\":\"0.1\",\"bands\":[],"
-                + "\"provider_cost\":{\"price_id\":\"ppr0000000m\",\"currency\":\"USD\","
-                + "\"input_per_mtok\":0.27,\"output_per_mtok\":1.1,\"cache_read_per_mtok\":0.027,"
-                + "\"cache_write_per_mtok\":0.27}}}}";
+        String snapshot = com.uwork.server.it.support.PriceSeed.modelSnapshotJson(
+                "deepseek/deepseek-chat-upstream", "1.7", "5.1", "0.17", "2.0", "0.1", true);
         seedStreamingRecord("req-mt-11", snapshot);
         seedStreamingRecord("req-mt-12", snapshot);
 
@@ -440,9 +430,28 @@ class MeteringIT extends ItBase {
         assertThat(((Number) measured.get("input_tokens")).longValue()).isEqualTo(5000L);
         assertThat(((Number) measured.get("output_tokens")).longValue()).isZero();
         assertThat(measured.get("usage_precision")).isEqualTo("measured");
-        // 核实成本：5000×0.27/1e6 = 0.00135 USD
+        // 核实成本：5000×1.7/1e6 = 0.0085 USD
         assertThat(new java.math.BigDecimal(String.valueOf(measured.get("upstream_cost"))))
-                .isEqualByComparingTo("0.00135");
+                .isEqualByComparingTo("0.0085");
+    }
+
+    @Test
+    void OpenAI缓存口径上游成本不重复计入缓存读() {
+        String snapshot = com.uwork.server.it.support.PriceSeed.modelSnapshotJson(
+                "deepseek/deepseek-chat-upstream", "1.7", "5.1", "0.17", "2.0", "0.1", true);
+        seedStreamingRecord("req-mt-13", snapshot);
+        metering.onCallFinished("req-mt-13", 0,
+                "{\"prompt_tokens\":5000,\"completion_tokens\":1000,"
+                        + "\"prompt_tokens_details\":{\"cached_tokens\":2000}}");
+        var row = jdbc.queryForMap(
+                "SELECT input_tokens, cache_read_tokens, upstream_cost, upstream_currency"
+                        + " FROM business_gateway_call_record WHERE request_id = 'req-mt-13'");
+        assertThat(((Number) row.get("input_tokens")).longValue()).isEqualTo(5000L);
+        assertThat(((Number) row.get("cache_read_tokens")).longValue()).isEqualTo(2000L);
+        // 成本 = (5000-2000)×1.7 + 1000×5.1 + 2000×0.17 = 5100+5100+340 = 10540 /1e6 = 0.01054 USD
+        assertThat(new java.math.BigDecimal(String.valueOf(row.get("upstream_cost"))))
+                .isEqualByComparingTo("0.01054");
+        assertThat(row.get("upstream_currency")).isEqualTo("USD");
     }
 
     private void seedStreamingRecord(String requestId, String snapshot) {
@@ -478,10 +487,8 @@ class MeteringIT extends ItBase {
                 input,
                 output,
                 // T05：种子记录持模型 A 冻结子集快照（结算只读快照，F14）
-                "{\"models\":{\"deepseek/deepseek-chat-upstream\":{\"rate_version\":1,\"cache_in_prompt_tokens\":0,"
-                        + "\"input_credits_per_ktok\":\"1.7\",\"output_credits_per_ktok\":\"5.1\","
-                        + "\"cache_read_credits_per_ktok\":\"0.17\",\"cache_write_credits_per_ktok\":\"2.0\","
-                        + "\"min_charge_credits\":\"0.1\",\"bands\":[]}}}");
+                com.uwork.server.it.support.PriceSeed.modelSnapshotJson(
+                        "deepseek/deepseek-chat-upstream", "1.7", "5.1", "0.17", "2.0", "0.1", true));
     }
 
     private void call(String requestId) throws Exception {
@@ -534,24 +541,8 @@ class MeteringIT extends ItBase {
     }
 
     private void seedPrice() {
-        jdbc.update(
-                "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
-                        + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
-                        + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
-                        + " effective_from) VALUES ('prc00000000m', 'deepseek/deepseek-chat-upstream', 'deepseek', 0, 1,"
-                        + " 1.7, 5.1, 0.17, 2.0, 0.1, '2026-01-01 00:00:00')");
-        seedProviderPrice("ppr00000000m", "deepseek", "deepseek/deepseek-chat-upstream");
-    }
-
-    /** T05：供应商成本行种子（逐尝试冻结成本快照；provider 与渠道种子对齐）。 */
-    private void seedProviderPrice(String id, String provider, String modelId) {
-        jdbc.update(
-                "INSERT INTO business_provider_price (id, provider, model_id, currency,"
-                        + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
-                        + " effective_from) VALUES (?, ?, ?, 'USD', 0.27, 1.1, 0.027, 0.27,"
-                        + " '2026-01-01 00:00:00') ON DUPLICATE KEY UPDATE effective_from ="
-                        + " VALUES(effective_from)",
-                id, provider, modelId);
+        com.uwork.server.it.support.PriceSeed.seedFullVersion(jdbc, "deepseek/deepseek-chat-upstream", 1,
+                "1.7", "5.1", "0.17", "2.0", "0.1");
     }
 
 

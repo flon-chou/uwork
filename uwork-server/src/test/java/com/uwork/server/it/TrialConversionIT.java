@@ -72,7 +72,7 @@ class TrialConversionIT extends ItBase {
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
-        jdbc.update("DELETE FROM business_model_price");
+        com.uwork.server.it.support.PriceSeed.clear(jdbc);
         // 体验套餐 active，注册即发放。
         ItPlans.insertPlan(jdbc, "pln0000trial", "trial", java.math.BigDecimal.ZERO, "one_time",
                 new java.math.BigDecimal("100"), java.math.BigDecimal.ZERO, 30, null, "active");
@@ -235,13 +235,8 @@ class TrialConversionIT extends ItBase {
                 .andExpect(jsonPath("$.balance").value(0))
                 .andExpect(jsonPath("$.lots.length()").value(0)); // 有效批次摘要只含有效批次
         // 新发送拦截（仅已发出的单次调用可完成——准入拒绝；US-CLI-46 半边联测归 T-d06）
-        jdbc.update(
-                "INSERT INTO business_model_price (id, model_id, provider,"
-                        + " cache_in_prompt_tokens, rate_version, input_credits_per_ktok,"
-                        + " output_credits_per_ktok, cache_read_credits_per_ktok,"
-                        + " cache_write_credits_per_ktok, min_charge_credits, effective_from)"
-                        + " VALUES ('prc000tc0g', 'deepseek-chat', 'deepseek', 0, 1, 1.7, 5.1, 0.17,"
-                        + " 2.0, 0.1, '2026-01-01 00:00:00')");
+        com.uwork.server.it.support.PriceSeed.seedFullVersion(jdbc, "deepseek-chat", 1,
+                "1.7", "5.1", "0.17", "2.0", "0.1");
         com.uwork.server.it.support.GatewayProvision.seedReadinessFixture(jdbc, "deepseek-chat");
         registerDevice(token);
         mvc.perform(post("/api/v1/billing/rounds")

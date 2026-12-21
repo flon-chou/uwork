@@ -154,30 +154,35 @@ describe('模型商业化域 API', () => {
     state: 'ready',
     is_available: true,
     default_level: 'high',
-    min_charge_credits: 1,
     rate_version: 3,
-    reference_price_credits_per_ktok: 3.5,
-    display_name: null,
-    input_credits_per_ktok: 2,
+    effective_from: '2026-11-01T00:00:00Z',
+    effective_to: null,
+    upcoming_effective_from: null,
+    coefficient: 1,
+    exchange_ratio: 1000,
+    min_charge_credits: 1,
+    input_uncached_credits_per_ktok: 2,
     output_credits_per_ktok: 8,
     cache_read_credits_per_ktok: 0.5,
     cache_write_credits_per_ktok: 2.5,
-    cache_in_prompt_tokens: false,
-    upcoming_effective_from: null,
-    time_bands: [],
-    provider_costs: [
-      {
-        provider: 'deepseek',
-        model_id: 'deepseek-chat',
-        currency: 'CNY',
-        input_per_mtok: 1,
-        output_per_mtok: 4,
-        cache_read_per_mtok: 0.2,
-        cache_write_per_mtok: 1.5,
-        effective_from: '2026-11-01T00:00:00Z',
-        effective_to: null,
-      },
-    ],
+    thinking_output_credits_per_ktok: null,
+    provider_price: {
+      rate_version: 3,
+      currency: 'USD',
+      price_unit: '每百万 tokens',
+      input_uncached_state: 'priced',
+      input_uncached_price: 2,
+      cache_read_state: 'priced',
+      cache_read_price: 0.5,
+      cache_write_state: 'priced',
+      cache_write_price: 2.5,
+      output_state: 'priced',
+      output_price: 8,
+      thinking_output_price: null,
+      tiers: [],
+      time_bands: [],
+    },
+    display_name: null,
     channel_ids: ['ch1'],
   };
 
@@ -244,7 +249,7 @@ describe('模型商业化域 API', () => {
     expect(requestBody(fetchMock)).toEqual({provider: 'deepseek', api_key: 'sk-preflight-only'});
   });
 
-  it('管理模型列表返回六态、用户价格、成本价与可路由渠道', async () => {
+  it('管理模型列表返回七态、供应商原价、模型系数与平台价及可路由渠道', async () => {
     stubLocation('/ops/models');
     const fetchMock = stubFetch(200, [adminModel]);
     vi.stubGlobal('fetch', fetchMock);
@@ -254,20 +259,16 @@ describe('模型商业化域 API', () => {
     expect(result).toEqual([adminModel]);
     expect(requestOf(fetchMock).url).toBe('/api/v1/admin/models');
     expectTypeOf<AdminModel['state']>().toEqualTypeOf<
-      'ready' | 'pending_config' | 'missing_channel' | 'missing_price' | 'disabled'
+      | 'ready'
+      | 'pending_config'
+      | 'missing_channel'
+      | 'missing_price'
+      | 'price_incomplete'
+      | 'missing_coefficient'
+      | 'disabled'
     >();
-    expectTypeOf<AdminModel['provider_costs']>().toEqualTypeOf<
-      Array<{
-        provider: string;
-        model_id: string;
-        currency: string;
-        input_per_mtok: number;
-        output_per_mtok: number;
-        cache_read_per_mtok: number;
-        cache_write_per_mtok: number;
-        effective_from: string;
-        effective_to: string | null;
-      }>
+    expectTypeOf<AdminModel['provider_price']>().toEqualTypeOf<
+      import('../model').ProviderPriceView | null
     >();
   });
 
@@ -359,24 +360,29 @@ describe('模型商业化域 API', () => {
     expect(error.problem).toEqual({status: 400});
   });
 
-  it('供应商成本价发布提交四维成本与生效时间', async () => {
+  it('供应商原价发布提交四维三态、思考模式输出价、阶梯与忙闲时段', async () => {
     stubLocation('/ops/models');
-    const fetchMock = stubFetch(200, {published: true});
+    const published = {id: 'ppv-2', model_id: 'deepseek-chat', rate_version: 2};
+    const fetchMock = stubFetch(200, published);
     vi.stubGlobal('fetch', fetchMock);
     const body = {
-      provider: 'deepseek',
       model_id: 'deepseek-chat',
-      currency: 'CNY' as const,
-      input_per_mtok: 1,
-      output_per_mtok: 4,
-      cache_read_per_mtok: 0.2,
-      cache_write_per_mtok: 1.5,
-      source_url: 'https://api.deepseek.com/v1',
-      effective_from: '2026-11-01T00:00:00Z',
-      effective_to: null,
+      currency: 'USD',
+      price_unit: '每百万 tokens',
+      input_uncached_state: 'priced' as const,
+      input_uncached_price: 2,
+      cache_read_state: 'priced' as const,
+      cache_read_price: 0.5,
+      cache_write_state: 'declared_free' as const,
+      cache_write_price: null,
+      output_state: 'priced' as const,
+      output_price: 8,
+      thinking_output_price: 10,
+      tiers: [{up_to_input_tokens: 1000, input_uncached_price: 1, cache_read_price: 0.2, cache_write_price: 1, output_price: 4}],
+      time_bands: [{band_name: 'idle', band_start: '22:00', band_end: '06:00', weekdays: [1, 2, 3, 4, 5], input_uncached_price: 1, cache_read_price: 0.2, cache_write_price: 1, output_price: 4}],
     };
 
-    await expect(publishProviderPrice(body)).resolves.toEqual({published: true});
+    await expect(publishProviderPrice(body)).resolves.toEqual(published);
 
     expect(requestOf(fetchMock).url).toBe('/api/v1/admin/provider-prices');
     expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');

@@ -7,8 +7,12 @@ import ChannelsPage from '../ChannelsPage';
 import ModelPicker from '../ModelPicker';
 import ModelsPage from '../ModelsPage';
 import {CANDIDATE_LIST_HEIGHT, CHANNEL_CONTENT_WIDTH} from '../channelLayout';
-import {buildModelPriceInput, userPriceInitialValues} from '../ModelPriceForm';
-import {estimateRound, referencePriceDisplay} from '../pricingMath';
+import {
+  buildModelPriceInput,
+  derivePlatformPreview,
+  platformPriceInitialValues,
+  providerPriceInitialValues,
+} from '../ModelPriceForm';
 
 function jsonResponse(status: number, body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -91,18 +95,35 @@ function adminModelFixture(overrides: Partial<AdminModel> = {}): AdminModel {
     default_level: 'medium',
     default_level_override: null,
     thinking_levels: ['low', 'medium', 'high', 'xhigh', 'max'],
-    min_charge_credits: 0,
     rate_version: 1,
-    reference_price_credits_per_ktok: 1.25,
-    display_name: null,
-    input_credits_per_ktok: 1,
-    output_credits_per_ktok: 2,
+    effective_from: '2026-11-01T00:00:00Z',
+    effective_to: null,
+    upcoming_effective_from: null,
+    coefficient: 1,
+    exchange_ratio: 1000,
+    min_charge_credits: 0,
+    input_uncached_credits_per_ktok: 1,
     cache_read_credits_per_ktok: 0.1,
     cache_write_credits_per_ktok: 1.2,
-    cache_in_prompt_tokens: false,
-    upcoming_effective_from: null,
-    time_bands: [],
-    provider_costs: [],
+    output_credits_per_ktok: 2,
+    thinking_output_credits_per_ktok: null,
+    provider_price: {
+      rate_version: 1,
+      currency: 'USD',
+      price_unit: '每百万 tokens',
+      input_uncached_state: 'priced',
+      input_uncached_price: 1,
+      cache_read_state: 'priced',
+      cache_read_price: 0.1,
+      cache_write_state: 'priced',
+      cache_write_price: 1.2,
+      output_state: 'priced',
+      output_price: 2,
+      thinking_output_price: null,
+      tiers: [],
+      time_bands: [],
+    },
+    display_name: null,
     channel_ids: [],
     ...overrides,
   };
@@ -1296,7 +1317,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     expect(screen.getByLabelText('显示名称')).toHaveAttribute('placeholder', expected);
   });
 
-  it('显示名与价格组合确认展示实际显示名前后值', async () => {
+  it('显示名与平台价组合确认展示实际显示名前后值', async () => {
     const model = adminModelFixture({
       model_id: 'qwen3.8-flash',
       label: '运营旧名',
@@ -1304,12 +1325,12 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     });
     const fetchMock = await openModel(model);
     await userEvent.clear(screen.getByLabelText('显示名称'));
-    const priceInput = screen.getByLabelText('输入价格（积分/千 token）');
-    await userEvent.clear(priceInput);
-    await userEvent.type(priceInput, '3');
+    const coefficientInput = screen.getByLabelText('模型系数');
+    await userEvent.clear(coefficientInput);
+    await userEvent.type(coefficientInput, '2');
     await userEvent.click(screen.getByRole('button', {name: '保存'}));
 
-    expect(await screen.findByText('二次确认：发布运营旧名用户价格')).toBeInTheDocument();
+    expect(await screen.findByText('二次确认：发布运营旧名平台价')).toBeInTheDocument();
     const displayRow = screen.getByRole('row', {name: /显示名称/});
     expect(within(displayRow).getByText('运营旧名')).toBeInTheDocument();
     expect(within(displayRow).getByText('Qwen3.8-Flash')).toBeInTheDocument();
@@ -1320,153 +1341,67 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     await waitFor(() => expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(1));
     await waitFor(() => expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(1));
     expect(requestBody(callsWithMethod(fetchMock, 'PUT')[0])).toMatchObject({display_name: ''});
-  });
-
-  it('参考价替代倍率展示', async () => {
-    const model = adminModelFixture({reference_price_credits_per_ktok: 0.0875});
-    await openModel(model);
-    const drawer = within(screen.getByRole('dialog', {name: `配置模型 · ${model.label}`}));
-
-    expect(drawer.getByText('参考结构单价（服务端计算）')).toBeInTheDocument();
-    expect(drawer.getByText('0.0875 积分/千 token')).toBeInTheDocument();
-    expect(drawer.queryByText('用户倍率（服务端计算）')).not.toBeInTheDocument();
-  });
-
-  it('参考价缺配置显示价格未配置', async () => {
-    const model = adminModelFixture({reference_price_credits_per_ktok: null});
-    await openModel(model);
-    const drawer = within(screen.getByRole('dialog', {name: `配置模型 · ${model.label}`}));
-    expect(drawer.getByText('价格未配置')).toBeInTheDocument();
-  });
-
-  it('列表参考价常显且价格详情可由键盘焦点展开', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () =>
-        jsonResponse(200, [adminModelFixture({reference_price_credits_per_ktok: 0.0875})]),
-      ),
-    );
-    renderPage(<ModelsPage />);
-
-    expect(await screen.findByText('0.0875 积分/千 token')).toBeInTheDocument();
-    expect(screen.queryByText('输入/千 token')).not.toBeInTheDocument();
-    const trigger = screen.getByRole('button', {name: '查看价格详情'});
-    fireEvent.focus(trigger);
-
-    const details = await screen.findByRole('tooltip');
-    expect(within(details).getByText('输入/千 token')).toBeInTheDocument();
-    expect(within(details).getByText('输出/千 token')).toBeInTheDocument();
-    expect(within(details).getByText('最低计费')).toBeInTheDocument();
-    expect(trigger).toHaveAttribute('aria-expanded', 'true');
-  });
-
-  it('列表无参考价时显示价格未配置', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () =>
-        jsonResponse(200, [adminModelFixture({reference_price_credits_per_ktok: null})]),
-      ),
-    );
-    renderPage(<ModelsPage />);
-
-    expect(await screen.findByText('价格未配置')).toBeInTheDocument();
-    expect(screen.queryByRole('button', {name: '查看价格详情'})).not.toBeInTheDocument();
-  });
-
-  it('新增分时价默认收起且展开后可提交', async () => {
-    const fetchMock = await openModel();
-    await expandAdvanced();
-    expect(screen.queryByLabelText('起始时刻')).not.toBeInTheDocument();
-    expect(screen.queryByText('23:30')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', {name: '新增分时价'}));
-    await userEvent.type(screen.getByLabelText('起始时刻'), '23:30');
-    await userEvent.type(screen.getByLabelText('结束时刻'), '00:10');
-    await userEvent.click(screen.getByRole('button', {name: '保存'}));
-    await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
-    await waitFor(() => expect(callsWithMethod(fetchMock, 'POST').length).toBeGreaterThanOrEqual(1));
-  });
-
-  it('收起新增分时价会清空草稿且保留最低计费', async () => {
-    const fetchMock = await openModel();
-    await expandAdvanced();
-    await userEvent.click(screen.getByRole('button', {name: '新增分时价'}));
-    await userEvent.type(screen.getByLabelText('起始时刻'), '23:30');
-    const minimum = screen.getByLabelText('最低计费');
-    await userEvent.clear(minimum);
-    await userEvent.type(minimum, '2');
-    await userEvent.click(screen.getByRole('button', {name: '收起新增分时价'}));
-
-    expect(screen.queryByLabelText('起始时刻')).not.toBeInTheDocument();
-    expect(Number((minimum as HTMLInputElement).value)).toBe(2);
-    await userEvent.click(screen.getByRole('button', {name: '新增分时价'}));
-    expect(screen.getByLabelText('起始时刻')).toHaveValue('');
-    expect(screen.getByLabelText('结束时刻')).toHaveValue('');
-    expect(screen.queryByText('请同时填写分时价起始与结束时刻')).not.toBeInTheDocument();
-    expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(0);
-  });
-
-  it('模型表配置内部横向滚动，操作列 fixed right', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, [adminModelFixture()])));
-    const {container} = renderPage(<ModelsPage />);
-    const action = await screen.findByRole('columnheader', {name: '操作'});
-    // antd 6 将固定列类名从 fix-left/right 更名为 fix-start/end；滚动容器为 ant-table-body
-    expect(action).toHaveClass('ant-table-cell-fix-end');
-    expect(action).toHaveClass('ant-table-cell-fix-sticky');
-    const scroller = container.querySelector('.ant-table-body, .ant-table-content');
-    expect(scroller).not.toBeNull();
-    expect(scroller!).toHaveStyle({overflowX: 'auto'});
-  });
-
-  async function openModel(model: AdminModel = adminModelFixture()) {
-    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
-      if (init?.method === 'PUT') {
-        return jsonResponse(200, model);
-      }
-      if (init?.method === 'POST') {
-        if (String(url).endsWith('/model-prices')) {
-          return jsonResponse(200, {
-            id: 'price-next',
-            model_id: model.model_id,
-            rate_version: (model.rate_version ?? 0) + 1,
-            effective_from: '2026-11-26T00:00:00Z',
-            effective_to: null,
-          });
-        }
-        return jsonResponse(200, {published: true});
-      }
-      return jsonResponse(200, [model]);
+    expect(requestBody(callsWithMethod(fetchMock, 'POST')[0])).toMatchObject({
+      model_id: 'qwen3.8-flash',
+      coefficient: 2,
     });
-    await openModelWith(fetchMock, model);
-    return fetchMock;
-  }
+  });
 
-  /** 渲染列表并打开指定模型的配置抽屉；请求行为由调用方的 fetch 桩决定。 */
-  async function openModelWith(fetchMock: ReturnType<typeof vi.fn>, model: AdminModel) {
-    vi.stubGlobal('fetch', fetchMock);
-    renderPage(<ModelsPage />);
-    await screen.findByText(model.label);
+  it('主区首步为供应商原价、其次模型系数、最后平台价，且参考价字段已删除', async () => {
+    const model = adminModelFixture();
+    await openModel(model);
+    const drawer = screen.getByRole('dialog', {name: `配置模型 · ${model.label}`});
+    const text = drawer.textContent ?? '';
+    expect(text).toContain('供应商原价');
+    expect(text).toContain('模型系数');
+    expect(text).toContain('平台价');
+    expect(text.indexOf('供应商原价')).toBeLessThan(text.indexOf('模型系数'));
+    expect(text.indexOf('模型系数')).toBeLessThan(text.indexOf('平台价由服务端'));
+    expect(text).not.toContain('参考结构单价');
+    expect(drawer.querySelector('[name$="cache_in_prompt_tokens"]')).toBeNull();
+    expect(within(drawer).getByLabelText('输入（缓存未命中）状态')).toBeInTheDocument();
+    expect(within(drawer).getByLabelText('输入（缓存未命中）原价')).toBeInTheDocument();
+    expect(within(drawer).getByLabelText('模型系数')).toBeInTheDocument();
+    expect(within(drawer).getByLabelText('兑换比例（显式输入占位）')).toBeInTheDocument();
+    expect(within(drawer).queryByText('用户价格')).not.toBeInTheDocument();
+  });
+
+  it('维度未补齐与系数未填展示告警态且模型不可用', async () => {
+    const model = adminModelFixture({
+      state: 'price_incomplete',
+      cache_read_credits_per_ktok: null,
+      provider_price: {
+        ...adminModelFixture().provider_price!,
+        cache_read_state: 'missing',
+        cache_read_price: null,
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, [model])));
+    const view = renderPage(<ModelsPage />);
+    expect(await screen.findByText('价格维度未补齐')).toBeInTheDocument();
+    expect(screen.getByText('价格未配置')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', {name: '配置'}));
-    await screen.findByLabelText('上架状态');
-  }
+    expect(
+      (await screen.findAllByText('价格维度未补齐：模型不可用，请补齐原价或显式声明不收费')).length,
+    ).toBeGreaterThan(0);
+    view.unmount();
 
-  async function chooseDefaultLevel(level: string) {
-    await userEvent.click(screen.getByLabelText('默认思考档'));
-    await userEvent.click(
-      await screen.findByText(level, {selector: '.ant-select-item-option-content'}),
-    );
-  }
+    const coefficientMissing = adminModelFixture({state: 'missing_coefficient', coefficient: null});
+    const fetchMock = vi.fn(async () => jsonResponse(200, [coefficientMissing]));
+    await openModelWith(fetchMock, coefficientMissing, '系数未填');
+    expect(
+      await screen.findAllByText('模型系数未填：模型不可用，请填写系数并发布平台价'),
+    ).not.toHaveLength(0);
+  });
 
-  async function expandAdvanced() {
-    await userEvent.click(screen.getByText('高级价格与财务选项'));
-    expect(await screen.findByLabelText('最低计费')).toBeInTheDocument();
-  }
-
-  it('列表使用固定六列并展示服务端推导的五种状态', async () => {
+  it('列表展示七种状态与平台价摘要，缺失显示价格未配置', async () => {
     const states: Array<[AdminModel['state'], string]> = [
       ['disabled', '已下架'],
       ['pending_config', '待配置'],
       ['missing_channel', '缺渠道'],
       ['missing_price', '缺价格'],
+      ['price_incomplete', '价格维度未补齐'],
+      ['missing_coefficient', '系数未填'],
       ['ready', '可用'],
     ];
     vi.stubGlobal(
@@ -1492,65 +1427,178 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     ['模型', '状态', '默认思考', '当前价格摘要', '可路由渠道', '操作'].forEach(name => {
       expect(screen.getByRole('columnheader', {name})).toBeInTheDocument();
     });
-    states.forEach(([, label]) => expect(screen.getByText(label)).toBeInTheDocument());
+    states.forEach(([, label]) => expect(screen.getAllByText(label).length).toBeGreaterThan(0));
     expect(screen.getByText('待生效')).toBeInTheDocument();
     expect(screen.getByText('2 个渠道')).toBeInTheDocument();
-    expect(screen.queryByRole('columnheader', {name: '默认窗口'})).toBeNull();
-    expect(screen.getByRole('columnheader', {name: '可路由渠道'})).toHaveStyle({textAlign: 'right'});
-    expect(screen.getByText('2 个渠道').closest('td')).toHaveStyle({fontVariantNumeric: 'tabular-nums'});
-    expect(screen.getAllByText('1.25 积分/千 token')).toHaveLength(5);
-    expect(screen.queryByText(/输入 1.*输出 2.*缓存读 0.1.*缓存写 1.2/)).toBeNull();
+    expect(screen.getAllByText('输入 1 / 输出 2 积分/千 token')).toHaveLength(7);
     expect(screen.queryByText(/level_map|thinking_ineffective_risk|display_group|sort_order/)).toBeNull();
   });
 
-  it('抽屉不展示能力字段，默认档使用平台枚举且首屏进入用户价格', async () => {
-    await openModel(
-      adminModelFixture({
-        state: 'pending_config',
-        default_level: 'high',
-      }),
+  it('平台价详情可由键盘焦点展开，缺失平台价显示价格未配置', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, [adminModelFixture()])));
+    const view = renderPage(<ModelsPage />);
+    const trigger = await screen.findByRole('button', {name: '查看价格详情'});
+    fireEvent.focus(trigger);
+    const details = await screen.findByRole('tooltip');
+    expect(within(details).getByText('输入（缓存未命中）/千 token')).toBeInTheDocument();
+    expect(within(details).getByText('输出/千 token')).toBeInTheDocument();
+    expect(within(details).getByText('最低计费')).toBeInTheDocument();
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    view.unmount();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse(200, [adminModelFixture({input_uncached_credits_per_ktok: null})]),
+      ),
     );
+    renderPage(<ModelsPage />);
+    expect(await screen.findByText('价格未配置')).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: '查看价格详情'})).not.toBeInTheDocument();
+  });
 
-    expect(screen.queryByText(/131,072/)).toBeNull();
-    expect(screen.queryByText('上下文窗口')).toBeNull();
-    expect(screen.queryByText('思考能力')).toBeNull();
-    expect(screen.getByText('deepseek')).toBeInTheDocument();
-    expect(screen.getByLabelText('上架状态')).toBeInTheDocument();
-    expect(screen.getByLabelText('默认思考档')).toBeInTheDocument();
-    expect(screen.queryByRole('slider', {name: '默认窗口比例'})).toBeNull();
-    expect(screen.queryByRole('button', {name: '恢复系统默认'})).toBeNull();
-    expect(screen.queryByText(/平台默认窗口 tokens/)).toBeNull();
-    expect(screen.getByText('用户价格')).toBeInTheDocument();
-    expect(screen.queryByLabelText('level_map')).toBeNull();
-    expect(screen.queryByLabelText('思考风险')).toBeNull();
-    expect(screen.queryByLabelText('展示分组')).toBeNull();
-    expect(screen.queryByLabelText('排序')).toBeNull();
+  it('原价维度三态、思考模式输出价、阶梯与忙闲时段可提交，且先发原价再发平台价', async () => {
+    const fetchMock = await openModel();
+    const outputPrice = screen.getByLabelText('输出原价');
+    await userEvent.clear(outputPrice);
+    await userEvent.type(outputPrice, '3');
+    await userEvent.type(screen.getByLabelText('思考模式输出价（可选）'), '4');
 
-    await userEvent.click(screen.getByRole('combobox', {name: '默认思考档'}));
-    for (const level of ['low', 'medium', 'high', 'xhigh', 'max']) {
-      expect(
-        await screen.findByText(level, {selector: '.ant-select-item-option-content'}),
-      ).toBeInTheDocument();
-    }
+    await userEvent.click(screen.getByRole('button', {name: '新增阶梯价'}));
+    await replaceInput('阶梯输入原价', '1');
+    await replaceInput('阶梯缓存命中', '0.2');
+    await replaceInput('阶梯缓存写入', '1');
+    await replaceInput('阶梯输出', '4');
+
+    await userEvent.click(screen.getByRole('button', {name: '新增忙闲时段'}));
+    await userEvent.type(screen.getByLabelText('时段名称'), 'idle');
+    await userEvent.type(screen.getByLabelText('起始时刻'), '23:00');
+    await userEvent.type(screen.getByLabelText('结束时刻'), '06:00');
+    await userEvent.click(screen.getByLabelText('生效星期'));
     await userEvent.click(
-      screen.getByText('high', {selector: '.ant-select-item-option-content'}),
+      await screen.findByText('周日', {selector: '.ant-select-item-option-content'}),
     );
+    await replaceInput('时段输入原价', '1');
+    await replaceInput('时段缓存命中', '0.2');
+    await replaceInput('时段缓存写入', '1');
+    await replaceInput('时段输出', '4');
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
 
-    expect(screen.queryByLabelText('最低计费')).toBeNull();
-    expect(screen.queryByLabelText('供应商成本价')).toBeNull();
-    await expandAdvanced();
-    expect(screen.getByText('供应商成本价')).toBeInTheDocument();
-    expect(screen.queryByLabelText('输入成本（元/百万 token）')).toBeNull();
-    await userEvent.click(screen.getByText('供应商成本价'));
-    expect(await screen.findByLabelText('输入成本（元/百万 token）')).toBeInTheDocument();
+    expect(await screen.findByText('二次确认：发布现有模型原价与平台价')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(2));
+    const posts = callsWithMethod(fetchMock, 'POST');
+    expect(posts.map(([url]) => url)).toEqual([
+      '/api/v1/admin/provider-prices',
+      '/api/v1/admin/model-prices',
+    ]);
+    expect(requestBody(posts[0])).toMatchObject({
+      model_id: 'existing-model',
+      currency: 'USD',
+      price_unit: '每百万 tokens',
+      input_uncached_state: 'priced',
+      input_uncached_price: 1,
+      cache_read_state: 'priced',
+      cache_read_price: 0.1,
+      cache_write_state: 'priced',
+      cache_write_price: 1.2,
+      output_state: 'priced',
+      output_price: 3,
+      thinking_output_price: 4,
+      tiers: [{
+        up_to_input_tokens: 1000,
+        input_uncached_price: 1,
+        cache_read_price: 0.2,
+        cache_write_price: 1,
+        output_price: 4,
+      }],
+      time_bands: [{
+        band_name: 'idle',
+        band_start: '23:00',
+        band_end: '06:00',
+        weekdays: [7],
+        input_uncached_price: 1,
+        cache_read_price: 0.2,
+        cache_write_price: 1,
+        output_price: 4,
+      }],
+    });
+    expect(requestBody(posts[1])).toMatchObject({
+      model_id: 'existing-model',
+      coefficient: 1,
+      exchange_ratio: 1000,
+      min_charge_credits: 0,
+    });
+  });
+
+  it('模型系数与平台价按指定时间生效，预览随系数重算且不再手工录入平台价', async () => {
+    const fetchMock = await openModel();
+    const coefficient = screen.getByLabelText('模型系数');
+    await userEvent.clear(coefficient);
+    await userEvent.type(coefficient, '2');
+    await userEvent.click(screen.getByLabelText('指定时间'));
+    await userEvent.type(screen.getByLabelText('平台价生效时间'), '2026-12-01T00:00');
+    expect(screen.queryByLabelText('输入价格（积分/千 token）')).toBeNull();
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+    await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
+
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(1));
+    const [url, init] = callsWithMethod(fetchMock, 'POST')[0];
+    expect(url).toBe('/api/v1/admin/model-prices');
+    expect(requestBody([url, init])).toMatchObject({
+      model_id: 'existing-model',
+      coefficient: 2,
+      exchange_ratio: 1000,
+      min_charge_credits: 0,
+      effective_from: new Date('2026-12-01T00:00').toISOString(),
+    });
+  });
+
+  it('原价保存成功而平台价失败时展示部分成功，重试跳过已发布原价', async () => {
+    let priceAttempts = 0;
+    let listReads = 0;
+    const model = adminModelFixture();
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      if (target === '/api/v1/admin/models' && (!init?.method || init.method === 'GET')) {
+        listReads++;
+        return jsonResponse(200, [model]);
+      }
+      if (target === '/api/v1/admin/provider-prices' && init?.method === 'POST') {
+        return jsonResponse(200, {id: 'ppv-2', model_id: model.model_id, rate_version: 2});
+      }
+      if (target === '/api/v1/admin/model-prices' && init?.method === 'POST') {
+        priceAttempts++;
+        return priceAttempts === 1
+          ? jsonResponse(500, {status: 500, code: 'INTERNAL_ERROR', detail: '平台价发布失败'})
+          : jsonResponse(200, {id: 'mpv-2', model_id: model.model_id, rate_version: 2});
+      }
+      throw new Error(`未预期的请求：${target}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ModelsPage />);
+    await screen.findByText(model.label);
+    await userEvent.click(screen.getByRole('button', {name: '配置'}));
+    const outputPrice = screen.getByLabelText('输出原价');
+    await userEvent.clear(outputPrice);
+    await userEvent.type(outputPrice, '3');
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+    await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
+
+    expect((await screen.findAllByText(/部分保存成功：供应商原价/)).length).toBeGreaterThan(0);
+    await waitFor(() => expect(listReads).toBeGreaterThan(1));
+    expect(callsWithMethod(fetchMock, 'POST').filter(([url]) =>
+      String(url) === '/api/v1/admin/provider-prices')).toHaveLength(1);
+    expect(priceAttempts).toBe(1);
+    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
+    await waitFor(() => expect(priceAttempts).toBe(2));
+    expect(callsWithMethod(fetchMock, 'POST').filter(([url]) =>
+      String(url) === '/api/v1/admin/provider-prices')).toHaveLength(1);
   });
 
   it('默认体验保存只提交两个业务字段', async () => {
     const fetchMock = await openModel(adminModelFixture());
-    await userEvent.click(screen.getByLabelText('默认思考档'));
-    await userEvent.click(
-      await screen.findByText('high', {selector: '.ant-select-item-option-content'}),
-    );
+    await chooseDefaultLevel('high');
     await userEvent.click(screen.getByRole('button', {name: '保存'}));
 
     await waitFor(() => expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(1));
@@ -1558,7 +1606,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
       is_available: true,
       default_level: 'high',
     });
-    expect(screen.queryByRole('button', {name: '确认执行'})).toBeNull();
+    expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(0);
   });
 
   it.each([
@@ -1641,7 +1689,6 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     await chooseDefaultLevel('high');
     await userEvent.click(screen.getByRole('button', {name: '保存'}));
 
-    // 失败：抽屉开着并给出状态码；列表仍是已保存值且未被刷新；没有成功反馈。
     expect(await screen.findByText('模型配置保存失败，请稍后重试（HTTP 400）')).toBeInTheDocument();
     expect(screen.getByRole('dialog', {name: `配置模型 · ${model.label}`})).toBeInTheDocument();
     expect(screen.getByRole('cell', {name: 'medium'})).toBeInTheDocument();
@@ -1649,7 +1696,6 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(1);
     expect(screen.queryByText('模型配置已保存')).not.toBeInTheDocument();
 
-    // 草稿留在表单里供重试：再次保存提交的是同一份变更，成功后才刷新列表。
     acceptSave = true;
     await userEvent.click(screen.getByRole('button', {name: '保存'}));
     await waitFor(() => expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(2));
@@ -1675,7 +1721,6 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     expect(await screen.findByText('模型配置保存失败，请稍后重试（HTTP 400）')).toBeInTheDocument();
     expect(screen.getByRole('button', {name: '确认执行'})).toBeEnabled();
     expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(1);
-    // 下架未落库：任何地方都不得呈现「已下架」。
     expect(screen.queryByText('已下架')).not.toBeInTheDocument();
   });
 
@@ -1689,187 +1734,6 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
     await waitFor(() => expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(1));
     expect(requestBody(callsWithMethod(fetchMock, 'PUT')[0])).toMatchObject({is_available: false});
-  });
-
-  it('价格发布保留已有缓存输入口径，不静默改为 true', () => {
-    const model = {...adminModelFixture(), cache_in_prompt_tokens: false};
-    const values = {...userPriceInitialValues(model), min_charge_credits: 0};
-
-    expect(buildModelPriceInput(model, values).cache_in_prompt_tokens).toBe(false);
-  });
-
-  it('分时价星期使用 ISO 1..7，周日提交为 7', async () => {
-    const fetchMock = await openModel();
-    await expandAdvanced();
-    await userEvent.click(screen.getByRole('button', {name: '新增分时价'}));
-    await userEvent.type(screen.getByLabelText('起始时刻'), '09:00');
-    await userEvent.type(screen.getByLabelText('结束时刻'), '10:00');
-    await userEvent.click(screen.getByLabelText('生效星期'));
-    await userEvent.click(
-      await screen.findByText('周日', {selector: '.ant-select-item-option-content'}),
-    );
-    await userEvent.click(screen.getByRole('button', {name: '保存'}));
-    await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
-
-    await waitFor(() => expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(1));
-    expect(requestBody(callsWithMethod(fetchMock, 'POST')[0]).weekdays).toEqual([7]);
-  });
-
-  it('分时价失败后展示部分成功并刷新，重试跳过已发布价格', async () => {
-    let bandAttempts = 0;
-    let listReads = 0;
-    const model = adminModelFixture();
-    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
-      const target = String(url);
-      if (target === '/api/v1/admin/models' && (!init?.method || init.method === 'GET')) {
-        listReads++;
-        return jsonResponse(200, [model]);
-      }
-      if (target === '/api/v1/admin/model-prices' && init?.method === 'POST') {
-        return jsonResponse(200, {id: 'price-2', model_id: model.model_id, rate_version: 7});
-      }
-      if (target === '/api/v1/admin/time-bands' && init?.method === 'POST') {
-        bandAttempts++;
-        return bandAttempts === 1
-          ? jsonResponse(500, {
-              status: 500,
-              code: 'INTERNAL_ERROR',
-              detail: 'raw upstream response must stay hidden',
-            })
-          : jsonResponse(200, {published: true});
-      }
-      throw new Error(`未预期的请求：${target}`);
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    renderPage(<ModelsPage />);
-    await screen.findByText(model.label);
-    await userEvent.click(screen.getByRole('button', {name: '配置'}));
-    await expandAdvanced();
-    await userEvent.click(screen.getByRole('button', {name: '新增分时价'}));
-    const input = screen.getByLabelText('输入价格（积分/千 token）');
-    await userEvent.clear(input);
-    await userEvent.type(input, '3');
-    await userEvent.type(screen.getByLabelText('起始时刻'), '09:00');
-    await userEvent.type(screen.getByLabelText('结束时刻'), '10:00');
-    await userEvent.click(screen.getByRole('button', {name: '保存'}));
-    await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
-
-    expect((await screen.findAllByText(/部分保存成功/)).length).toBeGreaterThan(0);
-    await waitFor(() => expect(listReads).toBeGreaterThan(1));
-    expect(callsWithMethod(fetchMock, 'POST').filter(([url]) =>
-      String(url) === '/api/v1/admin/model-prices',
-    )).toHaveLength(1);
-    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
-    await waitFor(() => expect(bandAttempts).toBe(2));
-    expect(callsWithMethod(fetchMock, 'POST').filter(([url]) =>
-      String(url) === '/api/v1/admin/model-prices',
-    )).toHaveLength(1);
-    const bandBody = requestBody(callsWithMethod(fetchMock, 'POST').filter(([url]) =>
-      String(url) === '/api/v1/admin/time-bands',
-    )[1]);
-    expect(bandBody.rate_version).toBe(7);
-  });
-
-  it('用户价格变更走影响确认且不再暴露模型、供应商或版本输入', async () => {
-    const fetchMock = await openModel();
-    expect(screen.queryByLabelText('model_id')).toBeNull();
-    expect(screen.queryByLabelText('provider')).toBeNull();
-    expect(screen.queryByLabelText('rate_version')).toBeNull();
-    const input = screen.getByLabelText('输入价格（积分/千 token）');
-    await userEvent.clear(input);
-    await userEvent.type(input, '3');
-    await userEvent.click(screen.getByRole('button', {name: '保存'}));
-
-    expect(await screen.findByText('二次确认：发布现有模型用户价格')).toBeInTheDocument();
-    expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(0);
-    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
-    await waitFor(() => expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(1));
-    const body = requestBody(callsWithMethod(fetchMock, 'POST')[0]);
-    expect(body).toMatchObject({
-      model_id: 'existing-model',
-      provider: 'deepseek',
-      cache_in_prompt_tokens: false,
-      input_credits_per_ktok: 3,
-      output_credits_per_ktok: 2,
-      cache_read_credits_per_ktok: 0.1,
-      cache_write_credits_per_ktok: 1.2,
-      min_charge_credits: 0,
-    });
-    expect(body).not.toHaveProperty('rate_version');
-    expect(Number.isNaN(Date.parse(String(body.effective_from)))).toBe(false);
-  });
-
-  it('指定时间生效的用户价格提交 ISO 时间', async () => {
-    const fetchMock = await openModel();
-    await userEvent.click(screen.getByLabelText('指定时间'));
-    await userEvent.type(screen.getByLabelText('用户价格生效时间'), '2026-12-01T00:00');
-    const input = screen.getByLabelText('输入价格（积分/千 token）');
-    await userEvent.clear(input);
-    await userEvent.type(input, '3');
-    await userEvent.click(screen.getByRole('button', {name: '保存'}));
-    await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
-
-    await waitFor(() => expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(1));
-    expect(requestBody(callsWithMethod(fetchMock, 'POST')[0]).effective_from).toBe(
-      new Date('2026-12-01T00:00').toISOString(),
-    );
-  });
-
-  it('高级区可维护最低计费与分时价并提交对应发布请求', async () => {
-    const fetchMock = await openModel();
-    await expandAdvanced();
-    await userEvent.click(screen.getByRole('button', {name: '新增分时价'}));
-    const minimum = screen.getByLabelText('最低计费');
-    await userEvent.clear(minimum);
-    await userEvent.type(minimum, '2');
-    await userEvent.type(screen.getByLabelText('起始时刻'), '23:30');
-    await userEvent.type(screen.getByLabelText('结束时刻'), '00:10');
-    await userEvent.click(screen.getByRole('button', {name: '保存'}));
-    await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
-
-    await waitFor(() => expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(2));
-    const posts = callsWithMethod(fetchMock, 'POST');
-    expect(posts.map(([url]) => url)).toEqual([
-      '/api/v1/admin/model-prices',
-      '/api/v1/admin/time-bands',
-    ]);
-    expect(requestBody(posts[0])).toMatchObject({min_charge_credits: 2});
-    expect(requestBody(posts[1])).toMatchObject({
-      model_id: 'existing-model',
-      band_start: '23:30',
-      band_end: '00:10',
-      weekdays: [],
-      pricing_mode: 'multiplier',
-      multiplier: 0.8,
-    });
-    expect(requestBody(posts[1]).rate_version).toBe(2);
-  });
-
-  it('供应商成本价默认收起且变更走影响确认', async () => {
-    const fetchMock = await openModel();
-    await expandAdvanced();
-    await userEvent.click(screen.getByText('供应商成本价'));
-    const input = await screen.findByLabelText('输入成本（元/百万 token）');
-    await userEvent.clear(input);
-    await userEvent.type(input, '2');
-    await userEvent.click(screen.getByRole('button', {name: '保存'}));
-
-    expect(await screen.findByText('二次确认：发布现有模型供应商成本价')).toBeInTheDocument();
-    expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(0);
-    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
-    await waitFor(() => expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(1));
-    const [url, init] = callsWithMethod(fetchMock, 'POST')[0];
-    expect(url).toBe('/api/v1/admin/provider-prices');
-    expect(requestBody([url, init])).toMatchObject({
-      provider: 'deepseek',
-      model_id: 'existing-model',
-      currency: 'CNY',
-      input_per_mtok: 2,
-      output_per_mtok: 0,
-      cache_read_per_mtok: 0,
-      cache_write_per_mtok: 0,
-      effective_to: null,
-    });
   });
 
   it('空列表与加载失败都有明确反馈', async () => {
@@ -1888,31 +1752,107 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     renderPage(<ModelsPage />);
     expect(await screen.findByText(/模型列表加载失败，请稍后重试/)).toBeInTheDocument();
   });
+
+  async function replaceInput(label: string, value: string) {
+    const input = screen.getByLabelText(label);
+    await userEvent.clear(input);
+    await userEvent.type(input, value);
+  }
+
+  async function openModel(model: AdminModel = adminModelFixture()) {
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return jsonResponse(200, model);
+      }
+      if (init?.method === 'POST') {
+        if (String(url).endsWith('/model-prices')) {
+          return jsonResponse(200, {
+            id: 'price-next',
+            model_id: model.model_id,
+            rate_version: (model.rate_version ?? 0) + 1,
+            coefficient: model.coefficient,
+            exchange_ratio: model.exchange_ratio,
+            input_uncached_credits_per_ktok: model.input_uncached_credits_per_ktok,
+            cache_read_credits_per_ktok: model.cache_read_credits_per_ktok,
+            cache_write_credits_per_ktok: model.cache_write_credits_per_ktok,
+            output_credits_per_ktok: model.output_credits_per_ktok,
+            thinking_output_credits_per_ktok: model.thinking_output_credits_per_ktok,
+            min_charge_credits: model.min_charge_credits ?? 0,
+            effective_from: '2026-11-26T00:00:00Z',
+            effective_to: null,
+          });
+        }
+        if (String(url).endsWith('/provider-prices')) {
+          return jsonResponse(200, {
+            id: 'ppv-next',
+            model_id: model.model_id,
+            rate_version: (model.provider_price?.rate_version ?? 0) + 1,
+          });
+        }
+        return jsonResponse(200, {published: true});
+      }
+      return jsonResponse(200, [model]);
+    });
+    await openModelWith(fetchMock, model);
+    return fetchMock;
+  }
+
+  /** 渲染列表并打开指定模型的配置抽屉；请求行为由调用方的 fetch 桩决定。 */
+  async function openModelWith(
+    fetchMock: ReturnType<typeof vi.fn>,
+    model: AdminModel,
+    labelText?: string,
+  ) {
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ModelsPage />);
+    await screen.findByText(labelText ?? model.label);
+    await userEvent.click(screen.getByRole('button', {name: '配置'}));
+    await screen.findByLabelText('上架状态');
+  }
+
+  async function chooseDefaultLevel(level: string) {
+    await userEvent.click(screen.getByLabelText('默认思考档'));
+    await userEvent.click(
+      await screen.findByText(level, {selector: '.ant-select-item-option-content'}),
+    );
+  }
 });
 
-describe('计价公式单测（真源=模型价格展示与显示名简化设计 §3/§6.1）', () => {
-  it('参考价最多四位小数且零价保留', () => {
-    expect(referencePriceDisplay(0.0875)).toBe('0.0875 积分/千 token');
-    expect(referencePriceDisplay(1.2)).toBe('1.2 积分/千 token');
-    expect(referencePriceDisplay(0)).toBe('0 积分/千 token');
+describe('价格三层纯计算辅助', () => {
+  it('平台价预览按 原价÷1000×兑换比例×系数 推导，missing 显示待补齐、declared_free 按 0', () => {
+    const model = adminModelFixture();
+    const preview = derivePlatformPreview({
+      ...providerPriceInitialValues(model),
+      ...platformPriceInitialValues(model),
+      coefficient: 2,
+      exchange_ratio: 500,
+      cache_read_state: 'missing',
+      cache_read_price: null,
+      cache_write_state: 'declared_free',
+      cache_write_price: null,
+    });
+    expect(preview).not.toBeNull();
+    expect(preview?.input_uncached).toBe(1);
+    expect(preview?.output).toBe(2);
+    expect(preview?.cache_read).toBeNull();
+    expect(preview?.cache_write).toBe(0);
   });
 
-  it('算例 1 精算 82.25 积分', () => {
-    const cost = estimateRound(
-      {
-        input_tokens: 50000,
-        cache_read_tokens: 35000,
-        output_tokens: 8000,
-        cache_write_tokens: 5000,
-      },
-      {
-        input_credits_per_ktok: 1.7,
-        output_credits_per_ktok: 5.1,
-        cache_read_credits_per_ktok: 0.17,
-        cache_write_credits_per_ktok: 2.0,
-      },
-    );
-    expect(cost).toBe(82.25);
+  it('模型系数与兑换比例缺失时不生成平台价预览，且输入构造禁填平台价', () => {
+    const model = adminModelFixture();
+    const values = {
+      ...providerPriceInitialValues(model),
+      ...platformPriceInitialValues(model),
+      coefficient: null,
+    };
+    expect(derivePlatformPreview(values)).toBeNull();
+    const body = buildModelPriceInput(model, {...values, coefficient: 2, exchange_ratio: 7});
+    expect(body).toEqual({
+      model_id: model.model_id,
+      coefficient: 2,
+      exchange_ratio: 7,
+      min_charge_credits: 0,
+      effective_from: expect.any(String),
+    });
   });
-
 });

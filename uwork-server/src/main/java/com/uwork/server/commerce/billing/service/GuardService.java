@@ -221,23 +221,9 @@ public class GuardService {
         return sum == null ? BigDecimal.ZERO : sum;
     }
 
-    /** 主模型最低费（T05：完整价格集结构 models.<主模型>.min_charge；旧平铺结构兼容读）。 */
+    /** 主模型最低费（新格式完整价格集首模型；旧格式快照按运行时拒绝处理）。 */
     private BigDecimal minChargeOf(SettleBatchDO batch) {
-        try {
-            tools.jackson.databind.JsonNode node =
-                    new tools.jackson.databind.ObjectMapper().readTree(batch.pricingSnapshot());
-            tools.jackson.databind.JsonNode models = node.path("models");
-            if (models.isObject() && !models.isEmpty()) {
-                String mainModel = node.path("model_id").isTextual()
-                        ? node.path("model_id").asString()
-                        : models.propertyNames().iterator().next();
-                return new BigDecimal(
-                        models.path(mainModel).path("min_charge_credits").asText("0"));
-            }
-            return new BigDecimal(node.path("min_charge_credits").asText("0"));
-        } catch (Exception e) {
-            return BigDecimal.ZERO;
-        }
+        return PricingSnapshot.fromJson(batch.pricingSnapshot()).first().minChargeCredits();
     }
 
     /** 耗尽/资格裁决→网关拒绝码（§5.5.2-5；准入与观测共用）。 */

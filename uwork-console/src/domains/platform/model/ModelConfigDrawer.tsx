@@ -2,7 +2,6 @@ import {
   Alert,
   App,
   Button,
-  Collapse,
   Descriptions,
   Flex,
   Form,
@@ -16,13 +15,11 @@ import {useEffect, useRef, useState} from 'react';
 import {
   publishModelPrice,
   publishProviderPrice,
-  publishTimeBand,
   updateModelDefaults,
   type AdminModel,
   type ModelDefaultsRequest,
   type ModelPricePublishInput,
   type ProviderPricePublishInput,
-  type TimeBandPublishInput,
 } from '@/api/model';
 import {ApiRequestError, formatApiError} from '@/api/http';
 import ConfirmChange, {type DiffRow} from '@/components/ConfirmChange';
@@ -31,23 +28,18 @@ import ModelIcon from '@/components/ModelIcon';
 import {FormGrid} from '@/components/FormGrid';
 import StatusTag from '@/components/StatusTag';
 import ModelPriceForm, {
-  ModelAdvancedPriceForm,
-  advancedPriceInitialValues,
+  PlatformPriceForm,
   buildModelPriceInput,
-  buildTimeBandInput,
-  hasMinimumChargeChange,
-  hasTimeBandDraft,
-  hasUserPriceChanges,
-  userPriceInitialValues,
-  type AdvancedPriceValues,
-  type UserPriceValues,
+  buildProviderPriceInput,
+  hasPlatformPriceChanges,
+  hasProviderPriceChanges,
+  platformPriceInitialValues,
+  providerPriceInitialValues,
+  validatePlatformPriceValues,
+  validateProviderPriceValues,
+  type PlatformPriceValues,
+  type ProviderPriceValues,
 } from './ModelPriceForm';
-import ProviderCostForm, {
-  buildProviderCostInput,
-  hasProviderCostChanges,
-  providerCostInitialValues,
-  type ProviderCostValues,
-} from './ProviderCostForm';
 
 export interface ModelConfigDrawerProps {
   open: boolean;
@@ -57,28 +49,26 @@ export interface ModelConfigDrawerProps {
   onRefresh?: () => void;
 }
 
-interface DrawerValues extends UserPriceValues, AdvancedPriceValues, ProviderCostValues {
+interface DrawerValues extends ProviderPriceValues, PlatformPriceValues {
   is_available: boolean;
   default_level: string | null;
   display_name: string;
 }
 
-type SaveStep = 'defaults' | 'price' | 'timeBand' | 'providerCost';
+type SaveStep = 'defaults' | 'providerPrice' | 'price';
 
 const SAVE_STEP_LABELS: Record<SaveStep, string> = {
   defaults: '默认体验',
-  price: '用户价格',
-  timeBand: '分时价',
-  providerCost: '供应商成本价',
+  providerPrice: '供应商原价',
+  price: '平台价',
 };
 
 interface PendingChange {
   title: string;
   defaultsChanged: boolean;
   defaults: ModelDefaultsRequest;
+  providerPrice: ProviderPricePublishInput | null;
   price: ModelPricePublishInput | null;
-  timeBand: TimeBandPublishInput | null;
-  providerCost: ProviderPricePublishInput | null;
   diffRows: DiffRow[];
   impact: string[];
 }
@@ -88,6 +78,8 @@ const STATE_LABELS: Record<AdminModel['state'], string> = {
   pending_config: '待配置',
   missing_channel: '缺渠道',
   missing_price: '缺价格',
+  price_incomplete: '价格维度未补齐',
+  missing_coefficient: '系数未填',
   ready: '可用',
 };
 
@@ -111,7 +103,6 @@ export default function ModelConfigDrawer({
   const [error, setError] = useState<string | null>(null);
   const [partialSuccess, setPartialSuccess] = useState<string[]>([]);
   const completedSteps = useRef(new Set<SaveStep>());
-  const publishedRateVersion = useRef<number | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -121,7 +112,6 @@ export default function ModelConfigDrawer({
     setError(null);
     setPartialSuccess([]);
     completedSteps.current.clear();
-    publishedRateVersion.current = null;
   }, [model?.model_id, open]);
 
   if (!model) {
@@ -137,10 +127,6 @@ export default function ModelConfigDrawer({
 
   const submit = async (rawValues: Partial<DrawerValues>) => {
     const values = {...initialValues(model), ...rawValues} as DrawerValues;
-    if (Boolean(values.band_start) !== Boolean(values.band_end)) {
-      form.setFields([{name: 'band_end', errors: ['请同时填写分时价起始与结束时刻']}]);
-      return;
-    }
     // 默认体验提交上架、默认思考档与可选显示名覆盖；空显示名由服务端恢复自动命名。
     const nextDisplay = values.display_name.trim();
     const displayChanged = nextDisplay !== (model.display_name ?? '');
@@ -155,20 +141,35 @@ export default function ModelConfigDrawer({
       defaults.is_available !== model.is_available ||
       defaults.default_level !== storedDefault ||
       displayChanged;
-    const userPriceChanged = hasUserPriceChanges(model, values);
-    const minimumChanged = hasMinimumChargeChange(model, values);
-    const price = userPriceChanged || minimumChanged ? buildModelPriceInput(model, values) : null;
-    const timeBand = buildTimeBandInput(model, values);
-    const providerCost = hasProviderCostChanges(model, values)
-      ? buildProviderCostInput(model, values)
-      : null;
-    if (!defaultsChanged && !price && !timeBand && !providerCost) {
+    const providerChanged = hasProviderPriceChanges(model, values);
+    const platformChanged = hasPlatformPriceChanges(model, values);
+    if (!defaultsChanged && !providerChanged && !platformChanged) {
       message.info('模型配置未变更');
       return;
     }
-    const change = buildChange(model, values, defaultsChanged, defaults, price, timeBand, providerCost);
+    let providerPrice: ProviderPricePublishInput | null = null;
+    let price: ModelPricePublishInput | null = null;
+    if (providerChanged) {
+      const invalidProvider = validateProviderPriceValues(values);
+      if (invalidProvider) {
+        setError(invalidProvider);
+        message.error(invalidProvider);
+        return;
+      }
+    }
+    if (providerChanged || platformChanged) {
+      const invalidPlatform = validatePlatformPriceValues(values);
+      if (invalidPlatform) {
+        setError(invalidPlatform);
+        message.error(invalidPlatform);
+        return;
+      }
+      providerPrice = providerChanged ? buildProviderPriceInput(model, values) : null;
+      price = buildModelPriceInput(model, values);
+    }
+    setError(null);
+    const change = buildChange(model, values, defaultsChanged, defaults, providerPrice, price);
     completedSteps.current.clear();
-    publishedRateVersion.current = null;
     setPartialSuccess([]);
     if (change.impact.length > 0) {
       setPending(change);
@@ -196,23 +197,11 @@ export default function ModelConfigDrawer({
       if (change.defaultsChanged) {
         await runStep('defaults', () => updateModelDefaults(model.model_id, change.defaults));
       }
+      if (change.providerPrice) {
+        await runStep('providerPrice', () => publishProviderPrice(change.providerPrice!));
+      }
       if (change.price) {
-        const published = await runStep('price', () => publishModelPrice(change.price!));
-        if (published) {
-          publishedRateVersion.current = published.rate_version;
-        }
-      }
-      if (change.timeBand) {
-        const rateVersion = publishedRateVersion.current ?? change.timeBand.rate_version;
-        await runStep('timeBand', () =>
-          publishTimeBand({
-            ...change.timeBand!,
-            ...(rateVersion == null ? {} : {rate_version: rateVersion}),
-          }),
-        );
-      }
-      if (change.providerCost) {
-        await runStep('providerCost', () => publishProviderPrice(change.providerCost!));
+        await runStep('price', () => publishModelPrice(change.price!));
       }
       message.success('模型配置已保存');
       setPartialSuccess([]);
@@ -253,7 +242,7 @@ export default function ModelConfigDrawer({
             <span>{`配置模型 · ${model.label}`}</span>
           </Flex>
         )}
-        width={720}
+        width={880}
         onClose={close}
         footer={
           <Space>
@@ -343,25 +332,16 @@ export default function ModelConfigDrawer({
             </Flex>
             <Flex vertical gap={16}>
               <Typography.Title level={5} style={{marginBottom: 0}}>
-                用户价格
+                供应商原价
               </Typography.Title>
               <ModelPriceForm model={model} />
             </Flex>
-            <Collapse
-              size="small"
-              items={[
-                {
-                  key: 'advanced',
-                  label: '高级价格与财务选项',
-                  children: (
-                    <Flex vertical gap={24}>
-                      <ModelAdvancedPriceForm model={model} />
-                      <ProviderCostForm model={model} />
-                    </Flex>
-                  ),
-                },
-              ]}
-            />
+            <Flex vertical gap={16}>
+              <Typography.Title level={5} style={{marginBottom: 0}}>
+                模型系数
+              </Typography.Title>
+              <PlatformPriceForm model={model} />
+            </Flex>
           </Flex>
         </Form>
       </DetailDrawer>
@@ -400,10 +380,15 @@ function initialValues(model: AdminModel): DrawerValues {
     is_available: model.is_available,
     default_level: model.default_level_override ?? null,
     display_name: model.display_name ?? '',
-    ...userPriceInitialValues(model),
-    ...advancedPriceInitialValues(model),
-    ...providerCostInitialValues(model),
+    ...providerPriceInitialValues(model),
+    ...platformPriceInitialValues(model),
   };
+}
+
+function stateSummary(state: string, price: number | null): string {
+  if (state === 'priced') return `有价 ${price ?? '—'}`;
+  if (state === 'declared_free') return '运营声明不收费（按 0 计）';
+  return '未提供待补齐';
 }
 
 function buildChange(
@@ -411,9 +396,8 @@ function buildChange(
   values: DrawerValues,
   defaultsChanged: boolean,
   defaults: ModelDefaultsRequest,
+  providerPrice: ProviderPricePublishInput | null,
   price: ModelPricePublishInput | null,
-  timeBand: TimeBandPublishInput | null,
-  providerCost: ProviderPricePublishInput | null,
 ): PendingChange {
   const diffRows: DiffRow[] = [];
   const impact: string[] = [];
@@ -431,45 +415,50 @@ function buildChange(
     diffRows.push({field: '上架状态', before: model.is_available ? '上架' : '下架', after: '下架'});
     impact.push('新调用预检与网关准入将拒绝该模型；已发出的上游请求按现有规则收尾。');
   }
+  if (providerPrice) {
+    title = price ? `发布${model.label}原价与平台价` : `发布${model.label}供应商原价`;
+    diffRows.push({field: '原价币种/单位', after: `${providerPrice.currency} / ${providerPrice.price_unit}`});
+    diffRows.push({
+      field: '输入（缓存未命中）',
+      after: stateSummary(providerPrice.input_uncached_state, providerPrice.input_uncached_price),
+    });
+    diffRows.push({
+      field: '缓存命中',
+      after: stateSummary(providerPrice.cache_read_state, providerPrice.cache_read_price),
+    });
+    diffRows.push({
+      field: '缓存写入',
+      after: stateSummary(providerPrice.cache_write_state, providerPrice.cache_write_price),
+    });
+    diffRows.push({
+      field: '输出',
+      after: stateSummary(providerPrice.output_state, providerPrice.output_price),
+    });
+    if (providerPrice.thinking_output_price !== null) {
+      diffRows.push({field: '思考模式输出价', after: providerPrice.thinking_output_price});
+    }
+    if (providerPrice.tiers.length > 0) {
+      diffRows.push({field: '阶梯原价档位', after: `${providerPrice.tiers.length} 档`});
+    }
+    if (providerPrice.time_bands.length > 0) {
+      diffRows.push({field: '忙闲时段', after: `${providerPrice.time_bands.length} 个时段`});
+    }
+  }
   if (price) {
-    title = `发布${model.label}用户价格`;
-    diffRows.push(
-      {field: '输入/千 token', before: model.input_credits_per_ktok, after: price.input_credits_per_ktok},
-      {field: '输出/千 token', before: model.output_credits_per_ktok, after: price.output_credits_per_ktok},
-      {field: '缓存读/千 token', before: model.cache_read_credits_per_ktok, after: price.cache_read_credits_per_ktok},
-      {field: '缓存写/千 token', before: model.cache_write_credits_per_ktok, after: price.cache_write_credits_per_ktok},
-      {field: '最低计费', before: model.min_charge_credits, after: price.min_charge_credits},
-      {field: '生效时间', after: formatInstant(price.effective_from)},
-    );
-    impact.push('到达生效时间后，新轮次按新价结算；历史账单不追溯。');
+    title = providerPrice ? `发布${model.label}原价与平台价` : `发布${model.label}平台价`;
+    diffRows.push({field: '模型系数', before: model.coefficient, after: price.coefficient});
+    diffRows.push({field: '兑换比例', before: model.exchange_ratio, after: price.exchange_ratio});
+    diffRows.push({field: '最低计费', before: model.min_charge_credits, after: price.min_charge_credits});
+    diffRows.push({field: '生效时间', after: formatInstant(price.effective_from)});
+    const preview = derivePlatformSummary(values);
+    if (preview) {
+      diffRows.push({field: '平台价（输入/输出）', after: preview});
+    }
   }
-  if (timeBand) {
-    title = `发布${model.label}分时价`;
-    diffRows.push({
-      field: '分时时段',
-      after: `${timeBand.band_start}–${timeBand.band_end}`,
-    });
-    diffRows.push({
-      field: '分时计价',
-      after:
-        timeBand.pricing_mode === 'multiplier'
-          ? `折扣系数 ${timeBand.multiplier}×`
-          : '四维绝对价',
-    });
-    impact.push('分时价按调用发生时刻匹配，跨零点时段分别计价。');
+  if (providerPrice || price) {
+    impact.push('新价格仅影响后续调用，历史账单不追溯；原价维度未补齐或系数未填时模型不可用。');
   }
-  if (providerCost) {
-    title = `发布${model.label}供应商成本价`;
-    diffRows.push(
-      {field: '成本供应商', after: providerCost.provider},
-      {field: '输入成本/百万 token', after: providerCost.input_per_mtok},
-      {field: '输出成本/百万 token', after: providerCost.output_per_mtok},
-      {field: '缓存读成本/百万 token', after: providerCost.cache_read_per_mtok},
-      {field: '缓存写成本/百万 token', after: providerCost.cache_write_per_mtok},
-    );
-    impact.push('供应商成本价仅用于内部成本与毛利核算，候选渠道缺生效成本价时不可路由。');
-  }
-  if (defaultsChanged && !price && !timeBand && !providerCost) {
+  if (defaultsChanged && !price && !providerPrice) {
     diffRows.push(
       {field: '默认思考档（覆盖层）', before: model.default_level_override ?? null, after: defaults.default_level},
     );
@@ -477,7 +466,19 @@ function buildChange(
   if (takingDown) {
     title = `下架${model.label}`;
   }
-  return {title, defaultsChanged, defaults, price, timeBand, providerCost, diffRows, impact};
+  return {title, defaultsChanged, defaults, providerPrice, price, diffRows, impact};
+}
+
+function derivePlatformSummary(values: DrawerValues): string | null {
+  const factor = (Number(values.exchange_ratio) || 0) * (Number(values.coefficient) || 0) / 1000;
+  if (factor <= 0) return null;
+  const convert = (state: string, price: number | null) => {
+    if (state === 'missing') return '待补齐';
+    if (state === 'declared_free') return '0';
+    if (price === null || price === undefined) return '待补齐';
+    return String(Number((price * factor).toFixed(6)));
+  };
+  return `${convert(values.input_uncached_state, values.input_uncached_price)} / ${convert(values.output_state, values.output_price)}`;
 }
 
 function formatInstant(value: string): string {

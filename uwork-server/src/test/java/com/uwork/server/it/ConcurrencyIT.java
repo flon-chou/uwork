@@ -176,7 +176,7 @@ class ConcurrencyIT extends ItBase {
      * 调用→轮次→主体，两向持锁等待成环时 InnoDB 检出并回滚一方（可重放不双扣）。 */
     @Test
     void 同轮重复预检与调用结算并发固定锁序无死锁() throws Exception {
-        jdbc.update("DELETE FROM business_model_price");
+        com.uwork.server.it.support.PriceSeed.clear(jdbc);
         GatewayProvision.seedPrice(jdbc, "deepseek-chat", 0.1);
         GatewayProvision.seedReadinessFixture(jdbc, "deepseek-chat");
         GatewayProvision.seedLot(jdbc, "lot00000dl01", "account", accountId, "1000", true);
@@ -218,7 +218,7 @@ class ConcurrencyIT extends ItBase {
      * raw（锁内重读），增量为 0 不重复收最低费。 */
     @Test
     void 并发结算第二笔看到首笔已确认累计不重复收最低费() throws Exception {
-        jdbc.update("DELETE FROM business_model_price");
+        com.uwork.server.it.support.PriceSeed.clear(jdbc);
         GatewayProvision.seedPrice(jdbc, "deepseek-chat", 0.1); // 最低费 0.1（与种子快照一致；红：第二笔重复收 0.1）
         GatewayProvision.seedLot(jdbc, "lot00000dl02", "account", accountId, "1000", true);
         seedBatch("reply-dl-2");
@@ -275,15 +275,11 @@ class ConcurrencyIT extends ItBase {
     /** T07 账务-5：最低费参与集仅含最终确认可收费调用（失败重试/unknown/未调用不提高轮最低费）。 */
     @Test
     void 最低费参与集仅含最终确认可收费调用() {
-        jdbc.update("DELETE FROM business_model_price");
+        com.uwork.server.it.support.PriceSeed.clear(jdbc);
         GatewayProvision.seedPrice(jdbc, "deepseek-chat", 1); // deepseek-chat 最低费 1
         // deepseek-reasoner 最低费 10（不在任何已确认参与集内时不得提高轮最低费）
-        jdbc.update(
-                "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
-                        + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
-                        + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
-                        + " effective_from) VALUES ('prc00000dl04', 'deepseek-reasoner', 'deepseek', 0, 1,"
-                        + " 0.21, 0.84, 0, 0, 10, '2026-01-01 00:00:00')");
+        com.uwork.server.it.support.PriceSeed.seedFullVersion(jdbc, "deepseek-reasoner", 1,
+                "0.21", "0.84", "0", "0", "10");
         GatewayProvision.seedLot(jdbc, "lot00000dl04", "account", accountId, "1000", true);
         seedBatch("reply-dl-5");
         seedCallRecord("cdl0000dl05", "reply-dl-5", "req-dl-5a", 1000L, 1000L); // deepseek-chat raw 6.8
@@ -366,16 +362,13 @@ class ConcurrencyIT extends ItBase {
                         + " session_id, space_id, owner_type, owner_id, rate_version, rules_version,"
                         + " rules_snapshot, pricing_snapshot, opened_at, expires_at, last_activity_at)"
                         + " VALUES (?, ?, 'dev00000c01', 'ses00000c01', ?, 'spc000000020', 'account', ?, 1, 1,"
-                        + " '{}', '{\"model_id\":\"deepseek-chat\",\"rate_version\":1,"
-                        + "\"cache_in_prompt_tokens\":false,\"input_credits_per_ktok\":\"1.7000\","
-                        + "\"output_credits_per_ktok\":\"5.1000\",\"cache_read_credits_per_ktok\":"
-                        + "\"0.1700\",\"cache_write_credits_per_ktok\":\"2.0000\","
-                        + "\"min_charge_credits\":\"0.1000\"}', NOW(6), NOW(6) + INTERVAL 2 HOUR,"
-                        + " NOW(6))",
+                        + " '{}', ?, NOW(6), NOW(6) + INTERVAL 2 HOUR, NOW(6))",
                 replyId,
                 accountId,
                 "sess-" + replyId,
-                accountId);
+                accountId,
+                com.uwork.server.it.support.PriceSeed.modelSnapshotJson("deepseek-chat",
+                        "1.7000", "5.1000", "0.1700", "2.0000", "0.1000", false));
     }
 
     /** measured 调用记录种子（不含批次——同轮多调用用 seedBatch 一次）。 */
@@ -387,17 +380,15 @@ class ConcurrencyIT extends ItBase {
                         + " usage_precision, input_tokens, output_tokens, pricing_snapshot, is_billable)"
                         + " VALUES (?, ?, ?, 'dev00000c01', 'ses00000c01', 'account', ?,"
                         + " 'chn00000c01', 'deepseek-chat', 'deepseek-chat-up', ?, 'digest0000c01', 0, 'ended',"
-                        + " 'measured', ?, ?, '{\"models\":{\"deepseek-chat\":{\"rate_version\":1,"
-                        + "\"cache_in_prompt_tokens\":false,\"input_credits_per_ktok\":\"1.7000\","
-                        + "\"output_credits_per_ktok\":\"5.1000\",\"cache_read_credits_per_ktok\":"
-                        + "\"0.1700\",\"cache_write_credits_per_ktok\":\"2.0000\","
-                        + "\"min_charge_credits\":\"0.1000\",\"bands\":[]}}}', 1)",
+                        + " 'measured', ?, ?, ?, 1)",
                 id,
                 replyId,
                 accountId,
                 accountId,
                 requestId,
                 input,
-                output);
+                output,
+                com.uwork.server.it.support.PriceSeed.modelSnapshotJson("deepseek-chat",
+                        "1.7000", "5.1000", "0.1700", "2.0000", "0.1000", true));
     }
 }

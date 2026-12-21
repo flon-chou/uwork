@@ -14,12 +14,18 @@ import com.uwork.server.modelgateway.channel.dto.ChannelPreflightRequest;
 import com.uwork.server.modelgateway.channel.dto.ChannelPresetView;
 import com.uwork.server.modelgateway.channel.dto.ChannelResponse;
 import com.uwork.server.commerce.pricing.service.PriceAdminService;
-import com.uwork.server.commerce.pricing.service.TimeBandAdminService;
+import com.uwork.server.commerce.pricing.service.ModelPriceAdminService;
+import com.uwork.server.commerce.pricing.service.ProviderPriceAdminService;
 import com.uwork.server.commerce.pricing.dto.BillingItemPublishRequest;
 import com.uwork.server.commerce.pricing.dto.ModelPricePublishRequest;
+import com.uwork.server.commerce.pricing.dto.ProviderPriceInput;
 import com.uwork.server.commerce.pricing.dto.ProviderPricePublishRequest;
-import com.uwork.server.commerce.pricing.dto.TimeBandPublishRequest;
+import com.uwork.server.commerce.pricing.model.ModelPriceVersionDO;
+import com.uwork.server.commerce.pricing.model.PriceDimensionState;
+import com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO;
+import com.uwork.server.common.AuditPort;
 import jakarta.validation.Valid;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -43,7 +49,9 @@ public class AdminChannelController {
     private final ChannelProbeService probeService;
     private final ChannelPreflightService preflightService;
     private final PriceAdminService priceAdmin;
-    private final TimeBandAdminService timeBandAdmin;
+    private final ProviderPriceAdminService providerPriceAdmin;
+    private final ModelPriceAdminService modelPriceAdmin;
+    private final AuditPort audit;
     private final ProviderIconService icons;
     private final tools.jackson.databind.ObjectMapper mapper;
 
@@ -53,7 +61,9 @@ public class AdminChannelController {
             ChannelProbeService probeService,
             ChannelPreflightService preflightService,
             PriceAdminService priceAdmin,
-            TimeBandAdminService timeBandAdmin,
+            ProviderPriceAdminService providerPriceAdmin,
+            ModelPriceAdminService modelPriceAdmin,
+            AuditPort audit,
             ProviderIconService icons,
             tools.jackson.databind.ObjectMapper mapper) {
         this.channelAdmin = channelAdmin;
@@ -61,7 +71,9 @@ public class AdminChannelController {
         this.probeService = probeService;
         this.preflightService = preflightService;
         this.priceAdmin = priceAdmin;
-        this.timeBandAdmin = timeBandAdmin;
+        this.providerPriceAdmin = providerPriceAdmin;
+        this.modelPriceAdmin = modelPriceAdmin;
+        this.audit = audit;
         this.icons = icons;
         this.mapper = mapper;
     }
@@ -119,39 +131,75 @@ public class AdminChannelController {
 
     @PostMapping("/model-prices")
     Map<String, Object> publishModelPrice(@RequestBody ModelPricePublishRequest request) {
-        var row = priceAdmin.publishModelPrice(
+        ModelPriceVersionDO row = modelPriceAdmin.publish(
                 request.model_id(),
-                request.provider(),
-                Boolean.TRUE.equals(request.cache_in_prompt_tokens()),
-                request.input_credits_per_ktok(),
-                request.output_credits_per_ktok(),
-                request.cache_read_credits_per_ktok(),
-                request.cache_write_credits_per_ktok(),
+                request.coefficient(),
+                request.exchange_ratio(),
                 request.min_charge_credits(),
-                request.effective_from(),
-                request.effective_to());
-        return Map.of(
-                "id", row.id(),
-                "model_id", row.modelId(),
-                "rate_version", row.rateVersion(),
-                "effective_from", row.effectiveFrom(),
-                "effective_to", row.effectiveTo() == null ? "" : row.effectiveTo());
+                request.effective_from());
+        audit.write(
+                "admin.price.published",
+                "model_price",
+                row.modelId(),
+                null,
+                Map.of("model_id", row.modelId(), "rate_version", row.rateVersion()));
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("id", row.id());
+        response.put("model_id", row.modelId());
+        response.put("rate_version", row.rateVersion());
+        response.put("coefficient", row.coefficient());
+        response.put("exchange_ratio", row.exchangeRatio());
+        response.put("input_uncached_credits_per_ktok", row.inputUncachedCreditsPerKtok());
+        response.put("cache_read_credits_per_ktok", row.cacheReadCreditsPerKtok());
+        response.put("cache_write_credits_per_ktok", row.cacheWriteCreditsPerKtok());
+        response.put("output_credits_per_ktok", row.outputCreditsPerKtok());
+        response.put("thinking_output_credits_per_ktok", row.thinkingOutputCreditsPerKtok());
+        response.put("min_charge_credits", row.minChargeCredits());
+        response.put("effective_from", row.effectiveFrom());
+        response.put("effective_to", row.effectiveTo());
+        return response;
     }
 
     @PostMapping("/provider-prices")
     Map<String, Object> publishProviderPrice(@RequestBody ProviderPricePublishRequest request) {
-        priceAdmin.publishProviderPrice(
-                request.provider(),
-                request.model_id(),
+        ProviderPriceInput input = new ProviderPriceInput(
                 request.currency(),
-                request.input_per_mtok(),
-                request.output_per_mtok(),
-                request.cache_read_per_mtok(),
-                request.cache_write_per_mtok(),
-                request.source_url(),
-                request.effective_from(),
-                request.effective_to());
-        return Map.of("published", true);
+                request.price_unit(),
+                dimension(request.input_uncached_state(), request.input_uncached_price()),
+                dimension(request.cache_read_state(), request.cache_read_price()),
+                dimension(request.cache_write_state(), request.cache_write_price()),
+                dimension(request.output_state(), request.output_price()),
+                request.thinking_output_price(),
+                request.tiers() == null ? List.of() : request.tiers().stream()
+                        .map(tier -> new ProviderPriceInput.TierInput(
+                                tier.up_to_input_tokens(), tier.input_uncached_price(),
+                                tier.cache_read_price(), tier.cache_write_price(), tier.output_price()))
+                        .toList(),
+                request.time_bands() == null ? List.of() : request.time_bands().stream()
+                        .map(band -> new ProviderPriceInput.TimeBandInput(
+                                band.band_name(), band.band_start(), band.band_end(),
+                                band.weekdays() == null ? List.of() : band.weekdays(),
+                                band.input_uncached_price(), band.cache_read_price(),
+                                band.cache_write_price(), band.output_price()))
+                        .toList());
+        ProviderPriceVersionDO row = providerPriceAdmin.publish(request.model_id(), input);
+        audit.write(
+                "admin.provider-price.published",
+                "provider_price",
+                row.modelId(),
+                null,
+                Map.of("model_id", row.modelId(), "rate_version", row.rateVersion()));
+        return Map.of(
+                "id", row.id(),
+                "model_id", row.modelId(),
+                "rate_version", row.rateVersion());
+    }
+
+    private static ProviderPriceInput.DimensionInput dimension(String state, java.math.BigDecimal price) {
+        if (state == null) {
+            throw new IllegalArgumentException("价格维度状态必填（priced/missing/declared_free）");
+        }
+        return new ProviderPriceInput.DimensionInput(PriceDimensionState.ofCode(state), price);
     }
 
     @PostMapping("/billing-items")
@@ -163,29 +211,6 @@ public class AdminChannelController {
                 request.rate_version(),
                 request.effective_from());
         return Map.of("published", true);
-    }
-
-    @PostMapping("/time-bands")
-    Map<String, Object> publishTimeBand(@RequestBody TimeBandPublishRequest request) {
-        var row = timeBandAdmin.publish(
-                request.model_id(),
-                request.band_start(),
-                request.band_end(),
-                request.weekdays(),
-                request.pricing_mode(),
-                request.multiplier(),
-                request.input_credits_per_ktok(),
-                request.output_credits_per_ktok(),
-                request.cache_read_credits_per_ktok(),
-                request.cache_write_credits_per_ktok(),
-                request.rate_version(),
-                request.effective_from(),
-                request.effective_to());
-        return Map.of(
-                "id", row.id(),
-                "model_id", row.modelId(),
-                "rate_version", row.rateVersion(),
-                "band", row.bandStart() + "-" + row.bandEnd());
     }
 
     private ChannelResponse toResponse(

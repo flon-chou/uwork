@@ -4,13 +4,7 @@ import com.uwork.server.commerce.billing.model.SettleBatchDO;
 import com.uwork.server.commerce.billing.dao.BillingSubjectRepository;
 import com.uwork.server.commerce.billing.dao.MemberQuotaRepository;
 import com.uwork.server.commerce.billing.dao.SettleBatchRepository;
-import com.uwork.server.commerce.pricing.service.CreditMath;
-import com.uwork.server.commerce.pricing.service.BandRules;
-import com.uwork.server.commerce.pricing.dao.PriceRepository;
-import com.uwork.server.commerce.pricing.model.PriceDO;
 import com.uwork.server.commerce.pricing.service.PricingCalculator;
-import com.uwork.server.commerce.pricing.service.TimeBandMatcher;
-import com.uwork.server.commerce.pricing.service.TimeBandMatcher.TimeBandRule;
 import com.uwork.server.commerce.pricing.dto.DimensionPrices;
 import com.uwork.server.commerce.pricing.dto.TokenUsage;
 import com.uwork.server.common.ClockHolder;
@@ -40,7 +34,6 @@ public class CallAccountService {
     private final SettleBatchRepository batches;
     private final BillingSubjectRepository subjects;
     private final MemberQuotaRepository quotas;
-    private final PriceRepository prices;
     private final LedgerService ledger;
     private final TransactionTemplate tx;
     private final JdbcTemplate jdbc;
@@ -51,7 +44,6 @@ public class CallAccountService {
             SettleBatchRepository batches,
             BillingSubjectRepository subjects,
             MemberQuotaRepository quotas,
-            PriceRepository prices,
             LedgerService ledger,
             TransactionTemplate tx,
             JdbcTemplate jdbc,
@@ -60,7 +52,6 @@ public class CallAccountService {
         this.batches = batches;
         this.subjects = subjects;
         this.quotas = quotas;
-        this.prices = prices;
         this.ledger = ledger;
         this.tx = tx;
         this.jdbc = jdbc;
@@ -105,8 +96,9 @@ public class CallAccountService {
         Map<String, Object> record = jdbc.queryForMap(
                 "SELECT reply_id, account_id, owner_type, owner_id, quota_period, model_id, retry_seq,"
                         + " status, usage_precision, is_billable, input_tokens, output_tokens,"
-                        + " cache_read_tokens, cache_write_tokens, request_digest, pricing_snapshot,"
-                        + " created_at, accounted_at FROM business_gateway_call_record"
+                        + " cache_read_tokens, cache_write_tokens, reasoning_tokens, final_usage_json,"
+                        + " request_digest, pricing_snapshot, created_at, accounted_at"
+                        + " FROM business_gateway_call_record"
                         + " WHERE request_id = ? AND retry_seq = ? FOR UPDATE",
                 requestId,
                 retrySeq);
@@ -121,7 +113,7 @@ public class CallAccountService {
         BigDecimal userCharge = BigDecimal.ZERO;
         boolean unknown = false;
         if (billable && "measured".equals(precision)) {
-            raw = rawCreditsOf(record, row);
+            raw = rawCreditsOf(record);
             increment = incrementalDue(row, raw, record);
             // F18：成员额度按调用记录的准入月份扣减（不沿用轮次月份；跨月旧轮新调用结算进当期）
             String callPeriod = (String) record.get("quota_period");
@@ -195,34 +187,21 @@ public class CallAccountService {
         return new SettleResult(raw, increment, userCharge, platformCovered, false, unknown);
     }
 
-    /** 逐尝试上游成本（按调用冻结快照的 provider_cost×四维用量，原币；未知保持 NULL）。 */
+    /** 逐尝试上游成本（按调用冻结的 provider_cost 原价版本×四维用量，原币；未知保持 NULL）。 */
     private Object[] upstreamCostOf(Map<String, Object> record) {
         try {
-            String snapshot = (String) record.get("pricing_snapshot");
-            JsonNode models = mapper.readTree(snapshot).path("models");
-            JsonNode costNode = null;
-            for (String key : models.propertyNames()) {
-                costNode = models.path(key).path("provider_cost"); // 子集恰一模型
-                break;
-            }
             Long input = longOf(record.get("input_tokens"));
             Long output = longOf(record.get("output_tokens"));
-            if (costNode == null || costNode.isMissingNode() || input == null || output == null) {
+            if (input == null || output == null) {
                 return new Object[] {null, null}; // 未知成本保持 NULL，不写零冒充实测
             }
-            BigDecimal amount = new BigDecimal(input)
-                    .multiply(new BigDecimal(costNode.path("input_per_mtok").asString("0")))
-                    .add(new BigDecimal(output)
-                            .multiply(new BigDecimal(costNode.path("output_per_mtok").asString("0"))))
-                    .add(new BigDecimal(longOrZero(record.get("cache_read_tokens")))
-                            .multiply(new BigDecimal(costNode.path("cache_read_per_mtok").asString("0"))))
-                    .add(new BigDecimal(longOrZero(record.get("cache_write_tokens")))
-                            .multiply(new BigDecimal(costNode.path("cache_write_per_mtok").asString("0"))))
-                    .divide(new BigDecimal("1000000"), 12, java.math.RoundingMode.HALF_UP)
-                    .stripTrailingZeros();
-            String currency = costNode.path("currency").isTextual()
-                    ? costNode.path("currency").asString() : null;
-            return new Object[] {amount, currency};
+            PricingSnapshot.ModelPriceSet set = frozenSet(record);
+            Instant occurredAt = ((Timestamp) record.get("created_at")).toInstant();
+            BigDecimal amount = set.providerCostAmount(
+                    input, output, longOrZero(record.get("cache_read_tokens")),
+                    longOrZero(record.get("cache_write_tokens")), cacheInPromptOf(record),
+                    occurredAt, reasoningOutputOf(record));
+            return new Object[] {amount, amount == null ? null : set.providerCurrency()};
         } catch (Exception e) {
             return new Object[] {null, null};
         }
@@ -233,30 +212,68 @@ public class CallAccountService {
         return v == null ? 0 : v;
     }
 
-    /** 调用时刻命中的四维单价（批次快照基价＋分时带，rate_version 对齐）。 */
-    private BigDecimal rawCreditsOf(Map<String, Object> record, SettleBatchDO row) {
-        // T05/F14：结算只读调用记录冻结的模型子集快照（基价＋分时规则）——
-        // 不重查可变规则，旧轮不被追溯变价（§3.3；§5.5.2-1 价格集段）
-        String attemptSnapshot = (String) record.get("pricing_snapshot");
-        PricingSnapshot frozen = PricingSnapshot.fromJson(attemptSnapshot);
-        String recordModel = (String) record.get("model_id");
-        PricingSnapshot.ModelPriceSet set =
-                recordModel != null && frozen.has(recordModel)
-                        ? frozen.model(recordModel)
-                        : frozen.only();
-        DimensionPrices base = set.prices();
+    /** 调用时刻命中的四维单价：只读调用记录冻结的模型子集快照（阶梯/时段/思考模式价）。 */
+    private BigDecimal rawCreditsOf(Map<String, Object> record) {
+        PricingSnapshot.ModelPriceSet set = frozenSet(record);
         Instant occurredAt = ((Timestamp) record.get("created_at")).toInstant();
-        java.util.List<TimeBandRule> rules =
-                frozen.frozenBands(recordModel != null ? recordModel : set.modelId());
-        DimensionPrices effective = TimeBandMatcher.resolve(
-                occurredAt, recordModel != null ? recordModel : set.modelId(), set.rateVersion(), rules, base);
-        boolean cacheInPrompt = set.cacheInPromptTokens();
         TokenUsage usage = new TokenUsage(
                 longOf(record.get("input_tokens")),
                 longOf(record.get("output_tokens")),
                 longOf(record.get("cache_read_tokens")),
                 longOf(record.get("cache_write_tokens")));
+        boolean cacheInPrompt = cacheInPromptOf(record);
+        long requestInputLength = PricingCalculator.requestInputLength(usage, cacheInPrompt);
+        DimensionPrices effective = set.resolvePrices(
+                occurredAt, requestInputLength, reasoningOutputOf(record));
         return PricingCalculator.rawCredits(usage, effective, List.of(), cacheInPrompt);
+    }
+
+    private PricingSnapshot.ModelPriceSet frozenSet(Map<String, Object> record) {
+        PricingSnapshot frozen = PricingSnapshot.fromJson((String) record.get("pricing_snapshot"));
+        String recordModel = (String) record.get("model_id");
+        return recordModel != null && frozen.has(recordModel)
+                ? frozen.model(recordModel)
+                : frozen.only();
+    }
+
+    /** 缓存口径按用量字段形态归一：Anthropic 形态（input_tokens 不含缓存）不扣减，其余 prompt_tokens 含缓存。 */
+    private boolean cacheInPromptOf(Map<String, Object> record) {
+        JsonNode usage = usageNode(record.get("final_usage_json"));
+        if (usage == null) {
+            return true;
+        }
+        return !usage.path("input_tokens").isNumber();
+    }
+
+    /** 是否输出思考过程：reasoning_tokens 落列优先，缺失时回落原始 usage 的 reasoning_tokens。 */
+    private boolean reasoningOutputOf(Map<String, Object> record) {
+        Long reasoning = longOf(record.get("reasoning_tokens"));
+        if (reasoning != null && reasoning > 0) {
+            return true;
+        }
+        JsonNode usage = usageNode(record.get("final_usage_json"));
+        if (usage == null) {
+            return false;
+        }
+        JsonNode marker = usage.path("reasoning_tokens");
+        if (marker.isNumber() && marker.asLong() > 0) {
+            return true;
+        }
+        JsonNode tokens = usage.path("completion_tokens_details").path("reasoning_tokens");
+        return tokens.isNumber() && tokens.asLong() > 0;
+    }
+
+    private JsonNode usageNode(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        try {
+            JsonNode root = mapper.readTree(String.valueOf(raw));
+            JsonNode usage = root.path("usage");
+            return usage.isObject() ? usage : root;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /**
@@ -276,7 +293,7 @@ public class CallAccountService {
         for (BigDecimal prior : priorRaws) {
             previous = previous.add(prior);
         }
-        BigDecimal minCharge = frozenMinCharge(record, row);
+        BigDecimal minCharge = frozenMinCharge(record);
         BigDecimal dueAfter = com.uwork.server.commerce.pricing.service.CreditMath.ceil4(previous.add(raw).max(minCharge));
         BigDecimal increment = dueAfter.subtract(row.accruedCredits()).max(BigDecimal.ZERO);
         return increment;
@@ -299,43 +316,9 @@ public class CallAccountService {
         return swept;
     }
 
-    private DimensionPrices snapshotPrices(String pricingSnapshot) {
-        try {
-            JsonNode node = mapper.readTree(pricingSnapshot);
-            return new DimensionPrices(
-                    new BigDecimal(node.path("input_credits_per_ktok").asText("0")),
-                    new BigDecimal(node.path("output_credits_per_ktok").asText("0")),
-                    new BigDecimal(node.path("cache_read_credits_per_ktok").asText("0")),
-                    new BigDecimal(node.path("cache_write_credits_per_ktok").asText("0")));
-        } catch (Exception e) {
-            return new DimensionPrices(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
-        }
-    }
-
-    private boolean snapshotCacheInPrompt(String pricingSnapshot) {
-        try {
-            return mapper.readTree(pricingSnapshot).path("cache_in_prompt_tokens").asBoolean(false);
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    private BigDecimal minChargeOf(String pricingSnapshot) {
-        try {
-            return new BigDecimal(mapper.readTree(pricingSnapshot).path("min_charge_credits").asText("0"));
-        } catch (Exception e) {
-            return BigDecimal.ZERO;
-        }
-    }
-
-    /** 最低费：优先调用子集快照（逐尝试冻结）；旧批次回退批快照平铺键（兼容读）。 */
-    private BigDecimal frozenMinCharge(Map<String, Object> record, SettleBatchDO row) {
-        String attemptSnapshot = (String) record.get("pricing_snapshot");
-        if (attemptSnapshot != null && attemptSnapshot.contains("\"models\"")) {
-            PricingSnapshot frozen = PricingSnapshot.fromJson(attemptSnapshot);
-            return frozen.only().minChargeCredits();
-        }
-        return minChargeOf(row.pricingSnapshot());
+    /** 最低费：调用记录冻结子集快照（逐尝试冻结）。 */
+    private BigDecimal frozenMinCharge(Map<String, Object> record) {
+        return frozenSet(record).minChargeCredits();
     }
 
     private static Long longOf(Object value) {

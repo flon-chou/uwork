@@ -76,7 +76,7 @@ class GatewayRecoveryIT extends ItBase {
         jdbc.update("DELETE FROM business_credit_lot");
         jdbc.update("DELETE FROM business_billing_subject");
         jdbc.update("DELETE FROM business_model_channel");
-        jdbc.update("DELETE FROM business_model_price");
+        com.uwork.server.it.support.PriceSeed.clear(jdbc);
         jdbc.update("DELETE FROM business_auth_refresh_token");
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_registration_ticket");
@@ -474,18 +474,8 @@ class GatewayRecoveryIT extends ItBase {
     }
 
     private void seedPrice() {
-        jdbc.update(
-                "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
-                        + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
-                        + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
-                        + " effective_from) VALUES ('prc0000000rc', 'deepseek/deepseek-chat-upstream', 'deepseek', 0, 1,"
-                        + " 1.7, 5.1, 0.17, 2.0, 0.1, '2026-01-01 00:00:00')");
-        jdbc.update(
-                "INSERT INTO business_provider_price (id, provider, model_id, currency,"
-                        + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
-                        + " effective_from) VALUES ('ppr0000000rc', 'deepseek', 'deepseek/deepseek-chat-upstream', 'USD', 0.27,"
-                        + " 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
-                        + " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)");
+        com.uwork.server.it.support.PriceSeed.seedFullVersion(jdbc, "deepseek/deepseek-chat-upstream", 1,
+                "1.7", "5.1", "0.17", "2.0", "0.1");
     }
 
     private void seedChannel() throws Exception {

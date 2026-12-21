@@ -331,12 +331,10 @@ class ReconcileAdminIT extends ItBase {
                         + " VALUES (CONCAT('cal', LEFT(MD5(?), 8)), ?, 'acc0000000r', 'dev0000000r',"
                         + " 'ses0000000r', 'account', 'acc0000000r', 'chn0000000r', 'model-a', ?,"
                         + " '" + "f".repeat(64) + "', 'ended', 'measured', ?, ?, 1, NOW(6),"
-                        + " '{\"models\":{\"model-a\":{\"rate_version\":1,"
-                        + "\"cache_in_prompt_tokens\":false,\"input_credits_per_ktok\":\"1.7\","
-                        + "\"output_credits_per_ktok\":\"5.1\",\"cache_read_credits_per_ktok\":\"0.17\","
-                        + "\"cache_write_credits_per_ktok\":\"2.0\",\"min_charge_credits\":\"0.1\","
-                        + "\"bands\":[]}}}')",
-                requestId, replyId, requestId, input, output);
+                        + " ?)",
+                requestId, replyId, requestId, input, output,
+                com.uwork.server.it.support.PriceSeed.modelSnapshotJson(
+                        "model-a", "1.7", "5.1", "0.17", "2.0", "0.1", false));
         accounting.settleCall(requestId, 0);
     }
 
@@ -354,13 +352,8 @@ class ReconcileAdminIT extends ItBase {
     @Test
     void 对账5_unknown闭合与迟到证据四处解释一致() throws Exception {
         // unknown 明确终结（不扣用户；批次零额恒等）
-        String snapshot = "{\"models\":{\"model-a\":{\"rate_version\":1,"
-                + "\"cache_in_prompt_tokens\":false,\"input_credits_per_ktok\":\"1.7\","
-                + "\"output_credits_per_ktok\":\"5.1\",\"cache_read_credits_per_ktok\":\"0.17\","
-                + "\"cache_write_credits_per_ktok\":\"2.0\",\"min_charge_credits\":\"0.1\","
-                + "\"bands\":[],\"provider_cost\":{\"price_id\":\"ppr0000000m\",\"currency\":\"USD\","
-                + "\"input_per_mtok\":0.27,\"output_per_mtok\":1.1,\"cache_read_per_mtok\":0.027,"
-                + "\"cache_write_per_mtok\":0.27}}}}";
+        String snapshot = com.uwork.server.it.support.PriceSeed.modelSnapshotJson(
+                "model-a", "1.7", "5.1", "0.17", "2.0", "0.1", true);
         jdbc.update(
                 "INSERT INTO business_gateway_call_record (id, reply_id, account_id, device_id,"
                         + " auth_session_id, owner_type, owner_id, channel_id, model_id, request_id,"

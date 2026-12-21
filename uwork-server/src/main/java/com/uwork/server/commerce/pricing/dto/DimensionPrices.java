@@ -2,7 +2,7 @@ package com.uwork.server.commerce.pricing.dto;
 
 import java.math.BigDecimal;
 
-/** 四维单价快照（积分/千 token；软件设计 §5.4.1 business_model_price 口径）。 */
+/** 四维单价快照（积分/千 token；软件设计 §5.4.1 business_model_price_version 口径）。 */
 public record DimensionPrices(
         BigDecimal inputPerKtok,
         BigDecimal outputPerKtok,

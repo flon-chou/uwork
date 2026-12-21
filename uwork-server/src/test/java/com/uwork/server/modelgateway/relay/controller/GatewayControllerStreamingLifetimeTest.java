@@ -53,9 +53,15 @@ class GatewayControllerStreamingLifetimeTest {
     /** 测试容器的默认异步超时：刻意远小于上游流时长，使「被容器收尾」在一秒内可见。 */
     private static final long CONTAINER_ASYNC_TIMEOUT_MS = 300;
     private static final String PRICING_SNAPSHOT = """
-            {"models":{"m-a":{"input_credits_per_ktok":"1","output_credits_per_ktok":"1",\
-            "cache_read_credits_per_ktok":"0","cache_write_credits_per_ktok":"0","rate_version":1,\
-            "cache_in_prompt_tokens":false,"min_charge_credits":"0","bands":[]}}}
+            {"models":{"m-a":{"rate_version":1,"coefficient":"1","exchange_ratio":"1000",\
+            "input_uncached_credits_per_ktok":"1","output_credits_per_ktok":"1",\
+            "cache_read_credits_per_ktok":"0","cache_write_credits_per_ktok":"0",\
+            "thinking_output_credits_per_ktok":null,"min_charge_credits":"0",\
+            "provider_price":{"id":"pp-1","rate_version":1,"currency":"USD","price_unit":"per 1M tokens",\
+            "input_uncached_state":"priced","input_uncached_price":"1","cache_read_state":"priced",\
+            "cache_read_price":"0","cache_write_state":"priced","cache_write_price":"0",\
+            "output_state":"priced","output_price":"1","thinking_output_price":null},\
+            "tiers":[],"time_bands":[]}}}
             """;
 
     private WebServer server;
@@ -80,7 +86,8 @@ class GatewayControllerStreamingLifetimeTest {
         accessLog = mock(GatewayAccessLogger.class);
         GatewayController controller = new GatewayController(admission, router, mock(ModelCatalogService.class),
                 attemptRunner, new GatewayCodec(), mock(GuardService.class), mock(MeteringEndpoint.class),
-                new UsageNormalizer(), accessLog, mock(GatewayMetrics.class), null);
+                new UsageNormalizer(), accessLog, mock(GatewayMetrics.class), null,
+                com.uwork.server.common.ClockHolder.system());
         server = start(controller);
     }
 

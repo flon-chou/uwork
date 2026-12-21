@@ -133,6 +133,9 @@ def run_schema(
     commercial_reset_authorized: bool = False,
     repair_failed: bool = False,
     model_level_reset_authorized: bool = False,
+    price_legacy_reset_authorized: bool = False,
+    price_time_band_holiday_drop_authorized: bool = False,
+    legacy_pricing_snapshot_cleanup_authorized: bool = False,
 ) -> None:
     """对库重放 Flyway 迁移链（结构唯一真源，软件设计 §2.7.1）。
 
@@ -140,8 +143,13 @@ def run_schema(
     目录，连接参数复用 ``_mysql_params`` 口径、会话时区 UTC）；未应用的迁移被执行，已应用
     的校验和须一致。非空且无迁移历史的存量库会被拒（不开 baseline，须先重建）。
     V5 默认未授权；V22 默认未授权（存在升级前遗留默认思考档值时拒绝改写，需显式
-    ``model_level_reset_authorized=True``，空库重建保持 False 即可）；``repair_failed``
-    先清理失败迁移记录，再执行迁移（前次被 V22 守卫拒绝后重试须置 True）。
+    ``model_level_reset_authorized=True``，空库重建保持 False 即可）；V24 默认未授权
+    （存在存量价格/旧价格表数据时拒绝清空与退役旧表，需显式
+    ``price_legacy_reset_authorized=True``，空库重建保持 False 即可）；V25 默认未授权（忙闲时段表
+    存在行时拒绝删列，需显式 ``price_time_band_holiday_drop_authorized=True``）；V26 默认未授权
+    （存在旧格式运行态定价快照时拒绝清理，需显式
+    ``legacy_pricing_snapshot_cleanup_authorized=True``）；``repair_failed`` 先清理失败迁移记录，
+    再执行迁移（前次被守卫拒绝后重试须置 True）。
     """
     name = _check_db_name(name)
     params = _mysql_params()
@@ -164,6 +172,12 @@ def run_schema(
             + str(commercial_reset_authorized).lower(),
             "-Dflyway.placeholders.model_level_reset_authorized="
             + str(model_level_reset_authorized).lower(),
+            "-Dflyway.placeholders.price_legacy_reset_authorized="
+            + str(price_legacy_reset_authorized).lower(),
+            "-Dflyway.placeholders.price_time_band_holiday_drop_authorized="
+            + str(price_time_band_holiday_drop_authorized).lower(),
+            "-Dflyway.placeholders.legacy_pricing_snapshot_cleanup_authorized="
+            + str(legacy_pricing_snapshot_cleanup_authorized).lower(),
         ]
         if target is not None:
             command.append(f"-Dflyway.target={target}")

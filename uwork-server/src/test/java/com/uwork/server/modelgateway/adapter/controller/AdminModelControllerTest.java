@@ -1,12 +1,13 @@
 package adapter.controller;
 
-import com.uwork.server.commerce.pricing.dao.PriceRepository;
-import com.uwork.server.commerce.pricing.model.PriceDO;
+import com.uwork.server.commerce.pricing.model.ModelPriceVersionDO;
+import com.uwork.server.commerce.pricing.model.PriceDimensionState;
+import com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO;
+import com.uwork.server.commerce.pricing.service.PriceModelQueryService;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.modelgateway.adapter.controller.AdminModelController;
 import com.uwork.server.modelgateway.adapter.service.ModelCatalogService;
 import com.uwork.server.modelgateway.adapter.service.ProviderIconService;
-import com.uwork.server.modelgateway.channel.dao.OverlayRepository;
 import com.uwork.server.modelgateway.channel.model.OverlayDO;
 import com.uwork.server.modelgateway.channel.service.OverlayAdminService;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -24,27 +25,34 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** 管理模型视图只保留运营配置、价格与渠道。 */
+/** 管理模型视图只保留运营配置、供应商原价、模型系数与平台价（参考价已删除）。 */
 class AdminModelControllerTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
 
     @Test
-    void viewNoLongerExposesCapabilityMetadata() {
+    void viewExposesProviderPriceCoefficientAndPlatformPriceWithoutReferencePrice() {
         Instant now = Instant.parse("2026-11-30T00:00:00Z");
         ModelCatalogService models = mock(ModelCatalogService.class);
-        com.uwork.server.commerce.pricing.service.PriceQueryService prices =
-                mock(com.uwork.server.commerce.pricing.service.PriceQueryService.class);
+        PriceModelQueryService prices = mock(PriceModelQueryService.class);
         OverlayDO overlay = new OverlayDO("model-a", true, "low", null, null);
         when(models.snapshots()).thenReturn(List.of(new ModelSnapshot(
                 "model-a", overlay, "ready", null, "deepseek", List.of("ch1"), 0)));
-        PriceDO price = new PriceDO(
-                "price-1", "model-a", "deepseek", false, 1,
-                BigDecimal.ONE, BigDecimal.TWO, new BigDecimal("0.1"), BigDecimal.ONE,
-                BigDecimal.ZERO, now.minusSeconds(60), null);
-        when(prices.findEffective("model-a", now)).thenReturn(Optional.of(price));
+        ModelPriceVersionDO price = new ModelPriceVersionDO(
+                "price-1", "model-a", 1, new BigDecimal("2"), new BigDecimal("7"),
+                new BigDecimal("0.84"), new BigDecimal("0.084"), new BigDecimal("0.084"),
+                new BigDecimal("2.52"), null, BigDecimal.ZERO, now.minusSeconds(60), null);
+        ProviderPriceVersionDO provider = new ProviderPriceVersionDO(
+                "prov-1", "model-a", 1, "USD", "per 1M tokens",
+                PriceDimensionState.PRICED, new BigDecimal("3"),
+                PriceDimensionState.PRICED, new BigDecimal("0.3"),
+                PriceDimensionState.DECLARED_FREE, null,
+                PriceDimensionState.PRICED, new BigDecimal("9"), null);
+        when(prices.findEffectiveModelPrice("model-a", now)).thenReturn(Optional.of(price));
+        when(prices.findLatestProviderPrice("model-a")).thenReturn(Optional.of(provider));
+        when(prices.tiers("model-a", 1)).thenReturn(List.of());
+        when(prices.timeBands("model-a", 1)).thenReturn(List.of());
         when(prices.findNextUpcoming("model-a", now)).thenReturn(Optional.empty());
-        when(prices.listCurrentAndUpcomingProviderPrices("model-a", now)).thenReturn(List.of());
         AdminModelController controller = new AdminModelController(
                 models, mock(OverlayAdminService.class), prices,
                 new ClockHolder(Clock.fixed(now, Clock.systemUTC().getZone())), new ProviderIconService(),
@@ -65,8 +73,13 @@ class AdminModelControllerTest {
         assertThat(view.path("icon_url").asText())
                 .isEqualTo("https://console.example.com/model-icons/deepseek.svg");
         assertThat(view.path("display_name").isNull()).isTrue();
-        assertThat(view.path("reference_price_credits_per_ktok").decimalValue().doubleValue())
-                .isEqualTo(1.25);
+        assertThat(view.path("coefficient").decimalValue()).isEqualByComparingTo("2");
+        assertThat(view.path("output_credits_per_ktok").decimalValue()).isEqualByComparingTo("2.52");
+        assertThat(view.path("provider_price").path("currency").asText()).isEqualTo("USD");
+        assertThat(view.path("provider_price").path("input_uncached_price").decimalValue())
+                .isEqualByComparingTo("3");
+        assertThat(view.path("provider_price").path("cache_write_state").asText()).isEqualTo("declared_free");
+        assertThat(view.has("reference_price_credits_per_ktok")).isFalse();
         assertThat(view.has("context_size")).isFalse();
         assertThat(view.has("supported_levels")).isFalse();
         assertThat(view.has("default_window_tokens")).isFalse();

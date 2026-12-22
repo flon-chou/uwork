@@ -18,7 +18,7 @@
 - LOG-a 全链路红验若需要真实模型调用，必须先取得用户对付费调用的明确授权；未授权只登记待验收。
 - LOG-h 诊断包导出/设置页 UI 明确延期；不得用“基础日志已实现”替代。
 - LOG-k 必须有控制台静态扫描；未实现不得标绿。
-- 清理数值按用户“保留数据不要太大”口径确认：`logs/` 100MB、`crash/` 100MB/7 天、Docker `5m×3`、journal `100M/7day`；已回写设计、data-root、AGENTS 与代码默认值。
+- 清理按官方能力收敛并保持较小体积：端侧 `main.log`/`kernel.log` 单文件各 5MB×3、`kernel-exit.log` 单份、`crash/` 100MB/7 天由内核后台清理；云端非 dev Boot 官方文件滚动 5MB/7 天/总量 100MB、stdout 保留时由部署面限额（Docker `5m×3`、journal `100M/7day`）；已回写设计、data-root、AGENTS 与代码默认值。
 - 文档与注释中文；不新增带日期的 design/specs 战役稿。
 
 ---
@@ -45,8 +45,8 @@
 | LOG-c | 已覆盖（静态门） | `scripts/guardrails/log_policy.py` 三栈生成点白名单扫描，纳入 `make guardrails` |
 | LOG-d | 部分覆盖 | `CloudStructuredLoggingIT` 核心键、`LoggingConfigurationTest` 配置断言；键集合逐键等值与 dev 不产 JSON 无独立断言 |
 | LOG-e | 部分覆盖 | `TraceAsyncIT`、`TraceScheduledIT`；内核 asyncio 子任务继承无显式用例 |
-| LOG-f | 部分覆盖 | `logging.test.ts`、`log-cleanup.test.ts`；内核 5MB×3 仅配置常量无超限用例 |
-| LOG-g | 部分覆盖 | `kernel-exit.test.ts`、`log-cleanup.test.ts` 安全元数据（不落 stderr 原文）；无真实 `kill -9` 端到端 |
+| LOG-f | 部分覆盖 | `logging.test.ts`、`test_crash_cleanup.py`、`LoggingConfigurationTest`（Boot 官方滚动配置）；内核 5MB×3 仅配置常量无超限用例 |
+| LOG-g | 部分覆盖 | `kernel-exit.test.ts`、`log-cleanup.test.ts` 安全元数据（单文件 `kernel-exit.log`，不落 stderr 原文）；无真实 `kill -9` 端到端 |
 | LOG-h | 明确延期 | US-CLI-63 诊断包导出/设置页 UI/异常退出界面提示未实现 |
 | LOG-i | 已覆盖（单测） | `diagnostics.test.ts`、`AppErrorBoundary.test.tsx` |
 | LOG-j | 部分覆盖 | 内核/客户端/云端默认 INFO 与 DEBUG 开关用例；云端 SQL 压级仅配置断言、云端 DEBUG 零正文无运行断言 |
@@ -57,7 +57,7 @@
 在总纲与本计划写明（2026-12-22 现状，均未替用户拍板）：
 
 1. 云端 `UWORK_LOG_LEVEL` 是否接受 Boot 的 `TRACE/FATAL/OFF`：**未裁定**；实现按推荐绑定 Boot 官方 `LogLevel` 全集，产品部署只注入 `DEBUG/INFO/WARN/ERROR`。Boot 4.1.2 经 `Binder`＋`ApplicationConversionService`（`LenientStringToEnumConverterFactory`）绑定，枚举转换**大小写不敏感并忽略非字母数字分隔符**（经源码与实测核实，原计划“大小写敏感”表述已更正）；正典 §12.7 如实记录，未写“自动限制四级”；严格四级需另立启动校验任务。
-2. 清理数值（`logs/` 100MB、`crash/` 100MB/7 天、Docker `5m×3`、journal `100M/7day`）：**已确认（保留数据不要太大）**；已同步设计、data-root、AGENTS 与代码默认值。
+2. 清理方案（端侧单文件 `main.log`/`kernel.log` 各 5MB×3、`kernel-exit.log` 单份、`crash/` 100MB/7 天内核后台清理；云端非 dev Boot 官方文件滚动 5MB/7 天/总量 100MB、stdout 保留时部署面限额）：**已按官方能力收敛**；已同步设计、data-root、AGENTS 与代码默认值。
 3. LOG-a 是否允许真实模型调用、预算与测试账号：**未授权**；未执行真实模型调用，LOG-a 保持待授权/待验收，不得标通过。
 
 - [x] **Step 3: 验证**
@@ -123,7 +123,7 @@ Expected: EXIT=0。结果：EXIT=0。
 
 - [x] **Step 2: 回写 §12.10/§12.11/§12.12**
 
-- §12.10 清理数值已确认并回写：`logs/` 100MB、`crash/` 100MB/7 天、Docker `5m×3`、journal `100M/7day`；
+- §12.10 清理已按官方能力收敛并回写：端侧单文件 `main.log`/`kernel.log` 各 5MB×3、`kernel-exit.log` 单份、`crash/` 100MB/7 天由内核后台清理；云端非 dev Boot 官方文件滚动 5MB/7 天/总量 100MB、stdout 保留时由部署面限额；
 - §12.11 逐条回指自动化用例或明确“待授权/延期”；
 - §12.12 只勾销有证据的缺口；LOG-a/LOG-h/LOG-k 未完成时保持未关闭（LOG-k 已由 A2 静态门补齐并经 `make guardrails` 验证）。
 
@@ -185,6 +185,7 @@ Expected: EXIT=0。
 - LOG-a：未获授权，未调用真实模型，保持待授权/待验收；未执行全链路唯一标记扫描。
 - 环境实测：MySQL 8.4（127.0.0.1:3306，`uwork_cloud_it`）可用；JDK 26.0.2.1 运行 Spring Boot 4.1.2（`java.version=25` 编译目标通过）；uv 0.12.15；pnpm 12.4.2。
 - 执行偏差说明：计划原称 Boot 枚举转换“大小写敏感”，经 Boot 4.1.2 源码（`LenientStringToEnumConverterFactory`）与实测（`debug`→`DEBUG`、`off`→`OFF`）更正为宽松大小写不敏感，已回写总纲、本计划与正典 §12.7；`data-root.md` 按待裁定口径未改动。
+- 后续收敛修订（2026-12-22，官方能力优先）：云端非 dev 改 Boot 官方文件滚动（`logs/uwork-server.log`，5MB/7 天/总量 100MB/启动清理，ECS 文件与 stdout），dev 控制台 pattern 加 `%clr`；内核日志与退出证据改单文件 `logs/kernel.log`/`logs/kernel-exit.log` 并移除跨族清理，`crash/` 保留内核后台线程清理；同步三端文档与测试。复跑：`make kernel-test kernel-lint` EXIT=0（pytest 1128 passed；ruff/mypy 171 source files）、`make client-check` EXIT=0（vitest 168 files / 1483 tests）、`make cloud-test` EXIT=0、`TraceAsyncIT`/`TraceScheduledIT` surefire 各 1 全过、`make guardrails paths-check` EXIT=0。
 
 ---
 
@@ -194,6 +195,6 @@ Expected: EXIT=0。
 - [x] LOG-a 未在未授权情况下调用真实模型。
 - [x] LOG-h 未因基础日志实现而误标通过。
 - [x] LOG-k 有控制台静态扫描。
-- [x] 清理数值按用户确认保持较小体积（日志 100MB、崩溃 100MB/7 天、云端 5m×3 与 journal 100M/7day）。
+- [x] 清理按官方能力收敛并保持较小体积（端侧 `main.log`/`kernel.log` 单文件各 5MB×3、`kernel-exit.log` 单份、`crash/` 100MB/7 天内核后台清理；云端非 dev Boot 官方文件滚动 5MB/7 天/总量 100MB，stdout 保留时由部署面限额）。
 - [x] 正典只回写已验证事实，未新增带日期战役稿。
 - [x] 所有验证命令真实执行并保留结果摘要。

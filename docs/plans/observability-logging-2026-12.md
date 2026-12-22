@@ -33,14 +33,14 @@
 - **零正文**：不写会话/提示词/文件/记忆/人设正文、凭证、邮箱地址与正文、上游原始响应；异常只记类名/码/安全栈帧，不记 `Throwable.getMessage()`；`kernel-exit` 不落原始 stderr。
 - **日志值**：端侧 logger 只接受字符串/数字/布尔值；对象、Error、DTO、响应体不得 `String()`/`toString()` 进入日志。
 - **日志等级**：`DEBUG / INFO / WARN / ERROR`；端侧非法值回落 INFO 并记 WARN；云端若采用 Boot 官方枚举，必须在正典明确是否允许 `TRACE/FATAL/OFF` 与大小写规则，不能声称 Boot 自动限制为四级。
-- **清理**：内核/主进程单族 5MB×3；`logs/` 100MB 软上限按最旧账号族整族删除并保护 `main`/活跃族；`crash/` 7 天且 ≤100MB；`kernel-exit` 覆盖单份且不含原始 stderr；云端 stdout 由部署面轮转（Docker `5m×3`、journal `100M/7day`）。数值按“保留数据不要太大”口径确认。
+- **清理**：主进程/内核各单文件 5MB×3（`logs/main.log`、`logs/kernel.log`），无跨族清理；`kernel-exit.log` 单文件覆盖且不含原始 stderr；`crash/` 7 天且 ≤100MB 由内核后台线程清理；云端非 dev 用 Spring Boot 官方 `logging.file.name`＋`logging.logback.rollingpolicy.*`（5MB/文件、7 天、总量 100MB、启动清理），stdout 保留时由部署面轮转（Docker `5m×3`、journal `100M/7day`）。数值按“保留数据不要太大”口径确认。
 
 ## 实施前待裁定项
 
 以下三项未裁定前，不进入对应实现，不把示例值或未授权验证写成硬约束：
 
 1. **云端级别枚举**：推荐采用 Boot 官方 `LogLevel` 全集、产品部署只注入四级；若坚持严格四级，需另立一个最小启动校验任务。
-2. **清理数值：已确认（保留数据不要太大）**。`logs/` 100MB、`crash/` 100MB/7 天、Docker `5m×3`、journal `100M/7day`；已同步 design/data-root 与代码默认值。
+2. **清理方案：已按官方能力收敛（保留数据不要太大）**。端侧 `main.log`/`kernel.log` 单文件各 5MB×3、`kernel-exit.log` 单份、`crash/` 100MB/7 天由内核后台清理；云端非 dev Boot 官方文件滚动 5MB/7 天/总量 100MB、stdout 保留时由部署面限额（Docker `5m×3`、journal `100M/7day`）；已同步 design/data-root、AGENTS 与代码默认值。
 3. **LOG-a 真实链路**：若需要真实模型调用，必须先取得测试账号、费用边界与用户授权；未授权只保留待验收状态。
 
 ## 验收收口记录（2026-12-22）
@@ -48,7 +48,7 @@
 ### 三条待裁定的当前状态
 
 1. **云端级别枚举：未裁定**。server 已按推荐方案将 `logging.level.com.uwork` 直接绑定 Boot 官方 `LogLevel`（全集 `TRACE/DEBUG/INFO/WARN/ERROR/FATAL/OFF`）；Boot 4.1.2 经 `Binder`＋`ApplicationConversionService`（`LenientStringToEnumConverterFactory`）绑定，大小写不敏感且忽略非字母数字分隔符（计划原“大小写敏感”表述经 Boot 4.1.2 源码与实测更正）；产品部署只注入 `DEBUG/INFO/WARN/ERROR`，`TRACE/FATAL/OFF` 不属于产品契约；是否严格执行四级待裁定，正典 §12.7 已如实记录，未写“自动限制四级”。
-2. **清理数值：已确认（保留数据不要太大）**。`logs/` 100MB、`crash/` 100MB/7 天、Docker `5m×3`、journal `100M/7day`；design/data-root、代码默认值与验收文档同步更新。
+2. **清理方案：已按官方能力收敛（保留数据不要太大）**。端侧 `main.log`/`kernel.log` 单文件各 5MB×3、`kernel-exit.log` 单份、`crash/` 100MB/7 天由内核后台清理；云端非 dev Boot 官方文件滚动 5MB/7 天/总量 100MB、stdout 保留时由部署面限额；design/data-root、代码默认值与验收文档同步更新。
 3. **LOG-a 真实链路：未授权**。未取得测试账号、费用边界与付费模型调用授权，未执行真实模型调用；LOG-a 保持待授权/待验收，不得标通过。
 
 ### 验收状态矩阵
@@ -60,8 +60,8 @@
 | LOG-c | 已覆盖（静态门） | `scripts/guardrails/log_policy.py` 三栈生成点边界扫描（`make guardrails`） |
 | LOG-d | 部分覆盖 | `CloudStructuredLoggingIT` 核心键＋`LoggingConfigurationTest`；键集合逐键等值与 dev 不产 JSON 无独立断言 |
 | LOG-e | 部分覆盖 | `TraceAsyncIT`/`TraceScheduledIT`；内核 asyncio 子任务继承无显式用例 |
-| LOG-f | 部分覆盖 | 客户端 `logging.test.ts`/`log-cleanup.test.ts`；内核 5MB×3 仅配置常量无超限用例 |
-| LOG-g | 部分覆盖 | `kernel-exit.test.ts`/`log-cleanup.test.ts` 安全元数据（不落 stderr 原文）；无真实 `kill -9` 端到端 |
+| LOG-f | 部分覆盖 | 客户端 `logging.test.ts`、内核 `test_crash_cleanup.py`、云端 `LoggingConfigurationTest`（Boot 官方滚动配置）；内核 5MB×3 仅配置常量无超限用例 |
+| LOG-g | 部分覆盖 | `kernel-exit.test.ts`/`log-cleanup.test.ts` 安全元数据（单文件 `kernel-exit.log`，不落 stderr 原文）；无真实 `kill -9` 端到端 |
 | LOG-h | 明确延期 | US-CLI-63 诊断包导出/设置页 UI/异常退出界面提示未实现 |
 | LOG-i | 已覆盖（单测） | `diagnostics.test.ts`、`AppErrorBoundary.test.tsx` |
 | LOG-j | 部分覆盖 | 内核/客户端/云端默认 INFO 与 DEBUG 开关；云端 SQL 压级仅配置断言、云端 DEBUG 零正文无运行断言 |

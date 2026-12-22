@@ -106,7 +106,7 @@ describe("KernelSupervisor 生命周期、出站 trace 与退出证据", () => {
     mocks.child.exitCode = 1;
     mocks.child.emit("exit", 1, null);
 
-    const evidenceFile = path.join(logsPath(), `kernel-exit-${KEY}.log`);
+    const evidenceFile = path.join(logsPath(), "kernel-exit.log");
     expect(existsSync(evidenceFile)).toBe(true);
     const evidence = readFileSync(evidenceFile, "utf8");
     expect(evidence).toContain("kernel.exit");
@@ -127,8 +127,8 @@ describe("KernelSupervisor 生命周期、出站 trace 与退出证据", () => {
     await supervisor.start(KEY);
     await supervisor.stop();
 
-    expect(existsSync(path.join(logsPath(), `kernel-exit-${KEY}.log`))).toBe(false);
-    expect(readdirSync(logsPath()).filter((name) => name.startsWith("kernel-exit-"))).toEqual([]);
+    expect(existsSync(path.join(logsPath(), "kernel-exit.log"))).toBe(false);
+    expect(readdirSync(logsPath()).filter((name) => name.startsWith("kernel-exit"))).toEqual([]);
     const log = readMainLog();
     expect(log).toContain("kernel.start");
     expect(log).toContain("kernel.ready");

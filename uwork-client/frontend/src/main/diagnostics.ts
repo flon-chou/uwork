@@ -1,5 +1,5 @@
 /**
- * 主进程诊断装配（§12.5）：官方 crashReporter 崩溃转储落 crash/、启动清理、
+ * 主进程诊断装配（§12.5）：官方 crashReporter 崩溃转储落 crash/、
  * 上次异常退出判定、进程级钩子与渲染层错误摘要 IPC。
  * 日志写入唯一走 logging.ts（configureMainLogging 由 index.ts 先行调用）。
  */
@@ -8,8 +8,6 @@ import { app, crashReporter, ipcMain } from "electron";
 import { mkdirSync } from "node:fs";
 import { crashDir } from "./paths";
 import {
-  cleanupCrashDir,
-  cleanupLogsDir,
   consumeCleanExitMarker,
   hasKernelExitEvidence,
   writeCleanExitMarker,
@@ -41,33 +39,6 @@ function readLastCrashReport(): boolean {
   }
 }
 
-function runStartupCleanup(): void {
-  try {
-    const logs = cleanupLogsDir();
-    if (logs.removedFamilies.length > 0 || logs.overLimit) {
-      mainLog("INFO", "main", "logs.cleanup", {
-        removed_families: logs.removedFamilies.length,
-        total_bytes: logs.totalBytes,
-        over_limit: logs.overLimit,
-      });
-    }
-  } catch {
-    // 清理失败不阻塞启动
-  }
-  try {
-    const crash = cleanupCrashDir();
-    if (crash.removed > 0 || crash.overLimit) {
-      mainLog("INFO", "main", "crash.cleanup", {
-        removed: crash.removed,
-        total_bytes: crash.totalBytes,
-        over_limit: crash.overLimit,
-      });
-    }
-  } catch {
-    // 清理失败不阻塞启动
-  }
-}
-
 /** 上次退出是否异常（正常退出标记缺失且存在崩溃转储或 kernel-exit 证据）。 */
 export function wasPreviousExitAbnormal(): boolean {
   return previousAbnormal;
@@ -93,8 +64,6 @@ export function installMainDiagnostics(): void {
   } catch {
     // 崩溃上报装配失败不阻塞启动
   }
-
-  runStartupCleanup();
 
   const cleanExit = consumeCleanExitMarker();
   const crashReport = readLastCrashReport();

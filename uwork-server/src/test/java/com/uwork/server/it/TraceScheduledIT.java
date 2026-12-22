@@ -14,9 +14,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 
-/** 定时任务入口上下文（LOG-e/§12.3.2）：入口生成 trace_id 并记录 job，结束后清理 MDC。 */
+/** 定时任务入口上下文（LOG-e/§12.3.2）：入口生成 trace_id 并记录 job，结束后清理 MDC；开始/结束行为 DEBUG。 */
 @Tag("it")
-@SpringBootTest
+@SpringBootTest(properties = "logging.level.com.uwork=DEBUG")
 @ExtendWith(OutputCaptureExtension.class)
 class TraceScheduledIT extends ItBase {
 

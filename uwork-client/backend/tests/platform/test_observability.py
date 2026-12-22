@@ -178,6 +178,13 @@ def test_formatter_is_single_line_and_does_not_echo_message_newline() -> None:
     assert "None" not in bare_line
 
 
+def test_kernel_log_uses_single_file(data_root: Path) -> None:
+    first = configure_kernel_logging(ACCOUNT)
+    second = configure_kernel_logging(None)
+    assert first == data_root / "logs" / "kernel.log"
+    assert second == first
+
+
 def test_invalid_log_level_does_not_echo_raw_value(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -195,7 +195,7 @@ Expected: EXIT=0。
 
 **Interfaces:**
 - Consumes: K1/K2。
-- Produces: 内核 `logs/kernel-<key>.log` 行、级别、异常钩子与出站头行为可回归验证。
+- Produces: 内核单文件 `logs/kernel.log` 行、级别、异常钩子与出站头行为可回归验证。
 
 - [ ] **Step 1: 写回归断言**
 

@@ -19,7 +19,7 @@
 - 响应头在 chain 前设置，并在 chain 后未提交时再次设置，保证错误路径不丢头。
 - 异常日志只记 status/code/异常类名/安全栈帧，不记 `getMessage()`、请求体、DTO、响应体。
 - 云端 `UWORK_LOG_LEVEL` 的枚举边界必须先裁定：Boot `LogLevel` 还接受 `TRACE/FATAL/OFF`，且枚举转换大小写敏感；不得声称 Boot 自动限制为四级。
-- 不写 `EnvironmentPostProcessor`、不建 `logback-spring.xml`、不引日志 encoder；结构化日志只用 Boot 内置 ECS。
+- 不写 `EnvironmentPostProcessor`、不建 `logback-spring.xml`、不引日志 encoder；结构化日志与文件滚动只用 Boot 内置 ECS 与 `logging.file.name`/`logging.logback.rollingpolicy.*`。
 - 提交需用户授权；本计划不预授权提交。
 
 ---
@@ -82,11 +82,11 @@ public static <T> T inJob(String job, Supplier<T> action) {
     long started = System.nanoTime();
     try (MDC.MDCCloseable trace = MDC.putCloseable(MDC_TRACE_ID, traceId);
             MDC.MDCCloseable jobScope = MDC.putCloseable(MDC_JOB, job)) {
-        log.info("定时任务开始 job={}", job);
+        log.debug("定时任务开始 job={}", job);
         try {
             return action.get();
         } finally {
-            log.info("定时任务结束 job={} duration_ms={}", job,
+            log.debug("定时任务结束 job={} duration_ms={}", job,
                     (System.nanoTime() - started) / 1_000_000);
         }
     }
@@ -140,7 +140,7 @@ Expected: PASS（surefire XML 0 failures）。
 
 **Interfaces:**
 - Consumes: S1 的 `trace_id`/`job` MDC；基础子计划的选择性传播。
-- Produces: Boot 官方 `logging.level`、dev 人读 pattern、非 dev ECS JSON；不写自定义 encoder/后处理器。
+- Produces: Boot 官方 `logging.level`、官方文件滚动与 ECS、dev 人读 pattern、非 dev ECS JSON；不写自定义 encoder/后处理器。
 
 - [ ] **Step 0: 级别边界裁定（实施前必须完成）**
 
@@ -156,8 +156,8 @@ Expected: PASS（surefire XML 0 failures）。
 `LoggingConfigurationTest` 读取 `src/main/resources/application.yml` 的 YAML documents，断言：
 
 - base：`logging.level.root=INFO`、`logging.level.com.uwork=${UWORK_LOG_LEVEL:INFO}`、JDBC/Hikari 为 WARN；
-- dev document：`spring.config.activate.on-profile=dev`，pattern 含 `%X{trace_id:-}`、`%X{job:-}`；
-- 非 dev document：`logging.structured.format.console=ecs`、`logging.structured.ecs.service.name=uwork-server`。
+- dev document：`spring.config.activate.on-profile=dev`，pattern 含 `%clr(`、`%X{trace_id:-}`、`%X{job:-}`；
+- 非 dev document：`logging.file.name=logs/uwork-server.log`、`logging.logback.rollingpolicy.*`（5MB/7 天/100MB/启动清理）、`logging.structured.format.console=ecs`、`logging.structured.format.file=ecs`、`logging.structured.ecs.service.name=uwork-server`。
 
 `CloudStructuredLoggingIT` 断言一行可解析 JSON，包含 `@timestamp`、`log.level`、`log.logger`、`message`、`service.name`、`trace_id`、`ecs.version`；`CloudLogLevelDefaultIT` 断言默认 INFO 不输出 DEBUG、INFO 可输出。
 
@@ -186,7 +186,7 @@ spring:
       on-profile: dev
 logging:
   pattern:
-    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5p %logger{36} [%thread] trace_id=%X{trace_id:-} job=%X{job:-} - %msg%n"
+    console: "%clr(%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX}){faint} %clr(%-5p){} %clr(%logger{36}){cyan} %clr([%thread]){faint} %clr(trace_id=%X{trace_id:-}){faint} %clr(job=%X{job:-}){faint} - %msg%n"
 
 ---
 spring:
@@ -194,9 +194,18 @@ spring:
     activate:
       on-profile: "!dev"
 logging:
+  file:
+    name: logs/uwork-server.log
+  logback:
+    rollingpolicy:
+      max-file-size: 5MB
+      max-history: 7
+      total-size-cap: 100MB
+      clean-history-on-start: true
   structured:
     format:
       console: ecs
+      file: ecs
     ecs:
       service:
         name: uwork-server

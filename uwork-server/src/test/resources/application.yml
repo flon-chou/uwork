@@ -40,4 +40,4 @@ uwork:
 
 logging:
   pattern:
-    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5p %logger{36} [%thread] trace_id=%X{trace_id:-} job=%X{job:-} - %msg%n"
+    console: "%clr(%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX}){faint} %clr(%-5p){} %clr(%logger{36}){cyan} %clr([%thread]){faint} %clr(trace_id=%X{trace_id:-}){faint} %clr(job=%X{job:-}){faint} - %msg%n"

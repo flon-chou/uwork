@@ -5,7 +5,7 @@ import path from "node:path";
 import { dataRoot, logsDir } from "./paths";
 import { isPortFree } from "./port-check";
 import { ARTIFACT_PUBLIC_KEY } from "./artifact-key";
-import { cleanupLogsDir, writeKernelExitEvidence } from "./log-cleanup";
+import { writeKernelExitEvidence } from "./log-cleanup";
 import { formatTimestamp, mainLog, resolvedLogLevel } from "./logging";
 import { withTraceHeader } from "./trace";
 import { isAccountKey } from "../shared/safe-ids";
@@ -79,21 +79,6 @@ export class KernelSupervisor {
   ): Promise<number> {
     await this.stopLocked(); // 切号/重启先完全停止旧运行时（任一时刻只有一个活跃运行时）
     this.intentionalStop = false;
-    // spawn 前执行 logs 清理，保护即将拉起的账号族（main 族始终保护）
-    try {
-      const cleanup = cleanupLogsDir({
-        protectedAccountKeys: accountId === null ? [] : [accountId],
-      });
-      if (cleanup.removedFamilies.length > 0 || cleanup.overLimit) {
-        mainLog("INFO", "main", "logs.cleanup", {
-          removed_families: cleanup.removedFamilies.length,
-          total_bytes: cleanup.totalBytes,
-          over_limit: cleanup.overLimit,
-        });
-      }
-    } catch {
-      // 清理失败不阻塞内核启动
-    }
     // 残留内核进程可能占用区间内端口——预检占用、撞上换端口重试
     let port = 0;
     for (let attempt = 0; attempt < 10; attempt++) {

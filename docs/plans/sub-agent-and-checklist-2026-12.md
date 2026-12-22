@@ -63,7 +63,7 @@ Leader 会话 id 从客户端会话路由取得；成员身份从内核 HTTP 面
 
 - [ ] **Step 4: 归因失败环节**
 
-按四类逐项排除并记录证据：空间策略（§8.4/§8.5 中间件是否要求空间绑定）、预检与空间解析（`turn/admission.py` 的 `_start_local_round` → `RoundContextResolver.resolve`）、模型守卫、提示词分层（§4.12）。内核日志位置：`<UWORK_DATA_ROOT 或 ~/.uwork-dev>/logs/kernel-<account_id>.log`。
+按四类逐项排除并记录证据：空间策略（§8.4/§8.5 中间件是否要求空间绑定）、预检与空间解析（`turn/admission.py` 的 `_start_local_round` → `RoundContextResolver.resolve`）、模型守卫、提示词分层（§4.12）。内核日志位置：`<UWORK_DATA_ROOT 或 ~/.uwork-dev>/logs/kernel.log`。
 
 - [ ] **Step 5: 写结论并停**
 

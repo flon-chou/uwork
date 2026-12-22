@@ -6,7 +6,7 @@
 
 **Goal:** 在 Electron 主进程落地唯一 `main.log`、轮转与清理、trace 出站、崩溃/退出证据和渲染层错误摘要；全部值经安全标量/安全 ID 边界，不落原始 stderr、Error、DTO 或用户文本。
 
-**Architecture:** Node/Electron 没有官方滚动文件日志与保留期能力，因此保留最小自研 `logging.ts`/`log-cleanup.ts`；崩溃与 IPC 使用 Electron 官方 `crashReporter`/`ipcMain`；trace 头由主进程出站包装生成；渲染层只经 preload 单方法上报错误名、栈首帧与路由模板。
+**Architecture:** Node/Electron 没有官方滚动文件日志与保留期能力，因此保留最小自研 `logging.ts`（单文件 5MB×3 轮转）与 `log-cleanup.ts`（仅写单文件 `kernel-exit.log` 与正常退出标记）；日志目录不做跨族清理，`crash/` 清理由内核后台线程承担；崩溃与 IPC 使用 Electron 官方 `crashReporter`/`ipcMain`；trace 头由主进程出站包装生成；渲染层只经 preload 单方法上报错误名、栈首帧与路由模板。
 
 **Tech Stack:** TypeScript · Electron 45 · Node fs/crypto/path · React · vitest。
 
@@ -17,17 +17,17 @@
 - 依赖基础子计划 `src/shared/safe-ids.ts`、`src/shared/safe-error.ts`、`paths.crashDir()`；不重复定义 ID 正则。
 - logger 字段只接受 `string | number | boolean`；对象/Error/数组/函数不渲染；事件短语与字段不得含 CR/LF。
 - 非法 `UWORK_LOG_LEVEL` 回落 INFO，只记固定事件与长度，不记原始值。
-- `kernel-exit` 不写原始 stderr；只写时间、退出码/信号、stderr 字节数与 SHA-256 摘要。
-- 保留上限已确认保持较小体积：`logs/` 100MB、`crash/` 100MB、保留 7 天；云端 Docker `5m×3`、journal `100M/7day`；代码仍支持注入覆盖。
+- `kernel-exit.log` 不写原始 stderr；单文件覆盖，行内写 `account_key`、时间、退出码/信号、stderr 字节数与 SHA-256 摘要。
+- 清理按官方能力收敛并保持较小体积：`main.log`/`kernel.log` 单文件各 5MB×3、`kernel-exit.log` 单份；`crash/` 100MB、保留 7 天由内核后台线程清理；云端非 dev Boot 官方文件滚动 5MB/7 天/总量 100MB（stdout 保留时 Docker `5m×3`、journal `100M/7day` 兜底）。
 - `reply_id` 不从入站头读取；渲染层不生成/持有 `trace_id`。
 - `console-message` 不写 `main.log`，开发态也只输出 source basename 与行号，不输出 message。
 - 提交需用户授权；本计划不预授权提交。
 
 ---
 
-## Task C1: 主进程 logger 与清理规则
+## Task C1: 主进程 logger 与退出证据规则
 
-**前置裁定**：保留上限按“保留数据不要太大”确认：`logs/` 100MB、`crash/` 100MB、保留 7 天；代码保留可注入阈值。
+**前置裁定**：日志与崩溃清理按官方能力收敛：`main.log`/`kernel.log` 单文件 5MB×3，`crash/` 100MB/7 天移交内核后台清理，主进程不做目录扫描清理。
 
 **Files:**
 - Create: `uwork-client/frontend/src/main/logging.ts`
@@ -38,10 +38,8 @@
 - Consumes: `safe-ids.ts`、`paths.logsDir()`、`paths.crashDir()`。
 - Produces:
   - `parseLogLevel`、`configureMainLogging`、`resolvedLogLevel`、`formatLogLine`、`rotateIfNeeded`、`mainLog`；
-  - `cleanupLogsDir()` 返回 `{ removedFamilies, totalBytes, overLimit }`；
-  - `cleanupCrashDir()` 返回 `{ removed, totalBytes, overLimit }`；
-  - `writeKernelExitEvidence()` 只写安全元数据；
-  - `hasKernelExitEvidence()`、`writeCleanExitMarker()`、`consumeCleanExitMarker()`。
+  - `writeKernelExitEvidence()` 只写单文件 `kernel-exit.log` 的安全元数据；
+  - `hasKernelExitEvidence()` 只认单文件 `kernel-exit.log`；`writeCleanExitMarker()`、`consumeCleanExitMarker()`。
 
 - [ ] **Step 1: 写失败测试**
 
@@ -83,13 +81,11 @@ Expected: FAIL（模块不存在）。
 - 写失败降级 stderr，且 stderr 行同样只含安全字段；
 - 不保留空实现 `flushMainLog`；同步写无需 flush API。
 
-- [ ] **Step 4: 实现清理**
+- [ ] **Step 4: 实现退出证据**
 
-- `familyOfLogFile` 只接受 `main.log*`、`kernel-<合法 key>.log*`、`kernel-exit-<合法 key>.log`；
-- `cleanupLogsDir` 只有整族文件全部删除成功才加入 `removedFamilies`；返回 `overLimit`；
-- `cleanupCrashDir` 先删超过 7 天，再按最旧 mtime 删至 ≤100MB，返回剩余总量与 `overLimit`；
-- `writeKernelExitEvidence` 用 `requireAccountKey`，写 `stderr_tail_bytes` 与 `createHash("sha256")` 摘要，不写 tail；
-- `hasKernelExitEvidence` 只扫描合法 `kernel-exit-*.log`。
+- 不实现日志族/崩溃目录清理（`crash/` 清理由内核 `platform/crash_cleanup.py` 后台线程负责）；
+- `writeKernelExitEvidence` 用 `requireAccountKey` 写单份 `kernel-exit.log`，行内含 `account_key`、`stderr_tail_bytes` 与 `createHash("sha256")` 摘要，不写 tail；
+- `hasKernelExitEvidence` 只检查 `logs/kernel-exit.log` 是否存在。
 
 - [ ] **Step 5: 验证**
 
@@ -140,7 +136,7 @@ Expected: FAIL（模块/接口不存在）。
 - `trace.ts` 使用 `randomBytes(10)`＋32 字符 alphabet；`withTraceHeader` 用官方 `Headers` 覆盖写入 `X-UWork-Trace-Id`；
 - `diagnostics.ts`：
   - `configureMainLogging()` 由 `index.ts` 先调用，diagnostics 不重复配置；
-  - 清理 logs/crash；
+  - 不做 logs/crash 目录扫描清理（崩溃清理由内核后台线程承担）；
   - `app.setPath("crashDumps", crashDir())` 后 `crashReporter.start({ uploadToServer: false })`；
   - 用官方 `crashReporter.getLastCrashReport()`＋`hasKernelExitEvidence()` 判定上次异常退出；
   - `uncaughtException`/`unhandledRejection`/`render-process-gone`/`child-process-gone` 只记错误类/安全字段；
@@ -181,7 +177,7 @@ Expected: EXIT=0。
 
 - [ ] **Step 1: 写失败测试**
 
-- kernel 异常退出写 `kernel-exit-<合法 key>.log`，内容无 stderr 原文；
+- kernel 异常退出写单文件 `kernel-exit.log`（行内含 `account_key`），内容无 stderr 原文；
 - 正常 `stop()` 不写异常证据；
 - spawn env 透传归一后的 `UWORK_LOG_LEVEL`；
 - `KernelSupervisor.request/healthy` 带 trace 头；
@@ -197,7 +193,7 @@ Expected: FAIL。
 - `index.ts`：单实例锁成功后 `configureMainLogging()`→`installMainDiagnostics()`→`app.start`；锁失败只写 stderr，不写 `main.log`；
 - `console-message` 只在开发态输出 `renderer.console source=<basename> line=<n>`；
 - `will-quit` 停内核后 `markCleanExit()`；
-- `kernel.ts`：启动/就绪/停止/异常退出记固定事件；`kernel-exit` 用安全 key 与安全元数据；spawn 前执行 logs 清理并保护待拉起账号族；env 传 `resolvedLogLevel()`；
+- `kernel.ts`：启动/就绪/停止/异常退出记固定事件；`kernel-exit.log` 用安全 key（写入行内）与安全元数据；主进程不做日志/崩溃目录清理；env 传 `resolvedLogLevel()`；
 - `auth.ts`/`invite.ts`/`updater-ipc.ts` 只记固定事件、状态、计数与安全 ID，不记邮箱、令牌、URL、原始 error。
 
 - [ ] **Step 4: 验证**
@@ -216,8 +212,8 @@ Expected: EXIT=0。
 ## 自检清单
 
 - [ ] logger 不渲染对象/Error/数组；非法级别不反显 raw 值。
-- [ ] `kernel-exit` 不落 stderr 原文；文件名经 account key 校验。
-- [ ] logs/crash 清理返回 `overLimit`，删除失败不伪报成功。
+- [ ] `kernel-exit.log` 不落 stderr 原文；`account_key` 经校验后写入行内。
+- [ ] 主进程不做日志/崩溃目录清理；`crash/` 清理由内核后台线程负责且失败不伪报成功。
 - [ ] 主进程出站统一带 `X-UWork-Trace-Id`；渲染层不持有 trace。
 - [ ] 崩溃判定使用官方 `crashReporter.getLastCrashReport()`；IPC 只收白名单摘要。
 - [ ] 主进程生命周期行不写令牌、邮箱、URL、原始异常与 response body。

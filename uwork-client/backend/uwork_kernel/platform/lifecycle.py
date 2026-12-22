@@ -4,7 +4,7 @@
   （``KERNEL_ALREADY_RUNNING``，启动边界 fail-closed）；stale 持有者保守接管。
 - 父存活看门狗：主进程 spawn 时持有一条 stdin pipe；EOF（父崩溃/强退/dev
   重载）即优雅退出。macOS 无 PDEATHSIG，pipe-EOF 为可移植模式。
-- 持久滚动日志：``logs/kernel-<account>.log``（零正文：只记账号/端口/事件与
+- 持久滚动日志：``logs/kernel.log``（零正文：只记账号/端口/事件与
   脱敏元数据，不写会话正文、提示词或凭据）。
 """
 
@@ -225,11 +225,11 @@ def start_parent_watchdog(on_eof: Callable[[], None]) -> bool:
 
 
 def configure_kernel_logging(account_id: str | None) -> Path:
-    """持久滚动日志（设备层 logs/，零正文）＋stderr 双写。"""
-    name = require_account_key(account_id)
+    """持久滚动日志（设备层 logs/kernel.log，零正文）＋stderr 双写。"""
+    require_account_key(account_id)
     logs = runtime_paths.logs_dir()
     logs.mkdir(parents=True, exist_ok=True)
-    path = logs / f"kernel-{name}.log"
+    path = logs / "kernel.log"
     raw_level = os.environ.get("UWORK_LOG_LEVEL")
     level = logging.INFO
     invalid_level_length: int | None = None

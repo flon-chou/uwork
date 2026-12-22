@@ -16,6 +16,7 @@ from pathlib import Path
 import uvicorn
 
 from uwork_kernel.platform import runtime_paths
+from uwork_kernel.platform.crash_cleanup import start_background_maintenance
 from uwork_kernel.platform.lifecycle import (
     KernelAlreadyRunning,
     KernelLock,
@@ -60,6 +61,7 @@ def main() -> None:
     account_id = args.account or os.environ.get("UWORK_ACTIVE_ACCOUNT") or None
     log_path = configure_kernel_logging(account_id)
     install_kernel_exception_hooks(account_id)
+    start_background_maintenance()
     lock: KernelLock | None = None
     try:
         if account_id is not None:  # 账号级单例锁（§11.8；引导运行时无账号无需互斥）

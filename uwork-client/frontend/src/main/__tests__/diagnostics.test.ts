@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -73,22 +73,16 @@ describe("主进程诊断装配", () => {
     rmSync(mocks.root, { recursive: true, force: true });
   });
 
-  it("装配 crashReporter、清理过旧崩溃并据 kernel-exit 标记上次异常退出", async () => {
+  it("装配 crashReporter 并据 kernel-exit 标记上次异常退出", async () => {
     const mod = await loadDiagnostics();
     mkdirSync(mocks.logs, { recursive: true });
-    writeFileSync(path.join(mocks.logs, "kernel-exit-qz4m2xk7ab3c.log"), "evidence");
-    mkdirSync(mocks.crash, { recursive: true });
-    const old = path.join(mocks.crash, "old.dmp");
-    writeFileSync(old, "x".repeat(100));
-    const eightDaysAgo = new Date(Date.now() - 8 * 24 * 3600 * 1000);
-    utimesSync(old, eightDaysAgo, eightDaysAgo);
+    writeFileSync(path.join(mocks.logs, "kernel-exit.log"), "evidence");
 
     mod.configureMainLogging();
     mod.installMainDiagnostics();
 
     expect(mocks.setPath).toHaveBeenCalledWith("crashDumps", mocks.crash);
     expect(mocks.crashStart).toHaveBeenCalledWith({ uploadToServer: false });
-    expect(existsSync(old)).toBe(false);
     expect(mod.wasPreviousExitAbnormal()).toBe(true);
     const content = mainLogContent();
     expect(content).toContain("app.previous_exit_abnormal");

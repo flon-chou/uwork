@@ -34,11 +34,11 @@ public final class TraceContext {
         long started = System.nanoTime();
         try (MDC.MDCCloseable trace = MDC.putCloseable(MDC_TRACE_ID, traceId);
                 MDC.MDCCloseable jobScope = MDC.putCloseable(MDC_JOB, job)) {
-            log.info("定时任务开始 job={}", job);
+            log.debug("定时任务开始 job={}", job);
             try {
                 return action.get();
             } finally {
-                log.info("定时任务结束 job={} duration_ms={}", job,
+                log.debug("定时任务结束 job={} duration_ms={}", job,
                         (System.nanoTime() - started) / 1_000_000);
             }
         }

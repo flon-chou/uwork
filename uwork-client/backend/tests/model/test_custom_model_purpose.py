@@ -16,6 +16,7 @@ from uwork_kernel.model.catalog import custom_model_capabilities, merged_models
 from uwork_kernel.model.custom import custom_model_views
 from uwork_kernel.model.custom_store import (
     CUSTOM_MODEL_PURPOSE_INVALID,
+    CustomModelDimensionsInvalid,
     CustomModelSecretStore,
     CustomModelStore,
 )
@@ -90,13 +91,18 @@ async def test_create_defaults_chat_and_views_expose_purpose(
                 credential_id="cred-embedding",
                 upstream_model="nomic-embed-text",
                 purpose="embedding",
+                dimensions=768,
             ),
         )
         assert embedding.status_code == 201, embedding.text
         assert embedding.json()["purpose"] == "embedding"
+        assert embedding.json()["dimensions"] == 768
 
         listed = (await client.get("/v1/custom-models")).json()["custom_models"]
-        assert sorted(row["purpose"] for row in listed) == ["chat", "embedding"]
+        assert sorted((row["purpose"], row["dimensions"]) for row in listed) == [
+            ("chat", None),
+            ("embedding", 768),
+        ]
 
 
 @pytest.mark.parametrize(
@@ -106,9 +112,14 @@ async def test_create_defaults_chat_and_views_expose_purpose(
             "purpose": "embedding",
             "protocol": "anthropic",
             "base_url": "https://api.anthropic.com",
+            "dimensions": 768,
         },
         {"purpose": "rerank", "protocol": "openai"},
         {"purpose": "", "protocol": "openai"},
+        {"purpose": "embedding"},
+        {"purpose": "embedding", "dimensions": 0},
+        {"purpose": "embedding", "dimensions": -768},
+        {"dimensions": 1536},
     ],
 )
 async def test_create_rejects_invalid_purpose_without_write(
@@ -132,11 +143,21 @@ async def test_patch_purpose_validates_and_persists(
         assert openai_row.status_code == 201, openai_row.text
         openai_id = openai_row.json()["id"]
 
-        patched = await client.patch(
+        missing_dimension = await client.patch(
             f"/v1/custom-models/{openai_id}", json={"purpose": "embedding"}
+        )
+        assert missing_dimension.status_code == 422, missing_dimension.text
+        assert (
+            missing_dimension.json()["detail"]["code"] == CUSTOM_MODEL_PURPOSE_INVALID
+        )
+
+        patched = await client.patch(
+            f"/v1/custom-models/{openai_id}",
+            json={"purpose": "embedding", "dimensions": 768},
         )
         assert patched.status_code == 200, patched.text
         assert patched.json()["purpose"] == "embedding"
+        assert patched.json()["dimensions"] == 768
 
         invalid = await client.patch(
             f"/v1/custom-models/{openai_id}", json={"purpose": "bogus"}
@@ -144,9 +165,33 @@ async def test_patch_purpose_validates_and_persists(
         assert invalid.status_code == 422, invalid.text
         assert invalid.json()["detail"]["code"] == CUSTOM_MODEL_PURPOSE_INVALID
 
+        invalid_dimension = await client.patch(
+            f"/v1/custom-models/{openai_id}", json={"dimensions": 0}
+        )
+        assert invalid_dimension.status_code == 422, invalid_dimension.text
+        assert (
+            invalid_dimension.json()["detail"]["code"] == CUSTOM_MODEL_PURPOSE_INVALID
+        )
+
+        chat_with_dimensions = await client.patch(
+            f"/v1/custom-models/{openai_id}", json={"purpose": "chat"}
+        )
+        assert chat_with_dimensions.status_code == 422, chat_with_dimensions.text
+        assert (
+            chat_with_dimensions.json()["detail"]["code"] == CUSTOM_MODEL_PURPOSE_INVALID
+        )
+
+        cleared = await client.patch(
+            f"/v1/custom-models/{openai_id}",
+            json={"purpose": "chat", "dimensions": None},
+        )
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["purpose"] == "chat"
+        assert cleared.json()["dimensions"] is None
+
         listed = (await client.get("/v1/custom-models")).json()["custom_models"]
-        assert [(row["id"], row["purpose"]) for row in listed] == [
-            (openai_id, "embedding")
+        assert [(row["id"], row["purpose"], row["dimensions"]) for row in listed] == [
+            (openai_id, "chat", None)
         ]
 
         anthropic_row = await client.post(
@@ -160,15 +205,45 @@ async def test_patch_purpose_validates_and_persists(
         assert anthropic_row.status_code == 201, anthropic_row.text
         anthropic_id = anthropic_row.json()["id"]
         rejected = await client.patch(
-            f"/v1/custom-models/{anthropic_id}", json={"purpose": "embedding"}
+            f"/v1/custom-models/{anthropic_id}",
+            json={"purpose": "embedding", "dimensions": 768},
         )
         assert rejected.status_code == 422, rejected.text
         assert rejected.json()["detail"]["code"] == CUSTOM_MODEL_PURPOSE_INVALID
         listed = {
-            row["id"]: row["purpose"]
+            row["id"]: (row["purpose"], row["dimensions"])
             for row in (await client.get("/v1/custom-models")).json()["custom_models"]
         }
-        assert listed[anthropic_id] == "chat"
+        assert listed[anthropic_id] == ("chat", None)
+
+
+def test_store_enforces_dimension_purpose_invariant(tmp_path: Path) -> None:
+    db = tmp_path / "platform.db"
+    create_platform_schema(db)
+    store = CustomModelStore(db)
+    base = {
+        "label": "本地向量",
+        "provider": "custom",
+        "protocol": "openai",
+        "base_url": "http://127.0.0.1:11434",
+        "upstream_model": "nomic-embed-text",
+        "context_size": 8192,
+        "supports_thinking": False,
+        "credential_id": "cred-store-dim",
+    }
+    with pytest.raises(CustomModelDimensionsInvalid):
+        store.create(**base, purpose="embedding")
+    with pytest.raises(CustomModelDimensionsInvalid):
+        store.create(**base, purpose="embedding", dimensions=0)
+    with pytest.raises(CustomModelDimensionsInvalid):
+        store.create(**base, dimensions=1536)
+    row = store.create(**base, purpose="embedding", dimensions=768)
+    assert row.dimensions == 768
+    with pytest.raises(CustomModelDimensionsInvalid):
+        store.update(row.id, purpose="chat")
+    updated = store.update(row.id, purpose="chat", dimensions=None)
+    assert updated.purpose == "chat"
+    assert updated.dimensions is None
 
 
 def test_custom_views_map_capabilities_and_source_by_purpose(
@@ -195,16 +270,20 @@ def test_custom_views_map_capabilities_and_source_by_purpose(
         supports_thinking=False,
         credential_id="cred-local-view",
         purpose="embedding",
+        dimensions=768,
     )
     assert custom_model_capabilities(embedding_row.purpose) == ["embedding"]
     views = {view["model_id"]: view for view in custom_model_views()}
     chat_view = views["byok:" + chat_row.id]
     embedding_view = views["byok:" + embedding_row.id]
     assert chat_view["purpose"] == "chat"
+    assert chat_view["dimensions"] is None
     assert chat_view["capabilities"] == ["text"]
     assert chat_view["source"] == "custom"
     assert embedding_view["purpose"] == "embedding"
+    assert embedding_view["dimensions"] == 768
     assert embedding_view["capabilities"] == ["embedding"]
+    assert "text" not in embedding_view["capabilities"]
     assert embedding_view["source"] == "custom"
 
     platform = merged_models(
@@ -231,6 +310,7 @@ async def test_models_endpoint_distinguishes_platform_and_local_tier(
         supports_thinking=False,
         credential_id="cred-local-catalog",
         purpose="embedding",
+        dimensions=768,
     )
 
     def handler(_request: httpx.Request) -> httpx.Response:
@@ -260,4 +340,5 @@ async def test_models_endpoint_distinguishes_platform_and_local_tier(
     assert platform["capabilities"] == ["embedding"]
     assert local["source"] == "custom"
     assert local["purpose"] == "embedding"
+    assert local["dimensions"] == 768
     assert local["capabilities"] == ["embedding"]

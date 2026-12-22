@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
+from agentscope.credential import OllamaCredential
 from agentscope.embedding import (
     DashScopeEmbeddingModel,
     EmbeddingModelBase,
@@ -369,7 +370,7 @@ class AccountMemoryModels:
         )
 
     def _custom_embedding_model(self, model_id: str) -> EmbeddingModelBase[Any]:
-        """本地档向量模型：登记须携带向量维度；当前登记未含维度字段，显式拒绝。"""
+        """本地档向量模型：官方 OllamaCredential＋OllamaEmbeddingModel 本机直连。"""
         accessor = configured_custom_models()
         if accessor is None:
             raise ModelConfigUnavailable(VECTOR_MODEL_REQUIRED, "自定义模型登记未就绪")
@@ -379,6 +380,20 @@ class AccountMemoryModels:
             raise ModelConfigUnavailable(
                 VECTOR_MODEL_REQUIRED, f"自定义向量模型不可用：{model_id}"
             )
-        raise ModelConfigUnavailable(
-            VECTOR_MODEL_REQUIRED, f"本地档向量模型缺少向量维度信息：{model_id}"
-        )
+        dimensions = row.dimensions
+        if dimensions is None or dimensions <= 0:
+            raise ModelConfigUnavailable(VECTOR_MODEL_REQUIRED, f"向量模型缺少维度信息：{model_id}")
+        credential = OllamaCredential(host=row.base_url)
+        try:
+            model: EmbeddingModelBase[Any] = OllamaEmbeddingModel(
+                credential=credential,
+                model=row.upstream_model,
+                dimensions=dimensions,
+            )
+        except ModuleNotFoundError as exc:
+            if exc.name != "ollama":
+                raise
+            raise ModelConfigUnavailable(
+                VECTOR_MODEL_REQUIRED, "本地档向量模型运行依赖缺失：ollama"
+            ) from exc
+        return model

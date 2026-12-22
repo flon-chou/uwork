@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from typing import Any
 
 import httpx
@@ -242,6 +243,7 @@ async def test_custom_chat_memory_model_rejects_missing_secret_or_wrong_purpose(
         supports_thinking=False,
         credential_id="cred-embedding-purpose",
         purpose="embedding",
+        dimensions=768,
     )
     with pytest.raises(ModelConfigUnavailable) as exc2:
         await _client(
@@ -250,9 +252,15 @@ async def test_custom_chat_memory_model_rejects_missing_secret_or_wrong_purpose(
     assert exc2.value.code == MEMORY_MODEL_REQUIRED
 
 
-async def test_custom_embedding_model_explicitly_rejects_without_dimension(
+async def test_custom_embedding_model_uses_official_ollama_direct_connection(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import sqlite3
+    from types import SimpleNamespace
+
+    from agentscope.credential import OllamaCredential
+    from agentscope.embedding import OllamaEmbeddingModel
+
     from uwork_kernel.model.custom_store import BYOK_MODEL_PREFIX
 
     store, _ = _configure_custom_registry(tmp_path, monkeypatch)
@@ -266,18 +274,145 @@ async def test_custom_embedding_model_explicitly_rejects_without_dimension(
         supports_thinking=False,
         credential_id="cred-local-embedding",
         purpose="embedding",
+        dimensions=768,
     )
+    from types import ModuleType
+
+    fake_clients: list[Any] = []
+
+    class FakeOllamaClient:
+        def __init__(self, host: str | None = None) -> None:
+            self.host = host
+            self._client = SimpleNamespace(base_url=host or "http://localhost:11434")
+            self.embed_calls: list[dict[str, Any]] = []
+
+        async def embed(self, **kwargs: Any) -> Any:
+            self.embed_calls.append(kwargs)
+            return SimpleNamespace(
+                embeddings=[[0.1] * int(kwargs["dimensions"])],
+                prompt_eval_count=2,
+            )
+
+    def fake_async_client(host: str | None = None) -> FakeOllamaClient:
+        client = FakeOllamaClient(host)
+        fake_clients.append(client)
+        return client
+
+    fake_ollama = ModuleType("ollama")
+    fake_ollama.AsyncClient = fake_async_client  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "ollama", fake_ollama)
+
+    requests: list[httpx.Request] = []
+    models = await _client(
+        {**DEFAULTS, "embedding_model_id": BYOK_MODEL_PREFIX + row.id},
+        captured=requests,
+    ).resolve()
+    # 解析只读账号默认配置；不经网关、不触发预检或建轮
+    assert [request.url.path for request in requests] == ["/api/v1/model-defaults"]
+    assert isinstance(models.embedding_model, OllamaEmbeddingModel)
+    assert not isinstance(models.embedding_model, GatewayEmbeddingModel)
+    credential = models.embedding_model.credential
+    assert isinstance(credential, OllamaCredential)
+    assert not isinstance(credential, GatewayCredential)
+    assert credential.host == "http://127.0.0.1:11434"
+    assert models.embedding_model.model == "nomic-embed-text"
+    assert models.embedding_model.dimensions == 768
+    assert not hasattr(models.embedding_model, "_gateway_headers")
+
+    assert len(fake_clients) == 1
+    fake_client = fake_clients[0]
+    assert fake_client.host == "http://127.0.0.1:11434"
+    response = await models.embedding_model(["hello"])
+    assert len(response.embeddings) == 1
+    # 本机直连请求只带 Ollama 参数，不含网关/BYOK/轮归属头
+    assert fake_client.embed_calls == [
+        {
+            "input": ["hello"],
+            "model": "nomic-embed-text",
+            "dimensions": 768,
+        }
+    ]
+    with sqlite3.connect(tmp_path / "platform.db") as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM business_pending_reply"
+        ).fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT COUNT(*) FROM business_settle_outbox"
+        ).fetchone()[0] == 0
+
+
+async def test_custom_embedding_model_rejects_missing_or_invalid_dimension(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+
+    from uwork_kernel.model.custom_store import BYOK_MODEL_PREFIX
+
+    store, _ = _configure_custom_registry(tmp_path, monkeypatch)
+    db = tmp_path / "platform.db"
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "INSERT INTO business_custom_model (id, label, provider, protocol, base_url,"
+            " upstream_model, context_size, supports_thinking, purpose, dimensions, enabled,"
+            " credential_id, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                "legacyembed",
+                "存量无维度",
+                "custom",
+                "openai",
+                "http://127.0.0.1:11434",
+                "nomic-embed-text",
+                8192,
+                0,
+                "embedding",
+                None,
+                1,
+                "cred-legacy-embed",
+                "2026-12-23T00:00:00+00:00",
+                "2026-12-23T00:00:00+00:00",
+            ),
+        )
+        conn.commit()
     with pytest.raises(ModelConfigUnavailable) as exc:
         await _client(
-            {**DEFAULTS, "embedding_model_id": BYOK_MODEL_PREFIX + row.id}
+            {**DEFAULTS, "embedding_model_id": BYOK_MODEL_PREFIX + "legacyembed"}
         ).resolve()
     assert exc.value.code == VECTOR_MODEL_REQUIRED
+
+    with sqlite3.connect(db) as conn:
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO business_custom_model (id, label, provider, protocol, base_url,"
+                " upstream_model, context_size, supports_thinking, purpose, dimensions,"
+                " enabled, credential_id, created_at, updated_at)"
+                " VALUES ('badzero', '非法维度', 'custom', 'openai',"
+                " 'http://127.0.0.1:11434', 'nomic-embed-text', 8192, 0, 'embedding', 0,"
+                " 1, 'cred-bad-zero', '2026-12-23T00:00:00+00:00',"
+                " '2026-12-23T00:00:00+00:00')"
+            )
 
     with pytest.raises(ModelConfigUnavailable) as missing:
         await _client(
             {**DEFAULTS, "embedding_model_id": BYOK_MODEL_PREFIX + "no-such-row"}
         ).resolve()
     assert missing.value.code == VECTOR_MODEL_REQUIRED
+
+    chat_row = store.create(
+        label="对话用途",
+        provider="custom",
+        protocol="openai",
+        base_url="https://api.example.com/v1",
+        upstream_model="m-chat",
+        context_size=64000,
+        supports_thinking=False,
+        credential_id="cred-chat-as-embedding",
+    )
+    with pytest.raises(ModelConfigUnavailable) as wrong_purpose:
+        await _client(
+            {**DEFAULTS, "embedding_model_id": BYOK_MODEL_PREFIX + chat_row.id}
+        ).resolve()
+    assert wrong_purpose.value.code == VECTOR_MODEL_REQUIRED
 
 
 def test_embedding_dimensions_from_official_card_or_rejected() -> None:

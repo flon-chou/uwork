@@ -29,6 +29,7 @@ _COLUMNS = (
     "context_size",
     "supports_thinking",
     "purpose",
+    "dimensions",
     "enabled",
     "credential_id",
 )
@@ -51,6 +52,31 @@ def purpose_protocol_valid(purpose: str, protocol: str) -> bool:
     return protocol in ("openai", "anthropic")
 
 
+class CustomModelDimensionsInvalid(ValueError):
+    """向量维度与用途不匹配（向量用途必填正整数，对话用途须为空）。"""
+
+
+def validate_dimensions(purpose: str, dimensions: int | None) -> None:
+    if purpose == "embedding":
+        if (
+            dimensions is None
+            or isinstance(dimensions, bool)
+            or not isinstance(dimensions, int)
+            or dimensions <= 0
+        ):
+            raise CustomModelDimensionsInvalid("向量用途模型必须提供正整数维度")
+        return
+    if dimensions is not None:
+        raise CustomModelDimensionsInvalid("对话用途模型不得填写向量维度")
+
+
+class _UnsetType:
+    """区分更新未提供维度与显式清空（NULL）。"""
+
+
+_UNSET = _UnsetType()
+
+
 @dataclass(frozen=True)
 class CustomModelRow:
     id: str
@@ -62,6 +88,7 @@ class CustomModelRow:
     context_size: int
     supports_thinking: bool
     purpose: str
+    dimensions: int | None
     enabled: bool
     credential_id: str
 
@@ -98,8 +125,9 @@ class CustomModelStore:
             context_size=int(record[6]),
             supports_thinking=bool(record[7]),
             purpose=record[8],
-            enabled=bool(record[9]),
-            credential_id=record[10],
+            dimensions=None if record[9] is None else int(record[9]),
+            enabled=bool(record[10]),
+            credential_id=record[11],
         )
 
     def list(self, *, enabled_only: bool = False) -> list[CustomModelRow]:
@@ -139,15 +167,17 @@ class CustomModelStore:
         supports_thinking: bool,
         credential_id: str,
         purpose: str = DEFAULT_CUSTOM_MODEL_PURPOSE,
+        dimensions: int | None = None,
     ) -> CustomModelRow:
+        validate_dimensions(purpose, dimensions)
         model_id = secrets.token_hex(6)
         now = _now()
         with tx_db(self._db_path) as conn:
             conn.execute(
                 "INSERT INTO business_custom_model (id, label, provider, protocol, base_url,"
-                " upstream_model, context_size, supports_thinking, purpose, enabled,"
-                " credential_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1,"
-                " ?, ?, ?)",
+                " upstream_model, context_size, supports_thinking, purpose, dimensions, enabled,"
+                " credential_id, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
                 (
                     model_id,
                     label,
@@ -158,6 +188,7 @@ class CustomModelStore:
                     context_size,
                     int(supports_thinking),
                     purpose,
+                    dimensions,
                     credential_id,
                     now,
                     now,
@@ -176,7 +207,15 @@ class CustomModelStore:
         supports_thinking: bool | None = None,
         context_size: int | None = None,
         purpose: str | None = None,
+        dimensions: int | None | _UnsetType = _UNSET,
     ) -> CustomModelRow:
+        current = self.get(model_id)
+        assert current is not None
+        effective_purpose = purpose if purpose is not None else current.purpose
+        effective_dimensions = (
+            current.dimensions if isinstance(dimensions, _UnsetType) else dimensions
+        )
+        validate_dimensions(effective_purpose, effective_dimensions)
         assignments: list[str] = []
         values: list[Any] = []
         if label is not None:
@@ -185,6 +224,9 @@ class CustomModelStore:
         if purpose is not None:
             assignments.append("purpose = ?")
             values.append(purpose)
+        if not isinstance(dimensions, _UnsetType):
+            assignments.append("dimensions = ?")
+            values.append(dimensions)
         if enabled is not None:
             assignments.append("enabled = ?")
             values.append(int(enabled))

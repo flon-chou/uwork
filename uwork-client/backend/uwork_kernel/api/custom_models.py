@@ -14,6 +14,7 @@ from uwork_kernel.model.custom_store import (
     CUSTOM_MODEL_NOT_FOUND,
     CUSTOM_MODEL_PURPOSE_INVALID,
     DEFAULT_CUSTOM_MODEL_PURPOSE,
+    CustomModelDimensionsInvalid,
     CustomModelLabelTooLong,
     CustomModelRow,
     CustomModelSecretStore,
@@ -21,6 +22,7 @@ from uwork_kernel.model.custom_store import (
     credential_type_of,
     purpose_protocol_valid,
     resolve_label,
+    validate_dimensions,
 )
 
 
@@ -34,6 +36,7 @@ class CustomModelCreate(BaseModel):
     supports_thinking: bool = False
     credential_id: str = Field(min_length=1, max_length=64)
     purpose: str = DEFAULT_CUSTOM_MODEL_PURPOSE
+    dimensions: int | None = None
 
 
 class CustomModelPatch(BaseModel):
@@ -42,6 +45,7 @@ class CustomModelPatch(BaseModel):
     supports_thinking: bool | None = None
     context_size: int | None = Field(default=None, ge=1024, le=10_000_000)
     purpose: str | None = None
+    dimensions: int | None = None
 
 
 class SecretPayload(BaseModel):
@@ -67,6 +71,7 @@ def _view(row: CustomModelRow) -> dict[str, Any]:
         "context_size": row.context_size,
         "supports_thinking": row.supports_thinking,
         "purpose": row.purpose,
+        "dimensions": row.dimensions,
         "enabled": row.enabled,
         "credential_id": row.credential_id,
         "credential_type": credential_type_of(row.protocol),
@@ -82,6 +87,16 @@ def _require_valid_purpose(purpose: str, protocol: str) -> None:
                 "message": "模型用途非法或与所选协议不匹配",
             },
         )
+
+
+def _require_valid_dimensions(purpose: str, dimensions: int | None) -> None:
+    try:
+        validate_dimensions(purpose, dimensions)
+    except CustomModelDimensionsInvalid as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": CUSTOM_MODEL_PURPOSE_INVALID, "message": str(exc)},
+        ) from exc
 
 
 def _required_label(label: str, upstream_model: str) -> str:
@@ -110,6 +125,7 @@ def build_custom_models_router(
     @router.post("/v1/custom-models", status_code=201)
     async def create_custom_model(payload: CustomModelCreate) -> dict[str, Any]:
         _require_valid_purpose(payload.purpose, payload.protocol)
+        _require_valid_dimensions(payload.purpose, payload.dimensions)
         if store.by_credential_id(payload.credential_id) is not None:
             raise HTTPException(
                 status_code=409,
@@ -130,6 +146,7 @@ def build_custom_models_router(
                 supports_thinking=payload.supports_thinking,
                 credential_id=payload.credential_id,
                 purpose=payload.purpose,
+                dimensions=payload.dimensions,
             )
         )
 
@@ -140,6 +157,11 @@ def build_custom_models_router(
             raise _not_found()
         if payload.purpose is not None:
             _require_valid_purpose(payload.purpose, row.protocol)
+        effective_purpose = payload.purpose if payload.purpose is not None else row.purpose
+        effective_dimensions = (
+            payload.dimensions if "dimensions" in payload.model_fields_set else row.dimensions
+        )
+        _require_valid_dimensions(effective_purpose, effective_dimensions)
         return _view(
             store.update(
                 model_id,
@@ -148,6 +170,7 @@ def build_custom_models_router(
                 supports_thinking=payload.supports_thinking,
                 context_size=payload.context_size,
                 purpose=payload.purpose,
+                dimensions=effective_dimensions,
             )
         )
 

@@ -123,6 +123,7 @@ def custom_model_views() -> list[dict[str, Any]]:
                 "icon_url": None,
                 "source": "custom",
                 "purpose": row.purpose,
+                "dimensions": row.dimensions,
                 "capabilities": custom_model_capabilities(row.purpose),
                 "credential_id": row.credential_id,
                 "credential_type": credential_type_of(row.protocol),

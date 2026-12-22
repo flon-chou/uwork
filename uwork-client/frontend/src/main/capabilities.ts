@@ -20,6 +20,7 @@ import { app, BrowserWindow, dialog, ipcMain } from "electron";
 import { activeAccountId, authedJsonDirect, currentBearerToken, kernelTicketJson } from "./auth";
 import { dataRoot } from "./paths";
 import { projectReference } from "./chat-monitor-projection";
+import { withTraceHeader } from "./trace";
 
 interface IpcResult {
   status: number;
@@ -159,7 +160,7 @@ export function registerCapabilitiesIpc(): void {
     try {
       const response = await fetch(
         `${serverOrigin()}/api/v1/capability-icons/${encodeURIComponent(iconKey)}`,
-        { headers: { authorization: `Bearer ${token}` } });
+        withTraceHeader({ headers: { authorization: `Bearer ${token}` } }));
       if (!response.ok) return null;
       const contentType = (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
       if (!ICON_CONTENT_TYPES.has(contentType)) return null;
@@ -186,7 +187,10 @@ export function registerCapabilitiesIpc(): void {
       const url =
         `${serverOrigin()}/api/v1/capabilities/${encodeURIComponent(item.capability_id)}` +
         `/versions/${encodeURIComponent(item.version)}/archive`;
-      const response = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
+      const response = await fetch(
+        url,
+        withTraceHeader({ headers: { authorization: `Bearer ${token}` } }),
+      );
       if (!response.ok || response.body === null) {
         return { status: response.status, body: { detail: "制品下载失败，请稍后重试" } };
       }

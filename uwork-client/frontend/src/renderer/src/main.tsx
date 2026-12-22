@@ -7,6 +7,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import AppRouter from "./AppRouter";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
+import { installRendererErrorReporting } from "./diagnostics";
 // US-CLI-70 主题库：外观解析（token 单源；即时生效持久化，无需重启）
 import { useAppearanceFontSize, useResolvedAppearance } from "./appearanceStore";
 import { themeForAppearance } from "./theme";
@@ -46,3 +47,5 @@ function ThemedApp() {
 }
 
 createRoot(document.getElementById("root")!).render(<ThemedApp />);
+
+installRendererErrorReporting();

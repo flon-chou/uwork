@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { StreamEnvelope, StreamEvent } from "../shared/chat-events";
 import type { SessionNotice, SessionStatusEvent } from "../shared/session-status";
+import { RENDERER_ERROR_CHANNEL } from "../shared/renderer-error";
+import type { RendererErrorReport } from "../shared/renderer-error";
 import { createDropPasteHandlers } from "./chat-drop-zone";
 
 // 冷启动补投缓冲（整改 T13）：preload 先于页面脚本执行——渲染层挂载前派发的 token
@@ -93,6 +95,11 @@ const api = {
   },
   app: {
     dataRoot: () => ipcRenderer.invoke("app:dataRoot"),
+  },
+  // 渲染层错误摘要：仅单方法上报白名单字段（错误名/首帧/路由），不接正文与整段栈
+  diagnostics: {
+    reportRendererError: (report: RendererErrorReport) =>
+      ipcRenderer.invoke(RENDERER_ERROR_CHANNEL, report),
   },
   // 阶段 4 T13：邀请链与组织域（白名单 IPC；仅 token 透传、无凭据出入渲染层）
   invite: {

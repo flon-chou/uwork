@@ -3,6 +3,7 @@
 // 私有缓存命中不重复取数。
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { isTraceId } from "../../shared/safe-ids";
 
 const mocks = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
@@ -64,7 +65,9 @@ describe("capabilities:iconDataUrl", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toContain("/api/v1/capability-icons/icon-png-1");
-    expect((init.headers as Record<string, string>).authorization).toBe("Bearer bearer-token");
+    const headers = new Headers(init.headers);
+    expect(headers.get("authorization")).toBe("Bearer bearer-token");
+    expect(isTraceId(headers.get("x-uwork-trace-id"))).toBe(true);
   });
 
   it("私有缓存命中不重复取数", async () => {

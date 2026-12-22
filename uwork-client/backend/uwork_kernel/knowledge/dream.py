@@ -1,18 +1,16 @@
-"""记忆页与 dream 双形态（T-a06；US-CLI-21；§8.7 dream 触发行/P-10d）。
+"""记忆页与 dream 双形态（T-a06；US-CLI-21；§8.7/§8.19.1）。
 
 - ``DreamService.trigger(space_id, source)``：① manual＝记忆页「立即整理
-  记忆」显式触发（官方 ``auto_dream`` job，P-10d：同一 ``_dream_steps``
-  管线，产物=digest 节点）；② idle＝``dream_cron`` 每日窗口（默认 23 时
-  段）判定＋每日一次（客户端在线空闲调度调用，内核校验窗口与去重）。
-- 零余额不启动整理（US-CLI-43④；计费预检联测落 T-d06——``balance_ok``
-  入参即联测断言位）。计费独立项经既有云端链（§8.7 计费行），内核不新建
-  计费。
+  记忆」显式触发（官方 ``auto_dream`` job）；② idle＝``dream_cron`` 每日
+  窗口（默认 23 时段）判定＋每日一次（客户端在线空闲调度调用，内核校验
+  窗口与去重）。
+- 零余额不启动整理（US-CLI-43④）。计费独立项经既有云端链。
+- 整理/重建经注册表 ``exclusive`` 独占空间目录（与写回中间件实例互斥，
+  整理期间暂停装配），经官方 ReMe 公开应用入口 ``run_job`` 驱动，注入与
+  记忆写回同源的账号级记忆模型与向量模型；不读取官方中间件私有属性。
 - 记忆条目 ``list_memories``/``delete_memory``：daily/digest 卡片可读可删
-  （US-CLI-21）；**删除后索引重建（官方 reindex job）先于成功返回**——
-  否则索引仍指向已删卡片；投影不暴露记忆库物理路径。
-- 官方边界注记：官方 ReMe 中间件未暴露 job 面；dream/reindex 经内嵌
-  ``reme.ReMe`` 应用的公开 ``run_job`` 驱动（应用经公开 memory_search
-  首调完成惰性启动；P-10d 核证口径），不导入 agentscope 私有模块。
+  （US-CLI-21）；**删除后索引重建（官方 reindex job）先于成功返回**；
+  投影不暴露记忆库物理路径。
 """
 
 from __future__ import annotations
@@ -20,14 +18,17 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from uwork_kernel.knowledge.memory import MemoryRegistry
+from uwork_kernel.model.config import MemoryModels
+from uwork_kernel.platform.reme_app import open_reme_application
 
 # dream_cron 默认窗口（官方 0 23 * * *）：23 时段（§8.7 dream 触发行）
 _DREAM_WINDOW_HOUR = 23
 
-JobRunner = Callable[..., Awaitable[None]]
+AppFactory = Callable[[Path, MemoryModels], Awaitable[Any]]
 
 
 @dataclass(frozen=True)
@@ -52,33 +53,32 @@ class MemoryEntry:
     updated_at: str
 
 
-async def _default_job_runner(app: Any, name: str, **kwargs: Any) -> None:
-    """默认 job 执行：内嵌 ReMe 应用公开 run_job（dream 管线走模型链）。"""
-    response = await app.run_job(name, **kwargs)
-    if getattr(response, "success", True) is False:
-        raise RuntimeError(f"ReMe {name!r} failed: {getattr(response, 'answer', '')}")
-
-
-async def _started_app(middleware: Any) -> Any:
-    """官方中间件内嵌 ReMe 应用（公开面启动：memory_search 首调驱动惰性启动）。"""
-    if getattr(middleware, "_app", None) is None:
-        (tool,) = await middleware.list_tools()
-        await tool(query="uwork-reme-start", limit=1)
-    app = getattr(middleware, "_app", None)
-    if app is None:  # pragma: no cover - 启动异常兜底
-        raise RuntimeError("ReMe 内嵌应用未启动")
-    return app
+async def _default_app_factory(root: Path, models: MemoryModels) -> Any:
+    return await open_reme_application(root, models)
 
 
 class DreamService:
     """dream 双形态＋记忆条目面（实例由 MemoryRegistry 单例供给）。"""
 
     def __init__(
-        self, registry: MemoryRegistry, *, job_runner: JobRunner | None = None
+        self, registry: MemoryRegistry, *, app_factory: AppFactory | None = None
     ) -> None:
         self._registry = registry
-        self._job_runner: JobRunner = job_runner or _default_job_runner
+        self._app_factory: AppFactory = app_factory or _default_app_factory
         self._last_idle_day: dict[str, str] = {}  # space_id → 已触发日（进程内）
+
+    async def _run_job(self, space_id: str, name: str, **kwargs: Any) -> None:
+        """独占空间目录并驱动官方公开 ``run_job``（应用构造/关闭同域）。"""
+        async with self._registry.exclusive(space_id) as lease:
+            app = await self._app_factory(lease.root, lease.models)
+            try:
+                response = await app.run_job(name, **kwargs)
+                if getattr(response, "success", True) is False:
+                    raise RuntimeError(
+                        f"ReMe {name!r} failed: {getattr(response, 'answer', '')}"
+                    )
+            finally:
+                await app.close()
 
     async def trigger(
         self,
@@ -108,14 +108,7 @@ class DreamService:
             if self._last_idle_day.get(space_id) == today:
                 return DreamRun(space_id, source, False, "今日窗口已整理一次", stamp)
             self._last_idle_day[space_id] = today
-        middleware = self._registry.acquire(space_id, space_status=space_status)
-        if middleware is None:  # pragma: no cover - 门禁已在上方拦截
-            return DreamRun(space_id, source, False, "空间状态不可装配", stamp)
-        try:
-            app = await _started_app(middleware)
-            await self._job_runner(app, "auto_dream")
-        finally:
-            await self._registry.release(space_id)
+        await self._run_job(space_id, "auto_dream")
         return DreamRun(space_id, source, True, "已触发整理（auto_dream）", stamp)
 
     async def list_memories(self, space_id: str) -> list[MemoryEntry]:
@@ -157,14 +150,7 @@ class DreamService:
             card = root / kind / f"{memory_id}.md"
             if card.is_file():
                 card.unlink()
-                middleware = self._registry.acquire(space_id)
-                if middleware is None:  # pragma: no cover - 归档空间无卡片可删
-                    return
-                try:
-                    app = await _started_app(middleware)
-                    await _default_job_runner(app, "reindex")  # 索引重建先于返回
-                finally:
-                    await self._registry.release(space_id)
+                await self._run_job(space_id, "reindex")
                 return
         raise LookupError(f"记忆条目不存在：{memory_id}")
 

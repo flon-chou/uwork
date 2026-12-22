@@ -45,7 +45,7 @@ from uwork_kernel.connector.secrets import ConnectorSecretStore
 from uwork_kernel.expert.sub_agent_templates import sub_agent_templates
 from uwork_kernel.knowledge.base import KnowledgeBaseRegistry
 from uwork_kernel.knowledge.dream import DreamService
-from uwork_kernel.knowledge.memory import MemoryRegistry
+from uwork_kernel.knowledge.memory import build_account_memory_wiring
 from uwork_kernel.knowledge.rag import SessionKbAttachments, build_rag_middleware_factory
 from uwork_kernel.knowledge.service import KbService, default_embedding_factory
 from uwork_kernel.model.catalog import ModelLevelCatalog, level_map_provider
@@ -147,6 +147,8 @@ def build_app(
         billing_factory = build_billing_middleware_factory(
             billing, pending_store, coordinator, resolver, platform_db, message_bus, workspace_id_of
         )
+        memory_registry, memory_factory = build_account_memory_wiring(
+            account_dir, spaces_manager, server_url, auth_state)
         attachment_assembly = build_attachment_assembly(
             account_id, platform_db, spaces_manager, workspace_id_of
         )
@@ -273,6 +275,7 @@ def build_app(
             preference_factory=preference_factory,
             guard_factory=guard_factory,
             rag_factory=rag_factory,
+            memory_factory=memory_factory,
         ))
     app = create_app(
         storage=storage,
@@ -326,7 +329,7 @@ def build_app(
         app.add_middleware(PermissionModeWhitelistFilter)
         assert spaces_manager is not None  # 账号运行时必建（上文分支）
         app.include_router(build_spaces_router(spaces_manager))
-        memory_registry = MemoryRegistry(account_dir)
+        assert memory_registry is not None
         app.include_router(
             build_dream_router(DreamService(memory_registry), spaces_manager)
         )

@@ -1,0 +1,130 @@
+"""记忆中间件装配与轮归属判据（§8.19.1 模型注入与轮归属）。"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+from tests.support.memory_models import stub_memory_models, stub_models_factory
+from uwork_kernel.knowledge.memory import (
+    MemoryRegistry,
+    build_memory_middleware_factory,
+)
+
+
+class _Agent:
+    def __init__(self, reply_id: str = "") -> None:
+        self.state = SimpleNamespace(context=[], reply_id=reply_id)
+        self.model = None
+
+
+def _stream(*events: Any):
+    async def handler(**_kwargs: Any) -> AsyncIterator[Any]:
+        for event in events:
+            yield event
+
+    return handler
+
+
+async def test_acquire_injects_account_models(tmp_path: Path) -> None:
+    """构造时经官方公开参数注入账号级记忆模型与向量模型（独立实例）。"""
+    models = stub_memory_models()
+    calls = 0
+
+    async def factory():
+        nonlocal calls
+        calls += 1
+        return models
+
+    registry = MemoryRegistry(tmp_path, models_factory=factory)
+    instance = await registry.acquire("spaaaaaaaaaa01")
+    assert instance is not None
+    assert instance._chat_model is models.chat_model  # noqa: SLF001
+    assert instance._embedding_model is models.embedding_model  # noqa: SLF001
+    assert calls == 1  # 单例复用不重复构造模型
+    again = await registry.acquire("spaaaaaaaaaa01")
+    assert again is instance
+    assert calls == 1
+    await registry.aclose()
+
+
+async def test_reply_seeds_memory_models_reply_hint(tmp_path: Path) -> None:
+    """轮归属：每轮执行上下文内由记忆中间件自行种入 reply_hint（写回归属当前轮）。"""
+    registry = MemoryRegistry(tmp_path, models_factory=stub_models_factory)
+    instance = await registry.acquire("spaaaaaaaaaa01")
+    assert instance is not None
+
+    events: list[Any] = []
+    async for event in instance.on_reply(
+        _Agent(),
+        {"inputs": None},
+        _stream(
+            SimpleNamespace(type="REPLY_START", reply_id="reply-round-1"),
+            SimpleNamespace(type="REPLY_END", finished_reason="completed"),
+        ),
+    ):
+        events.append(event)
+    assert [event.type for event in events] == ["REPLY_START", "REPLY_END"]
+    assert instance._chat_model.reply_hint == "reply-round-1"  # noqa: SLF001
+    assert instance._embedding_model.reply_hint == "reply-round-1"  # noqa: SLF001
+    # 回复结束即释放本轮引用（注册表回零，非每轮残留引用）
+    assert registry.refcount("spaaaaaaaaaa01") == 0
+
+
+async def test_continuation_seeds_from_agent_state_reply_id(tmp_path: Path) -> None:
+    """续接轮不发 REPLY_START：沿用官方 state.reply_id 种入轮归属。"""
+    registry = MemoryRegistry(tmp_path, models_factory=stub_models_factory)
+    instance = await registry.acquire("spaaaaaaaaaa01")
+    assert instance is not None
+    inputs = SimpleNamespace(type="USER_CONFIRM_RESULT")
+
+    async def consume() -> None:
+        async for _ in instance.on_reply(
+            _Agent(reply_id="reply-continued"),
+            {"inputs": inputs},
+            _stream(SimpleNamespace(type="REPLY_END")),
+        ):
+            pass
+
+    await consume()
+    assert instance._chat_model.reply_hint == "reply-continued"  # noqa: SLF001
+    assert instance._embedding_model.reply_hint == "reply-continued"  # noqa: SLF001
+
+
+async def test_factory_binding_gates_assembly(tmp_path: Path) -> None:
+    """装配工厂：无绑定/非 active 不装配；active 返回该空间记忆实例。"""
+    registry = MemoryRegistry(tmp_path, models_factory=stub_models_factory)
+    bindings: dict[str, tuple[str, str] | None] = {
+        "session-ok": ("spaaaaaaaaaa01", "active"),
+        "session-archived": ("spaaaaaaaaaa02", "archived"),
+        "session-none": None,
+    }
+
+    async def resolve_binding(_user: str, _agent: str, session_id: str):
+        return bindings.get(session_id)
+
+    factory = build_memory_middleware_factory(resolve_binding, registry)
+    mounted = await factory("u", "a", "session-ok")
+    assert len(mounted) == 1
+    assert mounted[0] is not None
+    assert await factory("u", "a", "session-archived") == []
+    assert await factory("u", "a", "session-none") == []
+    await registry.aclose()
+
+
+async def test_factory_propagates_missing_model_rejection(tmp_path: Path) -> None:
+    """账号级模型缺失时装配显式拒绝（不静默跳过成关键词降级）。"""
+    from uwork_kernel.model.config import ModelConfigUnavailable
+
+    registry = MemoryRegistry(tmp_path)  # 未注入模型工厂
+    factory = build_memory_middleware_factory(
+        lambda _u, _a, _s: ("spaaaaaaaaaa01", "active"), registry
+    )
+    try:
+        await factory("u", "a", "session-1")
+        raise AssertionError("缺模型必须显式拒绝")
+    except ModelConfigUnavailable as exc:
+        assert exc.code == "MEMORY_MODEL_REQUIRED"
+

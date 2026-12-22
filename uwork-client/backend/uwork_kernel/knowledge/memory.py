@@ -1,36 +1,54 @@
-"""记忆单例注册表（T-a05；US-CLI-18；§8.7）。
+"""记忆单例注册表（T-a05；US-CLI-18；§8.7/§8.19.1）。
 
 - 根目录＝数据根账号层 ``memory/<space_id>/.reme``（官方 ReMe 中间件按此
   目录隔离；不在 ``spaces/`` 下——防被文件工具或备份误扫）。
 - 单例：``registry[space_id]=(实例, 引用计数)``，同一空间进程内只允许一个
   官方 ``ReMeMiddleware`` 实例（**禁止每轮新建**——会并发写坏同一存储）；
   最后一个引用释放时显式 ``close``（官方公开拆除面）。
+- 模型注入：按空间构造时经官方公开参数 ``ReMeMiddleware.Parameters`` 注入
+  账号级记忆模型（对话）与账号级向量模型（嵌入）；两模型实例固定于构造、
+  不取自 Agent，缺失或不可用显式拒绝（不再回落官方环境变量默认模型或仅
+  关键词检索）。
+- 轮归属：记忆模型是独立实例，官方会话模型的轮归属种入不作用于它；记忆
+  中间件在其每轮执行上下文内自行种入 ``reply_hint``（写回归属当前轮）。
 - 写入门禁：非 active 状态（归档 status='archived' 等）空间
-  ``acquire`` 返回 None——不装配、不写入（否则删除空间后的残留会话仍会往
-  其记忆库追加）。
-- 跨空间绝不串忆由「不同目录＋不同实例」双保证（目录级物理隔离，
-  ``space_id`` 只作目录名不参与检索条件）。
-
-装配工厂（``build_memory_middleware_factory``）供 ``extra_agent_middlewares``
-按会话装配；写回模型经模型网关注入（模型/凭据链就绪后接线，本模块不建
-第二出网点）。
+  ``acquire`` 返回 None——不装配、不写入。
+- 独占：整理/重建索引经 ``exclusive`` 独占空间目录（与写回中间件实例互斥，
+  整理期间暂停装配），同一时刻只允许一个 ReMe 应用打开。
 """
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import shutil
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from agentscope.middleware import ReMeMiddleware
 
+from uwork_kernel.model.config import (
+    MEMORY_MODEL_REQUIRED,
+    AccountMemoryModels,
+    MemoryModels,
+    ModelConfigUnavailable,
+)
+from uwork_kernel.platform.db import connect_db
+from uwork_kernel.platform.runtime_auth import RuntimeAuthState
+
 _REME_DIR_NAME = ".reme"
+_RESUME_EVENT_TYPES = frozenset({"USER_CONFIRM_RESULT", "EXTERNAL_EXECUTION_RESULT"})
 
 # 短 ID 形状（§2.3.1）：base32 小写字母数字（服务端 _new_space_id 生成面）。
 # 删除目录前校验，防恶意值经 ``account_dir/"memory"/space_id`` 拼接逃逸
 # （T17 P2-1 纵深防御）：``/``、``\``、``..``、绝对路径均因字符面不符被拒。
 _SPACE_ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz234567")
+
+ModelsFactory = Callable[[], Awaitable[MemoryModels]]
+ReleaseHook = Callable[[], Awaitable[None]]
 
 
 def _require_safe_space_id(space_id: str) -> None:
@@ -39,56 +57,175 @@ def _require_safe_space_id(space_id: str) -> None:
         raise ValueError(f"非法 space_id：{space_id!r}")
 
 
+def _event_type(value: Any) -> str:
+    return str(getattr(value, "type", "") or "")
+
+
+class MemoryMiddleware(ReMeMiddleware):
+    """官方 ReMe 中间件子类：每轮执行上下文内为注入模型种入当前轮归属。"""
+
+    def __init__(
+        self,
+        *,
+        workspace_dir: str,
+        models: MemoryModels,
+        release: ReleaseHook,
+    ) -> None:
+        super().__init__(
+            workspace_dir=workspace_dir,
+            parameters=ReMeMiddleware.Parameters(
+                chat_model=models.chat_model,
+                embedding_model=models.embedding_model,
+            ),
+        )
+        self._chat_model = models.chat_model
+        self._embedding_model = models.embedding_model
+        self._release = release
+
+    def _bind_reply_hint(self, reply_id: str) -> None:
+        """种入记忆模型与向量模型的轮归属槽位（网关 X-UWork-Reply-Id 同源）。"""
+        for model in (self._chat_model, self._embedding_model):
+            if hasattr(model, "reply_hint"):
+                model.reply_hint = reply_id
+
+    async def on_reply(
+        self,
+        agent: Any,
+        input_kwargs: dict[str, Any],
+        next_handler: Callable[..., Any],
+    ) -> AsyncGenerator[Any, None]:
+        inputs = input_kwargs.get("inputs")
+        if _event_type(inputs) in _RESUME_EVENT_TYPES:
+            # 续接轮不发 REPLY_START：沿用官方 AgentState 上既有轮标识
+            reply_id = str(getattr(getattr(agent, "state", None), "reply_id", "") or "")
+            if reply_id:
+                self._bind_reply_hint(reply_id)
+        stream = super().on_reply(agent, input_kwargs, next_handler)
+        try:
+            async for event in stream:
+                if _event_type(event) == "REPLY_START":
+                    reply_id = str(getattr(event, "reply_id", "") or "")
+                    if reply_id:
+                        self._bind_reply_hint(reply_id)
+                yield event
+        finally:
+            try:
+                await stream.aclose()
+            finally:
+                await self._release()
+
+
+@dataclass(frozen=True, slots=True)
+class MemoryExclusive:
+    """空间目录独占句柄（整理/重建索引期间独占该空间 ReMe 目录）。"""
+
+    space_id: str
+    root: Path
+    models: MemoryModels
+
+
 class MemoryRegistry:
     """按 space_id 的官方 ReMe 中间件单例注册表（§8.7）。"""
 
-    def __init__(self, account_dir: Path) -> None:
+    def __init__(
+        self,
+        account_dir: Path,
+        *,
+        models_factory: ModelsFactory | None = None,
+    ) -> None:
         self.account_dir = account_dir
-        self._entries: dict[str, tuple[ReMeMiddleware, int]] = {}
+        self._models_factory = models_factory
+        self._entries: dict[str, tuple[MemoryMiddleware, int]] = {}
+        self._exclusive: set[str] = set()
+        self._condition = asyncio.Condition()
 
     def memory_root(self, space_id: str) -> Path:
         """空间记忆根（§8.7 根目录行；space_id 只作目录名）。"""
         return self.account_dir / "memory" / space_id / _REME_DIR_NAME
 
-    def acquire(self, space_id: str, *, space_status: str = "active") -> ReMeMiddleware | None:
-        """取空间记忆实例（引用计数＋1）；非 active 状态（归档等）不装配（写入门禁）。
+    async def acquire(
+        self, space_id: str, *, space_status: str = "active"
+    ) -> MemoryMiddleware | None:
+        """取空间记忆实例（引用计数＋1）；非 active 或整理独占期不装配。
 
-        同一空间重复 acquire 返回同一实例（单例）；构造为惰性启动（官方
-        ReMe 应用首个钩子时才启动），注册表只负责实例与生命周期。
+        同一空间重复 acquire 返回同一实例（单例）；构造时注入账号级记忆模型
+        与向量模型（缺失或不可用显式拒绝，抛 ModelConfigUnavailable）。
+        整理独占期间暂停装配（返回 None，不新开 ReMe 应用）。
         """
         if space_status != "active":
             return None  # §8.7 写入门禁：不装配、不写入
-        entry = self._entries.get(space_id)
-        if entry is None:
+        async with self._condition:
+            if space_id in self._exclusive:
+                return None
+            entry = self._entries.get(space_id)
+            if entry is not None:
+                self._entries[space_id] = (entry[0], entry[1] + 1)
+                return entry[0]
+            if self._models_factory is None:
+                raise ModelConfigUnavailable(
+                    MEMORY_MODEL_REQUIRED, "账号级记忆模型未配置"
+                )
+            models = await self._models_factory()
             root = self.memory_root(space_id)
             root.mkdir(parents=True, exist_ok=True)
-            entry = (ReMeMiddleware(workspace_dir=str(root)), 0)
-            self._entries[space_id] = entry
-        instance, count = entry
-        self._entries[space_id] = (instance, count + 1)
-        return instance
+            space = space_id
+
+            async def release() -> None:
+                await self.release(space)
+
+            instance = MemoryMiddleware(
+                workspace_dir=str(root), models=models, release=release
+            )
+            self._entries[space_id] = (instance, 1)
+            return instance
 
     async def release(self, space_id: str) -> None:
         """释放一次引用；末引用显式关闭官方实例（§8.7 单例行）。"""
-        entry = self._entries.get(space_id)
-        if entry is None:
-            return
-        instance, count = entry
-        if count <= 1:
-            del self._entries[space_id]
-            await instance.close()
-        else:
-            self._entries[space_id] = (instance, count - 1)
+        async with self._condition:
+            entry = self._entries.get(space_id)
+            if entry is None:
+                return
+            instance, count = entry
+            if count <= 1:
+                del self._entries[space_id]
+                await instance.close()
+            else:
+                self._entries[space_id] = (instance, count - 1)
+            self._condition.notify_all()
+
+    @asynccontextmanager
+    async def exclusive(self, space_id: str) -> AsyncIterator[MemoryExclusive]:
+        """独占空间目录（§8.19.1 整理与写回中间件互斥；整理期间暂停装配）。"""
+        async with self._condition:
+            if space_id in self._exclusive:
+                raise RuntimeError(f"空间记忆已被独占：{space_id}")
+            self._exclusive.add(space_id)
+            while self._entries.get(space_id, (None, 0))[1] > 0:
+                await self._condition.wait()
+            entry = self._entries.pop(space_id, None)
+            if entry is not None:
+                await entry[0].close()
+        try:
+            if self._models_factory is None:
+                raise ModelConfigUnavailable(
+                    MEMORY_MODEL_REQUIRED, "账号级记忆模型未配置"
+                )
+            models = await self._models_factory()
+            yield MemoryExclusive(
+                space_id=space_id, root=self.memory_root(space_id), models=models
+            )
+        finally:
+            async with self._condition:
+                self._exclusive.discard(space_id)
+                self._condition.notify_all()
 
     async def close_space(self, space_id: str) -> None:
-        """删除语义强制关闭（§8.15）：不看 refcount，摘除并关闭官方实例。
-
-        普通对话未释放的 acquire 引用不构成删除门禁——空间行删除前必须
-        实际关闭该空间持有的记忆实例。
-        """
-        entry = self._entries.pop(space_id, None)
-        if entry is not None:
-            await entry[0].close()
+        """删除语义强制关闭（§8.15）：不看 refcount，摘除并关闭官方实例。"""
+        async with self._condition:
+            entry = self._entries.pop(space_id, None)
+            if entry is not None:
+                await entry[0].close()
+            self._condition.notify_all()
 
     def cleanup_directory(self, space_id: str) -> None:
         """清理空间记忆目录（§8.15：删对应空间行之前执行）。
@@ -108,29 +245,64 @@ class MemoryRegistry:
 
     async def aclose(self) -> None:
         """全表关闭（切账号/停机语义：显式关闭每个实例）。"""
-        for space_id in list(self._entries):
-            await self.release(space_id)
+        async with self._condition:
+            entries = list(self._entries.values())
+            self._entries.clear()
+            for instance, _ in entries:
+                await instance.close()
+            self._condition.notify_all()
 
 
 def build_memory_middleware_factory(
-    resolve_binding: Callable[[str], tuple[str, str] | None],
+    resolve_binding: Callable[..., Any],
     registry: MemoryRegistry,
-) -> Callable[..., Any]:
+) -> Callable[..., Awaitable[list[MemoryMiddleware]]]:
     """装配工厂（create_app extra_agent_middlewares 公开签名，§8.7 注入行）。
 
-    ``resolve_binding(session_id)`` 返回该会话所属空间的 ``(space_id,
-    status)``（active/archived；None=无绑定/空间已删除）；非 active 状态与
-    无绑定返回空装配（不装配即不写入）。供模型网关注入链就绪后的正式接线使用。
+    ``resolve_binding(user_id, agent_id, session_id)`` 返回该会话所属空间的
+    ``(space_id, status)``（可为协程；None=无绑定/空间已删除）；非 active
+    状态与无绑定返回空装配（不装配即不写入）。
     """
 
     async def factory(
-        user_id: str, agent_id: str, session_id: str, workspace: Any
-    ) -> list[ReMeMiddleware]:
-        binding = resolve_binding(session_id)
+        user_id: str, agent_id: str, session_id: str, workspace: Any = None
+    ) -> list[MemoryMiddleware]:
+        binding = resolve_binding(user_id, agent_id, session_id)
+        if inspect.isawaitable(binding):
+            binding = await binding
         if binding is None:
             return []
         space_id, status = binding
-        instance = registry.acquire(space_id, space_status=status)
+        instance = await registry.acquire(space_id, space_status=status)
         return [instance] if instance is not None else []
 
     return factory
+
+
+def build_account_memory_wiring(
+    account_dir: Path,
+    spaces_manager: Any,
+    server_url: str,
+    auth_state: RuntimeAuthState,
+) -> tuple[MemoryRegistry, Callable[..., Awaitable[list[MemoryMiddleware]]]]:
+    """账号级记忆装配：模型解析工厂＋会话空间绑定解析＋中间件工厂。"""
+    models = AccountMemoryModels(server_url, auth_state=auth_state)
+    registry = MemoryRegistry(account_dir, models_factory=models.resolve)
+
+    def resolve_binding(
+        user_id: str, agent_id: str, session_id: str
+    ) -> tuple[str, str] | None:
+        with connect_db(account_dir / "platform.db") as conn:
+            row = conn.execute(
+                "SELECT space_id FROM business_space_session WHERE session_id=?",
+                (session_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            space = spaces_manager.get_space(str(row[0]))
+        except LookupError:
+            return None
+        return space.id, space.status
+
+    return registry, build_memory_middleware_factory(resolve_binding, registry)

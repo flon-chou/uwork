@@ -108,6 +108,10 @@ def logs_dir() -> Path:
     return data_root() / "logs"
 
 
+def crash_dir() -> Path:
+    return data_root() / "crash"
+
+
 def tmp_dir() -> Path:
     return data_root() / "tmp"
 '''
@@ -156,6 +160,10 @@ export function quarantineDir(): string {
 
 export function logsDir(): string {
   return path.join(dataRoot(), "logs");
+}
+
+export function crashDir(): string {
+  return path.join(dataRoot(), "crash");
 }
 
 export function tmpDir(): string {

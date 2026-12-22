@@ -17,6 +17,8 @@ export default defineConfig({
       "src/renderer/src/**/*.{test,spec}.{ts,tsx}",
       // T-d07/T-d08：主进程可测部分（settings/updater 纯逻辑，零 electron 导入）
       "src/main/__tests__/**/*.{test,spec}.ts",
+      // 跨层共享纯逻辑（安全 ID 等，零 electron 导入）
+      "src/shared/__tests__/**/*.{test,spec}.ts",
     ],
     setupFiles: ["./src/renderer/src/test/setup.ts"],
   },

@@ -44,6 +44,10 @@ export function logsDir(): string {
   return path.join(dataRoot(), "logs");
 }
 
+export function crashDir(): string {
+  return path.join(dataRoot(), "crash");
+}
+
 export function tmpDir(): string {
   return path.join(dataRoot(), "tmp");
 }

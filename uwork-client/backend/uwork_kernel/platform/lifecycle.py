@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Final
 
 from uwork_kernel.platform import runtime_paths
+from uwork_kernel.platform.safe_ids import require_account_key
 
 KERNEL_ALREADY_RUNNING: Final = "KERNEL_ALREADY_RUNNING"
 PARENT_WATCH_ENV: Final = "UWORK_KERNEL_PARENT_WATCH"
@@ -213,7 +214,7 @@ def configure_kernel_logging(account_id: str | None) -> Path:
     """持久滚动日志（设备层 logs/，零正文）＋stderr 双写。"""
     logs = runtime_paths.logs_dir()
     logs.mkdir(parents=True, exist_ok=True)
-    name = "bootstrap" if account_id is None else account_id
+    name = require_account_key(account_id)
     path = logs / f"kernel-{name}.log"
     root = logging.getLogger()
     root.setLevel(logging.INFO)

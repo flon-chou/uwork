@@ -53,5 +53,9 @@ def logs_dir() -> Path:
     return data_root() / "logs"
 
 
+def crash_dir() -> Path:
+    return data_root() / "crash"
+
+
 def tmp_dir() -> Path:
     return data_root() / "tmp"

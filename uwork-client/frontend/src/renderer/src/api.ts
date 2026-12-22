@@ -4,6 +4,7 @@ import { errorMessage } from "./copy/errors";
 import type { StreamEnvelope, StreamEvent } from "../../shared/chat-events";
 import type { CapabilityReference, ContentPart } from "../../shared/chat-capabilities";
 import type { AppearanceFontSize, AppearanceSelection } from "../../shared/appearance";
+import type { RendererErrorReport } from "../../shared/renderer-error";
 import type {
   SessionNotice,
   SessionStatusEvent,
@@ -212,6 +213,10 @@ interface UworkBridge {
     resetConfirm: (payload: { token: string; new_password: string }) => Promise<AuthCallResult>;
   };
   app: { dataRoot: () => Promise<string> };
+  // 渲染层错误摘要单方法上报；可选声明避免既有测试桩桥类型断裂
+  diagnostics?: {
+    reportRendererError: (report: RendererErrorReport) => Promise<unknown>;
+  };
   // 阶段 4 T13：邀请链与组织域（preload 白名单 IPC 类型；无凭据出入渲染层）
   invite: {
     registerInvited: (payload: { token: string; password: string }) => Promise<AuthCallResult>;

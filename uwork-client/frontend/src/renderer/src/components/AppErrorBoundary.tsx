@@ -1,5 +1,6 @@
 import { Button, Result } from "antd";
 import { Component, type ReactNode } from "react";
+import { reportRendererError } from "../diagnostics";
 
 interface AppErrorBoundaryProps {
   children: ReactNode;
@@ -15,6 +16,10 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
 
   static getDerivedStateFromError(): AppErrorBoundaryState {
     return { failed: true };
+  }
+
+  componentDidCatch(error: unknown): void {
+    reportRendererError(error);
   }
 
   render(): ReactNode {

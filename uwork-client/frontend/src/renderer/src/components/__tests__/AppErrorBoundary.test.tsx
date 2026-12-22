@@ -1,9 +1,11 @@
-import { render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppErrorBoundary } from "../AppErrorBoundary";
+import { installRendererErrorReporting } from "../../diagnostics";
+import type { RendererErrorReport } from "../../../../shared/renderer-error";
 
-function Broken(): React.ReactNode {
-  throw new Error("render failed");
+function Broken({ error }: { error?: Error }): React.ReactNode {
+  throw error ?? new Error("render failed");
 }
 
 describe("AppErrorBoundary", () => {
@@ -28,5 +30,67 @@ describe("AppErrorBoundary", () => {
     );
     expect(screen.getByText("侧栏仍可用")).toBeInTheDocument();
     expect(screen.getByText("对话暂时无法显示")).toBeInTheDocument();
+  });
+});
+
+describe("渲染层错误摘要上报", () => {
+  const report = vi.fn(async (_payload: RendererErrorReport) => {});
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    report.mockClear();
+    (window as unknown as { uwork?: unknown }).uwork = {
+      diagnostics: { reportRendererError: report },
+    };
+    window.history.replaceState({}, "", "/");
+  });
+
+  afterEach(() => {
+    delete (window as unknown as { uwork?: unknown }).uwork;
+    window.history.replaceState({}, "", "/");
+  });
+
+  it("错误边界触发一次上报，payload 只含错误名/首帧/路由且无 message/stack", async () => {
+    render(<AppErrorBoundary><Broken error={new TypeError("marker-secret")} /></AppErrorBoundary>);
+    await waitFor(() => expect(report).toHaveBeenCalledTimes(1));
+    const payload = report.mock.calls[0][0];
+    expect(payload.error_name).toBe("TypeError");
+    expect(payload.route).toBe("/");
+    expect(typeof payload.frame === "string" || payload.frame === null).toBe(true);
+    expect(Object.keys(payload).sort()).toEqual(["error_name", "frame", "route"]);
+    expect(JSON.stringify(payload)).not.toContain("marker-secret");
+  });
+
+  it("卡片级错误边界同样上报一次", async () => {
+    render(
+      <AppErrorBoundary level="card">
+        <Broken error={new RangeError("marker-secret")} />
+      </AppErrorBoundary>,
+    );
+    await waitFor(() => expect(report).toHaveBeenCalledTimes(1));
+    expect(report.mock.calls[0][0]).toMatchObject({ error_name: "RangeError", route: "/" });
+    expect(JSON.stringify(report.mock.calls[0][0])).not.toContain("marker-secret");
+  });
+
+  it("window error 与 unhandledrejection 经同一方法上报，路由只取去查询串模板", () => {
+    window.history.replaceState({}, "", "/chat/session-1?token=secret#frag");
+    const dispose = installRendererErrorReporting();
+    try {
+      window.dispatchEvent(new ErrorEvent("error", { error: new TypeError("marker-secret") }));
+      const rejection = new Event("unhandledrejection") as Event & { reason?: unknown };
+      rejection.reason = new RangeError("marker-secret");
+      window.dispatchEvent(rejection);
+
+      expect(report).toHaveBeenCalledTimes(2);
+      const first = report.mock.calls[0][0];
+      const second = report.mock.calls[1][0];
+      expect(first.error_name).toBe("TypeError");
+      expect(second.error_name).toBe("RangeError");
+      expect(first.route).toBe("/chat");
+      expect(second.route).toBe("/chat");
+      expect(JSON.stringify([first, second])).not.toContain("secret");
+    } finally {
+      dispose();
+    }
   });
 });

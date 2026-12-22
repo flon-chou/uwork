@@ -85,7 +85,9 @@ class PlanAdminIT extends ItBase {
 
     @Test
     void updateIncrementsConfigVersionAndStoresOnlyCurrentValues() throws Exception {
-        String planId = createPlan(planBody("personal"));
+        Map<String, Object> createBody = planBody("personal");
+        createBody.remove("credits_included");
+        String planId = createPlan(createBody);
         mvc.perform(patch("/api/v1/admin/plans/" + planId)
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -97,7 +99,7 @@ class PlanAdminIT extends ItBase {
                 .andExpect(jsonPath("$.price").value(39.9))
                 .andExpect(jsonPath("$.status").value("active"))
                 .andExpect(jsonPath("$.credits_source").value("derived"));
-        // 未提交包含积分：按 39.9 × 1000 派生重算并记 derived
+        // 派生态未提交包含积分：按 39.9 × 1000 派生重算并记 derived
         assertThat(jdbc.queryForObject(
                 "SELECT credits_included FROM business_plan WHERE id = ?", BigDecimal.class, planId))
                 .isEqualByComparingTo("39900");
@@ -284,21 +286,120 @@ class PlanAdminIT extends ItBase {
     }
 
     @Test
-    void 兑换比例未设置时非体验套餐创建编辑被拒_体验套餐仍可手工配置() throws Exception {
-        String existingId = createPlan(planBody("personal"));
+    void 手动优惠套餐更新未带积分保留原值与来源_带值回到派生值记derived() throws Exception {
+        Map<String, Object> manual = planBody("personal");
+        manual.put("credits_included", 25000.5);
+        String planId = createPlan(manual);
+
+        // 未带积分改名称：保留手工优惠值与来源，不重算
+        mvc.perform(patch("/api/v1/admin/plans/" + planId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expected_config_version\":1,\"name\":\"个人优惠套餐\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("个人优惠套餐"))
+                .andExpect(jsonPath("$.credits_included").value(25000.5))
+                .andExpect(jsonPath("$.credits_source").value("manual"));
+
+        // 未带积分改价格：保留手工优惠值，不随新价格重算
+        mvc.perform(patch("/api/v1/admin/plans/" + planId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expected_config_version\":2,\"price\":39.9,"
+                                + "\"status\":\"active\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.price").value(39.9))
+                .andExpect(jsonPath("$.credits_included").value(25000.5))
+                .andExpect(jsonPath("$.credits_source").value("manual"));
+        Map<String, Object> stored = jdbc.queryForMap(
+                "SELECT credits_included, credits_source FROM business_plan WHERE id = ?", planId);
+        assertThat((BigDecimal) stored.get("credits_included")).isEqualByComparingTo("25000.5000");
+        assertThat(stored.get("credits_source")).isEqualTo("manual");
+
+        // 显式 null 视同未带：仍保留手工优惠
+        mvc.perform(patch("/api/v1/admin/plans/" + planId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expected_config_version\":3,\"credits_included\":null}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.credits_included").value(25000.5))
+                .andExpect(jsonPath("$.credits_source").value("manual"));
+
+        // 带值等于当前派生值（39.9 × 1000）：回到派生态
+        mvc.perform(patch("/api/v1/admin/plans/" + planId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expected_config_version\":4,\"credits_included\":39900}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.credits_included").value(39900))
+                .andExpect(jsonPath("$.credits_source").value("derived"));
+    }
+
+    @Test
+    void 派生套餐改价格未带积分按新价格与比例重算保持派生() throws Exception {
+        Map<String, Object> body = planBody("personal");
+        body.remove("credits_included");
+        String planId = createPlan(body);
+
+        mvc.perform(patch("/api/v1/admin/plans/" + planId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expected_config_version\":1,\"price\":39.9}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.price").value(39.9))
+                .andExpect(jsonPath("$.credits_included").value(39900))
+                .andExpect(jsonPath("$.credits_source").value("derived"));
+        assertThat(jdbc.queryForObject(
+                "SELECT credits_included FROM business_plan WHERE id = ?", BigDecimal.class, planId))
+                .isEqualByComparingTo("39900");
+        assertThat(jdbc.queryForObject(
+                "SELECT credits_source FROM business_plan WHERE id = ?", String.class, planId))
+                .isEqualTo("derived");
+    }
+
+    @Test
+    void 兑换比例未设置时手工套餐省略积分可保存_派生与带值更新以及创建被拒_体验套餐仍可手工配置()
+            throws Exception {
+        String manualId = createPlan(planBody("personal"));
+        Map<String, Object> derivedBody = planBody("personal");
+        derivedBody.remove("credits_included");
+        String derivedId = createPlan(derivedBody);
         jdbc.update("DELETE FROM system_exchange_ratio");
 
-        Map<String, Object> createPersonal = planBody("personal");
         mvc.perform(post("/api/v1/admin/plans")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(JSON.writeValueAsString(createPersonal)))
+                        .content(JSON.writeValueAsString(planBody("personal"))))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("EXCHANGE_RATIO_UNSET"));
-        mvc.perform(patch("/api/v1/admin/plans/" + existingId)
+
+        // manual 套餐未带积分：保留原值与来源，不读取比例可保存
+        mvc.perform(patch("/api/v1/admin/plans/" + manualId)
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"expected_config_version\":1,\"name\":\"改名\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.credits_included").value(3000))
+                .andExpect(jsonPath("$.credits_source").value("manual"));
+        // manual 套餐带值：判定需读取比例，被拒
+        mvc.perform(patch("/api/v1/admin/plans/" + manualId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expected_config_version\":2,\"credits_included\":2000}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("EXCHANGE_RATIO_UNSET"));
+
+        // derived 套餐未带积分重算与带值判定：均被拒
+        mvc.perform(patch("/api/v1/admin/plans/" + derivedId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expected_config_version\":1,\"name\":\"改名\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("EXCHANGE_RATIO_UNSET"));
+        mvc.perform(patch("/api/v1/admin/plans/" + derivedId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expected_config_version\":1,\"credits_included\":29900}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("EXCHANGE_RATIO_UNSET"));
 
@@ -315,7 +416,7 @@ class PlanAdminIT extends ItBase {
                 .andExpect(jsonPath("$.credits_source").value("manual"))
                 .andExpect(jsonPath("$.credits_included").value(2000));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_plan WHERE audience = 'personal'",
-                Integer.class)).isEqualTo(1);
+                Integer.class)).isEqualTo(2);
     }
 
     @Test

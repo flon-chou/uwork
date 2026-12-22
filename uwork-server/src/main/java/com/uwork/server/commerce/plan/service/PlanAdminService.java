@@ -169,6 +169,15 @@ public class PlanAdminService {
                         ? requireDecimal(body, "credits_included", true)
                         : current.creditsIncluded();
                 creditsSource = "manual";
+            } else if (!body.has("credits_included") || body.path("credits_included").isNull()) {
+                // 更新为部分更新：省略积分时手工优惠保留且不读取比例，派生态按当前价格与比例重算
+                if ("manual".equals(current.creditsSource())) {
+                    credits = current.creditsIncluded();
+                    creditsSource = "manual";
+                } else {
+                    credits = deriveCredits(price, requireCurrentRatio());
+                    creditsSource = "derived";
+                }
             } else {
                 CreditsDecision decision = resolveCredits(body, price, requireCurrentRatio());
                 credits = decision.credits();
@@ -280,7 +289,7 @@ public class PlanAdminService {
      * 提交值不等时按手工优惠值（normalize 到 4 位小数）记 manual。
      */
     private static CreditsDecision resolveCredits(JsonNode body, BigDecimal price, BigDecimal ratio) {
-        BigDecimal derived = price.multiply(ratio).setScale(CREDITS_SCALE, RoundingMode.HALF_UP);
+        BigDecimal derived = deriveCredits(price, ratio);
         if (!body.has("credits_included") || body.path("credits_included").isNull()) {
             return new CreditsDecision(derived, "derived");
         }
@@ -290,6 +299,10 @@ public class PlanAdminService {
             return new CreditsDecision(derived, "derived");
         }
         return new CreditsDecision(submitted, "manual");
+    }
+
+    private static BigDecimal deriveCredits(BigDecimal price, BigDecimal ratio) {
+        return price.multiply(ratio).setScale(CREDITS_SCALE, RoundingMode.HALF_UP);
     }
 
     private record CreditsDecision(BigDecimal credits, String source) {}

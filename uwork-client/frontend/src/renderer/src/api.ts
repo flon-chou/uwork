@@ -616,11 +616,11 @@ export interface ModelRow {
 
 export interface ModelPrice {
   rate_version: number;
-  input_uncached_credits_per_ktok?: string;
-  output_credits_per_ktok?: string;
-  cache_read_credits_per_ktok?: string;
-  cache_write_credits_per_ktok?: string;
-  thinking_output_credits_per_ktok?: string | null;
+  input_uncached_credits_per_mtok?: string;
+  output_credits_per_mtok?: string;
+  cache_read_credits_per_mtok?: string;
+  cache_write_credits_per_mtok?: string;
+  thinking_output_credits_per_mtok?: string | null;
   min_charge_credits?: string;
   [key: string]: unknown;
 }
@@ -695,36 +695,37 @@ export interface PricingTimeBandView {
   band_start: string;
   band_end: string;
   weekdays: number[];
-  input_uncached_credits_per_ktok: string;
-  cache_read_credits_per_ktok: string;
-  cache_write_credits_per_ktok: string;
-  output_credits_per_ktok: string;
-  thinking_output_credits_per_ktok: string | null;
+  input_uncached_credits_per_mtok: string;
+  cache_read_credits_per_mtok: string;
+  cache_write_credits_per_mtok: string;
+  output_credits_per_mtok: string;
+  thinking_output_credits_per_mtok: string | null;
 }
 
 /** 阶梯平台价条目（按单次请求输入长度分档）。 */
 export interface PricingTierView {
   up_to_input_tokens: number;
-  input_uncached_credits_per_ktok: string;
-  cache_read_credits_per_ktok: string;
-  cache_write_credits_per_ktok: string;
-  output_credits_per_ktok: string;
-  thinking_output_credits_per_ktok: string | null;
+  input_uncached_credits_per_mtok: string;
+  cache_read_credits_per_mtok: string;
+  cache_write_credits_per_mtok: string;
+  output_credits_per_mtok: string;
+  thinking_output_credits_per_mtok: string | null;
 }
 
-/** 当前平台价视图（四维平台价＋可选思考模式输出价＋最低费＋阶梯/忙闲时段平台价）。 */
+/** 当前平台价视图（四维平台价＋可选思考模式输出价＋最低费＋阶梯/忙闲时段平台价＋跨模型相对消耗参考）。 */
 export interface ModelPriceView {
   model_id: string;
   provider: string;
   rate_version: number;
   effective_from: string;
   effective_to: string | null;
-  input_uncached_credits_per_ktok: string;
-  cache_read_credits_per_ktok: string;
-  cache_write_credits_per_ktok: string;
-  output_credits_per_ktok: string;
-  thinking_output_credits_per_ktok: string | null;
+  input_uncached_credits_per_mtok: string;
+  cache_read_credits_per_mtok: string;
+  cache_write_credits_per_mtok: string;
+  output_credits_per_mtok: string;
+  thinking_output_credits_per_mtok: string | null;
   min_charge_credits: string;
+  reference_multiplier: number | string | null;
   tiers: PricingTierView[];
   time_bands: PricingTimeBandView[];
 }
@@ -747,11 +748,11 @@ export interface PricingUpcomingView {
 }
 
 export interface PricingSnapshotView {
-  input_uncached_credits_per_ktok: string;
-  cache_read_credits_per_ktok: string;
-  cache_write_credits_per_ktok: string;
-  output_credits_per_ktok: string;
-  thinking_output_credits_per_ktok: string | null;
+  input_uncached_credits_per_mtok: string;
+  cache_read_credits_per_mtok: string;
+  cache_write_credits_per_mtok: string;
+  output_credits_per_mtok: string;
+  thinking_output_credits_per_mtok: string | null;
   min_charge_credits: string;
 }
 

@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ModelPicker,
   applySpaceModelPolicy,
@@ -11,6 +11,44 @@ import {
   resolveComposerModel,
 } from "../ModelPicker";
 import type { ModelRow } from "../../api";
+
+const pricingModel = {
+  model_id: "p1",
+  provider: "deepseek",
+  rate_version: 1,
+  effective_from: "2026-11-01T00:00:00Z",
+  effective_to: null,
+  input_uncached_credits_per_mtok: "100",
+  cache_read_credits_per_mtok: "10",
+  cache_write_credits_per_mtok: "20",
+  output_credits_per_mtok: "50",
+  thinking_output_credits_per_mtok: null,
+  min_charge_credits: "0",
+  reference_multiplier: 0.2,
+  tiers: [],
+  time_bands: [],
+};
+
+function stubPricing() {
+  vi.stubGlobal("uwork", {
+    billing: {
+      pricing: () =>
+        Promise.resolve({
+          status: 200,
+          body: {
+            rate_version: 1,
+            generated_at: "2026-11-01T00:00:00Z",
+            models: [pricingModel],
+            upcoming: [],
+          },
+        }),
+    },
+  });
+}
+
+beforeEach(() => {
+  stubPricing();
+});
 
 const model = (id: string, available = true): ModelRow => ({
   model_id: id,
@@ -89,6 +127,7 @@ describe("ModelPicker", () => {
       "src",
       "https://cloud.test/model-icons/deepseek.svg",
     );
+    expect(within(option).getByRole("button", { name: "模型价格与相对消耗参考" })).toBeInTheDocument();
   });
 
   it("自定义模型按供应商预设展示品牌图标", async () => {
@@ -134,6 +173,7 @@ describe("ModelPicker", () => {
     await chooseTab("自定义");
     const option = screen.getByRole("option", { name: /我的模型/ });
     expect(option).toHaveTextContent("不消耗积分");
+    expect(within(option).queryByRole("button", { name: "模型价格与相对消耗参考" })).toBeNull();
     await userEvent.click(option);
     expect(change).toHaveBeenCalledTimes(1);
     expect(change).toHaveBeenCalledWith("byok:m1");
@@ -281,5 +321,47 @@ describe("ModelPicker 键盘语义（T12A/A4）", () => {
     await userEvent.keyboard("{Escape}");
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(trigger).toHaveFocus();
+  });
+
+  it("下拉行显示相对消耗参考，点击价格触发器不触发选中回调", async () => {
+    const change = vi.fn();
+    wrapper(<ModelPicker models={[model("p1")]} value="p1" onChange={change} />);
+    await openPicker();
+    const option = screen.getByRole("option", { name: "p1" });
+    expect(option.tagName).toBe("DIV");
+    expect(option).toHaveAttribute("tabindex", "0");
+    expect(option).toHaveAttribute("aria-selected", "true");
+    expect(await within(option).findByText("0.2×")).toBeInTheDocument();
+
+    const priceTrigger = within(option).getByRole("button", { name: "模型价格与相对消耗参考" });
+    await userEvent.click(priceTrigger);
+    expect(change).not.toHaveBeenCalled();
+    expect(await screen.findByText("仅供比较，实际按用量计费")).toBeInTheDocument();
+    expect(screen.getByText("相对消耗参考")).toBeInTheDocument();
+    expect(screen.getByText(/输入（缓存未命中） 100 \/ 输出 50 积分\/百万 token/)).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "p1" })).toBeInTheDocument();
+  });
+
+  it("选项行可键盘聚焦，方向键移动焦点，Enter 与 Space 选中且 Space 阻止页面滚动", async () => {
+    const change = vi.fn();
+    wrapper(<ModelPicker models={[model("p1"), model("m-b")]} value="p1" onChange={change} />);
+    await openPicker();
+    const first = screen.getByRole("option", { name: "p1" });
+    const second = screen.getByRole("option", { name: "m-b" });
+    first.focus();
+    expect(first).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(second).toHaveFocus();
+    await userEvent.keyboard("{ArrowUp}");
+    expect(first).toHaveFocus();
+    expect(fireEvent.keyDown(first, { key: " " })).toBe(false);
+    expect(change).toHaveBeenCalledTimes(1);
+    expect(change).toHaveBeenLastCalledWith("p1");
+
+    await userEvent.click(screen.getByRole("button", { name: "模型" }));
+    const again = await screen.findByRole("option", { name: "m-b" });
+    again.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(change).toHaveBeenLastCalledWith("m-b");
   });
 });

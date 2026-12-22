@@ -229,7 +229,8 @@
   cursor: pointer;
 }
 
-.uw-model-option-row:hover {
+.uw-model-option-row:hover,
+.uw-model-option-row:focus-visible {
   background: var(--uw-nav-item-bg);
   color: var(--uw-text-primary);
 }
@@ -253,6 +254,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.uw-model-option-row .uw-price-hover {
+  flex: none;
 }
 
 .uw-model-panel-empty {

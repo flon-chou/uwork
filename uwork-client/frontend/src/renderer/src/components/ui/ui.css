@@ -196,6 +196,19 @@
   outline-offset: 2px;
 }
 
+.uw-price-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  white-space: nowrap;
+}
+
+.uw-price-tag {
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+  white-space: nowrap;
+}
+
 .uw-block-note {
   display: block;
   margin-top: 8px;

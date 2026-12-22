@@ -1,4 +1,4 @@
-// REQ-BILLING-09：模型选择器与偏好页同源展示平台价；只显示平台价，缺失显示「价格未配置」（禁假值）。
+// REQ-BILLING-09：模型选择器与偏好页同源展示相对消耗参考摘要与平台价详情；只显示平台价，缺失显示「价格未配置」（禁假值）。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, renderHook, screen, waitFor, within } from "@testing-library/react";
@@ -6,13 +6,13 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ModelPriceHover, PriceDetail } from "../ModelPriceHover";
-import type { AuthCallResult, PricingView } from "../../api";
-import { formatPlatformPrice, usePricing } from "../../pricing";
+import type { AuthCallResult, ModelPriceView, PricingView } from "../../api";
+import { formatPlatformPrice, formatReferenceMultiplier, usePricing } from "../../pricing";
 import { publicKey } from "../../queries/keys";
 
 const ok = (body: AuthCallResult["body"]): Promise<AuthCallResult> => Promise.resolve({ status: 200, body });
 
-/** 桩数据：模型 A 平台价（含思考模式输出价、阶梯与忙闲时段）、模型 B 零价（真免费）、upcoming 一条。 */
+/** 桩数据：模型 A 平台价（含思考模式输出价、阶梯与忙闲时段、相对消耗参考 0.28）、模型 B 零价（真免费）、upcoming 一条。 */
 function makePricing(): PricingView {
   return {
     rate_version: 3,
@@ -24,20 +24,21 @@ function makePricing(): PricingView {
         rate_version: 3,
         effective_from: "2026-11-01T00:00:00Z",
         effective_to: null,
-        input_uncached_credits_per_ktok: "0.1",
-        cache_read_credits_per_ktok: "0.01",
-        cache_write_credits_per_ktok: "0.02",
-        output_credits_per_ktok: "0.05",
-        thinking_output_credits_per_ktok: "0.06",
+        input_uncached_credits_per_mtok: "100",
+        cache_read_credits_per_mtok: "10",
+        cache_write_credits_per_mtok: "20",
+        output_credits_per_mtok: "50",
+        thinking_output_credits_per_mtok: "60",
         min_charge_credits: "0",
+        reference_multiplier: 0.28,
         tiers: [
           {
             up_to_input_tokens: 1000,
-            input_uncached_credits_per_ktok: "0.08",
-            cache_read_credits_per_ktok: "0.008",
-            cache_write_credits_per_ktok: "0.016",
-            output_credits_per_ktok: "0.04",
-            thinking_output_credits_per_ktok: "0.06",
+            input_uncached_credits_per_mtok: "80",
+            cache_read_credits_per_mtok: "8",
+            cache_write_credits_per_mtok: "16",
+            output_credits_per_mtok: "40",
+            thinking_output_credits_per_mtok: "60",
           },
         ],
         time_bands: [
@@ -46,11 +47,11 @@ function makePricing(): PricingView {
             band_start: "00:00",
             band_end: "08:00",
             weekdays: [],
-            input_uncached_credits_per_ktok: "0.05",
-            cache_read_credits_per_ktok: "0.005",
-            cache_write_credits_per_ktok: "0.01",
-            output_credits_per_ktok: "0.025",
-            thinking_output_credits_per_ktok: "0.06",
+            input_uncached_credits_per_mtok: "50",
+            cache_read_credits_per_mtok: "5",
+            cache_write_credits_per_mtok: "10",
+            output_credits_per_mtok: "25",
+            thinking_output_credits_per_mtok: "60",
           },
         ],
       },
@@ -60,12 +61,13 @@ function makePricing(): PricingView {
         rate_version: 3,
         effective_from: "2026-11-01T00:00:00Z",
         effective_to: null,
-        input_uncached_credits_per_ktok: "0",
-        cache_read_credits_per_ktok: "0",
-        cache_write_credits_per_ktok: "0",
-        output_credits_per_ktok: "0",
-        thinking_output_credits_per_ktok: null,
+        input_uncached_credits_per_mtok: "0",
+        cache_read_credits_per_mtok: "0",
+        cache_write_credits_per_mtok: "0",
+        output_credits_per_mtok: "0",
+        thinking_output_credits_per_mtok: null,
         min_charge_credits: "0",
+        reference_multiplier: 0,
         tiers: [],
         time_bands: [],
       },
@@ -76,19 +78,19 @@ function makePricing(): PricingView {
         rate_version: 4,
         effective_from: "2026-12-01T00:00:00Z",
         old_price: {
-          input_uncached_credits_per_ktok: "0.1",
-          cache_read_credits_per_ktok: "0.01",
-          cache_write_credits_per_ktok: "0.02",
-          output_credits_per_ktok: "0.05",
-          thinking_output_credits_per_ktok: "0.06",
+          input_uncached_credits_per_mtok: "100",
+          cache_read_credits_per_mtok: "10",
+          cache_write_credits_per_mtok: "20",
+          output_credits_per_mtok: "50",
+          thinking_output_credits_per_mtok: "60",
           min_charge_credits: "0",
         },
         new_price: {
-          input_uncached_credits_per_ktok: "0.2",
-          cache_read_credits_per_ktok: "0.02",
-          cache_write_credits_per_ktok: "0.04",
-          output_credits_per_ktok: "0.1",
-          thinking_output_credits_per_ktok: "0.06",
+          input_uncached_credits_per_mtok: "200",
+          cache_read_credits_per_mtok: "20",
+          cache_write_credits_per_mtok: "40",
+          output_credits_per_mtok: "100",
+          thinking_output_credits_per_mtok: "60",
           min_charge_credits: "0",
         },
       },
@@ -127,7 +129,7 @@ afterEach(() => {
 });
 
 describe("平台价同源同值（REQ-BILLING-09）", () => {
-  it("悬浮卡与偏好页平台价一致，语义按钮可通过键盘打开详情", async () => {
+  it("悬浮卡与偏好页摘要一致显示相对消耗参考与轻标记，语义按钮可通过键盘打开详情", async () => {
     const user = userEvent.setup();
     stubPricing();
     withProviders(
@@ -138,16 +140,20 @@ describe("平台价同源同值（REQ-BILLING-09）", () => {
     );
     const hoverValue = (await within(screen.getByTestId("price-composer")).findByTestId("price-hover-model-a")).querySelector(".price-value");
     const columnValue = (await within(screen.getByTestId("price-preference")).findByTestId("price-hover-model-a")).querySelector(".price-value");
-    expect(await within(screen.getByTestId("price-composer")).findByText("输入 0.1 / 输出 0.05 积分/千 token")).toBeInTheDocument();
-    await waitFor(() => expect(columnValue).toHaveTextContent("输入 0.1 / 输出 0.05 积分/千 token"));
+    expect(await within(screen.getByTestId("price-composer")).findByText("0.28×")).toBeInTheDocument();
+    await waitFor(() => expect(columnValue).toHaveTextContent("0.28×"));
     expect(columnValue?.textContent).toBe(hoverValue?.textContent);
+    expect(within(screen.getByTestId("price-composer")).getByText("含阶梯/分时价")).toBeInTheDocument();
+    expect(within(screen.getByTestId("price-composer")).queryByText(/积分\/百万 token/)).toBeNull();
     expect(screen.queryByText(/参考结构单价/)).not.toBeInTheDocument();
 
     const trigger = within(screen.getByTestId("price-composer")).getByRole("button", { name: "查看模型价格详情" });
     expect(trigger).toHaveClass("uw-price-trigger");
     expect(trigger).toHaveAttribute("aria-expanded", "false");
-    await user.click(trigger);
-    expect(await screen.findByText(/输入（缓存未命中） 0.1 \/ 输出 0.05/)).toBeInTheDocument();
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText("仅供比较，实际按用量计费")).toBeInTheDocument();
+    expect(await screen.findByText(/输入（缓存未命中） 100 \/ 输出 50 积分\/百万 token/)).toBeInTheDocument();
   });
 
   it("模型平台价缺失时显示价格未配置，不填假值", async () => {
@@ -158,33 +164,94 @@ describe("平台价同源同值（REQ-BILLING-09）", () => {
     expect((await screen.findAllByText("价格未配置")).length).toBeGreaterThan(0);
   });
 
-  it("平台价详情展示四维平台价、思考模式输出价、阶梯与忙闲时段价格，不显示原价/系数", async () => {
+  it("平台价详情展示相对消耗参考、四维平台价（积分/百万 token）、思考模式输出价、阶梯与忙闲时段价格，不显示原价/系数", async () => {
     stubPricing();
     const user = userEvent.setup();
     withProviders(<PriceDetail modelId="model-a" />);
-    expect(await screen.findByText(/平台价/)).toBeInTheDocument();
-    expect(screen.getByText(/缓存命中 0.01 \/ 缓存写入 0.02/)).toBeInTheDocument();
-    expect(screen.getByText(/思考模式输出 0.06/)).toBeInTheDocument();
+    expect(await screen.findByText("0.28×")).toBeInTheDocument();
+    expect(screen.getByText("相对消耗参考")).toBeInTheDocument();
+    expect(screen.getByText("仅供比较，实际按用量计费")).toBeInTheDocument();
+    expect(screen.getByText(/平台价/)).toBeInTheDocument();
+    expect(screen.getAllByText(/积分\/百万 token/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/积分\/千/)).not.toBeInTheDocument();
+    expect(screen.getByText(/输入（缓存未命中） 100 \/ 输出 50 积分\/百万 token/)).toBeInTheDocument();
+    expect(screen.getByText(/缓存命中 10 \/ 缓存写入 20 积分\/百万 token/)).toBeInTheDocument();
+    expect(screen.getByText(/最低费 0 积分/)).toBeInTheDocument();
+    expect(screen.getByText(/思考模式输出 60 积分\/百万 token/)).toBeInTheDocument();
     expect(screen.queryByText(/参考结构单价/)).not.toBeInTheDocument();
     expect(screen.queryByText(/供应商原价/)).not.toBeInTheDocument();
     expect(screen.queryByText(/模型系数/)).not.toBeInTheDocument();
 
     await user.click(screen.getByText("阶梯价格"));
-    expect(await screen.findByText(/输入长度上限 1000 tokens：输入 0.08 \/ 输出 0.04/)).toBeInTheDocument();
+    expect(await screen.findByText(/输入长度上限 1000 tokens：输入 80 \/ 输出 40 积分\/百万 token/)).toBeInTheDocument();
     await user.click(screen.getByText("忙闲时段价格（北京时间 UTC+8）"));
-    expect(await screen.findByText(/idle 00:00–08:00 每日：输入 0.05 \/ 输出 0.025/)).toBeInTheDocument();
+    expect(await screen.findByText(/idle 00:00–08:00 每日：输入 50 \/ 输出 25 积分\/百万 token/)).toBeInTheDocument();
+  });
+
+  it("相对消耗参考最多两位小数去尾零，极小非零值显示 <0.01×，null 显示价格未配置，思考模式输出价触发轻标记", async () => {
+    const base = makePricing().models[0] as ModelPriceView;
+    const variant = (modelId: string, extra: Partial<ModelPriceView>): ModelPriceView => ({
+      ...base,
+      model_id: modelId,
+      tiers: [],
+      time_bands: [],
+      thinking_output_credits_per_mtok: null,
+      ...extra,
+    });
+    stubPricing({
+      ...makePricing(),
+      models: [
+        variant("ref-decimal", { reference_multiplier: 0.2 }),
+        variant("ref-string", { reference_multiplier: "0.18" }),
+        variant("ref-tiny", { reference_multiplier: 0.002 }),
+        variant("ref-null", { reference_multiplier: null }),
+        variant("ref-thinking", { reference_multiplier: 0.5, thinking_output_credits_per_mtok: "60" }),
+      ],
+    });
+    withProviders(
+      <div>
+        <div data-testid="ref-decimal"><ModelPriceHover modelId="ref-decimal" /></div>
+        <div data-testid="ref-string"><ModelPriceHover modelId="ref-string" /></div>
+        <div data-testid="ref-tiny"><ModelPriceHover modelId="ref-tiny" /></div>
+        <div data-testid="ref-null"><ModelPriceHover modelId="ref-null" /></div>
+        <div data-testid="ref-thinking"><ModelPriceHover modelId="ref-thinking" /></div>
+        <div data-testid="detail-null"><PriceDetail modelId="ref-null" /></div>
+      </div>,
+    );
+    expect(await within(screen.getByTestId("ref-decimal")).findByText("0.2×")).toBeInTheDocument();
+    expect(within(screen.getByTestId("ref-decimal")).queryByText("含阶梯/分时价")).toBeNull();
+    expect(await within(screen.getByTestId("ref-string")).findByText("0.18×")).toBeInTheDocument();
+    expect(await within(screen.getByTestId("ref-tiny")).findByText("<0.01×")).toBeInTheDocument();
+    expect(within(screen.getByTestId("ref-tiny")).queryByText("0×")).toBeNull();
+    expect(await within(screen.getByTestId("ref-null")).findByText("价格未配置")).toBeInTheDocument();
+    expect(within(screen.getByTestId("ref-null")).queryByText(/×/)).toBeNull();
+    expect(await within(screen.getByTestId("ref-thinking")).findByText("0.5×")).toBeInTheDocument();
+    expect(within(screen.getByTestId("ref-thinking")).getByText("含阶梯/分时价")).toBeInTheDocument();
+    expect(await within(screen.getByTestId("detail-null")).findByText("相对消耗参考")).toBeInTheDocument();
+    expect(within(screen.getByTestId("detail-null")).getByText("价格未配置")).toBeInTheDocument();
   });
 
   it("零价属有效平台价（真免费），格式化最多四位小数并省略末尾零", async () => {
     stubPricing();
     withProviders(<div data-testid="price-zero"><ModelPriceHover modelId="model-b" /></div>);
-    expect(await screen.findByText("输入 0 / 输出 0 积分/千 token")).toBeInTheDocument();
+    expect(await screen.findByText("0×")).toBeInTheDocument();
+    expect(within(screen.getByTestId("price-zero")).queryByText("含阶梯/分时价")).toBeNull();
     expect(formatPlatformPrice(0.08755)).toBe("0.0876");
     expect(formatPlatformPrice("1.23000")).toBe("1.23");
     expect(formatPlatformPrice(0)).toBe("0");
     expect(formatPlatformPrice(null)).toBeNull();
     expect(formatPlatformPrice(undefined)).toBeNull();
     expect(formatPlatformPrice("invalid")).toBeNull();
+    expect(formatReferenceMultiplier(0.28)).toBe("0.28");
+    expect(formatReferenceMultiplier(0.2)).toBe("0.2");
+    expect(formatReferenceMultiplier("0.1800")).toBe("0.18");
+    expect(formatReferenceMultiplier(1)).toBe("1");
+    expect(formatReferenceMultiplier(0.002)).toBe("<0.01");
+    expect(formatReferenceMultiplier("0.004")).toBe("<0.01");
+    expect(formatReferenceMultiplier(0)).toBe("0");
+    expect(formatReferenceMultiplier(null)).toBeNull();
+    expect(formatReferenceMultiplier(undefined)).toBeNull();
+    expect(formatReferenceMultiplier("invalid")).toBeNull();
   });
 
   it("定价视图查询按公开接口拉取并带缓存", async () => {
@@ -199,7 +266,8 @@ describe("平台价同源同值（REQ-BILLING-09）", () => {
     };
     const { result } = renderHook(() => usePricing(), { wrapper });
     await waitFor(() => expect(result.current.data?.models).toHaveLength(2));
-    expect(result.current.data?.models[0]?.input_uncached_credits_per_ktok).toBe("0.1");
+    expect(result.current.data?.models[0]?.input_uncached_credits_per_mtok).toBe("100");
+    expect(result.current.data?.models[0]?.reference_multiplier).toBe(0.28);
     expect(publicKey("pricing")).toEqual(["public", "pricing"]);
   });
 });

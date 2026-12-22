@@ -6,7 +6,10 @@ import type { AuthCallResult, ModelRow } from "../api";
 import { errorMessage } from "../copy/errors";
 import { useByokProviders } from "../queries/customModels";
 import { ModelIcon } from "./models/ModelIcon";
+import { ModelPriceHover } from "./ModelPriceHover";
 import { IconChevronDown } from "./ui/ChevronIcon";
+
+const popupToBody = () => document.body;
 
 export interface ModelPolicySpace {
   id: string;
@@ -153,7 +156,7 @@ export function ModelPicker({
       return;
     }
     const options = Array.from(
-      event.currentTarget.querySelectorAll<HTMLButtonElement>(".uw-model-option-row"),
+      event.currentTarget.querySelectorAll<HTMLElement>(".uw-model-option-row"),
     );
     if (options.length === 0) return;
     const index = options.findIndex((node) => node === document.activeElement);
@@ -181,24 +184,46 @@ export function ModelPicker({
         />
       )}
       <div className="uw-model-panel-list" role="listbox" aria-label="模型列表">
-        {rows.map((model) => (
-          <button
-            key={model.model_id}
-            type="button"
-            role="option"
-            aria-selected={model.model_id === value}
-            className={`uw-model-option-row${model.model_id === value ? " is-selected" : ""}`}
-            onClick={() => choose(model.model_id)}
-          >
-            <ModelIcon
-              iconUrl={iconUrlFor(model)}
-              custom={model.source === "custom"}
-              size={20}
-            />
-            <span className="uw-model-option-name">{model.label || model.model_id}</span>
-            {model.source === "custom" && <Tag>不消耗积分</Tag>}
-          </button>
-        ))}
+        {rows.map((model) => {
+          const displayName = model.label || model.model_id;
+          const isCustom = model.source === "custom";
+          return (
+            <div
+              key={model.model_id}
+              role="option"
+              tabIndex={0}
+              aria-selected={model.model_id === value}
+              aria-label={isCustom ? `${displayName} 不消耗积分` : displayName}
+              className={`uw-model-option-row${model.model_id === value ? " is-selected" : ""}`}
+              onClick={(event) => {
+                if ((event.target as Element).closest(".uw-price-hover") !== null) return;
+                choose(model.model_id);
+              }}
+              onKeyDown={(event) => {
+                if (event.target !== event.currentTarget) return;
+                if (event.key !== "Enter" && event.key !== " ") return;
+                event.preventDefault();
+                choose(model.model_id);
+              }}
+            >
+              <ModelIcon
+                iconUrl={iconUrlFor(model)}
+                custom={isCustom}
+                size={20}
+              />
+              <span className="uw-model-option-name">{displayName}</span>
+              {isCustom
+                ? <Tag>不消耗积分</Tag>
+                : (
+                  <ModelPriceHover
+                    modelId={model.model_id}
+                    ariaLabel="模型价格与相对消耗参考"
+                    popupContainer={popupToBody}
+                  />
+                )}
+            </div>
+          );
+        })}
         {rows.length === 0 && (
           <div className="uw-model-panel-empty">
             {activeTab === "custom" ? "还没有自定义模型" : "暂无可用模型"}

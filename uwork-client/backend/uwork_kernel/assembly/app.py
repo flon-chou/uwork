@@ -16,7 +16,6 @@ from uwork_kernel.api.delete import build_spaces_delete_router
 from uwork_kernel.api.device import build_device_router
 from uwork_kernel.api.interrupt import build_interrupt_router
 from uwork_kernel.api.kb import build_kb_router
-from uwork_kernel.api.memories import build_dream_router
 from uwork_kernel.api.models import build_models_router
 from uwork_kernel.api.proxy import build_proxy_router
 from uwork_kernel.api.runtime_auth import build_runtime_auth_router
@@ -27,6 +26,7 @@ from uwork_kernel.assembly.connectors import build_connector_wiring
 from uwork_kernel.assembly.middlewares import (
     AgentMiddlewareDeps,
     build_agent_middlewares_factory,
+    build_dream_wiring,
 )
 from uwork_kernel.assembly.wiring import register_capability_routers
 from uwork_kernel.assembly.workspace_instance import (
@@ -44,8 +44,7 @@ from uwork_kernel.connector.runtime import ConnectorRuntime, LiveSeedList
 from uwork_kernel.connector.secrets import ConnectorSecretStore
 from uwork_kernel.expert.sub_agent_templates import sub_agent_templates
 from uwork_kernel.knowledge.base import KnowledgeBaseRegistry
-from uwork_kernel.knowledge.dream import DreamService
-from uwork_kernel.knowledge.memory import MemoryRegistry
+from uwork_kernel.knowledge.memory import build_account_memory_wiring
 from uwork_kernel.knowledge.rag import SessionKbAttachments, build_rag_middleware_factory
 from uwork_kernel.knowledge.service import KbService, default_embedding_factory
 from uwork_kernel.model.catalog import ModelLevelCatalog, level_map_provider
@@ -147,6 +146,8 @@ def build_app(
         billing_factory = build_billing_middleware_factory(
             billing, pending_store, coordinator, resolver, platform_db, message_bus, workspace_id_of
         )
+        memory_registry, memory_factory = build_account_memory_wiring(
+            account_dir, spaces_manager, server_url, auth_state)
         attachment_assembly = build_attachment_assembly(
             account_id, platform_db, spaces_manager, workspace_id_of
         )
@@ -273,6 +274,7 @@ def build_app(
             preference_factory=preference_factory,
             guard_factory=guard_factory,
             rag_factory=rag_factory,
+            memory_factory=memory_factory,
         ))
     app = create_app(
         storage=storage,
@@ -326,10 +328,10 @@ def build_app(
         app.add_middleware(PermissionModeWhitelistFilter)
         assert spaces_manager is not None  # 账号运行时必建（上文分支）
         app.include_router(build_spaces_router(spaces_manager))
-        memory_registry = MemoryRegistry(account_dir)
-        app.include_router(
-            build_dream_router(DreamService(memory_registry), spaces_manager)
-        )
+        assert memory_registry is not None
+        app.include_router(build_dream_wiring(
+            memory_registry, spaces_manager, billing=billing, pending=pending_store,
+            coordinator=coordinator, db_path=platform_db))
         app.include_router(
             build_spaces_delete_router(
                 account_id=account_id,

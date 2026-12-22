@@ -10,11 +10,17 @@ from datetime import UTC, datetime
 from typing import Any, Final
 
 from uwork_kernel.platform import lifecycle
+from uwork_kernel.turn.auxiliary import (
+    auxiliary_mode_of,
+    precheck_round,
+    recover_auxiliary_round,
+)
 from uwork_kernel.turn.contract import (
     CLOUD_TERMINAL_STATUSES,
     PARKED_STATUSES,
     BatchState,
     RunState,
+    expires_at_elapsed,
     product_state_of_finished,
     record_expires_at,
 )
@@ -142,6 +148,12 @@ class RoundRecoveryService:
             None, contextvars.copy_context().run, _foreign_live_owner, record
         ):
             return
+        mode = auxiliary_mode_of(record)
+        if mode is None:
+            return  # 两判据不一致 fail-closed：不按辅助轮启动、不做官方探测
+        if mode == "auxiliary":
+            await recover_auxiliary_round(self, record)
+            return
         pending_handoff = has_pending_handoff(reply_id)
         if (owned := self._owned(record, allow_pending_handoff=pending_handoff)) is None:
             return
@@ -249,7 +261,11 @@ class RoundRecoveryService:
                         except Exception:
                             pass
             return  # 外部执行器挂起同样不是 error，不补过期（预检未决已在上方补预检）
-        if record.billable and record.expires_at is not None and _elapsed(record.expires_at):
+        if (
+            record.billable
+            and record.expires_at is not None
+            and expires_at_elapsed(record.expires_at)
+        ):
             await self._mark_terminal(record, "expired", "interrupted", "expired")
             return
         if snapshot.status == "idle":
@@ -279,9 +295,7 @@ class RoundRecoveryService:
         if is_inflight(record.reply_id):
             return None
         try:
-            response = await self._cloud.precheck(
-                record.reply_id, record.session_id, record.space_id, record.model_id
-            )
+            response = await precheck_round(self._cloud, record)
         except Exception:
             return fresh_owned_record(self._store, record.reply_id, record.local_version)
         verdict = parse_precheck(response)
@@ -324,17 +338,6 @@ def _foreign_live_owner(record: PendingReplyRecord) -> bool:
     return lifecycle.process_running(pid, epoch)
 
 
-def _elapsed(expires_at: str) -> bool:
-    """accepted 快照租期是否已过；解析失败按未过。"""
-    try:
-        moment = datetime.fromisoformat(expires_at)
-    except ValueError:
-        return False
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=UTC)
-    return moment <= _utc_now()
-
-
 def _handoff_reclaimable(
     snapshot: OfficialReplySnapshot,
     cloud_round: dict[str, Any] | None,
@@ -347,7 +350,7 @@ def _handoff_reclaimable(
     """
     if snapshot.finished_reason is not None:
         return True  # 官方终态证据：交恢复按终态收口
-    if record.billable and record.expires_at is not None and _elapsed(record.expires_at):
+    if record.billable and record.expires_at is not None and expires_at_elapsed(record.expires_at):
         return True  # 本地租期已过：不得让凭证阻断过期/停驻收敛
     if record.billable:
         if cloud_round is None:

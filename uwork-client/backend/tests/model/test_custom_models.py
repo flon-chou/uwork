@@ -44,7 +44,13 @@ def test_existing_db_without_custom_model_table_is_not_backfilled(
 
 
 @contextlib.contextmanager
-def _runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, auth_state=None):
+def _runtime(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    auth_state=None,
+    server_url: str = "http://127.0.0.1:1",
+):
     import httpx
 
     import uwork_kernel.model.custom as custom_models
@@ -61,7 +67,7 @@ def _runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, auth_state=None
     app = build_app(
         tmp_path / "data-root",
         secret=secret,
-        server_url="http://127.0.0.1:1",
+        server_url=server_url,
         account_id=account,
         auth_state=auth_state or RuntimeAuthState(),
     )
@@ -541,13 +547,33 @@ def test_byok_send_round_creates_nonbillable_pending(
     async def scenario() -> None:
         upstream_app = fake_upstream()
         upstream = probe._start_server(upstream_app)
+
+        def fake_cloud() -> FastAPI:
+            cloud = FastAPI()
+
+            @cloud.get("/api/v1/model-defaults")
+            async def model_defaults() -> dict:
+                return {
+                    "version": 1,
+                    "memory_model_id": "qwen3.8-flash",
+                    "embedding_model_id": "openai/text-embedding-3-small",
+                    "updated_at": None,
+                }
+
+            return cloud
+
+        cloud = probe._start_server(fake_cloud())
+        cloud_base = f"http://127.0.0.1:{probe._get_port(cloud)}"
         try:
             # 武装登录态：证明「armed 且 BYOK」仍免计费（billable=false 源自
-            # is_byok_model，而非未武装透传；server 不可达亦不应有任何云端调用）
+            # is_byok_model，而非未武装透传；无任何云端计费调用）
             with _runtime(
                 tmp_path,
                 monkeypatch,
-                auth_state=RuntimeAuthState(login_token="byok-login"),
+                auth_state=RuntimeAuthState(
+                    login_token="byok-login", gateway_token="byok-gw"
+                ),
+                server_url=cloud_base,
             ) as client:
                 created = client.post(
                     "/v1/custom-models",
@@ -681,6 +707,7 @@ def test_byok_send_round_creates_nonbillable_pending(
                 assert int(outbox or 0) == 0  # 无云端 close、无财务行
 
         finally:
+            probe._stop_server(cloud)
             probe._stop_server(upstream)
 
     asyncio.run(scenario())

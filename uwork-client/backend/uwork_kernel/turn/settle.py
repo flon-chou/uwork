@@ -160,7 +160,7 @@ class SettleOutboxWorker:
         with tx_db(self._db_path) as conn:
             rows = conn.execute(
                 "SELECT reply_id, session_id, close_finished_reason, stop_reason,"
-                " billable FROM business_pending_reply"
+                " billable, round_kind FROM business_pending_reply"
                 " WHERE run_state='terminal' AND committed_at IS NULL AND billable=1"
                 " ORDER BY terminal_at, reply_id"
             ).fetchall()
@@ -175,6 +175,7 @@ class SettleOutboxWorker:
                     session_id,
                     str(row[2]) if row[2] is not None else None,
                     str(row[3]) if row[3] is not None else None,
+                    round_kind=str(row[5]),
                 )
 
     # —— 内部 ——

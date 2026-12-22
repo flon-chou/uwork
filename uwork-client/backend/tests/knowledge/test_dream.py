@@ -1,63 +1,133 @@
-"""记忆页与 dream 双形态判据（T-a06；US-CLI-21；§8.7 R-D/P-10d）。
+"""记忆页与 dream 双形态判据（T-a06；US-CLI-21；§8.7/§8.19.1）。
 
 - 手动触发一次（memory 页「立即整理」→ auto_dream job）；idle 形态＝
   ``dream_cron`` 每日窗口（默认 23 时段）判定＋每日一次；
-- 零余额不启动整理（US-CLI-43④；T-d06 联测断言位＝``balance_ok`` 入参）；
+- 零余额不启动整理（US-CLI-43④）；归档空间不整理；
 - 记忆条目 list/delete：digest/daily 卡片可读可删；**删除后索引重建先于
-  成功返回**（reindex 后已删关键词即检零命中）；
-- 界面/接口不暴露记忆库物理路径（内核投影断言；组件测试另证）。
+  成功返回**；投影不暴露记忆库物理路径；
+- 整理/重建经注册表独占与官方公开应用入口 ``run_job`` 驱动（不读官方
+  中间件私有属性）。
 """
 
 from __future__ import annotations
 
+import types
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from tests.support.memory_models import stub_models_factory
 from uwork_kernel.api.memories import build_dream_router
 from uwork_kernel.knowledge.dream import DreamService
 from uwork_kernel.knowledge.memory import MemoryRegistry
+from uwork_kernel.platform.reme_app import build_reme_app_config
 from uwork_kernel.space.manager import SpaceWorkspaceManager
 
 ACCOUNT = "qz4m2xk7ab3c"
 
 
-class RecordingRunner:
-    """可注入 job 执行器（记录调用；dream 管线依赖模型链，真实执行留接线后）。"""
+class FakeApp:
+    """官方 ReMe 应用替身：记录 run_job 调用与调用时刻的模型归属槽位。"""
+
+    def __init__(
+        self, calls: list[tuple[str, dict[str, Any]]], models: Any
+    ) -> None:
+        self._calls = calls
+        self._models = models
+        self.closed = False
+        self.reply_hints: list[tuple[str, str, str]] = []
+
+    async def run_job(self, name: str, **kwargs: Any) -> Any:
+        self._calls.append((name, dict(kwargs)))
+        self.reply_hints.append((
+            name,
+            str(getattr(self._models.chat_model, "reply_hint", "")),
+            str(getattr(self._models.embedding_model, "reply_hint", "")),
+        ))
+        return types.SimpleNamespace(success=True, answer="ok")
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+class RecordingAppFactory:
+    """可注入应用工厂（记录 job 调用；真实 ReMe 应用由默认工厂构造）。"""
 
     def __init__(self) -> None:
-        self.calls: list[tuple[str, dict]] = []
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.apps: list[FakeApp] = []
 
-    async def __call__(self, app: object, name: str, **kwargs: object) -> None:
-        self.calls.append((name, dict(kwargs)))
+    async def __call__(self, root: Path, models: Any) -> FakeApp:
+        app = FakeApp(self.calls, models)
+        self.apps.append(app)
+        return app
+
+
+class FakeAuxRound:
+    """辅助轮替身：记录 (space_id, model_id) 与进出次数，产出固定合成轮标识。"""
+
+    reply_id = "aux_aaaaaaaaaaaa"
+
+    def __init__(self) -> None:
+        self.opened: list[tuple[str, str]] = []
+        self.entered = 0
+        self.exited = 0
+        self.error: Exception | None = None
+
+    @asynccontextmanager
+    async def open(self, *, space_id: str, model_id: str) -> Any:
+        self.opened.append((space_id, model_id))
+        if self.error is not None:
+            raise self.error
+        self.entered += 1
+        try:
+            yield self.reply_id
+        finally:
+            self.exited += 1
+
+
+def _registry(account_dir: Path) -> MemoryRegistry:
+    return MemoryRegistry(account_dir, models_factory=stub_models_factory)
 
 
 async def test_manual_dream_triggers_auto_dream_job(tmp_path: Path) -> None:
-    """手动触发：执行 auto_dream job（P-10d：manual→显式 job）。"""
-    runner = RecordingRunner()
-    service = DreamService(MemoryRegistry(tmp_path), job_runner=runner)
+    """手动触发：经注册表独占与公开 run_job 执行 auto_dream。"""
+    factory = RecordingAppFactory()
+    aux = FakeAuxRound()
+    service = DreamService(_registry(tmp_path), aux_round=aux, app_factory=factory)
     run = await service.trigger("spaaaaaaaaaa01", "manual")
     assert run.ran is True
     assert run.source == "manual"
-    assert [call[0] for call in runner.calls] == ["auto_dream"]
+    assert [call[0] for call in factory.calls] == ["auto_dream"]
+    assert factory.apps and all(app.closed for app in factory.apps)
+    # 辅助轮：空间真实标识＋记忆模型标识；逐调用种入该辅助轮归属头
+    assert aux.opened == [("spaaaaaaaaaa01", "stub-memory-chat")]
+    assert factory.apps[0].reply_hints == [
+        ("auto_dream", FakeAuxRound.reply_id, FakeAuxRound.reply_id)
+    ]
+    assert aux.entered == 1 and aux.exited == 1
     # 手动形态不受每日一次限制（再触发仍执行）
     again = await service.trigger("spaaaaaaaaaa01", "manual")
     assert again.ran is True
-    assert len(runner.calls) == 2
+    assert len(factory.calls) == 2
+    assert len(aux.opened) == 2
 
 
 async def test_idle_dream_daily_window_and_once_per_day(tmp_path: Path) -> None:
     """idle 形态：23 时窗口判定＋每日一次（dream_cron 默认窗口）。"""
-    runner = RecordingRunner()
-    service = DreamService(MemoryRegistry(tmp_path), job_runner=runner)
+    factory = RecordingAppFactory()
+    aux = FakeAuxRound()
+    service = DreamService(_registry(tmp_path), aux_round=aux, app_factory=factory)
     early = datetime(2026, 11, 23, 22, 0)
     refused = await service.trigger("spaaaaaaaaaa01", "idle", now=early)
     assert refused.ran is False
     assert "窗口" in refused.reason
-    assert runner.calls == []
+    assert factory.calls == []
 
     in_window = datetime(2026, 11, 23, 23, 30)
     first = await service.trigger("spaaaaaaaaaa01", "idle", now=in_window)
@@ -71,13 +141,14 @@ async def test_idle_dream_daily_window_and_once_per_day(tmp_path: Path) -> None:
         "spaaaaaaaaaa01", "idle", now=datetime(2026, 11, 24, 23, 5)
     )
     assert next_day.ran is True  # 次日窗口恢复
-    assert len(runner.calls) == 2
+    assert len(factory.calls) == 2
 
 
 async def test_zero_balance_and_archived_space_do_not_start(tmp_path: Path) -> None:
-    """零余额不启动整理（US-CLI-43④；T-d06 联测断言位）；归档空间门禁。"""
-    runner = RecordingRunner()
-    service = DreamService(MemoryRegistry(tmp_path), job_runner=runner)
+    """零余额不启动整理（US-CLI-43④）；归档空间门禁。"""
+    factory = RecordingAppFactory()
+    aux = FakeAuxRound()
+    service = DreamService(_registry(tmp_path), aux_round=aux, app_factory=factory)
     broke = await service.trigger("spaaaaaaaaaa01", "manual", balance_ok=False)
     assert broke.ran is False
     assert "零余额" in broke.reason
@@ -85,16 +156,15 @@ async def test_zero_balance_and_archived_space_do_not_start(tmp_path: Path) -> N
         "spaaaaaaaaaa01", "manual", space_status="archived"
     )
     assert archived.ran is False
-    assert runner.calls == []
+    assert factory.calls == []
 
 
 async def test_list_and_delete_rebuild_index_before_return(tmp_path: Path) -> None:
     """记忆条目 list/delete：可读可删；删除后索引重建先于成功返回（即时零命中）。"""
-    registry = MemoryRegistry(tmp_path)
-    service = DreamService(registry)
+    registry = _registry(tmp_path)
+    aux = FakeAuxRound()
+    service = DreamService(registry, aux_round=aux)
     space = "spaaaaaaaaaa01"
-    middleware = registry.acquire(space)
-    assert middleware is not None
     daily = tmp_path / "memory" / space / ".reme" / "daily"
     digest = tmp_path / "memory" / space / ".reme" / "digest"
     daily.mkdir(parents=True, exist_ok=True)
@@ -119,10 +189,13 @@ async def test_list_and_delete_rebuild_index_before_return(tmp_path: Path) -> No
 
     # 删除 → 索引重建先于返回：已删关键词即时零命中，未删项仍可命中
     await service.delete_memory(space, "2026-11-23")
+    assert aux.opened[-1] == (space, "stub-memory-embedding")
+    middleware = await registry.acquire(space)
+    assert middleware is not None
     (tool,) = await middleware.list_tools()
     result = await tool(query="张三偏好", limit=5)
     text = "".join(b.text for b in result.content if hasattr(b, "text"))
-    assert "no relevant memories" in text
+    assert "张三偏好" not in text  # 已删条目不可检索（索引重建先于返回）
     result_kept = await tool(query="政务文档优先", limit=5)
     text_kept = "".join(
         b.text for b in result_kept.content if hasattr(b, "text")
@@ -148,8 +221,11 @@ async def test_dream_http_endpoints(tmp_path: Path) -> None:
         account_dir = data_root / "accounts" / ACCOUNT
         init_databases(account_dir)
         manager = SpaceWorkspaceManager(account_dir)
-        runner = RecordingRunner()
-        service = DreamService(MemoryRegistry(account_dir), job_runner=runner)
+        factory = RecordingAppFactory()
+        aux = FakeAuxRound()
+        service = DreamService(
+            _registry(account_dir), aux_round=aux, app_factory=factory
+        )
         app = FastAPI()
         app.include_router(build_device_router())
         app.include_router(build_dream_router(service, manager))
@@ -179,10 +255,11 @@ async def test_dream_http_endpoints(tmp_path: Path) -> None:
             assert dreamed.status_code == 200, dreamed.text
             assert dreamed.json()["ran"] is True
             assert dreamed.json()["source"] == "manual"
-            assert [call[0] for call in runner.calls] == ["auto_dream"]
+            assert [call[0] for call in factory.calls] == ["auto_dream"]
 
             deleted = await c.delete(f"/v1/spaces/{space.id}/memories/2026-11-23")
             assert deleted.status_code == 200, deleted.text
+            assert [call[0] for call in factory.calls] == ["auto_dream", "reindex"]
             missing = await c.delete(f"/v1/spaces/{space.id}/memories/2026-11-23")
             assert missing.status_code == 404, missing.text
             nosuch_space = await c.get("/v1/spaces/nosuchspace00/memories")
@@ -192,3 +269,12 @@ async def test_dream_http_endpoints(tmp_path: Path) -> None:
             del os.environ["UWORK_DATA_ROOT"]
         else:
             os.environ["UWORK_DATA_ROOT"] = old
+
+
+
+def test_reme_app_config_keeps_memory_lifecycle_jobs() -> None:
+    """公开应用配置与官方 memory-reme 嵌入应用同口径（整理/重建/索引循环齐备）。"""
+    config = build_reme_app_config(workspace_dir="/tmp/reme", embedding_dimensions=64)
+    assert {"auto_dream", "reindex", "search", "index_update_loop"} <= set(config["jobs"])
+    assert config["components"]["as_embedding"]["default"]["dimensions"] == 64
+    assert config["components"]["file_store"]["default"]["embedding_store"] == "default"

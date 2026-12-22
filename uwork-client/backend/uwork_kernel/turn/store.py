@@ -31,7 +31,7 @@ PENDING_COLUMNS = (
     " admission_status, rejection_code, run_state, stop_reason, expires_at,"
     " local_version, close_intent, close_finished_reason, started_at,"
     " committed_at, terminal_at, worked_ms, segment_started_at, monitor_json,"
-    " owner_pid, owner_epoch"
+    " owner_pid, owner_epoch, round_kind"
 )
 
 # 恢复/封账视为终态的 run_state（设计 §11.4：admission_rejected 不重复预检）。
@@ -68,6 +68,7 @@ class PendingReplyRecord:
     monitor_json: str | None = None
     owner_pid: int | None = None
     owner_epoch: str | None = None
+    round_kind: str = "chat"
 
 
 class _Unset:
@@ -104,6 +105,7 @@ def _record_from_row(row: tuple[object, ...]) -> PendingReplyRecord:
         monitor_json=row[19] if row[19] is None else str(row[19]),
         owner_pid=int(str(row[20])) if row[20] is not None else None,
         owner_epoch=row[21] if row[21] is None else str(row[21]),
+        round_kind=str(row[22]),
     )
 
 
@@ -128,14 +130,17 @@ class PendingReplyStore:
         batch_state: str = "unknown",
         admission_status: str = "in_progress",
         expires_at: str | None = None,
+        round_kind: str = "chat",
     ) -> PendingReplyRecord:
-        """REPLY_START 首次写入（running/in_progress/local_version=1）；同 reply 读既有。"""
+        """轮首次写入（running/in_progress/local_version=1）；同 reply 读既有。"""
+        if round_kind not in ("chat", "auxiliary"):
+            raise ValueError(f"非法 round_kind：{round_kind!r}")
         with tx_db(self._db_path) as conn:
             # 归属进程随行落库（pid＋启动墙钟，§11.8 恢复扫描跨进程防护）
             conn.execute(
                 "INSERT INTO business_pending_reply (" + PENDING_COLUMNS + ") VALUES"
                 " (?, ?, ?, ?, ?, ?, ?, NULL, 'running', NULL, ?, 1, NULL, NULL, ?,"
-                " NULL, NULL, 0, NULL, NULL, ?, ?) ON CONFLICT(reply_id) DO NOTHING",
+                " NULL, NULL, 0, NULL, NULL, ?, ?, ?) ON CONFLICT(reply_id) DO NOTHING",
                 (
                     reply_id,
                     session_id,
@@ -148,6 +153,7 @@ class PendingReplyStore:
                     _utc_now(),
                     os.getpid(),
                     lifecycle.owner_epoch(),
+                    round_kind,
                 ),
             )
             return self._read(conn, reply_id)  # type: ignore[return-value]

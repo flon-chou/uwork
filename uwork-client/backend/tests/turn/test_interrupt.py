@@ -97,6 +97,15 @@ def _fake_billing_cloud() -> FastAPI:
     calls: list[dict] = []
     app.state.calls = calls
 
+    @app.get("/api/v1/model-defaults")
+    async def model_defaults() -> dict:
+        return {
+            "version": 1,
+            "memory_model_id": "qwen3.8-flash",
+            "embedding_model_id": "openai/text-embedding-3-small",
+            "updated_at": None,
+        }
+
     @app.post("/api/v1/billing/rounds")
     async def precheck(request: Request) -> dict:
         calls.append({"kind": "precheck", "body": await request.json()})

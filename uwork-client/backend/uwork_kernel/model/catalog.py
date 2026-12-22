@@ -66,6 +66,19 @@ class MergedModelView:
     has_official_card: bool = True
     provider: str | None = None
     icon_url: str | None = None
+    capabilities: list[str] | None = None
+
+
+def _capabilities_of(raw: Any) -> list[str] | None:
+    """云端下发能力标签原样透传；非字符串数组视为上游未提供（null）。"""
+    if not isinstance(raw, list):
+        return None
+    return [item for item in raw if isinstance(item, str)]
+
+
+def custom_model_capabilities(purpose: str | None) -> list[str]:
+    """自定义模型行按本机用途映射能力标签（仅展示与筛选，不参与路由/计费）。"""
+    return ["embedding"] if purpose == "embedding" else ["text"]
 
 
 def official_cards() -> list[ModelCard]:
@@ -160,6 +173,7 @@ def merged_models(
             has_official_card=card is not None,
             provider=overlay.get("provider"),
             icon_url=overlay.get("icon_url"),
+            capabilities=_capabilities_of(overlay.get("capabilities")),
         ))
     views.sort(key=lambda v: (v.display_group or "", v.sort_order, v.model_id))
     return views

@@ -78,5 +78,6 @@ def _view_json(view: MergedModelView) -> dict[str, Any]:
         "has_official_card": view.has_official_card,
         "provider": view.provider,
         "icon_url": view.icon_url,
+        "capabilities": view.capabilities,
         "source": "platform",
     }

@@ -21,6 +21,7 @@ class AgentMiddlewareDeps:
     preference_factory: Any
     guard_factory: Any
     rag_factory: Any
+    memory_factory: Any = None
 
 
 def build_agent_middlewares_factory(
@@ -52,6 +53,31 @@ def build_agent_middlewares_factory(
         middlewares.extend(await deps.preference_factory(user_id, agent_id, session_id))
         middlewares.extend(await deps.guard_factory(user_id, agent_id, session_id))
         middlewares.extend(await deps.rag_factory(user_id, agent_id, session_id))
+        if deps.memory_factory is not None:
+            middlewares.extend(
+                await deps.memory_factory(user_id, agent_id, session_id)
+            )
         return middlewares
 
     return factory
+
+def build_dream_wiring(
+    memory_registry: Any,
+    spaces_manager: Any,
+    *,
+    billing: Any,
+    pending: Any,
+    coordinator: Any,
+    db_path: Any,
+) -> Any:
+    """dream 路由装配（记忆整理/重建走辅助轮归属）。"""
+    from uwork_kernel.api.memories import build_dream_router
+    from uwork_kernel.knowledge.dream import DreamService
+    from uwork_kernel.turn.auxiliary import AuxiliaryRoundService
+
+    aux_round = AuxiliaryRoundService(
+        billing=billing, pending=pending, coordinator=coordinator, db_path=db_path
+    )
+    return build_dream_router(
+        DreamService(memory_registry, aux_round=aux_round), spaces_manager
+    )

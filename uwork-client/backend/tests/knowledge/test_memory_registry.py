@@ -1,17 +1,18 @@
-"""记忆单例注册表与空间隔离判据（T-a05；US-CLI-18；§8.7）。
+"""记忆单例注册表与空间隔离判据（T-a05；US-CLI-18；§8.7/§8.19.1）。
 
 - 单例：同一 space_id 重复 acquire 返回同一官方 ReMeMiddleware 实例
   （registry[space_id]=(实例, 引用计数)；禁止每轮新建——会并发写坏存储）；
   最后一个引用释放时显式 ``close``（官方公开拆除面）。
 - 写入门禁：归档/回收站空间 acquire 返回 None（不装配、不写入）。
+- 模型注入：acquire 构造时经注册表模型工厂取账号级记忆模型与向量模型；
+  未提供模型工厂显式拒绝（MEMORY_MODEL_REQUIRED）。
+- 独占：整理独占空间目录期间暂停装配；引用释放后独占方可进入。
 - 跨空间零命中负例（必测）：A 空间写入记忆卡（官方 daily 卡片格式，经
   官方 index_update_loop 索引），B 空间经官方 memory_search 工具检索恒
-  零命中；同 workspace_dir 反例证明隔离由「不同目录」保证（现状若直用
-  官方默认目录必串忆——红验证据）。
+  零命中；同 workspace_dir 反例证明隔离由「不同目录」保证。
 
 记忆写入经 ReMe 官方卡片面（markdown in daily dir，官方文件监视器索引），
-检索经官方 ``list_tools()`` 暴露的 ``memory_search`` 工具（关键词检索，
-无需嵌入模型）——全程官方公开面，不自研记忆引擎。
+检索经官方 ``list_tools()`` 暴露的 ``memory_search`` 工具——全程官方公开面。
 """
 
 from __future__ import annotations
@@ -22,7 +23,9 @@ from pathlib import Path
 import pytest
 from agentscope.middleware import ReMeMiddleware
 
+from tests.support.memory_models import stub_models_factory
 from uwork_kernel.knowledge.memory import MemoryRegistry
+from uwork_kernel.model.config import MEMORY_MODEL_REQUIRED, ModelConfigUnavailable
 
 ACCOUNT = "qz4m2xk7ab3c"
 
@@ -54,46 +57,86 @@ def _write_card(middleware: ReMeMiddleware, marker: str) -> None:
     )
 
 
+def _registry(account_dir: Path) -> MemoryRegistry:
+    return MemoryRegistry(account_dir, models_factory=stub_models_factory)
+
+
 async def test_singleton_refcount_and_explicit_close(tmp_path: Path) -> None:
     """单例注册表：同空间同实例、引用计数、末引用显式关闭。"""
-    registry = MemoryRegistry(tmp_path)
-    first = registry.acquire("spaaaaaaaaaa01")
-    second = registry.acquire("spaaaaaaaaaa01")
+    registry = _registry(tmp_path)
+    first = await registry.acquire("spaaaaaaaaaa01")
+    second = await registry.acquire("spaaaaaaaaaa01")
     assert isinstance(first, ReMeMiddleware)
     assert first is second  # 单例：禁每轮新建（§8.7）
     assert registry.refcount("spaaaaaaaaaa01") == 2
 
-    other = registry.acquire("spaaaaaaaaaa02")
+    other = await registry.acquire("spaaaaaaaaaa02")
     assert other is not first  # 不同空间不同实例（目录级物理隔离）
 
     await registry.release("spaaaaaaaaaa01")
     assert registry.refcount("spaaaaaaaaaa01") == 1
-    third = registry.acquire("spaaaaaaaaaa01")
+    third = await registry.acquire("spaaaaaaaaaa01")
     assert third is first  # 仍有引用时不重建（引用计数归零前恒同实例）
 
     await registry.release("spaaaaaaaaaa01")
     await registry.release("spaaaaaaaaaa01")  # 末引用释放 → 显式关闭＋出表
     assert registry.refcount("spaaaaaaaaaa01") == 0
-    revived = registry.acquire("spaaaaaaaaaa01")
+    revived = await registry.acquire("spaaaaaaaaaa01")
     assert revived is not first  # 关闭后重建为新实例（旧实例已拆除）
     await registry.aclose()  # 全表清理（切账号语义）
 
 
+async def test_acquire_rejects_without_model_provider(tmp_path: Path) -> None:
+    """模型缺失显式拒绝（MEMORY_MODEL_REQUIRED），不装配关键词检索降级实例。"""
+    registry = MemoryRegistry(tmp_path)
+    with pytest.raises(ModelConfigUnavailable) as exc:
+        await registry.acquire("spaaaaaaaaaa01")
+    assert exc.value.code == MEMORY_MODEL_REQUIRED
+
+
 async def test_archived_and_deleted_spaces_write_gate(tmp_path: Path) -> None:
     """写入门禁（§8.7）：归档与回收站空间不装配、不写入。"""
-    registry = MemoryRegistry(tmp_path)
-    assert registry.acquire("spaaaaaaaaaa01", space_status="archived") is None
-    assert registry.acquire("spaaaaaaaaaa02", space_status="deleted") is None
-    assert registry.acquire("spaaaaaaaaaa03") is not None  # active 正常装配
+    registry = _registry(tmp_path)
+    assert await registry.acquire("spaaaaaaaaaa01", space_status="archived") is None
+    assert await registry.acquire("spaaaaaaaaaa02", space_status="deleted") is None
+    assert await registry.acquire("spaaaaaaaaaa03") is not None  # active 正常装配
+    await registry.aclose()
+
+
+async def test_exclusive_pauses_assembly_and_waits_for_refs(tmp_path: Path) -> None:
+    """独占：整理期间暂停装配（acquire 返回 None）；引用释放后独占可用。"""
+    registry = _registry(tmp_path)
+    space = "spaaaaaaaaaa01"
+    held = await registry.acquire(space)
+    assert held is not None
+
+    entered = asyncio.Event()
+
+    async def hold_exclusive() -> None:
+        async with registry.exclusive(space) as lease:
+            assert lease.root == tmp_path / "memory" / space / ".reme"
+            entered.set()
+            await asyncio.sleep(0.05)
+
+    task = asyncio.create_task(hold_exclusive())
+    await asyncio.sleep(0)
+    # 独占占位后等待既有引用排空：独占完成前装配暂停（返回 None）
+    assert await registry.acquire(space) is None
+    await registry.release(space)
+    await asyncio.wait_for(task, timeout=5)
+    assert entered.is_set()
+    # 独占结束后恢复装配
+    revived = await registry.acquire(space)
+    assert revived is not None
     await registry.aclose()
 
 
 async def test_cross_space_search_zero_hit(tmp_path: Path) -> None:
     """跨空间检索命中恒 0（负例必测）：A 写入、B 检索零命中；A 自检命中。"""
-    registry = MemoryRegistry(tmp_path)
+    registry = _registry(tmp_path)
     space_a, space_b = "spaaaaaaaaaa01", "spaaaaaaaaaa02"
-    middleware_a = registry.acquire(space_a)
-    middleware_b = registry.acquire(space_b)
+    middleware_a = await registry.acquire(space_a)
+    middleware_b = await registry.acquire(space_b)
     assert middleware_a is not None and middleware_b is not None
 
     # 目录级物理隔离：不同 space_id 落不同记忆根（§8.7 根目录行）
@@ -128,7 +171,7 @@ async def test_shared_directory_counter_example_crosses(tmp_path: Path) -> None:
 
 def test_cleanup_directory_rejects_malicious_space_id(tmp_path: Path) -> None:
     """守护（T17 P2-1 纵深防御）：恶意 space_id 抛 ValueError 且不删任何东西。"""
-    registry = MemoryRegistry(tmp_path)
+    registry = _registry(tmp_path)
     victim = tmp_path / "memory" / "spaaaaaaaaa2"
     victim.mkdir(parents=True)
     (victim / "card.md").write_text("保留", encoding="utf-8")

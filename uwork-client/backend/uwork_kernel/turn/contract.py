@@ -163,10 +163,20 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-_OUTBOX_COLUMNS = "id, reply_id, payload_json, status, attempt_count, next_attempt_at, created_at"
+_OUTBOX_COLUMNS = (
+    "id, reply_id, payload_json, status, attempt_count, next_attempt_at,"
+    " created_at, round_kind"
+)
 
 
-def outbox_payload(reply_id: str, session_id: str, finished: str | None, stop: str | None) -> str:
+def outbox_payload(
+    reply_id: str,
+    session_id: str,
+    finished: str | None,
+    stop: str | None,
+    *,
+    round_kind: str = "chat",
+) -> str:
     """settle outbox 载荷（interrupt 同款 ``kind=round_settle`` 约定）。"""
     return json.dumps(
         {
@@ -175,6 +185,7 @@ def outbox_payload(reply_id: str, session_id: str, finished: str | None, stop: s
             "session_id": session_id,
             "finished_reason": finished,
             "stop_reason": stop,
+            "round_kind": round_kind,
             "occurred_at": _utc_now(),
         },
         ensure_ascii=False,
@@ -188,18 +199,23 @@ def insert_outbox_row(
     session_id: str,
     finished: str | None,
     stop: str | None,
+    *,
+    round_kind: str = "chat",
 ) -> bool:
     """单事务写入一条 settle outbox（reply_id 唯一，重复收尾不重复入列）。"""
     now = _utc_now()
     cursor = conn.execute(
         "INSERT OR IGNORE INTO business_settle_outbox (" + _OUTBOX_COLUMNS + ")"
-        " VALUES (?, ?, ?, 'pending', 0, ?, ?)",
+        " VALUES (?, ?, ?, 'pending', 0, ?, ?, ?)",
         (
             f"stl{secrets.token_hex(5)}",
             reply_id,
-            outbox_payload(reply_id, session_id, finished, stop),
+            outbox_payload(
+                reply_id, session_id, finished, stop, round_kind=round_kind
+            ),
             now,
             now,
+            round_kind,
         ),
     )
     return cursor.rowcount > 0
@@ -315,3 +331,14 @@ UNKNOWN_ADMISSION_DETAIL: Final = "云端预检不可达，费用待恢复核对
 UNKNOWN_ADMISSION_MESSAGE: Final = (
     "云端预检未决（网络/5xx）：本轮停止模型调用，由恢复/outbox 核对"
 )
+
+
+def expires_at_elapsed(expires_at: str) -> bool:
+    """accepted 快照租期是否已过；解析失败按未过。"""
+    try:
+        moment = datetime.fromisoformat(expires_at)
+    except ValueError:
+        return False
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment <= datetime.now(UTC)

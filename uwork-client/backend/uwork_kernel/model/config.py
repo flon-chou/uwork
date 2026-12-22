@@ -3,9 +3,21 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
+import httpx
+from agentscope.embedding import (
+    DashScopeEmbeddingModel,
+    EmbeddingModelBase,
+    GeminiEmbeddingModel,
+    OllamaEmbeddingModel,
+    OpenAIEmbeddingModel,
+)
+from agentscope.model import ChatModelBase
 from fastapi import HTTPException
+from pydantic import SecretStr
 
 from uwork_kernel.model.custom_store import (
     BYOK_MODEL_PREFIX,
@@ -15,10 +27,31 @@ from uwork_kernel.model.custom_store import (
     CustomModelStore,
     credential_type_of,
 )
-from uwork_kernel.model.gateway import GATEWAY_CREDENTIAL_TYPE
-from uwork_kernel.platform.runtime_auth import GATEWAY_TOKEN_PLACEHOLDER
+from uwork_kernel.model.gateway import (
+    GATEWAY_CREDENTIAL_TYPE,
+    GatewayChatModel,
+    GatewayCredential,
+    GatewayEmbeddingModel,
+)
+from uwork_kernel.platform import runtime_auth as auth
+from uwork_kernel.platform.observability import trace_event_hooks
+from uwork_kernel.platform.runtime_auth import (
+    GATEWAY_TOKEN_PLACEHOLDER,
+    RuntimeAuthState,
+)
 
 PLATFORM_CREDENTIAL_ID = "uwork-platform-gateway"
+MODEL_DEFAULTS_PATH = "/api/v1/model-defaults"
+MEMORY_MODEL_REQUIRED = "MEMORY_MODEL_REQUIRED"
+VECTOR_MODEL_REQUIRED = "VECTOR_MODEL_REQUIRED"
+
+# 官方嵌入模型卡全集（平台模型维度按默认卡解析；与目录能力标签无关）
+EMBEDDING_MODEL_CLASSES = (
+    OpenAIEmbeddingModel,
+    DashScopeEmbeddingModel,
+    GeminiEmbeddingModel,
+    OllamaEmbeddingModel,
+)
 
 
 class ModelConfigUnavailable(RuntimeError):
@@ -107,3 +140,207 @@ def model_config_http_error(error: ModelConfigUnavailable) -> HTTPException:
     return HTTPException(
         status_code=error.status_code, detail={"code": error.code, "message": str(error)}
     )
+
+
+@dataclass(frozen=True)
+class AccountModelDefaults:
+    """账号级默认模型配置（GET /api/v1/model-defaults 响应投影）。"""
+
+    version: int
+    memory_model_id: str | None
+    embedding_model_id: str | None
+    updated_at: str | None
+
+
+@dataclass(frozen=True)
+class MemoryModels:
+    """一次记忆实例构造所需的账号级模型对（实例独立、固定于构造）。"""
+
+    chat_model: ChatModelBase
+    embedding_model: EmbeddingModelBase[Any]
+    memory_model_id: str
+    embedding_model_id: str
+
+
+class _DefaultsUnavailable(RuntimeError):
+    """账号级默认配置不可达或不可解析（内部原因，不直接外露）。"""
+
+
+def _gateway_base_url(server_url: str) -> str:
+    return f"{server_url.rstrip('/')}/api/v1/model-gateway/v1"
+
+
+def embedding_dimensions_of(model_id: str) -> int:
+    """按官方嵌入模型卡解析维度（平台模型 ID 可为 provider/upstream 形态）。"""
+    cards: dict[str, int] = {}
+    for cls in EMBEDDING_MODEL_CLASSES:
+        for card in cls.list_models():
+            cards.setdefault(card.name, int(card.dimensions))
+    if model_id in cards:
+        return cards[model_id]
+    upstream = model_id.rsplit("/", 1)[-1]
+    if upstream in cards:
+        return cards[upstream]
+    raise ModelConfigUnavailable(
+        VECTOR_MODEL_REQUIRED, f"向量模型缺少维度信息：{model_id}"
+    )
+
+
+def build_gateway_chat_model(
+    server_url: str, model_id: str, *, reply_hint: str = "unattributed"
+) -> GatewayChatModel:
+    """记忆模型专用网关实例：恒 ``thinking_enable=False``（不跟随用户档位）。"""
+    credential = GatewayCredential(
+        api_key=SecretStr(GATEWAY_TOKEN_PLACEHOLDER),
+        base_url=_gateway_base_url(server_url),
+    )
+    model = GatewayChatModel(
+        credential=credential,
+        model=model_id,
+        parameters=GatewayChatModel.Parameters(thinking_enable=False),
+    )
+    model.reply_hint = reply_hint
+    return model
+
+
+def build_gateway_embedding_model(
+    server_url: str,
+    model_id: str,
+    *,
+    dimensions: int,
+    reply_hint: str = "unattributed",
+) -> GatewayEmbeddingModel:
+    """平台向量模型网关实例：经统一嵌入出口逐调用带轮归属头。"""
+    credential = GatewayCredential(
+        api_key=SecretStr(GATEWAY_TOKEN_PLACEHOLDER),
+        base_url=_gateway_base_url(server_url),
+    )
+    model = GatewayEmbeddingModel(
+        credential=credential, model=model_id, dimensions=dimensions
+    )
+    model.reply_hint = reply_hint
+    return model
+
+
+class AccountMemoryModels:
+    """账号级记忆模型与向量模型解析器（按默认配置构造平台网关实例）。
+
+    自定义模型（含本地档）由后续接入面提供构造实现；当前显式拒绝，不回落平台模型。
+    """
+
+    def __init__(
+        self,
+        server_url: str,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        auth_state: RuntimeAuthState | None = None,
+        custom_builders: dict[str, Callable[[str, str], Any]] | None = None,
+    ) -> None:
+        self._server_url = server_url.rstrip("/")
+        self._client = httpx.AsyncClient(
+            base_url=self._server_url,
+            trust_env=False,
+            transport=transport,
+            timeout=15,
+            event_hooks=trace_event_hooks(),
+        )
+        self._auth = auth_state or auth.current
+        self._custom_builders = custom_builders or {}
+
+    async def read_defaults(self) -> AccountModelDefaults:
+        """读取账号级默认配置；不可达/非 2xx/形状非法一律显式失败。"""
+        authorization = self._auth.authorization()
+        if not authorization:
+            raise _DefaultsUnavailable("内核未持有登录态")
+        try:
+            response = await self._client.get(
+                MODEL_DEFAULTS_PATH, headers={"Authorization": authorization}
+            )
+        except httpx.HTTPError as exc:
+            raise _DefaultsUnavailable("账号级模型默认配置不可达") from exc
+        if response.status_code != 200:
+            raise _DefaultsUnavailable(
+                f"账号级模型默认配置读取失败（HTTP {response.status_code}）"
+            )
+        try:
+            body = response.json()
+        except ValueError as exc:
+            raise _DefaultsUnavailable("账号级模型默认配置非 JSON") from exc
+        if not isinstance(body, dict):
+            raise _DefaultsUnavailable("账号级模型默认配置形状非法")
+        version = body.get("version")
+        memory_model_id = body.get("memory_model_id")
+        embedding_model_id = body.get("embedding_model_id")
+        updated_at = body.get("updated_at")
+        if (
+            not isinstance(version, int)
+            or isinstance(version, bool)
+            or (memory_model_id is not None and not isinstance(memory_model_id, str))
+            or (embedding_model_id is not None and not isinstance(embedding_model_id, str))
+            or (updated_at is not None and not isinstance(updated_at, str))
+        ):
+            raise _DefaultsUnavailable("账号级模型默认配置形状非法")
+        return AccountModelDefaults(
+            version=version,
+            memory_model_id=memory_model_id,
+            embedding_model_id=embedding_model_id,
+            updated_at=updated_at,
+        )
+
+    async def resolve(self) -> MemoryModels:
+        """解析并构造一对独立记忆模型实例；缺失/不可用按域码显式拒绝。"""
+        try:
+            defaults = await self.read_defaults()
+        except _DefaultsUnavailable as exc:
+            raise ModelConfigUnavailable(
+                MEMORY_MODEL_REQUIRED, f"账号级记忆模型未配置或不可用：{exc}"
+            ) from exc
+        memory_model_id = (defaults.memory_model_id or "").strip()
+        embedding_model_id = (defaults.embedding_model_id or "").strip()
+        if not memory_model_id:
+            raise ModelConfigUnavailable(MEMORY_MODEL_REQUIRED, "账号级记忆模型未配置")
+        if not embedding_model_id:
+            raise ModelConfigUnavailable(VECTOR_MODEL_REQUIRED, "账号级向量模型未配置")
+
+        chat_model = self._build_chat_model(memory_model_id)
+        embedding_model = self._build_embedding_model(embedding_model_id)
+        return MemoryModels(
+            chat_model=chat_model,
+            embedding_model=embedding_model,
+            memory_model_id=memory_model_id,
+            embedding_model_id=embedding_model_id,
+        )
+
+    def _build_chat_model(self, model_id: str) -> ChatModelBase:
+        if model_id.startswith(BYOK_MODEL_PREFIX):
+            return self._custom_chat_model(model_id)
+        return build_gateway_chat_model(self._server_url, model_id)
+
+    def _build_embedding_model(self, model_id: str) -> EmbeddingModelBase[Any]:
+        if model_id.startswith(BYOK_MODEL_PREFIX):
+            return self._custom_embedding_model(model_id)
+        return build_gateway_embedding_model(
+            self._server_url,
+            model_id,
+            dimensions=embedding_dimensions_of(model_id),
+        )
+
+    def _custom_chat_model(self, model_id: str) -> ChatModelBase:
+        """自定义模型（含本地档）构造留位面；未接入即显式拒绝。"""
+        builder = self._custom_builders.get("chat")
+        if builder is None:
+            raise ModelConfigUnavailable(
+                MEMORY_MODEL_REQUIRED, f"自定义记忆模型尚未接入：{model_id}"
+            )
+        model: ChatModelBase = builder(self._server_url, model_id)
+        return model
+
+    def _custom_embedding_model(self, model_id: str) -> EmbeddingModelBase[Any]:
+        """自定义向量模型（含本地档）构造留位面；未接入即显式拒绝。"""
+        builder = self._custom_builders.get("embedding")
+        if builder is None:
+            raise ModelConfigUnavailable(
+                VECTOR_MODEL_REQUIRED, f"自定义向量模型（含本地档）尚未接入：{model_id}"
+            )
+        model: EmbeddingModelBase[Any] = builder(self._server_url, model_id)
+        return model

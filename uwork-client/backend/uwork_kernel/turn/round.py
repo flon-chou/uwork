@@ -110,6 +110,7 @@ class RoundCloseCoordinator:
                     enqueue=False,
                     batch_state=BatchState.NO,
                     expected_local_version=expected_local_version,
+                    round_kind=record.round_kind,
                 )
                 latest = self._store.get(reply_id)
                 assert latest is not None
@@ -136,6 +137,7 @@ class RoundCloseCoordinator:
             stop,
             enqueue=record.billable and record.batch_state != BatchState.NO,
             expected_local_version=expected_local_version,
+            round_kind=record.round_kind,
         )
         latest = self._store.get(reply_id)
         assert latest is not None
@@ -146,7 +148,7 @@ class RoundCloseCoordinator:
         with tx_db(self._db_path) as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
-                "SELECT session_id, batch_state FROM business_pending_reply"
+                "SELECT session_id, batch_state, round_kind FROM business_pending_reply"
                 " WHERE reply_id=? AND run_state IN ('terminal','admission_rejected')",
                 (reply_id,),
             ).fetchone()
@@ -158,7 +160,10 @@ class RoundCloseCoordinator:
                     " local_version=local_version+1 WHERE reply_id=?",
                     (BatchState.YES, reply_id),
                 )
-            insert_outbox_row(conn, reply_id, str(row[0]), "interrupted", None)
+            insert_outbox_row(
+                conn, reply_id, str(row[0]), "interrupted", None,
+                round_kind=str(row[2]),
+            )
         latest = self._store.get(reply_id)
         assert latest is not None
         return view_of(latest)
@@ -181,6 +186,7 @@ class RoundCloseCoordinator:
         enqueue: bool,
         batch_state: str | None = None,
         expected_local_version: int | None = None,
+        round_kind: str = "chat",
     ) -> None:
         """单事务：pending 落 terminal＋settle outbox 入列（reply_id 唯一）。"""
         where = " WHERE reply_id=? AND run_state NOT IN ('terminal','admission_rejected')"
@@ -200,4 +206,6 @@ class RoundCloseCoordinator:
             if cursor.rowcount == 0:
                 return
             if enqueue:
-                insert_outbox_row(conn, reply_id, session_id, finished, stop)
+                insert_outbox_row(
+                    conn, reply_id, session_id, finished, stop, round_kind=round_kind
+                )

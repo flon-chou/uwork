@@ -77,17 +77,28 @@ class RoundBilling:
         return self.authorization() is not None
 
     async def precheck(
-        self, reply_id: str, session_id: str, space_id: str, model_id: str
+        self,
+        reply_id: str,
+        session_id: str | None,
+        space_id: str,
+        model_id: str,
+        *,
+        round_kind: str = "chat",
     ) -> httpx.Response:
-        """预检登记（PrecheckRequest 四项均必填；session_id 2026-11-29 纳入）。"""
+        """预检登记；辅助轮携 ``round_kind=auxiliary`` 且 ``session_id=null``。"""
+        if round_kind not in ("chat", "auxiliary"):
+            raise ValueError(f"非法 round_kind：{round_kind!r}")
+        payload: dict[str, Any] = {
+            "reply_id": reply_id,
+            "session_id": None if round_kind == "auxiliary" else session_id,
+            "space_id": space_id,
+            "model_id": model_id,
+        }
+        if round_kind == "auxiliary":
+            payload["round_kind"] = "auxiliary"
         return await self._client.post(
             _PRECHECK_PATH,
-            json={
-                "reply_id": reply_id,
-                "session_id": session_id,
-                "space_id": space_id,
-                "model_id": model_id,
-            },
+            json=payload,
             headers={"Authorization": self.authorization() or ""},
         )
 

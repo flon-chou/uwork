@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import os
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -138,22 +139,18 @@ class RoundRecoveryService:
             return
         # 跨进程防护（§11.8）：归属进程存活时不碰；重启/死亡才接管，崩溃恢复不变。
         if await asyncio.get_running_loop().run_in_executor(
-            None, _foreign_live_owner, record
+            None, contextvars.copy_context().run, _foreign_live_owner, record
         ):
             return
         pending_handoff = has_pending_handoff(reply_id)
-        if (owned := self._owned(
-            record, allow_pending_handoff=pending_handoff
-        )) is None:
+        if (owned := self._owned(record, allow_pending_handoff=pending_handoff)) is None:
             return
         record = owned
         snapshot = await self._official.snapshot(reply_id, record.session_id)
         if blocks_recovery(reply_id):
             return
         pending_handoff = has_pending_handoff(reply_id)
-        if (owned := self._owned(
-            record, allow_pending_handoff=pending_handoff
-        )) is None:
+        if (owned := self._owned(record, allow_pending_handoff=pending_handoff)) is None:
             return
         record = owned
         if snapshot.status == "unknown":

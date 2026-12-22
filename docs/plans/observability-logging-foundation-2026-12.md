@@ -458,6 +458,8 @@ if await asyncio.get_running_loop().run_in_executor(
 
 只读核对 `ChannelModelSyncService`、`UpstreamClient` 的 `ScheduledThreadPoolExecutor` 任务是否产生日志/出站；若当前没有，在本计划记录“当前无日志/出站，未来新增必须显式传递 context”，不改代码；若有，新增最小 `copy_context`/MDC 传递任务，不得宣称官方 decorator 已覆盖。
 
+  **审计记录（2026-12-22）**：两处当前均无日志、无出站。`ChannelModelSyncService.bodyDeadlineScheduler`（线程 `channel-model-body-deadline`）任务只调用 `closeResponse.run()`/`input.close()` 并回收截止计数；`UpstreamClient.watchdog`（线程 `upstream-body-watchdog`）任务只关闭响应流。未来在这两处新增日志/出站必须显式传递上下文（内核 `copy_context`／云端 MDC），不得宣称官方 decorator 已覆盖。
+
 - [ ] **Step 5: 验证**
 
 Run: `cd uwork-server && mvn -q -am -Dtest='MdcPropagationConfigTest' test`

@@ -2,7 +2,17 @@
 
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup } from "@testing-library/react";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterEach } from "vitest";
+
+// 主进程日志按 UWORK_DATA_ROOT 落盘：测试统一指向临时数据根，避免触碰真实 ~/.uwork-dev。
+if (!process.env.UWORK_DATA_ROOT) {
+  const testRoot = mkdtempSync(path.join(tmpdir(), "uwork-vitest-data-"));
+  process.env.UWORK_DATA_ROOT = testRoot;
+  process.once("exit", () => rmSync(testRoot, { recursive: true, force: true }));
+}
 
 afterEach(async () => {
   cleanup();

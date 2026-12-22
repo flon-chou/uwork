@@ -7,6 +7,7 @@ const SECTIONS = [
   {label: '登录与注册', path: '/ops/settings/auth'},
   {label: '邮件服务', path: '/ops/settings/mail'},
   {label: '计费设置', path: '/ops/settings/billing'},
+  {label: '默认模型', path: '/ops/settings/model-defaults'},
 ] as const;
 
 export default function SystemSettingsPage() {

@@ -182,7 +182,9 @@ export function breadcrumbTrail(
         ? '邮件服务'
         : normalizedPath === '/ops/settings/billing'
           ? '计费设置'
-          : hit.item.title ?? hit.item.label;
+          : normalizedPath === '/ops/settings/model-defaults'
+            ? '默认模型'
+            : hit.item.title ?? hit.item.label;
   return [
     {title: domain},
     ...(hit.group.group ? [{title: hit.group.group}] : []),

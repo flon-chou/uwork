@@ -36,6 +36,9 @@ const EmailConfigPage = lazy(() => import('./domains/platform/platform/EmailConf
 const BillingSettingsPage = lazy(
   () => import('./domains/platform/settings/BillingSettingsPage'),
 );
+const ModelDefaultsPage = lazy(
+  () => import('./domains/platform/settings/ModelDefaultsPage'),
+);
 const ExpertImportPage = lazy(() => import('./domains/platform/migration/ExpertImportPage'));
 const OrgMigrationPage = lazy(() => import('./domains/platform/migration/OrgMigrationPage'));
 const ReconcilePage = lazy(() => import('./domains/platform/reconcile/ReconcilePage'));
@@ -90,6 +93,7 @@ export default function App() {
             <Route path="auth" element={<AuthConfigPage />} />
             <Route path="mail" element={<EmailConfigPage />} />
             <Route path="billing" element={<BillingSettingsPage />} />
+            <Route path="model-defaults" element={<ModelDefaultsPage />} />
             <Route path="*" element={<Navigate to="/ops/settings/auth" replace />} />
           </Route>
           <Route path="/ops/accounts" element={<AccountsPage />} />

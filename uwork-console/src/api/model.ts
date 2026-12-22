@@ -441,6 +441,25 @@ export const updateModelDefaults = (modelId: string, body: ModelDefaultsRequest)
     body,
   });
 
+/** 平台级默认模型配置（system_model_defaults，ADR-034）：记忆模型与向量模型，缺省 null 表示未配置。 */
+export interface PlatformModelDefaults {
+  version: number;
+  memory_model_id: string | null;
+  embedding_model_id: string | null;
+  updated_at: string | null;
+}
+
+export interface PlatformModelDefaultsUpdate {
+  memory_model_id: string | null;
+  embedding_model_id: string | null;
+}
+
+export const getPlatformModelDefaults = () =>
+  request<PlatformModelDefaults>('/api/v1/admin/model-defaults');
+
+export const updatePlatformModelDefaults = (body: PlatformModelDefaultsUpdate) =>
+  request<PlatformModelDefaults>('/api/v1/admin/model-defaults', {method: 'PUT', body});
+
 export const publishModelPrice = (body: ModelPricePublishInput) =>
   request<ModelPricePublishResult>('/api/v1/admin/model-prices', {method: 'POST', body});
 

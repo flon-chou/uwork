@@ -1,0 +1,394 @@
+// 平台默认模型设置页（console-ui.md §7.2 / ADR-034）：平台级一套记忆模型与向量模型默认项，
+// 客户端只读下发；候选按能力标签筛选，未配置与不可用状态显式展示，保存失败展示真实原因与错误码语义。
+
+import {useQuery, useQueryClient} from '@tanstack/react-query';
+import {Alert, App, Card, Col, Empty, Form, Row, Select, Space, Typography, theme} from 'antd';
+import {useEffect, useState} from 'react';
+import {formatApiError} from '@/api/http';
+import {
+  getPlatformModelDefaults,
+  listAdminModels,
+  updatePlatformModelDefaults,
+  type AdminModel,
+} from '@/api/model';
+import {FormGrid} from '@/components/FormGrid';
+import MetricCard from '@/components/MetricCard';
+import SectionTitle from '@/components/SectionTitle';
+import {SaveBar, SaveBarSpacer} from '@/domains/platform/settings/SaveBar';
+import {
+  embeddingModelCandidates,
+  memoryModelCandidates,
+  modelReadiness,
+} from './modelDefaultCandidates';
+
+interface DefaultsFormValues {
+  memory_model_id?: string | null;
+  embedding_model_id?: string | null;
+}
+
+interface DefaultsSnapshot {
+  memory_model_id: string | null;
+  embedding_model_id: string | null;
+}
+
+const ERROR_CODE_MEANING: Record<string, string> = {
+  MODEL_NOT_READY: '所选模型不在目录、未上架或缺渠道、平台价、系数',
+  GATEWAY_PARAM_REJECTED: '提交字段被服务端拒绝',
+};
+
+function formatDateTime(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', {hour12: false});
+}
+
+function saveFailureText(cause: unknown): string {
+  const failure = formatApiError(cause, '默认模型保存失败，请稍后重试');
+  if (!failure.code) {
+    return failure.traceId ? `${failure.detail}（trace_id: ${failure.traceId}）` : failure.detail;
+  }
+  const meaning = ERROR_CODE_MEANING[failure.code];
+  const meta = [meaning ? `${meaning}（${failure.code}）` : failure.code];
+  if (failure.traceId) {
+    meta.push(`trace_id: ${failure.traceId}`);
+  }
+  return `${failure.detail}；${meta.join('，')}`;
+}
+
+function cardContent(
+  modelId: string | null,
+  models: AdminModel[],
+  modelsReady: boolean,
+  modelsFailed: boolean,
+  unsetHint: string,
+): {value: string; hint: string} {
+  if (modelId === null) {
+    return {value: '未配置', hint: unsetHint};
+  }
+  if (modelsFailed) {
+    return {value: modelId, hint: '模型目录读取失败，无法确认来源与就绪状态'};
+  }
+  const model = models.find(item => item.model_id === modelId) ?? null;
+  if (!model) {
+    return {value: modelId, hint: modelsReady ? '不在模型目录' : '正在确认模型状态'};
+  }
+  const readiness = modelReadiness(model);
+  return {value: model.label, hint: `来源：平台模型 · 就绪状态：${readiness.label}`};
+}
+
+function candidateOptions(models: AdminModel[]) {
+  return models.map(model => {
+    const readiness = modelReadiness(model);
+    return {
+      value: model.model_id,
+      label: readiness.ready
+        ? `${model.label}（${model.model_id}）`
+        : `${model.label}（${model.model_id}，${readiness.label}）`,
+    };
+  });
+}
+
+function FieldExtra({description, emptyHint}: {description: string; emptyHint: string | null}) {
+  const {token} = theme.useToken();
+  return (
+    <Space orientation="vertical" size={token.marginXXS} style={{display: 'flex'}}>
+      <Typography.Text type="secondary">{description}</Typography.Text>
+      {emptyHint && <Typography.Text type="warning">{emptyHint}</Typography.Text>}
+    </Space>
+  );
+}
+
+export default function ModelDefaultsPage() {
+  const {message} = App.useApp();
+  const {token} = theme.useToken();
+  const queryClient = useQueryClient();
+  const [form] = Form.useForm<DefaultsFormValues>();
+  const [baseline, setBaseline] = useState<DefaultsSnapshot | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const defaultsQuery = useQuery({
+    queryKey: ['platform-model-defaults'],
+    queryFn: getPlatformModelDefaults,
+  });
+  const modelsQuery = useQuery({queryKey: ['admin-models'], queryFn: listAdminModels});
+  const defaults = defaultsQuery.data;
+  const models = modelsQuery.data ?? [];
+  const modelsReady = modelsQuery.isSuccess;
+  const modelsFailed = modelsQuery.isError;
+  const loaded = defaults !== undefined && baseline !== null;
+  const editable = loaded && modelsReady && !saving;
+  const cardsLoading = defaultsQuery.isLoading || modelsQuery.isLoading;
+  const defaultsFailed = defaultsQuery.isError;
+
+  useEffect(() => {
+    if (!defaults || dirty) {
+      return;
+    }
+    const next: DefaultsSnapshot = {
+      memory_model_id: defaults.memory_model_id,
+      embedding_model_id: defaults.embedding_model_id,
+    };
+    setBaseline(next);
+    form.setFieldsValue(next);
+  }, [defaults, dirty, form]);
+
+  const memoryCard = cardContent(
+    defaults?.memory_model_id ?? null,
+    models,
+    modelsReady,
+    modelsFailed,
+    '未配置：账号的记忆写回与记忆整理将被拒绝',
+  );
+  const embeddingCard = cardContent(
+    defaults?.embedding_model_id ?? null,
+    models,
+    modelsReady,
+    modelsFailed,
+    '未配置：记忆索引与知识库建库、检索将被拒绝',
+  );
+
+  const missingNotes: string[] = [];
+  if (defaults?.memory_model_id === null) {
+    missingNotes.push('未配置记忆模型：账号的记忆写回与记忆整理将被拒绝。');
+  }
+  if (defaults?.embedding_model_id === null) {
+    missingNotes.push('未配置向量模型：记忆索引与知识库建库、检索将被拒绝。');
+  }
+
+  const unavailableNotes: string[] = [];
+  const inspectUnavailable = (kindLabel: string, modelId: string | null) => {
+    if (!modelsReady || modelId === null) {
+      return;
+    }
+    const model = models.find(item => item.model_id === modelId) ?? null;
+    if (!model) {
+      unavailableNotes.push(`${kindLabel}「${modelId}」不在模型目录中，请重新选择。`);
+      return;
+    }
+    const readiness = modelReadiness(model);
+    if (!readiness.ready) {
+      unavailableNotes.push(
+        `${kindLabel}「${model.label}」当前不可用（${readiness.label}），请重新选择或补齐模型配置。`,
+      );
+    }
+  };
+  inspectUnavailable('记忆模型', defaults?.memory_model_id ?? null);
+  inspectUnavailable('向量模型', defaults?.embedding_model_id ?? null);
+
+  const memoryCandidates = memoryModelCandidates(models);
+  const embeddingCandidates = embeddingModelCandidates(models);
+  const memoryOptions = candidateOptions(memoryCandidates);
+  const embeddingOptions = candidateOptions(embeddingCandidates);
+  const memoryEmptyHint =
+    modelsReady && memoryCandidates.length === 0
+      ? '暂无对话模型候选：请先在模型配置中添加具备对话能力的模型。'
+      : null;
+  const embeddingEmptyHint =
+    modelsReady && embeddingCandidates.length === 0
+      ? '暂无向量模型候选：请先在模型渠道添加能力标签含「向量模型」的模型。'
+      : null;
+  const emptyOptions = (
+    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无可选模型" />
+  );
+
+  const reset = () => {
+    if (baseline) {
+      form.setFieldsValue(baseline);
+    }
+    setDirty(false);
+    setSaveError(null);
+  };
+
+  const save = async (values: DefaultsFormValues) => {
+    if (!loaded || !modelsReady || saving) {
+      return;
+    }
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const result = await updatePlatformModelDefaults({
+        memory_model_id: values.memory_model_id ?? null,
+        embedding_model_id: values.embedding_model_id ?? null,
+      });
+      queryClient.setQueryData(['platform-model-defaults'], result);
+      const next: DefaultsSnapshot = {
+        memory_model_id: result.memory_model_id,
+        embedding_model_id: result.embedding_model_id,
+      };
+      setBaseline(next);
+      form.setFieldsValue(next);
+      setDirty(false);
+      message.success(`默认模型已保存（版本 v${result.version}），新配置立即生效`);
+      await queryClient.invalidateQueries({queryKey: ['platform-model-defaults']});
+    } catch (cause) {
+      setSaveError(saveFailureText(cause));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      {defaultsQuery.isError && (
+        <Alert
+          type="error"
+          showIcon
+          title="默认模型配置读取失败"
+          description="请刷新页面后重试；读取失败期间不可保存。"
+          style={{marginBottom: token.marginLG}}
+        />
+      )}
+      {modelsFailed && (
+        <Alert
+          type="error"
+          showIcon
+          title="模型目录读取失败"
+          description="候选模型与就绪状态无法确认，暂不可保存默认模型。"
+          style={{marginBottom: token.marginLG}}
+        />
+      )}
+      {loaded && missingNotes.length > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          title="默认模型未配置"
+          description={missingNotes.join(' ')}
+          style={{marginBottom: token.marginLG}}
+        />
+      )}
+      {loaded && unavailableNotes.length > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          title="默认模型不可用"
+          description={unavailableNotes.join(' ')}
+          style={{marginBottom: token.marginLG}}
+        />
+      )}
+      <Row gutter={[token.marginMD, token.marginMD]} style={{marginBottom: token.marginLG}}>
+        <Col xs={24} sm={8}>
+          <MetricCard
+            label="记忆模型"
+            value={cardsLoading || defaultsFailed ? '—' : memoryCard.value}
+            hint={
+              defaultsFailed
+                ? '读取失败'
+                : cardsLoading
+                  ? undefined
+                  : memoryCard.hint
+            }
+            loading={cardsLoading}
+          />
+        </Col>
+        <Col xs={24} sm={8}>
+          <MetricCard
+            label="向量模型"
+            value={cardsLoading || defaultsFailed ? '—' : embeddingCard.value}
+            hint={
+              defaultsFailed
+                ? '读取失败'
+                : cardsLoading
+                  ? undefined
+                  : embeddingCard.hint
+            }
+            loading={cardsLoading}
+          />
+        </Col>
+        <Col xs={24} sm={8}>
+          <MetricCard
+            label="配置版本"
+            value={
+              defaultsQuery.isLoading || defaultsFailed
+                ? '—'
+                : defaults
+                  ? defaults.version > 0
+                    ? `v${defaults.version}`
+                    : '未设置'
+                  : '—'
+            }
+            hint={
+              defaultsQuery.isLoading || defaultsFailed
+                ? undefined
+                : defaults
+                  ? defaults.updated_at
+                    ? `最近更新 ${formatDateTime(defaults.updated_at)}`
+                    : '尚未保存过默认配置'
+                  : undefined
+            }
+            loading={defaultsQuery.isLoading}
+          />
+        </Col>
+      </Row>
+      <Form<DefaultsFormValues>
+        aria-label="默认模型设置"
+        form={form}
+        layout="vertical"
+        disabled={!editable}
+        onValuesChange={() => setDirty(true)}
+        onFinish={values => void save(values)}>
+        <Card
+          title={
+            <SectionTitle
+              title="默认模型"
+              description="平台级一套默认：账号的记忆模型与向量模型默认取此处配置，客户端只读展示"
+            />
+          }
+          style={{width: '100%'}}>
+          {saveError && (
+            <Alert
+              type="error"
+              showIcon
+              title="默认模型保存失败"
+              description={saveError}
+              style={{marginBottom: token.marginMD}}
+            />
+          )}
+          <FormGrid>
+            <Form.Item
+              name="memory_model_id"
+              label="记忆模型"
+              style={{marginBottom: 0}}
+              extra={
+                <FieldExtra
+                  description="对话模型候选（排除向量模型与非对话模型）；供记忆写回与记忆整理调用。"
+                  emptyHint={memoryEmptyHint}
+                />
+              }>
+              <Select
+                allowClear
+                showSearch
+                optionFilterProp="label"
+                placeholder="未配置记忆模型"
+                loading={modelsQuery.isLoading}
+                options={memoryOptions}
+                notFoundContent={emptyOptions}
+              />
+            </Form.Item>
+            <Form.Item
+              name="embedding_model_id"
+              label="向量模型"
+              style={{marginBottom: 0}}
+              extra={
+                <FieldExtra
+                  description="向量模型候选按能力标签「向量模型」筛出；来源为平台模型（客户端本地档属自定义模型，不在此维护）。记忆与知识库共用同一向量模型，切换后既有知识库保持旧模型（换模型须新建库），记忆侧需重建索引。"
+                  emptyHint={embeddingEmptyHint}
+                />
+              }>
+              <Select
+                allowClear
+                showSearch
+                optionFilterProp="label"
+                placeholder="未配置向量模型"
+                loading={modelsQuery.isLoading}
+                options={embeddingOptions}
+                notFoundContent={emptyOptions}
+              />
+            </Form.Item>
+          </FormGrid>
+        </Card>
+      </Form>
+      <SaveBar dirty={dirty} saving={saving} onSave={() => form.submit()} onReset={reset} />
+      <SaveBarSpacer />
+    </>
+  );
+}

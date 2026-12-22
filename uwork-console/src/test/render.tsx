@@ -7,7 +7,8 @@ import type {RenderOptions, RenderResult} from '@testing-library/react';
 import type {ReactElement} from 'react';
 
 export function render(ui: ReactElement, options?: RenderOptions): RenderResult {
-  return rtlRender(<AntdApp>{ui}</AntdApp>, options);
+  // 测试内关闭 message 自动消失：默认 3 秒真实计时器在并行负载下会在断言前销毁提示（清理由 setup afterEach 负责）
+  return rtlRender(<AntdApp message={{duration: 0}}>{ui}</AntdApp>, options);
 }
 
 export * from '@testing-library/react';

@@ -28,6 +28,7 @@ import ConfirmChange, {type DiffRow} from '@/components/ConfirmChange';
 import DetailDrawer from '@/components/DetailDrawer';
 import ModelIcon from '@/components/ModelIcon';
 import StatusTag from '@/components/StatusTag';
+import {CONTROLS} from '@/theme/controls';
 import {THINKING_LEVEL_OPTIONS, thinkingLevelLabel} from './thinkingLevels';
 import ModelPriceForm, {
   PlatformPriceForm,
@@ -317,7 +318,7 @@ export default function ModelConfigDrawer({
                 <Typography.Text
                   type="secondary"
                   title={model.model_id}
-                  style={{fontSize: token.fontSizeSM, flex: 1, minWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>
+                  style={{fontSize: token.fontSizeSM, flex: 1, minWidth: CONTROLS.fieldMd, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>
                   模型标识：{model.model_id}
                 </Typography.Text>
               </Flex>

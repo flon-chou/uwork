@@ -65,16 +65,12 @@ from uwork_kernel.model.preference import (
     PreferenceStore,
     build_preference_middleware_factory,
 )
-from uwork_kernel.platform import runtime_paths
+from uwork_kernel.platform import observability, runtime_paths
 from uwork_kernel.platform.account_bootstrap import account_ready_hook
 from uwork_kernel.platform.assembly_timing import TracedAgent
 from uwork_kernel.platform.db import enable_engine_wal, init_databases
 from uwork_kernel.platform.device import read_device_record
 from uwork_kernel.platform.identity import ticket_middleware_entry
-from uwork_kernel.platform.observability import (
-    TraceIdMiddleware,
-    install_lifespan_exception_handler,
-)
 from uwork_kernel.platform.prompt_architecture import build_prompt_layering_factory
 from uwork_kernel.platform.runtime_auth import RuntimeAuthState, configure_auth
 from uwork_kernel.space.delete_space import OfficialDeleteGateway
@@ -392,8 +388,8 @@ def build_app(
             connectors=connectors, secrets_store=secrets_store, launcher=launcher,
             spawn_tokens=spawn_tokens, server_url=server_url, secret=secret,
             auth_state=auth_state, org_fetch=org_fetch)
-    app.add_middleware(TraceIdMiddleware)
-    install_lifespan_exception_handler(app)
+    app.add_middleware(observability.TraceIdMiddleware)
+    observability.install_lifespan_exception_handler(app)
     return app
 
 # 进程入口拆分至 cli.py（GUARDRAIL-16 拆文件）；`python -m uwork_kernel.assembly.app` 不变。

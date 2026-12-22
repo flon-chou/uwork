@@ -29,6 +29,7 @@ from uwork_kernel.installer.core import (
 )
 from uwork_kernel.platform.db import connect_db, tx_db
 from uwork_kernel.platform.errors import CodeMessageError
+from uwork_kernel.platform.safe_log import safe_error_name, safe_stack_frames
 
 EXPERT_SYNC_FAILED = "EXPERT_SYNC_FAILED"
 EXPERT_NOT_FOUND = "EXPERT_NOT_FOUND"
@@ -182,8 +183,10 @@ class ExpertSync:
                     self._backfill(binding)
                 except (OSError, ExpertSyncError) as exc:
                     # 补装关闭/失败：绑定照记，调用按未安装拒绝（§4.4 手动安装提示）
-                    _AUDIT.warning("专家绑定补装未完成（%s/%s）：%s",
-                                   expert_id, cid, exc)
+                    _AUDIT.warning(
+                        "专家绑定补装未完成 expert=%s capability=%s error=%s stack=%s",
+                        expert_id, cid, safe_error_name(exc), safe_stack_frames(exc),
+                    )
                     continue
                 backfilled.append(cid)
         statuses = self._authorization_statuses(body)

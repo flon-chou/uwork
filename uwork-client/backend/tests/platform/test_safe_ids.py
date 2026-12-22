@@ -7,6 +7,7 @@ import pytest
 from uwork_kernel.platform.safe_ids import (
     is_account_key,
     is_trace_id,
+    new_trace_id,
     require_account_key,
 )
 
@@ -23,3 +24,7 @@ def test_safe_ids() -> None:
 def test_require_account_key_rejects_invalid() -> None:
     with pytest.raises(ValueError):
         require_account_key("account-a")
+
+
+def test_new_trace_id_matches_registered_shape() -> None:
+    assert is_trace_id(new_trace_id())

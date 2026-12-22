@@ -72,6 +72,8 @@ from uwork_kernel.turn.store import PendingReplyStore
 
 ModelT = TypeVar("ModelT")
 
+logger = logging.getLogger(__name__)
+
 
 def build_chat_router(
     *,
@@ -167,9 +169,7 @@ def build_chat_router(
     @router.post("/v1/chat/send")
     async def post_send(request: Request) -> dict[str, Any]:
         command = await _parse(request, SendCommand)
-        logging.getLogger("uwork_kernel.chat").info(
-            "chat.send received client_message_id=%s", command.client_message_id
-        )
+        logger.info("chat.send received client_message_id=%s", command.client_message_id)
         try:
             record = await send.send(command)
         except (

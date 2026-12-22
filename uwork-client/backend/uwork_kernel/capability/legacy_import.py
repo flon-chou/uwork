@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from uwork_kernel.installer.core import CapabilityInstaller
+from uwork_kernel.platform.safe_log import safe_error_name, safe_stack_frames
 
 MIGRATION_ORIGIN_REF = "自旧版本导入"
 DEFAULT_LEGACY_ROOT = ".workdeck"
@@ -191,7 +192,10 @@ class MigrationImport:
                 cid, rejected = self._install_item(item)
             except Exception as exc:  # 逐项失败不阻断向导（可重试）
                 failed.append(item_id)  # 失败不损坏旧目录，可重试
-                _AUDIT.warning("迁移导入失败（%s）：%s", item.legacy_path, exc)
+                _AUDIT.warning(
+                    "迁移导入失败 error=%s stack=%s",
+                    safe_error_name(exc), safe_stack_frames(exc),
+                )
                 continue
             # M-7：符号链接拒收明细（记 skipped，不中断整体导入）
             skipped_symlinks.extend(

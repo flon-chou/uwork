@@ -388,3 +388,135 @@ def test_inject_trace_header_reuses_current_context() -> None:
     finally:
         trace_id_var.reset(token)
     assert request.headers[TRACE_HEADER] == "tra2bcdefghj"
+
+
+def test_kernel_logger_names_follow_module_path() -> None:
+    kernel_root = Path(observability.__file__).resolve().parents[1]
+    pattern = re.compile(r"""getLogger\(\s*["'](uwork_kernel\.[^"']+)["']\s*\)""")
+    mismatches: list[str] = []
+    for path in sorted(kernel_root.rglob("*.py")):
+        module = ".".join(
+            path.relative_to(kernel_root.parent).with_suffix("").parts
+        )
+        if module.endswith(".__init__"):
+            module = module[: -len(".__init__")]
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            for match in pattern.finditer(line):
+                if match.group(1) != module:
+                    mismatches.append(
+                        f"{path.relative_to(kernel_root)}:{lineno}: "
+                        f"{match.group(1)} != {module}"
+                    )
+    assert mismatches == []
+
+
+def test_default_log_level_writes_no_debug_lines() -> None:
+    path = configure_kernel_logging(ACCOUNT)
+    level_logger = logging.getLogger("uwork_kernel.platform.levelcheck")
+    level_logger.debug("probe.debug.hidden")
+    level_logger.info("probe.info.visible")
+    _flush_endpoint_handlers()
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert any("probe.info.visible" in line for line in lines)
+    assert not any("probe.debug.hidden" in line for line in lines)
+    assert not any(" DEBUG " in line for line in lines)
+
+
+async def test_debug_level_keeps_zero_body_boundary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("UWORK_LOG_LEVEL", "DEBUG")
+    path = configure_kernel_logging(ACCOUNT)
+    app = FastAPI()
+
+    @app.get("/probe")
+    async def probe() -> dict[str, str | None]:
+        logging.getLogger("uwork_kernel.platform.levelcheck").debug(
+            "probe.debug.visible"
+        )
+        return {"trace_id": current_trace_id()}
+
+    app.add_middleware(TraceIdMiddleware)
+    marker = "body-marker-secret"
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://kernel") as client:
+        response = await client.get(
+            "/probe",
+            headers={
+                "X-UWork-Trace-Id": marker,
+                "X-UWork-Reply-Id": marker,
+                "Authorization": f"Bearer {marker}",
+            },
+        )
+    _flush_endpoint_handlers()
+    text = path.read_text(encoding="utf-8")
+    debug_lines = [
+        line for line in text.splitlines() if "probe.debug.visible" in line
+    ]
+    assert debug_lines
+    assert any(" DEBUG " in line for line in debug_lines)
+    assert all("trace_id=tr" in line for line in debug_lines)
+    assert marker not in text
+    assert marker not in response.text
+    assert all(marker not in value for value in response.headers.values())
+    trace_id = response.json()["trace_id"]
+    assert is_trace_id(trace_id)
+    assert all(f"trace_id={trace_id}" in line for line in debug_lines)
+
+
+def test_third_party_loggers_stay_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("UWORK_LOG_LEVEL", "DEBUG")
+    path = configure_kernel_logging(ACCOUNT)
+    for name in ("uvicorn", "uvicorn.access", "uvicorn.error", "httpx", "httpcore"):
+        assert logging.getLogger(name).getEffectiveLevel() == logging.WARNING
+    logging.getLogger("httpx").info("httpx.info.marker")
+    logging.getLogger("httpcore").debug("httpcore.debug.marker")
+    logging.getLogger("uwork_kernel.platform.levelcheck").debug(
+        "kernel.debug.marker"
+    )
+    _flush_endpoint_handlers()
+    text = path.read_text(encoding="utf-8")
+    assert "kernel.debug.marker" in text
+    assert "httpx.info.marker" not in text
+    assert "httpcore.debug.marker" not in text
+
+
+def test_invalid_account_key_creates_no_log_or_crash_file(
+    data_root: Path,
+) -> None:
+    with pytest.raises(ValueError):
+        configure_kernel_logging("bad-account-key")
+    with pytest.raises(ValueError):
+        install_kernel_exception_hooks("bad-account-key")
+    assert not (data_root / "logs").exists()
+    assert not (data_root / "crash").exists()
+    assert [path for path in data_root.rglob("*") if path.is_file()] == []
+
+
+def test_kernel_fatal_dump_is_stack_only(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    install_kernel_exception_hooks(ACCOUNT)
+    fatal = fatal_dump_path(ACCOUNT)
+
+    def _seed() -> None:
+        raise ValueError("fatal-body-marker")
+
+    try:
+        _seed()
+    except ValueError as exc:
+        caught = exc
+    with caplog.at_level(logging.ERROR, logger="uwork_kernel.platform.observability"):
+        sys.excepthook(type(caught), caught, caught.__traceback__)
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("kernel.uncaught_exception" in message for message in messages)
+    assert all("fatal-body-marker" not in message for message in messages)
+    assert all("/Users/" not in message for message in messages)
+
+    faulthandler.dump_traceback(file=observability._fatal_file)
+    fatal_text = fatal.read_text(encoding="utf-8")
+    assert "thread" in fatal_text and "File " in fatal_text
+    assert "fatal-body-marker" not in fatal_text
+    assert "ValueError" not in fatal_text

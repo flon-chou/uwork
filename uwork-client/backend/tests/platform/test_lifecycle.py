@@ -158,6 +158,14 @@ def test_account_lock_takes_over_corrupt_lock_file(data_root: Path) -> None:
         lock.release()
 
 
+def test_configure_kernel_logging_rejects_invalid_account_key(
+    data_root: Path,
+) -> None:
+    with pytest.raises(ValueError):
+        lifecycle.configure_kernel_logging("bad-account-key")
+    assert not (data_root / "logs").exists()
+
+
 def test_acquire_retries_when_reclaim_sees_changed_lock(
     data_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

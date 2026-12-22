@@ -553,7 +553,7 @@ export default function ChannelSetupDrawer({
                                 return (
                                   <Typography.Text
                                     ellipsis={{tooltip: entry.upstream_model_id}}
-                                    style={{display: 'block', width: '100%', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12}}>
+                                    style={{display: 'block', width: '100%', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: token.fontSizeSM}}>
                                     {entry.upstream_model_id}
                                   </Typography.Text>
                                 );
@@ -699,7 +699,7 @@ export default function ChannelSetupDrawer({
                                     </Typography.Text>
                                     {hint && (
                                       <Tooltip title={hint}>
-                                        <WarningOutlined style={{fontSize: 12, color: 'var(--ant-color-warning)', flex: 'none'}} />
+                                        <WarningOutlined style={{fontSize: token.fontSizeSM, color: 'var(--ant-color-warning)', flex: 'none'}} />
                                       </Tooltip>
                                     )}
                                   </Flex>

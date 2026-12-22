@@ -217,6 +217,7 @@ export function ModelPicker({
                 : (
                   <ModelPriceHover
                     modelId={model.model_id}
+                    modelName={displayName}
                     ariaLabel="模型价格与相对消耗参考"
                     popupContainer={popupToBody}
                   />

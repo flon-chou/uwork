@@ -170,7 +170,8 @@
   gap: var(--uw-space-4);
   margin-top: var(--uw-space-3);
   padding: var(--uw-space-2) 0;
-  background: var(--uw-bg-container, var(--uw-bg-base, transparent));
+  border-top: 1px solid var(--uw-border-divider);
+  background: var(--uw-bg-elevated);
 }
 
 .uw-settings-split-page {

@@ -68,7 +68,7 @@ export function ModelsPage({ addOpen, manageOpen, onDialogChange }: {
                     <div className="uw-model-row-main">
                       <span className="uw-model-row-name">{row.label || row.model_id}</span>
                     </div>
-                    <ModelPriceHover modelId={row.model_id} />
+                    <ModelPriceHover modelId={row.model_id} modelName={row.label || row.model_id} />
                   </div>
                 ))}
               </div>

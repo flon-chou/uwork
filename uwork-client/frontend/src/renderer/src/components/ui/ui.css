@@ -154,24 +154,35 @@
 }
 
 .uw-price-detail {
-  min-width: 220px;
+  min-width: 168px;
+  max-width: 240px;
 }
 
-.uw-price-detail .ant-typography {
-  margin-bottom: 4px;
+.uw-price-title {
+  margin-bottom: var(--uw-space-1);
+  color: var(--uw-text-primary);
+  font-size: var(--uw-text-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
-.uw-price-detail .ant-typography:last-child {
-  margin-bottom: 8px;
+.uw-price-reference {
+  display: flex;
+  align-items: baseline;
+  gap: var(--uw-space-1);
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-sm);
 }
 
-.uw-price-meta,
-.uw-price-band {
+.uw-price-reference strong {
+  color: var(--uw-text-primary);
+  font-weight: 600;
+}
+
+.uw-price-note {
+  margin-top: var(--uw-space-1);
+  color: var(--uw-text-tertiary);
   font-size: var(--uw-text-xs);
-}
-
-.uw-price-band {
-  margin-bottom: 2px;
 }
 
 .uw-price-hover {
@@ -199,13 +210,6 @@
 .uw-price-summary {
   display: inline-flex;
   align-items: center;
-  gap: var(--uw-space-1);
-  white-space: nowrap;
-}
-
-.uw-price-tag {
-  color: var(--uw-text-tertiary);
-  font-size: var(--uw-text-xs);
   white-space: nowrap;
 }
 

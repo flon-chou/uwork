@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
-import { PlusOutlined } from "@ant-design/icons";
-import { Alert, Button, Empty, Input, Modal, Segmented, Space, Table, Tag, Typography, message } from "antd";
+import { InfoCircleOutlined, PlusOutlined, QuestionCircleOutlined } from "@ant-design/icons";
+import { Alert, Button, Empty, Input, Modal, Segmented, Space, Table, Tag, Tooltip, Typography, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import type { CustomModelRow, ModelRow, OverrideEntry } from "../../api";
 import { useCustomModels, useByokProviders } from "../../queries/customModels";
@@ -14,6 +14,19 @@ const PROTOCOL_LABEL: Record<string, string> = {
   openai: "OpenAI 兼容",
   anthropic: "Anthropic",
 };
+
+function ColumnHelp({ label, help }: { label: string; help: string }) {
+  return (
+    <span className="uw-th-help">
+      {label}
+      <Tooltip title={help}>
+        <button type="button" className="uw-th-help-btn" aria-label={`${label}说明`}>
+          <QuestionCircleOutlined aria-hidden />
+        </button>
+      </Tooltip>
+    </span>
+  );
+}
 
 function baseValue(row: ModelRow): OverrideEntry {
   const hasLevels = row.source === "custom" || Object.keys(row.level_map).length > 0;
@@ -161,37 +174,61 @@ export function ModelManagementModal({ open, onClose, onAdd }: {
     {
       title: "模型名称",
       dataIndex: "label",
-      render: (_: unknown, row) => (
-        <Space size={4}>
-          <ModelIcon
-            iconUrl={row.icon_url ?? providers.data?.find((item) => item.provider === row.provider)?.icon_url}
-            custom={row.source === "custom"}
-            size={20}
-          />
-          <span>{row.label}</span>
-          {row.source === "custom" && (
-            <Tag>
-              {PROTOCOL_LABEL[(customModels.data ?? []).find((item) => item.model_id === row.model_id)?.protocol ?? ""] ?? "自定义"}
-            </Tag>
-          )}
-          {dirty(row.model_id) && (
-            <Button size="small" type="link" onClick={() => resetModel(row.model_id)}>恢复默认</Button>
-          )}
-        </Space>
-      ),
+      key: "name",
+      render: (_: unknown, row) => {
+        const protocol = (customModels.data ?? []).find((item) => item.model_id === row.model_id)?.protocol ?? "";
+        return (
+          <div className="uw-model-name-cell">
+            <ModelIcon
+              iconUrl={row.icon_url ?? providers.data?.find((item) => item.provider === row.provider)?.icon_url}
+              custom={row.source === "custom"}
+              size={20}
+            />
+            <span className="uw-model-name-text" title={row.label}>{row.label}</span>
+            {row.source === "custom" && (
+              <Tag>
+                {PROTOCOL_LABEL[protocol] ?? "自定义"}
+              </Tag>
+            )}
+            {dirty(row.model_id) && (
+              <Button size="small" type="link" className="uw-model-reset" onClick={() => resetModel(row.model_id)}>恢复默认</Button>
+            )}
+          </div>
+        );
+      },
     },
-    { title: "思考", key: "thinking", render: (_: unknown, row) => (
+    { title: "思考", key: "thinking", width: 76, render: (_: unknown, row) => (
       <ThinkingCell row={row} value={valueOf(row)} onChange={(patch) => applyEdit(row.model_id, patch)} />
     ) },
-    { title: "思考强度", key: "level", render: (_: unknown, row) => (
-      <LevelCell row={row} value={valueOf(row)} onChange={(patch) => applyEdit(row.model_id, patch)} />
-    ) },
-    { title: "显示状态", key: "display", render: (_: unknown, row) => (
+    {
+      title: (
+        <ColumnHelp
+          label="思考强度"
+          help="选项为模型支持的档位（低 / 中 / 高 / 极高 / 最大）；下拉列表中带「默认」标记的是平台默认档。"
+        />
+      ),
+      key: "level",
+      width: 116,
+      render: (_: unknown, row) => (
+        <LevelCell row={row} value={valueOf(row)} onChange={(patch) => applyEdit(row.model_id, patch)} />
+      ),
+    },
+    { title: "显示状态", key: "display", width: 96, render: (_: unknown, row) => (
       <DisplayCell row={row} value={valueOf(row)} onChange={(patch) => applyEdit(row.model_id, patch)} />
     ) },
-    { title: "上下文窗口", key: "window", render: (_: unknown, row) => (
-      <WindowCell row={row} value={valueOf(row)} onChange={(patch) => applyEdit(row.model_id, patch)} />
-    ) },
+    {
+      title: (
+        <ColumnHelp
+          label="上下文窗口"
+          help="达到该窗口时触发上下文压缩；下限为系统保留输出与压缩缓冲，随模型上下文上限不同而不同。"
+        />
+      ),
+      key: "window",
+      width: 320,
+      render: (_: unknown, row) => (
+        <WindowCell row={row} value={valueOf(row)} onChange={(patch) => applyEdit(row.model_id, patch)} />
+      ),
+    },
   ];
   const loading = catalog.isPending || preferences.isPending || (tab === "custom" && customModels.isPending);
   const queryError = tab === "custom" ? customModels.error : catalog.error ?? preferences.error;
@@ -240,8 +277,8 @@ export function ModelManagementModal({ open, onClose, onAdd }: {
       </div>
       <div className="uw-model-table-wrap" role="region" aria-label="模型偏好表" tabIndex={0}>
         <Table<ModelRow>
+          rootClassName="uw-model-table"
           rowKey="model_id"
-          size="small"
           columns={columns}
           dataSource={models}
           loading={loading}
@@ -266,8 +303,9 @@ export function ModelManagementModal({ open, onClose, onAdd }: {
         <Alert className="uw-model-inline-alert" type="error" title={`存在非法组合（${invalidRows.length} 个模型）`} />
       )}
       <div className="uw-model-savebar">
-        <Typography.Text type="secondary">
-          这些偏好对所有任务生效。运行中的回复保持当前设置，下一轮开始使用新设置。
+        <Typography.Text type="secondary" className="uw-model-save-note">
+          <InfoCircleOutlined aria-hidden />
+          <span>这些偏好对所有任务生效。运行中的回复保持当前设置，下一轮开始使用新设置。</span>
         </Typography.Text>
         <Space>
           <Button onClick={onClose}>取消</Button>

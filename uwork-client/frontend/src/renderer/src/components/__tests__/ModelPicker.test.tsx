@@ -338,7 +338,8 @@ describe("ModelPicker 键盘语义（T12A/A4）", () => {
     expect(change).not.toHaveBeenCalled();
     expect(await screen.findByText("仅供比较，实际按用量计费")).toBeInTheDocument();
     expect(screen.getByText("相对消耗参考")).toBeInTheDocument();
-    expect(screen.getByText(/输入（缓存未命中） 100 \/ 输出 50 积分\/百万 token/)).toBeInTheDocument();
+    expect(screen.queryByText(/积分\/百万 token/)).toBeNull();
+    expect(screen.queryByText("阶梯价格")).toBeNull();
     expect(screen.getByRole("option", { name: "p1" })).toBeInTheDocument();
   });
 

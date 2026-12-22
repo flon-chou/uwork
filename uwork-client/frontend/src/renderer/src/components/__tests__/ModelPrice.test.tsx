@@ -1,4 +1,4 @@
-// REQ-BILLING-09：模型选择器与偏好页同源展示相对消耗参考摘要与平台价详情；只显示平台价，缺失显示「价格未配置」（禁假值）。
+// REQ-BILLING-09：模型选择器与「设置 → 模型」页同源展示相对消耗参考摘要；悬浮卡只给模型名、相对消耗参考与「仅供比较，实际按用量计费」，不展开平台价明细；缺失显示「价格未配置」（禁假值）。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, renderHook, screen, waitFor, within } from "@testing-library/react";
@@ -128,14 +128,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("平台价同源同值（REQ-BILLING-09）", () => {
-  it("悬浮卡与偏好页摘要一致显示相对消耗参考与轻标记，语义按钮可通过键盘打开详情", async () => {
+describe("相对消耗参考同源同值（REQ-BILLING-09）", () => {
+  it("悬浮卡与偏好页摘要一致显示相对消耗参考且无计费形态标记，按键可打开精简卡片", async () => {
     const user = userEvent.setup();
     stubPricing();
     withProviders(
       <div>
-        <div data-testid="price-composer"><ModelPriceHover modelId="model-a" /></div>
-        <div data-testid="price-preference"><ModelPriceHover modelId="model-a" /></div>
+        <div data-testid="price-composer"><ModelPriceHover modelId="model-a" modelName="模型 A" /></div>
+        <div data-testid="price-preference"><ModelPriceHover modelId="model-a" modelName="模型 A" /></div>
       </div>,
     );
     const hoverValue = (await within(screen.getByTestId("price-composer")).findByTestId("price-hover-model-a")).querySelector(".price-value");
@@ -143,7 +143,7 @@ describe("平台价同源同值（REQ-BILLING-09）", () => {
     expect(await within(screen.getByTestId("price-composer")).findByText("0.28×")).toBeInTheDocument();
     await waitFor(() => expect(columnValue).toHaveTextContent("0.28×"));
     expect(columnValue?.textContent).toBe(hoverValue?.textContent);
-    expect(within(screen.getByTestId("price-composer")).getByText("含阶梯/分时价")).toBeInTheDocument();
+    expect(within(screen.getByTestId("price-composer")).queryByText("含阶梯/分时价")).toBeNull();
     expect(within(screen.getByTestId("price-composer")).queryByText(/积分\/百万 token/)).toBeNull();
     expect(screen.queryByText(/参考结构单价/)).not.toBeInTheDocument();
 
@@ -153,7 +153,12 @@ describe("平台价同源同值（REQ-BILLING-09）", () => {
     trigger.focus();
     await user.keyboard("{Enter}");
     expect(await screen.findByText("仅供比较，实际按用量计费")).toBeInTheDocument();
-    expect(await screen.findByText(/输入（缓存未命中） 100 \/ 输出 50 积分\/百万 token/)).toBeInTheDocument();
+    expect(screen.getByText("模型 A")).toBeInTheDocument();
+    expect(screen.getByText("相对消耗参考")).toBeInTheDocument();
+    expect(screen.queryByText(/积分\/百万 token/)).not.toBeInTheDocument();
+    expect(screen.queryByText("阶梯价格")).not.toBeInTheDocument();
+    expect(screen.queryByText(/忙闲时段价格/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/最低费/)).not.toBeInTheDocument();
   });
 
   it("模型平台价缺失时显示价格未配置，不填假值", async () => {
@@ -164,31 +169,27 @@ describe("平台价同源同值（REQ-BILLING-09）", () => {
     expect((await screen.findAllByText("价格未配置")).length).toBeGreaterThan(0);
   });
 
-  it("平台价详情展示相对消耗参考、四维平台价（积分/百万 token）、思考模式输出价、阶梯与忙闲时段价格，不显示原价/系数", async () => {
+  it("悬浮卡只展示模型名、相对消耗参考与比较说明，不展开四维平台价、计费形态与原价/系数", async () => {
     stubPricing();
-    const user = userEvent.setup();
-    withProviders(<PriceDetail modelId="model-a" />);
-    expect(await screen.findByText("0.28×")).toBeInTheDocument();
+    withProviders(<PriceDetail modelId="model-a" modelName="模型 A" />);
+    expect(await screen.findByText("模型 A")).toBeInTheDocument();
+    expect(screen.getByText("0.28×")).toBeInTheDocument();
     expect(screen.getByText("相对消耗参考")).toBeInTheDocument();
     expect(screen.getByText("仅供比较，实际按用量计费")).toBeInTheDocument();
-    expect(screen.getByText(/平台价/)).toBeInTheDocument();
-    expect(screen.getAllByText(/积分\/百万 token/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/积分\/百万 token/)).not.toBeInTheDocument();
     expect(screen.queryByText(/积分\/千/)).not.toBeInTheDocument();
-    expect(screen.getByText(/输入（缓存未命中） 100 \/ 输出 50 积分\/百万 token/)).toBeInTheDocument();
-    expect(screen.getByText(/缓存命中 10 \/ 缓存写入 20 积分\/百万 token/)).toBeInTheDocument();
-    expect(screen.getByText(/最低费 0 积分/)).toBeInTheDocument();
-    expect(screen.getByText(/思考模式输出 60 积分\/百万 token/)).toBeInTheDocument();
+    expect(screen.queryByText(/输入（缓存未命中）/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/缓存命中/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/最低费/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/思考模式输出/)).not.toBeInTheDocument();
+    expect(screen.queryByText("阶梯价格")).not.toBeInTheDocument();
+    expect(screen.queryByText(/忙闲时段价格/)).not.toBeInTheDocument();
     expect(screen.queryByText(/参考结构单价/)).not.toBeInTheDocument();
     expect(screen.queryByText(/供应商原价/)).not.toBeInTheDocument();
     expect(screen.queryByText(/模型系数/)).not.toBeInTheDocument();
-
-    await user.click(screen.getByText("阶梯价格"));
-    expect(await screen.findByText(/输入长度上限 1000 tokens：输入 80 \/ 输出 40 积分\/百万 token/)).toBeInTheDocument();
-    await user.click(screen.getByText("忙闲时段价格（北京时间 UTC+8）"));
-    expect(await screen.findByText(/idle 00:00–08:00 每日：输入 50 \/ 输出 25 积分\/百万 token/)).toBeInTheDocument();
   });
 
-  it("相对消耗参考最多两位小数去尾零，极小非零值显示 <0.01×，null 显示价格未配置，思考模式输出价触发轻标记", async () => {
+  it("相对消耗参考最多两位小数去尾零，极小非零值显示 <0.01×，null 显示价格未配置，有阶梯/分时价也不加轻标记", async () => {
     const base = makePricing().models[0] as ModelPriceView;
     const variant = (modelId: string, extra: Partial<ModelPriceView>): ModelPriceView => ({
       ...base,
@@ -226,7 +227,7 @@ describe("平台价同源同值（REQ-BILLING-09）", () => {
     expect(await within(screen.getByTestId("ref-null")).findByText("价格未配置")).toBeInTheDocument();
     expect(within(screen.getByTestId("ref-null")).queryByText(/×/)).toBeNull();
     expect(await within(screen.getByTestId("ref-thinking")).findByText("0.5×")).toBeInTheDocument();
-    expect(within(screen.getByTestId("ref-thinking")).getByText("含阶梯/分时价")).toBeInTheDocument();
+    expect(within(screen.getByTestId("ref-thinking")).queryByText("含阶梯/分时价")).toBeNull();
     expect(await within(screen.getByTestId("detail-null")).findByText("相对消耗参考")).toBeInTheDocument();
     expect(within(screen.getByTestId("detail-null")).getByText("价格未配置")).toBeInTheDocument();
   });

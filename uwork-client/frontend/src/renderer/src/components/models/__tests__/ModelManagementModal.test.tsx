@@ -108,10 +108,11 @@ describe("ModelManagementModal", () => {
     renderModal();
     expect(await screen.findByText("无思考档位")).toBeInTheDocument();
     expect(screen.queryByLabelText("level-none")).toBeNull();
-    expect(screen.getByText("默认 极高")).toBeInTheDocument();
+    expect(screen.queryByText("默认 极高")).toBeNull();
     await userEvent.click(screen.getByLabelText("level-five"));
     await waitFor(() => expect(screen.getAllByText("极高").length).toBeGreaterThan(0));
     expect(screen.getAllByText("最大").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("默认").some((node) => node.classList.contains("uw-level-option-default"))).toBe(true);
   });
 
   it("有思考能力但档位为空时仍可切换并保存且不发送档位", async () => {
@@ -175,9 +176,12 @@ describe("ModelManagementModal", () => {
     stubBridge();
     renderModal();
     expect(await screen.findByRole("columnheader", { name: "模型名称" })).toBeInTheDocument();
-    for (const name of ["思考", "思考强度", "显示状态", "上下文窗口"]) {
-      expect(screen.getByRole("columnheader", { name })).toBeInTheDocument();
-    }
+    expect(screen.getByRole("columnheader", { name: "思考" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /思考强度/ })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "显示状态" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /上下文窗口/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "思考强度说明" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "上下文窗口说明" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "保存设置" })).toBeDisabled();
     expect(screen.queryByText("极速")).toBeNull();
 
@@ -287,6 +291,9 @@ describe("ModelManagementModal", () => {
     const slider = await screen.findByRole("slider", {name: "window-p1"});
     expect(slider).toHaveAttribute("aria-valuenow", "200000");
     expect(screen.queryByText(/占模型上限/)).not.toBeInTheDocument();
+    expect(screen.getByText("200K")).toBeInTheDocument();
+    expect(screen.getByText("900K")).toBeInTheDocument();
+    expect(screen.queryByText(/达到阈值触发压缩/)).not.toBeInTheDocument();
   });
 
   it("模型管理支持搜索与分页", async () => {

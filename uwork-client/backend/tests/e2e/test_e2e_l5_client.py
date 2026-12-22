@@ -31,17 +31,19 @@ from typing import Any
 import httpx
 import pytest
 
-from tests.e2e.test_e2e_l1 import KERNEL_SECRET, auth_headers, mail_code, wait_http
+from tests.e2e.test_e2e_l1 import KERNEL_SECRET, auth_headers, wait_http
 from tests.support import official_probe as probe
 from tests.support.cloud_stack import (
     mysql_exec,
     mysql_query,
-    ops_login,
     reset_database,
     start_server,
     stop_server,
 )
+from tests.support.mail_inbox import SmtpInbox, configure_smtp_mail
+from tests.support.model_seed import PLATFORM_THINKING_LEVELS, seed_gateway_model
 from tests.support.paths import BACKEND
+from tests.support.session_setup import create_bound_session
 
 SERVER_PORT = 18082  # 与 L1（18080/18081）分栈；跑前查端口残留
 KERNEL_PORT = 18897
@@ -56,12 +58,13 @@ _READ_TARGET = ""  # 工具循环目标文件（测试注入，探针同款）
 
 
 @pytest.fixture(scope="session")
-def stack(tmp_path_factory: pytest.TempPathFactory) -> Any:
+def stack(tmp_path_factory: pytest.TempPathFactory, mail_inbox: SmtpInbox) -> Any:
     """L5 内核层真起栈（独立库/端口；形制沿 test_e2e_l1.stack）。"""
     root = tmp_path_factory.mktemp("l5c-e2e")
     server_log = root / "server.log"
     reset_database(SERVER_DB)
     server = start_server(SERVER_DB, SERVER_PORT, server_log)
+    configure_smtp_mail(SERVER_BASE, mail_inbox)
 
     data_root = root / "data-root"
     data_root.mkdir()
@@ -93,6 +96,7 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Any:
         "server_log": server_log,
         "data_root": data_root,
         "kernel": f"http://127.0.0.1:{KERNEL_PORT}",
+        "mail_inbox": mail_inbox,
     }
 
     kernel.send_signal(signal.SIGTERM)
@@ -197,7 +201,7 @@ def _frame(payload: dict) -> bytes:
     return f"data: {json.dumps(body)}\n\n".encode()
 
 
-def _register_via_kernel(kernel_base: str, server_log: Path, email: str) -> dict:
+def _register_via_kernel(kernel_base: str, inbox: SmtpInbox, email: str) -> dict:
     with httpx.Client(base_url=kernel_base, trust_env=False, timeout=30) as c:
         sent = c.post("/v1/auth/register/email/request-code", json={"email": email})
         assert sent.status_code == 200, sent.text
@@ -205,7 +209,7 @@ def _register_via_kernel(kernel_base: str, server_log: Path, email: str) -> dict
             "/v1/auth/register/email",
             json={
                 "email": email,
-                "code": mail_code(server_log),
+                "code": inbox.mail_code(email),
                 "password": "sun-lamp-harbor",
             },
         )
@@ -214,8 +218,18 @@ def _register_via_kernel(kernel_base: str, server_log: Path, email: str) -> dict
 
 
 def _seed_channel(upstream: Any) -> None:
-    # 运营前置：首个运营账号经运营登录端点登录（管理端只认 admin 会话域）
-    authorization = ops_login(SERVER_BASE)
+    # 运营前置：复用既有 deepseek 渠道（供应商一对一），指向当前用例仿真上游端口
+    seed_gateway_model(
+        SERVER_BASE,
+        channel_name="l5c-primary",
+        provider="deepseek",
+        custom_base_url=f"http://127.0.0.1:{probe._get_port(upstream)}/v1",
+        upstream_model_id=UPSTREAM_MODEL_ID,
+        api_key="sk-l5c",
+        is_available=True,
+        default_level="medium",
+        thinking_levels=PLATFORM_THINKING_LEVELS,
+    )
     mysql_exec(
         SERVER_DB,
         "INSERT INTO business_provider_price_version (id, model_id, rate_version, currency,"
@@ -236,38 +250,6 @@ def _seed_channel(upstream: Any) -> None:
         " 0.1, '2026-01-01 00:00:00')"
         " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)",
     )
-    channel = httpx.post(
-        f"{SERVER_BASE}/api/v1/admin/channels",
-        headers={"Authorization": authorization},
-        json={
-            "name": "l5c-primary",
-            "provider": "deepseek",
-            "custom_base_url": f"http://127.0.0.1:{probe._get_port(upstream)}/v1",
-            "custom_protocol": "openai",
-            "api_key": "sk-l5c",
-        },
-        trust_env=False,
-        timeout=30,
-    )
-    assert channel.status_code == 200, channel.text
-    channel_id = channel.json()["id"]
-    added = httpx.post(
-        f"{SERVER_BASE}/api/v1/admin/channels/{channel_id}/models",
-        headers={"Authorization": authorization},
-        json={"models": [{"upstream_model_id": UPSTREAM_MODEL_ID}]},
-        trust_env=False,
-        timeout=30,
-    )
-    assert added.status_code == 200, added.text
-    defaults = httpx.put(
-        f"{SERVER_BASE}/api/v1/admin/models/defaults",
-        params={"model_id": MODEL_ID},
-        headers={"Authorization": authorization},
-        json={"is_available": True, "default_level": "medium"},
-        trust_env=False,
-        timeout=30,
-    )
-    assert defaults.status_code == 200, defaults.text
 
 
 def _seed_lot(lot_id: str, account_id: str, amount: str) -> None:
@@ -346,24 +328,13 @@ def _setup_session(c: httpx.Client, account: dict, gateway_token: str) -> dict:
         },
     )
     assert credential.status_code == 201, credential.text
-    session = c.post(
-        "/sessions/",
-        json={
-            "agent_id": agent_id,
-            "name": "L5 内核层会话",
-            "chat_model_config": {
-                "type": "uwork_gateway_credential",
-                "credential_id": credential.json()["credential_id"],
-                "model": MODEL_ID,
-                "parameters": {},
-            },
-        },
+    return create_bound_session(
+        c,
+        account_id=account["account_id"],
+        agent_id=agent_id,
+        model_id=MODEL_ID,
+        credential_id=credential.json()["credential_id"],
     )
-    assert session.status_code == 201, session.text
-    session_id = session.json()["session_id"]
-    bound = c.post(f"/v1/sessions/{session_id}/bind", json={})
-    assert bound.status_code == 200, bound.text
-    return {"session_id": session_id, "agent_id": agent_id, "bound": bound.json()}
 
 
 def _device_and_gateway_token(kernel_base: str, account: dict) -> str:
@@ -487,7 +458,7 @@ def test_l5c_zero_balance_kernel_layer_rejection(
     stamp = int(time.time())
     _seed_channel(upstream)
     account = _register_via_kernel(
-        stack["kernel"], stack["server_log"], f"l5c-zero-{stamp}@example.com"
+        stack["kernel"], stack["mail_inbox"],f"l5c-zero-{stamp}@example.com"
     )
     balance = httpx.get(
         f"{SERVER_BASE}/api/v1/me/balance",
@@ -540,7 +511,7 @@ def test_l5c_inflight_exhaustion_graceful_close_and_recharge_new_round(
     stamp = int(time.time())
     _seed_channel(upstream)
     account = _register_via_kernel(
-        stack["kernel"], stack["server_log"], f"l5c-burn-{stamp}@example.com"
+        stack["kernel"], stack["mail_inbox"],f"l5c-burn-{stamp}@example.com"
     )
     account_id = account["account_id"]
     bearer = f"Bearer {account['access_token']}"

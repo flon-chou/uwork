@@ -51,33 +51,36 @@ def collect(day: int, providers: list[str]) -> None:
     if missing:
         print(f"未执行·待密钥：{missing}（UWORK_POC_<P>_API_KEY 未注入）")
         return
-    from tests.poc.conftest import GatewaySession, _mysql_query
+    from tests.poc.conftest import SERVER_BASE, GatewaySession, _mysql_query
+    from tests.support.mail_inbox import SmtpInbox, configure_smtp_mail
 
     SAMPLE_DIR.mkdir(exist_ok=True)
-    server_log = Path("/tmp/poc2-server.log")
     stamp = int(time.time())
-    session = GatewaySession(server_log, f"poc2-day{day}-{stamp}@example.com")
-    for provider in providers:
-        model_id = f"poc2-{provider}"
-        session.seed_lot("5000")
-        session.seed_price(model_id)
-        session.seed_channel(
-            f"poc2-{provider}",
-            BASE_URLS[provider],
-            os.environ[f"UWORK_POC_{provider.upper()}_API_KEY"],
-            model_id,
-            UPSTREAM_MODELS[provider],
-        )
-        reply_id = session.unique_reply(f"reply-poc2-d{day}-{provider}")
-        session.precheck(reply_id, model_id)
-        for i in range(CALLS_PER_DAY):
-            _run_one(session, provider, model_id, reply_id, day, i)
-        rows = _mysql_query(
-            "SELECT input_tokens, output_tokens, cache_read_tokens FROM"
-            f" business_gateway_call_record WHERE reply_id = '{reply_id}'"
-        )
-        (SAMPLE_DIR / f"day{day}-{provider}-gateway.txt").write_text(rows, encoding="utf-8")
-        print(f"day{day}/{provider}: {len(rows.splitlines())} 条网关样本已落 {SAMPLE_DIR}")
+    inbox = SmtpInbox()
+    try:
+        configure_smtp_mail(SERVER_BASE, inbox)
+        session = GatewaySession(inbox, f"poc2-day{day}-{stamp}@example.com")
+        for provider in providers:
+            model_id = session.seed_channel(
+                f"poc2-{provider}",
+                BASE_URLS[provider],
+                os.environ[f"UWORK_POC_{provider.upper()}_API_KEY"],
+                UPSTREAM_MODELS[provider],
+            )
+            session.seed_lot("5000")
+            session.seed_price(model_id)
+            reply_id = session.unique_reply(f"reply-poc2-d{day}-{provider}")
+            session.precheck(reply_id, model_id)
+            for i in range(CALLS_PER_DAY):
+                _run_one(session, provider, model_id, reply_id, day, i)
+            rows = _mysql_query(
+                "SELECT input_tokens, output_tokens, cache_read_tokens FROM"
+                f" business_gateway_call_record WHERE reply_id = '{reply_id}'"
+            )
+            (SAMPLE_DIR / f"day{day}-{provider}-gateway.txt").write_text(rows, encoding="utf-8")
+            print(f"day{day}/{provider}: {len(rows.splitlines())} 条网关样本已落 {SAMPLE_DIR}")
+    finally:
+        inbox.close()
 
 
 def _run_one(session, provider: str, model_id: str, reply_id: str, day: int, i: int) -> None:

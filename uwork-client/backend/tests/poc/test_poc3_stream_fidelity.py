@@ -19,12 +19,11 @@ PROMPT = (
 @pytest.mark.parametrize("provider", sorted(PROVIDERS))
 def test_poc3_混合流无丢失错序(provider: str, session) -> None:
     key = provider_key(provider)
-    model_id = f"poc3-{provider}"
+    model_id = session.seed_channel(
+        f"poc3-{provider}", _base_url(provider), key, _upstream(provider)
+    )
     session.seed_lot("100")
     session.seed_price(model_id)
-    session.seed_channel(
-        f"poc3-{provider}", _base_url(provider), key, model_id, _upstream(provider)
-    )
     reply_id = session.unique_reply(f"reply-poc3-{provider}")
     session.precheck(reply_id, model_id)
     try:

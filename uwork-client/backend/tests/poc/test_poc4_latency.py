@@ -22,12 +22,11 @@ SAMPLES = 10
 @pytest.mark.parametrize("provider", sorted(PROVIDERS))
 def test_poc4_延迟实测(provider: str, session) -> None:
     key = provider_key(provider)
-    model_id = f"poc4-{provider}"
     upstream_model = _upstream(provider)
     base_url = _base_url(provider)
+    model_id = session.seed_channel(f"poc4-{provider}", base_url, key, upstream_model)
     session.seed_lot("100")
     session.seed_price(model_id)
-    session.seed_channel(f"poc4-{provider}", base_url, key, model_id, upstream_model)
     reply_id = session.unique_reply(f"reply-poc4-{provider}")
     session.precheck(reply_id, model_id)
     try:

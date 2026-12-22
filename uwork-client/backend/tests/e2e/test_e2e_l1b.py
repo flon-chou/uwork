@@ -17,17 +17,17 @@ import hashlib
 import json
 import os
 import signal
+import sqlite3
 import subprocess
 import time
 import uuid
 from decimal import Decimal
-from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 
-from tests.e2e.test_e2e_l1 import KERNEL_SECRET, auth_headers, mail_code, wait_http
+from tests.e2e.test_e2e_l1 import KERNEL_SECRET, auth_headers, wait_http
 from tests.support import official_probe as probe
 from tests.support.cloud_stack import (
     mysql_exec,
@@ -37,7 +37,10 @@ from tests.support.cloud_stack import (
     start_server,
     stop_server,
 )
+from tests.support.mail_inbox import SmtpInbox, configure_smtp_mail
+from tests.support.model_seed import PLATFORM_THINKING_LEVELS, seed_gateway_model
 from tests.support.paths import BACKEND
+from tests.support.session_setup import create_bound_session
 from uwork_kernel.transport.client import history_message, reply_after
 
 SERVER_PORT = 18081  # 与 L1 前半（18080）分栈；跑前查端口残留
@@ -50,13 +53,14 @@ MODEL_ID = f"deepseek/{UPSTREAM_MODEL_ID}"
 
 
 @pytest.fixture(scope="session")
-def stack(tmp_path_factory: pytest.TempPathFactory) -> Any:
+def stack(tmp_path_factory: pytest.TempPathFactory, mail_inbox: SmtpInbox) -> Any:
     """L1 后半真起栈（形制沿 test_e2e_l1.stack；独立库/端口——pytest 跨模块导入
     fixture 会各自实例化，共用 18080 会撞端口）。"""
     root = tmp_path_factory.mktemp("l1b-e2e")
     server_log = root / "server.log"
     reset_database(SERVER_DB)
     server = start_server(SERVER_DB, SERVER_PORT, server_log)
+    configure_smtp_mail(SERVER_BASE, mail_inbox)
 
     data_root = root / "data-root"
     data_root.mkdir()
@@ -88,6 +92,7 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Any:
         "server_log": server_log,
         "data_root": data_root,
         "kernel": f"http://127.0.0.1:{KERNEL_PORT}",
+        "mail_inbox": mail_inbox,
     }
 
     kernel.send_signal(signal.SIGTERM)
@@ -169,12 +174,12 @@ def _fake_upstream() -> Any:
     return app
 
 
-def _register_via_kernel(kernel_base: str, server_log: Path, email: str) -> dict:
+def _register_via_kernel(kernel_base: str, inbox: SmtpInbox, email: str) -> dict:
     """经内核代理面注册（L1 前半同链），返回注册响应（含 account_id/access_token）。"""
     with httpx.Client(base_url=kernel_base, trust_env=False, timeout=30) as c:
         sent = c.post("/v1/auth/register/email/request-code", json={"email": email})
         assert sent.status_code == 200, sent.text
-        code = mail_code(server_log)
+        code = inbox.mail_code(email)
         registered = c.post(
             "/v1/auth/register/email",
             json={"email": email, "code": code, "password": "sun-lamp-harbor"},
@@ -300,46 +305,26 @@ def test_l1_second_half_trial_default_space_round_consumption(
     upstream,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    server_log = stack["server_log"]
+    inbox: SmtpInbox = stack["mail_inbox"]
     data_root = stack["data_root"]
     kernel_base = stack["kernel"]
     stamp = int(time.time())
 
-    # —— 运营前置：首个运营账号经运营登录端点登录（管理端只认 admin 会话域）——
+    # —— 运营前置：渠道上架与价格种子（渠道复用/支持档位维护经 seed_gateway_model）——
     operator_bearer = ops_login(SERVER_BASE)
     upstream_base = f"http://127.0.0.1:{probe._get_port(upstream)}"
-    channel = httpx.post(
-        f"{SERVER_BASE}/api/v1/admin/channels",
-        headers={"Authorization": operator_bearer},
-        json={
-            "name": "l1b-primary",
-            "provider": "deepseek",
-            "custom_base_url": f"{upstream_base}/v1",
-            "custom_protocol": "openai",
-            "api_key": "sk-l1b",
-        },
-        trust_env=False,
-        timeout=30,
+    _, seeded_model_id = seed_gateway_model(
+        SERVER_BASE,
+        channel_name="l1b-primary",
+        provider="deepseek",
+        custom_base_url=f"{upstream_base}/v1",
+        upstream_model_id=UPSTREAM_MODEL_ID,
+        api_key="sk-l1b",
+        is_available=True,
+        default_level="medium",
+        thinking_levels=PLATFORM_THINKING_LEVELS,
     )
-    assert channel.status_code == 200, channel.text
-    channel_id = channel.json()["id"]
-    added = httpx.post(
-        f"{SERVER_BASE}/api/v1/admin/channels/{channel_id}/models",
-        headers={"Authorization": operator_bearer},
-        json={"models": [{"upstream_model_id": UPSTREAM_MODEL_ID}]},
-        trust_env=False,
-        timeout=30,
-    )
-    assert added.status_code == 200, added.text
-    defaults = httpx.put(
-        f"{SERVER_BASE}/api/v1/admin/models/defaults",
-        params={"model_id": MODEL_ID},
-        headers={"Authorization": operator_bearer},
-        json={"is_available": True, "default_level": "medium"},
-        trust_env=False,
-        timeout=30,
-    )
-    assert defaults.status_code == 200, defaults.text
+    assert seeded_model_id == MODEL_ID
     mysql_exec(
         SERVER_DB,
         "INSERT INTO business_provider_price_version (id, model_id, rate_version, currency,"
@@ -364,7 +349,7 @@ def test_l1_second_half_trial_default_space_round_consumption(
 
     # —— 注册即发放一次（source='trial'；经内核代理注册链）——
     user = _register_via_kernel(
-        kernel_base, server_log, f"l1b-user-{stamp}@example.com"
+        kernel_base, inbox, f"l1b-user-{stamp}@example.com"
     )
     account_id = user["account_id"]
     user_bearer = f"Bearer {user['access_token']}"
@@ -453,26 +438,24 @@ def test_l1_second_half_trial_default_space_round_consumption(
                 },
             )
             assert credential.status_code == 201, credential.text
-            # 未选空间创建会话（官方 POST /sessions/，具名抑制自动标题调用）
-            session = c.post(
-                "/sessions/",
-                json={
-                    "agent_id": agent_id,
-                    "name": "L1 后半链路会话",
-                    "chat_model_config": {
-                        "type": "uwork_gateway_credential",
-                        "credential_id": credential.json()["credential_id"],
-                        "model": MODEL_ID,
-                        "parameters": {},
-                    },
-                },
+            # 未指定 space_id 建会话落按会话默认空间（D-09；空间/执行根前置到官方建会话链）
+            view = create_bound_session(
+                c,
+                account_id=account_id,
+                agent_id=agent_id,
+                model_id=MODEL_ID,
+                credential_id=credential.json()["credential_id"],
             )
-            assert session.status_code == 201, session.text
-            session_id = session.json()["session_id"]
-            bound = c.post(f"/v1/sessions/{session_id}/bind", json={})
-            assert bound.status_code == 200, bound.text
-            assert bound.json()["kind"] == "default"  # 落按会话默认空间（D-09）
-            assert bound.json()["space_name"].startswith("默认空间")
+            session_id = view["session_id"]
+            space_id = view["bound"]["space_id"]
+            with sqlite3.connect(
+                data_root / "accounts" / account_id / "platform.db"
+            ) as conn:
+                space_row = conn.execute(
+                    "SELECT kind, default_session_id FROM business_space WHERE id=?",
+                    (space_id,),
+                ).fetchone()
+            assert space_row == ("default", session_id), space_row
 
             # 单次幂等发送（云端预检在官方 REPLY_START 后轮内发起；§8.3）
             client_message_id, _record = _send_round_message(

@@ -76,10 +76,10 @@ CASES = [
 @pytest.mark.parametrize("provider,state_name,thinking", CASES)
 def test_poc1_思考参数态(provider: str, state_name: str, thinking, session) -> None:
     key = provider_key(provider)
-    model_id, upstream_id = MODELS[provider]
+    _, upstream_id = MODELS[provider]
+    model_id = session.seed_channel(f"poc1-{provider}", _base_url(provider), key, upstream_id)
     session.seed_lot("100")
     session.seed_price(model_id)
-    session.seed_channel(f"poc1-{provider}", _base_url(provider), key, model_id, upstream_id)
     # 每态独立轮次：finally 尽力关轮（失败也回收名额，防级联 429 污染后续用例）
     reply_id = session.unique_reply(f"reply-poc1-{provider}-{state_name}")
     session.precheck(reply_id, model_id)

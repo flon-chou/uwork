@@ -33,6 +33,7 @@
 uwork_e2e_redesign，禁 make cloud-db-reset。
 """
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -49,17 +50,19 @@ from typing import Any
 import httpx
 import pytest
 
-from tests.e2e.test_e2e_l1 import KERNEL_SECRET, auth_headers, mail_code, wait_http
+from tests.e2e.test_e2e_l1 import KERNEL_SECRET, auth_headers, wait_http
 from tests.support import official_probe as probe
 from tests.support.cloud_stack import (
     mysql_exec,
     mysql_query,
-    ops_login,
     reset_database,
     start_server,
     stop_server,
 )
+from tests.support.mail_inbox import SmtpInbox, configure_smtp_mail
+from tests.support.model_seed import PLATFORM_THINKING_LEVELS, seed_gateway_model
 from tests.support.paths import BACKEND
+from tests.support.session_setup import create_bound_session
 from uwork_kernel.hitl.confirm import request_digest_of
 from uwork_kernel.transport.client import history_message, reply_after
 
@@ -80,12 +83,13 @@ _UPSTREAM_CALLS: list[dict] = []
 
 
 @pytest.fixture(scope="session")
-def stack(tmp_path_factory: pytest.TempPathFactory) -> Any:
+def stack(tmp_path_factory: pytest.TempPathFactory, mail_inbox: SmtpInbox) -> Any:
     """Task 20 真起栈（独立库/端口；形制沿 test_e2e_l1b.stack）。"""
     root = tmp_path_factory.mktemp("redesign-e2e")
     server_log = root / "server.log"
     reset_database(SERVER_DB)
     server = start_server(SERVER_DB, SERVER_PORT, server_log)
+    configure_smtp_mail(SERVER_BASE, mail_inbox)
 
     data_root = root / "data-root"
     data_root.mkdir()
@@ -117,6 +121,7 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Any:
         "server_log": server_log,
         "data_root": data_root,
         "kernel": f"http://127.0.0.1:{KERNEL_PORT}",
+        "mail_inbox": mail_inbox,
     }
 
     kernel.send_signal(signal.SIGTERM)
@@ -163,6 +168,9 @@ def _fake_upstream() -> Any:
 
         async def sse():
             for delta in deltas():
+                if kind == "slow":
+                    # 慢流须真实节流：无 sleep 的 30 帧在毫秒级吐完，打断会落在已结束轮上
+                    await asyncio.sleep(0.2)
                 yield _frame({"choices": [{"index": 0, "delta": delta}]})
             yield _frame({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
             yield _frame({"choices": [], "usage": _usage_of(kind)})
@@ -238,22 +246,32 @@ def _hard_stop(server: Any) -> None:
         raise AssertionError("进程内服务 60s 内未退出")
 
 
-def _register_via_kernel(kernel_base: str, server_log: Path, email: str) -> dict:
+def _register_via_kernel(kernel_base: str, inbox: SmtpInbox, email: str) -> dict:
     """经内核代理面注册（L1 同链），返回注册响应（含 account_id/access_token）。"""
     with httpx.Client(base_url=kernel_base, trust_env=False, timeout=30) as c:
         sent = c.post("/v1/auth/register/email/request-code", json={"email": email})
         assert sent.status_code == 200, sent.text
         registered = c.post(
             "/v1/auth/register/email",
-            json={"email": email, "code": mail_code(server_log), "password": "sun-lamp-harbor"},
+            json={"email": email, "code": inbox.mail_code(email), "password": "sun-lamp-harbor"},
         )
         assert registered.status_code == 200, registered.text
         return registered.json()
 
 
 def _seed_channel(upstream: Any) -> None:
-    """运营前置：渠道指向仿真上游＋模型上架＋价格行（幂等）。"""
-    authorization = ops_login(SERVER_BASE)
+    """运营前置：复用/建立指向当前仿真上游的渠道＋支持档位维护＋上架＋价格行（幂等）。"""
+    seed_gateway_model(
+        SERVER_BASE,
+        channel_name="red20-primary",
+        provider="deepseek",
+        custom_base_url=f"http://127.0.0.1:{probe._get_port(upstream)}/v1",
+        upstream_model_id=UPSTREAM_MODEL_ID,
+        api_key="sk-red20",
+        is_available=True,
+        default_level="medium",
+        thinking_levels=PLATFORM_THINKING_LEVELS,
+    )
     mysql_exec(
         SERVER_DB,
         "INSERT INTO business_provider_price_version (id, model_id, rate_version, currency,"
@@ -274,38 +292,6 @@ def _seed_channel(upstream: Any) -> None:
         " 0.1, '2026-01-01 00:00:00')"
         " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)",
     )
-    channel = httpx.post(
-        f"{SERVER_BASE}/api/v1/admin/channels",
-        headers={"Authorization": authorization},
-        json={
-            "name": f"red20-{uuid.uuid4().hex[:8]}",
-            "provider": "deepseek",
-            "custom_base_url": f"http://127.0.0.1:{probe._get_port(upstream)}/v1",
-            "custom_protocol": "openai",
-            "api_key": "sk-red20",
-        },
-        trust_env=False,
-        timeout=30,
-    )
-    assert channel.status_code == 200, channel.text
-    channel_id = channel.json()["id"]
-    added = httpx.post(
-        f"{SERVER_BASE}/api/v1/admin/channels/{channel_id}/models",
-        headers={"Authorization": authorization},
-        json={"models": [{"upstream_model_id": UPSTREAM_MODEL_ID}]},
-        trust_env=False,
-        timeout=30,
-    )
-    assert added.status_code == 200, added.text
-    defaults = httpx.put(
-        f"{SERVER_BASE}/api/v1/admin/models/defaults",
-        params={"model_id": MODEL_ID},
-        headers={"Authorization": authorization},
-        json={"is_available": True, "default_level": "medium"},
-        trust_env=False,
-        timeout=30,
-    )
-    assert defaults.status_code == 200, defaults.text
 
 
 def _seed_lot(lot_id: str, account_id: str, amount: str) -> None:
@@ -393,28 +379,13 @@ def _setup_session(c: httpx.Client, account: dict, gateway_token: str) -> dict:
         },
     )
     assert credential.status_code == 201, credential.text
-    session = c.post(
-        "/sessions/",
-        json={
-            "agent_id": agent_id,
-            "name": "Task 20 全链会话",
-            "chat_model_config": {
-                "type": "uwork_gateway_credential",
-                "credential_id": credential.json()["credential_id"],
-                "model": MODEL_ID,
-                "parameters": {},
-            },
-        },
+    return create_bound_session(
+        c,
+        account_id=account["account_id"],
+        agent_id=agent_id,
+        model_id=MODEL_ID,
+        credential_id=credential.json()["credential_id"],
     )
-    assert session.status_code == 201, session.text
-    session_id = session.json()["session_id"]
-    bound = c.post(f"/v1/sessions/{session_id}/bind", json={})
-    assert bound.status_code == 200, bound.text
-    return {
-        "session_id": session_id,
-        "agent_id": agent_id,
-        "bound": bound.json(),
-    }
 
 
 def _send(
@@ -613,7 +584,7 @@ def test_draft_first_round_deterministic_session_owner_atomic_migration(
     stamp = int(time.time())
     _seed_channel(upstream)
     account = _register_via_kernel(
-        stack["kernel"], stack["server_log"], f"red20-draft-{stamp}@example.com"
+        stack["kernel"], stack["mail_inbox"],f"red20-draft-{stamp}@example.com"
     )
     account_id = account["account_id"]
     _seed_lot("r20dft000001", account_id, "50")
@@ -688,7 +659,7 @@ def test_send_idempotent_replay_digest_conflict_and_reconcile_no_resend(
     stamp = int(time.time())
     _seed_channel(upstream)
     account = _register_via_kernel(
-        stack["kernel"], stack["server_log"], f"red20-idem-{stamp}@example.com"
+        stack["kernel"], stack["mail_inbox"],f"red20-idem-{stamp}@example.com"
     )
     account_id = account["account_id"]
     _seed_lot("r20idm000001", account_id, "50")
@@ -769,7 +740,7 @@ def test_resume_persistent_evidence_already_applied_no_resend(
     stamp = int(time.time())
     _seed_channel(upstream)
     account = _register_via_kernel(
-        stack["kernel"], stack["server_log"], f"red20-hitl-{stamp}@example.com"
+        stack["kernel"], stack["mail_inbox"],f"red20-hitl-{stamp}@example.com"
     )
     account_id = account["account_id"]
     _seed_lot("r20hitl00001", account_id, "50")
@@ -849,7 +820,7 @@ def test_capacity_two_rounds_sequence_release_and_version(
     stamp = int(time.time())
     _seed_channel(upstream)
     account = _register_via_kernel(
-        stack["kernel"], stack["server_log"], f"red20-cap-{stamp}@example.com"
+        stack["kernel"], stack["mail_inbox"],f"red20-cap-{stamp}@example.com"
     )
     account_id = account["account_id"]
     _seed_lot("r20cap000001", account_id, "50")
@@ -915,7 +886,7 @@ def test_interrupt_round_settles_outbox_once_and_new_round_allowed(
     stamp = int(time.time())
     _seed_channel(upstream)
     account = _register_via_kernel(
-        stack["kernel"], stack["server_log"], f"red20-intr-{stamp}@example.com"
+        stack["kernel"], stack["mail_inbox"],f"red20-intr-{stamp}@example.com"
     )
     account_id = account["account_id"]
     _seed_lot("r20intr00001", account_id, "50")
@@ -934,13 +905,15 @@ def test_interrupt_round_settles_outbox_once_and_new_round_allowed(
                 c, client_message_id=cmid, owner_type="session", owner_id=session_id,
                 text=SLOW_MARKER,
             )
-            pending = _wait_pending_any(data_root, account_id, session_id)
-            reply_id = pending["reply_id"]
+            _wait_pending_any(data_root, account_id, session_id)
             stopped = c.post(
                 f"/v1/chat/{session_id}/interrupt", json={"agent_id": view["agent_id"]}
             )
             assert stopped.status_code == 200, stopped.text
-            assert stopped.json()["run_state"] == "terminal", stopped.text
+            assert stopped.json()["accepted"] is True, stopped.text
+            reply_id = _wait_pending(
+                data_root, account_id, session_id, "terminal"
+            )["reply_id"]
             deadline = time.time() + 60
             outbox: list[str] = []
             while time.time() < deadline:
@@ -982,7 +955,7 @@ def test_restart_recovery_finalizes_crash_leftover_round(
     stamp = int(time.time())
     _seed_channel(upstream)
     account = _register_via_kernel(
-        stack["kernel"], stack["server_log"], f"red20-recv-{stamp}@example.com"
+        stack["kernel"], stack["mail_inbox"],f"red20-recv-{stamp}@example.com"
     )
     account_id = account["account_id"]
     _seed_lot("r20recv00001", account_id, "50")
@@ -1038,7 +1011,7 @@ def test_attachment_send_explicit_ref_block_cleanup_keeps_source(
     stamp = int(time.time())
     _seed_channel(upstream)
     account = _register_via_kernel(
-        stack["kernel"], stack["server_log"], f"red20-att-{stamp}@example.com"
+        stack["kernel"], stack["mail_inbox"],f"red20-att-{stamp}@example.com"
     )
     account_id = account["account_id"]
     _seed_lot("r20att000001", account_id, "50")
@@ -1117,7 +1090,7 @@ def test_round_summary_and_ledger_tail_consistency(
     stamp = int(time.time())
     _seed_channel(upstream)
     account = _register_via_kernel(
-        stack["kernel"], stack["server_log"], f"red20-rdread-{stamp}@example.com"
+        stack["kernel"], stack["mail_inbox"],f"red20-rdread-{stamp}@example.com"
     )
     account_id = account["account_id"]
     bearer = f"Bearer {account['access_token']}"
@@ -1187,7 +1160,7 @@ def test_official_history_keeps_raw_tool_state_after_round(
     stamp = int(time.time())
     _seed_channel(upstream)
     account = _register_via_kernel(
-        stack["kernel"], stack["server_log"], f"red20-sec-{stamp}@example.com"
+        stack["kernel"], stack["mail_inbox"],f"red20-sec-{stamp}@example.com"
     )
     account_id = account["account_id"]
     _seed_lot("r20sec000001", account_id, "50")
@@ -1258,7 +1231,7 @@ def test_edit_and_resend_truncates_and_bills_new_round(
     stamp = int(time.time())
     _seed_channel(upstream)
     account = _register_via_kernel(
-        stack["kernel"], stack["server_log"], f"red20-edit-{stamp}@example.com"
+        stack["kernel"], stack["mail_inbox"],f"red20-edit-{stamp}@example.com"
     )
     account_id = account["account_id"]
     _seed_lot("r20edt000001", account_id, "50")
@@ -1354,7 +1327,7 @@ def test_delete_session_permanent_cleanup_preserves_outbox_audit_disk(
     stamp = int(time.time())
     _seed_channel(upstream)
     account = _register_via_kernel(
-        stack["kernel"], stack["server_log"], f"red20-del-{stamp}@example.com"
+        stack["kernel"], stack["mail_inbox"],f"red20-del-{stamp}@example.com"
     )
     account_id = account["account_id"]
     _seed_lot("r20del000001", account_id, "50")

@@ -1,7 +1,10 @@
-"""PoC-5 渠道故障转移（§6.7）：候选渠道注入 5xx → 切换前守卫复检 → 等权候选快照切换成功。
+"""PoC-5 渠道内重试（§6.7）：渠道注入 5xx → 重试前守卫复检 → 同渠道重试。
 
-两轮：仿真轮（本地注入 5xx 的仿真上游→健康仿真上游，无密钥可执行）＋真实轮
-（仿真 5xx 主渠道→真实上游备渠道，密钥缺失的家 skip 未执行·待密钥）。"""
+两轮：仿真轮（本地仿真上游首试注入 500、次试成功，无密钥可执行）＋真实轮
+（真实上游经网关渠道内可用，密钥缺失的家 skip 未执行·待密钥）。
+判据：只在渠道内重试、每次实际尝试独立 retry_seq、失败尝试 is_billable=0 不计费、
+仅成功尝试正常计费；重试前复检轮次/余额/额度（AttemptRunner）。
+"""
 
 from __future__ import annotations
 
@@ -11,28 +14,37 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from tests.poc.conftest import official_model, provider_key, user_msg
+from tests.poc.conftest import _mysql_query, official_model, provider_key, user_msg
 
 
 class _Upstream:
-    def __init__(self, status: int = 200) -> None:
+    """脚本化 OpenAI 上游：前 fail_times 次 POST 回 500（Retry-After: 0），之后回 200。"""
+
+    def __init__(self, fail_times: int = 0) -> None:
         outer = self
-        self.status = status
+        self.fail_times = fail_times
         self.hits = 0
+        self._lock = threading.Lock()
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self) -> None:  # noqa: N802
                 length = int(self.headers.get("content-length", 0))
                 self.rfile.read(length)
-                outer.hits += 1
+                with outer._lock:
+                    outer.hits += 1
+                    fail = outer.hits <= outer.fail_times
                 body = (
-                    b'{"id":"c","choices":[{"index":0,"message":{"role":"assistant",'
-                    b'"content":"switched"},"finish_reason":"stop"}],'
+                    b'{"error":{"message":"injected","type":"server_error"}}'
+                    if fail
+                    else b'{"id":"c","choices":[{"index":0,"message":{"role":"assistant",'
+                    b'"content":"retried-ok"},"finish_reason":"stop"}],'
                     b'"usage":{"prompt_tokens":10,"completion_tokens":2}}'
                 )
-                self.send_response(outer.status)
+                self.send_response(500 if fail else 200)
                 self.send_header("content-type", "application/json")
                 self.send_header("content-length", str(len(body)))
+                if fail:
+                    self.send_header("Retry-After", "0")
                 self.end_headers()
                 self.wfile.write(body)
 
@@ -56,70 +68,57 @@ class _Upstream:
 
     def stop(self) -> None:
         self.server.shutdown()
+        self.server.server_close()
 
 
-@pytest.fixture()
-def upstreams():
-    broken = _Upstream(status=500)
-    healthy = _Upstream(status=200)
-    yield {"broken": broken, "healthy": healthy}
-    broken.stop()
-    healthy.stop()
-
-
-def test_poc5_仿真轮_注入5xx按候选快照切换且失败尝试不计费(session, upstreams) -> None:
-    model_id = f"poc5-sim-{session.account_id}"
-    session.seed_lot("100")
-    session.seed_price(model_id)
-    session.seed_channel(
-        "poc5-broken", upstreams["broken"].base_url, "sk-fake", model_id, "poc5-up"
-    )
-    session.seed_channel(
-        "poc5-healthy", upstreams["healthy"].base_url, "sk-fake", model_id, "poc5-up"
-    )
-    reply_id = session.unique_reply("reply-poc5-sim")
-    session.precheck(reply_id, model_id)
+def test_poc5_仿真轮_注入5xx渠道内重试且失败尝试不计费(session) -> None:
+    # 自定义渠道默认 RetryPolicy.DEFAULT_MAX_RETRIES=1：首试 500 后同渠道重试 1 次成功
+    flaky = _Upstream(fail_times=1)
     try:
-        request_id = session.unique_request("req-poc5-sim")
-        model = official_model(
-            "openai", model_id, session.gateway_token, reply_id, request_id, stream=False,
+        model_id = session.seed_channel(
+            "poc5-flaky", flaky.base_url, "sk-fake", "poc5-flaky-up"
         )
-        result = asyncio.run(model(messages=[user_msg("hi")]))
-        assert upstreams["healthy"].hits == 1
-        from tests.poc.conftest import _mysql_query
+        session.seed_lot("100")
+        session.seed_price(model_id)
+        reply_id = session.unique_reply("reply-poc5-sim")
+        session.precheck(reply_id, model_id)
+        try:
+            request_id = session.unique_request("req-poc5-sim")
+            model = official_model(
+                "openai", model_id, session.gateway_token, reply_id, request_id, stream=False,
+            )
+            result = asyncio.run(model(messages=[user_msg("hi")]))
+            assert result is not None
+            assert flaky.hits == 2, f"期望首试+1 次渠道内重试共 2 次上游命中，实际 {flaky.hits}"
 
-        rows = _mysql_query(
-            "SELECT retry_seq, status, is_billable FROM business_gateway_call_record"
-            f" WHERE request_id = '{request_id}' ORDER BY retry_seq"
-        ).splitlines()
-        if upstreams["broken"].hits:
-            assert upstreams["broken"].hits == 1
-            assert len(rows) == 2
-            assert rows[0].split("\t")[1] == "failed"
-            assert rows[0].split("\t")[2] == "0"
-        else:
-            assert len(rows) == 1
-            assert rows[0].split("\t")[1] == "success"
-        assert result is not None
+            rows = _mysql_query(
+                "SELECT retry_seq, status, is_billable FROM business_gateway_call_record"
+                f" WHERE request_id = '{request_id}' ORDER BY retry_seq"
+            ).splitlines()
+            assert len(rows) == 2, rows
+            seqs = [int(r.split("\t")[0]) for r in rows]
+            assert seqs[0] < seqs[1], rows
+            first = rows[0].split("\t")
+            second = rows[1].split("\t")
+            assert first[1] == "failed" and first[2] == "0", rows
+            assert second[1] == "ended" and second[2] == "1", rows
+        finally:
+            session.close_round_safe(reply_id)
     finally:
-        session.close_round_safe(reply_id)
+        flaky.stop()
 
 
 @pytest.mark.parametrize(
     "provider", ["dashscope", "deepseek", "zhipu", "moonshot", "minimax", "openai"]
 )
-def test_poc5_真实轮_真实上游在等权候选中可用(provider: str, session, upstreams) -> None:
+def test_poc5_真实轮_真实上游经网关可用(provider: str, session) -> None:
     key = provider_key(provider)
-    model_id = f"poc5-{provider}-{session.account_id}"
     base_url = _base_url(provider)
+    model_id = session.seed_channel(
+        f"poc5-real-{provider}", base_url, key, _upstream(provider)
+    )
     session.seed_lot("100")
     session.seed_price(model_id)
-    session.seed_channel(
-        "poc5-broken-real", upstreams["broken"].base_url, "sk-fake", model_id, _upstream(provider)
-    )
-    session.seed_channel(
-        f"poc5-real-{provider}", base_url, key, model_id, _upstream(provider)
-    )
     reply_id = session.unique_reply(f"reply-poc5-{provider}")
     request_id = session.unique_request(f"req-poc5-{provider}")
     session.precheck(reply_id, model_id)
@@ -128,7 +127,7 @@ def test_poc5_真实轮_真实上游在等权候选中可用(provider: str, sess
             provider, model_id, session.gateway_token, reply_id, request_id, stream=True,
         )
         chunks = asyncio.run(_collect(model))
-        assert chunks, "切换真实上游后未收到事件"
+        assert chunks, "真实上游经网关未返回事件"
         assert session.call_record(request_id) is not None
     finally:
         session.close_round_safe(reply_id)

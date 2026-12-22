@@ -15,7 +15,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from tests.poc.conftest import ANTHROPIC_GATEWAY_BASE, user_msg
 
-MODEL_ID = "poc-ant-a"
 UPSTREAM_MODEL = "poc-ant-a-up"
 
 
@@ -92,18 +91,17 @@ class _AnthropicUpstream:
 def test_poc_anthropic_官方类经网关思考透传并归并用量结算(session) -> None:
     upstream = _AnthropicUpstream()
     try:
-        session.seed_lot("100")
-        session.seed_price(MODEL_ID)
-        session.seed_channel(
+        model_id = session.seed_channel(
             "poc-ant-primary",
             upstream.base_url,
             "sk-ant-fake",
-            MODEL_ID,
             UPSTREAM_MODEL,
             protocol="anthropic",
         )
+        session.seed_lot("100")
+        session.seed_price(model_id)
         reply_id = session.unique_reply("reply-poc-ant")
-        session.precheck(reply_id, MODEL_ID)
+        session.precheck(reply_id, model_id)
         try:
             request_id = session.unique_request("req-poc-ant")
             from agentscope.credential import MiniMaxCredential
@@ -113,7 +111,7 @@ def test_poc_anthropic_官方类经网关思考透传并归并用量结算(sessi
                 credential=MiniMaxCredential(
                     api_key=session.gateway_token, base_url=ANTHROPIC_GATEWAY_BASE
                 ),
-                model=MODEL_ID,
+                model=model_id,
                 parameters=MiniMaxChatModel.Parameters(thinking_enable=True),
                 stream=True,
                 client_kwargs={

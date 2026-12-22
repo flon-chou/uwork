@@ -13,6 +13,14 @@ import socket
 import pytest
 
 from tests.support.cloud_stack import REPO, _mysql_params
+from tests.support.mail_inbox import SmtpInbox
+
+
+@pytest.fixture(scope="session")
+def mail_inbox():
+    inbox = SmtpInbox()
+    yield inbox
+    inbox.close()
 
 
 def _mysql_reachable(host: str, port: int, timeout: float = 2.0) -> bool:

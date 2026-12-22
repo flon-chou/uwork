@@ -8,17 +8,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import time
-from pathlib import Path
 
 import httpx
 import pytest
 
 from tests.support.cloud_stack import (
-    database_exists,
     ensure_database,
     mysql_exec,
     mysql_query,
@@ -26,6 +25,8 @@ from tests.support.cloud_stack import (
     start_server,
     stop_server,
 )
+from tests.support.mail_inbox import SmtpInbox, configure_smtp_mail
+from tests.support.model_seed import seed_gateway_model
 
 SERVER_PORT = 18090
 GATEWAY_BASE = f"http://127.0.0.1:{SERVER_PORT}/api/v1/model-gateway/v1"
@@ -109,10 +110,21 @@ def stack(tmp_path_factory):
     root = tmp_path_factory.mktemp("poc-gateway")
     server_log = root / "server.log"
     database = _poc_database()
-    if not database_exists(database):
-        # 首建窗口库：建库＋整脚本建 schema；已存在则全窗保留不重置（T01）
-        ensure_database(database)
-        run_schema(database, model_level_reset_authorized=False)
+    ensure_database(database)
+    table_count = mysql_query(
+        database,
+        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()",
+    )
+    # 仅 0 张表的全新空窗口库首建放行 V5 空库结构落地；已建表窗口库全窗保留、破坏性守卫全 false
+    fresh_empty = int(table_count or 0) == 0
+    if fresh_empty:
+        # 前次 0 表首建若在 V5 内中止，会遗留守卫存储过程致 Flyway 判非空库拒迁；先清该过程再迁
+        mysql_exec(database, "DROP PROCEDURE IF EXISTS uwork_require_commercial_reset")
+    run_schema(
+        database,
+        commercial_reset_authorized=fresh_empty,
+        model_level_reset_authorized=False,
+    )
     server = start_server(
         database,
         SERVER_PORT,
@@ -120,63 +132,32 @@ def stack(tmp_path_factory):
         # T08 closing 终结由恢复扫描驱动；默认 60s 在短命 server 内不触发，调快至 1s
         extra_args=["--uwork.recovery.interval-ms=1000"],
     )
-    yield {"server_log": server_log, "root": root, "database": database}
-    stop_server(server)
-
-
-def mail_code(server_log: Path) -> str:
-    for _ in range(30):
-        text = server_log.read_text(encoding="utf-8", errors="ignore")
-        matches = re.findall(r"您的验证码是 (\d{6})", text)
-        if matches:
-            return matches[-1]
-        time.sleep(1)
-    raise AssertionError("server 日志未出现验证码")
-
-
-_OPERATOR_TOKEN: str | None = None
-_OPERATOR_EMAIL = "poc-operator@example.com"
-
-
-def operator_bearer(server_log: Path) -> str:
-    """operator 会话（阶段 3 鉴权收口后 admin 面必需；幂等：在册则直登）。"""
-    global _OPERATOR_TOKEN
-    if _OPERATOR_TOKEN:
-        return _OPERATOR_TOKEN
-    with httpx.Client(base_url=SERVER_BASE, trust_env=False, timeout=30) as http:
-        http.post("/api/v1/auth/register/email/request-code", json={"email": _OPERATOR_EMAIL})
-        code = mail_code(server_log)
-        login = http.post(
-            "/api/v1/auth/register/email",
-            json={"email": _OPERATOR_EMAIL, "code": code, "password": "poc-pass-phrase"},
-        )
-        if login.status_code == 409:
-            login = http.post(
-                "/api/v1/auth/login/email",
-                json={"email": _OPERATOR_EMAIL, "password": "poc-pass-phrase"},
-            )
-        login.raise_for_status()
-        mysql_exec(
-            _poc_database(),
-            "UPDATE business_account SET platform_role = 'operator' WHERE primary_email = %s",
-            (_OPERATOR_EMAIL,),
-        )
-        _OPERATOR_TOKEN = login.json()["access_token"]
-    return _OPERATOR_TOKEN
+    inbox = SmtpInbox()
+    try:
+        configure_smtp_mail(SERVER_BASE, inbox)
+        yield {
+            "server_log": server_log,
+            "root": root,
+            "database": database,
+            "mail_inbox": inbox,
+        }
+    finally:
+        inbox.close()
+        stop_server(server)
 
 
 class GatewaySession:
     """一个账号的网关链路封装：设备→令牌→批次→渠道→预检→官方模型类构造。"""
 
-    def __init__(self, server_log: Path, email: str) -> None:
-        import hashlib
+    def __init__(self, inbox: SmtpInbox, email: str) -> None:
         import secrets
 
-        self.server_log = server_log
+        self.inbox = inbox
         self.http = httpx.Client(base_url=SERVER_BASE, trust_env=False, timeout=30)
-        # 注册＋登录（直调真实接口，ADR-022）
-        self.http.post("/api/v1/auth/register/email/request-code", json={"email": email})
-        code = mail_code(server_log)
+        # 注册＋登录（直调真实接口，ADR-022）；验证码经真实 SMTP 投递到本地测试收件箱
+        sent = self.http.post("/api/v1/auth/register/email/request-code", json={"email": email})
+        assert sent.status_code == 200, sent.text
+        code = inbox.mail_code(email)
         login = self.http.post(
             "/api/v1/auth/register/email",
             json={"email": email, "code": code, "password": "poc-pass-phrase"},
@@ -231,29 +212,34 @@ class GatewaySession:
         )
 
     def seed_price(self, model_id: str, rate_version: int = 1) -> None:
-        # 新三层价格（V23）：原价版本＋平台价版本（系数 1、兑换比例 1000 显式测试输入，
-        # 平台价＝原价 × 系数 × 兑换比例（积分/百万 token）；旧表已由 V24 退役）
-        cost_id = f"cpp{abs(hash(model_id + 'poc')) % 10**8:08d}"
+        # 新三层价格（V23/V28）：原价版本＋平台价版本（系数 1、兑换比例 1000 显式测试输入，
+        # 平台价＝原价 × 系数 × 兑换比例（积分/百万 token））；ID 按 model_id 确定性派生，跨运行幂等
+        digest = hashlib.sha256(model_id.encode()).hexdigest()
+        cost_id = f"cpp{digest[:9]}"
+        price_id = f"prc{digest[9:18]}"
         mysql_exec(
             _poc_database(),
             "INSERT INTO business_provider_price_version (id, model_id, rate_version, currency,"
             " price_unit, input_uncached_state, input_uncached_price, cache_read_state,"
             " cache_read_price, cache_write_state, cache_write_price, output_state, output_price)"
-            f" VALUES ('{cost_id}', '{model_id}', {rate_version}, 'CNY', '每百万tokens',"
+            " VALUES (%s, %s, %s, 'CNY', '每百万tokens',"
             " 'priced', 0.01, 'priced', 0, 'priced', 0, 'priced', 0.01)"
             " ON DUPLICATE KEY UPDATE input_uncached_price = VALUES(input_uncached_price),"
             " output_price = VALUES(output_price)",
+            (cost_id, model_id, rate_version),
         )
-        price_id = f"prc{abs(hash(model_id)) % 10**8:08d}"
         mysql_exec(
             _poc_database(),
             "INSERT INTO business_model_price_version (id, model_id, rate_version, coefficient,"
             " exchange_ratio, input_uncached_credits_per_mtok, cache_read_credits_per_mtok,"
             " cache_write_credits_per_mtok, output_credits_per_mtok, min_charge_credits,"
             " effective_from)"
-            f" VALUES ('{price_id}', '{model_id}', {rate_version}, 1, 1000,"
-            " 10, 0, 0, 10, 0, '2026-01-01 00:00:00')"
-            " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)",
+            " VALUES (%s, %s, %s, 1, 1000, 10, 0, 0, 10, 0, '2026-01-01 00:00:00')"
+            " ON DUPLICATE KEY UPDATE"
+            " input_uncached_credits_per_mtok = VALUES(input_uncached_credits_per_mtok),"
+            " output_credits_per_mtok = VALUES(output_credits_per_mtok),"
+            " effective_from = VALUES(effective_from)",
+            (price_id, model_id, rate_version),
         )
 
     def seed_channel(
@@ -261,31 +247,22 @@ class GatewaySession:
         name: str,
         base_url: str,
         api_key: str,
-        model_id: str,
         upstream_model_id: str,
         protocol: str = "openai",
     ) -> str:
-        headers = {"Authorization": f"Bearer {operator_bearer(self.server_log)}"}
-        created = self.http.post(
-            "/api/v1/admin/channels",
-            headers=headers,
-            json={
-                "name": name,
-                "provider": "poc",
-                "custom_base_url": base_url,
-                "custom_protocol": protocol,
-                "api_key": api_key,
-            },
+        """幂等上架渠道模型并返回服务端生成的平台 model_id（{provider}/{upstream_model_id}）。"""
+        provider = re.sub(r"[^a-z0-9_-]", "-", name.lower()).strip("-")[:32]
+        _, model_id = seed_gateway_model(
+            SERVER_BASE,
+            channel_name=name,
+            provider=provider,
+            custom_base_url=base_url,
+            upstream_model_id=upstream_model_id,
+            custom_protocol=protocol,
+            api_key=api_key,
+            is_available=True,
         )
-        created.raise_for_status()
-        channel_id = created.json()["id"]
-        added = self.http.post(
-            f"/api/v1/admin/channels/{channel_id}/models",
-            headers=headers,
-            json={"models": [{"model_id": model_id, "upstream_model_id": upstream_model_id}]},
-        )
-        added.raise_for_status()
-        return channel_id
+        return model_id
 
     def unique_request(self, prefix: str) -> str:
         """跨运行唯一 request id（同上：窗口库持久，账号限定）。"""
@@ -299,7 +276,12 @@ class GatewaySession:
         resp = self.http.post(
             "/api/v1/billing/rounds",
             headers=self.auth(),
-            json={"reply_id": reply_id, "space_id": space_id, "model_id": model_id},
+            json={
+                "reply_id": reply_id,
+                "session_id": f"sess-{reply_id}"[:64],
+                "space_id": space_id,
+                "model_id": model_id,
+            },
         )
         assert resp.status_code == 200, f"预检失败 {resp.status_code}：{resp.text}"
 
@@ -355,7 +337,7 @@ class GatewaySession:
 
 @pytest.fixture(scope="session")
 def session(stack):
-    return GatewaySession(stack["server_log"], f"poc-user-{int(time.time())}@example.com")
+    return GatewaySession(stack["mail_inbox"], f"poc-user-{int(time.time())}@example.com")
 
 
 def official_model(

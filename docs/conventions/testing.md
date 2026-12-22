@@ -19,6 +19,7 @@
 
 - 测试按域归位：`tests/<域>/` 与 `uwork_kernel/<域>/` 同名同源，跨域复用的夹具与路径锚点放 `tests/support/`。
 - 跨端 E2E（`tests/e2e/`，需 MySQL＋Maven＋JDK）与 PoC（`tests/poc/`）默认不收集，经 `make e2e-python` / `make poc-gateway` 显式运行；`tests/e2e/conftest.py` 对前置栈做 2 秒快速失败。
+- E2E/PoC 的验证码与重置令牌经本地 SMTP 收件箱（`tests/support/mail_inbox.py`）＋官方 `PUT /api/v1/admin/email-config` 真实投递获取，不从日志抓正文；非空 `default_level` 前置先经渠道 PATCH `thinking_levels` 维护支持档位；PoC 真实上游用例缺密钥按「未执行·待密钥」skip，不以全密钥缺失阻断（2026-11-22 裁定一），本地仿真判据须全过；PoC 窗口库 `uwork_poc_*` 仅 0 表空库首建放行 V5 结构落地，已建表窗口库全窗保留、破坏性守卫保持未授权。
 - 每个源模块须被同域测试直接导入；确经装配/上层模块间接覆盖的，在 `tests/coverage_map.py` 登记覆盖测试与机制（GUARDRAIL-22）。
 
 ## 纪律

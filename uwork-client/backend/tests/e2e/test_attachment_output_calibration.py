@@ -16,34 +16,40 @@ send 文本载荷模拟 read_attachment 单次输出体积；载荷自声明长�
 
 装配沿 test_e2e_l1b 形制自建独立会话级 stack（真云端 server 18083＋subprocess
 真内核 18997，隔离库 uwork_e2e_calib）与 test_official_execution_probe 仿真上游
-形态，渠道经管理端指向校准上游；模型经 ``UWORK_CALIBRATION_MODEL_ID`` 选择，
-缺省为校准专用卡模型 ``uwork-calib-large``（R-17：内核官方卡 context_size
-2,000,000 压制压缩触发阈值至约 6.4 MiB 载荷，生产目录不收录该名、生产路径
-压缩行为不受影响；env 覆盖保留）。独立端口/库是硬要求：
+形态，渠道经管理端指向校准上游；上游模型经 ``UWORK_CALIBRATION_MODEL_ID`` 选择
+（缺省 ``uwork-calib-large``），平台模型 ID 由服务端生成为 ``deepseek/<upstream>``；
+校准卡由本测试夹具在 ``GatewayChatModel.list_models`` 内注入 ``name=model_id``、
+``context_size=2,000,000``（R-17：官方 ``get_model`` 按 ``card.name == config.model``
+覆盖 ``context_size``，把压缩触发阈值压至约 6.4 MiB 载荷；仅测试期注入、fixture
+结束自动还原，生产包不常驻测试卡）。独立端口/库是硬要求：
 跨模块导入 session 级 fixture 会各自实例化，与 l1b 同场会在其栈仍存活
 时二次 reset 同库并抢占 18081/18998。缺模型目录/凭证/栈起不起来＝装配或断言
 直接失败，不 skip、不用 Recording/Stub。
 
 实测记录（2026-11-30，本机全真栈：Spring server 18083＋真内核 18997＋uvicorn
-仿真上游；模型 uwork-calib-large 经 deepseek/openai 渠道）：
+仿真上游；校准模型经 deepseek/openai 渠道）：
 - 五档（64 KiB/256 KiB/1 MiB/2 MiB/4 MiB）全部经真实官方轮（POST /v1/chat/send
   单次幂等→官方 agent→云端模型网关→仿真上游）完整到达并回执 CALIB-OK；
-  measured = 4194304 字节（梯顶，≥ 4 MiB）。机制说明：校准专用卡
-  ``uwork-calib-large``（R-17）把该模型的压缩触发阈值压至约 6.4 MiB 载荷，
-  生产在用模型的压缩行为不受影响。
+  measured = 4194304 字节（梯顶，≥ 4 MiB）。机制说明：校准卡（R-17）把该模型的
+  压缩触发阈值压至约 6.4 MiB 载荷，生产在用模型的压缩行为不受影响。
 - 结论：链路侧对 1 MiB 有 ≥ 4 倍余量，ATTACHMENT_OUTPUT_LIMIT_BYTES 维持
   1024 * 1024。
 """
 
+import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import os
 import signal
+import sqlite3
 import subprocess
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Protocol
 
 import httpx
@@ -56,12 +62,16 @@ from tests.e2e.test_e2e_l1b import _register_via_kernel
 from tests.support import official_probe as probe
 from tests.support.cloud_stack import (
     mysql_exec,
+    mysql_query,
     ops_login,
     reset_database,
     start_server,
     stop_server,
 )
+from tests.support.mail_inbox import SmtpInbox, configure_smtp_mail
+from tests.support.model_seed import PLATFORM_THINKING_LEVELS, seed_gateway_model
 from tests.support.paths import BACKEND
+from tests.support.session_setup import create_bound_session
 from uwork_kernel.attachment.tool import ATTACHMENT_OUTPUT_LIMIT_BYTES
 from uwork_kernel.model.gateway import GATEWAY_CREDENTIAL_TYPE
 from uwork_kernel.platform.runtime_auth import GATEWAY_TOKEN_PLACEHOLDER
@@ -111,6 +121,9 @@ class _GatewayCalibrationModel:
     client: httpx.Client
     agent_id: str
     credential_id: str
+    account_id: str
+    data_root: Path
+    flush_settle: Callable[[], Awaitable[None]]
     log: list[_ProbeOutcome] = field(default_factory=list)
 
     async def measure_max_safe_tool_output_bytes(self) -> int:
@@ -124,25 +137,16 @@ class _GatewayCalibrationModel:
         return best
 
     def _new_session(self) -> str:
-        """每档新建官方会话（同模型装配），避免档间上下文累积。"""
-        session = self.client.post(
-            "/sessions/",
-            json={
-                "agent_id": self.agent_id,
-                "name": f"附件输出校准档-{len(self.log) + 1}",
-                "chat_model_config": {
-                    "type": GATEWAY_CREDENTIAL_TYPE,
-                    "credential_id": self.credential_id,
-                    "model": self.model_id,
-                    "parameters": {},
-                },
-            },
+        """每档新建已绑默认空间的官方会话（同模型装配），避免档间上下文累积。"""
+        view = create_bound_session(
+            self.client,
+            account_id=self.account_id,
+            agent_id=self.agent_id,
+            model_id=self.model_id,
+            credential_id=self.credential_id,
+            credential_type=GATEWAY_CREDENTIAL_TYPE,
         )
-        assert session.status_code == 201, session.text
-        session_id = session.json()["session_id"]
-        bound = self.client.post(f"/v1/sessions/{session_id}/bind", json={})
-        assert bound.status_code == 200, bound.text
-        return session_id
+        return str(view["session_id"])
 
     async def _probe_once(self, size: int) -> _ProbeOutcome:
         """单档：发送恰为 size 字节的新官方轮，按回执原文完整性判定该档可用性。"""
@@ -173,9 +177,42 @@ class _GatewayCalibrationModel:
                 if message is not None:
                     reply_id = reply_after({"messages": messages}, message)
                     if reply_id is not None:
-                        return self._judge(size, receipt, messages, reply_id)
-            time.sleep(2)
+                        closed, detail = await self._wait_round_closed(session_id, reply_id)
+                        if not closed:
+                            return _ProbeOutcome(size, False, detail)
+                        latest = self.client.get(
+                            f"/v1/chat/{session_id}/history", params={"limit": 200}
+                        )
+                        assert latest.status_code == 200, latest.text
+                        return self._judge(size, receipt, latest.json()["messages"], reply_id)
+            await asyncio.sleep(1)
         return _ProbeOutcome(size, False, f"轮 {client_message_id} 超时未在官方历史出现回复")
+
+    async def _wait_round_closed(self, session_id: str, reply_id: str) -> tuple[bool, str]:
+        """等本轮本地收口且 close 投递到云端释放 running 执行名额后再开下一档，防名额串档。"""
+        db_path = self.data_root / "accounts" / self.account_id / "platform.db"
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            with sqlite3.connect(db_path) as conn:
+                row = conn.execute(
+                    "SELECT run_state, admission_status, rejection_code"
+                    " FROM business_pending_reply WHERE reply_id=?",
+                    (reply_id,),
+                ).fetchone()
+            if row is not None and row[1] == "rejected":
+                return False, f"轮预检被拒：{row[2]}"
+            if row is not None and row[0] == "terminal":
+                await self.flush_settle()
+                exec_state = await asyncio.to_thread(
+                    mysql_query,
+                    SERVER_DB,
+                    "SELECT execution_state FROM business_settle_batch WHERE reply_id=%s",
+                    (reply_id,),
+                )
+                if exec_state is not None and exec_state != "running":
+                    return True, ""
+            await asyncio.sleep(0.5)
+        return False, f"轮 {reply_id} 60s 内未释放云端执行名额"
 
     def _judge(
         self, size: int, receipt: str, messages: list[dict[str, Any]], reply_id: str
@@ -303,7 +340,7 @@ def _build_calibration_upstream() -> FastAPI:
 
 
 @pytest.fixture(scope="session")
-def stack(tmp_path_factory: pytest.TempPathFactory) -> Any:
+def stack(tmp_path_factory: pytest.TempPathFactory, mail_inbox: SmtpInbox) -> Any:
     """校准独立真起栈（形制沿 test_e2e_l1b.stack；独立库/端口）。
 
     不跨模块导入 l1b 的 stack：跨模块导入 session 级 fixture 会按导入模块各自
@@ -313,6 +350,7 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Any:
     server_log = root / "server.log"
     reset_database(SERVER_DB)
     server = start_server(SERVER_DB, SERVER_PORT, server_log)
+    configure_smtp_mail(SERVER_BASE, mail_inbox)
 
     data_root = root / "data-root"
     data_root.mkdir()
@@ -344,6 +382,7 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Any:
         "server_log": server_log,
         "data_root": data_root,
         "kernel": f"http://127.0.0.1:{KERNEL_PORT}",
+        "mail_inbox": mail_inbox,
     }
 
     kernel.send_signal(signal.SIGTERM)
@@ -388,58 +427,57 @@ def calibration_model(
     """沿 test_e2e_l1b 装配序搭全真链路（栈为本文件独立实例），返回校准探针。
 
     渠道指向上游→模型目录/默认可用/定价→体验套餐→经内核代理注册→设备与网关
-    令牌→进程内账号运行时武装→credential/agent/session/bind→开轮；探针模型以
-    开轮 reply_id 种入归属（billing_gate 生产同款语义），网关令牌走占位符→
-    runtime_auth 解析（产品同款装配路径），调用经云端网关准入计量到上游。
+    令牌→进程内账号运行时武装→credential/agent/会话与默认空间绑定→发送开轮；
+    网关令牌走占位符经 runtime_auth 解析（产品同款装配路径），调用经云端网关准入计量。
     """
     upstream_model_id = (
         os.environ.get("UWORK_CALIBRATION_MODEL_ID") or "uwork-calib-large"
     ) + "-upstream"
     # 平台模型 ID 由服务端按「渠道供应商标识/上游模型 ID」生成（ADR-028）
     model_id = f"deepseek/{upstream_model_id}"
-    server_log = stack["server_log"]
+    from agentscope.model import ModelCard
+
+    from uwork_kernel.model.gateway import GatewayChatModel
+
+    original_list_models = GatewayChatModel.list_models
+
+    def list_models_with_calib(cls: type, custom_yaml_dir: str | None = None) -> list[ModelCard]:
+        cards = list(original_list_models(custom_yaml_dir))
+        cards.append(
+            ModelCard(
+                name=model_id,
+                label="校准大窗口测试卡",
+                status="active",
+                context_size=2_000_000,
+                output_size=32_768,
+                input_types=["text/plain"],
+                output_types=["text/plain"],
+                parameter_schema={},
+                parameters_overrides={},
+            )
+        )
+        return cards
+
+    monkeypatch.setattr(GatewayChatModel, "list_models", classmethod(list_models_with_calib))
+    inbox: SmtpInbox = stack["mail_inbox"]
     data_root = stack["data_root"]
     kernel_base = stack["kernel"]
     stamp = int(time.time())
 
     operator_bearer = ops_login(SERVER_BASE)
     upstream_base = f"http://127.0.0.1:{probe._get_port(upstream)}"
-    channel = httpx.post(
-        f"{SERVER_BASE}/api/v1/admin/channels",
-        headers={"Authorization": operator_bearer},
-        json={
-            "name": f"calib-primary-{stamp}",
-            "provider": "deepseek",
-            "custom_base_url": f"{upstream_base}/v1",
-            "custom_protocol": "openai",
-            "api_key": "sk-calib",
-        },
-        trust_env=False,
-        timeout=30,
+    _, seeded_model_id = seed_gateway_model(
+        SERVER_BASE,
+        channel_name=f"calib-primary-{stamp}",
+        provider="deepseek",
+        custom_base_url=f"{upstream_base}/v1",
+        upstream_model_id=upstream_model_id,
+        api_key="sk-calib",
+        is_available=True,
+        default_level="medium",
+        thinking_levels=PLATFORM_THINKING_LEVELS,
     )
-    assert channel.status_code == 200, channel.text
-    channel_id = channel.json()["id"]
-    added = httpx.post(
-        f"{SERVER_BASE}/api/v1/admin/channels/{channel_id}/models",
-        headers={"Authorization": operator_bearer},
-        json={
-            "models": [
-                {"upstream_model_id": upstream_model_id}
-            ]
-        },
-        trust_env=False,
-        timeout=30,
-    )
-    assert added.status_code == 200, added.text
-    defaults = httpx.put(
-        f"{SERVER_BASE}/api/v1/admin/models/defaults",
-        params={"model_id": model_id},
-        headers={"Authorization": operator_bearer},
-        json={"is_available": True, "default_level": "medium"},
-        trust_env=False,
-        timeout=30,
-    )
-    assert defaults.status_code == 200, defaults.text
+    assert seeded_model_id == model_id
     mysql_exec(
         SERVER_DB,
         "INSERT INTO business_provider_price_version (id, model_id, rate_version, currency,"
@@ -466,7 +504,7 @@ def calibration_model(
     _publish_calibration_trial_plan(operator_bearer, stamp)
 
     # —— 注册即发放体验批次（经内核代理注册链，沿 l1b）——
-    user = _register_via_kernel(kernel_base, server_log, f"calib-user-{stamp}@example.com")
+    user = _register_via_kernel(kernel_base, inbox, f"calib-user-{stamp}@example.com")
     account_id = user["account_id"]
     user_bearer = f"Bearer {user['access_token']}"
     public_key = os.urandom(32)
@@ -502,7 +540,24 @@ def calibration_model(
         server_url=SERVER_BASE,
         account_id=account_id,
     )
+    kernel_loops: list[asyncio.AbstractEventLoop] = []
+    original_lifespan = app.router.lifespan_context
+
+    @contextlib.asynccontextmanager
+    async def _lifespan_with_loop(app_arg: Any) -> Any:
+        kernel_loops.append(asyncio.get_running_loop())
+        async with original_lifespan(app_arg) as state:
+            yield state
+
+    app.router.lifespan_context = _lifespan_with_loop
     server = probe._start_server(app)
+
+    async def flush_settle() -> None:
+        fut = asyncio.run_coroutine_threadsafe(
+            app.state.settle_worker.run_once(), kernel_loops[0]
+        )
+        await asyncio.wrap_future(fut)
+
     base = f"http://127.0.0.1:{probe._get_port(server)}"
     ticket = auth_headers(account_id)
     try:
@@ -537,24 +592,7 @@ def calibration_model(
                 },
             )
             assert credential.status_code == 201, credential.text
-            session = c.post(
-                "/sessions/",
-                json={
-                    "agent_id": agent.json()["agent_id"],
-                    "name": "附件输出校准会话",
-                    "chat_model_config": {
-                        "type": GATEWAY_CREDENTIAL_TYPE,
-                        "credential_id": credential.json()["credential_id"],
-                        "model": model_id,
-                        "parameters": {},
-                    },
-                },
-            )
-            assert session.status_code == 201, session.text
-            session_id = session.json()["session_id"]
-            bound = c.post(f"/v1/sessions/{session_id}/bind", json={})
-            assert bound.status_code == 200, bound.text
-            # 探针＝产品同款发送链：每档经 POST /v1/chat/send 走真实官方轮
+            # 探针＝产品同款发送链：每档新建已绑会话并经 POST /v1/chat/send 走真实官方轮
             # （REPLY_START 后计费中间件轮内预检；网关令牌占位符经 runtime_auth
             # 解析，与产品装配同路径），轮询官方历史核对回执。
             calibration = _GatewayCalibrationModel(
@@ -562,6 +600,9 @@ def calibration_model(
                 client=c,
                 agent_id=agent.json()["agent_id"],
                 credential_id=credential.json()["credential_id"],
+                account_id=account_id,
+                data_root=data_root,
+                flush_settle=flush_settle,
             )
             yield calibration
     finally:

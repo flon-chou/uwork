@@ -16,6 +16,7 @@ import httpx
 import pytest
 
 from tests.support.cloud_stack import reset_database, start_server, stop_server
+from tests.support.mail_inbox import SmtpInbox, configure_smtp_mail
 from tests.support.paths import REPO
 
 KERNEL_SECRET = b"l1-e2e-kernel-secret-0123456789ab"
@@ -37,11 +38,12 @@ def wait_http(url: str, timeout_s: int, headers: dict | None = None) -> None:
 
 
 @pytest.fixture(scope="session")
-def stack(tmp_path_factory):
+def stack(tmp_path_factory, mail_inbox: SmtpInbox):
     root = tmp_path_factory.mktemp("l1-e2e")
     server_log = root / "server.log"
     reset_database(SERVER_DB)
     server = start_server(SERVER_DB, SERVER_PORT, server_log)
+    configure_smtp_mail(f"http://127.0.0.1:{SERVER_PORT}", mail_inbox)
 
     data_root = root / "data-root"
     data_root.mkdir()
@@ -71,6 +73,7 @@ def stack(tmp_path_factory):
         "server_log": server_log,
         "data_root": data_root,
         "kernel": f"http://127.0.0.1:{KERNEL_PORT}",
+        "mail_inbox": mail_inbox,
     }
 
     kernel.send_signal(signal.SIGTERM)
@@ -87,32 +90,8 @@ def auth_headers(account_id: str) -> dict:
     return {"x-uwork-kernel-ticket": f"{subject}.{expiry}.{signature}"}
 
 
-def mail_code(server_log: Path) -> str:
-    import re
-
-    for _ in range(20):
-        text = server_log.read_text(encoding="utf-8", errors="ignore")
-        matches = re.findall(r"您的验证码是 (\d{6})", text)
-        if matches:
-            return matches[-1]
-        time.sleep(1)
-    raise AssertionError("server 日志未出现验证码")
-
-
-def reset_token(server_log: Path) -> str:
-    import re
-
-    for _ in range(20):
-        text = server_log.read_text(encoding="utf-8", errors="ignore")
-        matches = re.findall(r"重置密码（30 分钟内有效）：\s*\n?([A-Za-z0-9_-]{30,})", text)
-        if matches:
-            return matches[-1]
-        time.sleep(1)
-    raise AssertionError("server 日志未出现重置令牌")
-
-
 def test_l1_first_half_via_kernel_proxy(stack, pytestconfig):
-    server_log = stack["server_log"]
+    inbox: SmtpInbox = stack["mail_inbox"]
     data_root = stack["data_root"]
     base = stack["kernel"]
     email = f"l1-kernel-{int(time.time())}@example.com"
@@ -127,7 +106,7 @@ def test_l1_first_half_via_kernel_proxy(stack, pytestconfig):
     with httpx.Client(base_url=base, trust_env=False) as c:
         sent = c.post("/v1/auth/register/email/request-code", json={"email": email})
         assert sent.status_code == 200, sent.text
-        code = mail_code(server_log)
+        code = inbox.mail_code(email)
 
         # 2. 注册
         registered = c.post(
@@ -164,7 +143,7 @@ def test_l1_first_half_via_kernel_proxy(stack, pytestconfig):
         # 5. 找回并确认
         reset = c.post("/v1/auth/password/reset", json={"email": email})
         assert reset.status_code == 202
-        token = reset_token(server_log)
+        token = inbox.reset_token(email)
         confirmed = c.post(
             "/v1/auth/password/reset/confirm",
             json={"token": token, "new_password": new_password},

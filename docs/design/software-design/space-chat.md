@@ -152,7 +152,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 **创建会话**：新会话点击只进入草稿态，不调用官方 `POST /sessions/`；首条消息发送时由 `ensureSession({draftId, spaceId?, modelId})` 创建。**空间解析、执行根解析、默认空间创建与设备身份校验全部前置到官方会话创建之前**（构造参数化时序），任一失败都发生在官方会话尚不存在时，结构上不产生孤儿会话；官方 `POST /sessions/` 体带 `chat_model_config {type, credential_id, model, parameters:{}}`、**不传 `name`**（保留官方自动命名，§8.17.5；官方名占位期间内核显示临时标题投影，2026-12-07 裁定 13），创建后再落 `business_space_session` 映射。同进程同 `draftId` 复用同一 Promise；维护 `draftId → {session_id, bind_status}`。唯一残留失败点是官方 `session_id` 回填本地映射，按确定性 `workspace_id` 向官方查回并幂等补齐，不产生用户可见的绑定失败错误码。
 
-**草稿五态**：`draft`（可编辑/选空间/选模型，无 session_id）→`creating`（禁重复发送，单飞创建）→`active`（路由切会话页，空间只读）；明确失败→`create_failed`（保留草稿并重试）；超时/响应丢失→`create_unknown`（不自动重放，提示刷新并披露可能空会话）。进程重启不重放未确认 `draftId`。官方 `POST /sessions/` 仍不把业务 space_id 传为官方 workspace_id，cwd 保持空；业务关联与 execution_root 由绑定端点落库。主进程发送错误码：`CHAT_SEND_FAILED`＝尚未尝试投递；`CHAT_RESULT_UNKNOWN`＝已尝试投递但响应丢失，界面禁止自动重发并提示刷新会话列表。
+**草稿五态**：`draft`（可编辑/选空间/选模型，无 session_id）→`creating`（禁重复发送，单飞创建）→`active`（路由切会话页，空间只读）；明确失败→`create_failed`（保留草稿并重试）；超时/响应丢失→`create_unknown`（不自动重放，提示刷新并披露可能空会话）。进程重启不重放未确认 `draftId`。业务 space_id 不作为官方 workspace_id（官方工作区实例取确定性 `uwdraft_` 实例标识），业务关联与 execution_root 由发送编排（`ChatSendService`/`complete_binding`）在会话创建链内经 `prepare_session_binding`/`bind_prepared` 落库，不设独立绑定端点。主进程发送错误码：`CHAT_SEND_FAILED`＝尚未尝试投递；`CHAT_RESULT_UNKNOWN`＝已尝试投递但响应丢失，界面禁止自动重发并提示刷新会话列表。
 
 ## 8.7 记忆：空间目录 + 单例注册表
 
@@ -236,7 +236,6 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | PATCH | `/v1/spaces/{id}` | 重命名/改图标与颜色（`icon`/`color`，2026-11-24 登记）/转普通（`convert_default`）/归档（归档可逆、各类空间同一入口；专属默认空间不可直接删除、随归属任务级联永久删除，§8.15） |
 | GET/POST/DELETE | `/v1/spaces/{id}/folders` | 绑定清单/绑定（L1 校验与判重，§8.2/§8.5；网络盘/可移动盘未确认→422 `SPACE_FOLDER_CONFIRM_REQUIRED`，2026-11-25 登记）/解绑（被执行根占用→返回占用会话清单并 409；主文件夹解绑先指定新主） |
 | POST | `/v1/spaces/{id}/folders/{fid}/primary` | 设主（每设备一主，并发唯一索引兜底） |
-| POST | `/v1/sessions/{session_id}/bind` | 会话关联空间（创建官方会话后落 `business_space_session`；`space_id` 省略=按会话默认空间，§8.6/D-09） |
 | GET | `/v1/sessions/bindings` | 会话→空间归属全量清单（`{bindings:[{session_id,space_id}]}`；只返回未归档会话，US-CLI-16 侧栏两组列表的数据半边，主进程聚合官方会话列表后供渲染层，2026-11-23 审核轮登记） |
 | GET | `/v1/sessions/archived` | 已归档会话清单（`{archived:[{session_id,space_id,archived_at}]}`；读取 `business_space_session.archived_at` 软标记） |
 | POST | `/v1/sessions/{session_id}/archive` | 归档会话：写入 `archived_at`（204） |

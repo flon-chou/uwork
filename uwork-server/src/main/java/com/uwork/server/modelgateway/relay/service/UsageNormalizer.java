@@ -40,21 +40,36 @@ public class UsageNormalizer {
             if (reasoning == null) {
                 reasoning = first(usage.path("completion_tokens_details"), "reasoning_tokens");
             }
+            Long anthropicCacheWrite = first(usage, "cache_creation_input_tokens");
+            if (anthropicCacheWrite == null) {
+                anthropicCacheWrite = sum(usage.path("cache_creation"),
+                        "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens");
+            }
             return new NormalizedUsage(anthropicInput, first(usage, "output_tokens"),
-                    first(usage, "cache_read_input_tokens"), first(usage, "cache_creation_input_tokens"),
+                    first(usage, "cache_read_input_tokens"), anthropicCacheWrite,
                     reasoning, NormalizedUsage.Precision.MEASURED, "anthropic");
         }
         Long input = first(usage, "prompt_tokens");
         if (input == null) {
             return NormalizedUsage.unknown();
         }
-        Long cacheRead = first(usage.path("prompt_tokens_details"), "cached_tokens");
+        JsonNode promptDetails = usage.path("prompt_tokens_details");
+        Long cacheRead = first(promptDetails, "cached_tokens");
         String form = "openai";
         if (cacheRead == null) {
             cacheRead = first(usage, "prompt_cache_hit_tokens");
             form = cacheRead == null ? "openai" : "openai-cache-hit-tokens";
         }
+        // 百炼显式缓存创建量在 prompt_tokens_details.cache_write_tokens / cache_creation_input_tokens，
+        // 按 TTL 明细字段之和兜底（平台单档口径，取价由原价层负责）
         Long cacheWrite = first(usage, "cache_write_tokens");
+        if (cacheWrite == null) {
+            cacheWrite = first(promptDetails, "cache_write_tokens", "cache_creation_input_tokens");
+        }
+        if (cacheWrite == null) {
+            cacheWrite = sum(promptDetails.path("cache_creation"),
+                    "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens");
+        }
         if (cacheWrite == null) {
             cacheWrite = first(usage.path("completion_tokens_details"), "cached_creation_tokens");
         }
@@ -113,5 +128,19 @@ public class UsageNormalizer {
             }
         }
         return null;
+    }
+
+    private static Long sum(JsonNode node, String... keys) {
+        if (node == null || !node.isObject()) {
+            return null;
+        }
+        Long total = null;
+        for (String key : keys) {
+            JsonNode value = node.path(key);
+            if (value.isNumber()) {
+                total = (total == null ? 0L : total) + value.asLong();
+            }
+        }
+        return total;
     }
 }

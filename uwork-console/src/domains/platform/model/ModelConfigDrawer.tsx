@@ -2,13 +2,13 @@ import {
   Alert,
   App,
   Button,
-  Descriptions,
+  Col,
   Flex,
   Form,
   Input,
+  Row,
   Select,
-  Space,
-  Switch,
+  theme,
   Typography,
 } from 'antd';
 import {useEffect, useRef, useState} from 'react';
@@ -25,8 +25,8 @@ import {ApiRequestError, formatApiError} from '@/api/http';
 import ConfirmChange, {type DiffRow} from '@/components/ConfirmChange';
 import DetailDrawer from '@/components/DetailDrawer';
 import ModelIcon from '@/components/ModelIcon';
-import {FormGrid} from '@/components/FormGrid';
 import StatusTag from '@/components/StatusTag';
+import {THINKING_LEVEL_OPTIONS, thinkingLevelLabel} from './thinkingLevels';
 import ModelPriceForm, {
   PlatformPriceForm,
   buildModelPriceInput,
@@ -50,7 +50,6 @@ export interface ModelConfigDrawerProps {
 }
 
 interface DrawerValues extends ProviderPriceValues, PlatformPriceValues {
-  is_available: boolean;
   default_level: string | null;
   display_name: string;
 }
@@ -83,11 +82,8 @@ const STATE_LABELS: Record<AdminModel['state'], string> = {
   ready: '可用',
 };
 
-// 平台五档 low/medium/high/xhigh/max（§9.9）；思考关闭由开关承担，null 为不设默认档
-const DEFAULT_LEVEL_OPTIONS = ['low', 'medium', 'high', 'xhigh', 'max'].map(level => ({
-  value: level,
-  label: level,
-}));
+// 平台五档 low/medium/high/xhigh/max（§9.9）；思考关闭由开关承担，null 为不设默认档（前端显示中文档名）
+const DEFAULT_LEVEL_OPTIONS = THINKING_LEVEL_OPTIONS.map(option => ({...option}));
 
 export default function ModelConfigDrawer({
   open,
@@ -97,6 +93,7 @@ export default function ModelConfigDrawer({
   onRefresh,
 }: ModelConfigDrawerProps) {
   const {message} = App.useApp();
+  const {token} = theme.useToken();
   const [form] = Form.useForm<DrawerValues>();
   const [pending, setPending] = useState<PendingChange | null>(null);
   const [saving, setSaving] = useState(false);
@@ -118,12 +115,16 @@ export default function ModelConfigDrawer({
     return null;
   }
   // 默认档下拉按该模型支持档位过滤；覆盖层已存值不在支持集内时给出提示与清除入口（服务端校验口径不变）
-  const supportedLevels = Array.isArray(model.thinking_levels) ? model.thinking_levels : [];
+  // 区分「上游未提供/未知」（null）与「明确无档位」（空数组）
+  const levelsKnown = Array.isArray(model.thinking_levels);
+  const supportedLevels = levelsKnown ? model.thinking_levels as string[] : [];
   const defaultLevelOptions = DEFAULT_LEVEL_OPTIONS.filter(option => supportedLevels.includes(option.value));
   const storedDefault = model.default_level_override ?? null;
   const storedInvalid = storedDefault !== null
     && (supportedLevels.length === 0 || !supportedLevels.includes(storedDefault));
-  const supportedText = supportedLevels.length > 0 ? supportedLevels.join('/') : '该模型暂无支持档位';
+  const supportedText = supportedLevels.length > 0
+    ? supportedLevels.map(level => thinkingLevelLabel(level)).join('/')
+    : levelsKnown ? '该模型无支持档位' : '上游未提供';
 
   const submit = async (rawValues: Partial<DrawerValues>) => {
     const values = {...initialValues(model), ...rawValues} as DrawerValues;
@@ -131,14 +132,13 @@ export default function ModelConfigDrawer({
     const nextDisplay = values.display_name.trim();
     const displayChanged = nextDisplay !== (model.display_name ?? '');
     const defaults: ModelDefaultsRequest = {
-      is_available: values.is_available,
+      is_available: model.is_available,
       default_level: values.default_level ?? null,
       ...(displayChanged ? {display_name: nextDisplay} : {}),
     };
     // 表单与比较均以覆盖层实际存储值为准（default_level_override），不把快照推导的生效值回写覆盖存储值
     const storedDefault = model.default_level_override ?? null;
     const defaultsChanged =
-      defaults.is_available !== model.is_available ||
       defaults.default_level !== storedDefault ||
       displayChanged;
     const providerChanged = hasProviderPriceChanges(model, values);
@@ -245,7 +245,7 @@ export default function ModelConfigDrawer({
         width={880}
         onClose={close}
         footer={
-          <Space>
+          <Flex justify="flex-end" gap="small">
             <Button autoInsertSpace={false} disabled={saving} onClick={close}>
               取消
             </Button>
@@ -257,11 +257,12 @@ export default function ModelConfigDrawer({
               loading={saving}>
               保存
             </Button>
-          </Space>
+          </Flex>
         }>
         <Form
           key={model.model_id}
           id="model-config-form"
+          className="model-config-form"
           form={form}
           layout="vertical"
           initialValues={initialValues(model)}
@@ -285,60 +286,78 @@ export default function ModelConfigDrawer({
               style={{marginBottom: 16}}
             />
           )}
-          <Flex vertical gap={24}>
-            <Flex vertical gap={16}>
-              <Typography.Title level={5} style={{marginBottom: 0}}>
+          <Flex vertical gap={12}>
+            <Flex vertical gap={8}>
+              <Typography.Title level={5} style={{margin: 0}}>
                 基础配置
               </Typography.Title>
-              <Descriptions
-                size="small"
-                column={2}
-                items={[
-                  {key: 'state', label: '当前状态', children: <StatusTag status={model.state} label={STATE_LABELS[model.state]} />},
-                  {key: 'model', label: '模型标识', children: model.model_id, span: 2},
-                  {key: 'provider', label: '供应商', children: model.provider || '—', span: 2},
-                ]}
-              />
-              <Form.Item name="display_name" label="显示名称">
-                <Input placeholder={autoDisplayName(model.model_id)} maxLength={96} allowClear />
-              </Form.Item>
-              <FormGrid>
-                <Form.Item name="is_available" label="上架状态" valuePropName="checked">
-                  <Switch />
-                </Form.Item>
-                <Form.Item name="default_level" label="默认思考档"
-                  extra={(
-                    <Flex vertical gap={2}>
-                      <Typography.Text type="secondary">
-                        {`当前生效：${model.default_level ?? '未设置（随快照推导或无档位）'}`}
-                      </Typography.Text>
-                      {storedInvalid && (
-                        <Typography.Text type="warning">
-                          {`已存默认档 ${storedDefault} 不属于模型支持档位（${supportedText}），保存会被拒绝，请清除或改选`}
+              <Flex gap={16} wrap align="center" style={{fontSize: token.fontSizeSM}}>
+                <Flex align="center" gap={6}>
+                  <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>当前状态</Typography.Text>
+                  <StatusTag status={model.state} label={STATE_LABELS[model.state]} />
+                </Flex>
+                <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
+                  供应商：{model.provider || '—'}
+                </Typography.Text>
+                <Typography.Text
+                  type="secondary"
+                  title={model.model_id}
+                  style={{fontSize: token.fontSizeSM, flex: 1, minWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>
+                  模型标识：{model.model_id}
+                </Typography.Text>
+              </Flex>
+              <Row gutter={[16, 8]}>
+                <Col xs={24} sm={12}>
+                  <Form.Item name="display_name" label="显示名称">
+                    <Input placeholder={autoDisplayName(model.model_id)} maxLength={96} allowClear />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} sm={12}>
+                  <Form.Item name="default_level" label="默认思考档"
+                    extra={(
+                      <Flex vertical gap={2}>
+                        <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
+                          {`当前生效：${model.default_level
+                            ? thinkingLevelLabel(model.default_level)
+                            : '未设置（随快照推导或无档位）'}`}
                         </Typography.Text>
-                      )}
-                      {storedInvalid && (
-                        <Button size="small" type="link" style={{padding: 0, width: 'fit-content'}}
-                          onClick={() => form.setFieldValue('default_level', null)}>
-                          清除默认档覆盖
-                        </Button>
-                      )}
-                    </Flex>
-                  )}>
-                  <Select placeholder={supportedLevels.length === 0 ? '该模型无支持档位' : '不设默认档（随快照推导）'}
-                    allowClear options={defaultLevelOptions} />
-                </Form.Item>
-              </FormGrid>
+                        {storedInvalid && (
+                          <Typography.Text type="warning" style={{fontSize: token.fontSizeSM}}>
+                            {`已存默认档 ${thinkingLevelLabel(storedDefault)} 不属于模型支持档位（${supportedText}），保存会被拒绝，请清除或改选`}
+                          </Typography.Text>
+                        )}
+                        {storedInvalid && (
+                          <Button size="small" type="link" style={{padding: 0, width: 'fit-content'}}
+                            onClick={() => form.setFieldValue('default_level', null)}>
+                            清除默认档覆盖
+                          </Button>
+                        )}
+                      </Flex>
+                    )}>
+                    <Select placeholder={!levelsKnown
+                      ? '上游未提供（可在渠道模型维护支持档位）'
+                      : supportedLevels.length === 0 ? '该模型无支持档位' : '不设默认档（随快照推导）'}
+                      allowClear options={defaultLevelOptions} />
+                  </Form.Item>
+                </Col>
+              </Row>
             </Flex>
-            <Flex vertical gap={16}>
-              <Typography.Title level={5} style={{marginBottom: 0}}>
-                供应商原价
-              </Typography.Title>
+            <Flex vertical gap={8} style={{paddingTop: 10, borderTop: `1px solid ${token.colorBorderSecondary}`}}>
+              <Flex justify="space-between" align="baseline" gap={12} wrap>
+                <Typography.Title level={5} style={{margin: 0}}>
+                  供应商原价
+                </Typography.Title>
+                <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
+                  {model.provider_price
+                    ? `币种与单位：${model.provider_price.currency} / ${model.provider_price.price_unit}（随上游同步）`
+                    : '币种与单位随上游同步'}
+                </Typography.Text>
+              </Flex>
               <ModelPriceForm model={model} />
             </Flex>
-            <Flex vertical gap={16}>
-              <Typography.Title level={5} style={{marginBottom: 0}}>
-                模型系数
+            <Flex vertical gap={8} style={{paddingTop: 10, borderTop: `1px solid ${token.colorBorderSecondary}`}}>
+              <Typography.Title level={5} style={{margin: 0}}>
+                平台价格设置
               </Typography.Title>
               <PlatformPriceForm model={model} />
             </Flex>
@@ -377,7 +396,6 @@ function autoDisplayName(modelId: string): string {
 
 function initialValues(model: AdminModel): DrawerValues {
   return {
-    is_available: model.is_available,
     default_level: model.default_level_override ?? null,
     display_name: model.display_name ?? '',
     ...providerPriceInitialValues(model),
@@ -408,13 +426,7 @@ function buildChange(
       after: defaults.display_name || autoDisplayName(model.model_id),
     });
   }
-  const takingDown = defaultsChanged && !defaults.is_available;
   let title = `更新${model.label}配置`;
-  if (takingDown) {
-    title = `下架${model.label}`;
-    diffRows.push({field: '上架状态', before: model.is_available ? '上架' : '下架', after: '下架'});
-    impact.push('新调用预检与网关准入将拒绝该模型；已发出的上游请求按现有规则收尾。');
-  }
   if (providerPrice) {
     title = price ? `发布${model.label}原价与平台价` : `发布${model.label}供应商原价`;
     diffRows.push({field: '原价币种/单位', after: `${providerPrice.currency} / ${providerPrice.price_unit}`});
@@ -460,11 +472,12 @@ function buildChange(
   }
   if (defaultsChanged && !price && !providerPrice) {
     diffRows.push(
-      {field: '默认思考档（覆盖层）', before: model.default_level_override ?? null, after: defaults.default_level},
+      {
+        field: '默认思考档（覆盖层）',
+        before: model.default_level_override ? thinkingLevelLabel(model.default_level_override) : null,
+        after: defaults.default_level ? thinkingLevelLabel(defaults.default_level) : null,
+      },
     );
-  }
-  if (takingDown) {
-    title = `下架${model.label}`;
   }
   return {title, defaultsChanged, defaults, providerPrice, price, diffRows, impact};
 }
@@ -472,13 +485,12 @@ function buildChange(
 function derivePlatformSummary(values: DrawerValues): string | null {
   const factor = (Number(values.exchange_ratio) || 0) * (Number(values.coefficient) || 0) / 1000;
   if (factor <= 0) return null;
-  const convert = (state: string, price: number | null) => {
-    if (state === 'missing') return '待补齐';
-    if (state === 'declared_free') return '0';
+  const convert = (price: number | null) => {
     if (price === null || price === undefined) return '待补齐';
+    if (price === 0) return '0';
     return String(Number((price * factor).toFixed(6)));
   };
-  return `${convert(values.input_uncached_state, values.input_uncached_price)} / ${convert(values.output_state, values.output_price)}`;
+  return `${convert(values.input_uncached_price)} / ${convert(values.output_price)}`;
 }
 
 function formatInstant(value: string): string {

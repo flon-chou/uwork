@@ -18,11 +18,14 @@ public final class PricingCalculator {
 
     /**
      * 单次请求输入长度（阶梯分档口径，全链路统一）：计费输入（缓存未命中）+ 缓存读 + 缓存写。
-     * cacheInPrompt=true 时 input 含缓存读，先扣减得到计费输入；Anthropic 形态 input 不含缓存，直接相加。
+     * cacheInPrompt=true 时 input 含缓存读与缓存写（百炼 prompt_tokens 口径），先扣减得到计费输入；
+     * Anthropic 形态 input 不含缓存，直接相加。
      */
     public static long requestInputLength(TokenUsage usage, boolean cacheInPrompt) {
         if (usage == null) throw new IllegalArgumentException("用量必填");
-        long uncached = cacheInPrompt ? Math.max(0L, usage.input() - usage.cacheRead()) : usage.input();
+        long uncached = cacheInPrompt
+                ? Math.max(0L, usage.input() - usage.cacheRead() - usage.cacheWrite())
+                : usage.input();
         return uncached + usage.cacheRead() + usage.cacheWrite();
     }
 
@@ -31,7 +34,10 @@ public final class PricingCalculator {
             TokenUsage usage, DimensionPrices prices, List<NonTokenItem> items, boolean cacheInPromptTokens) {
         BigDecimal inputBillable = BigDecimal.valueOf(usage.input());
         if (cacheInPromptTokens) {
-            inputBillable = inputBillable.subtract(BigDecimal.valueOf(usage.cacheRead())).max(BigDecimal.ZERO);
+            inputBillable = inputBillable
+                    .subtract(BigDecimal.valueOf(usage.cacheRead()))
+                    .subtract(BigDecimal.valueOf(usage.cacheWrite()))
+                    .max(BigDecimal.ZERO);
         }
         BigDecimal credits = inputBillable
                 .divide(THOUSAND)

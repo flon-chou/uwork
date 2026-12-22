@@ -10,6 +10,7 @@ import com.uwork.server.modelgateway.channel.dto.ChannelResponse;
 import com.uwork.server.modelgateway.adapter.dto.ModelBatchRequest;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -45,6 +46,12 @@ public class ChannelModelController {
     @PostMapping("/sync")
     ChannelModelSyncService.SyncResult sync(@PathVariable String id) {
         return syncService.syncModels(id);
+    }
+
+    /** 最近一次成功同步的候选缓存（内存态；未同步过或连接已变化时 synced_at 为 null、candidates 为空）。 */
+    @GetMapping("/candidates")
+    ChannelModelSyncService.CandidatesResult candidates(@PathVariable String id) {
+        return syncService.cachedCandidates(id);
     }
 
     @PostMapping("/resync")

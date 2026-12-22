@@ -147,7 +147,7 @@ class NativeModelSnapshotTest {
         var deepseekSnapshot = NativeModelCatalogService.parse(json, "dashscope", json.readTree("""
                 {"model":"deepseek-v4.1-flash-1017","capabilities":["TG","Reasoning"]}
                 """));
-        assertThat(deepseekSnapshot.path("thinking_levels").toString()).isEqualTo("[\"high\",\"max\"]");
+        assertThat(deepseekSnapshot.path("thinking_levels").toString()).isEqualTo("[\"low\",\"high\",\"max\"]");
         assertThat(deepseekSnapshot.path("default_level").asText()).isEqualTo("high");
         // 兼容端点（含自定义地址）只取 ID：即使模型 ID 属文档预置族也不套用预置，档位保持未知 null
         var compatible = NativeModelCatalogService.compatible(
@@ -186,7 +186,7 @@ class NativeModelSnapshotTest {
         when(admin.runtimeConfig(channel)).thenReturn(new ChannelRuntimeConfig(
                 customBaseUrl == null ? "https://api.example.test/v1" : customBaseUrl, "openai", 1, 1000));
         when(admin.decryptKey(channel)).thenReturn("sk-fixture");
-        return new ChannelModelSyncService(admin, mock(AuditPort.class), json, http, mock(ModelSyncSnapshotService.class), new com.uwork.server.modelgateway.adapter.service.ChannelAdapterService(json), 1000);
+        return new ChannelModelSyncService(admin, mock(AuditPort.class), json, http, mock(ModelSyncSnapshotService.class), new com.uwork.server.modelgateway.adapter.service.ChannelAdapterService(json), mock(com.uwork.server.modelgateway.channel.dao.OverlayRepository.class), mock(com.uwork.server.commerce.pricing.dao.PriceModelRepository.class), mock(UpstreamPriceSyncService.class), 1000);
     }
 
     SafeUpstreamHttp.Handle response(int code, String body) {

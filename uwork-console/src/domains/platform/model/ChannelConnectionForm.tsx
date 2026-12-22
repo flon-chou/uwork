@@ -1,4 +1,4 @@
-import {Alert, App, Button, Flex, Form, Input, Select, Space, theme} from 'antd';
+import {Alert, App, Button, Flex, Form, Input, Select} from 'antd';
 import {useState} from 'react';
 import {
   type Channel,
@@ -9,7 +9,7 @@ import {
   type ProbeResult,
 } from '@/api/model';
 import {formatApiError} from '@/api/http';
-import {FormGrid, FormGridFull} from '@/components/FormGrid';
+import {FormGrid} from '@/components/FormGrid';
 import {CUSTOM_PROVIDER} from './ProviderCards';
 
 export interface ChannelConnectionFormProps {
@@ -38,7 +38,6 @@ export default function ChannelConnectionForm({
   onSaved,
 }: ChannelConnectionFormProps) {
   const {message} = App.useApp();
-  const {token} = theme.useToken();
   const [form] = Form.useForm<ConnectionValues>();
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -151,9 +150,54 @@ export default function ChannelConnectionForm({
     }
   };
 
+  const apiKeyItem = (
+    <Form.Item
+      name="api_key"
+      label={editing ? 'API 密钥（留空则不变更）' : 'API 密钥'}
+      extra={
+        addressChanged
+          ? 'API 地址已修改，必须重新输入新密钥；旧密钥不会转发到新地址。'
+          : undefined
+      }
+      dependencies={['custom_base_url']}
+      rules={[
+        {
+          required: !editing,
+          whitespace: true,
+          message: '请输入 API 密钥',
+        },
+        {
+          validator: (_, value: string | undefined) => {
+            if (addressChanged && !value?.trim()) {
+              return Promise.reject(new Error('修改 API 地址必须重新输入 API 密钥'));
+            }
+            if (value && !isHeaderSafeApiKey(value)) {
+              return Promise.reject(new Error('API 密钥不能为空白或包含控制字符'));
+            }
+            return Promise.resolve();
+          },
+        },
+      ]}>
+      <Input.Password
+        autoComplete="new-password"
+        placeholder={editing ? '已配置——留空保持不变' : undefined}
+      />
+    </Form.Item>
+  );
+
+  const nameItem = (
+    <Form.Item
+      name="name"
+      label="渠道名称"
+      rules={[{required: true, whitespace: true, message: '请输入渠道名称'}]}>
+      <Input autoComplete="off" />
+    </Form.Item>
+  );
+
   return (
     <Form
       form={form}
+      className="channel-connection-form"
       layout="vertical"
       disabled={testing || saving}
       preserve={false}
@@ -169,9 +213,9 @@ export default function ChannelConnectionForm({
         setError(null);
       }}
       onFinish={submit}>
-      <Flex vertical gap={token.marginLG}>
-        <FormGrid>
-          {custom && !editing && (
+      <Flex vertical gap={16}>
+        {custom && !editing ? (
+          <FormGrid>
             <Form.Item
               name="provider"
               label="供应商标识"
@@ -179,143 +223,48 @@ export default function ChannelConnectionForm({
               rules={[{required: true, whitespace: true, message: '请输入供应商标识'}]}>
               <Input placeholder="company-private" autoComplete="off" />
             </Form.Item>
-          )}
-          <Form.Item
-            name="name"
-            label="渠道名称"
-            rules={[{required: true, whitespace: true, message: '请输入渠道名称'}]}>
-            <Input autoComplete="off" />
-          </Form.Item>
-        </FormGrid>
-        {custom && (
-          <FormGrid>
-            <FormGridFull>
-              <Form.Item
-                name="custom_base_url"
-                label="API 地址"
-                rules={[
-                  {required: true, whitespace: true, message: '请输入 API 地址'},
-                  {
-                    validator: (_, value: string | undefined) =>
-                      !value || isSafeHttpUrl(value)
-                        ? Promise.resolve()
-                        : Promise.reject(
-                            new Error('请输入不含凭据、查询串或片段的合法 HTTP(S) 地址'),
-                          ),
-                  },
-                ]}>
-                <Input placeholder="https://api.example.com/v1" autoComplete="off" />
-              </Form.Item>
-            </FormGridFull>
-            <Form.Item
-              name="custom_protocol"
-              label="连接协议"
-              rules={[{required: true, message: '请选择连接协议'}]}>
-              <Select
-                aria-label="连接协议"
-                options={[
-                  {value: 'openai', label: 'OpenAI 兼容'},
-                  {value: 'anthropic', label: 'Anthropic'},
-                ]}
-              />
-            </Form.Item>
-            {editing ? (
-              <FormGridFull>
-                <Form.Item
-                  name="api_key"
-                  label={editing ? 'API 密钥（留空则不变更）' : 'API 密钥'}
-                  extra={
-                    addressChanged
-                      ? 'API 地址已修改，必须重新输入新密钥；旧密钥不会转发到新地址。'
-                      : undefined
-                  }
-                  dependencies={['custom_base_url']}
-                  rules={[
-                    {
-                      required: !editing,
-                      whitespace: true,
-                      message: '请输入 API 密钥',
-                    },
-                    {
-                      validator: (_, value: string | undefined) => {
-                        if (addressChanged && !value?.trim()) {
-                          return Promise.reject(new Error('修改 API 地址必须重新输入 API 密钥'));
-                        }
-                        if (value && !isHeaderSafeApiKey(value)) {
-                          return Promise.reject(new Error('API 密钥不能为空白或包含控制字符'));
-                        }
-                        return Promise.resolve();
-                      },
-                    },
-                  ]}>
-                  <Input.Password
-                    autoComplete="new-password"
-                    placeholder={editing ? '已配置——留空保持不变' : undefined}
-                  />
-                </Form.Item>
-              </FormGridFull>
-            ) : (
-              <Form.Item
-                name="api_key"
-                label="API 密钥"
-                dependencies={['custom_base_url']}
-                rules={[
-                  {
-                    required: true,
-                    whitespace: true,
-                    message: '请输入 API 密钥',
-                  },
-                  {
-                    validator: (_, value: string | undefined) => {
-                      if (value && !isHeaderSafeApiKey(value)) {
-                        return Promise.reject(new Error('API 密钥不能为空白或包含控制字符'));
-                      }
-                      return Promise.resolve();
-                    },
-                  },
-                ]}>
-                <Input.Password autoComplete="new-password" />
-              </Form.Item>
-            )}
+            {nameItem}
           </FormGrid>
-        )}
-        {!custom && (
-          <Form.Item
-            name="api_key"
-            label={editing ? 'API 密钥（留空则不变更）' : 'API 密钥'}
-            extra={
-              addressChanged
-                ? 'API 地址已修改，必须重新输入新密钥；旧密钥不会转发到新地址。'
-                : undefined
-            }
-            dependencies={['custom_base_url']}
-            rules={[
-              {
-                required: !editing,
-                whitespace: true,
-                message: '请输入 API 密钥',
-              },
-              {
-                validator: (_, value: string | undefined) => {
-                  if (addressChanged && !value?.trim()) {
-                    return Promise.reject(new Error('修改 API 地址必须重新输入 API 密钥'));
-                  }
-                  if (value && !isHeaderSafeApiKey(value)) {
-                    return Promise.reject(new Error('API 密钥不能为空白或包含控制字符'));
-                  }
-                  return Promise.resolve();
+        ) : nameItem}
+        {custom && (
+          <>
+            <Form.Item
+              name="custom_base_url"
+              label="API 地址"
+              rules={[
+                {required: true, whitespace: true, message: '请输入 API 地址'},
+                {
+                  validator: (_, value: string | undefined) =>
+                    !value || isSafeHttpUrl(value)
+                      ? Promise.resolve()
+                      : Promise.reject(
+                          new Error('请输入不含凭据、查询串或片段的合法 HTTP(S) 地址'),
+                        ),
                 },
-              },
-            ]}>
-            <Input.Password
-              autoComplete="new-password"
-              placeholder={editing ? '已配置——留空保持不变' : undefined}
-            />
-          </Form.Item>
+              ]}>
+              <Input placeholder="https://api.example.com/v1" autoComplete="off" />
+            </Form.Item>
+            <FormGrid>
+              <Form.Item
+                name="custom_protocol"
+                label="连接协议"
+                rules={[{required: true, message: '请选择连接协议'}]}>
+                <Select
+                  aria-label="连接协议"
+                  options={[
+                    {value: 'openai', label: 'OpenAI 兼容'},
+                    {value: 'anthropic', label: 'Anthropic'},
+                  ]}
+                />
+              </Form.Item>
+              {apiKeyItem}
+            </FormGrid>
+          </>
         )}
+        {!custom && apiKeyItem}
         {error && <Alert type="error" showIcon title={error} />}
         {preflightOk && <Alert type="success" showIcon title="连接测试通过" />}
-        <Space wrap>
+        <Flex justify="flex-end" gap={8} wrap>
           {!editing && (
             <Button htmlType="button" loading={testing} onClick={preflight}>
               测试连接
@@ -324,7 +273,7 @@ export default function ChannelConnectionForm({
           <Button type="primary" htmlType="submit" loading={saving}>
             {editing ? '保存连接变更' : '创建并添加模型'}
           </Button>
-        </Space>
+        </Flex>
       </Flex>
     </Form>
   );

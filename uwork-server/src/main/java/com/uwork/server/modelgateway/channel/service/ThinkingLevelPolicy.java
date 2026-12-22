@@ -48,34 +48,61 @@ public final class ThinkingLevelPolicy {
         return null;
     }
 
-    /** 接口不返回档位、官方文档有档位时的按供应商与模型族预置；无登记返回 null（未知）。 */
+    /**
+     * 接口不返回档位、官方文档有档位时的按模型族预置；无登记返回 null（未知）。
+     * 百炼渠道聚合多方模型，按上游模型族套用对应官方文档口径（2026-12-22 百炼 OpenAI 兼容-Chat 文档）。
+     */
     public static Preset docPreset(String provider, String upstreamModelId) {
         if (provider == null || upstreamModelId == null) return null;
         String id = upstreamModelId.toLowerCase(Locale.ROOT);
         return switch (provider) {
-            case "dashscope" -> {
-                if (id.contains("deepseek-v4")) {
-                    yield new Preset(List.of("high", "max"), "high", SNAPSHOT_SUFFIX.matcher(id).find());
-                }
-                if (id.contains("qwen3.8")) {
-                    yield new Preset(List.of("low", "medium", "xhigh"), "xhigh", false);
-                }
-                yield null;
-            }
-            case "minimax" -> {
-                if (id.contains("m4")) yield new Preset(LEVELS, "max", false);
-                if (id.contains("m3")) yield new Preset(List.of(), null, false);
-                yield null;
-            }
+            case "dashscope" -> dashscopePreset(id);
+            case "minimax" -> minimaxPreset(id);
             case "moonshot" -> id.contains("kimi-k3") ? new Preset(List.of("low", "high", "max"), "max", false) : null;
             default -> null;
         };
+    }
+
+    private static Preset dashscopePreset(String id) {
+        if (id.contains("qwen4-")) {
+            return new Preset(List.of("low", "high", "xhigh"), "high", false);
+        }
+        if (id.contains("qwen3.8")) {
+            return new Preset(List.of("low", "medium", "xhigh"), "xhigh", false);
+        }
+        if (id.contains("deepseek-v4.1-flash")) {
+            return new Preset(List.of("low", "high", "max"), "high",
+                    SNAPSHOT_SUFFIX.matcher(id).find());
+        }
+        if (id.contains("deepseek-v4-flash-0731") || id.contains("deepseek-v4-pro-0813")) {
+            return new Preset(List.of("low", "high", "max"), "high", false);
+        }
+        if (id.contains("deepseek-v4-pro")) {
+            return new Preset(List.of("high", "max"), "high", false);
+        }
+        if (id.contains("kimi-k3.1-pro")) {
+            return new Preset(List.of("low", "medium", "high", "max"), "max", false);
+        }
+        if (id.contains("kimi-k3")) {
+            return new Preset(List.of("low", "high", "max"), "max", false);
+        }
+        return minimaxPreset(id);
+    }
+
+    private static Preset minimaxPreset(String id) {
+        if (id.contains("minimax-m4") || id.contains("minimax-m3.1")) {
+            return new Preset(LEVELS, "max", false);
+        }
+        if (id.contains("minimax-m3")) {
+            return new Preset(List.of(), null, false);
+        }
+        return null;
     }
 
     /** 运营配置提示：文档只点名基础名、快照按同族预置属推断，不表述为已证实。 */
     public static String familyInferenceHint(String provider, String upstreamModelId) {
         Preset preset = docPreset(provider, upstreamModelId);
         if (preset == null || !preset.familyInferred()) return null;
-        return "官方文档仅点名基础名 deepseek-v4.1-flash（DeepSeek-V4 系列为高/最大、默认高）；该快照按同族推断预置，是否生效未取证";
+        return "官方文档仅点名基础名 deepseek-v4.1-flash（low/high/max、默认 high）；该快照按同族推断预置，是否生效未取证";
     }
 }

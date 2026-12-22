@@ -211,8 +211,10 @@ class ThinkingLevelIT extends ItBase {
         mvc.perform(get("/api/v1/admin/models").header("Authorization", token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.model_id=='dashscope/deepseek-v4.1-flash-1017')].thinking_levels[0]")
-                        .value("high"))
+                        .value("low"))
                 .andExpect(jsonPath("$[?(@.model_id=='dashscope/deepseek-v4.1-flash-1017')].thinking_levels[1]")
+                        .value("high"))
+                .andExpect(jsonPath("$[?(@.model_id=='dashscope/deepseek-v4.1-flash-1017')].thinking_levels[2]")
                         .value("max"))
                 .andExpect(jsonPath("$[?(@.model_id=='dashscope/deepseek-v4.1-flash-1017')].default_level").value("high"))
                 .andExpect(jsonPath("$[?(@.model_id=='dashscope/deepseek-v4.1-flash-1017')].field_sources.thinking_levels")
@@ -220,7 +222,7 @@ class ThinkingLevelIT extends ItBase {
                 .andExpect(jsonPath("$[?(@.model_id=='dashscope/deepseek-v4.1-flash-1017')].thinking_levels_hint")
                         .value(org.hamcrest.Matchers.contains(org.hamcrest.Matchers.containsString("未取证"))));
         mvc.perform(get("/api/v1/models").header("Authorization", token))
-                .andExpect(jsonPath("$[?(@.model_id=='dashscope/deepseek-v4.1-flash-1017')].thinking_levels[1]").value("max"))
+                .andExpect(jsonPath("$[?(@.model_id=='dashscope/deepseek-v4.1-flash-1017')].thinking_levels[1]").value("high"))
                 .andExpect(jsonPath("$[?(@.model_id=='dashscope/deepseek-v4.1-flash-1017')].thinking_levels_hint").doesNotExist());
         // 运营覆盖支持档位为 [low,max]：默认档仍由快照预置 high 推导 → 不在支持档位内按回落规则得 max
         mvc.perform(patch("/api/v1/admin/channels/ds-native/models").param("model_id", nativeModel)

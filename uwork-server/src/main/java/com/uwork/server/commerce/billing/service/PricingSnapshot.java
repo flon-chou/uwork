@@ -96,8 +96,10 @@ public final class PricingSnapshot {
             if (providerCost == null) {
                 return null;
             }
-            // cacheInPrompt=true 时 inputTokens 含缓存读，成本输入项须先扣减缓存读，避免与缓存读价重复计入
-            long uncachedInput = cacheInPrompt ? Math.max(0L, inputTokens - cacheRead) : inputTokens;
+            // cacheInPrompt=true 时 inputTokens 含缓存读与缓存写（百炼 prompt_tokens 口径），先扣减避免重复计入
+            long uncachedInput = cacheInPrompt
+                    ? Math.max(0L, inputTokens - cacheRead - cacheWrite)
+                    : inputTokens;
             long requestLength = uncachedInput + cacheRead + cacheWrite;
             PriceModelCalculator.ResolvedProviderPrices resolved = resolveProviderPrices(
                     providerCost, occurredAt, requestLength, reasoningOutput);

@@ -24,10 +24,10 @@ class PricingCalculatorTest {
 
     @Test
     void 算例1_缓存命中与思考计入输出的厂商归一() {
-        // usage：input=50000（含缓存读 35000）、output=8000（含思考）、cache_write=5000
+        // usage：input=50000（含缓存读 35000 与缓存写 5000）、output=8000（含思考）
         TokenUsage usage = new TokenUsage(50000L, 8000L, 35000L, 5000L);
         BigDecimal credits = PricingCalculator.rawCredits(usage, MODEL_A, List.of(), true);
-        assertThat(credits.compareTo(new BigDecimal("82.25"))).isZero();
+        assertThat(credits.compareTo(new BigDecimal("73.75"))).isZero();
 
         // 归一开关对照：cache_in_prompt_tokens=false 时输入按全量计
         BigDecimal noNormalize = PricingCalculator.rawCredits(usage, MODEL_A, List.of(), false);
@@ -36,8 +36,8 @@ class PricingCalculatorTest {
 
     @Test
     void 请求输入长度统一按计费输入加缓存读加缓存写() {
-        // OpenAI 形态：prompt_tokens 含缓存读，先扣减再合并缓存读/写 → 20000-? 50000-35000+35000+5000=55000
-        assertThat(PricingCalculator.requestInputLength(new TokenUsage(50000L, 8000L, 35000L, 5000L), true))
+        // OpenAI 形态：prompt_tokens 含缓存读与缓存写，先扣减再合并缓存读/写 → 55000-35000-5000+35000+5000=55000
+        assertThat(PricingCalculator.requestInputLength(new TokenUsage(55000L, 8000L, 35000L, 5000L), true))
                 .isEqualTo(55000L);
         // Anthropic 形态：input_tokens 不含缓存读/写 → 15000+35000+5000=55000，与 OpenAI 形态一致
         assertThat(PricingCalculator.requestInputLength(new TokenUsage(15000L, 8000L, 35000L, 5000L), false))

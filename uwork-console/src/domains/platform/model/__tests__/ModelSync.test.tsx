@@ -4,7 +4,7 @@ import {afterEach, expect, it, vi} from 'vitest';
 import ModelResyncButton from '../ModelResyncButton';
 import WindowOverrideCell from '../WindowOverrideCell';
 import {MODEL_CAPABILITY_OPTIONS} from '../modelCapabilities';
-import {ADDED_COLUMNS, CANDIDATE_COLUMNS} from '../channelLayout';
+import {ADDED_COLUMNS, CANDIDATE_COLUMNS, CHANNEL_CONTENT_WIDTH} from '../channelLayout';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -12,8 +12,9 @@ it('14 项能力标签与两表列宽完整', () => {
   expect(MODEL_CAPABILITY_OPTIONS).toHaveLength(14);
   expect(MODEL_CAPABILITY_OPTIONS.map(option => option.value)).not.toContain('multimodal');
   expect(MODEL_CAPABILITY_OPTIONS.map(option => option.value)).not.toContain('speech');
-  expect(Object.values(CANDIDATE_COLUMNS).reduce((a, b) => a + b, 0)).toBe(832);
-  expect(Object.values(ADDED_COLUMNS).reduce((a, b) => a + b, 0)).toBe(832);
+  expect(Object.values(CANDIDATE_COLUMNS).reduce((a, b) => a + b, 0)).toBe(CHANNEL_CONTENT_WIDTH);
+  expect(Object.values(ADDED_COLUMNS).reduce((a, b) => a + b, 0)).toBe(CHANNEL_CONTENT_WIDTH);
+  expect('platform' in CANDIDATE_COLUMNS).toBe(false);
 });
 
 it('重新同步展示差异，未确认前不应用，确认只提交选中项', async () => {
@@ -33,6 +34,9 @@ it('重新同步展示差异，未确认前不应用，确认只提交选中项'
   await userEvent.click(screen.getByRole('button', {name: '重新同步'}));
   expect(await screen.findByText('保留运营值')).toBeInTheDocument();
   expect(requests).toHaveLength(1);
+  // 全选全部差异一次勾选所有未选项
+  await userEvent.click(screen.getByRole('checkbox', {name: '全选全部差异'}));
+  await userEvent.click(screen.getByRole('checkbox', {name: '全选全部差异'}));
   await userEvent.click(screen.getByRole('checkbox', {name: 'dashscope/MiniMax/MiniMax-M4 上下文窗口'}));
   await userEvent.click(screen.getByRole('button', {name: '确认所选'}));
   await waitFor(() => expect(onSynced).toHaveBeenCalled());
@@ -64,17 +68,39 @@ it('整渠道重新同步列出上游未返回的模型，其余差异仍可确�
   expect(JSON.parse(requests[1].body!)).toEqual({fields: ['context_window']});
 });
 
-it('窗口展示上游值并支持运营补齐及清除', async () => {
-  const save = vi.fn(async (_value: number | null) => true);
-  render(<WindowOverrideCell label="上下文窗口 fixture" value={1000000} source="upstream" disabled={false} onSave={save} />);
+it('窗口单元格为受控草稿：编辑与清空只回调草稿值，不直接保存', async () => {
+  const onChange = vi.fn();
+  render(<WindowOverrideCell label="上下文窗口 fixture" value={1000000} source="upstream" dirty={false} disabled={false} onChange={onChange} />);
   const input = screen.getByRole('spinbutton', {name: '上下文窗口 fixture'});
   expect(screen.getByText('上游同步')).toBeInTheDocument();
   fireEvent.change(input, {target: {value: '64000'}});
-  fireEvent.blur(input);
-  await waitFor(() => expect(save).toHaveBeenCalledWith(64000));
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith(64000));
   fireEvent.change(input, {target: {value: ''}});
-  fireEvent.blur(input);
-  await waitFor(() => expect(save).toHaveBeenCalledWith(null));
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith(null));
+});
+
+it('重新同步价格差异以摘要展示', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.endsWith('/resync')) return new Response(JSON.stringify({diffs: [{
+      id: 'diff-p', model_id: 'dashscope/qwen4-max', status: 'pending', items: [{
+        field: 'prices', before: null, operator_maintained: false,
+        after: {
+          currency: 'CNY', price_unit: '每百万tokens',
+          input_uncached: {state: 'priced', price: '10'},
+          cache_read: {state: 'priced', price: '0.5'},
+          cache_write: {state: 'priced', price: '20'},
+          output: {state: 'priced', price: '30'},
+          thinking_output_price: null, tiers: [], time_bands: [{band_name: '忙时（上午）'}],
+        },
+      }],
+    }], missing_models: []}), {status: 200, headers: {'Content-Type': 'application/json'}});
+    return new Response('{}', {status: 200, headers: {'Content-Type': 'application/json'}});
+  }));
+  render(<ModelResyncButton channelId="ch1" onSynced={() => {}} />);
+  await userEvent.click(screen.getByRole('button', {name: '重新同步'}));
+  expect(await screen.findByText('供应商原价')).toBeInTheDocument();
+  expect(screen.getByText('未发布')).toBeInTheDocument();
+  expect(screen.getByText(/输入 10，缓存命中 0\.5，缓存写入 20，输出 30.*1 个忙时时段/)).toBeInTheDocument();
 });
 
 it('重新同步失败按标准与非标准错误体展示', async () => {

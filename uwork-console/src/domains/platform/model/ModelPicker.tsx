@@ -3,6 +3,7 @@ import {Alert, Button, Checkbox, Flex, Input, Select, Space, theme, Typography} 
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {
   addChannelModels,
+  getChannelModelCandidates,
   syncChannelModels,
   type CatalogEntry,
   type ChannelModelAddition,
@@ -21,7 +22,7 @@ import {
 
 export interface ModelPickerProps {
   channelId: string;
-  /** 渠道供应商标识：平台模型 ID 由服务端按「供应商标识/上游模型 ID」生成，这里只做只读预览。 */
+  /** 渠道供应商标识：平台模型 ID 由服务端按「供应商标识/上游模型 ID」生成，不在候选表展示。 */
   provider: string;
   iconUrl?: string | null;
   candidates?: ChannelModelCandidate[];
@@ -45,13 +46,15 @@ export default function ModelPicker({
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<CandidateStatusFilter>('all');
   const [syncing, setSyncing] = useState(false);
+  const [loadingCache, setLoadingCache] = useState(false);
   const [adding, setAdding] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
   const [result, setResult] = useState<ChannelModelBatchResult | null>(null);
+  const [syncedAt, setSyncedAt] = useState<string | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
   const [manualUpstream, setManualUpstream] = useState('');
-  const autoSyncedChannel = useRef<string | null>(null);
+  const autoLoadedChannel = useRef<string | null>(null);
 
   useEffect(() => {
     const next = candidates ?? [];
@@ -62,6 +65,7 @@ export default function ModelPicker({
     setSyncError(null);
     setAddError(null);
     setResult(null);
+    setSyncedAt(null);
   }, [candidates, channelId]);
 
   const filtered = useMemo(() => {
@@ -99,6 +103,7 @@ export default function ModelPicker({
       const synced = await syncChannelModels(channelId);
       const next = synced.candidates.map(candidate => ({...candidate}));
       setItems(next);
+      setSyncedAt(synced.synced_at);
       setSelected(new Set());
     } catch (cause) {
       setSyncError(formatFailure(cause, '模型同步失败，请检查渠道连接或手动添加模型'));
@@ -107,17 +112,34 @@ export default function ModelPicker({
     }
   };
 
+  const loadCachedOrSync = async () => {
+    setLoadingCache(true);
+    try {
+      const cached = await getChannelModelCandidates(channelId);
+      if (cached.synced_at) {
+        setItems(cached.candidates.map(candidate => ({...candidate})));
+        setSyncedAt(cached.synced_at);
+        return;
+      }
+    } catch {
+      // 缓存读取失败不阻断：走一次实时同步，由同步错误提示兜底
+    } finally {
+      setLoadingCache(false);
+    }
+    await sync();
+  };
+
   useEffect(() => {
     if (
       !autoSync ||
       candidates !== undefined ||
       !channelId ||
-      autoSyncedChannel.current === channelId
+      autoLoadedChannel.current === channelId
     ) {
       return;
     }
-    autoSyncedChannel.current = channelId;
-    void sync();
+    autoLoadedChannel.current = channelId;
+    void loadCachedOrSync();
   }, [autoSync, candidates, channelId]);
 
   const addSelected = async () => {
@@ -206,7 +228,7 @@ export default function ModelPicker({
   return (
     <Flex vertical gap={token.marginMD} className="channel-model-list-fill">
       <Flex gap={token.marginSM} wrap align="center">
-        <Button type="primary" loading={syncing} disabled={adding} onClick={sync}>
+        <Button type="primary" loading={syncing} disabled={adding || loadingCache} onClick={sync}>
           同步模型
         </Button>
         <Input.Search
@@ -239,6 +261,11 @@ export default function ModelPicker({
         <Button disabled={busy} onClick={() => setManualOpen(previous => !previous)}>
           手动添加模型
         </Button>
+        {syncedAt && (
+          <Typography.Text type="secondary">
+            {`上次同步 ${formatInstant(syncedAt)}`}
+          </Typography.Text>
+        )}
       </Flex>
       {syncError && <Alert type="error" showIcon title={syncError} />}
       {addError && <Alert type="error" showIcon title={addError} />}
@@ -252,7 +279,7 @@ export default function ModelPicker({
       {manualOpen && (
         <Flex vertical gap={token.marginSM} style={{padding: token.paddingMD, background: token.colorFillAlter}}>
           <Typography.Text strong>手动添加渠道模型</Typography.Text>
-          <Space wrap align="start">
+          <Space wrap align="end">
             <div>
               <Typography.Text type="secondary">上游模型 ID</Typography.Text>
               <Input
@@ -263,25 +290,19 @@ export default function ModelPicker({
                 placeholder="供应商侧模型标识"
               />
             </div>
-            <div>
-              <Typography.Text type="secondary">平台模型 ID</Typography.Text>
-              <Typography.Text aria-label="手动平台模型 ID" style={{display: 'block'}}>
-                {manualUpstream.trim() ? platformModelId(provider, manualUpstream) : '—'}
-              </Typography.Text>
-            </div>
             <Button type="primary" loading={adding} onClick={addManual}>
               添加手动模型
             </Button>
           </Space>
         </Flex>
       )}
-      {(syncing || items.length > 0) && (
+      {(syncing || loadingCache || syncedAt !== null || items.length > 0) && (
         <div className="channel-model-list-fill">
           <DataTable<ChannelModelCandidate>
           rowKey="upstream_model_id"
           size="compact"
-          loading={syncing}
-          pagination={false}
+          loading={syncing || loadingCache}
+          pagination={{pageSize: 20, showSizeChanger: false}}
           emptyText="没有符合当前搜索或筛选条件的候选。"
           dataSource={filtered}
           scroll={{x: CHANNEL_CONTENT_WIDTH, y: CANDIDATE_LIST_HEIGHT}}
@@ -313,26 +334,15 @@ export default function ModelPicker({
               dataIndex: 'upstream_model_id',
               width: CANDIDATE_COLUMNS.upstream,
               ellipsis: true,
-              render: (value: string) => (
+              render: (value: string, candidate) => (
                 <Flex align="center" gap={token.marginXS}>
                   <ModelIcon iconUrl={iconUrl} size={20} />
                   <span>{value}</span>
+                  {candidate.already_added && (
+                    <Typography.Text type="secondary">（已添加）</Typography.Text>
+                  )}
                 </Flex>
               ),
-            },
-            {
-              title: '平台模型 ID',
-              key: 'model_id',
-              width: CANDIDATE_COLUMNS.platform,
-              ellipsis: true,
-              render: (_, candidate) =>
-                candidate.already_added ? (
-                  <Typography.Text type="secondary">已添加</Typography.Text>
-                ) : (
-                  <Typography.Text aria-label={`${candidate.upstream_model_id} 平台模型 ID`}>
-                    {platformModelId(provider, candidate.upstream_model_id)}
-                  </Typography.Text>
-                ),
             },
             {
               title: '能力标签', key: 'capabilities', width: CANDIDATE_COLUMNS.capability,
@@ -358,9 +368,14 @@ export default function ModelPicker({
   );
 }
 
-/** 与服务端生成规则一致的只读预览（ADR-028）；最终 ID 以服务端返回为准。 */
+/** 与服务端生成规则一致的本地合并键（ADR-028）；平台模型 ID 不展示，最终以服务端渠道目录为准。 */
 function platformModelId(provider: string, upstreamModelId: string) {
   return `${provider}/${upstreamModelId.trim()}`;
+}
+
+function formatInstant(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', {hour12: false});
 }
 
 function formatFailure(cause: unknown, fallback: string) {

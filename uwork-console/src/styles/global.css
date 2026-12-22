@@ -76,7 +76,14 @@ body {
   object-fit: contain;
 }
 
-/* 渠道抽屉模型区：列表占满剩余高度，Tab 内容下方不留白 */
+/* 渠道抽屉：抽屉体不滚动，仅表格数据行在自身滚动区滚动 */
+.channel-setup-drawer .ant-drawer-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .channel-models-fill {
   flex: 1;
   min-height: 0;
@@ -87,12 +94,20 @@ body {
 .channel-models-tabs {
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.channel-models-tabs > .ant-tabs-nav {
+  flex: none;
+  margin-bottom: 12px;
 }
 
 .channel-models-tabs .ant-tabs-body-holder {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  min-height: 0;
 }
 
 .channel-models-tabs .ant-tabs-body {
@@ -116,7 +131,7 @@ body {
   flex-direction: column;
 }
 
-.channel-model-list-fill :is(.ant-table-wrapper, .ant-spin-nested-loading, .ant-spin-container, .ant-table, .ant-table-container) {
+.channel-model-list-fill :is(.ant-table-wrapper, .ant-spin, .ant-spin-nested-loading, .ant-spin-container, .ant-table, .ant-table-container) {
   flex: 1;
   min-height: 0;
   display: flex;
@@ -127,4 +142,17 @@ body {
   flex: 1;
   min-height: 0;
   max-height: none !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+}
+
+/* 表单内栅格自行控制间距：避免 Form.Item 默认下外边距与 Flex 间距叠加 */
+.model-config-form .ant-form-item,
+.channel-connection-form .ant-form-item {
+  margin-bottom: 0;
+}
+
+.model-config-form .ant-form-item-label,
+.channel-connection-form .ant-form-item-label {
+  padding-bottom: 4px;
 }

@@ -9,6 +9,7 @@ import ModelsPage from '../ModelsPage';
 import {CANDIDATE_LIST_HEIGHT, CHANNEL_CONTENT_WIDTH} from '../channelLayout';
 import {
   buildModelPriceInput,
+  buildProviderPriceInput,
   derivePlatformPreview,
   platformPriceInitialValues,
   providerPriceInitialValues,
@@ -463,7 +464,8 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     expect(await screen.findByText('管理渠道 · 私有模型渠道')).toBeInTheDocument();
     expect(screen.getByText('https://private.example/v1')).toBeInTheDocument();
     expect(screen.getByText('Anthropic')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('company-model')).toHaveAttribute('readonly');
+    expect(await screen.findByText('vendor-model')).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', {name: '平台模型 ID'})).not.toBeInTheDocument();
     expect(container.innerHTML).not.toContain('sk-live');
   });
 
@@ -551,7 +553,7 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     });
   });
 
-  it('上游模型 ID 可编辑且请求不包含平台模型 ID', async () => {
+  it('上游模型 ID 可编辑且请求不包含平台模型 ID（保存按钮提交）', async () => {
     const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
       if (init?.method === 'PATCH') {
         return jsonResponse(
@@ -569,16 +571,23 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     renderPage(<ChannelsPage />);
     await screen.findByText('主渠道');
     await userEvent.click(screen.getByRole('button', {name: '编辑渠道'}));
+    const upstreamCell = await screen.findByText('deepseek-chat');
+    expect(upstreamCell).toBeInTheDocument();
+    await userEvent.click(upstreamCell);
     const upstreamInput = await screen.findByLabelText('上游模型 ID deepseek-chat');
     await userEvent.clear(upstreamInput);
     await userEvent.type(upstreamInput, 'deepseek-chat-v2');
-    fireEvent.blur(upstreamInput);
+    // 编辑即草稿：未点保存前不发请求
+    expect(callsWithMethod(fetchMock, 'PATCH')).toHaveLength(0);
+    expect(screen.getByRole('button', {name: '保存修改'})).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', {name: '保存修改'}));
 
     await waitFor(() => expect(callsWithMethod(fetchMock, 'PATCH')).toHaveLength(1));
     const [target, init] = callsWithMethod(fetchMock, 'PATCH')[0];
     expect(target).toBe('/api/v1/admin/channels/ch1/models?model_id=deepseek-chat');
     expect(requestBody([target, init])).toEqual({upstream_model_id: 'deepseek-chat-v2'});
-    expect(screen.getByDisplayValue('deepseek-chat')).toHaveAttribute('readonly');
+    expect(await screen.findByText('deepseek-chat-v2')).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', {name: '平台模型 ID'})).not.toBeInTheDocument();
   });
 
   it('能力标签可多选标注且只提交 capabilities', async () => {
@@ -601,15 +610,21 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     renderPage(<ChannelsPage />);
     await screen.findByText('主渠道');
     await userEvent.click(screen.getByRole('button', {name: '编辑渠道'}));
+    const editRow = await screen.findByRole('row', {name: /deepseek-chat/});
+    await userEvent.click(within(editRow).getAllByRole('cell')[1]);
     await userEvent.click(await screen.findByLabelText('能力 deepseek-chat'));
     await userEvent.click(await screen.findByText('深度思考'));
+    // 多选不再因保存/刷新被禁用关闭：可连续选择第二项
+    await userEvent.click(await screen.findByText('视觉理解'));
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByRole('button', {name: '保存修改'}));
 
     await waitFor(() => expect(callsWithMethod(fetchMock, 'PATCH')).toHaveLength(1));
     const [target, init] = callsWithMethod(fetchMock, 'PATCH')[0];
     expect(target).toBe('/api/v1/admin/channels/ch1/models?model_id=deepseek-chat');
-    expect(requestBody([target, init])).toEqual({capabilities: ['thinking']});
+    expect(requestBody([target, init])).toEqual({capabilities: ['thinking', 'vision']});
     const addedRow = screen.getByRole('row', {name: /deepseek-chat/});
-    expect(await within(addedRow).findByText('深度思考')).toBeInTheDocument();
+    expect(await within(addedRow).findByText('文本模型、深度思考')).toBeInTheDocument();
   });
 
   it('移除渠道模型调用单条删除接口且不提交整表 PATCH', async () => {
@@ -623,9 +638,10 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     renderPage(<ChannelsPage />);
     await screen.findByText('主渠道');
     await userEvent.click(screen.getByRole('button', {name: '编辑渠道'}));
-    const addedRow = await screen.findByRole('row', {name: /deepseek-chat/});
-    expect(within(addedRow).getByLabelText('能力 deepseek-chat')).toBeInTheDocument();
+    expect(await screen.findByRole('row', {name: /deepseek-chat/})).toBeInTheDocument();
     await userEvent.click(await screen.findByRole('button', {name: '移除模型 deepseek-chat'}));
+    expect(await screen.findAllByText('移除模型 deepseek-chat？')).not.toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', {name: '移除'}));
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
@@ -664,18 +680,20 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     await screen.findByText('主渠道');
     await userEvent.click(screen.getByRole('button', {name: '编辑渠道'}));
 
+    await userEvent.click(await screen.findByText(`up-${modelId}`));
     const upstreamInput = await screen.findByLabelText(`上游模型 ID ${modelId}`);
     await userEvent.clear(upstreamInput);
     await userEvent.type(upstreamInput, 'upstream-renamed');
-    fireEvent.blur(upstreamInput);
+    await userEvent.click(screen.getByRole('button', {name: '保存修改'}));
 
     await waitFor(() => expect(callsWithMethod(fetchMock, 'PATCH')).toHaveLength(1));
     const [target, init] = callsWithMethod(fetchMock, 'PATCH')[0];
     expect(target).toBe(`/api/v1/admin/channels/ch1/models?model_id=${encoded}`);
     expect(requestBody([target, init])).toEqual({upstream_model_id: 'upstream-renamed'});
-    expect(await screen.findByDisplayValue('upstream-renamed')).toBeInTheDocument();
+    expect(await screen.findByText('upstream-renamed')).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', {name: `移除模型 ${modelId}`}));
+    await userEvent.click(await screen.findByRole('button', {name: '移除'}));
     await waitFor(() => expect(callsWithMethod(fetchMock, 'DELETE')).toHaveLength(1));
     expect(callsWithMethod(fetchMock, 'DELETE')[0][0]).toBe(
       `/api/v1/admin/channels/ch1/models?model_id=${encoded}`,
@@ -699,10 +717,11 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     renderPage(<ChannelsPage />);
     await screen.findByText('主渠道');
     await userEvent.click(screen.getByRole('button', {name: '编辑渠道'}));
+    await userEvent.click(await screen.findByText('deepseek-chat'));
     const upstreamInput = await screen.findByLabelText('上游模型 ID deepseek-chat');
     await userEvent.clear(upstreamInput);
     await userEvent.type(upstreamInput, 'deepseek-chat-v2');
-    fireEvent.blur(upstreamInput);
+    await userEvent.click(screen.getByRole('button', {name: '保存修改'}));
 
     expect(
       await screen.findByText(
@@ -729,8 +748,12 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     renderPage(<ChannelsPage />);
     await screen.findByText('主渠道');
     await userEvent.click(screen.getByRole('button', {name: '编辑渠道'}));
+    const editRow = await screen.findByRole('row', {name: /deepseek-chat/});
+    await userEvent.click(within(editRow).getAllByRole('cell')[1]);
     await userEvent.click(await screen.findByLabelText('能力 deepseek-chat'));
     await userEvent.click(await screen.findByText('深度思考'));
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByRole('button', {name: '保存修改'}));
 
     expect(
       await screen.findByText(
@@ -759,13 +782,14 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     await screen.findByText('主渠道');
     await userEvent.click(screen.getByRole('button', {name: '编辑渠道'}));
     await userEvent.click(await screen.findByRole('button', {name: '移除模型 deepseek-chat'}));
+    await userEvent.click(await screen.findByRole('button', {name: '移除'}));
 
     expect(
       await screen.findByText(
         '渠道模型不存在：deepseek-chat（GATEWAY_MODEL_NOT_FOUND，trace_id: trace-remove-404）',
       ),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText('平台模型 ID deepseek-chat')).toHaveValue('deepseek-chat');
+    expect(screen.getByRole('row', {name: /deepseek-chat/})).toBeInTheDocument();
     expect(screen.getByRole('button', {name: '移除模型 deepseek-chat'})).toBeEnabled();
     expect(screen.queryByText('尚未添加渠道模型')).not.toBeInTheDocument();
   });
@@ -786,6 +810,7 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     await screen.findByText('主渠道');
     await userEvent.click(screen.getByRole('button', {name: '编辑渠道'}));
     await userEvent.click(await screen.findByRole('button', {name: '移除模型 deepseek-chat'}));
+    await userEvent.click(await screen.findByRole('button', {name: '移除'}));
 
     expect(
       await screen.findByText(
@@ -826,9 +851,10 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     await screen.findByText('主渠道');
     await userEvent.click(screen.getByRole('button', {name: '编辑渠道'}));
     await userEvent.click(await screen.findByRole('button', {name: '移除模型 deepseek-chat'}));
+    await userEvent.click(await screen.findByRole('button', {name: '移除'}));
 
     expect(await screen.findByText('渠道模型移除失败，请稍后重试（HTTP 400）')).toBeInTheDocument();
-    expect(screen.getByLabelText('平台模型 ID deepseek-chat')).toHaveValue('deepseek-chat');
+    expect(screen.getByRole('row', {name: /deepseek-chat/})).toBeInTheDocument();
     expect(screen.getByRole('button', {name: '移除模型 deepseek-chat'})).toBeEnabled();
     expect(screen.queryByText('尚未添加渠道模型')).not.toBeInTheDocument();
   });
@@ -891,13 +917,46 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
       {upstream_model_id: 'unknown', already_added: false, capabilities: null, context_window: null, max_output_tokens: null},
       {upstream_model_id: 'plain', already_added: false, capabilities: [], context_window: 64000, max_output_tokens: 4000},
     ]} />);
-    const known = (await screen.findByText('dashscope/known')).closest('tr') as HTMLElement;
+    const known = (await screen.findByText('known')).closest('tr') as HTMLElement;
     expect(within(known).getByText('深度思考、视觉理解')).toBeInTheDocument();
     expect(within(known).getByText('1,000,000')).toBeInTheDocument();
     expect(within(known).getByText('131,072')).toBeInTheDocument();
-    const unknown = screen.getByText('dashscope/unknown').closest('tr') as HTMLElement;
+    const unknown = screen.getByText('unknown').closest('tr') as HTMLElement;
     expect(within(unknown).getAllByText('上游未提供')).toHaveLength(3);
-    expect(within(screen.getByText('dashscope/plain').closest('tr') as HTMLElement).getByText('无已知能力')).toBeInTheDocument();
+    expect(within(screen.getByText('plain').closest('tr') as HTMLElement).getByText('无已知能力')).toBeInTheDocument();
+  });
+  it('进入模型步骤优先读取候选缓存并按缓存渲染，仅手动同步才请求上游', async () => {
+    let syncAttempts = 0;
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      if (target === '/api/v1/admin/models') {
+        return jsonResponse(200, []);
+      }
+      if (target === '/api/v1/admin/channels/chan-1/models/candidates') {
+        return jsonResponse(200, {
+          channel_id: 'chan-1',
+          synced_at: '2026-11-24T00:00:00Z',
+          candidates: [{upstream_model_id: 'cached-model', already_added: false}],
+        });
+      }
+      if (target.endsWith('/models/sync') && init?.method === 'POST') {
+        syncAttempts++;
+        return jsonResponse(200, {
+          channel_id: 'chan-1',
+          synced_at: '2026-11-24T01:00:00Z',
+          candidates: [{upstream_model_id: 'fresh-model', already_added: false}],
+        });
+      }
+      throw new Error(`未预期的请求：${target}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ModelPicker channelId="chan-1" provider="deepseek" />);
+
+    expect(await screen.findByRole('checkbox', {name: 'cached-model'}, {timeout: 5000})).toBeEnabled();
+    expect(syncAttempts).toBe(0);
+    await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
+    expect(await screen.findByRole('checkbox', {name: 'fresh-model'}, {timeout: 5000})).toBeEnabled();
+    expect(syncAttempts).toBe(1);
   });
   it('进入模型步骤自动同步一次，失败后可手动重试', async () => {
     let syncAttempts = 0;
@@ -1042,12 +1101,9 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
     await waitFor(() => expect(screen.getByRole('button', {name: '同步模型'})).toBeEnabled());
     await userEvent.click(screen.getByRole('button', {name: '手动添加模型'}));
     await userEvent.type(screen.getByLabelText('手动上游模型 ID'), 'MiniMax/MiniMax-M4');
-    expect(screen.getByLabelText('手动平台模型 ID')).toHaveTextContent('deepseek/MiniMax/MiniMax-M4');
     await userEvent.click(screen.getByRole('button', {name: '添加手动模型'}));
     await userEvent.click(screen.getByRole('tab', {name: '已添加模型'}));
-    expect(
-      await screen.findByLabelText('平台模型 ID deepseek/MiniMax/MiniMax-M4'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('MiniMax/MiniMax-M4')).toBeInTheDocument();
 
     // 同一上游 ID 再加一次：服务端幂等跳过，抽屉目录不重复
     await userEvent.click(screen.getByRole('tab', {name: '所有可用模型'}));
@@ -1056,10 +1112,10 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
     await userEvent.click(screen.getByRole('button', {name: '添加手动模型'}));
     expect(await screen.findByText('已添加 0，跳过 1')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', {name: '已添加模型'}));
-    expect(screen.getAllByLabelText('平台模型 ID deepseek/MiniMax/MiniMax-M4')).toHaveLength(1);
+    expect(screen.getAllByText('MiniMax/MiniMax-M4')).toHaveLength(1);
   });
 
-  it('同步候选只读展示将生成的平台模型 ID，添加请求不带平台模型 ID', async () => {
+  it('候选表不展示平台模型 ID，添加请求只带上游模型 ID', async () => {
     const addedBodies: Record<string, unknown>[] = [];
     const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
       const target = String(url);
@@ -1089,10 +1145,8 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
     await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
     expect(await screen.findByRole('checkbox', {name: 'model-a'})).toBeEnabled();
     expect(screen.getByRole('checkbox', {name: 'model-b'})).toBeDisabled();
-    const platformId = screen.getByLabelText('model-a 平台模型 ID');
-    expect(platformId).toHaveTextContent('deepseek/model-a');
-    expect(platformId.tagName).not.toBe('INPUT');
-    expect(screen.queryByRole('textbox', {name: /平台模型 ID/})).not.toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', {name: '平台模型 ID'})).not.toBeInTheDocument();
+    expect(screen.queryByText('deepseek/model-a')).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('checkbox', {name: 'model-a'}));
     await userEvent.click(screen.getByRole('button', {name: '添加所选'}));
@@ -1177,14 +1231,13 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
     ).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', {name: '手动添加模型'}));
     await userEvent.type(screen.getByLabelText('手动上游模型 ID'), 'claude-upstream');
-    expect(screen.getByLabelText('手动平台模型 ID')).toHaveTextContent('deepseek/claude-upstream');
     await userEvent.click(screen.getByRole('button', {name: '添加手动模型'}));
 
     expect(await screen.findByText('已添加 1，跳过 0')).toBeInTheDocument();
     expect(addedBodies).toEqual([{models: [{upstream_model_id: 'claude-upstream'}]}]);
   });
 
-  it('批量添加后立即刷新抽屉目录且平台 ID 只读', async () => {
+  it('批量添加后立即刷新抽屉目录', async () => {
     let catalog = channelFixture().model_catalog as Array<{
       model_id: string;
       upstream_model_id: string;
@@ -1220,7 +1273,7 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
 
     expect(await screen.findByText('已添加 1，跳过 0')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', {name: '已添加模型'}));
-    expect(await screen.findByLabelText('平台模型 ID deepseek/model-a')).toHaveAttribute('readonly');
+    expect(await screen.findByRole('row', {name: /^model-a/})).toBeInTheDocument();
     expect(callsWithMethod(fetchMock, 'PATCH')).toHaveLength(0);
   });
 
@@ -1252,7 +1305,7 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
   });
 });
 
-describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_000}, () => {
+describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_000}, () => {
   it('模型列表与配置抽屉展示供应商品牌图标', async () => {
     const model = adminModelFixture({label: 'DeepSeek Chat'});
     await openModel(model);
@@ -1353,14 +1406,17 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     const drawer = screen.getByRole('dialog', {name: `配置模型 · ${model.label}`});
     const text = drawer.textContent ?? '';
     expect(text).toContain('供应商原价');
-    expect(text).toContain('模型系数');
-    expect(text).toContain('平台价');
-    expect(text.indexOf('供应商原价')).toBeLessThan(text.indexOf('模型系数'));
-    expect(text.indexOf('模型系数')).toBeLessThan(text.indexOf('平台价由服务端'));
+    expect(text).toContain('平台价格设置');
+    expect(text).toContain('平台价由服务端');
+    expect(text.indexOf('供应商原价')).toBeLessThan(text.indexOf('平台价格设置'));
+    expect(text.indexOf('平台价格设置')).toBeLessThan(text.indexOf('平台价由服务端'));
     expect(text).not.toContain('参考结构单价');
     expect(drawer.querySelector('[name$="cache_in_prompt_tokens"]')).toBeNull();
-    expect(within(drawer).getByLabelText('输入（缓存未命中）状态')).toBeInTheDocument();
-    expect(within(drawer).getByLabelText('输入（缓存未命中）原价')).toBeInTheDocument();
+    expect(within(drawer).getByLabelText('输入（缓存未命中）')).toBeInTheDocument();
+    expect(within(drawer).queryByLabelText(/原价状态|缓存命中状态|缓存写入状态|输出状态/)).not.toBeInTheDocument();
+    expect(within(drawer).queryByLabelText('币种')).not.toBeInTheDocument();
+    expect(within(drawer).queryByLabelText('原价单位')).not.toBeInTheDocument();
+    expect(within(drawer).getByText(/币种与单位：USD/)).toBeInTheDocument();
     expect(within(drawer).getByLabelText('模型系数')).toBeInTheDocument();
     expect(within(drawer).getByLabelText('兑换比例（显式输入占位）')).toBeInTheDocument();
     expect(within(drawer).queryByText('用户价格')).not.toBeInTheDocument();
@@ -1382,7 +1438,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     expect(screen.getByText('价格未配置')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', {name: '配置'}));
     expect(
-      (await screen.findAllByText('价格维度未补齐：模型不可用，请补齐原价或显式声明不收费')).length,
+      (await screen.findAllByText(/价格维度未补齐：模型不可用，请补齐原价或填 0 表示不收费/)).length,
     ).toBeGreaterThan(0);
     view.unmount();
 
@@ -1459,11 +1515,12 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
 
   it('原价维度三态、思考模式输出价、阶梯与忙闲时段可提交，且先发原价再发平台价', async () => {
     const fetchMock = await openModel();
-    const outputPrice = screen.getByLabelText('输出原价');
+    const outputPrice = screen.getByLabelText('输出');
     await userEvent.clear(outputPrice);
     await userEvent.type(outputPrice, '3');
     await userEvent.type(screen.getByLabelText('思考模式输出价（可选）'), '4');
 
+    await userEvent.click(screen.getByRole('button', {name: /展开高级价格选项/}));
     await userEvent.click(screen.getByRole('button', {name: '新增阶梯价'}));
     await replaceInput('阶梯输入原价', '1');
     await replaceInput('阶梯缓存命中', '0.2');
@@ -1579,7 +1636,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     renderPage(<ModelsPage />);
     await screen.findByText(model.label);
     await userEvent.click(screen.getByRole('button', {name: '配置'}));
-    const outputPrice = screen.getByLabelText('输出原价');
+    const outputPrice = screen.getByLabelText('输出');
     await userEvent.clear(outputPrice);
     await userEvent.type(outputPrice, '3');
     await userEvent.click(screen.getByRole('button', {name: '保存'}));
@@ -1691,7 +1748,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
 
     expect(await screen.findByText('模型配置保存失败，请稍后重试（HTTP 400）')).toBeInTheDocument();
     expect(screen.getByRole('dialog', {name: `配置模型 · ${model.label}`})).toBeInTheDocument();
-    expect(screen.getByRole('cell', {name: 'medium'})).toBeInTheDocument();
+    expect(screen.getByRole('cell', {name: '中'})).toBeInTheDocument();
     expect(listReads).toBe(1);
     expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(1);
     expect(screen.queryByText('模型配置已保存')).not.toBeInTheDocument();
@@ -1706,34 +1763,64 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     await waitFor(() => expect(listReads).toBe(2));
   });
 
-  it('下架确认后保存返回非标准错误体：弹层提示与抽屉摘要都显示 HTTP 状态码，弹层保持可重试', async () => {
+  it('列表上架开关下架确认后保存失败展示标准错误提示', async () => {
     const model = adminModelFixture();
     const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) =>
       init?.method === 'PUT' ? new Response(null, {status: 400}) : jsonResponse(200, [model]),
     );
-    await openModelWith(fetchMock, model);
-    await userEvent.click(screen.getByLabelText('上架状态'));
-    await userEvent.click(screen.getByRole('button', {name: '保存'}));
-    expect(await screen.findByText('二次确认：下架现有模型')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ModelsPage />);
+    const toggle = await screen.findByRole('switch', {name: `上架状态 ${model.label}`});
+    await userEvent.click(toggle);
+    expect(await screen.findAllByText(`下架${model.label}？`)).not.toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', {name: '下架'}));
 
-    expect(await screen.findByText('执行失败：请稍后重试（HTTP 400）')).toBeInTheDocument();
-    expect(await screen.findByText('模型配置保存失败，请稍后重试（HTTP 400）')).toBeInTheDocument();
-    expect(screen.getByRole('button', {name: '确认执行'})).toBeEnabled();
+    expect(await screen.findByText('上架状态更新失败，请稍后重试（HTTP 400）')).toBeInTheDocument();
     expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(1);
-    expect(screen.queryByText('已下架')).not.toBeInTheDocument();
+    expect(requestBody(callsWithMethod(fetchMock, 'PUT')[0])).toEqual({
+      is_available: false,
+      default_level: null,
+    });
   });
 
-  it('下架保存前展示影响确认', async () => {
-    const fetchMock = await openModel();
-    await userEvent.click(screen.getByLabelText('上架状态'));
-    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+  it('列表上架开关下架前展示影响确认', async () => {
+    const model = adminModelFixture();
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) =>
+      init?.method === 'PUT'
+        ? jsonResponse(200, {...model, is_available: false})
+        : jsonResponse(200, [model]),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ModelsPage />);
+    const toggle = await screen.findByRole('switch', {name: `上架状态 ${model.label}`});
+    await userEvent.click(toggle);
 
-    expect(await screen.findByText('二次确认：下架现有模型')).toBeInTheDocument();
+    expect(await screen.findAllByText(`下架${model.label}？`)).not.toHaveLength(0);
     expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(0);
-    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
+    await userEvent.click(screen.getByRole('button', {name: '下架'}));
     await waitFor(() => expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(1));
-    expect(requestBody(callsWithMethod(fetchMock, 'PUT')[0])).toMatchObject({is_available: false});
+    expect(requestBody(callsWithMethod(fetchMock, 'PUT')[0])).toEqual({
+      is_available: false,
+      default_level: null,
+    });
+  });
+
+  it('列表上架开关可直接上架已下架模型', async () => {
+    const model = adminModelFixture({is_available: false, state: 'disabled'});
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) =>
+      init?.method === 'PUT'
+        ? jsonResponse(200, {...model, is_available: true})
+        : jsonResponse(200, [model]),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ModelsPage />);
+    const toggle = await screen.findByRole('switch', {name: `上架状态 ${model.label}`});
+    await userEvent.click(toggle);
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(1));
+    expect(requestBody(callsWithMethod(fetchMock, 'PUT')[0])).toEqual({
+      is_available: true,
+      default_level: null,
+    });
   });
 
   it('空列表与加载失败都有明确反馈', async () => {
@@ -1807,35 +1894,59 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     renderPage(<ModelsPage />);
     await screen.findByText(labelText ?? model.label);
     await userEvent.click(screen.getByRole('button', {name: '配置'}));
-    await screen.findByLabelText('上架状态');
+    await screen.findByLabelText('默认思考档');
   }
 
   async function chooseDefaultLevel(level: string) {
+    const labels: Record<string, string> = {low: '低', medium: '中', high: '高', xhigh: '极高', max: '最大'};
     await userEvent.click(screen.getByLabelText('默认思考档'));
     await userEvent.click(
-      await screen.findByText(level, {selector: '.ant-select-item-option-content'}),
+      await screen.findByText(labels[level] ?? level, {selector: '.ant-select-item-option-content'}),
     );
   }
 });
 
 describe('价格三层纯计算辅助', () => {
-  it('平台价预览按 原价÷1000×兑换比例×系数 推导，missing 显示待补齐、declared_free 按 0', () => {
+  it('平台价预览按 原价÷1000×兑换比例×系数 推导，留空显示待补齐、0 按 0 计', () => {
     const model = adminModelFixture();
     const preview = derivePlatformPreview({
       ...providerPriceInitialValues(model),
       ...platformPriceInitialValues(model),
       coefficient: 2,
       exchange_ratio: 500,
-      cache_read_state: 'missing',
       cache_read_price: null,
-      cache_write_state: 'declared_free',
-      cache_write_price: null,
+      cache_write_price: 0,
     });
     expect(preview).not.toBeNull();
     expect(preview?.input_uncached).toBe(1);
     expect(preview?.output).toBe(2);
     expect(preview?.cache_read).toBeNull();
     expect(preview?.cache_write).toBe(0);
+  });
+
+  it('无状态字段：留空=missing、填 0=declared_free、上游 priced 0 保持 priced', () => {
+    const model = adminModelFixture();
+    const built = buildProviderPriceInput(model, {
+      ...providerPriceInitialValues(model),
+      cache_read_price: null,
+      cache_write_price: 0,
+    });
+    expect(built.cache_read_state).toBe('missing');
+    expect(built.cache_read_price).toBeNull();
+    expect(built.cache_write_state).toBe('declared_free');
+    expect(built.cache_write_price).toBeNull();
+    expect(built.input_uncached_state).toBe('priced');
+
+    const freeModel = adminModelFixture({
+      provider_price: {
+        ...adminModelFixture().provider_price!,
+        cache_write_state: 'priced',
+        cache_write_price: 0,
+      },
+    });
+    const kept = buildProviderPriceInput(freeModel, providerPriceInitialValues(freeModel));
+    expect(kept.cache_write_state).toBe('priced');
+    expect(kept.cache_write_price).toBe(0);
   });
 
   it('模型系数与兑换比例缺失时不生成平台价预览，且输入构造禁填平台价', () => {

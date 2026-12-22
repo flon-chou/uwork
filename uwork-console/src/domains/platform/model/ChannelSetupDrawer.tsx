@@ -1,5 +1,5 @@
 import {useQuery} from '@tanstack/react-query';
-import {EditOutlined} from '@ant-design/icons';
+import {EditOutlined, WarningOutlined} from '@ant-design/icons';
 import {
   Alert,
   App,
@@ -13,6 +13,7 @@ import {
   Space,
   Steps,
   Tabs,
+  Tooltip,
   Typography,
   theme,
 } from 'antd';
@@ -28,6 +29,7 @@ import {
   updateChannelModel,
   type CatalogEntry,
   type Channel,
+  type ChannelModelPatchRequest,
   type ChannelPatchRequest,
   type ChannelProtocol,
   type ModelCapability,
@@ -44,7 +46,8 @@ import ModelResyncButton from './ModelResyncButton';
 import ThinkingOverrideCell from './ThinkingOverrideCell';
 import WindowOverrideCell from './WindowOverrideCell';
 import ProviderCards from './ProviderCards';
-import {MODEL_CAPABILITY_OPTIONS} from './modelCapabilities';
+import {capabilityText, MODEL_CAPABILITY_OPTIONS} from './modelCapabilities';
+import {thinkingLevelLabel, thinkingLevelsText} from './thinkingLevels';
 import {
   ADDED_COLUMNS,
   ADDED_LIST_HEIGHT,
@@ -59,21 +62,39 @@ export interface ChannelSetupDrawerProps {
   onSaved: (channel: Channel) => void;
 }
 
+interface ModelDraft {
+  upstream_model_id?: string;
+  capabilities?: ModelCapability[];
+  context_window?: number | null;
+  max_output_tokens?: number | null;
+  thinking_levels?: string[] | null;
+}
+
+type ModelDrafts = Record<string, ModelDraft>;
+
+interface PendingModelChange {
+  entry: CatalogEntry;
+  patch: ChannelModelPatchRequest;
+  error?: string;
+}
+
 export default function ChannelSetupDrawer({
   open,
   channel,
   onClose,
   onSaved,
 }: ChannelSetupDrawerProps) {
-  const {message} = App.useApp();
+  const {message, modal} = App.useApp();
   const {token} = theme.useToken();
   const [currentChannel, setCurrentChannel] = useState<Channel | null>(channel);
   const [editing, setEditing] = useState(Boolean(channel));
   const [step, setStep] = useState(channel ? 2 : 0);
   const [provider, setProvider] = useState<string | null>(null);
   const [connectionEditing, setConnectionEditing] = useState(false);
-  const [upstreamDrafts, setUpstreamDrafts] = useState<Record<string, string>>({});
+  const [drafts, setDrafts] = useState<ModelDrafts>({});
+  const [editingRowId, setEditingRowId] = useState<string | null>(null);
   const [savingModel, setSavingModel] = useState<string | null>(null);
+  const [savingBatch, setSavingBatch] = useState(false);
   const [probing, setProbing] = useState(false);
   const [statusPending, setStatusPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -98,25 +119,110 @@ export default function ChannelSetupDrawer({
     setStep(channel ? 2 : 0);
     setProvider(null);
     setConnectionEditing(false);
+    setDrafts({});
+    setEditingRowId(null);
     setError(null);
     setSavingModel(null);
+    setSavingBatch(false);
     setProbing(false);
     setStatusPending(false);
   }, [open]);
 
-  useEffect(() => {
-    if (!currentChannel) {
-      setUpstreamDrafts({});
-      return;
+  const updateDraft = (modelId: string, patch: Partial<ModelDraft>) => {
+    setDrafts(previous => ({...previous, [modelId]: {...previous[modelId], ...patch}}));
+  };
+
+  const clearDraft = (modelId: string) => {
+    setDrafts(previous => {
+      if (!(modelId in previous)) return previous;
+      const next = {...previous};
+      delete next[modelId];
+      return next;
+    });
+  };
+
+  const buildPatch = (entry: CatalogEntry, draft: ModelDraft | undefined): PendingModelChange | null => {
+    if (!draft) {
+      return null;
     }
-    setUpstreamDrafts(
-      Object.fromEntries(
-        currentChannel.model_catalog.map(entry => [entry.model_id, entry.upstream_model_id]),
-      ),
-    );
-  }, [currentChannel?.model_catalog]);
+    const snapshot = snapshotOf(entry.model_id);
+    const patch: ChannelModelPatchRequest = {};
+    if (draft.upstream_model_id !== undefined) {
+      const nextUpstream = draft.upstream_model_id.trim();
+      if (!nextUpstream) {
+        return {entry, patch, error: `上游模型 ID 不能为空：${entry.model_id}`};
+      }
+      if (nextUpstream !== entry.upstream_model_id) {
+        patch.upstream_model_id = nextUpstream;
+      }
+    }
+    if (draft.capabilities !== undefined) {
+      const baseline = entry.capabilities ?? [];
+      if (!sameStringSet(draft.capabilities, baseline)) {
+        // 无运营覆盖且选成上游快照原样时不制造冗余覆盖
+        const equalsUpstream = baseline.length === 0
+          && sameStringSet(draft.capabilities, snapshot?.capabilities ?? []);
+        if (!equalsUpstream) {
+          patch.capabilities = draft.capabilities;
+        }
+      }
+    }
+    const sources = snapshot?.field_sources;
+    if (draft.context_window !== undefined) {
+      if (draft.context_window === null) {
+        if (sources?.context_window === 'operator') {
+          patch.context_window = null;
+        }
+      } else if (draft.context_window !== (snapshot?.context_window ?? null)) {
+        patch.context_window = draft.context_window;
+      }
+    }
+    if (draft.max_output_tokens !== undefined) {
+      if (draft.max_output_tokens === null) {
+        if (sources?.max_output_tokens === 'operator') {
+          patch.max_output_tokens = null;
+        }
+      } else if (draft.max_output_tokens !== (snapshot?.max_output_tokens ?? null)) {
+        patch.max_output_tokens = draft.max_output_tokens;
+      }
+    }
+    if (draft.thinking_levels !== undefined) {
+      if (draft.thinking_levels === null) {
+        if (sources?.thinking_levels === 'operator') {
+          patch.thinking_levels = null;
+        }
+      } else if (!sameStringSet(draft.thinking_levels, snapshot?.thinking_levels ?? [])) {
+        patch.thinking_levels = draft.thinking_levels;
+      }
+    }
+    return Object.keys(patch).length > 0 ? {entry, patch} : null;
+  };
+
+  const pendingChanges: PendingModelChange[] = (currentChannel?.model_catalog ?? [])
+    .map(entry => buildPatch(entry, drafts[entry.model_id]))
+    .filter((change): change is PendingModelChange => change !== null);
+  const dirtyIds = new Set(pendingChanges.map(change => change.entry.model_id));
 
   const close = () => {
+    if (savingBatch) {
+      return;
+    }
+    if (pendingChanges.length > 0) {
+      modal.confirm({
+        title: '放弃未保存的修改？',
+        content: '抽屉里有尚未保存的模型修改，关闭后这些修改将丢失。',
+        okText: '放弃修改',
+        cancelText: '继续编辑',
+        okButtonProps: {danger: true},
+        onOk: () => {
+          setDrafts({});
+          setConnectionEditing(false);
+          setError(null);
+          onClose();
+        },
+      });
+      return;
+    }
     setConnectionEditing(false);
     setError(null);
     onClose();
@@ -159,91 +265,60 @@ export default function ChannelSetupDrawer({
     onSaved(next);
   };
 
-  const saveUpstream = async (entry: CatalogEntry) => {
-    if (!currentChannel) {
+  const saveDrafts = async () => {
+    if (!currentChannel || savingBatch || pendingChanges.length === 0) {
       return;
     }
-    const upstreamModelId = upstreamDrafts[entry.model_id]?.trim() ?? '';
-    if (!upstreamModelId || upstreamModelId === entry.upstream_model_id) {
+    const invalid = pendingChanges.find(change => change.error);
+    if (invalid) {
+      setError(invalid.error ?? '请检查输入');
+      message.error(invalid.error ?? '请检查输入');
       return;
     }
-    setSavingModel(entry.model_id);
+    setSavingBatch(true);
     setError(null);
+    let nextChannel = currentChannel;
+    let savedCount = 0;
+    let failedModelId: string | null = null;
     try {
-      const next = await updateChannelModel(currentChannel.id, entry.model_id, {
-        upstream_model_id: upstreamModelId,
-      });
-      setCurrentChannel(next);
-      onSaved(next);
-      message.success('上游模型 ID 已更新');
-    } catch (cause) {
-      // 失败后输入框回到已保存值，避免未落库的草稿看起来像已生效。
-      setUpstreamDrafts(previous => ({...previous, [entry.model_id]: entry.upstream_model_id}));
-      setError(formatFailure(cause, '上游模型 ID 更新失败，请稍后重试'));
-    } finally {
-      setSavingModel(null);
-    }
-  };
-
-  const commitUpstream = (entry: CatalogEntry) => {
-    const draft = upstreamDrafts[entry.model_id];
-    if (draft === undefined || !draft.trim()) {
-      setUpstreamDrafts(previous => ({...previous, [entry.model_id]: entry.upstream_model_id}));
-      return;
-    }
-    void saveUpstream(entry);
-  };
-
-  const saveCapabilities = async (entry: CatalogEntry, capabilities: ModelCapability[]) => {
-    if (!currentChannel) {
-      return;
-    }
-    setSavingModel(entry.model_id);
-    setError(null);
-    try {
-      const next = await updateChannelModel(currentChannel.id, entry.model_id, {capabilities});
-      setCurrentChannel(next);
-      onSaved(next);
+      for (const change of pendingChanges) {
+        failedModelId = change.entry.model_id;
+        nextChannel = await updateChannelModel(currentChannel.id, change.entry.model_id, change.patch);
+        savedCount += 1;
+        clearDraft(change.entry.model_id);
+      }
+      setCurrentChannel(nextChannel);
+      onSaved(nextChannel);
       await snapshots.refetch();
+      setEditingRowId(null);
+      message.success('模型修改已保存');
     } catch (cause) {
-      setError(formatFailure(cause, '能力标签更新失败，请稍后重试'));
+      if (failedModelId) {
+        // 失败行回到已保存值（与 US-PLT-05 失败不残留口径一致），其余未尝试行保留草稿
+        clearDraft(failedModelId);
+      }
+      if (savedCount > 0) {
+        setCurrentChannel(nextChannel);
+        onSaved(nextChannel);
+        await snapshots.refetch();
+        message.warning(`已保存 ${savedCount} 个模型，其余未保存`);
+      }
+      setError(formatFailure(cause, '模型修改保存失败，请稍后重试'));
     } finally {
-      setSavingModel(null);
+      setSavingBatch(false);
     }
   };
 
-  const saveWindow = async (entry: CatalogEntry, field: 'context_window' | 'max_output_tokens', value: number | null) => {
-    if (!currentChannel) return false;
-    setSavingModel(entry.model_id);
-    setError(null);
-    try {
-      const next = await updateChannelModel(currentChannel.id, entry.model_id, {[field]: value});
-      setCurrentChannel(next);
-      onSaved(next);
-      await snapshots.refetch();
-      return true;
-    } catch (cause) {
-      setError(formatFailure(cause, '窗口更新失败'));
-      return false;
-    } finally {
-      setSavingModel(null);
-    }
-  };
-
-  const saveThinking = async (entry: CatalogEntry, patch: {thinking_levels?: string[] | null}) => {
-    if (!currentChannel) return false;
-    setSavingModel(entry.model_id);
-    setError(null);
-    try {
-      await updateChannelModel(currentChannel.id, entry.model_id, patch);
-      await snapshots.refetch();
-      return true;
-    } catch (cause) {
-      setError(formatFailure(cause, '思考档位更新失败'));
-      return false;
-    } finally {
-      setSavingModel(null);
-    }
+  const confirmRemove = (entry: CatalogEntry) => {
+    modal.confirm({
+      title: `移除模型 ${entry.model_id}？`,
+      content: '该模型的上架状态、默认档与价格配置将一并删除，历史账单不受影响。',
+      okText: '移除',
+      cancelText: '取消',
+      okButtonProps: {danger: true, autoInsertSpace: false},
+      cancelButtonProps: {autoInsertSpace: false},
+      onOk: () => removeModel(entry),
+    });
   };
 
   const removeModel = async (entry: CatalogEntry) => {
@@ -254,6 +329,10 @@ export default function ChannelSetupDrawer({
     setError(null);
     try {
       await removeChannelModel(currentChannel.id, entry.model_id);
+      clearDraft(entry.model_id);
+      if (editingRowId === entry.model_id) {
+        setEditingRowId(null);
+      }
       const modelCatalog = currentChannel.model_catalog.filter(model => model.model_id !== entry.model_id);
       const next = {...currentChannel, model_catalog: modelCatalog, model_count: modelCatalog.length};
       setCurrentChannel(next);
@@ -310,8 +389,21 @@ export default function ChannelSetupDrawer({
     }
   };
 
+  const cellEditProps = (entry: CatalogEntry) => {
+    const editingRow = editingRowId === entry.model_id;
+    return {
+      onClick: () => {
+        if (!editingRow) {
+          setEditingRowId(entry.model_id);
+        }
+      },
+      style: {cursor: editingRow ? 'default' : 'pointer'},
+      ...(editingRow ? {} : {title: '单击进入编辑'}),
+    };
+  };
+
   const footer = (
-    <Space wrap>
+    <Flex justify="flex-end" gap="small" wrap>
       <Button autoInsertSpace={false} onClick={close}>
         {!editing && currentChannel && step === 2 ? '完成' : '关闭'}
       </Button>
@@ -323,12 +415,23 @@ export default function ChannelSetupDrawer({
       {!editing && step === 1 && (
         <Button onClick={() => setStep(0)}>上一步</Button>
       )}
-    </Space>
+      {step === 2 && currentChannel && (
+        <Button
+          autoInsertSpace={false}
+          type="primary"
+          loading={savingBatch}
+          disabled={pendingChanges.length === 0 || savingModel !== null || snapshots.isFetching}
+          onClick={() => void saveDrafts()}>
+          保存修改
+        </Button>
+      )}
+    </Flex>
   );
 
   return (
     <DetailDrawer
       open={open}
+      rootClassName="channel-setup-drawer"
       title={
         editing && currentChannel
           ? `管理渠道 · ${currentChannel.name}`
@@ -339,7 +442,7 @@ export default function ChannelSetupDrawer({
       width={CHANNEL_DRAWER_WIDTH}
       onClose={close}
       footer={footer}>
-      <Flex vertical gap={token.marginLG} style={{height: '100%', minHeight: 0}}>
+      <Flex vertical gap={token.marginLG} style={{flex: 1, minHeight: 0}}>
         {!editing && (
           <Steps
             size="small"
@@ -416,9 +519,19 @@ export default function ChannelSetupDrawer({
                   label: '已添加模型',
                   children: (
                     <div className="channel-model-list-fill">
-                      <Flex gap="small" wrap>
-                        <ModelResyncButton channelId={currentChannel.id} disabled={currentChannel.model_catalog.length === 0 || savingModel !== null}
+                      <Flex gap="small" wrap align="center" style={{paddingBottom: 12}}>
+                        <ModelResyncButton
+                          channelId={currentChannel.id}
+                          disabled={
+                            currentChannel.model_catalog.length === 0
+                            || savingModel !== null
+                            || savingBatch
+                            || pendingChanges.length > 0
+                          }
                           onSynced={() => void snapshots.refetch()} />
+                        {pendingChanges.length > 0 && (
+                          <Typography.Text type="warning">有 {pendingChanges.length} 个模型待保存</Typography.Text>
+                        )}
                         {snapshots.isError && <Typography.Text type="danger">{formatFailure(snapshots.error, '快照读取失败')}</Typography.Text>}
                       </Flex>
                       <DataTable<CatalogEntry>
@@ -430,104 +543,217 @@ export default function ChannelSetupDrawer({
                         scroll={{x: CHANNEL_CONTENT_WIDTH, y: ADDED_LIST_HEIGHT}}
                         columns={[
                           {
-                            title: '平台模型 ID',
-                            key: 'model_id',
-                            width: ADDED_COLUMNS.platformId,
-                            render: (_, entry) => (
-                              <Flex align="center" gap={token.marginXS}>
-                                <ModelIcon
-                                  iconUrl={currentChannel.icon_url}
-                                  size={20}
-                                />
-                                <Input
-                                  aria-label={`平台模型 ID ${entry.model_id}`}
-                                  value={entry.model_id}
-                                  readOnly
-                                />
-                              </Flex>
-                            ),
-                          },
-                          {
                             title: '上游模型 ID',
                             key: 'upstream_model_id',
+                            onCell: entry => cellEditProps(entry),
                             width: ADDED_COLUMNS.upstream,
-                            render: (_, entry) => (
-                              <Input
-                                aria-label={`上游模型 ID ${entry.model_id}`}
-                                value={upstreamDrafts[entry.model_id] ?? entry.upstream_model_id}
-                                disabled={savingModel === entry.model_id}
-                                onChange={event =>
-                                  setUpstreamDrafts(previous => ({
-                                    ...previous,
-                                    [entry.model_id]: event.target.value,
-                                  }))
-                                }
-                                onBlur={() => commitUpstream(entry)}
-                                onPressEnter={event => event.currentTarget.blur()}
-                              />
-                            ),
+                            render: (_, entry) => {
+                              const draft = drafts[entry.model_id];
+                              if (editingRowId !== entry.model_id) {
+                                return (
+                                  <Typography.Text
+                                    ellipsis={{tooltip: entry.upstream_model_id}}
+                                    style={{display: 'block', width: '100%', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12}}>
+                                    {entry.upstream_model_id}
+                                  </Typography.Text>
+                                );
+                              }
+                              return (
+                                <Input
+                                  size="small"
+                                  aria-label={`上游模型 ID ${entry.model_id}`}
+                                  value={draft?.upstream_model_id ?? entry.upstream_model_id}
+                                  disabled={savingBatch || savingModel !== null}
+                                  onChange={event =>
+                                    updateDraft(entry.model_id, {upstream_model_id: event.target.value})
+                                  }
+                                />
+                              );
+                            },
                           },
                           {
                             title: '能力',
                             key: 'capability',
+                            onCell: entry => cellEditProps(entry),
                             width: ADDED_COLUMNS.capability,
-                            render: (_, entry) => (
-                              <Space orientation="vertical" size={0} style={{width: '100%'}}>
-                                <Select<ModelCapability[]>
-                                  aria-label={`能力 ${entry.model_id}`} mode="multiple" size="small"
-                                  value={entry.capabilities?.length ? entry.capabilities : snapshotOf(entry.model_id)?.capabilities ?? []}
-                                  disabled={savingModel === entry.model_id || snapshots.isFetching}
-                                  onChange={capabilities => void saveCapabilities(entry, capabilities)}
-                                  options={MODEL_CAPABILITY_OPTIONS} maxTagCount={2} placeholder="上游未提供" style={{width: '100%'}}
-                                />
-                                <Typography.Text type="secondary">{entry.capabilities?.length ? '运营维护' : snapshotOf(entry.model_id)?.capabilities == null ? '上游未提供' : '上游同步'}</Typography.Text>
-                              </Space>
-                            ),
-                          },
-                          {
-                            title: '上下文窗口', key: 'context_window', width: ADDED_COLUMNS.context,
-                            render: (_, entry) => <WindowOverrideCell label={`上下文窗口 ${entry.model_id}`}
-                              value={snapshotOf(entry.model_id)?.context_window ?? null}
-                              source={snapshotOf(entry.model_id)?.field_sources?.context_window}
-                              disabled={savingModel !== null || snapshots.isFetching}
-                              onSave={value => saveWindow(entry, 'context_window', value)} />,
-                          },
-                          {
-                            title: '最大输出', key: 'max_output_tokens', width: ADDED_COLUMNS.output,
-                            render: (_, entry) => <WindowOverrideCell label={`最大输出 ${entry.model_id}`}
-                              value={snapshotOf(entry.model_id)?.max_output_tokens ?? null}
-                              source={snapshotOf(entry.model_id)?.field_sources?.max_output_tokens}
-                              disabled={savingModel !== null || snapshots.isFetching}
-                              onSave={value => saveWindow(entry, 'max_output_tokens', value)} />,
-                          },
-                          {
-                            title: '思考档位', key: 'thinking', width: ADDED_COLUMNS.thinking,
                             render: (_, entry) => {
                               const snapshot = snapshotOf(entry.model_id);
+                              const draft = drafts[entry.model_id];
+                              const effectiveCapabilities = draft?.capabilities
+                                ?? (entry.capabilities?.length ? entry.capabilities : snapshot?.capabilities ?? []);
+                              if (editingRowId !== entry.model_id) {
+                                const displayCapabilities = entry.capabilities?.length
+                                  ? entry.capabilities
+                                  : snapshot?.capabilities;
+                                const text = displayCapabilities == null
+                                  ? '上游未提供'
+                                  : capabilityText(displayCapabilities);
+                                return (
+                                  <Typography.Text ellipsis={{tooltip: text}} style={{display: 'block', width: '100%'}}>
+                                    {text}
+                                  </Typography.Text>
+                                );
+                              }
+                              return (
+                                <Select<ModelCapability[]>
+                                  aria-label={`能力 ${entry.model_id}`} mode="multiple" size="small"
+                                  value={effectiveCapabilities}
+                                  disabled={savingBatch || savingModel !== null || snapshots.isFetching}
+                                  onChange={capabilities => updateDraft(entry.model_id, {capabilities})}
+                                  options={MODEL_CAPABILITY_OPTIONS} maxTagCount={2} placeholder="上游未提供" style={{width: '100%'}}
+                                />
+                              );
+                            },
+                          },
+                          {
+                            title: '上下文窗口',
+                            key: 'context_window',
+                            onCell: entry => cellEditProps(entry),
+                            width: ADDED_COLUMNS.context,
+                            render: (_, entry) => {
+                              const snapshot = snapshotOf(entry.model_id);
+                              const draft = drafts[entry.model_id];
+                              if (editingRowId !== entry.model_id) {
+                                const source = snapshot?.field_sources?.context_window;
+                                return (
+                                  <Tooltip title={`来源：${LEVEL_SOURCE_TEXT[source ?? 'unknown'] ?? '上游未提供'}`}>
+                                    <Typography.Text
+                                      ellipsis
+                                      style={{display: 'block', width: '100%', fontVariantNumeric: 'tabular-nums'}}>
+                                      {formatWindowValue(snapshot?.context_window ?? null)}
+                                    </Typography.Text>
+                                  </Tooltip>
+                                );
+                              }
+                              const value = draft?.context_window !== undefined
+                                ? draft.context_window
+                                : snapshot?.context_window ?? null;
+                              const windowDirty = draft?.context_window !== undefined
+                                && (draft.context_window === null
+                                  ? snapshot?.field_sources?.context_window === 'operator'
+                                  : draft.context_window !== (snapshot?.context_window ?? null));
+                              return <WindowOverrideCell label={`上下文窗口 ${entry.model_id}`}
+                                value={value}
+                                source={snapshot?.field_sources?.context_window}
+                                dirty={windowDirty}
+                                disabled={savingBatch || savingModel !== null || snapshots.isFetching}
+                                onChange={next => updateDraft(entry.model_id, {context_window: next})} />;
+                            },
+                          },
+                          {
+                            title: '最大输出',
+                            key: 'max_output_tokens',
+                            onCell: entry => cellEditProps(entry),
+                            width: ADDED_COLUMNS.output,
+                            render: (_, entry) => {
+                              const snapshot = snapshotOf(entry.model_id);
+                              const draft = drafts[entry.model_id];
+                              if (editingRowId !== entry.model_id) {
+                                const source = snapshot?.field_sources?.max_output_tokens;
+                                return (
+                                  <Tooltip title={`来源：${LEVEL_SOURCE_TEXT[source ?? 'unknown'] ?? '上游未提供'}`}>
+                                    <Typography.Text
+                                      ellipsis
+                                      style={{display: 'block', width: '100%', fontVariantNumeric: 'tabular-nums'}}>
+                                      {formatWindowValue(snapshot?.max_output_tokens ?? null)}
+                                    </Typography.Text>
+                                  </Tooltip>
+                                );
+                              }
+                              const value = draft?.max_output_tokens !== undefined
+                                ? draft.max_output_tokens
+                                : snapshot?.max_output_tokens ?? null;
+                              const outputDirty = draft?.max_output_tokens !== undefined
+                                && (draft.max_output_tokens === null
+                                  ? snapshot?.field_sources?.max_output_tokens === 'operator'
+                                  : draft.max_output_tokens !== (snapshot?.max_output_tokens ?? null));
+                              return <WindowOverrideCell label={`最大输出 ${entry.model_id}`}
+                                value={value}
+                                source={snapshot?.field_sources?.max_output_tokens}
+                                dirty={outputDirty}
+                                disabled={savingBatch || savingModel !== null || snapshots.isFetching}
+                                onChange={next => updateDraft(entry.model_id, {max_output_tokens: next})} />;
+                            },
+                          },
+                          {
+                            title: '思考档位',
+                            key: 'thinking',
+                            onCell: entry => cellEditProps(entry),
+                            width: ADDED_COLUMNS.thinking,
+                            render: (_, entry) => {
+                              const snapshot = snapshotOf(entry.model_id);
+                              const draft = drafts[entry.model_id];
+                              const hint = snapshot?.thinking_levels_hint ?? null;
+                              if (editingRowId !== entry.model_id) {
+                                const levels = snapshot?.thinking_levels ?? null;
+                                const source = snapshot?.field_sources?.thinking_levels;
+                                const defaultLevel = snapshot?.default_level ?? null;
+                                const tip = `${LEVEL_SOURCE_TEXT[source ?? 'unknown'] ?? '上游未提供'}${defaultLevel
+                                  ? ` · 默认档 ${thinkingLevelLabel(defaultLevel)}` : ''}${hint ? ` · ${hint}` : ''}`;
+                                return (
+                                  <Flex align="center" gap={4} style={{minWidth: 0}}>
+                                    <Typography.Text
+                                      ellipsis={{tooltip: tip}}
+                                      style={{flex: 1, minWidth: 0, display: 'block'}}>
+                                      {thinkingLevelsText(levels)}
+                                    </Typography.Text>
+                                    {hint && (
+                                      <Tooltip title={hint}>
+                                        <WarningOutlined style={{fontSize: 12, color: 'var(--ant-color-warning)', flex: 'none'}} />
+                                      </Tooltip>
+                                    )}
+                                  </Flex>
+                                );
+                              }
+                              const value = draft?.thinking_levels !== undefined
+                                ? draft.thinking_levels
+                                : snapshot?.thinking_levels ?? null;
+                              const source = draft?.thinking_levels !== undefined
+                                ? (draft.thinking_levels === null ? 'preset' : 'operator')
+                                : snapshot?.field_sources?.thinking_levels;
                               return <ThinkingOverrideCell modelId={entry.model_id}
-                                thinkingLevels={snapshot?.thinking_levels ?? null}
-                                levelsSource={snapshot?.field_sources?.thinking_levels}
+                                value={value}
+                                levelsSource={source}
                                 defaultLevel={snapshot?.default_level ?? null}
-                                hint={snapshot?.thinking_levels_hint ?? null}
-                                disabled={savingModel !== null || snapshots.isFetching}
-                                onSaveLevels={levels => saveThinking(entry, {thinking_levels: levels})}
-                                onFollowPreset={() => saveThinking(entry, {thinking_levels: null})} />;
+                                hint={hint}
+                                dirty={dirtyIds.has(entry.model_id)}
+                                disabled={savingBatch || savingModel !== null || snapshots.isFetching}
+                                onChange={levels => updateDraft(entry.model_id, {thinking_levels: levels})}
+                                onFollowPreset={() => updateDraft(entry.model_id, {thinking_levels: null})} />;
                             },
                           },
                           {
                             title: '操作',
                             key: 'actions',
                             width: ADDED_COLUMNS.actions,
-                            render: (_, entry) => (
-                              <Button
-                                type="link"
-                                danger
-                                aria-label={`移除模型 ${entry.model_id}`}
-                                disabled={savingModel === entry.model_id}
-                                onClick={() => removeModel(entry)}>
-                                移除模型
-                              </Button>
-                            ),
+                            render: (_, entry) => {
+                              const editingRow = editingRowId === entry.model_id;
+                              return (
+                                <Flex align="center" gap={4}>
+                                  {editingRow && (
+                                    <Button
+                                      type="link"
+                                      size="small"
+                                      autoInsertSpace={false}
+                                      aria-label={`完成编辑 ${entry.model_id}`}
+                                      disabled={savingBatch || savingModel !== null}
+                                      onClick={() => setEditingRowId(null)}>
+                                      完成
+                                    </Button>
+                                  )}
+                                  <Button
+                                    type="link"
+                                    size="small"
+                                    danger
+                                    autoInsertSpace={false}
+                                    aria-label={`移除模型 ${entry.model_id}`}
+                                    disabled={savingBatch || savingModel === entry.model_id}
+                                    onClick={() => confirmRemove(entry)}>
+                                    移除
+                                  </Button>
+                                </Flex>
+                              );
+                            },
                           },
                         ]}
                       />
@@ -556,7 +782,7 @@ export default function ChannelSetupDrawer({
         <Modal
           open={connectionEditing}
           title="编辑连接"
-          width={560}
+          width={520}
           footer={null}
           destroyOnHidden
           onCancel={() => setConnectionEditing(false)}>
@@ -574,6 +800,24 @@ export default function ChannelSetupDrawer({
     </DetailDrawer>
   );
 }
+
+function sameStringSet(left: string[], right: string[]) {
+  if (left.length !== right.length) return false;
+  const rightSet = new Set(right);
+  return left.every(value => rightSet.has(value));
+}
+
+const LEVEL_SOURCE_TEXT: Record<string, string> = {
+  operator: '运营维护',
+  upstream: '上游同步',
+  preset: '官方预置',
+  unknown: '上游未提供',
+};
+
+function formatWindowValue(value: number | null | undefined) {
+  return value == null ? '未提供' : value.toLocaleString();
+}
+
 
 function ConnectionCard({
   channel,

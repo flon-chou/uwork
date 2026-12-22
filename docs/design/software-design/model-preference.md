@@ -176,11 +176,11 @@ buffer  = min(0.20, trigger - 0.05)
 | 情形 | 规则 |
 |---|---|
 | 上游接口返回支持档位（如 DeepSeek `effort.supported_levels`/`effort.default_level`、OpenRouter `reasoning.supported_efforts`/`reasoning.default_effort`） | 取与平台五档的交集；有上游默认档且属交集则用之为默认。默认档回落：上游未给默认档且支持档位里没有「高」时，取比「高」强的最近一档；没有更强的取支持档位里最强的一档。运营可改 |
-| 接口不返回档位、官方文档有档位 | 按供应商官方文档各自预置（不设全渠道统一默认），运营可改：百炼按模型族（DeepSeek-V4 系列 `high/max` 默认 `high`；qwen3.8 系列 `low/medium/xhigh` 默认 `xhigh`）；MiniMax（M4 系 `low/medium/high/xhigh/max` 默认 `max`；M3 不支持深度调节）；Kimi（`low/high/max` 默认 `max`，`kimi-k3.1-pro`） |
+| 接口不返回档位、官方文档有档位 | 按供应商官方文档各自预置（不设全渠道统一默认），**按上游模型族匹配**（2026-12-22 百炼 OpenAI 兼容-Chat 文档口径；聚合渠道如百炼接入的第三方模型同口径），运营可改：qwen4-max / qwen4-35b-a3b `low/high/xhigh` 默认 `high`；qwen3.8 系列 `low/medium/xhigh` 默认 `xhigh`；deepseek-v4.1-flash（含 `-1017`/`-1214` 按同族推断）`low/high/max` 默认 `high`、deepseek-v4-flash-0731 与 deepseek-v4-pro-0813 `low/high/max` 默认 `high`、deepseek-v4-pro `high/max` 默认 `high`；kimi-k3.1-pro（百炼部署）`low/medium/high/max` 默认 `max`、kimi-k3（阿里云直供）`low/high/max` 默认 `max`、moonshot 渠道 kimi-k3 系 `low/high/max` 默认 `max`；MiniMax-M4 与 MiniMax-M3.1-Flash `low/medium/high/xhigh/max` 默认 `max`，MiniMax-M3 不支持深度调节 |
 | 上游模型本身无思考强度（旧模型） | 不设档位 |
 | 无深度思考能力 | 不设档位 |
 | 上游列表只返回模型 ID（如 MiniMax） | 能力、窗口、档位与价格全部走运营补齐维护 |
-| DeepSeek 快照（`-1017`/`-1214`） | 官方文档只点名基础名 `deepseek-v4.1-flash`（DeepSeek-V4 系列 `high`/`max` 默认 `high`），未点名快照；按族预置仅依据同族推断，不是已证实事实——运营配置处给提示「该族文档为高/最大」，是否对快照生效列为未取证 |
+| DeepSeek 快照（`-1017`/`-1214`） | 官方文档只点名基础名 `deepseek-v4.1-flash`（`low`/`high`/`max` 默认 `high`），未点名快照；按族预置仅依据同族推断，不是已证实事实——运营配置处给提示「该族文档为低/高/最大、默认高」，是否对快照生效列为未取证 |
 
 **存储与来源**：支持档位与上游/文档预置默认档存上游同步快照（`thinking_levels`/`default_level`），支持档位的运营维护值存快照 `operator_overrides.thinking_levels`（重新同步不冲掉）；文档预置只在已登记原生端点套用，OpenAI 兼容端点（含自定义地址）只取 ID、档位保持未知 `null`。**默认档单一权威**：模型默认思考强度只在模型配置的覆盖层 `default_level` 设置（可空，取值五档 `low/medium/high/xhigh/max` 加 `null`，非空须属支持档位）；快照预置默认档仅作推导兜底，不接受运营在渠道层覆盖。生效默认档＝覆盖层 `default_level`（已设置且属支持档位）否则快照预置推导值（经回落规则）。未配置思考参数时请求体不含该字段。**记忆链档位钉 `thinking_enable=False` 未完成**（另立事项，未接线）。
 

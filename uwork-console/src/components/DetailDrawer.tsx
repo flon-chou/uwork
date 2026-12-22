@@ -11,14 +11,16 @@ export default function DetailDrawer({
   onClose,
   footer,
   children,
+  rootClassName,
 }: {
   open: boolean;
   title: ReactNode;
-  /** 浮层选型规范 440–880；窄屏全宽（§5.6） */
-  width?: 440 | 480 | 560 | 640 | 720 | 880 | '100%';
+  /** 浮层选型规范 440–1120；窄屏全宽（§5.6） */
+  width?: 440 | 480 | 560 | 640 | 720 | 880 | 1120 | '100%';
   onClose: () => void;
   footer?: ReactNode;
   children: ReactNode;
+  rootClassName?: string;
 }) {
   return (
     <Drawer
@@ -27,6 +29,7 @@ export default function DetailDrawer({
       size={width}
       onClose={onClose}
       footer={footer}
+      rootClassName={rootClassName}
       destroyOnHidden>
       {children}
     </Drawer>

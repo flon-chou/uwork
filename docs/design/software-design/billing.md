@@ -86,7 +86,7 @@
 
 ```
 t = business_gateway_call_record.created_at（调用发生时刻，UTC）
-（a）阶梯价（按单次请求输入长度）：命中 business_provider_price_tier 中 up_to_input_tokens 覆盖该次请求输入长度的档位；请求输入长度全链路口径统一为 计费输入（缓存未命中）＋缓存读＋缓存写（OpenAI 形态 prompt_tokens 含缓存读时先扣减，Anthropic 形态 input_tokens 不含缓存读/写时直接相加）；无阶梯或未命中用基础价
+（a）阶梯价（按单次请求输入长度）：命中 business_provider_price_tier 中 up_to_input_tokens 覆盖该次请求输入长度的档位；请求输入长度全链路口径统一为 计费输入（缓存未命中）＋缓存读＋缓存写（OpenAI 形态 prompt_tokens 含缓存读与缓存写时先扣减，Anthropic 形态 input_tokens 不含缓存读/写时直接相加）；无阶梯或未命中用基础价
 （b）忙闲时段价：按 business_provider_price_time_band 的时段、星期与跨零点环绕匹配（统一按北京时间 UTC+8 匹配调用发生时刻与星期；时段起止不得相同、不按全天处理；无命中用标准价；存量异常行中若存在起止相同的时段行——录入校验已拒绝且新库不产生——匹配按防御性拒绝，不静默按全天或标准价处理）
    法定节假日按空闲**本阶段未实现，另立事项**（不提供 `holiday_as_idle` 字段与分支，不计为已满足）
 （c）思考模式输出价：本轮输出了思考过程时，全部输出 token 按思考模式输出价计（模式价），未输出思考过程按非思考输出价计｜判定以上游可证「输出了思考过程」的字段为准
@@ -99,9 +99,9 @@ t = business_gateway_call_record.created_at（调用发生时刻，UTC）
 - 全部单价取当轮快照 `rate_version`（预检返回，结算沿用，事后调价不影响历史）。
 
 ```
-# 厂商口径归一（cache_in_prompt_tokens=true 的厂商先扣减，防双计）
-input_billable = input_tokens − cache_read_tokens   #=true 时
-input_billable = input_tokens                       #=false 时
+# 厂商口径归一（cache_in_prompt_tokens=true 的厂商先扣减，防双计：prompt_tokens 含缓存读与缓存写）
+input_billable = input_tokens − cache_read_tokens − cache_write_tokens   #=true 时
+input_billable = input_tokens                                           #=false 时
 
 output_price = 本轮输出思考过程 ? 思考模式输出单价（未配置则基础输出单价） : 基础输出单价
 raw_i = input_billable/1000 × input_price + output_tokens/1000 × output_price
@@ -114,14 +114,14 @@ platform_tail_k = increment_k - user_charge_k
 # 有可计费用量时 round_min_charge 取本轮已计费模型最低费的最大值，否则为 0；按轮累计取整避免逐调用重复收费。
 ```
 
-用量字段面（唯一登记，2026-11-28 中继链路重设计）：缓存读按 `prompt_tokens_details.cached_tokens → prompt_cache_hit_tokens → cache_read_input_tokens` 顺序取第一个命中字段；缓存写按 `cache_write_tokens → completion_tokens_details.cached_creation_tokens → cache_creation_input_tokens`；输入 `prompt_tokens → input_tokens`；输出 `completion_tokens → output_tokens`；`completion_tokens_details.reasoning_tokens` 仅用于判定本轮是否输出了思考过程（决定思考模式输出价），不单独计费。输入不可识别记 `unknown`，不扣用户、平台承担并告警。归一实现全链路唯一（`UsageNormalizer`），流中观测、最终结算与 BYOK 路径共用。
+用量字段面（唯一登记，2026-11-28 中继链路重设计；2026-12-22 验收补齐显式缓存）：缓存读按 `prompt_tokens_details.cached_tokens → prompt_cache_hit_tokens → cache_read_input_tokens` 顺序取第一个命中字段；缓存写按 `cache_write_tokens → prompt_tokens_details.cache_write_tokens → prompt_tokens_details.cache_creation_input_tokens → prompt_tokens_details.cache_creation.ephemeral_5m_input_tokens + ephemeral_1h_input_tokens → completion_tokens_details.cached_creation_tokens → cache_creation_input_tokens → cache_creation.ephemeral_5m_input_tokens + ephemeral_1h_input_tokens` 取第一个命中字段（百炼 Chat Completions 的缓存写与读取同在 `prompt_tokens_details`，`prompt_tokens` 含缓存读与缓存写；Anthropic 形态 `input_tokens` 不含缓存读/写）；输入 `prompt_tokens → input_tokens`；输出 `completion_tokens → output_tokens`；`completion_tokens_details.reasoning_tokens` 仅用于判定本轮是否输出了思考过程（决定思考模式输出价），不单独计费。输入不可识别记 `unknown`，不扣用户、平台承担并告警。归一实现全链路唯一（`UsageNormalizer`），流中观测、最终结算与 BYOK 路径共用。
 
 ### 5.4.3 计费维度全覆盖
 
 | 维度 | 口径 |
 |---|---|
 | 输入 / 输出 / 缓存读 / 缓存写 | 四维绝对单价，每维三态（有价含 0＝真免费 / 未提供待补齐 / 显式不收费）；缓存口径按厂商 `cache_in_prompt_tokens` 归一（§5.4.2） |
-| 缓存写入两档有效期 | **不支持**两档有效期（5 分钟 / 1 小时）：网关入口 DTO 无缓存控制字段、钉版模型参数类无缓存控制字段、内核未设置 `extra_body`，当前平台调用链不发送显式缓存参数；登记为不支持范围，待有显式缓存场景再定折算口径，不凭空折算收费 |
+| 缓存写入两档有效期 | **原价口径单档**（2026-12-22 验收裁定）：百炼显式缓存创建按 TTL `5m`/`1h` 两个单价计费（qwen4-max 12.5/20 元每百万 tokens、kimi-k3.1-pro 13/26 元），平台价格模型保留单一缓存写入维度，同步取两档中**较高价**（保守口径，5m 用量按较高价计）；用量侧合并统计缓存写入 token（见 §5.4.2 字段面）。显式缓存可由消息内容块里的 `cache_control`/`prompt_cache_breakpoint` 触发（请求 DTO 顶层虽不接收缓存参数，但 `messages` 内容块原样透传）；上游价目无缓存写入项的模型（DeepSeek、MiniMax）该维度同步记 0 |
 | 思考模式输出价 | 模式价：本轮输出了思考过程则全部输出 token 按思考模式输出价计，否则按非思考输出价计；判定字段见 §5.4.2 |
 | 阶梯价 | 计费真实支持（按单次请求输入长度）；智谱二维阶梯（输入区间 × 输出区间）不在已选计费范围，登记为真实差异，不扩范围 |
 | 忙闲时段价 | 计费真实支持（按北京时间 UTC+8 匹配；跨零点环绕；时段起止相同校验拒绝）；法定节假日按空闲未实现，另立事项；时段定义见 §5.4.2 |
@@ -230,12 +230,12 @@ platform_tail_k = increment_k - user_charge_k
 
 模型 A 平台价四维单价：输入 1.7 / 输出 5.1 / 缓存读 0.17 / 缓存写 2.0（积分/千 token）；`cache_in_prompt_tokens=true`。
 
-一轮实际 usage：`input_tokens=50000`（含缓存读 35000）、`output_tokens=8000`（含思考，`has_thinking=true`）、`cache_write_tokens=5000`：
+一轮实际 usage：`input_tokens=50000`（含缓存读 35000 与缓存写 5000）、`output_tokens=8000`（含思考，`has_thinking=true`）、`cache_write_tokens=5000`：
 
 ```
-input_billable = 50000 − 35000 = 15000
-cost = ceil4(15000/1000×1.7 + 8000/1000×5.1 + 35000/1000×0.17 + 5000/1000×2.0)
-     = 25.5 + 40.8 + 5.95 + 10 = 82.25 积分
+input_billable = 50000 − 35000 − 5000 = 10000
+cost = ceil4(10000/1000×1.7 + 8000/1000×5.1 + 35000/1000×0.17 + 5000/1000×2.0)
+     = 17 + 40.8 + 5.95 + 10 = 73.75 积分
 ```
 
 说明：缓存命中 70% 使输入侧低于无缓存粗估；思考输出按输出单价计（若配置思考模式输出价则按模式价计）——实际结算以四维平台价为准。
@@ -253,11 +253,11 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 
 ### 5.10.3 算例 3：组织额度硬边界 + 平台尾差 + FIFO
 
-成员本月额度 10000、已用 9950、余量 50；组织 lot 1 剩 30、lot 2 剩 100。预估 99.7 仅提示，实际有效余量大于 0 可发出一次模型调用，不预扣。该调用在流中观测达到 50 时停止所有新调用/工具；已发出的本次模型最终应计 82.25。
-- 锁主体与成员额度后用户实扣 min(82.25,130,50)=50，lot 1 扣 30、lot 2 扣 20，组织余额 80，成员 used=10000。
-- 平台承担 32.25，批次 accrued=82.25、settled=50、platform_covered=32.25；用户 consume 合计仅 50，额度与余额均不为负。上游实际成本照实单列，不等于平台价尾差。
-- 回复标 partial_due_to_credit，无工具循环、无额外模型总结；下次守卫返回 BILLING_QUOTA_EXCEEDED。后续调额或充值不追扣 32.25。
-- 个人对照：无成员额度边界且余额 130 时，FIFO 扣 30+52.25，余额 47.75；若个人仅剩 50，实扣仍仅 50，尾差同样平台承担。
+成员本月额度 10000、已用 9950、余量 50；组织 lot 1 剩 30、lot 2 剩 100。预估 99.7 仅提示，实际有效余量大于 0 可发出一次模型调用，不预扣。该调用在流中观测达到 50 时停止所有新调用/工具；已发出的本次模型最终应计 73.75。
+- 锁主体与成员额度后用户实扣 min(73.75,130,50)=50，lot 1 扣 30、lot 2 扣 20，组织余额 80，成员 used=10000。
+- 平台承担 23.75，批次 accrued=73.75、settled=50、platform_covered=23.75；用户 consume 合计仅 50，额度与余额均不为负。上游实际成本照实单列，不等于平台价尾差。
+- 回复标 partial_due_to_credit，无工具循环、无额外模型总结；下次守卫返回 BILLING_QUOTA_EXCEEDED。后续调额或充值不追扣 23.75。
+- 个人对照：无成员额度边界且余额 130 时，FIFO 扣 30+43.75，余额 56.25；若个人仅剩 50，实扣仍仅 50，尾差同样平台承担。
 
 ### 5.10.4 算例 4：忙闲时段计价（跨时段一轮，REQ-BILLING-11）
 

@@ -41,6 +41,11 @@ public class OverlayRepository {
                 value, modelId);
     }
 
+    /** 渠道模型移除时清理该模型的业务默认值/显示名覆盖。 */
+    public void delete(String modelId) {
+        jdbc.update("DELETE FROM business_model_overlay WHERE model_id = ?", modelId);
+    }
+
     public List<OverlayDO> list() {
         return jdbc.query(
                 "SELECT model_id, is_available, default_level, display_name, updated_at"

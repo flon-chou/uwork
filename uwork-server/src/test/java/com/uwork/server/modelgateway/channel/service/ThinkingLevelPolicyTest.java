@@ -37,13 +37,28 @@ class ThinkingLevelPolicyTest {
     @Test
     void docPresetsFollowProviderAndModelFamilyWithoutGlobalDefault() {
         var deepseek = ThinkingLevelPolicy.docPreset("dashscope", "deepseek-v4.1-flash");
-        assertThat(deepseek.levels()).containsExactly("high", "max");
+        assertThat(deepseek.levels()).containsExactly("low", "high", "max");
         assertThat(deepseek.defaultLevel()).isEqualTo("high");
         assertThat(deepseek.familyInferred()).isFalse();
 
         var qwen = ThinkingLevelPolicy.docPreset("dashscope", "qwen3.8-flash");
         assertThat(qwen.levels()).containsExactly("low", "medium", "xhigh");
         assertThat(qwen.defaultLevel()).isEqualTo("xhigh");
+
+        var qwen4 = ThinkingLevelPolicy.docPreset("dashscope", "qwen4-max");
+        assertThat(qwen4.levels()).containsExactly("low", "high", "xhigh");
+        assertThat(qwen4.defaultLevel()).isEqualTo("high");
+
+        // 百炼聚合渠道上的 Kimi / MiniMax 模型按模型族套用各自官方文档口径
+        var dashscopeKimi = ThinkingLevelPolicy.docPreset("dashscope", "kimi-k3.1-pro");
+        assertThat(dashscopeKimi.levels()).containsExactly("low", "medium", "high", "max");
+        assertThat(dashscopeKimi.defaultLevel()).isEqualTo("max");
+        var dashscopeM4 = ThinkingLevelPolicy.docPreset("dashscope", "MiniMax/MiniMax-M4");
+        assertThat(dashscopeM4.levels()).containsExactly("low", "medium", "high", "xhigh", "max");
+        assertThat(dashscopeM4.defaultLevel()).isEqualTo("max");
+        var dashscopeM31 = ThinkingLevelPolicy.docPreset("dashscope", "MiniMax/MiniMax-M3.1-Flash");
+        assertThat(dashscopeM31.levels()).containsExactly("low", "medium", "high", "xhigh", "max");
+        assertThat(dashscopeM31.defaultLevel()).isEqualTo("max");
 
         var m4 = ThinkingLevelPolicy.docPreset("minimax", "MiniMax-M4");
         assertThat(m4.levels()).containsExactly("low", "medium", "high", "xhigh", "max");

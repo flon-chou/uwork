@@ -415,7 +415,8 @@ class ModelAdminIT extends ItBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"is_available\":true,\"default_level\":\"high\"}"))
                 .andExpect(status().isOk());
-        jdbc.update("DELETE FROM business_model_channel WHERE provider = ?", "deepseek");
+        // 渠道停用（模型仍在渠道目录、无启用渠道）→ 缺渠道；目录成员只认渠道目录，覆盖层不单独成行
+        jdbc.update("UPDATE business_model_channel SET status = 'disabled' WHERE provider = ?", "deepseek");
         assertThat(findModel(listModels(), "deepseek-chat").path("state").asText())
                 .isEqualTo("missing_channel");
 

@@ -49,6 +49,13 @@ export interface ChannelModelSyncResult {
   candidates: ChannelModelCandidate[];
 }
 
+/** 候选缓存读取结果：synced_at 为 null 表示本渠道尚无缓存（或连接已变更失效）。 */
+export interface ChannelModelCandidatesResult {
+  channel_id: string;
+  synced_at: string | null;
+  candidates: ChannelModelCandidate[];
+}
+
 export interface ChannelModelBatchResult {
   channel_id: string;
   added: number;
@@ -339,6 +346,9 @@ export const probeChannel = (id: string) =>
 
 export const syncChannelModels = (id: string) =>
   request<ChannelModelSyncResult>(`/api/v1/admin/channels/${id}/models/sync`, {method: 'POST'});
+
+export const getChannelModelCandidates = (id: string) =>
+  request<ChannelModelCandidatesResult>(`/api/v1/admin/channels/${id}/models/candidates`);
 
 export const addChannelModels = (id: string, models: ChannelModelAddition[]) =>
   request<ChannelModelBatchResult>(`/api/v1/admin/channels/${id}/models`, {

@@ -121,7 +121,8 @@ class UsageNormalizerTest {
             names.add(vector.path("name").asText());
         }
         assertThat(names).contains("openai-standard", "deepseek-cache-hit", "moonshot-cached-creation",
-                "anthropic-non-stream", "unknown-form");
+                "anthropic-non-stream", "dashscope-explicit-cache", "dashscope-cache-ttl-sum",
+                "anthropic-cache-breakdown", "unknown-form");
     }
 
     private static Long longOrNull(JsonNode node, String field) {

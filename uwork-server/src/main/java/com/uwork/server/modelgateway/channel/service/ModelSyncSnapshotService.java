@@ -32,14 +32,17 @@ public class ModelSyncSnapshotService {
     private final ChannelAdminService admin;
     private final ObjectMapper mapper;
     private final AuditPort audit;
+    private final UpstreamPriceSyncService priceSync;
 
     public ModelSyncSnapshotService(ModelSyncRepository repository, ChannelRepository channels,
-            ChannelAdminService admin, ObjectMapper mapper, AuditPort audit) {
+            ChannelAdminService admin, ObjectMapper mapper, AuditPort audit,
+            UpstreamPriceSyncService priceSync) {
         this.repository = repository;
         this.channels = channels;
         this.admin = admin;
         this.mapper = mapper;
         this.audit = audit;
+        this.priceSync = priceSync;
     }
 
     public ObjectNode upstream(String modelId) {
@@ -223,6 +226,15 @@ public class ModelSyncSnapshotService {
                     : before.path("operator_overrides").has(field));
         }
         String id = com.uwork.server.common.ShortId.next();
+        priceSync.change(entry.modelId(), before.path("prices_raw"), candidate.path("prices_raw"))
+                .filter(UpstreamPriceSyncService.PriceChange::changed)
+                .ifPresent(change -> {
+                    ObjectNode item = items.addObject();
+                    item.put("field", "prices");
+                    item.set("before", change.before());
+                    item.set("after", change.after());
+                    item.put("operator_maintained", change.operatorMaintained());
+                });
         ObjectNode proposed = candidate.deepCopy();
         proposed.put("model_id", entry.modelId());
         repository.createDiff(id, entry.modelId(), proposed, items, actor);
@@ -242,7 +254,8 @@ public class ModelSyncSnapshotService {
      */
     @Transactional
     public ObjectNode confirm(String id, List<String> fields, String actor) {
-        if (fields == null || fields.stream().anyMatch(f -> f == null || !DIFF_FIELDS.contains(f))) {
+        if (fields == null || fields.stream().anyMatch(f -> f == null
+                || (!"prices".equals(f) && !DIFF_FIELDS.contains(f)))) {
             throw rejected("确认字段无效");
         }
         String modelId = repository.diff(id).orElseThrow(() -> rejected("同步差异不存在")).path("model_id").asText();
@@ -267,6 +280,16 @@ public class ModelSyncSnapshotService {
             JsonNode item = java.util.stream.StreamSupport.stream(diff.path("items").spliterator(), false)
                     .filter(i -> field.equals(i.path("field").asText())).findFirst()
                     .orElseThrow(() -> rejected("确认字段不在差异列表中"));
+            if ("prices".equals(field)) {
+                // 价格按当前库状态重算合并（运营维护维度保留）发布新原价版本，并同步快照 prices_raw
+                if (!sameValue(priceSync.currentSummary(modelId), item.path("before"))) {
+                    throw rejected("快照已变化，请重新同步");
+                }
+                priceSync.publishConfirmed(modelId, current.path("prices_raw"), candidate.path("prices_raw"));
+                if (!columns.contains("prices_raw")) columns.add("prices_raw");
+                applied.set("prices_raw", candidate.path("prices_raw"));
+                continue;
+            }
             if (!sameValue(diffValue(current, field), item.path("before"))) {
                 throw rejected("快照已变化，请重新同步");
             }

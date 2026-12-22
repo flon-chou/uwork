@@ -1,13 +1,14 @@
 import {useQuery, useQueryClient} from '@tanstack/react-query';
-import {Button, Card, Descriptions, Flex, Popover, Space, Typography, theme} from 'antd';
+import {App, Button, Card, Descriptions, Flex, Popover, Space, Switch, Typography, theme} from 'antd';
 import {useId, useState} from 'react';
-import {listAdminModels, type AdminModel, type AdminModelState} from '@/api/model';
-import {formatApiError} from '@/api/http';
+import {listAdminModels, updateModelDefaults, type AdminModel, type AdminModelState} from '@/api/model';
+import {ApiRequestError, formatApiError} from '@/api/http';
 import DataTable, {numericCell} from '@/components/DataTable';
 import ModelIcon from '@/components/ModelIcon';
 import PageHeader from '@/components/PageHeader';
 import StatusTag from '@/components/StatusTag';
 import ModelConfigDrawer from './ModelConfigDrawer';
+import {thinkingLevelLabel} from './thinkingLevels';
 
 const STATE_VIEW: Record<AdminModelState, {label: string; status: string}> = {
   disabled: {label: '已下架', status: 'retired'},
@@ -21,10 +22,44 @@ const STATE_VIEW: Record<AdminModelState, {label: string; status: string}> = {
 
 export default function ModelsPage() {
   const {token} = theme.useToken();
+  const {message, modal} = App.useApp();
   const queryClient = useQueryClient();
   const models = useQuery({queryKey: ['admin-models'], queryFn: listAdminModels});
   const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
+  const [availabilityPending, setAvailabilityPending] = useState<string | null>(null);
   const selected = models.data?.find(model => model.model_id === selectedModelId) ?? null;
+
+  const changeAvailability = async (model: AdminModel, next: boolean) => {
+    setAvailabilityPending(model.model_id);
+    try {
+      await updateModelDefaults(model.model_id, {
+        is_available: next,
+        default_level: model.default_level_override ?? null,
+      });
+      message.success(next ? '模型已上架' : '模型已下架');
+      void queryClient.invalidateQueries({queryKey: ['admin-models']});
+    } catch (cause) {
+      message.error(formatFailure(cause, '上架状态更新失败，请稍后重试'));
+    } finally {
+      setAvailabilityPending(null);
+    }
+  };
+
+  const toggleAvailability = (model: AdminModel, checked: boolean) => {
+    if (!checked) {
+      modal.confirm({
+        title: `下架${model.label}？`,
+        content: '新调用预检与网关准入将拒绝该模型；已发出的上游请求按现有规则收尾。',
+        okText: '下架',
+        cancelText: '取消',
+        okButtonProps: {danger: true, autoInsertSpace: false},
+        cancelButtonProps: {autoInsertSpace: false},
+        onOk: () => changeAvailability(model, false),
+      });
+      return;
+    }
+    void changeAvailability(model, true);
+  };
 
   return (
     <>
@@ -44,7 +79,7 @@ export default function ModelsPage() {
         loading={models.isLoading}
         dataSource={models.data ?? []}
         emptyText="暂无模型配置"
-        scroll={{x: 1130}}
+        scroll={{x: 1220}}
         columns={[
           {
             title: '模型',
@@ -74,11 +109,25 @@ export default function ModelsPage() {
             ),
           },
           {
+            title: '上架',
+            key: 'availability',
+            width: 88,
+            render: (_, model) => (
+              <Switch
+                aria-label={`上架状态 ${model.label}`}
+                size="small"
+                checked={model.is_available}
+                loading={availabilityPending === model.model_id}
+                onChange={checked => toggleAvailability(model, checked)}
+              />
+            ),
+          },
+          {
             title: '默认思考',
             dataIndex: 'default_level',
             key: 'default_level',
             width: 110,
-            render: (value: string) => value || '—',
+            render: (value: string) => (value ? thinkingLevelLabel(value) : '—'),
           },
           {
             title: '当前价格摘要',
@@ -202,8 +251,16 @@ function formatPrice(value: number | null | undefined): string {
 
 function formatFailure(cause: unknown, fallback: string): string {
   const failure = formatApiError(cause, fallback);
+  const nonStandardStatus =
+    cause instanceof ApiRequestError &&
+    cause.problem.status > 0 &&
+    !cause.problem.code &&
+    !cause.problem.trace_id
+      ? cause.problem.status
+      : undefined;
   const metadata = [
     failure.code,
+    nonStandardStatus ? `HTTP ${nonStandardStatus}` : undefined,
     failure.traceId ? `trace_id: ${failure.traceId}` : undefined,
   ].filter(Boolean);
   return `${failure.detail}${metadata.length > 0 ? `（${metadata.join('，')}）` : ''}`;

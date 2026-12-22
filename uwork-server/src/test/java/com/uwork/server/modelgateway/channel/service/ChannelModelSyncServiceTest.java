@@ -56,7 +56,7 @@ class ChannelModelSyncServiceTest {
             SafeUpstreamHttp http = new SafeUpstreamHttp(new SafeDns(
                     hostname -> List.of(InetAddress.getByName("127.0.0.1"))));
             ChannelModelSyncService service = new ChannelModelSyncService(
-                    admin, mock(AuditPort.class), mapper, http, mock(com.uwork.server.modelgateway.channel.service.ModelSyncSnapshotService.class), new com.uwork.server.modelgateway.adapter.service.ChannelAdapterService(mapper), 1000);
+                    admin, mock(AuditPort.class), mapper, http, mock(com.uwork.server.modelgateway.channel.service.ModelSyncSnapshotService.class), new com.uwork.server.modelgateway.adapter.service.ChannelAdapterService(mapper), mock(com.uwork.server.modelgateway.channel.dao.OverlayRepository.class), mock(com.uwork.server.commerce.pricing.dao.PriceModelRepository.class), mock(com.uwork.server.modelgateway.channel.service.UpstreamPriceSyncService.class), 1000);
 
             JsonNode candidates = mapper.valueToTree(service.syncModels("ch1").candidates());
 
@@ -145,7 +145,7 @@ class ChannelModelSyncServiceTest {
         when(admin.find("ch1")).thenReturn(channel);
         SafeUpstreamHttp http = mock(SafeUpstreamHttp.class);
         ChannelModelSyncService service = new ChannelModelSyncService(
-                admin, mock(AuditPort.class), mapper, http, mock(com.uwork.server.modelgateway.channel.service.ModelSyncSnapshotService.class), new com.uwork.server.modelgateway.adapter.service.ChannelAdapterService(mapper), 1000);
+                admin, mock(AuditPort.class), mapper, http, mock(com.uwork.server.modelgateway.channel.service.ModelSyncSnapshotService.class), new com.uwork.server.modelgateway.adapter.service.ChannelAdapterService(mapper), mock(com.uwork.server.modelgateway.channel.dao.OverlayRepository.class), mock(com.uwork.server.commerce.pricing.dao.PriceModelRepository.class), mock(com.uwork.server.modelgateway.channel.service.UpstreamPriceSyncService.class), 1000);
 
         java.util.Arrays.<List<ModelAddRequest>>asList(
                 java.util.Arrays.asList(new ModelAddRequest("fresh", null), null),
@@ -159,6 +159,54 @@ class ChannelModelSyncServiceTest {
         verify(http, never()).send(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
     }
 
+    @Test
+    void candidateCacheReturnsLastSuccessfulSyncAndInvalidatesOnConnectionChange() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/models", exchange -> {
+            byte[] body = "{\"data\":[{\"id\":\"model-a\"}]}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try {
+            ChannelAdminService admin = mock(ChannelAdminService.class);
+            ChannelDO channel = new ChannelDO("ch1", "fixture", "openai", null, null,
+                    new byte[]{1}, "[]", "active", null, null, null, null, null);
+            when(admin.find("ch1")).thenReturn(channel);
+            when(admin.runtimeConfig(channel)).thenReturn(new ChannelRuntimeConfig(
+                    "http://channel.test:" + server.getAddress().getPort() + "/v1",
+                    Protocol.OPENAI, 1, 120_000));
+            when(admin.decryptKey(channel)).thenReturn("sk-test");
+            SafeUpstreamHttp http = new SafeUpstreamHttp(new SafeDns(
+                    hostname -> List.of(InetAddress.getByName("127.0.0.1"))));
+            ChannelModelSyncService service = new ChannelModelSyncService(
+                    admin, mock(AuditPort.class), mapper, http,
+                    mock(com.uwork.server.modelgateway.channel.service.ModelSyncSnapshotService.class),
+                    new com.uwork.server.modelgateway.adapter.service.ChannelAdapterService(mapper),
+                    mock(com.uwork.server.modelgateway.channel.dao.OverlayRepository.class),
+                    mock(com.uwork.server.commerce.pricing.dao.PriceModelRepository.class),
+                    mock(com.uwork.server.modelgateway.channel.service.UpstreamPriceSyncService.class),
+                    1000);
+
+            assertThat(service.cachedCandidates("ch1").synced_at()).isNull();
+            service.syncModels("ch1");
+            var cached = service.cachedCandidates("ch1");
+            assertThat(cached.synced_at()).isNotNull();
+            assertThat(cached.candidates()).hasSize(1);
+
+            // 渠道密钥密文变化（连接指纹变化）后缓存失效
+            ChannelDO changed = new ChannelDO("ch1", "fixture", "openai", null, null,
+                    new byte[]{2}, "[]", "active", null, null, null, null, null);
+            when(admin.find("ch1")).thenReturn(changed);
+            var stale = service.cachedCandidates("ch1");
+            assertThat(stale.synced_at()).isNull();
+            assertThat(stale.candidates()).isEmpty();
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static ChannelModelSyncService.UpstreamFetch none() {
         return ChannelModelSyncService.UpstreamFetch.of(channel("[]"), List.of());
     }
@@ -168,7 +216,7 @@ class ChannelModelSyncServiceTest {
         ChannelDO channel = channel(catalog);
         when(admin.findForUpdate("ch1")).thenReturn(channel);
         ChannelModelSyncService service = new ChannelModelSyncService(
-                admin, mock(AuditPort.class), mapper, new SafeUpstreamHttp(), mock(com.uwork.server.modelgateway.channel.service.ModelSyncSnapshotService.class), new com.uwork.server.modelgateway.adapter.service.ChannelAdapterService(mapper), 1000);
+                admin, mock(AuditPort.class), mapper, new SafeUpstreamHttp(), mock(com.uwork.server.modelgateway.channel.service.ModelSyncSnapshotService.class), new com.uwork.server.modelgateway.adapter.service.ChannelAdapterService(mapper), mock(com.uwork.server.modelgateway.channel.dao.OverlayRepository.class), mock(com.uwork.server.commerce.pricing.dao.PriceModelRepository.class), mock(com.uwork.server.modelgateway.channel.service.UpstreamPriceSyncService.class), 1000);
         return new Fixture(admin, service);
     }
 

@@ -97,12 +97,12 @@ class BillingAcceptanceIT extends ItBase {
         GatewayProvision.seedLot(jdbc, "lot0000ac01a", "account", accountId, "200", true);
         GatewayProvision.seedLot(jdbc, "lot0000ac01b", "organization", orgId, "300", true);
 
-        // 个人轮扣 82.25（算例 1 数值）不影响组织批次
+        // 个人轮扣 73.75（算例 1 数值：prompt_tokens 含缓存读 35000 与缓存写 5000）不影响组织批次
         upstream.setJsonBody(usageBody(50000, 8000, 35000, 5000));
         GatewayProvision.precheck(mvc, accessToken, "reply-ac-1", "sess-reply-ac-1", "spc000000040"); // 个人空间（非组织空间→个人主体）
         call("reply-ac-1", "req-ac-1");
         BigDecimal personalSettled = settledOf("reply-ac-1");
-        assertThat(personalSettled.compareTo(new BigDecimal("82.25"))).isZero();
+        assertThat(personalSettled.compareTo(new BigDecimal("73.75"))).isZero();
         BigDecimal orgRemaining = jdbc.queryForObject(
                 "SELECT remaining FROM business_credit_lot WHERE owner_type = 'organization'",
                 BigDecimal.class);

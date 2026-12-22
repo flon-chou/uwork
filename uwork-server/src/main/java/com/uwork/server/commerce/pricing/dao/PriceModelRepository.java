@@ -175,6 +175,14 @@ public class PriceModelRepository {
                 String.class);
     }
 
+    /** 平台移除渠道模型时清理该模型的当前价格配置（历史账务与调用记录的价格快照不受影响）。 */
+    public void deleteModelPrices(String modelId) {
+        jdbc.update("DELETE FROM business_provider_price_tier WHERE model_id = ?", modelId);
+        jdbc.update("DELETE FROM business_provider_price_time_band WHERE model_id = ?", modelId);
+        jdbc.update("DELETE FROM business_provider_price_version WHERE model_id = ?", modelId);
+        jdbc.update("DELETE FROM business_model_price_version WHERE model_id = ?", modelId);
+    }
+
     public Optional<ModelPriceVersionDO> findNextUpcomingModelPrice(String modelId, Instant from) {
         return jdbc.query("SELECT " + MODEL_COLUMNS + " FROM business_model_price_version"
                         + " WHERE model_id = ? AND effective_from > ? ORDER BY effective_from LIMIT 1",

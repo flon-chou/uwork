@@ -3,6 +3,8 @@ package com.uwork.server.modelgateway.channel.service;
 import com.uwork.server.modelgateway.adapter.model.CatalogEntry;
 import com.uwork.server.modelgateway.adapter.service.ChannelJson;
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
+import com.uwork.server.modelgateway.channel.dao.OverlayRepository;
+import com.uwork.server.commerce.pricing.dao.PriceModelRepository;
 import com.uwork.server.modelgateway.channel.model.ChannelRuntimeConfig;
 import com.uwork.server.modelgateway.relay.manager.SafeUpstreamHttp;
 import com.uwork.server.modelgateway.relay.model.ChannelUpstreamRequest;
@@ -23,7 +25,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -56,7 +60,11 @@ public class ChannelModelSyncService {
     private final SafeUpstreamHttp http;
     private final ModelSyncSnapshotService snapshots;
     private final com.uwork.server.modelgateway.adapter.service.ChannelAdapterService adapters;
+    private final OverlayRepository overlays;
+    private final PriceModelRepository priceModels;
+    private final UpstreamPriceSyncService priceSync;
     private final long bodyReadTimeoutMs;
+    private final Map<String, CachedCandidates> candidateCache = new ConcurrentHashMap<>();
     private final AtomicLong activeBodyDeadlines = new AtomicLong();
     private final ScheduledThreadPoolExecutor bodyDeadlineScheduler = new ScheduledThreadPoolExecutor(
             1, task -> {
@@ -72,6 +80,9 @@ public class ChannelModelSyncService {
             SafeUpstreamHttp http,
             ModelSyncSnapshotService snapshots,
             com.uwork.server.modelgateway.adapter.service.ChannelAdapterService adapters,
+            OverlayRepository overlays,
+            PriceModelRepository priceModels,
+            UpstreamPriceSyncService priceSync,
             @Value("${uwork.channel-model-sync.body-read-timeout-ms:30000}") long bodyReadTimeoutMs) {
         if (bodyReadTimeoutMs <= 0) {
             throw new IllegalArgumentException("模型列表正文读取超时必须为正数");
@@ -82,6 +93,9 @@ public class ChannelModelSyncService {
         this.http = http;
         this.snapshots = snapshots;
         this.adapters = adapters;
+        this.overlays = overlays;
+        this.priceModels = priceModels;
+        this.priceSync = priceSync;
         this.bodyReadTimeoutMs = bodyReadTimeoutMs;
         bodyDeadlineScheduler.setRemoveOnCancelPolicy(true);
         bodyDeadlineScheduler.setKeepAliveTime(1, TimeUnit.SECONDS);
@@ -109,7 +123,29 @@ public class ChannelModelSyncService {
             return new ModelCandidate(id, catalog.stream().anyMatch(e -> id.equals(e.upstreamModelId())),
                     model.path("capabilities_norm"), model.path("context_window"), model.path("max_output_tokens"));
         }).toList();
-        return new SyncResult(channelId, Instant.now(), candidates);
+        Instant syncedAt = Instant.now();
+        candidateCache.put(channelId, new CachedCandidates(fingerprint(channel), syncedAt, candidates));
+        return new SyncResult(channelId, syncedAt, candidates);
+    }
+
+    /** 最近一次成功同步的候选（内存缓存，按渠道连接指纹校验；连接变更后失效，首次或重启后为空）。 */
+    public CandidatesResult cachedCandidates(String channelId) {
+        ChannelDO channel = admin.find(channelId);
+        CachedCandidates cached = candidateCache.get(channelId);
+        if (cached == null || !cached.fingerprint().equals(fingerprint(channel))) {
+            return new CandidatesResult(channelId, null, List.of());
+        }
+        return new CandidatesResult(channelId, cached.syncedAt(), cached.candidates());
+    }
+
+    private static String fingerprint(ChannelDO channel) {
+        return channel.provider() + "\n" + channel.customBaseUrl() + "\n" + channel.customProtocol()
+                + "\n" + keyDigest(channel);
+    }
+
+    private static String keyDigest(ChannelDO channel) {
+        byte[] cipher = channel.apiKeyCipher();
+        return cn.hutool.crypto.digest.DigestUtil.sha256Hex(cipher == null ? new byte[0] : cipher);
     }
 
     private List<tools.jackson.databind.node.ObjectNode> fetchSnapshots(ChannelDO channel, boolean auditSync) {
@@ -283,10 +319,15 @@ public class ChannelModelSyncService {
                         .findFirst().orElse(null);
                 snapshots.add(entry.modelId(), entry.upstreamModelId(), candidate);
                 if (candidate == null) snapshotWarning = "模型已添加，部分上游快照未取得，请重新同步或由运营补齐";
+                else if (!priceSync.publishFromSnapshot(entry.modelId(), candidate.path("prices_raw"))
+                        && snapshotWarning == null) {
+                    snapshotWarning = "模型已添加，上游原价未能自动同步，请到模型配置补齐或重新同步";
+                }
             }
             List<CatalogEntry> saved = new ArrayList<>(catalog);
             saved.addAll(plan.additions());
             admin.replaceModelCatalog(channel.id(), List.copyOf(saved));
+            markCachedCandidatesAdded(channel, requested);
             audit.write(
                     "admin.channel.models.added",
                     "model_channel",
@@ -332,6 +373,26 @@ public class ChannelModelSyncService {
             additions.add(entry);
         }
         return new AdditionPlan(List.copyOf(additions), skipped);
+    }
+
+    private void markCachedCandidatesAdded(ChannelDO channel, List<ModelAddRequest> requested) {
+        CachedCandidates cached = candidateCache.get(channel.id());
+        if (cached == null || !cached.fingerprint().equals(fingerprint(channel))) {
+            return;
+        }
+        java.util.Set<String> requestedIds = new java.util.HashSet<>();
+        for (ModelAddRequest model : requested) {
+            if (model != null && model.upstream_model_id() != null) {
+                requestedIds.add(model.upstream_model_id().trim());
+            }
+        }
+        List<ModelCandidate> updated = cached.candidates().stream()
+                .map(candidate -> requestedIds.contains(candidate.upstreamModelId())
+                        ? new ModelCandidate(candidate.upstreamModelId(), true, candidate.capabilities(),
+                                candidate.context_window(), candidate.max_output_tokens())
+                        : candidate)
+                .toList();
+        candidateCache.put(channel.id(), new CachedCandidates(cached.fingerprint(), cached.syncedAt(), updated));
     }
 
     record AdditionPlan(List<CatalogEntry> additions, int skipped) {}
@@ -401,6 +462,9 @@ public class ChannelModelSyncService {
                 .toList();
         admin.replaceModelCatalog(channel.id(), remaining);
         snapshots.remove(modelId);
+        // 平台模型只属于唯一渠道：移除即移除该模型的业务配置，避免残留覆盖层/价格在列表里成为 0 渠道幽灵行
+        overlays.delete(modelId);
+        priceModels.deleteModelPrices(modelId);
         boolean routingEnabled = !remaining.isEmpty() && "active".equals(channel.status());
         String warning = remaining.isEmpty() ? "该渠道已无模型，将不再参与路由" : null;
         audit.write(
@@ -556,6 +620,10 @@ public class ChannelModelSyncService {
 
     public record SyncResult(String channel_id, Instant synced_at, List<ModelCandidate> candidates) {}
 
+    public record CandidatesResult(String channel_id, Instant synced_at, List<ModelCandidate> candidates) {}
+
+    private record CachedCandidates(String fingerprint, Instant syncedAt, List<ModelCandidate> candidates) {}
+
     public record BatchResult(String channel_id, int added, int skipped, String snapshot_warning) {}
 
     public record MissingModel(String model_id, String upstream_model_id) {}
@@ -600,8 +668,7 @@ public class ChannelModelSyncService {
         }
 
         private static String keyDigest(ChannelDO channel) {
-            byte[] cipher = channel.apiKeyCipher();
-            return cn.hutool.crypto.digest.DigestUtil.sha256Hex(cipher == null ? new byte[0] : cipher);
+            return ChannelModelSyncService.keyDigest(channel);
         }
 
         @Override

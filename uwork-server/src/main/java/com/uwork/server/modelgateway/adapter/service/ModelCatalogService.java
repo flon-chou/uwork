@@ -55,13 +55,13 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
         List<ChannelDO> activeChannels = allChannels.stream()
                 .filter(channel -> "active".equals(channel.status()))
                 .toList();
-        Set<String> deployed = new TreeSet<>(overlayByModel.keySet());
+        // 目录成员只认渠道目录：覆盖层/价格只做补充，不决定成员，避免移除模型后残留 0 渠道幽灵行
+        Set<String> deployed = new TreeSet<>();
         for (ChannelDO channel : allChannels) {
             for (CatalogEntry entry : ChannelJson.readCatalog(channel.modelCatalogJson(), mapper)) {
                 deployed.add(entry.modelId());
             }
         }
-        deployed.addAll(prices.listModelIds());
 
         Instant now = clock.now();
         List<ModelSnapshot> result = new ArrayList<>();
@@ -83,8 +83,7 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
         OverlayDO overlay = overlays.find(modelId).orElse(null);
         List<ChannelDO> allChannels = channels.list();
         boolean inCatalog = allChannels.stream().anyMatch(channel -> containsModel(channel, modelId));
-        boolean known = overlay != null || inCatalog || prices.listModelIds().contains(modelId);
-        if (!known) {
+        if (!inCatalog) {
             return Optional.empty();
         }
         List<ChannelDO> activeChannels = allChannels.stream()

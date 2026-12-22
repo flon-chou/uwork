@@ -60,7 +60,8 @@ class AdminModelControllerTest {
                         mock(com.uwork.server.modelgateway.channel.dao.ModelSyncRepository.class),
                         mock(com.uwork.server.modelgateway.channel.dao.ChannelRepository.class),
                         mock(com.uwork.server.modelgateway.channel.service.ChannelAdminService.class),
-                        mapper, mock(com.uwork.server.common.AuditPort.class)));
+                        mapper, mock(com.uwork.server.common.AuditPort.class),
+                        mock(com.uwork.server.modelgateway.channel.service.UpstreamPriceSyncService.class)));
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setScheme("https");
         request.setServerName("console.example.com");

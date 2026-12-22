@@ -24,6 +24,7 @@ from typing import Any
 from uwork_kernel.knowledge.memory import MemoryRegistry
 from uwork_kernel.model.config import MemoryModels
 from uwork_kernel.platform.reme_app import open_reme_application
+from uwork_kernel.turn.auxiliary import seed_auxiliary_reply_hint
 
 # dream_cron 默认窗口（官方 0 23 * * *）：23 时段（§8.7 dream 触发行）
 _DREAM_WINDOW_HOUR = 23
@@ -61,24 +62,39 @@ class DreamService:
     """dream 双形态＋记忆条目面（实例由 MemoryRegistry 单例供给）。"""
 
     def __init__(
-        self, registry: MemoryRegistry, *, app_factory: AppFactory | None = None
+        self,
+        registry: MemoryRegistry,
+        *,
+        aux_round: Any,
+        app_factory: AppFactory | None = None,
     ) -> None:
         self._registry = registry
+        self._aux_round = aux_round
         self._app_factory: AppFactory = app_factory or _default_app_factory
         self._last_idle_day: dict[str, str] = {}  # space_id → 已触发日（进程内）
 
     async def _run_job(self, space_id: str, name: str, **kwargs: Any) -> None:
-        """独占空间目录并驱动官方公开 ``run_job``（应用构造/关闭同域）。"""
+        """独占空间目录、辅助轮归属并驱动官方公开 ``run_job``。"""
         async with self._registry.exclusive(space_id) as lease:
-            app = await self._app_factory(lease.root, lease.models)
-            try:
-                response = await app.run_job(name, **kwargs)
-                if getattr(response, "success", True) is False:
-                    raise RuntimeError(
-                        f"ReMe {name!r} failed: {getattr(response, 'answer', '')}"
-                    )
-            finally:
-                await app.close()
+            models = lease.models
+            model_id = (
+                models.memory_model_id
+                if name == "auto_dream"
+                else models.embedding_model_id
+            )
+            async with self._aux_round.open(
+                space_id=space_id, model_id=model_id
+            ) as reply_id:
+                seed_auxiliary_reply_hint(models, reply_id)
+                app = await self._app_factory(lease.root, models)
+                try:
+                    response = await app.run_job(name, **kwargs)
+                    if getattr(response, "success", True) is False:
+                        raise RuntimeError(
+                            f"ReMe {name!r} failed: {getattr(response, 'answer', '')}"
+                        )
+                finally:
+                    await app.close()
 
     async def trigger(
         self,

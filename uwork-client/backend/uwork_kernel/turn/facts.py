@@ -19,7 +19,7 @@ def latest_started_at_by_session(db_path: Path) -> dict[str, str]:
     with tx_db(db_path) as conn:
         rows = conn.execute(
             "SELECT session_id, MAX(started_at) FROM business_pending_reply"
-            " GROUP BY session_id"
+            " WHERE round_kind='chat' GROUP BY session_id"
         ).fetchall()
     return {str(row[0]): str(row[1]) for row in rows if row[1] is not None}
 
@@ -29,7 +29,8 @@ def sessions_with_active_round(db_path: Path) -> set[str]:
     with tx_db(db_path) as conn:
         rows = conn.execute(
             "SELECT DISTINCT session_id FROM business_pending_reply"
-            " WHERE run_state NOT IN ('terminal','admission_rejected')"
+            " WHERE round_kind='chat'"
+            " AND run_state NOT IN ('terminal','admission_rejected')"
         ).fetchall()
     return {str(row[0]) for row in rows}
 
@@ -52,7 +53,7 @@ def record_terminal_fact(
         conn.execute(
             "INSERT INTO business_pending_reply (" + PENDING_COLUMNS + ") VALUES"
             " (?, ?, NULL, NULL, 0, 'no', 'accepted', NULL, 'terminal', ?,"
-            " NULL, 1, NULL, ?, ?, NULL, NULL, 0, NULL, NULL, NULL, NULL)"
+            " NULL, 1, NULL, ?, ?, NULL, NULL, 0, NULL, NULL, NULL, NULL, 'chat')"
             " ON CONFLICT(reply_id) DO NOTHING",
             (reply_id, session_id, stop_reason, finished_reason, started_at),
         )

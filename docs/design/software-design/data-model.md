@@ -1274,7 +1274,8 @@ CREATE TABLE business_pending_reply (     -- 产品执行轮：官方 reply_id �
   committed_at TEXT,                        -- 财务封账完成时刻（settle outbox ack 后）
   terminal_at TEXT,                         -- 终态落定时刻
   owner_pid INTEGER,                        -- 轮次归属内核进程 pid（§11.8 恢复扫描跨进程防护）；NULL=未登记，恢复按可接管处理
-  owner_epoch TEXT                          -- 归属进程启动墙钟，鉴别 pid 复用；非本进程存活持有者的轮次不标 terminal
+  owner_epoch TEXT,                         -- 归属进程启动墙钟，鉴别 pid 复用；非本进程存活持有者的轮次不标 terminal
+  round_kind TEXT NOT NULL DEFAULT 'chat' CHECK (round_kind IN ('chat','auxiliary')) -- 轮类型（§8.19.6）：chat=聊天轮（含官方内部唤醒/委派轮，默认），auxiliary=轮外辅助轮
 );
 
 CREATE TABLE business_settle_outbox (
@@ -1283,7 +1284,8 @@ CREATE TABLE business_settle_outbox (
   payload_json TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','sent','acked','dead')),
   attempt_count INTEGER NOT NULL DEFAULT 0,
-  next_attempt_at TEXT NOT NULL, created_at TEXT NOT NULL
+  next_attempt_at TEXT NOT NULL, created_at TEXT NOT NULL,
+  round_kind TEXT NOT NULL DEFAULT 'chat' CHECK (round_kind IN ('chat','auxiliary'))
 );
 
 CREATE TABLE business_chat_attachment (   -- 附件元数据按 owner（draft/session）登记；引用式落点不复制文件（2026-11-29 聊天窗口重设计登记，§11.6）

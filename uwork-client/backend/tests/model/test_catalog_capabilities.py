@@ -26,3 +26,35 @@ def test_custom_model_capabilities_follow_local_purpose() -> None:
     assert custom_model_capabilities("chat") == ["text"]
     assert custom_model_capabilities(None) == ["text"]
     assert custom_model_capabilities("embedding") == ["embedding"]
+
+
+async def test_models_endpoint_emits_capabilities_for_platform_rows() -> None:
+    """GET /v1/models 平台行透出 capabilities（null＝上游未提供）。"""
+    import httpx
+    from fastapi import FastAPI
+
+    from uwork_kernel.api.models import build_models_router
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json=[
+                {"model_id": "p/embed", "capabilities": ["embedding"]},
+                {"model_id": "p/unknown", "capabilities": None},
+            ],
+        )
+
+    app = FastAPI()
+    app.include_router(
+        build_models_router("http://cloud.test", transport=httpx.MockTransport(handler))
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://kernel",
+        trust_env=False,
+    ) as client:
+        response = await client.get("/v1/models")
+    assert response.status_code == 200
+    models = {row["model_id"]: row for row in response.json()["models"]}
+    assert models["p/embed"]["capabilities"] == ["embedding"]
+    assert models["p/unknown"]["capabilities"] is None

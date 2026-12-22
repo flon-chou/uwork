@@ -14,6 +14,7 @@ from uwork_kernel.knowledge.dream import (
     trigger_space_dream,
 )
 from uwork_kernel.model.config import ModelConfigUnavailable, model_config_http_error
+from uwork_kernel.turn.auxiliary import AuxiliaryRoundError
 
 
 class DreamPayload(BaseModel):
@@ -52,6 +53,11 @@ def build_dream_router(service: DreamService, manager: Any) -> APIRouter:
             raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
         except ModelConfigUnavailable as exc:
             raise model_config_http_error(exc) from exc
+        except AuxiliaryRoundError as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"code": exc.code, "message": exc.message},
+            ) from exc
         return {"deleted": True}
 
     @router.post("/v1/spaces/{space_id}/dream")
@@ -67,6 +73,11 @@ def build_dream_router(service: DreamService, manager: Any) -> APIRouter:
             raise HTTPException(status_code=422, detail={"message": str(exc)}) from exc
         except ModelConfigUnavailable as exc:
             raise model_config_http_error(exc) from exc
+        except AuxiliaryRoundError as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"code": exc.code, "message": exc.message},
+            ) from exc
         return {
             "space_id": run.space_id,
             "source": run.source,

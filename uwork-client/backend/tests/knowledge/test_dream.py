@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import types
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -31,14 +32,23 @@ ACCOUNT = "qz4m2xk7ab3c"
 
 
 class FakeApp:
-    """官方 ReMe 应用替身：记录 run_job 调用并实现公开关闭面。"""
+    """官方 ReMe 应用替身：记录 run_job 调用与调用时刻的模型归属槽位。"""
 
-    def __init__(self, calls: list[tuple[str, dict[str, Any]]]) -> None:
+    def __init__(
+        self, calls: list[tuple[str, dict[str, Any]]], models: Any
+    ) -> None:
         self._calls = calls
+        self._models = models
         self.closed = False
+        self.reply_hints: list[tuple[str, str, str]] = []
 
     async def run_job(self, name: str, **kwargs: Any) -> Any:
         self._calls.append((name, dict(kwargs)))
+        self.reply_hints.append((
+            name,
+            str(getattr(self._models.chat_model, "reply_hint", "")),
+            str(getattr(self._models.embedding_model, "reply_hint", "")),
+        ))
         return types.SimpleNamespace(success=True, answer="ok")
 
     async def close(self) -> None:
@@ -53,9 +63,32 @@ class RecordingAppFactory:
         self.apps: list[FakeApp] = []
 
     async def __call__(self, root: Path, models: Any) -> FakeApp:
-        app = FakeApp(self.calls)
+        app = FakeApp(self.calls, models)
         self.apps.append(app)
         return app
+
+
+class FakeAuxRound:
+    """辅助轮替身：记录 (space_id, model_id) 与进出次数，产出固定合成轮标识。"""
+
+    reply_id = "aux_aaaaaaaaaaaa"
+
+    def __init__(self) -> None:
+        self.opened: list[tuple[str, str]] = []
+        self.entered = 0
+        self.exited = 0
+        self.error: Exception | None = None
+
+    @asynccontextmanager
+    async def open(self, *, space_id: str, model_id: str) -> Any:
+        self.opened.append((space_id, model_id))
+        if self.error is not None:
+            raise self.error
+        self.entered += 1
+        try:
+            yield self.reply_id
+        finally:
+            self.exited += 1
 
 
 def _registry(account_dir: Path) -> MemoryRegistry:
@@ -65,22 +98,31 @@ def _registry(account_dir: Path) -> MemoryRegistry:
 async def test_manual_dream_triggers_auto_dream_job(tmp_path: Path) -> None:
     """手动触发：经注册表独占与公开 run_job 执行 auto_dream。"""
     factory = RecordingAppFactory()
-    service = DreamService(_registry(tmp_path), app_factory=factory)
+    aux = FakeAuxRound()
+    service = DreamService(_registry(tmp_path), aux_round=aux, app_factory=factory)
     run = await service.trigger("spaaaaaaaaaa01", "manual")
     assert run.ran is True
     assert run.source == "manual"
     assert [call[0] for call in factory.calls] == ["auto_dream"]
     assert factory.apps and all(app.closed for app in factory.apps)
+    # 辅助轮：空间真实标识＋记忆模型标识；逐调用种入该辅助轮归属头
+    assert aux.opened == [("spaaaaaaaaaa01", "stub-memory-chat")]
+    assert factory.apps[0].reply_hints == [
+        ("auto_dream", FakeAuxRound.reply_id, FakeAuxRound.reply_id)
+    ]
+    assert aux.entered == 1 and aux.exited == 1
     # 手动形态不受每日一次限制（再触发仍执行）
     again = await service.trigger("spaaaaaaaaaa01", "manual")
     assert again.ran is True
     assert len(factory.calls) == 2
+    assert len(aux.opened) == 2
 
 
 async def test_idle_dream_daily_window_and_once_per_day(tmp_path: Path) -> None:
     """idle 形态：23 时窗口判定＋每日一次（dream_cron 默认窗口）。"""
     factory = RecordingAppFactory()
-    service = DreamService(_registry(tmp_path), app_factory=factory)
+    aux = FakeAuxRound()
+    service = DreamService(_registry(tmp_path), aux_round=aux, app_factory=factory)
     early = datetime(2026, 11, 23, 22, 0)
     refused = await service.trigger("spaaaaaaaaaa01", "idle", now=early)
     assert refused.ran is False
@@ -105,7 +147,8 @@ async def test_idle_dream_daily_window_and_once_per_day(tmp_path: Path) -> None:
 async def test_zero_balance_and_archived_space_do_not_start(tmp_path: Path) -> None:
     """零余额不启动整理（US-CLI-43④）；归档空间门禁。"""
     factory = RecordingAppFactory()
-    service = DreamService(_registry(tmp_path), app_factory=factory)
+    aux = FakeAuxRound()
+    service = DreamService(_registry(tmp_path), aux_round=aux, app_factory=factory)
     broke = await service.trigger("spaaaaaaaaaa01", "manual", balance_ok=False)
     assert broke.ran is False
     assert "零余额" in broke.reason
@@ -119,7 +162,8 @@ async def test_zero_balance_and_archived_space_do_not_start(tmp_path: Path) -> N
 async def test_list_and_delete_rebuild_index_before_return(tmp_path: Path) -> None:
     """记忆条目 list/delete：可读可删；删除后索引重建先于成功返回（即时零命中）。"""
     registry = _registry(tmp_path)
-    service = DreamService(registry)
+    aux = FakeAuxRound()
+    service = DreamService(registry, aux_round=aux)
     space = "spaaaaaaaaaa01"
     daily = tmp_path / "memory" / space / ".reme" / "daily"
     digest = tmp_path / "memory" / space / ".reme" / "digest"
@@ -145,6 +189,7 @@ async def test_list_and_delete_rebuild_index_before_return(tmp_path: Path) -> No
 
     # 删除 → 索引重建先于返回：已删关键词即时零命中，未删项仍可命中
     await service.delete_memory(space, "2026-11-23")
+    assert aux.opened[-1] == (space, "stub-memory-embedding")
     middleware = await registry.acquire(space)
     assert middleware is not None
     (tool,) = await middleware.list_tools()
@@ -177,7 +222,10 @@ async def test_dream_http_endpoints(tmp_path: Path) -> None:
         init_databases(account_dir)
         manager = SpaceWorkspaceManager(account_dir)
         factory = RecordingAppFactory()
-        service = DreamService(_registry(account_dir), app_factory=factory)
+        aux = FakeAuxRound()
+        service = DreamService(
+            _registry(account_dir), aux_round=aux, app_factory=factory
+        )
         app = FastAPI()
         app.include_router(build_device_router())
         app.include_router(build_dream_router(service, manager))

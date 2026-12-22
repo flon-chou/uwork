@@ -26,6 +26,15 @@ type ConversationItems = NonNullable<ComponentProps<typeof Conversations>["items
 const EMPTY_VIEW: SidebarView = { by_session: [], spaces: [] };
 /** Conversations 的“无选中项”：空串不会匹配任何条目 key，同时保持 activeKey 受控 */
 const NO_ACTIVE_KEY = "";
+/** 官方分组只从 items 派生：无自定义空间时挂隐藏锚点，保住「工作空间」分组标题与「+」新建入口 */
+const WORKSPACE_GROUP_ANCHOR: ConversationItems[number] = {
+  key: "__workspace_group_anchor__",
+  group: SPACE_GROUP_IDS.workspaces,
+  className: "uw-workspace-group-anchor",
+  disabled: true,
+  "aria-hidden": true,
+  label: null,
+};
 
 export function invalidateSidebar(queryClient: ReturnType<typeof useQueryClient>): void {
   void queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] === "account" && query.queryKey[2] === "sidebar" });
@@ -299,6 +308,8 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
         for (const session of space.sessions) items.push(sessionItem(session, SPACE_GROUP_IDS.workspaces, true));
       }
     }
+  } else {
+    items.push(WORKSPACE_GROUP_ANCHOR);
   }
   items.push(...view.by_session.map((session) => sessionItem(session, SPACE_GROUP_IDS.recentTasks)));
 
@@ -484,7 +495,9 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
           invalidateSpaces();
         }}
       />
-      {items.length === 0 && <div className="uw-tree-empty">暂无会话，点「新建任务」开始</div>}
+      {view.spaces.length === 0 && view.by_session.length === 0 && (
+        <div className="uw-tree-empty">暂无会话，点「新建任务」开始</div>
+      )}
     </div>
   );
 }

@@ -108,11 +108,26 @@ describe("SessionList（Conversations）", () => {
     expect(screen.queryByText("自定义空间", { selector: ".uw-conversation-group-head button span" })).toBeNull();
   });
 
-  it("没有工作空间时不显示会话菜单与空分组", async () => {
+  it("没有工作空间时「工作空间」分组常驻且展开为空，保留新建入口与最近任务会话菜单", async () => {
     renderList("/chat", { status: 200, by_session: sessions.by_session, spaces: [] });
     await screen.findByText("按会话一");
+    const group = screen.getByRole("button", { name: "工作空间" });
+    expect(group).toHaveAttribute("aria-expanded", "true");
+    expect(document.querySelectorAll(".uw-workspace-row")).toHaveLength(0);
+    expect(document.querySelector(".uw-workspace-group-anchor")).toHaveAttribute("aria-hidden", "true");
+    expect(screen.getByRole("button", { name: "新建工作空间" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "会话操作 按会话一" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "工作空间" })).toBeNull();
+    await userEvent.click(group);
+    expect(group).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(group);
+    expect(group).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("无任何会话与工作空间时仍显示工作空间分组与空态提示", async () => {
+    renderList("/chat", { status: 200, by_session: [], spaces: [] });
+    expect(await screen.findByRole("button", { name: "工作空间" })).toBeInTheDocument();
+    expect(screen.getByText("暂无会话，点「新建任务」开始")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "最近任务" })).toBeNull();
   });
 
   it("行尾「···」是图标钮且仅随悬停浮出", async () => {

@@ -428,6 +428,10 @@
 .uw-session-group {
   padding-inline-start: 0;
 }
+/* 空「工作空间」分组的隐藏锚点：官方分组由条目派生，锚点不可见且不参与布局 */
+.uw-tree .ant-conversations-item.uw-workspace-group-anchor {
+  display: none;
+}
 .uw-tree-empty {
   padding: var(--uw-space-3) var(--uw-sidebar-row-inline);
   color: var(--uw-text-secondary);

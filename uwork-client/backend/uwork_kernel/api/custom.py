@@ -30,6 +30,7 @@ from uwork_kernel.installer.core import (
     CapabilityInstaller,
 )
 from uwork_kernel.installer.guard import CAPABILITY_MANIFEST_INVALID
+from uwork_kernel.platform.observability import outbound_trace_headers
 
 
 def _default_org_policy_fetch(server_url: str) -> OrgPolicyFetch:
@@ -41,7 +42,7 @@ def _default_org_policy_fetch(server_url: str) -> OrgPolicyFetch:
         try:
             resp = httpx.get(
                 f"{server_url}/api/v1/me/organization",
-                headers={"Authorization": token},
+                headers={"Authorization": token, **outbound_trace_headers()},
                 trust_env=False, timeout=10,
             )
         except httpx.HTTPError:

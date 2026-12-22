@@ -21,6 +21,7 @@ from uwork_kernel.expert.sync import (
     ExpertSync,
     ExpertSyncError,
 )
+from uwork_kernel.platform.observability import outbound_trace_headers
 
 CloudDetail = Callable[[str, str | None], tuple[int, dict[str, object], str]]
 CloudVersionCheck = Callable[[list[dict[str, object]]], list[dict[str, object]]]
@@ -38,6 +39,7 @@ def _default_detail(server_url: str) -> CloudDetail:
         import httpx
 
         headers = {"If-None-Match": etag} if etag else {}
+        headers.update(outbound_trace_headers())
         response = httpx.get(f"{server_url}/api/v1/experts/{expert_id}/detail",
                              headers=headers, trust_env=False, timeout=15)
         new_etag = response.headers.get("etag", "")
@@ -54,7 +56,8 @@ def _default_version_check(server_url: str) -> CloudVersionCheck:
         import httpx
 
         response = httpx.post(f"{server_url}/api/v1/experts/version-check",
-                              json=pairs, trust_env=False, timeout=15)
+                              json=pairs, headers=outbound_trace_headers(),
+                              trust_env=False, timeout=15)
         if response.status_code != 200:
             raise OSError(f"version-check 失败：{response.status_code}")
         return list(response.json())
@@ -72,7 +75,8 @@ def _default_archive(server_url: str, bearer: str) -> CloudArchive:
         version = str(binding.get("compat_range", "1.0.0")).lstrip(">=~^")
         response = httpx.get(
             f"{server_url}/api/v1/capabilities/{cid}/versions/{version}/archive",
-            headers={"Authorization": bearer}, trust_env=False, timeout=60)
+            headers={"Authorization": bearer, **outbound_trace_headers()},
+            trust_env=False, timeout=60)
         if response.status_code != 200:
             raise OSError(f"制品下载失败：{response.status_code}")
         raw = response.headers.get("x-uwork-signature", "")

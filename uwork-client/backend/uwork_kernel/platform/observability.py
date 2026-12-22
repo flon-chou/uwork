@@ -9,13 +9,14 @@ import logging
 import re
 import sys
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextvars import ContextVar
 from datetime import datetime
 from pathlib import Path
 from types import TracebackType
 from typing import Any, TextIO
 
+import httpx
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from uwork_kernel.platform import runtime_paths
@@ -40,6 +41,34 @@ _fatal_file: TextIO | None = None
 def current_trace_id() -> str | None:
     value = trace_id_var.get()
     return value if is_trace_id(value) else None
+
+
+def current_trace_headers() -> dict[str, str]:
+    trace_id = current_trace_id()
+    if trace_id is None:
+        return {}
+    return {TRACE_HEADER_OUTBOUND: trace_id}
+
+
+def outbound_trace_headers() -> dict[str, str]:
+    trace_id = current_trace_id()
+    if trace_id is None:
+        trace_id = new_trace_id()
+        _LOGGER.warning("trace.context_missing boundary=kernel_outbound")
+    return {TRACE_HEADER_OUTBOUND: trace_id}
+
+
+def inject_trace_header(request: httpx.Request) -> None:
+    for name, value in outbound_trace_headers().items():
+        request.headers[name] = value
+
+
+async def inject_trace_header_async(request: httpx.Request) -> None:
+    inject_trace_header(request)
+
+
+def trace_event_hooks() -> dict[str, list[Callable[[httpx.Request], Any]]]:
+    return {"request": [inject_trace_header_async]}
 
 
 class TraceContextFilter(logging.Filter):

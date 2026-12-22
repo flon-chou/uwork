@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from uwork_kernel.platform.observability import outbound_trace_headers
+
 OrgFetch = Callable[[str], dict[str, object] | None]
 
 
@@ -20,7 +22,8 @@ def org_default(server_url: str) -> OrgFetch:
         auth = token if " " in token else f"Bearer {token}"
         response = httpx.request(
             "GET", f"{server_url}/api/v1/me/organization",
-            headers={"Authorization": auth}, trust_env=False, timeout=10,
+            headers={"Authorization": auth, **outbound_trace_headers()},
+            trust_env=False, timeout=10,
         )
         if response.status_code == 404:
             return None

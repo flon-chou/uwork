@@ -10,6 +10,7 @@ from fastapi import APIRouter, Request
 
 from uwork_kernel.model.catalog import MergedModelView, merged_models
 from uwork_kernel.model.custom import custom_model_views
+from uwork_kernel.platform.observability import trace_event_hooks
 
 
 def build_models_router(
@@ -18,7 +19,12 @@ def build_models_router(
     on_overlay_refreshed: Callable[[list[dict[str, Any]] | None], None] | None = None,
 ) -> APIRouter:
     router = APIRouter()
-    client = httpx.AsyncClient(base_url=server_url, trust_env=False, transport=transport)
+    client = httpx.AsyncClient(
+        base_url=server_url,
+        trust_env=False,
+        transport=transport,
+        event_hooks=trace_event_hooks(),
+    )
 
     @router.get("/v1/models")
     async def list_models(request: Request) -> dict[str, Any]:

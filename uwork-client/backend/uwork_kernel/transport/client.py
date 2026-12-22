@@ -8,6 +8,7 @@ import httpx
 
 from uwork_kernel.model.config import platform_credential_data
 from uwork_kernel.platform.identity import sign_ticket
+from uwork_kernel.platform.observability import current_trace_headers
 from uwork_kernel.platform.runtime_auth import GATEWAY_TOKEN_PLACEHOLDER
 from uwork_kernel.transport.internal import INTERNAL_MODE_KEY, MODE_INTERNAL_HEADER
 
@@ -82,7 +83,11 @@ class OfficialClient:
         route = _route_key(method, path)
         if (method, route) not in _ALLOWED_METHOD_PATHS:
             raise OfficialClientError(f"官方客户端不允许调用 {method} {path}", status_code=400)
-        headers = {"x-user-id": self._account_id, **(headers or {})}
+        headers = {
+            "x-user-id": self._account_id,
+            **current_trace_headers(),
+            **(headers or {}),
+        }
         ticket = self._ticket or (
             sign_ticket(self._secret or b"", self._account_id) if self._secret else None
         )

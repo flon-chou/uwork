@@ -16,6 +16,7 @@ from typing import Any, Literal
 import httpx
 
 from uwork_kernel.platform import runtime_auth as auth
+from uwork_kernel.platform.observability import trace_event_hooks
 from uwork_kernel.platform.runtime_auth import RuntimeAuthState
 from uwork_kernel.transport.time import normalize_timestamps
 
@@ -61,7 +62,11 @@ class RoundBilling:
         auth_state: RuntimeAuthState | None = None,
     ) -> None:
         self._client = httpx.AsyncClient(
-            base_url=server_url, trust_env=False, transport=transport, timeout=15
+            base_url=server_url,
+            trust_env=False,
+            transport=transport,
+            timeout=15,
+            event_hooks=trace_event_hooks(),
         )
         self._auth = auth_state or auth.current
 

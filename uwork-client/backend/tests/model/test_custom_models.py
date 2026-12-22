@@ -340,6 +340,7 @@ def test_byok_models_inject_gateway_headers(
         ByokGatewayChatModel,
         ByokGatewayCredential,
     )
+    from uwork_kernel.platform.safe_ids import is_trace_id
 
     store, secrets = _custom_model_env(tmp_path, monkeypatch)
     openai_row = store.create(
@@ -437,6 +438,7 @@ def test_byok_models_inject_gateway_headers(
         assert request.headers["X-UWork-Byok-Key"] == key
         assert request.headers["X-UWork-Reply-Id"] == "unattributed"
         assert request.headers["X-UWork-Request-Id"].startswith("krq")
+        assert is_trace_id(request.headers["X-UWork-Trace-Id"])
         assert key not in request.headers.get("authorization", "")
         assert key not in request.headers.get("x-api-key", "")
 
@@ -688,3 +690,15 @@ from collections.abc import AsyncIterator  # noqa: E402
 
 from fastapi import FastAPI, Request  # noqa: E402
 from fastapi.responses import StreamingResponse  # noqa: E402
+
+
+def test_gateway_headers_carry_current_trace() -> None:
+    from uwork_kernel.model.gateway import gateway_headers
+    from uwork_kernel.platform.observability import trace_id_var
+
+    token = trace_id_var.set("tra2bcdefghj")
+    try:
+        headers = gateway_headers("reply-x")
+    finally:
+        trace_id_var.reset(token)
+    assert headers["X-UWork-Trace-Id"] == "tra2bcdefghj"

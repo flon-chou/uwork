@@ -40,6 +40,8 @@ from agentscope.event import (
 )
 from agentscope.middleware import MiddlewareBase
 
+from uwork_kernel.platform.observability import trace_event_hooks
+
 # 错误码登记（§9.5 防线三）
 EMPTY_ASSISTANT_OUTPUT = "EMPTY_ASSISTANT_OUTPUT"
 UPSTREAM_EMPTY = "UPSTREAM_EMPTY"
@@ -113,7 +115,10 @@ class DiagnosticsUploader:
     ) -> None:
         self._queue = queue
         self._client = httpx.AsyncClient(
-            base_url=server_url, trust_env=False, transport=transport
+            base_url=server_url,
+            trust_env=False,
+            transport=transport,
+            event_hooks=trace_event_hooks(),
         )
         self._device_id = device_id
         self._authorization = authorization

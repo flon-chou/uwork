@@ -15,8 +15,9 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 
+from uwork_kernel.model.gateway import gateway_headers
 from uwork_kernel.platform import observability
 from uwork_kernel.platform.lifecycle import configure_kernel_logging
 from uwork_kernel.platform.observability import (
@@ -24,14 +25,19 @@ from uwork_kernel.platform.observability import (
     EndpointFormatter,
     TraceContextFilter,
     TraceIdMiddleware,
+    current_trace_headers,
     current_trace_id,
     fatal_dump_path,
+    inject_trace_header,
     install_asyncio_exception_handler,
     install_kernel_exception_hooks,
     install_lifespan_exception_handler,
+    outbound_trace_headers,
+    trace_event_hooks,
     trace_id_var,
 )
 from uwork_kernel.platform.safe_ids import is_trace_id
+from uwork_kernel.transport.client import OfficialClient
 
 ACCOUNT = "qz4m2xk7ab3c"
 
@@ -283,3 +289,102 @@ async def test_lifespan_exception_handler_logs_safe_error(
         for message in messages
     )
     assert all("lifespan-marker-secret" not in message for message in messages)
+
+
+def test_outbound_header_reuses_context_or_generates_without_raw_values(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    token = trace_id_var.set("tra2bcdefghj")
+    try:
+        assert outbound_trace_headers() == {"X-UWork-Trace-Id": "tra2bcdefghj"}
+        assert current_trace_headers() == {"X-UWork-Trace-Id": "tra2bcdefghj"}
+        assert gateway_headers("reply-x")["X-UWork-Trace-Id"] == "tra2bcdefghj"
+    finally:
+        trace_id_var.reset(token)
+
+    assert current_trace_headers() == {}
+    with caplog.at_level(logging.WARNING, logger="uwork_kernel.platform.observability"):
+        generated = outbound_trace_headers()
+    trace_id = generated["X-UWork-Trace-Id"]
+    assert is_trace_id(trace_id)
+    warnings = [record.getMessage() for record in caplog.records]
+    assert any("trace.context_missing boundary=kernel_outbound" in m for m in warnings)
+    assert all(trace_id not in message for message in warnings)
+    assert current_trace_headers() == {}
+
+    raw_marker = "BAD-RAW-TRACE-MARKER"
+    caplog.clear()
+    token = trace_id_var.set(raw_marker)
+    try:
+        assert current_trace_id() is None
+        assert current_trace_headers() == {}
+        with caplog.at_level(
+            logging.WARNING, logger="uwork_kernel.platform.observability"
+        ):
+            regenerated = outbound_trace_headers()
+    finally:
+        trace_id_var.reset(token)
+    assert is_trace_id(regenerated["X-UWork-Trace-Id"])
+    assert regenerated["X-UWork-Trace-Id"] != raw_marker
+    messages = [record.getMessage() for record in caplog.records]
+    assert all(raw_marker not in message for message in messages)
+
+
+async def test_official_client_only_forwards_current_trace(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    received: list[str | None] = []
+    app = FastAPI()
+
+    @app.get("/agent/")
+    async def agents(request: Request) -> dict[str, list[object]]:
+        received.append(request.headers.get("x-uwork-trace-id"))
+        return {"agents": []}
+
+    client = OfficialClient(app, ACCOUNT, ticket="ticket")
+    with caplog.at_level(logging.WARNING):
+        await client.list_agents()
+    assert received[-1] is None
+    assert not any(
+        "trace.context_missing" in record.getMessage() for record in caplog.records
+    )
+
+    token = trace_id_var.set("tra2bcdefghj")
+    try:
+        await client.list_agents()
+    finally:
+        trace_id_var.reset(token)
+    assert received[-1] == "tra2bcdefghj"
+
+
+async def test_trace_event_hooks_inject_or_generate_header() -> None:
+    seen: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("x-uwork-trace-id"))
+        return httpx.Response(200, json={"ok": True})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), event_hooks=trace_event_hooks()
+    ) as client:
+        token = trace_id_var.set("tra2bcdefghj")
+        try:
+            await client.get(
+                "http://example.test/probe",
+                headers={"X-UWork-Trace-Id": "raw-inbound-marker"},
+            )
+        finally:
+            trace_id_var.reset(token)
+        await client.get("http://example.test/probe")
+    assert seen[0] == "tra2bcdefghj"
+    assert seen[1] is not None and is_trace_id(seen[1])
+
+
+def test_inject_trace_header_reuses_current_context() -> None:
+    request = httpx.Request("GET", "http://example.test/probe")
+    token = trace_id_var.set("tra2bcdefghj")
+    try:
+        inject_trace_header(request)
+    finally:
+        trace_id_var.reset(token)
+    assert request.headers[TRACE_HEADER] == "tra2bcdefghj"

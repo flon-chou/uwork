@@ -14,6 +14,7 @@ from pydantic import SecretStr
 
 from uwork_kernel.platform import runtime_auth as auth
 from uwork_kernel.platform.assembly_timing import mark_assembly
+from uwork_kernel.platform.observability import outbound_trace_headers
 from uwork_kernel.platform.runtime_auth import (
     GATEWAY_TOKEN_PLACEHOLDER,
     KERNEL_AUTH_UNAVAILABLE,
@@ -24,10 +25,11 @@ GATEWAY_CREDENTIAL_TYPE = "uwork_gateway_credential"
 
 
 def gateway_headers(reply_hint: str) -> dict[str, str]:
-    """网关逐调用归属头（§5.6 协议头）。"""
+    """网关逐调用归属头（§5.6 协议头）＋ trace 关联头（§12.3.2）。"""
     return {
         "X-UWork-Request-Id": f"krq{secrets.token_hex(6)}",
         "X-UWork-Reply-Id": reply_hint,
+        **outbound_trace_headers(),
     }
 
 

@@ -12,6 +12,7 @@ import httpx
 from fastapi import APIRouter, Request, Response
 
 from uwork_kernel.platform.account_bootstrap import ACCOUNT_READY_PATHS
+from uwork_kernel.platform.observability import trace_event_hooks
 
 _PROXY_HEADERS_EXCLUDED = frozenset(
     {"host", "content-length", "x-uwork-kernel-ticket", "x-user-id"}
@@ -25,7 +26,12 @@ def build_proxy_router(
     transport: httpx.AsyncBaseTransport | None = None,
     on_account_ready: Callable[[str], None] | None = None,
 ) -> APIRouter:
-    client = httpx.AsyncClient(base_url=server_url, trust_env=False, transport=transport)
+    client = httpx.AsyncClient(
+        base_url=server_url,
+        trust_env=False,
+        transport=transport,
+        event_hooks=trace_event_hooks(),
+    )
     router = APIRouter()
 
     async def proxy(request: Request, path: str = "") -> Response:

@@ -203,7 +203,7 @@ class ConcurrencyIT extends ItBase {
                         deadlocks,
                         () -> roundService.precheck(principal,
                                 new com.uwork.server.commerce.billing.dto.PrecheckRequest(
-                                        replyId, "sess-" + replyId, "spc000000020", "deepseek-chat"))));
+                                        replyId, "sess-" + replyId, "spc000000020", "deepseek-chat", null))));
                 awaitLockWait(blocker, 2, settle, precheck);
                 blocker.commit(); // 释放交错点，两向成环时由 InnoDB 检出回滚一方
                 settle.get(60, TimeUnit.SECONDS);

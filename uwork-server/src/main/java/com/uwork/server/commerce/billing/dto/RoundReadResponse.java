@@ -11,6 +11,7 @@ import java.time.Instant;
 public record RoundReadResponse(
         String reply_id,
         String session_id,
+        String round_kind,
         String status,
         String execution_state,
         long state_version,

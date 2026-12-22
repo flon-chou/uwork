@@ -8,7 +8,8 @@ import java.time.Instant;
  * closing_since，2026-11-29 聊天窗口重设计；软件设计 §5.5.1）。财务状态机 status 仍为
  * open→closing→closed；execution_state 为顶层执行状态（容量释放以其为准），state_version 为
  * 其乐观锁版本；session_id 为轮所属官方会话（历史行可空），closing_since 为进入 closing 时刻；
- * lastActivityAt 即 last_activity_at（轮读 updated_at 数据源）。
+ * lastActivityAt 即 last_activity_at（轮读 updated_at 数据源）；roundKind 为轮类型（V30，ADR-032：
+ * chat 缺省／auxiliary 辅助轮，辅助轮 session_id 为空、合成轮标识 aux_ 前缀）。
  */
 public record SettleBatchDO(
 
@@ -38,4 +39,5 @@ public record SettleBatchDO(
             Instant openedAt,
             Instant expiresAt,
             Instant lastActivityAt,
-            Instant settledAt) {}
+            Instant settledAt,
+            String roundKind) {}

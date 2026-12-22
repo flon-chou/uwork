@@ -110,6 +110,7 @@ public class MeBillingController {
         return new RoundReadResponse(
                 row.replyId(),
                 row.sessionId(),
+                row.roundKind(),
                 row.status(),
                 row.executionState(),
                 row.stateVersion(),

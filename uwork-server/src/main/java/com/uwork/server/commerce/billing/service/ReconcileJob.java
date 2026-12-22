@@ -4,6 +4,7 @@ import com.uwork.server.commerce.billing.controller.ReconcileAdminController;
 import com.uwork.server.commerce.billing.dao.BillingSubjectRepository;
 import com.uwork.server.commerce.billing.dao.LedgerRepository;
 import com.uwork.server.commerce.billing.dao.ReconcileRunRepository;
+import com.uwork.server.common.TraceContext;
 import com.uwork.server.platform.audit.service.AuditService;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
@@ -92,7 +93,7 @@ public class ReconcileJob {
     @org.springframework.scheduling.annotation.Scheduled(
             fixedDelayString = "${uwork.recovery.interval-ms:60000}", initialDelayString = "0")
     public void scheduledRecovery() {
-        recoverPending();
+        TraceContext.inJob("ReconcileJob.scheduledRecovery", this::recoverPending);
     }
 
     /**
@@ -101,6 +102,10 @@ public class ReconcileJob {
      */
     @org.springframework.scheduling.annotation.Scheduled(cron = "0 30 2 * * *", zone = "UTC")
     public List<String> dailyIdentity() {
+        return TraceContext.inJob("ReconcileJob.dailyIdentity", this::runDailyIdentity);
+    }
+
+    private List<String> runDailyIdentity() {
         String periodKey = DAY_KEY.format(Instant.now().atZone(ZoneOffset.UTC));
         String owner = "reconcile-job";
         if (!runs.tryClaim("daily", periodKey, owner, RUN_LEASE)) {
@@ -164,6 +169,10 @@ public class ReconcileJob {
      */
     @org.springframework.scheduling.annotation.Scheduled(cron = "0 10 * * * *", zone = "UTC")
     public List<String> hourlyUsage() {
+        return TraceContext.inJob("ReconcileJob.hourlyUsage", this::runHourlyUsage);
+    }
+
+    private List<String> runHourlyUsage() {
         String periodKey = HOUR_KEY.format(Instant.now().atZone(ZoneOffset.UTC));
         String owner = "reconcile-job";
         if (!runs.tryClaim("hourly", periodKey, owner, RUN_LEASE)) {

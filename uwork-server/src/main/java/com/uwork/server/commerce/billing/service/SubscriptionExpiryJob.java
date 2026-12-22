@@ -1,6 +1,7 @@
 package com.uwork.server.commerce.billing.service;
 
 import com.uwork.server.common.ClockHolder;
+import com.uwork.server.common.TraceContext;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
@@ -32,7 +33,7 @@ public class SubscriptionExpiryJob {
     /** 调度入口（每日 03:10 UTC；P-6）。 */
     @Scheduled(cron = "0 10 3 * * *", zone = "UTC")
     public void scheduledExpiry() {
-        expireDue(clock.now());
+        TraceContext.inJob("SubscriptionExpiryJob.scheduledExpiry", () -> expireDue(clock.now()));
     }
 
     /** 到期翻转：返回翻转行数。 */

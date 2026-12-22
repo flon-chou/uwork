@@ -1,6 +1,7 @@
 package com.uwork.server.identity.organization.service;
 
 import com.uwork.server.common.ClockHolder;
+import com.uwork.server.common.TraceContext;
 import org.springframework.scheduling.annotation.Scheduled;
 import java.time.Instant;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -28,7 +29,7 @@ public class InvitationExpiryJob {
     /** 调度入口（每日 04:05 UTC；§7.4.4 每日任务）。 */
     @Scheduled(cron = "0 5 4 * * *", zone = "UTC")
     public void scheduledExpiry() {
-        expireDue(clock.now());
+        TraceContext.inJob("InvitationExpiryJob.scheduledExpiry", () -> expireDue(clock.now()));
     }
 
     /** 到期翻转：单 UPDATE 置 expired，返回翻转行数。 */

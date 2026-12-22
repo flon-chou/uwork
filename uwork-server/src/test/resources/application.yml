@@ -37,3 +37,7 @@ uwork:
     local:
       dir: ${user.dir}/target/it-artifacts
     signing-key: "MC4CAQAwBQYDK2VwBCIEIG1Wmts2AdFmVnknLqMQXy34EAZXyyrvTCT3inkSKl+4"
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5p %logger{36} [%thread] trace_id=%X{trace_id:-} job=%X{job:-} - %msg%n"

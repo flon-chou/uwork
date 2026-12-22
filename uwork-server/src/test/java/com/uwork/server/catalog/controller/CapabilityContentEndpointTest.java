@@ -1,5 +1,7 @@
 package com.uwork.server.catalog.controller;
 
+import static org.hamcrest.Matchers.matchesPattern;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -15,12 +17,15 @@ import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.GlobalExceptionHandler;
 import com.uwork.server.common.SessionResolver;
+import com.uwork.server.common.TraceContext;
+import com.uwork.server.common.TraceIdFilter;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import tools.jackson.databind.ObjectMapper;
 
@@ -47,6 +52,7 @@ class CapabilityContentEndpointTest {
                 content);
         marketMvc = MockMvcBuilders.standaloneSetup(market)
                 .setControllerAdvice(new GlobalExceptionHandler())
+                .addFilters(new TraceIdFilter())
                 .build();
         CapabilityAdminController admin = new CapabilityAdminController(
                 mock(CapabilityAdminService.class),
@@ -56,6 +62,7 @@ class CapabilityContentEndpointTest {
                 content);
         adminMvc = MockMvcBuilders.standaloneSetup(admin)
                 .setControllerAdvice(new GlobalExceptionHandler())
+                .addFilters(new TraceIdFilter())
                 .build();
     }
 
@@ -88,13 +95,21 @@ class CapabilityContentEndpointTest {
         when(content.readPublished(ID, VERSION)).thenThrow(new ApiException(
                 ApiError.CAPABILITY_NOT_FOUND, HttpStatus.NOT_FOUND, "能力或版本不存在/未发布"));
 
-        marketMvc.perform(get("/api/v1/capabilities/" + ID + "/versions/" + VERSION + "/content"))
+        MvcResult result = marketMvc.perform(
+                        get("/api/v1/capabilities/" + ID + "/versions/" + VERSION + "/content"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.type").value("about:blank"))
                 .andExpect(jsonPath("$.title").value("Not Found"))
                 .andExpect(jsonPath("$.status").value(404))
                 .andExpect(jsonPath("$.code").value(ApiError.CAPABILITY_NOT_FOUND))
-                .andExpect(jsonPath("$.trace_id").exists());
+                .andExpect(jsonPath("$.trace_id").value(matchesPattern("tr[a-z2-7]{10}")))
+                .andReturn();
+        String header = result.getResponse().getHeader(TraceContext.HEADER);
+        String bodyTraceId = new ObjectMapper()
+                .readTree(result.getResponse().getContentAsString())
+                .path("trace_id")
+                .asText();
+        assertEquals(header, bodyTraceId, "响应头与错误体 trace_id 须同源");
     }
 
     @Test

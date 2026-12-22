@@ -1,5 +1,6 @@
 package com.uwork.server.platform.mail.service;
 
+import com.uwork.server.common.TraceContext;
 import com.uwork.server.platform.mail.manager.EmailConnection;
 import com.uwork.server.platform.mail.model.MailTestResult;
 import com.uwork.server.platform.mail.service.MailConnectionTester;
@@ -10,17 +11,31 @@ import java.net.ServerSocket;
 import java.net.SocketTimeoutException;
 import java.util.Properties;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.MDC;
 import tools.jackson.databind.json.JsonMapper;
 
 class MailConnectionTesterTest {
 
     private static final String SECRET = "secret-never-printed";
+    private static final String TRACE_ID = "tra2bcdefghj";
 
     private final MailConnectionTester tester = new MailConnectionTester();
+
+    @BeforeEach
+    void bindTraceContext() {
+        MDC.put(TraceContext.MDC_TRACE_ID, TRACE_ID);
+    }
+
+    @AfterEach
+    void clearTraceContext() {
+        MDC.clear();
+    }
 
     @Test
     void classifiesMissingAuthAsAuthStageWithoutLeakingCredential() {
@@ -31,7 +46,7 @@ class MailConnectionTesterTest {
             assertThat(result.stage()).isEqualTo("auth");
             assertThat(result.retryable()).isFalse();
             assertThat(result.detail()).doesNotContain(SECRET);
-            assertThat(result.traceId()).isNotBlank();
+            assertThat(result.traceId()).isEqualTo(TRACE_ID);
             assertThat(result.latencyMs()).isGreaterThanOrEqualTo(0);
             assertThat(smtp.mailCommands()).isZero();
         } catch (Exception e) {
@@ -47,7 +62,7 @@ class MailConnectionTesterTest {
             assertThat(result.ok()).isTrue();
             assertThat(result.stage()).isEqualTo("smtp");
             assertThat(result.retryable()).isFalse();
-            assertThat(result.traceId()).isNotBlank();
+            assertThat(result.traceId()).isEqualTo(TRACE_ID);
             assertThat(result.latencyMs()).isGreaterThanOrEqualTo(0);
             assertThat(result.detail()).doesNotContain(SECRET).contains("不代表收件箱送达");
             assertThat(smtp.mailCommands()).isZero();

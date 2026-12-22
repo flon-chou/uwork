@@ -2,7 +2,7 @@ package com.uwork.server.platform.mail.service;
 
 import com.uwork.server.platform.mail.manager.EmailConnection;
 import com.uwork.server.platform.mail.model.MailTestResult;
-import com.uwork.server.common.ShortId;
+import com.uwork.server.common.TraceContext;
 import jakarta.mail.Authenticator;
 import jakarta.mail.MessagingException;
 import jakarta.mail.PasswordAuthentication;
@@ -31,7 +31,7 @@ public class MailConnectionTester {
     public MailTestResult testConnection(EmailConnection connection, String credential) {
         validate(connection, credential);
         long startedAt = System.nanoTime();
-        String traceId = ShortId.next();
+        String traceId = TraceContext.current();
         String stage = "smtp";
         try {
             Session session = smtpSession(connection, credential);

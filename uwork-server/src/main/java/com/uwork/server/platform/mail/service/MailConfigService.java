@@ -11,7 +11,7 @@ import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.ChannelKeyCipher;
 import com.uwork.server.platform.mail.model.MailConfigDO;
-import com.uwork.server.common.ShortId;
+import com.uwork.server.common.TraceContext;
 import jakarta.mail.Message;
 import jakarta.mail.Session;
 import jakarta.mail.internet.AddressException;
@@ -257,7 +257,7 @@ public class MailConfigService implements MailSender {
 
     private static ApiException mailFailure(
             HttpStatus status, String stage, boolean retryable, String detail) {
-        return mailFailure(status, stage, retryable, detail, ShortId.next());
+        return mailFailure(status, stage, retryable, detail, TraceContext.current());
     }
 
     private static ApiException mailFailure(
@@ -277,7 +277,7 @@ public class MailConfigService implements MailSender {
     }
 
     private void deliver(MailConfigDO row, MailMessage message) {
-        String traceId = ShortId.next();
+        String traceId = TraceContext.current();
         String stage = "config";
         String host = "";
         int port = 0;

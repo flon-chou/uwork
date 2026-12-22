@@ -70,3 +70,33 @@ uwork:
         # 魔搭 MCP 广场 dolphin API（PUT /dolphin/mcpServers，与 OpenAPI 不同基址）
         mcp-base-url: ${UWORK_MODELSCOPE_MCP_BASE_URL:https://modelscope.cn/api/v1}
       max-response-bytes: ${UWORK_CAPABILITY_MAX_RESPONSE_BYTES:104857600}
+
+logging:
+  level:
+    root: INFO
+    com.uwork: ${UWORK_LOG_LEVEL:INFO}
+    org.springframework.jdbc.core: WARN
+    org.springframework.jdbc.datasource: WARN
+    com.zaxxer.hikari: WARN
+
+---
+spring:
+  config:
+    activate:
+      on-profile: dev
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5p %logger{36} [%thread] trace_id=%X{trace_id:-} job=%X{job:-} - %msg%n"
+
+---
+spring:
+  config:
+    activate:
+      on-profile: "!dev"
+logging:
+  structured:
+    format:
+      console: ecs
+    ecs:
+      service:
+        name: uwork-server

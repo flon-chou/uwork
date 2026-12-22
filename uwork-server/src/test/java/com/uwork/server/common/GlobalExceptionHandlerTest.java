@@ -67,6 +67,7 @@ class GlobalExceptionHandlerTest {
     private final MockMvc mvc = MockMvcBuilders
             .standaloneSetup(new RoutingProbeController())
             .setControllerAdvice(new GlobalExceptionHandler())
+            .addFilters(new TraceIdFilter())
             .build();
 
     @Test

@@ -11,6 +11,7 @@ import com.uwork.server.commerce.plan.model.PlanSnapshotDO;
 import com.uwork.server.commerce.plan.service.PlanSnapshotService;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.ShortId;
+import com.uwork.server.common.TraceContext;
 import java.math.BigDecimal;
 import java.security.SecureRandom;
 import java.sql.Timestamp;
@@ -77,8 +78,10 @@ public class RenewalRetryJob {
     /** 调度入口（每小时 ：40 UTC 窗口扫描；P-6）。 */
     @Scheduled(cron = "0 40 * * * *", zone = "UTC")
     public void scheduledRenewalScan() {
-        scanRenewals(clock.now());
-        sendExpiryReminders(clock.now());
+        TraceContext.inJob("RenewalRetryJob.scheduledRenewalScan", () -> {
+            scanRenewals(clock.now());
+            sendExpiryReminders(clock.now());
+        });
     }
 
     /**

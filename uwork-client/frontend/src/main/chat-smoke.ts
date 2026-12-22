@@ -6,6 +6,7 @@ import { BrowserWindow, ipcMain } from "electron";
 import { KernelSupervisor } from "./kernel";
 import { registerChatIpc } from "./chat";
 import { registerAttachmentIpc } from "./attachments";
+import { errorNameOf } from "../shared/safe-error";
 
 const ACCOUNT = "smokeacctabc";
 const MODEL = "smoke-model";
@@ -162,7 +163,7 @@ export async function runChatSmoke(): Promise<boolean> {
       activeAccountId: () => ACCOUNT,
       request: async (url, init) => {
         const response = await supervisor.request(url, init);
-        if (!response.ok) console.error(`SMOKE_HTTP ${init?.method ?? "GET"} ${url} ${response.status} ${await response.clone().text()}`);
+        if (!response.ok) console.error(`SMOKE_HTTP ${init?.method ?? "GET"} status=${response.status}`);
         return response;
       },
       ticket: (accountId) => supervisor.ticket(accountId),
@@ -233,10 +234,14 @@ export async function runChatSmoke(): Promise<boolean> {
     writeFileSync(path.join(smokeShotDir, "fix4-draft-light-short.png"), (await win.webContents.capturePage()).toPNG());
     win.setBounds(tallBounds);
     await new Promise((resolve) => setTimeout(resolve, 400));
-    console.log(`SMOKE_DBG u7_tall=${JSON.stringify(tallRects)} u7_short=${JSON.stringify(shortRects)}`);
+    console.log("SMOKE_DBG u7_layout=ok");
     } catch (error) {
-      const diagnostics = await win.webContents.executeJavaScript(`({ text: document.body.innerText, html: document.body.innerHTML.slice(0, 2000) })`, true);
-      throw new Error(`${String(error)}；窗口诊断=${JSON.stringify(diagnostics)}；控制台=${consoleErrors.join("；")}`);
+      const diagnostics = await win.webContents.executeJavaScript(
+        `({ text: document.body.innerText.length, html: document.body.innerHTML.length })`, true,
+      ) as { text: number; html: number };
+      throw new Error(
+        `窗口诊断 text_bytes=${diagnostics.text} html_bytes=${diagnostics.html} console_errors=${consoleErrors.length} error=${errorNameOf(error)}`,
+      );
     }
     // —— Task 20 Step 3：经真实 IPC 契约驱动单次 send→open/attach→流式安全投影 ——
     const driver = await win.webContents.executeJavaScript(`(async () => {
@@ -343,14 +348,15 @@ export async function runChatSmoke(): Promise<boolean> {
     assert(rects.pop.bottom <= rects.shell.top + 1, `浮层未位于输入卡上方：${JSON.stringify(rects)}`);
     assert(Math.abs(rects.pop.width - rects.shell.width) <= 2, `浮层宽度不随输入卡：${JSON.stringify(rects)}`);
     writeFileSync(path.join(smokeShotDir, "fix3-layer-session.png"), (await win.webContents.capturePage()).toPNG());
-    console.log(`SMOKE_DBG rects=${JSON.stringify(rects)} shots=${smokeShotDir}`);
+    console.log("SMOKE_DBG popover_layout=ok");
     await win.webContents.executeJavaScript(`(() => {
       const el = document.querySelector('[contenteditable="true"]');
       el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       el.textContent = "";
       el.dispatchEvent(new InputEvent("input", { bubbles: true }));
     })()`, true);
-    console.log(`SMOKE_DBG kernel_rounds=${JSON.stringify((snapshot.body as { rounds?: unknown[] }).rounds ?? null)}`);
+    const kernelRounds = (snapshot.body as { rounds?: unknown[] }).rounds;
+    console.log(`SMOKE_DBG kernel_rounds=${Array.isArray(kernelRounds) ? kernelRounds.length : 0}`);
     const rendered = await win.webContents.executeJavaScript(`({
       crashed: document.body.innerText.includes("界面暂时无法显示") || document.body.innerText.includes("对话暂时无法显示"),
       route: document.querySelector(".uw-chat-title")?.textContent,
@@ -381,7 +387,7 @@ export async function runChatSmoke(): Promise<boolean> {
       console_errors: consoleErrors,
       screenshot: "electron-chat-smoke.png",
     }, null, 2)}\n`);
-    console.log(`SMOKE_PASS chat send=accepted snapshot=${snapshot.status} attach=${listedCount} events=${envelopes.length} projection_safe=true route=${rendered.route ?? "会话已建立"}`);
+    console.log(`SMOKE_PASS chat send=accepted snapshot=${snapshot.status} attach=${listedCount} events=${envelopes.length} projection_safe=true route=${rendered.route !== null ? "session" : "draft"}`);
     return true;
   } finally {
     win?.destroy();

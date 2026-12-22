@@ -1,3 +1,5 @@
+import { errorNameOf } from "../shared/safe-error";
+
 export interface PersistedAuthSession {
   account_id: string;
   email: string;
@@ -104,7 +106,7 @@ export async function refreshPersistedSession(
     persisted = await deps.saveSession(rotated);
   } catch (error) {
     // 服务端已轮换：落盘失败不得丢弃新 refresh_token 重放旧令牌，按 memory_only 留内存
-    console.warn("凭证轮换：持久化失败，新令牌仅保留在内存", error);
+    console.warn("凭证轮换：持久化失败，新令牌仅保留在内存 error=" + errorNameOf(error));
     persisted = false;
   }
   if (!isCurrent()) return { kind: "stale" };

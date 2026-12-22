@@ -41,6 +41,7 @@ import { configureAppIdentity } from "./app-identity";
 import { installMainWindowGuards } from "./navigation-guard";
 // US-CLI-70 主题库：外观共享契约（选择值域＋明度解析，主/渲染两侧同源）
 import { resolveAppearanceBrightness } from "../shared/appearance";
+import { errorNameOf } from "../shared/safe-error";
 
 configureAppIdentity(app);
 
@@ -158,7 +159,7 @@ async function bootstrap(): Promise<void> {
       await runSmoke();
       app.exit(0);
     } catch (err) {
-      console.error("SMOKE_FAIL", err);
+      console.error("SMOKE_FAIL error=" + errorNameOf(err));
       app.exit(1);
     }
     return;
@@ -170,7 +171,7 @@ async function bootstrap(): Promise<void> {
       console.log(passed ? "SMOKE_PASS chat" : "SMOKE_FAIL chat");
       app.exit(passed ? 0 : 1);
     } catch (err) {
-      console.error("SMOKE_FAIL chat", err);
+      console.error("SMOKE_FAIL chat error=" + errorNameOf(err));
       app.exit(1);
     }
     return;
@@ -189,7 +190,7 @@ async function bootstrap(): Promise<void> {
       console.log(passed ? "SMOKE_PASS identity" : "SMOKE_FAIL identity");
       app.exit(passed ? 0 : 1);
     } catch (err) {
-      console.error("SMOKE_FAIL identity", err);
+      console.error("SMOKE_FAIL identity error=" + errorNameOf(err));
       app.exit(1);
     }
     return;
@@ -301,8 +302,11 @@ async function bootstrap(): Promise<void> {
       },
     });
   }
-  win.webContents.on("console-message", ({ message, lineNumber, sourceId }) => {
-    console.log(`[renderer] ${message} (${sourceId}:${lineNumber})`);
+  win.webContents.on("console-message", ({ lineNumber, sourceId }) => {
+    // 渲染层 console 文本仅在开发态转宿主 stdout，不落 main.log（避免任意渲染层文本落盘）
+    if (!rendererUrl) return;
+    const source = sourceId.split(/[?#]/)[0];
+    console.log(`renderer.console source=${path.basename(source)} line=${lineNumber}`);
   });
   // 整改 T13：主窗口就绪后接管唤起 token 补投（冷启动缓冲在页面加载完成后补发；
   // 页面挂载竞态由 preload earlyTokens 订阅补发兜底）

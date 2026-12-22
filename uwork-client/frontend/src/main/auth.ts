@@ -33,6 +33,7 @@ import { refreshPersistedSession, restoreAccount, type PersistedAuthSession, typ
 import { loadDeviceSettings, saveDeviceSettings } from "./settings";
 import { performLogout, type LogoutResult } from "./logout-flow";
 import { cancelAllChatSubscriptions } from "./chat-subscriptions";
+import { errorNameOf } from "../shared/safe-error";
 
 const supervisor = new KernelSupervisor();
 let started: Promise<number> | null = null;
@@ -255,7 +256,7 @@ function armRefreshTimer(accountId: string, delay: number): void {
     const currentOwner = ownerOf(accountId);
     if (currentOwner === null) return;
     void proactiveRefresh(currentOwner).catch((error) => {
-      console.warn("凭证轮换：主动续期失败", error);
+      console.warn("凭证轮换：主动续期失败 error=" + errorNameOf(error));
     });
   }, delay);
   refreshTimer.unref?.();
@@ -276,7 +277,7 @@ async function proactiveRefresh(target: SessionOwner): Promise<void> {
   try {
     token = await ensureAccessToken(target.account_id, { force: true });
   } catch (error) {
-    console.warn("凭证轮换：主动续期异常，稍后重试", error);
+    console.warn("凭证轮换：主动续期异常，稍后重试 error=" + errorNameOf(error));
   }
   if (!isOwner(target)) return;
   if (token !== null) return; // 成功路径由 ensureAccessToken 重排下一次主动续期
@@ -298,7 +299,7 @@ async function drainKernelTokenPush(): Promise<void> {
     try {
       await supervisor.pushAuthState({ loginToken: next });
     } catch (error) {
-      console.warn("凭证轮换：内核令牌同步失败，待下次取令牌补推", error);
+      console.warn("凭证轮换：内核令牌同步失败，待下次取令牌补推 error=" + errorNameOf(error));
       return;
     }
     if (kernelTokenDesired === next) kernelTokenDesired = null;
@@ -712,7 +713,7 @@ function clearLocalAuthState(accountId: string | null): void {
     try {
       revokeGatewayToken(app.getPath("userData"), accountId);
     } catch (error) {
-      console.warn("退出登录：网关令牌缓存删除失败", error);
+      console.warn("退出登录：网关令牌缓存删除失败 error=" + errorNameOf(error));
     }
   }
   resetRuntimeState();
@@ -728,7 +729,7 @@ function restartBootstrapRuntime(): void {
       bootstrapReady = true;
     })
     .catch((error) => {
-      console.warn("退出登录：引导运行时重启失败", error);
+      console.warn("退出登录：引导运行时重启失败 error=" + errorNameOf(error));
     })
     .finally(() => {
       runtimeRestart = null;

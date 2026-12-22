@@ -117,11 +117,11 @@ public class AdminModelController {
                 price == null ? null : price.coefficient(),
                 price == null ? null : price.exchangeRatio(),
                 price == null ? null : price.minChargeCredits(),
-                price == null ? null : price.inputUncachedCreditsPerKtok(),
-                price == null ? null : price.cacheReadCreditsPerKtok(),
-                price == null ? null : price.cacheWriteCreditsPerKtok(),
-                price == null ? null : price.outputCreditsPerKtok(),
-                price == null ? null : price.thinkingOutputCreditsPerKtok(),
+                price == null ? null : price.inputUncachedCreditsPerMtok(),
+                price == null ? null : price.cacheReadCreditsPerMtok(),
+                price == null ? null : price.cacheWriteCreditsPerMtok(),
+                price == null ? null : price.outputCreditsPerMtok(),
+                price == null ? null : price.thinkingOutputCreditsPerMtok(),
                 providerView,
                 snapshot.channelIds());
     }

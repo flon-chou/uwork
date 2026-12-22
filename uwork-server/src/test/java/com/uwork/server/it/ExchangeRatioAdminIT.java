@@ -149,19 +149,19 @@ class ExchangeRatioAdminIT extends ItBase {
         // 模型 A：按既有系数/最低计费与当前供应商原价版本 × 新比例发布新平台价版本，旧版本封口
         Map<String, Object> latestA = jdbc.queryForMap(
                 "SELECT rate_version, coefficient, exchange_ratio, min_charge_credits,"
-                        + " input_uncached_credits_per_ktok, cache_read_credits_per_ktok,"
-                        + " cache_write_credits_per_ktok, output_credits_per_ktok, effective_from, effective_to"
+                        + " input_uncached_credits_per_mtok, cache_read_credits_per_mtok,"
+                        + " cache_write_credits_per_mtok, output_credits_per_mtok, effective_from, effective_to"
                         + " FROM business_model_price_version WHERE model_id = 'deepseek/a'"
                         + " ORDER BY rate_version DESC LIMIT 1");
         assertThat(latestA.get("rate_version")).isEqualTo(2);
         assertThat((BigDecimal) latestA.get("coefficient")).isEqualByComparingTo("2");
         assertThat((BigDecimal) latestA.get("exchange_ratio")).isEqualByComparingTo("800");
         assertThat((BigDecimal) latestA.get("min_charge_credits")).isEqualByComparingTo("0.3");
-        // 1.7 / 0.17 / 2.0 / 5.1 ÷ 1000 × 800 × 2
-        assertThat((BigDecimal) latestA.get("input_uncached_credits_per_ktok")).isEqualByComparingTo("2.72");
-        assertThat((BigDecimal) latestA.get("cache_read_credits_per_ktok")).isEqualByComparingTo("0.272");
-        assertThat((BigDecimal) latestA.get("cache_write_credits_per_ktok")).isEqualByComparingTo("3.2");
-        assertThat((BigDecimal) latestA.get("output_credits_per_ktok")).isEqualByComparingTo("8.16");
+        // 1.7 / 0.17 / 2.0 / 5.1 × 800 × 2（积分/百万 token）
+        assertThat((BigDecimal) latestA.get("input_uncached_credits_per_mtok")).isEqualByComparingTo("2720");
+        assertThat((BigDecimal) latestA.get("cache_read_credits_per_mtok")).isEqualByComparingTo("272");
+        assertThat((BigDecimal) latestA.get("cache_write_credits_per_mtok")).isEqualByComparingTo("3200");
+        assertThat((BigDecimal) latestA.get("output_credits_per_mtok")).isEqualByComparingTo("8160");
         assertThat(jdbc.queryForObject(
                 "SELECT effective_to FROM business_model_price_version"
                         + " WHERE model_id = 'deepseek/a' AND rate_version = 1",
@@ -347,7 +347,7 @@ class ExchangeRatioAdminIT extends ItBase {
                                 + "\"effective_from\":\"" + now.minusSeconds(60) + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.exchange_ratio").value(1000.0))
-                .andExpect(jsonPath("$.input_uncached_credits_per_ktok").value(1.7));
+                .andExpect(jsonPath("$.input_uncached_credits_per_mtok").value(1700.0));
         assertThat(jdbc.queryForObject(
                 "SELECT exchange_ratio FROM business_model_price_version WHERE model_id = 'deepseek/a'",
                 BigDecimal.class)).isEqualByComparingTo("1000");

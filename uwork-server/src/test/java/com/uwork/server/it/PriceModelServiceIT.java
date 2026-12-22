@@ -61,7 +61,7 @@ class PriceModelServiceIT extends ItBase {
     }
 
     private ProviderPriceInput providerInput(String outputPrice) {
-        return new ProviderPriceInput("USD", "per 1M tokens",
+        return new ProviderPriceInput("USD", "每百万tokens",
                 priced("0"), new DimensionInput(PriceDimensionState.MISSING, null),
                 new DimensionInput(PriceDimensionState.DECLARED_FREE, null), priced(outputPrice),
                 new BigDecimal("9"),
@@ -77,7 +77,7 @@ class PriceModelServiceIT extends ItBase {
         ProviderPriceVersionDO providerV1 = providerAdmin.publish(MODEL, providerInput("6"));
         assertThat(providerV1.rateVersion()).isEqualTo(1);
         assertThat(providerV1.currency()).isEqualTo("USD");
-        assertThat(providerV1.priceUnit()).isEqualTo("per 1M tokens");
+        assertThat(providerV1.priceUnit()).isEqualTo("每百万tokens");
         assertThat(providerV1.inputUncachedState()).isEqualTo(PriceDimensionState.PRICED);
         assertThat(providerV1.inputUncachedPrice()).isEqualByComparingTo("0");
         assertThat(providerV1.cacheReadState()).isEqualTo(PriceDimensionState.MISSING);
@@ -95,15 +95,15 @@ class PriceModelServiceIT extends ItBase {
         assertThatThrownBy(() -> modelAdmin.publish("unknown/model", new BigDecimal("2"),
                 BigDecimal.ZERO, now)).isInstanceOf(IllegalArgumentException.class);
 
-        // 版本 1：立即生效；平台价由原价 ÷ 1000 × 当前平台比例 × 系数推导（missing 保持空、declared_free 为 0）
+        // 版本 1：立即生效；平台价由原价 × 当前平台比例 × 系数推导（missing 保持空、declared_free 为 0）
         ModelPriceVersionDO v1 = modelAdmin.publish(MODEL, new BigDecimal("2"),
                 new BigDecimal("0.1"), now.minusSeconds(60));
         assertThat(v1.rateVersion()).isEqualTo(1);
-        assertThat(v1.inputUncachedCreditsPerKtok()).isEqualByComparingTo("0");
-        assertThat(v1.cacheReadCreditsPerKtok()).isNull();
-        assertThat(v1.cacheWriteCreditsPerKtok()).isEqualByComparingTo("0");
-        assertThat(v1.outputCreditsPerKtok()).isEqualByComparingTo("0.084000"); // 6/1000*7*2
-        assertThat(v1.thinkingOutputCreditsPerKtok()).isEqualByComparingTo("0.126000"); // 9/1000*7*2
+        assertThat(v1.inputUncachedCreditsPerMtok()).isEqualByComparingTo("0");
+        assertThat(v1.cacheReadCreditsPerMtok()).isNull();
+        assertThat(v1.cacheWriteCreditsPerMtok()).isEqualByComparingTo("0");
+        assertThat(v1.outputCreditsPerMtok()).isEqualByComparingTo("84.000000"); // 6*7*2
+        assertThat(v1.thinkingOutputCreditsPerMtok()).isEqualByComparingTo("126.000000"); // 9*7*2
 
         // 改系数：生成新版本（原价版本/阶梯/时段复制到新共享版本），指定时间生效；旧版本封口
         Instant scheduled = now.plusSeconds(3600);
@@ -114,7 +114,7 @@ class PriceModelServiceIT extends ItBase {
         assertThat(repository.findProviderPrice(MODEL, 2)).isPresent();
         assertThat(repository.findTiers(MODEL, 2)).hasSize(1);
         assertThat(repository.findTimeBands(MODEL, 2)).hasSize(1);
-        assertThat(v2.outputCreditsPerKtok()).isEqualByComparingTo("0.126000"); // 6/1000*7*3
+        assertThat(v2.outputCreditsPerMtok()).isEqualByComparingTo("126.000000"); // 6*7*3
 
         // 封口与回放：当前仍 v1；指定时间后 v2；v1 历史记录不被改写
         assertThat(queries.effectiveAt(MODEL, now).orElseThrow().platformPrice().rateVersion()).isEqualTo(1);
@@ -124,8 +124,8 @@ class PriceModelServiceIT extends ItBase {
         assertThat(afterSchedule.providerPrice().rateVersion()).isEqualTo(2);
         assertThat(afterSchedule.tiers()).hasSize(1);
         assertThat(afterSchedule.timeBands()).hasSize(1);
-        assertThat(repository.findModelPrice(MODEL, 1).orElseThrow().outputCreditsPerKtok())
-                .isEqualByComparingTo("0.084000");
+        assertThat(repository.findModelPrice(MODEL, 1).orElseThrow().outputCreditsPerMtok())
+                .isEqualByComparingTo("84.000000");
         // upcoming 查询
         assertThat(queries.upcoming(MODEL, now, scheduled.plusSeconds(1)))
                 .extracting(ModelPriceVersionDO::rateVersion).containsExactly(2);
@@ -137,7 +137,7 @@ class PriceModelServiceIT extends ItBase {
         ModelPriceVersionDO v3 = modelAdmin.publish(MODEL, new BigDecimal("3"),
                 new BigDecimal("0.2"), later);
         assertThat(v3.rateVersion()).isEqualTo(3);
-        assertThat(v3.outputCreditsPerKtok()).isEqualByComparingTo("0.210000"); // 10/1000*7*3
+        assertThat(v3.outputCreditsPerMtok()).isEqualByComparingTo("210.000000"); // 10*7*3
         assertThat(queries.effectiveAt(MODEL, scheduled.plusSeconds(1)).orElseThrow().platformPrice().rateVersion())
                 .isEqualTo(2);
         assertThat(queries.effectiveAt(MODEL, later.plusSeconds(1)).orElseThrow().platformPrice().rateVersion())
@@ -185,7 +185,7 @@ class PriceModelServiceIT extends ItBase {
         ModelPriceVersionDO published = modelAdmin.publish(MODEL, new BigDecimal("2"), BigDecimal.ZERO,
                 now.minusSeconds(60));
         assertThat(published.exchangeRatio()).isEqualByComparingTo("7");
-        assertThat(published.outputCreditsPerKtok()).isEqualByComparingTo("0.084000"); // 6/1000*7*2
+        assertThat(published.outputCreditsPerMtok()).isEqualByComparingTo("84.000000"); // 6*7*2
     }
 
     @Test

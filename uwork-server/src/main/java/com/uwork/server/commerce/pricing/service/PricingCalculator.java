@@ -12,7 +12,7 @@ import java.util.List;
  */
 public final class PricingCalculator {
 
-    private static final BigDecimal THOUSAND = BigDecimal.valueOf(1000);
+    private static final BigDecimal MILLION = BigDecimal.valueOf(1_000_000);
 
     private PricingCalculator() {}
 
@@ -40,11 +40,11 @@ public final class PricingCalculator {
                     .max(BigDecimal.ZERO);
         }
         BigDecimal credits = inputBillable
-                .divide(THOUSAND)
-                .multiply(prices.inputPerKtok())
-                .add(BigDecimal.valueOf(usage.output()).divide(THOUSAND).multiply(prices.outputPerKtok()))
-                .add(BigDecimal.valueOf(usage.cacheRead()).divide(THOUSAND).multiply(prices.cacheReadPerKtok()))
-                .add(BigDecimal.valueOf(usage.cacheWrite()).divide(THOUSAND).multiply(prices.cacheWritePerKtok()));
+                .divide(MILLION)
+                .multiply(prices.inputPerMtok())
+                .add(BigDecimal.valueOf(usage.output()).divide(MILLION).multiply(prices.outputPerMtok()))
+                .add(BigDecimal.valueOf(usage.cacheRead()).divide(MILLION).multiply(prices.cacheReadPerMtok()))
+                .add(BigDecimal.valueOf(usage.cacheWrite()).divide(MILLION).multiply(prices.cacheWritePerMtok()));
         for (NonTokenItem item : items) {
             credits = credits.add(item.unitCredits().multiply(BigDecimal.valueOf(item.quantity())));
         }

@@ -7,8 +7,8 @@ import java.time.Instant;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
- * 新价格四表（V23）测试夹具：显式测试输入（默认系数 1、兑换比例 1000 使平台价＝原价，仅验证公式与链路，
- * 不是平台兑换比例/默认值）。运行时与测试都不读写旧价格表。
+ * 新价格四表（V23）测试夹具：显式测试输入（默认系数 1、兑换比例 1000，平台价 = 原价 × 1000 积分/百万 token，
+ * 仅验证公式与链路，不是平台兑换比例/默认值）。运行时与测试都不读写旧价格表。
  */
 public final class PriceSeed {
 
@@ -24,15 +24,16 @@ public final class PriceSeed {
         jdbc.update("DELETE FROM business_provider_price_version");
     }
 
-    /** 四维全部 priced 的原价版本＋对应平台价版本（系数 1、兑换比例 1000，平台价＝原价）。 */
+    /** 四维全部 priced 的原价版本＋对应平台价版本（系数 1、兑换比例 1000，平台价 = 原价 × 1000 积分/百万 token）。 */
     public static void seedFullVersion(
             JdbcTemplate jdbc, String modelId, int rateVersion,
             String input, String output, String cacheRead, String cacheWrite,
             String minCharge, Instant effectiveFrom) {
-        seedProviderAllPriced(jdbc, modelId, rateVersion, "USD", "per 1M tokens",
+        seedProviderAllPriced(jdbc, modelId, rateVersion, "USD", "每百万tokens",
                 input, output, cacheRead, cacheWrite, null);
         seedModelVersion(jdbc, modelId, rateVersion, "1", "1000",
-                input, cacheRead, cacheWrite, output, null, minCharge, effectiveFrom, null);
+                timesThousand(input), timesThousand(cacheRead), timesThousand(cacheWrite),
+                timesThousand(output), null, minCharge, effectiveFrom, null);
     }
 
     public static void seedFullVersion(
@@ -79,17 +80,17 @@ public final class PriceSeed {
             String minCharge, Instant effectiveFrom, Instant effectiveTo) {
         jdbc.update(
                 "INSERT INTO business_model_price_version (id, model_id, rate_version, coefficient,"
-                        + " exchange_ratio, input_uncached_credits_per_ktok, cache_read_credits_per_ktok,"
-                        + " cache_write_credits_per_ktok, output_credits_per_ktok,"
-                        + " thinking_output_credits_per_ktok, min_charge_credits, effective_from, effective_to)"
+                        + " exchange_ratio, input_uncached_credits_per_mtok, cache_read_credits_per_mtok,"
+                        + " cache_write_credits_per_mtok, output_credits_per_mtok,"
+                        + " thinking_output_credits_per_mtok, min_charge_credits, effective_from, effective_to)"
                         + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"
                         + " ON DUPLICATE KEY UPDATE coefficient = VALUES(coefficient),"
                         + " exchange_ratio = VALUES(exchange_ratio),"
-                        + " input_uncached_credits_per_ktok = VALUES(input_uncached_credits_per_ktok),"
-                        + " cache_read_credits_per_ktok = VALUES(cache_read_credits_per_ktok),"
-                        + " cache_write_credits_per_ktok = VALUES(cache_write_credits_per_ktok),"
-                        + " output_credits_per_ktok = VALUES(output_credits_per_ktok),"
-                        + " thinking_output_credits_per_ktok = VALUES(thinking_output_credits_per_ktok),"
+                        + " input_uncached_credits_per_mtok = VALUES(input_uncached_credits_per_mtok),"
+                        + " cache_read_credits_per_mtok = VALUES(cache_read_credits_per_mtok),"
+                        + " cache_write_credits_per_mtok = VALUES(cache_write_credits_per_mtok),"
+                        + " output_credits_per_mtok = VALUES(output_credits_per_mtok),"
+                        + " thinking_output_credits_per_mtok = VALUES(thinking_output_credits_per_mtok),"
                         + " min_charge_credits = VALUES(min_charge_credits),"
                         + " effective_from = VALUES(effective_from), effective_to = VALUES(effective_to)",
                 ShortId.next(), modelId, rateVersion, decimal(coefficient), decimal(exchangeRatio),
@@ -125,12 +126,12 @@ public final class PriceSeed {
                 decimal(input), decimal(cacheRead), decimal(cacheWrite), decimal(output));
     }
 
-    /** 新格式冻结价格快照（系数 1、兑换比例 1000：平台价＝原价；withProviderCost 为逐尝试子集附原价快照）。 */
+    /** 新格式冻结价格快照（系数 1、兑换比例 1000：平台价 = 原价 × 1000 积分/百万 token；withProviderCost 为逐尝试子集附原价快照）。 */
     public static String modelSnapshotJson(
             String modelId, String input, String output, String cacheRead, String cacheWrite,
             String minCharge, boolean withProviderCost) {
         String provider = "{\"id\":\"pp-snap\",\"rate_version\":1,\"currency\":\"USD\","
-                + "\"price_unit\":\"per 1M tokens\","
+                + "\"price_unit\":\"每百万tokens\","
                 + "\"input_uncached_state\":\"priced\",\"input_uncached_price\":\"" + input + "\","
                 + "\"cache_read_state\":\"priced\",\"cache_read_price\":\"" + cacheRead + "\","
                 + "\"cache_write_state\":\"priced\",\"cache_write_price\":\"" + cacheWrite + "\","
@@ -138,11 +139,11 @@ public final class PriceSeed {
                 + "\"thinking_output_price\":null}";
         return "{\"models\":{\"" + modelId + "\":{\"rate_version\":1,\"coefficient\":\"1\","
                 + "\"exchange_ratio\":\"1000\","
-                + "\"input_uncached_credits_per_ktok\":\"" + input + "\","
-                + "\"output_credits_per_ktok\":\"" + output + "\","
-                + "\"cache_read_credits_per_ktok\":\"" + cacheRead + "\","
-                + "\"cache_write_credits_per_ktok\":\"" + cacheWrite + "\","
-                + "\"thinking_output_credits_per_ktok\":null,"
+                + "\"input_uncached_credits_per_mtok\":\"" + timesThousand(input) + "\","
+                + "\"output_credits_per_mtok\":\"" + timesThousand(output) + "\","
+                + "\"cache_read_credits_per_mtok\":\"" + timesThousand(cacheRead) + "\","
+                + "\"cache_write_credits_per_mtok\":\"" + timesThousand(cacheWrite) + "\","
+                + "\"thinking_output_credits_per_mtok\":null,"
                 + "\"min_charge_credits\":\"" + minCharge + "\","
                 + "\"provider_price\":" + provider + ",\"tiers\":[],\"time_bands\":[]"
                 + (withProviderCost ? ",\"provider_cost\":" + provider : "") + "}}}";
@@ -150,5 +151,9 @@ public final class PriceSeed {
 
     private static BigDecimal decimal(String value) {
         return value == null ? null : new BigDecimal(value);
+    }
+
+    private static String timesThousand(String value) {
+        return new BigDecimal(value).multiply(BigDecimal.valueOf(1000)).toPlainString();
     }
 }

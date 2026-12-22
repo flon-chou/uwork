@@ -1,5 +1,6 @@
 package com.uwork.server.commerce.pricing.service;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -8,6 +9,8 @@ import com.uwork.server.commerce.pricing.dto.ProviderPriceInput.DimensionInput;
 import com.uwork.server.commerce.pricing.dto.ProviderPriceInput.TimeBandInput;
 import com.uwork.server.commerce.pricing.dto.ProviderPriceInput.TierInput;
 import com.uwork.server.commerce.pricing.model.PriceDimensionState;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import java.math.BigDecimal;
 import java.time.LocalTime;
 import java.util.List;
@@ -22,7 +25,7 @@ class ProviderPriceAdminServiceTest {
 
     private static ProviderPriceInput input(DimensionInput input, DimensionInput cacheRead, DimensionInput cacheWrite,
             DimensionInput output, List<TierInput> tiers, List<TimeBandInput> bands) {
-        return new ProviderPriceInput("USD", "per 1M tokens", input, cacheRead, cacheWrite, output,
+        return new ProviderPriceInput("USD", "每百万tokens", input, cacheRead, cacheWrite, output,
                 new BigDecimal("9"), tiers, bands);
     }
 
@@ -64,15 +67,26 @@ class ProviderPriceAdminServiceTest {
 
     @Test
     void validatesCurrencyUnitThinkingPriceTiersAndTimeBands() {
-        ProviderPriceInput badCurrency = new ProviderPriceInput("CN", "per 1M tokens", priced("1"), priced("1"),
+        ProviderPriceInput badCurrency = new ProviderPriceInput("CN", "每百万tokens", priced("1"), priced("1"),
                 priced("1"), priced("1"), null, List.of(), List.of());
         assertThatThrownBy(() -> ProviderPriceAdminService.validate("m1", badCurrency))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("currency");
         ProviderPriceInput badUnit = new ProviderPriceInput("USD", " ", priced("1"), priced("1"), priced("1"),
                 priced("1"), null, List.of(), List.of());
         assertThatThrownBy(() -> ProviderPriceAdminService.validate("m1", badUnit))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("price_unit");
-        ProviderPriceInput negativeThinking = new ProviderPriceInput("USD", "per 1M tokens", priced("1"), priced("1"),
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.code()).isEqualTo(ApiError.GATEWAY_PARAM_REJECTED);
+                    assertThat(e.getMessage()).contains("price_unit");
+                });
+        // 受控单位：仅受理 每百万tokens，其它单位拒绝并带 GATEWAY_PARAM_REJECTED
+        ProviderPriceInput unsupportedUnit = new ProviderPriceInput("USD", "每千tokens", priced("1"), priced("1"),
+                priced("1"), priced("1"), null, List.of(), List.of());
+        assertThatThrownBy(() -> ProviderPriceAdminService.validate("m1", unsupportedUnit))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.code()).isEqualTo(ApiError.GATEWAY_PARAM_REJECTED);
+                    assertThat(e.getMessage()).contains("每百万tokens");
+                });
+        ProviderPriceInput negativeThinking = new ProviderPriceInput("USD", "每百万tokens", priced("1"), priced("1"),
                 priced("1"), priced("1"), new BigDecimal("-1"), List.of(), List.of());
         assertThatThrownBy(() -> ProviderPriceAdminService.validate("m1", negativeThinking))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("思考模式输出价");

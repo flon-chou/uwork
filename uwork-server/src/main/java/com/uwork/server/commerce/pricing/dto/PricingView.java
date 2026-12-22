@@ -18,23 +18,24 @@ public record PricingView(
             int rate_version,
             Instant effective_from,
             Instant effective_to,
-            BigDecimal input_uncached_credits_per_ktok,
-            BigDecimal cache_read_credits_per_ktok,
-            BigDecimal cache_write_credits_per_ktok,
-            BigDecimal output_credits_per_ktok,
-            BigDecimal thinking_output_credits_per_ktok,
+            BigDecimal input_uncached_credits_per_mtok,
+            BigDecimal cache_read_credits_per_mtok,
+            BigDecimal cache_write_credits_per_mtok,
+            BigDecimal output_credits_per_mtok,
+            BigDecimal thinking_output_credits_per_mtok,
             BigDecimal min_charge_credits,
+            BigDecimal reference_multiplier,
             List<TierEntry> tiers,
             List<TimeBandEntry> time_bands) {}
 
     /** 阶梯平台价条目（按单次请求输入长度分档）。 */
     public record TierEntry(
             long up_to_input_tokens,
-            BigDecimal input_uncached_credits_per_ktok,
-            BigDecimal cache_read_credits_per_ktok,
-            BigDecimal cache_write_credits_per_ktok,
-            BigDecimal output_credits_per_ktok,
-            BigDecimal thinking_output_credits_per_ktok) {}
+            BigDecimal input_uncached_credits_per_mtok,
+            BigDecimal cache_read_credits_per_mtok,
+            BigDecimal cache_write_credits_per_mtok,
+            BigDecimal output_credits_per_mtok,
+            BigDecimal thinking_output_credits_per_mtok) {}
 
     /** 忙闲时段平台价条目（按北京时间 UTC+8 匹配，支持跨零点）。 */
     public record TimeBandEntry(
@@ -42,11 +43,11 @@ public record PricingView(
             String band_start,
             String band_end,
             List<Integer> weekdays,
-            BigDecimal input_uncached_credits_per_ktok,
-            BigDecimal cache_read_credits_per_ktok,
-            BigDecimal cache_write_credits_per_ktok,
-            BigDecimal output_credits_per_ktok,
-            BigDecimal thinking_output_credits_per_ktok) {}
+            BigDecimal input_uncached_credits_per_mtok,
+            BigDecimal cache_read_credits_per_mtok,
+            BigDecimal cache_write_credits_per_mtok,
+            BigDecimal output_credits_per_mtok,
+            BigDecimal thinking_output_credits_per_mtok) {}
 
     /** 未来生效版本（生效时间＋新旧平台价对照；提前天数＝pricing.announce_lead_days）。 */
     public record UpcomingEntry(
@@ -57,10 +58,10 @@ public record PricingView(
             PriceSnapshot new_price) {}
 
     public record PriceSnapshot(
-            BigDecimal input_uncached_credits_per_ktok,
-            BigDecimal cache_read_credits_per_ktok,
-            BigDecimal cache_write_credits_per_ktok,
-            BigDecimal output_credits_per_ktok,
-            BigDecimal thinking_output_credits_per_ktok,
+            BigDecimal input_uncached_credits_per_mtok,
+            BigDecimal cache_read_credits_per_mtok,
+            BigDecimal cache_write_credits_per_mtok,
+            BigDecimal output_credits_per_mtok,
+            BigDecimal thinking_output_credits_per_mtok,
             BigDecimal min_charge_credits) {}
 }

@@ -38,7 +38,7 @@ public final class PricingSnapshot {
             BigDecimal coefficient,
             BigDecimal exchangeRatio,
             DimensionPrices prices,
-            BigDecimal thinkingOutputCreditsPerKtok,
+            BigDecimal thinkingOutputCreditsPerMtok,
             BigDecimal minChargeCredits,
             ProviderPriceVersionDO providerPrice,
             List<ProviderPriceTierDO> tiers,
@@ -52,7 +52,7 @@ public final class PricingSnapshot {
 
         public ModelPriceSet withProviderCost(ProviderPriceVersionDO cost) {
             return new ModelPriceSet(modelId, rateVersion, coefficient, exchangeRatio, prices,
-                    thinkingOutputCreditsPerKtok, minChargeCredits, providerPrice, tiers, timeBands, cost);
+                    thinkingOutputCreditsPerMtok, minChargeCredits, providerPrice, tiers, timeBands, cost);
         }
 
         /** 单次调用的冻结供应商原价（平台价版本对应的原价版本）：阶梯按输入长度、忙闲按时段、思考模式按输出思考过程。 */
@@ -71,7 +71,7 @@ public final class PricingSnapshot {
                     occurredAt, reasoningOutput);
         }
 
-        /** 单次调用的四维平台单价（积分/千 token）：命中原价 ÷ 1000 × 兑换比例 × 系数；missing 明确失败。 */
+        /** 单次调用的四维平台单价（积分/百万 token）：命中原价 × 兑换比例 × 系数；missing 明确失败。 */
         public DimensionPrices resolvePrices(
                 Instant occurredAt, long inputTokens, boolean reasoningOutput) {
             PriceModelCalculator.ResolvedProviderPrices resolved =
@@ -162,6 +162,9 @@ public final class PricingSnapshot {
         if (m == null || !m.isObject()) {
             throw missing("价格快照模型定价缺失：" + modelId);
         }
+        if (!m.has("input_uncached_credits_per_mtok")) {
+            throw missing("旧格式价格快照（积分/千 token），运行时拒绝");
+        }
         try {
             int rateVersion = requireInt(m, "rate_version");
             BigDecimal coefficient = requireDecimal(m, "coefficient");
@@ -169,11 +172,11 @@ public final class PricingSnapshot {
             PriceModelCalculator.requireCoefficient(coefficient);
             PriceModelCalculator.requireExchangeRatio(exchangeRatio);
             DimensionPrices prices = new DimensionPrices(
-                    requireDecimal(m, "input_uncached_credits_per_ktok"),
-                    requireDecimal(m, "output_credits_per_ktok"),
-                    requireDecimal(m, "cache_read_credits_per_ktok"),
-                    requireDecimal(m, "cache_write_credits_per_ktok"));
-            BigDecimal thinking = decimalOrNull(m.get("thinking_output_credits_per_ktok"));
+                    requireDecimal(m, "input_uncached_credits_per_mtok"),
+                    requireDecimal(m, "output_credits_per_mtok"),
+                    requireDecimal(m, "cache_read_credits_per_mtok"),
+                    requireDecimal(m, "cache_write_credits_per_mtok"));
+            BigDecimal thinking = decimalOrNull(m.get("thinking_output_credits_per_mtok"));
             BigDecimal minCharge = requireDecimal(m, "min_charge_credits");
             ProviderPriceVersionDO providerPrice = parseProviderPrice(modelId, m.get("provider_price"));
             if (!PriceModelCalculator.isComplete(providerPrice)) {
@@ -297,11 +300,11 @@ public final class PricingSnapshot {
         node.put("rate_version", set.rateVersion());
         putDecimal(node, "coefficient", set.coefficient());
         putDecimal(node, "exchange_ratio", set.exchangeRatio());
-        putDecimal(node, "input_uncached_credits_per_ktok", set.prices().inputPerKtok());
-        putDecimal(node, "output_credits_per_ktok", set.prices().outputPerKtok());
-        putDecimal(node, "cache_read_credits_per_ktok", set.prices().cacheReadPerKtok());
-        putDecimal(node, "cache_write_credits_per_ktok", set.prices().cacheWritePerKtok());
-        putDecimal(node, "thinking_output_credits_per_ktok", set.thinkingOutputCreditsPerKtok());
+        putDecimal(node, "input_uncached_credits_per_mtok", set.prices().inputPerMtok());
+        putDecimal(node, "output_credits_per_mtok", set.prices().outputPerMtok());
+        putDecimal(node, "cache_read_credits_per_mtok", set.prices().cacheReadPerMtok());
+        putDecimal(node, "cache_write_credits_per_mtok", set.prices().cacheWritePerMtok());
+        putDecimal(node, "thinking_output_credits_per_mtok", set.thinkingOutputCreditsPerMtok());
         putDecimal(node, "min_charge_credits", set.minChargeCredits());
         node.set("provider_price", providerPriceNode(set.providerPrice()));
         ArrayNode tiers = node.putArray("tiers");

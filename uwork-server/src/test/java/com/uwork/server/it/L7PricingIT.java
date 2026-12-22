@@ -64,7 +64,7 @@ class L7PricingIT extends ItBase {
         jdbc.update("DELETE FROM business_account");
         jdbc.update("DELETE FROM system_exchange_ratio");
         operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "l7-op@example.com");
-        // 平台兑换比例（尚无平台价版本，不触发重估）；显式测试输入 1000 → 平台价＝原价
+        // 平台兑换比例（尚无平台价版本，不触发重估）；显式测试输入 1000 → 平台价 = 原价 × 1000（积分/百万 token）
         mvc.perform(put("/api/v1/admin/exchange-ratio")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -93,14 +93,14 @@ class L7PricingIT extends ItBase {
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"model_id\":\"deepseek-chat\",\"currency\":\"USD\","
-                                + "\"price_unit\":\"per 1M tokens\","
+                                + "\"price_unit\":\"每百万tokens\","
                                 + "\"input_uncached_state\":\"priced\",\"input_uncached_price\":2.0,"
                                 + "\"cache_read_state\":\"priced\",\"cache_read_price\":0.2,"
                                 + "\"cache_write_state\":\"priced\",\"cache_write_price\":2.4,"
                                 + "\"output_state\":\"priced\",\"output_price\":6.0}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.rate_version").value(2));
-        // 发布模型系数生成平台价版本（系数 1、平台当前比例 1000 → 平台价＝原价）
+        // 发布模型系数生成平台价版本（系数 1、平台当前比例 1000 → 平台价 = 原价 × 1000）
         mvc.perform(post("/api/v1/admin/model-prices")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -119,15 +119,15 @@ class L7PricingIT extends ItBase {
         assertThat(pricingA.path("rate_version").asInt()).isEqualTo(2);
         assertThat(modelsA.path("price").path("rate_version").asInt()).isEqualTo(2);
         for (String field : new String[] {
-                "input_uncached_credits_per_ktok", "output_credits_per_ktok",
-                "cache_read_credits_per_ktok", "cache_write_credits_per_ktok"}) {
+                "input_uncached_credits_per_mtok", "output_credits_per_mtok",
+                "cache_read_credits_per_mtok", "cache_write_credits_per_mtok"}) {
             assertThat(pricingA.path(field).decimalValue())
                     .as("pricing 与 models 同源同值：%s", field)
                     .isEqualTo(modelsA.path("price").path(field).decimalValue());
         }
         // 参考价全平台删除：公开价格行不暴露参考价/系数/兑换比例/原价
         assertThat(pricing.path("base_model_id").isMissingNode()).isTrue();
-        assertThat(pricingA.has("reference_price_credits_per_ktok")).isFalse();
+        assertThat(pricingA.has("reference_price_credits_per_mtok")).isFalse();
         assertThat(pricingA.has("coefficient")).isFalse();
         assertThat(pricingA.has("exchange_ratio")).isFalse();
         assertThat(pricingA.has("provider_price")).isFalse();
@@ -155,7 +155,7 @@ class L7PricingIT extends ItBase {
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"model_id\":\"deepseek-chat\",\"currency\":\"USD\","
-                                + "\"price_unit\":\"per 1M tokens\","
+                                + "\"price_unit\":\"每百万tokens\","
                                 + "\"input_uncached_state\":\"priced\",\"input_uncached_price\":1.7,"
                                 + "\"cache_read_state\":\"priced\",\"cache_read_price\":0.17,"
                                 + "\"cache_write_state\":\"priced\",\"cache_write_price\":2.0,"
@@ -188,7 +188,7 @@ class L7PricingIT extends ItBase {
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"model_id\":\"deepseek-chat\",\"currency\":\"USD\","
-                                + "\"price_unit\":\"per 1M tokens\","
+                                + "\"price_unit\":\"每百万tokens\","
                                 + "\"input_uncached_state\":\"priced\",\"input_uncached_price\":1.7,"
                                 + "\"cache_read_state\":\"priced\",\"cache_read_price\":0.17,"
                                 + "\"cache_write_state\":\"priced\",\"cache_write_price\":2.0,"
@@ -215,10 +215,10 @@ class L7PricingIT extends ItBase {
         JsonNode upcoming = JSON.readTree(result.getResponse().getContentAsString()).path("upcoming");
         assertThat(upcoming.size()).isEqualTo(1);
         assertThat(upcoming.get(0).path("model_id").asString()).isEqualTo("deepseek-chat");
-        assertThat(upcoming.get(0).path("old_price").path("input_uncached_credits_per_ktok").decimalValue()
-                .doubleValue()).isEqualTo(1.7);
-        assertThat(upcoming.get(0).path("new_price").path("input_uncached_credits_per_ktok").decimalValue()
-                .doubleValue()).isEqualTo(2.0);
+        assertThat(upcoming.get(0).path("old_price").path("input_uncached_credits_per_mtok").decimalValue()
+                .doubleValue()).isEqualTo(1700.0);
+        assertThat(upcoming.get(0).path("new_price").path("input_uncached_credits_per_mtok").decimalValue()
+                .doubleValue()).isEqualTo(2000.0);
     }
 
     private void precheck(String replyId, String modelId) throws Exception {

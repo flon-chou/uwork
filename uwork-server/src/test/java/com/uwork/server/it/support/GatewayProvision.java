@@ -125,15 +125,15 @@ public final class GatewayProvision {
                 "INSERT IGNORE INTO business_provider_price_version (id, model_id, rate_version, currency,"
                         + " price_unit, input_uncached_state, input_uncached_price, cache_read_state,"
                         + " cache_read_price, cache_write_state, cache_write_price, output_state,"
-                        + " output_price) VALUES (?, ?, 1, 'USD', 'per 1M tokens',"
+                        + " output_price) VALUES (?, ?, 1, 'USD', '每百万tokens',"
                         + " 'priced', 0.27, 'priced', 0.027, 'priced', 0.27, 'priced', 1.1)",
                 ShortId.next(), modelId);
         jdbc.update(
                 "INSERT IGNORE INTO business_model_price_version (id, model_id, rate_version, coefficient,"
-                        + " exchange_ratio, input_uncached_credits_per_ktok, cache_read_credits_per_ktok,"
-                        + " cache_write_credits_per_ktok, output_credits_per_ktok,"
-                        + " thinking_output_credits_per_ktok, min_charge_credits, effective_from)"
-                        + " VALUES (?, ?, 1, 1, 1000, 0.27, 0.027, 0.27, 1.1, NULL, 0,"
+                        + " exchange_ratio, input_uncached_credits_per_mtok, cache_read_credits_per_mtok,"
+                        + " cache_write_credits_per_mtok, output_credits_per_mtok,"
+                        + " thinking_output_credits_per_mtok, min_charge_credits, effective_from)"
+                        + " VALUES (?, ?, 1, 1, 1000, 270, 27, 270, 1100, NULL, 0,"
                         + " '2026-01-01 00:00:00')",
                 ShortId.next(), modelId);
         seedOverlay(jdbc, modelId);

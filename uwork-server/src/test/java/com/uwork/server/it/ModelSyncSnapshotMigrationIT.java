@@ -38,7 +38,8 @@ class ModelSyncSnapshotMigrationIT {
         Flyway.configure().dataSource(ItDatabase.dbUrl(), "uwork", "uwork")
                 .placeholders(Map.of("commercial_reset_authorized", "true", "model_level_reset_authorized", "true", "price_legacy_reset_authorized", "false",
                         "price_time_band_holiday_drop_authorized", "false",
-                        "legacy_pricing_snapshot_cleanup_authorized", "false")).load().migrate();
+                        "legacy_pricing_snapshot_cleanup_authorized", "false",
+                        "per_ktok_pricing_snapshot_cleanup_authorized", "false")).load().migrate();
         var catalog = new ObjectMapper().readTree(jdbc.queryForObject(
                 "SELECT model_catalog FROM business_model_channel WHERE id='migrate'", String.class));
         assertThat(catalog.get(0).has("capabilities")).isFalse();

@@ -2,26 +2,26 @@ package com.uwork.server.commerce.pricing.dto;
 
 import java.math.BigDecimal;
 
-/** 四维单价快照（积分/千 token；软件设计 §5.4.1 business_model_price_version 口径）。 */
+/** 四维单价快照（积分/百万 token；软件设计 §5.4.1 business_model_price_version 口径）。 */
 public record DimensionPrices(
-        BigDecimal inputPerKtok,
-        BigDecimal outputPerKtok,
-        BigDecimal cacheReadPerKtok,
-        BigDecimal cacheWritePerKtok) {
+        BigDecimal inputPerMtok,
+        BigDecimal outputPerMtok,
+        BigDecimal cacheReadPerMtok,
+        BigDecimal cacheWritePerMtok) {
 
     public DimensionPrices {
-        inputPerKtok = inputPerKtok == null ? BigDecimal.ZERO : inputPerKtok;
-        outputPerKtok = outputPerKtok == null ? BigDecimal.ZERO : outputPerKtok;
-        cacheReadPerKtok = cacheReadPerKtok == null ? BigDecimal.ZERO : cacheReadPerKtok;
-        cacheWritePerKtok = cacheWritePerKtok == null ? BigDecimal.ZERO : cacheWritePerKtok;
+        inputPerMtok = inputPerMtok == null ? BigDecimal.ZERO : inputPerMtok;
+        outputPerMtok = outputPerMtok == null ? BigDecimal.ZERO : outputPerMtok;
+        cacheReadPerMtok = cacheReadPerMtok == null ? BigDecimal.ZERO : cacheReadPerMtok;
+        cacheWritePerMtok = cacheWritePerMtok == null ? BigDecimal.ZERO : cacheWritePerMtok;
     }
 
     /** multiplier 模式：四维单价统一乘系数（分时规则 §5.4.2 前置步骤）。 */
     public DimensionPrices multiply(BigDecimal multiplier) {
         return new DimensionPrices(
-                inputPerKtok.multiply(multiplier),
-                outputPerKtok.multiply(multiplier),
-                cacheReadPerKtok.multiply(multiplier),
-                cacheWritePerKtok.multiply(multiplier));
+                inputPerMtok.multiply(multiplier),
+                outputPerMtok.multiply(multiplier),
+                cacheReadPerMtok.multiply(multiplier),
+                cacheWritePerMtok.multiply(multiplier));
     }
 }

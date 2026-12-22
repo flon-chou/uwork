@@ -123,7 +123,7 @@ class ModelAdminIT extends ItBase {
         PriceSeed.seedProviderVersion(jdbc, "deepseek-chat", 1, "CNY", "每百万tokens",
                 "priced", "1", "priced", "0.1", "priced", "1.2", "missing", null, null);
         PriceSeed.seedModelVersion(jdbc, "deepseek-chat", 1, "1", "1000",
-                "1.7", "0.17", "2.0", "5.1", null, "0.1",
+                "1700", "170", "2000", "5100", null, "0.1",
                 Instant.parse("2026-01-01T00:00:00Z"), null);
         assertThat(findModel(listModels(), "deepseek-chat").path("state").asText())
                 .isEqualTo("price_incomplete");
@@ -145,9 +145,9 @@ class ModelAdminIT extends ItBase {
         assertThat(ready.path("rate_version").asInt()).isEqualTo(1);
         assertThat(ready.path("coefficient").decimalValue()).isEqualByComparingTo("1");
         assertThat(ready.path("min_charge_credits").asDouble()).isEqualTo(0.1);
-        assertThat(ready.path("input_uncached_credits_per_ktok").asDouble()).isEqualTo(1.7);
-        assertThat(ready.path("output_credits_per_ktok").asDouble()).isEqualTo(5.1);
-        assertThat(ready.path("reference_price_credits_per_ktok").isMissingNode()).isTrue();
+        assertThat(ready.path("input_uncached_credits_per_mtok").asDouble()).isEqualTo(1700.0);
+        assertThat(ready.path("output_credits_per_mtok").asDouble()).isEqualTo(5100.0);
+        assertThat(ready.path("reference_price_credits_per_mtok").isMissingNode()).isTrue();
         // 原价视图取最新版本（供运营编辑下一版本）；平台价视图取当前生效版本
         assertThat(ready.path("provider_price").path("rate_version").asInt()).isEqualTo(2);
         assertThat(ready.path("provider_price").path("currency").asText()).isEqualTo("USD");

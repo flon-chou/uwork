@@ -20,7 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * 平台价版本管理。
  * 模型系数必填、无缺省值/全局默认；兑换比例取自平台级设置（system_exchange_ratio 当前版本）并冻结进价格版本，
- * 未设置时拒绝发布（EXCHANGE_RATIO_UNSET）；平台价只由原价 ÷ 1000 × 兑换比例 × 系数推导，无手工录入入口；
+ * 未设置时拒绝发布（EXCHANGE_RATIO_UNSET）；平台价只由原价 × 兑换比例 × 系数（积分/百万 token）推导，无手工录入入口；
  * 改原价（新原价版本）或改系数均生成新 rate_version，立即或指定时间生效，旧版本封口可回放。
  */
 @Service

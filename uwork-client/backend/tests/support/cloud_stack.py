@@ -136,6 +136,7 @@ def run_schema(
     price_legacy_reset_authorized: bool = False,
     price_time_band_holiday_drop_authorized: bool = False,
     legacy_pricing_snapshot_cleanup_authorized: bool = False,
+    per_ktok_pricing_snapshot_cleanup_authorized: bool = False,
 ) -> None:
     """对库重放 Flyway 迁移链（结构唯一真源，软件设计 §2.7.1）。
 
@@ -178,6 +179,8 @@ def run_schema(
             + str(price_time_band_holiday_drop_authorized).lower(),
             "-Dflyway.placeholders.legacy_pricing_snapshot_cleanup_authorized="
             + str(legacy_pricing_snapshot_cleanup_authorized).lower(),
+            "-Dflyway.placeholders.per_ktok_pricing_snapshot_cleanup_authorized="
+            + str(per_ktok_pricing_snapshot_cleanup_authorized).lower(),
         ]
         if target is not None:
             command.append(f"-Dflyway.target={target}")

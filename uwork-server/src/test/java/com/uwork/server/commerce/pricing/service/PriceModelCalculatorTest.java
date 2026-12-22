@@ -29,7 +29,7 @@ class PriceModelCalculatorTest {
             PriceDimensionState inputState, BigDecimal input,
             PriceDimensionState outputState, BigDecimal output,
             BigDecimal thinkingOutput) {
-        return new ProviderPriceVersionDO("p1", "m1", 1, "USD", "per 1M tokens",
+        return new ProviderPriceVersionDO("p1", "m1", 1, "USD", "每百万tokens",
                 inputState, input, PriceDimensionState.PRICED, new BigDecimal("0.5"),
                 PriceDimensionState.DECLARED_FREE, null, outputState, output, thinkingOutput);
     }
@@ -76,14 +76,14 @@ class PriceModelCalculatorTest {
 
     @Test
     void platformPriceDerivedFromProviderPriceTimesRatioTimesCoefficient() {
-        // 原价 ÷ 1000 × 兑换比例 × 系数：3 ÷ 1000 × 7 × 2 = 0.042000
+        // 原价 × 兑换比例 × 系数（积分/百万 token）：3 × 7 × 2 = 42.000000
         BigDecimal platform = PriceModelCalculator.platformUnitPrice(
                 PriceDimensionState.PRICED, new BigDecimal("3"), ratioInput("7"), coefficientInput("2"));
-        assertThat(platform).isEqualByComparingTo("0.042000");
+        assertThat(platform).isEqualByComparingTo("42.000000");
         // 改系数生成新结果（新版本同公式重算）
         BigDecimal raised = PriceModelCalculator.platformUnitPrice(
                 PriceDimensionState.PRICED, new BigDecimal("3"), ratioInput("7"), coefficientInput("5"));
-        assertThat(raised).isEqualByComparingTo("0.105000");
+        assertThat(raised).isEqualByComparingTo("105.000000");
     }
 
     @Test
@@ -92,10 +92,10 @@ class PriceModelCalculatorTest {
                 PriceDimensionState.PRICED, new BigDecimal("2"),
                 PriceDimensionState.PRICED, new BigDecimal("4"), new BigDecimal("10"));
         var prices = PriceModelCalculator.derivePlatformPrices(provider, ratioInput("7"), coefficientInput("1"));
-        assertThat(prices.inputUncached()).isEqualByComparingTo("0.014000");
+        assertThat(prices.inputUncached()).isEqualByComparingTo("14.000000");
         assertThat(prices.cacheWrite()).isEqualByComparingTo("0");
-        assertThat(prices.output()).isEqualByComparingTo("0.028000");
-        assertThat(prices.thinkingOutput()).isEqualByComparingTo("0.070000");
+        assertThat(prices.output()).isEqualByComparingTo("28.000000");
+        assertThat(prices.thinkingOutput()).isEqualByComparingTo("70.000000");
 
         ProviderPriceVersionDO missing = provider(
                 PriceDimensionState.MISSING, null, PriceDimensionState.MISSING, null, null);

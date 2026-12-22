@@ -171,7 +171,7 @@ class BillingAcceptanceIT extends ItBase {
         upstream.setJsonBody(usageBody(20000, 3000, 0, 0));
         GatewayProvision.precheck(mvc, accessToken, "reply-ac-4", "sess-reply-ac-4", "spc000000033");
         call("reply-ac-4", "req-ac-5");
-        // 命中带：raw = 20×0.85 + 3×2.55 = 17 + 7.65 = 24.65；未命中基准＝49.3（Task 1 单测跨零点两段）
+        // 命中带：raw = 20000×850/1000000 + 3000×2550/1000000 = 17 + 7.65 = 24.65；未命中基准＝49.3（Task 1 单测跨零点两段）
         assertThat(settledOf("reply-ac-4").compareTo(new BigDecimal("24.65"))).isZero();
 
         // 移除时段（新原价版本不再有时段；旧轮快照不变）新预检轮按基准价
@@ -189,7 +189,7 @@ class BillingAcceptanceIT extends ItBase {
                 .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"model_id\":\"deepseek/deepseek-chat-upstream\",\"currency\":\"USD\","
-                                + "\"price_unit\":\"per 1M tokens\","
+                                + "\"price_unit\":\"每百万tokens\","
                                 + "\"input_uncached_state\":\"priced\",\"input_uncached_price\":1.7,"
                                 + "\"cache_read_state\":\"priced\",\"cache_read_price\":0.17,"
                                 + "\"cache_write_state\":\"priced\",\"cache_write_price\":2.0,"
@@ -215,7 +215,7 @@ class BillingAcceptanceIT extends ItBase {
         boolean inBand = !now.isBefore(java.time.LocalTime.of(0, 0)) && now.isBefore(java.time.LocalTime.of(8, 0));
         BigDecimal input = PriceModelCalculator.platformFromResolved(resolved.inputUncached(),
                 effective.platformPrice().exchangeRatio(), effective.platformPrice().coefficient());
-        assertThat(input.doubleValue()).isEqualTo(inBand ? 0.85 : 1.7);
+        assertThat(input.doubleValue()).isEqualTo(inBand ? 850.0 : 1700.0);
     }
 
     @Test
@@ -226,10 +226,10 @@ class BillingAcceptanceIT extends ItBase {
         GatewayProvision.seedOverlay(jdbc, "deepseek/readiness-nocoeff");
         // missing_coefficient：仅供应商原价版本、未发布平台价版本（系数未填）
         com.uwork.server.it.support.PriceSeed.seedProviderAllPriced(jdbc, "deepseek/readiness-nocoeff", 1,
-                "USD", "per 1M tokens", "1.7", "5.1", "0.17", "2.0", null);
+                "USD", "每百万tokens", "1.7", "5.1", "0.17", "2.0", null);
         // price_incomplete：原价维度 cache_write 未提供待补齐，即使有平台价版本也不可用
         com.uwork.server.it.support.PriceSeed.seedProviderVersion(jdbc, "deepseek/readiness-incomplete", 1,
-                "USD", "per 1M tokens", "priced", "1.7", "priced", "0.17", "missing", null,
+                "USD", "每百万tokens", "priced", "1.7", "priced", "0.17", "missing", null,
                 "priced", "5.1", null);
         com.uwork.server.it.support.PriceSeed.seedModelVersion(jdbc, "deepseek/readiness-incomplete", 1,
                 "1", "1000", "1.7", "0.17", "2.0", "5.1", null, "0.1",
@@ -266,7 +266,7 @@ class BillingAcceptanceIT extends ItBase {
     void 思考模式输出价端到端按全部输出计费() throws Exception {
         jdbc.update("UPDATE business_provider_price_version SET thinking_output_price = 10"
                 + " WHERE model_id = 'deepseek/deepseek-chat-upstream' AND rate_version = 1");
-        jdbc.update("UPDATE business_model_price_version SET thinking_output_credits_per_ktok = 10"
+        jdbc.update("UPDATE business_model_price_version SET thinking_output_credits_per_mtok = 10000"
                 + " WHERE model_id = 'deepseek/deepseek-chat-upstream' AND rate_version = 1");
         GatewayProvision.seedLot(jdbc, "lotthink0001", "account", accountId, "100", true);
         upstream.setJsonBody(usageBodyWithReasoning(1000, 2000, 0, 0, 500));
@@ -275,7 +275,7 @@ class BillingAcceptanceIT extends ItBase {
 
         var usage = jdbc.queryForMap(
                 "SELECT raw_credits FROM business_usage_record WHERE request_id = 'req-think-1'");
-        // 输入 1000×1.7/1000=1.7 + 输出 2000×10/1000=20（模式价适用全部输出）=21.7
+        // 输入 1000×1700/1000000=1.7 + 输出 2000×10000/1000000=20（模式价适用全部输出）=21.7
         assertThat(new BigDecimal(String.valueOf(usage.get("raw_credits")))).isEqualByComparingTo("21.7");
         Long reasoningTokens = jdbc.queryForObject(
                 "SELECT reasoning_tokens FROM business_gateway_call_record WHERE request_id = 'req-think-1'",

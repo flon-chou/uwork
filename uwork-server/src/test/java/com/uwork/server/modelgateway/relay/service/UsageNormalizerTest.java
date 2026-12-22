@@ -41,10 +41,10 @@ class UsageNormalizerTest {
 
     @Test
     void 识别不了的形态记unknown不扣费_实测按四维计价() {
-        // 四维单价均为 1 积分/千 token：原价 1 × 兑换比例 1000 ÷ 1000 × 系数 1 = 1（显式测试输入）
+        // 四维平台单价均为 1000 积分/百万 token：原价 1 × 兑换比例 1000 × 系数 1 = 1000（显式测试输入）
         com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO provider =
                 new com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO(
-                        "pp-1", "deepseek-chat", 1, "USD", "per 1M tokens",
+                        "pp-1", "deepseek-chat", 1, "USD", "每百万tokens",
                         com.uwork.server.commerce.pricing.model.PriceDimensionState.PRICED, BigDecimal.ONE,
                         com.uwork.server.commerce.pricing.model.PriceDimensionState.PRICED, BigDecimal.ONE,
                         com.uwork.server.commerce.pricing.model.PriceDimensionState.PRICED, BigDecimal.ONE,
@@ -52,18 +52,19 @@ class UsageNormalizerTest {
                         null);
         PricingSnapshot.ModelPriceSet price = new PricingSnapshot.ModelPriceSet(
                 "deepseek-chat", 1, BigDecimal.ONE, new BigDecimal("1000"),
-                new DimensionPrices(BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE),
+                new DimensionPrices(BigDecimal.valueOf(1000), BigDecimal.valueOf(1000),
+                        BigDecimal.valueOf(1000), BigDecimal.valueOf(1000)),
                 null, BigDecimal.ZERO, provider, List.of(), List.of(), null);
         assertThat(normalizer.normalize("{\"tokens_in\":1}").measured()).isFalse();
         assertThat(normalizer.normalize((String) null).precision()).isEqualTo(NormalizedUsage.Precision.UNKNOWN);
         // 输入可识别才算实测：未实测的归一结果不进入在途计价
         assertThat(GatewayController.measuredObservedCredits(
                 normalizer.normalize("{\"usage\":{\"tokens_in\":1}}"), price)).isEqualByComparingTo(BigDecimal.ZERO);
-        // OpenAI 形态 prompt_tokens 含缓存读：输入先扣减缓存读，(120−96+45+96)/1000×1＝0.165
+        // OpenAI 形态 prompt_tokens 含缓存读：输入先扣减缓存读，(120−96+45+96)×1000/1000000＝0.165
         NormalizedUsage measured = normalizer.normalize(
                 "{\"prompt_tokens\":120,\"completion_tokens\":45,\"prompt_tokens_details\":{\"cached_tokens\":96}}");
         assertThat(GatewayController.measuredObservedCredits(measured, price)).isEqualByComparingTo("0.165");
-        // Anthropic 形态 input_tokens 不含缓存：输出维度缺省按 0 计，100/1000×1＝0.1
+        // Anthropic 形态 input_tokens 不含缓存：输出维度缺省按 0 计，100×1000/1000000＝0.1
         NormalizedUsage inputOnly = normalizer.normalize("{\"input_tokens\":100,\"output_tokens\":null}");
         assertThat(inputOnly.measured()).isTrue();
         assertThat(GatewayController.measuredObservedCredits(inputOnly, price)).isEqualByComparingTo("0.1");
@@ -73,24 +74,24 @@ class UsageNormalizerTest {
     void anthropic缓存口径在途观测与结算一致且思考模式输出价生效() {
         com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO provider =
                 new com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO(
-                        "pp-ant", "deepseek-chat", 1, "USD", "per 1M tokens",
+                        "pp-ant", "deepseek-chat", 1, "USD", "每百万tokens",
                         com.uwork.server.commerce.pricing.model.PriceDimensionState.PRICED, new BigDecimal("1.7"),
                         com.uwork.server.commerce.pricing.model.PriceDimensionState.PRICED, new BigDecimal("0.17"),
                         com.uwork.server.commerce.pricing.model.PriceDimensionState.PRICED, new BigDecimal("2.0"),
                         com.uwork.server.commerce.pricing.model.PriceDimensionState.PRICED, new BigDecimal("5.1"),
                         new BigDecimal("10"));
         DimensionPrices platform = new DimensionPrices(
-                new BigDecimal("1.7"), new BigDecimal("5.1"), new BigDecimal("0.17"), new BigDecimal("2.0"));
+                new BigDecimal("1700"), new BigDecimal("5100"), new BigDecimal("170"), new BigDecimal("2000"));
         PricingSnapshot.ModelPriceSet price = new PricingSnapshot.ModelPriceSet(
-                "deepseek-chat", 1, BigDecimal.ONE, new BigDecimal("1000"), platform, new BigDecimal("10"),
+                "deepseek-chat", 1, BigDecimal.ONE, new BigDecimal("1000"), platform, new BigDecimal("10000"),
                 BigDecimal.ZERO, provider, List.of(), List.of(), null);
         NormalizedUsage plain = new NormalizedUsage(25L, 15L, 4L, 2L, null,
                 NormalizedUsage.Precision.MEASURED, "anthropic");
         NormalizedUsage thinking = new NormalizedUsage(25L, 15L, 4L, 2L, 1L,
                 NormalizedUsage.Precision.MEASURED, "anthropic");
-        // 观测侧（Anthropic 源形态：input 不含缓存读/写）：25×1.7/1000 + 15×5.1/1000 + 4×0.17/1000 + 2×2/1000
+        // 观测侧（Anthropic 源形态：input 不含缓存读/写）：25×1700/1e6 + 15×5100/1e6 + 4×170/1e6 + 2×2000/1e6
         assertThat(GatewayController.measuredObservedCredits(plain, price)).isEqualByComparingTo("0.12368");
-        // 思考模式输出价：输出 15×10/1000 → 0.0425 + 0.15 + 0.00068 + 0.004 = 0.19718
+        // 思考模式输出价：输出 15×10000/1e6 → 0.0425 + 0.15 + 0.00068 + 0.004 = 0.19718
         assertThat(GatewayController.measuredObservedCredits(thinking, price)).isEqualByComparingTo("0.19718");
         // 结算侧同一缓存口径（cacheInPrompt=false）与阶梯输入长度（input+cacheRead+cacheWrite）结果一致
         long length = com.uwork.server.commerce.pricing.service.PricingCalculator.requestInputLength(

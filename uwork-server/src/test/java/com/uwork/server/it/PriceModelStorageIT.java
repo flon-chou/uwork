@@ -43,7 +43,7 @@ class PriceModelStorageIT extends ItBase {
     }
 
     private ProviderPriceVersionDO provider(String id, int version) {
-        return new ProviderPriceVersionDO(id, "dashscope/demo", version, "USD", "per 1M tokens",
+        return new ProviderPriceVersionDO(id, "dashscope/demo", version, "USD", "每百万tokens",
                 PriceDimensionState.PRICED, new BigDecimal("3"),
                 PriceDimensionState.MISSING, null,
                 PriceDimensionState.DECLARED_FREE, null,
@@ -80,7 +80,7 @@ class PriceModelStorageIT extends ItBase {
         assertThat(read.cacheWriteState()).isEqualTo(PriceDimensionState.DECLARED_FREE);
         assertThat(read.thinkingOutputPrice()).isEqualByComparingTo("9");
         assertThat(read.currency()).isEqualTo("USD");
-        assertThat(read.priceUnit()).isEqualTo("per 1M tokens");
+        assertThat(read.priceUnit()).isEqualTo("每百万tokens");
         assertThat(repository.findTiers("dashscope/demo", 1)).hasSize(1);
         ProviderPriceTimeBandDO band = repository.findTimeBands("dashscope/demo", 1).getFirst();
         assertThat(band.bandStart()).isEqualTo(LocalTime.of(22, 0));
@@ -115,19 +115,19 @@ class PriceModelStorageIT extends ItBase {
         assertThat(effectiveFuture.rateVersion()).isEqualTo(2);
         assertThat(effectiveFuture.coefficient()).isEqualByComparingTo("3");
         // 平台价按新系数重算并随版本固化；missing 维度保持 null、declared_free 为 0
-        assertThat(effectiveNow.inputUncachedCreditsPerKtok()).isEqualByComparingTo("0.042000"); // 3/1000*7*2
-        assertThat(effectiveNow.cacheReadCreditsPerKtok()).isNull();
-        assertThat(effectiveNow.cacheWriteCreditsPerKtok()).isEqualByComparingTo("0");
-        assertThat(effectiveNow.outputCreditsPerKtok()).isEqualByComparingTo("0.084000");
-        assertThat(effectiveNow.thinkingOutputCreditsPerKtok()).isEqualByComparingTo("0.126000");
-        assertThat(effectiveFuture.inputUncachedCreditsPerKtok()).isEqualByComparingTo("0.063000"); // 3/1000*7*3
+        assertThat(effectiveNow.inputUncachedCreditsPerMtok()).isEqualByComparingTo("42.000000"); // 3*7*2
+        assertThat(effectiveNow.cacheReadCreditsPerMtok()).isNull();
+        assertThat(effectiveNow.cacheWriteCreditsPerMtok()).isEqualByComparingTo("0");
+        assertThat(effectiveNow.outputCreditsPerMtok()).isEqualByComparingTo("84.000000");
+        assertThat(effectiveNow.thinkingOutputCreditsPerMtok()).isEqualByComparingTo("126.000000");
+        assertThat(effectiveFuture.inputUncachedCreditsPerMtok()).isEqualByComparingTo("63.000000"); // 3*7*3
         assertThat(repository.listUpcomingModelPrices(Instant.now(), future.plusSeconds(1)))
                 .extracting(ModelPriceVersionDO::rateVersion).containsExactly(2);
         // 旧版本历史记录不被改写（仅封口生效区间）
         assertThat(repository.findModelPrice("dashscope/demo", 1).orElseThrow().coefficient())
                 .isEqualByComparingTo("2");
-        assertThat(repository.findModelPrice("dashscope/demo", 1).orElseThrow().inputUncachedCreditsPerKtok())
-                .isEqualByComparingTo("0.042000");
+        assertThat(repository.findModelPrice("dashscope/demo", 1).orElseThrow().inputUncachedCreditsPerMtok())
+                .isEqualByComparingTo("42.000000");
     }
 
     @Test

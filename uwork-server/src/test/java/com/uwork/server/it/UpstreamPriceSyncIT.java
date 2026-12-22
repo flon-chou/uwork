@@ -192,15 +192,15 @@ class UpstreamPriceSyncIT extends ItBase {
         assertThat(latest.get("cache_read_price").toString()).isEqualTo("0.60000000");
         assertThat(latest.get("cache_write_price").toString()).isEqualTo("99.00000000");
         assertThat(latest.get("output_price").toString()).isEqualTo("36.00000000");
-        var platform = jdbc.queryForMap("SELECT rate_version, coefficient, input_uncached_credits_per_ktok,"
-                + " cache_write_credits_per_ktok, output_credits_per_ktok FROM business_model_price_version"
+        var platform = jdbc.queryForMap("SELECT rate_version, coefficient, input_uncached_credits_per_mtok,"
+                + " cache_write_credits_per_mtok, output_credits_per_mtok FROM business_model_price_version"
                 + " WHERE model_id = ? ORDER BY rate_version DESC LIMIT 1", QWEN4_MODEL);
-        // 原系数 2、兑换比例 1000 → 平台价 = 原价 × 2
+        // 原系数 2、兑换比例 1000 → 平台价 = 原价 × 1000 × 2（积分/百万 token）
         assertThat(platform.get("rate_version")).isEqualTo(3);
         assertThat(platform.get("coefficient").toString()).isEqualTo("2.000000");
-        assertThat(platform.get("input_uncached_credits_per_ktok").toString()).isEqualTo("24.000000");
-        assertThat(platform.get("cache_write_credits_per_ktok").toString()).isEqualTo("198.000000");
-        assertThat(platform.get("output_credits_per_ktok").toString()).isEqualTo("72.000000");
+        assertThat(platform.get("input_uncached_credits_per_mtok").toString()).isEqualTo("24000.000000");
+        assertThat(platform.get("cache_write_credits_per_mtok").toString()).isEqualTo("198000.000000");
+        assertThat(platform.get("output_credits_per_mtok").toString()).isEqualTo("72000.000000");
         assertThat(jdbc.queryForObject("SELECT prices_raw FROM business_model_sync_snapshot WHERE model_id = ?",
                 String.class, QWEN4_MODEL)).contains("\"price\": \"12\"");
     }

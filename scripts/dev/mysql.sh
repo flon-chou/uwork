@@ -69,6 +69,9 @@ elif action == "commercial-reset":
         legacy_pricing_snapshot_cleanup_authorized=(
             os.environ.get("UWORK_LEGACY_SNAPSHOT_CLEANUP_CONFIRM") == name
         ),
+        per_ktok_pricing_snapshot_cleanup_authorized=(
+            os.environ.get("UWORK_PER_KTOK_SNAPSHOT_CLEANUP_CONFIRM") == name
+        ),
     )
     print(f"已显式重置商业化域并重放 Flyway 迁移链：{name}")
 else:
@@ -83,6 +86,9 @@ else:
             ),
             legacy_pricing_snapshot_cleanup_authorized=(
                 os.environ.get("UWORK_LEGACY_SNAPSHOT_CLEANUP_CONFIRM") == name
+            ),
+            per_ktok_pricing_snapshot_cleanup_authorized=(
+                os.environ.get("UWORK_PER_KTOK_SNAPSHOT_CLEANUP_CONFIRM") == name
             ),
         )
     except RuntimeError as exc:

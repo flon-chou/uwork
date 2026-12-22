@@ -43,7 +43,7 @@ class AdminModelControllerTest {
                 new BigDecimal("0.84"), new BigDecimal("0.084"), new BigDecimal("0.084"),
                 new BigDecimal("2.52"), null, BigDecimal.ZERO, now.minusSeconds(60), null);
         ProviderPriceVersionDO provider = new ProviderPriceVersionDO(
-                "prov-1", "model-a", 1, "USD", "per 1M tokens",
+                "prov-1", "model-a", 1, "USD", "每百万tokens",
                 PriceDimensionState.PRICED, new BigDecimal("3"),
                 PriceDimensionState.PRICED, new BigDecimal("0.3"),
                 PriceDimensionState.DECLARED_FREE, null,
@@ -75,12 +75,12 @@ class AdminModelControllerTest {
                 .isEqualTo("https://console.example.com/model-icons/deepseek.svg");
         assertThat(view.path("display_name").isNull()).isTrue();
         assertThat(view.path("coefficient").decimalValue()).isEqualByComparingTo("2");
-        assertThat(view.path("output_credits_per_ktok").decimalValue()).isEqualByComparingTo("2.52");
+        assertThat(view.path("output_credits_per_mtok").decimalValue()).isEqualByComparingTo("2.52");
         assertThat(view.path("provider_price").path("currency").asText()).isEqualTo("USD");
         assertThat(view.path("provider_price").path("input_uncached_price").decimalValue())
                 .isEqualByComparingTo("3");
         assertThat(view.path("provider_price").path("cache_write_state").asText()).isEqualTo("declared_free");
-        assertThat(view.has("reference_price_credits_per_ktok")).isFalse();
+        assertThat(view.has("reference_price_credits_per_mtok")).isFalse();
         assertThat(view.has("context_size")).isFalse();
         assertThat(view.has("supported_levels")).isFalse();
         assertThat(view.has("default_window_tokens")).isFalse();

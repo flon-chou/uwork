@@ -76,7 +76,7 @@ class AnthropicGatewayIT extends ItBase {
         GatewayProvision.seedPrice(jdbc, 0.1);
         jdbc.update("UPDATE business_provider_price_version SET thinking_output_price = 10"
                 + " WHERE model_id = 'deepseek/deepseek-chat-upstream' AND rate_version = 1");
-        jdbc.update("UPDATE business_model_price_version SET thinking_output_credits_per_ktok = 10"
+        jdbc.update("UPDATE business_model_price_version SET thinking_output_credits_per_mtok = 10000"
                 + " WHERE model_id = 'deepseek/deepseek-chat-upstream' AND rate_version = 1");
         operatorToken = GatewayProvision.bootstrapOperator(mvc, jdbc);
         GatewayProvision.seedChannel(mvc, jdbc, operatorToken, upstream.anthropicBaseUrl(), "anthropic");
@@ -152,8 +152,8 @@ class AnthropicGatewayIT extends ItBase {
         // 思考块：流式 content_block_start type=thinking 持久化判定标记
         assertThat(((Number) row.get("reasoning_tokens")).longValue()).isGreaterThan(0L);
         // Anthropic 缓存口径：input_tokens 不含缓存读/写，不重复扣减；
-        // 思考模式输出价（原价 10 × 兑换比例 1000 × 系数 1 → 平台价 10/千 token）适用全部输出：
-        // 25×1.7/1000 + 15×10/1000 + 4×0.17/1000 + 2×2.0/1000 = 0.19718
+        // 思考模式输出价（原价 10 × 兑换比例 1000 × 系数 1 → 平台价 10000/百万 token）适用全部输出：
+        // 25×1700/1e6 + 15×10000/1e6 + 4×170/1e6 + 2×2000/1e6 = 0.19718
         var usage = jdbc.queryForMap(
                 "SELECT raw_credits FROM business_usage_record WHERE request_id = 'req-ant-1'");
         assertThat(new java.math.BigDecimal(String.valueOf(usage.get("raw_credits"))))
@@ -186,7 +186,7 @@ class AnthropicGatewayIT extends ItBase {
         }
         var usage = jdbc.queryForMap(
                 "SELECT raw_credits FROM business_usage_record WHERE request_id = 'req-ant-6'");
-        // 基础价：25×1.7/1000 + 15×5.1/1000 + 4×0.17/1000 + 2×2/1000 = 0.12368
+        // 基础价：25×1700/1e6 + 15×5100/1e6 + 4×170/1e6 + 2×2000/1e6 = 0.12368
         assertThat(new java.math.BigDecimal(String.valueOf(usage.get("raw_credits"))))
                 .isEqualByComparingTo("0.12368");
     }

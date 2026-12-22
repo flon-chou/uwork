@@ -88,9 +88,9 @@ public class ModelsController {
             }
             EffectivePrice candidate = new EffectivePrice(
                     row.rateVersion(), row.effectiveFrom(), row.effectiveTo(),
-                    row.inputUncachedCreditsPerKtok(), row.cacheReadCreditsPerKtok(),
-                    row.cacheWriteCreditsPerKtok(), row.outputCreditsPerKtok(),
-                    row.thinkingOutputCreditsPerKtok(), row.minChargeCredits());
+                    row.inputUncachedCreditsPerMtok(), row.cacheReadCreditsPerMtok(),
+                    row.cacheWriteCreditsPerMtok(), row.outputCreditsPerMtok(),
+                    row.thinkingOutputCreditsPerMtok(), row.minChargeCredits());
             EffectivePrice existing = result.get(row.modelId());
             if (existing == null || candidate.rate_version() > existing.rate_version()) {
                 result.put(row.modelId(), candidate);

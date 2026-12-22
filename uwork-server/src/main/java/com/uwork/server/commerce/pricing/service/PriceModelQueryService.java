@@ -1,10 +1,13 @@
 package com.uwork.server.commerce.pricing.service;
 
 import com.uwork.server.commerce.pricing.dao.PriceModelRepository;
+import com.uwork.server.commerce.pricing.dao.UsageProfileRepository;
 import com.uwork.server.commerce.pricing.model.ModelPriceVersionDO;
 import com.uwork.server.commerce.pricing.model.ProviderPriceTierDO;
 import com.uwork.server.commerce.pricing.model.ProviderPriceTimeBandDO;
 import com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO;
+import com.uwork.server.commerce.pricing.model.UsageProfile;
+import com.uwork.server.commerce.pricing.model.UsageProfileView;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -15,9 +18,17 @@ import org.springframework.stereotype.Service;
 public class PriceModelQueryService {
 
     private final PriceModelRepository repository;
+    private final UsageProfileRepository usageProfiles;
 
-    public PriceModelQueryService(PriceModelRepository repository) {
+    public PriceModelQueryService(
+            PriceModelRepository repository, UsageProfileRepository usageProfiles) {
         this.repository = repository;
+        this.usageProfiles = usageProfiles;
+    }
+
+    /** 当前生效平台用量画像（公共价格接口下发相对消耗参考用；无行返回空，由调用方容错）。 */
+    public Optional<UsageProfile> latestUsageProfile() {
+        return usageProfiles.latest().map(UsageProfileView::profile);
     }
 
     /** 生效价格视图：同 rate_version 的平台价版本、原价版本、阶梯与忙闲时段；任一侧缺失时为空。 */

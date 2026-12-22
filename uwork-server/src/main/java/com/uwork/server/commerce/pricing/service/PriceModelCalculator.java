@@ -15,11 +15,10 @@ import java.util.List;
 /**
  * 新价格模型纯计算（§5.4 价格三层；无状态、无 IO）。
  * 三态取值：priced＝原价（0 表示真免费）；declared_free＝按 0 计；missing＝未知（返回 null，不得当作 0）。
- * 平台价 = 原价 ÷ 1000 × 兑换比例 × 系数；兑换比例取自平台级设置并随发布冻结，系数必填，均无缺省值、无全局默认。
+ * 平台价 = 原价 × 兑换比例 × 系数（积分/百万 token）；兑换比例取自平台级设置并随发布冻结，系数必填，均无缺省值、无全局默认。
  */
 public final class PriceModelCalculator {
 
-    private static final BigDecimal THOUSAND = BigDecimal.valueOf(1000);
     private static final int PLATFORM_PRICE_SCALE = 6;
 
     /** 忙闲时段统一按北京时间（UTC+8）匹配；法定节假日按空闲本阶段未实现。 */
@@ -58,14 +57,14 @@ public final class PriceModelCalculator {
         };
     }
 
-    /** 单维平台价推导（积分/千 token）：missing 返回 null（不得视作免费）；declared_free 按 0 计。 */
+    /** 单维平台价推导（积分/百万 token）：missing 返回 null（不得视作免费）；declared_free 按 0 计。 */
     public static BigDecimal platformUnitPrice(
             PriceDimensionState state, BigDecimal providerPrice, BigDecimal exchangeRatio, BigDecimal coefficient) {
         requireExchangeRatio(exchangeRatio);
         requireCoefficient(coefficient);
         BigDecimal effective = providerPrice(state, providerPrice);
         if (effective == null) return null;
-        return effective.divide(THOUSAND)
+        return effective
                 .multiply(exchangeRatio)
                 .multiply(coefficient)
                 .setScale(PLATFORM_PRICE_SCALE, RoundingMode.HALF_UP);
@@ -88,7 +87,7 @@ public final class PriceModelCalculator {
         if (providerPrice == null) {
             return null;
         }
-        return providerPrice.divide(THOUSAND)
+        return providerPrice
                 .multiply(exchangeRatio)
                 .multiply(coefficient)
                 .setScale(PLATFORM_PRICE_SCALE, RoundingMode.HALF_UP);

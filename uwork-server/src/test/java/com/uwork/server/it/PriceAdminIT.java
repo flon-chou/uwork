@@ -80,11 +80,11 @@ class PriceAdminIT extends ItBase {
                 .orElseThrow();
         assertThat(old.rateVersion()).isEqualTo(1);
         assertThat(old.effectiveTo()).isEqualTo(t1);
-        assertThat(old.inputUncachedCreditsPerKtok()).isEqualByComparingTo("1.7");
+        assertThat(old.inputUncachedCreditsPerMtok()).isEqualByComparingTo("1700");
         var current = queries.effectiveAt("deepseek/model-a", t1.plusSeconds(60)).orElseThrow();
         assertThat(current.platformPrice().rateVersion()).isEqualTo(2);
-        // 平台价 = 原价 ÷ 1000 × 兑换比例 × 系数：1.7 ÷ 1000 × 1000 × 2 = 3.4
-        assertThat(current.platformPrice().inputUncachedCreditsPerKtok()).isEqualByComparingTo("3.4");
+        // 平台价 = 原价 × 兑换比例 × 系数：1.7 × 1000 × 2 = 3400（积分/百万 token）
+        assertThat(current.platformPrice().inputUncachedCreditsPerMtok()).isEqualByComparingTo("3400");
         // 改系数生成新共享版本：原价版本复制到新版本号（原价数值不变），历史 v1 原价版本保留可回放
         assertThat(current.providerPrice().rateVersion()).isEqualTo(2);
         assertThat(current.providerPrice().inputUncachedPrice()).isEqualByComparingTo("1.7");
@@ -113,10 +113,10 @@ class PriceAdminIT extends ItBase {
                 .andExpect(jsonPath("$.rate_version").value(1))
                 .andReturn();
         JsonNode body = JSON.readTree(result.getResponse().getContentAsString());
-        // 3 ÷ 1000 × 7 × 2 = 0.042；6 ÷ 1000 × 7 × 2 = 0.084
-        assertThat(body.path("input_uncached_credits_per_ktok").decimalValue()).isEqualByComparingTo("0.042");
-        assertThat(body.path("output_credits_per_ktok").decimalValue()).isEqualByComparingTo("0.084");
-        assertThat(body.path("cache_write_credits_per_ktok").decimalValue()).isEqualByComparingTo("0");
+        // 3 × 7 × 2 = 42；6 × 7 × 2 = 84（积分/百万 token）
+        assertThat(body.path("input_uncached_credits_per_mtok").decimalValue()).isEqualByComparingTo("42");
+        assertThat(body.path("output_credits_per_mtok").decimalValue()).isEqualByComparingTo("84");
+        assertThat(body.path("cache_write_credits_per_mtok").decimalValue()).isEqualByComparingTo("0");
     }
 
     @Test
@@ -134,16 +134,18 @@ class PriceAdminIT extends ItBase {
         assertThat(model.path("model_id").asString()).isEqualTo("deepseek/model-a");
         assertThat(model.path("provider").asString()).isEqualTo("deepseek");
         assertThat(model.path("rate_version").asInt()).isEqualTo(1);
-        assertThat(model.path("input_uncached_credits_per_ktok").decimalValue()).isEqualByComparingTo("1.7");
-        assertThat(model.path("output_credits_per_ktok").decimalValue()).isEqualByComparingTo("5.1");
-        assertThat(model.path("cache_read_credits_per_ktok").decimalValue()).isEqualByComparingTo("0.17");
-        assertThat(model.path("cache_write_credits_per_ktok").decimalValue()).isEqualByComparingTo("2.0");
+        assertThat(model.path("input_uncached_credits_per_mtok").decimalValue()).isEqualByComparingTo("1700");
+        assertThat(model.path("output_credits_per_mtok").decimalValue()).isEqualByComparingTo("5100");
+        assertThat(model.path("cache_read_credits_per_mtok").decimalValue()).isEqualByComparingTo("170");
+        assertThat(model.path("cache_write_credits_per_mtok").decimalValue()).isEqualByComparingTo("2000");
         assertThat(model.path("min_charge_credits").isMissingNode()).isFalse();
+        // 默认画像 0.6/0.4：0.6×1700 + 0.4×5100 = 3060；3060 ÷ 800 = 3.825
+        assertThat(model.path("reference_multiplier").decimalValue()).isEqualByComparingTo("3.825");
         // 公开面不得暴露原价/系数/兑换比例/参考价
         assertThat(model.has("coefficient")).isFalse();
         assertThat(model.has("exchange_ratio")).isFalse();
         assertThat(model.has("provider_price")).isFalse();
-        assertThat(model.has("reference_price_credits_per_ktok")).isFalse();
+        assertThat(model.has("reference_price_credits_per_mtok")).isFalse();
         assertThat(model.has("time_bands")).isTrue();
         assertThat(model.has("tiers")).isTrue();
     }

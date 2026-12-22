@@ -54,10 +54,10 @@ class GatewayControllerStreamingLifetimeTest {
     private static final long CONTAINER_ASYNC_TIMEOUT_MS = 300;
     private static final String PRICING_SNAPSHOT = """
             {"models":{"m-a":{"rate_version":1,"coefficient":"1","exchange_ratio":"1000",\
-            "input_uncached_credits_per_ktok":"1","output_credits_per_ktok":"1",\
-            "cache_read_credits_per_ktok":"0","cache_write_credits_per_ktok":"0",\
-            "thinking_output_credits_per_ktok":null,"min_charge_credits":"0",\
-            "provider_price":{"id":"pp-1","rate_version":1,"currency":"USD","price_unit":"per 1M tokens",\
+            "input_uncached_credits_per_mtok":"1000","output_credits_per_mtok":"1000",\
+            "cache_read_credits_per_mtok":"0","cache_write_credits_per_mtok":"0",\
+            "thinking_output_credits_per_mtok":null,"min_charge_credits":"0",\
+            "provider_price":{"id":"pp-1","rate_version":1,"currency":"USD","price_unit":"每百万tokens",\
             "input_uncached_state":"priced","input_uncached_price":"1","cache_read_state":"priced",\
             "cache_read_price":"0","cache_write_state":"priced","cache_write_price":"0",\
             "output_state":"priced","output_price":"1","thinking_output_price":null},\

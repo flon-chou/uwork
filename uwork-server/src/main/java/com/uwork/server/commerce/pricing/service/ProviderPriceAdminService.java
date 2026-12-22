@@ -6,6 +6,8 @@ import com.uwork.server.commerce.pricing.model.PriceDimensionState;
 import com.uwork.server.commerce.pricing.model.ProviderPriceTierDO;
 import com.uwork.server.commerce.pricing.model.ProviderPriceTimeBandDO;
 import com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.common.ShortId;
 import java.math.BigDecimal;
 import java.time.LocalTime;
@@ -13,6 +15,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,6 +25,9 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class ProviderPriceAdminService {
+
+    /** 受控原价单位唯一真源（§5.4.1）：平台价推导按每百万 token 口径，其它单位拒绝发布。 */
+    public static final String SUPPORTED_PRICE_UNIT = "每百万tokens";
 
     private final PriceModelRepository repository;
 
@@ -74,8 +80,11 @@ public class ProviderPriceAdminService {
         if (currency == null || !currency.trim().matches("[A-Z]{3}")) {
             throw new IllegalArgumentException("currency 必须是三位大写真实币种代码");
         }
-        if (input.priceUnit() == null || input.priceUnit().isBlank() || input.priceUnit().trim().length() > 32) {
-            throw new IllegalArgumentException("price_unit 必须是非空真实单位（最长 32 字符）");
+        if (!SUPPORTED_PRICE_UNIT.equals(input.priceUnit())) {
+            throw new ApiException(
+                    ApiError.GATEWAY_PARAM_REJECTED,
+                    HttpStatus.BAD_REQUEST,
+                    "price_unit 当前仅支持 " + SUPPORTED_PRICE_UNIT);
         }
         validateDimension("input_uncached", input.inputUncached());
         validateDimension("cache_read", input.cacheRead());

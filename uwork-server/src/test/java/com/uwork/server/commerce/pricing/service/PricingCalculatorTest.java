@@ -14,13 +14,13 @@ import org.junit.jupiter.api.Test;
 /** §5.10 算例 1/2/3 数值回归与 REQ-BILLING-02 最低费累计判据（数值以软件设计 §5.10 为准，不转录公式）。 */
 class PricingCalculatorTest {
 
-    /** 算例 1：模型 A 四维单价（积分/千 token）。 */
+    /** 算例 1：模型 A 四维单价（积分/百万 token）。 */
     private static final DimensionPrices MODEL_A = new DimensionPrices(
-            new BigDecimal("1.7"), new BigDecimal("5.1"), new BigDecimal("0.17"), new BigDecimal("2.0"));
+            new BigDecimal("1700"), new BigDecimal("5100"), new BigDecimal("170"), new BigDecimal("2000"));
 
     /** 算例 2：模型 C 轻量示例价（无缓存计价）。 */
     private static final DimensionPrices MODEL_C = new DimensionPrices(
-            new BigDecimal("0.21"), new BigDecimal("0.84"), BigDecimal.ZERO, BigDecimal.ZERO);
+            new BigDecimal("210"), new BigDecimal("840"), BigDecimal.ZERO, BigDecimal.ZERO);
 
     @Test
     void 算例1_缓存命中与思考计入输出的厂商归一() {
@@ -46,8 +46,9 @@ class PricingCalculatorTest {
 
     @Test
     void 缓存读超过输入时计费输入下限为零不产生负输入费() {
-        DimensionPrices one = new DimensionPrices(BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE);
-        // OpenAI 形态 input=100 < cacheRead=200：计费输入 max(0,100-200)=0，仅缓存读 200×1/1000=0.2
+        BigDecimal thousand = BigDecimal.valueOf(1000);
+        DimensionPrices one = new DimensionPrices(thousand, thousand, thousand, thousand);
+        // OpenAI 形态 input=100 < cacheRead=200：计费输入 max(0,100-200)=0，仅缓存读 200×1000/1000000=0.2
         BigDecimal raw = PricingCalculator.rawCredits(new TokenUsage(100L, 0L, 200L, 0L), one, List.of(), true);
         assertThat(raw).isEqualByComparingTo("0.2");
         assertThat(PricingCalculator.requestInputLength(new TokenUsage(100L, 0L, 200L, 0L), true))

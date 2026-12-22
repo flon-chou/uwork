@@ -1,5 +1,6 @@
 package com.uwork.server.commerce.pricing.controller;
 
+import com.uwork.server.commerce.pricing.dto.DimensionPrices;
 import com.uwork.server.commerce.pricing.dto.PricingView;
 import com.uwork.server.commerce.pricing.dto.PricingView.ModelPriceEntry;
 import com.uwork.server.commerce.pricing.dto.PricingView.PriceSnapshot;
@@ -10,9 +11,11 @@ import com.uwork.server.commerce.pricing.model.ModelPriceVersionDO;
 import com.uwork.server.commerce.pricing.model.ProviderPriceTierDO;
 import com.uwork.server.commerce.pricing.model.ProviderPriceTimeBandDO;
 import com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO;
+import com.uwork.server.commerce.pricing.model.UsageProfile;
 import com.uwork.server.commerce.pricing.service.PriceModelCalculator;
 import com.uwork.server.commerce.pricing.service.PriceModelQueryService;
 import com.uwork.server.commerce.pricing.service.PricingAnnounceConfig;
+import com.uwork.server.commerce.pricing.service.ReferenceMultiplierCalculator;
 import com.uwork.server.common.ClockHolder;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -56,6 +59,8 @@ public class PricingController {
 
     private PricingView buildView() {
         Instant now = clock.now();
+        // 画像缺失（数据异常）时公共接口保持 200，所有模型 reference_multiplier 为 null
+        UsageProfile profile = prices.latestUsageProfile().orElse(null);
         List<ModelPriceEntry> entries = new ArrayList<>();
         Map<String, ModelPriceVersionDO> effectiveByModel = new LinkedHashMap<>();
         int maxVersion = 0;
@@ -67,7 +72,7 @@ public class PricingController {
             }
             effectiveByModel.put(row.modelId(), row);
             maxVersion = Math.max(maxVersion, row.rateVersion());
-            entries.add(toModelEntry(row, effective));
+            entries.add(toModelEntry(row, effective, profile));
         }
         // upcoming（Q-8 裁定）：提前窗口内未来生效版本＋新旧平台价对照；无未来版本时该字段不出现
         Instant until = now.plus(java.time.Duration.ofDays(announceConfig.announceLeadDays()));
@@ -89,7 +94,9 @@ public class PricingController {
     }
 
     private static ModelPriceEntry toModelEntry(
-            ModelPriceVersionDO row, PriceModelQueryService.EffectivePrice effective) {
+            ModelPriceVersionDO row,
+            PriceModelQueryService.EffectivePrice effective,
+            UsageProfile profile) {
         ProviderPriceVersionDO provider = effective.providerPrice();
         BigDecimal ratio = row.exchangeRatio();
         BigDecimal coefficient = row.coefficient();
@@ -101,7 +108,7 @@ public class PricingController {
                     PriceModelCalculator.platformFromResolved(tier.cacheReadPrice(), ratio, coefficient),
                     PriceModelCalculator.platformFromResolved(tier.cacheWritePrice(), ratio, coefficient),
                     PriceModelCalculator.platformFromResolved(tier.outputPrice(), ratio, coefficient),
-                    row.thinkingOutputCreditsPerKtok()));
+                    row.thinkingOutputCreditsPerMtok()));
         }
         List<TimeBandEntry> bands = new ArrayList<>();
         for (ProviderPriceTimeBandDO band : effective.timeBands()) {
@@ -114,7 +121,7 @@ public class PricingController {
                     PriceModelCalculator.platformFromResolved(band.cacheReadPrice(), ratio, coefficient),
                     PriceModelCalculator.platformFromResolved(band.cacheWritePrice(), ratio, coefficient),
                     PriceModelCalculator.platformFromResolved(band.outputPrice(), ratio, coefficient),
-                    row.thinkingOutputCreditsPerKtok()));
+                    row.thinkingOutputCreditsPerMtok()));
         }
         return new ModelPriceEntry(
                 row.modelId(),
@@ -122,14 +129,29 @@ public class PricingController {
                 row.rateVersion(),
                 row.effectiveFrom(),
                 row.effectiveTo(),
-                row.inputUncachedCreditsPerKtok(),
-                row.cacheReadCreditsPerKtok(),
-                row.cacheWriteCreditsPerKtok(),
-                row.outputCreditsPerKtok(),
-                row.thinkingOutputCreditsPerKtok(),
+                row.inputUncachedCreditsPerMtok(),
+                row.cacheReadCreditsPerMtok(),
+                row.cacheWriteCreditsPerMtok(),
+                row.outputCreditsPerMtok(),
+                row.thinkingOutputCreditsPerMtok(),
                 row.minChargeCredits(),
+                referenceMultiplier(row, profile),
                 tiers,
                 bands);
+    }
+
+    /** 四维基础平台价任一为 null 时不构造 DimensionPrices（其紧凑构造器会把 null 归零成假倍率）。 */
+    private static BigDecimal referenceMultiplier(
+            ModelPriceVersionDO row, UsageProfile profile) {
+        BigDecimal input = row.inputUncachedCreditsPerMtok();
+        BigDecimal output = row.outputCreditsPerMtok();
+        BigDecimal cacheRead = row.cacheReadCreditsPerMtok();
+        BigDecimal cacheWrite = row.cacheWriteCreditsPerMtok();
+        DimensionPrices basePrices = input == null || output == null
+                || cacheRead == null || cacheWrite == null
+                ? null
+                : new DimensionPrices(input, output, cacheRead, cacheWrite);
+        return ReferenceMultiplierCalculator.multiplier(basePrices, profile);
     }
 
     private static String providerOf(String modelId) {
@@ -142,11 +164,11 @@ public class PricingController {
             return null;
         }
         return new PriceSnapshot(
-                row.inputUncachedCreditsPerKtok(),
-                row.cacheReadCreditsPerKtok(),
-                row.cacheWriteCreditsPerKtok(),
-                row.outputCreditsPerKtok(),
-                row.thinkingOutputCreditsPerKtok(),
+                row.inputUncachedCreditsPerMtok(),
+                row.cacheReadCreditsPerMtok(),
+                row.cacheWriteCreditsPerMtok(),
+                row.outputCreditsPerMtok(),
+                row.thinkingOutputCreditsPerMtok(),
                 row.minChargeCredits());
     }
 }

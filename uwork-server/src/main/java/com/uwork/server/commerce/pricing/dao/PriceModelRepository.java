@@ -29,8 +29,8 @@ public class PriceModelRepository {
             + " input_uncached_state, input_uncached_price, cache_read_state, cache_read_price,"
             + " cache_write_state, cache_write_price, output_state, output_price, thinking_output_price";
     private static final String MODEL_COLUMNS = "id, model_id, rate_version, coefficient, exchange_ratio,"
-            + " input_uncached_credits_per_ktok, cache_read_credits_per_ktok, cache_write_credits_per_ktok,"
-            + " output_credits_per_ktok, thinking_output_credits_per_ktok, min_charge_credits,"
+            + " input_uncached_credits_per_mtok, cache_read_credits_per_mtok, cache_write_credits_per_mtok,"
+            + " output_credits_per_mtok, thinking_output_credits_per_mtok, min_charge_credits,"
             + " effective_from, effective_to";
 
     private final JdbcTemplate jdbc;
@@ -128,9 +128,9 @@ public class PriceModelRepository {
         jdbc.update("INSERT INTO business_model_price_version (" + MODEL_COLUMNS
                         + ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 row.id(), row.modelId(), row.rateVersion(), row.coefficient(), row.exchangeRatio(),
-                row.inputUncachedCreditsPerKtok(), row.cacheReadCreditsPerKtok(),
-                row.cacheWriteCreditsPerKtok(), row.outputCreditsPerKtok(),
-                row.thinkingOutputCreditsPerKtok(), row.minChargeCredits(),
+                row.inputUncachedCreditsPerMtok(), row.cacheReadCreditsPerMtok(),
+                row.cacheWriteCreditsPerMtok(), row.outputCreditsPerMtok(),
+                row.thinkingOutputCreditsPerMtok(), row.minChargeCredits(),
                 Timestamp.from(row.effectiveFrom()),
                 row.effectiveTo() == null ? null : Timestamp.from(row.effectiveTo()));
     }

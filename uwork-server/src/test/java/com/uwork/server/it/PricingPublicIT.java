@@ -66,11 +66,14 @@ class PricingPublicIT extends ItBase {
                 .andExpect(jsonPath("$.models").isArray())
                 .andExpect(jsonPath("$.models[?(@.model_id=='model-a')].time_bands").isArray())
                 .andExpect(jsonPath("$.models[?(@.model_id=='model-a')].time_bands[0]"
-                        + ".input_uncached_credits_per_ktok").value(0.85))
+                        + ".input_uncached_credits_per_mtok").value(850.0))
                 .andExpect(jsonPath("$.models[?(@.model_id=='model-a')].time_bands[0]"
-                        + ".output_credits_per_ktok").value(2.55))
+                        + ".output_credits_per_mtok").value(2550.0))
                 .andExpect(jsonPath("$.models[?(@.model_id=='model-a')]"
-                        + ".reference_price_credits_per_ktok").doesNotExist())
+                        + ".reference_price_credits_per_mtok").doesNotExist())
+                // 默认画像 0.6/0.4：0.6×1700 + 0.4×5100 = 3060；3060 ÷ 800 = 3.825
+                .andExpect(jsonPath("$.models[?(@.model_id=='model-a')]"
+                        + ".reference_multiplier").value(3.825))
                 .andExpect(jsonPath("$.models[?(@.model_id=='model-a')].coefficient").doesNotExist());
     }
 
@@ -82,8 +85,8 @@ class PricingPublicIT extends ItBase {
         Instant night = LocalDate.of(2026, 11, 19).atTime(18, 0).toInstant(ZoneOffset.UTC);
         Instant day = LocalDate.of(2026, 11, 20).atTime(4, 0).toInstant(ZoneOffset.UTC);
 
-        assertThat(platformInputAt("model-a", night)).isEqualByComparingTo("0.85");
-        assertThat(platformInputAt("model-a", day)).isEqualByComparingTo("1.7");
+        assertThat(platformInputAt("model-a", night)).isEqualByComparingTo("850");
+        assertThat(platformInputAt("model-a", day)).isEqualByComparingTo("1700");
     }
 
     @Test
@@ -101,8 +104,8 @@ class PricingPublicIT extends ItBase {
                 .andExpect(jsonPath("$.upcoming").isArray())
                 .andExpect(jsonPath("$.upcoming[0].model_id").value("model-a"))
                 .andExpect(jsonPath("$.upcoming[0].rate_version").value(2))
-                .andExpect(jsonPath("$.upcoming[0].old_price.input_uncached_credits_per_ktok").value(1.7))
-                .andExpect(jsonPath("$.upcoming[0].new_price.input_uncached_credits_per_ktok").value(2.0))
+                .andExpect(jsonPath("$.upcoming[0].old_price.input_uncached_credits_per_mtok").value(1700.0))
+                .andExpect(jsonPath("$.upcoming[0].new_price.input_uncached_credits_per_mtok").value(2000.0))
                 .andExpect(jsonPath("$.upcoming[0].new_price.coefficient").doesNotExist());
         // 超出提前窗口（30 天后）不出现
         jdbc.update("DELETE FROM business_model_price_version WHERE model_id = 'model-a' AND rate_version = 2");

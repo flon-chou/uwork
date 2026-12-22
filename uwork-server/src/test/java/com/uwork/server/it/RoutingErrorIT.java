@@ -108,7 +108,7 @@ class RoutingErrorIT extends ItBase {
 
     @Test
     void appThrownResponseStatusExceptionKeeps409AndSurfacesReason() throws Exception {
-        // 价格公告配置的版本冲突是仓内唯一一处应用自抛的 ResponseStatusException：改由官方基类接管后
+        // 应用自抛的 ResponseStatusException 版本冲突场景（如价格公告配置）：改由官方基类接管后
         // 状态码不变，冲突原因进 detail（此前落 Spring Boot 默认错误体，原因不外显）。
         HttpResponse<String> saved = http("PUT", "/api/v1/admin/pricing-config", "application/json",
                 "{\"announce_lead_days\":14}");

@@ -20,10 +20,10 @@ public record ModelView(
             int rate_version,
             Instant effective_from,
             Instant effective_to,
-            BigDecimal input_uncached_credits_per_ktok,
-            BigDecimal cache_read_credits_per_ktok,
-            BigDecimal cache_write_credits_per_ktok,
-            BigDecimal output_credits_per_ktok,
-            BigDecimal thinking_output_credits_per_ktok,
+            BigDecimal input_uncached_credits_per_mtok,
+            BigDecimal cache_read_credits_per_mtok,
+            BigDecimal cache_write_credits_per_mtok,
+            BigDecimal output_credits_per_mtok,
+            BigDecimal thinking_output_credits_per_mtok,
             BigDecimal min_charge_credits) {}
 }

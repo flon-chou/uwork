@@ -5,6 +5,7 @@ import com.uwork.server.commerce.pricing.dto.ProviderPriceInput.DimensionInput;
 import com.uwork.server.commerce.pricing.dto.ProviderPriceInput.TierInput;
 import com.uwork.server.commerce.pricing.dto.ProviderPriceInput.TimeBandInput;
 import com.uwork.server.commerce.pricing.model.PriceDimensionState;
+import com.uwork.server.commerce.pricing.service.ProviderPriceAdminService;
 import java.math.BigDecimal;
 import java.time.LocalTime;
 import java.util.ArrayList;
@@ -26,7 +27,7 @@ import tools.jackson.databind.JsonNode;
 public final class UpstreamPriceMapper {
 
     public static final String CURRENCY = "CNY";
-    public static final String PRICE_UNIT = "每百万tokens";
+    public static final String PRICE_UNIT = ProviderPriceAdminService.SUPPORTED_PRICE_UNIT;
     private static final Pattern UPPER_BOUND = Pattern.compile("<=([0-9]+)([km])$");
     private static final List<Integer> PEAK_WEEKDAYS = List.of(1, 2, 3, 4, 5);
     private static final LocalTime MORNING_START = LocalTime.of(9, 0);

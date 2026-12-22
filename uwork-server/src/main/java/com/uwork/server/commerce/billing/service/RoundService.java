@@ -389,22 +389,22 @@ public class RoundService {
             String modelId, PriceModelQueryService.EffectivePrice effective) {
         ModelPriceVersionDO platform = effective.platformPrice();
         if (!PriceModelCalculator.isComplete(effective.providerPrice())
-                || platform.inputUncachedCreditsPerKtok() == null
-                || platform.cacheReadCreditsPerKtok() == null
-                || platform.cacheWriteCreditsPerKtok() == null
-                || platform.outputCreditsPerKtok() == null) {
+                || platform.inputUncachedCreditsPerMtok() == null
+                || platform.cacheReadCreditsPerMtok() == null
+                || platform.cacheWriteCreditsPerMtok() == null
+                || platform.outputCreditsPerMtok() == null) {
             return null;
         }
         DimensionPrices prices = new DimensionPrices(
-                platform.inputUncachedCreditsPerKtok(), platform.outputCreditsPerKtok(),
-                platform.cacheReadCreditsPerKtok(), platform.cacheWriteCreditsPerKtok());
+                platform.inputUncachedCreditsPerMtok(), platform.outputCreditsPerMtok(),
+                platform.cacheReadCreditsPerMtok(), platform.cacheWriteCreditsPerMtok());
         return new PricingSnapshot.ModelPriceSet(
                 modelId,
                 platform.rateVersion(),
                 platform.coefficient(),
                 platform.exchangeRatio(),
                 prices,
-                platform.thinkingOutputCreditsPerKtok(),
+                platform.thinkingOutputCreditsPerMtok(),
                 platform.minChargeCredits(),
                 effective.providerPrice(),
                 effective.tiers(),

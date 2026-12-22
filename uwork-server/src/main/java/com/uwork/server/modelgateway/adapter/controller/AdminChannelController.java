@@ -152,11 +152,11 @@ public class AdminChannelController {
         response.put("rate_version", row.rateVersion());
         response.put("coefficient", row.coefficient());
         response.put("exchange_ratio", row.exchangeRatio());
-        response.put("input_uncached_credits_per_ktok", row.inputUncachedCreditsPerKtok());
-        response.put("cache_read_credits_per_ktok", row.cacheReadCreditsPerKtok());
-        response.put("cache_write_credits_per_ktok", row.cacheWriteCreditsPerKtok());
-        response.put("output_credits_per_ktok", row.outputCreditsPerKtok());
-        response.put("thinking_output_credits_per_ktok", row.thinkingOutputCreditsPerKtok());
+        response.put("input_uncached_credits_per_mtok", row.inputUncachedCreditsPerMtok());
+        response.put("cache_read_credits_per_mtok", row.cacheReadCreditsPerMtok());
+        response.put("cache_write_credits_per_mtok", row.cacheWriteCreditsPerMtok());
+        response.put("output_credits_per_mtok", row.outputCreditsPerMtok());
+        response.put("thinking_output_credits_per_mtok", row.thinkingOutputCreditsPerMtok());
         response.put("min_charge_credits", row.minChargeCredits());
         response.put("effective_from", row.effectiveFrom());
         response.put("effective_to", row.effectiveTo());

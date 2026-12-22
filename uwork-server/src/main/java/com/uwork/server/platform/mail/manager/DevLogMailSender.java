@@ -10,7 +10,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 /**
- * 开发/集成测试邮件实现（P-5：验证码写日志与内存信箱供测试取码；
+ * 开发/集成测试邮件实现（P-5：验证码只入内存信箱供测试取码，日志只记事件短语、零正文；
  * 生产投递由 MailConfigService 读 system_email_config 配置行执行，本类仅作 dev 兜底）。
  */
 @Component
@@ -23,11 +23,8 @@ public class DevLogMailSender implements MailSender {
 
     @Override
     public void send(MailMessage message) {
-        // dev 日志脱敏（P-3 明文不落日志闭环；整改 F-14）：正文 URL query 值（token 等）打码；
-        // 内存信箱保留原文供测试取证，不改真实投递通道
-        String masked = message.body() == null ? null
-                : message.body().replaceAll("(?i)(token|code|secret|password)=[^&\\s]+", "$1=***");
-        log.info("[dev-mail] to={} subject={} body={}", message.to(), message.subject(), masked);
+        // 内存信箱保留原文供测试取证；日志零正文（不收件人/主题/正文）
+        log.info("dev-mail.sent");
         synchronized (inbox) {
             inbox.addLast(message);
         }

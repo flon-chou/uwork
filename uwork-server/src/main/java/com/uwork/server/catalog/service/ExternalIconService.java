@@ -67,9 +67,9 @@ public class ExternalIconService {
             capabilities.upsertExternalIcon(sourceType, externalId, iconKey);
             return iconKey;
         } catch (RuntimeException e) {
-            // D-1：同步取图失败必须可观测（含来源/条目/原因），调用方仍按图标可选降级
+            // D-1：同步取图失败必须可观测（含来源/条目/异常类名），调用方仍按图标可选降级
             LOG.warn("同步图标登记失败：source={}, externalId={}, 原因={}",
-                    sourceType, externalId, e.getMessage());
+                    sourceType, externalId, e.getClass().getSimpleName());
             throw e;
         }
     }
@@ -89,7 +89,7 @@ public class ExternalIconService {
             normalized = icons.normalizeSynced(bytes);
         } catch (RuntimeException e) {
             LOG.warn("刷新图标规范化失败：source={}, externalId={}, 原因={}",
-                    sourceType, externalId, e.getMessage());
+                    sourceType, externalId, e.getClass().getSimpleName());
             throw e;
         }
         String sha256 = DigestUtil.sha256Hex(normalized);

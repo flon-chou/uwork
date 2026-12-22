@@ -5,8 +5,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -34,8 +36,11 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -46,6 +51,7 @@ import tools.jackson.databind.ObjectMapper;
  * confirm 建草稿并消费暂存、缺暂存拒、同版本拒/草稿行内替换、分类非法拒。仓储与上传链路经 Mock 注入，
  * 暂存与扫描走真实磁盘/真实扫描器。
  */
+@ExtendWith(OutputCaptureExtension.class)
 class PluginUploadServiceTest {
 
     private static final String CAPABILITY_ID = "pluginabc234";
@@ -360,6 +366,31 @@ class PluginUploadServiceTest {
                         assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_CATEGORY_INVALID));
         verify(capabilities, never()).insertCapability(any());
         verify(admin, never()).uploadBytes(any(), any(), any());
+    }
+
+    @Test
+    void confirmStagingCleanupFailureLogsErrorClassWithoutRawMessage(CapturedOutput output)
+            throws Exception {
+        ArtifactStorage failingDelete = spy(store);
+        doThrow(new RuntimeException("staging-marker-secret")).when(failingDelete).delete(anyString());
+        PluginUploadService failingService = new PluginUploadService(
+                capabilities, admin, categoryService, scanner, failingDelete, tx, audit,
+                ClockHolder.system(), mapper);
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.empty());
+        Map<String, Object> staged = failingService.upload(
+                new MockMultipartFile("file", "plugin.zip", "application/zip", validPluginZip("1.0.0")));
+        String stagingKey = (String) staged.get("staging_key");
+        when(capabilities.findVersion(eq(CAPABILITY_ID), anyString())).thenReturn(Optional.empty());
+        when(admin.uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), any()))
+                .thenReturn(versionRow("1.0.0", "draft"));
+
+        failingService.confirm(
+                new PluginUploadService.ConfirmInput(stagingKey, "uwork", null, null, null, null));
+
+        assertThat(output.getOut())
+                .contains("插件暂存消费失败")
+                .contains("RuntimeException")
+                .doesNotContain("staging-marker-secret");
     }
 
     // ---- 夹具 ----

@@ -275,7 +275,8 @@ public class PluginUploadService {
         try {
             storage.delete(stagingKey);
         } catch (RuntimeException e) {
-            log.warn("插件暂存消费失败（仅多留暂存文件）：stagingKey={}, 原因={}", stagingKey, e.getMessage());
+            log.warn("插件暂存消费失败（仅多留暂存文件）：stagingKey={}, 原因={}",
+                    stagingKey, e.getClass().getSimpleName());
         }
         return committed;
     }

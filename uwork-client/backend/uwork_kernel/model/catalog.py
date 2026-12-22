@@ -37,10 +37,8 @@ OFFICIAL_MODEL_CLASSES = (
 
 THINKING_OUTPUT_TYPE = "application/x-thinking"
 
-# 不可用三原因（§9.7）：下线来自官方卡；商业两原因在云端 DTO 现状下合并展示
-REASON_SUNSET = "模型下线"
+# 不可用原因（§9.7）：商业两原因（套餐不含/组织未授权）在云端 DTO 现状下合并展示
 REASON_COMMERCIAL = "套餐不含或组织未授权"
-REASON_NOT_DEPLOYED = "未配置模型渠道"
 
 
 @dataclass(frozen=True)

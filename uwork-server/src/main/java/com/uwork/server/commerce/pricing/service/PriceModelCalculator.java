@@ -132,7 +132,8 @@ public final class PriceModelCalculator {
     /**
      * 忙闲时段命中：调用发生时刻统一换算为北京时间（UTC+8）后按星期与时段匹配
      * （支持跨零点：band_start > band_end 时覆盖 [start,24:00)∪[00:00,end)）；
-     * 无可匹配日期约定不按全天处理（起止相同在录入校验拒绝）；无命中返回 null（回落标准价）。
+     * 无可匹配日期约定不按全天处理（起止相同在录入校验拒绝；匹配面对存量异常行防御性拒绝）；
+     * 无命中返回 null（回落标准价）。
      */
     public static ProviderPriceTimeBandDO matchTimeBand(List<ProviderPriceTimeBandDO> bands, Instant occurredAt) {
         if (bands == null || bands.isEmpty()) return null;
@@ -142,6 +143,7 @@ public final class PriceModelCalculator {
         int isoWeekday = beijing.getDayOfWeek().getValue();
         for (ProviderPriceTimeBandDO band : bands) {
             if (band.bandStart().equals(band.bandEnd())) {
+                // 录入校验已拒绝起止相同，新库不产生该数据；存量异常行防御性拒绝，不静默回退标准价
                 throw new IllegalArgumentException("忙闲时段起止不能相同（不按全天处理）");
             }
             if (!band.weekdays().isEmpty() && !band.weekdays().contains(isoWeekday)) continue;

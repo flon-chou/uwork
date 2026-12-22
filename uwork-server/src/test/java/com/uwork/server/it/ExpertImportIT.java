@@ -197,9 +197,13 @@ class ExpertImportIT extends ItBase {
                 capabilityId, id);
         java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
         try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(out)) {
-            zip.putNextEntry(new java.util.zip.ZipEntry("manifest.json"));
-            zip.write(("{\"kind\":\"skill\",\"name\":\"" + capabilityId + "\",\"version\":\"1.2.0\"}")
+            zip.putNextEntry(new java.util.zip.ZipEntry("capability.json"));
+            zip.write(("{\"capability_id\":\"skaaaaaaaaaa\",\"kind\":\"skill\",\"version\":\"1.2.0\","
+                    + "\"display_name\":\"demo-skill\"}")
                     .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            zip.closeEntry();
+            zip.putNextEntry(new java.util.zip.ZipEntry("SKILL.md"));
+            zip.write("# demo".getBytes(java.nio.charset.StandardCharsets.UTF_8));
             zip.closeEntry();
         }
         mvc.perform(multipart("/api/v1/admin/capabilities/" + capabilityId + "/versions")

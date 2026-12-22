@@ -117,6 +117,8 @@ export interface CustomModelRow {
   upstream_model: string;
   context_size: number;
   supports_thinking: boolean;
+  purpose: "chat" | "embedding";
+  dimensions: number | null;
   enabled: boolean;
   credential_id: string;
   credential_type: string;
@@ -140,6 +142,25 @@ export interface CustomModelCreateInput {
   context_size: number;
   supports_thinking: boolean;
   api_key: string;
+  purpose: "chat" | "embedding";
+  dimensions: number | null;
+}
+
+/** 账号级模型默认配置条目（内核 GET /v1/model-defaults；source=custom 的向量模型展示为「本地档」）。 */
+export interface ModelDefaultEntry {
+  model_id: string | null;
+  label: string | null;
+  source: "platform" | "custom" | null;
+  available: boolean;
+  reason: string | null;
+  dimensions?: number | null;
+}
+
+export interface ModelDefaultsResult {
+  version: number;
+  memory_model: ModelDefaultEntry;
+  embedding_model: ModelDefaultEntry;
+  updated_at: string | null;
 }
 
 // —— 附件域（聊天窗口重设计 Task 9；§13/§4：消费方自持类型，ADR-022）——
@@ -494,11 +515,16 @@ interface UworkBridge {
     onChanged: (listener: (payload: { attachments?: AttachmentView[] }) => void) => () => void;
   };
 
+  // 账号级模型默认配置只读通道（内核 GET /v1/model-defaults；可选形与 kb 追加段同制）
+  modelDefaults?: {
+    get: () => Promise<AuthCallResult>;
+  };
+
   // 阶段 5 T-c07＋M-4 收口：本地知识库域（内核 /v1/kb 面，§8.13；b64 载体过 IPC；
   // 成员保持可选形——消费方保留缺桥显式提示分支）
   kb?: {
     list: () => Promise<AuthCallResult>;
-    create: (payload: {name: string; embedding_model: string; dimensions: number}) => Promise<AuthCallResult>;
+    create: (payload: {name: string; description?: string}) => Promise<AuthCallResult>;
     docs: (kbId: string) => Promise<AuthCallResult>;
     disclosure: (kbId: string, files: {filename: string}[]) => Promise<AuthCallResult>;
     importDocs: (kbId: string, files: {filename: string; content: string}[], confirmed: boolean) => Promise<AuthCallResult>;
@@ -550,6 +576,8 @@ export interface KbCard {
   name: string;
   embedding_model: string;
   dimensions: number;
+  /** 建库锁定的嵌入模型来源（内核 list_kbs 透出）：platform＝平台模型、local＝本地档。 */
+  embedding_source?: "platform" | "local";
   collection: string;
   doc_count: number;
   index_status: "ready" | "indexing" | "error";
@@ -612,6 +640,11 @@ export interface ModelRow {
   credential_id?: string;
   credential_type?: string;
   upstream_model?: string;
+  /** 平台行由云端下发的模型能力标签（null/缺省＝上游未提供）；自定义行按用途映射。 */
+  capabilities?: string[] | null;
+  /** 自定义行用途（chat／embedding）；平台行缺省。 */
+  purpose?: "chat" | "embedding";
+  dimensions?: number | null;
 }
 
 export interface ModelPrice {

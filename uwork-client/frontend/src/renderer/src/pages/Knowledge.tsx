@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Collapse, Drawer, Form, Input, Modal, Space, Tag, Typography, message } from "antd";
+import { Alert, Button, Drawer, Form, Input, Modal, Space, Tag, Typography, message } from "antd";
 import { useRef, useState } from "react";
 import type { KbCard, KbDisclosure, KbImportResult } from "../api";
 import { useKbDocs, useKnowledgeBases } from "../queries/kb";
@@ -6,10 +6,16 @@ import { QueryState } from "../components/QueryState";
 import { DataList } from "../components/ui/DataList";
 import { DataRow } from "../components/ui/DataRow";
 import { DangerButton } from "../components/ui/DangerButton";
+import { ModelDefaultsReadOnly } from "../components/models/ModelDefaultsReadOnly";
+import { describeError } from "../copy/errors";
+import { useModelDefaults } from "../queries/settings";
 import { kbStatusLabel } from "../copy/labels";
 
 export default function Knowledge() {
   const list = useKnowledgeBases();
+  const modelDefaults = useModelDefaults();
+  const embeddingModel = modelDefaults.data?.embedding_model;
+  const embeddingUnavailable = embeddingModel !== undefined && !embeddingModel.available;
   const [creating, setCreating] = useState(false);
   const [selected, setSelected] = useState<KbCard | null>(null);
   const [disclosure, setDisclosure] = useState<KbDisclosure | null>(null);
@@ -21,9 +27,20 @@ export default function Knowledge() {
   const refresh = async () => { await list.refetch(); if (selected !== null) await docs.refetch(); };
   const createKb = async () => {
     const values = await form.validateFields();
-    const result = await window.uwork.kb?.create({ name: values.name, embedding_model: "text-embedding-3-small", dimensions: 1536 });
-    if (result?.status === 200) { message.success("知识库已创建，嵌入模型已锁定"); setCreating(false); form.resetFields(); await refresh(); }
-    else message.error("创建失败，请稍后重试");
+    const result = await window.uwork.kb?.create({ name: values.name });
+    if (result === undefined) {
+      message.error("知识库通道不可用");
+      return;
+    }
+    if (result.status === 200) {
+      message.success("知识库已创建，嵌入模型已锁定");
+      setCreating(false);
+      form.resetFields();
+      await refresh();
+    } else {
+      const error = describeError(result);
+      message.error(error.technicalDetail ?? error.message);
+    }
   };
   const onFiles = async (files: FileList | null) => {
     if (files === null || files.length === 0 || selected === null) return;
@@ -66,43 +83,48 @@ export default function Knowledge() {
   };
   return (
     <div className="uw-page"><div className="uw-page-inner">
-      <div className="uw-page-head"><div><h1 className="uw-page-title">知识库</h1><p className="uw-page-sub">本地库与云嵌入检索</p></div><Button type="primary" size="large" onClick={() => setCreating(true)}>新建知识库</Button></div>
+      <div className="uw-page-head">
+        <div><h1 className="uw-page-title">知识库</h1><p className="uw-page-sub">本地库与云嵌入检索</p></div>
+        <Button
+          type="primary"
+          size="large"
+          disabled={embeddingUnavailable}
+          title={embeddingUnavailable ? "账号级向量模型未就绪，暂不能新建知识库" : undefined}
+          onClick={() => setCreating(true)}
+        >
+          新建知识库
+        </Button>
+      </div>
       <Space orientation="vertical" className="uw-stack">
-        <Alert
-          type="warning"
-          title="当前嵌入服务尚不可用"
-          description="文档导入与检索依赖的云嵌入服务尚未接入；恢复前导入入口保留但不可用。"
-          action={
-            <Button size="small" onClick={() => void list.refetch()}>重试</Button>
-          }
-        />
-        <Collapse
-          size="small"
-          items={[{
-            key: "troubleshoot",
-            label: "排障说明",
-            children: (
-              <ul className="uw-kb-troubleshoot">
-                <li>确认客户端已登录且网络可达（嵌入服务经云端通道调用）。</li>
-                <li>管理员检查：云嵌入服务的密钥与配额是否配置、服务端调用通道是否放行。</li>
-                <li>恢复前已导入文档保持本地状态，不丢数据；恢复后可直接重建索引。</li>
-              </ul>
-            ),
-          }]}
-        />
+        <ModelDefaultsReadOnly entries={["embedding"]} />
+        <QueryState query={list} empty={(result) => (result?.kbs ?? []).length === 0}>{() => <DataList items={list.data?.kbs ?? []} rowKey="kb_id" render={(card) => (
+          <DataRow key={card.kb_id} title={<Space size={4}><span>{card.name}</span><Tag>{card.embedding_model}</Tag>{card.embedding_source !== undefined && <Tag>{card.embedding_source === "local" ? "本地档" : "平台模型"}</Tag>}<Tag>{card.doc_count} 个文档</Tag><Tag>{kbStatusLabel(card.index_status)}</Tag></Space>}
+            description={`嵌入维度 ${card.dimensions} · 嵌入模型建库后不可改`}
+            actions={<Space size={4}><Button size="small" onClick={() => setSelected(card)}>查看文档</Button><Button size="small" onClick={() => setRebuildTarget(card)}>重建索引</Button><DangerButton size="small" confirmTitle={`删除知识库「${card.name}」？`}
+              confirmDescription="将级联清理向量、文档记录与源文件（不可恢复）。"
+              okText="确认删除" onConfirm={() => removeKb(card)}>删除</DangerButton></Space>} />
+        )} />}</QueryState>
       </Space>
-      <QueryState query={list} empty={(result) => (result?.kbs ?? []).length === 0}>{() => <DataList items={list.data?.kbs ?? []} rowKey="kb_id" render={(card) => (
-        <DataRow key={card.kb_id} title={<Space size={4}><span>{card.name}</span><Tag>{card.embedding_model}</Tag><Tag>{card.doc_count} 个文档</Tag><Tag>{kbStatusLabel(card.index_status)}</Tag></Space>}
-          description={`嵌入维度 ${card.dimensions} · 嵌入模型建库后不可改`}
-          actions={<Space size={4}><Button size="small" onClick={() => setSelected(card)}>查看文档</Button><Button size="small" onClick={() => setRebuildTarget(card)}>重建索引</Button><DangerButton size="small" confirmTitle={`删除知识库「${card.name}」？`}
-            confirmDescription="将级联清理向量、文档记录与源文件（不可恢复）。"
-            okText="确认删除" onConfirm={() => removeKb(card)}>删除</DangerButton></Space>} />
-      )} />}</QueryState>
-      <Modal title="新建知识库" open={creating} onOk={() => void createKb()} onCancel={() => setCreating(false)} okText="创建" cancelText="取消">
-        <Form form={form} layout="vertical"><Form.Item name="name" label="库名" rules={[{ required: true, message: "库名不能为空" }]}><Input placeholder="例如：政务档案库" /></Form.Item>
-          <Typography.Text>嵌入模型（云嵌入服务）：text-embedding-3-small（1536 维）</Typography.Text>
-          <Alert type="warning" title="当前嵌入服务暂不可用" description="嵌入模型建库后不可更改；维度建库即定，切换模型须新建库并全量重嵌入。" />
-        </Form>
+      <Modal
+        title="新建知识库"
+        open={creating}
+        onOk={() => void createKb()}
+        onCancel={() => setCreating(false)}
+        okText="创建"
+        cancelText="取消"
+        okButtonProps={{ disabled: embeddingUnavailable }}
+      >
+        <Space orientation="vertical" className="uw-stack">
+          <Form form={form} layout="vertical">
+            <Form.Item name="name" label="库名" rules={[{ required: true, message: "库名不能为空" }]}>
+              <Input placeholder="例如：政务档案库" />
+            </Form.Item>
+          </Form>
+          <ModelDefaultsReadOnly entries={["embedding"]} title="建库使用的向量模型" />
+          <Typography.Text type="secondary">
+            建库后嵌入模型不可改，换模型须新建库（维度建库即定，切换需全量重嵌入）。
+          </Typography.Text>
+        </Space>
       </Modal>
       <Drawer title={`文档 · ${selected?.name ?? ""}`} open={selected !== null} onClose={() => setSelected(null)} size={720}>
         <Space orientation="vertical" className="uw-stack">

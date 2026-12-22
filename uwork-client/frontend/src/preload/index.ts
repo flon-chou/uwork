@@ -28,6 +28,8 @@ interface CustomModelCreateInput {
   context_size: number;
   supports_thinking: boolean;
   api_key: string;
+  purpose: "chat" | "embedding";
+  dimensions: number | null;
 }
 
 let earlyTokens: string[] = [];
@@ -423,10 +425,14 @@ const api = {
       return () => ipcRenderer.removeListener("attachments:changed", handler);
     },
   },
+  // 账号级模型默认配置只读通道（内核 GET /v1/model-defaults；记忆页与知识库页只读展示）
+  modelDefaults: {
+    get: () => ipcRenderer.invoke("modelDefaults:get"),
+  },
   // 阶段 5 T-c07＋M-4 收口：本地知识库域（内核 /v1/kb 面，§8.13；b64 载体过 IPC）
   kb: {
     list: () => ipcRenderer.invoke("kb:list"),
-    create: (payload: { name: string; embedding_model: string; dimensions: number }) =>
+    create: (payload: { name: string; description?: string }) =>
       ipcRenderer.invoke("kb:create", payload),
     docs: (kbId: string) => ipcRenderer.invoke("kb:docs", kbId),
     disclosure: (kbId: string, files: { filename: string }[]) =>

@@ -18,6 +18,8 @@ export interface CustomModelCreateInput {
   context_size: number;
   supports_thinking: boolean;
   api_key: string;
+  purpose?: "chat" | "embedding";
+  dimensions?: number | null;
 }
 
 const cloudOrigin = () => process.env.UWORK_SERVER_URL ?? "http://127.0.0.1:8080";

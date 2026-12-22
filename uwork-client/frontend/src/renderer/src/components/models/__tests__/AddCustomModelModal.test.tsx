@@ -15,6 +15,8 @@ const customModel = (id: string, upstreamModel: string): CustomModelRow => ({
   upstream_model: upstreamModel,
   context_size: 128000,
   supports_thinking: false,
+  purpose: "chat",
+  dimensions: null,
   enabled: true,
   credential_id: `cred-${id}`,
   credential_type: "uwork_byok_credential",
@@ -124,6 +126,8 @@ describe("AddCustomModelModal", () => {
       api_key: "sk-user",
       context_size: 128000,
       supports_thinking: false,
+      purpose: "chat",
+      dimensions: null,
     }));
   });
 
@@ -227,5 +231,87 @@ describe("AddCustomModelModal", () => {
     link.dispatchEvent(click);
     expect(click.defaultPrevented).toBe(true);
     await waitFor(() => expect(openExternal).toHaveBeenCalledWith("https://platform.deepseek.com/api_keys"));
+  });
+});
+
+describe("AddCustomModelModal 用途与向量维度（US-CLI-105）", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  async function choosePurpose(label: string) {
+    const radio = screen.getByRole("radio", { name: label }).closest("label");
+    if (radio === null) throw new Error(`用途分段缺少可见标签：${label}`);
+    await userEvent.click(radio);
+  }
+
+  it("向量用途隐藏上下文/思考字段、限 OpenAI 兼容并要求必填正整数维度后提交 purpose/dimensions", async () => {
+    const create = vi.fn(async () => ({ status: 201, body: { model_id: "byok:e1", id: "e1" } }));
+    stubCustomModels({ create });
+    renderModal();
+
+    await choosePurpose("向量");
+    // 向量用途：向量维度字段出现；上下文窗口与支持思考不适用（高级设置展开也不出现）
+    expect(screen.getByLabelText("向量维度")).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText("供应商"));
+    expect(await screen.findByText("自定义 · OpenAI 兼容")).toBeInTheDocument();
+    expect(screen.queryByText(/Anthropic/)).toBeNull();
+    await userEvent.click(screen.getByText("自定义 · OpenAI 兼容"));
+
+    // 向量用途协议固定为 OpenAI 兼容（Anthropic 选项不出现）
+    expect(screen.getAllByText("OpenAI 兼容").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Anthropic 兼容")).toBeNull();
+
+    await userEvent.type(screen.getByLabelText("API 地址"), "https://api.example.com/v1");
+    await userEvent.type(screen.getByLabelText("API Key"), "sk-user");
+    await userEvent.click(screen.getByRole("button", { name: /连\s*接/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /连\s*接/ })).toBeEnabled());
+    await chooseModelOption("deepseek-chat");
+
+    // 未填向量维度前不可提交
+    expect(screen.getByRole("button", { name: "校验并添加模型" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("向量维度"), { target: { value: "768" } });
+    expect(screen.getByRole("button", { name: "校验并添加模型" })).toBeEnabled();
+
+    await userEvent.click(screen.getByRole("button", { name: "校验并添加模型" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      protocol: "openai",
+      upstream_model: "deepseek-chat",
+      purpose: "embedding",
+      dimensions: 768,
+      supports_thinking: false,
+    }));
+  });
+
+  it("向量用途的高级设置不出现上下文窗口与支持思考控件", async () => {
+    stubCustomModels();
+    renderModal();
+    await choosePurpose("向量");
+    await userEvent.click(screen.getByText("高级设置"));
+    expect(await screen.findByLabelText("显示名称")).toBeInTheDocument();
+    expect(screen.queryByLabelText("上下文窗口（tokens）")).toBeNull();
+    expect(screen.queryByLabelText("支持思考")).toBeNull();
+  });
+
+  it("内核按错误码拒绝用途/维度时展示真实原因且不写入", async () => {
+    const create = vi.fn(async () => ({
+      status: 422,
+      body: { detail: { code: "CUSTOM_MODEL_PURPOSE_INVALID", message: "向量用途模型必须提供正整数维度" } },
+    }));
+    stubCustomModels({ create });
+    renderModal();
+    await choosePurpose("向量");
+    await userEvent.click(screen.getByLabelText("供应商"));
+    await userEvent.click(await screen.findByText("自定义 · OpenAI 兼容"));
+    await userEvent.type(screen.getByLabelText("API 地址"), "https://api.example.com/v1");
+    await userEvent.type(screen.getByLabelText("API Key"), "sk-user");
+    await userEvent.click(screen.getByRole("button", { name: /连\s*接/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /连\s*接/ })).toBeEnabled());
+    await chooseModelOption("deepseek-chat");
+    fireEvent.change(screen.getByLabelText("向量维度"), { target: { value: "768" } });
+    await userEvent.click(screen.getByRole("button", { name: "校验并添加模型" }));
+    expect(await screen.findByText(/向量用途模型必须提供正整数维度/)).toBeInTheDocument();
   });
 });

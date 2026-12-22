@@ -1,6 +1,6 @@
 import { LinkOutlined } from "@ant-design/icons";
 import { useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Collapse, Form, Input, InputNumber, Modal, Select, Space, Switch, Tag, Typography, message } from "antd";
+import { Alert, Button, Collapse, Form, Input, InputNumber, Modal, Segmented, Select, Space, Switch, Tag, Typography, message } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AuthCallResult } from "../../api";
 import { useAuthStore } from "../../authStore";
@@ -15,6 +15,7 @@ const CUSTOM_OPTIONS = [
 ] as const;
 
 type Protocol = "openai" | "anthropic";
+type Purpose = "chat" | "embedding";
 type ProbeState = { status: "idle" | "pending" | "ok" | "error"; detail?: string };
 
 function resultDetail(result: AuthCallResult): string {
@@ -29,6 +30,8 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
   const providers = useByokProviders();
   const customModels = useCustomModels();
   const probeSequence = useRef(0);
+  const [purpose, setPurpose] = useState<Purpose>("chat");
+  const [dimensions, setDimensions] = useState<number | null>(null);
   const [provider, setProvider] = useState("");
   const [protocol, setProtocol] = useState<Protocol>("openai");
   const [baseUrl, setBaseUrl] = useState("");
@@ -43,6 +46,8 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
 
   const reset = useCallback(() => {
     probeSequence.current += 1;
+    setPurpose("chat");
+    setDimensions(null);
     setProvider("");
     setProtocol("openai");
     setBaseUrl("");
@@ -73,6 +78,24 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
     setSelected([]);
     setProbeState({ status: "idle" });
     setSubmitErrors([]);
+  };
+
+  const choosePurpose = (next: Purpose) => {
+    if (next === purpose) return;
+    setPurpose(next);
+    setSubmitErrors([]);
+    if (next === "embedding") {
+      setProtocol("openai");
+      if (effectiveProtocol === "anthropic") {
+        // 向量用途仅支持 OpenAI 兼容协议：清空不匹配的供应商选择后重选
+        setProvider("");
+        setBaseUrl("");
+        setApiKey("");
+        setManual("");
+        setAdvanced({ label: "", context_size: 128000, supports_thinking: false });
+        invalidateProbe();
+      }
+    }
   };
 
   const chooseProvider = (value: string) => {
@@ -116,11 +139,15 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
     }
   };
 
+  const dimensionsValid = purpose !== "embedding"
+    || (dimensions !== null && Number.isInteger(dimensions) && dimensions > 0);
   const canSubmit = probeState.status === "ok"
     && selected.length > 0
     && effectiveBaseUrl.trim() !== ""
     && apiKey !== ""
     && advanced.context_size >= 1024
+    && dimensionsValid
+    && (purpose !== "embedding" || effectiveProtocol === "openai")
     && !customModels.isPending
     && selected.every((id) => !added.has(`${effectiveBaseUrl}|${id}`));
 
@@ -139,8 +166,10 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
           base_url: effectiveBaseUrl.trim(),
           upstream_model: name,
           context_size: advanced.context_size,
-          supports_thinking: advanced.supports_thinking,
+          supports_thinking: purpose === "embedding" ? false : advanced.supports_thinking,
           api_key: apiKey,
+          purpose,
+          dimensions: purpose === "embedding" ? dimensions : null,
         });
         if (result.status !== 201) {
           failedModels.push(name);
@@ -191,6 +220,39 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
         {providers.isError && (
           <Alert type="error" showIcon title="供应商预设读取失败，可手动填写自定义地址" />
         )}
+        <Form.Item label="用途" required>
+          <Segmented
+            aria-label="用途"
+            value={purpose}
+            disabled={submitting}
+            onChange={(value) => choosePurpose(value as Purpose)}
+            options={[
+              { value: "chat", label: "对话" },
+              { value: "embedding", label: "向量" },
+            ]}
+          />
+        </Form.Item>
+        {purpose === "embedding" && (
+          <Form.Item
+            label="向量维度"
+            htmlFor="byok-dimensions"
+            required
+            extra="向量用途必填正整数，须与上游模型的输出维度一致。"
+          >
+            <InputNumber
+              id="byok-dimensions"
+              aria-label="向量维度"
+              value={dimensions ?? undefined}
+              min={1}
+              max={10_000_000}
+              step={1}
+              precision={0}
+              disabled={submitting}
+              placeholder="例如：768"
+              onChange={(value) => setDimensions(value === null || value === undefined ? null : Number(value))}
+            />
+          </Form.Item>
+        )}
         <Form.Item label="供应商" htmlFor="byok-provider" required>
           <Select
             id="byok-provider"
@@ -201,24 +263,34 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
             onChange={chooseProvider}
             placeholder="选择供应商"
             options={[
-              { label: "预设", options: (providers.data ?? []).map((item) => ({
-                value: item.provider,
-                label: (
-                  <span className="uw-byok-option">
-                    <ModelIcon iconUrl={item.icon_url} size={20} />
-                    <span>{item.label}</span>
-                  </span>
-                ),
-              })) },
-              { label: "自定义", options: CUSTOM_OPTIONS.map((item) => ({
-                value: item.value,
-                label: (
-                  <span className="uw-byok-option">
-                    <ModelIcon custom size={20} />
-                    <span>{item.label}</span>
-                  </span>
-                ),
-              })) },
+              {
+                label: "预设",
+                options: (providers.data ?? [])
+                  .filter((item) => purpose !== "embedding" || item.protocol === "openai")
+                  .map((item) => ({
+                    value: item.provider,
+                    label: (
+                      <span className="uw-byok-option">
+                        <ModelIcon iconUrl={item.icon_url} size={20} />
+                        <span>{item.label}</span>
+                      </span>
+                    ),
+                  })),
+              },
+              {
+                label: "自定义",
+                options: CUSTOM_OPTIONS
+                  .filter((item) => purpose !== "embedding" || item.protocol === "openai")
+                  .map((item) => ({
+                    value: item.value,
+                    label: (
+                      <span className="uw-byok-option">
+                        <ModelIcon custom size={20} />
+                        <span>{item.label}</span>
+                      </span>
+                    ),
+                  })),
+              },
             ]}
           />
         </Form.Item>
@@ -233,10 +305,12 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
                 invalidateProbe();
                 setProtocol(value);
               }}
-              options={[
-                { value: "openai", label: "OpenAI 兼容" },
-                { value: "anthropic", label: "Anthropic 兼容" },
-              ]}
+              options={purpose === "embedding"
+                ? [{ value: "openai", label: "OpenAI 兼容" }]
+                : [
+                  { value: "openai", label: "OpenAI 兼容" },
+                  { value: "anthropic", label: "Anthropic 兼容" },
+                ]}
             />
           </Form.Item>
         )}
@@ -372,27 +446,31 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
                     onChange={(event) => setAdvanced({ ...advanced, label: event.target.value })}
                   />
                 </Form.Item>
-                <Form.Item label="上下文窗口（tokens）" htmlFor="byok-context-size">
-                  <InputNumber
-                    id="byok-context-size"
-                    aria-label="上下文窗口（tokens）"
-                    value={advanced.context_size}
-                    min={1024}
-                    max={10_000_000}
-                    step={1024}
-                    disabled={submitting}
-                    onChange={(value) => setAdvanced({ ...advanced, context_size: Number(value ?? 128000) })}
-                  />
-                </Form.Item>
-                <Form.Item label="支持思考" htmlFor="byok-thinking">
-                  <Switch
-                    id="byok-thinking"
-                    aria-label="支持思考"
-                    checked={advanced.supports_thinking}
-                    disabled={submitting}
-                    onChange={(checked) => setAdvanced({ ...advanced, supports_thinking: checked })}
-                  />
-                </Form.Item>
+                {purpose !== "embedding" && (
+                  <>
+                    <Form.Item label="上下文窗口（tokens）" htmlFor="byok-context-size">
+                      <InputNumber
+                        id="byok-context-size"
+                        aria-label="上下文窗口（tokens）"
+                        value={advanced.context_size}
+                        min={1024}
+                        max={10_000_000}
+                        step={1024}
+                        disabled={submitting}
+                        onChange={(value) => setAdvanced({ ...advanced, context_size: Number(value ?? 128000) })}
+                      />
+                    </Form.Item>
+                    <Form.Item label="支持思考" htmlFor="byok-thinking">
+                      <Switch
+                        id="byok-thinking"
+                        aria-label="支持思考"
+                        checked={advanced.supports_thinking}
+                        disabled={submitting}
+                        onChange={(checked) => setAdvanced({ ...advanced, supports_thinking: checked })}
+                      />
+                    </Form.Item>
+                  </>
+                )}
               </>
             ),
           }]}

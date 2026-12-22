@@ -39,6 +39,8 @@ const customModel = (id: string, patch: Partial<CustomModelRow> = {}): CustomMod
   upstream_model: "upstream-model",
   context_size: 64000,
   supports_thinking: true,
+  purpose: "chat",
+  dimensions: null,
   enabled: true,
   credential_id: `cred-${id}`,
   credential_type: "uwork_byok_credential",

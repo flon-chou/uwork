@@ -5,6 +5,7 @@ import type { ColumnsType } from "antd/es/table";
 import type { CustomModelRow, ModelRow, OverrideEntry } from "../../api";
 import { useCustomModels, useByokProviders } from "../../queries/customModels";
 import { useModelCatalog, useModelPreferences } from "../../queries/settings";
+import { isEmbeddingModel } from "../ModelPicker";
 import { DisplayCell, LevelCell, ThinkingCell, WindowCell } from "./PreferenceCells";
 import { ModelIcon } from "./ModelIcon";
 
@@ -91,8 +92,12 @@ export function ModelManagementModal({ open, onClose, onAdd }: {
   const prefs = preferences.data;
   const models = useMemo(() => {
     const source = tab === "platform"
-      ? (catalog.data?.models ?? []).filter((row) => row.source !== "custom" && row.is_available)
-      : (customModels.data ?? []).filter((row) => row.enabled).map(toModelRow);
+      ? (catalog.data?.models ?? []).filter(
+        (row) => row.source !== "custom" && row.is_available && !isEmbeddingModel(row),
+      )
+      : (customModels.data ?? [])
+        .filter((row) => row.enabled && row.purpose !== "embedding")
+        .map(toModelRow);
     const text = keyword.trim().toLowerCase();
     return source.filter((row) => {
       if (text && !(row.label.toLowerCase().includes(text) || row.model_id.toLowerCase().includes(text))) {

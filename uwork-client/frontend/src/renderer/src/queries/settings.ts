@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useAuthStore } from "../authStore";
 import { accountKey, deviceKey } from "./keys";
-import type { ModelsCatalogResult, PreferencesResult } from "../api";
+import type { ModelDefaultsResult, ModelsCatalogResult, PreferencesResult } from "../api";
 
 export function useModelCatalog() {
   const accountId = useAuthStore((session) => session?.accountId ?? null);
@@ -9,6 +9,24 @@ export function useModelCatalog() {
     queryKey: accountKey(accountId, "model-catalog"),
     queryFn: async (): Promise<ModelsCatalogResult> =>
       (await window.uwork.settings.models?.()) ?? { overlay_available: false, models: [] },
+  });
+}
+
+/** 账号级记忆模型与向量模型只读状态（内核 GET /v1/model-defaults；客户端不提供设置入口）。 */
+export function useModelDefaults() {
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
+  return useQuery({
+    queryKey: accountKey(accountId, "model-defaults"),
+    queryFn: async (): Promise<ModelDefaultsResult> => {
+      if (window.uwork.modelDefaults === undefined) {
+        throw new Error("模型默认配置通道不可用");
+      }
+      const result = await window.uwork.modelDefaults.get();
+      if (result.status !== 200) {
+        throw new Error("模型默认配置读取失败");
+      }
+      return result.body as unknown as ModelDefaultsResult;
+    },
   });
 }
 

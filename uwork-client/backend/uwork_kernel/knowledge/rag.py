@@ -25,7 +25,7 @@ from agentscope.event import ToolResultEndEvent, ToolResultTextDeltaEvent
 from agentscope.middleware import MiddlewareBase, RAGMiddleware
 from agentscope.model import ChatModelBase
 
-from uwork_kernel.knowledge.base import SessionKbIdsOf
+from uwork_kernel.knowledge.base import SessionKbIdsOf, log_session_read_degraded
 from uwork_kernel.knowledge.service import KB_EMBEDDING_UNAVAILABLE, KbError
 
 # 检索失败分型（US-CLI-46 停链 vs 普通故障）
@@ -235,7 +235,11 @@ def build_rag_middleware_factory(
     ) -> list[MiddlewareBase]:
         del workspace
         middlewares: list[MiddlewareBase] = [RetrievalFailureMiddleware(monitor)]
-        kb_ids = await session_kb_ids_of(user_id, agent_id, session_id)
+        try:
+            kb_ids = await session_kb_ids_of(user_id, agent_id, session_id)
+        except Exception as exc:
+            log_session_read_degraded(exc)
+            kb_ids = []
         if not kb_ids:
             return middlewares
         handles: list[Any] = []

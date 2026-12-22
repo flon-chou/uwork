@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import contextvars
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,6 +41,23 @@ from uwork_kernel.turn.auxiliary import AuxiliaryRoundService
 _INDEX_SCOPE: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "uwork_kb_index_scope", default=False
 )
+
+logger = logging.getLogger("uwork_kernel.knowledge.base")
+
+
+def log_session_read_degraded(exc: Exception) -> None:
+    """会话挂库读取降级日志：只记异常类名与原因分类（零正文/路径）。"""
+    if isinstance(exc, RuntimeError):
+        reason = "storage_unavailable"
+    elif isinstance(exc, TimeoutError):
+        reason = "timeout"
+    else:
+        reason = "read_failed"
+    logger.warning(
+        "kb.session_read_degraded exception=%s reason=%s",
+        type(exc).__name__,
+        reason,
+    )
 
 SessionKbIdsOf = Callable[[str, str, str], Awaitable[list[str]]]
 SpaceIdOf = Callable[[], str]
@@ -183,10 +201,18 @@ class KbManager(CollectionPerKbManager):
 
 
 def session_kb_ids_reader(storage: Any) -> SessionKbIdsOf:
-    """官方会话配置字段 ``knowledge_config.knowledge_base_ids`` 读取器。"""
+    """官方会话配置字段 ``knowledge_config.knowledge_base_ids`` 读取器。
+
+    存储未初始化或读取异常按本轮无挂接库降级（返回空，不回落全部库），
+    不阻断整轮装配。
+    """
 
     async def read(user_id: str, agent_id: str, session_id: str) -> list[str]:
-        session = await storage.get_session(user_id, agent_id, session_id)
+        try:
+            session = await storage.get_session(user_id, agent_id, session_id)
+        except Exception as exc:
+            log_session_read_degraded(exc)
+            return []
         if session is None:
             return []
         config = session.config.knowledge_config

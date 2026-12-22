@@ -25,12 +25,26 @@ from pathlib import Path
 from typing import Final
 
 from uwork_kernel.platform import runtime_paths
+from uwork_kernel.platform.observability import EndpointFormatter, TraceContextFilter
 from uwork_kernel.platform.safe_ids import require_account_key
 
 KERNEL_ALREADY_RUNNING: Final = "KERNEL_ALREADY_RUNNING"
 PARENT_WATCH_ENV: Final = "UWORK_KERNEL_PARENT_WATCH"
 _LOG_MAX_BYTES: Final = 5 * 1024 * 1024
 _LOG_BACKUPS: Final = 3
+_LOG_LEVELS: Final = {
+    "DEBUG": logging.DEBUG,
+    "INFO": logging.INFO,
+    "WARN": logging.WARNING,
+    "ERROR": logging.ERROR,
+}
+_THIRD_PARTY_LOGGERS: Final = (
+    "uvicorn",
+    "uvicorn.access",
+    "uvicorn.error",
+    "httpx",
+    "httpcore",
+)
 
 logger = logging.getLogger("uwork_kernel.platform.lifecycle")
 _INSTANCE = uuid.uuid4().hex
@@ -212,19 +226,31 @@ def start_parent_watchdog(on_eof: Callable[[], None]) -> bool:
 
 def configure_kernel_logging(account_id: str | None) -> Path:
     """持久滚动日志（设备层 logs/，零正文）＋stderr 双写。"""
+    name = require_account_key(account_id)
     logs = runtime_paths.logs_dir()
     logs.mkdir(parents=True, exist_ok=True)
-    name = require_account_key(account_id)
     path = logs / f"kernel-{name}.log"
+    raw_level = os.environ.get("UWORK_LOG_LEVEL")
+    level = logging.INFO
+    invalid_level_length: int | None = None
+    if raw_level is not None:
+        mapped = _LOG_LEVELS.get(raw_level)
+        if mapped is None:
+            invalid_level_length = len(raw_level)
+        else:
+            level = mapped
     root = logging.getLogger()
-    root.setLevel(logging.INFO)
-    formatter = logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
+    root.setLevel(level)
+    logging.getLogger("uwork_kernel").setLevel(level)
+    formatter = EndpointFormatter()
     file_handler = RotatingFileHandler(
         path, maxBytes=_LOG_MAX_BYTES, backupCount=_LOG_BACKUPS, encoding="utf-8"
     )
     file_handler.setFormatter(formatter)
+    file_handler.addFilter(TraceContextFilter())
     stream_handler = logging.StreamHandler(sys.stderr)
     stream_handler.setFormatter(formatter)
+    stream_handler.addFilter(TraceContextFilter())
     for handler in (file_handler, stream_handler):
         if not any(
             isinstance(existing, type(handler))
@@ -232,4 +258,8 @@ def configure_kernel_logging(account_id: str | None) -> Path:
             for existing in root.handlers
         ):
             root.addHandler(handler)
+    for logger_name in _THIRD_PARTY_LOGGERS:
+        logging.getLogger(logger_name).setLevel(logging.WARNING)
+    if invalid_level_length is not None:
+        logger.warning("log.level_invalid length=%d", invalid_level_length)
     return path

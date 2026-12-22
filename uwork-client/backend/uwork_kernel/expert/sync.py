@@ -50,7 +50,7 @@ CloudVersionCheck = Callable[[list[dict[str, object]]], list[dict[str, object]]]
 CloudArchive = Callable[[dict[str, object]], tuple[bytes, bytes | None]]
 CredentialCheck = Callable[[str], bool]
 
-_AUDIT = logging.getLogger("uwork_kernel.expert_audit")
+_AUDIT = logging.getLogger(__name__)
 
 
 class ExpertSyncError(CodeMessageError):

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import re
+import secrets
 
 ACCOUNT_KEY_PATTERN = re.compile(r"^[a-z2-7]{12}$")
 TRACE_ID_PATTERN = re.compile(r"^tr[a-z2-7]{10}$")
+_TRACE_ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
 
 
 def is_account_key(value: str | None) -> bool:
@@ -14,6 +16,10 @@ def is_account_key(value: str | None) -> bool:
 
 def is_trace_id(value: str | None) -> bool:
     return value is not None and TRACE_ID_PATTERN.match(value) is not None
+
+
+def new_trace_id() -> str:
+    return "tr" + "".join(secrets.choice(_TRACE_ID_ALPHABET) for _ in range(10))
 
 
 def require_account_key(value: str | None) -> str:

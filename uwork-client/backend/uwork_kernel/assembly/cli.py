@@ -24,8 +24,9 @@ from uwork_kernel.platform.lifecycle import (
     instance_id,
     start_parent_watchdog,
 )
+from uwork_kernel.platform.observability import install_kernel_exception_hooks
 
-logger = logging.getLogger("uwork_kernel.assembly.cli")
+logger = logging.getLogger(__name__)
 
 
 def load_platform_public_key() -> bytes | None:
@@ -58,6 +59,7 @@ def main() -> None:
     server_url = os.environ.get("UWORK_SERVER_URL", "http://127.0.0.1:8080")
     account_id = args.account or os.environ.get("UWORK_ACTIVE_ACCOUNT") or None
     log_path = configure_kernel_logging(account_id)
+    install_kernel_exception_hooks(account_id)
     lock: KernelLock | None = None
     try:
         if account_id is not None:  # 账号级单例锁（§11.8；引导运行时无账号无需互斥）

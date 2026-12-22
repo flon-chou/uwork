@@ -256,4 +256,4 @@ def _new_capability_id() -> str:
                    for _ in range(12))
 
 
-_AUDIT = logging.getLogger("uwork_kernel.migration_audit")
+_AUDIT = logging.getLogger(__name__)

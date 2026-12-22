@@ -6,6 +6,7 @@ import com.uwork.server.modelgateway.relay.manager.Backoff;
 import com.uwork.server.modelgateway.relay.model.AnthropicMessagesRequest;
 import com.uwork.server.modelgateway.relay.model.GatewayCallLog;
 import com.uwork.server.modelgateway.relay.model.GatewayChatRequest;
+import com.uwork.server.modelgateway.relay.model.GatewayEmbeddingsRequest;
 import com.uwork.server.modelgateway.relay.model.NormalizedUsage;
 import com.uwork.server.modelgateway.relay.model.Protocol;
 import com.uwork.server.modelgateway.relay.service.AdmissionService;
@@ -32,7 +33,9 @@ import com.uwork.server.commerce.pricing.service.PricingCalculator;
 import com.uwork.server.commerce.pricing.dto.DimensionPrices;
 import com.uwork.server.commerce.pricing.dto.TokenUsage;
 import jakarta.servlet.http.HttpServletRequest;
+import java.io.InputStream;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -144,6 +147,113 @@ public class GatewayController {
         return serve(token, replyId, requestId, rawBody, true, request);
     }
 
+    /**
+     * 统一嵌入出口（§6.5.6、ADR-031）：OpenAI 兼容、非流式；入口协议 openai，仅 openai 协议渠道承载；
+     * 沿用四关联准入、轮归属头、调用记录、访问日志与用量归一（仅输入用量）。
+     */
+    @PostMapping(value = "/api/v1/model-gateway/v1/embeddings")
+    public ResponseEntity<byte[]> embeddings(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestHeader(value = "X-UWork-Reply-Id", required = false) String replyId,
+            @RequestHeader(value = "X-UWork-Request-Id", required = false) String requestId,
+            @RequestBody byte[] rawBody) {
+        if (authorization == null || !authorization.startsWith("Bearer ")) {
+            throw new ApiException(
+                    ApiError.GATEWAY_TOKEN_INVALID,
+                    HttpStatus.UNAUTHORIZED,
+                    "需要 Bearer 网关令牌与 X-UWork-Reply-Id/X-UWork-Request-Id 头");
+        }
+        return serveEmbeddings(authorization.substring("Bearer ".length()), replyId, requestId, rawBody);
+    }
+
+    /** 嵌入出口主链：解码→候选（仅 openai 协议）→准入→重放裁决→尝试环→整包响应读取→用量归一结算→访问日志与指标。 */
+    private ResponseEntity<byte[]> serveEmbeddings(
+            String token, String replyId, String requestId, byte[] rawBody) {
+        long startedAt = System.nanoTime();
+        if (replyId == null || replyId.isBlank() || requestId == null || requestId.isBlank()) {
+            throw new ApiException(
+                    ApiError.GATEWAY_TOKEN_INVALID,
+                    HttpStatus.UNAUTHORIZED,
+                    "需要网关令牌与 X-UWork-Reply-Id/X-UWork-Request-Id 头");
+        }
+        GatewayEmbeddingsRequest embeddingRequest;
+        try {
+            embeddingRequest = codec.decodeEmbeddings(rawBody);
+        } catch (IllegalArgumentException e) {
+            metrics.reject(ApiError.GATEWAY_PARAM_REJECTED);
+            throw new ApiException(ApiError.GATEWAY_PARAM_REJECTED, HttpStatus.BAD_REQUEST, e.getMessage());
+        }
+        String model = embeddingRequest.model();
+        String digest = GatewayCodec.digestOf(rawBody);
+        // 平台价未就绪不触达上游（§6.5.6）：就绪判定先于路由与准入
+        models.requireGatewayReady(model);
+        List<Candidate> candidates = router.route(model, Protocol.OPENAI);
+        Admission adm;
+        try {
+            adm = admission.admit(token, replyId, requestId, model, digest, false, candidates);
+        } catch (ApiException e) {
+            if (ApiError.BILLING_CALL_CONFLICT.equals(e.code())) {
+                metrics.conflict();
+            }
+            throw e;
+        }
+        if (adm.replayed()) {
+            metrics.replay();
+            throw ReplayResponder.replayed(adm.requestId());
+        }
+        if (recoveryProbe != null) {
+            recoveryProbe.blockAt("ADMITTED_BEFORE_SEND");
+        }
+        Function<Candidate, byte[]> encodeCandidate = candidate ->
+                codec.encodeEmbeddingsUpstream(embeddingRequest, candidate.upstreamModelId());
+        AttemptRunner.SentAttempt sent;
+        try {
+            sent = attemptRunner.run(adm, candidates, encodeCandidate, false, false, true);
+        } catch (AttemptRunner.Failure failure) {
+            accessLog.log(callLog(adm, failure.lastChannelId(), failure.attempts(), false, "embeddings",
+                    outcomeOf(failure), failure.status().value(), null, startedAt, null));
+            metrics.recordCall(outcomeOf(failure), "embeddings", false,
+                    Duration.ofNanos(System.nanoTime() - startedAt));
+            if (ApiError.GATEWAY_UPSTREAM_REJECTED.equals(failure.code())) {
+                metrics.reject(failure.code());
+            }
+            throw failure;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ApiException(ApiError.GATEWAY_CHANNEL_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE,
+                    "等待重试退避时被中断");
+        }
+        long acceptedAt = System.nanoTime();
+        String upstreamRequestId =
+                sent.response().headers().firstValue("x-request-id").orElse(null);
+        metering.onUpstreamAccepted(adm.requestId(), sent.retrySeq(), upstreamRequestId, false);
+        if (recoveryProbe != null) {
+            recoveryProbe.blockAt("UPSTREAM_ACCEPTED");
+        }
+        byte[] responseBytes;
+        try (InputStream in = sent.response().body()) {
+            responseBytes = in.readAllBytes();
+        } catch (java.io.IOException relayFailure) {
+            // 首字节后不重试：已准入调用统一走中断收尾，不计费、不残留 streaming 态
+            metering.onCallInterrupted(adm.requestId(), sent.retrySeq());
+            accessLog.log(callLog(adm, sent.channel().id(), sent.retrySeq() + 1, false, "embeddings",
+                    "interrupted", HttpStatus.SERVICE_UNAVAILABLE.value(),
+                    millisBetween(startedAt, acceptedAt), startedAt, null));
+            metrics.recordCall("interrupted", "embeddings", false,
+                    Duration.ofNanos(System.nanoTime() - startedAt));
+            throw new ApiException(ApiError.GATEWAY_CHANNEL_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE,
+                    "上游响应体读取中断");
+        }
+        String responseText = new String(responseBytes, StandardCharsets.UTF_8);
+        metering.onCallFinished(adm.requestId(), sent.retrySeq(), responseText, true);
+        accessLog.log(callLog(adm, sent.channel().id(), sent.retrySeq() + 1, false, "embeddings",
+                "ended", 200, millisBetween(startedAt, acceptedAt), startedAt, responseText));
+        metrics.recordCall("ended", "embeddings", false,
+                Duration.ofNanos(System.nanoTime() - startedAt));
+        MediaType contentType = MediaType.parseMediaType(sent.response().contentType());
+        return ResponseEntity.ok().contentType(contentType).body(responseBytes);
+    }
+
     /** 两口共用主链：解码→候选排序→准入→重放裁决→候选尝试环→逐帧中继观测→结算收尾＋访问日志与指标。 */
     private ResponseEntity<StreamingResponseBody> serve(
             String token, String replyId, String requestId, byte[] rawBody, boolean anthropic,
@@ -199,12 +309,12 @@ public class GatewayController {
                 : candidate -> codec.encodeUpstream(openaiReq, candidate.upstreamModelId());
         AttemptRunner.SentAttempt sent;
         try {
-            sent = attemptRunner.run(adm, candidates, encodeCandidate, stream, anthropic);
+            sent = attemptRunner.run(adm, candidates, encodeCandidate, stream, anthropic, false);
         } catch (AttemptRunner.Failure failure) {
             // 尝试环终局失败（上游拒绝用户参数／候选穷尽／均无该模型）：同样是已准入的调用，
             // 留一行访问日志与结果指标（§6.9「每次调用一行」），错误体摘要只回客户端不进日志
-            accessLog.log(callLog(adm, failure.lastChannelId(), failure.attempts(), stream, anthropic,
-                    outcomeOf(failure), failure.status().value(), null, startedAt, null));
+            accessLog.log(callLog(adm, failure.lastChannelId(), failure.attempts(), stream,
+                    protocolOf(anthropic), outcomeOf(failure), failure.status().value(), null, startedAt, null));
             metrics.recordCall(outcomeOf(failure), protocolOf(anthropic), stream,
                     Duration.ofNanos(System.nanoTime() - startedAt));
             if (ApiError.GATEWAY_UPSTREAM_REJECTED.equals(failure.code())) {
@@ -300,16 +410,18 @@ public class GatewayController {
                                     callTime));
                 }
                 metering.onCallFinished(adm.requestId(), sent.retrySeq(), finalUsage);
-                accessLog.log(callLog(adm, sent.channel().id(), sent.retrySeq() + 1, stream, anthropic,
-                        "ended", 200, millisBetween(startedAt, acceptedAt), startedAt, finalUsage));
+                accessLog.log(callLog(adm, sent.channel().id(), sent.retrySeq() + 1, stream,
+                        protocolOf(anthropic), "ended", 200, millisBetween(startedAt, acceptedAt),
+                        startedAt, finalUsage));
                 metrics.recordCall("ended", protocolOf(anthropic), stream,
                         Duration.ofNanos(System.nanoTime() - startedAt));
             } catch (java.io.IOException relayFailure) {
                 // T08 恢复-4/5：流中异常（上游断连/体流超时/客户端断开）一律汇入同一持久化收尾——
                 // 不让调用悬挂在 streaming 态；失败尝试不计费，成本不混用户消费
                 metering.onCallInterrupted(adm.requestId(), sent.retrySeq());
-                accessLog.log(callLog(adm, sent.channel().id(), sent.retrySeq() + 1, stream, anthropic,
-                        "interrupted", null, millisBetween(startedAt, acceptedAt), startedAt, null));
+                accessLog.log(callLog(adm, sent.channel().id(), sent.retrySeq() + 1, stream,
+                        protocolOf(anthropic), "interrupted", null,
+                        millisBetween(startedAt, acceptedAt), startedAt, null));
                 metrics.recordCall("interrupted", protocolOf(anthropic), stream,
                         Duration.ofNanos(System.nanoTime() - startedAt));
             }
@@ -353,11 +465,13 @@ public class GatewayController {
      * 组装访问日志载荷（软件设计 §6.9）：只取标识、计量与结果，不含正文、提示词与上游原始响应。
      * http_status 是回给客户端的状态；ttfbMs 为上游受理时延，未到达上游受理的失败为 null。
      */
-    private GatewayCallLog callLog(Admission adm, String channelId, int attempts, boolean stream, boolean anthropic,
-            String outcome, Integer httpStatus, Long ttfbMs, long startedAt, String usageJson) {
-        NormalizedUsage usage = usageNormalizer.normalize(usageJson);
+    private GatewayCallLog callLog(Admission adm, String channelId, int attempts, boolean stream,
+            String protocol, String outcome, Integer httpStatus, Long ttfbMs, long startedAt, String usageJson) {
+        NormalizedUsage usage = "embeddings".equals(protocol)
+                ? usageNormalizer.normalizeEmbedding(usageJson)
+                : usageNormalizer.normalize(usageJson);
         return new GatewayCallLog(adm.requestId(), adm.replyId(), adm.modelId(), channelId,
-                protocolOf(anthropic), stream, attempts, outcome, httpStatus, ttfbMs,
+                protocol, stream, attempts, outcome, httpStatus, ttfbMs,
                 (System.nanoTime() - startedAt) / 1_000_000, usage.input(), usage.output(), usage.cacheRead(),
                 usage.cacheWrite(), usage.precision().name().toLowerCase());
     }

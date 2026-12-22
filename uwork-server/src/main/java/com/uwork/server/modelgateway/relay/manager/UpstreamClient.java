@@ -76,9 +76,22 @@ public class UpstreamClient {
     public UpstreamResponse send(
             String baseUrl, String apiKey, byte[] body, boolean stream, boolean anthropicProtocol,
             Duration requestTimeout, boolean strictUpstream) throws IOException, InterruptedException {
-        var request = ChannelUpstreamRequest.chatRequest(
+        return execute(ChannelUpstreamRequest.chatRequest(
                 baseUrl, apiKey, body, stream,
-                anthropicProtocol ? Protocol.ANTHROPIC : Protocol.OPENAI);
+                anthropicProtocol ? Protocol.ANTHROPIC : Protocol.OPENAI), requestTimeout, strictUpstream);
+    }
+
+    /** 统一嵌入出口上游发送（§6.5.6）：仅 openai 协议，请求路径 /embeddings。 */
+    public UpstreamResponse sendEmbeddings(
+            String baseUrl, String apiKey, byte[] body, Duration requestTimeout)
+            throws IOException, InterruptedException {
+        return execute(ChannelUpstreamRequest.embeddingsRequest(baseUrl, apiKey, body),
+                requestTimeout, false);
+    }
+
+    private UpstreamResponse execute(
+            okhttp3.Request request, Duration requestTimeout, boolean strictUpstream)
+            throws IOException, InterruptedException {
         SafeUpstreamHttp.Handle response = http.send(request, requestTimeout, strictUpstream);
         InputStream responseBody = response.body() == null
                 ? InputStream.nullInputStream()

@@ -30,7 +30,7 @@ public class SettleBatchRepository {
                     + " state_version, closing_since, stop_reason, rate_version, rules_version,"
                     + " rules_snapshot, pricing_snapshot, accrued_credits, settled_credits,"
                     + " platform_covered_credits, finished_reason, opened_at, expires_at,"
-                    + " last_activity_at, settled_at";
+                    + " last_activity_at, settled_at, round_kind";
 
     public void insert(SettleBatchDO row) {
         jdbc.update(
@@ -38,8 +38,8 @@ public class SettleBatchRepository {
                         + " session_id, space_id, owner_type, owner_id, membership_version,"
                         + " quota_period, status, execution_state, state_version, rate_version,"
                         + " rules_version, rules_snapshot, pricing_snapshot, opened_at, expires_at,"
-                        + " last_activity_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open',"
-                        + " 'running', 1, ?, ?, ?, ?, ?, ?, ?)",
+                        + " last_activity_at, round_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open',"
+                        + " 'running', 1, ?, ?, ?, ?, ?, ?, ?, ?)",
                 row.replyId(),
                 row.accountId(),
                 row.deviceId(),
@@ -56,7 +56,8 @@ public class SettleBatchRepository {
                 row.pricingSnapshot(),
                 Timestamp.from(row.openedAt()),
                 Timestamp.from(row.expiresAt()),
-                Timestamp.from(row.openedAt()));
+                Timestamp.from(row.openedAt()),
+                row.roundKind());
     }
 
     public Optional<SettleBatchDO> findByReplyId(String replyId) {
@@ -219,6 +220,7 @@ public class SettleBatchRepository {
                 rs.getTimestamp(24).toInstant(),
                 rs.getTimestamp(25).toInstant(),
                 rs.getTimestamp(26) == null ? null : rs.getTimestamp(26).toInstant(),
-                rs.getTimestamp(27) == null ? null : rs.getTimestamp(27).toInstant());
+                rs.getTimestamp(27) == null ? null : rs.getTimestamp(27).toInstant(),
+                rs.getString(28));
     }
 }

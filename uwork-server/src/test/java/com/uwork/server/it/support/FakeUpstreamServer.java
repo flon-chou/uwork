@@ -49,6 +49,7 @@ public final class FakeUpstreamServer {
         FakeUpstreamServer fake = new FakeUpstreamServer(server);
         server.createContext("/v1/chat/completions", exchange -> fake.handleChat(exchange));
         server.createContext("/v1/messages", exchange -> fake.handleChat(exchange));
+        server.createContext("/v1/embeddings", exchange -> fake.handleChat(exchange));
         server.createContext("/v1/models", exchange -> {
             byte[] body = "{\"data\":[]}".getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");

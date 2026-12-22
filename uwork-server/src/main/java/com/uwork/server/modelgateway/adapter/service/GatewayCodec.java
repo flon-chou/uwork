@@ -2,9 +2,13 @@ package com.uwork.server.modelgateway.adapter.service;
 
 import com.uwork.server.modelgateway.relay.model.AnthropicMessagesRequest;
 import com.uwork.server.modelgateway.relay.model.GatewayChatRequest;
+import com.uwork.server.modelgateway.relay.model.GatewayEmbeddingsRequest;
 import cn.hutool.crypto.digest.DigestUtil;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.DatabindException;
@@ -63,6 +67,74 @@ public class GatewayCodec {
         }
     }
 
+    private static final Set<String> EMBEDDING_FIELDS =
+            Set.of("model", "input", "encoding_format", "dimensions");
+
+    /** 统一嵌入出口严格解码（§6.5.6）：白名单外字段与形状非法均显式拒绝。 */
+    public GatewayEmbeddingsRequest decodeEmbeddings(byte[] rawBody) {
+        tools.jackson.databind.JsonNode root;
+        try {
+            root = lenient.readTree(rawBody);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("请求体不是合法 JSON：" + e.getMessage());
+        }
+        if (root == null || !root.isObject()) {
+            throw new IllegalArgumentException("请求体必须是 JSON 对象");
+        }
+        for (String field : root.propertyNames()) {
+            if (!EMBEDDING_FIELDS.contains(field)) {
+                throw new IllegalArgumentException("请求含未登记顶层字段：" + field);
+            }
+        }
+        tools.jackson.databind.JsonNode model = root.get("model");
+        if (model == null || !model.isTextual() || model.asText().isBlank()) {
+            throw new IllegalArgumentException("model 必须是非空字符串");
+        }
+        return new GatewayEmbeddingsRequest(
+                model.asText(),
+                parseEmbeddingInput(root.get("input")),
+                parseEncodingFormat(root.get("encoding_format")),
+                parseDimensions(root.get("dimensions")));
+    }
+
+    /** input 为非空字符串或非空字符串数组（§6.5.6）。 */
+    private static Object parseEmbeddingInput(tools.jackson.databind.JsonNode node) {
+        if (node != null && node.isTextual() && !node.asText().isBlank()) {
+            return node.asText();
+        }
+        if (node != null && node.isArray() && !node.isEmpty()) {
+            List<String> values = new ArrayList<>();
+            for (tools.jackson.databind.JsonNode item : node) {
+                if (!item.isTextual() || item.asText().isBlank()) {
+                    throw new IllegalArgumentException("input 必须是非空字符串或非空字符串数组");
+                }
+                values.add(item.asText());
+            }
+            return List.copyOf(values);
+        }
+        throw new IllegalArgumentException("input 必须是非空字符串或非空字符串数组");
+    }
+
+    private static String parseEncodingFormat(tools.jackson.databind.JsonNode node) {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (!node.isTextual() || !("float".equals(node.asText()) || "base64".equals(node.asText()))) {
+            throw new IllegalArgumentException("encoding_format 仅允许 float/base64");
+        }
+        return node.asText();
+    }
+
+    private static Integer parseDimensions(tools.jackson.databind.JsonNode node) {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (!node.isIntegralNumber() || !node.canConvertToInt() || node.asInt() <= 0) {
+            throw new IllegalArgumentException("dimensions 必须是正整数");
+        }
+        return node.asInt();
+    }
+
     public byte[] encode(GatewayChatRequest request) {
         return lenient.writeValueAsBytes(request);
     }
@@ -85,6 +157,20 @@ public class GatewayCodec {
         if (request.output_config() != null) out.put("output_config", request.output_config());
         if (request.temperature() != null) out.put("temperature", request.temperature());
         if (request.top_p() != null) out.put("top_p", request.top_p());
+        out.put("model", upstreamModelId);
+        return lenient.writeValueAsBytes(out);
+    }
+
+    /** 嵌入上游请求体：DTO 已登记字段（非 null）＋上游模型名替换；白名单即 DTO 字段面。 */
+    public byte[] encodeEmbeddingsUpstream(GatewayEmbeddingsRequest request, String upstreamModelId) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("input", request.input());
+        if (request.encoding_format() != null) {
+            out.put("encoding_format", request.encoding_format());
+        }
+        if (request.dimensions() != null) {
+            out.put("dimensions", request.dimensions());
+        }
         out.put("model", upstreamModelId);
         return lenient.writeValueAsBytes(out);
     }

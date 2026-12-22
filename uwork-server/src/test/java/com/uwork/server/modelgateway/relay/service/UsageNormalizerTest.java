@@ -108,6 +108,23 @@ class UsageNormalizerTest {
     }
 
     @Test
+    void 嵌入用量只取输入并明确记零() {
+        NormalizedUsage prompt = normalizer.normalizeEmbedding(
+                "{\"object\":\"list\",\"usage\":{\"prompt_tokens\":12,\"total_tokens\":12}}");
+        assertThat(prompt.measured()).isTrue();
+        assertThat(prompt.input()).isEqualTo(12L);
+        assertThat(prompt.output()).isZero();
+        assertThat(prompt.cacheRead()).isZero();
+        assertThat(prompt.cacheWrite()).isZero();
+        assertThat(prompt.reasoning()).isZero();
+        NormalizedUsage total = normalizer.normalizeEmbedding("{\"total_tokens\":7}");
+        assertThat(total.input()).isEqualTo(7L);
+        assertThat(normalizer.normalizeEmbedding("{\"model\":\"m\"}").measured()).isFalse();
+        assertThat(normalizer.normalizeEmbedding("{not-json").measured()).isFalse();
+        assertThat(normalizer.normalizeEmbedding((String) null).measured()).isFalse();
+    }
+
+    @Test
     void 转回OpenAI形态只保留已知键() {
         String json = UsageNormalizer.toOpenAiJson(new NormalizedUsage(3L, 1L, 2L, null, null,
                 NormalizedUsage.Precision.MEASURED, "openai"));

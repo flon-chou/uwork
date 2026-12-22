@@ -45,8 +45,12 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class RoundService {
 
-    /** open 轮租期（超时以 interrupted 封账；值级验证项，保守取 2h）。 */
+    /** open 轮租期（超时以 interrupted 封账；值级验证项，保守取 2h；辅助轮固定 2 小时不续期）。 */
     static final Duration ROUND_LEASE = Duration.ofHours(2);
+
+    /** 辅助轮合成轮标识（§5.13.1、ADR-032）：aux_ 前缀＋12 位 base32 小写。 */
+    private static final java.util.regex.Pattern AUXILIARY_REPLY_ID =
+            java.util.regex.Pattern.compile("^aux_[a-z2-7]{12}$");
 
     /** 执行状态枚举（§5.6 登记：running/awaiting_permission/waiting_admission/terminal）。 */
     static final Set<String> EXECUTION_STATES =
@@ -157,18 +161,74 @@ public class RoundService {
     }
 
     /**
+     * 预检请求形状校验（§5.6 2026-12-23 辅助轮协议扩展）：chat 四项必填；auxiliary 合成轮标识、
+     * 会话为空、真实 space/model 标识必填；round_kind 缺省 chat、非法值拒绝。
+     */
+    public static void validatePrecheckRequest(PrecheckRequest request) {
+        String kind = roundKindOf(request);
+        if ("auxiliary".equals(kind)) {
+            if (request.reply_id() == null || !AUXILIARY_REPLY_ID.matcher(request.reply_id()).matches()) {
+                throw new ApiException(
+                        ApiError.GATEWAY_PARAM_REJECTED,
+                        HttpStatus.BAD_REQUEST,
+                        "辅助轮 reply_id 须匹配 ^aux_[a-z2-7]{12}$");
+            }
+            if (request.session_id() != null && !request.session_id().isBlank()) {
+                throw new ApiException(
+                        ApiError.GATEWAY_PARAM_REJECTED,
+                        HttpStatus.BAD_REQUEST,
+                        "辅助轮 session_id 必须为空");
+            }
+            if (request.space_id() == null || request.space_id().isBlank()
+                    || request.model_id() == null || request.model_id().isBlank()) {
+                throw new ApiException(
+                        ApiError.GATEWAY_PARAM_REJECTED,
+                        HttpStatus.BAD_REQUEST,
+                        "space_id/model_id 必填");
+            }
+            return;
+        }
+        if (request.reply_id() == null || request.reply_id().isBlank()
+                || request.session_id() == null || request.session_id().isBlank()
+                || request.space_id() == null || request.space_id().isBlank()
+                || request.model_id() == null || request.model_id().isBlank()) {
+            throw new IllegalArgumentException("reply_id/session_id/space_id/model_id 必填");
+        }
+    }
+
+    /** 轮类型归一：缺省 chat，取值仅 chat/auxiliary（非法值 400 GATEWAY_PARAM_REJECTED）。 */
+    static String roundKindOf(PrecheckRequest request) {
+        String kind = request.round_kind();
+        if (kind == null) {
+            return "chat";
+        }
+        if (!"chat".equals(kind) && !"auxiliary".equals(kind)) {
+            throw new ApiException(
+                    ApiError.GATEWAY_PARAM_REJECTED,
+                    HttpStatus.BAD_REQUEST,
+                    "round_kind 仅允许 chat/auxiliary");
+        }
+        return kind;
+    }
+
+    /**
      * 预检登记（§5.5.2-1 修订、§5.6 输出）：session_id 必填；已有批次先校验
      * account/device/session/space——closing/closed/stopped/expired 拒绝不重开；仍 open 只校验
      * 归属并返回冻结快照（不查可变目录/价格、不延长 expires_at）；新轮才解析主体/成员/模型
      * 许可/价格/规则/容量，主体锁内二次查重后插 execution_state='running'/state_version=1。
+     * 辅助轮（round_kind=auxiliary）：session_id 为空、合成轮标识，新轮路径不校验会话存在，
+     * 并发与租期沿用同一口径。
      */
     public SettleBatchDO precheck(SessionPrincipal principal, PrecheckRequest request) {
+        validatePrecheckRequest(request);
         if (principal.deviceId() == null) {
             throw new ApiException(
                     ApiError.BILLING_ROUND_INVALID,
                     HttpStatus.CONFLICT,
                     "登录会话未绑定设备（§2.7.1 桌面会话必填）");
         }
+        String roundKind = roundKindOf(request);
+        String sessionId = "auxiliary".equals(roundKind) ? null : request.session_id();
         Instant now = clock.now();
         // 非锁定预读判定重放路径：已知批次走冻结快照（不查可变目录/价格）；判定竞态由
         // 主体锁内二次查重兜底
@@ -198,7 +258,7 @@ public class RoundService {
                                 ApiError.BILLING_PRECHECK_REQUIRED,
                                 HttpStatus.CONFLICT,
                                 "轮不存在（未预检）"));
-                return replayCheck(row, principal, request, now);
+                return replayCheck(row, principal, request, roundKind, sessionId, now);
             }
             // 新轮路径：固定锁序 主体→轮次（并发预检串行；§5.5.2-1）
             var subjectRow = subjects.lock(subject.ownerType(), subject.ownerId());
@@ -209,7 +269,7 @@ public class RoundService {
             // 主体锁内二次查重（§5.5.2-1）：并发同 reply 只建一批次
             Optional<SettleBatchDO> raced = batches.lockByReplyId(request.reply_id());
             if (raced.isPresent()) {
-                return replayCheck(raced.get(), principal, request, now);
+                return replayCheck(raced.get(), principal, request, roundKind, sessionId, now);
             }
             // 顶层执行准入计数（§5.5.2-0 修订：只计 running 且未过期）：仅新轮占用名额
             int occupied = batches.countOccupied(subject.ownerType(), subject.ownerId(), now);
@@ -232,7 +292,7 @@ public class RoundService {
                     principal.accountId(),
                     principal.deviceId(),
                     principal.authSessionId(),
-                    request.session_id(),
+                    sessionId,
                     request.space_id(),
                     subject.ownerType(),
                     subject.ownerId(),
@@ -254,24 +314,28 @@ public class RoundService {
                     now,
                     now.plus(ROUND_LEASE),
                     now,
-                    null);
+                    null,
+                    roundKind);
             batches.insert(row);
             return batches.findByReplyId(request.reply_id()).orElse(row);
         });
     }
 
     /**
-     * 重复预检归属与终态校验（§5.5.2-1 修订）：account/device/session/space 归属一致才继续；
+     * 重复预检归属与终态校验（§5.5.2-1 修订、§5.13.1 辅助轮归属含 round_kind）：
+     * account/device/round_kind/session/space 归属一致才继续；
      * closing/closed/stopped/expired 一律拒绝（不重开）；仍 open 返回冻结快照——不查可变目录/
      * 价格、不推进 last_activity_at、不延长 expires_at（快照即既有批次行）。主体消费准入状态
      * 不属可变目录/价格（§5.5.2-5：预检均实时检查主体状态）——frozen 主体与 suspended 组织的
      * 重放预检仍拒 BILLING_SUBJECT_SUSPENDED（§7.11 方案 A 红验）。
      */
     private SettleBatchDO replayCheck(
-            SettleBatchDO row, SessionPrincipal principal, PrecheckRequest request, Instant now) {
+            SettleBatchDO row, SessionPrincipal principal, PrecheckRequest request,
+            String roundKind, String sessionId, Instant now) {
         if (!row.accountId().equals(principal.accountId())
                 || !row.deviceId().equals(principal.deviceId())
-                || !Objects.equals(row.sessionId(), request.session_id())
+                || !Objects.equals(row.roundKind(), roundKind)
+                || !Objects.equals(row.sessionId(), sessionId)
                 || !row.spaceId().equals(request.space_id())) {
             throw new ApiException(
                     ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT, "轮次归属不符，拒绝重放");
@@ -451,6 +515,13 @@ public class RoundService {
                         "terminal 执行态禁止转换（终态不回退）")
                         .withProperty("current_state_version", current.stateVersion())
                         .withProperty("execution_state", current.executionState()));
+            }
+            // 辅助轮无 HITL（§5.13.1、ADR-032）：预检即 running，收口即 terminal，不进入等待态
+            if ("auxiliary".equals(current.roundKind())
+                    && ("awaiting_permission".equals(target) || "waiting_admission".equals(target))) {
+                return new TransitionOutcome(current, new ApiException(
+                        ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT,
+                        "辅助轮无 HITL，不可进入 " + target));
             }
             Long expected = request.expected_state_version();
             if (expected == null) {

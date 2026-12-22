@@ -34,6 +34,15 @@ import { loadDeviceSettings, saveDeviceSettings } from "./settings";
 import { performLogout, type LogoutResult } from "./logout-flow";
 import { cancelAllChatSubscriptions } from "./chat-subscriptions";
 import { errorNameOf } from "../shared/safe-error";
+import { isAccountKey } from "../shared/safe-ids";
+import { mainLog } from "./logging";
+import { withTraceHeader } from "./trace";
+
+function accountKeyField(accountId: string | null | undefined): Record<string, string> {
+  return typeof accountId === "string" && isAccountKey(accountId)
+    ? { account_key: accountId }
+    : {};
+}
 
 const supervisor = new KernelSupervisor();
 let started: Promise<number> | null = null;
@@ -512,14 +521,14 @@ async function directJson(
   }
   const method = init?.body === undefined ? (init?.method ?? "GET") : (init?.method ?? "POST");
   const upstreamPath = `/api/v1${path.slice("/v1".length)}`;
-  const response = await fetch(`${serverOrigin()}${upstreamPath}`, {
+  const response = await fetch(`${serverOrigin()}${upstreamPath}`, withTraceHeader({
     method,
     headers: {
       "content-type": "application/json",
       ...(token === null ? {} : { authorization: `Bearer ${token}` }),
     },
     body: init?.body === undefined ? undefined : JSON.stringify(init.body),
-  });
+  }));
   const text = await response.text();
   let parsed: Record<string, unknown> = {};
   if (text) {
@@ -593,7 +602,12 @@ async function establishAccountRuntime(
   let gatewayToken = previous?.token ?? null;
   if (gatewayToken === null) {
     const issued = await issueGatewayToken(
-      accountId, serverOrigin(), loginToken, deviceId, fetch, async () => {},
+      accountId,
+      serverOrigin(),
+      loginToken,
+      deviceId,
+      (url, init) => fetch(url, withTraceHeader(init)),
+      async () => {},
     );
     assertOwner(sessionOwner);
     gatewayToken = issued.token;
@@ -645,6 +659,7 @@ export async function establishSession(
   if (typeof accountId !== "string" || typeof refreshToken !== "string") {
     throw new Error("登录响应缺少账号或刷新令牌");
   }
+  const previousAccount = active?.account_id ?? null;
   const sessionOwner = startLifecycle(accountId);
   const email = normalizeEmail(emailHint) || normalizeEmail(body.email);
   const displayName = typeof body.display_name === "string" ? body.display_name : undefined;
@@ -686,6 +701,13 @@ export async function establishSession(
   );
   assertOwner(sessionOwner);
   started = null;
+  mainLog("INFO", "main", "auth.login", accountKeyField(accountId));
+  if (previousAccount !== null && previousAccount !== accountId) {
+    mainLog("INFO", "main", "auth.account_switch", {
+      ...(isAccountKey(previousAccount) ? { from_account_key: previousAccount } : {}),
+      ...(isAccountKey(accountId) ? { to_account_key: accountId } : {}),
+    });
+  }
   return persisted ? "encrypted" : "memory_only";
 }
 
@@ -693,10 +715,10 @@ const AUTH_SERVER_TIMEOUT_MS = 4_000;
 
 /** 认证登出直连 server（不经内核）：内核即将退场，不能把远端撤销绑在它身上。 */
 function authServerRequest(path: string, init: RequestInit): Promise<Response> {
-  return fetch(`${serverOrigin()}/api/v1${path.slice("/v1".length)}`, {
+  return fetch(`${serverOrigin()}/api/v1${path.slice("/v1".length)}`, withTraceHeader({
     ...init,
     signal: AbortSignal.timeout(AUTH_SERVER_TIMEOUT_MS),
-  });
+  }));
 }
 
 function currentRevocationToken(accountId: string): string | null {
@@ -709,6 +731,7 @@ function currentRevocationToken(accountId: string): string | null {
 /** 清内存态与账号专属网关令牌；文件删除失败不回滚已确认的本地登出。 */
 function clearLocalAuthState(accountId: string | null): void {
   cancelAllChatSubscriptions();
+  mainLog("INFO", "main", "auth.logout", accountKeyField(accountId));
   if (accountId !== null && accountId !== "") {
     try {
       revokeGatewayToken(app.getPath("userData"), accountId);
@@ -817,6 +840,10 @@ function logoutCurrent(): Promise<LogoutResult> {
       if (attempt.clearedEpoch === null || sessionEpoch !== attempt.clearedEpoch) {
         return { logged_out: false, remote_confirmed: false };
       }
+      mainLog("INFO", "main", "auth.logout_result", {
+        logged_out: result.logged_out,
+        remote_confirmed: result.remote_confirmed,
+      });
       return result;
     }),
   };
@@ -903,6 +930,10 @@ async function restoreSession(): Promise<RestoreResult> {
       active = { ...result.account, runtime: "account" };
       started = null;
       notifyActiveAccountChange();
+      mainLog("INFO", "main", "auth.restore", {
+        status: "restored",
+        ...accountKeyField(result.account.account_id),
+      });
     }
     return result;
   })();

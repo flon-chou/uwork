@@ -13,6 +13,7 @@ import path from "node:path";
 import { dataRoot } from "./paths";
 import { supervisor } from "./auth";
 import { launchInstaller } from "./installer-launch";
+import { mainLog } from "./logging";
 import {
   CURRENT_VERSION,
   STARTUP_DELAY_MS,
@@ -20,7 +21,22 @@ import {
   checkForUpdate,
   decideNextCheck,
   downloadAndVerify,
+  type CheckResult,
 } from "./updater";
+
+const VERSION_PATTERN = /^[A-Za-z0-9.+-]{1,32}$/;
+
+function versionField(version: string | undefined): Record<string, string> {
+  return typeof version === "string" && VERSION_PATTERN.test(version) ? { version } : {};
+}
+
+function logCheck(trigger: "schedule" | "manual", result: CheckResult): void {
+  mainLog("INFO", "main", "updater.check", {
+    trigger,
+    status: result.status,
+    ...(result.status === "available" ? versionField(result.version) : {}),
+  });
+}
 
 function feedUrl(): string {
   return process.env.UWORK_UPDATE_FEED ?? "";
@@ -38,6 +54,7 @@ async function runCheck(): Promise<void> {
   lastCheck = Date.now();
   if (feedUrl() === "") return; // 无更新源配置：静默跳过（真机链路阻断期）
   const result = await checkForUpdate(feedUrl(), app.getVersion() || CURRENT_VERSION);
+  logCheck("schedule", result);
   if (result.status === "available") {
     // 发现仅提示（渲染层 onEvent 消费：版本说明＋手动「下载并安装」入口）
     notifyRenderer("update-available", { version: result.version, notes: result.notes, channel: result.channel });
@@ -60,15 +77,27 @@ export function registerUpdaterIpc(): void {
   // 手动检查（设置页「检查更新」入口）
   ipcMain.handle("updater:checkNow", async () => {
     lastCheck = null;
-    if (feedUrl() === "") return { status: "silent-skip" };
-    return checkForUpdate(feedUrl(), app.getVersion() || CURRENT_VERSION);
+    if (feedUrl() === "") {
+      logCheck("manual", { status: "silent-skip" });
+      return { status: "silent-skip" };
+    }
+    const result = await checkForUpdate(feedUrl(), app.getVersion() || CURRENT_VERSION);
+    logCheck("manual", result);
+    return result;
   });
 
   // 手动下载（验签失败拒装；诊断事件留痕 cache/）
   ipcMain.handle("updater:download", async () => {
-    if (feedUrl() === "") return { status: "rejected", version: "unknown", reason: "无更新源" };
+    if (feedUrl() === "") {
+      mainLog("INFO", "main", "updater.download", { status: "rejected" });
+      return { status: "rejected", version: "unknown", reason: "无更新源" };
+    }
     const result = await downloadAndVerify(feedUrl(), cacheDir());
     if (result.status === "ready") pendingFile = result.file;
+    mainLog(result.status === "ready" ? "INFO" : "WARN", "main", "updater.download", {
+      status: result.status,
+      ...versionField(result.version),
+    });
     return result;
   });
 
@@ -78,8 +107,10 @@ export function registerUpdaterIpc(): void {
     const launch = launchInstaller(process.platform, pendingFile);
     if (!launch.ok) {
       // 拉起失败不退出应用（旧版保持可用，可重试）
+      mainLog("WARN", "main", "updater.install_failed");
       return { status: "failed", reason: launch.reason ?? "安装器拉起失败" };
     }
+    mainLog("INFO", "main", "updater.install_start");
     await supervisor.stop(); // §11.3/§11.8：安装退出前先优雅停内核
     app.quit();
     return { status: "confirmed", file: pendingFile };

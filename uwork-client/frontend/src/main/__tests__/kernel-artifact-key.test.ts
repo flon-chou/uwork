@@ -27,7 +27,12 @@ vi.mock("node:child_process", () => ({
     return child;
   },
 }));
-vi.mock("../paths", () => ({ dataRoot: () => mocks.root }));
+vi.mock("../paths", () => ({
+  dataRoot: () => mocks.root,
+  logsDir: () => `${mocks.root}/logs`,
+  crashDir: () => `${mocks.root}/crash`,
+  tmpDir: () => `${mocks.root}/tmp`,
+}));
 vi.mock("../port-check", () => ({ isPortFree: async () => true }));
 
 import { KernelSupervisor } from "../kernel";

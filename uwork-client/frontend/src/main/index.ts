@@ -42,6 +42,8 @@ import { installMainWindowGuards } from "./navigation-guard";
 // US-CLI-70 主题库：外观共享契约（选择值域＋明度解析，主/渲染两侧同源）
 import { resolveAppearanceBrightness } from "../shared/appearance";
 import { errorNameOf } from "../shared/safe-error";
+import { configureMainLogging, mainLog } from "./logging";
+import { installMainDiagnostics, markCleanExit } from "./diagnostics";
 
 configureAppIdentity(app);
 
@@ -303,10 +305,10 @@ async function bootstrap(): Promise<void> {
     });
   }
   win.webContents.on("console-message", ({ lineNumber, sourceId }) => {
-    // 渲染层 console 文本仅在开发态转宿主 stdout，不落 main.log（避免任意渲染层文本落盘）
+    // 渲染层 console 文本仅在开发态转 stderr，不落 main.log（避免任意渲染层文本落盘）
     if (!rendererUrl) return;
     const source = sourceId.split(/[?#]/)[0];
-    console.log(`renderer.console source=${path.basename(source)} line=${lineNumber}`);
+    console.error(`renderer.console source=${path.basename(source)} line=${lineNumber}`);
   });
   // 整改 T13：主窗口就绪后接管唤起 token 补投（冷启动缓冲在页面加载完成后补发；
   // 页面挂载竞态由 preload earlyTokens 订阅补发兜底）
@@ -332,9 +334,18 @@ if (!app.requestSingleInstanceLock()) {
   if (smokeKernel || smokeChat) {
     console.error("SMOKE_FAIL single_instance_lock");
     app.exit(1);
+  } else {
+    // 锁失败只写 stderr，不写 main.log（同数据根的唯一写者已存在）
+    console.error("main app.single_instance_refused");
   }
   app.quit();
 } else {
+  configureMainLogging();
+  installMainDiagnostics();
+  mainLog("INFO", "main", "app.start", {
+    version: app.getVersion(),
+    packaged: app.isPackaged,
+  });
   // uwork:// 协议与实例间唤起监听先于 whenReady 注册（整改 T13/F-17：macOS 冷启动
   // open-url 在 ready 之前派发，晚注册即丢 token）；冒烟分支免系统级协议注册副作用，
   // 仅产品形态注册。
@@ -357,5 +368,8 @@ app.on("will-quit", (event) => {
   if (quitting) return;
   quitting = true;
   event.preventDefault();
-  void supervisor.stop().finally(() => app.quit());
+  void supervisor.stop().finally(() => {
+    markCleanExit();
+    app.quit();
+  });
 });

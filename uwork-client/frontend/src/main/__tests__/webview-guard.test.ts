@@ -32,6 +32,7 @@ vi.mock("electron", () => ({
   shell: { openExternal: vi.fn() },
   session: {},
   dialog: {},
+  crashReporter: { start: vi.fn(), getLastCrashReport: vi.fn(() => null) },
 }));
 
 import { guardWebviewAttach } from "../index";

@@ -2,11 +2,21 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { dataRoot } from "./paths";
+import { dataRoot, logsDir } from "./paths";
 import { isPortFree } from "./port-check";
 import { ARTIFACT_PUBLIC_KEY } from "./artifact-key";
+import { cleanupLogsDir, writeKernelExitEvidence } from "./log-cleanup";
+import { formatTimestamp, mainLog, resolvedLogLevel } from "./logging";
+import { withTraceHeader } from "./trace";
+import { isAccountKey } from "../shared/safe-ids";
+import { errorNameOf } from "../shared/safe-error";
 
 const clientRoot = path.resolve(__dirname, "..", "..");
+
+function accountKeyField(accountId: string | null): Record<string, string> {
+  if (accountId === null) return { account_key: "bootstrap" };
+  return isAccountKey(accountId) ? { account_key: accountId } : {};
+}
 
 /** 内核票据签发（P-6；与内核 identity.sign_ticket 同格式）。 */
 export function signTicket(secret: Buffer, accountId: string, ttlSeconds = 300): string {
@@ -23,6 +33,7 @@ export class KernelSupervisor {
   private port: number | null = null;
   private readonly secret: Buffer = randomBytes(32);
   private activeAccount: string | null = null;
+  private intentionalStop = false;
   onReady: ((accountId: string | null) => Promise<void>) | null = null;
   // 生命周期串行化：并发 start/stop 会互杀对方刚 spawn 的子进程（uv 被 SIGTERM 后
   // 以 exit 143 干净退出、stderr 为空，轮询侧会误判为「内核启动即崩」），故入口互斥
@@ -45,7 +56,7 @@ export class KernelSupervisor {
   /** 内核本地请求通道（renderer 经 IPC 汇入；auth 面免票据）。 */
   async request(path: string, init?: RequestInit): Promise<Response> {
     if (this.port === null) throw new Error("内核未启动");
-    return fetch(`http://127.0.0.1:${this.port}${path}`, init);
+    return fetch(`http://127.0.0.1:${this.port}${path}`, withTraceHeader(init));
   }
 
   /**
@@ -67,6 +78,22 @@ export class KernelSupervisor {
     auth: { loginToken?: string; gatewayToken?: string } = {},
   ): Promise<number> {
     await this.stopLocked(); // 切号/重启先完全停止旧运行时（任一时刻只有一个活跃运行时）
+    this.intentionalStop = false;
+    // spawn 前执行 logs 清理，保护即将拉起的账号族（main 族始终保护）
+    try {
+      const cleanup = cleanupLogsDir({
+        protectedAccountKeys: accountId === null ? [] : [accountId],
+      });
+      if (cleanup.removedFamilies.length > 0 || cleanup.overLimit) {
+        mainLog("INFO", "main", "logs.cleanup", {
+          removed_families: cleanup.removedFamilies.length,
+          total_bytes: cleanup.totalBytes,
+          over_limit: cleanup.overLimit,
+        });
+      }
+    } catch {
+      // 清理失败不阻塞内核启动
+    }
     // 残留内核进程可能占用区间内端口——预检占用、撞上换端口重试
     let port = 0;
     for (let attempt = 0; attempt < 10; attempt++) {
@@ -103,6 +130,7 @@ export class KernelSupervisor {
         UWORK_KERNEL_PARENT_WATCH: "1",
         UWORK_KERNEL_SECRET: this.secret.toString("base64"),
         UWORK_DATA_ROOT: root,
+        UWORK_LOG_LEVEL: resolvedLogLevel(),
         UWORK_SERVER_URL: process.env.UWORK_SERVER_URL ?? "http://127.0.0.1:8080",
         UWORK_PLATFORM_PUBLIC_KEY:
           process.env.UWORK_PLATFORM_PUBLIC_KEY ?? ARTIFACT_PUBLIC_KEY,
@@ -110,10 +138,33 @@ export class KernelSupervisor {
         ...(auth.gatewayToken === undefined ? {} : { UWORK_GATEWAY_TOKEN: auth.gatewayToken }),
       },
     });
+    const child = this.child;
+    mainLog("INFO", "main", "kernel.start", {
+      ...accountKeyField(accountId),
+      log_level: resolvedLogLevel(),
+    });
     // 收集内核 stderr（只留尾部），启动失败时透出真实报错而非笼统提示
     let stderrTail = "";
-    this.child.stderr?.on("data", (chunk: Buffer) => {
+    child.stderr?.on("data", (chunk: Buffer) => {
       stderrTail = (stderrTail + chunk.toString("utf8")).slice(-4000);
+    });
+    child.once("exit", (code: number | null, signal: NodeJS.Signals | null) => {
+      if (this.intentionalStop || this.child !== child) return;
+      mainLog("ERROR", "main", "kernel.exit", {
+        ...accountKeyField(accountId),
+        ...(code === null ? {} : { exit_code: code }),
+        ...(signal === null ? {} : { signal }),
+      });
+      try {
+        writeKernelExitEvidence(logsDir(), accountId, {
+          timestamp: formatTimestamp(new Date()),
+          exitCode: code,
+          signal,
+          stderrTail,
+        });
+      } catch (error) {
+        mainLog("WARN", "main", "kernel.exit_evidence_failed", { error: errorNameOf(error) });
+      }
     });
     this.activeAccount = accountId;
     this.port = port;
@@ -123,6 +174,7 @@ export class KernelSupervisor {
     const deadline = Date.now() + 60_000;
     while (Date.now() < deadline) {
       if (await this.healthy(port)) {
+        mainLog("INFO", "main", "kernel.ready", { ...accountKeyField(accountId), port });
         await this.onReady?.(accountId);
         return port;
       }
@@ -145,10 +197,10 @@ export class KernelSupervisor {
 
   private async healthy(port: number): Promise<boolean> {
     try {
-      const res = await fetch(`http://127.0.0.1:${port}/health`, {
+      const res = await fetch(`http://127.0.0.1:${port}/health`, withTraceHeader({
         // 账号运行时票据绑定主体账号（§3.2）——探活票据必须与本运行时账号一致
         headers: { "x-uwork-kernel-ticket": this.ticket(this.activeAccount ?? "healthcheck") },
-      });
+      }));
       return res.ok;
     } catch {
       return false;
@@ -180,7 +232,9 @@ export class KernelSupervisor {
 
   private async stopLocked(): Promise<void> {
     if (this.child !== null) {
+      this.intentionalStop = true;
       const child = this.child;
+      const accountId = this.activeAccount;
       this.signalGroup("SIGTERM");
       const deadline = Date.now() + 10_000;
       while (child.exitCode === null && Date.now() < deadline) {
@@ -188,6 +242,7 @@ export class KernelSupervisor {
       }
       if (child.exitCode === null) this.signalGroup("SIGKILL");
       if (this.exitWait !== null) await this.exitWait;
+      mainLog("INFO", "main", "kernel.stop", accountKeyField(accountId));
     }
     this.child = null;
     this.port = null;

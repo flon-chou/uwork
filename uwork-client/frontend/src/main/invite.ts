@@ -8,6 +8,7 @@
 import { app, ipcMain } from "electron";
 import type { BrowserWindow } from "electron";
 import { anonJsonDirect, authedJsonDirect } from "./auth";
+import { mainLog } from "./logging";
 
 interface IpcResult {
   status: number;
@@ -80,18 +81,30 @@ export function registerInviteProtocol(): void {
   app.on("open-url", (event, url) => {
     event.preventDefault();
     const token = tokenFromInviteUrl(url);
+    mainLog("INFO", "main", "invite.protocol_open", {
+      source: "open-url",
+      has_token: token !== null,
+    });
     if (token !== null) {
       sendInviteToken(token);
     }
   });
   // Windows/Linux：第二实例命令行携带唤起 URL
   app.on("second-instance", (_e, argv) => {
+    let hasToken = false;
     for (const arg of argv) {
       const token = tokenFromInviteUrl(arg);
       if (token !== null) {
+        hasToken = true;
         sendInviteToken(token);
         break;
       }
+    }
+    if (argv.some((arg) => arg.startsWith("uwork:"))) {
+      mainLog("INFO", "main", "invite.protocol_open", {
+        source: "second-instance",
+        has_token: hasToken,
+      });
     }
   });
 }

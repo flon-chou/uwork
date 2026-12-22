@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,6 +21,7 @@ from typing import Any
 import httpx
 import pytest
 from agentscope.app.rag.knowledge_base_manager import KnowledgeBaseNotFoundError
+from agentscope.app.storage import AsyncSQLAlchemyStorage
 from agentscope.event import (
     CustomEvent,
     ToolResultEndEvent,
@@ -168,6 +170,64 @@ async def test_no_attachment_assembles_only_failure_middleware(
         assert len(middlewares) == 1
         assert isinstance(middlewares[0], RetrievalFailureMiddleware)
         assert not any(type(m).__name__ == "RAGMiddleware" for m in middlewares)
+
+
+async def test_session_kb_read_failure_degrades_to_no_kb_without_blocking_assembly(
+    tmp_path: Path, cloud: FakeCloud, caplog: pytest.LogCaptureFixture
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        meta = await stack.service.create_kb("降级库")
+        uninitialized = AsyncSQLAlchemyStorage(
+            url=f"sqlite+aiosqlite:///{tmp_path / 'uninit.db'}"
+        )
+        factory = build_rag_middleware_factory(
+            stack.manager, session_kb_ids_reader(uninitialized)
+        )
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="uwork_kernel.knowledge.base"):
+            middlewares = await factory(ACCOUNT, "agent-1", "session-1")
+        assert len(middlewares) == 1
+        assert isinstance(middlewares[0], RetrievalFailureMiddleware)
+        assert not any(
+            type(m).__name__ in ("RAGMiddleware", "KbAttributionMiddleware")
+            for m in middlewares
+        )
+        messages = [
+            record.getMessage()
+            for record in caplog.records
+            if record.name == "uwork_kernel.knowledge.base"
+            and "kb.session_read_degraded" in record.getMessage()
+        ]
+        assert len(messages) == 1
+        assert "exception=RuntimeError" in messages[0]
+        assert "reason=storage_unavailable" in messages[0]
+        assert "initialised" not in messages[0]
+        assert str(tmp_path) not in messages[0]
+        assert meta.kb_id  # 有库存在也不得回退为全部库
+
+        async def broken_provider(_u: str, _a: str, _s: str) -> list[str]:
+            raise ValueError("boom-body")
+
+        broken_factory = build_rag_middleware_factory(stack.manager, broken_provider)
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="uwork_kernel.knowledge.base"):
+            broken_middlewares = await broken_factory(ACCOUNT, "agent-1", "session-1")
+        assert len(broken_middlewares) == 1
+        assert isinstance(broken_middlewares[0], RetrievalFailureMiddleware)
+        assert not any(
+            type(m).__name__ in ("RAGMiddleware", "KbAttributionMiddleware")
+            for m in broken_middlewares
+        )
+        broken_messages = [
+            record.getMessage()
+            for record in caplog.records
+            if record.name == "uwork_kernel.knowledge.base"
+            and "kb.session_read_degraded" in record.getMessage()
+        ]
+        assert len(broken_messages) == 1
+        assert "exception=ValueError" in broken_messages[0]
+        assert "reason=read_failed" in broken_messages[0]
+        assert "boom-body" not in broken_messages[0]
 
 
 async def test_official_auto_attach_path_is_blocked_but_index_worker_allowed(

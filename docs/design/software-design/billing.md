@@ -131,7 +131,7 @@ platform_tail_k = increment_k - user_charge_k
 | 非 token 项 | `business_billing_item`：联网搜索（按次）、按次计费模型（按次）、其他按需登记；明细单列 |
 | 失败/空输出/中断 | 沿用基线 `04` §4.5：上游已产生 token 按实际计（空正文标注 `empty_output=true`）；平台侧错误（装配失败/参数非法/预检拒绝）不计费；中断按已产生 usage 结算并标注原因 |
 | 重试 | 平台自动重试的失败尝试 is_billable=false，成功尝试计一次；失败上游成本由平台承担；每次尝试仍受余额/权限/并发守卫 |
-| 辅助调用（D-19：计入用户积分） | 压缩、记忆、标题、嵌入、重排、语音转写的收费调用同样必须登记 reply_id/request_id 并经过既有网关，source 分别为 compaction/memory/title/embedding/rerank/asr。收费以网关取得的原生 usage 或已登记按次项为准；内核事件只关联展示，不能按压缩释放量或可篡改 token 差集扣款。后台独立整理先登记自己的轮次。耗尽后这些调用也禁止（本地 Ollama 嵌入当前不支持、留演进位——2026-11-22 阶段 5 Q-7 裁定，原「本地 Ollama 服务收费政策待确认」随之收口；嵌入调用一律经网关按云嵌入计费）。**语音转写（§11.13）的可用计量维度与是否计入积分同样未核证**：转写以音频为单位而非 token，官方事件是否给出可核对用量须实测；在取得可核对口径前不得按估算扣费，也不得把未计量调用显示为已计费。 |
+| 辅助调用（D-19：计入用户积分） | 压缩、记忆、标题、嵌入、重排、语音转写的收费调用同样必须登记 reply_id/request_id 并经过既有网关，source 分别为 compaction/memory/title/embedding/rerank/asr。收费以网关取得的原生 usage 或已登记按次项为准；内核事件只关联展示，不能按压缩释放量或可篡改 token 差集扣款。后台独立整理（记忆整理、文档嵌入与检索等轮外调用）建独立辅助轮（§5.13.1，ADR-032）。耗尽后这些调用也禁止。**嵌入分档（2026-12-23，M3/M4，ADR-031/ADR-034）**：平台向量模型经统一嵌入出口按输入维度计费（§5.13.2）；向量模型本地档属自定义模型、本机直连不经云端中继、不建轮不收费；原「本地 Ollama 嵌入当前不支持、留演进位」口径废止，本地嵌入能力以自定义模型向量用途与本地档为准。**语音转写（§11.13）的可用计量维度与是否计入积分同样未核证**：转写以音频为单位而非 token，官方事件是否给出可核对用量须实测；在取得可核对口径前不得按估算扣费，也不得把未计量调用显示为已计费。 |
 | 最低计费 | `min_charge_credits` 兜底（§5.4.2） |
 | 取整 | 账本 `ceil4` 四位小数；**展示层**向上取整到整数积分（仅展示，账本保留精度） |
 
@@ -186,6 +186,8 @@ platform_tail_k = increment_k - user_charge_k
 - **交互**：个人显示余额与预估、购买/升级入口；成员月度额度归零显示「本月组织额度已用完」与申请额度入口，不引导自购替组织付款。批次到期提醒按每批 expires_at，不能把订阅到期误写成所有积分同时过期。
 
 **协议登记（计费域唯一）**：预检输入 reply_id/session_id/space_id/model_id（`PrecheckRequest(reply_id, session_id, space_id, model_id)`，session_id 2026-11-29 纳入必填），身份取受验证会话与设备令牌，不接受客户端 owner 作为权威；输出 rules_version/rate_version/rules_snapshot/pricing_snapshot/expires_at。checkpoint/工具前守卫输入 reply_id，输出 should_stop、stop_reason、settled_credits、platform_covered_credits、effective_balance、effective_quota（个人为 NULL）、precision。内核 outbox 的 usage/结束摘要仅作对账与展示。错误码：`BILLING_SUBJECT_SUSPENDED`（主体消费准入暂停，不影响余额读取）、`BILLING_INSUFFICIENT_CREDIT`（有效余额为 0）、`BILLING_QUOTA_EXCEEDED`（额度为 0）、`BILLING_PRECHECK_REQUIRED`（轮不存在）、`BILLING_ROUND_INVALID`（已关闭/过期/停止/归属不符）、`BILLING_CALL_CONFLICT`（请求幂等键内容冲突）；`USAGE_UNPAIRED` 仅对账告警，不据其收费。stop_reason 取 credit_exhausted/quota_exhausted/permission_revoked/expired/error/billing_stopped。所有守卫结果均非可离线重用的新票据。端点与协议头（2026-11-19 阶段 2 执行前置登记；2026-11-29 聊天窗口重设计扩展）：`POST /api/v1/billing/rounds`（预检登记）、`POST /api/v1/billing/rounds/{reply_id}/checkpoint`、`POST /api/v1/billing/rounds/{reply_id}/execution-state`（执行状态转换，请求体 `ExecutionStateRequest(execution_state, expected_state_version)`——CAS 必填；同 reply 已是目标 running 时幂等返回；`execution_state` 枚举 `running/awaiting_permission/waiting_admission/terminal`）、`POST /api/v1/billing/rounds/{reply_id}/close`（请求体 `CloseRequest(finished_reason, stop_reason)`，stop_reason 可空）、`GET /api/v1/me/billing/rounds/{reply_id}`（轮读，`RoundReadResponse(reply_id, session_id, status, execution_state, state_version, stop_reason?, finished_reason?, expires_at?, closing_since?, settled_at?, observed_credits, accrued_credits, settled_credits, platform_covered_credits, effective_balance, effective_quota?, precision_summary, rate_version, rules_version, updated_at, next_poll_after_ms?)`——鉴权 account/device，session/space 取批次快照，组织轮额外校验当前有效成员资格，跨账号 404；`next_poll_after_ms` 为可空 `Long`，open/closing 返回轮询间隔、closed 为 null）；调用链请求头 `X-UWork-Reply-Id`（轮标识）与 `X-UWork-Request-Id`（单次模型调用标识，重试不变更）。
+
+**辅助轮协议扩展（2026-12-23 登记，ADR-032；细则 §5.13）**：`PrecheckRequest` 增可选 `round_kind`（缺省 `chat`，取值 `chat`/`auxiliary`）；`auxiliary` 时 `reply_id` 为合成轮标识（`aux_` 前缀＋12 位短 ID）、`session_id` 为空，新轮路径只校验主体、模型就绪与生效价格、并发容量，不校验会话存在；`RoundReadResponse` 增 `round_kind` 供恢复扫描与消费方区分。不新增错误码，沿用既有 `BILLING_ROUND_INVALID`／`BILLING_PRECHECK_REQUIRED`／`BILLING_CONCURRENCY_LIMIT` 等。
 
 **内核云端轮客户端边界语义（2026-12-06 权限契约整改登记，D1/D2）**：`RoundBilling.get_round` 按 HTTP 语义三分——404 抛 `CloudRoundUnavailable`（存在性未知，可能跨账号/设备不符/非成员，不得据此推断无轮）；**401 抛 `CloudCredentialInvalid`（凭证失效，认证域）**；其余非 2xx/网络失败/未持有登录态返回 `None`（不可达语义，传输域）。`chat_hitl._acquire_running` 据此映射：`CloudCredentialInvalid`→`credential_invalid`、云端轮终态→`round_terminal`、`None`×2→`admission_unknown`、429→`waiting_admission`。恢复扫描 `round_recovery` 对 `CloudCredentialInvalid` 按不可达降级（不标终态、不虚构 expired），CAS 用读到的 `state_version`（删硬编码 1），已处目标执行态则跳过转换。
 
@@ -339,6 +341,24 @@ cost = ceil4((12000+13000)/1000000×210 + (600+900)/1000000×840 + 3×2)
 **发票对订阅订单口径**：已履约 paid 的 first/renewal/upgrade 按实付金额申请开票；payment_conflict 先人工确认款项处置，不静默抹款或重复开票。无退款则无产品发票冲红场景（reversed 保留未启用）；closed 未支付无可开票金额。
 
 **订阅验收（个人 US-CLI-73=P0）**：① active 试用转正式成功，试用行 canceled、正式行 active，旧试用 lot 不失效；② past_due 与 active 不能双占位；③ 两个不同订单同 expected revision 同时支付，仅一笔履约、revision 单调增加，另一 payment_conflict 可审计，重复回调不新增 lot；④ 第一次失败转 past_due，次日仍被扫描并可恢复 active，每周期最多 3 笔且每日一笔；⑤ 任务重跑/支付超时不重复扣款；⑥ 退订/解散与迟到成功交错转冲突处置、不恢复 auto_renew；⑦ 到期权益停止、lot 按自身期限保留、降级仅到期重购；⑧ 组织开通冲突不吞已付款。以上为功能验收判据，MySQL 行锁/支付集成待实测。
+
+## 5.13 轮外调用：辅助轮与向量模型计价（2026-12-23 目标态，ADR-031/ADR-032/ADR-034）
+
+### 5.13.1 辅助轮（M5）
+
+- **适用与归属**：轮外模型调用（记忆整理、文档嵌入与检索）建独立辅助轮；记忆写回仍在聊天轮内归属当前轮，不另建轮；聊天轮内的压缩、标题等既有辅助调用归属当前轮的口径不变；自定义模型（含本地档，M3）不建轮、不计费（沿用免计费口径）。
+- **标识与建轮**：辅助轮以合成轮标识 `reply_id`（`aux_`＋12 位 base32 小写，`^aux_[a-z2-7]{12}$`，内核生成）＋真实 `space_id`＋真实 `model_id` 建轮，`session_id` 为空；批次 `round_kind='auxiliary'`，聊天轮（含官方内部唤醒/委派轮）`round_kind='chat'`（缺省）。复用 `POST /api/v1/billing/rounds`：`PrecheckRequest` 增可选 `round_kind`；辅助轮新轮路径只校验主体（账号/设备、组织空间主体与成员资格、模型许可）、模型就绪与生效价格、并发容量，不校验会话存在；同 reply_id 重复预检沿用归属校验（account/device/space/round_kind，session 为空）并返回冻结快照、不延长租期；closing/closed/stopped/expired 拒绝不重开。
+- **生命周期与租期**：建轮（预检）→ 逐调用带 `X-UWork-Reply-Id`（合成轮标识）与 `X-UWork-Request-Id` 经网关（按调用类型走对话补全或统一嵌入出口）→ 显式收口（`POST /api/v1/billing/rounds/{reply_id}/close`）。租期固定 2 小时（`expires_at = opened_at + 2 小时`），**不续期**，无续期端点或参数；超长任务须分批新建辅助轮或按文档分轮。过期沿用既有租期扫描收敛（`stop_reason=expired`、`finished_reason=interrupted`、`execution_state=terminal`、`status=closing`）。辅助轮无 HITL，不进入 `awaiting_permission`；预检成功即 `execution_state=running`，收口即 `terminal`。
+- **并发**：辅助轮占用主体并发名额，与聊天轮共用同一 `max_concurrent_runs` 计数（`execution_state=running` 且未过期的批次计数，不设独立并发池或专用配额）；满额按既有 `BILLING_CONCURRENCY_LIMIT`（429，detail 含当前占用与上限）拒绝；记忆整理与文档导入的调度由内核避免与对话并发抢占上限（内核侧登记）。
+- **与聊天轮的区分口径（实施前定稿口径）**：`business_settle_batch.round_kind`（`chat`/`auxiliary`）为权威区分，随 `GET /api/v1/me/billing/rounds/{reply_id}` 轮读响应 `round_kind` 下发；`reply_id` 的 `aux_` 前缀与 `session_id` 为空为第二判据。辅助轮没有官方会话与官方回复：内核恢复扫描只对 `round_kind='chat'` 轮做官方探测，不得对 `auxiliary` 轮按官方终态推断收口；辅助轮仅按云端轮读状态与租期过期收敛，并由创建方显式 close；云端租期扫描照常兜底。
+- **账务同构**：辅助轮与聊天轮使用同一 `business_settle_batch`／`business_gateway_call_record`／`business_usage_record`／`business_credit_ledger_entry` 结构（一轮 1 批次＋N 明细，按 `reply_id` 归属与出账），usage 明细 `source` 取既有值（记忆整理 `memory`、嵌入 `embedding` 等）；不新建第二套轮表。错误码不新增，沿用 `BILLING_ROUND_INVALID`（归属不符/终态/过期）、`BILLING_PRECHECK_REQUIRED`、`BILLING_CONCURRENCY_LIMIT`、`BILLING_SUBJECT_SUSPENDED`、`MODEL_NOT_READY`、`BILLING_CALL_REPLAYED` 与网关码面。
+
+### 5.13.2 向量模型计价（M2/M3/M4）
+
+- **范围与收费归属**：平台向量模型（能力标签 `embedding`）经统一嵌入出口（§6.5.6，ADR-031）调用并按模型价格计费；记忆写回、记忆整理、文档嵌入与检索的平台模型调用均纳入计费（写回在聊天轮内归属当前轮；记忆整理与文档嵌入/检索在辅助轮内归属该辅助轮）。自定义模型（含本地档向量模型）本机直连、不经云端中继、不建轮、不收费（M2/M3，ADR-034）。
+- **计价维度（不新增维度）**：沿用 §5.4 现有四维价格结构与三态，不新增计价维度；向量模型只按输入维度计费：`input_tokens` 取归一后的嵌入输入 token（§6.5.6 用量归一），`raw_i = input_tokens / 1,000,000 × input_uncached_credits_per_mtok`；输出、缓存读、缓存写维度无用量（按 0 贡献），思考模式输出价不适用（嵌入无输出、不触发思考模式）。其余规则（阶梯按单次请求输入长度、忙闲时段按调用发生时刻、每轮累计差额、`ceil4`、最低计费 `min_charge_credits`、封账与对账）全部沿用 §5.4.2/§5.5。
+- **平台价要求**：向量模型须有生效平台价（§6.5.6）：输入维度有效平台价，其余无用量三维按既有三态显式声明不收费（`declared_free`）或真免费（`priced` 且 0）；任一维度 `missing` 即告警态 `price_incomplete` 不可用，未配平台价时预检拒绝（`MODEL_NOT_READY`；无生效价格时 `BILLING_ROUND_INVALID`，detail 含「模型无生效价格」）。
+- **预检与切换**：辅助轮预检冻结本轮获准模型的完整平台价集（§5.5.2-1），换模型不沿用他模型价格；账号级向量模型切换后既有计费批次按各自冻结快照结算，不追溯历史账单（切换语义与索引重建由内核侧登记）。
 
 ---
 

@@ -353,10 +353,10 @@ def test_l1_second_half_trial_default_space_round_consumption(
     mysql_exec(
         SERVER_DB,
         "INSERT INTO business_model_price_version (id, model_id, rate_version, coefficient,"
-        " exchange_ratio, input_uncached_credits_per_ktok, cache_read_credits_per_ktok,"
-        " cache_write_credits_per_ktok, output_credits_per_ktok, min_charge_credits,"
+        " exchange_ratio, input_uncached_credits_per_mtok, cache_read_credits_per_mtok,"
+        " cache_write_credits_per_mtok, output_credits_per_mtok, min_charge_credits,"
         " effective_from)"
-        " VALUES ('mpvl1b000001', '" + MODEL_ID + "', 1, 1, 1000, 1.7, 0.17, 2.0, 5.1,"
+        " VALUES ('mpvl1b000001', '" + MODEL_ID + "', 1, 1, 1000, 1700, 170, 2000, 5100,"
         " 0.1, '2026-01-01 00:00:00')",
     )
     # 体验套餐：净库无种子——创建并上架后注册发放。

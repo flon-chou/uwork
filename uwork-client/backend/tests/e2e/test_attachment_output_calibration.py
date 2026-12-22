@@ -454,13 +454,13 @@ def calibration_model(
     mysql_exec(
         SERVER_DB,
         "INSERT INTO business_model_price_version (id, model_id, rate_version, coefficient,"
-        " exchange_ratio, input_uncached_credits_per_ktok, cache_read_credits_per_ktok,"
-        " cache_write_credits_per_ktok, output_credits_per_ktok, min_charge_credits,"
+        " exchange_ratio, input_uncached_credits_per_mtok, cache_read_credits_per_mtok,"
+        " cache_write_credits_per_mtok, output_credits_per_mtok, min_charge_credits,"
         " effective_from)"
-        " VALUES ('mpvcalib0001', %s, 1, 1, 1000, 1.7, 0.17, 2.0, 5.1,"
+        " VALUES ('mpvcalib0001', %s, 1, 1, 1000, 1700, 170, 2000, 5100,"
         " 0.1, '2026-01-01 00:00:00') ON DUPLICATE KEY UPDATE"
-        " input_uncached_credits_per_ktok = VALUES(input_uncached_credits_per_ktok),"
-        " output_credits_per_ktok = VALUES(output_credits_per_ktok)",
+        " input_uncached_credits_per_mtok = VALUES(input_uncached_credits_per_mtok),"
+        " output_credits_per_mtok = VALUES(output_credits_per_mtok)",
         (model_id,),
     )
     _publish_calibration_trial_plan(operator_bearer, stamp)

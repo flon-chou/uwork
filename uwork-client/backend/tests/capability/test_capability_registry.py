@@ -38,7 +38,7 @@ def _overlay(**overrides):
         "thinking_levels": ["low", "medium", "high", "xhigh", "max"],
         "default_window_tokens": 200_000,
         "level_map": {},
-        "price": {"rate_version": 1, "input_credits_per_ktok": "0.8"},
+        "price": {"rate_version": 1},
     }
     row.update(overrides)
     return row

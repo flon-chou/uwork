@@ -1,114 +1,317 @@
-"""知识库句柄注册表（T-c07；US-CLI-75；§8.12）。
+"""知识库官方承载基础设施（M7/M8；§8.19.2；ADR-033）。
 
-KB 句柄单例注册表（同 §8.7 记忆注册表模式）：``registry[kb_id]=(句柄,
-引用计数)``，禁每轮新建；Qdrant ``path`` 单实例（全账号共用
-``knowledge_bases/index/``、每库一 collection，裁定 R-E）；切账号关闭全部
-句柄；重建/删索引前先停句柄（§1.7 操作影响矩阵）。
-
-嵌入模型建库锁定（Q-7：云嵌入唯一档，经模型网关）——``embedding_factory``
-由装配方注入（产品形态＝网关凭证构造 ``OpenAIEmbeddingModel``；测试注入
-假嵌入），注册表不持凭证（manifest 无密钥红线）。
+- ``KbBlobStore``：官方 ``LocalBlobStore`` 子类，保持数据根布局
+  ``knowledge_bases/<kb_id>/raw/<doc_id>``（官方键 ``kb/<kb_id>/<doc_id>``）。
+- ``KbManager``：官方 ``CollectionPerKbManager`` 子类（一库一 collection），
+  句柄供内核检索装配与官方索引 worker 使用；官方 ``ChatService``/
+  ``RealtimeService`` 按会话 ``knowledge_config`` 自动挂接的路径被显式拒绝
+  （内核检索中间件保留重排与失败显式化），索引 worker 的文档嵌入走辅助轮归属。
+- ``KbRuntime``：账号级知识库装配产物（管理器/blob/解析器/分块器/检索工厂，
+  绑定官方应用后提供 ``KbService``）。
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import contextvars
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from agentscope.embedding import EmbeddingModelBase
-from agentscope.rag import KnowledgeBase, QdrantStore
+from agentscope.app.rag.blob_store import LocalBlobStore
+from agentscope.app.rag.knowledge_base_manager import (
+    CollectionPerKbManager,
+    KnowledgeBaseNotFoundError,
+)
+from agentscope.app.storage import KnowledgeBaseRecord
+from agentscope.embedding import EmbeddingModelCard
+from agentscope.rag import ApproxTokenChunker, Chunk, ChunkerBase, KnowledgeBase, QdrantStore
+
+from uwork_kernel.knowledge.importer import LOCAL_PARSERS, OfficialKbApi
+from uwork_kernel.model.config import (
+    EMBEDDING_MODEL_CLASSES,
+    AccountMemoryModels,
+)
+from uwork_kernel.platform.errors import CodeMessageError
+from uwork_kernel.turn.auxiliary import AuxiliaryRoundService
+
+# 官方 IndexWorker 同任务内先取库记录再取句柄；该标记只放行索引 worker，
+# 阻止官方 ChatService/RealtimeService 自动挂接 RAGMiddleware。
+_INDEX_SCOPE: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "uwork_kb_index_scope", default=False
+)
+
+SessionKbIdsOf = Callable[[str, str, str], Awaitable[list[str]]]
+SpaceIdOf = Callable[[], str]
+
+# 错误码（§8.19.4 唯一登记）
+KB_NOT_FOUND = "KB_NOT_FOUND"
+KB_EMBEDDING_LOCKED = "KB_EMBEDDING_LOCKED"
+KB_EMBEDDING_UNAVAILABLE = "KB_EMBEDDING_UNAVAILABLE"
+KB_CONFIRM_REQUIRED = "KB_CONFIRM_REQUIRED"
+KB_DISCLOSURE_REQUIRED = "KB_DISCLOSURE_REQUIRED"
 
 
-class KnowledgeBaseRegistry:
-    """官方 ``KnowledgeBase`` 句柄的账号级单例注册表。"""
+class KbError(CodeMessageError):
+    """知识库域产品错误（code＋中文提示）。"""
+
+
+def require_disclosure(confirmed: bool) -> None:
+    """云嵌入告知确认门（H-1：b64 物化前先过门，未确认零落盘）。"""
+    if confirmed:
+        return
+    raise KbError(
+        KB_DISCLOSURE_REQUIRED,
+        "云嵌入告知未确认：须先确认外发片段/目标服务/费用（US-CLI-75）",
+    )
+
+
+@dataclass
+class KbMeta:
+    """建库结果投影（无密钥；配置以官方库记录为准）。"""
+
+    kb_id: str
+    name: str
+    embedding_model: str
+    dimensions: int
+    collection: str
+    created_at: float = 0.0
+    description: str = ""
+
+
+class KbBlobStore(LocalBlobStore):
+    """官方本地 blob store：官方键 ``kb/<kb_id>/<doc_id>`` 映射到库内 ``raw/``。"""
+
+    def _path_for(self, key: str) -> Path:
+        parts = Path(key).parts
+        if len(parts) == 3 and parts[0] == "kb":
+            kb_id, doc_id = parts[1], parts[2]
+            if kb_id in ("", ".", "..") or doc_id in ("", ".", ".."):
+                raise ValueError(f"Invalid blob key: {key!r}")
+            path = (self._root / kb_id / "raw" / doc_id).resolve()
+            if self._root not in path.parents:
+                raise ValueError(f"Blob key {key!r} escapes the root directory.")
+            return path
+        return super()._path_for(key)
+
+
+def embedding_card_of(model_id: str) -> EmbeddingModelCard | None:
+    """按平台模型 ID（provider/upstream 形态）匹配官方嵌入模型卡。"""
+    candidates = (model_id, model_id.rsplit("/", 1)[-1])
+    for cls in EMBEDDING_MODEL_CLASSES:
+        for card in cls.list_models():
+            if card.name in candidates:
+                return card
+    return None
+
+
+class IndexingKnowledgeBase(KnowledgeBase):
+    """索引 worker 句柄：插入文档（嵌入调用）包在辅助轮归属内。"""
 
     def __init__(
         self,
-        index_dir: Path,
-        embedding_factory: Callable[[str, int], EmbeddingModelBase[Any]],
+        inner: KnowledgeBase,
+        aux_round: Any,
+        space_id_of: SpaceIdOf,
     ) -> None:
-        self._index_dir = index_dir
-        self._embedding_factory = embedding_factory
-        self._store: QdrantStore | None = None
-        self._handles: dict[str, tuple[KnowledgeBase, int]] = {}
+        super().__init__(
+            name=inner.name,
+            description=inner.description,
+            embedding_model=inner.embedding_model,
+            vector_store=inner.vector_store,
+            collection=inner.collection,
+            metadata_filter=inner.metadata_filter,
+        )
+        self._aux_round = aux_round
+        self._space_id_of = space_id_of
+
+    async def insert_document(
+        self,
+        chunks: list[Chunk],
+        document_id: str | None = None,
+        document_metadata: dict[str, Any] | None = None,
+    ) -> str:
+        model = self.embedding_model
+        model_id = str(getattr(model, "model", ""))
+        async with self._aux_round.open(
+            space_id=self._space_id_of(), model_id=model_id
+        ) as reply_id:
+            if hasattr(model, "reply_hint"):
+                model.reply_hint = reply_id
+            return await super().insert_document(
+                chunks, document_id=document_id, document_metadata=document_metadata
+            )
+
+
+class KbManager(CollectionPerKbManager):
+    """官方一库一 collection 管理器子类：句柄门控＋索引辅助轮归属。"""
+
+    def __init__(
+        self,
+        storage: Any,
+        vector_store: Any,
+        *,
+        aux_round: Any,
+        space_id_of: SpaceIdOf,
+    ) -> None:
+        super().__init__(storage, vector_store)
+        self._aux_round = aux_round
+        self._space_id_of = space_id_of
+
+    async def get_knowledge_base(
+        self, user_id: str, knowledge_base_id: str
+    ) -> KnowledgeBaseRecord | None:
+        # 官方 IndexWorker 的固定调用序列（先取库记录再取句柄）在此打标
+        _INDEX_SCOPE.set(True)
+        return await super().get_knowledge_base(user_id, knowledge_base_id)
+
+    async def get_knowledge(
+        self, user_id: str, knowledge_base_id: str
+    ) -> KnowledgeBase:
+        if not _INDEX_SCOPE.get():
+            raise KnowledgeBaseNotFoundError(
+                f"Knowledge base {knowledge_base_id!r} 的句柄仅由内核检索装配解析"
+            )
+        handle = await super().get_knowledge(user_id, knowledge_base_id)
+        return IndexingKnowledgeBase(handle, self._aux_round, self._space_id_of)
+
+    async def resolve_knowledge(
+        self, user_id: str, knowledge_base_id: str
+    ) -> KnowledgeBase:
+        """内核检索装配与显式检索的句柄解析（不经官方自动挂接路径）。"""
+        return await super().get_knowledge(user_id, knowledge_base_id)
+
+
+def session_kb_ids_reader(storage: Any) -> SessionKbIdsOf:
+    """官方会话配置字段 ``knowledge_config.knowledge_base_ids`` 读取器。"""
+
+    async def read(user_id: str, agent_id: str, session_id: str) -> list[str]:
+        session = await storage.get_session(user_id, agent_id, session_id)
+        if session is None:
+            return []
+        config = session.config.knowledge_config
+        return list(config.knowledge_base_ids) if config is not None else []
+
+    return read
+
+
+def space_id_provider(spaces_manager: Any, account_id: str) -> SpaceIdOf:
+    """辅助轮真实空间标识：知识库为账号级，取本账号活跃空间，无空间时回落账号键。
+
+    云端预检对个人主体只记录 space_id（组织空间才解析组织主体）；知识库账号级
+    调用按个人账号计费，尚无本地空间的新账号仍需可建可导。
+    """
+
+    def resolve() -> str:
+        spaces = spaces_manager.list_spaces()
+        if spaces:
+            return str(spaces[0].id)
+        return account_id
+
+    return resolve
+
+
+class KbRuntime:
+    """账号级知识库装配产物（官方管理器＋blob＋解析器＋检索工厂＋服务）。"""
+
+    def __init__(
+        self,
+        *,
+        account_id: str,
+        account_dir: Path,
+        storage: Any,
+        vector_store: Any,
+        blob_store: KbBlobStore,
+        manager: KbManager,
+        account_models: AccountMemoryModels,
+        aux_round: Any,
+        space_id_of: SpaceIdOf,
+        server_url: str,
+    ) -> None:
+        self.account_id = account_id
+        self._account_dir = account_dir
+        self._storage = storage
+        self._vector_store = vector_store
+        self._blob_store = blob_store
+        self.manager = manager
+        self._account_models = account_models
+        self._aux_round = aux_round
+        self._space_id_of = space_id_of
+        self._server_url = server_url
+        self.parsers = list(LOCAL_PARSERS)
+        self.chunkers: list[type[ChunkerBase]] = [ApproxTokenChunker]
+        self.blob_store = blob_store
+        self._service: Any = None
+        from uwork_kernel.knowledge.rag import build_rag_middleware_factory
+
+        self.rag_factory = build_rag_middleware_factory(
+            manager, session_kb_ids_reader(storage)
+        )
+
+    def bind_app(self, app: Any, secret: bytes) -> None:
+        from uwork_kernel.knowledge.service import KbService
+        from uwork_kernel.transport.client import OfficialClient
+
+        self._service = KbService(
+            account_id=self.account_id,
+            account_dir=self._account_dir,
+            official=OfficialClient(app, self.account_id, secret=secret),
+            kb_api=OfficialKbApi(app, self.account_id, secret=secret),
+            manager=self.manager,
+            storage=self._storage,
+            vector_store=self._vector_store,
+            blob_store=self._blob_store,
+            account_models=self._account_models,
+            aux_round=self._aux_round,
+            space_id_of=self._space_id_of,
+            server_url=self._server_url,
+        )
 
     @property
-    def index_dir(self) -> Path:
-        return self._index_dir
-
-    async def _ensure_store(self) -> QdrantStore:
-        """Qdrant path 单实例：懒建一次，全库共用（每库一 collection）。"""
-        if self._store is None:
-            self._index_dir.mkdir(parents=True, exist_ok=True)
-            store = QdrantStore(path=str(self._index_dir))
-            await store.__aenter__()
-            self._store = store
-        return self._store
-
-    async def acquire(
-        self,
-        kb_id: str,
-        name: str,
-        description: str,
-        collection: str,
-        embedding_model_id: str,
-        dimensions: int,
-    ) -> KnowledgeBase:
-        """取句柄（存在即复用＋引用计数；不存在经官方构造装配）。"""
-        entry = self._handles.get(kb_id)
-        if entry is not None:
-            self._handles[kb_id] = (entry[0], entry[1] + 1)
-            return entry[0]
-        store = await self._ensure_store()
-        embedding = self._embedding_factory(embedding_model_id, dimensions)
-        handle = KnowledgeBase(
-            name=name,
-            description=description,
-            embedding_model=embedding,
-            vector_store=store,
-            collection=collection,
-        )
-        self._handles[kb_id] = (handle, 1)
-        return handle
-
-    def release(self, kb_id: str) -> None:
-        entry = self._handles.get(kb_id)
-        if entry is None:
-            return
-        handle, count = entry
-        if count <= 1:
-            del self._handles[kb_id]
-        else:
-            self._handles[kb_id] = (handle, count - 1)
-
-    async def stop_handle(self, kb_id: str) -> None:
-        """停句柄（重建/删索引前；引用计数清零后移除）。"""
-        self._handles.pop(kb_id, None)
-
-    def handle_of(self, kb_id: str) -> KnowledgeBase | None:
-        entry = self._handles.get(kb_id)
-        return entry[0] if entry else None
-
-    async def close_all(self) -> None:
-        """切账号/关停：关全部句柄并退出 Qdrant 单实例。"""
-        self._handles.clear()
-        if self._store is not None:
-            await self._store.__aexit__(None, None, None)
-            self._store = None
-
-    def snapshot(self) -> dict[str, dict[str, Any]]:
-        """注册表视图（治理信息：句柄数与引用计数）。"""
-        return {
-            kb_id: {"collection": handle.collection, "refs": count}
-            for kb_id, (handle, count) in self._handles.items()
-        }
+    def service(self) -> Any:
+        if self._service is None:
+            raise RuntimeError("KbRuntime 尚未绑定应用")
+        return self._service
 
 
-def default_embedding_factory(
-    _model_id: str, _dimensions: int
-) -> EmbeddingModelBase[Any]:
-    """产品默认：云嵌入经模型网关（凭证由装配方注入；本工厂仅占位报错）。"""
-    raise ValueError(
-        "云嵌入实例须经模型网关凭证构造（主进程注入），未配置时不建索引"
+def build_kb_runtime(
+    *,
+    account_id: str,
+    account_dir: Path,
+    storage: Any,
+    server_url: str,
+    auth_state: Any,
+    billing: Any,
+    pending: Any,
+    coordinator: Any,
+    platform_db: Path,
+    spaces_manager: Any,
+) -> KbRuntime:
+    """账号级知识库装配：官方管理器用一库一 collection，向量库与 raw 落账号目录。"""
+    index_dir = account_dir / "knowledge_bases" / "index"
+    index_dir.mkdir(parents=True, exist_ok=True)
+    vector_store = QdrantStore(path=str(index_dir))
+    blob_store = KbBlobStore(account_dir / "knowledge_bases")
+    aux_round = AuxiliaryRoundService(
+        billing=billing,
+        pending=pending,
+        coordinator=coordinator,
+        db_path=platform_db,
+    )
+    space_id_of = space_id_provider(spaces_manager, account_id)
+    manager = KbManager(
+        storage, vector_store, aux_round=aux_round, space_id_of=space_id_of
+    )
+    account_models = AccountMemoryModels(server_url, auth_state=auth_state)
+    return KbRuntime(
+        account_id=account_id,
+        account_dir=account_dir,
+        storage=storage,
+        vector_store=vector_store,
+        blob_store=blob_store,
+        manager=manager,
+        account_models=account_models,
+        aux_round=aux_round,
+        space_id_of=space_id_of,
+        server_url=server_url,
     )

@@ -1,190 +1,167 @@
-"""本地知识库创建与建库判据（T-c07；US-CLI-75；§8.12；Q-7 已裁）。
+"""本地知识库官方承载判据（US-CLI-75/103；§8.19.2；ADR-033）。
 
-- 建库：一库一目录＋manifest 无密钥＋嵌入模型建库锁定（换模型拒绝＋
-  UI 明示新建库）；Qdrant path 单实例每库一 collection；
-- 导入：官方管线状态机推进至 ready；失败显式置 error＋原因（不静默）；
-  源文件与索引分目录；解析阶段零外发（代理断言：解析期间无嵌入调用）；
-- 云嵌入告知：外发片段/目标服务/费用三分列；未确认拒导入；
-- 删除级联（向量＋记录＋源文件）＋二次确认；跨账号隔离；
-- 重建：停句柄后一键重建派生态。
+- 建库取账号级向量模型（平台经网关）并锁定于官方库记录；维度按官方模型卡
+  与 DimensionPolicy 校验；缺失/本地档未就绪显式拒绝不回落；
+- 导入经官方端点与索引 worker（本地 Parser 解析、状态机 ready/error 显式），
+  文档嵌入走辅助轮归属并逐调用带合成轮标识；
+- 云嵌入告知确认门先行（未确认零落盘）；删库级联＋二次确认；锁定模型不可用
+  显式失败；检索辅助轮归属；重建索引按保留源文件重派生态；跨账号隔离；
+- 旧自研 manifest/docs.json 与自研句柄注册表不再产生。
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
+import base64
 from pathlib import Path
 
-import pydantic
+import httpx
 import pytest
-from agentscope.embedding import EmbeddingModelBase, EmbeddingResponse
 
-from uwork_kernel.knowledge.base import KnowledgeBaseRegistry
+from tests.support.knowledge_fake_cloud import (
+    DEFAULT_DIMENSIONS,
+    DEFAULT_EMBEDDING_MODEL,
+    FakeCloud,
+)
+from tests.support.knowledge_stack import (
+    ACCOUNT,
+    SPACE_ID,
+    official_kb_stack,
+    wait_docs,
+    write_import_file,
+)
+from uwork_kernel.api.kb import build_kb_router
+from uwork_kernel.assembly.app import build_app
+from uwork_kernel.knowledge.base import KbBlobStore
+from uwork_kernel.knowledge.importer import LOCAL_PARSERS, sanitize_filename
 from uwork_kernel.knowledge.service import (
     KB_CONFIRM_REQUIRED,
     KB_DISCLOSURE_REQUIRED,
+    KB_EMBEDDING_LOCKED,
+    KB_EMBEDDING_UNAVAILABLE,
     KB_NOT_FOUND,
-    ImportFile,
     KbError,
-    KbService,
+)
+from uwork_kernel.model.config import VECTOR_MODEL_REQUIRED, ModelConfigUnavailable
+from uwork_kernel.platform.identity import sign_ticket
+from uwork_kernel.platform.runtime_auth import (
+    GATEWAY_TOKEN_PLACEHOLDER,
+    RuntimeAuthState,
 )
 
-ACCOUNT = "qz4m2xk7ab3c"
 OTHER_ACCOUNT = "m8k2pc6txq4a"
-EMBEDDING_MODEL = "text-embedding-3-small"
-DIMENSIONS = 64
+SECRET = b"kb-service-ticket-secret-0123456789"
+@pytest.fixture(autouse=True)
+def _gateway_auth(monkeypatch: pytest.MonkeyPatch) -> None:
+    from uwork_kernel.platform import runtime_auth as auth
+
+    monkeypatch.setattr(auth, "current", RuntimeAuthState("login-token", "gateway-token"))
 
 
-class RecordingEmbedding(EmbeddingModelBase[str]):
-    """假云嵌入：记录调用时刻（供解析零外发代理断言）。"""
+@pytest.fixture()
+def cloud() -> FakeCloud:
+    server = FakeCloud().start()
+    try:
+        yield server
+    finally:
+        server.stop()
 
-    def __init__(self, model: str, dimensions: int) -> None:
-        from agentscope.credential import CredentialBase  # noqa: PLC0415
 
-        class _EmptyParams(pydantic.BaseModel):
-            pass
+def _headers_of(call: dict[str, object]) -> dict[str, str]:
+    raw = call.get("headers")
+    if not isinstance(raw, dict):
+        return {}
+    return {str(key).lower(): str(value) for key, value in raw.items()}
 
-        super().__init__(
-            credential=CredentialBase(),
-            model=model,
-            dimensions=dimensions,
-            parameters=_EmptyParams(),
-            context_size=8191,
-            batch_size=64,
-            max_retries=1,
-            retry_delay=0.0,
+
+async def test_create_kb_uses_account_vector_model_and_locks_official_record(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        meta = await stack.service.create_kb("政务资料库")
+        assert meta.embedding_model == DEFAULT_EMBEDDING_MODEL
+        assert meta.dimensions == DEFAULT_DIMENSIONS
+        assert meta.collection == f"kb_{meta.kb_id}"
+        kb_dir = stack.account_dir / "knowledge_bases" / meta.kb_id
+        assert (kb_dir / "raw").is_dir()
+        assert not (kb_dir / "manifest.json").exists()
+        assert not (kb_dir / "docs.json").exists()
+        record = await stack.storage.get_knowledge_base(stack.account, meta.kb_id)
+        assert record is not None
+        config = record.data.embedding_model_config
+        assert config.type == "uwork_gateway_credential"
+        assert config.model == DEFAULT_EMBEDDING_MODEL
+        assert config.dimensions == DEFAULT_DIMENSIONS
+        assert record.data.chunker_config is not None
+        assert record.data.chunker_config.type == "approx_token"
+        credential = await stack.storage.get_credential(
+            stack.account, config.credential_id
         )
-        self.calls: list[float] = []
+        assert credential is not None
+        # 凭证明文红线：官方记录只存占位串，真实令牌由运行时凭证解析
+        assert credential.data["api_key"] == GATEWAY_TOKEN_PLACEHOLDER
+        views = await stack.service.list_kbs()
+        assert len(views) == 1
+        view = views[0]
+        assert view["kb_id"] == meta.kb_id
+        assert view["embedding_model"] == DEFAULT_EMBEDDING_MODEL
+        assert view["dimensions"] == DEFAULT_DIMENSIONS
+        assert view["embedding_source"] == "platform"
+        assert view["collection"] == meta.collection
+        assert view["doc_count"] == 0
+        assert view["index_status"] == "ready"
 
-    async def _call_api(self, inputs):
-        self.calls.append(asyncio.get_running_loop().time())
-        return EmbeddingResponse(
-            embeddings=[
-                [float(len(item) % 7) + 0.1 * i for i in range(self.dimensions)]
-                for item in inputs
-            ],
+
+@pytest.mark.parametrize(
+    ("embedding_model_id",),
+    [(None,), ("",), ("byok:abc",), ("unknown-provider/no-such-model",)],
+)
+async def test_create_kb_rejects_missing_or_local_model_without_fallback(
+    tmp_path: Path, cloud: FakeCloud, embedding_model_id: str | None
+) -> None:
+    cloud.defaults["embedding_model_id"] = embedding_model_id
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        with pytest.raises(ModelConfigUnavailable) as exc:
+            await stack.service.create_kb("不可建")
+        assert exc.value.code == VECTOR_MODEL_REQUIRED
+        assert await stack.storage.list_knowledge_bases(stack.account) == []
+
+
+async def test_import_pipeline_reaches_ready_and_embeds_via_aux_round(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        meta = await stack.service.create_kb("资料")
+        doc = write_import_file(
+            tmp_path, "note.md", "# 标题\n" + "政务文档整理素材。" * 400
         )
-
-
-class EmbeddingRecorder:
-    """嵌入工厂＋调用记录（代理断言解析阶段零外发）。"""
-
-    def __init__(self) -> None:
-        self.instances: list[RecordingEmbedding] = []
-
-    def factory(self, model_id: str, dimensions: int) -> RecordingEmbedding:
-        embedding = RecordingEmbedding(model_id, dimensions)
-        self.instances.append(embedding)
-        return embedding
-
-    @property
-    def call_count(self) -> int:
-        return sum(len(instance.calls) for instance in self.instances)
-
-
-def _service(
-    tmp_path: Path, account: str = ACCOUNT
-) -> tuple[KbService, EmbeddingRecorder, KnowledgeBaseRegistry]:
-    account_dir = tmp_path / "accounts" / account
-    recorder = EmbeddingRecorder()
-    registry = KnowledgeBaseRegistry(
-        account_dir / "knowledge_bases" / "index", recorder.factory
-    )
-    return KbService(account_dir, registry), recorder, registry
-
-
-def _write_doc(tmp_path: Path, name: str, text: str) -> ImportFile:
-    path = tmp_path / name
-    path.write_text(text, encoding="utf-8")
-    return ImportFile(path=path, filename=name)
-
-
-async def _wait_ready(service: KbService, kb_id: str, doc_id: str, timeout: float = 10) -> object:
-    deadline = asyncio.get_running_loop().time() + timeout
-    while asyncio.get_running_loop().time() < deadline:
-        docs = service.list_docs(kb_id)
-        run = next((d for d in docs if d.doc_id == doc_id), None)
-        assert run is not None
-        if run.status in ("ready", "error"):
-            return run
-        await asyncio.sleep(0.05)
-    raise AssertionError("导入状态机未在时限内到达终态")
-
-
-async def test_create_kb_one_dir_locks_embedding_model(tmp_path: Path):
-    service, recorder, registry = _service(tmp_path)
-    meta = service.create_kb("政务资料库", EMBEDDING_MODEL, DIMENSIONS)
-    kb_dir = tmp_path / "accounts" / ACCOUNT / "knowledge_bases" / meta.kb_id
-    assert (kb_dir / "raw").is_dir()
-    manifest = json.loads((kb_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["embedding_model"] == EMBEDDING_MODEL
-    assert manifest["dimensions"] == DIMENSIONS
-    assert manifest["collection"] == f"kb_{meta.kb_id}"
-    # manifest 无密钥红线：不得出现任何 key/secret/token 字样键
-    assert not any(
-        "key" in k or "secret" in k or "token" in k for k in manifest
-    )
-    # 建库锁定：不存在「改嵌入模型」接口——只能新建库（负例）
-    second = service.create_kb("新库（换模型）", "another-embedding", 128)
-    assert second.kb_id != meta.kb_id
-    with pytest.raises(KbError):
-        service.create_kb("坏维度", EMBEDDING_MODEL, 0)
-    views = {k["kb_id"]: k for k in service.list_kbs()}
-    assert views[meta.kb_id]["embedding_model"] == EMBEDDING_MODEL
-    assert views[second.kb_id]["embedding_model"] == "another-embedding"
-
-
-async def test_import_pipeline_reaches_ready_and_parse_is_local(tmp_path: Path):
-    service, recorder, registry = _service(tmp_path)
-    meta = service.create_kb("资料", EMBEDDING_MODEL, DIMENSIONS)
-    doc = _write_doc(tmp_path, "note.md", "# 标题\n" + "政务文档整理素材。" * 400)
-
-    disclosure = service.cloud_embedding_disclosure(meta.kb_id, [doc])
-    assert disclosure["outbound"] == "文档分块文本片段与后续检索查询文本"
-    assert EMBEDDING_MODEL in disclosure["target_service"]
-    assert "计费" in disclosure["cost"]
-
-    runs = await service.import_docs(
-        meta.kb_id, [doc], confirmed_disclosure=True
-    )
-    assert runs[0].status == "pending"
-    run = await _wait_ready(service, meta.kb_id, runs[0].doc_id)
-    assert run.status == "ready", run.error
-    assert run.chunks > 1, "长文应分为多块"
-    # 源文件与索引分目录：raw/ 有原件；索引在共用 index/
-    raw_dir = tmp_path / "accounts" / ACCOUNT / "knowledge_bases" / meta.kb_id / "raw"
-    assert any(runs[0].doc_id in p.name for p in raw_dir.iterdir())
-    assert (tmp_path / "accounts" / ACCOUNT / "knowledge_bases" / "index").exists()
-    # 云嵌入确有外发调用（分块经网关）
-    assert recorder.call_count > 0
-
-
-async def test_import_requires_disclosure_confirmation(tmp_path: Path):
-    service, _recorder, _registry = _service(tmp_path)
-    meta = service.create_kb("资料", EMBEDDING_MODEL, DIMENSIONS)
-    doc = _write_doc(tmp_path, "a.txt", "内容")
-    with pytest.raises(KbError) as exc_info:
-        await service.import_docs(meta.kb_id, [doc], confirmed_disclosure=False)
-    assert exc_info.value.code == KB_DISCLOSURE_REQUIRED
-
-
-async def test_parse_stage_zero_outbound_proxy_assertion(tmp_path: Path):
-    """解析阶段零外发（代理断言）：官方本地 Parser 只读文件；嵌入调用
-    只发生在 chunking 之后的 indexing 阶段（Q-7：云嵌入经网关）。"""
-    service, recorder, _registry = _service(tmp_path)
-    meta = service.create_kb("零外发", EMBEDDING_MODEL, DIMENSIONS)
-    doc = _write_doc(tmp_path, "local.md", "纯本地解析素材。" * 400)
-    runs = await service.import_docs(meta.kb_id, [doc], confirmed_disclosure=True)
-    # pending→parsing→chunking 全程嵌入零调用（ recorder 在工厂级记录）
-    await _wait_ready(service, meta.kb_id, runs[0].doc_id)
-    # 嵌入调用数＝分块批次（只发生在 indexing），而解析由本地 Parser 承载：
-    # 断言管线期间嵌入实例只在 indexing 后有调用记录（每批一次）
-    assert recorder.call_count >= 1
-    # 本地解析器注册表不含任何网络型解析器（官方面全本地）
-    from uwork_kernel.knowledge.service import LOCAL_PARSERS
-
-    for parser in LOCAL_PARSERS:
-        assert type(parser).__name__ in {
+        disclosure = await stack.service.cloud_embedding_disclosure(meta.kb_id, [doc])
+        assert disclosure["outbound"] == "文档分块文本片段与后续检索查询文本"
+        assert meta.embedding_model in disclosure["target_service"]
+        assert "计费" in disclosure["cost"]
+        assert disclosure["requires_confirmation"] is True
+        runs = await stack.service.import_docs(meta.kb_id, [doc], confirmed_disclosure=True)
+        assert runs[0].status == "pending"
+        doc_id = runs[0].doc_id
+        settled = await wait_docs(stack.service, meta.kb_id, [doc_id])
+        run = settled[0]
+        assert run.status == "ready", run.error
+        assert run.chunks > 1, "长文应分为多块"
+        raw_dir = stack.account_dir / "knowledge_bases" / meta.kb_id / "raw"
+        assert (raw_dir / doc_id).is_file()
+        assert (stack.account_dir / "knowledge_bases" / "index").exists()
+        calls = cloud.embedding_snapshot()
+        assert calls, "文档分块经统一嵌入出口外发"
+        headers = _headers_of(calls[0])
+        assert headers["x-uwork-reply-id"] == stack.aux.reply_id
+        assert headers["x-uwork-request-id"].startswith("krq")
+        assert stack.aux.opened, "文档嵌入走辅助轮归属"
+        assert all(
+            space_id == SPACE_ID and model_id == meta.embedding_model
+            for space_id, model_id in stack.aux.opened
+        )
+        # 本地解析器注册表只含官方本地 Parser（解析阶段零外发）
+        assert {type(parser).__name__ for parser in LOCAL_PARSERS} == {
             "TextParser",
             "PDFParser",
             "WordParser",
@@ -194,164 +171,342 @@ async def test_parse_stage_zero_outbound_proxy_assertion(tmp_path: Path):
         }
 
 
-async def test_import_failure_explicit_error_state(tmp_path: Path):
-    service, _recorder, _registry = _service(tmp_path)
-    meta = service.create_kb("失败显式", EMBEDDING_MODEL, DIMENSIONS)
-    # 二进制内容伪装成 pdf：解析失败 → error＋原因（不静默）
-    bad = tmp_path / "broken.pdf"
-    bad.write_bytes(b"\x00\x01 not a pdf")
-    runs = await service.import_docs(
-        meta.kb_id,
-        [ImportFile(path=bad, filename="broken.pdf")],
-        confirmed_disclosure=True,
-    )
-    run = await _wait_ready(service, meta.kb_id, runs[0].doc_id)
-    assert run.status == "error"
-    assert run.error, "失败必须显式置原因"
-    # 库级 index_status 呈现 error
-    view = next(k for k in service.list_kbs() if k["kb_id"] == meta.kb_id)
-    assert view["index_status"] == "error"
+async def test_import_requires_disclosure_confirmation_zero_disk(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        meta = await stack.service.create_kb("资料")
+        doc = write_import_file(tmp_path, "a.txt", "内容")
+        with pytest.raises(KbError) as exc:
+            await stack.service.import_docs(meta.kb_id, [doc], confirmed_disclosure=False)
+        assert exc.value.code == KB_DISCLOSURE_REQUIRED
+        assert await stack.storage.list_knowledge_documents(stack.account, meta.kb_id) == []
+        raw_dir = stack.account_dir / "knowledge_bases" / meta.kb_id / "raw"
+        assert list(raw_dir.iterdir()) == []
+        assert cloud.embedding_snapshot() == []
 
 
-async def test_delete_kb_cascades_with_confirmation(tmp_path: Path):
-    service, _recorder, _registry = _service(tmp_path)
-    meta = service.create_kb("待删", EMBEDDING_MODEL, DIMENSIONS)
-    doc = _write_doc(tmp_path, "x.txt", "素材" * 50)
-    runs = await service.import_docs(meta.kb_id, [doc], confirmed_disclosure=True)
-    await _wait_ready(service, meta.kb_id, runs[0].doc_id)
-
-    with pytest.raises(KbError) as exc_info:
-        await service.delete_kb(meta.kb_id, confirm=False)
-    assert exc_info.value.code == KB_CONFIRM_REQUIRED
-
-    result = await service.delete_kb(meta.kb_id, confirm=True)
-    assert result["removed_docs"] == 1
-    kb_dir = tmp_path / "accounts" / ACCOUNT / "knowledge_bases" / meta.kb_id
-    assert not kb_dir.exists(), "源文件与记录随目录级联清理"
-    with pytest.raises(KbError):
-        service.list_docs(meta.kb_id)
+async def test_import_failure_explicit_error_state(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        meta = await stack.service.create_kb("失败显式")
+        bad = write_import_file(tmp_path, "broken.pdf", b"\x00\x01 not a pdf")
+        runs = await stack.service.import_docs(
+            meta.kb_id, [bad], confirmed_disclosure=True
+        )
+        run = (await wait_docs(stack.service, meta.kb_id, [runs[0].doc_id]))[0]
+        assert run.status == "error"
+        assert run.error, "失败必须显式置原因"
+        views = await stack.service.list_kbs()
+        assert views[0]["index_status"] == "error"
 
 
-async def test_account_isolation(tmp_path: Path):
-    service_a, recorder_a, _reg_a = _service(tmp_path)
-    service_b, _recorder_b, _reg_b = _service(tmp_path, OTHER_ACCOUNT)
-    meta_a = service_a.create_kb("A 的库", EMBEDDING_MODEL, DIMENSIONS)
-    assert service_b.list_kbs() == [], "他账号看不到本账号库"
-    with pytest.raises(KbError) as exc_info:
-        service_b.list_docs(meta_a.kb_id)
-    assert exc_info.value.code == KB_NOT_FOUND
-    assert recorder_a.call_count == 0
+async def test_delete_kb_cascades_with_confirmation(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        meta = await stack.service.create_kb("待删")
+        doc = write_import_file(tmp_path, "x.txt", "素材" * 50)
+        runs = await stack.service.import_docs(
+            meta.kb_id, [doc], confirmed_disclosure=True
+        )
+        await wait_docs(stack.service, meta.kb_id, [runs[0].doc_id])
+        with pytest.raises(KbError) as exc:
+            await stack.service.delete_kb(meta.kb_id, confirm=False)
+        assert exc.value.code == KB_CONFIRM_REQUIRED
+        result = await stack.service.delete_kb(meta.kb_id, confirm=True)
+        assert result["removed_docs"] == 1
+        assert result["collection_dropped"] == meta.collection
+        kb_dir = stack.account_dir / "knowledge_bases" / meta.kb_id
+        assert not kb_dir.exists()
+        assert await stack.storage.get_knowledge_base(stack.account, meta.kb_id) is None
+        with pytest.raises(KbError) as missing:
+            await stack.service.list_docs(meta.kb_id)
+        assert missing.value.code == KB_NOT_FOUND
+        assert await stack.service.list_kbs() == []
+        assert not await stack.vector_store.has_collection(meta.collection)
 
 
-async def test_rebuild_index_derived_state(tmp_path: Path):
-    service, _recorder, _registry = _service(tmp_path)
-    meta = service.create_kb("重建", EMBEDDING_MODEL, DIMENSIONS)
-    doc = _write_doc(tmp_path, "r.md", "重建素材。" * 400)
-    runs = await service.import_docs(meta.kb_id, [doc], confirmed_disclosure=True)
-    first = await _wait_ready(service, meta.kb_id, runs[0].doc_id)
-    assert first.status == "ready"
-
-    results = await service.search(meta.kb_id, "重建素材")
-    assert len(results) >= 1
-
-    with pytest.raises(KbError) as exc_info:
-        await service.rebuild_index(meta.kb_id, confirm=False)
-    assert exc_info.value.code == KB_CONFIRM_REQUIRED
-    rebuilt = await service.rebuild_index(meta.kb_id, confirm=True)
-    assert rebuilt, "重建按 raw/ 派生态重走管线"
-    run = await _wait_ready(service, meta.kb_id, rebuilt[0].doc_id)
-    assert run.status == "ready"
-    after = await service.search(meta.kb_id, "重建素材")
-    assert len(after) >= 1, "重建后可检索"
+async def test_account_isolation(tmp_path: Path, cloud: FakeCloud) -> None:
+    async with (
+        official_kb_stack(tmp_path, cloud, account=ACCOUNT) as first,
+        official_kb_stack(tmp_path, cloud, account=OTHER_ACCOUNT) as second,
+    ):
+        meta = await first.service.create_kb("A 的库")
+        assert await second.service.list_kbs() == []
+        with pytest.raises(KbError) as exc:
+            await second.service.list_docs(meta.kb_id)
+        assert exc.value.code == KB_NOT_FOUND
+        assert await second.storage.get_knowledge_base(OTHER_ACCOUNT, meta.kb_id) is None
+        assert cloud.embedding_snapshot() == []
 
 
-async def test_search_scoped_to_attached_kb_only(tmp_path: Path):
-    """跨库不串（US-CLI-76 红线前置）：检索只命中挂接库。"""
-    service, _recorder, _registry = _service(tmp_path)
-    kb_a = service.create_kb("甲库", EMBEDDING_MODEL, DIMENSIONS)
-    kb_b = service.create_kb("乙库", EMBEDDING_MODEL, DIMENSIONS)
-    doc_a = _write_doc(tmp_path, "a-only.md", "甲库独有素材：Alpha 项目档案。" * 300)
-    doc_b = _write_doc(tmp_path, "b-only.md", "乙库独有素材：Beta 项目档案。" * 300)
-    run_a = (await service.import_docs(kb_a.kb_id, [doc_a], confirmed_disclosure=True))[0]
-    run_b = (await service.import_docs(kb_b.kb_id, [doc_b], confirmed_disclosure=True))[0]
-    await _wait_ready(service, kb_a.kb_id, run_a.doc_id)
-    await _wait_ready(service, kb_b.kb_id, run_b.doc_id)
-
-    hits_a = await service.search(kb_a.kb_id, "Alpha 项目")
-    assert hits_a, "甲库检索命中"
-    assert all(hit["document_id"] == run_a.doc_id for hit in hits_a), "不得串入乙库"
-    hits_b = await service.search(kb_b.kb_id, "Beta 项目")
-    assert all(hit["document_id"] == run_b.doc_id for hit in hits_b)
-
-
-async def test_registry_singleton_and_close_all(tmp_path: Path):
-    service, _recorder, registry = _service(tmp_path)
-    meta = service.create_kb("单例", EMBEDDING_MODEL, DIMENSIONS)
-    doc = _write_doc(tmp_path, "s.txt", "单例素材" * 20)
-    runs = await service.import_docs(meta.kb_id, [doc], confirmed_disclosure=True)
-    await _wait_ready(service, meta.kb_id, runs[0].doc_id)
-    # 管线结束引用计数归零（release）——检索期再取句柄即单例复用
-    first = await registry.acquire(
-        meta.kb_id,
-        name=meta.name,
-        description="",
-        collection=meta.collection,
-        embedding_model_id=meta.embedding_model,
-        dimensions=meta.dimensions,
-    )
-    again = await registry.acquire(
-        meta.kb_id,
-        name=meta.name,
-        description="",
-        collection=meta.collection,
-        embedding_model_id=meta.embedding_model,
-        dimensions=meta.dimensions,
-    )
-    assert again is first, "句柄单例复用（禁每轮新建）"
-    assert registry.snapshot()[meta.kb_id]["refs"] == 2
-    await registry.close_all()
-    assert registry.handle_of(meta.kb_id) is None
-
-
-async def test_kb_endpoints_mounted_behind_ticket(tmp_path: Path, monkeypatch):
-    """app.py 挂接段（§8.13）：/v1/kb 面在票据门后可达。"""
-    import httpx
-
-    from tests.support import official_probe as probe
-    from uwork_kernel.assembly.app import build_app
-    from uwork_kernel.platform.identity import sign_ticket
-
-    monkeypatch.setenv("UWORK_DATA_ROOT", str(tmp_path / "data-root"))
-    secret = b"t-c07-kb-secret-0123456789ab"
-    app = build_app(
-        tmp_path / "data-root", secret=secret, server_url="http://127.0.0.1:1",
-        account_id=ACCOUNT,
-    )
-    server = probe._start_server(app)
-    base = f"http://127.0.0.1:{probe._get_port(server)}"
-    ticket = {"x-uwork-kernel-ticket": sign_ticket(secret, ACCOUNT)}
-    try:
-        with httpx.Client(base_url=base, headers=ticket, trust_env=False, timeout=30) as c:
-            empty = c.get("/v1/kb")
-            assert empty.status_code == 200 and empty.json() == {"kbs": []}
-            created = c.post(
-                "/v1/kb",
-                json={"name": "端点库", "embedding_model": EMBEDDING_MODEL, "dimensions": 8},
+async def test_locked_embedding_unavailable_explicit_without_fallback(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        meta = await stack.service.create_kb("锁模型")
+        record = await stack.storage.get_knowledge_base(stack.account, meta.kb_id)
+        assert record is not None
+        credential_id = record.data.embedding_model_config.credential_id
+        assert await stack.storage.delete_credential(stack.account, credential_id)
+        doc = write_import_file(tmp_path, "u.md", "素材" * 20)
+        with pytest.raises(KbError) as import_exc:
+            await stack.service.import_docs(
+                meta.kb_id, [doc], confirmed_disclosure=True
             )
+        assert import_exc.value.code == KB_EMBEDDING_UNAVAILABLE
+        with pytest.raises(KbError) as search_exc:
+            await stack.service.search(meta.kb_id, "素材")
+        assert search_exc.value.code == KB_EMBEDDING_UNAVAILABLE
+        with pytest.raises(KbError) as rebuild_exc:
+            await stack.service.rebuild_index(meta.kb_id, confirm=True)
+        assert rebuild_exc.value.code == KB_EMBEDDING_UNAVAILABLE
+        assert cloud.embedding_snapshot() == []
+        assert stack.aux.opened == []
+
+
+async def test_search_scoped_to_attached_kb_only(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        kb_a = await stack.service.create_kb("甲库")
+        kb_b = await stack.service.create_kb("乙库")
+        doc_a = write_import_file(
+            tmp_path, "a-only.md", "甲库独有素材：AlphaMark 项目档案。" * 300
+        )
+        doc_b = write_import_file(
+            tmp_path, "b-only.md", "乙库独有素材：BetaMark 项目档案。" * 300
+        )
+        run_a = (
+            await stack.service.import_docs(
+                kb_a.kb_id, [doc_a], confirmed_disclosure=True
+            )
+        )[0]
+        run_b = (
+            await stack.service.import_docs(
+                kb_b.kb_id, [doc_b], confirmed_disclosure=True
+            )
+        )[0]
+        await wait_docs(stack.service, kb_a.kb_id, [run_a.doc_id])
+        await wait_docs(stack.service, kb_b.kb_id, [run_b.doc_id])
+
+        hits_a = await stack.service.search(kb_a.kb_id, "AlphaMark 项目")
+        assert hits_a, "甲库检索命中"
+        assert all(hit["document_id"] == run_a.doc_id for hit in hits_a)
+        hits_b = await stack.service.search(kb_b.kb_id, "BetaMark 项目")
+        assert hits_b, "乙库检索命中"
+        assert all(hit["document_id"] == run_b.doc_id for hit in hits_b)
+        # 检索查询嵌入走辅助轮归属并带合成轮标识
+        assert stack.aux.opened[-1] == (SPACE_ID, kb_a.embedding_model or kb_b.embedding_model)
+        headers = _headers_of(cloud.embedding_snapshot()[-1])
+        assert headers["x-uwork-reply-id"] == stack.aux.reply_id
+
+
+async def test_rebuild_index_derived_state(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        meta = await stack.service.create_kb("重建")
+        doc = write_import_file(tmp_path, "r.md", "重建素材 RebuildMark。" * 400)
+        runs = await stack.service.import_docs(
+            meta.kb_id, [doc], confirmed_disclosure=True
+        )
+        old_id = runs[0].doc_id
+        first = (await wait_docs(stack.service, meta.kb_id, [old_id]))[0]
+        assert first.status == "ready"
+        assert await stack.service.search(meta.kb_id, "RebuildMark")
+        with pytest.raises(KbError) as exc:
+            await stack.service.rebuild_index(meta.kb_id, confirm=False)
+        assert exc.value.code == KB_CONFIRM_REQUIRED
+        rebuilt = await stack.service.rebuild_index(meta.kb_id, confirm=True)
+        assert rebuilt, "重建按保留源文件重走官方管线"
+        new_id = rebuilt[0].doc_id
+        assert new_id != old_id
+        after = (await wait_docs(stack.service, meta.kb_id, [new_id]))[0]
+        assert after.status == "ready", after.error
+        hits = await stack.service.search(meta.kb_id, "RebuildMark")
+        assert hits and all(hit["document_id"] == new_id for hit in hits)
+        raw_dir = stack.account_dir / "knowledge_bases" / meta.kb_id / "raw"
+        assert (raw_dir / new_id).is_file()
+        assert not (raw_dir / old_id).exists()
+        assert await stack.storage.get_knowledge_document(stack.account, meta.kb_id, old_id) is None
+
+
+async def test_create_kb_rejects_bad_dimension_policy(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    """维度不符合官方 DimensionPolicy 时按锁定语义拒绝（KB_EMBEDDING_LOCKED）。"""
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        from agentscope.app.rag.knowledge_base_manager import (
+            DimensionPolicy,
+            DimensionPolicyKind,
+        )
+
+        async def fixed_policy() -> DimensionPolicy:
+            return DimensionPolicy(kind=DimensionPolicyKind.FIXED, dimension=1024)
+
+        stack.manager.get_dimension_policy = fixed_policy  # type: ignore[method-assign]
+        with pytest.raises(KbError) as exc:
+            await stack.service.create_kb("维度不合")
+        assert exc.value.code == KB_EMBEDDING_LOCKED
+
+
+def test_kb_router_builder_exposed() -> None:
+    assert callable(build_kb_router)
+
+
+def test_blob_store_raw_layout_and_filename_sanitize(tmp_path: Path) -> None:
+    store = KbBlobStore(tmp_path / "knowledge_bases")
+    path = store._path_for("kb/kbabc/doc1")  # noqa: SLF001
+    assert path == (tmp_path / "knowledge_bases" / "kbabc" / "raw" / "doc1").resolve()
+    with pytest.raises(ValueError):
+        store._path_for("kb/../escape/doc1")  # noqa: SLF001
+    for evil in ("/etc/passwd", "../evil", "a\\b", "a\x00b", "名" * 128):
+        with pytest.raises(ValueError, match="非法导入文件名"):
+            sanitize_filename(evil)
+    assert sanitize_filename("正常文件.md") == "正常文件.md"
+
+
+async def test_build_app_kb_wiring_and_endpoints_with_ticket(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cloud: FakeCloud
+) -> None:
+    """build_app 完整装配：票据门、账号默认模型、告知门、辅助轮计费与挂库持久化。"""
+    monkeypatch.setenv("UWORK_DATA_ROOT", str(tmp_path / "data-root"))
+    data_root = tmp_path / "data-root"
+    auth_state = RuntimeAuthState("login-token", "gateway-token")
+    app = build_app(
+        data_root,
+        secret=SECRET,
+        server_url=cloud.base_url,
+        account_id=ACCOUNT,
+        auth_state=auth_state,
+    )
+    headers = {"x-uwork-kernel-ticket": sign_ticket(SECRET, ACCOUNT)}
+    transport = httpx.ASGITransport(app=app)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://kernel", headers=headers, trust_env=False
+        ) as client:
+            empty = await client.get("/v1/kb")
+            assert empty.status_code == 200 and empty.json() == {"kbs": []}
+            created = await client.post("/v1/kb", json={"name": "端点库"})
             assert created.status_code == 200, created.text
             kb_id = created.json()["kb_id"]
-            listed = c.get("/v1/kb").json()["kbs"]
-            assert listed[0]["name"] == "端点库"
-            # 未确认删除：拒
-            denied = c.request("DELETE", f"/v1/kb/{kb_id}", json={"confirm": False})
+            listed = await client.get("/v1/kb")
+            assert listed.status_code == 200
+            assert listed.json()["kbs"][0]["name"] == "端点库"
+            content = ("端点素材 AlphaMark 独特内容。" * 200).encode()
+            payload_b64 = base64.b64encode(content).decode()
+            files = [{"filename": "note.md", "content_b64": payload_b64}]
+            disc = await client.post(
+                f"/v1/kb/{kb_id}/disclosure",
+                json={"files": files, "confirmed_disclosure": False},
+            )
+            assert disc.status_code == 200, disc.text
+            assert disc.json()["requires_confirmation"] is True
+            denied = await client.post(
+                f"/v1/kb/{kb_id}/import",
+                json={
+                    "files": [{"filename": "note.md", "content_b64": payload_b64}],
+                    "confirmed_disclosure": False,
+                },
+            )
             assert denied.status_code == 400
-            body = denied.json()
-            detail = body.get("detail") if isinstance(body.get("detail"), dict) else body
-            assert detail.get("code") == KB_CONFIRM_REQUIRED, body
-            deleted = c.request("DELETE", f"/v1/kb/{kb_id}", json={"confirm": True})
-            assert deleted.status_code == 200
-        with httpx.Client(base_url=base, trust_env=False, timeout=30) as c:
-            denied = c.get("/v1/kb")
+            assert denied.json()["detail"]["code"] == KB_DISCLOSURE_REQUIRED
+            imported = await client.post(
+                f"/v1/kb/{kb_id}/import",
+                json={"files": files, "confirmed_disclosure": True},
+            )
+            assert imported.status_code == 200, imported.text
+            runs = imported.json()["runs"]
+            doc_id = runs[0]["doc_id"]
+            deadline = 15.0
+            ready = False
+            for _ in range(int(deadline / 0.1)):
+                docs_resp = await client.get(f"/v1/kb/{kb_id}/docs")
+                assert docs_resp.status_code == 200
+                row = next(
+                    (d for d in docs_resp.json()["docs"] if d["doc_id"] == doc_id),
+                    None,
+                )
+                if row is not None and row["status"] in ("ready", "error"):
+                    assert row["status"] == "ready", row
+                    ready = True
+                    break
+                await asyncio.sleep(0.1)
+            assert ready, "官方索引未就绪"
+            calls = cloud.embedding_snapshot()
+            assert calls
+            reply_id = _headers_of(calls[0])["x-uwork-reply-id"]
+            assert reply_id.startswith("aux_")
+            prechecks = cloud.precheck_snapshot()
+            assert any(
+                p.get("round_kind") == "auxiliary"
+                and p.get("reply_id") == reply_id
+                and p.get("session_id") is None
+                for p in prechecks
+            ), prechecks
+            searched = await client.post(
+                f"/v1/kb/{kb_id}/search", json={"query": "AlphaMark"}
+            )
+            assert searched.status_code == 200, searched.text
+            assert searched.json()["results"]
+            denied_rebuild = await client.post(
+                f"/v1/kb/{kb_id}/rebuild", json={"confirm": False}
+            )
+            assert denied_rebuild.status_code == 422
+            assert denied_rebuild.json()["detail"]["code"] == KB_CONFIRM_REQUIRED
+            rebuilt = await client.post(
+                f"/v1/kb/{kb_id}/rebuild", json={"confirm": True}
+            )
+            assert rebuilt.status_code == 200, rebuilt.text
+            new_doc_id = rebuilt.json()["runs"][0]["doc_id"]
+            for _ in range(int(deadline / 0.1)):
+                docs_resp = await client.get(f"/v1/kb/{kb_id}/docs")
+                row = next(
+                    (d for d in docs_resp.json()["docs"] if d["doc_id"] == new_doc_id),
+                    None,
+                )
+                if row is not None and row["status"] in ("ready", "error"):
+                    assert row["status"] == "ready", row
+                    break
+                await asyncio.sleep(0.1)
+            else:
+                pytest.fail("重建后索引未就绪")
+            agent = await client.post("/agent/", json={"name": "kb-agent"})
+            assert agent.status_code == 201, agent.text
+            agent_id = agent.json()["agent_id"]
+            session = await client.post(
+                "/sessions/", json={"agent_id": agent_id, "name": "kb-session"}
+            )
+            assert session.status_code == 201, session.text
+            session_id = session.json()["session_id"]
+            patched = await client.patch(
+                f"/sessions/{session_id}",
+                params={"agent_id": agent_id},
+                json={"knowledge_config": {"knowledge_base_ids": [kb_id]}},
+            )
+            assert patched.status_code == 200, patched.text
+            stored = await app.state.storage.get_session(
+                ACCOUNT, agent_id, session_id
+            )
+            assert stored is not None
+            knowledge_config = stored.config.knowledge_config
+            assert knowledge_config is not None
+            assert knowledge_config.knowledge_base_ids == [kb_id]
+            denied_delete = await client.request(
+                "DELETE", f"/v1/kb/{kb_id}", json={"confirm": False}
+            )
+            assert denied_delete.status_code == 422
+            assert denied_delete.json()["detail"]["code"] == KB_CONFIRM_REQUIRED
+            deleted = await client.request(
+                "DELETE", f"/v1/kb/{kb_id}", json={"confirm": True}
+            )
+            assert deleted.status_code == 200, deleted.text
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://kernel", trust_env=False
+        ) as anonymous:
+            denied = await anonymous.get("/v1/kb")
             assert denied.status_code == 401, "票据门"
-    finally:
-        server.should_exit = True

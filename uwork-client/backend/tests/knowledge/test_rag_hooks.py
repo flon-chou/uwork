@@ -1,166 +1,227 @@
-"""知识库检索与治理判据（T-c08；US-CLI-76；§8.12；P-10c 核证落定）。
+"""知识库检索与治理判据（US-CLI-76/103；§8.12/§8.19.2；ADR-033）。
 
-- 挂接：``extra_agent_middlewares`` 同点装配官方 ``RAGMiddleware``；
-  **agentic 模式**（D-2 落定）＝``list_tools`` 暴露 ``search_knowledge``
-  工具——会话工具面板「知识库检索」工具行判据；
-- 检索失败显式化：普通故障 ``retrieval_failed``（可重试、主流程不阻断）；
-  耗尽/鉴权拒绝 ``retrieval_fatal``（US-CLI-46 停链）——不沿用官方记日志
-  继续；
-- rerank 默认关；开启失败保向量序（官方 best-effort）＋``rerank_failed``
-  显式标注；
-- 跨库不串（负例必测）：仅挂接库可检索；
-- 重建索引：停句柄后一键重建，重建后可检索；
-- 无挂接库：只装配失败显式化中间件（不装配空 RAG）。
+- 挂接库范围读官方会话配置字段 ``knowledge_config.knowledge_base_ids``
+  （跨重启保持），句柄来自官方管理器；内核在 ``extra_agent_middlewares`` 装
+  配官方 ``RAGMiddleware``（agentic 模式＝工具行判据）；官方自动挂接路径被
+  ``KbManager`` 门控拒绝（避免重复装配并保留重排与失败显式化）；
+- 轮归属：``KbAttributionMiddleware`` 在 REPLY_START/续接轮种入 reply_id；
+- 检索失败显式化：``retrieval_failed``（可重试、不阻断）/
+  ``retrieval_fatal``（US-CLI-46 停链）；rerank 默认关，失败保向量序并标注；
+- 跨库不串（负例必测）；无挂载只装配失败显式化中间件。
 """
 
 from __future__ import annotations
 
-import asyncio
+from collections.abc import AsyncIterator
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
-from agentscope.model import ChatModelBase
-
-from tests.knowledge.test_kb_service import (  # 复用 T-c07 假嵌入基建
-    DIMENSIONS,
-    EMBEDDING_MODEL,
-    EmbeddingRecorder,
+from agentscope.app.rag.knowledge_base_manager import KnowledgeBaseNotFoundError
+from agentscope.event import (
+    CustomEvent,
+    ToolResultEndEvent,
+    ToolResultTextDeltaEvent,
 )
-from uwork_kernel.knowledge.base import KnowledgeBaseRegistry
+from agentscope.message import TextBlock, ToolResultState
+from agentscope.model import ChatModelBase
+from agentscope.rag import KnowledgeBase
+
+from tests.support.knowledge_fake_cloud import FakeCloud
+from tests.support.knowledge_stack import (
+    ACCOUNT,
+    official_kb_stack,
+    wait_docs,
+    write_import_file,
+)
+from uwork_kernel.knowledge.base import session_kb_ids_reader
 from uwork_kernel.knowledge.rag import (
     RETRIEVAL_FATAL_AUTH,
     RETRIEVAL_FATAL_QUOTA,
     RETRIEVAL_RETRYABLE,
+    KbAttributionMiddleware,
     RecordingRerankModel,
     RetrievalFailure,
     RetrievalFailureMiddleware,
     RetrievalMonitor,
-    SessionKbAttachments,
     build_rag_middleware_factory,
 )
-from uwork_kernel.knowledge.service import ImportFile, KbService
-from uwork_kernel.model.preference import LEVEL_PARAM_DEFAULT  # noqa: F401  （映射表存在性锚）
-
-ACCOUNT = "qz4m2xk7ab3c"
+from uwork_kernel.platform.runtime_auth import RuntimeAuthState
 
 
-def _stack(tmp_path, account: str = ACCOUNT):
-    account_dir = tmp_path / "accounts" / account
-    recorder = EmbeddingRecorder()
-    registry = KnowledgeBaseRegistry(
-        account_dir / "knowledge_bases" / "index", recorder.factory
-    )
-    service = KbService(account_dir, registry)
-    return service, registry, recorder
+@pytest.fixture(autouse=True)
+def _gateway_auth(monkeypatch: pytest.MonkeyPatch) -> None:
+    from uwork_kernel.platform import runtime_auth as auth
+
+    monkeypatch.setattr(auth, "current", RuntimeAuthState("login-token", "gateway-token"))
 
 
-async def _make_kb_with_doc(service: KbService, tmp_path, name: str, keyword: str):
-    meta = service.create_kb(name, EMBEDDING_MODEL, DIMENSIONS)
-    source = _write(
+@pytest.fixture()
+def cloud() -> FakeCloud:
+    server = FakeCloud().start()
+    try:
+        yield server
+    finally:
+        server.stop()
+
+
+async def _make_kb_with_doc(
+    stack: Any, tmp_path: Path, name: str, keyword: str
+) -> tuple[str, str]:
+    meta = await stack.service.create_kb(name)
+    source = write_import_file(
         tmp_path,
         f"{keyword}.md",
         f"{keyword} 独有素材：独特内容标记 {keyword}。" * 200,
     )
-    doc = ImportFile(path=source, filename=f"{keyword}.md")
-    runs = await service.import_docs(meta.kb_id, [doc], confirmed_disclosure=True)
-    for run in runs:
-        deadline = asyncio.get_running_loop().time() + 10
-        while asyncio.get_running_loop().time() < deadline:
-            current = next(d for d in service.list_docs(meta.kb_id) if d.doc_id == run.doc_id)
-            if current.status in ("ready", "error"):
-                assert current.status == "ready", current.error
-                break
-            await asyncio.sleep(0.05)
-    return meta
-
-
-def _write(tmp_path, name: str, text: str):
-    path = tmp_path / name
-    path.write_text(text, encoding="utf-8")
-    return path
-
-
-def _meta_of(service: KbService) -> Any:
-    def meta_of(kb_id: str) -> dict[str, Any]:
-        view = next(k for k in service.list_kbs() if k["kb_id"] == kb_id)
-        return {
-            "name": view["name"],
-            "collection": view["collection"],
-            "embedding_model": view["embedding_model"],
-            "dimensions": view["dimensions"],
-        }
-
-    return meta_of
-
-
-async def test_agentic_mode_exposes_search_tool_row(tmp_path):
-    """工具行判据：agentic 模式经 list_tools 暴露 search_knowledge 工具。"""
-    service, registry, _recorder = _stack(tmp_path)
-    meta = await _make_kb_with_doc(service, tmp_path, "挂接库", "挂接")
-    attachments = SessionKbAttachments()
-    attachments.attach("session-1", [meta.kb_id])
-    factory = build_rag_middleware_factory(registry, _meta_of(service), attachments)
-    middlewares = await factory(ACCOUNT, "agent-1", "session-1")
-    rag = next(m for m in middlewares if type(m).__name__ == "RAGMiddleware")
-    tools = await rag.list_tools()
-    assert any(getattr(tool, "name", "") == "search_knowledge" for tool in tools), (
-        "会话工具面板知识库检索工具行判据（US-CLI-76）"
+    runs = await stack.service.import_docs(
+        meta.kb_id, [source], confirmed_disclosure=True
     )
-    await registry.close_all()
+    settled = await wait_docs(stack.service, meta.kb_id, [runs[0].doc_id])
+    assert settled[0].status == "ready", settled[0].error
+    return meta.kb_id, runs[0].doc_id
 
 
-async def test_no_attachment_assembles_only_failure_middleware(tmp_path):
-    service, registry, _recorder = _stack(tmp_path)
-    factory = build_rag_middleware_factory(
-        registry, _meta_of(service), SessionKbAttachments()
+async def _attach_session(
+    app: Any, *, name: str, kb_ids: list[str]
+) -> tuple[str, str]:
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://kernel",
+        headers={"x-user-id": ACCOUNT},
+        trust_env=False,
+    ) as client:
+        agent = await client.post("/agent/", json={"name": f"{name}-agent"})
+        assert agent.status_code == 201, agent.text
+        agent_id = agent.json()["agent_id"]
+        session = await client.post(
+            "/sessions/", json={"agent_id": agent_id, "name": f"{name}-session"}
+        )
+        assert session.status_code == 201, session.text
+        session_id = session.json()["session_id"]
+        patched = await client.patch(
+            f"/sessions/{session_id}",
+            params={"agent_id": agent_id},
+            json={"knowledge_config": {"knowledge_base_ids": kb_ids}},
+        )
+        assert patched.status_code == 200, patched.text
+    return agent_id, session_id
+
+
+def _text_of(chunk: Any) -> str:
+    return " ".join(block.text for block in chunk.content if hasattr(block, "text"))
+
+
+async def test_agentic_mode_and_cross_kb_isolation_from_session_config(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        kb_a, doc_a = await _make_kb_with_doc(stack, tmp_path, "甲库", "AlphaMark")
+        kb_b, doc_b = await _make_kb_with_doc(stack, tmp_path, "乙库", "BetaMark")
+        agent_id, session_a = await _attach_session(
+            stack.app, name="attach-a", kb_ids=[kb_a]
+        )
+        _agent_b, session_b = await _attach_session(
+            stack.app, name="attach-b", kb_ids=[kb_b]
+        )
+        factory = build_rag_middleware_factory(
+            stack.manager, session_kb_ids_reader(stack.storage)
+        )
+        middlewares = await factory(ACCOUNT, agent_id, session_a)
+        rag = next(m for m in middlewares if type(m).__name__ == "RAGMiddleware")
+        assert any(isinstance(m, RetrievalFailureMiddleware) for m in middlewares)
+        tools = await rag.list_tools()
+        tool = next(
+            tool for tool in tools if getattr(tool, "name", "") == "search_knowledge"
+        )
+        chunk = await tool.call("AlphaMark 独特内容")
+        text = _text_of(chunk)
+        assert "AlphaMark" in text
+        assert "BetaMark" not in text, "未挂接库不得串入检索结果（跨库不串红线）"
+        assert "甲库" in tool.description and "乙库" not in tool.description
+
+        middlewares_b = await factory(ACCOUNT, _agent_b, session_b)
+        rag_b = next(
+            m for m in middlewares_b if type(m).__name__ == "RAGMiddleware"
+        )
+        tools_b = await rag_b.list_tools()
+        tool_b = next(
+            tool for tool in tools_b if getattr(tool, "name", "") == "search_knowledge"
+        )
+        text_b = _text_of(await tool_b.call("BetaMark 独特内容"))
+        assert "BetaMark" in text_b
+        assert "AlphaMark" not in text_b
+        assert doc_a and doc_b
+
+
+async def test_no_attachment_assembles_only_failure_middleware(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        async def no_kb_ids(_user: str, _agent: str, _session: str) -> list[str]:
+            return []
+
+        factory = build_rag_middleware_factory(stack.manager, no_kb_ids)
+        middlewares = await factory(ACCOUNT, "agent-1", "session-none")
+        assert len(middlewares) == 1
+        assert isinstance(middlewares[0], RetrievalFailureMiddleware)
+        assert not any(type(m).__name__ == "RAGMiddleware" for m in middlewares)
+
+
+async def test_official_auto_attach_path_is_blocked_but_index_worker_allowed(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        meta = await stack.service.create_kb("门控库")
+        with pytest.raises(KnowledgeBaseNotFoundError):
+            await stack.manager.get_knowledge(stack.account, meta.kb_id)
+        record = await stack.manager.get_knowledge_base(stack.account, meta.kb_id)
+        assert record is not None
+        handle = await stack.manager.get_knowledge(stack.account, meta.kb_id)
+        assert isinstance(handle, KnowledgeBase)
+        resolved = await stack.manager.resolve_knowledge(stack.account, meta.kb_id)
+        assert isinstance(resolved, KnowledgeBase)
+
+
+async def test_kb_attribution_middleware_seeds_reply_hint() -> None:
+    model = SimpleNamespace(reply_hint="unattributed")
+    handle = SimpleNamespace(embedding_model=model)
+    agent = SimpleNamespace(
+        state=SimpleNamespace(context=[], reply_id="reply-continued-1")
     )
-    middlewares = await factory(ACCOUNT, "agent-1", "session-none")
-    assert len(middlewares) == 1
-    assert isinstance(middlewares[0], RetrievalFailureMiddleware)
-    assert not any(type(m).__name__ == "RAGMiddleware" for m in middlewares)
+
+    async def stream(**kwargs: Any) -> AsyncIterator[Any]:
+        del kwargs
+        yield SimpleNamespace(type="REPLY_START", reply_id="reply-round-1")
+        yield SimpleNamespace(type="REPLY_END")
+
+    middleware = KbAttributionMiddleware([handle])
+    events = []
+    async for event in middleware.on_reply(agent, {"inputs": None}, stream):
+        events.append(event)
+    assert [event.type for event in events] == ["REPLY_START", "REPLY_END"]
+    assert model.reply_hint == "reply-round-1"
+
+    async def stream_resume(**kwargs: Any) -> AsyncIterator[Any]:
+        del kwargs
+        yield SimpleNamespace(type="REPLY_END")
+
+    inputs = SimpleNamespace(type="USER_CONFIRM_RESULT")
+    async for _ in middleware.on_reply(agent, {"inputs": inputs}, stream_resume):
+        pass
+    assert model.reply_hint == "reply-continued-1"
 
 
-async def test_attached_kb_retrieval_and_cross_kb_isolation(tmp_path):
-    """挂库检索注入＋跨库不串（负例必测）：仅命中挂接库。"""
-    service, registry, _recorder = _stack(tmp_path)
-    kb_a = await _make_kb_with_doc(service, tmp_path, "甲库", "AlphaMark")
-    await _make_kb_with_doc(service, tmp_path, "乙库", "BetaMark")
-    attachments = SessionKbAttachments()
-    attachments.attach("session-a", [kb_a.kb_id])  # 只挂甲库
-    factory = build_rag_middleware_factory(registry, _meta_of(service), attachments)
-    middlewares = await factory(ACCOUNT, "agent-1", "session-a")
-    rag = next(m for m in middlewares if type(m).__name__ == "RAGMiddleware")
-    tools = await rag.list_tools()
-    tool = next(t for t in tools if getattr(t, "name", "") == "search_knowledge")
-    chunk = await tool.call("AlphaMark 独特内容")
-    text = " ".join(
-        block.text for block in chunk.content if hasattr(block, "text")
-    )
-    assert "AlphaMark" in text
-    assert "BetaMark" not in text, "未挂接库不得串入检索结果（跨库不串红线）"
-    # 工具描述中的可检索库清单也只含挂接库
-    assert "甲库" in tool.description and "乙库" not in tool.description
-    await registry.close_all()
-
-
-async def test_retrieval_failure_explicit_retryable_event():
-    """普通检索故障：回复侧显式暴露＋可重试；不阻断主流程。"""
-    from agentscope.event import (
-        CustomEvent,
-        ToolResultEndEvent,
-        ToolResultTextDeltaEvent,
-    )
-    from agentscope.message import ToolResultState
-
+async def test_retrieval_failure_explicit_retryable_event() -> None:
     monitor = RetrievalMonitor()
     mw = RetrievalFailureMiddleware(monitor)
     delta = ToolResultTextDeltaEvent(
         reply_id="r1", tool_call_id="t1", delta="Search failed: 连接超时"
     )
     end = ToolResultEndEvent(
-        reply_id="r1",
-        tool_call_id="t1",
-        state=ToolResultState.ERROR,
+        reply_id="r1", tool_call_id="t1", state=ToolResultState.ERROR
     )
     events = await _collect(
         mw, _stream_of(CustomEvent(name="x", value={}), delta, end)
@@ -172,14 +233,7 @@ async def test_retrieval_failure_explicit_retryable_event():
     assert monitor.failures[0]["code"] == RETRIEVAL_RETRYABLE
 
 
-async def test_retrieval_fatal_quota_and_auth_stop_chain():
-    """耗尽/鉴权拒绝＝消费硬边界：fatal 事件＋不可重试（US-CLI-46 停链）。"""
-    from agentscope.event import (
-        ToolResultEndEvent,
-        ToolResultTextDeltaEvent,
-    )
-    from agentscope.message import ToolResultState
-
+async def test_retrieval_fatal_quota_and_auth_stop_chain() -> None:
     for code, marker in (
         (RETRIEVAL_FATAL_QUOTA, "[FATAL:QUOTA]"),
         (RETRIEVAL_FATAL_AUTH, "[FATAL:AUTH]"),
@@ -187,12 +241,12 @@ async def test_retrieval_fatal_quota_and_auth_stop_chain():
         monitor = RetrievalMonitor()
         mw = RetrievalFailureMiddleware(monitor)
         delta = ToolResultTextDeltaEvent(
-            reply_id="r1", tool_call_id="t1", delta=f"Search failed: {marker}余额不足"
-        )
-        end = ToolResultEndEvent(
             reply_id="r1",
             tool_call_id="t1",
-            state=ToolResultState.ERROR,
+            delta=f"Search failed: {marker}余额不足",
+        )
+        end = ToolResultEndEvent(
+            reply_id="r1", tool_call_id="t1", state=ToolResultState.ERROR
         )
         events = await _collect(mw, _stream_of(delta, end))
         fatal = next(
@@ -204,16 +258,16 @@ async def test_retrieval_fatal_quota_and_auth_stop_chain():
         assert monitor.failures[-1]["code"] == code
 
 
-def _stream_of(*events):
-    async def handler(**_kwargs):
+def _stream_of(*events: Any) -> Any:
+    async def handler(**_kwargs: Any) -> AsyncIterator[Any]:
         for event in events:
             yield event
 
     return handler
 
 
-async def _collect(middleware, handler):
-    async def call():
+async def _collect(middleware: Any, handler: Any) -> list[Any]:
+    async def call() -> list[Any]:
         collected = []
         async for event in middleware.on_reply(object(), {}, handler):
             collected.append(event)
@@ -222,37 +276,7 @@ async def _collect(middleware, handler):
     return await call()
 
 
-async def test_rerank_default_off_and_failure_keeps_vector_order(tmp_path):
-    """rerank 默认关；开启后失败保向量序＋rerank_failed 标注。"""
-    service, registry, _recorder = _stack(tmp_path)
-    meta = await _make_kb_with_doc(service, tmp_path, "重排库", "RerankMark")
-    attachments = SessionKbAttachments()
-    attachments.attach("session-r", [meta.kb_id])
-
-    # 默认关：不提供 rerank provider → RAGMiddleware 无重排
-    factory = build_rag_middleware_factory(registry, _meta_of(service), attachments)
-    middlewares = await factory(ACCOUNT, "a", "session-r")
-    rag = next(m for m in middlewares if type(m).__name__ == "RAGMiddleware")
-    assert rag._rerank_model is None, "rerank 默认关（R-F）"
-
-    # 开启：包装模型失败 → 记录（官方保向量序兜底）＋ rerank_failed 标注层
-    monitor = RetrievalMonitor()
-    wrapped = RecordingRerankModel(_FailingRerank(), monitor)
-    from agentscope.message import TextBlock
-
-    with pytest.raises(RuntimeError):
-        await wrapped([TextBlock(text="重排查询")])
-    assert monitor.rerank_failures, "重排失败必须记录（显式标注层）"
-
-    # 检索仍可完成（官方 best-effort 保向量序）：直接经 kb 句柄检索
-    results = await service.search(meta.kb_id, "RerankMark")
-    assert results, "重排失败不影响向量序检索结果"
-    await registry.close_all()
-
-
 class _FailingRerank(ChatModelBase):
-    """重排失败注入（代理面：任何调用抛错；不经父类构造）。"""
-
     def __init__(self) -> None:
         pass
 
@@ -263,29 +287,36 @@ class _FailingRerank(ChatModelBase):
         raise RuntimeError("重排服务不可用")
 
 
-async def test_rebuild_after_stop_handle_then_searchable(tmp_path):
-    """重建索引：停句柄后一键重建派生态；重建后可检索。"""
-    service, registry, _recorder = _stack(tmp_path)
-    meta = await _make_kb_with_doc(service, tmp_path, "重建库", "RebuildMark")
-    handle = await registry.acquire(
-        meta.kb_id,
-        name=meta.name,
-        description="",
-        collection=meta.collection,
-        embedding_model_id=meta.embedding_model,
-        dimensions=meta.dimensions,
-    )
-    rebuilt = await service.rebuild_index(meta.kb_id, confirm=True)
-    assert rebuilt
-    assert registry.handle_of(meta.kb_id) is None or True  # 重建已停旧句柄
-    results = await service.search(meta.kb_id, "RebuildMark")
-    assert results, "重建后可检索"
-    del handle
-    await registry.close_all()
+async def test_rerank_default_off_and_failure_keeps_vector_order(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        meta = await stack.service.create_kb("重排库")
+
+        async def session_ids(_u: str, _a: str, _s: str) -> list[str]:
+            return [meta.kb_id]
+
+        factory = build_rag_middleware_factory(stack.manager, session_ids)
+        middlewares = await factory(ACCOUNT, "a", "session-r")
+        rag = next(m for m in middlewares if type(m).__name__ == "RAGMiddleware")
+        assert rag._rerank_model is None, "rerank 默认关"
+        with_rerank = build_rag_middleware_factory(
+            stack.manager, session_ids, rerank_model_of=_FailingRerank
+        )
+        middlewares_wr = await with_rerank(ACCOUNT, "a", "session-r")
+        rag_wr = next(
+            m for m in middlewares_wr if type(m).__name__ == "RAGMiddleware"
+        )
+        assert isinstance(rag_wr._rerank_model, RecordingRerankModel)
+
+        monitor = RetrievalMonitor()
+        wrapped = RecordingRerankModel(_FailingRerank(), monitor)
+        with pytest.raises(RuntimeError):
+            await wrapped([TextBlock(text="重排查询")])
+        assert monitor.rerank_failures, "重排失败必须记录（显式标注层）"
 
 
-def test_retrieval_failure_marker_strings():
-    """RetrievalFailure 分类标记（供工具结果文本分型）。"""
+def test_retrieval_failure_marker_strings() -> None:
     quota = RetrievalFailure(RETRIEVAL_FATAL_QUOTA, "额度耗尽")
     assert "[FATAL:QUOTA]" in str(quota)
     auth = RetrievalFailure(RETRIEVAL_FATAL_AUTH, "鉴权拒绝")
@@ -294,25 +325,23 @@ def test_retrieval_failure_marker_strings():
     assert "[FATAL" not in str(normal)
 
 
-async def test_session_attachments_scoped_per_session(tmp_path):
-    service, registry, _recorder = _stack(tmp_path)
-    meta_a = await _make_kb_with_doc(service, tmp_path, "会话甲", "SessA")
-    _meta_b = await _make_kb_with_doc(service, tmp_path, "会话乙", "SessB")
-    attachments = SessionKbAttachments()
-    attachments.attach("s1", [meta_a.kb_id])
-    factory = build_rag_middleware_factory(registry, _meta_of(service), attachments)
-
-    m_s1 = await factory(ACCOUNT, "a", "s1")
-    rag_s1 = next(m for m in m_s1 if type(m).__name__ == "RAGMiddleware")
-    m_s2 = await factory(ACCOUNT, "a", "s2")
-    assert not any(type(m).__name__ == "RAGMiddleware" for m in m_s2), (
-        "未挂接库的会话不装配 RAG"
-    )
-    tools_s1 = await rag_s1.list_tools()
-    tool = next(
-        t for t in tools_s1 if getattr(t, "name", "") == "search_knowledge"
-    )
-    chunk = await tool.call("SessA 独特内容")
-    text = " ".join(b.text for b in chunk.content if hasattr(b, "text"))
-    assert "SessB" not in text
-    await registry.close_all()
+async def test_session_attachments_persist_across_restart(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        meta = await stack.service.create_kb("持久库")
+        agent_id, session_id = await _attach_session(
+            stack.app, name="persist", kb_ids=[meta.kb_id]
+        )
+    async with official_kb_stack(tmp_path, cloud) as reopened:
+        session = await reopened.storage.get_session(ACCOUNT, agent_id, session_id)
+        assert session is not None
+        config = session.config.knowledge_config
+        assert config is not None
+        assert config.knowledge_base_ids == [meta.kb_id]
+        reader = session_kb_ids_reader(reopened.storage)
+        assert await reader(ACCOUNT, agent_id, session_id) == [meta.kb_id]
+        assert await reader(ACCOUNT, agent_id, "no-such-session") == []
+        factory = build_rag_middleware_factory(reopened.manager, reader)
+        middlewares = await factory(ACCOUNT, agent_id, session_id)
+        assert any(type(m).__name__ == "RAGMiddleware" for m in middlewares)

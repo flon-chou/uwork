@@ -1,28 +1,32 @@
-"""RAG 挂接（T-c08；US-CLI-76；§8.12；P-10c 核证落定：agentic 模式）。
+"""RAG 挂接（US-CLI-76；§8.12/§8.19.2；ADR-033）。
 
-- 挂接点＝``extra_agent_middlewares``（与记忆中间件同点，§8.7/§8.12 先例），
-  每轮装配官方 ``RAGMiddleware``；句柄经 ``KnowledgeBaseRegistry`` 单例复用
-  （禁每轮新建），检索范围仅挂接库（跨库不串负例必测）。
-- **agentic 模式**（D-2 落定 2026-11-23）：官方经 ``list_tools`` 暴露单一
-  ``search_knowledge`` 工具——会话工具面板「知识库检索」工具行的判据承载
-  （US-CLI-76）；static 每轮自动注入非判据要求，不采用。
-- 检索失败显式化（A-5/S-7）：官方 static 模式失败＝记日志继续，本平台在
-  回复侧暴露＋「重试检索」入口——``RetrievalFailureMiddleware`` 观测工具
-  结果事件，普通检索故障入流 ``retrieval_failed`` 产品事件（可重试、主流程
-  不阻断）；耗尽/鉴权拒绝为消费硬边界（US-CLI-46 停链），入流
-  ``retrieval_fatal`` 事件（fatal 标记，后续模型/工具调用由客户端停链）。
-- rerank 默认关（R-F）；开启时 rerank 模型经 ``RecordingRerankModel`` 包装
-  ——失败保向量序（官方 best-effort 口径）并显式标注 ``rerank_failed``。
+- 挂接点＝``extra_agent_middlewares``（与记忆中间件同点），每轮装配官方
+  ``RAGMiddleware``；句柄来自官方知识库管理器（内核解析，不经官方自动挂接），
+  挂接库范围读官方会话配置字段 ``knowledge_config.knowledge_base_ids``
+  （跨重启持久化），检索范围仅挂接库（跨库不串负例必测）。
+- **agentic 模式**（D-2 落定）：官方经 ``list_tools`` 暴露单一
+  ``search_knowledge`` 工具——会话工具面板「知识库检索」工具行判据。
+- 轮归属：``KbAttributionMiddleware`` 在每轮 REPLY_START（或续接轮官方
+  ``state.reply_id``）把当前轮标识种入句柄嵌入模型的归属槽位（会话内检索
+  归属当前轮）；轮外文档嵌入与显式检索经辅助轮归属（§8.19.1）。
+- 检索失败显式化（A-5/S-7）：普通故障入流 ``retrieval_failed``（可重试、
+  主流程不阻断）；耗尽/鉴权拒绝入流 ``retrieval_fatal``（US-CLI-46 停链）。
+- rerank 默认关；开启时经 ``RecordingRerankModel`` 包装——失败保向量序并
+  显式标注 ``rerank_failed``。
 """
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from typing import Any
 
+from agentscope.app.rag.knowledge_base_manager import KnowledgeBaseNotFoundError
 from agentscope.event import ToolResultEndEvent, ToolResultTextDeltaEvent
 from agentscope.middleware import MiddlewareBase, RAGMiddleware
 from agentscope.model import ChatModelBase
+
+from uwork_kernel.knowledge.base import SessionKbIdsOf
+from uwork_kernel.knowledge.service import KB_EMBEDDING_UNAVAILABLE, KbError
 
 # 检索失败分型（US-CLI-46 停链 vs 普通故障）
 RETRIEVAL_RETRYABLE = "retryable"
@@ -34,9 +38,11 @@ _FATAL_MARKERS = {
     "[FATAL:AUTH]": RETRIEVAL_FATAL_AUTH,
 }
 
-# agentic 模式（D-2 落定 2026-11-23：工具行判据承载；官方 Parameters 的
-# Literal["static","agentic"]——装配处以字面量注入避免宽化）
+# agentic 模式（D-2 落定：工具行判据承载）
 RAG_MODE_AGENTIC = "agentic"
+
+# 续接轮不发 REPLY_START，沿用官方 AgentState 既有轮标识
+_RESUME_EVENT_TYPES = frozenset({"USER_CONFIRM_RESULT", "EXTERNAL_EXECUTION_RESULT"})
 
 
 class RetrievalFailure(Exception):
@@ -90,7 +96,7 @@ class RetrievalFailureMiddleware(MiddlewareBase):
         input_kwargs: dict[str, Any],
         next_handler: Callable[[], Any],
     ) -> Any:
-        async for event in next_handler():
+        async for event in next_handler(**input_kwargs):
             if isinstance(event, ToolResultTextDeltaEvent):
                 self._deltas.setdefault(event.tool_call_id, []).append(event.delta)
             yield event
@@ -177,63 +183,76 @@ class RecordingRerankModel(ChatModelBase):
         return await self._inner._call_api(*args, **kwargs)
 
 
-class SessionKbAttachments:
-    """会话→挂接库清单（内存态；挂接端点/界面接线由统筹落，§8.13 面）。"""
+class KbAttributionMiddleware(MiddlewareBase):
+    """会话内检索轮归属：每轮把 reply_id 种入挂接库句柄的嵌入模型。"""
 
-    def __init__(self) -> None:
-        self._by_session: dict[str, list[str]] = {}
+    def __init__(self, handles: list[Any]) -> None:
+        self._handles = handles
 
-    def attach(self, session_id: str, kb_ids: list[str]) -> None:
-        self._by_session[session_id] = list(kb_ids)
+    def _seed(self, reply_id: str) -> None:
+        for handle in self._handles:
+            model = getattr(handle, "embedding_model", None)
+            if model is not None and hasattr(model, "reply_hint"):
+                model.reply_hint = reply_id
 
-    def detach(self, session_id: str) -> None:
-        self._by_session.pop(session_id, None)
-
-    def of(self, session_id: str) -> list[str]:
-        return list(self._by_session.get(session_id, []))
+    async def on_reply(
+        self,
+        agent: Any,
+        input_kwargs: dict[str, Any],
+        next_handler: Callable[..., Any],
+    ) -> AsyncGenerator[Any, None]:
+        inputs = input_kwargs.get("inputs")
+        if str(getattr(inputs, "type", "") or "") in _RESUME_EVENT_TYPES:
+            reply_id = str(
+                getattr(getattr(agent, "state", None), "reply_id", "") or ""
+            )
+            if reply_id:
+                self._seed(reply_id)
+        async for event in next_handler(**input_kwargs):
+            if str(getattr(event, "type", "") or "") == "REPLY_START":
+                reply_id = str(getattr(event, "reply_id", "") or "")
+                if reply_id:
+                    self._seed(reply_id)
+            yield event
 
 
 def build_rag_middleware_factory(
-    registry: Any,
-    meta_of: Callable[[str], dict[str, Any]],
-    attachments: SessionKbAttachments,
+    manager: Any,
+    session_kb_ids_of: SessionKbIdsOf,
     monitor: RetrievalMonitor | None = None,
     rerank_model_of: Callable[[], ChatModelBase | None] | None = None,
-) -> Callable[[str, str, str], Awaitable[list[MiddlewareBase]]]:
+) -> Callable[..., Awaitable[list[MiddlewareBase]]]:
     """RAG 工厂（agentic 模式；rerank 默认关——provider 为 None 即不开启）。
 
-    ``meta_of(kb_id)`` 供给 name/collection/embedding_model/dimensions
-    （kb_service manifest 视图）；``attachments.of(session_id)`` 决定挂接库
-    （跨库不串：仅装配挂接库句柄）。
+    挂接库范围来自官方会话配置字段（``session_kb_ids_of``）；句柄经官方
+    管理器内核解析（``resolve_knowledge``），跨库不串。句柄解析失败显式
+    报 ``KB_EMBEDDING_UNAVAILABLE``，不静默回退其他模型/其他库。
     """
     monitor = monitor or RetrievalMonitor()
 
     async def factory(
-        user_id: str, agent_id: str, session_id: str
+        user_id: str, agent_id: str, session_id: str, workspace: Any = None
     ) -> list[MiddlewareBase]:
+        del workspace
         middlewares: list[MiddlewareBase] = [RetrievalFailureMiddleware(monitor)]
-        kb_ids = attachments.of(session_id)
+        kb_ids = await session_kb_ids_of(user_id, agent_id, session_id)
         if not kb_ids:
             return middlewares
-        handles = []
+        handles: list[Any] = []
         for kb_id in kb_ids:
-            meta = meta_of(kb_id)
-            handle = await registry.acquire(
-                kb_id,
-                name=meta["name"],
-                description=f"本地知识库 {meta['name']}",
-                collection=meta["collection"],
-                embedding_model_id=meta["embedding_model"],
-                dimensions=meta["dimensions"],
-            )
+            try:
+                handle = await manager.resolve_knowledge(user_id, kb_id)
+            except KnowledgeBaseNotFoundError as exc:
+                raise KbError(
+                    KB_EMBEDDING_UNAVAILABLE,
+                    f"知识库不可用（不存在或锁定嵌入模型不可用）：{kb_id}",
+                ) from exc
             handles.append(handle)
         rerank = rerank_model_of() if rerank_model_of is not None else None
+        middlewares.append(KbAttributionMiddleware(handles))
         rag = RAGMiddleware(
             knowledge_bases=handles,
-            parameters=RAGMiddleware.Parameters(
-                mode="agentic",  # D-2 落定：工具行判据承载（P-10c）
-                top_k=5,
-            ),
+            parameters=RAGMiddleware.Parameters(mode="agentic", top_k=5),
             rerank_model=(
                 RecordingRerankModel(rerank, monitor) if rerank is not None else None
             ),

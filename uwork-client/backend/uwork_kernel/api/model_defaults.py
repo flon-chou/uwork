@@ -1,0 +1,200 @@
+"""``GET /v1/model-defaults``：账号级记忆模型与向量模型只读状态（不提供设置入口）。
+
+只读解析：读取云端账号级默认配置，按本机自定义模型登记与官方嵌入模型卡判定
+可用性；不构造模型实例、不改平台与本地档模型的构造语义。云端不可达、未配置
+或模型不可用时如实返回 ``null``／``available=false``＋``reason``，不编造默认值、
+不回落假模型名。
+"""
+
+from __future__ import annotations
+
+import importlib.util
+from typing import Any
+
+import httpx
+from fastapi import APIRouter
+
+from uwork_kernel.model.config import (
+    AccountMemoryModels,
+    ModelConfigUnavailable,
+    embedding_dimensions_of,
+)
+from uwork_kernel.model.custom import configured_custom_models
+from uwork_kernel.model.custom_store import BYOK_MODEL_PREFIX
+from uwork_kernel.model.display import display_name_of
+from uwork_kernel.platform.runtime_auth import RuntimeAuthState
+
+DEFAULTS_UNREACHABLE_REASON = "账号级模型默认配置不可达"
+
+
+def _unavailable(
+    reason: str,
+    *,
+    model_id: str | None = None,
+    label: str | None = None,
+    source: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "model_id": model_id,
+        "label": label,
+        "source": source,
+        "available": False,
+        "reason": reason,
+    }
+
+
+def _describe_memory_model(model_id: str | None) -> dict[str, Any]:
+    cleaned = (model_id or "").strip()
+    if not cleaned:
+        return _unavailable("账号级记忆模型未配置")
+    if not cleaned.startswith(BYOK_MODEL_PREFIX):
+        return {
+            "model_id": cleaned,
+            "label": display_name_of(cleaned),
+            "source": "platform",
+            "available": True,
+            "reason": None,
+        }
+    accessor = configured_custom_models()
+    if accessor is None:
+        return _unavailable("自定义模型登记未就绪", model_id=cleaned, source="custom")
+    store, secrets = accessor
+    row = store.get(cleaned.removeprefix(BYOK_MODEL_PREFIX))
+    label = None if row is None else row.label
+    if row is None or not row.enabled or row.purpose != "chat":
+        return _unavailable(
+            f"自定义记忆模型不可用：{cleaned}",
+            model_id=cleaned,
+            label=label,
+            source="custom",
+        )
+    if not secrets.get(row.id):
+        return _unavailable(
+            f"自定义记忆模型密钥尚未就绪：{cleaned}",
+            model_id=cleaned,
+            label=label,
+            source="custom",
+        )
+    return {
+        "model_id": cleaned,
+        "label": label,
+        "source": "custom",
+        "available": True,
+        "reason": None,
+    }
+
+
+def _ollama_available() -> bool:
+    """本地档嵌入依赖官方 OllamaEmbeddingModel 运行期所需的 ``ollama`` 包。"""
+    return importlib.util.find_spec("ollama") is not None
+
+
+def _describe_custom_embedding(model_id: str) -> dict[str, Any]:
+    accessor = configured_custom_models()
+    if accessor is None:
+        return {
+            **_unavailable("自定义模型登记未就绪", model_id=model_id, source="custom"),
+            "dimensions": None,
+        }
+    store, _ = accessor
+    row = store.get(model_id.removeprefix(BYOK_MODEL_PREFIX))
+    label = None if row is None else row.label
+    dimensions = (
+        row.dimensions
+        if row is not None and row.dimensions is not None and row.dimensions > 0
+        else None
+    )
+    if row is None or not row.enabled or row.purpose != "embedding":
+        return {
+            **_unavailable(
+                f"自定义向量模型不可用：{model_id}",
+                model_id=model_id,
+                label=label,
+                source="custom",
+            ),
+            "dimensions": dimensions,
+        }
+    if dimensions is None:
+        return {
+            **_unavailable(
+                f"向量模型缺少维度信息：{model_id}",
+                model_id=model_id,
+                label=label,
+                source="custom",
+            ),
+            "dimensions": None,
+        }
+    if not _ollama_available():
+        return {
+            **_unavailable(
+                "本地档向量模型运行依赖缺失：ollama",
+                model_id=model_id,
+                label=label,
+                source="custom",
+            ),
+            "dimensions": dimensions,
+        }
+    return {
+        "model_id": model_id,
+        "label": label,
+        "source": "custom",
+        "available": True,
+        "reason": None,
+        "dimensions": dimensions,
+    }
+
+
+def _describe_embedding_model(model_id: str | None) -> dict[str, Any]:
+    cleaned = (model_id or "").strip()
+    if not cleaned:
+        return {**_unavailable("账号级向量模型未配置"), "dimensions": None}
+    if cleaned.startswith(BYOK_MODEL_PREFIX):
+        return _describe_custom_embedding(cleaned)
+    label = display_name_of(cleaned)
+    try:
+        dimensions = embedding_dimensions_of(cleaned)
+    except ModelConfigUnavailable as exc:
+        return {
+            **_unavailable(str(exc), model_id=cleaned, label=label, source="platform"),
+            "dimensions": None,
+        }
+    return {
+        "model_id": cleaned,
+        "label": label,
+        "source": "platform",
+        "available": True,
+        "reason": None,
+        "dimensions": dimensions,
+    }
+
+
+def build_model_defaults_router(
+    server_url: str,
+    *,
+    auth_state: RuntimeAuthState | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> APIRouter:
+    router = APIRouter()
+    resolver = AccountMemoryModels(server_url, transport=transport, auth_state=auth_state)
+
+    @router.get("/v1/model-defaults")
+    async def read_model_defaults() -> dict[str, Any]:
+        try:
+            defaults = await resolver.read_defaults()
+        except Exception:
+            # 云端不可达、未登录或形状非法（read_defaults 私有异常）：整体如实降级为未就绪
+            reason = DEFAULTS_UNREACHABLE_REASON
+            return {
+                "version": 0,
+                "memory_model": _unavailable(reason),
+                "embedding_model": {**_unavailable(reason), "dimensions": None},
+                "updated_at": None,
+            }
+        return {
+            "version": defaults.version,
+            "memory_model": _describe_memory_model(defaults.memory_model_id),
+            "embedding_model": _describe_embedding_model(defaults.embedding_model_id),
+            "updated_at": defaults.updated_at,
+        }
+
+    return router

@@ -49,12 +49,20 @@ export function applySpaceModelPolicy(
   });
 }
 
+/** 向量模型不进入聊天模型选择器：平台行按 capabilities，自定义行按 purpose。 */
+export function isEmbeddingModel(model: ModelRow): boolean {
+  if (model.purpose === "embedding") return true;
+  return Array.isArray(model.capabilities) && model.capabilities.includes("embedding");
+}
+
 export function resolveComposerModel(
   models: ModelRow[],
   lastModelId: string | null | undefined,
   space?: ModelPolicySpace,
 ): string | null {
-  const usable = applySpaceModelPolicy(models, space).filter((model) => model.is_available);
+  const usable = applySpaceModelPolicy(models, space).filter(
+    (model) => model.is_available && !isEmbeddingModel(model),
+  );
   if (lastModelId != null && usable.some((model) => model.model_id === lastModelId)) {
     return lastModelId;
   }
@@ -79,7 +87,9 @@ export function modelSwitchPresentation(result: AuthCallResult): {
 }
 
 export function splitModels(models: ModelRow[], space?: ModelPolicySpace) {
-  const usable = applySpaceModelPolicy(models, space).filter((model) => model.is_available);
+  const usable = applySpaceModelPolicy(models, space).filter(
+    (model) => model.is_available && !isEmbeddingModel(model),
+  );
   return {
     platform: usable.filter((model) => model.source !== "custom"),
     custom: usable.filter((model) => model.source === "custom"),

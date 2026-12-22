@@ -1,6 +1,6 @@
 # 客户端统一 UI&UX 设计（client-ui）
 
-> 文档角色：uwork-client 渲染层视觉与交互的唯一真源｜状态：v1.8 系统化整改（2026-11-27）；聊天窗口重设计（2026-11-29 登记）：已实施并验收（2026-12-01，分支 feat/chat-window-redesign-2026-11）；外观主题库（2026-12 登记）：中性默认外观＋四款内置壁纸主题，已实施（分支 feat/client-appearance-theme-2026-12）｜上游：[architecture.md](architecture.md) §13.5、[software-design/](software-design/README.md) §11.1｜平行文档：[console-ui.md](console-ui.md)（不共用本表 token）。
+> 文档角色：uwork-client 渲染层视觉与交互的唯一真源｜状态：v1.8 系统化整改（2026-11-27）；聊天窗口重设计（2026-11-29 登记）：已实施并验收（2026-12-01，分支 feat/chat-window-redesign-2026-11）；外观主题库（2026-12 登记）：中性默认外观＋四款内置壁纸主题，已实施（分支 feat/client-appearance-theme-2026-12）；记忆与向量模型只读展示与自定义模型用途（2026-12-23 登记，记忆与向量模型能力补齐）｜上游：[architecture.md](architecture.md) §13.5、[software-design/](software-design/README.md) §11.1｜平行文档：[console-ui.md](console-ui.md)（不共用本表 token）。
 > 术语口径：[glossary.md](../specs/glossary.md) A.2.8「外观／主题库」。需求判据回指 [client/](../specs/client/README.md) 三端故事 Given/When/Then。
 
 ## 1. 艺术方向与原则
@@ -188,3 +188,15 @@
 - 单工作区面板：树＝本会话附件＋绑定空间文件两来源（筛选、点击打开文档 tab）；消息附件卡点击在面板内开文件文档 tab；文档 tab＝已打开文件（可关、切换保状态），头行1 为顶层 tab 栏（home/文件/浏览器，悬停显关闭）＋「+」菜单/全屏/收起图标组，头行2 为面包屑＋预览/源码切换（icon 选中态面染）＋源码态就地编辑与保存（改动后出现「保存」钮，Cmd/Ctrl+S 通用；无独立「编辑」按钮）＋溢出菜单（复制文件名/刷新预览）＋清单树开关＋系统打开下拉（系统默认应用/在访达中显示）；home 正文＝左占位「选择一个文件」＋右侧 260 清单树（2026-12-05 走查对齐 Qoder 截图）；关最后一个文件 tab 回 home，home 可关（有文件激活邻位），关尽顶层 tab 空态（2026-12-05 裁定：预览关闭后须可达缺省页）。
 - 内置浏览器：顶层 tab（悬停可关，关闭清空其网页）；地址栏行在上（细线文本钮后退/前进/刷新＋地址输入回车提交，无「前往」钮）、网页 tab 行在下（新建/关闭/切换保 URL；关最后一个网页保留顶层 tab 内部空态）；webview 宽高随面板自适应；仅 http/https，`<webview>` 独立 `uwork-browser` 分区，main `will-attach-webview` 强制剥离 preload、禁 nodeIntegration。
 - 工作区文件打开链：经 `POST /v1/chat/attachments/space-file`（内核解绑定空间根并复用登记编排，路径不出内核/main）转已登记附件后走预览链；清单端点 `GET /v1/spaces/{space_id}/files`。面板数据根＝当前会话已绑定的空间（含首页新建会话的默认空间，绑定随侧栏会话行下发）；会话未绑定空间时沿用输入区所选空间。
+
+## 记忆与向量模型只读展示与自定义模型用途（2026-12-23 记忆与向量模型能力补齐登记，US-CLI-104/105）
+
+- 只读真源：账号级模型默认配置由内核 `GET /v1/model-defaults` 只读解析，响应 `{version, memory_model, embedding_model, updated_at}`，每项 `{model_id, label, source, available, reason}`（向量模型另含 `dimensions`）；`source` 枚举 `platform`＝平台模型、`custom`＝自定义模型（向量模型展示为「本地档」）。云端不可达、未配置或模型不可用时如实返回 `null`／`available=false`＋`reason`，不编造默认值、不回落假模型名。客户端不提供记忆模型／向量模型的选择、切换或保存入口（M9），只读展示当前生效值。
+- 记忆页（`/settings/memory`）：页头下常驻只读区（无空间空态与左右分栏两态均可见）：记忆模型与向量模型各一行＝模型名（缺失时不显示假模型名）＋来源标签（平台模型／自定义模型／本地档）＋就绪状态（已就绪／未就绪）＋配置版本（`v{version}` 与更新时间）；`available=false` 时显式展示 `reason` 与影响（记忆模型未就绪＝记忆写回与整理不可用；向量模型未就绪＝记忆索引、知识库建库与检索不可用）。加载中、读取失败（失败给重试与技术详情，不伪装成空态）齐备；区内无任何选择/切换/保存控件，不暴露记忆库物理路径。
+- 知识库页（`/knowledge`）：删除写死的嵌入模型与维度、删除「当前嵌入服务尚不可用」常驻告警与排障说明；页头下常驻只读区展示账号级向量模型（模型名、来源「平台模型／本地档」、就绪状态、配置版本、维度）与未就绪原因及影响；向量模型未就绪时禁用「新建知识库」并说明原因。
+- 建库：`POST /v1/kb` 请求体只传 `{name, description?}`，嵌入模型与维度由内核取账号级向量模型；新建弹窗只读回显当前账号级向量模型（未就绪与页面同口径提示），明示「建库后嵌入模型不可改，换模型须新建库」（维度建库即定，切换需全量重嵌入）；失败按内核错误码语义展示真实原因（如 `VECTOR_MODEL_REQUIRED`）。
+- 库卡片：名称＋建库锁定的嵌入模型徽标＋文档数＋索引状态，描述行保留「嵌入维度 N · 嵌入模型建库后不可改」；切换账号级向量模型后既有库仍显示建库锁定的旧模型。
+- 自定义模型登记（设置 → 模型 → 添加模型）：新增「用途」（对话／向量，默认对话）与「向量维度」（仅向量用途显示，必填正整数）；向量用途协议限 OpenAI 兼容（Anthropic 选项与 Anthropic 预设置灰），上下文窗口与支持思考不适用时隐藏；提交含 `purpose`（`chat`／`embedding`）与 `dimensions`（向量用途正整数、对话用途为空）。错误按内核错误码语义展示真实原因（如 `CUSTOM_MODEL_PURPOSE_INVALID`），校验失败不写入。
+- 自定义模型列表与编辑：列表行以标签区分用途（对话／向量）；编辑弹窗对向量用途只编辑显示名称与向量维度，不出现思考档位与上下文窗口控件。
+- 聊天模型选择器排除向量模型：平台行 `capabilities` 为数组且含 `embedding` 的、以及自定义行 `purpose='embedding'` 的，一律不进入聊天模型选择器（含草稿默认模型解析），也不进入模型偏好管理弹窗的偏好表；`capabilities` 为 `null`（上游未提供）的平台行保留为聊天候选。
+- 进程间通道：`modelDefaults:get`（main 经票据通道调内核 `GET /v1/model-defaults`，preload 暴露 `uwork.modelDefaults.get`）；渲染层零 electron 导入。

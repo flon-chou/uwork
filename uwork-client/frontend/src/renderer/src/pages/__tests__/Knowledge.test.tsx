@@ -1,14 +1,22 @@
-// 知识库页组件判据（T-c07；US-CLI-75；§8.12）：
-// 库卡片四要素/建库锁定明示＋云嵌入唯一档/导入云嵌入告知三分列（外发片段/
-// 目标服务/费用）＋未确认不导入/文档状态机失败显式原因/删除二次确认/
-// 重建索引派生态。桩桥按 api.ts kb 可选域构造。
+// 知识库页组件判据（T-c07＋2026-12 记忆与向量模型补齐；US-CLI-75/103/104；§8.12）：
+// 账号级向量模型只读展示（来源/就绪/配置版本/缺失原因与影响，无选择控件，无旧常驻告警）＋
+// 库卡片四要素/建库锁定明示＋建库请求体仅名称（嵌入模型取账号级向量模型）＋导入云嵌入
+// 告知三分列（外发片段/目标服务/费用）＋未确认不导入/文档状态机失败显式原因/删除二次确认/
+// 重建索引派生态。桩桥按 api.ts kb 与 modelDefaults 可选域构造。
 
 import {QueryClient, QueryClientProvider} from "@tanstack/react-query";
-import {fireEvent, render, screen, waitFor} from "@testing-library/react";
+import {fireEvent, render, screen, waitFor, within} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {afterEach, describe, expect, it, vi} from "vitest";
 import Knowledge from "../Knowledge";
-import type {KbCard, KbDisclosure, KbDocsResult, KbImportResult, KbListResult} from "../../api";
+import type {
+  KbCard,
+  KbDisclosure,
+  KbDocsResult,
+  KbImportResult,
+  KbListResult,
+  ModelDefaultsResult,
+} from "../../api";
 
 const card = (overrides: Partial<KbCard> = {}): KbCard => ({
   kb_id: "kb0000000001",
@@ -21,12 +29,34 @@ const card = (overrides: Partial<KbCard> = {}): KbCard => ({
   ...overrides,
 });
 
+export const modelDefaults = (overrides: Partial<ModelDefaultsResult> = {}): ModelDefaultsResult => ({
+  version: 2,
+  memory_model: {
+    model_id: "qwen3.8-flash",
+    label: "Qwen3.8-Flash",
+    source: "platform",
+    available: true,
+    reason: null,
+  },
+  embedding_model: {
+    model_id: "openai/text-embedding-3-small",
+    label: "Openai/text-Embedding-3-Small",
+    source: "platform",
+    available: true,
+    reason: null,
+    dimensions: 1536,
+  },
+  updated_at: "2026-12-23T00:00:00Z",
+  ...overrides,
+});
+
 function stubBridge(options: {
   list?: KbListResult;
   docs?: KbDocsResult;
   disclosure?: KbDisclosure;
   importRuns?: KbImportResult;
   removed?: boolean;
+  defaults?: ModelDefaultsResult;
 } = {}) {
   const calls = {
     create: vi.fn(async () => ({status: 200, body: {}})),
@@ -51,8 +81,11 @@ function stubBridge(options: {
       requires_confirmation: true,
     }})),
   };
-  vi.stubGlobal("uwork", {kb});
-  return {calls, kbApi: kb};
+  const modelDefaultsChannel = {
+    get: vi.fn(async () => ({status: 200, body: options.defaults ?? modelDefaults()})),
+  };
+  vi.stubGlobal("uwork", {kb, modelDefaults: modelDefaultsChannel});
+  return {calls, kbApi: kb, modelDefaultsApi: modelDefaultsChannel};
 }
 
 function renderKnowledge() {
@@ -60,37 +93,93 @@ function renderKnowledge() {
   return render(<QueryClientProvider client={client}><Knowledge /></QueryClientProvider>);
 }
 
-
-describe("Knowledge 恢复（T14/C5/C11）", () => {
-  it("嵌入不可用提供重试与排障说明，不暴露嵌入工厂", async () => {
-    stubBridge();
-    renderKnowledge();
-    expect(await screen.findByText("知识库")).toBeInTheDocument();
-    expect(screen.queryByText(/嵌入工厂/)).toBeNull();
-    expect(screen.queryByText(/本轮界面/)).toBeNull();
-    expect(screen.getAllByRole("button", { name: /重\s*试/ }).length).toBeGreaterThan(0);
-    expect(screen.getByText("排障说明")).toBeInTheDocument();
-  });
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("知识库页（T-c07）", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  it("库卡片展示名称/嵌入模型徽标/文档数/索引状态", async () => {
+  it("只读展示账号级向量模型与来源、配置版本，无旧常驻告警与选择控件", async () => {
     stubBridge();
     renderKnowledge();
-    expect(await screen.findByText("政务档案库")).toBeInTheDocument();
-    expect(screen.getByText("text-embedding-3-small")).toBeInTheDocument();
-    expect(screen.getByText("2 个文档")).toBeInTheDocument();
-    expect(screen.getByText("就绪")).toBeInTheDocument();
-    expect(screen.getByText(/嵌入模型建库后不可改/)).toBeInTheDocument();
+    expect(await screen.findByText("知识库")).toBeInTheDocument();
+    const section = await screen.findByRole("region", {name: "当前生效模型"});
+    expect(await within(section).findByText("Openai/text-Embedding-3-Small")).toBeInTheDocument();
+    expect(within(section).getByText("平台模型")).toBeInTheDocument();
+    expect(within(section).getByText("已就绪")).toBeInTheDocument();
+    expect(within(section).getByText("1536 维")).toBeInTheDocument();
+    expect(within(section).getByText(/配置版本 v2/)).toBeInTheDocument();
+    expect(within(section).queryByText("记忆模型")).toBeNull();
+    // 只读展示：无任何选择/切换/保存控件
+    expect(section.querySelector("button, .ant-select, .ant-switch, select")).toBeNull();
+    // 旧常驻告警与排障说明已删除
+    expect(screen.queryByText("当前嵌入服务尚不可用")).toBeNull();
+    expect(screen.queryByText("排障说明")).toBeNull();
+  });
+
+  it("向量模型未就绪时显式展示缺失原因与影响并禁用新建", async () => {
+    stubBridge({
+      list: {kbs: []},
+      defaults: modelDefaults({
+        embedding_model: {
+          model_id: null,
+          label: null,
+          source: null,
+          available: false,
+          reason: "账号级向量模型未配置",
+          dimensions: null,
+        },
+      }),
+    });
+    renderKnowledge();
+    const section = await screen.findByRole("region", {name: "当前生效模型"});
+    expect(await within(section).findByText(/账号级向量模型未配置/)).toBeInTheDocument();
+    expect(within(section).getByText(/记忆索引、知识库建库与检索不可用/)).toBeInTheDocument();
+    expect(within(section).getByText("未配置")).toBeInTheDocument();
+    expect(screen.getByRole("button", {name: "新建知识库"})).toBeDisabled();
+    expect(screen.queryByText(/text-embedding-3-small/)).toBeNull();
+  });
+
+  it("本地档来源与平台模型区分展示", async () => {
+    stubBridge({
+      defaults: modelDefaults({
+        embedding_model: {
+          model_id: "byok:local1",
+          label: "本机向量",
+          source: "custom",
+          available: true,
+          reason: null,
+          dimensions: 768,
+        },
+      }),
+    });
+    renderKnowledge();
+    const section = await screen.findByRole("region", {name: "当前生效模型"});
+    expect(await within(section).findByText("本机向量")).toBeInTheDocument();
+    expect(within(section).getByText("本地档")).toBeInTheDocument();
+    expect(within(section).getByText("768 维")).toBeInTheDocument();
+  });
+
+  it("库卡片展示名称/嵌入模型徽标/来源/文档数/索引状态", async () => {
+    stubBridge({list: {kbs: [card({embedding_source: "platform"})]}});
+    renderKnowledge();
+    const nameNode = await screen.findByText("政务档案库");
+    const row = nameNode.closest(".uw-data-row");
+    expect(row).not.toBeNull();
+    const scope = within(row as HTMLElement);
+    expect(scope.getByText("text-embedding-3-small")).toBeInTheDocument();
+    expect(scope.getByText("平台模型")).toBeInTheDocument();
+    expect(scope.getByText("2 个文档")).toBeInTheDocument();
+    expect(scope.getByText("就绪")).toBeInTheDocument();
+    expect(scope.getByText(/嵌入模型建库后不可改/)).toBeInTheDocument();
   });
 
   it("知识库清单读取失败时显示失败与重试，不伪装成空态", async () => {
-    const {kbApi} = stubBridge();
-    vi.stubGlobal("uwork", {kb: {...kbApi, list: () => Promise.resolve({status: 503, body: {detail: "内核不可达"}})}});
+    const {kbApi, modelDefaultsApi} = stubBridge();
+    vi.stubGlobal("uwork", {
+      kb: {...kbApi, list: () => Promise.resolve({status: 503, body: {detail: "内核不可达"}})},
+      modelDefaults: modelDefaultsApi,
+    });
     renderKnowledge();
     expect(await screen.findByText("读取失败，请稍后重试。")).toBeInTheDocument();
     await userEvent.click(screen.getByText("技术详情"));
@@ -98,32 +187,43 @@ describe("知识库页（T-c07）", () => {
     expect(screen.queryByText("暂无内容")).not.toBeInTheDocument();
   });
 
-  it("建库表单明示嵌入模型锁定与云嵌入唯一档", async () => {
+  it("建库表单明示嵌入模型锁定并只读回显账号级向量模型", async () => {
     const {calls} = stubBridge({list: {kbs: []}});
     renderKnowledge();
     fireEvent.click(screen.getByRole("button", {name: "新建知识库"}));
-    expect(await screen.findByText(/嵌入模型（云嵌入服务）/)).toBeInTheDocument();
-    expect(screen.getByText(/维度建库即定，切换模型须新建库并全量重嵌入/)).toBeInTheDocument();
-    // 云嵌入唯一档：只读说明，不使用禁用下拉
-    expect(document.querySelector(".ant-select-disabled")).toBeNull();
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("建库使用的向量模型")).toBeInTheDocument();
+    expect(await within(dialog).findByText("Openai/text-Embedding-3-Small")).toBeInTheDocument();
+    expect(within(dialog).getByText("平台模型")).toBeInTheDocument();
+    expect(within(dialog).getByText(/建库后嵌入模型不可改，换模型须新建库/)).toBeInTheDocument();
+    // 不使用禁用下拉，不提供嵌入模型选择器
+    expect(dialog.querySelector(".ant-select-disabled")).toBeNull();
+    expect(dialog.querySelector(".ant-select")).toBeNull();
     expect(calls.create).not.toHaveBeenCalled();
   });
 
-  it("M-4 建库经真实桥：表单提交带名称/嵌入模型/维度调 kb.create", async () => {
+  it("建库经真实桥：请求体仅传名称（嵌入模型取账号级向量模型）", async () => {
     const {calls} = stubBridge({list: {kbs: []}});
     renderKnowledge();
     fireEvent.click(screen.getByRole("button", {name: "新建知识库"}));
-    const nameInput = await screen.findByRole("textbox");
+    const dialog = await screen.findByRole("dialog");
+    const nameInput = within(dialog).getByLabelText("库名");
     fireEvent.change(nameInput, {target: {value: "政务档案库"}});
     fireEvent.click(screen.getByRole("button", {name: "创 建"}));
-    await waitFor(() =>
-      expect(calls.create).toHaveBeenCalledWith({
-        name: "政务档案库",
-        embedding_model: "text-embedding-3-small",
-        dimensions: 1536,
-      }),
-    );
+    await waitFor(() => expect(calls.create).toHaveBeenCalledWith({name: "政务档案库"}));
     expect(await screen.findByText(/知识库已创建/)).toBeInTheDocument();
+  });
+
+  it("建库失败按内核错误码语义展示真实原因", async () => {
+    const {kbApi, modelDefaultsApi} = stubBridge({list: {kbs: []}});
+    kbApi.create.mockResolvedValue({status: 409, body: {detail: {code: "VECTOR_MODEL_REQUIRED"}}});
+    vi.stubGlobal("uwork", {kb: kbApi, modelDefaults: modelDefaultsApi});
+    renderKnowledge();
+    fireEvent.click(screen.getByRole("button", {name: "新建知识库"}));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("库名"), {target: {value: "政务档案库"}});
+    fireEvent.click(screen.getByRole("button", {name: "创 建"}));
+    expect(await screen.findByText("账号级向量模型未配置或不可用。")).toBeInTheDocument();
   });
 
   it("查看文档：状态机状态与失败显式原因", async () => {
@@ -196,13 +296,13 @@ describe("知识库页（T-c07）", () => {
     expect(await screen.findByText(/已提交 1 个文档重建/)).toBeInTheDocument();
   });
 
-  it("列表不显示内部集合名，建库不使用禁用下拉", async () => {
+  it("列表不显示内部集合名，建库弹窗无旧常驻告警", async () => {
     stubBridge();
     renderKnowledge();
     await screen.findByText("政务档案库");
     expect(screen.queryByText(/kb_kb0000000001/)).toBeNull();
     fireEvent.click(screen.getByRole("button", {name: "新建知识库"}));
-    expect(document.querySelector(".ant-select-disabled")).toBeNull();
-    expect(screen.getByText(/当前嵌入服务暂不可用/)).toBeInTheDocument();
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByText(/当前嵌入服务暂不可用/)).toBeNull();
   });
 });

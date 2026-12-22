@@ -18,6 +18,8 @@ import { registerCapabilitiesSecretsIpc } from "./capabilities-secrets";
 import { loadDeviceSettings, saveDeviceSettings } from "./settings";
 // 阶段 5 M-4 收口：本地知识库 IPC（内核 /v1/kb 面）
 import { registerKbIpc } from "./kb";
+// 账号级模型默认配置只读通道（内核 GET /v1/model-defaults）
+import { registerModelDefaultsIpc } from "./model-defaults";
 // 阶段 5 T-d08：应用内更新（策略层＋安装链挂接）
 import { registerUpdaterIpc, scheduleUpdateChecks } from "./updater-ipc";
 // 阶段 5 T-d09：首启建目录＋旧根检测（迁移引导位；MigrationWizard 由泳道 b 承载）
@@ -210,6 +212,7 @@ async function bootstrap(): Promise<void> {
   registerCapabilitiesSecretsIpc(); // C2：连接器凭证安全存储与内核推送（§3.10 D12）
   // 阶段 5 M-4 收口：本地知识库 IPC（内核 /v1/kb 票据通道）
   registerKbIpc();
+  registerModelDefaultsIpc();
   // 阶段 5 T-d08：更新 IPC＋启动延迟/每日检查调度
   registerUpdaterIpc();
   scheduleUpdateChecks();

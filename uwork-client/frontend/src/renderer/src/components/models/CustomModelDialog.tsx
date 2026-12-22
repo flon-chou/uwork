@@ -7,6 +7,7 @@ interface CustomModelForm {
   label: string;
   context_size: number;
   supports_thinking: boolean;
+  dimensions: number | null;
 }
 
 export function CustomModelDialog({ open, row, onClose, onSaved }: {
@@ -17,6 +18,7 @@ export function CustomModelDialog({ open, row, onClose, onSaved }: {
 }) {
   const [form] = Form.useForm<CustomModelForm>();
   const [saving, setSaving] = useState(false);
+  const embedding = row?.purpose === "embedding";
 
   useEffect(() => {
     if (open && row !== null) {
@@ -24,6 +26,7 @@ export function CustomModelDialog({ open, row, onClose, onSaved }: {
         label: row.label,
         context_size: row.context_size,
         supports_thinking: row.supports_thinking,
+        dimensions: row.dimensions,
       });
     }
   }, [form, open, row]);
@@ -32,14 +35,11 @@ export function CustomModelDialog({ open, row, onClose, onSaved }: {
     if (row === null) return;
     setSaving(true);
     try {
-      const result = await window.uwork.customModels.update({
-        id: row.id,
-        patch: {
-          label: values.label.trim(),
-          context_size: values.context_size,
-          supports_thinking: values.supports_thinking,
-        },
-      });
+      const base = { label: values.label.trim() };
+      const patch = embedding
+        ? { ...base, dimensions: values.dimensions }
+        : { ...base, context_size: values.context_size, supports_thinking: values.supports_thinking };
+      const result = await window.uwork.customModels.update({ id: row.id, patch });
       if (result.status === 200) {
         message.success("已保存");
         onSaved();
@@ -71,12 +71,25 @@ export function CustomModelDialog({ open, row, onClose, onSaved }: {
         <Form.Item label="显示名称" name="label" htmlFor="custom-model-label">
           <Input id="custom-model-label" maxLength={60} />
         </Form.Item>
-        <Form.Item label="上下文窗口（tokens）" name="context_size" htmlFor="custom-model-context-size">
-          <InputNumber id="custom-model-context-size" min={1024} max={10_000_000} step={1024} />
-        </Form.Item>
-        <Form.Item label="支持思考" name="supports_thinking" htmlFor="custom-model-thinking">
-          <Switch id="custom-model-thinking" aria-label="支持思考" />
-        </Form.Item>
+        {embedding ? (
+          <Form.Item
+            label="向量维度"
+            name="dimensions"
+            htmlFor="custom-model-dimensions"
+            rules={[{ required: true, message: "向量维度必须为正整数" }]}
+          >
+            <InputNumber id="custom-model-dimensions" min={1} max={10_000_000} step={1} precision={0} />
+          </Form.Item>
+        ) : (
+          <>
+            <Form.Item label="上下文窗口（tokens）" name="context_size" htmlFor="custom-model-context-size">
+              <InputNumber id="custom-model-context-size" min={1024} max={10_000_000} step={1024} />
+            </Form.Item>
+            <Form.Item label="支持思考" name="supports_thinking" htmlFor="custom-model-thinking">
+              <Switch id="custom-model-thinking" aria-label="支持思考" />
+            </Form.Item>
+          </>
+        )}
       </Form>
     </Modal>
   );

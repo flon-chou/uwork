@@ -7,8 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ModelPicker,
   applySpaceModelPolicy,
+  isEmbeddingModel,
   modelSwitchPresentation,
   resolveComposerModel,
+  splitModels,
 } from "../ModelPicker";
 import type { ModelRow } from "../../api";
 
@@ -364,5 +366,48 @@ describe("ModelPicker 键盘语义（T12A/A4）", () => {
     again.focus();
     await userEvent.keyboard("{Enter}");
     expect(change).toHaveBeenLastCalledWith("m-b");
+  });
+});
+
+describe("聊天模型选择器排除向量模型", () => {
+  it("平台 capabilities 含 embedding 与自定义 purpose=embedding 的行都不进入选择器", async () => {
+    const embeddingPlatform: ModelRow = { ...model("text-embedding-3-small"), capabilities: ["embedding"] };
+    const chatPlatform: ModelRow = { ...model("deepseek-chat"), capabilities: ["text", "thinking"] };
+    const chatCustom: ModelRow = { ...custom("byok:chat"), purpose: "chat", capabilities: ["text"] };
+    const embeddingCustom: ModelRow = {
+      ...custom("byok:emb"),
+      label: "本机向量",
+      purpose: "embedding",
+      capabilities: ["embedding"],
+    };
+    wrapper(
+      <ModelPicker
+        models={[embeddingPlatform, chatPlatform, chatCustom, embeddingCustom]}
+        value="deepseek-chat"
+        onChange={vi.fn()}
+      />,
+    );
+    await openPicker();
+    expect(screen.getByRole("option", { name: "deepseek-chat" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "text-embedding-3-small" })).toBeNull();
+    await chooseTab("自定义");
+    expect(screen.getByRole("option", { name: /我的模型/ })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /本机向量/ })).toBeNull();
+  });
+
+  it("默认模型解析跳过向量模型；capabilities 为 null 的平台行保留为聊天候选", () => {
+    const embeddingPlatform: ModelRow = {
+      ...model("text-embedding-3-small"),
+      capabilities: ["embedding"],
+      is_available: true,
+    };
+    const plain: ModelRow = { ...model("plain-model"), capabilities: null };
+    expect(resolveComposerModel([embeddingPlatform, plain], null)).toBe("plain-model");
+    expect(resolveComposerModel([embeddingPlatform], null)).toBeNull();
+    expect(splitModels([embeddingPlatform, plain]).platform.map((row) => row.model_id)).toEqual([
+      "plain-model",
+    ]);
+    expect(isEmbeddingModel(embeddingPlatform)).toBe(true);
+    expect(isEmbeddingModel(plain)).toBe(false);
   });
 });

@@ -62,22 +62,17 @@ export function registerKbIpc(): void {
   // 知识库清单（GET /v1/kb；§8.13）
   ipcMain.handle("kb:list", () => kernelKbJson("/v1/kb"));
 
-  // 建库（POST /v1/kb；嵌入模型建库锁定，§8.12）
-  ipcMain.handle(
-    "kb:create",
-    (_e, payload: { name: string; embedding_model: string; dimensions: number }) => {
-      if (
-        typeof payload?.name !== "string" ||
-        !payload.name.trim() ||
-        typeof payload?.embedding_model !== "string" ||
-        !payload.embedding_model ||
-        typeof payload?.dimensions !== "number"
-      ) {
-        return Promise.resolve({ status: 422, body: { detail: "建库参数不合法" } });
-      }
-      return kernelKbJson("/v1/kb", { method: "POST", body: payload });
-    },
-  );
+  // 建库（POST /v1/kb；§8.12）：嵌入模型与维度由内核取账号级向量模型并锁定，请求体只传名称/描述
+  ipcMain.handle("kb:create", (_e, payload: { name: string; description?: string }) => {
+    if (typeof payload?.name !== "string" || !payload.name.trim()) {
+      return Promise.resolve({ status: 422, body: { detail: "建库参数不合法" } });
+    }
+    const body: { name: string; description?: string } = { name: payload.name };
+    if (typeof payload.description === "string" && payload.description !== "") {
+      body.description = payload.description;
+    }
+    return kernelKbJson("/v1/kb", { method: "POST", body });
+  });
 
   // 删除（DELETE /v1/kb/{id}；级联清理，确认随体）
   ipcMain.handle("kb:remove", (_e, kbId: string, confirm: boolean) =>

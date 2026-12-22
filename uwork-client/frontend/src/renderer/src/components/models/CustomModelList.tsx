@@ -86,6 +86,7 @@ export function CustomModelList({ onAdd }: { onAdd: () => void }) {
                       {providerLabel(row.provider)} · {PROTOCOL_LABEL[row.protocol] ?? row.protocol} · {hostOf(row.base_url)}
                     </Typography.Text>
                   </div>
+                  <Tag>{row.purpose === "embedding" ? "向量 · 本地档" : "对话"}</Tag>
                   <Tag>不消耗积分</Tag>
                   <Switch
                     size="small"

@@ -26,8 +26,11 @@ import {
   cleanupCrashDir,
   cleanupLogsDir,
   consumeCleanExitMarker,
+  CRASH_MAX_AGE_MS,
+  CRASH_SOFT_LIMIT_BYTES,
   familyOfLogFile,
   hasKernelExitEvidence,
+  LOGS_SOFT_LIMIT_BYTES,
   writeCleanExitMarker,
   writeKernelExitEvidence,
 } from "../log-cleanup";
@@ -46,6 +49,12 @@ function touch(file: string, content: string, mtimeMs?: number): string {
 }
 
 describe("日志族识别", () => {
+  it("保留上限保持较小体积且保留期 7 天", () => {
+    expect(LOGS_SOFT_LIMIT_BYTES).toBe(100 * 1024 * 1024);
+    expect(CRASH_SOFT_LIMIT_BYTES).toBe(100 * 1024 * 1024);
+    expect(CRASH_MAX_AGE_MS).toBe(7 * 24 * 60 * 60 * 1000);
+  });
+
   it("只接受 main.log*、kernel-<合法 key>.log*、kernel-exit-<合法 key>.log", () => {
     expect(familyOfLogFile("main.log")).toBe("main");
     expect(familyOfLogFile("main.log.3")).toBe("main");

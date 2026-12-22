@@ -98,7 +98,7 @@
 - **装配时序**：`app.whenReady` 之前（单实例锁判定后）安装，早于窗口创建与内核 spawn。
 - **进程级钩子**：`uncaughtException` → ERROR 并 flush 后退出；`unhandledRejection` → ERROR；`render-process-gone`/`child-process-gone` → ERROR（含 `reason`、`exitCode`）；渲染层 `console-message` 仅在开发态转 stderr，**不落 main.log**（避免把渲染层任意 console 文本落盘）。
 - **渲染层上报**：preload 暴露单方法（`diagnostics.reportRendererError`）→ IPC → 主进程写 `ERROR main.renderer renderer.error error=<ErrorName> frame=<file:line> route=<path>`；采集点：`AppErrorBoundary.componentDidCatch`（含 `level="card"` 子边界）、`window` 的 `error` 与 `unhandledrejection`。**字段白名单**：错误名、栈首帧、路由模板（去查询串与参数）；不记 `error.message`、不记整段栈、不记组件 props 与任何用户文本。
-- **崩溃与重启**：ready 前 `app.setPath("crashDumps", <数据根>/crash)` 并 `crashReporter.start({ uploadToServer: false })`，minidump 落 `crash/`，默认保留 7 天（启动清理，数值为 §1.4【示例】待部署面确认）；正常退出标记（`tmp/`）缺失且有转储/退出证据 → 重启后 `wasPreviousExitAbnormal()` 判定上次异常退出并记 WARN（界面提示与诊断包随 US-CLI-63 延期，§12.12）。
+- **崩溃与重启**：ready 前 `app.setPath("crashDumps", <数据根>/crash)` 并 `crashReporter.start({ uploadToServer: false })`，minidump 落 `crash/`，默认保留 7 天、上限 100MB（启动清理）；正常退出标记（`tmp/`）缺失且有转储/退出证据 → 重启后 `wasPreviousExitAbnormal()` 判定上次异常退出并记 WARN（界面提示与诊断包随 US-CLI-63 延期，§12.12）。
 - **内核监管事件**：已落拉起、就绪、停止、异常退出事件（`kernel.start`/`kernel.ready`/`kernel.stop`/`kernel.exit`，INFO/ERROR）；启动失败或异常退出写 `kernel-exit-<key>.log`（覆盖单份：时间、`exitCode`/`signal`、stderr 字节数与 SHA-256 摘要，不落原始 stderr 也不重复落全量 stderr）。自动拉起重试、连续 3 次转「需手动重启」与手动重启事件行随 US-CLI-62 路径落地时同步补齐。日志入口（US-CLI-62）指向 `logs/` 与 `kernel-exit-<key>.log`。
 - **必须记的生命周期行**：应用启动（版本、是否打包）、单实例拒启、协议唤起（不记令牌）、账号切换、登录/登出（不记令牌）、内核启停、更新检查结果与安装开始。
 
@@ -193,10 +193,10 @@
 | 控制台 | 无 | — | — | — |
 
 - **写入约束**：UTF-8、`\n` 单行、写失败不影响业务（降级 stderr）；单写者见 §12.3.1。
-- **容量**：单族 5MB ×（1＋3）＝20MB（内核 `RotatingFileHandler` 与主进程 `logging.ts` 同为 5MB×3）；`logs/` 总量软上限默认 500MB、`crash/` 默认保留 7 天且 ≤1GB——**数值仍为 §1.4【示例】/待部署面确认**（代码保留可注入默认值，未升级为硬约束）；逼近上限按**最旧写入的账号日志族整族删除并保护 `main`/活跃族**，与 §11.9 诊断包「最旧滚动日志优先裁剪」同序，不逐行截断。
-- **崩溃与「上次异常退出」**：`crash/` 默认保留 7 天、启动清理（数值为【示例】待确认）；官方 `crashReporter`（`uploadToServer: false`）转储落 `crash/`；正常退出标记（`tmp/`）缺失且有转储/退出证据即判定上次异常退出并记 WARN（界面提示与诊断包随 US-CLI-63 延期，§12.12）。
+- **容量**：单族 5MB ×（1＋3）＝20MB（内核 `RotatingFileHandler` 与主进程 `logging.ts` 同为 5MB×3）；`logs/` 总量软上限默认 100MB、`crash/` 默认保留 7 天且 ≤100MB（按“保留数据不要太大”口径确认，代码仍支持注入覆盖）；逼近上限按**最旧写入的账号日志族整族删除并保护 `main`/活跃族**，与 §11.9 诊断包「最旧滚动日志优先裁剪」同序，不逐行截断。
+- **崩溃与「上次异常退出」**：`crash/` 默认保留 7 天、上限 100MB，启动清理；官方 `crashReporter`（`uploadToServer: false`）转储落 `crash/`；正常退出标记（`tmp/`）缺失且有转储/退出证据即判定上次异常退出并记 WARN（界面提示与诊断包随 US-CLI-63 延期，§12.12）。
 - **诊断包（US-CLI-63）**：成员＝上表 `logs/` 全部日志族（可直接 glob）＋`crash/` 最近转储＋版本/OS/设备指纹摘要；≤50MB（超限按最旧滚动日志优先裁剪，转储优先保留并提示）；导出前用 §12.9 同正则集校验，不通过中止并提示；上传默认关闭。**本轮未实现（LOG-h 明确延期）**。
-- **云端部署面**：应用侧不自开文件、不自做滚动；容器 `--log-driver json-file --log-opt max-size/max-file` 或 systemd journal 限额，随两套部署（公网 SaaS / 政务网）登记（Docker `10m×5`、journal `500M/7day` 为【示例】，待部署面确认）；政务网日志不跨网出口，采集面留在政务网内；导出物与运维交接件按 §11.9 口径。
+- **云端部署面**：应用侧不自开文件、不自做滚动；容器 `--log-driver json-file --log-opt max-size=5m --log-opt max-file=3`（约 15MB/容器）或 systemd journal 限额（`SystemMaxUse=100M`＋`MaxRetentionSec=7day`），随两套部署（公网 SaaS / 政务网）登记；政务网日志不跨网出口，采集面留在政务网内；导出物与运维交接件按 §11.9 口径。
 
 ## 12.11 验收判据（机械断言）
 
@@ -219,10 +219,10 @@
 | # | 端 | 已实现（证据） | 剩余缺口（对齐 v2） |
 |---|---|---|---|
 | 1 | 内核 | `configure_kernel_logging()` 落 `logs/kernel-<key>.log`（INFO、5MB×3、stderr 双写、uvicorn 汇入根日志后压级）；`platform/observability.py` 提供 `TraceContextFilter`／`EndpointFormatter`／`TraceIdMiddleware`／出站 trace hooks／sys·threading·asyncio·lifespan 异常钩子与 `faulthandler`；`UWORK_LOG_LEVEL` 开关；logger 命名收口；回归 `tests/platform/test_observability.py`、`test_lifecycle.py`、`test_safe_ids.py`、`test_safe_log.py` | 5MB×3 轮转无专门超限用例；asyncio 子任务 trace 继承无显式用例；全链路红验（LOG-a）待授权 |
-| 2 | 主进程 | `logging.ts` 唯一 `logs/main.log`（5MB×3、标量字段、`formatScalar` 不 String 化未知类型）；`log-cleanup.ts` 日志族整族清理与 `crash/` 清理、`kernel-exit` 安全元数据（时间/退出码/信号/stderr 字节数/SHA-256，不落原文）；`diagnostics.ts` 官方 `crashReporter`（`uploadToServer:false`）、进程钩子、上次异常退出判定、渲染层白名单 IPC；`trace.ts` 出站 trace 头；`index.ts`/`kernel.ts`/`auth.ts`/`invite.ts`/`updater-ipc.ts` 安全生命周期行；用例 `logging.test.ts`、`log-cleanup.test.ts`、`diagnostics.test.ts`、`trace.test.ts`、`kernel-exit.test.ts`、`lifecycle-logging.test.ts` | 清理数值（500MB/1GB/7 天）仍为可注入默认值【示例】待确认；US-CLI-63 诊断包导出与设置页 UI、上次异常退出界面提示未实现（LOG-h 延期）；US-CLI-62 自动拉起/手动重启事件行随该功能路径补齐；无真实 `kill -9` 端到端演练 |
+| 2 | 主进程 | `logging.ts` 唯一 `logs/main.log`（5MB×3、标量字段、`formatScalar` 不 String 化未知类型）；`log-cleanup.ts` 日志族整族清理与 `crash/` 清理、`kernel-exit` 安全元数据（时间/退出码/信号/stderr 字节数/SHA-256，不落原文）；`diagnostics.ts` 官方 `crashReporter`（`uploadToServer:false`）、进程钩子、上次异常退出判定、渲染层白名单 IPC；`trace.ts` 出站 trace 头；`index.ts`/`kernel.ts`/`auth.ts`/`invite.ts`/`updater-ipc.ts` 安全生命周期行；用例 `logging.test.ts`、`log-cleanup.test.ts`、`diagnostics.test.ts`、`trace.test.ts`、`kernel-exit.test.ts`、`lifecycle-logging.test.ts` | 清理数值已确认：日志总量 100MB、崩溃 100MB/7 天（仍可注入覆盖）；US-CLI-63 诊断包导出与设置页 UI、上次异常退出界面提示未实现（LOG-h 延期）；US-CLI-62 自动拉起/手动重启事件行随该功能路径补齐；无真实 `kill -9` 端到端演练 |
 | 3 | 云端 | `TraceIdFilter`／`TraceFilterConfig`／`TraceContext`／`SafeLog`；`GlobalExceptionHandler` 与邮件域读 MDC 同源；`MdcPropagationConfig` 选择性 `Slf4jThreadLocalAccessor("trace_id","job")`＋`ContextPropagatingTaskDecorator`；`application.yml` 级别分档、dev pattern、非 dev Boot 内置 ECS；`TraceContext.inJob` 包调度与启动恢复；用例 `TraceContextIT`、`TraceAsyncIT`、`TraceScheduledIT`、`CloudStructuredLoggingIT`、`CloudLogLevelDefaultIT`、`LoggingConfigurationTest`、`MdcPropagationConfigTest`、`MailConfigIT` 及单测 | 级别枚举边界待裁定（Boot 接受 TRACE/DEBUG/INFO/WARN/ERROR/FATAL/OFF，宽松大小写不敏感；产品部署只注入四级，无严格四级启动校验）；LOG-d 键集合逐键等值与 dev 不产 JSON 无独立断言；云端失败请求日志行等值未单测直断；SQL 压级仅配置断言；部署面轮转数值待登记 |
 | 4 | 控制台 | `http.ts` 已把错误体 `trace_id` 解析进错误展示对象；不产运行日志、不采集、不上报；LOG-k 静态门守门 | 无运行日志/上报为口径而非缺口；未来上报端点须另立合规与脱敏方案（§12.13） |
-| 5 | 文档与护栏 | §1.3/§1.4、§6.9、§11.8、§11.9 边界登记；本文件 §12 为唯一登记处；`scripts/guardrails/log_policy.py` 落地并接入 `make guardrails`（LOG-c 生成点、零正文高风险模式、选择性 MDC、共享 ID 正则、reply 头隔离、`kernel-exit` 元数据、`formatScalar` 标量边界、控制台无产、迁移链无 `trace_id`）；`AGENTS.md` 与 `architecture.md` GUARDRAIL-LOG-01 同步 | LOG-a 全链路红验未授权未执行；LOG-h 明确延期；清理数值与云端级别边界待用户裁定 |
+| 5 | 文档与护栏 | §1.3/§1.4、§6.9、§11.8、§11.9 边界登记；本文件 §12 为唯一登记处；`scripts/guardrails/log_policy.py` 落地并接入 `make guardrails`（LOG-c 生成点、零正文高风险模式、选择性 MDC、共享 ID 正则、reply 头隔离、`kernel-exit` 元数据、`formatScalar` 标量边界、控制台无产、迁移链无 `trace_id`）；`AGENTS.md` 与 `architecture.md` GUARDRAIL-LOG-01 同步 | LOG-a 全链路红验未授权未执行；LOG-h 明确延期；云端级别边界待用户裁定 |
 
 ## 12.13 演进位（登记不排期）
 

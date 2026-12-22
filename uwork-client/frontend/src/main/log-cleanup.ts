@@ -1,6 +1,6 @@
 /**
  * 日志与崩溃目录清理、kernel-exit 安全证据、正常退出标记（§12.10/§1.4）。
- * 容量/保留默认值来自设计 §1.4【示例】，保持可注入，不升级为不可配置硬约束。
+ * 保留上限按“保持较小体积”口径：日志总量 100MB、崩溃转储 100MB、保留 7 天；仍支持注入覆盖。
  * 路径只经 paths.ts 生成物访问（GUARDRAIL-05）。
  */
 
@@ -18,10 +18,10 @@ import { crashDir, logsDir, tmpDir } from "./paths";
 import { formatTimestamp } from "./logging";
 import { isAccountKey, requireAccountKey } from "../shared/safe-ids";
 
-/** 设计 §1.4【示例】值（待验收子计划裁定），仅作可注入默认值。 */
-export const LOGS_SOFT_LIMIT_BYTES = 500 * 1024 * 1024;
+/** 保留上限默认值（保持较小体积）：日志总量 100MB、崩溃转储 100MB、保留 7 天；可注入覆盖。 */
+export const LOGS_SOFT_LIMIT_BYTES = 100 * 1024 * 1024;
 export const CRASH_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-export const CRASH_SOFT_LIMIT_BYTES = 1024 * 1024 * 1024;
+export const CRASH_SOFT_LIMIT_BYTES = 100 * 1024 * 1024;
 
 const CLEAN_EXIT_MARKER_FILE = "clean-exit.marker";
 const MAIN_FILE_PATTERN = /^main\.log(?:\.\d+)?$/;

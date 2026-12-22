@@ -18,7 +18,7 @@
 - logger 字段只接受 `string | number | boolean`；对象/Error/数组/函数不渲染；事件短语与字段不得含 CR/LF。
 - 非法 `UWORK_LOG_LEVEL` 回落 INFO，只记固定事件与长度，不记原始值。
 - `kernel-exit` 不写原始 stderr；只写时间、退出码/信号、stderr 字节数与 SHA-256 摘要。
-- 500MB/1GB/7 天与云端轮转数值在验收子计划裁定前仍是设计示例；本子计划不得把它们静默升级为不可配置的硬约束。
+- 保留上限已确认保持较小体积：`logs/` 100MB、`crash/` 100MB、保留 7 天；云端 Docker `5m×3`、journal `100M/7day`；代码仍支持注入覆盖。
 - `reply_id` 不从入站头读取；渲染层不生成/持有 `trace_id`。
 - `console-message` 不写 `main.log`，开发态也只输出 source basename 与行号，不输出 message。
 - 提交需用户授权；本计划不预授权提交。
@@ -27,7 +27,7 @@
 
 ## Task C1: 主进程 logger 与清理规则
 
-**前置裁定**：先由验收子计划确认 `logs/` 500MB、`crash/` 1GB/7 天是否成为硬约束；未确认时，代码只保留可注入阈值与设计示例标记，不改 data-root 正文。
+**前置裁定**：保留上限按“保留数据不要太大”确认：`logs/` 100MB、`crash/` 100MB、保留 7 天；代码保留可注入阈值。
 
 **Files:**
 - Create: `uwork-client/frontend/src/main/logging.ts`
@@ -87,7 +87,7 @@ Expected: FAIL（模块不存在）。
 
 - `familyOfLogFile` 只接受 `main.log*`、`kernel-<合法 key>.log*`、`kernel-exit-<合法 key>.log`；
 - `cleanupLogsDir` 只有整族文件全部删除成功才加入 `removedFamilies`；返回 `overLimit`；
-- `cleanupCrashDir` 先删超过 7 天，再按最旧 mtime 删至 ≤1GB，返回剩余总量与 `overLimit`；
+- `cleanupCrashDir` 先删超过 7 天，再按最旧 mtime 删至 ≤100MB，返回剩余总量与 `overLimit`；
 - `writeKernelExitEvidence` 用 `requireAccountKey`，写 `stderr_tail_bytes` 与 `createHash("sha256")` 摘要，不写 tail；
 - `hasKernelExitEvidence` 只扫描合法 `kernel-exit-*.log`。
 

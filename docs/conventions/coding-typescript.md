@@ -26,7 +26,7 @@
 （口径真源＝software-design/observability.md §12，本节只写执行细则）
 
 - 主进程经自建单文件 logger 模块（不引第三方日志库）写唯一文件 `logsDir()/main.log`（5MB×3 轮转，路径取 `src/main/paths.ts` 生成物，**禁自拼 `logs` 子路径**，GUARDRAIL-05）；行格式同内核端侧行（§12.5/§12.8/§12.10）；`formatScalar` 只接受 string/number/boolean，其余回落 `null`（不 `String()`）。
-- 装配在 `app.whenReady` 之前；挂 `uncaughtException`/`unhandledRejection`/`render-process-gone`/`child-process-gone`；崩溃转储经 `crashReporter` 落数据根 `crash/`（`uploadToServer: false`）；`console-message` 仅开发态转 stderr，不落 `main.log`（§12.5）。内核异常退出写 `logs/kernel-exit-<key>.log`（覆盖单份：时间、退出码/信号、stderr 字节数与 SHA-256 摘要，不落原文）；清理容量数值暂为可注入默认值（§1.4【示例】待确认，§12.10）。
+- 装配在 `app.whenReady` 之前；挂 `uncaughtException`/`unhandledRejection`/`render-process-gone`/`child-process-gone`；崩溃转储经 `crashReporter` 落数据根 `crash/`（`uploadToServer: false`）；`console-message` 仅开发态转 stderr，不落 `main.log`（§12.5）。内核异常退出写 `logs/kernel-exit-<key>.log`（覆盖单份：时间、退出码/信号、stderr 字节数与 SHA-256 摘要，不落原文）；清理默认值：日志总量 100MB、崩溃 100MB、保留 7 天（§12.10）。
 - 渲染层不写文件、不持 `trace_id`：`AppErrorBoundary.componentDidCatch`、`window error`、`unhandledrejection` 经 preload `diagnostics` 单方法 IPC 上报，字段白名单＝错误名、栈首帧、路由模板；不记 `error.message`、整段栈或 console 文本（§12.5/§12.9）。
 - 主进程为出站调用入口边界：对内核与云端的每次调用生成 `trace_id` 并带 `X-UWork-Trace-Id`（下游沿用，内核/云端入口采信校验）；级别开关 `UWORK_LOG_LEVEL` 由主进程解析并透传内核（§12.3.2/§12.7）。
 - 控制台包不产运行日志：无采集、无上报，错误展示以响应体 `trace_id` 为锚点（§12.5 末）。

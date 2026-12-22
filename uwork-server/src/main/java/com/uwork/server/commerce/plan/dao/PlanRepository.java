@@ -30,8 +30,8 @@ public class PlanRepository {
     public void insertPlan(PlanDO row) {
         jdbc.update(
                 "INSERT INTO business_plan (id, code, name, audience, status, price, currency,"
-                        + " billing_cycle, credits_included, bonus_credits, validity_days, seat_count,"
-                        + " config_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        + " billing_cycle, credits_included, credits_source, bonus_credits, validity_days,"
+                        + " seat_count, config_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 row.id(),
                 row.code(),
                 row.name(),
@@ -41,6 +41,7 @@ public class PlanRepository {
                 row.currency(),
                 row.billingCycle(),
                 row.creditsIncluded(),
+                row.creditsSource(),
                 row.bonusCredits(),
                 row.validityDays(),
                 row.seatCount(),
@@ -50,8 +51,8 @@ public class PlanRepository {
     public List<PlanDO> listPlans(String audience) {
         return jdbc.query(
                 "SELECT id, code, name, audience, status, price, currency, billing_cycle,"
-                        + " credits_included, bonus_credits, validity_days, seat_count, config_version,"
-                        + " created_at, updated_at FROM business_plan"
+                        + " credits_included, credits_source, bonus_credits, validity_days, seat_count,"
+                        + " config_version, created_at, updated_at FROM business_plan"
                         + (audience == null || audience.isBlank() ? "" : " WHERE audience = ?")
                         + " ORDER BY code",
                 PLAN_MAPPER,
@@ -61,7 +62,7 @@ public class PlanRepository {
     public Optional<PlanDO> findPlan(String planId) {
         return jdbc.query(
                         "SELECT id, code, name, audience, status, price, currency, billing_cycle,"
-                                + " credits_included, bonus_credits, validity_days, seat_count,"
+                                + " credits_included, credits_source, bonus_credits, validity_days, seat_count,"
                                 + " config_version, created_at, updated_at FROM business_plan WHERE id = ?",
                         PLAN_MAPPER,
                         planId)
@@ -72,7 +73,7 @@ public class PlanRepository {
     public Optional<PlanDO> lockById(String planId) {
         return jdbc.query(
                         "SELECT id, code, name, audience, status, price, currency, billing_cycle,"
-                                + " credits_included, bonus_credits, validity_days, seat_count,"
+                                + " credits_included, credits_source, bonus_credits, validity_days, seat_count,"
                                 + " config_version, created_at, updated_at FROM business_plan"
                                 + " WHERE id = ? FOR UPDATE",
                         PLAN_MAPPER,
@@ -84,8 +85,8 @@ public class PlanRepository {
     public int update(PlanDO row) {
         return jdbc.update(
                 "UPDATE business_plan SET name = ?, audience = ?, status = ?, price = ?, currency = ?,"
-                        + " billing_cycle = ?, credits_included = ?, bonus_credits = ?, validity_days = ?,"
-                        + " seat_count = ?, config_version = config_version + 1"
+                        + " billing_cycle = ?, credits_included = ?, credits_source = ?, bonus_credits = ?,"
+                        + " validity_days = ?, seat_count = ?, config_version = config_version + 1"
                         + " WHERE id = ? AND config_version = ?",
                 row.name(),
                 row.audience(),
@@ -94,6 +95,7 @@ public class PlanRepository {
                 row.currency(),
                 row.billingCycle(),
                 row.creditsIncluded(),
+                row.creditsSource(),
                 row.bonusCredits(),
                 row.validityDays(),
                 row.seatCount(),
@@ -114,10 +116,28 @@ public class PlanRepository {
         return Boolean.TRUE.equals(referenced);
     }
 
+    /** 非体验套餐按积分来源计数（比例变更影响面与重估报告）。 */
+    public int countNonTrialPlansByCreditsSource(String creditsSource) {
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_plan WHERE audience <> 'trial' AND credits_source = ?",
+                Integer.class,
+                creditsSource);
+        return count == null ? 0 : count;
+    }
+
+    /** 比例变更重算全部派生态非体验套餐包含积分并递增 config_version；返回重算套餐数。 */
+    public int rederiveDerivedPlans(BigDecimal ratio) {
+        return jdbc.update(
+                "UPDATE business_plan SET credits_included = ROUND(price * ?, 4),"
+                        + " config_version = config_version + 1"
+                        + " WHERE audience <> 'trial' AND credits_source = 'derived'",
+                ratio);
+    }
+
     public Optional<PlanDO> findActiveTrial() {
         return jdbc.query(
                         "SELECT id, code, name, audience, status, price, currency, billing_cycle,"
-                                + " credits_included, bonus_credits, validity_days, seat_count,"
+                                + " credits_included, credits_source, bonus_credits, validity_days, seat_count,"
                                 + " config_version, created_at, updated_at FROM business_plan"
                                 + " WHERE audience = 'trial' AND status = 'active' LIMIT 1",
                         PLAN_MAPPER)
@@ -176,6 +196,7 @@ public class PlanRepository {
                 rs.getString("currency"),
                 rs.getString("billing_cycle"),
                 rs.getBigDecimal("credits_included"),
+                rs.getString("credits_source"),
                 rs.getBigDecimal("bonus_credits"),
                 nullableInt(rs, "validity_days"),
                 nullableInt(rs, "seat_count"),

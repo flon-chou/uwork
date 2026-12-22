@@ -59,6 +59,7 @@ class UpstreamPriceSyncIT extends ItBase {
         jdbc.update("DELETE FROM business_model_sync_snapshot");
         jdbc.update("DELETE FROM business_model_channel");
         jdbc.update("DELETE FROM business_model_overlay");
+        jdbc.update("DELETE FROM system_exchange_ratio");
         PriceSeed.clear(jdbc);
         token = ItAccounts.bearer(GatewayProvision.bootstrapOperator(mvc, jdbc));
         dashscopeBody.set(upstreamModels(standardPrices("10", "30", "0.5", "12.5", "20"))
@@ -145,11 +146,12 @@ class UpstreamPriceSyncIT extends ItBase {
                                 + "\"cache_write_state\":\"priced\",\"cache_write_price\":99,"
                                 + "\"output_state\":\"priced\",\"output_price\":30}"))
                 .andExpect(status().isOk());
-        // 已有平台价版本（系数 2、兑换比例 1000）：价格确认后应同步发布新平台价版本
+        // 已有平台价版本（系数 2、平台当前兑换比例 1000）：价格确认后应同步发布新平台价版本
+        setRatio("1000");
         mvc.perform(post("/api/v1/admin/model-prices").header("Authorization", token)
                         .contentType("application/json")
                         .content("{\"model_id\":\"" + QWEN4_MODEL + "\",\"coefficient\":2,"
-                                + "\"exchange_ratio\":1000,\"min_charge_credits\":0,"
+                                + "\"min_charge_credits\":0,"
                                 + "\"effective_from\":\"2026-01-01T00:00:00Z\"}"))
                 .andExpect(status().isOk());
 
@@ -204,6 +206,62 @@ class UpstreamPriceSyncIT extends ItBase {
     }
 
     @Test
+    void confirmPriceDiffRejectsWholeWriteWhenExchangeRatioUnset() throws Exception {
+        addModel("qwen4-max");
+        setRatio("1000");
+        mvc.perform(post("/api/v1/admin/model-prices").header("Authorization", token)
+                        .contentType("application/json")
+                        .content("{\"model_id\":\"" + QWEN4_MODEL + "\",\"coefficient\":2,"
+                                + "\"min_charge_credits\":0,"
+                                + "\"effective_from\":\"2026-01-01T00:00:00Z\"}"))
+                .andExpect(status().isOk());
+        String snapshotBefore = jdbc.queryForObject(
+                "SELECT prices_raw FROM business_model_sync_snapshot WHERE model_id = ?",
+                String.class, QWEN4_MODEL);
+        Integer providerBefore = jdbc.queryForObject(
+                "SELECT MAX(rate_version) FROM business_provider_price_version WHERE model_id = ?",
+                Integer.class, QWEN4_MODEL);
+        Integer platformCountBefore = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_model_price_version WHERE model_id = ?",
+                Integer.class, QWEN4_MODEL);
+        // 模拟平台比例未设置：已有平台价版本时确认价格差异触发自动发布须拒绝
+        jdbc.update("DELETE FROM system_exchange_ratio");
+
+        dashscopeBody.set(upstreamModels(standardPrices("12", "36", "0.6", "15", "24"))
+                + "," + deepseekModel());
+        JsonNode resync = json.readTree(mvc.perform(post("/api/v1/admin/channels/" + CHANNEL_ID + "/models/resync")
+                        .header("Authorization", token))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        String diffId = null;
+        for (JsonNode candidate : resync.path("diffs")) {
+            if (QWEN4_MODEL.equals(candidate.path("model_id").asText())) {
+                diffId = candidate.path("id").asText();
+            }
+        }
+        assertThat(diffId).isNotNull();
+
+        mvc.perform(post("/api/v1/admin/model-sync-diffs/" + diffId + "/confirm")
+                        .header("Authorization", token).contentType("application/json")
+                        .content("{\"fields\":[\"prices\"]}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("EXCHANGE_RATIO_UNSET"));
+
+        // 整体拒绝且不写入：原价/平台价版本、待确认差异与快照保持原状
+        assertThat(jdbc.queryForObject(
+                "SELECT MAX(rate_version) FROM business_provider_price_version WHERE model_id = ?",
+                Integer.class, QWEN4_MODEL)).isEqualTo(providerBefore);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_model_price_version WHERE model_id = ?",
+                Integer.class, QWEN4_MODEL)).isEqualTo(platformCountBefore);
+        assertThat(jdbc.queryForObject(
+                "SELECT prices_raw FROM business_model_sync_snapshot WHERE model_id = ?",
+                String.class, QWEN4_MODEL)).isEqualTo(snapshotBefore);
+        assertThat(jdbc.queryForObject(
+                "SELECT status FROM business_model_sync_diff WHERE id = ?", String.class, diffId))
+                .isEqualTo("pending");
+    }
+
+    @Test
     void removingModelCleansOverlayAndPricesAndDropsItFromCatalogList() throws Exception {
         addModel("qwen4-max");
         mvc.perform(put("/api/v1/admin/models/defaults").param("model_id", QWEN4_MODEL)
@@ -230,6 +288,13 @@ class UpstreamPriceSyncIT extends ItBase {
         mvc.perform(get("/api/v1/admin/models").header("Authorization", token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    private void setRatio(String ratio) throws Exception {
+        mvc.perform(put("/api/v1/admin/exchange-ratio").header("Authorization", token)
+                        .contentType("application/json")
+                        .content("{\"ratio\":" + ratio + "}"))
+                .andExpect(status().isOk());
     }
 
     private void addModel(String upstreamModelId) throws Exception {

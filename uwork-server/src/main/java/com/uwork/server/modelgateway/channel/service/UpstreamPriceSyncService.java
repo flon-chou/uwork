@@ -1,5 +1,6 @@
 package com.uwork.server.modelgateway.channel.service;
 
+import com.uwork.server.commerce.pricing.dao.ExchangeRatioRepository;
 import com.uwork.server.commerce.pricing.dao.PriceModelRepository;
 import com.uwork.server.commerce.pricing.dto.ProviderPriceInput;
 import com.uwork.server.commerce.pricing.dto.ProviderPriceInput.DimensionInput;
@@ -10,12 +11,15 @@ import com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO;
 import com.uwork.server.commerce.pricing.service.ModelPriceAdminService;
 import com.uwork.server.commerce.pricing.service.PriceModelQueryService;
 import com.uwork.server.commerce.pricing.service.ProviderPriceAdminService;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.common.ClockHolder;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -31,16 +35,20 @@ import tools.jackson.databind.node.ObjectNode;
 public class UpstreamPriceSyncService {
 
     private final PriceModelRepository repository;
+    private final ExchangeRatioRepository exchangeRatios;
     private final ProviderPriceAdminService providerPrices;
     private final PriceModelQueryService priceQuery;
     private final ModelPriceAdminService modelPrices;
     private final ClockHolder clock;
     private final ObjectMapper mapper;
 
-    public UpstreamPriceSyncService(PriceModelRepository repository, ProviderPriceAdminService providerPrices,
+    public UpstreamPriceSyncService(PriceModelRepository repository,
+            ExchangeRatioRepository exchangeRatios,
+            ProviderPriceAdminService providerPrices,
             PriceModelQueryService priceQuery, ModelPriceAdminService modelPrices, ClockHolder clock,
             ObjectMapper mapper) {
         this.repository = repository;
+        this.exchangeRatios = exchangeRatios;
         this.providerPrices = providerPrices;
         this.priceQuery = priceQuery;
         this.modelPrices = modelPrices;
@@ -88,7 +96,8 @@ public class UpstreamPriceSyncService {
 
     /**
      * 确认应用：按当前库状态重算合并（运营维护维度保留）并发布新原价版本；
-     * 若模型已有平台价版本，同步按原系数/兑换比例/最低计费发布新平台价版本（价格变化生效于后续调用）。
+     * 若模型已有平台价版本，同步按原系数/当前平台兑换比例/最低计费发布新平台价版本（价格变化生效于后续调用）；
+     * 平台兑换比例未设置时整体拒绝且不写入（EXCHANGE_RATIO_UNSET）。
      */
     public void publishConfirmed(String modelId, JsonNode currentSnapshotPricesRaw, JsonNode candidatePricesRaw) {
         Optional<ProviderPriceInput> next = UpstreamPriceMapper.map(candidatePricesRaw);
@@ -100,6 +109,15 @@ public class UpstreamPriceSyncService {
         Merge merge = merge(next.get(), current, lastMapped);
         ProviderPriceAdminService.validate(modelId, merge.input());
         Optional<ModelPriceVersionDO> platform = priceQuery.findLatestModelPrice(modelId);
+        BigDecimal exchangeRatio = null;
+        if (platform.isPresent()) {
+            exchangeRatio = exchangeRatios.findLatest()
+                    .map(row -> row.ratio())
+                    .orElseThrow(() -> new ApiException(
+                            ApiError.EXCHANGE_RATIO_UNSET,
+                            HttpStatus.CONFLICT,
+                            "平台兑换比例未设置，请先在系统设置「计费设置」维护"));
+        }
         providerPrices.publish(modelId, merge.input());
         if (platform.isPresent()) {
             ModelPriceVersionDO existing = platform.get();
@@ -108,7 +126,7 @@ public class UpstreamPriceSyncService {
             if (maxEffectiveFrom.isPresent() && !effectiveFrom.isAfter(maxEffectiveFrom.get())) {
                 effectiveFrom = maxEffectiveFrom.get().plusMillis(1);
             }
-            modelPrices.publish(modelId, existing.coefficient(), existing.exchangeRatio(),
+            modelPrices.publishWithRatio(modelId, existing.coefficient(), exchangeRatio,
                     existing.minChargeCredits() == null ? BigDecimal.ZERO : existing.minChargeCredits(),
                     effectiveFrom);
         }

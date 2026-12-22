@@ -3,6 +3,7 @@ package com.uwork.server.it;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -61,7 +62,14 @@ class L7PricingIT extends ItBase {
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
+        jdbc.update("DELETE FROM system_exchange_ratio");
         operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "l7-op@example.com");
+        // 平台兑换比例（尚无平台价版本，不触发重估）；显式测试输入 1000 → 平台价＝原价
+        mvc.perform(put("/api/v1/admin/exchange-ratio")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"ratio\":1000}"))
+                .andExpect(status().isOk());
         // 基线价格：模型 A（v1）
         seedPrice("deepseek-chat", 1, "1.7", "5.1", "0.17", "2.0");
         var provisioned = GatewayProvision.registerLoginDeviceToken(mvc, jdbc, mailBox, "l7-user@example.com");
@@ -92,12 +100,12 @@ class L7PricingIT extends ItBase {
                                 + "\"output_state\":\"priced\",\"output_price\":6.0}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.rate_version").value(2));
-        // 发布模型系数生成平台价版本（系数 1、兑换比例 1000 显式测试输入 → 平台价＝原价）
+        // 发布模型系数生成平台价版本（系数 1、平台当前比例 1000 → 平台价＝原价）
         mvc.perform(post("/api/v1/admin/model-prices")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"model_id\":\"deepseek-chat\",\"coefficient\":1,"
-                                + "\"exchange_ratio\":1000,\"effective_from\":\"2026-01-02T00:00:00Z\"}"))
+                                + "\"effective_from\":\"2026-01-02T00:00:00Z\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.rate_version").value(2));
         // ① pricing 与 models 同源同值（rate_version＋四维平台价一致）
@@ -161,7 +169,7 @@ class L7PricingIT extends ItBase {
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"model_id\":\"deepseek-chat\",\"coefficient\":1,"
-                                + "\"exchange_ratio\":1000,\"effective_from\":\"2026-01-02T00:00:00Z\"}"))
+                                + "\"effective_from\":\"2026-01-02T00:00:00Z\"}"))
                 .andExpect(status().isOk());
         // 新轮快照含时段信息
         precheck("l7-reply-t2", "deepseek-chat");

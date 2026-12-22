@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -39,7 +40,13 @@ class PublicPlansIT extends ItBase {
     @BeforeEach
     void clean() throws Exception {
         ItPlans.clear(jdbc);
+        jdbc.update("DELETE FROM system_exchange_ratio");
         operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "pubplan-op@example.com");
+        mvc.perform(put("/api/v1/admin/exchange-ratio")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"ratio\":1000}"))
+                .andExpect(status().isOk());
     }
 
     @Test

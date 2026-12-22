@@ -23,6 +23,8 @@ import com.uwork.server.commerce.pricing.dto.ProviderPricePublishRequest;
 import com.uwork.server.commerce.pricing.model.ModelPriceVersionDO;
 import com.uwork.server.commerce.pricing.model.PriceDimensionState;
 import com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.common.AuditPort;
 import jakarta.validation.Valid;
 import java.util.LinkedHashMap;
@@ -35,6 +37,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
 
 /**
  * 管理发布入口（/api/v1/admin/**，端点登记=软件设计 §6.9；P-9：阶段 2 无鉴权面，仅 dev profile 本机使用，
@@ -130,11 +133,11 @@ public class AdminChannelController {
     }
 
     @PostMapping("/model-prices")
-    Map<String, Object> publishModelPrice(@RequestBody ModelPricePublishRequest request) {
+    Map<String, Object> publishModelPrice(@RequestBody JsonNode body) {
+        ModelPricePublishRequest request = parseModelPriceRequest(body);
         ModelPriceVersionDO row = modelPriceAdmin.publish(
                 request.model_id(),
                 request.coefficient(),
-                request.exchange_ratio(),
                 request.min_charge_credits(),
                 request.effective_from());
         audit.write(
@@ -158,6 +161,63 @@ public class AdminChannelController {
         response.put("effective_from", row.effectiveFrom());
         response.put("effective_to", row.effectiveTo());
         return response;
+    }
+
+    private static final java.util.Set<String> MODEL_PRICE_FIELDS =
+            java.util.Set.of("model_id", "coefficient", "min_charge_credits", "effective_from");
+
+    /** 兑换比例已删除为请求字段（平台级设置统一维护）：携带即按已删除字段拒绝，未登记字段同样拒绝。 */
+    private static ModelPricePublishRequest parseModelPriceRequest(JsonNode body) {
+        if (body == null || !body.isObject()) {
+            throw new IllegalArgumentException("请求体必须是 JSON 对象");
+        }
+        if (body.has("exchange_ratio")) {
+            throw new ApiException(
+                    ApiError.GATEWAY_PARAM_REJECTED,
+                    org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "请求含已删除字段：exchange_ratio（兑换比例由平台设置统一维护，发布时读取当前平台比例）");
+        }
+        for (String field : body.propertyNames()) {
+            if (!MODEL_PRICE_FIELDS.contains(field)) {
+                throw new ApiException(
+                        ApiError.GATEWAY_PARAM_REJECTED,
+                        org.springframework.http.HttpStatus.BAD_REQUEST,
+                        "请求含未登记字段：" + field);
+            }
+        }
+        JsonNode modelIdNode = body.path("model_id");
+        String modelId = modelIdNode.isTextual() ? modelIdNode.asString() : null;
+        if (modelId == null || modelId.isBlank()) {
+            throw new IllegalArgumentException("model_id 必须是非空字符串");
+        }
+        JsonNode fromNode = body.path("effective_from");
+        java.time.Instant effectiveFrom = null;
+        if (!fromNode.isMissingNode() && !fromNode.isNull()) {
+            if (!fromNode.isTextual()) {
+                throw new IllegalArgumentException("effective_from 必须为 ISO-8601 时间");
+            }
+            try {
+                effectiveFrom = java.time.Instant.parse(fromNode.asString());
+            } catch (java.time.format.DateTimeParseException e) {
+                throw new IllegalArgumentException("effective_from 必须为 ISO-8601 时间");
+            }
+        }
+        return new ModelPricePublishRequest(
+                modelId,
+                decimalField(body, "coefficient"),
+                decimalField(body, "min_charge_credits"),
+                effectiveFrom);
+    }
+
+    private static java.math.BigDecimal decimalField(JsonNode body, String field) {
+        JsonNode node = body.path(field);
+        if (node.isMissingNode() || node.isNull()) {
+            return null;
+        }
+        if (!node.isNumber()) {
+            throw new IllegalArgumentException(field + " 必须是数字");
+        }
+        return node.decimalValue();
     }
 
     @PostMapping("/provider-prices")

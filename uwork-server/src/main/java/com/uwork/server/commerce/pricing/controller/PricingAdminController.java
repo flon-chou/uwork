@@ -1,5 +1,6 @@
 package com.uwork.server.commerce.pricing.controller;
 
+import com.uwork.server.commerce.pricing.service.ExchangeRatioAdminService;
 import com.uwork.server.commerce.pricing.service.PricingAnnounceConfig;
 import com.uwork.server.platform.audit.service.OperatorContext;
 import com.uwork.server.common.AuditPort;
@@ -11,17 +12,23 @@ import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 
 /**
- * 价格公告配置（§5.7 Q-13 裁定登记）：GET/PUT /api/v1/admin/pricing-config
- * （operator 鉴权由拦截器收口；PUT 写审计，错误码未登记专属码、越界按 400 拒绝）。
+ * 价格配置管理面：价格公告配置（§5.7 Q-13 裁定登记）与平台积分兑换比例（US-PLT-20）。
+ * GET/PUT /api/v1/admin/pricing-config、GET/PUT /api/v1/admin/exchange-ratio
+ * （operator 鉴权由拦截器收口；PUT 写审计）。
  */
 @RestController
 public class PricingAdminController {
 
     private final PricingAnnounceConfig config;
+    private final ExchangeRatioAdminService exchangeRatioService;
     private final AuditPort audit;
 
-    public PricingAdminController(PricingAnnounceConfig config, AuditPort audit) {
+    public PricingAdminController(
+            PricingAnnounceConfig config,
+            ExchangeRatioAdminService exchangeRatioService,
+            AuditPort audit) {
         this.config = config;
+        this.exchangeRatioService = exchangeRatioService;
         this.audit = audit;
     }
 
@@ -46,5 +53,16 @@ public class PricingAdminController {
                 Map.of("announce_lead_days", before, "version", newVersion - 1),
                 Map.of("announce_lead_days", days, "version", newVersion));
         return Map.of("announce_lead_days", config.announceLeadDays(), "version", newVersion);
+    }
+
+    @GetMapping("/api/v1/admin/exchange-ratio")
+    Map<String, Object> getExchangeRatio() {
+        return exchangeRatioService.view();
+    }
+
+    @PutMapping("/api/v1/admin/exchange-ratio")
+    Map<String, Object> putExchangeRatio(@RequestBody JsonNode body) {
+        String operator = OperatorContext.operatorIdOrNull();
+        return exchangeRatioService.update(body, operator == null ? "unknown" : operator);
     }
 }

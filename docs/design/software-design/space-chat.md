@@ -247,7 +247,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | PUT | `/v1/custom-models/{id}/secret` | 主进程推送第三方密钥到内核内存（204；不落盘、不写日志） |
 | PUT | `/v1/kernel/auth` | 运行时认证状态更新（仅账号运行时；票据门；字段/错误码/原子性见 §7.1.1） |
 | GET | `/sessions/{session_id}/stream?agent_id=...&after?` | 官方流 relay（main 唯一直连例外）；`after` 用最新历史页 `event_cursor`。`REPLY_END` 为正常收尾；回复挂起（等待权限/等待客户端结果）时无 `REPLY_END`，财务轮保持 open，恢复与统一封账见 §8.14。官方历史读改走聊天域 `GET /v1/chat/{session_id}/snapshot` 与 `/history`（2026-11-29 登记） |
-| GET | `/v1/models` | 能力注册表合并视图（US-CLI-22：官方 ModelCard 能力/窗口基线＋云端覆盖层可用性/默认档/展示；在平台合并视图之后追加本机启用的自定义模型，`model_id=byok:<id>`、`source='custom'`，合并规则 §9.2；渲染层偏好页消费；Authorization 由调用方透传，云端不可达降级仅官方卡并显式标注——2026-11-23 T-c03 登记；云端可达而平台模型不在目录→不可用、原因「未配置模型渠道」——2026-11-24 登记）；平台行透传 `provider/icon_url`，自定义行透传 `provider` 且 `icon_url=null`，由渲染层按 BYOK 供应商预设解析品牌图标 |
+| GET | `/v1/models` | 能力注册表合并视图（US-CLI-22：官方 ModelCard 能力/窗口基线＋云端覆盖层可用性/默认档/展示；在平台合并视图之后追加本机启用的自定义模型，`model_id=byok:<id>`、`source='custom'`，合并规则 §9.2；渲染层偏好页消费；Authorization 由调用方透传，云端不可达降级仅官方卡并显式标注——2026-11-23 T-c03 登记；云端可达而平台模型不在目录→不可用、原因「未配置模型渠道」——2026-11-24 登记）；平台行透传 `provider/icon_url`，自定义行透传 `provider` 且 `icon_url=null`，由渲染层按 BYOK 供应商预设解析品牌图标；2026-12 增：透出 `capabilities`（平台行透传云端 `GET /api/v1/models` 下发的平台能力标签数组，`null`＝上游未提供；自定义行按本地用途映射：对话用途 `["text"]`、向量用途 `["embedding"]`，本地档同）；供客户端与内核筛出向量模型候选（含 `embedding`）与排除非对话模型进入聊天选择器，只用于展示、筛选与识别，不参与路由、计费与就绪判定（§9.2、§9.11） |
 | GET/DELETE | `/v1/spaces/{id}/memories` · `/v1/spaces/{id}/memories/{mid}` | 记忆条目查看/删除（digest/procedure 列表；不暴露记忆库物理路径，US-CLI-21） |
 | POST | `/v1/spaces/{id}/dream` | 手动触发记忆整理（官方 dream 能力适配；计费独立项经既有云端链，§8.7）；2026-12 修订：整理走辅助轮、不读取官方私有属性（§8.19.1） |
 | GET/POST/DELETE | `/v1/kb` | 知识库清单/创建/删除（级联清理，§8.12）：创建取账号级向量模型并在建库时锁定（2026-12 修订，§8.19.2；不再由请求体自由指定嵌入模型与维度）；记录/文档/索引经官方管理器承载 |
@@ -646,7 +646,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | 装配链 | 记忆中间件正式进入装配链：`AgentMiddlewareDeps` 增记忆字段，`build_agent_middlewares_factory` 将记忆中间件纳入每轮装配（与 RAG 挂接同点）；默认开启、每轮写回（M1）；写入门禁沿用 §8.7（非 active 空间不装配、不写入） |
 | 模型注入 | 按空间经 `MemoryRegistry` 单例构造官方 `ReMeMiddleware` 时，经官方公开参数 `ReMeMiddleware.Parameters.chat_model` 注入账号级记忆模型（对话）、经 `embedding_model` 注入账号级向量模型（嵌入）；两模型实例固定于构造、不取自 Agent；不得回落官方环境变量默认模型（第二出网点）或仅关键词检索 |
 | 必配与失败 | 记忆向量模型必配（M6）：账号级向量模型缺失或不可用→显式拒绝装配、整理与重建索引（`VECTOR_MODEL_REQUIRED`），不降级为仅关键词检索；账号级记忆模型缺失或不可用→显式拒绝（`MEMORY_MODEL_REQUIRED`） |
-| 轮归属 | 记忆模型是与会话聊天模型相互独立的实例，官方会话模型的轮归属种入不作用于它：写回发生在轮内，由记忆中间件在其每轮执行上下文内自行种入轮归属槽位（`X-UWork-Reply-Id` 归属当前轮）；记忆整理与索引重建走辅助轮（M5），逐调用带该辅助轮的轮归属头与 `X-UWork-Request-Id`。平台模型经模型网关按模型价格计费；自定义模型不建轮、不计费 |
+| 轮归属 | 记忆模型是与会话聊天模型相互独立的实例，官方会话模型的轮归属种入不作用于它：写回发生在轮内，由记忆中间件在其每轮执行上下文内自行种入轮归属槽位（`X-UWork-Reply-Id` 归属当前轮）；记忆整理与索引重建走辅助轮（M5），逐调用带该辅助轮的轮归属头与 `X-UWork-Request-Id`。平台模型经模型网关按模型价格计费；自定义模型不建轮、不计费（辅助轮内核侧契约见 §8.19.6） |
 | 记忆整理 | 双形态沿用（空闲每日窗口／记忆页手动）；整理改走辅助轮，不再读取官方中间件私有属性（不读内嵌应用私有属性、不导入 `agentscope` 私有模块）：内核经官方 ReMe 公开应用入口按 `run_job("auto_dream")` 驱动，配置口径与官方 memory-reme 嵌入应用一致并注入同一账号级记忆模型与向量模型（构造或同配置）；同一空间目录同进程内同一时刻只允许一个 ReMe 应用打开——整理经记忆注册表独占取得该空间（与写回中间件实例互斥，整理期间暂停装配），结束释放 |
 | 索引重建 | 删除记忆条目后的索引重建先于成功返回不变；切换账号级向量模型后记忆侧须重建索引（经辅助轮、公开 `reindex` 任务）；按新模型维度与向量重写，不迁移既有索引 |
 
@@ -713,4 +713,17 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 - 切换语义：建库锁定；切换账号级向量模型后记忆侧重建索引、既有知识库保持旧模型；换模型须新建库；不迁移旧自研库数据。
 - 知识库：建库、导入、检索、删除、重建可用；会话挂库跨重启保持；跨库不串；检索失败与云嵌入外发告知显式；本地档不外发。
 - 记忆整理：不读取官方私有属性，经辅助轮归属并可收口。
+
+### 8.19.6 辅助轮内核侧契约（2026-12-23 登记）
+
+> 云端口径见 billing §5.13.1（ADR-032）与 data-model §2.3.4/§2.7.1（`round_kind='auxiliary'`、合成轮标识 `^aux_[a-z2-7]{12}$`、`session_id` 为空、轮读响应同发 `round_kind`）；本节登记内核消费面，术语见 glossary A.2.4（辅助轮）。
+
+| 项 | 规则 |
+|---|---|
+| 本地区分 | `business_pending_reply` 与 `business_settle_outbox` 各增列 `round_kind TEXT NOT NULL DEFAULT 'chat' CHECK (round_kind IN ('chat','auxiliary'))`（随 §2.7.2 本地 schema 清库重建落地）：`chat`＝聊天轮（含官方内部唤醒/委派轮，存量按默认回填），`auxiliary`＝轮外辅助轮；`round_kind` 为权威区分，`reply_id` 匹配 `^aux_[a-z2-7]{12}$` 且 `session_id` 为空串为第二判据（辅助轮 `space_id` 为真实空间标识、`model_id` 为真实模型标识）；两判据不一致时 fail-closed，不按辅助轮启动、不做官方探测 |
+| 建轮与调度 | 辅助轮由内核生成合成轮标识并向 `POST /api/v1/billing/rounds` 预检（携 `round_kind='auxiliary'`，`session_id` 为空）；占用主体并发名额（与聊天轮同一 `max_concurrent_runs` 计数）；内核调度记忆整理与文档导入避让对话并发：与聊天轮竞争名额时退避/延后，不把主体占满导致对话无法起轮；预检被拒（如 `BILLING_CONCURRENCY_LIMIT`）不启动任何模型调用、不重试，由调用方显式失败或后续调度新建轮重试 |
+| 状态与收敛 | 辅助轮无 HITL：`run_state` 不进入 `awaiting_permission`/`resumed`；预检成功即 `running`，完成后由创建方显式收口置 `terminal`。辅助轮没有官方会话与官方回复：仅按云端轮读状态（`round_kind` 随响应下发）与租期过期收敛——云端 closed/stopped/expired 按云端 stop_reason/finished_reason 映射收尾（租期过期＝expired/interrupted/expired）；云端不可读时保留 pending 待下次扫描，不按官方事实推断 |
+| 恢复扫描隔离 | `RoundRecoveryService` 只对 `round_kind='chat'` 轮做官方探测（官方终态、官方 interrupt、官方 awaiting 判定）；`round_kind='auxiliary'` 轮整体跳过官方探测与官方 interrupt，不因官方无会话/无在途调用被判收口；辅助轮行不进入会话列表、未读位置、任务监控与会话状态推送（无会话归属） |
+| 封账行为 | 辅助轮沿用统一封账（`RoundCloseCoordinator`＋`business_settle_outbox` 同构，不设第二套轮表）；「置云端终态须待官方运行真正结束」仅适用于聊天轮，辅助轮无官方运行须等待，创建方调用完成后直接显式 close（云端 close 语义不变）；outbox 记录携带同源 `round_kind`，投递/退避/2xx ack、409 重查与租期兜底沿用既有口径 |
+| 记账 | 辅助轮按真实空间与模型标识走既有网关归属头（`X-UWork-Reply-Id` 为合成轮标识）与独立计费项；本地档自定义模型不建轮、不计费，不写辅助轮行 |
 

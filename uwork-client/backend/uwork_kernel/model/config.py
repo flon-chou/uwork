@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -19,6 +18,13 @@ from agentscope.model import ChatModelBase
 from fastapi import HTTPException
 from pydantic import SecretStr
 
+from uwork_kernel.model.custom import (
+    ByokAnthropicGatewayCredential,
+    ByokAnthropicGatewayModel,
+    ByokGatewayChatModel,
+    ByokGatewayCredential,
+    configured_custom_models,
+)
 from uwork_kernel.model.custom_store import (
     BYOK_MODEL_PREFIX,
     CUSTOM_MODEL_NOT_FOUND,
@@ -223,9 +229,9 @@ def build_gateway_embedding_model(
 
 
 class AccountMemoryModels:
-    """账号级记忆模型与向量模型解析器（按默认配置构造平台网关实例）。
+    """账号级记忆模型与向量模型解析器（平台模型走网关，自定义模型走本机登记）。
 
-    自定义模型（含本地档）由后续接入面提供构造实现；当前显式拒绝，不回落平台模型。
+    自定义对话模型沿用既有 BYOK 通道；自定义向量模型（本地档）本机直连。
     """
 
     def __init__(
@@ -234,7 +240,6 @@ class AccountMemoryModels:
         *,
         transport: httpx.AsyncBaseTransport | None = None,
         auth_state: RuntimeAuthState | None = None,
-        custom_builders: dict[str, Callable[[str, str], Any]] | None = None,
     ) -> None:
         self._server_url = server_url.rstrip("/")
         self._client = httpx.AsyncClient(
@@ -245,7 +250,6 @@ class AccountMemoryModels:
             event_hooks=trace_event_hooks(),
         )
         self._auth = auth_state or auth.current
-        self._custom_builders = custom_builders or {}
 
     async def read_defaults(self) -> AccountModelDefaults:
         """读取账号级默认配置；不可达/非 2xx/形状非法一律显式失败。"""
@@ -326,21 +330,55 @@ class AccountMemoryModels:
         )
 
     def _custom_chat_model(self, model_id: str) -> ChatModelBase:
-        """自定义模型（含本地档）构造留位面；未接入即显式拒绝。"""
-        builder = self._custom_builders.get("chat")
-        if builder is None:
+        """自定义记忆模型：按既有 BYOK 通道（云端中继）构造，恒关闭思考。"""
+        accessor = configured_custom_models()
+        if accessor is None:
             raise ModelConfigUnavailable(
-                MEMORY_MODEL_REQUIRED, f"自定义记忆模型尚未接入：{model_id}"
+                MEMORY_MODEL_REQUIRED, "自定义模型登记未就绪"
             )
-        model: ChatModelBase = builder(self._server_url, model_id)
-        return model
+        store, secrets = accessor
+        row = store.get(model_id.removeprefix(BYOK_MODEL_PREFIX))
+        if row is None or not row.enabled or row.purpose != "chat":
+            raise ModelConfigUnavailable(
+                MEMORY_MODEL_REQUIRED, f"自定义记忆模型不可用：{model_id}"
+            )
+        if not secrets.get(row.id):
+            raise ModelConfigUnavailable(
+                MEMORY_MODEL_REQUIRED, f"自定义记忆模型密钥尚未就绪：{model_id}"
+            )
+        protocol_path = "anthropic" if row.protocol == "anthropic" else "v1"
+        relay_url = f"{self._server_url}/api/v1/model-gateway/byok/{protocol_path}"
+        if row.protocol == "anthropic":
+            return ByokAnthropicGatewayModel(
+                credential=ByokAnthropicGatewayCredential(
+                    id=row.credential_id,
+                    api_key=SecretStr(GATEWAY_TOKEN_PLACEHOLDER),
+                    base_url=relay_url,
+                ),
+                model=row.upstream_model,
+                parameters=ByokAnthropicGatewayModel.Parameters(thinking_enable=False),
+            )
+        return ByokGatewayChatModel(
+            credential=ByokGatewayCredential(
+                id=row.credential_id,
+                api_key=SecretStr(GATEWAY_TOKEN_PLACEHOLDER),
+                base_url=relay_url,
+            ),
+            model=row.upstream_model,
+            parameters=ByokGatewayChatModel.Parameters(thinking_enable=False),
+        )
 
     def _custom_embedding_model(self, model_id: str) -> EmbeddingModelBase[Any]:
-        """自定义向量模型（含本地档）构造留位面；未接入即显式拒绝。"""
-        builder = self._custom_builders.get("embedding")
-        if builder is None:
+        """本地档向量模型：登记须携带向量维度；当前登记未含维度字段，显式拒绝。"""
+        accessor = configured_custom_models()
+        if accessor is None:
+            raise ModelConfigUnavailable(VECTOR_MODEL_REQUIRED, "自定义模型登记未就绪")
+        store, _ = accessor
+        row = store.get(model_id.removeprefix(BYOK_MODEL_PREFIX))
+        if row is None or not row.enabled or row.purpose != "embedding":
             raise ModelConfigUnavailable(
-                VECTOR_MODEL_REQUIRED, f"自定义向量模型（含本地档）尚未接入：{model_id}"
+                VECTOR_MODEL_REQUIRED, f"自定义向量模型不可用：{model_id}"
             )
-        model: EmbeddingModelBase[Any] = builder(self._server_url, model_id)
-        return model
+        raise ModelConfigUnavailable(
+            VECTOR_MODEL_REQUIRED, f"本地档向量模型缺少向量维度信息：{model_id}"
+        )

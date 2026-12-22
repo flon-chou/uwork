@@ -16,6 +16,9 @@ CUSTOM_MODEL_NOT_FOUND = "CUSTOM_MODEL_NOT_FOUND"
 CUSTOM_MODEL_SECRET_MISSING = "CUSTOM_MODEL_SECRET_MISSING"
 CUSTOM_MODEL_CREDENTIAL_REUSED = "CUSTOM_MODEL_CREDENTIAL_REUSED"
 CUSTOM_MODEL_AUTO_NAME_TOO_LONG = "CUSTOM_MODEL_AUTO_NAME_TOO_LONG"
+CUSTOM_MODEL_PURPOSE_INVALID = "CUSTOM_MODEL_PURPOSE_INVALID"
+CUSTOM_MODEL_PURPOSES = ("chat", "embedding")
+DEFAULT_CUSTOM_MODEL_PURPOSE = "chat"
 _COLUMNS = (
     "id",
     "label",
@@ -25,6 +28,7 @@ _COLUMNS = (
     "upstream_model",
     "context_size",
     "supports_thinking",
+    "purpose",
     "enabled",
     "credential_id",
 )
@@ -38,6 +42,15 @@ def credential_type_of(protocol: str) -> str:
     return BYOK_OPENAI_CREDENTIAL_TYPE
 
 
+def purpose_protocol_valid(purpose: str, protocol: str) -> bool:
+    """用途值域与协议匹配：对话两协议均可；向量仅 openai（本地档本机直连）。"""
+    if purpose not in CUSTOM_MODEL_PURPOSES:
+        return False
+    if purpose == "embedding":
+        return protocol == "openai"
+    return protocol in ("openai", "anthropic")
+
+
 @dataclass(frozen=True)
 class CustomModelRow:
     id: str
@@ -48,6 +61,7 @@ class CustomModelRow:
     upstream_model: str
     context_size: int
     supports_thinking: bool
+    purpose: str
     enabled: bool
     credential_id: str
 
@@ -83,8 +97,9 @@ class CustomModelStore:
             upstream_model=record[5],
             context_size=int(record[6]),
             supports_thinking=bool(record[7]),
-            enabled=bool(record[8]),
-            credential_id=record[9],
+            purpose=record[8],
+            enabled=bool(record[9]),
+            credential_id=record[10],
         )
 
     def list(self, *, enabled_only: bool = False) -> list[CustomModelRow]:
@@ -123,14 +138,16 @@ class CustomModelStore:
         context_size: int,
         supports_thinking: bool,
         credential_id: str,
+        purpose: str = DEFAULT_CUSTOM_MODEL_PURPOSE,
     ) -> CustomModelRow:
         model_id = secrets.token_hex(6)
         now = _now()
         with tx_db(self._db_path) as conn:
             conn.execute(
                 "INSERT INTO business_custom_model (id, label, provider, protocol, base_url,"
-                " upstream_model, context_size, supports_thinking, enabled, credential_id,"
-                " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
+                " upstream_model, context_size, supports_thinking, purpose, enabled,"
+                " credential_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1,"
+                " ?, ?, ?)",
                 (
                     model_id,
                     label,
@@ -140,6 +157,7 @@ class CustomModelStore:
                     upstream_model,
                     context_size,
                     int(supports_thinking),
+                    purpose,
                     credential_id,
                     now,
                     now,
@@ -157,12 +175,16 @@ class CustomModelStore:
         enabled: bool | None = None,
         supports_thinking: bool | None = None,
         context_size: int | None = None,
+        purpose: str | None = None,
     ) -> CustomModelRow:
         assignments: list[str] = []
         values: list[Any] = []
         if label is not None:
             assignments.append("label = ?")
             values.append(label)
+        if purpose is not None:
+            assignments.append("purpose = ?")
+            values.append(purpose)
         if enabled is not None:
             assignments.append("enabled = ?")
             values.append(int(enabled))

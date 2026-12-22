@@ -12,11 +12,14 @@ from uwork_kernel.model.custom_store import (
     CUSTOM_MODEL_AUTO_NAME_TOO_LONG,
     CUSTOM_MODEL_CREDENTIAL_REUSED,
     CUSTOM_MODEL_NOT_FOUND,
+    CUSTOM_MODEL_PURPOSE_INVALID,
+    DEFAULT_CUSTOM_MODEL_PURPOSE,
     CustomModelLabelTooLong,
     CustomModelRow,
     CustomModelSecretStore,
     CustomModelStore,
     credential_type_of,
+    purpose_protocol_valid,
     resolve_label,
 )
 
@@ -30,6 +33,7 @@ class CustomModelCreate(BaseModel):
     context_size: int = Field(default=128000, ge=1024, le=10_000_000)
     supports_thinking: bool = False
     credential_id: str = Field(min_length=1, max_length=64)
+    purpose: str = DEFAULT_CUSTOM_MODEL_PURPOSE
 
 
 class CustomModelPatch(BaseModel):
@@ -37,6 +41,7 @@ class CustomModelPatch(BaseModel):
     enabled: bool | None = None
     supports_thinking: bool | None = None
     context_size: int | None = Field(default=None, ge=1024, le=10_000_000)
+    purpose: str | None = None
 
 
 class SecretPayload(BaseModel):
@@ -61,10 +66,22 @@ def _view(row: CustomModelRow) -> dict[str, Any]:
         "upstream_model": row.upstream_model,
         "context_size": row.context_size,
         "supports_thinking": row.supports_thinking,
+        "purpose": row.purpose,
         "enabled": row.enabled,
         "credential_id": row.credential_id,
         "credential_type": credential_type_of(row.protocol),
     }
+
+
+def _require_valid_purpose(purpose: str, protocol: str) -> None:
+    if not purpose_protocol_valid(purpose, protocol):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": CUSTOM_MODEL_PURPOSE_INVALID,
+                "message": "模型用途非法或与所选协议不匹配",
+            },
+        )
 
 
 def _required_label(label: str, upstream_model: str) -> str:
@@ -92,6 +109,7 @@ def build_custom_models_router(
 
     @router.post("/v1/custom-models", status_code=201)
     async def create_custom_model(payload: CustomModelCreate) -> dict[str, Any]:
+        _require_valid_purpose(payload.purpose, payload.protocol)
         if store.by_credential_id(payload.credential_id) is not None:
             raise HTTPException(
                 status_code=409,
@@ -111,6 +129,7 @@ def build_custom_models_router(
                 context_size=payload.context_size,
                 supports_thinking=payload.supports_thinking,
                 credential_id=payload.credential_id,
+                purpose=payload.purpose,
             )
         )
 
@@ -119,6 +138,8 @@ def build_custom_models_router(
         row = store.get(model_id)
         if row is None:
             raise _not_found()
+        if payload.purpose is not None:
+            _require_valid_purpose(payload.purpose, row.protocol)
         return _view(
             store.update(
                 model_id,
@@ -126,6 +147,7 @@ def build_custom_models_router(
                 enabled=payload.enabled,
                 supports_thinking=payload.supports_thinking,
                 context_size=payload.context_size,
+                purpose=payload.purpose,
             )
         )
 

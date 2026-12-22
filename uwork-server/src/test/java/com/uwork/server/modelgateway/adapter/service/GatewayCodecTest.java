@@ -60,4 +60,41 @@ class GatewayCodecTest {
         JsonNode plain = mapper.readTree(codec.encodeAnthropicUpstream(noEffort, "upstream-a"));
         assertThat(plain.has("output_config")).isFalse();
     }
+
+    @Test
+    void embeddings入口白名单解码与上游编码保真() {
+        var request = codec.decodeEmbeddings(
+                "{\"model\":\"m\",\"input\":[\"a\",\"b\"],\"encoding_format\":\"base64\",\"dimensions\":8}".getBytes());
+        JsonNode body = mapper.readTree(codec.encodeEmbeddingsUpstream(request, "upstream-a"));
+        assertThat(body.path("model").asText()).isEqualTo("upstream-a");
+        assertThat(body.path("input").isArray()).isTrue();
+        assertThat(body.path("input").get(1).asText()).isEqualTo("b");
+        assertThat(body.path("encoding_format").asText()).isEqualTo("base64");
+        assertThat(body.path("dimensions").asInt()).isEqualTo(8);
+
+        var plain = codec.decodeEmbeddings("{\"model\":\"m\",\"input\":\"hello\"}".getBytes());
+        JsonNode plainBody = mapper.readTree(codec.encodeEmbeddingsUpstream(plain, "upstream-a"));
+        assertThat(plainBody.path("input").asText()).isEqualTo("hello");
+        assertThat(plainBody.has("encoding_format")).isFalse();
+        assertThat(plainBody.has("dimensions")).isFalse();
+    }
+
+    @Test
+    void embeddings入口拒绝白名单外字段与非法形状() {
+        for (String body : new String[] {
+            "{\"model\":\"m\",\"input\":\"x\",\"dimensions\":0}",
+            "{\"model\":\"m\",\"input\":\"x\",\"dimensions\":1.5}",
+            "{\"model\":\"m\",\"input\":\"x\",\"encoding_format\":\"hex\"}",
+            "{\"model\":\"m\",\"input\":[]}",
+            "{\"model\":\"m\",\"input\":\"\"}",
+            "{\"model\":\"m\",\"input\":[\"a\",1]}",
+            "{\"model\":\"m\"}",
+            "{\"input\":\"x\"}",
+            "{\"model\":\"m\",\"input\":\"x\",\"stream\":true}",
+            "{\"model\":\"m\",\"input\":\"x\",\"user\":\"u\"}"
+        }) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> codec.decodeEmbeddings(body.getBytes()))
+                    .as(body).isInstanceOf(IllegalArgumentException.class);
+        }
+    }
 }

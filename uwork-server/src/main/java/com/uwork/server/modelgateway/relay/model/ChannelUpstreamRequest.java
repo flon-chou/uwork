@@ -111,6 +111,22 @@ public final class ChannelUpstreamRequest {
         return builder.build();
     }
 
+    /** 统一嵌入出口上游请求（§6.5.6）：仅 openai 协议，POST {base_url}/embeddings，Bearer 鉴权。 */
+    public static Request embeddingsRequest(String baseUrl, String apiKey, byte[] body) {
+        validateBaseUrl(baseUrl);
+        validateApiKey(apiKey);
+        String normalizedBase = baseUrl;
+        while (normalizedBase.endsWith("/")) {
+            normalizedBase = normalizedBase.substring(0, normalizedBase.length() - 1);
+        }
+        return new Request.Builder()
+                .url(normalizedBase + "/embeddings")
+                .post(RequestBody.create(body))
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer " + apiKey)
+                .build();
+    }
+
     private static boolean containsControl(String value) {
         for (int index = 0; index < value.length(); index++) {
             char current = value.charAt(index);

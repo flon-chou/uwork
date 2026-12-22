@@ -60,6 +60,11 @@ public class CallAccountService {
     }
 
     public SettleResult settleCall(String requestId, int retrySeq) {
+        return settleCall(requestId, retrySeq, "model_call");
+    }
+
+    /** 用量明细来源由调用方显式给出（嵌入出口＝embedding；其余沿用 model_call）。 */
+    public SettleResult settleCall(String requestId, int retrySeq, String source) {
         // 定位不可变关联的读取放在业务事务外（§3.4）；首触初始化亦在事务外（T07 F19）
         Map<String, Object> located = jdbc.queryForMap(
                 "SELECT reply_id, owner_type, owner_id FROM business_gateway_call_record"
@@ -67,10 +72,10 @@ public class CallAccountService {
                 requestId,
                 retrySeq);
         subjects.ensure((String) located.get("owner_type"), (String) located.get("owner_id"));
-        return tx.execute(status -> doSettle(requestId, retrySeq));
+        return tx.execute(status -> doSettle(requestId, retrySeq, source));
     }
 
-    private SettleResult doSettle(String requestId, int retrySeq) {
+    private SettleResult doSettle(String requestId, int retrySeq, String source) {
         // 固定锁序：主体→成员额度→轮次→调用→lot（§5.5.2-6）。先无锁读定位锁键（调用行归属
         // 字段自准入起不可变），按序加锁后以调用行锁内重读为准（定位读与加锁间可能已被并发结算）。
         Map<String, Object> locate = jdbc.queryForMap(
@@ -143,12 +148,13 @@ public class CallAccountService {
                         + " source, `precision`, is_billable, input_tokens, output_tokens,"
                         + " cache_read_tokens, cache_write_tokens, non_token_items, pricing_snapshot,"
                         + " raw_credits, charged_credits, platform_covered_credits)"
-                        + " VALUES (?, ?, ?, ?, ?, 1, 'model_call', ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?)",
+                        + " VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?)",
                 ShortId.next(),
                 row.replyId(),
                 requestId,
                 retrySeq,
                 record.get("model_id"),
+                source,
                 billable ? precision : "unknown",
                 billable ? 1 : 0,
                 record.get("input_tokens"),

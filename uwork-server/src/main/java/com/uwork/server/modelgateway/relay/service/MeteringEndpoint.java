@@ -54,10 +54,15 @@ public class MeteringEndpoint {
      * final_usage_json 只存原生 usage 对象——响应外壳/choices/工具参数不落计量域（T04 F09）。
      * T08：终态更新带状态条件（accounted_at IS NULL），重复结束/已记账行不被覆盖。 */
     public void onCallFinished(String requestId, int retrySeq, String usageJson) {
-        NormalizedUsage usage = normalizer.normalize(usageJson);
+        onCallFinished(requestId, retrySeq, usageJson, false);
+    }
+
+    /** 嵌入出口按嵌入口径归一（仅输入，其余三维明确记 0），用量明细来源记 embedding（§6.5.6）。 */
+    public void onCallFinished(String requestId, int retrySeq, String usageJson, boolean embedding) {
+        NormalizedUsage usage = embedding ? normalizer.normalizeEmbedding(usageJson) : normalizer.normalize(usageJson);
         Long input = usage.measured() ? usage.input() : null;
         // 实测行的输出维度沿旧口径：上游未给出时记 0（旧解析缺省 0）——成本核算要求输入输出俱在，
-        // 落 NULL 会被当作未知成本放弃
+        // 落 NULL 会被当作未知成本放弃；嵌入归一自身已给出明确 0
         Long output = usage.measured() ? (usage.output() == null ? 0L : usage.output()) : null;
         Long cacheRead = usage.measured() ? usage.cacheRead() : null;
         Long cacheWrite = usage.measured() ? usage.cacheWrite() : null;
@@ -80,7 +85,7 @@ public class MeteringEndpoint {
         if (probe != null) {
             probe.blockAt("USAGE_WRITTEN"); // T08 恢复-1 注入点：usage 已写、结算未提交
         }
-        accounting.settleCall(requestId, retrySeq);
+        accounting.settleCall(requestId, retrySeq, embedding ? "embedding" : "model_call");
         if (probe != null) {
             probe.blockAt("SETTLED"); // T08 恢复-1 注入点：结算已提交
         }

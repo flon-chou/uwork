@@ -78,6 +78,38 @@ public class UsageNormalizer {
                 NormalizedUsage.Precision.MEASURED, form);
     }
 
+    /**
+     * 嵌入用量归一（§6.5.6）：嵌入只有输入用量——输入取 prompt_tokens（缺则 total_tokens），
+     * 无输出、无缓存读/写、无思考，四零值明确记 0（不冒充未知）；无可用输入记 UNKNOWN。
+     */
+    public NormalizedUsage normalizeEmbedding(String json) {
+        if (json == null) {
+            return NormalizedUsage.unknown();
+        }
+        try {
+            JsonNode root = MAPPER.readTree(json);
+            JsonNode usage = root.path("usage");
+            return normalizeEmbedding(usage.isMissingNode() ? root : usage);
+        } catch (Exception e) {
+            return NormalizedUsage.unknown();
+        }
+    }
+
+    public NormalizedUsage normalizeEmbedding(JsonNode usage) {
+        if (usage == null || !usage.isObject()) {
+            return NormalizedUsage.unknown();
+        }
+        Long input = first(usage, "prompt_tokens");
+        if (input == null) {
+            input = first(usage, "total_tokens");
+        }
+        if (input == null) {
+            return NormalizedUsage.unknown();
+        }
+        return new NormalizedUsage(input, 0L, 0L, 0L, 0L,
+                NormalizedUsage.Precision.MEASURED, "embedding");
+    }
+
     /** Anthropic 形态用量 JSON（final_usage_json 落库用）：保留 input_tokens 不含缓存的形态与思考判定标记。 */
     public static String toAnthropicJson(NormalizedUsage usage) {
         ObjectNode node = MAPPER.createObjectNode();

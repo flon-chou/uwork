@@ -76,7 +76,8 @@ public class AttemptRunner {
     }
 
     public SentAttempt run(AdmissionService.Admission adm, List<ChannelRouter.Candidate> candidates,
-            Function<ChannelRouter.Candidate, byte[]> encoder, boolean stream, boolean anthropicProtocol)
+            Function<ChannelRouter.Candidate, byte[]> encoder, boolean stream, boolean anthropicProtocol,
+            boolean embeddings)
             throws InterruptedException {
         int index = 0;
         int sameChannelRetries = 0;
@@ -115,8 +116,12 @@ public class AttemptRunner {
             Integer status = null;
             String errorName = null;
             try {
-                response = deps.upstream().send(config.baseUrl(), deps.admission().decryptKey(candidate.channel()), body,
-                        stream, anthropicProtocol, Duration.ofMillis(config.timeoutMs()));
+                String key = deps.admission().decryptKey(candidate.channel());
+                response = embeddings
+                        ? deps.upstream().sendEmbeddings(config.baseUrl(), key, body,
+                                Duration.ofMillis(config.timeoutMs()))
+                        : deps.upstream().send(config.baseUrl(), key, body, stream, anthropicProtocol,
+                                Duration.ofMillis(config.timeoutMs()));
                 status = response.statusCode();
                 if (status < 200 || status >= 300) {
                     cause = FailureClassifier.Cause.HTTP;

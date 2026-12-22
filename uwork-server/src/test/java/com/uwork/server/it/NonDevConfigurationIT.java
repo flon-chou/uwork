@@ -8,11 +8,15 @@ import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.ChannelKeyCipher;
+import com.uwork.server.common.TraceContext;
 import com.uwork.server.platform.mail.manager.DevLogMailSender;
 import com.uwork.server.platform.mail.service.MailConfigService;
 import com.uwork.server.platform.mail.dao.MailConfigRepository;
 import com.uwork.server.platform.mail.model.MailMessage;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.beans.factory.ObjectProvider;
@@ -23,6 +27,18 @@ import org.springframework.beans.factory.ObjectProvider;
  * 真实 prod 独立启动随部署验收登记。
  */
 class NonDevConfigurationIT {
+
+    private static final String TRACE_ID = "tra2bcdefghj";
+
+    @BeforeEach
+    void bindTraceContext() {
+        MDC.put(TraceContext.MDC_TRACE_ID, TRACE_ID);
+    }
+
+    @AfterEach
+    void clearTraceContext() {
+        MDC.clear();
+    }
 
     private MailConfigService serviceFor(String... profiles) {
         MockEnvironment environment = new MockEnvironment();
@@ -72,8 +88,7 @@ class NonDevConfigurationIT {
         assertThat(failure.extraProperties())
                 .containsEntry("stage", "config")
                 .containsEntry("retryable", false)
-                .containsKey("trace_id");
-        assertThat(failure.extraProperties().get("trace_id").toString()).isNotBlank();
+                .containsEntry("trace_id", TRACE_ID);
     }
 
     @Test

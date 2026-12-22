@@ -1,6 +1,8 @@
 package com.uwork.server.common;
 
 import java.net.URI;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -21,14 +23,19 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 @RestControllerAdvice
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
     @ExceptionHandler(ApiException.class)
     ProblemDetail handleApi(ApiException e) {
         ProblemDetail pd = ProblemDetail.forStatusAndDetail(e.status(), e.getMessage());
         pd.setTitle(e.status().getReasonPhrase());
         pd.setType(URI.create("about:blank"));
         pd.setProperty("code", e.code());
-        pd.setProperty("trace_id", ShortId.next());
+        pd.setProperty("trace_id", TraceContext.current());
         e.extraProperties().forEach(pd::setProperty);
+        if (e.status().is5xxServerError()) {
+            logServerError(e.status(), e.code(), e);
+        }
         return pd;
     }
 
@@ -45,7 +52,8 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         pd.setTitle("Internal error");
         pd.setType(URI.create("about:blank"));
         pd.setProperty("code", ApiError.INTERNAL_ERROR);
-        pd.setProperty("trace_id", ShortId.next());
+        pd.setProperty("trace_id", TraceContext.current());
+        logServerError(HttpStatus.INTERNAL_SERVER_ERROR, ApiError.INTERNAL_ERROR, e);
         return pd;
     }
 
@@ -72,13 +80,32 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 headers, statusCode, request);
     }
 
+    // 5xx 统一安全日志（只记状态/码/异常类/安全栈帧，不记 message 与请求响应正文）
+    @Override
+    protected ResponseEntity<Object> handleExceptionInternal(
+            Exception e, Object body, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        if (status.is5xxServerError()) {
+            logServerError(status, null, e);
+        }
+        return super.handleExceptionInternal(e, body, headers, status, request);
+    }
+
+    private static void logServerError(HttpStatusCode status, String code, Throwable error) {
+        log.error(
+                "请求处理失败 status={} code={} error={} stack={}",
+                status.value(),
+                code == null ? "-" : code,
+                SafeLog.errorName(error),
+                SafeLog.stackFrames(error));
+    }
+
     private static ProblemDetail problem(HttpStatusCode status, String detail) {
         HttpStatus known = HttpStatus.resolve(status.value());
         String title = known != null ? known.getReasonPhrase() : "Error";
         ProblemDetail pd = ProblemDetail.forStatusAndDetail(status, detail != null ? detail : title);
         pd.setTitle(title);
         pd.setType(URI.create("about:blank"));
-        pd.setProperty("trace_id", ShortId.next());
+        pd.setProperty("trace_id", TraceContext.current());
         return pd;
     }
 }

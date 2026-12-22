@@ -125,7 +125,7 @@ class RoutingErrorIT extends ItBase {
                 Integer.class)).isEqualTo(1);
     }
 
-    /** 被接管的错误体统一形状：application/problem+json、标准字段、trace_id 为 short_id、不带 code。 */
+    /** 被接管的错误体统一形状：application/problem+json、标准字段、trace_id 统一形态且与响应头同源、不带 code。 */
     private static JsonNode assertProblem(HttpResponse<String> response, int status) throws Exception {
         assertThat(response.statusCode()).isEqualTo(status);
         assertThat(response.headers().firstValue("Content-Type").orElse(""))
@@ -137,7 +137,11 @@ class RoutingErrorIT extends ItBase {
                 .isEqualTo(HttpStatus.valueOf(status).getReasonPhrase());
         assertThat(problem.path("status").asInt()).isEqualTo(status);
         assertThat(problem.path("detail").asText()).isNotBlank();
-        assertThat(problem.path("trace_id").asText()).matches("[a-z2-7]{12}");
+        String traceId = problem.path("trace_id").asText();
+        assertThat(traceId).matches("tr[a-z2-7]{10}");
+        assertThat(response.headers().firstValue("X-UWork-Trace-Id").orElse(""))
+                .as("响应头与错误体 trace_id 同源")
+                .isEqualTo(traceId);
         assertThat(problem.has("code")).as("被接管的错误不新增错误码").isFalse();
         return problem;
     }

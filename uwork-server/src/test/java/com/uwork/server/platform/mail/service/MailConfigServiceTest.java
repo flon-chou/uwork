@@ -12,13 +12,17 @@ import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.ChannelKeyCipher;
+import com.uwork.server.common.TraceContext;
 import com.uwork.server.platform.mail.model.MailConfigDO;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
@@ -30,12 +34,23 @@ import tools.jackson.databind.ObjectMapper;
 class MailConfigServiceTest {
 
     private static final String SECRET = "secret-never-printed";
+    private static final String TRACE_ID = "tra2bcdefghj";
     private static final ChannelKeyCipher CIPHER =
             new ChannelKeyCipher("cEctvwGLXtPnMQ2sJh3Nq1bF0yTaWzDeRkVmQ9HgLmQ=");
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final InMemoryMailConfigRepository repository = new InMemoryMailConfigRepository();
     private final RecordingAuditWriter audit = new RecordingAuditWriter();
+
+    @BeforeEach
+    void bindTraceContext() {
+        MDC.put(TraceContext.MDC_TRACE_ID, TRACE_ID);
+    }
+
+    @AfterEach
+    void clearTraceContext() {
+        MDC.clear();
+    }
 
     @Test
     void actualSendRejectsNoAuthBeforeAnyEnvelopeCommand(CapturedOutput output) throws Exception {
@@ -161,7 +176,7 @@ class MailConfigServiceTest {
         assertThat(failure.code()).isEqualTo(ApiError.EMAIL_SEND_FAILED);
         assertThat(failure.status()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(failure.extraProperties()).containsEntry("stage", "config").containsEntry("retryable", false);
-        assertThat(failure.extraProperties().get("trace_id").toString()).isNotBlank();
+        assertThat(failure.extraProperties().get("trace_id")).isEqualTo(TRACE_ID);
     }
 
     private MailConfigService serviceFor(MailConfigDO row) {

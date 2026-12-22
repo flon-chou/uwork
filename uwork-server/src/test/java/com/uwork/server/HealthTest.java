@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.uwork.server.common.GlobalExceptionHandler;
+import com.uwork.server.common.TraceIdFilter;
 import com.uwork.server.common.controller.HealthController;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -26,6 +27,7 @@ class HealthTest {
     private final MockMvc mvc = MockMvcBuilders
             .standaloneSetup(new HealthController(), new BoomController())
             .setControllerAdvice(new GlobalExceptionHandler())
+            .addFilters(new TraceIdFilter())
             .build();
 
     @Test

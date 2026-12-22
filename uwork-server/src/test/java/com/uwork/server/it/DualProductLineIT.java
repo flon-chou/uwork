@@ -99,6 +99,23 @@ class DualProductLineIT extends ItBase {
             "GET /api/v1/capabilities",
             "GET /api/v1/capabilities/{id}",
             "GET /api/v1/capabilities/{id}/versions/{v}/archive",
+            // 能力市场运营面（§3.17：外部目录、导入、插件两阶段、技能草稿、分类字典、图标；
+            // 本测试只扫不含路径参数的直接路径，带 {id}/{v}/{code} 的端点不在本清单）
+            "POST /api/v1/admin/capabilities/plugins/upload",
+            "POST /api/v1/admin/capabilities/plugins/confirm",
+            "POST /api/v1/admin/capabilities/skills/draft",
+            "POST /api/v1/admin/capabilities/skills/import-zip",
+            "GET /api/v1/admin/capabilities/external/skills/search",
+            "GET /api/v1/admin/capabilities/external/skills/preview",
+            "POST /api/v1/admin/capabilities/external/skills/sync",
+            "GET /api/v1/admin/capabilities/external/connectors/modelscope/search",
+            "GET /api/v1/admin/capabilities/external/connectors/modelscope/preview",
+            "POST /api/v1/admin/capabilities/external/connectors/modelscope/import",
+            "POST /api/v1/admin/capabilities/import/mcp",
+            "GET /api/v1/admin/capability-categories",
+            "GET /api/v1/admin/capability-categories/manage",
+            "POST /api/v1/admin/capability-categories",
+            "POST /api/v1/admin/capability-icons",
             // 专家（§4.9）
             "GET /api/v1/experts",
             "GET /api/v1/experts/{id}/schema",

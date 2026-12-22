@@ -29,7 +29,7 @@
 | D18 | 输入（缓存未命中）、缓存命中、缓存写入、输出各存绝对单价；0 只表示真免费；「未提供/待补齐」不得自动视作免费或「不适用」，「不收费」须运营显式声明 | 价格 |
 | D19 | 上游缺省的维度允许运营补齐；未补齐则告警，运营须补齐单价或显式声明「该维度不收费」后模型才可用 | 价格 |
 | D20 | 原价不记录来源 | 价格 |
-| D21 | 计费真实支持：阶梯价（按单次请求输入长度；智谱二维阶梯需说明覆盖还是登记差异）、忙闲时段价（法定节假日按空闲）、思考 / 非思考输出差价 | 价格 |
+| D21 | 计费真实支持：阶梯价（按单次请求输入长度；智谱二维阶梯需说明覆盖还是登记差异）、忙闲时段价（法定节假日按空闲）、思考 / 非思考输出差价（现状注：法定节假日按空闲本阶段未实现，另立事项，见 `docs/design/software-design/billing.md` §5.4.2/§5.4.3） | 价格 |
 | D22 | 缓存写入两档有效期（5 分钟 / 1 小时）不支持，登记折算口径；须先只读核实平台当前是否使用显式缓存 | 价格 |
 | D23 | Batch、优先档、并发限制不纳入计费 | 价格 |
 | D24 | 问题四定论（Network 证据）：`DELETE http://localhost:5180/api/v1/admin/channels/z3sixsslgaof/models/MiniMax%2FMiniMax-M4` → **400 Bad Request**（远程 `[::1]:5180`，dev 代理）；含斜杠的模型 ID 编码进路径段导致 400；具体拒绝层未取证（见 §2.3 分级） | 问题四 |
@@ -182,7 +182,7 @@
 | 四维绝对单价 | `input_uncached`（输入/缓存未命中）、`cache_read`（缓存命中）、`cache_write`（缓存写入）、`output`（输出）；**0 只表示真免费**；「未提供/待补齐」与「运营显式不收费」见下三态 |
 | `thinking_output`（可选） | 思考模式输出价（**模式价**，见 §2.2.3；不是「仅思考 token 单价」） |
 | `tiers[]`（可选） | 阶梯价：按**单次请求输入长度**分档（`up_to_input_tokens` + 该档四维价）；智谱二维输入×输出阶梯不在已选范围（§2.2.3） |
-| `time_bands[]`（可选） | 忙闲时段价：时段 + 星期 + **法定节假日按空闲**（D21） |
+| `time_bands[]`（可选） | 忙闲时段价：时段 + 星期 + **法定节假日按空闲**（D21；现状注：法定节假日按空闲本阶段未实现，另立事项，正典见 `docs/design/software-design/billing.md` §5.4.3） |
 | 生效区间 | `effective_from` / `effective_to` |
 
 - 原价**不记录来源**（D20）。
@@ -209,7 +209,7 @@
 | 形态 | 处置 |
 |---|---|
 | 阶梯价（按单次请求输入长度） | **计费真实支持**（D21）；**智谱二维阶梯（输入区间 × 输出区间）不在本次已选计费范围**（用户已选「按单次请求输入长度」），登记为真实差异，不扩范围 |
-| 忙闲时段价 | **计费真实支持**；法定节假日按空闲（D21）；百炼 `time_band` 的 `offpeak/peak` 具体时间定义未取证（§8） |
+| 忙闲时段价 | **计费真实支持**；法定节假日按空闲（D21；现状注：本阶段未实现，另立事项）；百炼 `time_band` 的 `offpeak/peak` 具体时间定义未取证（§8） |
 | 思考 / 非思考输出差价 | **计费真实支持**（D21），按真实供应商规则为**模式价**（见下） |
 | 缓存写入两档有效期（5 分钟 / 1 小时） | **不支持**（D22）；当前平台无显式缓存请求（见下），暂无折算动作；待有显式缓存场景再定折算口径 |
 | Batch、优先档、并发限制 | **不纳入计费**（D23） |
@@ -285,7 +285,7 @@
 - 渠道：`ChannelAdminService.create` 补 provider 唯一校验（D2）；`ChannelRepository` 增按 provider 查询；迁移加唯一键。
 - 渠道模型：`ChannelModelController` 寻址改查询参数/请求体（D4）；`ChannelModelSyncService` 新增原生端点同步（分页）、差异预览、确认生效、运营维护字段保护（D9）。
 - 能力快照：新增存储（扩展 `model_catalog` 条目或新表）与 `/api/v1/models` 透传（D6）；`AdminModelView`/`ModelView` 增字段。
-- 价格：新价格数据模型（§2.2.1）；`PriceAdminService`、`PriceRepository`、`PricingCalculator`、`PricingSnapshot`、`RoundService.fullPricingSnapshotJson`、`TimeBandMatcher`、`CallAccountService` 按 D17/D21 重构（阶梯、忙闲+法定节假日、思考模式价）；系数与价格版本（D15），系数必填、无缺省（D31）；维度三态落库与快照（D18/D19）；就绪判定改按 D19/D31（未补齐/未填系数→告警）。
+- 价格：新价格数据模型（§2.2.1）；`PriceAdminService`、`PriceRepository`、`PricingCalculator`、`PricingSnapshot`、`RoundService.fullPricingSnapshotJson`、`TimeBandMatcher`、`CallAccountService` 按 D17/D21 重构（阶梯、忙闲+法定节假日、思考模式价）；系数与价格版本（D15），系数必填、无缺省（D31）；维度三态落库与快照（D18/D19）；就绪判定改按 D19/D31（未补齐/未填系数→告警）。（现状注：法定节假日按空闲本阶段未实现，另立事项）
 - **删除参考价（D30）**：删 `ReferencePriceMaterializer`；`PricingController`/`PricingView`、`AdminModelController`/`AdminModelView` 去掉 `reference_price_credits_per_ktok` 与计算；相关测试同步改。
 - `ModelCatalogService` 状态机增加「价格维度未补齐」「系数未填」告警态。
 - 用量侧：`business_gateway_call_record.reasoning_tokens` 列已存在但无读写——如需支撑思考模式价计费，补写 `NormalizedUsage.reasoning`（§2.2.3）。
@@ -360,7 +360,7 @@
 | 6 | `docs/design/console-ui.md:488` | UI-9 mutation 失败不静默 | 维持；补非 ProblemDetail 响应展示状态码（D4） |
 | 7 | `docs/design/software-design/billing.md:27-39` | §5.2.2 参考结构单价（3:1 结构） | **删除（D30，需求变更）**；§5.2.3 偏差解释一并删 |
 | 8 | `docs/design/software-design/billing.md:99-100` | 表职责：`business_provider_price` 仅供成本与毛利核算 | 改为原价作为平台价推导输入（D14/D17） |
-| 9 | `docs/design/software-design/billing.md:109,205,214` | 分时规则匹配、客户端可见 | 按阶梯/忙闲+法定节假日/思考模式价重写（D21） |
+| 9 | `docs/design/software-design/billing.md:109,205,214` | 分时规则匹配、客户端可见 | 按阶梯/忙闲+法定节假日/思考模式价重写（D21；现状注：法定节假日按空闲本阶段未实现，另立事项） |
 | 10 | `docs/design/software-design/data-model.md:164,722` | 定价表清单仍列死表 `business_discount_rule`、`business_exchange_rate` | 死表处置（§6） |
 | 11 | `docs/design/software-design/data-model.md:647-690,755` | 价格表、`model_catalog` DDL | 新价格模型与快照存储 DDL（D17/D6） |
 | 12 | `docs/design/software-design/data-model.md:999,1339` | 价格双轨；上游成本时段价按生效区间多行承载 | 按新模型修订（D17/D21） |
@@ -368,7 +368,7 @@
 | 14 | `docs/specs/client/`（`model.md` 等） | US-CLI-22/23/24/26（能力三态）、US-CLI-45（参考价） | 按 D6/D11 修订能力与档位来源；US-CLI-45 删除参考价（D30，REQ-BILLING-09 同步改） |
 | 15 | `docs/design/architecture.md:251`（ADR 登记表） | 截至本稿全仓最大已用 **ADR-025** | 新增候选 ADR-026（能力/窗口以服务端上游同步快照为展示与下发真源，修订「删除服务端能力种子」）；ADR-027（价格改为「原价 → 模型级系数 → 平台价」，恢复并重定义系数，修订「删除相对倍率」；含删除参考价）；ADR-028（平台模型 ID 规则 `{provider}/{upstream_model_id}` 与渠道 provider 唯一）。**编号为候选：并行会话可能占用，执行前重新全仓核号** |
 | 16 | `docs/specs/glossary.md:187-188` | 「倍率」条目禁用同义词含「系数（计费语境）」 | D15 重新启用「系数」→ 须修订该条目；**「参考结构单价」词条按 D30 删除**；登记新词（§10） |
-| 17 | `docs/design/software-design/billing.md`（新增条目） | 现无 | 维度三态（有价/未提供待补齐/显式不收费）；思考模式价与「是否思考模式」判定；币种与兑换比例依赖（D16）；阶梯/忙闲+法定节假日；系数必填（D31） |
+| 17 | `docs/design/software-design/billing.md`（新增条目） | 现无 | 维度三态（有价/未提供待补齐/显式不收费）；思考模式价与「是否思考模式」判定；币种与兑换比例依赖（D16）；阶梯/忙闲+法定节假日；系数必填（D31）（现状注：法定节假日按空闲本阶段未实现，另立事项） |
 | 18 | 参考价文档登记（12 文件，行号见 §4.5） | REQ-BILLING-09（P0）、US-CLI-45、US-PLT-07、`billing.md` §5.2.2/§5.7、`glossary` 及多处 | **按 D30 全量删除/改写**：`docs/specs/README.md:79,143,285`；`docs/specs/client/billing.md:81-94`；`docs/specs/client/model.md:8,12,159`；`docs/specs/client/README.md:138`；`docs/specs/platform.md:52-53,177,187,240-257,571`；`docs/specs/glossary.md:187-188,264,286`；`docs/design/software-design/billing.md:5,20-51,205-214,243-258`；`model-gateway.md:58,221,229`；`model-preference.md:156`；`docs/design/client-ui.md:103,108,174`；`console-ui.md:403,472`；`expert.md:120` |
 | 19 | 参考价代码落点（21 文件，含 9 测试，见 §4.5） | 服务端 `ReferencePriceMaterializer` 等 5 文件；管理端 `pricingMath.ts`/`ModelPriceForm.tsx`/`ModelsPage.tsx`/`api/model.ts`；客户端 `api.ts`/`pricing.ts`/`ModelPriceHover.tsx` | 按 D30 删除计算、字段与展示，测试同步改 |
 | 20 | 能力标签集（`uwork-console/src/domains/platform/model/modelCapabilities.ts` 与 `docs/design/console-ui.md:393`） | 现 8 标签 | 按 §2.1.2（D32）替换为 14 标签；`console-ui.md:393` 同步（D8） |
@@ -413,7 +413,7 @@
 | 阶段 2 | 平台模型 ID 规则 + 渠道唯一 + 存量回填（D1/D2/D3） | 阶段 1（否则带 `/` 的 ID 全部不可寻址） | 回填后所有模型可寻址；重复渠道被拒 |
 | 阶段 3 | 上游快照同步 + 候选列表展示（D5–D10） | 阶段 2 | 候选表显示能力/窗口/最大输出；重新同步差异确认 |
 | 阶段 4 | 思考档位适配 + 合规通道（D11–D13） | 阶段 3（通道已核实，见 §2.1.3） | 5 档可见可用；DeepSeek 走 `reasoning_effort` |
-| 阶段 5 | 价格模型重构 + 删除参考价 + 存量清空重同步（D14–D23、D28、D30、D31） | 阶段 0；原价同步依赖阶段 3 | 阶梯 / 忙闲+法定节假日 / 思考模式价可计费；0 只表示真免费，有价/未提供待补齐/显式不收费三态可区分；系数必填；参考价全平台删除 |
+| 阶段 5 | 价格模型重构 + 删除参考价 + 存量清空重同步（D14–D23、D28、D30、D31） | 阶段 0；原价同步依赖阶段 3 | 阶梯 / 忙闲+法定节假日 / 思考模式价可计费；0 只表示真免费，有价/未提供待补齐/显式不收费三态可区分；系数必填；参考价全平台删除（现状注：法定节假日按空闲本阶段未实现，另立事项） |
 
 - **验收时待授权项（非当前授权）**：两个 DeepSeek 快照是否支持 `reasoning_effort`，以及思考档位是否真正生效，只能靠真实推理请求验证（会产生费用）；实施验收时再向用户申请授权。
 

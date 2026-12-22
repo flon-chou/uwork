@@ -224,6 +224,8 @@
 | GET | `/api/v1/me/byok/providers` | 登录态返回供应商预设；代码资产 `db/byok_provider_presets.json`，不含密钥；返回 `icon_url` 品牌图标绝对地址 |
 | POST / DELETE | `/api/v1/devices`、`/api/v1/gateway-tokens`、`/api/v1/gateway-tokens/{id}` | 设备注册、网关令牌签发与吊销；签发要求登录会话绑定设备与请求 `device_id` 一致 |
 | GET | `/api/v1/models` | 登录态模型目录：业务默认值、上游同步快照字段（只含 `capabilities`、`context_window`、`max_output_tokens`、`thinking_levels`、`default_level`，运营维护值优先，`null`＝上游未提供；不含管理信息）、思考档位字段（有效支持档位 `thinking_levels` 与有效默认档 `default_level`，无档位时为 `null`）与生效平台价；返回 `provider/icon_url`，模型复用所属供应商品牌图标 |
+| GET | `/api/v1/model-defaults` | 登录态读取平台级默认模型配置（ADR-034）：`{version, memory_model_id, embedding_model_id, updated_at}`；无行＝未配置（`version=0`、其余字段 `null`），客户端只读不提供设置入口 |
+| GET / PUT | `/api/v1/admin/model-defaults` | 管理端维护平台级默认记忆模型与向量模型（operator 鉴权＋写审计）：GET 返回同形状；PUT 受理 `{memory_model_id, embedding_model_id}`（可空＝未配置），返回更新后视图；未登记字段 400 `GATEWAY_PARAM_REJECTED`；模型不在目录或未就绪 409 `MODEL_NOT_READY` |
 | GET / POST | `/api/v1/admin/channels` | 渠道卡片列表与创建；创建落库前强制连接预检；返回 `provider_label/icon_url` |
 | POST | `/api/v1/admin/channels/preflight` | 保存密钥前的一次性连接预检，不落库、不保存密钥 |
 | PATCH | `/api/v1/admin/channels/{id}` | 重命名、轮换密钥、启停；自定义渠道可改地址与协议 |

@@ -1,0 +1,204 @@
+package com.uwork.server.it;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.uwork.server.it.support.GatewayProvision;
+import com.uwork.server.it.support.PriceSeed;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * 平台级默认模型配置（ADR-034 / §9.11）：无行＝未配置（version=0、两模型与 updated_at null）、
+ * 管理端版本化写入与可空清空（写审计）、客户端登录态只读同形、
+ * 未登记字段 400 GATEWAY_PARAM_REJECTED、不在目录或未就绪 409 MODEL_NOT_READY。
+ */
+@Tag("it")
+@SpringBootTest
+@AutoConfigureMockMvc
+class ModelDefaultsIT extends ItBase {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String CHAT_MODEL = "deepseek/chat-model";
+    private static final String EMBED_MODEL = "dashscope/embed-model";
+    private static final String UNREADY_MODEL = "deepseek/unready-model";
+
+    @Autowired MockMvc mvc;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired com.uwork.server.platform.mail.manager.DevLogMailSender mailBox;
+
+    private String operatorToken;
+    private String operatorId;
+    private String userToken;
+
+    @BeforeEach
+    void clean() throws Exception {
+        jdbc.update("DELETE FROM system_model_defaults");
+        jdbc.update("DELETE FROM system_audit_event");
+        jdbc.update("DELETE FROM system_auth_config");
+        jdbc.update("DELETE FROM business_model_overlay");
+        jdbc.update("DELETE FROM business_model_channel");
+        PriceSeed.clear(jdbc);
+        jdbc.update("DELETE FROM business_auth_refresh_token");
+        jdbc.update("DELETE FROM business_auth_session");
+        jdbc.update("DELETE FROM business_registration_ticket");
+        jdbc.update("DELETE FROM business_account");
+        operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "defaults-op@example.com");
+        operatorId = jdbc.queryForObject(
+                "SELECT id FROM business_account WHERE primary_email = 'defaults-op@example.com'",
+                String.class);
+        userToken = ItAccounts.registerAndLogin(mvc, mailBox, "defaults-user@example.com");
+        GatewayProvision.seedReadinessFixture(jdbc, CHAT_MODEL);
+        GatewayProvision.seedReadinessFixture(jdbc, EMBED_MODEL);
+        GatewayProvision.seedReadinessFixture(jdbc, UNREADY_MODEL);
+        // 在目录但未就绪（缺上架覆盖层 → pending_config）
+        jdbc.update("DELETE FROM business_model_overlay WHERE model_id = ?", UNREADY_MODEL);
+    }
+
+    @Test
+    void 默认配置无行未配置_管理端版本化维护_客户端只读同形_可空清空() throws Exception {
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM system_model_defaults", Integer.class)).isZero();
+
+        mvc.perform(get("/api/v1/admin/model-defaults")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(0))
+                .andExpect(jsonPath("$.memory_model_id").value(nullValue()))
+                .andExpect(jsonPath("$.embedding_model_id").value(nullValue()))
+                .andExpect(jsonPath("$.updated_at").value(nullValue()));
+        mvc.perform(get("/api/v1/model-defaults")
+                        .header("Authorization", ItAccounts.bearer(userToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(0))
+                .andExpect(jsonPath("$.memory_model_id").value(nullValue()))
+                .andExpect(jsonPath("$.embedding_model_id").value(nullValue()))
+                .andExpect(jsonPath("$.updated_at").value(nullValue()));
+        mvc.perform(get("/api/v1/model-defaults")).andExpect(status().isUnauthorized());
+
+        mvc.perform(put("/api/v1/admin/model-defaults")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"memory_model_id\":\"" + CHAT_MODEL + "\","
+                                + "\"embedding_model_id\":\"" + EMBED_MODEL + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(1))
+                .andExpect(jsonPath("$.memory_model_id").value(CHAT_MODEL))
+                .andExpect(jsonPath("$.embedding_model_id").value(EMBED_MODEL))
+                .andExpect(jsonPath("$.updated_at").isString());
+
+        mvc.perform(get("/api/v1/admin/model-defaults")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(1))
+                .andExpect(jsonPath("$.memory_model_id").value(CHAT_MODEL))
+                .andExpect(jsonPath("$.embedding_model_id").value(EMBED_MODEL));
+        MvcResult client = mvc.perform(get("/api/v1/model-defaults")
+                        .header("Authorization", ItAccounts.bearer(userToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(1))
+                .andExpect(jsonPath("$.memory_model_id").value(CHAT_MODEL))
+                .andExpect(jsonPath("$.embedding_model_id").value(EMBED_MODEL))
+                .andReturn();
+        JsonNode clientBody = JSON.readTree(client.getResponse().getContentAsString());
+        assertThat(clientBody.size()).as("客户端只读四字段").isEqualTo(4);
+
+        var row = jdbc.queryForMap(
+                "SELECT version, memory_model_id, embedding_model_id, updated_by"
+                        + " FROM system_model_defaults ORDER BY version DESC LIMIT 1");
+        assertThat(((Number) row.get("version")).intValue()).isEqualTo(1);
+        assertThat(row.get("updated_by")).isEqualTo(operatorId);
+        JsonNode auditMeta = JSON.readTree(String.valueOf(jdbc.queryForObject(
+                "SELECT metadata FROM system_audit_event"
+                        + " WHERE action = 'admin.model-defaults.updated' AND subject_id = '1'",
+                String.class)));
+        assertThat(auditMeta.path("before").path("version").asInt()).isZero();
+        assertThat(auditMeta.path("before").path("memory_model_id").isNull()).isTrue();
+        assertThat(auditMeta.path("after").path("version").asInt()).isEqualTo(1);
+        assertThat(auditMeta.path("after").path("memory_model_id").asText()).isEqualTo(CHAT_MODEL);
+        assertThat(auditMeta.path("after").path("embedding_model_id").asText()).isEqualTo(EMBED_MODEL);
+
+        // 可空＝未配置：单字段清空与全清空各自递增版本
+        mvc.perform(put("/api/v1/admin/model-defaults")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"memory_model_id\":\"" + CHAT_MODEL + "\","
+                                + "\"embedding_model_id\":null}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(2))
+                .andExpect(jsonPath("$.memory_model_id").value(CHAT_MODEL))
+                .andExpect(jsonPath("$.embedding_model_id").value(nullValue()));
+        mvc.perform(put("/api/v1/admin/model-defaults")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"memory_model_id\":null,\"embedding_model_id\":null}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(3))
+                .andExpect(jsonPath("$.memory_model_id").value(nullValue()))
+                .andExpect(jsonPath("$.embedding_model_id").value(nullValue()))
+                .andExpect(jsonPath("$.updated_at").isString());
+        mvc.perform(get("/api/v1/model-defaults")
+                        .header("Authorization", ItAccounts.bearer(userToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(3))
+                .andExpect(jsonPath("$.memory_model_id").value(nullValue()))
+                .andExpect(jsonPath("$.embedding_model_id").value(nullValue()));
+    }
+
+    @Test
+    void 未登记字段与未就绪模型拒绝且不写入() throws Exception {
+        mvc.perform(put("/api/v1/admin/model-defaults")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"memory_model_id\":\"" + CHAT_MODEL + "\",\"unknown\":1}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("GATEWAY_PARAM_REJECTED"));
+        mvc.perform(put("/api/v1/admin/model-defaults")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"memory_model_id\":123}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("GATEWAY_PARAM_REJECTED"));
+        mvc.perform(put("/api/v1/admin/model-defaults")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"memory_model_id\":\"deepseek/not-in-catalog\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MODEL_NOT_READY"));
+        mvc.perform(put("/api/v1/admin/model-defaults")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"embedding_model_id\":\"" + UNREADY_MODEL + "\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MODEL_NOT_READY"));
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM system_model_defaults", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM system_audit_event WHERE action = 'admin.model-defaults.updated'",
+                Integer.class)).isZero();
+        // 非运营禁止访问管理端读写
+        mvc.perform(get("/api/v1/admin/model-defaults")
+                        .header("Authorization", ItAccounts.bearer(userToken)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ADMIN_FORBIDDEN"));
+        mvc.perform(put("/api/v1/admin/model-defaults")
+                        .header("Authorization", ItAccounts.bearer(userToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"memory_model_id\":\"" + CHAT_MODEL + "\"}"))
+                .andExpect(status().isForbidden());
+    }
+}

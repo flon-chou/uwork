@@ -1,0 +1,107 @@
+package com.uwork.server.modelgateway.adapter.service;
+
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
+import com.uwork.server.common.AuditPort;
+import com.uwork.server.modelgateway.adapter.dao.ModelDefaultsRepository;
+import com.uwork.server.modelgateway.adapter.model.ModelDefaultsDO;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.JsonNode;
+
+/**
+ * 平台级默认模型配置（ADR-034 / §9.11）：版本化写入、写审计；客户端只读当前生效值。
+ * 请求字段可空＝未配置（不校验就绪）；非空值须在平台目录且就绪（否则 MODEL_NOT_READY）。
+ */
+@Service
+public class ModelDefaultsService {
+
+    private static final Set<String> FIELDS = Set.of("memory_model_id", "embedding_model_id");
+
+    private final ModelDefaultsRepository repository;
+    private final ModelCatalogService models;
+    private final AuditPort audit;
+
+    public ModelDefaultsService(
+            ModelDefaultsRepository repository, ModelCatalogService models, AuditPort audit) {
+        this.repository = repository;
+        this.models = models;
+        this.audit = audit;
+    }
+
+    /** 当前生效视图；无行＝未配置（version=0，两模型与 updated_at 为 null）。 */
+    public Map<String, Object> view() {
+        return toView(repository.findLatest().orElse(null));
+    }
+
+    @Transactional
+    public Map<String, Object> update(JsonNode body, String operatorId) {
+        if (body == null || !body.isObject()) {
+            throw rejected("请求体必须是 JSON 对象");
+        }
+        for (String field : body.propertyNames()) {
+            if (!FIELDS.contains(field)) {
+                throw rejected("请求含未登记字段：" + field);
+            }
+        }
+        String memoryModelId = parseModelId(body, "memory_model_id");
+        String embeddingModelId = parseModelId(body, "embedding_model_id");
+        if (memoryModelId != null) {
+            models.requireReady(memoryModelId);
+        }
+        if (embeddingModelId != null) {
+            models.requireReady(embeddingModelId);
+        }
+        ModelDefaultsDO before = repository.findLatest().orElse(null);
+        int nextVersion = (before == null ? 0 : before.version()) + 1;
+        try {
+            repository.insert(nextVersion, memoryModelId, embeddingModelId, operatorId);
+        } catch (DuplicateKeyException e) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT, "默认模型配置版本冲突（他人已更新，请刷新后重试）");
+        }
+        ModelDefaultsDO stored = repository.findLatest()
+                .orElseThrow(() -> new IllegalStateException("默认模型配置版本写入后未回读"));
+        audit.write("admin.model-defaults.updated", "model_defaults", String.valueOf(stored.version()),
+                snapshot(before), snapshot(stored));
+        return toView(stored);
+    }
+
+    private static String parseModelId(JsonNode body, String field) {
+        JsonNode value = body.path(field);
+        if (value.isMissingNode() || value.isNull()) {
+            return null;
+        }
+        if (!value.isTextual() || value.asText().isBlank()) {
+            throw rejected(field + " 必须是非空字符串或 null");
+        }
+        return value.asText();
+    }
+
+    private static Map<String, Object> toView(ModelDefaultsDO row) {
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("version", row == null ? 0 : row.version());
+        view.put("memory_model_id", row == null ? null : row.memoryModelId());
+        view.put("embedding_model_id", row == null ? null : row.embeddingModelId());
+        view.put("updated_at", row == null ? null : row.createdAt());
+        return view;
+    }
+
+    private static Map<String, Object> snapshot(ModelDefaultsDO row) {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("version", row == null ? 0 : row.version());
+        snapshot.put("memory_model_id", row == null ? null : row.memoryModelId());
+        snapshot.put("embedding_model_id", row == null ? null : row.embeddingModelId());
+        return snapshot;
+    }
+
+    private static ApiException rejected(String detail) {
+        return new ApiException(ApiError.GATEWAY_PARAM_REJECTED, HttpStatus.BAD_REQUEST, detail);
+    }
+}

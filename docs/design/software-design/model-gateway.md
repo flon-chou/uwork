@@ -170,6 +170,13 @@
 
 渠道健康度（2026-11-28）：内存态，每渠道 10 分钟滑动窗口，连续失败 3 次冷却 60 秒，401/403 视为计满，探活成功复位；404 只冷却渠道×模型组合。只影响候选排序，候选全部冷却时按原序放行。排序在路由阶段、准入之前完成——准入记录的首渠道、上游 ID 与供应商原价因此恒等于实际首次发送，尝试环按准入落库的候选序发送、不另行排序。
 
+### 6.5.6 统一嵌入出口（2026-12-23 目标态，ADR-031）
+
+- **单一出口**：`POST /api/v1/model-gateway/v1/embeddings`，OpenAI 兼容形态、非流式；入口 DTO 白名单 `model/input/encoding_format/dimensions`（`input` 为非空字符串或非空字符串数组，`encoding_format` 可选 `float`/`base64`，`dimensions` 可选正整数），白名单外字段 400 `GATEWAY_PARAM_REJECTED`。不按供应商另设出口、不设 Anthropic 嵌入出口；供应商差异收敛在渠道适配器（按渠道协议组装上游嵌入端点与请求/响应编解码），只有 `openai` 协议渠道承载嵌入出口，入口协议与渠道协议不一致显式拒绝、不做跨协议转换。模型仍按唯一渠道与健康度路由（§6.5.5）；能力标签只用于展示、筛选与识别，不参与路由、就绪与计费判定。
+- **准入与用量归一**：与对话两口同一链路——网关令牌＋有效登录会话鉴权、四关联准入（账号/设备/有效轮/计费主体）、`X-UWork-Reply-Id`（聊天轮或辅助轮，见 §5.13）与 `X-UWork-Request-Id`、逐调用守卫（余额/额度/并发/主体状态/轮 open、执行态 running、未停止、未过期）、`request_id` 重放 409 `BILLING_CALL_REPLAYED`、渠道内失败重试沿用 §6.5.2 处置矩阵；调用落 `business_gateway_call_record`（`is_stream=0`）与逐调用访问日志、指标（`protocol=embeddings`），用量明细 `business_usage_record.source='embedding'`。嵌入用量归一走全链路唯一 `UsageNormalizer`：**嵌入只有输入用量**——输入取 `prompt_tokens`（缺则 `total_tokens`），嵌入无输出、无缓存读/写、无思考，`output_tokens/cache_read_tokens/cache_write_tokens/reasoning_tokens` 明确记 0（不冒充未知）；上游未返回 usage 时按既有 `unknown` 口径（不扣用户、平台承担并告警），不估算、不补造 token；不触发思考模式输出价判定。嵌入出口不新增错误码，沿用 `GATEWAY_TOKEN_INVALID`／`GATEWAY_PARAM_REJECTED`／`GATEWAY_MODEL_NOT_FOUND`／`GATEWAY_CHANNEL_UNAVAILABLE`／`GATEWAY_UPSTREAM_REJECTED`／`BILLING_CALL_REPLAYED`／`MODEL_NOT_READY`。
+- **平台价要求**：向量模型（能力标签 `embedding`）须发布生效平台价方可就绪与调用；沿用既有四维价格结构与三态、不新增计价维度（§5.13.2）：输入维度须有有效平台价，其余无用量三维由运营按既有三态显式声明不收费（`declared_free`）或真免费（`priced` 且 0），任一维度 `missing` 即 `price_incomplete` 告警态不可用。未配平台价时预检拒绝（`MODEL_NOT_READY`；无生效价格时 `BILLING_ROUND_INVALID`，detail 含「模型无生效价格」）、网关 `GATEWAY_MODEL_NOT_FOUND`（附 `reason` 与 `model_state`），不发起上游请求；计价公式见 §5.13.2。
+- **目录下发**：`GET /api/v1/models` 对平台模型下发 `capabilities`（平台 14 项能力标签，含向量模型 `embedding` 与重排模型 `rerank`；取值沿用上游同步快照与渠道目录运营覆盖规则，运营覆盖优先），客户端与内核据此筛出向量模型（内核 `/v1/models` 透出由内核侧登记）；该字段仅用于展示、筛选与识别，不参与路由、计费与就绪判定。
+
 ## 6.6 结论（已裁定）与子决策（均已决，2026-11-03）
 
 **结论：维持自研。模型网关为平台云端 model-gateway 域：复用旧 agentcore 出口网关代码起点，新建渠道聚合/路由/重试/密钥轮换，请求 DTO 白名单与日志字段面按 §6.5.2 借鉴 new-api 实证设计。不引入任何外部网关进程。**
@@ -210,6 +217,7 @@
 |---|---|---|
 | POST | `/api/v1/model-gateway/v1/chat/completions` | OpenAI 协议网关出口；四关联鉴权与计量见 §5.5.2 |
 | POST | `/api/v1/model-gateway/anthropic/v1/messages` | Anthropic 协议网关出口；鉴权双头兼容，协议与用量映射沿用既有契约 |
+| POST | `/api/v1/model-gateway/v1/embeddings` | 统一嵌入出口（§6.5.6、ADR-031）：OpenAI 兼容、非流式；请求白名单 `model/input/encoding_format/dimensions`；沿用四关联准入、轮归属头、调用记录、访问日志与用量归一（仅输入用量）；仅 `openai` 协议渠道承载；平台价未就绪不触达上游 |
 | POST | `/api/v1/model-gateway/byok/v1/chat/completions` | OpenAI 协议 BYOK 独立出口；只记用量，不进轮次、守卫、结算与清扫 |
 | POST | `/api/v1/model-gateway/byok/anthropic/v1/messages` | Anthropic 协议 BYOK 独立出口；白名单与上游编码见本节末 |
 | POST | `/api/v1/me/byok/models` | 登录态；入参 `{base_url, protocol, api_key}`，返回 `{models:[{id}]}`；同时承担模型列表拉取与校验 |

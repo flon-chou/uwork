@@ -60,6 +60,7 @@
 | 平台 ID（含能力/专家/目录名/附件） | `qz4m2xk7ab3c` | `^[a-z2-7]{12}$` | 12 | 云端/内核 | 单表或单目录（附件 `attachment_id` 为内核生成，2026-11-29 登记） |
 | 官方组件 ID（会话/轮次/Agent） | 官方 UUID 形态 | 官方定义 | — | 官方组件 | 官方库 |
 | `reply_id` | 官方事件字段 | 官方定义 | — | 官方组件 | 全局（计费幂等键） |
+| 辅助轮合成轮标识 | `aux_qz4m2xk7ab3c` | `^aux_[a-z2-7]{12}$` | 16 | 内核 | 全局（`business_settle_batch.reply_id` 主键与计费幂等键；仅 `round_kind='auxiliary'`，ADR-032） |
 | `client_message_id` | UUID（渲染层生成，2026-11-29 聊天窗口重设计登记） | UUID 形态 | — | 渲染层生成、main 校验、内核持久化 | 全局（发送/编辑重发幂等键，`business_chat_dispatch` 主键；不是轮 ID） |
 
 ## 2.4 表前缀方案（business_ / system_；用户裁定 2026-11-03）
@@ -157,7 +158,7 @@
 
 | 域 | 表 |
 |---|---|
-| 系统 | system_auth_config、system_audit_event（含链校验列）、system_email_config（2026-11-20 阶段 3 Q-5 裁定登记）、system_pricing_config（公告配置，2026-11-20 底座整改 T12 登记）、system_reconcile_run（对账任务结果，2026-11-20 底座整改 T09 登记）、system_exchange_ratio（平台积分兑换比例，2026-12-22 用户裁定登记）、system_usage_profile（平台用量画像，2026-12-22 ADR-030 登记） |
+| 系统 | system_auth_config、system_audit_event（含链校验列）、system_email_config（2026-11-20 阶段 3 Q-5 裁定登记）、system_pricing_config（公告配置，2026-11-20 底座整改 T12 登记）、system_reconcile_run（对账任务结果，2026-11-20 底座整改 T09 登记）、system_exchange_ratio（平台积分兑换比例，2026-12-22 用户裁定登记）、system_usage_profile（平台用量画像，2026-12-22 ADR-030 登记）、system_model_defaults（平台级默认模型配置：记忆模型与向量模型，2026-12-23 登记，ADR-034） |
 | 身份 | business_account、business_account_identity、business_registration_ticket、business_auth_session、business_auth_refresh_token（轮换历史，2026-11-20 底座整改 T02 登记）、business_account_deletion_request、business_email_reuse_blocklist、business_account_merge_log |
 | 组织 | business_organization、business_membership、business_organization_invitation、business_organization_policy、business_organization_member_quota、business_organization_space |
 | 计费 | business_plan、business_plan_snapshot、business_subscription、business_order、business_refund、business_invoice、business_billing_subject、business_credit_lot、business_credit_ledger_entry、business_settle_batch（status 含 closing）、business_usage_record |
@@ -196,6 +197,8 @@ business_space、business_space_folder、business_space_session、business_space
 **V28 平台价单位改每百万 token 与用量画像（2026-12-22 ADR-030 登记，迁移目录当前最大 V27 顺延）**：`V28__platform_price_per_mtok_and_usage_profile.sql` 做四件事（幂等 DDL、单迁移顺序执行）：① 将 `business_model_price_version` 五个平台价四维列（含思考模式输出）由 `*_credits_per_ktok` 改名为 `*_credits_per_mtok`（先 `ALTER TABLE ... RENAME COLUMN` 改名，再 `MODIFY COLUMN` 扩到 `DECIMAL(16,6)`——整数位 6→10 位以容纳 ×1000 后的值域，小数位 6 位不变故换算精度无损——最后 `UPDATE` 存量值 ×1000），把存量平台价从「积分/千 token」换算为「积分/百万 token」；② 规范化 `business_provider_price_version.price_unit` 的非空取值（去首尾空白后的 `每百万tokens` 统一为该标准字面量；存量实测仅此一种）；③ 新增 `system_usage_profile` 表（DDL 见 §2.7.1 系统段）并写入初始种子行 `version=1`（输入 0.60 / 输出 0.40 / 缓存读 0 / 缓存写 0，`updated_by='system-seed'`）——画像只影响展示派生值，故直接给种子；④ 不动 `business_provider_price_version` 原价数值、不动 `system_exchange_ratio`、不动历史账务与调用记录。已封账批次的冻结价格快照仍为旧单位语义，由运行时拒绝旧格式快照保证不被重算（见 V29）。
 
 **V29 清理 per-ktok 运行态定价快照（2026-12-22 ADR-030 登记）**：`V29__cleanup_per_ktok_pricing_snapshots.sql` 仿照 V26：仅清理 `business_settle_batch` 中非终态（`open`/`closing`）且 `pricing_snapshot` 不含 `$.models.*.input_uncached_credits_per_mtok` 的旧格式快照行；以 Flyway placeholder `per_ktok_pricing_snapshot_cleanup_authorized`（默认 `false`）守卫，存在待清理行且未授权时在任何改写前失败；若这些行存在非零账务金额或关联 `business_usage_record`/`business_gateway_call_record`，即使授权也中止报告、不触碰账务与调用记录；已封账轮次与历史账务/调用记录快照一律不动；运行时 `PricingSnapshot.fromJson` 同步拒绝不含新单位字段的旧格式快照。
+
+**V30 平台默认模型配置与辅助轮标识（候选，2026-12-23 登记，迁移目录当前最大 V29，实施前重核顺延）**：候选 `V30__model_defaults_and_auxiliary_round_kind.sql`（只登记候选，不创建迁移文件）：① 新增 `system_model_defaults` 表（DDL 见下方 §2.7.1 系统段），版本化行保存平台级默认记忆模型与向量模型，无种子行；② `business_settle_batch` 新增 `round_kind VARCHAR(16) NOT NULL DEFAULT 'chat' CHECK (round_kind IN ('chat','auxiliary'))`，存量行按默认 `chat` 回填，辅助轮标识口径见 §5.13 与 §2.3.4（ADR-032）；③ 仅新增表与列，不改写其他表结构、不触碰既有数据、历史账务、调用记录与价格快照。本地 `business_custom_model` 的用途维度（`purpose`）随 §2.7.2 本地 schema 清库重建落地，不占 Flyway 迁移号。
 
 **阶段 5 价格模型迁移（2026-12-21 登记，迁移目录当前最大 V22 顺延）**：`V23__price_three_layer_tables.sql` 只新增独立命名的新价格四表 `business_provider_price_version`（供应商原价版本）、`business_provider_price_tier`（阶梯原价）、`business_provider_price_time_band`（忙闲时段原价）、`business_model_price_version`（平台价版本）（DDL 见下方 §2.7.1 定价段）；旧表 `business_provider_price`、`business_model_price` 保持原名、原结构、原数据不动（随后由 V24 守卫清空并退役，见下）。本迁移不改写或删除任何既有数据，不触碰历史账务与调用记录；本批不动 `business_model_time_band`、`business_discount_rule`、`business_exchange_rate`。
 **V24 旧价格表退役迁移（2026-12-21 登记，迁移目录当前最大 V23 顺延）**：`V24__retire_legacy_price_tables.sql` 清空 `business_model_price`、`business_provider_price`、`business_model_time_band` 并 DROP TABLE 五张旧/死表（含 `business_discount_rule`、`business_exchange_rate`）；以 Flyway placeholder `price_legacy_reset_authorized` 守卫（默认 false，旧价格表或死表存在数据且未授权时在任何数据改写前失败，空库可直接迁移）；历史账单、调用记录、账本与价格快照不动。
@@ -236,6 +239,14 @@ CREATE TABLE system_usage_profile (              -- 平台用量画像（US-PLT-
   created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   CHECK (input_weight >= 0 AND output_weight >= 0 AND cache_read_weight >= 0 AND cache_write_weight >= 0),
   CHECK (ABS(input_weight + output_weight + cache_read_weight + cache_write_weight - 1) < 0.000001)
+) ENGINE=InnoDB;
+
+CREATE TABLE system_model_defaults (             -- 平台级默认模型配置（2026-12-23 登记，ADR-034；账号级有效值默认取本表最新行，客户端暂不提供设置入口）
+  version INT PRIMARY KEY,                       -- 版本化行：version 递增，最新行即当前生效配置；无行＝未配置（不写种子行）
+  memory_model_id VARCHAR(96) NOT NULL,          -- 默认记忆模型（对话模型，平台模型 ID）；记忆写回与记忆整理的默认对话模型
+  embedding_model_id VARCHAR(96) NOT NULL,       -- 默认向量模型（平台模型 ID，能力标签 embedding）；记忆与知识库共用同一向量模型（M6）
+  updated_by VARCHAR(64) NOT NULL,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
 ) ENGINE=InnoDB;
 
 CREATE TABLE system_audit_event (
@@ -632,6 +643,7 @@ CREATE TABLE business_settle_batch (
   account_id VARCHAR(12) NOT NULL, device_id VARCHAR(12) NOT NULL,
   auth_session_id VARCHAR(12) NOT NULL,
   space_id VARCHAR(12) NOT NULL,
+  round_kind VARCHAR(16) NOT NULL DEFAULT 'chat' CHECK (round_kind IN ('chat','auxiliary')), -- 轮类型（V30 候选，ADR-032）：chat=聊天轮（含官方内部唤醒/委派轮，默认），auxiliary=轮外辅助轮（合成轮标识与专用行为见 §5.13）
   owner_type VARCHAR(16) NOT NULL CHECK (owner_type IN ('account','organization')),
   owner_id VARCHAR(12) NOT NULL,
   membership_version INT, quota_period CHAR(7),
@@ -1142,6 +1154,7 @@ CREATE TABLE business_custom_model (
   upstream_model TEXT NOT NULL,
   context_size INTEGER NOT NULL CHECK (context_size >= 1024),
   supports_thinking INTEGER NOT NULL DEFAULT 0,
+  purpose TEXT NOT NULL DEFAULT 'chat' CHECK (purpose IN ('chat','embedding')), -- 用途维度（2026-12-23，ADR-034）：chat=对话模型，embedding=向量模型（含本地档）
   enabled INTEGER NOT NULL DEFAULT 1,
   credential_id TEXT NOT NULL UNIQUE,
   created_at TEXT NOT NULL,

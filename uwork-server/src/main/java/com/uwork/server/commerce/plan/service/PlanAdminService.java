@@ -1,12 +1,15 @@
 package com.uwork.server.commerce.plan.service;
 
 import com.uwork.server.commerce.plan.dao.PlanRepository;
+import com.uwork.server.commerce.pricing.dao.ExchangeRatioRepository;
+import com.uwork.server.commerce.pricing.model.ExchangeRatioDO;
 import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.commerce.plan.model.PlanDO;
 import com.uwork.server.common.ShortId;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,12 +35,17 @@ public class PlanAdminService {
             "expected_config_version", "name", "audience", "status", "price", "currency",
             "billing_cycle", "credits_included", "bonus_credits", "validity_days", "seat_count");
 
+    private static final int CREDITS_SCALE = 4;
+
     private final PlanRepository plans;
+    private final ExchangeRatioRepository exchangeRatios;
     private final AuditPort audit;
     private final TransactionTemplate tx;
 
-    public PlanAdminService(PlanRepository plans, AuditPort audit, TransactionTemplate tx) {
+    public PlanAdminService(PlanRepository plans, ExchangeRatioRepository exchangeRatios,
+            AuditPort audit, TransactionTemplate tx) {
         this.plans = plans;
+        this.exchangeRatios = exchangeRatios;
         this.audit = audit;
         this.tx = tx;
     }
@@ -58,7 +66,14 @@ public class PlanAdminService {
         if (!CYCLES.contains(cycle)) {
             throw new IllegalArgumentException("billing_cycle 仅允许 one_time/monthly/yearly");
         }
-        BigDecimal credits = requireDecimal(body, "credits_included", true);
+        CreditsDecision decision;
+        if (trial) {
+            decision = new CreditsDecision(requireDecimal(body, "credits_included", true), "manual");
+        } else {
+            decision = resolveCredits(body, price, requireCurrentRatio());
+        }
+        BigDecimal credits = decision.credits();
+        String creditsSource = decision.source();
         BigDecimal bonus = trial ? BigDecimal.ZERO : optionalDecimal(body, "bonus_credits", false);
         Integer validityDays = nullablePositiveInt(body, "validity_days");
         Integer seatCount = nullablePositiveInt(body, "seat_count");
@@ -73,6 +88,7 @@ public class PlanAdminService {
                 "CNY",
                 cycle,
                 credits,
+                creditsSource,
                 bonus,
                 validityDays,
                 seatCount,
@@ -146,9 +162,18 @@ public class PlanAdminService {
                         ApiError.ORDER_INVALID_STATE, HttpStatus.CONFLICT,
                         "已有订阅或订单的套餐不可修改计费周期");
             }
-            BigDecimal credits = body.has("credits_included")
-                    ? requireDecimal(body, "credits_included", true)
-                    : current.creditsIncluded();
+            BigDecimal credits;
+            String creditsSource;
+            if (trial) {
+                credits = body.has("credits_included")
+                        ? requireDecimal(body, "credits_included", true)
+                        : current.creditsIncluded();
+                creditsSource = "manual";
+            } else {
+                CreditsDecision decision = resolveCredits(body, price, requireCurrentRatio());
+                credits = decision.credits();
+                creditsSource = decision.source();
+            }
             BigDecimal bonus = trial
                     ? BigDecimal.ZERO
                     : body.has("bonus_credits")
@@ -174,6 +199,7 @@ public class PlanAdminService {
                     "CNY",
                     cycle,
                     credits,
+                    creditsSource,
                     bonus,
                     validityDays,
                     seatCount,
@@ -230,6 +256,7 @@ public class PlanAdminService {
         view.put("currency", plan.currency());
         view.put("billing_cycle", plan.billingCycle());
         view.put("credits_included", plan.creditsIncluded());
+        view.put("credits_source", plan.creditsSource());
         view.put("bonus_credits", plan.bonusCredits());
         view.put("validity_days", plan.validityDays());
         view.put("seat_count", plan.seatCount());
@@ -238,6 +265,34 @@ public class PlanAdminService {
         view.put("updated_at", timestampText(plan.updatedAt()));
         return view;
     }
+
+    private BigDecimal requireCurrentRatio() {
+        return exchangeRatios.findLatest()
+                .map(ExchangeRatioDO::ratio)
+                .orElseThrow(() -> new ApiException(
+                        ApiError.EXCHANGE_RATIO_UNSET,
+                        HttpStatus.CONFLICT,
+                        "平台兑换比例未设置，请先在系统设置「计费设置」维护"));
+    }
+
+    /**
+     * 非体验套餐包含积分判定：未提交或与「价格 × 当前比例」派生值（4 位小数、四舍五入）相等记 derived；
+     * 提交值不等时按手工优惠值（normalize 到 4 位小数）记 manual。
+     */
+    private static CreditsDecision resolveCredits(JsonNode body, BigDecimal price, BigDecimal ratio) {
+        BigDecimal derived = price.multiply(ratio).setScale(CREDITS_SCALE, RoundingMode.HALF_UP);
+        if (!body.has("credits_included") || body.path("credits_included").isNull()) {
+            return new CreditsDecision(derived, "derived");
+        }
+        BigDecimal submitted = requireDecimal(body, "credits_included", false)
+                .setScale(CREDITS_SCALE, RoundingMode.HALF_UP);
+        if (submitted.compareTo(derived) == 0) {
+            return new CreditsDecision(derived, "derived");
+        }
+        return new CreditsDecision(submitted, "manual");
+    }
+
+    private record CreditsDecision(BigDecimal credits, String source) {}
 
     private static String timestampText(Timestamp timestamp) {
         return timestamp == null ? null : timestamp.toInstant().toString();

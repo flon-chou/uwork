@@ -1,6 +1,20 @@
 import {useQuery, useQueryClient} from '@tanstack/react-query';
-import {Alert, App, Button, Col, Empty, Row, Segmented, Spin, Space, theme} from 'antd';
+import {
+  Alert,
+  App,
+  Button,
+  Col,
+  Empty,
+  Flex,
+  Row,
+  Segmented,
+  Spin,
+  Space,
+  Typography,
+  theme,
+} from 'antd';
 import {useState} from 'react';
+import {getExchangeRatio} from '@/api/model';
 import {
   getTrialMetrics,
   listPlans,
@@ -31,6 +45,10 @@ export default function PlansPage() {
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const [pending, setPending] = useState<Plan | null>(null);
   const list = useQuery({queryKey: ['plans'], queryFn: () => listPlans()});
+  const exchangeRatio = useQuery({queryKey: ['exchange-ratio'], queryFn: getExchangeRatio});
+  const platformRatio = exchangeRatio.data?.ratio ?? null;
+  const ratioUnset = exchangeRatio.isSuccess && platformRatio === null;
+  const nonTrialBlocked = ratioUnset && audience !== 'trial';
   const trialMetrics = useQuery({
     queryKey: ['trial-metrics'],
     queryFn: getTrialMetrics,
@@ -72,6 +90,8 @@ export default function PlansPage() {
       const updated = await updatePlan(pending.plan_id, {
         expected_config_version: pending.config_version,
         status,
+        // 状态切换不改写包含积分：携带现有值使派生态/手工优惠来源判定保持原状
+        credits_included: pending.credits_included,
       });
       saveToCache(updated);
       message.success(status === 'active' ? '套餐已上架' : '套餐已下架，当前已付费周期不变');
@@ -96,12 +116,30 @@ export default function PlansPage() {
         title="套餐管理"
         description="维护当前套餐商品要素；编辑只影响新订单与后续续费。"
         actions={
-          <Button type="primary" onClick={() => setDrawerOpen(true)}>
+          <Button
+            type="primary"
+            onClick={() => setDrawerOpen(true)}
+            disabled={nonTrialBlocked}>
             新建套餐
           </Button>
         }
       />
       <Segmented value={audience} onChange={value => setAudience(value as PlanAudience)} options={AUDIENCE_OPTIONS} />
+      {nonTrialBlocked && (
+        <Alert
+          type="warning"
+          showIcon
+          title="平台兑换比例未设置：暂不能创建或编辑非体验套餐"
+          description={
+            <Flex align="center" gap={token.marginXS} wrap>
+              <Typography.Text>请先到系统设置「计费设置」维护平台兑换比例。</Typography.Text>
+              <Button type="link" href="/ops/settings/billing" style={{padding: 0}}>
+                前往计费设置
+              </Button>
+            </Flex>
+          }
+        />
+      )}
       {list.isError && <Alert type="error" showIcon title="套餐列表读取失败，请稍后重试" />}
       {audience === 'trial' && (
         <Row gutter={[token.margin, token.margin]}>
@@ -125,6 +163,7 @@ export default function PlansPage() {
               <Col key={plan.plan_id} xs={24} sm={12} xl={8}>
                 <PlanCard
                   plan={plan}
+                  editDisabled={nonTrialBlocked}
                   onEdit={() => {
                     setSelectedPlanId(plan.plan_id);
                     setDrawerOpen(true);
@@ -139,6 +178,7 @@ export default function PlansPage() {
       <PlanDrawer
         plan={selectedPlan}
         audience={audience}
+        platformRatio={platformRatio}
         open={drawerOpen}
         onClose={() => {
           setDrawerOpen(false);

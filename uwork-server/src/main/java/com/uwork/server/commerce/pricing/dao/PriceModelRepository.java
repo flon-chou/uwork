@@ -175,6 +175,13 @@ public class PriceModelRepository {
                 String.class);
     }
 
+    /** 已有平台价版本的模型（比例变更平台级重估的候选面）。 */
+    public List<String> listModelIdsWithPlatformPrice() {
+        return jdbc.queryForList(
+                "SELECT DISTINCT model_id FROM business_model_price_version ORDER BY model_id",
+                String.class);
+    }
+
     /** 平台移除渠道模型时清理该模型的当前价格配置（历史账务与调用记录的价格快照不受影响）。 */
     public void deleteModelPrices(String modelId) {
         jdbc.update("DELETE FROM business_provider_price_tier WHERE model_id = ?", modelId);

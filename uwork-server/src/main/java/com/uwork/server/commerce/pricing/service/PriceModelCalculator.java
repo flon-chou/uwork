@@ -15,7 +15,7 @@ import java.util.List;
 /**
  * 新价格模型纯计算（§5.4 价格三层；无状态、无 IO）。
  * 三态取值：priced＝原价（0 表示真免费）；declared_free＝按 0 计；missing＝未知（返回 null，不得当作 0）。
- * 平台价 = 原价 ÷ 1000 × 兑换比例 × 系数；兑换比例与系数均为显式必填输入，无缺省值、无全局默认。
+ * 平台价 = 原价 ÷ 1000 × 兑换比例 × 系数；兑换比例取自平台级设置并随发布冻结，系数必填，均无缺省值、无全局默认。
  */
 public final class PriceModelCalculator {
 
@@ -35,10 +35,10 @@ public final class PriceModelCalculator {
         return coefficient;
     }
 
-    /** 校验兑换比例：显式输入占位（必填、为正、无默认值）。 */
+    /** 校验兑换比例（冻结值/发布输入）：必填、为正、无默认值。 */
     public static BigDecimal requireExchangeRatio(BigDecimal exchangeRatio) {
         if (exchangeRatio == null || exchangeRatio.signum() <= 0) {
-            throw new IllegalArgumentException("兑换比例必须显式输入且为正数");
+            throw new IllegalArgumentException("兑换比例必须为正数");
         }
         return exchangeRatio;
     }

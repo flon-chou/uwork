@@ -1,39 +1,61 @@
 package com.uwork.server.commerce.pricing.service;
 
+import com.uwork.server.commerce.pricing.dao.ExchangeRatioRepository;
 import com.uwork.server.commerce.pricing.dao.PriceModelRepository;
 import com.uwork.server.commerce.pricing.model.ModelPriceVersionDO;
 import com.uwork.server.commerce.pricing.model.ProviderPriceTierDO;
 import com.uwork.server.commerce.pricing.model.ProviderPriceTimeBandDO;
 import com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.common.ShortId;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 平台价版本管理。
- * 模型系数必填、无缺省值/全局默认；兑换比例仅显式输入；平台价只由原价 ÷ 1000 × 兑换比例 × 系数推导，无手工录入入口；
+ * 模型系数必填、无缺省值/全局默认；兑换比例取自平台级设置（system_exchange_ratio 当前版本）并冻结进价格版本，
+ * 未设置时拒绝发布（EXCHANGE_RATIO_UNSET）；平台价只由原价 ÷ 1000 × 兑换比例 × 系数推导，无手工录入入口；
  * 改原价（新原价版本）或改系数均生成新 rate_version，立即或指定时间生效，旧版本封口可回放。
  */
 @Service
 public class ModelPriceAdminService {
 
     private final PriceModelRepository repository;
+    private final ExchangeRatioRepository exchangeRatios;
 
-    public ModelPriceAdminService(PriceModelRepository repository) {
+    public ModelPriceAdminService(PriceModelRepository repository, ExchangeRatioRepository exchangeRatios) {
         this.repository = repository;
+        this.exchangeRatios = exchangeRatios;
     }
 
     /**
-     * 基于当前最新原价版本发布新平台价版本：
-     * 最新原价版本尚无对应平台价版本时沿用其版本号；已有则复制原价版本/阶梯/时段到新共享版本（改系数场景）。
+     * 基于当前最新原价版本发布新平台价版本：兑换比例读取平台当前版本并冻结进新版本。
      * effectiveFrom 显式传入（立即生效传当前时刻，指定时间传未来时刻）。
      */
     @Transactional
-    public ModelPriceVersionDO publish(String modelId, BigDecimal coefficient, BigDecimal exchangeRatio,
+    public ModelPriceVersionDO publish(String modelId, BigDecimal coefficient,
+            BigDecimal minChargeCredits, Instant effectiveFrom) {
+        BigDecimal exchangeRatio = exchangeRatios.findLatest()
+                .map(row -> row.ratio())
+                .orElseThrow(() -> new ApiException(
+                        ApiError.EXCHANGE_RATIO_UNSET,
+                        HttpStatus.CONFLICT,
+                        "平台兑换比例未设置，请先在系统设置「计费设置」维护"));
+        return publishWithRatio(modelId, coefficient, exchangeRatio, minChargeCredits, effectiveFrom);
+    }
+
+    /**
+     * 按指定兑换比例发布平台价版本（比例变更平台级重估与上游原价同步确认复用）：
+     * 最新原价版本尚无对应平台价版本时沿用其版本号；已有则复制原价版本/阶梯/时段到新共享版本（改系数场景）。
+     */
+    @Transactional
+    public ModelPriceVersionDO publishWithRatio(String modelId, BigDecimal coefficient, BigDecimal exchangeRatio,
             BigDecimal minChargeCredits, Instant effectiveFrom) {
         if (modelId == null || modelId.isBlank()) throw new IllegalArgumentException("model_id 必须是非空字符串");
         PriceModelCalculator.requireCoefficient(coefficient);

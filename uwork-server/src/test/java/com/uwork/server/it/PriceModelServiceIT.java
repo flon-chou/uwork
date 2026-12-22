@@ -3,6 +3,7 @@ package com.uwork.server.it;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.uwork.server.commerce.pricing.dao.ExchangeRatioRepository;
 import com.uwork.server.commerce.pricing.dao.PriceModelRepository;
 import com.uwork.server.commerce.pricing.dto.ProviderPriceInput;
 import com.uwork.server.commerce.pricing.dto.ProviderPriceInput.DimensionInput;
@@ -14,6 +15,8 @@ import com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO;
 import com.uwork.server.commerce.pricing.service.ModelPriceAdminService;
 import com.uwork.server.commerce.pricing.service.PriceModelQueryService;
 import com.uwork.server.commerce.pricing.service.ProviderPriceAdminService;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalTime;
@@ -36,6 +39,7 @@ class PriceModelServiceIT extends ItBase {
     @Autowired ModelPriceAdminService modelAdmin;
     @Autowired PriceModelQueryService queries;
     @Autowired PriceModelRepository repository;
+    @Autowired ExchangeRatioRepository exchangeRatios;
     @Autowired JdbcTemplate jdbc;
 
     @BeforeEach
@@ -44,11 +48,12 @@ class PriceModelServiceIT extends ItBase {
         jdbc.update("DELETE FROM business_provider_price_tier");
         jdbc.update("DELETE FROM business_provider_price_time_band");
         jdbc.update("DELETE FROM business_model_price_version");
+        jdbc.update("DELETE FROM system_exchange_ratio");
     }
 
-    /** 显式测试输入，仅用于验证公式，不是平台兑换比例。 */
-    private static BigDecimal ratioInput(String value) {
-        return new BigDecimal(value);
+    /** 显式测试输入（仅用于验证公式，不是平台默认值）。 */
+    private void setRatio(String value) {
+        exchangeRatios.insert(1, new BigDecimal(value), "it");
     }
 
     private static DimensionInput priced(String price) {
@@ -68,6 +73,7 @@ class PriceModelServiceIT extends ItBase {
     @Test
     void publishVersionsImmediateAndScheduledWithSealingReplayAndUpcoming() {
         Instant now = Instant.now();
+        setRatio("7");
         ProviderPriceVersionDO providerV1 = providerAdmin.publish(MODEL, providerInput("6"));
         assertThat(providerV1.rateVersion()).isEqualTo(1);
         assertThat(providerV1.currency()).isEqualTo("USD");
@@ -79,18 +85,18 @@ class PriceModelServiceIT extends ItBase {
         assertThat(repository.findTiers(MODEL, 1)).hasSize(1);
         assertThat(repository.findTimeBands(MODEL, 1)).hasSize(1);
 
-        // 系数与兑换比例必填、无缺省值：null/0 均拒绝
-        assertThatThrownBy(() -> modelAdmin.publish(MODEL, null, ratioInput("7"), BigDecimal.ZERO, now))
+        // 系数必填、无缺省值：null/0 均拒绝；发行新版本必须指定生效时间与已有原价
+        assertThatThrownBy(() -> modelAdmin.publish(MODEL, null, BigDecimal.ZERO, now))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> modelAdmin.publish(MODEL, BigDecimal.ZERO, ratioInput("7"), BigDecimal.ZERO, now))
+        assertThatThrownBy(() -> modelAdmin.publish(MODEL, BigDecimal.ZERO, BigDecimal.ZERO, now))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> modelAdmin.publish(MODEL, new BigDecimal("2"), null, BigDecimal.ZERO, now))
+        assertThatThrownBy(() -> modelAdmin.publish(MODEL, new BigDecimal("2"), BigDecimal.ZERO, null))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> modelAdmin.publish("unknown/model", new BigDecimal("2"), ratioInput("7"),
+        assertThatThrownBy(() -> modelAdmin.publish("unknown/model", new BigDecimal("2"),
                 BigDecimal.ZERO, now)).isInstanceOf(IllegalArgumentException.class);
 
-        // 版本 1：立即生效；平台价由原价 ÷ 1000 × 兑换比例 × 系数推导（missing 保持空、declared_free 为 0）
-        ModelPriceVersionDO v1 = modelAdmin.publish(MODEL, new BigDecimal("2"), ratioInput("7"),
+        // 版本 1：立即生效；平台价由原价 ÷ 1000 × 当前平台比例 × 系数推导（missing 保持空、declared_free 为 0）
+        ModelPriceVersionDO v1 = modelAdmin.publish(MODEL, new BigDecimal("2"),
                 new BigDecimal("0.1"), now.minusSeconds(60));
         assertThat(v1.rateVersion()).isEqualTo(1);
         assertThat(v1.inputUncachedCreditsPerKtok()).isEqualByComparingTo("0");
@@ -101,7 +107,7 @@ class PriceModelServiceIT extends ItBase {
 
         // 改系数：生成新版本（原价版本/阶梯/时段复制到新共享版本），指定时间生效；旧版本封口
         Instant scheduled = now.plusSeconds(3600);
-        ModelPriceVersionDO v2 = modelAdmin.publish(MODEL, new BigDecimal("3"), ratioInput("7"),
+        ModelPriceVersionDO v2 = modelAdmin.publish(MODEL, new BigDecimal("3"),
                 new BigDecimal("0.2"), scheduled);
         assertThat(v2.rateVersion()).isEqualTo(2);
         assertThat(v2.coefficient()).isEqualByComparingTo("3");
@@ -128,7 +134,7 @@ class PriceModelServiceIT extends ItBase {
         Instant later = scheduled.plusSeconds(3600);
         ProviderPriceVersionDO providerV2 = providerAdmin.publish(MODEL, providerInput("10"));
         assertThat(providerV2.rateVersion()).isEqualTo(3);
-        ModelPriceVersionDO v3 = modelAdmin.publish(MODEL, new BigDecimal("3"), ratioInput("7"),
+        ModelPriceVersionDO v3 = modelAdmin.publish(MODEL, new BigDecimal("3"),
                 new BigDecimal("0.2"), later);
         assertThat(v3.rateVersion()).isEqualTo(3);
         assertThat(v3.outputCreditsPerKtok()).isEqualByComparingTo("0.210000"); // 10/1000*7*3
@@ -144,17 +150,18 @@ class PriceModelServiceIT extends ItBase {
     @Test
     void publishRejectsEffectiveTimeNotStrictlyAfterLatestVersion() {
         Instant now = Instant.now();
+        setRatio("7");
         providerAdmin.publish(MODEL, providerInput("6"));
-        modelAdmin.publish(MODEL, new BigDecimal("2"), ratioInput("7"), BigDecimal.ZERO, now.minusSeconds(60));
+        modelAdmin.publish(MODEL, new BigDecimal("2"), BigDecimal.ZERO, now.minusSeconds(60));
         Instant scheduled = now.plusSeconds(3600);
-        modelAdmin.publish(MODEL, new BigDecimal("3"), ratioInput("7"), BigDecimal.ZERO, scheduled);
+        modelAdmin.publish(MODEL, new BigDecimal("3"), BigDecimal.ZERO, scheduled);
 
         // 新建平台价版本生效时间必须严格晚于现有最新版本，乱序（更早或相同）拒绝
-        assertThatThrownBy(() -> modelAdmin.publish(MODEL, new BigDecimal("4"), ratioInput("7"),
+        assertThatThrownBy(() -> modelAdmin.publish(MODEL, new BigDecimal("4"),
                 BigDecimal.ZERO, scheduled.minusSeconds(600)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("严格晚于");
-        assertThatThrownBy(() -> modelAdmin.publish(MODEL, new BigDecimal("4"), ratioInput("7"),
+        assertThatThrownBy(() -> modelAdmin.publish(MODEL, new BigDecimal("4"),
                 BigDecimal.ZERO, scheduled))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("严格晚于");
@@ -164,9 +171,28 @@ class PriceModelServiceIT extends ItBase {
     }
 
     @Test
-    void serviceNeverWritesRetiredPriceTables() {
+    void publishRequiresPlatformExchangeRatioAndFreezesItIntoVersion() {
+        Instant now = Instant.now();
         providerAdmin.publish(MODEL, providerInput("6"));
-        modelAdmin.publish(MODEL, new BigDecimal("2"), ratioInput("7"), BigDecimal.ZERO, Instant.now().minusSeconds(60));
+        assertThatThrownBy(() -> modelAdmin.publish(MODEL, new BigDecimal("2"), BigDecimal.ZERO,
+                now.minusSeconds(60)))
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.code()).isEqualTo(ApiError.EXCHANGE_RATIO_UNSET));
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_model_price_version", Integer.class)).isZero();
+
+        setRatio("7");
+        ModelPriceVersionDO published = modelAdmin.publish(MODEL, new BigDecimal("2"), BigDecimal.ZERO,
+                now.minusSeconds(60));
+        assertThat(published.exchangeRatio()).isEqualByComparingTo("7");
+        assertThat(published.outputCreditsPerKtok()).isEqualByComparingTo("0.084000"); // 6/1000*7*2
+    }
+
+    @Test
+    void serviceNeverWritesRetiredPriceTables() {
+        setRatio("7");
+        providerAdmin.publish(MODEL, providerInput("6"));
+        modelAdmin.publish(MODEL, new BigDecimal("2"), BigDecimal.ZERO, Instant.now().minusSeconds(60));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_model_price_version", Integer.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_provider_price_version", Integer.class)).isEqualTo(1);
         // 旧价格表与死表已由 V24 退役（DROP TABLE），运行路径不再存在旧表

@@ -3,6 +3,7 @@ package com.uwork.server.it;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -42,8 +43,18 @@ class PlanAdminIT extends ItBase {
     @BeforeEach
     void clean() throws Exception {
         jdbc.update("DELETE FROM system_audit_event");
+        jdbc.update("DELETE FROM system_exchange_ratio");
         ItPlans.clear(jdbc);
         operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "plan-op@example.com");
+        setRatio("1000");
+    }
+
+    private void setRatio(String ratio) throws Exception {
+        mvc.perform(put("/api/v1/admin/exchange-ratio")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"ratio\":" + ratio + "}"))
+                .andExpect(status().isOk());
     }
 
     @Test
@@ -57,6 +68,7 @@ class PlanAdminIT extends ItBase {
                 .andExpect(jsonPath("$.name").value("个人月付"))
                 .andExpect(jsonPath("$.price").value(29.9))
                 .andExpect(jsonPath("$.currency").value("CNY"))
+                .andExpect(jsonPath("$.credits_source").value("manual"))
                 .andExpect(jsonPath("$.versions").doesNotExist())
                 .andExpect(jsonPath("$.limits").doesNotExist())
                 .andReturn();
@@ -83,7 +95,12 @@ class PlanAdminIT extends ItBase {
                 .andExpect(jsonPath("$.config_version").value(2))
                 .andExpect(jsonPath("$.name").value("个人新月付"))
                 .andExpect(jsonPath("$.price").value(39.9))
-                .andExpect(jsonPath("$.status").value("active"));
+                .andExpect(jsonPath("$.status").value("active"))
+                .andExpect(jsonPath("$.credits_source").value("derived"));
+        // 未提交包含积分：按 39.9 × 1000 派生重算并记 derived
+        assertThat(jdbc.queryForObject(
+                "SELECT credits_included FROM business_plan WHERE id = ?", BigDecimal.class, planId))
+                .isEqualByComparingTo("39900");
         assertThat(jdbc.queryForObject(
                 "SELECT config_version FROM business_plan WHERE id = ?", Integer.class, planId))
                 .isEqualTo(2);
@@ -220,6 +237,85 @@ class PlanAdminIT extends ItBase {
                 "secondtrial1", "second-trial-code", "第二个体验套餐"))
                 .isInstanceOf(org.springframework.dao.DataAccessException.class)
                 .hasMessageContaining("uq_plan_active_trial");
+    }
+
+    @Test
+    void 非体验套餐积分按价格比例派生_手工覆盖记manual且相等回派生() throws Exception {
+        // 不提交包含积分 → 派生 29.9 × 1000 = 29900
+        Map<String, Object> noCredits = planBody("personal");
+        noCredits.remove("credits_included");
+        MvcResult derived = createPlanAction(noCredits)
+                .andExpect(jsonPath("$.credits_source").value("derived"))
+                .andReturn();
+        Map<String, Object> derivedStored = jdbc.queryForMap(
+                "SELECT credits_included, credits_source FROM business_plan WHERE id = ?",
+                JSON.readTree(derived.getResponse().getContentAsString()).path("plan_id").asString());
+        assertThat((BigDecimal) derivedStored.get("credits_included")).isEqualByComparingTo("29900");
+        assertThat(derivedStored.get("credits_source")).isEqualTo("derived");
+
+        // 提交值等于派生值 → 仍记 derived
+        Map<String, Object> equal = planBody("personal");
+        equal.put("credits_included", 29900);
+        createPlanAction(equal).andExpect(jsonPath("$.credits_source").value("derived"));
+
+        // 提交值不等 → 存提交值（normalize 到 4 位小数）并记 manual
+        Map<String, Object> manual = planBody("personal");
+        manual.put("credits_included", 25000.5);
+        String manualId = createPlan(manual);
+        Map<String, Object> manualStored = jdbc.queryForMap(
+                "SELECT credits_included, credits_source FROM business_plan WHERE id = ?", manualId);
+        assertThat((BigDecimal) manualStored.get("credits_included")).isEqualByComparingTo("25000.5000");
+        assertThat(manualStored.get("credits_source")).isEqualTo("manual");
+
+        // 编辑提交折算值 → 回到派生态；提交不等值 → 记 manual
+        mvc.perform(patch("/api/v1/admin/plans/" + manualId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expected_config_version\":1,\"credits_included\":29900}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.credits_source").value("derived"));
+        mvc.perform(patch("/api/v1/admin/plans/" + manualId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expected_config_version\":2,\"credits_included\":18888}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.credits_source").value("manual"))
+                .andExpect(jsonPath("$.credits_included").value(18888));
+    }
+
+    @Test
+    void 兑换比例未设置时非体验套餐创建编辑被拒_体验套餐仍可手工配置() throws Exception {
+        String existingId = createPlan(planBody("personal"));
+        jdbc.update("DELETE FROM system_exchange_ratio");
+
+        Map<String, Object> createPersonal = planBody("personal");
+        mvc.perform(post("/api/v1/admin/plans")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(JSON.writeValueAsString(createPersonal)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("EXCHANGE_RATIO_UNSET"));
+        mvc.perform(patch("/api/v1/admin/plans/" + existingId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expected_config_version\":1,\"name\":\"改名\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("EXCHANGE_RATIO_UNSET"));
+
+        Map<String, Object> trialBody = planBody("trial");
+        MvcResult trial = createPlanAction(trialBody)
+                .andExpect(jsonPath("$.credits_source").value("manual"))
+                .andReturn();
+        String trialId = JSON.readTree(trial.getResponse().getContentAsString()).path("plan_id").asString();
+        mvc.perform(patch("/api/v1/admin/plans/" + trialId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expected_config_version\":1,\"credits_included\":2000}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.credits_source").value("manual"))
+                .andExpect(jsonPath("$.credits_included").value(2000));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_plan WHERE audience = 'personal'",
+                Integer.class)).isEqualTo(1);
     }
 
     @Test

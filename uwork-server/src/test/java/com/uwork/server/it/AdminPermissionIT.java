@@ -43,6 +43,8 @@ class AdminPermissionIT extends ItBase {
             {"PUT", "/api/v1/admin/models/defaults"},
             {"GET", "/api/v1/admin/pricing-config"},
             {"PUT", "/api/v1/admin/pricing-config"},
+            {"GET", "/api/v1/admin/exchange-ratio"},
+            {"PUT", "/api/v1/admin/exchange-ratio"},
             {"GET", "/api/v1/admin/capabilities"},
             {"POST", "/api/v1/admin/capabilities"},
             {"POST", "/api/v1/admin/capabilities/x/versions"},

@@ -18,10 +18,12 @@ export default function PlanCard({
   plan,
   onEdit,
   onToggleStatus,
+  editDisabled = false,
 }: {
   plan: Plan;
   onEdit: () => void;
   onToggleStatus: () => void;
+  editDisabled?: boolean;
 }) {
   const {token} = theme.useToken();
   return (
@@ -55,7 +57,7 @@ export default function PlanCard({
         )}
       </Space>
       <Space style={{marginTop: 'auto'}}>
-        <Button onClick={onEdit}>编辑</Button>
+        <Button onClick={onEdit} disabled={editDisabled}>编辑</Button>
         <Button danger={plan.status === 'active'} onClick={onToggleStatus}>
           {plan.status === 'active' ? '下架' : '上架'}
         </Button>

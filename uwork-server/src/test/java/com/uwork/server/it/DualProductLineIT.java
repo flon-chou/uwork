@@ -89,6 +89,8 @@ class DualProductLineIT extends ItBase {
             "PUT /api/v1/admin/models/defaults",
             "GET /api/v1/admin/pricing-config",
             "PUT /api/v1/admin/pricing-config",
+            "GET /api/v1/admin/exchange-ratio",
+            "PUT /api/v1/admin/exchange-ratio",
             // 制品目录（§3.17）
             "POST /api/v1/admin/capabilities",
             "GET /api/v1/admin/capabilities",

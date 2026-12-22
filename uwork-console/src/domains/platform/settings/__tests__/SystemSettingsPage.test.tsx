@@ -36,6 +36,7 @@ function renderPage(path: string) {
           <Route index element={<Navigate to="/ops/settings/auth" replace />} />
           <Route path="auth" element={<div>登录与注册内容</div>} />
           <Route path="mail" element={<div>邮件服务内容</div>} />
+          <Route path="billing" element={<div>计费设置内容</div>} />
           <Route path="*" element={<Navigate to="/ops/settings/auth" replace />} />
         </Route>
       </Routes>
@@ -92,6 +93,17 @@ describe('SystemSettingsPage', () => {
       expect(screen.getByTestId('current-path')).toHaveTextContent('/ops/settings/mail'),
     );
     expect(screen.getByText('邮件服务内容')).toBeInTheDocument();
+  });
+
+  it('计费设置分节可深链直达并在分节导航中选中', async () => {
+    renderPage('/ops/settings/billing');
+
+    const navigation = await screen.findByRole('navigation', {name: '系统设置分节'});
+    expect(within(navigation).getByRole('menuitem', {name: '计费设置'})).toHaveClass(
+      'ant-menu-item-selected',
+    );
+    expect(screen.getByText('计费设置内容')).toBeInTheDocument();
+    expect(screen.getByTestId('current-path')).toHaveTextContent('/ops/settings/billing');
   });
 
   it('未匹配子路径重定向到登录与注册，不留下空白内容区', async () => {

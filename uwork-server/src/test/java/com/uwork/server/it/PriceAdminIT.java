@@ -6,6 +6,7 @@ import com.uwork.server.platform.mail.manager.DevLogMailSender;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -46,21 +47,31 @@ class PriceAdminIT extends ItBase {
         jdbc.update("DELETE FROM business_provider_price_time_band");
         jdbc.update("DELETE FROM business_provider_price_version");
         jdbc.update("DELETE FROM business_billing_item");
+        jdbc.update("DELETE FROM system_exchange_ratio");
         operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "price-admin-op@example.com");
+        setRatio("1000");
+    }
+
+    private void setRatio(String ratio) throws Exception {
+        mvc.perform(put("/api/v1/admin/exchange-ratio")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"ratio\":" + ratio + "}"))
+                .andExpect(status().isOk());
     }
 
     @Test
     void publishIncrementsRateVersionAndDoesNotRetractHistory() throws Exception {
         publishProvider("deepseek/model-a", "CNY", "1.7", "5.1", "0.17", "2.0");
         Instant t0 = Instant.parse("2026-12-01T00:00:00Z");
-        publishModel("deepseek/model-a", "1", "1000", "0.1", t0);
+        publishModel("deepseek/model-a", "1", "0.1", t0);
         // 改系数：新版本立即生效，旧版本封口，历史时点仍取旧值
         Instant t1 = Instant.parse("2026-12-02T00:00:00Z");
         mvc.perform(post("/api/v1/admin/model-prices")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"model_id\":\"deepseek/model-a\",\"coefficient\":2,"
-                                + "\"exchange_ratio\":1000,\"min_charge_credits\":0.2,"
+                                + "\"min_charge_credits\":0.2,"
                                 + "\"effective_from\":\"" + t1 + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.rate_version").value(2));
@@ -91,11 +102,13 @@ class PriceAdminIT extends ItBase {
     @Test
     void publishResponseReturnsRateVersionAndDerivedPlatformPrices() throws Exception {
         publishProvider("deepseek/model-a", "USD", "3", "6", "0.3", "0");
+        // 平台兑换比例改为 7（此时尚无平台价版本，不触发重估）：发布请求不再携带兑换比例，服务端读取当前比例并冻结
+        setRatio("7");
         MvcResult result = mvc.perform(post("/api/v1/admin/model-prices")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"model_id\":\"deepseek/model-a\",\"coefficient\":2,"
-                                + "\"exchange_ratio\":7,\"effective_from\":\"2026-12-06T00:00:00Z\"}"))
+                                + "\"effective_from\":\"2026-12-06T00:00:00Z\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.rate_version").value(1))
                 .andReturn();
@@ -109,7 +122,7 @@ class PriceAdminIT extends ItBase {
     @Test
     void pricingViewIsPublicAndExposesOnlyPlatformPrices() throws Exception {
         publishProvider("deepseek/model-a", "CNY", "1.7", "5.1", "0.17", "2.0");
-        publishModel("deepseek/model-a", "1", "1000", "0.1", Instant.parse("2026-01-01T00:00:00Z"));
+        publishModel("deepseek/model-a", "1", "0.1", Instant.parse("2026-01-01T00:00:00Z"));
 
         MvcResult result = mvc.perform(get("/api/v1/pricing"))
                 .andExpect(status().isOk())
@@ -139,13 +152,13 @@ class PriceAdminIT extends ItBase {
     void outOfOrderEffectiveTimeIsRejectedWithBadRequest() throws Exception {
         publishProvider("deepseek/model-a", "CNY", "1.7", "5.1", "0.17", "2.0");
         Instant now = Instant.now();
-        publishModel("deepseek/model-a", "1", "1000", "0.1", now.minusSeconds(60));
-        publishModel("deepseek/model-a", "2", "1000", "0.1", now.plusSeconds(3 * 86400));
+        publishModel("deepseek/model-a", "1", "0.1", now.minusSeconds(60));
+        publishModel("deepseek/model-a", "2", "0.1", now.plusSeconds(3 * 86400));
         mvc.perform(post("/api/v1/admin/model-prices")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"model_id\":\"deepseek/model-a\",\"coefficient\":3,"
-                                + "\"exchange_ratio\":1000,\"effective_from\":\""
+                                + "\"effective_from\":\""
                                 + now.plusSeconds(86400) + "\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("严格晚于")));
@@ -214,13 +227,13 @@ class PriceAdminIT extends ItBase {
     }
 
     private void publishModel(
-            String modelId, String coefficient, String ratio, String minCharge, Instant effectiveFrom)
+            String modelId, String coefficient, String minCharge, Instant effectiveFrom)
             throws Exception {
         mvc.perform(post("/api/v1/admin/model-prices")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"model_id\":\"" + modelId + "\",\"coefficient\":" + coefficient + ","
-                                + "\"exchange_ratio\":" + ratio + ",\"min_charge_credits\":" + minCharge + ","
+                                + "\"min_charge_credits\":" + minCharge + ","
                                 + "\"effective_from\":\"" + effectiveFrom + "\"}"))
                 .andExpect(status().isOk());
     }

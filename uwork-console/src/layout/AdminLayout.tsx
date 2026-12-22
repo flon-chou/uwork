@@ -180,7 +180,9 @@ export function breadcrumbTrail(
       ? '登录与注册'
       : normalizedPath === '/ops/settings/mail'
         ? '邮件服务'
-        : hit.item.title ?? hit.item.label;
+        : normalizedPath === '/ops/settings/billing'
+          ? '计费设置'
+          : hit.item.title ?? hit.item.label;
   return [
     {title: domain},
     ...(hit.group.group ? [{title: hit.group.group}] : []),

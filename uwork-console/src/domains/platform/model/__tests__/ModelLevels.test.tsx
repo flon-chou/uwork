@@ -1,3 +1,4 @@
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {App} from 'antd';
 import {fireEvent, render, screen, waitFor} from '@/test/render';
 import userEvent from '@testing-library/user-event';
@@ -7,6 +8,45 @@ import ModelConfigDrawer from '../ModelConfigDrawer';
 import type {AdminModel} from '@/api/model';
 
 afterEach(() => vi.unstubAllGlobals());
+
+function ok(body: unknown) {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: {'Content-Type': 'application/json'},
+  });
+}
+
+const EXCHANGE_RATIO_INFO = {
+  ratio: 1000,
+  version: 1,
+  updated_by: 'op-1',
+  updated_at: '2026-12-22T00:00:00Z',
+  affected: {
+    models_to_republish: 0,
+    models_pending_future: 0,
+    derived_plans: 0,
+    manual_plans: 0,
+  },
+};
+
+function renderDrawer(model: AdminModel) {
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+  return render(
+    <QueryClientProvider client={client}>
+      <App>
+        <ModelConfigDrawer open model={model} onClose={() => {}} onSaved={() => {}} />
+      </App>
+    </QueryClientProvider>,
+  );
+}
+
+function putCallOf(fetchMock: ReturnType<typeof vi.fn>) {
+  const call = fetchMock.mock.calls.find(
+    ([, init]) => (init as RequestInit | undefined)?.method === 'PUT',
+  ) as [string, RequestInit] | undefined;
+  expect(call).toBeDefined();
+  return call as [string, RequestInit];
+}
 
 it('思考档位覆盖单元格区分未提供与明确无档位，并支持清除回跟随预置', async () => {
   const onChange = vi.fn();
@@ -70,37 +110,33 @@ function adminModel(overrides: Partial<AdminModel> = {}): AdminModel {
 
 it('模型配置默认档以覆盖层存储值为准，保存其他字段不回写快照生效值', async () => {
   const model = adminModel();
-  const fetchMock = vi.fn(async () => new Response(JSON.stringify({...model, display_name: '运营名'}), {
-    status: 200, headers: {'Content-Type': 'application/json'},
-  }));
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input) === '/api/v1/admin/exchange-ratio' && !init?.method
+      ? ok(EXCHANGE_RATIO_INFO)
+      : ok({...model, display_name: '运营名'}));
   vi.stubGlobal('fetch', fetchMock);
-  render(
-    <App>
-      <ModelConfigDrawer open model={model} onClose={() => {}} onSaved={() => {}} />
-    </App>,
-  );
+  renderDrawer(model);
   // 生效值 high 仅展示，表单绑定的是覆盖层存储值（空）
   expect(await screen.findByText(/当前生效：高/)).toBeInTheDocument();
   const nameInput = screen.getByLabelText('显示名称') as HTMLInputElement;
   fireEvent.change(nameInput, {target: {value: '运营名'}});
   await userEvent.click(screen.getByRole('button', {name: '保存'}));
-  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-  const call = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+  await waitFor(() => expect(fetchMock.mock.calls.some(
+    ([, init]) => (init as RequestInit | undefined)?.method === 'PUT',
+  )).toBe(true));
+  const call = putCallOf(fetchMock);
   expect(String(call[0])).toContain('/api/v1/admin/models/defaults?');
   expect(JSON.parse(String(call[1].body)).default_level).toBeNull();
 });
 
 it('模型配置默认档保存覆盖层已配置值时原样提交，且可清除', async () => {
   const model = adminModel({default_level: 'high', default_level_override: 'high'});
-  const fetchMock = vi.fn(async () => new Response(JSON.stringify(model), {
-    status: 200, headers: {'Content-Type': 'application/json'},
-  }));
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input) === '/api/v1/admin/exchange-ratio' && !init?.method
+      ? ok(EXCHANGE_RATIO_INFO)
+      : ok(model));
   vi.stubGlobal('fetch', fetchMock);
-  render(
-    <App>
-      <ModelConfigDrawer open model={model} onClose={() => {}} onSaved={() => {}} />
-    </App>,
-  );
+  renderDrawer(model);
   expect(await screen.findByText(/当前生效：高/)).toBeInTheDocument();
   const combobox = screen.getByLabelText('默认思考档');
   await userEvent.click(combobox);
@@ -112,8 +148,10 @@ it('模型配置默认档保存覆盖层已配置值时原样提交，且可清�
   fireEvent.mouseDown(clear!);
   fireEvent.click(clear!);
   await userEvent.click(screen.getByRole('button', {name: '保存'}));
-  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-  const call = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+  await waitFor(() => expect(fetchMock.mock.calls.some(
+    ([, init]) => (init as RequestInit | undefined)?.method === 'PUT',
+  )).toBe(true));
+  const call = putCallOf(fetchMock);
   expect(JSON.parse(String(call[1].body)).default_level).toBeNull();
 });
 
@@ -123,15 +161,12 @@ it('默认档下拉按模型支持档位过滤，已存非法旧值给出提示�
     default_level: 'max',
     default_level_override: 'max',
   });
-  const fetchMock = vi.fn(async () => new Response(JSON.stringify(model), {
-    status: 200, headers: {'Content-Type': 'application/json'},
-  }));
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input) === '/api/v1/admin/exchange-ratio' && !init?.method
+      ? ok(EXCHANGE_RATIO_INFO)
+      : ok(model));
   vi.stubGlobal('fetch', fetchMock);
-  render(
-    <App>
-      <ModelConfigDrawer open model={model} onClose={() => {}} onSaved={() => {}} />
-    </App>,
-  );
+  renderDrawer(model);
   expect(await screen.findByText(/已存默认档 最大 不属于模型支持档位（低\/高）/)).toBeInTheDocument();
   await userEvent.click(screen.getByLabelText('默认思考档'));
   expect(await screen.findByTitle('低')).toBeInTheDocument();
@@ -140,7 +175,9 @@ it('默认档下拉按模型支持档位过滤，已存非法旧值给出提示�
   expect(optionTexts).toEqual(['低', '高']);
   await userEvent.click(screen.getByRole('button', {name: '清除默认档覆盖'}));
   await userEvent.click(screen.getByRole('button', {name: '保存'}));
-  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-  const call = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+  await waitFor(() => expect(fetchMock.mock.calls.some(
+    ([, init]) => (init as RequestInit | undefined)?.method === 'PUT',
+  )).toBe(true));
+  const call = putCallOf(fetchMock);
   expect(JSON.parse(String(call[1].body)).default_level).toBeNull();
 });

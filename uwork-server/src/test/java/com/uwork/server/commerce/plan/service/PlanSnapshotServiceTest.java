@@ -103,6 +103,7 @@ class PlanSnapshotServiceTest {
                 "CNY",
                 "monthly",
                 new BigDecimal("3000.0000"),
+                "manual",
                 new BigDecimal("300.0000"),
                 365,
                 8,

@@ -106,6 +106,20 @@ function stubFetch() {
     if (path === '/api/v1/admin/mail-config/summary') {
       return Promise.resolve(jsonResponse(200, {configured: false}));
     }
+    if (path === '/api/v1/admin/exchange-ratio') {
+      return Promise.resolve(jsonResponse(200, {
+        ratio: 1000,
+        version: 1,
+        updated_by: 'op-1',
+        updated_at: '2026-12-22T00:00:00Z',
+        affected: {
+          models_to_republish: 0,
+          models_pending_future: 0,
+          derived_plans: 0,
+          manual_plans: 0,
+        },
+      }));
+    }
     if (path === '/api/v1/admin/models') {
       return Promise.resolve(jsonResponse(200, []));
     }
@@ -217,6 +231,11 @@ describe('菜单结构与面包屑', () => {
       {title: '平台运营'},
       {title: '系统'},
       {title: '邮件服务'},
+    ]);
+    expect(breadcrumbTrail('/ops/settings/billing', PLATFORM_NAV, '平台运营')).toEqual([
+      {title: '平台运营'},
+      {title: '系统'},
+      {title: '计费设置'},
     ]);
   });
 });
@@ -489,12 +508,14 @@ describe('系统设置路由', () => {
       {timeout: 5000},
     );
     expect(screen.getByRole('menuitem', {name: '邮件服务'})).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', {name: '计费设置'})).toBeInTheDocument();
     expect(screen.getByTestId('current-path')).toHaveTextContent('/ops/settings/auth');
   });
 
   it.each([
     {path: '/ops/settings/auth', tab: '登录与注册', heading: '登录方式', level: 3},
     {path: '/ops/settings/mail', tab: '邮件服务', heading: '服务商与连接', level: 3},
+    {path: '/ops/settings/billing', tab: '计费设置', heading: '兑换比例', level: 3},
   ])('应用注册 $path，深层链接恢复 $tab 并显示页面面包屑', async ({path, tab, heading, level}) => {
     setLayoutViewport(375);
     storeToken('tok-ops', 'ops');

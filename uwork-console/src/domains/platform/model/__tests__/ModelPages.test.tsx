@@ -1418,7 +1418,9 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     expect(within(drawer).queryByLabelText('原价单位')).not.toBeInTheDocument();
     expect(within(drawer).getByText(/币种与单位：USD/)).toBeInTheDocument();
     expect(within(drawer).getByLabelText('模型系数')).toBeInTheDocument();
-    expect(within(drawer).getByLabelText('兑换比例（显式输入占位）')).toBeInTheDocument();
+    // 兑换比例只读展示当前平台比例，不提供逐模型输入
+    expect(within(drawer).getByLabelText('平台兑换比例')).toHaveTextContent('1 元 = 1000 积分');
+    expect(within(drawer).queryByLabelText(/兑换比例（显式输入占位）/)).not.toBeInTheDocument();
     expect(within(drawer).queryByText('用户价格')).not.toBeInTheDocument();
   });
 
@@ -1583,9 +1585,9 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     expect(requestBody(posts[1])).toMatchObject({
       model_id: 'existing-model',
       coefficient: 1,
-      exchange_ratio: 1000,
       min_charge_credits: 0,
     });
+    expect(requestBody(posts[1])).not.toHaveProperty('exchange_ratio');
   });
 
   it('模型系数与平台价按指定时间生效，预览随系数重算且不再手工录入平台价', async () => {
@@ -1602,13 +1604,48 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     await waitFor(() => expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(1));
     const [url, init] = callsWithMethod(fetchMock, 'POST')[0];
     expect(url).toBe('/api/v1/admin/model-prices');
-    expect(requestBody([url, init])).toMatchObject({
+    const body = requestBody([url, init]);
+    expect(body).toMatchObject({
       model_id: 'existing-model',
       coefficient: 2,
-      exchange_ratio: 1000,
       min_charge_credits: 0,
       effective_from: new Date('2026-12-01T00:00').toISOString(),
     });
+    expect(body).not.toHaveProperty('exchange_ratio');
+  });
+
+  it('当前生效版本冻结比例与平台当前比例不一致时展示冻结值并提示重新发布后按新比例生效', async () => {
+    const model = adminModelFixture({exchange_ratio: 500});
+    await openModel(model);
+    const drawer = screen.getByRole('dialog', {name: `配置模型 · ${model.label}`});
+    expect(within(drawer).getByLabelText('平台兑换比例')).toHaveTextContent('1 元 = 500 积分');
+    expect(
+      within(drawer).getByText(/平台兑换比例已调整为 1 元 = 1000 积分.*重新发布后按新比例生效/),
+    ).toBeInTheDocument();
+  });
+
+  it('平台兑换比例未设置时展示提示并阻止发布平台价', async () => {
+    const model = adminModelFixture();
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) =>
+      init?.method && init.method !== 'GET'
+        ? jsonResponse(200, model)
+        : jsonResponse(200, [model]),
+    );
+    await openModelWith(fetchMock, model, undefined, null);
+    const drawer = screen.getByRole('dialog', {name: `配置模型 · ${model.label}`});
+    expect(within(drawer).getByLabelText('平台兑换比例')).toHaveTextContent('未设置');
+    expect(
+      within(drawer).getByText('平台兑换比例未设置：请先到系统设置「计费设置」维护后再发布平台价'),
+    ).toBeInTheDocument();
+    const coefficient = screen.getByLabelText('模型系数');
+    await userEvent.clear(coefficient);
+    await userEvent.type(coefficient, '2');
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+    expect(
+      (await screen.findAllByText('平台兑换比例未设置，请先在系统设置「计费设置」维护后再发布平台价'))
+        .length,
+    ).toBeGreaterThan(0);
+    expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(0);
   });
 
   it('原价保存成功而平台价失败时展示部分成功，重试跳过已发布原价', async () => {
@@ -1620,6 +1657,20 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
       if (target === '/api/v1/admin/models' && (!init?.method || init.method === 'GET')) {
         listReads++;
         return jsonResponse(200, [model]);
+      }
+      if (target === '/api/v1/admin/exchange-ratio') {
+        return jsonResponse(200, {
+          ratio: 1000,
+          version: 1,
+          updated_by: 'op-1',
+          updated_at: '2026-12-22T00:00:00Z',
+          affected: {
+            models_to_republish: 0,
+            models_pending_future: 0,
+            derived_plans: 0,
+            manual_plans: 0,
+          },
+        });
       }
       if (target === '/api/v1/admin/provider-prices' && init?.method === 'POST') {
         return jsonResponse(200, {id: 'ppv-2', model_id: model.model_id, rate_version: 2});
@@ -1884,17 +1935,41 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     return fetchMock;
   }
 
-  /** 渲染列表并打开指定模型的配置抽屉；请求行为由调用方的 fetch 桩决定。 */
+  /** 渲染列表并打开指定模型的配置抽屉；请求行为由调用方的 fetch 桩决定（兑换比例 GET 由本助手按参数应答）。 */
   async function openModelWith(
     fetchMock: ReturnType<typeof vi.fn>,
     model: AdminModel,
     labelText?: string,
+    platformRatio: number | null = 1000,
   ) {
-    vi.stubGlobal('fetch', fetchMock);
+    const wrapped = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/v1/admin/exchange-ratio') {
+        return jsonResponse(200, {
+          ratio: platformRatio,
+          version: platformRatio === null ? 0 : 1,
+          updated_by: platformRatio === null ? null : 'op-1',
+          updated_at: platformRatio === null ? null : '2026-12-22T00:00:00Z',
+          affected: {
+            models_to_republish: 0,
+            models_pending_future: 0,
+            derived_plans: 0,
+            manual_plans: 0,
+          },
+        });
+      }
+      return (fetchMock as unknown as (
+        input: RequestInfo | URL,
+        init?: RequestInit,
+      ) => Promise<Response>)(input, init);
+    });
+    vi.stubGlobal('fetch', wrapped);
     renderPage(<ModelsPage />);
     await screen.findByText(labelText ?? model.label);
     await userEvent.click(screen.getByRole('button', {name: '配置'}));
     await screen.findByLabelText('默认思考档');
+    await waitFor(() =>
+      expect(screen.getByLabelText('平台兑换比例')).not.toHaveTextContent('读取中'),
+    );
   }
 
   async function chooseDefaultLevel(level: string) {
@@ -1907,16 +1982,15 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
 });
 
 describe('价格三层纯计算辅助', () => {
-  it('平台价预览按 原价÷1000×兑换比例×系数 推导，留空显示待补齐、0 按 0 计', () => {
+  it('平台价预览按 原价÷1000×平台当前兑换比例×系数 推导，留空显示待补齐、0 按 0 计', () => {
     const model = adminModelFixture();
     const preview = derivePlatformPreview({
       ...providerPriceInitialValues(model),
       ...platformPriceInitialValues(model),
       coefficient: 2,
-      exchange_ratio: 500,
       cache_read_price: null,
       cache_write_price: 0,
-    });
+    }, 500);
     expect(preview).not.toBeNull();
     expect(preview?.input_uncached).toBe(1);
     expect(preview?.output).toBe(2);
@@ -1949,21 +2023,22 @@ describe('价格三层纯计算辅助', () => {
     expect(kept.cache_write_price).toBe(0);
   });
 
-  it('模型系数与兑换比例缺失时不生成平台价预览，且输入构造禁填平台价', () => {
+  it('系数或平台兑换比例缺失时不生成平台价预览，发布输入不含兑换比例', () => {
     const model = adminModelFixture();
     const values = {
       ...providerPriceInitialValues(model),
       ...platformPriceInitialValues(model),
       coefficient: null,
     };
-    expect(derivePlatformPreview(values)).toBeNull();
-    const body = buildModelPriceInput(model, {...values, coefficient: 2, exchange_ratio: 7});
+    expect(derivePlatformPreview(values, 7)).toBeNull();
+    expect(derivePlatformPreview({...values, coefficient: 2}, null)).toBeNull();
+    const body = buildModelPriceInput(model, {...values, coefficient: 2});
     expect(body).toEqual({
       model_id: model.model_id,
       coefficient: 2,
-      exchange_ratio: 7,
       min_charge_credits: 0,
       effective_from: expect.any(String),
     });
+    expect(body).not.toHaveProperty('exchange_ratio');
   });
 });

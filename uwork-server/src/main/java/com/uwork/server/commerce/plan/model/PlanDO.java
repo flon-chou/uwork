@@ -22,6 +22,7 @@ public record PlanDO(
             String currency,
             String billingCycle,
             BigDecimal creditsIncluded,
+            String creditsSource,
             BigDecimal bonusCredits,
             Integer validityDays,
             Integer seatCount,

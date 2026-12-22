@@ -157,7 +157,8 @@ Expected: PASS（surefire XML 0 failures）。
 
 - base：`logging.level.root=INFO`、`logging.level.com.uwork=${UWORK_LOG_LEVEL:INFO}`、JDBC/Hikari 为 WARN；
 - dev document：`spring.config.activate.on-profile=dev`，pattern 含 `%clr(`、`%X{trace_id:-}`、`%X{job:-}`；
-- 非 dev document：`logging.file.name=logs/uwork-server.log`、`logging.logback.rollingpolicy.*`（5MB/7 天/100MB/启动清理）、`logging.structured.format.console=ecs`、`logging.structured.format.file=ecs`、`logging.structured.ecs.service.name=uwork-server`。
+- base document：`logging.file.name=logs/uwork-server.log`、`logging.logback.rollingpolicy.*`（5MB/7 天/100MB/启动清理）、`logging.pattern.file` 含 `trace_id`/`job` 槽位；
+- 非 dev document：`logging.structured.format.console=ecs`、`logging.structured.format.file=ecs`、`logging.structured.ecs.service.name=uwork-server`。
 
 `CloudStructuredLoggingIT` 断言一行可解析 JSON，包含 `@timestamp`、`log.level`、`log.logger`、`message`、`service.name`、`trace_id`、`ecs.version`；`CloudLogLevelDefaultIT` 断言默认 INFO 不输出 DEBUG、INFO 可输出。
 
@@ -172,6 +173,16 @@ Expected: FAIL（application.yml 无 logging 段）。
 
 ```yaml
 logging:
+  file:
+    name: logs/uwork-server.log
+  logback:
+    rollingpolicy:
+      max-file-size: 5MB
+      max-history: 7
+      total-size-cap: 100MB
+      clean-history-on-start: true
+  pattern:
+    file: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5p %logger{36} [%thread] trace_id=%X{trace_id:-} job=%X{job:-} - %msg%n"
   level:
     root: INFO
     com.uwork: ${UWORK_LOG_LEVEL:INFO}
@@ -194,14 +205,6 @@ spring:
     activate:
       on-profile: "!dev"
 logging:
-  file:
-    name: logs/uwork-server.log
-  logback:
-    rollingpolicy:
-      max-file-size: 5MB
-      max-history: 7
-      total-size-cap: 100MB
-      clean-history-on-start: true
   structured:
     format:
       console: ecs

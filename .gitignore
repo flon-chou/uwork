@@ -36,3 +36,5 @@ uwork-client/backend/logs/
 tmp/
 vibe_images/
 artifacts/
+uwork-server/logs/
+logs/

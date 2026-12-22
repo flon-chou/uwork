@@ -28,6 +28,18 @@ class LoggingConfigurationTest {
         assertThat(property(base, "logging", "level", "org.springframework.jdbc.core")).isEqualTo("WARN");
         assertThat(property(base, "logging", "level", "org.springframework.jdbc.datasource")).isEqualTo("WARN");
         assertThat(property(base, "logging", "level", "com.zaxxer.hikari")).isEqualTo("WARN");
+        assertThat(property(base, "logging", "file", "name")).isEqualTo("logs/uwork-server.log");
+        assertThat(property(base, "logging", "logback", "rollingpolicy", "max-file-size"))
+                .isEqualTo("5MB");
+        assertThat(property(base, "logging", "logback", "rollingpolicy", "max-history"))
+                .isEqualTo(7);
+        assertThat(property(base, "logging", "logback", "rollingpolicy", "total-size-cap"))
+                .isEqualTo("100MB");
+        assertThat(property(base, "logging", "logback", "rollingpolicy", "clean-history-on-start"))
+                .isEqualTo(true);
+        assertThat(String.valueOf(property(base, "logging", "pattern", "file")))
+                .contains("%X{trace_id:-}")
+                .contains("%X{job:-}");
     }
 
     @Test
@@ -40,19 +52,10 @@ class LoggingConfigurationTest {
     }
 
     @Test
-    void nonDevDocumentUsesBootBuiltInFileRollingAndEcsFormatter() throws Exception {
+    void nonDevDocumentUsesBootBuiltInEcsFormatter() throws Exception {
         Map<String, Object> nonDev = documentFor("!dev");
 
         assertThat(property(nonDev, "spring", "config", "activate", "on-profile")).isEqualTo("!dev");
-        assertThat(property(nonDev, "logging", "file", "name")).isEqualTo("logs/uwork-server.log");
-        assertThat(property(nonDev, "logging", "logback", "rollingpolicy", "max-file-size"))
-                .isEqualTo("5MB");
-        assertThat(property(nonDev, "logging", "logback", "rollingpolicy", "max-history"))
-                .isEqualTo(7);
-        assertThat(property(nonDev, "logging", "logback", "rollingpolicy", "total-size-cap"))
-                .isEqualTo("100MB");
-        assertThat(property(nonDev, "logging", "logback", "rollingpolicy", "clean-history-on-start"))
-                .isEqualTo(true);
         assertThat(property(nonDev, "logging", "structured", "format", "console")).isEqualTo("ecs");
         assertThat(property(nonDev, "logging", "structured", "format", "file")).isEqualTo("ecs");
         assertThat(property(nonDev, "logging", "structured", "ecs", "service", "name"))

@@ -110,9 +110,9 @@
 
 - **框架能力优先**：不手写 logback JSON encoder、不引 logstash-logback-encoder、不新增日志依赖；用 Spring Boot 4.1.2 内置结构化日志与官方文件滚动声明式配置（不建 `logback-spring.xml`）。
 - **profile 分档**（`application.yml`）：
-  - 基础级别：`logging.level.root: INFO`、`logging.level.com.uwork: ${UWORK_LOG_LEVEL:INFO}`、`org.springframework.jdbc.core`／`org.springframework.jdbc.datasource`／`com.zaxxer.hikari`: `WARN`；
-  - dev：默认人读 pattern，`logging.pattern.console` 使用 Boot 官方 `%clr(...)` 配色并内嵌 `%X{trace_id:-}` 与 `%X{job:-}` 槽位；
-  - 非 dev（`!dev`）：`logging.file.name: logs/uwork-server.log` 启用 Boot 官方文件日志（可用 `LOGGING_FILE_NAME` 覆盖路径）；`logging.logback.rollingpolicy` 设 `max-file-size: 5MB`、`max-history: 7`、`total-size-cap: 100MB`、`clean-history-on-start: true` 由 Boot 内置 `SizeAndTimeBasedRollingPolicy` 滚动清理；`logging.structured.format.file: ecs` 与 `logging.structured.format.console: ecs` 同用内置 ECS 格式化，`logging.structured.ecs.service.name: uwork-server`；保留 stdout 供部署采集，若确定只读文件可用官方 `logging.console.enabled: false` 关闭控制台输出。
+  - 基础级别与文件滚动：`logging.level.root: INFO`、`logging.level.com.uwork: ${UWORK_LOG_LEVEL:INFO}`、`org.springframework.jdbc.core`／`org.springframework.jdbc.datasource`／`com.zaxxer.hikari`: `WARN`；`logging.file.name: logs/uwork-server.log` 启用 Boot 官方文件日志（dev 与非 dev 均生效，可用 `LOGGING_FILE_NAME` 覆盖路径）；`logging.logback.rollingpolicy` 设 `max-file-size: 5MB`、`max-history: 7`、`total-size-cap: 100MB`、`clean-history-on-start: true` 由 Boot 内置 `SizeAndTimeBasedRollingPolicy` 滚动清理；`logging.pattern.file` 含 `%X{trace_id:-}` 与 `%X{job:-}` 槽位供 dev 人读文件使用；
+  - dev：控制台默认人读 pattern，`logging.pattern.console` 使用 Boot 官方 `%clr(...)` 配色并内嵌 `%X{trace_id:-}` 与 `%X{job:-}` 槽位；
+  - 非 dev（`!dev`）：`logging.structured.format.file: ecs` 与 `logging.structured.format.console: ecs` 同用内置 ECS 格式化（覆盖文件与 stdout 的人读 pattern），`logging.structured.ecs.service.name: uwork-server`；保留 stdout 供部署采集，若确定只读文件可用官方 `logging.console.enabled: false` 关闭控制台输出。
 - **ECS 实际键集（Boot 4.1.2 冻结，LOG-d 唯一字段集）**：
 
 | 槽位 | ECS 键 | 出现条件 |
@@ -189,14 +189,14 @@
 | 客户端主进程 | `logs/main.log` | 主进程 | INFO；端侧行（§12.8） | 5MB × 3 backup |
 | 内核退出证据 | `logs/kernel-exit.log` | 主进程 | 覆盖式单份：时间、`account_key`、退出码/信号、stderr 字节数与 SHA-256 摘要（不落原文） | 不滚动 |
 | 崩溃转储 | `crash/*.dmp`（Electron minidump）＋`crash/kernel-fatal-<key>.txt`（Python faulthandler） | 主进程 / 内核 | 原始转储 | 7 天、≤100MB；内核后台维护线程清理（§12.10） |
-| 云端 | `logs/uwork-server.log`（非 dev Boot 文件）＋stdout | 应用 | dev 控制台人读；非 dev ECS JSON（§12.6） | Boot 官方滚动：5MB/文件、7 天、总量 100MB、启动清理；stdout 保留时由部署面限额 |
+| 云端 | `logs/uwork-server.log`（Boot 文件）＋stdout | 应用 | dev 控制台与文件人读；非 dev ECS JSON（§12.6） | Boot 官方滚动：5MB/文件、7 天、总量 100MB、启动清理；stdout 保留时由部署面限额 |
 | 控制台 | 无 | — | — | — |
 
 - **写入约束**：UTF-8、`\n` 单行、写失败不影响业务（降级 stderr）；单写者见 §12.3.1。
 - **容量**：`main.log` 与 `kernel.log` 各自为单文件 5MB×3（各 ≤20MB），`kernel-exit.log` 覆盖单份；端侧日志无跨族清理，不按账号生成多份文件。`crash/` 保留 7 天且 ≤100MB；清理仅在 `crash/` 需要，由内核启动后的后台线程异步执行（Electron `crashReporter` 无官方保留策略，故保留最小清理），不占用主进程启动资源。
 - **崩溃与「上次异常退出」**：`crash/` 默认保留 7 天、上限 100MB，内核后台维护线程清理；官方 `crashReporter`（`uploadToServer: false`）转储落 `crash/`；正常退出标记（`tmp/`）缺失且有转储/退出证据即判定上次异常退出并记 WARN（界面提示与诊断包随 US-CLI-63 延期，§12.12）。
 - **诊断包（US-CLI-63）**：成员＝上表 `logs/` 全部日志文件（可直接 glob）＋`crash/` 最近转储＋版本/OS/设备指纹摘要；≤50MB（超限按最旧滚动日志优先裁剪，转储优先保留并提示）；导出前用 §12.9 同正则集校验，不通过中止并提示；上传默认关闭。**本轮未实现（LOG-h 明确延期）**。
-- **云端部署面**：非 dev 由 Boot 官方文件滚动负责应用内日志清理（`logs/uwork-server.log`，`total-size-cap=100MB`、`max-history=7`、`clean-history-on-start=true`），需为 `logs/` 挂载持久卷；stdout 保留时由容器 `--log-driver json-file --log-opt max-size=5m --log-opt max-file=3`（约 15MB/容器）或 systemd journal 限额（`SystemMaxUse=100M`＋`MaxRetentionSec=7day`）兜底；若确定只读文件，可用 Boot 官方 `logging.console.enabled=false` 关闭 stdout，不再需要部署面限额。政务网日志不跨网出口，采集面留在政务网内；导出物与运维交接件按 §11.9 口径。
+- **云端部署面**：Boot 官方文件滚动负责应用内日志清理（`logs/uwork-server.log`，dev 人读、非 dev ECS，`total-size-cap=100MB`、`max-history=7`、`clean-history-on-start=true`），需为 `logs/` 挂载持久卷；stdout 保留时由容器 `--log-driver json-file --log-opt max-size=5m --log-opt max-file=3`（约 15MB/容器）或 systemd journal 限额（`SystemMaxUse=100M`＋`MaxRetentionSec=7day`）兜底；若确定只读文件，可用 Boot 官方 `logging.console.enabled=false` 关闭 stdout，不再需要部署面限额。政务网日志不跨网出口，采集面留在政务网内；导出物与运维交接件按 §11.9 口径。
 
 ## 12.11 验收判据（机械断言）
 
@@ -220,7 +220,7 @@
 |---|---|---|---|
 | 1 | 内核 | `configure_kernel_logging()` 落单文件 `logs/kernel.log`（INFO、标准库 `RotatingFileHandler` 5MB×3、stderr 双写、uvicorn 汇入根日志后压级）；`platform/observability.py` 提供 `TraceContextFilter`／`EndpointFormatter`／`TraceIdMiddleware`／出站 trace hooks／sys·threading·asyncio·lifespan 异常钩子与 `faulthandler`；`platform/crash_cleanup.py` 由 `cli.main` 启动后台线程清理 `crash/`（7 天/100MB），主进程不做目录扫描；`UWORK_LOG_LEVEL` 开关；logger 命名收口；回归 `tests/platform/test_observability.py`、`test_crash_cleanup.py`、`test_lifecycle.py`、`test_safe_ids.py`、`test_safe_log.py` | 5MB×3 轮转无专门超限用例；asyncio 子任务 trace 继承无显式用例；全链路红验（LOG-a）待授权 |
 | 2 | 主进程 | `logging.ts` 唯一 `logs/main.log`（5MB×3、标量字段、`formatScalar` 不 String 化未知类型）；`log-cleanup.ts` 只写 `logs/kernel-exit.log`（覆盖单份：时间、`account_key`、退出码/信号、stderr 字节数与 SHA-256，不落原文）与正常退出标记，不做日志/崩溃目录清理；`diagnostics.ts` 官方 `crashReporter`（`uploadToServer:false`）、进程钩子、上次异常退出判定、渲染层白名单 IPC；`trace.ts` 出站 trace 头；`index.ts`/`kernel.ts`/`auth.ts`/`invite.ts`/`updater-ipc.ts` 安全生命周期行；用例 `logging.test.ts`、`log-cleanup.test.ts`、`diagnostics.test.ts`、`trace.test.ts`、`kernel-exit.test.ts`、`lifecycle-logging.test.ts` | `logs/` 仅按单文件轮转（main/kernel 各 ≤20MB、kernel-exit 单份）；崩溃清理已移交内核后台线程；US-CLI-63 诊断包导出与设置页 UI、上次异常退出界面提示未实现（LOG-h 延期）；US-CLI-62 自动拉起/手动重启事件行随该功能路径补齐；无真实 `kill -9` 端到端演练 |
-| 3 | 云端 | `TraceIdFilter`／`TraceFilterConfig`／`TraceContext`／`SafeLog`；`GlobalExceptionHandler` 与邮件域读 MDC 同源；`MdcPropagationConfig` 选择性 `Slf4jThreadLocalAccessor("trace_id","job")`＋`ContextPropagatingTaskDecorator`；`application.yml` 级别分档、dev `%clr` 人读 pattern、非 dev Boot 官方文件滚动（`logs/uwork-server.log`，5MB/7 天/100MB/启动清理，ECS 文件与 stdout）；`TraceContext.inJob` 包调度与启动恢复；用例 `TraceContextIT`、`TraceAsyncIT`、`TraceScheduledIT`、`CloudStructuredLoggingIT`、`CloudLogLevelDefaultIT`、`LoggingConfigurationTest`、`MdcPropagationConfigTest`、`MailConfigIT` 及单测 | 级别枚举边界待裁定（Boot 接受 TRACE/DEBUG/INFO/WARN/ERROR/FATAL/OFF，宽松大小写不敏感；产品部署只注入四级，无严格四级启动校验）；LOG-d 键集合逐键等值与 dev 不产 JSON 无独立断言；云端失败请求日志行等值未单测直断；SQL 压级仅配置断言；云端日志文件卷挂载与 stdout 采集面开关随部署登记 |
+| 3 | 云端 | `TraceIdFilter`／`TraceFilterConfig`／`TraceContext`／`SafeLog`；`GlobalExceptionHandler` 与邮件域读 MDC 同源；`MdcPropagationConfig` 选择性 `Slf4jThreadLocalAccessor("trace_id","job")`＋`ContextPropagatingTaskDecorator`；`application.yml` 级别分档、dev `%clr` 人读控制台与人工读文件、Boot 官方文件滚动（`logs/uwork-server.log`，dev 与非 dev 均写文件，5MB/7 天/100MB/启动清理，非 dev ECS 文件与 stdout）；`TraceContext.inJob` 包调度与启动恢复；用例 `TraceContextIT`、`TraceAsyncIT`、`TraceScheduledIT`、`CloudStructuredLoggingIT`、`CloudLogLevelDefaultIT`、`LoggingConfigurationTest`、`MdcPropagationConfigTest`、`MailConfigIT` 及单测 | 级别枚举边界待裁定（Boot 接受 TRACE/DEBUG/INFO/WARN/ERROR/FATAL/OFF，宽松大小写不敏感；产品部署只注入四级，无严格四级启动校验）；LOG-d 键集合逐键等值与 dev 不产 JSON 无独立断言；云端失败请求日志行等值未单测直断；SQL 压级仅配置断言；云端日志文件卷挂载与 stdout 采集面开关随部署登记 |
 | 4 | 控制台 | `http.ts` 已把错误体 `trace_id` 解析进错误展示对象；不产运行日志、不采集、不上报；LOG-k 静态门守门 | 无运行日志/上报为口径而非缺口；未来上报端点须另立合规与脱敏方案（§12.13） |
 | 5 | 文档与护栏 | §1.3/§1.4、§6.9、§11.8、§11.9 边界登记；本文件 §12 为唯一登记处；`scripts/guardrails/log_policy.py` 落地并接入 `make guardrails`（LOG-c 生成点、零正文高风险模式、选择性 MDC、共享 ID 正则、reply 头隔离、`kernel-exit` 元数据、`formatScalar` 标量边界、控制台无产、迁移链无 `trace_id`）；`AGENTS.md` 与 `architecture.md` GUARDRAIL-LOG-01 同步 | LOG-a 全链路红验未授权未执行；LOG-h 明确延期；云端级别边界待用户裁定 |
 

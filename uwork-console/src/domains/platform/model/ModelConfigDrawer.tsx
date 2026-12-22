@@ -12,7 +12,9 @@ import {
   Typography,
 } from 'antd';
 import {useEffect, useRef, useState} from 'react';
+import {useQuery} from '@tanstack/react-query';
 import {
+  getExchangeRatio,
   publishModelPrice,
   publishProviderPrice,
   updateModelDefaults,
@@ -100,6 +102,13 @@ export default function ModelConfigDrawer({
   const [error, setError] = useState<string | null>(null);
   const [partialSuccess, setPartialSuccess] = useState<string[]>([]);
   const completedSteps = useRef(new Set<SaveStep>());
+  const exchangeRatioQuery = useQuery({
+    queryKey: ['exchange-ratio'],
+    queryFn: getExchangeRatio,
+    enabled: open && model !== null,
+  });
+  const platformRatio = exchangeRatioQuery.data?.ratio ?? null;
+  const ratioReady = exchangeRatioQuery.isSuccess;
 
   useEffect(() => {
     if (!open) {
@@ -158,7 +167,13 @@ export default function ModelConfigDrawer({
       }
     }
     if (providerChanged || platformChanged) {
-      const invalidPlatform = validatePlatformPriceValues(values);
+      if (!ratioReady) {
+        const notReady = '平台兑换比例读取失败，请稍后重试';
+        setError(notReady);
+        message.error(notReady);
+        return;
+      }
+      const invalidPlatform = validatePlatformPriceValues(values, platformRatio);
       if (invalidPlatform) {
         setError(invalidPlatform);
         message.error(invalidPlatform);
@@ -168,7 +183,7 @@ export default function ModelConfigDrawer({
       price = buildModelPriceInput(model, values);
     }
     setError(null);
-    const change = buildChange(model, values, defaultsChanged, defaults, providerPrice, price);
+    const change = buildChange(model, values, defaultsChanged, defaults, providerPrice, price, platformRatio);
     completedSteps.current.clear();
     setPartialSuccess([]);
     if (change.impact.length > 0) {
@@ -359,7 +374,11 @@ export default function ModelConfigDrawer({
               <Typography.Title level={5} style={{margin: 0}}>
                 平台价格设置
               </Typography.Title>
-              <PlatformPriceForm model={model} />
+              <PlatformPriceForm
+                model={model}
+                platformRatio={platformRatio}
+                ratioPending={exchangeRatioQuery.isPending}
+              />
             </Flex>
           </Flex>
         </Form>
@@ -416,6 +435,7 @@ function buildChange(
   defaults: ModelDefaultsRequest,
   providerPrice: ProviderPricePublishInput | null,
   price: ModelPricePublishInput | null,
+  platformRatio: number | null,
 ): PendingChange {
   const diffRows: DiffRow[] = [];
   const impact: string[] = [];
@@ -459,10 +479,9 @@ function buildChange(
   if (price) {
     title = providerPrice ? `发布${model.label}原价与平台价` : `发布${model.label}平台价`;
     diffRows.push({field: '模型系数', before: model.coefficient, after: price.coefficient});
-    diffRows.push({field: '兑换比例', before: model.exchange_ratio, after: price.exchange_ratio});
     diffRows.push({field: '最低计费', before: model.min_charge_credits, after: price.min_charge_credits});
     diffRows.push({field: '生效时间', after: formatInstant(price.effective_from)});
-    const preview = derivePlatformSummary(values);
+    const preview = derivePlatformSummary(values, platformRatio);
     if (preview) {
       diffRows.push({field: '平台价（输入/输出）', after: preview});
     }
@@ -482,8 +501,8 @@ function buildChange(
   return {title, defaultsChanged, defaults, providerPrice, price, diffRows, impact};
 }
 
-function derivePlatformSummary(values: DrawerValues): string | null {
-  const factor = (Number(values.exchange_ratio) || 0) * (Number(values.coefficient) || 0) / 1000;
+function derivePlatformSummary(values: DrawerValues, platformRatio: number | null): string | null {
+  const factor = (Number(platformRatio) || 0) * (Number(values.coefficient) || 0) / 1000;
   if (factor <= 0) return null;
   const convert = (price: number | null) => {
     if (price === null || price === undefined) return '待补齐';

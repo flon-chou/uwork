@@ -252,7 +252,6 @@ export interface ProviderPricePublishResult {
 export interface ModelPricePublishInput {
   model_id: string;
   coefficient: number;
-  exchange_ratio: number;
   min_charge_credits: number;
   effective_from: string;
 }
@@ -271,6 +270,37 @@ export interface ModelPricePublishResult {
   min_charge_credits: number;
   effective_from: string;
   effective_to: string | null;
+}
+
+/** 平台积分兑换比例读取视图：affects 按当前库存计算重估影响面（保存确认展示用）。 */
+export interface ExchangeRatioAffected {
+  models_to_republish: number;
+  models_pending_future: number;
+  derived_plans: number;
+  manual_plans: number;
+}
+
+export interface ExchangeRatioInfo {
+  ratio: number | null;
+  version: number;
+  updated_by: string | null;
+  updated_at: string | null;
+  affected: ExchangeRatioAffected;
+}
+
+export interface ExchangeRatioUpdateInput {
+  ratio: number;
+}
+
+export interface ExchangeRatioUpdateResult {
+  ratio: number;
+  version: number;
+  updated_by: string;
+  updated_at: string;
+  models_republished: string[];
+  models_skipped: {model_id: string; reason: string}[];
+  plans_rederived: number;
+  plans_manual_kept: number;
 }
 
 export interface AdminModel {
@@ -398,3 +428,8 @@ export const publishProviderPrice = (body: ProviderPricePublishInput) =>
   request<ProviderPricePublishResult>('/api/v1/admin/provider-prices', {method: 'POST', body});
 
 export const getPricing = () => request<PricingView>('/api/v1/pricing');
+
+export const getExchangeRatio = () => request<ExchangeRatioInfo>('/api/v1/admin/exchange-ratio');
+
+export const updateExchangeRatio = (body: ExchangeRatioUpdateInput) =>
+  request<ExchangeRatioUpdateResult>('/api/v1/admin/exchange-ratio', {method: 'PUT', body});

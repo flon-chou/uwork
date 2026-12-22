@@ -3,6 +3,7 @@ import {request} from './http';
 export type PlanAudience = 'personal' | 'organization' | 'trial';
 export type PlanStatus = 'active' | 'disabled';
 export type PlanBillingCycle = 'one_time' | 'monthly' | 'yearly';
+export type PlanCreditSource = 'derived' | 'manual';
 
 export interface Plan {
   plan_id: string;
@@ -14,6 +15,7 @@ export interface Plan {
   currency: 'CNY';
   billing_cycle: PlanBillingCycle;
   credits_included: number;
+  credits_source: PlanCreditSource;
   bonus_credits: number;
   validity_days: number | null;
   seat_count: number | null;

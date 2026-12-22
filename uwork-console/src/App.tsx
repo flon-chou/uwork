@@ -33,6 +33,9 @@ const PlansPage = lazy(() => import('./domains/platform/plan/PlansPage'));
 const SystemSettingsPage = lazy(() => import('./domains/platform/settings/SystemSettingsPage'));
 const AuthConfigPage = lazy(() => import('./domains/platform/authconfig/AuthConfigPage'));
 const EmailConfigPage = lazy(() => import('./domains/platform/platform/EmailConfigPage'));
+const BillingSettingsPage = lazy(
+  () => import('./domains/platform/settings/BillingSettingsPage'),
+);
 const ExpertImportPage = lazy(() => import('./domains/platform/migration/ExpertImportPage'));
 const OrgMigrationPage = lazy(() => import('./domains/platform/migration/OrgMigrationPage'));
 const ReconcilePage = lazy(() => import('./domains/platform/reconcile/ReconcilePage'));
@@ -86,6 +89,7 @@ export default function App() {
             <Route index element={<Navigate to="/ops/settings/auth" replace />} />
             <Route path="auth" element={<AuthConfigPage />} />
             <Route path="mail" element={<EmailConfigPage />} />
+            <Route path="billing" element={<BillingSettingsPage />} />
             <Route path="*" element={<Navigate to="/ops/settings/auth" replace />} />
           </Route>
           <Route path="/ops/accounts" element={<AccountsPage />} />

@@ -3,15 +3,18 @@
 
 import {afterEach, describe, expect, expectTypeOf, it, vi} from 'vitest';
 import {
+  getExchangeRatio,
   listAdminModels,
   preflightChannel,
   publishProviderPrice,
   removeChannelModel,
   updateChannelModel,
+  updateExchangeRatio,
   updateModelDefaults,
   type AdminModel,
   type Channel,
   type ModelCapability,
+  type ModelPricePublishInput,
 } from '../model';
 import {createPlan, updatePlan, type Plan} from '../plan';
 import {
@@ -196,6 +199,7 @@ describe('模型商业化域 API', () => {
     currency: 'CNY',
     billing_cycle: 'monthly',
     credits_included: 3000,
+    credits_source: 'manual',
     bonus_credits: 300,
     validity_days: 365,
     seat_count: null,
@@ -416,6 +420,61 @@ describe('模型商业化域 API', () => {
     expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('PATCH');
     expect(requestBody(fetchMock, 1)).toEqual({expected_config_version: 2, price: 39.9, status: 'active'});
     expectTypeOf<NonNullable<Plan['price']>>().toEqualTypeOf<number>();
+  });
+
+  it('平台兑换比例读取含影响面，保存提交平台级比例', async () => {
+    stubLocation('/ops/settings/billing');
+    const info = {
+      ratio: null,
+      version: 0,
+      updated_by: null,
+      updated_at: null,
+      affected: {
+        models_to_republish: 2,
+        models_pending_future: 1,
+        derived_plans: 3,
+        manual_plans: 1,
+      },
+    };
+    const updated = {
+      ratio: 800,
+      version: 1,
+      updated_by: 'op-1',
+      updated_at: '2026-12-22T00:00:00Z',
+      models_republished: ['deepseek/chat'],
+      models_skipped: [{model_id: 'deepseek/pending', reason: 'pending_future_version'}],
+      plans_rederived: 3,
+      plans_manual_kept: 1,
+    };
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === 'PUT'
+        ? new Response(JSON.stringify(updated), {
+            status: 200,
+            headers: {'Content-Type': 'application/json'},
+          })
+        : new Response(JSON.stringify(info), {
+            status: 200,
+            headers: {'Content-Type': 'application/json'},
+          }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const read = await getExchangeRatio();
+    expect(read.affected.derived_plans).toBe(3);
+    expect(requestOf(fetchMock, 0).url).toBe('/api/v1/admin/exchange-ratio');
+    const saved = await updateExchangeRatio({ratio: 800});
+    expect(saved.plans_rederived).toBe(3);
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('PUT');
+    expect(requestBody(fetchMock, 1)).toEqual({ratio: 800});
+  });
+
+  it('模型平台价发布输入不含兑换比例字段（服务端读取平台当前设置）', () => {
+    expectTypeOf<ModelPricePublishInput>().toEqualTypeOf<{
+      model_id: string;
+      coefficient: number;
+      min_charge_credits: number;
+      effective_from: string;
+    }>();
   });
 
   it('公开组织套餐返回平铺当前配置', async () => {

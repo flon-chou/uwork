@@ -39,7 +39,6 @@ export interface ProviderPriceValues {
 
 export interface PlatformPriceValues {
   coefficient: number | null;
-  exchange_ratio: number | null;
   min_charge_credits: number;
   price_effective_mode: EffectiveMode;
   price_effective_at: string;
@@ -80,7 +79,6 @@ export function providerPriceInitialValues(model: AdminModel): ProviderPriceValu
 export function platformPriceInitialValues(model: AdminModel): PlatformPriceValues {
   return {
     coefficient: model.coefficient,
-    exchange_ratio: model.exchange_ratio,
     min_charge_credits: model.min_charge_credits ?? 0,
     price_effective_mode: 'immediate',
     price_effective_at: '',
@@ -109,7 +107,6 @@ export function hasProviderPriceChanges(model: AdminModel, values: ProviderPrice
 export function hasPlatformPriceChanges(model: AdminModel, values: PlatformPriceValues): boolean {
   return (
     values.coefficient !== (model.coefficient ?? null)
-    || values.exchange_ratio !== (model.exchange_ratio ?? null)
     || values.min_charge_credits !== (model.min_charge_credits ?? 0)
     || values.price_effective_mode !== 'immediate'
     || values.price_effective_at !== ''
@@ -171,12 +168,15 @@ export function validateProviderPriceValues(values: ProviderPriceValues): string
   return null;
 }
 
-export function validatePlatformPriceValues(values: PlatformPriceValues): string | null {
+export function validatePlatformPriceValues(
+  values: PlatformPriceValues,
+  platformRatio: number | null,
+): string | null {
   if (values.coefficient === null || values.coefficient === undefined || values.coefficient <= 0) {
     return '模型系数必填且为正数（无缺省值、无全局默认）';
   }
-  if (values.exchange_ratio === null || values.exchange_ratio === undefined || values.exchange_ratio <= 0) {
-    return '兑换比例为显式输入占位，必填且为正数';
+  if (platformRatio === null || platformRatio === undefined || platformRatio <= 0) {
+    return '平台兑换比例未设置，请先在系统设置「计费设置」维护后再发布平台价';
   }
   if (values.min_charge_credits < 0) {
     return '最低计费不能为负';
@@ -239,7 +239,6 @@ export function buildModelPriceInput(model: AdminModel, values: PlatformPriceVal
   return {
     model_id: model.model_id,
     coefficient: values.coefficient as number,
-    exchange_ratio: values.exchange_ratio as number,
     min_charge_credits: values.min_charge_credits ?? 0,
     effective_from: effectiveFrom(values.price_effective_mode, values.price_effective_at),
   };
@@ -257,9 +256,12 @@ export interface PlatformPricePreview {
   thinking_output: number | null;
 }
 
-/** 平台价推导预览：原价 ÷ 1000 × 兑换比例 × 系数；留空保持空，0 表示不收费按 0 计。 */
-export function derivePlatformPreview(values: ProviderPriceValues & PlatformPriceValues): PlatformPricePreview | null {
-  const factor = (Number(values.exchange_ratio) || 0) * (Number(values.coefficient) || 0) / 1000;
+/** 平台价推导预览：原价 ÷ 1000 × 当前平台兑换比例 × 系数；留空保持空，0 表示不收费按 0 计。 */
+export function derivePlatformPreview(
+  values: ProviderPriceValues & PlatformPriceValues,
+  platformRatio: number | null,
+): PlatformPricePreview | null {
+  const factor = (Number(platformRatio) || 0) * (Number(values.coefficient) || 0) / 1000;
   if (!Number.isFinite(factor) || factor <= 0) {
     return null;
   }
@@ -477,7 +479,15 @@ function AdvancedPriceOptions() {
   );
 }
 
-export function PlatformPriceForm({model}: {model: AdminModel}) {
+export function PlatformPriceForm({
+  model,
+  platformRatio,
+  ratioPending = false,
+}: {
+  model: AdminModel;
+  platformRatio: number | null;
+  ratioPending?: boolean;
+}) {
   const form = Form.useFormInstance();
   const {token} = theme.useToken();
   const effectiveMode = Form.useWatch('price_effective_mode', form) as EffectiveMode | undefined;
@@ -486,12 +496,31 @@ export function PlatformPriceForm({model}: {model: AdminModel}) {
     ...providerPriceInitialValues(model),
     ...platformPriceInitialValues(model),
     ...watched,
-  }) : null;
+  }, platformRatio) : null;
+  const frozenRatio = model.exchange_ratio;
+  const ratioMismatch =
+    frozenRatio !== null && platformRatio !== null && frozenRatio !== platformRatio;
+  const displayedRatio = ratioMismatch ? frozenRatio : platformRatio;
   return (
     <Flex vertical gap={12}>
       <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
-        平台价由服务端按「原价 ÷ 1000 × 兑换比例 × 系数」推导；模型系数必填，无缺省值、无全局默认。
+        平台价由服务端按「原价 ÷ 1000 × 兑换比例 × 系数」推导；兑换比例取自系统设置「计费设置」当前比例，
+        发布时冻结进价格版本；模型系数必填，无缺省值、无全局默认。
       </Typography.Text>
+      {!ratioPending && platformRatio === null && (
+        <Alert
+          type="warning"
+          showIcon
+          title="平台兑换比例未设置：请先到系统设置「计费设置」维护后再发布平台价"
+        />
+      )}
+      {ratioMismatch && (
+        <Alert
+          type="warning"
+          showIcon
+          title={`平台兑换比例已调整为 ${formatRatio(platformRatio)}，当前生效版本冻结比例为 ${formatRatio(frozenRatio)}；该模型存在待生效版本未参与重估，重新发布后按新比例生效`}
+        />
+      )}
       <Row gutter={[16, 12]}>
         <Col xs={24} sm={12} md={6}>
           <Form.Item name="coefficient" label="模型系数">
@@ -499,9 +528,21 @@ export function PlatformPriceForm({model}: {model: AdminModel}) {
           </Form.Item>
         </Col>
         <Col xs={24} sm={12} md={6}>
-          <Form.Item name="exchange_ratio" label="兑换比例（显式输入占位）">
-            <InputNumber min={0} step={0.01} placeholder="必填，不设默认值" style={{width: '100%'}} />
-          </Form.Item>
+          <Flex vertical gap={4}>
+            <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
+              兑换比例（平台级）
+            </Typography.Text>
+            <Typography.Text strong aria-label="平台兑换比例">
+              {ratioPending
+                ? '读取中…'
+                : displayedRatio === null ? '未设置' : formatRatio(displayedRatio)}
+            </Typography.Text>
+            {ratioMismatch && (
+              <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
+                展示当前生效版本冻结值
+              </Typography.Text>
+            )}
+          </Flex>
         </Col>
         <Col xs={24} sm={12} md={6}>
           <Form.Item name="min_charge_credits" label="最低计费">
@@ -582,6 +623,10 @@ export function PlatformPriceForm({model}: {model: AdminModel}) {
       </Flex>
     </Flex>
   );
+}
+
+function formatRatio(ratio: number): string {
+  return `1 元 = ${Number.isInteger(ratio) ? ratio : Number(ratio.toFixed(8))} 积分`;
 }
 
 function platformValue(value: number | null | undefined, fallback = '待补齐'): string {

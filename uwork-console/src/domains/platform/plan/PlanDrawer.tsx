@@ -1,4 +1,18 @@
-import {Alert, App, Button, Drawer, Form, Input, InputNumber, Select, Space, Switch} from 'antd';
+import {
+  Alert,
+  App,
+  Button,
+  Drawer,
+  Flex,
+  Form,
+  Input,
+  InputNumber,
+  Select,
+  Space,
+  Switch,
+  Typography,
+  theme,
+} from 'antd';
 import {useEffect, useState} from 'react';
 import {
   createPlan,
@@ -7,6 +21,7 @@ import {
   type PlanAudience,
   type PlanBillingCycle,
   type PlanCreateInput,
+  type PlanCreditSource,
   type PlanPatchRequest,
 } from '@/api/plan';
 import {ApiRequestError, formatApiError} from '@/api/http';
@@ -15,6 +30,7 @@ import {FormGrid, FormGridFull} from '@/components/FormGrid';
 export interface PlanDrawerProps {
   plan: Plan | null;
   audience: PlanAudience;
+  platformRatio: number | null;
   open: boolean;
   onClose: () => void;
   onSaved: (plan?: Plan) => void | Promise<void>;
@@ -44,37 +60,113 @@ const BILLING_OPTIONS = [
   {value: 'yearly', label: '年付'},
 ];
 
-export default function PlanDrawer({plan, audience, open, onClose, onSaved}: PlanDrawerProps) {
+function deriveCredits(price: number, ratio: number): number {
+  return Number((price * ratio).toFixed(4));
+}
+
+export default function PlanDrawer({
+  plan,
+  audience,
+  platformRatio,
+  open,
+  onClose,
+  onSaved,
+}: PlanDrawerProps) {
   const {message} = App.useApp();
+  const {token} = theme.useToken();
   const [form] = Form.useForm<PlanDrawerValues>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [creditsSource, setCreditsSource] = useState<PlanCreditSource>('derived');
   const selectedAudience = Form.useWatch('audience', form) ?? plan?.audience ?? audience;
   const status = Form.useWatch('status', form);
+  const priceValue = Form.useWatch('price', form);
+  const creditsValue = Form.useWatch('credits_included', form);
+  const isTrialAudience = selectedAudience === 'trial';
+  const derivedCredits =
+    !isTrialAudience && platformRatio !== null
+      ? deriveCredits(Number(priceValue) || 0, platformRatio)
+      : null;
+  const manualDiff =
+    derivedCredits !== null && creditsSource === 'manual' && creditsValue != null
+      ? Number((Number(creditsValue) - derivedCredits).toFixed(4))
+      : 0;
 
   useEffect(() => {
     if (!open) {
       return;
     }
+    const nextAudience = plan?.audience ?? audience;
+    const trial = nextAudience === 'trial';
+    const initialPrice = plan?.price ?? 0;
+    const initialCredits = plan
+      ? plan.credits_included
+      : trial
+        ? 1000
+        : platformRatio !== null
+          ? deriveCredits(initialPrice, platformRatio)
+          : 0;
     form.setFieldsValue({
       name: plan?.name ?? '',
-      audience: plan?.audience ?? audience,
-      price: plan?.price ?? 0,
+      audience: nextAudience,
+      price: initialPrice,
       billing_cycle: plan?.billing_cycle ?? 'monthly',
-      credits_included: plan?.credits_included ?? 1000,
+      credits_included: initialCredits,
       bonus_credits: plan?.bonus_credits ?? 0,
       validity_days: plan?.validity_days ?? 30,
       seat_count: plan?.seat_count ?? 1,
       status: plan?.status === 'active',
     });
+    setCreditsSource(plan ? plan.credits_source : trial ? 'manual' : 'derived');
     setError(null);
-  }, [audience, form, open, plan]);
+  }, [audience, form, open, plan, platformRatio]);
+
+  const handleValuesChange = (changed: Partial<PlanDrawerValues>) => {
+    const nextAudience = changed.audience ?? form.getFieldValue('audience') ?? audience;
+    if (nextAudience === 'trial') {
+      setCreditsSource('manual');
+      return;
+    }
+    if (platformRatio === null) {
+      return;
+    }
+    if ('audience' in changed) {
+      const currentPrice = Number(form.getFieldValue('price') ?? 0);
+      setCreditsSource('derived');
+      form.setFieldValue('credits_included', deriveCredits(currentPrice, platformRatio));
+      return;
+    }
+    if ('price' in changed) {
+      if (creditsSource !== 'manual') {
+        form.setFieldValue(
+          'credits_included',
+          deriveCredits(Number(changed.price) || 0, platformRatio),
+        );
+      }
+      return;
+    }
+    if ('credits_included' in changed) {
+      const currentPrice = Number(form.getFieldValue('price')) || 0;
+      const derived = deriveCredits(currentPrice, platformRatio);
+      const value = Number(changed.credits_included);
+      setCreditsSource(
+        Number.isFinite(value) && Math.abs(value - derived) < 1e-9 ? 'derived' : 'manual',
+      );
+    }
+  };
 
   const submit = async (values: PlanDrawerValues) => {
     setSaving(true);
     setError(null);
     const isTrial = values.audience === 'trial';
     const isOrganization = values.audience === 'organization';
+    if (!isTrial && platformRatio === null) {
+      setSaving(false);
+      const detail = '平台兑换比例未设置，请先到系统设置「计费设置」维护';
+      setError(detail);
+      message.error(detail);
+      return;
+    }
     const status = values.status ? 'active' : 'disabled';
     try {
       if (plan) {
@@ -150,12 +242,28 @@ export default function PlanDrawer({plan, audience, open, onClose, onSaved}: Pla
           showIcon
           title="保存只影响新订单与后续续费；当前周期、积分批次与账单不变。"
         />
+        {!isTrialAudience && platformRatio === null && (
+          <Alert
+            type="warning"
+            showIcon
+            title="平台兑换比例未设置：暂不能创建或编辑非体验套餐"
+            description={
+              <Flex align="center" gap={token.marginXS} wrap>
+                <Typography.Text>请先到系统设置「计费设置」维护平台兑换比例。</Typography.Text>
+                <Button type="link" href="/ops/settings/billing" style={{padding: 0}}>
+                  前往计费设置
+                </Button>
+              </Flex>
+            }
+          />
+        )}
         {error && <Alert type="error" showIcon title={error} />}
         <Form
           id="plan-form"
           form={form}
           layout="vertical"
           preserve={false}
+          onValuesChange={handleValuesChange}
           onFinish={submit}
           disabled={saving}>
           <FormGrid>
@@ -178,8 +286,29 @@ export default function PlanDrawer({plan, audience, open, onClose, onSaved}: Pla
                 </Form.Item>
               </>
             )}
-            <Form.Item name="credits_included" label="包含积分" rules={[{required: true}]}>
-              <InputNumber min={1} precision={0} style={{width: '100%'}} />
+            <Form.Item
+              name="credits_included"
+              label="包含积分"
+              rules={[{required: true}]}
+              extra={
+                derivedCredits !== null ? (
+                  <Flex vertical gap={2}>
+                    <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
+                      {`按当前比例折算 ${derivedCredits}`}
+                    </Typography.Text>
+                    {creditsSource === 'manual' && manualDiff !== 0 && (
+                      <Typography.Text type="warning" style={{fontSize: token.fontSizeSM}}>
+                        {`当前手工优惠值较折算值${manualDiff > 0 ? '高' : '低'} ${Math.abs(manualDiff)}，不随价格或比例自动改写；改回折算值即回到派生态`}
+                      </Typography.Text>
+                    )}
+                  </Flex>
+                ) : undefined
+              }>
+              {selectedAudience === 'trial' ? (
+                <InputNumber min={1} precision={0} style={{width: '100%'}} />
+              ) : (
+                <InputNumber min={0} step={1} style={{width: '100%'}} />
+              )}
             </Form.Item>
             <Form.Item name="validity_days" label="有效期（天）">
               <InputNumber min={1} precision={0} style={{width: '100%'}} />

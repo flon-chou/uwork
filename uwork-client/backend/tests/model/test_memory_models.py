@@ -120,7 +120,13 @@ async def test_unreachable_or_malformed_defaults_fail_closed(
         await client.resolve()
 
 
-async def test_custom_model_ids_rejected_until_next_wave() -> None:
+async def test_custom_model_ids_rejected_without_configured_registry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import uwork_kernel.model.custom as custom_models
+
+    monkeypatch.setattr(custom_models, "_STORE", None)
+    monkeypatch.setattr(custom_models, "_SECRETS", None)
     chat = _client({**DEFAULTS, "memory_model_id": "byok:abc"})
     with pytest.raises(ModelConfigUnavailable) as exc:
         await chat.resolve()
@@ -130,6 +136,148 @@ async def test_custom_model_ids_rejected_until_next_wave() -> None:
     with pytest.raises(ModelConfigUnavailable) as exc2:
         await emb.resolve()
     assert exc2.value.code == VECTOR_MODEL_REQUIRED
+
+
+def _configure_custom_registry(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import uwork_kernel.model.custom as custom_models
+    from tests.support.schema import create_platform_schema
+    from uwork_kernel.model.custom_store import CustomModelSecretStore, CustomModelStore
+
+    db = tmp_path / "platform.db"
+    create_platform_schema(db)
+    store = CustomModelStore(db)
+    secrets = CustomModelSecretStore()
+    monkeypatch.setattr(custom_models, "_STORE", store)
+    monkeypatch.setattr(custom_models, "_SECRETS", secrets)
+    return store, secrets
+
+
+@pytest.mark.parametrize(
+    ("protocol", "base_url", "upstream_model", "model_class_name", "credential_base"),
+    [
+        ("openai", "https://api.example.com/v1", "m-mem", "ByokGatewayChatModel", "v1"),
+        (
+            "anthropic",
+            "https://api.anthropic.com",
+            "claude-mem",
+            "ByokAnthropicGatewayModel",
+            "anthropic",
+        ),
+    ],
+)
+async def test_custom_chat_memory_model_uses_existing_byok_channel(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+    protocol: str,
+    base_url: str,
+    upstream_model: str,
+    model_class_name: str,
+    credential_base: str,
+) -> None:
+    from uwork_kernel.model.custom_store import BYOK_MODEL_PREFIX
+
+    store, secrets = _configure_custom_registry(tmp_path, monkeypatch)
+    row = store.create(
+        label="记忆模型",
+        provider="custom",
+        protocol=protocol,
+        base_url=base_url,
+        upstream_model=upstream_model,
+        context_size=64000,
+        supports_thinking=True,
+        credential_id=f"cred-memory-{protocol}",
+    )
+    secrets.put(row.id, "sk-user")
+    models = await _client(
+        {
+            **DEFAULTS,
+            "memory_model_id": BYOK_MODEL_PREFIX + row.id,
+        }
+    ).resolve()
+    assert type(models.chat_model).__name__ == model_class_name
+    assert models.chat_model.parameters.thinking_enable is False
+    assert models.chat_model.model == upstream_model
+    assert models.chat_model.preference_key == BYOK_MODEL_PREFIX + row.id
+    assert models.chat_model.credential.id == row.credential_id
+    assert str(models.chat_model.credential.base_url) == (
+        f"http://cloud.test/api/v1/model-gateway/byok/{credential_base}"
+    )
+    # 凭证占位符由网关令牌解析，真实 BYOK 密钥只在逐调用请求头注入
+    assert models.chat_model.credential.api_key.get_secret_value() == "gw-token"
+    assert isinstance(models.embedding_model, GatewayEmbeddingModel)
+
+
+async def test_custom_chat_memory_model_rejects_missing_secret_or_wrong_purpose(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from uwork_kernel.model.custom_store import BYOK_MODEL_PREFIX
+
+    store, _ = _configure_custom_registry(tmp_path, monkeypatch)
+    row = store.create(
+        label="无密钥",
+        provider="custom",
+        protocol="openai",
+        base_url="https://api.example.com/v1",
+        upstream_model="m-mem",
+        context_size=64000,
+        supports_thinking=False,
+        credential_id="cred-nosecret",
+    )
+    with pytest.raises(ModelConfigUnavailable) as exc:
+        await _client(
+            {**DEFAULTS, "memory_model_id": BYOK_MODEL_PREFIX + row.id}
+        ).resolve()
+    assert exc.value.code == MEMORY_MODEL_REQUIRED
+
+    embedding_row = store.create(
+        label="向量用途",
+        provider="custom",
+        protocol="openai",
+        base_url="http://127.0.0.1:11434",
+        upstream_model="nomic-embed-text",
+        context_size=8192,
+        supports_thinking=False,
+        credential_id="cred-embedding-purpose",
+        purpose="embedding",
+    )
+    with pytest.raises(ModelConfigUnavailable) as exc2:
+        await _client(
+            {**DEFAULTS, "memory_model_id": BYOK_MODEL_PREFIX + embedding_row.id}
+        ).resolve()
+    assert exc2.value.code == MEMORY_MODEL_REQUIRED
+
+
+async def test_custom_embedding_model_explicitly_rejects_without_dimension(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from uwork_kernel.model.custom_store import BYOK_MODEL_PREFIX
+
+    store, _ = _configure_custom_registry(tmp_path, monkeypatch)
+    row = store.create(
+        label="本地向量",
+        provider="custom",
+        protocol="openai",
+        base_url="http://127.0.0.1:11434",
+        upstream_model="nomic-embed-text",
+        context_size=8192,
+        supports_thinking=False,
+        credential_id="cred-local-embedding",
+        purpose="embedding",
+    )
+    with pytest.raises(ModelConfigUnavailable) as exc:
+        await _client(
+            {**DEFAULTS, "embedding_model_id": BYOK_MODEL_PREFIX + row.id}
+        ).resolve()
+    assert exc.value.code == VECTOR_MODEL_REQUIRED
+
+    with pytest.raises(ModelConfigUnavailable) as missing:
+        await _client(
+            {**DEFAULTS, "embedding_model_id": BYOK_MODEL_PREFIX + "no-such-row"}
+        ).resolve()
+    assert missing.value.code == VECTOR_MODEL_REQUIRED
 
 
 def test_embedding_dimensions_from_official_card_or_rejected() -> None:

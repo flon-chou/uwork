@@ -299,6 +299,7 @@ CREATE TABLE business_custom_model (        -- 自定义模型（BYOK）本地�
   upstream_model TEXT NOT NULL,
   context_size INTEGER NOT NULL CHECK (context_size >= 1024),
   supports_thinking INTEGER NOT NULL DEFAULT 0,
+  purpose TEXT NOT NULL DEFAULT 'chat' CHECK (purpose IN ('chat','embedding')), -- 用途维度（2026-12-23，ADR-034）：chat=对话模型，embedding=向量模型（含本地档）
   enabled INTEGER NOT NULL DEFAULT 1,
   credential_id TEXT NOT NULL UNIQUE,
   created_at TEXT NOT NULL,

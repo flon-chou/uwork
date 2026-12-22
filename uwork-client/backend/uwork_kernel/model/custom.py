@@ -9,6 +9,7 @@ from agentscope.model import AnthropicChatModel
 from fastapi import HTTPException
 from pydantic import SecretStr
 
+from uwork_kernel.model.catalog import custom_model_capabilities
 from uwork_kernel.model.custom_store import (
     BYOK_MODEL_PREFIX,
     CUSTOM_MODEL_NOT_FOUND,
@@ -48,6 +49,13 @@ def _require_store() -> tuple[CustomModelStore, CustomModelSecretStore]:
             status_code=503,
             detail={"code": CUSTOM_MODEL_SECRET_MISSING, "message": "自定义模型登记未就绪"},
         )
+    return _STORE, _SECRETS
+
+
+def configured_custom_models() -> tuple[CustomModelStore, CustomModelSecretStore] | None:
+    """账号运行时已装配的登记与密钥存储；未装配返回 None（由调用方按域码拒绝）。"""
+    if _STORE is None or _SECRETS is None:
+        return None
     return _STORE, _SECRETS
 
 
@@ -114,6 +122,8 @@ def custom_model_views() -> list[dict[str, Any]]:
                 "provider": row.provider,
                 "icon_url": None,
                 "source": "custom",
+                "purpose": row.purpose,
+                "capabilities": custom_model_capabilities(row.purpose),
                 "credential_id": row.credential_id,
                 "credential_type": credential_type_of(row.protocol),
                 "upstream_model": row.upstream_model,

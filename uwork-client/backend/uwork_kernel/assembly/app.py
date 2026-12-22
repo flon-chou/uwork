@@ -16,6 +16,7 @@ from uwork_kernel.api.delete import build_spaces_delete_router
 from uwork_kernel.api.device import build_device_router
 from uwork_kernel.api.interrupt import build_interrupt_router
 from uwork_kernel.api.kb import build_kb_router
+from uwork_kernel.api.model_defaults import build_model_defaults_router
 from uwork_kernel.api.models import build_models_router
 from uwork_kernel.api.proxy import build_proxy_router
 from uwork_kernel.api.runtime_auth import build_runtime_auth_router
@@ -368,6 +369,7 @@ def build_app(
     if account_id is not None:
         assert kb_runtime is not None
         app.include_router(build_kb_router(kb_runtime.service))
+        app.include_router(build_model_defaults_router(server_url, auth_state=auth_state))
         assert assembly_input is not None
         register_capability_routers(
             app, data_root=data_root, account_dir=account_dir,

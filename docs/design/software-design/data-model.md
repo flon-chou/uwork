@@ -157,7 +157,7 @@
 
 | 域 | 表 |
 |---|---|
-| 系统 | system_auth_config、system_audit_event（含链校验列）、system_email_config（2026-11-20 阶段 3 Q-5 裁定登记）、system_pricing_config（公告配置，2026-11-20 底座整改 T12 登记）、system_reconcile_run（对账任务结果，2026-11-20 底座整改 T09 登记）、system_exchange_ratio（平台积分兑换比例，2026-12-22 用户裁定登记） |
+| 系统 | system_auth_config、system_audit_event（含链校验列）、system_email_config（2026-11-20 阶段 3 Q-5 裁定登记）、system_pricing_config（公告配置，2026-11-20 底座整改 T12 登记）、system_reconcile_run（对账任务结果，2026-11-20 底座整改 T09 登记）、system_exchange_ratio（平台积分兑换比例，2026-12-22 用户裁定登记）、system_usage_profile（平台用量画像，2026-12-22 ADR-030 登记） |
 | 身份 | business_account、business_account_identity、business_registration_ticket、business_auth_session、business_auth_refresh_token（轮换历史，2026-11-20 底座整改 T02 登记）、business_account_deletion_request、business_email_reuse_blocklist、business_account_merge_log |
 | 组织 | business_organization、business_membership、business_organization_invitation、business_organization_policy、business_organization_member_quota、business_organization_space |
 | 计费 | business_plan、business_plan_snapshot、business_subscription、business_order、business_refund、business_invoice、business_billing_subject、business_credit_lot、business_credit_ledger_entry、business_settle_batch（status 含 closing）、business_usage_record |
@@ -193,6 +193,10 @@ business_space、business_space_folder、business_space_session、business_space
 
 **V27 平台积分兑换比例（2026-12-22 登记，迁移目录当前最大 V26 顺延）**：`V27__exchange_ratio_setting.sql` 新增 `system_exchange_ratio`（DDL 见下方 §2.7.1 系统段）：版本化行、最新行即当前生效比例；并为 `business_plan` 新增 `credits_source` 列（存量行按 `manual` 回填——既有积分视为运营手工值，不被比例重估静默改写；新写入由服务端按提交值与派生值判定）。本迁移只新增表与列，不改写既有数据、不触碰历史账务与价格快照；不建种子行——未设置态由无行表达，发布平台价或创建/编辑非体验套餐前须先在系统设置维护比例。
 
+**V28 平台价单位改每百万 token 与用量画像（2026-12-22 ADR-030 登记，迁移目录当前最大 V27 顺延）**：`V28__platform_price_per_mtok_and_usage_profile.sql` 做四件事（幂等 DDL、单迁移顺序执行）：① 将 `business_model_price_version` 五个平台价四维列（含思考模式输出）由 `*_credits_per_ktok` 改名为 `*_credits_per_mtok`（先 `ALTER TABLE ... RENAME COLUMN` 改名，再 `MODIFY COLUMN` 扩到 `DECIMAL(16,6)`——整数位 6→10 位以容纳 ×1000 后的值域，小数位 6 位不变故换算精度无损——最后 `UPDATE` 存量值 ×1000），把存量平台价从「积分/千 token」换算为「积分/百万 token」；② 规范化 `business_provider_price_version.price_unit` 的非空取值（去首尾空白后的 `每百万tokens` 统一为该标准字面量；存量实测仅此一种）；③ 新增 `system_usage_profile` 表（DDL 见 §2.7.1 系统段）并写入初始种子行 `version=1`（输入 0.60 / 输出 0.40 / 缓存读 0 / 缓存写 0，`updated_by='system-seed'`）——画像只影响展示派生值，故直接给种子；④ 不动 `business_provider_price_version` 原价数值、不动 `system_exchange_ratio`、不动历史账务与调用记录。已封账批次的冻结价格快照仍为旧单位语义，由运行时拒绝旧格式快照保证不被重算（见 V29）。
+
+**V29 清理 per-ktok 运行态定价快照（2026-12-22 ADR-030 登记）**：`V29__cleanup_per_ktok_pricing_snapshots.sql` 仿照 V26：仅清理 `business_settle_batch` 中非终态（`open`/`closing`）且 `pricing_snapshot` 不含 `$.models.*.input_uncached_credits_per_mtok` 的旧格式快照行；以 Flyway placeholder `per_ktok_pricing_snapshot_cleanup_authorized`（默认 `false`）守卫，存在待清理行且未授权时在任何改写前失败；若这些行存在非零账务金额或关联 `business_usage_record`/`business_gateway_call_record`，即使授权也中止报告、不触碰账务与调用记录；已封账轮次与历史账务/调用记录快照一律不动；运行时 `PricingSnapshot.fromJson` 同步拒绝不含新单位字段的旧格式快照。
+
 **阶段 5 价格模型迁移（2026-12-21 登记，迁移目录当前最大 V22 顺延）**：`V23__price_three_layer_tables.sql` 只新增独立命名的新价格四表 `business_provider_price_version`（供应商原价版本）、`business_provider_price_tier`（阶梯原价）、`business_provider_price_time_band`（忙闲时段原价）、`business_model_price_version`（平台价版本）（DDL 见下方 §2.7.1 定价段）；旧表 `business_provider_price`、`business_model_price` 保持原名、原结构、原数据不动（随后由 V24 守卫清空并退役，见下）。本迁移不改写或删除任何既有数据，不触碰历史账务与调用记录；本批不动 `business_model_time_band`、`business_discount_rule`、`business_exchange_rate`。
 **V24 旧价格表退役迁移（2026-12-21 登记，迁移目录当前最大 V23 顺延）**：`V24__retire_legacy_price_tables.sql` 清空 `business_model_price`、`business_provider_price`、`business_model_time_band` 并 DROP TABLE 五张旧/死表（含 `business_discount_rule`、`business_exchange_rate`）；以 Flyway placeholder `price_legacy_reset_authorized` 守卫（默认 false，旧价格表或死表存在数据且未授权时在任何数据改写前失败，空库可直接迁移）；历史账单、调用记录、账本与价格快照不动。
 **V25 忙闲时段移除节假日列（2026-12-21 登记，迁移目录当前最大 V24 顺延）**：`V25__drop_time_band_holiday.sql` 删除 `business_provider_price_time_band.holiday_as_idle` 列（本阶段不实现法定节假日按空闲，另立事项）；以 Flyway placeholder `price_time_band_holiday_drop_authorized` 守卫（默认 false，表内存在时段行且未授权时在任何结构或数据改写前失败，空库可直接迁移）；仅删列，保留时段行与其它列。
@@ -220,6 +224,18 @@ CREATE TABLE system_exchange_ratio (            -- 平台积分兑换比例（US
   updated_by VARCHAR(64) NOT NULL,
   created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   CHECK (ratio > 0)
+) ENGINE=InnoDB;
+
+CREATE TABLE system_usage_profile (              -- 平台用量画像（US-PLT-21；ADR-030 登记，只用于推导相对消耗参考，不参与计费）
+  version INT PRIMARY KEY,                      -- 版本化行：version 递增，最新行即当前生效画像
+  input_weight DECIMAL(9,6) NOT NULL,           -- 输入权重（非负，四维之和为 1）
+  output_weight DECIMAL(9,6) NOT NULL,          -- 输出权重
+  cache_read_weight DECIMAL(9,6) NOT NULL,      -- 缓存读权重
+  cache_write_weight DECIMAL(9,6) NOT NULL,     -- 缓存写权重
+  updated_by VARCHAR(64) NOT NULL,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  CHECK (input_weight >= 0 AND output_weight >= 0 AND cache_read_weight >= 0 AND cache_write_weight >= 0),
+  CHECK (ABS(input_weight + output_weight + cache_read_weight + cache_write_weight - 1) < 0.000001)
 ) ENGINE=InnoDB;
 
 CREATE TABLE system_audit_event (
@@ -667,7 +683,7 @@ CREATE TABLE business_provider_price_version (        -- 供应商原价版本�
   model_id VARCHAR(96) NOT NULL,
   rate_version INT NOT NULL,
   currency CHAR(3) NOT NULL,                  -- 原价真实币种（不写死 CNY，不做无凭据换算）
-  price_unit VARCHAR(32) NOT NULL,            -- 原价真实单位（如 每百万tokens），按上游原样入库
+  price_unit VARCHAR(32) NOT NULL,            -- 受控单位：仅受理「每百万tokens」（2026-12-22 ADR-030 起拒绝其它值），平台价推导按此口径不再硬编码换算
   input_uncached_state VARCHAR(16) NOT NULL CHECK (input_uncached_state IN ('priced','missing','declared_free')),
   input_uncached_price DECIMAL(20,8),         -- priced 时非空且可为 0（0 只表示真免费）；missing/declared_free 为 NULL
   cache_read_state VARCHAR(16) NOT NULL CHECK (cache_read_state IN ('priced','missing','declared_free')),
@@ -720,11 +736,11 @@ CREATE TABLE business_model_price_version (           -- 平台价版本（模�
   rate_version INT NOT NULL,
   coefficient DECIMAL(12,6) NOT NULL,          -- 模型级系数：必填、无缺省值、无全局默认；改系数生成新版本
   exchange_ratio DECIMAL(18,8) NOT NULL,       -- 元→积分兑换比例：发布时按 system_exchange_ratio 当前版本冻结进版本（历史回放用冻结值）
-  input_uncached_credits_per_ktok DECIMAL(12,6), -- 平台价 = 原价 ÷ 1000 × 兑换比例 × 系数；原价维度 missing 时为 NULL
-  cache_read_credits_per_ktok DECIMAL(12,6),
-  cache_write_credits_per_ktok DECIMAL(12,6),
-  output_credits_per_ktok DECIMAL(12,6),
-  thinking_output_credits_per_ktok DECIMAL(12,6), -- 思考模式输出价（可选）
+  input_uncached_credits_per_mtok DECIMAL(16,6), -- 平台价（积分/百万 token）= 原价 × 兑换比例 × 系数；原价维度 missing 时为 NULL；整数位 10 位以容纳每千→每百万 ×1000 后的值域
+  cache_read_credits_per_mtok DECIMAL(16,6),
+  cache_write_credits_per_mtok DECIMAL(16,6),
+  output_credits_per_mtok DECIMAL(16,6),
+  thinking_output_credits_per_mtok DECIMAL(16,6), -- 思考模式输出价（可选）
   min_charge_credits DECIMAL(12,4) NOT NULL DEFAULT 0,
   effective_from TIMESTAMP(6) NOT NULL, effective_to TIMESTAMP(6),
   UNIQUE KEY uq_model_price (model_id, rate_version)
@@ -1061,7 +1077,7 @@ CREATE TABLE business_diagnostic_event (
 - **套餐当前配置**：`business_plan` 直接保存商品要素与 `config_version`，状态仅 `active/disabled`，币种固定 `CNY`；`seat_count` 仅组织套餐允许非空且必须大于零。不同席位是不同套餐，下单不接收 `seats`。V6 增加生成列 `active_trial` 与唯一索引 `uq_plan_active_trial`，数据库强制同一时间最多一个在售体验套餐；激活第二个返回 409 `ORDER_INVALID_STATE`。
 - **套餐快照**：下单、续费、升级与体验发放在同一事务内锁定当前配置并生成 `business_plan_snapshot`；快照保存内部稳定 `code`，V6 按 `plan_id` 回填当前套餐 `code` 后改为非空。订单、订阅与积分批次引用 `plan_snapshot_id`，非套餐来源批次该字段为空。快照创建后不可变，UPDATE/DELETE 由触发器拒绝，仓储只暴露插入与查询。
 - **删除结构**：删除 `business_plan_version` 与 `business_plan_version_limit`；不保留旧字段兼容、旧接口回放、双写或历史迁移逻辑。
-- **价格三层**：供应商原价（`business_provider_price_version`＋阶梯 `business_provider_price_tier`＋忙闲时段 `business_provider_price_time_band`，模型级、按 `rate_version` 版本化，真实币种与单位，四维三态，不记录来源）→ 模型系数（落 `business_model_price_version.coefficient`，模型级、必填、无缺省值、无全局默认）→ 平台价（`business_model_price_version` 四维平台价、思考模式输出价、最低计费与生效区间，按 原价 ÷ 1000 × 兑换比例 × 系数 推导；兑换比例取平台级设置 `system_exchange_ratio` 并在发布时冻结进版本；比例变更即平台级重估：批量重发全部已有平台价版本的模型并重算 `credits_source='derived'` 的非体验套餐包含积分，手工覆盖的优惠套餐保留）。全平台只有供应商原价与平台价两套价格，不提供参考结构单价；未补齐价格维度或未填系数的模型为告警态不可用。
+- **价格三层**：供应商原价（`business_provider_price_version`＋阶梯 `business_provider_price_tier`＋忙闲时段 `business_provider_price_time_band`，模型级、按 `rate_version` 版本化，真实币种与单位，四维三态，不记录来源）→ 模型系数（落 `business_model_price_version.coefficient`，模型级、必填、无缺省值、无全局默认）→ 平台价（`business_model_price_version` 四维平台价、思考模式输出价、最低计费与生效区间，按 原价 × 兑换比例 × 系数 推导（积分/百万 token）；兑换比例取平台级设置 `system_exchange_ratio` 并在发布时冻结进版本；比例变更即平台级重估：批量重发全部已有平台价版本的模型并重算 `credits_source='derived'` 的非体验套餐包含积分，手工覆盖的优惠套餐保留）。全平台只有供应商原价与平台价两套价格，不提供参考结构单价（客户端相对消耗参考为 ADR-030 展示派生值，非第三套价格，不入库于价格版本）；未补齐价格维度或未填系数的模型为告警态不可用。
 - **迁移守卫**：V5 位于默认迁移目录，通过 Flyway placeholder `commercial_reset_authorized` 强制守卫；普通启动与普通迁移该值为 `false`，V5 必须报错退出且不清数据。仅专用 `cloud-commercial-reset` 命令在停机窗口、目标库与环境确认、备份与恢复方案齐备后允许授权执行；dev 库同时满足 `UWORK_DEV_DB_CONFIRM` 守卫。
 - **清空范围**：模型渠道、覆盖、偏好、用户价格、分时价、供应商成本价、计费项、折扣与汇率；套餐、快照、订单、退款、发票、订阅、结算批次；积分批次、账本、计费主体缓存、用量；网关调用、模型诊断与 `system_reconcile_run`。组织策略旧模型白名单清空，成员额度行保留但 `used_credits` 清零。
 - **保留范围**：账号、身份、登录会话、注册与账号治理数据；组织、成员、邀请、空间、组织策略与成员额度；设备与网关令牌；能力、专家与制品；系统配置、引导管理员与审计链。重置后账号余额、组织席位均为 0，净库不自动写入体验套餐。

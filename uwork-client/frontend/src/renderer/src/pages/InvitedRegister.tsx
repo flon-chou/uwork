@@ -7,6 +7,7 @@ import {Alert, Button, Form, Input, Typography, message} from "antd";
 import {useEffect, useState} from "react";
 import {useNavigate} from "react-router";
 import {AuthLayout} from "../components/AuthLayout";
+import {RESTORE_UNAVAILABLE_TITLE} from "../components/RestoreRecovery";
 import {useAuthStore, useRestoreStatus} from "../authStore";
 import {PASSWORD_RULE_TEXT, passwordProblems} from "../auth/passwordRule";
 import {detailOf} from "../api";
@@ -58,8 +59,8 @@ export default function InvitedRegister({token}: {token: string}) {
   if (restoreStatus === "unavailable") {
     return (
       <AuthLayout title="接受组织邀请">
-        <Alert type="warning" showIcon title="登录状态暂时无法恢复"
-          description="持久会话已保留，请在网络或本地内核恢复后重试。" />
+        <Alert type="warning" showIcon title={RESTORE_UNAVAILABLE_TITLE}
+          description="登录信息仍保存在这台电脑上，请稍后重试。" />
       </AuthLayout>
     );
   }

@@ -36,7 +36,7 @@ describe("邀请页统一恢复状态", () => {
   it("unavailable 时显示重试提示，不显示注册表单且不自行恢复", () => {
     authStore.setRestoreStatus("unavailable");
     const { restore } = renderInvite();
-    expect(screen.getByText("登录状态暂时无法恢复")).toBeInTheDocument();
+    expect(screen.getByText("暂时没能恢复登录")).toBeInTheDocument();
     expect(screen.queryByLabelText("设置密码")).toBeNull();
     expect(restore).not.toHaveBeenCalled();
   });

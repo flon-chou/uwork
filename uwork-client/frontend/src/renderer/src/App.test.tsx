@@ -249,7 +249,7 @@ describe("App 冒烟", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={queryClient}><MemoryRouter><App /></MemoryRouter></QueryClientProvider>);
     expect(await screen.findByText("设备身份初始化或登记失败，请重试。")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "重试恢复" }));
+    await userEvent.click(screen.getByRole("button", { name: "再试一次" }));
     expect(await screen.findByLabelText("新会话空态")).toBeInTheDocument();
     expect(restore).toHaveBeenCalledTimes(2);
   });
@@ -261,8 +261,12 @@ describe("App 冒烟", () => {
     vi.stubGlobal("uwork", { ...uworkStub, auth: { ...uworkStub.auth, restore } });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={queryClient}><MemoryRouter><App /></MemoryRouter></QueryClientProvider>);
-    expect(await screen.findByText("登录状态暂时无法恢复")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "重试恢复" }));
+    expect(await screen.findByText("暂时没能恢复登录")).toBeInTheDocument();
+    // 技术性 detail 不作主文案：默认收起，展开诊断信息才可见
+    expect(screen.queryByText("offline")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "诊断信息" }));
+    expect(screen.getByText("offline")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "再试一次" }));
     expect(await screen.findByLabelText("新会话空态")).toBeInTheDocument();
     expect(restore).toHaveBeenCalledTimes(2);
   });

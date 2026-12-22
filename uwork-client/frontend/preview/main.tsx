@@ -674,7 +674,9 @@ function dispatchRecord(clientMessageId: string, session: StubSession): Record<s
 let appearanceSelection = localStorage.getItem("uw-qa-mode") ?? "light";
 const qaFlags = new URLSearchParams(location.search);
 const qaState = qaFlags.get("qa");
-const guest = qaState === "guest";
+// recovery：模拟启动恢复失败（502）与重试耗时；recovery-device：带结构化错误码的原因文案
+const recovery = qaState === "recovery" || qaState === "recovery-device";
+const guest = qaState === "guest" || recovery;
 const collapsed = qaState === "collapsed";
 const qaResult = (body: unknown, emptyBody: unknown = body) => qaState === "error"
   ? new Promise((_, reject) => setTimeout(() => reject(new Error("界面审计模拟读取失败")), 600))
@@ -847,9 +849,16 @@ const stub = {
     requestCode: () => ok({}),
     register: () => ok({}),
     login: () => ok({ account_id: "rz5smlrf7xcn" }),
-    restore: () => Promise.resolve(guest
-      ? { account: null, restore_status: "logged_out", session_persistence: "none" }
-      : { account: { account_id: "rz5smlrf7xcn", email: "preview@example.com" }, restore_status: "restored", session_persistence: "persistent" }),
+    restore: () => recovery
+      ? new Promise((resolve) => setTimeout(() => resolve({
+          account: null, restore_status: "unavailable",
+          ...(qaState === "recovery-device"
+            ? { code: "DEVICE_REGISTRATION_FAILED", detail: "设备身份登记失败" }
+            : { detail: "刷新失败（502），持久会话已保留" }),
+        }), 2200))
+      : Promise.resolve(guest
+        ? { account: null, restore_status: "logged_out", session_persistence: "none" }
+        : { account: { account_id: "rz5smlrf7xcn", email: "preview@example.com" }, restore_status: "restored", session_persistence: "persistent" }),
     getLastAccount: () => Promise.resolve({ email: "preview@example.com" }),
     logout: () => Promise.resolve({ logged_out: true, remote_confirmed: true }),
     reset: () => ok({}),
@@ -1302,6 +1311,7 @@ const stub = {
 
 (window as unknown as { uwork: unknown }).uwork = stub;
 authStore.set(guest ? null : { accountId: "rz5smlrf7xcn", email: "preview@example.com", sessionPersistence: "encrypted" });
-authStore.setRestoreStatus(guest ? "logged_out" : "restored");
+// recovery 走真实启动顺序（idle→restoring→unavailable），避免先落路由把 ?qa 查询串冲掉
+authStore.setRestoreStatus(recovery ? "idle" : guest ? "logged_out" : "restored");
 
 await import("../src/renderer/src/main.tsx");

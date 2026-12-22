@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import { Navigate, Route, Routes, useNavigate } from "react-router";
-import { Alert, Button } from "antd";
 import { Login } from "./pages/Login";
 import { Forgot } from "./pages/Forgot";
 import { Register } from "./pages/Register";
@@ -18,6 +17,7 @@ import { NotFound } from "./pages/NotFound";
 import { routeItems } from "./routes";
 import { AppShell } from "./components/AppShell";
 import { AttachmentPanelProvider } from "./components/attachmentPanelStore";
+import { RestoreRecovery, type RestoreFailure } from "./components/RestoreRecovery";
 import { authStore, useAuthStore, useRestoreStatus } from "./authStore";
 import { appearanceStore } from "./appearanceStore";
 import { isAppearanceFontSize, isAppearanceSelection } from "../../shared/appearance";
@@ -28,10 +28,9 @@ import { errorMessage } from "./copy/errors";
 export function App() {
   const loggedIn = useAuthStore((s) => s !== null);
   const restoreStatus = useRestoreStatus();
-  const [restoreFailure, setRestoreFailure] = useState<{ code?: string; detail?: string } | null>(null);
+  const [restoreFailure, setRestoreFailure] = useState<RestoreFailure | null>(null);
   const runRestore = useCallback(async () => {
     authStore.setRestoreStatus("restoring");
-    setRestoreFailure(null);
     try {
       const [result, appearance] = await Promise.all([
         window.uwork.auth.restore(),
@@ -44,12 +43,13 @@ export function App() {
       if (appearance !== null && isAppearanceFontSize(appearance.font_size)) {
         appearanceStore.setFontSize(appearance.font_size);
       }
-      authStore.setRestoreStatus(result.restore_status);
       if (result.restore_status === "unavailable") {
         setRestoreFailure({
           ...(typeof result.code === "string" ? { code: result.code } : {}),
           ...(typeof result.detail === "string" ? { detail: result.detail } : {}),
         });
+        authStore.setRestoreStatus("unavailable");
+        return;
       }
       if (result.account !== null && result.restore_status === "restored") {
         authStore.set({
@@ -61,9 +61,11 @@ export function App() {
       } else if (result.restore_status === "logged_out") {
         authStore.set(null);
       }
+      authStore.setRestoreStatus(result.restore_status);
+      setRestoreFailure(null);
     } catch {
+      setRestoreFailure({ detail: "恢复请求未能完成" });
       authStore.setRestoreStatus("unavailable");
-      setRestoreFailure({ detail: "持久会话已保留，请检查网络或本地内核后重试。" });
     }
   }, []);
   useEffect(() => { void runRestore(); }, [runRestore]);
@@ -82,22 +84,21 @@ export function App() {
     });
     return off;
   }, [navigate]);
-  if (restoreStatus === "restoring" || restoreStatus === "idle") return null;
-  if (restoreStatus === "unavailable") {
+  // 恢复失败后重试期间保留恢复页并呈忙碌态，不回落空白页（启动层已退场）
+  if (restoreStatus === "unavailable" || (restoreStatus === "restoring" && restoreFailure !== null)) {
     const failureMessage = restoreFailure?.code === undefined
       ? null
       : errorMessage({ status: 0, body: { code: restoreFailure.code } });
     return (
-      <div className="uw-page">
-        <div className="uw-page-inner-narrow">
-          <Alert type="warning" showIcon
-            title={failureMessage ?? "登录状态暂时无法恢复"}
-            description={restoreFailure?.detail ?? "持久会话已保留。请检查网络或本地内核后重试。"} />
-          <Button className="uw-create-space" onClick={() => void runRestore()}>重试恢复</Button>
-        </div>
-      </div>
+      <RestoreRecovery
+        reason={failureMessage}
+        detail={restoreFailure?.detail}
+        busy={restoreStatus === "restoring"}
+        onRetry={() => void runRestore()}
+      />
     );
   }
+  if (restoreStatus === "restoring" || restoreStatus === "idle") return null;
 
   const guarded = (page: React.ReactNode) =>
     loggedIn ? <AppShell>{page}</AppShell> : <Navigate to="/login" replace />;

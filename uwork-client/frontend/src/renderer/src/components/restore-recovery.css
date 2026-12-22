@@ -1,0 +1,371 @@
+/* 启动恢复失败页：整窗舞台（环境洗染＋淡网格）＋居中恢复徽章，全部走 token。 */
+
+.uw-recovery {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  color: var(--uw-text-primary);
+  background:
+    radial-gradient(34% 40% at 12% 6%, var(--uw-action-primary-soft), transparent 70%),
+    radial-gradient(30% 36% at 88% 94%, var(--uw-brand-core-soft), transparent 72%),
+    radial-gradient(68% 50% at 50% -12%, var(--uw-bg-container), transparent 70%),
+    var(--uw-bg-layout);
+}
+
+.uw-recovery::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--uw-text-primary) 5%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--uw-text-primary) 5%, transparent) 1px, transparent 1px);
+  background-size: clamp(32px, 4vw, 52px) clamp(32px, 4vw, 52px);
+  -webkit-mask-image: radial-gradient(ellipse 66% 60% at 50% 44%, var(--uw-text-primary) 12%, transparent 78%);
+  mask-image: radial-gradient(ellipse 66% 60% at 50% 44%, var(--uw-text-primary) 12%, transparent 78%);
+  opacity: 0.6;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.uw-recovery-top {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 44px;
+  z-index: 2;
+}
+
+.uw-recovery-main {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow-y: auto;
+  padding: calc(var(--uw-space-8) * 1.5) var(--uw-space-6) var(--uw-space-4);
+}
+
+.uw-recovery-body {
+  margin: auto;
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+/* —— 恢复徽章：品牌牌面＋信号轨道（异常为警告色，重试中切信息色并环游）—— */
+.uw-recovery-emblem {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 112px;
+  height: 112px;
+  margin-bottom: var(--uw-space-6);
+  animation: uw-recovery-rise 0.5s var(--uw-ease-out) both;
+}
+
+.uw-recovery-halo {
+  position: absolute;
+  inset: -60px;
+  border-radius: var(--uw-radius-pill);
+  background: radial-gradient(circle, var(--uw-brand-core-soft), transparent 68%);
+  animation: uw-recovery-breathe 5.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.uw-recovery-orbit {
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-pill);
+  transition: border-color var(--uw-t-mid) var(--uw-ease);
+}
+
+.uw-recovery-orbit-dot {
+  position: absolute;
+  top: -4px;
+  left: calc(50% - 4px);
+  width: 8px;
+  height: 8px;
+  border-radius: var(--uw-radius-pill);
+  background: var(--uw-status-warning-icon);
+  box-shadow: 0 0 0 4px var(--uw-status-warning-bg);
+  transition: background var(--uw-t-mid) var(--uw-ease), box-shadow var(--uw-t-mid) var(--uw-ease);
+}
+
+.uw-recovery-plate {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  border: 1px solid var(--uw-border-default);
+  border-radius: var(--uw-radius-pill);
+  background: var(--uw-bg-container);
+  box-shadow: var(--uw-shadow-md), var(--uw-action-keylight);
+}
+
+.uw-recovery.is-busy .uw-recovery-orbit {
+  border-color: var(--uw-status-info-border);
+  animation: uw-recovery-spin 1.8s linear infinite;
+}
+
+.uw-recovery.is-busy .uw-recovery-orbit-dot {
+  background: var(--uw-status-info-icon);
+  box-shadow: 0 0 0 4px var(--uw-status-info-bg);
+}
+
+/* —— 文案块 —— */
+.uw-recovery-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--uw-space-3);
+  animation: uw-recovery-rise 0.5s var(--uw-ease-out) 0.06s both;
+}
+
+.uw-recovery-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  padding: var(--uw-space-1) var(--uw-space-3);
+  border: 1px solid var(--uw-status-warning-border);
+  border-radius: var(--uw-radius-pill);
+  background: var(--uw-status-warning-bg);
+  color: var(--uw-status-warning-text);
+  font-size: var(--uw-text-xs);
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  transition: color var(--uw-t-mid) var(--uw-ease), border-color var(--uw-t-mid) var(--uw-ease),
+    background var(--uw-t-mid) var(--uw-ease);
+}
+
+.uw-recovery-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--uw-radius-pill);
+  background: var(--uw-status-warning-icon);
+  transition: background var(--uw-t-mid) var(--uw-ease);
+}
+
+.uw-recovery.is-busy .uw-recovery-badge {
+  border-color: var(--uw-status-info-border);
+  background: var(--uw-status-info-bg);
+  color: var(--uw-status-info-text);
+}
+
+.uw-recovery.is-busy .uw-recovery-badge-dot {
+  background: var(--uw-status-info-icon);
+  animation: uw-recovery-blink 1.3s ease-in-out infinite;
+}
+
+.uw-recovery-title {
+  margin: 0;
+  font-size: var(--uw-text-xl);
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  color: var(--uw-text-primary);
+}
+
+.uw-recovery-lead {
+  margin: 0;
+  font-size: var(--uw-text-md);
+  line-height: 1.7;
+  color: var(--uw-text-secondary);
+  text-wrap: pretty;
+}
+
+/* —— 结构化原因（错误码映射文案） —— */
+.uw-recovery-reason {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--uw-space-2);
+  max-width: 100%;
+  margin-top: var(--uw-space-4);
+  padding: var(--uw-space-2) var(--uw-space-3);
+  border: 1px solid var(--uw-status-warning-border);
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-status-warning-bg);
+  color: var(--uw-status-warning-text);
+  font-size: var(--uw-text-sm);
+  line-height: 1.55;
+  text-align: left;
+  animation: uw-recovery-rise 0.5s var(--uw-ease-out) 0.1s both;
+}
+
+.uw-recovery-reason-icon {
+  flex: none;
+  margin-top: 2px;
+  font-size: var(--uw-text-base);
+  color: var(--uw-status-warning-icon);
+}
+
+/* —— 动作区 —— */
+.uw-recovery-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--uw-space-3);
+  width: 100%;
+  margin-top: var(--uw-space-6);
+  animation: uw-recovery-rise 0.5s var(--uw-ease-out) 0.14s both;
+}
+
+.uw-recovery-actions .ant-btn-primary {
+  min-width: 184px;
+  min-block-size: 44px;
+  padding-inline: var(--uw-space-6);
+  border: none;
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-action-gradient-primary);
+  box-shadow: 0 8px 20px -8px var(--uw-action-ring), var(--uw-action-keylight);
+  font-size: var(--uw-text-base);
+  font-weight: 600;
+  transition: filter var(--uw-t-fast) var(--uw-ease);
+}
+
+.uw-recovery-actions .ant-btn-primary:not(:disabled):hover {
+  background: var(--uw-action-gradient-primary);
+  filter: brightness(1.07) saturate(1.05);
+}
+
+.uw-recovery-hint {
+  margin: 0;
+  max-width: 340px;
+  font-size: var(--uw-text-sm);
+  line-height: 1.65;
+  color: var(--uw-text-tertiary);
+}
+
+/* —— 诊断信息（原始 detail 仅在此折叠呈现） —— */
+.uw-recovery-diagnostics {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 100%;
+  margin-top: var(--uw-space-4);
+  animation: uw-recovery-rise 0.5s var(--uw-ease-out) 0.18s both;
+}
+
+.uw-recovery-diagnostics-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  padding: var(--uw-space-1) var(--uw-space-2);
+  border: none;
+  border-radius: var(--uw-radius-sm);
+  background: transparent;
+  color: var(--uw-text-tertiary);
+  font-family: inherit;
+  font-size: var(--uw-text-xs);
+  line-height: 1.5;
+  cursor: pointer;
+  transition: color var(--uw-t-fast) var(--uw-ease), background var(--uw-t-fast) var(--uw-ease);
+}
+
+.uw-recovery-diagnostics-toggle:hover {
+  color: var(--uw-text-secondary);
+  background: var(--uw-hover-bg);
+}
+
+.uw-recovery-diagnostics-text {
+  margin: var(--uw-space-2) 0 0;
+  max-width: 100%;
+  padding: var(--uw-space-2) var(--uw-space-3);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-code-bg);
+  color: var(--uw-code-fg);
+  font-family: var(--uw-font-mono);
+  font-size: var(--uw-text-xs);
+  line-height: 1.6;
+  text-align: left;
+  word-break: break-word;
+}
+
+/* —— 页脚品牌行（呼应启动层落款）—— */
+.uw-recovery-foot {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--uw-space-2);
+  padding: 0 var(--uw-space-6) var(--uw-space-6);
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  animation: uw-recovery-rise 0.5s var(--uw-ease-out) 0.22s both;
+}
+
+.uw-recovery-foot-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--uw-radius-pill);
+  background: var(--uw-brand-core);
+}
+
+@keyframes uw-recovery-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes uw-recovery-breathe {
+  0%, 100% {
+    opacity: 0.72;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes uw-recovery-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes uw-recovery-blink {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 560px) {
+  .uw-recovery-title {
+    font-size: var(--uw-text-lg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .uw-recovery-emblem,
+  .uw-recovery-copy,
+  .uw-recovery-reason,
+  .uw-recovery-actions,
+  .uw-recovery-diagnostics,
+  .uw-recovery-foot,
+  .uw-recovery-halo,
+  .uw-recovery-orbit,
+  .uw-recovery-badge-dot {
+    animation: none;
+  }
+}

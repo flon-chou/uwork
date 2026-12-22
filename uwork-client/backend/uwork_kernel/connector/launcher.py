@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import secrets
 import sys
@@ -28,6 +29,9 @@ import httpx
 
 from uwork_kernel.connector.directory import ConnectorSpec
 from uwork_kernel.platform.identity import sign_ticket
+from uwork_kernel.platform.safe_log import safe_error_name
+
+logger = logging.getLogger(__name__)
 
 LAUNCHER_NAME = "uwork-connector-launch"
 SPAWN_TOKEN_TTL_SECONDS = 120.0
@@ -191,7 +195,7 @@ def main(argv: list[str] | None = None) -> int:
         plan = fetch_spawn_env(kernel_url=args.kernel_url, ticket=args.ticket,
                                spawn_token=args.spawn_token)
     except (SpawnExchangeError, httpx.HTTPError, ValueError) as exc:
-        print(f"{LAUNCHER_NAME}: {exc}", file=sys.stderr)
+        logger.error("spawn-env.exchange_failed error=%s", safe_error_name(exc))
         return 2
     # 子进程继承启动器默认环境（MCP 白名单）并叠加凭证；凭证不出本进程树
     os.execvpe(plan.command, [plan.command, *plan.args], {**os.environ, **plan.env})

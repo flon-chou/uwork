@@ -64,7 +64,10 @@ def main() -> None:
             try:
                 lock = acquire_account_lock(account_id, args.port)
             except KernelAlreadyRunning as exc:
-                logger.error("%s", exc)
+                logger.error(
+                    "kernel.already_running pid=%s port=%s",
+                    exc.holder.get("pid"), exc.holder.get("port"),
+                )
                 raise SystemExit(str(exc)) from None
         # 延迟导入避免 cli↔app 环（app.py 顶层导入本模块的 load_platform_public_key）
         from uwork_kernel.assembly.app import build_app

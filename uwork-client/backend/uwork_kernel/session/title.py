@@ -20,6 +20,7 @@ from typing import Any
 import regex  # type: ignore[import-untyped]
 
 from uwork_kernel.platform.db import connect_db, tx_db
+from uwork_kernel.platform.safe_log import safe_error_name, safe_stack_frames
 from uwork_kernel.session.contract import ChatSendPayload
 
 UNNAMED_TITLE = "未命名会话"
@@ -158,8 +159,11 @@ class SessionRenameService:
         if self._on_renamed is not None:
             try:
                 await self._on_renamed(session_id, title)
-            except Exception:  # 推送失败不反向失败改名；下一轮扫描补发
-                logger.warning("标题变更推送失败 session=%s", session_id, exc_info=True)
+            except Exception as exc:  # 推送失败不反向失败改名；下一轮扫描补发
+                logger.warning(
+                    "标题变更推送失败 session=%s error=%s stack=%s",
+                    session_id, safe_error_name(exc), safe_stack_frames(exc),
+                )
         return {
             "session_id": session_id,
             "title": title,

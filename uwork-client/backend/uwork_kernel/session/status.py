@@ -14,6 +14,7 @@ import asyncio
 import logging
 from typing import Any
 
+from uwork_kernel.platform.safe_log import safe_error_name, safe_stack_frames
 from uwork_kernel.turn.contract import PARKED_STATUSES
 
 logger = logging.getLogger(__name__)
@@ -50,8 +51,11 @@ def effective_status(raw_status: str, *, has_unresolved_round: bool) -> str:
 async def _read_status(official: Any, agent_id: str, session_id: str) -> str | None:
     try:
         body = await official.status(agent_id, session_id)
-    except Exception:
-        logger.info("官方状态读取失败 session=%s", session_id, exc_info=True)
+    except Exception as exc:
+        logger.info(
+            "官方状态读取失败 session=%s error=%s stack=%s",
+            session_id, safe_error_name(exc), safe_stack_frames(exc),
+        )
         return None
     return str(body.get("status") or "")
 
@@ -94,8 +98,11 @@ async def repair_stale_parked(
         return latest
     try:
         await official.interrupt(agent_id, session_id)
-    except Exception:
-        logger.warning("官方停驻态收尾失败 session=%s", session_id, exc_info=True)
+    except Exception as exc:
+        logger.warning(
+            "官方停驻态收尾失败 session=%s error=%s stack=%s",
+            session_id, safe_error_name(exc), safe_stack_frames(exc),
+        )
         return "idle"
     for _ in range(attempts):
         latest = await _read_status(official, agent_id, session_id)

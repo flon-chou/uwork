@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from uwork_kernel.dispatch.reconcile import DispatchReconciler
+from uwork_kernel.platform.safe_log import safe_error_name, safe_stack_frames
 from uwork_kernel.session.live_status import SessionFacts, load_facts, status_fields
 from uwork_kernel.session.team import is_non_leader_session
 from uwork_kernel.session.title import (
@@ -129,8 +130,11 @@ class SessionStatusHub:
                 # 对账在锁外：状态投影只取本地事实，官方读不进状态通道锁
                 await self._reconcile_stale_dispatches()
                 await self.refresh()
-            except Exception:  # 单轮失败不终止长驻通道
-                logger.warning("会话状态扫描失败", exc_info=True)
+            except Exception as exc:  # 单轮失败不终止长驻通道
+                logger.warning(
+                    "会话状态扫描失败 error=%s stack=%s",
+                    safe_error_name(exc), safe_stack_frames(exc),
+                )
 
     async def _reconcile_stale_dispatches(self) -> None:
         """失活受理对账（§8.17.7）：受理悬空且官方已给终态证据时收敛派发。"""

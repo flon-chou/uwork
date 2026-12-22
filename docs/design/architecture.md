@@ -326,7 +326,7 @@ AntD ConfigProvider token 是唯一主题来源，必要时桥接 CSS 变量；�
 | GUARDRAIL-21 | 文档入库边界：design/ 只留无日期正典（带日期战役文档回写后删除），reports/ 只留长期基线类 research-* 调研报告（过程报告与测试证据不入库，任务期间 tmp/、结束即清理）（`scripts/guardrails/doc-boundary.py` 机械门，2026-12-04 起） |
 | GUARDRAIL-GW-01 | 网关访问日志与渠道故障审计零正文：集成测试用唯一标记提示词调用后扫描日志事件与审计行，命中即红 |
 | GUARDRAIL-SRV-01 | 服务端包边界（ArchUnit）：上下文切片无环；分层方向（controller 不被访问、service 只被上两层访问、dao 只被 service/manager 访问）；common/config 不依赖业务上下文；分层包内顶层类名后缀一致（`uwork-server` `ArchitectureRulesTest` 机械门，纳入 `make cloud-test`，2026-11-29 起） |
-| GUARDRAIL-LOG-01 | 运行日志体系可机械核对（软件设计 §12.11 判据 LOG-a～LOG-k）：`trace_id` 生成点唯一且与响应同源、云端 prod 结构化字段集冻结、异步上下文保持、三端零正文红验贯穿全链路（自 GUARDRAIL-GW-01 扩面） |
+| GUARDRAIL-LOG-01 | 运行日志体系可机械核对（软件设计 §12.11 判据 LOG-a～LOG-k）：`trace_id` 生成点唯一（三栈入口边界白名单）、业务表迁移无 `trace_id`、云端 prod 结构化字段集冻结（§12.6）、异步上下文保持、三端零正文高风险模式与安全边界（选择性 MDC、reply 头隔离、`kernel-exit` 不落原文、`formatScalar` 不 String 化 unknown）、控制台无日志上报（LOG-k）；`scripts/guardrails/log_policy.py` 机械门纳入 `make guardrails`（2026-12-22 起）；跨端唯一标记红验（LOG-a）另需授权 |
 
 ### 13.7 证据与完成判定
 

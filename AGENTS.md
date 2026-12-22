@@ -23,7 +23,7 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 
 | 命令 | 作用 |
 |---|---|
-| `make guardrails` | 护栏七项：禁用词（GUARDRAIL-06）、文档链接（GUARDRAIL-12）、文档入库边界（GUARDRAIL-21）、依赖方向（GUARDRAIL-14）、内核预算门（GUARDRAIL-16）、测试映射门（GUARDRAIL-22）、客户端零双轨门（`make client-retirement`） |
+| `make guardrails` | 护栏八项：禁用词（GUARDRAIL-06）、文档链接（GUARDRAIL-12）、文档入库边界（GUARDRAIL-21）、依赖方向（GUARDRAIL-14）、内核预算门（GUARDRAIL-16）、测试映射门（GUARDRAIL-22）、客户端零双轨门（`make client-retirement`）、日志安全静态门（GUARDRAIL-LOG-01，`scripts/guardrails/log_policy.py`） |
 | `make paths-check` | 运行时路径生成物与 software-design/data-root.md §1.3 目录树一致（GUARDRAIL-05） |
 | `make kernel-test` / `make kernel-lint` | 内核 pytest（默认不收集 `tests/e2e`、`tests/poc`）/ ruff + mypy |
 | `make e2e-python` | 跨端 Python E2E 全量（需 MySQL＋Maven＋JDK）；单门 `make e2e-l1`～`e2e-l10`、`make e2e-foundation`，PoC 用 `make poc-gateway` |
@@ -45,11 +45,12 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 
 ## 本地调试与日志
 
-跨端日志口径唯一登记＝[software-design/observability.md](docs/design/software-design/observability.md) §12（v2 按语言×架构×场景组织：四类留痕通道、场景与读取面、标识贯通、分栈落地、格式与级别、零正文红线、落盘与诊断包）；以下是当前实际落点，排障场景速查见 §12.2，与 §12 目标的缺口见 §12.12。
+跨端日志口径唯一登记＝[software-design/observability.md](docs/design/software-design/observability.md) §12（v2 按语言×架构×场景组织：四类留痕通道、场景与读取面、标识贯通、分栈落地、格式与级别、零正文红线、落盘与诊断包）；排障场景速查见 §12.2，验收状态与未关闭缺口见 §12.11/§12.12。
 
-- 内核：日志落 `<UWORK_DATA_ROOT 或 ~/.uwork-dev>/logs/kernel-<account_id 或 bootstrap>.log`（INFO、5MB×3 滚动、零正文）并双写 stderr；`account_id` 取 `--account` 或 `UWORK_ACTIVE_ACCOUNT`，缺省为引导运行时；`UWORK_DATA_ROOT` 覆盖数据根（开发与测试用，生产由主进程显式设 env）。
-- 客户端主进程：userData 固定 `<appData>/uwork-client`；**自身无持久日志**（`logsDir()` 常量已生成但零调用方），内核 stdout 被丢弃、stderr 只留内存尾部 4000 字符。
-- 云端：Spring Boot 默认日志（无 logging 段、无 logback 配置）走 stdout；网关每次调用另有一行 JSON 访问日志（logger `GATEWAY_ACCESS`）；`trace_id` 当前只在错误体与邮件域临时生成，**尚未与日志行同源**。
+- 内核：日志落 `<UWORK_DATA_ROOT 或 ~/.uwork-dev>/logs/kernel-<account_id 或 bootstrap>.log`（INFO、5MB×3 滚动、零正文）并双写 stderr；`account_id` 取 `--account` 或 `UWORK_ACTIVE_ACCOUNT`，缺省为引导运行时；`TraceIdMiddleware` 采信/生成 `X-UWork-Trace-Id` 并经 contextvar 注入日志，不读取 `reply_id`；`UWORK_LOG_LEVEL` 控制级别（非法值回落 INFO 并记固定 WARN，仅记长度）；未捕获异常钩子只记类名与安全栈帧，`faulthandler` 写 `crash/kernel-fatal-<key>.txt`；`UWORK_DATA_ROOT` 覆盖数据根（开发与测试用，生产由主进程显式设 env）。
+- 客户端主进程：userData 固定 `<appData>/uwork-client`；`logging.ts` 写 `logs/main.log`（5MB×3、端侧单行格式、只接受标量字段），`diagnostics.ts` 装配官方 `crashReporter`（`uploadToServer: false`，转储落 `crash/`）、启动清理与上次异常退出判定；内核异常退出写 `logs/kernel-exit-<key>.log`（覆盖单份：时间、退出码/信号、stderr 字节数与 SHA-256 摘要，不落 stderr 原文）；渲染层只经 preload `diagnostics.reportRendererError` 上报错误名/帧首/路由模板白名单；出站调用由 `trace.ts` 生成 `X-UWork-Trace-Id`。
+- 云端：Spring Boot 默认日志走 stdout；`logging.level.com.uwork` 绑 `UWORK_LOG_LEVEL`（默认 INFO；产品部署只注入 DEBUG/INFO/WARN/ERROR，Boot 枚举另接受 TRACE/FATAL/OFF 且绑定宽松大小写不敏感，边界见 §12.7）；dev 人读 pattern 含 `trace_id`/`job` 槽位，非 dev 走 Boot 内置 ECS JSON（字段集见 §12.6 冻结表）；`TraceIdFilter` 入口采信/生成 `X-UWork-Trace-Id` 写 MDC 并回写响应头，`GlobalExceptionHandler` 与邮件域读 `TraceContext.current()` 同源；`@Scheduled` 与启动恢复经 `TraceContext.inJob` 生成 `trace_id`＋`job`；网关每次调用另有一行 JSON 访问日志（logger `GATEWAY_ACCESS`）。
+- 待裁定与延期：清理容量数值（`logs/` 500MB、`crash/` 1GB/7 天、云端 Docker 10m×5 与 journal 500M/7day）仍为设计【示例】/待部署面确认，未升级为硬约束；LOG-a 全链路唯一标记红验在未获付费模型调用授权前保持待验收；US-CLI-63 诊断包导出与设置页 UI（LOG-h）明确延期。
 
 ## 文档治理规约
 

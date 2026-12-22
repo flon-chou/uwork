@@ -119,7 +119,7 @@ kernel-budget:
 kernel-test-map:
 	cd uwork-client/backend && uv run python ../../scripts/guardrails/kernel_test_map.py
 
-# 日志零正文与安全边界静态门（前置版，§12.9/§12.3.2）
+# 日志零正文、生成点边界、安全边界与控制台无产静态门（GUARDRAIL-LOG-01，§12.9/§12.11）
 log-policy:
 	python3 scripts/guardrails/log_policy.py
 

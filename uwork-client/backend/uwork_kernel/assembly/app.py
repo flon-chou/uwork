@@ -43,10 +43,8 @@ from uwork_kernel.connector.launcher import build_indirection
 from uwork_kernel.connector.runtime import ConnectorRuntime, LiveSeedList
 from uwork_kernel.connector.secrets import ConnectorSecretStore
 from uwork_kernel.expert.sub_agent_templates import sub_agent_templates
-from uwork_kernel.knowledge.base import KnowledgeBaseRegistry
+from uwork_kernel.knowledge.base import KbRuntime, build_kb_runtime
 from uwork_kernel.knowledge.memory import build_account_memory_wiring
-from uwork_kernel.knowledge.rag import SessionKbAttachments, build_rag_middleware_factory
-from uwork_kernel.knowledge.service import KbService, default_embedding_factory
 from uwork_kernel.model.catalog import ModelLevelCatalog, level_map_provider
 from uwork_kernel.model.custom import (
     ByokAnthropicGatewayCredential,
@@ -126,8 +124,7 @@ def build_app(
     storage = AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{engine_db}")
     message_bus = InMemoryMessageBus()
     diagnostics_sink = DiagnosticsQueue()
-    kb_registry: KnowledgeBaseRegistry | None = None
-    kb_service: KbService | None = None
+    kb_runtime: KbRuntime | None = None
     # 登录态经 UWORK_KERNEL_BEARER 注入（未注入＝离线透传）；轮登记/outbox 落 platform.db（§7.2）。
     billing = RoundBilling(server_url, auth_state=auth_state)
     app_state_extras: dict[str, Any] = {"billing": billing}
@@ -151,11 +148,12 @@ def build_app(
         attachment_assembly = build_attachment_assembly(
             account_id, platform_db, spaces_manager, workspace_id_of
         )
-        kb_registry = KnowledgeBaseRegistry(
-            account_dir / "knowledge_bases" / "index",
-            default_embedding_factory,
+        kb_runtime = build_kb_runtime(
+            account_id=account_id, account_dir=account_dir, storage=storage,
+            server_url=server_url, auth_state=auth_state, billing=billing,
+            pending=pending_store, coordinator=coordinator,
+            platform_db=platform_db, spaces_manager=spaces_manager,
         )
-        kb_service = KbService(account_dir, kb_registry)
         store = PreferenceStore(account_dir / "platform.db", account_id)
 
         def guard_meta(model_name: str) -> dict[str, object]:
@@ -179,30 +177,10 @@ def build_app(
         preference_factory = build_preference_middleware_factory(
             store, level_map_provider(level_catalog, custom_row_of))
         guard_factory = build_model_guard_middleware_factory(diagnostics_sink, guard_meta)
-        # T-c08：RAG 挂接（agentic 模式，与记忆中间件同点；界面接线随 /v1/kb 面）
-        kb_attachments = SessionKbAttachments()
-
-        assert kb_service is not None
-
-        def kb_meta_of(kb_id: str) -> dict[str, Any]:
-            view = next(
-                (k for k in kb_service.list_kbs() if k["kb_id"] == kb_id), None
-            )
-            if view is None:
-                return {"name": kb_id, "collection": f"kb_{kb_id}",
-                        "embedding_model": "", "dimensions": 1}
-            return {
-                "name": view["name"],
-                "collection": view["collection"],
-                "embedding_model": view["embedding_model"],
-                "dimensions": view["dimensions"],
-            }
-
-        rag_factory = build_rag_middleware_factory(kb_registry, kb_meta_of, kb_attachments)
+        rag_factory = kb_runtime.rag_factory
 
         assert policy_factory is not None
         prompt_factory = build_prompt_layering_factory()
-        app_state_extras["kb_attachments"] = kb_attachments
     agent_middlewares: Any = None
     skill_store: SkillStore | None = None
     assembly_input: AssemblyInput | None = None
@@ -280,6 +258,11 @@ def build_app(
         storage=storage,
         message_bus=message_bus,
         workspace_manager=workspace_manager,
+        knowledge_base_manager=kb_runtime.manager if kb_runtime else None,
+        knowledge_parsers=kb_runtime.parsers if kb_runtime else None,
+        knowledge_chunkers=kb_runtime.chunkers if kb_runtime else None,
+        blob_store=kb_runtime.blob_store if kb_runtime else None,
+        enable_index_worker=kb_runtime is not None,
         extra_credentials=[
             GatewayCredential,
             ByokGatewayCredential,
@@ -291,6 +274,8 @@ def build_app(
         custom_agent_cls=TracedAgent,
         custom_subagent_templates=sub_agent_templates(),
     )
+    if kb_runtime is not None:
+        kb_runtime.bind_app(app, secret=secret)
     if runtime_assembly is not None:
         runtime_assembly.bind_manager(app.state.workspace_manager)
     for key, value in app_state_extras.items():
@@ -381,8 +366,8 @@ def build_app(
     app.include_router(build_device_router())
     app.include_router(build_models_router(server_url, on_overlay_refreshed=level_catalog.remember))
     if account_id is not None:
-        assert kb_service is not None
-        app.include_router(build_kb_router(kb_service))
+        assert kb_runtime is not None
+        app.include_router(build_kb_router(kb_runtime.service))
         assert assembly_input is not None
         register_capability_routers(
             app, data_root=data_root, account_dir=account_dir,

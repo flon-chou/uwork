@@ -121,59 +121,75 @@ def test_h1_materialize_b64_sanitized_landing() -> None:
     assert staged[0].path.read_bytes() == content
 
 
-def test_h1_import_requires_disclosure_before_materialize(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+async def test_h1_import_requires_disclosure_before_materialize(
+    tmp_path: Path,
 ) -> None:
     """未确认告知＝b64 零物化（H-1：物化时点后移至确认之后）。"""
+    import httpx
+
+    from tests.support.knowledge_fake_cloud import FakeCloud
+    from tests.support.knowledge_stack import official_kb_stack
     from uwork_kernel.api.kb import build_kb_router
-    from uwork_kernel.knowledge.base import KnowledgeBaseRegistry
-    from uwork_kernel.knowledge.service import KB_DISCLOSURE_REQUIRED, KbService
+    from uwork_kernel.knowledge.service import KB_DISCLOSURE_REQUIRED
 
-    account_dir = tmp_path / "accounts" / ACCOUNT
-    service = KbService(account_dir,
-                        KnowledgeBaseRegistry(account_dir / "kb" / "index",
-                                              lambda m, d: None))
-    meta = service.create_kb("H-1 库", "text-embedding-3-small", 8)
-    client = TestClient(FastAPI())
-    client.app.include_router(build_kb_router(service))
-    before = _temp_staged()
-    denied = client.post(
-        f"/v1/kb/{meta.kb_id}/import",
-        json={"files": [{"filename": "/tmp/evil.md",
-                         "content_b64": base64.b64encode(b"x").decode()}],
-              "confirmed_disclosure": False},
-    )
-    assert denied.status_code == 400
-    assert denied.json()["detail"]["code"] == KB_DISCLOSURE_REQUIRED
-    assert _temp_staged() == before  # 未确认＝零物化
+    cloud = FakeCloud().start()
+    try:
+        async with official_kb_stack(tmp_path, cloud) as stack:
+            meta = await stack.service.create_kb("H-1 库")
+            app = FastAPI()
+            app.include_router(build_kb_router(stack.service))
+            before = _temp_staged()
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://kernel",
+                trust_env=False,
+            ) as client:
+                denied = await client.post(
+                    f"/v1/kb/{meta.kb_id}/import",
+                    json={"files": [{"filename": "/tmp/evil.md",
+                                     "content_b64": base64.b64encode(b"x").decode()}],
+                          "confirmed_disclosure": False},
+                )
+                assert denied.status_code == 400
+                assert denied.json()["detail"]["code"] == KB_DISCLOSURE_REQUIRED
+                assert _temp_staged() == before  # 未确认＝零物化
 
-    rejected = client.post(
-        f"/v1/kb/{meta.kb_id}/import",
-        json={"files": [{"filename": "/etc/evil.md",
-                         "content_b64": base64.b64encode(b"x").decode()}],
-              "confirmed_disclosure": True},
-    )
-    assert rejected.status_code == 422  # 非法文件名拒（确认之后仍拒）
-    assert not Path("/etc/evil.md").exists()
-    assert _temp_staged() == before
+                rejected = await client.post(
+                    f"/v1/kb/{meta.kb_id}/import",
+                    json={"files": [{"filename": "/etc/evil.md",
+                                     "content_b64": base64.b64encode(b"x").decode()}],
+                          "confirmed_disclosure": True},
+                )
+                assert rejected.status_code == 422  # 非法文件名拒（确认之后仍拒）
+                assert not Path("/etc/evil.md").exists()
+                assert _temp_staged() == before
+    finally:
+        cloud.stop()
 
 
-def test_h1_stage_rejects_evil_filename_into_raw(tmp_path: Path) -> None:
+async def test_h1_stage_rejects_evil_filename_into_raw(tmp_path: Path) -> None:
     """raw/ 落盘点共用净化：恶意 filename 在 stage 即拒，raw/ 零写入。"""
-    from uwork_kernel.knowledge.importer import ImportFile, ImportPipeline
+    from tests.support.knowledge_fake_cloud import FakeCloud
+    from tests.support.knowledge_stack import official_kb_stack
+    from uwork_kernel.knowledge.importer import ImportFile
 
-    kb_dir = tmp_path / "kb"
-    (kb_dir / "raw").mkdir(parents=True)
-    pipeline = ImportPipeline(
-        registry=None, kb_dir_of=lambda _kb: kb_dir,
-        read_docs=lambda _kb: {},
-        write_docs=lambda _d, _runs: None)
-    source = tmp_path / "src.md"
-    source.write_text("x", encoding="utf-8")
-    before = set((kb_dir / "raw").iterdir())
-    with pytest.raises(ValueError, match="非法导入文件名"):
-        pipeline.stage("kb", [ImportFile(path=source, filename="../escape.md")])
-    assert set((kb_dir / "raw").iterdir()) == before  # raw/ 零落盘
+    cloud = FakeCloud().start()
+    try:
+        async with official_kb_stack(tmp_path, cloud) as stack:
+            meta = await stack.service.create_kb("H-1 库")
+            source = tmp_path / "src.md"
+            source.write_text("x", encoding="utf-8")
+            raw_dir = stack.account_dir / "knowledge_bases" / meta.kb_id / "raw"
+            before = set(raw_dir.iterdir())
+            with pytest.raises(ValueError, match="非法导入文件名"):
+                await stack.service.import_docs(
+                    meta.kb_id,
+                    [ImportFile(path=source, filename="../escape.md")],
+                    confirmed_disclosure=True,
+                )
+            assert set(raw_dir.iterdir()) == before  # raw/ 零落盘
+    finally:
+        cloud.stop()
 
 
 # —— H-2：marketplace 强制验签 fail-closed ——

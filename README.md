@@ -113,3 +113,7 @@ cd uwork-console && pnpm dev
 | [docs/plans/](docs/plans/) | 实施计划总纲与阶段/战役计划 |
 | [docs/reports/](docs/reports/) | 长期基线类调研报告 |
 | [uwork-architecture.html](docs/design/uwork-architecture.html) / [uwork-panorama.html](docs/design/uwork-panorama.html) | 架构与产品能力的派生 HTML 视图，不作独立边界定义 |
+
+## 许可证
+
+本项目基于 [Apache License 2.0](LICENSE) 开源。

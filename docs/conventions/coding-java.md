@@ -20,9 +20,9 @@
 
 - `trace_id`（`tr`＋10 位 `[a-z2-7]`）只在最高优先级 Servlet Filter 入口采信/生成并写 MDC，`finally` 清理；响应头与 RFC 9457 错误体 `trace_id` 同源，**异常处理器读 MDC，禁在异常处理或日志语句里自造**（§12.3.2/§12.6）。
 - 用 Spring Boot 4.1 内置结构化日志：prod `logging.structured.format.console=ecs`、dev 默认人读 pattern 加 `%X{trace_id:-}`；不手写 logback 编码器、不引日志第三方依赖、不建 `logback-spring.xml`；应用侧不自开文件不自滚动，stdout 唯一交付面（§12.6）。
-- 异步与流式：`ThreadPoolTaskExecutor` 配 `TaskDecorator` 复制 MDC；`@Scheduled` 入口生成 `trace_id` 并记 `job=`；访问日志字段仍以调用对象为入参真源、不以 MDC 为真源（§12.3.3/§12.3.4）。
-- 记录规范：SLF4J `{}` 占位符、异常对象末参；禁拼接、禁把 DTO/请求体 `toString` 进日志；调用级留痕走专有 logger（`GATEWAY_ACCESS` 一行 JSON，字段真源 §6.9）；聚合量走 actuator＋micrometer。
-- JDBC/连接池/ORM 的 SQL 语句级日志任何档位都不开；级别开关 `logging.level.com.uwork` 绑 `UWORK_LOG_LEVEL`，缺省 INFO（§12.7）。
+- 异步与流式：`MdcPropagationConfig` 注册选择性 `Slf4jThreadLocalAccessor("trace_id", "job")`＋`ContextPropagatingTaskDecorator` 复制 MDC（只复制两个键）；`@Scheduled` 与启动恢复经 `TraceContext.inJob` 入口生成 `trace_id` 并记 `job=`；访问日志字段仍以调用对象为入参真源、不以 MDC 为真源（§12.3.3/§12.3.4）。
+- 记录规范：SLF4J `{}` 占位符；异常经 `SafeLog.errorName`/`SafeLog.stackFrames` 只记类名与安全栈帧，禁传 Throwable、禁记 `getMessage()`（Boot ECS 会输出 `error.message`）；禁拼接、禁把 DTO/请求体 `toString` 进日志；调用级留痕走专有 logger（`GATEWAY_ACCESS` 一行 JSON，字段真源 §6.9）；聚合量走 actuator＋micrometer。
+- JDBC/连接池/ORM 的 SQL 语句级日志任何档位都不开（`application.yml` 固定 `org.springframework.jdbc.core`/`org.springframework.jdbc.datasource`/`com.zaxxer.hikari` 为 WARN）；级别开关 `logging.level.com.uwork` 绑 `UWORK_LOG_LEVEL`，缺省 INFO——Boot 官方 `LogLevel` 接收 `TRACE/FATAL/OFF` 且绑定宽松大小写不敏感，产品部署只注入 `DEBUG/INFO/WARN/ERROR`，严格四级校验待裁定（§12.7）。
 
 ## 数据库
 

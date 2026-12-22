@@ -43,6 +43,32 @@
 2. **清理数值**：`logs/` 500MB、`crash/` 1GB/7 天、Docker `10m×5`、journal `500M/7day` 当前仍是设计示例或部署面待登记值；确认前不改 data-root 的【示例】标记。
 3. **LOG-a 真实链路**：若需要真实模型调用，必须先取得测试账号、费用边界与用户授权；未授权只保留待验收状态。
 
+## 验收收口记录（2026-12-22）
+
+### 三条待裁定的当前状态
+
+1. **云端级别枚举：未裁定**。server 已按推荐方案将 `logging.level.com.uwork` 直接绑定 Boot 官方 `LogLevel`（全集 `TRACE/DEBUG/INFO/WARN/ERROR/FATAL/OFF`）；Boot 4.1.2 经 `Binder`＋`ApplicationConversionService`（`LenientStringToEnumConverterFactory`）绑定，大小写不敏感且忽略非字母数字分隔符（计划原“大小写敏感”表述经 Boot 4.1.2 源码与实测更正）；产品部署只注入 `DEBUG/INFO/WARN/ERROR`，`TRACE/FATAL/OFF` 不属于产品契约；是否严格执行四级待裁定，正典 §12.7 已如实记录，未写“自动限制四级”。
+2. **清理数值：未裁定/待部署面确认**。`logs/` 500MB、`crash/` 1GB/7 天、Docker `10m×5`、journal `500M/7day` 保持设计【示例】；代码只保留可注入默认值，data-root §1.4 未改为硬约束。
+3. **LOG-a 真实链路：未授权**。未取得测试账号、费用边界与付费模型调用授权，未执行真实模型调用；LOG-a 保持待授权/待验收，不得标通过。
+
+### 验收状态矩阵
+
+| 判据 | 状态 | 证据/说明 |
+|---|---|---|
+| LOG-a | 待授权/待验收 | 未获付费调用授权，未执行全链路唯一标记红验；各栈局部零正文单测见验收计划 |
+| LOG-b | 已覆盖（分项） | `TraceContextIT`、内核 `tests/platform/test_observability.py`、`TraceAsyncIT`/`TraceScheduledIT`、`MailConfigIT`；迁移链无 `trace_id`（`log_policy.py` 扫描）；云端失败请求日志行等值未单测直断 |
+| LOG-c | 已覆盖（静态门） | `scripts/guardrails/log_policy.py` 三栈生成点边界扫描（`make guardrails`） |
+| LOG-d | 部分覆盖 | `CloudStructuredLoggingIT` 核心键＋`LoggingConfigurationTest`；键集合逐键等值与 dev 不产 JSON 无独立断言 |
+| LOG-e | 部分覆盖 | `TraceAsyncIT`/`TraceScheduledIT`；内核 asyncio 子任务继承无显式用例 |
+| LOG-f | 部分覆盖 | 客户端 `logging.test.ts`/`log-cleanup.test.ts`；内核 5MB×3 仅配置常量无超限用例 |
+| LOG-g | 部分覆盖 | `kernel-exit.test.ts`/`log-cleanup.test.ts` 安全元数据（不落 stderr 原文）；无真实 `kill -9` 端到端 |
+| LOG-h | 明确延期 | US-CLI-63 诊断包导出/设置页 UI/异常退出界面提示未实现 |
+| LOG-i | 已覆盖（单测） | `diagnostics.test.ts`、`AppErrorBoundary.test.tsx` |
+| LOG-j | 部分覆盖 | 内核/客户端/云端默认 INFO 与 DEBUG 开关；云端 SQL 压级仅配置断言、云端 DEBUG 零正文无运行断言 |
+| LOG-k | 已覆盖（静态门） | `log_policy.py` 扫描 `uwork-console/src` 禁止上报标识与端点 |
+
+详细逐条证据与执行记录见 [验收子计划](observability-logging-acceptance-2026-12.md) 与 [observability.md §12.11/§12.12](../design/software-design/observability.md)。
+
 ## 验收缺口登记
 
 - **LOG-a 全链路零正文红验**：需要跨端真实链路；涉及模型调用时必须另行取得付费调用授权，未授权前只能登记为待验收，不得声称通过。

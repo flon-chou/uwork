@@ -34,38 +34,36 @@
 - Consumes: 四份子计划的实际交付与测试结果。
 - Produces: §12.11 每条判据的状态、证据命令、延期原因；§12.12 每项缺口的状态。
 
-- [ ] **Step 1: 建立状态矩阵**
+- [x] **Step 1: 建立状态矩阵**
 
-逐条登记：
+逐条登记（2026-12-22 最终状态；详细逐条证据见 §12.11 与 A4 执行记录）：
 
 | 判据 | 状态 | 证据 |
 |---|---|---|
-| LOG-a | 待授权/待验收 | 全链路唯一标记扫描；真实模型调用需授权 |
-| LOG-b | 待云端/内核用例 | `TraceContextIT`、内核 middleware 测试 |
-| LOG-c | 待护栏 | `log_policy.py` 生成点扫描 |
-| LOG-d | 待云端用例 | `LoggingConfigurationTest`、`CloudStructuredLoggingIT` |
-| LOG-e | 待云端用例 | `TraceAsyncIT`、`TraceScheduledIT` |
-| LOG-f | 待客户端/内核用例 | `log-cleanup.test.ts`、kernel rotation 测试 |
-| LOG-g | 待客户端用例 | `kernel-exit.test.ts` |
-| LOG-h | 明确延期 | US-CLI-63 诊断包未实现 |
-| LOG-i | 待客户端用例 | renderer whitelist 测试 |
-| LOG-j | 待云端用例 | 默认 INFO/DEBUG 开关测试 |
-| LOG-k | 待护栏 | 控制台静态扫描 |
+| LOG-a | 待授权/待验收 | 未获付费模型调用授权，未执行全链路唯一标记扫描；各栈局部零正文单测见下表行 |
+| LOG-b | 已覆盖（分项） | `TraceContextIT`（头＝体、非法重生成、404/500）、内核 `tests/platform/test_observability.py`（中间件与日志行）、`TraceAsyncIT`/`TraceScheduledIT`、`MailConfigIT`；迁移链无 `trace_id`（`log_policy.py` 扫描）；云端失败请求日志行等值未单测直断 |
+| LOG-c | 已覆盖（静态门） | `scripts/guardrails/log_policy.py` 三栈生成点白名单扫描，纳入 `make guardrails` |
+| LOG-d | 部分覆盖 | `CloudStructuredLoggingIT` 核心键、`LoggingConfigurationTest` 配置断言；键集合逐键等值与 dev 不产 JSON 无独立断言 |
+| LOG-e | 部分覆盖 | `TraceAsyncIT`、`TraceScheduledIT`；内核 asyncio 子任务继承无显式用例 |
+| LOG-f | 部分覆盖 | `logging.test.ts`、`log-cleanup.test.ts`；内核 5MB×3 仅配置常量无超限用例 |
+| LOG-g | 部分覆盖 | `kernel-exit.test.ts`、`log-cleanup.test.ts` 安全元数据（不落 stderr 原文）；无真实 `kill -9` 端到端 |
+| LOG-h | 明确延期 | US-CLI-63 诊断包导出/设置页 UI/异常退出界面提示未实现 |
+| LOG-i | 已覆盖（单测） | `diagnostics.test.ts`、`AppErrorBoundary.test.tsx` |
+| LOG-j | 部分覆盖 | 内核/客户端/云端默认 INFO 与 DEBUG 开关用例；云端 SQL 压级仅配置断言、云端 DEBUG 零正文无运行断言 |
+| LOG-k | 已覆盖（静态门） | `log_policy.py` 扫描 `uwork-console/src` 禁止上报标识与日志上报端点 |
 
-- [ ] **Step 2: 登记三个实施前裁定**
+- [x] **Step 2: 登记三个实施前裁定**
 
-在总纲与本计划写明：
+在总纲与本计划写明（2026-12-22 现状，均未替用户拍板）：
 
-1. 云端 `UWORK_LOG_LEVEL` 是否接受 Boot 的 `TRACE/FATAL/OFF`；
-2. 清理数值是否确认；
-3. LOG-a 是否允许真实模型调用、预算与测试账号。
+1. 云端 `UWORK_LOG_LEVEL` 是否接受 Boot 的 `TRACE/FATAL/OFF`：**未裁定**；实现按推荐绑定 Boot 官方 `LogLevel` 全集，产品部署只注入 `DEBUG/INFO/WARN/ERROR`。Boot 4.1.2 经 `Binder`＋`ApplicationConversionService`（`LenientStringToEnumConverterFactory`）绑定，枚举转换**大小写不敏感并忽略非字母数字分隔符**（经源码与实测核实，原计划“大小写敏感”表述已更正）；正典 §12.7 如实记录，未写“自动限制四级”；严格四级需另立启动校验任务。
+2. 清理数值（`logs/` 500MB、`crash/` 1GB/7 天、Docker `10m×5`、journal `500M/7day`）：**未裁定/待部署面确认**；保持设计【示例】，代码仅保留可注入默认值，data-root §1.4 未改为硬约束。
+3. LOG-a 是否允许真实模型调用、预算与测试账号：**未授权**；未执行真实模型调用，LOG-a 保持待授权/待验收，不得标通过。
 
-未裁定项保持“待裁定”，不得进入实现或文档硬约束。
-
-- [ ] **Step 3: 验证**
+- [x] **Step 3: 验证**
 
 Run: `python3 scripts/guardrails/doc-links.py && python3 scripts/guardrails/terms.py`
-Expected: EXIT=0。
+Expected: EXIT=0。结果：EXIT=0。
 
 ---
 
@@ -81,7 +79,7 @@ Expected: EXIT=0。
 - Consumes: 基础子计划的前置扫描规则。
 - Produces: 生成点唯一、零正文高风险模式、选择性 MDC、路径/头校验、清理规则与控制台无产的机械门。
 
-- [ ] **Step 1: 扩展脚本**
+- [x] **Step 1: 扩展脚本**
 
 至少增加：
 
@@ -92,16 +90,16 @@ Expected: EXIT=0。
 - 三栈 `trace_id`/account key 正则一致；
 - `uwork-console/src` 不得出现 `reportRendererError`、`diagnostics:renderer-error`、日志上报端点或 `window.uwork.diagnostics`（LOG-k）。
 
-- [ ] **Step 2: 接入 Makefile/AGENTS/architecture**
+- [x] **Step 2: 接入 Makefile/AGENTS/architecture**
 
 `make guardrails` 必须包含 `log-policy`；AGENTS.md 的护栏速查与 architecture 的 GUARDRAIL-LOG-01 行同步脚本路径和判据范围。
 
-- [ ] **Step 3: 验证**
+- [x] **Step 3: 验证**
 
 Run: `python3 scripts/guardrails/log_policy.py`
-Expected: PASS。
+Expected: PASS。结果：PASS（含合成违规样本红验，新规则均命中）。
 Run: `make guardrails`
-Expected: EXIT=0。
+Expected: EXIT=0。结果：EXIT=0。
 
 ---
 
@@ -117,29 +115,29 @@ Expected: EXIT=0。
 - Consumes: A1 状态矩阵、A2 护栏、四份子计划测试证据。
 - Produces: 无日期正典的唯一口径；不写实施过程叙事。
 
-- [ ] **Step 1: 回写 observability §12.6/§12.7**
+- [x] **Step 1: 回写 observability §12.6/§12.7**
 
 - §12.6 登记 Boot 4.1 ECS 实际冻结字段与选择性 MDC（`trace_id`/`job`）；
 - §12.7 明确云端级别边界裁定结果；若未裁定，保留待裁定说明，不写错误承诺；
 - 记录 `kernel-exit` 不落原始 stderr 的安全元数据口径。
 
-- [ ] **Step 2: 回写 §12.10/§12.11/§12.12**
+- [x] **Step 2: 回写 §12.10/§12.11/§12.12**
 
 - §12.10 只写已确认清理数值；未确认数值继续标【示例】或“部署面待登记”；
 - §12.11 逐条回指自动化用例或明确“待授权/延期”；
-- §12.12 只勾销有证据的缺口；LOG-a/LOG-h/LOG-k 未完成时保持未关闭。
+- §12.12 只勾销有证据的缺口；LOG-a/LOG-h/LOG-k 未完成时保持未关闭（LOG-k 已由 A2 静态门补齐并经 `make guardrails` 验证）。
 
-- [ ] **Step 3: 回写 data-root 与分栈细则**
+- [x] **Step 3: 回写 data-root 与分栈细则**
 
-- `data-root.md` 不把示例值改成硬约束，除非 A1 已记录确认；
+- `data-root.md` 不把示例值改成硬约束，除非 A1 已记录确认（A1 未确认，保持原样）；
 - 三份 conventions 只同步已落地且不重复正典的执行细则。
 
-- [ ] **Step 4: 验证**
+- [x] **Step 4: 验证**
 
 Run: `make guardrails paths-check`
-Expected: EXIT=0。
+Expected: EXIT=0。结果：EXIT=0。
 Run: `python3 scripts/guardrails/doc-links.py`
-Expected: EXIT=0。
+Expected: EXIT=0。结果：EXIT=0。
 
 ---
 
@@ -152,7 +150,7 @@ Expected: EXIT=0。
 - Consumes: 四份子计划与 A2/A3。
 - Produces: 真实验证记录与最终状态矩阵。
 
-- [ ] **Step 1: 分栈验证**
+- [x] **Step 1: 分栈验证**
 
 Run: `make kernel-test kernel-lint client-check cloud-test`
 Expected: EXIT=0。
@@ -166,24 +164,36 @@ Expected: PASS。
 Run: `cd uwork-client/frontend && pnpm typecheck && pnpm test`
 Expected: EXIT=0。
 
-- [ ] **Step 2: LOG-a 处理**
+- [x] **Step 2: LOG-a 处理**
 
 - 未获授权：不执行真实模型调用，状态保持“待授权/待验收”；
 - 获授权：使用唯一标记贯穿全链路，扫描 kernel/main/kernel-exit/诊断包/云端 stdout；任何命中即红；
 - 记录授权范围、测试账号、费用边界与扫描结果，不把授权外调用写成通过。
 
-- [ ] **Step 3: 最终状态**
+- [x] **Step 3: 最终状态**
 
 逐条更新 A1 矩阵；任何未执行命令、未授权调用、未实现 LOG-h/LOG-k 不得写“通过”。任务结束清理 `tmp/` 证据。
+
+### 验证执行记录（2026-12-22）
+
+- `make guardrails paths-check`：EXIT=0（terms、doc-links、doc-boundary、dep-direction、kernel-budget、kernel-test-map、client-retirement、log-policy 与 paths-check 全通过）。
+- `python3 scripts/guardrails/doc-links.py && python3 scripts/guardrails/terms.py`：EXIT=0。
+- `make kernel-test kernel-lint`：EXIT=0（pytest：1123 passed，15 warnings；ruff：All checks passed；mypy：170 source files，no issues）。
+- `make client-check`：EXIT=0（tsc 通过；vitest：168 files / 1490 tests passed）。
+- `make cloud-test`：EXIT=0（surefire XML 0 failures / 0 errors）。
+- 云端 scoped IT（上列 `mvn -q -am ...` 命令）：EXIT=0；surefire XML 逐类：`RoutingErrorIT` 7、`TraceContextIT` 3、`TraceAsyncIT` 1、`TraceScheduledIT` 1、`CloudStructuredLoggingIT` 1、`CloudLogLevelDefaultIT` 1、`MailConfigIT` 28、`DualProductLineIT` 3，合计 45 tests，0 failures / 0 errors / 0 skipped。
+- LOG-a：未获授权，未调用真实模型，保持待授权/待验收；未执行全链路唯一标记扫描。
+- 环境实测：MySQL 8.4（127.0.0.1:3306，`uwork_cloud_it`）可用；JDK 26.0.2.1 运行 Spring Boot 4.1.2（`java.version=25` 编译目标通过）；uv 0.12.15；pnpm 12.4.2。
+- 执行偏差说明：计划原称 Boot 枚举转换“大小写敏感”，经 Boot 4.1.2 源码（`LenientStringToEnumConverterFactory`）与实测（`debug`→`DEBUG`、`off`→`OFF`）更正为宽松大小写不敏感，已回写总纲、本计划与正典 §12.7；`data-root.md` 按待裁定口径未改动。
 
 ---
 
 ## 自检清单
 
-- [ ] 每条 LOG 判据都有真实证据或明确延期/待授权状态。
-- [ ] LOG-a 未在未授权情况下调用真实模型。
-- [ ] LOG-h 未因基础日志实现而误标通过。
-- [ ] LOG-k 有控制台静态扫描。
-- [ ] 清理数值未从【示例】静默升级为硬约束。
-- [ ] 正典只回写已验证事实，未新增带日期战役稿。
-- [ ] 所有验证命令真实执行并保留结果摘要。
+- [x] 每条 LOG 判据都有真实证据或明确延期/待授权状态。
+- [x] LOG-a 未在未授权情况下调用真实模型。
+- [x] LOG-h 未因基础日志实现而误标通过。
+- [x] LOG-k 有控制台静态扫描。
+- [x] 清理数值未从【示例】静默升级为硬约束。
+- [x] 正典只回写已验证事实，未新增带日期战役稿。
+- [x] 所有验证命令真实执行并保留结果摘要。

@@ -1,4 +1,4 @@
-.PHONY: bootstrap guardrails client-retirement client-ui-audit console-ui-audit terms doc-links doc-boundary dep-direction kernel-budget kernel-test-map kernel-test kernel-lint client-check console-check cloud-test cloud-migrate cloud-db-reset cloud-commercial-reset check paths-check e2e-l1 e2e-l2 e2e-l4 e2e-l5 e2e-l6 e2e-l7 e2e-l3 e2e-l8 e2e-l9 e2e-l10 e2e-foundation e2e-python foundation-check full-it poc-gateway
+.PHONY: bootstrap guardrails client-retirement client-ui-audit console-ui-audit terms doc-links doc-boundary dep-direction kernel-budget kernel-test-map log-policy kernel-test kernel-lint client-check console-check cloud-test cloud-migrate cloud-db-reset cloud-commercial-reset check paths-check e2e-l1 e2e-l2 e2e-l4 e2e-l5 e2e-l6 e2e-l7 e2e-l3 e2e-l8 e2e-l9 e2e-l10 e2e-foundation e2e-python foundation-check full-it poc-gateway
 
 bootstrap:
 	git config core.hooksPath scripts/hooks
@@ -98,7 +98,7 @@ client-ui-audit:
 console-ui-audit:
 	node scripts/console-dom-audit.js
 
-guardrails: terms doc-links doc-boundary dep-direction kernel-budget kernel-test-map client-retirement
+guardrails: terms doc-links doc-boundary dep-direction kernel-budget kernel-test-map client-retirement log-policy
 
 terms:
 	python3 scripts/guardrails/terms.py
@@ -118,6 +118,10 @@ kernel-budget:
 # 源文件含 3.12 语法，系统 python3 无法解析：须在内核环境运行
 kernel-test-map:
 	cd uwork-client/backend && uv run python ../../scripts/guardrails/kernel_test_map.py
+
+# 日志零正文与安全边界静态门（前置版，§12.9/§12.3.2）
+log-policy:
+	python3 scripts/guardrails/log_policy.py
 
 kernel-test:
 	cd uwork-client/backend && uv run pytest -q

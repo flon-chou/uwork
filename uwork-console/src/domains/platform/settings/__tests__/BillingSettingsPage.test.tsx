@@ -26,19 +26,64 @@ function callsWithMethod(fetchMock: ReturnType<typeof vi.fn>, method: string) {
   );
 }
 
-function installApi(initial: unknown, updateResult: unknown) {
+interface TestUsageProfile {
+  input_weight: number | string;
+  output_weight: number | string;
+  cache_read_weight: number | string;
+  cache_write_weight: number | string;
+  version: number;
+  updated_by: string | null;
+  updated_at: string | null;
+}
+
+const USAGE_PROFILE_SEED: TestUsageProfile = {
+  input_weight: '0.600000',
+  output_weight: '0.400000',
+  cache_read_weight: '0.000000',
+  cache_write_weight: '0.000000',
+  version: 1,
+  updated_by: 'system-seed',
+  updated_at: '2026-12-22T00:00:00Z',
+};
+
+function installApi(
+  initial: unknown,
+  updateResult: unknown,
+  profileSeed: TestUsageProfile = USAGE_PROFILE_SEED,
+) {
   let current = initial;
+  let profile = profileSeed;
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (String(input) !== '/api/v1/admin/exchange-ratio') {
-      return jsonResponse(404, {detail: `unexpected ${String(input)}`});
+    const url = String(input);
+    if (url === '/api/v1/admin/exchange-ratio') {
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body)) as {ratio: number};
+        const info = current as {version: number};
+        current = {...info, ratio: body.ratio, version: info.version + 1};
+        return jsonResponse(200, updateResult);
+      }
+      return jsonResponse(200, current);
     }
-    if (init?.method === 'PUT') {
-      const body = JSON.parse(String(init.body)) as {ratio: number};
-      const info = current as {version: number};
-      current = {...info, ratio: body.ratio, version: info.version + 1};
-      return jsonResponse(200, updateResult);
+    if (url === '/api/v1/admin/usage-profile') {
+      if (init?.method === 'PUT') {
+        const {expected_version: _expectedVersion, ...weights} = JSON.parse(String(init.body)) as {
+          input_weight: number;
+          output_weight: number;
+          cache_read_weight: number;
+          cache_write_weight: number;
+          expected_version: number;
+        };
+        profile = {
+          ...weights,
+          version: profile.version + 1,
+          updated_by: 'op-1',
+          updated_at: '2026-12-22T02:00:00Z',
+        };
+        return jsonResponse(200, profile);
+      }
+      return jsonResponse(200, profile);
     }
-    return jsonResponse(200, current);
+    return jsonResponse(404, {detail: `unexpected ${url}`});
   });
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
@@ -156,5 +201,122 @@ describe('BillingSettingsPage', () => {
     expect(await screen.findByText('最多 8 位小数（DECIMAL(18,8)）')).toBeInTheDocument();
 
     expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(0);
+  });
+
+  it('平台用量画像初始渲染 0.6/0.4/0/0，展示权重和、版本与说明', async () => {
+    installApi(CURRENT, UPDATE_RESULT);
+    renderPage();
+
+    expect(await screen.findByRole('heading', {name: '平台用量画像', level: 3})).toBeInTheDocument();
+    expect(
+      screen.getByText(/仅用于计算客户端的相对消耗参考（比较用），不影响模型平台价、套餐积分与历史扣费/),
+    ).toBeInTheDocument();
+    const inputWeight = await screen.findByLabelText('输入');
+    await waitFor(() => expect(inputWeight).toHaveValue('0.60'));
+    expect(screen.getByLabelText('输出')).toHaveValue('0.40');
+    expect(screen.getByLabelText('缓存读')).toHaveValue('0.00');
+    expect(screen.getByLabelText('缓存写')).toHaveValue('0.00');
+    expect(screen.getByText('权重和：1')).toBeInTheDocument();
+    expect(screen.getByText('当前版本 v1 · 最近变更人 system-seed')).toBeInTheDocument();
+  });
+
+  it('画像数值为数字响应时同样回显', async () => {
+    installApi(CURRENT, UPDATE_RESULT, {
+      input_weight: 0.6,
+      output_weight: 0.4,
+      cache_read_weight: 0,
+      cache_write_weight: 0,
+      version: 2,
+      updated_by: 'op-2',
+      updated_at: '2026-12-22T03:00:00Z',
+    });
+    renderPage();
+
+    const inputWeight = await screen.findByLabelText('输入');
+    await waitFor(() => expect(inputWeight).toHaveValue('0.60'));
+    expect(screen.getByLabelText('输出')).toHaveValue('0.40');
+    expect(screen.getByText('权重和：1')).toBeInTheDocument();
+    expect(screen.getByText('当前版本 v2 · 最近变更人 op-2')).toBeInTheDocument();
+  });
+
+  it('四组权重之和不为 1 时禁用保存画像并提示', async () => {
+    const fetchMock = installApi(CURRENT, UPDATE_RESULT);
+    renderPage();
+    const outputWeight = await screen.findByLabelText('输出');
+    await waitFor(() => expect(outputWeight).toHaveValue('0.40'));
+
+    await userEvent.clear(outputWeight);
+    await userEvent.type(outputWeight, '0.5');
+
+    expect(await screen.findByText('四组权重之和须为 1')).toBeInTheDocument();
+    expect(screen.getByText('权重和：1.1')).toBeInTheDocument();
+    const saveButton = screen.getByRole('button', {name: '保存画像'});
+    expect(saveButton).toBeDisabled();
+    await userEvent.click(saveButton);
+    expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(0);
+  });
+
+  it('合法保存画像调用独立端点携带期望版本，保存后重新拉取回显新版本', async () => {
+    const fetchMock = installApi(CURRENT, UPDATE_RESULT);
+    renderPage();
+    const inputWeight = await screen.findByLabelText('输入');
+    const outputWeight = screen.getByLabelText('输出');
+    await waitFor(() => expect(inputWeight).toHaveValue('0.60'));
+    await waitFor(() => expect(outputWeight).toHaveValue('0.40'));
+
+    await userEvent.clear(inputWeight);
+    await userEvent.type(inputWeight, '0.5');
+    await userEvent.clear(outputWeight);
+    await userEvent.type(outputWeight, '0.5');
+    await waitFor(() => expect(screen.getByText('权重和：1')).toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText('请完整填写四组权重')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('四组权重之和须为 1')).toBeNull());
+
+    const saveButton = screen.getByRole('button', {name: '保存画像'});
+    expect(saveButton).toBeEnabled();
+    await userEvent.click(saveButton);
+
+    const profilePuts = callsWithMethod(fetchMock, 'PUT').filter(
+      ([url]) => String(url) === '/api/v1/admin/usage-profile',
+    );
+    await waitFor(() => expect(profilePuts).toHaveLength(1));
+    expect(JSON.parse(String(profilePuts[0][1].body))).toEqual({
+      input_weight: 0.5,
+      output_weight: 0.5,
+      cache_read_weight: 0,
+      cache_write_weight: 0,
+      expected_version: 1,
+    });
+
+    expect(await screen.findByText('平台用量画像已更新')).toBeInTheDocument();
+    expect(await screen.findByText('当前版本 v2 · 最近变更人 op-1')).toBeInTheDocument();
+    const profileGets = (fetchMock.mock.calls as Array<[string, RequestInit]>).filter(
+      ([url, init]) => String(url) === '/api/v1/admin/usage-profile' && (init?.method ?? 'GET') === 'GET',
+    );
+    expect(profileGets.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('保存画像不请求兑换比例或平台价，也不弹重估确认框', async () => {
+    const fetchMock = installApi(CURRENT, UPDATE_RESULT);
+    renderPage();
+    const inputWeight = await screen.findByLabelText('输入');
+    const outputWeight = screen.getByLabelText('输出');
+    await waitFor(() => expect(inputWeight).toHaveValue('0.60'));
+    await waitFor(() => expect(outputWeight).toHaveValue('0.40'));
+
+    await userEvent.clear(inputWeight);
+    await userEvent.type(inputWeight, '0.5');
+    await userEvent.clear(outputWeight);
+    await userEvent.type(outputWeight, '0.5');
+    await waitFor(() => expect(screen.queryByText('请完整填写四组权重')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('四组权重之和须为 1')).toBeNull());
+    await userEvent.click(screen.getByRole('button', {name: '保存画像'}));
+
+    expect(await screen.findByText('平台用量画像已更新')).toBeInTheDocument();
+    const puts = callsWithMethod(fetchMock, 'PUT');
+    expect(puts.map(([url]) => String(url))).toEqual(['/api/v1/admin/usage-profile']);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/api/v1/admin/model-prices'))).toBe(false);
+    expect(screen.queryByText('二次确认：更新平台兑换比例')).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

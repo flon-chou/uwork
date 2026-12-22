@@ -4,6 +4,7 @@
 import {afterEach, describe, expect, expectTypeOf, it, vi} from 'vitest';
 import {
   getExchangeRatio,
+  getUsageProfile,
   listAdminModels,
   preflightChannel,
   publishProviderPrice,
@@ -11,10 +12,12 @@ import {
   updateChannelModel,
   updateExchangeRatio,
   updateModelDefaults,
+  updateUsageProfile,
   type AdminModel,
   type Channel,
   type ModelCapability,
   type ModelPricePublishInput,
+  type UsageProfileView,
 } from '../model';
 import {createPlan, updatePlan, type Plan} from '../plan';
 import {
@@ -164,11 +167,11 @@ describe('模型商业化域 API', () => {
     coefficient: 1,
     exchange_ratio: 1000,
     min_charge_credits: 1,
-    input_uncached_credits_per_ktok: 2,
-    output_credits_per_ktok: 8,
-    cache_read_credits_per_ktok: 0.5,
-    cache_write_credits_per_ktok: 2.5,
-    thinking_output_credits_per_ktok: null,
+    input_uncached_credits_per_mtok: 2000,
+    output_credits_per_mtok: 8000,
+    cache_read_credits_per_mtok: 500,
+    cache_write_credits_per_mtok: 2500,
+    thinking_output_credits_per_mtok: null,
     provider_price: {
       rate_version: 3,
       currency: 'USD',
@@ -466,6 +469,61 @@ describe('模型商业化域 API', () => {
     expect(saved.plans_rederived).toBe(3);
     expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('PUT');
     expect(requestBody(fetchMock, 1)).toEqual({ratio: 800});
+  });
+
+  it('平台用量画像读取与保存走独立端点，保存提交四组权重与期望版本', async () => {
+    stubLocation('/ops/settings/billing');
+    const profile = {
+      input_weight: '0.600000',
+      output_weight: '0.400000',
+      cache_read_weight: '0.000000',
+      cache_write_weight: '0.000000',
+      version: 1,
+      updated_by: 'system-seed',
+      updated_at: '2026-12-22T00:00:00Z',
+    };
+    const updated = {
+      input_weight: 0.5,
+      output_weight: 0.5,
+      cache_read_weight: 0,
+      cache_write_weight: 0,
+      version: 2,
+      updated_by: 'op-1',
+      updated_at: '2026-12-22T01:00:00Z',
+    };
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === 'PUT'
+        ? new Response(JSON.stringify(updated), {
+            status: 200,
+            headers: {'Content-Type': 'application/json'},
+          })
+        : new Response(JSON.stringify(profile), {
+            status: 200,
+            headers: {'Content-Type': 'application/json'},
+          }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const read = await getUsageProfile();
+    expect(read.version).toBe(1);
+    expect(requestOf(fetchMock, 0).url).toBe('/api/v1/admin/usage-profile');
+    const saved = await updateUsageProfile({
+      input_weight: 0.5,
+      output_weight: 0.5,
+      cache_read_weight: 0,
+      cache_write_weight: 0,
+      expected_version: 1,
+    });
+    expect(saved.version).toBe(2);
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('PUT');
+    expect(requestBody(fetchMock, 1)).toEqual({
+      input_weight: 0.5,
+      output_weight: 0.5,
+      cache_read_weight: 0,
+      cache_write_weight: 0,
+      expected_version: 1,
+    });
+    expectTypeOf<UsageProfileView['input_weight']>().toEqualTypeOf<number | string>();
   });
 
   it('模型平台价发布输入不含兑换比例字段（服务端读取平台当前设置）', () => {

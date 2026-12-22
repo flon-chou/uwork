@@ -1,13 +1,17 @@
-// 计费设置页（US-PLT-20）：平台级元→积分兑换比例统一维护；三段式（状态摘要、设置卡片、底部固定保存条）。
-// 保存二次确认展示重估影响面；提交即全量重估（单事务），就地展示服务端返回的重估报告。
+// 计费设置页（US-PLT-20/21）：平台级元→积分兑换比例与平台用量画像；三段式（状态摘要、设置卡片、底部固定保存条）。
+// 兑换比例保存二次确认展示重估影响面并全量重估；画像独立保存、不触发任何重估。
 
 import {useQuery, useQueryClient} from '@tanstack/react-query';
-import {Alert, App, Card, Col, Flex, Form, InputNumber, Row, Space, Typography, theme} from 'antd';
+import {Alert, App, Button, Card, Col, Flex, Form, InputNumber, Row, Space, Typography, theme} from 'antd';
 import {useEffect, useState} from 'react';
+import {formatApiError} from '@/api/http';
 import {
   getExchangeRatio,
+  getUsageProfile,
   updateExchangeRatio,
+  updateUsageProfile,
   type ExchangeRatioUpdateResult,
+  type UsageProfileView,
 } from '@/api/model';
 import ConfirmChange from '@/components/ConfirmChange';
 import MetricCard from '@/components/MetricCard';
@@ -135,17 +139,17 @@ export default function BillingSettingsPage() {
           />
         </Col>
       </Row>
-      <Form<BillingFormValues>
-        aria-label="计费设置"
-        form={form}
-        layout="vertical"
-        disabled={!ready || saving}
-        onFinish={values => setPendingRatio(values.ratio)}
-        style={{width: '100%'}}>
-        <Space
-          orientation="vertical"
-          size={token.marginLG}
-          style={{display: 'flex', width: '100%'}}>
+      <Space
+        orientation="vertical"
+        size={token.marginLG}
+        style={{display: 'flex', width: '100%'}}>
+        <Form<BillingFormValues>
+          aria-label="计费设置"
+          form={form}
+          layout="vertical"
+          disabled={!ready || saving}
+          onFinish={values => setPendingRatio(values.ratio)}
+          style={{width: '100%'}}>
           <Card
             title={
               <SectionTitle
@@ -192,48 +196,50 @@ export default function BillingSettingsPage() {
               </Col>
             </Row>
           </Card>
+        </Form>
 
-          {report && (
-            <Card
-              title={
-                <SectionTitle
-                  title="最近一次变更报告"
-                  description={`版本 v${report.version} 已生效（${ratioText(report.ratio)}）`}
-                />
-              }
-              style={{width: '100%'}}>
-              <Space orientation="vertical" size={token.marginXS} style={{width: '100%'}}>
-                <Typography.Text>
-                  {`重发平台价模型 ${report.models_republished.length} 个${
-                    report.models_republished.length > 0
-                      ? `：${report.models_republished.join('、')}`
-                      : ''
-                  }`}
-                </Typography.Text>
-                <Typography.Text>
-                  {`跳过模型 ${report.models_skipped.length} 个${
-                    report.models_skipped.length > 0
-                      ? `：${report.models_skipped
-                          .map(item => `${item.model_id}（${skipReasonLabel(item.reason)}）`)
-                          .join('、')}`
-                      : ''
-                  }`}
-                </Typography.Text>
-                <Typography.Text>
-                  {`重算派生态套餐 ${report.plans_rederived} 个；保留手工优惠套餐 ${report.plans_manual_kept} 个`}
-                </Typography.Text>
-              </Space>
-            </Card>
-          )}
-        </Space>
-        <SaveBar
-          dirty={dirty}
-          saving={saving}
-          onSave={() => form.submit()}
-          onReset={reset}
-        />
-        <SaveBarSpacer />
-      </Form>
+        <UsageProfileCard />
+
+        {report && (
+          <Card
+            title={
+              <SectionTitle
+                title="最近一次变更报告"
+                description={`版本 v${report.version} 已生效（${ratioText(report.ratio)}）`}
+              />
+            }
+            style={{width: '100%'}}>
+            <Space orientation="vertical" size={token.marginXS} style={{width: '100%'}}>
+              <Typography.Text>
+                {`重发平台价模型 ${report.models_republished.length} 个${
+                  report.models_republished.length > 0
+                    ? `：${report.models_republished.join('、')}`
+                    : ''
+                }`}
+              </Typography.Text>
+              <Typography.Text>
+                {`跳过模型 ${report.models_skipped.length} 个${
+                  report.models_skipped.length > 0
+                    ? `：${report.models_skipped
+                        .map(item => `${item.model_id}（${skipReasonLabel(item.reason)}）`)
+                        .join('、')}`
+                    : ''
+                }`}
+              </Typography.Text>
+              <Typography.Text>
+                {`重算派生态套餐 ${report.plans_rederived} 个；保留手工优惠套餐 ${report.plans_manual_kept} 个`}
+              </Typography.Text>
+            </Space>
+          </Card>
+        )}
+      </Space>
+      <SaveBar
+        dirty={dirty}
+        saving={saving}
+        onSave={() => form.submit()}
+        onReset={reset}
+      />
+      <SaveBarSpacer />
       <ConfirmChange
         open={pendingRatio !== null}
         title="更新平台兑换比例"
@@ -249,5 +255,189 @@ export default function BillingSettingsPage() {
         onCancel={() => setPendingRatio(null)}
       />
     </>
+  );
+}
+
+interface UsageProfileFormValues {
+  input_weight: number | null;
+  output_weight: number | null;
+  cache_read_weight: number | null;
+  cache_write_weight: number | null;
+}
+
+const USAGE_WEIGHT_FIELDS: Array<{name: keyof UsageProfileFormValues; label: string}> = [
+  {name: 'input_weight', label: '输入'},
+  {name: 'output_weight', label: '输出'},
+  {name: 'cache_read_weight', label: '缓存读'},
+  {name: 'cache_write_weight', label: '缓存写'},
+];
+
+const WEIGHT_SUM_TOLERANCE = 1e-6;
+
+function numericWeight(value: number | string | null | undefined): number | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value === 'string' && value.trim() === '') {
+    return null;
+  }
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : null;
+}
+
+function profileFormValues(profile: UsageProfileView): UsageProfileFormValues {
+  return {
+    input_weight: numericWeight(profile.input_weight),
+    output_weight: numericWeight(profile.output_weight),
+    cache_read_weight: numericWeight(profile.cache_read_weight),
+    cache_write_weight: numericWeight(profile.cache_write_weight),
+  };
+}
+
+function formatWeightSum(sum: number): string {
+  return String(Number(sum.toFixed(6)));
+}
+
+function profileErrorMessage(cause: unknown): string {
+  const failure = formatApiError(cause, '平台用量画像更新失败，请稍后重试');
+  const metadata = [
+    failure.code,
+    failure.traceId ? `trace_id: ${failure.traceId}` : undefined,
+  ].filter(Boolean);
+  return `${failure.detail}${metadata.length > 0 ? `（${metadata.join('，')}）` : ''}`;
+}
+
+function UsageProfileCard() {
+  const {message} = App.useApp();
+  const {token} = theme.useToken();
+  const queryClient = useQueryClient();
+  const [form] = Form.useForm<UsageProfileFormValues>();
+  const [saving, setSaving] = useState(false);
+  const query = useQuery({queryKey: ['usage-profile'], queryFn: getUsageProfile});
+  const watched = Form.useWatch([], form) as Partial<UsageProfileFormValues> | undefined;
+  const loaded = query.isSuccess && query.data !== undefined;
+
+  useEffect(() => {
+    if (!query.data) {
+      return;
+    }
+    form.setFieldsValue(profileFormValues(query.data));
+  }, [query.data, form]);
+
+  const current: UsageProfileFormValues = {
+    input_weight: numericWeight(watched?.input_weight),
+    output_weight: numericWeight(watched?.output_weight),
+    cache_read_weight: numericWeight(watched?.cache_read_weight),
+    cache_write_weight: numericWeight(watched?.cache_write_weight),
+  };
+  const hasWeights = USAGE_WEIGHT_FIELDS.some(field => watched?.[field.name] !== undefined);
+  const sum = USAGE_WEIGHT_FIELDS.reduce(
+    (total, field) => total + (current[field.name] ?? 0),
+    0,
+  );
+  const allPresent = USAGE_WEIGHT_FIELDS.every(field => current[field.name] !== null);
+  const allInRange = allPresent && USAGE_WEIGHT_FIELDS.every(field => {
+    const value = current[field.name] as number;
+    return value >= 0 && value <= 1;
+  });
+  const sumMatches = allPresent && Math.abs(sum - 1) < WEIGHT_SUM_TOLERANCE;
+  const sumValid = allInRange && sumMatches;
+  const invalidHint = loaded && hasWeights && !sumValid
+    ? !allPresent
+      ? '请完整填写四组权重'
+      : !sumMatches
+        ? '四组权重之和须为 1'
+        : '权重须为 0 到 1 之间的小数'
+    : null;
+
+  const save = async () => {
+    if (saving || !query.data || !allPresent || !sumValid) {
+      return;
+    }
+    setSaving(true);
+    try {
+      const result = await updateUsageProfile({
+        input_weight: current.input_weight as number,
+        output_weight: current.output_weight as number,
+        cache_read_weight: current.cache_read_weight as number,
+        cache_write_weight: current.cache_write_weight as number,
+        expected_version: query.data.version,
+      });
+      form.setFieldsValue(profileFormValues(result));
+      queryClient.setQueryData(['usage-profile'], result);
+      message.success('平台用量画像已更新');
+      await queryClient.invalidateQueries({queryKey: ['usage-profile']});
+    } catch (cause) {
+      message.error(profileErrorMessage(cause));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Card
+      title={
+        <SectionTitle
+          title="平台用量画像"
+          description="全平台共用的四维用量权重；仅用于计算客户端的相对消耗参考（比较用），不影响模型平台价、套餐积分与历史扣费"
+        />
+      }
+      style={{width: '100%'}}>
+      {query.isError && (
+        <Alert
+          type="error"
+          showIcon
+          title="平台用量画像读取失败，请刷新页面后重试"
+          style={{marginBottom: token.marginMD}}
+        />
+      )}
+      <Form<UsageProfileFormValues>
+        aria-label="平台用量画像"
+        form={form}
+        layout="vertical"
+        disabled={!loaded || saving}
+        onFinish={() => void save()}>
+        <Row gutter={[token.marginLG, token.marginSM]}>
+          {USAGE_WEIGHT_FIELDS.map(field => (
+            <Col xs={24} sm={12} md={6} key={field.name}>
+              <Form.Item
+                name={field.name}
+                label={field.label}
+                style={{marginBottom: 0}}>
+                <InputNumber min={0} max={1} step={0.05} style={{width: '100%'}} />
+              </Form.Item>
+            </Col>
+          ))}
+        </Row>
+        <Flex
+          justify="space-between"
+          align="center"
+          gap={token.marginSM}
+          wrap
+          style={{marginTop: token.marginMD}}>
+          <Space size={token.marginMD} wrap>
+            <Typography.Text aria-live="polite">
+              {`权重和：${loaded && hasWeights ? formatWeightSum(sum) : '—'}`}
+            </Typography.Text>
+            {invalidHint && <Typography.Text type="danger">{invalidHint}</Typography.Text>}
+          </Space>
+          <Space size={token.marginMD} wrap>
+            {query.data && (
+              <Typography.Text type="secondary">
+                {`当前版本 v${query.data.version} · 最近变更人 ${query.data.updated_by ?? '—'}`}
+              </Typography.Text>
+            )}
+            <Button
+              type="primary"
+              htmlType="button"
+              disabled={!loaded || !sumValid || saving}
+              loading={saving}
+              onClick={() => void save()}>
+              保存画像
+            </Button>
+          </Space>
+        </Flex>
+      </Form>
+    </Card>
   );
 }

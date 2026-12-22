@@ -182,11 +182,11 @@ export interface ProviderPriceView {
 
 export interface PricingTier {
   up_to_input_tokens: number;
-  input_uncached_credits_per_ktok: number;
-  cache_read_credits_per_ktok: number;
-  cache_write_credits_per_ktok: number;
-  output_credits_per_ktok: number;
-  thinking_output_credits_per_ktok: number | null;
+  input_uncached_credits_per_mtok: number;
+  cache_read_credits_per_mtok: number;
+  cache_write_credits_per_mtok: number;
+  output_credits_per_mtok: number;
+  thinking_output_credits_per_mtok: number | null;
 }
 
 export interface PricingTimeBand {
@@ -194,11 +194,11 @@ export interface PricingTimeBand {
   band_start: string;
   band_end: string;
   weekdays: number[];
-  input_uncached_credits_per_ktok: number;
-  cache_read_credits_per_ktok: number;
-  cache_write_credits_per_ktok: number;
-  output_credits_per_ktok: number;
-  thinking_output_credits_per_ktok: number | null;
+  input_uncached_credits_per_mtok: number;
+  cache_read_credits_per_mtok: number;
+  cache_write_credits_per_mtok: number;
+  output_credits_per_mtok: number;
+  thinking_output_credits_per_mtok: number | null;
 }
 
 export interface PricingModel {
@@ -207,11 +207,12 @@ export interface PricingModel {
   rate_version: number;
   effective_from: string;
   effective_to: string | null;
-  input_uncached_credits_per_ktok: number;
-  cache_read_credits_per_ktok: number;
-  cache_write_credits_per_ktok: number;
-  output_credits_per_ktok: number;
-  thinking_output_credits_per_ktok: number | null;
+  input_uncached_credits_per_mtok: number;
+  cache_read_credits_per_mtok: number;
+  cache_write_credits_per_mtok: number;
+  output_credits_per_mtok: number;
+  thinking_output_credits_per_mtok: number | null;
+  reference_multiplier: number | string | null;
   min_charge_credits: number;
   tiers: PricingTier[];
   time_bands: PricingTimeBand[];
@@ -262,11 +263,11 @@ export interface ModelPricePublishResult {
   rate_version: number;
   coefficient: number;
   exchange_ratio: number;
-  input_uncached_credits_per_ktok: number | null;
-  cache_read_credits_per_ktok: number | null;
-  cache_write_credits_per_ktok: number | null;
-  output_credits_per_ktok: number | null;
-  thinking_output_credits_per_ktok: number | null;
+  input_uncached_credits_per_mtok: number | null;
+  cache_read_credits_per_mtok: number | null;
+  cache_write_credits_per_mtok: number | null;
+  output_credits_per_mtok: number | null;
+  thinking_output_credits_per_mtok: number | null;
   min_charge_credits: number;
   effective_from: string;
   effective_to: string | null;
@@ -303,6 +304,25 @@ export interface ExchangeRatioUpdateResult {
   plans_manual_kept: number;
 }
 
+/** 平台用量画像（US-PLT-21）：权重可能以字符串或数字返回，读取方统一转数值。 */
+export interface UsageProfileView {
+  input_weight: number | string;
+  output_weight: number | string;
+  cache_read_weight: number | string;
+  cache_write_weight: number | string;
+  version: number;
+  updated_by: string | null;
+  updated_at: string | null;
+}
+
+export interface UsageProfileUpdate {
+  input_weight: number;
+  output_weight: number;
+  cache_read_weight: number;
+  cache_write_weight: number;
+  expected_version: number;
+}
+
 export interface AdminModel {
   capabilities?: ModelCapability[] | null;
   capabilities_raw?: unknown;
@@ -327,11 +347,11 @@ export interface AdminModel {
   coefficient: number | null;
   exchange_ratio: number | null;
   min_charge_credits: number | null;
-  input_uncached_credits_per_ktok: number | null;
-  cache_read_credits_per_ktok: number | null;
-  cache_write_credits_per_ktok: number | null;
-  output_credits_per_ktok: number | null;
-  thinking_output_credits_per_ktok: number | null;
+  input_uncached_credits_per_mtok: number | null;
+  cache_read_credits_per_mtok: number | null;
+  cache_write_credits_per_mtok: number | null;
+  output_credits_per_mtok: number | null;
+  thinking_output_credits_per_mtok: number | null;
   provider_price: ProviderPriceView | null;
   display_name: string | null;
   channel_ids: string[];
@@ -433,3 +453,8 @@ export const getExchangeRatio = () => request<ExchangeRatioInfo>('/api/v1/admin/
 
 export const updateExchangeRatio = (body: ExchangeRatioUpdateInput) =>
   request<ExchangeRatioUpdateResult>('/api/v1/admin/exchange-ratio', {method: 'PUT', body});
+
+export const getUsageProfile = () => request<UsageProfileView>('/api/v1/admin/usage-profile');
+
+export const updateUsageProfile = (body: UsageProfileUpdate) =>
+  request<UsageProfileView>('/api/v1/admin/usage-profile', {method: 'PUT', body});

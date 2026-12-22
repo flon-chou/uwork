@@ -103,11 +103,11 @@ function adminModelFixture(overrides: Partial<AdminModel> = {}): AdminModel {
     coefficient: 1,
     exchange_ratio: 1000,
     min_charge_credits: 0,
-    input_uncached_credits_per_ktok: 1,
-    cache_read_credits_per_ktok: 0.1,
-    cache_write_credits_per_ktok: 1.2,
-    output_credits_per_ktok: 2,
-    thinking_output_credits_per_ktok: null,
+    input_uncached_credits_per_mtok: 1000,
+    cache_read_credits_per_mtok: 100,
+    cache_write_credits_per_mtok: 1200,
+    output_credits_per_mtok: 2000,
+    thinking_output_credits_per_mtok: null,
     provider_price: {
       rate_version: 1,
       currency: 'USD',
@@ -1427,7 +1427,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
   it('维度未补齐与系数未填展示告警态且模型不可用', async () => {
     const model = adminModelFixture({
       state: 'price_incomplete',
-      cache_read_credits_per_ktok: null,
+      cache_read_credits_per_mtok: null,
       provider_price: {
         ...adminModelFixture().provider_price!,
         cache_read_state: 'missing',
@@ -1488,7 +1488,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     states.forEach(([, label]) => expect(screen.getAllByText(label).length).toBeGreaterThan(0));
     expect(screen.getByText('待生效')).toBeInTheDocument();
     expect(screen.getByText('2 个渠道')).toBeInTheDocument();
-    expect(screen.getAllByText('输入 1 / 输出 2 积分/千 token')).toHaveLength(7);
+    expect(screen.getAllByText('输入 1000 / 输出 2000 积分/百万 token')).toHaveLength(7);
     expect(screen.queryByText(/level_map|thinking_ineffective_risk|display_group|sort_order/)).toBeNull();
   });
 
@@ -1498,8 +1498,8 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     const trigger = await screen.findByRole('button', {name: '查看价格详情'});
     fireEvent.focus(trigger);
     const details = await screen.findByRole('tooltip');
-    expect(within(details).getByText('输入（缓存未命中）/千 token')).toBeInTheDocument();
-    expect(within(details).getByText('输出/千 token')).toBeInTheDocument();
+    expect(within(details).getByText('输入（缓存未命中）/百万 token')).toBeInTheDocument();
+    expect(within(details).getByText('输出/百万 token')).toBeInTheDocument();
     expect(within(details).getByText('最低计费')).toBeInTheDocument();
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
     view.unmount();
@@ -1507,7 +1507,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
-        jsonResponse(200, [adminModelFixture({input_uncached_credits_per_ktok: null})]),
+        jsonResponse(200, [adminModelFixture({input_uncached_credits_per_mtok: null})]),
       ),
     );
     renderPage(<ModelsPage />);
@@ -1597,7 +1597,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     await userEvent.type(coefficient, '2');
     await userEvent.click(screen.getByLabelText('指定时间'));
     await userEvent.type(screen.getByLabelText('平台价生效时间'), '2026-12-01T00:00');
-    expect(screen.queryByLabelText('输入价格（积分/千 token）')).toBeNull();
+    expect(screen.queryByLabelText('输入价格（积分/百万 token）')).toBeNull();
     await userEvent.click(screen.getByRole('button', {name: '保存'}));
     await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
 
@@ -1910,11 +1910,11 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
             rate_version: (model.rate_version ?? 0) + 1,
             coefficient: model.coefficient,
             exchange_ratio: model.exchange_ratio,
-            input_uncached_credits_per_ktok: model.input_uncached_credits_per_ktok,
-            cache_read_credits_per_ktok: model.cache_read_credits_per_ktok,
-            cache_write_credits_per_ktok: model.cache_write_credits_per_ktok,
-            output_credits_per_ktok: model.output_credits_per_ktok,
-            thinking_output_credits_per_ktok: model.thinking_output_credits_per_ktok,
+            input_uncached_credits_per_mtok: model.input_uncached_credits_per_mtok,
+            cache_read_credits_per_mtok: model.cache_read_credits_per_mtok,
+            cache_write_credits_per_mtok: model.cache_write_credits_per_mtok,
+            output_credits_per_mtok: model.output_credits_per_mtok,
+            thinking_output_credits_per_mtok: model.thinking_output_credits_per_mtok,
             min_charge_credits: model.min_charge_credits ?? 0,
             effective_from: '2026-11-26T00:00:00Z',
             effective_to: null,
@@ -1982,7 +1982,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
 });
 
 describe('价格三层纯计算辅助', () => {
-  it('平台价预览按 原价÷1000×平台当前兑换比例×系数 推导，留空显示待补齐、0 按 0 计', () => {
+  it('平台价预览按 原价×平台当前兑换比例×系数（积分/百万 token）推导，留空显示待补齐、0 按 0 计', () => {
     const model = adminModelFixture();
     const preview = derivePlatformPreview({
       ...providerPriceInitialValues(model),
@@ -1992,10 +1992,34 @@ describe('价格三层纯计算辅助', () => {
       cache_write_price: 0,
     }, 500);
     expect(preview).not.toBeNull();
-    expect(preview?.input_uncached).toBe(1);
-    expect(preview?.output).toBe(2);
+    expect(preview?.input_uncached).toBe(1000);
+    expect(preview?.output).toBe(2000);
     expect(preview?.cache_read).toBeNull();
     expect(preview?.cache_write).toBe(0);
+  });
+
+  it('平台价预览示例：原价输入 5、输出 20、比例 100、系数 1 → 输入 500、输出 2000', () => {
+    const model = adminModelFixture({
+      provider_price: {
+        ...adminModelFixture().provider_price!,
+        input_uncached_price: 5,
+        cache_read_price: 0,
+        cache_write_price: 0,
+        output_price: 20,
+      },
+    });
+    const preview = derivePlatformPreview({
+      ...providerPriceInitialValues(model),
+      ...platformPriceInitialValues(model),
+      coefficient: 1,
+    }, 100);
+    expect(preview).toEqual({
+      input_uncached: 500,
+      cache_read: 0,
+      cache_write: 0,
+      output: 2000,
+      thinking_output: null,
+    });
   });
 
   it('无状态字段：留空=missing、填 0=declared_free、上游 priced 0 保持 priced', () => {

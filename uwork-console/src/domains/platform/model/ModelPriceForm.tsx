@@ -256,12 +256,12 @@ export interface PlatformPricePreview {
   thinking_output: number | null;
 }
 
-/** 平台价推导预览：原价 ÷ 1000 × 当前平台兑换比例 × 系数；留空保持空，0 表示不收费按 0 计。 */
+/** 平台价推导预览：原价 × 当前平台兑换比例 × 系数（积分/百万 token）；留空保持空，0 表示不收费按 0 计。 */
 export function derivePlatformPreview(
   values: ProviderPriceValues & PlatformPriceValues,
   platformRatio: number | null,
 ): PlatformPricePreview | null {
-  const factor = (Number(platformRatio) || 0) * (Number(values.coefficient) || 0) / 1000;
+  const factor = (Number(platformRatio) || 0) * (Number(values.coefficient) || 0);
   if (!Number.isFinite(factor) || factor <= 0) {
     return null;
   }
@@ -504,7 +504,7 @@ export function PlatformPriceForm({
   return (
     <Flex vertical gap={12}>
       <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
-        平台价由服务端按「原价 ÷ 1000 × 兑换比例 × 系数」推导；兑换比例取自系统设置「计费设置」当前比例，
+        平台价由服务端按「原价 × 兑换比例 × 系数」推导（积分/百万 token）；兑换比例取自系统设置「计费设置」当前比例，
         发布时冻结进价格版本；模型系数必填，无缺省值、无全局默认。
       </Typography.Text>
       {!ratioPending && platformRatio === null && (
@@ -571,7 +571,7 @@ export function PlatformPriceForm({
       <Flex vertical gap={8}>
         <Flex justify="space-between" align="baseline" gap={12} wrap>
           <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
-            平台价预览（积分/千 token）
+            平台价预览（积分/百万 token）
           </Typography.Text>
           <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
             {`当前生效版本${model.rate_version != null ? ` v${model.rate_version}` : '未发布'}`}

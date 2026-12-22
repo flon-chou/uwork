@@ -503,7 +503,7 @@ function buildChange(
 }
 
 function derivePlatformSummary(values: DrawerValues, platformRatio: number | null): string | null {
-  const factor = (Number(platformRatio) || 0) * (Number(values.coefficient) || 0) / 1000;
+  const factor = (Number(platformRatio) || 0) * (Number(values.coefficient) || 0);
   if (factor <= 0) return null;
   const convert = (price: number | null) => {
     if (price === null || price === undefined) return '待补齐';

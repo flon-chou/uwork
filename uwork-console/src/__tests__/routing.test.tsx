@@ -120,6 +120,17 @@ function stubFetch() {
         },
       }));
     }
+    if (path === '/api/v1/admin/usage-profile') {
+      return Promise.resolve(jsonResponse(200, {
+        input_weight: 0.6,
+        output_weight: 0.4,
+        cache_read_weight: 0,
+        cache_write_weight: 0,
+        version: 1,
+        updated_by: 'system-seed',
+        updated_at: '2026-12-22T00:00:00Z',
+      }));
+    }
     if (path === '/api/v1/admin/models') {
       return Promise.resolve(jsonResponse(200, []));
     }

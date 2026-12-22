@@ -185,10 +185,10 @@ function PriceSummary({model}: {model: AdminModel}) {
   const detailsId = useId();
   const [detailsOpen, setDetailsOpen] = useState(false);
   const hasPlatformPrice =
-    model.input_uncached_credits_per_ktok != null
-    && model.output_credits_per_ktok != null
-    && model.cache_read_credits_per_ktok != null
-    && model.cache_write_credits_per_ktok != null;
+    model.input_uncached_credits_per_mtok != null
+    && model.output_credits_per_mtok != null
+    && model.cache_read_credits_per_mtok != null
+    && model.cache_write_credits_per_mtok != null;
   if (!hasPlatformPrice) {
     return (
       <Space size={token.marginXXS}>
@@ -200,7 +200,7 @@ function PriceSummary({model}: {model: AdminModel}) {
   return (
     <Flex vertical gap={token.marginXXS}>
       <Typography.Text>
-        {`输入 ${formatPrice(model.input_uncached_credits_per_ktok)} / 输出 ${formatPrice(model.output_credits_per_ktok)} 积分/千 token`}
+        {`输入 ${formatPrice(model.input_uncached_credits_per_mtok)} / 输出 ${formatPrice(model.output_credits_per_mtok)} 积分/百万 token`}
       </Typography.Text>
       <Space size={token.marginXXS}>
         <Popover
@@ -215,11 +215,11 @@ function PriceSummary({model}: {model: AdminModel}) {
               size="small"
               column={1}
               items={[
-                {key: 'input', label: '输入（缓存未命中）/千 token', children: formatPrice(model.input_uncached_credits_per_ktok)},
-                {key: 'output', label: '输出/千 token', children: formatPrice(model.output_credits_per_ktok)},
-                {key: 'cache_read', label: '缓存命中/千 token', children: formatPrice(model.cache_read_credits_per_ktok)},
-                {key: 'cache_write', label: '缓存写入/千 token', children: formatPrice(model.cache_write_credits_per_ktok)},
-                {key: 'thinking', label: '思考模式输出/千 token', children: formatPrice(model.thinking_output_credits_per_ktok)},
+                {key: 'input', label: '输入（缓存未命中）/百万 token', children: formatPrice(model.input_uncached_credits_per_mtok)},
+                {key: 'output', label: '输出/百万 token', children: formatPrice(model.output_credits_per_mtok)},
+                {key: 'cache_read', label: '缓存命中/百万 token', children: formatPrice(model.cache_read_credits_per_mtok)},
+                {key: 'cache_write', label: '缓存写入/百万 token', children: formatPrice(model.cache_write_credits_per_mtok)},
+                {key: 'thinking', label: '思考模式输出/百万 token', children: formatPrice(model.thinking_output_credits_per_mtok)},
                 {key: 'minimum', label: '最低计费', children: formatPrice(model.min_charge_credits)},
               ]}
             />

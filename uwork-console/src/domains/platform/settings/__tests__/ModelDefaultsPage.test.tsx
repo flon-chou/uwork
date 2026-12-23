@@ -52,12 +52,21 @@ const MODELS: AdminModel[] = [
     model_id: 'bailian/text-embedding-v4',
     label: 'Text Embedding V4',
     capabilities: ['embedding'],
+    embedding_dimensions: 1024,
   }),
   adminModel({
     model_id: 'bailian/qwen-embed',
     label: 'Qwen Embed',
     capabilities: ['embedding'],
+    embedding_dimensions: 1024,
     state: 'missing_price',
+  }),
+  adminModel({
+    model_id: 'bailian/qwen-embed-incomplete',
+    label: 'Qwen Embed Incomplete',
+    capabilities: ['embedding'],
+    embedding_dimensions: null,
+    state: 'embedding_dimension_incomplete',
   }),
   adminModel({model_id: 'bailian/wanx-image', label: 'Wanx Image', capabilities: ['image']}),
   adminModel({model_id: 'bailian/rerank-v1', label: 'Rerank V1', capabilities: ['rerank']}),
@@ -155,7 +164,7 @@ beforeEach(() => {
 });
 
 describe('平台默认模型候选筛选', () => {
-  it('向量模型按 embedding 筛出，记忆模型排除向量与非对话且保留未标注能力的行', () => {
+  it('向量模型按 embedding 且维度已补齐筛出，记忆模型排除向量与非对话且保留未标注能力的行', () => {
     expect(embeddingModelCandidates(MODELS).map(model => model.model_id)).toEqual([
       'bailian/text-embedding-v4',
       'bailian/qwen-embed',
@@ -220,10 +229,15 @@ describe('ModelDefaultsPage', () => {
     await userEvent.click(embeddingSelect);
     await waitFor(() =>
       expect(visibleOptionTexts()).toEqual([
-        'Text Embedding V4（bailian/text-embedding-v4）',
-        'Qwen Embed（bailian/qwen-embed，缺价格）',
+        'Text Embedding V4（bailian/text-embedding-v4，向量维度 1024）',
+        'Qwen Embed（bailian/qwen-embed，向量维度 1024，缺价格）',
       ]),
     );
+    expect(
+      screen.getByText(
+        '以下向量模型未补齐向量维度，不进入候选：Qwen Embed Incomplete（bailian/qwen-embed-incomplete）；请先在模型配置补齐向量维度。',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('读取中显示加载态并禁用表单与保存', async () => {
@@ -322,7 +336,7 @@ describe('ModelDefaultsPage', () => {
     expect(await screen.findByText('默认模型保存失败')).toBeInTheDocument();
     expect(
       screen.getByText(
-        '模型未就绪；所选模型不在目录、未上架或缺渠道、平台价、系数（MODEL_NOT_READY），trace_id: trace-notready',
+        '模型未就绪；所选模型不在目录或未就绪（含向量模型维度未补齐）（MODEL_NOT_READY），trace_id: trace-notready',
       ),
     ).toBeInTheDocument();
     expect(putCalls).toHaveLength(1);
@@ -410,8 +424,121 @@ describe('ModelDefaultsPage', () => {
     await waitFor(() => expect(embeddingSelect).toBeEnabled());
     await userEvent.click(embeddingSelect);
     await waitFor(() =>
-      expect(visibleOptionTexts()).toContain('Qwen Embed（bailian/qwen-embed，缺价格）'),
+      expect(visibleOptionTexts()).toContain('Qwen Embed（bailian/qwen-embed，向量维度 1024，缺价格）'),
     );
+  });
+
+  it('已选默认向量模型维度变为未补齐时如实展示不可用原因，且不进入候选', async () => {
+    installApi({
+      defaults: {
+        version: 1,
+        memory_model_id: 'deepseek/deepseek-v4',
+        embedding_model_id: 'bailian/qwen-embed-incomplete',
+        updated_at: '2026-12-23T01:00:00Z',
+      },
+    });
+    renderPage();
+
+    expect(await screen.findByText('默认模型不可用')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /向量模型「Qwen Embed Incomplete」当前不可用（向量维度未补齐，不可用于向量用途、不路由不计费；请先在模型配置补齐向量维度）/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText('来源：平台模型 · 就绪状态：向量维度未补齐')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        '以下向量模型未补齐向量维度，不进入候选：Qwen Embed Incomplete（bailian/qwen-embed-incomplete）；请先在模型配置补齐向量维度。',
+      ),
+    ).toBeInTheDocument();
+
+    const embeddingSelect = screen.getByRole('combobox', {name: '向量模型'});
+    await waitFor(() => expect(embeddingSelect).toBeEnabled());
+    expect(embeddingSelect.closest('.ant-select')).toHaveTextContent(
+      'Qwen Embed Incomplete（bailian/qwen-embed-incomplete，向量维度未补齐）',
+    );
+    await userEvent.click(embeddingSelect);
+    await waitFor(() =>
+      expect(visibleOptionTexts()).toEqual([
+        'Text Embedding V4（bailian/text-embedding-v4，向量维度 1024）',
+        'Qwen Embed（bailian/qwen-embed，向量维度 1024，缺价格）',
+      ]),
+    );
+  });
+
+  it('版本冲突按错误码映射文案并提供刷新动作，刷新保留未保存选择且回显最新版本', async () => {
+    let defaults = {...CONFIGURED_DEFAULTS};
+    let putAttempt = 0;
+    const putBodies: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/v1/admin/model-defaults') {
+        if (init?.method === 'PUT') {
+          putBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+          putAttempt += 1;
+          if (putAttempt === 1) {
+            return jsonResponse(409, {
+              status: 409,
+              code: 'MODEL_DEFAULTS_VERSION_CONFLICT',
+              detail: '默认模型配置版本冲突（他人已更新，请刷新后重试）',
+              trace_id: 'trace-conflict',
+            });
+          }
+          defaults = {
+            ...(JSON.parse(String(init.body)) as Record<string, unknown>),
+            version: 4,
+            updated_at: '2026-12-23T09:00:00Z',
+          } as typeof defaults;
+          return jsonResponse(200, defaults);
+        }
+        return jsonResponse(200, defaults);
+      }
+      if (url === '/api/v1/admin/models') {
+        return jsonResponse(200, MODELS);
+      }
+      return jsonResponse(404, {});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+
+    await selectOption('记忆模型', 'Qwen4 Max（qwen/qwen4-max）');
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+
+    expect(await screen.findByText('默认模型配置已被他人更新，请刷新后重试')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        '默认模型配置版本冲突（他人已更新，请刷新后重试）；默认模型配置已被他人更新，请刷新后重试（MODEL_DEFAULTS_VERSION_CONFLICT），trace_id: trace-conflict',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/默认模型已保存/)).toBeNull();
+    expect(putBodies).toHaveLength(1);
+    expect(screen.getByText('有未保存的更改')).toBeInTheDocument();
+
+    // 服务端已被他人更新为版本 3
+    defaults = {
+      version: 3,
+      memory_model_id: 'deepseek/deepseek-v4',
+      embedding_model_id: 'bailian/qwen-embed',
+      updated_at: '2026-12-23T08:30:00Z',
+    };
+    await userEvent.click(screen.getByRole('button', {name: '刷新最新配置'}));
+
+    expect(await screen.findByText('v3')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByText('默认模型配置已被他人更新，请刷新后重试')).toBeNull(),
+    );
+    expect(screen.getByRole('combobox', {name: '记忆模型'}).closest('.ant-select')).toHaveTextContent(
+      'Qwen4 Max（qwen/qwen4-max）',
+    );
+    expect(screen.getByText('有未保存的更改')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+    await waitFor(() => expect(putBodies).toHaveLength(2));
+    expect(putBodies[1]).toEqual({
+      memory_model_id: 'qwen/qwen4-max',
+      embedding_model_id: 'bailian/text-embedding-v4',
+    });
+    expect(await screen.findByText('默认模型已保存（版本 v4），新配置立即生效')).toBeInTheDocument();
   });
 
   it('重置恢复已保存值并恢复未改动禁用态', async () => {

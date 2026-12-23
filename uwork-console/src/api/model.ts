@@ -118,6 +118,7 @@ export interface ChannelModelPatchRequest {
   capabilities?: ModelCapability[];
   context_window?: number | null;
   max_output_tokens?: number | null;
+  embedding_dimensions?: number | null;
   thinking_levels?: string[] | null;
 }
 
@@ -225,6 +226,7 @@ export type AdminModelState =
   | 'missing_price'
   | 'price_incomplete'
   | 'missing_coefficient'
+  | 'embedding_dimension_incomplete'
   | 'disabled';
 
 export interface ProviderPricePublishInput {
@@ -328,6 +330,8 @@ export interface AdminModel {
   capabilities_raw?: unknown;
   context_window?: number | null;
   max_output_tokens?: number | null;
+  /** 向量维度有效值：运营覆盖优先、否则上游同步快照；仅向量模型有值，null＝未补齐。 */
+  embedding_dimensions?: number | null;
   thinking_levels?: string[] | null;
   thinking_levels_hint?: string | null;
   synced_at?: string | null;

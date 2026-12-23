@@ -627,6 +627,60 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     expect(await within(addedRow).findByText('文本模型、深度思考')).toBeInTheDocument();
   });
 
+  it('渠道已添加模型表向量维度列未补齐告警，行内编辑并入保存修改草稿', async () => {
+    const modelId = 'dashscope/text-embedding-v4';
+    const snapshot = adminModelFixture({
+      model_id: modelId,
+      label: 'Text Embedding V4',
+      provider: 'dashscope',
+      capabilities: ['embedding'],
+      embedding_dimensions: null,
+      field_sources: {embedding_dimensions: 'unknown'},
+      state: 'embedding_dimension_incomplete',
+    });
+    const channel = channelFixture({
+      provider: 'dashscope',
+      provider_label: '百炼',
+      model_catalog: [{
+        model_id: modelId,
+        upstream_model_id: 'text-embedding-v4',
+        capabilities: ['embedding'],
+      }],
+      model_count: 1,
+    });
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      if (target === '/api/v1/admin/models') {
+        return jsonResponse(200, [snapshot]);
+      }
+      if (target === '/api/v1/admin/channels' && (!init?.method || init.method === 'GET')) {
+        return jsonResponse(200, [channel]);
+      }
+      if (init?.method === 'PATCH') {
+        return jsonResponse(200, channel);
+      }
+      return jsonResponse(404, {});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByRole('button', {name: '编辑渠道'}));
+
+    const row = await screen.findByRole('row', {name: /text-embedding-v4/});
+    expect(within(row).getByText('未补齐')).toBeInTheDocument();
+    await userEvent.click(within(row).getAllByRole('cell')[4]);
+    const input = await screen.findByLabelText(`向量维度 ${modelId}`);
+    fireEvent.change(input, {target: {value: '1024'}});
+    await waitFor(() => expect(screen.getByRole('button', {name: '保存修改'})).toBeEnabled());
+    expect(callsWithMethod(fetchMock, 'PATCH')).toHaveLength(0);
+
+    await userEvent.click(screen.getByRole('button', {name: '保存修改'}));
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'PATCH')).toHaveLength(1));
+    const [target, init] = callsWithMethod(fetchMock, 'PATCH')[0];
+    expect(target).toBe(`/api/v1/admin/channels/ch1/models?model_id=${encodeURIComponent(modelId)}`);
+    expect(requestBody([target, init])).toEqual({embedding_dimensions: 1024});
+  });
+
   it('移除渠道模型调用单条删除接口且不提交整表 PATCH', async () => {
     const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
       if (init?.method === 'DELETE') {
@@ -1452,7 +1506,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     ).not.toHaveLength(0);
   });
 
-  it('列表展示七种状态与平台价摘要，缺失显示价格未配置', async () => {
+  it('列表展示八种状态与平台价摘要，缺失显示价格未配置', async () => {
     const states: Array<[AdminModel['state'], string]> = [
       ['disabled', '已下架'],
       ['pending_config', '待配置'],
@@ -1460,6 +1514,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
       ['missing_price', '缺价格'],
       ['price_incomplete', '价格维度未补齐'],
       ['missing_coefficient', '系数未填'],
+      ['embedding_dimension_incomplete', '向量维度未补齐'],
       ['ready', '可用'],
     ];
     vi.stubGlobal(
@@ -1488,7 +1543,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     states.forEach(([, label]) => expect(screen.getAllByText(label).length).toBeGreaterThan(0));
     expect(screen.getByText('待生效')).toBeInTheDocument();
     expect(screen.getByText('2 个渠道')).toBeInTheDocument();
-    expect(screen.getAllByText('输入 1000 / 输出 2000 积分/百万 token')).toHaveLength(7);
+    expect(screen.getAllByText('输入 1000 / 输出 2000 积分/百万 token')).toHaveLength(8);
     expect(screen.queryByText(/level_map|thinking_ineffective_risk|display_group|sort_order/)).toBeNull();
   });
 
@@ -1872,6 +1927,122 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
       is_available: true,
       default_level: null,
     });
+  });
+
+  it('向量维度未补齐展示告警态，补齐后经渠道模型编辑契约保存', async () => {
+    const model = adminModelFixture({
+      model_id: 'dashscope/text-embedding-v4',
+      label: 'Text Embedding V4',
+      capabilities: ['embedding'],
+      embedding_dimensions: null,
+      field_sources: {embedding_dimensions: 'unknown'},
+      state: 'embedding_dimension_incomplete',
+      channel_ids: ['ch1'],
+    });
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) =>
+      init?.method === 'PATCH' ? jsonResponse(200, channelFixture()) : jsonResponse(200, [model]),
+    );
+    await openModelWith(fetchMock, model);
+
+    expect(screen.getAllByText('向量维度未补齐').length).toBeGreaterThanOrEqual(2);
+    expect(
+      screen.getByText(/向量维度未补齐：不可用于向量用途，不路由、不计费；请填写正整数维度并保存/),
+    ).toBeInTheDocument();
+    const input = screen.getByLabelText('向量维度');
+    expect(input).toHaveAttribute('placeholder', '未补齐');
+    fireEvent.change(input, {target: {value: '1024'}});
+    await waitFor(() => expect(screen.getByRole('button', {name: '保存'})).toBeEnabled());
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'PATCH')).toHaveLength(1));
+    const [target, init] = callsWithMethod(fetchMock, 'PATCH')[0];
+    expect(target).toBe('/api/v1/admin/channels/ch1/models?model_id=dashscope%2Ftext-embedding-v4');
+    expect(requestBody([target, init])).toEqual({embedding_dimensions: 1024});
+    expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(0);
+  });
+
+  it('向量维度已补齐回显当前值与来源，并支持留空清除运营覆盖', async () => {
+    const model = adminModelFixture({
+      model_id: 'dashscope/text-embedding-v4',
+      label: 'Text Embedding V4',
+      capabilities: ['embedding'],
+      embedding_dimensions: 1024,
+      field_sources: {embedding_dimensions: 'operator'},
+      channel_ids: ['ch1'],
+    });
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) =>
+      init?.method === 'PATCH' ? jsonResponse(200, channelFixture()) : jsonResponse(200, [model]),
+    );
+    await openModelWith(fetchMock, model);
+
+    const input = screen.getByLabelText('向量维度');
+    expect(input).toHaveValue('1024');
+    expect(
+      screen.getByText('来源：运营覆盖（当前生效 1024）；留空清除运营覆盖并回退上游同步值'),
+    ).toBeInTheDocument();
+    await userEvent.clear(input);
+    await waitFor(() => expect(screen.getByRole('button', {name: '保存'})).toBeEnabled());
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'PATCH')).toHaveLength(1));
+    const [target, init] = callsWithMethod(fetchMock, 'PATCH')[0];
+    expect(target).toBe('/api/v1/admin/channels/ch1/models?model_id=dashscope%2Ftext-embedding-v4');
+    expect(requestBody([target, init])).toEqual({embedding_dimensions: null});
+  });
+
+  it('向量维度来自上游快照时标明来源，且非向量模型不显示该字段', async () => {
+    const model = adminModelFixture({
+      model_id: 'dashscope/text-embedding-v4',
+      label: 'Text Embedding V4',
+      capabilities: ['embedding'],
+      embedding_dimensions: 2048,
+      field_sources: {embedding_dimensions: 'upstream'},
+      channel_ids: ['ch1'],
+    });
+    await openModelWith(
+      vi.fn(async () => jsonResponse(200, [model])),
+      model,
+    );
+    expect(screen.getByLabelText('向量维度')).toHaveValue('2048');
+    expect(screen.getByText('来源：上游快照（当前生效 2048）')).toBeInTheDocument();
+    expect(screen.queryByText(/留空清除运营覆盖/)).toBeNull();
+  });
+
+  it('非向量模型不显示向量维度补齐字段', async () => {
+    await openModel(adminModelFixture());
+    expect(screen.queryByLabelText('向量维度')).toBeNull();
+  });
+
+  it('向量维度保存失败展示标准错误体的 detail、code 与 trace_id', async () => {
+    const model = adminModelFixture({
+      model_id: 'dashscope/text-embedding-v4',
+      label: 'Text Embedding V4',
+      capabilities: ['embedding'],
+      embedding_dimensions: null,
+      field_sources: {embedding_dimensions: 'unknown'},
+      state: 'embedding_dimension_incomplete',
+      channel_ids: ['ch1'],
+    });
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) =>
+      init?.method === 'PATCH'
+        ? jsonResponse(400, {
+            status: 400,
+            code: 'GATEWAY_PARAM_REJECTED',
+            detail: 'embedding_dimensions 必须为正整数',
+            trace_id: 'trace-emb-400',
+          })
+        : jsonResponse(200, [model]),
+    );
+    await openModelWith(fetchMock, model);
+    fireEvent.change(screen.getByLabelText('向量维度'), {target: {value: '1024'}});
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+
+    expect(
+      await screen.findByText(
+        'embedding_dimensions 必须为正整数（GATEWAY_PARAM_REJECTED，trace_id: trace-emb-400）',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('dialog', {name: `配置模型 · ${model.label}`})).toBeInTheDocument();
   });
 
   it('空列表与加载失败都有明确反馈', async () => {

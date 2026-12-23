@@ -37,7 +37,7 @@ interface DefaultsSnapshot {
 }
 
 const ERROR_CODE_MEANING: Record<string, string> = {
-  MODEL_NOT_READY: '所选模型不在目录或未就绪（含向量模型维度未补齐）',
+  MODEL_NOT_READY: '所选模型不在目录、类型不符或未就绪（含向量模型维度未补齐）',
   GATEWAY_PARAM_REJECTED: '提交字段被服务端拒绝',
   MODEL_DEFAULTS_VERSION_CONFLICT: '默认模型配置已被他人更新，请刷新后重试',
 };

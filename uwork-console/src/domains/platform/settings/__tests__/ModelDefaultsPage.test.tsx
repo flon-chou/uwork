@@ -197,6 +197,17 @@ describe('平台默认模型候选筛选', () => {
       'bailian/rerank-v1',
     ]);
   });
+
+  it('双能力标签模型按 embedding 优先归入向量候选，不进入重排候选', () => {
+    const dual = adminModel({
+      model_id: 'dual/model',
+      capabilities: ['embedding', 'rerank'],
+      embedding_dimensions: 1024,
+    });
+    expect(embeddingModelCandidates([dual]).map(model => model.model_id)).toEqual(['dual/model']);
+    expect(rerankModelCandidates([dual])).toEqual([]);
+    expect(memoryModelCandidates([dual])).toEqual([]);
+  });
 });
 
 describe('ModelDefaultsPage', () => {
@@ -430,12 +441,39 @@ describe('ModelDefaultsPage', () => {
     expect(await screen.findByText('默认模型保存失败')).toBeInTheDocument();
     expect(
       screen.getByText(
-        '模型未就绪；所选模型不在目录或未就绪（含向量模型维度未补齐）（MODEL_NOT_READY），trace_id: trace-notready',
+        '模型未就绪；所选模型不在目录、类型不符或未就绪（含向量模型维度未补齐）（MODEL_NOT_READY），trace_id: trace-notready',
       ),
     ).toBeInTheDocument();
     expect(putCalls).toHaveLength(1);
     expect(screen.queryByText(/默认模型已保存/)).toBeNull();
     expect(screen.getByText('有未保存的更改')).toBeInTheDocument();
+  });
+
+  it('默认模型类型不符时展示服务端原因与 MODEL_NOT_READY 语义', async () => {
+    installApi({
+      defaults: {...CONFIGURED_DEFAULTS, rerank_model_id: null},
+      putError: {
+        status: 409,
+        body: {
+          status: 409,
+          code: 'MODEL_NOT_READY',
+          detail: '模型未就绪：模型类型不符：需要 RERANK',
+          reason: '模型类型不符：需要 RERANK',
+          model_state: 'kind_mismatch',
+          trace_id: 'trace-kind',
+        },
+      },
+    });
+    renderPage();
+
+    await selectOption('重排模型', 'Rerank V1（bailian/rerank-v1）');
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+
+    expect(
+      await screen.findByText(
+        '模型未就绪：模型类型不符：需要 RERANK；所选模型不在目录、类型不符或未就绪（含向量模型维度未补齐）（MODEL_NOT_READY），trace_id: trace-kind',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('参数被拒时展示 GATEWAY_PARAM_REJECTED 语义', async () => {

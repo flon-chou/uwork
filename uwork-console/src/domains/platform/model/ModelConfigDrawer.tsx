@@ -140,7 +140,6 @@ export default function ModelConfigDrawer({
   const isEmbeddingModel = model.capabilities?.includes('embedding') ?? false;
   const pricingScheme = model.pricing_scheme ?? 'token_four_dim';
   const nonChatModel = pricingScheme !== 'token_four_dim' || (model.model_kind ?? 'chat') !== 'chat';
-  const inputOnlyPricing = pricingScheme === 'input_token_only';
   const embeddingDimensions = model.embedding_dimensions ?? null;
   const embeddingSource = model.field_sources?.embedding_dimensions;
   const liveEmbeddingValue = embeddingDraft !== undefined ? embeddingDraft : embeddingDimensions;

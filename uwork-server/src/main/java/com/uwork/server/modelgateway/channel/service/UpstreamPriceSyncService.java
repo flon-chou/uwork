@@ -65,9 +65,15 @@ public class UpstreamPriceSyncService {
     }
 
     private static ProviderPriceInput normalizedFor(PricingScheme scheme, ProviderPriceInput input) {
-        return scheme == PricingScheme.INPUT_TOKEN_ONLY
-                ? ProviderPriceAdminService.normalizeInputOnly(input)
-                : input;
+        if (scheme != PricingScheme.INPUT_TOKEN_ONLY) {
+            return input;
+        }
+        try {
+            return ProviderPriceAdminService.normalizeInputOnly(input);
+        } catch (ApiException e) {
+            throw new ApiException(e.code(), e.status(),
+                    e.getMessage() + "（历史四维价格维度需先在模型配置重新保存输入原价以完成归一）");
+        }
     }
 
     /** 重新同步价格差异（before 为当前最新原价摘要或 null，after 为合并后的新原价摘要）。 */

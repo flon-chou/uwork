@@ -114,13 +114,17 @@ export default function ModelsPage() {
             key: 'availability',
             width: 88,
             render: (_, model) => (
-              <Switch
-                aria-label={`上架状态 ${model.label}`}
-                size="small"
-                checked={model.is_available}
-                loading={availabilityPending === model.model_id}
-                onChange={checked => toggleAvailability(model, checked)}
-              />
+              model.capabilities?.includes('embedding') ? (
+                <Typography.Text type="secondary" aria-label={`上架不适用 ${model.label}`}>—</Typography.Text>
+              ) : (
+                <Switch
+                  aria-label={`上架状态 ${model.label}`}
+                  size="small"
+                  checked={model.is_available}
+                  loading={availabilityPending === model.model_id}
+                  onChange={checked => toggleAvailability(model, checked)}
+                />
+              )
             ),
           },
           {

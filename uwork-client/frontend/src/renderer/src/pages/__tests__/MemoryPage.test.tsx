@@ -12,31 +12,7 @@ const spaces = [
   { id: "sp-work", name: "公文整理", kind: "normal", status: "active", icon: "doc", color: "seal", updated_at: "2026-11-24T09:30:00Z" },
 ];
 
-const modelDefaults = (overrides: Record<string, unknown> = {}) => ({
-  version: 2,
-  memory_model: {
-    model_id: "qwen3.8-flash",
-    label: "Qwen3.8-Flash",
-    source: "platform",
-    available: true,
-    reason: null,
-  },
-  embedding_model: {
-    model_id: "openai/text-embedding-3-small",
-    label: "Openai/text-Embedding-3-Small",
-    source: "platform",
-    available: true,
-    reason: null,
-    dimensions: 1536,
-  },
-  updated_at: "2026-12-23T00:00:00Z",
-  ...overrides,
-});
-
-function setup(
-  listResult: AuthCallResult = ok({ spaces }),
-  defaultsResult: Record<string, unknown> | { status: number; body: Record<string, unknown> } = modelDefaults(),
-) {
+function setup(listResult: AuthCallResult = ok({ spaces })) {
   const memories = vi.fn().mockResolvedValue(ok({ memories: [
     { id: "m1", kind: "digest", title: "项目口径摘要", content: "政务文档优先", updated_at: "2026-11-23T09:30:00Z" },
     { id: "m2", kind: "daily", title: "日常记忆", content: "偏好简洁文风", updated_at: "2026-11-23T10:30:00Z" },
@@ -44,18 +20,12 @@ function setup(
   const deleteMemory = vi.fn().mockResolvedValue(ok({}));
   const dream = vi.fn().mockResolvedValue(ok({ ran: true }));
   const list = vi.fn().mockResolvedValue(listResult);
-  const defaults = vi.fn().mockResolvedValue(
-    "status" in defaultsResult && typeof defaultsResult.status === "number"
-      ? defaultsResult
-      : { status: 200, body: defaultsResult },
-  );
   vi.stubGlobal("uwork", {
     workspace: {
       list, memories, deleteMemory, dream,
       create: vi.fn().mockResolvedValue(ok({ id: "sp-new" })),
       pickFolder: vi.fn().mockResolvedValue({ canceled: true, path: null }),
     },
-    modelDefaults: { get: defaults },
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
@@ -63,7 +33,7 @@ function setup(
       <MemoryRouter><MemoryPage /></MemoryRouter>
     </QueryClientProvider>,
   );
-  return { ...view, list, memories, deleteMemory, dream, defaults };
+  return { ...view, list, memories, deleteMemory, dream };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -141,42 +111,11 @@ describe("MemoryPage", () => {
     expect(screen.getByRole("button", { name: /重\s*试/ })).toBeInTheDocument();
   });
 
-  it("只读展示当前生效的记忆模型与向量模型、来源与配置版本，无选择控件", async () => {
+  it("记忆页不展示当前生效模型提示区", async () => {
     setup();
-    const section = await screen.findByRole("region", { name: "当前生效模型" });
-    expect(await within(section).findByText("Qwen3.8-Flash")).toBeInTheDocument();
-    expect(await within(section).findByText("Openai/text-Embedding-3-Small")).toBeInTheDocument();
-    expect(within(section).getByText("记忆模型")).toBeInTheDocument();
-    expect(within(section).getByText("向量模型")).toBeInTheDocument();
-    expect(within(section).getAllByText("平台模型").length).toBe(2);
-    expect(within(section).getByText("1536 维")).toBeInTheDocument();
-    expect(within(section).getByText(/配置版本 v2/)).toBeInTheDocument();
-    // 只读：无任何选择、切换或保存控件
-    expect(section.querySelector("button, .ant-select, .ant-switch, select")).toBeNull();
-  });
-
-  it("模型未配置时显式展示缺失原因与影响，不显示假模型名", async () => {
-    setup(ok({ spaces: [] }), modelDefaults({
-      embedding_model: {
-        model_id: null,
-        label: null,
-        source: null,
-        available: false,
-        reason: "账号级向量模型未配置",
-        dimensions: null,
-      },
-    }));
-    const section = await screen.findByRole("region", { name: "当前生效模型" });
-    expect(await within(section).findByText(/账号级向量模型未配置/)).toBeInTheDocument();
-    expect(within(section).getByText(/记忆索引、知识库建库与检索不可用/)).toBeInTheDocument();
-    expect(within(section).getByText("未配置")).toBeInTheDocument();
-    expect(within(section).queryByText(/text-embedding-3-small/)).toBeNull();
-  });
-
-  it("模型配置读取失败显示失败与重试，不伪装成空态", async () => {
-    setup(ok({ spaces }), { status: 503, body: { detail: "内核不可达" } });
-    const section = await screen.findByRole("region", { name: "当前生效模型" });
-    expect(await within(section).findByText("读取失败，请稍后重试。")).toBeInTheDocument();
-    expect(within(section).getByRole("button", { name: /重\s*试/ })).toBeInTheDocument();
+    expect(await screen.findByText("任务默认空间")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "当前生效模型" })).toBeNull();
+    expect(screen.queryByText("向量模型")).toBeNull();
+    expect(screen.queryByText("由平台统一配置，客户端仅只读展示。")).toBeNull();
   });
 });

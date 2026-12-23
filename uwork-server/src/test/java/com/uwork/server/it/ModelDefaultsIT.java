@@ -65,8 +65,8 @@ class ModelDefaultsIT extends ItBase {
         GatewayProvision.seedReadinessFixture(jdbc, CHAT_MODEL);
         GatewayProvision.seedReadinessFixture(jdbc, EMBED_MODEL);
         GatewayProvision.seedReadinessFixture(jdbc, UNREADY_MODEL);
-        // 在目录但未就绪（缺上架覆盖层 → pending_config）
-        jdbc.update("DELETE FROM business_model_overlay WHERE model_id = ?", UNREADY_MODEL);
+        // 在目录但显式下架（覆盖层 is_available=false）→ default_state=disabled，不可作默认
+        jdbc.update("UPDATE business_model_overlay SET is_available = 0 WHERE model_id = ?", UNREADY_MODEL);
     }
 
     @Test
@@ -157,6 +157,33 @@ class ModelDefaultsIT extends ItBase {
                 .andExpect(jsonPath("$.version").value(3))
                 .andExpect(jsonPath("$.memory_model_id").value(nullValue()))
                 .andExpect(jsonPath("$.embedding_model_id").value(nullValue()));
+    }
+
+    @Test
+    void 默认模型不要求上架_未配置覆盖层但运行就绪可选() throws Exception {
+        jdbc.update("DELETE FROM business_model_overlay WHERE model_id = ?", CHAT_MODEL);
+
+        mvc.perform(put("/api/v1/admin/model-defaults")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"memory_model_id\":\"" + CHAT_MODEL + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(1))
+                .andExpect(jsonPath("$.memory_model_id").value(CHAT_MODEL));
+
+        JsonNode list = JSON.readTree(mvc.perform(get("/api/v1/admin/models")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        JsonNode view = null;
+        for (JsonNode row : list) {
+            if (CHAT_MODEL.equals(row.path("model_id").asText())) {
+                view = row;
+            }
+        }
+        assertThat(view).isNotNull();
+        assertThat(view.path("state").asText()).isEqualTo("pending_config");
+        assertThat(view.path("default_state").asText()).isEqualTo("ready");
     }
 
     @Test

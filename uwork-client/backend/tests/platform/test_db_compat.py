@@ -64,6 +64,40 @@ def test_existing_session_table_without_title_source_is_rejected(tmp_path: Path)
     assert exc.value.code == "LOCAL_SCHEMA_INCOMPATIBLE"
 
 
+@pytest.mark.parametrize(
+    ("table", "column"),
+    [
+        ("business_pending_reply", "round_kind"),
+        ("business_settle_outbox", "round_kind"),
+        ("business_custom_model", "purpose"),
+        ("business_custom_model", "dimensions"),
+    ],
+)
+def test_existing_tables_without_new_columns_are_rejected(
+    tmp_path: Path, table: str, column: str
+) -> None:
+    columns: dict[str, set[str]] = {
+        "business_space": {"id", "icon", "color"},
+        "business_space_session": {"session_id", "title_source", "workspace_id"},
+        "business_capability_state": {"capability_id"},
+        "business_pending_reply": {"reply_id", "round_kind"},
+        "business_settle_outbox": {"reply_id", "round_kind"},
+        "business_custom_model": {"id", "purpose", "dimensions"},
+    }
+    columns[table].discard(column)
+    account_dir = tmp_path / "account"
+    account_dir.mkdir()
+    with sqlite3.connect(account_dir / "platform.db") as conn:
+        for name, names in columns.items():
+            definition = ", ".join(f"{item} TEXT" for item in sorted(names))
+            conn.execute(f"CREATE TABLE {name} ({definition})")
+
+    with pytest.raises(db.LocalSchemaError, match=column) as exc:
+        db.assert_local_schema(account_dir)
+
+    assert exc.value.code == "LOCAL_SCHEMA_INCOMPATIBLE"
+
+
 def test_fresh_database_passes_schema_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

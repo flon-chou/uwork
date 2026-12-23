@@ -55,9 +55,11 @@ export function embeddingModelsMissingDimensions(models: AdminModel[]): AdminMod
   return models.filter(model => isEmbeddingModel(model) && model.embedding_dimensions == null);
 }
 
+export function effectiveModelState(model: AdminModel): AdminModelState {
+  return model.default_state ?? model.state;
+}
+
 export function modelReadiness(model: AdminModel): ModelReadiness {
-  if (!model.is_available) {
-    return {ready: false, label: MODEL_STATE_LABELS.disabled};
-  }
-  return {ready: model.state === 'ready', label: MODEL_STATE_LABELS[model.state]};
+  const state = effectiveModelState(model);
+  return {ready: state === 'ready', label: MODEL_STATE_LABELS[state]};
 }

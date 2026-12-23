@@ -99,11 +99,19 @@ afterEach(() => {
 });
 
 describe("知识库页（T-c07）", () => {
-  it("只读展示账号级向量模型与来源、配置版本，无旧常驻告警与选择控件", async () => {
+  it("缺省页不展示模型信息与旧常驻告警，新建弹窗只读展示账号级向量模型", async () => {
     stubBridge();
     renderKnowledge();
     expect(await screen.findByText("知识库")).toBeInTheDocument();
-    const section = await screen.findByRole("region", {name: "当前生效模型"});
+    expect(screen.queryByRole("region", {name: "当前生效模型"})).toBeNull();
+    expect(screen.queryByText("Openai/text-Embedding-3-Small")).toBeNull();
+    // 旧常驻告警与排障说明已删除
+    expect(screen.queryByText("当前嵌入服务尚不可用")).toBeNull();
+    expect(screen.queryByText("排障说明")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", {name: "新建知识库"}));
+    const dialog = await screen.findByRole("dialog");
+    const section = within(dialog).getByRole("region", {name: "建库使用的向量模型"});
     expect(await within(section).findByText("Openai/text-Embedding-3-Small")).toBeInTheDocument();
     expect(within(section).getByText("平台模型")).toBeInTheDocument();
     expect(within(section).getByText("已就绪")).toBeInTheDocument();
@@ -112,12 +120,9 @@ describe("知识库页（T-c07）", () => {
     expect(within(section).queryByText("记忆模型")).toBeNull();
     // 只读展示：无任何选择/切换/保存控件
     expect(section.querySelector("button, .ant-select, .ant-switch, select")).toBeNull();
-    // 旧常驻告警与排障说明已删除
-    expect(screen.queryByText("当前嵌入服务尚不可用")).toBeNull();
-    expect(screen.queryByText("排障说明")).toBeNull();
   });
 
-  it("向量模型未就绪时显式展示缺失原因与影响并禁用新建", async () => {
+  it("向量模型未就绪时不阻断打开新建弹窗，弹窗内提示原因并禁用创建", async () => {
     stubBridge({
       list: {kbs: []},
       defaults: modelDefaults({
@@ -132,16 +137,23 @@ describe("知识库页（T-c07）", () => {
       }),
     });
     renderKnowledge();
-    const section = await screen.findByRole("region", {name: "当前生效模型"});
-    expect(await within(section).findByText(/账号级向量模型未配置/)).toBeInTheDocument();
-    expect(within(section).getByText(/记忆索引、知识库建库与检索不可用/)).toBeInTheDocument();
+    expect(screen.queryByRole("region", {name: "建库使用的向量模型"})).toBeNull();
+    const createButton = screen.getByRole("button", {name: "新建知识库"});
+    expect(createButton).toBeEnabled();
+    fireEvent.click(createButton);
+    const dialog = await screen.findByRole("dialog");
+    const section = within(dialog).getByRole("region", {name: "建库使用的向量模型"});
+    expect(
+      await within(section).findByText(/尚未配置可用的向量模型，暂不能新建知识库/),
+    ).toBeInTheDocument();
     expect(within(section).getByText("未配置")).toBeInTheDocument();
-    expect(screen.getByRole("button", {name: "新建知识库"})).toBeDisabled();
-    expect(screen.queryByText(/text-embedding-3-small/)).toBeNull();
+    expect(within(section).queryByText(/text-embedding-3-small/)).toBeNull();
+    expect(within(dialog).getByRole("button", {name: "创 建"})).toBeDisabled();
   });
 
-  it("本地档来源与平台模型区分展示", async () => {
+  it("新建弹窗区分展示本地档来源", async () => {
     stubBridge({
+      list: {kbs: []},
       defaults: modelDefaults({
         embedding_model: {
           model_id: "byok:local1",
@@ -154,7 +166,9 @@ describe("知识库页（T-c07）", () => {
       }),
     });
     renderKnowledge();
-    const section = await screen.findByRole("region", {name: "当前生效模型"});
+    fireEvent.click(screen.getByRole("button", {name: "新建知识库"}));
+    const dialog = await screen.findByRole("dialog");
+    const section = within(dialog).getByRole("region", {name: "建库使用的向量模型"});
     expect(await within(section).findByText("本机向量")).toBeInTheDocument();
     expect(within(section).getByText("本地档")).toBeInTheDocument();
     expect(within(section).getByText("768 维")).toBeInTheDocument();

@@ -159,7 +159,8 @@ export default function ModelConfigDrawer({
     const nextDisplay = values.display_name.trim();
     const displayChanged = nextDisplay !== (model.display_name ?? '');
     const defaults: ModelDefaultsRequest = {
-      is_available: model.is_available,
+      // 向量模型不参与上架：编辑默认档/显示名时不把未上架向量模型带入已下架态
+      is_available: isEmbeddingModel && model.state !== 'disabled' ? true : model.is_available,
       default_level: values.default_level ?? null,
       ...(displayChanged ? {display_name: nextDisplay} : {}),
     };

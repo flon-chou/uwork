@@ -1102,7 +1102,7 @@ CREATE TABLE business_diagnostic_event (
 
 本段为本地逻辑表完整 DDL。platform.db 创建全部表，其中 install/operation 仅写 account scope；install.db 仅提取 `business_capability_install`、`business_capability_install_operation` 及其 `uq_capability_active`、`uq_install_operation_active` 索引，且仅写 device scope；`business_capability_state` 只在 platform.db（启停为账号本机真源，不进 install.db 裁剪）。应用层按库校验 scope，禁止跨库外键；每个 SQLite 连接均须执行 `PRAGMA foreign_keys=ON`，包括 install.db 裁剪脚本的执行连接；官方 engine.db 不在本脚本中。
 
-启动期结构保护：`init_databases` 完成新库初始化后必须调用 `assert_local_schema(account_dir)`，校验 `business_space.icon`、`business_space.color`、`business_space_session.title_source`、`business_space_session.workspace_id` 与 `business_capability_state` 表存在性（2026-12-08 启停真源改本地后新增；2026-12-12 增执行根键列）。账号库缺表或缺少任一新列时抛出 `LocalSchemaError`，`code=LOCAL_SCHEMA_INCOMPATIBLE`，消息列出缺失项并要求备份后按 `local_schema.sql` 清库重建。该保护只明确失败，不自动补列、迁移、备份、移动或删除既有账号库；不保留 `user_version` 增量段或经批准的迁移路径；真实账号库处置须由用户单独授权。
+启动期结构保护：`init_databases` 完成新库初始化后必须调用 `assert_local_schema(account_dir)`，校验 `business_space.icon`、`business_space.color`、`business_space_session.title_source`、`business_space_session.workspace_id`、`business_pending_reply.round_kind`、`business_settle_outbox.round_kind`、`business_custom_model.purpose`、`business_custom_model.dimensions` 与 `business_capability_state` 表存在性（2026-12-08 启停真源改本地后新增；2026-12-12 增执行根键列；2026-12-23 增辅助轮标识列与自定义模型用途/向量维度列）。账号库缺表或缺少任一新列时抛出 `LocalSchemaError`，`code=LOCAL_SCHEMA_INCOMPATIBLE`，消息列出缺失项并要求备份后按 `local_schema.sql` 清库重建。该保护只明确失败，不自动补列、迁移、备份、移动或删除既有账号库；不保留 `user_version` 增量段或经批准的迁移路径；真实账号库处置须由用户单独授权。
 
 ```sql
 PRAGMA foreign_keys=ON;

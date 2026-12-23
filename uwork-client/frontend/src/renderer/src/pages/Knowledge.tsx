@@ -88,15 +88,12 @@ export default function Knowledge() {
         <Button
           type="primary"
           size="large"
-          disabled={embeddingUnavailable}
-          title={embeddingUnavailable ? "账号级向量模型未就绪，暂不能新建知识库" : undefined}
           onClick={() => setCreating(true)}
         >
           新建知识库
         </Button>
       </div>
       <Space orientation="vertical" className="uw-stack">
-        <ModelDefaultsReadOnly entries={["embedding"]} />
         <QueryState query={list} empty={(result) => (result?.kbs ?? []).length === 0}>{() => <DataList items={list.data?.kbs ?? []} rowKey="kb_id" render={(card) => (
           <DataRow key={card.kb_id} title={<Space size={4}><span>{card.name}</span><Tag>{card.embedding_model}</Tag>{card.embedding_source !== undefined && <Tag>{card.embedding_source === "local" ? "本地档" : "平台模型"}</Tag>}<Tag>{card.doc_count} 个文档</Tag><Tag>{kbStatusLabel(card.index_status)}</Tag></Space>}
             description={`嵌入维度 ${card.dimensions} · 嵌入模型建库后不可改`}
@@ -120,7 +117,7 @@ export default function Knowledge() {
               <Input placeholder="例如：政务档案库" />
             </Form.Item>
           </Form>
-          <ModelDefaultsReadOnly entries={["embedding"]} title="建库使用的向量模型" />
+          <ModelDefaultsReadOnly title="建库使用的向量模型" />
           <Typography.Text type="secondary">
             建库后嵌入模型不可改，换模型须新建库（维度建库即定，切换需全量重嵌入）。
           </Typography.Text>

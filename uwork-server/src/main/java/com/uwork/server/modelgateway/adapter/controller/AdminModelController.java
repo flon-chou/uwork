@@ -106,6 +106,7 @@ public class AdminModelController {
                 snapshot.provider(),
                 icons.iconUrl(snapshot.provider(), request),
                 snapshot.state(),
+                snapshot.defaultState(),
                 overlay != null && overlay.isAvailable(),
                 defaultLevel,
                 price == null ? null : price.rateVersion(),

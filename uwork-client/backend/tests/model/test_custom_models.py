@@ -9,14 +9,14 @@ from pathlib import Path
 import pytest
 
 from tests.support.schema import create_platform_schema
-from uwork_kernel.platform.db import init_databases
+from uwork_kernel.platform.db import LocalSchemaError, init_databases
 from uwork_kernel.space.manager import SpaceWorkspaceManager
 
 
-def test_existing_db_without_custom_model_table_is_not_backfilled(
+def test_existing_db_without_custom_model_table_is_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """schema 只由 local_schema.sql 新建；既有库不再后补表（清库重建口径）。"""
+    """schema 只由 local_schema.sql 新建；既有库缺表明确拒绝且不回补（清库重建口径）。"""
     monkeypatch.setenv("UWORK_DATA_ROOT", str(tmp_path / "data-root"))
     account_dir = tmp_path / "accounts" / "acct"
     account_dir.mkdir(parents=True)
@@ -27,14 +27,15 @@ def test_existing_db_without_custom_model_table_is_not_backfilled(
             " session_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL,"
             " title_source TEXT NOT NULL DEFAULT 'temp')"
         )
-        # 结构保护面（§2.7.2）所需表齐备，本用例只判「不后补 business_custom_model」
         conn.execute(
             "CREATE TABLE business_capability_state ("
             " capability_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL,"
             " source TEXT NOT NULL, updated_at TEXT NOT NULL)"
         )
 
-    init_databases(account_dir)
+    with pytest.raises(LocalSchemaError) as excinfo:
+        init_databases(account_dir)
+    assert excinfo.value.code == "LOCAL_SCHEMA_INCOMPATIBLE"
 
     with sqlite3.connect(account_dir / "platform.db") as conn:
         tables = {row[0] for row in conn.execute(

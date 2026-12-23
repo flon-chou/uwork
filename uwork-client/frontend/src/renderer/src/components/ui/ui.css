@@ -278,7 +278,7 @@
   margin-top: 16px;
 }
 
-/* 账号级模型默认配置只读展示（记忆页与知识库页共用；零交互控件） */
+/* 知识库新建弹窗只读展示建库使用的向量模型（零交互控件） */
 .uw-model-defaults {
   display: grid;
   gap: var(--uw-space-2);

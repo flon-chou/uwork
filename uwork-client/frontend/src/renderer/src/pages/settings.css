@@ -344,8 +344,3 @@
   padding-left: var(--uw-space-4);
   overflow: auto;
 }
-
-.uw-settings-defaults {
-  flex: none;
-  margin-bottom: var(--uw-space-3);
-}

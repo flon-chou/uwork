@@ -4,6 +4,7 @@ import com.uwork.server.commerce.pricing.model.ModelPriceVersionDO;
 import com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO;
 import com.uwork.server.commerce.pricing.service.PriceModelCalculator;
 import com.uwork.server.commerce.pricing.service.PriceModelQueryService;
+import com.uwork.server.modelgateway.adapter.dao.ModelDefaultsRepository;
 import com.uwork.server.modelgateway.adapter.model.CatalogEntry;
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
 import com.uwork.server.modelgateway.channel.dao.ModelSyncRepository;
@@ -36,6 +37,7 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
     private final ChannelRepository channels;
     private final PriceModelQueryService prices;
     private final ModelSyncRepository snapshots;
+    private final ModelDefaultsRepository defaults;
     private final ClockHolder clock;
 
     public ModelCatalogService(
@@ -44,12 +46,14 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
             ChannelRepository channels,
             PriceModelQueryService prices,
             ModelSyncRepository snapshots,
+            ModelDefaultsRepository defaults,
             ClockHolder clock) {
         this.mapper = mapper;
         this.overlays = overlays;
         this.channels = channels;
         this.prices = prices;
         this.snapshots = snapshots;
+        this.defaults = defaults;
         this.clock = clock;
     }
 
@@ -131,50 +135,71 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
         if (provider == null) {
             provider = providerOf(modelId);
         }
-        boolean embeddingDimensionMissing = ModelSyncSnapshotService.isEmbeddingModel(entry, snapshotSource)
+        boolean embeddingModel = ModelSyncSnapshotService.isEmbeddingModel(entry, snapshotSource);
+        boolean embeddingDimensionMissing = embeddingModel
                 && ModelSyncSnapshotService.effectiveEmbeddingDimensions(snapshotSource) == null;
 
-        String state;
-        String reason;
+        String coreState;
+        String coreReason;
         Optional<ModelPriceVersionDO> effective = prices.findEffectiveModelPrice(modelId, now);
         Optional<ProviderPriceVersionDO> latestProvider = prices.findLatestProviderPrice(modelId);
+        if (channelIds.isEmpty()) {
+            coreState = "missing_channel";
+            coreReason = "没有包含该模型的启用渠道";
+        } else if (effective.isEmpty()) {
+            boolean hasAnyModelPrice = prices.findLatestModelPrice(modelId).isPresent();
+            if (!hasAnyModelPrice && latestProvider.isPresent()) {
+                coreState = "missing_coefficient";
+                coreReason = "模型系数未填（尚未发布平台价版本）";
+            } else {
+                coreState = "missing_price";
+                coreReason = hasAnyModelPrice ? "模型无当前生效平台价（存在未生效版本）" : "模型无生效平台价";
+            }
+        } else {
+            Optional<PriceModelQueryService.EffectivePrice> pair = prices.effectiveAt(modelId, now);
+            if (pair.isEmpty()) {
+                coreState = "price_incomplete";
+                coreReason = "缺少同版本供应商原价";
+            } else if (!PriceModelCalculator.isComplete(pair.get().providerPrice())) {
+                coreState = "price_incomplete";
+                coreReason = "价格维度未补齐（存在未提供原价维度）";
+            } else if (embeddingDimensionMissing) {
+                coreState = "embedding_dimension_incomplete";
+                coreReason = "向量模型维度未补齐";
+            } else {
+                coreState = "ready";
+                coreReason = null;
+            }
+        }
+
+        // 默认用途就绪不看上架（仅显式下架仍阻断）；向量模型不参与上架，状态直接按运行就绪推导
+        String defaultState;
+        String defaultReason;
         if (overlay != null && !overlay.isAvailable()) {
+            defaultState = "disabled";
+            defaultReason = "模型已下架";
+        } else {
+            defaultState = coreState;
+            defaultReason = coreReason;
+        }
+        String state;
+        String reason;
+        if (embeddingModel) {
+            state = defaultState;
+            reason = defaultReason;
+        } else if (overlay != null && !overlay.isAvailable()) {
             state = "disabled";
             reason = "模型已下架";
         } else if (overlay == null) {
             state = "pending_config";
             reason = "尚未配置业务默认值";
-        } else if (channelIds.isEmpty()) {
-            state = "missing_channel";
-            reason = "没有包含该模型的启用渠道";
-        } else if (effective.isEmpty()) {
-            boolean hasAnyModelPrice = prices.findLatestModelPrice(modelId).isPresent();
-            if (!hasAnyModelPrice && latestProvider.isPresent()) {
-                state = "missing_coefficient";
-                reason = "模型系数未填（尚未发布平台价版本）";
-            } else {
-                state = "missing_price";
-                reason = hasAnyModelPrice ? "模型无当前生效平台价（存在未生效版本）" : "模型无生效平台价";
-            }
         } else {
-            Optional<PriceModelQueryService.EffectivePrice> pair = prices.effectiveAt(modelId, now);
-            if (pair.isEmpty()) {
-                state = "price_incomplete";
-                reason = "缺少同版本供应商原价";
-            } else if (!PriceModelCalculator.isComplete(pair.get().providerPrice())) {
-                state = "price_incomplete";
-                reason = "价格维度未补齐（存在未提供原价维度）";
-            } else if (embeddingDimensionMissing) {
-                state = "embedding_dimension_incomplete";
-                reason = "向量模型维度未补齐";
-            } else {
-                state = "ready";
-                reason = null;
-            }
+            state = coreState;
+            reason = coreReason;
         }
         return new ModelSnapshot(
-                modelId, overlay, state, reason, provider == null ? "" : provider,
-                List.copyOf(channelIds), sortOrder);
+                modelId, overlay, state, reason, defaultState, defaultReason,
+                provider == null ? "" : provider, List.copyOf(channelIds), sortOrder);
     }
 
     private static String providerOf(String modelId) {
@@ -192,30 +217,58 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
     }
 
     public void requireReady(String modelId) {
-        requireReady(modelId, false);
-    }
-
-    public void requireGatewayReady(String modelId) {
-        requireReady(modelId, true);
-    }
-
-    private void requireReady(String modelId, boolean gateway) {
         Optional<ModelSnapshot> found = findSnapshot(modelId);
         if (found.isPresent() && "ready".equals(found.get().state())) {
             return;
         }
         String reason = found.isPresent() ? found.get().reason() : "模型不在平台目录";
         String state = found.isPresent() ? found.get().state() : "not_deployed";
-        ApiException error = gateway
-                ? new ApiException(
-                        ApiError.GATEWAY_MODEL_NOT_FOUND,
-                        HttpStatus.NOT_FOUND,
-                        "模型不可用：" + reason)
-                : new ApiException(
-                        ApiError.MODEL_NOT_READY,
-                        HttpStatus.CONFLICT,
-                        "模型未就绪：" + reason);
-        throw error.withProperty("reason", reason).withProperty("model_state", state);
+        throw notReady(reason, state);
+    }
+
+    /** 平台默认模型（记忆模型/向量模型）就绪：渠道启用、价格与维度齐备，不要求上架；显式下架仍拒绝。 */
+    public void requireDefaultReady(String modelId) {
+        Optional<ModelSnapshot> found = findSnapshot(modelId);
+        if (found.isPresent() && "ready".equals(found.get().defaultState())) {
+            return;
+        }
+        String reason = found.isPresent() ? found.get().defaultReason() : "模型不在平台目录";
+        String state = found.isPresent() ? found.get().defaultState() : "not_deployed";
+        throw notReady(reason, state);
+    }
+
+    public void requireGatewayReady(String modelId) {
+        Optional<ModelSnapshot> found = findSnapshot(modelId);
+        if (found.isPresent()) {
+            ModelSnapshot snapshot = found.get();
+            if ("ready".equals(snapshot.state())) {
+                return;
+            }
+            if ("ready".equals(snapshot.defaultState()) && isConfiguredDefault(modelId)) {
+                return;
+            }
+            throw gatewayNotReady(snapshot.reason(), snapshot.state());
+        }
+        throw gatewayNotReady("模型不在平台目录", "not_deployed");
+    }
+
+    private boolean isConfiguredDefault(String modelId) {
+        return defaults.findLatest()
+                .map(row -> modelId.equals(row.memoryModelId())
+                        || modelId.equals(row.embeddingModelId()))
+                .orElse(false);
+    }
+
+    private static ApiException notReady(String reason, String state) {
+        return new ApiException(ApiError.MODEL_NOT_READY, HttpStatus.CONFLICT, "模型未就绪：" + reason)
+                .withProperty("reason", reason)
+                .withProperty("model_state", state);
+    }
+
+    private static ApiException gatewayNotReady(String reason, String state) {
+        return new ApiException(ApiError.GATEWAY_MODEL_NOT_FOUND, HttpStatus.NOT_FOUND, "模型不可用：" + reason)
+                .withProperty("reason", reason)
+                .withProperty("model_state", state);
     }
 
     public record ModelSnapshot(
@@ -223,6 +276,8 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
             OverlayDO overlay,
             String state,
             String reason,
+            String defaultState,
+            String defaultReason,
             String provider,
             List<String> channelIds,
             int sortOrder) {}

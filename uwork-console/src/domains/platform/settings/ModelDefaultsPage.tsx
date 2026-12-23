@@ -16,6 +16,7 @@ import MetricCard from '@/components/MetricCard';
 import SectionTitle from '@/components/SectionTitle';
 import {SaveBar, SaveBarSpacer} from '@/domains/platform/settings/SaveBar';
 import {
+  effectiveModelState,
   embeddingModelCandidates,
   embeddingModelsMissingDimensions,
   memoryModelCandidates,
@@ -193,7 +194,7 @@ export default function ModelDefaultsPage() {
     }
     const readiness = modelReadiness(model);
     if (!readiness.ready) {
-      const reason = kindLabel === '向量模型' && model.state === 'embedding_dimension_incomplete'
+      const reason = kindLabel === '向量模型' && effectiveModelState(model) === 'embedding_dimension_incomplete'
         ? '向量维度未补齐，不可用于向量用途、不路由不计费；请先在模型配置补齐向量维度'
         : readiness.label;
       unavailableNotes.push(
@@ -467,7 +468,7 @@ export default function ModelDefaultsPage() {
               style={{marginBottom: 0}}
               extra={
                 <FieldExtra
-                  description="向量模型候选按能力标签「向量模型」且已补齐向量维度筛出；来源为平台模型（客户端本地档属自定义模型，不在此维护）。记忆与知识库共用同一向量模型，切换后既有知识库保持旧模型（换模型须新建库），记忆侧需重建索引。"
+                  description="向量模型候选按能力标签「向量模型」且已补齐向量维度筛出（不要求上架）；来源为平台模型（客户端本地档属自定义模型，不在此维护）。记忆与知识库共用同一向量模型，切换后既有知识库保持旧模型（换模型须新建库），记忆侧需重建索引。"
                   emptyHint={embeddingEmptyHint}
                   incompleteHint={excludedEmbeddingHint}
                 />

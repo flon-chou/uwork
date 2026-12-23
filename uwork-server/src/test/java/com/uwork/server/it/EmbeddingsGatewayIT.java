@@ -73,6 +73,7 @@ class EmbeddingsGatewayIT extends ItBase {
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_billing_subject");
         jdbc.update("DELETE FROM business_model_overlay");
+        jdbc.update("DELETE FROM system_model_defaults");
         jdbc.update("DELETE FROM business_model_channel");
         jdbc.update("DELETE FROM system_exchange_ratio");
         PriceSeed.clear(jdbc);
@@ -123,6 +124,29 @@ class EmbeddingsGatewayIT extends ItBase {
         if (upstream != null) {
             upstream.stop();
         }
+    }
+
+    @Test
+    void 向量模型无需上架_目录下发可用且可设为平台默认() throws Exception {
+        jdbc.update("DELETE FROM business_model_overlay WHERE model_id = ?", MODEL);
+
+        mvc.perform(get("/api/v1/admin/models")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].model_id").value(MODEL))
+                .andExpect(jsonPath("$[0].state").value("ready"))
+                .andExpect(jsonPath("$[0].default_state").value("ready"))
+                .andExpect(jsonPath("$[0].is_available").value(false));
+        mvc.perform(get("/api/v1/models").header("Authorization", ItAccounts.bearer(accessToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].is_available").value(true))
+                .andExpect(jsonPath("$[0].embedding_dimensions").value(1024));
+        mvc.perform(put("/api/v1/admin/model-defaults")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"embedding_model_id\":\"" + MODEL + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.embedding_model_id").value(MODEL));
     }
 
     @Test

@@ -1929,6 +1929,22 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     });
   });
 
+  it('向量模型上架列不展示开关（按默认配置使用）', async () => {
+    const model = adminModelFixture({
+      model_id: 'dashscope/text-embedding-v4',
+      label: 'Text Embedding V4',
+      capabilities: ['embedding'],
+      state: 'ready',
+      default_state: 'ready',
+      is_available: false,
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, [model])));
+    renderPage(<ModelsPage />);
+    expect(await screen.findByText('Text Embedding V4')).toBeInTheDocument();
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.getByLabelText('上架不适用 Text Embedding V4')).toBeInTheDocument();
+  });
+
   it('向量维度未补齐展示告警态，补齐后经渠道模型编辑契约保存', async () => {
     const model = adminModelFixture({
       model_id: 'dashscope/text-embedding-v4',

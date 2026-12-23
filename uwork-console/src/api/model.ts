@@ -341,6 +341,8 @@ export interface AdminModel {
   provider: string;
   icon_url: string | null;
   state: AdminModelState;
+  /** 默认用途就绪状态：渠道、价格与维度齐备即可，不要求上架；显式下架仍为 disabled。 */
+  default_state?: AdminModelState;
   is_available: boolean;
   default_level: string | null;
   default_level_override?: string | null;

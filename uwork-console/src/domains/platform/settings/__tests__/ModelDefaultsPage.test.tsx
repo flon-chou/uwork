@@ -240,6 +240,43 @@ describe('ModelDefaultsPage', () => {
     ).toBeInTheDocument();
   });
 
+  it('候选就绪按 default_state 判定，不要求上架（未上架对话/向量模型也可选）', async () => {
+    installApi({
+      models: [
+        adminModel({
+          model_id: 'deepseek/off-shelf',
+          label: '未上架对话',
+          capabilities: ['text'],
+          state: 'pending_config',
+          default_state: 'ready',
+          is_available: false,
+        }),
+        adminModel({
+          model_id: 'dashscope/emb',
+          label: '未上架向量',
+          capabilities: ['embedding'],
+          embedding_dimensions: 1024,
+          state: 'ready',
+          default_state: 'ready',
+          is_available: false,
+        }),
+      ],
+    });
+    renderPage();
+
+    const memorySelect = await screen.findByRole('combobox', {name: '记忆模型'});
+    await waitFor(() => expect(memorySelect).toBeEnabled());
+    await userEvent.click(memorySelect);
+    await waitFor(() => expect(visibleOptionTexts()).toEqual(['未上架对话（deepseek/off-shelf）']));
+    await userEvent.keyboard('{Escape}');
+
+    const embeddingSelect = screen.getByRole('combobox', {name: '向量模型'});
+    await userEvent.click(embeddingSelect);
+    await waitFor(() =>
+      expect(visibleOptionTexts()).toEqual(['未上架向量（dashscope/emb，向量维度 1024）']),
+    );
+  });
+
   it('读取中显示加载态并禁用表单与保存', async () => {
     let resolveDefaults: (response: Response) => void = () => {};
     const defaultsPromise = new Promise<Response>(resolve => {

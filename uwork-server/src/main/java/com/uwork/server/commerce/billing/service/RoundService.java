@@ -236,7 +236,11 @@ public class RoundService {
         final Subject subject;
         final PriceModelQueryService.EffectivePrice price;
         if (!known) {
-            models.requireReady(request.model_id());
+            if ("auxiliary".equals(roundKind)) {
+                models.requireDefaultReady(request.model_id());
+            } else {
+                models.requireReady(request.model_id());
+            }
             subject = resolveSubjectFor(principal, request.space_id(), request.model_id());
             price = prices
                     .effectiveAt(request.model_id(), now)

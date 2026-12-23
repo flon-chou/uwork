@@ -52,10 +52,10 @@ public class ModelDefaultsService {
         String memoryModelId = parseModelId(body, "memory_model_id");
         String embeddingModelId = parseModelId(body, "embedding_model_id");
         if (memoryModelId != null) {
-            models.requireReady(memoryModelId);
+            models.requireDefaultReady(memoryModelId);
         }
         if (embeddingModelId != null) {
-            models.requireReady(embeddingModelId);
+            models.requireDefaultReady(embeddingModelId);
         }
         ModelDefaultsDO before = repository.findLatest().orElse(null);
         int nextVersion = (before == null ? 0 : before.version()) + 1;

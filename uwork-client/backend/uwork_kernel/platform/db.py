@@ -30,10 +30,24 @@ def assert_local_schema(account_dir: Path) -> None:
         space_columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(business_space)")}
         session_columns = {str(r[1]) for r in conn.execute(
             "PRAGMA table_info(business_space_session)")}
+        pending_columns = {str(r[1]) for r in conn.execute(
+            "PRAGMA table_info(business_pending_reply)")}
+        outbox_columns = {str(r[1]) for r in conn.execute(
+            "PRAGMA table_info(business_settle_outbox)")}
+        custom_model_columns = {str(r[1]) for r in conn.execute(
+            "PRAGMA table_info(business_custom_model)")}
         tables = {str(r[0]) for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}
-    missing = ({"icon", "color"} - space_columns) | (
+    missing = (
+        {"icon", "color"} - space_columns
+    ) | (
         {"title_source", "workspace_id"} - session_columns
+    ) | (
+        {"round_kind"} - pending_columns
+    ) | (
+        {"round_kind"} - outbox_columns
+    ) | (
+        {"purpose", "dimensions"} - custom_model_columns
     )
     # 能力启停本机真源表（§3.11.1）：缺失即不兼容，不自动补表
     if "business_capability_state" not in tables:

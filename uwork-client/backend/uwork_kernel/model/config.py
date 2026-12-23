@@ -8,17 +8,12 @@ from typing import Any
 
 import httpx
 from agentscope.credential import OllamaCredential
-from agentscope.embedding import (
-    DashScopeEmbeddingModel,
-    EmbeddingModelBase,
-    GeminiEmbeddingModel,
-    OllamaEmbeddingModel,
-    OpenAIEmbeddingModel,
-)
+from agentscope.embedding import EmbeddingModelBase, OllamaEmbeddingModel
 from agentscope.model import ChatModelBase
 from fastapi import HTTPException
 from pydantic import SecretStr
 
+from uwork_kernel.model import catalog as model_catalog
 from uwork_kernel.model.custom import (
     ByokAnthropicGatewayCredential,
     ByokAnthropicGatewayModel,
@@ -34,12 +29,7 @@ from uwork_kernel.model.custom_store import (
     CustomModelStore,
     credential_type_of,
 )
-from uwork_kernel.model.gateway import (
-    GATEWAY_CREDENTIAL_TYPE,
-    GatewayChatModel,
-    GatewayCredential,
-    GatewayEmbeddingModel,
-)
+from uwork_kernel.model.gateway import GATEWAY_CREDENTIAL_TYPE
 from uwork_kernel.platform import runtime_auth as auth
 from uwork_kernel.platform.observability import trace_event_hooks
 from uwork_kernel.platform.runtime_auth import (
@@ -52,22 +42,17 @@ MODEL_DEFAULTS_PATH = "/api/v1/model-defaults"
 MEMORY_MODEL_REQUIRED = "MEMORY_MODEL_REQUIRED"
 VECTOR_MODEL_REQUIRED = "VECTOR_MODEL_REQUIRED"
 
-# 官方嵌入模型卡全集（平台模型维度按默认卡解析；与目录能力标签无关）
-EMBEDDING_MODEL_CLASSES = (
-    OpenAIEmbeddingModel,
-    DashScopeEmbeddingModel,
-    GeminiEmbeddingModel,
-    OllamaEmbeddingModel,
-)
-
 
 class ModelConfigUnavailable(RuntimeError):
-    """模型或凭证不可用，沿用已登记产品错误码。"""
+    """模型或凭证不可用，沿用已登记产品错误码；reason 供装配降级审计分类。"""
 
-    def __init__(self, code: str, message: str, *, status_code: int = 409) -> None:
+    def __init__(
+        self, code: str, message: str, *, status_code: int = 409, reason: str | None = None
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.status_code = status_code
+        self.reason = reason
 
 
 class ModelConfigResolver:
@@ -173,62 +158,6 @@ class _DefaultsUnavailable(RuntimeError):
     """账号级默认配置不可达或不可解析（内部原因，不直接外露）。"""
 
 
-def _gateway_base_url(server_url: str) -> str:
-    return f"{server_url.rstrip('/')}/api/v1/model-gateway/v1"
-
-
-def embedding_dimensions_of(model_id: str) -> int:
-    """按官方嵌入模型卡解析维度（平台模型 ID 可为 provider/upstream 形态）。"""
-    cards: dict[str, int] = {}
-    for cls in EMBEDDING_MODEL_CLASSES:
-        for card in cls.list_models():
-            cards.setdefault(card.name, int(card.dimensions))
-    if model_id in cards:
-        return cards[model_id]
-    upstream = model_id.rsplit("/", 1)[-1]
-    if upstream in cards:
-        return cards[upstream]
-    raise ModelConfigUnavailable(
-        VECTOR_MODEL_REQUIRED, f"向量模型缺少维度信息：{model_id}"
-    )
-
-
-def build_gateway_chat_model(
-    server_url: str, model_id: str, *, reply_hint: str = "unattributed"
-) -> GatewayChatModel:
-    """记忆模型专用网关实例：恒 ``thinking_enable=False``（不跟随用户档位）。"""
-    credential = GatewayCredential(
-        api_key=SecretStr(GATEWAY_TOKEN_PLACEHOLDER),
-        base_url=_gateway_base_url(server_url),
-    )
-    model = GatewayChatModel(
-        credential=credential,
-        model=model_id,
-        parameters=GatewayChatModel.Parameters(thinking_enable=False),
-    )
-    model.reply_hint = reply_hint
-    return model
-
-
-def build_gateway_embedding_model(
-    server_url: str,
-    model_id: str,
-    *,
-    dimensions: int,
-    reply_hint: str = "unattributed",
-) -> GatewayEmbeddingModel:
-    """平台向量模型网关实例：经统一嵌入出口逐调用带轮归属头。"""
-    credential = GatewayCredential(
-        api_key=SecretStr(GATEWAY_TOKEN_PLACEHOLDER),
-        base_url=_gateway_base_url(server_url),
-    )
-    model = GatewayEmbeddingModel(
-        credential=credential, model=model_id, dimensions=dimensions
-    )
-    model.reply_hint = reply_hint
-    return model
-
-
 class AccountMemoryModels:
     """账号级记忆模型与向量模型解析器（平台模型走网关，自定义模型走本机登记）。
 
@@ -298,17 +227,27 @@ class AccountMemoryModels:
             defaults = await self.read_defaults()
         except _DefaultsUnavailable as exc:
             raise ModelConfigUnavailable(
-                MEMORY_MODEL_REQUIRED, f"账号级记忆模型未配置或不可用：{exc}"
+                MEMORY_MODEL_REQUIRED,
+                f"账号级记忆模型未配置或不可用：{exc}",
+                reason=model_catalog.REASON_DEFAULTS_UNREACHABLE,
             ) from exc
         memory_model_id = (defaults.memory_model_id or "").strip()
         embedding_model_id = (defaults.embedding_model_id or "").strip()
         if not memory_model_id:
-            raise ModelConfigUnavailable(MEMORY_MODEL_REQUIRED, "账号级记忆模型未配置")
+            raise ModelConfigUnavailable(
+                MEMORY_MODEL_REQUIRED,
+                "账号级记忆模型未配置",
+                reason=model_catalog.REASON_DEFAULTS_UNCONFIGURED,
+            )
         if not embedding_model_id:
-            raise ModelConfigUnavailable(VECTOR_MODEL_REQUIRED, "账号级向量模型未配置")
+            raise ModelConfigUnavailable(
+                VECTOR_MODEL_REQUIRED,
+                "账号级向量模型未配置",
+                reason=model_catalog.REASON_DEFAULTS_UNCONFIGURED,
+            )
 
         chat_model = self._build_chat_model(memory_model_id)
-        embedding_model = self._build_embedding_model(embedding_model_id)
+        embedding_model = await self._build_embedding_model(embedding_model_id)
         return MemoryModels(
             chat_model=chat_model,
             embedding_model=embedding_model,
@@ -316,18 +255,41 @@ class AccountMemoryModels:
             embedding_model_id=embedding_model_id,
         )
 
+    async def read_models_catalog(self) -> list[dict[str, Any]]:
+        """读取云端模型目录快照（GET /api/v1/models）；不可达抛 ModelCatalogUnavailable。"""
+        return await model_catalog.fetch_platform_catalog(
+            self._client, self._auth.authorization()
+        )
+
+    async def read_platform_embedding_dimensions(self, model_id: str) -> int:
+        """平台向量模型维度取云端目录下发 embedding_dimensions（不猜维度）。"""
+        try:
+            rows = await self.read_models_catalog()
+        except model_catalog.ModelCatalogUnavailable as exc:
+            # 目录与默认配置同属云端默认模型解析面：不可达归 defaults_unreachable
+            raise ModelConfigUnavailable(
+                VECTOR_MODEL_REQUIRED,
+                f"云端模型目录不可达（{exc}）",
+                reason=model_catalog.REASON_DEFAULTS_UNREACHABLE,
+            ) from exc
+        try:
+            return model_catalog.require_embedding_dimensions(rows, model_id)
+        except model_catalog.PlatformModelError as exc:
+            raise ModelConfigUnavailable(
+                VECTOR_MODEL_REQUIRED, str(exc), reason=exc.reason
+            ) from exc
+
     def _build_chat_model(self, model_id: str) -> ChatModelBase:
         if model_id.startswith(BYOK_MODEL_PREFIX):
             return self._custom_chat_model(model_id)
-        return build_gateway_chat_model(self._server_url, model_id)
+        return model_catalog.build_gateway_chat_model(self._server_url, model_id)
 
-    def _build_embedding_model(self, model_id: str) -> EmbeddingModelBase[Any]:
+    async def _build_embedding_model(self, model_id: str) -> EmbeddingModelBase[Any]:
         if model_id.startswith(BYOK_MODEL_PREFIX):
             return self._custom_embedding_model(model_id)
-        return build_gateway_embedding_model(
-            self._server_url,
-            model_id,
-            dimensions=embedding_dimensions_of(model_id),
+        dimensions = await self.read_platform_embedding_dimensions(model_id)
+        return model_catalog.build_gateway_embedding_model(
+            self._server_url, model_id, dimensions=dimensions
         )
 
     def _custom_chat_model(self, model_id: str) -> ChatModelBase:
@@ -335,17 +297,23 @@ class AccountMemoryModels:
         accessor = configured_custom_models()
         if accessor is None:
             raise ModelConfigUnavailable(
-                MEMORY_MODEL_REQUIRED, "自定义模型登记未就绪"
+                MEMORY_MODEL_REQUIRED,
+                "自定义模型登记未就绪",
+                reason=model_catalog.REASON_MODEL_UNAVAILABLE,
             )
         store, secrets = accessor
         row = store.get(model_id.removeprefix(BYOK_MODEL_PREFIX))
         if row is None or not row.enabled or row.purpose != "chat":
             raise ModelConfigUnavailable(
-                MEMORY_MODEL_REQUIRED, f"自定义记忆模型不可用：{model_id}"
+                MEMORY_MODEL_REQUIRED,
+                f"自定义记忆模型不可用：{model_id}",
+                reason=model_catalog.REASON_MODEL_UNAVAILABLE,
             )
         if not secrets.get(row.id):
             raise ModelConfigUnavailable(
-                MEMORY_MODEL_REQUIRED, f"自定义记忆模型密钥尚未就绪：{model_id}"
+                MEMORY_MODEL_REQUIRED,
+                f"自定义记忆模型密钥尚未就绪：{model_id}",
+                reason=model_catalog.REASON_MODEL_UNAVAILABLE,
             )
         protocol_path = "anthropic" if row.protocol == "anthropic" else "v1"
         relay_url = f"{self._server_url}/api/v1/model-gateway/byok/{protocol_path}"
@@ -373,16 +341,26 @@ class AccountMemoryModels:
         """本地档向量模型：官方 OllamaCredential＋OllamaEmbeddingModel 本机直连。"""
         accessor = configured_custom_models()
         if accessor is None:
-            raise ModelConfigUnavailable(VECTOR_MODEL_REQUIRED, "自定义模型登记未就绪")
+            raise ModelConfigUnavailable(
+                VECTOR_MODEL_REQUIRED,
+                "自定义模型登记未就绪",
+                reason=model_catalog.REASON_MODEL_UNAVAILABLE,
+            )
         store, _ = accessor
         row = store.get(model_id.removeprefix(BYOK_MODEL_PREFIX))
         if row is None or not row.enabled or row.purpose != "embedding":
             raise ModelConfigUnavailable(
-                VECTOR_MODEL_REQUIRED, f"自定义向量模型不可用：{model_id}"
+                VECTOR_MODEL_REQUIRED,
+                f"自定义向量模型不可用：{model_id}",
+                reason=model_catalog.REASON_MODEL_UNAVAILABLE,
             )
         dimensions = row.dimensions
         if dimensions is None or dimensions <= 0:
-            raise ModelConfigUnavailable(VECTOR_MODEL_REQUIRED, f"向量模型缺少维度信息：{model_id}")
+            raise ModelConfigUnavailable(
+                VECTOR_MODEL_REQUIRED,
+                f"向量模型缺少维度信息：{model_id}",
+                reason=model_catalog.REASON_DIMENSION_MISSING,
+            )
         credential = OllamaCredential(host=row.base_url)
         try:
             model: EmbeddingModelBase[Any] = OllamaEmbeddingModel(
@@ -394,6 +372,8 @@ class AccountMemoryModels:
             if exc.name != "ollama":
                 raise
             raise ModelConfigUnavailable(
-                VECTOR_MODEL_REQUIRED, "本地档向量模型运行依赖缺失：ollama"
+                VECTOR_MODEL_REQUIRED,
+                "本地档向量模型运行依赖缺失：ollama",
+                reason=model_catalog.REASON_MODEL_UNAVAILABLE,
             ) from exc
         return model

@@ -12,12 +12,18 @@ from agentscope.embedding import EmbeddingResponse
 from fastapi import HTTPException
 
 from uwork_kernel.model import gateway as ledger
+from uwork_kernel.model.catalog import (
+    REASON_DEFAULTS_UNCONFIGURED,
+    REASON_DEFAULTS_UNREACHABLE,
+    REASON_DIMENSION_MISSING,
+    REASON_MODEL_UNAVAILABLE,
+    parse_embedding_dimensions,
+)
 from uwork_kernel.model.config import (
     MEMORY_MODEL_REQUIRED,
     VECTOR_MODEL_REQUIRED,
     AccountMemoryModels,
     ModelConfigUnavailable,
-    embedding_dimensions_of,
 )
 from uwork_kernel.model.gateway import (
     GatewayChatModel,
@@ -46,11 +52,21 @@ DEFAULTS = {
     "updated_at": "2026-12-23T00:00:00Z",
 }
 
+CATALOG: list[dict[str, Any]] = [
+    {
+        "model_id": "openai/text-embedding-3-small",
+        "is_available": True,
+        "embedding_dimensions": 1536,
+        "capabilities": ["embedding"],
+    }
+]
+
 
 def _client(
     payload: dict[str, Any] | None = None,
     *,
     status: int = 200,
+    catalog: list[dict[str, Any]] | None = None,
     captured: list[httpx.Request] | None = None,
     error: Exception | None = None,
 ) -> AccountMemoryModels:
@@ -59,6 +75,8 @@ def _client(
             captured.append(request)
         if error is not None:
             raise error
+        if request.url.path == "/api/v1/models":
+            return httpx.Response(200, json=catalog if catalog is not None else CATALOG)
         return httpx.Response(status, json=payload if payload is not None else DEFAULTS)
 
     return AccountMemoryModels(
@@ -71,7 +89,10 @@ def _client(
 async def test_resolve_builds_gateway_models_from_defaults() -> None:
     captured: list[httpx.Request] = []
     models = await _client(captured=captured).resolve()
-    assert captured[0].url.path == "/api/v1/model-defaults"
+    assert [request.url.path for request in captured] == [
+        "/api/v1/model-defaults",
+        "/api/v1/models",
+    ]
     assert captured[0].headers["authorization"] == "Bearer login-token"
     assert isinstance(models.chat_model, GatewayChatModel)
     assert isinstance(models.embedding_model, GatewayEmbeddingModel)
@@ -80,7 +101,7 @@ async def test_resolve_builds_gateway_models_from_defaults() -> None:
     # 记忆模型恒 thinking_enable=False（不跟随用户思考档位）
     assert models.chat_model.parameters.thinking_enable is False
     assert models.chat_model.model == "qwen3.8-flash"
-    # 平台模型经网关凭证与统一嵌入出口
+    # 平台模型经网关凭证与统一嵌入出口；维度取云端目录 embedding_dimensions
     assert isinstance(models.chat_model.credential, GatewayCredential)
     assert str(models.chat_model.credential.base_url) == (
         "http://cloud.test/api/v1/model-gateway/v1"
@@ -96,6 +117,7 @@ async def test_missing_memory_model_explicitly_rejected() -> None:
     with pytest.raises(ModelConfigUnavailable) as exc:
         await client.resolve()
     assert exc.value.code == MEMORY_MODEL_REQUIRED
+    assert exc.value.reason == REASON_DEFAULTS_UNCONFIGURED
 
 
 async def test_missing_vector_model_explicitly_rejected() -> None:
@@ -103,6 +125,7 @@ async def test_missing_vector_model_explicitly_rejected() -> None:
     with pytest.raises(ModelConfigUnavailable) as exc:
         await client.resolve()
     assert exc.value.code == VECTOR_MODEL_REQUIRED
+    assert exc.value.reason == REASON_DEFAULTS_UNCONFIGURED
 
 
 @pytest.mark.parametrize(
@@ -117,8 +140,9 @@ async def test_missing_vector_model_explicitly_rejected() -> None:
 async def test_unreachable_or_malformed_defaults_fail_closed(
     client: AccountMemoryModels,
 ) -> None:
-    with pytest.raises(ModelConfigUnavailable):
+    with pytest.raises(ModelConfigUnavailable) as exc:
         await client.resolve()
+    assert exc.value.reason == REASON_DEFAULTS_UNREACHABLE
 
 
 async def test_custom_model_ids_rejected_without_configured_registry(
@@ -132,11 +156,13 @@ async def test_custom_model_ids_rejected_without_configured_registry(
     with pytest.raises(ModelConfigUnavailable) as exc:
         await chat.resolve()
     assert exc.value.code == MEMORY_MODEL_REQUIRED
+    assert exc.value.reason == REASON_MODEL_UNAVAILABLE
 
     emb = _client({**DEFAULTS, "embedding_model_id": "byok:abc"})
     with pytest.raises(ModelConfigUnavailable) as exc2:
         await emb.resolve()
     assert exc2.value.code == VECTOR_MODEL_REQUIRED
+    assert exc2.value.reason == REASON_MODEL_UNAVAILABLE
 
 
 def _configure_custom_registry(
@@ -232,6 +258,7 @@ async def test_custom_chat_memory_model_rejects_missing_secret_or_wrong_purpose(
             {**DEFAULTS, "memory_model_id": BYOK_MODEL_PREFIX + row.id}
         ).resolve()
     assert exc.value.code == MEMORY_MODEL_REQUIRED
+    assert exc.value.reason == REASON_MODEL_UNAVAILABLE
 
     embedding_row = store.create(
         label="向量用途",
@@ -250,6 +277,7 @@ async def test_custom_chat_memory_model_rejects_missing_secret_or_wrong_purpose(
             {**DEFAULTS, "memory_model_id": BYOK_MODEL_PREFIX + embedding_row.id}
         ).resolve()
     assert exc2.value.code == MEMORY_MODEL_REQUIRED
+    assert exc2.value.reason == REASON_MODEL_UNAVAILABLE
 
 
 async def test_custom_embedding_model_uses_official_ollama_direct_connection(
@@ -379,6 +407,7 @@ async def test_custom_embedding_model_rejects_missing_or_invalid_dimension(
             {**DEFAULTS, "embedding_model_id": BYOK_MODEL_PREFIX + "legacyembed"}
         ).resolve()
     assert exc.value.code == VECTOR_MODEL_REQUIRED
+    assert exc.value.reason == REASON_DIMENSION_MISSING
 
     with sqlite3.connect(db) as conn:
         with pytest.raises(sqlite3.IntegrityError):
@@ -397,6 +426,7 @@ async def test_custom_embedding_model_rejects_missing_or_invalid_dimension(
             {**DEFAULTS, "embedding_model_id": BYOK_MODEL_PREFIX + "no-such-row"}
         ).resolve()
     assert missing.value.code == VECTOR_MODEL_REQUIRED
+    assert missing.value.reason == REASON_MODEL_UNAVAILABLE
 
     chat_row = store.create(
         label="对话用途",
@@ -413,14 +443,63 @@ async def test_custom_embedding_model_rejects_missing_or_invalid_dimension(
             {**DEFAULTS, "embedding_model_id": BYOK_MODEL_PREFIX + chat_row.id}
         ).resolve()
     assert wrong_purpose.value.code == VECTOR_MODEL_REQUIRED
+    assert wrong_purpose.value.reason == REASON_MODEL_UNAVAILABLE
 
 
-def test_embedding_dimensions_from_official_card_or_rejected() -> None:
-    assert embedding_dimensions_of("openai/text-embedding-3-small") == 1536
-    assert embedding_dimensions_of("text-embedding-3-large") == 3072
+async def test_platform_embedding_dimensions_come_from_catalog_not_official_card() -> None:
+    """平台维度取目录 embedding_dimensions：非官方卡值优先，缺失不猜维度。"""
+    catalog = [
+        {
+            "model_id": "openai/text-embedding-3-small",
+            "is_available": True,
+            "embedding_dimensions": 1024,
+        }
+    ]
+    models = await _client(catalog=catalog).resolve()
+    assert models.embedding_model.dimensions == 1024  # 非官方卡 1536
+
     with pytest.raises(ModelConfigUnavailable) as exc:
-        embedding_dimensions_of("unknown-provider/no-such-embedding-model")
+        await _client(
+            catalog=[
+                {
+                    "model_id": "openai/text-embedding-3-small",
+                    "is_available": False,
+                    "embedding_dimensions": None,
+                }
+            ]
+        ).resolve()
     assert exc.value.code == VECTOR_MODEL_REQUIRED
+    assert exc.value.reason == REASON_DIMENSION_MISSING
+
+
+async def test_platform_embedding_missing_from_catalog_rejected_even_with_official_card() -> None:
+    """移除官方嵌入卡作为维度来源：目录无该模型即不可用，不回落卡片维度。"""
+    with pytest.raises(ModelConfigUnavailable) as exc:
+        await _client(
+            {**DEFAULTS, "embedding_model_id": "text-embedding-3-large"},
+            catalog=[],
+        ).resolve()
+    assert exc.value.code == VECTOR_MODEL_REQUIRED
+    assert exc.value.reason == REASON_MODEL_UNAVAILABLE
+
+    with pytest.raises(ModelConfigUnavailable) as unavailable:
+        await _client(
+            catalog=[
+                {
+                    "model_id": "openai/text-embedding-3-small",
+                    "is_available": False,
+                    "embedding_dimensions": 1536,
+                }
+            ]
+        ).resolve()
+    assert unavailable.value.code == VECTOR_MODEL_REQUIRED
+    assert unavailable.value.reason == REASON_MODEL_UNAVAILABLE
+
+
+def test_parse_embedding_dimensions_accepts_positive_int_only() -> None:
+    assert parse_embedding_dimensions(1536) == 1536
+    for raw in (None, 0, -1, True, "1536", 15.5):
+        assert parse_embedding_dimensions(raw) is None
 
 
 async def test_gateway_embedding_model_headers_and_token(

@@ -7,8 +7,10 @@
   最后一个引用释放时显式 ``close``（官方公开拆除面）。
 - 模型注入：按空间构造时经官方公开参数 ``ReMeMiddleware.Parameters`` 注入
   账号级记忆模型（对话）与账号级向量模型（嵌入）；两模型实例固定于构造、
-  不取自 Agent，缺失或不可用显式拒绝（不再回落官方环境变量默认模型或仅
-  关键词检索）。
+  不取自 Agent。会话轮装配工厂捕获模型解析与构造异常后降级为空装配并写
+  审计事件 ``memory.assembly_degraded``（不阻断整轮、不回落官方环境变量
+  默认模型或仅关键词检索）；注册表直调与主动操作（整理/重建索引）仍显式
+  拒绝（§8.19.1）。
 - 轮归属：记忆模型是独立实例，官方会话模型的轮归属种入不作用于它；记忆
   中间件在其每轮执行上下文内自行种入 ``reply_hint``（写回归属当前轮）。
 - 写入门禁：非 active 状态（归档 status='archived' 等）空间
@@ -21,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 import shutil
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -30,17 +33,22 @@ from typing import Any
 
 from agentscope.middleware import ReMeMiddleware
 
+from uwork_kernel.model.catalog import REASON_MODEL_UNAVAILABLE
 from uwork_kernel.model.config import (
     MEMORY_MODEL_REQUIRED,
     AccountMemoryModels,
     MemoryModels,
     ModelConfigUnavailable,
 )
+from uwork_kernel.platform.audit import AuditWriter
 from uwork_kernel.platform.db import connect_db
 from uwork_kernel.platform.runtime_auth import RuntimeAuthState
 
 _REME_DIR_NAME = ".reme"
 _RESUME_EVENT_TYPES = frozenset({"USER_CONFIRM_RESULT", "EXTERNAL_EXECUTION_RESULT"})
+MEMORY_ASSEMBLY_DEGRADED_EVENT = "memory.assembly_degraded"
+
+logger = logging.getLogger("uwork_kernel.knowledge.memory")
 
 # 短 ID 形状（§2.3.1）：base32 小写字母数字（服务端 _new_space_id 生成面）。
 # 删除目录前校验，防恶意值经 ``account_dir/"memory"/space_id`` 拼接逃逸
@@ -253,15 +261,69 @@ class MemoryRegistry:
             self._condition.notify_all()
 
 
+class MemoryAssemblyAudit:
+    """记忆装配降级审计：端侧哈希链 business_audit_outbox，载荷仅元数据零正文。"""
+
+    def __init__(self, db_path: Path) -> None:
+        self._db_path = db_path
+        self._writer = AuditWriter()
+
+    def record(
+        self, *, reason: str, error_class: str, space_id: str, session_id: str
+    ) -> None:
+        payload: dict[str, object] = {
+            "reason": reason,
+            "error_class": error_class,
+            "space_id": space_id,
+            "session_id": session_id,
+        }
+        with connect_db(self._db_path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._writer.append(conn, MEMORY_ASSEMBLY_DEGRADED_EVENT, payload)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+
+
+def _degradation_reason(exc: Exception) -> str:
+    reason = getattr(exc, "reason", None)
+    return reason if isinstance(reason, str) and reason else REASON_MODEL_UNAVAILABLE
+
+
+def _record_degraded(
+    audit: MemoryAssemblyAudit | None, exc: Exception, space_id: str, session_id: str
+) -> None:
+    if audit is None:
+        return
+    try:
+        audit.record(
+            reason=_degradation_reason(exc),
+            error_class=type(exc).__name__,
+            space_id=space_id,
+            session_id=session_id,
+        )
+    except Exception as audit_exc:
+        # 审计落盘失败不阻断整轮装配（降级语义仍生效；只记异常类名，零正文）
+        logger.warning(
+            "memory.assembly_degraded_audit_failed error_class=%s",
+            type(audit_exc).__name__,
+        )
+
+
 def build_memory_middleware_factory(
     resolve_binding: Callable[..., Any],
     registry: MemoryRegistry,
+    *,
+    audit: MemoryAssemblyAudit | None = None,
 ) -> Callable[..., Awaitable[list[MemoryMiddleware]]]:
     """装配工厂（create_app extra_agent_middlewares 公开签名，§8.7 注入行）。
 
     ``resolve_binding(user_id, agent_id, session_id)`` 返回该会话所属空间的
     ``(space_id, status)``（可为协程；None=无绑定/空间已删除）；非 active
-    状态与无绑定返回空装配（不装配即不写入）。
+    状态与无绑定返回空装配（不装配即不写入）。模型解析或构造异常按 §8.19.1
+    降级为空装配并写审计事件（不阻断整轮）。
     """
 
     async def factory(
@@ -273,7 +335,11 @@ def build_memory_middleware_factory(
         if binding is None:
             return []
         space_id, status = binding
-        instance = await registry.acquire(space_id, space_status=status)
+        try:
+            instance = await registry.acquire(space_id, space_status=status)
+        except Exception as exc:
+            _record_degraded(audit, exc, space_id, session_id)
+            return []
         return [instance] if instance is not None else []
 
     return factory
@@ -305,4 +371,8 @@ def build_account_memory_wiring(
             return None
         return space.id, space.status
 
-    return registry, build_memory_middleware_factory(resolve_binding, registry)
+    return registry, build_memory_middleware_factory(
+        resolve_binding,
+        registry,
+        audit=MemoryAssemblyAudit(account_dir / "platform.db"),
+    )

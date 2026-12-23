@@ -1,9 +1,9 @@
 """``GET /v1/model-defaults``：账号级记忆模型与向量模型只读状态（不提供设置入口）。
 
-只读解析：读取云端账号级默认配置，按本机自定义模型登记与官方嵌入模型卡判定
-可用性；不构造模型实例、不改平台与本地档模型的构造语义。云端不可达、未配置
-或模型不可用时如实返回 ``null``／``available=false``＋``reason``，不编造默认值、
-不回落假模型名。
+只读解析：读取云端账号级默认配置，按本机自定义模型登记与云端目录
+``embedding_dimensions`` 判定可用性；不构造模型实例、不改平台与本地档模型
+的构造语义。云端不可达、未配置或模型不可用时如实返回 ``null``／
+``available=false``＋``reason``，不编造默认值、不回落假模型名。
 """
 
 from __future__ import annotations
@@ -14,11 +14,8 @@ from typing import Any
 import httpx
 from fastapi import APIRouter
 
-from uwork_kernel.model.config import (
-    AccountMemoryModels,
-    ModelConfigUnavailable,
-    embedding_dimensions_of,
-)
+from uwork_kernel.model.catalog import ModelCatalogUnavailable, platform_catalog_entry
+from uwork_kernel.model.config import AccountMemoryModels
 from uwork_kernel.model.custom import configured_custom_models
 from uwork_kernel.model.custom_store import BYOK_MODEL_PREFIX
 from uwork_kernel.model.display import display_name_of
@@ -144,7 +141,9 @@ def _describe_custom_embedding(model_id: str) -> dict[str, Any]:
     }
 
 
-def _describe_embedding_model(model_id: str | None) -> dict[str, Any]:
+async def _describe_embedding_model(
+    resolver: AccountMemoryModels, model_id: str | None
+) -> dict[str, Any]:
     cleaned = (model_id or "").strip()
     if not cleaned:
         return {**_unavailable("账号级向量模型未配置"), "dimensions": None}
@@ -152,11 +151,41 @@ def _describe_embedding_model(model_id: str | None) -> dict[str, Any]:
         return _describe_custom_embedding(cleaned)
     label = display_name_of(cleaned)
     try:
-        dimensions = embedding_dimensions_of(cleaned)
-    except ModelConfigUnavailable as exc:
+        rows = await resolver.read_models_catalog()
+    except ModelCatalogUnavailable as exc:
         return {
-            **_unavailable(str(exc), model_id=cleaned, label=label, source="platform"),
+            **_unavailable(
+                f"云端模型目录不可达（{exc}）",
+                model_id=cleaned,
+                label=label,
+                source="platform",
+            ),
             "dimensions": None,
+        }
+    entry = platform_catalog_entry(rows, cleaned)
+    if entry is None:
+        return {
+            **_unavailable(
+                f"向量模型不在平台目录：{cleaned}",
+                model_id=cleaned,
+                label=label,
+                source="platform",
+            ),
+            "dimensions": None,
+        }
+    dimensions = entry.embedding_dimensions
+    if dimensions is None:
+        reason: str | None = f"向量模型缺少维度信息：{cleaned}"
+    elif not entry.is_available:
+        reason = f"向量模型不可用：{cleaned}"
+    else:
+        reason = None
+    if reason is not None:
+        return {
+            **_unavailable(
+                reason, model_id=cleaned, label=label, source="platform"
+            ),
+            "dimensions": dimensions,
         }
     return {
         "model_id": cleaned,
@@ -193,7 +222,9 @@ def build_model_defaults_router(
         return {
             "version": defaults.version,
             "memory_model": _describe_memory_model(defaults.memory_model_id),
-            "embedding_model": _describe_embedding_model(defaults.embedding_model_id),
+            "embedding_model": await _describe_embedding_model(
+                resolver, defaults.embedding_model_id
+            ),
             "updated_at": defaults.updated_at,
         }
 

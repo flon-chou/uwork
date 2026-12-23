@@ -1,10 +1,11 @@
-"""能力与窗口来自云端上游同步快照，官方卡仅提供既有思考档位映射。"""
+"""能力、窗口与向量维度来自云端目录快照，官方卡仅提供既有思考档位映射。"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
 
+import httpx
 from agentscope.model import (
     AnthropicChatModel,
     DashScopeChatModel,
@@ -17,10 +18,17 @@ from agentscope.model import (
     VolcengineChatModel,
     XAIChatModel,
 )
+from pydantic import SecretStr
 
 from uwork_kernel.model.display import display_name_of
+from uwork_kernel.model.gateway import (
+    GatewayChatModel,
+    GatewayCredential,
+    GatewayEmbeddingModel,
+)
 from uwork_kernel.model.preference import PLATFORM_LEVELS, level_map_for_runtime, window_bounds
 from uwork_kernel.model.window import default_window_tokens as compute_default_window_tokens
+from uwork_kernel.platform.runtime_auth import GATEWAY_TOKEN_PLACEHOLDER
 
 # 官方公开模型类全集（能力卡唯一来源；Ollama 为本地端点不入平台目录）
 OFFICIAL_MODEL_CLASSES = (
@@ -39,6 +47,141 @@ THINKING_OUTPUT_TYPE = "application/x-thinking"
 
 # 不可用原因（§9.7）：商业两原因（套餐不含/组织未授权）在云端 DTO 现状下合并展示
 REASON_COMMERCIAL = "套餐不含或组织未授权"
+
+# 云端模型目录读取路径（内核 overlay 读取路径同源：GET /api/v1/models）
+MODEL_CATALOG_PATH = "/api/v1/models"
+
+# 记忆装配降级审计原因分类（§8.19.1，唯一登记）
+REASON_DEFAULTS_UNCONFIGURED = "defaults_unconfigured"
+REASON_DEFAULTS_UNREACHABLE = "defaults_unreachable"
+REASON_MODEL_UNAVAILABLE = "model_unavailable"
+REASON_DIMENSION_MISSING = "dimension_missing"
+
+
+class ModelCatalogUnavailable(RuntimeError):
+    """云端模型目录不可达或形状非法。"""
+
+
+class PlatformModelError(RuntimeError):
+    """平台模型在目录中不可用或维度缺失（reason 为降级原因分类）。"""
+
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class PlatformCatalogEntry:
+    """云端目录单行投影：可用性与向量维度（维度缺失＝None，不猜维度）。"""
+
+    model_id: str
+    is_available: bool
+    embedding_dimensions: int | None
+
+
+def parse_embedding_dimensions(raw: Any) -> int | None:
+    """目录下发的向量维度：仅接受正整数，其余按缺失处理。"""
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw <= 0:
+        return None
+    return raw
+
+
+def platform_catalog_entry(
+    rows: list[dict[str, Any]] | None, model_id: str
+) -> PlatformCatalogEntry | None:
+    for row in rows or []:
+        if isinstance(row, dict) and row.get("model_id") == model_id:
+            return PlatformCatalogEntry(
+                model_id=model_id,
+                is_available=bool(row.get("is_available", True)),
+                embedding_dimensions=parse_embedding_dimensions(
+                    row.get("embedding_dimensions")
+                ),
+            )
+    return None
+
+
+def require_embedding_dimensions(
+    rows: list[dict[str, Any]] | None, model_id: str
+) -> int:
+    """平台向量模型维度取目录 embedding_dimensions；缺失/不可用抛 PlatformModelError。"""
+    entry = platform_catalog_entry(rows, model_id)
+    if entry is None:
+        raise PlatformModelError(
+            REASON_MODEL_UNAVAILABLE, f"向量模型不在平台目录：{model_id}"
+        )
+    if entry.embedding_dimensions is None:
+        raise PlatformModelError(
+            REASON_DIMENSION_MISSING, f"向量模型缺少维度信息：{model_id}"
+        )
+    if not entry.is_available:
+        raise PlatformModelError(
+            REASON_MODEL_UNAVAILABLE, f"向量模型不可用：{model_id}"
+        )
+    return entry.embedding_dimensions
+
+
+async def fetch_platform_catalog(
+    client: httpx.AsyncClient, authorization: str | None
+) -> list[dict[str, Any]]:
+    """读取云端模型目录（GET /api/v1/models）；不可达/形状非法显式失败。"""
+    if not authorization:
+        raise ModelCatalogUnavailable("内核未持有登录态")
+    try:
+        response = await client.get(
+            MODEL_CATALOG_PATH, headers={"Authorization": authorization}
+        )
+    except httpx.HTTPError as exc:
+        raise ModelCatalogUnavailable("请求失败") from exc
+    if response.status_code != 200:
+        raise ModelCatalogUnavailable(f"HTTP {response.status_code}")
+    try:
+        body = response.json()
+    except ValueError as exc:
+        raise ModelCatalogUnavailable("响应非 JSON") from exc
+    if not isinstance(body, list):
+        raise ModelCatalogUnavailable("响应形状非法")
+    return [row for row in body if isinstance(row, dict)]
+
+
+def _gateway_base_url(server_url: str) -> str:
+    return f"{server_url.rstrip('/')}/api/v1/model-gateway/v1"
+
+
+def build_gateway_chat_model(
+    server_url: str, model_id: str, *, reply_hint: str = "unattributed"
+) -> GatewayChatModel:
+    """记忆模型专用网关实例：恒 ``thinking_enable=False``（不跟随用户档位）。"""
+    credential = GatewayCredential(
+        api_key=SecretStr(GATEWAY_TOKEN_PLACEHOLDER),
+        base_url=_gateway_base_url(server_url),
+    )
+    model = GatewayChatModel(
+        credential=credential,
+        model=model_id,
+        parameters=GatewayChatModel.Parameters(thinking_enable=False),
+    )
+    model.reply_hint = reply_hint
+    return model
+
+
+def build_gateway_embedding_model(
+    server_url: str,
+    model_id: str,
+    *,
+    dimensions: int,
+    reply_hint: str = "unattributed",
+) -> GatewayEmbeddingModel:
+    """平台向量模型网关实例：经统一嵌入出口逐调用带轮归属头。"""
+    credential = GatewayCredential(
+        api_key=SecretStr(GATEWAY_TOKEN_PLACEHOLDER),
+        base_url=_gateway_base_url(server_url),
+    )
+    model = GatewayEmbeddingModel(
+        credential=credential, model=model_id, dimensions=dimensions
+    )
+    model.reply_hint = reply_hint
+    return model
 
 
 @dataclass(frozen=True)
@@ -67,6 +210,7 @@ class MergedModelView:
     provider: str | None = None
     icon_url: str | None = None
     capabilities: list[str] | None = None
+    embedding_dimensions: int | None = None
 
 
 def _capabilities_of(raw: Any) -> list[str] | None:
@@ -174,6 +318,9 @@ def merged_models(
             provider=overlay.get("provider"),
             icon_url=overlay.get("icon_url"),
             capabilities=_capabilities_of(overlay.get("capabilities")),
+            embedding_dimensions=parse_embedding_dimensions(
+                overlay.get("embedding_dimensions")
+            ),
         ))
     views.sort(key=lambda v: (v.display_group or "", v.sort_order, v.model_id))
     return views

@@ -25,6 +25,7 @@ from tests.support.memory_models import stub_models_factory
 from uwork_kernel.api.memories import build_dream_router
 from uwork_kernel.knowledge.dream import DreamService
 from uwork_kernel.knowledge.memory import MemoryRegistry
+from uwork_kernel.model.config import MEMORY_MODEL_REQUIRED, ModelConfigUnavailable
 from uwork_kernel.platform.reme_app import build_reme_app_config
 from uwork_kernel.space.manager import SpaceWorkspaceManager
 
@@ -270,6 +271,76 @@ async def test_dream_http_endpoints(tmp_path: Path) -> None:
         else:
             os.environ["UWORK_DATA_ROOT"] = old
 
+
+
+async def test_active_dream_operations_fail_explicitly_without_models(
+    tmp_path: Path,
+) -> None:
+    """主动操作不降级：模型不可用时记忆整理/重建索引显式失败（错误码不变）。"""
+
+    async def unavailable_models() -> Any:
+        raise ModelConfigUnavailable(MEMORY_MODEL_REQUIRED, "账号级记忆模型未配置")
+
+    space = "spaaaaaaaaaa01"
+    registry = MemoryRegistry(tmp_path, models_factory=unavailable_models)
+    service = DreamService(
+        registry, aux_round=FakeAuxRound(), app_factory=RecordingAppFactory()
+    )
+    with pytest.raises(ModelConfigUnavailable) as exc:
+        await service.trigger(space, "manual")
+    assert exc.value.code == MEMORY_MODEL_REQUIRED
+
+    daily = tmp_path / "memory" / space / ".reme" / "daily"
+    daily.mkdir(parents=True, exist_ok=True)
+    (daily / "2026-11-23.md").write_text("# 卡\n\n- 要点\n", encoding="utf-8")
+    with pytest.raises(ModelConfigUnavailable) as reindex_exc:
+        await service.delete_memory(space, "2026-11-23")
+    assert reindex_exc.value.code == MEMORY_MODEL_REQUIRED
+
+
+async def test_dream_http_endpoint_explicit_error_when_models_unavailable(
+    tmp_path: Path,
+) -> None:
+    """POST /v1/spaces/{id}/dream：模型不可用时显式映射 HTTP（code 不变）。"""
+    import os
+
+    from uwork_kernel.platform.db import init_databases
+
+    data_root = tmp_path / "data-root"
+    old = os.environ.get("UWORK_DATA_ROOT")
+    os.environ["UWORK_DATA_ROOT"] = str(data_root)
+    try:
+        account_dir = data_root / "accounts" / ACCOUNT
+        init_databases(account_dir)
+        manager = SpaceWorkspaceManager(account_dir)
+        space = manager.create_space("缺模型空间")
+
+        async def unavailable_models() -> Any:
+            raise ModelConfigUnavailable(MEMORY_MODEL_REQUIRED, "账号级记忆模型未配置")
+
+        registry = MemoryRegistry(account_dir, models_factory=unavailable_models)
+        service = DreamService(
+            registry, aux_round=FakeAuxRound(), app_factory=RecordingAppFactory()
+        )
+        app = FastAPI()
+        app.include_router(build_dream_router(service, manager))
+        daily = account_dir / "memory" / space.id / ".reme" / "daily"
+        daily.mkdir(parents=True, exist_ok=True)
+        (daily / "2026-11-23.md").write_text("# 卡\n\n- 要点\n", encoding="utf-8")
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as c:
+            response = await c.post(f"/v1/spaces/{space.id}/dream", json={})
+            assert response.status_code == 409
+            assert response.json()["detail"]["code"] == MEMORY_MODEL_REQUIRED
+            deleted = await c.delete(f"/v1/spaces/{space.id}/memories/2026-11-23")
+            assert deleted.status_code == 409
+            assert deleted.json()["detail"]["code"] == MEMORY_MODEL_REQUIRED
+    finally:
+        if old is None:
+            del os.environ["UWORK_DATA_ROOT"]
+        else:
+            os.environ["UWORK_DATA_ROOT"] = old
 
 
 def test_reme_app_config_keeps_memory_lifecycle_jobs() -> None:

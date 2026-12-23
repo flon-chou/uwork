@@ -30,6 +30,14 @@ class FakeCloud:
             "embedding_model_id": DEFAULT_EMBEDDING_MODEL,
             "updated_at": "2026-12-23T00:00:00Z",
         }
+        self.catalog: list[dict[str, Any]] = [
+            {
+                "model_id": DEFAULT_EMBEDDING_MODEL,
+                "is_available": True,
+                "embedding_dimensions": DEFAULT_DIMENSIONS,
+                "capabilities": ["embedding"],
+            }
+        ]
         self._lock = threading.Lock()
         self.embedding_calls: list[dict[str, Any]] = []
         self.precheck_calls: list[dict[str, Any]] = []
@@ -45,7 +53,7 @@ class FakeCloud:
             def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
                 return
 
-            def _reply(self, status: int, payload: dict[str, Any]) -> None:
+            def _reply(self, status: int, payload: Any) -> None:
                 body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 self.send_response(status)
                 self.send_header("content-type", "application/json")
@@ -69,6 +77,11 @@ class FakeCloud:
                     with cloud._lock:
                         payload = dict(cloud.defaults)
                     self._reply(200, payload)
+                    return
+                if path == "/api/v1/models":
+                    with cloud._lock:
+                        rows = [dict(row) for row in cloud.catalog]
+                    self._reply(200, rows)
                     return
                 if path.startswith("/api/v1/me/billing/rounds/"):
                     reply_id = path.rsplit("/", 1)[-1]

@@ -1,6 +1,7 @@
 """账号级模型默认配置只读端点判据（GET /v1/model-defaults；§9.11；US-CLI-104）。
 
-- 平台默认模型只读解析：展示名/来源/维度，不构造模型实例、不触发额外云端调用；
+- 平台默认模型只读解析：展示名/来源/维度（维度取云端目录 embedding_dimensions），
+  不构造模型实例、不触发额外云端调用；
 - 云端不可达、未登录、非 2xx、形状非法与未配置：如实返回 null／available=false＋reason，
   不编造默认值、不回落假模型名；
 - 自定义对话/向量模型：按本机登记（启用态/用途/密钥/维度/本地档依赖）判定可用性；
@@ -33,6 +34,15 @@ DEFAULTS: dict[str, Any] = {
     "updated_at": "2026-12-23T00:00:00Z",
 }
 
+CATALOG: list[dict[str, Any]] = [
+    {
+        "model_id": "openai/text-embedding-3-small",
+        "is_available": True,
+        "embedding_dimensions": 1536,
+        "capabilities": ["embedding"],
+    }
+]
+
 AUTH = RuntimeAuthState("login-token", "gw-token")
 
 
@@ -52,6 +62,8 @@ def _app(
     payload: dict[str, Any] | None = None,
     *,
     status: int = 200,
+    catalog: list[dict[str, Any]] | None = None,
+    catalog_status: int = 200,
     error: Exception | None = None,
     auth_state: RuntimeAuthState | None = None,
 ) -> tuple[FastAPI, list[httpx.Request]]:
@@ -61,6 +73,11 @@ def _app(
         captured.append(request)
         if error is not None:
             raise error
+        if request.url.path == "/api/v1/models":
+            return httpx.Response(
+                catalog_status,
+                json=catalog if catalog is not None else CATALOG,
+            )
         return httpx.Response(status, json=payload if payload is not None else DEFAULTS)
 
     app = FastAPI()
@@ -103,8 +120,11 @@ async def test_platform_defaults_resolved_read_only() -> None:
         "reason": None,
         "dimensions": 1536,
     }
-    # 只读解析：仅一次云端默认配置读取，不构造模型实例、不额外请求目录
-    assert [str(request.url.path) for request in captured] == ["/api/v1/model-defaults"]
+    # 只读解析：读取默认配置与云端目录（维度取目录 embedding_dimensions），不构造模型实例
+    assert [str(request.url.path) for request in captured] == [
+        "/api/v1/model-defaults",
+        "/api/v1/models",
+    ]
 
 
 async def test_unconfigured_defaults_report_missing_without_fake_names() -> None:
@@ -278,7 +298,7 @@ async def test_custom_embedding_without_registry_reports_unavailable(
     }
 
 
-async def test_platform_embedding_without_card_reports_reason() -> None:
+async def test_platform_embedding_without_catalog_entry_reports_reason() -> None:
     app, _ = _app({**DEFAULTS, "embedding_model_id": "unknown/model-x"})
     body = await _get(app)
     assert body["embedding_model"] == {
@@ -286,9 +306,70 @@ async def test_platform_embedding_without_card_reports_reason() -> None:
         "label": "Unknown/model-X",
         "source": "platform",
         "available": False,
-        "reason": "向量模型缺少维度信息：unknown/model-x",
+        "reason": "向量模型不在平台目录：unknown/model-x",
         "dimensions": None,
     }
+
+
+async def test_platform_embedding_dimension_reflects_catalog_value() -> None:
+    app, _ = _app(
+        catalog=[
+            {
+                "model_id": "openai/text-embedding-3-small",
+                "is_available": True,
+                "embedding_dimensions": 1024,
+            }
+        ]
+    )
+    body = await _get(app)
+    assert body["embedding_model"]["available"] is True
+    assert body["embedding_model"]["dimensions"] == 1024
+
+
+async def test_platform_embedding_missing_dimension_reports_reason() -> None:
+    app, _ = _app(
+        catalog=[
+            {
+                "model_id": "openai/text-embedding-3-small",
+                "is_available": False,
+                "embedding_dimensions": None,
+            }
+        ]
+    )
+    body = await _get(app)
+    assert body["embedding_model"] == {
+        "model_id": "openai/text-embedding-3-small",
+        "label": "Openai/text-Embedding-3-Small",
+        "source": "platform",
+        "available": False,
+        "reason": "向量模型缺少维度信息：openai/text-embedding-3-small",
+        "dimensions": None,
+    }
+
+
+async def test_platform_embedding_unavailable_or_catalog_unreachable_reports_reason() -> None:
+    unavailable_app, _ = _app(
+        catalog=[
+            {
+                "model_id": "openai/text-embedding-3-small",
+                "is_available": False,
+                "embedding_dimensions": 1536,
+            }
+        ]
+    )
+    unavailable = await _get(unavailable_app)
+    assert unavailable["embedding_model"]["available"] is False
+    assert unavailable["embedding_model"]["reason"] == (
+        "向量模型不可用：openai/text-embedding-3-small"
+    )
+    # 目录维度已补齐时不因不可用而丢失展示值（如实反映目录值）
+    assert unavailable["embedding_model"]["dimensions"] == 1536
+
+    unreachable_app, _ = _app(catalog_status=503, catalog=[])
+    unreachable = await _get(unreachable_app)
+    assert unreachable["embedding_model"]["available"] is False
+    assert unreachable["embedding_model"]["reason"] == "云端模型目录不可达（HTTP 503）"
+    assert unreachable["embedding_model"]["dimensions"] is None
 
 
 async def test_endpoint_assembled_in_account_runtime(

@@ -25,14 +25,12 @@ from agentscope.app.rag.knowledge_base_manager import (
     KnowledgeBaseNotFoundError,
 )
 from agentscope.app.storage import KnowledgeBaseRecord
-from agentscope.embedding import EmbeddingModelCard
 from agentscope.rag import ApproxTokenChunker, Chunk, ChunkerBase, KnowledgeBase, QdrantStore
 
 from uwork_kernel.knowledge.importer import LOCAL_PARSERS, OfficialKbApi
-from uwork_kernel.model.config import (
-    EMBEDDING_MODEL_CLASSES,
-    AccountMemoryModels,
-)
+from uwork_kernel.model.catalog import ModelCatalogUnavailable, platform_catalog_entry
+from uwork_kernel.model.config import AccountMemoryModels
+from uwork_kernel.model.gateway import GATEWAY_CREDENTIAL_TYPE
 from uwork_kernel.platform.errors import CodeMessageError
 from uwork_kernel.turn.auxiliary import AuxiliaryRoundService
 
@@ -113,14 +111,25 @@ class KbBlobStore(LocalBlobStore):
         return super()._path_for(key)
 
 
-def embedding_card_of(model_id: str) -> EmbeddingModelCard | None:
-    """按平台模型 ID（provider/upstream 形态）匹配官方嵌入模型卡。"""
-    candidates = (model_id, model_id.rsplit("/", 1)[-1])
-    for cls in EMBEDDING_MODEL_CLASSES:
-        for card in cls.list_models():
-            if card.name in candidates:
-                return card
-    return None
+async def require_locked_embedding_available(
+    storage: Any, account_id: str, account_models: Any, record: Any
+) -> None:
+    """建库锁定嵌入模型仍可用（凭据存在；平台模型须在云端目录且可用）。"""
+    cfg = record.data.embedding_model_config
+    credential = await storage.get_credential(account_id, cfg.credential_id)
+    if credential is None:
+        raise KbError(KB_EMBEDDING_UNAVAILABLE, "建库锁定的嵌入模型不可用（凭据缺失）")
+    if cfg.type != GATEWAY_CREDENTIAL_TYPE:
+        return
+    try:
+        rows = await account_models.read_models_catalog()
+    except ModelCatalogUnavailable as exc:
+        raise KbError(
+            KB_EMBEDDING_UNAVAILABLE, f"建库锁定的嵌入模型不可用：{cfg.model}"
+        ) from exc
+    entry = platform_catalog_entry(rows, cfg.model)
+    if entry is None or not entry.is_available:
+        raise KbError(KB_EMBEDDING_UNAVAILABLE, f"建库锁定的嵌入模型不可用：{cfg.model}")
 
 
 class IndexingKnowledgeBase(KnowledgeBase):

@@ -76,7 +76,7 @@ class UpstreamPriceSyncIT extends ItBase {
         ChannelAdapterDefinition dashscope = new ChannelAdapterService(json).find("dashscope").orElseThrow();
         doReturn(Optional.of(new ChannelAdapterDefinition(dashscope.provider(), dashscope.label(),
                 dashscope.baseUrl(), dashscope.protocol(), dashscope.maxRetries(), dashscope.timeoutMs(),
-                "http://127.0.0.1:" + upstream.getAddress().getPort() + "/api/v1/models")))
+                "http://127.0.0.1:" + upstream.getAddress().getPort() + "/api/v1/models", null, null)))
                 .when(adapters).find("dashscope");
         jdbc.update("INSERT INTO business_model_channel (id,name,provider,api_key_cipher,model_catalog)"
                 + " VALUES (?,?,?,?,?)", CHANNEL_ID, "price-channel", "dashscope",

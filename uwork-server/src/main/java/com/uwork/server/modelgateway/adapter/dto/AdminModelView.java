@@ -13,6 +13,8 @@ public record AdminModelView(
         String icon_url,
         String state,
         String default_state,
+        String model_kind,
+        String pricing_scheme,
         boolean is_available,
         String default_level,
         Integer rate_version,

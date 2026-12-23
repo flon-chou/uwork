@@ -158,7 +158,7 @@
 
 | 域 | 表 |
 |---|---|
-| 系统 | system_auth_config、system_audit_event（含链校验列）、system_email_config（2026-11-20 阶段 3 Q-5 裁定登记）、system_pricing_config（公告配置，2026-11-20 底座整改 T12 登记）、system_reconcile_run（对账任务结果，2026-11-20 底座整改 T09 登记）、system_exchange_ratio（平台积分兑换比例，2026-12-22 用户裁定登记）、system_usage_profile（平台用量画像，2026-12-22 ADR-030 登记）、system_model_defaults（平台级默认模型配置：记忆模型与向量模型，2026-12-23 登记，ADR-034） |
+| 系统 | system_auth_config、system_audit_event（含链校验列）、system_email_config（2026-11-20 阶段 3 Q-5 裁定登记）、system_pricing_config（公告配置，2026-11-20 底座整改 T12 登记）、system_reconcile_run（对账任务结果，2026-11-20 底座整改 T09 登记）、system_exchange_ratio（平台积分兑换比例，2026-12-22 用户裁定登记）、system_usage_profile（平台用量画像，2026-12-22 ADR-030 登记）、system_model_defaults（平台级默认模型配置：记忆模型、向量模型与重排模型，2026-12-23 登记、2026-12-24 增补重排模型，ADR-034） |
 | 身份 | business_account、business_account_identity、business_registration_ticket、business_auth_session、business_auth_refresh_token（轮换历史，2026-11-20 底座整改 T02 登记）、business_account_deletion_request、business_email_reuse_blocklist、business_account_merge_log |
 | 组织 | business_organization、business_membership、business_organization_invitation、business_organization_policy、business_organization_member_quota、business_organization_space |
 | 计费 | business_plan、business_plan_snapshot、business_subscription、business_order、business_refund、business_invoice、business_billing_subject、business_credit_lot、business_credit_ledger_entry、business_settle_batch（status 含 closing）、business_usage_record |
@@ -202,6 +202,8 @@ business_space、business_space_folder、business_space_session、business_space
 
 **V31 向量模型维度运营补齐（候选，2026-12-23 登记，迁移目录当前最大 V30，实施前重核顺延）**：候选 `V31__snapshot_embedding_dimensions.sql`（只登记候选，不创建迁移文件）：`business_model_sync_snapshot` 新增可空列 `embedding_dimensions INT`（上游同步的向量维度；`NULL`＝上游未提供）。运营补齐值存快照 `operator_overrides.embedding_dimensions`（与 `context_window`/`max_output_tokens` 同构：正整数，显式 `null` 清除运营值；`operator_overrides` 为既有 JSON 列，无需 DDL）。只增列，不改写既有数据、历史账务、调用记录与价格快照；不写种子行。
 
+**V32 默认重排模型（2026-12-24 登记，迁移目录当前最大 V31 顺延）**：`V32__default_rerank_model.sql` 为 `system_model_defaults` 新增 `rerank_model_id VARCHAR(96) NOT NULL DEFAULT ''`（空串＝未配置，沿用记忆/向量默认模型存储约定；DDL 见下方 §2.7.1 系统段）。只增列，不改写既有数据、历史账务、调用记录与价格快照；不写种子行。
+
 **阶段 5 价格模型迁移（2026-12-21 登记，迁移目录当前最大 V22 顺延）**：`V23__price_three_layer_tables.sql` 只新增独立命名的新价格四表 `business_provider_price_version`（供应商原价版本）、`business_provider_price_tier`（阶梯原价）、`business_provider_price_time_band`（忙闲时段原价）、`business_model_price_version`（平台价版本）（DDL 见下方 §2.7.1 定价段）；旧表 `business_provider_price`、`business_model_price` 保持原名、原结构、原数据不动（随后由 V24 守卫清空并退役，见下）。本迁移不改写或删除任何既有数据，不触碰历史账务与调用记录；本批不动 `business_model_time_band`、`business_discount_rule`、`business_exchange_rate`。
 **V24 旧价格表退役迁移（2026-12-21 登记，迁移目录当前最大 V23 顺延）**：`V24__retire_legacy_price_tables.sql` 清空 `business_model_price`、`business_provider_price`、`business_model_time_band` 并 DROP TABLE 五张旧/死表（含 `business_discount_rule`、`business_exchange_rate`）；以 Flyway placeholder `price_legacy_reset_authorized` 守卫（默认 false，旧价格表或死表存在数据且未授权时在任何数据改写前失败，空库可直接迁移）；历史账单、调用记录、账本与价格快照不动。
 **V25 忙闲时段移除节假日列（2026-12-21 登记，迁移目录当前最大 V24 顺延）**：`V25__drop_time_band_holiday.sql` 删除 `business_provider_price_time_band.holiday_as_idle` 列（本阶段不实现法定节假日按空闲，另立事项）；以 Flyway placeholder `price_time_band_holiday_drop_authorized` 守卫（默认 false，表内存在时段行且未授权时在任何结构或数据改写前失败，空库可直接迁移）；仅删列，保留时段行与其它列。
@@ -243,10 +245,11 @@ CREATE TABLE system_usage_profile (              -- 平台用量画像（US-PLT-
   CHECK (ABS(input_weight + output_weight + cache_read_weight + cache_write_weight - 1) < 0.000001)
 ) ENGINE=InnoDB;
 
-CREATE TABLE system_model_defaults (             -- 平台级默认模型配置（2026-12-23 登记，ADR-034；账号级有效值默认取本表最新行，客户端暂不提供设置入口）
+CREATE TABLE system_model_defaults (             -- 平台级默认模型配置（2026-12-23 登记、2026-12-24 增补重排模型，ADR-034；账号级有效值默认取本表最新行，客户端暂不提供设置入口）
   version INT PRIMARY KEY,                       -- 版本化行：version 递增，最新行即当前生效配置；无行＝未配置（不写种子行）
   memory_model_id VARCHAR(96) NOT NULL,          -- 默认记忆模型（对话模型，平台模型 ID）；记忆写回与记忆整理的默认对话模型
-  embedding_model_id VARCHAR(96) NOT NULL,       -- 默认向量模型（平台模型 ID，能力标签 embedding）；记忆与知识库共用同一向量模型（M6）
+  embedding_model_id VARCHAR(96) NOT NULL,       -- 默认向量模型（平台模型 ID，模型类型 embedding）；记忆与知识库共用同一向量模型（M6）
+  rerank_model_id VARCHAR(96) NOT NULL DEFAULT '', -- 默认重排模型（平台模型 ID，模型类型 rerank；V32）；空串＝未配置（检索不启用重排），仅支持平台目录模型
   updated_by VARCHAR(64) NOT NULL,
   created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
 ) ENGINE=InnoDB;
@@ -806,7 +809,7 @@ CREATE TABLE business_device (
   UNIQUE KEY uq_device_account_key (account_id, public_key_fingerprint)   -- 账号内指纹唯一（T03；§3.2 整改计划）：吊销后同指纹不复用新建设备
 ) ENGINE=InnoDB;
 
-CREATE TABLE business_model_sync_snapshot (   -- 上游同步快照（展示与下发真源；不参与路由、计费与就绪判定）
+CREATE TABLE business_model_sync_snapshot (   -- 上游同步快照（展示与下发真源；能力标签派生模型类型与计价形态，不直接参与路由与就绪判定）
   model_id VARCHAR(96) PRIMARY KEY,           -- 平台模型 ID：{provider}/{upstream_model_id}
   upstream_model_id VARCHAR(96) NOT NULL,
   name VARCHAR(128),
@@ -1086,7 +1089,7 @@ CREATE TABLE business_diagnostic_event (
 
 ### 2.7.1.1 商业化域目标结构与破坏性重建（2026-11-25 裁定）
 
-- **配置归属**：供应商地址、协议、重试默认值由代码拥有的模型适配器提供；上游模型的能力、上下文窗口、最大输出、向量维度与原价由上游同步快照承载（展示与下发真源；能力、窗口与档位不参与路由、计费与就绪判定，向量维度进入向量用途就绪判定且维度取值本身不参与路由与计费），上游缺的由运营补齐维护（能力标签、窗口、档位、向量维度、价格）；服务端拥有渠道目录、上游同步快照（含重新同步差异）、业务覆盖层、价格版本与就绪状态。管理接口不受理 `level_map`、展示分组、排序与风险标记。
+- **配置归属**：供应商地址、协议、重试默认值由代码拥有的模型适配器提供；上游模型的能力、上下文窗口、最大输出、向量维度与原价由上游同步快照承载（展示与下发真源；能力标签用于展示、筛选并派生模型类型与计价形态，窗口与档位不参与路由、计费与就绪判定，向量维度进入向量用途就绪判定且维度取值本身不参与路由与计费），上游缺的由运营补齐维护（能力标签、窗口、档位、向量维度、价格）；服务端拥有渠道目录、上游同步快照（含重新同步差异）、业务覆盖层、价格版本与就绪状态。管理接口不受理 `level_map`、展示分组、排序与风险标记。
 - **渠道**：`business_model_channel` 仅保留 `id/name/provider/custom_base_url/custom_protocol/api_key_cipher/model_catalog/status/last_probe_*/created_at/updated_at`。删除 `base_url/priority/weight/retry_policy/param_mapping`；预设渠道运行配置由适配器解析，自定义渠道使用统一默认重试与超时。渠道与供应商一对一：`provider` 加唯一键 `uq_model_channel_provider`，创建时校验（含自定义渠道供应商标识）。`model_catalog` 条目为 `{model_id, upstream_model_id, capabilities?}`，`model_id` 按 `{provider}/{upstream_model_id}` 生成。
 - **模型覆盖**：`business_model_overlay` 仅保留 `model_id/is_available/default_level/display_name/updated_at`；`default_level` 为可空业务默认档（NULL＝不设默认档；取值平台五档含 `xhigh`，V21 起可空）；支持档位与预置默认档在同步快照（`thinking_levels/default_level`；支持档位的运营维护值在快照 `operator_overrides.thinking_levels`，预置默认档仅作推导兜底、不在快照层覆盖），不新增到覆盖层；向量维度在上游同步快照 `embedding_dimensions`，运营补齐值在快照 `operator_overrides.embedding_dimensions`（与 `context_window`/`max_output_tokens` 同构），不新增到覆盖层；`display_name` 为可空运营显示名覆盖，空值按模型 ID 自动命名。默认窗口不落库，由客户端按模型上下文窗口（上游同步快照优先）计算 `default_window_tokens = min(200000, floor(context_size × 0.90))`（§9.4），服务端不下发该字段。展示分组与排序由系统计算。
 - **套餐当前配置**：`business_plan` 直接保存商品要素与 `config_version`，状态仅 `active/disabled`，币种固定 `CNY`；`seat_count` 仅组织套餐允许非空且必须大于零。不同席位是不同套餐，下单不接收 `seats`。V6 增加生成列 `active_trial` 与唯一索引 `uq_plan_active_trial`，数据库强制同一时间最多一个在售体验套餐；激活第二个返回 409 `ORDER_INVALID_STATE`。

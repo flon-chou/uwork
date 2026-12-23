@@ -20,6 +20,7 @@ import type {
   PriceDimensionState,
   PriceTierView,
   PriceTimeBandView,
+  PricingScheme,
   ProviderPricePublishInput,
 } from '@/api/model';
 
@@ -113,11 +114,21 @@ export function hasPlatformPriceChanges(model: AdminModel, values: PlatformPrice
   );
 }
 
-export function validateProviderPriceValues(values: ProviderPriceValues): string | null {
+export function validateProviderPriceValues(
+  values: ProviderPriceValues,
+  scheme: PricingScheme = 'token_four_dim',
+): string | null {
   const currencyValid = /^[A-Z]{3}$/.test((values.currency ?? '').trim().toUpperCase());
   const unitValid = Boolean((values.price_unit ?? '').trim());
   if (!currencyValid || !unitValid) {
     return '原价币种与单位随上游同步，请先重新同步上游价目';
+  }
+  if (scheme === 'input_token_only') {
+    const input = values.input_uncached_price ?? null;
+    if (input !== null && (!Number.isFinite(input) || input < 0)) {
+      return '输入（文本 token）原价不能为负';
+    }
+    return null;
   }
   const dimensions: Array<{label: string; value: number | null}> = [
     {label: '输入（缓存未命中）', value: values.input_uncached_price ?? null},
@@ -211,6 +222,24 @@ export function buildProviderPriceInput(model: AdminModel, values: ProviderPrice
   const provider = model.provider_price;
   const inputDim = dimensionInput(values.input_uncached_price,
     provider ? {state: provider.input_uncached_state, price: provider.input_uncached_price} : undefined);
+  if (model.pricing_scheme === 'input_token_only') {
+    return {
+      model_id: model.model_id,
+      currency: (values.currency ?? '').trim().toUpperCase(),
+      price_unit: (values.price_unit ?? '').trim(),
+      input_uncached_state: inputDim.state,
+      input_uncached_price: inputDim.price,
+      cache_read_state: 'declared_free',
+      cache_read_price: null,
+      cache_write_state: 'declared_free',
+      cache_write_price: null,
+      output_state: 'declared_free',
+      output_price: null,
+      thinking_output_price: null,
+      tiers: [],
+      time_bands: [],
+    };
+  }
   const cacheReadDim = dimensionInput(values.cache_read_price,
     provider ? {state: provider.cache_read_state, price: provider.cache_read_price} : undefined);
   const cacheWriteDim = dimensionInput(values.cache_write_price,
@@ -260,6 +289,7 @@ export interface PlatformPricePreview {
 export function derivePlatformPreview(
   values: ProviderPriceValues & PlatformPriceValues,
   platformRatio: number | null,
+  scheme: PricingScheme = 'token_four_dim',
 ): PlatformPricePreview | null {
   const factor = (Number(platformRatio) || 0) * (Number(values.coefficient) || 0);
   if (!Number.isFinite(factor) || factor <= 0) {
@@ -277,6 +307,15 @@ export function derivePlatformPreview(
     }
     return Number((price * factor).toFixed(6));
   };
+  if (scheme === 'input_token_only') {
+    return {
+      input_uncached: convert(values.input_uncached_price ?? null),
+      cache_read: null,
+      cache_write: null,
+      output: null,
+      thinking_output: null,
+    };
+  }
   const output = values.output_price ?? null;
   let thinking: number | null = null;
   if (values.thinking_output_price !== null && values.thinking_output_price !== undefined && output !== null) {
@@ -300,6 +339,30 @@ export default function ProviderPriceForm({model}: {model: AdminModel}) {
   const cacheRead = Form.useWatch('cache_read_price', form);
   const cacheWrite = Form.useWatch('cache_write_price', form);
   const output = Form.useWatch('output_price', form);
+  if (model.pricing_scheme === 'input_token_only') {
+    const hasMissingInput = inputUncached === null || inputUncached === undefined;
+    return (
+      <Flex vertical gap={12}>
+        <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
+          按文本输入 tokens 计费，其余维度不适用
+        </Typography.Text>
+        {hasMissingInput && (
+          <Alert
+            type="warning"
+            showIcon
+            title="输入原价未提供：模型不可用，请补齐输入原价或填 0 表示不收费"
+          />
+        )}
+        <Row gutter={[16, 12]}>
+          <Col xs={24} sm={12} md={8}>
+            <Form.Item name="input_uncached_price" label="输入（文本 token）">
+              <InputNumber min={0} step={0.01} placeholder="未提供" style={{width: '100%'}} />
+            </Form.Item>
+          </Col>
+        </Row>
+      </Flex>
+    );
+  }
   const prices = [inputUncached, cacheRead, cacheWrite, output];
   const hasMissing = prices.some(value => value === null || value === undefined);
   return (
@@ -492,11 +555,12 @@ export function PlatformPriceForm({
   const {token} = theme.useToken();
   const effectiveMode = Form.useWatch('price_effective_mode', form) as EffectiveMode | undefined;
   const watched = Form.useWatch([], form) as (ProviderPriceValues & PlatformPriceValues) | undefined;
+  const inputOnly = model.pricing_scheme === 'input_token_only';
   const preview = watched ? derivePlatformPreview({
     ...providerPriceInitialValues(model),
     ...platformPriceInitialValues(model),
     ...watched,
-  }, platformRatio) : null;
+  }, platformRatio, model.pricing_scheme) : null;
   const frozenRatio = model.exchange_ratio;
   const ratioMismatch =
     frozenRatio !== null && platformRatio !== null && frozenRatio !== platformRatio;
@@ -585,12 +649,14 @@ export function PlatformPriceForm({
         )}
         <div style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
+          gridTemplateColumns: inputOnly ? 'minmax(0, 1fr)' : 'repeat(5, minmax(0, 1fr))',
           border: `1px solid ${token.colorBorderSecondary}`,
           borderRadius: token.borderRadius,
           overflow: 'hidden',
         }}>
-          {([
+          {(inputOnly ? [
+            ['输入（文本 token）', platformValue(preview?.input_uncached)],
+          ] : [
             ['输入（缓存未命中）', platformValue(preview?.input_uncached)],
             ['缓存命中', platformValue(preview?.cache_read)],
             ['缓存写入', platformValue(preview?.cache_write)],

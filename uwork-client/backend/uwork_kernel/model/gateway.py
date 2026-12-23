@@ -2,20 +2,22 @@
 
 from __future__ import annotations
 
+import re
 import secrets
 from typing import Any, Literal
 
+import httpx
 from agentscope.credential import CredentialBase
 from agentscope.embedding import EmbeddingResponse, OpenAIEmbeddingModel
 from agentscope.formatter import OpenAIChatFormatter
-from agentscope.message import Msg
-from agentscope.model import OpenAIChatModel
+from agentscope.message import Msg, TextBlock
+from agentscope.model import ChatModelBase, OpenAIChatModel, StructuredResponse
 from fastapi import HTTPException
-from pydantic import SecretStr
+from pydantic import BaseModel, SecretStr
 
 from uwork_kernel.platform import runtime_auth as auth
 from uwork_kernel.platform.assembly_timing import mark_assembly
-from uwork_kernel.platform.observability import outbound_trace_headers
+from uwork_kernel.platform.observability import outbound_trace_headers, trace_event_hooks
 from uwork_kernel.platform.runtime_auth import (
     GATEWAY_TOKEN_PLACEHOLDER,
     KERNEL_AUTH_UNAVAILABLE,
@@ -165,3 +167,134 @@ class GatewayEmbeddingModel(OpenAIEmbeddingModel):
         return await super()._call_api(
             inputs, extra_headers=extra_headers, **kwargs
         )
+
+
+_QUERY_RE = re.compile(r"<user-query>\s*(.*?)\s*</user-query>", re.DOTALL)
+_CANDIDATE_RE = re.compile(
+    r'^<candidate id="(c\d+)"[^>]*>\n(.*)\n</candidate>$', re.DOTALL
+)
+
+
+def _text_blocks(messages: Any) -> list[str]:
+    texts: list[str] = []
+    for message in messages or []:
+        content = getattr(message, "content", None)
+        if content is None and isinstance(message, dict):
+            content = message.get("content")
+        if isinstance(content, str):
+            texts.append(content)
+        elif isinstance(content, list):
+            for block in content:
+                if isinstance(block, TextBlock):
+                    texts.append(block.text)
+    return texts
+
+
+def extract_rerank_inputs(messages: Any) -> tuple[str, list[tuple[str, str]]]:
+    """解析官方 rerank 消息：``<user-query>`` 与纯文本 ``<candidate id="cN">`` 文本块。
+
+    非文本候选（仅 header 文本块＋DataBlock）不进入 documents；query 或文本候选
+    缺失抛 ValueError（由上层 RecordingRerankModel 记 rerank_failed 保向量序）。
+    """
+    query: str | None = None
+    candidates: list[tuple[str, str]] = []
+    for text in _text_blocks(messages):
+        if query is None:
+            match = _QUERY_RE.search(text)
+            if match is not None:
+                query = match.group(1)
+                continue
+        candidate = _CANDIDATE_RE.match(text)
+        if candidate is not None:
+            candidates.append((candidate.group(1), candidate.group(2)))
+    if query is None:
+        raise ValueError("rerank 消息缺少 user-query")
+    if not candidates:
+        raise ValueError("rerank 消息缺少文本候选")
+    return query, candidates
+
+
+class GatewayRerankModel(ChatModelBase):
+    """网关重排模型：适配官方 ``RAGMiddleware.rerank_model`` 公开契约（§6.5.7）。"""
+
+    type: Literal["uwork_gateway_rerank"] = "uwork_gateway_rerank"
+    reply_hint: str = "unattributed"
+
+    class Parameters(BaseModel):
+        pass
+
+    def __init__(
+        self, *, credential: GatewayCredential, model: str, **kwargs: Any
+    ) -> None:
+        mark_assembly("model")
+        kwargs.setdefault("max_retries", 0)
+        transport = kwargs.pop("transport", None)
+        if credential.api_key.get_secret_value() == GATEWAY_TOKEN_PLACEHOLDER:
+            token = auth.current.snapshot().gateway_token
+            if not token:
+                raise HTTPException(
+                    status_code=503,
+                    detail={"code": KERNEL_AUTH_UNAVAILABLE,
+                            "message": "内核未持有网关令牌"},
+                )
+            credential = credential.model_copy(update={"api_key": SecretStr(token)})
+        super().__init__(
+            credential=credential,
+            model=model,
+            parameters=self.Parameters(),
+            stream=False,
+            **kwargs,
+        )
+        self._token = credential.api_key.get_secret_value()
+        self._client = httpx.AsyncClient(
+            trust_env=False,
+            transport=transport,
+            timeout=30,
+            event_hooks=trace_event_hooks(),
+        )
+
+    def _gateway_headers(self) -> dict[str, str]:
+        return {
+            **gateway_headers(self.reply_hint),
+            "Authorization": f"Bearer {self._token}",
+        }
+
+    async def _call_api(self, *args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("GatewayRerankModel 仅支持 generate_structured_output")
+
+    async def generate_structured_output(
+        self, messages: Any, structured_model: Any, **kwargs: Any
+    ) -> StructuredResponse:
+        del structured_model, kwargs
+        query, candidates = extract_rerank_inputs(messages)
+        base_url = str(getattr(self.credential, "base_url", "") or "").rstrip("/")
+        response = await self._client.post(
+            f"{base_url}/reranks",
+            json={
+                "model": self.model,
+                "query": query,
+                "documents": [text for _, text in candidates],
+            },
+            headers=self._gateway_headers(),
+        )
+        if response.status_code != 200:
+            raise RuntimeError(f"重排网关调用失败：HTTP {response.status_code}")
+        try:
+            body = response.json()
+        except ValueError as exc:
+            raise RuntimeError("重排网关响应非 JSON") from exc
+        results = body.get("results") if isinstance(body, dict) else None
+        if not isinstance(results, list):
+            raise RuntimeError("重排网关响应缺少 results")
+        ids: list[str] = []
+        for item in results:
+            if not isinstance(item, dict):
+                continue
+            index = item.get("index")
+            if isinstance(index, bool) or not isinstance(index, int):
+                continue
+            if 0 <= index < len(candidates):
+                candidate_id = candidates[index][0]
+                if candidate_id not in ids:
+                    ids.append(candidate_id)
+        return StructuredResponse(content={"ids": ids})

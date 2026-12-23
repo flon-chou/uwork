@@ -59,7 +59,16 @@ public class MeteringEndpoint {
 
     /** 嵌入出口按嵌入口径归一（仅输入，其余三维明确记 0），用量明细来源记 embedding（§6.5.6）。 */
     public void onCallFinished(String requestId, int retrySeq, String usageJson, boolean embedding) {
-        NormalizedUsage usage = embedding ? normalizer.normalizeEmbedding(usageJson) : normalizer.normalize(usageJson);
+        onCallFinished(requestId, retrySeq, usageJson, embedding ? "embedding" : "model_call");
+    }
+
+    /** 按出口类型归一用量并结算：embedding/rerank 仅输入，其余四零值；source 落用量明细（§5.13.2）。 */
+    public void onCallFinished(String requestId, int retrySeq, String usageJson, String source) {
+        NormalizedUsage usage = switch (source) {
+            case "embedding" -> normalizer.normalizeEmbedding(usageJson);
+            case "rerank" -> normalizer.normalizeRerank(usageJson);
+            default -> normalizer.normalize(usageJson);
+        };
         Long input = usage.measured() ? usage.input() : null;
         // 实测行的输出维度沿旧口径：上游未给出时记 0（旧解析缺省 0）——成本核算要求输入输出俱在，
         // 落 NULL 会被当作未知成本放弃；嵌入归一自身已给出明确 0
@@ -85,7 +94,7 @@ public class MeteringEndpoint {
         if (probe != null) {
             probe.blockAt("USAGE_WRITTEN"); // T08 恢复-1 注入点：usage 已写、结算未提交
         }
-        accounting.settleCall(requestId, retrySeq, embedding ? "embedding" : "model_call");
+        accounting.settleCall(requestId, retrySeq, source);
         if (probe != null) {
             probe.blockAt("SETTLED"); // T08 恢复-1 注入点：结算已提交
         }

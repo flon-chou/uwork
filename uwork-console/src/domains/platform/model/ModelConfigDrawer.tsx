@@ -138,6 +138,9 @@ export default function ModelConfigDrawer({
     return null;
   }
   const isEmbeddingModel = model.capabilities?.includes('embedding') ?? false;
+  const pricingScheme = model.pricing_scheme ?? 'token_four_dim';
+  const nonChatModel = pricingScheme !== 'token_four_dim' || (model.model_kind ?? 'chat') !== 'chat';
+  const inputOnlyPricing = pricingScheme === 'input_token_only';
   const embeddingDimensions = model.embedding_dimensions ?? null;
   const embeddingSource = model.field_sources?.embedding_dimensions;
   const liveEmbeddingValue = embeddingDraft !== undefined ? embeddingDraft : embeddingDimensions;
@@ -159,16 +162,17 @@ export default function ModelConfigDrawer({
     const nextDisplay = values.display_name.trim();
     const displayChanged = nextDisplay !== (model.display_name ?? '');
     const defaults: ModelDefaultsRequest = {
-      // 向量模型不参与上架：编辑默认档/显示名时不把未上架向量模型带入已下架态
-      is_available: isEmbeddingModel && model.state !== 'disabled' ? true : model.is_available,
-      default_level: values.default_level ?? null,
+      // 非对话模型不参与上架：编辑默认档/显示名时不把未上架模型带入已下架态
+      is_available: (nonChatModel || isEmbeddingModel) && model.state !== 'disabled'
+        ? true : model.is_available,
+      default_level: nonChatModel ? null : values.default_level ?? null,
       ...(displayChanged ? {display_name: nextDisplay} : {}),
     };
     // 表单与比较均以覆盖层实际存储值为准（default_level_override），不把快照推导的生效值回写覆盖存储值
     const storedDefault = model.default_level_override ?? null;
-    const defaultsChanged =
-      defaults.default_level !== storedDefault ||
-      displayChanged;
+    const defaultsChanged = nonChatModel
+      ? displayChanged
+      : defaults.default_level !== storedDefault || displayChanged;
     const providerChanged = hasProviderPriceChanges(model, values);
     const platformChanged = hasPlatformPriceChanges(model, values);
     // 向量维度：填值写入运营覆盖；留空仅在当前为运营覆盖时清除覆盖（回退上游快照），与窗口覆盖口径一致
@@ -206,7 +210,7 @@ export default function ModelConfigDrawer({
     let providerPrice: ProviderPricePublishInput | null = null;
     let price: ModelPricePublishInput | null = null;
     if (providerChanged) {
-      const invalidProvider = validateProviderPriceValues(values);
+      const invalidProvider = validateProviderPriceValues(values, pricingScheme);
       if (invalidProvider) {
         setError(invalidProvider);
         message.error(invalidProvider);
@@ -382,34 +386,36 @@ export default function ModelConfigDrawer({
                     <Input placeholder={autoDisplayName(model.model_id)} maxLength={96} allowClear />
                   </Form.Item>
                 </Col>
-                <Col xs={24} sm={12}>
-                  <Form.Item name="default_level" label="默认思考档"
-                    extra={(
-                      <Flex vertical gap={2}>
-                        <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
-                          {`当前生效：${model.default_level
-                            ? thinkingLevelLabel(model.default_level)
-                            : '未设置（随快照推导或无档位）'}`}
-                        </Typography.Text>
-                        {storedInvalid && (
-                          <Typography.Text type="warning" style={{fontSize: token.fontSizeSM}}>
-                            {`已存默认档 ${thinkingLevelLabel(storedDefault)} 不属于模型支持档位（${supportedText}），保存会被拒绝，请清除或改选`}
+                {!nonChatModel && (
+                  <Col xs={24} sm={12}>
+                    <Form.Item name="default_level" label="默认思考档"
+                      extra={(
+                        <Flex vertical gap={2}>
+                          <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
+                            {`当前生效：${model.default_level
+                              ? thinkingLevelLabel(model.default_level)
+                              : '未设置（随快照推导或无档位）'}`}
                           </Typography.Text>
-                        )}
-                        {storedInvalid && (
-                          <Button size="small" type="link" style={{padding: 0, width: 'fit-content'}}
-                            onClick={() => form.setFieldValue('default_level', null)}>
-                            清除默认档覆盖
-                          </Button>
-                        )}
-                      </Flex>
-                    )}>
-                    <Select placeholder={!levelsKnown
-                      ? '上游未提供（可在渠道模型维护支持档位）'
-                      : supportedLevels.length === 0 ? '该模型无支持档位' : '不设默认档（随快照推导）'}
-                      allowClear options={defaultLevelOptions} />
-                  </Form.Item>
-                </Col>
+                          {storedInvalid && (
+                            <Typography.Text type="warning" style={{fontSize: token.fontSizeSM}}>
+                              {`已存默认档 ${thinkingLevelLabel(storedDefault)} 不属于模型支持档位（${supportedText}），保存会被拒绝，请清除或改选`}
+                            </Typography.Text>
+                          )}
+                          {storedInvalid && (
+                            <Button size="small" type="link" style={{padding: 0, width: 'fit-content'}}
+                              onClick={() => form.setFieldValue('default_level', null)}>
+                              清除默认档覆盖
+                            </Button>
+                          )}
+                        </Flex>
+                      )}>
+                      <Select placeholder={!levelsKnown
+                        ? '上游未提供（可在渠道模型维护支持档位）'
+                        : supportedLevels.length === 0 ? '该模型无支持档位' : '不设默认档（随快照推导）'}
+                        allowClear options={defaultLevelOptions} />
+                    </Form.Item>
+                  </Col>
+                )}
               </Row>
               {isEmbeddingModel && (
                 <Row gutter={[16, 8]}>
@@ -500,8 +506,10 @@ function autoDisplayName(modelId: string): string {
 }
 
 function initialValues(model: AdminModel): DrawerValues {
+  const nonChat = (model.pricing_scheme ?? 'token_four_dim') !== 'token_four_dim'
+    || (model.model_kind ?? 'chat') !== 'chat';
   return {
-    default_level: model.default_level_override ?? null,
+    default_level: nonChat ? null : model.default_level_override ?? null,
     display_name: model.display_name ?? '',
     embedding_dimensions: model.embedding_dimensions ?? null,
     ...providerPriceInitialValues(model),
@@ -543,33 +551,38 @@ function buildChange(
     });
   }
   let title = `更新${model.label}配置`;
+  const inputOnly = model.pricing_scheme === 'input_token_only';
+  const nonChat = inputOnly
+    || (model.model_kind ?? 'chat') !== 'chat';
   if (providerPrice) {
     title = price ? `发布${model.label}原价与平台价` : `发布${model.label}供应商原价`;
     diffRows.push({field: '原价币种/单位', after: `${providerPrice.currency} / ${providerPrice.price_unit}`});
     diffRows.push({
-      field: '输入（缓存未命中）',
+      field: inputOnly ? '输入（文本 token）' : '输入（缓存未命中）',
       after: stateSummary(providerPrice.input_uncached_state, providerPrice.input_uncached_price),
     });
-    diffRows.push({
-      field: '缓存命中',
-      after: stateSummary(providerPrice.cache_read_state, providerPrice.cache_read_price),
-    });
-    diffRows.push({
-      field: '缓存写入',
-      after: stateSummary(providerPrice.cache_write_state, providerPrice.cache_write_price),
-    });
-    diffRows.push({
-      field: '输出',
-      after: stateSummary(providerPrice.output_state, providerPrice.output_price),
-    });
-    if (providerPrice.thinking_output_price !== null) {
-      diffRows.push({field: '思考模式输出价', after: providerPrice.thinking_output_price});
-    }
-    if (providerPrice.tiers.length > 0) {
-      diffRows.push({field: '阶梯原价档位', after: `${providerPrice.tiers.length} 档`});
-    }
-    if (providerPrice.time_bands.length > 0) {
-      diffRows.push({field: '忙闲时段', after: `${providerPrice.time_bands.length} 个时段`});
+    if (!inputOnly) {
+      diffRows.push({
+        field: '缓存命中',
+        after: stateSummary(providerPrice.cache_read_state, providerPrice.cache_read_price),
+      });
+      diffRows.push({
+        field: '缓存写入',
+        after: stateSummary(providerPrice.cache_write_state, providerPrice.cache_write_price),
+      });
+      diffRows.push({
+        field: '输出',
+        after: stateSummary(providerPrice.output_state, providerPrice.output_price),
+      });
+      if (providerPrice.thinking_output_price !== null) {
+        diffRows.push({field: '思考模式输出价', after: providerPrice.thinking_output_price});
+      }
+      if (providerPrice.tiers.length > 0) {
+        diffRows.push({field: '阶梯原价档位', after: `${providerPrice.tiers.length} 档`});
+      }
+      if (providerPrice.time_bands.length > 0) {
+        diffRows.push({field: '忙闲时段', after: `${providerPrice.time_bands.length} 个时段`});
+      }
     }
   }
   if (price) {
@@ -577,15 +590,15 @@ function buildChange(
     diffRows.push({field: '模型系数', before: model.coefficient, after: price.coefficient});
     diffRows.push({field: '最低计费', before: model.min_charge_credits, after: price.min_charge_credits});
     diffRows.push({field: '生效时间', after: formatInstant(price.effective_from)});
-    const preview = derivePlatformSummary(values, platformRatio);
+    const preview = derivePlatformSummary(values, platformRatio, inputOnly);
     if (preview) {
-      diffRows.push({field: '平台价（输入/输出）', after: preview});
+      diffRows.push({field: inputOnly ? '平台价（输入）' : '平台价（输入/输出）', after: preview});
     }
   }
   if (providerPrice || price) {
     impact.push('新价格仅影响后续调用，历史账单不追溯；原价维度未补齐或系数未填时模型不可用。');
   }
-  if (defaultsChanged && !price && !providerPrice) {
+  if (!nonChat && defaultsChanged && !price && !providerPrice) {
     diffRows.push(
       {
         field: '默认思考档（覆盖层）',
@@ -597,7 +610,11 @@ function buildChange(
   return {title, defaultsChanged, defaults, embedding, providerPrice, price, diffRows, impact};
 }
 
-function derivePlatformSummary(values: DrawerValues, platformRatio: number | null): string | null {
+function derivePlatformSummary(
+  values: DrawerValues,
+  platformRatio: number | null,
+  inputOnly: boolean,
+): string | null {
   const factor = (Number(platformRatio) || 0) * (Number(values.coefficient) || 0);
   if (factor <= 0) return null;
   const convert = (price: number | null) => {
@@ -605,6 +622,9 @@ function derivePlatformSummary(values: DrawerValues, platformRatio: number | nul
     if (price === 0) return '0';
     return String(Number((price * factor).toFixed(6)));
   };
+  if (inputOnly) {
+    return convert(values.input_uncached_price);
+  }
   return `${convert(values.input_uncached_price)} / ${convert(values.output_price)}`;
 }
 

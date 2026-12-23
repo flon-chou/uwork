@@ -79,12 +79,14 @@ class GatewayControllerStreamingLifetimeTest {
         when(router.route(eq("m-a"), eq(Protocol.OPENAI)))
                 .thenReturn(List.of(new ChannelRouter.Candidate(channel, "up-m")));
         AttemptRunner attemptRunner = mock(AttemptRunner.class);
-        when(attemptRunner.run(any(), anyList(), any(), eq(true), eq(false), eq(false)))
+        when(attemptRunner.run(any(), anyList(), any(), eq(true), eq(false),
+                eq(com.uwork.server.modelgateway.relay.model.GatewayCallKind.CHAT)))
                 .thenReturn(new AttemptRunner.SentAttempt(new UpstreamResponse(200, "text/event-stream",
                         pacedStream(), HttpHeaders.of(Map.of("content-type", List.of("text/event-stream")),
                                 (name, value) -> true)), 0, channel));
         accessLog = mock(GatewayAccessLogger.class);
         GatewayController controller = new GatewayController(admission, router, mock(ModelCatalogService.class),
+                mock(com.uwork.server.modelgateway.adapter.service.ChannelAdapterService.class),
                 attemptRunner, new GatewayCodec(), mock(GuardService.class), mock(MeteringEndpoint.class),
                 new UsageNormalizer(), accessLog, mock(GatewayMetrics.class), null,
                 com.uwork.server.common.ClockHolder.system());

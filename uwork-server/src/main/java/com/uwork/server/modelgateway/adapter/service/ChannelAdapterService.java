@@ -47,6 +47,11 @@ public class ChannelAdapterService {
                     throw new IllegalStateException("供应商适配器协议非法：" + provider);
                 }
                 String nativeModelsUrl = optionalText(channel, "native_models_url");
+                String rerankUrl = optionalText(channel, "rerank_url");
+                String rerankProtocol = optionalText(channel, "rerank_protocol");
+                if ((rerankUrl == null) != (rerankProtocol == null)) {
+                    throw new IllegalStateException("供应商适配器重排字段必须成对配置：" + provider);
+                }
                 loaded.add(new ChannelAdapterDefinition(
                         provider,
                         requiredText(channel, "label"),
@@ -54,7 +59,9 @@ public class ChannelAdapterService {
                         protocol,
                         requiredPositiveInt(channel, "max_retries"),
                         requiredPositiveInt(channel, "timeout_ms"),
-                        nativeModelsUrl));
+                        nativeModelsUrl,
+                        rerankUrl,
+                        rerankProtocol));
             }
         } catch (IOException | RuntimeException e) {
             throw new IllegalStateException("供应商适配器资源加载失败", e);
@@ -69,6 +76,27 @@ public class ChannelAdapterService {
     public Optional<ChannelAdapterDefinition> find(String provider) {
         return adapters.stream().filter(adapter -> adapter.provider().equals(provider)).findFirst();
     }
+
+    /** 重排上游目标：自定义地址渠道走 {custom_base_url}/reranks（openai 扁平体）；预设渠道取适配器登记值。 */
+    public RerankTarget rerankTarget(ChannelDO channel) {
+        String customBaseUrl = channel.customBaseUrl();
+        if (customBaseUrl != null && !customBaseUrl.isBlank()) {
+            String base = customBaseUrl;
+            while (base.endsWith("/")) {
+                base = base.substring(0, base.length() - 1);
+            }
+            return new RerankTarget(base + "/reranks", "openai");
+        }
+        return find(channel.provider())
+                .filter(adapter -> adapter.rerankUrl() != null)
+                .map(adapter -> new RerankTarget(adapter.rerankUrl(), adapter.rerankProtocol()))
+                .orElseThrow(() -> new com.uwork.server.common.ApiException(
+                        com.uwork.server.common.ApiError.GATEWAY_CHANNEL_UNAVAILABLE,
+                        org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                        "渠道不支持重排调用"));
+    }
+
+    public record RerankTarget(String url, String protocol) {}
 
     /** 渠道表 provider 列宽。 */
     public static final int PROVIDER_MAX_LENGTH = 32;

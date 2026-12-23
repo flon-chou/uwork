@@ -1,5 +1,7 @@
 package com.uwork.server.commerce.pricing.service;
 
+import com.uwork.server.commerce.model.ModelClassificationPort;
+import com.uwork.server.commerce.model.PricingScheme;
 import com.uwork.server.commerce.pricing.dao.PriceModelRepository;
 import com.uwork.server.commerce.pricing.dto.ProviderPriceInput;
 import com.uwork.server.commerce.pricing.model.PriceDimensionState;
@@ -30,25 +32,75 @@ public class ProviderPriceAdminService {
     public static final String SUPPORTED_PRICE_UNIT = "每百万tokens";
 
     private final PriceModelRepository repository;
+    private final ModelClassificationPort classification;
 
-    public ProviderPriceAdminService(PriceModelRepository repository) {
+    public ProviderPriceAdminService(PriceModelRepository repository, ModelClassificationPort classification) {
         this.repository = repository;
+        this.classification = classification;
     }
 
     /** 录入或更新供应商原价版本：分配新的共享 rate_version（原价版本与平台价版本成对固化）。 */
     @Transactional
     public ProviderPriceVersionDO publish(String modelId, ProviderPriceInput input) {
-        validate(modelId, input);
+        PricingScheme scheme = classification.classify(modelId).pricingScheme();
+        ProviderPriceInput normalized = scheme == PricingScheme.INPUT_TOKEN_ONLY
+                ? normalizeInputOnly(input)
+                : input;
+        validate(modelId, normalized);
         int rateVersion = repository.nextSharedRateVersion(modelId);
-        ProviderPriceVersionDO row = toVersion(modelId, rateVersion, input);
+        ProviderPriceVersionDO row = toVersion(modelId, rateVersion, normalized);
         repository.insertProviderPrice(row);
-        for (ProviderPriceInput.TierInput tier : safe(input.tiers())) {
+        for (ProviderPriceInput.TierInput tier : safe(normalized.tiers())) {
             repository.insertTier(toTier(modelId, rateVersion, tier));
         }
-        for (ProviderPriceInput.TimeBandInput band : safe(input.timeBands())) {
+        for (ProviderPriceInput.TimeBandInput band : safe(normalized.timeBands())) {
             repository.insertTimeBand(toBand(modelId, rateVersion, band));
         }
         return row;
+    }
+
+    /**
+     * 输入单向模型（向量、重排）原价归一：仅输入维必填；缓存读/写、输出缺省或 declared_free 归一为
+     * declared_free；思考输出价、阶梯与忙闲时段不适用，出现即拒绝。
+     */
+    public static ProviderPriceInput normalizeInputOnly(ProviderPriceInput input) {
+        if (input == null) {
+            return null;
+        }
+        if (input.thinkingOutputPrice() != null) {
+            throw inputOnlyRejected("该模型按输入 tokens 计价，思考模式输出价不适用");
+        }
+        if (input.tiers() != null && !input.tiers().isEmpty()) {
+            throw inputOnlyRejected("该模型按输入 tokens 计价，不支持阶梯价格");
+        }
+        if (input.timeBands() != null && !input.timeBands().isEmpty()) {
+            throw inputOnlyRejected("该模型按输入 tokens 计价，不支持忙闲时段价格");
+        }
+        return new ProviderPriceInput(
+                input.currency(),
+                input.priceUnit(),
+                input.inputUncached(),
+                declaredFreeOrReject(input.cacheRead()),
+                declaredFreeOrReject(input.cacheWrite()),
+                declaredFreeOrReject(input.output()),
+                null,
+                List.of(),
+                List.of());
+    }
+
+    private static ProviderPriceInput.DimensionInput declaredFreeOrReject(
+            ProviderPriceInput.DimensionInput dimension) {
+        if (dimension == null) {
+            return new ProviderPriceInput.DimensionInput(PriceDimensionState.DECLARED_FREE, null);
+        }
+        if (dimension.state() == PriceDimensionState.DECLARED_FREE && dimension.price() == null) {
+            return dimension;
+        }
+        throw inputOnlyRejected("该模型按输入 tokens 计价，不接受缓存/输出价格");
+    }
+
+    private static ApiException inputOnlyRejected(String detail) {
+        return new ApiException(ApiError.GATEWAY_PARAM_REJECTED, HttpStatus.BAD_REQUEST, detail);
     }
 
     static ProviderPriceVersionDO toVersion(String modelId, int rateVersion, ProviderPriceInput input) {

@@ -293,8 +293,8 @@ class EmbeddingsGatewayIT extends ItBase {
                 .andExpect(jsonPath("$.code").value("GATEWAY_CHANNEL_UNAVAILABLE"));
         jdbc.update("UPDATE business_model_channel SET custom_protocol = 'openai'");
 
-        // 价格维度 missing（输出维度未提供）→ price_incomplete 告警态不可用：预检 MODEL_NOT_READY、网关 404
-        publishProviderPrice("priced", "1", "declared_free", "declared_free", "missing");
+        // 输入维度 missing（输入单向模型仅输入维可缺）→ price_incomplete 告警态不可用：预检 MODEL_NOT_READY、网关 404
+        publishProviderPrice("missing", "null", "declared_free", "declared_free", "declared_free");
         mvc.perform(post("/api/v1/admin/model-prices")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -416,6 +416,55 @@ class EmbeddingsGatewayIT extends ItBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"embedding_dimensions\":0}"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void 向量模型输入单向发布_缺省非适用维度自动归一为declared_free_有价缓存与非适用项被拒() throws Exception {
+        mvc.perform(post("/api/v1/admin/provider-prices")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"model_id\":\"" + MODEL + "\",\"currency\":\"CNY\","
+                                + "\"price_unit\":\"每百万tokens\","
+                                + "\"input_uncached_state\":\"priced\",\"input_uncached_price\":0.8}"))
+                .andExpect(status().isOk());
+        Map<String, Object> row = jdbc.queryForMap(
+                "SELECT input_uncached_state, input_uncached_price, cache_read_state, cache_read_price,"
+                        + " cache_write_state, output_state, thinking_output_price"
+                        + " FROM business_provider_price_version WHERE model_id = ?"
+                        + " ORDER BY rate_version DESC LIMIT 1",
+                MODEL);
+        assertThat(row.get("input_uncached_state")).isEqualTo("priced");
+        assertThat((BigDecimal) row.get("input_uncached_price")).isEqualByComparingTo("0.8");
+        assertThat(row.get("cache_read_state")).isEqualTo("declared_free");
+        assertThat(row.get("cache_read_price")).isNull();
+        assertThat(row.get("cache_write_state")).isEqualTo("declared_free");
+        assertThat(row.get("output_state")).isEqualTo("declared_free");
+        assertThat(row.get("thinking_output_price")).isNull();
+
+        for (String body : List.of(
+                "\"cache_read_state\":\"priced\",\"cache_read_price\":0.1",
+                "\"output_state\":\"priced\",\"output_price\":0.2",
+                "\"thinking_output_price\":1",
+                "\"tiers\":[{\"up_to_input_tokens\":1000,\"input_uncached_price\":1,"
+                        + "\"cache_read_price\":0,\"cache_write_price\":0,\"output_price\":0}]",
+                "\"time_bands\":[{\"band_name\":\"peak\",\"band_start\":\"09:00\",\"band_end\":\"18:00\","
+                        + "\"weekdays\":[1],\"input_uncached_price\":1,"
+                        + "\"cache_read_price\":0,\"cache_write_price\":0,\"output_price\":0}]")) {
+            mvc.perform(post("/api/v1/admin/provider-prices")
+                            .header("Authorization", ItAccounts.bearer(operatorToken))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"model_id\":\"" + MODEL + "\",\"currency\":\"CNY\","
+                                    + "\"price_unit\":\"每百万tokens\","
+                                    + "\"input_uncached_state\":\"priced\",\"input_uncached_price\":1,"
+                                    + body + "}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("GATEWAY_PARAM_REJECTED"));
+        }
+
+        // 公开价格面排除非对话模型（向量/重排不作为用户可售模型展示）
+        mvc.perform(get("/api/v1/pricing"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.models").isEmpty());
     }
 
     private void publishProviderPrice(

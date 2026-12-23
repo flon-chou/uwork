@@ -1,4 +1,4 @@
-"""``GET /v1/model-defaults``：账号级记忆模型与向量模型只读状态（不提供设置入口）。
+"""``GET /v1/model-defaults``：账号级记忆模型、向量模型与重排模型只读状态（不提供设置入口）。
 
 只读解析：读取云端账号级默认配置，按本机自定义模型登记与云端目录
 ``embedding_dimensions`` 判定可用性；不构造模型实例、不改平台与本地档模型
@@ -197,6 +197,48 @@ async def _describe_embedding_model(
     }
 
 
+async def _describe_rerank_model(
+    resolver: AccountMemoryModels, model_id: str | None
+) -> dict[str, Any]:
+    cleaned = (model_id or "").strip()
+    if not cleaned:
+        return _unavailable("账号级重排模型未配置")
+    if cleaned.startswith(BYOK_MODEL_PREFIX):
+        return _unavailable("重排模型仅支持平台目录模型", model_id=cleaned, source="custom")
+    label = display_name_of(cleaned)
+    try:
+        rows = await resolver.read_models_catalog()
+    except ModelCatalogUnavailable as exc:
+        return _unavailable(
+            f"云端模型目录不可达（{exc}）",
+            model_id=cleaned,
+            label=label,
+            source="platform",
+        )
+    entry = platform_catalog_entry(rows, cleaned)
+    if entry is None:
+        return _unavailable(
+            f"重排模型不在平台目录：{cleaned}",
+            model_id=cleaned,
+            label=label,
+            source="platform",
+        )
+    if not entry.is_available:
+        return _unavailable(
+            f"重排模型不可用：{cleaned}",
+            model_id=cleaned,
+            label=label,
+            source="platform",
+        )
+    return {
+        "model_id": cleaned,
+        "label": label,
+        "source": "platform",
+        "available": True,
+        "reason": None,
+    }
+
+
 def build_model_defaults_router(
     server_url: str,
     *,
@@ -217,6 +259,7 @@ def build_model_defaults_router(
                 "version": 0,
                 "memory_model": _unavailable(reason),
                 "embedding_model": {**_unavailable(reason), "dimensions": None},
+                "rerank_model": _unavailable(reason),
                 "updated_at": None,
             }
         return {
@@ -225,6 +268,7 @@ def build_model_defaults_router(
             "embedding_model": await _describe_embedding_model(
                 resolver, defaults.embedding_model_id
             ),
+            "rerank_model": await _describe_rerank_model(resolver, defaults.rerank_model_id),
             "updated_at": defaults.updated_at,
         }
 

@@ -55,13 +55,19 @@ export function isEmbeddingModel(model: ModelRow): boolean {
   return Array.isArray(model.capabilities) && model.capabilities.includes("embedding");
 }
 
+/** 非对话模型（向量/重排）不进入聊天选择器、偏好、设置模型列表与组织授权。 */
+export function isNonChatModel(model: ModelRow): boolean {
+  if (isEmbeddingModel(model)) return true;
+  return Array.isArray(model.capabilities) && model.capabilities.includes("rerank");
+}
+
 export function resolveComposerModel(
   models: ModelRow[],
   lastModelId: string | null | undefined,
   space?: ModelPolicySpace,
 ): string | null {
   const usable = applySpaceModelPolicy(models, space).filter(
-    (model) => model.is_available && !isEmbeddingModel(model),
+    (model) => model.is_available && !isNonChatModel(model),
   );
   if (lastModelId != null && usable.some((model) => model.model_id === lastModelId)) {
     return lastModelId;
@@ -88,7 +94,7 @@ export function modelSwitchPresentation(result: AuthCallResult): {
 
 export function splitModels(models: ModelRow[], space?: ModelPolicySpace) {
   const usable = applySpaceModelPolicy(models, space).filter(
-    (model) => model.is_available && !isEmbeddingModel(model),
+    (model) => model.is_available && !isNonChatModel(model),
   );
   return {
     platform: usable.filter((model) => model.source !== "custom"),

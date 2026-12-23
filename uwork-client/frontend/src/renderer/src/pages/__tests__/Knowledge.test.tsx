@@ -46,6 +46,13 @@ export const modelDefaults = (overrides: Partial<ModelDefaultsResult> = {}): Mod
     reason: null,
     dimensions: 1536,
   },
+  rerank_model: {
+    model_id: "dashscope/qwen3-rerank",
+    label: "Dashscope/qwen3-Rerank",
+    source: "platform",
+    available: true,
+    reason: null,
+  },
   updated_at: "2026-12-23T00:00:00Z",
   ...overrides,
 });

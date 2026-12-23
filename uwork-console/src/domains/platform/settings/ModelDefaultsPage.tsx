@@ -1,4 +1,4 @@
-// 平台默认模型设置页（console-ui.md §7.2 / ADR-034）：平台级一套记忆模型与向量模型默认项，
+// 平台默认模型设置页（console-ui.md §7.2 / ADR-034）：平台级一套记忆模型、向量模型与重排模型默认项，
 // 客户端只读下发；候选按能力标签筛选，未配置与不可用状态显式展示，保存失败展示真实原因与错误码语义。
 
 import {useQuery, useQueryClient} from '@tanstack/react-query';
@@ -21,16 +21,19 @@ import {
   embeddingModelsMissingDimensions,
   memoryModelCandidates,
   modelReadiness,
+  rerankModelCandidates,
 } from './modelDefaultCandidates';
 
 interface DefaultsFormValues {
   memory_model_id?: string | null;
   embedding_model_id?: string | null;
+  rerank_model_id?: string | null;
 }
 
 interface DefaultsSnapshot {
   memory_model_id: string | null;
   embedding_model_id: string | null;
+  rerank_model_id: string | null;
 }
 
 const ERROR_CODE_MEANING: Record<string, string> = {
@@ -154,6 +157,7 @@ export default function ModelDefaultsPage() {
     const next: DefaultsSnapshot = {
       memory_model_id: defaults.memory_model_id,
       embedding_model_id: defaults.embedding_model_id,
+      rerank_model_id: defaults.rerank_model_id,
     };
     setBaseline(next);
     form.setFieldsValue(next);
@@ -173,6 +177,13 @@ export default function ModelDefaultsPage() {
     modelsFailed,
     '未配置：记忆索引与知识库建库、检索将被拒绝',
   );
+  const rerankCard = cardContent(
+    defaults?.rerank_model_id ?? null,
+    models,
+    modelsReady,
+    modelsFailed,
+    '未配置重排模型：知识库检索不启用重排（按向量序返回）',
+  );
 
   const missingNotes: string[] = [];
   if (defaults?.memory_model_id === null) {
@@ -180,6 +191,9 @@ export default function ModelDefaultsPage() {
   }
   if (defaults?.embedding_model_id === null) {
     missingNotes.push('未配置向量模型：记忆索引与知识库建库、检索将被拒绝。');
+  }
+  if (defaults?.rerank_model_id === null) {
+    missingNotes.push('未配置重排模型：知识库检索不启用重排（按向量序返回）。');
   }
 
   const unavailableNotes: string[] = [];
@@ -204,12 +218,15 @@ export default function ModelDefaultsPage() {
   };
   inspectUnavailable('记忆模型', defaults?.memory_model_id ?? null);
   inspectUnavailable('向量模型', defaults?.embedding_model_id ?? null);
+  inspectUnavailable('重排模型', defaults?.rerank_model_id ?? null);
 
   const memoryCandidates = memoryModelCandidates(models);
   const embeddingCandidates = embeddingModelCandidates(models);
+  const rerankCandidates = rerankModelCandidates(models);
   const excludedEmbedding = embeddingModelsMissingDimensions(models);
   const memoryOptions = candidateOptions(memoryCandidates);
   const embeddingOptions = candidateOptions(embeddingCandidates, true);
+  const rerankOptions = candidateOptions(rerankCandidates);
   const memoryEmptyHint =
     modelsReady && memoryCandidates.length === 0
       ? '暂无对话模型候选：请先在模型配置中添加具备对话能力的模型。'
@@ -219,6 +236,10 @@ export default function ModelDefaultsPage() {
       ? excludedEmbedding.length > 0
         ? '暂无可用向量模型候选：请先在模型配置补齐向量维度。'
         : '暂无向量模型候选：请先在模型渠道添加能力标签含「向量模型」的模型。'
+      : null;
+  const rerankEmptyHint =
+    modelsReady && rerankCandidates.length === 0
+      ? '暂无重排模型候选：请先在模型渠道添加能力标签含『重排模型』的模型'
       : null;
   const excludedEmbeddingHint = excludedEmbedding.length > 0
     ? `以下向量模型未补齐向量维度，不进入候选：${excludedEmbedding.map(model => `${model.label}（${model.model_id}）`).join('、')}；请先在模型配置补齐向量维度。`
@@ -258,6 +279,7 @@ export default function ModelDefaultsPage() {
       setBaseline({
         memory_model_id: latest.memory_model_id,
         embedding_model_id: latest.embedding_model_id,
+        rerank_model_id: latest.rerank_model_id,
       });
       setConflict(null);
       message.info(`已重新读取最新配置（v${latest.version}）；当前未保存的选择已保留，请确认后重新保存`);
@@ -280,11 +302,13 @@ export default function ModelDefaultsPage() {
       const result = await updatePlatformModelDefaults({
         memory_model_id: values.memory_model_id ?? null,
         embedding_model_id: values.embedding_model_id ?? null,
+        rerank_model_id: values.rerank_model_id ?? null,
       });
       queryClient.setQueryData(['platform-model-defaults'], result);
       const next: DefaultsSnapshot = {
         memory_model_id: result.memory_model_id,
         embedding_model_id: result.embedding_model_id,
+        rerank_model_id: result.rerank_model_id,
       };
       setBaseline(next);
       form.setFieldsValue(next);
@@ -342,7 +366,7 @@ export default function ModelDefaultsPage() {
         />
       )}
       <Row gutter={[token.marginMD, token.marginMD]} style={{marginBottom: token.marginLG}}>
-        <Col xs={24} sm={8}>
+        <Col xs={24} sm={6}>
           <MetricCard
             label="记忆模型"
             value={cardsLoading || defaultsFailed ? '—' : memoryCard.value}
@@ -356,7 +380,7 @@ export default function ModelDefaultsPage() {
             loading={cardsLoading}
           />
         </Col>
-        <Col xs={24} sm={8}>
+        <Col xs={24} sm={6}>
           <MetricCard
             label="向量模型"
             value={cardsLoading || defaultsFailed ? '—' : embeddingCard.value}
@@ -370,7 +394,21 @@ export default function ModelDefaultsPage() {
             loading={cardsLoading}
           />
         </Col>
-        <Col xs={24} sm={8}>
+        <Col xs={24} sm={6}>
+          <MetricCard
+            label="重排模型"
+            value={cardsLoading || defaultsFailed ? '—' : rerankCard.value}
+            hint={
+              defaultsFailed
+                ? '读取失败'
+                : cardsLoading
+                  ? undefined
+                  : rerankCard.hint
+            }
+            loading={cardsLoading}
+          />
+        </Col>
+        <Col xs={24} sm={6}>
           <MetricCard
             label="配置版本"
             value={
@@ -406,7 +444,7 @@ export default function ModelDefaultsPage() {
           title={
             <SectionTitle
               title="默认模型"
-              description="平台级一套默认：账号的记忆模型与向量模型默认取此处配置，客户端只读展示"
+              description="平台级一套默认：账号的记忆模型、向量模型与重排模型默认取此处配置，客户端只读展示"
             />
           }
           style={{width: '100%'}}>
@@ -481,6 +519,26 @@ export default function ModelDefaultsPage() {
                 loading={modelsQuery.isLoading}
                 options={embeddingOptions}
                 labelRender={embeddingLabelRender}
+                notFoundContent={emptyOptions}
+              />
+            </Form.Item>
+            <Form.Item
+              name="rerank_model_id"
+              label="重排模型"
+              style={{marginBottom: 0}}
+              extra={
+                <FieldExtra
+                  description="重排模型候选（能力标签含重排模型）；供知识库检索重排调用。"
+                  emptyHint={rerankEmptyHint}
+                />
+              }>
+              <Select
+                allowClear
+                showSearch
+                optionFilterProp="label"
+                placeholder="未配置重排模型"
+                loading={modelsQuery.isLoading}
+                options={rerankOptions}
                 notFoundContent={emptyOptions}
               />
             </Form.Item>

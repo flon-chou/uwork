@@ -1,5 +1,7 @@
 package com.uwork.server.commerce.pricing.controller;
 
+import com.uwork.server.commerce.model.ModelClassificationPort;
+import com.uwork.server.commerce.model.ModelKind;
 import com.uwork.server.commerce.pricing.dto.DimensionPrices;
 import com.uwork.server.commerce.pricing.dto.PricingView;
 import com.uwork.server.commerce.pricing.dto.PricingView.ModelPriceEntry;
@@ -33,14 +35,17 @@ public class PricingController {
     private final PriceModelQueryService prices;
     private final ClockHolder clock;
     private final PricingAnnounceConfig announceConfig;
+    private final ModelClassificationPort classification;
 
     public PricingController(
             PriceModelQueryService prices,
             ClockHolder clock,
-            PricingAnnounceConfig announceConfig) {
+            PricingAnnounceConfig announceConfig,
+            ModelClassificationPort classification) {
         this.prices = prices;
         this.clock = clock;
         this.announceConfig = announceConfig;
+        this.classification = classification;
     }
 
     @GetMapping("/api/v1/pricing")
@@ -65,6 +70,9 @@ public class PricingController {
         Map<String, ModelPriceVersionDO> effectiveByModel = new LinkedHashMap<>();
         int maxVersion = 0;
         for (ModelPriceVersionDO row : prices.listEffective(now)) {
+            if (classification.classify(row.modelId()).kind() != ModelKind.CHAT) {
+                continue; // 向量/重排模型不作为用户可售模型公开展示
+            }
             PriceModelQueryService.EffectivePrice effective =
                     prices.effectiveAt(row.modelId(), now).orElse(null);
             if (effective == null || !PriceModelCalculator.isComplete(effective.providerPrice())) {
@@ -78,6 +86,9 @@ public class PricingController {
         Instant until = now.plus(java.time.Duration.ofDays(announceConfig.announceLeadDays()));
         List<UpcomingEntry> upcoming = new ArrayList<>();
         for (ModelPriceVersionDO row : prices.listUpcoming(now, until)) {
+            if (classification.classify(row.modelId()).kind() != ModelKind.CHAT) {
+                continue;
+            }
             ProviderPriceVersionDO provider = prices.findProviderPrice(row.modelId(), row.rateVersion())
                     .orElse(null);
             if (!PriceModelCalculator.isComplete(provider)) {

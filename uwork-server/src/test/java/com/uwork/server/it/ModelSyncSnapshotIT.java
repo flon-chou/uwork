@@ -91,7 +91,7 @@ class ModelSyncSnapshotIT extends ItBase {
         ChannelAdapterDefinition registered = new ChannelAdapterService(json).find("dashscope").orElseThrow();
         doReturn(Optional.of(new ChannelAdapterDefinition(registered.provider(), registered.label(),
                 registered.baseUrl(), registered.protocol(), registered.maxRetries(), registered.timeoutMs(),
-                "http://127.0.0.1:" + upstream.getAddress().getPort() + "/api/v1/models")))
+                "http://127.0.0.1:" + upstream.getAddress().getPort() + "/api/v1/models", null, null)))
                 .when(adapters).find("dashscope");
         jdbc.update("INSERT INTO business_model_channel (id,name,provider,api_key_cipher,model_catalog)"
                 + " VALUES (?,?,?,?,?)", CHANNEL, "fixture", "dashscope", cipher.encrypt("sk-fixture"), "[]");

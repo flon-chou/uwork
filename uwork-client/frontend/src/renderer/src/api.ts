@@ -282,6 +282,7 @@ export interface ModelDefaultsResult {
   version: number;
   memory_model: ModelDefaultEntry;
   embedding_model: ModelDefaultEntry;
+  rerank_model: ModelDefaultEntry;
   updated_at: string | null;
 }
 

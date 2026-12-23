@@ -25,6 +25,7 @@ from uwork_kernel.model.gateway import (
     GatewayChatModel,
     GatewayCredential,
     GatewayEmbeddingModel,
+    GatewayRerankModel,
 )
 from uwork_kernel.model.preference import PLATFORM_LEVELS, level_map_for_runtime, window_bounds
 from uwork_kernel.model.window import default_window_tokens as compute_default_window_tokens
@@ -180,6 +181,19 @@ def build_gateway_embedding_model(
     model = GatewayEmbeddingModel(
         credential=credential, model=model_id, dimensions=dimensions
     )
+    model.reply_hint = reply_hint
+    return model
+
+
+def build_gateway_rerank_model(
+    server_url: str, model_id: str, *, reply_hint: str = "unattributed"
+) -> GatewayRerankModel:
+    """平台重排模型网关实例：经统一重排出口逐调用带轮归属头（§6.5.7）。"""
+    credential = GatewayCredential(
+        api_key=SecretStr(GATEWAY_TOKEN_PLACEHOLDER),
+        base_url=_gateway_base_url(server_url),
+    )
+    model = GatewayRerankModel(credential=credential, model=model_id)
     model.reply_hint = reply_hint
     return model
 

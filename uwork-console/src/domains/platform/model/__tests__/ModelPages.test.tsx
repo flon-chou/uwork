@@ -13,6 +13,7 @@ import {
   derivePlatformPreview,
   platformPriceInitialValues,
   providerPriceInitialValues,
+  validateProviderPriceValues,
 } from '../ModelPriceForm';
 
 function jsonResponse(status: number, body: unknown) {
@@ -92,6 +93,8 @@ function adminModelFixture(overrides: Partial<AdminModel> = {}): AdminModel {
     provider: 'deepseek',
     icon_url: 'https://cloud.test/model-icons/deepseek.svg',
     state: 'ready',
+    model_kind: 'chat',
+    pricing_scheme: 'token_four_dim',
     is_available: true,
     default_level: 'medium',
     default_level_override: null,
@@ -2029,6 +2032,72 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     expect(screen.queryByLabelText('向量维度')).toBeNull();
   });
 
+  it('输入单向模型隐藏思考档与缓存/输出/阶梯/时段价格，仅保存输入原价', async () => {
+    const base = adminModelFixture();
+    const model = adminModelFixture({
+      model_id: 'dashscope/emb',
+      label: '向量模型',
+      capabilities: ['embedding'],
+      model_kind: 'embedding',
+      pricing_scheme: 'input_token_only',
+      is_available: false,
+      default_state: 'ready',
+      state: 'ready',
+      provider_price: {
+        ...base.provider_price!,
+        input_uncached_state: 'priced',
+        input_uncached_price: 1,
+        cache_read_state: 'declared_free',
+        cache_read_price: null,
+        cache_write_state: 'declared_free',
+        cache_write_price: null,
+        output_state: 'declared_free',
+        output_price: null,
+      },
+    });
+    const fetchMock = await openModel(model);
+    expect(screen.getByText('输入 1000 积分/百万 token')).toBeInTheDocument();
+    const drawer = screen.getByRole('dialog', {name: `配置模型 · ${model.label}`});
+    expect(within(drawer).queryByLabelText('默认思考档')).not.toBeInTheDocument();
+    expect(within(drawer).queryByLabelText('缓存命中（缓存读）')).not.toBeInTheDocument();
+    expect(within(drawer).queryByLabelText('输出')).not.toBeInTheDocument();
+    expect(within(drawer).queryByLabelText('思考模式输出价（可选）')).not.toBeInTheDocument();
+    expect(within(drawer).queryByRole('button', {name: /展开高级价格选项/})).not.toBeInTheDocument();
+    expect(within(drawer).queryByText('缓存命中')).not.toBeInTheDocument();
+    expect(within(drawer).queryByText('思考模式输出')).not.toBeInTheDocument();
+    expect(within(drawer).getByText('按文本输入 tokens 计费，其余维度不适用')).toBeInTheDocument();
+    const input = within(drawer).getByLabelText('输入（文本 token）');
+    await userEvent.clear(input);
+    await userEvent.type(input, '0.8');
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+
+    expect(await screen.findByText('二次确认：发布向量模型原价与平台价')).toBeInTheDocument();
+    expect(screen.queryByRole('row', {name: /缓存命中/})).toBeNull();
+    expect(screen.queryByRole('row', {name: /^输出/})).toBeNull();
+    expect(screen.queryByRole('row', {name: /思考模式输出价|阶梯原价档位|忙闲时段/})).toBeNull();
+    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(2));
+    const posts = callsWithMethod(fetchMock, 'POST');
+    expect(posts.map(([url]) => url)).toEqual([
+      '/api/v1/admin/provider-prices',
+      '/api/v1/admin/model-prices',
+    ]);
+    expect(requestBody(posts[0])).toMatchObject({
+      model_id: 'dashscope/emb',
+      input_uncached_state: 'priced',
+      input_uncached_price: 0.8,
+      cache_read_state: 'declared_free',
+      cache_read_price: null,
+      cache_write_state: 'declared_free',
+      cache_write_price: null,
+      output_state: 'declared_free',
+      output_price: null,
+      thinking_output_price: null,
+      tiers: [],
+      time_bands: [],
+    });
+  });
+
   it('向量维度保存失败展示标准错误体的 detail、code 与 trace_id', async () => {
     const model = adminModelFixture({
       model_id: 'dashscope/text-embedding-v4',
@@ -2153,7 +2222,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     renderPage(<ModelsPage />);
     await screen.findByText(labelText ?? model.label);
     await userEvent.click(screen.getByRole('button', {name: '配置'}));
-    await screen.findByLabelText('默认思考档');
+    await screen.findByLabelText('显示名称');
     await waitFor(() =>
       expect(screen.getByLabelText('平台兑换比例')).not.toHaveTextContent('读取中'),
     );
@@ -2232,6 +2301,36 @@ describe('价格三层纯计算辅助', () => {
     const kept = buildProviderPriceInput(freeModel, providerPriceInitialValues(freeModel));
     expect(kept.cache_write_state).toBe('priced');
     expect(kept.cache_write_price).toBe(0);
+  });
+
+  it('输入单向模型只校验输入原价并构造 declared_free 非适用维度', () => {
+    const model = adminModelFixture({model_kind: 'embedding', pricing_scheme: 'input_token_only'});
+    const values = {...providerPriceInitialValues(model), ...platformPriceInitialValues(model)};
+    expect(validateProviderPriceValues({...values, input_uncached_price: 0.8}, 'input_token_only')).toBeNull();
+    expect(validateProviderPriceValues({...values, input_uncached_price: -1}, 'input_token_only')).toContain('输入');
+    const built = buildProviderPriceInput(model, {...values, input_uncached_price: 0.8});
+    expect(built).toMatchObject({
+      model_id: model.model_id,
+      input_uncached_state: 'priced',
+      input_uncached_price: 0.8,
+      cache_read_state: 'declared_free',
+      cache_read_price: null,
+      cache_write_state: 'declared_free',
+      cache_write_price: null,
+      output_state: 'declared_free',
+      output_price: null,
+      thinking_output_price: null,
+      tiers: [],
+      time_bands: [],
+    });
+    expect(derivePlatformPreview({...values, input_uncached_price: 0.8, coefficient: 2}, 100, 'input_token_only'))
+      .toEqual({
+        input_uncached: 160,
+        cache_read: null,
+        cache_write: null,
+        output: null,
+        thinking_output: null,
+      });
   });
 
   it('系数或平台兑换比例缺失时不生成平台价预览，发布输入不含兑换比例', () => {

@@ -114,7 +114,10 @@ export default function ModelsPage() {
             key: 'availability',
             width: 88,
             render: (_, model) => (
-              model.capabilities?.includes('embedding') ? (
+              model.pricing_scheme === 'input_token_only'
+                || model.model_kind === 'embedding' || model.model_kind === 'rerank'
+                || (model.capabilities?.includes('embedding') ?? false)
+                || (model.capabilities?.includes('rerank') ?? false) ? (
                 <Typography.Text type="secondary" aria-label={`上架不适用 ${model.label}`}>—</Typography.Text>
               ) : (
                 <Switch
@@ -189,11 +192,13 @@ function PriceSummary({model}: {model: AdminModel}) {
   const {token} = theme.useToken();
   const detailsId = useId();
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const hasPlatformPrice =
-    model.input_uncached_credits_per_mtok != null
-    && model.output_credits_per_mtok != null
-    && model.cache_read_credits_per_mtok != null
-    && model.cache_write_credits_per_mtok != null;
+  const inputOnly = model.pricing_scheme === 'input_token_only';
+  const hasPlatformPrice = inputOnly
+    ? model.input_uncached_credits_per_mtok != null
+    : model.input_uncached_credits_per_mtok != null
+      && model.output_credits_per_mtok != null
+      && model.cache_read_credits_per_mtok != null
+      && model.cache_write_credits_per_mtok != null;
   if (!hasPlatformPrice) {
     return (
       <Space size={token.marginXXS}>
@@ -202,10 +207,25 @@ function PriceSummary({model}: {model: AdminModel}) {
       </Space>
     );
   }
+  const detailsItems = inputOnly
+    ? [
+      {key: 'input', label: '输入（文本 token）/百万 token', children: formatPrice(model.input_uncached_credits_per_mtok)},
+      {key: 'minimum', label: '最低计费', children: formatPrice(model.min_charge_credits)},
+    ]
+    : [
+      {key: 'input', label: '输入（缓存未命中）/百万 token', children: formatPrice(model.input_uncached_credits_per_mtok)},
+      {key: 'output', label: '输出/百万 token', children: formatPrice(model.output_credits_per_mtok)},
+      {key: 'cache_read', label: '缓存命中/百万 token', children: formatPrice(model.cache_read_credits_per_mtok)},
+      {key: 'cache_write', label: '缓存写入/百万 token', children: formatPrice(model.cache_write_credits_per_mtok)},
+      {key: 'thinking', label: '思考模式输出/百万 token', children: formatPrice(model.thinking_output_credits_per_mtok)},
+      {key: 'minimum', label: '最低计费', children: formatPrice(model.min_charge_credits)},
+    ];
   return (
     <Flex vertical gap={token.marginXXS}>
       <Typography.Text>
-        {`输入 ${formatPrice(model.input_uncached_credits_per_mtok)} / 输出 ${formatPrice(model.output_credits_per_mtok)} 积分/百万 token`}
+        {inputOnly
+          ? `输入 ${formatPrice(model.input_uncached_credits_per_mtok)} 积分/百万 token`
+          : `输入 ${formatPrice(model.input_uncached_credits_per_mtok)} / 输出 ${formatPrice(model.output_credits_per_mtok)} 积分/百万 token`}
       </Typography.Text>
       <Space size={token.marginXXS}>
         <Popover
@@ -219,14 +239,7 @@ function PriceSummary({model}: {model: AdminModel}) {
             <Descriptions
               size="small"
               column={1}
-              items={[
-                {key: 'input', label: '输入（缓存未命中）/百万 token', children: formatPrice(model.input_uncached_credits_per_mtok)},
-                {key: 'output', label: '输出/百万 token', children: formatPrice(model.output_credits_per_mtok)},
-                {key: 'cache_read', label: '缓存命中/百万 token', children: formatPrice(model.cache_read_credits_per_mtok)},
-                {key: 'cache_write', label: '缓存写入/百万 token', children: formatPrice(model.cache_write_credits_per_mtok)},
-                {key: 'thinking', label: '思考模式输出/百万 token', children: formatPrice(model.thinking_output_credits_per_mtok)},
-                {key: 'minimum', label: '最低计费', children: formatPrice(model.min_charge_credits)},
-              ]}
+              items={detailsItems}
             />
           }>
           <Button

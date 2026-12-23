@@ -31,8 +31,12 @@ export function isEmbeddingModel(model: AdminModel): boolean {
   return model.capabilities?.includes('embedding') ?? false;
 }
 
+export function isRerankModel(model: AdminModel): boolean {
+  return model.model_kind === 'rerank' || (model.capabilities?.includes('rerank') ?? false);
+}
+
 export function isChatModel(model: AdminModel): boolean {
-  if (isEmbeddingModel(model)) {
+  if (isEmbeddingModel(model) || isRerankModel(model)) {
     return false;
   }
   if (model.capabilities == null) {
@@ -48,6 +52,11 @@ export function memoryModelCandidates(models: AdminModel[]): AdminModel[] {
 /** 向量模型候选：须能力标签含 embedding 且向量维度已补齐（embedding_dimensions 非空）。 */
 export function embeddingModelCandidates(models: AdminModel[]): AdminModel[] {
   return models.filter(model => isEmbeddingModel(model) && model.embedding_dimensions != null);
+}
+
+/** 重排模型候选：能力标签含 rerank 或模型类型为重排。 */
+export function rerankModelCandidates(models: AdminModel[]): AdminModel[] {
+  return models.filter(isRerankModel);
 }
 
 /** 因向量维度未补齐而不进入候选的向量模型（字段下说明与空态原因用）。 */

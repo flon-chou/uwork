@@ -125,6 +125,25 @@ class UsageNormalizerTest {
     }
 
     @Test
+    void rerankUsageUsesTotalTokensAndInputOnly() {
+        var u = new UsageNormalizer().normalizeRerank("{\"usage\":{\"total_tokens\":79}}");
+        assertThat(u.measured()).isTrue();
+        assertThat(u.input()).isEqualTo(79L);
+        assertThat(u.output()).isZero();
+        assertThat(u.cacheRead()).isZero();
+        assertThat(u.cacheWrite()).isZero();
+        assertThat(u.reasoning()).isZero();
+        assertThat(u.sourceForm()).isEqualTo("rerank");
+        var prompt = new UsageNormalizer().normalizeRerank(
+                "{\"usage\":{\"prompt_tokens\":12,\"total_tokens\":79}}");
+        assertThat(prompt.input()).isEqualTo(12L);
+        assertThat(prompt.sourceForm()).isEqualTo("rerank");
+        assertThat(new UsageNormalizer().normalizeRerank("{\"usage\":{\"foo\":1}}").measured()).isFalse();
+        assertThat(new UsageNormalizer().normalizeRerank("{not-json").measured()).isFalse();
+        assertThat(new UsageNormalizer().normalizeRerank((String) null).measured()).isFalse();
+    }
+
+    @Test
     void 转回OpenAI形态只保留已知键() {
         String json = UsageNormalizer.toOpenAiJson(new NormalizedUsage(3L, 1L, 2L, null, null,
                 NormalizedUsage.Precision.MEASURED, "openai"));

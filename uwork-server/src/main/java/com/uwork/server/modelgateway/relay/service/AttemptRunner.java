@@ -7,6 +7,7 @@ import com.uwork.server.modelgateway.channel.model.ChannelRuntimeConfig;
 import com.uwork.server.modelgateway.channel.service.ChannelHealth;
 import com.uwork.server.modelgateway.relay.manager.Backoff;
 import com.uwork.server.modelgateway.relay.manager.UpstreamClient;
+import com.uwork.server.modelgateway.relay.model.GatewayCallKind;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.platform.audit.service.AuditService;
@@ -77,7 +78,7 @@ public class AttemptRunner {
 
     public SentAttempt run(AdmissionService.Admission adm, List<ChannelRouter.Candidate> candidates,
             Function<ChannelRouter.Candidate, byte[]> encoder, boolean stream, boolean anthropicProtocol,
-            boolean embeddings)
+            GatewayCallKind kind)
             throws InterruptedException {
         int index = 0;
         int sameChannelRetries = 0;
@@ -117,11 +118,17 @@ public class AttemptRunner {
             String errorName = null;
             try {
                 String key = deps.admission().decryptKey(candidate.channel());
-                response = embeddings
-                        ? deps.upstream().sendEmbeddings(config.baseUrl(), key, body,
-                                Duration.ofMillis(config.timeoutMs()))
-                        : deps.upstream().send(config.baseUrl(), key, body, stream, anthropicProtocol,
+                response = switch (kind) {
+                    case RERANK -> {
+                        ChannelAdapterService.RerankTarget target = deps.adapters().rerankTarget(candidate.channel());
+                        yield deps.upstream().sendRerank(target.url(), key, body,
                                 Duration.ofMillis(config.timeoutMs()));
+                    }
+                    case EMBEDDING -> deps.upstream().sendEmbeddings(config.baseUrl(), key, body,
+                            Duration.ofMillis(config.timeoutMs()));
+                    case CHAT -> deps.upstream().send(config.baseUrl(), key, body, stream, anthropicProtocol,
+                            Duration.ofMillis(config.timeoutMs()));
+                };
                 status = response.statusCode();
                 if (status < 200 || status >= 300) {
                     cause = FailureClassifier.Cause.HTTP;

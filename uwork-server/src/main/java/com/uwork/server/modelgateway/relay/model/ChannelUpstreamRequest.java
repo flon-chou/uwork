@@ -127,6 +127,18 @@ public final class ChannelUpstreamRequest {
                 .build();
     }
 
+    /** 统一重排出口上游请求（§6.5.7）：POST 到目标 URL（预设原生 rerank_url 或自定义 /reranks）。 */
+    public static Request rerankRequest(String url, String apiKey, byte[] body) {
+        validateBaseUrl(url);
+        validateApiKey(apiKey);
+        return new Request.Builder()
+                .url(url)
+                .post(RequestBody.create(body))
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer " + apiKey)
+                .build();
+    }
+
     private static boolean containsControl(String value) {
         for (int index = 0; index < value.length(); index++) {
             char current = value.charAt(index);

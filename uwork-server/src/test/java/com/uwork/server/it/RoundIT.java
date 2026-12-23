@@ -67,6 +67,7 @@ class RoundIT extends ItBase {
         jdbc.update("DELETE FROM business_account");
         jdbc.update("DELETE FROM business_model_overlay");
         jdbc.update("DELETE FROM business_model_channel");
+        jdbc.update("DELETE FROM system_model_defaults");
         com.uwork.server.it.support.PriceSeed.clear(jdbc);
         accessToken = ItAccounts.registerAndLogin(mvc, mailBox, "round-user@example.com");
         accountId = jdbc.queryForObject("SELECT id FROM business_account", String.class);
@@ -193,8 +194,7 @@ class RoundIT extends ItBase {
     }
 
     @Test
-    void 组织主体从组织空间行解析并校验模型许可() throws Exception {
-        registerDevice();
+    void 组织主体从组织空间行解析并校验模型许可() throws Exception {        registerDevice();
         seedOrganization("deepseek-chat", null);
         precheck("reply-org1", "sess-reply-org1", "spc000000001", "deepseek-chat")
                 .andExpect(status().isOk())
@@ -216,6 +216,31 @@ class RoundIT extends ItBase {
                 "INSERT INTO business_organization_policy (organization_id, allowed_model_ids)"
                         + " VALUES ('org000000001', '[\"other-model\"]')");
         precheck("reply-org2", "sess-reply-org2", "spc000000001", "deepseek-chat").andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void 组织许可收窄时平台默认模型并入本轮价格快照() throws Exception {
+        registerDevice();
+        seedOrganization(null, "[\"deepseek-chat\"]");
+        jdbc.update("INSERT INTO system_model_defaults (version, memory_model_id, embedding_model_id,"
+                + " rerank_model_id, updated_by) VALUES (1, 'default/chat', 'default/emb',"
+                + " 'default/rerank', 'op-1')");
+        com.uwork.server.it.support.PriceSeed.seedFullVersion(jdbc, "default/chat", 1,
+                "1", "2", "0.1", "0.2", "0");
+        com.uwork.server.it.support.PriceSeed.seedFullVersion(jdbc, "default/emb", 1,
+                "1", "0", "0", "0", "0");
+        com.uwork.server.it.support.PriceSeed.seedFullVersion(jdbc, "default/rerank", 1,
+                "1", "0", "0", "0", "0");
+        precheck("reply-org-defaults", "sess-org-defaults", "spc000000001", "deepseek-chat")
+                .andExpect(status().isOk());
+        String snapshot = jdbc.queryForObject(
+                "SELECT pricing_snapshot FROM business_settle_batch WHERE reply_id = 'reply-org-defaults'",
+                String.class);
+        var models = new tools.jackson.databind.ObjectMapper().readTree(snapshot).path("models");
+        assertThat(models.has("deepseek-chat")).isTrue();
+        assertThat(models.has("default/chat")).isTrue();
+        assertThat(models.has("default/emb")).isTrue();
+        assertThat(models.has("default/rerank")).isTrue();
     }
 
     @Test

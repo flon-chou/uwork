@@ -3,6 +3,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { dataRoot, logsDir } from "./paths";
+import { defaultBasePathFor, ensureDeviceSettingsInitialized } from "./settings";
 import { isPortFree } from "./port-check";
 import { ARTIFACT_PUBLIC_KEY } from "./artifact-key";
 import { writeKernelExitEvidence } from "./log-cleanup";
@@ -77,6 +78,9 @@ export class KernelSupervisor {
     accountId: string | null,
     auth: { loginToken?: string; gatewayToken?: string } = {},
   ): Promise<number> {
+    // 设备设置初始化（§11.18.1）：引导/恢复/账号/冒烟启动共用的唯一入口，
+    // 先于任何内核 spawn；只有配置文件确实缺失才初始化。
+    ensureDeviceSettingsInitialized(dataRoot(), defaultBasePathFor());
     await this.stopLocked(); // 切号/重启先完全停止旧运行时（任一时刻只有一个活跃运行时）
     this.intentionalStop = false;
     // 残留内核进程可能占用区间内端口——预检占用、撞上换端口重试

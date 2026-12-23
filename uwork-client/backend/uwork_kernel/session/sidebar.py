@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
@@ -130,3 +131,73 @@ class ChatSidebarService:
 def _session_id_of(item: dict[str, Any]) -> str:
     session = item.get("session", item)
     return str(session.get("id", ""))
+
+
+MAX_LOOKUP_SESSION_IDS = 100
+
+
+class SessionLookupService:
+    """按本页 session_ids 批量查询本机存在会话的标题（§5.14.4；不上云、不读文件）。
+
+    一次本机 SQL 校验空间归属并取得 agent 归属，仅对本页涉及的 agent 批量读取官方
+    会话视图取真实标题（只回存在项；不拉全量侧栏、不对云上传任何标题正文）。
+    """
+
+    def __init__(self, *, account_id: str, db_path: Path, official: Any) -> None:
+        self._account = account_id
+        self._db_path = db_path
+        self._official = official
+
+    async def lookup(self, session_ids: list[str]) -> list[dict[str, object]]:
+        requested = list(dict.fromkeys(session_ids))
+        placeholders = ",".join("?" for _ in requested)
+        with connect_db(self._db_path) as conn:
+            rows = conn.execute(
+                "SELECT s.session_id, s.title_source,"
+                " (SELECT d.agent_id FROM business_chat_dispatch d"
+                "  WHERE d.account_id = ? AND d.session_id = s.session_id"
+                "  AND d.agent_id IS NOT NULL AND d.agent_id <> ''"
+                "  ORDER BY d.created_at DESC, d.client_message_id DESC LIMIT 1) AS agent_id"
+                " FROM business_space_session s"
+                " JOIN business_space p ON p.id = s.space_id"
+                f" WHERE s.session_id IN ({placeholders})"
+                " AND ((p.owner_type = 'account' AND p.owner_id = ?)"
+                " OR (p.owner_type = 'organization' AND EXISTS ("
+                "  SELECT 1 FROM business_space_member m"
+                "  WHERE m.space_id = p.id AND m.account_id = ?)))",
+                (self._account, *requested, self._account, self._account),
+            ).fetchall()
+        existing = {
+            str(row[0]): (str(row[2] or "")) for row in rows if str(row[0]) != ""
+        }
+        agents = sorted({agent for agent in existing.values() if agent != ""})
+        views: dict[str, dict[str, Any]] = {}
+        if agents:
+            results = await asyncio.gather(
+                *(self._official.list_sessions(agent) for agent in agents),
+                return_exceptions=True,
+            )
+            for result in results:
+                if isinstance(result, BaseException):
+                    raise result
+                assert isinstance(result, list)
+                for item in result:
+                    session = item.get("session", item)
+                    session_id = str(session.get("id", ""))
+                    if session_id != "":
+                        views[session_id] = item
+        title_store = SessionTitleStore(self._db_path)
+        output: list[dict[str, object]] = []
+        for session_id in requested:
+            agent_id = existing.get(session_id, "")
+            item = views.get(session_id)
+            if agent_id == "" or item is None:
+                continue
+            title, _ = title_store.projected_title(
+                self._account,
+                session_id,
+                official_name=official_name_of(item),
+                naming_auto=naming_auto_of(item),
+            )
+            output.append({"session_id": session_id, "agent_id": agent_id, "title": title})
+        return output

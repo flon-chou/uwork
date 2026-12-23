@@ -33,6 +33,128 @@ export interface AuthConfig {
 
 export type RestoreStatus = "restored" | "logged_out" | "unavailable";
 
+/** 开机启动实际状态（§11.18.1）：以操作系统读回状态为唯一依据。 */
+export interface OpenAtLoginView {
+  enabled: boolean;
+  supported: boolean;
+  requires_approval: boolean;
+}
+
+/** 通用设置视图（§11.18.2）。 */
+export interface GeneralSettingsView {
+  close_action: "background" | "quit";
+  close_hint_seen: boolean;
+  open_at_login: OpenAtLoginView;
+  app_version: string;
+}
+
+/** 目录占用统计（§11.18.5）。 */
+export interface DirectoryUsageView {
+  path: string;
+  bytes: number;
+  files: number;
+  directories: number;
+  exists: boolean;
+  error?: string;
+}
+
+/** 存储设置视图（§11.18.2/§11.18.5）。 */
+export interface StorageSettingsView {
+  default_base_path: string;
+  is_default: boolean;
+  application_data_path: string;
+  data_root: string;
+  /** 设备配置损坏：不静默回落默认；需在页面重新选择或恢复默认。 */
+  config_corrupt?: boolean;
+  recovered_storage_path?: string;
+  usage: DirectoryUsageView;
+  application_usage: DirectoryUsageView;
+}
+
+/** 快捷键命令视图（§11.18.3；与共享注册表同形）。 */
+export interface ShortcutCommandView {
+  id: string;
+  label: string;
+  scope: "global" | "editor";
+  defaultKeys: string;
+  keys: string | null;
+  enabled: boolean;
+  customized: boolean;
+}
+
+export interface ShortcutConflictView {
+  keys: string;
+  command_ids: string[];
+}
+
+export interface ShortcutsView {
+  commands: ShortcutCommandView[];
+  send_mode: "enter" | "modifier_enter";
+  conflicts?: ShortcutConflictView[];
+}
+
+/** 通知设置视图（§11.18.4）。 */
+export interface NotificationsView {
+  enabled: boolean;
+  enabled_types: string[];
+  dnd_window: { start: string; end: string } | null;
+  supported: boolean;
+}
+
+export interface ExitCheckRequest {
+  request_id: string;
+  window_id: number;
+  account_id: string | null;
+}
+
+/** 本地数据分类视图（§11.18.6）。 */
+export interface LocalDataCategoryView {
+  kind: "cache" | "temporary" | "history_logs" | "account";
+  label: string;
+  bytes: number;
+  files: number;
+  directories: number;
+  clearable: boolean;
+  skipped: number;
+  reason?: string;
+}
+
+export interface LocalDataView {
+  categories: LocalDataCategoryView[];
+  account: { account_id: string | null; active: boolean };
+}
+
+export interface LocalDataClearResult {
+  kind: string;
+  cleared_bytes: number;
+  cleared_files: number;
+  skipped: number;
+  failed: number;
+  message?: string;
+  logged_out?: boolean;
+  requires_recovery?: boolean;
+}
+
+export interface LocalDataClearOperation {
+  operation_id: string;
+  account_id: string;
+  categories: string[];
+  phase: string;
+  status: "running" | "stopped" | "done";
+  updated_at: string;
+}
+
+/** 退出检查摘要：只含未保存文件的名称与路径，不含正文。 */
+export interface ExitCheckSummary {
+  request_id: string;
+  window_id: number;
+  account_id: string | null;
+  unsaved_files: { name: string; path: string }[];
+  unsaved_unknown: boolean;
+  task_state: string;
+  blockers: string[];
+}
+
 export interface CreateOrderInput {
   plan_id: string;
   config_version: number;
@@ -303,8 +425,13 @@ interface UworkBridge {
     subscription: () => Promise<AuthCallResult>;
     setAutoRenew: (enabled: boolean) => Promise<AuthCallResult>;
     cancelSubscription: () => Promise<AuthCallResult>;
-    // T-d04：消费明细（GET /api/v1/me/ledger 流水分页）
-    ledger: (page?: number, size?: number) => Promise<AuthCallResult>;
+    // 消费明细分页（from/to/type 过滤）、结算轮分页、个人订单分页与原订单续付（§5.14）
+    ledger: (params?: { page?: number; size?: number; from?: string; to?: string; type?: string }) => Promise<AuthCallResult>;
+    rounds?: (params?: {
+      page?: number; size?: number; from?: string; to?: string; model_id?: string; kind?: string;
+    }) => Promise<AuthCallResult>;
+    orders?: (params?: { page?: number; size?: number; status?: string }) => Promise<AuthCallResult>;
+    recreatePayment?: (orderId: string) => Promise<AuthCallResult>;
   };
   // 阶段 5 T-d07：设备级设置（settings.device.json；外观 selection 值域，schema v2 主题库）
   settings: {
@@ -327,6 +454,47 @@ interface UworkBridge {
       defaults: Record<string, unknown>;
       overrides: Record<string, unknown>;
     }) => Promise<AuthCallResult>;
+  };
+  // 基础设置域（§11.18.2）：通用/存储/快捷键/通知
+  // 缺桥形：旧桩桥与预览夹具不强制补全；消费方保留缺桥显式提示分支
+  basic?: {
+    getGeneral: () => Promise<GeneralSettingsView>;
+    setCloseAction: (action: string) => Promise<{ close_action: string }>;
+    setOpenAtLogin: (enabled: boolean) => Promise<{ open_at_login: OpenAtLoginView }>;
+    dismissCloseHint: () => Promise<{ close_hint_seen: boolean }>;
+    getStorage: () => Promise<StorageSettingsView>;
+    chooseDefaultDirectory: () => Promise<{ path: string | null; canceled: boolean; error?: string }>;
+    resetDefaultDirectory: () => Promise<{ default_base_path: string; is_default: boolean }>;
+    openDirectory: (kind: string) => Promise<{ opened: boolean; path: string }>;
+    getShortcuts: () => Promise<ShortcutsView>;
+    setShortcuts: (payload: { overrides: Record<string, string | null>; send_mode: string }) => Promise<ShortcutsView>;
+    resetShortcuts: () => Promise<ShortcutsView>;
+    resetShortcut: (commandId: string) => Promise<ShortcutsView>;
+    getNotifications: () => Promise<NotificationsView>;
+    setNotifications: (payload: {
+      enabled?: boolean;
+      enabled_types?: string[];
+      dnd_window?: { start: string; end: string } | null;
+    }) => Promise<NotificationsView>;
+    testNotification: () => Promise<{ delivered: boolean; reason?: string }>;
+  };
+  exitCheck?: {
+    onRequest: (listener: (request: ExitCheckRequest) => void) => () => void;
+    respond: (summary: ExitCheckSummary) => Promise<{ ok: boolean }>;
+  };
+  // 外壳动作（US-CLI-55；§11.2）：托盘菜单动作与后台关闭提示
+  shell?: {
+    onNewTask: (listener: () => void) => () => void;
+    onOpenSettings: (listener: () => void) => () => void;
+    onCloseHint: (listener: (payload: { message: string }) => void) => () => void;
+  };
+  // 本地数据域（US-CLI-52；§11.18.6）
+  localData?: {
+    get: () => Promise<LocalDataView>;
+    clear: (payload: { kind: string; confirmed: boolean }) => Promise<LocalDataClearResult>;
+    getClear: () => Promise<LocalDataClearOperation | null>;
+    continueClear: (operationId: string) => Promise<LocalDataClearResult>;
+    stopClear: (operationId: string) => Promise<{ status: string; remaining: string[] }>;
   };
   // 窗口态：全屏官方事件桥（切换钮锚点消费；成员可选形与 settings 同——旧桩桥免改）
   window?: {
@@ -352,13 +520,6 @@ interface UworkBridge {
     onEvent: (
       listener: (event: { event: string; payload: Record<string, unknown> }) => void,
     ) => () => void;
-  };
-  // 阶段 5 T-d09/T-b09：迁移引导位（只读检测）＋导入向导（preload 白名单 IPC 类型）
-  migration: {
-    hint: () => Promise<{ legacy_detected: boolean; hint_dismissed?: boolean }>;
-    dismissHint: () => Promise<{ dismissed: boolean }>;
-    scan: () => Promise<AuthCallResult>;
-    import: (ids: string[]) => Promise<AuthCallResult>;
   };
   // 阶段 5 T-a02：工作空间域（preload 白名单 IPC 类型；§8.13 内核本地端点）
   workspace: {
@@ -436,6 +597,10 @@ interface UworkBridge {
     snapshot: (sessionId: string) => Promise<{ status: number; body: Record<string, unknown> }>;
     /** 轮读聚合（GET /v1/chat/{id}/rounds/{reply_id} 纯代理）。 */
     getRound: (sessionId: string, replyId: string) => Promise<AuthCallResult>;
+    lookupSessions?: (sessionIds: string[]) => Promise<{
+      status: number;
+      body: { sessions?: SessionLookupItemView[]; detail?: unknown };
+    }>;
     /** HITL 原子 resume（decisions 只含 tool_call_id/request_digest/confirmed）。 */
     resume: (input: {
       session_id: string; agent_id: string; reply_id: string;
@@ -686,9 +851,19 @@ declare global {
 export interface CreditLotView {
   lot_id: string;
   source: string;
+  amount?: string | number;
   remaining: string | number;
   expires_at: string | null;
   plan_snapshot_id?: string | null;
+  source_group?: string;
+  exhausted?: boolean;
+}
+
+export interface BalanceSourceGroupView {
+  source_group: string;
+  amount: string | number;
+  remaining: string | number;
+  lot_count: number;
 }
 
 /** 余额卡数据源（US-CLI-43/44）：余额＋有效批次摘要只读（GET /api/v1/me/balance）。
@@ -697,10 +872,12 @@ export interface BalanceView {
   account_id: string;
   balance: string | number;
   lots: CreditLotView[];
+  source_groups?: BalanceSourceGroupView[];
 }
 
 /** 账本流水分页（GET /api/v1/me/ledger；US-CLI-43⑨ 明细页数据源）。 */
 export interface LedgerEntryView {
+  row_key?: string;
   occurred_at: string;
   type: "grant" | "consume" | "expire" | "adjust" | "platform_covered" | string;
   credits: string;
@@ -811,9 +988,65 @@ export interface OrderView {
   order_type: "first" | "renewal" | "upgrade" | string;
   status: "created" | "paid" | "closed" | "payment_conflict" | string;
   amount: string;
+  currency?: string;
   out_trade_no: string;
   code_url?: string;
+  payment?: Record<string, unknown>;
   conflict_reason?: string | null;
+}
+
+/** 结算轮分页视图（§5.14.1；GET /api/v1/me/billing/rounds）。 */
+export interface RoundUsageItemView {
+  reply_id: string;
+  session_id: string | null;
+  round_kind: "chat" | "auxiliary" | string;
+  status: string;
+  execution_state: string;
+  occurred_at: string;
+  opened_at: string;
+  settled_at: string | null;
+  finished_reason: string | null;
+  stop_reason: string | null;
+  settled_credits: string | number;
+  platform_covered_credits: string | number;
+  models: string[];
+  precision_summary: "final" | "estimated" | "mixed" | "unknown" | string;
+}
+
+export interface RoundsView {
+  page: number;
+  size: number;
+  total: number;
+  items: RoundUsageItemView[];
+}
+
+/** 本人个人订单分页视图（§5.14.1；GET /api/v1/me/orders）。 */
+export interface PersonalOrderView {
+  id: string;
+  plan_snapshot_id: string;
+  plan_name: string;
+  plan_code?: string;
+  billing_cycle: string;
+  amount: string | number;
+  currency: string;
+  status: string;
+  order_type: string;
+  created_at: string;
+  paid_at: string | null;
+  conflict_reason: string | null;
+}
+
+export interface PersonalOrdersView {
+  page: number;
+  size: number;
+  total: number;
+  items: PersonalOrderView[];
+}
+
+export interface SessionLookupItemView {
+  session_id: string;
+  agent_id: string;
+  title: string;
 }
 
 export const authApi = (): UworkBridge["auth"] => window.uwork.auth;

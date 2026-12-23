@@ -21,7 +21,7 @@ test("运营端浏览器审计脚本就位且显式凭证", () => {
   const script = readFileSync(path, "utf8");
   assert.match(script, /CONSOLE_OPS_TOKEN/);
   assert.match(script, /CONSOLE_UI_AUDIT_URL/);
-  for (const route of ["/ops/overview", "/ops/models", "/ops/settings/auth", "/ops/settings/mail", "/ops/orgs/migration", "/ops/ineffectiveness", "/ops/migration/experts"]) {
+  for (const route of ["/ops/overview", "/ops/models", "/ops/settings/auth", "/ops/settings/mail", "/ops/orgs/migration", "/ops/ineffectiveness"]) {
     assert.ok(script.includes(route), `缺少审计路由 ${route}`);
   }
 });

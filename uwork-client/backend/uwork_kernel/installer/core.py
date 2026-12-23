@@ -39,7 +39,7 @@ CAPABILITY_ARCHIVE_LOCATION_INVALID = "CAPABILITY_ARCHIVE_LOCATION_INVALID"
 CAPABILITY_NOT_INSTALLED = "CAPABILITY_NOT_INSTALLED"  # §4.10 复用
 
 KIND_TO_DIR = {"skill": "skills", "connector": "connectors", "plugin": "plugins"}
-ORIGINS = frozenset({"marketplace", "organization", "custom", "plugin_component", "migration"})
+ORIGINS = frozenset({"marketplace", "organization", "custom", "plugin_component"})
 INSTALL_MANIFEST_FILENAME = "uwork-install.json"
 _SHORT_ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
 @dataclass(frozen=True)

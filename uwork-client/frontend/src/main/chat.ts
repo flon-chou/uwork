@@ -6,10 +6,11 @@
 绝对路径与凭据不过 IPC。
 */
 
-import { ipcMain, BrowserWindow, Notification } from "electron";
+import { ipcMain, BrowserWindow } from "electron";
+import { closeCreatedNotifications, deliver } from "./notifications";
 import { contentText, parseContentParts } from "../shared/chat-capabilities";
 import { projectRoundRead } from "./chat-monitor-projection";
-import { activeAccountId, onActiveAccountChange, supervisor } from "./auth";
+import { activeAccountId, kernelTicketJson, onActiveAccountChange, supervisor } from "./auth";
 import { composeSidebar } from "./chat-sidebar";
 import { SessionReadStore } from "./session-read-store";
 import { SessionStatusChannel, terminalText } from "./session-status";
@@ -179,7 +180,6 @@ export function registerChatIpc(
 ): void {
   const kernelFetch = createKernelFetch(runtime);
   const readStore = new SessionReadStore();
-  const ownedNotifications = new Set<Notification>();
   interface StatusOwnership {
     accountId: string;
     epoch: number;
@@ -194,17 +194,18 @@ export function registerChatIpc(
   let ownedEpoch = 0;
 
   function closeOwnedNotifications(): void {
-    for (const notification of [...ownedNotifications]) {
-      ownedNotifications.delete(notification);
-      try {
-        notification.close();
-      } catch {
-        // 平台不支持 close 时忽略：click 仍有归属校验兜底
-      }
-    }
+    // 系统通知由通知服务投递（§11.18.4），归属失效时统一关闭；
+    // 点击回调另有 stillOwned 校验兜底。
+    closeCreatedNotifications();
   }
 
-  /** 后台完成告知：前台→应用内轻提示；失焦/最小化→系统通知（点击聚焦并打开）。 */
+  /**
+   * 后台完成告知（US-CLI-57；§11.18.4）。
+   *
+   * 抑制条件是**真实窗口事实**：窗口可见、聚焦且正在显示该会话。
+   * 隐藏/最小化/失焦的当前会话不算已查看，仍走系统通知。
+   * 系统通知统一经通知服务投递（总开关、分类、免打扰与去重同链）。
+   */
   function notifySession(notice: {
     session_id: string; agent_id: string; title: string;
     terminal: "completed" | "failed" | "interrupted" | "stopped" | "expired";
@@ -212,29 +213,35 @@ export function registerChatIpc(
     const win = resolveWindow();
     if (win === null) return;
     const title = `${terminalText(notice.terminal)}：${notice.title || "未命名会话"}`;
-    if (win.isFocused()) {
+    const showingThisSession = win.isVisible()
+      && win.isFocused()
+      && chatSubscriptionRegistry.activeSessionId() === notice.session_id;
+    if (showingThisSession) {
       if (!stillOwned()) return;
       win.webContents.send("chat:session-notice", notice);
       return;
     }
-    if (!Notification.isSupported()) return;
-    const notification = new Notification({ title, body: "点击打开会话" });
-    ownedNotifications.add(notification);
-    const release = (): void => { ownedNotifications.delete(notification); };
-    notification.on("close", release);
-    notification.on("click", () => {
-      release();
-      // 点击是将来事件：只有创建时的账号归属仍有效才打开旧任务
-      if (!stillOwned()) return;
-      if (win.isDestroyed()) return;
-      win.show();
-      win.focus();
-      win.webContents.send("chat:session-open", {
-        session_id: notice.session_id,
-        agent_id: notice.agent_id,
-      });
+    // 用户停止/中断不冒充完成或失败（不投递系统通知）
+    if (notice.terminal !== "completed" && notice.terminal !== "failed" && notice.terminal !== "expired") {
+      return;
+    }
+    deliver(runtime.activeAccountId(), {
+      type: notice.terminal === "completed" ? "task_completed" : "task_failed",
+      key: `session:${notice.session_id}:${notice.terminal}`,
+      title,
+      body: "点击打开会话",
+      onClick: () => {
+        // 点击是将来事件：只有创建时的账号归属仍有效才打开旧任务
+        if (!stillOwned()) return;
+        if (win.isDestroyed()) return;
+        win.show();
+        win.focus();
+        win.webContents.send("chat:session-open", {
+          session_id: notice.session_id,
+          agent_id: notice.agent_id,
+        });
+      },
     });
-    notification.show();
   }
 
   function isCurrentOwner(epoch: number): boolean {
@@ -268,7 +275,13 @@ export function registerChatIpc(
         if (!isCurrentOwner(epoch)) return;
         notifySession(notice, () => isCurrentOwner(epoch));
       },
-      activeSessionId: () => chatSubscriptionRegistry.activeSessionId(),
+      // 只有窗口真实可见且聚焦时，当前打开会话才视为「正在查看」；
+      // 隐藏/最小化/失焦时不得把当前会话当作已查看而漏通知。
+      activeSessionId: () => {
+        const win = resolveWindow();
+        if (win === null || !win.isVisible() || !win.isFocused()) return null;
+        return chatSubscriptionRegistry.activeSessionId();
+      },
     });
   }
 
@@ -318,6 +331,22 @@ export function registerChatIpc(
     statusTransition = promise.then(() => undefined, () => undefined);
     return promise;
   }
+
+  // 本页会话标题批量查询（§5.14.4）：只回当前账号本机存在项，不上云
+  ipcMain.handle("chat:lookupSessions", async (_e, sessionIds: unknown) => {
+    if (!Array.isArray(sessionIds) || sessionIds.length === 0 || sessionIds.length > 100
+      || !sessionIds.every((item) => typeof item === "string" && item !== "" && item.length <= 64)) {
+      return { status: 422, body: { detail: "session_ids 须为 1..100 个会话 ID" } };
+    }
+    const accountId = runtime.activeAccountId();
+    if (accountId === null) return { status: 401, body: { detail: "未登录" } };
+    return kernelTicketJson(
+      "/v1/chat/sessions/lookup",
+      { session_ids: sessionIds },
+      {},
+      accountId,
+    );
+  });
 
   ipcMain.handle("chat:startSessionStatus", async (_e, scope: unknown) => {
     const ownership = captureOwnership();

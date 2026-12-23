@@ -344,3 +344,40 @@
   padding-left: var(--uw-space-4);
   overflow: auto;
 }
+
+/* —— 基础设置四页（通用/存储/快捷键/通知；§11.18）—— */
+.uw-basic-stack {
+  width: 100%;
+}
+
+.uw-basic-note {
+  margin-top: var(--uw-space-2);
+}
+
+.uw-basic-search {
+  max-width: 18rem;
+}
+
+.uw-basic-time {
+  width: 6rem;
+}
+
+.uw-shortcut-row {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  padding: var(--uw-space-1) 0;
+  flex-wrap: wrap;
+}
+
+.uw-shortcut-label {
+  min-width: 11rem;
+}
+
+.uw-basic-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--uw-space-2);
+  flex-wrap: wrap;
+}

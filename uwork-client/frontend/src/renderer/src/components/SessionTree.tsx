@@ -2,9 +2,10 @@ import { EllipsisOutlined, PlusOutlined } from "@ant-design/icons";
 import { Conversations } from "@ant-design/x";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Drawer, Input, Modal, Typography, message } from "antd";
-import { useCallback, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { detailOf, type SidebarSessionView, type SidebarSpaceView } from "../api";
+import { onShortcut, registerCommandAvailability } from "../shortcuts";
 import { deleteBlockLabel, deleteBlockedMessage } from "../copy/errors";
 import { SPACE_GROUP_IDS, SPACE_GROUP_LABELS, sessionStatusLabel } from "../copy/labels";
 import { CreateWorkspaceModal } from "./CreateWorkspaceModal";
@@ -100,6 +101,37 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
   const draftSpaceId = location.pathname === "/chat"
     ? (location.state as { spaceId?: string } | null)?.spaceId ?? null
     : null;
+  const shortcutView = data ?? EMPTY_VIEW;
+  const shortcutVisibleSessions = useMemo(() => {
+    const rows: SidebarSessionView[] = [];
+    for (const space of shortcutView.spaces) {
+      if (!collapsedSpaceIds.includes(space.space_id)) rows.push(...space.sessions);
+    }
+    rows.push(...shortcutView.by_session);
+    return rows;
+  }, [shortcutView, collapsedSpaceIds]);
+  const visibleSessionsRef = useRef(shortcutVisibleSessions);
+  visibleSessionsRef.current = shortcutVisibleSessions;
+  useEffect(() => {
+    const releases: (() => void)[] = [];
+    for (let index = 1; index <= 9; index += 1) {
+      releases.push(registerCommandAvailability(
+        `task.select.${index}`,
+        () => visibleSessionsRef.current.length >= index,
+      ));
+    }
+    const offCommand = onShortcut((commandId) => {
+      const match = /^task\.select\.([1-9])$/.exec(commandId);
+      if (match === null) return;
+      const target = visibleSessionsRef.current[Number(match[1]) - 1];
+      if (target === undefined) return;
+      navigate(`/chat/${target.session_id}/${target.agent_id}`);
+    });
+    return () => {
+      for (const release of releases) release();
+      offCommand();
+    };
+  }, [navigate]);
   const renameSpace = useMutation({
     mutationFn: (input: { id: string; name: string }) =>
       window.uwork.workspace.update(input.id, { name: input.name }),
@@ -401,7 +433,6 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
             </div>
           ),
         }}
-        shortcutKeys={{ items: ["Alt", "number"] }}
         menu={menu}
         styles={{ item: { height: 32, minHeight: 32, paddingInlineStart: "var(--uw-sidebar-row-inline)", paddingInlineEnd: "var(--uw-sidebar-row-inline)" } }}
         classNames={{ group: "uw-session-group" }}

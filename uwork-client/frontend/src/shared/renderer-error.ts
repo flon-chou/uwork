@@ -20,7 +20,6 @@ const STATIC_ROUTES = new Set([
   "/capabilities",
   "/knowledge",
   "/organization",
-  "/migration",
   "/login",
   "/register",
   "/forgot",
@@ -28,12 +27,16 @@ const STATIC_ROUTES = new Set([
 ]);
 
 const SETTINGS_SECTIONS = new Set([
+  "general",
   "appearance",
   "billing",
+  "shortcuts",
+  "notifications",
   "models",
   "capabilities",
   "experts",
   "memory",
+  "storage",
   "archive",
   "data",
   "about",

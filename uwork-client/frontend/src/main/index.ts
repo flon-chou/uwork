@@ -1,29 +1,42 @@
-import { app, BrowserWindow, ipcMain, nativeTheme } from "electron";
+import { app, BrowserWindow, nativeTheme } from "electron";
 import { mkdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { registerAuthIpc, supervisor } from "./auth";
+import { startAccountObserver, triggerAccountObserverCheck } from "./account-observer";
 import { registerOrgIpc } from "./org";
 import { registerCapabilitiesIpc } from "./capabilities";
 import { registerExpertsIpc } from "./experts";
-import { registerMigrationIpc } from "./migration";
 import { attachInviteWindow, registerInviteIpc, registerInviteProtocol } from "./invite";
 // 阶段 5 T-d03：个人计费面 IPC
 import { registerBillingIpc } from "./billing";
 // 阶段 5 T-d07：设备级设置 IPC（settings.device.json）
 import { registerSettingsIpc, registerModelPreferencesIpc } from "./settings-ipc";
+// 基础设置域（通用/存储/快捷键/通知；§11.18.2 通道登记唯一真源）
+import { registerBasicSettingsIpc } from "./basic-settings-ipc";
+import {
+  currentExitAccount,
+  focusMainWindow,
+  installTray,
+  newExitRequestId,
+  probeLocalState,
+  readCloseAction,
+  registerExitCheckResponse,
+  requestExitSummary,
+  runExitCheck,
+  destroyTray,
+} from "./app-lifecycle";
 import { registerCustomModelsIpc } from "./custom-models-ipc";
 import { registerCapabilitiesSecretsIpc } from "./capabilities-secrets";
-import { loadDeviceSettings, saveDeviceSettings } from "./settings";
+import { loadDeviceSettings, setDocumentsDirectoryProvider } from "./settings";
 // 阶段 5 M-4 收口：本地知识库 IPC（内核 /v1/kb 面）
 import { registerKbIpc } from "./kb";
 // 账号级模型默认配置只读通道（内核 GET /v1/model-defaults）
 import { registerModelDefaultsIpc } from "./model-defaults";
 // 阶段 5 T-d08：应用内更新（策略层＋安装链挂接）
 import { registerUpdaterIpc, scheduleUpdateChecks } from "./updater-ipc";
-// 阶段 5 T-d09：首启建目录＋旧根检测（迁移引导位；MigrationWizard 由泳道 b 承载）
-import { defaultLegacyRoot, ensureDataRoot, legacyRootHint } from "./first-run";
+// 首启建目录（幂等；旧能力导入已整链退役，此处不再探测旧产品目录）
+import { ensureDataRoot } from "./first-run";
 import { dataRoot } from "./paths";
 import { KernelSupervisor } from "./kernel";
 // 阶段 5 T-a02：工作空间域 IPC（内核本地 /v1/spaces 票据通道）
@@ -48,6 +61,14 @@ import { configureMainLogging, mainLog } from "./logging";
 import { installMainDiagnostics, markCleanExit } from "./diagnostics";
 
 configureAppIdentity(app);
+
+/** 主窗口持有者（托盘/二次启动/退出检查共用同一窗口，不新开实例）。 */
+let mainWindow: BrowserWindow | null = null;
+
+function currentWindow(): BrowserWindow | null {
+  return mainWindow !== null && !mainWindow.isDestroyed() ? mainWindow : null;
+}
+
 
 // 内置浏览器面板：webview 挂载面在主进程收口——分区前缀限定面板专用会话，
 // 渲染层无论声明什么预加载/Node 面一律剥除，目标地址只放行 http(s)。
@@ -149,6 +170,7 @@ async function runSmoke(): Promise<void> {
 }
 
 async function bootstrap(): Promise<void> {
+  setDocumentsDirectoryProvider(() => app.getPath("documents"));
   if (smokeAppIdentity) {
     const valid = app.getName() === "uwork-client"
       && path.basename(app.getPath("userData")) === "uwork-client";
@@ -200,6 +222,7 @@ async function bootstrap(): Promise<void> {
     return;
   }
   registerAuthIpc();
+  startAccountObserver();
   // 阶段 4 T13：组织域 IPC＋邀请链 IPC（唤起协议注册已前置到 whenReady 之前）
   registerOrgIpc();
   registerInviteIpc();
@@ -208,6 +231,8 @@ async function bootstrap(): Promise<void> {
   // 阶段 5 T-d07：设备级设置 IPC ＋泳道 c 模型偏好段（M-4 收口）
   registerSettingsIpc();
   registerModelPreferencesIpc();
+  registerBasicSettingsIpc(); // 基础设置域（通用/存储/快捷键/通知）
+  registerExitCheckResponse();
   registerCustomModelsIpc();
   registerCapabilitiesSecretsIpc(); // C2：连接器凭证安全存储与内核推送（§3.10 D12）
   // 阶段 5 M-4 收口：本地知识库 IPC（内核 /v1/kb 票据通道）
@@ -216,16 +241,8 @@ async function bootstrap(): Promise<void> {
   // 阶段 5 T-d08：更新 IPC＋启动延迟/每日检查调度
   registerUpdaterIpc();
   scheduleUpdateChecks();
-  // 阶段 5 T-d09：首启建目录不报错（幂等）；旧根检测只读（引导位 IPC——向导页泳道 b 挂接）
+  // 首启建目录不报错（幂等）；旧能力导入整链退役（US-CLI-48）：无旧根探测与引导位
   ensureDataRoot(dataRoot());
-  ipcMain.handle("migration:hint", () => ({
-    legacy_detected: legacyRootHint(defaultLegacyRoot(homedir())),
-    hint_dismissed: loadDeviceSettings(dataRoot()).settings.migration?.hint_dismissed === true,
-  }));
-  ipcMain.handle("migration:dismissHint", () => {
-    saveDeviceSettings(dataRoot(), { migration: { hint_dismissed: true } });
-    return { dismissed: true };
-  });
   // 阶段 5 T-a02：工作空间域 IPC（追加挂接段；跨泳道共享文件不重排他人段）
   registerWorkspaceIpc();
   // 阶段 5 T-a07：会话工作台 IPC（SSE 转发＋打断；窗口解析沿 invite 形制）
@@ -236,7 +253,6 @@ async function bootstrap(): Promise<void> {
   registerPreviewStream();
   registerCapabilitiesIpc(); // 阶段 5 T-b03：能力市场消费面 IPC
   registerExpertsIpc(); // 阶段 5 T-b08：专家域 IPC
-  registerMigrationIpc(); // 阶段 5 T-b09：旧能力迁移向导 IPC
   // 窗口态 IPC：全屏判定官方事件桥（切换钮锚点消费，见 AppShell）
   registerWindowIpc(() => (win.isDestroyed() ? null : win));
   // 首帧种子携带同一 selection 的明度与壁纸主题 ID，启动层在 bundle 到达前即可正确配色；
@@ -271,12 +287,53 @@ async function bootstrap(): Promise<void> {
     },
   });
   // 窗口销毁全量取消该窗口订阅（§11.17.2；不残留条目/缓冲/定时器）
-  win.on("closed", () => cancelChatSubscriptionsForWindow(win.id));
+  mainWindow = win;
+  win.on("closed", () => {
+    cancelChatSubscriptionsForWindow(win.id);
+    if (mainWindow === win) mainWindow = null;
+  });
+  // 关闭行为（US-CLI-55；§11.18.1）：后台运行＝只隐藏同一窗口（不销毁、不触发 closed）；
+  // 退出＝走统一退出检查（before-quit 汇总未保存文件与任务状态后再确认）。
+  win.on("close", (event) => {
+    if (quitAuthorized) return;
+    if (readCloseAction() !== "background") return;
+    event.preventDefault();
+    win.hide();
+    // 首次提示：告知后台运行与托盘唤起（一次性）
+    if (!closeHintShown) {
+      closeHintShown = true;
+      win.webContents.send("app:close-hint", { message: "关闭后应用仍在后台运行，可从托盘唤起。" });
+    }
+  });
+  // 托盘（US-CLI-55；§11.2）：单实例图标；菜单动作走既有应用动作
+  // 托盘不可用（受限环境/无系统托盘）不阻断启动：窗口与退出检查照常工作
+  try {
+    installTray({
+      onNewTask: () => {
+        focusMainWindow(win);
+        win.webContents.send("app:new-task");
+      },
+      onOpenSettings: () => {
+        focusMainWindow(win);
+        win.webContents.send("app:open-settings");
+      },
+      onShow: () => focusMainWindow(win),
+      onQuit: () => {
+        quitAuthorized = false;
+        app.quit();
+      },
+    });
+  } catch {
+    mainLog("WARN", "main", "tray.unavailable", {});
+  }
   // 预览面板沙箱 iframe 只允许加载 uwork-preview: 文档，其余子帧导航一律拦截（§13.7）
   win.webContents.on("will-frame-navigate", (details) => {
     if (!details.url.startsWith("uwork-preview:")) details.preventDefault();
   });
   attachFullscreenBridge(win);
+  win.on("focus", () => {
+    void triggerAccountObserverCheck();
+  });
   win.once('ready-to-show', () => {
     win.show();
     // T-d09 冷启动计时移到首帧可显示点（进程起点→首帧可显示），不再以「页面加载完成」冒充
@@ -362,7 +419,17 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") app.quit();
+  // 后台运行模式：窗口销毁后仍由托盘常驻，不退出（§11.18.1）
+  if (readCloseAction() === "background") return;
+  app.quit();
+});
+
+// 二次启动/系统唤起：恢复同一窗口，不新开实例（US-CLI-55）
+app.on("second-instance", () => {
+  focusMainWindow(currentWindow());
+});
+app.on("activate", () => {
+  focusMainWindow(currentWindow());
 });
 
 // 退出钩子（§11.8）：优雅停内核（整进程组），不留 python 孙进程孤儿
@@ -371,8 +438,39 @@ app.on("will-quit", (event) => {
   if (quitting) return;
   quitting = true;
   event.preventDefault();
+  destroyTray();
   void supervisor.stop().finally(() => {
     markCleanExit();
     app.quit();
   });
+});
+
+// 统一退出检查（§11.18.2）：汇总未保存文件与内核运行态 → 一次确认；
+// 取消则不停止、不销毁；确认后放行退出（will-quit 停内核并退出）。
+let quitAuthorized = false;
+let closeHintShown = false;
+
+async function authorizeAndQuit(): Promise<void> {
+  const win = currentWindow();
+  const request = {
+    request_id: newExitRequestId(),
+    window_id: win?.id ?? -1,
+    account_id: currentExitAccount(),
+  };
+  const confirmed = await runExitCheck({
+    win,
+    request,
+    respond: (payload) => requestExitSummary(win, payload),
+    probeKernel: () => probeLocalState((requestPath, init) => supervisor.request(requestPath, init)),
+  });
+  if (!confirmed) return;
+  quitAuthorized = true;
+  await supervisor.stop();
+  app.quit();
+}
+
+app.on("before-quit", (event) => {
+  if (quitAuthorized) return;
+  event.preventDefault();
+  void authorizeAndQuit();
 });

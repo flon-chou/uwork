@@ -16,6 +16,7 @@ from uwork_kernel.api.delete import build_spaces_delete_router
 from uwork_kernel.api.device import build_device_router
 from uwork_kernel.api.interrupt import build_interrupt_router
 from uwork_kernel.api.kb import build_kb_router
+from uwork_kernel.api.local_data import LocalDataQuiesceMiddleware
 from uwork_kernel.api.model_defaults import build_model_defaults_router
 from uwork_kernel.api.models import build_models_router
 from uwork_kernel.api.proxy import build_proxy_router
@@ -45,6 +46,7 @@ from uwork_kernel.connector.runtime import ConnectorRuntime, LiveSeedList
 from uwork_kernel.connector.secrets import ConnectorSecretStore
 from uwork_kernel.expert.sub_agent_templates import sub_agent_templates
 from uwork_kernel.knowledge.base import KbRuntime, build_kb_runtime
+from uwork_kernel.knowledge.jobs import build_kb_jobs_provider
 from uwork_kernel.knowledge.memory import build_account_memory_wiring
 from uwork_kernel.model.catalog import ModelLevelCatalog, level_map_provider
 from uwork_kernel.model.custom import (
@@ -376,7 +378,9 @@ def build_app(
             assembly_input=assembly_input, runtime_assembly=runtime_assembly,
             connectors=connectors, secrets_store=secrets_store, launcher=launcher,
             spawn_tokens=spawn_tokens, server_url=server_url, secret=secret,
-            auth_state=auth_state, org_fetch=org_fetch)
+            auth_state=auth_state, org_fetch=org_fetch,
+            kb_jobs_provider=build_kb_jobs_provider(kb_runtime))
+    app.add_middleware(LocalDataQuiesceMiddleware)
     app.add_middleware(observability.TraceIdMiddleware)
     observability.install_lifespan_exception_handler(app)
     return app

@@ -27,6 +27,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -46,6 +47,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class OrderService {
 
+    private static final Set<String> ORDER_STATUSES = Set.of(
+            "created", "paid", "payment_conflict", "refunding", "refunded", "closed");
+    private static final Set<Integer> ORDER_PAGE_SIZES = Set.of(20, 50, 100);
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final DateTimeFormatter TRADE_NO_TIME =
             DateTimeFormatter.ofPattern("yyyyMMddHHmmss").withZone(java.time.ZoneOffset.UTC);
@@ -245,6 +249,119 @@ public class OrderService {
             }
         }
         return orderView(order, null);
+    }
+
+    /** GET /api/v1/me/orders：本人个人订单只读分页（含套餐快照名称/周期/金额/状态/冲突说明）。 */
+    public Map<String, Object> listPersonalOrders(
+            SessionPrincipal principal, int page, int size, String status) {
+        if (page < 0) {
+            throw new ApiException(
+                    ApiError.ORDER_INVALID_STATE, HttpStatus.BAD_REQUEST, "page 须为非负整数");
+        }
+        if (!ORDER_PAGE_SIZES.contains(size)) {
+            throw new ApiException(
+                    ApiError.ORDER_INVALID_STATE, HttpStatus.BAD_REQUEST, "size 仅支持 20/50/100");
+        }
+        String safeStatus = status == null || status.isBlank() ? null : status.trim();
+        if (safeStatus != null && !ORDER_STATUSES.contains(safeStatus)) {
+            throw new ApiException(
+                    ApiError.ORDER_INVALID_STATE, HttpStatus.BAD_REQUEST, "status 不在订单状态白名单内");
+        }
+        StringBuilder where = new StringBuilder(
+                " WHERE o.owner_type = 'account' AND o.owner_id = ?");
+        List<Object> params = new java.util.ArrayList<>();
+        params.add(principal.accountId());
+        if (safeStatus != null) {
+            where.append(" AND o.status = ?");
+            params.add(safeStatus);
+        }
+        Long total = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_order o" + where, Long.class, params.toArray());
+        List<Object> pageParams = new java.util.ArrayList<>(params);
+        pageParams.add(size);
+        pageParams.add(page * size);
+        List<Map<String, Object>> items = jdbc.queryForList(
+                "SELECT o.id, o.plan_snapshot_id, ps.name AS plan_name, ps.code AS plan_code,"
+                        + " ps.billing_cycle, o.amount, o.currency, o.status, o.order_type,"
+                        + " o.created_at, o.paid_at, o.conflict_reason"
+                        + " FROM business_order o"
+                        + " JOIN business_plan_snapshot ps ON ps.id = o.plan_snapshot_id"
+                        + where
+                        + " ORDER BY o.created_at DESC, o.id DESC LIMIT ? OFFSET ?",
+                pageParams.toArray());
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("page", page);
+        view.put("size", size);
+        view.put("total", total == null ? 0 : total);
+        view.put("items", items);
+        return view;
+    }
+
+    /**
+     * POST /api/v1/orders/{id}/payment：原订单重取支付凭据（US-CLI-203；§5.14.3）。
+     *
+     * <p>仅本人个人订单、created 状态、原快照仍存在且订阅前置成立时复用原 out_trade_no
+     * 调既有渠道凭据；不新建订单/不发放/不改订单；paid/closed/payment_conflict 禁止再取。
+     */
+    public Map<String, Object> recreatePayment(SessionPrincipal principal, String orderId) {
+        Map<String, Object> order = findOrder(orderId);
+        if (!"account".equals(String.valueOf(order.get("owner_type")))
+                || !String.valueOf(order.get("owner_id")).equals(principal.accountId())) {
+            throw new ApiException(
+                    ApiError.ORG_ACCESS_DENIED, HttpStatus.FORBIDDEN, "仅下单账号本人可继续支付订单");
+        }
+        String status = String.valueOf(order.get("status"));
+        if (!"created".equals(status)) {
+            throw new ApiException(
+                    ApiError.ORDER_INVALID_STATE,
+                    HttpStatus.CONFLICT,
+                    "订单状态不可继续支付：" + status);
+        }
+        List<Map<String, Object>> snapshots = jdbc.queryForList(
+                "SELECT id, audience, billing_cycle FROM business_plan_snapshot WHERE id = ?",
+                order.get("plan_snapshot_id"));
+        if (snapshots.isEmpty()) {
+            throw new ApiException(
+                    ApiError.ORDER_INVALID_STATE, HttpStatus.CONFLICT, "订单套餐快照不存在，不能继续支付");
+        }
+        Map<String, Object> snapshot = snapshots.get(0);
+        if (!"personal".equals(String.valueOf(snapshot.get("audience")))) {
+            throw new ApiException(
+                    ApiError.ORDER_INVALID_STATE, HttpStatus.CONFLICT, "仅个人套餐订单支持继续支付");
+        }
+        Object expectedRaw = order.get("expected_subscription_revision");
+        Integer expectedRevision = expectedRaw == null ? null : ((Number) expectedRaw).intValue();
+        List<Map<String, Object>> subscriptions = jdbc.queryForList(
+                "SELECT id, revision FROM business_subscription WHERE owner_type = 'account'"
+                        + " AND owner_id = ? AND status IN ('active','past_due')",
+                principal.accountId());
+        if (expectedRevision != null) {
+            if (subscriptions.isEmpty()) {
+                throw new ApiException(
+                        ApiError.ORDER_INVALID_STATE,
+                        HttpStatus.CONFLICT,
+                        "订阅状态已变化，不能继续支付原订单，请重新选择套餐");
+            }
+            Map<String, Object> current = subscriptions.get(0);
+            int revision = ((Number) current.get("revision")).intValue();
+            Object subscriptionId = order.get("subscription_id");
+            if (revision != expectedRevision
+                    || (subscriptionId != null
+                            && !String.valueOf(subscriptionId).equals(String.valueOf(current.get("id"))))) {
+                throw new ApiException(
+                        ApiError.ORDER_INVALID_STATE,
+                        HttpStatus.CONFLICT,
+                        "订阅版本已变化，不能继续支付原订单，请重新选择套餐");
+            }
+        } else if (!"one_time".equals(String.valueOf(snapshot.get("billing_cycle")))
+                && !subscriptions.isEmpty()) {
+            throw new ApiException(
+                    ApiError.ORDER_INVALID_STATE,
+                    HttpStatus.CONFLICT,
+                    "账号已有生效订阅，原订单不再适用，请重新选择套餐");
+        }
+        PaymentChannel.Credential credential = credentialFor(order);
+        return orderView(order, credential);
     }
 
     /** 回调半边（PaymentCallbackController 调用；验签已过）：状态机幂等→金额比对→履约→冲突留痕。 */

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from uwork_kernel.platform import runtime_paths
 from uwork_kernel.platform.db import connect_db, tx_db
 from uwork_kernel.platform.errors import SPACE_SESSION_UNBOUND
 from uwork_kernel.space.crud import (
@@ -24,6 +25,10 @@ from uwork_kernel.space.crud import (
     SPACE_NAME_TAKEN,
     SpaceError,
     SpaceRow,
+)
+from uwork_kernel.space.default_directory import (
+    DefaultDirectoryError,
+    resolve_task_root,
 )
 from uwork_kernel.space.folders import (
     SPACE_FOLDER_DUPLICATE,
@@ -337,9 +342,21 @@ class SpaceWorkspaceManager(SpaceFolderManager):
                     f"主文件夹路径不可用：{root}（请重新绑定可用文件夹）",
                 )
             return root
-        root = self.account_dir / "spaces" / space_id  # §1.3 账号层空间目录
-        root.mkdir(parents=True, exist_ok=True)
-        return root
+        # 无主文件夹的新绑定改取设备默认目录（US-CLI-201；§11.18.5）：
+        # 既有任务继续读已保存的 execution_root 快照（不改、不搬移）。
+        return self._resolve_default_root_for_bind(space_id)
+
+    def _resolve_default_root_for_bind(self, space_id: str) -> Path:
+        """无主文件夹时的默认根（US-CLI-201；§11.18.5）。
+
+        新任务使用设备默认目录 ``base/account_id/space_id``；既有任务继续读
+        已保存的 ``execution_root`` 快照（不改、不搬移）。默认目录不可用时
+        **不回落**旧内部目录，直接失败。
+        """
+        try:
+            return resolve_task_root(runtime_paths.data_root(), self.account_id, space_id)
+        except DefaultDirectoryError as error:
+            raise SpaceError(error.code, error.message) from error
 
 
 def _default_space_id(account_id: str, owner_key: str) -> str:

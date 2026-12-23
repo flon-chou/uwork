@@ -262,22 +262,6 @@
   flex: none;
 }
 
-.uw-migration-stack {
-  gap: 24px;
-}
-
-.uw-migration-alert {
-  margin-top: 12px;
-}
-
-.uw-migration-alert-bottom {
-  margin-bottom: 12px;
-}
-
-.uw-migration-actions {
-  margin-top: 16px;
-}
-
 /* 知识库新建弹窗只读展示建库使用的向量模型（零交互控件） */
 .uw-model-defaults {
   display: grid;
@@ -328,4 +312,10 @@
   border-color: var(--uw-status-error-border);
   background: var(--uw-status-error-bg);
   color: var(--uw-status-error-text);
+}
+
+/* 本地数据清除恢复面（US-CLI-52；§11.18.6）：登录守卫之前的独立卡片 */
+.uw-recovery-card {
+  max-width: 35rem;
+  margin: 0 auto;
 }

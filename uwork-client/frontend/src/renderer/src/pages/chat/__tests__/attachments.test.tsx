@@ -1,7 +1,7 @@
 // 附件整改 R5：消息区纯卡点击开右侧文档面板（无问询动作）；工作区面板经 preview
 // 桥取沙箱 iframe，关闭 tab 撤销预览会话；动作只传 attachment_id，不传路径。
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ComposerAttachments, MessageAttachmentList } from "../AttachmentList";
@@ -11,12 +11,47 @@ import {
 } from "../../../components/attachmentPanelStore";
 import type { AttachmentView } from "../../../api";
 
-vi.mock("@monaco-editor/react", () => ({
-  default: ({ value, onChange }: { value?: string; onChange?: (next?: string) => void }) => (
-    <textarea data-testid="monaco" value={value ?? ""}
-      onChange={(event) => onChange?.(event.target.value)} />
-  ),
-}));
+interface MockMonacoAction {
+  id: string;
+  label: string;
+  keybindings?: number[];
+  run: () => void;
+}
+
+function MonacoMock({
+  value, onChange, onMount,
+}: {
+  value?: string;
+  onChange?: (next?: string) => void;
+  onMount?: (editor: unknown, monaco: unknown) => void;
+}) {
+  const actionRef = useRef<MockMonacoAction | null>(null);
+  useEffect(() => {
+    onMount?.(
+      {
+        addAction: (action: MockMonacoAction) => {
+          actionRef.current = action;
+          return { dispose: () => { if (actionRef.current === action) actionRef.current = null; } };
+        },
+      },
+      {
+        KeyMod: { CtrlCmd: 2048, Alt: 512, Shift: 1024 },
+        KeyCode: { KeyS: 49 },
+      },
+    );
+  }, [onMount]);
+  return (
+    <div>
+      <textarea data-testid="monaco" value={value ?? ""}
+        onChange={(event) => onChange?.(event.target.value)} />
+      <button type="button" data-testid="monaco-save" onClick={() => actionRef.current?.run()}>
+        执行编辑器动作
+      </button>
+    </div>
+  );
+}
+
+vi.mock("@monaco-editor/react", () => ({ default: MonacoMock }));
 
 const view = (overrides: Partial<AttachmentView> = {}): AttachmentView => ({
   attachment_id: "att-1", name: "纪要.docx", size: 2048, mime: "docx", status: "ready",
@@ -231,13 +266,15 @@ describe("WorkspacePanel 文档面板", () => {
     });
   });
 
-  it("源码态 Cmd/Ctrl+S 保存", async () => {
+  it("源码态保存经 Monaco 公开 addAction 执行（旧窗口监听已删）", async () => {
     const bridge = stubBridge();
     renderPanel(view({ name: "纪要.md", mime: "text/markdown" }));
     fireEvent.click(await screen.findByRole("button", { name: "源码" }));
     const editor = await screen.findByTestId("monaco");
     fireEvent.change(editor, { target: { value: "改动" } });
     fireEvent.keyDown(window, { key: "s", metaKey: true });
+    expect(bridge.saveContent).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByTestId("monaco-save"));
     await waitFor(() => expect(bridge.saveContent).toHaveBeenCalledWith("att-1", "改动", "i1"));
   });
 

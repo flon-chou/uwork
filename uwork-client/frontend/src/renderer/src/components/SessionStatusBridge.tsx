@@ -78,6 +78,11 @@ function findRow(data: SidebarData | undefined, sessionId: string): SidebarSessi
     .find((row) => row.session_id === sessionId) ?? null;
 }
 
+function isViewingWindow(): boolean {
+  if (typeof document === "undefined") return false;
+  return document.visibilityState === "visible" && document.hasFocus();
+}
+
 export function SessionStatusBridge() {
   const accountId = useAuthStore((session) => session?.accountId ?? null);
   const queryClient = useQueryClient();
@@ -85,6 +90,11 @@ export function SessionStatusBridge() {
   const location = useLocation();
   const [noticeApi, noticeHolder] = notification.useNotification();
   const activeSessionRef = useRef<string | null>(null);
+  const windowActiveRef = useRef<boolean>(isViewingWindow());
+  /** 只有窗口可见且聚焦时，当前打开会话才视为正在查看（与主进程通知判据同源）。 */
+  const viewedSession = (): string | null => (
+    windowActiveRef.current ? activeSessionRef.current : null
+  );
   const readPositions = useRef(new Map<string, string>());
   /** 本地已确认/已打开的已读位置：同一账号内迟到整表读取不得把它们回退。 */
   const localReadMarks = useRef(new Map<string, string>());
@@ -107,7 +117,7 @@ export function SessionStatusBridge() {
     let changed = false;
     const mapRows = (rows: SidebarSessionView[]) => rows.map((row) => {
       const unread = unreadOf(
-        row.session_id, row.unread_position, activeSessionRef.current, readPositions.current,
+        row.session_id, row.unread_position, viewedSession(), readPositions.current,
       );
       if (row.unread === unread) return row;
       changed = true;
@@ -186,7 +196,7 @@ export function SessionStatusBridge() {
   }
 
   function syncActiveRead(): void {
-    const active = activeSessionRef.current;
+    const active = viewedSession();
     const key = sidebarKey();
     if (active === null || key === null) return;
     const row = findRow(queryClient.getQueryData<SidebarData>(key), active);
@@ -232,7 +242,8 @@ export function SessionStatusBridge() {
     });
   }, [accountId, queryClient]);
 
-  // 当前打开会话视为已读：进入会话即以该行最新终态 reply_id 标记已读并落盘。
+  // 当前打开会话视为已读：进入会话且窗口可见聚焦时标记该行已读并落盘；
+  // 窗口隐藏/失焦时只记录活动会话，不标已读（恢复可见聚焦后才标）。
   useEffect(() => {
     const match = /^\/chat\/([^/]+)/.exec(location.pathname);
     const sessionId = match?.[1] ?? null;
@@ -242,12 +253,31 @@ export function SessionStatusBridge() {
       queryClient.getQueryData<SidebarData>(accountKey(accountId, "sidebar")),
       sessionId,
     );
-    if (row?.unread_position !== null && row?.unread_position !== undefined) {
+    if (windowActiveRef.current && row?.unread_position !== null && row?.unread_position !== undefined) {
       markViewed(sessionId, row.unread_position);
     }
-    patchRow(sessionId, { unread: false });
+    patchRow(sessionId, {
+      unread: unreadOf(sessionId, row?.unread_position, viewedSession(), readPositions.current),
+    });
     recomputeUnread();
   }, [location.pathname, accountId, queryClient]);
+
+  // 窗口可见/焦点事实变化：恢复可见聚焦才把当前会话标为已读；隐藏/失焦不误标。
+  useEffect(() => {
+    const syncWindowActive = (): void => {
+      windowActiveRef.current = isViewingWindow();
+      if (windowActiveRef.current) syncActiveRead();
+      recomputeUnread();
+    };
+    document.addEventListener("visibilitychange", syncWindowActive);
+    window.addEventListener("focus", syncWindowActive);
+    window.addEventListener("blur", syncWindowActive);
+    return () => {
+      document.removeEventListener("visibilitychange", syncWindowActive);
+      window.removeEventListener("focus", syncWindowActive);
+      window.removeEventListener("blur", syncWindowActive);
+    };
+  }, [accountId, queryClient]);
 
   useEffect(() => {
     const bridge = bridgeOf();
@@ -268,7 +298,7 @@ export function SessionStatusBridge() {
       }
     };
     const applyItem = (item: SessionStatusItem): void => {
-      patchRow(item.session_id, patchOf(item, activeSessionRef.current, readPositions.current));
+      patchRow(item.session_id, patchOf(item, viewedSession(), readPositions.current));
     };
     const handleEvent = async (event: SessionStatusEvent): Promise<void> => {
       if (epoch !== epochRef.current) return;
@@ -278,7 +308,7 @@ export function SessionStatusBridge() {
         if (epoch !== epochRef.current) return;
         revisions.current = new Map(event.sessions.map((item) => [item.session_id, item.status_revision]));
         for (const item of event.sessions) {
-          if (item.session_id === activeSessionRef.current) {
+          if (item.session_id === viewedSession()) {
             markViewed(item.session_id, item.unread_position);
           }
         }
@@ -288,7 +318,7 @@ export function SessionStatusBridge() {
           const applyRows = (rows: SidebarSessionView[]) => rows.flatMap((row) => {
             const item = byId.get(row.session_id);
             if (item === undefined) return [];
-            return [{ ...row, ...patchOf(item, activeSessionRef.current, readPositions.current) }];
+            return [{ ...row, ...patchOf(item, viewedSession(), readPositions.current) }];
           });
           queryClient.setQueryData<SidebarData>(key, (current) => {
             if (current === undefined) return current;
@@ -324,7 +354,7 @@ export function SessionStatusBridge() {
         return;
       }
       if (!accepted(event.session.session_id, event.session.status_revision)) return;
-      if (event.session.session_id === activeSessionRef.current) {
+      if (event.session.session_id === viewedSession()) {
         markViewed(event.session.session_id, event.session.unread_position);
       }
       const data = queryClient.getQueryData<SidebarData>(key);

@@ -96,6 +96,27 @@ function isSubAgentTabKey(key: string): boolean {
   return key.startsWith(SUBAGENT_TAB_PREFIX);
 }
 
+/** 已打开文件的编辑缓冲与保存态：归窗口级工作区状态所有者持有，离开任务页/隐藏 pane 不丢。 */
+export interface WorkspaceFileEditState {
+  view: "preview" | "source";
+  sourceText: string | null;
+  sourceIdentity: string | null;
+  dirty: boolean;
+  saving: boolean;
+  conflict: boolean;
+  sourceError: string | null;
+}
+
+export const EMPTY_FILE_EDIT_STATE: WorkspaceFileEditState = {
+  view: "preview",
+  sourceText: null,
+  sourceIdentity: null,
+  dirty: false,
+  saving: false,
+  conflict: false,
+  sourceError: null,
+};
+
 export interface AttachmentPanelStore {
   /** 顶层 tab 存在性：工作区 home（文件树）、内置浏览器；已开文件见 workspace.openFiles，成员标签见 subAgentTabs。 */
   homeOpen: boolean;
@@ -103,6 +124,8 @@ export interface AttachmentPanelStore {
   /** 已打开的子 Agent 成员标签（按点击打开顺序；未点击的成员不出现）。 */
   subAgentTabs: SubAgentTab[];
   workspace: { openFiles: WorkspaceFileTab[] };
+  /** 各已打开文件的编辑缓冲/未保存/保存中状态（按文件 key）。 */
+  editStates: Record<string, WorkspaceFileEditState>;
   browser: { pages: BrowserPageTab[]; activeKey: string | null };
   /** 顶层激活 tab："home"／"browser"／已开文件 key／成员标签 key；null＝关尽。 */
   activeKey: string | null;
@@ -132,6 +155,10 @@ export interface AttachmentPanelStore {
   /** 顶层 tab 切换（home/文件/浏览器/成员标签）。 */
   activateTab: (key: string) => void;
   activateBrowserPage: (key: string) => void;
+  /** 更新一个已打开文件的编辑缓冲/保存态。 */
+  setFileEdit: (key: string, patch: Partial<WorkspaceFileEditState>) => void;
+  /** 清除一个文件的编辑缓冲（关闭 tab / 切换任务时）。 */
+  clearFileEdit: (key: string) => void;
   /** 关顶层 tab：关最后一个文件回 home；关浏览器清空其网页；关成员标签回邻位；关尽激活 null。 */
   closeTab: (key: string) => void;
   /** 关网页 tab；关最后一个网页保留浏览器顶层 tab（内部空态）。 */
@@ -152,6 +179,7 @@ const detachedStore: AttachmentPanelStore = {
   browserOpen: false,
   subAgentTabs: [],
   workspace: { openFiles: [] },
+  editStates: {},
   browser: { pages: [], activeKey: null },
   activeKey: "home",
   dockHidden: true,
@@ -168,6 +196,8 @@ const detachedStore: AttachmentPanelStore = {
   clearSubAgentTabs: () => {},
   activateTab: () => {},
   activateBrowserPage: () => {},
+  setFileEdit: () => {},
+  clearFileEdit: () => {},
   closeTab: () => {},
   closeBrowserPage: () => {},
   resetDock: () => {},
@@ -248,6 +278,7 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
   const [browserOpen, setBrowserOpen] = useState(false);
   const [subAgentTabs, setSubAgentTabs] = useState<SubAgentTab[]>([]);
   const [workspace, setWorkspace] = useState<AttachmentPanelStore["workspace"]>({ openFiles: [] });
+  const [editStates, setEditStates] = useState<Record<string, WorkspaceFileEditState>>({});
   const [browser, setBrowser] = useState<AttachmentPanelStore["browser"]>({
     pages: [],
     activeKey: null,
@@ -349,6 +380,22 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
     setActiveKey("browser");
     applyHidden(false);
   }, [applyHidden]);
+
+  const setFileEdit = useCallback((key: string, patch: Partial<WorkspaceFileEditState>) => {
+    setEditStates((previous) => ({
+      ...previous,
+      [key]: { ...EMPTY_FILE_EDIT_STATE, ...previous[key], ...patch },
+    }));
+  }, []);
+
+  const clearFileEdit = useCallback((key: string) => {
+    setEditStates((previous) => {
+      if (!(key in previous)) return previous;
+      const next = { ...previous };
+      delete next[key];
+      return next;
+    });
+  }, []);
 
   const openSubAgentTab = useCallback((target: SubAgentOpenTarget) => {
     let tab: SubAgentTab;
@@ -503,6 +550,14 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
     setHomeOpen(nextHome);
     setBrowserOpen(nextBrowser);
     setWorkspace({ openFiles: nextFiles });
+    if (key !== "home" && key !== "browser") {
+      setEditStates((previous) => {
+        if (!(key in previous)) return previous;
+        const next = { ...previous };
+        delete next[key];
+        return next;
+      });
+    }
     if (key === "browser") setBrowser({ pages: [], activeKey: null });
     if (activeKey === key) {
       const previousKeys = topKeys(homeOpen, workspace.openFiles, browserOpen, subAgentTabs);
@@ -525,6 +580,7 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
     setBrowserOpen(false);
     setSubAgentTabs([]);
     setWorkspace({ openFiles: [] });
+    setEditStates({});
     setBrowser({ pages: [], activeKey: null });
     setActiveKey("home");
     setFullscreenState(false);
@@ -549,19 +605,19 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(
     () => ({
-      homeOpen, browserOpen, subAgentTabs, workspace, browser, activeKey,
+      homeOpen, browserOpen, subAgentTabs, workspace, editStates, browser, activeKey,
       dockHidden, fullscreen, width, spaceId,
       openHome, openAttachmentTab, openSpaceFileTab, openBrowserPage, setBrowserPageUrl,
       openSubAgentTab, reconcileSubAgentTabs, clearSubAgentTabs,
-      activateTab, activateBrowserPage, closeTab, closeBrowserPage, resetDock,
+      activateTab, activateBrowserPage, setFileEdit, clearFileEdit, closeTab, closeBrowserPage, resetDock,
       setDockHidden, setDockSession, setWidth, setFullscreen, setSpaceId,
     }),
     [
-      homeOpen, browserOpen, subAgentTabs, workspace, browser, activeKey,
+      homeOpen, browserOpen, subAgentTabs, workspace, editStates, browser, activeKey,
       dockHidden, fullscreen, width, spaceId,
       openHome, openAttachmentTab, openSpaceFileTab, openBrowserPage, setBrowserPageUrl,
       openSubAgentTab, reconcileSubAgentTabs, clearSubAgentTabs,
-      activateTab, activateBrowserPage, closeTab, closeBrowserPage, resetDock,
+      activateTab, activateBrowserPage, setFileEdit, clearFileEdit, closeTab, closeBrowserPage, resetDock,
       setDockHidden, setDockSession, setWidth, setFullscreen, setSpaceId,
     ],
   );

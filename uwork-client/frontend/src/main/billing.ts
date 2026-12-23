@@ -71,12 +71,77 @@ export function registerBillingIpc(): void {
     return authedJsonDirect("/v1/me/subscription/cancel", { method: "POST", body: {} });
   });
 
-  // 消费明细（T-d04；GET /api/v1/me/ledger 流水分页——US-CLI-43⑨ 明细页数据源）
+  // 消费明细（GET /api/v1/me/ledger 流水分页；新增 from/to/type 过滤）
   ipcMain.handle(
     "billing:ledger",
-    async (_e, page = 0, size = 20): Promise<IpcResult> => {
+    async (
+      _e,
+      params?: { page?: number; size?: number; from?: string; to?: string; type?: string },
+    ): Promise<IpcResult> => {
       if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
-      return authedJsonDirect(`/v1/me/ledger?page=${page}&size=${size}`);
+      const query = new URLSearchParams();
+      if (params?.page !== undefined) query.set("page", String(params.page));
+      if (params?.size !== undefined) query.set("size", String(params.size));
+      if (params?.from !== undefined && params.from !== "") query.set("from", params.from);
+      if (params?.to !== undefined && params.to !== "") query.set("to", params.to);
+      if (params?.type !== undefined && params.type !== "") query.set("type", params.type);
+      const suffix = query.toString();
+      return authedJsonDirect(`/v1/me/ledger${suffix === "" ? "" : `?${suffix}`}`);
+    },
+  );
+
+  // 结算轮分页（§5.14.1；GET /api/v1/me/billing/rounds）
+  ipcMain.handle(
+    "billing:rounds",
+    async (
+      _e,
+      params?: {
+        page?: number;
+        size?: number;
+        from?: string;
+        to?: string;
+        model_id?: string;
+        kind?: string;
+      },
+    ): Promise<IpcResult> => {
+      if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+      const query = new URLSearchParams();
+      if (params?.page !== undefined) query.set("page", String(params.page));
+      if (params?.size !== undefined) query.set("size", String(params.size));
+      if (params?.from !== undefined && params.from !== "") query.set("from", params.from);
+      if (params?.to !== undefined && params.to !== "") query.set("to", params.to);
+      if (params?.model_id !== undefined && params.model_id !== "") query.set("model_id", params.model_id);
+      if (params?.kind !== undefined && params.kind !== "") query.set("kind", params.kind);
+      const suffix = query.toString();
+      return authedJsonDirect(`/v1/me/billing/rounds${suffix === "" ? "" : `?${suffix}`}`);
+    },
+  );
+
+  // 本人个人订单分页（§5.14.1；GET /api/v1/me/orders）
+  ipcMain.handle(
+    "billing:orders",
+    async (
+      _e,
+      params?: { page?: number; size?: number; status?: string },
+    ): Promise<IpcResult> => {
+      if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+      const query = new URLSearchParams();
+      if (params?.page !== undefined) query.set("page", String(params.page));
+      if (params?.size !== undefined) query.set("size", String(params.size));
+      if (params?.status !== undefined && params.status !== "") query.set("status", params.status);
+      const suffix = query.toString();
+      return authedJsonDirect(`/v1/me/orders${suffix === "" ? "" : `?${suffix}`}`);
+    },
+  );
+
+  // 原订单重取支付凭据（§5.14.3；POST /api/v1/orders/{id}/payment，无商品/金额参数）
+  ipcMain.handle(
+    "billing:recreatePayment",
+    async (_e, orderId: string): Promise<IpcResult> => {
+      if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+      return authedJsonDirect(`/v1/orders/${encodeURIComponent(orderId)}/payment`, {
+        method: "POST",
+      });
     },
   );
 }

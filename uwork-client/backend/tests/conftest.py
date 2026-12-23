@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import pytest
 
 from uwork_kernel.assembly.app import build_app
@@ -12,6 +15,42 @@ def _reset_inflight_claims():
     with inflight._LOCK:
         inflight._CLAIMS.clear()
         inflight._PENDING_SINCE.clear()
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_default_base(tmp_path, monkeypatch):
+    """设备默认任务目录隔离在 tmp（US-CLI-201；§11.18.5）。
+
+    内核只读设备设置里的 ``storage.default_base_path``；用例若未自带该文件，
+    此处按真实读取路径补写一份指向 tmp 的设置，避免测试把新任务建到真实
+    文档目录。已自带设置文件的用例（如 ``tests/space``）不受影响。
+    """
+    from uwork_kernel.space import default_directory
+
+    original_read = default_directory.read_configured_base_path
+
+    def read_with_hermetic_default(data_root: Path) -> Path | None:
+        settings_file = data_root / "settings.device.json"
+        if not settings_file.exists():
+            # 默认目录放在数据根的**同级**（不得位于数据根内：§11.18.5 红线）
+            default_base = data_root.parent / f"{data_root.name}-default-base"
+            default_base.mkdir(parents=True, exist_ok=True)
+            data_root.mkdir(parents=True, exist_ok=True)
+            settings_file.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 2,
+                        "appearance": {"selection": "system", "font_size": "standard"},
+                        "storage": {"default_base_path": str(default_base)},
+                    }
+                ),
+                encoding="utf-8",
+            )
+        return original_read(data_root)
+
+    monkeypatch.setattr(
+        default_directory, "read_configured_base_path", read_with_hermetic_default
+    )
 
 
 @pytest.fixture

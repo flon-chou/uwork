@@ -59,6 +59,13 @@ const forbidden = [
   ["弃用列表组件", /<List\b/],
   ["弃用 Alert 属性", /<Alert\b[^>]*\bmessage\s*=/s],
   ["弃用 Space 属性", /<Space\b[^>]*\bdirection\s*=/s],
+  // 旧能力导入整链退役（US-CLI-48；2026-12 基础设置补齐轮）：向导、桥接、旧根探测与
+  // 内核旧端点均不得回流；正常 zip/目录导入、第三方同步、专家创建与组织迁入不在此列。
+  ["旧导入向导", /\bMigrationWizard\b/],
+  ["旧导入桥接", /\bmigration:(?:scan|import|hint|dismissHint)\b/],
+  ["旧导入根探测", /\b(legacyRootHint|defaultLegacyRoot)\b/],
+  ["旧导入内核端点", /\/v1\/capabilities\/migration\//],
+  ["旧导入载荷字段", /\blegacy_path\b/],
 ];
 
 for (const file of productionFiles) {
@@ -108,6 +115,10 @@ for (const retired of [
   "uwork-client/frontend/src/renderer/src/components/ModelRatioColumn.tsx",
   "uwork-client/frontend/src/renderer/src/pages/Billing.tsx",
   "uwork-client/frontend/src/renderer/src/pages/billing.css",
+  "uwork-client/frontend/src/main/migration.ts",
+  "uwork-client/frontend/src/renderer/src/pages/MigrationWizard.tsx",
+  "uwork-client/frontend/src/renderer/src/queries/migration.ts",
+  "uwork-client/frontend/src/renderer/src/__tests__/MigrationWizard.test.tsx",
 ]) {
   if (existsSync(path.join(root, retired))) failures.push(`${retired}: 退役文件仍存在`);
 }

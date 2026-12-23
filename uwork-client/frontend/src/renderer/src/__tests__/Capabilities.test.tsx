@@ -39,10 +39,6 @@ const uworkStub = {
     accept: () => ok({}),
     onToken: () => () => {},
   },
-  migration: {
-    scan: () => ok({}),
-    import: () => ok({}),
-  },
   org: {
     me: () =>
       ok({

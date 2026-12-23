@@ -14,6 +14,8 @@ import type { AttachmentView } from "../api";
 import type { ModelRow } from "../api";
 import type { PermissionMode } from "../pages/chat/UWorkChatProvider";
 import { contentText, type CapabilityKind, type CapabilityReference, type ContentPart } from "../../../shared/chat-capabilities";
+import { isMacPlatform } from "../../../shared/basic-settings";
+import { onShortcut, registerCommandAvailability } from "../shortcuts";
 import "./chat-composer.css";
 
 export type ComposerSpace = ModelPolicySpace;
@@ -22,6 +24,8 @@ const KINDS: CapabilityKind[] = ["skill", "plugin", "connector"];
 const KIND_LABEL: Record<CapabilityKind, string> = { skill: "技能", plugin: "插件", connector: "连接器" };
 
 export interface ChatComposerProps {
+  /** 发送方式（US-CLI-202；§11.18.3）：enter＝Enter 发送；modifier_enter＝Mod+Enter 发送 */
+  sendMode?: "enter" | "modifier_enter";
   /** 有序正文/引用（唯一真源在 Chat；词槽非受控，仅 resetKey 变化时重建）。 */
   parts: ContentPart[];
   onPartsChange: (parts: ContentPart[]) => void;
@@ -105,11 +109,23 @@ export function ChatComposer(props: ChatComposerProps) {
     attachments = [], onAttachmentPick, onAttachmentRemove,
     permissionMode, onPermissionModeChange,
     modelSwitching = false, catalogUnavailable = false, loading = false,
-    policySpace, onManageModels } = props;
+    policySpace, onManageModels, sendMode = "enter" } = props;
   const composing = useRef(false);
   const savedRange = useRef<Range | null>(null);
   const shellRef = useRef<HTMLDivElement | null>(null);
   const senderRef = useRef<React.ComponentRef<typeof Sender>>(null);
+  useEffect(() => {
+    const releaseAvailability = registerCommandAvailability("composer.focus", () => true);
+    const offCommand = onShortcut((commandId) => {
+      if (commandId !== "composer.focus") return;
+      const input = senderRef.current?.inputElement as HTMLElement | undefined;
+      input?.focus();
+    });
+    return () => {
+      releaseAvailability();
+      offCommand();
+    };
+  }, []);
   const refsById = useMemo(() => new Map([...snapshots, ...references].map((ref) => [ref.capability_id, ref])), [references, snapshots]);
   const [slots, setSlots] = useState<SlotConfigType[]>(() => toSlots(parts, refsById));
   const [layer, setLayer] = useState<{ query: string; replace: string } | null>(null);
@@ -187,7 +203,15 @@ export function ChatComposer(props: ChatComposerProps) {
       if (event.key === "Escape") { event.preventDefault(); setLayer(null); return false; }
     }
     if (event.key !== "Enter") return;
-    if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+    // 发送方式（§11.18.3）：缺省 Enter 发送；modifier_enter 时只有 Mod+Enter 发送。
+    // 组字与能力候选优先于本分支（上面已先行处理）。
+    if (sendMode === "modifier_enter") {
+      const modPressed = isMacPlatform() ? event.metaKey : event.ctrlKey;
+      if (!modPressed) return;
+      if (event.altKey) return;
+    } else if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) {
+      return;
+    }
     event.preventDefault();
     if (canSend) onSubmit(text);
     return false;

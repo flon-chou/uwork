@@ -9,6 +9,7 @@
 import { promises as fs, readFileSync } from "node:fs";
 import path from "node:path";
 import { sessionReadFile } from "./paths";
+import { readPendingClearFor } from "./local-data-record";
 
 export interface SessionReadSnapshotItem {
   session_id: string;
@@ -166,6 +167,8 @@ export class SessionReadStore {
   }
 
   private async writeSnapshot(accountId: string, positions: Map<string, string>): Promise<boolean> {
+    // 待清除账号阻断迟到写入：清除记录已持久化时不再落盘，避免删后重建。
+    if (readPendingClearFor(accountId) !== null) return false;
     let target: string;
     try {
       target = sessionReadFile(accountId);
@@ -183,7 +186,15 @@ export class SessionReadStore {
     try {
       await fs.mkdir(path.dirname(target), { recursive: true });
       await fs.writeFile(tmp, payload, "utf8");
+      if (readPendingClearFor(accountId) !== null) {
+        await fs.rm(tmp, { force: true }).catch(() => undefined);
+        return false;
+      }
       await fs.rename(tmp, target);
+      if (readPendingClearFor(accountId) !== null) {
+        await fs.rm(target, { force: true }).catch(() => undefined);
+        return false;
+      }
       return true;
     } catch (error) {
       await fs.rm(tmp, { force: true }).catch(() => undefined);

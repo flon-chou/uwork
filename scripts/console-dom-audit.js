@@ -31,7 +31,6 @@ const ROUTES = [
   "/ops/settings/mail",
   "/ops/orgs/migration",
   "/ops/ineffectiveness",
-  "/ops/migration/experts",
   "/ops/experts",
   "/ops/model/channels",
   "/ops/accounts",

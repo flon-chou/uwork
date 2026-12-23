@@ -3,8 +3,8 @@
 installer_core 触 P-1 单文件 400 行上限后按裁定拆出：端点层与只读视图在此，
 阶段机/切换留在 installer_core。基座端点：GET /v1/capabilities、POST
 /v1/capabilities/install、POST /v1/capabilities/{id}/uninstall、GET
-/v1/capabilities/operations（enable/disable 随 T-b04、migration 随 T-b09
-扩展本路由；custom 与 import/preview 端点按 P-1 先例拆至 custom_api，
+/v1/capabilities/operations（enable/disable 随 T-b04 扩展本路由；custom 与
+import/preview 端点按 P-1 先例拆至 custom_api，
 2026-12-06）。制品下载由客户端主进程编排入数据根
 cache/ 后交内核（§3.18 语义的实现分工）。技能面无装配与撤销动作（§3.2.1）：
 安装、卸载只改安装记录，技能下一轮按自持技能目录的有效集生效；连接器与插件变更

@@ -240,7 +240,7 @@ uwork-console/src/
 | 供给 | 能力市场 `/ops/capability-market`（插件／技能／连接器三 Tab）、能力类别 `/ops/capability-categories`（字典维护，平台专属）、专家定义 `/ops/experts` |
 | 模型 | 模型渠道 `/ops/model/channels`、模型配置 `/ops/models`、套餐管理 `/ops/plan` |
 | 运营 | 运营账号 `/ops/accounts`、对账看板 `/ops/reconcile`、模型不生效率 `/ops/ineffectiveness` |
-| 系统 | 系统设置 `/ops/settings`（左侧分节：登录与注册 `/ops/settings/auth`、邮件服务 `/ops/settings/mail`、计费设置 `/ops/settings/billing`、默认模型 `/ops/settings/model-defaults`）、智能体定义导入 `/ops/migration/experts`、组织迁入 `/ops/orgs/migration` |
+| 系统 | 系统设置 `/ops/settings`（左侧分节：登录与注册 `/ops/settings/auth`、邮件服务 `/ops/settings/mail`、计费设置 `/ops/settings/billing`、默认模型 `/ops/settings/model-defaults`）、组织迁入 `/ops/orgs/migration` |
 
 分组标题与菜单项图标共用同一条左线（内边距 12），分组内条目不再额外缩进；企业端菜单套用同一规则，分组不动。
 
@@ -273,7 +273,7 @@ uwork-console/src/
 | **商业配置** | 模型渠道/模型配置/套餐管理 | PageHeader + 筛选 + 卡片或模型表格；创建与编辑走单个 Drawer |
 | **配置** | 系统设置/组织策略/公告 | 系统设置使用左侧分节＋三段式（状态摘要、设置卡片两列栅格、分节底部固定操作条）；其它配置页保留状态摘要与分区 Form；不套整页 Card，保存反馈说明生效时机 |
 | **详情/版本/diff** | 版本历史、定义 diff、轮次下钻 | **Drawer**（保留列表上下文）或页内 Descriptions；弃页内追加 Card |
-| **向导** | 上传能力版本、旧智能体导入 | 多步 Modal（≤720）或独立页；步骤态完整 |
+| **向导** | 上传能力版本 | 多步 Modal（≤720）或独立页；步骤态完整 |
 | **只读看板** | 对账看板 | Tabs + DataTable/指标卡 + JsonDetail |
 
 ### 5.6 浮层选型规范（Modal / Drawer / 页内）
@@ -377,7 +377,7 @@ uwork-console/src/
 | `/ops/settings/mail` EmailConfigPage | PLT-19 | 系统设置 | 左侧分节导航＋三段式：状态摘要、服务商与连接/发件身份/凭证/诊断设置卡片、底部固定操作条；服务商预设联动 host/port/security_mode；完整发件邮箱＋显示名；连接测试与测试邮件分离；结果显示阶段、耗时、trace_id 与可重试性 | 成功只称「服务商已受理」；无原始异常堆栈 |
 | `/ops/settings/billing` BillingSettingsPage | PLT-20/21 | 系统设置 | 左侧分节导航＋三段式：状态摘要（当前比例「1 元 = N 积分」、版本、最近变更人；未设置态显式提示影响）、兑换比例设置卡片（正数输入＋释义说明）、平台用量画像卡片（四组非负权重输入：输入/输出/缓存读/缓存写，实时显示权重和，和不为 1 禁保存；说明「仅用于计算客户端的相对消耗参考（比较用），不影响模型平台价、套餐积分与历史扣费」，初始值 60%/40%/0%/0）、底部固定操作条；比例保存二次确认展示影响面（将重发的模型数、跳过的模型清单、将重算的派生套餐数、保留的手工优惠套餐数），提交即全量重估、立即生效，返回结果就地展示报告；画像单独保存（携带 `expected_version`，只写画像、不触发重估），保存后就地回显新版本 | 不设默认值；变更写审计；无原始异常堆栈；画像改动不重估平台价 |
 | `/ops/settings/model-defaults` ModelDefaultsPage | —（ADR-034，2026-12-23 增补） | 系统设置 | 左侧分节导航＋三段式：状态摘要（记忆模型与向量模型当前默认项的名称、来源「平台模型」与就绪状态，配置版本与最近更新时间；未配置或所选模型不可用时显式提示缺失、原因与影响）、默认模型设置卡片（记忆模型、向量模型两个下拉字段，标签在上、说明在字段下，可清空为未配置；候选来自管理端模型列表 `GET /api/v1/admin/models`，读写 `GET/PUT /api/v1/admin/model-defaults`，请求体仅 `memory_model_id`/`embedding_model_id`（字符串或 `null`），响应 `{version, memory_model_id, embedding_model_id, updated_at}`）、底部固定操作条（有改动才可保存、重置恢复已保存值）；来源固定标为平台模型（与客户端本地档区分）；切换向量模型提示既有知识库保持旧模型、记忆侧需重建索引 | 候选筛选：向量模型候选＝`capabilities` 含 `embedding` 且 `embedding_dimensions` 非空（维度已补齐）的行，未补齐维度的向量模型不进入候选并在字段下说明须先在模型配置补齐维度；记忆模型候选＝对话模型（排除 `capabilities` 含 `embedding` 的行，以及 `capabilities` 为数组且不含任一对话类标签（文本模型／深度思考／视觉理解／全模态／音频理解）的行；`capabilities` 为 `null`（上游未提供）的行保留为候选）；候选/就绪状态与保存校验按 `default_state`（默认用途就绪状态：启用渠道、生效平台价与供应商原价完整、向量模型维度已补齐），不要求模型已上架；显式下架（`disabled`）不可选；每个选项展示模型名称与模型 ID（向量模型另展示向量维度），未就绪模型标注状态（已下架/缺渠道/缺价格/价格维度未补齐/系数未填/向量维度未补齐/待配置）；空态：无候选时字段下说明原因与前置动作，未配置默认项不显示假模型名，只显式展示缺失状态与影响；错误态：读取失败显式报错并禁用保存，保存失败就地展示服务端真实原因与错误码语义（`MODEL_NOT_READY`＝所选模型不在目录或未就绪（含向量模型维度未补齐），`GATEWAY_PARAM_REJECTED`＝请求被拒，`MODEL_DEFAULTS_VERSION_CONFLICT`＝默认模型配置版本冲突：映射文案「默认模型配置已被他人更新，请刷新后重试」并给刷新引导——重新读取 `GET /api/v1/admin/model-defaults` 回显最新版本，保留本次未保存选择供确认后重试、不静默覆盖）及 trace_id，不静默成功；保存即版本递增、立即生效，成功后回显新版本与更新时间；加载、空态、错误、保存中、未改动禁用与 hover/focus 态齐全 |
-| `/ops/migration/experts` ExpertImportPage | PLT-13 | 向导 | Steps 4（步骤态完整）+ Upload.Dragger + 每项 Card（人设 Tag + 绑定 DataTable + 缺件 warning/未映射 info Alert + 导入按钮） | 导入补二次确认 |
+| `/ops/migration/experts` ExpertImportPage | PLT-13 | **已退役**（2026-12 基础设置轮，US-PLT-13/14） | 页面、菜单、路由与服务端旧定义导入端点全部下线；正常专家创建与组织迁入不变 | — |
 | `/ops/orgs/migration` OrgMigrationPage | PLT-12 | 管理列表 | Input 组织 ID 查询 + MetricCard×4 + 名单 DataTable（邮箱/状态 StatusTag/已加入/重发计数≥3 危险 Tag）；重发/完成 ConfirmChange | 状态走 StatusTag |
 | `/ops/reconcile` ReconcilePage | PLT-16 | 只读看板 | Tabs 4：每日恒等（HealthTag + violations 结构化列表）/每小时 frozen DataTable + SubjectActions/未配对分页 DataTable/轮次下钻 JsonDetail；SubjectActions 恢复消费 ConfirmChange + 正向调整 Modal | 裸 pre/ul→结构化；硬编码色清零 |
 | `/login` 企业入口登录 | PLT-11 | 配置（公开） | 全屏居中品牌 Card（深海蓝标识 + 字标「UWork 企业管理」+ 副题）+ Form（邮箱/密码）+ error Alert + loading Button；登录调公共端点 `POST /api/v1/auth/login/email`，成功落 `/ent`（无组织归属→开通向导）；**按公开 auth-config 渲染登录方式**；前端路由守卫 | 补品牌视觉；按配置渲染（现 380 白卡无品牌）；2026-11-23 双入口：原统一登录页收敛为企业入口 |

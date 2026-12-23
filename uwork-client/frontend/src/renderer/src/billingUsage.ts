@@ -5,7 +5,8 @@ export interface UsageSummary {
   available: boolean;
   total: string | null;
   plan_credits: string | null;
-  resource_pack: string | null;
+  trial_credits: string | null;
+  other_credits: string | null;
   refresh_at: string | null;
   expires_at: string | null;
   subscription_status: string | null;
@@ -16,6 +17,7 @@ function sum(values: Array<string | number>): string {
   return Number.isFinite(total) ? String(Number(total.toFixed(4))) : "0";
 }
 
+/** 用量摘要（来源分组读扩展 balance 的同一快照；不按额外单购口径另算）。 */
 export function buildUsageSummary(
   balance: BalanceView | null | undefined,
   subscription: SubscriptionView | null | undefined,
@@ -25,27 +27,32 @@ export function buildUsageSummary(
   if (balance === null || balance === undefined || subscription === undefined
       || _plans === null || _plans === undefined || ledger === null || ledger === undefined) {
     return {
-      available: false, total: null, plan_credits: null, resource_pack: null,
-      refresh_at: null, expires_at: null, subscription_status: null,
+      available: false, total: null, plan_credits: null, trial_credits: null,
+      other_credits: null, refresh_at: null, expires_at: null, subscription_status: null,
     };
   }
-  const lots = Array.isArray(balance.lots) ? balance.lots : [];
-  // 服务端 balance 为 BigDecimal 序列化的 JSON number（字符串仅兼容口径）；空串/缺失按不可用降级
   const rawTotal = balance.balance;
   const total = typeof rawTotal === "number"
     ? String(rawTotal)
     : typeof rawTotal === "string" && rawTotal !== "" ? rawTotal : null;
-  const planLots = lots.filter((lot) => lot.plan_snapshot_id != null);
-  const resourceLots = lots.filter((lot) => lot.plan_snapshot_id == null);
-  const knownSources = new Set(["purchase", "first", "renewal", "upgrade", "trial", "bonus", "compensation", "transition"]);
-  const resourceReliable = lots.every((lot) => knownSources.has(lot.source));
+  const groups = balance.source_groups;
+  let planCredits: string | null = null;
+  let trialCredits: string | null = null;
+  let otherCredits: string | null = null;
+  if (Array.isArray(groups)) {
+    const remainingOf = (names: string[]) => sum(groups
+      .filter((group) => names.includes(group.source_group))
+      .map((group) => group.remaining));
+    planCredits = remainingOf(["plan_purchase", "plan_bonus"]);
+    trialCredits = remainingOf(["trial"]);
+    otherCredits = remainingOf(["other"]);
+  }
   return {
     available: true,
     total,
-    plan_credits: planLots.length === 0 ? null : sum(planLots.map((lot) => lot.remaining)),
-    resource_pack: resourceReliable
-      ? sum(resourceLots.filter((lot) => lot.source === "purchase").map((lot) => lot.remaining))
-      : null,
+    plan_credits: planCredits,
+    trial_credits: trialCredits,
+    other_credits: otherCredits,
     refresh_at: subscription?.period_end ?? null,
     expires_at: subscription?.period_end ?? null,
     subscription_status: subscription?.status ?? null,

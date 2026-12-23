@@ -59,8 +59,14 @@ export function AppDock({ children }: { children: React.ReactNode }) {
   const { fullscreen, dockHidden, resetDock } = useAttachmentPanel();
   const { pathname } = useLocation();
   const inTask = parseChatPath(pathname) !== null;
-  // 路由变化即重置（切会话/离开聊天页后旧工作面不属于当前路由；tab 卸载撤销预览会话）
-  useEffect(() => { resetDock(); }, [pathname, resetDock]);
+  const lastTaskPath = useRef<string | null>(null);
+  // 仅任务之间切换时重置（切会话/任务）；进入设置等非任务页保留已开文件与编辑缓冲，
+  // 返回原任务不丢（S4 编辑所有权收敛）。
+  useEffect(() => {
+    if (!inTask) return;
+    if (lastTaskPath.current !== null && lastTaskPath.current !== pathname) resetDock();
+    lastTaskPath.current = pathname;
+  }, [pathname, inTask, resetDock]);
   return (
     <div className={`uw-app-dock${fullscreen ? " is-fullscreen" : ""}`}
       data-dock={inTask && !dockHidden ? "open" : "closed"}>

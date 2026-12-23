@@ -226,9 +226,12 @@ describe('菜单结构与面包屑', () => {
     expect(PLATFORM_NAV.map(node => node.group)).toEqual([null, '供给', '模型', '运营', '系统']);
     expect(PLATFORM_NAV[4].children.map(item => item.label)).toEqual([
       '系统设置',
-      '智能体定义导入',
       '组织迁入',
     ]);
+    // 旧智能体定义导入整链退役（US-PLT-13/14）：菜单与路由均不得回流
+    expect(flatMenuItems(PLATFORM_NAV).some(item =>
+      item && 'key' in item && String(item.key) === '/ops/migration/experts',
+    )).toBe(false);
     const keys = flatMenuItems(PLATFORM_NAV).map(item =>
       item && 'key' in item ? String(item.key) : '',
     );

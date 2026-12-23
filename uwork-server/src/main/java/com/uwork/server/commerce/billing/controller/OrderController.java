@@ -55,6 +55,14 @@ public class OrderController {
         return orders.getOrder(principal(authorization), id);
     }
 
+    /** 原订单重取支付凭据（§5.14.3）：无商品/金额参数，只复用原订单凭据。 */
+    @PostMapping("/api/v1/orders/{id}/payment")
+    Map<String, Object> payment(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("id") String id) {
+        return orders.recreatePayment(principal(authorization), id);
+    }
+
     private SessionPrincipal principal(String authorization) {
         return sessionAuth.resolve(authorization);
     }

@@ -16,7 +16,7 @@ from uwork_kernel.api.custom import (
 )
 from uwork_kernel.api.expert import build_experts_router
 from uwork_kernel.api.installer import build_installer_router
-from uwork_kernel.api.migration import build_migration_router
+from uwork_kernel.api.local_data import build_local_data_router
 from uwork_kernel.api.spawn_env import build_spawn_env_router
 from uwork_kernel.assembly.cli import load_platform_public_key
 from uwork_kernel.capability.assembly import AssemblyInput, RuntimeAssembly
@@ -50,6 +50,7 @@ def register_capability_routers(
     secret: bytes,
     auth_state: RuntimeAuthState,
     org_fetch: OrgFetch,
+    kb_jobs_provider: Any | None = None,
 ) -> None:
     """安装/自定义/迁移/专家/凭证/启停路由：账号级变更锁共享（M2）。"""
     platform_public_key = load_platform_public_key()
@@ -70,10 +71,13 @@ def register_capability_routers(
         ),
         org_policy_fetch=_default_org_policy_fetch(server_url), signing_secret=secret,
         state=assembly_input.state, mutation_lock=mutation_lock))
-    app.include_router(build_migration_router(data_root))
     expert_sync = ExpertSync(account_dir, data_root=data_root,
                              platform_public_key=platform_public_key)
     app.include_router(build_experts_router(expert_sync))
+    # 本地数据清理面（§11.18.7）：与安装/恢复读同一份占用事实
+    app.include_router(build_local_data_router(
+        account_dir, mutation_lock, kb_jobs_provider=kb_jobs_provider,
+        data_root=data_root))
     app.include_router(build_connector_secrets_router(
         secrets_store, connector_dirs=assembly_input.connector_dirs,
         on_changed=connector_refresh(connectors, assembly_input.connector_dirs,

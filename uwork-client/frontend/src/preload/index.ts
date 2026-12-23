@@ -190,8 +190,16 @@ const api = {
     subscription: () => ipcRenderer.invoke("billing:subscription"),
     setAutoRenew: (enabled: boolean) => ipcRenderer.invoke("billing:setAutoRenew", enabled),
     cancelSubscription: () => ipcRenderer.invoke("billing:cancelSubscription"),
-    // T-d04：消费明细分页
-    ledger: (page?: number, size?: number) => ipcRenderer.invoke("billing:ledger", page, size),
+    // 消费明细分页（from/to/type 过滤）、结算轮分页、个人订单分页与原订单续付
+    ledger: (params?: { page?: number; size?: number; from?: string; to?: string; type?: string }) =>
+      ipcRenderer.invoke("billing:ledger", params),
+    rounds: (params?: {
+      page?: number; size?: number; from?: string; to?: string; model_id?: string; kind?: string;
+    }) => ipcRenderer.invoke("billing:rounds", params),
+    orders: (params?: { page?: number; size?: number; status?: string }) =>
+      ipcRenderer.invoke("billing:orders", params),
+    recreatePayment: (orderId: string) =>
+      ipcRenderer.invoke("billing:recreatePayment", orderId),
   },
   // 阶段 5 T-d07：设备级设置（settings.device.json，schema v2 外观 selection）＋泳道 c 模型偏好（M-4 收口：
   // 内核 /v1/models 合并视图＋云端偏好读写；断网回退快照带 cached_at 标注）
@@ -212,6 +220,68 @@ const api = {
       defaults: Record<string, unknown>;
       overrides: Record<string, unknown>;
     }) => ipcRenderer.invoke("settings:savePreferences", payload),
+  },
+  // 基础设置域（§11.18.2 通道登记唯一真源）：通用/存储/快捷键/通知
+  basic: {
+    getGeneral: () => ipcRenderer.invoke("settings:getGeneral"),
+    setCloseAction: (action: string) => ipcRenderer.invoke("settings:setCloseAction", action),
+    setOpenAtLogin: (enabled: boolean) => ipcRenderer.invoke("settings:setOpenAtLogin", enabled),
+    dismissCloseHint: () => ipcRenderer.invoke("settings:dismissCloseHint"),
+    getStorage: () => ipcRenderer.invoke("settings:getStorage"),
+    chooseDefaultDirectory: () => ipcRenderer.invoke("settings:chooseDefaultDirectory"),
+    resetDefaultDirectory: () => ipcRenderer.invoke("settings:resetDefaultDirectory"),
+    openDirectory: (kind: string) => ipcRenderer.invoke("settings:openDirectory", kind),
+    getShortcuts: () => ipcRenderer.invoke("settings:getShortcuts"),
+    setShortcuts: (payload: { overrides: Record<string, string | null>; send_mode: string }) =>
+      ipcRenderer.invoke("settings:setShortcuts", payload),
+    resetShortcuts: () => ipcRenderer.invoke("settings:resetShortcuts"),
+    resetShortcut: (commandId: string) => ipcRenderer.invoke("settings:resetShortcut", commandId),
+    getNotifications: () => ipcRenderer.invoke("settings:getNotifications"),
+    setNotifications: (payload: {
+      enabled?: boolean;
+      enabled_types?: string[];
+      dnd_window?: { start: string; end: string } | null;
+    }) => ipcRenderer.invoke("settings:setNotifications", payload),
+    testNotification: () => ipcRenderer.invoke("settings:testNotification"),
+  },
+  // 本地数据域（US-CLI-52；§11.18.6）：统计、单清与当前账号清除
+  localData: {
+    get: () => ipcRenderer.invoke("settings:getLocalData"),
+    clear: (payload: { kind: string; confirmed: boolean }) =>
+      ipcRenderer.invoke("settings:clearLocalData", payload),
+    getClear: () => ipcRenderer.invoke("settings:getLocalDataClear"),
+    continueClear: (operationId: string) =>
+      ipcRenderer.invoke("settings:continueLocalDataClear", { operation_id: operationId }),
+    stopClear: (operationId: string) =>
+      ipcRenderer.invoke("settings:stopLocalDataClear", { operation_id: operationId, confirmed: true }),
+  },
+  // 外壳动作（US-CLI-55；§11.2）：托盘菜单与后台关闭提示经同一通道下发
+  shell: {
+    onNewTask: (listener: () => void) => {
+      const handler = () => listener();
+      ipcRenderer.on("app:new-task", handler);
+      return () => ipcRenderer.removeListener("app:new-task", handler);
+    },
+    onOpenSettings: (listener: () => void) => {
+      const handler = () => listener();
+      ipcRenderer.on("app:open-settings", handler);
+      return () => ipcRenderer.removeListener("app:open-settings", handler);
+    },
+    onCloseHint: (listener: (payload: { message: string }) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, data: { message: string }) => listener(data);
+      ipcRenderer.on("app:close-hint", handler);
+      return () => ipcRenderer.removeListener("app:close-hint", handler);
+    },
+  },
+  // 退出检查：主进程请求未保存文件摘要，渲染层按 request_id 回应（§11.18.2）
+  exitCheck: {
+    onRequest: (listener: (request: { request_id: string; window_id: number; account_id: string | null }) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, data: { request_id: string; window_id: number; account_id: string | null }) =>
+        listener(data);
+      ipcRenderer.on("app:exit-check-request", handler);
+      return () => ipcRenderer.removeListener("app:exit-check-request", handler);
+    },
+    respond: (summary: unknown) => ipcRenderer.invoke("app:exit-check-response", summary),
   },
   // 窗口态：全屏判定走官方 isFullScreen＋enter/leave-full-screen 事件（窗口态 IPC，window-ipc.ts）
   window: {
@@ -244,14 +314,6 @@ const api = {
       ipcRenderer.on("updater:event", handler);
       return () => ipcRenderer.removeListener("updater:event", handler);
     },
-  },
-  // 阶段 5 T-d09/T-b09：迁移引导位（只读检测）＋导入向导（泳道 b 挂接段并入）
-  migration: {
-    // T-d09 旧根只读检测（引导位）＋T-b09 导入向导（白名单 IPC；旧根只读在内核强制）
-    hint: () => ipcRenderer.invoke("migration:hint"),
-    dismissHint: () => ipcRenderer.invoke("migration:dismissHint"),
-    scan: () => ipcRenderer.invoke("migration:scan"),
-    import: (ids: string[]) => ipcRenderer.invoke("migration:import", ids),
   },
   // 阶段 5 T-a02：工作空间域（白名单 IPC；内核本地 /v1/spaces 票据通道，§8.13）
   workspace: {
@@ -301,6 +363,8 @@ const api = {
       session_id: string; agent_id: string; reply_id: string;
       decisions: Array<{ tool_call_id: string; request_digest: string; confirmed: boolean }>;
     }) => ipcRenderer.invoke("chat:resume", input),
+    lookupSessions: (sessionIds: string[]) =>
+      ipcRenderer.invoke("chat:lookupSessions", sessionIds),
     /** AskUser 问答原子回投（五轮反馈 §10.6；载荷 agent_id/reply_id/answers）。 */
     answer: (input: {
       session_id: string; agent_id: string; reply_id: string;

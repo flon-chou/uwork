@@ -57,6 +57,7 @@ import {
 } from "../components/ModelPicker";
 import type { AttachmentView } from "../api";
 import { useLastModel, useLastPermissionMode, useModelCatalog } from "../queries/settings";
+import { useShortcuts } from "../queries/basicSettings";
 import { authStore, useAuthStore } from "../authStore";
 import { useOrgMe, useSidebarSessions } from "../queries/identity";
 import { useWorkspaceFolderQueries, useWorkspaces } from "../queries/workspace";
@@ -1554,8 +1555,10 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
         if (question !== undefined) setValue(question.label);
       }} />
   );
+  const { data: shortcutView } = useShortcuts();
   const composerNode = (
     <ChatComposer
+      sendMode={shortcutView?.send_mode ?? "enter"}
       parts={parts}
       onPartsChange={setParts}
       resetKey={resetKey}

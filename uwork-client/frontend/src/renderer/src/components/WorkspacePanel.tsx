@@ -21,7 +21,9 @@ import { AttachmentTree } from "./AttachmentTree";
 import { BrowserPanel } from "./BrowserPanel";
 import { SubAgentPanel } from "./SubAgentPanel";
 import { DockWindowActions } from "./DockLauncher";
-import { useAttachmentPanel, type WorkspaceFileTab } from "./attachmentPanelStore";
+import { useAttachmentPanel, EMPTY_FILE_EDIT_STATE, type WorkspaceFileEditState, type WorkspaceFileTab } from "./attachmentPanelStore";
+import { monacoKeybindingOf, onShortcut, registerCommandAvailability, type MonacoKeyApi } from "../shortcuts";
+import { SHORTCUT_COMMANDS } from "../../../shared/basic-settings";
 import { IconChevronRight } from "./ui/ChevronIcon";
 
 const MonacoEditor = lazy(() => import("@monaco-editor/react"));
@@ -86,8 +88,18 @@ function monacoTheme(): string {
 export function WorkspacePanel() {
   const {
     homeOpen, browserOpen, subAgentTabs, workspace, activeKey, spaceId,
-    closeTab, activateTab, openHome, openBrowserPage, setDockHidden,
+    closeTab, activateTab, openHome, openBrowserPage, setDockHidden, dockHidden,
   } = useAttachmentPanel();
+  useEffect(() => {
+    const offAvailability = registerCommandAvailability("workspace.toggle", () => true);
+    const offCommand = onShortcut((commandId) => {
+      if (commandId === "workspace.toggle") setDockHidden(!dockHidden);
+    });
+    return () => {
+      offAvailability();
+      offCommand();
+    };
+  }, [dockHidden, setDockHidden]);
   const [treeVisible, setTreeVisible] = useState(false);
   const activeFile = workspace.openFiles.find((file) => file.key === activeKey);
   const activeSubAgentTab = subAgentTabs.find((tab) => tab.key === activeKey) ?? null;
@@ -264,29 +276,70 @@ export function WorkspacePanel() {
 
 interface WorkspaceFilePaneProps {
   file: WorkspaceFileTab;
-  /** 激活 tab：仅激活 pane 响应 Cmd/Ctrl+S（隐藏 pane 不抢快捷键）。 */
+  /** 激活 tab：保存动作仅由激活 pane 的 Monaco addAction 执行（隐藏 pane 不抢快捷键）。 */
   active: boolean;
   treeVisible: boolean;
   onToggleTree: () => void;
 }
 
+interface MonacoActionHandle {
+  dispose(): void;
+}
+
+interface MonacoEditorHandle {
+  addAction(action: {
+    id: string;
+    label: string;
+    keybindings?: number[];
+    run: () => void;
+  }): MonacoActionHandle;
+}
+
+function defaultFileSaveKeys(): string | null {
+  return SHORTCUT_COMMANDS.find((command) => command.id === "file.save")?.defaultKeys ?? null;
+}
+
+/** 读取主进程最终生效表中的 file.save 键（桥接缺失时回落同一注册表默认值）。 */
+function useFileSaveKeys(): string | null {
+  const [keys, setKeys] = useState<string | null>(defaultFileSaveKeys);
+  useEffect(() => {
+    let alive = true;
+    const bridge = window.uwork?.basic;
+    if (bridge === undefined) return undefined;
+    void bridge.getShortcuts().then((view) => {
+      if (!alive) return;
+      const entry = view.commands.find((command) => command.id === "file.save");
+      setKeys(entry === undefined ? null : entry.keys);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  return keys;
+}
+
 function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: WorkspaceFilePaneProps) {
+  const { editStates, setFileEdit } = useAttachmentPanel();
+  const edit = editStates[file.key] ?? EMPTY_FILE_EDIT_STATE;
+  const { view, sourceText, sourceIdentity, dirty: sourceDirty, saving, conflict, sourceError } = edit;
+  const editRef = useRef(edit);
+  editRef.current = edit;
+  const setEdit = useCallback((patch: Partial<WorkspaceFileEditState>) => {
+    setFileEdit(file.key, patch);
+  }, [file.key, setFileEdit]);
   const [session, setSession] = useState<PreviewSession | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useState<"preview" | "source">("preview");
-  const [sourceText, setSourceText] = useState<string | null>(null);
-  const [sourceIdentity, setSourceIdentity] = useState<string | null>(null);
-  const [sourceError, setSourceError] = useState<string | null>(null);
-  const [sourceDirty, setSourceDirty] = useState(false);
-  const [saving, setSaving] = useState(false);
-  /** 409 冲突：保留编辑内容，开放「重新加载」刷新盘上内容与身份基线。 */
-  const [conflict, setConflict] = useState(false);
   const [reloading, setReloading] = useState(false);
   /** 保存写回/刷新预览后重建加载（预览始终呈现盘上内容）。 */
   const [reloadTick, setReloadTick] = useState(0);
   const sessionRef = useRef<PreviewSession | null>(null);
   const attachmentId = file.attachmentId;
   const textLike = file.mime.startsWith("text/");
+  const fileSaveKeys = useFileSaveKeys();
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const editorRef = useRef<MonacoEditorHandle | null>(null);
+  const monacoRef = useRef<MonacoKeyApi | null>(null);
+  const actionRef = useRef<MonacoActionHandle | null>(null);
+  const saveRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     let disposed = false;
@@ -331,53 +384,50 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
     };
   }, [attachmentId, reloadTick]);
 
-  // 切换文件：回到预览态并清空源码态
-  useEffect(() => {
-    setView("preview");
-    setSourceText(null);
-    setSourceIdentity(null);
-    setSourceError(null);
-    setSourceDirty(false);
-    setConflict(false);
-  }, [file.key]);
-
   // 源码视图：经 edit 内容通道取全文（main 唯一文本开口），Monaco 直接编辑；
-  // 已有缓冲区（含未保存改动）时不在视图往返间重取，避免丢失编辑内容
+  // 已有缓冲区（含未保存改动）时不在视图往返/离页返回间重取，避免丢失编辑内容
   useEffect(() => {
     if (view !== "source" || attachmentId === undefined || sourceText !== null) return undefined;
     let disposed = false;
-    setSourceError(null);
-    setSourceDirty(false);
-    setConflict(false);
+    setEdit({ sourceError: null, dirty: false, conflict: false });
     void (async () => {
       const result = await attachmentBridge()?.editContent?.(attachmentId);
       if (disposed) return;
       if (result !== undefined && result.status === 200 && typeof result.body?.content === "string") {
-        setSourceText(result.body.content);
-        setSourceIdentity(result.body.file_identity ?? null);
+        setEdit({
+          sourceText: result.body.content,
+          sourceIdentity: result.body.file_identity ?? null,
+        });
         return;
       }
-      setSourceError(result === undefined ? "源码通道不可用" : errorTextOf(result.body));
+      setEdit({ sourceError: result === undefined ? "源码通道不可用" : errorTextOf(result.body) });
     })();
     return () => { disposed = true; };
-  }, [view, attachmentId, sourceText]);
+  }, [view, attachmentId, sourceText, setEdit]);
 
   const saveSource = useCallback(async (): Promise<void> => {
-    if (attachmentId === undefined || sourceText === null || saving || reloading) return;
-    setSaving(true);
-    setSourceError(null);
-    setConflict(false);
-    const result = await attachmentBridge()?.saveContent?.(attachmentId, sourceText, sourceIdentity ?? "");
-    setSaving(false);
+    const current = editRef.current;
+    if (attachmentId === undefined || current.sourceText === null || current.saving || reloading) return;
+    setEdit({ saving: true, sourceError: null, conflict: false });
+    const result = await attachmentBridge()?.saveContent?.(
+      attachmentId, current.sourceText, current.sourceIdentity ?? "",
+    );
     if (result === undefined) {
-      setSourceError("编辑通道不可用");
+      setEdit({ saving: false, sourceError: "编辑通道不可用" });
       return;
     }
     if (result.status === 200) {
-      setSourceDirty(false);
-      if (typeof result.body?.file_identity === "string" && result.body.file_identity !== "") {
-        setSourceIdentity(result.body.file_identity);
-      }
+      const stillSameText = editRef.current.sourceText === current.sourceText;
+      const nextIdentity = typeof result.body?.file_identity === "string" && result.body.file_identity !== ""
+        ? result.body.file_identity
+        : current.sourceIdentity;
+      setEdit({
+        saving: false,
+        dirty: !stillSameText,
+        sourceIdentity: nextIdentity,
+        sourceError: null,
+        conflict: false,
+      });
       // 预览 iframe 呈现盘上内容：写回成功后重建以加载最新文本
       setReloadTick((tick) => tick + 1);
       void message.success("已保存");
@@ -386,20 +436,24 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
       void attachmentBridge()?.editContent?.(attachmentId).then((renewed) => {
         if (renewed !== undefined && renewed.status === 200
           && typeof renewed.body?.file_identity === "string" && renewed.body.file_identity !== "") {
-          setSourceIdentity(renewed.body.file_identity);
+          setEdit({ sourceIdentity: renewed.body.file_identity });
         }
       });
       return;
     }
     if (result.status === 409) {
-      setConflict(true);
-      setSourceError(result.body?.code === "ATTACHMENT_EDIT_CONFLICT"
-        ? "文件已被外部改动，未覆盖保存；可复制编辑内容或重新加载"
-        : errorTextOf(result.body));
+      setEdit({
+        saving: false,
+        conflict: true,
+        sourceError: result.body?.code === "ATTACHMENT_EDIT_CONFLICT"
+          ? "文件已被外部改动，未覆盖保存；可复制编辑内容或重新加载"
+          : errorTextOf(result.body),
+      });
       return;
     }
-    setSourceError(errorTextOf(result.body));
-  }, [attachmentId, sourceText, sourceIdentity, saving, reloading]);
+    setEdit({ saving: false, sourceError: errorTextOf(result.body) });
+  }, [attachmentId, reloading, setEdit]);
+  saveRef.current = () => { void saveSource(); };
 
   const reloadSource = useCallback(async (): Promise<void> => {
     if (attachmentId === undefined || reloading) return;
@@ -407,28 +461,55 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
     const result = await attachmentBridge()?.editContent?.(attachmentId);
     setReloading(false);
     if (result !== undefined && result.status === 200 && typeof result.body?.content === "string") {
-      setSourceText(result.body.content);
-      setSourceIdentity(result.body.file_identity ?? null);
-      setSourceDirty(false);
-      setSourceError(null);
-      setConflict(false);
+      setEdit({
+        sourceText: result.body.content,
+        sourceIdentity: result.body.file_identity ?? null,
+        dirty: false,
+        sourceError: null,
+        conflict: false,
+      });
       return;
     }
-    setSourceError(result === undefined ? "编辑通道不可用" : errorTextOf(result.body));
-  }, [attachmentId, reloading]);
+    setEdit({ sourceError: result === undefined ? "编辑通道不可用" : errorTextOf(result.body) });
+  }, [attachmentId, reloading, setEdit]);
 
-  // 源码态快捷键保存：仅激活 tab 响应（隐藏 pane 不抢 Cmd/Ctrl+S）
+  const registerMonacoAction = useCallback((
+    editor: MonacoEditorHandle,
+    monaco: MonacoKeyApi,
+  ): void => {
+    actionRef.current?.dispose();
+    actionRef.current = null;
+    const binding = monacoKeybindingOf(monaco, fileSaveKeys);
+    actionRef.current = editor.addAction({
+      id: "uwork.file.save",
+      label: "保存文件",
+      ...(binding === null ? {} : { keybindings: [binding] }),
+      run: () => {
+        if (!activeRef.current) return;
+        saveRef.current();
+      },
+    });
+  }, [fileSaveKeys]);
+
+  const onEditorMount = useCallback((editor: unknown, monaco: unknown): void => {
+    editorRef.current = editor as MonacoEditorHandle;
+    monacoRef.current = monaco as MonacoKeyApi;
+    registerMonacoAction(editorRef.current, monacoRef.current);
+  }, [registerMonacoAction]);
+
   useEffect(() => {
-    if (!active || view !== "source" || !textLike) return undefined;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
-        event.preventDefault();
-        void saveSource();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [active, view, textLike, saveSource]);
+    if (view === "source") return undefined;
+    actionRef.current?.dispose();
+    actionRef.current = null;
+    editorRef.current = null;
+    monacoRef.current = null;
+    return undefined;
+  }, [view]);
+
+  useEffect(() => () => {
+    actionRef.current?.dispose();
+    actionRef.current = null;
+  }, []);
 
   const openSystem = (): void => {
     if (attachmentId === undefined) return;
@@ -507,9 +588,9 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
             <MonacoEditor
               language={sourceLanguageOf(file.mime)}
               value={sourceText}
+              onMount={onEditorMount}
               onChange={(next) => {
-                setSourceText(next ?? "");
-                setSourceDirty(true);
+                setEdit({ sourceText: next ?? "", dirty: true });
               }}
               theme={monacoTheme()}
               height="100%"
@@ -568,7 +649,7 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
                 <Tooltip title="预览">
                   <Button type="text" size="small" aria-label="预览"
                     className={view === "preview" ? "is-active" : undefined}
-                    onClick={() => setView("preview")}>
+                    onClick={() => setEdit({ view: "preview" })}>
                     <EyeOutlined />
                   </Button>
                 </Tooltip>
@@ -576,7 +657,7 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
                   <Button type="text" size="small" aria-label="源码"
                     className={view === "source" ? "is-active" : undefined}
                     disabled={attachmentId === undefined}
-                    onClick={() => setView("source")}>
+                    onClick={() => setEdit({ view: "source" })}>
                     <CodeOutlined />
                   </Button>
                 </Tooltip>

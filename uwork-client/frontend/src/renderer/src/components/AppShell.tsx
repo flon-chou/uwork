@@ -3,11 +3,15 @@ import {
   SettingOutlined, TeamOutlined,
 } from "@ant-design/icons";
 import { message } from "antd";
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
 import { useAuthStore } from "../authStore";
 import { useOrgMe } from "../queries/identity";
 import { useSidebarCollapsed } from "../queries/settings";
+import { shortcutBindings, useShortcuts } from "../queries/basicSettings";
+import { createShortcutDispatcher, emitShortcut, isCommandAvailable, registerCommandAvailability } from "../shortcuts";
+import { SHORTCUT_COMMANDS } from "../../../shared/basic-settings";
+import { useAttachmentPanel } from "./attachmentPanelStore";
 import { navigationItems, type RouteIcon } from "../routes";
 import { AccountMenu } from "./AccountMenu";
 import { AppErrorBoundary } from "./AppErrorBoundary";
@@ -51,6 +55,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const email = useAuthStore((session) => session?.email ?? "");
   const displayName = useAuthStore((session) => session?.displayName ?? "");
   const memoryOnly = useAuthStore((session) => session?.sessionPersistence === "memory_only");
+  const { workspace, editStates, setDockHidden, dockHidden } = useAttachmentPanel();
   const location = useLocation();
   const navigate = useNavigate();
   // 新会话＝导航到聊天工作台草稿视图；pending 守卫与草稿收起由 ChatWorkspace/useActiveChat 处理（§6.2）
@@ -60,6 +65,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [navigate]);
   const lastAppRoute = useRef("/");
   const inSettings = location.pathname.startsWith("/settings");
+  const inTask = /^\/chat\/[^/]+\/[^/]+/.test(location.pathname);
   const { data: persistedCollapsed } = useSidebarCollapsed();
   useEffect(() => {
     if (persistedCollapsed !== undefined) {
@@ -75,19 +81,59 @@ export function AppShell({ children }: { children: ReactNode }) {
     const off = window.uwork.window?.onFullscreenChanged?.((value) => setIsFullscreen(value));
     return () => off?.();
   }, []);
+  // 外壳动作（US-CLI-55；§11.2）：托盘「新建任务」「打开设置」与后台关闭提示
+  useEffect(() => {
+    const shell = window.uwork.shell;
+    if (shell === undefined) return;
+    const offNewTask = shell.onNewTask(() => startDraft());
+    const offOpenSettings = shell.onOpenSettings(() => navigate("/settings/general"));
+    const offCloseHint = shell.onCloseHint((payload) => {
+      message.info(payload.message);
+    });
+    return () => {
+      offNewTask();
+      offOpenSettings();
+      offCloseHint();
+    };
+  }, [navigate, startDraft]);
+  // 退出检查回送（§11.18.2）：按 request_id/窗口/账号回送所有已打开文件（含隐藏页/离页）的
+  // 未保存与保存中摘要；清单归工作区状态所有者（attachmentPanelStore），不依赖面板是否挂载。
+  useEffect(() => {
+    const bridge = window.uwork.exitCheck;
+    if (bridge === undefined) return;
+    return bridge.onRequest((request) => {
+      const files = workspace.openFiles
+        .filter((file) => {
+          const edit = editStates[file.key];
+          return edit !== undefined && (edit.dirty || edit.saving);
+        })
+        .map((file) => ({ name: file.name, path: file.relPath ?? file.name }));
+      void bridge.respond({
+        request_id: request.request_id,
+        window_id: request.window_id,
+        account_id: request.account_id,
+        unsaved_files: files,
+        unsaved_unknown: false,
+        task_state: "unknown",
+        blockers: [],
+      });
+    });
+  }, [workspace.openFiles, editStates]);
   useEffect(() => {
     if (!inSettings) lastAppRoute.current = `${location.pathname}${location.search}`;
   }, [inSettings, location.pathname, location.search]);
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") {
-        event.preventDefault();
-        startDraft();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [startDraft]);
+  const { data: shortcutView } = useShortcuts();
+  const bindings = useMemo(() => shortcutBindings(shortcutView), [shortcutView]);
+  // 编辑器作用域的 file.save 由 Monaco 公开 addAction 消费；主文档分发只接全局作用域命令
+  const globalBindings = useMemo(() => {
+    const out: Record<string, string | null> = {};
+    for (const command of SHORTCUT_COMMANDS) {
+      if (command.scope !== "global") continue;
+      const keys = bindings[command.id];
+      if (keys !== undefined) out[command.id] = keys;
+    }
+    return out;
+  }, [bindings]);
 
   const { data: orgMe } = useOrgMe();
   const hasOrg = orgMe?.status === 200
@@ -108,6 +154,44 @@ export function AppShell({ children }: { children: ReactNode }) {
       message.error("侧栏状态保存失败，请稍后重试");
     });
   };
+  useEffect(() => {
+    const offWorkspaceAvailability = registerCommandAvailability(
+      "workspace.toggle",
+      () => inTask,
+    );
+    return offWorkspaceAvailability;
+  }, [inTask]);
+  // 快捷键命令唯一分发（US-CLI-202；§11.18.3）：键位来自主进程最终生效表，
+  // 不保留旧硬编码监听；外壳拥有的命令就地执行，其他命令经同一命令总线路由到归属组件。
+  useEffect(() => {
+    const dispatcher = createShortcutDispatcher(globalBindings, (commandId) => {
+      switch (commandId) {
+        case "task.new":
+          startDraft();
+          return;
+        case "settings.open":
+          navigate("/settings/general");
+          return;
+        case "sidebar.toggle":
+          toggle(!collapsed);
+          return;
+        case "navigation.back":
+          window.history.back();
+          return;
+        case "navigation.forward":
+          window.history.forward();
+          return;
+        case "workspace.toggle":
+          setDockHidden(!dockHidden);
+          return;
+        default:
+          emitShortcut(commandId);
+      }
+    }, { canExecute: isCommandAvailable });
+    window.addEventListener("keydown", dispatcher);
+    return () => window.removeEventListener("keydown", dispatcher);
+  }, [globalBindings, collapsed, dockHidden, navigate, setDockHidden, startDraft]);
+
   const renderItem = (item: ReturnType<typeof navigationItems>[number]) => (
     <NavLink key={item.path} to={item.path}
       className={({ isActive }) => `uw-nav-item${isActive ? " uw-nav-item-active" : ""}`}

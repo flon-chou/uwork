@@ -1,7 +1,7 @@
 import { Button, Modal, QRCode, Space, Tag, Typography } from "antd";
 import type { OrderView } from "../api";
 
-const KEPT_HINT = "订单保留，可稍后在套餐页继续支付";
+const KEPT_HINT = "订单保留，可稍后在购买记录中继续支付";
 
 export function PaymentQrModal({
   order,

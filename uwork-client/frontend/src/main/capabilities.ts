@@ -1,7 +1,7 @@
 /**
  * 能力市场消费面 IPC（T-b03；US-CLI-35/36 UI；§3.17 云端直用＋§3.18 内核安装）。
  * renderer → preload → main：市场列表经 authedJsonDirect 直连云端（P-R3 口径），
- * 安装编排＝主进程流式下载制品入数据根 cache/browser-downloads/（§1.4）→
+ * 安装编排＝主进程流式下载制品入数据根 cache/capability-downloads/（§1.4、§11.18.6）→
  * 内核 POST /v1/capabilities/install（三防校验与阶段机在内核，§3.3）；
  * 导入编排＝选择框＋传输暂存入 cache/import-staging/（零解析）→ 内核
  * import/preview 单源解析 → custom 端点（origin=custom、confirmed=true、method=import）；
@@ -18,7 +18,9 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { app, BrowserWindow, dialog, ipcMain } from "electron";
 import { activeAccountId, authedJsonDirect, currentBearerToken, kernelTicketJson } from "./auth";
-import { dataRoot } from "./paths";
+import { capabilityDownloadsDir, dataRoot, importStagingDir } from "./paths";
+import { reservePath, releasePath } from "./local-data";
+import { deliverBackgroundEvent } from "./notifications";
 import { projectReference } from "./chat-monitor-projection";
 import { withTraceHeader } from "./trace";
 
@@ -85,9 +87,15 @@ export function stageIntoCache(
   if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) {
     throw new Error("暂存落点越出数据根 cache/");
   }
-  mkdirSync(tokenDir, { recursive: true });
-  if (mode === "zip") copyFileSync(sourcePath, staged);
-  else cpSync(sourcePath, staged, { recursive: true });
+  reservePath(tokenDir);
+  try {
+    mkdirSync(tokenDir, { recursive: true });
+    if (mode === "zip") copyFileSync(sourcePath, staged);
+    else cpSync(sourcePath, staged, { recursive: true });
+  } catch (error) {
+    releasePath(tokenDir);
+    throw error;
+  }
   return staged;
 }
 
@@ -194,24 +202,40 @@ export function registerCapabilitiesIpc(): void {
       if (!response.ok || response.body === null) {
         return { status: response.status, body: { detail: "制品下载失败，请稍后重试" } };
       }
-      const downloads = path.join(dataRoot(), "cache", "browser-downloads");
+      const accountId = activeAccountId();
+      const downloads = capabilityDownloadsDir();
       mkdirSync(downloads, { recursive: true });
       const archivePath = path.join(downloads, `${item.capability_id}-${item.version}.zip`);
-      await pipeline(
-        Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]),
-        createWriteStream(archivePath),
-      );
-      // H-2：平台签名随下载头透传，内核对制品 sha256 摘要验签（marketplace fail-closed）
-      const signature = response.headers.get("x-uwork-signature");
-      return kernelTicketJson("/v1/capabilities/install", {
-        capability_id: item.capability_id,
-        version: item.version,
-        archive_path: archivePath,
-        archive_sha256: item.archive_sha256 ?? null,
-        origin: "marketplace",
-        scope: "device",
-        signature: signature ?? null,
-      });
+      reservePath(archivePath);
+      try {
+        await pipeline(
+          Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]),
+          createWriteStream(archivePath),
+        );
+        // H-2：平台签名随下载头透传，内核对制品 sha256 摘要验签（marketplace fail-closed）
+        const signature = response.headers.get("x-uwork-signature");
+        const result = await kernelTicketJson("/v1/capabilities/install", {
+          capability_id: item.capability_id,
+          version: item.version,
+          archive_path: archivePath,
+          archive_sha256: item.archive_sha256 ?? null,
+          origin: "marketplace",
+          scope: "device",
+          signature: signature ?? null,
+        });
+        if (accountId !== null && activeAccountId() === accountId) {
+          const ok = result.status >= 200 && result.status < 300;
+          deliverBackgroundEvent(accountId, {
+            type: "capability_update",
+            key: `capability-op:${item.capability_id}:${item.version}:${ok ? "ok" : `fail-${result.status}`}`,
+            title: ok ? "能力安装或更新完成" : "能力安装或更新失败",
+            body: `${item.capability_id} ${item.version}`,
+          });
+        }
+        return result;
+      } finally {
+        releasePath(archivePath);
+      }
     },
   );
 
@@ -252,7 +276,10 @@ export function registerCapabilitiesIpc(): void {
       }
       const preview = await kernelTicketJson(
         "/v1/capabilities/import/preview", { archive_path: staged });
-      if (preview.status !== 200) return preview;
+      if (preview.status !== 200) {
+        releasePath(path.dirname(staged));
+        return preview;
+      }
       // archive_path 随预览回传：确认导入时原样作为 custom 端点载荷
       return { status: 200, body: { ...preview.body, archive_path: staged } };
     },
@@ -273,15 +300,41 @@ export function registerCapabilitiesIpc(): void {
         || (kind !== "skill" && kind !== "connector" && kind !== "plugin")) {
         return { status: 422, body: { detail: "导入参数非法" } };
       }
+      const resolvedArchive = path.resolve(archivePath);
+      const stagingRoot = `${path.resolve(importStagingDir())}${path.sep}`;
+      if (!resolvedArchive.startsWith(stagingRoot)) {
+        return { status: 422, body: { detail: "导入暂存路径不在允许目录内" } };
+      }
+      const accountId = activeAccountId();
       const payload: Record<string, unknown> = { archive_path: archivePath };
       if (typeof source.display_name === "string" && source.display_name !== "") {
         payload.display_name = source.display_name;
       }
-      return kernelTicketJson(
-        "/v1/capabilities/custom",
-        { kind, payload, origin: "custom", confirmed: true, method: "import" },
-        { "x-uwork-cloud-token": token },
-      );
+      try {
+        const result = await kernelTicketJson(
+          "/v1/capabilities/custom",
+          { kind, payload, origin: "custom", confirmed: true, method: "import" },
+          { "x-uwork-cloud-token": token },
+        );
+        if (accountId !== null && activeAccountId() === accountId) {
+          const ok = result.status >= 200 && result.status < 300;
+          const capabilityId = typeof result.body.capability_id === "string"
+            ? result.body.capability_id
+            : path.basename(resolvedArchive);
+          const version = typeof result.body.version === "string"
+            ? result.body.version
+            : "unknown";
+          deliverBackgroundEvent(accountId, {
+            type: "capability_update",
+            key: `capability-op:${capabilityId}:${version}:${ok ? "ok" : `fail-${result.status}`}`,
+            title: ok ? "能力导入完成" : "能力导入失败",
+            body: `${capabilityId} ${version}`,
+          });
+        }
+        return result;
+      } finally {
+        releasePath(path.dirname(resolvedArchive));
+      }
     },
   );
 

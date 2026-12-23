@@ -29,6 +29,7 @@ import hljs from "highlight.js/lib/common";
 import MarkdownIt from "markdown-it";
 import type { WindowLike } from "dompurify";
 import { activeAccountId, supervisor } from "./auth";
+import { registerAttachmentResetter } from "./attachment-state";
 
 interface IpcResult {
   status: number;
@@ -1318,3 +1319,8 @@ function clearOwnerLocked(): void {
   revokeAllPreviewSessions();
   editGrants.clear(); // 编辑授权随 owner 切换作废（不跨 owner 复用）
 }
+
+registerAttachmentResetter(() => {
+  clearOwnerLocked();
+  draftOwner = null;
+});

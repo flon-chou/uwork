@@ -4,7 +4,10 @@ import com.uwork.server.commerce.billing.dto.RoundLedgerItem;
 import com.uwork.server.commerce.billing.dto.RoundLedgerView;
 import com.uwork.server.commerce.billing.dto.RoundReadResponse;
 import com.uwork.server.commerce.billing.model.SettleBatchDO;
+import com.uwork.server.commerce.billing.service.BalanceReadService;
+import com.uwork.server.commerce.billing.service.BillingRoundsReadService;
 import com.uwork.server.commerce.billing.service.LedgerService;
+import com.uwork.server.commerce.billing.service.OrderService;
 import com.uwork.server.commerce.billing.service.RoundService;
 import com.uwork.server.commerce.billing.service.SubscriptionRenewalPolicy;
 import com.uwork.server.identity.organization.service.OrganizationService;
@@ -13,10 +16,15 @@ import com.uwork.server.common.ApiException;
 import com.uwork.server.platform.audit.service.AuditService;
 import com.uwork.server.common.SessionResolver;
 import com.uwork.server.common.SessionPrincipal;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -42,50 +50,65 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class MeBillingController {
 
+    private static final Set<String> LEDGER_TYPES = Set.of(
+            "grant", "consume", "refund", "expire", "adjust", "transfer", "reverse",
+            "platform_covered");
+
     private final SessionResolver sessionAuth;
     private final JdbcTemplate jdbc;
     private final AuditService audit;
     private final RoundService rounds;
+    private final BalanceReadService balanceRead;
+    private final BillingRoundsReadService roundsRead;
+    private final OrderService orders;
 
     public MeBillingController(
             SessionResolver sessionAuth,
             JdbcTemplate jdbc,
             AuditService audit,
-            RoundService rounds) {
+            RoundService rounds,
+            BalanceReadService balanceRead,
+            BillingRoundsReadService roundsRead,
+            OrderService orders) {
         this.sessionAuth = sessionAuth;
         this.jdbc = jdbc;
         this.audit = audit;
         this.rounds = rounds;
+        this.balanceRead = balanceRead;
+        this.roundsRead = roundsRead;
+        this.orders = orders;
     }
 
     @GetMapping("/api/v1/me/balance")
     public Map<String, Object> balance(
             @RequestHeader(value = "Authorization", required = false) String authorization) {
         SessionPrincipal me = sessionAuth.resolve(authorization);
-        // 有效批次（与 LedgerService.lockEffective 同口径：active＋未过期＋剩余>0，FIFO 序）
-        List<Map<String, Object>> lots = jdbc.queryForList(
-                "SELECT id, source, remaining, expires_at, plan_snapshot_id FROM business_credit_lot"
-                        + " WHERE owner_type = 'account' AND owner_id = ? AND status = 'active'"
-                        + " AND remaining > 0 AND (expires_at IS NULL OR expires_at > NOW(6))"
-                        + " ORDER BY expires_at IS NULL, expires_at, created_at, id",
-                me.accountId());
-        java.math.BigDecimal balance = java.math.BigDecimal.ZERO;
-        for (Map<String, Object> lot : lots) {
-            balance = balance.add((java.math.BigDecimal) lot.get("remaining"));
-        }
-        Map<String, Object> view = new LinkedHashMap<>();
-        view.put("account_id", me.accountId());
-        view.put("balance", balance);
-        view.put("lots", lots.stream().map(lot -> {
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("lot_id", lot.get("id"));
-            item.put("source", lot.get("source"));
-            item.put("remaining", lot.get("remaining"));
-            item.put("expires_at", lot.get("expires_at"));
-            item.put("plan_snapshot_id", lot.get("plan_snapshot_id"));
-            return item;
-        }).toList());
-        return view;
+        return balanceRead.read(me.accountId());
+    }
+
+    /** 本人个人订单只读分页（§5.14.1；不包含组织总账或他人订单）。 */
+    @GetMapping("/api/v1/me/orders")
+    public Map<String, Object> myOrders(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestParam(value = "page", defaultValue = "0") int page,
+            @RequestParam(value = "size", defaultValue = "20") int size,
+            @RequestParam(value = "status", required = false) String status) {
+        SessionPrincipal me = sessionAuth.resolve(authorization);
+        return orders.listPersonalOrders(me, page, size, status);
+    }
+
+    /** 结算轮分页（§5.14.1）：本人 account 主体 batch；金额/类型取 batch 真源，模型/精度按页批量关联。 */
+    @GetMapping("/api/v1/me/billing/rounds")
+    public Map<String, Object> roundsPage(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestParam(value = "page", defaultValue = "0") int page,
+            @RequestParam(value = "size", defaultValue = "20") int size,
+            @RequestParam(value = "from", required = false) String from,
+            @RequestParam(value = "to", required = false) String to,
+            @RequestParam(value = "model_id", required = false) String modelId,
+            @RequestParam(value = "kind", required = false) String kind) {
+        SessionPrincipal me = sessionAuth.resolve(authorization);
+        return roundsRead.list(me, page, size, from, to, modelId, kind);
     }
 
     /**
@@ -143,48 +166,88 @@ public class MeBillingController {
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @RequestParam(value = "page", defaultValue = "0") int page,
             @RequestParam(value = "size", defaultValue = "20") int size,
-            @RequestParam(value = "reply_id", required = false) String replyId) {
+            @RequestParam(value = "reply_id", required = false) String replyId,
+            @RequestParam(value = "from", required = false) String from,
+            @RequestParam(value = "to", required = false) String to,
+            @RequestParam(value = "type", required = false) String type) {
         SessionPrincipal me = sessionAuth.resolve(authorization);
         if (replyId != null && !replyId.isBlank()) {
             return roundLedger(me, replyId);
         }
         int safeSize = Math.min(Math.max(size, 1), 100);
         int safePage = Math.max(page, 0);
+        Instant fromAt = parseLedgerInstant(from, "from");
+        Instant toAt = parseLedgerInstant(to, "to");
+        if (fromAt != null && toAt != null && !fromAt.isBefore(toAt)) {
+            throw new IllegalArgumentException("from 须早于 to");
+        }
+        String safeType = type == null || type.isBlank() ? null : type.trim();
+        if (safeType != null && !LEDGER_TYPES.contains(safeType)) {
+            throw new IllegalArgumentException("type 不在账本类型白名单内");
+        }
         String accountId = me.accountId();
-        // 账本流水（append-only，只读）∪ 尾差行（settle 批次 platform_covered>0，单列不混入消费）
         String union =
-                "SELECT t.* FROM ("
-                        + " SELECT e.created_at AS occurred_at, e.entry_type AS type,"
-                        + " e.delta AS credits, e.lot_id, e.ref_type, e.ref_id,"
+                "SELECT t.row_key, t.occurred_at, t.type, t.credits, t.lot_id, t.ref_type,"
+                        + " t.ref_id, t.`precision` FROM ("
+                        + " SELECT CONCAT('ledger:', e.id) AS row_key, e.created_at AS occurred_at,"
+                        + " 0 AS source_order, e.entry_type AS type, e.delta AS credits, e.lot_id,"
+                        + " e.ref_type, e.ref_id,"
                         + " CASE WHEN e.entry_type = 'consume' AND EXISTS (SELECT 1 FROM"
                         + " business_usage_record u WHERE u.request_id = e.ref_id"
                         + " AND u.`precision` = 'estimated') THEN 'estimated' ELSE 'final' END"
                         + " AS `precision` FROM business_credit_ledger_entry e"
                         + " WHERE e.owner_type = 'account' AND e.owner_id = ?"
                         + " UNION ALL"
-                        + " SELECT COALESCE(b.settled_at, b.opened_at) AS occurred_at,"
+                        + " SELECT CONCAT('platform:', b.reply_id) AS row_key,"
+                        + " COALESCE(b.settled_at, b.opened_at) AS occurred_at, 1 AS source_order,"
                         + " 'platform_covered' AS type, b.platform_covered_credits AS credits,"
                         + " NULL AS lot_id, 'settle_batch' AS ref_type, b.reply_id AS ref_id,"
                         + " 'final' AS `precision` FROM business_settle_batch b"
                         + " WHERE b.owner_type = 'account' AND b.owner_id = ?"
                         + " AND b.platform_covered_credits > 0"
-                        + ") t ORDER BY t.occurred_at DESC, t.ref_id DESC LIMIT ? OFFSET ?";
-        List<Map<String, Object>> items = jdbc.queryForList(
-                union, accountId, accountId, safeSize, safePage * safeSize);
+                        + ") t WHERE 1 = 1";
+        StringBuilder where = new StringBuilder(union);
+        List<Object> params = new ArrayList<>();
+        params.add(accountId);
+        params.add(accountId);
+        if (fromAt != null) {
+            where.append(" AND t.occurred_at >= ?");
+            params.add(Timestamp.from(fromAt));
+        }
+        if (toAt != null) {
+            where.append(" AND t.occurred_at < ?");
+            params.add(Timestamp.from(toAt));
+        }
+        if (safeType != null) {
+            where.append(" AND t.type = ?");
+            params.add(safeType);
+        }
         Long total = jdbc.queryForObject(
-                "SELECT (SELECT COUNT(*) FROM business_credit_ledger_entry WHERE owner_type ="
-                        + " 'account' AND owner_id = ?) + (SELECT COUNT(*) FROM"
-                        + " business_settle_batch WHERE owner_type = 'account' AND owner_id = ?"
-                        + " AND platform_covered_credits > 0)",
-                Long.class,
-                accountId,
-                accountId);
+                "SELECT COUNT(*) FROM (" + where + ") counted", Long.class, params.toArray());
+        List<Object> pageParams = new ArrayList<>(params);
+        pageParams.add(safeSize);
+        pageParams.add(safePage * safeSize);
+        List<Map<String, Object>> items = jdbc.queryForList(
+                where + " ORDER BY t.occurred_at DESC, t.source_order ASC, t.row_key DESC"
+                        + " LIMIT ? OFFSET ?",
+                pageParams.toArray());
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("page", safePage);
         view.put("size", safeSize);
         view.put("total", total == null ? 0 : total);
         view.put("items", items);
         return view;
+    }
+
+    private static Instant parseLedgerInstant(String raw, String field) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return OffsetDateTime.parse(raw.trim()).toInstant();
+        } catch (DateTimeParseException e) {
+            throw new IllegalArgumentException(field + " 须为带时区的 ISO-8601 时间");
+        }
     }
 
     /**

@@ -186,23 +186,21 @@ describe("settings.device.json schema v2（US-CLI-70）", () => {
     expect(loadDeviceSettings(root).settings.sidebar?.collapsed).toBe(false);
   });
 
-  it("迁移引导跳过位按设备保存，切账号仍生效", () => {
+  it("已退役的迁移引导键域不再读写", () => {
     const root = tempRoot();
-    expect(loadDeviceSettings(root).settings.migration?.hint_dismissed).not.toBe(true);
-    saveDeviceSettings(root, { migration: { hint_dismissed: true } });
     saveDeviceSettings(root, { composer: { last_model_id: { "account-b": "model-b" } } });
     const { settings } = loadDeviceSettings(root);
-    expect(settings.migration?.hint_dismissed).toBe(true);
+    expect(settings).not.toHaveProperty("migration");
     expect(settings.composer?.last_model_id).toEqual({ "account-b": "model-b" });
   });
 
   it("部分更新合并写回（保留其他键域）", () => {
     const root = tempRoot();
     saveDeviceSettings(root, { appearance: { selection: "light" } });
-    saveDeviceSettings(root, { notifications: { enabled_types: ["installer"] } });
+    saveDeviceSettings(root, { notifications: { enabled_types: ["capability_update"] } });
     const raw = JSON.parse(readFileSync(path.join(root, "settings.device.json"), "utf8"));
     expect(raw.appearance.selection).toBe("light");
-    expect(raw.notifications.enabled_types).toEqual(["installer"]);
+    expect(raw.notifications.enabled_types).toEqual(["capability_update"]);
   });
 
   it("字体大小（六轮反馈）：读写往返、非法值读取回退标准档、非法值拒写", () => {

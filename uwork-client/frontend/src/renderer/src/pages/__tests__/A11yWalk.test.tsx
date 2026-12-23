@@ -15,6 +15,21 @@ function stubUwork() {
       logout: () => Promise.resolve({ logged_out: true, remote_confirmed: true }),
     },
     app: { dataRoot: () => Promise.resolve("/tmp/uwork") },
+    localData: {
+      get: () => Promise.resolve({
+        categories: [
+          { kind: "cache", label: "应用缓存", bytes: 0, files: 0, directories: 0, clearable: false, skipped: 0 },
+          { kind: "temporary", label: "临时文件", bytes: 0, files: 0, directories: 0, clearable: false, skipped: 0 },
+          { kind: "history_logs", label: "历史日志", bytes: 0, files: 0, directories: 0, clearable: false, skipped: 0 },
+          { kind: "account", label: "当前账号本地数据", bytes: 0, files: 0, directories: 0, clearable: true, skipped: 0 },
+        ],
+        account: { account_id: "acct-1", active: true },
+      }),
+      clear: () => Promise.resolve({ kind: "cache", cleared_bytes: 0, cleared_files: 0, skipped: 0, failed: 0 }),
+      getClear: () => Promise.resolve(null),
+      continueClear: () => Promise.resolve({ kind: "account", cleared_bytes: 0, cleared_files: 0, skipped: 0, failed: 0 }),
+      stopClear: () => Promise.resolve({ status: "stopped", remaining: [] }),
+    },
     org: { me: () => Promise.resolve({ status: 200, body: {} }) },
     billing: {
       balance: () => Promise.resolve({ status: 200, body: { account_id: "a", balance: "1.0", lots: [] } }),
@@ -35,9 +50,6 @@ function stubUwork() {
       installConfirmed: () => Promise.resolve({ status: "no-pending" }),
       onEvent: () => () => {},
     },
-    migration: {
-      hint: () => Promise.resolve({ legacy_detected: false }),
-    },
   });
 }
 
@@ -55,10 +67,11 @@ afterEach(() => {
 });
 
 describe("键盘走查与可访问名（T-d09）", () => {
-  it("设置页移除外观段，保留可访问的旧能力导入入口", async () => {
+  it("设置页移除外观段，且旧能力导入入口已退役（US-CLI-48）", async () => {
     stubUwork();
     withProviders(<Settings section="data" />);
-    expect(await screen.findByRole("button", { name: "导入旧能力" })).toBeEnabled();
+    await screen.findByTestId("local-data-page");
+    expect(screen.queryByRole("button", { name: "导入旧能力" })).toBeNull();
     expect(screen.queryByTestId("appearance-mode")).toBeNull();
     expect(screen.queryByTestId("appearance-theme")).toBeNull();
   });

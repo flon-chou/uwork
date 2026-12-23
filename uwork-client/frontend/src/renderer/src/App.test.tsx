@@ -89,12 +89,6 @@ const uworkStub: Window["uwork"] = {
     installConfirmed: () => Promise.resolve({ status: "no-pending" }),
     onEvent: () => () => {},
   },
-  migration: {
-    hint: () => Promise.resolve({ legacy_detected: false, hint_dismissed: false }),
-    dismissHint: () => Promise.resolve({ dismissed: true }),
-    scan: () => ok({ items: [] }),
-    import: () => ok({ imported: 0 }),
-  },
   // 阶段 5 T-a02/T-a03/T-a06：workspace 段加入桥签名（追加；类型完整性防接口漂移）
   workspace: {
     list: () => ok({ spaces: [] }),
@@ -224,7 +218,7 @@ describe("App 冒烟", () => {
       </QueryClientProvider>,
     );
     expect(await screen.findByRole("navigation", { name: "设置导航" })).toBeInTheDocument();
-    expect(await screen.findByRole("tab", { name: "套餐" })).toBeInTheDocument();
+    expect(await screen.findByRole("tab", { name: "积分概览" })).toBeInTheDocument();
     expect(document.querySelector(seal)).toBeNull();
     shell.unmount();
     render(

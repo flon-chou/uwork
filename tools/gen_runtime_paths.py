@@ -30,6 +30,7 @@ SPEC = [
     "accounts/<account_key>/engine.db",
     "accounts/<account_key>/platform.db",
     "accounts/<account_key>/session-read.json",
+    "accounts/<account_key>/notification-state.json",
     "accounts/<account_key>/capabilities/",
     "accounts/<account_key>/capabilities/skills/<capability_id>/",
     "accounts/<account_key>/capabilities/connectors/",
@@ -46,10 +47,14 @@ SPEC = [
     "install.db",
     "device.json",
     "settings.device.json",
+    "local-data-clear.json",
     "logs/",
     "crash/",
     "cache/",
     "cache/browser-downloads/",
+    "cache/capability-downloads/",
+    "cache/import-staging/",
+    "cache/update-staging/",
     "tmp/",
 ]
 
@@ -114,6 +119,28 @@ def crash_dir() -> Path:
 
 def tmp_dir() -> Path:
     return data_root() / "tmp"
+
+
+def capability_downloads_dir() -> Path:
+    return data_root() / "cache" / "capability-downloads"
+
+
+def import_staging_dir() -> Path:
+    return data_root() / "cache" / "import-staging"
+
+
+def update_staging_dir() -> Path:
+    return data_root() / "cache" / "update-staging"
+
+
+def local_data_clear_file() -> Path:
+    return data_root() / "local-data-clear.json"
+
+
+def account_notification_state_file(account_id: str) -> Path:
+    if not _ACCOUNT_KEY_RE.match(account_id):
+        raise ValueError(f"非法账号键（须 {ACCOUNT_KEY_PATTERN}）：{account_id!r}")
+    return account_dir(account_id) / "notification-state.json"
 '''
 
 TS_TEMPLATE = '''// 运行时数据根路径常量（生成物：tools/gen_runtime_paths.py；真源=software-design/data-root.md §1.3，勿手改）
@@ -168,6 +195,26 @@ export function crashDir(): string {
 
 export function tmpDir(): string {
   return path.join(dataRoot(), "tmp");
+}
+
+export function capabilityDownloadsDir(): string {
+  return path.join(dataRoot(), "cache", "capability-downloads");
+}
+
+export function importStagingDir(): string {
+  return path.join(dataRoot(), "cache", "import-staging");
+}
+
+export function updateStagingDir(): string {
+  return path.join(dataRoot(), "cache", "update-staging");
+}
+
+export function localDataClearFile(): string {
+  return path.join(dataRoot(), "local-data-clear.json");
+}
+
+export function accountNotificationStateFile(accountId: string): string {
+  return path.join(accountDir(accountId), "notification-state.json");
 }
 '''
 

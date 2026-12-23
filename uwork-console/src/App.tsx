@@ -39,7 +39,6 @@ const BillingSettingsPage = lazy(
 const ModelDefaultsPage = lazy(
   () => import('./domains/platform/settings/ModelDefaultsPage'),
 );
-const ExpertImportPage = lazy(() => import('./domains/platform/migration/ExpertImportPage'));
 const OrgMigrationPage = lazy(() => import('./domains/platform/migration/OrgMigrationPage'));
 const ReconcilePage = lazy(() => import('./domains/platform/reconcile/ReconcilePage'));
 const IneffectivenessPage = lazy(
@@ -98,7 +97,6 @@ export default function App() {
           </Route>
           <Route path="/ops/accounts" element={<AccountsPage />} />
           <Route path="/ops/orgs/migration" element={<OrgMigrationPage />} />
-          <Route path="/ops/migration/experts" element={<ExpertImportPage />} />
           <Route path="/ops/reconcile" element={<ReconcilePage />} />
           <Route path="/ops/ineffectiveness" element={<IneffectivenessPage />} />
           <Route path="/ops/*" element={<EntryRedirect />} />

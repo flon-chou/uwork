@@ -9,15 +9,19 @@ import { ArchivePage } from "./settings/ArchivePage";
 import { CapabilitiesPage } from "./settings/CapabilitiesPage";
 import { DataPage } from "./settings/DataPage";
 import { ExpertsPage } from "./settings/ExpertsPage";
+import { GeneralPage } from "./settings/GeneralPage";
 import { MemoryPage } from "./settings/MemoryPage";
 import { ModelsPage } from "./settings/ModelsPage";
+import { NotificationsPage } from "./settings/NotificationsPage";
+import { ShortcutsPage } from "./settings/ShortcutsPage";
+import { StoragePage } from "./settings/StoragePage";
 import "./settings.css";
 
 export interface SettingsProps {
   section?: SettingsSectionId;
 }
 
-export function Settings({ section = "models" }: SettingsProps) {
+export function Settings({ section = "general" }: SettingsProps) {
   const navigate = useNavigate();
   const current = settingsSections.find((item) => item.id === section) ?? settingsSections[0];
   const [modelDialog, setModelDialog] = useState<null | "add" | "manage">(null);
@@ -49,6 +53,10 @@ export function Settings({ section = "models" }: SettingsProps) {
         </div>
         {section === "billing" && <BillingPage />}
         {section === "appearance" && <AppearancePage />}
+        {section === "general" && <GeneralPage />}
+        {section === "shortcuts" && <ShortcutsPage />}
+        {section === "notifications" && <NotificationsPage />}
+        {section === "storage" && <StoragePage />}
         {section === "models" && (
           <ModelsPage
             addOpen={modelDialog === "add"}

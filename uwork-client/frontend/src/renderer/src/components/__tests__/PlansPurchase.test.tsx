@@ -1,7 +1,7 @@
-// 套餐浏览与购买：当前套餐、购前告知、plan_id/config_version 下单、二维码与订单轮询。
+// 套餐浏览与购买（US-CLI-203）：选择弹窗（真实商品/购前告知）、确认下单、二维码轮询与关闭保留提示。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,45 +10,34 @@ import { authStore } from "../../authStore";
 
 const ok = (body: unknown) => Promise.resolve({ status: 200, body: body as Record<string, unknown> });
 
-const PLANS = [
-  {
-    plan_id: "plan00000001",
-    name: "个人月付",
-    audience: "personal",
-    status: "active",
-    price: 19.9,
-    currency: "CNY",
-    billing_cycle: "monthly",
-    credits_included: 2000,
-    bonus_credits: 200,
-    validity_days: 365,
-    seat_count: null,
-    config_version: 1,
-  },
-];
+const PLANS = [{
+  plan_id: "plan00000001", name: "个人月付", audience: "personal", status: "active",
+  price: 19.9, currency: "CNY", billing_cycle: "monthly", credits_included: 2000,
+  bonus_credits: 200, validity_days: 365, seat_count: null, config_version: 1,
+}];
 
-function stubBillingBridge(opts?: {
-  orderStatus?: string;
-}) {
+function stubBillingBridge(opts?: { orderStatus?: string }) {
   const order = {
-    id: "ord000000001",
-    order_type: "first",
-    status: opts?.orderStatus ?? "paid",
-    amount: "19.90",
-    out_trade_no: "T123",
+    id: "ord000000001", order_type: "first", status: opts?.orderStatus ?? "paid",
+    amount: "19.90", currency: "CNY", out_trade_no: "T123",
     code_url: "weixin://wxpay/bizpayurl?pr=test",
   };
   const createOrder = vi.fn().mockImplementation(() => ok({ ...order, status: "created" }));
   const getOrder = vi.fn().mockImplementation(() => ok({ ...order, status: opts?.orderStatus ?? "paid" }));
   vi.stubGlobal("uwork", {
     billing: {
-      balance: () => ok({ account_id: "a", balance: "1.0000", lots: [] }),
-      pricing: () =>
-        ok({ rate_version: 1, generated_at: "2026-11-01T00:00:00Z", models: [], upcoming: [] }),
+      balance: () => ok({ account_id: "a", balance: "1.0000", lots: [], source_groups: [] }),
+      pricing: () => ok({ rate_version: 1, generated_at: "2026-11-01T00:00:00Z", models: [], upcoming: [] }),
       plans: () => ok(PLANS),
       createOrder,
       getOrder,
+      subscription: () => Promise.resolve({ status: 404, body: { code: "SUBSCRIPTION_NOT_FOUND" } }),
+      setAutoRenew: () => ok({}), cancelSubscription: () => ok({}),
+      ledger: () => ok({ page: 0, size: 20, total: 0, items: [] }),
+      rounds: () => ok({ page: 0, size: 20, total: 0, items: [] }),
+      orders: () => ok({ page: 0, size: 20, total: 0, items: [] }),
     },
+    chat: { lookupSessions: () => Promise.resolve({ status: 200, body: { sessions: [] } }) },
   });
   authStore.set({ accountId: "acct00000001", email: "a@b.c" });
   return { createOrder, getOrder };
@@ -58,7 +47,7 @@ function renderBilling() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={["/settings/billing?tab=usage"]}>
         <BillingPage />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -70,55 +59,48 @@ afterEach(() => {
   authStore.set(null);
 });
 
-describe("套餐浏览与购买（T-d01 前端半边）", () => {
-  it("套餐卡渲染：当前套餐/价格/周期/含积分（公开接口数据）", async () => {
+describe("套餐浏览与购买（US-CLI-203）", () => {
+  it("套餐选择弹窗渲染真实商品价格/周期/含积分与购买须知", async () => {
     stubBillingBridge();
     renderBilling();
-    const card = await screen.findByTestId("plan-card-plan00000001");
-    expect(within(card).getByText(/19\.90/)).toBeInTheDocument();
-    expect(within(card).getByText(/月付/)).toBeInTheDocument();
-    expect(within(card).getByText(/2,000/)).toBeInTheDocument();
-    expect(within(card).getByRole("button", { name: /购\s*买/ })).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "购买套餐" }));
+    const modal = await screen.findByTestId("plan-selection-modal");
+    await within(modal).findByTestId("plan-option-plan00000001");
+    expect(modal).toHaveTextContent("19.90");
+    expect(modal).toHaveTextContent("含 2,000 积分");
+    const notice = within(modal).getByTestId("purchase-notice");
+    expect(notice).toHaveTextContent(/积分不可兑换法定货币/);
+    expect(notice).toHaveTextContent(/过期不补/);
+    expect(notice).toHaveTextContent(/确认套餐与价格/);
   });
 
-  it("购前告知文案：积分不可兑换法币、过期不补", async () => {
-    stubBillingBridge();
-    renderBilling();
-    const notice = await screen.findByTestId("purchase-notice");
-    expect(within(notice).getByText(/积分不可兑换法定货币/)).toBeInTheDocument();
-    expect(within(notice).getByText(/过期不补/)).toBeInTheDocument();
-    expect(within(notice).getByText(/确认套餐与价格/)).toBeInTheDocument();
-  });
-
-  it("下单：确认套餐 → 二维码弹窗 → 订单轮询收敛 paid → 成功反馈", async () => {
+  it("选择套餐确认下单：二维码弹窗 → 轮询收敛 paid → 成功反馈", async () => {
     const user = userEvent.setup();
     const { createOrder, getOrder } = stubBillingBridge({ orderStatus: "paid" });
     renderBilling();
-    const card = await screen.findByTestId("plan-card-plan00000001");
-    await user.click(within(card).getByRole("button", { name: /购\s*买/ }));
-    await user.click(await screen.findByRole("button", { name: /确\s*认\s*下\s*单/ }));
-    expect(createOrder).toHaveBeenCalledWith({
+    await user.click(await screen.findByRole("button", { name: "购买套餐" }));
+    const modal = await screen.findByTestId("plan-selection-modal");
+    await user.click(await within(modal).findByTestId("plan-option-plan00000001"));
+    await user.click(screen.getByRole("button", { name: /确\s*认\s*购\s*买/ }));
+    await waitFor(() => expect(createOrder).toHaveBeenCalledWith({
       plan_id: "plan00000001", config_version: 1,
-    });
-    // 二维码弹窗出现（code_url 呈现；轮询桩立即终态——paid 直接呈现）
-    const modal = await screen.findByTestId("payment-modal");
-    expect(within(modal).getByText(/等待支付确认|支付成功/)).toBeInTheDocument();
-    // 轮询收敛 paid（getOrder 被调用）→ 成功反馈
+    }));
+    const qr = await screen.findByTestId("payment-modal");
+    expect(within(qr).getByText(/等待支付确认|支付成功/)).toBeInTheDocument();
     expect(await screen.findByTestId("payment-paid")).toBeInTheDocument();
-    expect(getOrder).toHaveBeenCalled();
+    await waitFor(() => expect(getOrder).toHaveBeenCalled());
   });
 
-  it("未支付关闭：提示订单保留可稍后继续支付", async () => {
+  it("未支付关闭提示订单保留可稍后在购买记录继续支付", async () => {
     const user = userEvent.setup();
     stubBillingBridge({ orderStatus: "created" });
     renderBilling();
-    const card = await screen.findByTestId("plan-card-plan00000001");
-    await user.click(within(card).getByRole("button", { name: /购\s*买/ }));
-    await user.click(await screen.findByRole("button", { name: /确\s*认\s*下\s*单/ }));
-    const modal = await screen.findByTestId("payment-modal");
-    expect(modal).toBeInTheDocument();
-    // 关闭按钮在 Modal footer（门户渲染，与内容区不同层级）
+    await user.click(await screen.findByRole("button", { name: "购买套餐" }));
+    const modal = await screen.findByTestId("plan-selection-modal");
+    await user.click(await within(modal).findByTestId("plan-option-plan00000001"));
+    await user.click(screen.getByRole("button", { name: /确\s*认\s*购\s*买/ }));
+    await screen.findByTestId("payment-modal");
     await user.click(screen.getByTestId("payment-close"));
-    expect((await screen.findAllByText(/订单保留，可稍后在套餐页继续支付/)).length).toBeGreaterThan(0);
+    expect(await screen.findByText(/稍后在购买记录中继续支付/)).toBeInTheDocument();
   });
 });

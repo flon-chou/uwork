@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import FastAPI
 
 from uwork_kernel.api.chat import build_chat_router
+from uwork_kernel.api.session_lookup import build_session_lookup_router
 from uwork_kernel.api.session_status import build_session_status_router
 from uwork_kernel.model.config import ModelConfigResolver
 from uwork_kernel.model.custom_store import CustomModelSecretStore
@@ -39,6 +40,11 @@ def register_account_chat_routes(
         spaces=spaces,
     )
     app.include_router(build_session_status_router(hub))
+    app.include_router(build_session_lookup_router(
+        account_id=account_id,
+        db_path=account_dir / "platform.db",
+        official=official,
+    ))
     app.include_router(
         build_chat_router(
             account_id=account_id,

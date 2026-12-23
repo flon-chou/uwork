@@ -39,13 +39,27 @@ vi.mock("electron", () => ({
     },
     on: vi.fn(),
   },
-  BrowserWindow: { getAllWindows: () => [] },
+  BrowserWindow: {
+    getAllWindows: () => [],
+    fromWebContents: () => null,
+  },
+  dialog: {
+    showMessageBox: vi.fn(async () => ({ response: 1 })),
+  },
+  Notification: class {
+    static isSupported() { return false; }
+    on() {}
+    show() {}
+    close() {}
+  },
 }));
 vi.mock("../paths", () => ({
   dataRoot: () => mocks.root,
   logsDir: () => `${mocks.root}/logs`,
   crashDir: () => `${mocks.root}/crash`,
   tmpDir: () => `${mocks.root}/tmp`,
+  updateStagingDir: () => `${mocks.root}/cache/update-staging`,
+  localDataClearFile: () => `${mocks.root}/local-data-clear.json`,
 }));
 vi.mock("../kernel", () => ({
   KernelSupervisor: class {
@@ -72,8 +86,12 @@ vi.mock("../gateway-token", () => ({
 }));
 vi.mock("../gateway-credential", () => ({ ensureGatewayCredential: vi.fn(async () => "cred-a") }));
 vi.mock("../settings", () => ({
-  loadDeviceSettings: vi.fn(() => ({})),
+  loadDeviceSettings: vi.fn(() => ({
+    settings: { notifications: { enabled: true, enabled_types: [], dnd_window: null } },
+  })),
   saveDeviceSettings: vi.fn(),
+  setDocumentsDirectoryProvider: vi.fn(),
+  removeAccountComposerMappings: vi.fn(),
 }));
 vi.mock("../human-verification", () => ({
   cancelHumanVerification: vi.fn(),
@@ -110,6 +128,7 @@ vi.mock("../updater", () => ({
   checkForUpdate: mocks.checkForUpdate,
   decideNextCheck: () => true,
   downloadAndVerify: mocks.downloadAndVerify,
+  reverifyPendingPackage: vi.fn(async () => ({ ok: true })),
 }));
 
 function readMainLog(): string {

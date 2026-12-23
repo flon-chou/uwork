@@ -351,3 +351,118 @@
 - **失败面**：附属订阅建立失败（种子读取 fetch 异常/非 2xx/缺 `messages`/非法 JSON/种子投影抛错（含畸形消息如 `messages:[null]`）、成员流建立 fetch 异常/非 2xx/响应无 body）或成员流意外结束（含成员流解析错误）只向该成员信封发 `CUSTOM:chat_subagent_unavailable`（界面显示「子 Agent 详情暂不可用」）并移除该成员条目（通知发送失败也必须执行清理，允许下次重建）；不抛错、不得转为焦点会话的断线状态、不得阻断发送与主会话订阅、不伪造执行状态、不自动重连；下次 `team_updated` 或重新进入会话（新焦点建立）时重建。
 
 ---
+
+## 11.18 设备基础设置域（US-CLI-52/55/56/57/201/202/203/204；2026-12 基础设置补齐轮）
+
+> 本节是客户端基础设置（通用／存储／快捷键／通知／本地数据）唯一登记处：键域、IPC 通道、状态与错误语义、默认值与生效范围。需求真源见 [client/settings.md](../../specs/client/settings.md)、[client/infra.md](../../specs/client/infra.md)、[client/billing.md](../../specs/client/billing.md)；目录真源见 §1.3。
+
+### 11.18.1 设备设置载体与写入规则
+
+- **载体唯一**：`settings.device.json`（schema v2，§1.3）。不新建第二份设置文件、不加配置镜像与第二同步端点。已退役键域（`migration`）不再读写，不转换历史记录。
+- **键域表**（新增域均为可选；缺失按故事默认值初始化）：
+
+| 键域 | 字段与值域 | 默认 | 消费者与生效 |
+|---|---|---|---|
+| `tray` | `close_action: "background"｜"quit"`；`close_hint_seen: boolean` | `background` / `false` | 主进程窗口生命周期；即时 |
+| `storage` | `default_base_path: string`（主进程选取、规范化并校验后的绝对目录） | OS 文档目录下的 `UWork` | 内核每次新任务绑定只读；无需重启 |
+| `shortcuts` | `overrides: Record<commandId, string｜null>`（`null`＝禁用该键位）；`send_mode: "enter"｜"modifier_enter"` | 空表 / `enter` | 主窗口命令与 Sender；保存成功后即时 |
+| `notifications` | `enabled: boolean`；`enabled_types: NotificationType[]`；`dnd_window: {start:"HH:mm", end:"HH:mm"}｜null` | `true` / 全类型 / `null` | 主进程每次投递读取当前成功值 |
+| `appearance`／`composer`／`auth`／`sidebar` | 见 §3.11.1 与 §11.1 既有登记 | — | 保持 |
+
+- **写入规则**：主进程串行执行「读当前值 → 校验最终值 → 写同目录临时文件 → 原子替换 → 发布成功值」。同一配置域按字段合并，不用页面旧副本整包覆盖其他键域；写失败不更新运行值、不宣布生效。
+- **初始化唯一入口**：`KernelSupervisor` 的启动前公共入口（覆盖引导、登录恢复、账号与冒烟 spawn）。**只有文件确实缺失才初始化**；文件存在但损坏时保留原件并给出恢复选择，不吞掉已保存的存储目录。初始化结果与「默认目录可执行」分开：设置/登录/既有任务读取仍可用；无主根的新任务在创建前因未确认目录而拒绝，不把非执行读取全局抛错。
+- **开机启动不是设置键**：系统登录项以 `app.getLoginItemSettings()` 实际状态为唯一权威，不在设备文件保存第二份布尔值。修改＝校验 → `app.setLoginItemSettings()` → 重读实际状态；正式版 macOS 处理 `requires-approval`，Windows 区分实际启动批准状态。**开发态（未打包）禁止注册真实启动项**，桥接层同样拒写。
+
+### 11.18.2 IPC 通道登记（主进程 ↔ 渲染层，白名单）
+
+| 通道 | 方向 | 参数 | 返回与失败语义 |
+|---|---|---|---|
+| `settings:getGeneral` | 读 | 无 | `{close_action, close_hint_seen, open_at_login:{enabled,supported,requires_approval}, app_version}` |
+| `settings:setCloseAction` | 写 | `action` | `{close_action}`；非法值拒写并回抛 |
+| `settings:setOpenAtLogin` | 写 | `enabled` | `{open_at_login:{enabled,supported,requires_approval}}`；开发态返回「不支持」 |
+| `settings:getStorage` | 读 | 无 | `{default_base_path, is_default, application_data_path, data_root}` |
+| `settings:chooseDefaultDirectory` | 写 | 无 | `{path｜null, canceled}`；选择器只在主进程，渲染层不得提交任意目录 |
+| `settings:resetDefaultDirectory` | 写 | 无 | `{default_base_path, is_default}` |
+| `settings:openDirectory` | 写 | `kind: "application"｜"default"` | `{opened:boolean, path}`；`kind` 越界拒写 |
+| `settings:getShortcuts` | 读 | 无 | `{commands:[{id,label,scope,default_keys,keys,enabled}], send_mode}` |
+| `settings:setShortcuts` | 写 | `{overrides, send_mode}` | `{commands, send_mode}`；未知命令 ID／保留键／键位冲突拒写并回抛原因 |
+| `settings:getNotifications` | 读 | 无 | `{enabled, enabled_types, dnd_window, supported}`；不伪造系统权限状态 |
+| `settings:setNotifications` | 写 | `{enabled, enabled_types, dnd_window}` | `{enabled, enabled_types, dnd_window}` |
+| `settings:testNotification` | 写 | 无 | `{delivered:boolean, error?:string}`；受同一开关与免打扰约束，不绕过 |
+| `settings:getLocalData` | 读 | 无 | `{categories:[{kind,label,bytes,files,clearable,skipped,reason}], account:{account_id, active}}` |
+| `settings:clearLocalData` | 写 | `{kind, confirmed}` | `{kind, cleared_bytes, cleared_files, skipped, failed}`；`kind` 仅 `cache｜temporary｜history_logs｜account` |
+| `settings:getLocalDataClear` | 读 | 无 | `{operation_id, account_id, categories, phase, status}｜null`（仅登录前恢复面读取） |
+| `settings:continueLocalDataClear` | 写 | `{operation_id}` | 同上；只接受记录中的操作 ID |
+| `settings:stopLocalDataClear` | 写 | `{operation_id, confirmed}` | `{status:"stopped", remaining}`；停止态持久化并阻断自动恢复 |
+
+- 错误语义统一用既有 IPC 错误体（`detail` 文本）；**不新增平行错误码体系**。渲染层不得自行判定系统状态，主进程返回值是唯一依据。
+- 账号清除面**不接受**任意路径、其他 `account_id` 或账号选择：账号从主进程捕获的活跃所有权取得。
+
+### 11.18.3 快捷键命令注册表（唯一生效表）
+
+- 命令 ID 与清单由一处注册表登记（`src/shared/basic-settings.ts`，主进程与渲染层共用）：
+
+| 命令 ID | 默认键 | 作用域 |
+|---|---|---|
+| `settings.open` | `Mod+,` | 全局 |
+| `navigation.back` | `Alt+Left` | 全局 |
+| `navigation.forward` | `Alt+Right` | 全局 |
+| `sidebar.toggle` | `Mod+B` | 全局 |
+| `task.new` | `Mod+N` | 全局 |
+| `composer.focus` | `Mod+L` | 全局 |
+| `workspace.toggle` | `Mod+J` | 全局 |
+| `task.select.1`～`task.select.9` | `Alt+1`～`Alt+9` | 全局（按当前可见任务列表选择） |
+| `file.save` | `Mod+S` | 编辑器作用域（Monaco 公开 `addAction`） |
+
+- **键串规范**：`Mod` 按实际 OS 解析（macOS＝Command，其余＝Control）；修饰键大小写不敏感；`Mod+Shift+K` 形式，逗号分隔不支持。
+- **保留键**：原生退出/关闭、标准编辑组合（复制/粘贴/剪切/撤销/重做/全选/查找）与输入法控制键列为保留，不在执行时临时猜冲突。
+- **冲突判定**：保存、单项恢复、全部恢复均构造**完整最终生效表**再检查冲突，不只比较本次 override。
+- **执行规则**：主文档只有一处命令分发；匹配 exact 修饰键、`defaultPrevented`、组字（IME composing）、`repeat` 与当前焦点；新建/设置/聚焦可在普通输入框执行，Modal/候选/富文本先处理自身键。命令不可执行时不抢按键，不用捕获阶段阻断后再异步判定。
+- **编辑器与内嵌视图**：Monaco 文件保存用公开 `addAction` 注册并按激活文件条件执行，重配时 dispose 原 action；旧全局保存监听删除。浏览器 WebView 与只读预览 iframe 不转发应用导航键，不增跨帧任意键盘/JS 桥。
+- **发送方式**：只作用于 Sender 的 Enter 逻辑（`send_mode`）；保留 IME、能力候选、附件与等待状态优先级，不新增第二个提交函数。
+
+### 11.18.4 通知生产事实、投递与去重
+
+- **通知类型**：`task_completed`、`task_failed`、`capability_update`、`expert_changed`、`billing`（`billing` 覆盖积分/套餐到期与归零）。
+- **生产事实唯一**：任务完成/失败＝会话状态流真实终态；能力安装/更新＝能力操作终态；应用更新＝既有更新检查/下载结果；专家定义变更＝本机安装列表版本检查结果；积分/套餐到期与归零＝扩展余额与当前订阅的真实余额/日期；续费失败与价格变更＝订阅状态与生效版本。**前台仍给业务反馈，关闭/免打扰时不投递且不建补发队列**。
+- **窗口可见性事实**：只有窗口可见、聚焦且正在显示该会话才抑制通知；隐藏/最小化/失焦的当前会话不得被 `activeSessionId` 误当已查看。通知抑制与自动已读使用同一判据。
+- **投递过滤**：配置关闭或免打扰命中时段＝不投递（记录已处理而不发送）；类型不在 `enabled_types` 内＝不投递。免打扰时段为 `HH:mm` 半开区间 `[start, end)`，跨午夜按 `start > end` 处理；时区取本机当前时区。
+- **去重**：非会话事件键（事件类型＋对象 ID＋版本或日期窗）持久化于账号 `notification-state.json`；只存事件键/版本/日期窗，不存标题、正文或凭据。启动首次快照只建变更基线，不把已到期窗口中的当前提醒当新事件重投。关闭/免打扰期间记录已处理而不发送，重新打开不补历史。状态写失败不伪称已投递，但业务状态与读取不失败。
+- **观察器**：一个主进程账号元数据观察器，登录完成后启动、切号/退出/清除前停止；只读检查周期固定 60 秒（不开放配置），单飞请求防重叠，离线不快速重试；不建各类型独立定时器，不做自动同步或模型调用。
+- **系统权限**：`Notification.isSupported()` 只表示支持性，不等于已授权；界面显示真实支持性与最近测试结果，未获官方权限时明确提示需在系统设置确认，不接受渲染层任意 URL。
+
+### 11.18.5 存储与新任务默认根
+
+- **默认任务目录**：设备级，缺省＝OS 文档目录下的 `UWork` 子目录；新任务在其下按 `account_id/space_id` 隔离。
+- **改动只影响之后创建的任务**：既有任务 `execution_root` 快照不改，不搬移、复制或删除旧工作文件，不重建已有空间，不改模型/记忆/知识库配置。
+- **内核只读**：内核每次新绑定只读同一成功配置文件；无主文件夹的新绑定使用 `base/account_id/space_id`，校验后 `mkdir`；失败不创建官方会话。旧根快照恢复逻辑不改。
+- **路径安全**：双端覆盖真实路径、系统子目录与挂载卷。Windows 卷类型取官方 `GetDriveTypeW`（UNC 先识别；未知不伪称固定盘；`FIXED` 也不保证非 USB）；macOS 挂载卷保守确认；系统目录树不是仅字符串相等。保存预检与执行时复验各负其责，不增第二授权策略。
+- **主根失效、默认根不可用明确失败**，不回落临时目录或旧内部目录；读取失败不丢已选位置。
+
+### 11.18.6 本地数据清理矩阵与占用入口
+
+| 类别 | 清理行为 | 永不误清 |
+|---|---|---|
+| 可重建缓存 | 本产品专用下载/导入/更新目录中已结束且无引用文件 | 用户 `browser-downloads`、已确认更新包、活动 staging、未知目录 |
+| 临时文件 | 持久安装记录已终态、无恢复引用的 staging；主进程自产已释放暂存 | 当前内核握手、实例锁、活动/待恢复操作路径 |
+| 历史日志 | 已关闭滚动历史 `main/kernel` 日志 | `main.log`、`kernel.log`、`kernel-exit.log`、`crash` 与未知文件 |
+| 当前账号库 | 关闭写者后清 `engine.db`/`platform.db` 及各自 `-wal`/`-shm`、`session-read.json` | 其他账号库、设备 `install.db`、设备身份 |
+| 当前账号内部目录 | 账号 `memory`/`knowledge_bases`/私有 `capabilities`/派生 `skills`，`agents/<id>` 内 `data/skills/sessions/.mcp` 内部状态 | 工作文件、`agents` 根未知用户文件、其他账号目录 |
+| 当前账号凭据 | Electron `userData` 下 `auth-session.enc`、`gateway-tokens/<id>.enc`、`connector-secrets/<id>.enc`、`custom-model-keys/<id>.enc` 及自产暂存（**数据根外唯一例外**） | 其他账号密文、OS `safeStorage` 主密钥、设备私钥、任意根外路径 |
+| 当前账号内存与映射 | 先失效 epoch，停止/等待凭据推送、已读写队列与查询；清草稿/附件授权/状态订阅、本账号 composer 映射 | 设备全局外观/快捷键/通知/关闭/存储设置、共享能力 |
+| 工作文件与云端 | 全部保留 | 外部/默认根、旧 `spaces` 工作文件；云端账号/订单/积分/组织/审计 |
+
+- **占用单一入口**：`local-data.ts` 管理主进程自产文件的占用；下载/导入/更新在创建/打开文件前登记，`finally` 关闭后释放；清理取同一排他入口（不得先扫描后放任新写者进入）。内核提供票据保护的 `GET /v1/local-data/state`（运行/等待/封账、KB 后台作业、持久安装/恢复占用）；清理与安装/恢复读取同一记录，不以 mtime、后缀或界面忙态猜空闲。未知占用只跳过并说明。
+- **账号清除顺序**：① 捕获不可变账号与 epoch，进入数据操作边界，拒绝新登录/切号/相关写入，核验所有打开文件未保存状态；内核 `POST /v1/local-data/quiesce` 在既有变更锁与准入入口下确认无在途并封账，busy/unknown 返回具体阻塞且不停止现有任务。② 原子写 `local-data-clear.json`，只含操作 ID、账号 ID、固定类别与阶段；先使自动恢复与晚到写入无效并清持久登录会话，再取消/等待该账号凭据推送与已读写队列。③ 停完账号内核并确认进程、数据库与 KB 句柄关闭；按白名单清理。④ 更新剩余类别；全部成功后去掉本账号 composer 映射、通知去重状态与操作记录，回登录页。⑤ 启动/恢复/手动登录都检查清除记录；未完成时不启动原账号，提供继续清除或停止并保留剩余；停止态持久化并阻断自动恢复直到用户主动重新认证；损坏记录阻止该恢复并给指引，不使普通设置读取全局失败。
+- **统计**：按固定根与 `lstat`（不跟随符号链接），主线程不递归大目录；类别由登记清单决定，不因物理位于 `cache` 就判定用户文件可删。
+- **结果语义**：返回已清理大小/文件数、跳过数与失败数；部分失败不提示全部成功；不清 Cookie、登录会话、网关令牌或浏览器用户数据（仅当前账号已登记密文按上表清除）。
+
+### 11.18.7 内核本地端点登记（本轮新增）
+
+| 端点 | 方法 | 入参 | 返回与语义 |
+|---|---|---|---|
+| `/v1/local-data/state` | GET | 无（票据保护） | `{running, waiting, sealed, kb_jobs:[], installs:[], unknown_occupancy:[]}`：运行/等待/封账状态、KB 后台作业、持久安装/恢复占用；清理与安装/恢复读同一记录 |
+| `/v1/local-data/quiesce` | POST | 无（票据保护） | `{ok, blockers:[{kind, detail}]}`：在既有变更锁与准入入口下确认无在途并封账；`busy`/`unknown` 返回具体阻塞，**不停止现有任务** |
+| `/v1/chat/sessions/lookup` | POST | `{session_ids:[...]}`（本页去重，上限 100） | `{sessions:[{session_id, agent_id, title}]}`：本机票据与当前账号校验，只回存在项；不读文件、不对云上传、不拉全量侧栏 |
+
+---

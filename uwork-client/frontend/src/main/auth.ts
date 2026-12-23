@@ -18,6 +18,7 @@ import {
   submitHumanVerificationToken,
 } from "./human-verification";
 import { ipcMain, safeStorage, app } from "electron";
+import { readPendingClearFor, removeClearOperation } from "./local-data-record";
 import { ensureDeviceRegistered } from "./device";
 import { KernelSupervisor } from "./kernel";
 import { dataRoot } from "./paths";
@@ -55,6 +56,50 @@ let logoutInFlight: LogoutFlight | null = null;
 // 该链中的 ensureKernel 豁免退出重启屏障（否则与排在其后的 runtimeRestart 互锁）；
 // 普通 IPC 不在此窗口内，仍必须等待重启完成（M1）。
 let accountStartInFlight = false;
+
+// 本地数据清除边界（US-CLI-52；§11.18.6）：清除期间拒绝新登录/切号/恢复与相关凭据写入。
+let dataClearBoundary: string | null = null;
+
+export function beginLocalDataClearBoundary(accountId: string): void {
+  dataClearBoundary = accountId;
+}
+
+export function endLocalDataClearBoundary(): void {
+  dataClearBoundary = null;
+}
+
+function clearPendingError(detail: string): Error & {
+  code: string;
+  detail: string;
+  status: number;
+} {
+  return Object.assign(new Error(detail), {
+    code: "LOCAL_DATA_CLEAR_PENDING",
+    detail,
+    status: 409,
+  });
+}
+
+/**
+ * 账号清除前挂起认证域：进入清除边界、作废持久登录恢复与迟到写入、撤销内存会话。
+ * 不恢复引导运行时；失败/继续仍受清除记录阻断。
+ */
+export async function suspendAccountForLocalClear(accountId: string): Promise<void> {
+  beginLocalDataClearBoundary(accountId);
+  cancelAllChatSubscriptions();
+  invalidateSessionWrites();
+  try {
+    revokeGatewayToken(app.getPath("userData"), accountId);
+  } catch {
+    // 网关令牌删除失败由后续白名单删除计数
+  }
+  try {
+    await clearSession();
+  } catch {
+    // 会话密文删除失败由后续白名单删除计数
+  }
+  resetRuntimeState();
+}
 
 /** 当前活跃账号展示信息（IPC 唯一出口；不含任何凭据）。 */
 interface ActiveAccountInfo {
@@ -165,6 +210,9 @@ async function persistSessionFor(
   session: PersistedAuthSession,
 ): Promise<boolean> {
   if (!isOwner(target) || session.account_id !== target.account_id) return false;
+  if (dataClearBoundary === session.account_id) return false;
+  const pendingClear = readPendingClearFor(session.account_id);
+  if (pendingClear !== null && pendingClear.status !== "stopped") return false;
   const persisted = await saveSession(session);
   return persisted && isOwner(target);
 }
@@ -659,6 +707,13 @@ export async function establishSession(
   if (typeof accountId !== "string" || typeof refreshToken !== "string") {
     throw new Error("登录响应缺少账号或刷新令牌");
   }
+  if (dataClearBoundary !== null) {
+    throw clearPendingError("正在清除本地数据，暂不能登录或切换账号");
+  }
+  const pendingClear = readPendingClearFor(accountId);
+  if (pendingClear !== null && pendingClear.status !== "stopped") {
+    throw clearPendingError("该账号本地数据清除未完成，请先在恢复界面继续或停止清除");
+  }
   const previousAccount = active?.account_id ?? null;
   const sessionOwner = startLifecycle(accountId);
   const email = normalizeEmail(emailHint) || normalizeEmail(body.email);
@@ -707,6 +762,10 @@ export async function establishSession(
       ...(isAccountKey(previousAccount) ? { from_account_key: previousAccount } : {}),
       ...(isAccountKey(accountId) ? { to_account_key: accountId } : {}),
     });
+  }
+  const remainingPending = readPendingClearFor(accountId);
+  if (remainingPending !== null && remainingPending.status === "stopped") {
+    removeClearOperation();
   }
   return persisted ? "encrypted" : "memory_only";
 }
@@ -857,6 +916,9 @@ function logoutCurrent(): Promise<LogoutResult> {
 
 /** 重启恢复：先启动内核再刷新；并发调用共享同一次恢复。 */
 async function restoreSession(): Promise<RestoreResult> {
+  if (dataClearBoundary !== null) {
+    return { account: null, restore_status: "unavailable", detail: "正在清除本地数据，旧会话不可恢复" };
+  }
   if (logoutInFlight !== null && isLogoutOwned(logoutInFlight.attempt)) {
     return logoutInFlight.attempt.clearedEpoch !== null
       ? { account: null, restore_status: "logged_out" }
@@ -878,6 +940,17 @@ async function restoreSession(): Promise<RestoreResult> {
     }
     const persisted = retained ?? disk;
     if (persisted === null) return { account: null, restore_status: "logged_out" };
+    // 本地数据清除未完成时阻断自动恢复（§11.18.6）：不启动原账号，
+    // 由登录前恢复面提供“继续清除 / 停止并保留剩余”。
+    const pendingClear = readPendingClearFor(persisted.account_id);
+    if (pendingClear !== null) {
+      return {
+        account: null,
+        restore_status: "unavailable",
+        code: "LOCAL_DATA_CLEAR_PENDING",
+        detail: "本机有待完成的本地数据清除操作，该账号不会自动恢复",
+      };
+    }
     const restoreOwner = claimLifecycle(persisted.account_id, lifecycleEpoch);
     if (restoreOwner === null) {
       return { account: null, restore_status: "unavailable", detail: "会话已切换，旧恢复结果已忽略" };
@@ -1011,11 +1084,19 @@ export function registerAuthIpc(): void {
     },
   );
 
-  ipcMain.handle("auth:register", async (_e, payload: Record<string, string>) =>
-    completeLogin(await kernelJson("/v1/auth/register/email", payload), payload.email));
+  ipcMain.handle("auth:register", async (_e, payload: Record<string, string>) => {
+    if (dataClearBoundary !== null) {
+      return { status: 409, body: { code: "LOCAL_DATA_CLEAR_PENDING", detail: "正在清除本地数据，暂不能登录或切换账号" } };
+    }
+    return completeLogin(await kernelJson("/v1/auth/register/email", payload), payload.email);
+  });
 
-  ipcMain.handle("auth:login", async (_e, payload: Record<string, string>) =>
-    completeLogin(await kernelJson("/v1/auth/login/email", payload), payload.email));
+  ipcMain.handle("auth:login", async (_e, payload: Record<string, string>) => {
+    if (dataClearBoundary !== null) {
+      return { status: 409, body: { code: "LOCAL_DATA_CLEAR_PENDING", detail: "正在清除本地数据，暂不能登录或切换账号" } };
+    }
+    return completeLogin(await kernelJson("/v1/auth/login/email", payload), payload.email);
+  });
 
   ipcMain.handle("auth:restore", async () => restoreSession());
   ipcMain.handle("auth:getLastAccount", async () => ({

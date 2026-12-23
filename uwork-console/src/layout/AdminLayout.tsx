@@ -137,7 +137,6 @@ export const PLATFORM_NAV: NavNode[] = [
     icon: <SafetyOutlined />,
     children: [
       {label: '系统设置', path: '/ops/settings', icon: <SettingOutlined />},
-      {label: '智能体定义导入', path: '/ops/migration/experts', icon: <ImportOutlined />},
       {label: '组织迁入', path: '/ops/orgs/migration', icon: <TeamOutlined />},
     ],
   },

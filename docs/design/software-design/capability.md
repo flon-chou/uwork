@@ -86,7 +86,7 @@
 
 **插件父子边界**：本体与各组件在同一本机状态表分别判断；新补装组件首次初始化可启用，已有停用组件不被父项强开。父项 enabled 不等于组件全可用，引用插件逐件核对版本、子项启停与凭证，受限则解释且阻止该显式引用。父项停用不关闭独立启用的共享组件，也不删除实体；通过停用父项不能再引用或宣称整个插件可用。插件安装统一经 `PluginInstaller`（§3.3.2），市场与自定义导入不得分叉。
 
-**错误码登记（内核安装器域，本节；云端能力管理域码见 §3.17，2026-11-23 阶段 5 T-b01 登记）**：`CAPABILITY_ARCHIVE_INVALID`（制品不可解包/损坏/文件不存在）、`CAPABILITY_ARCHIVE_DEEP_PATH`（zip 深路径/绝对路径/路径逃逸）、`CAPABILITY_ARCHIVE_BOMB`（解包总体积/单文件/压缩比/条目数超限的炸弹判定）、`CAPABILITY_DIGEST_MISMATCH`（制品摘要与预期元数据不符）、`CAPABILITY_SIGNATURE_INVALID`（平台/自签签名验证失败）、`CAPABILITY_SAME_VERSION`（同版本重复安装或更新，US-CLI-38 同版本不可覆盖）、`CAPABILITY_OPERATION_IN_PROGRESS`（同能力存在非终态安装操作，互斥用户可见面）、`CAPABILITY_ARCHIVE_LOCATION_INVALID`（安装端点收到的制品路径不在数据根 cache/ 白名单内）、`CAPABILITY_INSTALL_SWITCH_FAILED`（同卷 rename 切换或回退失败，恢复协议接管前不猜测内容）。复用关系：制品含符号链接＝§3.17 `CAPABILITY_SYMLINK_FOUND`；清单缺失/非法＝§3.17 `CAPABILITY_MANIFEST_MISSING`/`CAPABILITY_MANIFEST_INVALID`；未安装＝§4.10 `CAPABILITY_NOT_INSTALLED`；链接创建失败＝§3.5 `CAPABILITY_LINK_FAILED`。内核本地端点按 §3.18 登记消费（安装入口收 `{capability_id, version, archive_path, archive_sha256?, origin?, scope?}`——制品下载由客户端主进程编排入 cache/ 后交内核，属 §3.18 语义的实现分工，非契约分叉）。**签名强制口径（2026-11-23 复审轮 H-2 裁定登记）**：origin=marketplace 的安装必须携带制品 `signature` 且装配已注入平台公钥（env `UWORK_PLATFORM_PUBLIC_KEY`〔Ed25519 公钥 base64〕，主进程启动注入），任一缺失拒 `CAPABILITY_SIGNATURE_REQUIRED`（本节新码；fail-closed 不降级放行）；非市场源（local/custom/migration）不要求签名、按原路径校验。签名覆盖面＝制品 **sha256 摘要字节**（hex→bytes；云端 ArtifactSigner 与内核验签同约定，跨域一致性由两侧测试共锚）。安装入口载荷相应增 `signature?` 字段（marketplace 源必填；客户端下载编排自制品下载响应头 `X-UWork-Signature` 透传）。
+**错误码登记（内核安装器域，本节；云端能力管理域码见 §3.17，2026-11-23 阶段 5 T-b01 登记）**：`CAPABILITY_ARCHIVE_INVALID`（制品不可解包/损坏/文件不存在）、`CAPABILITY_ARCHIVE_DEEP_PATH`（zip 深路径/绝对路径/路径逃逸）、`CAPABILITY_ARCHIVE_BOMB`（解包总体积/单文件/压缩比/条目数超限的炸弹判定）、`CAPABILITY_DIGEST_MISMATCH`（制品摘要与预期元数据不符）、`CAPABILITY_SIGNATURE_INVALID`（平台/自签签名验证失败）、`CAPABILITY_SAME_VERSION`（同版本重复安装或更新，US-CLI-38 同版本不可覆盖）、`CAPABILITY_OPERATION_IN_PROGRESS`（同能力存在非终态安装操作，互斥用户可见面）、`CAPABILITY_ARCHIVE_LOCATION_INVALID`（安装端点收到的制品路径不在数据根 cache/ 白名单内）、`CAPABILITY_INSTALL_SWITCH_FAILED`（同卷 rename 切换或回退失败，恢复协议接管前不猜测内容）。复用关系：制品含符号链接＝§3.17 `CAPABILITY_SYMLINK_FOUND`；清单缺失/非法＝§3.17 `CAPABILITY_MANIFEST_MISSING`/`CAPABILITY_MANIFEST_INVALID`；未安装＝§4.10 `CAPABILITY_NOT_INSTALLED`；链接创建失败＝§3.5 `CAPABILITY_LINK_FAILED`。内核本地端点按 §3.18 登记消费（安装入口收 `{capability_id, version, archive_path, archive_sha256?, origin?, scope?}`——制品下载由客户端主进程编排入 cache/ 后交内核，属 §3.18 语义的实现分工，非契约分叉）。**签名强制口径（2026-11-23 复审轮 H-2 裁定登记）**：origin=marketplace 的安装必须携带制品 `signature` 且装配已注入平台公钥（env `UWORK_PLATFORM_PUBLIC_KEY`〔Ed25519 公钥 base64〕，主进程启动注入），任一缺失拒 `CAPABILITY_SIGNATURE_REQUIRED`（本节新码；fail-closed 不降级放行）；非市场源（local/custom/organization）不要求签名、按原路径校验。签名覆盖面＝制品 **sha256 摘要字节**（hex→bytes；云端 ArtifactSigner 与内核验签同约定，跨域一致性由两侧测试共锚）。安装入口载荷相应增 `signature?` 字段（marketplace 源必填；客户端下载编排自制品下载响应头 `X-UWork-Signature` 透传）。
 
 ### 3.3.2 插件安装（七步）
 
@@ -211,7 +211,7 @@
 | 设备本地（每设备独立，无云端同步） | 能力启停（US-CLI-37/71；2026-12-08 用户裁定） | 账号库 `business_capability_state`（§2.7.2） | 下一轮装配生效（各主责故事口径） | 不参与同步：同账号另一设备各有独立启停，换设备不继承（已知边界，非缺陷） |
 | 设备级（本地独立） | 明度（US-CLI-70）、通知（US-CLI-57）、网络（US-CLI-66）、窗口与托盘（US-CLI-55）、侧栏折叠 | 本地配置，不参与同步 | 即时或重连 | 各设备独立；明度按设备系统解析；侧栏折叠为设备级布尔值 |
 
-- **设备键（2026-11-24 客户端整改登记；2026-12 主题库升级）**：`composer.last_model_id`＝按 `account_id` 键控的映射；`migration.hint_dismissed`＝本设备所有账号一次性布尔值；`sidebar.collapsed`＝设备级布尔值；`auth.last_account_email`＝只存规范化邮箱。`appearance.selection` 为唯一外观生效键（七值域：light/dark/system＋四壁纸主题 ID；schema v2 起取代 v1 `appearance.mode`——v1 旧 mode 迁移映射为 selection，旧 theme 字段只忽略，不读取、不双轨）。`appearance.font_size`（2026-12-02 六轮反馈）＝小/标准/大三档，仅对话区字号缩放；缺失/非法回退标准档，不标 recovered。
+- **设备键（2026-11-24 客户端整改登记；2026-12 主题库升级）**：`composer.last_model_id`＝按 `account_id` 键控的映射；`sidebar.collapsed`＝设备级布尔值；`auth.last_account_email`＝只存规范化邮箱。旧键域 `migration.hint_dismissed` 已随旧能力导入整链退役（§1.8），不再读写、不转换历史记录。`appearance.selection` 为唯一外观生效键（七值域：light/dark/system＋四壁纸主题 ID；schema v2 起取代 v1 `appearance.mode`——v1 旧 mode 迁移映射为 selection，旧 theme 字段只忽略，不读取、不双轨）。`appearance.font_size`（2026-12-02 六轮反馈）＝小/标准/大三档，仅对话区字号缩放；缺失/非法回退标准档，不标 recovered。
 
 - **云端不可达**：模型偏好等云端单源设置读=用本地缓存并标注「缓存于 <时间>」（不静默假装已同步）、写=本地暂存并明确标注未同步；能力启停为本机真源，无云端可达性依赖、无未同步态。
 - **优先级（受约束项）**：组织策略 > 账号设置 > 平台默认（求值顺序与「更严格者胜」见 §5.3，三层拒绝兜底）；纯本地项不受组织策略约束。
@@ -247,7 +247,7 @@
 
 ### 3.12.2 来源标识与 ID 冲突（用户裁定 2026-11-03：统一机器 ID）
 
-- 来源枚举（安装记录 `origin`）：`marketplace / organization / custom / plugin_component / migration`（组织分发=设备级市场类；migration=旧仓能力导入，REQ-MIGRATION-02）；界面徽标区分。
+- 来源枚举（安装记录 `origin`）：`marketplace / organization / custom / plugin_component`（组织分发=设备级市场类）。旧来源 `migration` 随旧能力导入整链退役（§1.8、US-CLI-48）不再写入新记录；历史真实记录保持原样、不自动删改、不转换为其他来源。界面徽标区分。
 - **ID 不分命名空间**：全部为机器生成 `short_id`（12 字符随机），随机 60 bit 使市场、自定义、旧仓导入之间冲突概率可忽略；市场 ID 云端唯一（`business_capability` 唯一索引），本地创建 ID 在所在目录查存在性兜底。来源区分靠 `origin` 字段而非 ID 前缀。
 - 跨设备同步=非目标（P2 再议）；发布到市场=非目标。
 
@@ -418,7 +418,7 @@
 | POST | `/v1/capabilities/{id}/enable` · `/disable` | 启停：写本机状态表 `business_capability_state`（§3.11.1）＋组织策略只读校验（策略外启用仍拒 `CAPABILITY_POLICY_DENIED`）；技能下一轮按自持目录有效集生效，连接器经公开面增量注入/撤销（§3.2.1、§3.2.2） |
 | POST | `/v1/capabilities/custom` | 创建自定义能力 `{kind, payload, origin:'custom', confirmed, method:'form'|'import'}`（§3.12；**通用确认门禁**：任何 origin 未经 confirmed=true 不落盘，红线在内核层强制；编辑＝同 `capability_id` 再创建走更新语义新版本；删除影响面经 GET /v1/capabilities 的 references 视图；2026-11-23 T-b06 语义回写、2026-12-06 门禁升通用） |
 | POST | `/v1/capabilities/import/preview` | **导入预览（2026-12-06 生命周期整改）**：`{archive_path}` → `{kind, display_name, entries, authorization[]}`；消费内核 `parse_import_manifest` 纯函数（zip/目录同治），不落盘；必须先过 cache/ 白名单校验；authorization 逐项授权要素（连接器命令/args/URL/凭证键；技能名称/描述/入口与资源清单；插件组件绑定清单），零制品正文；渲染层经 preload `capabilities.importPreview`→主进程 IPC `capabilities:importPreview`（主进程仅传输暂存＋转发，零解析） |
-| GET | `/v1/capabilities/migration/scan` · POST `/v1/capabilities/migration/import` | 旧根只读扫描/导入（§1.8；origin=migration；范围红线负例在内核层强制） |
+| GET | `/v1/capabilities/migration/scan` · POST `/v1/capabilities/migration/import` | **已退役（2026-12 基础设置轮；US-CLI-48、§1.8）**：旧能力导入整链下线，内核不再装配该路由、不存在旧实现模块；正常 zip/目录导入端点照常可用 |
 | GET | `/v1/capabilities/operations` | 安装操作对账视图（§3.7 恢复协议状态：非终态操作/隔离区/quarantine） |
 | PUT · POST | `/v1/connector-secrets` | 钥匙串桥内核端点（C2，§3.10 D12）：主进程全量推送 `{secrets: key_ref→值}`；只接受已声明 key_ref（未声明丢弃）；空值＝撤销；内核仅内存持有（不落盘/不写日志/零回显）；推送后触发装配刷新回调（http 活实例 `set_runtime_headers`）；POST 与 PUT 同义（主进程票据通道以 body 存在判定 POST）；单值上限 8KB |
 | GET | `/v1/connector-secrets` | 声明键＋授权状态：逐连接器 `{capability_id, mcp_type, injectable, keys[]}`；keys 只含 key/name/description/is_required/is_secret/key_ref/target(env/header)/status(configured/missing)；零凭证值；injectable＝http 或无凭证键或 stdio 间接层可用（产品装配面经 cli 注 `kernel_base_url`→true）；未注内核地址的构造面 stdio 声明凭证仍 false＋`CONNECTOR_SECRET_INJECTION_UNSUPPORTED`；响应另含 `kernel_sync_pending`（本机已变更、内核待补推）与 `device_mismatch`（密文设备不一致，三态按 invalid 且禁推送） |

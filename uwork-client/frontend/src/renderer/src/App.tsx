@@ -12,12 +12,12 @@ import ChatWorkspace from "./pages/chat/ChatWorkspace";
 import Knowledge from "./pages/Knowledge";
 import Capabilities from "./pages/Capabilities";
 import Experts from "./pages/Experts";
-import MigrationWizard from "./pages/MigrationWizard";
 import { NotFound } from "./pages/NotFound";
 import { routeItems } from "./routes";
 import { AppShell } from "./components/AppShell";
 import { AttachmentPanelProvider } from "./components/attachmentPanelStore";
 import { RestoreRecovery, type RestoreFailure } from "./components/RestoreRecovery";
+import { LocalDataRecovery } from "./components/LocalDataRecovery";
 import { authStore, useAuthStore, useRestoreStatus } from "./authStore";
 import { appearanceStore } from "./appearanceStore";
 import { isAppearanceFontSize, isAppearanceSelection } from "../../shared/appearance";
@@ -44,6 +44,13 @@ export function App() {
         appearanceStore.setFontSize(appearance.font_size);
       }
       if (result.restore_status === "unavailable") {
+        if (result.code === "LOCAL_DATA_CLEAR_PENDING") {
+          // 本地数据清除未完成：不进入恢复失败页，登录前恢复面（LocalDataRecovery）负责继续/停止
+          authStore.set(null);
+          authStore.setRestoreStatus("logged_out");
+          setRestoreFailure(null);
+          return;
+        }
         setRestoreFailure({
           ...(typeof result.code === "string" ? { code: result.code } : {}),
           ...(typeof result.detail === "string" ? { detail: result.detail } : {}),
@@ -103,6 +110,10 @@ export function App() {
   const guarded = (page: React.ReactNode) =>
     loggedIn ? <AppShell>{page}</AppShell> : <Navigate to="/login" replace />;
 
+  // 本地数据清除恢复面在登录守卫之前（US-CLI-52；§11.18.6）：
+  // 有待完成的清除操作时先呈现恢复面，不要求重新登录被阻断的账号。
+  const recovery = <LocalDataRecovery />;
+
   const elementFor = (path: string): React.ReactNode => {
     if (path === "/settings") return <Navigate to={SETTINGS_HOME} replace />;
     const settingsSection = settingsSections.find((section) => settingsPath(section.id) === path);
@@ -119,7 +130,6 @@ export function App() {
       case "/knowledge": return guarded(<Knowledge />);
       case "/capabilities": return guarded(<Capabilities />);
       case "/experts": return guarded(<Experts />);
-      case "/migration": return guarded(<MigrationWizard />);
       default: return <NotFound />;
     }
   };
@@ -131,6 +141,7 @@ export function App() {
           <Route key={item.path} path={item.path} element={elementFor(item.path)} />
         ))}
       </Routes>
+      {recovery}
     </AttachmentPanelProvider>
   );
 }

@@ -56,7 +56,7 @@ CREATE TABLE business_capability_install (
   capability_id TEXT NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('skill','connector','plugin')),
   version TEXT NOT NULL,
-  origin TEXT NOT NULL CHECK (origin IN ('marketplace','organization','custom','plugin_component','migration')),
+  origin TEXT NOT NULL CHECK (origin IN ('marketplace','organization','custom','plugin_component')),
   origin_ref TEXT,
   scope TEXT NOT NULL CHECK (scope IN ('device','account')),
   status TEXT NOT NULL CHECK (status IN ('installed','broken','uninstalled')), -- 仅物理安装态

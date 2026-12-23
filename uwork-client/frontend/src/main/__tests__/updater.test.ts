@@ -146,7 +146,7 @@ describe("更新策略层（T-d08；Fake 更新源）", () => {
     expect(diagnostics[0].version).toBe("99.0.0");
     expect(diagnostics[0].reason).toContain("平台签名校验失败");
     // 拒装：cache 内无可安装产物
-    expect(readdirSync(path.join(cacheDir, "updates"))).toHaveLength(0);
+    expect(readdirSync(cacheDir).filter((name) => name.endsWith(".zip"))).toHaveLength(0);
   });
 
   it("红例②：篡改包（包内容与 feed 声明 sha256 不符）拒装＋诊断事件（无正文）", async () => {
@@ -163,7 +163,7 @@ describe("更新策略层（T-d08；Fake 更新源）", () => {
     expect(diagnostics[0].version).toBe("99.0.0");
     expect(diagnostics[0].reason).toContain("sha256");
     expect(JSON.stringify(diagnostics)).not.toContain("fake-update-package");
-    expect(readdirSync(path.join(cacheDir, "updates"))).toHaveLength(0);
+    expect(readdirSync(cacheDir).filter((name) => name.endsWith(".zip"))).toHaveLength(0);
   });
 
   it("无签/伪签 feed 一律验不过（Ed25519 纯函数判定）", () => {
@@ -207,7 +207,7 @@ describe("更新策略层（T-d08；Fake 更新源）", () => {
     expect(readDiagnostics(cacheDir).length).toBeGreaterThan(0);
   });
 
-  it("验签通过：下载落 cache/updates，待用户确认安装", async () => {
+  it("验签通过：下载落专用 update-staging，待用户确认安装", async () => {
     const cacheDir = tempDir();
     const result = await downloadAndVerify(`${serverUrl}/latest.json`, cacheDir);
     expect(result.status).toBe("ready");
@@ -215,7 +215,7 @@ describe("更新策略层（T-d08；Fake 更新源）", () => {
       expect(result.version).toBe("99.0.0");
       expect(existsSync(result.file)).toBe(true);
     }
-    expect(readdirSync(path.join(cacheDir, "updates"))).toHaveLength(1);
+    expect(readdirSync(cacheDir)).toHaveLength(1);
   });
 
   it("安装计划：仅触碰 cache/tmp 与应用回滚位；不触碰数据根账号层（§1.7）", () => {

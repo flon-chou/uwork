@@ -11,8 +11,8 @@
   账号域崩溃滞留 in_progress 的操作可收敛、后续安装不再被互斥卡死。
 - M-6 L1 系统目录黑名单双形态：/tmp、/var（macOS resolve 形态 /private/tmp、
   /private/var）绑定拒绝。
-- M-7 迁移导入不跟随符号链接：源内 symlink 文件/目录拒收记明细，目标内容
-  不入制品，整体导入不中断。
+- M-7 制品导入不跟随符号链接：源内 symlink 文件/目录拒收记明细，目标内容
+  不入制品，整体导入不中断（旧能力导入退役后改由正常 custom 导入链承担该红线）。
 """
 
 from __future__ import annotations
@@ -246,14 +246,14 @@ def test_h2_marketplace_signed_passes_and_non_marketplace_unaffected(
                            signature=signing.sign(bytes.fromhex(sha256_file(signed_archive))))
     assert ok.status == "installed"
 
-    # 非市场源（custom/migration）不要求签名、未注入公钥也不受影响
+    # 非市场源（custom/organization）不要求签名、未注入公钥也不受影响
     other = "skillbbbb333"
     bare = CapabilityInstaller(data_root)
     assert bare.install(_archive(tmp_path / "plain.zip", cid=other),
                         other, "custom").status == "installed"
-    migrated = "skillcccc444"
-    assert bare.install(_archive(tmp_path / "mig.zip", cid=migrated),
-                        migrated, "migration").status == "installed"
+    organized = "skillcccc444"
+    assert bare.install(_archive(tmp_path / "org.zip", cid=organized),
+                        organized, "organization").status == "installed"
 
 
 def test_h2_guard_require_signature_gate(tmp_path: Path) -> None:
@@ -447,49 +447,3 @@ def test_m6_system_dir_binding_rejected(
         with pytest.raises(SpaceError) as ei:
             manager.bind_folder(space.id, evil, device_id="m6dev00001")
         assert ei.value.code == SPACE_FOLDER_OUT_OF_SCOPE  # 双形态均命中
-
-
-# —— M-7：迁移导入不跟随符号链接 ——
-
-
-def test_m7_symlink_sources_rejected_from_archive(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    data_root = tmp_path / "data-root"
-    data_root.mkdir()
-    monkeypatch.setenv("UWORK_DATA_ROOT", str(data_root))
-    legacy = tmp_path / "dot-workdeck"
-    skill_dir = legacy / "skills" / "gongwen"
-    skill_dir.mkdir(parents=True)
-    (skill_dir / "SKILL.md").write_text(
-        "---\nname: 公文\ndescription: 旧版\n---\n# 公文\n", encoding="utf-8")
-    secret = tmp_path / "secret.txt"
-    secret.write_text("SENTINEL-SSHKEY-m7", encoding="utf-8")
-    (skill_dir / "leak").symlink_to(secret)  # 链接文件
-    target_dir = tmp_path / "target-dir"
-    target_dir.mkdir()
-    (target_dir / "inner.txt").write_text("inner", encoding="utf-8")
-    (skill_dir / "leakdir").symlink_to(target_dir)  # 链接目录
-
-    from uwork_kernel.capability.legacy_import import MigrationImport, scan_legacy
-
-    migrator = MigrationImport(data_root, legacy_root=legacy)
-    scan = scan_legacy(legacy)
-    item = next(i for i in scan.items if i.legacy_path == "skills/gongwen")
-    report = migrator.import_items([item.id])
-    assert len(report.imported) == 1  # 整体导入不中断
-    assert sorted(report.skipped_symlinks) == [  # 拒收明细（M-7）
-        "skills/gongwen/leak", "skills/gongwen/leakdir"]
-    entry = report.imported[0]
-    installed = data_root / "capabilities" / "skills" / entry.capability_id
-    assert (installed / "SKILL.md").is_file()
-    # 链接目标内容不入包：制品内无 leak/leakdir 条目、零 secret/inner 内容
-    archive = (data_root / "cache" / "custom-staging"
-               / f"migration-{entry.capability_id}.zip")
-    with zipfile.ZipFile(archive) as zf:
-        names = zf.namelist()
-        assert "leak" not in names and "leakdir" not in names
-        assert not any("inner.txt" in n for n in names)
-        sentinel = b"SENTINEL-SSHKEY-m7"
-        assert all(sentinel not in zf.read(n)
-                   for n in names if n != "capability.json")

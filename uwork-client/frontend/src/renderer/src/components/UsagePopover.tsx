@@ -10,7 +10,7 @@ export function UsagePopover() {
   const balance = useBalance();
   const subscription = useSubscription();
   const plans = usePlans();
-  const ledger = useLedger(0, 20);
+  const ledger = useLedger({ page: 0, size: 20 });
   const summary = buildUsageSummary(balance.data, subscription.data, plans.data, ledger.data);
   const failed = balance.isError || subscription.isError || plans.isError || ledger.isError;
   const retry = () => {
@@ -39,12 +39,16 @@ export function UsagePopover() {
             <span className="uw-stat-label">积分</span>
           </div>
           <div className="uw-usage-row">
-            <span>套餐内</span>
+            <span>套餐积分</span>
             <span className="uw-usage-row-val">{summary.plan_credits ?? "暂不可归因"}</span>
           </div>
           <div className="uw-usage-row">
-            <span>资源包</span>
-            <span className="uw-usage-row-val">{summary.resource_pack ?? "暂不可归因"}</span>
+            <span>体验积分</span>
+            <span className="uw-usage-row-val">{summary.trial_credits ?? "暂不可归因"}</span>
+          </div>
+          <div className="uw-usage-row">
+            <span>其他来源</span>
+            <span className="uw-usage-row-val">{summary.other_credits ?? "暂不可归因"}</span>
           </div>
           {summary.expires_at !== null && (
             <div className="uw-usage-row">

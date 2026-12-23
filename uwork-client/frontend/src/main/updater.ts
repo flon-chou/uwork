@@ -187,10 +187,10 @@ export type DownloadResult =
  */
 export async function downloadAndVerify(
   feedUrl: string,
-  cacheDir: string,
+  stagingDir: string,
   options?: { packageTimeoutMs?: number },
 ): Promise<DownloadResult> {
-  const updatesDir = path.join(cacheDir, "updates");
+  const updatesDir = stagingDir;
   mkdirSync(updatesDir, { recursive: true });
   const clearUpdates = () => {
     for (const file of readdirSync(updatesDir)) rmSync(path.join(updatesDir, file));
@@ -198,7 +198,7 @@ export async function downloadAndVerify(
   const reject = (version: string, reason: string): DownloadResult => {
     // 拒装：清除一切半成品，不留可安装产物
     clearUpdates();
-    recordDiagnostic(cacheDir, { at: new Date().toISOString(), version, reason });
+    recordDiagnostic(stagingDir, { at: new Date().toISOString(), version, reason });
     return { status: "rejected", version, reason };
   };
   let entry: FeedEntry;
@@ -263,6 +263,39 @@ export function buildInstallPlan(dataRoot: string, updateFile: string): InstallP
     { kind: "cleanup-tmp", target: path.join(dataRoot, "tmp") },
   ];
   return { actions, rollbackSlots: ROLLBACK_SLOTS };
+}
+
+/**
+ * 安装前重验：重新拉取 feed 并校验平台签名、版本一致、URL 白名单与本地包摘要。
+ * 任何失败都不启动安装器（旧版保持可用）。
+ */
+export async function reverifyPendingPackage(
+  feedUrl: string,
+  file: string,
+  expectedVersion: string,
+): Promise<{ ok: boolean; reason?: string }> {
+  if (feedUrl === "") return { ok: false, reason: "未配置更新源" };
+  let entry: FeedEntry;
+  try {
+    const response = await fetch(feedUrl, { signal: AbortSignal.timeout(10_000) });
+    if (!response.ok) return { ok: false, reason: `更新源不可达（${response.status}）` };
+    entry = (await response.json()) as FeedEntry;
+  } catch {
+    return { ok: false, reason: "更新源获取失败" };
+  }
+  if (!verifyFeedSignature(entry)) return { ok: false, reason: "平台签名校验失败" };
+  if (entry.channel !== UPDATE_CHANNEL) return { ok: false, reason: "更新通道不可用" };
+  if (entry.version !== expectedVersion) return { ok: false, reason: "更新源版本与待安装包不一致" };
+  if (!isAllowedPackageUrl(entry.url)) return { ok: false, reason: "更新包 URL 不在白名单" };
+  let body: Buffer;
+  try {
+    body = readFileSync(file);
+  } catch {
+    return { ok: false, reason: "待安装更新包不存在或不可读" };
+  }
+  const actual = createHash("sha256").update(body).digest("hex");
+  if (actual !== entry.sha256) return { ok: false, reason: "更新包摘要校验失败" };
+  return { ok: true };
 }
 
 /** 检查调度：从未检查→查；距上次 ≥1 日→查；否则不查。 */

@@ -23,9 +23,10 @@ e2e-l4:
 	cd uwork-server && mvn -q test -Dtest='ExpertApiIT,ExpertAdminIT' -Dgroups=it -Dsurefire.exclude.it=
 	cd uwork-client/backend && uv run pytest tests/expert/test_expert_sync.py -q
 
-# 阶段 5 验收门：L6 旧能力迁移导入（只读源、origin=migration、重装清单、可重试可跳过）
+# 验收门：L6 旧能力导入整链退役不存在性（内核无旧路由/旧模块/旧来源枚举；正常导入链保持可用）
+# 2026-12 基础设置轮：旧能力迁移导入已取消，正向门改为退役负例门，验收链不断档
 e2e-l6:
-	cd uwork-client/backend && uv run pytest tests/capability/test_migration_import.py -q
+	cd uwork-client/backend && uv run pytest tests/capability/test_legacy_retirement.py -q
 
 # 阶段 5 验收门：L10 个人半边订阅生命周期（升级折算/无降级入口/past_due 重试→canceled/批次独立）
 e2e-l10:

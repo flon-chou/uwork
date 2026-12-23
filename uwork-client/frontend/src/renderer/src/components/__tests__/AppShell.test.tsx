@@ -77,7 +77,6 @@ beforeEach(() => {
       plans: () => Promise.resolve({ status: 200, body: [] as unknown as Record<string, unknown> }),
       ledger: () => ok({ page: 0, size: 20, total: 0, items: [] }),
     },
-    migration: { hint: () => Promise.resolve({ legacy_detected: false, hint_dismissed: false }) },
     settings: {
       getSidebarCollapsed: () => Promise.resolve({ collapsed: false }),
       setSidebarCollapsed: vi.fn().mockImplementation(async (collapsed: boolean) => ({ collapsed })),
@@ -160,12 +159,6 @@ describe("进入会话口径（复核修复）", () => {
   it.each(["/", "/chat", "/chat/sess-a/agent-1"])("%s 渲染新建任务行且无常驻选中态", async (route) => {
     renderShell(route);
     expect(await screen.findByRole("button", { name: /新建任务/ })).not.toHaveClass("uw-newchat-current");
-  });
-
-  it("任何路由都不渲染全页迁移引导条", async () => {
-    renderShell("/");
-    await screen.findByLabelText("会话与空间列表");
-    expect(screen.queryByTestId("migration-hint")).toBeNull();
   });
 
   it("「新建任务」只进入聊天工作台草稿视图，不预建会话", async () => {

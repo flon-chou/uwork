@@ -212,6 +212,8 @@ beforeEach(() => {
       send: (channel: string, payload: Record<string, unknown>) => sent.push({ channel, payload }),
     },
     isFocused: () => winFocused,
+    // 窗口可见性事实（US-CLI-57；§11.18.4）：抑制通知须同时可见、聚焦且正在显示该会话
+    isVisible: () => true,
     isDestroyed: () => false,
     show: vi.fn(),
     focus: vi.fn(),

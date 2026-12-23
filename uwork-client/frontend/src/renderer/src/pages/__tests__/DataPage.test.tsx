@@ -18,8 +18,8 @@ describe("设置容器", () => {
     expect(container.querySelector(".uw-page-inner-narrow")).not.toBeNull();
   });
 
-  it("数据页标题不重复", () => {
+  it("本地数据页标题不重复", () => {
     renderSettings("data");
-    expect(screen.getAllByRole("heading", { name: "数据与迁移" })).toHaveLength(1);
+    expect(screen.getAllByRole("heading", { name: "本地数据" })).toHaveLength(1);
   });
 });

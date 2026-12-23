@@ -51,3 +51,23 @@ export function crashDir(): string {
 export function tmpDir(): string {
   return path.join(dataRoot(), "tmp");
 }
+
+export function capabilityDownloadsDir(): string {
+  return path.join(dataRoot(), "cache", "capability-downloads");
+}
+
+export function importStagingDir(): string {
+  return path.join(dataRoot(), "cache", "import-staging");
+}
+
+export function updateStagingDir(): string {
+  return path.join(dataRoot(), "cache", "update-staging");
+}
+
+export function localDataClearFile(): string {
+  return path.join(dataRoot(), "local-data-clear.json");
+}
+
+export function accountNotificationStateFile(accountId: string): string {
+  return path.join(accountDir(accountId), "notification-state.json");
+}

@@ -801,6 +801,9 @@ const installedExpertSeed = {
   bindings: [{ capability_id: "skillaaaa222" }],
 };
 const orders = new Map<string, OrderView>();
+let closeAction: "background" | "quit" = "background";
+let sendModeValue: "enter" | "modifier_enter" = "enter";
+let notificationsEnabled = true;
 const orderPolls = new Map<string, number>();
 
 function createPreviewOrder(body: CreateOrderInput) {
@@ -885,9 +888,13 @@ const stub = {
   },
   billing: {
     balance: () => ok({ account_id: "rz5smlrf7xcn", balance: 128.5, lots: [
-      { lot_id: "lot-trial", source: "trial", remaining: 28.5, expires_at: "2026-12-31", plan_snapshot_id: "snap-trial" },
-      { lot_id: "lot-renewal", source: "renewal", remaining: 50, expires_at: "2027-01-01", plan_snapshot_id: "snap-old" },
-      { lot_id: "lot-resource", source: "purchase", remaining: 50, expires_at: "2027-11-24", plan_snapshot_id: null },
+      { lot_id: "lot-trial", source: "trial", amount: 40, remaining: 28.5, expires_at: "2026-12-31", plan_snapshot_id: "snap-trial", source_group: "trial" },
+      { lot_id: "lot-renewal", source: "purchase", amount: 100, remaining: 50, expires_at: "2027-01-01", plan_snapshot_id: "snap-old", source_group: "plan_purchase" },
+      { lot_id: "lot-resource", source: "purchase", amount: 50, remaining: 50, expires_at: "2027-11-24", plan_snapshot_id: null, source_group: "other" },
+    ], source_groups: [
+      { source_group: "plan_purchase", amount: 100, remaining: 50, lot_count: 1 },
+      { source_group: "trial", amount: 40, remaining: 28.5, lot_count: 1 },
+      { source_group: "other", amount: 50, remaining: 50, lot_count: 1 },
     ] }),
     pricing: () => ok({
       rate_version: 3, generated_at: "2026-11-24T00:00:00Z",
@@ -911,8 +918,11 @@ const stub = {
     subscription: () => qaDelayed(qaState === "empty" ? null : subscription),
     setAutoRenew: () => ok({}),
     cancelSubscription: () => ok({}),
-    ledger: (page: number, size: number) => {
-      const items = Array.from({ length: 45 }, (_, index) => ({
+    ledger: (params?: { page?: number; size?: number; from?: string; to?: string; type?: string }) => {
+      const page = params?.page ?? 0;
+      const size = params?.size ?? 20;
+      const all = Array.from({ length: 45 }, (_, index) => ({
+        row_key: index % 5 === 0 ? `ledger:${index + 1}` : `platform:reply-${index}`,
         occurred_at: `2026-11-${String(24 - Math.floor(index / 2)).padStart(2, "0")}T${String(13 - index % 6).padStart(2, "0")}:40:00Z`,
         type: index % 5 === 0 ? "grant" : index % 7 === 0 ? "expire" : "consume",
         credits: index % 5 === 0 ? "2000.0000" : `${(12.51 + index).toFixed(4)}`,
@@ -921,7 +931,56 @@ const stub = {
         ref_id: index % 5 === 0 ? `order-${index}` : index % 7 === 0 ? "lot-trial" : `sess-${index}`,
         precision: index % 3 === 0 ? "estimated" : "final",
       }));
-      return ok({ page, size, total: items.length, items: items.slice(page * size, (page + 1) * size) });
+      const filtered = all.filter((item) =>
+        (params?.type === undefined || params.type === "" || item.type === params.type)
+        && (params?.from === undefined || item.occurred_at >= params.from)
+        && (params?.to === undefined || item.occurred_at < params.to));
+      return ok({ page, size, total: filtered.length, items: filtered.slice(page * size, (page + 1) * size) });
+    },
+    rounds: (params?: { page?: number; size?: number; from?: string; to?: string; model_id?: string; kind?: string }) => {
+      const page = params?.page ?? 0;
+      const size = params?.size ?? 20;
+      const all = Array.from({ length: 26 }, (_, index) => ({
+        reply_id: `reply-preview-${index + 1}`,
+        session_id: index % 3 === 2 ? "sess-missing" : "sess-gw",
+        round_kind: index % 4 === 0 ? "auxiliary" : "chat",
+        status: "closed",
+        execution_state: "terminal",
+        occurred_at: `2026-11-${String(24 - Math.floor(index / 3)).padStart(2, "0")}T${String(13 - index % 6).padStart(2, "0")}:10:00Z`,
+        opened_at: `2026-11-${String(24 - Math.floor(index / 3)).padStart(2, "0")}T${String(13 - index % 6).padStart(2, "0")}:00:00Z`,
+        settled_at: `2026-11-${String(24 - Math.floor(index / 3)).padStart(2, "0")}T${String(13 - index % 6).padStart(2, "0")}:10:00Z`,
+        finished_reason: "completed",
+        stop_reason: null,
+        settled_credits: `${(8.4 + index).toFixed(4)}`,
+        platform_covered_credits: index % 3 === 0 ? "0.5000" : "0",
+        models: index % 4 === 0 ? [] : index % 2 === 0 ? ["model-a", "model-b"] : ["model-a"],
+        precision_summary: index % 4 === 0 ? "unknown" : index % 3 === 0 ? "mixed" : "final",
+      }));
+      const filtered = all.filter((item) =>
+        (params?.kind === undefined || params.kind === "" || item.round_kind === params.kind)
+        && (params?.model_id === undefined || params.model_id === "" || item.models.includes(params.model_id))
+        && (params?.from === undefined || item.occurred_at >= params.from)
+        && (params?.to === undefined || item.occurred_at < params.to));
+      return ok({ page, size, total: filtered.length, items: filtered.slice(page * size, (page + 1) * size) });
+    },
+    orders: (params?: { page?: number; size?: number; status?: string }) => {
+      const page = params?.page ?? 0;
+      const size = params?.size ?? 20;
+      const all = [...orders.values()].map((item, index) => ({
+        id: item.id, plan_snapshot_id: "snap-preview",
+        plan_name: index % 2 === 0 ? "个人月付" : "个人进阶月付",
+        billing_cycle: "monthly", amount: item.amount, currency: "CNY", status: item.status,
+        order_type: item.order_type, created_at: "2026-12-01T00:00:00Z",
+        paid_at: item.status === "paid" ? "2026-12-01T00:05:00Z" : null, conflict_reason: null,
+      }));
+      const filtered = all.filter((item) => params?.status === undefined || params.status === "" || item.status === params.status);
+      return ok({ page, size, total: filtered.length, items: filtered.slice(page * size, (page + 1) * size) });
+    },
+    recreatePayment: (orderId: string) => {
+      const order = orders.get(orderId);
+      if (order === undefined) return Promise.resolve({ status: 404, body: { detail: "订单不存在" } });
+      if (order.status !== "created") return Promise.resolve({ status: 409, body: { code: "ORDER_INVALID_STATE", detail: "订单状态不可继续支付" } });
+      return ok({ ...order, code_url: `https://pay.example/qr?order=${order.id}` });
     },
   },
   settings: {
@@ -944,21 +1003,54 @@ const stub = {
     getSidebarCollapsed: () => Promise.resolve({ collapsed }),
     setSidebarCollapsed: (value: boolean) => Promise.resolve({ collapsed: value }),
   },
+  basic: {
+    getGeneral: () => Promise.resolve({ close_action: closeAction, close_hint_seen: false, open_at_login: { enabled: false, supported: false, requires_approval: false }, app_version: "0.1.0" }),
+    setCloseAction: (action: "background" | "quit") => { closeAction = action; return Promise.resolve({ close_action: action }); },
+    setOpenAtLogin: () => Promise.resolve({ open_at_login: { enabled: false, supported: false, requires_approval: false } }),
+    dismissCloseHint: () => Promise.resolve({ close_hint_seen: true }),
+    getStorage: () => Promise.resolve({
+      default_base_path: "/Users/preview/Documents/UWork", is_default: true,
+      application_data_path: "/Users/preview/Library/Application Support/uwork-client",
+      data_root: "/Users/preview/.uwork-dev", config_corrupt: false,
+      usage: { path: "/Users/preview/Documents/UWork", bytes: 2048, files: 3, directories: 1, exists: true },
+      application_usage: { path: "/Users/preview/Library/Application Support/uwork-client", bytes: 4096, files: 6, directories: 2, exists: true },
+    }),
+    chooseDefaultDirectory: () => Promise.resolve({ path: null, canceled: true }),
+    resetDefaultDirectory: () => Promise.resolve({ default_base_path: "/Users/preview/Documents/UWork", is_default: true }),
+    openDirectory: (kind: string) => Promise.resolve({ opened: true, path: kind === "application" ? "/Users/preview/Library/Application Support/uwork-client" : "/Users/preview/Documents/UWork" }),
+    getShortcuts: () => Promise.resolve({ commands: [
+      { id: "settings.open", label: "打开设置", scope: "global", defaultKeys: "Mod+,", keys: "Mod+,", enabled: true, customized: false },
+      { id: "task.new", label: "新建任务", scope: "global", defaultKeys: "Mod+N", keys: "Mod+N", enabled: true, customized: false },
+      { id: "file.save", label: "保存文件", scope: "editor", defaultKeys: "Mod+S", keys: "Mod+S", enabled: true, customized: false },
+    ], send_mode: sendModeValue, conflicts: [] }),
+    setShortcuts: (payload: { overrides: Record<string, string | null>; send_mode: "enter" | "modifier_enter" }) => { sendModeValue = payload.send_mode; return Promise.resolve({ commands: [], send_mode: sendModeValue, conflicts: [] }); },
+    resetShortcuts: () => Promise.resolve({ commands: [], send_mode: "enter", conflicts: [] }),
+    resetShortcut: () => Promise.resolve({ commands: [], conflicts: [] }),
+    getNotifications: () => Promise.resolve({ enabled: notificationsEnabled, enabled_types: ["task_completed", "task_failed", "capability_update", "expert_changed", "billing"], dnd_window: null, supported: true }),
+    setNotifications: (payload: { enabled?: boolean }) => { if (payload.enabled !== undefined) notificationsEnabled = payload.enabled; return Promise.resolve({ enabled: notificationsEnabled, enabled_types: ["task_completed", "task_failed", "capability_update", "expert_changed", "billing"], dnd_window: null, supported: true }); },
+    testNotification: () => Promise.resolve({ delivered: notificationsEnabled, ...(notificationsEnabled ? {} : { reason: "disabled" }) }),
+  },
+  localData: {
+    get: () => Promise.resolve({
+      categories: [
+        { kind: "cache", label: "应用缓存（能力下载与导入暂存）", bytes: 5120, files: 2, directories: 1, clearable: true, skipped: 0 },
+        { kind: "temporary", label: "临时文件（安装暂存与锁）", bytes: 1024, files: 1, directories: 0, clearable: true, skipped: 0 },
+        { kind: "history_logs", label: "历史日志（已关闭的滚动日志）", bytes: 2048, files: 2, directories: 0, clearable: true, skipped: 1 },
+        { kind: "account", label: "当前账号本地数据", bytes: 0, files: 0, directories: 0, clearable: true, skipped: 0 },
+      ],
+      account: { account_id: "rz5smlrf7xcn", active: true },
+    }),
+    clear: (payload: { kind: string }) => Promise.resolve({ kind: payload.kind, cleared_bytes: 1024, cleared_files: 1, skipped: 0, failed: 0 }),
+    getClear: () => Promise.resolve(null),
+    continueClear: () => Promise.resolve({ kind: "account", cleared_bytes: 0, cleared_files: 0, skipped: 0, failed: 0 }),
+    stopClear: () => Promise.resolve({ status: "stopped", remaining: ["account"] }),
+  },
   updater: {
     status: () => Promise.resolve({ version: "0.1.0", channel: "stable" }),
     checkNow: () => Promise.resolve({ status: "up-to-date" }),
     download: () => Promise.resolve({ status: "rejected", reason: "无更新源" }),
     installConfirmed: () => Promise.resolve({ status: "no-pending" }),
     onEvent: () => () => {},
-  },
-  migration: {
-    hint: () => Promise.resolve({ legacy_detected: true, hint_dismissed: false }),
-    dismissHint: () => Promise.resolve({ dismissed: true }),
-    scan: () => ok({ items: [
-      { id: "legacy-skill-1", kind: "skill", legacy_path: "~/.workdeck/skills/公文整理", display_name: "公文整理", compatible: true, reason: "", market_hint: "" },
-      { id: "legacy-connector-1", kind: "connector", legacy_path: "~/.workdeck/connectors/文档连接器", display_name: "文档连接器", compatible: true, reason: "", market_hint: "" },
-    ], reinstall: [{ legacy_path: "~/.workdeck/skills/旧检索", reason: "接口已变更", market_hint: "能力市场" }], skipped_residue: [] }),
-    import: () => ok({ imported: [{ capability_id: "migrated-1", legacy_path: "~/.workdeck/skills/公文整理", display_name: "公文整理", badge: "自旧版本导入" }], reinstall: [], skipped: [], failed: [] }),
   },
   workspace: {
     list: () =>
@@ -1172,6 +1264,7 @@ const stub = {
     /** 外链白名单（仅 http/https/mailto 由页面预检；桩直接确认）。 */
     openExternal: (_url: string): Promise<StubResult> => Promise.resolve({ status: 200, body: { ok: true } }),
     /** 侧栏两组列表（US-CLI-16）：main 返回 {status, ...view}（by_session/spaces 在顶层）。 */
+    lookupSessions: (ids: string[]) => Promise.resolve({ status: 200, body: { sessions: ids.filter((id) => id === "sess-gw").map((id) => ({ session_id: id, agent_id: "agent-1", title: "季度会议纪要" })) } }),
     listSessions: () => {
       const bySession = [...sessions.values()]
         .filter((session) => session.id !== "sess-perm")

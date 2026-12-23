@@ -131,8 +131,6 @@ class DualProductLineIT extends ItBase {
             "PUT /api/v1/admin/experts/{id}/definitions",
             "POST /api/v1/admin/experts/{id}/versions/{v}/publish",
             "POST /api/v1/admin/experts/{id}/retire",
-            "POST /api/v1/admin/experts/import-preview",
-            "POST /api/v1/admin/experts/import",
             // 套餐（§5.3/§5.9）
             "POST /api/v1/admin/plans",
             "GET /api/v1/admin/plans",
@@ -220,6 +218,9 @@ class DualProductLineIT extends ItBase {
             // 个人计费面（§5.9/§5.3 Q-1 登记，2026-11-23 阶段 5 T-d01/T-d02 落码）
             "GET /api/v1/me/balance",
             "GET /api/v1/me/ledger",
+            "GET /api/v1/me/billing/rounds",
+            "GET /api/v1/me/orders",
+            "POST /api/v1/orders/{id}/payment",
             "GET /api/v1/me/subscription",
             "PATCH /api/v1/me/subscription/auto-renew",
             "POST /api/v1/me/subscription/cancel",
@@ -230,6 +231,8 @@ class DualProductLineIT extends ItBase {
     @Autowired ApplicationContext context;
     @Autowired Environment environment;
     @Autowired MockMvc mvc;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @Autowired com.uwork.server.platform.mail.manager.DevLogMailSender mailBox;
     // actuator 引入后上下文出现第二个 RequestMappingHandlerMapping（controllerEndpointHandlerMapping），
     // 端点登记扫描只针对业务 MVC 映射，显式限定
     @Autowired
@@ -299,5 +302,28 @@ class DualProductLineIT extends ItBase {
                 .as("未登记端点（含可能的强推/自动迁移入口）——新增须先登记软件设计再实现")
                 .isEmpty();
         // 已登记但未实现的端点（对账管理面 T15 前允许缺席）不算违规；此处仅反向断言无超集
+    }
+
+    /**
+     * 旧智能体定义导入端点不存在性（US-PLT-13/14 退役；2026-12 基础设置轮）。
+     *
+     * <p>用合法运营会话打真实 HTTP：端点退役后应返回 404，而不是把「未登录拒绝」当成端点退役。
+     */
+    @Test
+    void legacyExpertDefinitionImportEndpointsAbsent() throws Exception {
+        String adminToken =
+                ItAccounts.registerOperator(mvc, mailBox, jdbc, "legacy-import-negative@example.com");
+        for (String path : List.of("/api/v1/admin/experts/import-preview", "/api/v1/admin/experts/import")) {
+            int status =
+                    mvc.perform(
+                                    org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                                            .post(path)
+                                            .header("Authorization", ItAccounts.bearer(adminToken))
+                                            .contentType(org.springframework.http.MediaType.MULTIPART_FORM_DATA))
+                            .andReturn()
+                            .getResponse()
+                            .getStatus();
+            assertThat(status).as("旧定义导入端点已退役：" + path).isEqualTo(404);
+        }
     }
 }

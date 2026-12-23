@@ -1,6 +1,6 @@
 # 客户端需求·基础设施与体验（US-CLI）
 
-> 端概述、旅程与覆盖率索引见 [README.md](README.md)。US-CLI-55/56/57 的基础设置补齐条款待用户审核，详细实施计划见 [client-basic-settings-2026-12.md](../../plans/client-basic-settings-2026-12.md)；其他故事范围不随本轮自动扩大。
+> 端概述、旅程与覆盖率索引见 [README.md](README.md)。US-CLI-55/56/57 的基础设置补齐条款已获实施授权（2026-12-23），客户端侧实现已落地；安装版启动项、托盘与系统通知等真机门仍待验收，详细实施计划与状态见 [client-basic-settings-2026-12.md](../../plans/client-basic-settings-2026-12.md) §12。其他故事范围不随本轮自动扩大。
 
 ### 3.8 客户端基础设施与体验（US-CLI-53~71）
 

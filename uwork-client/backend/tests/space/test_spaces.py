@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 import re
 import shutil
 import sqlite3
@@ -58,6 +59,19 @@ def _setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """真起账号运行时（数据根隔离在 tmp）；设备身份经真实通道登记（§7.14）。"""
     data_root = tmp_path / "data-root"
     monkeypatch.setenv("UWORK_DATA_ROOT", str(data_root))
+    # 设备设置（US-CLI-201；§11.18.5）：默认任务目录隔离在 tmp，
+    # 既不落真实文档目录，也能验证「新任务用默认根、旧任务读快照」。
+    default_base = tmp_path / "default-base"
+    default_base.mkdir(parents=True, exist_ok=True)
+    data_root.mkdir(parents=True, exist_ok=True)
+    (data_root / "settings.device.json").write_text(
+        json.dumps({
+            "schema_version": 2,
+            "appearance": {"selection": "system", "font_size": "standard"},
+            "storage": {"default_base_path": str(default_base)},
+        }),
+        encoding="utf-8",
+    )
     account_dir = data_root / "accounts" / ACCOUNT
     app = build_app(
         data_root, secret=SECRET, server_url="http://127.0.0.1:1", account_id=ACCOUNT
@@ -82,6 +96,7 @@ def _setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         base=base,
         ticket=ticket,
         server=server,
+        default_base=default_base,
         manager=SpaceWorkspaceManager(account_dir),
     )
 
@@ -170,7 +185,9 @@ def test_a01_1_unspecified_space_falls_to_per_session_default(
             assert body["kind"] == "default"
             assert re.fullmatch(r"\d{12}-0", body["space_name"]), body["space_name"]
             root1 = Path(body["execution_root"])
-            assert root1 == stack.account_dir / "spaces" / body["space_id"]
+            # 新任务默认根＝设备默认目录 base/account_id/space_id（US-CLI-201；§11.18.5）；
+            # 既有任务的 execution_root 快照不变（旧根快照恢复逻辑不改）。
+            assert root1 == stack.default_base / ACCOUNT / body["space_id"]
             assert root1.is_dir()
             assert body["device_id"] == DEVICE_ID
 

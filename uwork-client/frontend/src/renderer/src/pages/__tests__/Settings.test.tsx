@@ -64,6 +64,21 @@ export function windowUwork(overrides: Record<string, unknown> = {}): Window["uw
       setAppearance: vi.fn(async () => ({ selection: "system" as const, recovered: false })),
       models: vi.fn(async () => ({ overlay_available: true, models: [platformModel("p1")] })),
     },
+    localData: {
+      get: vi.fn(async () => ({
+        categories: [
+          { kind: "cache", label: "应用缓存", bytes: 0, files: 0, directories: 0, clearable: false, skipped: 0 },
+          { kind: "temporary", label: "临时文件", bytes: 0, files: 0, directories: 0, clearable: false, skipped: 0 },
+          { kind: "history_logs", label: "历史日志", bytes: 0, files: 0, directories: 0, clearable: false, skipped: 0 },
+          { kind: "account", label: "当前账号本地数据", bytes: 0, files: 0, directories: 0, clearable: true, skipped: 0 },
+        ],
+        account: { account_id: "acct-1", active: true },
+      })),
+      clear: vi.fn(async () => ({ kind: "cache", cleared_bytes: 0, cleared_files: 0, skipped: 0, failed: 0 })),
+      getClear: vi.fn(async () => null),
+      continueClear: vi.fn(async () => ({ kind: "account", cleared_bytes: 0, cleared_files: 0, skipped: 0, failed: 0 })),
+      stopClear: vi.fn(async () => ({ status: "stopped", remaining: [] })),
+    },
     customModels: {
       list: vi.fn(async () => ({ status: 200, body: { custom_models: [] } })),
       providers: vi.fn(async () => ({ status: 200, body: { providers: [] } })),
@@ -450,10 +465,14 @@ describe("设置中心页面", () => {
     await waitFor(() => expect(restoreSession).toHaveBeenCalledWith("sess-old"));
   });
 
-  it("数据页显示导入旧能力", async () => {
+  it("本地数据页不再有旧导入入口，并展示四类清理项", async () => {
     vi.stubGlobal("uwork", windowUwork());
     renderSettings("data");
-    expect(await screen.findByRole("button", { name: "导入旧能力" })).toBeEnabled();
+    expect(await screen.findByTestId("local-data-cache")).toBeInTheDocument();
+    expect(screen.getByTestId("local-data-temporary")).toBeInTheDocument();
+    expect(screen.getByTestId("local-data-history_logs")).toBeInTheDocument();
+    expect(screen.getByTestId("local-data-account")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "导入旧能力" })).toBeNull();
   });
 
   it("外观页显示大预览与主题库（基础三卡＋壁纸四卡；字号入口在账户菜单）", async () => {

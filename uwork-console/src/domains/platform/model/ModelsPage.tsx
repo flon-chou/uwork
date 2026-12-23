@@ -17,6 +17,7 @@ const STATE_VIEW: Record<AdminModelState, {label: string; status: string}> = {
   missing_price: {label: '缺价格', status: 'pending'},
   price_incomplete: {label: '价格维度未补齐', status: 'pending'},
   missing_coefficient: {label: '系数未填', status: 'pending'},
+  embedding_dimension_incomplete: {label: '向量维度未补齐', status: 'pending'},
   ready: {label: '可用', status: 'published'},
 };
 

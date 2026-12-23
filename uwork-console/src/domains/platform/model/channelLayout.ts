@@ -16,13 +16,14 @@ export const CANDIDATE_COLUMNS = {
   output: 202,
 } as const;
 
-/** 已添加模型表列宽：上游模型 ID／能力／上下文窗口／最大输出／思考档位／操作（不展示平台模型 ID）。 */
+/** 已添加模型表列宽：上游模型 ID／能力／上下文窗口／最大输出／向量维度／思考档位／操作（不展示平台模型 ID）。 */
 export const ADDED_COLUMNS = {
-  upstream: 200,
-  capability: 260,
-  context: 140,
-  output: 140,
-  thinking: 220,
+  upstream: 160,
+  capability: 220,
+  context: 125,
+  output: 125,
+  embedding: 130,
+  thinking: 200,
   actions: 112,
 } as const;
 

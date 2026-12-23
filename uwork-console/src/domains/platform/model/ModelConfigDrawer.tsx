@@ -6,6 +6,7 @@ import {
   Flex,
   Form,
   Input,
+  InputNumber,
   Row,
   Select,
   theme,
@@ -17,8 +18,10 @@ import {
   getExchangeRatio,
   publishModelPrice,
   publishProviderPrice,
+  updateChannelModel,
   updateModelDefaults,
   type AdminModel,
+  type ChannelModelPatchRequest,
   type ModelDefaultsRequest,
   type ModelPricePublishInput,
   type ProviderPricePublishInput,
@@ -55,12 +58,14 @@ export interface ModelConfigDrawerProps {
 interface DrawerValues extends ProviderPriceValues, PlatformPriceValues {
   default_level: string | null;
   display_name: string;
+  embedding_dimensions: number | null;
 }
 
-type SaveStep = 'defaults' | 'providerPrice' | 'price';
+type SaveStep = 'defaults' | 'embedding' | 'providerPrice' | 'price';
 
 const SAVE_STEP_LABELS: Record<SaveStep, string> = {
   defaults: '默认体验',
+  embedding: '向量维度',
   providerPrice: '供应商原价',
   price: '平台价',
 };
@@ -69,20 +74,27 @@ interface PendingChange {
   title: string;
   defaultsChanged: boolean;
   defaults: ModelDefaultsRequest;
+  embedding: {channelId: string; body: ChannelModelPatchRequest} | null;
   providerPrice: ProviderPricePublishInput | null;
   price: ModelPricePublishInput | null;
   diffRows: DiffRow[];
   impact: string[];
 }
 
-const STATE_LABELS: Record<AdminModel['state'], string> = {
-  disabled: '已下架',
-  pending_config: '待配置',
-  missing_channel: '缺渠道',
-  missing_price: '缺价格',
-  price_incomplete: '价格维度未补齐',
-  missing_coefficient: '系数未填',
-  ready: '可用',
+const STATE_VIEW: Record<AdminModel['state'], {label: string; status: string}> = {
+  disabled: {label: '已下架', status: 'retired'},
+  pending_config: {label: '待配置', status: 'pending'},
+  missing_channel: {label: '缺渠道', status: 'pending'},
+  missing_price: {label: '缺价格', status: 'pending'},
+  price_incomplete: {label: '价格维度未补齐', status: 'pending'},
+  missing_coefficient: {label: '系数未填', status: 'pending'},
+  embedding_dimension_incomplete: {label: '向量维度未补齐', status: 'pending'},
+  ready: {label: '可用', status: 'published'},
+};
+
+const EMBEDDING_SOURCE_LABELS: Record<string, string> = {
+  operator: '运营覆盖',
+  upstream: '上游快照',
 };
 
 // 平台五档 low/medium/high/xhigh/max（§9.9）；思考关闭由开关承担，null 为不设默认档（前端显示中文档名）
@@ -98,6 +110,7 @@ export default function ModelConfigDrawer({
   const {message} = App.useApp();
   const {token} = theme.useToken();
   const [form] = Form.useForm<DrawerValues>();
+  const embeddingDraft = Form.useWatch('embedding_dimensions', form) as number | null | undefined;
   const [pending, setPending] = useState<PendingChange | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -124,6 +137,10 @@ export default function ModelConfigDrawer({
   if (!model) {
     return null;
   }
+  const isEmbeddingModel = model.capabilities?.includes('embedding') ?? false;
+  const embeddingDimensions = model.embedding_dimensions ?? null;
+  const embeddingSource = model.field_sources?.embedding_dimensions;
+  const liveEmbeddingValue = embeddingDraft !== undefined ? embeddingDraft : embeddingDimensions;
   // 默认档下拉按该模型支持档位过滤；覆盖层已存值不在支持集内时给出提示与清除入口（服务端校验口径不变）
   // 区分「上游未提供/未知」（null）与「明确无档位」（空数组）
   const levelsKnown = Array.isArray(model.thinking_levels);
@@ -153,10 +170,38 @@ export default function ModelConfigDrawer({
       displayChanged;
     const providerChanged = hasProviderPriceChanges(model, values);
     const platformChanged = hasPlatformPriceChanges(model, values);
-    if (!defaultsChanged && !providerChanged && !platformChanged) {
+    // 向量维度：填值写入运营覆盖；留空仅在当前为运营覆盖时清除覆盖（回退上游快照），与窗口覆盖口径一致
+    const nextEmbedding = values.embedding_dimensions ?? null;
+    let embeddingPatch: number | null | undefined;
+    if (isEmbeddingModel) {
+      if (nextEmbedding === null) {
+        if (embeddingSource === 'operator') embeddingPatch = null;
+      } else if (nextEmbedding !== embeddingDimensions) {
+        embeddingPatch = nextEmbedding;
+      }
+    }
+    const embeddingChanged = embeddingPatch !== undefined;
+    if (!defaultsChanged && !providerChanged && !platformChanged && !embeddingChanged) {
       message.info('模型配置未变更');
       return;
     }
+    if (embeddingPatch !== undefined && embeddingPatch !== null
+      && (!Number.isInteger(embeddingPatch) || embeddingPatch <= 0)) {
+      const invalidEmbedding = '向量维度须为正整数';
+      setError(invalidEmbedding);
+      message.error(invalidEmbedding);
+      return;
+    }
+    const embeddingChannelId = model.channel_ids[0] ?? null;
+    if (embeddingChanged && embeddingChannelId === null) {
+      const noChannel = '该模型尚未关联模型渠道，无法保存向量维度；请先在模型渠道添加模型';
+      setError(noChannel);
+      message.error(noChannel);
+      return;
+    }
+    const embedding = embeddingPatch !== undefined && embeddingChannelId !== null
+      ? {channelId: embeddingChannelId, body: {embedding_dimensions: embeddingPatch} as ChannelModelPatchRequest}
+      : null;
     let providerPrice: ProviderPricePublishInput | null = null;
     let price: ModelPricePublishInput | null = null;
     if (providerChanged) {
@@ -184,7 +229,7 @@ export default function ModelConfigDrawer({
       price = buildModelPriceInput(model, values);
     }
     setError(null);
-    const change = buildChange(model, values, defaultsChanged, defaults, providerPrice, price, platformRatio);
+    const change = buildChange(model, values, defaultsChanged, defaults, embedding, providerPrice, price, platformRatio);
     completedSteps.current.clear();
     setPartialSuccess([]);
     if (change.impact.length > 0) {
@@ -212,6 +257,14 @@ export default function ModelConfigDrawer({
     try {
       if (change.defaultsChanged) {
         await runStep('defaults', () => updateModelDefaults(model.model_id, change.defaults));
+      }
+      if (change.embedding) {
+        const embeddingChange = change.embedding;
+        await runStep('embedding', () => updateChannelModel(
+          embeddingChange.channelId,
+          model.model_id,
+          embeddingChange.body,
+        ));
       }
       if (change.providerPrice) {
         await runStep('providerPrice', () => publishProviderPrice(change.providerPrice!));
@@ -310,7 +363,7 @@ export default function ModelConfigDrawer({
               <Flex gap={16} wrap align="center" style={{fontSize: token.fontSizeSM}}>
                 <Flex align="center" gap={6}>
                   <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>当前状态</Typography.Text>
-                  <StatusTag status={model.state} label={STATE_LABELS[model.state]} />
+                  <StatusTag status={STATE_VIEW[model.state].status} label={STATE_VIEW[model.state].label} />
                 </Flex>
                 <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
                   供应商：{model.provider || '—'}
@@ -357,6 +410,37 @@ export default function ModelConfigDrawer({
                   </Form.Item>
                 </Col>
               </Row>
+              {isEmbeddingModel && (
+                <Row gutter={[16, 8]}>
+                  <Col xs={24} sm={12}>
+                    <Form.Item
+                      name="embedding_dimensions"
+                      label="向量维度"
+                      rules={[{type: 'integer', min: 1, message: '向量维度须为正整数'}]}
+                      extra={(
+                        <Flex vertical gap={2}>
+                          {liveEmbeddingValue == null ? (
+                            <Typography.Text type="warning" style={{fontSize: token.fontSizeSM}}>
+                              向量维度未补齐：不可用于向量用途，不路由、不计费；请填写正整数维度并保存。
+                            </Typography.Text>
+                          ) : (
+                            <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
+                              {`来源：${EMBEDDING_SOURCE_LABELS[embeddingSource ?? 'upstream'] ?? '上游快照'}（当前生效 ${liveEmbeddingValue}）${embeddingSource === 'operator' ? '；留空清除运营覆盖并回退上游同步值' : ''}`}
+                            </Typography.Text>
+                          )}
+                        </Flex>
+                      )}>
+                      <InputNumber
+                        min={1}
+                        precision={0}
+                        step={1}
+                        placeholder="未补齐"
+                        style={{width: CONTROLS.fieldMd}}
+                      />
+                    </Form.Item>
+                  </Col>
+                </Row>
+              )}
             </Flex>
             <Flex vertical gap={8} style={{paddingTop: 10, borderTop: `1px solid ${token.colorBorderSecondary}`}}>
               <Flex justify="space-between" align="baseline" gap={12} wrap>
@@ -418,6 +502,7 @@ function initialValues(model: AdminModel): DrawerValues {
   return {
     default_level: model.default_level_override ?? null,
     display_name: model.display_name ?? '',
+    embedding_dimensions: model.embedding_dimensions ?? null,
     ...providerPriceInitialValues(model),
     ...platformPriceInitialValues(model),
   };
@@ -434,12 +519,21 @@ function buildChange(
   values: DrawerValues,
   defaultsChanged: boolean,
   defaults: ModelDefaultsRequest,
+  embedding: PendingChange['embedding'],
   providerPrice: ProviderPricePublishInput | null,
   price: ModelPricePublishInput | null,
   platformRatio: number | null,
 ): PendingChange {
   const diffRows: DiffRow[] = [];
   const impact: string[] = [];
+  if (embedding) {
+    const afterValue = embedding.body.embedding_dimensions;
+    diffRows.push({
+      field: '向量维度',
+      before: model.embedding_dimensions ?? '未补齐',
+      after: afterValue === null ? '清除运营覆盖（回退上游快照）' : afterValue,
+    });
+  }
   if (defaults.display_name !== undefined) {
     diffRows.push({
       field: '显示名称',
@@ -499,7 +593,7 @@ function buildChange(
       },
     );
   }
-  return {title, defaultsChanged, defaults, providerPrice, price, diffRows, impact};
+  return {title, defaultsChanged, defaults, embedding, providerPrice, price, diffRows, impact};
 }
 
 function derivePlatformSummary(values: DrawerValues, platformRatio: number | null): string | null {

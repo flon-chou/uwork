@@ -67,6 +67,7 @@ interface ModelDraft {
   capabilities?: ModelCapability[];
   context_window?: number | null;
   max_output_tokens?: number | null;
+  embedding_dimensions?: number | null;
   thinking_levels?: string[] | null;
 }
 
@@ -184,6 +185,15 @@ export default function ChannelSetupDrawer({
         }
       } else if (draft.max_output_tokens !== (snapshot?.max_output_tokens ?? null)) {
         patch.max_output_tokens = draft.max_output_tokens;
+      }
+    }
+    if (draft.embedding_dimensions !== undefined) {
+      if (draft.embedding_dimensions === null) {
+        if (sources?.embedding_dimensions === 'operator') {
+          patch.embedding_dimensions = null;
+        }
+      } else if (draft.embedding_dimensions !== (snapshot?.embedding_dimensions ?? null)) {
+        patch.embedding_dimensions = draft.embedding_dimensions;
       }
     }
     if (draft.thinking_levels !== undefined) {
@@ -673,6 +683,61 @@ export default function ChannelSetupDrawer({
                                 dirty={outputDirty}
                                 disabled={savingBatch || savingModel !== null || snapshots.isFetching}
                                 onChange={next => updateDraft(entry.model_id, {max_output_tokens: next})} />;
+                            },
+                          },
+                          {
+                            title: '向量维度',
+                            key: 'embedding_dimensions',
+                            onCell: entry => cellEditProps(entry),
+                            width: ADDED_COLUMNS.embedding,
+                            render: (_, entry) => {
+                              const snapshot = snapshotOf(entry.model_id);
+                              const draft = drafts[entry.model_id];
+                              const effectiveCapabilities = draft?.capabilities
+                                ?? (entry.capabilities?.length ? entry.capabilities : snapshot?.capabilities ?? []);
+                              if (!effectiveCapabilities.includes('embedding')) {
+                                return <Typography.Text type="secondary">—</Typography.Text>;
+                              }
+                              if (editingRowId !== entry.model_id) {
+                                const value = snapshot?.embedding_dimensions ?? null;
+                                if (value == null) {
+                                  return (
+                                    <Tooltip title="向量维度未补齐：须补齐后才可用于向量用途">
+                                      <Flex align="center" gap={4} style={{minWidth: 0}}>
+                                        <WarningOutlined style={{fontSize: token.fontSizeSM, color: 'var(--ant-color-warning)', flex: 'none'}} />
+                                        <Typography.Text type="warning" ellipsis style={{display: 'block', minWidth: 0}}>
+                                          未补齐
+                                        </Typography.Text>
+                                      </Flex>
+                                    </Tooltip>
+                                  );
+                                }
+                                const source = snapshot?.field_sources?.embedding_dimensions;
+                                return (
+                                  <Tooltip title={`来源：${LEVEL_SOURCE_TEXT[source ?? 'unknown'] ?? '上游未提供'}`}>
+                                    <Typography.Text
+                                      ellipsis
+                                      style={{display: 'block', width: '100%', fontVariantNumeric: 'tabular-nums'}}>
+                                      {value}
+                                    </Typography.Text>
+                                  </Tooltip>
+                                );
+                              }
+                              const value = draft?.embedding_dimensions !== undefined
+                                ? draft.embedding_dimensions
+                                : snapshot?.embedding_dimensions ?? null;
+                              const embeddingDirty = draft?.embedding_dimensions !== undefined
+                                && (draft.embedding_dimensions === null
+                                  ? snapshot?.field_sources?.embedding_dimensions === 'operator'
+                                  : draft.embedding_dimensions !== (snapshot?.embedding_dimensions ?? null));
+                              return <WindowOverrideCell label={`向量维度 ${entry.model_id}`}
+                                value={value}
+                                source={snapshot?.field_sources?.embedding_dimensions}
+                                dirty={embeddingDirty}
+                                placeholder="未补齐"
+                                emptyText="未补齐"
+                                disabled={savingBatch || savingModel !== null || snapshots.isFetching}
+                                onChange={next => updateDraft(entry.model_id, {embedding_dimensions: next})} />;
                             },
                           },
                           {

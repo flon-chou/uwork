@@ -14,7 +14,8 @@ import {thinkingLevelLabel} from './thinkingLevels';
 
 const FIELD_LABELS: Record<string, string> = {
   capabilities: '能力标签', thinking_levels: '支持档位', context_window: '上下文窗口',
-  max_output_tokens: '最大输出', max_input_tokens: '最大输入',
+  max_output_tokens: '最大输出', embedding_dimensions: '向量维度',
+  max_input_tokens: '最大输入',
   max_reasoning_tokens: '思考上限', reasoning_max_input_tokens: '思考最大输入', reasoning_max_output_tokens: '思考最大输出',
   name: '名称', description: '描述', provider: '模型作者', inference_provider: '推理供应商',
   request_modality: '输入模态', response_modality: '输出模态', features: '特性', published_time: '发布时间',

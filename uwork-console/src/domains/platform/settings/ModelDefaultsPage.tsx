@@ -2,9 +2,9 @@
 // 客户端只读下发；候选按能力标签筛选，未配置与不可用状态显式展示，保存失败展示真实原因与错误码语义。
 
 import {useQuery, useQueryClient} from '@tanstack/react-query';
-import {Alert, App, Card, Col, Empty, Form, Row, Select, Space, Typography, theme} from 'antd';
+import {Alert, App, Button, Card, Col, Empty, Form, Row, Select, Space, Typography, theme} from 'antd';
 import {useEffect, useState} from 'react';
-import {formatApiError} from '@/api/http';
+import {ApiRequestError, formatApiError} from '@/api/http';
 import {
   getPlatformModelDefaults,
   listAdminModels,
@@ -17,6 +17,7 @@ import SectionTitle from '@/components/SectionTitle';
 import {SaveBar, SaveBarSpacer} from '@/domains/platform/settings/SaveBar';
 import {
   embeddingModelCandidates,
+  embeddingModelsMissingDimensions,
   memoryModelCandidates,
   modelReadiness,
 } from './modelDefaultCandidates';
@@ -32,9 +33,14 @@ interface DefaultsSnapshot {
 }
 
 const ERROR_CODE_MEANING: Record<string, string> = {
-  MODEL_NOT_READY: '所选模型不在目录、未上架或缺渠道、平台价、系数',
+  MODEL_NOT_READY: '所选模型不在目录或未就绪（含向量模型维度未补齐）',
   GATEWAY_PARAM_REJECTED: '提交字段被服务端拒绝',
+  MODEL_DEFAULTS_VERSION_CONFLICT: '默认模型配置已被他人更新，请刷新后重试',
 };
+
+function isVersionConflict(cause: unknown): boolean {
+  return cause instanceof ApiRequestError && cause.problem.code === 'MODEL_DEFAULTS_VERSION_CONFLICT';
+}
 
 function formatDateTime(value: string): string {
   const date = new Date(value);
@@ -75,24 +81,41 @@ function cardContent(
   return {value: model.label, hint: `来源：平台模型 · 就绪状态：${readiness.label}`};
 }
 
-function candidateOptions(models: AdminModel[]) {
-  return models.map(model => {
-    const readiness = modelReadiness(model);
-    return {
-      value: model.model_id,
-      label: readiness.ready
-        ? `${model.label}（${model.model_id}）`
-        : `${model.label}（${model.model_id}，${readiness.label}）`,
-    };
-  });
+function candidateLabel(model: AdminModel, embedding: boolean): string {
+  const readiness = modelReadiness(model);
+  const parts = [model.model_id];
+  if (embedding) {
+    if (model.embedding_dimensions != null) {
+      parts.push(`向量维度 ${model.embedding_dimensions}`);
+    } else if (readiness.label !== '向量维度未补齐') {
+      parts.push('向量维度未补齐');
+    }
+  }
+  if (!readiness.ready) {
+    parts.push(readiness.label);
+  }
+  return `${model.label}（${parts.join('，')}）`;
 }
 
-function FieldExtra({description, emptyHint}: {description: string; emptyHint: string | null}) {
+function candidateOptions(models: AdminModel[], embedding = false) {
+  return models.map(model => ({value: model.model_id, label: candidateLabel(model, embedding)}));
+}
+
+function FieldExtra({
+  description,
+  emptyHint,
+  incompleteHint,
+}: {
+  description: string;
+  emptyHint: string | null;
+  incompleteHint?: string | null;
+}) {
   const {token} = theme.useToken();
   return (
     <Space orientation="vertical" size={token.marginXXS} style={{display: 'flex'}}>
       <Typography.Text type="secondary">{description}</Typography.Text>
       {emptyHint && <Typography.Text type="warning">{emptyHint}</Typography.Text>}
+      {incompleteHint && <Typography.Text type="warning">{incompleteHint}</Typography.Text>}
     </Space>
   );
 }
@@ -106,6 +129,9 @@ export default function ModelDefaultsPage() {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const defaultsQuery = useQuery({
     queryKey: ['platform-model-defaults'],
     queryFn: getPlatformModelDefaults,
@@ -167,8 +193,11 @@ export default function ModelDefaultsPage() {
     }
     const readiness = modelReadiness(model);
     if (!readiness.ready) {
+      const reason = kindLabel === '向量模型' && model.state === 'embedding_dimension_incomplete'
+        ? '向量维度未补齐，不可用于向量用途、不路由不计费；请先在模型配置补齐向量维度'
+        : readiness.label;
       unavailableNotes.push(
-        `${kindLabel}「${model.label}」当前不可用（${readiness.label}），请重新选择或补齐模型配置。`,
+        `${kindLabel}「${model.label}」当前不可用（${reason}），请重新选择或补齐模型配置。`,
       );
     }
   };
@@ -177,16 +206,30 @@ export default function ModelDefaultsPage() {
 
   const memoryCandidates = memoryModelCandidates(models);
   const embeddingCandidates = embeddingModelCandidates(models);
+  const excludedEmbedding = embeddingModelsMissingDimensions(models);
   const memoryOptions = candidateOptions(memoryCandidates);
-  const embeddingOptions = candidateOptions(embeddingCandidates);
+  const embeddingOptions = candidateOptions(embeddingCandidates, true);
   const memoryEmptyHint =
     modelsReady && memoryCandidates.length === 0
       ? '暂无对话模型候选：请先在模型配置中添加具备对话能力的模型。'
       : null;
   const embeddingEmptyHint =
     modelsReady && embeddingCandidates.length === 0
-      ? '暂无向量模型候选：请先在模型渠道添加能力标签含「向量模型」的模型。'
+      ? excludedEmbedding.length > 0
+        ? '暂无可用向量模型候选：请先在模型配置补齐向量维度。'
+        : '暂无向量模型候选：请先在模型渠道添加能力标签含「向量模型」的模型。'
       : null;
+  const excludedEmbeddingHint = excludedEmbedding.length > 0
+    ? `以下向量模型未补齐向量维度，不进入候选：${excludedEmbedding.map(model => `${model.label}（${model.model_id}）`).join('、')}；请先在模型配置补齐向量维度。`
+    : null;
+  const embeddingLabelRender = ({value}: {value: unknown}) => {
+    const id = typeof value === 'string' ? value : null;
+    if (!id) {
+      return null;
+    }
+    const model = models.find(item => item.model_id === id);
+    return model ? candidateLabel(model, true) : id;
+  };
   const emptyOptions = (
     <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无可选模型" />
   );
@@ -197,6 +240,31 @@ export default function ModelDefaultsPage() {
     }
     setDirty(false);
     setSaveError(null);
+    setConflict(null);
+    setRefreshError(null);
+  };
+
+  const refreshLatest = async () => {
+    if (refreshing) {
+      return;
+    }
+    setRefreshing(true);
+    setRefreshError(null);
+    try {
+      // 重新读取最新版本；保留表单未保存选择（dirty 不变，不静默覆盖）
+      const latest = await getPlatformModelDefaults();
+      queryClient.setQueryData(['platform-model-defaults'], latest);
+      setBaseline({
+        memory_model_id: latest.memory_model_id,
+        embedding_model_id: latest.embedding_model_id,
+      });
+      setConflict(null);
+      message.info(`已重新读取最新配置（v${latest.version}）；当前未保存的选择已保留，请确认后重新保存`);
+    } catch (cause) {
+      setRefreshError(`刷新最新配置失败：${saveFailureText(cause)}`);
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const save = async (values: DefaultsFormValues) => {
@@ -205,6 +273,8 @@ export default function ModelDefaultsPage() {
     }
     setSaving(true);
     setSaveError(null);
+    setConflict(null);
+    setRefreshError(null);
     try {
       const result = await updatePlatformModelDefaults({
         memory_model_id: values.memory_model_id ?? null,
@@ -221,7 +291,12 @@ export default function ModelDefaultsPage() {
       message.success(`默认模型已保存（版本 v${result.version}），新配置立即生效`);
       await queryClient.invalidateQueries({queryKey: ['platform-model-defaults']});
     } catch (cause) {
-      setSaveError(saveFailureText(cause));
+      const failureText = saveFailureText(cause);
+      if (isVersionConflict(cause)) {
+        setConflict(failureText);
+      } else {
+        setSaveError(failureText);
+      }
     } finally {
       setSaving(false);
     }
@@ -334,6 +409,28 @@ export default function ModelDefaultsPage() {
             />
           }
           style={{width: '100%'}}>
+          {conflict && (
+            <Alert
+              type="error"
+              showIcon
+              title="默认模型配置已被他人更新，请刷新后重试"
+              description={(
+                <Space orientation="vertical" size={token.marginXXS} style={{display: 'flex'}}>
+                  <Typography.Text>{conflict}</Typography.Text>
+                  <Typography.Text type="secondary">
+                    点击「刷新最新配置」将重新读取默认模型配置并回显最新版本；当前未保存的选择会保留，请确认后重新保存。
+                  </Typography.Text>
+                  {refreshError && <Typography.Text type="danger">{refreshError}</Typography.Text>}
+                </Space>
+              )}
+              action={(
+                <Button size="small" loading={refreshing} onClick={() => void refreshLatest()}>
+                  刷新最新配置
+                </Button>
+              )}
+              style={{marginBottom: token.marginMD}}
+            />
+          )}
           {saveError && (
             <Alert
               type="error"
@@ -370,8 +467,9 @@ export default function ModelDefaultsPage() {
               style={{marginBottom: 0}}
               extra={
                 <FieldExtra
-                  description="向量模型候选按能力标签「向量模型」筛出；来源为平台模型（客户端本地档属自定义模型，不在此维护）。记忆与知识库共用同一向量模型，切换后既有知识库保持旧模型（换模型须新建库），记忆侧需重建索引。"
+                  description="向量模型候选按能力标签「向量模型」且已补齐向量维度筛出；来源为平台模型（客户端本地档属自定义模型，不在此维护）。记忆与知识库共用同一向量模型，切换后既有知识库保持旧模型（换模型须新建库），记忆侧需重建索引。"
                   emptyHint={embeddingEmptyHint}
+                  incompleteHint={excludedEmbeddingHint}
                 />
               }>
               <Select
@@ -381,6 +479,7 @@ export default function ModelDefaultsPage() {
                 placeholder="未配置向量模型"
                 loading={modelsQuery.isLoading}
                 options={embeddingOptions}
+                labelRender={embeddingLabelRender}
                 notFoundContent={emptyOptions}
               />
             </Form.Item>

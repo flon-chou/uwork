@@ -79,5 +79,6 @@ def _view_json(view: MergedModelView) -> dict[str, Any]:
         "provider": view.provider,
         "icon_url": view.icon_url,
         "capabilities": view.capabilities,
+        "embedding_dimensions": view.embedding_dimensions,
         "source": "platform",
     }

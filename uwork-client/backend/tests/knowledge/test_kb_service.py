@@ -1,7 +1,7 @@
 """本地知识库官方承载判据（US-CLI-75/103；§8.19.2；ADR-033）。
 
-- 建库取账号级向量模型（平台经网关）并锁定于官方库记录；维度按官方模型卡
-  与 DimensionPolicy 校验；缺失/本地档未就绪显式拒绝不回落；
+- 建库取账号级向量模型（平台经网关）并锁定于官方库记录；维度按云端目录
+  ``embedding_dimensions`` 与 DimensionPolicy 校验；缺失/本地档未就绪显式拒绝不回落；
 - 导入经官方端点与索引 worker（本地 Parser 解析、状态机 ready/error 显式），
   文档嵌入走辅助轮归属并逐调用带合成轮标识；
 - 云嵌入告知确认门先行（未确认零落盘）；删库级联＋二次确认；锁定模型不可用
@@ -351,6 +351,66 @@ async def test_create_kb_rejects_bad_dimension_policy(
         with pytest.raises(KbError) as exc:
             await stack.service.create_kb("维度不合")
         assert exc.value.code == KB_EMBEDDING_LOCKED
+
+
+async def test_create_kb_dimension_comes_from_catalog_without_guessing(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    """建库维度取云端目录 embedding_dimensions（非官方卡值）；维度缺失不猜。"""
+    cloud.catalog = [
+        {
+            "model_id": DEFAULT_EMBEDDING_MODEL,
+            "is_available": True,
+            "embedding_dimensions": 1024,
+        }
+    ]
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        meta = await stack.service.create_kb("目录维度")
+        assert meta.dimensions == 1024
+        record = await stack.storage.get_knowledge_base(stack.account, meta.kb_id)
+        assert record is not None
+        assert record.data.embedding_model_config.dimensions == 1024
+
+    cloud.catalog = [
+        {
+            "model_id": DEFAULT_EMBEDDING_MODEL,
+            "is_available": False,
+            "embedding_dimensions": None,
+        }
+    ]
+    async with official_kb_stack(tmp_path / "missing", cloud) as stack:
+        with pytest.raises(ModelConfigUnavailable) as exc:
+            await stack.service.create_kb("缺维度")
+        assert exc.value.code == VECTOR_MODEL_REQUIRED
+        assert await stack.storage.list_knowledge_bases(stack.account) == []
+
+
+async def test_locked_embedding_unavailable_when_catalog_unavailable(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    """建库锁定的平台嵌入模型在目录中不可用：导入/检索/重建显式失败不回落。"""
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        meta = await stack.service.create_kb("目录停用")
+        cloud.catalog = [
+            {
+                "model_id": meta.embedding_model,
+                "is_available": False,
+                "embedding_dimensions": meta.dimensions,
+            }
+        ]
+        doc = write_import_file(tmp_path, "gone.md", "素材" * 20)
+        with pytest.raises(KbError) as import_exc:
+            await stack.service.import_docs(
+                meta.kb_id, [doc], confirmed_disclosure=True
+            )
+        assert import_exc.value.code == KB_EMBEDDING_UNAVAILABLE
+        with pytest.raises(KbError) as search_exc:
+            await stack.service.search(meta.kb_id, "素材")
+        assert search_exc.value.code == KB_EMBEDDING_UNAVAILABLE
+        with pytest.raises(KbError) as rebuild_exc:
+            await stack.service.rebuild_index(meta.kb_id, confirm=True)
+        assert rebuild_exc.value.code == KB_EMBEDDING_UNAVAILABLE
+        assert cloud.embedding_snapshot() == []
 
 
 def test_kb_router_builder_exposed() -> None:

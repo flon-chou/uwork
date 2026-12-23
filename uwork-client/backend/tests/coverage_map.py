@@ -16,10 +16,6 @@ INDIRECT: dict[str, tuple[str, str]] = {
         "tests/assembly/test_official_skeleton.py",
         "账号聊天路由与状态通道装配经 build_app 覆盖",
     ),
-    "uwork_kernel.assembly.middlewares": (
-        "tests/assembly/test_official_skeleton.py",
-        "agent 中间件链工厂经 build_app 装配覆盖",
-    ),
     "uwork_kernel.dispatch.binding": (
         "tests/dispatch/test_chat_send.py",
         "草稿空间绑定回填经 ChatSendService._dispatch 覆盖",

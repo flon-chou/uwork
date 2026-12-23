@@ -114,17 +114,34 @@ async def test_factory_binding_gates_assembly(tmp_path: Path) -> None:
     await registry.aclose()
 
 
-async def test_factory_propagates_missing_model_rejection(tmp_path: Path) -> None:
-    """账号级模型缺失时装配显式拒绝（不静默跳过成关键词降级）。"""
-    from uwork_kernel.model.config import ModelConfigUnavailable
+async def test_factory_degrades_with_audit_when_models_unavailable(tmp_path: Path) -> None:
+    """账号级模型缺失时装配降级为空装配并写审计（不阻断整轮）。"""
+    import json
+    import sqlite3
 
+    from tests.support.schema import create_platform_schema
+    from uwork_kernel.knowledge.memory import MemoryAssemblyAudit
+
+    db = tmp_path / "platform.db"
+    create_platform_schema(db)
     registry = MemoryRegistry(tmp_path)  # 未注入模型工厂
     factory = build_memory_middleware_factory(
-        lambda _u, _a, _s: ("spaaaaaaaaaa01", "active"), registry
+        lambda _u, _a, _s: ("spaaaaaaaaaa01", "active"),
+        registry,
+        audit=MemoryAssemblyAudit(db),
     )
-    try:
-        await factory("u", "a", "session-1")
-        raise AssertionError("缺模型必须显式拒绝")
-    except ModelConfigUnavailable as exc:
-        assert exc.code == "MEMORY_MODEL_REQUIRED"
+    assert await factory("u", "a", "session-1") == []
+    with sqlite3.connect(db) as conn:
+        row = conn.execute(
+            "SELECT event_type, payload_json FROM business_audit_outbox"
+        ).fetchone()
+    assert row is not None
+    assert row[0] == "memory.assembly_degraded"
+    payload = json.loads(row[1])
+    assert payload == {
+        "reason": "model_unavailable",
+        "error_class": "ModelConfigUnavailable",
+        "space_id": "spaaaaaaaaaa01",
+        "session_id": "session-1",
+    }
 

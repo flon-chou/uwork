@@ -20,8 +20,8 @@ from uwork_kernel.knowledge.base import (
     KB_NOT_FOUND,
     KbError,
     KbMeta,
-    embedding_card_of,
     require_disclosure,
+    require_locked_embedding_available,
 )
 from uwork_kernel.knowledge.importer import (
     IMPORT_STATES,
@@ -108,12 +108,9 @@ class KbService:
         return record
 
     async def _ensure_embedding_available(self, record: Any) -> None:
-        cfg = record.data.embedding_model_config
-        credential = await self._storage.get_credential(self._account_id, cfg.credential_id)
-        if credential is None:
-            raise KbError(KB_EMBEDDING_UNAVAILABLE, "建库锁定的嵌入模型不可用（凭据缺失）")
-        if cfg.type == GATEWAY_CREDENTIAL_TYPE and embedding_card_of(cfg.model) is None:
-            raise KbError(KB_EMBEDDING_UNAVAILABLE, f"建库锁定的嵌入模型不可用：{cfg.model}")
+        await require_locked_embedding_available(
+            self._storage, self._account_id, self._account_models, record
+        )
 
     # —— 建库 ——
 
@@ -131,13 +128,11 @@ class KbService:
             raise ModelConfigUnavailable(
                 VECTOR_MODEL_REQUIRED, f"本地档向量模型尚未接入，不回落其他模型：{model_id}"
             )
-        card = embedding_card_of(model_id)
-        if card is None:
-            raise ModelConfigUnavailable(VECTOR_MODEL_REQUIRED, f"缺少官方模型卡：{model_id}")
+        dimensions = await self._account_models.read_platform_embedding_dimensions(model_id)
         policy = await self._manager.get_dimension_policy()
-        if policy.filter_card(card) is None or not policy.accepts(card.dimensions):
+        if not policy.accepts(dimensions):
             raise KbError(KB_EMBEDDING_LOCKED, "嵌入维度不符合官方维度策略")
-        return model_id, int(card.dimensions)
+        return model_id, dimensions
 
     async def _ensure_platform_credential(self, model_id: str) -> str:
         config = {

@@ -26,6 +26,7 @@ public final class NativeModelCatalogService {
         ObjectNode result = mapper.createObjectNode();
         TEXT_FIELDS.forEach(field -> result.putNull(field));
         WINDOW_FIELDS.forEach(field -> result.putNull(field));
+        result.putNull("embedding_dimensions");
         JSON_FIELDS.forEach(field -> result.putNull(field));
         result.put("upstream_model_id", upstreamId);
         result.putNull("thinking_levels");
@@ -65,6 +66,10 @@ public final class NativeModelCatalogService {
             for (String field : WINDOW_FIELDS) {
                 result.set(field, number(mapper, model.path("model_info").path(field)));
             }
+            // 向量维度：上游未提供或非正整数（如 0）按未提供记 null，由运营补齐
+            JsonNode dimensions = number(mapper, model.path("model_info").path("embedding_dimensions"));
+            result.set("embedding_dimensions", dimensions.isIntegralNumber() && dimensions.canConvertToInt()
+                    && dimensions.asInt() > 0 ? dimensions : mapper.nullNode());
             JsonNode raw = array(mapper, model.path("capabilities"));
             result.set("capabilities_raw", raw);
             result.set("capabilities_norm", raw.isNull() ? mapper.nullNode() : dashscopeCapabilities(mapper, raw));

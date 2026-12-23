@@ -16,7 +16,7 @@ import tools.jackson.databind.node.ObjectNode;
 @Repository
 public class ModelSyncRepository {
     private static final String COLUMNS = "model_id,upstream_model_id,name,description,provider,inference_provider,"
-            + "capabilities_raw,capabilities_norm,thinking_levels,default_level,operator_overrides,"
+            + "capabilities_raw,capabilities_norm,thinking_levels,default_level,operator_overrides,embedding_dimensions,"
             + "context_window,max_input_tokens,max_output_tokens,"
             + "max_reasoning_tokens,reasoning_max_input_tokens,reasoning_max_output_tokens,request_modality,response_modality,"
             + "features,published_time,equivalent_snapshot,offline_info,prices_raw,synced_at";

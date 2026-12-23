@@ -212,6 +212,60 @@ class ModelSyncSnapshotIT extends ItBase {
     }
 
     @Test
+    void embeddingDimensionsPatchClearAndResyncFollowOverrideRules() throws Exception {
+        body.set(nativePayload(embeddingModel("text-embedding-v4", "[\"ME\"]", 1024)));
+        mvc.perform(post("/api/v1/admin/channels/syncfixture/models")
+                        .header("Authorization", token)
+                        .contentType("application/json")
+                        .content("{\"models\":[{\"upstream_model_id\":\"text-embedding-v4\"}]}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.added").value(1));
+        String modelId = "dashscope/text-embedding-v4";
+        var saved = snapshots.find(modelId).orElseThrow();
+        assertThat(saved.path("embedding_dimensions").asInt()).isEqualTo(1024);
+        assertThat(saved.path("capabilities_norm").toString()).isEqualTo("[\"embedding\"]");
+        mvc.perform(get("/api/v1/models").header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].capabilities[0]").value("embedding"))
+                .andExpect(jsonPath("$[0].embedding_dimensions").value(1024));
+        mvc.perform(get("/api/v1/admin/models").header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].embedding_dimensions").value(1024))
+                .andExpect(jsonPath("$[0].field_sources.embedding_dimensions").value("upstream"));
+
+        patchModel(modelId, "{\"embedding_dimensions\":512}");
+        mvc.perform(get("/api/v1/admin/models").header("Authorization", token))
+                .andExpect(jsonPath("$[0].embedding_dimensions").value(512))
+                .andExpect(jsonPath("$[0].field_sources.embedding_dimensions").value("operator"));
+        patchModel(modelId, "{\"embedding_dimensions\":null}");
+        mvc.perform(get("/api/v1/admin/models").header("Authorization", token))
+                .andExpect(jsonPath("$[0].embedding_dimensions").value(1024))
+                .andExpect(jsonPath("$[0].field_sources.embedding_dimensions").value("upstream"));
+        mvc.perform(patch("/api/v1/admin/channels/syncfixture/models").param("model_id", modelId)
+                        .header("Authorization", token).contentType("application/json")
+                        .content("{\"embedding_dimensions\":0}"))
+                .andExpect(status().isBadRequest());
+
+        // 重新同步生成向量维度差异并可确认新上游值，运营覆盖保留
+        patchModel(modelId, "{\"embedding_dimensions\":512}");
+        body.set(nativePayload(embeddingModel("text-embedding-v4", "[\"ME\"]", 2048)));
+        JsonNode diff = json.readTree(mvc.perform(post("/api/v1/admin/channels/syncfixture/models/resync")
+                        .param("model_id", modelId).header("Authorization", token))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString())
+                .path("diffs").get(0);
+        assertThat(diff.path("items")).hasSize(1);
+        assertThat(diff.path("items").get(0).path("field").asText()).isEqualTo("embedding_dimensions");
+        assertThat(diff.path("items").get(0).path("operator_maintained").asBoolean()).isTrue();
+        assertThat(diff.path("items").get(0).path("after").asInt()).isEqualTo(2048);
+        confirm(diff.path("id").asText(), "[\"embedding_dimensions\"]");
+        var after = snapshots.find(modelId).orElseThrow();
+        assertThat(after.path("embedding_dimensions").asInt()).isEqualTo(2048);
+        assertThat(after.path("operator_overrides").path("embedding_dimensions").asInt()).isEqualTo(512);
+        mvc.perform(get("/api/v1/admin/models").header("Authorization", token))
+                .andExpect(jsonPath("$[0].embedding_dimensions").value(512))
+                .andExpect(jsonPath("$[0].field_sources.embedding_dimensions").value("operator"));
+    }
+
+    @Test
     void patchClearsOperatorWindowsAndRevealsUpstreamAgain() throws Exception {
         add();
         patchModel("{\"context_window\":64000,\"max_output_tokens\":4000}");
@@ -481,7 +535,11 @@ class ModelSyncSnapshotIT extends ItBase {
     }
 
     void patchModel(String payload) throws Exception {
-        mvc.perform(patch("/api/v1/admin/channels/syncfixture/models").param("model_id", MODEL)
+        patchModel(MODEL, payload);
+    }
+
+    void patchModel(String modelId, String payload) throws Exception {
+        mvc.perform(patch("/api/v1/admin/channels/syncfixture/models").param("model_id", modelId)
                 .header("Authorization", token).contentType("application/json").content(payload)).andExpect(status().isOk());
     }
 
@@ -508,5 +566,10 @@ class ModelSyncSnapshotIT extends ItBase {
         return "{\"model\":\"" + id + "\",\"capabilities\":" + capabilities
                 + ",\"model_info\":{\"context_window\":" + window + ",\"max_output_tokens\":" + output
                 + "},\"prices\":[{\"price\":1}]}";
+    }
+
+    static String embeddingModel(String id, String capabilities, Integer dimensions) {
+        return "{\"model\":\"" + id + "\",\"capabilities\":" + capabilities
+                + ",\"model_info\":{\"embedding_dimensions\":" + dimensions + "},\"prices\":[{\"price\":1}]}";
     }
 }

@@ -24,7 +24,8 @@ import tools.jackson.databind.node.ObjectNode;
 public class ModelSyncSnapshotService {
     private static final List<String> DIFF_FIELDS = List.of("capabilities", "thinking_levels",
             "context_window", "max_input_tokens",
-            "max_output_tokens", "max_reasoning_tokens", "reasoning_max_input_tokens", "reasoning_max_output_tokens",
+            "max_output_tokens", "embedding_dimensions", "max_reasoning_tokens",
+            "reasoning_max_input_tokens", "reasoning_max_output_tokens",
             "name", "description", "provider", "inference_provider", "request_modality", "response_modality",
             "features", "published_time", "equivalent_snapshot", "offline_info");
     private final ModelSyncRepository repository;
@@ -98,6 +99,20 @@ public class ModelSyncSnapshotService {
             boolean maintained = !override.isMissingNode() && !override.isNull();
             result.set(field, maintained ? override : source.path(field));
             origins.put(field, maintained ? "operator" : source.path(field).isNull() ? "unknown" : "upstream");
+        }
+        JsonNode dimensionOverride = source.path("operator_overrides").path("embedding_dimensions");
+        boolean dimensionMaintained = !dimensionOverride.isMissingNode() && !dimensionOverride.isNull();
+        JsonNode dimension = dimensionMaintained ? dimensionOverride : source.path("embedding_dimensions");
+        boolean validDimension = dimension.isIntegralNumber() && dimension.canConvertToInt()
+                && dimension.asInt() > 0;
+        if (isEmbeddingModel(entry, source)) {
+            result.set("embedding_dimensions", validDimension ? dimension : mapper.nullNode());
+            origins.put("embedding_dimensions", validDimension
+                    ? (dimensionMaintained ? "operator" : "upstream") : "unknown");
+        } else {
+            // 向量维度仅向量模型有值：非向量模型恒 null，不外显快照残留值
+            result.putNull("embedding_dimensions");
+            origins.put("embedding_dimensions", "unknown");
         }
         // 思考档位：运营覆盖（仅支持档位）优先，其次上游/文档预置
         // 生效默认档：覆盖层业务默认档（模型配置唯一入口，且须属支持档位）否则快照预置推导值（含回落规则）
@@ -174,7 +189,7 @@ public class ModelSyncSnapshotService {
         value.put("upstream_model_id", upstreamId);
         if (value.path("synced_at").isNull()) value.put("synced_at", Instant.now().toString());
         ObjectNode overrides = (ObjectNode) value.path("operator_overrides");
-        for (String field : List.of("context_window", "max_output_tokens")) {
+        for (String field : List.of("context_window", "max_output_tokens", "embedding_dimensions")) {
             if (!patch.has(field)) continue;
             if (patch.get(field).isNull()) overrides.remove(field);
             else overrides.set(field, patch.get(field));
@@ -199,6 +214,38 @@ public class ModelSyncSnapshotService {
         // 默认档只由模型配置（覆盖层 default_level）设置：快照不存运营默认档覆盖，清理历史残留键
         overrides.remove("default_level");
         repository.save(value);
+    }
+
+    /** 有效能力标签：目录运营覆盖（非空）优先，否则上游快照映射；两者皆无返回 null。 */
+    public static List<String> effectiveCapabilities(CatalogEntry entry, JsonNode source) {
+        if (entry != null && !entry.capabilities().isEmpty()) {
+            return entry.capabilities();
+        }
+        JsonNode norm = source == null ? null : source.path("capabilities_norm");
+        if (norm == null || !norm.isArray()) {
+            return null;
+        }
+        List<String> result = new java.util.ArrayList<>();
+        for (JsonNode item : norm) {
+            if (item.isTextual()) result.add(item.asText());
+        }
+        return result;
+    }
+
+    /** 向量模型判定：有效能力标签含 embedding。 */
+    public static boolean isEmbeddingModel(CatalogEntry entry, JsonNode source) {
+        List<String> capabilities = effectiveCapabilities(entry, source);
+        return capabilities != null && capabilities.contains("embedding");
+    }
+
+    /** 有效向量维度：运营覆盖优先，否则上游快照列；缺失或非正整数返回 null。 */
+    public static Integer effectiveEmbeddingDimensions(JsonNode source) {
+        if (source == null) return null;
+        JsonNode override = source.path("operator_overrides").path("embedding_dimensions");
+        JsonNode value = !override.isMissingNode() && !override.isNull()
+                ? override : source.path("embedding_dimensions");
+        return value.isIntegralNumber() && value.canConvertToInt() && value.asInt() > 0
+                ? value.asInt() : null;
     }
 
     /** 模型有效支持档位（运营维护的档位覆盖优先，否则上游/文档预置）；未知或无档位返回 null。 */

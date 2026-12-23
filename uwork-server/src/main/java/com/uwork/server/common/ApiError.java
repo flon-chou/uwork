@@ -70,6 +70,7 @@ public final class ApiError {
     // 模型商业化域（软件设计 §5.3/§6.9，2026-11-25 重构登记）
     public static final String PLAN_CONFIG_CHANGED = "PLAN_CONFIG_CHANGED"; // §5.3（套餐配置版本已变化，409）
     public static final String MODEL_NOT_READY = "MODEL_NOT_READY"; // §6.9（模型未上架或缺就绪条件，409）
+    public static final String MODEL_DEFAULTS_VERSION_CONFLICT = "MODEL_DEFAULTS_VERSION_CONFLICT"; // §6.9（默认模型配置并发写入版本冲突，409）
     public static final String EXCHANGE_RATIO_UNSET = "EXCHANGE_RATIO_UNSET"; // §6.9（平台兑换比例未设置：发布平台价或创建/编辑非体验套餐被拒，409）
 
     // 登录配置域（§7.8，2026-11-20 阶段 3 Q-2 裁定登记）

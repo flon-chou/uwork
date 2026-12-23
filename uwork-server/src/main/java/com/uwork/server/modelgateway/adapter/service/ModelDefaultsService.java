@@ -12,7 +12,6 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -63,8 +62,8 @@ public class ModelDefaultsService {
         try {
             repository.insert(nextVersion, memoryModelId, embeddingModelId, operatorId);
         } catch (DuplicateKeyException e) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT, "默认模型配置版本冲突（他人已更新，请刷新后重试）");
+            throw new ApiException(ApiError.MODEL_DEFAULTS_VERSION_CONFLICT, HttpStatus.CONFLICT,
+                    "默认模型配置版本冲突（他人已更新，请刷新后重试）");
         }
         ModelDefaultsDO stored = repository.findLatest()
                 .orElseThrow(() -> new IllegalStateException("默认模型配置版本写入后未回读"));

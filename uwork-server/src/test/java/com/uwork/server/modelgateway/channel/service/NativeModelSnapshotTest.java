@@ -41,6 +41,35 @@ class NativeModelSnapshotTest {
     }
 
     @Test
+    void patchAcceptsPositiveEmbeddingDimensionsAndExplicitNullButRejectsInvalidValues() {
+        assertThatCode(() -> json.readValue("{\"embedding_dimensions\":1024}",
+                ChannelModelPatchRequest.class)).doesNotThrowAnyException();
+        assertThatCode(() -> json.readValue("{\"embedding_dimensions\":null}",
+                ChannelModelPatchRequest.class)).doesNotThrowAnyException();
+        for (String value : List.of("0", "-1", "1.5", "\"12\"", "2147483648")) {
+            assertThatThrownBy(() -> json.readValue("{\"embedding_dimensions\":" + value + "}",
+                    ChannelModelPatchRequest.class)).isInstanceOf(RuntimeException.class);
+        }
+    }
+
+    @Test
+    void dashscopeEmbeddingDimensionsParseWhileCompatibleAndNonPositiveStayUnknown() {
+        var parsed = NativeModelCatalogService.parse(json, "dashscope", json.readTree("""
+                {"model":"text-embedding-v4","capabilities":["ME"],"model_info":{"embedding_dimensions":1024}}
+                """));
+        assertThat(parsed.path("embedding_dimensions").asInt()).isEqualTo(1024);
+        assertThat(parsed.path("capabilities_norm").toString()).isEqualTo("[\"embedding\"]");
+        var absent = NativeModelCatalogService.parse(json, "dashscope", json.readTree("{\"model\":\"x\"}"));
+        assertThat(absent.path("embedding_dimensions").isNull()).isTrue();
+        var zero = NativeModelCatalogService.parse(json, "dashscope", json.readTree(
+                "{\"model\":\"x\",\"model_info\":{\"embedding_dimensions\":0}}"));
+        assertThat(zero.path("embedding_dimensions").isNull()).isTrue();
+        var compatible = NativeModelCatalogService.compatible(json, json.readTree(
+                "{\"id\":\"x\",\"embedding_dimensions\":1024}"));
+        assertThat(compatible.path("embedding_dimensions").isNull()).isTrue();
+    }
+
+    @Test
     void dashscopeUsesNativeGetAndPaginatesWithAllEighteenValues() throws Exception {
         AtomicInteger pages = new AtomicInteger();
         SafeUpstreamHttp http = mock(SafeUpstreamHttp.class);

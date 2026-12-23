@@ -1,6 +1,7 @@
 package com.uwork.server.it;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -56,6 +57,7 @@ class EmbeddingsGatewayIT extends ItBase {
     private String gatewayToken;
     private String accountId;
     private String operatorToken;
+    private String channelId;
 
     @BeforeEach
     void setup() throws Exception {
@@ -87,12 +89,12 @@ class EmbeddingsGatewayIT extends ItBase {
                 "SELECT id FROM business_account WHERE primary_email = 'emb-user@example.com'", String.class);
         operatorToken = GatewayProvision.bootstrapOperator(mvc, jdbc);
         GatewayProvision.seedChannel(mvc, jdbc, operatorToken, upstream.baseUrl());
-        String channelId = jdbc.queryForObject("SELECT id FROM business_model_channel", String.class);
+        channelId = jdbc.queryForObject("SELECT id FROM business_model_channel", String.class);
         mvc.perform(patch("/api/v1/admin/channels/" + channelId + "/models")
                         .param("model_id", MODEL)
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"capabilities\":[\"embedding\"]}"))
+                        .content("{\"capabilities\":[\"embedding\"],\"embedding_dimensions\":1024}"))
                 .andExpect(status().isOk());
         // 向量模型可配价（仅输入维度 priced，其余三维显式 declared_free）并走就绪判定
         mvc.perform(put("/api/v1/admin/exchange-ratio")
@@ -194,12 +196,13 @@ class EmbeddingsGatewayIT extends ItBase {
                         + " AND ref_id = 'req-emb-1' AND delta = -300",
                 Integer.class)).isEqualTo(1);
 
-        // 目录下发 capabilities（§6.5.6）：运营覆盖 embedding 随 GET /api/v1/models 下发
+        // 目录下发 capabilities 与 embedding_dimensions（§6.5.6）：运营覆盖随 GET /api/v1/models 下发
         mvc.perform(get("/api/v1/models").header("Authorization", ItAccounts.bearer(accessToken)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].model_id").value(MODEL))
                 .andExpect(jsonPath("$[0].is_available").value(true))
-                .andExpect(jsonPath("$[0].capabilities[0]").value("embedding"));
+                .andExpect(jsonPath("$[0].capabilities[0]").value("embedding"))
+                .andExpect(jsonPath("$[0].embedding_dimensions").value(1024));
 
         // 同 request_id 重放 409 BILLING_CALL_REPLAYED，不重发上游
         int beforeReplay = upstream.requestCount();
@@ -320,6 +323,75 @@ class EmbeddingsGatewayIT extends ItBase {
         assertThat(jdbc.queryForObject(
                 "SELECT accrued_credits FROM business_settle_batch WHERE reply_id = 'reply-emb-5'",
                 BigDecimal.class)).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void 向量维度未补齐为告警态_不可预检不可路由不可设为默认() throws Exception {
+        String modelPath = "/api/v1/admin/channels/" + channelId + "/models";
+        // 显式 null 清除运营覆盖，回退上游快照（未提供）→ 告警态
+        mvc.perform(patch(modelPath).param("model_id", MODEL)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"embedding_dimensions\":null}"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/v1/admin/models").header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].state").value("embedding_dimension_incomplete"))
+                .andExpect(jsonPath("$[0].embedding_dimensions").value(nullValue()))
+                .andExpect(jsonPath("$[0].field_sources.embedding_dimensions").value("unknown"));
+        mvc.perform(get("/api/v1/models").header("Authorization", ItAccounts.bearer(accessToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].embedding_dimensions").value(nullValue()))
+                .andExpect(jsonPath("$[0].is_available").value(false));
+
+        mvc.perform(post("/api/v1/billing/rounds")
+                        .header("Authorization", ItAccounts.bearer(accessToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reply_id\":\"reply-emb-dim\",\"session_id\":\"sess-emb-dim\","
+                                + "\"space_id\":\"spc000000031\",\"model_id\":\"" + MODEL + "\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MODEL_NOT_READY"))
+                .andExpect(jsonPath("$.model_state").value("embedding_dimension_incomplete"));
+        int before = upstream.requestCount();
+        mvc.perform(post(URL)
+                        .header("Authorization", "Bearer " + gatewayToken)
+                        .header("X-UWork-Reply-Id", "reply-emb-dim")
+                        .header("X-UWork-Request-Id", "req-emb-dim")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"model\":\"" + MODEL + "\",\"input\":\"x\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("GATEWAY_MODEL_NOT_FOUND"))
+                .andExpect(jsonPath("$.model_state").value("embedding_dimension_incomplete"));
+        mvc.perform(put("/api/v1/admin/model-defaults")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"embedding_model_id\":\"" + MODEL + "\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MODEL_NOT_READY"))
+                .andExpect(jsonPath("$.model_state").value("embedding_dimension_incomplete"));
+        assertThat(upstream.requestCount()).isEqualTo(before);
+
+        // 上游快照值兜底，运营覆盖优先
+        jdbc.update("UPDATE business_model_sync_snapshot SET embedding_dimensions = 768 WHERE model_id = ?", MODEL);
+        mvc.perform(get("/api/v1/admin/models").header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].state").value("ready"))
+                .andExpect(jsonPath("$[0].embedding_dimensions").value(768))
+                .andExpect(jsonPath("$[0].field_sources.embedding_dimensions").value("upstream"));
+        mvc.perform(patch(modelPath).param("model_id", MODEL)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"embedding_dimensions\":1024}"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/v1/models").header("Authorization", ItAccounts.bearer(accessToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].embedding_dimensions").value(1024))
+                .andExpect(jsonPath("$[0].is_available").value(true));
+        mvc.perform(patch(modelPath).param("model_id", MODEL)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"embedding_dimensions\":0}"))
+                .andExpect(status().isBadRequest());
     }
 
     private void publishProviderPrice(

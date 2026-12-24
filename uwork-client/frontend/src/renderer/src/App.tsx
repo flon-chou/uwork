@@ -10,6 +10,7 @@ import { Settings } from "./pages/Settings";
 // 阶段 5 T-a07 → 聊天窗口重设计 Task 12：聊天工作台唯一路由元素（/chat/*）
 import ChatWorkspace from "./pages/chat/ChatWorkspace";
 import KnowledgeListPage from "./pages/knowledge/KnowledgeListPage";
+import KnowledgeDetailPage from "./pages/knowledge/KnowledgeDetailPage";
 import Capabilities from "./pages/Capabilities";
 import Experts from "./pages/Experts";
 import { NotFound } from "./pages/NotFound";
@@ -128,6 +129,7 @@ export function App() {
       case "/organization": return guarded(<Organization />);
       case "/chat/*": return guarded(<ChatWorkspace />);
       case "/knowledge": return guarded(<KnowledgeListPage />);
+      case "/knowledge/:kbId": return guarded(<KnowledgeDetailPage />);
       case "/capabilities": return guarded(<Capabilities />);
       case "/experts": return guarded(<Experts />);
       default: return <NotFound />;

@@ -47,14 +47,14 @@ async function kernelKbJson(
   return { status: response.status, body: parsed };
 }
 
-/** 渲染层文件载荷（utf-8 文本）→ 内核 b64 载体。 */
+/** 渲染层已按 b64 载体读取文件内容（二进制安全）；主进程原样转发，不二次编码。 */
 function toB64Files(files: { filename: string; content: string }[]): {
   filename: string;
   content_b64: string;
 }[] {
   return files.map((file) => ({
     filename: file.filename,
-    content_b64: Buffer.from(file.content, "utf8").toString("base64"),
+    content_b64: file.content,
   }));
 }
 

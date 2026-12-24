@@ -1,0 +1,401 @@
+// 知识库详情页与阅读区判据（US-CLI-205）：左列表右阅读区、六类文档分派、
+// 预览/原文切换、复制/下载/删除、处理中与失败文案、添加文档告知确认门与上限。
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AuthCallResult, KbCard, KbDocRun, KbDisclosure, KbListResult } from "../../api";
+import { KB_MAX_BATCH_FILES, KB_MAX_FILE_BYTES, docErrorPresentation, docKindOf, docTypeLabel, isCopyableKind } from "../../copy/knowledge";
+import { KB_DOCS_POLL_INTERVAL_MS, kbDocsPollInterval } from "../../queries/kb";
+import KnowledgeDetailPage from "../knowledge/KnowledgeDetailPage";
+
+const KB_ID = "kb0000000001";
+const card: KbCard = {
+  kb_id: KB_ID,
+  name: "政务档案库",
+  description: "整理政务资料",
+  doc_count: 4,
+  created_at: "2026-12-20T00:00:00Z",
+  updated_at: "2026-12-24T00:00:00Z",
+  state: "idle",
+};
+
+const doc = (overrides: Partial<KbDocRun> = {}): KbDocRun => ({
+  doc_id: "doc1",
+  filename: "档案A.md",
+  size: 2048,
+  content_type: "text/markdown",
+  state: "ready",
+  error_code: null,
+  error_detail: null,
+  created_at: "2026-12-24T10:00:00Z",
+  updated_at: "2026-12-24T10:00:00Z",
+  ...overrides,
+});
+
+function ok(body: object = {}): AuthCallResult {
+  return { status: 200, body: body as Record<string, unknown> };
+}
+
+const disclosure: KbDisclosure = {
+  outbound: "文档中的文字片段，以及你在对话中提出的问题",
+  target_service: "平台的文档处理服务",
+  cost: "按用量计费，从积分中扣除",
+  file_count: 1,
+  requires_confirmation: true,
+};
+
+function stubBridge(options: {
+  docs?: KbDocRun[];
+  files?: { status?: number; body?: object }[];
+  disclosure?: Partial<KbDisclosure>;
+  docText?: (docId: string) => AuthCallResult;
+  preview?: (docId: string) => Promise<{ url: string; expires_at: string }>;
+  download?: () => Promise<Record<string, unknown>>;
+  retry?: () => Promise<AuthCallResult>;
+  removeDoc?: () => Promise<AuthCallResult>;
+  remove?: () => Promise<AuthCallResult>;
+} = {}) {
+  const calls = {
+    list: vi.fn(async (): Promise<AuthCallResult> => ok({ kbs: [card] })),
+    docs: vi.fn(async (): Promise<AuthCallResult> => ok({ docs: options.docs ?? [doc()] })),
+    supportedTypes: vi.fn(async (): Promise<AuthCallResult> =>
+      ok({ media_types: ["text/markdown", "text/plain", "application/pdf"], extensions: [".md", ".txt", ".pdf"] }),
+    ),
+    previewDoc: vi.fn(options.preview ?? (async (payload: { doc_id: string }) => ({
+      url: `uwork-kb-doc://doc/${KB_ID}/${payload.doc_id}?session=test`,
+      expires_at: "2030-01-01T00:00:00Z",
+    }))),
+    docText: vi.fn(async (payload: { doc_id: string }) =>
+      options.docText?.(payload.doc_id) ?? ok({ text: `# 档案内容 ${payload.doc_id}`, text_size: 20 }),
+    ),
+    download: vi.fn(options.download ?? (async () => ({ saved: true, path: "/tmp/a.md", canceled: false }))),
+    retryDoc: vi.fn(options.retry ?? (async () => ok({ doc_id: "doc-retry", state: "processing" }))),
+    removeDoc: vi.fn(options.removeDoc ?? (async () => ok({ doc_id: "doc1" }))),
+    remove: vi.fn(options.remove ?? (async () => ok({ kb_id: KB_ID, removed_docs: 0 }))),
+    update: vi.fn(async () => ok({ kb_id: KB_ID, name: "政务档案库", description: "整理政务资料", created_at: "2026-12-20T00:00:00Z" })),
+    disclosure: vi.fn(async () => ok({ ...disclosure, ...options.disclosure })),
+    importDocs: vi.fn(async () => ok({ runs: [{ doc_id: "new1" }] })),
+  };
+  vi.stubGlobal("uwork", { kb: calls });
+  return { calls };
+}
+
+function renderDetail(kbId = KB_ID) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[`/knowledge/${kbId}`]}>
+        <Routes>
+          <Route path="/knowledge" element={<div>知识库列表占位</div>} />
+          <Route path="/knowledge/:kbId" element={<KnowledgeDetailPage />} />
+          <Route path="/settings/billing" element={<div>计费页占位</div>} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("详情页布局与状态提示", () => {
+  it("左文档列表右阅读区；未选文档提示选择", async () => {
+    stubBridge({
+      docs: [
+        doc({ doc_id: "d1", filename: "档案A.md", state: "ready" }),
+        doc({ doc_id: "d2", filename: "报告B.pdf", state: "processing", content_type: "application/pdf" }),
+        doc({ doc_id: "d3", filename: "坏文件.pdf", state: "failed", error_code: "unreadable", content_type: "application/pdf" }),
+      ],
+    });
+    renderDetail();
+    expect(await screen.findByText("政务档案库")).toBeInTheDocument();
+    expect(screen.getByText("选择一个文档查看内容")).toBeInTheDocument();
+    expect(screen.getByText("档案A.md")).toBeInTheDocument();
+    expect(screen.getAllByText(/2 KB · 2026-12-24/).length).toBeGreaterThan(0);
+    expect(screen.getByLabelText("处理中")).toBeInTheDocument();
+    expect(screen.getByLabelText("处理失败")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("搜索文档")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "添加文档" })).toBeInTheDocument();
+  });
+
+  it("文档名搜索本地过滤", async () => {
+    stubBridge({ docs: [doc({ doc_id: "d1", filename: "档案A.md" }), doc({ doc_id: "d2", filename: "报告B.pdf", content_type: "application/pdf" })] });
+    renderDetail();
+    await screen.findByText("档案A.md");
+    fireEvent.change(screen.getByPlaceholderText("搜索文档"), { target: { value: "报告" } });
+    expect(screen.getByText("报告B.pdf")).toBeInTheDocument();
+    expect(screen.queryByText("档案A.md")).toBeNull();
+  });
+});
+
+describe("文档阅读区六类分派", () => {
+  it("Markdown 默认渲染预览，可切原文并复制下载", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const { calls } = stubBridge({
+      docs: [doc({ doc_id: "d1", filename: "brief.md" })],
+      docText: () => ok({ text: "# 原文标题", text_size: 15 }),
+    });
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "查看文档 brief.md" }));
+    await waitFor(() => expect(document.querySelector("iframe.uw-kb-reader-frame")).not.toBeNull());
+    const frame = document.querySelector("iframe.uw-kb-reader-frame") as HTMLIFrameElement;
+    expect(frame.getAttribute("src")).toContain("uwork-kb-doc://doc/");
+    expect(frame.getAttribute("sandbox")).toBe("");
+    expect(screen.getByText("Markdown")).toBeInTheDocument();
+    expect(screen.getByText(/添加于 2026-12-24/)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "复 制" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "下 载" })).toBeInTheDocument();
+
+    const rawButton = screen.getByRole("button", { name: /原\s*文/ });
+    fireEvent.click(rawButton);
+    expect(await screen.findByText("# 原文标题")).toBeInTheDocument();
+    expect(rawButton).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(screen.getByRole("button", { name: "复 制" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("# 原文标题"));
+    expect(await screen.findByText("已复制")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "下 载" }));
+    await waitFor(() => expect(calls.download).toHaveBeenCalledWith({ kb_id: KB_ID, doc_id: "d1" }));
+    expect(await screen.findByText("已保存")).toBeInTheDocument();
+  });
+
+  it("文本显示原文等宽内容并支持复制", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    stubBridge({
+      docs: [doc({ doc_id: "d2", filename: "说明.txt", content_type: "text/plain" })],
+      docText: () => ok({ text: "纯文本内容", text_size: 15 }),
+    });
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "查看文档 说明.txt" }));
+    expect(await screen.findByText("纯文本内容")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "原文" })).toBeNull();
+    expect(screen.getByRole("button", { name: "复 制" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "复 制" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("纯文本内容"));
+  });
+
+  it("PDF 默认内置阅读器，可切文本视图并复制文本视图", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const { calls } = stubBridge({
+      docs: [doc({ doc_id: "d3", filename: "报告.pdf", content_type: "application/pdf" })],
+      docText: () => ok({ text: "PDF 文本视图", text_size: 15 }),
+    });
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "查看文档 报告.pdf" }));
+    await waitFor(() => expect(document.querySelector("iframe.uw-kb-reader-frame")).not.toBeNull());
+    expect(screen.getByText("PDF")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "文本视图" }));
+    expect(await screen.findByText("PDF 文本视图")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "复 制" }));
+    await waitFor(() => expect(calls.docText).toHaveBeenCalledWith({ kb_id: KB_ID, doc_id: "d3" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("PDF 文本视图"));
+  });
+
+  it("图片直接显示预览且不提供复制", async () => {
+    stubBridge({
+      docs: [doc({ doc_id: "d4", filename: "照片.png", content_type: "image/png" })],
+    });
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "查看文档 照片.png" }));
+    const image = await screen.findByAltText("照片.png");
+    expect(image.getAttribute("src")).toContain("uwork-kb-doc://doc/");
+    expect(screen.queryByRole("button", { name: "复 制" })).toBeNull();
+    expect(screen.getByRole("button", { name: "下 载" })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["方案.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Word"],
+    ["表格.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Excel"],
+    ["汇报.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "PPT"],
+  ])("办公文档 %s 显示文本视图与排版提示", async (filename, contentType, label) => {
+    stubBridge({
+      docs: [doc({ doc_id: "d5", filename, content_type: contentType })],
+      docText: () => ok({ text: "办公文本内容", text_size: 18 }),
+    });
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: `查看文档 ${filename}` }));
+    expect(await screen.findByText("办公文本内容")).toBeInTheDocument();
+    expect(screen.getByText("仅显示文字内容，下载可查看完整排版")).toBeInTheDocument();
+    expect(screen.getByText(label)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "复 制" })).toBeInTheDocument();
+  });
+
+  it("其他格式提示暂不支持在线查看，仅提供下载", async () => {
+    stubBridge({
+      docs: [doc({ doc_id: "d6", filename: "压缩包.zip", content_type: "application/zip" })],
+    });
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "查看文档 压缩包.zip" }));
+    expect(await screen.findByText("此格式暂不支持在线查看")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "复 制" })).toBeNull();
+    expect(screen.getByRole("button", { name: "下 载" })).toBeInTheDocument();
+  });
+});
+
+describe("处理中、失败与文档操作", () => {
+  it("处理中显示提示与下载原件，并可下载", async () => {
+    const { calls } = stubBridge({
+      docs: [doc({ doc_id: "d7", filename: "处理中.pdf", content_type: "application/pdf", state: "processing" })],
+    });
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "查看文档 处理中.pdf" }));
+    expect(await screen.findByText("正在处理这份文档，完成后即可查看内容")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "下载原件" }));
+    await waitFor(() => expect(calls.download).toHaveBeenCalledWith({ kb_id: KB_ID, doc_id: "d7" }));
+  });
+
+  it("失败显示用户语言原因、下一步与折叠技术详情", async () => {
+    const { calls } = stubBridge({
+      docs: [doc({
+        doc_id: "d8",
+        filename: "超时.pdf",
+        content_type: "application/pdf",
+        state: "failed",
+        error_code: "timeout",
+        error_detail: "TimeoutError: worker timed out",
+      })],
+      retry: async () => ok({ doc_id: "doc-new", state: "processing" }),
+    });
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "查看文档 超时.pdf" }));
+    expect(await screen.findByText("这份文档没能处理成功")).toBeInTheDocument();
+    expect(screen.getByText("处理超时，请重试")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /重\s*试/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByText("技术详情"));
+    expect(await screen.findByText("TimeoutError: worker timed out")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /重\s*试/ }));
+    await waitFor(() => expect(calls.retryDoc).toHaveBeenCalledWith({ kb_id: KB_ID, doc_id: "d8" }));
+  });
+
+  it("单文档删除走二次确认并调用删除", async () => {
+    const { calls } = stubBridge({ docs: [doc({ doc_id: "d9", filename: "待删.md" })] });
+    renderDetail();
+    await screen.findByText("待删.md");
+    fireEvent.click(screen.getByRole("button", { name: "文档操作 待删.md" }));
+    fireEvent.click(await screen.findByText("删除"));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("删除「待删.md」？")).toBeInTheDocument();
+    expect(within(dialog).getByText("删除后文档和内容一并删除，无法恢复")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认删除" }));
+    await waitFor(() => expect(calls.removeDoc).toHaveBeenCalledWith({ kb_id: KB_ID, doc_id: "d9" }));
+    expect(await screen.findByText("文档已删除")).toBeInTheDocument();
+  });
+});
+
+describe("添加文档与告知确认门", () => {
+  it("选择文件后先出告知确认，确认才导入；措辞为用户语言", async () => {
+    const { calls } = stubBridge();
+    renderDetail();
+    await screen.findByText("政务档案库");
+    const input = screen.getByLabelText("选择文档");
+    fireEvent.change(input, {
+      target: { files: [new File(["hello"], "note.md", { type: "text/markdown" })] },
+    });
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("添加前请确认")).toBeInTheDocument();
+    expect(within(dialog).getByText("将发送到平台")).toBeInTheDocument();
+    expect(within(dialog).getByText("文档中的文字片段，以及你在对话中提出的问题")).toBeInTheDocument();
+    expect(within(dialog).getByText("平台的文档处理服务")).toBeInTheDocument();
+    expect(within(dialog).getByText("按用量计费，从积分中扣除")).toBeInTheDocument();
+    expect(within(dialog).getByText("文件本身保存在本机，只有文字片段会发送")).toBeInTheDocument();
+    expect(calls.importDocs).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "已知悉，添加文档" }));
+    await waitFor(() =>
+      expect(calls.importDocs).toHaveBeenCalledWith(
+        KB_ID,
+        [{ filename: "note.md", content: btoa("hello") }],
+        true,
+      ),
+    );
+    expect(await screen.findByText("已添加 1 份文档，正在处理")).toBeInTheDocument();
+  });
+
+  it("本地路径不触发告知弹窗直接导入", async () => {
+    const { calls } = stubBridge({ disclosure: { requires_confirmation: false } });
+    renderDetail();
+    await screen.findByText("政务档案库");
+    fireEvent.change(screen.getByLabelText("选择文档"), {
+      target: { files: [new File(["local"], "local.txt", { type: "text/plain" })] },
+    });
+    await waitFor(() =>
+      expect(calls.importDocs).toHaveBeenCalledWith(
+        KB_ID,
+        [{ filename: "local.txt", content: btoa("local") }],
+        true,
+      ),
+    );
+    expect(screen.queryByText("添加前请确认")).toBeNull();
+  });
+
+  it("超出单文件上限提示文件过大且不进入告知", async () => {
+    const { calls } = stubBridge();
+    renderDetail();
+    await screen.findByText("政务档案库");
+    const big = new File(["x"], "big.pdf", { type: "application/pdf" });
+    Object.defineProperty(big, "size", { value: KB_MAX_FILE_BYTES + 1 });
+    fireEvent.change(screen.getByLabelText("选择文档"), { target: { files: [big] } });
+    expect(await screen.findByText("文件过大，请拆分后再添加")).toBeInTheDocument();
+    expect(calls.disclosure).not.toHaveBeenCalled();
+  });
+
+  it("超出单次数量上限提示分批添加", async () => {
+    const { calls } = stubBridge();
+    renderDetail();
+    await screen.findByText("政务档案库");
+    const files = Array.from({ length: KB_MAX_BATCH_FILES + 1 }, (_, index) =>
+      new File(["x"], `file-${index}.md`, { type: "text/markdown" }),
+    );
+    fireEvent.change(screen.getByLabelText("选择文档"), { target: { files } });
+    expect(await screen.findByText(`一次最多添加 ${KB_MAX_BATCH_FILES} 份文档，请分批添加`)).toBeInTheDocument();
+    expect(calls.disclosure).not.toHaveBeenCalled();
+  });
+
+  it("拖入文件同样走添加流程", async () => {
+    const { calls } = stubBridge({ disclosure: { requires_confirmation: false } });
+    renderDetail();
+    await screen.findByText("政务档案库");
+    const dropzone = screen.getByTestId("kb-dropzone");
+    fireEvent.dragOver(dropzone);
+    fireEvent.drop(dropzone, {
+      dataTransfer: { files: [new File(["drop"], "drop.md", { type: "text/markdown" })] },
+    });
+    await waitFor(() =>
+      expect(calls.importDocs).toHaveBeenCalledWith(
+        KB_ID,
+        [{ filename: "drop.md", content: btoa("drop") }],
+        true,
+      ),
+    );
+  });
+});
+
+describe("类型分派与轮询规则", () => {
+  it("六类文档识别与文案表覆盖", () => {
+    expect(docKindOf({ filename: "a.md", content_type: "text/markdown" })).toBe("markdown");
+    expect(docKindOf({ filename: "a.txt", content_type: "text/plain" })).toBe("text");
+    expect(docKindOf({ filename: "a.pdf", content_type: "application/pdf" })).toBe("pdf");
+    expect(docKindOf({ filename: "a.png", content_type: "image/png" })).toBe("image");
+    expect(docKindOf({ filename: "a.docx", content_type: null })).toBe("word");
+    expect(docKindOf({ filename: "a.xlsx", content_type: null })).toBe("excel");
+    expect(docKindOf({ filename: "a.pptx", content_type: null })).toBe("ppt");
+    expect(docKindOf({ filename: "a.zip", content_type: "application/zip" })).toBe("other");
+    expect(docTypeLabel("markdown")).toBe("Markdown");
+    expect(isCopyableKind("image")).toBe(false);
+    expect(docErrorPresentation("quota")).toEqual({ reason: "积分不足，处理已停止", actions: ["credits"] });
+    expect(docErrorPresentation("unknown").actions).toEqual(["retry", "download"]);
+  });
+
+  it("存在处理中文档时按 2 秒轮询，全部终态后停止", () => {
+    expect(kbDocsPollInterval({ docs: [doc({ state: "processing" })] })).toBe(KB_DOCS_POLL_INTERVAL_MS);
+    expect(kbDocsPollInterval({ docs: [doc({ state: "ready" }), doc({ state: "failed" })] })).toBe(false);
+    expect(kbDocsPollInterval(undefined)).toBe(false);
+  });
+});

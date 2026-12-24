@@ -176,3 +176,69 @@ export function kbCreateErrorMessage(result: AuthCallResult): string {
   }
   return kbErrorMessage(result);
 }
+
+
+export type DocKind = "markdown" | "text" | "pdf" | "image" | "word" | "excel" | "ppt" | "other";
+
+export function docKindOf(doc: { filename: string; content_type: string | null }): DocKind {
+  const mime = (doc.content_type ?? "").split(";")[0].trim().toLowerCase();
+  const ext = doc.filename.toLowerCase().split(".").pop() ?? "";
+  if (mime === "text/markdown" || ext === "md" || ext === "markdown") return "markdown";
+  if (mime === "application/pdf" || ext === "pdf") return "pdf";
+  if (mime.startsWith("image/") || ["png", "jpg", "jpeg", "gif", "webp", "bmp"].includes(ext)) {
+    return "image";
+  }
+  if (["doc", "docx"].includes(ext) || mime.includes("wordprocessingml") || mime === "application/msword") {
+    return "word";
+  }
+  if (["xls", "xlsx", "csv"].includes(ext) || mime.includes("spreadsheetml") || mime === "application/vnd.ms-excel") {
+    return "excel";
+  }
+  if (["ppt", "pptx"].includes(ext) || mime.includes("presentationml") || mime === "application/vnd.ms-powerpoint") {
+    return "ppt";
+  }
+  if (mime.startsWith("text/")) return "text";
+  return "other";
+}
+
+export function docTypeLabel(kind: DocKind): string {
+  const labels: Record<DocKind, string> = {
+    markdown: "Markdown",
+    text: "文本",
+    pdf: "PDF",
+    image: "图片",
+    word: "Word",
+    excel: "Excel",
+    ppt: "PPT",
+    other: "文件",
+  };
+  return labels[kind];
+}
+
+export function isCopyableKind(kind: DocKind): boolean {
+  return kind === "markdown" || kind === "text" || kind === "pdf" || kind === "word" || kind === "excel" || kind === "ppt";
+}
+
+export function isOfficeKind(kind: DocKind): boolean {
+  return kind === "word" || kind === "excel" || kind === "ppt";
+}
+
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytes;
+  let index = 0;
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024;
+    index += 1;
+  }
+  const text = index === 0 || Number.isInteger(value) ? String(value) : value.toFixed(1);
+  return `${text} ${units[index]}`;
+}
+
+/** 添加文档上限（实测校准后写入 client-ui §5）：单文件 20 MB、单次 20 份。 */
+export const KB_MAX_FILE_BYTES = 20 * 1024 * 1024;
+export const KB_MAX_BATCH_FILES = 20;
+export const KB_FILE_TOO_LARGE = "文件过大，请拆分后再添加";
+export const KB_TOO_MANY_FILES = `一次最多添加 ${KB_MAX_BATCH_FILES} 份文档，请分批添加`;
+export const KB_UNSUPPORTED_FILES = "包含暂不支持的文件格式";

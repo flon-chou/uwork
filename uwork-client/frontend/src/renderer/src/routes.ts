@@ -13,6 +13,7 @@ export const routeItems: RouteItem[] = [
   { path: "/experts", label: "专家", icon: "team", placement: "bottom" },
   { path: "/capabilities", label: "能力市场", icon: "appstore", placement: "bottom" },
   { path: "/knowledge", label: "知识库", icon: "book", placement: "bottom" },
+  { path: "/knowledge/:kbId", label: "知识库详情" },
   // 计费与套餐为设置中心子页（2026-12-01 裁定）：入口＝账户区用量浮窗与账户菜单快捷项
   { path: "/organization", label: "我的组织" },
   { path: "/settings", label: "设置" },

@@ -1,7 +1,24 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { AuthCallResult, KbCreateReadiness, KbDocsResult, KbListResult, KbUpdateInput } from "../api";
+import type {
+  AuthCallResult,
+  KbCreateReadiness,
+  KbDocsResult,
+  KbListResult,
+  KbSupportedTypes,
+  KbUpdateInput,
+} from "../api";
 import { useAuthStore } from "../authStore";
 import { accountKey } from "./keys";
+
+export const KB_DOCS_POLL_INTERVAL_MS = 2000;
+
+function hasProcessingDoc(data: KbDocsResult | undefined): boolean {
+  return data?.docs.some((doc) => doc.state === "processing") ?? false;
+}
+
+export function kbDocsPollInterval(data: KbDocsResult | undefined): number | false {
+  return hasProcessingDoc(data) ? KB_DOCS_POLL_INTERVAL_MS : false;
+}
 
 export function useKnowledgeBases() {
   const accountId = useAuthStore((session) => session?.accountId ?? null);
@@ -28,6 +45,7 @@ export function useKbDocs(kbId: string | null) {
       return result.body as unknown as KbDocsResult;
     },
     enabled: kbId !== null,
+    refetchInterval: (query) => kbDocsPollInterval(query.state.data),
   });
 }
 
@@ -44,16 +62,33 @@ export function useKbCreateReadiness(enabled: boolean) {
   });
 }
 
-function useInvalidateKbList() {
+export function useKbSupportedTypes() {
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
+  return useQuery({
+    queryKey: accountKey(accountId, "kb-supported-types"),
+    queryFn: async (): Promise<KbSupportedTypes> => {
+      const bridge = window.uwork.kb;
+      if (bridge?.supportedTypes === undefined) throw new Error("读取失败");
+      const result = await bridge.supportedTypes();
+      if (result.status !== 200) throw new Error("读取失败");
+      return result.body as unknown as KbSupportedTypes;
+    },
+  });
+}
+
+function useInvalidateKb(kbId: string | null) {
   const queryClient = useQueryClient();
   const accountId = useAuthStore((session) => session?.accountId ?? null);
   return async () => {
     await queryClient.invalidateQueries({ queryKey: accountKey(accountId, "knowledge-bases") });
+    if (kbId !== null) {
+      await queryClient.invalidateQueries({ queryKey: accountKey(accountId, "kb-docs", kbId) });
+    }
   };
 }
 
 export function useCreateKb() {
-  const invalidate = useInvalidateKbList();
+  const invalidate = useInvalidateKb(null);
   return useMutation({
     mutationFn: async (input: { name: string; description?: string }): Promise<AuthCallResult> => {
       const bridge = window.uwork.kb;
@@ -69,7 +104,7 @@ export function useCreateKb() {
 }
 
 export function useUpdateKb() {
-  const invalidate = useInvalidateKbList();
+  const invalidate = useInvalidateKb(null);
   return useMutation({
     mutationFn: async (input: KbUpdateInput): Promise<AuthCallResult> => {
       const bridge = window.uwork.kb;
@@ -85,7 +120,7 @@ export function useUpdateKb() {
 }
 
 export function useRemoveKb() {
-  const invalidate = useInvalidateKbList();
+  const invalidate = useInvalidateKb(null);
   return useMutation({
     mutationFn: async (kbId: string): Promise<AuthCallResult> => {
       const bridge = window.uwork.kb;
@@ -97,5 +132,86 @@ export function useRemoveKb() {
     onSuccess: async (result) => {
       if (result.status === 200) await invalidate();
     },
+  });
+}
+
+export function useImportDocs(kbId: string) {
+  const invalidate = useInvalidateKb(kbId);
+  return useMutation({
+    mutationFn: async (input: {
+      files: { filename: string; content: string }[];
+      confirmed: boolean;
+    }): Promise<AuthCallResult> => {
+      const bridge = window.uwork.kb;
+      if (bridge === undefined) {
+        return { status: 503, body: { detail: "知识库通道不可用" } };
+      }
+      return bridge.importDocs(kbId, input.files, input.confirmed);
+    },
+    onSuccess: async (result) => {
+      if (result.status === 200) await invalidate();
+    },
+  });
+}
+
+export function useRemoveDoc(kbId: string) {
+  const invalidate = useInvalidateKb(kbId);
+  return useMutation({
+    mutationFn: async (docId: string): Promise<AuthCallResult> => {
+      const bridge = window.uwork.kb;
+      if (bridge === undefined) {
+        return { status: 503, body: { detail: "知识库通道不可用" } };
+      }
+      return bridge.removeDoc({ kb_id: kbId, doc_id: docId });
+    },
+    onSuccess: async (result) => {
+      if (result.status === 200) await invalidate();
+    },
+  });
+}
+
+export function useRetryDoc(kbId: string) {
+  const invalidate = useInvalidateKb(kbId);
+  return useMutation({
+    mutationFn: async (docId: string): Promise<AuthCallResult> => {
+      const bridge = window.uwork.kb;
+      if (bridge === undefined) {
+        return { status: 503, body: { detail: "知识库通道不可用" } };
+      }
+      return bridge.retryDoc({ kb_id: kbId, doc_id: docId });
+    },
+    onSuccess: async (result) => {
+      if (result.status === 200) await invalidate();
+    },
+  });
+}
+
+export function useKbDocText(kbId: string, docId: string | null, enabled: boolean) {
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
+  return useQuery({
+    queryKey: accountKey(accountId, "kb-doc-text", kbId, docId),
+    queryFn: async (): Promise<{ text: string; text_size: number }> => {
+      const bridge = window.uwork.kb;
+      if (bridge === undefined || docId === null) throw new Error("读取失败");
+      const result = await bridge.docText({ kb_id: kbId, doc_id: docId });
+      if (result.status !== 200) throw new Error("读取失败");
+      const text = typeof result.body.text === "string" ? result.body.text : "";
+      const textSize = typeof result.body.text_size === "number" ? result.body.text_size : 0;
+      return { text, text_size: textSize };
+    },
+    enabled: enabled && docId !== null,
+  });
+}
+
+export function useKbDocPreview(kbId: string, docId: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: ["kb-doc-preview", kbId, docId],
+    queryFn: async (): Promise<{ url: string; expires_at: string }> => {
+      const bridge = window.uwork.kb;
+      if (bridge?.previewDoc === undefined || docId === null) throw new Error("预览失败");
+      return await bridge.previewDoc({ kb_id: kbId, doc_id: docId });
+    },
+    enabled: enabled && docId !== null,
+    staleTime: 60_000,
   });
 }

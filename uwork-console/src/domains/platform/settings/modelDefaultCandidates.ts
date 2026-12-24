@@ -28,14 +28,11 @@ export interface ModelReadiness {
 }
 
 export function isEmbeddingModel(model: AdminModel): boolean {
-  return (model.capabilities?.includes('embedding') ?? false) || model.model_kind === 'embedding';
+  return model.capabilities?.includes('embedding') ?? false;
 }
 
 export function isRerankModel(model: AdminModel): boolean {
-  if (isEmbeddingModel(model)) {
-    return false;
-  }
-  return (model.capabilities?.includes('rerank') ?? false) || model.model_kind === 'rerank';
+  return model.model_kind === 'rerank' || (model.capabilities?.includes('rerank') ?? false);
 }
 
 export function isChatModel(model: AdminModel): boolean {

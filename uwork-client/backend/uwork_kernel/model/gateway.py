@@ -246,7 +246,12 @@ class GatewayRerankModel(ChatModelBase):
             **kwargs,
         )
         self._token = credential.api_key.get_secret_value()
-        self._transport: Any = transport
+        self._client = httpx.AsyncClient(
+            trust_env=False,
+            transport=transport,
+            timeout=30,
+            event_hooks=trace_event_hooks(),
+        )
 
     def _gateway_headers(self) -> dict[str, str]:
         return {
@@ -263,21 +268,15 @@ class GatewayRerankModel(ChatModelBase):
         del structured_model, kwargs
         query, candidates = extract_rerank_inputs(messages)
         base_url = str(getattr(self.credential, "base_url", "") or "").rstrip("/")
-        async with httpx.AsyncClient(
-            trust_env=False,
-            transport=self._transport,
-            timeout=30,
-            event_hooks=trace_event_hooks(),
-        ) as client:
-            response = await client.post(
-                f"{base_url}/reranks",
-                json={
-                    "model": self.model,
-                    "query": query,
-                    "documents": [text for _, text in candidates],
-                },
-                headers=self._gateway_headers(),
-            )
+        response = await self._client.post(
+            f"{base_url}/reranks",
+            json={
+                "model": self.model,
+                "query": query,
+                "documents": [text for _, text in candidates],
+            },
+            headers=self._gateway_headers(),
+        )
         if response.status_code != 200:
             raise RuntimeError(f"重排网关调用失败：HTTP {response.status_code}")
         try:

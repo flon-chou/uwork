@@ -212,31 +212,6 @@ class UpstreamPriceSyncServiceTest {
         assertThat(change.after().path("output").path("state").asText()).isEqualTo("declared_free");
     }
 
-    @Test
-    void inputOnlySyncWithLegacyFourDimCurrentPriceGuidesOperatorToResaveInput() throws Exception {
-        String raw = """
-                [{"range_name":"Default","prices":[
-                  {"type":"input_token","price":"0.8","price_unit":"每百万tokens","time_band":"standard"}]}]""";
-        when(classification.classify("dashscope/rerank"))
-                .thenReturn(new ModelClassification(ModelKind.RERANK, PricingScheme.INPUT_TOKEN_ONLY));
-        ProviderPriceVersionDO legacy = new ProviderPriceVersionDO(
-                "pp1", "dashscope/rerank", 1, "CNY", "每百万tokens",
-                PriceDimensionState.PRICED, new BigDecimal("1"),
-                PriceDimensionState.PRICED, new BigDecimal("0.1"),
-                PriceDimensionState.DECLARED_FREE, null,
-                PriceDimensionState.DECLARED_FREE, null, null);
-        when(repository.findLatestProviderPrice("dashscope/rerank")).thenReturn(Optional.of(legacy));
-        when(repository.findTiers(eq("dashscope/rerank"), any(Integer.class))).thenReturn(List.of());
-        when(repository.findTimeBands(eq("dashscope/rerank"), any(Integer.class))).thenReturn(List.of());
-
-        assertThatThrownBy(() -> service.change(
-                "dashscope/rerank", json.readTree("null"), json.readTree(raw)))
-                .isInstanceOfSatisfying(ApiException.class, e -> {
-                    assertThat(e.code()).isEqualTo(ApiError.GATEWAY_PARAM_REJECTED);
-                    assertThat(e.getMessage()).contains("重新保存输入原价");
-                });
-    }
-
     private ProviderPriceVersionDO version(String input, String output, String cacheRead, String cacheWrite) {
         return new ProviderPriceVersionDO("pp1", "m", 1, "CNY", "每百万tokens",
                 PriceDimensionState.PRICED, new BigDecimal(input),

@@ -92,10 +92,11 @@ export function registerKbIpc(): void {
     },
   );
 
-  // 建库可用性只回布尔（不向渲染层透出模型标识、来源、维度与配置版本）
+  // 建库可用性只回布尔（不向渲染层透出模型标识、来源、维度与配置版本）；
+  // 读取失败抛错交渲染层按读取失败处理，不把传输失败当成「平台未配置」。
   ipcMain.handle("kb:createReadiness", async () => {
     const result = await kernelKbJson("/v1/model-defaults");
-    if (result.status !== 200) return { ready: false };
+    if (result.status !== 200) throw new Error("读取失败");
     const embedding = result.body.embedding_model;
     const ready =
       typeof embedding === "object" &&

@@ -502,40 +502,6 @@ export function registerKbDocIpc(): void {
     return kernelJson(docPath(ref.kbId, ref.docId), { method: "DELETE" });
   });
 
-  ipcMain.handle("kb:docContent", async (_e, payload: unknown) => {
-    const ref = docRefOf(payload);
-    if (ref === null) return { status: 422, body: { detail: "参数不完整" } };
-    const response = await kernelFetch(`${docPath(ref.kbId, ref.docId)}/content`);
-    const contentType = baseMime(response.headers.get("content-type"));
-    if (response.status !== 200 || response.body === null) {
-      const body = await readJsonBody(response);
-      logKbDoc("WARN", "kb.doc.content", {
-        kbId: ref.kbId,
-        docId: ref.docId,
-        contentType,
-        errorClass: "KernelResponse",
-        reason: reasonOfStatus(response.status),
-        result: "failed",
-      });
-      return { status: response.status, body };
-    }
-    let bytes = 0;
-    const reader = response.body.getReader();
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      bytes += chunk.value.byteLength;
-    }
-    logKbDoc("INFO", "kb.doc.content", {
-      kbId: ref.kbId,
-      docId: ref.docId,
-      contentType,
-      bytes,
-      result: "consumed",
-    });
-    return { status: 200, body: { ok: true } };
-  });
-
   ipcMain.handle("kb:docText", async (_e, payload: unknown) => {
     const ref = docRefOf(payload);
     if (ref === null) return { status: 422, body: { detail: "参数不完整" } };

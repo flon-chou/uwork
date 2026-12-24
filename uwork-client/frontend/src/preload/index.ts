@@ -508,8 +508,6 @@ const api = {
     remove: (kbId: string, confirm: boolean) => ipcRenderer.invoke("kb:remove", kbId, confirm),
     removeDoc: (payload: { kb_id: string; doc_id: string }) =>
       ipcRenderer.invoke("kb:removeDoc", payload),
-    docContent: (payload: { kb_id: string; doc_id: string }) =>
-      ipcRenderer.invoke("kb:docContent", payload),
     docText: (payload: { kb_id: string; doc_id: string }) =>
       ipcRenderer.invoke("kb:docText", payload),
     retryDoc: (payload: { kb_id: string; doc_id: string }) =>

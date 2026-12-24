@@ -27,7 +27,12 @@ from uwork_kernel.knowledge.documents import (
     KB_DOC_RETRY_UNSUPPORTED,
     KB_DOC_TEXT_UNAVAILABLE,
 )
-from uwork_kernel.knowledge.importer import LOCAL_PARSERS, ImportFile
+from uwork_kernel.knowledge.importer import (
+    LOCAL_PARSERS,
+    ImportFile,
+    OfficialKbApi,
+    OfficialKbError,
+)
 from uwork_kernel.knowledge.service import KbError
 from uwork_kernel.platform.runtime_auth import RuntimeAuthState
 
@@ -289,3 +294,30 @@ async def test_retry_rejects_missing_source_file(
             await stack.service.documents.retry_document(kb.kb_id, old_id)
         assert exc.value.code == KB_DOC_RETRY_UNSUPPORTED
         assert await stack.service.list_docs(kb.kb_id)
+
+
+async def test_retry_keeps_original_when_reupload_fails(
+    tmp_path: Path, cloud: FakeCloud, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """重传失败时旧文档、向量与源文件必须保留（不得先删后传）。"""
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        kb = await stack.service.create_kb("重试保留")
+        broken = write_import_file(tmp_path, "broken.pdf", b"\x00\x01 not a pdf")
+        runs = await stack.service.import_docs(
+            kb.kb_id, [broken], confirmed_disclosure=True
+        )
+        old_id = runs[0]["doc_id"]
+        await wait_docs(stack.service, kb.kb_id, [old_id])
+
+        async def _fail_upload(*args: object, **kwargs: object) -> dict[str, object]:
+            raise OfficialKbError(503, "官方知识库调用失败")
+
+        monkeypatch.setattr(OfficialKbApi, "upload_document", _fail_upload)
+
+        with pytest.raises(KbError):
+            await stack.service.documents.retry_document(kb.kb_id, old_id)
+
+        listed = await stack.service.list_docs(kb.kb_id)
+        assert [row["doc_id"] for row in listed] == [old_id]
+        raw = stack.account_dir / "knowledge_bases" / kb.kb_id / "raw" / old_id
+        assert raw.is_file()

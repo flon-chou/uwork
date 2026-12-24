@@ -26,7 +26,7 @@ const MESSAGES: Record<string, string> = {
   MODEL_NOT_READY: "该模型当前不可用，请选择其他模型。",
   MODEL_SWITCH_CONFLICT: "当前轮次不能切换模型，请结束后重试。",
   MEMORY_MODEL_REQUIRED: "账号级记忆模型未配置或不可用。",
-  VECTOR_MODEL_REQUIRED: "暂时无法创建知识库，请联系管理员完成平台配置后重试",
+  VECTOR_MODEL_REQUIRED: "暂时无法完成该操作，请联系管理员完成平台配置后重试。",
   CUSTOM_MODEL_PURPOSE_INVALID: "模型用途或向量维度不符合要求。",
   KB_NOT_FOUND: "知识库不存在或已删除",
   KB_CONFIRM_REQUIRED: "请确认后再继续操作",

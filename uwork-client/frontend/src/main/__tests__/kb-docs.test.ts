@@ -262,6 +262,11 @@ describe("知识库文档主进程 IPC", () => {
     expect(JSON.stringify(readiness)).not.toContain("secret-embedding-model");
   });
 
+  it("createReadiness 读取失败时抛错，不把传输失败当成未就绪", async () => {
+    mocks.request.mockResolvedValue(jsonResponse(503, { detail: "内核未启动或不可达" }));
+    await expect(invoke("kb:createReadiness")).rejects.toThrow();
+  });
+
   it("文档 JSON 通道代理内核端点", async () => {
     mocks.request.mockImplementation(async (url, init) => {
       if (url === "/v1/kb/kb-1/docs/doc-1" && init?.method === "DELETE") {
@@ -297,28 +302,6 @@ describe("知识库文档主进程 IPC", () => {
       status: 200,
       body: { media_types: ["text/markdown"], extensions: [".md"] },
     });
-  });
-
-  it("kb:docContent 在主进程消费原件流，不回渲染层正文", async () => {
-    const body = "SECRET-DOC-CONTENT";
-    mocks.request.mockResolvedValue(
-      new Response(body, {
-        status: 200,
-        headers: { "content-type": "text/plain; charset=utf-8" },
-      }),
-    );
-    const result = await invoke("kb:docContent", { kb_id: "kb-1", doc_id: "doc-1" });
-    expect(result).toEqual({ status: 200, body: { ok: true } });
-    expect(JSON.stringify(result)).not.toContain(body);
-    const contentLog = mocks.logs.find((item) => item.event === "kb.doc.content");
-    expect(contentLog?.fields).toMatchObject({
-      kb_id: "kb-1",
-      doc_id: "doc-1",
-      content_type: "text/plain",
-      bytes: body.length,
-      result: "consumed",
-    });
-    expect(JSON.stringify(mocks.logs)).not.toContain(body);
   });
 
   it("kb:download 经保存对话框流式写盘，落盘字节与原件一致且日志零正文零路径", async () => {

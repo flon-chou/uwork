@@ -42,6 +42,7 @@ function stubBridge(options: {
   list?: KbListResult | (() => Promise<AuthCallResult>);
   docs?: KbDocRun[];
   readiness?: boolean;
+  readinessError?: boolean;
   create?: () => Promise<AuthCallResult>;
   update?: () => Promise<AuthCallResult>;
   remove?: () => Promise<AuthCallResult>;
@@ -55,7 +56,10 @@ function stubBridge(options: {
     update: vi.fn(options.update ?? (async () => ok({}))),
     remove: vi.fn(options.remove ?? (async () => ok({ kb_id: card().kb_id, removed_docs: 0 }))),
     docs: vi.fn(async () => ok({ docs: options.docs ?? [] })),
-    createReadiness: vi.fn(async () => ({ ready: options.readiness ?? true })),
+    createReadiness: vi.fn(async () => {
+      if (options.readinessError === true) throw new Error("读取失败");
+      return { ready: options.readiness ?? true };
+    }),
   };
   const kb = {
     list: calls.list,
@@ -251,6 +255,22 @@ describe("知识库列表页（US-CLI-205）", () => {
     ).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "创 建" })).toBeDisabled();
     expect(calls.create).not.toHaveBeenCalled();
+  });
+
+  it("建库可用性读取失败时不禁用创建、也不提示联系管理员", async () => {
+    const { calls } = stubBridge({ readinessError: true });
+    renderKnowledge();
+    await screen.findByText("政务档案库");
+    fireEvent.click(screen.getByRole("button", { name: "新建知识库" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).queryByText("暂时无法创建知识库，请联系管理员完成平台配置后重试"),
+    ).toBeNull();
+    expect(await within(dialog).findByText("读取失败，请稍后重试")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(within(dialog).getByRole("button", { name: "创 建" })).toBeEnabled(),
+    );
+    expect(calls.createReadiness).toHaveBeenCalled();
   });
 
   it("空库名校验提示请输入知识库名称", async () => {

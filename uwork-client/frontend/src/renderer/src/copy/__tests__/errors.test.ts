@@ -17,4 +17,11 @@ describe("错误文案映射", () => {
   it("未知错误码回落通用文案", () => {
     expect(errorMessage(result("FUTURE_CODE"))).toBe("操作未完成，请稍后重试");
   });
+
+  it("向量模型未就绪文案与知识库无关，且不含技术名词", () => {
+    const message = errorMessage(result("VECTOR_MODEL_REQUIRED"));
+    expect(message).not.toContain("知识库");
+    expect(message).not.toMatch(/模型|向量|嵌入|索引|分块|集合|块数/);
+    expect(message).toContain("联系管理员");
+  });
 });

@@ -49,11 +49,11 @@ export function KbMetaDialog({
     }
   }, [open, mode, kbId, initialName, initialDescription, form]);
 
-  const createBlocked = mode === "create" && readiness.data?.ready !== true;
-  const showUnavailable =
-    mode === "create" &&
-    (readiness.isError ||
-      (readiness.data !== undefined && readiness.data.ready !== true));
+  // 只有明确「未就绪」才禁用并提示管理员配置；读取失败不阻断创建（提交时按内核错误码提示）。
+  const showUnavailable = mode === "create" && readiness.data?.ready === false;
+  const showReadFail = mode === "create" && readiness.isError;
+  const createBlocked =
+    mode === "create" && !readiness.isError && readiness.data?.ready !== true;
 
   const submit = async () => {
     let values: KbMetaForm;
@@ -146,6 +146,11 @@ export function KbMetaDialog({
       {showUnavailable && (
         <Typography.Text type="secondary" className="uw-kb-dialog-hint">
           {KB_COPY.createUnavailable}
+        </Typography.Text>
+      )}
+      {showReadFail && (
+        <Typography.Text type="secondary" className="uw-kb-dialog-hint">
+          {KB_COPY.readFail}
         </Typography.Text>
       )}
     </Modal>

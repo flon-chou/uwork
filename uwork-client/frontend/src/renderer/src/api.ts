@@ -675,7 +675,6 @@ interface UworkBridge {
     importDocs: (kbId: string, files: {filename: string; content: string}[], confirmed: boolean) => Promise<AuthCallResult>;
     remove: (kbId: string, confirm: boolean) => Promise<AuthCallResult>;
     removeDoc: (payload: KbDocRef) => Promise<AuthCallResult>;
-    docContent: (payload: KbDocRef) => Promise<AuthCallResult>;
     docText: (payload: KbDocRef) => Promise<AuthCallResult>;
     retryDoc: (payload: KbDocRef) => Promise<AuthCallResult>;
     supportedTypes: () => Promise<AuthCallResult>;

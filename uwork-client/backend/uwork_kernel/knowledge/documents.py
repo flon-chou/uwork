@@ -180,16 +180,19 @@ class KbDocuments:
         except Exception as exc:  # noqa: BLE001 - 源文件不可用统一显式拒绝
             raise KbError(KB_DOC_RETRY_UNSUPPORTED, "源文件不可用，无法重试") from exc
         await self._open_official_access(kb_id)
-        try:
-            await self._kb_api.delete_document(kb_id, doc_id)  # type: ignore[attr-defined]
-        except OfficialKbError as exc:
-            raise _doc_api_error(exc) from exc
+        # 先重传再删旧：官方删除连源文件一并删，先删后传会在重传失败时永久丢文档。
         try:
             body = await self._kb_api.upload_document(  # type: ignore[attr-defined]
                 kb_id, data.filename, content, data.content_type
             )
         except OfficialKbError as exc:
             raise _doc_api_error(exc) from exc
+        try:
+            await self._kb_api.delete_document(kb_id, doc_id)  # type: ignore[attr-defined]
+        except OfficialKbError:
+            # 新文档已建成、重试目标达成；旧失败文档留在列表里由用户自行删除，
+            # 不因清理失败回滚已成功的重传。
+            pass
         return {
             "doc_id": str(body.get("document_id", "")),
             "state": doc_state_of(body.get("status", "pending")),

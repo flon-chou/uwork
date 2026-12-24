@@ -1,6 +1,8 @@
-import {Col, Grid, Menu, Row, Segmented, theme} from 'antd';
+import {Grid, Menu, Segmented, theme} from 'antd';
+import {useEffect, useRef, useState} from 'react';
 import {Outlet, useLocation, useNavigate} from 'react-router';
 import PageHeader from '@/components/PageHeader';
+import {SettingsFooterContext} from '@/domains/platform/settings/SaveBar';
 import {useThemeMode} from '@/theme/ThemeProvider';
 
 const SECTIONS = [
@@ -19,25 +21,74 @@ export default function SystemSettingsPage() {
   const currentPath = location.pathname.replace(/\/+$/, '') || '/';
   // 深色分节导航用 dark token 选中对（O7）：明度由 ThemeProvider 统一解析
   const {resolved} = useThemeMode();
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  // 页脚挂载点先建节点再挂入布局，保存条一次渲染即入页脚（不经历页内吸底闪动）
+  const [footerEl] = useState<HTMLDivElement>(() => document.createElement('div'));
+
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+  }, [currentPath]);
+
+  const attachFooter = (node: HTMLDivElement | null) => {
+    if (node && footerEl.parentElement !== node) {
+      node.appendChild(footerEl);
+    }
+  };
+
+  const scrollStyle = {
+    flex: 1,
+    minHeight: 0,
+    minWidth: 0,
+    overflowY: 'auto' as const,
+    overscrollBehavior: 'contain' as const,
+    scrollbarGutter: 'stable' as const,
+    paddingBottom: token.paddingLG,
+  };
 
   return (
-    <div>
-      <PageHeader title="系统设置" description="登录注册与平台服务的配置" />
-      <Row gutter={[token.marginLG, token.marginLG]} wrap={compact}>
-        <Col
-          xs={compact ? 24 : undefined}
-          flex={compact ? undefined : '0 0 200px'}
-          style={compact ? undefined : {maxWidth: 200}}>
-          {compact ? (
-            <Segmented
-              aria-label="系统设置移动导航"
-              value={currentPath}
-              onChange={path => navigate(path)}
-              options={SECTIONS.map(section => ({label: section.label, value: section.path}))}
-              style={{width: '100%'}}
-            />
-          ) : (
-            <nav aria-label="系统设置分节" style={{position: 'sticky', top: 0, width: '100%'}}>
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        minHeight: 0,
+        // 抵消 AdminLayout Content 的 24 内边距：分节内容区自管滚动，页脚贴住视口底边
+        height: `calc(100% + ${2 * token.paddingLG}px)`,
+        margin: -token.paddingLG,
+        overflow: 'hidden',
+        background: token.colorBgLayout,
+      }}>
+      <div style={{flex: 'none', padding: `${token.paddingLG}px ${token.paddingLG}px 0`}}>
+        <PageHeader title="系统设置" description="登录注册与平台服务的配置" />
+      </div>
+      <SettingsFooterContext.Provider value={footerEl}>
+        {compact ? (
+          <>
+            <div style={{flex: 'none', paddingInline: token.paddingLG}}>
+              <Segmented
+                aria-label="系统设置移动导航"
+                value={currentPath}
+                onChange={path => navigate(path)}
+                options={SECTIONS.map(section => ({label: section.label, value: section.path}))}
+                style={{width: '100%'}}
+              />
+            </div>
+            <div ref={scrollRef} style={{...scrollStyle, paddingInline: token.paddingLG}}>
+              <Outlet />
+            </div>
+            <div ref={attachFooter} style={{flex: 'none'}} />
+          </>
+        ) : (
+          <div style={{
+            flex: 1,
+            minHeight: 0,
+            minWidth: 0,
+            display: 'flex',
+            gap: token.marginLG,
+            paddingInline: token.paddingLG,
+          }}>
+            <nav aria-label="系统设置分节" style={{width: 200, flex: '0 0 200px'}}>
               <Menu
                 mode="inline"
                 theme={resolved === 'dark' ? 'dark' : 'light'}
@@ -46,12 +97,15 @@ export default function SystemSettingsPage() {
                 items={SECTIONS.map(section => ({key: section.path, label: section.label}))}
               />
             </nav>
-          )}
-        </Col>
-        <Col xs={compact ? 24 : undefined} flex="auto" style={{minWidth: 0}}>
-          <Outlet />
-        </Col>
-      </Row>
+            <div style={{flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column'}}>
+              <div ref={scrollRef} style={scrollStyle}>
+                <Outlet />
+              </div>
+              <div ref={attachFooter} style={{flex: 'none'}} />
+            </div>
+          </div>
+        )}
+      </SettingsFooterContext.Provider>
     </div>
   );
 }

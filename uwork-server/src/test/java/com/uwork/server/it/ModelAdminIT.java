@@ -95,6 +95,7 @@ class ModelAdminIT extends ItBase {
     @Test
     void listDerivesPendingMissingPriceAndReadyStatesWithPriceDetails() throws Exception {
         createChannelWithModel("deepseek", "deepseek-chat");
+        PriceSeed.seedChatDescriptor(jdbc, "deepseek-chat");
 
         JsonNode pending = findModel(listModels(), "deepseek-chat");
         assertThat(pending.path("state").asText()).isEqualTo("pending_config");
@@ -362,6 +363,7 @@ class ModelAdminIT extends ItBase {
     @Test
     void futureOnlyEffectivePriceIsMissingPriceNotMissingCoefficient() throws Exception {
         createChannelWithModel("deepseek", "future-model");
+        PriceSeed.seedChatDescriptor(jdbc, "future-model");
         mvc.perform(putDefaults("future-model")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -399,6 +401,7 @@ class ModelAdminIT extends ItBase {
     @Test
     void listDerivesReadyWithoutMetadataMissingChannelAndDisabledInOrder() throws Exception {
         createChannelWithModel("company-private", "custom-model");
+        PriceSeed.seedChatDescriptor(jdbc, "custom-model");
         mvc.perform(putDefaults("custom-model")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)

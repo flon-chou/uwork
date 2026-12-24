@@ -1,5 +1,5 @@
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
-import {fireEvent, render, screen, waitFor} from '@/test/render';
+import {fireEvent, render, screen, waitFor, within} from '@/test/render';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import type {AdminModel} from '@/api/model';
@@ -185,6 +185,22 @@ async function selectOption(label: string, optionTitle: string) {
   await userEvent.click(await screen.findByTitle(optionTitle));
 }
 
+async function hoverHint(name: string | RegExp): Promise<HTMLElement> {
+  const trigger = screen.getByRole('img', {name});
+  await userEvent.hover(trigger);
+  return trigger;
+}
+
+async function expectHint(name: string | RegExp, lines: Array<string | RegExp>): Promise<void> {
+  const trigger = await hoverHint(name);
+  const tooltip = await screen.findByRole('tooltip');
+  for (const line of lines) {
+    expect(within(tooltip).getByText(line)).toBeInTheDocument();
+  }
+  await userEvent.unhover(trigger);
+  await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());
+}
+
 beforeEach(() => {
   vi.unstubAllGlobals();
 });
@@ -217,16 +233,20 @@ describe('ModelDefaultsPage', () => {
     installApi();
     renderPage();
 
-    expect(await screen.findByText('默认模型未配置')).toBeInTheDocument();
-    expect(
-      screen.getByText(/未配置记忆模型：账号的记忆写回与记忆整理将被拒绝/),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/未配置向量模型：记忆索引与知识库建库、检索将被拒绝/),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('img', {name: '记忆模型状态：未配置'})).toBeInTheDocument();
+    expect(screen.getByRole('img', {name: '向量模型状态：未配置'})).toBeInTheDocument();
+    expect(screen.getByRole('img', {name: '默认重排模型状态：未配置'})).toBeInTheDocument();
+    expect(screen.queryByText('默认模型未配置')).toBeNull();
+    await expectHint('记忆模型状态：未配置', ['未配置：账号的记忆写回与记忆整理将被拒绝']);
+    await expectHint('向量模型状态：未配置', ['未配置：记忆索引与知识库建库、检索将被拒绝']);
+    await expectHint('记忆模型提示', [
+      '供记忆写回与记忆整理调用；仅对话模型可选。',
+      '未配置记忆模型：账号的记忆写回与记忆整理将被拒绝。',
+    ]);
+    await expectHint('向量模型提示', [
+      '未配置向量模型：记忆索引与知识库建库、检索将被拒绝。',
+    ]);
     expect(screen.getAllByText('未配置').length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText('未配置：账号的记忆写回与记忆整理将被拒绝')).toBeInTheDocument();
-    expect(screen.getByText('未配置：记忆索引与知识库建库、检索将被拒绝')).toBeInTheDocument();
     expect(screen.getByText('未设置')).toBeInTheDocument();
     expect(screen.getByText('尚未保存过默认配置')).toBeInTheDocument();
     expect(screen.getByText('未配置记忆模型')).toBeInTheDocument();
@@ -241,11 +261,16 @@ describe('ModelDefaultsPage', () => {
     installApi({defaults: CONFIGURED_DEFAULTS});
     renderPage();
 
-    expect(await screen.findAllByText('来源：平台模型 · 就绪状态：可用')).toHaveLength(3);
+    expect(await screen.findByRole('img', {name: '记忆模型状态：可用'})).toBeInTheDocument();
+    expect(screen.getByRole('img', {name: '向量模型状态：可用'})).toBeInTheDocument();
+    expect(screen.getByRole('img', {name: '默认重排模型状态：可用'})).toBeInTheDocument();
+    await expectHint('记忆模型状态：可用', ['来源：平台模型 · 就绪状态：可用']);
+    await expectHint('向量模型状态：可用', ['来源：平台模型 · 就绪状态：可用']);
+    await expectHint('默认重排模型状态：可用', ['来源：平台模型 · 就绪状态：可用']);
     expect(await screen.findByText('v2')).toBeInTheDocument();
-    expect(screen.getByText('DeepSeek V4')).toBeInTheDocument();
-    expect(screen.getByText('Text Embedding V4')).toBeInTheDocument();
-    expect(screen.getByText('Rerank V1')).toBeInTheDocument();
+    expect(screen.getAllByText('DeepSeek V4').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Text Embedding V4').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Rerank V1').length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText('默认模型未配置')).toBeNull();
     expect(screen.queryByText('默认模型不可用')).toBeNull();
 
@@ -254,8 +279,8 @@ describe('ModelDefaultsPage', () => {
     await userEvent.click(memorySelect);
     await waitFor(() =>
       expect(visibleOptionTexts()).toEqual([
-        'DeepSeek V4（deepseek/deepseek-v4）',
-        'Qwen4 Max（qwen/qwen4-max）',
+        'DeepSeek V4 deepseek/deepseek-v4',
+        'Qwen4 Max qwen/qwen4-max',
       ]),
     );
     await userEvent.keyboard('{Escape}');
@@ -264,20 +289,18 @@ describe('ModelDefaultsPage', () => {
     await userEvent.click(embeddingSelect);
     await waitFor(() =>
       expect(visibleOptionTexts()).toEqual([
-        'Text Embedding V4（bailian/text-embedding-v4，向量维度 1024）',
-        'Qwen Embed（bailian/qwen-embed，向量维度 1024，缺价格）',
+        'Text Embedding V4 bailian/text-embedding-v4 · 向量维度 1024',
+        'Qwen Embed 缺价格 bailian/qwen-embed · 向量维度 1024',
       ]),
     );
     await userEvent.keyboard('{Escape}');
 
     const rerankSelect = screen.getByRole('combobox', {name: '默认重排模型'});
     await userEvent.click(rerankSelect);
-    await waitFor(() => expect(visibleOptionTexts()).toEqual(['Rerank V1（bailian/rerank-v1）']));
-    expect(
-      screen.getByText(
-        '以下向量模型未补齐向量维度规格，不进入候选：Qwen Embed Incomplete（bailian/qwen-embed-incomplete）；请先在模型配置补齐维度允许值与默认值。',
-      ),
-    ).toBeInTheDocument();
+    await waitFor(() => expect(visibleOptionTexts()).toEqual(['Rerank V1 bailian/rerank-v1']));
+    await expectHint('向量模型提示', [
+      '以下向量模型未补齐向量维度规格，不进入候选：Qwen Embed Incomplete（bailian/qwen-embed-incomplete）；请先在模型配置补齐维度允许值与默认值。',
+    ]);
   });
 
   it('候选就绪按 default_state 判定，不要求上架（未上架对话/向量模型也可选）', async () => {
@@ -309,13 +332,13 @@ describe('ModelDefaultsPage', () => {
     const memorySelect = await screen.findByRole('combobox', {name: '记忆模型'});
     await waitFor(() => expect(memorySelect).toBeEnabled());
     await userEvent.click(memorySelect);
-    await waitFor(() => expect(visibleOptionTexts()).toEqual(['未上架对话（deepseek/off-shelf）']));
+    await waitFor(() => expect(visibleOptionTexts()).toEqual(['未上架对话 deepseek/off-shelf']));
     await userEvent.keyboard('{Escape}');
 
     const embeddingSelect = screen.getByRole('combobox', {name: '向量模型'});
     await userEvent.click(embeddingSelect);
     await waitFor(() =>
-      expect(visibleOptionTexts()).toEqual(['未上架向量（dashscope/emb，向量维度 1024）']),
+      expect(visibleOptionTexts()).toEqual(['未上架向量 dashscope/emb · 向量维度 1024']),
     );
   });
 
@@ -364,7 +387,7 @@ describe('ModelDefaultsPage', () => {
       await screen.findByText('默认模型已保存（版本 v3），新配置立即生效'),
     ).toBeInTheDocument();
     expect(await screen.findByText('v3')).toBeInTheDocument();
-    expect(screen.getByText('Qwen4 Max')).toBeInTheDocument();
+    expect(screen.getAllByText('Qwen4 Max').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('所有更改已保存')).toBeInTheDocument();
     const putCall = (fetchMock.mock.calls as Array<[string, RequestInit]>).find(
       ([, init]) => init?.method === 'PUT',
@@ -390,10 +413,10 @@ describe('ModelDefaultsPage', () => {
       embedding_model_id: null,
       rerank_model_id: 'bailian/rerank-v1',
     });
-    expect(await screen.findByText('默认模型未配置')).toBeInTheDocument();
-    expect(
-      screen.getByText(/未配置向量模型：记忆索引与知识库建库、检索将被拒绝/),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('img', {name: '向量模型状态：未配置'})).toBeInTheDocument();
+    await expectHint('向量模型提示', [
+      '未配置向量模型：记忆索引与知识库建库、检索将被拒绝。',
+    ]);
   });
 
   it('保存失败展示真实原因与错误码语义，不静默成功', async () => {
@@ -415,9 +438,10 @@ describe('ModelDefaultsPage', () => {
     await userEvent.click(screen.getByRole('button', {name: '保存'}));
 
     expect(await screen.findByText('默认模型保存失败')).toBeInTheDocument();
+    expect(screen.getByText('模型未就绪')).toBeInTheDocument();
     expect(
       screen.getByText(
-        '模型未就绪；所选模型不在目录、未就绪或模型用途/计价形态与默认项不匹配（MODEL_NOT_READY），trace_id: trace-notready',
+        '所选模型不在目录、未就绪或模型用途/计价形态与默认项不匹配（MODEL_NOT_READY） · trace_id: trace-notready',
       ),
     ).toBeInTheDocument();
     expect(putCalls).toHaveLength(1);
@@ -443,10 +467,9 @@ describe('ModelDefaultsPage', () => {
     await selectOption('记忆模型', 'Qwen4 Max（qwen/qwen4-max）');
     await userEvent.click(screen.getByRole('button', {name: '保存'}));
 
+    expect(await screen.findByText('请求字段不被受理')).toBeInTheDocument();
     expect(
-      await screen.findByText(
-        '请求字段不被受理；提交字段被服务端拒绝（GATEWAY_PARAM_REJECTED），trace_id: trace-rejected',
-      ),
+      screen.getByText('提交字段被服务端拒绝（GATEWAY_PARAM_REJECTED） · trace_id: trace-rejected'),
     ).toBeInTheDocument();
   });
 
@@ -467,20 +490,45 @@ describe('ModelDefaultsPage', () => {
     installApi({models: []});
     renderPage();
 
-    expect(
-      await screen.findByText(/暂无对话模型候选：请先在模型渠道维护 purpose=chat 的模型描述/),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/暂无向量模型候选：请先在模型渠道维护 purpose=embedding 的模型/),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/暂无重排模型候选：请先在模型渠道维护 purpose=rerank 的模型/),
-    ).toBeInTheDocument();
+    await expectHint('记忆模型提示', [
+      '暂无对话模型候选：请先在模型渠道维护 purpose=chat 的模型描述。',
+    ]);
+    await expectHint('向量模型提示', [
+      '暂无向量模型候选：请先在模型渠道维护 purpose=embedding 的模型。',
+    ]);
+    await expectHint('默认重排模型提示', [
+      '暂无重排模型候选：请先在模型渠道维护 purpose=rerank 的模型。',
+    ]);
     const memorySelect = screen.getByRole('combobox', {name: '记忆模型'});
     await waitFor(() => expect(memorySelect).toBeEnabled());
     await userEvent.click(memorySelect);
-    expect((await screen.findAllByText('暂无可选模型')).length).toBeGreaterThan(0);
+    expect(
+      (await screen.findAllByText('暂无对话模型候选：请先在模型渠道维护 purpose=chat 的模型描述。')).length,
+    ).toBeGreaterThan(0);
     expect(screen.getByRole('button', {name: '保存'})).toBeDisabled();
+  });
+
+  it('同时存在未配置与不可用项时各自在对应位置给出状态提示', async () => {
+    installApi({
+      defaults: {
+        version: 1,
+        memory_model_id: 'gone/removed-model',
+        embedding_model_id: null,
+        rerank_model_id: null,
+        updated_at: '2026-12-23T01:00:00Z',
+      },
+    });
+    renderPage();
+
+    expect(await screen.findByRole('img', {name: '记忆模型状态：不在模型目录'})).toBeInTheDocument();
+    expect(screen.getByRole('img', {name: '向量模型状态：未配置'})).toBeInTheDocument();
+    await expectHint('记忆模型状态：不在模型目录', ['不在模型目录']);
+    await expectHint('记忆模型提示', [
+      '记忆模型「gone/removed-model」不在模型目录中，请重新选择。',
+    ]);
+    await expectHint('向量模型提示', [
+      '未配置向量模型：记忆索引与知识库建库、检索将被拒绝。',
+    ]);
   });
 
   it('默认项不在目录或未就绪时显式提示原因', async () => {
@@ -495,22 +543,57 @@ describe('ModelDefaultsPage', () => {
     });
     renderPage();
 
-    expect(await screen.findByText('默认模型不可用')).toBeInTheDocument();
-    expect(
-      screen.getByText(/记忆模型「gone\/removed-model」不在模型目录中，请重新选择/),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/向量模型「Qwen Embed」当前不可用（缺价格），请重新选择或补齐模型配置/),
-    ).toBeInTheDocument();
-    expect(screen.getByText('不在模型目录')).toBeInTheDocument();
-    expect(screen.getByText('来源：平台模型 · 就绪状态：缺价格')).toBeInTheDocument();
+    expect(await screen.findByRole('img', {name: '记忆模型状态：不在模型目录'})).toBeInTheDocument();
+    expect(screen.getByRole('img', {name: '向量模型状态：缺价格'})).toBeInTheDocument();
+    await expectHint('记忆模型状态：不在模型目录', ['不在模型目录', '请重新选择模型或补齐模型配置。']);
+    await expectHint('记忆模型提示', [
+      '记忆模型「gone/removed-model」不在模型目录中，请重新选择。',
+    ]);
+    await expectHint('向量模型提示', [
+      '向量模型「Qwen Embed」当前不可用（缺价格），请重新选择或补齐模型配置。',
+    ]);
+    await expectHint('向量模型状态：缺价格', [
+      '来源：平台模型 · 就绪状态：缺价格',
+      '请重新选择或补齐模型配置。',
+    ]);
 
     const embeddingSelect = screen.getByRole('combobox', {name: '向量模型'});
     await waitFor(() => expect(embeddingSelect).toBeEnabled());
     await userEvent.click(embeddingSelect);
     await waitFor(() =>
-      expect(visibleOptionTexts()).toContain('Qwen Embed（bailian/qwen-embed，向量维度 1024，缺价格）'),
+      expect(visibleOptionTexts()).toContain('Qwen Embed 缺价格 bailian/qwen-embed · 向量维度 1024'),
     );
+  });
+
+  it('价格版本待重发等后端原因通过状态图标悬浮展示', async () => {
+    const reason = '价格版本计价形态与模型描述不一致（历史版本须按当前描述重新发布）';
+    installApi({
+      defaults: CONFIGURED_DEFAULTS,
+      models: MODELS.map(model => (
+        model.model_id === 'deepseek/deepseek-v4'
+          ? {
+            ...model,
+            state: 'price_profile_mismatch' as const,
+            default_state: 'price_profile_mismatch' as const,
+            default_reason: reason,
+            state_reason: reason,
+          }
+          : model
+      )),
+    });
+    renderPage();
+
+    expect(
+      await screen.findByRole('img', {name: '记忆模型状态：价格版本待重发'}),
+    ).toBeInTheDocument();
+    await expectHint('记忆模型状态：价格版本待重发', [
+      '来源：平台模型 · 就绪状态：价格版本待重发',
+      reason,
+      '请重新选择或补齐模型配置。',
+    ]);
+    await expectHint('记忆模型提示', [
+      `记忆模型「DeepSeek V4」当前不可用（${reason}），请重新选择或补齐模型配置。`,
+    ]);
   });
 
   it('已选默认向量模型维度变为未补齐时如实展示不可用原因，且不进入候选', async () => {
@@ -525,29 +608,26 @@ describe('ModelDefaultsPage', () => {
     });
     renderPage();
 
-    expect(await screen.findByText('默认模型不可用')).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        /向量模型「Qwen Embed Incomplete」当前不可用（向量维度未补齐，不可用于向量用途、不路由不计费；请先在模型配置补齐向量维度）/,
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByText('来源：平台模型 · 就绪状态：向量维度未补齐')).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        '以下向量模型未补齐向量维度规格，不进入候选：Qwen Embed Incomplete（bailian/qwen-embed-incomplete）；请先在模型配置补齐维度允许值与默认值。',
-      ),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('img', {name: '向量模型状态：向量维度未补齐'})).toBeInTheDocument();
+    await expectHint('向量模型状态：向量维度未补齐', [
+      '来源：平台模型 · 就绪状态：向量维度未补齐',
+      '向量维度未补齐，不可用于向量用途、不路由不计费；请先在模型配置补齐向量维度',
+    ]);
+    await expectHint('向量模型提示', [
+      '向量模型「Qwen Embed Incomplete」当前不可用（向量维度未补齐，不可用于向量用途、不路由不计费；请先在模型配置补齐向量维度），请重新选择或补齐模型配置。',
+      '以下向量模型未补齐向量维度规格，不进入候选：Qwen Embed Incomplete（bailian/qwen-embed-incomplete）；请先在模型配置补齐维度允许值与默认值。',
+    ]);
 
     const embeddingSelect = screen.getByRole('combobox', {name: '向量模型'});
     await waitFor(() => expect(embeddingSelect).toBeEnabled());
     expect(embeddingSelect.closest('.ant-select')).toHaveTextContent(
-      'Qwen Embed Incomplete（bailian/qwen-embed-incomplete，向量维度未补齐）',
+      'Qwen Embed Incomplete 向量维度未补齐',
     );
     await userEvent.click(embeddingSelect);
     await waitFor(() =>
       expect(visibleOptionTexts()).toEqual([
-        'Text Embedding V4（bailian/text-embedding-v4，向量维度 1024）',
-        'Qwen Embed（bailian/qwen-embed，向量维度 1024，缺价格）',
+        'Text Embedding V4 bailian/text-embedding-v4 · 向量维度 1024',
+        'Qwen Embed 缺价格 bailian/qwen-embed · 向量维度 1024',
       ]),
     );
   });
@@ -592,8 +672,11 @@ describe('ModelDefaultsPage', () => {
 
     expect(await screen.findByText('默认模型配置已被他人更新，请刷新后重试')).toBeInTheDocument();
     expect(
+      screen.getByText('默认模型配置版本冲突（他人已更新，请刷新后重试）'),
+    ).toBeInTheDocument();
+    expect(
       screen.getByText(
-        '默认模型配置版本冲突（他人已更新，请刷新后重试）；默认模型配置已被他人更新，请刷新后重试（MODEL_DEFAULTS_VERSION_CONFLICT），trace_id: trace-conflict',
+        '默认模型配置已被他人更新，请刷新后重试（MODEL_DEFAULTS_VERSION_CONFLICT） · trace_id: trace-conflict',
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/默认模型已保存/)).toBeNull();
@@ -615,7 +698,7 @@ describe('ModelDefaultsPage', () => {
       expect(screen.queryByText('默认模型配置已被他人更新，请刷新后重试')).toBeNull(),
     );
     expect(screen.getByRole('combobox', {name: '记忆模型'}).closest('.ant-select')).toHaveTextContent(
-      'Qwen4 Max（qwen/qwen4-max）',
+      'Qwen4 Max',
     );
     expect(screen.getByText('有未保存的更改')).toBeInTheDocument();
 
@@ -640,6 +723,6 @@ describe('ModelDefaultsPage', () => {
     expect(await screen.findByText('所有更改已保存')).toBeInTheDocument();
     expect(screen.getByRole('button', {name: '保存'})).toBeDisabled();
     expect(screen.getByRole('combobox', {name: '记忆模型'}).closest('.ant-select'))
-      .toHaveTextContent('DeepSeek V4（deepseek/deepseek-v4）');
+      .toHaveTextContent('DeepSeek V4');
   });
 });

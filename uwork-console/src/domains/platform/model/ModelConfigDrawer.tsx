@@ -10,6 +10,7 @@ import {
   Row,
   Select,
   theme,
+  Tooltip,
   Typography,
 } from 'antd';
 import {useEffect, useRef, useState} from 'react';
@@ -88,6 +89,7 @@ const STATE_VIEW: Record<AdminModel['state'], {label: string; status: string}> =
   pending_config: {label: '待配置', status: 'pending'},
   missing_channel: {label: '缺渠道', status: 'pending'},
   missing_price: {label: '缺价格', status: 'pending'},
+  price_profile_mismatch: {label: '价格版本待重发', status: 'pending'},
   price_incomplete: {label: '价格维度未补齐', status: 'pending'},
   missing_coefficient: {label: '系数未填', status: 'pending'},
   embedding_dimension_incomplete: {label: '向量维度未补齐', status: 'pending'},
@@ -192,8 +194,16 @@ export default function ModelConfigDrawer({
     const defaultsChanged =
       defaults.default_level !== storedDefault ||
       displayChanged;
-    const providerChanged = hasProviderPriceChanges(model, values);
-    const platformChanged = hasPlatformPriceChanges(model, values);
+    // 历史价格版本未记录计价形态（价格版本待重发）：保存即按当前描述重新发布（原价形态不一致时先重发原价）
+    const profileRepublish = model.state === 'price_profile_mismatch';
+    const providerProfile = model.provider_price?.billing_profile;
+    const providerProfileMismatch =
+      profileRepublish
+      && providerProfile !== undefined && providerProfile !== 'unknown'
+      && model.billing_profile !== undefined && model.billing_profile !== 'unknown'
+      && providerProfile !== model.billing_profile;
+    const providerChanged = hasProviderPriceChanges(model, values) || providerProfileMismatch;
+    const platformChanged = hasPlatformPriceChanges(model, values) || profileRepublish;
     // 向量维度：仅可从允许值选择有效维度；留空清除运营覆盖并回落登记默认维度
     const nextEmbedding = values.embedding_dimensions ?? null;
     let embeddingPatch: number | null | undefined;
@@ -388,7 +398,15 @@ export default function ModelConfigDrawer({
               <Flex gap={16} wrap align="center" style={{fontSize: token.fontSizeSM}}>
                 <Flex align="center" gap={6}>
                   <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>当前状态</Typography.Text>
-                  <StatusTag status={STATE_VIEW[model.state].status} label={STATE_VIEW[model.state].label} />
+                  <Tooltip title={model.state_reason}>
+                    <span
+                      tabIndex={model.state_reason ? 0 : undefined}
+                      aria-label={model.state_reason
+                        ? `${STATE_VIEW[model.state].label}：${model.state_reason}`
+                        : undefined}>
+                      <StatusTag status={STATE_VIEW[model.state].status} label={STATE_VIEW[model.state].label} />
+                    </span>
+                  </Tooltip>
                 </Flex>
                 <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
                   供应商：{model.provider || '—'}

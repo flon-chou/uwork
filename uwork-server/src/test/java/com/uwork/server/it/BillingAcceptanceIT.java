@@ -151,6 +151,8 @@ class BillingAcceptanceIT extends ItBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"models\":[{\"upstream_model_id\":\"deepseek-reasoner-upstream\"}]}"))
                 .andExpect(status().isOk());
+        com.uwork.server.it.support.PriceSeed.seedChatDescriptor(
+                jdbc, "deepseek/deepseek-reasoner-upstream");
         GatewayProvision.seedOverlay(jdbc, "deepseek/deepseek-reasoner-upstream");
         GatewayProvision.seedLot(jdbc, "lot0000ac02a", "account", accountId, "50", true);
         upstream.setJsonBody(usageBody(12000, 600, 0, 0));
@@ -224,6 +226,8 @@ class BillingAcceptanceIT extends ItBase {
         addModelToChannel("readiness-nocoeff");
         GatewayProvision.seedOverlay(jdbc, "deepseek/readiness-incomplete");
         GatewayProvision.seedOverlay(jdbc, "deepseek/readiness-nocoeff");
+        com.uwork.server.it.support.PriceSeed.seedChatDescriptor(jdbc, "deepseek/readiness-incomplete");
+        com.uwork.server.it.support.PriceSeed.seedChatDescriptor(jdbc, "deepseek/readiness-nocoeff");
         // missing_coefficient：仅供应商原价版本、未发布平台价版本（系数未填）
         com.uwork.server.it.support.PriceSeed.seedProviderAllPriced(jdbc, "deepseek/readiness-nocoeff", 1,
                 "USD", "每百万tokens", "1.7", "5.1", "0.17", "2.0", null);
@@ -291,6 +295,7 @@ class BillingAcceptanceIT extends ItBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"models\":[{\"upstream_model_id\":\"" + upstreamModelId + "\"}]}"))
                 .andExpect(status().isOk());
+        com.uwork.server.it.support.PriceSeed.seedChatDescriptor(jdbc, "deepseek/" + upstreamModelId);
     }
 
     private static String usageBodyWithReasoning(
@@ -318,6 +323,8 @@ class BillingAcceptanceIT extends ItBase {
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content("{\"models\":[{\"upstream_model_id\":\"deepseek-reasoner-upstream\"}]}"))
                 .andExpect(status().isOk());
+        com.uwork.server.it.support.PriceSeed.seedChatDescriptor(
+                jdbc, "deepseek/deepseek-reasoner-upstream");
         GatewayProvision.seedOverlay(jdbc, "deepseek/deepseek-reasoner-upstream");
         GatewayProvision.seedLot(jdbc, "lot0000ac05a", "account", accountId, "1000", true);
         // 先 B：raw 0.0063 → 轮最低费 10

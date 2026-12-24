@@ -15,6 +15,8 @@ public record AdminModelView(
         String icon_url,
         String state,
         String default_state,
+        String state_reason,
+        String default_reason,
         boolean is_available,
         String default_level,
         String model_purpose,

@@ -187,11 +187,11 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
         } else {
             Optional<PriceModelQueryService.EffectivePrice> pair = prices.effectiveAt(modelId, now);
             if (pair.isEmpty()) {
-                coreState = "price_incomplete";
+                coreState = "missing_price";
                 coreReason = "缺少同版本供应商原价";
             } else if (effective.get().billingProfile() == BillingProfile.UNKNOWN
                     || effective.get().billingProfile() != descriptor.billingProfile()) {
-                coreState = "price_incomplete";
+                coreState = "price_profile_mismatch";
                 coreReason = "价格版本计价形态与模型描述不一致（历史版本须按当前描述重新发布）";
             } else if (!PriceModelCalculator.isComplete(pair.get().providerPrice(), descriptor.billingProfile())) {
                 coreState = "price_incomplete";

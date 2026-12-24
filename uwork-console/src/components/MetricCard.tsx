@@ -13,7 +13,7 @@ export default function MetricCard({
   onClick,
   emphasis = false,
 }: {
-  label: string;
+  label: ReactNode;
   value: ReactNode;
   suffix?: string;
   icon?: ReactNode;
@@ -26,6 +26,7 @@ export default function MetricCard({
   return (
     <Card
       className={emphasis ? 'uw-metric-card-emphasis' : undefined}
+      style={{height: '100%'}}
       hoverable={Boolean(onClick)}
       onClick={onClick}
       // 键盘可达（T10）：可点击卡声明 link 语义并支持 Enter/Space

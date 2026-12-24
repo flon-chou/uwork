@@ -201,6 +201,8 @@ class GatewayProxyIT extends ItBase {
                         .content("{\"models\":[{\"upstream_model_id\":\"deepseek-reasoner-upstream\"}]}"))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
                         .status().isOk());
+        com.uwork.server.it.support.PriceSeed.seedChatDescriptor(
+                jdbc, "deepseek/deepseek-reasoner-upstream");
         GatewayProvision.seedOverlay(jdbc, "deepseek/deepseek-reasoner-upstream");
         String replyB = replyId + "-pb";
         precheck(replyB, "spc000000005");

@@ -63,6 +63,7 @@ class ExchangeRatioAdminIT extends ItBase {
     void getWhenUnsetReturnsNullRatioAndAffectedCounts() throws Exception {
         Instant now = Instant.now();
         seedPairedModel("deepseek/a", 1, "2", "500", "0.3", now.minusSeconds(3600), null);
+        PriceSeed.seedChatDescriptor(jdbc, "deepseek/b");
         PriceSeed.seedProviderAllPriced(jdbc, "deepseek/b", 1, "CNY", "每百万tokens",
                 "1", "2", "0.1", "0.2", null);
         PriceSeed.seedModelVersion(jdbc, "deepseek/b", 1, "1", "1000", "1", "0.1", "0.2", "2",
@@ -115,6 +116,7 @@ class ExchangeRatioAdminIT extends ItBase {
         // 模型 A：既有平台价版本（系数 2、最低计费 0.3，旧冻结比例 500），无待生效版本 → 重发
         seedPairedModel("deepseek/a", 1, "2", "500", "0.3", now.minusSeconds(3600), null);
         // 模型 B：存在更晚待生效平台价版本 → 跳过并报告，不覆盖
+        PriceSeed.seedChatDescriptor(jdbc, "deepseek/b");
         PriceSeed.seedProviderAllPriced(jdbc, "deepseek/b", 1, "CNY", "每百万tokens",
                 "1", "2", "0.1", "0.2", null);
         PriceSeed.seedModelVersion(jdbc, "deepseek/b", 1, "1", "1000", "1", "0.1", "0.2", "2",
@@ -259,6 +261,7 @@ class ExchangeRatioAdminIT extends ItBase {
         Instant now = Instant.now();
         seedPairedModel("deepseek/a", 1, "2", "500", "0", now.minusSeconds(3600), null);
         // 无供应商原价版本的孤儿平台价版本：触发重估失败，验证此前写入一并回滚
+        PriceSeed.seedChatDescriptor(jdbc, "deepseek/z-orphan");
         PriceSeed.seedModelVersion(jdbc, "deepseek/z-orphan", 1, "1", "1000", "1", "0.1", "0.2", "2",
                 null, "0", now.minusSeconds(3600), null);
         insertPlan("plndv0000001", "personal", "29.90", "1000", "derived", 1);
@@ -291,6 +294,7 @@ class ExchangeRatioAdminIT extends ItBase {
     @Test
     void modelPricePublishRejectsExchangeRatioFieldAndConflictWhenUnset() throws Exception {
         Instant now = Instant.now();
+        PriceSeed.seedChatDescriptor(jdbc, "deepseek/a");
         PriceSeed.seedProviderAllPriced(jdbc, "deepseek/a", 1, "CNY", "每百万tokens",
                 "1.7", "5.1", "0.17", "2.0", null);
 
@@ -355,6 +359,7 @@ class ExchangeRatioAdminIT extends ItBase {
 
     private void seedPairedModel(String modelId, int rateVersion, String coefficient, String exchangeRatio,
             String minCharge, Instant effectiveFrom, Instant effectiveTo) {
+        PriceSeed.seedChatDescriptor(jdbc, modelId);
         PriceSeed.seedProviderAllPriced(jdbc, modelId, rateVersion, "CNY", "每百万tokens",
                 "1.7", "5.1", "0.17", "2.0", null);
         PriceSeed.seedModelVersion(jdbc, modelId, rateVersion, coefficient, exchangeRatio,

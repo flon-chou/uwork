@@ -346,6 +346,11 @@ export default function ProviderPriceForm({model}: {model: AdminModel}) {
   const {token} = theme.useToken();
   const profile = modelBillingProfile(model);
   const inputOnly = isInputOnlyBillingProfile(profile);
+  const providerProfile = model.provider_price?.billing_profile;
+  const providerProfileMismatch =
+    model.state === 'price_profile_mismatch'
+    && providerProfile !== undefined && providerProfile !== 'unknown' && profile !== 'unknown'
+    && providerProfile !== profile;
   const inputUncached = Form.useWatch('input_uncached_price', form);
   const cacheRead = Form.useWatch('cache_read_price', form);
   const cacheWrite = Form.useWatch('cache_write_price', form);
@@ -367,6 +372,13 @@ export default function ProviderPriceForm({model}: {model: AdminModel}) {
         <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
           当前计价形态仅实时输入适用：留空表示未提供（告警，模型不可用），填 0 表示不收费；缓存读/缓存写/输出为不适用。
         </Typography.Text>
+        {providerProfileMismatch && (
+          <Alert
+            type="warning"
+            showIcon
+            title="供应商原价计价形态与当前模型描述不一致：点击「保存」重新发布供应商原价"
+          />
+        )}
         <Alert
           type="info"
           showIcon
@@ -412,6 +424,13 @@ export default function ProviderPriceForm({model}: {model: AdminModel}) {
       <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
         留空表示未提供（告警，模型不可用），填 0 表示不收费。
       </Typography.Text>
+      {providerProfileMismatch && (
+        <Alert
+          type="warning"
+          showIcon
+          title="供应商原价计价形态与当前模型描述不一致：点击「保存」重新发布供应商原价"
+        />
+      )}
       {hasMissing && (
         <Alert
           type="warning"
@@ -685,6 +704,13 @@ export function PlatformPriceForm({
         </Flex>
         {model.state === 'missing_coefficient' && (
           <Alert type="warning" showIcon title="模型系数未填：模型不可用，请填写系数并发布平台价" />
+        )}
+        {model.state === 'price_profile_mismatch' && (
+          <Alert
+            type="warning"
+            showIcon
+            title="当前生效价格版本的计价形态与模型描述不一致（历史版本）：点击「保存」按当前描述重新发布平台价"
+          />
         )}
         {model.state === 'price_incomplete' && (
           <Alert

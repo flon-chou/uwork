@@ -67,6 +67,47 @@ class ModelCatalogServiceTest {
     }
 
     @Test
+    void historicalPriceVersionWithoutBillingProfileIsProfileMismatchNotPriceIncomplete() {
+        OverlayRepository overlays = mock(OverlayRepository.class);
+        ChannelRepository channels = mock(ChannelRepository.class);
+        PriceModelQueryService prices = mock(PriceModelQueryService.class);
+        ChannelDO channel = channel("dashscope",
+                "[{\"model_id\":\"dashscope/qwen4-max\",\"upstream_model_id\":\"qwen4-max\"}]");
+        OverlayDO overlay = new OverlayDO("dashscope/qwen4-max", true, "medium", null, null);
+        when(overlays.list()).thenReturn(List.of(overlay));
+        when(overlays.find("dashscope/qwen4-max")).thenReturn(Optional.of(overlay));
+        when(channels.list()).thenReturn(List.of(channel));
+        // V33 前历史价格版本：billing_profile 为空（UNKNOWN），四维原价齐全也不得用于新调用
+        ModelPriceVersionDO platform = new ModelPriceVersionDO(
+                "price-1", "dashscope/qwen4-max", 1, BigDecimal.ONE, BigDecimal.valueOf(100),
+                BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN, null,
+                BigDecimal.ZERO, Instant.parse("2026-01-01T00:00:00Z"), null);
+        ProviderPriceVersionDO provider = new ProviderPriceVersionDO(
+                "prov-1", "dashscope/qwen4-max", 1, "CNY", "每百万tokens", BillingProfile.UNKNOWN,
+                PriceDimensionState.PRICED, BigDecimal.ONE,
+                PriceDimensionState.PRICED, BigDecimal.ZERO,
+                PriceDimensionState.PRICED, BigDecimal.ZERO,
+                PriceDimensionState.PRICED, BigDecimal.TEN, null);
+        when(prices.findEffectiveModelPrice(anyString(), any())).thenReturn(Optional.of(platform));
+        when(prices.findLatestProviderPrice(anyString())).thenReturn(Optional.of(provider));
+        when(prices.effectiveAt(anyString(), any()))
+                .thenReturn(Optional.of(new PriceModelQueryService.EffectivePrice(
+                        platform, provider, List.of(), List.of())));
+        ModelCatalogService service = service(overlays, channels, prices, mock(ModelSyncRepository.class));
+
+        ModelCatalogService.ModelSnapshot view = service.snapshots().getFirst();
+        assertThat(view.state()).isEqualTo("price_profile_mismatch");
+        assertThat(view.defaultState()).isEqualTo("price_profile_mismatch");
+        assertThat(view.reason()).contains("历史版本须按当前描述重新发布");
+        assertThatThrownBy(() -> service.requireDefaultReady("dashscope/qwen4-max",
+                ModelPurpose.CHAT, BillingProfile.CHAT_TOKEN))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.code()).isEqualTo("MODEL_NOT_READY");
+                    assertThat(e.extraProperties().get("model_state")).isEqualTo("price_profile_mismatch");
+                });
+    }
+
+    @Test
     void embeddingModelWithRegistryDefaultDimensionIsReadyWithoutOverride() {
         OverlayRepository overlays = mock(OverlayRepository.class);
         ChannelRepository channels = mock(ChannelRepository.class);

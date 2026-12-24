@@ -113,6 +113,7 @@ public final class GatewayProvision {
      * （ADR-028）：同一供应商只有一个夹具渠道，多个模型追加进同一份目录。
      */
     public static void seedReadinessFixture(JdbcTemplate jdbc, String modelId) {
+        PriceSeed.seedChatDescriptor(jdbc, modelId);
         String entry = "{\"model_id\":\"" + modelId + "\",\"upstream_model_id\":\"" + modelId + "\"}";
         jdbc.update(
                 "INSERT INTO business_model_channel (id, name, provider, api_key_cipher,"
@@ -123,18 +124,18 @@ public final class GatewayProvision {
                 "[" + entry + "]", entry, entry);
         jdbc.update(
                 "INSERT IGNORE INTO business_provider_price_version (id, model_id, rate_version, currency,"
-                        + " price_unit, input_uncached_state, input_uncached_price, cache_read_state,"
-                        + " cache_read_price, cache_write_state, cache_write_price, output_state,"
-                        + " output_price) VALUES (?, ?, 1, 'USD', '每百万tokens',"
+                        + " price_unit, billing_profile, input_uncached_state, input_uncached_price,"
+                        + " cache_read_state, cache_read_price, cache_write_state, cache_write_price,"
+                        + " output_state, output_price) VALUES (?, ?, 1, 'USD', '每百万tokens', 'chat_token',"
                         + " 'priced', 0.27, 'priced', 0.027, 'priced', 0.27, 'priced', 1.1)",
                 ShortId.next(), modelId);
         jdbc.update(
-                "INSERT IGNORE INTO business_model_price_version (id, model_id, rate_version, coefficient,"
-                        + " exchange_ratio, input_uncached_credits_per_mtok, cache_read_credits_per_mtok,"
-                        + " cache_write_credits_per_mtok, output_credits_per_mtok,"
-                        + " thinking_output_credits_per_mtok, min_charge_credits, effective_from)"
-                        + " VALUES (?, ?, 1, 1, 1000, 270, 27, 270, 1100, NULL, 0,"
-                        + " '2026-01-01 00:00:00')",
+                "INSERT IGNORE INTO business_model_price_version (id, model_id, rate_version, billing_profile,"
+                        + " coefficient, exchange_ratio, input_uncached_credits_per_mtok,"
+                        + " cache_read_credits_per_mtok, cache_write_credits_per_mtok,"
+                        + " output_credits_per_mtok, thinking_output_credits_per_mtok, min_charge_credits,"
+                        + " effective_from) VALUES (?, ?, 1, 'chat_token', 1, 1000, 270, 27, 270, 1100,"
+                        + " NULL, 0, '2026-01-01 00:00:00')",
                 ShortId.next(), modelId);
         seedOverlay(jdbc, modelId);
     }
@@ -177,6 +178,8 @@ public final class GatewayProvision {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"models\":[{\"upstream_model_id\":\"" + SEED_UPSTREAM_MODEL_ID + "\"}]}"))
                 .andExpect(status().isOk());
+        // 添加模型会新建空快照并覆盖描述覆盖，须在接口调用后补写对话描述覆盖
+        PriceSeed.seedChatDescriptor(jdbc, SEED_MODEL_ID);
     }
 
     public static void seedLot(JdbcTemplate jdbc, String id, String ownerType, String ownerId, String amount,

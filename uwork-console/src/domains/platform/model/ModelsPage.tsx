@@ -1,5 +1,5 @@
 import {useQuery, useQueryClient} from '@tanstack/react-query';
-import {App, Button, Card, Descriptions, Flex, Popover, Space, Switch, Typography, theme} from 'antd';
+import {App, Button, Card, Descriptions, Flex, Popover, Space, Switch, Tooltip, Typography, theme} from 'antd';
 import {useId, useState} from 'react';
 import {listAdminModels, updateModelDefaults, type AdminModel, type AdminModelState} from '@/api/model';
 import {ApiRequestError, formatApiError} from '@/api/http';
@@ -15,6 +15,7 @@ const STATE_VIEW: Record<AdminModelState, {label: string; status: string}> = {
   pending_config: {label: '待配置', status: 'pending'},
   missing_channel: {label: '缺渠道', status: 'pending'},
   missing_price: {label: '缺价格', status: 'pending'},
+  price_profile_mismatch: {label: '价格版本待重发', status: 'pending'},
   price_incomplete: {label: '价格维度未补齐', status: 'pending'},
   missing_coefficient: {label: '系数未填', status: 'pending'},
   embedding_dimension_incomplete: {label: '向量维度未补齐', status: 'pending'},
@@ -106,9 +107,18 @@ export default function ModelsPage() {
             dataIndex: 'state',
             key: 'state',
             width: 120,
-            render: (state: AdminModelState) => (
-              <StatusTag status={STATE_VIEW[state].status} label={STATE_VIEW[state].label} />
-            ),
+            render: (_state: AdminModelState, model: AdminModel) => {
+              const {label, status} = STATE_VIEW[model.state];
+              const tag = <StatusTag status={status} label={label} />;
+              if (!model.state_reason) {
+                return tag;
+              }
+              return (
+                <Tooltip title={model.state_reason}>
+                  <span tabIndex={0} aria-label={`${label}：${model.state_reason}`}>{tag}</span>
+                </Tooltip>
+              );
+            },
           },
           {
             title: '上架',

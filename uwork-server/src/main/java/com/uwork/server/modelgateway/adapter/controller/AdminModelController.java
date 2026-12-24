@@ -108,6 +108,8 @@ public class AdminModelController {
                 icons.iconUrl(snapshot.provider(), request),
                 snapshot.state(),
                 snapshot.defaultState(),
+                snapshot.reason(),
+                snapshot.defaultReason(),
                 overlay != null && overlay.isAvailable(),
                 defaultLevel,
                 descriptor.purpose().code(),

@@ -357,7 +357,7 @@ cost = ceil4((12000+13000)/1000000×210 + (600+900)/1000000×840 + 3×2)
 
 - **范围与收费归属**：平台向量模型（descriptor `purpose=embedding`、`billing_profile=embedding_input`）经统一嵌入出口（§6.5.6，ADR-031）调用并按模型价格计费；记忆写回、记忆整理、文档嵌入与检索的平台模型调用均纳入计费（写回在聊天轮内归属当前轮；记忆整理与文档嵌入/检索在辅助轮内归属该辅助轮）。自定义模型（含本地档向量模型）本机直连、不经云端中继、不建轮、不收费（M2/M3，ADR-034）。
 - **计价维度（不新增维度）**：沿用 §5.4 现有四维价格结构，不新增计价维度；向量模型只按输入维度计费：`input_tokens` 取归一后的嵌入输入 token（§6.5.6 用量归一），`raw_i = input_tokens / 1,000,000 × input_uncached_credits_per_mtok`；缓存读、缓存写、输出维度为 `not_applicable`（不参与就绪判定、平台价为 null），思考模式输出价、阶梯与忙闲时段不适用（嵌入无输出、不触发思考模式）。其余规则（每轮累计差额、`ceil4`、最低计费 `min_charge_credits`、封账与对账）全部沿用 §5.4.2/§5.5。
-- **平台价要求**：向量模型须有生效平台价（§6.5.6）：输入维度有有效平台价，其余无用量三维为 `not_applicable`（不得写成 `declared_free`）；任一适用维度 `missing` 即告警态 `price_incomplete` 不可用，未配平台价时预检拒绝（`MODEL_NOT_READY`；无生效价格时 `BILLING_ROUND_INVALID`，detail 含「模型无生效价格」）。重排模型（`billing_profile=rerank_input`）价格口径同向量模型：仅输入维度适用、按 `source=rerank` 的输入用量结算。价格版本新发布时必须携带非空 `billing_profile`；历史 NULL profile 版本不得用于新调用。
+- **平台价要求**：向量模型须有生效平台价（§6.5.6）：输入维度有有效平台价，其余无用量三维为 `not_applicable`（不得写成 `declared_free`）；任一适用维度 `missing` 即告警态 `price_incomplete` 不可用，未配平台价时预检拒绝（`MODEL_NOT_READY`；无生效价格时 `BILLING_ROUND_INVALID`，detail 含「模型无生效价格」）。重排模型（`billing_profile=rerank_input`）价格口径同向量模型：仅输入维度适用、按 `source=rerank` 的输入用量结算。价格版本新发布时必须携带非空 `billing_profile`；历史 NULL profile 版本不得用于新调用（状态 `price_profile_mismatch`，按当前描述重新发布平台价后恢复）。
 - **预检与切换**：辅助轮预检冻结本轮获准模型的完整平台价集（§5.5.2-1，快照携带 `billing_profile`），换模型不沿用他模型价格；账号级向量模型切换后既有计费批次按各自冻结快照结算，不追溯历史账单（切换语义与索引重建由内核侧登记）。
 
 ---

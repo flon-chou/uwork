@@ -29,11 +29,33 @@ public final class PriceSeed {
             JdbcTemplate jdbc, String modelId, int rateVersion,
             String input, String output, String cacheRead, String cacheWrite,
             String minCharge, Instant effectiveFrom) {
+        seedChatDescriptor(jdbc, modelId);
         seedProviderAllPriced(jdbc, modelId, rateVersion, "USD", "每百万tokens",
                 input, output, cacheRead, cacheWrite, null);
         seedModelVersion(jdbc, modelId, rateVersion, "1", "1000",
                 timesThousand(input), timesThousand(cacheRead), timesThousand(cacheWrite),
                 timesThousand(output), null, minCharge, effectiveFrom, null);
+    }
+
+    /**
+     * 测试夹具模型（未登记在代码登记表中）的对话描述覆盖：无覆盖时目录按 unknown fail-closed，
+     * 与计价形态校验叠加会让夹具停在 model_unknown。经快照 operator_overrides 显式声明对话四维。
+     */
+    public static void seedChatDescriptor(JdbcTemplate jdbc, String modelId) {
+        int slash = modelId.indexOf('/');
+        String provider = slash > 0 ? modelId.substring(0, slash) : "";
+        String upstream = slash >= 0 ? modelId.substring(slash + 1) : modelId;
+        jdbc.update(
+                "INSERT INTO business_model_sync_snapshot (model_id, upstream_model_id, provider,"
+                        + " capabilities_raw, capabilities_norm, operator_overrides, request_modality,"
+                        + " response_modality, features, prices_raw, synced_at)"
+                        + " VALUES (?, ?, ?, JSON_ARRAY(), JSON_ARRAY(),"
+                        + " JSON_OBJECT('model_purpose', 'chat', 'billing_profile', 'chat_token'),"
+                        + " JSON_ARRAY(), JSON_ARRAY(), JSON_ARRAY(), JSON_ARRAY(), NOW(6))"
+                        + " ON DUPLICATE KEY UPDATE operator_overrides = JSON_SET("
+                        + " COALESCE(operator_overrides, JSON_OBJECT()),"
+                        + " '$.model_purpose', 'chat', '$.billing_profile', 'chat_token')",
+                modelId, upstream, provider);
     }
 
     public static void seedFullVersion(
@@ -57,10 +79,11 @@ public final class PriceSeed {
             String thinkingOutput) {
         jdbc.update(
                 "INSERT INTO business_provider_price_version (id, model_id, rate_version, currency, price_unit,"
-                        + " input_uncached_state, input_uncached_price, cache_read_state, cache_read_price,"
-                        + " cache_write_state, cache_write_price, output_state, output_price,"
-                        + " thinking_output_price) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+                        + " billing_profile, input_uncached_state, input_uncached_price, cache_read_state,"
+                        + " cache_read_price, cache_write_state, cache_write_price, output_state, output_price,"
+                        + " thinking_output_price) VALUES (?,?,?,?,?,'chat_token',?,?,?,?,?,?,?,?,?)"
                         + " ON DUPLICATE KEY UPDATE currency = VALUES(currency), price_unit = VALUES(price_unit),"
+                        + " billing_profile = 'chat_token',"
                         + " input_uncached_state = VALUES(input_uncached_state),"
                         + " input_uncached_price = VALUES(input_uncached_price),"
                         + " cache_read_state = VALUES(cache_read_state), cache_read_price = VALUES(cache_read_price),"
@@ -79,12 +102,13 @@ public final class PriceSeed {
             String input, String cacheRead, String cacheWrite, String output, String thinking,
             String minCharge, Instant effectiveFrom, Instant effectiveTo) {
         jdbc.update(
-                "INSERT INTO business_model_price_version (id, model_id, rate_version, coefficient,"
+                "INSERT INTO business_model_price_version (id, model_id, rate_version, billing_profile, coefficient,"
                         + " exchange_ratio, input_uncached_credits_per_mtok, cache_read_credits_per_mtok,"
                         + " cache_write_credits_per_mtok, output_credits_per_mtok,"
                         + " thinking_output_credits_per_mtok, min_charge_credits, effective_from, effective_to)"
-                        + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"
-                        + " ON DUPLICATE KEY UPDATE coefficient = VALUES(coefficient),"
+                        + " VALUES (?,?,?,'chat_token',?,?,?,?,?,?,?,?,?,?)"
+                        + " ON DUPLICATE KEY UPDATE billing_profile = 'chat_token',"
+                        + " coefficient = VALUES(coefficient),"
                         + " exchange_ratio = VALUES(exchange_ratio),"
                         + " input_uncached_credits_per_mtok = VALUES(input_uncached_credits_per_mtok),"
                         + " cache_read_credits_per_mtok = VALUES(cache_read_credits_per_mtok),"

@@ -291,6 +291,7 @@ class UsageProfileAdminIT extends ItBase {
 
     /** 原价 输入/输出（CNY 每百万 tokens）与平台价（比例 100、系数 1：原价 × 100）显式播种，缓存二维为 0。 */
     private void seedModel(String modelId, String input, String output) {
+        PriceSeed.seedChatDescriptor(jdbc, modelId);
         PriceSeed.seedProviderAllPriced(jdbc, modelId, 1, "CNY", "每百万tokens",
                 input, output, "0", "0", null);
         PriceSeed.seedModelVersion(jdbc, modelId, 1, "1", "100",

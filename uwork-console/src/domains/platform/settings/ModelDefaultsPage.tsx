@@ -1,9 +1,10 @@
 // 平台默认模型设置页（console-ui.md §7.2 / ADR-034）：平台级一套记忆模型与向量模型默认项，
-// 客户端只读下发；候选按能力标签筛选，未配置与不可用状态显式展示，保存失败展示真实原因与错误码语义。
+// 客户端只读下发；候选按模型用途筛选；状态与说明经图标悬浮/聚焦呈现，不在页面上平铺说明文字。
 
+import {ExclamationCircleFilled, InfoCircleOutlined} from '@ant-design/icons';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
-import {Alert, App, Button, Card, Col, Empty, Form, Row, Select, Space, Typography, theme} from 'antd';
-import {useEffect, useState} from 'react';
+import {Alert, App, Button, Card, Empty, Flex, Form, Select, Space, Tooltip, Typography, theme} from 'antd';
+import {useEffect, useState, type ReactNode} from 'react';
 import {ApiRequestError, formatApiError} from '@/api/http';
 import {
   getPlatformModelDefaults,
@@ -13,6 +14,7 @@ import {
 } from '@/api/model';
 import {FormGrid} from '@/components/FormGrid';
 import MetricCard from '@/components/MetricCard';
+import {MetricGrid} from '@/components/MetricGrid';
 import SectionTitle from '@/components/SectionTitle';
 import {SaveBar, SaveBarSpacer} from '@/domains/platform/settings/SaveBar';
 import {
@@ -52,41 +54,282 @@ function formatDateTime(value: string): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', {hour12: false});
 }
 
-function saveFailureText(cause: unknown): string {
-  const failure = formatApiError(cause, '默认模型保存失败，请稍后重试');
-  if (!failure.code) {
-    return failure.traceId ? `${failure.detail}（trace_id: ${failure.traceId}）` : failure.detail;
-  }
-  const meaning = ERROR_CODE_MEANING[failure.code];
-  const meta = [meaning ? `${meaning}（${failure.code}）` : failure.code];
-  if (failure.traceId) {
-    meta.push(`trace_id: ${failure.traceId}`);
-  }
-  return `${failure.detail}；${meta.join('，')}`;
+interface SaveFailureView {
+  detail: string;
+  code: string | null;
+  meaning: string | null;
+  traceId: string | null;
 }
 
-function cardContent(
+function describeFailure(cause: unknown, fallback: string): SaveFailureView {
+  const failure = formatApiError(cause, fallback);
+  return {
+    detail: failure.detail,
+    code: failure.code ?? null,
+    meaning: failure.code ? (ERROR_CODE_MEANING[failure.code] ?? null) : null,
+    traceId: failure.traceId ?? null,
+  };
+}
+
+function failureMetaParts(failure: SaveFailureView): string[] {
+  const parts: string[] = [];
+  if (failure.code) {
+    parts.push(failure.meaning ? `${failure.meaning}（${failure.code}）` : failure.code);
+  }
+  if (failure.traceId) {
+    parts.push(`trace_id: ${failure.traceId}`);
+  }
+  return parts;
+}
+
+function formatFailureLine(failure: SaveFailureView): string {
+  const meta = failureMetaParts(failure);
+  return meta.length > 0 ? `${failure.detail}（${meta.join(' · ')}）` : failure.detail;
+}
+
+function FailureDetail({failure}: {failure: SaveFailureView}) {
+  const {token} = theme.useToken();
+  const meta = failureMetaParts(failure);
+  return (
+    <Space orientation="vertical" size={token.marginXXS} style={{display: 'flex'}}>
+      <Typography.Text>{failure.detail}</Typography.Text>
+      {meta.length > 0 && (
+        <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
+          {meta.join(' · ')}
+        </Typography.Text>
+      )}
+    </Space>
+  );
+}
+
+function HintIcon({
+  label,
+  tone = 'info',
+  lines,
+}: {
+  label: string;
+  tone?: 'info' | 'warning';
+  lines: string[];
+}) {
+  const {token} = theme.useToken();
+  const Icon = tone === 'warning' ? ExclamationCircleFilled : InfoCircleOutlined;
+  return (
+    <Tooltip
+      trigger={['hover', 'focus']}
+      mouseEnterDelay={0.05}
+      title={(
+        <Space orientation="vertical" size={token.marginXXS} style={{display: 'flex'}}>
+          {lines.map(line => (
+            <span key={line}>{line}</span>
+          ))}
+        </Space>
+      )}>
+      <span
+        role="img"
+        tabIndex={0}
+        aria-label={label}
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          cursor: 'help',
+          color: tone === 'warning' ? token.colorWarning : token.colorTextTertiary,
+          fontSize: token.fontSizeSM,
+          lineHeight: 1,
+        }}>
+        <Icon />
+      </span>
+    </Tooltip>
+  );
+}
+
+function InlineLabel({text, icon}: {text: string; icon?: ReactNode}) {
+  const {token} = theme.useToken();
+  return (
+    <Flex component="span" align="center" gap={token.marginXXS} style={{display: 'inline-flex'}}>
+      <span>{text}</span>
+      {icon}
+    </Flex>
+  );
+}
+
+function SummaryValue({text, muted = false}: {text: string; muted?: boolean}) {
+  const {token} = theme.useToken();
+  return (
+    <span
+      title={text}
+      style={{
+        display: 'block',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        whiteSpace: 'nowrap',
+        fontFamily: token.fontFamily,
+        fontSize: token.fontSizeHeading5,
+        fontWeight: muted ? undefined : token.fontWeightStrong,
+        color: muted ? token.colorTextTertiary : token.colorText,
+      }}>
+      {text}
+    </span>
+  );
+}
+
+function StateBadge({text}: {text: string}) {
+  const {token} = theme.useToken();
+  return (
+    <Flex align="center" gap={4} style={{flex: 'none'}}>
+      <ExclamationCircleFilled
+        aria-hidden
+        style={{fontSize: token.fontSizeSM, color: token.colorWarning}}
+      />
+      <Typography.Text type="warning" style={{fontSize: token.fontSizeSM}}>
+        {text}
+      </Typography.Text>
+    </Flex>
+  );
+}
+
+function SelectedModelLabel({model}: {model: AdminModel}) {
+  const {token} = theme.useToken();
+  const readiness = modelReadiness(model);
+  return (
+    <Flex align="center" gap={token.marginXS} style={{minWidth: 0}}>
+      <Typography.Text ellipsis style={{minWidth: 0, flex: 1}}>
+        {model.label}
+      </Typography.Text>
+      {!readiness.ready && (
+        <>
+          {' '}
+          <StateBadge text={readiness.label} />
+        </>
+      )}
+    </Flex>
+  );
+}
+
+type CandidateKind = 'chat' | 'embedding' | 'rerank';
+
+interface ModelOption {
+  value: string;
+  label: string;
+  model: AdminModel;
+  kind: CandidateKind;
+}
+
+interface ModelCardView {
+  value: string;
+  muted: boolean;
+  statusShort: string;
+  tone: 'info' | 'warning';
+  lines: string[];
+}
+
+function modelUnavailableDetail(kind: CandidateKind, model: AdminModel): string {
+  if (kind === 'embedding' && effectiveModelState(model) === 'embedding_dimension_incomplete') {
+    return '向量维度未补齐，不可用于向量用途、不路由不计费；请先在模型配置补齐向量维度';
+  }
+  const readiness = modelReadiness(model);
+  const reason = model.default_reason ?? null;
+  return reason && reason !== readiness.label ? reason : readiness.label;
+}
+
+function modelCardView(
+  kind: CandidateKind,
   modelId: string | null,
   models: AdminModel[],
   modelsReady: boolean,
   modelsFailed: boolean,
   unsetHint: string,
-): {value: string; hint: string} {
+  optional = false,
+): ModelCardView {
   if (modelId === null) {
-    return {value: '未配置', hint: unsetHint};
+    return {
+      value: '未配置',
+      muted: true,
+      statusShort: '未配置',
+      tone: optional ? 'info' : 'warning',
+      lines: [unsetHint],
+    };
   }
   if (modelsFailed) {
-    return {value: modelId, hint: '模型目录读取失败，无法确认来源与就绪状态'};
+    return {
+      value: modelId,
+      muted: false,
+      statusShort: '读取失败',
+      tone: 'warning',
+      lines: ['模型目录读取失败，无法确认来源与就绪状态'],
+    };
   }
   const model = models.find(item => item.model_id === modelId) ?? null;
   if (!model) {
-    return {value: modelId, hint: modelsReady ? '不在模型目录' : '正在确认模型状态'};
+    if (!modelsReady) {
+      return {
+        value: modelId,
+        muted: false,
+        statusShort: '正在确认',
+        tone: 'info',
+        lines: ['正在确认模型状态'],
+      };
+    }
+    return {
+      value: modelId,
+      muted: false,
+      statusShort: '不在模型目录',
+      tone: 'warning',
+      lines: ['不在模型目录', '请重新选择模型或补齐模型配置。'],
+    };
   }
   const readiness = modelReadiness(model);
-  return {value: model.label, hint: `来源：平台模型 · 就绪状态：${readiness.label}`};
+  const lines = [`来源：平台模型 · 就绪状态：${readiness.label}`];
+  if (!readiness.ready) {
+    const detail = modelUnavailableDetail(kind, model);
+    if (detail !== readiness.label) {
+      lines.push(detail);
+    }
+    lines.push('请重新选择或补齐模型配置。');
+  }
+  return {
+    value: model.label,
+    muted: false,
+    statusShort: readiness.label,
+    tone: readiness.ready ? 'info' : 'warning',
+    lines,
+  };
 }
 
-function candidateLabel(model: AdminModel, kind: 'chat' | 'embedding' | 'rerank' = 'chat'): string {
+function modelIssueNote(
+  kind: CandidateKind,
+  kindLabel: string,
+  modelId: string | null | undefined,
+  models: AdminModel[],
+  modelsReady: boolean,
+  modelsFailed: boolean,
+): string | null {
+  if (modelsFailed) {
+    return '模型目录读取失败，候选模型与就绪状态无法确认。';
+  }
+  if (!modelsReady || modelId === undefined) {
+    return null;
+  }
+  if (modelId === null) {
+    if (kind === 'rerank') {
+      return null;
+    }
+    const impact = kind === 'chat'
+      ? '账号的记忆写回与记忆整理将被拒绝'
+      : '记忆索引与知识库建库、检索将被拒绝';
+    return `未配置${kindLabel}：${impact}。`;
+  }
+  const model = models.find(item => item.model_id === modelId) ?? null;
+  if (!model) {
+    return `${kindLabel}「${modelId}」不在模型目录中，请重新选择。`;
+  }
+  const readiness = modelReadiness(model);
+  if (!readiness.ready) {
+    return `${kindLabel}「${model.label}」当前不可用（${modelUnavailableDetail(kind, model)}），请重新选择或补齐模型配置。`;
+  }
+  return null;
+}
+
+function candidateLabel(model: AdminModel, kind: CandidateKind = 'chat'): string {
   const readiness = modelReadiness(model);
   const parts = [model.model_id];
   if (kind === 'embedding') {
@@ -103,26 +346,45 @@ function candidateLabel(model: AdminModel, kind: 'chat' | 'embedding' | 'rerank'
   return `${model.label}（${parts.join('，')}）`;
 }
 
-function candidateOptions(models: AdminModel[], kind: 'chat' | 'embedding' | 'rerank' = 'chat') {
-  return models.map(model => ({value: model.model_id, label: candidateLabel(model, kind)}));
+function candidateOptions(models: AdminModel[], kind: CandidateKind = 'chat'): ModelOption[] {
+  return models.map(model => ({
+    value: model.model_id,
+    label: candidateLabel(model, kind),
+    model,
+    kind,
+  }));
 }
 
-function FieldExtra({
-  description,
-  emptyHint,
-  incompleteHint,
-}: {
-  description: string;
-  emptyHint: string | null;
-  incompleteHint?: string | null;
-}) {
+function modelOptionMeta(model: AdminModel, kind: CandidateKind): string {
+  const parts = [model.model_id];
+  if (kind === 'embedding') {
+    const dimension = effectiveEmbeddingDimension(model);
+    parts.push(dimension != null ? `向量维度 ${dimension}` : '向量维度未补齐');
+  }
+  return parts.join(' · ');
+}
+
+function ModelOptionContent({model, kind}: {model: AdminModel; kind: CandidateKind}) {
   const {token} = theme.useToken();
+  const readiness = modelReadiness(model);
   return (
-    <Space orientation="vertical" size={token.marginXXS} style={{display: 'flex'}}>
-      <Typography.Text type="secondary">{description}</Typography.Text>
-      {emptyHint && <Typography.Text type="warning">{emptyHint}</Typography.Text>}
-      {incompleteHint && <Typography.Text type="warning">{incompleteHint}</Typography.Text>}
-    </Space>
+    <Flex vertical gap={token.marginXXS} style={{minWidth: 0}}>
+      <Flex align="center" gap={token.marginXS} style={{minWidth: 0}}>
+        <Typography.Text ellipsis style={{minWidth: 0, flex: 1}}>
+          {model.label}
+        </Typography.Text>
+        {!readiness.ready && (
+          <>
+            {' '}
+            <StateBadge text={readiness.label} />
+          </>
+        )}
+      </Flex>
+      {' '}
+      <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
+        {modelOptionMeta(model, kind)}
+      </Typography.Text>
+    </Flex>
   );
 }
 
@@ -134,8 +396,8 @@ export default function ModelDefaultsPage() {
   const [baseline, setBaseline] = useState<DefaultsSnapshot | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [conflict, setConflict] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<SaveFailureView | null>(null);
+  const [conflict, setConflict] = useState<SaveFailureView | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const defaultsQuery = useQuery({
@@ -165,59 +427,38 @@ export default function ModelDefaultsPage() {
     form.setFieldsValue(next);
   }, [defaults, dirty, form]);
 
-  const memoryCard = cardContent(
-    defaults?.memory_model_id ?? null,
-    models,
-    modelsReady,
-    modelsFailed,
-    '未配置：账号的记忆写回与记忆整理将被拒绝',
-  );
-  const embeddingCard = cardContent(
-    defaults?.embedding_model_id ?? null,
-    models,
-    modelsReady,
-    modelsFailed,
-    '未配置：记忆索引与知识库建库、检索将被拒绝',
-  );
-  const rerankCard = cardContent(
-    defaults?.rerank_model_id ?? null,
-    models,
-    modelsReady,
-    modelsFailed,
-    '未配置：知识库检索重排关闭（保留向量序）',
-  );
-
-  const missingNotes: string[] = [];
-  if (defaults?.memory_model_id === null) {
-    missingNotes.push('未配置记忆模型：账号的记忆写回与记忆整理将被拒绝。');
-  }
-  if (defaults?.embedding_model_id === null) {
-    missingNotes.push('未配置向量模型：记忆索引与知识库建库、检索将被拒绝。');
-  }
-
-  const unavailableNotes: string[] = [];
-  const inspectUnavailable = (kindLabel: string, modelId: string | null) => {
-    if (!modelsReady || modelId === null) {
-      return;
-    }
-    const model = models.find(item => item.model_id === modelId) ?? null;
-    if (!model) {
-      unavailableNotes.push(`${kindLabel}「${modelId}」不在模型目录中，请重新选择。`);
-      return;
-    }
-    const readiness = modelReadiness(model);
-    if (!readiness.ready) {
-      const reason = kindLabel === '向量模型' && effectiveModelState(model) === 'embedding_dimension_incomplete'
-        ? '向量维度未补齐，不可用于向量用途、不路由不计费；请先在模型配置补齐向量维度'
-        : readiness.label;
-      unavailableNotes.push(
-        `${kindLabel}「${model.label}」当前不可用（${reason}），请重新选择或补齐模型配置。`,
-      );
-    }
+  const failedCard: ModelCardView = {
+    value: '—',
+    muted: true,
+    statusShort: '读取失败',
+    tone: 'warning',
+    lines: ['默认模型配置读取失败，请刷新页面后重试。'],
   };
-  inspectUnavailable('记忆模型', defaults?.memory_model_id ?? null);
-  inspectUnavailable('向量模型', defaults?.embedding_model_id ?? null);
-  inspectUnavailable('默认重排模型', defaults?.rerank_model_id ?? null);
+  const memoryView = defaultsFailed
+    ? failedCard
+    : modelCardView('chat', defaults?.memory_model_id ?? null, models, modelsReady, modelsFailed,
+      '未配置：账号的记忆写回与记忆整理将被拒绝');
+  const embeddingView = defaultsFailed
+    ? failedCard
+    : modelCardView('embedding', defaults?.embedding_model_id ?? null, models, modelsReady, modelsFailed,
+      '未配置：记忆索引与知识库建库、检索将被拒绝');
+  const rerankView = defaultsFailed
+    ? failedCard
+    : modelCardView('rerank', defaults?.rerank_model_id ?? null, models, modelsReady, modelsFailed,
+      '未配置：知识库检索重排关闭（保留向量序）', true);
+
+  const memoryIssue = modelIssueNote(
+    'chat', '记忆模型', defaults === undefined ? undefined : defaults.memory_model_id,
+    models, modelsReady, modelsFailed,
+  );
+  const embeddingIssue = modelIssueNote(
+    'embedding', '向量模型', defaults === undefined ? undefined : defaults.embedding_model_id,
+    models, modelsReady, modelsFailed,
+  );
+  const rerankIssue = modelIssueNote(
+    'rerank', '默认重排模型', defaults === undefined ? undefined : defaults.rerank_model_id,
+    models, modelsReady, modelsFailed,
+  );
 
   const memoryCandidates = memoryModelCandidates(models);
   const embeddingCandidates = embeddingModelCandidates(models);
@@ -243,24 +484,38 @@ export default function ModelDefaultsPage() {
     modelsReady && rerankCandidates.length === 0
       ? '暂无重排模型候选：请先在模型渠道维护 purpose=rerank 的模型。'
       : null;
-  const embeddingLabelRender = ({value}: {value: unknown}) => {
+
+  const memoryFieldLines = [
+    '供记忆写回与记忆整理调用；仅对话模型可选。',
+    ...(memoryIssue ? [memoryIssue] : []),
+    ...(memoryEmptyHint ? [memoryEmptyHint] : []),
+  ];
+  const embeddingFieldLines = [
+    '记忆与知识库共用，切换后既有知识库保持旧模型（换模型须新建库），记忆侧需重建索引。',
+    ...(embeddingIssue ? [embeddingIssue] : []),
+    ...(embeddingEmptyHint ? [embeddingEmptyHint] : []),
+    ...(excludedEmbeddingHint ? [excludedEmbeddingHint] : []),
+  ];
+  const rerankFieldLines = [
+    '未配置时重排关闭；配置后不可用或调用失败会保留向量序并记录原因，不静默关闭。',
+    ...(rerankIssue ? [rerankIssue] : []),
+    ...(rerankEmptyHint ? [rerankEmptyHint] : []),
+  ];
+  const memoryFieldTone = memoryIssue || memoryEmptyHint ? 'warning' : 'info';
+  const embeddingFieldTone =
+    embeddingIssue || embeddingEmptyHint || excludedEmbeddingHint ? 'warning' : 'info';
+  const rerankFieldTone = rerankIssue || rerankEmptyHint ? 'warning' : 'info';
+
+  const selectedLabelRender = ({value}: {value: unknown}) => {
     const id = typeof value === 'string' ? value : null;
     if (!id) {
       return null;
     }
     const model = models.find(item => item.model_id === id);
-    return model ? candidateLabel(model, 'embedding') : id;
+    return model ? <SelectedModelLabel model={model} /> : id;
   };
-  const rerankLabelRender = ({value}: {value: unknown}) => {
-    const id = typeof value === 'string' ? value : null;
-    if (!id) {
-      return null;
-    }
-    const model = models.find(item => item.model_id === id);
-    return model ? candidateLabel(model, 'rerank') : id;
-  };
-  const emptyOptions = (
-    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无可选模型" />
+  const emptyOptions = (hint: string | null) => (
+    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={hint ?? '暂无可选模型'} />
   );
 
   const reset = () => {
@@ -291,7 +546,9 @@ export default function ModelDefaultsPage() {
       setConflict(null);
       message.info(`已重新读取最新配置（v${latest.version}）；当前未保存的选择已保留，请确认后重新保存`);
     } catch (cause) {
-      setRefreshError(`刷新最新配置失败：${saveFailureText(cause)}`);
+      setRefreshError(
+        `刷新最新配置失败：${formatFailureLine(describeFailure(cause, '请稍后重试'))}`,
+      );
     } finally {
       setRefreshing(false);
     }
@@ -323,11 +580,11 @@ export default function ModelDefaultsPage() {
       message.success(`默认模型已保存（版本 v${result.version}），新配置立即生效`);
       await queryClient.invalidateQueries({queryKey: ['platform-model-defaults']});
     } catch (cause) {
-      const failureText = saveFailureText(cause);
+      const failure = describeFailure(cause, '默认模型保存失败，请稍后重试');
       if (isVersionConflict(cause)) {
-        setConflict(failureText);
+        setConflict(failure);
       } else {
-        setSaveError(failureText);
+        setSaveError(failure);
       }
     } finally {
       setSaving(false);
@@ -342,7 +599,7 @@ export default function ModelDefaultsPage() {
           showIcon
           title="默认模型配置读取失败"
           description="请刷新页面后重试；读取失败期间不可保存。"
-          style={{marginBottom: token.marginLG}}
+          style={{marginBottom: token.marginMD}}
         />
       )}
       {modelsFailed && (
@@ -351,82 +608,95 @@ export default function ModelDefaultsPage() {
           showIcon
           title="模型目录读取失败"
           description="候选模型与就绪状态无法确认，暂不可保存默认模型。"
-          style={{marginBottom: token.marginLG}}
+          style={{marginBottom: token.marginMD}}
         />
       )}
-      {loaded && missingNotes.length > 0 && (
-        <Alert
-          type="warning"
-          showIcon
-          title="默认模型未配置"
-          description={missingNotes.join(' ')}
-          style={{marginBottom: token.marginLG}}
-        />
-      )}
-      {loaded && unavailableNotes.length > 0 && (
-        <Alert
-          type="warning"
-          showIcon
-          title="默认模型不可用"
-          description={unavailableNotes.join(' ')}
-          style={{marginBottom: token.marginLG}}
-        />
-      )}
-      <Row gutter={[token.marginMD, token.marginMD]} style={{marginBottom: token.marginLG}}>
-        <Col xs={24} sm={6}>
+      <div style={{marginBottom: token.marginMD}}>
+        <MetricGrid columns={4}>
           <MetricCard
-            label="记忆模型"
-            value={cardsLoading || defaultsFailed ? '—' : memoryCard.value}
-            hint={
-              defaultsFailed
-                ? '读取失败'
-                : cardsLoading
-                  ? undefined
-                  : memoryCard.hint
-            }
+            label={(
+              <InlineLabel
+                text="记忆模型"
+                icon={cardsLoading ? undefined : (
+                  <HintIcon
+                    label={`记忆模型状态：${memoryView.statusShort}`}
+                    tone={memoryView.tone}
+                    lines={memoryView.lines}
+                  />
+                )}
+              />
+            )}
+            value={(
+              <SummaryValue
+                text={cardsLoading ? '—' : memoryView.value}
+                muted={cardsLoading || memoryView.muted}
+              />
+            )}
             loading={cardsLoading}
           />
-        </Col>
-        <Col xs={24} sm={6}>
           <MetricCard
-            label="向量模型"
-            value={cardsLoading || defaultsFailed ? '—' : embeddingCard.value}
-            hint={
-              defaultsFailed
-                ? '读取失败'
-                : cardsLoading
-                  ? undefined
-                  : embeddingCard.hint
-            }
+            label={(
+              <InlineLabel
+                text="向量模型"
+                icon={cardsLoading ? undefined : (
+                  <HintIcon
+                    label={`向量模型状态：${embeddingView.statusShort}`}
+                    tone={embeddingView.tone}
+                    lines={embeddingView.lines}
+                  />
+                )}
+              />
+            )}
+            value={(
+              <SummaryValue
+                text={cardsLoading ? '—' : embeddingView.value}
+                muted={cardsLoading || embeddingView.muted}
+              />
+            )}
             loading={cardsLoading}
           />
-        </Col>
-        <Col xs={24} sm={6}>
           <MetricCard
-            label="默认重排模型"
-            value={cardsLoading || defaultsFailed ? '—' : rerankCard.value}
-            hint={
-              defaultsFailed
-                ? '读取失败'
-                : cardsLoading
-                  ? undefined
-                  : rerankCard.hint
-            }
+            label={(
+              <InlineLabel
+                text="默认重排模型"
+                icon={cardsLoading ? undefined : (
+                  <HintIcon
+                    label={`默认重排模型状态：${rerankView.statusShort}`}
+                    tone={rerankView.tone}
+                    lines={rerankView.lines}
+                  />
+                )}
+              />
+            )}
+            value={(
+              <SummaryValue
+                text={cardsLoading ? '—' : rerankView.value}
+                muted={cardsLoading || rerankView.muted}
+              />
+            )}
             loading={cardsLoading}
           />
-        </Col>
-        <Col xs={24} sm={6}>
           <MetricCard
             label="配置版本"
-            value={
-              defaultsQuery.isLoading || defaultsFailed
-                ? '—'
-                : defaults
-                  ? defaults.version > 0
-                    ? `v${defaults.version}`
-                    : '未设置'
-                  : '—'
-            }
+            value={(
+              <SummaryValue
+                text={
+                  defaultsQuery.isLoading || defaultsFailed
+                    ? '—'
+                    : defaults
+                      ? defaults.version > 0
+                        ? `v${defaults.version}`
+                        : '未设置'
+                      : '—'
+                }
+                muted={
+                  defaultsQuery.isLoading ||
+                  defaultsFailed ||
+                  !defaults ||
+                  defaults.version <= 0
+                }
+              />
+            )}
             hint={
               defaultsQuery.isLoading || defaultsFailed
                 ? undefined
@@ -438,8 +708,8 @@ export default function ModelDefaultsPage() {
             }
             loading={defaultsQuery.isLoading}
           />
-        </Col>
-      </Row>
+        </MetricGrid>
+      </div>
       <Form<DefaultsFormValues>
         aria-label="默认模型设置"
         form={form}
@@ -461,8 +731,8 @@ export default function ModelDefaultsPage() {
               showIcon
               title="默认模型配置已被他人更新，请刷新后重试"
               description={(
-                <Space orientation="vertical" size={token.marginXXS} style={{display: 'flex'}}>
-                  <Typography.Text>{conflict}</Typography.Text>
+                <Space orientation="vertical" size={token.marginXS} style={{display: 'flex'}}>
+                  <FailureDetail failure={conflict} />
                   <Typography.Text type="secondary">
                     点击「刷新最新配置」将重新读取默认模型配置并回显最新版本；当前未保存的选择会保留，请确认后重新保存。
                   </Typography.Text>
@@ -482,72 +752,81 @@ export default function ModelDefaultsPage() {
               type="error"
               showIcon
               title="默认模型保存失败"
-              description={saveError}
+              description={<FailureDetail failure={saveError} />}
               style={{marginBottom: token.marginMD}}
             />
           )}
           <FormGrid>
             <Form.Item
               name="memory_model_id"
-              label="记忆模型"
-              style={{marginBottom: 0}}
-              extra={
-                <FieldExtra
-                  description="仅 model_purpose=chat 的记忆/对话模型候选；供记忆写回与记忆整理调用。"
-                  emptyHint={memoryEmptyHint}
+              label={(
+                <InlineLabel
+                  text="记忆模型"
+                  icon={<HintIcon label="记忆模型提示" tone={memoryFieldTone} lines={memoryFieldLines} />}
                 />
-              }>
+              )}
+              style={{marginBottom: 0}}>
               <Select
+                aria-label="记忆模型"
                 allowClear
                 showSearch
                 optionFilterProp="label"
                 placeholder="未配置记忆模型"
                 loading={modelsQuery.isLoading}
                 options={memoryOptions}
-                notFoundContent={emptyOptions}
+                optionRender={option => (
+                  <ModelOptionContent model={option.data.model} kind={option.data.kind} />
+                )}
+                labelRender={selectedLabelRender}
+                notFoundContent={emptyOptions(memoryEmptyHint)}
               />
             </Form.Item>
             <Form.Item
               name="embedding_model_id"
-              label="向量模型"
-              style={{marginBottom: 0}}
-              extra={
-                <FieldExtra
-                  description="仅 model_purpose=embedding 且维度规格有效的向量模型候选（不要求上架）；来源为平台模型（客户端本地档属自定义模型，不在此维护）。记忆与知识库共用同一向量模型，切换后既有知识库保持旧模型（换模型须新建库），记忆侧需重建索引。"
-                  emptyHint={embeddingEmptyHint}
-                  incompleteHint={excludedEmbeddingHint}
+              label={(
+                <InlineLabel
+                  text="向量模型"
+                  icon={<HintIcon label="向量模型提示" tone={embeddingFieldTone} lines={embeddingFieldLines} />}
                 />
-              }>
+              )}
+              style={{marginBottom: 0}}>
               <Select
+                aria-label="向量模型"
                 allowClear
                 showSearch
                 optionFilterProp="label"
                 placeholder="未配置向量模型"
                 loading={modelsQuery.isLoading}
                 options={embeddingOptions}
-                labelRender={embeddingLabelRender}
-                notFoundContent={emptyOptions}
+                optionRender={option => (
+                  <ModelOptionContent model={option.data.model} kind={option.data.kind} />
+                )}
+                labelRender={selectedLabelRender}
+                notFoundContent={emptyOptions(embeddingEmptyHint)}
               />
             </Form.Item>
             <Form.Item
               name="rerank_model_id"
-              label="默认重排模型"
-              style={{marginBottom: 0}}
-              extra={
-                <FieldExtra
-                  description="仅 model_purpose=rerank 的模型候选（billing_profile=rerank_input）；未配置时重排关闭。配置后不可用或调用失败将保留向量序并记录 rerank_failed/审计原因，不静默关闭。"
-                  emptyHint={rerankEmptyHint}
+              label={(
+                <InlineLabel
+                  text="默认重排模型"
+                  icon={<HintIcon label="默认重排模型提示" tone={rerankFieldTone} lines={rerankFieldLines} />}
                 />
-              }>
+              )}
+              style={{marginBottom: 0}}>
               <Select
+                aria-label="默认重排模型"
                 allowClear
                 showSearch
                 optionFilterProp="label"
                 placeholder="未配置重排模型"
                 loading={modelsQuery.isLoading}
                 options={rerankOptions}
-                labelRender={rerankLabelRender}
-                notFoundContent={emptyOptions}
+                optionRender={option => (
+                  <ModelOptionContent model={option.data.model} kind={option.data.kind} />
+                )}
+                labelRender={selectedLabelRender}
+                notFoundContent={emptyOptions(rerankEmptyHint)}
               />
             </Form.Item>
           </FormGrid>

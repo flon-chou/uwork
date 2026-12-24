@@ -1514,12 +1514,49 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     ).not.toHaveLength(0);
   });
 
-  it('列表展示九种状态与平台价摘要，缺失显示价格未配置', async () => {
+  it('价格版本形态不一致展示待重发告警，并支持按当前描述重新发布平台价', async () => {
+    const reason = '价格版本计价形态与模型描述不一致（历史版本须按当前描述重新发布）';
+    const model = adminModelFixture({
+      state: 'price_profile_mismatch',
+      default_state: 'price_profile_mismatch',
+      state_reason: reason,
+      default_reason: reason,
+    });
+    const fetchMock = await openModel(model);
+    const drawer = screen.getByRole('dialog', {name: `配置模型 · ${model.label}`});
+    expect(within(drawer).getAllByText('价格版本待重发').length).toBeGreaterThan(0);
+    expect(
+      within(drawer).getByText('当前生效价格版本的计价形态与模型描述不一致（历史版本）：点击「保存」按当前描述重新发布平台价'),
+    ).toBeInTheDocument();
+    expect(within(drawer).queryByText(/价格维度未补齐：模型不可用/)).toBeNull();
+    expect(within(drawer).queryByText(/存在未提供原价维度/)).toBeNull();
+
+    // 未改任何字段直接保存：仍按当前描述重新发布平台价（不要求改系数凑新版本）
+    await userEvent.click(within(drawer).getByRole('button', {name: '保存'}));
+    expect(await screen.findByText(`二次确认：发布${model.label}平台价`)).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
+    await waitFor(() => expect(
+      (fetchMock.mock.calls as Array<[string, RequestInit]>).some(
+        ([url, init]) => String(url).endsWith('/model-prices') && init?.method === 'POST',
+      ),
+    ).toBe(true));
+    const priceCall = (fetchMock.mock.calls as Array<[string, RequestInit]>).find(
+      ([url, init]) => String(url).endsWith('/model-prices') && init?.method === 'POST',
+    );
+    expect(JSON.parse(String(priceCall?.[1]?.body))).toMatchObject({
+      model_id: model.model_id,
+      coefficient: model.coefficient,
+      min_charge_credits: model.min_charge_credits,
+    });
+  });
+
+  it('列表展示十种状态与平台价摘要，缺失显示价格未配置', async () => {
     const states: Array<[AdminModel['state'], string]> = [
       ['disabled', '已下架'],
       ['pending_config', '待配置'],
       ['missing_channel', '缺渠道'],
       ['missing_price', '缺价格'],
+      ['price_profile_mismatch', '价格版本待重发'],
       ['price_incomplete', '价格维度未补齐'],
       ['missing_coefficient', '系数未填'],
       ['embedding_dimension_incomplete', '向量维度未补齐'],
@@ -1552,7 +1589,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     states.forEach(([, label]) => expect(screen.getAllByText(label).length).toBeGreaterThan(0));
     expect(screen.getByText('待生效')).toBeInTheDocument();
     expect(screen.getByText('2 个渠道')).toBeInTheDocument();
-    expect(screen.getAllByText('输入 1000 / 输出 2000 积分/百万 token')).toHaveLength(9);
+    expect(screen.getAllByText('输入 1000 / 输出 2000 积分/百万 token')).toHaveLength(10);
     expect(screen.queryByText(/level_map|thinking_ineffective_risk|display_group|sort_order/)).toBeNull();
   });
 

@@ -9,6 +9,7 @@ const MODEL_STATE_LABELS: Record<AdminModelState, string> = {
   pending_config: '待配置',
   missing_channel: '缺渠道',
   missing_price: '缺价格',
+  price_profile_mismatch: '价格版本待重发',
   price_incomplete: '价格维度未补齐',
   missing_coefficient: '系数未填',
   embedding_dimension_incomplete: '向量维度未补齐',

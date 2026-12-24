@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ByokProvider, CustomModelRow, ModelRow, PreferencesResult } from "../../../api";
@@ -176,7 +176,7 @@ describe("ModelManagementModal", () => {
     expect(onAdd).toHaveBeenCalledTimes(1);
   });
 
-  it("无改动时保存禁用，改动后可恢复默认且不再含极速预设", async () => {
+  it("无改动时保存禁用，改动后启用且不提供恢复默认入口", async () => {
     stubBridge();
     renderModal();
     expect(await screen.findByRole("columnheader", { name: "模型名称" })).toBeInTheDocument();
@@ -192,8 +192,7 @@ describe("ModelManagementModal", () => {
     await screen.findByRole("switch", { name: "thinking-p1" });
     await userEvent.click(screen.getByRole("switch", { name: "thinking-p1" }));
     expect(screen.getByRole("button", { name: "保存设置" })).toBeEnabled();
-    await userEvent.click(screen.getByRole("button", { name: "恢复默认" }));
-    expect(screen.getByRole("button", { name: "保存设置" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "恢复默认" })).toBeNull();
   });
 
   it("平台未上架模型不展示", async () => {
@@ -228,24 +227,19 @@ describe("ModelManagementModal", () => {
     expect(payload.overrides["byok:m1"]).toMatchObject({ display: false });
   });
 
-  it("已保存覆盖可恢复默认并在保存时删除对应键", async () => {
-    const save = stubBridge({
-      prefs: preferences({ p1: { thinking: false, level: "off", display: false, window_tokens: 50000 } }),
+  it("已保存覆盖保持生效且无处可重置", async () => {
+    stubBridge({
+      prefs: preferences({ p1: { thinking: false, level: "off", display: false, window_tokens: 400_000 } }),
     });
     renderModal();
     await screen.findByRole("switch", { name: "thinking-p1" });
-    await userEvent.click(screen.getByRole("button", { name: "恢复默认" }));
-    expect(screen.getByRole("switch", { name: "thinking-p1" })).toBeChecked();
-    expect(screen.getByRole("button", { name: "保存设置" })).toBeEnabled();
-    await userEvent.click(screen.getByRole("button", { name: "保存设置" }));
-
-    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-    const payload = save.mock.calls[0]?.[0] as { overrides: Record<string, unknown> };
-    expect(payload.overrides).not.toHaveProperty("p1");
+    expect(screen.getByRole("switch", { name: "thinking-p1" })).not.toBeChecked();
+    expect(screen.queryByRole("button", { name: "恢复默认" })).toBeNull();
+    expect(screen.getByRole("button", { name: "保存设置" })).toBeDisabled();
   });
 
   it("自定义模型未声明思考时后三列置灰", async () => {
-    stubBridge({ customModels: [customModel("m1", { supports_thinking: false })] });
+    stubBridge({ customModels: [customModel("m1", { supports_thinking: false, context_size: 1_000_000 })] });
     renderModal();
     await chooseCustomTab();
 
@@ -284,20 +278,56 @@ describe("ModelManagementModal", () => {
     });
   });
 
-  it("平台默认窗口按 tokens 读取，1M 模型为 200K", async () => {
+  it("上下文窗口只提供 200K / 400K / 1M 三档且 1M 模型默认落在 200K", async () => {
     stubBridge({models: [platformModel("p1", {
       context_size: 1_000_000,
       default_window_tokens: 200_000,
-      // 混合地板：内核对 1M 模型返回 [200000, 900000]，出厂默认恰在下限
       slider_bounds: [200_000, 900_000],
     })]});
     renderModal();
     const slider = await screen.findByRole("slider", {name: "window-p1"});
-    expect(slider).toHaveAttribute("aria-valuenow", "200000");
-    expect(screen.queryByText(/占模型上限/)).not.toBeInTheDocument();
+    expect(slider).toHaveAttribute("aria-valuetext", "200K");
     expect(screen.getByText("200K")).toBeInTheDocument();
-    expect(screen.getByText("900K")).toBeInTheDocument();
-    expect(screen.queryByText(/达到阈值触发压缩/)).not.toBeInTheDocument();
+    expect(screen.getByText("400K")).toBeInTheDocument();
+    expect(screen.getByText("1M")).toBeInTheDocument();
+    expect(screen.queryByText("900K")).toBeNull();
+  });
+
+  it("切换档位按整档 tokens 保存", async () => {
+    const save = stubBridge({models: [platformModel("p1", {
+      context_size: 1_000_000,
+      default_window_tokens: 200_000,
+    })]});
+    renderModal();
+    const slider = await screen.findByRole("slider", {name: "window-p1"});
+    fireEvent.keyDown(slider, {keyCode: 39});
+    await userEvent.click(screen.getByRole("button", {name: "保存设置"}));
+
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    const payload = save.mock.calls[0]?.[0] as { overrides: Record<string, { window_tokens?: number }> };
+    expect(payload.overrides.p1.window_tokens).toBe(400_000);
+  });
+
+  it("三档都容不下的小模型不提供选择，按模型最大窗口走", async () => {
+    stubBridge({models: [platformModel("small", {context_size: 128_000, default_window_tokens: 115_200})]});
+    renderModal();
+    expect(await screen.findByText("115K")).toBeInTheDocument();
+    expect(screen.queryByRole("slider", {name: "window-small"})).toBeNull();
+  });
+
+  it("只改一个控件不清掉该行其他已保存覆盖", async () => {
+    const save = stubBridge({
+      models: [platformModel("p1", {context_size: 1_000_000, default_window_tokens: 200_000})],
+      prefs: preferences({ p1: { window_tokens: 400_000 } }),
+    });
+    renderModal();
+    await screen.findByRole("switch", { name: "thinking-p1" });
+    await userEvent.click(screen.getByRole("switch", { name: "thinking-p1" }));
+    await userEvent.click(screen.getByRole("button", { name: "保存设置" }));
+
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    const payload = save.mock.calls[0]?.[0] as { overrides: Record<string, { window_tokens?: number }> };
+    expect(payload.overrides.p1.window_tokens).toBe(400_000);
   });
 
   it("模型管理支持搜索与分页", async () => {

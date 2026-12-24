@@ -4,18 +4,12 @@ import type { ModelRow, OverrideEntry } from "../../api";
 
 const PLATFORM_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
 const LEVEL_LABELS: Record<string, string> = { off: "关", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最大" };
-const kfmt = (tokens: number) => tokens >= 1000 ? `${Math.round(tokens / 1000)}K` : String(tokens);
+const kfmt = (tokens: number) => tokens >= 1_000_000
+  ? `${tokens / 1_000_000}M`
+  : tokens >= 1000 ? `${Math.round(tokens / 1000)}K` : String(tokens);
 
-function windowScaleLabels(min: number, max: number): string[] {
-  const labels = [kfmt(min)];
-  const mid = Math.round((min + max) / 2000) * 1000;
-  if (mid > min && mid < max) {
-    const label = kfmt(mid);
-    if (label !== kfmt(min) && label !== kfmt(max)) labels.push(label);
-  }
-  labels.push(kfmt(max));
-  return labels;
-}
+/** 上下文窗口只提供这三档；新增档位改这张表即可（用户裁定 2026-12-24）。 */
+const WINDOW_TIERS = [200_000, 400_000, 1_000_000] as const;
 
 export interface CellProps {
   row: ModelRow;
@@ -101,29 +95,36 @@ export function DisplayCell({ row, value, onChange }: CellProps) {
 }
 
 export function WindowCell({ row, value, onChange }: CellProps) {
-  if (!row.slider_bounds || !row.context_size) return <Tag>窗口未知</Tag>;
-  const [min, max] = row.slider_bounds;
-  if (min > max) return <Tag>窗口未知</Tag>;
-  // 滑杆钳到区间；混合地板下大窗口模型出厂默认恰在下限（§9.4）
-  const current = Math.min(max, Math.max(min, value.window_tokens ?? min));
+  const contextSize = row.context_size;
+  if (!contextSize) return <Tag>窗口未知</Tag>;
+  const tiers = WINDOW_TIERS.filter((tier) => tier <= contextSize);
+  // 三档都容不下的小模型不提供选择，按模型最大窗口走
+  if (tiers.length === 0) return <Tag>{kfmt(row.default_window_tokens ?? contextSize)}</Tag>;
+  if (tiers.length === 1) return <Tag>{kfmt(tiers[0])}</Tag>;
+  const current = value.window_tokens;
+  const index = current === undefined
+    ? 0
+    : tiers.reduce((best, tier, at) => (Math.abs(tier - current) < Math.abs(tiers[best] - current) ? at : best), 0);
+  const tokensAt = (at: number) => tiers[at] ?? tiers[0];
   return (
     <div className="uw-window-cell">
       <Slider
         className="uw-window-slider"
         ariaLabelForHandle={`window-${row.model_id}`}
-        ariaValueTextFormatterForHandle={(tokens) => kfmt(tokens)}
-        min={min}
-        max={max}
-        value={current}
+        ariaValueTextFormatterForHandle={(at) => kfmt(tokensAt(at))}
+        min={0}
+        max={tiers.length - 1}
+        step={1}
+        value={index}
         disabled={!row.is_available || (row.source === "custom" && !row.supports_thinking)}
-        tooltip={{ formatter: (tokens) => kfmt(tokens ?? current) }}
-        onChange={(windowTokens) => onChange({ window_tokens: windowTokens })}
+        tooltip={{ formatter: (at) => kfmt(tokensAt(at ?? index)) }}
+        onChange={(at) => onChange({ window_tokens: tokensAt(at) })}
       />
       <div className="uw-window-scale" aria-hidden="true">
         <span className="uw-window-scale-ticks" />
         <span className="uw-window-scale-labels">
-          {windowScaleLabels(min, max).map((label, index) => (
-            <span key={index}>{label}</span>
+          {tiers.map((tier) => (
+            <span key={tier}>{kfmt(tier)}</span>
           ))}
         </span>
       </div>

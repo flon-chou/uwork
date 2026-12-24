@@ -27,6 +27,15 @@ class ModelDisplayNameTest {
     }
 
     @Test
+    void dropsProviderPrefixOfPlatformModelId() {
+        assertThat(ModelDisplayName.of("dashscope/deepseek-v4.1-flash-1214"))
+                .isEqualTo("Deepseek-V4.1-Flash-1214");
+        assertThat(ModelDisplayName.of("openrouter/anthropic/claude-sonnet"))
+                .isEqualTo("Anthropic/claude-Sonnet");
+        assertThat(ModelDisplayName.of("dashscope/")).isEqualTo("dashscope/");
+    }
+
+    @Test
     void fallsBackToOriginalIdentifierForNullOrBlankInput() {
         assertThat(ModelDisplayName.of(null)).isNull();
         assertThat(ModelDisplayName.of("")).isEmpty();

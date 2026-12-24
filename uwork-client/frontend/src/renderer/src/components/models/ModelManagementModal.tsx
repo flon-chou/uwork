@@ -87,7 +87,6 @@ export function ModelManagementModal({ open, onClose, onAdd }: {
   const providers = useByokProviders(tab === "custom");
   const [keyword, setKeyword] = useState("");
   const [edits, setEdits] = useState<Record<string, OverrideEntry>>({});
-  const [resets, setResets] = useState<Set<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
   const prefs = preferences.data;
   const models = useMemo(() => {
@@ -109,11 +108,8 @@ export function ModelManagementModal({ open, onClose, onAdd }: {
 
   const valueOf = (row: ModelRow): OverrideEntry => {
     const base = baseValue(row);
-    if (resets.has(row.model_id)) return base;
     return { ...base, ...(prefs?.overrides?.[row.model_id] ?? {}), ...(edits[row.model_id] ?? {}) };
   };
-  const dirty = (modelId: string) =>
-    edits[modelId] !== undefined || resets.has(modelId) || prefs?.overrides?.[modelId] !== undefined;
   const invalidRows = models.filter((row) => {
     if (!row.is_available) return false;
     const value = valueOf(row);
@@ -124,28 +120,10 @@ export function ModelManagementModal({ open, onClose, onAdd }: {
     ));
   });
   const applyEdit = (modelId: string, patch: OverrideEntry) => {
-    setResets((previous) => {
-      const next = new Set(previous);
-      next.delete(modelId);
-      return next;
-    });
     setEdits((previous) => ({
       ...previous,
       [modelId]: { ...(previous[modelId] ?? {}), ...patch },
     }));
-  };
-  const resetModel = (modelId: string) => {
-    setEdits((previous) => {
-      const next = { ...previous };
-      delete next[modelId];
-      return next;
-    });
-    setResets((previous) => {
-      const next = new Set(previous);
-      if (prefs?.overrides?.[modelId] !== undefined) next.add(modelId);
-      else next.delete(modelId);
-      return next;
-    });
   };
   const save = async () => {
     if (prefs === undefined) return;
@@ -156,15 +134,15 @@ export function ModelManagementModal({ open, onClose, onAdd }: {
     setSaving(true);
     try {
       const overrides: Record<string, OverrideEntry> = { ...(prefs.overrides ?? {}) };
-      for (const modelId of resets) delete overrides[modelId];
-      Object.assign(overrides, edits);
+      for (const [modelId, patch] of Object.entries(edits)) {
+        overrides[modelId] = { ...(overrides[modelId] ?? {}), ...patch };
+      }
       const result = await window.uwork.settings.savePreferences({ defaults: prefs.defaults, overrides });
       if (result.status !== 200) {
         message.error("保存失败，请稍后重试");
         return;
       }
       setEdits({});
-      setResets(new Set());
       await preferences.refetch();
       message.success("已保存，下一轮生效");
       onClose();
@@ -195,9 +173,6 @@ export function ModelManagementModal({ open, onClose, onAdd }: {
                 {PROTOCOL_LABEL[protocol] ?? "自定义"}
               </Tag>
             )}
-            {dirty(row.model_id) && (
-              <Button size="small" type="link" className="uw-model-reset" onClick={() => resetModel(row.model_id)}>恢复默认</Button>
-            )}
           </div>
         );
       },
@@ -225,7 +200,7 @@ export function ModelManagementModal({ open, onClose, onAdd }: {
       title: (
         <ColumnHelp
           label="上下文窗口"
-          help="达到该窗口时触发上下文压缩；下限为系统保留输出与压缩缓冲，随模型上下文上限不同而不同。"
+          help="上下文达到该窗口时，自动压缩较早的对话。"
         />
       ),
       key: "window",
@@ -237,7 +212,7 @@ export function ModelManagementModal({ open, onClose, onAdd }: {
   ];
   const loading = catalog.isPending || preferences.isPending || (tab === "custom" && customModels.isPending);
   const queryError = tab === "custom" ? customModels.error : catalog.error ?? preferences.error;
-  const saveDisabled = (Object.keys(edits).length === 0 && resets.size === 0) || invalidRows.length > 0;
+  const saveDisabled = Object.keys(edits).length === 0 || invalidRows.length > 0;
 
   return (
     <Modal

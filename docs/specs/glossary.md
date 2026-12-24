@@ -202,7 +202,7 @@
 | 思考模式输出价 | `thinking_output_price` | 供应商原价上的可选模式价：本轮输出思考过程时全部输出 token（思考与回答）按该价计，不是仅思考 token 单价；未配置按普通输出价计 | 思考 token 单价、推理价 | 计费与定价 |
 | 阶梯价 | `tier_price` | 供应商原价按单次请求输入长度分档的绝对单价（`up_to_input_tokens` + 该档单价）；计费真实支持 | 分段计价 | 计费与定价 |
 | 忙闲时段价 | `time_band_price` | 供应商原价按调用发生时刻的北京时间（UTC+8）时段与星期匹配的绝对单价（跨零点环绕，起止不得相同、不按全天处理）；法定节假日按空闲未实现，另立事项；旧分时计价（折扣/绝对双模式）按本条重构 | — | 计费与定价 |
-| 模型显示名 | `display_name` | 模型人可读名称；平台模型运营覆盖优先，空值按模型 ID 分段首字母大写自动生成 | 模型标签（运营语境） | 模型配置与客户端 |
+| 模型显示名 | `display_name` | 模型人可读名称；平台模型运营覆盖优先，空值按模型 ID 分段首字母大写自动生成，且去掉供应商标识前缀（平台模型 ID = 供应商标识 + "/" + 上游模型 ID） | 模型标签（运营语境） | 模型配置与客户端 |
 | 模型描述 | `model_descriptor` | 由「运营覆盖 > 供应商模型元数据登记 > unknown」解析生成的规范化模型描述：明确给出 `purpose`（`chat`/`embedding`/`rerank`/`unknown`）、`billing_profile`（`chat_token`/`embedding_input`/`rerank_input`/`unknown`）、展示用 `capabilities`、向量维度允许值/默认值/有效值、供应商价格 type 绑定与来源（`registry`/`operator`/`unknown`）；`unknown` 一律 fail-closed，不得回退为对话模型；能力标签不参与用途、计价、就绪、路由或默认模型选择 | 模型分类、模型类型（派生用途时） | 模型网关与三端 |
 | 模型用途 | `model_purpose` | 模型描述字段：`chat`（对话）、`embedding`（向量）、`rerank`（重排）、`unknown`（未登记/未覆盖，fail-closed）；由模型元数据登记与运营覆盖决定，不由 `capabilities` 推导（供应商快照 `TR`/`ME` 均只映射展示能力 `embedding`，不映射为重排） | — | 模型网关与三端 |
 | 计价形态 | `billing_profile` | 模型描述字段：`chat_token`（对话四维计价）、`embedding_input`（向量输入计价）、`rerank_input`（重排输入计价）、`unknown`（未确定，fail-closed）；决定价格维度适用性与就绪判定，随价格版本持久化 | — | 计费、定价与模型网关 |

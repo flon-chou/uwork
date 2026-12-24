@@ -1230,11 +1230,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.uw-model-reset {
-  flex: none;
-  height: auto;
-  padding: 0;
-}
 .uw-thinking-cell {
   display: inline-flex;
   align-items: center;

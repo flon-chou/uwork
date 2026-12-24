@@ -4,11 +4,7 @@ import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import type {AdminModel} from '@/api/model';
 import ModelDefaultsPage from '../ModelDefaultsPage';
-import {
-  embeddingModelCandidates,
-  memoryModelCandidates,
-  rerankModelCandidates,
-} from '../modelDefaultCandidates';
+import {embeddingModelCandidates, memoryModelCandidates, rerankModelCandidates} from '../modelDefaultCandidates';
 
 function jsonResponse(status: number, body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -24,8 +20,6 @@ function adminModel(overrides: Partial<AdminModel> = {}): AdminModel {
     provider: 'deepseek',
     icon_url: null,
     state: 'ready',
-    model_kind: 'chat',
-    pricing_scheme: 'token_four_dim',
     is_available: true,
     default_level: 'medium',
     default_level_override: null,
@@ -50,38 +44,51 @@ function adminModel(overrides: Partial<AdminModel> = {}): AdminModel {
   };
 }
 
+const embeddingSpec = {
+  model_purpose: 'embedding' as const,
+  billing_profile: 'embedding_input' as const,
+  dimension_options: [64, 128, 256, 512, 768, 1024, 1536, 2048],
+  dimension_default: 1024,
+  effective_dimension: 1024,
+  embedding_dimensions: 1024,
+};
+
 const MODELS: AdminModel[] = [
-  adminModel({model_id: 'deepseek/deepseek-v4', label: 'DeepSeek V4', capabilities: ['text', 'thinking']}),
-  adminModel({model_id: 'qwen/qwen4-max', label: 'Qwen4 Max', capabilities: ['text', 'vision']}),
-  adminModel({model_id: 'unknown/legacy-chat', label: '旧对话模型', capabilities: null}),
+  adminModel({model_id: 'deepseek/deepseek-v4', label: 'DeepSeek V4', capabilities: ['text', 'thinking'],
+    model_purpose: 'chat', billing_profile: 'chat_token'}),
+  adminModel({model_id: 'qwen/qwen4-max', label: 'Qwen4 Max', capabilities: ['text', 'vision'],
+    model_purpose: 'chat', billing_profile: 'chat_token'}),
+  adminModel({model_id: 'unknown/legacy-chat', label: '未知模型', capabilities: null,
+    model_purpose: 'unknown', billing_profile: 'unknown'}),
   adminModel({
     model_id: 'bailian/text-embedding-v4',
     label: 'Text Embedding V4',
     capabilities: ['embedding'],
-    embedding_dimensions: 1024,
+    ...embeddingSpec,
   }),
   adminModel({
     model_id: 'bailian/qwen-embed',
     label: 'Qwen Embed',
     capabilities: ['embedding'],
-    embedding_dimensions: 1024,
+    ...embeddingSpec,
     state: 'missing_price',
   }),
   adminModel({
     model_id: 'bailian/qwen-embed-incomplete',
     label: 'Qwen Embed Incomplete',
     capabilities: ['embedding'],
+    model_purpose: 'embedding',
+    billing_profile: 'embedding_input',
+    dimension_options: [],
+    dimension_default: null,
+    effective_dimension: null,
     embedding_dimensions: null,
     state: 'embedding_dimension_incomplete',
   }),
-  adminModel({model_id: 'bailian/wanx-image', label: 'Wanx Image', capabilities: ['image']}),
-  adminModel({
-    model_id: 'bailian/rerank-v1',
-    label: 'Rerank V1',
-    capabilities: ['rerank'],
-    model_kind: 'rerank',
-    pricing_scheme: 'input_token_only',
-  }),
+  adminModel({model_id: 'bailian/wanx-image', label: 'Wanx Image', capabilities: ['image'],
+    model_purpose: 'unknown', billing_profile: 'unknown'}),
+  adminModel({model_id: 'bailian/rerank-v1', label: 'Rerank V1', capabilities: ['rerank'],
+    model_purpose: 'rerank', billing_profile: 'rerank_input'}),
 ];
 
 const UNSET_DEFAULTS = {
@@ -183,7 +190,7 @@ beforeEach(() => {
 });
 
 describe('平台默认模型候选筛选', () => {
-  it('向量模型按 embedding 且维度已补齐筛出，记忆模型排除向量与重排模型且保留未标注能力的行', () => {
+  it('按 model_purpose 分型：向量须维度规格有效、重排只来自 rerank、unknown 不进入任何候选', () => {
     expect(embeddingModelCandidates(MODELS).map(model => model.model_id)).toEqual([
       'bailian/text-embedding-v4',
       'bailian/qwen-embed',
@@ -191,22 +198,17 @@ describe('平台默认模型候选筛选', () => {
     expect(memoryModelCandidates(MODELS).map(model => model.model_id)).toEqual([
       'deepseek/deepseek-v4',
       'qwen/qwen4-max',
-      'unknown/legacy-chat',
     ]);
     expect(rerankModelCandidates(MODELS).map(model => model.model_id)).toEqual([
       'bailian/rerank-v1',
     ]);
-  });
-
-  it('双能力标签模型按 embedding 优先归入向量候选，不进入重排候选', () => {
-    const dual = adminModel({
-      model_id: 'dual/model',
-      capabilities: ['embedding', 'rerank'],
-      embedding_dimensions: 1024,
-    });
-    expect(embeddingModelCandidates([dual]).map(model => model.model_id)).toEqual(['dual/model']);
-    expect(rerankModelCandidates([dual])).toEqual([]);
-    expect(memoryModelCandidates([dual])).toEqual([]);
+    const allCandidateIds = [
+      ...memoryModelCandidates(MODELS),
+      ...embeddingModelCandidates(MODELS),
+      ...rerankModelCandidates(MODELS),
+    ].map(model => model.model_id);
+    expect(allCandidateIds).not.toContain('unknown/legacy-chat');
+    expect(allCandidateIds).not.toContain('bailian/wanx-image');
   });
 });
 
@@ -222,28 +224,20 @@ describe('ModelDefaultsPage', () => {
     expect(
       screen.getByText(/未配置向量模型：记忆索引与知识库建库、检索将被拒绝/),
     ).toBeInTheDocument();
-    expect(
-      screen.getAllByText(/未配置重排模型：知识库检索不启用重排（按向量序返回）/).length,
-    ).toBeGreaterThanOrEqual(2);
-    expect(screen.getAllByText('未配置').length).toBeGreaterThanOrEqual(3);
+    expect(screen.getAllByText('未配置').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('未配置：账号的记忆写回与记忆整理将被拒绝')).toBeInTheDocument();
     expect(screen.getByText('未配置：记忆索引与知识库建库、检索将被拒绝')).toBeInTheDocument();
-    expect(
-      screen.getByText('未配置重排模型：知识库检索不启用重排（按向量序返回）'),
-    ).toBeInTheDocument();
     expect(screen.getByText('未设置')).toBeInTheDocument();
     expect(screen.getByText('尚未保存过默认配置')).toBeInTheDocument();
     expect(screen.getByText('未配置记忆模型')).toBeInTheDocument();
     expect(screen.getByText('未配置向量模型')).toBeInTheDocument();
-    expect(screen.getByText('未配置重排模型')).toBeInTheDocument();
     expect(screen.queryByText('DeepSeek V4')).toBeNull();
     expect(screen.queryByText('Text Embedding V4')).toBeNull();
-    expect(screen.queryByText('Rerank V1')).toBeNull();
     expect(screen.getByRole('button', {name: '保存'})).toBeDisabled();
     expect(screen.getByRole('button', {name: '重置'})).toBeDisabled();
   });
 
-  it('已配置项展示来源与就绪状态，候选按能力标签筛选', async () => {
+  it('已配置项展示来源与就绪状态，候选按模型用途筛选', async () => {
     installApi({defaults: CONFIGURED_DEFAULTS});
     renderPage();
 
@@ -262,7 +256,6 @@ describe('ModelDefaultsPage', () => {
       expect(visibleOptionTexts()).toEqual([
         'DeepSeek V4（deepseek/deepseek-v4）',
         'Qwen4 Max（qwen/qwen4-max）',
-        '旧对话模型（unknown/legacy-chat）',
       ]),
     );
     await userEvent.keyboard('{Escape}');
@@ -275,35 +268,16 @@ describe('ModelDefaultsPage', () => {
         'Qwen Embed（bailian/qwen-embed，向量维度 1024，缺价格）',
       ]),
     );
+    await userEvent.keyboard('{Escape}');
+
+    const rerankSelect = screen.getByRole('combobox', {name: '默认重排模型'});
+    await userEvent.click(rerankSelect);
+    await waitFor(() => expect(visibleOptionTexts()).toEqual(['Rerank V1（bailian/rerank-v1）']));
     expect(
       screen.getByText(
-        '以下向量模型未补齐向量维度，不进入候选：Qwen Embed Incomplete（bailian/qwen-embed-incomplete）；请先在模型配置补齐向量维度。',
+        '以下向量模型未补齐向量维度规格，不进入候选：Qwen Embed Incomplete（bailian/qwen-embed-incomplete）；请先在模型配置补齐维度允许值与默认值。',
       ),
     ).toBeInTheDocument();
-
-    const rerankSelect = screen.getByRole('combobox', {name: '重排模型'});
-    await userEvent.click(rerankSelect);
-    await waitFor(() =>
-      expect(visibleOptionTexts()).toEqual(['Rerank V1（bailian/rerank-v1）']),
-    );
-    await userEvent.keyboard('{Escape}');
-  });
-
-  it('重排模型候选可独立保存，PUT 请求体含三项默认模型', async () => {
-    const {putCalls} = installApi({defaults: UNSET_DEFAULTS});
-    renderPage();
-
-    const memorySelect = await screen.findByRole('combobox', {name: '记忆模型'});
-    await waitFor(() => expect(memorySelect).toBeEnabled());
-    await selectOption('重排模型', 'Rerank V1（bailian/rerank-v1）');
-    await userEvent.click(screen.getByRole('button', {name: '保存'}));
-
-    await waitFor(() => expect(putCalls).toHaveLength(1));
-    expect(putCalls[0]).toEqual({
-      memory_model_id: null,
-      embedding_model_id: null,
-      rerank_model_id: 'bailian/rerank-v1',
-    });
   });
 
   it('候选就绪按 default_state 判定，不要求上架（未上架对话/向量模型也可选）', async () => {
@@ -313,6 +287,8 @@ describe('ModelDefaultsPage', () => {
           model_id: 'deepseek/off-shelf',
           label: '未上架对话',
           capabilities: ['text'],
+          model_purpose: 'chat',
+          billing_profile: 'chat_token',
           state: 'pending_config',
           default_state: 'ready',
           is_available: false,
@@ -321,7 +297,7 @@ describe('ModelDefaultsPage', () => {
           model_id: 'dashscope/emb',
           label: '未上架向量',
           capabilities: ['embedding'],
-          embedding_dimensions: 1024,
+          ...embeddingSpec,
           state: 'ready',
           default_state: 'ready',
           is_available: false,
@@ -369,7 +345,7 @@ describe('ModelDefaultsPage', () => {
     await waitFor(() => expect(screen.getByRole('combobox', {name: '记忆模型'})).toBeEnabled());
   });
 
-  it('选择并保存默认项：请求体仅两个字段，成功后回显新版本与生效提示', async () => {
+  it('选择并保存默认项：请求体仅三个字段，成功后回显新版本与生效提示', async () => {
     const {putCalls, fetchMock} = installApi({defaults: CONFIGURED_DEFAULTS});
     renderPage();
 
@@ -441,39 +417,12 @@ describe('ModelDefaultsPage', () => {
     expect(await screen.findByText('默认模型保存失败')).toBeInTheDocument();
     expect(
       screen.getByText(
-        '模型未就绪；所选模型不在目录、类型不符或未就绪（含向量模型维度未补齐）（MODEL_NOT_READY），trace_id: trace-notready',
+        '模型未就绪；所选模型不在目录、未就绪或模型用途/计价形态与默认项不匹配（MODEL_NOT_READY），trace_id: trace-notready',
       ),
     ).toBeInTheDocument();
     expect(putCalls).toHaveLength(1);
     expect(screen.queryByText(/默认模型已保存/)).toBeNull();
     expect(screen.getByText('有未保存的更改')).toBeInTheDocument();
-  });
-
-  it('默认模型类型不符时展示服务端原因与 MODEL_NOT_READY 语义', async () => {
-    installApi({
-      defaults: {...CONFIGURED_DEFAULTS, rerank_model_id: null},
-      putError: {
-        status: 409,
-        body: {
-          status: 409,
-          code: 'MODEL_NOT_READY',
-          detail: '模型未就绪：模型类型不符：需要 RERANK',
-          reason: '模型类型不符：需要 RERANK',
-          model_state: 'kind_mismatch',
-          trace_id: 'trace-kind',
-        },
-      },
-    });
-    renderPage();
-
-    await selectOption('重排模型', 'Rerank V1（bailian/rerank-v1）');
-    await userEvent.click(screen.getByRole('button', {name: '保存'}));
-
-    expect(
-      await screen.findByText(
-        '模型未就绪：模型类型不符：需要 RERANK；所选模型不在目录、类型不符或未就绪（含向量模型维度未补齐）（MODEL_NOT_READY），trace_id: trace-kind',
-      ),
-    ).toBeInTheDocument();
   });
 
   it('参数被拒时展示 GATEWAY_PARAM_REJECTED 语义', async () => {
@@ -519,13 +468,13 @@ describe('ModelDefaultsPage', () => {
     renderPage();
 
     expect(
-      await screen.findByText(/暂无对话模型候选：请先在模型配置中添加具备对话能力的模型/),
+      await screen.findByText(/暂无对话模型候选：请先在模型渠道维护 purpose=chat 的模型描述/),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/暂无向量模型候选：请先在模型渠道添加能力标签含「向量模型」的模型/),
+      screen.getByText(/暂无向量模型候选：请先在模型渠道维护 purpose=embedding 的模型/),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/暂无重排模型候选：请先在模型渠道添加能力标签含『重排模型』的模型/),
+      screen.getByText(/暂无重排模型候选：请先在模型渠道维护 purpose=rerank 的模型/),
     ).toBeInTheDocument();
     const memorySelect = screen.getByRole('combobox', {name: '记忆模型'});
     await waitFor(() => expect(memorySelect).toBeEnabled());
@@ -540,7 +489,7 @@ describe('ModelDefaultsPage', () => {
         version: 1,
         memory_model_id: 'gone/removed-model',
         embedding_model_id: 'bailian/qwen-embed',
-        rerank_model_id: 'gone/removed-rerank',
+        rerank_model_id: null,
         updated_at: '2026-12-23T01:00:00Z',
       },
     });
@@ -553,10 +502,7 @@ describe('ModelDefaultsPage', () => {
     expect(
       screen.getByText(/向量模型「Qwen Embed」当前不可用（缺价格），请重新选择或补齐模型配置/),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/重排模型「gone\/removed-rerank」不在模型目录中，请重新选择/),
-    ).toBeInTheDocument();
-    expect(screen.getAllByText('不在模型目录').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('不在模型目录')).toBeInTheDocument();
     expect(screen.getByText('来源：平台模型 · 就绪状态：缺价格')).toBeInTheDocument();
 
     const embeddingSelect = screen.getByRole('combobox', {name: '向量模型'});
@@ -588,7 +534,7 @@ describe('ModelDefaultsPage', () => {
     expect(screen.getByText('来源：平台模型 · 就绪状态：向量维度未补齐')).toBeInTheDocument();
     expect(
       screen.getByText(
-        '以下向量模型未补齐向量维度，不进入候选：Qwen Embed Incomplete（bailian/qwen-embed-incomplete）；请先在模型配置补齐向量维度。',
+        '以下向量模型未补齐向量维度规格，不进入候选：Qwen Embed Incomplete（bailian/qwen-embed-incomplete）；请先在模型配置补齐维度允许值与默认值。',
       ),
     ).toBeInTheDocument();
 

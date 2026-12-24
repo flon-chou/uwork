@@ -1,5 +1,6 @@
 package com.uwork.server.modelgateway.relay.service;
 
+import com.uwork.server.modelgateway.relay.model.GatewayCallKind;
 import com.uwork.server.modelgateway.relay.model.NormalizedUsage;
 import com.uwork.server.common.RecoveryProbeAccessor;
 import com.uwork.server.commerce.billing.service.CallAccountService;
@@ -57,21 +58,17 @@ public class MeteringEndpoint {
         onCallFinished(requestId, retrySeq, usageJson, false);
     }
 
-    /** 嵌入出口按嵌入口径归一（仅输入，其余三维明确记 0），用量明细来源记 embedding（§6.5.6）。 */
-    public void onCallFinished(String requestId, int retrySeq, String usageJson, boolean embedding) {
-        onCallFinished(requestId, retrySeq, usageJson, embedding ? "embedding" : "model_call");
-    }
-
-    /** 按出口类型归一用量并结算：embedding/rerank 仅输入，其余四零值；source 落用量明细（§5.13.2）。 */
-    public void onCallFinished(String requestId, int retrySeq, String usageJson, String source) {
-        NormalizedUsage usage = switch (source) {
-            case "embedding" -> normalizer.normalizeEmbedding(usageJson);
-            case "rerank" -> normalizer.normalizeRerank(usageJson);
-            default -> normalizer.normalize(usageJson);
+    /** 按调用类型归一（§6.5.7）：对话四维；嵌入/重排仅输入（其余三维明确记 0），来源分别记 embedding/rerank。 */
+    public void onCallFinished(String requestId, int retrySeq, String usageJson, GatewayCallKind kind) {
+        GatewayCallKind callKind = kind == null ? GatewayCallKind.CHAT : kind;
+        NormalizedUsage usage = switch (callKind) {
+            case EMBEDDING -> normalizer.normalizeEmbedding(usageJson);
+            case RERANK -> normalizer.normalizeRerank(usageJson);
+            case CHAT -> normalizer.normalize(usageJson);
         };
         Long input = usage.measured() ? usage.input() : null;
         // 实测行的输出维度沿旧口径：上游未给出时记 0（旧解析缺省 0）——成本核算要求输入输出俱在，
-        // 落 NULL 会被当作未知成本放弃；嵌入归一自身已给出明确 0
+        // 落 NULL 会被当作未知成本放弃；嵌入/重排归一自身已给出明确 0
         Long output = usage.measured() ? (usage.output() == null ? 0L : usage.output()) : null;
         Long cacheRead = usage.measured() ? usage.cacheRead() : null;
         Long cacheWrite = usage.measured() ? usage.cacheWrite() : null;
@@ -94,10 +91,21 @@ public class MeteringEndpoint {
         if (probe != null) {
             probe.blockAt("USAGE_WRITTEN"); // T08 恢复-1 注入点：usage 已写、结算未提交
         }
+        String source = switch (callKind) {
+            case EMBEDDING -> "embedding";
+            case RERANK -> "rerank";
+            case CHAT -> "model_call";
+        };
         accounting.settleCall(requestId, retrySeq, source);
         if (probe != null) {
             probe.blockAt("SETTLED"); // T08 恢复-1 注入点：结算已提交
         }
+    }
+
+    /** 兼容旧调用：布尔仅区分嵌入出口与对话。 */
+    public void onCallFinished(String requestId, int retrySeq, String usageJson, boolean embedding) {
+        onCallFinished(requestId, retrySeq, usageJson,
+                embedding ? GatewayCallKind.EMBEDDING : GatewayCallKind.CHAT);
     }
 
     /** 流断/异常终态：失败尝试不记账（is_billable=0 已由重试环标）。 */

@@ -22,7 +22,7 @@ const model = (id: string, available = true) => ({
   unavailable_reason: available ? null : "模型下线", display_group: null,
   sort_order: 0, default_level: "off", default_window_tokens: 102400,
   level_map: {}, price: null,
-  slider_bounds: null, has_official_card: true,
+  slider_bounds: null, has_official_card: true, model_purpose: "chat", billing_profile: "chat_token",
 });
 
 interface ChatHarness {
@@ -983,6 +983,7 @@ describe("Chat 会话工作台（新桥）", () => {
       source: "custom",
       provider: "custom",
       icon_url: null,
+      purpose: "chat",
     };
     stub.settings.models.mockResolvedValue({
       overlay_available: true,

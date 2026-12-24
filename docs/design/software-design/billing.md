@@ -78,7 +78,7 @@
 
 **价格三层**：
 
-1. **供应商原价**：按上游 `price_unit` 与币种原样入库（不写死 CNY、不做无凭据换算）；`0` 只表示真免费；四维（输入/缓存未命中、缓存命中、缓存写入、输出）各有三态——有价（含明确 `0`＝真免费）、未提供/待补齐（上游未返回且运营未补：告警，模型不可用）、运营显式声明「不收费」（显式记录并带版本，该维度按 0 计、可计费）；未提供不得自动视作免费或「不适用」，「不收费」须运营显式声明。三态随价格版本落库并随快照固化，版本可回放。上游缺省的维度允许运营补齐（D10）。
+1. **供应商原价**：按上游 `price_unit` 与币种原样入库（不写死 CNY、不做无凭据换算）；`0` 只表示真免费；四维（输入/缓存未命中、缓存命中、缓存写入、输出）各有状态——有价（含明确 `0`＝真免费）、未提供/待补齐（上游未返回且运营未补：告警，模型不可用）、运营显式声明「不收费」（显式记录并带版本，该维度按 0 计、可计费），以及 2026-12 纠正版新增的 `not_applicable`（不适用：该维度对该 `billing_profile` 不适用，price 必须为 null、平台价推导为 null、不参与就绪判定）；未提供不得自动视作免费或不适用，「不收费」须运营显式声明，不适用不得写成 `declared_free`。状态随价格版本落库并随快照固化，版本可回放。上游缺省的维度允许运营补齐（D10）。价格版本持久化 `billing_profile`（`chat_token`/`embedding_input`/`rerank_input`；新发布版本必须非空，历史 NULL 版本仅保留回放、不得用于新调用）：`chat_token` 四维均适用；`embedding_input`/`rerank_input` 仅 `input_uncached` 适用，缓存读/缓存写/输出为 `not_applicable`，思考输出价、阶梯、忙闲时段不适用；`PriceModelCalculator.isComplete` 按 profile 只检查适用维度，对话模型四维、思考输出价、阶梯与忙闲时段保持不变。
 2. **模型系数**：`coefficient` 落库、模型级；新添加的模型必须填写系数，没填则告警、模型不可用；不设缺省值，不设全局默认系数；改系数生成新价格版本并按「立即 / 指定时间」生效。
 3. **平台价**：`平台价 = 原价 × 兑换比例 × 系数`（积分/百万 token；原价单位为 `每百万tokens` 时，`原价` 数值即「元/百万 token」，直接乘兑换比例与系数）。原价单位是**单一真源**：`price_unit` 为受控值，当前仅受理 `每百万tokens`（上游同步器也只映射该单位），其它单位拒绝发布原价版本，平台价推导不再硬编码 `÷1000`。兑换比例是**平台级唯一设置**（`system_exchange_ratio` 版本化行，系统设置「计费设置」维护，2026-12-22 用户裁定，取代 D16 逐模型显式输入占位）：发布平台价版本时服务端读取当前比例并随版本冻结，历史版本与账单按冻结值回放、不追溯；**未设置时拒绝发布平台价**（`EXCHANGE_RATIO_UNSET`）。**变更比例即平台级重估**（同一事务、立即生效、失败整体回滚）：为新比例插入版本行；对所有已有平台价版本的模型按「既有系数、最低计费与供应商原价 × 新比例」发布新平台价版本（新版本冻结新比例与推导价；已有更晚待生效版本的模型跳过并在响应中报告，不静默覆盖）；全部 `credits_source='derived'` 的非体验套餐按新比例重算包含积分（§5.3；手工覆盖的优惠套餐保持不变并报告）；写审计（前后比例、重发的模型清单、跳过的模型清单、重算的派生套餐数与保留的手工套餐数）；响应返回影响面报告。重估即当前生效，不设逐模型重新发布步骤；如需提前告知用户，运营在变更前用公告配置发布公告。原价币种不是 CNY 时的币种换算仍没有依据，继续待定，不无据换算。
 
@@ -342,24 +342,23 @@ cost = ceil4((12000+13000)/1000000×210 + (600+900)/1000000×840 + 3×2)
 
 **订阅验收（个人 US-CLI-73=P0）**：① active 试用转正式成功，试用行 canceled、正式行 active，旧试用 lot 不失效；② past_due 与 active 不能双占位；③ 两个不同订单同 expected revision 同时支付，仅一笔履约、revision 单调增加，另一 payment_conflict 可审计，重复回调不新增 lot；④ 第一次失败转 past_due，次日仍被扫描并可恢复 active，每周期最多 3 笔且每日一笔；⑤ 任务重跑/支付超时不重复扣款；⑥ 退订/解散与迟到成功交错转冲突处置、不恢复 auto_renew；⑦ 到期权益停止、lot 按自身期限保留、降级仅到期重购；⑧ 组织开通冲突不吞已付款。以上为功能验收判据，MySQL 行锁/支付集成待实测。
 
-## 5.13 轮外调用：辅助轮与向量/重排模型计价（2026-12-23 目标态，2026-12-24 输入单向修订，ADR-031/ADR-032/ADR-034）
+## 5.13 轮外调用：辅助轮与向量模型计价（2026-12-23 目标态，ADR-031/ADR-032/ADR-034）
 
 ### 5.13.1 辅助轮（M5）
 
-- **适用与归属**：轮外模型调用（记忆整理、文档嵌入与检索、知识库检索重排）建独立辅助轮；记忆写回仍在聊天轮内归属当前轮，不另建轮；聊天轮内的压缩、标题等既有辅助调用归属当前轮的口径不变；自定义模型（含本地档，M3）不建轮、不计费（沿用免计费口径）。
+- **适用与归属**：轮外模型调用（记忆整理、文档嵌入与检索）建独立辅助轮；记忆写回仍在聊天轮内归属当前轮，不另建轮；聊天轮内的压缩、标题等既有辅助调用归属当前轮的口径不变；自定义模型（含本地档，M3）不建轮、不计费（沿用免计费口径）。
 - **标识与建轮**：辅助轮以合成轮标识 `reply_id`（`aux_`＋12 位 base32 小写，`^aux_[a-z2-7]{12}$`，内核生成）＋真实 `space_id`＋真实 `model_id` 建轮，`session_id` 为空；批次 `round_kind='auxiliary'`，聊天轮（含官方内部唤醒/委派轮）`round_kind='chat'`（缺省）。复用 `POST /api/v1/billing/rounds`：`PrecheckRequest` 增可选 `round_kind`；辅助轮新轮路径只校验主体（账号/设备、组织空间主体与成员资格、模型许可）、模型就绪与生效价格、并发容量，不校验会话存在；同 reply_id 重复预检沿用归属校验（account/device/space/round_kind，session 为空）并返回冻结快照、不延长租期；closing/closed/stopped/expired 拒绝不重开。
 - **生命周期与租期**：建轮（预检）→ 逐调用带 `X-UWork-Reply-Id`（合成轮标识）与 `X-UWork-Request-Id` 经网关（按调用类型走对话补全或统一嵌入出口）→ 显式收口（`POST /api/v1/billing/rounds/{reply_id}/close`）。租期固定 2 小时（`expires_at = opened_at + 2 小时`），**不续期**，无续期端点或参数；超长任务须分批新建辅助轮或按文档分轮。过期沿用既有租期扫描收敛（`stop_reason=expired`、`finished_reason=interrupted`、`execution_state=terminal`、`status=closing`）。辅助轮无 HITL，不进入 `awaiting_permission`；预检成功即 `execution_state=running`，收口即 `terminal`。
 - **并发**：辅助轮占用主体并发名额，与聊天轮共用同一 `max_concurrent_runs` 计数（`execution_state=running` 且未过期的批次计数，不设独立并发池或专用配额）；满额按既有 `BILLING_CONCURRENCY_LIMIT`（429，detail 含当前占用与上限）拒绝；记忆整理与文档导入的调度由内核避免与对话并发抢占上限（内核侧登记）。
 - **与聊天轮的区分口径（实施前定稿口径）**：`business_settle_batch.round_kind`（`chat`/`auxiliary`）为权威区分，随 `GET /api/v1/me/billing/rounds/{reply_id}` 轮读响应 `round_kind` 下发；`reply_id` 的 `aux_` 前缀与 `session_id` 为空为第二判据。辅助轮没有官方会话与官方回复：内核恢复扫描只对 `round_kind='chat'` 轮做官方探测，不得对 `auxiliary` 轮按官方终态推断收口；辅助轮仅按云端轮读状态与租期过期收敛，并由创建方显式 close；云端租期扫描照常兜底。
-- **账务同构**：辅助轮与聊天轮使用同一 `business_settle_batch`／`business_gateway_call_record`／`business_usage_record`／`business_credit_ledger_entry` 结构（一轮 1 批次＋N 明细，按 `reply_id` 归属与出账），usage 明细 `source` 取既有值（记忆整理 `memory`、嵌入 `embedding`、重排 `rerank` 等）；不新建第二套轮表。错误码不新增，沿用 `BILLING_ROUND_INVALID`（归属不符/终态/过期）、`BILLING_PRECHECK_REQUIRED`、`BILLING_CONCURRENCY_LIMIT`、`BILLING_SUBJECT_SUSPENDED`、`MODEL_NOT_READY`、`BILLING_CALL_REPLAYED` 与网关码面。
+- **账务同构**：辅助轮与聊天轮使用同一 `business_settle_batch`／`business_gateway_call_record`／`business_usage_record`／`business_credit_ledger_entry` 结构（一轮 1 批次＋N 明细，按 `reply_id` 归属与出账），usage 明细 `source` 取既有值（记忆整理 `memory`、嵌入 `embedding` 等）；不新建第二套轮表。错误码不新增，沿用 `BILLING_ROUND_INVALID`（归属不符/终态/过期）、`BILLING_PRECHECK_REQUIRED`、`BILLING_CONCURRENCY_LIMIT`、`BILLING_SUBJECT_SUSPENDED`、`MODEL_NOT_READY`、`BILLING_CALL_REPLAYED` 与网关码面。
 
-### 5.13.2 向量与重排输入单向计价（M2/M3/M4）
+### 5.13.2 向量模型计价（M2/M3/M4）
 
-- **范围与收费归属**：平台向量模型（`ModelKind.EMBEDDING`）经统一嵌入出口（§6.5.6，ADR-031）调用、平台重排模型（`ModelKind.RERANK`）经统一重排出口（§6.5.7）调用，均按模型价格计费；记忆写回、记忆整理、文档嵌入与检索、知识库检索重排的平台模型调用均纳入计费（写回在聊天轮内归属当前轮；记忆整理、文档嵌入/检索与重排调用在辅助轮内归属该辅助轮）。自定义模型（含本地档向量模型）本机直连、不经云端中继、不建轮、不收费（M2/M3，ADR-034）。重排模型仅支持平台目录模型，不支持自定义模型（`rerank_model_id` 选择 `byok:` 模型被拒）。
-- **计价形态（输入单向，服务端强制归一）**：向量与重排为 `INPUT_TOKEN_ONLY`，只按文本输入 token 计费；复用 §5.4 现有四维价格存储结构与三态，不新增计价维度（§2.7.1 无新增迁移）：发布原价时仅 `input_uncached` 必填（三态允许）；`cache_read`/`cache_write`/`output` 缺省或 `declared_free` 由服务端归一为 `declared_free`（price=null，不接受有价或真免费）；`thinking_output_price` 必须缺省、`tiers`/`time_bands` 必须为空，违反返回 400 `GATEWAY_PARAM_REJECTED`。归一后平台价因 `declared_free` 得 0，`isComplete` 仍判四维非 `missing`，无需改结算/快照/公开价持久结构。`input_tokens` 取归一后的嵌入/重排输入 token（§6.5.6/§6.5.7 用量归一），`raw_i = input_tokens / 1,000,000 × input_uncached_credits_per_mtok`；输出、缓存读、缓存写维度按 0 贡献，思考模式输出价不适用。其余规则（每轮累计差额、`ceil4`、最低计费 `min_charge_credits`、封账与对账）沿用 §5.4.2/§5.5；输入单向模型不支持阶梯与忙闲时段。
-- **重排用量与计费**：重排出口用量明细 `business_usage_record.source='rerank'`；用量归一走 `UsageNormalizer.normalizeRerank`——输入取 `prompt_tokens`（缺则 `total_tokens`），输出/缓存读/缓存写/思考明确记 0（不冒充未知），`precision=MEASURED`、`sourceForm="rerank"`；上游未返回 usage 时按 `unknown` 口径（不扣用户、平台承担并告警），不估算、不补造 token。预检与结算按辅助轮归属，不计入聊天轮。
-- **平台价要求**：向量与重排模型须有生效平台价（§6.5.6/§6.5.7）：输入维度有效平台价；其余无用量三维由服务端在发布时自动归一为 `declared_free`（无需运营显式声明），任一维度 `missing` 即告警态 `price_incomplete` 不可用，未配平台价时预检拒绝（`MODEL_NOT_READY`；无生效价格时 `BILLING_ROUND_INVALID`，detail 含「模型无生效价格」）。历史已按四维配置的价格版本不回溯，运营重新保存输入原价后自动归一为 `declared_free`。
-- **预检与切换**：辅助轮预检冻结本轮获准模型的完整平台价集（§5.5.2-1），换模型不沿用他模型价格；账号级向量模型切换后既有计费批次按各自冻结快照结算，不追溯历史账单（切换语义与索引重建由内核侧登记）；重排默认模型切换同样不追溯历史账单。
+- **范围与收费归属**：平台向量模型（descriptor `purpose=embedding`、`billing_profile=embedding_input`）经统一嵌入出口（§6.5.6，ADR-031）调用并按模型价格计费；记忆写回、记忆整理、文档嵌入与检索的平台模型调用均纳入计费（写回在聊天轮内归属当前轮；记忆整理与文档嵌入/检索在辅助轮内归属该辅助轮）。自定义模型（含本地档向量模型）本机直连、不经云端中继、不建轮、不收费（M2/M3，ADR-034）。
+- **计价维度（不新增维度）**：沿用 §5.4 现有四维价格结构，不新增计价维度；向量模型只按输入维度计费：`input_tokens` 取归一后的嵌入输入 token（§6.5.6 用量归一），`raw_i = input_tokens / 1,000,000 × input_uncached_credits_per_mtok`；缓存读、缓存写、输出维度为 `not_applicable`（不参与就绪判定、平台价为 null），思考模式输出价、阶梯与忙闲时段不适用（嵌入无输出、不触发思考模式）。其余规则（每轮累计差额、`ceil4`、最低计费 `min_charge_credits`、封账与对账）全部沿用 §5.4.2/§5.5。
+- **平台价要求**：向量模型须有生效平台价（§6.5.6）：输入维度有有效平台价，其余无用量三维为 `not_applicable`（不得写成 `declared_free`）；任一适用维度 `missing` 即告警态 `price_incomplete` 不可用，未配平台价时预检拒绝（`MODEL_NOT_READY`；无生效价格时 `BILLING_ROUND_INVALID`，detail 含「模型无生效价格」）。重排模型（`billing_profile=rerank_input`）价格口径同向量模型：仅输入维度适用、按 `source=rerank` 的输入用量结算。价格版本新发布时必须携带非空 `billing_profile`；历史 NULL profile 版本不得用于新调用。
+- **预检与切换**：辅助轮预检冻结本轮获准模型的完整平台价集（§5.5.2-1，快照携带 `billing_profile`），换模型不沿用他模型价格；账号级向量模型切换后既有计费批次按各自冻结快照结算，不追溯历史账单（切换语义与索引重建由内核侧登记）。
 
 ---
 

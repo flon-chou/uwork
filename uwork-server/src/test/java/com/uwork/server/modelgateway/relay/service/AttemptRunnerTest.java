@@ -5,10 +5,10 @@ import com.uwork.server.modelgateway.adapter.service.ChannelAdapterService;
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
 import com.uwork.server.modelgateway.channel.model.ChannelRuntimeConfig;
 import com.uwork.server.modelgateway.channel.service.ChannelHealth;
+import com.uwork.server.modelgateway.relay.model.GatewayCallKind;
 import com.uwork.server.modelgateway.relay.manager.Backoff;
 import com.uwork.server.modelgateway.relay.manager.UpstreamClient;
 import com.uwork.server.modelgateway.relay.service.AdmissionService;
-import com.uwork.server.modelgateway.relay.model.GatewayCallKind;
 import com.uwork.server.modelgateway.relay.service.AttemptRunner;
 import com.uwork.server.modelgateway.relay.service.ChannelRouter;
 import com.uwork.server.modelgateway.relay.service.FailureClassifier;
@@ -75,27 +75,11 @@ class AttemptRunnerTest {
         when(upstream.sendEmbeddings(anyString(), anyString(), any(), any())).thenReturn(ok());
         AttemptRunner.SentAttempt sent = runner.run(adm,
                 List.of(new ChannelRouter.Candidate(channel, "up-m")),
-                c -> "{\"input\":\"hi\"}".getBytes(StandardCharsets.UTF_8), false, false, GatewayCallKind.EMBEDDING);
+                c -> "{\"input\":\"hi\"}".getBytes(StandardCharsets.UTF_8), false, false,
+                GatewayCallKind.EMBEDDING);
         assertThat(sent.channel().id()).isEqualTo("a");
         verify(upstream).sendEmbeddings(eq("https://up.invalid/v1"), eq("sk-it"),
                 eq("{\"input\":\"hi\"}".getBytes(StandardCharsets.UTF_8)), any());
-        verify(upstream, never()).send(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), any());
-    }
-
-    @Test
-    void 重排出口尝试环走重排发送且失败矩阵复用() throws Exception {
-        ChannelDO channel = channel("a");
-        when(adapters.rerankTarget(channel)).thenReturn(
-                new ChannelAdapterService.RerankTarget("https://up.invalid/rerank", "dashscope"));
-        when(upstream.sendRerank(anyString(), anyString(), any(), any())).thenReturn(ok());
-        AttemptRunner.SentAttempt sent = runner.run(adm,
-                List.of(new ChannelRouter.Candidate(channel, "up-m")),
-                c -> "{\"query\":\"q\"}".getBytes(StandardCharsets.UTF_8), false, false,
-                GatewayCallKind.RERANK);
-        assertThat(sent.channel().id()).isEqualTo("a");
-        verify(upstream).sendRerank(eq("https://up.invalid/rerank"), eq("sk-it"),
-                eq("{\"query\":\"q\"}".getBytes(StandardCharsets.UTF_8)), any());
-        verify(upstream, never()).sendEmbeddings(anyString(), anyString(), any(), any());
         verify(upstream, never()).send(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), any());
     }
 
@@ -130,6 +114,34 @@ class AttemptRunnerTest {
                     assertThat(failure.extraProperties()).doesNotContainKey("http_status");
                 });
         verify(guard, never()).admitCall(anyString(), anyString());
+    }
+
+    @Test
+    void 重排目标地址不支持时显式失败且不按网络错误重试() throws Exception {
+        when(adapters.resolve(any()))
+                .thenReturn(new ChannelRuntimeConfig("https://up.invalid/v1", "openai", 1, 120_000, null));
+        assertThatThrownBy(() -> runner.run(adm, List.of(new ChannelRouter.Candidate(channel("a"), "up-m")),
+                c -> "{}".getBytes(StandardCharsets.UTF_8), false, false, GatewayCallKind.RERANK))
+                .isInstanceOf(AttemptRunner.Failure.class)
+                .satisfies(e -> assertThat(((AttemptRunner.Failure) e).code())
+                        .isEqualTo(ApiError.GATEWAY_CHANNEL_UNAVAILABLE));
+        verify(upstream, never()).sendRerank(anyString(), anyString(), any(), any());
+        verify(upstream, never()).send(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), any());
+        assertThat(slept).isEmpty();
+    }
+
+    @Test
+    void 重排调用走sendRerank目标地址() throws Exception {
+        when(adapters.resolve(any())).thenReturn(new ChannelRuntimeConfig(
+                "https://up.invalid/v1", "openai", 1, 120_000, "https://up.invalid/v1/reranks"));
+        when(upstream.sendRerank(anyString(), anyString(), any(), any())).thenReturn(ok());
+        AttemptRunner.SentAttempt sent = runner.run(adm,
+                List.of(new ChannelRouter.Candidate(channel("a"), "up-m")),
+                c -> "{}".getBytes(StandardCharsets.UTF_8), false, false, GatewayCallKind.RERANK);
+        assertThat(sent.channel().id()).isEqualTo("a");
+        verify(upstream).sendRerank(eq("https://up.invalid/v1/reranks"), eq("sk-it"),
+                eq("{}".getBytes(StandardCharsets.UTF_8)), any());
+        verify(upstream, never()).send(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), any());
     }
 
     @Test

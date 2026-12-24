@@ -125,22 +125,21 @@ class UsageNormalizerTest {
     }
 
     @Test
-    void rerankUsageUsesTotalTokensAndInputOnly() {
-        var u = new UsageNormalizer().normalizeRerank("{\"usage\":{\"total_tokens\":79}}");
-        assertThat(u.measured()).isTrue();
-        assertThat(u.input()).isEqualTo(79L);
-        assertThat(u.output()).isZero();
-        assertThat(u.cacheRead()).isZero();
-        assertThat(u.cacheWrite()).isZero();
-        assertThat(u.reasoning()).isZero();
-        assertThat(u.sourceForm()).isEqualTo("rerank");
-        var prompt = new UsageNormalizer().normalizeRerank(
-                "{\"usage\":{\"prompt_tokens\":12,\"total_tokens\":79}}");
+    void 重排用量只取输入并明确记零_prompt优先否则total() {
+        NormalizedUsage prompt = normalizer.normalizeRerank(
+                "{\"output\":{\"results\":[]},\"usage\":{\"prompt_tokens\":12,\"total_tokens\":99}}");
+        assertThat(prompt.measured()).isTrue();
         assertThat(prompt.input()).isEqualTo(12L);
+        assertThat(prompt.output()).isZero();
+        assertThat(prompt.cacheRead()).isZero();
+        assertThat(prompt.cacheWrite()).isZero();
+        assertThat(prompt.reasoning()).isZero();
         assertThat(prompt.sourceForm()).isEqualTo("rerank");
-        assertThat(new UsageNormalizer().normalizeRerank("{\"usage\":{\"foo\":1}}").measured()).isFalse();
-        assertThat(new UsageNormalizer().normalizeRerank("{not-json").measured()).isFalse();
-        assertThat(new UsageNormalizer().normalizeRerank((String) null).measured()).isFalse();
+        NormalizedUsage total = normalizer.normalizeRerank("{\"usage\":{\"total_tokens\":7}}");
+        assertThat(total.input()).isEqualTo(7L);
+        assertThat(normalizer.normalizeRerank("{\"results\":[]}").measured()).isFalse();
+        assertThat(normalizer.normalizeRerank("{not-json").measured()).isFalse();
+        assertThat(normalizer.normalizeRerank((String) null).measured()).isFalse();
     }
 
     @Test

@@ -5,6 +5,7 @@ import com.uwork.server.commerce.pricing.model.PriceDimensionState;
 import com.uwork.server.commerce.pricing.model.ProviderPriceTierDO;
 import com.uwork.server.commerce.pricing.model.ProviderPriceTimeBandDO;
 import com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO;
+import com.uwork.server.common.BillingProfile;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Time;
@@ -25,10 +26,10 @@ import tools.jackson.databind.ObjectMapper;
 @Repository
 public class PriceModelRepository {
 
-    private static final String PROVIDER_COLUMNS = "id, model_id, rate_version, currency, price_unit,"
+    private static final String PROVIDER_COLUMNS = "id, model_id, rate_version, currency, price_unit, billing_profile,"
             + " input_uncached_state, input_uncached_price, cache_read_state, cache_read_price,"
             + " cache_write_state, cache_write_price, output_state, output_price, thinking_output_price";
-    private static final String MODEL_COLUMNS = "id, model_id, rate_version, coefficient, exchange_ratio,"
+    private static final String MODEL_COLUMNS = "id, model_id, rate_version, billing_profile, coefficient, exchange_ratio,"
             + " input_uncached_credits_per_mtok, cache_read_credits_per_mtok, cache_write_credits_per_mtok,"
             + " output_credits_per_mtok, thinking_output_credits_per_mtok, min_charge_credits,"
             + " effective_from, effective_to";
@@ -43,8 +44,9 @@ public class PriceModelRepository {
 
     public void insertProviderPrice(ProviderPriceVersionDO row) {
         jdbc.update("INSERT INTO business_provider_price_version (" + PROVIDER_COLUMNS
-                        + ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        + ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 row.id(), row.modelId(), row.rateVersion(), row.currency(), row.priceUnit(),
+                billingProfileColumn(row.billingProfile()),
                 row.inputUncachedState().code(), row.inputUncachedPrice(),
                 row.cacheReadState().code(), row.cacheReadPrice(),
                 row.cacheWriteState().code(), row.cacheWritePrice(),
@@ -126,8 +128,9 @@ public class PriceModelRepository {
 
     public void insertModelPrice(ModelPriceVersionDO row) {
         jdbc.update("INSERT INTO business_model_price_version (" + MODEL_COLUMNS
-                        + ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                row.id(), row.modelId(), row.rateVersion(), row.coefficient(), row.exchangeRatio(),
+                        + ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                row.id(), row.modelId(), row.rateVersion(), billingProfileColumn(row.billingProfile()),
+                row.coefficient(), row.exchangeRatio(),
                 row.inputUncachedCreditsPerMtok(), row.cacheReadCreditsPerMtok(),
                 row.cacheWriteCreditsPerMtok(), row.outputCreditsPerMtok(),
                 row.thinkingOutputCreditsPerMtok(), row.minChargeCredits(),
@@ -206,19 +209,35 @@ public class PriceModelRepository {
     private ProviderPriceVersionDO mapProvider(ResultSet rs) throws SQLException {
         return new ProviderPriceVersionDO(
                 rs.getString(1), rs.getString(2), rs.getInt(3), rs.getString(4), rs.getString(5),
-                PriceDimensionState.ofCode(rs.getString(6)), rs.getBigDecimal(7),
-                PriceDimensionState.ofCode(rs.getString(8)), rs.getBigDecimal(9),
-                PriceDimensionState.ofCode(rs.getString(10)), rs.getBigDecimal(11),
-                PriceDimensionState.ofCode(rs.getString(12)), rs.getBigDecimal(13), rs.getBigDecimal(14));
+                billingProfileOf(rs.getString(6)),
+                PriceDimensionState.ofCode(rs.getString(7)), rs.getBigDecimal(8),
+                PriceDimensionState.ofCode(rs.getString(9)), rs.getBigDecimal(10),
+                PriceDimensionState.ofCode(rs.getString(11)), rs.getBigDecimal(12),
+                PriceDimensionState.ofCode(rs.getString(13)), rs.getBigDecimal(14), rs.getBigDecimal(15));
     }
 
     private ModelPriceVersionDO mapModel(ResultSet rs) throws SQLException {
         return new ModelPriceVersionDO(
-                rs.getString(1), rs.getString(2), rs.getInt(3), rs.getBigDecimal(4), rs.getBigDecimal(5),
-                rs.getBigDecimal(6), rs.getBigDecimal(7), rs.getBigDecimal(8), rs.getBigDecimal(9),
-                rs.getBigDecimal(10), rs.getBigDecimal(11),
-                rs.getTimestamp(12).toInstant(),
-                rs.getTimestamp(13) == null ? null : rs.getTimestamp(13).toInstant());
+                rs.getString(1), rs.getString(2), rs.getInt(3), billingProfileOf(rs.getString(4)),
+                rs.getBigDecimal(5), rs.getBigDecimal(6), rs.getBigDecimal(7), rs.getBigDecimal(8),
+                rs.getBigDecimal(9), rs.getBigDecimal(10), rs.getBigDecimal(11), rs.getBigDecimal(12),
+                rs.getTimestamp(13).toInstant(),
+                rs.getTimestamp(14) == null ? null : rs.getTimestamp(14).toInstant());
+    }
+
+    /** 历史行为空：按 unknown 读回（fail-closed，不用于新调用，仅保留回放）。 */
+    private static BillingProfile billingProfileOf(String code) {
+        if (code == null || code.isBlank()) return BillingProfile.UNKNOWN;
+        BillingProfile profile = BillingProfile.ofCode(code);
+        return profile == null ? BillingProfile.UNKNOWN : profile;
+    }
+
+    /** 新写入不得存 unknown/空（由服务层拦截）；数据库列可空以保留历史版本。 */
+    private static String billingProfileColumn(BillingProfile profile) {
+        if (profile == null || profile == BillingProfile.UNKNOWN) {
+            throw new IllegalArgumentException("价格版本 billing_profile 必须为已登记计价形态");
+        }
+        return profile.code();
     }
 
     private List<Integer> readWeekdays(String json) {

@@ -28,15 +28,17 @@ class ModelsControllerTest {
         PriceModelQueryService prices = mock(PriceModelQueryService.class);
         SessionResolver auth = mock(SessionResolver.class);
         when(auth.resolve(anyString())).thenReturn(new SessionPrincipal("acct", "s", "d", 1));
+        var chatDescriptor = new com.uwork.server.modelgateway.adapter.model.ModelDescriptor(
+                "deepseek-chat", "deepseek-chat",
+                com.uwork.server.common.ModelPurpose.CHAT,
+                com.uwork.server.common.BillingProfile.CHAT_TOKEN,
+                List.of("text"), List.of(), null, null, java.util.Map.of(),
+                com.uwork.server.modelgateway.adapter.model.DescriptorSource.UNKNOWN);
         when(models.snapshots()).thenReturn(List.of(
                 new ModelSnapshot("deepseek-chat", new OverlayDO("deepseek-chat", true, "medium", null, null),
-                        "ready", null, "ready", null, "deepseek", List.of("ch1"), 0,
-                        com.uwork.server.commerce.model.ModelKind.CHAT,
-                        com.uwork.server.commerce.model.PricingScheme.TOKEN_FOUR_DIM),
+                        "ready", null, "ready", null, "deepseek", List.of("ch1"), 0, chatDescriptor),
                 new ModelSnapshot("private-model", new OverlayDO("private-model", true, "medium", null, null),
-                        "ready", null, "ready", null, "company-private", List.of("ch2"), 1,
-                        com.uwork.server.commerce.model.ModelKind.CHAT,
-                        com.uwork.server.commerce.model.PricingScheme.TOKEN_FOUR_DIM)));
+                        "ready", null, "ready", null, "company-private", List.of("ch2"), 1, chatDescriptor)));
         when(prices.listEffective(org.mockito.ArgumentMatchers.any())).thenReturn(List.of());
         ModelsController controller = new ModelsController(
                 models, prices, ClockHolder.system(), auth, new ProviderIconService(),

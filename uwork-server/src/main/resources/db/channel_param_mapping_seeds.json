@@ -9,8 +9,7 @@
       "max_retries": 1,
       "timeout_ms": 120000,
       "native_models_url": "https://dashscope.aliyuncs.com/api/v1/models",
-      "rerank_url": "https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank",
-      "rerank_protocol": "dashscope"
+      "rerank_url": "https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank"
     },
     {
       "provider": "deepseek",

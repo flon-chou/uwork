@@ -6,6 +6,7 @@ import com.uwork.server.commerce.pricing.model.ProviderPriceTierDO;
 import com.uwork.server.commerce.pricing.model.ProviderPriceTimeBandDO;
 import com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO;
 import com.uwork.server.commerce.pricing.service.PriceModelCalculator;
+import com.uwork.server.common.BillingProfile;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import java.math.BigDecimal;
@@ -31,7 +32,7 @@ public final class PricingSnapshot {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    /** 单模型的冻结定价；providerCost 仅在逐尝试子集快照中存在。 */
+    /** 单模型的冻结定价；providerCost 仅在逐尝试子集快照中存在；billingProfile 随快照固化。 */
     public record ModelPriceSet(
             String modelId,
             int rateVersion,
@@ -43,16 +44,30 @@ public final class PricingSnapshot {
             ProviderPriceVersionDO providerPrice,
             List<ProviderPriceTierDO> tiers,
             List<ProviderPriceTimeBandDO> timeBands,
-            ProviderPriceVersionDO providerCost) {
+            ProviderPriceVersionDO providerCost,
+            BillingProfile billingProfile) {
 
         public ModelPriceSet {
             tiers = tiers == null ? List.of() : List.copyOf(tiers);
             timeBands = timeBands == null ? List.of() : List.copyOf(timeBands);
+            billingProfile = billingProfile == null ? BillingProfile.UNKNOWN : billingProfile;
+        }
+
+        /** 兼容旧调用/历史快照：无 billing_profile 时按对话计价形态结算（历史回放）。 */
+        public ModelPriceSet(
+                String modelId, int rateVersion, BigDecimal coefficient, BigDecimal exchangeRatio,
+                DimensionPrices prices, BigDecimal thinkingOutputCreditsPerMtok,
+                BigDecimal minChargeCredits, ProviderPriceVersionDO providerPrice,
+                List<ProviderPriceTierDO> tiers, List<ProviderPriceTimeBandDO> timeBands,
+                ProviderPriceVersionDO providerCost) {
+            this(modelId, rateVersion, coefficient, exchangeRatio, prices, thinkingOutputCreditsPerMtok,
+                    minChargeCredits, providerPrice, tiers, timeBands, providerCost, BillingProfile.CHAT_TOKEN);
         }
 
         public ModelPriceSet withProviderCost(ProviderPriceVersionDO cost) {
             return new ModelPriceSet(modelId, rateVersion, coefficient, exchangeRatio, prices,
-                    thinkingOutputCreditsPerMtok, minChargeCredits, providerPrice, tiers, timeBands, cost);
+                    thinkingOutputCreditsPerMtok, minChargeCredits, providerPrice, tiers, timeBands,
+                    cost, billingProfile);
         }
 
         /** 单次调用的冻结供应商原价（平台价版本对应的原价版本）：阶梯按输入长度、忙闲按时段、思考模式按输出思考过程。 */
@@ -64,32 +79,38 @@ public final class PricingSnapshot {
         private PriceModelCalculator.ResolvedProviderPrices resolveProviderPrices(
                 ProviderPriceVersionDO provider, Instant occurredAt, long inputTokens,
                 boolean reasoningOutput) {
-            if (!PriceModelCalculator.isComplete(provider)) {
+            if (!PriceModelCalculator.isComplete(provider, billingProfile)) {
                 throw missing("冻结价格不完整（维度 missing 不得按 0 计）");
             }
             return PriceModelCalculator.resolveProviderPrices(provider, tiers, timeBands, inputTokens,
                     occurredAt, reasoningOutput);
         }
 
-        /** 单次调用的四维平台单价（积分/百万 token）：命中原价 × 兑换比例 × 系数；missing 明确失败。 */
+        /** 适用维度平台单价（积分/百万 token）：命中原价 × 兑换比例 × 系数；适用维度 missing 明确失败，不适用维度贡献 0。 */
         public DimensionPrices resolvePrices(
                 Instant occurredAt, long inputTokens, boolean reasoningOutput) {
             PriceModelCalculator.ResolvedProviderPrices resolved =
                     resolveProviderPrices(occurredAt, inputTokens, reasoningOutput);
-            BigDecimal input = PriceModelCalculator.platformFromResolved(
-                    resolved.inputUncached(), exchangeRatio, coefficient);
-            BigDecimal output = PriceModelCalculator.platformFromResolved(
-                    resolved.output(), exchangeRatio, coefficient);
-            BigDecimal cacheRead = PriceModelCalculator.platformFromResolved(
-                    resolved.cacheRead(), exchangeRatio, coefficient);
-            BigDecimal cacheWrite = PriceModelCalculator.platformFromResolved(
-                    resolved.cacheWrite(), exchangeRatio, coefficient);
-            if (input == null || output == null || cacheRead == null || cacheWrite == null) {
-                throw missing("冻结价格缺少可计费维度（不得视作免费）");
-            }
+            BigDecimal input = resolvedPrice("input_uncached", billingProfile, resolved.inputUncached());
+            BigDecimal output = resolvedPrice("output", billingProfile, resolved.output());
+            BigDecimal cacheRead = resolvedPrice("cache_read", billingProfile, resolved.cacheRead());
+            BigDecimal cacheWrite = resolvedPrice("cache_write", billingProfile, resolved.cacheWrite());
             return new DimensionPrices(input, output, cacheRead, cacheWrite);
         }
-        /** 逐尝试上游成本（原币）：按命中阶梯/时段/思考模式的原价 × 四维用量；任一维度缺失返回 null。 */
+
+        private BigDecimal resolvedPrice(String dimension, BillingProfile profile, BigDecimal providerValue) {
+            if (!profile.appliesTo(dimension)) {
+                return null; // DimensionPrices 将不适用维度按 0 贡献处理，不视为免费定价
+            }
+            BigDecimal value = PriceModelCalculator.platformFromResolved(
+                    providerValue, exchangeRatio, coefficient);
+            if (value == null) {
+                throw missing("冻结价格缺少可计费维度（不得视作免费）");
+            }
+            return value;
+        }
+
+        /** 逐尝试上游成本（原币）：按命中阶梯/时段/思考模式的原价 × 适用维度用量；适用维度缺失返回 null。 */
         public BigDecimal providerCostAmount(
                 long inputTokens, long outputTokens, long cacheRead, long cacheWrite,
                 boolean cacheInPrompt, Instant occurredAt, boolean reasoningOutput) {
@@ -103,14 +124,24 @@ public final class PricingSnapshot {
             long requestLength = uncachedInput + cacheRead + cacheWrite;
             PriceModelCalculator.ResolvedProviderPrices resolved = resolveProviderPrices(
                     providerCost, occurredAt, requestLength, reasoningOutput);
-            if (resolved.inputUncached() == null || resolved.output() == null
-                    || resolved.cacheRead() == null || resolved.cacheWrite() == null) {
-                return null;
+            BigDecimal total = BigDecimal.ZERO;
+            if (billingProfile.appliesTo("input_uncached")) {
+                if (resolved.inputUncached() == null) return null;
+                total = total.add(BigDecimal.valueOf(uncachedInput).multiply(resolved.inputUncached()));
             }
-            return BigDecimal.valueOf(uncachedInput).multiply(resolved.inputUncached())
-                    .add(BigDecimal.valueOf(outputTokens).multiply(resolved.output()))
-                    .add(BigDecimal.valueOf(cacheRead).multiply(resolved.cacheRead()))
-                    .add(BigDecimal.valueOf(cacheWrite).multiply(resolved.cacheWrite()))
+            if (billingProfile.appliesTo("output")) {
+                if (resolved.output() == null) return null;
+                total = total.add(BigDecimal.valueOf(outputTokens).multiply(resolved.output()));
+            }
+            if (billingProfile.appliesTo("cache_read")) {
+                if (resolved.cacheRead() == null) return null;
+                total = total.add(BigDecimal.valueOf(cacheRead).multiply(resolved.cacheRead()));
+            }
+            if (billingProfile.appliesTo("cache_write")) {
+                if (resolved.cacheWrite() == null) return null;
+                total = total.add(BigDecimal.valueOf(cacheWrite).multiply(resolved.cacheWrite()));
+            }
+            return total
                     .divide(BigDecimal.valueOf(1_000_000), 12, java.math.RoundingMode.HALF_UP)
                     .stripTrailingZeros();
         }
@@ -171,29 +202,52 @@ public final class PricingSnapshot {
             BigDecimal exchangeRatio = requireDecimal(m, "exchange_ratio");
             PriceModelCalculator.requireCoefficient(coefficient);
             PriceModelCalculator.requireExchangeRatio(exchangeRatio);
-            DimensionPrices prices = new DimensionPrices(
-                    requireDecimal(m, "input_uncached_credits_per_mtok"),
-                    requireDecimal(m, "output_credits_per_mtok"),
-                    requireDecimal(m, "cache_read_credits_per_mtok"),
-                    requireDecimal(m, "cache_write_credits_per_mtok"));
-            BigDecimal thinking = decimalOrNull(m.get("thinking_output_credits_per_mtok"));
+            BillingProfile declaredProfile = parseProfile(m.get("billing_profile"));
+            DimValue input = dimPlatformPrice(m, "input_uncached_credits_per_mtok", declaredProfile);
+            DimValue output = dimPlatformPrice(m, "output_credits_per_mtok", declaredProfile);
+            DimValue cacheRead = dimPlatformPrice(m, "cache_read_credits_per_mtok", declaredProfile);
+            DimValue cacheWrite = dimPlatformPrice(m, "cache_write_credits_per_mtok", declaredProfile);
+            BigDecimal thinking = parsedDecimalOrNull(m.get("thinking_output_credits_per_mtok"));
             BigDecimal minCharge = requireDecimal(m, "min_charge_credits");
-            ProviderPriceVersionDO providerPrice = parseProviderPrice(modelId, m.get("provider_price"));
-            if (!PriceModelCalculator.isComplete(providerPrice)) {
+            ProviderPriceVersionDO providerPrice = parseProviderPrice(modelId, m.get("provider_price"), declaredProfile);
+            BillingProfile profile = declaredProfile != null ? declaredProfile
+                    : providerPrice.billingProfile() != BillingProfile.UNKNOWN
+                            ? providerPrice.billingProfile() : BillingProfile.CHAT_TOKEN;
+            if (providerPrice.billingProfile() != profile) {
+                providerPrice = withProfile(providerPrice, profile);
+            }
+            if (!PriceModelCalculator.isComplete(providerPrice, profile)) {
                 throw missing("冻结原价维度未补齐：" + modelId);
             }
+            // 适用维度平台价必须可解析；不适用维度允许为空/0
+            for (String dimension : java.util.List.of("input_uncached", "output", "cache_read", "cache_write")) {
+                DimValue value = switch (dimension) {
+                    case "input_uncached" -> input;
+                    case "output" -> output;
+                    case "cache_read" -> cacheRead;
+                    default -> cacheWrite;
+                };
+                if (profile.appliesTo(dimension) && value.value() == null) {
+                    throw missing("冻结价格缺少可计费维度（不得视作免费）：" + dimension);
+                }
+            }
+            DimensionPrices prices = new DimensionPrices(input.value(), output.value(),
+                    cacheRead.value(), cacheWrite.value());
             List<ProviderPriceTierDO> tiers = parseTiers(modelId, rateVersion, m.get("tiers"));
             List<ProviderPriceTimeBandDO> timeBands = parseTimeBands(modelId, rateVersion, m.get("time_bands"));
             ProviderPriceVersionDO providerCost = null;
             JsonNode costNode = m.get("provider_cost");
             if (costNode != null && !costNode.isNull()) {
-                providerCost = parseProviderPrice(modelId, costNode);
-                if (!PriceModelCalculator.isComplete(providerCost)) {
+                providerCost = parseProviderPrice(modelId, costNode, profile);
+                if (providerCost.billingProfile() != profile) {
+                    providerCost = withProfile(providerCost, profile);
+                }
+                if (!PriceModelCalculator.isComplete(providerCost, profile)) {
                     throw missing("冻结供应商原价维度未补齐：" + modelId);
                 }
             }
             return new ModelPriceSet(modelId, rateVersion, coefficient, exchangeRatio, prices, thinking,
-                    minCharge, providerPrice, tiers, timeBands, providerCost);
+                    minCharge, providerPrice, tiers, timeBands, providerCost, profile);
         } catch (ApiException e) {
             throw e;
         } catch (Exception e) {
@@ -203,7 +257,8 @@ public final class PricingSnapshot {
 
     private record DimensionField(PriceDimensionState state, BigDecimal price) {}
 
-    private static ProviderPriceVersionDO parseProviderPrice(String modelId, JsonNode n) {
+    private static ProviderPriceVersionDO parseProviderPrice(
+            String modelId, JsonNode n, BillingProfile fallbackProfile) {
         if (n == null || !n.isObject()) {
             throw missing("价格快照缺供应商原价版本");
         }
@@ -211,12 +266,17 @@ public final class PricingSnapshot {
         DimensionField cacheRead = dimension(n, "cache_read");
         DimensionField cacheWrite = dimension(n, "cache_write");
         DimensionField output = dimension(n, "output");
+        BillingProfile providerProfile = parseProfile(n.get("billing_profile"));
+        if (providerProfile == null) {
+            providerProfile = fallbackProfile == null ? BillingProfile.UNKNOWN : fallbackProfile;
+        }
         return new ProviderPriceVersionDO(
                 requireText(n, "id"),
                 modelId,
                 requireInt(n, "rate_version"),
                 requireText(n, "currency"),
                 requireText(n, "price_unit"),
+                providerProfile,
                 input.state(), input.price(),
                 cacheRead.state(), cacheRead.price(),
                 cacheWrite.state(), cacheWrite.price(),
@@ -239,6 +299,41 @@ public final class PricingSnapshot {
             throw missing("供应商原价未提供或显式不收费维度不得带单价：" + name);
         }
         return new DimensionField(state, price);
+    }
+
+    private record DimValue(BigDecimal value) {}
+
+    private static BillingProfile parseProfile(JsonNode node) {
+        if (node == null || node.isNull() || node.isMissingNode()) return null;
+        if (!node.isTextual() || node.asString().isBlank()) {
+            throw missing("价格快照 billing_profile 非法");
+        }
+        BillingProfile profile = BillingProfile.ofCode(node.asString());
+        if (profile == null || profile == BillingProfile.UNKNOWN) {
+            throw missing("价格快照 billing_profile 非法：" + node.asString());
+        }
+        return profile;
+    }
+
+    private static DimValue dimPlatformPrice(JsonNode m, String field, BillingProfile profile) {
+        JsonNode node = m.get(field);
+        if (node == null || node.isNull() || node.isMissingNode()) {
+            return new DimValue(null);
+        }
+        return new DimValue(new BigDecimal(node.asString()));
+    }
+
+    private static BigDecimal parsedDecimalOrNull(JsonNode node) {
+        return decimalOrNull(node);
+    }
+
+    private static ProviderPriceVersionDO withProfile(ProviderPriceVersionDO provider, BillingProfile profile) {
+        return new ProviderPriceVersionDO(provider.id(), provider.modelId(), provider.rateVersion(),
+                provider.currency(), provider.priceUnit(), profile,
+                provider.inputUncachedState(), provider.inputUncachedPrice(),
+                provider.cacheReadState(), provider.cacheReadPrice(),
+                provider.cacheWriteState(), provider.cacheWritePrice(),
+                provider.outputState(), provider.outputPrice(), provider.thinkingOutputPrice());
     }
 
     private static List<ProviderPriceTierDO> parseTiers(String modelId, int rateVersion, JsonNode node) {
@@ -298,6 +393,7 @@ public final class PricingSnapshot {
     private static ObjectNode modelNode(ModelPriceSet set) {
         ObjectNode node = MAPPER.createObjectNode();
         node.put("rate_version", set.rateVersion());
+        node.put("billing_profile", set.billingProfile().code());
         putDecimal(node, "coefficient", set.coefficient());
         putDecimal(node, "exchange_ratio", set.exchangeRatio());
         putDecimal(node, "input_uncached_credits_per_mtok", set.prices().inputPerMtok());
@@ -306,7 +402,8 @@ public final class PricingSnapshot {
         putDecimal(node, "cache_write_credits_per_mtok", set.prices().cacheWritePerMtok());
         putDecimal(node, "thinking_output_credits_per_mtok", set.thinkingOutputCreditsPerMtok());
         putDecimal(node, "min_charge_credits", set.minChargeCredits());
-        node.set("provider_price", providerPriceNode(set.providerPrice()));
+        ProviderPriceVersionDO frozenProvider = providerPriceForProfile(set.providerPrice(), set.billingProfile());
+        node.set("provider_price", providerPriceNode(frozenProvider));
         ArrayNode tiers = node.putArray("tiers");
         for (ProviderPriceTierDO tier : set.tiers()) {
             ObjectNode item = tiers.addObject();
@@ -334,9 +431,18 @@ public final class PricingSnapshot {
             putDecimal(item, "output_price", band.outputPrice());
         }
         if (set.providerCost() != null) {
-            node.set("provider_cost", providerPriceNode(set.providerCost()));
+            node.set("provider_cost",
+                    providerPriceNode(providerPriceForProfile(set.providerCost(), set.billingProfile())));
         }
         return node;
+    }
+
+    /** 写入快照时补齐版本 profile（历史构造未带 profile 的按所在快照 profile 固化）。 */
+    private static ProviderPriceVersionDO providerPriceForProfile(
+            ProviderPriceVersionDO provider, BillingProfile profile) {
+        if (provider == null) return null;
+        if (provider.billingProfile() == profile) return provider;
+        return withProfile(provider, profile);
     }
 
     private static ObjectNode providerPriceNode(ProviderPriceVersionDO provider) {
@@ -345,6 +451,7 @@ public final class PricingSnapshot {
         node.put("rate_version", provider.rateVersion());
         node.put("currency", provider.currency());
         node.put("price_unit", provider.priceUnit());
+        node.put("billing_profile", provider.billingProfile().code());
         node.put("input_uncached_state", provider.inputUncachedState().code());
         putDecimal(node, "input_uncached_price", provider.inputUncachedPrice());
         node.put("cache_read_state", provider.cacheReadState().code());

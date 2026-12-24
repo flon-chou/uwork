@@ -1,13 +1,13 @@
 package adapter.service;
 
-import com.uwork.server.commerce.model.ModelKind;
-import com.uwork.server.commerce.model.PricingScheme;
 import com.uwork.server.commerce.pricing.model.ModelPriceVersionDO;
 import com.uwork.server.commerce.pricing.model.PriceDimensionState;
 import com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO;
 import com.uwork.server.commerce.pricing.service.PriceModelQueryService;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.ClockHolder;
+import com.uwork.server.common.BillingProfile;
+import com.uwork.server.common.ModelPurpose;
 import com.uwork.server.modelgateway.adapter.service.ModelCatalogService;
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
 import com.uwork.server.modelgateway.channel.dao.ModelSyncRepository;
@@ -33,233 +33,216 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 class ModelCatalogServiceTest {
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    private static ChannelDO channel(String provider, String catalogJson) {
+        return new ChannelDO("ch1", "测试渠道", provider, null, null,
+                "cipher".getBytes(StandardCharsets.UTF_8), catalogJson, "active", null, null, null, null, null);
+    }
+
+    private ModelCatalogService service(OverlayRepository overlays, ChannelRepository channels,
+            PriceModelQueryService prices, ModelSyncRepository snapshots) {
+        return new ModelCatalogService(mapper, overlays, channels, prices, snapshots,
+                mock(com.uwork.server.modelgateway.adapter.dao.ModelDefaultsRepository.class), ClockHolder.system());
+    }
 
     @Test
-    void deployedModelDoesNotRequireAdapterMetadata() {
-        ObjectMapper mapper = new ObjectMapper();
+    void deployedRegisteredChatModelWithoutPriceIsMissingPrice() {
         OverlayRepository overlays = mock(OverlayRepository.class);
         ChannelRepository channels = mock(ChannelRepository.class);
         PriceModelQueryService prices = mock(PriceModelQueryService.class);
-        ChannelDO channel = new ChannelDO(
-                "ch1", "测试渠道", "deepseek", null, null,
-                "cipher".getBytes(StandardCharsets.UTF_8),
-                "[{\"model_id\":\"model-a\",\"upstream_model_id\":\"model-a\"}]",
-                "active", null, null, null, null, null);
-        when(overlays.list()).thenReturn(List.of(new OverlayDO("model-a", true, "medium", null, null)));
+        ChannelDO channel = channel("dashscope",
+                "[{\"model_id\":\"dashscope/qwen4-max\",\"upstream_model_id\":\"qwen4-max\"}]");
+        when(overlays.list()).thenReturn(List.of(new OverlayDO("dashscope/qwen4-max", true, "medium", null, null)));
         when(channels.list()).thenReturn(List.of(channel));
-        when(prices.listModelIds()).thenReturn(List.of("model-a"));
+        when(prices.listModelIds()).thenReturn(List.of("dashscope/qwen4-max"));
         when(prices.findEffectiveModelPrice(anyString(), any())).thenReturn(Optional.empty());
         when(prices.findLatestProviderPrice(anyString())).thenReturn(Optional.empty());
 
-        ModelCatalogService service = new ModelCatalogService(
-                mapper, overlays, channels, prices, mock(ModelSyncRepository.class),
-                mock(com.uwork.server.modelgateway.adapter.dao.ModelDefaultsRepository.class),
-                ClockHolder.system());
-
-        assertThat(service.snapshots())
-                .extracting(ModelCatalogService.ModelSnapshot::modelId)
-                .containsExactly("model-a");
-        assertThat(service.snapshots().getFirst().state()).isEqualTo("missing_price");
+        ModelCatalogService.ModelSnapshot snapshot = service(overlays, channels, prices, mock(ModelSyncRepository.class))
+                .snapshots().getFirst();
+        assertThat(snapshot.modelId()).isEqualTo("dashscope/qwen4-max");
+        assertThat(snapshot.state()).isEqualTo("missing_price");
+        assertThat(snapshot.descriptor().purpose()).isEqualTo(ModelPurpose.CHAT);
     }
 
     @Test
-    void embeddingModelWithoutEffectiveDimensionsIsIncompleteWhileReadyOnceFilled() {
-        ObjectMapper mapper = new ObjectMapper();
+    void embeddingModelWithRegistryDefaultDimensionIsReadyWithoutOverride() {
         OverlayRepository overlays = mock(OverlayRepository.class);
         ChannelRepository channels = mock(ChannelRepository.class);
         PriceModelQueryService prices = mock(PriceModelQueryService.class);
         ModelSyncRepository snapshots = mock(ModelSyncRepository.class);
-        ChannelDO channel = new ChannelDO(
-                "ch1", "测试渠道", "dashscope", null, null,
-                "cipher".getBytes(StandardCharsets.UTF_8),
-                "[{\"model_id\":\"dashscope/emb\",\"upstream_model_id\":\"emb\","
-                        + "\"capabilities\":[\"embedding\"]}]",
-                "active", null, null, null, null, null);
-        when(overlays.list()).thenReturn(List.of(new OverlayDO("dashscope/emb", true, null, null, null)));
-        when(channels.list()).thenReturn(List.of(channel));
-        stubCompletePrice(prices, "dashscope/emb");
-
-        ObjectNode missing = (ObjectNode) mapper.readTree(
-                "{\"operator_overrides\":{},\"embedding_dimensions\":null,\"capabilities_norm\":null}");
-        when(snapshots.findAll()).thenReturn(Map.of("dashscope/emb", missing));
-        ModelCatalogService service = new ModelCatalogService(
-                mapper, overlays, channels, prices, snapshots,
-                mock(com.uwork.server.modelgateway.adapter.dao.ModelDefaultsRepository.class),
-                ClockHolder.system());
-        assertThat(service.snapshots().getFirst().state()).isEqualTo("embedding_dimension_incomplete");
-
-        // 运营覆盖优先：补齐维度后转 ready
-        ObjectNode overridden = (ObjectNode) mapper.readTree(
-                "{\"operator_overrides\":{\"embedding_dimensions\":1024},"
-                        + "\"embedding_dimensions\":null,\"capabilities_norm\":null}");
-        when(snapshots.findAll()).thenReturn(Map.of("dashscope/emb", overridden));
-        assertThat(service.snapshots().getFirst().state()).isEqualTo("ready");
-
-        // 清除运营覆盖回退上游快照值
-        ObjectNode upstream = (ObjectNode) mapper.readTree(
-                "{\"operator_overrides\":{},\"embedding_dimensions\":768,\"capabilities_norm\":null}");
-        when(snapshots.findAll()).thenReturn(Map.of("dashscope/emb", upstream));
-        assertThat(service.snapshots().getFirst().state()).isEqualTo("ready");
-    }
-
-    @Test
-    void nonEmbeddingModelIsNotAffectedByMissingDimensions() {
-        ObjectMapper mapper = new ObjectMapper();
-        OverlayRepository overlays = mock(OverlayRepository.class);
-        ChannelRepository channels = mock(ChannelRepository.class);
-        PriceModelQueryService prices = mock(PriceModelQueryService.class);
-        ModelSyncRepository snapshots = mock(ModelSyncRepository.class);
-        ChannelDO channel = new ChannelDO(
-                "ch1", "测试渠道", "deepseek", null, null,
-                "cipher".getBytes(StandardCharsets.UTF_8),
-                "[{\"model_id\":\"deepseek/chat\",\"upstream_model_id\":\"chat\"}]",
-                "active", null, null, null, null, null);
-        when(overlays.list()).thenReturn(List.of(new OverlayDO("deepseek/chat", true, null, null, null)));
-        when(channels.list()).thenReturn(List.of(channel));
-        stubCompletePrice(prices, "deepseek/chat");
-        when(snapshots.findAll()).thenReturn(Map.of());
-
-        ModelCatalogService service = new ModelCatalogService(
-                mapper, overlays, channels, prices, snapshots,
-                mock(com.uwork.server.modelgateway.adapter.dao.ModelDefaultsRepository.class),
-                ClockHolder.system());
-
-        assertThat(service.snapshots().getFirst().state()).isEqualTo("ready");
-    }
-
-    @Test
-    void embeddingModelReadyWithoutShelfOverlay() {
-        ObjectMapper mapper = new ObjectMapper();
-        OverlayRepository overlays = mock(OverlayRepository.class);
-        ChannelRepository channels = mock(ChannelRepository.class);
-        PriceModelQueryService prices = mock(PriceModelQueryService.class);
-        ModelSyncRepository snapshots = mock(ModelSyncRepository.class);
-        ChannelDO channel = new ChannelDO(
-                "ch1", "测试渠道", "dashscope", null, null,
-                "cipher".getBytes(StandardCharsets.UTF_8),
-                "[{\"model_id\":\"dashscope/emb\",\"upstream_model_id\":\"emb\","
-                        + "\"capabilities\":[\"embedding\"]}]",
-                "active", null, null, null, null, null);
+        ChannelDO channel = channel("dashscope",
+                "[{\"model_id\":\"dashscope/text-embedding-v4\",\"upstream_model_id\":\"text-embedding-v4\"}]");
         when(overlays.list()).thenReturn(List.of());
         when(channels.list()).thenReturn(List.of(channel));
-        stubCompletePrice(prices, "dashscope/emb");
-        ObjectNode snapshot = (ObjectNode) mapper.readTree(
-                "{\"operator_overrides\":{\"embedding_dimensions\":1024},"
-                        + "\"embedding_dimensions\":null,\"capabilities_norm\":null}");
-        when(snapshots.findAll()).thenReturn(Map.of("dashscope/emb", snapshot));
-        when(snapshots.find("dashscope/emb")).thenReturn(Optional.of(snapshot));
-        ModelCatalogService service = new ModelCatalogService(
-                mapper, overlays, channels, prices, snapshots,
-                mock(com.uwork.server.modelgateway.adapter.dao.ModelDefaultsRepository.class),
-                ClockHolder.system());
+        stubCompletePrice(prices, "dashscope/text-embedding-v4", BillingProfile.EMBEDDING_INPUT);
+        ObjectNode source = (ObjectNode) mapper.readTree(
+                "{\"operator_overrides\":{},\"embedding_dimensions\":null,\"capabilities_raw\":[\"TR\"],"
+                        + "\"capabilities_norm\":[\"embedding\"]}");
+        when(snapshots.findAll()).thenReturn(Map.of("dashscope/text-embedding-v4", source));
+        when(snapshots.find("dashscope/text-embedding-v4")).thenReturn(Optional.of(source));
+        ModelCatalogService service = service(overlays, channels, prices, snapshots);
 
         ModelCatalogService.ModelSnapshot view = service.snapshots().getFirst();
         assertThat(view.state()).isEqualTo("ready");
         assertThat(view.defaultState()).isEqualTo("ready");
-        assertThatCode(() -> service.requireDefaultReady("dashscope/emb")).doesNotThrowAnyException();
-        assertThatCode(() -> service.requireGatewayReady("dashscope/emb")).doesNotThrowAnyException();
-
-        // 显式下架（覆盖层 is_available=false）仍阻断默认与网关
-        OverlayDO disabledOverlay = new OverlayDO("dashscope/emb", false, null, null, null);
-        when(overlays.list()).thenReturn(List.of(disabledOverlay));
-        when(overlays.find("dashscope/emb")).thenReturn(Optional.of(disabledOverlay));
-        ModelCatalogService disabled = new ModelCatalogService(
-                mapper, overlays, channels, prices, snapshots,
-                mock(com.uwork.server.modelgateway.adapter.dao.ModelDefaultsRepository.class),
-                ClockHolder.system());
-        ModelCatalogService.ModelSnapshot disabledView = disabled.snapshots().getFirst();
-        assertThat(disabledView.state()).isEqualTo("disabled");
-        assertThat(disabledView.defaultState()).isEqualTo("disabled");
-        assertThatThrownBy(() -> disabled.requireDefaultReady("dashscope/emb"))
-                .isInstanceOfSatisfying(ApiException.class,
-                        e -> assertThat(e.code()).isEqualTo("MODEL_NOT_READY"));
-    }
-
-    @Test
-    void chatModelWithoutShelfOverlayHasDefaultStateReadyButLiveStatePendingConfig() {
-        ObjectMapper mapper = new ObjectMapper();
-        OverlayRepository overlays = mock(OverlayRepository.class);
-        ChannelRepository channels = mock(ChannelRepository.class);
-        PriceModelQueryService prices = mock(PriceModelQueryService.class);
-        ModelSyncRepository snapshots = mock(ModelSyncRepository.class);
-        ChannelDO channel = new ChannelDO(
-                "ch1", "测试渠道", "deepseek", null, null,
-                "cipher".getBytes(StandardCharsets.UTF_8),
-                "[{\"model_id\":\"deepseek/chat\",\"upstream_model_id\":\"chat\"}]",
-                "active", null, null, null, null, null);
-        when(overlays.list()).thenReturn(List.of());
-        when(channels.list()).thenReturn(List.of(channel));
-        stubCompletePrice(prices, "deepseek/chat");
-        when(snapshots.findAll()).thenReturn(Map.of());
-        ModelCatalogService service = new ModelCatalogService(
-                mapper, overlays, channels, prices, snapshots,
-                mock(com.uwork.server.modelgateway.adapter.dao.ModelDefaultsRepository.class),
-                ClockHolder.system());
-
-        ModelCatalogService.ModelSnapshot view = service.snapshots().getFirst();
-        assertThat(view.state()).isEqualTo("pending_config");
-        assertThat(view.defaultState()).isEqualTo("ready");
-        assertThatCode(() -> service.requireDefaultReady("deepseek/chat")).doesNotThrowAnyException();
-        assertThatThrownBy(() -> service.requireReady("deepseek/chat"))
-                .isInstanceOfSatisfying(ApiException.class,
-                        e -> assertThat(e.code()).isEqualTo("MODEL_NOT_READY"));
-    }
-
-    @Test
-    void rerankModelWithoutOverlayIsReadyAndKindMismatchIsRejected() {
-        ObjectMapper mapper = new ObjectMapper();
-        OverlayRepository overlays = mock(OverlayRepository.class);
-        ChannelRepository channels = mock(ChannelRepository.class);
-        PriceModelQueryService prices = mock(PriceModelQueryService.class);
-        ModelSyncRepository snapshots = mock(ModelSyncRepository.class);
-        ChannelDO channel = new ChannelDO(
-                "ch1", "测试渠道", "dashscope", null, null,
-                "cipher".getBytes(StandardCharsets.UTF_8),
-                "[{\"model_id\":\"dashscope/rerank\",\"upstream_model_id\":\"rerank\","
-                        + "\"capabilities\":[\"rerank\"]}]",
-                "active", null, null, null, null, null);
-        when(overlays.list()).thenReturn(List.of());
-        when(channels.list()).thenReturn(List.of(channel));
-        stubCompletePrice(prices, "dashscope/rerank");
-        when(snapshots.findAll()).thenReturn(Map.of());
-        when(snapshots.find("dashscope/rerank")).thenReturn(Optional.empty());
-        ModelCatalogService service = new ModelCatalogService(
-                mapper, overlays, channels, prices, snapshots,
-                mock(com.uwork.server.modelgateway.adapter.dao.ModelDefaultsRepository.class),
-                ClockHolder.system());
-
-        ModelCatalogService.ModelSnapshot view = service.snapshots().getFirst();
-        assertThat(view.state()).isEqualTo("ready");
-        assertThat(view.defaultState()).isEqualTo("ready");
-        assertThat(view.kind()).isEqualTo(ModelKind.RERANK);
-        assertThat(view.pricingScheme()).isEqualTo(PricingScheme.INPUT_TOKEN_ONLY);
-        assertThatCode(() -> service.requireDefaultReady("dashscope/rerank", ModelKind.RERANK))
-                .doesNotThrowAnyException();
-        assertThatCode(() -> service.requireGatewayReady("dashscope/rerank", ModelKind.RERANK))
-                .doesNotThrowAnyException();
-        assertThatThrownBy(() -> service.requireDefaultReady("dashscope/rerank", ModelKind.EMBEDDING))
+        assertThat(view.descriptor().purpose()).isEqualTo(ModelPurpose.EMBEDDING);
+        assertThat(view.descriptor().effectiveDimension()).isEqualTo(1024);
+        assertThat(view.descriptor().dimensionOptions()).contains(512, 1024);
+        assertThatCode(() -> service.requireDefaultReady("dashscope/text-embedding-v4",
+                ModelPurpose.EMBEDDING, BillingProfile.EMBEDDING_INPUT)).doesNotThrowAnyException();
+        assertThatCode(() -> service.requireGatewayReady("dashscope/text-embedding-v4",
+                ModelPurpose.EMBEDDING, BillingProfile.EMBEDDING_INPUT)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> service.requireDefaultReady("dashscope/text-embedding-v4",
+                ModelPurpose.CHAT, BillingProfile.CHAT_TOKEN))
                 .isInstanceOfSatisfying(ApiException.class, e -> {
                     assertThat(e.code()).isEqualTo("MODEL_NOT_READY");
                     assertThat(e.extraProperties().get("model_state")).isEqualTo("kind_mismatch");
                 });
-        assertThatThrownBy(() -> service.requireGatewayReady("dashscope/rerank", ModelKind.EMBEDDING))
-                .isInstanceOfSatisfying(ApiException.class, e -> {
-                    assertThat(e.code()).isEqualTo("GATEWAY_MODEL_NOT_FOUND");
-                    assertThat(e.extraProperties().get("model_state")).isEqualTo("kind_mismatch");
-                });
+
+        OverlayDO disabledOverlay = new OverlayDO("dashscope/text-embedding-v4", false, null, null, null);
+        when(overlays.list()).thenReturn(List.of(disabledOverlay));
+        when(overlays.find("dashscope/text-embedding-v4")).thenReturn(Optional.of(disabledOverlay));
+        ModelCatalogService disabled = service(overlays, channels, prices, snapshots);
+        ModelCatalogService.ModelSnapshot disabledView = disabled.snapshots().getFirst();
+        assertThat(disabledView.state()).isEqualTo("disabled");
+        assertThat(disabledView.defaultState()).isEqualTo("disabled");
+        assertThatThrownBy(() -> disabled.requireDefaultReady("dashscope/text-embedding-v4",
+                ModelPurpose.EMBEDDING, BillingProfile.EMBEDDING_INPUT))
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.code()).isEqualTo("MODEL_NOT_READY"));
     }
 
-    private static void stubCompletePrice(PriceModelQueryService prices, String modelId) {
+    @Test
+    void unknownEmbeddingModelIsIncompleteUntilOperatorCompletesDimensionSpec() {
+        OverlayRepository overlays = mock(OverlayRepository.class);
+        ChannelRepository channels = mock(ChannelRepository.class);
+        PriceModelQueryService prices = mock(PriceModelQueryService.class);
+        ModelSyncRepository snapshots = mock(ModelSyncRepository.class);
+        ChannelDO channel = channel("dashscope",
+                "[{\"model_id\":\"dashscope/new-embed\",\"upstream_model_id\":\"new-embed\"}]");
+        when(overlays.list()).thenReturn(List.of());
+        when(channels.list()).thenReturn(List.of(channel));
+        stubCompletePrice(prices, "dashscope/new-embed", BillingProfile.EMBEDDING_INPUT);
+
+        ObjectNode purposeOnly = (ObjectNode) mapper.readTree(
+                "{\"operator_overrides\":{\"model_purpose\":\"embedding\","
+                        + "\"billing_profile\":\"embedding_input\"},\"embedding_dimensions\":null,"
+                        + "\"capabilities_norm\":[\"embedding\"]}");
+        when(snapshots.findAll()).thenReturn(Map.of("dashscope/new-embed", purposeOnly));
+        ModelCatalogService service = service(overlays, channels, prices, snapshots);
+        assertThat(service.snapshots().getFirst().state()).isEqualTo("embedding_dimension_incomplete");
+
+        ObjectNode completed = (ObjectNode) mapper.readTree(
+                "{\"operator_overrides\":{\"model_purpose\":\"embedding\","
+                        + "\"billing_profile\":\"embedding_input\","
+                        + "\"embedding_dimension_options\":[256,512,768,1024],"
+                        + "\"embedding_dimension_default\":1024,"
+                        + "\"embedding_dimensions\":768},\"embedding_dimensions\":null,"
+                        + "\"capabilities_norm\":[\"embedding\"]}");
+        when(snapshots.findAll()).thenReturn(Map.of("dashscope/new-embed", completed));
+        ModelCatalogService ready = service(overlays, channels, prices, snapshots);
+        ModelCatalogService.ModelSnapshot view = ready.snapshots().getFirst();
+        assertThat(view.state()).isEqualTo("ready");
+        assertThat(view.descriptor().effectiveDimension()).isEqualTo(768);
+    }
+
+    @Test
+    void unknownModelStaysFailClosedAndCannotBecomeAnyDefault() {
+        OverlayRepository overlays = mock(OverlayRepository.class);
+        ChannelRepository channels = mock(ChannelRepository.class);
+        PriceModelQueryService prices = mock(PriceModelQueryService.class);
+        ModelSyncRepository snapshots = mock(ModelSyncRepository.class);
+        ChannelDO channel = channel("dashscope",
+                "[{\"model_id\":\"dashscope/never-registered\",\"upstream_model_id\":\"never-registered\"}]");
+        when(overlays.list()).thenReturn(List.of());
+        when(channels.list()).thenReturn(List.of(channel));
+        stubCompletePrice(prices, "dashscope/never-registered", BillingProfile.CHAT_TOKEN);
+        when(snapshots.findAll()).thenReturn(Map.of());
+        when(snapshots.find("dashscope/never-registered")).thenReturn(Optional.empty());
+        ModelCatalogService service = service(overlays, channels, prices, snapshots);
+
+        ModelCatalogService.ModelSnapshot view = service.snapshots().getFirst();
+        assertThat(view.state()).isEqualTo("model_unknown");
+        assertThat(view.defaultState()).isEqualTo("model_unknown");
+        for (ModelPurpose purpose : List.of(ModelPurpose.CHAT, ModelPurpose.EMBEDDING, ModelPurpose.RERANK)) {
+            BillingProfile profile = switch (purpose) {
+                case CHAT -> BillingProfile.CHAT_TOKEN;
+                case EMBEDDING -> BillingProfile.EMBEDDING_INPUT;
+                case RERANK -> BillingProfile.RERANK_INPUT;
+                default -> BillingProfile.UNKNOWN;
+            };
+            assertThatThrownBy(() -> service.requireDefaultReady("dashscope/never-registered", purpose, profile))
+                    .isInstanceOfSatisfying(ApiException.class,
+                            e -> assertThat(e.code()).isEqualTo("MODEL_NOT_READY"));
+        }
+    }
+
+    @Test
+    void rerankModelDoesNotRequireDimensionsAndIsReadyWithRerankInputPrice() {
+        OverlayRepository overlays = mock(OverlayRepository.class);
+        ChannelRepository channels = mock(ChannelRepository.class);
+        PriceModelQueryService prices = mock(PriceModelQueryService.class);
+        ModelSyncRepository snapshots = mock(ModelSyncRepository.class);
+        ChannelDO channel = channel("dashscope",
+                "[{\"model_id\":\"dashscope/qwen3-rerank\",\"upstream_model_id\":\"qwen3-rerank\"}]");
+        when(overlays.list()).thenReturn(List.of());
+        when(channels.list()).thenReturn(List.of(channel));
+        stubCompletePrice(prices, "dashscope/qwen3-rerank", BillingProfile.RERANK_INPUT);
+        when(snapshots.findAll()).thenReturn(Map.of());
+        when(snapshots.find("dashscope/qwen3-rerank")).thenReturn(Optional.empty());
+        ModelCatalogService service = service(overlays, channels, prices, snapshots);
+
+        ModelCatalogService.ModelSnapshot view = service.snapshots().getFirst();
+        assertThat(view.state()).isEqualTo("ready");
+        assertThat(view.descriptor().purpose()).isEqualTo(ModelPurpose.RERANK);
+        assertThat(view.descriptor().effectiveDimension()).isNull();
+        assertThatCode(() -> service.requireDefaultReady("dashscope/qwen3-rerank",
+                ModelPurpose.RERANK, BillingProfile.RERANK_INPUT)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void chatModelWithoutShelfOverlayHasDefaultStateReadyButLiveStatePendingConfig() {
+        OverlayRepository overlays = mock(OverlayRepository.class);
+        ChannelRepository channels = mock(ChannelRepository.class);
+        PriceModelQueryService prices = mock(PriceModelQueryService.class);
+        ModelSyncRepository snapshots = mock(ModelSyncRepository.class);
+        ChannelDO channel = channel("dashscope",
+                "[{\"model_id\":\"dashscope/qwen4-max\",\"upstream_model_id\":\"qwen4-max\"}]");
+        when(overlays.list()).thenReturn(List.of());
+        when(channels.list()).thenReturn(List.of(channel));
+        when(overlays.find("dashscope/qwen4-max")).thenReturn(Optional.empty());
+        stubCompletePrice(prices, "dashscope/qwen4-max", BillingProfile.CHAT_TOKEN);
+        when(snapshots.findAll()).thenReturn(Map.of());
+        when(snapshots.find("dashscope/qwen4-max")).thenReturn(Optional.empty());
+        ModelCatalogService service = service(overlays, channels, prices, snapshots);
+
+        ModelCatalogService.ModelSnapshot view = service.snapshots().getFirst();
+        assertThat(view.state()).isEqualTo("pending_config");
+        assertThat(view.defaultState()).isEqualTo("ready");
+        assertThatCode(() -> service.requireDefaultReady("dashscope/qwen4-max")).doesNotThrowAnyException();
+        assertThatThrownBy(() -> service.requireReady("dashscope/qwen4-max"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.code()).isEqualTo("MODEL_NOT_READY"));
+    }
+
+    private static void stubCompletePrice(PriceModelQueryService prices, String modelId, BillingProfile profile) {
+        boolean inputOnly = profile.inputOnly();
         ModelPriceVersionDO platform = new ModelPriceVersionDO(
-                "price-1", modelId, 1, BigDecimal.ONE, BigDecimal.valueOf(100),
-                BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN, null,
+                "price-1", modelId, 1, profile, BigDecimal.ONE, BigDecimal.valueOf(100),
+                BigDecimal.TEN,
+                inputOnly ? null : BigDecimal.ZERO,
+                inputOnly ? null : BigDecimal.ZERO,
+                inputOnly ? null : BigDecimal.TEN,
+                null,
                 BigDecimal.ZERO, Instant.parse("2026-01-01T00:00:00Z"), null);
         ProviderPriceVersionDO provider = new ProviderPriceVersionDO(
-                "prov-1", modelId, 1, "CNY", "每百万tokens",
+                "prov-1", modelId, 1, "CNY", "每百万tokens", profile,
                 PriceDimensionState.PRICED, BigDecimal.ONE,
-                PriceDimensionState.DECLARED_FREE, null,
-                PriceDimensionState.DECLARED_FREE, null,
-                PriceDimensionState.DECLARED_FREE, null, null);
+                inputOnly ? PriceDimensionState.NOT_APPLICABLE : PriceDimensionState.DECLARED_FREE, null,
+                inputOnly ? PriceDimensionState.NOT_APPLICABLE : PriceDimensionState.DECLARED_FREE, null,
+                inputOnly ? PriceDimensionState.NOT_APPLICABLE : PriceDimensionState.DECLARED_FREE, null, null);
         when(prices.findEffectiveModelPrice(anyString(), any())).thenReturn(Optional.of(platform));
         when(prices.findLatestProviderPrice(anyString())).thenReturn(Optional.of(provider));
         when(prices.effectiveAt(anyString(), any()))

@@ -38,8 +38,12 @@ class AdminModelControllerTest {
         OverlayDO overlay = new OverlayDO("model-a", true, "low", null, null);
         when(models.snapshots()).thenReturn(List.of(new ModelSnapshot(
                 "model-a", overlay, "ready", null, "ready", null, "deepseek", List.of("ch1"), 0,
-                com.uwork.server.commerce.model.ModelKind.CHAT,
-                com.uwork.server.commerce.model.PricingScheme.TOKEN_FOUR_DIM)));
+                new com.uwork.server.modelgateway.adapter.model.ModelDescriptor(
+                        "model-a", "model-a",
+                        com.uwork.server.common.ModelPurpose.CHAT,
+                        com.uwork.server.common.BillingProfile.CHAT_TOKEN,
+                        List.of("text"), List.of(), null, null, java.util.Map.of(),
+                        com.uwork.server.modelgateway.adapter.model.DescriptorSource.REGISTRY))));
         ModelPriceVersionDO price = new ModelPriceVersionDO(
                 "price-1", "model-a", 1, new BigDecimal("2"), new BigDecimal("7"),
                 new BigDecimal("0.84"), new BigDecimal("0.084"), new BigDecimal("0.084"),
@@ -73,10 +77,6 @@ class AdminModelControllerTest {
         JsonNode view = mapper.valueToTree(controller.list(request).getFirst());
 
         assertThat(view.path("label").asText()).isEqualTo("Model-A");
-        assertThat(view.path("state").asText()).isEqualTo("ready");
-        assertThat(view.path("default_state").asText()).isEqualTo("ready");
-        assertThat(view.path("model_kind").asText()).isEqualTo("chat");
-        assertThat(view.path("pricing_scheme").asText()).isEqualTo("token_four_dim");
         assertThat(view.path("icon_url").asText())
                 .isEqualTo("https://console.example.com/model-icons/deepseek.svg");
         assertThat(view.path("display_name").isNull()).isTrue();

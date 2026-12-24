@@ -1,8 +1,5 @@
 package com.uwork.server.commerce.pricing.controller;
 
-import com.uwork.server.commerce.model.ModelClassification;
-import com.uwork.server.commerce.model.ModelClassificationPort;
-import com.uwork.server.commerce.model.ModelKind;
 import com.uwork.server.commerce.pricing.dto.DimensionPrices;
 import com.uwork.server.commerce.pricing.dto.PricingView;
 import com.uwork.server.commerce.pricing.dto.PricingView.ModelPriceEntry;
@@ -19,15 +16,16 @@ import com.uwork.server.commerce.pricing.service.PriceModelCalculator;
 import com.uwork.server.commerce.pricing.service.PriceModelQueryService;
 import com.uwork.server.commerce.pricing.service.PricingAnnounceConfig;
 import com.uwork.server.commerce.pricing.service.ReferenceMultiplierCalculator;
+import com.uwork.server.common.BillingProfile;
+import com.uwork.server.common.ModelDescriptorPort;
+import com.uwork.server.common.ModelPurpose;
 import com.uwork.server.common.ClockHolder;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -38,17 +36,17 @@ public class PricingController {
     private final PriceModelQueryService prices;
     private final ClockHolder clock;
     private final PricingAnnounceConfig announceConfig;
-    private final ModelClassificationPort classification;
+    private final ModelDescriptorPort descriptors;
 
     public PricingController(
             PriceModelQueryService prices,
             ClockHolder clock,
             PricingAnnounceConfig announceConfig,
-            ModelClassificationPort classification) {
+            ModelDescriptorPort descriptors) {
         this.prices = prices;
         this.clock = clock;
         this.announceConfig = announceConfig;
-        this.classification = classification;
+        this.descriptors = descriptors;
     }
 
     @GetMapping("/api/v1/pricing")
@@ -69,23 +67,17 @@ public class PricingController {
         Instant now = clock.now();
         // 画像缺失（数据异常）时公共接口保持 200，所有模型 reference_multiplier 为 null
         UsageProfile profile = prices.latestUsageProfile().orElse(null);
-        Instant until = now.plus(java.time.Duration.ofDays(announceConfig.announceLeadDays()));
-        List<ModelPriceVersionDO> effectiveRows = prices.listEffective(now);
-        List<ModelPriceVersionDO> upcomingRows = prices.listUpcoming(now, until);
-        Set<String> classifiedIds = new LinkedHashSet<>();
-        effectiveRows.forEach(row -> classifiedIds.add(row.modelId()));
-        upcomingRows.forEach(row -> classifiedIds.add(row.modelId()));
-        Map<String, ModelClassification> classifications = classification.classifyAll(classifiedIds);
         List<ModelPriceEntry> entries = new ArrayList<>();
         Map<String, ModelPriceVersionDO> effectiveByModel = new LinkedHashMap<>();
         int maxVersion = 0;
-        for (ModelPriceVersionDO row : effectiveRows) {
-            if (classifications.get(row.modelId()).kind() != ModelKind.CHAT) {
-                continue; // 向量/重排模型不作为用户可售模型公开展示
-            }
+        for (ModelPriceVersionDO row : prices.listEffective(now)) {
+            // 公开价格面只下发 purpose=chat 的模型；向量/重排不作为用户可售模型
+            if (!publicChatModel(row.modelId())) continue;
+            if (row.billingProfile() != BillingProfile.CHAT_TOKEN) continue;
             PriceModelQueryService.EffectivePrice effective =
                     prices.effectiveAt(row.modelId(), now).orElse(null);
-            if (effective == null || !PriceModelCalculator.isComplete(effective.providerPrice())) {
+            if (effective == null
+                    || !PriceModelCalculator.isComplete(effective.providerPrice(), BillingProfile.CHAT_TOKEN)) {
                 continue; // 无生效平台价/原价未补齐：不下发平台价，客户端显示「价格未配置」
             }
             effectiveByModel.put(row.modelId(), row);
@@ -93,14 +85,14 @@ public class PricingController {
             entries.add(toModelEntry(row, effective, profile));
         }
         // upcoming（Q-8 裁定）：提前窗口内未来生效版本＋新旧平台价对照；无未来版本时该字段不出现
+        Instant until = now.plus(java.time.Duration.ofDays(announceConfig.announceLeadDays()));
         List<UpcomingEntry> upcoming = new ArrayList<>();
-        for (ModelPriceVersionDO row : upcomingRows) {
-            if (classifications.get(row.modelId()).kind() != ModelKind.CHAT) {
-                continue;
-            }
+        for (ModelPriceVersionDO row : prices.listUpcoming(now, until)) {
+            if (!publicChatModel(row.modelId())) continue;
+            if (row.billingProfile() != BillingProfile.CHAT_TOKEN) continue;
             ProviderPriceVersionDO provider = prices.findProviderPrice(row.modelId(), row.rateVersion())
                     .orElse(null);
-            if (!PriceModelCalculator.isComplete(provider)) {
+            if (!PriceModelCalculator.isComplete(provider, BillingProfile.CHAT_TOKEN)) {
                 continue;
             }
             upcoming.add(new UpcomingEntry(
@@ -172,6 +164,10 @@ public class PricingController {
                 ? null
                 : new DimensionPrices(input, output, cacheRead, cacheWrite);
         return ReferenceMultiplierCalculator.multiplier(basePrices, profile);
+    }
+
+    private boolean publicChatModel(String modelId) {
+        return descriptors.purposeOf(modelId) == ModelPurpose.CHAT;
     }
 
     private static String providerOf(String modelId) {

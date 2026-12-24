@@ -1,11 +1,12 @@
 package com.uwork.server.modelgateway.adapter.service;
 
-import com.uwork.server.commerce.model.ModelKind;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.AuditPort;
 import com.uwork.server.modelgateway.adapter.dao.ModelDefaultsRepository;
+import com.uwork.server.common.BillingProfile;
 import com.uwork.server.modelgateway.adapter.model.ModelDefaultsDO;
+import com.uwork.server.common.ModelPurpose;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -16,8 +17,9 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 
 /**
- * 平台级默认模型配置（ADR-034 / §9.11）：版本化写入、写审计；客户端只读当前生效值。
- * 请求字段可空＝未配置（不校验就绪）；非空值须在平台目录且就绪（否则 MODEL_NOT_READY）。
+ * 平台级默认模型配置（ADR-034 / §9.11 与 2026-12 纠正版）：版本化写入、写审计；客户端只读当前生效值。
+ * 默认项按模型描述 purpose/profile 校验：记忆=CHAT、向量=EMBEDDING、重排=RERANK；unknown 一律拒绝；
+ * 请求字段可空＝未配置（不校验就绪）。
  */
 @Service
 public class ModelDefaultsService {
@@ -36,7 +38,7 @@ public class ModelDefaultsService {
         this.audit = audit;
     }
 
-    /** 当前生效视图；无行＝未配置（version=0，两模型与 updated_at 为 null）。 */
+    /** 当前生效视图；无行＝未配置（version=0，三模型与 updated_at 为 null）。 */
     public Map<String, Object> view() {
         return toView(repository.findLatest().orElse(null));
     }
@@ -55,13 +57,13 @@ public class ModelDefaultsService {
         String embeddingModelId = parseModelId(body, "embedding_model_id");
         String rerankModelId = parseModelId(body, "rerank_model_id");
         if (memoryModelId != null) {
-            models.requireDefaultReady(memoryModelId, ModelKind.CHAT);
+            models.requireDefaultReady(memoryModelId, ModelPurpose.CHAT, BillingProfile.CHAT_TOKEN);
         }
         if (embeddingModelId != null) {
-            models.requireDefaultReady(embeddingModelId, ModelKind.EMBEDDING);
+            models.requireDefaultReady(embeddingModelId, ModelPurpose.EMBEDDING, BillingProfile.EMBEDDING_INPUT);
         }
         if (rerankModelId != null) {
-            models.requireDefaultReady(rerankModelId, ModelKind.RERANK);
+            models.requireDefaultReady(rerankModelId, ModelPurpose.RERANK, BillingProfile.RERANK_INPUT);
         }
         ModelDefaultsDO before = repository.findLatest().orElse(null);
         int nextVersion = (before == null ? 0 : before.version()) + 1;

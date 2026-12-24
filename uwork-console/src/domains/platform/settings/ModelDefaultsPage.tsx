@@ -1,4 +1,4 @@
-// 平台默认模型设置页（console-ui.md §7.2 / ADR-034）：平台级一套记忆模型、向量模型与重排模型默认项，
+// 平台默认模型设置页（console-ui.md §7.2 / ADR-034）：平台级一套记忆模型与向量模型默认项，
 // 客户端只读下发；候选按能力标签筛选，未配置与不可用状态显式展示，保存失败展示真实原因与错误码语义。
 
 import {useQuery, useQueryClient} from '@tanstack/react-query';
@@ -16,6 +16,7 @@ import MetricCard from '@/components/MetricCard';
 import SectionTitle from '@/components/SectionTitle';
 import {SaveBar, SaveBarSpacer} from '@/domains/platform/settings/SaveBar';
 import {
+  effectiveEmbeddingDimension,
   effectiveModelState,
   embeddingModelCandidates,
   embeddingModelsMissingDimensions,
@@ -37,7 +38,7 @@ interface DefaultsSnapshot {
 }
 
 const ERROR_CODE_MEANING: Record<string, string> = {
-  MODEL_NOT_READY: '所选模型不在目录、类型不符或未就绪（含向量模型维度未补齐）',
+  MODEL_NOT_READY: '所选模型不在目录、未就绪或模型用途/计价形态与默认项不匹配',
   GATEWAY_PARAM_REJECTED: '提交字段被服务端拒绝',
   MODEL_DEFAULTS_VERSION_CONFLICT: '默认模型配置已被他人更新，请刷新后重试',
 };
@@ -85,12 +86,13 @@ function cardContent(
   return {value: model.label, hint: `来源：平台模型 · 就绪状态：${readiness.label}`};
 }
 
-function candidateLabel(model: AdminModel, embedding: boolean): string {
+function candidateLabel(model: AdminModel, kind: 'chat' | 'embedding' | 'rerank' = 'chat'): string {
   const readiness = modelReadiness(model);
   const parts = [model.model_id];
-  if (embedding) {
-    if (model.embedding_dimensions != null) {
-      parts.push(`向量维度 ${model.embedding_dimensions}`);
+  if (kind === 'embedding') {
+    const dimension = effectiveEmbeddingDimension(model);
+    if (dimension != null) {
+      parts.push(`向量维度 ${dimension}`);
     } else if (readiness.label !== '向量维度未补齐') {
       parts.push('向量维度未补齐');
     }
@@ -101,8 +103,8 @@ function candidateLabel(model: AdminModel, embedding: boolean): string {
   return `${model.label}（${parts.join('，')}）`;
 }
 
-function candidateOptions(models: AdminModel[], embedding = false) {
-  return models.map(model => ({value: model.model_id, label: candidateLabel(model, embedding)}));
+function candidateOptions(models: AdminModel[], kind: 'chat' | 'embedding' | 'rerank' = 'chat') {
+  return models.map(model => ({value: model.model_id, label: candidateLabel(model, kind)}));
 }
 
 function FieldExtra({
@@ -182,7 +184,7 @@ export default function ModelDefaultsPage() {
     models,
     modelsReady,
     modelsFailed,
-    '未配置重排模型：知识库检索不启用重排（按向量序返回）',
+    '未配置：知识库检索重排关闭（保留向量序）',
   );
 
   const missingNotes: string[] = [];
@@ -191,9 +193,6 @@ export default function ModelDefaultsPage() {
   }
   if (defaults?.embedding_model_id === null) {
     missingNotes.push('未配置向量模型：记忆索引与知识库建库、检索将被拒绝。');
-  }
-  if (defaults?.rerank_model_id === null) {
-    missingNotes.push('未配置重排模型：知识库检索不启用重排（按向量序返回）。');
   }
 
   const unavailableNotes: string[] = [];
@@ -218,39 +217,47 @@ export default function ModelDefaultsPage() {
   };
   inspectUnavailable('记忆模型', defaults?.memory_model_id ?? null);
   inspectUnavailable('向量模型', defaults?.embedding_model_id ?? null);
-  inspectUnavailable('重排模型', defaults?.rerank_model_id ?? null);
+  inspectUnavailable('默认重排模型', defaults?.rerank_model_id ?? null);
 
   const memoryCandidates = memoryModelCandidates(models);
   const embeddingCandidates = embeddingModelCandidates(models);
   const rerankCandidates = rerankModelCandidates(models);
   const excludedEmbedding = embeddingModelsMissingDimensions(models);
-  const memoryOptions = candidateOptions(memoryCandidates);
-  const embeddingOptions = candidateOptions(embeddingCandidates, true);
-  const rerankOptions = candidateOptions(rerankCandidates);
+  const memoryOptions = candidateOptions(memoryCandidates, 'chat');
+  const embeddingOptions = candidateOptions(embeddingCandidates, 'embedding');
+  const rerankOptions = candidateOptions(rerankCandidates, 'rerank');
   const memoryEmptyHint =
     modelsReady && memoryCandidates.length === 0
-      ? '暂无对话模型候选：请先在模型配置中添加具备对话能力的模型。'
+      ? '暂无对话模型候选：请先在模型渠道维护 purpose=chat 的模型描述。'
       : null;
   const embeddingEmptyHint =
     modelsReady && embeddingCandidates.length === 0
       ? excludedEmbedding.length > 0
-        ? '暂无可用向量模型候选：请先在模型配置补齐向量维度。'
-        : '暂无向量模型候选：请先在模型渠道添加能力标签含「向量模型」的模型。'
-      : null;
-  const rerankEmptyHint =
-    modelsReady && rerankCandidates.length === 0
-      ? '暂无重排模型候选：请先在模型渠道添加能力标签含『重排模型』的模型'
+        ? '暂无可用向量模型候选：请先在模型配置补齐向量维度规格。'
+        : '暂无向量模型候选：请先在模型渠道维护 purpose=embedding 的模型。'
       : null;
   const excludedEmbeddingHint = excludedEmbedding.length > 0
-    ? `以下向量模型未补齐向量维度，不进入候选：${excludedEmbedding.map(model => `${model.label}（${model.model_id}）`).join('、')}；请先在模型配置补齐向量维度。`
+    ? `以下向量模型未补齐向量维度规格，不进入候选：${excludedEmbedding.map(model => `${model.label}（${model.model_id}）`).join('、')}；请先在模型配置补齐维度允许值与默认值。`
     : null;
+  const rerankEmptyHint =
+    modelsReady && rerankCandidates.length === 0
+      ? '暂无重排模型候选：请先在模型渠道维护 purpose=rerank 的模型。'
+      : null;
   const embeddingLabelRender = ({value}: {value: unknown}) => {
     const id = typeof value === 'string' ? value : null;
     if (!id) {
       return null;
     }
     const model = models.find(item => item.model_id === id);
-    return model ? candidateLabel(model, true) : id;
+    return model ? candidateLabel(model, 'embedding') : id;
+  };
+  const rerankLabelRender = ({value}: {value: unknown}) => {
+    const id = typeof value === 'string' ? value : null;
+    if (!id) {
+      return null;
+    }
+    const model = models.find(item => item.model_id === id);
+    return model ? candidateLabel(model, 'rerank') : id;
   };
   const emptyOptions = (
     <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无可选模型" />
@@ -396,7 +403,7 @@ export default function ModelDefaultsPage() {
         </Col>
         <Col xs={24} sm={6}>
           <MetricCard
-            label="重排模型"
+            label="默认重排模型"
             value={cardsLoading || defaultsFailed ? '—' : rerankCard.value}
             hint={
               defaultsFailed
@@ -444,7 +451,7 @@ export default function ModelDefaultsPage() {
           title={
             <SectionTitle
               title="默认模型"
-              description="平台级一套默认：账号的记忆模型、向量模型与重排模型默认取此处配置，客户端只读展示"
+              description="平台级一套默认：账号的记忆模型、向量模型与默认重排模型默认取此处配置，客户端只读展示"
             />
           }
           style={{width: '100%'}}>
@@ -486,7 +493,7 @@ export default function ModelDefaultsPage() {
               style={{marginBottom: 0}}
               extra={
                 <FieldExtra
-                  description="对话模型候选（排除向量模型与非对话模型）；供记忆写回与记忆整理调用。"
+                  description="仅 model_purpose=chat 的记忆/对话模型候选；供记忆写回与记忆整理调用。"
                   emptyHint={memoryEmptyHint}
                 />
               }>
@@ -506,7 +513,7 @@ export default function ModelDefaultsPage() {
               style={{marginBottom: 0}}
               extra={
                 <FieldExtra
-                  description="向量模型候选按能力标签「向量模型」且已补齐向量维度筛出（不要求上架）；来源为平台模型（客户端本地档属自定义模型，不在此维护）。记忆与知识库共用同一向量模型，切换后既有知识库保持旧模型（换模型须新建库），记忆侧需重建索引。"
+                  description="仅 model_purpose=embedding 且维度规格有效的向量模型候选（不要求上架）；来源为平台模型（客户端本地档属自定义模型，不在此维护）。记忆与知识库共用同一向量模型，切换后既有知识库保持旧模型（换模型须新建库），记忆侧需重建索引。"
                   emptyHint={embeddingEmptyHint}
                   incompleteHint={excludedEmbeddingHint}
                 />
@@ -524,11 +531,11 @@ export default function ModelDefaultsPage() {
             </Form.Item>
             <Form.Item
               name="rerank_model_id"
-              label="重排模型"
+              label="默认重排模型"
               style={{marginBottom: 0}}
               extra={
                 <FieldExtra
-                  description="重排模型候选（能力标签含重排模型）；供知识库检索重排调用。"
+                  description="仅 model_purpose=rerank 的模型候选（billing_profile=rerank_input）；未配置时重排关闭。配置后不可用或调用失败将保留向量序并记录 rerank_failed/审计原因，不静默关闭。"
                   emptyHint={rerankEmptyHint}
                 />
               }>
@@ -539,6 +546,7 @@ export default function ModelDefaultsPage() {
                 placeholder="未配置重排模型"
                 loading={modelsQuery.isLoading}
                 options={rerankOptions}
+                labelRender={rerankLabelRender}
                 notFoundContent={emptyOptions}
               />
             </Form.Item>

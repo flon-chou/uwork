@@ -1,4 +1,4 @@
-"""``GET /v1/model-defaults``：账号级记忆模型、向量模型与重排模型只读状态（不提供设置入口）。
+"""``GET /v1/model-defaults``：账号级记忆模型与向量模型只读状态（不提供设置入口）。
 
 只读解析：读取云端账号级默认配置，按本机自定义模型登记与云端目录
 ``embedding_dimensions`` 判定可用性；不构造模型实例、不改平台与本地档模型
@@ -14,10 +14,11 @@ from typing import Any
 import httpx
 from fastapi import APIRouter
 
-from uwork_kernel.model.catalog import ModelCatalogUnavailable, platform_catalog_entry
+from uwork_kernel.model.catalog import ModelCatalogUnavailable
 from uwork_kernel.model.config import AccountMemoryModels
 from uwork_kernel.model.custom import configured_custom_models
 from uwork_kernel.model.custom_store import BYOK_MODEL_PREFIX
+from uwork_kernel.model.descriptor import platform_catalog_entry
 from uwork_kernel.model.display import display_name_of
 from uwork_kernel.platform.runtime_auth import RuntimeAuthState
 
@@ -141,8 +142,22 @@ def _describe_custom_embedding(model_id: str) -> dict[str, Any]:
     }
 
 
+async def _read_catalog_cached(
+    resolver: AccountMemoryModels, cache: dict[str, Any]
+) -> tuple[list[dict[str, Any]] | None, ModelCatalogUnavailable | None]:
+    if "loaded" not in cache:
+        cache["loaded"] = True
+        try:
+            cache["rows"] = await resolver.read_models_catalog()
+            cache["error"] = None
+        except ModelCatalogUnavailable as exc:
+            cache["rows"] = None
+            cache["error"] = exc
+    return cache["rows"], cache["error"]
+
+
 async def _describe_embedding_model(
-    resolver: AccountMemoryModels, model_id: str | None
+    resolver: AccountMemoryModels, model_id: str | None, cache: dict[str, Any]
 ) -> dict[str, Any]:
     cleaned = (model_id or "").strip()
     if not cleaned:
@@ -150,12 +165,11 @@ async def _describe_embedding_model(
     if cleaned.startswith(BYOK_MODEL_PREFIX):
         return _describe_custom_embedding(cleaned)
     label = display_name_of(cleaned)
-    try:
-        rows = await resolver.read_models_catalog()
-    except ModelCatalogUnavailable as exc:
+    rows, catalog_error = await _read_catalog_cached(resolver, cache)
+    if catalog_error is not None or rows is None:
         return {
             **_unavailable(
-                f"云端模型目录不可达（{exc}）",
+                f"云端模型目录不可达（{catalog_error}）",
                 model_id=cleaned,
                 label=label,
                 source="platform",
@@ -174,8 +188,10 @@ async def _describe_embedding_model(
             "dimensions": None,
         }
     dimensions = entry.embedding_dimensions
-    if dimensions is None:
-        reason: str | None = f"向量模型缺少维度信息：{cleaned}"
+    if entry.model_purpose != "embedding" or entry.billing_profile != "embedding_input":
+        reason: str | None = f"模型用途或计价形态不是向量模型：{cleaned}"
+    elif dimensions is None:
+        reason = f"向量模型缺少维度信息：{cleaned}"
     elif not entry.is_available:
         reason = f"向量模型不可用：{cleaned}"
     else:
@@ -198,19 +214,22 @@ async def _describe_embedding_model(
 
 
 async def _describe_rerank_model(
-    resolver: AccountMemoryModels, model_id: str | None
+    resolver: AccountMemoryModels, model_id: str | None, cache: dict[str, Any]
 ) -> dict[str, Any]:
     cleaned = (model_id or "").strip()
     if not cleaned:
-        return _unavailable("账号级重排模型未配置")
+        return _unavailable("账号级默认重排模型未配置")
     if cleaned.startswith(BYOK_MODEL_PREFIX):
-        return _unavailable("重排模型仅支持平台目录模型", model_id=cleaned, source="custom")
-    label = display_name_of(cleaned)
-    try:
-        rows = await resolver.read_models_catalog()
-    except ModelCatalogUnavailable as exc:
         return _unavailable(
-            f"云端模型目录不可达（{exc}）",
+            f"默认重排模型仅支持平台模型：{cleaned}",
+            model_id=cleaned,
+            source="custom",
+        )
+    label = display_name_of(cleaned)
+    rows, catalog_error = await _read_catalog_cached(resolver, cache)
+    if catalog_error is not None or rows is None:
+        return _unavailable(
+            f"云端模型目录不可达（{catalog_error}）",
             model_id=cleaned,
             label=label,
             source="platform",
@@ -219,6 +238,13 @@ async def _describe_rerank_model(
     if entry is None:
         return _unavailable(
             f"重排模型不在平台目录：{cleaned}",
+            model_id=cleaned,
+            label=label,
+            source="platform",
+        )
+    if entry.model_purpose != "rerank" or entry.billing_profile != "rerank_input":
+        return _unavailable(
+            f"模型用途或计价形态不是重排模型：{cleaned}",
             model_id=cleaned,
             label=label,
             source="platform",
@@ -262,13 +288,16 @@ def build_model_defaults_router(
                 "rerank_model": _unavailable(reason),
                 "updated_at": None,
             }
+        catalog_cache: dict[str, Any] = {}
         return {
             "version": defaults.version,
             "memory_model": _describe_memory_model(defaults.memory_model_id),
             "embedding_model": await _describe_embedding_model(
-                resolver, defaults.embedding_model_id
+                resolver, defaults.embedding_model_id, catalog_cache
             ),
-            "rerank_model": await _describe_rerank_model(resolver, defaults.rerank_model_id),
+            "rerank_model": await _describe_rerank_model(
+                resolver, defaults.rerank_model_id, catalog_cache
+            ),
             "updated_at": defaults.updated_at,
         }
 

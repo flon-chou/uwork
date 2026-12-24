@@ -225,10 +225,10 @@ public class AdminChannelController {
         ProviderPriceInput input = new ProviderPriceInput(
                 request.currency(),
                 request.price_unit(),
-                dimensionOrNull(request.input_uncached_state(), request.input_uncached_price()),
-                dimensionOrNull(request.cache_read_state(), request.cache_read_price()),
-                dimensionOrNull(request.cache_write_state(), request.cache_write_price()),
-                dimensionOrNull(request.output_state(), request.output_price()),
+                dimension(request.input_uncached_state(), request.input_uncached_price()),
+                dimension(request.cache_read_state(), request.cache_read_price()),
+                dimension(request.cache_write_state(), request.cache_write_price()),
+                dimension(request.output_state(), request.output_price()),
                 request.thinking_output_price(),
                 request.tiers() == null ? List.of() : request.tiers().stream()
                         .map(tier -> new ProviderPriceInput.TierInput(
@@ -260,14 +260,6 @@ public class AdminChannelController {
             throw new IllegalArgumentException("价格维度状态必填（priced/missing/declared_free）");
         }
         return new ProviderPriceInput.DimensionInput(PriceDimensionState.ofCode(state), price);
-    }
-
-    /** 两端均缺（输入单向模型的非适用维度）返回 null 交由方案归一；给价不给态按参数错拒绝。 */
-    private static ProviderPriceInput.DimensionInput dimensionOrNull(String state, java.math.BigDecimal price) {
-        if (state == null && price == null) {
-            return null;
-        }
-        return dimension(state, price);
     }
 
     @PostMapping("/billing-items")

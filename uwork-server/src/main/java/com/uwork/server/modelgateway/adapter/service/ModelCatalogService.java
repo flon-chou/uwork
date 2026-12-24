@@ -1,20 +1,21 @@
 package com.uwork.server.modelgateway.adapter.service;
 
-import com.uwork.server.commerce.model.ModelClassification;
-import com.uwork.server.commerce.model.ModelKind;
-import com.uwork.server.commerce.model.PricingScheme;
 import com.uwork.server.commerce.pricing.model.ModelPriceVersionDO;
 import com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO;
 import com.uwork.server.commerce.pricing.service.PriceModelCalculator;
 import com.uwork.server.commerce.pricing.service.PriceModelQueryService;
 import com.uwork.server.modelgateway.adapter.dao.ModelDefaultsRepository;
+import com.uwork.server.common.BillingProfile;
 import com.uwork.server.modelgateway.adapter.model.CatalogEntry;
+import com.uwork.server.modelgateway.adapter.model.DescriptorSource;
+import com.uwork.server.modelgateway.adapter.model.ModelDescriptor;
+import com.uwork.server.modelgateway.adapter.model.ModelMetadataRegistry;
+import com.uwork.server.common.ModelPurpose;
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
 import com.uwork.server.modelgateway.channel.dao.ModelSyncRepository;
 import com.uwork.server.modelgateway.channel.dao.OverlayRepository;
 import com.uwork.server.modelgateway.channel.model.ChannelDO;
 import com.uwork.server.modelgateway.channel.model.OverlayDO;
-import com.uwork.server.modelgateway.channel.service.ModelSyncSnapshotService;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.ClockHolder;
@@ -25,13 +26,14 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-/** 平台模型部署目录与商业就绪状态（价格维度未补齐/系数未填/向量维度未补齐为告警态，模型不可用）。 */
+/** 平台模型部署目录与商业就绪状态（按规范化模型描述 purpose/profile/维度判定；未知模型 fail-closed）。 */
 @Service
 public class ModelCatalogService implements com.uwork.server.commerce.model.ModelReadiness {
 
@@ -42,7 +44,9 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
     private final ModelSyncRepository snapshots;
     private final ModelDefaultsRepository defaults;
     private final ClockHolder clock;
+    private final ModelDescriptorResolver descriptors;
 
+    /** 兼容旧测试构造：按现有仓库自动装配描述解析器。 */
     public ModelCatalogService(
             ObjectMapper mapper,
             OverlayRepository overlays,
@@ -51,6 +55,20 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
             ModelSyncRepository snapshots,
             ModelDefaultsRepository defaults,
             ClockHolder clock) {
+        this(mapper, overlays, channels, prices, snapshots, defaults, clock,
+                new ModelDescriptorResolver(channels, snapshots, new ModelMetadataRegistry(mapper), mapper));
+    }
+
+    @Autowired
+    public ModelCatalogService(
+            ObjectMapper mapper,
+            OverlayRepository overlays,
+            ChannelRepository channels,
+            PriceModelQueryService prices,
+            ModelSyncRepository snapshots,
+            ModelDefaultsRepository defaults,
+            ClockHolder clock,
+            ModelDescriptorResolver descriptors) {
         this.mapper = mapper;
         this.overlays = overlays;
         this.channels = channels;
@@ -58,6 +76,7 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
         this.snapshots = snapshots;
         this.defaults = defaults;
         this.clock = clock;
+        this.descriptors = descriptors;
     }
 
     public List<ModelSnapshot> snapshots() {
@@ -138,12 +157,13 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
         if (provider == null) {
             provider = providerOf(modelId);
         }
-        ModelClassification classification = ModelClassification.classify(
-                ModelSyncSnapshotService.effectiveCapabilities(entry, snapshotSource));
-        ModelKind kind = classification.kind();
-        boolean nonChat = kind != ModelKind.CHAT;
-        boolean embeddingDimensionMissing = kind == ModelKind.EMBEDDING
-                && ModelSyncSnapshotService.effectiveEmbeddingDimensions(snapshotSource) == null;
+        ModelDescriptor descriptor = entry == null
+                ? descriptors.resolve(provider, modelId, ModelDescriptorResolver.upstreamOf(modelId), null, snapshotSource)
+                : descriptors.resolve(provider, entry, snapshotSource);
+        boolean embeddingModel = descriptor.purpose() == ModelPurpose.EMBEDDING;
+        boolean embeddingDimensionMissing = embeddingModel && descriptor.effectiveDimension() == null;
+        boolean unknownModel = descriptor.purpose() == ModelPurpose.UNKNOWN
+                || descriptor.billingProfile() == BillingProfile.UNKNOWN;
 
         String coreState;
         String coreReason;
@@ -152,6 +172,9 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
         if (channelIds.isEmpty()) {
             coreState = "missing_channel";
             coreReason = "没有包含该模型的启用渠道";
+        } else if (unknownModel) {
+            coreState = "model_unknown";
+            coreReason = "模型用途或计价形态未确定（未登记且无运营覆盖）";
         } else if (effective.isEmpty()) {
             boolean hasAnyModelPrice = prices.findLatestModelPrice(modelId).isPresent();
             if (!hasAnyModelPrice && latestProvider.isPresent()) {
@@ -166,9 +189,13 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
             if (pair.isEmpty()) {
                 coreState = "price_incomplete";
                 coreReason = "缺少同版本供应商原价";
-            } else if (!PriceModelCalculator.isComplete(pair.get().providerPrice())) {
+            } else if (effective.get().billingProfile() == BillingProfile.UNKNOWN
+                    || effective.get().billingProfile() != descriptor.billingProfile()) {
                 coreState = "price_incomplete";
-                coreReason = "价格维度未补齐（存在未提供原价维度）";
+                coreReason = "价格版本计价形态与模型描述不一致（历史版本须按当前描述重新发布）";
+            } else if (!PriceModelCalculator.isComplete(pair.get().providerPrice(), descriptor.billingProfile())) {
+                coreState = "price_incomplete";
+                coreReason = "价格维度未补齐（存在未提供的适用原价维度）";
             } else if (embeddingDimensionMissing) {
                 coreState = "embedding_dimension_incomplete";
                 coreReason = "向量模型维度未补齐";
@@ -178,7 +205,7 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
             }
         }
 
-        // 默认用途就绪不看上架（仅显式下架仍阻断）；非对话模型不参与上架，状态直接按运行就绪推导
+        // 默认用途就绪不看上架（仅显式下架仍阻断）；非 chat 模型不参与上架，状态直接按运行就绪推导
         String defaultState;
         String defaultReason;
         if (overlay != null && !overlay.isAvailable()) {
@@ -190,7 +217,7 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
         }
         String state;
         String reason;
-        if (nonChat) {
+        if (descriptor.purpose() != ModelPurpose.CHAT) {
             state = defaultState;
             reason = defaultReason;
         } else if (overlay != null && !overlay.isAvailable()) {
@@ -205,8 +232,7 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
         }
         return new ModelSnapshot(
                 modelId, overlay, state, reason, defaultState, defaultReason,
-                provider == null ? "" : provider, List.copyOf(channelIds), sortOrder,
-                kind, classification.pricingScheme());
+                provider == null ? "" : provider, List.copyOf(channelIds), sortOrder, descriptor);
     }
 
     private static String providerOf(String modelId) {
@@ -233,10 +259,11 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
         throw notReady(reason, state);
     }
 
-    /** 平台默认模型（记忆模型/向量模型/重排模型）就绪：渠道启用、价格与维度齐备，不要求上架；显式下架仍拒绝。 */
+    /** 平台默认模型（记忆模型/向量模型）就绪：渠道启用、价格与维度齐备，不要求上架；显式下架仍拒绝。 */
     public void requireDefaultReady(String modelId) {
         Optional<ModelSnapshot> found = findSnapshot(modelId);
-        if (found.isPresent() && "ready".equals(found.get().defaultState())) {
+        if (found.isPresent() && "ready".equals(found.get().defaultState())
+                && found.get().descriptor().isKnown()) {
             return;
         }
         String reason = found.isPresent() ? found.get().defaultReason() : "模型不在平台目录";
@@ -244,12 +271,25 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
         throw notReady(reason, state);
     }
 
-    public void requireDefaultReady(String modelId, ModelKind expectedKind) {
+    /** 默认模型按 purpose/profile 校验：类型不符或未就绪均返回 MODEL_NOT_READY。 */
+    public void requireDefaultReady(String modelId, ModelPurpose expectedPurpose, BillingProfile expectedProfile) {
         Optional<ModelSnapshot> found = findSnapshot(modelId);
-        if (found.isPresent() && found.get().kind() != expectedKind) {
-            throw notReady("模型类型不符：需要 " + expectedKind, "kind_mismatch");
+        if (found.isEmpty()) {
+            throw notReady("模型不在平台目录", "not_deployed");
         }
-        requireDefaultReady(modelId);
+        ModelSnapshot snapshot = found.get();
+        ModelDescriptor descriptor = snapshot.descriptor();
+        if (descriptor.purpose() != expectedPurpose || descriptor.billingProfile() != expectedProfile) {
+            throw new ApiException(ApiError.MODEL_NOT_READY, HttpStatus.CONFLICT,
+                    "模型未就绪：模型用途或计价形态与默认项不匹配（实际 "
+                            + descriptor.purpose().code() + "/" + descriptor.billingProfile().code()
+                            + "，期望 " + expectedPurpose.code() + "/" + expectedProfile.code() + "）")
+                    .withProperty("reason", "模型用途或计价形态与默认项不匹配")
+                    .withProperty("model_state", "kind_mismatch");
+        }
+        if (!"ready".equals(snapshot.defaultState())) {
+            throw notReady(snapshot.defaultReason(), snapshot.defaultState());
+        }
     }
 
     public void requireGatewayReady(String modelId) {
@@ -267,10 +307,19 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
         throw gatewayNotReady("模型不在平台目录", "not_deployed");
     }
 
-    public void requireGatewayReady(String modelId, ModelKind expectedKind) {
+    /** 网关入口按 descriptor 校验 purpose/profile：类型不符返回 GATEWAY_MODEL_NOT_FOUND 且 model_state=kind_mismatch。 */
+    public void requireGatewayReady(String modelId, ModelPurpose expectedPurpose, BillingProfile expectedProfile) {
         Optional<ModelSnapshot> found = findSnapshot(modelId);
-        if (found.isPresent() && found.get().kind() != expectedKind) {
-            throw gatewayNotReady("模型类型不符：需要 " + expectedKind, "kind_mismatch");
+        if (found.isEmpty()) {
+            throw gatewayNotReady("模型不在平台目录", "not_deployed");
+        }
+        ModelDescriptor descriptor = found.get().descriptor();
+        if (descriptor.purpose() != expectedPurpose || descriptor.billingProfile() != expectedProfile) {
+            throw new ApiException(ApiError.GATEWAY_MODEL_NOT_FOUND, HttpStatus.NOT_FOUND,
+                    "模型不可用：模型用途或计价形态不匹配（实际 "
+                            + descriptor.purpose().code() + "/" + descriptor.billingProfile().code() + "）")
+                    .withProperty("reason", "模型用途或计价形态不匹配")
+                    .withProperty("model_state", "kind_mismatch");
         }
         requireGatewayReady(modelId);
     }
@@ -281,16 +330,6 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
                         || modelId.equals(row.embeddingModelId())
                         || modelId.equals(row.rerankModelId()))
                 .orElse(false);
-    }
-
-    @Override
-    public List<String> platformDefaultModelIds() {
-        return defaults.findLatest()
-                .map(row -> java.util.stream.Stream.of(
-                                row.memoryModelId(), row.embeddingModelId(), row.rerankModelId())
-                        .filter(id -> id != null && !id.isBlank())
-                        .toList())
-                .orElse(List.of());
     }
 
     private static ApiException notReady(String reason, String state) {
@@ -315,6 +354,5 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
             String provider,
             List<String> channelIds,
             int sortOrder,
-            ModelKind kind,
-            PricingScheme pricingScheme) {}
+            ModelDescriptor descriptor) {}
 }

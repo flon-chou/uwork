@@ -15,7 +15,7 @@ const model = (id: string, available = true): ModelRow => ({
   unavailable_reason: available ? null : "组织未授权", display_group: null,
   sort_order: 0, default_level: "off", default_window_tokens: 102400,
   level_map: {}, price: null,
-  slider_bounds: null, has_official_card: true,
+  slider_bounds: null, has_official_card: true, model_purpose: "chat", billing_profile: "chat_token",
 });
 
 const pickerSpace = (id: string, name: string) => ({

@@ -110,7 +110,10 @@ public class UsageNormalizer {
                 NormalizedUsage.Precision.MEASURED, "embedding");
     }
 
-    /** 重排用量归一（§6.5.7）：仅输入用量——输入取 prompt_tokens（缺则 total_tokens），其余四零值明确记 0。 */
+    /**
+     * 重排用量归一（§6.5.7）：重排只有输入用量——输入取 prompt_tokens（缺则 total_tokens），
+     * 输出/缓存读/缓存写/思考明确记 0；无可用输入记 UNKNOWN。
+     */
     public NormalizedUsage normalizeRerank(String json) {
         if (json == null) {
             return NormalizedUsage.unknown();
@@ -139,7 +142,8 @@ public class UsageNormalizer {
                 NormalizedUsage.Precision.MEASURED, "rerank");
     }
 
-    /** Anthropic 形态用量 JSON（final_usage_json 落库用）：保留 input_tokens 不含缓存的形态与思考判定标记。 */    public static String toAnthropicJson(NormalizedUsage usage) {
+    /** Anthropic 形态用量 JSON（final_usage_json 落库用）：保留 input_tokens 不含缓存的形态与思考判定标记。 */
+    public static String toAnthropicJson(NormalizedUsage usage) {
         ObjectNode node = MAPPER.createObjectNode();
         if (usage.input() != null) {
             node.put("input_tokens", usage.input());

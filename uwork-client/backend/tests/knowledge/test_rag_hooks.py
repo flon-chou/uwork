@@ -27,9 +27,10 @@ from agentscope.event import (
     ToolResultEndEvent,
     ToolResultTextDeltaEvent,
 )
-from agentscope.message import TextBlock, ToolResultState
+from agentscope.message import DataBlock, TextBlock, ToolResultState
+from agentscope.middleware import RAGMiddleware
 from agentscope.model import ChatModelBase
-from agentscope.rag import KnowledgeBase
+from agentscope.rag import Chunk, KnowledgeBase, VectorSearchResult
 
 from tests.support.knowledge_fake_cloud import FakeCloud
 from tests.support.knowledge_stack import (
@@ -50,6 +51,10 @@ from uwork_kernel.knowledge.rag import (
     RetrievalMonitor,
     build_rag_middleware_factory,
 )
+from uwork_kernel.model import gateway as gateway_module
+from uwork_kernel.model.config import ModelConfigUnavailable
+from uwork_kernel.model.descriptor import REASON_MODEL_UNAVAILABLE
+from uwork_kernel.model.gateway import GatewayCredential, GatewayRerankModel
 from uwork_kernel.platform.runtime_auth import RuntimeAuthState
 
 
@@ -247,7 +252,6 @@ async def test_official_auto_attach_path_is_blocked_but_index_worker_allowed(
 
 async def test_kb_attribution_middleware_seeds_reply_hint() -> None:
     model = SimpleNamespace(reply_hint="unattributed")
-    rerank_model = SimpleNamespace(reply_hint="unattributed")
     handle = SimpleNamespace(embedding_model=model)
     agent = SimpleNamespace(
         state=SimpleNamespace(context=[], reply_id="reply-continued-1")
@@ -258,13 +262,14 @@ async def test_kb_attribution_middleware_seeds_reply_hint() -> None:
         yield SimpleNamespace(type="REPLY_START", reply_id="reply-round-1")
         yield SimpleNamespace(type="REPLY_END")
 
-    middleware = KbAttributionMiddleware([handle], rerank_model=rerank_model)
+    rerank = SimpleNamespace(reply_hint="unattributed")
+    middleware = KbAttributionMiddleware([handle], rerank)
     events = []
     async for event in middleware.on_reply(agent, {"inputs": None}, stream):
         events.append(event)
     assert [event.type for event in events] == ["REPLY_START", "REPLY_END"]
     assert model.reply_hint == "reply-round-1"
-    assert rerank_model.reply_hint == "reply-round-1"
+    assert rerank.reply_hint == "reply-round-1"
 
     async def stream_resume(**kwargs: Any) -> AsyncIterator[Any]:
         del kwargs
@@ -274,7 +279,7 @@ async def test_kb_attribution_middleware_seeds_reply_hint() -> None:
     async for _ in middleware.on_reply(agent, {"inputs": inputs}, stream_resume):
         pass
     assert model.reply_hint == "reply-continued-1"
-    assert rerank_model.reply_hint == "reply-continued-1"
+    assert rerank.reply_hint == "reply-continued-1"
 
 
 async def test_retrieval_failure_explicit_retryable_event() -> None:
@@ -363,24 +368,8 @@ async def test_rerank_default_off_and_failure_keeps_vector_order(
         middlewares = await factory(ACCOUNT, "a", "session-r")
         rag = next(m for m in middlewares if type(m).__name__ == "RAGMiddleware")
         assert rag._rerank_model is None, "rerank 默认关"
-
-        async def no_rerank() -> ChatModelBase | None:
-            return None
-
-        without_rerank = build_rag_middleware_factory(
-            stack.manager, session_ids, rerank_model_of=no_rerank
-        )
-        middlewares_none = await without_rerank(ACCOUNT, "a", "session-r")
-        rag_none = next(
-            m for m in middlewares_none if type(m).__name__ == "RAGMiddleware"
-        )
-        assert rag_none._rerank_model is None
-
-        async def failing_rerank() -> ChatModelBase:
-            return _FailingRerank()
-
         with_rerank = build_rag_middleware_factory(
-            stack.manager, session_ids, rerank_model_of=failing_rerank
+            stack.manager, session_ids, rerank_model_of=_FailingRerank
         )
         middlewares_wr = await with_rerank(ACCOUNT, "a", "session-r")
         rag_wr = next(
@@ -394,19 +383,169 @@ async def test_rerank_default_off_and_failure_keeps_vector_order(
             await wrapped([TextBlock(text="重排查询")])
         assert monitor.rerank_failures, "重排失败必须记录（显式标注层）"
 
-        class _FailingStructured(_FailingRerank):
-            async def generate_structured_output(
-                self, *args: Any, **kwargs: Any
-            ) -> Any:
-                raise ValueError("重排输出非法")
 
-        monitor_struct = RetrievalMonitor()
-        wrapped_struct = RecordingRerankModel(_FailingStructured(), monitor_struct)
-        with pytest.raises(ValueError):
-            await wrapped_struct.generate_structured_output(
-                messages=[], structured_model=object
+async def test_platform_rerank_model_provider_assembly_and_unavailable_event(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        meta = await stack.service.create_kb("平台重排库")
+
+        async def session_ids(_u: str, _a: str, _s: str) -> list[str]:
+            return [meta.kb_id]
+
+        rerank_obj = SimpleNamespace(model="dashscope/qwen3-rerank", reply_hint="unattributed")
+
+        async def provider_ok() -> Any:
+            return rerank_obj
+
+        monitor = RetrievalMonitor()
+        factory = build_rag_middleware_factory(
+            stack.manager,
+            session_ids,
+            monitor=monitor,
+            rerank_model_provider=provider_ok,
+        )
+        middlewares = await factory(ACCOUNT, "a", "session-rr-1")
+        rag = next(m for m in middlewares if type(m).__name__ == "RAGMiddleware")
+        assert isinstance(rag._rerank_model, RecordingRerankModel)
+        assert rag._rerank_model._inner is rerank_obj
+        assert not monitor.rerank_failures
+
+        async def provider_unconfigured() -> Any:
+            return None
+
+        factory_off = build_rag_middleware_factory(
+            stack.manager,
+            session_ids,
+            rerank_model_provider=provider_unconfigured,
+        )
+        middlewares_off = await factory_off(ACCOUNT, "a", "session-rr-2")
+        rag_off = next(m for m in middlewares_off if type(m).__name__ == "RAGMiddleware")
+        assert rag_off._rerank_model is None
+
+        async def provider_fail() -> Any:
+            raise ModelConfigUnavailable(
+                "RERANK_MODEL_UNAVAILABLE",
+                "重排模型不可用：dashscope/qwen3-rerank",
+                reason=REASON_MODEL_UNAVAILABLE,
             )
-        assert monitor_struct.rerank_failures, "structured 重排失败同样记录"
+
+        monitor_fail = RetrievalMonitor()
+        factory_fail = build_rag_middleware_factory(
+            stack.manager,
+            session_ids,
+            monitor=monitor_fail,
+            rerank_model_provider=provider_fail,
+        )
+        middlewares_fail = await factory_fail(ACCOUNT, "a", "session-rr-3")
+        rag_fail = next(m for m in middlewares_fail if type(m).__name__ == "RAGMiddleware")
+        assert rag_fail._rerank_model is None
+        assert monitor_fail.rerank_failures, "默认重排不可用必须显式记录，不能静默关闭"
+        events = await _collect(middlewares_fail[0], _stream_of())
+        names = [e.name for e in events if isinstance(e, CustomEvent)]
+        assert "rerank_failed" in names
+
+
+async def test_rag_rerank_skips_non_text_candidate_and_keeps_vector_tail(
+    tmp_path: Path, cloud: FakeCloud, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del tmp_path, cloud
+    captured: dict[str, Any] = {}
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self) -> Any:
+            return {
+                "results": [
+                    {"index": 1, "relevance_score": 0.99},
+                    {"index": 0, "relevance_score": 0.5},
+                ]
+            }
+
+    class FakeClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            del args, kwargs
+
+        async def __aenter__(self) -> FakeClient:
+            return self
+
+        async def __aexit__(self, *args: Any) -> bool:
+            del args
+            return False
+
+        async def post(
+            self, url: str, *, json: Any = None, headers: dict[str, str] | None = None
+        ) -> FakeResponse:
+            captured["url"] = url
+            captured["json"] = json
+            captured["headers"] = headers or {}
+            return FakeResponse()
+
+    monkeypatch.setattr(gateway_module.httpx, "AsyncClient", FakeClient)
+
+    class FakeKb:
+        name = "重排候选库"
+        description = "重排候选测试库"
+
+        async def search(
+            self, queries: Any, top_k: int, score_threshold: Any
+        ) -> list[VectorSearchResult]:
+            del queries, top_k, score_threshold
+            return [
+                VectorSearchResult(
+                    score=0.9,
+                    document_id="d1",
+                    chunk=Chunk(
+                        content=TextBlock(text="文本候选一"),
+                        source="s1",
+                        chunk_index=0,
+                        total_chunks=1,
+                    ),
+                ),
+                VectorSearchResult(
+                    score=0.8,
+                    document_id="d2",
+                    chunk=Chunk(
+                        content=DataBlock(
+                            source={
+                                "type": "base64",
+                                "data": "AA==",
+                                "media_type": "image/png",
+                            }
+                        ),
+                        source="s2",
+                        chunk_index=0,
+                        total_chunks=1,
+                    ),
+                ),
+                VectorSearchResult(
+                    score=0.7,
+                    document_id="d3",
+                    chunk=Chunk(
+                        content=TextBlock(text="文本候选三"),
+                        source="s3",
+                        chunk_index=0,
+                        total_chunks=1,
+                    ),
+                ),
+            ]
+
+    rerank_model = GatewayRerankModel(
+        credential=GatewayCredential(api_key="sk-test-token", base_url="http://gateway/v1"),
+        model="dashscope/qwen3-rerank",
+    )
+    rag = RAGMiddleware(
+        knowledge_bases=[FakeKb()],
+        parameters=RAGMiddleware.Parameters(mode="agentic", top_k=5),
+        rerank_model=rerank_model,
+    )
+    tool = (await rag.list_tools())[0]
+    result = await tool.call(query="问题")
+    text = "\n".join(getattr(block, "text", "") for block in result.content)
+    assert captured["json"]["documents"] == ["文本候选一", "文本候选三"]
+    assert "(source: s3)" in text and "(source: s1)" in text and "(source: s2)" in text
+    assert text.index("(source: s3)") < text.index("(source: s1)") < text.index("(source: s2)")
 
 
 def test_retrieval_failure_marker_strings() -> None:

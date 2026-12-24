@@ -2,14 +2,12 @@ package com.uwork.server.modelgateway.channel.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.uwork.server.commerce.model.PricingScheme;
 import com.uwork.server.commerce.pricing.dto.ProviderPriceInput;
 import com.uwork.server.commerce.pricing.model.PriceDimensionState;
 import com.uwork.server.commerce.pricing.service.ProviderPriceAdminService;
 import java.math.BigDecimal;
 import java.time.LocalTime;
 import org.junit.jupiter.api.Test;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /** 百炼原生价目 prices_raw → 供应商原价映射（币种 CNY、单位每百万 tokens、缺项记 0、缓存写取 5m/1h 较高价）。 */
@@ -126,51 +124,13 @@ class UpstreamPriceMapperTest {
     }
 
     @Test
-    void inputOnlyPricesMapWithoutOutputToken() throws Exception {
-        JsonNode raw = json.readTree("""
+    void embeddingTokenIsNotSilentlyMappedAsChatInput() throws Exception {
+        assertThat(UpstreamPriceMapper.map(json.readTree("""
                 [{"range_name":"Default","prices":[
-                  {"type":"input_token","price":"0.8","price_unit":"每百万tokens","time_band":"standard"}
+                  {"type":"embedding_token","price":"0.5","price_unit":"每百万tokens","time_band":"standard"},
+                  {"type":"embedding_token_batch","price":"0.25","price_unit":"每百万tokens","time_band":"standard"}
                 ]}]
-                """);
-        var mapped = UpstreamPriceMapper.map(raw, PricingScheme.INPUT_TOKEN_ONLY).orElseThrow();
-        assertThat(mapped.inputUncached().state()).isEqualTo(PriceDimensionState.PRICED);
-        assertThat(mapped.inputUncached().price()).isEqualByComparingTo("0.8");
-        assertThat(mapped.cacheRead().state()).isEqualTo(PriceDimensionState.DECLARED_FREE);
-        assertThat(mapped.cacheRead().price()).isNull();
-        assertThat(mapped.cacheWrite().state()).isEqualTo(PriceDimensionState.DECLARED_FREE);
-        assertThat(mapped.output().state()).isEqualTo(PriceDimensionState.DECLARED_FREE);
-        assertThat(mapped.thinkingOutputPrice()).isNull();
-        assertThat(mapped.tiers()).isEmpty();
-        assertThat(mapped.timeBands()).isEmpty();
-        // 旧方法保持四维口径：缺 output_token 无法映射
-        assertThat(UpstreamPriceMapper.map(raw)).isEmpty();
-    }
-
-    @Test
-    void inputOnlyRejectsMultiRangePeakBandAndMissingInput() throws Exception {
-        // 多段（阶梯）不猜测
-        assertThat(UpstreamPriceMapper.map(json.readTree("""
-                [{"range_name":"输入<=32k","prices":[
-                  {"type":"input_token","price":"0.2","price_unit":"每百万tokens","time_band":"standard"}]},
-                 {"range_name":"32k<输入<=256k","prices":[
-                  {"type":"input_token","price":"1.2","price_unit":"每百万tokens","time_band":"standard"}]}]
-                """), PricingScheme.INPUT_TOKEN_ONLY)).isEmpty();
-        // 分时（offpeak/peak）不猜测
-        assertThat(UpstreamPriceMapper.map(json.readTree("""
-                [{"range_name":"Default","prices":[
-                  {"type":"input_token","price":"1","price_unit":"每百万tokens","time_band":"offpeak"},
-                  {"type":"input_token","price":"2","price_unit":"每百万tokens","time_band":"peak"}]}]
-                """), PricingScheme.INPUT_TOKEN_ONLY)).isEmpty();
-        // 缺 input_token
-        assertThat(UpstreamPriceMapper.map(json.readTree("""
-                [{"range_name":"Default","prices":[
-                  {"type":"output_token","price":"2","price_unit":"每百万tokens","time_band":"standard"}]}]
-                """), PricingScheme.INPUT_TOKEN_ONLY)).isEmpty();
-        // 单位非每百万tokens
-        assertThat(UpstreamPriceMapper.map(json.readTree("""
-                [{"range_name":"Default","prices":[
-                  {"type":"input_token","price":"1","price_unit":"每千tokens","time_band":"standard"}]}]
-                """), PricingScheme.INPUT_TOKEN_ONLY)).isEmpty();
+                """))).isEmpty();
     }
 
     @Test

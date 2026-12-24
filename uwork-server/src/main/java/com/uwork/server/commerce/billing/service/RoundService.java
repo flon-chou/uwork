@@ -244,7 +244,12 @@ public class RoundService {
             subject = resolveSubjectFor(principal, request.space_id(), request.model_id());
             price = prices
                     .effectiveAt(request.model_id(), now)
-                    .filter(candidate -> PriceModelCalculator.isComplete(candidate.providerPrice()))
+                    .filter(candidate -> candidate.platformPrice().billingProfile()
+                                    != com.uwork.server.common.BillingProfile.UNKNOWN
+                            && candidate.platformPrice().billingProfile()
+                                    == candidate.providerPrice().billingProfile()
+                            && PriceModelCalculator.isComplete(candidate.providerPrice(),
+                                    candidate.platformPrice().billingProfile()))
                     .orElseThrow(() -> new ApiException(
                             ApiError.BILLING_ROUND_INVALID,
                             HttpStatus.CONFLICT,
@@ -422,8 +427,6 @@ public class RoundService {
                 for (var entry : allowed) {
                     fromRules.add(entry.asString());
                 }
-                // 组织许可收窄时平台默认模型（记忆/向量/重排）调用仍属本轮，须并入冻结价格集
-                fromRules.addAll(models.platformDefaultModelIds());
                 granted.clear();
                 granted.addAll(fromRules);
             } else {
@@ -458,11 +461,16 @@ public class RoundService {
     private static PricingSnapshot.ModelPriceSet toPriceSet(
             String modelId, PriceModelQueryService.EffectivePrice effective) {
         ModelPriceVersionDO platform = effective.platformPrice();
-        if (!PriceModelCalculator.isComplete(effective.providerPrice())
-                || platform.inputUncachedCreditsPerMtok() == null
-                || platform.cacheReadCreditsPerMtok() == null
-                || platform.cacheWriteCreditsPerMtok() == null
-                || platform.outputCreditsPerMtok() == null) {
+        var profile = platform.billingProfile();
+        if (profile == com.uwork.server.common.BillingProfile.UNKNOWN
+                || effective.providerPrice().billingProfile() != profile
+                || !PriceModelCalculator.isComplete(effective.providerPrice(), profile)) {
+            return null; // 历史未知 profile 版本不得用于新调用；适用维度未补齐不入快照
+        }
+        if ((profile.appliesTo("input_uncached") && platform.inputUncachedCreditsPerMtok() == null)
+                || (profile.appliesTo("cache_read") && platform.cacheReadCreditsPerMtok() == null)
+                || (profile.appliesTo("cache_write") && platform.cacheWriteCreditsPerMtok() == null)
+                || (profile.appliesTo("output") && platform.outputCreditsPerMtok() == null)) {
             return null;
         }
         DimensionPrices prices = new DimensionPrices(
@@ -479,7 +487,8 @@ public class RoundService {
                 effective.providerPrice(),
                 effective.tiers(),
                 effective.timeBands(),
-                null);
+                null,
+                profile);
     }
 
     /**

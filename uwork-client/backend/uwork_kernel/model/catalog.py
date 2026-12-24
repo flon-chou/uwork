@@ -20,12 +20,17 @@ from agentscope.model import (
 )
 from pydantic import SecretStr
 
+from uwork_kernel.model.descriptor import (
+    parse_billing_profile,
+    parse_embedding_dimensions,
+    parse_positive_ints,
+    parse_purpose,
+)
 from uwork_kernel.model.display import display_name_of
 from uwork_kernel.model.gateway import (
     GatewayChatModel,
     GatewayCredential,
     GatewayEmbeddingModel,
-    GatewayRerankModel,
 )
 from uwork_kernel.model.preference import PLATFORM_LEVELS, level_map_for_runtime, window_bounds
 from uwork_kernel.model.window import default_window_tokens as compute_default_window_tokens
@@ -55,71 +60,10 @@ MODEL_CATALOG_PATH = "/api/v1/models"
 # 记忆装配降级审计原因分类（§8.19.1，唯一登记）
 REASON_DEFAULTS_UNCONFIGURED = "defaults_unconfigured"
 REASON_DEFAULTS_UNREACHABLE = "defaults_unreachable"
-REASON_MODEL_UNAVAILABLE = "model_unavailable"
-REASON_DIMENSION_MISSING = "dimension_missing"
 
 
 class ModelCatalogUnavailable(RuntimeError):
     """云端模型目录不可达或形状非法。"""
-
-
-class PlatformModelError(RuntimeError):
-    """平台模型在目录中不可用或维度缺失（reason 为降级原因分类）。"""
-
-    def __init__(self, reason: str, message: str) -> None:
-        super().__init__(message)
-        self.reason = reason
-
-
-@dataclass(frozen=True)
-class PlatformCatalogEntry:
-    """云端目录单行投影：可用性与向量维度（维度缺失＝None，不猜维度）。"""
-
-    model_id: str
-    is_available: bool
-    embedding_dimensions: int | None
-
-
-def parse_embedding_dimensions(raw: Any) -> int | None:
-    """目录下发的向量维度：仅接受正整数，其余按缺失处理。"""
-    if isinstance(raw, bool) or not isinstance(raw, int) or raw <= 0:
-        return None
-    return raw
-
-
-def platform_catalog_entry(
-    rows: list[dict[str, Any]] | None, model_id: str
-) -> PlatformCatalogEntry | None:
-    for row in rows or []:
-        if isinstance(row, dict) and row.get("model_id") == model_id:
-            return PlatformCatalogEntry(
-                model_id=model_id,
-                is_available=bool(row.get("is_available", True)),
-                embedding_dimensions=parse_embedding_dimensions(
-                    row.get("embedding_dimensions")
-                ),
-            )
-    return None
-
-
-def require_embedding_dimensions(
-    rows: list[dict[str, Any]] | None, model_id: str
-) -> int:
-    """平台向量模型维度取目录 embedding_dimensions；缺失/不可用抛 PlatformModelError。"""
-    entry = platform_catalog_entry(rows, model_id)
-    if entry is None:
-        raise PlatformModelError(
-            REASON_MODEL_UNAVAILABLE, f"向量模型不在平台目录：{model_id}"
-        )
-    if entry.embedding_dimensions is None:
-        raise PlatformModelError(
-            REASON_DIMENSION_MISSING, f"向量模型缺少维度信息：{model_id}"
-        )
-    if not entry.is_available:
-        raise PlatformModelError(
-            REASON_MODEL_UNAVAILABLE, f"向量模型不可用：{model_id}"
-        )
-    return entry.embedding_dimensions
 
 
 async def fetch_platform_catalog(
@@ -166,6 +110,24 @@ def build_gateway_chat_model(
     return model
 
 
+def build_gateway_rerank_model(
+    server_url: str,
+    model_id: str,
+    *,
+    reply_hint: str = "unattributed",
+) -> Any:
+    """平台重排模型网关实例：实现官方 RAGMiddleware.rerank_model 公开契约。"""
+    from uwork_kernel.model.gateway import GatewayRerankModel
+
+    credential = GatewayCredential(
+        api_key=SecretStr(GATEWAY_TOKEN_PLACEHOLDER),
+        base_url=_gateway_base_url(server_url),
+    )
+    model = GatewayRerankModel(credential=credential, model=model_id)
+    model.reply_hint = reply_hint
+    return model
+
+
 def build_gateway_embedding_model(
     server_url: str,
     model_id: str,
@@ -181,19 +143,6 @@ def build_gateway_embedding_model(
     model = GatewayEmbeddingModel(
         credential=credential, model=model_id, dimensions=dimensions
     )
-    model.reply_hint = reply_hint
-    return model
-
-
-def build_gateway_rerank_model(
-    server_url: str, model_id: str, *, reply_hint: str = "unattributed"
-) -> GatewayRerankModel:
-    """平台重排模型网关实例：经统一重排出口逐调用带轮归属头（§6.5.7）。"""
-    credential = GatewayCredential(
-        api_key=SecretStr(GATEWAY_TOKEN_PLACEHOLDER),
-        base_url=_gateway_base_url(server_url),
-    )
-    model = GatewayRerankModel(credential=credential, model=model_id)
     model.reply_hint = reply_hint
     return model
 
@@ -225,6 +174,10 @@ class MergedModelView:
     icon_url: str | None = None
     capabilities: list[str] | None = None
     embedding_dimensions: int | None = None
+    model_purpose: str = "unknown"
+    billing_profile: str = "unknown"
+    embedding_dimension_options: list[int] | None = None
+    embedding_dimension_default: int | None = None
 
 
 def _capabilities_of(raw: Any) -> list[str] | None:
@@ -334,6 +287,14 @@ def merged_models(
             capabilities=_capabilities_of(overlay.get("capabilities")),
             embedding_dimensions=parse_embedding_dimensions(
                 overlay.get("embedding_dimensions")
+            ),
+            model_purpose=parse_purpose(overlay.get("model_purpose")),
+            billing_profile=parse_billing_profile(overlay.get("billing_profile")),
+            embedding_dimension_options=list(
+                parse_positive_ints(overlay.get("embedding_dimension_options"))
+            ),
+            embedding_dimension_default=parse_embedding_dimensions(
+                overlay.get("embedding_dimension_default")
             ),
         ))
     views.sort(key=lambda v: (v.display_group or "", v.sort_order, v.model_id))

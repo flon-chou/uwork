@@ -22,8 +22,9 @@ from uwork_kernel.dispatch.send import (
     draft_workspace_id,
 )
 from uwork_kernel.hitl.mode import PermissionModeApplyError
-from uwork_kernel.model.config import ModelConfigResolver, ModelConfigUnavailable
+from uwork_kernel.model.config import ModelConfigUnavailable
 from uwork_kernel.model.custom_store import CustomModelSecretStore, CustomModelStore
+from uwork_kernel.model.resolver import ModelConfigResolver
 from uwork_kernel.platform.db import init_databases
 from uwork_kernel.session.store import ChatDispatchConflict, ChatStore
 from uwork_kernel.transport.client import OfficialClient, OfficialClientError

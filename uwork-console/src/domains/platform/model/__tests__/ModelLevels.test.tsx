@@ -85,8 +85,6 @@ function adminModel(overrides: Partial<AdminModel> = {}): AdminModel {
     provider: 'deepseek',
     icon_url: null,
     state: 'ready',
-    model_kind: 'chat',
-    pricing_scheme: 'token_four_dim',
     is_available: true,
     default_level: 'high',
     default_level_override: null,

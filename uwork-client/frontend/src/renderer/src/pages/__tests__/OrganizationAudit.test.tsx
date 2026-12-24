@@ -32,15 +32,16 @@ describe("Organization 页面状态", () => {
   it("授权模型取目录与组织清单交集，不含写死占位名", async () => {
     vi.stubGlobal("uwork", {
       org: {
-        me: () => Promise.resolve({ status: 200, body: { organization: { id: "org-a", name: "某局", status: "active" }, role: "member", allowed_model_ids: ["model-b", "model-rerank"] } }),
-        detail: () => Promise.resolve({ status: 200, body: { seats: { total: 10, active_used: 2, pending_invitations: 0 }, models: ["model-a", "model-b", "model-rerank"] } }),
+        me: () => Promise.resolve({ status: 200, body: { organization: { id: "org-a", name: "某局", status: "active" }, role: "member", allowed_model_ids: ["model-b"] } }),
+        detail: () => Promise.resolve({ status: 200, body: { seats: { total: 10, active_used: 2, pending_invitations: 0 }, models: ["model-a", "model-b"] } }),
         spaces: () => Promise.resolve({ status: 200, body: { spaces: [] } }),
         leave: vi.fn(),
       },
       settings: { models: () => Promise.resolve({ overlay_available: true, models: [
-        { model_id: "model-a", label: "模型 A", is_available: true, icon_url: null },
-        { model_id: "model-b", label: "模型 B", is_available: true, icon_url: "https://cloud.test/model-icons/deepseek.svg" },
-        { model_id: "model-rerank", label: "重排模型", is_available: true, icon_url: null, capabilities: ["rerank"] },
+        { model_id: "model-a", label: "模型 A", is_available: true, icon_url: null,
+          model_purpose: "chat", billing_profile: "chat_token" },
+        { model_id: "model-b", label: "模型 B", is_available: true, icon_url: "https://cloud.test/model-icons/deepseek.svg",
+          model_purpose: "chat", billing_profile: "chat_token" },
       ] }) },
     });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -52,7 +53,6 @@ describe("Organization 页面状态", () => {
     );
     expect(screen.queryByText("model-a")).toBeNull();
     expect(screen.queryByText("model-c")).toBeNull();
-    expect(screen.queryByText("重排模型")).toBeNull();
   });
 
   it("退出组织先确认", async () => {

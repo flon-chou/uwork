@@ -7,8 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ModelPicker,
   applySpaceModelPolicy,
-  isEmbeddingModel,
-  isNonChatModel,
+  isChatModel,
   modelSwitchPresentation,
   resolveComposerModel,
   splitModels,
@@ -74,11 +73,14 @@ const model = (id: string, available = true): ModelRow => ({
   price: null,
   slider_bounds: null,
   has_official_card: true,
+  model_purpose: "chat",
+  billing_profile: "chat_token",
 });
 
 const custom = (id: string): ModelRow => ({
   ...model(id),
   source: "custom",
+  purpose: "chat",
   provider: "deepseek",
   icon_url: null,
   label: "我的模型",
@@ -370,20 +372,21 @@ describe("ModelPicker 键盘语义（T12A/A4）", () => {
   });
 });
 
-describe("聊天模型选择器排除向量模型", () => {
-  it("平台 capabilities 含 embedding 与自定义 purpose=embedding 的行都不进入选择器", async () => {
-    const embeddingPlatform: ModelRow = { ...model("text-embedding-3-small"), capabilities: ["embedding"] };
-    const chatPlatform: ModelRow = { ...model("deepseek-chat"), capabilities: ["text", "thinking"] };
-    const chatCustom: ModelRow = { ...custom("byok:chat"), purpose: "chat", capabilities: ["text"] };
+describe("聊天模型选择器按 model_purpose 排除非对话模型", () => {
+  it("平台 embedding/rerank/unknown 与自定义 purpose=embedding 的行都不进入选择器", async () => {
+    const embeddingPlatform: ModelRow = { ...model("text-embedding-3-small"), model_purpose: "embedding" };
+    const rerankPlatform: ModelRow = { ...model("qwen3-rerank"), model_purpose: "rerank" };
+    const unknownPlatform: ModelRow = { ...model("unknown-model"), model_purpose: "unknown" };
+    const chatPlatform: ModelRow = { ...model("deepseek-chat") };
+    const chatCustom: ModelRow = { ...custom("byok:chat"), purpose: "chat" };
     const embeddingCustom: ModelRow = {
       ...custom("byok:emb"),
       label: "本机向量",
       purpose: "embedding",
-      capabilities: ["embedding"],
     };
     wrapper(
       <ModelPicker
-        models={[embeddingPlatform, chatPlatform, chatCustom, embeddingCustom]}
+        models={[embeddingPlatform, rerankPlatform, unknownPlatform, chatPlatform, chatCustom, embeddingCustom]}
         value="deepseek-chat"
         onChange={vi.fn()}
       />,
@@ -391,55 +394,26 @@ describe("聊天模型选择器排除向量模型", () => {
     await openPicker();
     expect(screen.getByRole("option", { name: "deepseek-chat" })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "text-embedding-3-small" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "qwen3-rerank" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "unknown-model" })).toBeNull();
     await chooseTab("自定义");
     expect(screen.getByRole("option", { name: /我的模型/ })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: /本机向量/ })).toBeNull();
   });
 
-  it("默认模型解析跳过向量模型；capabilities 为 null 的平台行保留为聊天候选", () => {
-    const embeddingPlatform: ModelRow = {
-      ...model("text-embedding-3-small"),
-      capabilities: ["embedding"],
-      is_available: true,
-    };
-    const plain: ModelRow = { ...model("plain-model"), capabilities: null };
-    expect(resolveComposerModel([embeddingPlatform, plain], null)).toBe("plain-model");
-    expect(resolveComposerModel([embeddingPlatform], null)).toBeNull();
-    expect(splitModels([embeddingPlatform, plain]).platform.map((row) => row.model_id)).toEqual([
+  it("默认模型解析与列表只保留 purpose=chat；未知用途 fail-closed", () => {
+    const embeddingPlatform: ModelRow = { ...model("text-embedding-3-small"), model_purpose: "embedding" };
+    const rerankPlatform: ModelRow = { ...model("qwen3-rerank"), model_purpose: "rerank" };
+    const unknownPlatform: ModelRow = { ...model("mystery"), model_purpose: "unknown" };
+    const plain: ModelRow = { ...model("plain-model") };
+    expect(resolveComposerModel([embeddingPlatform, plain, rerankPlatform, unknownPlatform], null)).toBe("plain-model");
+    expect(resolveComposerModel([embeddingPlatform, rerankPlatform, unknownPlatform], null)).toBeNull();
+    expect(splitModels([embeddingPlatform, plain, rerankPlatform, unknownPlatform]).platform.map((row) => row.model_id)).toEqual([
       "plain-model",
     ]);
-    expect(isEmbeddingModel(embeddingPlatform)).toBe(true);
-    expect(isEmbeddingModel(plain)).toBe(false);
-  });
-
-  it("重排平台模型不进入聊天选择器、默认解析与分组", async () => {
-    const rerankPlatform: ModelRow = {
-      ...model("qwen3-rerank"),
-      capabilities: ["rerank"],
-      is_available: true,
-    };
-    const chatPlatform: ModelRow = {
-      ...model("deepseek-chat"),
-      capabilities: ["text"],
-      is_available: true,
-    };
-    expect(isNonChatModel(rerankPlatform)).toBe(true);
-    expect(isNonChatModel(chatPlatform)).toBe(false);
-    expect(resolveComposerModel([rerankPlatform, chatPlatform], null)).toBe("deepseek-chat");
-    expect(resolveComposerModel([rerankPlatform], null)).toBeNull();
-    expect(splitModels([rerankPlatform, chatPlatform]).platform.map((row) => row.model_id)).toEqual([
-      "deepseek-chat",
-    ]);
-
-    wrapper(
-      <ModelPicker
-        models={[rerankPlatform, chatPlatform]}
-        value="deepseek-chat"
-        onChange={vi.fn()}
-      />,
-    );
-    await openPicker();
-    expect(screen.getByRole("option", { name: "deepseek-chat" })).toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: "qwen3-rerank" })).toBeNull();
+    expect(isChatModel(plain)).toBe(true);
+    expect(isChatModel(embeddingPlatform)).toBe(false);
+    expect(isChatModel(rerankPlatform)).toBe(false);
+    expect(isChatModel(unknownPlatform)).toBe(false);
   });
 });

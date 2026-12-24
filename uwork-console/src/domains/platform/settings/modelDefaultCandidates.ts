@@ -1,15 +1,8 @@
-// 平台默认模型候选筛选（console-ui.md §7.2）：向量模型按能力标签 embedding 且维度已补齐筛出；
-// 记忆模型为对话模型——排除向量与明确非对话的行，上游未提供能力（null）的行无法判定为非对话而保留。
+// 平台默认模型候选筛选（console-ui.md §7.2 / §6.5.7 纠正版）：
+// 一律按云端模型描述的 model_purpose 分型；capabilities 仅展示不参与筛选；unknown fail-closed 不进入任何候选。
+// 记忆模型=chat；向量模型=embedding 且维度规格有效（允许值非空且有效维度存在）；重排模型=rerank。
 
-import type {AdminModel, AdminModelState, ModelCapability} from '@/api/model';
-
-const CHAT_CAPABILITIES: ReadonlySet<ModelCapability> = new Set([
-  'text',
-  'thinking',
-  'vision',
-  'omni',
-  'audio-understanding',
-]);
+import type {AdminModel, AdminModelState} from '@/api/model';
 
 const MODEL_STATE_LABELS: Record<AdminModelState, string> = {
   ready: '可用',
@@ -19,6 +12,7 @@ const MODEL_STATE_LABELS: Record<AdminModelState, string> = {
   price_incomplete: '价格维度未补齐',
   missing_coefficient: '系数未填',
   embedding_dimension_incomplete: '向量维度未补齐',
+  model_unknown: '模型用途未确定',
   disabled: '已下架',
 };
 
@@ -27,44 +21,49 @@ export interface ModelReadiness {
   label: string;
 }
 
-export function isEmbeddingModel(model: AdminModel): boolean {
-  return (model.capabilities?.includes('embedding') ?? false) || model.model_kind === 'embedding';
-}
-
-export function isRerankModel(model: AdminModel): boolean {
-  if (isEmbeddingModel(model)) {
-    return false;
-  }
-  return (model.capabilities?.includes('rerank') ?? false) || model.model_kind === 'rerank';
+export function modelPurpose(model: AdminModel): AdminModel['model_purpose'] {
+  return model.model_purpose ?? 'unknown';
 }
 
 export function isChatModel(model: AdminModel): boolean {
-  if (isEmbeddingModel(model) || isRerankModel(model)) {
-    return false;
-  }
-  if (model.capabilities == null) {
-    return true;
-  }
-  return model.capabilities.some(capability => CHAT_CAPABILITIES.has(capability));
+  return modelPurpose(model) === 'chat';
+}
+
+export function isEmbeddingModel(model: AdminModel): boolean {
+  return modelPurpose(model) === 'embedding';
+}
+
+export function isRerankModel(model: AdminModel): boolean {
+  return modelPurpose(model) === 'rerank';
+}
+
+export function effectiveEmbeddingDimension(model: AdminModel): number | null {
+  return model.effective_dimension ?? model.embedding_dimensions ?? null;
+}
+
+export function hasDimensionSpec(model: AdminModel): boolean {
+  const options = model.dimension_options ?? [];
+  const effective = effectiveEmbeddingDimension(model);
+  return options.length > 0 && effective !== null && options.includes(effective);
 }
 
 export function memoryModelCandidates(models: AdminModel[]): AdminModel[] {
   return models.filter(isChatModel);
 }
 
-/** 向量模型候选：须能力标签含 embedding 且向量维度已补齐（embedding_dimensions 非空）。 */
+/** 向量模型候选：purpose=embedding 且登记/覆盖的维度规格有效（只从允许值选择有效维度）。 */
 export function embeddingModelCandidates(models: AdminModel[]): AdminModel[] {
-  return models.filter(model => isEmbeddingModel(model) && model.embedding_dimensions != null);
+  return models.filter(model => isEmbeddingModel(model) && hasDimensionSpec(model));
 }
 
-/** 重排模型候选：能力标签含 rerank 或模型类型为重排。 */
+/** 因向量维度规格未补齐而不进入候选的向量模型（字段下说明与空态原因用）。 */
+export function embeddingModelsMissingDimensions(models: AdminModel[]): AdminModel[] {
+  return models.filter(model => isEmbeddingModel(model) && !hasDimensionSpec(model));
+}
+
+/** 重排模型候选：只来自 purpose=rerank。 */
 export function rerankModelCandidates(models: AdminModel[]): AdminModel[] {
   return models.filter(isRerankModel);
-}
-
-/** 因向量维度未补齐而不进入候选的向量模型（字段下说明与空态原因用）。 */
-export function embeddingModelsMissingDimensions(models: AdminModel[]): AdminModel[] {
-  return models.filter(model => isEmbeddingModel(model) && model.embedding_dimensions == null);
 }
 
 export function effectiveModelState(model: AdminModel): AdminModelState {

@@ -17,8 +17,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from uwork_kernel.model.config import ModelConfigResolver
 from uwork_kernel.model.custom_store import CustomModelSecretStore, CustomModelStore
+from uwork_kernel.model.resolver import ModelConfigResolver
 from uwork_kernel.platform.db import init_databases
 from uwork_kernel.platform.device import register_locally
 from uwork_kernel.session.contract import ChatSendPayload

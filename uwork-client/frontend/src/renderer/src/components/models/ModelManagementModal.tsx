@@ -5,7 +5,7 @@ import type { ColumnsType } from "antd/es/table";
 import type { CustomModelRow, ModelRow, OverrideEntry } from "../../api";
 import { useCustomModels, useByokProviders } from "../../queries/customModels";
 import { useModelCatalog, useModelPreferences } from "../../queries/settings";
-import { isNonChatModel } from "../ModelPicker";
+import { isChatModel } from "../ModelPicker";
 import { DisplayCell, LevelCell, ThinkingCell, WindowCell } from "./PreferenceCells";
 import { ModelIcon } from "./ModelIcon";
 
@@ -93,10 +93,10 @@ export function ModelManagementModal({ open, onClose, onAdd }: {
   const models = useMemo(() => {
     const source = tab === "platform"
       ? (catalog.data?.models ?? []).filter(
-        (row) => row.source !== "custom" && row.is_available && !isNonChatModel(row),
+        (row) => row.source !== "custom" && row.is_available && isChatModel(row),
       )
       : (customModels.data ?? [])
-        .filter((row) => row.enabled && row.purpose !== "embedding")
+        .filter((row) => row.enabled && row.purpose === "chat")
         .map(toModelRow);
     const text = keyword.trim().toLowerCase();
     return source.filter((row) => {

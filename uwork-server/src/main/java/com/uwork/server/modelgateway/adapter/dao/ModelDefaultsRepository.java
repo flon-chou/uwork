@@ -8,7 +8,7 @@ import org.springframework.stereotype.Repository;
 
 /**
  * system_model_defaults 读写（表 DDL 真源＝软件设计 §2.7.1；版本化新行，最新行即当前生效配置，
- * 无行＝未配置、不写种子行）。
+ * 无行＝未配置、不写种子行；三列均以空串作未配置载体，读侧映射回 null）。
  */
 @Repository
 public class ModelDefaultsRepository {
@@ -21,8 +21,7 @@ public class ModelDefaultsRepository {
 
     public Optional<ModelDefaultsDO> findLatest() {
         return jdbc.query(
-                        "SELECT version, memory_model_id, embedding_model_id, rerank_model_id, updated_by,"
-                                + " created_at"
+                        "SELECT version, memory_model_id, embedding_model_id, rerank_model_id, updated_by, created_at"
                                 + " FROM system_model_defaults ORDER BY version DESC LIMIT 1",
                         (rs, i) -> new ModelDefaultsDO(
                                 rs.getInt(1),
@@ -35,8 +34,8 @@ public class ModelDefaultsRepository {
                 .findFirst();
     }
 
-    public void insert(int version, String memoryModelId, String embeddingModelId, String rerankModelId,
-            String updatedBy) {
+    public void insert(int version, String memoryModelId, String embeddingModelId,
+            String rerankModelId, String updatedBy) {
         jdbc.update(
                 "INSERT INTO system_model_defaults (version, memory_model_id, embedding_model_id,"
                         + " rerank_model_id, updated_by) VALUES (?, ?, ?, ?, ?)",
@@ -47,7 +46,12 @@ public class ModelDefaultsRepository {
                 updatedBy);
     }
 
-    // 设计 DDL 两模型列为 NOT NULL，而 wire 形状字段可空＝未配置：库内以空串作未配置载体，读侧映射回 null。
+    /** 旧签名兼容：未配置重排模型。 */
+    public void insert(int version, String memoryModelId, String embeddingModelId, String updatedBy) {
+        insert(version, memoryModelId, embeddingModelId, null, updatedBy);
+    }
+
+    // 设计 DDL 模型列为 NOT NULL，而 wire 形状字段可空＝未配置：库内以空串作未配置载体，读侧映射回 null。
     private static String storageValue(String modelId) {
         return modelId == null ? "" : modelId;
     }

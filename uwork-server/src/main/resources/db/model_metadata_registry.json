@@ -1,0 +1,297 @@
+{
+  "说明": "供应商模型元数据登记（模型用途、计价形态、向量维度规格与供应商价格 type 绑定）；按 provider + upstream_model_id 定位。上游 capabilities 与 prices_raw 只作原始证据和登记输入，不直接决定用途或计价形态；解析优先级为运营覆盖 > 本登记 > unknown（unknown fail-closed）。",
+  "providers": {
+    "dashscope": {
+      "models": {
+        "qwen3.7-text-embedding": {
+          "purpose": "embedding",
+          "billing_profile": "embedding_input",
+          "capabilities": [
+            "embedding"
+          ],
+          "dimension_options": [
+            256,
+            512,
+            768,
+            1024,
+            1536,
+            2048,
+            2560
+          ],
+          "dimension_default": 1024,
+          "price_type_bindings": {
+            "embedding_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "input_uncached"
+            },
+            "embedding_token_batch": {
+              "mode": "BATCH",
+              "platform_dimension": "input_uncached"
+            }
+          }
+        },
+        "qwen3.7-text-embedding-flash": {
+          "purpose": "embedding",
+          "billing_profile": "embedding_input",
+          "capabilities": [
+            "embedding"
+          ],
+          "dimension_options": [
+            256,
+            512,
+            768,
+            1024
+          ],
+          "dimension_default": 1024,
+          "price_type_bindings": {
+            "embedding_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "input_uncached"
+            },
+            "embedding_token_batch": {
+              "mode": "BATCH",
+              "platform_dimension": "input_uncached"
+            }
+          }
+        },
+        "text-embedding-v4": {
+          "purpose": "embedding",
+          "billing_profile": "embedding_input",
+          "capabilities": [
+            "embedding"
+          ],
+          "dimension_options": [
+            64,
+            128,
+            256,
+            512,
+            768,
+            1024,
+            1536,
+            2048
+          ],
+          "dimension_default": 1024,
+          "price_type_bindings": {
+            "embedding_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "input_uncached"
+            },
+            "embedding_token_batch": {
+              "mode": "BATCH",
+              "platform_dimension": "input_uncached"
+            }
+          }
+        },
+        "qwen3.7-text-rerank": {
+          "purpose": "rerank",
+          "billing_profile": "rerank_input",
+          "capabilities": [
+            "rerank"
+          ],
+          "price_type_bindings": {
+            "embedding_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "input_uncached"
+            }
+          }
+        },
+        "qwen3-rerank": {
+          "purpose": "rerank",
+          "billing_profile": "rerank_input",
+          "capabilities": [
+            "rerank"
+          ],
+          "price_type_bindings": {
+            "embedding_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "input_uncached"
+            }
+          }
+        },
+        "gte-rerank-v2": {
+          "purpose": "rerank",
+          "billing_profile": "rerank_input",
+          "capabilities": [
+            "rerank"
+          ],
+          "price_type_bindings": {
+            "embedding_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "input_uncached"
+            }
+          }
+        },
+        "qwen4-max": {
+          "purpose": "chat",
+          "billing_profile": "chat_token",
+          "price_type_bindings": {
+            "input_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "input_uncached"
+            },
+            "output_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "output"
+            },
+            "input_token_cache": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_read"
+            },
+            "input_token_cache_read": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_read"
+            },
+            "input_token_cache_creation_5m": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_write"
+            },
+            "input_token_cache_creation_1h": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_write"
+            },
+            "thinking_output_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "thinking_output"
+            }
+          }
+        },
+        "deepseek-v4.1-flash-1214": {
+          "purpose": "chat",
+          "billing_profile": "chat_token",
+          "price_type_bindings": {
+            "input_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "input_uncached"
+            },
+            "output_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "output"
+            },
+            "input_token_cache": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_read"
+            },
+            "input_token_cache_read": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_read"
+            },
+            "input_token_cache_creation_5m": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_write"
+            },
+            "input_token_cache_creation_1h": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_write"
+            },
+            "thinking_output_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "thinking_output"
+            }
+          }
+        },
+        "kimi-k3.1-pro": {
+          "purpose": "chat",
+          "billing_profile": "chat_token",
+          "price_type_bindings": {
+            "input_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "input_uncached"
+            },
+            "output_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "output"
+            },
+            "input_token_cache": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_read"
+            },
+            "input_token_cache_read": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_read"
+            },
+            "input_token_cache_creation_5m": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_write"
+            },
+            "input_token_cache_creation_1h": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_write"
+            },
+            "thinking_output_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "thinking_output"
+            }
+          }
+        },
+        "MiniMax/MiniMax-M4": {
+          "purpose": "chat",
+          "billing_profile": "chat_token",
+          "price_type_bindings": {
+            "input_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "input_uncached"
+            },
+            "output_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "output"
+            },
+            "input_token_cache": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_read"
+            },
+            "input_token_cache_read": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_read"
+            },
+            "input_token_cache_creation_5m": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_write"
+            },
+            "input_token_cache_creation_1h": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_write"
+            },
+            "thinking_output_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "thinking_output"
+            }
+          }
+        },
+        "MiniMax/MiniMax-M3.1-Flash": {
+          "purpose": "chat",
+          "billing_profile": "chat_token",
+          "price_type_bindings": {
+            "input_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "input_uncached"
+            },
+            "output_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "output"
+            },
+            "input_token_cache": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_read"
+            },
+            "input_token_cache_read": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_read"
+            },
+            "input_token_cache_creation_5m": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_write"
+            },
+            "input_token_cache_creation_1h": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_write"
+            },
+            "thinking_output_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "thinking_output"
+            }
+          }
+        }
+      }
+    }
+  }
+}

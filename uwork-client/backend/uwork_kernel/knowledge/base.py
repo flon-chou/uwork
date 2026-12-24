@@ -28,17 +28,9 @@ from agentscope.app.storage import KnowledgeBaseRecord
 from agentscope.rag import ApproxTokenChunker, Chunk, ChunkerBase, KnowledgeBase, QdrantStore
 
 from uwork_kernel.knowledge.importer import LOCAL_PARSERS, OfficialKbApi
-from uwork_kernel.model.catalog import (
-    ModelCatalogUnavailable,
-    build_gateway_rerank_model,
-    platform_catalog_entry,
-)
-from uwork_kernel.model.config import (
-    RERANK_MODEL_REQUIRED,
-    AccountMemoryModels,
-    ModelConfigUnavailable,
-)
-from uwork_kernel.model.custom_store import BYOK_MODEL_PREFIX
+from uwork_kernel.model.catalog import ModelCatalogUnavailable
+from uwork_kernel.model.config import AccountMemoryModels
+from uwork_kernel.model.descriptor import platform_catalog_entry
 from uwork_kernel.model.gateway import GATEWAY_CREDENTIAL_TYPE
 from uwork_kernel.platform.errors import CodeMessageError
 from uwork_kernel.turn.auxiliary import AuxiliaryRoundService
@@ -137,28 +129,13 @@ async def require_locked_embedding_available(
             KB_EMBEDDING_UNAVAILABLE, f"建库锁定的嵌入模型不可用：{cfg.model}"
         ) from exc
     entry = platform_catalog_entry(rows, cfg.model)
-    if entry is None or not entry.is_available:
+    if (
+        entry is None
+        or not entry.is_available
+        or entry.model_purpose != "embedding"
+        or entry.billing_profile != "embedding_input"
+    ):
         raise KbError(KB_EMBEDDING_UNAVAILABLE, f"建库锁定的嵌入模型不可用：{cfg.model}")
-
-
-async def resolve_platform_rerank_model(
-    account_models: Any, server_url: str
-) -> Any | None:
-    """平台默认重排模型解析：未配置、不可用或目录不可达均关闭重排（不装配）；
-    指向自定义模型（byok:）显式拒绝。"""
-    model_id = await account_models.read_rerank_model_id()
-    if not model_id:
-        return None
-    if model_id.startswith(BYOK_MODEL_PREFIX):
-        raise ModelConfigUnavailable(RERANK_MODEL_REQUIRED, "重排模型仅支持平台目录模型")
-    try:
-        rows = await account_models.read_models_catalog()
-    except ModelCatalogUnavailable:
-        return None
-    entry = platform_catalog_entry(rows, model_id)
-    if entry is None or not entry.is_available:
-        return None
-    return build_gateway_rerank_model(server_url, model_id)
 
 
 class IndexingKnowledgeBase(KnowledgeBase):
@@ -308,13 +285,10 @@ class KbRuntime:
         self._service: Any = None
         from uwork_kernel.knowledge.rag import build_rag_middleware_factory
 
-        async def resolve_rerank_model() -> Any | None:
-            return await resolve_platform_rerank_model(account_models, server_url)
-
         self.rag_factory = build_rag_middleware_factory(
             manager,
             session_kb_ids_reader(storage),
-            rerank_model_of=resolve_rerank_model,
+            rerank_model_provider=self._account_models.resolve_platform_rerank_model,
         )
 
     def bind_app(self, app: Any, secret: bytes) -> None:

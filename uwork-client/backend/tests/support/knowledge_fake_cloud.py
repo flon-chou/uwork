@@ -28,6 +28,7 @@ class FakeCloud:
             "version": 3,
             "memory_model_id": "qwen3.8-flash",
             "embedding_model_id": DEFAULT_EMBEDDING_MODEL,
+            "rerank_model_id": None,
             "updated_at": "2026-12-23T00:00:00Z",
         }
         self.catalog: list[dict[str, Any]] = [
@@ -35,6 +36,10 @@ class FakeCloud:
                 "model_id": DEFAULT_EMBEDDING_MODEL,
                 "is_available": True,
                 "embedding_dimensions": DEFAULT_DIMENSIONS,
+                "model_purpose": "embedding",
+                "billing_profile": "embedding_input",
+                "embedding_dimension_options": [512, 1024, 1536],
+                "embedding_dimension_default": DEFAULT_DIMENSIONS,
                 "capabilities": ["embedding"],
             }
         ]

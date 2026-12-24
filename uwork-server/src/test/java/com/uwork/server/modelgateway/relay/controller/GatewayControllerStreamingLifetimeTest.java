@@ -86,7 +86,6 @@ class GatewayControllerStreamingLifetimeTest {
                                 (name, value) -> true)), 0, channel));
         accessLog = mock(GatewayAccessLogger.class);
         GatewayController controller = new GatewayController(admission, router, mock(ModelCatalogService.class),
-                mock(com.uwork.server.modelgateway.adapter.service.ChannelAdapterService.class),
                 attemptRunner, new GatewayCodec(), mock(GuardService.class), mock(MeteringEndpoint.class),
                 new UsageNormalizer(), accessLog, mock(GatewayMetrics.class), null,
                 com.uwork.server.common.ClockHolder.system());

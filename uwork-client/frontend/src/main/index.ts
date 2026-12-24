@@ -31,6 +31,11 @@ import { registerCapabilitiesSecretsIpc } from "./capabilities-secrets";
 import { loadDeviceSettings, setDocumentsDirectoryProvider } from "./settings";
 // 阶段 5 M-4 收口：本地知识库 IPC（内核 /v1/kb 面）
 import { registerKbIpc } from "./kb";
+import {
+  registerKbDocIpc,
+  registerKbDocScheme,
+  registerKbDocStream,
+} from "./kb-docs";
 // 账号级模型默认配置只读通道（内核 GET /v1/model-defaults）
 import { registerModelDefaultsIpc } from "./model-defaults";
 // 阶段 5 T-d08：应用内更新（策略层＋安装链挂接）
@@ -237,6 +242,7 @@ async function bootstrap(): Promise<void> {
   registerCapabilitiesSecretsIpc(); // C2：连接器凭证安全存储与内核推送（§3.10 D12）
   // 阶段 5 M-4 收口：本地知识库 IPC（内核 /v1/kb 票据通道）
   registerKbIpc();
+  registerKbDocIpc();
   registerModelDefaultsIpc();
   // 阶段 5 T-d08：更新 IPC＋启动延迟/每日检查调度
   registerUpdaterIpc();
@@ -251,6 +257,7 @@ async function bootstrap(): Promise<void> {
   // privileged scheme 注册在 whenReady 前完成，见下）
   registerAttachmentIpc(() => (win.isDestroyed() ? null : win));
   registerPreviewStream();
+  registerKbDocStream();
   registerCapabilitiesIpc(); // 阶段 5 T-b03：能力市场消费面 IPC
   registerExpertsIpc(); // 阶段 5 T-b08：专家域 IPC
   // 窗口态 IPC：全屏判定官方事件桥（切换钮锚点消费，见 AppShell）
@@ -415,6 +422,7 @@ if (!app.requestSingleInstanceLock()) {
   // uwork-preview privileged scheme（Task 9）：必须在 app ready 前注册（进程内注册，
   // 无系统级副作用，冒烟分支同样安全）——standard/secure/supportFetchAPI/stream
   registerPreviewScheme();
+  registerKbDocScheme();
   void app.whenReady().then(bootstrap);
 }
 

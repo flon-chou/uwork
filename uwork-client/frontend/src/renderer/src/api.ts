@@ -691,11 +691,20 @@ interface UworkBridge {
   kb?: {
     list: () => Promise<AuthCallResult>;
     create: (payload: {name: string; description?: string}) => Promise<AuthCallResult>;
+    createReadiness: () => Promise<{ ready: boolean }>;
+    update: (payload: KbUpdateInput) => Promise<AuthCallResult>;
     docs: (kbId: string) => Promise<AuthCallResult>;
     disclosure: (kbId: string, files: {filename: string}[]) => Promise<AuthCallResult>;
     importDocs: (kbId: string, files: {filename: string; content: string}[], confirmed: boolean) => Promise<AuthCallResult>;
     remove: (kbId: string, confirm: boolean) => Promise<AuthCallResult>;
     rebuild: (kbId: string, confirm: boolean) => Promise<AuthCallResult>;
+    removeDoc: (payload: KbDocRef) => Promise<AuthCallResult>;
+    docContent: (payload: KbDocRef) => Promise<AuthCallResult>;
+    docText: (payload: KbDocRef) => Promise<AuthCallResult>;
+    retryDoc: (payload: KbDocRef) => Promise<AuthCallResult>;
+    supportedTypes: () => Promise<AuthCallResult>;
+    download: (payload: KbDocRef) => Promise<KbDownloadResult>;
+    previewDoc: (payload: KbDocRef) => Promise<KbPreviewDocResult>;
   };
 }
 
@@ -772,6 +781,51 @@ export interface KbDisclosure {
 
 export interface KbImportResult {
   runs: KbDocRun[];
+}
+
+/** 知识库改名与简介编辑输入（PATCH /v1/kb/{id}；库名允许重复）。 */
+export interface KbUpdateInput {
+  kb_id: string;
+  name?: string;
+  description?: string;
+}
+
+/** 知识库文档引用（文档操作 IPC 通道的统一入参）。 */
+export interface KbDocRef {
+  kb_id: string;
+  doc_id: string;
+}
+
+/** 内核下发的支持文档类型（供添加文档选择器过滤）。 */
+export interface KbSupportedTypes {
+  media_types: string[];
+  extensions: string[];
+}
+
+/** 文档文本视图（不可解析格式回抛 KB_DOC_TEXT_UNAVAILABLE）。 */
+export interface KbDocText {
+  text: string;
+  text_size: number;
+}
+
+/** 失败文档重试结果（doc_id 为重传后的新标识）。 */
+export interface KbRetryResult {
+  doc_id: string;
+  state: "processing" | "ready" | "failed";
+}
+
+/** 下载结果（保存对话框只在主进程；取消不算失败）。 */
+export interface KbDownloadResult {
+  saved: boolean;
+  path: string | null;
+  canceled: boolean;
+  detail?: string;
+}
+
+/** 受限预览会话签发结果（uwork-kb-doc，五分钟有效）。 */
+export interface KbPreviewDocResult {
+  url: string;
+  expires_at: string;
 }
 
 /** 内核能力注册表合并视图（GET /v1/models；§9.2 合并规则）。 */

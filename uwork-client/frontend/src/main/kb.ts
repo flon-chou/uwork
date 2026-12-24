@@ -74,6 +74,36 @@ export function registerKbIpc(): void {
     return kernelKbJson("/v1/kb", { method: "POST", body });
   });
 
+  // 改名与简介编辑（PATCH /v1/kb/{id}；§8.13，库名允许重复）
+  ipcMain.handle(
+    "kb:update",
+    (_e, payload: { kb_id?: unknown; name?: unknown; description?: unknown }) => {
+      const kbId = typeof payload?.kb_id === "string" ? payload.kb_id : "";
+      if (!kbId) {
+        return Promise.resolve({ status: 422, body: { detail: "缺少知识库标识" } });
+      }
+      const body: { name?: string; description?: string } = {};
+      if (typeof payload.name === "string") body.name = payload.name;
+      if (typeof payload.description === "string") body.description = payload.description;
+      return kernelKbJson(`/v1/kb/${encodeURIComponent(kbId)}`, {
+        method: "PATCH",
+        body,
+      });
+    },
+  );
+
+  // 建库可用性只回布尔（不向渲染层透出模型标识、来源、维度与配置版本）
+  ipcMain.handle("kb:createReadiness", async () => {
+    const result = await kernelKbJson("/v1/model-defaults");
+    if (result.status !== 200) return { ready: false };
+    const embedding = result.body.embedding_model;
+    const ready =
+      typeof embedding === "object" &&
+      embedding !== null &&
+      (embedding as Record<string, unknown>).available === true;
+    return { ready };
+  });
+
   // 删除（DELETE /v1/kb/{id}；级联清理，确认随体）
   ipcMain.handle("kb:remove", (_e, kbId: string, confirm: boolean) =>
     kernelKbJson(`/v1/kb/${encodeURIComponent(kbId)}`, {

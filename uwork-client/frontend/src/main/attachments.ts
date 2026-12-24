@@ -130,14 +130,14 @@ const LANGUAGE_BY_MIME_SUBTYPE: Record<string, string> = {
   "x-c": "c", "x-c++": "cpp", markdown: "markdown", "x-markdown": "markdown",
 };
 
-function languageOf(name: string, mime: string): string | null {
+export function languageOf(name: string, mime: string): string | null {
   const extension = path.extname(name).slice(1).toLowerCase();
   if (LANGUAGE_BY_EXTENSION[extension] !== undefined) return LANGUAGE_BY_EXTENSION[extension];
   const subtype = mime.split("/")[1] ?? "";
   return LANGUAGE_BY_MIME_SUBTYPE[subtype] ?? null;
 }
 
-function renderTextHtml(name: string, text: string, language: string | null): string {
+export function renderTextHtml(name: string, text: string, language: string | null): string {
   const body = language !== null && hljs.getLanguage(language) !== undefined
     ? hljs.highlight(text, { language, ignoreIllegals: true }).value
     : escapeHtml(text);
@@ -164,13 +164,13 @@ async function getSanitizer(): Promise<(html: string) => string> {
   return sanitizerPromise;
 }
 
-async function renderMarkdownHtml(name: string, text: string): Promise<string> {
+export async function renderMarkdownHtml(name: string, text: string): Promise<string> {
   markdownRenderer ??= new MarkdownIt({ html: false, linkify: true });
   const sanitize = await getSanitizer();
   return previewDocument(name, sanitize(markdownRenderer.render(text)));
 }
 
-function generatedPreviewResponse(html: string): Response {
+export function generatedPreviewResponse(html: string): Response {
   return new Response(html, {
     headers: {
       "content-type": "text/html; charset=utf-8",

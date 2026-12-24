@@ -498,6 +498,9 @@ const api = {
     list: () => ipcRenderer.invoke("kb:list"),
     create: (payload: { name: string; description?: string }) =>
       ipcRenderer.invoke("kb:create", payload),
+    createReadiness: () => ipcRenderer.invoke("kb:createReadiness"),
+    update: (payload: { kb_id: string; name?: string; description?: string }) =>
+      ipcRenderer.invoke("kb:update", payload),
     docs: (kbId: string) => ipcRenderer.invoke("kb:docs", kbId),
     disclosure: (kbId: string, files: { filename: string }[]) =>
       ipcRenderer.invoke("kb:disclosure", kbId, files),
@@ -508,6 +511,19 @@ const api = {
     ) => ipcRenderer.invoke("kb:importDocs", kbId, files, confirmed),
     remove: (kbId: string, confirm: boolean) => ipcRenderer.invoke("kb:remove", kbId, confirm),
     rebuild: (kbId: string, confirm: boolean) => ipcRenderer.invoke("kb:rebuild", kbId, confirm),
+    removeDoc: (payload: { kb_id: string; doc_id: string }) =>
+      ipcRenderer.invoke("kb:removeDoc", payload),
+    docContent: (payload: { kb_id: string; doc_id: string }) =>
+      ipcRenderer.invoke("kb:docContent", payload),
+    docText: (payload: { kb_id: string; doc_id: string }) =>
+      ipcRenderer.invoke("kb:docText", payload),
+    retryDoc: (payload: { kb_id: string; doc_id: string }) =>
+      ipcRenderer.invoke("kb:retryDoc", payload),
+    supportedTypes: () => ipcRenderer.invoke("kb:supportedTypes"),
+    download: (payload: { kb_id: string; doc_id: string }) =>
+      ipcRenderer.invoke("kb:download", payload),
+    previewDoc: (payload: { kb_id: string; doc_id: string }) =>
+      ipcRenderer.invoke("kb:previewDoc", payload),
   },
 };
 

@@ -23,10 +23,6 @@ export const capabilityOriginLabel = label({
   // 能力级来源真源（server source_type）：外部市场同步与手工/MCP 导入
   skillhub: "SkillHub", modelscope: "魔搭", mcp: "MCP 导入", manual: "手工创建",
 });
-export const kbStatusLabel = label({
-  ready: "就绪", indexing: "索引中", error: "失败", pending: "待处理", parsing: "解析中",
-  chunking: "分块中", disabled: "已停用",
-});
 export const expertStatusLabel = label({
   authorized: "已授权", unauthorized: "缺授权", pending: "待授权", installed: "已安装",
   enabled: "已启用", disabled: "已停用", error: "授权异常",

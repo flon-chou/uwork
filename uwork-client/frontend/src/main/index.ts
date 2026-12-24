@@ -36,8 +36,6 @@ import {
   registerKbDocScheme,
   registerKbDocStream,
 } from "./kb-docs";
-// 账号级模型默认配置只读通道（内核 GET /v1/model-defaults）
-import { registerModelDefaultsIpc } from "./model-defaults";
 // 阶段 5 T-d08：应用内更新（策略层＋安装链挂接）
 import { registerUpdaterIpc, scheduleUpdateChecks } from "./updater-ipc";
 // 首启建目录（幂等；旧能力导入已整链退役，此处不再探测旧产品目录）
@@ -243,7 +241,6 @@ async function bootstrap(): Promise<void> {
   // 阶段 5 M-4 收口：本地知识库 IPC（内核 /v1/kb 票据通道）
   registerKbIpc();
   registerKbDocIpc();
-  registerModelDefaultsIpc();
   // 阶段 5 T-d08：更新 IPC＋启动延迟/每日检查调度
   registerUpdaterIpc();
   scheduleUpdateChecks();

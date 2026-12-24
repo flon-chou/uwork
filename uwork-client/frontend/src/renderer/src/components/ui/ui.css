@@ -249,58 +249,6 @@
   flex: none;
 }
 
-/* 知识库新建弹窗只读展示建库使用的向量模型（零交互控件） */
-.uw-model-defaults {
-  display: grid;
-  gap: var(--uw-space-2);
-  padding: var(--uw-space-3) var(--uw-space-4);
-  border: 1px solid var(--uw-border-subtle);
-  border-radius: var(--uw-radius-md);
-  background: var(--uw-bg-container);
-}
-
-.uw-model-defaults-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--uw-space-2);
-}
-
-.uw-model-defaults-meta {
-  font-size: var(--uw-text-xs);
-}
-
-.uw-model-defaults-row {
-  display: grid;
-  gap: var(--uw-space-1);
-}
-
-.uw-model-defaults-line {
-  display: flex;
-  align-items: center;
-}
-
-.uw-model-defaults-label {
-  font-size: var(--uw-text-sm);
-}
-
-.uw-model-defaults-reason {
-  font-size: var(--uw-text-xs);
-}
-
-.uw-model-defaults-tag-ok.ant-tag {
-  border-color: var(--uw-status-success-border);
-  background: var(--uw-status-success-bg);
-  color: var(--uw-status-success-text);
-}
-
-.uw-model-defaults-tag-missing.ant-tag {
-  border-color: var(--uw-status-error-border);
-  background: var(--uw-status-error-bg);
-  color: var(--uw-status-error-text);
-}
-
 /* 本地数据清除恢复面（US-CLI-52；§11.18.6）：登录守卫之前的独立卡片 */
 .uw-recovery-card {
   max-width: 35rem;

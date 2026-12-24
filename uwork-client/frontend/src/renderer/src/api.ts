@@ -268,24 +268,6 @@ export interface CustomModelCreateInput {
   dimensions: number | null;
 }
 
-/** 账号级模型默认配置条目（内核 GET /v1/model-defaults；source=custom 的向量模型展示为「本地档」）。 */
-export interface ModelDefaultEntry {
-  model_id: string | null;
-  label: string | null;
-  source: "platform" | "custom" | null;
-  available: boolean;
-  reason: string | null;
-  dimensions?: number | null;
-}
-
-export interface ModelDefaultsResult {
-  version: number;
-  memory_model: ModelDefaultEntry;
-  embedding_model: ModelDefaultEntry;
-  rerank_model: ModelDefaultEntry;
-  updated_at: string | null;
-}
-
 // —— 附件域（聊天窗口重设计 Task 9；§13/§4：消费方自持类型，ADR-022）——
 
 /** 附件 owner（draft/session 二选一；同一时刻只属于一个 owner）。 */
@@ -679,11 +661,6 @@ interface UworkBridge {
     }>;
     /** 附件清单变更广播（登记/移除/确认添加/清理后触发；attachments＝本次新登记的安全元数据）。 */
     onChanged: (listener: (payload: { attachments?: AttachmentView[] }) => void) => () => void;
-  };
-
-  // 账号级模型默认配置只读通道（内核 GET /v1/model-defaults；可选形与 kb 追加段同制）
-  modelDefaults?: {
-    get: () => Promise<AuthCallResult>;
   };
 
   // 阶段 5 T-c07＋M-4 收口：本地知识库域（内核 /v1/kb 面，§8.13；b64 载体过 IPC；

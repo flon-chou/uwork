@@ -26,11 +26,16 @@ const MESSAGES: Record<string, string> = {
   MODEL_NOT_READY: "该模型当前不可用，请选择其他模型。",
   MODEL_SWITCH_CONFLICT: "当前轮次不能切换模型，请结束后重试。",
   MEMORY_MODEL_REQUIRED: "账号级记忆模型未配置或不可用。",
-  VECTOR_MODEL_REQUIRED: "账号级向量模型未配置或不可用。",
+  VECTOR_MODEL_REQUIRED: "暂时无法创建知识库，请联系管理员完成平台配置后重试",
   CUSTOM_MODEL_PURPOSE_INVALID: "模型用途或向量维度不符合要求。",
-  KB_EMBEDDING_LOCKED: "嵌入模型建库后不可修改，换模型须新建库。",
-  KB_EMBEDDING_UNAVAILABLE: "建库锁定的嵌入模型当前不可用。",
-  KB_DISCLOSURE_REQUIRED: "请先确认云嵌入数据告知。",
+  KB_NOT_FOUND: "知识库不存在或已删除",
+  KB_CONFIRM_REQUIRED: "请确认后再继续操作",
+  KB_EMBEDDING_LOCKED: "暂时无法继续操作，请稍后重试",
+  KB_EMBEDDING_UNAVAILABLE: "暂时无法继续操作，请稍后重试",
+  KB_DISCLOSURE_REQUIRED: "请先确认添加文档的告知内容",
+  KB_DOC_NOT_FOUND: "文档不存在或已删除",
+  KB_DOC_TEXT_UNAVAILABLE: "此格式暂不支持在线查看",
+  KB_DOC_RETRY_UNSUPPORTED: "无法重试，请重新添加文档",
   CHAT_SEND_FAILED: "消息发送失败，请重试。",
   CHAT_DISPATCH_INVALID: "发送请求无效，请检查后重试。",
   CHAT_OFFICIAL_UNAVAILABLE: "服务暂不可用，请稍后重试。",
@@ -175,9 +180,6 @@ export function chatSendMessage(result: { code?: string; detail?: string }): str
 /** 查询类错误的产品文案（T14：原始信息只进技术详情，不直出主标签）。 */
 export function queryErrorMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
-  if (/嵌入|工厂|embedding/i.test(raw)) {
-    return "嵌入服务暂不可用，文档导入与检索已停用；恢复前请勿重试导入。";
-  }
   if (/网络|network|fetch|ECONN|超时|timeout/i.test(raw)) {
     return "网络或服务暂不可用，请稍后重试。";
   }

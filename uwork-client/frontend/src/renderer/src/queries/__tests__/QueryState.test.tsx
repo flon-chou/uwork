@@ -83,9 +83,9 @@ describe("QueryState 空态扩展（T14/C12）", () => {
   });
 
   it("错误显示产品文案，原始信息进技术详情", () => {
-    const errorQuery = {isPending: false, isError: true, error: new Error("嵌入工厂连接失败: ECONNREFUSED"), data: undefined} as unknown as UseQueryResult<string[], Error>;
+    const errorQuery = {isPending: false, isError: true, error: new Error("连接失败: ECONNREFUSED"), data: undefined} as unknown as UseQueryResult<string[], Error>;
     render(<QueryState query={errorQuery}>{() => null}</QueryState>);
-    expect(screen.getByText(/嵌入服务暂不可用/)).toBeInTheDocument();
+    expect(screen.getByText("网络或服务暂不可用，请稍后重试。")).toBeInTheDocument();
     expect(screen.getByText("技术详情")).toBeInTheDocument();
     expect(screen.queryByText(/ECONNREFUSED/)).toBeNull();
   });

@@ -89,4 +89,28 @@ class DashScopePriceAdapterTest {
                 .containsExactly("input_token_batch");
         assertThat(adapter.unknownTypes(raw, BillingProfile.CHAT_TOKEN)).isEmpty();
     }
+
+    @Test
+    void chatBatchVariantsAreRegisteredAsBatchUnsupported() throws Exception {
+        var raw = json.readTree("""
+                [{"range_name":"Default","prices":[
+                  {"type":"input_token","price":"10","price_unit":"每百万tokens","time_band":"standard"},
+                  {"type":"output_token","price":"30","price_unit":"每百万tokens","time_band":"standard"},
+                  {"type":"input_token_batch","price":"5","price_unit":"每百万tokens","time_band":"standard"},
+                  {"type":"output_token_batch","price":"15","price_unit":"每百万tokens","time_band":"standard"},
+                  {"type":"input_token_batch_chat","price":"5","price_unit":"每百万tokens","time_band":"standard"},
+                  {"type":"output_token_batch_chat","price":"15","price_unit":"每百万tokens","time_band":"standard"}
+                ]}]
+                """);
+        var result = adapter.map(raw, BillingProfile.CHAT_TOKEN).orElseThrow();
+        assertThat(result.inputUncached().price()).isEqualByComparingTo("10");
+        assertThat(result.output().price()).isEqualByComparingTo("30");
+        assertThat(adapter.unknownTypes(raw, BillingProfile.CHAT_TOKEN)).isEmpty();
+        assertThat(adapter.batchUnsupportedTypes(raw, BillingProfile.CHAT_TOKEN))
+                .containsExactly("input_token_batch", "output_token_batch",
+                        "input_token_batch_chat", "output_token_batch_chat");
+        assertThat(adapter.unsupportedTypes(raw, BillingProfile.CHAT_TOKEN))
+                .containsExactly("input_token_batch", "output_token_batch",
+                        "input_token_batch_chat", "output_token_batch_chat");
+    }
 }

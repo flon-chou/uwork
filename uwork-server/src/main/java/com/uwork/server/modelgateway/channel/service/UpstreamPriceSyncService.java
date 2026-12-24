@@ -82,7 +82,8 @@ public class UpstreamPriceSyncService {
         List<String> unknown = priceAdapter.unknownTypes(pricesRaw, profile);
         if (!unknown.isEmpty()) {
             throw new ApiException(ApiError.GATEWAY_PARAM_REJECTED, HttpStatus.BAD_REQUEST,
-                    "上游价目含未登记价格类型：" + String.join(",", unknown))
+                    "模型 " + modelId + " 上游价目含未登记价格类型：" + String.join(",", unknown))
+                    .withProperty("model_id", modelId)
                     .withProperty("unknown_price_types", unknown);
         }
     }

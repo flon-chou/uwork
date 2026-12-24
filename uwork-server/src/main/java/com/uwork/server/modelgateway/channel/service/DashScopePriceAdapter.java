@@ -25,7 +25,9 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * 百炼原生模型价目（prices_raw）适配器（§6.5.7）：
- * 对话形态沿用四维映射；向量/重排形态 embedding_token → 实时输入（input_uncached），
+ * 对话形态沿用四维映射，Batch 类型（input_token_batch/output_token_batch/input_token_batch_chat/
+ * output_token_batch_chat）保留原始快照并标记 batch_unsupported，不进入当前平台价；
+ * 向量/重排形态 embedding_token → 实时输入（input_uncached），
  * embedding_token_batch → Batch 输入（保留原始快照并标记 batch_unsupported，不进入当前平台价）；
  * 未知 type 显式失败并列出未知项，不静默跳过。
  */
@@ -48,14 +50,18 @@ public class DashScopePriceAdapter implements ProviderPriceAdapter {
     private static final String CACHE_WRITE_5M = "input_token_cache_creation_5m";
     private static final String CACHE_WRITE_1H = "input_token_cache_creation_1h";
     private static final String THINKING_OUTPUT = "thinking_output_token";
-    private static final String CHAT_BATCH = "input_token_batch";
+    private static final String CHAT_BATCH_INPUT = "input_token_batch";
+    private static final String CHAT_BATCH_OUTPUT = "output_token_batch";
+    private static final String CHAT_BATCH_CHAT_INPUT = "input_token_batch_chat";
+    private static final String CHAT_BATCH_CHAT_OUTPUT = "output_token_batch_chat";
     private static final String EMBEDDING_TOKEN = "embedding_token";
     private static final String EMBEDDING_TOKEN_BATCH = "embedding_token_batch";
 
     private static final Set<String> CHAT_REALTIME = Set.of(
             INPUT_TOKEN, OUTPUT_TOKEN, CACHE_HIT_IMPLICIT, CACHE_HIT_EXPLICIT,
             CACHE_WRITE_5M, CACHE_WRITE_1H, THINKING_OUTPUT);
-    private static final Set<String> CHAT_BATCH_TYPES = Set.of(CHAT_BATCH);
+    private static final Set<String> CHAT_BATCH_TYPES = Set.of(CHAT_BATCH_INPUT, CHAT_BATCH_OUTPUT,
+            CHAT_BATCH_CHAT_INPUT, CHAT_BATCH_CHAT_OUTPUT);
     private static final Set<String> EMBEDDING_REALTIME = Set.of(EMBEDDING_TOKEN);
     private static final Set<String> EMBEDDING_BATCH_TYPES = Set.of(EMBEDDING_TOKEN_BATCH);
     private static final Set<String> RERANK_REALTIME = Set.of(EMBEDDING_TOKEN);

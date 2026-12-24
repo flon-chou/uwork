@@ -191,6 +191,44 @@ class UpstreamPriceSyncServiceTest {
         assertThat(effectiveFrom.getValue()).isAfter(oldEffective);
     }
 
+    @Test
+    void changeAcceptsRegisteredChatBatchTypesWithoutPublishingThem() throws Exception {
+        var raw = json.readTree("""
+                [{"range_name":"Default","prices":[
+                  {"type":"input_token","price":"10","price_unit":"每百万tokens","time_band":"standard"},
+                  {"type":"output_token","price":"30","price_unit":"每百万tokens","time_band":"standard"},
+                  {"type":"input_token_batch","price":"5","price_unit":"每百万tokens","time_band":"standard"},
+                  {"type":"output_token_batch","price":"15","price_unit":"每百万tokens","time_band":"standard"},
+                  {"type":"input_token_batch_chat","price":"5","price_unit":"每百万tokens","time_band":"standard"},
+                  {"type":"output_token_batch_chat","price":"15","price_unit":"每百万tokens","time_band":"standard"}
+                ]}]""");
+        var change = service.change("m", json.readTree("null"), raw).orElseThrow();
+        assertThat(change.changed()).isTrue();
+        assertThat(change.after().path("input_uncached").path("price").asText()).isEqualTo("10");
+        assertThat(change.after().path("output").path("price").asText()).isEqualTo("30");
+        assertThat(change.batchUnsupportedTypes()).containsExactly("input_token_batch", "output_token_batch",
+                "input_token_batch_chat", "output_token_batch_chat");
+        assertThat(change.unsupportedPriceTypes()).containsExactly("input_token_batch", "output_token_batch",
+                "input_token_batch_chat", "output_token_batch_chat");
+    }
+
+    @Test
+    void unknownPriceTypeOnChangeNamesModelInError() throws Exception {
+        var raw = json.readTree("""
+                [{"range_name":"Default","prices":[
+                  {"type":"input_token","price":"10","price_unit":"每百万tokens","time_band":"standard"},
+                  {"type":"output_token","price":"30","price_unit":"每百万tokens","time_band":"standard"},
+                  {"type":"mystery_token","price":"1","price_unit":"每百万tokens","time_band":"standard"}
+                ]}]""");
+        assertThatThrownBy(() -> service.change("dashscope/qwen4-max", json.readTree("null"), raw))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.code()).isEqualTo(ApiError.GATEWAY_PARAM_REJECTED);
+                    assertThat(e.getMessage()).contains("dashscope/qwen4-max").contains("mystery_token");
+                    assertThat(e.extraProperties()).containsEntry("model_id", "dashscope/qwen4-max");
+                    assertThat(e.extraProperties()).containsEntry("unknown_price_types", List.of("mystery_token"));
+                });
+    }
+
     private ProviderPriceVersionDO version(String input, String output, String cacheRead, String cacheWrite) {
         return new ProviderPriceVersionDO("pp1", "m", 1, "CNY", "每百万tokens",
                 PriceDimensionState.PRICED, new BigDecimal(input),

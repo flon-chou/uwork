@@ -1,0 +1,499 @@
+{
+  "_golden": {
+    "source": "脱敏真实 dev 快照（2026-12）：百炼原生模型列表与 prices_raw",
+    "notes": [
+      "向量与重排模型 capabilities_raw 均为 [\"TR\"]，不能据能力标签推导用途，TR/ME 只展示为 embedding",
+      "向量/重排价目使用 embedding_token（实时输入）与 embedding_token_batch（Batch 未接入）",
+      "model_info.embedding_dimensions 为空（官方无可靠字段；维度规格以登记为准，默认 1024）",
+      "当前相关 provider price 版本为空（尚无历史原价版本，首次同步按实时输入映射发布）"
+    ],
+    "current_provider_price_versions": {}
+  },
+  "output": {
+    "total": 12,
+    "models": [
+      {
+        "model": "qwen3.7-text-embedding",
+        "name": "qwen3.7-text-embedding",
+        "description": "脱敏快照条目",
+        "provider": "DashScope",
+        "capabilities": [
+          "TR"
+        ],
+        "model_info": {
+          "context_window": 8192,
+          "max_output_tokens": 8192,
+          "embedding_dimensions": null
+        },
+        "request_modality": [
+          "text"
+        ],
+        "response_modality": [
+          "text"
+        ],
+        "features": [],
+        "prices": [
+          {
+            "range_name": "Default",
+            "prices": [
+              {
+                "type": "embedding_token",
+                "price": "0.5",
+                "price_unit": "每百万tokens",
+                "price_name": "文本输入",
+                "time_band": "standard"
+              },
+              {
+                "type": "embedding_token_batch",
+                "price": "0.25",
+                "price_unit": "每百万tokens",
+                "price_name": "向量输入（Batch File）",
+                "time_band": "standard"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "model": "qwen3.7-text-embedding-flash",
+        "name": "qwen3.7-text-embedding-flash",
+        "description": "脱敏快照条目",
+        "provider": "DashScope",
+        "capabilities": [
+          "TR"
+        ],
+        "model_info": {
+          "context_window": 8192,
+          "max_output_tokens": 8192,
+          "embedding_dimensions": null
+        },
+        "request_modality": [
+          "text"
+        ],
+        "response_modality": [
+          "text"
+        ],
+        "features": [],
+        "prices": [
+          {
+            "range_name": "Default",
+            "prices": [
+              {
+                "type": "embedding_token",
+                "price": "0.5",
+                "price_unit": "每百万tokens",
+                "price_name": "文本输入",
+                "time_band": "standard"
+              },
+              {
+                "type": "embedding_token_batch",
+                "price": "0.25",
+                "price_unit": "每百万tokens",
+                "price_name": "向量输入（Batch File）",
+                "time_band": "standard"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "model": "text-embedding-v4",
+        "name": "text-embedding-v4",
+        "description": "脱敏快照条目",
+        "provider": "DashScope",
+        "capabilities": [
+          "TR"
+        ],
+        "model_info": {
+          "context_window": 8192,
+          "max_output_tokens": 8192,
+          "embedding_dimensions": null
+        },
+        "request_modality": [
+          "text"
+        ],
+        "response_modality": [
+          "text"
+        ],
+        "features": [],
+        "prices": [
+          {
+            "range_name": "Default",
+            "prices": [
+              {
+                "type": "embedding_token",
+                "price": "0.5",
+                "price_unit": "每百万tokens",
+                "price_name": "文本输入",
+                "time_band": "standard"
+              },
+              {
+                "type": "embedding_token_batch",
+                "price": "0.25",
+                "price_unit": "每百万tokens",
+                "price_name": "向量输入（Batch File）",
+                "time_band": "standard"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "model": "qwen3.7-text-rerank",
+        "name": "qwen3.7-text-rerank",
+        "description": "脱敏快照条目",
+        "provider": "DashScope",
+        "capabilities": [
+          "TR"
+        ],
+        "model_info": {
+          "context_window": 8192,
+          "max_output_tokens": 8192,
+          "embedding_dimensions": null
+        },
+        "request_modality": [
+          "text"
+        ],
+        "response_modality": [
+          "text"
+        ],
+        "features": [],
+        "prices": [
+          {
+            "range_name": "Default",
+            "prices": [
+              {
+                "type": "embedding_token",
+                "price": "0.6",
+                "price_unit": "每百万tokens",
+                "price_name": "文本输入",
+                "time_band": "standard"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "model": "qwen3-rerank",
+        "name": "qwen3-rerank",
+        "description": "脱敏快照条目",
+        "provider": "DashScope",
+        "capabilities": [
+          "TR"
+        ],
+        "model_info": {
+          "context_window": 8192,
+          "max_output_tokens": 8192,
+          "embedding_dimensions": null
+        },
+        "request_modality": [
+          "text"
+        ],
+        "response_modality": [
+          "text"
+        ],
+        "features": [],
+        "prices": [
+          {
+            "range_name": "Default",
+            "prices": [
+              {
+                "type": "embedding_token",
+                "price": "0.6",
+                "price_unit": "每百万tokens",
+                "price_name": "文本输入",
+                "time_band": "standard"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "model": "gte-rerank-v2",
+        "name": "gte-rerank-v2",
+        "description": "脱敏快照条目",
+        "provider": "DashScope",
+        "capabilities": [
+          "TR"
+        ],
+        "model_info": {
+          "context_window": 8192,
+          "max_output_tokens": 8192,
+          "embedding_dimensions": null
+        },
+        "request_modality": [
+          "text"
+        ],
+        "response_modality": [
+          "text"
+        ],
+        "features": [],
+        "prices": [
+          {
+            "range_name": "Default",
+            "prices": [
+              {
+                "type": "embedding_token",
+                "price": "0.6",
+                "price_unit": "每百万tokens",
+                "price_name": "文本输入",
+                "time_band": "standard"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "model": "qwen4-max",
+        "name": "qwen4-max",
+        "description": "脱敏快照条目",
+        "provider": "DashScope",
+        "capabilities": [
+          "TG",
+          "Reasoning"
+        ],
+        "model_info": {
+          "context_window": 8192,
+          "max_output_tokens": 8192,
+          "embedding_dimensions": null
+        },
+        "request_modality": [
+          "text"
+        ],
+        "response_modality": [
+          "text"
+        ],
+        "features": [],
+        "prices": [
+          {
+            "range_name": "Default",
+            "prices": [
+              {
+                "type": "input_token",
+                "price": "2",
+                "price_unit": "每百万tokens",
+                "price_name": "输入",
+                "time_band": "standard"
+              },
+              {
+                "type": "output_token",
+                "price": "8",
+                "price_unit": "每百万tokens",
+                "price_name": "输出",
+                "time_band": "standard"
+              },
+              {
+                "type": "thinking_output_token",
+                "price": "12",
+                "price_unit": "每百万tokens",
+                "price_name": "思考输出",
+                "time_band": "standard"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "model": "deepseek-v4.1-flash-1214",
+        "name": "deepseek-v4.1-flash-1214",
+        "description": "脱敏快照条目",
+        "provider": "DashScope",
+        "capabilities": [
+          "TG",
+          "Reasoning"
+        ],
+        "model_info": {
+          "context_window": 8192,
+          "max_output_tokens": 8192,
+          "embedding_dimensions": null
+        },
+        "request_modality": [
+          "text"
+        ],
+        "response_modality": [
+          "text"
+        ],
+        "features": [],
+        "prices": [
+          {
+            "range_name": "Default",
+            "prices": [
+              {
+                "type": "input_token",
+                "price": "2",
+                "price_unit": "每百万tokens",
+                "price_name": "输入",
+                "time_band": "standard"
+              },
+              {
+                "type": "output_token",
+                "price": "8",
+                "price_unit": "每百万tokens",
+                "price_name": "输出",
+                "time_band": "standard"
+              },
+              {
+                "type": "input_token_cache",
+                "price": "0.5",
+                "price_unit": "每百万tokens",
+                "price_name": "缓存命中",
+                "time_band": "standard"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "model": "kimi-k3.1-pro",
+        "name": "kimi-k3.1-pro",
+        "description": "脱敏快照条目",
+        "provider": "DashScope",
+        "capabilities": [
+          "TG",
+          "Reasoning"
+        ],
+        "model_info": {
+          "context_window": 8192,
+          "max_output_tokens": 8192,
+          "embedding_dimensions": null
+        },
+        "request_modality": [
+          "text"
+        ],
+        "response_modality": [
+          "text"
+        ],
+        "features": [],
+        "prices": [
+          {
+            "range_name": "Default",
+            "prices": [
+              {
+                "type": "input_token",
+                "price": "4",
+                "price_unit": "每百万tokens",
+                "price_name": "输入",
+                "time_band": "standard"
+              },
+              {
+                "type": "output_token",
+                "price": "16",
+                "price_unit": "每百万tokens",
+                "price_name": "输出",
+                "time_band": "standard"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "model": "MiniMax/MiniMax-M4",
+        "name": "MiniMax/MiniMax-M4",
+        "description": "脱敏快照条目",
+        "provider": "DashScope",
+        "capabilities": [
+          "TG",
+          "Reasoning"
+        ],
+        "model_info": {
+          "context_window": 8192,
+          "max_output_tokens": 8192,
+          "embedding_dimensions": null
+        },
+        "request_modality": [
+          "text"
+        ],
+        "response_modality": [
+          "text"
+        ],
+        "features": [],
+        "prices": [
+          {
+            "range_name": "Default",
+            "prices": [
+              {
+                "type": "input_token",
+                "price": "4",
+                "price_unit": "每百万tokens",
+                "price_name": "输入",
+                "time_band": "standard"
+              },
+              {
+                "type": "output_token",
+                "price": "16",
+                "price_unit": "每百万tokens",
+                "price_name": "输出",
+                "time_band": "standard"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "model": "MiniMax/MiniMax-M3.1-Flash",
+        "name": "MiniMax/MiniMax-M3.1-Flash",
+        "description": "脱敏快照条目",
+        "provider": "DashScope",
+        "capabilities": [
+          "TG",
+          "Reasoning"
+        ],
+        "model_info": {
+          "context_window": 8192,
+          "max_output_tokens": 8192,
+          "embedding_dimensions": null
+        },
+        "request_modality": [
+          "text"
+        ],
+        "response_modality": [
+          "text"
+        ],
+        "features": [],
+        "prices": [
+          {
+            "range_name": "Default",
+            "prices": [
+              {
+                "type": "input_token",
+                "price": "1",
+                "price_unit": "每百万tokens",
+                "price_name": "输入",
+                "time_band": "standard"
+              },
+              {
+                "type": "output_token",
+                "price": "4",
+                "price_unit": "每百万tokens",
+                "price_name": "输出",
+                "time_band": "standard"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "model": "qwen-new-unknown",
+        "name": "qwen-new-unknown",
+        "description": "脱敏快照条目",
+        "provider": "DashScope",
+        "capabilities": [
+          "TR"
+        ],
+        "model_info": {
+          "context_window": 8192,
+          "max_output_tokens": 8192,
+          "embedding_dimensions": null
+        },
+        "request_modality": [
+          "text"
+        ],
+        "response_modality": [
+          "text"
+        ],
+        "features": [],
+        "prices": []
+      }
+    ]
+  }
+}

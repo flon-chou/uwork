@@ -47,6 +47,7 @@ public class ChannelAdapterService {
                     throw new IllegalStateException("供应商适配器协议非法：" + provider);
                 }
                 String nativeModelsUrl = optionalText(channel, "native_models_url");
+                String rerankUrl = optionalText(channel, "rerank_url");
                 loaded.add(new ChannelAdapterDefinition(
                         provider,
                         requiredText(channel, "label"),
@@ -54,7 +55,8 @@ public class ChannelAdapterService {
                         protocol,
                         requiredPositiveInt(channel, "max_retries"),
                         requiredPositiveInt(channel, "timeout_ms"),
-                        nativeModelsUrl));
+                        nativeModelsUrl,
+                        rerankUrl));
             }
         } catch (IOException | RuntimeException e) {
             throw new IllegalStateException("供应商适配器资源加载失败", e);
@@ -98,7 +100,8 @@ public class ChannelAdapterService {
         }
         return find(provider)
                 .map(adapter -> new ChannelRuntimeConfig(
-                        adapter.baseUrl(), adapter.protocol(), adapter.maxRetries(), adapter.timeoutMs()))
+                        adapter.baseUrl(), adapter.protocol(), adapter.maxRetries(), adapter.timeoutMs(),
+                        adapter.rerankUrl()))
                 .orElseThrow(() -> new IllegalArgumentException("未知供应商必须提供自定义地址与协议"));
     }
 
@@ -111,11 +114,16 @@ public class ChannelAdapterService {
         if (!Protocol.OPENAI.equals(protocol) && !Protocol.ANTHROPIC.equals(protocol)) {
             throw new IllegalArgumentException("custom_protocol 仅允许 openai/anthropic");
         }
+        String normalizedBase = baseUrl;
+        while (normalizedBase.endsWith("/")) {
+            normalizedBase = normalizedBase.substring(0, normalizedBase.length() - 1);
+        }
         return new ChannelRuntimeConfig(
                 baseUrl,
                 protocol,
                 RetryPolicy.DEFAULT_MAX_RETRIES,
-                RetryPolicy.DEFAULT_TIMEOUT_MS);
+                RetryPolicy.DEFAULT_TIMEOUT_MS,
+                normalizedBase + "/reranks");
     }
 
     private static String optionalText(JsonNode node, String field) {

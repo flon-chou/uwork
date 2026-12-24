@@ -80,5 +80,9 @@ def _view_json(view: MergedModelView) -> dict[str, Any]:
         "icon_url": view.icon_url,
         "capabilities": view.capabilities,
         "embedding_dimensions": view.embedding_dimensions,
+        "model_purpose": view.model_purpose,
+        "billing_profile": view.billing_profile,
+        "embedding_dimension_options": view.embedding_dimension_options or [],
+        "embedding_dimension_default": view.embedding_dimension_default,
         "source": "platform",
     }

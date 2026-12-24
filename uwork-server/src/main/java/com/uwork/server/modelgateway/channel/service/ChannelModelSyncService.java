@@ -429,7 +429,7 @@ public class ChannelModelSyncService {
                 .map(entry -> entry.modelId().equals(modelId) ? replacement : entry)
                 .toList();
         admin.replaceModelCatalog(channel.id(), updated);
-        if (!windows.isEmpty()) snapshots.patchWindows(modelId, replacement.upstreamModelId(), windows);
+        if (!windows.isEmpty()) snapshots.patchWindows(modelId, channel.provider(), replacement.upstreamModelId(), windows);
         audit.write(
                 "admin.channel.models.updated",
                 "model_channel",

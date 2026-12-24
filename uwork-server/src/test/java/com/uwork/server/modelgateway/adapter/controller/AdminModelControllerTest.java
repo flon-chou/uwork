@@ -37,7 +37,13 @@ class AdminModelControllerTest {
         PriceModelQueryService prices = mock(PriceModelQueryService.class);
         OverlayDO overlay = new OverlayDO("model-a", true, "low", null, null);
         when(models.snapshots()).thenReturn(List.of(new ModelSnapshot(
-                "model-a", overlay, "ready", null, "ready", null, "deepseek", List.of("ch1"), 0)));
+                "model-a", overlay, "ready", null, "ready", null, "deepseek", List.of("ch1"), 0,
+                new com.uwork.server.modelgateway.adapter.model.ModelDescriptor(
+                        "model-a", "model-a",
+                        com.uwork.server.common.ModelPurpose.CHAT,
+                        com.uwork.server.common.BillingProfile.CHAT_TOKEN,
+                        List.of("text"), List.of(), null, null, java.util.Map.of(),
+                        com.uwork.server.modelgateway.adapter.model.DescriptorSource.REGISTRY))));
         ModelPriceVersionDO price = new ModelPriceVersionDO(
                 "price-1", "model-a", 1, new BigDecimal("2"), new BigDecimal("7"),
                 new BigDecimal("0.84"), new BigDecimal("0.084"), new BigDecimal("0.084"),

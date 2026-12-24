@@ -52,7 +52,11 @@ public class ChannelRouter {
     public List<Candidate> route(String modelId, String requiredProtocol) {
         Instant now = clock.now();
         boolean priceEffective = prices.effectiveAt(modelId, now)
-                .filter(effective -> PriceModelCalculator.isComplete(effective.providerPrice()))
+                .filter(effective -> effective.platformPrice().billingProfile()
+                                != com.uwork.server.common.BillingProfile.UNKNOWN
+                        && effective.platformPrice().billingProfile() == effective.providerPrice().billingProfile()
+                        && PriceModelCalculator.isComplete(effective.providerPrice(),
+                                effective.platformPrice().billingProfile()))
                 .isPresent();
         if (!priceEffective) {
             throw new ApiException(

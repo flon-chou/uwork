@@ -31,6 +31,7 @@ DEFAULTS: dict[str, Any] = {
     "version": 3,
     "memory_model_id": "qwen3.8-flash",
     "embedding_model_id": "openai/text-embedding-3-small",
+    "rerank_model_id": "dashscope/qwen3-rerank",
     "updated_at": "2026-12-23T00:00:00Z",
 }
 
@@ -39,8 +40,19 @@ CATALOG: list[dict[str, Any]] = [
         "model_id": "openai/text-embedding-3-small",
         "is_available": True,
         "embedding_dimensions": 1536,
+        "model_purpose": "embedding",
+        "billing_profile": "embedding_input",
+        "embedding_dimension_options": [512, 1024, 1536],
+        "embedding_dimension_default": 1536,
         "capabilities": ["embedding"],
-    }
+    },
+    {
+        "model_id": "dashscope/qwen3-rerank",
+        "is_available": True,
+        "model_purpose": "rerank",
+        "billing_profile": "rerank_input",
+        "capabilities": ["rerank"],
+    },
 ]
 
 AUTH = RuntimeAuthState("login-token", "gw-token")
@@ -120,6 +132,13 @@ async def test_platform_defaults_resolved_read_only() -> None:
         "reason": None,
         "dimensions": 1536,
     }
+    assert body["rerank_model"] == {
+        "model_id": "dashscope/qwen3-rerank",
+        "label": "Dashscope/qwen3-Rerank",
+        "source": "platform",
+        "available": True,
+        "reason": None,
+    }
     # 只读解析：读取默认配置与云端目录（维度取目录 embedding_dimensions），不构造模型实例
     assert [str(request.url.path) for request in captured] == [
         "/api/v1/model-defaults",
@@ -129,7 +148,8 @@ async def test_platform_defaults_resolved_read_only() -> None:
 
 async def test_unconfigured_defaults_report_missing_without_fake_names() -> None:
     app, _ = _app(
-        {"version": 0, "memory_model_id": None, "embedding_model_id": None, "updated_at": None}
+        {"version": 0, "memory_model_id": None, "embedding_model_id": None,
+         "rerank_model_id": None, "updated_at": None}
     )
     body = await _get(app)
     assert body["version"] == 0
@@ -148,6 +168,13 @@ async def test_unconfigured_defaults_report_missing_without_fake_names() -> None
         "available": False,
         "reason": "账号级向量模型未配置",
         "dimensions": None,
+    }
+    assert body["rerank_model"] == {
+        "model_id": None,
+        "label": None,
+        "source": None,
+        "available": False,
+        "reason": "账号级默认重排模型未配置",
     }
 
 
@@ -174,6 +201,7 @@ async def test_unreachable_or_invalid_defaults_report_unavailable(kwargs: dict[s
     }
     assert body["memory_model"] == expected
     assert body["embedding_model"] == {**expected, "dimensions": None}
+    assert body["rerank_model"] == expected
 
 
 async def test_custom_chat_model_status_reflects_registry(
@@ -318,6 +346,10 @@ async def test_platform_embedding_dimension_reflects_catalog_value() -> None:
                 "model_id": "openai/text-embedding-3-small",
                 "is_available": True,
                 "embedding_dimensions": 1024,
+                "model_purpose": "embedding",
+                "billing_profile": "embedding_input",
+                "embedding_dimension_options": [512, 1024],
+                "embedding_dimension_default": 1024,
             }
         ]
     )
@@ -333,6 +365,10 @@ async def test_platform_embedding_missing_dimension_reports_reason() -> None:
                 "model_id": "openai/text-embedding-3-small",
                 "is_available": False,
                 "embedding_dimensions": None,
+                "model_purpose": "embedding",
+                "billing_profile": "embedding_input",
+                "embedding_dimension_options": [512, 1024],
+                "embedding_dimension_default": 1024,
             }
         ]
     )
@@ -354,6 +390,10 @@ async def test_platform_embedding_unavailable_or_catalog_unreachable_reports_rea
                 "model_id": "openai/text-embedding-3-small",
                 "is_available": False,
                 "embedding_dimensions": 1536,
+                "model_purpose": "embedding",
+                "billing_profile": "embedding_input",
+                "embedding_dimension_options": [512, 1536],
+                "embedding_dimension_default": 1536,
             }
         ]
     )
@@ -370,6 +410,42 @@ async def test_platform_embedding_unavailable_or_catalog_unreachable_reports_rea
     assert unreachable["embedding_model"]["available"] is False
     assert unreachable["embedding_model"]["reason"] == "云端模型目录不可达（HTTP 503）"
     assert unreachable["embedding_model"]["dimensions"] is None
+
+
+async def test_platform_rerank_model_status_by_descriptor() -> None:
+    app, _ = _app()
+    body = await _get(app)
+    assert body["rerank_model"]["available"] is True
+
+    wrong_purpose, _ = _app(
+        {**DEFAULTS, "rerank_model_id": "openai/text-embedding-3-small"}
+    )
+    wrong = await _get(wrong_purpose)
+    assert wrong["rerank_model"]["available"] is False
+    assert wrong["rerank_model"]["reason"] == (
+        "模型用途或计价形态不是重排模型：openai/text-embedding-3-small"
+    )
+
+    missing, _ = _app({**DEFAULTS, "rerank_model_id": "dashscope/absent"})
+    absent = await _get(missing)
+    assert absent["rerank_model"]["reason"] == "重排模型不在平台目录：dashscope/absent"
+
+    unavailable_app, _ = _app(
+        catalog=[
+            {
+                "model_id": "dashscope/qwen3-rerank",
+                "is_available": False,
+                "model_purpose": "rerank",
+                "billing_profile": "rerank_input",
+            }
+        ]
+    )
+    unavailable = await _get(unavailable_app)
+    assert unavailable["rerank_model"]["reason"] == "重排模型不可用：dashscope/qwen3-rerank"
+
+    unreachable_app, _ = _app(catalog_status=503, catalog=[])
+    unreachable = await _get(unreachable_app)
+    assert unreachable["rerank_model"]["reason"] == "云端模型目录不可达（HTTP 503）"
 
 
 async def test_endpoint_assembled_in_account_runtime(

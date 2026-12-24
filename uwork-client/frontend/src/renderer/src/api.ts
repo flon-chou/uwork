@@ -282,6 +282,7 @@ export interface ModelDefaultsResult {
   version: number;
   memory_model: ModelDefaultEntry;
   embedding_model: ModelDefaultEntry;
+  rerank_model: ModelDefaultEntry;
   updated_at: string | null;
 }
 
@@ -809,6 +810,11 @@ export interface ModelRow {
   capabilities?: string[] | null;
   /** 自定义行用途（chat／embedding）；平台行缺省。 */
   purpose?: "chat" | "embedding";
+  /** 平台行模型描述用途（chat/embedding/rerank/unknown）；unknown 一律 fail-closed 不入任何模型面。 */
+  model_purpose?: "chat" | "embedding" | "rerank" | "unknown";
+  billing_profile?: "chat_token" | "embedding_input" | "rerank_input" | "unknown";
+  embedding_dimension_options?: number[];
+  embedding_dimension_default?: number | null;
   dimensions?: number | null;
 }
 

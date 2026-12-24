@@ -7,6 +7,7 @@ import com.uwork.server.modelgateway.channel.model.ChannelRuntimeConfig;
 import com.uwork.server.modelgateway.channel.service.ChannelHealth;
 import com.uwork.server.modelgateway.relay.manager.Backoff;
 import com.uwork.server.modelgateway.relay.manager.UpstreamClient;
+import com.uwork.server.modelgateway.relay.model.GatewayCallKind;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.platform.audit.service.AuditService;
@@ -77,8 +78,9 @@ public class AttemptRunner {
 
     public SentAttempt run(AdmissionService.Admission adm, List<ChannelRouter.Candidate> candidates,
             Function<ChannelRouter.Candidate, byte[]> encoder, boolean stream, boolean anthropicProtocol,
-            boolean embeddings)
+            GatewayCallKind kind)
             throws InterruptedException {
+        GatewayCallKind callKind = kind == null ? GatewayCallKind.CHAT : kind;
         int index = 0;
         int sameChannelRetries = 0;
         int retrySeq = 0;
@@ -117,15 +119,31 @@ public class AttemptRunner {
             String errorName = null;
             try {
                 String key = deps.admission().decryptKey(candidate.channel());
-                response = embeddings
-                        ? deps.upstream().sendEmbeddings(config.baseUrl(), key, body,
-                                Duration.ofMillis(config.timeoutMs()))
-                        : deps.upstream().send(config.baseUrl(), key, body, stream, anthropicProtocol,
-                                Duration.ofMillis(config.timeoutMs()));
+                if (callKind == GatewayCallKind.RERANK
+                        && (config.rerankUrl() == null || config.rerankUrl().isBlank())) {
+                    // 重排目标不支持属渠道配置故障，不作为网络错误重试
+                    deps.admission().markAttemptFailed(adm.requestId(), retrySeq, "RERANK_TARGET_UNSUPPORTED", null);
+                    deps.metrics().attempt("failed", channelId);
+                    throw failure(ApiError.GATEWAY_CHANNEL_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE,
+                            "渠道不支持重排调用", null, attempts, channelId);
+                }
+                response = switch (callKind) {
+                    case EMBEDDING -> deps.upstream().sendEmbeddings(config.baseUrl(), key, body,
+                            Duration.ofMillis(config.timeoutMs()));
+                    case RERANK -> deps.upstream().sendRerank(config.rerankUrl(), key, body,
+                            Duration.ofMillis(config.timeoutMs()));
+                    case CHAT -> deps.upstream().send(config.baseUrl(), key, body, stream, anthropicProtocol,
+                            Duration.ofMillis(config.timeoutMs()));
+                };
                 status = response.statusCode();
                 if (status < 200 || status >= 300) {
                     cause = FailureClassifier.Cause.HTTP;
                 }
+            } catch (ApiException e) {
+                // 目标地址缺失/非法等配置故障：显式失败，不进入网络错误重试
+                deps.admission().markAttemptFailed(adm.requestId(), retrySeq, "RERANK_TARGET_UNSUPPORTED", null);
+                deps.metrics().attempt("failed", channelId);
+                throw failure(e.code(), e.status(), e.getMessage(), null, attempts, channelId);
             } catch (InterruptedException e) {
                 // 中断不是上游失败：恢复中断标记后上抛，不进入重试与退避
                 Thread.currentThread().interrupt();

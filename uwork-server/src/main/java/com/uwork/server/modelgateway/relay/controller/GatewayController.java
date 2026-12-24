@@ -6,7 +6,9 @@ import com.uwork.server.modelgateway.relay.manager.Backoff;
 import com.uwork.server.modelgateway.relay.model.AnthropicMessagesRequest;
 import com.uwork.server.modelgateway.relay.model.GatewayCallLog;
 import com.uwork.server.modelgateway.relay.model.GatewayChatRequest;
+import com.uwork.server.modelgateway.relay.model.GatewayCallKind;
 import com.uwork.server.modelgateway.relay.model.GatewayEmbeddingsRequest;
+import com.uwork.server.modelgateway.relay.model.GatewayRerankRequest;
 import com.uwork.server.modelgateway.relay.model.NormalizedUsage;
 import com.uwork.server.modelgateway.relay.model.Protocol;
 import com.uwork.server.modelgateway.relay.service.AdmissionService;
@@ -63,6 +65,8 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
  */
 @RestController
 public class GatewayController {
+
+    private static final tools.jackson.databind.ObjectMapper MAPPER = new tools.jackson.databind.ObjectMapper();
 
     private final AdmissionService admission;
     private final ChannelRouter router;
@@ -166,6 +170,164 @@ public class GatewayController {
         return serveEmbeddings(authorization.substring("Bearer ".length()), replyId, requestId, rawBody);
     }
 
+    /** 统一重排出口（§6.5.7）：非流式；沿用令牌、四关联准入、重放、访问日志 protocol=rerank、指标与 source=rerank 结算。 */
+    @PostMapping(value = "/api/v1/model-gateway/v1/reranks")
+    public ResponseEntity<byte[]> reranks(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestHeader(value = "X-UWork-Reply-Id", required = false) String replyId,
+            @RequestHeader(value = "X-UWork-Request-Id", required = false) String requestId,
+            @RequestBody byte[] rawBody) {
+        if (authorization == null || !authorization.startsWith("Bearer ")) {
+            throw new ApiException(
+                    ApiError.GATEWAY_TOKEN_INVALID,
+                    HttpStatus.UNAUTHORIZED,
+                    "需要 Bearer 网关令牌与 X-UWork-Reply-Id/X-UWork-Request-Id 头");
+        }
+        return serveRerank(authorization.substring("Bearer ".length()), replyId, requestId, rawBody);
+    }
+
+    /** 重排出口主链：解码→描述类型校验→候选（仅 openai 协议）→准入→重放→尝试环→整包响应归一→用量结算→访问日志与指标。 */
+    private ResponseEntity<byte[]> serveRerank(
+            String token, String replyId, String requestId, byte[] rawBody) {
+        long startedAt = System.nanoTime();
+        if (replyId == null || replyId.isBlank() || requestId == null || requestId.isBlank()) {
+            throw new ApiException(
+                    ApiError.GATEWAY_TOKEN_INVALID,
+                    HttpStatus.UNAUTHORIZED,
+                    "需要网关令牌与 X-UWork-Reply-Id/X-UWork-Request-Id 头");
+        }
+        GatewayRerankRequest rerankRequest;
+        try {
+            rerankRequest = codec.decodeRerank(rawBody);
+        } catch (IllegalArgumentException e) {
+            metrics.reject(ApiError.GATEWAY_PARAM_REJECTED);
+            throw new ApiException(ApiError.GATEWAY_PARAM_REJECTED, HttpStatus.BAD_REQUEST, e.getMessage());
+        }
+        String model = rerankRequest.model();
+        String digest = GatewayCodec.digestOf(rawBody);
+        models.requireGatewayReady(model,
+                com.uwork.server.common.ModelPurpose.RERANK,
+                com.uwork.server.common.BillingProfile.RERANK_INPUT);
+        List<Candidate> candidates = router.route(model, Protocol.OPENAI);
+        Admission adm;
+        try {
+            adm = admission.admit(token, replyId, requestId, model, digest, false, candidates);
+        } catch (ApiException e) {
+            if (ApiError.BILLING_CALL_CONFLICT.equals(e.code())) {
+                metrics.conflict();
+            }
+            throw e;
+        }
+        if (adm.replayed()) {
+            metrics.replay();
+            throw ReplayResponder.replayed(adm.requestId());
+        }
+        if (recoveryProbe != null) {
+            recoveryProbe.blockAt("ADMITTED_BEFORE_SEND");
+        }
+        Function<Candidate, byte[]> encodeCandidate = candidate -> {
+            boolean dashscopeNative = "dashscope".equals(candidate.channel().provider())
+                    && candidate.channel().customBaseUrl() == null;
+            return codec.encodeRerankUpstream(rerankRequest, candidate.upstreamModelId(), dashscopeNative);
+        };
+        AttemptRunner.SentAttempt sent;
+        try {
+            sent = attemptRunner.run(adm, candidates, encodeCandidate, false, false, GatewayCallKind.RERANK);
+        } catch (AttemptRunner.Failure failure) {
+            accessLog.log(callLog(adm, failure.lastChannelId(), failure.attempts(), false, "rerank",
+                    outcomeOf(failure), failure.status().value(), null, startedAt, null));
+            metrics.recordCall(outcomeOf(failure), "rerank", false,
+                    Duration.ofNanos(System.nanoTime() - startedAt));
+            if (ApiError.GATEWAY_UPSTREAM_REJECTED.equals(failure.code())) {
+                metrics.reject(failure.code());
+            }
+            throw failure;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ApiException(ApiError.GATEWAY_CHANNEL_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE,
+                    "等待重试退避时被中断");
+        }
+        long acceptedAt = System.nanoTime();
+        String upstreamRequestId =
+                sent.response().headers().firstValue("x-request-id").orElse(null);
+        metering.onUpstreamAccepted(adm.requestId(), sent.retrySeq(), upstreamRequestId, false);
+        if (recoveryProbe != null) {
+            recoveryProbe.blockAt("UPSTREAM_ACCEPTED");
+        }
+        byte[] responseBytes;
+        try (InputStream in = sent.response().body()) {
+            responseBytes = in.readAllBytes();
+        } catch (java.io.IOException relayFailure) {
+            metering.onCallInterrupted(adm.requestId(), sent.retrySeq());
+            accessLog.log(callLog(adm, sent.channel().id(), sent.retrySeq() + 1, false, "rerank",
+                    "interrupted", HttpStatus.SERVICE_UNAVAILABLE.value(),
+                    millisBetween(startedAt, acceptedAt), startedAt, null));
+            metrics.recordCall("interrupted", "rerank", false,
+                    Duration.ofNanos(System.nanoTime() - startedAt));
+            throw new ApiException(ApiError.GATEWAY_CHANNEL_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE,
+                    "上游响应体读取中断");
+        }
+        byte[] normalized;
+        try {
+            normalized = normalizeRerankResponse(new String(responseBytes, StandardCharsets.UTF_8));
+        } catch (IllegalArgumentException malformed) {
+            metering.onCallInterrupted(adm.requestId(), sent.retrySeq());
+            accessLog.log(callLog(adm, sent.channel().id(), sent.retrySeq() + 1, false, "rerank",
+                    "interrupted", HttpStatus.SERVICE_UNAVAILABLE.value(),
+                    millisBetween(startedAt, acceptedAt), startedAt, null));
+            metrics.recordCall("interrupted", "rerank", false,
+                    Duration.ofNanos(System.nanoTime() - startedAt));
+            throw new ApiException(ApiError.GATEWAY_CHANNEL_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE,
+                    "上游重排响应格式无效");
+        }
+        String normalizedJson = new String(normalized, StandardCharsets.UTF_8);
+        metering.onCallFinished(adm.requestId(), sent.retrySeq(), normalizedJson, GatewayCallKind.RERANK);
+        accessLog.log(callLog(adm, sent.channel().id(), sent.retrySeq() + 1, false, "rerank",
+                "ended", 200, millisBetween(startedAt, acceptedAt), startedAt, normalizedJson));
+        metrics.recordCall("ended", "rerank", false,
+                Duration.ofNanos(System.nanoTime() - startedAt));
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(normalized);
+    }
+
+    /** 上游重排响应统一为 {results:[{index,relevance_score}], usage?}（兼容 DashScope output.results 与自定义 results）。 */
+    private static byte[] normalizeRerankResponse(String responseText) {
+        try {
+            tools.jackson.databind.JsonNode root = MAPPER.readTree(responseText);
+            if (root == null || !root.isObject()) {
+                throw new IllegalArgumentException("响应必须是 JSON 对象");
+            }
+            tools.jackson.databind.JsonNode resultsNode = root.path("output").path("results");
+            if (!resultsNode.isArray()) {
+                resultsNode = root.path("results");
+            }
+            if (!resultsNode.isArray()) {
+                throw new IllegalArgumentException("缺少 results 数组");
+            }
+            tools.jackson.databind.node.ObjectNode out = MAPPER.createObjectNode();
+            tools.jackson.databind.node.ArrayNode results = out.putArray("results");
+            for (tools.jackson.databind.JsonNode item : resultsNode) {
+                if (!item.isObject()) throw new IllegalArgumentException("results 元素必须是对象");
+                tools.jackson.databind.JsonNode index = item.path("index");
+                tools.jackson.databind.JsonNode score = item.path("relevance_score");
+                if (!index.isIntegralNumber() || !index.canConvertToInt() || !score.isNumber()) {
+                    throw new IllegalArgumentException("results 元素缺少 index/relevance_score");
+                }
+                tools.jackson.databind.node.ObjectNode result = results.addObject();
+                result.put("index", index.asInt());
+                result.put("relevance_score", score.decimalValue());
+            }
+            tools.jackson.databind.JsonNode usage = root.path("usage");
+            if (usage.isObject()) {
+                out.set("usage", usage);
+            }
+            return MAPPER.writeValueAsBytes(out);
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalArgumentException("上游重排响应不是合法 JSON");
+        }
+    }
+
     /** 嵌入出口主链：解码→候选（仅 openai 协议）→准入→重放裁决→尝试环→整包响应读取→用量归一结算→访问日志与指标。 */
     private ResponseEntity<byte[]> serveEmbeddings(
             String token, String replyId, String requestId, byte[] rawBody) {
@@ -185,8 +347,10 @@ public class GatewayController {
         }
         String model = embeddingRequest.model();
         String digest = GatewayCodec.digestOf(rawBody);
-        // 平台价未就绪不触达上游（§6.5.6）：就绪判定先于路由与准入
-        models.requireGatewayReady(model);
+        // 平台价未就绪或模型描述类型不匹配不触达上游（§6.5.6）：就绪判定先于路由与准入
+        models.requireGatewayReady(model,
+                com.uwork.server.common.ModelPurpose.EMBEDDING,
+                com.uwork.server.common.BillingProfile.EMBEDDING_INPUT);
         List<Candidate> candidates = router.route(model, Protocol.OPENAI);
         Admission adm;
         try {
@@ -208,7 +372,7 @@ public class GatewayController {
                 codec.encodeEmbeddingsUpstream(embeddingRequest, candidate.upstreamModelId());
         AttemptRunner.SentAttempt sent;
         try {
-            sent = attemptRunner.run(adm, candidates, encodeCandidate, false, false, true);
+            sent = attemptRunner.run(adm, candidates, encodeCandidate, false, false, GatewayCallKind.EMBEDDING);
         } catch (AttemptRunner.Failure failure) {
             accessLog.log(callLog(adm, failure.lastChannelId(), failure.attempts(), false, "embeddings",
                     outcomeOf(failure), failure.status().value(), null, startedAt, null));
@@ -245,7 +409,7 @@ public class GatewayController {
                     "上游响应体读取中断");
         }
         String responseText = new String(responseBytes, StandardCharsets.UTF_8);
-        metering.onCallFinished(adm.requestId(), sent.retrySeq(), responseText, true);
+        metering.onCallFinished(adm.requestId(), sent.retrySeq(), responseText, GatewayCallKind.EMBEDDING);
         accessLog.log(callLog(adm, sent.channel().id(), sent.retrySeq() + 1, false, "embeddings",
                 "ended", 200, millisBetween(startedAt, acceptedAt), startedAt, responseText));
         metrics.recordCall("ended", "embeddings", false,
@@ -282,7 +446,9 @@ public class GatewayController {
         boolean stream = Boolean.TRUE.equals(anthropic ? anthropicRequest.stream() : openaiRequest.stream());
         String digest = GatewayCodec.digestOf(rawBody);
         String requiredProtocol = anthropic ? Protocol.ANTHROPIC : Protocol.OPENAI;
-        models.requireGatewayReady(model);
+        models.requireGatewayReady(model,
+                com.uwork.server.common.ModelPurpose.CHAT,
+                com.uwork.server.common.BillingProfile.CHAT_TOKEN);
         // 候选序在此排定（等权随机＋健康度），准入按该序落库，尝试环按同一序发送
         List<Candidate> candidates = router.route(model, requiredProtocol);
         Admission adm;
@@ -309,7 +475,7 @@ public class GatewayController {
                 : candidate -> codec.encodeUpstream(openaiReq, candidate.upstreamModelId());
         AttemptRunner.SentAttempt sent;
         try {
-            sent = attemptRunner.run(adm, candidates, encodeCandidate, stream, anthropic, false);
+            sent = attemptRunner.run(adm, candidates, encodeCandidate, stream, anthropic, GatewayCallKind.CHAT);
         } catch (AttemptRunner.Failure failure) {
             // 尝试环终局失败（上游拒绝用户参数／候选穷尽／均无该模型）：同样是已准入的调用，
             // 留一行访问日志与结果指标（§6.9「每次调用一行」），错误体摘要只回客户端不进日志
@@ -469,7 +635,9 @@ public class GatewayController {
             String protocol, String outcome, Integer httpStatus, Long ttfbMs, long startedAt, String usageJson) {
         NormalizedUsage usage = "embeddings".equals(protocol)
                 ? usageNormalizer.normalizeEmbedding(usageJson)
-                : usageNormalizer.normalize(usageJson);
+                : "rerank".equals(protocol)
+                        ? usageNormalizer.normalizeRerank(usageJson)
+                        : usageNormalizer.normalize(usageJson);
         return new GatewayCallLog(adm.requestId(), adm.replyId(), adm.modelId(), channelId,
                 protocol, stream, attempts, outcome, httpStatus, ttfbMs,
                 (System.nanoTime() - startedAt) / 1_000_000, usage.input(), usage.output(), usage.cacheRead(),

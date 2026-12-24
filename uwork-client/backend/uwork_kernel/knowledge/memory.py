@@ -33,13 +33,13 @@ from typing import Any
 
 from agentscope.middleware import ReMeMiddleware
 
-from uwork_kernel.model.catalog import REASON_MODEL_UNAVAILABLE
 from uwork_kernel.model.config import (
     MEMORY_MODEL_REQUIRED,
     AccountMemoryModels,
     MemoryModels,
     ModelConfigUnavailable,
 )
+from uwork_kernel.model.descriptor import REASON_MODEL_UNAVAILABLE
 from uwork_kernel.platform.audit import AuditWriter
 from uwork_kernel.platform.db import connect_db
 from uwork_kernel.platform.runtime_auth import RuntimeAuthState

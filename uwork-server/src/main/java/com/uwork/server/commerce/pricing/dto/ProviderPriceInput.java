@@ -1,11 +1,12 @@
 package com.uwork.server.commerce.pricing.dto;
 
 import com.uwork.server.commerce.pricing.model.PriceDimensionState;
+import com.uwork.server.common.BillingProfile;
 import java.math.BigDecimal;
 import java.time.LocalTime;
 import java.util.List;
 
-/** 供应商原价版本录入输入（不记录来源；币种与单位按上游真实值原样传入）。 */
+/** 供应商原价版本录入输入（不记录来源；币种与单位按上游真实值原样传入；携带计价形态）。 */
 public record ProviderPriceInput(
         String currency,
         String priceUnit,
@@ -15,9 +16,27 @@ public record ProviderPriceInput(
         DimensionInput output,
         BigDecimal thinkingOutputPrice,
         List<TierInput> tiers,
-        List<TimeBandInput> timeBands) {
+        List<TimeBandInput> timeBands,
+        BillingProfile billingProfile) {
 
-    /** 单维三态输入：priced 时 price 必填且 >=0（0＝真免费）；missing/declared_free 时 price 必须为 null。 */
+    public ProviderPriceInput {
+        billingProfile = billingProfile == null ? BillingProfile.UNKNOWN : billingProfile;
+    }
+
+    /** 兼容旧调用：未指定计价形态时按 unknown 处理（发布时由模型描述补齐）。 */
+    public ProviderPriceInput(
+            String currency, String priceUnit,
+            DimensionInput inputUncached, DimensionInput cacheRead, DimensionInput cacheWrite,
+            DimensionInput output, BigDecimal thinkingOutputPrice,
+            List<TierInput> tiers, List<TimeBandInput> timeBands) {
+        this(currency, priceUnit, inputUncached, cacheRead, cacheWrite, output, thinkingOutputPrice,
+                tiers, timeBands, BillingProfile.UNKNOWN);
+    }
+
+    /**
+     * 单维输入：priced 时 price 必填且 >=0（0＝真免费）；missing/declared_free/not_applicable 时 price 必须为 null。
+     * not_applicable 仅用于 billing_profile 不适用的维度。
+     */
     public record DimensionInput(PriceDimensionState state, BigDecimal price) {}
 
     /** 阶梯原价输入：按单次请求输入长度分档，up_to_input_tokens 覆盖该输入长度。 */

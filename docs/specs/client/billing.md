@@ -224,7 +224,8 @@ flowchart TD
 - **关联**：US-CLI-43/46、US-CLI-102/103/105；软件设计 §8.19.1、§9.11、§5.4
 - **验收标准**：
   - Given 平台记忆模型，When 每轮记忆写回发生，Then 经模型网关按模型价格计费并归属当前轮；Given 记忆整理或记忆索引重建，Then 走辅助轮（M5）建轮、按模型价格计费、独立计费项明细单列（可关联辅助轮），回复尾部提示沿用既有口径。
-  - Given 平台向量模型，When 文档嵌入或检索查询嵌入，Then 经网关统一嵌入出口按模型价格计费（按输入 token 计）并归属辅助轮；云重排沿既有独立计费项单列。
+  - Given 平台向量模型，When 文档嵌入或检索查询嵌入，Then 经网关统一嵌入出口按模型价格计费（按输入 token 计）并归属辅助轮；云重排经网关 `/api/v1/model-gateway/v1/reranks` 调用，`usage.total_tokens`（或 `prompt_tokens`）归一为输入用量、其余维度明确 0，结算用量明细 `source=rerank`，独立计费项单列。
+  - Given 向量/重排价格，When 计价与就绪判定，Then 仅实时输入维度适用（`billing_profile=embedding_input/rerank_input`），缓存读/缓存写/输出为 `not_applicable`（不得写成 `declared_free`），就绪判定只检查适用维度；DashScope `embedding_token` 映射实时输入、`embedding_token_batch` 标记 Batch 未接入不进入当前平台价；未知价格 type 显式失败。
   - Given 本地档（属于自定义模型），When 记忆或知识库嵌入调用，Then 本机直连、不收费、不建轮不计费、不产生网关调用与账单行（沿用免计费口径）。
   - Given 平台记忆模型或向量模型，When 余额或额度耗尽，Then 不启动新的记忆整理、文档嵌入或检索调用（US-CLI-46 硬边界），已发出的当前调用仅可完成，不为收尾追加调用。
   - Given 计费明细，When 展示精度，Then 按实际可得 usage 标明最终实测或 `precision=estimated`，不把估算伪称实测；不把本地档展示为计费调用。

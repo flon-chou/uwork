@@ -24,8 +24,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from uwork_kernel.attachment.store import AttachmentStore
-from uwork_kernel.model.config import ModelConfigResolver
 from uwork_kernel.model.custom_store import CustomModelSecretStore, CustomModelStore
+from uwork_kernel.model.resolver import ModelConfigResolver
 from uwork_kernel.model.switch import ModelSwitchService
 from uwork_kernel.platform.db import init_databases, tx_db
 from uwork_kernel.platform.device import register_locally

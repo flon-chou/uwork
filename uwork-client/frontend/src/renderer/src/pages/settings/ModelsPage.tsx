@@ -6,7 +6,7 @@ import { AddCustomModelModal } from "../../components/models/AddCustomModelModal
 import { CustomModelList } from "../../components/models/CustomModelList";
 import { ModelIcon } from "../../components/models/ModelIcon";
 import { ModelManagementModal } from "../../components/models/ModelManagementModal";
-import { isEmbeddingModel } from "../../components/ModelPicker";
+import { isChatModel } from "../../components/ModelPicker";
 import { useModelCatalog } from "../../queries/settings";
 
 export function ModelsPage({ addOpen, manageOpen, onDialogChange }: {
@@ -19,7 +19,7 @@ export function ModelsPage({ addOpen, manageOpen, onDialogChange }: {
   const [keyword, setKeyword] = useState("");
   const filteredModels = useMemo(() => {
     const source = (catalog.data?.models ?? []).filter(
-      (row) => row.source !== "custom" && row.is_available && !isEmbeddingModel(row),
+      (row) => row.source !== "custom" && row.is_available && isChatModel(row),
     );
     const text = keyword.trim().toLowerCase();
     return source.filter((row) => {

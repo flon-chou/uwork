@@ -113,6 +113,14 @@ export interface ChannelPreflightRequest {
   custom_protocol?: ChannelProtocol | null;
 }
 
+export type ModelPurpose = 'chat' | 'embedding' | 'rerank' | 'unknown';
+export type BillingProfile = 'chat_token' | 'embedding_input' | 'rerank_input' | 'unknown';
+
+export interface PriceTypeBinding {
+  mode: 'realtime' | 'batch' | 'REALTIME' | 'BATCH';
+  platform_dimension: string;
+}
+
 export interface ChannelModelPatchRequest {
   upstream_model_id?: string;
   capabilities?: ModelCapability[];
@@ -120,6 +128,10 @@ export interface ChannelModelPatchRequest {
   max_output_tokens?: number | null;
   embedding_dimensions?: number | null;
   thinking_levels?: string[] | null;
+  model_purpose?: ModelPurpose | null;
+  billing_profile?: BillingProfile | null;
+  embedding_dimension_options?: number[] | null;
+  embedding_dimension_default?: number | null;
 }
 
 export interface ModelSyncDiff {
@@ -143,7 +155,7 @@ export interface ProbeResult {
   error?: string | null;
 }
 
-export type PriceDimensionState = 'priced' | 'missing' | 'declared_free';
+export type PriceDimensionState = 'priced' | 'missing' | 'declared_free' | 'not_applicable';
 
 export interface PriceTierView {
   up_to_input_tokens: number;
@@ -168,6 +180,7 @@ export interface ProviderPriceView {
   rate_version: number | null;
   currency: string;
   price_unit: string;
+  billing_profile?: BillingProfile | null;
   input_uncached_state: PriceDimensionState;
   input_uncached_price: number | null;
   cache_read_state: PriceDimensionState;
@@ -227,6 +240,7 @@ export type AdminModelState =
   | 'price_incomplete'
   | 'missing_coefficient'
   | 'embedding_dimension_incomplete'
+  | 'model_unknown'
   | 'disabled';
 
 export interface ProviderPricePublishInput {
@@ -330,12 +344,20 @@ export interface AdminModel {
   capabilities_raw?: unknown;
   context_window?: number | null;
   max_output_tokens?: number | null;
-  /** 向量维度有效值：运营覆盖优先、否则上游同步快照；仅向量模型有值，null＝未补齐。 */
+  /** 规范化模型描述字段（服务端权威）：用途/计价形态/维度规格/来源。 */
+  model_purpose?: ModelPurpose;
+  billing_profile?: BillingProfile;
+  dimension_options?: number[];
+  dimension_default?: number | null;
+  effective_dimension?: number | null;
+  descriptor_source?: 'registry' | 'operator' | 'unknown';
+  price_type_bindings?: Record<string, PriceTypeBinding>;
+  /** 向量维度有效值：运营覆盖优先、否则登记默认值；仅向量模型有效维度有值，null＝未补齐。 */
   embedding_dimensions?: number | null;
   thinking_levels?: string[] | null;
   thinking_levels_hint?: string | null;
   synced_at?: string | null;
-  field_sources?: Record<string, 'upstream' | 'preset' | 'operator' | 'unknown'>;
+  field_sources?: Record<string, 'upstream' | 'preset' | 'operator' | 'registry' | 'unknown'>;
   model_id: string;
   label: string;
   provider: string;
@@ -447,17 +469,19 @@ export const updateModelDefaults = (modelId: string, body: ModelDefaultsRequest)
     body,
   });
 
-/** 平台级默认模型配置（system_model_defaults，ADR-034）：记忆模型与向量模型，缺省 null 表示未配置。 */
+/** 平台级默认模型配置（system_model_defaults，ADR-034）：记忆模型/向量模型/默认重排模型，缺省 null 表示未配置。 */
 export interface PlatformModelDefaults {
   version: number;
   memory_model_id: string | null;
   embedding_model_id: string | null;
+  rerank_model_id: string | null;
   updated_at: string | null;
 }
 
 export interface PlatformModelDefaultsUpdate {
   memory_model_id: string | null;
   embedding_model_id: string | null;
+  rerank_model_id: string | null;
 }
 
 export const getPlatformModelDefaults = () =>

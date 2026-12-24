@@ -3,8 +3,13 @@ package com.uwork.server.modelgateway.channel.service;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.AuditPort;
+import com.uwork.server.common.BillingProfile;
 import com.uwork.server.modelgateway.adapter.model.CatalogEntry;
+import com.uwork.server.modelgateway.adapter.model.ModelDescriptor;
+import com.uwork.server.modelgateway.adapter.model.ModelMetadataRegistry;
+import com.uwork.server.common.ModelPurpose;
 import com.uwork.server.modelgateway.adapter.service.ChannelJson;
+import com.uwork.server.modelgateway.adapter.service.ModelDescriptorResolver;
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
 import com.uwork.server.modelgateway.channel.dao.ModelSyncRepository;
 import com.uwork.server.modelgateway.channel.model.ChannelDO;
@@ -34,16 +39,29 @@ public class ModelSyncSnapshotService {
     private final ObjectMapper mapper;
     private final AuditPort audit;
     private final UpstreamPriceSyncService priceSync;
+    private final ModelMetadataRegistry registry;
+    private final ModelDescriptorResolver descriptors;
 
     public ModelSyncSnapshotService(ModelSyncRepository repository, ChannelRepository channels,
             ChannelAdminService admin, ObjectMapper mapper, AuditPort audit,
             UpstreamPriceSyncService priceSync) {
+        this(repository, channels, admin, mapper, audit, priceSync, new ModelMetadataRegistry(mapper),
+                new ModelDescriptorResolver(channels, repository, new ModelMetadataRegistry(mapper), mapper));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ModelSyncSnapshotService(ModelSyncRepository repository, ChannelRepository channels,
+            ChannelAdminService admin, ObjectMapper mapper, AuditPort audit,
+            UpstreamPriceSyncService priceSync, ModelMetadataRegistry registry,
+            ModelDescriptorResolver descriptors) {
         this.repository = repository;
         this.channels = channels;
         this.admin = admin;
         this.mapper = mapper;
         this.audit = audit;
         this.priceSync = priceSync;
+        this.registry = registry;
+        this.descriptors = descriptors;
     }
 
     public ObjectNode upstream(String modelId) {
@@ -71,7 +89,7 @@ public class ModelSyncSnapshotService {
         return (modelId, view) -> {
             ObjectNode result = mapper.valueToTree(view);
             JsonNode overlayDefault = result.path("default_level");
-            result.setAll(display(entries.get(modelId),
+            result.setAll(display(modelId, entries.get(modelId),
                     sources.containsKey(modelId) ? sources.get(modelId) : missing(modelId), management,
                     modelProviders.get(modelId), overlayDefault));
             return result;
@@ -85,13 +103,19 @@ public class ModelSyncSnapshotService {
         return result;
     }
 
-    private ObjectNode display(CatalogEntry entry, ObjectNode source, boolean management, String provider,
+    private ObjectNode display(String modelId, CatalogEntry entry, ObjectNode source, boolean management, String provider,
             JsonNode overlayDefault) {
         ObjectNode result = mapper.createObjectNode();
         ObjectNode origins = mapper.createObjectNode();
+        String resolvedProvider = provider == null ? ModelDescriptorResolver.providerOf(modelId) : provider;
+        ModelDescriptor descriptor = entry != null
+                ? descriptors.resolve(resolvedProvider, entry, source)
+                : descriptors.resolve(resolvedProvider, modelId, ModelDescriptorResolver.upstreamOf(modelId),
+                        null, source);
         boolean capabilitiesOverridden = entry != null && !entry.capabilities().isEmpty();
-        result.set("capabilities", capabilitiesOverridden ? mapper.valueToTree(entry.capabilities())
-                : source.path("capabilities_norm"));
+        result.set("capabilities", descriptor.capabilities().isEmpty()
+                ? (capabilitiesOverridden ? mapper.valueToTree(entry.capabilities()) : source.path("capabilities_norm"))
+                : mapper.valueToTree(descriptor.capabilities()));
         origins.put("capabilities", capabilitiesOverridden ? "operator"
                 : source.path("capabilities_norm").isNull() ? "unknown" : "upstream");
         for (String field : List.of("context_window", "max_output_tokens")) {
@@ -100,17 +124,18 @@ public class ModelSyncSnapshotService {
             result.set(field, maintained ? override : source.path(field));
             origins.put(field, maintained ? "operator" : source.path(field).isNull() ? "unknown" : "upstream");
         }
-        JsonNode dimensionOverride = source.path("operator_overrides").path("embedding_dimensions");
-        boolean dimensionMaintained = !dimensionOverride.isMissingNode() && !dimensionOverride.isNull();
-        JsonNode dimension = dimensionMaintained ? dimensionOverride : source.path("embedding_dimensions");
-        boolean validDimension = dimension.isIntegralNumber() && dimension.canConvertToInt()
-                && dimension.asInt() > 0;
-        if (isEmbeddingModel(entry, source)) {
-            result.set("embedding_dimensions", validDimension ? dimension : mapper.nullNode());
-            origins.put("embedding_dimensions", validDimension
-                    ? (dimensionMaintained ? "operator" : "upstream") : "unknown");
+        JsonNode overridesNode = source.path("operator_overrides");
+        boolean dimensionOperator = overridesNode.has("embedding_dimensions")
+                || overridesNode.has("embedding_dimension_default")
+                || overridesNode.has("embedding_dimension_options");
+        Integer effectiveDimension = descriptor.effectiveDimension();
+        if (descriptor.purpose() == ModelPurpose.EMBEDDING && effectiveDimension != null) {
+            result.put("embedding_dimensions", effectiveDimension);
+            origins.put("embedding_dimensions", dimensionOperator ? "operator"
+                    : descriptor.source() == com.uwork.server.modelgateway.adapter.model.DescriptorSource.REGISTRY
+                            ? "registry" : "unknown");
         } else {
-            // 向量维度仅向量模型有值：非向量模型恒 null，不外显快照残留值
+            // 向量维度仅向量模型有效维度有值：非向量模型或未补齐恒 null，不外显未登记上游值
             result.putNull("embedding_dimensions");
             origins.put("embedding_dimensions", "unknown");
         }
@@ -172,7 +197,7 @@ public class ModelSyncSnapshotService {
         }
         ObjectNode result = mapper.valueToTree(view);
         JsonNode overlayDefault = result.path("default_level");
-        result.setAll(display(entry, upstream(modelId), true, owner == null ? null : owner.provider(), overlayDefault));
+        result.setAll(display(modelId, entry, upstream(modelId), true, owner == null ? null : owner.provider(), overlayDefault));
         return result;
     }
 
@@ -185,14 +210,98 @@ public class ModelSyncSnapshotService {
 
     /** 调用方已持有渠道行锁；快照以当前读取得，避免覆盖同一渠道锁下先提交的确认结果。 */
     public void patchWindows(String modelId, String upstreamId, JsonNode patch) {
+        patchWindows(modelId, ModelDescriptorResolver.providerOf(modelId), upstreamId, patch);
+    }
+
+    /**
+     * 运营覆盖写入快照 operator_overrides（重新同步不冲掉）：
+     * 窗口、向量维度与规格、模型用途、计价形态、思考档位；默认档只在覆盖层设置（读时清理残留键）。
+     * 覆盖值必须通过枚举、非空正整数数组、正整数与维度允许值校验。
+     */
+    public void patchWindows(String modelId, String provider, String upstreamId, JsonNode patch) {
         ObjectNode value = repository.findForUpdate(modelId).orElseGet(() -> missing(modelId));
         value.put("upstream_model_id", upstreamId);
         if (value.path("synced_at").isNull()) value.put("synced_at", Instant.now().toString());
-        ObjectNode overrides = (ObjectNode) value.path("operator_overrides");
-        for (String field : List.of("context_window", "max_output_tokens", "embedding_dimensions")) {
+        ObjectNode overrides = value.path("operator_overrides").isObject()
+                ? (ObjectNode) value.path("operator_overrides").deepCopy()
+                : mapper.createObjectNode();
+        for (String field : List.of("context_window", "max_output_tokens")) {
             if (!patch.has(field)) continue;
-            if (patch.get(field).isNull()) overrides.remove(field);
-            else overrides.set(field, patch.get(field));
+            JsonNode item = patch.get(field);
+            if (item.isNull()) {
+                overrides.remove(field);
+            } else {
+                if (!item.isIntegralNumber() || !item.canConvertToLong() || item.asLong() <= 0) {
+                    throw new IllegalArgumentException(field + " 必须为正整数或 null");
+                }
+                overrides.set(field, item);
+            }
+        }
+        if (patch.has("embedding_dimensions")) {
+            JsonNode item = patch.get("embedding_dimensions");
+            if (item.isNull()) {
+                overrides.remove("embedding_dimensions");
+            } else {
+                if (!item.isIntegralNumber() || !item.canConvertToInt() || item.asInt() <= 0) {
+                    throw new IllegalArgumentException("embedding_dimensions 必须为正整数或 null");
+                }
+                overrides.set("embedding_dimensions", item.deepCopy());
+            }
+        }
+        if (patch.has("model_purpose")) {
+            JsonNode item = patch.get("model_purpose");
+            if (item.isNull()) {
+                overrides.remove("model_purpose");
+            } else {
+                ModelPurpose purpose = item.isTextual() ? ModelPurpose.ofCode(item.asText()) : null;
+                if (purpose == null || purpose == ModelPurpose.UNKNOWN) {
+                    throw new IllegalArgumentException("model_purpose 必须是 chat/embedding/rerank");
+                }
+                overrides.put("model_purpose", purpose.code());
+            }
+        }
+        if (patch.has("billing_profile")) {
+            JsonNode item = patch.get("billing_profile");
+            if (item.isNull()) {
+                overrides.remove("billing_profile");
+            } else {
+                BillingProfile profile = item.isTextual() ? BillingProfile.ofCode(item.asText()) : null;
+                if (profile == null || profile == BillingProfile.UNKNOWN) {
+                    throw new IllegalArgumentException("billing_profile 必须是已登记 profile");
+                }
+                overrides.put("billing_profile", profile.code());
+            }
+        }
+        if (patch.has("embedding_dimension_options")) {
+            JsonNode item = patch.get("embedding_dimension_options");
+            if (item.isNull()) {
+                overrides.remove("embedding_dimension_options");
+            } else {
+                if (!item.isArray() || item.isEmpty()) {
+                    throw new IllegalArgumentException("embedding_dimension_options 不能为空");
+                }
+                java.util.TreeSet<Integer> unique = new java.util.TreeSet<>();
+                for (JsonNode element : item) {
+                    if (!element.isIntegralNumber() || !element.canConvertToInt() || element.asInt() <= 0) {
+                        throw new IllegalArgumentException("embedding_dimension_options 元素必须为正整数");
+                    }
+                    if (!unique.add(element.asInt())) {
+                        throw new IllegalArgumentException("embedding_dimension_options 不得重复");
+                    }
+                }
+                overrides.set("embedding_dimension_options", mapper.valueToTree(java.util.List.copyOf(unique)));
+            }
+        }
+        if (patch.has("embedding_dimension_default")) {
+            JsonNode item = patch.get("embedding_dimension_default");
+            if (item.isNull()) {
+                overrides.remove("embedding_dimension_default");
+            } else {
+                if (!item.isIntegralNumber() || !item.canConvertToInt() || item.asInt() <= 0) {
+                    throw new IllegalArgumentException("embedding_dimension_default 必须为正整数或 null");
+                }
+                overrides.set("embedding_dimension_default", item.deepCopy());
+            }
         }
         if (patch.has("thinking_levels")) {
             JsonNode levels = patch.get("thinking_levels");
@@ -213,7 +322,64 @@ public class ModelSyncSnapshotService {
         }
         // 默认档只由模型配置（覆盖层 default_level）设置：快照不存运营默认档覆盖，清理历史残留键
         overrides.remove("default_level");
+        if (patch.has("model_purpose") || patch.has("billing_profile")
+                || patch.has("embedding_dimension_options") || patch.has("embedding_dimension_default")
+                || patch.has("embedding_dimensions")) {
+            validateDescriptorOverrides(modelId, provider, upstreamId, overrides);
+        }
+        value.set("operator_overrides", overrides);
         repository.save(value);
+    }
+
+    /** 覆盖值的一致性校验：用途/形态匹配、默认维度属于允许值、有效维度属于允许值。 */
+    private void validateDescriptorOverrides(
+            String modelId, String provider, String upstreamId, ObjectNode overrides) {
+        ModelPurpose purpose = overrides.has("model_purpose") && overrides.get("model_purpose").isTextual()
+                ? ModelPurpose.ofCode(overrides.get("model_purpose").asText()) : null;
+        BillingProfile profile = overrides.has("billing_profile") && overrides.get("billing_profile").isTextual()
+                ? BillingProfile.ofCode(overrides.get("billing_profile").asText()) : null;
+        if (purpose != null && profile != null
+                && ModelMetadataRegistry.profileFor(purpose) != profile) {
+            throw new IllegalArgumentException("model_purpose 与 billing_profile 不匹配");
+        }
+        var registered = registry.find(provider, upstreamId);
+        java.util.List<Integer> options = readPositiveIntList(overrides.get("embedding_dimension_options"));
+        if (options == null) {
+            options = registered
+                    .filter(entry -> entry.purpose() == ModelPurpose.EMBEDDING)
+                    .map(ModelMetadataRegistry.Entry::dimensionOptions)
+                    .orElse(java.util.List.of());
+        }
+        JsonNode defaultNode = overrides.get("embedding_dimension_default");
+        Integer dimensionDefault = defaultNode != null && defaultNode.isIntegralNumber()
+                && defaultNode.canConvertToInt() && defaultNode.asInt() > 0 ? defaultNode.asInt() : null;
+        if (dimensionDefault == null && registered.isPresent()
+                && registered.get().purpose() == ModelPurpose.EMBEDDING) {
+            dimensionDefault = registered.get().dimensionDefault();
+        }
+        if (dimensionDefault != null && !options.contains(dimensionDefault)) {
+            throw new IllegalArgumentException("embedding_dimension_default 必须属于 embedding_dimension_options");
+        }
+        JsonNode effectiveNode = overrides.get("embedding_dimensions");
+        if (effectiveNode != null && effectiveNode.isIntegralNumber()) {
+            int effective = effectiveNode.asInt();
+            if (options.isEmpty()) {
+                throw new IllegalArgumentException("embedding_dimensions 缺少维度允许值（请先补齐 embedding_dimension_options）");
+            }
+            if (!options.contains(effective)) {
+                throw new IllegalArgumentException("embedding_dimensions 必须属于 embedding_dimension_options");
+            }
+        }
+    }
+
+    private static java.util.List<Integer> readPositiveIntList(JsonNode node) {
+        if (node == null || !node.isArray()) return null;
+        java.util.List<Integer> values = new java.util.ArrayList<>();
+        for (JsonNode item : node) {
+            if (!item.isIntegralNumber() || !item.canConvertToInt() || item.asInt() <= 0) return null;
+            values.add(item.asInt());
+        }
+        return values;
     }
 
     /** 有效能力标签：目录运营覆盖（非空）优先，否则上游快照映射；两者皆无返回 null。 */

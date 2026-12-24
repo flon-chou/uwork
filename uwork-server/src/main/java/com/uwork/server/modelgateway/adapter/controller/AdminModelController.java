@@ -99,6 +99,7 @@ public class AdminModelController {
         String label = displayNameOverride != null
                 ? displayNameOverride
                 : ModelDisplayName.of(snapshot.modelId());
+        var descriptor = snapshot.descriptor();
         return new AdminModelView(
                 snapshot.modelId(),
                 label,
@@ -109,6 +110,13 @@ public class AdminModelController {
                 snapshot.defaultState(),
                 overlay != null && overlay.isAvailable(),
                 defaultLevel,
+                descriptor.purpose().code(),
+                descriptor.billingProfile().code(),
+                descriptor.dimensionOptions(),
+                descriptor.dimensionDefault(),
+                descriptor.effectiveDimension(),
+                descriptor.source().name().toLowerCase(),
+                descriptor.priceTypeBindings(),
                 price == null ? null : price.rateVersion(),
                 price == null ? null : price.effectiveFrom(),
                 price == null ? null : price.effectiveTo(),
@@ -138,6 +146,7 @@ public class AdminModelController {
                 provider.rateVersion(),
                 provider.currency(),
                 provider.priceUnit(),
+                provider.billingProfile().code(),
                 provider.inputUncachedState().code(),
                 provider.inputUncachedPrice(),
                 provider.cacheReadState().code(),

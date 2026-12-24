@@ -124,6 +124,16 @@ class UpstreamPriceMapperTest {
     }
 
     @Test
+    void embeddingTokenIsNotSilentlyMappedAsChatInput() throws Exception {
+        assertThat(UpstreamPriceMapper.map(json.readTree("""
+                [{"range_name":"Default","prices":[
+                  {"type":"embedding_token","price":"0.5","price_unit":"每百万tokens","time_band":"standard"},
+                  {"type":"embedding_token_batch","price":"0.25","price_unit":"每百万tokens","time_band":"standard"}
+                ]}]
+                """))).isEmpty();
+    }
+
+    @Test
     void unsupportedShapesReturnEmpty() throws Exception {
         // 非 tokens 计价
         assertThat(UpstreamPriceMapper.map(json.readTree("""

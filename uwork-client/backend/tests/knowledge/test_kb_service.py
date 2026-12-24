@@ -361,7 +361,11 @@ async def test_create_kb_dimension_comes_from_catalog_without_guessing(
         {
             "model_id": DEFAULT_EMBEDDING_MODEL,
             "is_available": True,
+            "model_purpose": "embedding",
+            "billing_profile": "embedding_input",
             "embedding_dimensions": 1024,
+            "embedding_dimension_options": [1024],
+            "embedding_dimension_default": 1024,
         }
     ]
     async with official_kb_stack(tmp_path, cloud) as stack:
@@ -374,8 +378,12 @@ async def test_create_kb_dimension_comes_from_catalog_without_guessing(
     cloud.catalog = [
         {
             "model_id": DEFAULT_EMBEDDING_MODEL,
-            "is_available": False,
+            "is_available": True,
+            "model_purpose": "embedding",
+            "billing_profile": "embedding_input",
             "embedding_dimensions": None,
+            "embedding_dimension_options": [1024],
+            "embedding_dimension_default": 1024,
         }
     ]
     async with official_kb_stack(tmp_path / "missing", cloud) as stack:

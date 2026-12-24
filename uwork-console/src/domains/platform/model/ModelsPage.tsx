@@ -18,6 +18,7 @@ const STATE_VIEW: Record<AdminModelState, {label: string; status: string}> = {
   price_incomplete: {label: '价格维度未补齐', status: 'pending'},
   missing_coefficient: {label: '系数未填', status: 'pending'},
   embedding_dimension_incomplete: {label: '向量维度未补齐', status: 'pending'},
+  model_unknown: {label: '模型用途未确定', status: 'pending'},
   ready: {label: '可用', status: 'published'},
 };
 
@@ -114,7 +115,7 @@ export default function ModelsPage() {
             key: 'availability',
             width: 88,
             render: (_, model) => (
-              model.capabilities?.includes('embedding') ? (
+              model.model_purpose !== 'chat' || model.model_purpose === undefined ? (
                 <Typography.Text type="secondary" aria-label={`上架不适用 ${model.label}`}>—</Typography.Text>
               ) : (
                 <Switch
@@ -189,11 +190,14 @@ function PriceSummary({model}: {model: AdminModel}) {
   const {token} = theme.useToken();
   const detailsId = useId();
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const hasPlatformPrice =
-    model.input_uncached_credits_per_mtok != null
-    && model.output_credits_per_mtok != null
-    && model.cache_read_credits_per_mtok != null
-    && model.cache_write_credits_per_mtok != null;
+  const profile = model.billing_profile ?? model.provider_price?.billing_profile ?? 'unknown';
+  const inputOnly = profile === 'embedding_input' || profile === 'rerank_input';
+  const hasPlatformPrice = inputOnly
+    ? model.input_uncached_credits_per_mtok != null
+    : model.input_uncached_credits_per_mtok != null
+      && model.output_credits_per_mtok != null
+      && model.cache_read_credits_per_mtok != null
+      && model.cache_write_credits_per_mtok != null;
   if (!hasPlatformPrice) {
     return (
       <Space size={token.marginXXS}>
@@ -205,8 +209,15 @@ function PriceSummary({model}: {model: AdminModel}) {
   return (
     <Flex vertical gap={token.marginXXS}>
       <Typography.Text>
-        {`输入 ${formatPrice(model.input_uncached_credits_per_mtok)} / 输出 ${formatPrice(model.output_credits_per_mtok)} 积分/百万 token`}
+        {inputOnly
+          ? `输入 ${formatPrice(model.input_uncached_credits_per_mtok)} 积分/百万 token`
+          : `输入 ${formatPrice(model.input_uncached_credits_per_mtok)} / 输出 ${formatPrice(model.output_credits_per_mtok)} 积分/百万 token`}
       </Typography.Text>
+      {inputOnly && (
+        <Typography.Text type="secondary">
+          缓存读/缓存写/输出不适用 · Batch 未接入
+        </Typography.Text>
+      )}
       <Space size={token.marginXXS}>
         <Popover
           id={detailsId}
@@ -219,7 +230,15 @@ function PriceSummary({model}: {model: AdminModel}) {
             <Descriptions
               size="small"
               column={1}
-              items={[
+              items={inputOnly ? [
+                {key: 'input', label: '输入（实时）/百万 token', children: formatPrice(model.input_uncached_credits_per_mtok)},
+                {key: 'cache_read', label: '缓存命中/百万 token', children: '不适用'},
+                {key: 'cache_write', label: '缓存写入/百万 token', children: '不适用'},
+                {key: 'output', label: '输出/百万 token', children: '不适用'},
+                {key: 'thinking', label: '思考模式输出/百万 token', children: '不适用'},
+                {key: 'batch', label: 'Batch', children: 'Batch 未接入'},
+                {key: 'minimum', label: '最低计费', children: formatPrice(model.min_charge_credits)},
+              ] : [
                 {key: 'input', label: '输入（缓存未命中）/百万 token', children: formatPrice(model.input_uncached_credits_per_mtok)},
                 {key: 'output', label: '输出/百万 token', children: formatPrice(model.output_credits_per_mtok)},
                 {key: 'cache_read', label: '缓存命中/百万 token', children: formatPrice(model.cache_read_credits_per_mtok)},

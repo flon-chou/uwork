@@ -3,6 +3,7 @@ package com.uwork.server.modelgateway.adapter.service;
 import com.uwork.server.modelgateway.relay.model.AnthropicMessagesRequest;
 import com.uwork.server.modelgateway.relay.model.GatewayChatRequest;
 import com.uwork.server.modelgateway.relay.model.GatewayEmbeddingsRequest;
+import com.uwork.server.modelgateway.relay.model.GatewayRerankRequest;
 import cn.hutool.crypto.digest.DigestUtil;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -172,6 +173,82 @@ public class GatewayCodec {
             out.put("dimensions", request.dimensions());
         }
         out.put("model", upstreamModelId);
+        return lenient.writeValueAsBytes(out);
+    }
+
+    private static final Set<String> RERANK_FIELDS =
+            Set.of("model", "query", "documents", "top_n");
+
+    /** 统一重排出口严格解码（§6.5.7）：白名单 model/query/documents/top_n，形状非法显式拒绝。 */
+    public GatewayRerankRequest decodeRerank(byte[] rawBody) {
+        tools.jackson.databind.JsonNode root;
+        try {
+            root = lenient.readTree(rawBody);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("请求体不是合法 JSON：" + e.getMessage());
+        }
+        if (root == null || !root.isObject()) {
+            throw new IllegalArgumentException("请求体必须是 JSON 对象");
+        }
+        for (String field : root.propertyNames()) {
+            if (!RERANK_FIELDS.contains(field)) {
+                throw new IllegalArgumentException("请求含未登记顶层字段：" + field);
+            }
+        }
+        tools.jackson.databind.JsonNode model = root.get("model");
+        if (model == null || !model.isTextual() || model.asText().isBlank()) {
+            throw new IllegalArgumentException("model 必须是非空字符串");
+        }
+        tools.jackson.databind.JsonNode query = root.get("query");
+        if (query == null || !query.isTextual() || query.asText().isBlank()) {
+            throw new IllegalArgumentException("query 必须是非空字符串");
+        }
+        tools.jackson.databind.JsonNode documents = root.get("documents");
+        if (documents == null || !documents.isArray() || documents.isEmpty()) {
+            throw new IllegalArgumentException("documents 必须是非空字符串数组");
+        }
+        List<String> texts = new ArrayList<>();
+        for (tools.jackson.databind.JsonNode item : documents) {
+            if (!item.isTextual() || item.asText().isBlank()) {
+                throw new IllegalArgumentException("documents 必须是非空字符串数组");
+            }
+            texts.add(item.asText());
+        }
+        Integer topN = null;
+        tools.jackson.databind.JsonNode topNode = root.get("top_n");
+        if (topNode != null && !topNode.isNull()) {
+            if (!topNode.isIntegralNumber() || !topNode.canConvertToInt() || topNode.asInt() <= 0
+                    || topNode.asInt() > texts.size()) {
+                throw new IllegalArgumentException("top_n 必须为正整数且不大于 documents 数量");
+            }
+            topN = topNode.asInt();
+        }
+        return new GatewayRerankRequest(model.asText(), query.asText(), List.copyOf(texts), topN);
+    }
+
+    /**
+     * 重排上游请求体（§6.5.7）：DashScope 预设走原生 text-rerank 形态（input.query/documents 与 parameters.top_n）；
+     * 自定义渠道走统一 {query,documents,top_n} 形态；均替换为上游模型 ID。
+     */
+    public byte[] encodeRerankUpstream(GatewayRerankRequest request, String upstreamModelId, boolean dashscopeNative) {
+        tools.jackson.databind.node.ObjectNode out = lenient.createObjectNode();
+        out.put("model", upstreamModelId);
+        if (dashscopeNative) {
+            tools.jackson.databind.node.ObjectNode input = out.putObject("input");
+            input.put("query", request.query());
+            tools.jackson.databind.node.ArrayNode documents = input.putArray("documents");
+            for (String document : request.documents()) documents.add(document);
+            if (request.top_n() != null) {
+                out.putObject("parameters").put("top_n", request.top_n());
+            }
+        } else {
+            out.put("query", request.query());
+            tools.jackson.databind.node.ArrayNode documents = out.putArray("documents");
+            for (String document : request.documents()) documents.add(document);
+            if (request.top_n() != null) {
+                out.put("top_n", request.top_n());
+            }
+        }
         return lenient.writeValueAsBytes(out);
     }
 

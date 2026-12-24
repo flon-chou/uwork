@@ -287,7 +287,7 @@ public class AdmissionService {
     private String subsetWithProviderCost(
             PricingSnapshot snapshot, String modelId, ChannelDO channel) {
         PricingSnapshot.ModelPriceSet set = snapshot.model(modelId);
-        if (!PriceModelCalculator.isComplete(set.providerPrice())) {
+        if (!PriceModelCalculator.isComplete(set.providerPrice(), set.billingProfile())) {
             throw new ApiException(
                     ApiError.GATEWAY_MODEL_NOT_FOUND,
                     HttpStatus.NOT_FOUND,

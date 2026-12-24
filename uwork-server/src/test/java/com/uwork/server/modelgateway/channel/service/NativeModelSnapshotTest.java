@@ -53,20 +53,53 @@ class NativeModelSnapshotTest {
     }
 
     @Test
-    void dashscopeEmbeddingDimensionsParseWhileCompatibleAndNonPositiveStayUnknown() {
+    void dashscopeTrAndMeOnlyNormalizeToEmbeddingAndNeverReadUpstreamDimensions() throws Exception {
+        java.io.InputStream fixture = getClass().getResourceAsStream(
+                "/fixtures/model_metadata/dashscope-real-snapshot-2026-12.json");
+        assertThat(fixture).as("脱敏真实快照黄金夹具必须存在").isNotNull();
+        JsonNode root;
+        try (fixture) {
+            root = json.readTree(fixture);
+        }
+        for (JsonNode model : root.path("output").path("models")) {
+            var parsed = NativeModelCatalogService.parse(json, "dashscope", model);
+            assertThat(parsed.path("embedding_dimensions").isNull())
+                    .as(model.path("model").asText()).isTrue();
+            assertThat(parsed.path("capabilities_norm").toString())
+                    .as(model.path("model").asText()).doesNotContain("rerank");
+        }
         var parsed = NativeModelCatalogService.parse(json, "dashscope", json.readTree("""
-                {"model":"text-embedding-v4","capabilities":["ME"],"model_info":{"embedding_dimensions":1024}}
+                {"model":"text-embedding-v4","capabilities":["TR"],"model_info":{"embedding_dimensions":1024}}
                 """));
-        assertThat(parsed.path("embedding_dimensions").asInt()).isEqualTo(1024);
+        assertThat(parsed.path("embedding_dimensions").isNull()).isTrue();
+        assertThat(parsed.path("capabilities_raw").toString()).isEqualTo("[\"TR\"]");
         assertThat(parsed.path("capabilities_norm").toString()).isEqualTo("[\"embedding\"]");
-        var absent = NativeModelCatalogService.parse(json, "dashscope", json.readTree("{\"model\":\"x\"}"));
-        assertThat(absent.path("embedding_dimensions").isNull()).isTrue();
-        var zero = NativeModelCatalogService.parse(json, "dashscope", json.readTree(
-                "{\"model\":\"x\",\"model_info\":{\"embedding_dimensions\":0}}"));
-        assertThat(zero.path("embedding_dimensions").isNull()).isTrue();
+        var me = NativeModelCatalogService.parse(json, "dashscope", json.readTree(
+                "{\"model\":\"x\",\"capabilities\":[\"ME\"]}"));
+        assertThat(me.path("capabilities_norm").toString()).isEqualTo("[\"embedding\"]");
         var compatible = NativeModelCatalogService.compatible(json, json.readTree(
                 "{\"id\":\"x\",\"embedding_dimensions\":1024}"));
         assertThat(compatible.path("embedding_dimensions").isNull()).isTrue();
+    }
+
+    @Test
+    void patchAcceptsDescriptorOverrideFieldsAndRejectsInvalidValues() {
+        assertThatCode(() -> json.readValue("""
+                {"model_purpose":"embedding","billing_profile":"embedding_input",
+                 "embedding_dimension_options":[256,512,768,1024],
+                 "embedding_dimension_default":1024,"embedding_dimensions":768}
+                """, ChannelModelPatchRequest.class)).doesNotThrowAnyException();
+        for (String payload : List.of(
+                "{\"model_purpose\":\"unknown\"}",
+                "{\"model_purpose\":\"bogus\"}",
+                "{\"billing_profile\":\"unknown\"}",
+                "{\"embedding_dimension_options\":[]}",
+                "{\"embedding_dimension_options\":[0,512]}",
+                "{\"embedding_dimension_options\":[512,512]}",
+                "{\"embedding_dimension_default\":0}")) {
+            assertThatThrownBy(() -> json.readValue(payload, ChannelModelPatchRequest.class))
+                    .as(payload).isInstanceOf(RuntimeException.class);
+        }
     }
 
     @Test

@@ -256,7 +256,7 @@ describe('模型商业化域 API', () => {
     expect(requestBody(fetchMock)).toEqual({provider: 'deepseek', api_key: 'sk-preflight-only'});
   });
 
-  it('管理模型列表返回八态、供应商原价、模型系数与平台价及可路由渠道', async () => {
+  it('管理模型列表返回九态、供应商原价、模型系数与平台价及可路由渠道', async () => {
     stubLocation('/ops/models');
     const fetchMock = stubFetch(200, [adminModel]);
     vi.stubGlobal('fetch', fetchMock);
@@ -273,6 +273,7 @@ describe('模型商业化域 API', () => {
       | 'price_incomplete'
       | 'missing_coefficient'
       | 'embedding_dimension_incomplete'
+      | 'model_unknown'
       | 'disabled'
     >();
     expectTypeOf<AdminModel['provider_price']>().toEqualTypeOf<

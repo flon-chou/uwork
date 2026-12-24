@@ -11,14 +11,19 @@ import com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO;
 import com.uwork.server.commerce.pricing.service.ModelPriceAdminService;
 import com.uwork.server.commerce.pricing.service.PriceModelQueryService;
 import com.uwork.server.commerce.pricing.service.ProviderPriceAdminService;
+import com.uwork.server.common.BillingProfile;
+import com.uwork.server.modelgateway.adapter.service.ModelDescriptorResolver;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.ClockHolder;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
@@ -41,12 +46,17 @@ public class UpstreamPriceSyncService {
     private final ModelPriceAdminService modelPrices;
     private final ClockHolder clock;
     private final ObjectMapper mapper;
+    private final ProviderPriceAdapter priceAdapter;
+    private final ModelDescriptorResolver descriptors;
+    private final AuditPort audit;
 
+    @Autowired
     public UpstreamPriceSyncService(PriceModelRepository repository,
             ExchangeRatioRepository exchangeRatios,
             ProviderPriceAdminService providerPrices,
             PriceModelQueryService priceQuery, ModelPriceAdminService modelPrices, ClockHolder clock,
-            ObjectMapper mapper) {
+            ObjectMapper mapper, ProviderPriceAdapter priceAdapter,
+            ModelDescriptorResolver descriptors, AuditPort audit) {
         this.repository = repository;
         this.exchangeRatios = exchangeRatios;
         this.providerPrices = providerPrices;
@@ -54,43 +64,93 @@ public class UpstreamPriceSyncService {
         this.modelPrices = modelPrices;
         this.clock = clock;
         this.mapper = mapper;
+        this.priceAdapter = priceAdapter;
+        this.descriptors = descriptors;
+        this.audit = audit;
     }
 
-    /** 重新同步价格差异（before 为当前最新原价摘要或 null，after 为合并后的新原价摘要）。 */
-    public record PriceChange(boolean changed, boolean operatorMaintained, JsonNode before, JsonNode after) {}
+    /** 重新同步价格差异（before 为当前最新原价摘要或 null，after 为合并后的新原价摘要；含未接入/未知类型报告）。 */
+    public record PriceChange(boolean changed, boolean operatorMaintained, JsonNode before, JsonNode after,
+            List<String> unsupportedPriceTypes, List<String> batchUnsupportedTypes) {}
 
-    /** 添加模型时自动发布原价：已有原价版本（手工维护或历史残留）不覆盖；无法映射返回 false。 */
+    private BillingProfile profileOf(String modelId) {
+        return descriptors.resolve(modelId).billingProfile();
+    }
+
+    /** 未知价格 type 显式失败并列出未知项，不发布价格版本。 */
+    private void requireNoUnknownTypes(String modelId, JsonNode pricesRaw, BillingProfile profile) {
+        List<String> unknown = priceAdapter.unknownTypes(pricesRaw, profile);
+        if (!unknown.isEmpty()) {
+            throw new ApiException(ApiError.GATEWAY_PARAM_REJECTED, HttpStatus.BAD_REQUEST,
+                    "上游价目含未登记价格类型：" + String.join(",", unknown))
+                    .withProperty("unknown_price_types", unknown);
+        }
+    }
+
+    private Optional<ProviderPriceInput> mapPrices(JsonNode pricesRaw, BillingProfile profile) {
+        if (profile == BillingProfile.UNKNOWN) return Optional.empty();
+        return priceAdapter.map(pricesRaw, profile);
+    }
+
+    private void recordSyncReport(String modelId, String stage, JsonNode pricesRaw, BillingProfile profile) {
+        if (audit == null || profile == BillingProfile.UNKNOWN) return;
+        List<String> unsupported = priceAdapter.unsupportedTypes(pricesRaw, profile);
+        List<String> batch = priceAdapter.batchUnsupportedTypes(pricesRaw, profile);
+        if (unsupported.isEmpty() && batch.isEmpty()) return;
+        audit.write("admin.channel.models.price_sync", "model_channel", modelId, null,
+                Map.of("stage", stage,
+                        "unsupported_price_types", unsupported,
+                        "batch_unsupported", batch));
+    }
+
+    /** 添加模型时自动发布原价：已有原价版本（手工维护或历史残留）不覆盖；未知 type 显式失败；无法映射返回 false。 */
     public boolean publishFromSnapshot(String modelId, JsonNode pricesRaw) {
+        BillingProfile profile = profileOf(modelId);
+        if (profile == BillingProfile.UNKNOWN) {
+            return false; // 未知模型不得回退 chat 或猜测计价形态
+        }
+        requireNoUnknownTypes(modelId, pricesRaw, profile);
         if (repository.findLatestProviderPrice(modelId).isPresent()) {
             return false;
         }
-        Optional<ProviderPriceInput> mapped = UpstreamPriceMapper.map(pricesRaw);
+        Optional<ProviderPriceInput> mapped = mapPrices(pricesRaw, profile);
         if (mapped.isEmpty()) {
             return false;
         }
         ProviderPriceAdminService.validate(modelId, mapped.get());
         providerPrices.publish(modelId, mapped.get());
+        recordSyncReport(modelId, "add", pricesRaw, profile);
         return true;
     }
 
-    /** 计算重新同步的价格差异；候选人价目无法映射时 optional 为空（不生成价格差异）。 */
+    /** 计算重新同步的价格差异；未知 type 显式失败；候选人价目无法映射时不生成价格差异。 */
     public Optional<PriceChange> change(String modelId, JsonNode currentSnapshotPricesRaw,
             JsonNode candidatePricesRaw) {
-        Optional<ProviderPriceInput> next = UpstreamPriceMapper.map(candidatePricesRaw);
+        BillingProfile profile = profileOf(modelId);
+        if (profile == BillingProfile.UNKNOWN) {
+            return Optional.empty();
+        }
+        requireNoUnknownTypes(modelId, candidatePricesRaw, profile);
+        Optional<ProviderPriceInput> next = mapPrices(candidatePricesRaw, profile);
         if (next.isEmpty()) {
             return Optional.empty();
         }
-        ProviderPriceInput current = currentInput(modelId);
-        ProviderPriceInput lastMapped = UpstreamPriceMapper.map(currentSnapshotPricesRaw).orElse(null);
+        ProviderPriceInput current = currentInput(modelId, profile);
+        ProviderPriceInput lastMapped = mapPrices(currentSnapshotPricesRaw, profile).orElse(null);
         Merge merge = merge(next.get(), current, lastMapped);
         JsonNode before = current == null ? mapper.nullNode() : summary(current);
         JsonNode after = summary(merge.input());
-        return Optional.of(new PriceChange(!sameValue(before, after), merge.operatorMaintained(), before, after));
+        List<String> unsupported = priceAdapter.unsupportedTypes(candidatePricesRaw, profile);
+        List<String> batch = priceAdapter.batchUnsupportedTypes(candidatePricesRaw, profile);
+        recordSyncReport(modelId, "resync_diff", candidatePricesRaw, profile);
+        return Optional.of(new PriceChange(!sameValue(before, after), merge.operatorMaintained(),
+                before, after, unsupported, batch));
     }
 
     /** 当前最新原价摘要（无原价版本时为 null 节点）；确认前作差异过期校验。 */
     public JsonNode currentSummary(String modelId) {
-        ProviderPriceInput current = currentInput(modelId);
+        BillingProfile profile = profileOf(modelId);
+        ProviderPriceInput current = currentInput(modelId, profile);
         return current == null ? mapper.nullNode() : summary(current);
     }
 
@@ -100,12 +160,18 @@ public class UpstreamPriceSyncService {
      * 平台兑换比例未设置时整体拒绝且不写入（EXCHANGE_RATIO_UNSET）。
      */
     public void publishConfirmed(String modelId, JsonNode currentSnapshotPricesRaw, JsonNode candidatePricesRaw) {
-        Optional<ProviderPriceInput> next = UpstreamPriceMapper.map(candidatePricesRaw);
+        BillingProfile profile = profileOf(modelId);
+        if (profile == BillingProfile.UNKNOWN) {
+            throw new ApiException(ApiError.MODEL_NOT_READY, HttpStatus.CONFLICT,
+                    "模型计价形态未知（模型描述 purpose/billing_profile 未确定）：" + modelId);
+        }
+        requireNoUnknownTypes(modelId, candidatePricesRaw, profile);
+        Optional<ProviderPriceInput> next = mapPrices(candidatePricesRaw, profile);
         if (next.isEmpty()) {
             throw new IllegalArgumentException("上游原价无法映射：" + modelId);
         }
-        ProviderPriceInput current = currentInput(modelId);
-        ProviderPriceInput lastMapped = UpstreamPriceMapper.map(currentSnapshotPricesRaw).orElse(null);
+        ProviderPriceInput current = currentInput(modelId, profile);
+        ProviderPriceInput lastMapped = mapPrices(currentSnapshotPricesRaw, profile).orElse(null);
         Merge merge = merge(next.get(), current, lastMapped);
         ProviderPriceAdminService.validate(modelId, merge.input());
         Optional<ModelPriceVersionDO> platform = priceQuery.findLatestModelPrice(modelId);
@@ -119,6 +185,7 @@ public class UpstreamPriceSyncService {
                             "平台兑换比例未设置，请先在系统设置「计费设置」维护"));
         }
         providerPrices.publish(modelId, merge.input());
+        recordSyncReport(modelId, "confirm", candidatePricesRaw, profile);
         if (platform.isPresent()) {
             ModelPriceVersionDO existing = platform.get();
             Instant effectiveFrom = clock.now();
@@ -159,7 +226,8 @@ public class UpstreamPriceSyncService {
         ProviderPriceInput merged = new ProviderPriceInput(next.currency(), next.priceUnit(),
                 inputUncached, cacheRead, cacheWrite, output, thinking,
                 tiersMaintained ? current.tiers() : next.tiers(),
-                bandsMaintained ? current.timeBands() : next.timeBands());
+                bandsMaintained ? current.timeBands() : next.timeBands(),
+                next.billingProfile());
         return new Merge(merged, maintained[0]);
     }
 
@@ -227,7 +295,7 @@ public class UpstreamPriceSyncService {
         return true;
     }
 
-    private ProviderPriceInput currentInput(String modelId) {
+    private ProviderPriceInput currentInput(String modelId, BillingProfile profile) {
         Optional<ProviderPriceVersionDO> latest = repository.findLatestProviderPrice(modelId);
         if (latest.isEmpty()) {
             return null;
@@ -247,7 +315,8 @@ public class UpstreamPriceSyncService {
                 new DimensionInput(version.cacheReadState(), version.cacheReadPrice()),
                 new DimensionInput(version.cacheWriteState(), version.cacheWritePrice()),
                 new DimensionInput(version.outputState(), version.outputPrice()),
-                version.thinkingOutputPrice(), tiers, bands);
+                version.thinkingOutputPrice(), tiers, bands,
+                version.billingProfile() == BillingProfile.UNKNOWN ? profile : version.billingProfile());
     }
 
     /** 原价摘要（字符串化数值，避免 DECIMAL 标度差异导致相等性误判；供差异展示与过期校验）。 */
@@ -255,6 +324,7 @@ public class UpstreamPriceSyncService {
         ObjectNode node = mapper.createObjectNode();
         node.put("currency", input.currency());
         node.put("price_unit", input.priceUnit());
+        node.put("billing_profile", input.billingProfile().code());
         node.set("input_uncached", dimSummary(input.inputUncached()));
         node.set("cache_read", dimSummary(input.cacheRead()));
         node.set("cache_write", dimSummary(input.cacheWrite()));

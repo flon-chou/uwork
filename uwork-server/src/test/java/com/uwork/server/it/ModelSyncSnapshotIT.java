@@ -57,6 +57,7 @@ class ModelSyncSnapshotIT extends ItBase {
     @Autowired ChannelKeyCipher cipher;
     @Autowired ModelSyncRepository snapshots;
     @Autowired ObjectMapper json;
+    @Autowired com.uwork.server.modelgateway.adapter.service.ModelDescriptorResolver descriptors;
     @MockitoSpyBean ChannelAdapterService adapters;
     final AtomicReference<String> body = new AtomicReference<>();
     final AtomicReference<String> compatBody = new AtomicReference<>();
@@ -213,7 +214,8 @@ class ModelSyncSnapshotIT extends ItBase {
 
     @Test
     void embeddingDimensionsPatchClearAndResyncFollowOverrideRules() throws Exception {
-        body.set(nativePayload(embeddingModel("text-embedding-v4", "[\"ME\"]", 1024)));
+        // 真实 dev 快照形态：capabilities_raw=["TR"]、embedding_dimensions 为空、价目含 embedding_token/batch
+        body.set(nativePayload(goldenModel("text-embedding-v4")));
         mvc.perform(post("/api/v1/admin/channels/syncfixture/models")
                         .header("Authorization", token)
                         .contentType("application/json")
@@ -221,48 +223,83 @@ class ModelSyncSnapshotIT extends ItBase {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.added").value(1));
         String modelId = "dashscope/text-embedding-v4";
         var saved = snapshots.find(modelId).orElseThrow();
-        assertThat(saved.path("embedding_dimensions").asInt()).isEqualTo(1024);
+        assertThat(saved.path("capabilities_raw").toString()).isEqualTo("[\"TR\"]");
         assertThat(saved.path("capabilities_norm").toString()).isEqualTo("[\"embedding\"]");
-        mvc.perform(get("/api/v1/models").header("Authorization", token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].capabilities[0]").value("embedding"))
-                .andExpect(jsonPath("$[0].embedding_dimensions").value(1024));
-        mvc.perform(get("/api/v1/admin/models").header("Authorization", token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].embedding_dimensions").value(1024))
-                .andExpect(jsonPath("$[0].field_sources.embedding_dimensions").value("upstream"));
+        assertThat(saved.path("embedding_dimensions").isNull()).isTrue();
+        assertThat(saved.path("prices_raw").toString()).contains("embedding_token", "embedding_token_batch");
+        // 模型描述：登记带出默认维度和允许值；不读取上游 model_info.embedding_dimensions
+        var descriptor = descriptors.resolve(modelId);
+        assertThat(descriptor.effectiveDimension()).isEqualTo(1024);
+        assertThat(descriptor.dimensionOptions()).contains(512, 1024);
+        assertThat(descriptor.purpose().code()).isEqualTo("embedding");
 
         patchModel(modelId, "{\"embedding_dimensions\":512}");
-        mvc.perform(get("/api/v1/admin/models").header("Authorization", token))
-                .andExpect(jsonPath("$[0].embedding_dimensions").value(512))
-                .andExpect(jsonPath("$[0].field_sources.embedding_dimensions").value("operator"));
-        patchModel(modelId, "{\"embedding_dimensions\":null}");
-        mvc.perform(get("/api/v1/admin/models").header("Authorization", token))
-                .andExpect(jsonPath("$[0].embedding_dimensions").value(1024))
-                .andExpect(jsonPath("$[0].field_sources.embedding_dimensions").value("upstream"));
+        assertThat(descriptors.resolve(modelId).effectiveDimension()).isEqualTo(512);
+        assertThat(snapshots.find(modelId).orElseThrow().path("operator_overrides")
+                .path("embedding_dimensions").asInt()).isEqualTo(512);
+        mvc.perform(patch("/api/v1/admin/channels/syncfixture/models").param("model_id", modelId)
+                        .header("Authorization", token).contentType("application/json")
+                        .content("{\"embedding_dimensions\":999}"))
+                .andExpect(status().isBadRequest());
         mvc.perform(patch("/api/v1/admin/channels/syncfixture/models").param("model_id", modelId)
                         .header("Authorization", token).contentType("application/json")
                         .content("{\"embedding_dimensions\":0}"))
                 .andExpect(status().isBadRequest());
+        mvc.perform(patch("/api/v1/admin/channels/syncfixture/models").param("model_id", modelId)
+                        .header("Authorization", token).contentType("application/json")
+                        .content("{\"embedding_dimension_options\":[256,512],\"embedding_dimension_default\":1024}"))
+                .andExpect(status().isBadRequest());
+        patchModel(modelId, "{\"embedding_dimensions\":null}");
+        assertThat(descriptors.resolve(modelId).effectiveDimension()).isEqualTo(1024);
+        assertThat(snapshots.find(modelId).orElseThrow().path("operator_overrides")
+                .has("embedding_dimensions")).isFalse();
 
-        // 重新同步生成向量维度差异并可确认新上游值，运营覆盖保留
-        patchModel(modelId, "{\"embedding_dimensions\":512}");
-        body.set(nativePayload(embeddingModel("text-embedding-v4", "[\"ME\"]", 2048)));
+        // 运营覆盖用途/形态/维度规格，重新同步确认上游能力后覆盖仍保留、解析仍以覆盖为准
+        patchModel(modelId, """
+                {"model_purpose":"embedding","billing_profile":"embedding_input",
+                 "embedding_dimension_options":[256,512,768,1024],
+                 "embedding_dimension_default":768,"embedding_dimensions":512}
+                """);
+        body.set(nativePayload(goldenModelWithCapabilities("text-embedding-v4", "[\"TR\",\"TG\"]")));
         JsonNode diff = json.readTree(mvc.perform(post("/api/v1/admin/channels/syncfixture/models/resync")
                         .param("model_id", modelId).header("Authorization", token))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString())
                 .path("diffs").get(0);
-        assertThat(diff.path("items")).hasSize(1);
-        assertThat(diff.path("items").get(0).path("field").asText()).isEqualTo("embedding_dimensions");
-        assertThat(diff.path("items").get(0).path("operator_maintained").asBoolean()).isTrue();
-        assertThat(diff.path("items").get(0).path("after").asInt()).isEqualTo(2048);
-        confirm(diff.path("id").asText(), "[\"embedding_dimensions\"]");
+        assertThat(diff.path("items").toString()).contains("capabilities");
+        confirm(diff.path("id").asText(), "[\"capabilities\"]");
         var after = snapshots.find(modelId).orElseThrow();
-        assertThat(after.path("embedding_dimensions").asInt()).isEqualTo(2048);
+        assertThat(after.path("operator_overrides").path("model_purpose").asText()).isEqualTo("embedding");
+        assertThat(after.path("operator_overrides").path("billing_profile").asText()).isEqualTo("embedding_input");
+        assertThat(after.path("operator_overrides").path("embedding_dimension_default").asInt()).isEqualTo(768);
         assertThat(after.path("operator_overrides").path("embedding_dimensions").asInt()).isEqualTo(512);
-        mvc.perform(get("/api/v1/admin/models").header("Authorization", token))
-                .andExpect(jsonPath("$[0].embedding_dimensions").value(512))
-                .andExpect(jsonPath("$[0].field_sources.embedding_dimensions").value("operator"));
+        var resolvedAfter = descriptors.resolve(modelId);
+        assertThat(resolvedAfter.source().name()).isEqualTo("OPERATOR");
+        assertThat(resolvedAfter.dimensionDefault()).isEqualTo(768);
+        assertThat(resolvedAfter.effectiveDimension()).isEqualTo(512);
+    }
+
+    JsonNode goldenFixture() throws Exception {
+        try (java.io.InputStream input = getClass().getResourceAsStream(
+                "/fixtures/model_metadata/dashscope-real-snapshot-2026-12.json")) {
+            assertThat(input).as("脱敏真实快照黄金夹具必须存在").isNotNull();
+            return json.readTree(input);
+        }
+    }
+
+    String goldenModel(String upstreamId) throws Exception {
+        for (JsonNode model : goldenFixture().path("output").path("models")) {
+            if (upstreamId.equals(model.path("model").asText())) {
+                return json.writeValueAsString(model);
+            }
+        }
+        throw new IllegalStateException("黄金夹具缺少模型：" + upstreamId);
+    }
+
+    String goldenModelWithCapabilities(String upstreamId, String capabilitiesJson) throws Exception {
+        tools.jackson.databind.node.ObjectNode model =
+                (tools.jackson.databind.node.ObjectNode) json.readTree(goldenModel(upstreamId));
+        model.set("capabilities", json.readTree(capabilitiesJson));
+        return json.writeValueAsString(model);
     }
 
     @Test

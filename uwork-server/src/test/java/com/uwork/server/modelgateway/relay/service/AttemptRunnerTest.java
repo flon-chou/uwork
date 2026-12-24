@@ -5,6 +5,7 @@ import com.uwork.server.modelgateway.adapter.service.ChannelAdapterService;
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
 import com.uwork.server.modelgateway.channel.model.ChannelRuntimeConfig;
 import com.uwork.server.modelgateway.channel.service.ChannelHealth;
+import com.uwork.server.modelgateway.relay.model.GatewayCallKind;
 import com.uwork.server.modelgateway.relay.manager.Backoff;
 import com.uwork.server.modelgateway.relay.manager.UpstreamClient;
 import com.uwork.server.modelgateway.relay.service.AdmissionService;
@@ -74,7 +75,8 @@ class AttemptRunnerTest {
         when(upstream.sendEmbeddings(anyString(), anyString(), any(), any())).thenReturn(ok());
         AttemptRunner.SentAttempt sent = runner.run(adm,
                 List.of(new ChannelRouter.Candidate(channel, "up-m")),
-                c -> "{\"input\":\"hi\"}".getBytes(StandardCharsets.UTF_8), false, false, true);
+                c -> "{\"input\":\"hi\"}".getBytes(StandardCharsets.UTF_8), false, false,
+                GatewayCallKind.EMBEDDING);
         assertThat(sent.channel().id()).isEqualTo("a");
         verify(upstream).sendEmbeddings(eq("https://up.invalid/v1"), eq("sk-it"),
                 eq("{\"input\":\"hi\"}".getBytes(StandardCharsets.UTF_8)), any());
@@ -89,7 +91,7 @@ class AttemptRunnerTest {
         AttemptRunner.SentAttempt sent = runner.run(adm,
                 List.of(new ChannelRouter.Candidate(first, "up-m"), new ChannelRouter.Candidate(second, "up-m")),
                 c -> "first".equals(c.channel().id()) ? throwEncode() : "{}".getBytes(StandardCharsets.UTF_8),
-                true, false, false);
+                true, false, GatewayCallKind.CHAT);
         assertThat(sent.channel().id()).isEqualTo("second");
         verify(admission).markAttemptFailed(eq("req-1"), eq(0), eq("ENCODE"), eq(null));
         verify(metrics).attempt("failed", "first");
@@ -101,7 +103,7 @@ class AttemptRunnerTest {
     @Test
     void 全部候选编码失败按候选穷尽返回且带尝试元数据() throws Exception {
         assertThatThrownBy(() -> runner.run(adm, List.of(new ChannelRouter.Candidate(channel("a"), "up-m")),
-                c -> throwEncode(), false, false, false))
+                c -> throwEncode(), false, false, GatewayCallKind.CHAT))
                 .isInstanceOf(AttemptRunner.Failure.class)
                 .satisfies(e -> {
                     AttemptRunner.Failure failure = (AttemptRunner.Failure) e;
@@ -115,13 +117,41 @@ class AttemptRunnerTest {
     }
 
     @Test
+    void 重排目标地址不支持时显式失败且不按网络错误重试() throws Exception {
+        when(adapters.resolve(any()))
+                .thenReturn(new ChannelRuntimeConfig("https://up.invalid/v1", "openai", 1, 120_000, null));
+        assertThatThrownBy(() -> runner.run(adm, List.of(new ChannelRouter.Candidate(channel("a"), "up-m")),
+                c -> "{}".getBytes(StandardCharsets.UTF_8), false, false, GatewayCallKind.RERANK))
+                .isInstanceOf(AttemptRunner.Failure.class)
+                .satisfies(e -> assertThat(((AttemptRunner.Failure) e).code())
+                        .isEqualTo(ApiError.GATEWAY_CHANNEL_UNAVAILABLE));
+        verify(upstream, never()).sendRerank(anyString(), anyString(), any(), any());
+        verify(upstream, never()).send(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), any());
+        assertThat(slept).isEmpty();
+    }
+
+    @Test
+    void 重排调用走sendRerank目标地址() throws Exception {
+        when(adapters.resolve(any())).thenReturn(new ChannelRuntimeConfig(
+                "https://up.invalid/v1", "openai", 1, 120_000, "https://up.invalid/v1/reranks"));
+        when(upstream.sendRerank(anyString(), anyString(), any(), any())).thenReturn(ok());
+        AttemptRunner.SentAttempt sent = runner.run(adm,
+                List.of(new ChannelRouter.Candidate(channel("a"), "up-m")),
+                c -> "{}".getBytes(StandardCharsets.UTF_8), false, false, GatewayCallKind.RERANK);
+        assertThat(sent.channel().id()).isEqualTo("a");
+        verify(upstream).sendRerank(eq("https://up.invalid/v1/reranks"), eq("sk-it"),
+                eq("{}".getBytes(StandardCharsets.UTF_8)), any());
+        verify(upstream, never()).send(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), any());
+    }
+
+    @Test
     void 上游401冷却渠道写审计并切换() throws Exception {
         when(upstream.send(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), any()))
                 .thenReturn(fail(401, "{\"error\":{\"message\":\"bad key\"}}", Map.of()))
                 .thenReturn(ok());
         AttemptRunner.SentAttempt sent = runner.run(adm,
                 List.of(new ChannelRouter.Candidate(channel("a"), "up-m"), new ChannelRouter.Candidate(channel("b"), "up-m")),
-                c -> "{}".getBytes(StandardCharsets.UTF_8), false, false, false);
+                c -> "{}".getBytes(StandardCharsets.UTF_8), false, false, GatewayCallKind.CHAT);
         assertThat(sent.channel().id()).isEqualTo("b");
         assertThat(health.isCooling("a")).isTrue();
         verify(audit).appendSystem(eq("gateway"), eq("gateway.channel_fault"), eq("model_channel"), eq("a"), any(), any());
@@ -150,7 +180,7 @@ class AttemptRunnerTest {
                 .thenReturn(ok());
         AttemptRunner.SentAttempt sent = runner.run(adm,
                 List.of(new ChannelRouter.Candidate(channel("a"), "up-m"), new ChannelRouter.Candidate(channel("b"), "up-m")),
-                c -> "{}".getBytes(StandardCharsets.UTF_8), false, false, false);
+                c -> "{}".getBytes(StandardCharsets.UTF_8), false, false, GatewayCallKind.CHAT);
         // 非用户参数错误不读错误体：上游发了错误头后错误体停滞，也不被拖到空闲超时才切换
         assertThat(sent.channel().id()).isEqualTo("b");
         assertThat(reads[0]).isZero();
@@ -162,7 +192,7 @@ class AttemptRunnerTest {
         when(upstream.send(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), any()))
                 .thenReturn(fail(429, "{}", Map.of("retry-after", List.of("2"))))
                 .thenReturn(ok());
-        runner.run(adm, List.of(new ChannelRouter.Candidate(channel("a"), "up-m")), c -> "{}".getBytes(StandardCharsets.UTF_8), false, false, false);
+        runner.run(adm, List.of(new ChannelRouter.Candidate(channel("a"), "up-m")), c -> "{}".getBytes(StandardCharsets.UTF_8), false, false, GatewayCallKind.CHAT);
         assertThat(slept).containsExactly(Duration.ofSeconds(2));
         verify(metrics).retry();
     }
@@ -174,7 +204,7 @@ class AttemptRunnerTest {
         when(upstream.send(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), any()))
                 .thenReturn(fail(400, body, Map.of()));
         assertThatThrownBy(() -> runner.run(adm, List.of(new ChannelRouter.Candidate(channel("a"), "up-m")),
-                c -> "{}".getBytes(StandardCharsets.UTF_8), false, false, false))
+                c -> "{}".getBytes(StandardCharsets.UTF_8), false, false, GatewayCallKind.CHAT))
                 .isInstanceOf(AttemptRunner.Failure.class)
                 .satisfies(e -> {
                     AttemptRunner.Failure failure = (AttemptRunner.Failure) e;
@@ -196,7 +226,7 @@ class AttemptRunnerTest {
     void 全部候选404返回模型不存在() throws Exception {
         when(upstream.send(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), any()))
                 .thenReturn(fail(404, "{}", Map.of()));
-        assertThatThrownBy(() -> runner.run(adm, List.of(new ChannelRouter.Candidate(channel("a"), "up-m")), c -> "{}".getBytes(StandardCharsets.UTF_8), false, false, false))
+        assertThatThrownBy(() -> runner.run(adm, List.of(new ChannelRouter.Candidate(channel("a"), "up-m")), c -> "{}".getBytes(StandardCharsets.UTF_8), false, false, GatewayCallKind.CHAT))
                 .isInstanceOf(AttemptRunner.Failure.class)
                 .satisfies(e -> assertThat(((AttemptRunner.Failure) e).code()).isEqualTo(ApiError.GATEWAY_MODEL_NOT_FOUND));
         verify(metrics).channelFault("model");
@@ -208,7 +238,7 @@ class AttemptRunnerTest {
                 .thenThrow(new InterruptedException("shutdown"));
         try {
             assertThatThrownBy(() -> runner.run(adm, List.of(new ChannelRouter.Candidate(channel("a"), "up-m")),
-                    c -> "{}".getBytes(StandardCharsets.UTF_8), false, false, false))
+                    c -> "{}".getBytes(StandardCharsets.UTF_8), false, false, GatewayCallKind.CHAT))
                     .isInstanceOf(InterruptedException.class);
             assertThat(Thread.currentThread().isInterrupted()).isTrue();
         } finally {

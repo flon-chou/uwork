@@ -746,16 +746,28 @@ export interface SidebarSpaceView {
   session_count?: number;
 }
 
+export type KbState = "idle" | "processing" | "attention";
+export type KbDocState = "processing" | "ready" | "failed";
+export type KbDocErrorCode =
+  | "unreadable"
+  | "scanned"
+  | "timeout"
+  | "quota"
+  | "service"
+  | "unknown";
+
 export interface KbCard {
   kb_id: string;
   name: string;
-  embedding_model: string;
-  dimensions: number;
-  /** 建库锁定的嵌入模型来源（内核 list_kbs 透出）：platform＝平台模型、local＝本地档。 */
-  embedding_source?: "platform" | "local";
-  collection: string;
+  description: string;
   doc_count: number;
-  index_status: "ready" | "indexing" | "error";
+  created_at: string;
+  updated_at: string;
+  state: KbState;
+}
+
+export interface KbCreateReadiness {
+  ready: boolean;
 }
 
 export interface KbDocsResult {
@@ -765,9 +777,13 @@ export interface KbDocsResult {
 export interface KbDocRun {
   doc_id: string;
   filename: string;
-  status: "pending" | "parsing" | "chunking" | "indexing" | "ready" | "error";
-  error: string | null;
-  chunks: number;
+  size: number;
+  content_type: string | null;
+  state: KbDocState;
+  error_code: KbDocErrorCode | null;
+  error_detail: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 /** 云嵌入告知（US-CLI-75：外发片段/目标服务/费用分别明示）。 */

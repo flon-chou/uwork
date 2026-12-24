@@ -1,0 +1,178 @@
+/** 知识库用户可见文案单一来源（US-CLI-205；client-ui §5；计划 §2.7 文案表）。 */
+
+import { codeOf, type AuthCallResult } from "../api";
+
+export type KbState = "idle" | "processing" | "attention";
+export type KbDocState = "processing" | "ready" | "failed";
+export type KbDocErrorCode =
+  | "unreadable"
+  | "scanned"
+  | "timeout"
+  | "quota"
+  | "service"
+  | "unknown";
+
+export type DocErrorAction = "retry" | "download" | "delete" | "credits";
+
+export const DOC_ACTION_LABELS: Record<DocErrorAction, string> = {
+  retry: "重试",
+  download: "下载原件",
+  delete: "删除",
+  credits: "查看额度",
+};
+
+export const DOC_STATE_LABELS: Record<KbDocState, string> = {
+  processing: "处理中",
+  ready: "可用",
+  failed: "处理失败",
+};
+
+export function docStateLabel(state: string | null | undefined): string {
+  if (state === "ready" || state === "failed" || state === "processing") {
+    return DOC_STATE_LABELS[state];
+  }
+  return DOC_STATE_LABELS.processing;
+}
+
+export interface DocErrorPresentation {
+  reason: string;
+  actions: DocErrorAction[];
+}
+
+const DOC_ERRORS: Record<KbDocErrorCode, DocErrorPresentation> = {
+  unreadable: {
+    reason: "文件内容无法读取，可能已损坏或格式不受支持",
+    actions: ["download", "delete"],
+  },
+  scanned: {
+    reason: "这份文件是扫描件，暂时无法读取其中的文字",
+    actions: ["download", "delete"],
+  },
+  timeout: {
+    reason: "处理超时，请重试",
+    actions: ["retry"],
+  },
+  quota: {
+    reason: "积分不足，处理已停止",
+    actions: ["credits"],
+  },
+  service: {
+    reason: "平台服务暂时不可用，请稍后重试",
+    actions: ["retry"],
+  },
+  unknown: {
+    reason: "处理失败，可重试；下载原件可保留文件",
+    actions: ["retry", "download"],
+  },
+};
+
+export function docErrorPresentation(code: string | null | undefined): DocErrorPresentation {
+  if (code !== null && code !== undefined && code in DOC_ERRORS) {
+    return DOC_ERRORS[code as KbDocErrorCode];
+  }
+  return DOC_ERRORS.unknown;
+}
+
+export function kbStateHint(state: string, failedCount?: number): string | null {
+  if (state === "processing") return "有文档正在处理";
+  if (state === "attention") {
+    if (failedCount !== undefined && failedCount > 0) {
+      return `${failedCount} 份文档处理失败`;
+    }
+    return "有文档处理失败";
+  }
+  return null;
+}
+
+export const KB_COPY = {
+  title: "知识库",
+  subtitle: "整理你的资料，方便随时查阅",
+  newKb: "新建知识库",
+  searchKb: "搜索知识库",
+  searchDoc: "搜索文档",
+  emptyKb: "还没有知识库",
+  emptySearch: "没有找到匹配的知识库",
+  emptyDocs: "还没有文档",
+  emptySearchDocs: "没有找到匹配的文档",
+  noDescription: "暂无简介",
+  docCount: (count: number) => `${count} 份文档`,
+  addDoc: "添加文档",
+  chooseDoc: "选择一个文档查看内容",
+  processingDoc: "正在处理这份文档，完成后即可查看内容",
+  failedDocTitle: "这份文档没能处理成功",
+  technicalDetail: "技术详情",
+  nameLabel: "库名",
+  descriptionLabel: "简介",
+  namePlaceholder: "例如：政务档案库",
+  descriptionPlaceholder: "简单说明这个知识库的用途（可选）",
+  nameRequired: "请输入知识库名称",
+  createOk: "创建",
+  saveOk: "保存",
+  cancel: "取消",
+  confirmDelete: "确认删除",
+  rename: "重命名",
+  editDescription: "编辑简介",
+  delete: "删除",
+  createSuccess: "知识库已创建",
+  saveSuccess: "已保存",
+  deleteSuccess: "知识库已删除",
+  docDeleteSuccess: "文档已删除",
+  addSuccess: (count: number) => `已添加 ${count} 份文档，正在处理`,
+  copiedSuccess: "已复制",
+  copiedFail: "复制失败，请重试",
+  readFail: "读取失败，请稍后重试",
+  createUnavailable: "暂时无法创建知识库，请联系管理员完成平台配置后重试",
+  addUnavailable: "暂时无法添加文档，请稍后重试",
+  createDialogTitle: "新建知识库",
+  renameDialogTitle: "重命名知识库",
+  editDescriptionDialogTitle: "编辑简介",
+  deleteKbTitle: (name: string) => `删除知识库「${name}」？`,
+  deleteKbDescription: "删除后知识库和其中的文档一并删除，无法恢复",
+  deleteDocTitle: (filename: string) => `删除「${filename}」？`,
+  deleteDocDescription: "删除后文档和内容一并删除，无法恢复",
+  disclosureTitle: "添加前请确认",
+  disclosureOutbound: "文档中的文字片段，以及你在对话中提出的问题",
+  disclosureTarget: "平台的文档处理服务",
+  disclosureCost: "按用量计费，从积分中扣除",
+  disclosureFootnote: "文件本身保存在本机，只有文字片段会发送",
+  disclosureConfirm: "已知悉，添加文档",
+  officeHint: "仅显示文字内容，下载可查看完整排版",
+  unsupportedPreview: "此格式暂不支持在线查看",
+  processingDownload: "下载原件",
+  copy: "复制",
+  download: "下载",
+  retry: "重试",
+  preview: "预览",
+  rawView: "原文",
+  addedAt: (value: string) => `添加于 ${value}`,
+} as const;
+
+const KB_ERROR_MESSAGES: Record<string, string> = {
+  VECTOR_MODEL_REQUIRED: KB_COPY.createUnavailable,
+  KB_NOT_FOUND: "知识库不存在或已删除",
+  KB_DOC_NOT_FOUND: "文档不存在或已删除",
+  KB_DOC_TEXT_UNAVAILABLE: KB_COPY.unsupportedPreview,
+  KB_DOC_RETRY_UNSUPPORTED: "无法重试，请重新添加文档",
+  KB_DISCLOSURE_REQUIRED: "请先确认添加文档的告知内容",
+  KB_CONFIRM_REQUIRED: "请确认后再继续操作",
+  KB_EMBEDDING_LOCKED: "暂时无法继续操作，请稍后重试",
+  KB_EMBEDDING_UNAVAILABLE: "暂时无法继续操作，请稍后重试",
+};
+
+/** 内核知识库错误码 → 用户语言提示（不暴露技术名词）。 */
+export function kbErrorMessage(result: AuthCallResult): string {
+  const code = codeOf(result);
+  if (code !== undefined && KB_ERROR_MESSAGES[code] !== undefined) {
+    return KB_ERROR_MESSAGES[code];
+  }
+  return "操作未完成，请稍后重试";
+}
+
+/** 建库失败提示：账号级向量模型未就绪统一指向管理员配置提示。 */
+export function kbCreateErrorMessage(result: AuthCallResult): string {
+  const code = codeOf(result);
+  if (code === "VECTOR_MODEL_REQUIRED" || code === "KB_EMBEDDING_UNAVAILABLE" || code === "KB_EMBEDDING_LOCKED") {
+    return KB_COPY.createUnavailable;
+  }
+  return kbErrorMessage(result);
+}

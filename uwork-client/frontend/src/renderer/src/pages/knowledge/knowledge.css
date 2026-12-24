@@ -1,0 +1,121 @@
+/* 知识库列表与弹窗（US-CLI-205；卡片网格 + 安静空态） */
+.uw-kb-toolbar {
+  max-width: 420px;
+  margin-bottom: var(--uw-space-3);
+}
+
+.uw-kb-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: 10px;
+  background: var(--uw-bg-elevated);
+  transition: border-color var(--uw-t-fast) var(--uw-ease);
+}
+
+.uw-kb-card:hover {
+  border-color: var(--uw-border-default);
+}
+
+.uw-kb-card-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  width: 100%;
+  min-width: 0;
+  padding: var(--uw-space-4);
+  padding-inline-end: calc(var(--uw-space-8) + var(--uw-space-2));
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.uw-kb-card-main:focus-visible {
+  outline: 2px solid var(--uw-action-ring);
+  outline-offset: 2px;
+}
+
+.uw-kb-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  min-width: 0;
+}
+
+.uw-kb-card-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--uw-text-primary);
+  font-size: var(--uw-text-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.uw-kb-card-count {
+  flex: none;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+
+.uw-kb-card-desc {
+  display: -webkit-box;
+  min-height: calc(1.55em * 2);
+  margin: 0;
+  overflow: hidden;
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-xs);
+  line-height: 1.55;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.uw-kb-card-meta-row {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  margin-top: auto;
+}
+
+.uw-kb-card-meta {
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+
+.uw-kb-card-hint {
+  color: var(--uw-status-warning-text);
+  font-size: var(--uw-text-xs);
+}
+
+.uw-kb-card-menu {
+  position: absolute;
+  top: var(--uw-space-2);
+  inset-inline-end: var(--uw-space-2);
+}
+
+.uw-kb-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--uw-space-3);
+  padding: var(--uw-space-8);
+  border: 1px dashed var(--uw-border-subtle);
+  border-radius: 10px;
+  background: var(--uw-bg-container);
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-sm);
+}
+
+.uw-kb-dialog-hint {
+  display: block;
+  margin-top: var(--uw-space-2);
+  font-size: var(--uw-text-xs);
+}

@@ -3,15 +3,14 @@
 M7/M8（§8.19.2）后官方管理器与索引 worker 接管解析/分块/状态机与文档记录；
 本模块只保留官方没有而客户端需要的补齐件：源文件落盘前的文件名净化（H-1）、
 渲染层经 IPC 传入的 b64 载体物化（物化时点在云嵌入告知确认之后）、
-官方本地解析器与分块器注册表，以及导入状态机对外的 ``ImportRun`` 投影。
+官方本地解析器与分块器注册表，以及官方端点同进程客户端。
 """
 
 from __future__ import annotations
 
 import base64
 import tempfile
-from dataclasses import asdict, dataclass
-from datetime import datetime
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -41,8 +40,6 @@ LOCAL_PARSERS = (
 
 # 官方分块器集合（create_app knowledge_chunkers）
 CHUNKERS = (ApproxTokenChunker,)
-
-IMPORT_STATES = ("pending", "parsing", "chunking", "indexing", "ready", "error")
 
 RAW_DIR = "raw"
 
@@ -79,23 +76,6 @@ class ImportFile:
     filename: str
 
 
-@dataclass
-class ImportRun:
-    """文档导入状态机投影（官方文档记录投影；失败显式 error）。"""
-
-    doc_id: str
-    filename: str
-    status: str
-    error: str | None = None
-    chunks: int = 0
-    started_at: float = 0.0
-    finished_at: float | None = None
-
-
-def asdoc(run: ImportRun) -> dict[str, object]:
-    return asdict(run)
-
-
 def materialize_b64(items: list[tuple[str, str]]) -> list[ImportFile]:
     """IPC b64 载体物化为临时文件（preload 白名单通道形制；H-1 名单净化先行）。"""
     staged: list[ImportFile] = []
@@ -106,45 +86,6 @@ def materialize_b64(items: list[tuple[str, str]]) -> list[ImportFile]:
         path.write_bytes(base64.b64decode(content_b64))
         staged.append(ImportFile(path=path, filename=clean))
     return staged
-
-
-def timestamp_of(value: Any) -> float:
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
-    if isinstance(value, str) and value:
-        try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
-        except ValueError:
-            return 0.0
-    return 0.0
-
-
-def run_of(row: dict[str, Any]) -> ImportRun:
-    """官方文档视图 → ImportRun 投影。"""
-    status = str(row.get("status", "pending"))
-    updated = timestamp_of(row.get("updated_at"))
-    error = row.get("error")
-    return ImportRun(
-        doc_id=str(row.get("id", "")),
-        filename=str(row.get("filename", "")),
-        status=status,
-        error=error if isinstance(error, str) else None,
-        chunks=int(row.get("chunk_count") or 0),
-        started_at=timestamp_of(row.get("created_at")),
-        finished_at=updated if status in ("ready", "error") else None,
-    )
-
-
-def index_status_of(counts: Any) -> str:
-    """库级索引状态投影（任一 error→error；任一在途→indexing；否则 ready）。"""
-    if not isinstance(counts, dict):
-        return "ready"
-    if int(counts.get("error") or 0) > 0:
-        return "error"
-    in_flight = ("pending", "parsing", "chunking", "indexing")
-    if any(int(counts.get(state) or 0) > 0 for state in in_flight):
-        return "indexing"
-    return "ready"
 
 
 class OfficialKbError(RuntimeError):
@@ -240,13 +181,18 @@ class OfficialKbApi:
             raise OfficialKbError(502, "官方知识库响应非 JSON") from exc
         return body if isinstance(body, dict) else {}
 
-    async def _paged(self, path: str, key: str) -> list[dict[str, Any]]:
+    async def _paged(
+        self,
+        path: str,
+        key: str,
+        *,
+        params: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
         page = 1
         while True:
-            body = await self._request(
-                "GET", path, params={"page": page, "page_size": 128}
-            )
+            query = {"page": page, "page_size": 128, **(params or {})}
+            body = await self._request("GET", path, params=query)
             raw = body.get(key)
             batch = (
                 [row for row in raw if isinstance(row, dict)]
@@ -274,9 +220,17 @@ class OfficialKbApi:
             "DELETE", f"/knowledge_bases/{knowledge_base_id}", expected=(204,)
         )
 
-    async def list_documents(self, knowledge_base_id: str) -> list[dict[str, Any]]:
+    async def list_documents(
+        self,
+        knowledge_base_id: str,
+        *,
+        keywords: str | None = None,
+    ) -> list[dict[str, Any]]:
+        params = {"keywords": keywords} if keywords else None
         return await self._paged(
-            f"/knowledge_bases/{knowledge_base_id}/documents", "documents"
+            f"/knowledge_bases/{knowledge_base_id}/documents",
+            "documents",
+            params=params,
         )
 
     async def upload_document(

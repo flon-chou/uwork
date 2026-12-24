@@ -9,8 +9,8 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-# 就绪/停用之外的状态均视为后台作业占用。
-_IDLE_STATUSES = ("ready", "disabled")
+# 仅 processing 是后台作业占用；idle 与 attention（失败已终态）不阻塞本地数据清理。
+_BUSY_STATES = ("processing",)
 
 
 def build_kb_jobs_provider(
@@ -25,10 +25,12 @@ def build_kb_jobs_provider(
             return [{"kb_id": "unknown", "status": "unknown"}]
         jobs: list[dict[str, object]] = []
         for item in items or []:
-            status = str(item.get("status", "unknown"))
-            if status in _IDLE_STATUSES:
+            kb_id = str(item.get("kb_id", ""))
+            state = str(item.get("state", "unknown"))
+            if state in ("idle", "attention"):
                 continue
-            jobs.append({"kb_id": str(item.get("kb_id", "")), "status": status})
+            status = state if state in _BUSY_STATES else "unknown"
+            jobs.append({"kb_id": kb_id, "status": status})
         return jobs
 
     return provider

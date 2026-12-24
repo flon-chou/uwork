@@ -20,7 +20,6 @@ from uwork_kernel.knowledge.base import KbBlobStore, KbManager
 from uwork_kernel.knowledge.importer import (
     LOCAL_PARSERS,
     ImportFile,
-    ImportRun,
     OfficialKbApi,
 )
 from uwork_kernel.knowledge.service import KbService
@@ -139,14 +138,15 @@ async def wait_docs(
     doc_ids: list[str],
     *,
     timeout: float = 15.0,
-) -> list[ImportRun]:
-    """等待官方索引 worker 把指定文档推到终态。"""
+) -> list[dict[str, Any]]:
+    """等待官方索引 worker 把指定文档推到终态（文档处理三态终态）。"""
     deadline = asyncio.get_running_loop().time() + timeout
     while asyncio.get_running_loop().time() < deadline:
-        current = {doc.doc_id: doc for doc in await service.list_docs(kb_id)}
+        current = {doc["doc_id"]: doc for doc in await service.list_docs(kb_id)}
         targets = [current.get(doc_id) for doc_id in doc_ids]
         if all(
-            doc is not None and doc.status in ("ready", "error") for doc in targets
+            doc is not None and doc["state"] in ("ready", "failed")
+            for doc in targets
         ):
             return [doc for doc in targets if doc is not None]
         await asyncio.sleep(0.05)

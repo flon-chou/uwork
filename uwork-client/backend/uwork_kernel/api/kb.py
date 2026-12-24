@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable
-from dataclasses import asdict
 from pathlib import Path
 from typing import Any, cast
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from uwork_kernel.knowledge.importer import ImportFile, asdoc, materialize_b64
+from uwork_kernel.knowledge.importer import ImportFile, materialize_b64
+from uwork_kernel.knowledge.projection import project_created_kb
 from uwork_kernel.knowledge.service import (
     KB_CONFIRM_REQUIRED,
     KB_DISCLOSURE_REQUIRED,
@@ -91,7 +91,13 @@ def build_kb_router(service: KbService) -> APIRouter:
     @router.post("/v1/kb")
     async def create_kb(body: KbCreateRequest) -> dict[str, Any]:
         async def call() -> dict[str, Any]:
-            return asdict(await service.create_kb(body.name, description=body.description))
+            meta = await service.create_kb(body.name, description=body.description)
+            return project_created_kb(
+                kb_id=meta.kb_id,
+                name=meta.name,
+                description=meta.description,
+                created_at=meta.created_at,
+            )
 
         return await _guard(call)
 
@@ -100,9 +106,10 @@ def build_kb_router(service: KbService) -> APIRouter:
         return await _guard(lambda: service.delete_kb(kb_id, confirm=body.confirm))
 
     @router.get("/v1/kb/{kb_id}/docs")
-    async def list_docs(kb_id: str) -> dict[str, Any]:
+    async def list_docs(kb_id: str, keyword: str | None = None) -> dict[str, Any]:
         async def call() -> dict[str, Any]:
-            return {"docs": [asdoc(run) for run in await service.list_docs(kb_id)]}
+            docs = await service.list_docs(kb_id, keyword=keyword)
+            return {"docs": docs}
 
         return await _guard(call)
 
@@ -122,7 +129,7 @@ def build_kb_router(service: KbService) -> APIRouter:
                 [(item.filename, item.content_b64) for item in body.files]
             )
             runs = await service.import_docs(kb_id, staged, confirmed_disclosure=True)
-            return {"runs": [asdoc(run) for run in runs]}
+            return {"runs": runs}
 
         payload = await _guard(call)
         return {"runs": payload["runs"]}
@@ -131,7 +138,7 @@ def build_kb_router(service: KbService) -> APIRouter:
     async def rebuild(kb_id: str, body: KbConfirmRequest) -> dict[str, Any]:
         async def call() -> dict[str, Any]:  # 协程在 _guard 内先 await 再装帧
             runs = await service.rebuild_index(kb_id, confirm=body.confirm)
-            return {"runs": [asdoc(run) for run in runs]}
+            return {"runs": runs}
 
         payload = await _guard(call)
         return {"runs": payload["runs"]}

@@ -24,15 +24,16 @@ from uwork_kernel.knowledge.base import (
     require_locked_embedding_available,
 )
 from uwork_kernel.knowledge.importer import (
-    IMPORT_STATES,
     RAW_DIR,
     ImportFile,
-    ImportRun,
     OfficialKbError,
-    asdoc,
-    index_status_of,
-    run_of,
     sanitize_filename,
+)
+from uwork_kernel.knowledge.projection import (
+    project_document,
+    project_kb,
+    project_uploaded_document,
+    timestamp_of,
 )
 from uwork_kernel.model.config import (
     PLATFORM_CREDENTIAL_ID,
@@ -49,14 +50,11 @@ __all__ = [
     "KB_EMBEDDING_UNAVAILABLE",
     "KB_CONFIRM_REQUIRED",
     "KB_DISCLOSURE_REQUIRED",
-    "IMPORT_STATES",
     "RAW_DIR",
     "ImportFile",
-    "ImportRun",
     "KbError",
     "KbMeta",
     "KbService",
-    "asdoc",
     "require_disclosure",
 ]
 
@@ -192,42 +190,24 @@ class KbService:
         except OfficialKbError as exc:
             raise self._api_error(exc) from exc
         records = {
-            record.id: record
+            record.id
             for record in await self._storage.list_knowledge_bases(self._account_id)
         }
-        result: list[dict[str, Any]] = []
-        for view in views:
-            kb_id = str(view.get("id", ""))
-            record = records.get(kb_id)
-            if record is None:
-                continue
-            cfg = record.data.embedding_model_config
-            source = "platform" if cfg.type == GATEWAY_CREDENTIAL_TYPE else "local"
-            result.append(
-                {
-                    "kb_id": kb_id,
-                    "name": str(view.get("name", record.data.name)),
-                    "description": str(
-                        view.get("description", record.data.description)
-                    ),
-                    "embedding_model": cfg.model,
-                    "dimensions": cfg.dimensions,
-                    "embedding_source": source,
-                    "collection": record.data.collection_name,
-                    "created_at": str(view.get("created_at", "")),
-                    "doc_count": int(view.get("document_count") or 0),
-                    "index_status": index_status_of(view.get("status_counts")),
-                }
-            )
-        return result
+        return [
+            project_kb(view)
+            for view in views
+            if str(view.get("id", "")) in records
+        ]
 
-    async def list_docs(self, kb_id: str) -> list[ImportRun]:
+    async def list_docs(
+        self, kb_id: str, *, keyword: str | None = None
+    ) -> list[dict[str, Any]]:
         try:
-            rows = await self._kb_api.list_documents(kb_id)
+            rows = await self._kb_api.list_documents(kb_id, keywords=keyword)
         except OfficialKbError as exc:
             raise self._api_error(exc) from exc
-        runs = sorted((run_of(row) for row in rows), key=lambda run: run.started_at)
-        return runs
+        ordered = sorted(rows, key=lambda row: timestamp_of(row.get("created_at")))
+        return [project_document(row) for row in ordered]
 
     # —— 导入（官方 worker 与状态机） ——
 
@@ -238,18 +218,16 @@ class KbService:
         cfg = record.data.embedding_model_config
         if cfg.type != GATEWAY_CREDENTIAL_TYPE:
             return {
-                "outbound": "本机直连，不外发",
-                "target_service": f"本地嵌入模型（模型 {cfg.model}）",
-                "cost": "本地档不收费",
+                "outbound": "文件只在本机处理，不会发送到平台",
+                "target_service": "本机",
+                "cost": "不收费",
                 "file_count": len(files),
                 "requires_confirmation": False,
             }
         return {
-            "outbound": "文档分块文本片段与后续检索查询文本",
-            "target_service": (
-                f"云嵌入服务（模型 {cfg.model}，经模型网关）"
-            ),
-            "cost": "嵌入调用按 token 计费、独立计费项单列（经网关计量）",
+            "outbound": "文档中的文字片段，以及你在对话中提出的问题",
+            "target_service": "平台的文档处理服务",
+            "cost": "按用量计费，从积分中扣除",
             "file_count": len(files),
             "requires_confirmation": True,
         }
@@ -259,11 +237,11 @@ class KbService:
         kb_id: str,
         files: list[ImportFile],
         confirmed_disclosure: bool,
-    ) -> list[ImportRun]:
+    ) -> list[dict[str, Any]]:
         require_disclosure(confirmed_disclosure)
         record = await self._require_record(kb_id)
         await self._ensure_embedding_available(record)
-        runs: list[ImportRun] = []
+        runs: list[dict[str, Any]] = []
         for file in files:
             clean = sanitize_filename(file.filename)
             content = Path(file.path).read_bytes()
@@ -275,11 +253,12 @@ class KbService:
             except OfficialKbError as exc:
                 raise self._api_error(exc) from exc
             runs.append(
-                ImportRun(
+                project_uploaded_document(
                     doc_id=str(body.get("document_id", "")),
                     filename=str(body.get("filename", clean)),
-                    status=str(body.get("status", "pending")),
-                    started_at=time.time(),
+                    size=len(content),
+                    content_type=content_type,
+                    status=body.get("status", "pending"),
                 )
             )
         return runs
@@ -289,19 +268,14 @@ class KbService:
     async def delete_kb(self, kb_id: str, confirm: bool) -> dict[str, Any]:
         if not confirm:
             raise KbError(KB_CONFIRM_REQUIRED, "删除知识库需二次确认")
-        record = await self._require_record(kb_id)
+        await self._require_record(kb_id)
         docs = await self._storage.list_knowledge_documents(self._account_id, kb_id)
         try:
             await self._kb_api.delete_knowledge_base(kb_id)
         except OfficialKbError as exc:
             raise self._api_error(exc) from exc
         shutil.rmtree(self._account_dir / "knowledge_bases" / kb_id, ignore_errors=True)
-        return {
-            "kb_id": kb_id,
-            "collection_dropped": record.data.collection_name,
-            "removed_docs": len(docs),
-            "detail": "已级联清理向量、记录与源文件",
-        }
+        return {"kb_id": kb_id, "removed_docs": len(docs)}
 
     async def _read_blob(self, blob_uri: str) -> bytes:
         chunks: list[bytes] = []
@@ -313,7 +287,7 @@ class KbService:
                 chunks.append(chunk)
         return b"".join(chunks)
 
-    async def rebuild_index(self, kb_id: str, confirm: bool) -> list[ImportRun]:
+    async def rebuild_index(self, kb_id: str, confirm: bool) -> list[dict[str, Any]]:
         if not confirm:
             raise KbError(KB_CONFIRM_REQUIRED, "重建索引需确认（先停句柄）")
         record = await self._require_record(kb_id)
@@ -328,7 +302,7 @@ class KbService:
         collection = record.data.collection_name
         if await self._vector_store.has_collection(collection):
             await self._vector_store.delete_collection(collection)
-        runs: list[ImportRun] = []
+        runs: list[dict[str, Any]] = []
         for filename, content_type, content in staged:
             try:
                 body = await self._kb_api.upload_document(
@@ -337,11 +311,12 @@ class KbService:
             except OfficialKbError as exc:
                 raise self._api_error(exc) from exc
             runs.append(
-                ImportRun(
+                project_uploaded_document(
                     doc_id=str(body.get("document_id", "")),
                     filename=str(body.get("filename", filename)),
-                    status=str(body.get("status", "pending")),
-                    started_at=time.time(),
+                    size=len(content),
+                    content_type=content_type,
+                    status=body.get("status", "pending"),
                 )
             )
         for doc in docs:

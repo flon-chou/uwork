@@ -86,9 +86,10 @@ async def _make_kb_with_doc(
     runs = await stack.service.import_docs(
         meta.kb_id, [source], confirmed_disclosure=True
     )
-    settled = await wait_docs(stack.service, meta.kb_id, [runs[0].doc_id])
-    assert settled[0].status == "ready", settled[0].error
-    return meta.kb_id, runs[0].doc_id
+    doc_id = runs[0]["doc_id"]
+    settled = await wait_docs(stack.service, meta.kb_id, [doc_id])
+    assert settled[0]["state"] == "ready", settled[0]["error_detail"]
+    return meta.kb_id, doc_id
 
 
 async def _attach_session(

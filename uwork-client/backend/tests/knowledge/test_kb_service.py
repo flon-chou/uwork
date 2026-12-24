@@ -34,6 +34,16 @@ from uwork_kernel.api.kb import build_kb_router
 from uwork_kernel.assembly.app import build_app
 from uwork_kernel.knowledge.base import KbBlobStore
 from uwork_kernel.knowledge.importer import LOCAL_PARSERS, sanitize_filename
+from uwork_kernel.knowledge.projection import (
+    DOC_STATES,
+    ERROR_CODES,
+    KB_STATES,
+    classify_error,
+    doc_state_of,
+    kb_state_of,
+    project_document,
+    project_uploaded_document,
+)
 from uwork_kernel.knowledge.service import (
     KB_CONFIRM_REQUIRED,
     KB_DISCLOSURE_REQUIRED,
@@ -103,13 +113,21 @@ async def test_create_kb_uses_account_vector_model_and_locks_official_record(
         views = await stack.service.list_kbs()
         assert len(views) == 1
         view = views[0]
+        assert set(view) == {
+            "kb_id",
+            "name",
+            "description",
+            "doc_count",
+            "created_at",
+            "updated_at",
+            "state",
+        }
         assert view["kb_id"] == meta.kb_id
-        assert view["embedding_model"] == DEFAULT_EMBEDDING_MODEL
-        assert view["dimensions"] == DEFAULT_DIMENSIONS
-        assert view["embedding_source"] == "platform"
-        assert view["collection"] == meta.collection
+        assert view["name"] == "政务资料库"
+        assert view["description"] == ""
         assert view["doc_count"] == 0
-        assert view["index_status"] == "ready"
+        assert view["created_at"] and view["updated_at"]
+        assert view["state"] == "idle"
 
 
 @pytest.mark.parametrize(
@@ -136,17 +154,36 @@ async def test_import_pipeline_reaches_ready_and_embeds_via_aux_round(
             tmp_path, "note.md", "# 标题\n" + "政务文档整理素材。" * 400
         )
         disclosure = await stack.service.cloud_embedding_disclosure(meta.kb_id, [doc])
-        assert disclosure["outbound"] == "文档分块文本片段与后续检索查询文本"
-        assert meta.embedding_model in disclosure["target_service"]
-        assert "计费" in disclosure["cost"]
+        assert disclosure["outbound"] == "文档中的文字片段，以及你在对话中提出的问题"
+        assert disclosure["target_service"] == "平台的文档处理服务"
+        assert disclosure["cost"] == "按用量计费，从积分中扣除"
         assert disclosure["requires_confirmation"] is True
         runs = await stack.service.import_docs(meta.kb_id, [doc], confirmed_disclosure=True)
-        assert runs[0].status == "pending"
-        doc_id = runs[0].doc_id
+        assert runs[0]["state"] == "processing"
+        assert runs[0]["size"] == doc.path.stat().st_size
+        assert "status" not in runs[0] and "chunks" not in runs[0]
+        doc_id = runs[0]["doc_id"]
         settled = await wait_docs(stack.service, meta.kb_id, [doc_id])
         run = settled[0]
-        assert run.status == "ready", run.error
-        assert run.chunks > 1, "长文应分为多块"
+        assert set(run) == {
+            "doc_id",
+            "filename",
+            "size",
+            "content_type",
+            "state",
+            "error_code",
+            "error_detail",
+            "created_at",
+            "updated_at",
+        }
+        assert run["state"] == "ready", run["error_detail"]
+        assert run["size"] == doc.path.stat().st_size
+        assert run["content_type"] == "text/markdown"
+        assert run["error_code"] is None and run["error_detail"] is None
+        stored = await stack.storage.get_knowledge_document(
+            stack.account, meta.kb_id, doc_id
+        )
+        assert stored is not None and stored.data.chunk_count > 1, "长文应分为多块"
         raw_dir = stack.account_dir / "knowledge_bases" / meta.kb_id / "raw"
         assert (raw_dir / doc_id).is_file()
         assert (stack.account_dir / "knowledge_bases" / "index").exists()
@@ -195,11 +232,12 @@ async def test_import_failure_explicit_error_state(
         runs = await stack.service.import_docs(
             meta.kb_id, [bad], confirmed_disclosure=True
         )
-        run = (await wait_docs(stack.service, meta.kb_id, [runs[0].doc_id]))[0]
-        assert run.status == "error"
-        assert run.error, "失败必须显式置原因"
+        run = (await wait_docs(stack.service, meta.kb_id, [runs[0]["doc_id"]]))[0]
+        assert run["state"] == "failed"
+        assert run["error_code"] in ERROR_CODES
+        assert run["error_detail"], "失败必须显式置原因"
         views = await stack.service.list_kbs()
-        assert views[0]["index_status"] == "error"
+        assert views[0]["state"] == "attention"
 
 
 async def test_delete_kb_cascades_with_confirmation(
@@ -211,13 +249,12 @@ async def test_delete_kb_cascades_with_confirmation(
         runs = await stack.service.import_docs(
             meta.kb_id, [doc], confirmed_disclosure=True
         )
-        await wait_docs(stack.service, meta.kb_id, [runs[0].doc_id])
+        await wait_docs(stack.service, meta.kb_id, [runs[0]["doc_id"]])
         with pytest.raises(KbError) as exc:
             await stack.service.delete_kb(meta.kb_id, confirm=False)
         assert exc.value.code == KB_CONFIRM_REQUIRED
         result = await stack.service.delete_kb(meta.kb_id, confirm=True)
-        assert result["removed_docs"] == 1
-        assert result["collection_dropped"] == meta.collection
+        assert result == {"kb_id": meta.kb_id, "removed_docs": 1}
         kb_dir = stack.account_dir / "knowledge_bases" / meta.kb_id
         assert not kb_dir.exists()
         assert await stack.storage.get_knowledge_base(stack.account, meta.kb_id) is None
@@ -289,15 +326,15 @@ async def test_search_scoped_to_attached_kb_only(
                 kb_b.kb_id, [doc_b], confirmed_disclosure=True
             )
         )[0]
-        await wait_docs(stack.service, kb_a.kb_id, [run_a.doc_id])
-        await wait_docs(stack.service, kb_b.kb_id, [run_b.doc_id])
+        await wait_docs(stack.service, kb_a.kb_id, [run_a["doc_id"]])
+        await wait_docs(stack.service, kb_b.kb_id, [run_b["doc_id"]])
 
         hits_a = await stack.service.search(kb_a.kb_id, "AlphaMark 项目")
         assert hits_a, "甲库检索命中"
-        assert all(hit["document_id"] == run_a.doc_id for hit in hits_a)
+        assert all(hit["document_id"] == run_a["doc_id"] for hit in hits_a)
         hits_b = await stack.service.search(kb_b.kb_id, "BetaMark 项目")
         assert hits_b, "乙库检索命中"
-        assert all(hit["document_id"] == run_b.doc_id for hit in hits_b)
+        assert all(hit["document_id"] == run_b["doc_id"] for hit in hits_b)
         # 检索查询嵌入走辅助轮归属并带合成轮标识
         assert stack.aux.opened[-1] == (SPACE_ID, kb_a.embedding_model or kb_b.embedding_model)
         headers = _headers_of(cloud.embedding_snapshot()[-1])
@@ -313,19 +350,19 @@ async def test_rebuild_index_derived_state(
         runs = await stack.service.import_docs(
             meta.kb_id, [doc], confirmed_disclosure=True
         )
-        old_id = runs[0].doc_id
+        old_id = runs[0]["doc_id"]
         first = (await wait_docs(stack.service, meta.kb_id, [old_id]))[0]
-        assert first.status == "ready"
+        assert first["state"] == "ready"
         assert await stack.service.search(meta.kb_id, "RebuildMark")
         with pytest.raises(KbError) as exc:
             await stack.service.rebuild_index(meta.kb_id, confirm=False)
         assert exc.value.code == KB_CONFIRM_REQUIRED
         rebuilt = await stack.service.rebuild_index(meta.kb_id, confirm=True)
         assert rebuilt, "重建按保留源文件重走官方管线"
-        new_id = rebuilt[0].doc_id
+        new_id = rebuilt[0]["doc_id"]
         assert new_id != old_id
         after = (await wait_docs(stack.service, meta.kb_id, [new_id]))[0]
-        assert after.status == "ready", after.error
+        assert after["state"] == "ready", after["error_detail"]
         hits = await stack.service.search(meta.kb_id, "RebuildMark")
         assert hits and all(hit["document_id"] == new_id for hit in hits)
         raw_dir = stack.account_dir / "knowledge_bases" / meta.kb_id / "raw"
@@ -421,6 +458,87 @@ async def test_locked_embedding_unavailable_when_catalog_unavailable(
         assert cloud.embedding_snapshot() == []
 
 
+def test_projection_error_classification_covers_six_classes() -> None:
+    cases = {
+        "unreadable": "ValueError: Failed to parse 'bad.pdf' as PDF: broken",
+        "scanned": "ValueError: 扫描件没有文字层（no text layer）",
+        "timeout": "TimeoutError: request timed out after 30s",
+        "quota": "AuxiliaryRoundError: 积分不足 quota exhausted",
+        "service": "HTTPException: 平台服务不可用 service unavailable",
+        "unknown": "RuntimeError: unexpected worker crash",
+    }
+    for code, raw in cases.items():
+        assert classify_error(raw) == code
+    assert classify_error(None) == "unknown"
+    assert set(ERROR_CODES) == set(cases)
+
+
+def test_projection_states_and_document_fields() -> None:
+    assert doc_state_of("pending") == "processing"
+    assert doc_state_of("parsing") == "processing"
+    assert doc_state_of("chunking") == "processing"
+    assert doc_state_of("indexing") == "processing"
+    assert doc_state_of("ready") == "ready"
+    assert doc_state_of("error") == "failed"
+    assert set(DOC_STATES) == {"processing", "ready", "failed"}
+    assert kb_state_of({"error": 0, "pending": 0, "ready": 2}) == "idle"
+    assert kb_state_of({"error": 0, "indexing": 1, "ready": 1}) == "processing"
+    assert kb_state_of({"error": 1, "indexing": 0}) == "attention"
+    assert set(KB_STATES) == {"idle", "processing", "attention"}
+    doc = project_document(
+        {
+            "id": "doc1",
+            "filename": "a.pdf",
+            "size": 12,
+            "content_type": "application/pdf",
+            "status": "error",
+            "error": "ValueError: Failed to parse 'a.pdf' as PDF: corrupt",
+            "chunk_count": 9,
+            "created_at": "2026-12-24T00:00:00Z",
+            "updated_at": "2026-12-24T00:01:00Z",
+        }
+    )
+    assert set(doc) == {
+        "doc_id",
+        "filename",
+        "size",
+        "content_type",
+        "state",
+        "error_code",
+        "error_detail",
+        "created_at",
+        "updated_at",
+    }
+    assert doc["state"] == "failed"
+    assert doc["error_code"] == "unreadable"
+    assert doc["error_detail"].startswith("ValueError:")
+    assert "chunk_count" not in doc and "status" not in doc
+    uploaded = project_uploaded_document(
+        doc_id="d2",
+        filename="a.md",
+        size=3,
+        content_type="text/markdown",
+        status="pending",
+        now=0.0,
+    )
+    assert uploaded["state"] == "processing"
+    assert uploaded["created_at"] == "1970-01-01T00:00:00Z"
+
+
+async def test_list_docs_keyword_filters_by_name(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        meta = await stack.service.create_kb("筛选")
+        alpha = write_import_file(tmp_path, "alpha.md", "Alpha 内容")
+        beta = write_import_file(tmp_path, "beta.md", "Beta 内容")
+        await stack.service.import_docs(
+            meta.kb_id, [alpha, beta], confirmed_disclosure=True
+        )
+        rows = await stack.service.list_docs(meta.kb_id, keyword="alpha")
+        assert [row["filename"] for row in rows] == ["alpha.md"]
+
+
 def test_kb_router_builder_exposed() -> None:
     assert callable(build_kb_router)
 
@@ -461,10 +579,32 @@ async def test_build_app_kb_wiring_and_endpoints_with_ticket(
             assert empty.status_code == 200 and empty.json() == {"kbs": []}
             created = await client.post("/v1/kb", json={"name": "端点库"})
             assert created.status_code == 200, created.text
-            kb_id = created.json()["kb_id"]
+            created_body = created.json()
+            assert set(created_body) == {
+                "kb_id",
+                "name",
+                "description",
+                "doc_count",
+                "created_at",
+                "updated_at",
+                "state",
+            }
+            assert created_body["doc_count"] == 0
+            assert created_body["state"] == "idle"
+            kb_id = created_body["kb_id"]
             listed = await client.get("/v1/kb")
             assert listed.status_code == 200
-            assert listed.json()["kbs"][0]["name"] == "端点库"
+            listed_row = listed.json()["kbs"][0]
+            assert listed_row["name"] == "端点库"
+            assert set(listed_row) == {
+                "kb_id",
+                "name",
+                "description",
+                "doc_count",
+                "created_at",
+                "updated_at",
+                "state",
+            }
             content = ("端点素材 AlphaMark 独特内容。" * 200).encode()
             payload_b64 = base64.b64encode(content).decode()
             files = [{"filename": "note.md", "content_b64": payload_b64}]
@@ -489,6 +629,8 @@ async def test_build_app_kb_wiring_and_endpoints_with_ticket(
             )
             assert imported.status_code == 200, imported.text
             runs = imported.json()["runs"]
+            assert runs[0]["state"] == "processing"
+            assert "status" not in runs[0] and "chunks" not in runs[0]
             doc_id = runs[0]["doc_id"]
             deadline = 15.0
             ready = False
@@ -499,8 +641,20 @@ async def test_build_app_kb_wiring_and_endpoints_with_ticket(
                     (d for d in docs_resp.json()["docs"] if d["doc_id"] == doc_id),
                     None,
                 )
-                if row is not None and row["status"] in ("ready", "error"):
-                    assert row["status"] == "ready", row
+                if row is not None and row["state"] in ("ready", "failed"):
+                    assert row["state"] == "ready", row
+                    assert set(row) == {
+                        "doc_id",
+                        "filename",
+                        "size",
+                        "content_type",
+                        "state",
+                        "error_code",
+                        "error_detail",
+                        "created_at",
+                        "updated_at",
+                    }
+                    assert "status" not in row and "chunks" not in row
                     ready = True
                     break
                 await asyncio.sleep(0.1)
@@ -531,14 +685,15 @@ async def test_build_app_kb_wiring_and_endpoints_with_ticket(
             )
             assert rebuilt.status_code == 200, rebuilt.text
             new_doc_id = rebuilt.json()["runs"][0]["doc_id"]
+            assert rebuilt.json()["runs"][0]["state"] == "processing"
             for _ in range(int(deadline / 0.1)):
                 docs_resp = await client.get(f"/v1/kb/{kb_id}/docs")
                 row = next(
                     (d for d in docs_resp.json()["docs"] if d["doc_id"] == new_doc_id),
                     None,
                 )
-                if row is not None and row["status"] in ("ready", "error"):
-                    assert row["status"] == "ready", row
+                if row is not None and row["state"] in ("ready", "failed"):
+                    assert row["state"] == "ready", row
                     break
                 await asyncio.sleep(0.1)
             else:
@@ -573,6 +728,7 @@ async def test_build_app_kb_wiring_and_endpoints_with_ticket(
                 "DELETE", f"/v1/kb/{kb_id}", json={"confirm": True}
             )
             assert deleted.status_code == 200, deleted.text
+            assert deleted.json() == {"kb_id": kb_id, "removed_docs": 1}
         async with httpx.AsyncClient(
             transport=transport, base_url="http://kernel", trust_env=False
         ) as anonymous:

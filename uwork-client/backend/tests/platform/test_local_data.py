@@ -161,12 +161,12 @@ class _FakeKbRuntime:
 
 def test_kb_jobs_provider_lists_only_busy_statuses() -> None:
     provider = build_kb_jobs_provider(_FakeKbRuntime([
-        {"kb_id": "kb1", "status": "ready"},
-        {"kb_id": "kb2", "status": "indexing"},
-        {"kb_id": "kb3", "status": "disabled"},
+        {"kb_id": "kb1", "state": "idle"},
+        {"kb_id": "kb2", "state": "processing"},
+        {"kb_id": "kb3", "state": "attention"},
     ]))
     jobs = asyncio.run(provider())
-    assert jobs == [{"kb_id": "kb2", "status": "indexing"}]
+    assert jobs == [{"kb_id": "kb2", "status": "processing"}]
 
 
 def test_kb_jobs_provider_reports_unknown_on_failure() -> None:

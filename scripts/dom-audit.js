@@ -448,12 +448,12 @@ async function interactionState(route, name) {
     screenshotName = `${name}-purchase-modal.png`;
   } else if (route === "/knowledge") {
     expression = `(() => {
-      const button = Array.from(document.querySelectorAll("button")).find((item) => item.textContent?.includes("查看文档"));
+      const button = Array.from(document.querySelectorAll("button")).find((item) => item.textContent?.includes("新建知识库"));
       if (!button) return false;
       button.click();
       return true;
     })()`;
-    screenshotName = `${name}-documents-drawer.png`;
+    screenshotName = `${name}-new-kb-modal.png`;
   } else if (route === "/capabilities") {
     expression = `(() => {
       const button = document.querySelector(".uw-card-title-button");

@@ -137,11 +137,4 @@ export function registerKbIpc(): void {
       }),
   );
 
-  // 一键重建索引（POST /v1/kb/{id}/rebuild；停句柄后派生）
-  ipcMain.handle("kb:rebuild", (_e, kbId: string, confirm: boolean) =>
-    kernelKbJson(`/v1/kb/${encodeURIComponent(kbId)}/rebuild`, {
-      method: "POST",
-      body: { confirm: confirm === true },
-    }),
-  );
 }

@@ -506,7 +506,6 @@ const api = {
       confirmed: boolean,
     ) => ipcRenderer.invoke("kb:importDocs", kbId, files, confirmed),
     remove: (kbId: string, confirm: boolean) => ipcRenderer.invoke("kb:remove", kbId, confirm),
-    rebuild: (kbId: string, confirm: boolean) => ipcRenderer.invoke("kb:rebuild", kbId, confirm),
     removeDoc: (payload: { kb_id: string; doc_id: string }) =>
       ipcRenderer.invoke("kb:removeDoc", payload),
     docContent: (payload: { kb_id: string; doc_id: string }) =>

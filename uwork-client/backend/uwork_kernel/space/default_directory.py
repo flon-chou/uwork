@@ -20,14 +20,14 @@ import re
 import sys
 from pathlib import Path
 
-from uwork_kernel.space.folders import _SYSTEM_DIR_DENYLIST
+from uwork_kernel.space.crud import (
+    SPACE_DEFAULT_DIRECTORY_UNAVAILABLE,
+    SPACE_DEFAULT_DIRECTORY_UNCONFIRMED,
+)
+from uwork_kernel.space.folders import is_system_directory
 
 SETTINGS_FILE = "settings.device.json"
 DEFAULT_BASE_DIR_NAME = "UWork"
-
-# 错误码（登记见 §8.13 空间域错误码；§11.18.5 新增）
-SPACE_DEFAULT_DIRECTORY_UNCONFIRMED = "SPACE_DEFAULT_DIRECTORY_UNCONFIRMED"
-SPACE_DEFAULT_DIRECTORY_UNAVAILABLE = "SPACE_DEFAULT_DIRECTORY_UNAVAILABLE"
 
 _STORAGE_PATH_PATTERN = re.compile(r'"default_base_path"\s*:\s*"([^"]*)"')
 
@@ -95,53 +95,6 @@ def read_configured_base_path(data_root: Path) -> Path | None:
     if not candidate.is_absolute():
         return None
     return candidate
-
-
-def _is_user_owned(path: Path) -> bool:
-    """当前用户自有且非全局可写的目录（如 macOS /var/folders、Linux 用户临时目录）。
-
-    这类目录虽位于系统根之下，但不是系统状态，允许作为用户自选目录。
-    """
-    try:
-        stats = path.stat()
-    except OSError:
-        return False
-    if sys.platform == "win32":
-        return False
-    try:
-        if stats.st_uid != os.getuid():
-            return False
-    except AttributeError:  # pragma: no cover - 无 getuid 的平台
-        return False
-    return not (stats.st_mode & 0o002)
-
-
-def _is_system_directory(target: Path) -> bool:
-    """系统目录判定：**目录树**比对（不只字符串相等），覆盖 macOS /var→/private/var 双形态。
-
-    系统根（``/``、``/var``、``/tmp`` 等）之下，若目标本身是当前用户自有且非全局
-    可写的目录，则不算系统目录（用户自选目录允许）；其余（系统状态目录）一律拒绝。
-    """
-    try:
-        resolved = target.resolve()
-    except OSError:
-        resolved = target
-    for denied in _SYSTEM_DIR_DENYLIST:
-        denied_path = Path(denied)
-        try:
-            denied_resolved = denied_path.resolve()
-        except OSError:
-            denied_resolved = denied_path
-        if resolved == denied_resolved:
-            return True
-        try:
-            resolved.relative_to(denied_resolved)
-        except ValueError:
-            continue
-        if _is_user_owned(resolved):
-            continue
-        return True
-    return False
 
 
 def _is_inside_data_root(target: Path, data_root: Path) -> bool:
@@ -219,7 +172,7 @@ def resolve_task_root(data_root: Path, account_id: str, space_id: str) -> Path:
             SPACE_DEFAULT_DIRECTORY_UNCONFIRMED,
             "默认任务目录未确认（设备设置文件无法读取），请在设置中重新选择后创建新任务。",
         )
-    if _is_system_directory(configured):
+    if is_system_directory(configured):
         raise DefaultDirectoryError(
             SPACE_DEFAULT_DIRECTORY_UNAVAILABLE,
             f"默认任务目录位于系统目录，不可使用：{configured}",

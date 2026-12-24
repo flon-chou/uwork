@@ -148,8 +148,7 @@ export interface UseActiveChatApi {
   ) => void;
   send: (input: Omit<ChatSendInput, "client_message_id">) => string;
   /** 最近一次 send 的官方受理回执（dispatch status=accepted，含 client_message_id）：
-   * 输入草稿以它清理，不等 dispatch_started——轮 start 可能被装配（连接器凭证刷新等）
-   * 拖到分钟级，期间保留草稿会误显「已发送仍留稿」。 */
+   * 供发送后 5 秒未见开轮的可见阶段派生（输入清理已改为发送即清空，不再依赖本回执）。 */
   acceptedSend: { cmid: string; queueItemId?: string } | null;
   /** 发送受理 5 秒后未开轮时的可见阶段（裁定 7；阶段 5 推送增强）。 */
   sendStage: SendStage | null;
@@ -408,8 +407,8 @@ export function useActiveChat(): UseActiveChatApi {
     () => ({ owner_type: "draft", owner_id: crypto.randomUUID() }),
   );
   const [activeSession, setActiveSessionState] = useState<ActiveSessionRef | null>(null);
-  // 最近一次 send 的受理回执（US-CLI-98）：accepted 即官方队列受理（dispatch 落库、
-  // 轮必然执行），作为输入草稿清理信号；unknown/非 200 不回执，草稿保留。
+  // 最近一次 send 的受理回执（dispatch 落库、轮必然执行）：供 5 秒未开轮可见阶段派生；
+  // unknown/非 200 不回执。
   const [acceptedSend, setAcceptedSend] = useState<{ cmid: string; queueItemId?: string } | null>(null);
   const [sendStage, setSendStage] = useState<SendStage | null>(null);
 

@@ -85,10 +85,62 @@ describe("待处理终态提示条（2026-12-15）", () => {
       onOpenBilling={onOpenBilling}
       onDismiss={vi.fn()}
     />);
-    expect(screen.getByText("本轮未获准入")).toBeInTheDocument();
+    // 平台欠费/额度用尽属「模型不可用」四类：主文案统一，说明保留业务码短句并给「查看额度」
+    expect(screen.getByText("模型不可用，请尝试切换模型")).toBeInTheDocument();
     expect(screen.getByText("积分不足，请先补充积分。")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "查看额度" }));
     expect(onOpenBilling).toHaveBeenCalledTimes(1);
+  });
+
+  it("模型不可用四类统一主文案：模型未就绪/供应商限流/凭证失效", () => {
+    const cases: PendingTerminal[] = [
+      {
+        key: "a-model",
+        item: chatItem({
+          lifecycle: "admission_rejected",
+          terminal: { finished_reason: "error", stop_reason: "MODEL_NOT_READY" },
+        }),
+        userItem: userItem(),
+        kind: "failed",
+      },
+      {
+        key: "a-rate",
+        item: chatItem({
+          terminal: {
+            finished_reason: "error",
+            provider_error: {
+              error_type: "rate_limit",
+              suggestion: "retry_later",
+              provider_code: "GATEWAY_UPSTREAM_REJECTED",
+              detail: "429 Too Many Requests",
+            },
+          },
+        }),
+        userItem: userItem(),
+        kind: "failed",
+      },
+      {
+        key: "a-cred",
+        item: chatItem({
+          terminal: {
+            finished_reason: "error",
+            provider_error: {
+              error_type: "authentication",
+              suggestion: "check_credential",
+              provider_code: "401",
+              detail: "invalid api key",
+            },
+          },
+        }),
+        userItem: userItem(),
+        kind: "failed",
+      },
+    ];
+    for (const pending of cases) {
+      const { unmount } = render(<TerminalNoticeBar pending={pending} onDismiss={vi.fn()} />);
+      expect(screen.getByText("模型不可用，请尝试切换模型")).toBeInTheDocument();
+      unmount();
+    }
   });
 
   it("发送结果待核对只给「核对」；准入待核对只给「重新核对」", async () => {

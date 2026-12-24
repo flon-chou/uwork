@@ -82,6 +82,43 @@ def test_system_directory_is_rejected(tmp_path: Path) -> None:
     assert error.value.code == SPACE_DEFAULT_DIRECTORY_UNAVAILABLE
 
 
+def test_nonexistent_default_directory_under_user_owned_parent_is_allowed(
+    tmp_path: Path,
+) -> None:
+    """缺省目录尚未创建（如 ~/Documents/UWork）：按最近已存在祖先归属放行。"""
+    data_root = tmp_path / "data-root"
+    base = tmp_path / "work-base-not-created"
+    assert not base.exists()
+    _write_settings(data_root, {
+        "schema_version": 2,
+        "storage": {"default_base_path": str(base)},
+    })
+    root = resolve_task_root(data_root, ACCOUNT, SPACE)
+    assert root == base / ACCOUNT / SPACE
+    assert root.is_dir()
+
+
+def test_nonexistent_path_under_system_directory_is_still_rejected(tmp_path: Path) -> None:
+    """新建目录不能借「不存在」绕过系统目录拦截：/System/新目录 仍按 /System 拒绝。"""
+    data_root = tmp_path / "data-root"
+    _write_settings(data_root, {
+        "schema_version": 2,
+        "storage": {"default_base_path": "/System/uwork-default-not-created"},
+    })
+    with pytest.raises(DefaultDirectoryError) as error:
+        resolve_task_root(data_root, ACCOUNT, SPACE)
+    assert error.value.code == SPACE_DEFAULT_DIRECTORY_UNAVAILABLE
+
+
+def test_shared_system_directory_check_uses_nearest_existing_ancestor(tmp_path: Path) -> None:
+    from uwork_kernel.space.folders import is_system_directory
+
+    assert not is_system_directory(tmp_path / "not-created")
+    assert is_system_directory(Path("/System"))
+    assert is_system_directory(Path("/System/not-created"))
+    assert not is_system_directory(tmp_path)
+
+
 def test_directory_inside_data_root_is_rejected(tmp_path: Path) -> None:
     data_root = tmp_path / "data-root"
     inner = data_root / "inner"

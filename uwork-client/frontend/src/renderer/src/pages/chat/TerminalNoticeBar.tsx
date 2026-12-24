@@ -1,15 +1,18 @@
 /** 发送框上方待处理终态提示条（2026-12-15 提示条整改；设计 client-ui §5）。
 
 - 仅承接最新待处理终态（失败、未获准入、发送结果待核对、准入待核对），同一时间只显示一条；
-- 标题/说明取稳定映射真源（providerErrorTitle / chatSendMessage / terminalUserText），
-  供应商公开原文与业务码只进「展开详情」（与气泡结论行展开共用 ProviderErrorDetails）；
+- 标题/说明取稳定映射真源（providerErrorTitle / chatSendMessage / errorCodeMessage），模型不可用四类
+  经 copy/errors 单一归类统一主文案；供应商公开原文与业务码只进「展开详情」；
+- 未开轮失败（占位无 reply_id）不渲染助手气泡，原因由提示条主标题承接；
 - 关闭后动作由气泡结论行内联承接（ChatView 注入），不回到消息 footer。
 */
 
 import { useState } from "react";
 import { Button, Typography } from "antd";
 import { CloseOutlined, ExclamationCircleOutlined, InfoCircleOutlined } from "@ant-design/icons";
-import { chatSendMessage } from "../../copy/errors";
+import {
+  MODEL_UNAVAILABLE_MESSAGE, chatSendMessage, errorCodeMessage, modelUnavailableKindOf,
+} from "../../copy/errors";
 import { ProviderErrorDetails } from "./blocks/Blocks";
 import { providerErrorSuggestion, providerErrorTitle } from "./model";
 import type { ProviderError } from "../../../../shared/chat-capabilities";
@@ -48,21 +51,42 @@ export function terminalNoticeOf(pending: PendingTerminal): TerminalNoticeModel 
   }
   const item = pending.item;
   const providerError = item.lifecycle === "error" ? item.terminal?.provider_error : undefined;
+  const stopReason = item.terminal?.stop_reason ?? "";
   if (providerError !== undefined) {
+    const kind = modelUnavailableKindOf({ code: stopReason, providerError });
+    const billing = BILLING_CODES.has(stopReason)
+      || BILLING_CODES.has(providerError.provider_code) || kind === "billing";
     return {
       tone: providerError.error_type === "rate_limit" ? "warning" : "error",
-      title: providerErrorTitle(providerError.error_type),
-      description: providerErrorSuggestion(providerError.suggestion),
+      title: providerErrorTitle(providerError),
+      description: kind === null ? providerErrorSuggestion(providerError.suggestion) : "",
       providerError,
-      billing: false,
+      billing,
     };
   }
-  const stopReason = item.terminal?.stop_reason ?? "";
-  const billing = BILLING_CODES.has(stopReason);
+  const kind = modelUnavailableKindOf({ code: stopReason });
+  const billing = BILLING_CODES.has(stopReason) || kind === "billing";
+  if (kind !== null) {
+    return {
+      tone: billing ? "warning" : "error",
+      title: MODEL_UNAVAILABLE_MESSAGE,
+      description: billing ? errorCodeMessage(stopReason) ?? "" : "",
+      billing,
+    };
+  }
+  if (item.reply_id === undefined) {
+    // 未开轮失败（发送占位无 reply_id）：原因由提示条主文案承接，气泡不渲染
+    return {
+      tone: "error",
+      title: chatSendMessage({ code: stopReason }),
+      description: "",
+      billing,
+    };
+  }
   return {
     tone: billing ? "warning" : "error",
     title: item.lifecycle === "admission_rejected" ? "本轮未获准入" : "本轮失败",
-    description: billing ? chatSendMessage({ code: stopReason }) : "",
+    description: billing ? errorCodeMessage(stopReason) ?? "" : "",
     billing,
   };
 }

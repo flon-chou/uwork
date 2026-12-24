@@ -496,7 +496,7 @@ describe("Chat 会话工作台（新桥）", () => {
     await waitFor(() => expect(screen.queryByRole("img", { name: "运行中" })).toBeNull());
   });
 
-  it("受理即清不等 dispatch_started：回执未落保留草稿，accepted 即清空；slow dispatch 期间不残留", async () => {
+  it("发送即清空：不等受理回执，输入立即清空；slow dispatch 期间不残留", async () => {
     let release!: (value: { status: number; body: unknown }) => void;
     const send = vi.fn().mockImplementation(() => new Promise<{ status: number; body: unknown }>((resolve) => {
       release = resolve;
@@ -508,11 +508,11 @@ describe("Chat 会话工作台（新桥）", () => {
     await userEvent.type(input, "你能干啥？");
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-    // 回执未落：官方未确认受理，保留草稿
-    expect(screen.getByRole("textbox").textContent).toBe("你能干啥？");
-    // 受理回执 accepted：立即清空——即使轮尚未 start（dispatch_started 未到）
-    release({ status: 200, body: { status: "accepted", session_id: "s-chat-1", agent_id: "agent-1" } });
+    // 发送即清空（2026-12-24 裁定）：回执未落也已清空，失败不保留草稿
     await waitFor(() => expect(screen.getByRole("textbox").textContent).toBe(""));
+    release({ status: 200, body: { status: "accepted", session_id: "s-chat-1", agent_id: "agent-1" } });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(screen.getByRole("textbox").textContent).toBe("");
     // 迟到的 dispatch_started 归并不复活草稿
     const cmid = (send.mock.calls[0][0] as { client_message_id: string }).client_message_id;
     act(() => stub.emit(envelope("s-chat-1", "st-1", 1, {
@@ -942,7 +942,30 @@ describe("Chat 会话工作台（新桥）", () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
     expect(stub.chat.send).toHaveBeenCalledTimes(1); // 不自动重发（§7.1）
     expect(screen.queryByTestId("location")).not.toHaveTextContent("/chat/s-new");
-    expect(screen.getByRole("textbox").textContent).toBe("可能已发送"); // 未受理：保留草稿待核对
+    expect(screen.getByRole("textbox").textContent).toBe(""); // 发送即清空，不保留草稿
+    expect(await screen.findByText("发送结果未知")).toBeInTheDocument(); // 原因与「核对」由提示条承接
+  });
+
+  it("草稿失败：提示条「编辑后重发」回填输入框并按普通发送提交", async () => {
+    const send = vi.fn()
+      .mockResolvedValueOnce({ status: 422, body: { detail: "reference invalid" } })
+      .mockResolvedValue({ status: 200, body: { status: "accepted", session_id: "s-new", agent_id: "agent-new" } });
+    const stub = stubChat({ send });
+    renderWorkspace(["/chat"]);
+    const input = await screen.findByRole("textbox");
+    await waitFor(() => expect(document.querySelector(".uw-composer-toolbar")).toHaveTextContent("m-a"));
+    await userEvent.type(input, "待重发内容");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    await userEvent.click(await screen.findByRole("button", { name: "编辑后重发" }));
+    // 草稿未开轮：没有可截断的会话历史，回填输入框进入普通编辑而非截断编辑模式
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveTextContent("待重发内容"));
+    expect(screen.queryByText(/重新发送将覆盖/)).toBeNull();
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    const second = send.mock.calls[1][0] as { owner_type: string; payload: { text: string } };
+    expect(second.owner_type).toBe("draft");
+    expect(second.payload.text).toBe("待重发内容");
   });
 
   it("草稿期切换模型按账号保存，不触达 setModel", async () => {
@@ -1635,7 +1658,7 @@ describe("修正轮回归（B-1/S-1/S-5）", () => {
     expect(contentText(payload.content_parts ?? [])).toBe(payload.text);
   });
 
-  it("S-1 先失败后成功：受理清理只判本次 cmid 占位，输入框清空", async () => {
+  it("S-1 先失败后成功：发送即清空且失败只留提示条，重发成功后回到空输入", async () => {
     const send = vi.fn()
       .mockResolvedValueOnce({ status: 422, body: { detail: "reference invalid" } })
       .mockResolvedValue({ status: 200, body: { status: "accepted", session_id: "s-new", agent_id: "agent-new" } });
@@ -1646,13 +1669,15 @@ describe("修正轮回归（B-1/S-1/S-5）", () => {
     await userEvent.type(input, "第一次");
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.getByRole("textbox")).toHaveTextContent("第一次"));
+    // 发送即清空；失败原因由输入框上方提示条承接，未开轮占位不渲染助手失败气泡
+    await waitFor(() => expect(screen.getByRole("textbox").textContent).toBe(""));
+    expect(await screen.findByText("消息发送失败，请重试。")).toBeInTheDocument();
+    expect(document.querySelector(".uw-chat-assistant-blocks")).toBeNull();
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
     const retryInput = screen.getByRole("textbox");
     await userEvent.type(retryInput, "第二次");
     expect(screen.getByRole("button", { name: "发送" })).toBeEnabled();
     fireEvent.keyDown(retryInput, { key: "Enter" });
-    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
     const cmid2 = (send.mock.calls[1][0] as { client_message_id: string }).client_message_id;
     act(() => {

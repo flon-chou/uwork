@@ -14,7 +14,7 @@ import type { ChatItem, UserMessageAction } from "./model";
 import type { MessageAttachmentActions } from "./AttachmentList";
 import { AssistantFooter, AssistantMessageView, isTerminalLifecycle, UserAttachmentStrip, UserMessageActions, UserMessageView, SystemBubbleView } from "./blocks/Blocks";
 import type { AssistantExtras, TerminalActions, InlineAction } from "./blocks/Blocks";
-import { toChatItem } from "./pendingTerminal";
+import { isUnstartedPlaceholder, toChatItem } from "./pendingTerminal";
 import { parseTimestamp } from "../../format/datetime";
 
 export interface ChatViewProps {
@@ -107,6 +107,11 @@ export function ChatView({
       listRef.current?.scrollTo({ top: "bottom" });
     }
   }, [latestUserId]);
+  // 未开轮的失败占位不渲染助手气泡（2026-12-24 裁定）：聊天区只留用户消息，
+  // 原因与「重试 / 编辑后重发」由发送框上方提示条承接；进行中的占位保留以显示活动指示。
+  const visibleMessages = messages.filter((info) => !(
+    isUnstartedPlaceholder(info.message) && isTerminalLifecycle(info.message.lifecycle)
+  ));
   // 「最新可重发终态」：仅最后一条终态助手消息给重试/编辑（§11.17.8），历史终态只复制
   const latestTerminalKey = (() => {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -154,7 +159,7 @@ export function ChatView({
       autoScroll
       className={topAligned ? "uw-chat-list-top" : undefined}
       onScroll={onListScroll}
-      items={messages.map((info) => {
+      items={visibleMessages.map((info) => {
         const item = toChatItem(info);
         return { key: String(info.id), role: item.role, content: item };
       })}

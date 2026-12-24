@@ -7,6 +7,10 @@ const MESSAGES: Record<string, string> = {
   SPACE_DELETE_FORBIDDEN: "默认工作空间不可删除，只能归档。",
   SPACE_FOLDER_DUPLICATE: "该文件夹已绑定到此工作空间。",
   SPACE_FOLDER_IN_USE: "文件夹仍被会话使用，请先处理占用会话。",
+  SPACE_DEFAULT_DIRECTORY_UNCONFIRMED: "默认任务目录未确认，请在设置中重新选择后重试。",
+  SPACE_DEFAULT_DIRECTORY_UNAVAILABLE: "默认任务目录不可用，请在设置中重新选择后重试。",
+  SPACE_EXECUTION_ROOT_UNAVAILABLE: "工作目录不可用，请重新绑定文件夹后重试。",
+  SPACE_SESSION_UNBOUND: "会话未关联工作空间，请重新绑定后重试。",
   ACCOUNT_EMAIL_TAKEN: "该邮箱已注册，请直接登录。",
   REGISTRATION_CLOSED: "当前暂未开放自助注册。",
   REGISTRATION_DOMAIN_BLOCKED: "该邮箱域名不在允许范围内。",
@@ -28,6 +32,9 @@ const MESSAGES: Record<string, string> = {
   KB_EMBEDDING_UNAVAILABLE: "建库锁定的嵌入模型当前不可用。",
   KB_DISCLOSURE_REQUIRED: "请先确认云嵌入数据告知。",
   CHAT_SEND_FAILED: "消息发送失败，请重试。",
+  CHAT_DISPATCH_INVALID: "发送请求无效，请检查后重试。",
+  CHAT_OFFICIAL_UNAVAILABLE: "服务暂不可用，请稍后重试。",
+  CHAT_NOT_FOUND: "会话或发送记录不存在。",
   CHAT_RESULT_UNKNOWN: "发送结果未知，请刷新会话列表确认，不要重复发送。",
   CHAT_ADMISSION_UNKNOWN: "暂时无法确认准入，决定未提交。",
   CHAT_DISPATCH_CONFLICT: "发送请求与已有记录冲突，请重试。",
@@ -104,7 +111,58 @@ export function deleteBlockedMessage(result: AuthCallResult): string {
   return "删除未完成，请稍后重试。";
 }
 
+/** 「模型不可用」统一主文案（覆盖模型本身不可用、平台欠费/额度用尽、供应商限流/额度不足、模型凭证失效四类）。 */
+export const MODEL_UNAVAILABLE_MESSAGE = "模型不可用，请尝试切换模型";
+
+export type ModelUnavailableKind = "model" | "billing" | "provider" | "credential";
+
+/** 错误码归类：四类模型不可用；key 含网关/预检/自定义模型/平台计费码与停止原因同义值。 */
+const MODEL_UNAVAILABLE_CODES: Record<string, ModelUnavailableKind> = {
+  MODEL_NOT_READY: "model",
+  GATEWAY_MODEL_NOT_FOUND: "model",
+  GATEWAY_CHANNEL_UNAVAILABLE: "model",
+  CUSTOM_MODEL_NOT_FOUND: "model",
+  BILLING_INSUFFICIENT_CREDIT: "billing",
+  BILLING_QUOTA_EXCEEDED: "billing",
+  credit_exhausted: "billing",
+  quota_exhausted: "billing",
+  CUSTOM_MODEL_SECRET_MISSING: "credential",
+  GATEWAY_TOKEN_INVALID: "credential",
+};
+
+export interface ModelUnavailableInput {
+  code?: string | null;
+  providerError?: { error_type?: string; provider_code?: string } | null;
+}
+
+/**
+ * 单一归类点：判定错误是否属于「模型不可用」四类（气泡结论行、提示条、发送失败文案共用）。
+ * 供应商错误按稳定类型归类（authentication/permission＝凭证失效、rate_limit＝限流或额度不足），
+ * 业务码/停止原因按已登记码表归类。
+ */
+export function modelUnavailableKindOf(input: ModelUnavailableInput): ModelUnavailableKind | null {
+  const providerError = input.providerError ?? null;
+  if (providerError !== null) {
+    if (providerError.error_type === "rate_limit") return "provider";
+    if (providerError.error_type === "authentication" || providerError.error_type === "permission") {
+      return "credential";
+    }
+  }
+  for (const code of [providerError?.provider_code, input.code]) {
+    if (typeof code !== "string" || code === "") continue;
+    const kind = MODEL_UNAVAILABLE_CODES[code];
+    if (kind !== undefined) return kind;
+  }
+  return null;
+}
+
+/** 错误码的具体短句（不含「模型不可用」统一主文案；提示条说明行按需取用）。 */
+export function errorCodeMessage(code: string): string | undefined {
+  return MESSAGES[code];
+}
+
 export function chatSendMessage(result: { code?: string; detail?: string }): string {
+  if (modelUnavailableKindOf({ code: result.code }) !== null) return MODEL_UNAVAILABLE_MESSAGE;
   if (result.code !== undefined && MESSAGES[result.code] !== undefined) {
     return MESSAGES[result.code];
   }

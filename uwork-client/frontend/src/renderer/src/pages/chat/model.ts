@@ -12,7 +12,7 @@ import type {
   PermissionBlock, TextBlock, ThinkingBlock, ToolBlock,
 } from "./UWorkChatProvider";
 import type { CapabilityReference, ContentPart, ProviderError, TaskMonitor } from "../../../../shared/chat-capabilities";
-import { chatSendMessage } from "../../copy/errors";
+import { MODEL_UNAVAILABLE_MESSAGE, chatSendMessage, modelUnavailableKindOf } from "../../copy/errors";
 
 export type { AskBlock, AskQuestion, AttachmentBlock, CapabilityBlock, ChatTerminal, ChatTransport, NoticeBlock, PermissionBlock, TextBlock, ThinkingBlock, ToolBlock };
 
@@ -105,13 +105,11 @@ export interface PermissionDecisionInput {
 /** 用户消息操作面（设计 §17：仅复制/重新编辑）。 */
 export type UserMessageAction = "copy" | "edit";
 
-/** 供应商错误类型 → 本地化标题（稳定 type；未知回落通用失败）。 */
-export function providerErrorTitle(errorType: ProviderError["error_type"]): string {
-  switch (errorType) {
-    case "authentication": return "模型凭证校验失败";
-    case "permission": return "模型访问被拒绝";
+/** 供应商错误类型 → 本地化标题（模型不可用四类统一主文案；未知 type 回落通用失败）。 */
+export function providerErrorTitle(error: Pick<ProviderError, "error_type" | "provider_code">): string {
+  if (modelUnavailableKindOf({ providerError: error }) !== null) return MODEL_UNAVAILABLE_MESSAGE;
+  switch (error.error_type) {
     case "invalid_request": return "模型请求被供应商拒绝";
-    case "rate_limit": return "模型服务限流或额度不足";
     case "upstream": return "模型服务异常";
     case "connection": return "无法连接模型服务";
     default: return "本轮失败";
@@ -134,9 +132,13 @@ export function terminalUserText(lifecycle: ChatLifecycle, stopReason?: string):
     case "interrupted": return "已打断，本轮按已产生用量结算。";
     case "stopped": return "已达迭代上限，本轮到此结束。";
     case "expired": return "本轮已过期，请发起新任务。";
-    case "admission_rejected": return stopReason !== undefined && stopReason !== ""
-      ? `本轮未获准入（${stopReason}），修正后可重新发送。`
-      : "本轮未获准入，修正后可重新发送。";
+    case "admission_rejected":
+      if (stopReason !== undefined && modelUnavailableKindOf({ code: stopReason }) !== null) {
+        return MODEL_UNAVAILABLE_MESSAGE;
+      }
+      return stopReason !== undefined && stopReason !== ""
+        ? `本轮未获准入（${stopReason}），修正后可重新发送。`
+        : "本轮未获准入，修正后可重新发送。";
     case "error": return stopReason !== undefined && stopReason !== ""
       ? chatSendMessage({ code: stopReason })
       : "本轮失败，可安全重试。";

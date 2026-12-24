@@ -1,7 +1,7 @@
 """聊天域薄路由（软件设计 §8.14）：只做参数解析与错误映射，编排在各服务。
 
-错误体沿用内核风格：已登记码带 ``detail={code,message}``，未登记场景用
-``detail={message}``；删除端点统一走 §8.15。
+错误体沿用内核风格：域错误统一带 ``detail={code,message}``，其余保留
+``detail={message}``；发送链路错误映射见 ``api/chat_errors.py``；删除端点统一走 §8.15。
 """
 
 from __future__ import annotations
@@ -11,24 +11,27 @@ import uuid
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Literal, TypeVar
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 
+from uwork_kernel.api.chat_errors import (
+    CHAT_DISPATCH_INVALID,
+    chat_http_error,
+    mapped,
+    not_found,
+    official_http,
+    parse_request,
+    permission_mode_http,
+)
 from uwork_kernel.api.team import register_team_route
 from uwork_kernel.api.title import register_title_route
-from uwork_kernel.attachment.store import AttachmentStoreError
 from uwork_kernel.capability.references import ReferenceDirectory, ReferenceError
-from uwork_kernel.dispatch.edit import (
-    ChatEditRejected,
-    ChatEditService,
-    EditResendCommand,
-)
+from uwork_kernel.dispatch.edit import ChatEditService, EditResendCommand
 from uwork_kernel.dispatch.send import (
     ChatSendService,
     SendCommand,
-    SendPayloadConflict,
     SendPayloadInvalid,
 )
 from uwork_kernel.hitl.confirm import (
@@ -38,11 +41,7 @@ from uwork_kernel.hitl.confirm import (
     ResumeCommand,
 )
 from uwork_kernel.hitl.mode import (
-    PERMISSION_MODE_CONFLICT,
-    PERMISSION_MODE_FAILED,
     PERMISSION_MODE_INVALID,
-    PermissionModeApplyError,
-    PermissionModeResult,
     PermissionModeService,
 )
 from uwork_kernel.model.resolver import ModelConfigResolver
@@ -55,7 +54,6 @@ from uwork_kernel.model.switch import (
     _json_result,
 )
 from uwork_kernel.platform.db import connect_db
-from uwork_kernel.platform.errors import SPACE_SESSION_UNBOUND
 from uwork_kernel.session.locks import OfficialSessionLocks, SessionEditLocks
 from uwork_kernel.session.sidebar import ChatSidebarService
 from uwork_kernel.session.snapshot import (
@@ -69,8 +67,6 @@ from uwork_kernel.session.title import SessionRenameService
 from uwork_kernel.transport.client import OfficialClientError
 from uwork_kernel.turn.read import RoundReadService
 from uwork_kernel.turn.store import PendingReplyStore
-
-ModelT = TypeVar("ModelT")
 
 logger = logging.getLogger(__name__)
 
@@ -143,12 +139,12 @@ def build_chat_router(
         if owner_type == "session":
             view = await official.locate_session(owner_id)
             if view is None:
-                raise _not_found()
+                raise not_found()
             session = view.get("session", view)
             workspace_id = str(session.get("config", {}).get("workspace_id") or "")
             bound = spaces.workspace_space_status(workspace_id) if workspace_id else None
             if space_id and (bound is None or bound[0] != space_id):
-                raise _not_found()
+                raise not_found()
         else:
             try:
                 uuid.UUID(owner_id)
@@ -158,50 +154,37 @@ def build_chat_router(
             with connect_db(db_path) as conn:
                 if conn.execute("SELECT 1 FROM business_space WHERE id=? AND deleted_at IS NULL",
                                 (space_id,)).fetchone() is None:
-                    raise _not_found()
+                    raise not_found()
         if references is None:
             raise HTTPException(503, detail={"message": "能力目录尚未就绪"})
         try:
             return {"capabilities": [item.view for item in (await references.read()).values()]}
         except ReferenceError as exc:
-            raise _send_http(exc) from exc
+            raise chat_http_error(exc) from exc
 
     @router.post("/v1/chat/send")
     async def post_send(request: Request) -> dict[str, Any]:
-        command = await _parse(request, SendCommand)
+        command = await parse_request(request, SendCommand, code=CHAT_DISPATCH_INVALID)
         logger.info("chat.send received client_message_id=%s", command.client_message_id)
-        try:
-            record = await send.send(command)
-        except (
-            SendPayloadConflict, SendPayloadInvalid, AttachmentStoreError,
-            PermissionModeApplyError, ReferenceError, LookupError,
-        ) as exc:
-            raise _send_http(exc) from exc
+        record = await mapped(lambda: send.send(command))
         return asdict(record)
 
     @router.get("/v1/chat/dispatches/{client_message_id}")
     async def get_dispatch(client_message_id: str) -> dict[str, Any]:
-        try:
-            return asdict(await send.read(client_message_id))
-        except LookupError as exc:
-            raise _not_found() from exc
+        return asdict(await mapped(lambda: send.read(client_message_id)))
 
     @router.post("/v1/chat/dispatches/{client_message_id}/reconcile")
     async def post_reconcile(client_message_id: str) -> dict[str, Any]:
-        try:
-            return asdict(await send.reconcile(client_message_id))
-        except (
-            SendPayloadConflict, SendPayloadInvalid, AttachmentStoreError,
-            ReferenceError, LookupError,
-        ) as exc:
-            raise _send_http(exc) from exc
+        return asdict(await mapped(lambda: send.reconcile(client_message_id)))
 
     @router.get("/v1/chat/owners/{owner_type}/{owner_id}/dispatches/pending")
     async def get_pending_dispatches(owner_type: str, owner_id: str) -> dict[str, Any]:
         try:
             dispatches = send.pending(owner_type, owner_id)
         except SendPayloadInvalid as exc:
-            raise HTTPException(422, detail={"message": str(exc)}) from exc
+            raise HTTPException(
+                422, detail={"code": CHAT_DISPATCH_INVALID, "message": str(exc)}
+            ) from exc
         return {"dispatches": [asdict(record) for record in dispatches]}
 
     @router.get("/v1/chat/sessions")
@@ -213,7 +196,7 @@ def build_chat_router(
         try:
             return await snapshot.snapshot(session_id)
         except LookupError as exc:
-            raise _not_found() from exc
+            raise not_found() from exc
         except OfficialClientError as exc:
             raise HTTPException(502, detail={"message": str(exc)}) from exc
 
@@ -226,7 +209,7 @@ def build_chat_router(
         try:
             return await snapshot.history(session_id, before=before, limit=limit)
         except LookupError as exc:
-            raise _not_found() from exc
+            raise not_found() from exc
         except SnapshotEditInProgress as exc:
             raise HTTPException(
                 409, detail={"code": "CHAT_EDIT_CONFLICT", "message": str(exc)}
@@ -239,31 +222,26 @@ def build_chat_router(
     async def post_edit_and_resend(
         session_id: str, message_id: str, request: Request
     ) -> dict[str, Any]:
-        command = await _parse(request, EditResendCommand)
+        command = await parse_request(request, EditResendCommand, code=CHAT_DISPATCH_INVALID)
         if command.session_id != session_id or command.target_message_id != message_id:
             raise HTTPException(
-                422, detail={"message": "路径 session/message 与命令 target 不一致"}
+                422,
+                detail={
+                    "code": CHAT_DISPATCH_INVALID,
+                    "message": "路径 session/message 与命令 target 不一致",
+                },
             )
         try:
             uuid.UUID(command.client_message_id)
         except ValueError as exc:
             raise HTTPException(
-                422, detail={"message": "client_message_id 必须为 UUID"}
+                422,
+                detail={
+                    "code": CHAT_DISPATCH_INVALID,
+                    "message": "client_message_id 必须为 UUID",
+                },
             ) from exc
-        try:
-            record = await edits.edit_and_resend(command)
-        except ChatEditRejected as exc:
-            raise HTTPException(
-                409, detail={"code": exc.code, "message": exc.message}
-            ) from exc
-        except SendPayloadConflict as exc:
-            # 同 cmid 异 digest 并发竞态窗口（get 与 put_prepared 之间）：
-            # 与 digest 判重同形 409（复审 P2-1）
-            raise _send_http(exc) from exc
-        except (AttachmentStoreError, ReferenceError, LookupError) as exc:
-            raise _send_http(exc) from exc
-        except OfficialClientError as exc:
-            raise _official_http(exc) from exc
+        record = await mapped(lambda: edits.edit_and_resend(command))
         return asdict(record)
 
     @router.patch("/v1/sessions/{session_id}/model")
@@ -297,29 +275,29 @@ def build_chat_router(
         result = await permission_mode.set(session_id, mode)
         if result.status == "ok":
             return {"permission_mode": result.mode}
-        raise _permission_mode_http(result)
+        raise permission_mode_http(result)
 
 
     @router.post("/v1/chat/{session_id}/resume")
     async def post_resume(session_id: str, request: Request) -> dict[str, Any]:
-        command = await _parse(request, ResumeCommand)
+        command = await parse_request(request, ResumeCommand)
         try:
             result = await hitl.resume(
                 session_id, command.agent_id, command.reply_id, command.decisions
             )
         except OfficialClientError as exc:
-            raise _official_http(exc) from exc
+            raise official_http(exc) from exc
         return result.model_dump()
 
     @router.post("/v1/chat/{session_id}/answer")
     async def post_answer(session_id: str, request: Request) -> dict[str, Any]:
         # AskUser 问答原子回投（2026-12-01 五轮反馈，§10.6）：体态六态同 resume，
-        # HTTP 恒 200；载荷 422 由 _parse 统一。
-        command = await _parse(request, AnswerCommand)
+        # HTTP 恒 200；载荷 422 由 parse_request 统一。
+        command = await parse_request(request, AnswerCommand)
         try:
             result = await hitl.answer(session_id, command)
         except OfficialClientError as exc:
-            raise _official_http(exc) from exc
+            raise official_http(exc) from exc
         return result.model_dump()
 
     @router.get("/v1/chat/{session_id}/rounds/{reply_id}")
@@ -327,74 +305,6 @@ def build_chat_router(
         try:
             return await round_read.round(session_id, reply_id)
         except LookupError as exc:
-            raise _not_found() from exc
+            raise not_found() from exc
 
     return router
-
-
-async def _parse[ModelT: BaseModel](request: Request, model: type[ModelT]) -> ModelT:
-    try:
-        payload: Any = await request.json()
-    except ValueError:
-        payload = None  # 空body/非法 JSON 统一走载荷校验失败（422）
-    try:
-        return model.model_validate(payload)
-    except ValidationError as exc:
-        raise HTTPException(
-            422,
-            detail={"message": f"{model.__name__} 载荷校验失败（{exc.error_count()} 处）"},
-        ) from exc
-
-
-def _send_http(exc: Exception) -> HTTPException:
-    if isinstance(exc, ReferenceError):
-        status = 422 if exc.code == "CAPABILITY_REFERENCE_INVALID" else 409
-        return HTTPException(status, detail={"code": exc.code, "message": exc.message})
-    if isinstance(exc, SendPayloadConflict):
-        return HTTPException(
-            409, detail={"code": "CHAT_DISPATCH_CONFLICT", "message": str(exc)}
-        )
-    if isinstance(exc, SendPayloadInvalid):
-        return HTTPException(422, detail={"message": str(exc)})
-    if isinstance(exc, AttachmentStoreError):
-        status = 409 if exc.code == "ATTACHMENT_LIMIT" else 422
-        return HTTPException(status, detail={"code": exc.code, "message": exc.message})
-    if isinstance(exc, PermissionModeApplyError):
-        return HTTPException(exc.status_code, detail={"code": exc.code, "message": str(exc)})
-    return _not_found()
-
-
-def _official_http(exc: OfficialClientError) -> HTTPException:
-    """官方调用失败映射：404 同形不泄露；其余按上游不可用 502。"""
-    if exc.status_code == 404:
-        return _not_found()
-    return HTTPException(502, detail={"message": str(exc)})
-
-
-def _permission_mode_http(result: PermissionModeResult) -> HTTPException:
-    """权限档五态 → HTTP（kernel 既有 detail={code,message} 风格）。"""
-    mapping: dict[str, Callable[[], HTTPException]] = {
-        "invalid": lambda: HTTPException(
-            422, detail={"code": PERMISSION_MODE_INVALID, "message": result.message}
-        ),
-        "not_found": _not_found,
-        "unbound": lambda: HTTPException(
-            409, detail={"code": SPACE_SESSION_UNBOUND, "message": result.message}
-        ),
-        "conflict": lambda: HTTPException(
-            409, detail={"code": PERMISSION_MODE_CONFLICT, "message": result.message}
-        ),
-        "failed": lambda: HTTPException(
-            502, detail={"code": PERMISSION_MODE_FAILED, "message": result.message}
-        ),
-    }
-    builder = mapping.get(result.status)
-    if builder is None:  # 未知状态按 failed 收口，不静默 200
-        return HTTPException(
-            502, detail={"code": PERMISSION_MODE_FAILED, "message": result.message}
-        )
-    return builder()
-
-
-def _not_found() -> HTTPException:
-    return HTTPException(404, detail={"message": "会话或 dispatch 不存在或不属于当前账号"})

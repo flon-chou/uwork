@@ -17,6 +17,7 @@ from types import TracebackType
 from typing import Any, TextIO
 
 import httpx
+from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from uwork_kernel.platform import runtime_paths
@@ -204,6 +205,20 @@ def _asyncio_exception_handler(
         )
         return
     _LOGGER.error("kernel.asyncio_exception")
+
+
+def install_http_exception_handler(app: Any) -> None:
+    """未捕获 HTTP 异常仍按 500 返回，补安全诊断（异常类名＋安全栈帧，零正文）。"""
+
+    async def _handler(_request: Any, exc: Exception) -> PlainTextResponse:
+        _LOGGER.error(
+            "kernel.http_unhandled error=%s stack=%s",
+            safe_error_name(exc),
+            safe_stack_frames(exc),
+        )
+        return PlainTextResponse("Internal Server Error", status_code=500)
+
+    app.add_exception_handler(Exception, _handler)
 
 
 def install_lifespan_exception_handler(app: Any) -> None:

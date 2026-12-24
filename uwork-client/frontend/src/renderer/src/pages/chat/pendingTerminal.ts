@@ -36,6 +36,17 @@ export function toChatItem(info: MessageInfo<ChatMessage>): ChatItem {
   };
 }
 
+/** 未开轮助手占位：requestPlaceholder 生成的 placeholder_<client_message_id> 且尚无 reply_id。 */
+export function isUnstartedPlaceholder(message: {
+  role: string;
+  message_id: string;
+  reply_id?: string;
+}): boolean {
+  return message.role === "assistant"
+    && message.message_id.startsWith("placeholder_")
+    && (message.reply_id === undefined || message.reply_id === "");
+}
+
 function precedingUserOf(messages: MessageInfo<ChatMessage>[], index: number): ChatItem | null {
   for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
     const candidate = messages[cursor];

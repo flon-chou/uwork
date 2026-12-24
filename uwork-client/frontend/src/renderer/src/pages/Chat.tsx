@@ -234,7 +234,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   const preEditAttachmentsRef = useRef<AttachmentView[] | null>(null);
     const prevOwnerKeyRef = useRef<string | null>(null);
   const prevAccountRef = useRef<string | null | undefined>(undefined);
-  const sentRef = useRef<{ key: string; cmid: string; parts: ContentPart[]; attachments: AttachmentView[] } | null>(null);
   /** 编辑重发受理中（横幅「正在恢复编辑」立即可见；请求期间不乐观截断）。 */
   const [editBusy, setEditBusy] = useState(false);
   const [admissionRetries, setAdmissionRetries] = useState<Record<string, AdmissionRetry>>({});
@@ -418,45 +417,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     setResetKey((key) => key + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ownerKey, accountId]);
-  // 受理即清（US-CLI-98）：以内核 send 回执（dispatch status=accepted）为受理信号——回执返回
-  // 即官方队列受理，轮必然执行；不等 dispatch_started（其随 REPLY_START 才发，装配慢时——
-  // 如连接器凭证刷新超时——真机观测可拖到分钟级，期间输入区会滞留已发送草稿）。
-  // 明确失败/unknown 不回执 accepted：下方占位失败效应释放登记、草稿保留。
-  useEffect(() => {
-    const sent = sentRef.current;
-    const accepted = chat.acceptedSend;
-    if (sent === null || accepted === null || accepted.cmid !== sent.cmid) return;
-    sentRef.current = null;
-    draftMemory.delete(sent.key);
-    if (prevOwnerKeyRef.current !== sent.key) return; // owner 迁移（草稿首发送达）：清理由 owner 效应承担
-    // 迟到受理只清与发送时一致的内容，不覆盖发送后的新输入
-    const current = trimContentParts(partsRef.current);
-    const sameParts = current.length === sent.parts.length && current.every((part, index) => {
-      const other = sent.parts[index];
-      return part.type === "text"
-        ? other.type === "text"
-        : other.type === "capability" && part.capability_id === other.capability_id;
-    });
-    const currentIds = attachmentsRef.current.map((item) => item.attachment_id);
-    const sentIds = sent.attachments.map((item) => item.attachment_id);
-    const sameAttachments = currentIds.length === sentIds.length
-      && currentIds.every((id, index) => id === sentIds[index]);
-    if (!sameParts || contentText(current) !== contentText(sent.parts) || !sameAttachments) return;
-    setParts([{ type: "text", text: "" }]);
-    setAttachments([]);
-    setResetKey((key) => key + 1);
-  }, [chat.acceptedSend]);
-  // 发送失败释放（US-CLI-98）：占位落 error/abort 终态即解除本次登记，草稿保留供重试。
-  useEffect(() => {
-    const sent = sentRef.current;
-    if (sent === null) return;
-    const placeholder = chat.messages.find((info) => (
-      info.message.role === "assistant" && info.message.client_message_id === sent.cmid
-    ));
-    if (placeholder === undefined) return; // S-1：只判本次 cmid 对应占位
-    if (placeholder.status !== "error" && placeholder.status !== "abort") return;
-    sentRef.current = null;
-  }, [chat.messages]);
   // D7：卸载（跨页导航）时保存当前 owner 草稿，回页恢复。
   useEffect(() => () => {
     const snapshot = { parts: partsRef.current, attachments: attachmentsRef.current };
@@ -931,7 +891,16 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       ...(sessionId === null && permissionMode !== null
         ? { permission_mode: permissionMode } : {}),
     });
-    if (ownerKey !== null) sentRef.current = { key: ownerKey, cmid, parts: sentParts, attachments: sentAttachments };
+    if (cmid === "") return;
+    // 发送即清空（含附件）：不等受理回执，失败不保留草稿；失败原因与「重试 / 编辑后重发」
+    // 由发送框上方提示条承接（2026-12-24 裁定，取代「受理即清 / 失败释放」双机制）。
+    if (ownerKey !== null) draftMemory.delete(ownerKey);
+    if (accountId !== null && activeOwner?.owner_type === "draft") {
+      draftMemory.delete(`account:${accountId}`);
+    }
+    setParts([{ type: "text", text: "" }]);
+    setAttachments([]);
+    setResetKey((key) => key + 1);
   };
 
   /** 失败轮「重试」：新幂等键重发原用户消息（文本/内容片段/附件/模型/空间一致）。 */
@@ -1402,6 +1371,16 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
           }]
         : []
     ));
+    if (sessionId === null) {
+      // 草稿未开轮失败：没有可截断的会话历史，回填输入框后按普通发送提交
+      preEditAttachmentsRef.current = null;
+      setEditTarget(null);
+      if (item.capability_references !== undefined) setHistoryRefs(item.capability_references);
+      setParts(item.content_parts ?? [{ type: "text", text }]);
+      setAttachments(sourceAttachments);
+      setResetKey((key) => key + 1);
+      return;
+    }
     startEdit(text, item.message_id, item.content_parts, item.capability_references, sourceAttachments);
   };
   /** 移除选中附件：编辑还原的（已随消息发送）只从本次载荷剔除、不动登记行，

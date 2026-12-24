@@ -105,7 +105,31 @@ describe("ChatView", () => {
     expect(footer?.querySelector(".uw-chat-end-time")).not.toBeNull();
   });
 
-  it("unknown 发送终态只给「核对」，不给重试/编辑（§11.17.8）", () => {
+  it("未开轮失败占位不渲染助手气泡，已开轮失败仍保留气泡（2026-12-24 收敛）", () => {
+    const failedPlaceholder: ChatMessage = {
+      schema_version: 1, message_id: "placeholder_cm-1", role: "assistant",
+      lifecycle: "error", blocks: [], client_message_id: "cm-1",
+      terminal: { finished_reason: "error", stop_reason: "CHAT_SEND_FAILED" },
+      transport: "connected",
+    };
+    const { unmount } = render(<MemoryRouter><ChatView messages={[
+      { id: "placeholder_cm-1", status: "error", message: failedPlaceholder },
+    ]} /></MemoryRouter>);
+    expect(document.querySelector(".uw-chat-assistant-blocks")).toBeNull();
+    expect(document.querySelector(".uw-chat-assistant-footer")).toBeNull();
+    unmount();
+
+    render(<MemoryRouter><ChatView messages={[{
+      id: "a-1", status: "success", message: {
+        ...assistant([], "error"),
+        terminal: { finished_reason: "error", stop_reason: "CHAT_DISPATCH_ORPHANED" },
+      },
+    }]} /></MemoryRouter>);
+    expect(document.querySelector(".uw-chat-assistant-blocks")).not.toBeNull();
+    expect(screen.getByText("本轮已丢失，请重试。")).toBeInTheDocument();
+  });
+
+  it("unknown 发送占位终态不渲染气泡，核对由发送框上方提示条承接（§11.17.8）", () => {
     const onReconcile = vi.fn();
     const user: ChatMessage = {
       schema_version: 1, message_id: "u-1", role: "user", lifecycle: "completed",
@@ -113,10 +137,10 @@ describe("ChatView", () => {
       client_message_id: "cm-1", transport: "connected",
     };
     const unknown: ChatMessage = {
-      ...assistant([], "error"),
-      message_id: "placeholder_cm-1",
-      client_message_id: "cm-1",
+      schema_version: 1, message_id: "placeholder_cm-1", role: "assistant",
+      lifecycle: "error", blocks: [], client_message_id: "cm-1",
       terminal: { finished_reason: "error", stop_reason: "CHAT_RESULT_UNKNOWN" },
+      transport: "connected",
     };
     render(<MemoryRouter><ChatView
       messages={[
@@ -124,12 +148,9 @@ describe("ChatView", () => {
         { id: "placeholder_cm-1", status: "error", message: unknown },
       ]}
       onTerminalReconcile={onReconcile} /></MemoryRouter>);
-    expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "编辑后重发" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "核对" }));
-    expect(onReconcile).toHaveBeenCalledWith(expect.objectContaining({
-      client_message_id: "cm-1",
-    }));
+    expect(screen.getByText("请处理")).toBeInTheDocument();
+    expect(document.querySelector(".uw-chat-assistant-blocks")).toBeNull();
+    expect(screen.queryByRole("button", { name: "核对" })).toBeNull();
   });
 
   it("准入 unknown 终态给「重新核对」，不给重试/编辑（不变量 10）", () => {

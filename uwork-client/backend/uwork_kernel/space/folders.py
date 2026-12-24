@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import secrets
 import sqlite3
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -64,6 +65,67 @@ _SYSTEM_DIR_DENYLIST: frozenset[str] = frozenset(
         "/sys",
     }
 )
+
+def _is_user_owned(path: Path) -> bool:
+    """当前用户自有且非全局可写的目录（如 macOS /var/folders、Linux 用户临时目录）。
+
+    这类目录虽位于系统根之下，但不是系统状态，允许作为用户自选目录。
+    """
+    try:
+        stats = path.stat()
+    except OSError:
+        return False
+    if sys.platform == "win32":
+        return False
+    try:
+        if stats.st_uid != os.getuid():
+            return False
+    except AttributeError:  # pragma: no cover - 无 getuid 的平台
+        return False
+    return not (stats.st_mode & 0o002)
+
+
+def _nearest_existing(path: Path) -> Path:
+    """目标不存在时取最近已存在祖先（新建目录尚未落盘时按父目录归属判定）。"""
+    current = path
+    while not current.exists():
+        parent = current.parent
+        if parent == current:
+            break
+        current = parent
+    return current
+
+
+def is_system_directory(target: Path) -> bool:
+    """系统目录判定：**目录树**比对（不只字符串相等），覆盖 macOS /var→/private/var 双形态。
+
+    系统根（``/``、``/var``、``/tmp`` 等）之下，若归属目录为当前用户自有且非全局
+    可写的目录，则不算系统目录（用户自选目录允许）；其余（系统状态目录）一律拒绝。
+    目标尚未创建时按最近已存在祖先判定归属：用户自有父目录下的新目录（如
+    ``~/Documents/UWork``）放行，``/System/新目录`` 仍按 ``/System`` 拒绝。
+    """
+    try:
+        resolved = target.resolve()
+    except OSError:
+        resolved = target
+    owner = _nearest_existing(resolved)
+    for denied in _SYSTEM_DIR_DENYLIST:
+        denied_path = Path(denied)
+        try:
+            denied_resolved = denied_path.resolve()
+        except OSError:
+            denied_resolved = denied_path
+        if resolved == denied_resolved:
+            return True
+        try:
+            resolved.relative_to(denied_resolved)
+        except ValueError:
+            continue
+        if _is_user_owned(owner):
+            continue
+        return True
+    return False
+
 
 def _new_folder_id() -> str:
     return "fld" + "".join(secrets.choice(_SPACE_ID_ALPHABET) for _ in range(9))
@@ -253,7 +315,7 @@ class SpaceFolderManager(SpaceCrudManager):
                 SPACE_FOLDER_OUT_OF_SCOPE,
                 "记忆根不可绑定为工作文件夹（§8.5 L1 红线）",
             )
-        if str(resolved) in _SYSTEM_DIR_DENYLIST:
+        if is_system_directory(resolved):
             raise SpaceError(
                 SPACE_FOLDER_OUT_OF_SCOPE, f"系统目录不可绑定：{resolved}（§8.5 L1）"
             )

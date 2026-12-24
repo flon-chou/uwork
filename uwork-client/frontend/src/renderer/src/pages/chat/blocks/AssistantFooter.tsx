@@ -122,7 +122,7 @@ export function systemEndOf(
   const providerError = item.lifecycle === "error" ? item.terminal?.provider_error : undefined;
   return {
     reason: providerError !== undefined
-      ? `本轮失败：${providerErrorTitle(providerError.error_type)}`
+      ? `本轮失败：${providerErrorTitle(providerError)}`
       : terminalUserText(item.lifecycle, item.terminal?.stop_reason),
     time: endTimeOf(extras?.terminalAt),
   };

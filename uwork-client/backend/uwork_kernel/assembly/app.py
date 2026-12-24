@@ -382,6 +382,7 @@ def build_app(
             kb_jobs_provider=build_kb_jobs_provider(kb_runtime))
     app.add_middleware(LocalDataQuiesceMiddleware)
     app.add_middleware(observability.TraceIdMiddleware)
+    observability.install_http_exception_handler(app)
     observability.install_lifespan_exception_handler(app)
     return app
 

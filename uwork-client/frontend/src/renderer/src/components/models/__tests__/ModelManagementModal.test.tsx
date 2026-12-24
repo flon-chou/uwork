@@ -93,18 +93,6 @@ async function chooseCustomTab() {
 }
 
 describe("ModelManagementModal", () => {
-  it("平台重排模型不进入模型偏好表", async () => {
-    stubBridge({
-      models: [
-        platformModel("chat-ok", {capabilities: ["text"]}),
-        platformModel("rerank-only", {capabilities: ["rerank"]}),
-      ],
-    });
-    renderModal();
-    expect(await screen.findByText("chat-ok")).toBeInTheDocument();
-    expect(screen.queryByText("rerank-only")).toBeNull();
-  });
-
   it("快照能力未知与明确不支持分开显示", async () => {
     stubBridge({models: [platformModel("unknown", {supports_thinking: null}), platformModel("plain", {supports_thinking: false})]});
     renderModal();

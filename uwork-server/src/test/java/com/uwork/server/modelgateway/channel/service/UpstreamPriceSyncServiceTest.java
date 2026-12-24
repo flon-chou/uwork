@@ -10,10 +10,6 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.uwork.server.commerce.model.ModelClassification;
-import com.uwork.server.commerce.model.ModelClassificationPort;
-import com.uwork.server.commerce.model.ModelKind;
-import com.uwork.server.commerce.model.PricingScheme;
 import com.uwork.server.commerce.pricing.dao.ExchangeRatioRepository;
 import com.uwork.server.commerce.pricing.dao.PriceModelRepository;
 import com.uwork.server.commerce.pricing.dto.ProviderPriceInput;
@@ -45,18 +41,8 @@ class UpstreamPriceSyncServiceTest {
     private final ProviderPriceAdminService providerPrices = mock(ProviderPriceAdminService.class);
     private final PriceModelQueryService priceQuery = mock(PriceModelQueryService.class);
     private final ModelPriceAdminService modelPrices = mock(ModelPriceAdminService.class);
-    private final ModelClassificationPort classification = mock(ModelClassificationPort.class);
     private final UpstreamPriceSyncService service = new UpstreamPriceSyncService(
-            repository, exchangeRatios, providerPrices, priceQuery, modelPrices, clockOf(), json, classification);
-
-    private static com.uwork.server.common.ClockHolder clockOf() {
-        return com.uwork.server.common.ClockHolder.system();
-    }
-
-    {
-        when(classification.classify(any(String.class)))
-                .thenReturn(new ModelClassification(ModelKind.CHAT, PricingScheme.TOKEN_FOUR_DIM));
-    }
+            repository, exchangeRatios, providerPrices, priceQuery, modelPrices, ClockHolder.system(), json);
 
     private static final String RAW_10_30 = """
             [{"range_name":"Default","prices":[
@@ -188,28 +174,6 @@ class UpstreamPriceSyncServiceTest {
         verify(modelPrices).publishWithRatio(eq("m"), eq(new BigDecimal("2")), eq(new BigDecimal("1000")),
                 eq(BigDecimal.ZERO), effectiveFrom.capture());
         assertThat(effectiveFrom.getValue()).isAfter(oldEffective);
-    }
-
-    @Test
-    void inputOnlyModelMapsInputOnlyPricesAndNormalizesNonApplicableDimensions() throws Exception {
-        String raw = """
-                [{"range_name":"Default","prices":[
-                  {"type":"input_token","price":"0.8","price_unit":"每百万tokens","time_band":"standard"}]}]""";
-        when(classification.classify("dashscope/rerank"))
-                .thenReturn(new ModelClassification(ModelKind.RERANK, PricingScheme.INPUT_TOKEN_ONLY));
-        when(repository.findLatestProviderPrice("dashscope/rerank")).thenReturn(Optional.empty());
-        assertThat(service.publishFromSnapshot("dashscope/rerank", json.readTree(raw))).isTrue();
-        ArgumentCaptor<ProviderPriceInput> captor = ArgumentCaptor.forClass(ProviderPriceInput.class);
-        verify(providerPrices).publish(eq("dashscope/rerank"), captor.capture());
-        ProviderPriceInput published = captor.getValue();
-        assertThat(published.inputUncached().state()).isEqualTo(PriceDimensionState.PRICED);
-        assertThat(published.inputUncached().price()).isEqualByComparingTo("0.8");
-        assertThat(published.cacheRead().state()).isEqualTo(PriceDimensionState.DECLARED_FREE);
-        assertThat(published.output().state()).isEqualTo(PriceDimensionState.DECLARED_FREE);
-
-        var change = service.change("dashscope/rerank", json.readTree("null"), json.readTree(raw)).orElseThrow();
-        assertThat(change.after().path("input_uncached").path("price").asText()).isEqualTo("0.8");
-        assertThat(change.after().path("output").path("state").asText()).isEqualTo("declared_free");
     }
 
     private ProviderPriceVersionDO version(String input, String output, String cacheRead, String cacheWrite) {

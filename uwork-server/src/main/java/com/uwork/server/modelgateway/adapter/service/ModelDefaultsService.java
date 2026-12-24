@@ -1,6 +1,5 @@
 package com.uwork.server.modelgateway.adapter.service;
 
-import com.uwork.server.commerce.model.ModelKind;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.AuditPort;
@@ -22,8 +21,7 @@ import tools.jackson.databind.JsonNode;
 @Service
 public class ModelDefaultsService {
 
-    private static final Set<String> FIELDS =
-            Set.of("memory_model_id", "embedding_model_id", "rerank_model_id");
+    private static final Set<String> FIELDS = Set.of("memory_model_id", "embedding_model_id");
 
     private final ModelDefaultsRepository repository;
     private final ModelCatalogService models;
@@ -53,20 +51,16 @@ public class ModelDefaultsService {
         }
         String memoryModelId = parseModelId(body, "memory_model_id");
         String embeddingModelId = parseModelId(body, "embedding_model_id");
-        String rerankModelId = parseModelId(body, "rerank_model_id");
         if (memoryModelId != null) {
-            models.requireDefaultReady(memoryModelId, ModelKind.CHAT);
+            models.requireDefaultReady(memoryModelId);
         }
         if (embeddingModelId != null) {
-            models.requireDefaultReady(embeddingModelId, ModelKind.EMBEDDING);
-        }
-        if (rerankModelId != null) {
-            models.requireDefaultReady(rerankModelId, ModelKind.RERANK);
+            models.requireDefaultReady(embeddingModelId);
         }
         ModelDefaultsDO before = repository.findLatest().orElse(null);
         int nextVersion = (before == null ? 0 : before.version()) + 1;
         try {
-            repository.insert(nextVersion, memoryModelId, embeddingModelId, rerankModelId, operatorId);
+            repository.insert(nextVersion, memoryModelId, embeddingModelId, operatorId);
         } catch (DuplicateKeyException e) {
             throw new ApiException(ApiError.MODEL_DEFAULTS_VERSION_CONFLICT, HttpStatus.CONFLICT,
                     "默认模型配置版本冲突（他人已更新，请刷新后重试）");
@@ -94,7 +88,6 @@ public class ModelDefaultsService {
         view.put("version", row == null ? 0 : row.version());
         view.put("memory_model_id", row == null ? null : row.memoryModelId());
         view.put("embedding_model_id", row == null ? null : row.embeddingModelId());
-        view.put("rerank_model_id", row == null ? null : row.rerankModelId());
         view.put("updated_at", row == null ? null : row.createdAt());
         return view;
     }
@@ -104,7 +97,6 @@ public class ModelDefaultsService {
         snapshot.put("version", row == null ? 0 : row.version());
         snapshot.put("memory_model_id", row == null ? null : row.memoryModelId());
         snapshot.put("embedding_model_id", row == null ? null : row.embeddingModelId());
-        snapshot.put("rerank_model_id", row == null ? null : row.rerankModelId());
         return snapshot;
     }
 

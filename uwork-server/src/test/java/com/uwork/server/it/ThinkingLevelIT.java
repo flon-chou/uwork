@@ -87,12 +87,12 @@ class ThinkingLevelIT extends ItBase {
         ChannelAdapterDefinition registered = new ChannelAdapterService(json).find("deepseek").orElseThrow();
         doReturn(Optional.of(new ChannelAdapterDefinition(registered.provider(), registered.label(),
                 registered.baseUrl(), registered.protocol(), registered.maxRetries(), registered.timeoutMs(),
-                "http://127.0.0.1:" + upstream.getAddress().getPort() + "/deepseek/models", null, null)))
+                "http://127.0.0.1:" + upstream.getAddress().getPort() + "/deepseek/models")))
                 .when(adapters).find("deepseek");
         ChannelAdapterDefinition dashscope = new ChannelAdapterService(json).find("dashscope").orElseThrow();
         doReturn(Optional.of(new ChannelAdapterDefinition(dashscope.provider(), dashscope.label(),
                 dashscope.baseUrl(), dashscope.protocol(), dashscope.maxRetries(), dashscope.timeoutMs(),
-                "http://127.0.0.1:" + upstream.getAddress().getPort() + "/api/v1/models", null, null)))
+                "http://127.0.0.1:" + upstream.getAddress().getPort() + "/api/v1/models")))
                 .when(adapters).find("dashscope");
         jdbc.update("INSERT INTO business_model_channel (id,name,provider,api_key_cipher,model_catalog)"
                 + " VALUES (?,?,?,?,?)", "ds-doc", "ds-doc", "deepseek", cipher.encrypt("sk-fixture"), "[]");

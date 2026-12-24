@@ -41,7 +41,6 @@ PLATFORM_CREDENTIAL_ID = "uwork-platform-gateway"
 MODEL_DEFAULTS_PATH = "/api/v1/model-defaults"
 MEMORY_MODEL_REQUIRED = "MEMORY_MODEL_REQUIRED"
 VECTOR_MODEL_REQUIRED = "VECTOR_MODEL_REQUIRED"
-RERANK_MODEL_REQUIRED = "RERANK_MODEL_REQUIRED"
 
 
 class ModelConfigUnavailable(RuntimeError):
@@ -142,7 +141,6 @@ class AccountModelDefaults:
     version: int
     memory_model_id: str | None
     embedding_model_id: str | None
-    rerank_model_id: str | None
     updated_at: str | None
 
 
@@ -207,14 +205,12 @@ class AccountMemoryModels:
         version = body.get("version")
         memory_model_id = body.get("memory_model_id")
         embedding_model_id = body.get("embedding_model_id")
-        rerank_model_id = body.get("rerank_model_id")
         updated_at = body.get("updated_at")
         if (
             not isinstance(version, int)
             or isinstance(version, bool)
             or (memory_model_id is not None and not isinstance(memory_model_id, str))
             or (embedding_model_id is not None and not isinstance(embedding_model_id, str))
-            or (rerank_model_id is not None and not isinstance(rerank_model_id, str))
             or (updated_at is not None and not isinstance(updated_at, str))
         ):
             raise _DefaultsUnavailable("账号级模型默认配置形状非法")
@@ -222,18 +218,8 @@ class AccountMemoryModels:
             version=version,
             memory_model_id=memory_model_id,
             embedding_model_id=embedding_model_id,
-            rerank_model_id=rerank_model_id,
             updated_at=updated_at,
         )
-
-    async def read_rerank_model_id(self) -> str | None:
-        """默认重排模型 ID；默认配置不可达/形状非法/未配置均按未配置（不装配重排）降级。"""
-        try:
-            defaults = await self.read_defaults()
-        except _DefaultsUnavailable:
-            return None
-        model_id = (defaults.rerank_model_id or "").strip()
-        return model_id or None
 
     async def resolve(self) -> MemoryModels:
         """解析并构造一对独立记忆模型实例；缺失/不可用按域码显式拒绝。"""

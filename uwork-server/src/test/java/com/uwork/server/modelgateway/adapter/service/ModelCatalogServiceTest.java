@@ -1,7 +1,5 @@
 package adapter.service;
 
-import com.uwork.server.commerce.model.ModelKind;
-import com.uwork.server.commerce.model.PricingScheme;
 import com.uwork.server.commerce.pricing.model.ModelPriceVersionDO;
 import com.uwork.server.commerce.pricing.model.PriceDimensionState;
 import com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO;
@@ -203,50 +201,6 @@ class ModelCatalogServiceTest {
         assertThatThrownBy(() -> service.requireReady("deepseek/chat"))
                 .isInstanceOfSatisfying(ApiException.class,
                         e -> assertThat(e.code()).isEqualTo("MODEL_NOT_READY"));
-    }
-
-    @Test
-    void rerankModelWithoutOverlayIsReadyAndKindMismatchIsRejected() {
-        ObjectMapper mapper = new ObjectMapper();
-        OverlayRepository overlays = mock(OverlayRepository.class);
-        ChannelRepository channels = mock(ChannelRepository.class);
-        PriceModelQueryService prices = mock(PriceModelQueryService.class);
-        ModelSyncRepository snapshots = mock(ModelSyncRepository.class);
-        ChannelDO channel = new ChannelDO(
-                "ch1", "测试渠道", "dashscope", null, null,
-                "cipher".getBytes(StandardCharsets.UTF_8),
-                "[{\"model_id\":\"dashscope/rerank\",\"upstream_model_id\":\"rerank\","
-                        + "\"capabilities\":[\"rerank\"]}]",
-                "active", null, null, null, null, null);
-        when(overlays.list()).thenReturn(List.of());
-        when(channels.list()).thenReturn(List.of(channel));
-        stubCompletePrice(prices, "dashscope/rerank");
-        when(snapshots.findAll()).thenReturn(Map.of());
-        when(snapshots.find("dashscope/rerank")).thenReturn(Optional.empty());
-        ModelCatalogService service = new ModelCatalogService(
-                mapper, overlays, channels, prices, snapshots,
-                mock(com.uwork.server.modelgateway.adapter.dao.ModelDefaultsRepository.class),
-                ClockHolder.system());
-
-        ModelCatalogService.ModelSnapshot view = service.snapshots().getFirst();
-        assertThat(view.state()).isEqualTo("ready");
-        assertThat(view.defaultState()).isEqualTo("ready");
-        assertThat(view.kind()).isEqualTo(ModelKind.RERANK);
-        assertThat(view.pricingScheme()).isEqualTo(PricingScheme.INPUT_TOKEN_ONLY);
-        assertThatCode(() -> service.requireDefaultReady("dashscope/rerank", ModelKind.RERANK))
-                .doesNotThrowAnyException();
-        assertThatCode(() -> service.requireGatewayReady("dashscope/rerank", ModelKind.RERANK))
-                .doesNotThrowAnyException();
-        assertThatThrownBy(() -> service.requireDefaultReady("dashscope/rerank", ModelKind.EMBEDDING))
-                .isInstanceOfSatisfying(ApiException.class, e -> {
-                    assertThat(e.code()).isEqualTo("MODEL_NOT_READY");
-                    assertThat(e.extraProperties().get("model_state")).isEqualTo("kind_mismatch");
-                });
-        assertThatThrownBy(() -> service.requireGatewayReady("dashscope/rerank", ModelKind.EMBEDDING))
-                .isInstanceOfSatisfying(ApiException.class, e -> {
-                    assertThat(e.code()).isEqualTo("GATEWAY_MODEL_NOT_FOUND");
-                    assertThat(e.extraProperties().get("model_state")).isEqualTo("kind_mismatch");
-                });
     }
 
     private static void stubCompletePrice(PriceModelQueryService prices, String modelId) {

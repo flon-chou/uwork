@@ -31,7 +31,6 @@ DEFAULTS: dict[str, Any] = {
     "version": 3,
     "memory_model_id": "qwen3.8-flash",
     "embedding_model_id": "openai/text-embedding-3-small",
-    "rerank_model_id": "dashscope/qwen3-rerank",
     "updated_at": "2026-12-23T00:00:00Z",
 }
 
@@ -41,12 +40,7 @@ CATALOG: list[dict[str, Any]] = [
         "is_available": True,
         "embedding_dimensions": 1536,
         "capabilities": ["embedding"],
-    },
-    {
-        "model_id": "dashscope/qwen3-rerank",
-        "is_available": True,
-        "capabilities": ["rerank"],
-    },
+    }
 ]
 
 AUTH = RuntimeAuthState("login-token", "gw-token")
@@ -126,30 +120,16 @@ async def test_platform_defaults_resolved_read_only() -> None:
         "reason": None,
         "dimensions": 1536,
     }
-    assert body["rerank_model"] == {
-        "model_id": "dashscope/qwen3-rerank",
-        "label": "Dashscope/qwen3-Rerank",
-        "source": "platform",
-        "available": True,
-        "reason": None,
-    }
-    # 只读解析：读取默认配置与云端目录（向量取维度、重排取可用性），不构造模型实例
+    # 只读解析：读取默认配置与云端目录（维度取目录 embedding_dimensions），不构造模型实例
     assert [str(request.url.path) for request in captured] == [
         "/api/v1/model-defaults",
-        "/api/v1/models",
         "/api/v1/models",
     ]
 
 
 async def test_unconfigured_defaults_report_missing_without_fake_names() -> None:
     app, _ = _app(
-        {
-            "version": 0,
-            "memory_model_id": None,
-            "embedding_model_id": None,
-            "rerank_model_id": None,
-            "updated_at": None,
-        }
+        {"version": 0, "memory_model_id": None, "embedding_model_id": None, "updated_at": None}
     )
     body = await _get(app)
     assert body["version"] == 0
@@ -168,13 +148,6 @@ async def test_unconfigured_defaults_report_missing_without_fake_names() -> None
         "available": False,
         "reason": "账号级向量模型未配置",
         "dimensions": None,
-    }
-    assert body["rerank_model"] == {
-        "model_id": None,
-        "label": None,
-        "source": None,
-        "available": False,
-        "reason": "账号级重排模型未配置",
     }
 
 
@@ -201,7 +174,6 @@ async def test_unreachable_or_invalid_defaults_report_unavailable(kwargs: dict[s
     }
     assert body["memory_model"] == expected
     assert body["embedding_model"] == {**expected, "dimensions": None}
-    assert body["rerank_model"] == expected
 
 
 async def test_custom_chat_model_status_reflects_registry(
@@ -400,59 +372,6 @@ async def test_platform_embedding_unavailable_or_catalog_unreachable_reports_rea
     assert unreachable["embedding_model"]["dimensions"] is None
 
 
-async def test_rerank_model_status_reflects_catalog_and_rejects_custom() -> None:
-    unavailable_app, _ = _app(
-        catalog=[
-            {
-                "model_id": "dashscope/qwen3-rerank",
-                "is_available": False,
-                "capabilities": ["rerank"],
-            }
-        ]
-    )
-    unavailable = await _get(unavailable_app)
-    assert unavailable["rerank_model"] == {
-        "model_id": "dashscope/qwen3-rerank",
-        "label": "Dashscope/qwen3-Rerank",
-        "source": "platform",
-        "available": False,
-        "reason": "重排模型不可用：dashscope/qwen3-rerank",
-    }
-
-    missing_app, _ = _app(
-        {**DEFAULTS, "rerank_model_id": "dashscope/missing-rerank"},
-        catalog=[],
-    )
-    missing = await _get(missing_app)
-    assert missing["rerank_model"] == {
-        "model_id": "dashscope/missing-rerank",
-        "label": "Dashscope/missing-Rerank",
-        "source": "platform",
-        "available": False,
-        "reason": "重排模型不在平台目录：dashscope/missing-rerank",
-    }
-
-    custom_app, _ = _app({**DEFAULTS, "rerank_model_id": "byok:any"})
-    custom = await _get(custom_app)
-    assert custom["rerank_model"] == {
-        "model_id": "byok:any",
-        "label": None,
-        "source": "custom",
-        "available": False,
-        "reason": "重排模型仅支持平台目录模型",
-    }
-
-    unreachable_app, _ = _app(catalog_status=503, catalog=[])
-    unreachable = await _get(unreachable_app)
-    assert unreachable["rerank_model"] == {
-        "model_id": "dashscope/qwen3-rerank",
-        "label": "Dashscope/qwen3-Rerank",
-        "source": "platform",
-        "available": False,
-        "reason": "云端模型目录不可达（HTTP 503）",
-    }
-
-
 async def test_endpoint_assembled_in_account_runtime(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -487,5 +406,3 @@ async def test_endpoint_assembled_in_account_runtime(
     assert body["memory_model"]["reason"] == DEFAULTS_UNREACHABLE_REASON
     assert body["embedding_model"]["available"] is False
     assert body["embedding_model"]["reason"] == DEFAULTS_UNREACHABLE_REASON
-    assert body["rerank_model"]["available"] is False
-    assert body["rerank_model"]["reason"] == DEFAULTS_UNREACHABLE_REASON

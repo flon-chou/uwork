@@ -92,9 +92,8 @@ class NativeModelSnapshotTest {
         assertThat(pages.get()).isEqualTo(2);
         assertThat(result.path("candidates").size()).isEqualTo(2);
         JsonNode a = result.path("candidates").get(0);
-        assertThat(a.path("capabilities").size()).isEqualTo(14);
-        assertThat(a.path("capabilities").toString()).doesNotContain("Future");
-        assertThat(a.path("capabilities").toString()).contains("embedding", "rerank");
+        assertThat(a.path("capabilities").size()).isEqualTo(13);
+        assertThat(a.path("capabilities").toString()).doesNotContain("Future", "rerank");
         assertThat(a.path("context_window").asLong()).isEqualTo(1000000);
         assertThat(result.path("candidates").get(1).path("capabilities").isNull()).isTrue();
     }

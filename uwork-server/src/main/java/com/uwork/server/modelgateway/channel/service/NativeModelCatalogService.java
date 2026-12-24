@@ -167,8 +167,7 @@ public final class NativeModelCatalogService {
                 case "World-Model" -> List.of("world-model");
                 // AU 未列入官方枚举，按 qwen-audio-3.1-understanding 的名称与描述推断。
                 case "AU" -> List.of("audio-understanding");
-                case "ME" -> List.of("embedding");
-                case "TR" -> List.of("rerank");
+                case "ME", "TR" -> List.of("embedding");
                 default -> List.of();
             });
         }

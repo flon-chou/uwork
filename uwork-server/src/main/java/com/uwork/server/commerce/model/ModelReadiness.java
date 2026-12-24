@@ -11,7 +11,4 @@ public interface ModelReadiness {
 
     /** 平台默认模型（记忆模型/向量模型）就绪判定：不要求上架，渠道、价格与向量维度齐备即可。 */
     void requireDefaultReady(String modelId);
-
-    /** 平台级默认模型 ID（记忆模型/向量模型/重排模型，未配置为空），供组织许可收窄时并入本轮价格快照。 */
-    java.util.List<String> platformDefaultModelIds();
 }

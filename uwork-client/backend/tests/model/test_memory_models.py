@@ -49,7 +49,6 @@ DEFAULTS = {
     "version": 3,
     "memory_model_id": "qwen3.8-flash",
     "embedding_model_id": "openai/text-embedding-3-small",
-    "rerank_model_id": "dashscope/qwen3-rerank",
     "updated_at": "2026-12-23T00:00:00Z",
 }
 
@@ -111,20 +110,6 @@ async def test_resolve_builds_gateway_models_from_defaults() -> None:
     # 两模型实例独立、归属槽位待中间件种入
     assert models.chat_model.reply_hint == "unattributed"
     assert models.embedding_model.reply_hint == "unattributed"
-
-
-async def test_read_defaults_parses_optional_rerank_model_id() -> None:
-    defaults = await _client().read_defaults()
-    assert defaults.rerank_model_id == "dashscope/qwen3-rerank"
-    legacy = {key: value for key, value in DEFAULTS.items() if key != "rerank_model_id"}
-    parsed_legacy = await _client(legacy).read_defaults()
-    assert parsed_legacy.rerank_model_id is None
-
-
-async def test_read_rerank_model_id_returns_none_when_unavailable() -> None:
-    assert await _client().read_rerank_model_id() == "dashscope/qwen3-rerank"
-    assert await _client(error=httpx.ConnectError("unreachable")).read_rerank_model_id() is None
-    assert await _client({"version": "bad"}).read_rerank_model_id() is None
 
 
 async def test_missing_memory_model_explicitly_rejected() -> None:

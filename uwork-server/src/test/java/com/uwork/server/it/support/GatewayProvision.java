@@ -9,7 +9,6 @@ import com.uwork.server.common.PasswordHasher;
 import com.uwork.server.common.ShortId;
 import java.security.KeyPairGenerator;
 import java.util.Base64;
-import java.util.List;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
@@ -114,14 +113,7 @@ public final class GatewayProvision {
      * （ADR-028）：同一供应商只有一个夹具渠道，多个模型追加进同一份目录。
      */
     public static void seedReadinessFixture(JdbcTemplate jdbc, String modelId) {
-        seedReadinessFixture(jdbc, modelId, List.of());
-    }
-
-    public static void seedReadinessFixture(JdbcTemplate jdbc, String modelId, List<String> capabilities) {
-        String capabilitiesJson = capabilities == null || capabilities.isEmpty() ? ""
-                : ",\"capabilities\":" + capabilitiesJson(capabilities);
-        String entry = "{\"model_id\":\"" + modelId + "\",\"upstream_model_id\":\"" + modelId + "\""
-                + capabilitiesJson + "}";
+        String entry = "{\"model_id\":\"" + modelId + "\",\"upstream_model_id\":\"" + modelId + "\"}";
         jdbc.update(
                 "INSERT INTO business_model_channel (id, name, provider, api_key_cipher,"
                         + " model_catalog, status) VALUES ('chnreadiness', 'readiness-channel',"
@@ -145,10 +137,6 @@ public final class GatewayProvision {
                         + " '2026-01-01 00:00:00')",
                 ShortId.next(), modelId);
         seedOverlay(jdbc, modelId);
-    }
-
-    private static String capabilitiesJson(List<String> capabilities) {
-        return "[" + String.join(",", capabilities.stream().map(c -> "\"" + c + "\"").toList()) + "]";
     }
 
     public static void seedOverlay(JdbcTemplate jdbc, String modelId) {

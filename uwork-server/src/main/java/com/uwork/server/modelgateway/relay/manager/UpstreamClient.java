@@ -89,14 +89,6 @@ public class UpstreamClient {
                 requestTimeout, false);
     }
 
-    /** 统一重排出口上游发送（§6.5.7）：目标 URL 由渠道适配器解析（原生 rerank_url 或自定义 /reranks）。 */
-    public UpstreamResponse sendRerank(
-            String url, String apiKey, byte[] body, Duration requestTimeout)
-            throws IOException, InterruptedException {
-        return execute(ChannelUpstreamRequest.rerankRequest(url, apiKey, body),
-                requestTimeout, false);
-    }
-
     private UpstreamResponse execute(
             okhttp3.Request request, Duration requestTimeout, boolean strictUpstream)
             throws IOException, InterruptedException {

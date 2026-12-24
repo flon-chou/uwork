@@ -422,8 +422,6 @@ public class RoundService {
                 for (var entry : allowed) {
                     fromRules.add(entry.asString());
                 }
-                // 组织许可收窄时平台默认模型（记忆/向量/重排）调用仍属本轮，须并入冻结价格集
-                fromRules.addAll(models.platformDefaultModelIds());
                 granted.clear();
                 granted.addAll(fromRules);
             } else {

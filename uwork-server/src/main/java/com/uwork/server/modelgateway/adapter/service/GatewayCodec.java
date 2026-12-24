@@ -3,7 +3,6 @@ package com.uwork.server.modelgateway.adapter.service;
 import com.uwork.server.modelgateway.relay.model.AnthropicMessagesRequest;
 import com.uwork.server.modelgateway.relay.model.GatewayChatRequest;
 import com.uwork.server.modelgateway.relay.model.GatewayEmbeddingsRequest;
-import com.uwork.server.modelgateway.relay.model.GatewayRerankRequest;
 import cn.hutool.crypto.digest.DigestUtil;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -174,130 +173,6 @@ public class GatewayCodec {
         }
         out.put("model", upstreamModelId);
         return lenient.writeValueAsBytes(out);
-    }
-
-    private static final Set<String> RERANK_FIELDS = Set.of("model", "query", "documents", "top_n");
-
-    /** 统一重排出口严格解码（§6.5.7）：白名单外字段与形状非法均显式拒绝。 */
-    public GatewayRerankRequest decodeRerank(byte[] rawBody) {
-        tools.jackson.databind.JsonNode root;
-        try {
-            root = lenient.readTree(rawBody);
-        } catch (Exception e) {
-            throw new IllegalArgumentException("请求体不是合法 JSON：" + e.getMessage());
-        }
-        if (root == null || !root.isObject()) {
-            throw new IllegalArgumentException("请求体必须是 JSON 对象");
-        }
-        for (String field : root.propertyNames()) {
-            if (!RERANK_FIELDS.contains(field)) {
-                throw new IllegalArgumentException("请求含未登记顶层字段：" + field);
-            }
-        }
-        tools.jackson.databind.JsonNode model = root.get("model");
-        if (model == null || !model.isTextual() || model.asText().isBlank()) {
-            throw new IllegalArgumentException("model 必须是非空字符串");
-        }
-        tools.jackson.databind.JsonNode query = root.get("query");
-        if (query == null || !query.isTextual() || query.asText().isBlank()) {
-            throw new IllegalArgumentException("query 必须是非空字符串");
-        }
-        tools.jackson.databind.JsonNode documents = root.get("documents");
-        if (documents == null || !documents.isArray() || documents.isEmpty()) {
-            throw new IllegalArgumentException("documents 必须是非空字符串数组");
-        }
-        List<String> values = new ArrayList<>();
-        for (tools.jackson.databind.JsonNode item : documents) {
-            if (!item.isTextual() || item.asText().isBlank()) {
-                throw new IllegalArgumentException("documents 必须是非空字符串数组");
-            }
-            values.add(item.asText());
-        }
-        Integer topN = parseTopN(root.get("top_n"), values.size());
-        return new GatewayRerankRequest(model.asText(), query.asText(), List.copyOf(values), topN);
-    }
-
-    private static Integer parseTopN(tools.jackson.databind.JsonNode node, int documentCount) {
-        if (node == null || node.isNull()) {
-            return null;
-        }
-        if (!node.isIntegralNumber() || !node.canConvertToInt()
-                || node.asInt() <= 0 || node.asInt() > documentCount) {
-            throw new IllegalArgumentException("top_n 必须是正整数且不超过 documents 数量");
-        }
-        return node.asInt();
-    }
-
-    /** 重排上游请求体：dashscope 原生 {model,input:{query,documents},parameters:{top_n}}；openai 扁平体。 */
-    public byte[] encodeRerankUpstream(GatewayRerankRequest request, String upstreamModelId, String protocol) {
-        Map<String, Object> out = new LinkedHashMap<>();
-        if ("dashscope".equals(protocol)) {
-            out.put("model", upstreamModelId);
-            Map<String, Object> input = new LinkedHashMap<>();
-            input.put("query", request.query());
-            input.put("documents", request.documents());
-            out.put("input", input);
-            if (request.top_n() != null) {
-                Map<String, Object> parameters = new LinkedHashMap<>();
-                parameters.put("top_n", request.top_n());
-                out.put("parameters", parameters);
-            }
-            return lenient.writeValueAsBytes(out);
-        }
-        out.put("model", upstreamModelId);
-        out.put("query", request.query());
-        out.put("documents", request.documents());
-        if (request.top_n() != null) {
-            out.put("top_n", request.top_n());
-        }
-        return lenient.writeValueAsBytes(out);
-    }
-
-    /**
-     * 重排响应归一（§6.5.7）：dashscope 取 output.results，openai 取顶层 results；
-     * 输出统一 {results:[{index,relevance_score}], usage}。结构非法显式抛错（由控制器包装为
-     * GATEWAY_UPSTREAM_REJECTED 语义），不静默透传。
-     */
-    public String normalizeRerankResponse(String upstreamBody, String protocol) {
-        tools.jackson.databind.JsonNode root;
-        try {
-            root = lenient.readTree(upstreamBody);
-        } catch (Exception e) {
-            throw new IllegalArgumentException("上游重排响应不是合法 JSON");
-        }
-        if (root == null || !root.isObject()) {
-            throw new IllegalArgumentException("上游重排响应必须是 JSON 对象");
-        }
-        tools.jackson.databind.JsonNode resultsNode = "dashscope".equals(protocol)
-                ? root.path("output").path("results")
-                : root.path("results");
-        if (!resultsNode.isArray()) {
-            throw new IllegalArgumentException("上游重排响应缺少 results 数组");
-        }
-        tools.jackson.databind.node.ObjectNode normalized = lenient.createObjectNode();
-        tools.jackson.databind.node.ArrayNode results = normalized.putArray("results");
-        for (tools.jackson.databind.JsonNode item : resultsNode) {
-            if (!item.isObject()) {
-                throw new IllegalArgumentException("上游重排结果项必须是对象");
-            }
-            tools.jackson.databind.JsonNode index = item.path("index");
-            if (!index.isIntegralNumber() || !index.canConvertToInt()) {
-                throw new IllegalArgumentException("上游重排结果 index 必须是整数");
-            }
-            tools.jackson.databind.node.ObjectNode entry = results.addObject();
-            entry.put("index", index.asInt());
-            tools.jackson.databind.JsonNode score = item.path("relevance_score");
-            if (score.isMissingNode()) {
-                entry.putNull("relevance_score");
-            } else {
-                entry.set("relevance_score", score);
-            }
-        }
-        tools.jackson.databind.JsonNode usage = root.path("usage");
-        if (usage.isObject()) {
-            normalized.set("usage", usage);
-        }
-        return normalized.toString();
     }
 
     /** 仅保留显式出现过的顶层字段（null＝未配置不下发，§9.10-①）。 */

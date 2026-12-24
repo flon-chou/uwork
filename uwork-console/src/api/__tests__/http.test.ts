@@ -158,8 +158,6 @@ describe('模型商业化域 API', () => {
     provider: 'deepseek',
     icon_url: 'https://cloud.test/model-icons/deepseek.svg',
     state: 'ready',
-    model_kind: 'chat',
-    pricing_scheme: 'token_four_dim',
     is_available: true,
     default_level: 'high',
     rate_version: 3,

@@ -1,6 +1,5 @@
 package com.uwork.server.modelgateway.channel.service;
 
-import com.uwork.server.commerce.model.PricingScheme;
 import com.uwork.server.commerce.pricing.dto.ProviderPriceInput;
 import com.uwork.server.commerce.pricing.dto.ProviderPriceInput.DimensionInput;
 import com.uwork.server.commerce.pricing.dto.ProviderPriceInput.TierInput;
@@ -48,14 +47,6 @@ public final class UpstreamPriceMapper {
 
     /** 无法映射（非 tokens 计价、结构未登记、阶梯与思考差价无法承载等）返回 empty。 */
     public static Optional<ProviderPriceInput> map(JsonNode pricesRaw) {
-        return map(pricesRaw, PricingScheme.TOKEN_FOUR_DIM);
-    }
-
-    /** 按计价形态映射：输入单向仅接受单一标准段含 input_token；四维沿用原规则。 */
-    public static Optional<ProviderPriceInput> map(JsonNode pricesRaw, PricingScheme scheme) {
-        if (scheme == PricingScheme.INPUT_TOKEN_ONLY) {
-            return mapInputOnly(pricesRaw);
-        }
         if (pricesRaw == null || !pricesRaw.isArray() || pricesRaw.isEmpty()) {
             return Optional.empty();
         }
@@ -98,41 +89,6 @@ public final class UpstreamPriceMapper {
         return Optional.of(new ProviderPriceInput(CURRENCY, PRICE_UNIT,
                 priced(base.inputUncached()), priced(base.cacheRead()),
                 priced(base.cacheWrite()), priced(base.output()), thinking, tierInputs, List.of()));
-    }
-
-    /** 输入单向：仅接受单一标准价目段（range_name=Default 或仅 standard band）且含 input_token，其余场景返回 empty。 */
-    private static Optional<ProviderPriceInput> mapInputOnly(JsonNode pricesRaw) {
-        if (pricesRaw == null || !pricesRaw.isArray() || pricesRaw.size() != 1) {
-            return Optional.empty();
-        }
-        JsonNode range = pricesRaw.get(0);
-        if (!range.isObject()) return Optional.empty();
-        JsonNode rangeName = range.path("range_name");
-        JsonNode prices = range.path("prices");
-        if (!rangeName.isTextual() || !prices.isArray() || prices.isEmpty()) return Optional.empty();
-        BigDecimal input = null;
-        for (JsonNode entry : prices) {
-            if (!entry.isObject()) return Optional.empty();
-            JsonNode typeNode = entry.path("type");
-            JsonNode unitNode = entry.path("price_unit");
-            if (!typeNode.isTextual() || !unitNode.isTextual()) return Optional.empty();
-            String band = normalizeBand(entry.path("time_band"));
-            if (!"standard".equals(band)) return Optional.empty();
-            boolean inputToken = INPUT_TOKEN.equals(typeNode.asText());
-            if (!PRICE_UNIT.equals(unitNode.asText())) {
-                if (inputToken) return Optional.empty();
-                continue;
-            }
-            BigDecimal value = price(entry.path("price"));
-            if (value == null) return Optional.empty();
-            if (inputToken) {
-                input = input == null ? value : max(input, value);
-            }
-        }
-        if (input == null) return Optional.empty();
-        DimensionInput declaredFree = new DimensionInput(PriceDimensionState.DECLARED_FREE, null);
-        return Optional.of(new ProviderPriceInput(CURRENCY, PRICE_UNIT,
-                priced(input), declaredFree, declaredFree, declaredFree, null, List.of(), List.of()));
     }
 
     private static Optional<ProviderPriceInput> build(Dims base, Dims peak, List<TierInput> tiers) {

@@ -1,7 +1,5 @@
 package com.uwork.server.modelgateway.channel.service;
 
-import com.uwork.server.commerce.model.ModelClassificationPort;
-import com.uwork.server.commerce.model.PricingScheme;
 import com.uwork.server.commerce.pricing.dao.ExchangeRatioRepository;
 import com.uwork.server.commerce.pricing.dao.PriceModelRepository;
 import com.uwork.server.commerce.pricing.dto.ProviderPriceInput;
@@ -43,13 +41,12 @@ public class UpstreamPriceSyncService {
     private final ModelPriceAdminService modelPrices;
     private final ClockHolder clock;
     private final ObjectMapper mapper;
-    private final ModelClassificationPort classification;
 
     public UpstreamPriceSyncService(PriceModelRepository repository,
             ExchangeRatioRepository exchangeRatios,
             ProviderPriceAdminService providerPrices,
             PriceModelQueryService priceQuery, ModelPriceAdminService modelPrices, ClockHolder clock,
-            ObjectMapper mapper, ModelClassificationPort classification) {
+            ObjectMapper mapper) {
         this.repository = repository;
         this.exchangeRatios = exchangeRatios;
         this.providerPrices = providerPrices;
@@ -57,17 +54,6 @@ public class UpstreamPriceSyncService {
         this.modelPrices = modelPrices;
         this.clock = clock;
         this.mapper = mapper;
-        this.classification = classification;
-    }
-
-    private PricingScheme schemeOf(String modelId) {
-        return classification.classify(modelId).pricingScheme();
-    }
-
-    private static ProviderPriceInput normalizedFor(PricingScheme scheme, ProviderPriceInput input) {
-        return scheme == PricingScheme.INPUT_TOKEN_ONLY
-                ? ProviderPriceAdminService.normalizeInputOnly(input)
-                : input;
     }
 
     /** 重新同步价格差异（before 为当前最新原价摘要或 null，after 为合并后的新原价摘要）。 */
@@ -78,31 +64,27 @@ public class UpstreamPriceSyncService {
         if (repository.findLatestProviderPrice(modelId).isPresent()) {
             return false;
         }
-        PricingScheme scheme = schemeOf(modelId);
-        Optional<ProviderPriceInput> mapped = UpstreamPriceMapper.map(pricesRaw, scheme);
+        Optional<ProviderPriceInput> mapped = UpstreamPriceMapper.map(pricesRaw);
         if (mapped.isEmpty()) {
             return false;
         }
-        ProviderPriceInput normalized = normalizedFor(scheme, mapped.get());
-        ProviderPriceAdminService.validate(modelId, normalized);
-        providerPrices.publish(modelId, normalized);
+        ProviderPriceAdminService.validate(modelId, mapped.get());
+        providerPrices.publish(modelId, mapped.get());
         return true;
     }
 
     /** 计算重新同步的价格差异；候选人价目无法映射时 optional 为空（不生成价格差异）。 */
     public Optional<PriceChange> change(String modelId, JsonNode currentSnapshotPricesRaw,
             JsonNode candidatePricesRaw) {
-        PricingScheme scheme = schemeOf(modelId);
-        Optional<ProviderPriceInput> next = UpstreamPriceMapper.map(candidatePricesRaw, scheme);
+        Optional<ProviderPriceInput> next = UpstreamPriceMapper.map(candidatePricesRaw);
         if (next.isEmpty()) {
             return Optional.empty();
         }
         ProviderPriceInput current = currentInput(modelId);
-        ProviderPriceInput lastMapped = UpstreamPriceMapper.map(currentSnapshotPricesRaw, scheme).orElse(null);
+        ProviderPriceInput lastMapped = UpstreamPriceMapper.map(currentSnapshotPricesRaw).orElse(null);
         Merge merge = merge(next.get(), current, lastMapped);
-        ProviderPriceInput normalized = normalizedFor(scheme, merge.input());
         JsonNode before = current == null ? mapper.nullNode() : summary(current);
-        JsonNode after = summary(normalized);
+        JsonNode after = summary(merge.input());
         return Optional.of(new PriceChange(!sameValue(before, after), merge.operatorMaintained(), before, after));
     }
 
@@ -118,16 +100,14 @@ public class UpstreamPriceSyncService {
      * 平台兑换比例未设置时整体拒绝且不写入（EXCHANGE_RATIO_UNSET）。
      */
     public void publishConfirmed(String modelId, JsonNode currentSnapshotPricesRaw, JsonNode candidatePricesRaw) {
-        PricingScheme scheme = schemeOf(modelId);
-        Optional<ProviderPriceInput> next = UpstreamPriceMapper.map(candidatePricesRaw, scheme);
+        Optional<ProviderPriceInput> next = UpstreamPriceMapper.map(candidatePricesRaw);
         if (next.isEmpty()) {
             throw new IllegalArgumentException("上游原价无法映射：" + modelId);
         }
         ProviderPriceInput current = currentInput(modelId);
-        ProviderPriceInput lastMapped = UpstreamPriceMapper.map(currentSnapshotPricesRaw, scheme).orElse(null);
+        ProviderPriceInput lastMapped = UpstreamPriceMapper.map(currentSnapshotPricesRaw).orElse(null);
         Merge merge = merge(next.get(), current, lastMapped);
-        ProviderPriceInput normalized = normalizedFor(scheme, merge.input());
-        ProviderPriceAdminService.validate(modelId, normalized);
+        ProviderPriceAdminService.validate(modelId, merge.input());
         Optional<ModelPriceVersionDO> platform = priceQuery.findLatestModelPrice(modelId);
         BigDecimal exchangeRatio = null;
         if (platform.isPresent()) {
@@ -138,7 +118,7 @@ public class UpstreamPriceSyncService {
                             HttpStatus.CONFLICT,
                             "平台兑换比例未设置，请先在系统设置「计费设置」维护"));
         }
-        providerPrices.publish(modelId, normalized);
+        providerPrices.publish(modelId, merge.input());
         if (platform.isPresent()) {
             ModelPriceVersionDO existing = platform.get();
             Instant effectiveFrom = clock.now();

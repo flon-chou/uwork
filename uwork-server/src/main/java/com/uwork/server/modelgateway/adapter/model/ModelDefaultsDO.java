@@ -7,6 +7,5 @@ public record ModelDefaultsDO(
         int version,
         String memoryModelId,
         String embeddingModelId,
-        String rerankModelId,
         String updatedBy,
         Instant createdAt) {}

@@ -229,9 +229,6 @@ export type AdminModelState =
   | 'embedding_dimension_incomplete'
   | 'disabled';
 
-export type ModelKind = 'chat' | 'embedding' | 'rerank';
-export type PricingScheme = 'token_four_dim' | 'input_token_only';
-
 export interface ProviderPricePublishInput {
   model_id: string;
   currency: string;
@@ -346,8 +343,6 @@ export interface AdminModel {
   state: AdminModelState;
   /** 默认用途就绪状态：渠道、价格与维度齐备即可，不要求上架；显式下架仍为 disabled。 */
   default_state?: AdminModelState;
-  model_kind: ModelKind;
-  pricing_scheme: PricingScheme;
   is_available: boolean;
   default_level: string | null;
   default_level_override?: string | null;
@@ -452,19 +447,17 @@ export const updateModelDefaults = (modelId: string, body: ModelDefaultsRequest)
     body,
   });
 
-/** 平台级默认模型配置（system_model_defaults，ADR-034）：记忆模型、向量模型与重排模型，缺省 null 表示未配置。 */
+/** 平台级默认模型配置（system_model_defaults，ADR-034）：记忆模型与向量模型，缺省 null 表示未配置。 */
 export interface PlatformModelDefaults {
   version: number;
   memory_model_id: string | null;
   embedding_model_id: string | null;
-  rerank_model_id: string | null;
   updated_at: string | null;
 }
 
 export interface PlatformModelDefaultsUpdate {
   memory_model_id: string | null;
   embedding_model_id: string | null;
-  rerank_model_id: string | null;
 }
 
 export const getPlatformModelDefaults = () =>

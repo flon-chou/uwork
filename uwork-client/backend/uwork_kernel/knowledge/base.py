@@ -278,24 +278,9 @@ class KbRuntime:
         self.blob_store = blob_store
         self._service: Any = None
         from uwork_kernel.knowledge.rag import build_rag_middleware_factory
-        from uwork_kernel.model import catalog as model_catalog
-        from uwork_kernel.model.config import RERANK_MODEL_REQUIRED, ModelConfigUnavailable
-        from uwork_kernel.model.custom_store import BYOK_MODEL_PREFIX
-
-        async def resolve_rerank_model() -> Any | None:
-            model_id = await account_models.read_rerank_model_id()
-            if not model_id:
-                return None
-            if model_id.startswith(BYOK_MODEL_PREFIX):
-                raise ModelConfigUnavailable(
-                    RERANK_MODEL_REQUIRED, "重排模型仅支持平台目录模型"
-                )
-            return model_catalog.build_gateway_rerank_model(server_url, model_id)
 
         self.rag_factory = build_rag_middleware_factory(
-            manager,
-            session_kb_ids_reader(storage),
-            rerank_model_of=resolve_rerank_model,
+            manager, session_kb_ids_reader(storage)
         )
 
     def bind_app(self, app: Any, secret: bytes) -> None:

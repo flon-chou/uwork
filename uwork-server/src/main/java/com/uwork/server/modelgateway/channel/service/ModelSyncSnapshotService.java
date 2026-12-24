@@ -238,12 +238,6 @@ public class ModelSyncSnapshotService {
         return capabilities != null && capabilities.contains("embedding");
     }
 
-    /** 重排模型判定：有效能力标签含 rerank。 */
-    public static boolean isRerankModel(CatalogEntry entry, JsonNode source) {
-        List<String> capabilities = effectiveCapabilities(entry, source);
-        return capabilities != null && capabilities.contains("rerank");
-    }
-
     /** 有效向量维度：运营覆盖优先，否则上游快照列；缺失或非正整数返回 null。 */
     public static Integer effectiveEmbeddingDimensions(JsonNode source) {
         if (source == null) return null;

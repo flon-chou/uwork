@@ -11,8 +11,8 @@
   归属当前轮）；轮外文档嵌入与显式检索经辅助轮归属（§8.19.1）。
 - 检索失败显式化（A-5/S-7）：普通故障入流 ``retrieval_failed``（可重试、
   主流程不阻断）；耗尽/鉴权拒绝入流 ``retrieval_fatal``（US-CLI-46 停链）。
-- rerank 由平台默认重排模型驱动：未配置不装配；装配时经 ``RecordingRerankModel``
-  包装——失败保向量序并显式标注 ``rerank_failed``。
+- rerank 默认关；开启时经 ``RecordingRerankModel`` 包装——失败保向量序并
+  显式标注 ``rerank_failed``。
 """
 
 from __future__ import annotations
@@ -179,36 +179,21 @@ class RecordingRerankModel(ChatModelBase):
             self._monitor.record_rerank_failure(f"{type(exc).__name__}: {exc}")
             raise
 
-    async def generate_structured_output(
-        self, *args: Any, **kwargs: Any
-    ) -> Any:
-        try:
-            return await self._inner.generate_structured_output(*args, **kwargs)
-        except Exception as exc:
-            self._monitor.record_rerank_failure(f"{type(exc).__name__}: {exc}")
-            raise
-
     async def _call_api(self, *args: Any, **kwargs: Any) -> Any:
         return await self._inner._call_api(*args, **kwargs)
 
 
 class KbAttributionMiddleware(MiddlewareBase):
-    """会话内检索轮归属：每轮把 reply_id 种入嵌入模型与重排模型。"""
+    """会话内检索轮归属：每轮把 reply_id 种入挂接库句柄的嵌入模型。"""
 
-    def __init__(
-        self, handles: list[Any], rerank_model: Any | None = None
-    ) -> None:
+    def __init__(self, handles: list[Any]) -> None:
         self._handles = handles
-        self._rerank_model = rerank_model
 
     def _seed(self, reply_id: str) -> None:
         for handle in self._handles:
             model = getattr(handle, "embedding_model", None)
             if model is not None and hasattr(model, "reply_hint"):
                 model.reply_hint = reply_id
-        rerank_model = self._rerank_model
-        if rerank_model is not None and hasattr(rerank_model, "reply_hint"):
-            rerank_model.reply_hint = reply_id
 
     async def on_reply(
         self,
@@ -235,9 +220,9 @@ def build_rag_middleware_factory(
     manager: Any,
     session_kb_ids_of: SessionKbIdsOf,
     monitor: RetrievalMonitor | None = None,
-    rerank_model_of: Callable[[], Awaitable[ChatModelBase | None]] | None = None,
+    rerank_model_of: Callable[[], ChatModelBase | None] | None = None,
 ) -> Callable[..., Awaitable[list[MiddlewareBase]]]:
-    """RAG 工厂（agentic 模式；rerank 由平台默认模型驱动，未配置则不装配）。
+    """RAG 工厂（agentic 模式；rerank 默认关——provider 为 None 即不开启）。
 
     挂接库范围来自官方会话配置字段（``session_kb_ids_of``）；句柄经官方
     管理器内核解析（``resolve_knowledge``），跨库不串。句柄解析失败显式
@@ -267,8 +252,8 @@ def build_rag_middleware_factory(
                     f"知识库不可用（不存在或锁定嵌入模型不可用）：{kb_id}",
                 ) from exc
             handles.append(handle)
-        rerank = await rerank_model_of() if rerank_model_of is not None else None
-        middlewares.append(KbAttributionMiddleware(handles, rerank_model=rerank))
+        rerank = rerank_model_of() if rerank_model_of is not None else None
+        middlewares.append(KbAttributionMiddleware(handles))
         rag = RAGMiddleware(
             knowledge_bases=handles,
             parameters=RAGMiddleware.Parameters(mode="agentic", top_k=5),

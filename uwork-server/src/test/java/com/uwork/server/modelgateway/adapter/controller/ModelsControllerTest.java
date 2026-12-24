@@ -30,13 +30,9 @@ class ModelsControllerTest {
         when(auth.resolve(anyString())).thenReturn(new SessionPrincipal("acct", "s", "d", 1));
         when(models.snapshots()).thenReturn(List.of(
                 new ModelSnapshot("deepseek-chat", new OverlayDO("deepseek-chat", true, "medium", null, null),
-                        "ready", null, "ready", null, "deepseek", List.of("ch1"), 0,
-                        com.uwork.server.commerce.model.ModelKind.CHAT,
-                        com.uwork.server.commerce.model.PricingScheme.TOKEN_FOUR_DIM),
+                        "ready", null, "ready", null, "deepseek", List.of("ch1"), 0),
                 new ModelSnapshot("private-model", new OverlayDO("private-model", true, "medium", null, null),
-                        "ready", null, "ready", null, "company-private", List.of("ch2"), 1,
-                        com.uwork.server.commerce.model.ModelKind.CHAT,
-                        com.uwork.server.commerce.model.PricingScheme.TOKEN_FOUR_DIM)));
+                        "ready", null, "ready", null, "company-private", List.of("ch2"), 1)));
         when(prices.listEffective(org.mockito.ArgumentMatchers.any())).thenReturn(List.of());
         ModelsController controller = new ModelsController(
                 models, prices, ClockHolder.system(), auth, new ProviderIconService(),

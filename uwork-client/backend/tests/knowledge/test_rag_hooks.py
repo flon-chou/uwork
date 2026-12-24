@@ -247,7 +247,6 @@ async def test_official_auto_attach_path_is_blocked_but_index_worker_allowed(
 
 async def test_kb_attribution_middleware_seeds_reply_hint() -> None:
     model = SimpleNamespace(reply_hint="unattributed")
-    rerank_model = SimpleNamespace(reply_hint="unattributed")
     handle = SimpleNamespace(embedding_model=model)
     agent = SimpleNamespace(
         state=SimpleNamespace(context=[], reply_id="reply-continued-1")
@@ -258,13 +257,12 @@ async def test_kb_attribution_middleware_seeds_reply_hint() -> None:
         yield SimpleNamespace(type="REPLY_START", reply_id="reply-round-1")
         yield SimpleNamespace(type="REPLY_END")
 
-    middleware = KbAttributionMiddleware([handle], rerank_model=rerank_model)
+    middleware = KbAttributionMiddleware([handle])
     events = []
     async for event in middleware.on_reply(agent, {"inputs": None}, stream):
         events.append(event)
     assert [event.type for event in events] == ["REPLY_START", "REPLY_END"]
     assert model.reply_hint == "reply-round-1"
-    assert rerank_model.reply_hint == "reply-round-1"
 
     async def stream_resume(**kwargs: Any) -> AsyncIterator[Any]:
         del kwargs
@@ -274,7 +272,6 @@ async def test_kb_attribution_middleware_seeds_reply_hint() -> None:
     async for _ in middleware.on_reply(agent, {"inputs": inputs}, stream_resume):
         pass
     assert model.reply_hint == "reply-continued-1"
-    assert rerank_model.reply_hint == "reply-continued-1"
 
 
 async def test_retrieval_failure_explicit_retryable_event() -> None:
@@ -363,24 +360,8 @@ async def test_rerank_default_off_and_failure_keeps_vector_order(
         middlewares = await factory(ACCOUNT, "a", "session-r")
         rag = next(m for m in middlewares if type(m).__name__ == "RAGMiddleware")
         assert rag._rerank_model is None, "rerank 默认关"
-
-        async def no_rerank() -> ChatModelBase | None:
-            return None
-
-        without_rerank = build_rag_middleware_factory(
-            stack.manager, session_ids, rerank_model_of=no_rerank
-        )
-        middlewares_none = await without_rerank(ACCOUNT, "a", "session-r")
-        rag_none = next(
-            m for m in middlewares_none if type(m).__name__ == "RAGMiddleware"
-        )
-        assert rag_none._rerank_model is None
-
-        async def failing_rerank() -> ChatModelBase:
-            return _FailingRerank()
-
         with_rerank = build_rag_middleware_factory(
-            stack.manager, session_ids, rerank_model_of=failing_rerank
+            stack.manager, session_ids, rerank_model_of=_FailingRerank
         )
         middlewares_wr = await with_rerank(ACCOUNT, "a", "session-r")
         rag_wr = next(
@@ -393,20 +374,6 @@ async def test_rerank_default_off_and_failure_keeps_vector_order(
         with pytest.raises(RuntimeError):
             await wrapped([TextBlock(text="重排查询")])
         assert monitor.rerank_failures, "重排失败必须记录（显式标注层）"
-
-        class _FailingStructured(_FailingRerank):
-            async def generate_structured_output(
-                self, *args: Any, **kwargs: Any
-            ) -> Any:
-                raise ValueError("重排输出非法")
-
-        monitor_struct = RetrievalMonitor()
-        wrapped_struct = RecordingRerankModel(_FailingStructured(), monitor_struct)
-        with pytest.raises(ValueError):
-            await wrapped_struct.generate_structured_output(
-                messages=[], structured_model=object
-            )
-        assert monitor_struct.rerank_failures, "structured 重排失败同样记录"
 
 
 def test_retrieval_failure_marker_strings() -> None:

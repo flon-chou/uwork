@@ -21,29 +21,25 @@ public class ModelDefaultsRepository {
 
     public Optional<ModelDefaultsDO> findLatest() {
         return jdbc.query(
-                        "SELECT version, memory_model_id, embedding_model_id, rerank_model_id, updated_by,"
-                                + " created_at"
+                        "SELECT version, memory_model_id, embedding_model_id, updated_by, created_at"
                                 + " FROM system_model_defaults ORDER BY version DESC LIMIT 1",
                         (rs, i) -> new ModelDefaultsDO(
                                 rs.getInt(1),
                                 configValue(rs.getString(2)),
                                 configValue(rs.getString(3)),
-                                configValue(rs.getString(4)),
-                                rs.getString(5),
-                                toInstant(rs.getTimestamp(6))))
+                                rs.getString(4),
+                                toInstant(rs.getTimestamp(5))))
                 .stream()
                 .findFirst();
     }
 
-    public void insert(int version, String memoryModelId, String embeddingModelId, String rerankModelId,
-            String updatedBy) {
+    public void insert(int version, String memoryModelId, String embeddingModelId, String updatedBy) {
         jdbc.update(
-                "INSERT INTO system_model_defaults (version, memory_model_id, embedding_model_id,"
-                        + " rerank_model_id, updated_by) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO system_model_defaults (version, memory_model_id, embedding_model_id, updated_by)"
+                        + " VALUES (?, ?, ?, ?)",
                 version,
                 storageValue(memoryModelId),
                 storageValue(embeddingModelId),
-                storageValue(rerankModelId),
                 updatedBy);
     }
 

@@ -8,7 +8,6 @@ import {
   ModelPicker,
   applySpaceModelPolicy,
   isEmbeddingModel,
-  isNonChatModel,
   modelSwitchPresentation,
   resolveComposerModel,
   splitModels,
@@ -410,36 +409,5 @@ describe("聊天模型选择器排除向量模型", () => {
     ]);
     expect(isEmbeddingModel(embeddingPlatform)).toBe(true);
     expect(isEmbeddingModel(plain)).toBe(false);
-  });
-
-  it("重排平台模型不进入聊天选择器、默认解析与分组", async () => {
-    const rerankPlatform: ModelRow = {
-      ...model("qwen3-rerank"),
-      capabilities: ["rerank"],
-      is_available: true,
-    };
-    const chatPlatform: ModelRow = {
-      ...model("deepseek-chat"),
-      capabilities: ["text"],
-      is_available: true,
-    };
-    expect(isNonChatModel(rerankPlatform)).toBe(true);
-    expect(isNonChatModel(chatPlatform)).toBe(false);
-    expect(resolveComposerModel([rerankPlatform, chatPlatform], null)).toBe("deepseek-chat");
-    expect(resolveComposerModel([rerankPlatform], null)).toBeNull();
-    expect(splitModels([rerankPlatform, chatPlatform]).platform.map((row) => row.model_id)).toEqual([
-      "deepseek-chat",
-    ]);
-
-    wrapper(
-      <ModelPicker
-        models={[rerankPlatform, chatPlatform]}
-        value="deepseek-chat"
-        onChange={vi.fn()}
-      />,
-    );
-    await openPicker();
-    expect(screen.getByRole("option", { name: "deepseek-chat" })).toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: "qwen3-rerank" })).toBeNull();
   });
 });

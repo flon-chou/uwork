@@ -192,12 +192,12 @@
 
 ## 建库向量模型只读展示与自定义模型用途（2026-12-23 记忆与向量模型能力补齐登记，US-CLI-104/105）
 
-- 只读真源：账号级模型默认配置由内核 `GET /v1/model-defaults` 只读解析，响应 `{version, memory_model, embedding_model, rerank_model, updated_at}`，每项 `{model_id, label, source, available, reason}`（向量模型另含 `dimensions`）；`source` 枚举 `platform`＝平台模型、`custom`＝自定义模型（向量模型展示为「本地档」）。云端不可达、未配置或模型不可用时如实返回 `null`／`available=false`＋`reason`，不编造默认值、不回落假模型名。客户端不提供记忆模型／向量模型／重排模型的选择、切换或保存入口（M9；重排启用口径见 US-CLI-76）。
+- 只读真源：账号级模型默认配置由内核 `GET /v1/model-defaults` 只读解析，响应 `{version, memory_model, embedding_model, updated_at}`，每项 `{model_id, label, source, available, reason}`（向量模型另含 `dimensions`）；`source` 枚举 `platform`＝平台模型、`custom`＝自定义模型（向量模型展示为「本地档」）。云端不可达、未配置或模型不可用时如实返回 `null`／`available=false`＋`reason`，不编造默认值、不回落假模型名。客户端不提供记忆模型／向量模型的选择、切换或保存入口（M9）。
 - 记忆页（`/settings/memory`）：不展示模型提示区（无空间空态与左右分栏两态均不展示）；仅按空间展示记忆卡与操作；不暴露记忆库物理路径。
 - 知识库页（`/knowledge`）：删除写死的嵌入模型与维度、删除「当前嵌入服务尚不可用」常驻告警与排障说明；缺省页与库列表页不展示账号级向量模型信息或技术原因，也不因向量模型未就绪禁用「新建知识库」按钮。
 - 建库：`POST /v1/kb` 请求体只传 `{name, description?}`，嵌入模型与维度由内核取账号级向量模型；点击「新建知识库」打开弹窗后，弹窗内只读展示建库使用的向量模型（模型名、来源「平台模型／本地档」、维度、配置版本与就绪状态；未配置或不可用时用面向用户文案提示暂不能新建并禁用「创建」，不展示技术原因），明示「建库后嵌入模型不可改，换模型须新建库」（维度建库即定，切换需全量重嵌入）；创建失败按内核错误码语义展示真实原因（如 `VECTOR_MODEL_REQUIRED`）。
 - 库卡片：名称＋建库锁定的嵌入模型徽标＋文档数＋索引状态，描述行保留「嵌入维度 N · 嵌入模型建库后不可改」；切换账号级向量模型后既有库仍显示建库锁定的旧模型。
 - 自定义模型登记（设置 → 模型 → 添加模型）：新增「用途」（对话／向量，默认对话）与「向量维度」（仅向量用途显示，必填正整数）；向量用途协议限 OpenAI 兼容（Anthropic 选项与 Anthropic 预设置灰），上下文窗口与支持思考不适用时隐藏；提交含 `purpose`（`chat`／`embedding`）与 `dimensions`（向量用途正整数、对话用途为空）。错误按内核错误码语义展示真实原因（如 `CUSTOM_MODEL_PURPOSE_INVALID`），校验失败不写入。
 - 自定义模型列表与编辑：列表行以标签区分用途（对话／向量）；编辑弹窗对向量用途只编辑显示名称与向量维度，不出现思考档位与上下文窗口控件。
-- 聊天模型选择器排除非对话模型：平台行 `capabilities` 为数组且含 `embedding` 或 `rerank` 的、以及自定义行 `purpose='embedding'` 的，一律不进入聊天模型选择器（含草稿默认模型解析）、模型偏好管理弹窗的偏好表、设置中心「模型」页平台列表与组织授权模型展示；`capabilities` 为 `null`（上游未提供）的平台行保留为聊天候选。
+- 聊天模型选择器排除向量模型：平台行 `capabilities` 为数组且含 `embedding` 的、以及自定义行 `purpose='embedding'` 的，一律不进入聊天模型选择器（含草稿默认模型解析）、模型偏好管理弹窗的偏好表、设置中心「模型」页平台列表与组织授权模型展示；`capabilities` 为 `null`（上游未提供）的平台行保留为聊天候选。
 - 进程间通道：`modelDefaults:get`（main 经票据通道调内核 `GET /v1/model-defaults`，preload 暴露 `uwork.modelDefaults.get`）；渲染层零 electron 导入。

@@ -236,6 +236,15 @@ class OfficialKbApi:
     async def supported_content_types(self) -> dict[str, Any]:
         return await self._request("GET", "/knowledge_bases/supported_content_types")
 
+    async def update_knowledge_base(
+        self, knowledge_base_id: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        return await self._request(
+            "PATCH",
+            f"/knowledge_bases/{knowledge_base_id}",
+            json_body=payload,
+        )
+
     async def delete_document(
         self, knowledge_base_id: str, document_id: str
     ) -> None:

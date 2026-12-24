@@ -30,6 +30,7 @@ from uwork_kernel.knowledge.importer import (
     OfficialKbError,
     sanitize_filename,
 )
+from uwork_kernel.knowledge.metadata import KbMetadata
 from uwork_kernel.knowledge.projection import (
     project_document,
     project_kb,
@@ -98,6 +99,11 @@ class KbService:
             blob_store=blob_store,
             manager=manager,
         )
+        self.metadata = KbMetadata(
+            account_id=account_id,
+            kb_api=kb_api,
+            storage=storage,
+        )
 
     # —— 错误映射 ——
 
@@ -158,7 +164,7 @@ class KbService:
     async def create_kb(self, name: str, description: str = "") -> KbMeta:
         clean = name.strip()
         if not clean:
-            raise KbError(KB_NOT_FOUND, "库名不能为空")
+            raise ValueError("请输入知识库名称")
         model_id, dimensions = await self._resolve_account_embedding_model()
         credential_id = await self._ensure_platform_credential(model_id)
         payload = {

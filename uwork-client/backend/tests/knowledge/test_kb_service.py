@@ -17,6 +17,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from fastapi import FastAPI
 
 from tests.support.knowledge_fake_cloud import (
     DEFAULT_DIMENSIONS,
@@ -34,6 +35,7 @@ from uwork_kernel.api.kb import build_kb_router
 from uwork_kernel.assembly.app import build_app
 from uwork_kernel.knowledge.base import KbBlobStore
 from uwork_kernel.knowledge.importer import LOCAL_PARSERS, sanitize_filename
+from uwork_kernel.knowledge.metadata import KbMetadata
 from uwork_kernel.knowledge.projection import (
     DOC_STATES,
     ERROR_CODES,
@@ -456,6 +458,68 @@ async def test_locked_embedding_unavailable_when_catalog_unavailable(
             await stack.service.rebuild_index(meta.kb_id, confirm=True)
         assert rebuild_exc.value.code == KB_EMBEDDING_UNAVAILABLE
         assert cloud.embedding_snapshot() == []
+
+
+async def test_update_kb_metadata_and_listing(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        assert isinstance(stack.service.metadata, KbMetadata)
+        kb = await stack.service.create_kb("旧名", description="旧简介")
+        updated = await stack.service.metadata.update_kb(
+            kb.kb_id, name=" 新名 ", description=" 新简介 "
+        )
+        assert updated["kb_id"] == kb.kb_id
+        assert updated["name"] == "新名"
+        assert updated["description"] == "新简介"
+        assert updated["created_at"]
+        views = await stack.service.list_kbs()
+        assert views[0]["name"] == "新名"
+        assert views[0]["description"] == "新简介"
+        partial = await stack.service.metadata.update_kb(
+            kb.kb_id, description="仅改简介"
+        )
+        assert partial["name"] == "新名"
+        assert partial["description"] == "仅改简介"
+        duplicate = await stack.service.create_kb("新名")
+        listed = await stack.service.list_kbs()
+        assert len(listed) == 2
+        assert {row["kb_id"] for row in listed} == {kb.kb_id, duplicate.kb_id}
+
+
+async def test_update_kb_endpoint_validation_and_missing(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        kb = await stack.service.create_kb("端点改")
+        app = FastAPI()
+        app.include_router(build_kb_router(stack.service))
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://kernel",
+            trust_env=False,
+        ) as client:
+            updated = await client.patch(
+                f"/v1/kb/{kb.kb_id}",
+                json={"name": "端点新名", "description": "端点简介"},
+            )
+            assert updated.status_code == 200, updated.text
+            body = updated.json()
+            assert body["kb_id"] == kb.kb_id
+            assert body["name"] == "端点新名"
+            assert body["description"] == "端点简介"
+            assert body["created_at"]
+            empty = await client.patch(
+                f"/v1/kb/{kb.kb_id}", json={"name": "   "}
+            )
+            assert empty.status_code == 422
+            missing = await client.patch(
+                "/v1/kb/missing-kb", json={"name": "不存在"}
+            )
+            assert missing.status_code == 404
+            assert missing.json()["detail"]["code"] == KB_NOT_FOUND
+            created_empty = await client.post("/v1/kb", json={"name": " "})
+            assert created_empty.status_code == 422
 
 
 def test_projection_error_classification_covers_six_classes() -> None:

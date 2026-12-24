@@ -53,6 +53,11 @@ class KbCreateRequest(BaseModel):
     description: str = ""
 
 
+class KbUpdateRequest(BaseModel):
+    name: str | None = None
+    description: str | None = None
+
+
 class KbImportRequest(BaseModel):
     files: list[ImportFilePayload]
     confirmed_disclosure: bool = False
@@ -111,6 +116,14 @@ def build_kb_router(service: KbService) -> APIRouter:
             )
 
         return await _guard(call)
+
+    @router.patch("/v1/kb/{kb_id}")
+    async def update_kb(kb_id: str, body: KbUpdateRequest) -> dict[str, Any]:
+        return await _guard(
+            lambda: service.metadata.update_kb(
+                kb_id, name=body.name, description=body.description
+            )
+        )
 
     @router.delete("/v1/kb/{kb_id}")
     async def delete_kb(kb_id: str, body: KbConfirmRequest) -> dict[str, Any]:

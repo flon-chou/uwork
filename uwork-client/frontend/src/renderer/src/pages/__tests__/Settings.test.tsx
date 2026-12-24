@@ -136,19 +136,13 @@ export function renderSettings(section: SettingsSectionId = "models") {
   );
 }
 
-async function chooseCustomModels() {
-  const label = screen.getByRole("radio", { name: "自定义" }).closest("label");
-  if (label === null) throw new Error("自定义分段缺少可见标签");
-  await userEvent.click(label);
-}
-
 describe("设置中心页面", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
-  it("默认显示模型页与两个页头动作，并直接消费云端最终显示名", async () => {
+  it("模型页只承载自定义模型，页头无按钮且不展示平台模型", async () => {
     vi.stubGlobal("uwork", windowUwork({
       settings: {
         models: vi.fn(async () => ({
@@ -158,60 +152,15 @@ describe("设置中心页面", () => {
       },
     }));
     renderSettings();
-    expect(await screen.findByText("Qwen3.8-Flash")).toBeInTheDocument();
-    expect(screen.queryByText("qwen3.8-flash")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "模型管理" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "+ 添加模型" })).toBeInTheDocument();
-    expect(screen.queryByRole("columnheader", { name: "思考开关" })).toBeNull();
+    expect(await screen.findByText("还没有自定义模型")).toBeInTheDocument();
+    expect(screen.queryByText("Qwen3.8-Flash")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "模型管理" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "+ 添加模型" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: "自定义" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "添加模型" })).toBeInTheDocument();
   });
 
-  it("设置页未上架平台模型不展示", async () => {
-    vi.stubGlobal("uwork", windowUwork({
-      settings: {
-        models: vi.fn(async () => ({
-          overlay_available: true,
-          models: [
-            platformModel("available"),
-            platformModel("unavailable", { is_available: false, unavailable_reason: "未配置模型渠道" }),
-          ],
-        })),
-      },
-    }));
-    renderSettings();
-
-    expect(await screen.findByText("available")).toBeInTheDocument();
-    expect(screen.queryByText("unavailable")).not.toBeInTheDocument();
-  });
-
-  it("设置页平台模型不提供可用状态筛选", async () => {
-    vi.stubGlobal("uwork", windowUwork());
-    renderSettings();
-
-    expect(await screen.findByText("p1")).toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: "可用状态筛选" })).not.toBeInTheDocument();
-  });
-
-  it("平台模型列表展示供应商品牌图标", async () => {
-    vi.stubGlobal("uwork", windowUwork({
-      settings: {
-        models: vi.fn(async () => ({
-          overlay_available: true,
-          models: [platformModel("deepseek-chat", { label: "DeepSeek Chat" })],
-        })),
-      },
-    }));
-    renderSettings();
-
-    const name = await screen.findByText("DeepSeek Chat");
-    const row = name.closest(".uw-model-row");
-    expect(row).not.toBeNull();
-    expect(within(row as HTMLElement).getByAltText("")).toHaveAttribute(
-      "src",
-      "https://cloud.test/model-icons/deepseek.svg",
-    );
-  });
-
-  it("模型页分默认与自定义两段并显示免积分与启用态", async () => {
+  it("模型页自定义列表显示用途、免积分与启用态", async () => {
     vi.stubGlobal("uwork", windowUwork({
       customModels: {
         list: vi.fn(async () => ({
@@ -222,7 +171,6 @@ describe("设置中心页面", () => {
       },
     }));
     renderSettings();
-    await chooseCustomModels();
 
     expect(await screen.findByText("我的模型")).toBeInTheDocument();
     expect(screen.getByText(/自定义 · OpenAI 兼容 · api.example.com/)).toBeInTheDocument();
@@ -240,7 +188,6 @@ describe("设置中心页面", () => {
       },
     }));
     renderSettings();
-    await chooseCustomModels();
     expect(await screen.findByText("我的模型")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "添加模型" }));
     expect(await screen.findByRole("dialog", { name: "添加模型" })).toBeInTheDocument();
@@ -267,7 +214,6 @@ describe("设置中心页面", () => {
       },
     }));
     renderSettings();
-    await chooseCustomModels();
 
     const name = await screen.findByText("我的模型");
     const row = name.closest(".uw-model-row");
@@ -288,7 +234,6 @@ describe("设置中心页面", () => {
       },
     }));
     renderSettings();
-    await chooseCustomModels();
     const toggle = await screen.findByRole("switch", { name: "启用 我的模型" });
     await userEvent.click(toggle);
     await waitFor(() => expect(update).toHaveBeenCalledWith({
@@ -300,7 +245,6 @@ describe("设置中心页面", () => {
   it("自定义模型空态提供添加入口", async () => {
     vi.stubGlobal("uwork", windowUwork());
     renderSettings();
-    await chooseCustomModels();
     expect(await screen.findByText("还没有自定义模型")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "添加模型" }));
     expect(await screen.findByRole("dialog", { name: "添加模型" })).toBeInTheDocument();
@@ -319,7 +263,6 @@ describe("设置中心页面", () => {
       },
     }));
     renderSettings();
-    await chooseCustomModels();
     await userEvent.click(await screen.findByRole("button", { name: "操作 我的模型" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "编辑" }));
 
@@ -348,7 +291,6 @@ describe("设置中心页面", () => {
       },
     }));
     renderSettings();
-    await chooseCustomModels();
     await userEvent.click(await screen.findByRole("button", { name: "操作 我的模型" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "编辑" }));
     const input = await screen.findByLabelText("显示名称");
@@ -372,7 +314,6 @@ describe("设置中心页面", () => {
       },
     }));
     renderSettings();
-    await chooseCustomModels();
     await userEvent.click(await screen.findByRole("button", { name: "操作 我的模型" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "删除" }));
     expect(remove).not.toHaveBeenCalled();
@@ -490,12 +431,13 @@ describe("设置中心页面", () => {
     expect(screen.queryByText("字体大小")).toBeNull();
   });
 
-  it("关于页只有一个主标题，卡片为版本与更新（T15/C8）", async () => {
+  it("关于页只有一个主标题，单卡行式展示当前版本与更新通道", async () => {
     vi.stubGlobal("uwork", windowUwork());
     renderSettings("about");
-    expect(await screen.findByText(/当前版本/)).toBeInTheDocument();
-    expect(screen.getAllByText("关于与更新")).toHaveLength(1);
-    expect(screen.getByText("版本与更新")).toBeInTheDocument();
+    expect(await screen.findByText("当前版本")).toBeInTheDocument();
+    expect(await screen.findByText(/更新通道 stable/)).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { name: "关于与更新" })).toHaveLength(1);
+    expect(screen.queryByText("版本与更新")).not.toBeInTheDocument();
   });
 
   it("关于页显示更新入口", async () => {

@@ -1,37 +1,56 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Card, Descriptions, Space, Switch, Tag, Typography, message } from "antd";
+import { Button, Switch, Tag, message } from "antd";
 import { billingCycleLabel, subscriptionStatusLabel } from "../copy/labels";
 import { formatDate } from "../format/datetime";
 import { useSubscription } from "../queries/billing";
 import { useAuthStore } from "../authStore";
 import { accountKey } from "../queries/keys";
 import { DangerButton } from "./ui/DangerButton";
+import {
+  SettingsCard,
+  SettingsRow,
+  SettingsSkeletonRows,
+} from "./settings/SettingsLayout";
 
 export function MySubscriptionCard({ onChoosePlan, onShowOrders }: { onChoosePlan?: () => void; onShowOrders?: () => void }) {
   const queryClient = useQueryClient();
   const accountId = useAuthStore((session) => session?.accountId ?? null);
   const { data, isLoading, isError, refetch } = useSubscription();
+  const actionGroup = (primaryLabel: string) => (
+    <div className="uw-subscription-actions">
+      <Button onClick={onShowOrders}>购买记录</Button>
+      <Button type="primary" onClick={onChoosePlan}>{primaryLabel}</Button>
+    </div>
+  );
 
   if (isLoading || (data === undefined && !isError)) {
-    return <Card title="我的套餐" loading className="uw-subscription-card" />;
+    return (
+      <SettingsCard header={{ title: "当前套餐" }}>
+        <SettingsSkeletonRows rows={2} />
+      </SettingsCard>
+    );
   }
   if (isError) {
     return (
-      <Card title="我的套餐" className="uw-subscription-card">
-        <Alert type="error" showIcon title="订阅读取失败" />
-        <Button className="uw-subscription-danger" onClick={() => void refetch()}>重试</Button>
-      </Card>
+      <SettingsCard header={{ title: "当前套餐" }}>
+        <SettingsRow
+          title="订阅读取失败"
+          control={<Button onClick={() => void refetch()}>重试</Button>}
+        />
+      </SettingsCard>
     );
   }
   if (data === null) {
     return (
-      <Card data-testid="subscription-empty" className="uw-subscription-card">
-        <Space>
-          <Typography.Text>暂无订阅（体验套餐用尽或到期后可转正式）。</Typography.Text>
-          <Button onClick={onShowOrders}>购买记录</Button>
-          <Button onClick={onChoosePlan}>购买套餐</Button>
-        </Space>
-      </Card>
+      <SettingsCard
+        data-testid="subscription-empty"
+        header={{ title: "当前套餐", action: actionGroup("选择套餐") }}
+      >
+        <SettingsRow
+          title="暂无订阅"
+          description="体验套餐用尽或到期后可转正式。"
+        />
+      </SettingsCard>
     );
   }
 
@@ -55,41 +74,66 @@ export function MySubscriptionCard({ onChoosePlan, onShowOrders }: { onChoosePla
   };
 
   const actionLabel = data.status === "active"
-    ? "升级或续费套餐"
+    ? "升级或续费"
     : data.status === "past_due"
       ? "恢复续订"
       : "重新购买";
 
   return (
-    <Card data-testid="my-subscription" title="我的套餐" className="uw-subscription-card"
-      extra={<Space><Button onClick={onShowOrders}>购买记录</Button><Button type="primary" onClick={onChoosePlan}>{actionLabel}</Button></Space>}>
-      <Descriptions column={2} size="small">
-        <Descriptions.Item label="套餐">{data.name}</Descriptions.Item>
-        <Descriptions.Item label="周期">{billingCycleLabel(data.billing_cycle)}</Descriptions.Item>
-        <Descriptions.Item label="价格">{data.currency} {data.price.toFixed(2)}</Descriptions.Item>
-        <Descriptions.Item label="快照积分">{data.credits_included}（赠送 {data.bonus_credits}）</Descriptions.Item>
-        <Descriptions.Item label="积分有效期">{data.validity_days == null ? "长期有效" : `${data.validity_days} 天`}</Descriptions.Item>
-        <Descriptions.Item label="到期">{formatDate(data.period_end)}</Descriptions.Item>
-        <Descriptions.Item label="状态">
-          <Tag color={data.status === "active" ? "success" : data.status === "past_due" ? "warning" : "default"}>{subscriptionStatusLabel(data.status)}</Tag>
-        </Descriptions.Item>
-        {data.status === "active" && (
-          <Descriptions.Item label="自动续费">
-            <Space>
-              <Switch aria-label="自动续费" size="small" checked={data.auto_renew}
-                onChange={(checked) => void toggleAutoRenew(checked)} />
-              <Typography.Text type="secondary">关闭后权益保留至到期日，可到期重购任意档位</Typography.Text>
-            </Space>
-          </Descriptions.Item>
+    <SettingsCard
+      data-testid="my-subscription"
+      header={{ title: "当前套餐", action: actionGroup(actionLabel) }}
+    >
+      <SettingsRow title="套餐" control={<span>{data.name}</span>} />
+      <SettingsRow title="周期" control={<span>{billingCycleLabel(data.billing_cycle)}</span>} />
+      <SettingsRow title="价格" control={<span>{data.currency} {data.price.toFixed(2)}</span>} />
+      <SettingsRow
+        title="快照积分"
+        control={<span>{data.credits_included}（赠送 {data.bonus_credits}）</span>}
+      />
+      <SettingsRow
+        title="积分有效期"
+        control={<span>{data.validity_days == null ? "长期有效" : `${data.validity_days} 天`}</span>}
+      />
+      <SettingsRow title="到期" control={<span>{formatDate(data.period_end)}</span>} />
+      <SettingsRow
+        title="状态"
+        control={(
+          <Tag color={data.status === "active" ? "success" : data.status === "past_due" ? "warning" : "default"}>
+            {subscriptionStatusLabel(data.status)}
+          </Tag>
         )}
-      </Descriptions>
-      {(data.status === "active" || data.status === "past_due") && (
-        <div className="uw-subscription-danger">
-          <DangerButton size="small" confirmTitle="确认退订"
-            confirmDescription="退订后权益保留至当前周期结束，到期停用；不支持退款。"
-            okText="确认退订" onConfirm={cancel}>退订</DangerButton>
-        </div>
+      />
+      {data.status === "active" && (
+        <SettingsRow
+          title="自动续费"
+          description="关闭后权益保留至到期日，可到期重购任意档位"
+          control={(
+            <Switch
+              aria-label="自动续费"
+              checked={data.auto_renew}
+              onChange={(checked) => void toggleAutoRenew(checked)}
+            />
+          )}
+        />
       )}
-    </Card>
+      {(data.status === "active" || data.status === "past_due") && (
+        <SettingsRow
+          title="退订"
+          description="退订后权益保留至当前周期结束，到期停用；不支持退款。"
+          control={(
+            <DangerButton
+              size="small"
+              confirmTitle="确认退订"
+              confirmDescription="退订后权益保留至当前周期结束，到期停用；不支持退款。"
+              okText="确认退订"
+              onConfirm={cancel}
+            >
+              退订
+            </DangerButton>
+          )}
+        />
+      )}
+    </SettingsCard>
   );
 }

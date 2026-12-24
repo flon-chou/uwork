@@ -13,9 +13,9 @@ function renderSettings(section: "appearance" | "models" | "data" | "about") {
 }
 
 describe("设置容器", () => {
-  it.each(["appearance", "models", "data", "about"] as const)("%s 使用统一窄容器", (section) => {
+  it.each(["appearance", "models", "data", "about"] as const)("%s 使用统一自适应容器", (section) => {
     const { container } = renderSettings(section);
-    expect(container.querySelector(".uw-page-inner-narrow")).not.toBeNull();
+    expect(container.querySelector(".uw-settings-inner")).not.toBeNull();
   });
 
   it("本地数据页标题不重复", () => {

@@ -248,7 +248,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className={`uw-main uw-recipe-canvas${inChat ? "" : " uw-main-nonchat"}`}>
           <OfflineBanner />
           <SessionStatusBridge />
-          <AppErrorBoundary level="card">{children}</AppErrorBoundary>
+          {/* 仅设置路由路径变化重置错误边界；聊天草稿首轮 replace 导航不得 remount 子树 */}
+          <AppErrorBoundary key={inSettings ? location.pathname : "chat"} level="card" scope={inSettings ? "settings" : "chat"}>{children}</AppErrorBoundary>
         </div>
       </AppDock>
       {/* 常驻切换钮：两态同位锚定红绿灯旁，同一 DOM 节点持续存在，切换后焦点自然保留 */}

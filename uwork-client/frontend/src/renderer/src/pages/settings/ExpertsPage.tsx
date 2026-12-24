@@ -7,8 +7,12 @@ import { useAuthStore } from "../../authStore";
 import { useInstalledExperts } from "../../queries/experts";
 import { accountKey } from "../../queries/keys";
 import { DetailDrawer } from "../../components/ui/DetailDrawer";
-import { QueryState } from "../../components/QueryState";
 import { InstalledList, type InstalledListItem } from "../../components/InstalledList";
+import {
+  SettingsCard,
+  SettingsQueryState,
+  SettingsSections,
+} from "../../components/settings/SettingsLayout";
 
 interface InstalledExpert {
   expert_id: string;
@@ -66,45 +70,55 @@ export function ExpertsPage() {
     }));
 
   return (
-    <QueryState query={installed} empty={() => experts.length === 0}>{() => (
-      <>
-        <div className="uw-installed-toolbar">
-          <Typography.Text type="secondary">共 {experts.length} 位专家</Typography.Text>
-          <div className="uw-page-head-actions">
-            <Input
-              className="uw-installed-search"
-              aria-label="搜索已安装专家"
-              allowClear
-              placeholder="搜索名称"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-            <Button icon={<PlusOutlined aria-hidden />} onClick={() => navigate("/experts")}>添加</Button>
-          </div>
-        </div>
-        <InstalledList
-          items={items}
-          onToggle={toggle}
-          actionsFor={(item) => [
-            { key: "detail", label: "详情", onClick: () => setDetail(experts.find((expert) => expert.expert_id === item.key) ?? null) },
-            { key: "remove", label: "移除", danger: true, onClick: () => remove(experts.find((expert) => expert.expert_id === item.key) as InstalledExpert) },
-          ]}
-        />
-        <DetailDrawer
-          open={detail !== null}
-          title={detail?.name ?? "专家详情"}
-          onClose={() => setDetail(null)}
+    <SettingsSections>
+      <SettingsCard className="uw-installed-card">
+        <SettingsQueryState
+          query={installed}
+          empty={() => experts.length === 0}
+          emptyText="暂无内容（尚未安装专家）"
         >
-          {detail && (
+          {() => (
             <>
-              <Typography.Paragraph>{detail.summary}</Typography.Paragraph>
-              <Typography.Text>定义版本：{detail.definition_version}</Typography.Text>
-              <br />
-              <Typography.Text>绑定能力：{detail.bindings.length} 项</Typography.Text>
+              <div className="uw-installed-toolbar">
+                <Typography.Text type="secondary">共 {experts.length} 位专家</Typography.Text>
+                <div className="uw-page-head-actions">
+                  <Input
+                    className="uw-installed-search"
+                    aria-label="搜索已安装专家"
+                    allowClear
+                    placeholder="搜索名称"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                  />
+                  <Button icon={<PlusOutlined aria-hidden />} onClick={() => navigate("/experts")}>添加</Button>
+                </div>
+              </div>
+              <InstalledList
+                items={items}
+                onToggle={toggle}
+                actionsFor={(item) => [
+                  { key: "detail", label: "详情", onClick: () => setDetail(experts.find((expert) => expert.expert_id === item.key) ?? null) },
+                  { key: "remove", label: "移除", danger: true, onClick: () => remove(experts.find((expert) => expert.expert_id === item.key) as InstalledExpert) },
+                ]}
+              />
+              <DetailDrawer
+                open={detail !== null}
+                title={detail?.name ?? "专家详情"}
+                onClose={() => setDetail(null)}
+              >
+                {detail && (
+                  <>
+                    <Typography.Paragraph>{detail.summary}</Typography.Paragraph>
+                    <Typography.Text>定义版本：{detail.definition_version}</Typography.Text>
+                    <br />
+                    <Typography.Text>绑定能力：{detail.bindings.length} 项</Typography.Text>
+                  </>
+                )}
+              </DetailDrawer>
             </>
           )}
-        </DetailDrawer>
-      </>
-    )}</QueryState>
+        </SettingsQueryState>
+      </SettingsCard>
+    </SettingsSections>
   );
 }

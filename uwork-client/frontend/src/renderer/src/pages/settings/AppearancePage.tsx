@@ -1,5 +1,5 @@
-import { Card, Typography } from "antd";
 import { AppearanceGallery } from "../../components/AppearanceGallery";
+import { SettingsCard, SettingsSections } from "../../components/settings/SettingsLayout";
 
 /**
  * 外观页（US-CLI-70 主题库，2026-12）：顶部大预览（当前主题的应用外壳＋新任务空态
@@ -8,28 +8,28 @@ import { AppearanceGallery } from "../../components/AppearanceGallery";
  */
 export function AppearancePage() {
   return (
-    <Card>
-      <div data-testid="appearance-mode">
-        <Typography.Paragraph type="secondary">
-          选择浅色、深色或一款壁纸主题，立即应用并仅对本设备生效。壁纸只出现在新会话空态。
-        </Typography.Paragraph>
-        <div className="uw-appearance-hero" data-testid="appearance-hero" aria-hidden="true">
-          <div className="uw-appearance-hero-shell">
-            <span className="uw-appearance-hero-sidebar">
-              <i /><i /><i />
-            </span>
-            <span className="uw-appearance-hero-main">
-              <span className="uw-appearance-hero-empty">
-                <b className="uw-appearance-hero-greet" />
-                <em className="uw-appearance-hero-prompt" />
-                <em className="uw-appearance-hero-prompt uw-is-short" />
+    <SettingsSections>
+      <SettingsCard>
+        <div className="uw-settings-card-pad" data-testid="appearance-mode">
+          <div className="uw-appearance-hero" data-testid="appearance-hero" aria-hidden="true">
+            <div className="uw-appearance-hero-shell">
+              <span className="uw-appearance-hero-sidebar">
+                <i /><i /><i />
               </span>
-              <span className="uw-appearance-hero-composer" />
-            </span>
+              <span className="uw-appearance-hero-main">
+                <span className="uw-appearance-hero-empty">
+                  <b className="uw-appearance-hero-greet" />
+                  <em className="uw-appearance-hero-prompt" />
+                  <em className="uw-appearance-hero-prompt uw-is-short" />
+                </span>
+                <span className="uw-appearance-hero-composer" />
+              </span>
+            </div>
           </div>
+          <AppearanceGallery />
+          <p className="uw-settings-footnote uw-appearance-footnote">壁纸只出现在新会话空态。</p>
         </div>
-        <AppearanceGallery />
-      </div>
-    </Card>
+      </SettingsCard>
+    </SettingsSections>
   );
 }

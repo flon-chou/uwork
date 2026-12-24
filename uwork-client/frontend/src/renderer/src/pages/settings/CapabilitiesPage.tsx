@@ -16,7 +16,7 @@ import {
 import { accountKey } from "../../queries/keys";
 import { CapabilityDefaultIcon, capabilityDisplayType } from "../../components/CapabilityDefaultIcon";
 import { DetailDrawer } from "../../components/ui/DetailDrawer";
-import { QueryState } from "../../components/QueryState";
+import { SettingsCard, SettingsQueryState, SettingsSections } from "../../components/settings/SettingsLayout";
 import { InstalledList, type InstalledListItem } from "../../components/InstalledList";
 import { markdownConfig, markdownStreaming } from "../chat/markdownConfig";
 import ConnectorAuthorizationModal, {
@@ -399,13 +399,16 @@ export function CapabilitiesPage() {
 
   return (
     <>
-      <QueryState
-        query={installed}
-        empty={() => rows.length === 0}
-        emptyAction={<Button onClick={() => setImportOpen(true)}>导入</Button>}
-      >
-        {() => (
-          <>
+      <SettingsSections>
+        <SettingsCard className="uw-installed-card">
+          <SettingsQueryState
+            query={installed}
+            empty={() => rows.length === 0}
+            emptyText="暂无内容"
+            emptyAction={<Button onClick={() => setImportOpen(true)}>导入</Button>}
+          >
+            {() => (
+              <>
             <div className="uw-installed-toolbar">
               <Segmented
                 aria-label="能力类型"
@@ -481,9 +484,11 @@ export function CapabilitiesPage() {
                 </>
               )}
             </DetailDrawer>
-          </>
-        )}
-      </QueryState>
+              </>
+            )}
+          </SettingsQueryState>
+        </SettingsCard>
+      </SettingsSections>
       <ImportCapabilityModal
         open={importOpen}
         onClose={() => setImportOpen(false)}

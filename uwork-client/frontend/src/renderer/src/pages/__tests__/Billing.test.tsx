@@ -46,7 +46,7 @@ afterEach(() => {
 describe("Billing 术语（T15/C6）", () => {
   it("用量页不再出现 Credits", async () => {
     renderBilling({ account_id: "acct00000001", balance: "10.0000", lots: [] });
-    expect(await screen.findByText("当前余额")).toBeInTheDocument();
+    expect(await screen.findByText("总余额")).toBeInTheDocument();
     expect(screen.queryByText(/Credits/)).toBeNull();
     expect(screen.getAllByText(/积分/).length).toBeGreaterThan(0);
   });
@@ -63,13 +63,15 @@ describe("Billing 余额与批次卡（T-d03）", () => {
       source_groups: [{ source_group: "trial", amount: "1000", remaining: "999.1000", lot_count: 1 }],
     });
     const lotCard = await screen.findByTestId("lot-card-lot000000001");
-    expect(screen.getByTestId("balance-precise")).toHaveTextContent("精确余额 999.1000");
-    const balanceCard = screen.getByTestId("balance-overview");
-    expect(within(balanceCard).getByTestId("balance-total")).toHaveTextContent("1000");
+    const summary = screen.getByTestId("billing-summary-balance");
+    expect(within(summary).getByTestId("balance-precise")).toHaveTextContent("精确余额 999.1000");
+    expect(within(summary).getByTestId("balance-total")).toHaveTextContent("1000");
+    const overview = screen.getByTestId("balance-overview");
+    expect(within(overview).getByTestId("source-group-trial")).toBeInTheDocument();
+    expect(within(overview).getByTestId("lot-card-lot000000001")).toBeInTheDocument();
     expect(within(lotCard).getByText("体验套餐")).toBeInTheDocument();
     expect(within(lotCard).getByText(/剩余 1000 积分/)).toBeInTheDocument();
     expect(within(lotCard).getByText(/2026-12-\d{2}/)).toBeInTheDocument();
-    expect(screen.getByTestId("source-group-trial")).toBeInTheDocument();
   });
 
   it("批次临近到期展示提醒（按每批 expires_at，7 天内）", async () => {
@@ -99,7 +101,8 @@ describe("Billing 余额与批次卡（T-d03）", () => {
     expect(within(guide).getByText(/积分已用尽或已到期/)).toBeInTheDocument();
     expect(within(guide).getByText(/历史会话仍可完整回看/)).toBeInTheDocument();
     expect(within(guide).getByText(/发送新消息将被拦截/)).toBeInTheDocument();
-    expect(within(guide).getByRole("link", { name: /购买正式套餐/ })).toBeInTheDocument();
+    expect(within(guide).queryByRole("link")).not.toBeInTheDocument();
+    expect(screen.queryByText("获取更多积分")).not.toBeInTheDocument();
   });
 
   it("存在体验批次时展示体验套餐转化引导文案（转正式说明）", async () => {
@@ -115,9 +118,10 @@ describe("Billing 余额与批次卡（T-d03）", () => {
 
   it("页面不渲染价格表或精算器；无单购积分/资源包文案", async () => {
     renderBilling({ account_id: "acct00000001", balance: "50.0000", lots: [] });
-    expect(await screen.findByText("当前余额")).toBeInTheDocument();
+    expect(await screen.findByText("总余额")).toBeInTheDocument();
     expect(screen.queryByText("价格表")).not.toBeInTheDocument();
     expect(screen.queryByTestId("pricing-calculator")).not.toBeInTheDocument();
     expect(screen.queryByText(/资源包/)).not.toBeInTheDocument();
+    expect(screen.getAllByTestId("balance-total")).toHaveLength(1);
   });
 });

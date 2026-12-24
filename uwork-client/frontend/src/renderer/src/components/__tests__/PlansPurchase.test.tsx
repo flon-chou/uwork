@@ -63,7 +63,7 @@ describe("套餐浏览与购买（US-CLI-203）", () => {
   it("套餐选择弹窗渲染真实商品价格/周期/含积分与购买须知", async () => {
     stubBillingBridge();
     renderBilling();
-    await userEvent.click(await screen.findByRole("button", { name: "购买套餐" }));
+    await userEvent.click(await screen.findByRole("button", { name: "选择套餐" }));
     const modal = await screen.findByTestId("plan-selection-modal");
     await within(modal).findByTestId("plan-option-plan00000001");
     expect(modal).toHaveTextContent("19.90");
@@ -78,7 +78,7 @@ describe("套餐浏览与购买（US-CLI-203）", () => {
     const user = userEvent.setup();
     const { createOrder, getOrder } = stubBillingBridge({ orderStatus: "paid" });
     renderBilling();
-    await user.click(await screen.findByRole("button", { name: "购买套餐" }));
+    await user.click(await screen.findByRole("button", { name: "选择套餐" }));
     const modal = await screen.findByTestId("plan-selection-modal");
     await user.click(await within(modal).findByTestId("plan-option-plan00000001"));
     await user.click(screen.getByRole("button", { name: /确\s*认\s*购\s*买/ }));
@@ -95,7 +95,7 @@ describe("套餐浏览与购买（US-CLI-203）", () => {
     const user = userEvent.setup();
     stubBillingBridge({ orderStatus: "created" });
     renderBilling();
-    await user.click(await screen.findByRole("button", { name: "购买套餐" }));
+    await user.click(await screen.findByRole("button", { name: "选择套餐" }));
     const modal = await screen.findByTestId("plan-selection-modal");
     await user.click(await within(modal).findByTestId("plan-option-plan00000001"));
     await user.click(screen.getByRole("button", { name: /确\s*认\s*购\s*买/ }));

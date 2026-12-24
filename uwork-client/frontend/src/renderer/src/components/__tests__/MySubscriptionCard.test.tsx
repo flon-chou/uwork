@@ -41,15 +41,16 @@ describe("MySubscriptionCard 四态", () => {
   it("无订阅显示购买引导与选择入口", async () => {
     const { onChoosePlan } = renderCard(null);
     expect(await screen.findByTestId("subscription-empty")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "购买套餐" }));
+    await userEvent.click(screen.getByRole("button", { name: "选择套餐" }));
     expect(onChoosePlan).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "购买记录" })).toBeInTheDocument();
   });
 
   it("active 显示升级或续费入口并打开同一选择弹窗，不本地自算差价", async () => {
     const { onChoosePlan } = renderCard("active");
-    expect(await screen.findByRole("button", { name: "升级或续费套餐" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "升级或续费" })).toBeInTheDocument();
     expect(screen.queryByTestId("upgrade-detail")).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "升级或续费套餐" }));
+    await userEvent.click(screen.getByRole("button", { name: "升级或续费" }));
     expect(onChoosePlan).toHaveBeenCalledTimes(1);
   });
 

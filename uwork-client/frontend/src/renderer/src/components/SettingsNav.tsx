@@ -36,12 +36,12 @@ export type SettingsSectionId =
   | "capabilities" | "experts" | "memory" | "storage" | "archive" | "data" | "about";
 
 export const settingsSections: readonly SettingsSectionMeta[] = [
-  { id: "general", label: "通用", title: "通用", icon: "general", group: "设置", description: "关闭行为、开机启动与版本信息" },
+  { id: "general", label: "通用", title: "通用", icon: "general", group: "设置", description: "关闭行为与开机启动" },
   { id: "billing", label: "套餐与积分", title: "计费与套餐", icon: "wallet", group: "设置", description: "额度资源、积分记录与个人套餐" },
   { id: "appearance", label: "外观", icon: "skin", group: "设置", description: "主题库与明度：默认浅色/深色、跟随系统与壁纸主题，仅对本设备生效" },
   { id: "shortcuts", label: "快捷键", icon: "shortcuts", group: "功能", description: "命令键位、冲突检查与发送方式，仅在应用内生效" },
   { id: "notifications", label: "通知", icon: "bell", group: "功能", description: "通知类型、免打扰时段与测试通知" },
-  { id: "models", label: "模型", icon: "robot", group: "功能", description: "平台模型与自定义模型；偏好在模型管理里调整" },
+  { id: "models", label: "模型", icon: "robot", group: "功能", description: "自定义模型" },
   { id: "capabilities", label: "我的能力", icon: "appstore", group: "功能", description: "管理本机已安装的插件、技能与连接器" },
   { id: "experts", label: "专家", icon: "team", group: "功能", description: "管理本机已安装的专家" },
   { id: "memory", label: "记忆", icon: "database", group: "功能", description: "按空间查看、删除与整理记忆" },

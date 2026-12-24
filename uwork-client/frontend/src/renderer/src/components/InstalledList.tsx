@@ -1,6 +1,7 @@
 import { EllipsisOutlined } from "@ant-design/icons";
-import { Button, Dropdown, Empty, Switch, Typography, type MenuProps } from "antd";
+import { Button, Dropdown, Switch, Typography, type MenuProps } from "antd";
 import type { ReactNode } from "react";
+import { SettingsEmpty } from "./settings/SettingsLayout";
 
 export interface InstalledListItem {
   key: string;
@@ -38,7 +39,7 @@ export function InstalledList({ items, onToggle, actionsFor }: {
           </Dropdown>
         </div>
       ))}
-      {items.length === 0 && <Empty description="暂无内容" />}
+      {items.length === 0 && <SettingsEmpty>暂无内容</SettingsEmpty>}
     </div>
   );
 }

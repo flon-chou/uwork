@@ -122,7 +122,7 @@ describe("套餐选择与订阅摘要", () => {
     const user = userEvent.setup();
     const { createOrder } = stubBridge();
     renderBilling();
-    await user.click(await screen.findByRole("button", { name: "升级或续费套餐" }));
+    await user.click(await screen.findByRole("button", { name: "升级或续费" }));
     const modal = await screen.findByTestId("plan-selection-modal");
     expect(within(modal).getByTestId("plan-option-plan00000001")).toBeInTheDocument();
     expect(within(modal).getByTestId("plan-option-plan00000002")).toBeInTheDocument();
@@ -150,7 +150,7 @@ describe("套餐选择与订阅摘要", () => {
       createResult: () => Promise.resolve({ status: 409, body: { code: "PLAN_CONFIG_CHANGED" } }),
     });
     renderBilling();
-    await user.click(await screen.findByRole("button", { name: "升级或续费套餐" }));
+    await user.click(await screen.findByRole("button", { name: "升级或续费" }));
     const modal = await screen.findByTestId("plan-selection-modal");
     await user.click(within(modal).getByTestId("plan-option-plan00000002"));
     await user.click(screen.getByRole("button", { name: /确\s*认\s*购\s*买/ }));

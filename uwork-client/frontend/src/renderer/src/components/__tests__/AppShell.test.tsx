@@ -3,10 +3,11 @@
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { useEffect } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell, sidebarToggleLeft } from "../AppShell";
 import { authStore } from "../../authStore";
@@ -250,6 +251,16 @@ describe("侧栏折叠（US-CLI-16）", () => {
     await waitFor(() =>
       expect(screen.getByLabelText("侧栏")).toHaveAttribute("data-collapsed", "false"));
   });
+
+  it("折叠态避让覆盖其余滚动页与设置页容器，设置页页头不重复加内边距", () => {
+    const css = readFileSync(
+      path.join(process.cwd(), "src/renderer/src/components/shell.css"),
+      "utf8",
+    );
+    expect(css).toMatch(
+      /\.uw-shell\[data-collapsed="true"\] \.uw-chat-head,\s*\.uw-shell\[data-collapsed="true"\] \.uw-page:not\(\.uw-settings-page\) \.uw-page-head,\s*\.uw-shell\[data-collapsed="true"\] \.uw-settings-page \{[^}]*padding-left:/s,
+    );
+  });
 });
 
 describe("设置中心外壳", () => {
@@ -269,6 +280,73 @@ describe("设置中心外壳", () => {
     await screen.findByRole("navigation", { name: "设置导航" });
     await userEvent.click(screen.getByRole("button", { name: "返回应用" }));
     await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/chat"));
+  });
+});
+
+describe("主卡错误边界作用域", () => {
+  it("聊天路径变化不重建错误边界子树", async () => {
+    let mounts = 0;
+    function ChatSubtree() {
+      const navigate = useNavigate();
+      const location = useLocation();
+      useEffect(() => {
+        mounts += 1;
+      }, []);
+      return (
+        <>
+          <span data-testid="chat-probe-path">{location.pathname}</span>
+          <button
+            type="button"
+            onClick={() => navigate("/chat/sess-a/agent-1", { replace: true })}
+          >
+            进入会话
+          </button>
+        </>
+      );
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/chat"]}>
+          <Routes>
+            <Route path="*" element={<AppShell><ChatSubtree /></AppShell>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("button", { name: "进入会话" });
+    expect(mounts).toBe(1);
+    await userEvent.click(screen.getByRole("button", { name: "进入会话" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("chat-probe-path")).toHaveTextContent("/chat/sess-a/agent-1"));
+    expect(mounts).toBe(1);
+  });
+
+  it("设置路由切换重置错误边界并从错误态恢复", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    function SettingsSubtree() {
+      const location = useLocation();
+      if (location.pathname === "/settings/general") throw new Error("设置页渲染失败");
+      return <p>设置内容已恢复</p>;
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/settings/general"]}>
+          <Routes>
+            <Route path="*" element={<AppShell><SettingsSubtree /></AppShell>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    try {
+      expect(await screen.findByText("设置页暂时无法显示")).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("link", { name: "模型" }));
+      expect(await screen.findByText("设置内容已恢复")).toBeInTheDocument();
+      expect(screen.queryByText("设置页暂时无法显示")).not.toBeInTheDocument();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });
 

@@ -1083,9 +1083,11 @@
   color: var(--uw-action-primary-text);
 }
 
-/* 折叠态页头避让常驻切换钮（client-ui §2）：按钮宽 28＋间距 12，全平台生效 */
-.uw-shell[data-collapsed="true"] .uw-page-head,
-.uw-shell[data-collapsed="true"] .uw-chat-head {
+/* 折叠态避让常驻切换钮（client-ui §2）：按钮宽 28＋间距 12，全平台生效；
+   设置页加在页面容器上，页头与卡片一起右移；聊天页只避让顶栏；其余滚动页避让页头 */
+.uw-shell[data-collapsed="true"] .uw-chat-head,
+.uw-shell[data-collapsed="true"] .uw-page:not(.uw-settings-page) .uw-page-head,
+.uw-shell[data-collapsed="true"] .uw-settings-page {
   padding-left: calc(var(--uw-toggle-left, 84px) + 40px);
 }
 

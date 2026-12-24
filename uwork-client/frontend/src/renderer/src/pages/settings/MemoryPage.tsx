@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { Button, Empty, Typography } from "antd";
+import { Button, Typography } from "antd";
 import { CreateWorkspaceModal } from "../../components/CreateWorkspaceModal";
 import { useWorkspaces } from "../../queries/workspace";
 import { MemoryPanel } from "./MemoryPanel";
 import { SpaceGroup } from "./SpaceGroup";
+import { SettingsEmpty } from "../../components/settings/SettingsLayout";
 
 export function MemoryPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -19,9 +20,9 @@ export function MemoryPage() {
   if (spaces.length === 0 && !isPending && error === null) {
     return (
       <div className="uw-settings-empty">
-        <Empty description="还没有工作空间">
-          <Button type="primary" onClick={() => setCreateOpen(true)}>新建工作空间</Button>
-        </Empty>
+        <SettingsEmpty action={<Button type="primary" onClick={() => setCreateOpen(true)}>新建工作空间</Button>}>
+          还没有工作空间
+        </SettingsEmpty>
         <CreateWorkspaceModal
           open={createOpen}
           onCancel={() => setCreateOpen(false)}
@@ -60,7 +61,7 @@ export function MemoryPage() {
         ) : error !== null ? (
           <Typography.Text type="secondary">工作空间暂不可用</Typography.Text>
         ) : selected === null ? (
-          <Empty description="该空间暂无记忆" />
+          <SettingsEmpty>该空间暂无记忆</SettingsEmpty>
         ) : (
           <MemoryPanel key={selected.id} space={selected} />
         )}

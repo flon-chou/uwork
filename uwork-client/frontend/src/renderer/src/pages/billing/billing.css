@@ -5,20 +5,6 @@
   align-items: baseline;
   gap: 8px;
 }
-.uw-billing-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--uw-space-4);
-}
-
-.uw-billing-summary-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--uw-space-3);
-  flex-wrap: wrap;
-}
-
 .uw-billing-filters {
   display: flex;
   align-items: flex-end;
@@ -41,26 +27,6 @@
   border-radius: var(--uw-radius-sm);
   background: var(--uw-bg-container);
   color: inherit;
-}
-
-.uw-billing-source-groups {
-  display: flex;
-  flex-direction: column;
-  gap: var(--uw-space-2);
-  margin: var(--uw-space-3) 0;
-}
-
-.uw-billing-source-group {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.uw-billing-source-head {
-  display: flex;
-  align-items: center;
-  gap: var(--uw-space-2);
-  flex-wrap: wrap;
 }
 
 .uw-billing-filter-select {

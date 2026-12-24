@@ -464,12 +464,12 @@ async function interactionState(route, name) {
     screenshotName = `${name}-detail-drawer.png`;
   } else if (route === "/settings/models") {
     expression = `(() => {
-      const button = Array.from(document.querySelectorAll("button")).find((item) => item.textContent?.includes("模型管理"));
+      const button = Array.from(document.querySelectorAll("button")).find((item) => item.textContent?.includes("添加模型"));
       if (!button) return false;
       button.click();
       return true;
     })()`;
-    screenshotName = `${name}-manage-modal.png`;
+    screenshotName = `${name}-add-modal.png`;
   } else if (route === "/organization") {
     expression = `(() => {
       const button = Array.from(document.querySelectorAll("button")).find((item) => item.textContent?.includes("退出组织"));
@@ -585,6 +585,11 @@ try {
     const [x, y] = await evaluate(`(() => { const box = (${expression}).getBoundingClientRect(); return [box.left + box.width / 2, box.top + box.height / 2]; })()`);
     await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
   };
+  const chatHeadSelector = `document.querySelector(".uw-chat-head") ?? document.querySelector(".uw-chat-empty-head")`;
+  const moveToChatHead = async () => {
+    if (!(await evaluate(`Boolean(${chatHeadSelector})`))) return;
+    await mouseMove(chatHeadSelector);
+  };
   const groupTitleAt = (index) => `document.querySelectorAll(".ant-conversations-group-title")[${index}]`;
   const readOpacity = (target, selectors) => evaluate(`(() => {
     const root = ${target};
@@ -597,7 +602,7 @@ try {
   const childCount = () => evaluate(`document.querySelectorAll(".ant-conversations-icon .uw-row-icon-slot").length`);
   await navigate("/", "light");
   await send("Page.bringToFront");
-  await mouseMove(`document.querySelector(".uw-chat-head")`);
+  await moveToChatHead();
   await delay(300);
   const sidebarHover = { groups: [], session: null, workspace: null };
   const groupCount = await evaluate(`document.querySelectorAll(".ant-conversations-group-title").length`);
@@ -635,7 +640,7 @@ try {
       staleActive: await evaluate(`${workspaceRow}.classList.contains("ant-conversations-item-active")`),
       routeUnchanged: (await evaluate("location.pathname + location.search")) === routeBefore,
     };
-    await mouseMove(`document.querySelector(".uw-chat-head")`);
+    await moveToChatHead();
     await delay(300);
     await screenshot("root-light-sidebar-workspace-collapsed.png");
     await evaluate(`${workspaceRow}.querySelector(".uw-session-activate").click()`);
@@ -646,14 +651,14 @@ try {
     await delay(300);
     await evaluate(`${workspaceRow}.querySelector(".uw-space-new").click()`);
     await delay(500);
-    await mouseMove(`document.querySelector(".uw-chat-head")`);
+    await moveToChatHead();
     await delay(300);
     await settleTransitions();
     const created = await evaluate(`(() => { const row = ${workspaceRow}; if (!row) return null; const opacity = (selector) => { const element = row.querySelector(selector); return element ? Number.parseFloat(getComputedStyle(element).opacity) : null; }; return { route: location.pathname, active: row.classList.contains("ant-conversations-item-active"), menu: opacity(".uw-row-menu"), newTask: opacity(".uw-space-new") }; })()`);
     await screenshot("root-light-sidebar-active-workspace.png");
     sidebarHover.workspace = { rest, hover, childBefore, collapsed, restored, created };
   }
-  await mouseMove(`document.querySelector(".uw-chat-head")`);
+  await moveToChatHead();
 
   // T17 断言（G1 契约升级）：分组标题单行、模型管理弹窗首屏可达、保存条 sticky、输入区四向间隙
   await navigate("/", "light");
@@ -671,17 +676,25 @@ try {
     if (head.lineClamp !== null && head.lineClamp !== "nowrap") failures.push("分组标题未做单行省略（white-space nowrap）");
   }
 
-  const manageInteraction = interactions.find((item) => item.route === "/settings/models");
+  // 模型管理弹窗（聊天侧模型选择器「模型管理」入口）：保存条 sticky、首屏可达、搜索框首屏可见
+  await navigate("/chat/sess-long/agent-preview", "light");
   let saveBarCheck = null;
-  if (manageInteraction === undefined) {
-    failures.push("模型管理弹窗交互审计缺失（/settings/models）");
-  } else {
-    await navigate("/settings/models", "light");
-    await evaluate(`(() => {
+  let manageModalOpened = false;
+  const modelTrigger = `document.querySelector("button[aria-label='模型']")`;
+  if (await evaluate(`Boolean(${modelTrigger})`)) {
+    await waitFor(`!${modelTrigger}.disabled`);
+    await evaluate(`${modelTrigger}.click()`);
+    await waitFor(`document.querySelector(".uw-model-panel")`);
+    manageModalOpened = await evaluate(`(() => {
       const button = Array.from(document.querySelectorAll("button")).find((item) => item.textContent?.includes("模型管理"));
-      if (button) button.click();
+      if (!button) return false;
+      button.click();
       return true;
     })()`);
+  }
+  if (!manageModalOpened) {
+    failures.push("聊天模型选择器缺少「模型管理」入口");
+  } else {
     await waitFor(`document.querySelector(".ant-modal")`);
     await delay(300);
     saveBarCheck = await evaluate(`(() => {

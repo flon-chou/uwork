@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AppErrorBoundary } from "../AppErrorBoundary";
+import { AppErrorBoundary, navigateReturnPath } from "../AppErrorBoundary";
 import { installRendererErrorReporting } from "../../diagnostics";
 import type { RendererErrorReport } from "../../../../shared/renderer-error";
 
@@ -30,6 +30,33 @@ describe("AppErrorBoundary", () => {
     );
     expect(screen.getByText("侧栏仍可用")).toBeInTheDocument();
     expect(screen.getByText("对话暂时无法显示")).toBeInTheDocument();
+  });
+
+  it("设置页卡片级兜底文案与聊天页区分", () => {
+    render(
+      <AppErrorBoundary level="card" scope="settings"><Broken /></AppErrorBoundary>,
+    );
+    expect(screen.getByText("设置页暂时无法显示")).toBeInTheDocument();
+    expect(screen.getByText(/请切换其他设置页或重新载入界面/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "返回设置首页" })).toBeInTheDocument();
+    expect(screen.queryByText("对话暂时无法显示")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "返回新会话" })).not.toBeInTheDocument();
+  });
+});
+
+describe("错误兜底返回跳转", () => {
+  it("file: 协议（安装版 HashRouter）下改 hash 路由", () => {
+    const location = { protocol: "file:", hash: "", assign: vi.fn() };
+    navigateReturnPath("/settings/general", location);
+    expect(location.hash).toBe("#/settings/general");
+    expect(location.assign).not.toHaveBeenCalled();
+  });
+
+  it("http(s) 下保持绝对路径跳转", () => {
+    const location = { protocol: "https:", hash: "", assign: vi.fn() };
+    navigateReturnPath("/chat", location);
+    expect(location.assign).toHaveBeenCalledWith("/chat");
+    expect(location.hash).toBe("");
   });
 });
 

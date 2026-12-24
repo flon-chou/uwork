@@ -1,10 +1,20 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, Card, Checkbox, Input, Space, Switch, Typography } from "antd";
+import { Button, Switch, Typography } from "antd";
 import {
   useNotifications,
   useSetNotifications,
   useTestNotification,
 } from "../../queries/basicSettings";
+import { isValidDndWindow, parseClock } from "../../../../shared/basic-settings";
+import { ClockTimePicker } from "../../components/settings/ClockTimePicker";
+import {
+  SettingsCard,
+  SettingsInlineError,
+  SettingsRow,
+  SettingsSections,
+  SettingsSection,
+  SettingsSkeletonRows,
+} from "../../components/settings/SettingsLayout";
 
 /** 通知类型展示名（与 §11.18.4 类型枚举一一对应）。 */
 const TYPE_LABELS: Record<string, string> = {
@@ -17,152 +27,199 @@ const TYPE_LABELS: Record<string, string> = {
 
 const TYPE_ORDER = ["task_completed", "task_failed", "capability_update", "expert_changed", "billing"];
 
+function validateDndWindow(start: string, end: string): string | null {
+  if (!isValidDndWindow({ start, end })) return "请选择有效的免打扰起止时间（HH:mm）。";
+  const startMinutes = parseClock(start);
+  const endMinutes = parseClock(end);
+  if (startMinutes === null || endMinutes === null) return "请选择有效的免打扰起止时间（HH:mm）。";
+  if (startMinutes === endMinutes) return "免打扰起止时间不能相同。";
+  return null;
+}
+
 /**
  * 通知页（US-CLI-57；§11.18.4）。
  *
  * 总开关、分类、免打扰与测试通知都接同一真实投递链：
  * 测试通知同样受开关与免打扰约束，不绕过；系统权限状态如实呈现，不伪造已授权。
+ * 免打扰主进程不做值域校验，页面必须拦住非法时间且不落盘。
  */
 export function NotificationsPage() {
-  const { data, isPending, error } = useNotifications();
+  const { data, isPending, error, refetch } = useNotifications();
   const setNotifications = useSetNotifications();
   const testNotification = useTestNotification();
-  const [dndEnabled, setDndEnabled] = useState(false);
   const [start, setStart] = useState("22:00");
   const [end, setEnd] = useState("08:00");
+  const [dndError, setDndError] = useState<string | null>(null);
 
   useEffect(() => {
     if (data === undefined) return;
-    setDndEnabled(data.dnd_window !== null);
     if (data.dnd_window !== null) {
       setStart(data.dnd_window.start);
       setEnd(data.dnd_window.end);
     }
+    setDndError(null);
   }, [data]);
 
   if (isPending) {
-    return <Card><Typography.Text role="status">正在读取通知设置…</Typography.Text></Card>;
+    return (
+      <SettingsSections data-testid="notifications-settings">
+        <SettingsCard><SettingsSkeletonRows rows={3} /></SettingsCard>
+      </SettingsSections>
+    );
   }
   if (error !== null || data === undefined) {
     return (
-      <Card>
-        <Alert type="error" title="通知设置读取失败" description="请稍后重试。" showIcon />
-      </Card>
+      <SettingsSections data-testid="notifications-settings">
+        <SettingsCard>
+          <SettingsRow
+            title="通知设置"
+            control={<SettingsInlineError onRetry={() => void refetch()}>通知设置读取失败</SettingsInlineError>}
+          />
+        </SettingsCard>
+      </SettingsSections>
     );
   }
 
   const enabledTypes = data.enabled_types;
+  const dndEnabled = data.dnd_window !== null;
   const toggleType = (type: string, checked: boolean) => {
     const next = checked
       ? TYPE_ORDER.filter((item) => item === type || enabledTypes.includes(item))
       : enabledTypes.filter((item) => item !== type);
     setNotifications.mutate({ enabled_types: next });
   };
+  const saveDnd = (nextStart: string, nextEnd: string) => {
+    const invalid = validateDndWindow(nextStart, nextEnd);
+    if (invalid !== null) {
+      setDndError(invalid);
+      setStart(data.dnd_window?.start ?? "22:00");
+      setEnd(data.dnd_window?.end ?? "08:00");
+      return;
+    }
+    setDndError(null);
+    setNotifications.mutate({ dnd_window: { start: nextStart, end: nextEnd } });
+  };
+  const retryLastSave = () => {
+    if (setNotifications.variables !== undefined) setNotifications.mutate(setNotifications.variables);
+  };
 
   return (
-    <Card data-testid="notifications-settings">
-      <Space orientation="vertical" size="large" className="uw-basic-stack">
-        <div>
-          <Typography.Title level={5}>通知总开关</Typography.Title>
-          <Switch
-            aria-label="通知总开关"
-            checked={data.enabled}
-            onChange={(checked) => setNotifications.mutate({ enabled: checked })}
+    <SettingsSections data-testid="notifications-settings">
+      {setNotifications.isError && (
+        <SettingsInlineError onRetry={retryLastSave}>通知设置保存失败，请重试。</SettingsInlineError>
+      )}
+      <SettingsSection title="通知">
+        <SettingsCard>
+          <SettingsRow
+            title="通知总开关"
+            description={!data.supported
+              ? "当前系统不支持系统通知：系统通知能力不可用时，任务状态仍会在应用内显示。"
+              : undefined}
+            control={(
+              <Switch
+                aria-label="通知总开关"
+                checked={data.enabled}
+                loading={setNotifications.isPending}
+                onChange={(checked) => setNotifications.mutate({ enabled: checked })}
+              />
+            )}
           />
-          {!data.supported && (
-            <Alert
-              className="uw-basic-note"
-              type="warning"
-              title="当前系统不支持系统通知"
-              description="系统通知能力不可用时，任务状态仍会在应用内显示。"
-              showIcon
+          {TYPE_ORDER.map((type) => (
+            <SettingsRow
+              key={type}
+              title={TYPE_LABELS[type]}
+              description={!data.enabled ? "通知总开关已关闭，当前选择保留但不可调整。" : undefined}
+              control={(
+                <Switch
+                  aria-label={TYPE_LABELS[type]}
+                  checked={enabledTypes.includes(type)}
+                  disabled={!data.enabled || setNotifications.isPending}
+                  onChange={(checked) => toggleType(type, checked)}
+                />
+              )}
             />
-          )}
-          {setNotifications.isError && (
-            <Alert className="uw-basic-note" type="error" title="通知设置保存失败" showIcon />
-          )}
-        </div>
-
-        <div>
-          <Typography.Title level={5}>通知类型</Typography.Title>
-          <Space orientation="vertical">
-            {TYPE_ORDER.map((type) => (
-              <Checkbox
-                key={type}
-                aria-label={TYPE_LABELS[type]}
-                checked={enabledTypes.includes(type)}
-                disabled={!data.enabled}
-                onChange={(event) => toggleType(type, event.target.checked)}
+          ))}
+        </SettingsCard>
+      </SettingsSection>
+      <SettingsSection title="免打扰">
+        <SettingsCard>
+          <SettingsRow
+            title="免打扰"
+            description={(
+              <>
+                <p className="uw-settings-inline-note">
+                  免打扰时段内不投递任何通知，也不会在恢复后补发历史提醒。
+                </p>
+                {dndError !== null && (
+                  <SettingsInlineError>{dndError}</SettingsInlineError>
+                )}
+              </>
+            )}
+            control={(
+              <>
+                <Switch
+                  aria-label="启用免打扰"
+                  checked={dndEnabled}
+                  loading={setNotifications.isPending}
+                  onChange={(checked) => {
+                    if (!checked) {
+                      setDndError(null);
+                      setNotifications.mutate({ dnd_window: null });
+                      return;
+                    }
+                    saveDnd(start, end);
+                  }}
+                />
+                <ClockTimePicker
+                  label="免打扰开始时间"
+                  value={start}
+                  disabled={!dndEnabled || setNotifications.isPending}
+                  onChange={(next) => {
+                    setStart(next);
+                    if (dndEnabled) saveDnd(next, end);
+                  }}
+                />
+                <Typography.Text type="secondary">至</Typography.Text>
+                <ClockTimePicker
+                  label="免打扰结束时间"
+                  value={end}
+                  disabled={!dndEnabled || setNotifications.isPending}
+                  onChange={(next) => {
+                    setEnd(next);
+                    if (dndEnabled) saveDnd(start, next);
+                  }}
+                />
+              </>
+            )}
+          />
+        </SettingsCard>
+      </SettingsSection>
+      <SettingsSection title="测试">
+        <SettingsCard>
+          <SettingsRow
+            title="测试通知"
+            description={testNotification.isError
+              ? <span className="uw-settings-inline-error" role="alert">测试通知发送失败</span>
+              : testNotification.isSuccess
+                ? (
+                  <span role="status">
+                    {testNotification.data.delivered
+                      ? "测试通知已投递。"
+                      : `测试通知未投递（${testNotification.data.reason ?? "unknown"}）。若已关闭通知或处于免打扰时段，属正常表现。`}
+                  </span>
+                )
+                : undefined}
+            control={(
+              <Button
+                loading={testNotification.isPending}
+                onClick={() => testNotification.mutate()}
               >
-                {TYPE_LABELS[type]}
-              </Checkbox>
-            ))}
-          </Space>
-        </div>
-
-        <div>
-          <Typography.Title level={5}>免打扰</Typography.Title>
-          <Space wrap>
-            <Switch
-              aria-label="启用免打扰"
-              checked={dndEnabled}
-              onChange={(checked) => {
-                setDndEnabled(checked);
-                setNotifications.mutate({ dnd_window: checked ? { start, end } : null });
-              }}
-            />
-            <Input
-              aria-label="免打扰开始时间"
-              value={start}
-              disabled={!dndEnabled}
-              onChange={(event) => setStart(event.target.value)}
-              placeholder="22:00"
-              className="uw-basic-time"
-            />
-            <Typography.Text>至</Typography.Text>
-            <Input
-              aria-label="免打扰结束时间"
-              value={end}
-              disabled={!dndEnabled}
-              onChange={(event) => setEnd(event.target.value)}
-              placeholder="08:00"
-              className="uw-basic-time"
-            />
-            <Button
-              disabled={!dndEnabled}
-              onClick={() => setNotifications.mutate({ dnd_window: { start, end } })}
-            >
-              应用时段
-            </Button>
-          </Space>
-          <Typography.Paragraph type="secondary">
-            免打扰时段内不投递任何通知，也不会在恢复后补发历史提醒。
-          </Typography.Paragraph>
-        </div>
-
-        <div>
-          <Typography.Title level={5}>测试通知</Typography.Title>
-          <Button
-            loading={testNotification.isPending}
-            onClick={() => testNotification.mutate()}
-          >
-            发送测试通知
-          </Button>
-          {testNotification.isSuccess && (
-            <Typography.Paragraph
-              role="status"
-              type={testNotification.data.delivered ? "secondary" : "warning"}
-            >
-              {testNotification.data.delivered
-                ? "测试通知已投递。"
-                : `测试通知未投递（${testNotification.data.reason ?? "unknown"}）。若已关闭通知或处于免打扰时段，属正常表现。`}
-            </Typography.Paragraph>
-          )}
-          {testNotification.isError && (
-            <Alert type="error" title="测试通知发送失败" showIcon />
-          )}
-        </div>
-      </Space>
-    </Card>
+                发送测试通知
+              </Button>
+            )}
+          />
+        </SettingsCard>
+      </SettingsSection>
+    </SettingsSections>
   );
 }

@@ -46,8 +46,27 @@ describe("关于与更新段（T-d08）", () => {
   it("展示当前版本与 stable 通道（MVP 唯一通道）", async () => {
     stubUpdater({ status: "up-to-date" }, {});
     renderSettings();
-    expect(await screen.findByText(/当前版本 0\.1\.0/)).toBeInTheDocument();
-    expect(screen.getByText(/更新通道 stable/)).toBeInTheDocument();
+    expect(await screen.findByText("当前版本")).toBeInTheDocument();
+    expect(await screen.findByText(/0\.1\.0 · 更新通道 stable/)).toBeInTheDocument();
+  });
+
+  it("updater:status 的 last 为 null 时不崩溃（仅空值判空修复）", async () => {
+    vi.stubGlobal("uwork", {
+      settings: {
+        getAppearance: () => Promise.resolve({ mode: "system" }),
+        setAppearance: () => Promise.resolve({ mode: "system" }),
+      },
+      updater: {
+        status: () => Promise.resolve({ version: "0.1.0", channel: "stable", last: null }),
+        checkNow: () => Promise.resolve({ status: "up-to-date" }),
+        download: () => Promise.resolve({ status: "rejected", reason: "无更新源" }),
+        installConfirmed: () => Promise.resolve({ status: "no-pending" }),
+        onEvent: () => () => {},
+      },
+    });
+    renderSettings();
+    expect(await screen.findByText(/0\.1\.0 · 更新通道 stable/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /检查更新/ })).toBeInTheDocument();
   });
 
   it("手动检查发现新版本：仅提示（版本说明＋下载入口），不自动下载", async () => {

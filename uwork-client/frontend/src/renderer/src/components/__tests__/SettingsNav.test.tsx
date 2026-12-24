@@ -25,6 +25,11 @@ describe("SettingsNav", () => {
     expect(screen.getByRole("link", { name: "模型" })).toHaveClass("uw-nav-item-active");
   });
 
+  it("导航描述与设置页职责一致", () => {
+    expect(settingsSections.find((section) => section.id === "general")?.description).toBe("关闭行为与开机启动");
+    expect(settingsSections.find((section) => section.id === "models")?.description).toBe("自定义模型");
+  });
+
   it("返回按钮调用 onBack", async () => {
     const onBack = vi.fn();
     render(<MemoryRouter><SettingsNav onBack={onBack} /></MemoryRouter>);

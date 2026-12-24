@@ -354,30 +354,3 @@
   margin-top: var(--uw-space-2);
 }
 
-.uw-basic-search {
-  max-width: 18rem;
-}
-
-.uw-basic-time {
-  width: 6rem;
-}
-
-.uw-shortcut-row {
-  display: flex;
-  align-items: center;
-  gap: var(--uw-space-2);
-  padding: var(--uw-space-1) 0;
-  flex-wrap: wrap;
-}
-
-.uw-shortcut-label {
-  min-width: 11rem;
-}
-
-.uw-basic-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--uw-space-2);
-  flex-wrap: wrap;
-}

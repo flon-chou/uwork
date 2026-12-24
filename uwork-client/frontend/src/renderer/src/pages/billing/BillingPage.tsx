@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, Card, Drawer, Space, Tabs, Tag, Typography } from "antd";
+import { Button, Drawer, Tabs, Typography } from "antd";
 import { useSearchParams } from "react-router";
 import { useBalance } from "../../queries/billing";
 import { ceilCredits, type PublicPlanView } from "../../api";
@@ -7,7 +7,12 @@ import { MySubscriptionCard } from "../../components/MySubscriptionCard";
 import { PurchaseOrdersTable } from "../../components/PurchaseOrdersTable";
 import { PlanPurchaseFlow } from "../../components/PlanPurchaseFlow";
 import { PlanSelectionModal } from "../../components/PlanSelectionModal";
-import { sourceGroupLabel } from "../../billingFilters";
+import {
+  SettingsCard,
+  SettingsInlineError,
+  SettingsRow,
+  SettingsSkeletonRows,
+} from "../../components/settings/SettingsLayout";
 import { OverviewTab } from "./OverviewTab";
 import { UsageTab } from "./UsageTab";
 import { LedgerTable } from "../../components/LedgerTable";
@@ -20,37 +25,31 @@ function isBillingView(value: string | null): value is BillingView {
   return value !== null && (VIEWS as readonly string[]).includes(value);
 }
 
-/** 顶部余额来源摘要（与余额接口同一快照；读取失败不拼旧值或假 0）。 */
+/** 顶部「积分」卡：只突出总余额与精确余额（来源分组与批次在概览页签）。 */
 function BalanceSummary() {
   const balance = useBalance();
   return (
-    <Card className="uw-billing-summary-card" data-testid="billing-summary-balance">
-      <div className="uw-billing-summary-row">
-        <div>
-          <Typography.Text type="secondary">可用积分</Typography.Text>
-          {balance.isError ? (
-            <Space>
-              <Typography.Text type="danger">余额读取失败</Typography.Text>
-              <Button size="small" onClick={() => void balance.refetch()}>重试</Button>
-            </Space>
-          ) : balance.data === undefined ? (
-            <Typography.Text>余额读取中…</Typography.Text>
-          ) : (
-            <Space size="small" wrap>
-              <Typography.Text strong data-testid="summary-balance">{ceilCredits(balance.data.balance)}</Typography.Text>
-              <Typography.Text type="secondary">
-                精确 {Number(balance.data.balance).toFixed(4)}
-              </Typography.Text>
-              {(balance.data.source_groups ?? []).map((group) => (
-                <Tag key={group.source_group}>
-                  {sourceGroupLabel(group.source_group)} 剩余 {ceilCredits(group.remaining)} / 发放 {ceilCredits(group.amount)}
-                </Tag>
-              ))}
-            </Space>
-          )}
+    <SettingsCard data-testid="billing-summary-balance" header={{ title: "积分" }}>
+      {balance.isError ? (
+        <SettingsRow
+          title="总余额"
+          control={<SettingsInlineError onRetry={() => void balance.refetch()}>余额读取失败</SettingsInlineError>}
+        />
+      ) : balance.data === undefined ? (
+        <SettingsSkeletonRows rows={1} />
+      ) : (
+        <div className="uw-billing-balance-row">
+          <span className="uw-stat-label">总余额</span>
+          <div className="uw-billing-balance">
+            <span className="uw-stat-value" data-testid="balance-total">{ceilCredits(balance.data.balance)}</span>
+            <span className="uw-settings-muted">积分</span>
+            <Typography.Text type="secondary" data-testid="balance-precise">
+              精确余额 {Number(balance.data.balance).toFixed(4)}
+            </Typography.Text>
+          </div>
         </div>
-      </div>
-    </Card>
+      )}
+    </SettingsCard>
   );
 }
 
@@ -89,7 +88,7 @@ export function BillingPage() {
   };
 
   return (
-    <div className="uw-billing-page" data-testid="billing-page">
+    <div className="uw-settings-sections" data-testid="billing-page">
       <MySubscriptionCard
         onChoosePlan={openPlanModal}
         onShowOrders={() => setRecordsOpen(true)}
@@ -104,7 +103,7 @@ export function BillingPage() {
           {
             key: "ledger",
             label: "积分记录",
-            children: <Card className="uw-billing-card"><LedgerTable /></Card>,
+            children: <SettingsCard><LedgerTable /></SettingsCard>,
           },
         ]}
       />

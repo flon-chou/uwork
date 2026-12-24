@@ -991,8 +991,8 @@ const stub = {
       return Promise.resolve({ selection });
     },
     models: () => Promise.resolve({ overlay_available: true, models: [
-      { model_id: "model-a", model_class: "openai_chat", label: "公文模型 A", provider: "gateway", status: "active", context_size: 128000, output_size: 8192, supports_thinking: false, thinking_forced: false, is_available: true, unavailable_reason: null, display_group: "推荐", sort_order: 0, default_level: null, thinking_levels: null, default_window_tokens: 102400, level_map: {}, price: null, slider_bounds: [38400, 115200], has_official_card: true },
-      { model_id: "model-b", model_class: "openai_chat", label: "长文模型 B", provider: "gateway", status: "active", context_size: 200000, output_size: 8192, supports_thinking: true, thinking_forced: false, is_available: true, unavailable_reason: null, display_group: "推荐", sort_order: 1, default_level: "xhigh", thinking_levels: ["low", "medium", "high", "xhigh", "max"], default_window_tokens: 102400, level_map: { low: {}, medium: {}, high: {}, xhigh: {}, max: {} }, price: null, slider_bounds: [60000, 180000], has_official_card: true },
+      { model_id: "model-a", model_class: "openai_chat", label: "公文模型 A", provider: "gateway", status: "active", context_size: 128000, output_size: 8192, supports_thinking: false, thinking_forced: false, is_available: true, unavailable_reason: null, display_group: "推荐", sort_order: 0, default_level: null, thinking_levels: null, default_window_tokens: 102400, level_map: {}, price: null, slider_bounds: [38400, 115200], has_official_card: true, model_purpose: "chat" },
+      { model_id: "model-b", model_class: "openai_chat", label: "长文模型 B", provider: "gateway", status: "active", context_size: 200000, output_size: 8192, supports_thinking: true, thinking_forced: false, is_available: true, unavailable_reason: null, display_group: "推荐", sort_order: 1, default_level: "xhigh", thinking_levels: ["low", "medium", "high", "xhigh", "max"], default_window_tokens: 102400, level_map: { low: {}, medium: {}, high: {}, xhigh: {}, max: {} }, price: null, slider_bounds: [60000, 180000], has_official_card: true, model_purpose: "chat" },
     ] }),
     preferences: () => Promise.resolve({ status: 200, pref_version: 1, defaults: {}, overrides: {} }),
     savePreferences: () => Promise.resolve({ status: 200, body: {} }),
@@ -1002,6 +1002,14 @@ const stub = {
     setLastPermissionMode: () => Promise.resolve({ ok: true }),
     getSidebarCollapsed: () => Promise.resolve({ collapsed }),
     setSidebarCollapsed: (value: boolean) => Promise.resolve({ collapsed: value }),
+  },
+  customModels: {
+    list: () => Promise.resolve({ status: 200, body: { custom_models: [] } }),
+    providers: () => Promise.resolve({ status: 200, body: { providers: [] } }),
+    probe: () => Promise.resolve({ status: 200, body: { models: [] } }),
+    create: () => Promise.resolve({ status: 201, body: {} }),
+    update: () => Promise.resolve({ status: 200, body: {} }),
+    remove: () => Promise.resolve({ status: 204, body: {} }),
   },
   basic: {
     getGeneral: () => Promise.resolve({ close_action: closeAction, close_hint_seen: false, open_at_login: { enabled: false, supported: false, requires_approval: false }, app_version: "0.1.0" }),
@@ -1371,6 +1379,13 @@ const stub = {
       : { capabilities: [installedCapabilitySeed] }),
     install: () => ok({}),
     uninstall: () => ok({}),
+    setEnabled: () => ok({}),
+    iconDataUrl: () => Promise.resolve(null),
+    secrets: {
+      list: () => ok({ connectors: [] }),
+      set: () => ok({ status: "configured" }),
+      revoke: () => ok({ status: "missing" }),
+    },
   },
   experts: {
     market: () =>

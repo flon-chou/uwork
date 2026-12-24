@@ -68,6 +68,7 @@
 - 类型分派：图片/文本/Markdown/HTML/PDF，统一在窗口级预览停靠区的沙箱 iframe 呈现（[聊天窗口重设计 §13.7）；文本/代码由 main 以 highlight.js 预渲染、Markdown 由 main 以 markdown-it 渲染＋sanitize 预渲染为静态 HTML（CSP `script-src 'none'` 不变），HTML 原文直出；默认禁网络请求（已裁 2026-11-06），外联时提示「本次允许」单次放行（preview_network）、下次预览重置。主窗 `plugins:true` 供 PDF 内置查看器；`will-frame-navigate` 仅放行 `uwork-preview:`；HTML 独立沙箱窗已删除。
 - 预览先校验 §11.6 同一 hard deny→范围优先级（上传即同意免询问，单次 grant 为机械闭环）；任何授权不能覆盖硬 deny 或协议根范围。「用系统应用打开」不经协议，但仍先做同一校验，deny 命中不可预览亦不可系统打开。此受限协议不是通用工具沙箱修复。
 - 失败显式：文件已删/越界/类型不支持给明确原因；正文不缓存到云端；在线网页预览归 §11.10、远端文件预览归 US-CLI-69（P2，待定稿）。
+- **知识库文档通道（2026-12-24）**：新增受限协议 `uwork-kb-doc`（协议名已定），仅服务知识库文档原件与文本视图——main 校验预览会话绑定（会话按 `kb_id`＋`doc_id` 签发、单次五分钟），内核校验库与文档归属当前账号运行时；原件字节流式读取、**不进渲染层内存**（下载写盘与预览签发均不回渲染层）；类型分派与安全口径沿用本节附件预览（沙箱呈现、`script-src 'none'`、nosniff、仅本机、默认禁网络请求、失败显式）；不服务已登记附件与知识库文档以外的任意路径，越界一律拒绝。
 
 ## 11.8 内核监管守护（US-CLI-62，P1）
 
@@ -396,9 +397,18 @@
 | `settings:getLocalDataClear` | 读 | 无 | `{operation_id, account_id, categories, phase, status}｜null`（仅登录前恢复面读取） |
 | `settings:continueLocalDataClear` | 写 | `{operation_id}` | 同上；只接受记录中的操作 ID |
 | `settings:stopLocalDataClear` | 写 | `{operation_id, confirmed}` | `{status:"stopped", remaining}`；停止态持久化并阻断自动恢复 |
+| `kb:update` | 写 | `{kb_id, name?, description?}` | `{kb_id,name,description,created_at}`；空名 422、库不存在 404 |
+| `kb:createReadiness` | 读 | 无 | `{ready:boolean}`；主进程调内核 `GET /v1/model-defaults` 后只保留账号级向量模型可用性布尔，不向渲染层透出模型标识、来源、维度与配置版本（2026-12-24） |
+| `kb:removeDoc` | 写 | `{kb_id, doc_id}` | `{doc_id}`；文档不存在回抛 `KB_DOC_NOT_FOUND` |
+| `kb:docText` | 读 | `{kb_id, doc_id}` | `{text, text_size}`；无文本视图回抛 `KB_DOC_TEXT_UNAVAILABLE` |
+| `kb:retryDoc` | 写 | `{kb_id, doc_id}` | `{doc_id, state}`（`doc_id` 为重传后的新标识）；源文件不可用回抛 `KB_DOC_RETRY_UNSUPPORTED` |
+| `kb:supportedTypes` | 读 | 无 | `{media_types, extensions}` |
+| `kb:download` | 写 | `{kb_id, doc_id}` | `{saved:boolean, path｜null, canceled}`；保存对话框只在主进程，渲染层不得提交任意路径 |
+| `kb:previewDoc` | 写 | `{kb_id, doc_id}` | `{url, expires_at}`；签发 `uwork-kb-doc` 受限预览会话（§11.7） |
 
 - 错误语义统一用既有 IPC 错误体（`detail` 文本）；**不新增平行错误码体系**。渲染层不得自行判定系统状态，主进程返回值是唯一依据。
 - 账号清除面**不接受**任意路径、其他 `account_id` 或账号选择：账号从主进程捕获的活跃所有权取得。
+- 渲染层不再消费 `modelDefaults:get`（知识库建库可用性改走 `kb:createReadiness` 布尔，2026-12-24）；该通道与 preload `uwork.modelDefaults` 随实现阶段删除、不留双轨，内核 `GET /v1/model-defaults` 保留为 API 面只读投影（US-CLI-107）。
 
 ### 11.18.3 快捷键命令注册表（唯一生效表）
 
@@ -466,5 +476,7 @@
 | `/v1/local-data/state` | GET | 无（票据保护） | `{running, waiting, sealed, kb_jobs:[], installs:[], unknown_occupancy:[]}`：运行/等待/封账状态、KB 后台作业、持久安装/恢复占用；清理与安装/恢复读同一记录 |
 | `/v1/local-data/quiesce` | POST | 无（票据保护） | `{ok, blockers:[{kind, detail}]}`：在既有变更锁与准入入口下确认无在途并封账；`busy`/`unknown` 返回具体阻塞，**不停止现有任务** |
 | `/v1/chat/sessions/lookup` | POST | `{session_ids:[...]}`（本页去重，上限 100） | `{sessions:[{session_id, agent_id, title}]}`：本机票据与当前账号校验，只回存在项；不读文件、不对云上传、不拉全量侧栏 |
+
+> 知识库域端点（含 2026-12-24 新增的库 PATCH、文档清单用户可见投影、单文档删除、原件流、文本视图、失败重试与支持类型清单）以 §8.13 为唯一登记处，本节不重复登记。
 
 ---

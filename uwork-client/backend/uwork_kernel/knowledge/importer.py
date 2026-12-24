@@ -233,6 +233,39 @@ class OfficialKbApi:
             params=params,
         )
 
+    async def supported_content_types(self) -> dict[str, Any]:
+        return await self._request("GET", "/knowledge_bases/supported_content_types")
+
+    async def delete_document(
+        self, knowledge_base_id: str, document_id: str
+    ) -> None:
+        await self._request(
+            "DELETE",
+            f"/knowledge_bases/{knowledge_base_id}/documents/{document_id}",
+            expected=(204,),
+        )
+
+    async def read_document(
+        self, knowledge_base_id: str, document_id: str
+    ) -> tuple[bytes, dict[str, str]]:
+        try:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=self._app),
+                base_url="http://kernel",
+                trust_env=False,
+                timeout=30,
+            ) as client:
+                response = await client.get(
+                    f"/knowledge_bases/{knowledge_base_id}/documents/{document_id}",
+                    headers=self._headers(),
+                )
+        except httpx.HTTPError as exc:
+            raise OfficialKbError(503, "官方知识库调用失败") from exc
+        if response.status_code != 200:
+            raise OfficialKbError(response.status_code, _detail_text(response))
+        headers = {key.lower(): value for key, value in response.headers.items()}
+        return response.content, headers
+
     async def upload_document(
         self,
         knowledge_base_id: str,

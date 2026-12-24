@@ -7,9 +7,14 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel
 
+from uwork_kernel.knowledge.documents import (
+    KB_DOC_NOT_FOUND,
+    KB_DOC_RETRY_UNSUPPORTED,
+    KB_DOC_TEXT_UNAVAILABLE,
+)
 from uwork_kernel.knowledge.importer import ImportFile, materialize_b64
 from uwork_kernel.knowledge.projection import project_created_kb
 from uwork_kernel.knowledge.service import (
@@ -32,6 +37,9 @@ _STATUS_BY_CODE = {
     KB_EMBEDDING_LOCKED: 409,
     KB_EMBEDDING_UNAVAILABLE: 409,
     KB_DISCLOSURE_REQUIRED: 400,
+    KB_DOC_NOT_FOUND: 404,
+    KB_DOC_TEXT_UNAVAILABLE: 404,
+    KB_DOC_RETRY_UNSUPPORTED: 409,
 }
 
 
@@ -62,13 +70,13 @@ class KbSearchRequest(BaseModel):
 def build_kb_router(service: KbService) -> APIRouter:
     router = APIRouter()
 
-    async def _guard(call: Callable[[], Any]) -> dict[str, Any]:
+    async def _guard_raw(call: Callable[[], Any]) -> Any:
         # 形制同 spaces 先例：KbError→HTTPException(detail={code,message})；兼容同步与协程
         try:
             result = call()
             if inspect.isawaitable(result):
                 result = await result
-            return cast(dict[str, Any], result)
+            return result
         except KbError as exc:
             raise error_to_http(exc, _STATUS_BY_CODE) from exc
         except ModelConfigUnavailable as exc:
@@ -80,6 +88,9 @@ def build_kb_router(service: KbService) -> APIRouter:
             ) from exc
         except ValueError as exc:
             raise HTTPException(422, detail={"message": str(exc)}) from exc
+
+    async def _guard(call: Callable[[], Any]) -> dict[str, Any]:
+        return cast(dict[str, Any], await _guard_raw(call))
 
     @router.get("/v1/kb")
     async def list_kbs() -> dict[str, Any]:
@@ -105,6 +116,10 @@ def build_kb_router(service: KbService) -> APIRouter:
     async def delete_kb(kb_id: str, body: KbConfirmRequest) -> dict[str, Any]:
         return await _guard(lambda: service.delete_kb(kb_id, confirm=body.confirm))
 
+    @router.get("/v1/kb/supported-content-types")
+    async def supported_content_types() -> dict[str, Any]:
+        return await _guard(lambda: service.documents.supported_content_types())
+
     @router.get("/v1/kb/{kb_id}/docs")
     async def list_docs(kb_id: str, keyword: str | None = None) -> dict[str, Any]:
         async def call() -> dict[str, Any]:
@@ -112,6 +127,39 @@ def build_kb_router(service: KbService) -> APIRouter:
             return {"docs": docs}
 
         return await _guard(call)
+
+    @router.delete("/v1/kb/{kb_id}/docs/{doc_id}")
+    async def delete_doc(kb_id: str, doc_id: str) -> dict[str, Any]:
+        return await _guard(
+            lambda: service.documents.delete_document(kb_id, doc_id)
+        )
+
+    @router.get("/v1/kb/{kb_id}/docs/{doc_id}/content")
+    async def document_content(kb_id: str, doc_id: str) -> Response:
+        async def call() -> tuple[bytes, str, str]:
+            return await service.documents.document_content(kb_id, doc_id)
+
+        content, media_type, disposition = await _guard_raw(call)
+        return Response(
+            content=content,
+            media_type=media_type,
+            headers={
+                "Content-Disposition": disposition,
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @router.get("/v1/kb/{kb_id}/docs/{doc_id}/text")
+    async def document_text(kb_id: str, doc_id: str) -> dict[str, Any]:
+        return await _guard(
+            lambda: service.documents.document_text(kb_id, doc_id)
+        )
+
+    @router.post("/v1/kb/{kb_id}/docs/{doc_id}/retry")
+    async def retry_doc(kb_id: str, doc_id: str) -> dict[str, Any]:
+        return await _guard(
+            lambda: service.documents.retry_document(kb_id, doc_id)
+        )
 
     @router.post("/v1/kb/{kb_id}/disclosure")
     async def disclosure(kb_id: str, body: KbImportRequest) -> dict[str, Any]:

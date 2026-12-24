@@ -23,6 +23,7 @@ from uwork_kernel.knowledge.base import (
     require_disclosure,
     require_locked_embedding_available,
 )
+from uwork_kernel.knowledge.documents import KbDocuments
 from uwork_kernel.knowledge.importer import (
     RAW_DIR,
     ImportFile,
@@ -90,6 +91,13 @@ class KbService:
         self._aux_round = aux_round
         self._space_id_of = space_id_of
         self._server_url = server_url.rstrip("/")
+        self.documents = KbDocuments(
+            account_id=account_id,
+            kb_api=kb_api,
+            storage=storage,
+            blob_store=blob_store,
+            manager=manager,
+        )
 
     # —— 错误映射 ——
 

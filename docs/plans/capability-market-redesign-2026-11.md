@@ -15,7 +15,7 @@
 
 ## Global Constraints
 
-- 当前正在进行的客户端聊天窗口重设计 worktree 为 `/Users/flonchou/Code/GitCode/uwork-chat-redesign-2026-11`，分支 `feat/chat-window-redesign-2026-11`，进度真源为 `/Users/flonchou/Code/GitCode/uwork-chat-redesign-2026-11-ledger/ledger.md`；本计划不得修改该 worktree。
+- 客户端聊天窗口重设计的 worktree、分支 `feat/chat-window-redesign-2026-11` 与进度台账目录 `uwork-chat-redesign-2026-11-ledger` 均已清理不存在（2026-12-24 核实），不再构成并行约束。
 - 聊天 worktree 已占用 `V10__chat_round_contract.sql` 与 `V11__billing_stopped_reason.sql`。服务端实施前必须先将这两项迁移合入 main，或从包含它们的提交创建本计划 worktree；禁止在仅有 V9 的基线上直接创建 V12。
 - 本计划目标迁移号为 `V12__capability_external_source.sql`。若实施前迁移号变化，顺延但不得修改已应用迁移。
 - 旧 `uwork-capability-market-2026-11` worktree 停留在已合入 main 的 `cd3f698`，不得复用。

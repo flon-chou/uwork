@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from typing import Any
 
@@ -14,6 +13,7 @@ from fastapi import HTTPException
 from pydantic import SecretStr
 
 from uwork_kernel.model import catalog as model_catalog
+from uwork_kernel.model import descriptor as model_descriptor
 from uwork_kernel.model.custom import (
     ByokAnthropicGatewayCredential,
     ByokAnthropicGatewayModel,
@@ -21,14 +21,7 @@ from uwork_kernel.model.custom import (
     ByokGatewayCredential,
     configured_custom_models,
 )
-from uwork_kernel.model.custom_store import (
-    BYOK_MODEL_PREFIX,
-    CUSTOM_MODEL_NOT_FOUND,
-    CUSTOM_MODEL_SECRET_MISSING,
-    CustomModelSecretStore,
-    CustomModelStore,
-    credential_type_of,
-)
+from uwork_kernel.model.custom_store import BYOK_MODEL_PREFIX
 from uwork_kernel.model.gateway import GATEWAY_CREDENTIAL_TYPE
 from uwork_kernel.platform import runtime_auth as auth
 from uwork_kernel.platform.observability import trace_event_hooks
@@ -41,6 +34,7 @@ PLATFORM_CREDENTIAL_ID = "uwork-platform-gateway"
 MODEL_DEFAULTS_PATH = "/api/v1/model-defaults"
 MEMORY_MODEL_REQUIRED = "MEMORY_MODEL_REQUIRED"
 VECTOR_MODEL_REQUIRED = "VECTOR_MODEL_REQUIRED"
+RERANK_MODEL_UNAVAILABLE = "RERANK_MODEL_UNAVAILABLE"
 
 
 class ModelConfigUnavailable(RuntimeError):
@@ -53,68 +47,6 @@ class ModelConfigUnavailable(RuntimeError):
         self.code = code
         self.status_code = status_code
         self.reason = reason
-
-
-class ModelConfigResolver:
-    """由 model_id 生成完整官方 ChatModelConfig，不回传密钥。"""
-
-    def __init__(
-        self,
-        models: CustomModelStore,
-        secrets: CustomModelSecretStore,
-        server_url: str | None = None,
-    ) -> None:
-        self._models = models
-        self._secrets = secrets
-        root = server_url or os.environ.get("UWORK_SERVER_URL") or "http://127.0.0.1:8080"
-        self._server_url = root.rstrip("/")
-
-    def resolve(self, model_id: str) -> dict[str, Any]:
-        if not model_id.startswith(BYOK_MODEL_PREFIX):
-            config: dict[str, Any] = {
-                "type": GATEWAY_CREDENTIAL_TYPE,
-                "credential_id": PLATFORM_CREDENTIAL_ID,
-                "model": model_id,
-                "model_class": "",
-                "parameters": {},
-            }
-            credential_data = platform_credential_data(
-                config["credential_id"], f"{self._server_url}/api/v1/model-gateway/v1"
-            )
-            return {
-                **config,
-                "config": config,
-                "credential_data": credential_data,
-                "billable": True,
-            }
-        row = self._models.get(model_id.removeprefix(BYOK_MODEL_PREFIX))
-        if row is None or not row.enabled:
-            raise ModelConfigUnavailable(
-                CUSTOM_MODEL_NOT_FOUND, "自定义模型不存在或已停用", status_code=404
-            )
-        if not self._secrets.get(row.id):
-            raise ModelConfigUnavailable(CUSTOM_MODEL_SECRET_MISSING, "自定义模型密钥尚未就绪")
-        config = {
-            "type": credential_type_of(row.protocol),
-            "credential_id": row.credential_id,
-            "model": row.upstream_model,
-            "model_class": "",
-            "parameters": {},
-        }
-        protocol_path = "anthropic" if row.protocol == "anthropic" else "v1"
-        credential_data = {
-            "type": credential_type_of(row.protocol),
-            "credential_id": row.credential_id,
-            "name": "UWork BYOK Model Gateway",
-            "api_key": GATEWAY_TOKEN_PLACEHOLDER,
-            "base_url": f"{self._server_url}/api/v1/model-gateway/byok/{protocol_path}",
-        }
-        return {
-            **config,
-            "config": config,
-            "credential_data": credential_data,
-            "billable": False,
-        }
 
 
 def platform_credential_data(credential_id: str, base_url: str) -> dict[str, Any]:
@@ -142,6 +74,7 @@ class AccountModelDefaults:
     memory_model_id: str | None
     embedding_model_id: str | None
     updated_at: str | None
+    rerank_model_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -205,12 +138,14 @@ class AccountMemoryModels:
         version = body.get("version")
         memory_model_id = body.get("memory_model_id")
         embedding_model_id = body.get("embedding_model_id")
+        rerank_model_id = body.get("rerank_model_id")
         updated_at = body.get("updated_at")
         if (
             not isinstance(version, int)
             or isinstance(version, bool)
             or (memory_model_id is not None and not isinstance(memory_model_id, str))
             or (embedding_model_id is not None and not isinstance(embedding_model_id, str))
+            or (rerank_model_id is not None and not isinstance(rerank_model_id, str))
             or (updated_at is not None and not isinstance(updated_at, str))
         ):
             raise _DefaultsUnavailable("账号级模型默认配置形状非法")
@@ -219,6 +154,7 @@ class AccountMemoryModels:
             memory_model_id=memory_model_id,
             embedding_model_id=embedding_model_id,
             updated_at=updated_at,
+            rerank_model_id=rerank_model_id,
         )
 
     async def resolve(self) -> MemoryModels:
@@ -261,6 +197,43 @@ class AccountMemoryModels:
             self._client, self._auth.authorization()
         )
 
+    async def resolve_platform_rerank_model(self) -> Any | None:
+        """平台默认重排模型：未配置返回 None；不可用或目录不可达显式抛错。"""
+        try:
+            defaults = await self.read_defaults()
+        except _DefaultsUnavailable as exc:
+            raise ModelConfigUnavailable(
+                RERANK_MODEL_UNAVAILABLE,
+                f"账号级默认重排模型配置不可达：{exc}",
+                reason=model_catalog.REASON_DEFAULTS_UNREACHABLE,
+            ) from exc
+        model_id = (defaults.rerank_model_id or "").strip()
+        if not model_id:
+            return None
+        if model_id.startswith(BYOK_MODEL_PREFIX):
+            raise ModelConfigUnavailable(
+                RERANK_MODEL_UNAVAILABLE,
+                f"默认重排模型仅支持平台模型：{model_id}",
+                reason=model_descriptor.REASON_MODEL_UNAVAILABLE,
+            )
+        try:
+            rows = await self.read_models_catalog()
+        except model_catalog.ModelCatalogUnavailable as exc:
+            raise ModelConfigUnavailable(
+                RERANK_MODEL_UNAVAILABLE,
+                f"云端模型目录不可达（{exc}）",
+                reason=model_catalog.REASON_DEFAULTS_UNREACHABLE,
+            ) from exc
+        try:
+            model_descriptor.require_rerank_model(rows, model_id)
+        except model_descriptor.PlatformModelError as exc:
+            raise ModelConfigUnavailable(
+                RERANK_MODEL_UNAVAILABLE, str(exc), reason=exc.reason
+            ) from exc
+        return model_catalog.build_gateway_rerank_model(
+            self._server_url, model_id
+        )
+
     async def read_platform_embedding_dimensions(self, model_id: str) -> int:
         """平台向量模型维度取云端目录下发 embedding_dimensions（不猜维度）。"""
         try:
@@ -273,8 +246,8 @@ class AccountMemoryModels:
                 reason=model_catalog.REASON_DEFAULTS_UNREACHABLE,
             ) from exc
         try:
-            return model_catalog.require_embedding_dimensions(rows, model_id)
-        except model_catalog.PlatformModelError as exc:
+            return model_descriptor.require_embedding_dimensions(rows, model_id)
+        except model_descriptor.PlatformModelError as exc:
             raise ModelConfigUnavailable(
                 VECTOR_MODEL_REQUIRED, str(exc), reason=exc.reason
             ) from exc
@@ -299,7 +272,7 @@ class AccountMemoryModels:
             raise ModelConfigUnavailable(
                 MEMORY_MODEL_REQUIRED,
                 "自定义模型登记未就绪",
-                reason=model_catalog.REASON_MODEL_UNAVAILABLE,
+                reason=model_descriptor.REASON_MODEL_UNAVAILABLE,
             )
         store, secrets = accessor
         row = store.get(model_id.removeprefix(BYOK_MODEL_PREFIX))
@@ -307,13 +280,13 @@ class AccountMemoryModels:
             raise ModelConfigUnavailable(
                 MEMORY_MODEL_REQUIRED,
                 f"自定义记忆模型不可用：{model_id}",
-                reason=model_catalog.REASON_MODEL_UNAVAILABLE,
+                reason=model_descriptor.REASON_MODEL_UNAVAILABLE,
             )
         if not secrets.get(row.id):
             raise ModelConfigUnavailable(
                 MEMORY_MODEL_REQUIRED,
                 f"自定义记忆模型密钥尚未就绪：{model_id}",
-                reason=model_catalog.REASON_MODEL_UNAVAILABLE,
+                reason=model_descriptor.REASON_MODEL_UNAVAILABLE,
             )
         protocol_path = "anthropic" if row.protocol == "anthropic" else "v1"
         relay_url = f"{self._server_url}/api/v1/model-gateway/byok/{protocol_path}"
@@ -344,7 +317,7 @@ class AccountMemoryModels:
             raise ModelConfigUnavailable(
                 VECTOR_MODEL_REQUIRED,
                 "自定义模型登记未就绪",
-                reason=model_catalog.REASON_MODEL_UNAVAILABLE,
+                reason=model_descriptor.REASON_MODEL_UNAVAILABLE,
             )
         store, _ = accessor
         row = store.get(model_id.removeprefix(BYOK_MODEL_PREFIX))
@@ -352,14 +325,14 @@ class AccountMemoryModels:
             raise ModelConfigUnavailable(
                 VECTOR_MODEL_REQUIRED,
                 f"自定义向量模型不可用：{model_id}",
-                reason=model_catalog.REASON_MODEL_UNAVAILABLE,
+                reason=model_descriptor.REASON_MODEL_UNAVAILABLE,
             )
         dimensions = row.dimensions
         if dimensions is None or dimensions <= 0:
             raise ModelConfigUnavailable(
                 VECTOR_MODEL_REQUIRED,
                 f"向量模型缺少维度信息：{model_id}",
-                reason=model_catalog.REASON_DIMENSION_MISSING,
+                reason=model_descriptor.REASON_DIMENSION_MISSING,
             )
         credential = OllamaCredential(host=row.base_url)
         try:
@@ -374,6 +347,6 @@ class AccountMemoryModels:
             raise ModelConfigUnavailable(
                 VECTOR_MODEL_REQUIRED,
                 "本地档向量模型运行依赖缺失：ollama",
-                reason=model_catalog.REASON_MODEL_UNAVAILABLE,
+                reason=model_descriptor.REASON_MODEL_UNAVAILABLE,
             ) from exc
         return model

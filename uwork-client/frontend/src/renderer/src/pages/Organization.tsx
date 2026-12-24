@@ -6,7 +6,7 @@ import { useModelCatalog } from "../queries/settings";
 import { orgRoleLabel, orgStatusLabel } from "../copy/labels";
 import { DangerButton } from "../components/ui/DangerButton";
 import { ModelIcon } from "../components/models/ModelIcon";
-import { isEmbeddingModel } from "../components/ModelPicker";
+import { isChatModel } from "../components/ModelPicker";
 
 interface MeOrg { organization: { id: string; name: string; status: string } | null; role: "owner" | "admin" | "member" | null; allowed_model_ids?: string[]; quota?: { period: string; quota_credits: string; used_credits: string; remaining_credits: string } }
 interface SpaceRow { id: string; name: string; status: "active" | "archived" | "deleted"; version: number }
@@ -61,7 +61,7 @@ export default function Organization() {
   const allowed = body.allowed_model_ids ?? [];
   const models = (catalog.data?.models ?? []).filter(
     (model) => model.is_available
-      && !isEmbeddingModel(model)
+      && isChatModel(model)
       && (allowed.length === 0 || allowed.includes(model.model_id)),
   );
   const leave = async () => {

@@ -45,7 +45,7 @@ from uwork_kernel.hitl.mode import (
     PermissionModeResult,
     PermissionModeService,
 )
-from uwork_kernel.model.config import ModelConfigResolver
+from uwork_kernel.model.resolver import ModelConfigResolver
 from uwork_kernel.model.switch import (
     _MESSAGES,
     SWITCH_STATUS_INVALID,

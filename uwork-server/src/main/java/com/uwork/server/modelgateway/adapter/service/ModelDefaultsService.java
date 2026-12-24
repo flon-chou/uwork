@@ -4,7 +4,9 @@ import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.AuditPort;
 import com.uwork.server.modelgateway.adapter.dao.ModelDefaultsRepository;
+import com.uwork.server.common.BillingProfile;
 import com.uwork.server.modelgateway.adapter.model.ModelDefaultsDO;
+import com.uwork.server.common.ModelPurpose;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -15,13 +17,15 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 
 /**
- * 平台级默认模型配置（ADR-034 / §9.11）：版本化写入、写审计；客户端只读当前生效值。
- * 请求字段可空＝未配置（不校验就绪）；非空值须在平台目录且就绪（否则 MODEL_NOT_READY）。
+ * 平台级默认模型配置（ADR-034 / §9.11 与 2026-12 纠正版）：版本化写入、写审计；客户端只读当前生效值。
+ * 默认项按模型描述 purpose/profile 校验：记忆=CHAT、向量=EMBEDDING、重排=RERANK；unknown 一律拒绝；
+ * 请求字段可空＝未配置（不校验就绪）。
  */
 @Service
 public class ModelDefaultsService {
 
-    private static final Set<String> FIELDS = Set.of("memory_model_id", "embedding_model_id");
+    private static final Set<String> FIELDS =
+            Set.of("memory_model_id", "embedding_model_id", "rerank_model_id");
 
     private final ModelDefaultsRepository repository;
     private final ModelCatalogService models;
@@ -34,7 +38,7 @@ public class ModelDefaultsService {
         this.audit = audit;
     }
 
-    /** 当前生效视图；无行＝未配置（version=0，两模型与 updated_at 为 null）。 */
+    /** 当前生效视图；无行＝未配置（version=0，三模型与 updated_at 为 null）。 */
     public Map<String, Object> view() {
         return toView(repository.findLatest().orElse(null));
     }
@@ -51,16 +55,20 @@ public class ModelDefaultsService {
         }
         String memoryModelId = parseModelId(body, "memory_model_id");
         String embeddingModelId = parseModelId(body, "embedding_model_id");
+        String rerankModelId = parseModelId(body, "rerank_model_id");
         if (memoryModelId != null) {
-            models.requireDefaultReady(memoryModelId);
+            models.requireDefaultReady(memoryModelId, ModelPurpose.CHAT, BillingProfile.CHAT_TOKEN);
         }
         if (embeddingModelId != null) {
-            models.requireDefaultReady(embeddingModelId);
+            models.requireDefaultReady(embeddingModelId, ModelPurpose.EMBEDDING, BillingProfile.EMBEDDING_INPUT);
+        }
+        if (rerankModelId != null) {
+            models.requireDefaultReady(rerankModelId, ModelPurpose.RERANK, BillingProfile.RERANK_INPUT);
         }
         ModelDefaultsDO before = repository.findLatest().orElse(null);
         int nextVersion = (before == null ? 0 : before.version()) + 1;
         try {
-            repository.insert(nextVersion, memoryModelId, embeddingModelId, operatorId);
+            repository.insert(nextVersion, memoryModelId, embeddingModelId, rerankModelId, operatorId);
         } catch (DuplicateKeyException e) {
             throw new ApiException(ApiError.MODEL_DEFAULTS_VERSION_CONFLICT, HttpStatus.CONFLICT,
                     "默认模型配置版本冲突（他人已更新，请刷新后重试）");
@@ -88,6 +96,7 @@ public class ModelDefaultsService {
         view.put("version", row == null ? 0 : row.version());
         view.put("memory_model_id", row == null ? null : row.memoryModelId());
         view.put("embedding_model_id", row == null ? null : row.embeddingModelId());
+        view.put("rerank_model_id", row == null ? null : row.rerankModelId());
         view.put("updated_at", row == null ? null : row.createdAt());
         return view;
     }
@@ -97,6 +106,7 @@ public class ModelDefaultsService {
         snapshot.put("version", row == null ? 0 : row.version());
         snapshot.put("memory_model_id", row == null ? null : row.memoryModelId());
         snapshot.put("embedding_model_id", row == null ? null : row.embeddingModelId());
+        snapshot.put("rerank_model_id", row == null ? null : row.rerankModelId());
         return snapshot;
     }
 

@@ -29,6 +29,8 @@ export function platformModel(id: string, patch: Partial<ModelRow> = {}): ModelR
     price: null,
     slider_bounds: [38400, 115200],
     has_official_card: true,
+    model_purpose: "chat",
+    billing_profile: "chat_token",
     ...patch,
   };
 }

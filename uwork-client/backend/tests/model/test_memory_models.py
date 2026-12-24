@@ -15,15 +15,17 @@ from uwork_kernel.model import gateway as ledger
 from uwork_kernel.model.catalog import (
     REASON_DEFAULTS_UNCONFIGURED,
     REASON_DEFAULTS_UNREACHABLE,
-    REASON_DIMENSION_MISSING,
-    REASON_MODEL_UNAVAILABLE,
-    parse_embedding_dimensions,
 )
 from uwork_kernel.model.config import (
     MEMORY_MODEL_REQUIRED,
     VECTOR_MODEL_REQUIRED,
     AccountMemoryModels,
     ModelConfigUnavailable,
+)
+from uwork_kernel.model.descriptor import (
+    REASON_DIMENSION_MISSING,
+    REASON_MODEL_UNAVAILABLE,
+    parse_embedding_dimensions,
 )
 from uwork_kernel.model.gateway import (
     GatewayChatModel,
@@ -49,6 +51,7 @@ DEFAULTS = {
     "version": 3,
     "memory_model_id": "qwen3.8-flash",
     "embedding_model_id": "openai/text-embedding-3-small",
+    "rerank_model_id": None,
     "updated_at": "2026-12-23T00:00:00Z",
 }
 
@@ -57,6 +60,10 @@ CATALOG: list[dict[str, Any]] = [
         "model_id": "openai/text-embedding-3-small",
         "is_available": True,
         "embedding_dimensions": 1536,
+        "model_purpose": "embedding",
+        "billing_profile": "embedding_input",
+        "embedding_dimension_options": [512, 1024, 1536],
+        "embedding_dimension_default": 1536,
         "capabilities": ["embedding"],
     }
 ]
@@ -453,6 +460,10 @@ async def test_platform_embedding_dimensions_come_from_catalog_not_official_card
             "model_id": "openai/text-embedding-3-small",
             "is_available": True,
             "embedding_dimensions": 1024,
+            "model_purpose": "embedding",
+            "billing_profile": "embedding_input",
+            "embedding_dimension_options": [512, 1024],
+            "embedding_dimension_default": 1024,
         }
     ]
     models = await _client(catalog=catalog).resolve()
@@ -465,6 +476,10 @@ async def test_platform_embedding_dimensions_come_from_catalog_not_official_card
                     "model_id": "openai/text-embedding-3-small",
                     "is_available": False,
                     "embedding_dimensions": None,
+                    "model_purpose": "embedding",
+                    "billing_profile": "embedding_input",
+                    "embedding_dimension_options": [512, 1024],
+                    "embedding_dimension_default": 1024,
                 }
             ]
         ).resolve()
@@ -489,11 +504,61 @@ async def test_platform_embedding_missing_from_catalog_rejected_even_with_offici
                     "model_id": "openai/text-embedding-3-small",
                     "is_available": False,
                     "embedding_dimensions": 1536,
+                    "model_purpose": "embedding",
+                    "billing_profile": "embedding_input",
+                    "embedding_dimension_options": [512, 1536],
+                    "embedding_dimension_default": 1536,
                 }
             ]
         ).resolve()
     assert unavailable.value.code == VECTOR_MODEL_REQUIRED
     assert unavailable.value.reason == REASON_MODEL_UNAVAILABLE
+
+
+async def test_resolve_platform_rerank_model_unconfigured_returns_none() -> None:
+    models = _client()
+    assert await models.resolve_platform_rerank_model() is None
+
+
+async def test_resolve_platform_rerank_model_validates_and_builds_gateway_model() -> None:
+    rerank_id = "dashscope/qwen3-rerank"
+    catalog = [
+        *CATALOG,
+        {
+            "model_id": rerank_id,
+            "is_available": True,
+            "model_purpose": "rerank",
+            "billing_profile": "rerank_input",
+        },
+    ]
+    models = _client({**DEFAULTS, "rerank_model_id": rerank_id}, catalog=catalog)
+    rerank = await models.resolve_platform_rerank_model()
+    assert isinstance(rerank, ledger.GatewayRerankModel)
+    assert rerank.model == rerank_id
+    assert rerank.max_retries == 0
+
+    wrong_purpose = _client(
+        {**DEFAULTS, "rerank_model_id": "openai/text-embedding-3-small"},
+        catalog=CATALOG,
+    )
+    with pytest.raises(ModelConfigUnavailable) as wrong:
+        await wrong_purpose.resolve_platform_rerank_model()
+    assert wrong.value.reason == REASON_MODEL_UNAVAILABLE
+
+    unavailable = _client(
+        {**DEFAULTS, "rerank_model_id": rerank_id},
+        catalog=[{**catalog[1], "is_available": False}],
+    )
+    with pytest.raises(ModelConfigUnavailable) as down:
+        await unavailable.resolve_platform_rerank_model()
+    assert down.value.reason == REASON_MODEL_UNAVAILABLE
+
+    with pytest.raises(ModelConfigUnavailable) as unreachable:
+        await _client(
+            {**DEFAULTS, "rerank_model_id": rerank_id},
+            error=httpx.ConnectError("unreachable"),
+        ).resolve_platform_rerank_model()
+    assert unreachable.value.reason == REASON_DEFAULTS_UNREACHABLE
 
 
 def test_parse_embedding_dimensions_accepts_positive_int_only() -> None:

@@ -66,10 +66,9 @@ public final class NativeModelCatalogService {
             for (String field : WINDOW_FIELDS) {
                 result.set(field, number(mapper, model.path("model_info").path(field)));
             }
-            // 向量维度：上游未提供或非正整数（如 0）按未提供记 null，由运营补齐
-            JsonNode dimensions = number(mapper, model.path("model_info").path("embedding_dimensions"));
-            result.set("embedding_dimensions", dimensions.isIntegralNumber() && dimensions.canConvertToInt()
-                    && dimensions.asInt() > 0 ? dimensions : mapper.nullNode());
+            // 2026-12 纠正版：不再读取未登记的 model_info.embedding_dimensions（维度规格以模型元数据登记与运营覆盖为准）；
+            // 列仅保留诊断位，上游值不进入目录下发与就绪判定。
+            result.putNull("embedding_dimensions");
             JsonNode raw = array(mapper, model.path("capabilities"));
             result.set("capabilities_raw", raw);
             result.set("capabilities_norm", raw.isNull() ? mapper.nullNode() : dashscopeCapabilities(mapper, raw));

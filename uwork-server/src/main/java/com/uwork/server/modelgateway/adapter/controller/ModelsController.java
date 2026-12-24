@@ -67,6 +67,7 @@ public class ModelsController {
                 ? overlay.displayName()
                 : ModelDisplayName.of(snapshot.modelId());
         String displayGroup = snapshot.provider();
+        var descriptor = snapshot.descriptor();
         return new ModelView(
                 snapshot.modelId(),
                 label,
@@ -76,6 +77,10 @@ public class ModelsController {
                 displayGroup == null || displayGroup.isBlank() ? null : displayGroup,
                 snapshot.sortOrder(),
                 defaultLevel,
+                descriptor.purpose().code(),
+                descriptor.billingProfile().code(),
+                descriptor.dimensionOptions(),
+                descriptor.dimensionDefault(),
                 price);
     }
 
@@ -83,8 +88,9 @@ public class ModelsController {
         Map<String, EffectivePrice> result = new LinkedHashMap<>();
         for (ModelPriceVersionDO row : prices.listEffective(clock.now())) {
             var providerPrice = prices.findProviderPrice(row.modelId(), row.rateVersion()).orElse(null);
-            if (!PriceModelCalculator.isComplete(providerPrice)) {
-                continue; // 未补齐原价维度不入可见平台价（客户端显示「价格未配置」）
+            if (row.billingProfile() == com.uwork.server.common.BillingProfile.UNKNOWN
+                    || !PriceModelCalculator.isComplete(providerPrice, row.billingProfile())) {
+                continue; // 未补齐原价维度或历史未知 profile 不入可见平台价（客户端显示「价格未配置」）
             }
             EffectivePrice candidate = new EffectivePrice(
                     row.rateVersion(), row.effectiveFrom(), row.effectiveTo(),

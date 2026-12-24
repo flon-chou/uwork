@@ -38,8 +38,10 @@ describe("Organization 页面状态", () => {
         leave: vi.fn(),
       },
       settings: { models: () => Promise.resolve({ overlay_available: true, models: [
-        { model_id: "model-a", label: "模型 A", is_available: true, icon_url: null },
-        { model_id: "model-b", label: "模型 B", is_available: true, icon_url: "https://cloud.test/model-icons/deepseek.svg" },
+        { model_id: "model-a", label: "模型 A", is_available: true, icon_url: null,
+          model_purpose: "chat", billing_profile: "chat_token" },
+        { model_id: "model-b", label: "模型 B", is_available: true, icon_url: "https://cloud.test/model-icons/deepseek.svg",
+          model_purpose: "chat", billing_profile: "chat_token" },
       ] }) },
     });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

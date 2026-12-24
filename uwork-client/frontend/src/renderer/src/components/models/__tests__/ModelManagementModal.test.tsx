@@ -26,6 +26,8 @@ const platformModel = (id: string, patch: Partial<ModelRow> = {}): ModelRow => (
   price: null,
   slider_bounds: [30000, 90000],
   has_official_card: true,
+  model_purpose: "chat",
+  billing_profile: "chat_token",
   ...patch,
 });
 

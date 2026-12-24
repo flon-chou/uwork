@@ -10,8 +10,8 @@ from fastapi import FastAPI
 from uwork_kernel.api.chat import build_chat_router
 from uwork_kernel.api.session_lookup import build_session_lookup_router
 from uwork_kernel.api.session_status import build_session_status_router
-from uwork_kernel.model.config import ModelConfigResolver
 from uwork_kernel.model.custom_store import CustomModelSecretStore
+from uwork_kernel.model.resolver import ModelConfigResolver
 from uwork_kernel.session.status_stream import SessionStatusHub
 
 

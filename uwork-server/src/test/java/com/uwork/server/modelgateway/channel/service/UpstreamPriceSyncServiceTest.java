@@ -20,6 +20,12 @@ import com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO;
 import com.uwork.server.commerce.pricing.service.ModelPriceAdminService;
 import com.uwork.server.commerce.pricing.service.PriceModelQueryService;
 import com.uwork.server.commerce.pricing.service.ProviderPriceAdminService;
+import com.uwork.server.common.AuditPort;
+import com.uwork.server.common.BillingProfile;
+import com.uwork.server.modelgateway.adapter.model.DescriptorSource;
+import com.uwork.server.modelgateway.adapter.model.ModelDescriptor;
+import com.uwork.server.common.ModelPurpose;
+import com.uwork.server.modelgateway.adapter.service.ModelDescriptorResolver;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.ClockHolder;
@@ -41,8 +47,17 @@ class UpstreamPriceSyncServiceTest {
     private final ProviderPriceAdminService providerPrices = mock(ProviderPriceAdminService.class);
     private final PriceModelQueryService priceQuery = mock(PriceModelQueryService.class);
     private final ModelPriceAdminService modelPrices = mock(ModelPriceAdminService.class);
-    private final UpstreamPriceSyncService service = new UpstreamPriceSyncService(
-            repository, exchangeRatios, providerPrices, priceQuery, modelPrices, ClockHolder.system(), json);
+    private final ModelDescriptorResolver descriptors = mock(ModelDescriptorResolver.class);
+    private final AuditPort audit = mock(AuditPort.class);
+    private final UpstreamPriceSyncService service = createService();
+
+    private UpstreamPriceSyncService createService() {
+        when(descriptors.resolve(org.mockito.ArgumentMatchers.anyString())).thenReturn(new ModelDescriptor(
+                "m", "m", ModelPurpose.CHAT, BillingProfile.CHAT_TOKEN, List.of(), List.of(), null, null,
+                java.util.Map.of(), DescriptorSource.REGISTRY));
+        return new UpstreamPriceSyncService(repository, exchangeRatios, providerPrices, priceQuery,
+                modelPrices, ClockHolder.system(), json, new DashScopePriceAdapter(), descriptors, audit);
+    }
 
     private static final String RAW_10_30 = """
             [{"range_name":"Default","prices":[

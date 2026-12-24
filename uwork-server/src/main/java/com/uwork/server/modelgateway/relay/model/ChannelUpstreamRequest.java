@@ -127,6 +127,22 @@ public final class ChannelUpstreamRequest {
                 .build();
     }
 
+    /** 统一重排出口上游请求（§6.5.7）：目标地址由适配器解析（DashScope 原生端点或自定义 {custom_base_url}/reranks）。 */
+    public static Request rerankRequest(String rerankUrl, String apiKey, byte[] body) {
+        if (rerankUrl == null || rerankUrl.isBlank()) {
+            throw new ApiException(ApiError.GATEWAY_CHANNEL_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE,
+                    "渠道未配置重排调用地址");
+        }
+        validateBaseUrl(rerankUrl);
+        validateApiKey(apiKey);
+        return new Request.Builder()
+                .url(rerankUrl)
+                .post(RequestBody.create(body))
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer " + apiKey)
+                .build();
+    }
+
     private static boolean containsControl(String value) {
         for (int index = 0; index < value.length(); index++) {
             char current = value.charAt(index);

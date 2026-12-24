@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import re
 import secrets
 from typing import Any, Literal
 
+import httpx
 from agentscope.credential import CredentialBase
 from agentscope.embedding import EmbeddingResponse, OpenAIEmbeddingModel
 from agentscope.formatter import OpenAIChatFormatter
 from agentscope.message import Msg
-from agentscope.model import OpenAIChatModel
+from agentscope.model import ChatModelBase, OpenAIChatModel, StructuredResponse
 from fastapi import HTTPException
 from pydantic import SecretStr
 
@@ -165,3 +167,170 @@ class GatewayEmbeddingModel(OpenAIEmbeddingModel):
         return await super()._call_api(
             inputs, extra_headers=extra_headers, **kwargs
         )
+
+
+class GatewayRerankModel(ChatModelBase):
+    """重排模型网关子类：适配官方 RAGMiddleware.rerank_model 的生成契约（§6.5.7）。
+
+    解析官方重排消息中的 <user-query> 与 <candidate id="cN"> 候选，调用统一重排出口 /reranks，
+    将结果 index 映射回候选 id 返回 StructuredResponse(content={"ids": [...]})；
+    非文本候选（内容为空）不发送给上游，由官方 RAG 按向量序补尾。
+    """
+
+    def __init__(
+        self,
+        *,
+        credential: GatewayCredential,
+        model: str,
+        reply_hint: str = "unattributed",
+        **kwargs: Any,
+    ) -> None:
+        mark_assembly("model")
+        if (
+            credential.api_key.get_secret_value() == GATEWAY_TOKEN_PLACEHOLDER
+        ):
+            token = auth.current.snapshot().gateway_token
+            if not token:
+                raise HTTPException(
+                    status_code=503,
+                    detail={"code": KERNEL_AUTH_UNAVAILABLE,
+                            "message": "内核未持有网关令牌"},
+                )
+            credential = credential.model_copy(
+                update={"api_key": SecretStr(token)}
+            )
+        super().__init__(
+            credential=credential,
+            model=model,
+            parameters=ChatModelBase.Parameters(),
+            stream=False,
+            max_retries=0,
+        )
+        self._gateway_credential = credential
+        self.reply_hint = reply_hint
+
+    async def _call_api(
+        self,
+        model_name: str,
+        messages: list[Msg],
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        """重排模型不提供对话补全能力；官方 RAG 契约仅走 generate_structured_output。"""
+        raise NotImplementedError(
+            f"GatewayRerankModel 不支持对话补全：model={model_name}"
+        )
+
+    def _gateway_headers(self) -> dict[str, str]:
+        return gateway_headers(self.reply_hint)
+
+    @staticmethod
+    def _message_texts(messages: Any) -> list[str]:
+        """按块顺序展开消息文本；非文本块（DataBlock 等）无文本则跳过。"""
+        texts: list[str] = []
+        for message in messages or []:
+            content = getattr(message, "content", None)
+            if content is None and isinstance(message, dict):
+                content = message.get("content")
+            if isinstance(content, str):
+                texts.append(content)
+                continue
+            if not isinstance(content, list):
+                continue
+            for block in content:
+                if isinstance(block, str):
+                    texts.append(block)
+                    continue
+                text = getattr(block, "text", None)
+                if not isinstance(text, str) and isinstance(block, dict):
+                    text = block.get("text")
+                if isinstance(text, str):
+                    texts.append(text)
+        return texts
+
+    @staticmethod
+    def parse_rerank_messages(
+        messages: Any,
+    ) -> tuple[str, list[tuple[str, str]], list[str]]:
+        """解析官方重排消息，返回 (query, [(candidate_id, text)], skipped_ids)。
+
+        官方消息结构：query 在 <user-query>...</user-query>；候选为
+        <candidate id="cN" source="..."> 与 </candidate> 包裹的文本块；
+        仅含头部与闭合标签、无文本的候选（非文本/多模态被 formatter 丢弃）进入 skipped_ids。
+        """
+        joined = "\n".join(GatewayRerankModel._message_texts(messages))
+        query_match = re.search(r"<user-query>\s*(.*?)\s*</user-query>", joined, re.S)
+        if query_match is None:
+            raise ValueError("重排消息缺少 <user-query>")
+        query = query_match.group(1).strip()
+        candidates: list[tuple[str, str]] = []
+        skipped: list[str] = []
+        for match in re.finditer(
+            r'<candidate id="([^"]+)"[^>]*>(.*?)</candidate>', joined, re.S
+        ):
+            candidate_id = match.group(1)
+            inner = match.group(2)
+            if inner.startswith("\n"):
+                inner = inner[1:]
+            if inner.endswith("\n"):
+                inner = inner[:-1]
+            if inner.strip():
+                candidates.append((candidate_id, inner))
+            else:
+                skipped.append(candidate_id)
+        return query, candidates, skipped
+
+    async def generate_structured_output(
+        self, messages: Any, structured_model: Any = None, **kwargs: Any
+    ) -> StructuredResponse:
+        query, candidates, _skipped = self.parse_rerank_messages(messages)
+        if not candidates:
+            return StructuredResponse(content={"ids": []})
+        joined = "\n".join(self._message_texts(messages))
+        top_k_match = re.search(r"ids of the (\d+) most relevant", joined)
+        valid_ids = [candidate_id for candidate_id, _ in candidates]
+        documents = [text for _, text in candidates]
+        limit = len(documents)
+        if top_k_match is not None:
+            limit = max(1, min(limit, int(top_k_match.group(1))))
+        payload = {
+            "model": self.model,
+            "query": query,
+            "documents": documents,
+            "top_n": limit,
+        }
+        base_url = str(self._gateway_credential.base_url or "").rstrip("/")
+        headers = {
+            "Authorization": "Bearer "
+            f"{self._gateway_credential.api_key.get_secret_value()}",
+            **self._gateway_headers(),
+        }
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(120.0), trust_env=False
+        ) as client:
+            response = await client.post(
+                f"{base_url}/reranks", json=payload, headers=headers
+            )
+        if response.status_code != 200:
+            raise RuntimeError(f"重排网关返回 HTTP {response.status_code}")
+        try:
+            body = response.json()
+        except Exception as exc:
+            raise ValueError("重排网关响应非 JSON") from exc
+        results = body.get("results") if isinstance(body, dict) else None
+        if not isinstance(results, list):
+            raise ValueError("重排网关响应缺少 results")
+        ordered_ids: list[str] = []
+        for item in results:
+            if not isinstance(item, dict):
+                continue
+            index = item.get("index")
+            if isinstance(index, bool) or not isinstance(index, int):
+                continue
+            if index < 0 or index >= len(valid_ids):
+                continue
+            candidate_id = valid_ids[index]
+            if candidate_id not in ordered_ids:
+                ordered_ids.append(candidate_id)
+        return StructuredResponse(content={"ids": ordered_ids})

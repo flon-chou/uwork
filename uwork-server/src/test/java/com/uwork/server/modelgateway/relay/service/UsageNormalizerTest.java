@@ -125,6 +125,24 @@ class UsageNormalizerTest {
     }
 
     @Test
+    void 重排用量只取输入并明确记零_prompt优先否则total() {
+        NormalizedUsage prompt = normalizer.normalizeRerank(
+                "{\"output\":{\"results\":[]},\"usage\":{\"prompt_tokens\":12,\"total_tokens\":99}}");
+        assertThat(prompt.measured()).isTrue();
+        assertThat(prompt.input()).isEqualTo(12L);
+        assertThat(prompt.output()).isZero();
+        assertThat(prompt.cacheRead()).isZero();
+        assertThat(prompt.cacheWrite()).isZero();
+        assertThat(prompt.reasoning()).isZero();
+        assertThat(prompt.sourceForm()).isEqualTo("rerank");
+        NormalizedUsage total = normalizer.normalizeRerank("{\"usage\":{\"total_tokens\":7}}");
+        assertThat(total.input()).isEqualTo(7L);
+        assertThat(normalizer.normalizeRerank("{\"results\":[]}").measured()).isFalse();
+        assertThat(normalizer.normalizeRerank("{not-json").measured()).isFalse();
+        assertThat(normalizer.normalizeRerank((String) null).measured()).isFalse();
+    }
+
+    @Test
     void 转回OpenAI形态只保留已知键() {
         String json = UsageNormalizer.toOpenAiJson(new NormalizedUsage(3L, 1L, 2L, null, null,
                 NormalizedUsage.Precision.MEASURED, "openai"));

@@ -46,6 +46,13 @@ export const modelDefaults = (overrides: Partial<ModelDefaultsResult> = {}): Mod
     reason: null,
     dimensions: 1536,
   },
+  rerank_model: {
+    model_id: null,
+    label: null,
+    source: null,
+    available: false,
+    reason: "账号级默认重排模型未配置",
+  },
   updated_at: "2026-12-23T00:00:00Z",
   ...overrides,
 });

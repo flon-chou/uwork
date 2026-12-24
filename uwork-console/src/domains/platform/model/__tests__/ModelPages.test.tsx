@@ -1,5 +1,5 @@
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
-import {fireEvent, render, screen, waitFor, within} from '@/test/render';
+import {cleanup, fireEvent, render, screen, waitFor, within} from '@/test/render';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import type {AdminModel} from '@/api/model';
@@ -93,6 +93,13 @@ function adminModelFixture(overrides: Partial<AdminModel> = {}): AdminModel {
     icon_url: 'https://cloud.test/model-icons/deepseek.svg',
     state: 'ready',
     is_available: true,
+    model_purpose: 'chat',
+    billing_profile: 'chat_token',
+    dimension_options: [],
+    dimension_default: null,
+    effective_dimension: null,
+    descriptor_source: 'registry',
+    price_type_bindings: {},
     default_level: 'medium',
     default_level_override: null,
     thinking_levels: ['low', 'medium', 'high', 'xhigh', 'max'],
@@ -112,6 +119,7 @@ function adminModelFixture(overrides: Partial<AdminModel> = {}): AdminModel {
       rate_version: 1,
       currency: 'USD',
       price_unit: '每百万 tokens',
+      billing_profile: 'chat_token',
       input_uncached_state: 'priced',
       input_uncached_price: 1,
       cache_read_state: 'priced',
@@ -1506,7 +1514,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     ).not.toHaveLength(0);
   });
 
-  it('列表展示八种状态与平台价摘要，缺失显示价格未配置', async () => {
+  it('列表展示九种状态与平台价摘要，缺失显示价格未配置', async () => {
     const states: Array<[AdminModel['state'], string]> = [
       ['disabled', '已下架'],
       ['pending_config', '待配置'],
@@ -1515,6 +1523,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
       ['price_incomplete', '价格维度未补齐'],
       ['missing_coefficient', '系数未填'],
       ['embedding_dimension_incomplete', '向量维度未补齐'],
+      ['model_unknown', '模型用途未确定'],
       ['ready', '可用'],
     ];
     vi.stubGlobal(
@@ -1543,7 +1552,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     states.forEach(([, label]) => expect(screen.getAllByText(label).length).toBeGreaterThan(0));
     expect(screen.getByText('待生效')).toBeInTheDocument();
     expect(screen.getByText('2 个渠道')).toBeInTheDocument();
-    expect(screen.getAllByText('输入 1000 / 输出 2000 积分/百万 token')).toHaveLength(8);
+    expect(screen.getAllByText('输入 1000 / 输出 2000 积分/百万 token')).toHaveLength(9);
     expect(screen.queryByText(/level_map|thinking_ineffective_risk|display_group|sort_order/)).toBeNull();
   });
 
@@ -1929,30 +1938,112 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     });
   });
 
-  it('向量模型上架列不展示开关（按默认配置使用）', async () => {
-    const model = adminModelFixture({
+  it('向量模型与重排模型上架列不展示开关（按默认配置使用）', async () => {
+    const embedding = adminModelFixture({
       model_id: 'dashscope/text-embedding-v4',
       label: 'Text Embedding V4',
       capabilities: ['embedding'],
+      model_purpose: 'embedding',
+      billing_profile: 'embedding_input',
+      dimension_options: [512, 1024],
+      dimension_default: 1024,
+      effective_dimension: 1024,
+      embedding_dimensions: 1024,
       state: 'ready',
       default_state: 'ready',
       is_available: false,
     });
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, [model])));
+    const rerank = adminModelFixture({
+      model_id: 'dashscope/qwen3-rerank',
+      label: 'Qwen3 Rerank',
+      capabilities: ['rerank'],
+      model_purpose: 'rerank',
+      billing_profile: 'rerank_input',
+      state: 'ready',
+      default_state: 'ready',
+      is_available: false,
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, [embedding, rerank])));
     renderPage(<ModelsPage />);
     expect(await screen.findByText('Text Embedding V4')).toBeInTheDocument();
     expect(screen.queryByRole('switch')).toBeNull();
     expect(screen.getByLabelText('上架不适用 Text Embedding V4')).toBeInTheDocument();
+    expect(screen.getByLabelText('上架不适用 Qwen3 Rerank')).toBeInTheDocument();
   });
 
-  it('向量维度未补齐展示告警态，补齐后经渠道模型编辑契约保存', async () => {
+  it('向量模型显示维度下拉与默认 1024，不出现任意输入框', async () => {
     const model = adminModelFixture({
       model_id: 'dashscope/text-embedding-v4',
       label: 'Text Embedding V4',
       capabilities: ['embedding'],
+      model_purpose: 'embedding',
+      billing_profile: 'embedding_input',
+      dimension_options: [256, 512, 768, 1024],
+      dimension_default: 1024,
+      effective_dimension: 1024,
+      embedding_dimensions: 1024,
+      field_sources: {embedding_dimensions: 'registry'},
+      provider_price: {
+        ...adminModelFixture().provider_price!,
+        billing_profile: 'embedding_input',
+        cache_read_state: 'not_applicable',
+        cache_read_price: null,
+        cache_write_state: 'not_applicable',
+        cache_write_price: null,
+        output_state: 'not_applicable',
+        output_price: null,
+      },
+      channel_ids: ['ch1'],
+    });
+    await openModelWith(vi.fn(async () => jsonResponse(200, [model])), model);
+
+    const dimensionSelect = screen.getByRole('combobox', {name: '向量维度'});
+    expect(dimensionSelect).toBeInTheDocument();
+    expect(screen.queryByRole('spinbutton', {name: '向量维度'})).toBeNull();
+    expect(dimensionSelect.closest('.ant-select')).toHaveTextContent('1024（默认）');
+    expect(
+      screen.getByText(
+        '来源：模型登记（当前生效 1024，默认 1024；允许值：256/512/768/1024）',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('向量维度未登记规格时禁止自由输入且提示告警', async () => {
+    const model = adminModelFixture({
+      model_id: 'dashscope/new-embed',
+      label: 'New Embed',
+      capabilities: ['embedding'],
+      model_purpose: 'embedding',
+      billing_profile: 'embedding_input',
+      dimension_options: [],
+      dimension_default: null,
+      effective_dimension: null,
       embedding_dimensions: null,
       field_sources: {embedding_dimensions: 'unknown'},
       state: 'embedding_dimension_incomplete',
+      channel_ids: ['ch1'],
+    });
+    await openModelWith(vi.fn(async () => jsonResponse(200, [model])), model);
+
+    expect(
+      screen.getByText(/未登记维度规格：需先由运营补齐允许值与默认值，当前不可用于向量用途，禁止自由输入/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('combobox', {name: '向量维度'})).toBeDisabled();
+    expect(screen.queryByRole('spinbutton', {name: '向量维度'})).toBeNull();
+  });
+
+  it('向量维度已补齐回显当前值与来源，选择允许值后经渠道契约保存', async () => {
+    const model = adminModelFixture({
+      model_id: 'dashscope/text-embedding-v4',
+      label: 'Text Embedding V4',
+      capabilities: ['embedding'],
+      model_purpose: 'embedding',
+      billing_profile: 'embedding_input',
+      dimension_options: [512, 768, 1024],
+      dimension_default: 1024,
+      effective_dimension: 768,
+      embedding_dimensions: 768,
+      field_sources: {embedding_dimensions: 'operator'},
       channel_ids: ['ch1'],
     });
     const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) =>
@@ -1960,14 +2051,17 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     );
     await openModelWith(fetchMock, model);
 
-    expect(screen.getAllByText('向量维度未补齐').length).toBeGreaterThanOrEqual(2);
+    const dimensionSelect = screen.getByRole('combobox', {name: '向量维度'});
+    expect(dimensionSelect.closest('.ant-select')).toHaveTextContent('768');
     expect(
-      screen.getByText(/向量维度未补齐：不可用于向量用途，不路由、不计费；请填写正整数维度并保存/),
+      screen.getByText(
+        '来源：运营覆盖（当前生效 768，默认 1024；允许值：512/768/1024）；留空清除运营覆盖并回落登记默认维度',
+      ),
     ).toBeInTheDocument();
-    const input = screen.getByLabelText('向量维度');
-    expect(input).toHaveAttribute('placeholder', '未补齐');
-    fireEvent.change(input, {target: {value: '1024'}});
-    await waitFor(() => expect(screen.getByRole('button', {name: '保存'})).toBeEnabled());
+    await userEvent.click(dimensionSelect);
+    await userEvent.click(
+      await screen.findByText('1024（默认）', {selector: '.ant-select-item-option-content'}),
+    );
     await userEvent.click(screen.getByRole('button', {name: '保存'}));
 
     await waitFor(() => expect(callsWithMethod(fetchMock, 'PATCH')).toHaveLength(1));
@@ -1977,12 +2071,17 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(0);
   });
 
-  it('向量维度已补齐回显当前值与来源，并支持留空清除运营覆盖', async () => {
+  it('向量维度留空清除运营覆盖并提交 null 回落默认维度', async () => {
     const model = adminModelFixture({
       model_id: 'dashscope/text-embedding-v4',
       label: 'Text Embedding V4',
       capabilities: ['embedding'],
-      embedding_dimensions: 1024,
+      model_purpose: 'embedding',
+      billing_profile: 'embedding_input',
+      dimension_options: [512, 1024],
+      dimension_default: 1024,
+      effective_dimension: 512,
+      embedding_dimensions: 512,
       field_sources: {embedding_dimensions: 'operator'},
       channel_ids: ['ch1'],
     });
@@ -1990,14 +2089,11 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
       init?.method === 'PATCH' ? jsonResponse(200, channelFixture()) : jsonResponse(200, [model]),
     );
     await openModelWith(fetchMock, model);
-
-    const input = screen.getByLabelText('向量维度');
-    expect(input).toHaveValue('1024');
-    expect(
-      screen.getByText('来源：运营覆盖（当前生效 1024）；留空清除运营覆盖并回退上游同步值'),
-    ).toBeInTheDocument();
-    await userEvent.clear(input);
-    await waitFor(() => expect(screen.getByRole('button', {name: '保存'})).toBeEnabled());
+    const select = screen.getByRole('combobox', {name: '向量维度'}).closest('.ant-select');
+    const clear = select?.querySelector('.ant-select-clear');
+    expect(clear).not.toBeNull();
+    fireEvent.mouseDown(clear as Element);
+    fireEvent.click(clear as Element);
     await userEvent.click(screen.getByRole('button', {name: '保存'}));
 
     await waitFor(() => expect(callsWithMethod(fetchMock, 'PATCH')).toHaveLength(1));
@@ -2006,22 +2102,41 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     expect(requestBody([target, init])).toEqual({embedding_dimensions: null});
   });
 
-  it('向量维度来自上游快照时标明来源，且非向量模型不显示该字段', async () => {
-    const model = adminModelFixture({
+  it('向量维度来自模型登记时标明来源，且重排与对话模型不显示该字段', async () => {
+    const embedding = adminModelFixture({
       model_id: 'dashscope/text-embedding-v4',
       label: 'Text Embedding V4',
       capabilities: ['embedding'],
+      model_purpose: 'embedding',
+      billing_profile: 'embedding_input',
+      dimension_options: [1024, 2048],
+      dimension_default: 1024,
+      effective_dimension: 2048,
       embedding_dimensions: 2048,
-      field_sources: {embedding_dimensions: 'upstream'},
+      field_sources: {embedding_dimensions: 'registry'},
       channel_ids: ['ch1'],
     });
-    await openModelWith(
-      vi.fn(async () => jsonResponse(200, [model])),
-      model,
-    );
-    expect(screen.getByLabelText('向量维度')).toHaveValue('2048');
-    expect(screen.getByText('来源：上游快照（当前生效 2048）')).toBeInTheDocument();
+    await openModelWith(vi.fn(async () => jsonResponse(200, [embedding])), embedding);
+    expect(
+      screen.getByText(
+        '来源：模型登记（当前生效 2048，默认 1024；允许值：1024/2048）',
+      ),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/留空清除运营覆盖/)).toBeNull();
+
+    const rerank = adminModelFixture({
+      model_id: 'dashscope/qwen3-rerank',
+      label: 'Qwen3 Rerank',
+      capabilities: ['rerank'],
+      model_purpose: 'rerank',
+      billing_profile: 'rerank_input',
+      dimension_options: [],
+      dimension_default: null,
+      effective_dimension: null,
+    });
+    cleanup();
+    await openModelWith(vi.fn(async () => jsonResponse(200, [rerank])), rerank);
+    expect(screen.queryByLabelText('向量维度')).toBeNull();
   });
 
   it('非向量模型不显示向量维度补齐字段', async () => {
@@ -2034,9 +2149,14 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
       model_id: 'dashscope/text-embedding-v4',
       label: 'Text Embedding V4',
       capabilities: ['embedding'],
-      embedding_dimensions: null,
-      field_sources: {embedding_dimensions: 'unknown'},
-      state: 'embedding_dimension_incomplete',
+      model_purpose: 'embedding',
+      billing_profile: 'embedding_input',
+      dimension_options: [512, 1024],
+      dimension_default: 1024,
+      effective_dimension: 1024,
+      embedding_dimensions: 1024,
+      field_sources: {embedding_dimensions: 'registry'},
+      state: 'ready',
       channel_ids: ['ch1'],
     });
     const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) =>
@@ -2044,21 +2164,120 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
         ? jsonResponse(400, {
             status: 400,
             code: 'GATEWAY_PARAM_REJECTED',
-            detail: 'embedding_dimensions 必须为正整数',
+            detail: 'embedding_dimensions 必须属于 embedding_dimension_options',
             trace_id: 'trace-emb-400',
           })
         : jsonResponse(200, [model]),
     );
     await openModelWith(fetchMock, model);
-    fireEvent.change(screen.getByLabelText('向量维度'), {target: {value: '1024'}});
+    await userEvent.click(screen.getByRole('combobox', {name: '向量维度'}));
+    await userEvent.click(
+      await screen.findByText('512', {selector: '.ant-select-item-option-content'}),
+    );
     await userEvent.click(screen.getByRole('button', {name: '保存'}));
 
     expect(
       await screen.findByText(
-        'embedding_dimensions 必须为正整数（GATEWAY_PARAM_REJECTED，trace_id: trace-emb-400）',
+        'embedding_dimensions 必须属于 embedding_dimension_options（GATEWAY_PARAM_REJECTED，trace_id: trace-emb-400）',
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole('dialog', {name: `配置模型 · ${model.label}`})).toBeInTheDocument();
+  });
+
+  it('向量与重排价格表单只显示实时输入原价、不适用维度与 Batch 未接入只读说明', async () => {
+    const embedding = adminModelFixture({
+      model_id: 'dashscope/text-embedding-v4',
+      label: 'Text Embedding V4',
+      capabilities: ['embedding'],
+      model_purpose: 'embedding',
+      billing_profile: 'embedding_input',
+      dimension_options: [512, 1024],
+      dimension_default: 1024,
+      effective_dimension: 1024,
+      embedding_dimensions: 1024,
+      input_uncached_credits_per_mtok: 500,
+      cache_read_credits_per_mtok: null,
+      cache_write_credits_per_mtok: null,
+      output_credits_per_mtok: null,
+      provider_price: {
+        rate_version: 1,
+        currency: 'CNY',
+        price_unit: '每百万 tokens',
+        billing_profile: 'embedding_input',
+        input_uncached_state: 'priced',
+        input_uncached_price: 0.5,
+        cache_read_state: 'not_applicable',
+        cache_read_price: null,
+        cache_write_state: 'not_applicable',
+        cache_write_price: null,
+        output_state: 'not_applicable',
+        output_price: null,
+        thinking_output_price: null,
+        tiers: [],
+        time_bands: [],
+      },
+    });
+    const fetchMock = await openModel(embedding);
+    expect(screen.getByLabelText('输入（实时，每百万 tokens）')).toBeInTheDocument();
+    expect(screen.queryByLabelText('输出')).toBeNull();
+    expect(screen.queryByLabelText('缓存命中（缓存读）')).toBeNull();
+    expect(screen.queryByLabelText('思考模式输出价（可选）')).toBeNull();
+    expect(screen.getAllByText('不适用').length).toBeGreaterThanOrEqual(3);
+    expect(screen.getByText('Batch 未接入')).toBeInTheDocument();
+    expect(screen.getByText(/Batch 价目仅保留原始快照，不进入当前平台价，不可编辑/)).toBeInTheDocument();
+
+    await replaceInput('输入（实时，每百万 tokens）', '0.6');
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+    await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(2));
+    const providerPost = callsWithMethod(fetchMock, 'POST')
+      .find(([url]) => String(url) === '/api/v1/admin/provider-prices');
+    expect(providerPost).toBeDefined();
+    expect(requestBody(providerPost as [string, RequestInit])).toMatchObject({
+      model_id: embedding.model_id,
+      input_uncached_state: 'priced',
+      input_uncached_price: 0.6,
+      cache_read_state: 'not_applicable',
+      cache_read_price: null,
+      cache_write_state: 'not_applicable',
+      cache_write_price: null,
+      output_state: 'not_applicable',
+      output_price: null,
+      thinking_output_price: null,
+      tiers: [],
+      time_bands: [],
+    });
+
+    const rerank = adminModelFixture({
+      model_id: 'dashscope/qwen3-rerank',
+      label: 'Qwen3 Rerank',
+      capabilities: ['rerank'],
+      model_purpose: 'rerank',
+      billing_profile: 'rerank_input',
+      provider_price: {
+        rate_version: 1,
+        currency: 'CNY',
+        price_unit: '每百万 tokens',
+        billing_profile: 'rerank_input',
+        input_uncached_state: 'priced',
+        input_uncached_price: 0.6,
+        cache_read_state: 'not_applicable',
+        cache_read_price: null,
+        cache_write_state: 'not_applicable',
+        cache_write_price: null,
+        output_state: 'not_applicable',
+        output_price: null,
+        thinking_output_price: null,
+        tiers: [],
+        time_bands: [],
+      },
+    });
+    cleanup();
+    await openModelWith(vi.fn(async () => jsonResponse(200, [rerank])), rerank);
+    expect(screen.queryByLabelText('向量维度')).toBeNull();
+    expect(screen.getByLabelText('输入（实时，每百万 tokens）')).toBeInTheDocument();
+    expect(screen.queryByLabelText('输出')).toBeNull();
+    expect(screen.getByText('Batch 未接入')).toBeInTheDocument();
   });
 
   it('空列表与加载失败都有明确反馈', async () => {

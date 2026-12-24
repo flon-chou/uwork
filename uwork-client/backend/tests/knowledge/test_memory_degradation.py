@@ -29,10 +29,12 @@ from uwork_kernel.knowledge.memory import (
 from uwork_kernel.model.catalog import (
     REASON_DEFAULTS_UNCONFIGURED,
     REASON_DEFAULTS_UNREACHABLE,
+)
+from uwork_kernel.model.config import AccountMemoryModels, MemoryModels
+from uwork_kernel.model.descriptor import (
     REASON_DIMENSION_MISSING,
     REASON_MODEL_UNAVAILABLE,
 )
-from uwork_kernel.model.config import AccountMemoryModels, MemoryModels
 from uwork_kernel.platform.runtime_auth import RuntimeAuthState
 
 SPACE_ID = "spaaaaaaaaaa01"
@@ -115,7 +117,11 @@ CASES: list[tuple[Callable[[], AccountMemoryModels], str]] = [
                 {
                     "model_id": EMBEDDING_MODEL,
                     "is_available": False,
+                    "model_purpose": "embedding",
+                    "billing_profile": "embedding_input",
                     "embedding_dimensions": 1536,
+                    "embedding_dimension_options": [1536],
+                    "embedding_dimension_default": 1536,
                 }
             ]
         ),
@@ -126,8 +132,12 @@ CASES: list[tuple[Callable[[], AccountMemoryModels], str]] = [
             catalog=[
                 {
                     "model_id": EMBEDDING_MODEL,
-                    "is_available": False,
+                    "is_available": True,
+                    "model_purpose": "embedding",
+                    "billing_profile": "embedding_input",
                     "embedding_dimensions": None,
+                    "embedding_dimension_options": [1536],
+                    "embedding_dimension_default": 1536,
                 }
             ]
         ),

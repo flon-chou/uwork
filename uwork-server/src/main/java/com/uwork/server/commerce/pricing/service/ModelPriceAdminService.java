@@ -6,6 +6,8 @@ import com.uwork.server.commerce.pricing.model.ModelPriceVersionDO;
 import com.uwork.server.commerce.pricing.model.ProviderPriceTierDO;
 import com.uwork.server.commerce.pricing.model.ProviderPriceTimeBandDO;
 import com.uwork.server.commerce.pricing.model.ProviderPriceVersionDO;
+import com.uwork.server.common.BillingProfile;
+import com.uwork.server.common.ModelDescriptorPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.ShortId;
@@ -28,10 +30,24 @@ public class ModelPriceAdminService {
 
     private final PriceModelRepository repository;
     private final ExchangeRatioRepository exchangeRatios;
+    private final ModelDescriptorPort descriptors;
 
-    public ModelPriceAdminService(PriceModelRepository repository, ExchangeRatioRepository exchangeRatios) {
+    public ModelPriceAdminService(
+            PriceModelRepository repository, ExchangeRatioRepository exchangeRatios,
+            ModelDescriptorPort descriptors) {
         this.repository = repository;
         this.exchangeRatios = exchangeRatios;
+        this.descriptors = descriptors;
+    }
+
+    /** 平台价版本必须携带模型描述的 billing_profile；unknown 拒绝发布（fail-closed）。 */
+    private BillingProfile requireProfile(String modelId) {
+        BillingProfile profile = descriptors.billingProfileOf(modelId);
+        if (profile == null || profile == BillingProfile.UNKNOWN) {
+            throw new ApiException(ApiError.MODEL_NOT_READY, HttpStatus.CONFLICT,
+                    "模型计价形态未知（模型描述 purpose/billing_profile 未确定）：" + modelId);
+        }
+        return profile;
     }
 
     /**
@@ -69,13 +85,18 @@ public class ModelPriceAdminService {
         BigDecimal minCharge = minChargeCredits == null ? BigDecimal.ZERO : minChargeCredits;
         if (minCharge.signum() < 0) throw new IllegalArgumentException("最低计费不能为负");
 
+        BillingProfile profile = requireProfile(modelId);
         ProviderPriceVersionDO provider = repository.findLatestProviderPrice(modelId)
                 .orElseThrow(() -> new IllegalArgumentException("模型尚未录入供应商原价：" + modelId));
+        if (provider.billingProfile() != BillingProfile.UNKNOWN && provider.billingProfile() != profile) {
+            throw new ApiException(ApiError.MODEL_NOT_READY, HttpStatus.CONFLICT,
+                    "供应商原价计价形态与模型描述不一致，请按当前描述重新发布原价：" + modelId);
+        }
         int providerVersion = provider.rateVersion();
         boolean paired = repository.findModelPrice(modelId, providerVersion).isPresent();
         if (!paired) {
             // 最新原价版本尚未发布平台价：直接以同版本号发布平台价
-            return insertVersion(modelId, provider, provider.rateVersion(), coefficient, exchangeRatio,
+            return insertVersion(modelId, provider, provider.rateVersion(), profile, coefficient, exchangeRatio,
                     minCharge, effectiveFrom);
         }
         // 改系数（原价版本已发布过平台价）：原价版本/阶梯/时段复制到新共享版本，再按新系数推导平台价
@@ -83,7 +104,7 @@ public class ModelPriceAdminService {
         List<ProviderPriceTimeBandDO> bands = repository.findTimeBands(modelId, providerVersion);
         int newVersion = repository.nextSharedRateVersion(modelId);
         ProviderPriceVersionDO copiedProvider = new ProviderPriceVersionDO(ShortId.next(), modelId, newVersion,
-                provider.currency(), provider.priceUnit(),
+                provider.currency(), provider.priceUnit(), profile,
                 provider.inputUncachedState(), provider.inputUncachedPrice(),
                 provider.cacheReadState(), provider.cacheReadPrice(),
                 provider.cacheWriteState(), provider.cacheWritePrice(),
@@ -98,16 +119,18 @@ public class ModelPriceAdminService {
                     band.bandName(), band.bandStart(), band.bandEnd(), band.weekdays(),
                     band.inputUncachedPrice(), band.cacheReadPrice(), band.cacheWritePrice(), band.outputPrice()));
         }
-        return insertVersion(modelId, copiedProvider, newVersion, coefficient, exchangeRatio, minCharge, effectiveFrom);
+        return insertVersion(modelId, copiedProvider, newVersion, profile, coefficient, exchangeRatio,
+                minCharge, effectiveFrom);
     }
 
     private ModelPriceVersionDO insertVersion(String modelId, ProviderPriceVersionDO provider, int rateVersion,
-            BigDecimal coefficient, BigDecimal exchangeRatio, BigDecimal minCharge, Instant effectiveFrom) {
+            BillingProfile profile, BigDecimal coefficient, BigDecimal exchangeRatio, BigDecimal minCharge,
+            Instant effectiveFrom) {
         PriceModelCalculator.PlatformPrices platform =
-                PriceModelCalculator.derivePlatformPrices(provider, exchangeRatio, coefficient);
+                PriceModelCalculator.derivePlatformPrices(provider, profile, exchangeRatio, coefficient);
         repository.closeOpenModelVersions(modelId, effectiveFrom);
-        ModelPriceVersionDO row = new ModelPriceVersionDO(ShortId.next(), modelId, rateVersion, coefficient,
-                exchangeRatio, platform.inputUncached(), platform.cacheRead(), platform.cacheWrite(),
+        ModelPriceVersionDO row = new ModelPriceVersionDO(ShortId.next(), modelId, rateVersion, profile,
+                coefficient, exchangeRatio, platform.inputUncached(), platform.cacheRead(), platform.cacheWrite(),
                 platform.output(), platform.thinkingOutput(), minCharge, effectiveFrom, null);
         repository.insertModelPrice(row);
         return row;

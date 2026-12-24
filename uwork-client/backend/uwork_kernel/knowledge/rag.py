@@ -17,8 +17,9 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable
-from typing import Any
+from typing import Any, cast
 
 from agentscope.app.rag.knowledge_base_manager import KnowledgeBaseNotFoundError
 from agentscope.event import ToolResultEndEvent, ToolResultTextDeltaEvent
@@ -43,6 +44,8 @@ RAG_MODE_AGENTIC = "agentic"
 
 # 续接轮不发 REPLY_START，沿用官方 AgentState 既有轮标识
 _RESUME_EVENT_TYPES = frozenset({"USER_CONFIRM_RESULT", "EXTERNAL_EXECUTION_RESULT"})
+
+logger = logging.getLogger("uwork_kernel.knowledge.rag")
 
 
 class RetrievalFailure(Exception):
@@ -186,14 +189,17 @@ class RecordingRerankModel(ChatModelBase):
 class KbAttributionMiddleware(MiddlewareBase):
     """会话内检索轮归属：每轮把 reply_id 种入挂接库句柄的嵌入模型。"""
 
-    def __init__(self, handles: list[Any]) -> None:
+    def __init__(self, handles: list[Any], rerank_model: Any = None) -> None:
         self._handles = handles
+        self._rerank_model = rerank_model
 
     def _seed(self, reply_id: str) -> None:
         for handle in self._handles:
             model = getattr(handle, "embedding_model", None)
             if model is not None and hasattr(model, "reply_hint"):
                 model.reply_hint = reply_id
+        if self._rerank_model is not None and hasattr(self._rerank_model, "reply_hint"):
+            self._rerank_model.reply_hint = reply_id
 
     async def on_reply(
         self,
@@ -216,13 +222,34 @@ class KbAttributionMiddleware(MiddlewareBase):
             yield event
 
 
+async def resolve_platform_rerank_model(
+    rerank_model_provider: Any, monitor: RetrievalMonitor
+) -> ChatModelBase | None:
+    """解析平台默认重排模型：未配置返回 None；不可用/目录不可达记录 rerank_failed 原因后关闭。"""
+    resolver = getattr(
+        rerank_model_provider, "resolve_platform_rerank_model", rerank_model_provider
+    )
+    try:
+        return cast(ChatModelBase | None, await resolver())
+    except Exception as exc:
+        reason = getattr(exc, "reason", None) or type(exc).__name__
+        monitor.record_rerank_failure(f"{reason}: {exc}")
+        logger.warning(
+            "kb.rerank_unavailable reason=%s error_class=%s",
+            reason,
+            type(exc).__name__,
+        )
+        return None
+
+
 def build_rag_middleware_factory(
     manager: Any,
     session_kb_ids_of: SessionKbIdsOf,
     monitor: RetrievalMonitor | None = None,
     rerank_model_of: Callable[[], ChatModelBase | None] | None = None,
+    rerank_model_provider: Callable[[], Awaitable[ChatModelBase | None]] | None = None,
 ) -> Callable[..., Awaitable[list[MiddlewareBase]]]:
-    """RAG 工厂（agentic 模式；rerank 默认关——provider 为 None 即不开启）。
+    """RAG 工厂（agentic 模式；平台默认重排模型驱动检索，未配置时关闭）。
 
     挂接库范围来自官方会话配置字段（``session_kb_ids_of``）；句柄经官方
     管理器内核解析（``resolve_knowledge``），跨库不串。句柄解析失败显式
@@ -252,8 +279,20 @@ def build_rag_middleware_factory(
                     f"知识库不可用（不存在或锁定嵌入模型不可用）：{kb_id}",
                 ) from exc
             handles.append(handle)
-        rerank = rerank_model_of() if rerank_model_of is not None else None
-        middlewares.append(KbAttributionMiddleware(handles))
+        rerank: ChatModelBase | None = None
+        if rerank_model_of is not None:
+            try:
+                rerank = rerank_model_of()
+            except Exception as exc:
+                monitor.record_rerank_failure(f"{type(exc).__name__}: {exc}")
+                logger.warning(
+                    "kb.rerank_unavailable reason=provider_error error_class=%s",
+                    type(exc).__name__,
+                )
+                rerank = None
+        elif rerank_model_provider is not None:
+            rerank = await resolve_platform_rerank_model(rerank_model_provider, monitor)
+        middlewares.append(KbAttributionMiddleware(handles, rerank))
         rag = RAGMiddleware(
             knowledge_bases=handles,
             parameters=RAGMiddleware.Parameters(mode="agentic", top_k=5),

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from uwork_kernel.platform.assembly_timing import bind_assembly_session, mark_assembly
+from uwork_kernel.platform.environment import refresh_if_stale
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,8 @@ def build_agent_middlewares_factory(
         user_id: str, agent_id: str, session_id: str, workspace: Any = None
     ) -> list[Any]:
         mark_assembly("factory", session_id)
+        # 官方步骤 2 在 Agent 构造之前：先把所在地刷到本轮，避免注入携带陈旧城市。
+        await refresh_if_stale()
         bind_assembly_session(session_id)
         middlewares: list[Any] = []
         if deps.memory_factory is not None:

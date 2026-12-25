@@ -273,3 +273,44 @@ def test_bootstrap_runtime_blocks_official_surface(data_root):
                 assert probe.status_code == 404
 
     asyncio.run(scenario())
+
+
+def test_environment_endpoint_requires_ticket(data_root):
+    transport = httpx.ASGITransport(app=make_app(data_root))
+
+    async def scenario():
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://t", trust_env=False
+        ) as c:
+            missing = await c.put(
+                "/v1/device/environment", json={"timezone": "Asia/Shanghai"}
+            )
+            assert missing.status_code == 401
+
+    asyncio.run(scenario())
+
+
+def test_environment_push_accepts_iana_and_rejects_unknown(data_root):
+    transport = httpx.ASGITransport(app=make_app(data_root))
+    headers = {"x-uwork-kernel-ticket": sign_ticket(SECRET, ACCOUNT)}
+
+    async def scenario():
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://t", trust_env=False
+        ) as c:
+            accepted = await c.put(
+                "/v1/device/environment", json={"timezone": "Asia/Shanghai"}, headers=headers
+            )
+            assert accepted.status_code == 200
+            assert accepted.json() == {"timezone": "Asia/Shanghai"}
+            rejected = await c.put(
+                "/v1/device/environment", json={"timezone": "Mars/Phobos"}, headers=headers
+            )
+            assert rejected.status_code == 422
+            assert rejected.json()["detail"]["code"] == "KERNEL_ENVIRONMENT_INVALID"
+            empty = await c.put(
+                "/v1/device/environment", json={"timezone": ""}, headers=headers
+            )
+            assert empty.status_code == 422
+
+    asyncio.run(scenario())

@@ -10,8 +10,10 @@ invocation 同 reply_id 续累加——挂起间隔天然在 invocation 之外�
 成立。
 
 出口在最外层（内层 ``mark_terminal`` 已落终态）且 ``settle`` 之后补广播一次
-终态轮投影（``REPLY_END`` 正常收尾与异常/取消路径统一覆盖；广播为尽力而为，
-失败只记 WARN）；挂起等非终态路径不广播。
+终态轮投影（覆盖正常收尾与异常/取消/打断各路径；广播为尽力而为，失败只记
+WARN）；挂起等非终态路径不广播。内层流经 ``aclosing`` 包裹：消费方提前关闭时先
+关闭内层（计费层先落终态）再进入本层结算与广播；重回复后处理（记忆写回等）由
+装配顺序置于本层外层，不阻塞终态投影。
 
 装配（T6 统筹轮）：``extra_agent_middlewares`` 首位插入（outermost 包住
 全链，billing 之前），工厂三参形制照 ``billing_gate``。
@@ -19,19 +21,16 @@ invocation 同 reply_id 续累加——挂起间隔天然在 invocation 之外�
 
 from __future__ import annotations
 
-import logging
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import aclosing
 from typing import Any
 
 from agentscope.middleware import MiddlewareBase
 
-from uwork_kernel.platform.safe_log import safe_error_name
 from uwork_kernel.turn.contract import event_type
-from uwork_kernel.turn.monitor import publish_monitor
+from uwork_kernel.turn.monitor import publish_terminal_snapshot
 from uwork_kernel.turn.store import PendingReplyStore
-
-logger = logging.getLogger("uwork_kernel.turn.timing")
 
 
 class RoundTimingMiddleware(MiddlewareBase):
@@ -50,7 +49,9 @@ class RoundTimingMiddleware(MiddlewareBase):
         t0 = time.monotonic()
         inputs = input_kwargs.get("inputs")
         reply_id: str | None = None
-        if event_type(inputs) in ("USER_CONFIRM_RESULT", "EXTERNAL_EXECUTION_RESULT"):
+        if event_type(inputs) in (
+            "USER_CONFIRM_RESULT", "EXTERNAL_EXECUTION_RESULT", "USER_INTERRUPT",
+        ):
             candidate = str(getattr(inputs, "reply_id", "") or "")
             reply_id = candidate or None
         segment_open = False
@@ -66,42 +67,28 @@ class RoundTimingMiddleware(MiddlewareBase):
             )
 
         try:
-            async for item in next_handler(**input_kwargs):
-                if reply_id is None and event_type(item) == "REPLY_START":
-                    candidate = str(getattr(item, "reply_id", "") or "")
-                    if candidate:
-                        reply_id = candidate
-                # billing 在 REPLY_START yield 之后才建 pending 行：段起点写
-                # 逐事件重试直至行存在（begin_segment 行缺失静默 no-op）
-                if reply_id is not None and not segment_open:
-                    self._pending.begin_segment(reply_id)
-                    record = self._pending.get(reply_id)
-                    segment_open = (
-                        record is not None
-                        and record.segment_started_at is not None
-                    )
-                if event_type(item) == "REPLY_END":
-                    settle()
-                yield item
+            async with aclosing(next_handler(**input_kwargs)) as stream:
+                async for item in stream:
+                    if reply_id is None and event_type(item) == "REPLY_START":
+                        candidate = str(getattr(item, "reply_id", "") or "")
+                        if candidate:
+                            reply_id = candidate
+                    # billing 在 REPLY_START yield 之后才建 pending 行：段起点写
+                    # 逐事件重试直至行存在（begin_segment 行缺失静默 no-op）
+                    if reply_id is not None and not segment_open:
+                        self._pending.begin_segment(reply_id)
+                        record = self._pending.get(reply_id)
+                        segment_open = (
+                            record is not None
+                            and record.segment_started_at is not None
+                        )
+                    if event_type(item) == "REPLY_END":
+                        settle()
+                    yield item
         finally:
             settle()
             if reply_id is not None:
-                await self._publish_terminal_snapshot(reply_id)
-
-    async def _publish_terminal_snapshot(self, reply_id: str) -> None:
-        """终态轮投影广播（尽力而为）：只对已落终态/拒绝态的轮补发，挂起运行中不广播。"""
-        if self._bus is None:
-            return
-        try:
-            record = self._pending.get(reply_id)
-            if record is None or record.run_state not in ("terminal", "admission_rejected"):
-                return
-            await publish_monitor(self._pending, self._bus, reply_id)
-        except Exception as exc:
-            logger.warning(
-                "终态轮投影广播失败 reply_id=%s error=%s",
-                reply_id, safe_error_name(exc),
-            )
+                await publish_terminal_snapshot(self._pending, self._bus, reply_id)
 
 
 def build_round_timing_factory(

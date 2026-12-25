@@ -676,6 +676,74 @@ async def test_completion_marks_terminal_and_writes_outbox(
     assert json.loads(rows[0][0])["finished_reason"] == "completed"
 
 
+async def test_last_reply_end_wins_when_outer_middleware_forces_another_round(
+    store: PendingReplyStore, db: Path
+) -> None:
+    """外层框架中间件（团队续轮/步骤提交等）可吞 REPLY_END 强制续轮：以最后一次 REPLY_END 为准。
+
+    首轮 REPLY_END(completed) 后流继续（外层重放/续轮事件），最终 REPLY_END(error)：
+    终态须在整条内层流耗尽后按最后一次映射落 error，内层处理期间不得提前落终态。
+    """
+    billing = PrecheckCloud(ACCEPTED)
+    rig = MiddlewareRig(billing, store, db, [])
+    observed: dict[str, Any] = {}
+
+    async def next_handler(**_kwargs: Any):
+        yield REPLY_START
+        yield TEXT
+        yield REPLY_END_OK
+        yield TEXT  # 外层吞掉首轮 REPLY_END 后强制续轮的后续事件
+        yield REPLY_END_ERROR
+        # 续轮后的内层收尾阶段：终态尚不应落库
+        record = store.get("reply-mid")
+        observed["run_state"] = None if record is None else record.run_state
+
+    out = [
+        event
+        async for event in rig.middleware.on_reply(
+            rig.agent_instance, {"inputs": None}, next_handler
+        )
+    ]
+    assert out[-1].type == "REPLY_END"
+    assert observed["run_state"] != "terminal"
+    record = store.get("reply-mid")
+    assert record is not None
+    assert record.run_state == "terminal"
+    assert record.close_finished_reason == "error"
+    assert record.stop_reason == "error"
+    with sqlite3.connect(db) as conn:
+        rows = conn.execute("SELECT payload_json FROM business_settle_outbox").fetchall()
+    assert len(rows) == 1
+    assert json.loads(rows[0][0])["finished_reason"] == "error"
+
+
+async def test_user_interrupt_continuation_marks_terminal(
+    store: PendingReplyStore, db: Path
+) -> None:
+    """挂起轮打断续接（USER_INTERRUPT）不重发 REPLY_START：仍按续接轮落终态。"""
+    store.upsert_started("reply-mid", SESSION, billable=False, batch_state="no")
+    rig = MiddlewareRig(PrecheckCloud(ACCEPTED), store, db, [])
+
+    async def next_handler(**_kwargs: Any):
+        yield ReplyEndEvent(
+            session_id=SESSION, reply_id="reply-mid",
+            finished_reason=ReplyFinishedReason.INTERRUPTED,
+        )
+
+    inputs = SimpleNamespace(type="USER_INTERRUPT", reply_id="reply-mid")
+    out = [
+        event
+        async for event in rig.middleware.on_reply(
+            rig.agent_instance, {"inputs": inputs}, next_handler
+        )
+    ]
+    assert out[-1].type == "REPLY_END"
+    record = store.get("reply-mid")
+    assert record is not None
+    assert record.run_state == "terminal"
+    assert record.close_finished_reason == "interrupted"
+
+
 async def test_reply_end_error_maps_to_error_terminal(
     store: PendingReplyStore, db: Path
 ) -> None:

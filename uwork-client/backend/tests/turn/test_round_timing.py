@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from agentscope.app.message_bus import InMemoryMessageBus, MessageBusKeys
@@ -237,6 +238,65 @@ async def test_reply_end_publishes_terminal_monitor_after_timing_settled(tmp_pat
     assert monitors
     assert monitors[-1]["terminal_at"] == record.terminal_at
     assert monitors[-1]["worked_ms"] == record.worked_ms
+
+
+async def test_close_before_reply_end_settles_inner_terminal_before_publish(tmp_path: Path) -> None:
+    """消费方提前关闭（未收 REPLY_END）：aclosing 先关闭内层落终态再结算并补广播一次。"""
+    store = _store(tmp_path)
+    store.upsert_started("r-11", "s-1", billable=False, batch_state="no")
+    bus = InMemoryMessageBus()
+    middleware = RoundTimingMiddleware(pending=store, bus=bus)
+
+    async def flow(**_: object) -> AsyncGenerator[object, None]:
+        try:
+            yield _start("r-11")
+            yield "tool_call"
+        finally:
+            # 模拟计费层在 GeneratorExit 中 mark_quietly 落终态
+            store.transition("r-11", run_state="terminal", close_finished_reason="interrupted")
+
+    agen = middleware.on_reply(agent=None, input_kwargs={}, next_handler=flow)
+    async for _ in agen:
+        break
+    await agen.aclose()
+
+    record = store.get("r-11")
+    assert record is not None and record.terminal_at is not None
+    entries = await bus.log_read(MessageBusKeys.session_events("s-1"))
+    monitors = [
+        payload["value"] for _, payload in entries
+        if payload.get("name") == "chat_monitor_updated"
+    ]
+    assert monitors
+    assert monitors[-1]["terminal_at"] == record.terminal_at
+
+
+async def test_user_interrupt_continuation_publishes_terminal_monitor(tmp_path: Path) -> None:
+    """挂起轮打断续接不重发 REPLY_START：从输入取 reply_id，结算后补广播终态投影。"""
+    store = _store(tmp_path)
+    store.upsert_started("r-12", "s-1", billable=False, batch_state="no")
+    bus = InMemoryMessageBus()
+    middleware = RoundTimingMiddleware(pending=store, bus=bus)
+
+    async def flow(**_: object) -> AsyncGenerator[object, None]:
+        yield _end("r-12")
+        store.transition("r-12", run_state="terminal", close_finished_reason="interrupted")
+
+    inputs = SimpleNamespace(type="USER_INTERRUPT", reply_id="r-12")
+    agen = middleware.on_reply(agent=None, input_kwargs={"inputs": inputs}, next_handler=flow)
+    async for _ in agen:
+        pass
+    await agen.aclose()
+
+    record = store.get("r-12")
+    assert record is not None and record.terminal_at is not None
+    entries = await bus.log_read(MessageBusKeys.session_events("s-1"))
+    monitors = [
+        payload["value"] for _, payload in entries
+        if payload.get("name") == "chat_monitor_updated"
+    ]
+    assert monitors
+    assert monitors[-1]["terminal_at"] == record.terminal_at
 
 
 async def test_exception_path_publishes_terminal_monitor_after_settle(tmp_path: Path) -> None:

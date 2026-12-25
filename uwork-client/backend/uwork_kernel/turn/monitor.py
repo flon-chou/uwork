@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable
 from typing import Any
 
 from agentscope.app.message_bus import MessageBus, MessageBusKeys
 from agentscope.event import CustomEvent
 
+from uwork_kernel.platform.safe_log import safe_error_name
 from uwork_kernel.turn.contract import event_type
 from uwork_kernel.turn.store import PendingReplyRecord, PendingReplyStore
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def monitor_view(record: PendingReplyRecord) -> dict[str, Any]:
@@ -62,6 +66,27 @@ async def publish_monitor(
     if record is None:
         return
     await _publish_monitor_view(bus, record)
+
+
+async def publish_terminal_snapshot(
+    pending: PendingReplyStore,
+    bus: Any,
+    reply_id: str,
+) -> None:
+    """终态轮投影补广播（尽力而为）：仅对已落终态/拒绝态的轮；失败只记 WARN。"""
+    if bus is None:
+        return
+    try:
+        record = pending.get(reply_id)
+        if record is None or record.run_state not in ("terminal", "admission_rejected"):
+            return
+        await publish_monitor(pending, bus, reply_id)
+    except Exception as exc:
+        _LOGGER.warning(
+            "终态轮投影广播失败 reply_id=%s error=%s",
+            reply_id,
+            safe_error_name(exc),
+        )
 
 
 def _mapped_tool_name(name: str, raw_input: str) -> str:

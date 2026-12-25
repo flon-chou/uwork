@@ -281,5 +281,7 @@ BYOK 出口必需头为 `X-UWork-Request-Id`、`X-UWork-Reply-Id`、`X-UWork-Byo
 
 可观测（2026-11-28）：actuator＋micrometer，指标 `uwork.gateway.call.duration`（结果、协议、是否流式）、`uwork.gateway.attempt`（结果、渠道）、`uwork.gateway.retry/switch/replay/conflict/reject/channel_fault`、`uwork.gateway.channel_health`；每次调用一行访问日志（request_id、reply_id、model_id、channel_id、protocol、stream、attempts、outcome、http_status、ttfb_ms、total_ms、四类 token、precision），不含正文、提示词与上游原始响应；结果取值 `ended／interrupted／rejected（上游拒绝用户参数）／unavailable（候选穷尽或均无该模型）`，尝试环终局失败同样留一行；`http_status` 为回给客户端的状态，`ttfb_ms` 为上游受理时延；`reject` 按错误码计（`GATEWAY_PARAM_REJECTED`、`GATEWAY_UPSTREAM_REJECTED`），`conflict` 计同 request_id 异摘要；指标端点只在既有内网边界暴露。体流空闲超时默认 180 秒（PoC-3 实测后再定）。流式中继响应不套用容器默认异步超时：下游响应的存活只由上游读写超时、体流空闲看守与下游断开约束；容器默认到期会把超过该时长的流在半途正常收尾，客户端读到无异常的 EOF 并把半截响应当成完整响应。
 
+- **流式中继保真（2026-12-25 走查修订）**：流式对话请求显式 `Accept-Encoding: identity`，不向供应商协商压缩——OkHttp 默认自动加 `Accept-Encoding: gzip` 并透明解压，上游对 SSE 压缩时 zlib 按块缓冲会把 token 流攒成数秒一块的大突发（对齐 AgentCore 出口 JDK HttpClient 不发送 Accept-Encoding）；仅流式请求使用，非流式（嵌入/重排/预检/非流式对话）保留 OkHttp 透明解压兜底。流式响应回写 `Cache-Control: no-cache`、`X-Accel-Buffering: no`，上游帧到达即 flush。流中守卫观测（§5.5.2-4）不得阻塞中继读循环：读循环只登记最新应计（`StreamGuardObserver.offer` 非阻塞），有界守护调度线程池（4）按固定 200ms 节奏把最新值写入 `GuardService`（覆盖滞后旧值；等值应计不重复落库），流收尾（含中断与运行时异常）同步冲刷欠账，保证调用收尾（metering/accessLog 前）观测已落地；观测落库失败按守卫尽力路径只记 WARN（仅 request_id 与异常类名），不中断已获准的在途流（最终结算才是收费真源）。中继读循环内不做同步数据库写入。
+
 ---
 

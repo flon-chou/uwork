@@ -107,6 +107,11 @@ public final class ChannelUpstreamRequest {
         }
         if (stream) {
             builder.header("Accept", "text/event-stream");
+            // 流式中继不协商压缩（对齐 AgentCore 出口 JDK HttpClient 不发 Accept-Encoding）：
+            // OkHttp 默认自动加 Accept-Encoding: gzip 并透明解压，上游压缩 SSE 时 zlib 按块缓冲，
+            // token 流会被打成数秒一块的大突发；显式 identity 让上游逐帧下发、中继逐帧转出。
+            // 仅流式请求使用：非流式响应保持 OkHttp 透明 gzip 解压兜底（大向量/长回复不退化）。
+            builder.header("Accept-Encoding", "identity");
         }
         return builder.build();
     }

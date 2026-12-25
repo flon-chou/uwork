@@ -66,4 +66,28 @@ class ChannelUpstreamRequestTest {
     void 放开内网后同一地址放行() {
         new ByokTargetPolicy(true).requireAllowed("http://192.168.1.10/v1");
     }
+
+    @Test
+    void 仅流式对话请求显式身份编码_非流式保留透明解压兜底() {
+        byte[] body = "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(ChannelUpstreamRequest.chatRequest(
+                "https://api.example.com/v1", "sk-fixture", body, true, "openai")
+                .header("Accept-Encoding")).isEqualTo("identity");
+        assertThat(ChannelUpstreamRequest.chatRequest(
+                "https://api.example.com/v1", "sk-fixture", body, true, "anthropic")
+                .header("Accept-Encoding")).isEqualTo("identity");
+        // 非流式对话/嵌入/重排/预检不设该头：保留 OkHttp 透明 gzip 解压兜底
+        assertThat(ChannelUpstreamRequest.chatRequest(
+                "https://api.example.com/v1", "sk-fixture", body, false, "openai")
+                .header("Accept-Encoding")).isNull();
+        assertThat(ChannelUpstreamRequest.embeddingsRequest(
+                "https://api.example.com/v1", "sk-fixture", body).header("Accept-Encoding"))
+                .isNull();
+        assertThat(ChannelUpstreamRequest.rerankRequest(
+                "https://api.example.com/v1/reranks", "sk-fixture", body).header("Accept-Encoding"))
+                .isNull();
+        assertThat(ChannelUpstreamRequest.preflightRequest(
+                "https://api.example.com/v1", "sk-fixture", "openai").header("Accept-Encoding"))
+                .isNull();
+    }
 }

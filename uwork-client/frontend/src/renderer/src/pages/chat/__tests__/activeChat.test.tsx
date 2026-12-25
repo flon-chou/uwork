@@ -1152,3 +1152,160 @@ describe("US-CLI-101 执行清单会话级状态", () => {
     ]);
   });
 });
+
+describe("快照合并保留未开轮助手占位（2026-12-25 走查）", () => {
+  const userRow = (cmid: string) => ({
+    id: `u-${cmid}`, status: "success" as const,
+    message: {
+      schema_version: 1 as const, message_id: `u-${cmid}`, role: "user" as const,
+      lifecycle: "completed", blocks: [], client_message_id: cmid, transport: "connected" as const,
+    },
+  });
+  const placeholderRow = (cmid: string) => ({
+    id: `placeholder_${cmid}`, status: "loading" as const,
+    message: {
+      schema_version: 1 as const, message_id: `placeholder_${cmid}`, role: "assistant" as const,
+      lifecycle: "draft", blocks: [], client_message_id: cmid, transport: "connected" as const,
+    },
+  });
+  const officialAssistant = {
+    id: "r-1", status: "updating" as const,
+    message: {
+      schema_version: 1 as const, message_id: "r-1", reply_id: "r-1", role: "assistant" as const,
+      lifecycle: "running", blocks: [], transport: "connected" as const,
+    },
+  };
+
+  it("官方仅落库用户消息时保留本地占位（开轮前空档期不丢活动指示）", () => {
+    const merged = mergeSnapshotMessages(
+      [userRow("cm-1"), placeholderRow("cm-1")],
+      [userRow("cm-1")],
+    );
+    expect(merged.map((info) => info.message.message_id)).toEqual(["u-cm-1", "placeholder_cm-1"]);
+  });
+
+  it("官方同轮助手消息已落库时占位由官方接管", () => {
+    const merged = mergeSnapshotMessages(
+      [userRow("cm-1"), placeholderRow("cm-1")],
+      [userRow("cm-1"), officialAssistant],
+    );
+    expect(merged.map((info) => info.message.message_id)).toEqual(["u-cm-1", "r-1"]);
+  });
+
+  it("多轮官方历史下只保留未落库当轮占位", () => {
+    const historyAssistant = {
+      id: "r-0", status: "success" as const,
+      message: {
+        schema_version: 1 as const, message_id: "r-0", reply_id: "r-0", role: "assistant" as const,
+        lifecycle: "completed", blocks: [], transport: "connected" as const,
+      },
+    };
+    const merged = mergeSnapshotMessages(
+      [userRow("cm-0"), placeholderRow("cm-1")],
+      [userRow("cm-0"), historyAssistant, userRow("cm-1")],
+    );
+    expect(merged.map((info) => info.message.message_id))
+      .toEqual(["u-cm-0", "r-0", "u-cm-1", "placeholder_cm-1"]);
+  });
+});
+
+describe("草稿迁移竞态：同目标 switchTo 不 abort 在途发送（2026-12-25 走查）", () => {
+  it("迁移挂接在途时 switchTo 幂等早退，占位保留并可由 dispatch_started 回填 reply_id", async () => {
+    const harness = installBridge();
+    mountChat();
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-1" });
+    let cmid = "";
+    harness.chat.send.mockImplementation((input: { client_message_id: string }) => {
+      cmid = input.client_message_id;
+      return Promise.resolve(accepted("sess-1", "agent-1"));
+    });
+    let resolveSnapshot: ((value: unknown) => void) | null = null;
+    harness.chat.snapshot.mockImplementation(() => new Promise((resolve) => {
+      resolveSnapshot = resolve;
+    }));
+    act(() => { chat().send({ text: "你好", modelId: "m-1", attachmentIds: [] }); });
+    await waitFor(() => expect(resolveSnapshot).not.toBeNull());
+    // 路由 effect 渲染可能早于会话态提交：以旧 activeSessionId 调用 switchTo（同目标）
+    await act(async () => { await chat().switchTo("sess-1", "agent-1"); });
+    expect(chat().activeSession).toMatchObject({ session_id: "sess-1", agent_id: "agent-1" });
+    // 迁移快照返回官方用户消息（含 cmid）：占位保留、发送仍在途（未被 abort）
+    await act(async () => {
+      resolveSnapshot?.({
+        status: 200,
+        body: {
+          session_id: "sess-1", agent_id: "agent-1", editing: false, active_edit: null,
+          lifecycle: "running", event_cursor: "c-1",
+          messages: [{
+            message_id: "u-1", role: "user", client_message_id: cmid,
+            blocks: [{ type: "text", id: "b-1", markdown: "你好", stream_state: "done" }],
+          }],
+        },
+      });
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(harness.chat.open).toHaveBeenCalled());
+    const assistants = chat().messages.filter((info) => info.message.role === "assistant");
+    expect(assistants).toHaveLength(1);
+    expect(assistants[0]?.message.lifecycle).toBe("draft");
+    expect(chat().isRequesting).toBe(true);
+    // dispatch_started 归并占位回填 reply_id，不建第二气泡
+    act(() => {
+      harness.emit(envelope("sess-1", "st-1", 1, {
+        type: "CUSTOM:chat_dispatch_started",
+        value: { client_message_id: cmid, reply_id: "r-1" },
+      }));
+    });
+    const merged = chat().messages.filter((info) => info.message.role === "assistant");
+    expect(merged).toHaveLength(1);
+    expect(merged[0]?.message.reply_id).toBe("r-1");
+  });
+});
+
+
+describe("草稿迁移竞态：过期挂接记录不吞同会话 switchTo（2026-12-25 复审）", () => {
+  it("迁移在途期间 stop 推进纪元后，同会话 switchTo 仍能重新切入", async () => {
+    const harness = installBridge();
+    mountChat();
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-1" });
+    harness.chat.send.mockImplementation(() => Promise.resolve(accepted("sess-1", "agent-1")));
+    const minimalSnapshot = {
+      status: 200,
+      body: {
+        session_id: "sess-1", agent_id: "agent-1", editing: false, active_edit: null,
+        lifecycle: "running", event_cursor: "c-1", messages: [],
+      },
+    };
+    let resolveSnapshot: ((value: unknown) => void) | null = null;
+    let snapshotCalls = 0;
+    harness.chat.snapshot.mockImplementation(() => {
+      snapshotCalls += 1;
+      if (snapshotCalls === 1) {
+        return new Promise((resolve) => { resolveSnapshot = resolve; });
+      }
+      return Promise.resolve(minimalSnapshot);
+    });
+    let resolveInterrupt: ((value: unknown) => void) | null = null;
+    harness.chat.interrupt.mockImplementation(() => new Promise((resolve) => {
+      resolveInterrupt = resolve;
+    }));
+    act(() => { chat().send({ text: "你好", modelId: "m-1", attachmentIds: [] }); });
+    await waitFor(() => expect(resolveSnapshot).not.toBeNull());
+    // 迁移在途（等待快照）期间 stop：纪元推进，挂接记录过期；stop 卡在 interrupt IPC
+    let stopPromise: Promise<void> | null = null;
+    act(() => { stopPromise = chat().stop(); });
+    await waitFor(() => expect(resolveInterrupt).not.toBeNull());
+    // 同会话显式再次切入不得被过期挂接记录吞掉
+    await act(async () => { await chat().switchTo("sess-1", "agent-1"); });
+    expect(chat().activeSession).toMatchObject({ session_id: "sess-1", agent_id: "agent-1" });
+    expect(harness.chat.open).toHaveBeenCalled();
+    // 收尾：解除中断等待与首次快照，避免悬挂
+    await act(async () => {
+      resolveInterrupt?.({ status: 200, body: {} });
+      resolveSnapshot?.(minimalSnapshot);
+      await Promise.resolve();
+    });
+    if (stopPromise !== null) {
+      await act(async () => { await stopPromise; });
+    }
+  });
+});

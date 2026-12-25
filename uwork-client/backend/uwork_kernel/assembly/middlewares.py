@@ -33,6 +33,12 @@ def build_agent_middlewares_factory(
         mark_assembly("factory", session_id)
         bind_assembly_session(session_id)
         middlewares: list[Any] = []
+        if deps.memory_factory is not None:
+            # 记忆写回（官方 ReMe）在回复流结束后做秒级对话/嵌入模型调用：必须排在
+            # 计时/计费外层，否则内层后处理会拖慢轮终态落库与终态投影广播
+            middlewares.extend(
+                await deps.memory_factory(user_id, agent_id, session_id)
+            )
         middlewares.extend(
             await deps.round_timing_factory(user_id, agent_id, session_id)
         )
@@ -53,10 +59,6 @@ def build_agent_middlewares_factory(
         middlewares.extend(await deps.preference_factory(user_id, agent_id, session_id))
         middlewares.extend(await deps.guard_factory(user_id, agent_id, session_id))
         middlewares.extend(await deps.rag_factory(user_id, agent_id, session_id))
-        if deps.memory_factory is not None:
-            middlewares.extend(
-                await deps.memory_factory(user_id, agent_id, session_id)
-            )
         return middlewares
 
     return factory

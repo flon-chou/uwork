@@ -430,14 +430,19 @@ describe("执行链分段与折叠（七轮反馈）", () => {
     expect(screen.getByText(/已执行 1 · 失败 1/)).toBeInTheDocument();
   });
 
-  it("忙态不出链级头、链体恒展开；活动指示在内容外下方", () => {
-    render(<MemoryRouter><ChatView messages={[{
+  it("忙态回合头显示处理中（无耗时无折叠）、链体恒展开；活动指示在内容外下方", () => {
+    const { container } = render(<MemoryRouter><ChatView messages={[{
       id: "a-1", status: "updating", message: assistant([
         { type: "thinking", id: "b2", text: "想一想", stream_state: "streaming" },
         toolBlock("t1", "读取", "running"),
       ], "running"),
     }]} /></MemoryRouter>);
     expect(screen.queryByRole("button", { name: /已完成|已失败|已中断|已停止/ })).toBeNull();
+    // 回合头忙态在位：处理中、无耗时、链体恒展开（静态行不出折叠按钮）
+    const turnHead = container.querySelector(".uw-chat-turn-head");
+    expect(turnHead?.textContent).toContain("处理中");
+    expect(turnHead?.textContent).not.toContain("耗时");
+    expect(turnHead?.querySelector("button")).toBeNull();
     // 指示在 Bubble 内容之外（footer 槽），内容内不再出固定状态行
     expect(document.querySelector(".uw-chat-assistant-blocks .uw-chat-activity")).toBeNull();
     expect(document.querySelector(".uw-chat-assistant-footer .uw-chat-activity")?.textContent)

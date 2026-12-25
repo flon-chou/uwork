@@ -5,7 +5,8 @@ admission_rejected 再发 CUSTOM 事件并抛 BillingStopError；网络/5xx 未�
 unknown 并停止模型调用（恢复/outbox 核对）。CUSTOM:chat_dispatch_started 不受
 armed() 门控——它是唯一 cmid↔reply_id 映射载体，未武装运行时同样发射。
 逐调用守卫：on_model_call checkpoint＋TOOL_CALL_START 前再 checkpoint。
-REPLY_END 先 yield 再按 §11.4 映射调 coordinator；无 finally 无条件 close。
+REPLY_END 先 yield；回复流真正耗尽后按 §11.4 映射调 coordinator 落终态（终态投影
+由最外层 RoundTimingMiddleware 在耗时结算后统一补广播）；无 finally 无条件 close。
 """
 
 from __future__ import annotations
@@ -125,9 +126,11 @@ class BillingRoundMiddleware(MiddlewareBase):
         next_handler: Callable[..., Any],
     ) -> AsyncGenerator[Any, None]:
         agen = next_handler(**input_kwargs)
-        # 官方续接不再发 REPLY_START，沿用原轮登记与逐调用守卫。
+        # 官方续接不发 REPLY_START（含挂起轮打断），沿用原轮登记与逐调用守卫。
         inputs = input_kwargs.get("inputs")
-        if event_type(inputs) in ("USER_CONFIRM_RESULT", "EXTERNAL_EXECUTION_RESULT"):
+        if event_type(inputs) in (
+            "USER_CONFIRM_RESULT", "EXTERNAL_EXECUTION_RESULT", "USER_INTERRUPT",
+        ):
             reply_id = str(getattr(inputs, "reply_id", ""))
             record = self._pending.get(reply_id)
             if record is None or record.session_id != self._session_id:
@@ -236,8 +239,8 @@ class BillingRoundMiddleware(MiddlewareBase):
                     )
                     if self._billable:
                         await best_effort_awaiting(self._billing, reply_id)
-                if etype == "REPLY_END" and finished_args is None:
-                    # 先记录权威终态，仍保持先 yield、后 coordinator 的对外顺序
+                if etype == "REPLY_END":
+                    # 外层框架中间件（团队续轮/步骤提交等）可吞 REPLY_END 强制续轮：以最后一次为准
                     finished_args = official_terminal_args(event)
                 yield event
         except BillingStopError as exc:
@@ -263,7 +266,7 @@ class BillingRoundMiddleware(MiddlewareBase):
             await mark_quietly(self._coordinator, reply_id, args)
             raise
         if finished_args is not None:
-            # REPLY_END 先 yield（循环内），再按映射调 coordinator（§11.4）；
+            # REPLY_END 先 yield（循环内），流真正耗尽后按映射调 coordinator（§11.4）；
             # 终态轮投影由最外层 RoundTimingMiddleware 在耗时结算后统一补广播
             await self._coordinator.mark_terminal(
                 reply_id,

@@ -22,6 +22,7 @@ import com.uwork.server.modelgateway.relay.service.MeteringEndpoint;
 import com.uwork.server.modelgateway.relay.service.ReplayResponder;
 import com.uwork.server.modelgateway.relay.service.StreamingRelayResponses;
 import com.uwork.server.modelgateway.relay.service.UsageNormalizer;
+import com.uwork.server.modelgateway.relay.service.StreamGuardObserver;
 import com.uwork.server.common.RecoveryProbeAccessor;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.ApiError;
@@ -511,6 +512,9 @@ public class GatewayController {
             // OpenAI usage 帧为完整对象直接实测（§5.5.2-3/4；§6.9 用量映射）
             AnthropicUsageAccumulator anthropicUsage =
                     anthropic ? new AnthropicUsageAccumulator() : null;
+            // 流中观测经异步合流器落库：中继读循环只登记最新应计，不因数据库事务阻塞 token 转发
+            StreamGuardObserver guardObserver =
+                    new StreamGuardObserver(guard, adm.replyId(), adm.requestId());
             try {
                 UsageObserver.RelayResult observed = UsageObserver.relayAndObserve(
                         sent.response().body(),
@@ -549,7 +553,7 @@ public class GatewayController {
                                             attemptPrice,
                                             callTime);
                                 }
-                                guard.observe(adm.replyId(), adm.requestId(), observedCredits);
+                                guardObserver.offer(observedCredits);
                             } catch (Exception e) {
                                 // 观测为守卫的尽力路径：失败不中断已获准的在途流；
                                 // 最终结算才是收费真源（§5.5.2-3/4）
@@ -566,24 +570,27 @@ public class GatewayController {
                 }
                 if (finalUsage == null) {
                     // 无最终 usage：按输入与已收输出估算触发停止判定（§5.5.2-4；结束按 unknown 记账）
-                    guard.observe(
-                            adm.replyId(),
-                            adm.requestId(),
-                            UsageObserver.estimateObservedCredits(
-                                    rawBodyLength(adm.requestDigest(), rawBody),
-                                    observed.observedChars(),
-                                    attemptPrice,
-                                    callTime));
+                    guardObserver.offer(UsageObserver.estimateObservedCredits(
+                            rawBodyLength(adm.requestDigest(), rawBody),
+                            observed.observedChars(),
+                            attemptPrice,
+                            callTime));
                 }
+                // EOF 前同步冲刷流中观测欠账：收尾后该调用的在途已观测应计即为最新值
+                guardObserver.flush();
                 metering.onCallFinished(adm.requestId(), sent.retrySeq(), finalUsage);
                 accessLog.log(callLog(adm, sent.channel().id(), sent.retrySeq() + 1, stream,
                         protocolOf(anthropic), "ended", 200, millisBetween(startedAt, acceptedAt),
                         startedAt, finalUsage));
                 metrics.recordCall("ended", protocolOf(anthropic), stream,
                         Duration.ofNanos(System.nanoTime() - startedAt));
+            } catch (RuntimeException failure) {
+                guardObserver.flush();
+                throw failure;
             } catch (java.io.IOException relayFailure) {
                 // T08 恢复-4/5：流中异常（上游断连/体流超时/客户端断开）一律汇入同一持久化收尾——
                 // 不让调用悬挂在 streaming 态；失败尝试不计费，成本不混用户消费
+                guardObserver.flush();
                 metering.onCallInterrupted(adm.requestId(), sent.retrySeq());
                 accessLog.log(callLog(adm, sent.channel().id(), sent.retrySeq() + 1, stream,
                         protocolOf(anthropic), "interrupted", null,
@@ -593,7 +600,13 @@ public class GatewayController {
             }
         };
         StreamingRelayResponses.withoutContainerAsyncTimeout(request);
-        return ResponseEntity.ok().contentType(contentType).body(body);
+        ResponseEntity.BodyBuilder response = ResponseEntity.ok().contentType(contentType);
+        if (stream) {
+            // 流式响应禁用缓存与反代缓冲（对齐 AgentCore 流式出口头）
+            response.cacheControl(org.springframework.http.CacheControl.noCache())
+                    .header("X-Accel-Buffering", "no");
+        }
+        return response.body(body);
     }
 
     /** 尝试环终局失败的结果名：上游拒绝用户参数＝rejected，候选穷尽／均无该模型＝unavailable。 */

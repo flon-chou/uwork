@@ -162,9 +162,13 @@ public class ByokGatewayController {
         boolean anthropic = Protocol.ANTHROPIC.equals(protocol);
         StreamingResponseBody body = out -> relay(call, sent, anthropic, out);
         StreamingRelayResponses.withoutContainerAsyncTimeout(servletRequest);
-        return ResponseEntity.ok()
-                .contentType(stream ? MediaType.TEXT_EVENT_STREAM : MediaType.parseMediaType(sent.response().contentType()))
-                .body(body);
+        ResponseEntity.BodyBuilder response = ResponseEntity.ok()
+                .contentType(stream ? MediaType.TEXT_EVENT_STREAM : MediaType.parseMediaType(sent.response().contentType()));
+        if (stream) {
+            response.cacheControl(org.springframework.http.CacheControl.noCache())
+                    .header("X-Accel-Buffering", "no");
+        }
+        return response.body(body);
     }
 
     private ResponseEntity<StreamingResponseBody> replayOrConflict(

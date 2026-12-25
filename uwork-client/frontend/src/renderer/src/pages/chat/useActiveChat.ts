@@ -290,7 +290,8 @@ function snapshotMessagesOf(body: SafeSnapshotLike): MessageInfo<ChatMessage>[] 
 
 /** 快照落地归一：官方消息在前，仍未落库的本地乐观行（local_/placeholder_）保留在后。
  * 截断重发后官方历史可能合法为空、或新用户消息尚未落库，整体替换会让会话变空列表；
- * 官方已落库同轮用户消息时，本地用户行与助手占位一并由官方接管。 */
+ * 官方助手消息不携带 client_message_id，同轮助手是否已落库按「该 cmid 用户消息之后存在
+ * 助手消息」判定：官方已接管才丢弃助手占位，开轮前空档期保留占位与活动指示。 */
 export function mergeSnapshotMessages(
   prev: MessageInfo<ChatMessage>[],
   official: MessageInfo<ChatMessage>[],
@@ -300,12 +301,23 @@ export function mergeSnapshotMessages(
       .filter((info) => info.message.client_message_id !== undefined)
       .map((info) => `${info.message.role}:${info.message.client_message_id}`),
   );
+  // 同轮助手已落库证据：按官方消息顺序，记录其后出现过助手消息的用户 cmid。
+  const turnHasAssistant = new Set<string>();
+  let lastUserCmid: string | null = null;
+  for (const info of official) {
+    if (info.message.role === "user") {
+      lastUserCmid = info.message.client_message_id ?? null;
+    } else if (info.message.role === "assistant" && lastUserCmid !== null) {
+      turnHasAssistant.add(lastUserCmid);
+    }
+  }
   const pending = prev.filter((info) => {
     const id = info.message.message_id;
     if (!id.startsWith("local_") && !id.startsWith("placeholder_")) return false;
     const cmid = info.message.client_message_id;
     if (cmid === undefined) return true;
-    return !officialKeys.has(`user:${cmid}`) && !officialKeys.has(`${info.message.role}:${cmid}`);
+    if (info.message.role === "user") return !officialKeys.has(`user:${cmid}`);
+    return !turnHasAssistant.has(cmid) && !officialKeys.has(`assistant:${cmid}`);
   });
   // 官方快照可能滞后于已收口的问答结果：同消息同 call 的终态不得被旧 pending 回退。
   const previousById = new Map<string, MessageInfo<ChatMessage>>();
@@ -422,6 +434,10 @@ export function useActiveChat(): UseActiveChatApi {
   const generationLiveRef = useRef(false);
   // 建立期待交付：断线可能先于 chat:open 响应到达（generation 尚未写入），按此识别。
   const pendingAttachRef = useRef<{ sessionId: string; epoch: number } | null>(null);
+  // 草稿→会话迁移在途目标（同步标记）：受理后同步写入会话态并导航，路由 effect 渲染时
+  // activeSessionId 状态可能尚未提交，switchTo 据此识别「同一目标正在挂接」而幂等早退，
+  // 不得把内部迁移误当外部切换去 abort 在途发送。
+  const attachingSessionRef = useRef<{ sessionId: string; epoch: number } | null>(null);
   // 焦点纪元：焦点切换/收草稿/迁移/切账号/卸载递增；定时器与在途 IPC 均绑定它。
   const focusEpochRef = useRef(0);
   // 自动重连计数（0 起）：第 5 次失败后停止自动重连，只留手动入口。
@@ -756,6 +772,8 @@ export function useActiveChat(): UseActiveChatApi {
   /** 统一 teardown：取消订阅（会话＋代际双匹配）、清代际、清定时器、退避归零。
    * 不 abort 发送请求（草稿迁移时在途发送必须继续）；调用方按需 abortIfRequesting。 */
   const teardownSubscription = useCallback(async (): Promise<void> => {
+    // 迁移在途标记随统一 teardown 清空（epoch 已推进或被覆盖的挂接记录不得遗留）
+    attachingSessionRef.current = null;
     const generation = generationRef.current;
     generationRef.current = null;
     clearReconnectTimer();
@@ -1029,32 +1047,37 @@ export function useActiveChat(): UseActiveChatApi {
     }
     const epoch = focusEpochRef.current + 1;
     focusEpochRef.current = epoch;
-    await teardownSubscription(); // 迁移走统一 teardown（取消旧订阅＋清定时器/退避）
-    if (focusEpochRef.current !== epoch) return;
-    applyOwner({ owner_type: "session", owner_id: sessionId });
-    applySession({ session_id: sessionId, agent_id: agentId });
-    // 受理身份转换即提交路由；快照/建流异步随后，失败只改连接态（不退回草稿）。
-    navigateRef.current(`/chat/${sessionId}/${agentId}`, { replace: true });
-    const snap = await snapshotApply(sessionId, epoch);
-    if (!isCurrent(sessionId, epoch)) return;
-    let result: AttachResult;
-    if (snap === null) {
-      // 新会话首次发送：历史为空；快照不可达时仍以 after=null 挂流，避免发送链悬挂。
-      result = await attachRelay(sessionId, agentId, null, epoch);
-    } else if (snap.editing) {
-      setEditRecovery({ active: true, status: null });
-      scheduleEditPoll(sessionId, epoch);
-      return;
-    } else {
-      result = await attachRelay(sessionId, agentId, snap.resumeCursor, epoch);
-    }
-    if (!isCurrent(sessionId, epoch)) return;
-    if (result === "attached") {
-      autoReconnectAttemptsRef.current = 0;
-      commitState({ ...stateRef.current, transport: "connected" });
-    } else if (result === "failed") {
-      commitState({ ...stateRef.current, transport: "offline" });
-      scheduleReconnect(sessionId, epoch);
+    try {
+      await teardownSubscription(); // 迁移走统一 teardown（取消旧订阅＋清定时器/退避）
+      if (focusEpochRef.current !== epoch) return;
+      attachingSessionRef.current = { sessionId, epoch };
+      applyOwner({ owner_type: "session", owner_id: sessionId });
+      applySession({ session_id: sessionId, agent_id: agentId });
+      // 受理身份转换即提交路由；快照/建流异步随后，失败只改连接态（不退回草稿）。
+      navigateRef.current(`/chat/${sessionId}/${agentId}`, { replace: true });
+      const snap = await snapshotApply(sessionId, epoch);
+      if (!isCurrent(sessionId, epoch)) return;
+      let result: AttachResult;
+      if (snap === null) {
+        // 新会话首次发送：历史为空；快照不可达时仍以 after=null 挂流，避免发送链悬挂。
+        result = await attachRelay(sessionId, agentId, null, epoch);
+      } else if (snap.editing) {
+        setEditRecovery({ active: true, status: null });
+        scheduleEditPoll(sessionId, epoch);
+        return;
+      } else {
+        result = await attachRelay(sessionId, agentId, snap.resumeCursor, epoch);
+      }
+      if (!isCurrent(sessionId, epoch)) return;
+      if (result === "attached") {
+        autoReconnectAttemptsRef.current = 0;
+        commitState({ ...stateRef.current, transport: "connected" });
+      } else if (result === "failed") {
+        commitState({ ...stateRef.current, transport: "offline" });
+        scheduleReconnect(sessionId, epoch);
+      }
+    } finally {
+      if (attachingSessionRef.current?.epoch === epoch) attachingSessionRef.current = null;
     }
   }, [applyOwner, applySession, attachRelay, commitState, isCurrent, scheduleEditPoll, scheduleReconnect, setEditRecovery, snapshotApply, teardownSubscription]);
   attachSessionRef.current = (sessionId, agentId) => attachSessionImpl(sessionId, agentId);
@@ -1121,6 +1144,7 @@ export function useActiveChat(): UseActiveChatApi {
           generationRef.current = null;
           generationLiveRef.current = false;
           pendingAttachRef.current = null;
+          attachingSessionRef.current = null;
           clearReconnectTimer();
           cancelEditPoll();
           autoReconnectAttemptsRef.current = 0;
@@ -1238,6 +1262,11 @@ export function useActiveChat(): UseActiveChatApi {
     // 同会话已有「活跃」订阅：幂等分支，不重建、不清空视图（§11.17.2）；
     // offline/reconnecting 时 generationRef 可能仍指向已死代际，不得据此早退。
     if (sameSession && generationRef.current !== null && generationLiveRef.current) return;
+    // 草稿迁移正在挂接同一目标会话：属内部迁移而非外部切换，不得 abort 在途发送；
+    // 仅当挂接仍属当前焦点纪元时早退（已推进纪元的过期记录不得吞掉显式切换）。
+    const attaching = attachingSessionRef.current;
+    if (sameSession && attaching !== null && attaching.sessionId === sessionId
+        && attaching.epoch === focusEpochRef.current) return;
     const epoch = focusEpochRef.current + 1;
     focusEpochRef.current = epoch;
     abortIfRequesting();
@@ -1458,6 +1487,7 @@ export function useActiveChat(): UseActiveChatApi {
   // —— 卸载清场：epoch 递增使在途回调作废；关 relay、清重连/编辑重读定时器 ——
   useEffect(() => () => {
     focusEpochRef.current += 1;
+    attachingSessionRef.current = null;
     clearReconnectTimer();
     cancelEditPoll();
     abortIfRequesting();

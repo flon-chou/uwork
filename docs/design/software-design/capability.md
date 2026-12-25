@@ -219,7 +219,7 @@
 
 **能力启停真源＝客户端本地（2026-12-08 用户裁定；目标登记，待独立 architecture_review 后实施）**：能力启停不再使用云端账号偏好。
 
-- **云端退役范围**：云端 `GET/PUT /api/v1/me/capability-preferences`、`CapabilityPreferenceController`、`business_capability_preference` 表与 `PreferenceIT` 一并退役（消费方穷举见 [唯一计划](../../plans/chat-walkthrough-remediation-2026-12.md) §6：仅本客户端内核、其测试与冒烟桩消费；uwork-console 与云端内部无其他消费方）。云端表删除走**新增前向迁移**（已应用迁移不修改）；开发库重建沿用既有受权流程。组织策略仍读云端 `/api/v1/me/organization`，策略外启用拒绝不变。
+- **云端退役范围**：云端 `GET/PUT /api/v1/me/capability-preferences`、`CapabilityPreferenceController`、`business_capability_preference` 表与 `PreferenceIT` 一并退役（消费方穷举见 2026-12 会话真机走查整改轮 §6：仅本客户端内核、其测试与冒烟桩消费；uwork-console 与云端内部无其他消费方）。云端表删除走**新增前向迁移**（已应用迁移不修改）；开发库重建沿用既有受权流程。组织策略仍读云端 `/api/v1/me/organization`，策略外启用拒绝不变。
 - **本地持久化**：账号库 `business_capability_state(capability_id PK, enabled, source, updated_at)`（§2.7.2）；每账号一库、每设备独立；不引入第二启停表或启用清单。
 
 | 项 | 目标契约 |
@@ -282,7 +282,7 @@
 
 ## 3.15 文档解析连接器与政务场景包（US-CLI-77/78，2026-11-13 第四轮同步）
 
-> 上游：design README §2.13/§5.5（R-J~R-N）、client/ §3.11｜裁定与技术依据：[research-ocr-tech-2026-11.md](../../reports/research-ocr-tech-2026-11.md) §5.2/§5.3（MinerU 选型与许可核实）、[research-scenario-focus-2026-11.md](../../reports/research-scenario-focus-2026-11.md) §6.3。
+> 上游：design README §2.13/§5.5（R-J~R-N）、client/ §3.11｜裁定与技术依据：2026-11 OCR 技术调研 §5.2/§5.3（MinerU 选型与许可核实）、2026-11 场景聚焦调研 §6.3。
 > 本节只登记新增设计落点；安装/启用/授权/补装/卸载全部复用本章既有机制（§3.1~§3.12），零新机制。
 
 | 项 | 落点 |

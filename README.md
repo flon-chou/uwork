@@ -110,8 +110,6 @@ cd uwork-console && pnpm dev
 | [docs/specs/](docs/specs/README.md) | 需求正典：需求总纲、术语表、三端用户故事与裁定记录 |
 | [docs/design/](docs/design/README.md) | 设计正典：架构与 ADR、软件设计登记、客户端与控制台界面规格 |
 | [docs/conventions/](docs/conventions/) | 规约细则：编码（Python / TypeScript / Java）、测试、Git 工作流 |
-| [docs/plans/](docs/plans/) | 实施计划总纲与阶段/战役计划 |
-| [docs/reports/](docs/reports/) | 长期基线类调研报告 |
 | [uwork-architecture.html](docs/design/uwork-architecture.html) / [uwork-panorama.html](docs/design/uwork-panorama.html) | 架构与产品能力的派生 HTML 视图，不作独立边界定义 |
 
 ## 许可证

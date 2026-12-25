@@ -211,7 +211,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 ## 8.12 个人本地知识库（US-CLI-75/76，P0；2026-11-10 同步轮增补）
 
-> 口径来源：[research-self-evolution-local-kb-2026-11.md](../../reports/research-self-evolution-local-kb-2026-11.md) §3（按当时钉版 AgentScope 2.0.11 源码核证，该报告末尾有 2.0.12 复核节）+ 用户裁定 R-C/R-E/R-F（design README §5.4）；术语见 glossary.md A.2.4（本地知识库/重排）。**零自研 RAG 管线**——官方五模块库模式直用。2.0.12 复核：五模块符号面仍在，但多库检索改为逐个失败隔离、Qdrant 按集合实际度量归一分值方向，跨库合并排序的自研修正不再需要（[research-kernel-upgrade-2.0.12-2026-11.md](../../reports/research-kernel-upgrade-2.0.12-2026-11.md) §4.2/§5）。
+> 口径来源：2026-11 自进化与本地知识库调研 §3（按当时钉版 AgentScope 2.0.11 源码核证，该报告末尾有 2.0.12 复核节）+ 用户裁定 R-C/R-E/R-F（design README §5.4）；术语见 glossary.md A.2.4（本地知识库/重排）。**零自研 RAG 管线**——官方五模块库模式直用。2.0.12 复核：五模块符号面仍在，但多库检索改为逐个失败隔离、Qdrant 按集合实际度量归一分值方向，跨库合并排序的自研修正不再需要（2026-11-18 内核钉版升级调研 §4.2/§5）。
 > **2026-12 记忆与向量模型能力补齐裁定（M3/M6/M7/M8）后本节部分口径由 §8.19.2 取代**：记录/文档/索引/嵌入模型候选/维度策略改用官方管理器，会话挂库改用官方会话字段 `knowledge_config.knowledge_base_ids`，嵌入模型改为账号级向量模型（平台向量模型或本地档，本地档可用且不收费），旧自研库数据不迁移、旧实现直接删除；与 §8.19.2 冲突处以 §8.19.2 为准。
 
 | 项 | 规则 |
@@ -327,7 +327,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 - 身份解析：`OfficialRuntimeProbe` 用官方公开 `app.state.storage.get_session(user_id, "", session_id)`（生产装配实际类型 `AsyncSQLAlchemyStorage`，钉版按 `user_id` 账号限定、忽略 `agent_id`）读取 `SessionRecord.agent_id`，一处复用于恢复快照与 interrupt。`get_session` 覆盖官方隐藏的团队 worker 会话（AgentCreate 经官方 inbox 唤醒，从不写 `business_chat_dispatch`）；不查业务派发表、不枚举 `/agent/`、不导入私有模块。读取失败、会话不存在或 `agent_id` 为空时保持 unknown；账号归属不符不跨账号取证。
 - 续接所有权：`ChatHitlService.resume/answer` 在首个异步等待/云端准入前登记 `handoff` 在途所有权凭证（令牌隔离），覆盖「准入前→云端 running→官方 `/chat/` 受理→官方 `on_reply` 实际接手」含排队窗口；调用返回受理态（`dispatched`/`dispatched_pending_validation`/`reported_failed`/`delivery_unknown`）时凭证转为待接手，`BillingRoundMiddleware.on_reply` 接手时先登记自身 `run` 凭证再撤销该 reply 的全部 handoff 凭证（无空窗）。释放按令牌只撤销自身，同一 reply 的其他所有者不被覆盖清理；官方未受理、校验/准入失败、终态与异常路径立即释放，不把 `dispatched` 当成官方已执行、不用固定 sleep 拉长窗口。恢复扫描对调用进行中的 handoff 与 run 凭证整体跳过；待接手 handoff 凭证不在内存无限期阻断恢复：云端 running 且本地 RESUMED 是已获准执行的权威事实，优先于官方非停驻的判断，不得因官方探测为 idle/running 就回收；本地计费租期已过、云端已终态可回收；计费轮云端不可读时保持凭证；云端非 running 或本地记录未处于 RESUMED 时按官方事实回收并收敛；免计费轮无云端权威可核实，本地 RESUMED 的排队窗口保持凭证，超出上界（300 秒，拍定的上界，官方接手即撤销）后回收。回收后恢复按既有口径收敛（过期、云端终态、停驻保持）。恢复不得把云端 `execution_state=running` 逆向 CAS 回 `awaiting_permission`，也不在云端 running 时把本地 RESUMED 回退为 awaiting；云端停驻对齐仅在该轮云端非 running 时执行。进程崩溃丢失内存凭证后仍可恢复：按官方/云端事实收敛，不撤销已获准的云端 running。
 
-**AskUser 官方链路与界面投影**（目标登记，独立 architecture_review 后实施；[唯一计划](../../plans/chat-walkthrough-remediation-2026-12.md)）：
+**AskUser 官方链路与界面投影**（目标登记，独立 architecture_review 后实施）：
 
 - **职责**：官方公开符号 `agentscope.tool.AskUser` 经 `create_app(extra_agent_tools=...)` 全量装配（生产 `traced_tools` 在附件工具后追加，避免同名重复注册）；Leader 新轮 send、权限 resume、问答 answer 与官方 inbox 唤醒的委派 worker 共用同一工具面，请求体不再携带 `client_builtin_tools`。官方 Toolkit 负责工具发现、调用名解析、参数 schema、外部执行挂起和恢复。内核只承担账号/会话归属、真实轮次准入、边界校验、按调用 ID 构造 `ExternalExecutionResultEvent`；main 做安全白名单投影；renderer 收集答案与显示。不得别名兼容、平行问答工具、私有导入、改官方源码或隐藏首次错名失败。
 - **输入**：官方 `AskUserParams` 是唯一问题格式；`multi_select=false` 单选、true 多选，保留 question/header/context/options{label,description}，preview 仍不纳入本期。题内 option label 唯一、调用内 question 唯一；不同调用允许相同题干，因此禁止跨调用按题干建立全局映射。
@@ -423,7 +423,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 ## 8.17 会话运行时契约（2026-12 会话运行时整改前置登记）
 
-> 来源：[chat-session-runtime-remediation-2026-12.md](../../plans/chat-session-runtime-remediation-2026-12.md) §1.2/§3.1/§4/§8（2026-12-06 裁定）。本节只登记目标契约与错误码，不表示已实施；阶段 1～9 按该计划推进。术语见 glossary A.2.4。主进程订阅与渲染层焦点视图的契约登记在 §11.17。
+> 来源：2026-12 会话运行时整改轮 §1.2/§3.1/§4/§8（2026-12-06 裁定）。本节只登记目标契约与错误码，不表示已实施；阶段 1～9 按该整改轮推进。术语见 glossary A.2.4。主进程订阅与渲染层焦点视图的契约登记在 §11.17。
 
 ### 8.17.1 轮次契约与读取形状
 

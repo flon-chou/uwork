@@ -98,7 +98,7 @@
 
 ## 7. 官方能力复用地图
 
-证据基础为原 AgentScope 2.0.9 实装取证、知识库调研中的 2.0.11 局部核证，以及目标版本 2.0.12 的 sdist 符号级复核（[research-kernel-upgrade-2.0.12-2026-11.md](../reports/research-kernel-upgrade-2.0.12-2026-11.md)）；目标版本的完整装配、持久化与安全行为仍须在实现前验证。以下 API 名为既有取证记录，不代表当前工作区存在这些源码或已经通过测试。
+证据基础为原 AgentScope 2.0.9 实装取证、知识库调研中的 2.0.11 局部核证，以及目标版本 2.0.12 的 sdist 符号级复核（2026-11-18 内核钉版升级调研）；目标版本的完整装配、持久化与安全行为仍须在实现前验证。以下 API 名为既有取证记录，不代表当前工作区存在这些源码或已经通过测试。
 
 | 编号 | 能力 | 官方落点 | 平台用法 |
 |---|---|---|---|
@@ -163,7 +163,7 @@
 
 ## 8. 版本策略
 
-目标钉版 `agentscope==2.0.12`。基础 30 项=原 28 个 API 存在性断言 + skill_paths/default_mcps 两个装配检查；2.0.12 已在 sdist 符号面复核 30 项全部命中（[research-kernel-upgrade-2.0.12-2026-11.md](../reports/research-kernel-upgrade-2.0.12-2026-11.md) C-2）。本轮采纳 2.0.12 四个官方新面（OFFICIAL-29~32），哨兵随之扩到 **37 项**：新增 7 项只覆盖已采纳能力——`ChatRequest.client_external_tools` 字段与 `ExternalExecutionResultEvent`、内置 `AskUser` 名称面、`/chat/queue` 五端点、`SteeringMiddleware`/`SteeringInput`、ASR 转写与实时 token/WS 路由及 DashScope ASR 模型类、`GET/DELETE /workspace/skill` 两条替代端点、`background_task_router` 只读端点。未采纳的面（音色档案、TTS 克隆、Realtime Live）不进哨兵，不为不存在的能力做检查。
+目标钉版 `agentscope==2.0.12`。基础 30 项=原 28 个 API 存在性断言 + skill_paths/default_mcps 两个装配检查；2.0.12 已在 sdist 符号面复核 30 项全部命中（2026-11-18 内核钉版升级调研 C-2）。本轮采纳 2.0.12 四个官方新面（OFFICIAL-29~32），哨兵随之扩到 **37 项**：新增 7 项只覆盖已采纳能力——`ChatRequest.client_external_tools` 字段与 `ExternalExecutionResultEvent`、内置 `AskUser` 名称面、`/chat/queue` 五端点、`SteeringMiddleware`/`SteeringInput`、ASR 转写与实时 token/WS 路由及 DashScope ASR 模型类、`GET/DELETE /workspace/skill` 两条替代端点、`background_task_router` 只读端点。未采纳的面（音色档案、TTS 克隆、Realtime Live）不进哨兵，不为不存在的能力做检查。
 
 符号命中不等于装配可用，还必须验证重启恢复、凭证、人设、工具撤权、额度停止及内部模型调用归因；2.0.12 新采纳面另加两条行为验证——客户端 `read_only` 自报不得绕过确认（故意声明只读执行写操作的红负例）、Steering 的 `injected` 只表示进入上下文而非模型遵循。
 
@@ -332,7 +332,7 @@ AntD ConfigProvider token 是唯一主题来源，必要时桥接 CSS 变量；�
 | GUARDRAIL-18 | 官方 API 基础存在性检查与关键行为验证 |
 | GUARDRAIL-19 | 数据根与导出物无凭证明文、人设和禁止上传的正文 |
 | GUARDRAIL-20 | 主题 token 单源与实际渲染对比度验证 |
-| GUARDRAIL-21 | 文档入库边界：design/ 只留无日期正典（带日期战役文档回写后删除），reports/ 只留长期基线类 research-* 调研报告（过程报告与测试证据不入库，任务期间 tmp/、结束即清理）（`scripts/guardrails/doc-boundary.py` 机械门，2026-12-04 起） |
+| GUARDRAIL-21 | 文档入库边界：design/ 只留无日期正典（带日期战役文档回写后删除），实施计划与调研报告属本地工作资产不入库，入库文档不得引用它们（`scripts/guardrails/doc-boundary.py` 机械门，2026-12-04 起） |
 | GUARDRAIL-GW-01 | 网关访问日志与渠道故障审计零正文：集成测试用唯一标记提示词调用后扫描日志事件与审计行，命中即红 |
 | GUARDRAIL-SRV-01 | 服务端包边界（ArchUnit）：上下文切片无环；分层方向（controller 不被访问、service 只被上两层访问、dao 只被 service/manager 访问）；common/config 不依赖业务上下文；分层包内顶层类名后缀一致（`uwork-server` `ArchitectureRulesTest` 机械门，纳入 `make cloud-test`，2026-11-29 起） |
 | GUARDRAIL-LOG-01 | 运行日志体系可机械核对（软件设计 §12.11 判据 LOG-a～LOG-k）：`trace_id` 生成点唯一（三栈入口边界白名单）、业务表迁移无 `trace_id`、云端 prod 结构化字段集冻结（§12.6）、异步上下文保持、三端零正文高风险模式与安全边界（选择性 MDC、reply 头隔离、`kernel-exit` 不落原文、`formatScalar` 不 String 化 unknown）、控制台无日志上报（LOG-k）；`scripts/guardrails/log_policy.py` 机械门纳入 `make guardrails`（2026-12-22 起）；跨端唯一标记红验（LOG-a）另需授权 |

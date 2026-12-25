@@ -32,6 +32,10 @@ uwork-client/backend/logs/
 .workbuddy/
 .worktrees/
 
+# 本地过程资产：实施计划与调研报告只留本地，不入库（入库面为 specs/design/conventions/runbooks）
+docs/plans/
+docs/reports/
+
 # tmp
 tmp/
 vibe_images/

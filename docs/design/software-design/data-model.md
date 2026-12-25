@@ -177,7 +177,7 @@ business_space、business_space_folder、business_space_session、business_space
 
 ### 2.7.1 云端建库：Flyway 迁移链（MySQL 8 方言；迁移目录为唯一真源）
 
-**建库方式（2026-11-23 运营端双入口计划 T1 改判，裁定见 [ops-console-dual-entrance-2026-11.md](../../plans/ops-console-dual-entrance-2026-11.md)）**：云端库结构由 Flyway 迁移链建立，迁移目录 `uwork-server/src/main/resources/db/migration/` 为唯一结构真源（原 `cloud_schema.sql` 删除，不留平行副本）；服务启动自动迁移（`spring.flyway.locations=classpath:db/migration`），**不开 baseline-on-migrate**——未发布，全环境自净库起，存量 dev/test 库一次性重建。
+**建库方式（2026-11-23 运营端双入口计划 T1 改判）**：云端库结构由 Flyway 迁移链建立，迁移目录 `uwork-server/src/main/resources/db/migration/` 为唯一结构真源（原 `cloud_schema.sql` 删除，不留平行副本）；服务启动自动迁移（`spring.flyway.locations=classpath:db/migration`），**不开 baseline-on-migrate**——未发布，全环境自净库起，存量 dev/test 库一次性重建。
 
 | 迁移 | 内容 |
 |---|---|

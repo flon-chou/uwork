@@ -12,7 +12,7 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 | uwork-client/backend/ | Python 3.12 · uv · AgentScope 2.0.12（钉版） | 客户端后端·本地内核：会话、能力装配、记忆、计费预检；测试按域归位 `tests/<域>/` |
 | uwork-server/ | Java 25 · Spring Boot · Maven | 云端后台服务：账号、组织、制品市场、计费、模型网关（平台域与企业域） |
 | uwork-console/ | TypeScript · React · Vite · Ant Design | 企业管理与平台运营共用的前端包，业务与权限边界独立 |
-| docs/ | Markdown | specs/ 需求、design/ 设计、conventions/ 规约细则、plans/ 计划、reports/ 调研（导航见 [docs/README.md](docs/README.md)） |
+| docs/ | Markdown | 入库面只有 specs/ 需求、design/ 设计、conventions/ 规约细则、runbooks/ 运营手册（导航见 [docs/README.md](docs/README.md)）；计划与调研为本地工作资产，不入库（同 tmp/ 通道，GUARDRAIL-21 扫描） |
 | tmp/ | 任意（已 gitignore） | 任务期过程产物：过程报告、日志、截图、会话转储；任务结束即清理 |
 | scripts/ | Python · Bash | 护栏脚本与 git 钩子 |
 | tools/ | Python | 运行时路径生成器（GUARDRAIL-05；生成物见红线） |
@@ -54,14 +54,14 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 
 ## 文档治理规约
 
-体裁五分（需求/设计/计划/调研/过程报告），位置与导航见 [docs/README.md](docs/README.md)；**禁止跨体裁混写**——调研报告不承载当前设计、设计文档不承载需求裁定过程、过程报告不充当当前口径、设计与计划不混置。
+体裁五分（需求/设计/规约细则与运营手册／计划／调研与过程报告），入库面只有前三类，位置与导航见 [docs/README.md](docs/README.md)；**禁止跨体裁混写**——调研报告不承载当前设计、设计文档不承载需求裁定过程、过程报告不充当当前口径、设计与计划不混置。
 
 真源与回写纪律：
 
 - **判据与登记真源**：REQ 判据＝三端故事 Given/When/Then（改需求只改故事正文，测试回指 REQ/US 编号）；表、字段、状态机、接口、错误码唯一登记＝software-design/，ADR 在 architecture.md，界面规格在两份 ui 文档，派生 html 只是视图。
 - **§号全局不变**：软件设计按 §1–§12 分域文件，§号不随拆分重编；新增或拆分域文件须同步更新 [software-design/README.md](docs/design/software-design/README.md) 登记索引。
-- **只留无日期正典**：specs/ 与 design/ 不留带日期的战役稿，裁定与登记回写正典后删除（git 历史可追），不叠加平行修订稿；reports/ 只留长期基线类 research-*，战役类调研回写后随任务清理；调研报告本身不回改。
-- **过程产物不入库**：过程报告与测试证据（日志、截图、会话转储）任务期间放 tmp/（已 gitignore），任务结束即清理；报告引用证据用文字描述，不链接仓外文件（GUARDRAIL-21 扫描）。
+- **只留无日期正典**：specs/ 与 design/ 不留带日期的战役稿，裁定与登记回写正典后删除（git 历史可追），不叠加平行修订稿；调研报告本身不回改。
+- **计划与调研不入库**：实施计划与调研报告（含过程报告与测试证据）是本地工作资产，放各自本地目录与 tmp/（均已 gitignore），不进版本库；入库文档不引用它们，裁定与结论以 specs/ 与 design/ 正文为准，来源用文字描述（日期＋轮次）而非路径链接（GUARDRAIL-21 扫描跟踪状态与引用）。
 - 改需求只改 specs/、改设计只改 design/，两者不互串；改当前口径直接回写正文，历史报告只是当时证据，不作为当前依据。
 - 新术语先登记 docs/specs/glossary.md 再使用；禁用词清单见其 A.5，全文零命中。
 - 文档与代码注释一律中文。

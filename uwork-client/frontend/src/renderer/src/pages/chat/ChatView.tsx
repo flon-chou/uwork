@@ -12,7 +12,7 @@ import type { UIEventHandler } from "react";
 import type { ChatMessage } from "./UWorkChatProvider";
 import type { ChatItem, UserMessageAction } from "./model";
 import type { MessageAttachmentActions } from "./AttachmentList";
-import { AssistantFooter, AssistantMessageView, isTerminalLifecycle, UserAttachmentStrip, UserMessageActions, UserMessageView, SystemBubbleView } from "./blocks/Blocks";
+import { ActivityIndicator, AssistantFooter, AssistantMessageView, isTerminalLifecycle, runningOf, UserAttachmentStrip, UserMessageActions, UserMessageView, SystemBubbleView } from "./blocks/Blocks";
 import type { AssistantExtras, TerminalActions, InlineAction } from "./blocks/Blocks";
 import { isUnstartedPlaceholder, toChatItem } from "./pendingTerminal";
 import { parseTimestamp } from "../../format/datetime";
@@ -161,7 +161,25 @@ export function ChatView({
       onScroll={onListScroll}
       items={visibleMessages.map((info) => {
         const item = toChatItem(info);
-        return { key: String(info.id), role: item.role, content: item };
+        const extras = item.role === "assistant" ? assistantExtras?.(info.message) : undefined;
+        // 首帧前无内容占位走官方 Bubble loading：loadingRender 承载唯一活动指示（点＋阶段文案）
+        const pendingLoading = item.role === "assistant" && runningOf(item, extras) && item.blocks.length === 0;
+        return {
+          key: String(info.id),
+          role: item.role,
+          content: item,
+          status: info.status,
+          ...(pendingLoading
+            ? {
+                loading: true,
+                loadingRender: () => (
+                  <div className="uw-chat-assistant-loading">
+                    <ActivityIndicator item={item} extras={extras} />
+                  </div>
+                ),
+              }
+            : {}),
+        };
       })}
       role={{
         // 操作行在气泡外壳之外（footer 槽）；显示消息时间，仅最新一条用户消息可重新编辑
@@ -208,7 +226,8 @@ export function ChatView({
               />
             );
           },
-          // 活动指示与结束时间统一在内容外下方（W7b/W9）；终态动作由提示条承接，
+          // 活动指示只在消息末尾一处：首帧前无内容走官方 Bubble loading（loadingRender），
+          // 有内容后运行态在内容外下方 footer 行内（W7b/W9）；终态动作由提示条承接，
           // 仅非最新 unknown 终态保留按消息的核对入口（2026-12-15 提示条整改）
           footer: (_content, info) => {
             const entry = messages.find((candidate) => candidate.id === info.key);

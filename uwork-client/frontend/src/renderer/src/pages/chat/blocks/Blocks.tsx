@@ -1,7 +1,7 @@
 /** 气泡块编排（聊天窗口重设计 Task 12；计划 §14 Step5；设计 §5.3/§12.4/§17）。
 
 - 执行链按段聚合（2026-12-02 七轮反馈，deriveRounds）：连续 thinking/tool 游程＝过程组
-  （组头＝状态词＋计数副串、组内「深度思考」行），叙事夹间常显，回合头状态行常显（忙态处理中/等待中、终态状态词·耗时）；
+  （组头＝状态词＋计数副串、组内「深度思考」行），叙事夹间常显，回合头仅终态在位（状态词·耗时）；
   不再使用 Think/ThoughtChain；
 - 结束说明＝气泡内弱化文字：仅在轮真实终止且没有模型最终正文时给出，并明确标注
   「系统结束说明」，不冒充模型回复、不隐藏已有输出、不追加模型调用；
@@ -27,9 +27,9 @@ import type { MessageAttachmentActions } from "../AttachmentList";
 import type { AttachmentView } from "../../../api";
 import { CapabilityChip } from "../../../components/CapabilityChip";
 import { EditGateContext, isTerminalLifecycle } from "./chatGate";
-import { AssistantFooter, modelBodyTextOf, runningOf, systemEndOf } from "./AssistantFooter";
+import { ActivityIndicator, AssistantFooter, modelBodyTextOf, runningOf, systemEndOf } from "./AssistantFooter";
 import type { AssistantExtras } from "./AssistantFooter";
-export { AssistantFooter };
+export { ActivityIndicator, AssistantFooter, runningOf };
 export type { AssistantExtras };
 
 /** 领域进行中生命周期（决定折叠组默认展开）。 */
@@ -313,11 +313,12 @@ function shallowEqual<T extends object>(a: T | undefined, b: T | undefined): boo
   return keys.every((key) => Object.is(a[key], b[key]));
 }
 
-/** 助手消息：回合头（不设头像与名称，状态行常显：忙态处理中/等待中、终态状态词·耗时）＋过程区（过程组/回执行/叙事）＋系统结束说明。
+/** 助手消息：回合头（不设头像与名称，仅终态状态行：状态词·耗时）＋过程区（过程组/回执行/叙事）＋系统结束说明。
 
 折叠态只留回合头＋链外最终回复与回执（末组之后的段）；轮真实终止且没有模型最终正文时，
 在内容末尾给出明确标注「系统结束说明」的收束（原因＋结束时间），不冒充模型回复、不隐藏已有输出。
-活动指示与操作/结束时间在内容外下方（AssistantFooter），内容内不再出固定状态行。
+活动指示仅在消息末尾一处：首帧前无内容经官方 Bubble loading 槽，有内容后在内容外下方 footer 行内；
+内容内不另出状态行（回合头忙态不渲染）。
 段级开合由显式记录承载（用户显式优先，不被后续帧/running 变化覆盖）。
 ``attachmentActions`` 供 flat 位附件块渲染（五轮反馈：附件分支不再落空 UnsupportedBlockView）。
 */

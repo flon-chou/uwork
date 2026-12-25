@@ -1,7 +1,7 @@
 /** 过程区分段组件（2026-12-02 七轮反馈：参考 WorkDeck 分段折叠；设计 §5.3）。
 
-- 回合头不设头像与名称，状态行常显：忙态＝dot＋「处理中」（等待用户＝「等待中」，无耗时）；
-  终态＝dot＋状态词·耗时＋共享细箭头（收起态箭头隐藏）；忙态链体恒展开、不出折叠箭头；
+- 回合头不设头像与名称，仅终态状态行在位（dot＋状态词·耗时＋共享细箭头，收起态箭头隐藏）；
+  忙态不渲染回合头，链体恒展开；
 - 过程组＝连续 thinking/tool 游程（组头＝状态词＋计数副串「已执行 N · 失败 M」；
   单行组无组头平铺）；组内「深度思考」行与工具行同款（无参数摘要，正文走同一代码块）；
 - 已决 HITL 回执＝链内原位一等行（不归组，可点击展开详情）；挂起卡在发送框槽（Chat.tsx 承载）；
@@ -32,18 +32,8 @@ export function durationTextOf(totalMs: number): string {
   return seconds === 0 ? `${minutes}分钟` : `${minutes}分${seconds}秒`;
 }
 
-/** 等待用户生命周期（回合头与过程组同词「等待中」，不转执行圈）。 */
-const WAITING_LIFECYCLES: ReadonlySet<string> = new Set([
-  "awaiting_permission", "awaiting_external_result", "waiting_admission",
-]);
-
-/** 链级头状态词：忙态＝处理中（等待用户＝等待中）；终态闭集：已完成/已失败/已中断/已停止/已结束。 */
-function chainStatusOf(lifecycle: string, running: boolean): { tone: string; label: string } {
-  if (running) {
-    return WAITING_LIFECYCLES.has(lifecycle)
-      ? { tone: "muted", label: "等待中" }
-      : { tone: "running", label: "处理中" };
-  }
+/** 链级头状态词（终态闭集：已完成/已失败/已中断/已停止；其余终态中性收尾）。 */
+function chainStatusOf(lifecycle: string): { tone: string; label: string } {
   switch (lifecycle) {
     case "completed": return { tone: "success", label: "已完成" };
     case "error": return { tone: "error", label: "已失败" };
@@ -84,19 +74,19 @@ export interface TurnHeaderProps {
   workedMs?: number;
 }
 
-/** 回合头：不设头像与名称，状态行常显；忙态＝处理中/等待中（无耗时、链体恒展开不出折叠）；终态＝状态·耗时＋共享细箭头。 */
+/** 回合头：不设头像与名称，仅终态状态行在位（dot＋状态词·耗时＋共享细箭头）；忙态不渲染（活动由消息末尾唯一活动指示承载）。 */
 export function TurnHeader({
   lifecycle, running, hasProcess, open, onToggle, workedMs,
 }: TurnHeaderProps) {
-  const status = chainStatusOf(lifecycle, running);
-  const foldable = !running && hasProcess;
+  if (running) return null;
+  const status = chainStatusOf(lifecycle);
   const body = (
     <>
       <span className={`uw-chat-turn-dot is-${status.tone}`} aria-hidden="true" />
       <span className="uw-chat-turn-status-text">
-        {status.label}{!running && workedMs !== undefined ? ` · 耗时 ${durationTextOf(workedMs)}` : ""}
+        {status.label}{workedMs !== undefined ? ` · 耗时 ${durationTextOf(workedMs)}` : ""}
       </span>
-      {foldable && (
+      {hasProcess && (
         <span className={`uw-chat-turn-toggle${open ? "" : " is-hidden"}`}>
           {open ? <IconChevronDown className="uw-step-chevron" /> : <IconChevronRight className="uw-step-chevron" />}
         </span>
@@ -105,7 +95,7 @@ export function TurnHeader({
   );
   return (
     <div className="uw-chat-turn-head">
-      {foldable ? (
+      {hasProcess ? (
         <button type="button" className="uw-chat-turn-status" aria-expanded={open} onClick={onToggle}>
           {body}
         </button>

@@ -521,7 +521,7 @@ describe("Chat 会话工作台（新桥）", () => {
     expect(screen.getByRole("textbox").textContent).toBe("");
   });
 
-  it("发送即显生成反馈：draft 占位期顶栏状态图标与内容外活动指示（四轮反馈：状态提示不在发送框）", async () => {
+  it("发送即显生成反馈：draft 占位期顶栏状态图标与官方 Bubble loading 活动指示（四轮反馈：状态提示不在发送框）", async () => {
     const stub = stubChat({
       snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
       send: sessionEchoSend(),
@@ -529,10 +529,14 @@ describe("Chat 会话工作台（新桥）", () => {
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     await screen.findByText("历史回答正文");
     const cmid = await sendFirst(stub, "开始生成");
-    // 官方事件到达前：草稿占位（lifecycle=draft）已驱动顶栏「运行中」图标与内容外活动指示；
+    // 官方事件到达前：草稿占位（lifecycle=draft）已驱动顶栏「运行中」图标；
+    // 首帧前无内容走官方 Bubble loading（loadingRender 承载唯一活动指示，点＋文案）；
     // 发送框不出现状态文字（uw-composer-status 已移除），内容内不再有三点脉冲
     expect(await screen.findByRole("img", { name: "运行中" })).toBeInTheDocument();
-    expect(document.querySelector(".uw-chat-assistant-footer .uw-chat-activity")).not.toBeNull();
+    expect(document.querySelector(".ant-bubble-loading")).not.toBeNull();
+    expect(document.querySelector(".uw-chat-assistant-loading .uw-chat-activity")?.textContent)
+      .toContain("处理中");
+    expect(document.querySelector(".uw-chat-assistant-footer .uw-chat-activity")).toBeNull();
     expect(document.querySelector(".uw-chat-typing")).toBeNull();
     expect(document.querySelector(".uw-composer-status")).toBeNull();
     act(() => {
@@ -546,6 +550,10 @@ describe("Chat 会话工作台（新桥）", () => {
       }));
     });
     await screen.findByText("已出字");
+    // 有内容后：loading 退出，活动指示回到消息末尾 footer 行内（按末帧事实切换文案）
+    expect(document.querySelector(".ant-bubble-loading")).toBeNull();
+    expect(document.querySelector(".uw-chat-assistant-footer .uw-chat-activity")?.textContent)
+      .toContain("正在生成回答");
     await waitFor(() => expect(document.querySelector(".uw-chat-typing")).toBeNull());
   });
 

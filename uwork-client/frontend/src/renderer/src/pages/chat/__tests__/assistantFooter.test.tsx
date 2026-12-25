@@ -214,6 +214,13 @@ describe("消息外活动指示（W9）", () => {
     expect(screen.getByRole("status").textContent).toContain("处理中");
   });
 
+  it("活动指示＝呼吸点＋阶段文案（非纯动画图标）", () => {
+    render(<AssistantFooter item={item({ lifecycle: "running", terminal: undefined, blocks: [] })} />);
+    const status = screen.getByRole("status");
+    expect(status.querySelector(".uw-chat-turn-dot.is-running")).not.toBeNull();
+    expect(status.querySelector(".uw-chat-activity-text")?.textContent).toBe("处理中");
+  });
+
   it("等待为静态圆点；断线如实显示；终态移除指示", () => {
     const { rerender } = render(<AssistantFooter
       item={item({ lifecycle: "awaiting_permission", terminal: undefined })}

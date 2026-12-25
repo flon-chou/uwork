@@ -58,18 +58,24 @@ describe("ChatView", () => {
     expect(screen.getByText("正文")).toBeInTheDocument();
   });
 
-  it("活跃且无可见块时在内容外出中性「处理中」指示；出现内容块后按真实事实切换", () => {
+  it("活跃且无可见块时走官方 Bubble loading（loadingRender 出点＋阶段文案）；有内容后切到消息末尾 footer 活动指示", () => {
     const { rerender } = render(<MemoryRouter><ChatView messages={[{
       id: "a-1", status: "loading", message: assistant([], "draft"),
     }]} /></MemoryRouter>);
-    expect(document.querySelector(".uw-chat-activity")?.textContent).toContain("处理中");
-    expect(document.querySelector(".uw-chat-assistant-blocks .uw-chat-activity")).toBeNull();
+    // 首帧前无内容：官方 loading 态替换内容并抑制 footer；loadingRender 承载唯一活动指示（点＋文案，非纯图标）
+    expect(document.querySelector(".ant-bubble-loading")).not.toBeNull();
+    expect(document.querySelector(".uw-chat-assistant-footer")).toBeNull();
+    const loadingActivity = document.querySelector(".uw-chat-assistant-loading .uw-chat-activity");
+    expect(loadingActivity?.textContent).toContain("处理中");
+    expect(loadingActivity?.querySelector(".uw-chat-turn-dot")).not.toBeNull();
     rerender(<MemoryRouter><ChatView messages={[{
       id: "a-1", status: "updating", message: assistant([
         { type: "text", id: "b1", markdown: "正文", stream_state: "streaming" },
       ], "running"),
     }]} /></MemoryRouter>);
-    expect(document.querySelector(".uw-chat-activity")?.textContent).toContain("正在生成回答");
+    expect(document.querySelector(".ant-bubble-loading")).toBeNull();
+    expect(document.querySelector(".uw-chat-assistant-footer .uw-chat-activity")?.textContent)
+      .toContain("正在生成回答");
   });
 
   it("用户消息操作行显示时间戳，且仅最新一条可重新编辑", () => {
@@ -430,7 +436,7 @@ describe("执行链分段与折叠（七轮反馈）", () => {
     expect(screen.getByText(/已执行 1 · 失败 1/)).toBeInTheDocument();
   });
 
-  it("忙态回合头显示处理中（无耗时无折叠）、链体恒展开；活动指示在内容外下方", () => {
+  it("忙态不渲染回合头、链体恒展开；唯一活动指示在消息末尾 footer 行内", () => {
     const { container } = render(<MemoryRouter><ChatView messages={[{
       id: "a-1", status: "updating", message: assistant([
         { type: "thinking", id: "b2", text: "想一想", stream_state: "streaming" },
@@ -438,11 +444,8 @@ describe("执行链分段与折叠（七轮反馈）", () => {
       ], "running"),
     }]} /></MemoryRouter>);
     expect(screen.queryByRole("button", { name: /已完成|已失败|已中断|已停止/ })).toBeNull();
-    // 回合头忙态在位：处理中、无耗时、链体恒展开（静态行不出折叠按钮）
-    const turnHead = container.querySelector(".uw-chat-turn-head");
-    expect(turnHead?.textContent).toContain("处理中");
-    expect(turnHead?.textContent).not.toContain("耗时");
-    expect(turnHead?.querySelector("button")).toBeNull();
+    // 忙态不渲染回合头（链级头仅终态在位）；活动由消息末尾唯一活动指示承载
+    expect(container.querySelector(".uw-chat-turn-head")).toBeNull();
     // 指示在 Bubble 内容之外（footer 槽），内容内不再出固定状态行
     expect(document.querySelector(".uw-chat-assistant-blocks .uw-chat-activity")).toBeNull();
     expect(document.querySelector(".uw-chat-assistant-footer .uw-chat-activity")?.textContent)

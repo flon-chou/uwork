@@ -64,6 +64,7 @@ describe("ChatView", () => {
     }]} /></MemoryRouter>);
     // 首帧前无内容：官方 loading 态替换内容并抑制 footer；loadingRender 承载唯一活动指示（点＋文案，非纯图标）
     expect(document.querySelector(".ant-bubble-loading")).not.toBeNull();
+    expect(document.querySelector(".ant-bubble-loading .ant-bubble-body")).toBeNull();
     expect(document.querySelector(".uw-chat-assistant-footer")).toBeNull();
     const loadingActivity = document.querySelector(".uw-chat-assistant-loading .uw-chat-activity");
     expect(loadingActivity?.textContent).toContain("处理中");
@@ -74,8 +75,33 @@ describe("ChatView", () => {
       ], "running"),
     }]} /></MemoryRouter>);
     expect(document.querySelector(".ant-bubble-loading")).toBeNull();
+    expect(document.querySelector(".uw-chat-assistant-loading")).toBeNull();
     expect(document.querySelector(".uw-chat-assistant-footer .uw-chat-activity")?.textContent)
       .toContain("正在生成回答");
+  });
+
+  it("无可见内容（隐藏清单工具/挂起 HITL 块）同样走官方 loading；等待态静态圆点＋等待文案", () => {
+    const { rerender } = render(<MemoryRouter><ChatView messages={[{
+      id: "a-1", status: "updating", message: assistant([
+        { type: "tool", id: "t1", tool_call_id: "t1", title: "TaskCreate", summary: "", state: "running" },
+      ], "running"),
+    }]} /></MemoryRouter>);
+    expect(document.querySelector(".ant-bubble-loading")).not.toBeNull();
+    expect(document.querySelector(".uw-chat-assistant-loading .uw-chat-activity")?.textContent)
+      .toContain("正在执行工具");
+    expect(document.querySelector(".uw-chat-assistant-footer")).toBeNull();
+
+    rerender(<MemoryRouter><ChatView messages={[{
+      id: "a-1", status: "updating", message: assistant([
+        { type: "permission", id: "p1", tool_call_id: "t2", permission_request_id: "pr1",
+          title: "执行命令", summary: "执行命令（已脱敏）", risk: "低", scope: "本次",
+          request_digest: "d", state: "pending" },
+      ], "awaiting_permission"),
+    }]} /></MemoryRouter>);
+    const waitingActivity = document.querySelector(".uw-chat-assistant-loading .uw-chat-activity");
+    expect(waitingActivity?.textContent).toContain("等待工具确认");
+    expect(waitingActivity?.querySelector(".uw-chat-turn-dot.is-muted")).not.toBeNull();
+    expect(document.querySelector(".uw-chat-assistant-footer")).toBeNull();
   });
 
   it("用户消息操作行显示时间戳，且仅最新一条可重新编辑", () => {

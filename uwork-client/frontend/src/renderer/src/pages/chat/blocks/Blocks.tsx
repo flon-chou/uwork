@@ -5,7 +5,7 @@
   不再使用 Think/ThoughtChain；
 - 结束说明＝气泡内弱化文字：仅在轮真实终止且没有模型最终正文时给出，并明确标注
   「系统结束说明」，不冒充模型回复、不隐藏已有输出、不追加模型调用；
-- 活动指示与操作/结束时间统一置内容外下方（AssistantFooter，W7b/W9）；
+- 活动指示只在消息末尾一处：首帧前无可见内容经官方 Bubble loading＋loadingRender，有内容后在内容外下方（AssistantFooter，W7b/W9）；
 - 用户消息操作仅复制/重新编辑（icon 按钮，hover/焦点显现）；
 - 助手 text 块经 XMarkdown 渲染，安全配置（escapeRawHtml/链接门/图片屏蔽）统一来自 markdownConfig（Task 13）；
   用户正文例外＝纯文本（七轮反馈 R5），不走 markdown。

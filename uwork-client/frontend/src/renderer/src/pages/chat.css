@@ -1300,7 +1300,7 @@ html[data-uw-font-size="large"] .uw-app-dock {
   margin: var(--uw-space-1) 0;
   background: var(--uw-border-divider);
 }
-/* 消息外下方 footer（W7b/W9）：活动指示与操作/结束时间统一在内容外，与正文间距 8px */
+/* 消息外下方 footer（W7b/W9）：有内容后运行态活动指示与终态操作/结束时间在此，与正文间距 8px；首帧前占位由官方 Bubble loadingRender 承载 */
 .uw-chat-assistant-footer {
   display: flex;
   flex-direction: column;

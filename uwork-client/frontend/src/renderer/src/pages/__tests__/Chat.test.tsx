@@ -534,6 +534,7 @@ describe("Chat 会话工作台（新桥）", () => {
     // 发送框不出现状态文字（uw-composer-status 已移除），内容内不再有三点脉冲
     expect(await screen.findByRole("img", { name: "运行中" })).toBeInTheDocument();
     expect(document.querySelector(".ant-bubble-loading")).not.toBeNull();
+    expect(document.querySelector(".ant-bubble-loading .ant-bubble-body")).toBeNull();
     expect(document.querySelector(".uw-chat-assistant-loading .uw-chat-activity")?.textContent)
       .toContain("处理中");
     expect(document.querySelector(".uw-chat-assistant-footer .uw-chat-activity")).toBeNull();
@@ -552,6 +553,7 @@ describe("Chat 会话工作台（新桥）", () => {
     await screen.findByText("已出字");
     // 有内容后：loading 退出，活动指示回到消息末尾 footer 行内（按末帧事实切换文案）
     expect(document.querySelector(".ant-bubble-loading")).toBeNull();
+    expect(document.querySelector(".uw-chat-assistant-loading")).toBeNull();
     expect(document.querySelector(".uw-chat-assistant-footer .uw-chat-activity")?.textContent)
       .toContain("正在生成回答");
     await waitFor(() => expect(document.querySelector(".uw-chat-typing")).toBeNull());

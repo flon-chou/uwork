@@ -9,6 +9,7 @@ import { Bubble } from "@ant-design/x";
 import type { MessageInfo } from "@ant-design/x-sdk";
 import type { BubbleListRef } from "@ant-design/x/es/bubble/interface";
 import type { UIEventHandler } from "react";
+import { deriveRounds } from "./UWorkChatProvider";
 import type { ChatMessage } from "./UWorkChatProvider";
 import type { ChatItem, UserMessageAction } from "./model";
 import type { MessageAttachmentActions } from "./AttachmentList";
@@ -162,18 +163,20 @@ export function ChatView({
       items={visibleMessages.map((info) => {
         const item = toChatItem(info);
         const extras = item.role === "assistant" ? assistantExtras?.(info.message) : undefined;
-        // 首帧前无内容占位走官方 Bubble loading：loadingRender 承载唯一活动指示（点＋阶段文案）
-        const pendingLoading = item.role === "assistant" && runningOf(item, extras) && item.blocks.length === 0;
+        // 首帧前无可见内容占位走官方 Bubble loading：loadingRender 承载唯一活动指示（点＋阶段文案）。
+        // 可见性按 deriveRounds 判（隐藏清单工具与挂起 HITL 块不渲染为内容）。
+        const pendingLoading = item.role === "assistant"
+          && runningOf(item, extras)
+          && deriveRounds(item.blocks).length === 0;
         return {
           key: String(info.id),
           role: item.role,
           content: item,
-          status: info.status,
           ...(pendingLoading
             ? {
                 loading: true,
                 loadingRender: () => (
-                  <div className="uw-chat-assistant-loading">
+                  <div className="uw-chat-assistant-loading" aria-busy="true">
                     <ActivityIndicator item={item} extras={extras} />
                   </div>
                 ),

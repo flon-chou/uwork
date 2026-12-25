@@ -90,6 +90,7 @@ export function ArchivePage() {
   return (
     <SettingsSections className="uw-archive">
       <Section title="已归档的工作空间" empty="暂无已归档的工作空间" query={archivedSpaces}>
+        <div role="list">
         {(archivedSpaces.data ?? []).map((space) => (
           <div key={space.id} role="listitem" className="uw-model-row">
             <WorkspaceIcon icon={space.icon} color={space.color} />
@@ -127,8 +128,10 @@ export function ArchivePage() {
             )}
           </div>
         ))}
+        </div>
       </Section>
       <Section title="已归档的任务" empty="暂无已归档的任务" query={archivedSessions}>
+        <div role="list">
         {(archivedSessions.data ?? []).map((row) => (
           <div key={row.session_id} role="listitem" className="uw-model-row">
             <div className="uw-model-row-main">
@@ -153,6 +156,7 @@ export function ArchivePage() {
             </DangerButton>
           </div>
         ))}
+        </div>
       </Section>
     </SettingsSections>
   );

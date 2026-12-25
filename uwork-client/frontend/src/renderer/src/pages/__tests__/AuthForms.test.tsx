@@ -75,6 +75,21 @@ describe("认证表单", () => {
     wrap(<InvitedRegister token="invite-a" />);
     expect(await screen.findByText(/组织席位已满/)).toBeInTheDocument();
   });
+
+  it("邀请邮箱不一致给业务说明与换号引导，主文案不回显错误码", async () => {
+    authStore.set({ accountId: "account-a", email: "a@example.com" });
+    authStore.setRestoreStatus("restored");
+    vi.stubGlobal("uwork", {
+      invite: {
+        accept: vi.fn().mockResolvedValue({ status: 409, body: { code: "INVITATION_EMAIL_MISMATCH" } }),
+        registerInvited: vi.fn(),
+      },
+    });
+    wrap(<InvitedRegister token="invite-a" />);
+    expect(await screen.findByText("邀请邮箱与当前登录账号不一致。")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /切换账号/ })).toBeInTheDocument();
+    expect(screen.queryByText(/INVITATION_EMAIL_MISMATCH/)).toBeNull();
+  });
 });
 
 describe("注册提交失败恢复（T14/C9）", () => {

@@ -321,6 +321,8 @@ describe("设置中心页面", () => {
     await userEvent.click(screen.getByRole("menuitem", { name: "删除" }));
     expect(remove).not.toHaveBeenCalled();
     const dialog = await screen.findByRole("dialog", { name: "删除自定义模型？" });
+    expect(within(dialog).getByRole("button", { name: /删\s*除/ })).toHaveClass("ant-btn-dangerous");
+    expect(within(dialog).getByRole("button", { name: /取\s*消/ })).toHaveFocus();
     await userEvent.click(within(dialog).getByRole("button", { name: /删\s*除/ }));
     await waitFor(() => expect(remove).toHaveBeenCalledWith("m1"));
   });
@@ -333,6 +335,93 @@ describe("设置中心页面", () => {
     vi.stubGlobal("uwork", windowUwork());
     renderSettings(section);
     expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
+  });
+
+  it("我的能力页头右侧单入口：能力市场＋导入，工具条与空态不再重复导入", async () => {
+    vi.stubGlobal("uwork", windowUwork());
+    renderSettings("capabilities");
+    expect(await screen.findByText("暂无内容")).toBeInTheDocument();
+    const head = document.querySelector(".uw-settings-head") as HTMLElement;
+    expect(within(head).getByRole("button", { name: /能力市场/ })).toBeInTheDocument();
+    expect(within(head).getByRole("button", { name: /导\s*入/ })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /导\s*入/ })).toHaveLength(1);
+    await userEvent.click(within(head).getByRole("button", { name: /导\s*入/ }));
+    expect(await screen.findByRole("dialog", { name: "导入能力" })).toBeInTheDocument();
+  });
+
+  it("页头导入成功后失效已安装能力查询", async () => {
+    const installed = vi.fn(async () => ({ status: 200, body: { capabilities: [] } }));
+    vi.stubGlobal("uwork", windowUwork({
+      capabilities: {
+        installed,
+        importPreview: vi.fn(async () => ({
+          status: 200,
+          body: {
+            kind: "skill",
+            display_name: "新技能",
+            entries: ["SKILL.md"],
+            authorization: [],
+            archive_path: "/tmp/staged.zip",
+          },
+        })),
+        import: vi.fn(async () => ({ status: 200, body: {} })),
+      },
+    }));
+    renderSettings("capabilities");
+    await screen.findByText("暂无内容");
+    expect(installed).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole("button", { name: /导\s*入/ }));
+    const dialog = await screen.findByRole("dialog", { name: "导入能力" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "选择 zip 文件" }));
+    expect(await screen.findByText("新技能")).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "确认导入" }));
+    await waitFor(() => expect(installed.mock.calls.length).toBeGreaterThanOrEqual(2));
+  });
+
+  it("我的能力搜索无结果区分筛选空态并可清除搜索", async () => {
+    vi.stubGlobal("uwork", windowUwork({
+      capabilities: {
+        installed: vi.fn(async () => ({
+          status: 200,
+          body: {
+            capabilities: [{
+              capability_id: "c1", kind: "skill", display_name: "技能一",
+              version: "1.0.0", enabled: true, origin: "marketplace",
+            }],
+          },
+        })),
+      },
+    }));
+    renderSettings("capabilities");
+    expect(await screen.findByText("技能一")).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("搜索已安装能力"), "不存在");
+    expect(await screen.findByText("没有匹配的能力")).toBeInTheDocument();
+    expect(screen.queryByText("暂无内容")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: /清除搜索/ }));
+    expect(await screen.findByText("技能一")).toBeInTheDocument();
+  });
+
+  it("专家页搜索无结果区分筛选空态并可清除搜索", async () => {
+    vi.stubGlobal("uwork", windowUwork({
+      experts: {
+        installed: vi.fn(async () => ({
+          status: 200,
+          body: {
+            experts: [{
+              expert_id: "e1", name: "专家一", summary: "", definition_version: 1,
+              status: "enabled", bindings: [], authorization_statuses: [],
+            }],
+          },
+        })),
+      },
+    }));
+    renderSettings("experts");
+    expect(await screen.findByText("专家一")).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("搜索已安装专家"), "不存在");
+    expect(await screen.findByText("没有匹配的专家")).toBeInTheDocument();
+    expect(screen.queryByText("暂无内容")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: /清除搜索/ }));
+    expect(await screen.findByText("专家一")).toBeInTheDocument();
   });
 
   it("我的能力页按类型分段，行尾开关调用启停", async () => {
@@ -404,6 +493,8 @@ describe("设置中心页面", () => {
     expect(screen.getByText("已归档的任务")).toBeInTheDocument();
     expect(await screen.findByText("旧空间")).toBeInTheDocument();
     expect(screen.getByText("旧任务")).toBeInTheDocument();
+    expect(screen.getAllByRole("list")).toHaveLength(2);
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
     const buttons = screen.getAllByRole("button", { name: /恢\s*复/ });
     await userEvent.click(buttons[0] as HTMLElement);
     await userEvent.click(buttons[1] as HTMLElement);

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { App, Form, Input, InputNumber, Modal, Switch } from "antd";
+import { Alert, App, Collapse, Form, Input, InputNumber, Modal, Switch, Typography } from "antd";
 import type { CustomModelRow } from "../../api";
-import { describeError } from "../../copy/errors";
+import { describeError, type DescribedError } from "../../copy/errors";
 
 interface CustomModelForm {
   label: string;
@@ -19,10 +19,12 @@ export function CustomModelDialog({ open, row, onClose, onSaved }: {
   const { message } = App.useApp();
   const [form] = Form.useForm<CustomModelForm>();
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<DescribedError | null>(null);
   const embedding = row?.purpose === "embedding";
 
   useEffect(() => {
     if (open && row !== null) {
+      setError(null);
       form.setFieldsValue({
         label: row.label,
         context_size: row.context_size,
@@ -35,6 +37,7 @@ export function CustomModelDialog({ open, row, onClose, onSaved }: {
   const save = async (values: CustomModelForm) => {
     if (row === null) return;
     setSaving(true);
+    setError(null);
     try {
       const base = { label: values.label.trim() };
       const patch = embedding
@@ -46,10 +49,12 @@ export function CustomModelDialog({ open, row, onClose, onSaved }: {
         onSaved();
         onClose();
       } else {
-        const error = describeError(result);
-        message.error(error.technicalDetail ?? error.message);
+        const failure = describeError(result);
+        setError(failure);
+        message.error(failure.message);
       }
     } catch {
+      setError({ message: "保存失败，请重试" });
       message.error("保存失败，请重试");
     } finally {
       setSaving(false);
@@ -68,6 +73,23 @@ export function CustomModelDialog({ open, row, onClose, onSaved }: {
       onCancel={onClose}
       destroyOnHidden
     >
+      {error !== null && (
+        <Alert
+          type="error"
+          showIcon
+          title={error.message}
+          description={error.technicalDetail !== undefined ? (
+            <Collapse
+              size="small"
+              items={[{
+                key: "detail",
+                label: "技术详情",
+                children: <Typography.Text type="secondary" code>{error.technicalDetail}</Typography.Text>,
+              }]}
+            />
+          ) : undefined}
+        />
+      )}
       <Form form={form} layout="vertical" onFinish={save} preserve={false}>
         <Form.Item label="显示名称" name="label" htmlFor="custom-model-label">
           <Input id="custom-model-label" maxLength={60} />

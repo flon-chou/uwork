@@ -196,6 +196,15 @@ export function shortcutDisplayText(keys: string | null): string {
   return displayKeyParts(keys).join("+");
 }
 
+/** 单行快捷键提示（外壳导航等紧凑场景）：平台化 Mod 并空格分隔；null 表示不展示。 */
+export function shortcutHintText(keys: string | null): string | null {
+  if (keys === null) return null;
+  const isMac = isMacPlatform();
+  return displayKeyParts(keys)
+    .map((part) => (part === "Mod" ? (isMac ? "⌘" : "Ctrl") : part))
+    .join(" ");
+}
+
 export function SettingsIconButton({ label, icon, disabled = false, onClick }: {
   label: string;
   icon: ReactNode;

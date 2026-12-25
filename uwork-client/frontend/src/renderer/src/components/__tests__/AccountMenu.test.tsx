@@ -267,9 +267,11 @@ describe("AccountMenu", () => {
     const { logout } = renderMenu();
     await openMenu();
     await userEvent.click(screen.getByRole("menuitem", { name: "退出登录" }));
-    expect(await screen.findByText("确认退出登录")).toBeInTheDocument();
+    const dialog = await screen.findByRole("dialog", { name: "确认退出登录" });
+    expect(within(dialog).getByRole("button", { name: /退\s*出/ })).toHaveClass("ant-btn-dangerous");
+    expect(within(dialog).getByRole("button", { name: /取\s*消/ })).toHaveFocus();
     expect(logout).not.toHaveBeenCalled();
-    await userEvent.click(await screen.findByRole("button", { name: /退\s*出/ }));
+    await userEvent.click(within(dialog).getByRole("button", { name: /退\s*出/ }));
     await waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
     expect(authStore.get()).toBeNull();
     expect(screen.getByTestId("loc")).toHaveTextContent("/login");

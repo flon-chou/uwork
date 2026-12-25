@@ -10,7 +10,7 @@
 */
 
 import { useEffect, useRef, useState } from "react";
-import { Button, Input, Tooltip } from "antd";
+import { Button, Collapse, Input, Tooltip } from "antd";
 import {
   CloseOutlined, LeftOutlined, PlusOutlined, ReloadOutlined, RightOutlined,
 } from "@ant-design/icons";
@@ -173,7 +173,19 @@ export function BrowserPanel() {
       )}
       {loadError === null ? null : (
         <div role="alert" className="uw-browser-alert">
-          页面加载失败：{loadError.description}（{loadError.code}） {loadError.url}
+          <span>页面加载失败，请检查网络或地址后重试</span>
+          <Collapse
+            size="small"
+            items={[{
+              key: "detail",
+              label: "技术详情",
+              children: (
+                <code>
+                  {`${loadError.description}（${loadError.code}） ${loadError.url}`}
+                </code>
+              ),
+            }]}
+          />
         </div>
       )}
       <div className="uw-doc-tabbar uw-browser-tabbar">

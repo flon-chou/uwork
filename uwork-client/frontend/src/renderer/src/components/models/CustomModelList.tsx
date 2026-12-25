@@ -127,6 +127,8 @@ export function CustomModelList({ onAdd }: { onAdd: () => void }) {
         title="删除自定义模型？"
         okText="删除"
         cancelText="取消"
+        okButtonProps={{ danger: true }}
+        cancelButtonProps={{ autoFocus: true }}
         confirmLoading={remove.isPending}
         mask={{ closable: !remove.isPending }}
         onOk={async () => {

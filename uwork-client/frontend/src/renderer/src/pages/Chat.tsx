@@ -1693,7 +1693,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
                   <p className="uw-chat-empty-hello">
                     {accountName !== "" ? `${greeting()}，${accountName}` : greeting()}
                   </p>
-                  <h1 className="uw-chat-empty-title">今天还有什么想推进的?</h1>
+                  <h1 className="uw-chat-empty-title">今天还有什么想推进的？</h1>
                 </div>
                 <div className="uw-chat-empty-composer">
                   <ChecklistCapsule items={chat.checklist} />

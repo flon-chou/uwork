@@ -16,12 +16,26 @@ const CUSTOM_OPTIONS = [
 
 type Protocol = "openai" | "anthropic";
 type Purpose = "chat" | "embedding";
-type ProbeState = { status: "idle" | "pending" | "ok" | "error"; detail?: string };
+interface FailureDetail {
+  message: string;
+  technicalDetail?: string;
+}
+type ProbeState =
+  | { status: "idle" | "pending" | "ok" }
+  | { status: "error"; failure: FailureDetail };
+interface SubmitFailure extends FailureDetail {
+  name: string;
+}
 
-function resultDetail(result: AuthCallResult): string {
-  if (result.body.secret_pushed === false) return "模型已登记，但密钥尚未推送，请重试";
+function resultFailure(result: AuthCallResult): FailureDetail {
+  if (result.body.secret_pushed === false) {
+    return { message: "模型已登记，但密钥尚未推送，请重试" };
+  }
   const error = describeError(result);
-  return error.technicalDetail ?? error.message;
+  return {
+    message: error.message,
+    ...(error.technicalDetail !== undefined ? { technicalDetail: error.technicalDetail } : {}),
+  };
 }
 
 export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -43,7 +57,7 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
   const [manual, setManual] = useState("");
   const [advanced, setAdvanced] = useState({ label: "", context_size: 128000, supports_thinking: false });
   const [submitting, setSubmitting] = useState(false);
-  const [submitErrors, setSubmitErrors] = useState<string[]>([]);
+  const [submitErrors, setSubmitErrors] = useState<SubmitFailure[]>([]);
 
   const reset = useCallback(() => {
     probeSequence.current += 1;
@@ -130,13 +144,16 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
       } else {
         setModelOptions([]);
         setSelected([]);
-        setProbeState({ status: "error", detail: resultDetail(result) });
+        setProbeState({ status: "error", failure: resultFailure(result) });
       }
     } catch {
       if (sequence !== probeSequence.current) return;
       setModelOptions([]);
       setSelected([]);
-      setProbeState({ status: "error", detail: "连接失败，请检查地址、协议与密钥后重试" });
+      setProbeState({
+        status: "error",
+        failure: { message: "连接失败，请检查地址、协议与密钥后重试" },
+      });
     }
   };
 
@@ -156,7 +173,7 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
     if (!canSubmit || submitting) return;
     setSubmitting(true);
     setSubmitErrors([]);
-    const failures: string[] = [];
+    const failures: SubmitFailure[] = [];
     const failedModels: string[] = [];
     for (const name of selected) {
       try {
@@ -174,11 +191,11 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
         });
         if (result.status !== 201) {
           failedModels.push(name);
-          failures.push(`${name}：${resultDetail(result)}`);
+          failures.push({ name, ...resultFailure(result) });
         }
       } catch {
         failedModels.push(name);
-        failures.push(`${name}:添加失败，请重试`);
+        failures.push({ name, message: "添加失败，请重试" });
       }
     }
     void queryClient.invalidateQueries({ queryKey: accountKey(accountId, "custom-models") });
@@ -380,7 +397,27 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
             }}
           />
         </Form.Item>
-        {probeState.status === "error" && <Alert type="error" showIcon title={probeState.detail} />}
+        {probeState.status === "error" && (
+          <Alert
+            type="error"
+            showIcon
+            title={probeState.failure.message}
+            description={probeState.failure.technicalDetail !== undefined ? (
+              <Collapse
+                size="small"
+                items={[{
+                  key: "detail",
+                  label: "技术详情",
+                  children: (
+                    <Typography.Text type="secondary" code>
+                      {probeState.failure.technicalDetail}
+                    </Typography.Text>
+                  ),
+                }]}
+              />
+            ) : undefined}
+          />
+        )}
         <Form.Item label="模型" htmlFor="byok-models" required>
           <Select
             id="byok-models"
@@ -476,7 +513,31 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
             ),
           }]}
         />
-        {submitErrors.length > 0 && <Alert type="error" showIcon title={submitErrors.join("；")} />}
+        {submitErrors.length > 0 && (
+          <Alert
+            type="error"
+            showIcon
+            title={submitErrors.map((failure) => `${failure.name}：${failure.message}`).join("；")}
+            description={submitErrors.some((failure) => failure.technicalDetail !== undefined) ? (
+              <Collapse
+                size="small"
+                items={[{
+                  key: "detail",
+                  label: "技术详情",
+                  children: submitErrors
+                    .filter((failure) => failure.technicalDetail !== undefined)
+                    .map((failure) => (
+                      <div key={failure.name}>
+                        <Typography.Text type="secondary" code>
+                          {`${failure.name}：${failure.technicalDetail}`}
+                        </Typography.Text>
+                      </div>
+                    )),
+                }]}
+              />
+            ) : undefined}
+          />
+        )}
       </Form>
     </Modal>
   );

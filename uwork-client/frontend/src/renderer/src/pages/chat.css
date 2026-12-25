@@ -557,7 +557,7 @@ html[data-uw-font-size="large"] .uw-app-dock {
   margin: 0 auto;
   padding: var(--uw-space-1) 0 0;
   color: var(--uw-text-secondary);
-  font-size: var(--uw-font-size-sm);
+  font-size: var(--uw-text-sm);
 }
 .uw-chat-connection.is-offline {
   color: var(--uw-status-error-text);

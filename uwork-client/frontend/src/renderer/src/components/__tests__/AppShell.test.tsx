@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { useEffect } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -22,7 +22,7 @@ function LocationProbe() {
 
 function renderShell(route = "/chat", initialEntries?: string[]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const view = render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={initialEntries ?? [route]}>
         <Routes>
@@ -32,6 +32,7 @@ function renderShell(route = "/chat", initialEntries?: string[]) {
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return { ...view, queryClient: client };
 }
 
 const listSessions = vi.fn(() =>
@@ -417,6 +418,31 @@ describe("新建任务导航行与折叠避让（client-ui §2）", () => {
     renderShell();
     const btn = screen.getByRole("button", { name: /新建任务/ });
     expect(btn.textContent).toContain("⌘ N");
+  });
+
+  it("新建任务快捷键提示跟随生效表：改键同步、清空隐藏", async () => {
+    Object.defineProperty(window.navigator, "userAgent", { value: "Mozilla/5.0 (Macintosh)", configurable: true });
+    const shortcuts = (keys: string | null) => ({
+      send_mode: "enter" as const,
+      commands: [{
+        id: "task.new", label: "新建任务", scope: "global" as const,
+        defaultKeys: "Mod+N", keys, enabled: keys !== null, customized: true,
+      }],
+      conflicts: [],
+    });
+    let keys: string | null = "Mod+Shift+K";
+    (window.uwork as unknown as Record<string, unknown>).basic = {
+      getShortcuts: vi.fn(async () => shortcuts(keys)),
+    };
+    const { queryClient } = renderShell();
+    await waitFor(() =>
+      expect(document.querySelector(".uw-newchat")?.textContent).toContain("⌘ Shift K"));
+    keys = null;
+    await act(async () => {
+      await queryClient.invalidateQueries();
+    });
+    await waitFor(() =>
+      expect(document.querySelector(".uw-newchat-key")).toBeNull());
   });
 
   it("mac 壳层携带切换钮锚点供折叠态页头避让", () => {

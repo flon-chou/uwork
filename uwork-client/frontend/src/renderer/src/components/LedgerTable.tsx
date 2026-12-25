@@ -5,12 +5,13 @@
  */
 
 import { useEffect, type HTMLAttributes } from "react";
-import { Alert, Button, Empty, Pagination, Select, Table, Tag, Typography } from "antd";
+import { Alert, Button, Pagination, Select, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useSearchParams } from "react-router";
 import { ceilCredits, type LedgerEntryView } from "../api";
 import { ledgerRefLabel, ledgerTypeLabel } from "../copy/labels";
 import { formatDateTime } from "../format/datetime";
+import { SettingsEmpty } from "./settings/SettingsLayout";
 import { useLedger } from "../queries/billing";
 import {
   BILLING_PAGE_SIZES,
@@ -154,7 +155,7 @@ export function LedgerTable() {
           }) as HTMLAttributes<HTMLElement>
         }
       />
-      {!isLoading && items.length === 0 && <Empty description="暂无流水记录" />}
+      {!isLoading && items.length === 0 && <SettingsEmpty>暂无流水记录</SettingsEmpty>}
       <Pagination
         current={data?.page !== undefined ? data.page + 1 : page}
         pageSize={data?.size ?? size}

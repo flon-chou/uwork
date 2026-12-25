@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type HTMLAttributes } from "react";
-import { Alert, App, Button, Empty, Pagination, Select, Table, Tag, Typography } from "antd";
+import { Alert, App, Button, Pagination, Select, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useQueryClient } from "@tanstack/react-query";
 import type { OrderView, PersonalOrderView } from "../api";
@@ -11,6 +11,7 @@ import { errorMessage } from "../copy/errors";
 import { formatDateTime } from "../format/datetime";
 import { BILLING_PAGE_SIZES, orderStatusLabel } from "../billingFilters";
 import { PaymentQrModal } from "./PaymentQrModal";
+import { SettingsEmpty } from "./settings/SettingsLayout";
 
 /** 本人个人购买记录（§5.14）：支持按原订单重取支付凭据继续支付（不新建订单）。 */
 export function PurchaseOrdersTable() {
@@ -148,7 +149,7 @@ export function PurchaseOrdersTable() {
         onRow={(item) => ({ "data-testid": `order-row-${item.id}` }) as HTMLAttributes<HTMLElement>}
       />
       {!orders.isLoading && !orders.isError && (orders.data?.items.length ?? 0) === 0 && (
-        <Empty description="暂无购买记录" />
+        <SettingsEmpty>暂无购买记录</SettingsEmpty>
       )}
       <Pagination
         current={orders.data?.page !== undefined ? orders.data.page + 1 : page}

@@ -26,7 +26,6 @@ import ConnectorAuthorizationModal, {
   type SecretKeyRow,
   type SecretStatus,
 } from "./ConnectorAuthorizationModal";
-import ImportCapabilityModal from "./ImportCapabilityModal";
 
 type CapabilityKind = "plugin" | "skill" | "connector";
 
@@ -328,7 +327,6 @@ export function CapabilitiesPage() {
   const [search, setSearch] = useState("");
   const [detail, setDetail] = useState<InstalledCapability | null>(null);
   const [authFor, setAuthFor] = useState<InstalledCapability | null>(null);
-  const [importOpen, setImportOpen] = useState(false);
   // 详情数据（C7）：内核读本地安装目录；内容/凭证键态/组件
   const detailQuery = useInstalledCapabilityDetail(detail?.capability_id ?? null);
   // 展示元数据来源：市场（已发布能力）列表——D11 按 capability_id 合并（图标键/名称/摘要同源）
@@ -411,45 +409,47 @@ export function CapabilitiesPage() {
     ? ""
     : (detailMerged.displayName !== "" ? detailMerged.displayName : detail?.capability_id ?? "");
 
+  const searchActive = search.trim() !== "";
   return (
-    <>
-      <SettingsSections>
-        <SettingsCard className="uw-installed-card">
-          <SettingsQueryState
-            query={installed}
-            empty={() => rows.length === 0}
-            emptyText="暂无内容"
-            emptyAction={<Button onClick={() => setImportOpen(true)}>导入</Button>}
-          >
-            {() => (
-              <>
-            <div className="uw-installed-toolbar">
-              <Segmented
-                aria-label="能力类型"
-                value={kind}
-                onChange={(next) => setKind(next as CapabilityKind)}
-                options={(["plugin", "skill", "connector"] as const).map((value) => ({
-                  value,
-                  label: `${KIND_LABEL[value]} ${counts[value]}`,
-                }))}
-              />
-              <div className="uw-page-head-actions">
-                <Input
-                  className="uw-installed-search"
-                  aria-label="搜索已安装能力"
-                  allowClear
-                  placeholder="搜索名称"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
+    <SettingsSections>
+      <SettingsCard className="uw-installed-card">
+        <SettingsQueryState
+          query={installed}
+          empty={() => rows.length === 0}
+          emptyText="暂无内容"
+        >
+          {() => (
+            <>
+              <div className="uw-installed-toolbar">
+                <Segmented
+                  aria-label="能力类型"
+                  value={kind}
+                  onChange={(next) => setKind(next as CapabilityKind)}
+                  options={(["plugin", "skill", "connector"] as const).map((value) => ({
+                    value,
+                    label: `${KIND_LABEL[value]} ${counts[value]}`,
+                  }))}
                 />
-                <Button onClick={() => setImportOpen(true)}>导入</Button>
-                <Button icon={<PlusOutlined aria-hidden />} onClick={() => navigate("/capabilities")}>添加</Button>
+                <div className="uw-page-head-actions">
+                  <Input
+                    className="uw-installed-search"
+                    aria-label="搜索已安装能力"
+                    allowClear
+                    placeholder="搜索名称"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                  />
+                  <Button icon={<PlusOutlined aria-hidden />} onClick={() => navigate("/capabilities")}>添加</Button>
+                </div>
               </div>
-            </div>
-        <InstalledList
-              items={items}
-              onToggle={setEnabled}
-              actionsFor={(item) => [
+              <InstalledList
+                items={items}
+                onToggle={setEnabled}
+                emptyText={searchActive ? "没有匹配的能力" : "暂无内容"}
+                emptyAction={searchActive
+                  ? <Button size="small" onClick={() => setSearch("")}>清除搜索</Button>
+                  : undefined}
+                actionsFor={(item) => [
                 ...(rows.find((row) => row.capability_id === item.key)?.kind === "connector"
                   && needsAuthEntry(item.key)
                   ? [{
@@ -504,11 +504,5 @@ export function CapabilitiesPage() {
           </SettingsQueryState>
         </SettingsCard>
       </SettingsSections>
-      <ImportCapabilityModal
-        open={importOpen}
-        onClose={() => setImportOpen(false)}
-        onImported={invalidate}
-      />
-    </>
   );
 }

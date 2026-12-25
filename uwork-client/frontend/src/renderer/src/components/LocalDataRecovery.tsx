@@ -47,8 +47,8 @@ export function LocalDataRecovery() {
     try {
       await bridge.continueClear(operation.operation_id);
       setOperation(await bridge.getClear());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "继续清除失败");
+    } catch {
+      setError("继续清除失败，请稍后重试");
     } finally {
       setBusy(false);
     }
@@ -61,8 +61,8 @@ export function LocalDataRecovery() {
       await bridge.stopClear(operation.operation_id);
       setOperation(await bridge.getClear());
       setStopOpen(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "停止清除失败");
+    } catch {
+      setError("停止清除失败，请稍后重试");
     } finally {
       setBusy(false);
     }
@@ -79,7 +79,7 @@ export function LocalDataRecovery() {
           该账号的本地数据清除在完成前中断。为避免恢复旧账号或重建空库，账号不会自动登录。
         </Typography.Paragraph>
         <Typography.Paragraph type="secondary">
-          剩余范围：{operation.categories.join("、")}（阶段：{operation.phase}）。
+          剩余范围：{operation.categories.join("、")}。
           任务工作文件、其他账号、共享能力与云端权益不受影响。
         </Typography.Paragraph>
         {operation.status === "stopped" && (

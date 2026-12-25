@@ -273,6 +273,52 @@ describe("ModelManagementModal", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("读取失败主文案用产品文案，原始错误只进可展开技术详情", async () => {
+    vi.stubGlobal("uwork", {
+      settings: {
+        models: vi.fn(async () => ({ overlay_available: true, models: [] })),
+        preferences: vi.fn(async () => { throw new Error("偏好服务不可达"); }),
+        savePreferences: vi.fn(async () => ({ status: 200, body: {} })),
+      },
+      customModels: {
+        list: vi.fn(async () => ({ status: 200, body: { custom_models: [] } })),
+        providers: vi.fn(async () => ({ status: 200, body: { providers: [] } })),
+        probe: vi.fn(),
+        create: vi.fn(),
+        update: vi.fn(),
+        remove: vi.fn(),
+      },
+    });
+    renderModal();
+
+    expect(await screen.findByText("读取失败，请稍后重试。")).toBeInTheDocument();
+    expect(screen.queryByText(/偏好服务不可达/)).toBeNull();
+    await userEvent.click(screen.getByText("技术详情"));
+    expect(await screen.findByText("偏好服务不可达")).toBeInTheDocument();
+  });
+
+  it("保存条显示未保存项数并随编辑与保存变化", async () => {
+    const save = stubBridge();
+    renderModal();
+    expect(await screen.findByText("未保存 0 项")).toBeInTheDocument();
+    await screen.findByRole("switch", { name: "thinking-p1" });
+    await userEvent.click(screen.getByRole("switch", { name: "thinking-p1" }));
+    expect(screen.getByText("未保存 1 项")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByText("未保存 0 项")).toBeInTheDocument());
+  });
+
+  it("搜索无结果使用安静文字空态并可清空搜索恢复列表", async () => {
+    stubBridge();
+    renderModal();
+    await screen.findByRole("switch", { name: "thinking-p1" });
+    await userEvent.type(screen.getByLabelText("搜索模型"), "不存在");
+    expect(await screen.findByText("当前搜索或筛选无结果")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "清空搜索" }));
+    expect(await screen.findByRole("switch", { name: "thinking-p1" })).toBeInTheDocument();
+  });
+
   it("自定义模型行映射上下文滑杆与来源", () => {
     expect(toModelRow(customModel("m1"))).toMatchObject({
       model_id: "byok:m1",

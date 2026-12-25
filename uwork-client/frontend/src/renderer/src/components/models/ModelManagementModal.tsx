@@ -1,13 +1,15 @@
 import { useMemo, useState } from "react";
 import { InfoCircleOutlined, PlusOutlined, QuestionCircleOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Empty, Input, Modal, Segmented, Space, Table, Tag, Tooltip, Typography } from "antd";
+import { Alert, App, Button, Collapse, Input, Modal, Segmented, Space, Table, Tag, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import type { CustomModelRow, ModelRow, OverrideEntry } from "../../api";
+import { queryErrorMessage } from "../../copy/errors";
 import { useCustomModels, useByokProviders } from "../../queries/customModels";
 import { useModelCatalog, useModelPreferences } from "../../queries/settings";
 import { isChatModel } from "../ModelPicker";
 import { DisplayCell, LevelCell, ThinkingCell, WindowCell } from "./PreferenceCells";
 import { ModelIcon } from "./ModelIcon";
+import { SettingsEmpty } from "../settings/SettingsLayout";
 
 type ModelTab = "platform" | "custom";
 
@@ -213,7 +215,8 @@ export function ModelManagementModal({ open, onClose, onAdd }: {
   ];
   const loading = catalog.isPending || preferences.isPending || (tab === "custom" && customModels.isPending);
   const queryError = tab === "custom" ? customModels.error : catalog.error ?? preferences.error;
-  const saveDisabled = Object.keys(edits).length === 0 || invalidRows.length > 0;
+  const unsavedCount = Object.keys(edits).length;
+  const saveDisabled = unsavedCount === 0 || invalidRows.length > 0;
 
   return (
     <Modal
@@ -235,7 +238,23 @@ export function ModelManagementModal({ open, onClose, onAdd }: {
         />
       )}
     >
-      {queryError !== null && <Alert type="error" showIcon title={queryError.message} />}
+      {queryError !== null && (
+        <Alert
+          type="error"
+          showIcon
+          title={queryErrorMessage(queryError)}
+          description={(
+            <Collapse
+              size="small"
+              items={[{
+                key: "raw",
+                label: "技术详情",
+                children: <Typography.Text type="secondary" code>{queryError.message}</Typography.Text>,
+              }]}
+            />
+          )}
+        />
+      )}
       <div className="uw-model-filter">
         <Input.Search
           aria-label="搜索模型"
@@ -267,14 +286,18 @@ export function ModelManagementModal({ open, onClose, onAdd }: {
           scroll={{ x: 860 }}
           locale={{
             emptyText: keyword ? (
-              <Empty description="当前搜索或筛选无结果">
-                <Button
-                  size="small"
-                  onClick={() => { setKeyword(""); }}
-                >
-                  清空搜索
-                </Button>
-              </Empty>
+              <SettingsEmpty
+                action={(
+                  <Button
+                    size="small"
+                    onClick={() => { setKeyword(""); }}
+                  >
+                    清空搜索
+                  </Button>
+                )}
+              >
+                当前搜索或筛选无结果
+              </SettingsEmpty>
             ) : undefined,
           }}
           onRow={(row) => ({ "aria-disabled": !row.is_available })}
@@ -289,6 +312,7 @@ export function ModelManagementModal({ open, onClose, onAdd }: {
           <span>这些偏好对所有任务生效。运行中的回复保持当前设置，下一轮开始使用新设置。</span>
         </Typography.Text>
         <Space>
+          <Typography.Text type="secondary">{`未保存 ${unsavedCount} 项`}</Typography.Text>
           <Button onClick={onClose}>取消</Button>
           <Button type="primary" loading={saving} disabled={saveDisabled} onClick={() => void save()}>
             保存设置

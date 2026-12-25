@@ -134,7 +134,7 @@ describe("AddCustomModelModal", () => {
     }));
   });
 
-  it("连接失败时禁止添加并显示上游原因", async () => {
+  it("连接失败时禁止添加并显示产品主文案与可展开技术详情", async () => {
     stubCustomModels({
       probe: vi.fn(async () => ({ status: 502, body: { detail: "上游模型列表返回 HTTP 401" } })),
     });
@@ -142,6 +142,9 @@ describe("AddCustomModelModal", () => {
     await userEvent.type(screen.getByLabelText("API Key"), "sk-bad");
     await userEvent.click(screen.getByRole("button", { name: /连\s*接/ }));
 
+    expect(await screen.findByText("操作未完成，请稍后重试")).toBeInTheDocument();
+    expect(screen.queryByText(/上游模型列表返回 HTTP 401/)).toBeNull();
+    await userEvent.click(screen.getByText("技术详情"));
     expect(await screen.findByText("上游模型列表返回 HTTP 401")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "校验并添加模型" })).toBeDisabled();
   });
@@ -187,7 +190,7 @@ describe("AddCustomModelModal", () => {
     })));
   });
 
-  it("部分模型创建失败时显示模型级原因且不关闭弹窗", async () => {
+  it("部分模型创建失败时显示模型级产品原因，原始详情仅进可展开技术详情且不关闭弹窗", async () => {
     const create = vi.fn(async (_input: { upstream_model: string }) => _input.upstream_model === "bad-model"
       ? { status: 409, body: { detail: "凭证实例已被占用" } }
       : { status: 201, body: {} });
@@ -213,7 +216,10 @@ describe("AddCustomModelModal", () => {
     await chooseModelOption("bad-model");
     await userEvent.click(screen.getByRole("button", { name: "校验并添加模型" }));
 
-    expect(await screen.findByText(/bad-model：凭证实例已被占用/)).toBeInTheDocument();
+    expect(await screen.findByText("bad-model：操作未完成，请稍后重试")).toBeInTheDocument();
+    expect(screen.queryByText(/凭证实例已被占用/)).toBeNull();
+    await userEvent.click(screen.getByText("技术详情"));
+    expect(await screen.findByText("bad-model：凭证实例已被占用")).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
     expect(create).toHaveBeenCalledTimes(2);
 
@@ -317,6 +323,10 @@ describe("AddCustomModelModal 用途与向量维度（US-CLI-105）", () => {
     await chooseModelOption("deepseek-chat");
     fireEvent.change(screen.getByLabelText("向量维度"), { target: { value: "768" } });
     await userEvent.click(screen.getByRole("button", { name: "校验并添加模型" }));
-    expect(await screen.findByText(/向量用途模型必须提供正整数维度/)).toBeInTheDocument();
+    expect(await screen.findByText("deepseek-chat：模型用途或向量维度不符合要求。")).toBeInTheDocument();
+    expect(screen.queryByText(/向量用途模型必须提供正整数维度/)).toBeNull();
+    await userEvent.click(screen.getByText("技术详情"));
+    expect(await screen.findByText("deepseek-chat：向量用途模型必须提供正整数维度")).toBeInTheDocument();
+    expect(create).toHaveBeenCalledTimes(1);
   });
 });

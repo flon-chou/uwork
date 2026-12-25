@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Button, Empty, Modal, Radio, Space, Tag, Typography } from "antd";
+import { Alert, Button, Modal, Radio, Space, Tag, Typography } from "antd";
 import type { PublicPlanView } from "../api";
 import { billingCycleLabel } from "../copy/labels";
 import { usePlans, useSubscription } from "../queries/billing";
+import { SettingsEmpty } from "./settings/SettingsLayout";
 
 export interface PlanSelectionModalProps {
   open: boolean;
@@ -93,7 +94,7 @@ export function PlanSelectionModal({ open, onCancel, onConfirm, conflict = false
           ) : isLoading ? (
             <Typography.Text role="status">套餐加载中…</Typography.Text>
           ) : plans.length === 0 ? (
-            <Empty description="当前周期暂无在售套餐" />
+            <SettingsEmpty>当前周期暂无在售套餐</SettingsEmpty>
           ) : (
             <Radio.Group
               aria-label="可选套餐"

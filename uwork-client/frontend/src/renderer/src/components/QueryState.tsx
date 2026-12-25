@@ -1,7 +1,8 @@
-import { Button, Collapse, Empty, Skeleton, Typography } from "antd";
+import { Button, Collapse, Skeleton, Typography } from "antd";
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { queryErrorMessage } from "../copy/errors";
+import { SettingsEmpty } from "./settings/SettingsLayout";
 
 export interface QueryStateProps<T> {
   query: UseQueryResult<T, Error>;
@@ -39,24 +40,29 @@ export function QueryState<T>({ query, empty, children, emptyTitle, emptyDescrip
       />
     </div>
   );
-  if (query.data === undefined || empty?.(query.data)) return (
-    <Empty
-      description={emptyTitle
-        ? (
-          <>
-            {emptyTitle}
-            {emptyDescription && (
-              <Typography.Paragraph type="secondary" className="uw-empty-note">
-                {emptyDescription}
-              </Typography.Paragraph>
-            )}
-          </>
-        )
-        : "暂无内容"}
-    >
-      {emptyAction}
-      {onRefresh && <Button size="small" onClick={onRefresh}>刷新</Button>}
-    </Empty>
-  );
+  if (query.data === undefined || empty?.(query.data)) {
+    const action = emptyAction === undefined && onRefresh === undefined ? undefined : (
+      <>
+        {emptyAction}
+        {onRefresh && <Button size="small" onClick={onRefresh}>刷新</Button>}
+      </>
+    );
+    return (
+      <SettingsEmpty action={action}>
+        {emptyTitle
+          ? (
+            <>
+              {emptyTitle}
+              {emptyDescription && (
+                <Typography.Paragraph type="secondary" className="uw-empty-note">
+                  {emptyDescription}
+                </Typography.Paragraph>
+              )}
+            </>
+          )
+          : "暂无内容"}
+      </SettingsEmpty>
+    );
+  }
   return <>{children(query.data)}</>;
 }

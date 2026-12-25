@@ -27,6 +27,25 @@ const TYPE_LABELS: Record<string, string> = {
 
 const TYPE_ORDER = ["task_completed", "task_failed", "capability_update", "expert_changed", "billing"];
 
+/** 主进程 DeliveryReason → 用户语言（未知兜底产品文案，不回显内部枚举）。 */
+const DELIVERY_REASON_LABELS: Record<string, string> = {
+  disabled: "通知总开关已关闭",
+  type_off: "该类通知已关闭",
+  dnd: "当前处于免打扰时段",
+  duplicate: "同一事件已提醒过",
+  unsupported: "当前系统不支持系统通知",
+  no_state: "通知去重状态暂不可用",
+  state_failed: "通知去重状态写入失败",
+  foreground: "应用在前台时不发系统通知",
+};
+
+function deliveryReasonLabel(reason: string | undefined): string {
+  if (reason !== undefined && DELIVERY_REASON_LABELS[reason] !== undefined) {
+    return DELIVERY_REASON_LABELS[reason];
+  }
+  return "暂时无法投递系统通知";
+}
+
 function validateDndWindow(start: string, end: string): string | null {
   if (!isValidDndWindow({ start, end })) return "请选择有效的免打扰起止时间（HH:mm）。";
   const startMinutes = parseClock(start);
@@ -205,7 +224,7 @@ export function NotificationsPage() {
                   <span role="status">
                     {testNotification.data.delivered
                       ? "测试通知已投递。"
-                      : `测试通知未投递（${testNotification.data.reason ?? "unknown"}）。若已关闭通知或处于免打扰时段，属正常表现。`}
+                      : `测试通知未投递：${deliveryReasonLabel(testNotification.data.reason)}。`}
                   </span>
                 )
                 : undefined}

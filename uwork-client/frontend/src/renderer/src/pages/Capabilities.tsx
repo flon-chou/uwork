@@ -185,7 +185,8 @@ function CapabilitiesView() {
         />
         <Input
           className="uw-market-search"
-          prefix={<SearchOutlined />}
+          aria-label="搜索能力"
+          prefix={<SearchOutlined aria-hidden />}
           allowClear
           placeholder="搜索名称、摘要或发布者"
           value={search}

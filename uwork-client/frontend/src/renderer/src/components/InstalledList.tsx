@@ -12,10 +12,12 @@ export interface InstalledListItem {
   icon: ReactNode;
 }
 
-export function InstalledList({ items, onToggle, actionsFor }: {
+export function InstalledList({ items, onToggle, actionsFor, emptyText = "暂无内容", emptyAction }: {
   items: InstalledListItem[];
   onToggle?: (item: InstalledListItem, enabled: boolean) => void;
   actionsFor: (item: InstalledListItem) => MenuProps["items"];
+  emptyText?: ReactNode;
+  emptyAction?: ReactNode;
 }) {
   return (
     <div className="uw-installed-list" role="list">
@@ -39,7 +41,7 @@ export function InstalledList({ items, onToggle, actionsFor }: {
           </Dropdown>
         </div>
       ))}
-      {items.length === 0 && <SettingsEmpty>暂无内容</SettingsEmpty>}
+      {items.length === 0 && <SettingsEmpty action={emptyAction}>{emptyText}</SettingsEmpty>}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import {
   CheckOutlined,
   EllipsisOutlined,
@@ -34,6 +34,8 @@ export interface WorkspacePickerProps {
   onRetry?: () => void;
 }
 
+const NONE_OPTION = "__none__";
+
 export function WorkspacePicker({
   spaces,
   value,
@@ -52,6 +54,7 @@ export function WorkspacePicker({
   const [renamingSpaceId, setRenamingSpaceId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
+  const [focusedOption, setFocusedOption] = useState<string>(value === null ? NONE_OPTION : value);
 
   const selected = spaces.find((space) => space.id === value);
   const ordered = useMemo(
@@ -65,6 +68,15 @@ export function WorkspacePicker({
       space.name.toLowerCase().includes(keyword)
       || (space.folderPath?.toLowerCase().includes(keyword) ?? false));
   }, [ordered, query]);
+  const selectedOptionKey = value === null ? NONE_OPTION : value;
+  const optionKeys = [NONE_OPTION, ...filtered.map((space) => space.id)];
+  const tabbableOption = optionKeys.includes(focusedOption)
+    ? focusedOption
+    : optionKeys.includes(selectedOptionKey) ? selectedOptionKey : NONE_OPTION;
+  useEffect(() => {
+    if (!open) return;
+    setFocusedOption(selectedOptionKey);
+  }, [open, selectedOptionKey]);
 
   const closePopover = () => {
     setOpen(false);
@@ -83,6 +95,37 @@ export function WorkspacePicker({
       event.preventDefault();
       choose(space);
     }
+  };
+
+  const onListboxKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.target instanceof HTMLInputElement) return;
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp"
+      && event.key !== "Home" && event.key !== "End") return;
+    const options = Array.from(
+      event.currentTarget.querySelectorAll<HTMLElement>('[role="option"]'),
+    );
+    if (options.length === 0) return;
+    event.preventDefault();
+    const currentIndex = options.findIndex((node) => node === document.activeElement);
+    let nextIndex = currentIndex;
+    if (currentIndex === -1) {
+      const fallback = options.findIndex((node) => node.dataset.optionKey === tabbableOption);
+      nextIndex = event.key === "ArrowUp" || event.key === "End"
+        ? options.length - 1
+        : fallback >= 0 ? fallback : 0;
+    } else if (event.key === "ArrowDown") {
+      nextIndex = (currentIndex + 1) % options.length;
+    } else if (event.key === "ArrowUp") {
+      nextIndex = (currentIndex - 1 + options.length) % options.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else {
+      nextIndex = options.length - 1;
+    }
+    const next = options[nextIndex] as HTMLElement;
+    const key = next.dataset.optionKey;
+    if (key !== undefined) setFocusedOption(key);
+    next.focus();
   };
 
   const startRename = (space: PickerSpace) => {
@@ -128,12 +171,14 @@ export function WorkspacePicker({
         </div>
       ) : (
         <>
-          <div className="uw-ws-picker-list" role="listbox">
+          <div className="uw-ws-picker-list" role="listbox" onKeyDown={onListboxKeyDown}>
             <div
               className="uw-ws-picker-option"
               role="option"
               aria-selected={value === null}
-              tabIndex={0}
+              tabIndex={tabbableOption === NONE_OPTION ? 0 : -1}
+              data-option-key={NONE_OPTION}
+              onFocus={() => setFocusedOption(NONE_OPTION)}
               onClick={() => { onChange(null); closePopover(); }}
               onKeyDown={(event) => {
                 if (event.key === "Enter" || event.key === " ") {
@@ -159,8 +204,10 @@ export function WorkspacePicker({
                   role="option"
                   aria-selected={value === space.id}
                   aria-disabled={unavailable}
-                  tabIndex={0}
+                  tabIndex={tabbableOption === space.id ? 0 : -1}
+                  data-option-key={space.id}
                   title={title}
+                  onFocus={() => setFocusedOption(space.id)}
                   onClick={() => choose(space)}
                   onKeyDown={(event) => onOptionKeyDown(event, space)}
                 >
@@ -251,7 +298,7 @@ export function WorkspacePicker({
           {selected ? (
             <><WorkspaceIcon icon={selected.icon} color={selected.color} /><span>{selected.name}</span></>
           ) : (
-            <><FolderOutlined /><span>{loading ? "工作空间加载中…" : loadError ? "工作空间加载失败" : "不指定工作空间"}</span></>
+            <><FolderOutlined /><span>{loading ? "工作空间加载中…" : loadError ? "工作空间加载失败" : "选择工作空间"}</span></>
           )}
           <IconChevronDown />
         </button>

@@ -72,7 +72,7 @@ export default function InvitedRegister({token}: {token: string}) {
       {emailMismatch ? (
         <>
           <Typography.Paragraph type="warning">
-            邀请邮箱与当前登录账号不一致（INVITATION_EMAIL_MISMATCH）。
+            邀请邮箱与当前登录账号不一致。
           </Typography.Paragraph>
           <Typography.Paragraph>请先用被邀邮箱对应的账号登录后再次点击邀请链接。</Typography.Paragraph>
           <Button onClick={() => navigate("/login")}>切换账号</Button>

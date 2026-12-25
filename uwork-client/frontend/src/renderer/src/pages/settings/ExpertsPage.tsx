@@ -97,6 +97,10 @@ export function ExpertsPage() {
               <InstalledList
                 items={items}
                 onToggle={toggle}
+                emptyText={search.trim() !== "" ? "没有匹配的专家" : "暂无内容"}
+                emptyAction={search.trim() !== ""
+                  ? <Button size="small" onClick={() => setSearch("")}>清除搜索</Button>
+                  : undefined}
                 actionsFor={(item) => [
                   { key: "detail", label: "详情", onClick: () => setDetail(experts.find((expert) => expert.expert_id === item.key) ?? null) },
                   { key: "remove", label: "移除", danger: true, onClick: () => remove(experts.find((expert) => expert.expert_id === item.key) as InstalledExpert) },

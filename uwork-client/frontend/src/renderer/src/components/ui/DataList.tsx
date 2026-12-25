@@ -1,5 +1,6 @@
-import { Empty, Listy, Skeleton } from "antd";
+import { Listy, Skeleton } from "antd";
 import type { ReactNode } from "react";
+import { SettingsEmpty } from "../settings/SettingsLayout";
 
 export interface DataListProps<T> {
   items: T[];
@@ -11,6 +12,6 @@ export interface DataListProps<T> {
 
 export function DataList<T>({ items, rowKey, render, loading = false, empty = "暂无内容" }: DataListProps<T>) {
   if (loading) return <div role="status" aria-label="加载中"><Skeleton active paragraph={{ rows: 3 }} /></div>;
-  if (items.length === 0) return <Empty description={empty} />;
+  if (items.length === 0) return <SettingsEmpty>{empty}</SettingsEmpty>;
   return <Listy items={items} rowKey={rowKey} virtual={false} itemRender={render} />;
 }

@@ -21,6 +21,7 @@ import { OfflineBanner } from "./OfflineBanner";
 import { SessionTree } from "./SessionTree";
 import { SessionStatusBridge } from "./SessionStatusBridge";
 import { SettingsNav } from "./SettingsNav";
+import { shortcutHintText } from "./settings/SettingsLayout";
 import { UsagePopover } from "./UsagePopover";
 import { IconSidebarPanelFilled, IconSidebarPanelOutline } from "./ui/SidebarPanelIcon";
 import { IconNewTask } from "./ui/NewTaskIcon";
@@ -102,6 +103,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [inSettings, location.pathname, location.search]);
   const { data: shortcutView } = useShortcuts();
   const bindings = useMemo(() => shortcutBindings(shortcutView), [shortcutView]);
+  const taskNewBinding = Object.prototype.hasOwnProperty.call(bindings, "task.new")
+    ? bindings["task.new"]
+    : undefined;
+  const taskNewKeys = taskNewBinding === undefined
+    ? SHORTCUT_COMMANDS.find((command) => command.id === "task.new")?.defaultKeys ?? null
+    : taskNewBinding;
+  const taskNewHint = shortcutHintText(taskNewKeys);
   // 编辑器作用域的 file.save 由 Monaco 公开 addAction 消费；主文档分发只接全局作用域命令
   const globalBindings = useMemo(() => {
     const out: Record<string, string | null> = {};
@@ -205,7 +213,9 @@ export function AppShell({ children }: { children: ReactNode }) {
               onClick={() => void startDraft()} title="新建任务">
               <IconNewTask />
               {!collapsed && <span className="uw-newchat-label">新建任务</span>}
-              {!collapsed && <span className="uw-newchat-key" aria-hidden="true">{isMac ? "⌘ N" : "Ctrl N"}</span>}
+              {!collapsed && taskNewHint !== null && (
+                <span className="uw-newchat-key" aria-hidden="true">{taskNewHint}</span>
+              )}
             </button>
             <SessionTree collapsed={collapsed} />
             <nav className="uw-nav" aria-label="主导航">

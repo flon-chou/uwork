@@ -1,10 +1,11 @@
 import { useEffect, useMemo, type HTMLAttributes } from "react";
-import { Alert, Button, Empty, Input, Pagination, Select, Table, Tag, Typography } from "antd";
+import { Alert, Button, Input, Pagination, Select, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { Link, useSearchParams } from "react-router";
 import { ceilCredits, type RoundUsageItemView } from "../api";
 import { useRounds, useSessionLookup } from "../queries/billing";
 import { formatDateTime } from "../format/datetime";
+import { SettingsEmpty } from "./settings/SettingsLayout";
 import {
   BILLING_PAGE_SIZES,
   dateEndExclusiveIso,
@@ -161,7 +162,7 @@ export function ConsumptionTable() {
         onRow={(item) => ({ "data-testid": `round-row-${item.reply_id}` }) as HTMLAttributes<HTMLElement>}
       />
       {!rounds.isLoading && !rounds.isError && items.length === 0 && (
-        <Empty description="暂无结算轮用量" />
+        <SettingsEmpty>暂无结算轮用量</SettingsEmpty>
       )}
       <Pagination
         current={rounds.data?.page !== undefined ? rounds.data.page + 1 : page}

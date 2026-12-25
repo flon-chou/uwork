@@ -223,7 +223,8 @@ export function AccountMenu({ email, displayName, hasOrg, memoryOnly = false }: 
         closable={!loggingOut}
         keyboard={!loggingOut}
         mask={{closable: !loggingOut}}
-        cancelButtonProps={{disabled: loggingOut}}
+        okButtonProps={{danger: true}}
+        cancelButtonProps={{disabled: loggingOut, autoFocus: true}}
         onOk={() => void logout()}
         onCancel={() => { if (!loggingOutRef.current) setLogoutOpen(false); }}
       >

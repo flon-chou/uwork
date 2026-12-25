@@ -68,9 +68,9 @@ async function openPicker() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("WorkspacePicker", () => {
-  it("未选时显示不指定，展开首项选中并可点选", async () => {
+  it("未选时显示选择工作空间，展开首项选中并可点选", async () => {
     const { onChange } = renderPicker();
-    expect(screen.getByRole("button", { name: "工作空间" })).toHaveTextContent("不指定工作空间");
+    expect(screen.getByRole("button", { name: "工作空间" })).toHaveTextContent("选择工作空间");
     const dialog = await openPicker();
     expect(within(dialog).getByRole("option", { name: /不指定工作空间/ }))
       .toHaveAttribute("aria-selected", "true");
@@ -145,17 +145,50 @@ describe("WorkspacePicker", () => {
     expect(chip).toHaveAttribute("title", "会话建立后不可更改");
   });
 
-  it("键盘可打开并选择工作空间", async () => {
+  it("键盘可打开并选择工作空间，方向键/Home/End 在选项间移动并同步 roving tabindex", async () => {
     const { onChange } = renderPicker();
     const chip = screen.getByRole("button", { name: "工作空间" });
     chip.focus();
     await userEvent.keyboard("{Enter}");
     const dialog = screen.getByRole("dialog", { name: "选择工作空间" });
-    const option = within(dialog).getByRole("option", { name: /公文整理/ });
-    expect(option).toHaveAttribute("tabindex", "0");
-    option.focus();
+    const none = within(dialog).getByRole("option", { name: /不指定工作空间/ });
+    expect(none).toHaveAttribute("tabindex", "0");
+    none.focus();
+    await userEvent.keyboard("{ArrowDown}");
+    const first = within(dialog).getByRole("option", { name: /公文整理/ });
+    expect(first).toHaveFocus();
+    expect(first).toHaveAttribute("tabindex", "0");
+    expect(none).toHaveAttribute("tabindex", "-1");
+    await userEvent.keyboard("{End}");
+    const last = within(dialog).getByRole("option", { name: /状态未知/ });
+    expect(last).toHaveFocus();
+    expect(last).toHaveAttribute("tabindex", "0");
+    expect(first).toHaveAttribute("tabindex", "-1");
+    await userEvent.keyboard("{Home}");
+    expect(none).toHaveFocus();
+    expect(none).toHaveAttribute("tabindex", "0");
+    await userEvent.keyboard("{ArrowUp}");
+    expect(last).toHaveFocus();
+
+    first.focus();
     await userEvent.keyboard(" ");
     expect(onChange).toHaveBeenCalledWith("sp-1");
+  });
+
+  it("搜索框与行内重命名输入期间方向键不劫持选项焦点", async () => {
+    renderPicker();
+    const dialog = await openPicker();
+    const search = within(dialog).getByRole("textbox", { name: "搜索工作空间" });
+    search.focus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(search).toHaveFocus();
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "工作空间操作 公文整理" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "重命名" }));
+    const rename = within(dialog).getByRole("textbox", { name: "重命名工作空间" });
+    rename.focus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(rename).toHaveFocus();
   });
 
   it("新建成功后刷新并选中新空间", async () => {

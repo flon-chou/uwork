@@ -131,7 +131,7 @@ describe("BrowserPanel", () => {
     expect(screen.getByRole("tab", { name: "b.example" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("主帧加载失败显式展示错误码与描述，重新加载时清除", async () => {
+  it("主帧加载失败显式展示产品文案与可展开技术详情，重新加载时清除", async () => {
     const user = userEvent.setup();
     renderBrowser();
     await typeAddress(user, "https://broken.example");
@@ -141,9 +141,11 @@ describe("BrowserPanel", () => {
       validatedURL: "https://broken.example/",
       isMainFrame: true,
     });
-    expect(screen.getByRole("alert")).toHaveTextContent("页面加载失败");
-    expect(screen.getByRole("alert")).toHaveTextContent("ERR_NAME_NOT_RESOLVED");
-    expect(screen.getByRole("alert")).toHaveTextContent("-105");
+    expect(screen.getByRole("alert")).toHaveTextContent("页面加载失败，请检查网络或地址后重试");
+    expect(screen.queryByText(/ERR_NAME_NOT_RESOLVED/)).toBeNull();
+    await user.click(screen.getByText("技术详情"));
+    expect(await screen.findByText(/ERR_NAME_NOT_RESOLVED（-105） https:\/\/broken\.example\//))
+      .toBeInTheDocument();
 
     dispatchWebviewEvent("did-start-loading");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();

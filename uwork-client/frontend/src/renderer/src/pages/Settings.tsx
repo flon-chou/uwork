@@ -1,5 +1,9 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "antd";
+import { useState } from "react";
 import { useNavigate } from "react-router";
+import { useAuthStore } from "../authStore";
+import { accountKey } from "../queries/keys";
 import { settingsSections, type SettingsSectionId } from "../components/SettingsNav";
 import { BillingPage } from "./billing/BillingPage";
 import { AboutPage } from "./settings/AboutPage";
@@ -9,6 +13,7 @@ import { CapabilitiesPage } from "./settings/CapabilitiesPage";
 import { DataPage } from "./settings/DataPage";
 import { ExpertsPage } from "./settings/ExpertsPage";
 import { GeneralPage } from "./settings/GeneralPage";
+import ImportCapabilityModal from "./settings/ImportCapabilityModal";
 import { MemoryPage } from "./settings/MemoryPage";
 import { ModelsPage } from "./settings/ModelsPage";
 import { NotificationsPage } from "./settings/NotificationsPage";
@@ -23,6 +28,12 @@ export interface SettingsProps {
 
 export function Settings({ section = "general" }: SettingsProps) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
+  const [importOpen, setImportOpen] = useState(false);
+  const invalidateCapabilities = () => void queryClient.invalidateQueries({
+    queryKey: accountKey(accountId, "capabilities-installed"),
+  });
   const current = settingsSections.find((item) => item.id === section) ?? settingsSections[0];
   const split = section === "memory";
   return (
@@ -36,6 +47,7 @@ export function Settings({ section = "general" }: SettingsProps) {
           {section === "capabilities" && (
             <div className="uw-page-head-actions">
               <Button onClick={() => navigate("/capabilities")}>能力市场</Button>
+              <Button onClick={() => setImportOpen(true)}>导入</Button>
             </div>
           )}
           {section === "experts" && (
@@ -57,6 +69,13 @@ export function Settings({ section = "general" }: SettingsProps) {
         {section === "archive" && <ArchivePage />}
         {section === "data" && <DataPage />}
         {section === "about" && <AboutPage />}
+        {section === "capabilities" && (
+          <ImportCapabilityModal
+            open={importOpen}
+            onClose={() => setImportOpen(false)}
+            onImported={invalidateCapabilities}
+          />
+        )}
       </div>
     </div>
   );

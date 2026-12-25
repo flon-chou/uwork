@@ -182,7 +182,7 @@ export function DataPage() {
       )}
       {clear.isError && (
         <SettingsInlineError>
-          {`清理失败：${clear.error instanceof Error ? clear.error.message : "未知错误"}`}
+          清理失败，请稍后重试
         </SettingsInlineError>
       )}
       <Modal
@@ -190,6 +190,8 @@ export function DataPage() {
         title="确认清理"
         okText="确认清理"
         cancelText="取消"
+        okButtonProps={{ danger: true }}
+        cancelButtonProps={{ autoFocus: true }}
         onOk={() => { if (pending !== null) runClear(pending); }}
         onCancel={() => setPending(null)}
       >

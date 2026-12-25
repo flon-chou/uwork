@@ -114,6 +114,7 @@ describe("Capabilities 市场页", () => {
     vi.stubGlobal("uwork", uworkStub);
     renderCapabilities();
     expect(await screen.findByText("政务场景包")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "搜索能力" })).toBeInTheDocument();
     expect(marketCalls).toContain("plugin");
     fireEvent.click(screen.getByRole("radio", { name: /技\s*能/ }));
     expect(await screen.findByText("公文著录技能")).toBeInTheDocument();

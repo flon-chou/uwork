@@ -79,6 +79,31 @@ describe("设置中心基础页行式整改", () => {
     await waitFor(() => expect(setNotifications).toHaveBeenCalledWith({ dnd_window: { start: "22:00", end: "08:00" } }));
   });
 
+  it("测试通知未投递映射为用户语言，不回显内部原因码", async () => {
+    const testNotification = vi.fn()
+      .mockResolvedValueOnce({ delivered: false, reason: "dnd" })
+      .mockResolvedValueOnce({ delivered: false, reason: "weird_reason" });
+    vi.stubGlobal("uwork", {
+      basic: {
+        getNotifications: vi.fn(async () => ({
+          enabled: true,
+          enabled_types: ["task_completed"],
+          dnd_window: null,
+          supported: true,
+        })),
+        setNotifications: vi.fn(async () => ({})),
+        testNotification,
+      },
+    });
+    renderSettings("notifications");
+    await userEvent.click(await screen.findByRole("button", { name: /发送测试通知/ }));
+    expect(await screen.findByText("测试通知未投递：当前处于免打扰时段。")).toBeInTheDocument();
+    expect(screen.queryByText(/dnd/)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: /发送测试通知/ }));
+    expect(await screen.findByText("测试通知未投递：暂时无法投递系统通知。")).toBeInTheDocument();
+    expect(screen.queryByText(/weird_reason/)).toBeNull();
+  });
+
   it("免打扰起止不能相同：非法值行内报错且不落盘", async () => {
     let current: {
       enabled: boolean;

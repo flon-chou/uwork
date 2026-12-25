@@ -23,6 +23,7 @@ from uwork_kernel.knowledge.base import (
     require_disclosure,
     require_locked_embedding_available,
 )
+from uwork_kernel.knowledge.description import KbDescriptionGenerator
 from uwork_kernel.knowledge.documents import KbDocuments
 from uwork_kernel.knowledge.importer import (
     RAW_DIR,
@@ -103,6 +104,14 @@ class KbService:
             account_id=account_id,
             kb_api=kb_api,
             storage=storage,
+        )
+        self._description = KbDescriptionGenerator(
+            account_id=account_id,
+            account_models=account_models,
+            aux_round=aux_round,
+            kb_api=kb_api,
+            storage=storage,
+            space_id_of=space_id_of,
         )
 
     # —— 错误映射 ——
@@ -239,7 +248,7 @@ class KbService:
                 "requires_confirmation": False,
             }
         return {
-            "outbound": "文档中的文字片段，以及你在对话中提出的问题",
+            "outbound": "文档中的文字片段和文档名，以及你在对话中提出的问题",
             "target_service": "平台的文档处理服务",
             "cost": "按用量计费，从积分中扣除",
             "file_count": len(files),
@@ -274,6 +283,12 @@ class KbService:
                     content_type=content_type,
                     status=body.get("status", "pending"),
                 )
+            )
+        # 简介为空时异步补写一次（§8.19.2 保留件 7）：失败静默、不阻断导入响应；
+        # 本地档库不生成，保持「文件只在本机处理」的外发承诺。
+        if record.data.embedding_model_config.type == GATEWAY_CREDENTIAL_TYPE:
+            self._description.schedule(
+                kb_id, [str(run["filename"]) for run in runs]
             )
         return runs
 

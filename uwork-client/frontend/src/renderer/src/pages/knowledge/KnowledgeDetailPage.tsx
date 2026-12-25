@@ -1,6 +1,7 @@
 import {
   ArrowLeftOutlined,
   EllipsisOutlined,
+  ExclamationCircleOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
 } from "@ant-design/icons";
@@ -94,7 +95,11 @@ function DocRow({
         </span>
         {doc.state === "processing" && <Spin size="small" aria-label="处理中" />}
         {doc.state === "failed" && (
-          <span className="uw-kb-doc-dot-failed" aria-label="处理失败" title="处理失败" />
+          <ExclamationCircleOutlined
+            className="uw-kb-doc-failed-icon"
+            aria-label="处理失败"
+            title="处理失败"
+          />
         )}
       </button>
       <div className="uw-kb-doc-row-menu">
@@ -182,6 +187,16 @@ export default function KnowledgeDetailPage() {
     } finally {
       setDownloadingId(null);
     }
+  };
+
+  const openExternally = async (doc: KbDocRun) => {
+    const bridge = window.uwork.kb;
+    if (bridge?.openDocExternally === undefined) {
+      message.error(KB_COPY.openExternalFailed);
+      return;
+    }
+    const result = await bridge.openDocExternally({ kb_id: kbId, doc_id: doc.doc_id });
+    if (result.status !== 200) message.error(kbErrorMessage(result));
   };
 
   const retryDocument = async (doc: KbDocRun) => {
@@ -362,7 +377,7 @@ export default function KnowledgeDetailPage() {
                         ) : allDocs.length === 0 ? (
                           <div className="uw-kb-docs-empty">
                             <Typography.Text type="secondary">{KB_COPY.emptyDocs}</Typography.Text>
-                            <Button size="small" onClick={openPicker}>{KB_COPY.addDoc}</Button>
+                            <Typography.Text type="secondary">{KB_COPY.emptyDocsHint}</Typography.Text>
                           </div>
                         ) : visibleDocs.length === 0 ? (
                           <div className="uw-kb-docs-empty">
@@ -404,6 +419,7 @@ export default function KnowledgeDetailPage() {
                         onDelete={() => deleteDocNow(selectedDoc)}
                         onRetry={() => void retryDocument(selectedDoc)}
                         onViewCredits={() => navigate("/settings/billing")}
+                        onOpenExternally={() => void openExternally(selectedDoc)}
                       />
                     )}
                   </section>

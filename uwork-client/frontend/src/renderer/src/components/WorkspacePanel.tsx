@@ -612,11 +612,14 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
     if (session === null) {
       return <div className="uw-attachment-panel-status" role="status">正在打开预览…</div>;
     }
+    // PDF 不能进沙箱 iframe：Chromium 会屏蔽沙箱帧里的内置 PDF 查看器（实测 ERR_BLOCKED_BY_CLIENT，
+    // 画面空白）；预览协议对 PDF 只回原件字节并带 nosniff，故只对 PDF 去掉沙箱。
+    const sandboxProps = file.mime === "application/pdf" ? {} : { sandbox: "" };
     return (
       <iframe
         key={session.sessionId}
         className="uw-attachment-panel-frame"
-        sandbox=""
+        {...sandboxProps}
         src={session.url}
         title={file.name}
       />

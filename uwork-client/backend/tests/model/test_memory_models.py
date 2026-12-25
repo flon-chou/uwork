@@ -12,6 +12,7 @@ from agentscope.embedding import EmbeddingResponse
 from fastapi import HTTPException
 
 from uwork_kernel.model import gateway as ledger
+from uwork_kernel.model import gateway_embedding as embedding_side
 from uwork_kernel.model.catalog import (
     REASON_DEFAULTS_UNCONFIGURED,
     REASON_DEFAULTS_UNREACHABLE,
@@ -30,8 +31,8 @@ from uwork_kernel.model.descriptor import (
 from uwork_kernel.model.gateway import (
     GatewayChatModel,
     GatewayCredential,
-    GatewayEmbeddingModel,
 )
+from uwork_kernel.model.gateway_embedding import GatewayEmbeddingModel
 from uwork_kernel.platform.runtime_auth import (
     GATEWAY_TOKEN_PLACEHOLDER,
     RuntimeAuthState,
@@ -580,7 +581,7 @@ async def test_gateway_embedding_model_headers_and_token(
         captured.update(kwargs)
         return EmbeddingResponse(embeddings=[[0.0] * self.dimensions for _ in inputs])
 
-    monkeypatch.setattr(ledger.OpenAIEmbeddingModel, "_call_api", fake_call_api)
+    monkeypatch.setattr(embedding_side.OpenAIEmbeddingModel, "_call_api", fake_call_api)
     credential = GatewayCredential(
         api_key=GATEWAY_TOKEN_PLACEHOLDER, base_url="http://gateway/v1"
     )
@@ -623,7 +624,7 @@ def test_gateway_embedding_model_defaults_max_retries_to_zero(
     def fake_init(self: Any, **kwargs: Any) -> None:
         captured.update(kwargs)
 
-    monkeypatch.setattr(ledger.OpenAIEmbeddingModel, "__init__", fake_init)
+    monkeypatch.setattr(embedding_side.OpenAIEmbeddingModel, "__init__", fake_init)
     GatewayEmbeddingModel(
         credential=GatewayCredential(api_key="sk-not-placeholder"),
         model="text-embedding-3-small",

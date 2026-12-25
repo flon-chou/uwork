@@ -252,10 +252,33 @@ class AccountMemoryModels:
                 VECTOR_MODEL_REQUIRED, str(exc), reason=exc.reason
             ) from exc
 
-    def _build_chat_model(self, model_id: str) -> ChatModelBase:
+    async def resolve_chat_model(
+        self, *, stream: bool = True
+    ) -> tuple[ChatModelBase, str]:
+        """只解析账号级对话模型（记忆模型），不构造向量模型。"""
+        try:
+            defaults = await self.read_defaults()
+        except _DefaultsUnavailable as exc:
+            raise ModelConfigUnavailable(
+                MEMORY_MODEL_REQUIRED,
+                f"账号级记忆模型未配置或不可用：{exc}",
+                reason=model_catalog.REASON_DEFAULTS_UNREACHABLE,
+            ) from exc
+        model_id = (defaults.memory_model_id or "").strip()
+        if not model_id:
+            raise ModelConfigUnavailable(
+                MEMORY_MODEL_REQUIRED,
+                "账号级记忆模型未配置",
+                reason=model_catalog.REASON_DEFAULTS_UNCONFIGURED,
+            )
+        return self._build_chat_model(model_id, stream=stream), model_id
+
+    def _build_chat_model(self, model_id: str, *, stream: bool = True) -> ChatModelBase:
         if model_id.startswith(BYOK_MODEL_PREFIX):
             return self._custom_chat_model(model_id)
-        return model_catalog.build_gateway_chat_model(self._server_url, model_id)
+        return model_catalog.build_gateway_chat_model(
+            self._server_url, model_id, stream=stream
+        )
 
     async def _build_embedding_model(self, model_id: str) -> EmbeddingModelBase[Any]:
         if model_id.startswith(BYOK_MODEL_PREFIX):

@@ -39,7 +39,7 @@ function ok(body: object = {}): AuthCallResult {
 }
 
 const disclosure: KbDisclosure = {
-  outbound: "文档中的文字片段，以及你在对话中提出的问题",
+  outbound: "文档中的文字片段和文档名，以及你在对话中提出的问题",
   target_service: "平台的文档处理服务",
   cost: "按用量计费，从积分中扣除",
   file_count: 1,
@@ -67,6 +67,7 @@ function stubBridge(options: {
       url: `uwork-kb-doc://doc/${KB_ID}/${payload.doc_id}?session=test`,
       expires_at: "2030-01-01T00:00:00Z",
     }))),
+    openDocExternally: vi.fn(async () => ok({ ok: true })),
     docText: vi.fn(async (payload: { doc_id: string }) =>
       options.docText?.(payload.doc_id) ?? ok({ text: `# 档案内容 ${payload.doc_id}`, text_size: 20 }),
     ),
@@ -122,6 +123,13 @@ describe("详情页布局与状态提示", () => {
     expect(screen.getByRole("button", { name: "添加文档" })).toBeInTheDocument();
   });
 
+  it("空文档列表只保留一个「添加文档」入口", async () => {
+    stubBridge({ docs: [] });
+    renderDetail();
+    await screen.findByText("还没有文档");
+    expect(screen.getAllByRole("button", { name: "添加文档" })).toHaveLength(1);
+  });
+
   it("文档名搜索本地过滤", async () => {
     stubBridge({ docs: [doc({ doc_id: "d1", filename: "档案A.md" }), doc({ doc_id: "d2", filename: "报告B.pdf", content_type: "application/pdf" })] });
     renderDetail();
@@ -148,19 +156,19 @@ describe("文档阅读区六类分派", () => {
     expect(frame.getAttribute("sandbox")).toBe("");
     expect(screen.getByText("Markdown")).toBeInTheDocument();
     expect(screen.getByText(/添加于 2026-12-24/)).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: "复 制" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "下 载" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "复制" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "下载" })).toBeInTheDocument();
 
     const rawButton = screen.getByRole("button", { name: /原\s*文/ });
     fireEvent.click(rawButton);
     expect(await screen.findByText("# 原文标题")).toBeInTheDocument();
     expect(rawButton).toHaveAttribute("aria-pressed", "true");
 
-    fireEvent.click(screen.getByRole("button", { name: "复 制" }));
+    fireEvent.click(screen.getByRole("button", { name: "复制" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("# 原文标题"));
     expect(await screen.findByText("已复制")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "下 载" }));
+    fireEvent.click(screen.getByRole("button", { name: "下载" }));
     await waitFor(() => expect(calls.download).toHaveBeenCalledWith({ kb_id: KB_ID, doc_id: "d1" }));
     expect(await screen.findByText("已保存")).toBeInTheDocument();
   });
@@ -176,12 +184,12 @@ describe("文档阅读区六类分派", () => {
     fireEvent.click(await screen.findByRole("button", { name: "查看文档 说明.txt" }));
     expect(await screen.findByText("纯文本内容")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "原文" })).toBeNull();
-    expect(screen.getByRole("button", { name: "复 制" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "复 制" }));
+    expect(screen.getByRole("button", { name: "复制" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "复制" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("纯文本内容"));
   });
 
-  it("PDF 默认内置阅读器，可切文本视图并复制文本视图", async () => {
+  it("PDF 以文字视图呈现，可用系统应用打开原文件", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const { calls } = stubBridge({
@@ -190,11 +198,16 @@ describe("文档阅读区六类分派", () => {
     });
     renderDetail();
     fireEvent.click(await screen.findByRole("button", { name: "查看文档 报告.pdf" }));
-    await waitFor(() => expect(document.querySelector("iframe.uw-kb-reader-frame")).not.toBeNull());
-    expect(screen.getByText("PDF")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "文本视图" }));
     expect(await screen.findByText("PDF 文本视图")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "复 制" }));
+    expect(screen.getByText("以文字方式显示；原始排版可用系统应用打开")).toBeInTheDocument();
+    expect(screen.getByText("PDF")).toBeInTheDocument();
+    // PDF 不内嵌渲染（内置阅读器在本应用进程内只出空壳），原文件交给系统应用打开。
+    expect(document.querySelector("iframe.uw-kb-reader-frame")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "用系统应用打开" }));
+    await waitFor(() =>
+      expect(calls.openDocExternally).toHaveBeenCalledWith({ kb_id: KB_ID, doc_id: "d3" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "复制" }));
     await waitFor(() => expect(calls.docText).toHaveBeenCalledWith({ kb_id: KB_ID, doc_id: "d3" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("PDF 文本视图"));
   });
@@ -207,8 +220,8 @@ describe("文档阅读区六类分派", () => {
     fireEvent.click(await screen.findByRole("button", { name: "查看文档 照片.png" }));
     const image = await screen.findByAltText("照片.png");
     expect(image.getAttribute("src")).toContain("uwork-kb-doc://doc/");
-    expect(screen.queryByRole("button", { name: "复 制" })).toBeNull();
-    expect(screen.getByRole("button", { name: "下 载" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "复制" })).toBeNull();
+    expect(screen.getByRole("button", { name: "下载" })).toBeInTheDocument();
   });
 
   it.each([
@@ -225,7 +238,7 @@ describe("文档阅读区六类分派", () => {
     expect(await screen.findByText("办公文本内容")).toBeInTheDocument();
     expect(screen.getByText("仅显示文字内容，下载可查看完整排版")).toBeInTheDocument();
     expect(screen.getByText(label)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "复 制" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "复制" })).toBeInTheDocument();
   });
 
   it("其他格式提示暂不支持在线查看，仅提供下载", async () => {
@@ -235,8 +248,8 @@ describe("文档阅读区六类分派", () => {
     renderDetail();
     fireEvent.click(await screen.findByRole("button", { name: "查看文档 压缩包.zip" }));
     expect(await screen.findByText("此格式暂不支持在线查看")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "复 制" })).toBeNull();
-    expect(screen.getByRole("button", { name: "下 载" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "复制" })).toBeNull();
+    expect(screen.getByRole("button", { name: "下载" })).toBeInTheDocument();
   });
 });
 
@@ -252,7 +265,7 @@ describe("处理中、失败与文档操作", () => {
     await waitFor(() => expect(calls.download).toHaveBeenCalledWith({ kb_id: KB_ID, doc_id: "d7" }));
   });
 
-  it("失败显示用户语言原因、下一步与折叠技术详情", async () => {
+  it("失败文档原件照常预览，原因收进提示图标", async () => {
     const { calls } = stubBridge({
       docs: [doc({
         doc_id: "d8",
@@ -266,6 +279,12 @@ describe("处理中、失败与文档操作", () => {
     });
     renderDetail();
     fireEvent.click(await screen.findByRole("button", { name: "查看文档 超时.pdf" }));
+    // 错误提示不占据文档原文位置：阅读区照常显示原件内容（PDF 以文字视图呈现）
+    expect(await screen.findByText(/档案内容 d8/)).toBeInTheDocument();
+    expect(screen.queryByText("这份文档没能处理成功")).toBeNull();
+    expect(screen.getByRole("button", { name: "下载" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "处理失败原因" }));
     expect(await screen.findByText("这份文档没能处理成功")).toBeInTheDocument();
     expect(screen.getByText("处理超时，请重试")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /重\s*试/ })).toBeInTheDocument();
@@ -302,10 +321,10 @@ describe("添加文档与告知确认门", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("添加前请确认")).toBeInTheDocument();
     expect(within(dialog).getByText("将发送到平台")).toBeInTheDocument();
-    expect(within(dialog).getByText("文档中的文字片段，以及你在对话中提出的问题")).toBeInTheDocument();
+    expect(within(dialog).getByText("文档中的文字片段和文档名，以及你在对话中提出的问题")).toBeInTheDocument();
     expect(within(dialog).getByText("平台的文档处理服务")).toBeInTheDocument();
     expect(within(dialog).getByText("按用量计费，从积分中扣除")).toBeInTheDocument();
-    expect(within(dialog).getByText("文件本身保存在本机，只有文字片段会发送")).toBeInTheDocument();
+    expect(within(dialog).getByText("文件本身保存在本机，只有文字片段和文档名会发送")).toBeInTheDocument();
     expect(calls.importDocs).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "已知悉，添加文档" }));
     await waitFor(() =>

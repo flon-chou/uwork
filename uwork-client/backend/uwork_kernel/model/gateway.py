@@ -8,7 +8,6 @@ from typing import Any, Literal
 
 import httpx
 from agentscope.credential import CredentialBase
-from agentscope.embedding import EmbeddingResponse, OpenAIEmbeddingModel
 from agentscope.formatter import OpenAIChatFormatter
 from agentscope.message import Msg
 from agentscope.model import ChatModelBase, OpenAIChatModel, StructuredResponse
@@ -52,6 +51,9 @@ class GatewayCredential(CredentialBase):
 
     @classmethod
     def get_embedding_model_class(cls) -> Any:
+        # 延迟导入：gateway_embedding 复用本模块凭证与归属头，直接导入会成环
+        from uwork_kernel.model.gateway_embedding import GatewayEmbeddingModel
+
         return GatewayEmbeddingModel
 
 
@@ -130,42 +132,6 @@ class GatewayChatModel(ProviderErrorCapture, OpenAIChatModel):
             structured_model,
             extra_headers=self._gateway_headers(),
             **kwargs,
-        )
-
-
-class GatewayEmbeddingModel(OpenAIEmbeddingModel):
-    """网关嵌入模型子类：逐调用注入轮归属与调用标识头（§6.5.6 统一嵌入出口）。"""
-
-    reply_hint: str = "unattributed"
-
-    def __init__(self, **kwargs: Any) -> None:
-        mark_assembly("model")
-        # 重放契约（§6.3.3）：关闭 SDK 自动重试，重试只留内核自身一层
-        kwargs.setdefault("max_retries", 0)
-        credential = kwargs.get("credential")
-        if (
-            isinstance(credential, GatewayCredential)
-            and credential.api_key.get_secret_value() == GATEWAY_TOKEN_PLACEHOLDER
-        ):
-            token = auth.current.snapshot().gateway_token
-            if not token:
-                raise HTTPException(
-                    status_code=503,
-                    detail={"code": KERNEL_AUTH_UNAVAILABLE,
-                            "message": "内核未持有网关令牌"},
-                )
-            kwargs["credential"] = credential.model_copy(
-                update={"api_key": SecretStr(token)}
-            )
-        super().__init__(**kwargs)
-
-    def _gateway_headers(self) -> dict[str, str]:
-        return gateway_headers(self.reply_hint)
-
-    async def _call_api(self, inputs: Any, **kwargs: Any) -> EmbeddingResponse:
-        extra_headers = {**self._gateway_headers(), **kwargs.pop("extra_headers", {})}
-        return await super()._call_api(
-            inputs, extra_headers=extra_headers, **kwargs
         )
 
 

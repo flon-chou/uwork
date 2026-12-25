@@ -156,7 +156,7 @@ async def test_import_pipeline_reaches_ready_and_embeds_via_aux_round(
             tmp_path, "note.md", "# 标题\n" + "政务文档整理素材。" * 400
         )
         disclosure = await stack.service.cloud_embedding_disclosure(meta.kb_id, [doc])
-        assert disclosure["outbound"] == "文档中的文字片段，以及你在对话中提出的问题"
+        assert disclosure["outbound"] == "文档中的文字片段和文档名，以及你在对话中提出的问题"
         assert disclosure["target_service"] == "平台的文档处理服务"
         assert disclosure["cost"] == "按用量计费，从积分中扣除"
         assert disclosure["requires_confirmation"] is True
@@ -195,10 +195,13 @@ async def test_import_pipeline_reaches_ready_and_embeds_via_aux_round(
         assert headers["x-uwork-reply-id"] == stack.aux.reply_id
         assert headers["x-uwork-request-id"].startswith("krq")
         assert stack.aux.opened, "文档嵌入走辅助轮归属"
-        assert all(
-            space_id == SPACE_ID and model_id == meta.embedding_model
-            for space_id, model_id in stack.aux.opened
-        )
+        assert all(space_id == SPACE_ID for space_id, _ in stack.aux.opened)
+        assert any(model_id == meta.embedding_model for _, model_id in stack.aux.opened)
+        # 其余辅助轮是导入后的简介自动生成（账号级对话模型，§8.19.2 保留件 7）
+        assert {model_id for _, model_id in stack.aux.opened} <= {
+            meta.embedding_model,
+            "qwen3.8-flash",
+        }
         # 本地解析器注册表只含官方本地 Parser（解析阶段零外发）
         assert {type(parser).__name__ for parser in LOCAL_PARSERS} == {
             "TextParser",
@@ -535,6 +538,15 @@ def test_projection_error_classification_covers_six_classes() -> None:
         assert classify_error(raw) == code
     assert classify_error(None) == "unknown"
     assert set(ERROR_CODES) == set(cases)
+
+
+def test_image_document_rejection_classifies_as_scanned() -> None:
+    """图片文档显式失败的原文按扫描件类归类（§8.12／§8.19.2 保留件 4）。"""
+    raw = (
+        "UnsupportedEmbeddingInput: 这份文件是图片或扫描件，"
+        "没有可读取的文字，无法用于检索"
+    )
+    assert classify_error(raw) == "scanned"
 
 
 def test_projection_states_and_document_fields() -> None:

@@ -27,11 +27,8 @@ from uwork_kernel.model.descriptor import (
     parse_purpose,
 )
 from uwork_kernel.model.display import display_name_of
-from uwork_kernel.model.gateway import (
-    GatewayChatModel,
-    GatewayCredential,
-    GatewayEmbeddingModel,
-)
+from uwork_kernel.model.gateway import GatewayChatModel, GatewayCredential
+from uwork_kernel.model.gateway_embedding import GatewayEmbeddingModel
 from uwork_kernel.model.preference import PLATFORM_LEVELS, level_map_for_runtime, window_bounds
 from uwork_kernel.model.window import default_window_tokens as compute_default_window_tokens
 from uwork_kernel.platform.runtime_auth import GATEWAY_TOKEN_PLACEHOLDER
@@ -94,7 +91,11 @@ def _gateway_base_url(server_url: str) -> str:
 
 
 def build_gateway_chat_model(
-    server_url: str, model_id: str, *, reply_hint: str = "unattributed"
+    server_url: str,
+    model_id: str,
+    *,
+    reply_hint: str = "unattributed",
+    stream: bool = True,
 ) -> GatewayChatModel:
     """记忆模型专用网关实例：恒 ``thinking_enable=False``（不跟随用户档位）。"""
     credential = GatewayCredential(
@@ -105,6 +106,7 @@ def build_gateway_chat_model(
         credential=credential,
         model=model_id,
         parameters=GatewayChatModel.Parameters(thinking_enable=False),
+        stream=stream,
     )
     model.reply_hint = reply_hint
     return model

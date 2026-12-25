@@ -330,9 +330,12 @@ async function bootstrap(): Promise<void> {
   } catch {
     mainLog("WARN", "main", "tray.unavailable", {});
   }
-  // 预览面板沙箱 iframe 只允许加载 uwork-preview: 文档，其余子帧导航一律拦截（§13.7）
+  // 预览子帧只允许加载应用自有预览通道：uwork-preview:（附件预览）与 uwork-kb-doc:
+  // （知识库文档预览）——两者都是主进程签发会话、受限流处理器；其余子帧导航一律拦截（§13.7）。
   win.webContents.on("will-frame-navigate", (details) => {
-    if (!details.url.startsWith("uwork-preview:")) details.preventDefault();
+    const allowed =
+      details.url.startsWith("uwork-preview:") || details.url.startsWith("uwork-kb-doc:");
+    if (!allowed) details.preventDefault();
   });
   attachFullscreenBridge(win);
   win.on("focus", () => {

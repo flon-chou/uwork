@@ -122,16 +122,28 @@
 
 
 /* 知识库详情：顶栏 42 + 左文档列表 300 可折叠 + 右文档阅读区（最小宽 480） */
+/* 详情页按可用高度弹性铺满（写死 calc(100vh - N) 会在窗口底部留白） */
 .uw-kb-detail-page {
+  display: flex;
+  flex-direction: column;
   padding-top: var(--uw-space-4);
 }
 
-.uw-kb-detail-inner {
+/* 详情页全宽：不吃通用 1080 通栏容器（左文档列表固定宽，右阅读区铺满余量）。
+   选择器提权压过 shell.css 的 .uw-page-inner（1080 + 居中）。 */
+.uw-page.uw-kb-detail-page > .uw-page-inner.uw-kb-detail-inner {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
   max-width: none;
+  margin: 0;
+  min-height: 0;
 }
 
 .uw-kb-detail {
   display: flex;
+  flex: 1;
   flex-direction: column;
   min-height: 0;
 }
@@ -169,8 +181,8 @@
 
 .uw-kb-detail-body {
   display: flex;
+  flex: 1;
   gap: var(--uw-space-4);
-  height: calc(100vh - 190px);
   min-height: 480px;
 }
 
@@ -180,7 +192,8 @@
   flex-direction: column;
   gap: var(--uw-space-2);
   width: 300px;
-  min-width: 0;
+  min-width: 300px;
+  max-width: 300px;
   padding-inline-end: var(--uw-space-3);
   border-inline-end: 1px solid var(--uw-border-subtle);
 }
@@ -273,12 +286,10 @@
   white-space: nowrap;
 }
 
-.uw-kb-doc-dot-failed {
+.uw-kb-doc-failed-icon {
   flex: none;
-  width: var(--uw-space-2);
-  height: var(--uw-space-2);
-  border-radius: 999px;
-  background: var(--uw-status-error-icon);
+  color: var(--uw-status-error-icon);
+  font-size: var(--uw-text-sm);
 }
 
 .uw-kb-doc-row-menu {
@@ -379,6 +390,8 @@
   border: 1px solid var(--uw-border-subtle);
   border-radius: 10px;
   background: var(--uw-bg-elevated);
+  /* PDF 内置查看器跟随所在框架的配色方案：固定浅色，避免深色底 */
+  color-scheme: light;
 }
 
 .uw-kb-reader-image {
@@ -422,14 +435,15 @@
   font-size: var(--uw-text-sm);
 }
 
-.uw-kb-reader-failed {
+.uw-kb-reader-failure-trigger {
+  color: var(--uw-status-error-icon);
+}
+
+.uw-kb-reader-failure {
   display: flex;
   flex-direction: column;
   gap: var(--uw-space-2);
-  padding: var(--uw-space-4);
-  border: 1px solid var(--uw-status-error-border);
-  border-radius: 10px;
-  background: var(--uw-status-error-bg);
+  max-width: 320px;
   font-size: var(--uw-text-sm);
 }
 

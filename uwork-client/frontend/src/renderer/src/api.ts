@@ -680,6 +680,7 @@ interface UworkBridge {
     supportedTypes: () => Promise<AuthCallResult>;
     download: (payload: KbDocRef) => Promise<KbDownloadResult>;
     previewDoc: (payload: KbDocRef) => Promise<KbPreviewDocResult>;
+    openDocExternally: (payload: KbDocRef) => Promise<AuthCallResult>;
   };
 }
 

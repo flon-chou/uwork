@@ -517,6 +517,8 @@ const api = {
       ipcRenderer.invoke("kb:download", payload),
     previewDoc: (payload: { kb_id: string; doc_id: string }) =>
       ipcRenderer.invoke("kb:previewDoc", payload),
+    openDocExternally: (payload: { kb_id: string; doc_id: string }) =>
+      ipcRenderer.invoke("kb:openDocExternally", payload),
   },
 };
 

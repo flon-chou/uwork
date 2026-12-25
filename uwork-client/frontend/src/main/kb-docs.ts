@@ -6,11 +6,11 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { createWriteStream } from "node:fs";
+import { createWriteStream, mkdirSync } from "node:fs";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { app, dialog, ipcMain, protocol } from "electron";
+import { app, dialog, ipcMain, protocol, shell } from "electron";
 import { activeAccountId, supervisor } from "./auth";
 import {
   generatedPreviewResponse,
@@ -286,7 +286,22 @@ async function serveKbDocText(kbId: string, docId: string): Promise<Response> {
   return generatedPreviewResponse(renderTextHtml("document", text, null));
 }
 
-async function serveKbDocContent(kbId: string, docId: string): Promise<Response> {
+/** 解析 Range 头（仅 bytes 单区间）；解析不了返回 null（按整块返回）。 */
+function rangeOf(headers: Headers | undefined): { start: number; end: number } | null {
+  const raw = headers?.get("range") ?? "";
+  const match = /^bytes=(\d*)-(\d*)$/.exec(raw.trim());
+  if (match === null) return null;
+  const start = match[1] === "" ? 0 : Number.parseInt(match[1], 10);
+  const end = match[2] === "" ? Number.NaN : Number.parseInt(match[2], 10);
+  if (!Number.isInteger(start) || start < 0) return null;
+  return { start, end: Number.isInteger(end) && end >= start ? end : Number.NaN };
+}
+
+async function serveKbDocContent(
+  kbId: string,
+  docId: string,
+  requestHeaders?: Headers,
+): Promise<Response> {
   const response = await kernelFetch(`${docPath(kbId, docId)}/content`);
   const contentType = baseMime(response.headers.get("content-type"));
   if (response.status !== 200 || response.body === null) {
@@ -303,13 +318,14 @@ async function serveKbDocContent(kbId: string, docId: string): Promise<Response>
   }
   const filename = filenameFromDisposition(response.headers.get("content-disposition"));
   if (contentType === "application/pdf" || INLINE_IMAGE_MEDIA.has(contentType)) {
+    // 与附件预览通道（uwork-preview:）同款响应形态：分块流、不带 content-length 与
+    // content-disposition。Chromium 的 PDF 内置查看器只认这一形态——定长或带
+    // attachment 处置头时，应用内只会出空壳（探针：同形态在独立窗口可正常渲染）。
     const headers: Record<string, string> = {
       "content-type": contentType,
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
     };
-    const disposition = response.headers.get("content-disposition");
-    if (disposition !== null) headers["content-disposition"] = disposition;
     const bytes = contentLengthOf(response);
     logKbDoc("INFO", "kb.doc.preview", {
       kbId,
@@ -358,9 +374,27 @@ async function serveKbDocContent(kbId: string, docId: string): Promise<Response>
   return kbDocDeny(404);
 }
 
-async function handleKbDocRequest(request: { url: string }): Promise<Response> {
+/** 请求 URL 的路径段（不含查询串，会话标识等敏感值不入日志）。 */
+function pathOf(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).pathname;
+  } catch {
+    return "";
+  }
+}
+
+function handleKbDocRequest(request: { url: string; headers?: Headers }): Response | Promise<Response> {
   const parsed = parseKbDocUrl(request.url);
-  if (parsed === null) return kbDocDeny(400);
+  if (parsed === null) {
+    // URL 形状非法也要留痕：PDF 查看器二次取文档可能带不同变体，拦下时无痕会难查。
+    logKbDoc("WARN", "kb.doc.preview", {
+      kbId: "",
+      docId: "",
+      result: "denied",
+      reason: `url_invalid ${pathOf(request.url)}`,
+    });
+    return kbDocDeny(400);
+  }
   const session = kbDocSessions.get(parsed.sessionId);
   const now = Date.now();
   if (
@@ -386,8 +420,10 @@ async function handleKbDocRequest(request: { url: string }): Promise<Response> {
     });
     return kbDocDeny(403);
   }
-  if (parsed.view === "text") return await serveKbDocText(parsed.kbId, parsed.docId);
-  return await serveKbDocContent(parsed.kbId, parsed.docId);
+  // 按访问续期：PDF 查看器会分多次取流，固定到期时间会让长文档看到一半变成 403。
+  session.expiresAt = now + KB_DOC_PREVIEW_TTL_MS;
+  if (parsed.view === "text") return serveKbDocText(parsed.kbId, parsed.docId);
+  return serveKbDocContent(parsed.kbId, parsed.docId, request.headers);
 }
 
 let kbDocSchemeRegistered = false;
@@ -519,6 +555,42 @@ export function registerKbDocIpc(): void {
   );
 
   ipcMain.handle("kb:download", (_e, payload: unknown) => downloadDocument(payload));
+
+  ipcMain.handle("kb:openDocExternally", async (_e, payload: unknown) => {
+    const ref = docRefOf(payload);
+    if (ref === null) throw new Error("参数不完整");
+    const response = await kernelFetch(`${docPath(ref.kbId, ref.docId)}/content`);
+    if (response.status !== 200 || response.body === null) {
+      await response.body?.cancel().catch(() => undefined);
+      logKbDoc("WARN", "kb.doc.open_external", {
+        kbId: ref.kbId,
+        docId: ref.docId,
+        reason: reasonOfStatus(response.status),
+        result: "failed",
+      });
+      return { status: 502, body: { detail: "读取原件失败，请稍后重试" } };
+    }
+    // 原件按原文件名落一份临时副本再交系统默认应用打开（PDF 用系统阅读器看原始排版）；
+    // 字节只在本机，不进渲染层内存。
+    const filename = filenameFromDisposition(response.headers.get("content-disposition"));
+    const dir = path.join(app.getPath("temp"), "uwork-kb-open");
+    mkdirSync(dir, { recursive: true });
+    const target = path.join(dir, `${Date.now()}-${filename}`);
+    await pipeline(
+      Readable.fromWeb(response.body as import("node:stream/web").ReadableStream),
+      createWriteStream(target),
+    );
+    const failure = await shell.openPath(target);
+    logKbDoc(failure === "" ? "INFO" : "WARN", "kb.doc.open_external", {
+      kbId: ref.kbId,
+      docId: ref.docId,
+      ...(failure === "" ? {} : { reason: "open_failed" }),
+      result: failure === "" ? "opened" : "failed",
+    });
+    return failure === ""
+      ? { status: 200, body: { ok: true } }
+      : { status: 500, body: { detail: "无法打开文件，请稍后重试" } };
+  });
 
   ipcMain.handle("kb:previewDoc", (_e, payload: unknown) => {
     const ref = docRefOf(payload);

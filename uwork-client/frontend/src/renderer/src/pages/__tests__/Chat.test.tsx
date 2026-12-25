@@ -319,6 +319,33 @@ describe("Chat 会话工作台（新桥）", () => {
     expect(bar.textContent).not.toContain("空闲");
   });
 
+  it("用户消息锚点位于主聊天区（任务监控面板左侧）", async () => {
+    const twoTurns = {
+      status: 200,
+      body: {
+        ...SESSION_SNAPSHOT.body,
+        messages: [
+          ...SESSION_SNAPSHOT.body.messages,
+          { message_id: "u-2", role: "user", client_message_id: "cmid-2",
+            blocks: [{ type: "text", id: "b-3", markdown: "第二个问题", stream_state: "done" }] },
+          { message_id: "a-2", role: "assistant",
+            blocks: [{ type: "text", id: "b-4", markdown: "第二个回答", stream_state: "done" }] },
+        ],
+      },
+    };
+    stubChat({ snapshot: vi.fn().mockResolvedValue(twoTurns) });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await screen.findByText("历史回答正文");
+    const main = document.querySelector(".uw-chat-main");
+    const anchors = document.querySelector(".uw-chat-anchors");
+    expect(anchors).not.toBeNull();
+    expect(anchors?.parentElement).toBe(main);
+    const monitor = document.querySelector(".uw-monitor");
+    expect(monitor).not.toBeNull();
+    expect(monitor?.parentElement).toBe(document.querySelector(".uw-chat-body"));
+    expect(main?.nextElementSibling).toBe(monitor);
+  });
+
   it("工作空间选择器只列自定义空间，不显示按会话默认空间", async () => {
     const stub = stubChat({ snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT) });
     stub.workspace.list.mockResolvedValue({ status: 200, body: { spaces: [

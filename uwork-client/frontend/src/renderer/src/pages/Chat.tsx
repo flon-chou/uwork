@@ -1755,10 +1755,10 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
         {!emptyLayout && noticeBarNode}
         {!emptyLayout && <ChecklistCapsule items={chat.checklist} />}
         {!emptyLayout && (askSlotNode ?? composerNode)}
-        </div>
         {!emptyLayout && userAnchors.length > 1 && (
           <UserMessageAnchors entries={userAnchors} listRef={chatListRef} />
         )}
+        </div>
         {monitorOpen && !emptyLayout && (
           <TaskMonitorPanel
             rounds={monitorRounds}

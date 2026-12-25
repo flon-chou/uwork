@@ -3,6 +3,7 @@
 // 见 AppearanceGallery.test.tsx；主题解析与对比度见 theme/__tests__）。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App as AntdApp } from "antd";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { render, screen, waitFor } from "@testing-library/react";
@@ -41,9 +42,11 @@ function renderSettings() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
-        <Settings section="appearance" />
-      </MemoryRouter>
+      <AntdApp>
+        <MemoryRouter>
+          <Settings section="appearance" />
+        </MemoryRouter>
+      </AntdApp>
     </QueryClientProvider>,
   );
 }

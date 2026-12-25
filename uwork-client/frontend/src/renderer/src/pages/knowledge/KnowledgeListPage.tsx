@@ -1,5 +1,5 @@
 import { EllipsisOutlined } from "@ant-design/icons";
-import { Button, Dropdown, Input, Modal, Typography, message, type MenuProps } from "antd";
+import { App, Button, Dropdown, Input, Modal, Typography, type MenuProps } from "antd";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import type { KbCard } from "../../api";
@@ -99,6 +99,7 @@ function KbCardItem({
 }
 
 export default function KnowledgeListPage() {
+  const { message } = App.useApp();
   const navigate = useNavigate();
   const list = useKnowledgeBases();
   const removeKb = useRemoveKb();

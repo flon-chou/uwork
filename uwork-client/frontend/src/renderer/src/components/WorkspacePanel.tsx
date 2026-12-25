@@ -12,7 +12,7 @@
 */
 
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Button, Dropdown, Tooltip, Typography, message } from "antd";
+import { App, Button, Dropdown, Tooltip, Typography } from "antd";
 import {
   CloseOutlined, CodeOutlined, ExportOutlined, EyeOutlined, FolderOpenOutlined,
   GlobalOutlined, MoreOutlined, PlusOutlined, ProfileOutlined, TeamOutlined,
@@ -317,6 +317,7 @@ function useFileSaveKeys(): string | null {
 }
 
 function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: WorkspaceFilePaneProps) {
+  const { message } = App.useApp();
   const { editStates, setFileEdit } = useAttachmentPanel();
   const edit = editStates[file.key] ?? EMPTY_FILE_EDIT_STATE;
   const { view, sourceText, sourceIdentity, dirty: sourceDirty, saving, conflict, sourceError } = edit;

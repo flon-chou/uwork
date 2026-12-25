@@ -1,3 +1,4 @@
+import { App as AntdApp } from "antd";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -14,7 +15,11 @@ function setup(create = vi.fn().mockResolvedValue(ok({ id: "sp-new" }))) {
 
 function renderModal(onCreated = vi.fn()) {
   const onCancel = vi.fn();
-  render(<CreateWorkspaceModal open onCancel={onCancel} onCreated={onCreated} />);
+  render(
+    <AntdApp>
+      <CreateWorkspaceModal open onCancel={onCancel} onCreated={onCreated} />
+    </AntdApp>,
+  );
   return { onCancel, onCreated };
 }
 
@@ -68,6 +73,26 @@ describe("CreateWorkspaceModal", () => {
     await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
     expect(create.mock.calls[1][1].folder.confirmed).toBe(true);
     expect(onCreated).toHaveBeenCalledWith("sp-new");
+  });
+
+  it("选目录后可清空名称并重输自定义名；空名不可创建", async () => {
+    const { create } = setup();
+    renderModal();
+    await chooseFolder();
+    const input = screen.getByLabelText("名称");
+    expect(input).toHaveValue("政务材料");
+    await userEvent.clear(input);
+    expect(input).toHaveValue("");
+    expect(screen.getByRole("button", { name: /创\s*建/ })).toBeDisabled();
+    await userEvent.type(input, "自定义空间");
+    expect(input).toHaveValue("自定义空间");
+    expect(screen.getByRole("button", { name: /创\s*建/ })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: /创\s*建/ }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith("自定义空间", {
+      icon: "folder",
+      color: "teal",
+      folder: { real_path: "/Users/u/政务材料", confirmed: false },
+    }));
   });
 
   it("重名显示真实消息并保留弹窗与已填内容", async () => {

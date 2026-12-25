@@ -2,7 +2,7 @@ import {
   BarChartOutlined, BankOutlined, BgColorsOutlined, CheckOutlined,
   FileTextOutlined, LogoutOutlined, RocketOutlined, SettingOutlined, UserOutlined,
 } from "@ant-design/icons";
-import { Dropdown, Modal, Tooltip, Typography, message, type MenuProps } from "antd";
+import { App, Dropdown, Modal, Tooltip, Typography, type MenuProps } from "antd";
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { authStore } from "../authStore";
@@ -64,6 +64,7 @@ function themeNameOf(selection: AppearanceSelection): string {
 }
 
 export function AccountMenu({ email, displayName, hasOrg, memoryOnly = false }: AccountMenuProps) {
+  const { message } = App.useApp();
   const navigate = useNavigate();
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);

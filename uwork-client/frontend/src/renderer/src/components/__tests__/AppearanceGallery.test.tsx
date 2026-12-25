@@ -1,3 +1,4 @@
+import { App as AntdApp } from "antd";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -15,10 +16,18 @@ function stub(save?: ReturnType<typeof vi.fn>) {
   return { setAppearance };
 }
 
+function renderGallery() {
+  return render(
+    <AntdApp>
+      <AppearanceGallery />
+    </AntdApp>,
+  );
+}
+
 describe("AppearanceGallery（US-CLI-70 主题库；七轮反馈基础三卡＋壁纸四卡）", () => {
   it("基础卡与壁纸卡即时生效并持久化", async () => {
     const { setAppearance } = stub();
-    render(<AppearanceGallery />);
+    renderGallery();
     expect(screen.getByRole("radio", { name: "浅色主题" })).toHaveAttribute("aria-checked", "false");
     await userEvent.click(screen.getByRole("radio", { name: "深色主题" }));
     expect(appearanceStore.get()).toBe("dark");
@@ -32,7 +41,7 @@ describe("AppearanceGallery（US-CLI-70 主题库；七轮反馈基础三卡＋�
   it("点击浅色或深色卡即退出壁纸主题", async () => {
     stub();
     appearanceStore.set("sea-sunset");
-    render(<AppearanceGallery />);
+    renderGallery();
     await userEvent.click(screen.getByRole("radio", { name: "浅色主题" }));
     expect(appearanceStore.get()).toBe("light");
     expect(screen.getByRole("radio", { name: "浅色主题" })).toHaveAttribute("aria-checked", "true");
@@ -40,7 +49,7 @@ describe("AppearanceGallery（US-CLI-70 主题库；七轮反馈基础三卡＋�
 
   it("保存失败回滚到原选择并提示", async () => {
     stub(vi.fn().mockRejectedValue(new Error("磁盘写入失败")));
-    render(<AppearanceGallery />);
+    renderGallery();
     await userEvent.click(screen.getByRole("radio", { name: "深色主题" }));
     expect(appearanceStore.get()).toBe("system");
     expect(await screen.findByText("外观保存失败，请稍后重试")).toBeInTheDocument();
@@ -49,7 +58,7 @@ describe("AppearanceGallery（US-CLI-70 主题库；七轮反馈基础三卡＋�
   it("跟随系统为分裂预览卡：壁纸主题下可直接切回系统", async () => {
     stub();
     appearanceStore.set("night-galaxy");
-    render(<AppearanceGallery />);
+    renderGallery();
     expect(screen.getByRole("radio", { name: "暗夜星河主题" })).toHaveAttribute("aria-checked", "true");
     expect(document.querySelectorAll(".uw-appearance-thumb-half")).toHaveLength(2);
     await userEvent.click(screen.getByRole("radio", { name: "跟随系统主题" }));
@@ -60,7 +69,7 @@ describe("AppearanceGallery（US-CLI-70 主题库；七轮反馈基础三卡＋�
   it("方向键在主题卡间移动且选中跟随焦点；Home/End 跳首尾（roving tabindex）", async () => {
     stub();
     appearanceStore.set("light");
-    render(<AppearanceGallery />);
+    renderGallery();
     const light = screen.getByRole("radio", { name: "浅色主题" });
     expect(light).toHaveAttribute("tabindex", "0");
     expect(screen.getByRole("radio", { name: "暗夜星河主题" })).toHaveAttribute("tabindex", "-1");
@@ -78,7 +87,7 @@ describe("AppearanceGallery（US-CLI-70 主题库；七轮反馈基础三卡＋�
   it("跟随系统选中时系统卡呈选中态且为 roving 停靠点", () => {
     stub();
     appearanceStore.set("system");
-    render(<AppearanceGallery />);
+    renderGallery();
     expect(screen.getByRole("radio", { name: "跟随系统主题" })).toHaveAttribute("tabindex", "0");
     expect(screen.getByRole("radio", { name: "跟随系统主题" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("radio", { name: "浅色主题" })).toHaveAttribute("tabindex", "-1");
@@ -86,7 +95,7 @@ describe("AppearanceGallery（US-CLI-70 主题库；七轮反馈基础三卡＋�
 
   it("壁纸缩略图只承载注册表内置资产 URL，无远程地址", () => {
     stub();
-    const { container } = render(<AppearanceGallery />);
+    const { container } = renderGallery();
     const walls = container.querySelectorAll<HTMLElement>(".uw-appearance-thumb-wallpaper");
     expect(walls).toHaveLength(4);
     for (const node of walls) {
@@ -98,7 +107,7 @@ describe("AppearanceGallery（US-CLI-70 主题库；七轮反馈基础三卡＋�
 
   it("主题卡缩略图带局部明度/主题作用域，画廊不提供 CSS 注入入口", () => {
     stub();
-    const { container } = render(<AppearanceGallery />);
+    const { container } = renderGallery();
     expect(container.querySelector('[data-uw-brightness="dark"][data-uw-theme="dark"]'))
       .not.toBeNull();
     expect(container.querySelector('.uw-appearance-thumb-half[data-uw-brightness="light"]'))
@@ -110,7 +119,7 @@ describe("AppearanceGallery（US-CLI-70 主题库；七轮反馈基础三卡＋�
 
   it("画廊只管主题：字号档位入口在账户菜单外观子菜单，画廊无字号段", () => {
     stub();
-    render(<AppearanceGallery />);
+    renderGallery();
     expect(screen.queryByText("字体大小")).toBeNull();
     expect(screen.queryByRole("radio", { name: "标准" })).toBeNull();
   });

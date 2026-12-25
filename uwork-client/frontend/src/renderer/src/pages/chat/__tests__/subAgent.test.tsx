@@ -1170,7 +1170,7 @@ describe("子 Agent 人机回环（发送框上方卡槽）", () => {
     });
     expect(await screen.findByText("选哪个方案？")).toBeInTheDocument();
     expect(screen.getByText(/子 Agent · 汇总员/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /B/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /B/ }));
     fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
     await waitFor(() => expect(harness.chat.answer).toHaveBeenCalledWith({
       session_id: "s-writer", agent_id: "a-writer", reply_id: "r-worker-ask",
@@ -1374,7 +1374,7 @@ describe("子 Agent 人机回环（发送框上方卡槽）", () => {
         }),
       });
     });
-    fireEvent.click(await screen.findByRole("button", { name: /B/ }));
+    fireEvent.click(await screen.findByRole("radio", { name: /B/ }));
     fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
     await waitFor(() => expect(harness.chat.answer).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByRole("button", { name: "switch-session" }));
@@ -1408,7 +1408,7 @@ describe("子 Agent 人机回环（发送框上方卡槽）", () => {
         }),
       });
     });
-    fireEvent.click(await screen.findByRole("button", { name: /B/ }));
+    fireEvent.click(await screen.findByRole("radio", { name: /B/ }));
     fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
     await waitFor(() => expect(harness.chat.answer).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByRole("button", { name: "switch-session" }));

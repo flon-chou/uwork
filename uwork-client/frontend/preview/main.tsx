@@ -1403,17 +1403,25 @@ const stub = {
   },
   kb: {
     list: () => ok({ kbs: [
-      { kb_id: "kb1", name: "公文模板库", embedding_model: "text-embedding-3-small", dimensions: 1536, collection: "kb1", doc_count: 2, index_status: "ready" },
+      { kb_id: "kb1", name: "公文模板库", description: "整理常用公文模板与写作口径，方便随时查阅", doc_count: 2, created_at: "2026-12-20T09:00:00Z", updated_at: "2026-12-24T09:30:00Z", state: "idle" },
     ] }),
+    create: () => ok({ kb_id: "kb-new", name: "新建知识库", description: "" }),
+    createReadiness: () => Promise.resolve({ ready: true }),
+    update: () => ok({ kb_id: "kb1", name: "公文模板库", description: "整理常用公文模板与写作口径，方便随时查阅", created_at: "2026-12-20T09:00:00Z" }),
     docs: () => ok({ docs: [
-      { doc_id: "doc-1", filename: "政务公文写作规范.md", status: "ready", error: null, chunks: 18 },
-      { doc_id: "doc-2", filename: "历史档案扫描样本.pdf", status: "error", error: "文档解析服务暂不可用", chunks: 0 },
+      { doc_id: "doc-1", filename: "政务公文写作规范.md", size: 2048, content_type: "text/markdown", state: "ready", error_code: null, error_detail: null, created_at: "2026-12-24T09:00:00Z", updated_at: "2026-12-24T09:00:00Z" },
+      { doc_id: "doc-2", filename: "历史档案扫描样本.pdf", size: 4096, content_type: "application/pdf", state: "failed", error_code: "unreadable", error_detail: "扫描件缺少可读取的文字层", created_at: "2026-12-24T09:10:00Z", updated_at: "2026-12-24T09:10:00Z" },
     ] }),
-    create: () => ok({}),
-    disclosure: () => ok({ outbound: "文档分块文本片段与后续检索查询文本", target_service: "云嵌入服务", cost: "嵌入调用按 token 计费", file_count: 0, requires_confirmation: true }),
+    disclosure: () => ok({ outbound: "文档中的文字片段和文档名，以及你在对话中提出的问题", target_service: "平台的文档处理服务", cost: "按用量计费，从积分中扣除", file_count: 1, requires_confirmation: true }),
     importDocs: () => ok({ runs: [] }),
-    remove: () => ok({}),
-    rebuild: () => ok({ runs: [] }),
+    remove: () => ok({ kb_id: "kb1", removed_docs: 0 }),
+    removeDoc: () => ok({ doc_id: "doc-1" }),
+    docText: () => ok({ text: "政务公文写作规范（预览样例文本）", text_size: 14 }),
+    retryDoc: () => ok({ doc_id: "doc-retry", state: "processing" }),
+    supportedTypes: () => ok({ media_types: ["text/markdown", "text/plain", "application/pdf"], extensions: [".md", ".txt", ".pdf"] }),
+    download: () => Promise.resolve({ saved: true, path: "/tmp/preview-doc.md", canceled: false }),
+    previewDoc: () => Promise.resolve({ url: "uwork-kb-doc://doc/kb1/doc-1?session=preview", expires_at: "2030-01-01T00:00:00Z" }),
+    openDocExternally: () => ok({ ok: true }),
   },
 };
 

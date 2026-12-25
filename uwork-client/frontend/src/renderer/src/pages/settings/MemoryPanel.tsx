@@ -1,6 +1,6 @@
 import { ThunderboltOutlined } from "@ant-design/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Space, Tag, Typography, message } from "antd";
+import { App, Button, Space, Tag, Typography } from "antd";
 import { useState } from "react";
 import { detailOf, type MemoryEntryView, type SpaceRowView } from "../../api";
 import { DataList } from "../../components/ui/DataList";
@@ -24,6 +24,7 @@ function parseMemories(result: { status: number; body: Record<string, unknown> }
 }
 
 export function MemoryPanel({ space }: { space: SpaceRowView }) {
+  const { message } = App.useApp();
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState<string | null>(null);
   const { data, isPending, error, refetch } = useMemories(space.id);

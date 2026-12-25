@@ -1,5 +1,5 @@
 import { CloseCircleOutlined, EditOutlined, ReloadOutlined } from "@ant-design/icons";
-import { Button, Input, Modal, Select } from "antd";
+import { App, Button, Input, Modal, Select } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
@@ -61,6 +61,7 @@ interface ActionError {
  * 失败时保留旧键位且不部分改键。
  */
 export function ShortcutsPage() {
+  const { modal } = App.useApp();
   const { data, isPending, error, refetch, isFetching } = useShortcuts();
   const setShortcuts = useSetShortcuts();
   const resetOne = useResetShortcut();
@@ -203,7 +204,7 @@ export function ShortcutsPage() {
   };
   const resetAllWithConfirm = () => {
     if (locked) return;
-    Modal.confirm({
+    modal.confirm({
       title: "全部恢复默认",
       content: "将清除所有自定义快捷键并恢复默认键位，是否继续？",
       okText: "恢复默认",

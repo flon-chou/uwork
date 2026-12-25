@@ -1,5 +1,5 @@
 import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router";
@@ -10,7 +10,13 @@ import { accountKey, publicKey } from "../../queries/keys";
 function renderFlow(
   createOrder = vi.fn(),
   getOrder = vi.fn(),
-  props: { planId?: string; configVersion?: number } = {},
+  props: {
+    planId?: string;
+    configVersion?: number;
+    autoStart?: boolean;
+    onAutoClose?: () => void;
+    onConfigConflict?: () => void;
+  } = {},
 ) {
   vi.stubGlobal("uwork", { billing: { createOrder, getOrder } });
   authStore.set({ accountId: "account-a", email: "a@example.com" });
@@ -18,7 +24,14 @@ function renderFlow(
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <PlanPurchaseFlow planId={props.planId ?? "pln1"} configVersion={props.configVersion ?? 3} label="购买套餐" />
+        <PlanPurchaseFlow
+          planId={props.planId ?? "pln1"}
+          configVersion={props.configVersion ?? 3}
+          label="购买套餐"
+          autoStart={props.autoStart}
+          onAutoClose={props.onAutoClose}
+          onConfigConflict={props.onConfigConflict}
+        />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -111,5 +124,42 @@ describe("PlanPurchaseFlow", () => {
     expect(await screen.findByText("下单失败，请重试")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /重\s*试/ }));
     await waitFor(() => expect(createOrder).toHaveBeenCalledTimes(2));
+  });
+
+  it("autoStart 下单失败显示可重试错误弹窗，重试成功后进入支付", async () => {
+    const createOrder = vi.fn()
+      .mockResolvedValueOnce({ status: 500, body: { detail: "下单失败" } })
+      .mockResolvedValueOnce({ status: 201, body: order });
+    const getOrder = vi.fn().mockResolvedValue({ status: 200, body: order });
+    renderFlow(createOrder, getOrder, { autoStart: true });
+    await waitFor(() => expect(createOrder).toHaveBeenCalledTimes(1));
+    const dialog = await screen.findByRole("dialog", { name: "下单失败" });
+    expect(within(dialog).getByText("下单失败，请重试")).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: /重\s*试/ }));
+    await waitFor(() => expect(createOrder).toHaveBeenCalledTimes(2));
+    expect(await screen.findByTestId("payment-modal")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "下单失败" })).not.toBeInTheDocument();
+  });
+
+  it("autoStart 取消失败弹窗回调关闭并清空错误", async () => {
+    const createOrder = vi.fn().mockResolvedValue({ status: 500, body: {} });
+    const onAutoClose = vi.fn();
+    renderFlow(createOrder, vi.fn(), { autoStart: true, onAutoClose });
+    const dialog = await screen.findByRole("dialog", { name: "下单失败" });
+    await userEvent.click(within(dialog).getByRole("button", { name: /取\s*消/ }));
+    await waitFor(() => expect(onAutoClose).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("dialog", { name: "下单失败" })).not.toBeInTheDocument();
+  });
+
+  it("autoStart 409 配置冲突走 onConfigConflict 交回选择弹窗，不重复弹错误窗", async () => {
+    const createOrder = vi.fn().mockResolvedValue({
+      status: 409, body: { code: "PLAN_CONFIG_CHANGED" },
+    });
+    const onConfigConflict = vi.fn();
+    renderFlow(createOrder, vi.fn(), { autoStart: true, onConfigConflict });
+    await waitFor(() => expect(onConfigConflict).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("dialog", { name: "下单失败" })).not.toBeInTheDocument();
+    expect(screen.queryByText("套餐配置已变更，请刷新后重试")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("payment-modal")).not.toBeInTheDocument();
   });
 });

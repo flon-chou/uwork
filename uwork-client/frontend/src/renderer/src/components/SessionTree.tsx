@@ -1,7 +1,7 @@
 import { EllipsisOutlined, PlusOutlined } from "@ant-design/icons";
 import { Conversations } from "@ant-design/x";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Button, Drawer, Input, Modal, Typography, message } from "antd";
+import { App, Button, Drawer, Input, Modal, Typography } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { detailOf, type SidebarSessionView, type SidebarSpaceView } from "../api";
@@ -69,6 +69,7 @@ function allSessions(view: SidebarView): SidebarSessionView[] {
 }
 
 export function SessionTree({ collapsed }: { collapsed: boolean }) {
+  const { message } = App.useApp();
   const queryClient = useQueryClient();
   const location = useLocation();
   const navigate = useNavigate();
@@ -91,6 +92,7 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
   const [metaSpace, setMetaSpace] = useState<SidebarSpaceView | null>(null);
   const [folderSpace, setFolderSpace] = useState<SidebarSpaceView | null>(null);
   const [archiveSpaceTarget, setArchiveSpaceTarget] = useState<SidebarSpaceView | null>(null);
+  const [archiveSessionTarget, setArchiveSessionTarget] = useState<SidebarSessionView | null>(null);
   const [deleteSpaceTarget, setDeleteSpaceTarget] = useState<SidebarSpaceView | null>(null);
   const [deleteSessionTarget, setDeleteSessionTarget] = useState<SidebarSessionView | null>(null);
   const [renameSessionTarget, setRenameSessionTarget] = useState<SidebarSessionView | null>(null);
@@ -380,7 +382,7 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
     return {
       items: [
         { key: "rename", label: "重命名", onClick: () => setRenameSessionTarget(session) },
-        { key: "archive", label: "归档", danger: true, onClick: () => archiveSession.mutate(session.session_id) },
+        { key: "archive", label: "归档", danger: true, onClick: () => setArchiveSessionTarget(session) },
         {
           key: "delete",
           label: blockReason !== null ? `删除（${deleteBlockLabel(blockReason)}）` : "删除",
@@ -460,6 +462,24 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
         destroyOnHidden
       >
         只归档空间，不删除磁盘文件。
+      </Modal>
+      <Modal
+        open={archiveSessionTarget !== null}
+        title="归档任务"
+        okText="归档"
+        cancelText="取消"
+        okButtonProps={{ danger: true }}
+        cancelButtonProps={{ autoFocus: true }}
+        confirmLoading={archiveSession.isPending}
+        onOk={async () => {
+          if (archiveSessionTarget === null) return;
+          await archiveSession.mutateAsync(archiveSessionTarget.session_id);
+          setArchiveSessionTarget(null);
+        }}
+        onCancel={() => setArchiveSessionTarget(null)}
+        destroyOnHidden
+      >
+        只归档任务，不删除对话记录，可在「设置 → 归档」中恢复。
       </Modal>
       <Modal
         open={deleteSpaceTarget !== null}

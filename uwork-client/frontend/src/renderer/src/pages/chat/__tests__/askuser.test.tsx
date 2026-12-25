@@ -14,6 +14,7 @@
 
 import { readFileSync } from "node:fs";
 import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { AskUserCard } from "../AskUserCard";
 import type { AskBlock } from "../model";
@@ -42,7 +43,7 @@ describe("AskUserCard", () => {
     expect(screen.queryByLabelText(/打断当前轮/)).toBeNull();
     expect(screen.getByText("方案")).toBeInTheDocument();
     expect(screen.getByText("选哪个方案？")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /B/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /B/ }));
     fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onSubmit).toHaveBeenCalledWith([
@@ -73,7 +74,7 @@ describe("AskUserCard", () => {
     fireEvent.click(screen.getByRole("button", { name: /A/ }));
     fireEvent.click(screen.getByRole("button", { name: /B/ }));
     fireEvent.click(screen.getByRole("button", { name: "下一题" }));
-    fireEvent.click(screen.getByRole("button", { name: /本周/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /本周/ }));
     fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onSubmit).toHaveBeenCalledWith([
@@ -130,10 +131,10 @@ describe("AskUserCard 一次一题与逐题导航（R9）", () => {
   it("单选点选项＝选定并自动前进；末题停留不越界", () => {
     const onSubmit = vi.fn();
     render(<AskUserCard asks={[twoQuestions]} submitting={false} onSubmit={onSubmit} />);
-    fireEvent.click(screen.getByRole("button", { name: /B/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /B/ }));
     expect(screen.getByText("何时上线？")).toBeInTheDocument();
     expect(screen.queryByText("选哪个方案？")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /本周/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /本周/ }));
     expect(screen.getByText("何时上线？")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "提交回答" })).toBeInTheDocument();
     expect(onSubmit).not.toHaveBeenCalled();
@@ -155,8 +156,8 @@ describe("AskUserCard 一次一题与逐题导航（R9）", () => {
     const onSubmit = vi.fn();
     render(<AskUserCard asks={[twoQuestions]} submitting={false} onSubmit={onSubmit} />);
     expect(screen.queryByRole("button", { name: "提交回答" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /B/ }));
-    fireEvent.click(screen.getByRole("button", { name: /本周/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /B/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /本周/ }));
     fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onSubmit).toHaveBeenCalledWith([
@@ -173,7 +174,7 @@ describe("AskUserCard 一次一题与逐题导航（R9）", () => {
   it("「无偏好」整包空答退出：任何进度下可点，两问均 selected=[]、other=null 恰一次提交", () => {
     const onSubmit = vi.fn();
     render(<AskUserCard asks={[twoQuestions]} submitting={false} onSubmit={onSubmit} />);
-    fireEvent.click(screen.getByRole("button", { name: /B/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /B/ }));
     expect(screen.getByText("何时上线？")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "无偏好" }));
     expect(onSubmit).toHaveBeenCalledTimes(1);
@@ -200,8 +201,8 @@ describe("AskUserCard 一次一题与逐题导航（R9）", () => {
     render(<AskUserCard asks={[recommended]} submitting={false} onSubmit={onSubmit} />);
     expect(screen.getByText("推荐")).toBeInTheDocument();
     expect(screen.queryByText("A (Recommended)")).toBeNull();
-    expect(screen.getByRole("button", { name: /A/ })).toHaveAttribute("aria-checked", "false");
-    fireEvent.click(screen.getByRole("button", { name: /A/ }));
+    expect(screen.getByRole("radio", { name: /A/ })).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(screen.getByRole("radio", { name: /A/ }));
     fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
     expect(onSubmit).toHaveBeenCalledWith([{
       tool_call_id: "t9",
@@ -214,7 +215,7 @@ describe("AskUserCard 一次一题与逐题导航（R9）", () => {
     const { rerender } = render(
       <AskUserCard asks={[ask()]} submitting={false} onSubmit={onSubmit} />,
     );
-    const option = screen.getByRole("button", { name: /A/ });
+    const option = screen.getByRole("radio", { name: /A/ });
     fireEvent.click(option);
     expect(option.querySelector(".uw-askuser-indicator.is-radio.is-on")).not.toBeNull();
     rerender(<AskUserCard asks={[ask({ questions: [{ ...question, multi_select: true }] })]}
@@ -229,7 +230,7 @@ describe("AskUserCard 一次一题与逐题导航（R9）", () => {
   it("送达未确认不锁卡（2026-12-09 裁定）：选项与提交始终可用", () => {
     const onSubmit = vi.fn();
     render(<AskUserCard asks={[ask()]} submitting={false} onSubmit={onSubmit} />);
-    expect(screen.getByRole("button", { name: /A/ })).not.toBeDisabled();
+    expect(screen.getByRole("radio", { name: /A/ })).not.toBeDisabled();
     expect(screen.getByRole("button", { name: "提交回答" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "核对" })).toBeNull();
   });
@@ -262,14 +263,91 @@ describe("AskUserCard 一次一题与逐题导航（R9）", () => {
         options: [{ label: "本周", description: "本周内" }], multi_select: false }],
     });
     render(<AskUserCard asks={[ask(), secondAsk]} submitting={false} onSubmit={onSubmit} />);
-    fireEvent.click(screen.getByRole("button", { name: /B/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /B/ }));
     expect(screen.getByText("何时上线？")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /本周/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /本周/ }));
     fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
     expect(onSubmit).toHaveBeenCalledWith([
       { tool_call_id: "t9", answers: [{ question: "选哪个方案？", selected: ["B"], other: null }] },
       { tool_call_id: "t10", answers: [{ question: "何时上线？", selected: ["本周"], other: null }] },
     ]);
+  });
+
+  it("单选暴露 radiogroup/radio 语义与 roving tabindex；多选保持勾选组", () => {
+    const { rerender } = render(
+      <AskUserCard asks={[ask({ questions: [question, nextQuestion] })]} submitting={false} onSubmit={vi.fn()} />,
+    );
+    expect(screen.getByRole("radiogroup", { name: "选哪个方案？" })).toBeInTheDocument();
+    const radioA = screen.getByRole("radio", { name: /A/ });
+    const radioB = screen.getByRole("radio", { name: /B/ });
+    expect(radioA).toHaveAttribute("aria-checked", "false");
+    expect(radioA).toHaveAttribute("tabindex", "0");
+    expect(radioB).toHaveAttribute("tabindex", "-1");
+    expect(screen.queryByRole("button", { name: /A/ })).toBeNull();
+    rerender(<AskUserCard asks={[multiFirst]} submitting={false} onSubmit={vi.fn()} />);
+    expect(screen.getByRole("group", { name: "选哪个方案？" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /A/ })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("方向键在选项间移动并让选中跟随；Space 确认后自动前进，末题不自动提交", async () => {
+    const onSubmit = vi.fn();
+    render(
+      <AskUserCard asks={[ask({ questions: [question, nextQuestion] })]} submitting={false} onSubmit={onSubmit} />,
+    );
+    const radioA = screen.getByRole("radio", { name: /A/ });
+    radioA.focus();
+    fireEvent.keyDown(radioA, { key: "ArrowDown" });
+    const radioB = screen.getByRole("radio", { name: /B/ });
+    expect(radioB).toHaveFocus();
+    expect(radioB).toHaveAttribute("aria-checked", "true");
+    expect(radioA).toHaveAttribute("tabindex", "-1");
+    expect(radioB).toHaveAttribute("tabindex", "0");
+    // 方向键只移动选中，不提前跳题
+    expect(screen.getByText("选哪个方案？")).toBeInTheDocument();
+    await userEvent.keyboard(" ");
+    expect(screen.getByText("何时上线？")).toBeInTheDocument();
+    expect(screen.getByText("2/2")).toBeInTheDocument();
+    // 末题单选：选择停留、不自动提交
+    fireEvent.click(screen.getByRole("radio", { name: /本周/ }));
+    expect(screen.getByText("何时上线？")).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /本周/ })).toHaveAttribute("aria-checked", "true");
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("方向键在选项间前后移动并回绕（聚焦跟随）", () => {
+    render(<AskUserCard asks={[ask()]} submitting={false} onSubmit={vi.fn()} />);
+    const radioA = screen.getByRole("radio", { name: /A/ });
+    fireEvent.keyDown(radioA, { key: "ArrowUp" });
+    const radioB = screen.getByRole("radio", { name: /B/ });
+    expect(radioB).toHaveFocus();
+    expect(radioB).toHaveAttribute("aria-checked", "true");
+    fireEvent.keyDown(radioB, { key: "ArrowRight" });
+    expect(radioA).toHaveFocus();
+    expect(radioA).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("收到新一组 ask 时复位到首题，同组切题保留草稿", () => {
+    const { rerender } = render(
+      <AskUserCard asks={[twoQuestions]} submitting={false} onSubmit={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole("radio", { name: /B/ }));
+    expect(screen.getByText("何时上线？")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/其他/), { target: { value: "本周末" } });
+    fireEvent.click(screen.getByRole("button", { name: "上一问" }));
+    expect(screen.getByRole("radio", { name: /B/ })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(screen.getByRole("button", { name: "下一问" }));
+    expect(screen.getByLabelText(/其他/)).toHaveValue("本周末");
+    const nextAsk = ask({
+      id: "t10",
+      tool_call_id: "t10",
+      questions: [
+        { question: "新问题一？", header: "新一", context: null, options: [{ label: "甲", description: "" }], multi_select: false },
+        { question: "新问题二？", header: "新二", context: null, options: [{ label: "乙", description: "" }], multi_select: false },
+      ],
+    });
+    rerender(<AskUserCard asks={[nextAsk]} submitting={false} onSubmit={vi.fn()} />);
+    expect(screen.getByText("新问题一？")).toBeInTheDocument();
+    expect(screen.getByText("1/2")).toBeInTheDocument();
   });
 });
 

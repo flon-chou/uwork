@@ -1,6 +1,7 @@
 // 套餐浏览与购买（US-CLI-203）：选择弹窗（真实商品/购前告知）、确认下单、二维码轮询与关闭保留提示。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App as AntdApp } from "antd";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
@@ -47,9 +48,11 @@ function renderBilling() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/settings/billing?tab=usage"]}>
-        <BillingPage />
-      </MemoryRouter>
+      <AntdApp>
+        <MemoryRouter initialEntries={["/settings/billing?tab=usage"]}>
+          <BillingPage />
+        </MemoryRouter>
+      </AntdApp>
     </QueryClientProvider>,
   );
 }

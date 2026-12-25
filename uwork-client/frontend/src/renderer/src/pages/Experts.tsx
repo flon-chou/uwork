@@ -1,6 +1,6 @@
-import { Badge, Button, Card, Space, Typography, message } from "antd";
+import { App, Button, Card, Space, Typography } from "antd";
 import { useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link } from "react-router";
 import { useExpertMarket, useInstalledExperts } from "../queries/experts";
 import { QueryState } from "../components/QueryState";
 import { CardGrid } from "../components/ui/CardGrid";
@@ -11,7 +11,7 @@ interface InstalledExpert { expert_id: string }
 interface MarketExpert { expert_id: string; name: string; summary: string | null; definition_version: number }
 
 export default function Experts() {
-  const navigate = useNavigate();
+  const { message } = App.useApp();
   const installed = useInstalledExperts();
   const market = useExpertMarket();
   const [installing, setInstalling] = useState<string | null>(null);
@@ -29,6 +29,8 @@ export default function Experts() {
       } else {
         message.error("安装失败，请稍后重试");
       }
+    } catch {
+      message.error("安装失败，请稍后重试");
     } finally {
       setInstalling(null);
     }
@@ -46,10 +48,14 @@ export default function Experts() {
           return (
             <Card
               key={expert.expert_id}
-              title={<Space size={4}><CardTitleButton onClick={() => setDetail(expert)}>{expert.name}</CardTitleButton>{existing && <button type="button" data-testid={`installed-${expert.expert_id}`} onClick={() => navigate("/settings/experts")}><Badge count="已安装" /></button>}</Space>}
+              title={<Space size={4}><CardTitleButton onClick={() => setDetail(expert)}>{expert.name}</CardTitleButton>{existing && <Link to="/settings/experts" className="uw-market-chip uw-market-chip-success" data-testid={`installed-${expert.expert_id}`}>已安装</Link>}</Space>}
               extra={<Typography.Text type="secondary">v{expert.definition_version}</Typography.Text>}>
               <Typography.Paragraph type="secondary" ellipsis={{ rows: 2 }}>{expert.summary ?? "无简介"}</Typography.Paragraph>
-              <div className="uw-card-actions"><Button type="primary" size="small" loading={installing === expert.expert_id} disabled={existing || installing !== null} onClick={() => void install(expert.expert_id)}>{existing ? "已安装" : "安装"}</Button></div>
+              <div className="uw-card-actions">
+                {!existing && (
+                  <Button type="primary" size="small" loading={installing === expert.expert_id} disabled={installing !== null} onClick={() => void install(expert.expert_id)}>安装</Button>
+                )}
+              </div>
             </Card>
           );
         })}</CardGrid>

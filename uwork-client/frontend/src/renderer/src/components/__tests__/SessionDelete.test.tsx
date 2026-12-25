@@ -4,6 +4,7 @@
 // ③delete_block_reason 非空时删除入口禁用并显示对应原因（会话进行中/正在编辑/正在结算）。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App as AntdApp } from "antd";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
@@ -138,18 +139,20 @@ function renderDeleteWorkbench(initialEntry = "/chat"): void {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={[initialEntry]}>
-        <Routes>
-          {/* 侧栏（AppShell 同位）与工作台同树渲染：删除当前任务后能观察到清场与导航 */}
-          <Route path="/chat/*" element={
-            <>
-              <SessionTree collapsed={false} />
-              <ChatWorkspace />
-              <LocationProbe />
-            </>
-          } />
-        </Routes>
-      </MemoryRouter>
+      <AntdApp>
+        <MemoryRouter initialEntries={[initialEntry]}>
+          <Routes>
+            {/* 侧栏（AppShell 同位）与工作台同树渲染：删除当前任务后能观察到清场与导航 */}
+            <Route path="/chat/*" element={
+              <>
+                <SessionTree collapsed={false} />
+                <ChatWorkspace />
+                <LocationProbe />
+              </>
+            } />
+          </Routes>
+        </MemoryRouter>
+      </AntdApp>
     </QueryClientProvider>,
   );
 }

@@ -6,6 +6,7 @@ import {
   MenuUnfoldOutlined,
 } from "@ant-design/icons";
 import {
+  App,
   Button,
   Dropdown,
   Input,
@@ -13,7 +14,6 @@ import {
   Skeleton,
   Spin,
   Typography,
-  message,
   type MenuProps,
 } from "antd";
 import { useRef, useState, type DragEvent } from "react";
@@ -122,6 +122,7 @@ function DocRow({
 }
 
 export default function KnowledgeDetailPage() {
+  const { message } = App.useApp();
   const params = useParams<{ kbId: string }>();
   const kbId = params.kbId ?? "";
   const navigate = useNavigate();

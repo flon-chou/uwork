@@ -3,6 +3,7 @@
 // 新建/编辑弹窗只有库名与简介且建库可用性只取布尔。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App as AntdApp } from "antd";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
@@ -77,12 +78,14 @@ function renderKnowledge() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={["/knowledge"]}>
-        <Routes>
-          <Route path="/knowledge" element={<KnowledgeListPage />} />
-          <Route path="/knowledge/:kbId" element={<div>知识库详情占位</div>} />
-        </Routes>
-      </MemoryRouter>
+      <AntdApp>
+        <MemoryRouter initialEntries={["/knowledge"]}>
+          <Routes>
+            <Route path="/knowledge" element={<KnowledgeListPage />} />
+            <Route path="/knowledge/:kbId" element={<div>知识库详情占位</div>} />
+          </Routes>
+        </MemoryRouter>
+      </AntdApp>
     </QueryClientProvider>,
   );
 }

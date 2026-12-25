@@ -3,7 +3,7 @@
 // 已登录账号则为接受路径（邮箱不一致给 INVITATION_EMAIL_MISMATCH 提示与换号引导）。
 // 渲染层零 electron 导入（GUARDRAIL-14），全部经 preload 白名单 IPC。
 
-import {Alert, Button, Form, Input, Typography, message} from "antd";
+import {Alert, App, Button, Form, Input, Typography} from "antd";
 import {useEffect, useState} from "react";
 import {useNavigate} from "react-router";
 import {AuthLayout} from "../components/AuthLayout";
@@ -14,6 +14,7 @@ import {detailOf} from "../api";
 
 
 export default function InvitedRegister({token}: {token: string}) {
+  const { message } = App.useApp();
   const [submitting, setSubmitting] = useState(false);
   const [emailMismatch, setEmailMismatch] = useState(false);
   const [acceptError, setAcceptError] = useState<string | null>(null);

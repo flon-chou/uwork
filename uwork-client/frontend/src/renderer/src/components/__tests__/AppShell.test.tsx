@@ -348,6 +348,35 @@ describe("主卡错误边界作用域", () => {
       errorSpy.mockRestore();
     }
   });
+
+  it("非聊天非设置页使用中性兜底文案，路由切换后重置错误边界", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    function PageSubtree() {
+      const location = useLocation();
+      if (location.pathname === "/knowledge") throw new Error("页面渲染失败");
+      return <p>页面内容已恢复</p>;
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/knowledge"]}>
+          <Routes>
+            <Route path="*" element={<AppShell><PageSubtree /></AppShell>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    try {
+      expect(await screen.findByText("页面暂时无法显示")).toBeInTheDocument();
+      expect(screen.queryByText("对话暂时无法显示")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "返回新会话" })).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole("link", { name: /能力市场/ }));
+      expect(await screen.findByText("页面内容已恢复")).toBeInTheDocument();
+      expect(screen.queryByText("页面暂时无法显示")).not.toBeInTheDocument();
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
 });
 
 describe("外壳导航（Q6/Q13）", () => {

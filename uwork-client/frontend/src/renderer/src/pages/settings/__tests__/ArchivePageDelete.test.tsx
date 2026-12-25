@@ -3,6 +3,7 @@
 // 409 阻塞原因（extra.reason）映射为可理解文案。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App as AntdApp } from "antd";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -53,7 +54,9 @@ function renderArchive(): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <ArchivePage />
+      <AntdApp>
+        <ArchivePage />
+      </AntdApp>
     </QueryClientProvider>,
   );
 }

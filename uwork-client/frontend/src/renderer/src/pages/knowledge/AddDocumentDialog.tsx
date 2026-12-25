@@ -1,4 +1,4 @@
-import { Modal, Typography, message } from "antd";
+import { App, Modal, Typography } from "antd";
 import { useEffect, useState } from "react";
 import type { KbDisclosure, KbSupportedTypes } from "../../api";
 import {
@@ -50,6 +50,7 @@ function readFileAsB64(file: File): Promise<StagedFile> {
 
 /** 添加文档：校验上限与支持类型 → 读取文件 → 告知确认门（本地档不弹窗）→ 提交导入。 */
 export function AddDocumentDialog({ kbId, files, supported, onClose }: AddDocumentDialogProps) {
+  const { message } = App.useApp();
   const importDocs = useImportDocs(kbId);
   const [prepared, setPrepared] = useState<{ files: StagedFile[]; disclosure: KbDisclosure } | null>(null);
   const [processing, setProcessing] = useState(false);

@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App as AntdApp } from "antd";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
@@ -49,13 +50,15 @@ function renderList(route = "/chat", view: typeof sessions | { status: number; b
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[route]}>
-        <Routes>
-          <Route path="/chat" element={<SessionTree collapsed={false} />} />
-          <Route path="/chat/:sessionId/:agentId" element={<SessionTree collapsed={false} />} />
-        </Routes>
-        <LocationProbe />
-      </MemoryRouter>
+      <AntdApp>
+        <MemoryRouter initialEntries={[route]}>
+          <Routes>
+            <Route path="/chat" element={<SessionTree collapsed={false} />} />
+            <Route path="/chat/:sessionId/:agentId" element={<SessionTree collapsed={false} />} />
+          </Routes>
+          <LocationProbe />
+        </MemoryRouter>
+      </AntdApp>
     </QueryClientProvider>,
   );
   return { interrupt, update, archive, archiveSession, renameSession };
@@ -265,10 +268,23 @@ describe("SessionList（Conversations）", () => {
     }));
   });
 
-  it("会话菜单可归档会话", async () => {
+  it("会话归档需二次确认（危险确认钮、默认焦点取消）并向归档接口提交", async () => {
     const { archiveSession } = renderList();
     await userEvent.click(await screen.findByRole("button", { name: "会话操作 按会话一" }));
     await userEvent.click(await screen.findByText("归档"));
+    expect(archiveSession).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole("dialog", { name: "归档任务" });
+    expect(within(dialog).getByText(/不删除对话记录/)).toBeInTheDocument();
+    const confirm = within(dialog).getByRole("button", { name: /归\s*档/ });
+    expect(confirm).toHaveClass("ant-btn-dangerous");
+    const cancel = within(dialog).getByRole("button", { name: /取\s*消/ });
+    expect(cancel).toHaveFocus();
+    await userEvent.click(cancel);
+    expect(archiveSession).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "会话操作 按会话一" }));
+    await userEvent.click(await screen.findByText("归档"));
+    const secondDialog = await screen.findByRole("dialog", { name: "归档任务" });
+    await userEvent.click(within(secondDialog).getByRole("button", { name: /归\s*档/ }));
     await waitFor(() => expect(archiveSession).toHaveBeenCalledWith("s1"));
   });
 });

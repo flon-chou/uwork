@@ -13,7 +13,7 @@
 - 只收 questions 白名单结构（main 投影载荷），路径/凭证/原始报文不进 renderer。
 */
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Typography } from "antd";
 import { QuestionCircleOutlined } from "@ant-design/icons";
 import { IconChevronLeft, IconChevronRight } from "../../components/ui/ChevronIcon";
@@ -41,6 +41,7 @@ export function AskUserCard({
 }: AskUserCardProps) {
   const [drafts, setDrafts] = useState<Record<string, AnswerDraft>>({});
   const [currentIndex, setCurrentIndex] = useState(0);
+  const optionsRef = useRef<HTMLDivElement>(null);
 
   const flat = asks.flatMap((ask) =>
     ask.questions.map((question) => ({
@@ -50,6 +51,10 @@ export function AskUserCard({
     })),
   );
   const total = flat.length;
+  const askSignature = flat.map((item) => item.key).join("\n");
+  useEffect(() => {
+    setCurrentIndex(0);
+  }, [askSignature]);
 
   const draftOf = (key: string): AnswerDraft => drafts[key] ?? { selected: [], other: "" };
   const setDraft = (key: string, next: AnswerDraft): void => {
@@ -77,6 +82,27 @@ export function AskUserCard({
     }
     setDraft(key, { ...draft, selected: [label] });
     goTo(questionIndex + 1);
+  };
+
+  /** 单选 radiogroup 方向键：在选项间移动并让选中随焦点移动，不立即提交/前进。 */
+  const moveRadioSelection = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    optionIndex: number,
+    question: AskQuestion,
+    entryKey: string,
+  ): void => {
+    if (submitting) return;
+    const step = event.key === "ArrowDown" || event.key === "ArrowRight"
+      ? 1
+      : event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 0;
+    if (step === 0) return;
+    event.preventDefault();
+    const count = question.options.length;
+    if (count === 0) return;
+    const nextIndex = (optionIndex + step + count) % count;
+    setDraft(entryKey, { ...draftOf(entryKey), selected: [question.options[nextIndex].label] });
+    const radios = optionsRef.current?.querySelectorAll<HTMLElement>('[role="radio"]');
+    radios?.[nextIndex]?.focus();
   };
 
   const submit = (): void => {
@@ -154,33 +180,44 @@ export function AskUserCard({
             {entry.question.context}
           </Typography.Text>
         )}
-        <div className="uw-askuser-options" role={entry.question.multi_select ? "group" : "radiogroup"}
+        <div className="uw-askuser-options" ref={optionsRef} role={entry.question.multi_select ? "group" : "radiogroup"}
           aria-label={entry.question.question}>
-          {entry.question.options.map((option) => {
-            const selected = draft.selected.includes(option.label);
-            const recommended = isRecommendedLabel(option.label);
-            return (
-              <button
-                key={option.label}
-                type="button"
-                className={`uw-askuser-option${selected ? " is-selected" : ""}`}
-                aria-pressed={entry.question.multi_select ? selected : undefined}
-                aria-checked={entry.question.multi_select ? undefined : selected}
-                disabled={submitting}
-                title={option.description}
-                onClick={() => toggleOption(entry.key, entry.question, option.label, index)}
-              >
-                <span className={`uw-askuser-indicator is-${entry.question.multi_select ? "checkbox" : "radio"}${selected ? " is-on" : ""}`} aria-hidden="true" />
-                <span className="uw-askuser-option-body">
-                  <span className="uw-askuser-option-label">
-                    {displayLabel(option.label)}
-                    {recommended && <span className="uw-askuser-recommended">推荐</span>}
+          {(() => {
+            const multi = entry.question.multi_select;
+            const selectedOptionIndex = entry.question.options
+              .findIndex((option) => draft.selected.includes(option.label));
+            return entry.question.options.map((option, optionIndex) => {
+              const selected = draft.selected.includes(option.label);
+              const recommended = isRecommendedLabel(option.label);
+              const tabbable = selectedOptionIndex >= 0 ? optionIndex === selectedOptionIndex : optionIndex === 0;
+              return (
+                <button
+                  key={option.label}
+                  type="button"
+                  role={multi ? undefined : "radio"}
+                  className={`uw-askuser-option${selected ? " is-selected" : ""}`}
+                  aria-pressed={multi ? selected : undefined}
+                  aria-checked={multi ? undefined : selected}
+                  tabIndex={multi ? undefined : tabbable ? 0 : -1}
+                  disabled={submitting}
+                  title={option.description}
+                  onClick={() => toggleOption(entry.key, entry.question, option.label, index)}
+                  onKeyDown={multi
+                    ? undefined
+                    : (event) => moveRadioSelection(event, optionIndex, entry.question, entry.key)}
+                >
+                  <span className={`uw-askuser-indicator is-${multi ? "checkbox" : "radio"}${selected ? " is-on" : ""}`} aria-hidden="true" />
+                  <span className="uw-askuser-option-body">
+                    <span className="uw-askuser-option-label">
+                      {displayLabel(option.label)}
+                      {recommended && <span className="uw-askuser-recommended">推荐</span>}
+                    </span>
+                    <span className="uw-askuser-option-desc">{option.description}</span>
                   </span>
-                  <span className="uw-askuser-option-desc">{option.description}</span>
-                </span>
-              </button>
-            );
-          })}
+                </button>
+              );
+            });
+          })()}
         </div>
         <input
           className="uw-askuser-other"

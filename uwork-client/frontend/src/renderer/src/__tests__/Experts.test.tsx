@@ -1,6 +1,7 @@
 // 专家市场页：市场列表、已安装徽标跳转我的能力、安装 IPC；不承担已安装管理动作。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App as AntdApp } from "antd";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -75,8 +76,10 @@ function renderPage(): void {
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <CurrentPath />
-        <Experts />
+        <AntdApp>
+          <CurrentPath />
+          <Experts />
+        </AntdApp>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -94,7 +97,15 @@ describe("Experts 专家市场页", () => {
     expect(await screen.findByText("公文专家")).toBeInTheDocument();
     const title = screen.getAllByTestId("card-title-button")[0];
     expect(title.closest(".ant-card-head-title")).toContainElement(title);
-    expect(screen.getByTestId("installed-expertaaaa222")).toBeInTheDocument();
+    const installedChip = screen.getByTestId("installed-expertaaaa222");
+    expect(installedChip).toHaveTextContent("已安装");
+    expect(installedChip).toHaveClass("uw-market-chip", "uw-market-chip-success");
+    expect(installedChip).toHaveAttribute("href", "/settings/experts");
+    expect(installedChip.closest("button")).toBeNull();
+    // 已安装卡片只保留单一已安装态，不重复渲染禁用安装钮
+    expect(screen.getAllByText("已安装")).toHaveLength(1);
+    expect(within(screen.getByText("公文专家").closest(".ant-card") as HTMLElement)
+      .queryByRole("button", { name: /安\s*装/ })).toBeNull();
     expect(screen.queryByRole("heading", { name: "已安装" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /停\s*用/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /移\s*除/ })).not.toBeInTheDocument();
@@ -102,7 +113,7 @@ describe("Experts 专家市场页", () => {
     expect(screen.getByRole("link", { name: "我的专家" })).toHaveAttribute("href", "/settings/experts");
   });
 
-  it("已安装徽标点击跳转我的能力", async () => {
+  it("已安装态点击跳转我的专家设置页，不打开详情弹窗", async () => {
     vi.stubGlobal("uwork", uworkStub);
     renderPage();
     fireEvent.click(await screen.findByTestId("installed-expertaaaa222"));
@@ -117,5 +128,19 @@ describe("Experts 专家市场页", () => {
     const card = (await screen.findByText("会议纪要专家")).closest(".ant-card") as HTMLElement;
     fireEvent.click(within(card).getByRole("button", { name: /安\s*装/ }));
     await waitFor(() => expect(installCalls).toEqual(["expertbbbb333"]));
+  });
+
+  it("安装 IPC 拒绝时给出错误提示且不产生未处理拒绝", async () => {
+    vi.stubGlobal("uwork", {
+      ...uworkStub,
+      experts: {
+        ...uworkStub.experts,
+        install: vi.fn().mockRejectedValue(new Error("ipc down")),
+      },
+    });
+    renderPage();
+    const card = (await screen.findByText("会议纪要专家")).closest(".ant-card") as HTMLElement;
+    fireEvent.click(within(card).getByRole("button", { name: /安\s*装/ }));
+    expect(await screen.findByText("安装失败，请稍后重试")).toBeInTheDocument();
   });
 });

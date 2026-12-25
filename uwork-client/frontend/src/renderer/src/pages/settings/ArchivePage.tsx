@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { Button, Typography, message } from "antd";
+import { App, Button, Typography } from "antd";
 import type { ReactNode } from "react";
 import { WorkspaceIcon } from "../../components/WorkspaceIcon";
 import { DangerButton } from "../../components/ui/DangerButton";
@@ -38,6 +38,7 @@ function Section<T>({ title, empty, query, children }: {
 }
 
 export function ArchivePage() {
+  const { message } = App.useApp();
   const queryClient = useQueryClient();
   const accountId = useAuthStore((session) => session?.accountId ?? null);
   const archivedSpaces = useArchivedSpaces();

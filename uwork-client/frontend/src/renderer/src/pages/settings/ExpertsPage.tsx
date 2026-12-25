@@ -1,6 +1,6 @@
 import { PlusOutlined, TeamOutlined } from "@ant-design/icons";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, Input, Modal, Typography, message } from "antd";
+import { App, Button, Input, Typography } from "antd";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { useAuthStore } from "../../authStore";
@@ -25,6 +25,7 @@ interface InstalledExpert {
 }
 
 export function ExpertsPage() {
+  const { message, modal } = App.useApp();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const accountId = useAuthStore((session) => session?.accountId ?? null);
@@ -43,7 +44,7 @@ export function ExpertsPage() {
     else message.error(enabled ? "启用失败，请重试" : "停用失败，请重试");
   };
   const remove = (expert: InstalledExpert) => {
-    Modal.confirm({
+    modal.confirm({
       title: "确认彻底移除专家",
       content: "将删除本地安装记录，绑定能力保留。",
       okText: "移除",

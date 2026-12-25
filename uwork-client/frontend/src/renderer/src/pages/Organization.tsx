@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Input, Modal, Progress, Skeleton, Space, Tag, Typography, message } from "antd";
+import { Alert, App, Button, Card, Input, Modal, Progress, Skeleton, Space, Tag, Typography } from "antd";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { useOrgMe } from "../queries/identity";
@@ -12,6 +12,7 @@ interface MeOrg { organization: { id: string; name: string; status: string } | n
 interface SpaceRow { id: string; name: string; status: "active" | "archived" | "deleted"; version: number }
 
 export default function Organization() {
+  const { message } = App.useApp();
   const navigate = useNavigate();
   const me = useOrgMe();
   const catalog = useModelCatalog();

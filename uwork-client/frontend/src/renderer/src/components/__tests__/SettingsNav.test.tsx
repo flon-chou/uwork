@@ -6,7 +6,7 @@ import { SettingsNav, settingsSections } from "../SettingsNav";
 
 describe("SettingsNav", () => {
   it("渲染设置、功能、数据与安全三组与末位关于", () => {
-    render(
+    const { container } = render(
       <MemoryRouter initialEntries={["/settings/models"]}>
         <SettingsNav onBack={vi.fn()} />
       </MemoryRouter>,
@@ -23,6 +23,19 @@ describe("SettingsNav", () => {
     expect(screen.getAllByRole("link").at(-1)).toHaveAccessibleName("关于");
     expect(screen.queryByRole("link", { name: "工作空间" })).toBeNull();
     expect(screen.getByRole("link", { name: "模型" })).toHaveClass("uw-nav-item-active");
+
+    // 正典分组归属：设置（通用、套餐与积分、外观、快捷键、通知）｜功能（模型、我的能力、专家、记忆）｜
+    // 数据与安全（存储、本地数据、归档）；关于末位独立
+    const groups = [...container.querySelectorAll(".uw-settings-nav-group")].map((group) => ({
+      label: group.querySelector("[data-testid='settings-group-label']")?.textContent,
+      links: [...group.querySelectorAll("a")].map((link) => link.getAttribute("aria-label")),
+    }));
+    expect(groups).toEqual([
+      { label: "设置", links: ["通用", "套餐与积分", "外观", "快捷键", "通知"] },
+      { label: "功能", links: ["模型", "我的能力", "专家", "记忆"] },
+      { label: "数据与安全", links: ["存储", "本地数据", "归档"] },
+    ]);
+    expect(container.querySelector(".uw-settings-nav-tail a")).toHaveAttribute("aria-label", "关于");
   });
 
   it("导航描述与设置页职责一致", () => {

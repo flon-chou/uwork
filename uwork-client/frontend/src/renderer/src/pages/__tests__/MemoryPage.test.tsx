@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App as AntdApp } from "antd";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
@@ -30,7 +31,9 @@ function setup(listResult: AuthCallResult = ok({ spaces })) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <QueryClientProvider client={client}>
-      <MemoryRouter><MemoryPage /></MemoryRouter>
+      <AntdApp>
+        <MemoryRouter><MemoryPage /></MemoryRouter>
+      </AntdApp>
     </QueryClientProvider>,
   );
   return { ...view, list, memories, deleteMemory, dream };

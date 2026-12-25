@@ -42,6 +42,16 @@ describe("AppErrorBoundary", () => {
     expect(screen.queryByText("对话暂时无法显示")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "返回新会话" })).not.toBeInTheDocument();
   });
+
+  it("非聊天非设置页使用中性兜底文案，不出现对话用语", () => {
+    render(
+      <AppErrorBoundary level="card" scope="page"><Broken /></AppErrorBoundary>,
+    );
+    expect(screen.getByText("页面暂时无法显示")).toBeInTheDocument();
+    expect(screen.getByText(/请切换其他页面或重新载入界面/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "返回首页" })).toBeInTheDocument();
+    expect(screen.queryByText(/对话|会话/)).not.toBeInTheDocument();
+  });
 });
 
 describe("错误兜底返回跳转", () => {

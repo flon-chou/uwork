@@ -1,3 +1,4 @@
+import { App as AntdApp } from "antd";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router";
@@ -42,17 +43,19 @@ function renderPicker(overrides: Partial<WorkspacePickerProps> = {}) {
     },
   });
   const view = render(
-    <MemoryRouter>
-      <WorkspacePicker
-        spaces={spaces}
-        value={null}
-        onChange={onChange}
-        onRenamed={onRenamed}
-        onCreated={onCreated}
-        {...overrides}
-      />
-      <LocationProbe />
-    </MemoryRouter>,
+    <AntdApp>
+      <MemoryRouter>
+        <WorkspacePicker
+          spaces={spaces}
+          value={null}
+          onChange={onChange}
+          onRenamed={onRenamed}
+          onCreated={onCreated}
+          {...overrides}
+        />
+        <LocationProbe />
+      </MemoryRouter>
+    </AntdApp>,
   );
   return { onChange, onRenamed, onCreated, update, create, unmount: view.unmount };
 }

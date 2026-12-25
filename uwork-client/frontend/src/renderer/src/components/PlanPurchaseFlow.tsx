@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Modal, Space, message } from "antd";
+import { Alert, App, Button, Modal, Space } from "antd";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { OrderView } from "../api";
 import { authStore, useAuthStore } from "../authStore";
@@ -25,6 +25,7 @@ export function PlanPurchaseFlow({
   planId, configVersion, label, title = "确认购买", description, disabled, block,
   autoStart = false, onAutoClose, onConfigConflict,
 }: PlanPurchaseFlowProps) {
+  const { message } = App.useApp();
   const queryClient = useQueryClient();
   const currentAccountId = useAuthStore((session) => session?.accountId ?? null);
   const [open, setOpen] = useState(false);
@@ -63,7 +64,6 @@ export function PlanPurchaseFlow({
   const start = async () => {
     if (planId === "") return;
     setSubmitting(true);
-    setError(null);
     try {
       const result = await window.uwork.billing.createOrder({ plan_id: planId, config_version: configVersion });
       if (result.status === 409 && result.body.code === "PLAN_CONFIG_CHANGED") {
@@ -76,6 +76,7 @@ export function PlanPurchaseFlow({
         setError("下单失败，请重试");
         return;
       }
+      setError(null);
       setOrder(result.body as unknown as OrderView);
       setOrderAccountId(authStore.get()?.accountId ?? null);
       setPaid(false);
@@ -118,6 +119,15 @@ export function PlanPurchaseFlow({
             {error !== null && <Alert type="error" showIcon title={error} />}
             {error === "下单失败，请重试" && <Button onClick={() => void start()}>重试</Button>}
           </Space>
+        </Modal>
+      )}
+      {/* autoStart 跳过确认弹窗后无可见错误面：非冲突失败以可重试弹窗承接；409 冲突交回选择弹窗提示 */}
+      {autoStart && error === "下单失败，请重试" && (
+        <Modal open title="下单失败" okText="重试" cancelText="取消"
+          confirmLoading={submitting}
+          onOk={() => void start()}
+          onCancel={() => { setError(null); onAutoClose?.(); }}>
+          {error}
         </Modal>
       )}
       <PaymentQrModal order={order} paid={paid} status={poll.data?.status}

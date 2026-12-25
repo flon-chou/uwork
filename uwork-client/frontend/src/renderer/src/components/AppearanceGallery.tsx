@@ -1,6 +1,6 @@
 import { useRef, type ReactNode } from "react";
 import { CheckOutlined } from "@ant-design/icons";
-import { message } from "antd";
+import { App } from "antd";
 import { appearanceStore, useAppearanceSelection } from "../appearanceStore";
 import { themeById, wallpaperThemes, type ThemeMeta } from "../theme/registry";
 import type { AppearanceSelection } from "../../../shared/appearance";
@@ -104,6 +104,7 @@ function GalleryCard({ id, name, desc, thumb, selected, stop, index, refs, onCho
 }
 
 export function AppearanceGallery() {
+  const { message } = App.useApp();
   const current = useAppearanceSelection();
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const cards: Array<{ id: AppearanceSelection; name: string; desc: string; meta: ThemeMeta | null }> = [

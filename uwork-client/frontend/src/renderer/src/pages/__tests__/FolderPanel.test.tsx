@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { App as AntdApp } from "antd";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FolderPanel } from "../settings/FolderPanel";
@@ -31,7 +32,9 @@ function renderPanel(folders: Record<string, unknown>[], setPrimary = vi.fn(() =
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <FolderPanel space={space} />
+      <AntdApp>
+        <FolderPanel space={space} />
+      </AntdApp>
     </QueryClientProvider>,
   );
   return { setPrimary };
@@ -54,5 +57,16 @@ describe("FolderPanel 用户文案", () => {
     await userEvent.click(await screen.findByRole("button", { name: /确认设主/ }));
     await waitFor(() => expect(setPrimary).toHaveBeenCalledWith("space-1", "folder-1"));
     expect(await screen.findByText(/已设为主文件夹/)).not.toHaveTextContent("§8.3");
+  });
+
+  it("解绑按钮位于行尾操作区，不占行首 leading", async () => {
+    renderPanel([
+      { id: "folder-1", real_path: "/tmp/workspace", is_primary: true, available: true },
+    ]);
+    const row = (await screen.findByText("/tmp/workspace")).closest(".uw-data-row") as HTMLElement;
+    expect(row.querySelector(".uw-data-row-leading")).toBeNull();
+    const actions = row.querySelector(".uw-data-row-actions") as HTMLElement;
+    expect(within(actions).getByText("主文件夹")).toBeInTheDocument();
+    expect(within(actions).getByRole("button", { name: /解\s*绑/ })).toBeInTheDocument();
   });
 });

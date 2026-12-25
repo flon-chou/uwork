@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, Switch, Tag, message } from "antd";
+import { App, Button, Switch, Tag } from "antd";
 import { billingCycleLabel, subscriptionStatusLabel } from "../copy/labels";
 import { formatDate } from "../format/datetime";
 import { useSubscription } from "../queries/billing";
@@ -13,6 +13,7 @@ import {
 } from "./settings/SettingsLayout";
 
 export function MySubscriptionCard({ onChoosePlan, onShowOrders }: { onChoosePlan?: () => void; onShowOrders?: () => void }) {
+  const { message } = App.useApp();
   const queryClient = useQueryClient();
   const accountId = useAuthStore((session) => session?.accountId ?? null);
   const { data, isLoading, isError, refetch } = useSubscription();

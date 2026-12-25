@@ -1,6 +1,7 @@
 // 套餐与积分：订阅摘要、套餐选择弹窗（周期筛选/plan_id/配置冲突重确认）、原订单继续支付与购买记录。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App as AntdApp } from "antd";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
@@ -82,9 +83,11 @@ function renderBilling(route = "/settings/billing?tab=usage") {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={[route]}>
-        <BillingPage />
-      </MemoryRouter>
+      <AntdApp>
+        <MemoryRouter initialEntries={[route]}>
+          <BillingPage />
+        </MemoryRouter>
+      </AntdApp>
     </QueryClientProvider>,
   );
 }
@@ -171,7 +174,9 @@ describe("套餐选择与订阅摘要", () => {
     });
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={["/settings/billing?tab=usage"]}><BillingPage /></MemoryRouter>
+        <AntdApp>
+          <MemoryRouter initialEntries={["/settings/billing?tab=usage"]}><BillingPage /></MemoryRouter>
+        </AntdApp>
       </QueryClientProvider>,
     );
     expect(await screen.findByTestId("subscription-empty")).toBeInTheDocument();

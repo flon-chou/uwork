@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Form, Input, Modal, message } from "antd";
+import { App, Form, Input, Modal } from "antd";
 import { WorkspaceMetaFields } from "./WorkspaceMetaFields";
 
 export interface SpaceMetaDialogProps {
@@ -15,6 +15,7 @@ export interface SpaceMetaDialogProps {
 }
 
 export function SpaceMetaDialog({ open, space, onClose, onSaved }: SpaceMetaDialogProps) {
+  const { message } = App.useApp();
   const [name, setName] = useState("");
   const [icon, setIcon] = useState("folder");
   const [color, setColor] = useState("teal");

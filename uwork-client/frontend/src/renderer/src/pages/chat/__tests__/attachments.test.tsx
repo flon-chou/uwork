@@ -2,6 +2,7 @@
 // 桥取沙箱 iframe，关闭 tab 撤销预览会话；动作只传 attachment_id，不传路径。
 
 import { useEffect, useRef } from "react";
+import { App as AntdApp } from "antd";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ComposerAttachments, MessageAttachmentList } from "../AttachmentList";
@@ -163,9 +164,11 @@ describe("WorkspacePanel 文档面板", () => {
 
   function renderPanel(initial: AttachmentView) {
     return render(
-      <AttachmentPanelProvider>
-        <PanelHarness initial={initial} />
-      </AttachmentPanelProvider>,
+      <AntdApp>
+        <AttachmentPanelProvider>
+          <PanelHarness initial={initial} />
+        </AttachmentPanelProvider>
+      </AntdApp>,
     );
   }
 

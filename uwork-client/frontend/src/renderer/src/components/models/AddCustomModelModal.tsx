@@ -1,6 +1,6 @@
 import { LinkOutlined } from "@ant-design/icons";
 import { useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Collapse, Form, Input, InputNumber, Modal, Segmented, Select, Space, Switch, Tag, Typography, message } from "antd";
+import { Alert, App, Button, Collapse, Form, Input, InputNumber, Modal, Segmented, Select, Space, Switch, Tag, Typography } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AuthCallResult } from "../../api";
 import { useAuthStore } from "../../authStore";
@@ -25,6 +25,7 @@ function resultDetail(result: AuthCallResult): string {
 }
 
 export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { message } = App.useApp();
   const queryClient = useQueryClient();
   const accountId = useAuthStore((session) => session?.accountId ?? null);
   const providers = useByokProviders();

@@ -41,7 +41,7 @@ const LIGHT_SURFACES: Pick<
 > = {
   textPrimary: "#1A1F26",
   textSecondary: "#545D69",
-  textTertiary: "#6A7380",
+  textTertiary: "#5E6773",
   bgContainer: "#F8F9FA",
   bgElevated: "#FFFFFF",
   bgCanvas: "#F0F3F6",

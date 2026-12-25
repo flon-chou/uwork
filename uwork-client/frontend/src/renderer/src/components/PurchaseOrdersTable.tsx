@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type HTMLAttributes } from "react";
-import { Alert, Button, Empty, Pagination, Select, Table, Tag, Typography, message } from "antd";
+import { Alert, App, Button, Empty, Pagination, Select, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useQueryClient } from "@tanstack/react-query";
 import type { OrderView, PersonalOrderView } from "../api";
@@ -14,6 +14,7 @@ import { PaymentQrModal } from "./PaymentQrModal";
 
 /** 本人个人购买记录（§5.14）：支持按原订单重取支付凭据继续支付（不新建订单）。 */
 export function PurchaseOrdersTable() {
+  const { message } = App.useApp();
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(20);
   const [status, setStatus] = useState("");

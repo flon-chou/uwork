@@ -1,4 +1,4 @@
-import { Form, Input, Modal, Typography, message } from "antd";
+import { App, Form, Input, Modal, Typography } from "antd";
 import { useEffect, useState } from "react";
 import { KB_COPY, kbCreateErrorMessage, kbErrorMessage } from "../../copy/knowledge";
 import { useCreateKb, useKbCreateReadiness, useUpdateKb } from "../../queries/kb";
@@ -30,6 +30,7 @@ export function KbMetaDialog({
   onCancel,
   onSaved,
 }: KbMetaDialogProps) {
+  const { message } = App.useApp();
   const [form] = Form.useForm<KbMetaForm>();
   const [submitting, setSubmitting] = useState(false);
   const createKb = useCreateKb();

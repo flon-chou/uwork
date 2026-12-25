@@ -2,7 +2,7 @@ import {
   AppstoreOutlined, BookOutlined,
   SettingOutlined, TeamOutlined,
 } from "@ant-design/icons";
-import { message } from "antd";
+import { App } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
 import { useAuthStore } from "../authStore";
@@ -41,6 +41,7 @@ export function sidebarToggleLeft(isMac: boolean, isFullscreen: boolean): number
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const { message } = App.useApp();
   const isMac = isMacPlatform();
   // 首帧读本地缓存（C2）：避免 IPC 异步返回前侧栏位移跳动
   const [collapsed, setCollapsed] = useState(() => {
@@ -116,6 +117,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const hasOrg = orgMe?.status === 200
     && Boolean((orgMe.body as { organization?: unknown }).organization);
   const inChat = location.pathname === "/" || location.pathname === "/chat";
+  // 聊天子树在草稿首轮 replace 导航间必须保持挂载；非聊天页按路径重置边界
+  const inChatRoute = location.pathname === "/" || location.pathname.startsWith("/chat");
   const toggle = (next: boolean) => {
     setCollapsed(next);
     // 折叠状态同步写本地缓存，重启首帧即得
@@ -225,8 +228,13 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className={`uw-main uw-recipe-canvas${inChat ? "" : " uw-main-nonchat"}`}>
           <OfflineBanner />
           <SessionStatusBridge />
-          {/* 仅设置路由路径变化重置错误边界；聊天草稿首轮 replace 导航不得 remount 子树 */}
-          <AppErrorBoundary key={inSettings ? location.pathname : "chat"} level="card" scope={inSettings ? "settings" : "chat"}>{children}</AppErrorBoundary>
+          {/* 仅设置路由与非聊天页路径变化重置错误边界；聊天草稿首轮 replace 导航不得 remount 子树 */}
+          <AppErrorBoundary
+            key={inSettings || !inChatRoute ? location.pathname : "chat"}
+            level="card"
+            scope={inSettings ? "settings" : inChatRoute ? "chat" : "page"}>
+            {children}
+          </AppErrorBoundary>
         </div>
       </AppDock>
       {/* 常驻切换钮：两态同位锚定红绿灯旁，同一 DOM 节点持续存在，切换后焦点自然保留 */}

@@ -2,6 +2,7 @@
 // 预览/原文切换、复制/下载/删除、处理中与失败文案、添加文档告知确认门与上限。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App as AntdApp } from "antd";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -87,13 +88,15 @@ function renderDetail(kbId = KB_ID) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[`/knowledge/${kbId}`]}>
-        <Routes>
-          <Route path="/knowledge" element={<div>知识库列表占位</div>} />
-          <Route path="/knowledge/:kbId" element={<KnowledgeDetailPage />} />
-          <Route path="/settings/billing" element={<div>计费页占位</div>} />
-        </Routes>
-      </MemoryRouter>
+      <AntdApp>
+        <MemoryRouter initialEntries={[`/knowledge/${kbId}`]}>
+          <Routes>
+            <Route path="/knowledge" element={<div>知识库列表占位</div>} />
+            <Route path="/knowledge/:kbId" element={<KnowledgeDetailPage />} />
+            <Route path="/settings/billing" element={<div>计费页占位</div>} />
+          </Routes>
+        </MemoryRouter>
+      </AntdApp>
     </QueryClientProvider>,
   );
 }

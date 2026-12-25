@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App as AntdApp } from "antd";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -15,12 +16,14 @@ function renderInvite() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={["/invite"]}>
-        <Routes>
-          <Route path="/invite" element={<InvitedRegister token="invite-a" />} />
-          <Route path="/organization" element={<div>组织页</div>} />
-        </Routes>
-      </MemoryRouter>
+      <AntdApp>
+        <MemoryRouter initialEntries={["/invite"]}>
+          <Routes>
+            <Route path="/invite" element={<InvitedRegister token="invite-a" />} />
+            <Route path="/organization" element={<div>组织页</div>} />
+          </Routes>
+        </MemoryRouter>
+      </AntdApp>
     </QueryClientProvider>,
   );
   return { restore, accept };

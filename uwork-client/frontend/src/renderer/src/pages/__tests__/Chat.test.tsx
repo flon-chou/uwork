@@ -1118,7 +1118,7 @@ describe("Chat 会话工作台（新桥）", () => {
         }] }],
       }));
     });
-    fireEvent.click(await screen.findByRole("button", { name: /B/ }));
+    fireEvent.click(await screen.findByRole("radio", { name: /B/ }));
     fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
     await waitFor(() => expect(stub.chat.answer).toHaveBeenCalledWith({
       session_id: "s-chat-1", agent_id: "agent-1", reply_id: "r-ask",
@@ -1154,15 +1154,15 @@ describe("Chat 会话工作台（新桥）", () => {
         }] }],
       }));
     });
-    fireEvent.click(await screen.findByRole("button", { name: /B/ }));
+    fireEvent.click(await screen.findByRole("radio", { name: /B/ }));
     fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
     expect(await screen.findByText(/等待可用名额/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /B/ })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("radio", { name: /B/ })).toHaveAttribute("aria-checked", "true");
 
     fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
     expect(await screen.findByText(/暂时无法核对官方结果/)).toBeInTheDocument();
     // 裁定一：卡片不得永久只读，保留原答可改可重提
-    expect(screen.getByRole("button", { name: /A/ })).not.toBeDisabled();
+    expect(screen.getByRole("radio", { name: /A/ })).not.toBeDisabled();
     expect(screen.getByRole("button", { name: "提交回答" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "核对" })).toBeNull();
   });

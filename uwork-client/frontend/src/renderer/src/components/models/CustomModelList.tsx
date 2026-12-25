@@ -1,6 +1,6 @@
 import { EllipsisOutlined, PlusOutlined } from "@ant-design/icons";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Button, Dropdown, Modal, Switch, Typography, message } from "antd";
+import { App, Button, Dropdown, Modal, Switch, Typography } from "antd";
 import { useState } from "react";
 import type { CustomModelRow } from "../../api";
 import { useAuthStore } from "../../authStore";
@@ -25,6 +25,7 @@ export function hostOf(baseUrl: string): string {
 }
 
 export function CustomModelList({ onAdd }: { onAdd: () => void }) {
+  const { message } = App.useApp();
   const queryClient = useQueryClient();
   const accountId = useAuthStore((session) => session?.accountId ?? null);
   const customModels = useCustomModels();

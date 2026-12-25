@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { FolderOutlined } from "@ant-design/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Checkbox, Modal, Space, Tag, Typography, message } from "antd";
+import { App, Button, Checkbox, Modal, Space, Tag, Typography } from "antd";
 import { codeOf, detailOf, type FolderRowView, type SpaceRowView } from "../../api";
 import { parseFolders } from "../../workspaceSpaces";
 import { DataList } from "../../components/ui/DataList";
@@ -12,6 +12,7 @@ import { useWorkspaceFolders } from "../../queries/workspace";
 type ConfirmAction = { kind: "primary"; folder: FolderRowView } | null;
 
 export function FolderPanel({ space }: { space: Pick<SpaceRowView, "id" | "name"> }) {
+  const { message } = App.useApp();
   const queryClient = useQueryClient();
   const [pendingPath, setPendingPath] = useState<string | null>(null);
   const [needConfirm, setNeedConfirm] = useState(false);
@@ -103,10 +104,14 @@ export function FolderPanel({ space }: { space: Pick<SpaceRowView, "id" | "name"
       ) : folders.length > 0 ? (
         <DataList items={folders} rowKey="id" render={(folder) => (
           <DataRow key={folder.id} title={folder.real_path} description={!folder.available ? <Tag className="uw-tag-error">已失效</Tag> : null}
-            actions={folder.is_primary ? <Tag className="uw-tag-primary">主文件夹</Tag> : <Button type="link" size="small" onClick={() => setConfirmAction({ kind: "primary", folder })}>设为主</Button>}
-            leading={<DangerButton type="link" size="small" confirmTitle="确认解绑文件夹"
-              confirmDescription="解绑只移除工作空间绑定，磁盘文件保留；被执行根占用时内核会拒绝。"
-              okText="确认解绑" onConfirm={() => unbind.mutate(folder.id)}>解绑</DangerButton>} />
+            actions={(
+              <Space size="small">
+                {folder.is_primary ? <Tag className="uw-tag-primary">主文件夹</Tag> : <Button type="link" size="small" onClick={() => setConfirmAction({ kind: "primary", folder })}>设为主</Button>}
+                <DangerButton type="link" size="small" confirmTitle="确认解绑文件夹"
+                  confirmDescription="解绑只移除工作空间绑定，磁盘文件保留；被执行根占用时内核会拒绝。"
+                  okText="确认解绑" onConfirm={() => unbind.mutate(folder.id)}>解绑</DangerButton>
+              </Space>
+            )} />
         )} />
       ) : (
         <Typography.Text type="secondary" className="uw-block-note">

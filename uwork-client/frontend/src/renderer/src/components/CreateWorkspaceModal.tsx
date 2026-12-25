@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { FolderOutlined } from "@ant-design/icons";
-import { Button, Checkbox, Input, Modal, Typography, message } from "antd";
+import { App, Button, Checkbox, Input, Modal, Typography } from "antd";
 import { codeOf, detailOf } from "../api";
 import { WorkspaceMetaFields } from "./WorkspaceMetaFields";
 import "./workspace.css";
@@ -16,8 +16,8 @@ export function CreateWorkspaceModal({
   onCancel,
   onCreated,
 }: CreateWorkspaceModalProps) {
+  const { message } = App.useApp();
   const [folderPath, setFolderPath] = useState<string | null>(null);
-  const [baseName, setBaseName] = useState("");
   const [name, setName] = useState("");
   const [icon, setIcon] = useState("folder");
   const [color, setColor] = useState("teal");
@@ -26,13 +26,12 @@ export function CreateWorkspaceModal({
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const effectiveName = name.trim() || baseName;
+  const effectiveName = name.trim();
   const canCreate = folderPath !== null && effectiveName !== ""
     && (!needConfirm || confirmed) && !submitting;
 
   const reset = () => {
     setFolderPath(null);
-    setBaseName("");
     setName("");
     setIcon("folder");
     setColor("teal");
@@ -53,8 +52,7 @@ export function CreateWorkspaceModal({
       if (result.canceled || result.path === null) return;
       const trimmed = result.path.replace(/[\\/]+$/, "");
       setFolderPath(result.path);
-      setBaseName(trimmed.split(/[\\/]/).pop() ?? "");
-      setName("");
+      setName(trimmed.split(/[\\/]/).pop() ?? "");
       setNeedConfirm(false);
       setConfirmed(false);
       setError(null);
@@ -117,7 +115,7 @@ export function CreateWorkspaceModal({
           <Input
             id="uw-ws-name"
             maxLength={60}
-            value={name || baseName}
+            value={name}
             onChange={(event) => setName(event.target.value)}
           />
         </div>

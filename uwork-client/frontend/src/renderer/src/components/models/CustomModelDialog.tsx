@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Form, Input, InputNumber, Modal, Switch, message } from "antd";
+import { App, Form, Input, InputNumber, Modal, Switch } from "antd";
 import type { CustomModelRow } from "../../api";
 import { describeError } from "../../copy/errors";
 
@@ -16,6 +16,7 @@ export function CustomModelDialog({ open, row, onClose, onSaved }: {
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const { message } = App.useApp();
   const [form] = Form.useForm<CustomModelForm>();
   const [saving, setSaving] = useState(false);
   const embedding = row?.purpose === "embedding";

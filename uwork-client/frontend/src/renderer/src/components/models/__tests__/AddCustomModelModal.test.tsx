@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App as AntdApp } from "antd";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -52,7 +53,9 @@ function renderModal() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <AddCustomModelModal open onClose={() => {}} />
+      <AntdApp>
+        <AddCustomModelModal open onClose={() => {}} />
+      </AntdApp>
     </QueryClientProvider>,
   );
 }
@@ -196,7 +199,9 @@ describe("AddCustomModelModal", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <AddCustomModelModal open onClose={onClose} />
+        <AntdApp>
+          <AddCustomModelModal open onClose={onClose} />
+        </AntdApp>
       </QueryClientProvider>,
     );
     await userEvent.click(screen.getByLabelText("供应商"));

@@ -5,7 +5,7 @@ import {
   FolderOutlined,
   SearchOutlined,
 } from "@ant-design/icons";
-import { Button, Input, Popover, message } from "antd";
+import { App, Button, Input, Popover } from "antd";
 import { detailOf } from "../api";
 import { CreateWorkspaceModal } from "./CreateWorkspaceModal";
 import { WorkspaceIcon } from "./WorkspaceIcon";
@@ -45,6 +45,7 @@ export function WorkspacePicker({
   loadError = false,
   onRetry,
 }: WorkspacePickerProps) {
+  const { message } = App.useApp();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [menuSpaceId, setMenuSpaceId] = useState<string | null>(null);

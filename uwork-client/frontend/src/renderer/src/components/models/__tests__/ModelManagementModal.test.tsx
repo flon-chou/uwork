@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App as AntdApp } from "antd";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -83,7 +84,9 @@ function renderModal(onAdd?: () => void) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <ModelManagementModal open onClose={() => {}} onAdd={onAdd} />
+      <AntdApp>
+        <ModelManagementModal open onClose={() => {}} onAdd={onAdd} />
+      </AntdApp>
     </QueryClientProvider>,
   );
 }
@@ -257,7 +260,9 @@ describe("ModelManagementModal", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <ModelManagementModal open onClose={onClose} />
+        <AntdApp>
+          <ModelManagementModal open onClose={onClose} />
+        </AntdApp>
       </QueryClientProvider>,
     );
     await screen.findByRole("switch", { name: "thinking-p1" });

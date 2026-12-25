@@ -25,6 +25,7 @@ from agentscope.app.workspace_manager import LocalWorkspaceManager
 from agentscope.mcp import MCPClient
 from agentscope.workspace import LocalWorkspace
 
+from uwork_kernel.connector import sync
 from uwork_kernel.connector.directory import (
     ConnectorError,
     ConnectorSpec,
@@ -263,9 +264,7 @@ class ConnectorRuntime:
             self, workspace: LocalWorkspace, agent_id: str, session_id: str
     ) -> list[dict[str, object]]:
         """会话声明同步（委托 sync.prepare_session）：不发起 stdio 连接。"""
-        from uwork_kernel.connector.sync import prepare_session as _prepare_session
-
-        return await _prepare_session(self, workspace, agent_id, session_id)
+        return await sync.prepare_session(self, workspace, agent_id, session_id)
 
     # ── 连接与注销 ────────────────────────────────────────────────
 
@@ -305,6 +304,7 @@ class ConnectorRuntime:
             self._ensure_current(name, spec, revision)
             await self._set_headers(workspace, added, spec)
             self._record_ready(workspace, agent_id, session_id, name, spec)
+            sync.clear_apply_errors(self, name, agent_id, session_id)
             return added
         except BaseException:
             if added is not None:
@@ -395,6 +395,4 @@ class ConnectorRuntime:
             self, specs: list[ConnectorSpec], *, refresh_existing: bool = False
     ) -> dict[str, object]:
         """按目标集合幂等同步（委托 sync.apply_config）。"""
-        from uwork_kernel.connector.sync import apply_config
-
-        return await apply_config(self, specs, refresh_existing=refresh_existing)
+        return await sync.apply_config(self, specs, refresh_existing=refresh_existing)

@@ -29,6 +29,23 @@ def _timeout_message(op_timeout: float) -> str:
     return f"连接器操作超时（{op_timeout:g}s），已放弃本次连接/注入"
 
 
+def clear_apply_errors(
+    runtime: ConnectorRuntime, capability_id: str, agent_id: str, session_id: str,
+) -> None:
+    """连接器会话注入恢复成功：移除该会话连接器的旧同步/刷新失败。
+
+    避免刷新失败一次后，后续预热恢复成功仍被过期错误持续投影为降级。
+    """
+    runtime.last_apply_errors = [
+        error for error in runtime.last_apply_errors
+        if not (
+            str(error.get("capability_id") or "") == capability_id
+            and error.get("agent_id") == agent_id
+            and error.get("session_id") == session_id
+        )
+    ]
+
+
 async def prepare_session(
     runtime: ConnectorRuntime, workspace: LocalWorkspace,
     agent_id: str, session_id: str,

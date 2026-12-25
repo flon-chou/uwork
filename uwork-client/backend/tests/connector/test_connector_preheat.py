@@ -860,6 +860,69 @@ async def test_credential_refresh_errors_are_projected_degraded() -> None:
     }]
 
 
+async def test_refresh_failure_clears_after_preheat_recovery() -> None:
+    """刷新重建失败 → 后续预热恢复成功：过期刷新错误不再投影降级。"""
+    from uwork_kernel.connector.directory import ConnectorSpec
+    from uwork_kernel.connector.runtime import ConnectorRuntime
+
+    class Workspace:
+        state_root = "."
+
+        def __init__(self) -> None:
+            self.default_mcps: list[Any] = []
+            self.added: list[str] = []
+            self.removed: list[str] = []
+
+        async def add_mcp(self, client: Any, **_kwargs: Any) -> Any:
+            self.added.append(client.name)
+            return client
+
+        async def remove_mcp(self, name: str, **_kwargs: Any) -> None:
+            self.removed.append(name)
+
+        async def list_mcps(self, **_kwargs: Any) -> list[Any]:
+            return []
+
+    spec = ConnectorSpec(capability_id=CONNECTOR, mcp_type="stdio", command="echo")
+    runtime = ConnectorRuntime(basedir=Path("."), user_id="a")
+    runtime._build = lambda specs: [  # type: ignore[method-assign]
+        MCPClient(name=spec.capability_id, is_stateful=False,
+                  mcp_config=HttpMCPConfig(url="https://example.invalid/mcp"))
+        for spec in specs
+    ]
+    await runtime.apply([spec])
+    workspace = Workspace()
+    preheat = ConnectorPreheat(runtime)
+    preheat.preheat(workspace, "a", "s")  # type: ignore[arg-type]
+    await _wait_ready(preheat, workspace)  # type: ignore[arg-type]
+    assert runtime.last_apply_errors == []
+
+    original_add = runtime._add_client
+
+    async def flaky_add(
+        workspace: Any, agent_id: str, session_id: str, name: str
+    ) -> Any:
+        raise RuntimeError("stdio 重建连接失败")
+
+    runtime._add_client = flaky_add  # type: ignore[method-assign]
+    failed = await runtime.apply([spec], refresh_existing=True)
+    assert any(error.get("refresh") for error in failed["errors"])
+    runtime.last_apply_errors.append({
+        "capability_id": CONNECTOR, "message": "其他会话刷新失败", "refresh": True,
+        "agent_id": "a", "session_id": "other",
+    })
+    assert preheat.round_state(workspace, "a", "s") == [{  # type: ignore[arg-type]
+        "capability_id": CONNECTOR, "name": CONNECTOR, "reason": "连接失败",
+    }]
+
+    runtime._add_client = original_add  # type: ignore[method-assign]
+    await preheat.join(workspace, "a", "s", timeout=1.0)  # type: ignore[arg-type]
+    assert [item["session_id"] for item in runtime.last_apply_errors] == ["other"]
+    assert preheat.round_state(workspace, "a", "s") == []  # type: ignore[arg-type]
+    assert workspace.removed == [CONNECTOR]
+    assert workspace.added == [CONNECTOR, CONNECTOR]
+
+
 async def test_spec_revision_change_invalidates_ready_state() -> None:
     runtime = FakeRuntime()
     preheat = ConnectorPreheat(runtime)  # type: ignore[arg-type]

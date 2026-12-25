@@ -97,7 +97,6 @@ export default function ImportCapabilityModal({
       centered
       width={640}
       destroyOnHidden
-      styles={{ container: { background: "var(--wd-bg-elevated)" } }}
       footer={preview === null ? (
         <Flex justify="end">
           <Button onClick={onClose} disabled={busy !== null}>取消</Button>

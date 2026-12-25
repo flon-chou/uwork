@@ -66,6 +66,9 @@ export default function ConnectorAuthorizationModal({
   const {token} = theme.useToken();
   const {message} = App.useApp();
   const [rows, setRows] = useState<SecretConnectorRow[]>([]);
+  const [loading, setLoading] = useState(false);
+  // 声明已成功加载：空行＝行缺失，空键行＝无需凭证；二者不可混同为同一态
+  const [resolved, setResolved] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -73,23 +76,32 @@ export default function ConnectorAuthorizationModal({
   const [kernelPending, setKernelPending] = useState(false);
 
   const refresh = async () => {
-    const result = await window.uwork.capabilities.secrets.list(capabilityId);
-    if (result.status !== 200) {
-      setError(
-        result.status === 503
-          ? "内核连接器声明面不可用，请稍后重试"
-          : "授权状态读取失败，请稍后重试",
-      );
-      return;
+    setLoading(true);
+    try {
+      const result = await window.uwork.capabilities.secrets.list(capabilityId);
+      if (result.status !== 200) {
+        setError(
+          result.status === 503
+            ? "内核连接器声明面不可用，请稍后重试"
+            : "授权状态读取失败，请稍后重试",
+        );
+        setResolved(false);
+        return;
+      }
+      setRows((result.body.connectors ?? []) as SecretConnectorRow[]);
+      setKernelPending(result.body.kernel_sync_pending === true);
+      setResolved(true);
+    } finally {
+      setLoading(false);
     }
-    setRows((result.body.connectors ?? []) as SecretConnectorRow[]);
-    setKernelPending(result.body.kernel_sync_pending === true);
   };
 
   useEffect(() => {
     if (!open) return;
     setError(null);
     setDrafts({});
+    setRows([]);
+    setResolved(false);
     void refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, capabilityId]);
@@ -157,6 +169,10 @@ export default function ConnectorAuthorizationModal({
     }
   };
 
+  const hasKeys = rows.some(row => row.keys.length > 0);
+  const missingDeclaration = resolved && rows.length === 0;
+  const noCredentials = resolved && rows.length > 0 && !hasKeys;
+
   return (
     <Modal
       title={`授权 · ${displayName}`}
@@ -165,21 +181,35 @@ export default function ConnectorAuthorizationModal({
       footer={<Flex justify="end"><Button onClick={onClose}>关闭</Button></Flex>}
       width={640}
       destroyOnHidden
-      centered
-      styles={{container: {background: "var(--wd-bg-elevated)"}}}>
+      centered>
       <Typography.Paragraph type="secondary" /* style-dynamic：说明字号 */
         style={{fontSize: token.fontSizeSM}}>
         平台只展示键名、用途、授权状态与更新时间；凭证经系统安全存储，永不回显。
-        未授权时连接器不装配（调用将明确报缺授权，不静默降级）。
+        {!resolved || hasKeys
+          ? "未授权时连接器不装配（调用将明确报缺授权，不静默降级）。"
+          : ""}
       </Typography.Paragraph>
       {error && <Typography.Paragraph type="danger">{error}</Typography.Paragraph>}
+      {loading && !resolved && (
+        <Typography.Paragraph type="secondary">正在读取授权状态…</Typography.Paragraph>
+      )}
+      {missingDeclaration && (
+        <Typography.Paragraph type="warning">
+          未找到该连接器的凭证声明，请重新安装连接器或稍后重试。
+        </Typography.Paragraph>
+      )}
+      {noCredentials && (
+        <Typography.Paragraph type="secondary">
+          该连接器无需凭证授权，可直接使用。
+        </Typography.Paragraph>
+      )}
       {kernelPending && (
         <Typography.Paragraph type="warning" /* style-dynamic：同步提示字号 */
           style={{fontSize: token.fontSizeSM}}>
           本机凭证变更尚未同步到内核（内核暂不可用）；就绪或下次变更时自动补推。
         </Typography.Paragraph>
       )}
-      {rows.map(row => (
+      {rows.filter(row => row.keys.length > 0).map(row => (
         <div key={row.capability_id} /* style-dynamic：分组间距 */ style={{marginBottom: token.marginMD}}>
           {!row.injectable && (
             <Typography.Paragraph type="warning" /* style-dynamic：提示字号 */

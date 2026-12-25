@@ -296,19 +296,33 @@ export function CapabilitiesPage() {
   const { message, modal } = App.useApp();
   // 授权三态（C2）：经主进程 IPC 读取声明×存储状态（查询层棘轮：本页不用 useQuery）
   const [secretRows, setSecretRows] = useState<SecretConnectorRow[]>([]);
+  // 声明面读取态：区分加载中/失败/行缺失与已加载，避免把未知态误判为无需授权
+  const [secretState, setSecretState] = useState<"loading" | "ready" | "failed">("loading");
   const loadSecrets = async () => {
     if (accountId === null) return;
     const result = await window.uwork.capabilities.secrets.list(null);
     if (result.status === 200) {
       setSecretRows((result.body.connectors ?? []) as SecretConnectorRow[]);
+      setSecretState("ready");
+    } else {
+      setSecretState("failed");
     }
   };
   useEffect(() => {
+    setSecretRows([]);
+    setSecretState("loading");
     void loadSecrets();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accountId]);
   const secretRowsOf = (capabilityId: string) =>
     secretRows.filter(row => row.capability_id === capabilityId);
+  /** 授权入口：仅声明已加载且存在凭证键时隐藏；加载中/失败/行缺失保留入口（弹窗给错误提示）。 */
+  const needsAuthEntry = (capabilityId: string): boolean => {
+    if (secretState !== "ready") return true;
+    const declared = secretRowsOf(capabilityId);
+    if (declared.length === 0) return true;
+    return declared.some(row => row.keys.length > 0);
+  };
   const refreshSecrets = () => void loadSecrets();
   const [kind, setKind] = useState<CapabilityKind>("plugin");
   const [search, setSearch] = useState("");
@@ -437,6 +451,7 @@ export function CapabilitiesPage() {
               onToggle={setEnabled}
               actionsFor={(item) => [
                 ...(rows.find((row) => row.capability_id === item.key)?.kind === "connector"
+                  && needsAuthEntry(item.key)
                   ? [{
                       key: "authorize",
                       label: "授权",

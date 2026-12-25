@@ -5,11 +5,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App as AntdApp } from "antd";
 import { MemoryRouter } from "react-router";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authStore } from "../../../authStore";
 import { CapabilitiesPage, uninstallImpact } from "../CapabilitiesPage";
+import ConnectorAuthorizationModal from "../ConnectorAuthorizationModal";
 
 const listSecrets = vi.fn();
 const setSecret = vi.fn();
@@ -186,6 +187,87 @@ describe("我的能力 · 连接器授权（C2-3）", () => {
     await userEvent.click(await screen.findByText("授权"));
 
     expect(await screen.findByText(/尚未同步到内核/)).toBeInTheDocument();
+  });
+
+  const noKeyRow = {
+    capability_id: "connector0001",
+    mcp_type: "http",
+    injectable: true,
+    keys: [],
+  };
+
+  it("无凭证键连接器不显示授权入口", async () => {
+    stubBridge([noKeyRow]);
+    renderPage();
+
+    await userEvent.click(await screen.findByLabelText("操作 文档解析 MCP"));
+    expect(await screen.findByText("详情")).toBeInTheDocument();
+    expect(screen.queryByText("授权")).not.toBeInTheDocument();
+  });
+
+  it("声明加载中保留授权入口（不误隐藏）", async () => {
+    stubBridge([secretsRow]);
+    let resolveList: (value: unknown) => void = () => {};
+    listSecrets.mockReset();
+    listSecrets.mockReturnValue(new Promise((resolve) => { resolveList = resolve; }));
+    renderPage();
+
+    await userEvent.click(await screen.findByLabelText("操作 文档解析 MCP"));
+    expect(await screen.findByText("授权")).toBeInTheDocument();
+    await act(async () => {
+      resolveList({ status: 200, body: { connectors: [secretsRow] } });
+    });
+  });
+
+  it("声明加载失败（503）保留授权入口并在弹窗给出既有错误提示", async () => {
+    stubBridge([]);
+    listSecrets.mockResolvedValue({ status: 503, body: { detail: "内核连接器声明面不可用" } });
+    renderPage();
+
+    await userEvent.click(await screen.findByLabelText("操作 文档解析 MCP"));
+    await userEvent.click(await screen.findByText("授权"));
+    expect(await screen.findByText("内核连接器声明面不可用，请稍后重试")).toBeInTheDocument();
+    expect(screen.queryByText(/无需凭证授权/)).not.toBeInTheDocument();
+  });
+
+  it("声明已加载但行缺失时保留授权入口，弹窗提示声明缺失（不伪装无需授权）", async () => {
+    stubBridge([]);
+    renderPage();
+
+    await userEvent.click(await screen.findByLabelText("操作 文档解析 MCP"));
+    await userEvent.click(await screen.findByText("授权"));
+    expect(await screen.findByText(/未找到该连接器的凭证声明/)).toBeInTheDocument();
+    expect(screen.queryByText(/无需凭证授权/)).not.toBeInTheDocument();
+  });
+
+  it("无凭证键连接器授权弹窗展示无需授权空态，不提示未授权不装配", async () => {
+    stubBridge([noKeyRow]);
+    render(
+      <AntdApp>
+        <ConnectorAuthorizationModal
+          capabilityId="connector0001"
+          displayName="文档解析 MCP"
+          open
+          onClose={() => {}}
+          onChanged={() => {}}
+        />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByText("该连接器无需凭证授权，可直接使用。")).toBeInTheDocument();
+    expect(screen.queryByText(/未授权时连接器不装配/)).not.toBeInTheDocument();
+  });
+
+  it("授权弹窗空值提交给出 warning 提示且不调用保存", async () => {
+    stubBridge([secretsRow]);
+    renderPage();
+
+    await userEvent.click(await screen.findByLabelText("操作 文档解析 MCP"));
+    await userEvent.click(await screen.findByText("授权"));
+    await screen.findByText("X-API-Key");
+    await userEvent.click(screen.getByRole("button", { name: /授\s*权/ }));
+    expect(await screen.findByText("请输入凭证值")).toBeInTheDocument();
+    expect(setSecret).not.toHaveBeenCalled();
   });
 
   it("卸载确认展示引用影响面（不触碰客户端已登录态以外的实体）", async () => {

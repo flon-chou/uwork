@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { dialog } from "electron";
 
 vi.mock("electron", () => ({
   app: { getPath: () => "/tmp", isPackaged: false, on: vi.fn() },
@@ -17,10 +18,12 @@ vi.mock("../auth", () => ({ activeAccountId: () => null }));
 vi.mock("../tray-icon", () => ({ trayIconPng: () => Buffer.alloc(0) }));
 
 import {
+  createQuitGate,
   probeLocalState,
   readOpenAtLogin,
   writeOpenAtLogin,
   type LoginItemHost,
+  type QuitGateDeps,
 } from "../app-lifecycle";
 
 function host(overrides: Partial<LoginItemHost> = {}): LoginItemHost {
@@ -88,5 +91,82 @@ describe("退出/更新共用内核状态探测", () => {
       .toEqual({ state: "unknown", blockers: [] });
     expect(await probeLocalState(vi.fn(async () => new Response("{}", { status: 500 }))))
       .toEqual({ state: "unknown", blockers: [] });
+  });
+});
+
+describe("统一退出门禁", () => {
+  function gate(overrides: Partial<QuitGateDeps> = {}) {
+    const stopKernel = vi.fn(async () => {});
+    const quit = vi.fn();
+    const logStopFailure = vi.fn();
+    const instance = createQuitGate({
+      getWindow: () => null,
+      probeKernel: async () => ({ state: "idle", blockers: [] }),
+      stopKernel,
+      quit,
+      logStopFailure,
+      ...overrides,
+    });
+    return { instance, stopKernel, quit, logStopFailure };
+  }
+
+  it("确认后停内核一次并退出，授权态置位", async () => {
+    vi.mocked(dialog.showMessageBox).mockResolvedValue({ response: 1 } as never);
+    const { instance, stopKernel, quit } = gate();
+    await instance.requestQuit();
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1);
+    expect(stopKernel).toHaveBeenCalledTimes(1);
+    expect(quit).toHaveBeenCalledTimes(1);
+    expect(instance.isAuthorized()).toBe(true);
+  });
+
+  it("取消不授权、不停内核、不退出", async () => {
+    vi.mocked(dialog.showMessageBox).mockResolvedValue({ response: 0 } as never);
+    const { instance, stopKernel, quit } = gate();
+    await instance.requestQuit();
+    expect(instance.isAuthorized()).toBe(false);
+    expect(stopKernel).not.toHaveBeenCalled();
+    expect(quit).not.toHaveBeenCalled();
+  });
+
+  it("并发请求共用同一次确认与内核停止", async () => {
+    vi.mocked(dialog.showMessageBox).mockResolvedValue({ response: 1 } as never);
+    const { instance, stopKernel, quit } = gate();
+    await Promise.all([instance.requestQuit(), instance.requestQuit(), instance.requestQuit()]);
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1);
+    expect(stopKernel).toHaveBeenCalledTimes(1);
+    expect(quit).toHaveBeenCalledTimes(1);
+  });
+
+  it("停内核失败不阻断退出并留痕", async () => {
+    vi.mocked(dialog.showMessageBox).mockResolvedValue({ response: 1 } as never);
+    const failure = new Error("kernel down");
+    const { instance, quit, logStopFailure } = gate({
+      stopKernel: vi.fn(async () => {
+        throw failure;
+      }),
+    });
+    await instance.requestQuit();
+    expect(logStopFailure).toHaveBeenCalledWith(failure);
+    expect(quit).toHaveBeenCalledTimes(1);
+    expect(instance.isAuthorized()).toBe(true);
+  });
+
+  it("已授权后再次请求直接退出，不再弹确认", async () => {
+    vi.mocked(dialog.showMessageBox).mockResolvedValue({ response: 1 } as never);
+    const { instance, quit } = gate();
+    await instance.requestQuit();
+    await instance.requestQuit();
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1);
+    expect(quit).toHaveBeenCalledTimes(2);
+  });
+
+  it("finishQuit 供更新安装链直接授权退出，不重复检查", async () => {
+    const { instance, stopKernel, quit } = gate();
+    instance.finishQuit();
+    expect(dialog.showMessageBox).not.toHaveBeenCalled();
+    expect(stopKernel).not.toHaveBeenCalled();
+    expect(quit).toHaveBeenCalledTimes(1);
+    expect(instance.isAuthorized()).toBe(true);
   });
 });

@@ -15,16 +15,13 @@ import { registerSettingsIpc, registerModelPreferencesIpc } from "./settings-ipc
 // 基础设置域（通用/存储/快捷键/通知；§11.18.2 通道登记唯一真源）
 import { registerBasicSettingsIpc } from "./basic-settings-ipc";
 import {
-  currentExitAccount,
+  createQuitGate,
+  destroyTray,
   focusMainWindow,
   installTray,
-  newExitRequestId,
   probeLocalState,
   readCloseAction,
   registerExitCheckResponse,
-  requestExitSummary,
-  runExitCheck,
-  destroyTray,
 } from "./app-lifecycle";
 import { registerCustomModelsIpc } from "./custom-models-ipc";
 import { registerCapabilitiesSecretsIpc } from "./capabilities-secrets";
@@ -242,7 +239,7 @@ async function bootstrap(): Promise<void> {
   registerKbIpc();
   registerKbDocIpc();
   // 阶段 5 T-d08：更新 IPC＋启动延迟/每日检查调度
-  registerUpdaterIpc();
+  registerUpdaterIpc(quitGate);
   scheduleUpdateChecks();
   // 首启建目录不报错（幂等）；旧能力导入整链退役（US-CLI-48）：无旧根探测与引导位
   ensureDataRoot(dataRoot());
@@ -297,17 +294,21 @@ async function bootstrap(): Promise<void> {
     if (mainWindow === win) mainWindow = null;
   });
   // 关闭行为（US-CLI-55；§11.18.1）：后台运行＝只隐藏同一窗口（不销毁、不触发 closed）；
-  // 退出＝走统一退出检查（before-quit 汇总未保存文件与任务状态后再确认）。
+  // 退出＝先拦下关闭走统一退出门禁（窗口存活才能回送未保存摘要），确认后由门禁退出。
   win.on("close", (event) => {
-    if (quitAuthorized) return;
-    if (readCloseAction() !== "background") return;
-    event.preventDefault();
-    win.hide();
-    // 首次提示：告知后台运行与托盘唤起（一次性）
-    if (!closeHintShown) {
-      closeHintShown = true;
-      win.webContents.send("app:close-hint", { message: "关闭后应用仍在后台运行，可从托盘唤起。" });
+    if (quitGate.isAuthorized()) return;
+    if (readCloseAction() === "background") {
+      event.preventDefault();
+      win.hide();
+      // 首次提示：告知后台运行与托盘唤起（一次性）
+      if (!closeHintShown) {
+        closeHintShown = true;
+        win.webContents.send("app:close-hint", { message: "关闭后应用仍在后台运行，可从托盘唤起。" });
+      }
+      return;
     }
+    event.preventDefault();
+    void quitGate.requestQuit();
   });
   // 托盘（US-CLI-55；§11.2）：单实例图标；菜单动作走既有应用动作
   // 托盘不可用（受限环境/无系统托盘）不阻断启动：窗口与退出检查照常工作
@@ -322,10 +323,7 @@ async function bootstrap(): Promise<void> {
         win.webContents.send("app:open-settings");
       },
       onShow: () => focusMainWindow(win),
-      onQuit: () => {
-        quitAuthorized = false;
-        app.quit();
-      },
+      onQuit: () => app.quit(),
     });
   } catch {
     mainLog("WARN", "main", "tray.unavailable", {});
@@ -429,6 +427,8 @@ if (!app.requestSingleInstanceLock()) {
 app.on("window-all-closed", () => {
   // 后台运行模式：窗口销毁后仍由托盘常驻，不退出（§11.18.1）
   if (readCloseAction() === "background") return;
+  // 已授权退出：app.quit() 已在途中，不重复触发
+  if (quitGate.isAuthorized()) return;
   app.quit();
 });
 
@@ -440,45 +440,30 @@ app.on("activate", () => {
   focusMainWindow(currentWindow());
 });
 
-// 退出钩子（§11.8）：优雅停内核（整进程组），不留 python 孙进程孤儿
-let quitting = false;
-app.on("will-quit", (event) => {
-  if (quitting) return;
-  quitting = true;
-  event.preventDefault();
+// 退出钩子（§11.8）：内核已由退出门禁在退出前优雅停止（整进程组），这里只做同步清理。
+// will-quit 内禁止 preventDefault 后再异步续期：真机实测该路径下后续 app.quit() 不再派发
+// before-quit/will-quit，进程停在「窗口已无但仍存活」的僵死态，托盘退出与 Cmd+Q 全部失效。
+app.on("will-quit", () => {
   destroyTray();
-  void supervisor.stop().finally(() => {
-    markCleanExit();
-    app.quit();
-  });
+  markCleanExit();
+});
+
+let closeHintShown = false;
+
+// 退出门禁（§11.18.2）：所有退出入口（托盘/Cmd+Q/关闭即退出/更新安装）唯一所有者——
+// 同一次检查、同一次内核停止、同一次确认，避免重复确认框与重复退出检查。
+const quitGate = createQuitGate({
+  getWindow: () => currentWindow(),
+  probeKernel: () => probeLocalState((requestPath, init) => supervisor.request(requestPath, init)),
+  stopKernel: () => supervisor.stop(),
+  quit: () => app.quit(),
+  logStopFailure: (error) => mainLog("WARN", "main", "kernel.stop_failed", { error: errorNameOf(error) }),
 });
 
 // 统一退出检查（§11.18.2）：汇总未保存文件与内核运行态 → 一次确认；
-// 取消则不停止、不销毁；确认后放行退出（will-quit 停内核并退出）。
-let quitAuthorized = false;
-let closeHintShown = false;
-
-async function authorizeAndQuit(): Promise<void> {
-  const win = currentWindow();
-  const request = {
-    request_id: newExitRequestId(),
-    window_id: win?.id ?? -1,
-    account_id: currentExitAccount(),
-  };
-  const confirmed = await runExitCheck({
-    win,
-    request,
-    respond: (payload) => requestExitSummary(win, payload),
-    probeKernel: () => probeLocalState((requestPath, init) => supervisor.request(requestPath, init)),
-  });
-  if (!confirmed) return;
-  quitAuthorized = true;
-  await supervisor.stop();
-  app.quit();
-}
-
+// 取消则不停止、不销毁；确认后由门禁停内核并放行退出（will-quit 只做同步清理）。
 app.on("before-quit", (event) => {
-  if (quitAuthorized) return;
+  if (quitGate.isAuthorized()) return;
   event.preventDefault();
-  void authorizeAndQuit();
+  void quitGate.requestQuit();
 });

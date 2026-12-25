@@ -16,7 +16,7 @@ import Experts from "./pages/Experts";
 import { NotFound } from "./pages/NotFound";
 import { routeItems } from "./routes";
 import { AppShell } from "./components/AppShell";
-import { AttachmentPanelProvider } from "./components/attachmentPanelStore";
+import { AttachmentPanelProvider, useAttachmentPanel } from "./components/attachmentPanelStore";
 import { RestoreRecovery, type RestoreFailure } from "./components/RestoreRecovery";
 import { LocalDataRecovery } from "./components/LocalDataRecovery";
 import { authStore, useAuthStore, useRestoreStatus } from "./authStore";
@@ -25,6 +25,34 @@ import { isAppearanceFontSize, isAppearanceSelection } from "../../shared/appear
 import { SETTINGS_HOME, settingsPath, settingsSections } from "./components/SettingsNav";
 import { dismissStartupScreen } from "./startup";
 import { errorMessage } from "./copy/errors";
+
+/** 退出检查回送（§11.18.2）：挂根级（登录页/恢复面同样响应），回送所有已打开文件
+ *  （含隐藏页/离页）的未保存与保存中摘要；清单归工作区状态所有者（attachmentPanelStore）。 */
+function ExitCheckResponder(): null {
+  const { workspace, editStates } = useAttachmentPanel();
+  useEffect(() => {
+    const bridge = window.uwork.exitCheck;
+    if (bridge === undefined) return;
+    return bridge.onRequest((request) => {
+      const files = workspace.openFiles
+        .filter((file) => {
+          const edit = editStates[file.key];
+          return edit !== undefined && (edit.dirty || edit.saving);
+        })
+        .map((file) => ({ name: file.name, path: file.relPath ?? file.name }));
+      void bridge.respond({
+        request_id: request.request_id,
+        window_id: request.window_id,
+        account_id: request.account_id,
+        unsaved_files: files,
+        unsaved_unknown: false,
+        task_state: "unknown",
+        blockers: [],
+      });
+    });
+  }, [workspace.openFiles, editStates]);
+  return null;
+}
 
 export function App() {
   const loggedIn = useAuthStore((s) => s !== null);
@@ -138,6 +166,7 @@ export function App() {
 
   return (
     <AttachmentPanelProvider>
+      <ExitCheckResponder />
       <Routes>
         {routeItems.map((item) => (
           <Route key={item.path} path={item.path} element={elementFor(item.path)} />

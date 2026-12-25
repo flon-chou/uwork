@@ -289,6 +289,95 @@ export function newExitRequestId(): string {
   return randomUUID();
 }
 
+export interface QuitGateDeps {
+  /** 主窗口读取：关闭即退出场景须在窗口存活时完成未保存摘要回送。 */
+  getWindow: () => BrowserWindow | null;
+  /** 内核本地占用状态（退出检查阻塞项）。 */
+  probeKernel: KernelStateProbe;
+  /** 优雅停内核（整进程组）。 */
+  stopKernel: () => Promise<void>;
+  /** 请求应用退出（app.quit）。 */
+  quit: () => void;
+  /** 停内核失败留痕（不阻断退出）。 */
+  logStopFailure: (error: unknown) => void;
+}
+
+export interface QuitGate {
+  /** 已授权退出：before-quit 放行与关闭即退出模式放行窗口关闭的唯一判据。 */
+  isAuthorized(): boolean;
+  /** 统一退出检查（并发去重）：只返回是否确认，不改变授权态。 */
+  authorizeExit(): Promise<boolean>;
+  /** 单一退出门禁：检查 → 停内核 → 授权 → app.quit；取消则不留任何状态。 */
+  requestQuit(): Promise<void>;
+  /** 已自行完成确认与停内核的收束出口（更新安装链）：直接授权并退出，不重复检查。 */
+  finishQuit(): void;
+}
+
+/**
+ * 退出门禁：所有退出入口（托盘/Cmd+Q/关闭即退出/更新安装）唯一所有者。
+ * 并发触发复用同一次检查与同一次停内核，避免重复确认框与重复退出检查。
+ */
+export function createQuitGate(deps: QuitGateDeps): QuitGate {
+  let authorized = false;
+  let confirming: Promise<boolean> | null = null;
+  let quitting: Promise<void> | null = null;
+
+  function authorizeExit(): Promise<boolean> {
+    if (confirming === null) {
+      const win = deps.getWindow();
+      const request: ExitCheckRequest = {
+        request_id: newExitRequestId(),
+        window_id: win?.id ?? -1,
+        account_id: currentExitAccount(),
+      };
+      confirming = runExitCheck({
+        win,
+        request,
+        respond: (payload) => requestExitSummary(win, payload),
+        probeKernel: deps.probeKernel,
+      }).finally(() => {
+        confirming = null;
+      });
+    }
+    return confirming;
+  }
+
+  function requestQuit(): Promise<void> {
+    if (authorized) {
+      deps.quit();
+      return Promise.resolve();
+    }
+    if (quitting !== null) return quitting;
+    const run = (async () => {
+      try {
+        const confirmed = await authorizeExit();
+        if (!confirmed) return;
+        try {
+          await deps.stopKernel();
+        } catch (error) {
+          deps.logStopFailure(error);
+        }
+        authorized = true;
+        deps.quit();
+      } finally {
+        quitting = null;
+      }
+    })();
+    quitting = run;
+    return run;
+  }
+
+  return {
+    isAuthorized: () => authorized,
+    authorizeExit,
+    requestQuit,
+    finishQuit: () => {
+      authorized = true;
+      deps.quit();
+    },
+  };
+}
+
 export interface KernelStateProbeResult {
   state: "idle" | "running" | "waiting" | "sealed" | "unknown";
   blockers: string[];

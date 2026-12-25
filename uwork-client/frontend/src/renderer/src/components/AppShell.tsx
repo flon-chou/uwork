@@ -55,7 +55,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const email = useAuthStore((session) => session?.email ?? "");
   const displayName = useAuthStore((session) => session?.displayName ?? "");
   const memoryOnly = useAuthStore((session) => session?.sessionPersistence === "memory_only");
-  const { workspace, editStates, setDockHidden, dockHidden } = useAttachmentPanel();
+  const { setDockHidden, dockHidden } = useAttachmentPanel();
   const location = useLocation();
   const navigate = useNavigate();
   // 新会话＝导航到聊天工作台草稿视图；pending 守卫与草稿收起由 ChatWorkspace/useActiveChat 处理（§6.2）
@@ -96,29 +96,6 @@ export function AppShell({ children }: { children: ReactNode }) {
       offCloseHint();
     };
   }, [navigate, startDraft]);
-  // 退出检查回送（§11.18.2）：按 request_id/窗口/账号回送所有已打开文件（含隐藏页/离页）的
-  // 未保存与保存中摘要；清单归工作区状态所有者（attachmentPanelStore），不依赖面板是否挂载。
-  useEffect(() => {
-    const bridge = window.uwork.exitCheck;
-    if (bridge === undefined) return;
-    return bridge.onRequest((request) => {
-      const files = workspace.openFiles
-        .filter((file) => {
-          const edit = editStates[file.key];
-          return edit !== undefined && (edit.dirty || edit.saving);
-        })
-        .map((file) => ({ name: file.name, path: file.relPath ?? file.name }));
-      void bridge.respond({
-        request_id: request.request_id,
-        window_id: request.window_id,
-        account_id: request.account_id,
-        unsaved_files: files,
-        unsaved_unknown: false,
-        task_state: "unknown",
-        blockers: [],
-      });
-    });
-  }, [workspace.openFiles, editStates]);
   useEffect(() => {
     if (!inSettings) lastAppRoute.current = `${location.pathname}${location.search}`;
   }, [inSettings, location.pathname, location.search]);

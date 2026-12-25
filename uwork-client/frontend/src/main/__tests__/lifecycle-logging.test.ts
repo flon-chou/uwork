@@ -230,7 +230,12 @@ describe("主进程生命周期固定 INFO 行", () => {
     });
 
     const updaterIpc = await import("../updater-ipc");
-    updaterIpc.registerUpdaterIpc();
+    updaterIpc.registerUpdaterIpc({
+      isAuthorized: () => false,
+      authorizeExit: async () => true,
+      requestQuit: async () => {},
+      finishQuit: () => mocks.quit(),
+    });
     const checked = await mocks.handlers.get("updater:checkNow")?.();
     expect(checked).toMatchObject({ status: "available", version: "9.9.9" });
     const downloaded = await mocks.handlers.get("updater:download")?.();

@@ -15,13 +15,7 @@ import { activeAccountId, supervisor } from "./auth";
 import { deliverBackgroundEvent } from "./notifications";
 import { launchInstaller } from "./installer-launch";
 import { mainLog } from "./logging";
-import {
-  currentExitAccount,
-  newExitRequestId,
-  probeLocalState,
-  requestExitSummary,
-  runExitCheck,
-} from "./app-lifecycle";
+import type { QuitGate } from "./app-lifecycle";
 import {
   CURRENT_VERSION,
   STARTUP_DELAY_MS,
@@ -110,7 +104,7 @@ export function scheduleUpdateChecks(): void {
   setInterval(() => void runCheck(), 24 * 3600 * 1000);
 }
 
-export function registerUpdaterIpc(): void {
+export function registerUpdaterIpc(quitGate: QuitGate): void {
   // 手动检查（设置页「检查更新」入口）
   ipcMain.handle("updater:checkNow", async () => {
     lastCheck = null;
@@ -166,22 +160,11 @@ export function registerUpdaterIpc(): void {
     return result;
   });
 
-  // 安装确认（§11.3 安装形态）：先走统一退出检查（全部未保存文件＋内核运行态），
+  // 安装确认（§11.3 安装形态）：先走退出门禁的统一检查（全部未保存文件＋内核运行态），
   // 再做安装前重验（签名/版本/摘要），确认后才停内核并拉起安装器；失败不退出、不先启动安装器。
-  ipcMain.handle("updater:installConfirmed", async (event) => {
+  ipcMain.handle("updater:installConfirmed", async () => {
     if (pendingFile === null || pendingVersion === null) return { status: "no-pending" };
-    const win = event?.sender !== undefined ? BrowserWindow.fromWebContents(event.sender) : null;
-    const request = {
-      request_id: newExitRequestId(),
-      window_id: win?.id ?? -1,
-      account_id: currentExitAccount(),
-    };
-    const confirmed = await runExitCheck({
-      win,
-      request,
-      respond: (payload) => requestExitSummary(win, payload),
-      probeKernel: () => probeLocalState((requestPath, init) => supervisor.request(requestPath, init)),
-    });
+    const confirmed = await quitGate.authorizeExit();
     if (!confirmed) return { status: "canceled" };
     const reverified = await reverifyPendingPackage(feedUrl(), pendingFile, pendingVersion);
     if (!reverified.ok) {
@@ -205,7 +188,8 @@ export function registerUpdaterIpc(): void {
     releasePath(file);
     pendingFile = null;
     pendingVersion = null;
-    app.quit();
+    // 已确认过退出并停好内核，直接授权放行，不再触发第二次退出检查
+    quitGate.finishQuit();
     return { status: "confirmed", file };
   });
 

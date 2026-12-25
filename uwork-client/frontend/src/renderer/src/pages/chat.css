@@ -1654,6 +1654,7 @@ button.uw-step-row:hover {
   display: flex;
   flex-direction: column;
   gap: var(--uw-space-2);
+  font-size: var(--uw-text-sm);
 }
 .uw-app-dock[data-dock="open"] .uw-monitor {
   position: absolute;
@@ -1679,10 +1680,24 @@ button.uw-step-row:hover {
   flex-direction: column;
   gap: var(--uw-space-3);
 }
-.uw-monitor-zone-title {
+/* 面板字阶（2026-12-25 走查）：标题 → 分区 → 内容 → 占位。
+   占位与内容不再与标题抢视觉，分区标签不再小于内容行。 */
+.uw-monitor .uw-monitor-title {
+  font-size: var(--uw-text-base);
+  font-weight: 600;
+  color: var(--uw-text-primary);
+}
+.uw-monitor .uw-monitor-zone-title {
   display: block;
   margin-bottom: 4px;
+  font-size: var(--uw-text-sm);
+  font-weight: 600;
+  color: var(--uw-text-secondary);
+  letter-spacing: 0.02em;
+}
+.uw-monitor .uw-monitor-empty {
   font-size: var(--uw-text-xs);
+  color: var(--uw-text-tertiary);
 }
 .uw-monitor-list {
   list-style: none;
@@ -1697,7 +1712,7 @@ button.uw-step-row:hover {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: var(--uw-text-md);
+  font-size: var(--uw-text-sm);
 }
 /* 任务监控新增两区（2026-12-18 走查）：执行清单与子 Agent（与胶囊/卡片共用同一图标映射与状态点） */
 .uw-monitor-checklist {
@@ -1714,13 +1729,13 @@ button.uw-step-row:hover {
   gap: 6px;
   min-width: 0;
   padding: 2px 0;
-  font-size: var(--uw-text-sm);
+  font-size: var(--uw-text-xs);
 }
 .uw-monitor-checklist-icon {
   flex: none;
   display: inline-flex;
   margin-top: 2px;
-  font-size: var(--uw-text-md);
+  font-size: var(--uw-text-sm);
   color: var(--uw-text-tertiary);
 }
 .uw-monitor-checklist-item[data-state="completed"] .uw-monitor-checklist-icon {

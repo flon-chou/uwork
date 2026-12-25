@@ -157,14 +157,14 @@ function MonitorSections({ hasMonitorData, references, resources, onOpen, checkl
           <section aria-label="产物">
             <Typography.Text type="secondary" className="uw-monitor-zone-title">产物</Typography.Text>
             {outputs.length === 0
-              ? <Typography.Text type="secondary">暂无已核验产物</Typography.Text>
+              ? <Typography.Text type="secondary" className="uw-monitor-empty">暂无已核验产物</Typography.Text>
               : outputs.map((resource) => (
                 <ResourceRow key={`${resource.role}:${resource.resource_id}`} resource={resource} onOpen={onOpen} />
               ))}
           </section>
           <section aria-label="能力">
             <Typography.Text type="secondary" className="uw-monitor-zone-title">能力</Typography.Text>
-            {references.length === 0 && <Typography.Text type="secondary">未引用能力</Typography.Text>}
+            {references.length === 0 && <Typography.Text type="secondary" className="uw-monitor-empty">未引用能力</Typography.Text>}
             <ul className="uw-monitor-list">
               {references.map((ref) => (
                 <li key={ref.capability_id}>
@@ -175,7 +175,7 @@ function MonitorSections({ hasMonitorData, references, resources, onOpen, checkl
           </section>
           <section aria-label="来源">
             <Typography.Text type="secondary" className="uw-monitor-zone-title">来源</Typography.Text>
-            {sources.length === 0 && <Typography.Text type="secondary">暂无已核验来源</Typography.Text>}
+            {sources.length === 0 && <Typography.Text type="secondary" className="uw-monitor-empty">暂无已核验来源</Typography.Text>}
             {fileSources.map((resource) => (
               <ResourceRow key={`${resource.role}:${resource.resource_id}`} resource={resource} onOpen={onOpen} />
             ))}
@@ -217,9 +217,9 @@ export function TaskMonitorPanel({ rounds, loading, error, checklist = [], onRet
   return (
     <aside className="uw-monitor" aria-label="当前任务监控">
       <div className="uw-monitor-head">
-        <Typography.Text strong>当前任务</Typography.Text>
+        <Typography.Text className="uw-monitor-title">当前任务</Typography.Text>
       </div>
-      {loading && <Typography.Text type="secondary" role="status">监控加载中…</Typography.Text>}
+      {loading && <Typography.Text type="secondary" role="status" className="uw-monitor-empty">监控加载中…</Typography.Text>}
       {error && (
         <div role="alert" className="uw-monitor-error">
           <Typography.Text type="danger">监控读取失败，已有内容保留</Typography.Text>
@@ -227,13 +227,17 @@ export function TaskMonitorPanel({ rounds, loading, error, checklist = [], onRet
         </div>
       )}
       {rounds.length === 0 && !loading && !error && !hasChecklist && !hasMembers && (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} styles={{ image: { height: 40 } }} description="暂无当前任务记录" />
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          styles={{ image: { height: 40 } }}
+          description={<span className="uw-monitor-empty">暂无当前任务记录</span>}
+        />
       )}
       {missingNote !== null && (
-        <Typography.Text type="secondary">{missingNote}</Typography.Text>
+        <Typography.Text type="secondary" className="uw-monitor-empty">{missingNote}</Typography.Text>
       )}
       {rounds.length > 0 && !aggregate.hasData && !loading && missingNote === null && !hasChecklist && !hasMembers && (
-        <Typography.Text type="secondary">历史任务未记录监控</Typography.Text>
+        <Typography.Text type="secondary" className="uw-monitor-empty">历史任务未记录监控</Typography.Text>
       )}
       {hasZones && (
         <MonitorSections

@@ -17,6 +17,8 @@ from typing import Any
 
 from agentscope.agent import Agent
 
+from uwork_kernel.platform.environment import build_injection_config
+
 _LOGGER = logging.getLogger("uwork_kernel.platform.assembly_timing")
 _session: ContextVar[str | None] = ContextVar("assembly_session", default=None)
 _marks: dict[str, dict[str, float]] = {}
@@ -70,9 +72,12 @@ def consume_segments(session_id: str) -> dict[str, Any] | None:
 
 
 class TracedAgent(Agent):
-    """默认 Agent 的同构子类：在构造前后记录官方步骤 5 边界。"""
+    """默认 Agent 的同构子类：记录官方步骤 5 边界，并挂内核环境事实注入。"""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         mark_assembly("s5_start")
+        # 官方 ChatService 每轮构造 Agent 且不传 injection_config；此处是唯一接缝，
+        # 主 Agent 与子 Agent 同一路径，故环境事实不会漏到子 Agent。
+        kwargs["injection_config"] = build_injection_config()
         super().__init__(*args, **kwargs)
         mark_assembly("s5_end")

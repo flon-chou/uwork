@@ -28,6 +28,10 @@ INDIRECT: dict[str, tuple[str, str]] = {
         "tests/model/test_custom_models.py",
         "经 build_app 装配的 /v1/custom-models 端点族（列表/新建/改/删）覆盖",
     ),
+    "uwork_kernel.api.environment": (
+        "tests/platform/test_device_identity.py",
+        "经 build_app 装配的 PUT /v1/device/environment 端点覆盖",
+    ),
     "uwork_kernel.api.interrupt": (
         "tests/turn/test_interrupt.py",
         "经 build_app 装配的 POST /v1/chat/{session_id}/interrupt 覆盖",

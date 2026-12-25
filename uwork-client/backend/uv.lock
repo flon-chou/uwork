@@ -4135,6 +4135,7 @@ dependencies = [
     { name = "aiosqlite" },
     { name = "httpx" },
     { name = "regex" },
+    { name = "tzdata" },
 ]
 
 [package.dev-dependencies]
@@ -4152,6 +4153,7 @@ requires-dist = [
     { name = "aiosqlite", specifier = ">=0.20" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "regex", specifier = ">=2026.11.18" },
+    { name = "tzdata", specifier = ">=2024.1" },
 ]
 
 [package.metadata.requires-dev]

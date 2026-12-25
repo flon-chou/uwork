@@ -14,6 +14,7 @@ from uwork_kernel.api.attachment import build_attachment_router
 from uwork_kernel.api.custom_models import build_custom_models_router
 from uwork_kernel.api.delete import build_spaces_delete_router
 from uwork_kernel.api.device import build_device_router
+from uwork_kernel.api.environment import build_environment_router
 from uwork_kernel.api.interrupt import build_interrupt_router
 from uwork_kernel.api.kb import build_kb_router
 from uwork_kernel.api.local_data import LocalDataQuiesceMiddleware
@@ -70,6 +71,7 @@ from uwork_kernel.platform.account_bootstrap import account_ready_hook
 from uwork_kernel.platform.assembly_timing import TracedAgent
 from uwork_kernel.platform.db import enable_engine_wal, init_databases
 from uwork_kernel.platform.device import read_device_record
+from uwork_kernel.platform.environment import configure_environment
 from uwork_kernel.platform.identity import ticket_middleware_entry
 from uwork_kernel.platform.prompt_architecture import build_prompt_layering_factory
 from uwork_kernel.platform.runtime_auth import RuntimeAuthState, configure_auth
@@ -107,6 +109,7 @@ def build_app(
     kernel_base_url: str | None = None,
 ) -> FastAPI:
     auth_state = auth_state or RuntimeAuthState.from_env()
+    configure_environment(server_url)
     configure_auth(auth_state)
     if account_id is None:
         engine_db = data_root / BOOTSTRAP_DIR / "engine.db"
@@ -376,6 +379,7 @@ def build_app(
         build_proxy_router(server_url, transport=proxy_transport, on_account_ready=on_ready)
     )
     app.include_router(build_device_router())
+    app.include_router(build_environment_router())
     app.include_router(build_models_router(server_url, on_overlay_refreshed=level_catalog.remember))
     if account_id is not None:
         assert kb_runtime is not None

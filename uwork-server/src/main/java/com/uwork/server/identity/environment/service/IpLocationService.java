@@ -14,9 +14,10 @@ import org.springframework.stereotype.Component;
 /**
  * 所在地粗定位：按调用方 IP 离线解析（§7.8，US-PLT-23）。
  *
- * <p>只解析公网地址——私有、回环、链路本地、ULA 与运营商级 NAT 地址一律判为不可解析，
- * 宁可不注入也不给出错误城市。资源缺失或初始化失败时整体停用（返回 null）。
- * IP 与解析结果不写任何日志。
+ * <p>只解析公网地址——私有、链路本地、ULA 与运营商级 NAT 地址一律判为不可解析，
+ * 宁可不注入也不给出错误城市。回环地址（客户端与云端同一台机器）按同机回退处理：
+ * 取服务端自身公网出口地址后走同一离线库解析（ADR-043）。资源缺失或初始化失败时整体停用
+ * （返回 null）。IP 与解析结果不写任何日志。
  */
 @Component
 public class IpLocationService {
@@ -27,24 +28,53 @@ public class IpLocationService {
     private static final long RESERVED_BEGIN = Ipv4Util.ipv4ToLong("240.0.0.0");
 
     private final Ip2Region region;
+    private final EgressAddressProbe egress;
 
     public IpLocationService() {
+        this(new EgressAddressProbe());
+    }
+
+    IpLocationService(EgressAddressProbe egress) {
         this.region = open();
+        this.egress = egress;
     }
 
     /** 解析调用方 IP；不可解析一律返回 null。 */
     public Location resolve(String ip) {
-        if (region == null || !isPublic(ip)) {
+        if (region == null) {
+            return null;
+        }
+        String lookup = lookupIp(ip);
+        if (lookup == null) {
             return null;
         }
         try {
-            return parse(region.search(ip));
+            return parse(region.search(lookup));
         } catch (Exception e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
             log.debug("ip2region 查询失败：{}", e.getClass().getName());
             return null;
+        }
+    }
+
+    /** 公网地址直接解析；回环地址按同机回退取服务端公网出口地址；其余私网地址不解析。 */
+    private String lookupIp(String ip) {
+        if (isPublic(ip)) {
+            return ip;
+        }
+        return isLoopback(ip) ? egress.current() : null;
+    }
+
+    static boolean isLoopback(String ip) {
+        if (ip == null || (!Validator.isIpv4(ip) && !Validator.isIpv6(ip))) {
+            return false;
+        }
+        try {
+            return InetAddress.getByName(ip).isLoopbackAddress();
+        } catch (Exception e) {
+            return false;
         }
     }
 

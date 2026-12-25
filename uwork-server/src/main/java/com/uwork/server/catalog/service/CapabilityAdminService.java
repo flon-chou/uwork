@@ -38,6 +38,24 @@ public class CapabilityAdminService {
         return capabilities.listCapabilities(kind);
     }
 
+    /**
+     * 消费面市场能力行（§3.17 消费面下发分类，2026-12-25）：published 能力＋分类 code＋需授权标记；
+     * 排序 latest＝created_at desc，与既有市场列表一致。
+     */
+    public java.util.List<CapabilityListRow> listMarketCapabilities(String kind) {
+        return capabilities.listCapabilityRows(kind, "published", null, null, null, "latest");
+    }
+
+    /** 消费面单能力行（市场详情下发分类与需授权标记；未发布由调用方过滤）。 */
+    public java.util.Optional<CapabilityListRow> findMarketCapability(String capabilityId) {
+        return capabilities.findCapabilityListRow(capabilityId);
+    }
+
+    /** 消费面分类字典读面（§3.17，2026-12-25）：仅 published；kind 为空返回全部。 */
+    public java.util.List<CapabilityCategoryService.CategoryRow> listPublishedCategories(String kind) {
+        return categories.listPublished(kind);
+    }
+
     /** 管理面能力列表：keyword/source/category/sort 筛选（sort 白名单校验后下推 SQL）。 */
     public java.util.List<CapabilityListRow> listCapabilities(
             String kind, String status, String keyword, String source, String category, String sort) {

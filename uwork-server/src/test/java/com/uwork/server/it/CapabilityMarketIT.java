@@ -146,6 +146,25 @@ class CapabilityMarketIT extends ItBase {
                 .isEqualTo(record.get("signature"));
     }
 
+    /** 消费面分类下发（2026-12-25）：市场列表下发 category_code；分类字典读面出已发布分类。 */
+    @Test
+    void 消费面下发分类与分类字典读面() throws Exception {
+        String capabilityId = createCapability("skill");
+        upload(capabilityId, "skill", "1.0.0");
+        publish(capabilityId, "1.0.0");
+        jdbc.update(
+                "UPDATE business_capability SET category_code = ? WHERE capability_id = ?",
+                "product-design",
+                capabilityId);
+        mvc.perform(get("/api/v1/capabilities"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].category_code").value("product-design"));
+        mvc.perform(get("/api/v1/capability-categories").param("kind", "skill"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.categories[0].code").value("product-design"))
+                .andExpect(jsonPath("$.categories[0].label").value("产品设计"));
+    }
+
     /** T11 制品-3：固定测试密钥签名可被正确公钥验证；两把密钥签名不同；错误格式/缺钥路径不泄露密钥。 */
     @Test
     void artifactSignatureVerifiableAndKeyConfidential() throws Exception {

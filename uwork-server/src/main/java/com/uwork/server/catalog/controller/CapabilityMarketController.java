@@ -9,6 +9,7 @@ import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.SessionResolver;
 import com.uwork.server.catalog.model.CapabilityDO;
+import com.uwork.server.catalog.model.CapabilityListRow;
 import com.uwork.server.catalog.model.CapabilityVersionDO;
 import java.io.InputStream;
 import java.util.LinkedHashMap;
@@ -54,27 +55,31 @@ public class CapabilityMarketController {
         this.contents = contents;
     }
 
-    /** 市场列表（仅 published 能力＋其 published 版本，元数据分页）。 */
+    /**
+     * 市场列表（仅 published 能力＋其 published 版本，元数据分页；2026-12-25 起同源下发分类与需授权标记）。
+     */
     @GetMapping
     Map<String, Object> list(
             @RequestParam(required = false) String kind,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
         int capped = Math.min(Math.max(1, size), 100);
-        List<CapabilityDO> rows = repository.listCapabilities(kind).stream()
-                .filter(row -> "published".equals(row.status()))
-                .toList();
+        List<CapabilityListRow> rows = repository.listMarketCapabilities(kind);
         List<Map<String, Object>> items = rows.stream()
                 .skip((long) Math.max(0, page) * capped)
                 .limit(capped)
-                .map(row -> detailView(row))
+                .map(this::detailView)
                 .toList();
         return Map.of("items", items, "page", page, "size", capped, "total", rows.size());
     }
 
     @GetMapping("/{id}")
     Map<String, Object> detail(@PathVariable("id") String id) {
-        CapabilityDO row = requirePublished(id);
+        CapabilityListRow row = repository.findMarketCapability(id)
+                .filter(item -> "published".equals(item.capability().status()))
+                .orElseThrow(() -> new ApiException(
+                        ApiError.CAPABILITY_NOT_FOUND, HttpStatus.NOT_FOUND,
+                        "能力不存在或未发布：" + id));
         return detailView(row);
     }
 
@@ -129,23 +134,31 @@ public class CapabilityMarketController {
                         ApiError.CAPABILITY_NOT_FOUND, HttpStatus.NOT_FOUND, "能力不存在或未发布：" + id));
     }
 
-    private Map<String, Object> detailView(CapabilityDO row) {
+    /**
+     * 消费面能力视图（§3.17）：能力级元数据＋分类单值＋需授权标记＋版本列表。
+     */
+    private Map<String, Object> detailView(CapabilityListRow row) {
+        CapabilityDO capability = row.capability();
         Map<String, Object> view = new LinkedHashMap<>();
-        view.put("capability_id", row.capabilityId());
-        view.put("kind", row.kind());
-        view.put("publisher", row.publisher());
-        view.put("display_name", row.displayName());
-        view.put("summary", row.summary());
+        view.put("capability_id", capability.capabilityId());
+        view.put("kind", capability.kind());
+        view.put("publisher", capability.publisher());
+        view.put("display_name", capability.displayName());
+        view.put("summary", capability.summary());
+        // 分类单值（未分类为 null）与需授权标记：消费面分组筛选与授权入口用（2026-12-25）
+        view.put("category_code", row.categoryCode());
+        view.put("requires_credential", row.requiresCredential());
         // 能力级图标键（V15；消费面同口径下发，展示解析优先本列）
-        view.put("icon_key", row.iconKey());
+        view.put("icon_key", capability.iconKey());
         // 能力级来源真源（§3.17「图标与来源」；消费面同口径下发）
-        view.put("source_type", row.sourceType());
-        view.put("source_external_id", row.sourceExternalId());
-        view.put("source_url", row.sourceUrl());
-        view.put("source_license", row.sourceLicense());
-        view.put("upstream_version", row.upstreamVersion());
-        view.put("last_synced_at", row.lastSyncedAt() == null ? null : row.lastSyncedAt().toInstant());
-        List<Map<String, Object>> versions = repository.listVersions(row.capabilityId(), true).stream()
+        view.put("source_type", capability.sourceType());
+        view.put("source_external_id", capability.sourceExternalId());
+        view.put("source_url", capability.sourceUrl());
+        view.put("source_license", capability.sourceLicense());
+        view.put("upstream_version", capability.upstreamVersion());
+        view.put("last_synced_at",
+                capability.lastSyncedAt() == null ? null : capability.lastSyncedAt().toInstant());
+        List<Map<String, Object>> versions = repository.listVersions(capability.capabilityId(), true).stream()
                 .map(this::versionSummary)
                 .toList();
         view.put("versions", versions);

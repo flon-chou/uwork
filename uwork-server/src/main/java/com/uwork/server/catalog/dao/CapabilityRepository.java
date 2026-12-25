@@ -154,6 +154,24 @@ public class CapabilityRepository {
                 capabilityId);
     }
 
+    /**
+     * 消费面能力行投影（能力＋分类＋需授权标记；单行读，§3.17 消费面下发分类）。
+     * 与管理面列表投影同源，published 过滤在服务层做。
+     */
+    public Optional<CapabilityListRow> findCapabilityListRow(String capabilityId) {
+        return jdbc.query(
+                        "SELECT " + CAPABILITY_COLUMNS
+                                + ", category_code, requires_credential FROM business_capability"
+                                + " WHERE capability_id = ?",
+                        (rs, i) -> new CapabilityListRow(
+                                CAPABILITY_MAPPER.mapRow(rs, i),
+                                rs.getString("category_code"),
+                                rs.getInt("requires_credential") != 0),
+                        capabilityId)
+                .stream()
+                .findFirst();
+    }
+
     /** 能力行＋分类 code 联合投影（插件既有能力回带与编辑信息存量豁免共用）。 */
     public record CapabilityInfoRow(CapabilityDO capability, String categoryCode) {}
 

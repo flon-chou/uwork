@@ -52,13 +52,10 @@
   /* —— 能力市场（与管理端同源）：几何走 8pt 栅格，动效复用既有 --uw-t-* 与 --uw-ease —— */
   --uw-market-grid-gap: 16px;
   --uw-market-card-radius: 12px;
-  --uw-market-card-gap: 12px;
-  --uw-market-card-padding: 16px;
   --uw-market-icon-size: 36px;
   --uw-market-icon-radius: 10px;
   --uw-market-icon-glyph-size: 16px;
   --uw-market-icon-detail-size: 44px;
-  --uw-market-icon-detail-glyph-size: 20px;
   --uw-market-fact-label-width: 72px;
   --uw-market-title-size: 13.5px;
   --uw-market-title-letter-spacing: -0.01em;
@@ -72,7 +69,12 @@
   --uw-market-control-height: 32px;
   --uw-market-control-radius: 7px;
   --uw-market-search-width: 240px;
-  --uw-market-seg-padding: 2px;
+  --uw-market-tab-size: 14px;
+  --uw-market-section-title-size: 14px;
+  --uw-market-filter-chip-height: 28px;
+  --uw-market-filter-chip-radius: 14px;
+  --uw-market-filter-chip-size: 13px;
+  --uw-market-detail-title-size: 20px;
   --uw-market-ring-width: 2px;
   --uw-market-zone-padding: 32px;
   --uw-market-skeleton-height: 168px;

@@ -126,6 +126,9 @@ const api = {
   capabilities: {
     market: (kind: string) => ipcRenderer.invoke("capabilities:market", kind),
     installed: () => ipcRenderer.invoke("capabilities:installed"),
+    // 消费面分类字典（§3.17；仅 published 分类，code/label/sort_order）
+    marketCategories: (kind: string) =>
+      ipcRenderer.invoke("capabilities:marketCategories", kind),
     references: (input: { owner_type: "draft" | "session"; owner_id: string; space_id?: string }) =>
       ipcRenderer.invoke("capabilities:references", input),
     // C7：已安装详情（内核读本地安装目录；内容/凭证键态/组件回渲染层，零凭证值）

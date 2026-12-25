@@ -54,6 +54,7 @@ function stubBridge(
   vi.stubGlobal("uwork", {
     capabilities: {
       market: vi.fn(async () => ({ status: 200, body: { items } })),
+      marketCategories: vi.fn(async () => ({ status: 200, body: { categories: [] } })),
       installed: vi.fn(async () => ({ status: 200, body: { capabilities: [] } })),
       install: vi.fn(async () => ({ status: 200, body: {} })),
       uninstall: vi.fn(async () => ({ status: 200, body: {} })),

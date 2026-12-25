@@ -12,6 +12,7 @@ import ChatWorkspace from "./pages/chat/ChatWorkspace";
 import KnowledgeListPage from "./pages/knowledge/KnowledgeListPage";
 import KnowledgeDetailPage from "./pages/knowledge/KnowledgeDetailPage";
 import Capabilities from "./pages/Capabilities";
+import CapabilityDetailPage from "./pages/CapabilityDetailPage";
 import Experts from "./pages/Experts";
 import { NotFound } from "./pages/NotFound";
 import { routeItems } from "./routes";
@@ -159,6 +160,7 @@ export function App() {
       case "/knowledge": return guarded(<KnowledgeListPage />);
       case "/knowledge/:kbId": return guarded(<KnowledgeDetailPage />);
       case "/capabilities": return guarded(<Capabilities />);
+      case "/capabilities/:kind/:id": return guarded(<CapabilityDetailPage />);
       case "/experts": return guarded(<Experts />);
       default: return <NotFound />;
     }

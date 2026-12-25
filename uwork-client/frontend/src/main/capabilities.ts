@@ -106,6 +106,13 @@ export function registerCapabilitiesIpc(): void {
     return authedJsonDirect(`/v1/capabilities?kind=${encodeURIComponent(kind)}&size=100`);
   });
 
+  // 分类字典读面（§3.17 GET /api/v1/capability-categories?kind=；仅 published，零管理面字段）
+  ipcMain.handle("capabilities:marketCategories", async (_e, kind: string): Promise<IpcResult> => {
+    if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+    return authedJsonDirect(
+      `/v1/capability-categories?kind=${encodeURIComponent(kind)}`);
+  });
+
   // 本地安装清单（§3.18 GET /v1/capabilities；已装徽标数据源）
   ipcMain.handle("capabilities:installed", async (): Promise<IpcResult> => {
     if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };

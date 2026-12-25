@@ -353,6 +353,8 @@ interface UworkBridge {
   capabilities: {
     market: (kind: string) => Promise<AuthCallResult>;
     installed: () => Promise<AuthCallResult>;
+    /** 消费面分类字典（§3.17；仅 published 分类，code/label/sort_order，无管理面字段）。 */
+    marketCategories: (kind: string) => Promise<AuthCallResult>;
     /** 本机能力引用目录（设备＋账号安装、启用/策略/凭证可用性；只读，不触发启停）。 */
     references: (input: { owner_type: "draft" | "session"; owner_id: string; space_id?: string }) =>
       Promise<{ status: number; body: { capabilities?: CapabilityReference[]; detail?: unknown } }>;

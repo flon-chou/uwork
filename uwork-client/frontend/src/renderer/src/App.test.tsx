@@ -148,6 +148,7 @@ const uworkStub: Window["uwork"] = {
   },
   capabilities: {
     market: () => ok({}),
+    marketCategories: () => ok({ categories: [] }),
     installed: () => ok({}),
     references: () => ok({ capabilities: [] }),
     detail: () => ok({}),

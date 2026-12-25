@@ -1,20 +1,18 @@
-// 我的能力·已安装详情（C7；T1-5）：
-// 三类详情（技能全文/连接器凭证键态/插件组件）、截断提示、失败重试；
-// D11 展示元数据分层合并（市场行云端值覆盖、custom 行本地值、云端不可达回退）。
+// 我的能力（设置中心）· 行式列表与详情入口（2026-12-25 版式整改轮）：
+// 详情跳市场详情整页；可更新标记与更新动作；D11 展示元数据分层合并（市场行云端值覆盖、
+// custom 行本地值、云端不可达回退）。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App as AntdApp } from "antd";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authStore } from "../../../authStore";
 import { CapabilitiesPage, mergeDisplayMeta } from "../CapabilitiesPage";
 
-const detail = vi.fn();
+const install = vi.fn();
 const listSecrets = vi.fn();
-const market = vi.fn();
-const installed = vi.fn();
 
 interface RowInput {
   capability_id: string;
@@ -22,7 +20,7 @@ interface RowInput {
   origin?: string;
   display_name?: string;
   summary?: string;
-  installed_at?: string;
+  version?: string;
 }
 
 function row(input: RowInput): Record<string, unknown> {
@@ -38,25 +36,6 @@ function row(input: RowInput): Record<string, unknown> {
   };
 }
 
-function detailPayload(input: RowInput & {
-  content?: { filename: string; text: string; truncated: boolean };
-  credential_keys?: unknown[];
-  components?: unknown[];
-}): Record<string, unknown> {
-  return {
-    capability_id: input.capability_id,
-    kind: input.kind,
-    version: "1.0.0",
-    origin: input.origin ?? "custom",
-    installed_at: "2026-12-04T10:00:00Z",
-    display_name: input.display_name ?? "",
-    summary: input.summary ?? "",
-    content: input.content ?? { filename: "SKILL.md", text: "", truncated: false },
-    credential_keys: input.credential_keys ?? [],
-    components: input.components ?? [],
-  };
-}
-
 function stubBridge(options: {
   installedRows: Record<string, unknown>[];
   marketItems?: (kind: string) => { status: number; body: Record<string, unknown> };
@@ -67,9 +46,10 @@ function stubBridge(options: {
     capabilities: {
       market: vi.fn(async (kind: string) =>
         options.marketItems?.(kind) ?? { status: 200, body: { items: [] } }),
+      marketCategories: vi.fn(async () => ({ status: 200, body: { categories: [] } })),
       installed: vi.fn(async () => ({ status: 200, body: { capabilities: options.installedRows } })),
-      detail,
-      install: vi.fn(async () => ({ status: 200, body: {} })),
+      detail: vi.fn(async () => ({ status: 200, body: {} })),
+      install,
       uninstall: vi.fn(async () => ({ status: 200, body: {} })),
       setEnabled: vi.fn(async () => ({ status: 200, body: {} })),
       iconDataUrl: vi.fn(async () => null),
@@ -83,22 +63,23 @@ function stubBridge(options: {
   listSecrets.mockResolvedValue({ status: 200, body: { connectors: options.secretsRows ?? [] } });
 }
 
+function CurrentPath() {
+  const location = useLocation();
+  return <output data-testid="current-path">{location.pathname}</output>;
+}
+
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
+        <CurrentPath />
         <AntdApp>
           <CapabilitiesPage />
         </AntdApp>
       </MemoryRouter>
     </QueryClientProvider>,
   );
-}
-
-async function openDetailOf(name: string) {
-  await userEvent.click(await screen.findByLabelText(`操作 ${name}`));
-  await userEvent.click(await screen.findByText("详情"));
 }
 
 const skillRow = row({
@@ -108,166 +89,53 @@ const skillRow = row({
   summary: "本机技能摘要",
 });
 
-describe("我的能力 · 已安装详情（C7/T1-5）", () => {
+describe("我的能力 · 详情入口与可更新标记", () => {
   beforeEach(() => {
     authStore.set({ accountId: "acct-1", email: "user@example.com" });
-    detail.mockReset();
+    install.mockReset();
     listSecrets.mockReset();
-    market.mockReset();
-    installed.mockReset();
   });
 
   afterEach(() => {
     authStore.set(null);
+    vi.unstubAllGlobals();
   });
 
-  it("技能详情展示名称/摘要/事实与 SKILL.md 全文", async () => {
+  it("详情跳市场详情整页（不在设置页内开抽屉）", async () => {
     stubBridge({ installedRows: [skillRow] });
-    detail.mockResolvedValue({
-      status: 200,
-      body: detailPayload({
-        ...skillRow,
-        capability_id: "skillsaaaaa2",
-        kind: "skill",
-        content: { filename: "SKILL.md", text: "# 演示技能\n\n这是技能说明。", truncated: false },
-      }),
-    });
     renderPage();
-
-    await openDetailOf("演示技能");
-    expect((await screen.findAllByText("演示技能")).length).toBeGreaterThan(0);
-    expect(await screen.findByText("这是技能说明。")).toBeInTheDocument();
-    expect(screen.getByText("v1.0.0")).toBeInTheDocument();
-    expect(screen.getByText("自定义")).toBeInTheDocument();
-    expect(screen.getByText("2026-12-04 10:00:00")).toBeInTheDocument();
-    expect(detail).toHaveBeenCalledWith("skillsaaaaa2");
+    await userEvent.click(await screen.findByLabelText("操作 演示技能"));
+    await userEvent.click(await screen.findByText("详情"));
+    expect(screen.getByTestId("current-path")).toHaveTextContent("/capabilities/skill/skillsaaaaa2");
   });
 
-  it("技能内容超上限时展示已截断提示", async () => {
-    stubBridge({ installedRows: [skillRow] });
-    detail.mockResolvedValue({
-      status: 200,
-      body: detailPayload({
-        ...skillRow,
-        capability_id: "skillsaaaaa2",
-        kind: "skill",
-        content: { filename: "SKILL.md", text: "# 演示技能", truncated: true },
-      }),
-    });
-    renderPage();
-
-    await openDetailOf("演示技能");
-    expect(await screen.findByText(/已截断展示/)).toBeInTheDocument();
-  });
-
-  it("连接器详情只展示键名/用途/配置状态，不含凭证值", async () => {
-    const connectorRow = row({
-      capability_id: "connector0002",
-      kind: "connector",
-      display_name: "文档解析 MCP",
-    });
+  it("本机版本落后市场最新版本：给可更新标记与更新动作", async () => {
+    install.mockResolvedValue({ status: 200, body: {} });
     stubBridge({
-      installedRows: [connectorRow],
-      secretsRows: [{
-        capability_id: "connector0002",
-        mcp_type: "http",
-        injectable: true,
-        keys: [{
-          key: "TOKEN",
-          name: "Authorization",
-          description: "访问令牌",
-          key_ref: "uwork:connector:connector0002:TOKEN",
-          target: "header",
-          status: "configured",
-          updated_at: null,
-        }],
-      }],
-    });
-    detail.mockResolvedValue({
-      status: 200,
-      body: detailPayload({
-        capability_id: "connector0002",
-        kind: "connector",
-        display_name: "文档解析 MCP",
-        content: { filename: "connector.json", text: "{}", truncated: false },
-        credential_keys: [{
-          key: "TOKEN",
-          name: "Authorization",
-          key_ref: "uwork:connector:connector0002:TOKEN",
-          target: "header",
-          description: "访问令牌",
-          is_required: true,
-          is_secret: true,
-        }],
-      }),
-    });
-    const { container } = renderPage();
-
-    await openDetailOf("文档解析 MCP");
-    expect(await screen.findByText("Authorization")).toBeInTheDocument();
-    expect(screen.getByText(/访问令牌/)).toBeInTheDocument();
-    expect(await screen.findByText("已授权")).toBeInTheDocument();
-    expect(container.innerHTML).not.toMatch(/secret-value|sk-/);
-  });
-
-  it("插件详情列出声明组件", async () => {
-    const pluginRow = row({
-      capability_id: "pluginaaaa22",
-      kind: "plugin",
-      display_name: "办公插件",
-    });
-    stubBridge({ installedRows: [pluginRow] });
-    detail.mockResolvedValue({
-      status: 200,
-      body: detailPayload({
-        capability_id: "pluginaaaa22",
-        kind: "plugin",
-        display_name: "办公插件",
-        content: { filename: "plugin.json", text: "{}", truncated: false },
-        components: [
-          { capability_id: "skillsaaaaa2", kind: "skill", version: "1.0.0" },
-          { capability_id: "connector0002", kind: "connector", version: "2.0.0" },
-        ],
-      }),
-    });
-    renderPage();
-
-    await openDetailOf("办公插件");
-    expect(await screen.findByText(/技能 skillsaaaaa2 · v1\.0\.0/)).toBeInTheDocument();
-    expect(screen.getByText(/连接器 connector0002 · v2\.0\.0/)).toBeInTheDocument();
-  });
-
-  it("详情读取失败显示错误与重试，重试后恢复", async () => {
-    stubBridge({ installedRows: [skillRow] });
-    detail
-      .mockResolvedValueOnce({ status: 409, body: { detail: { code: "CAPABILITY_REFERENCE_UNAVAILABLE" } } })
-      .mockResolvedValueOnce({
+      installedRows: [skillRow],
+      marketItems: () => ({
         status: 200,
-        body: detailPayload({
-          ...skillRow,
-          capability_id: "skillsaaaaa2",
-          kind: "skill",
-          content: { filename: "SKILL.md", text: "恢复后的内容", truncated: false },
-        }),
-      });
+        body: {
+          items: [{
+            capability_id: "skillsaaaaa2",
+            kind: "skill",
+            publisher: "政务整理组",
+            display_name: "演示技能",
+            summary: "云端摘要",
+            versions: [{ version: "2.0.0", archive_sha256: "b".repeat(64), published_at: null }],
+          }],
+        },
+      }),
+    });
     renderPage();
-
-    await openDetailOf("演示技能");
-    expect(await screen.findByText("内容读取失败，请重试。")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: /重\s*试/ }));
-    expect(await screen.findByText("恢复后的内容")).toBeInTheDocument();
-  });
-});
-
-describe("D11 展示元数据分层合并（列表与详情同口径）", () => {
-  beforeEach(() => {
-    authStore.set({ accountId: "acct-1", email: "user@example.com" });
-    detail.mockReset();
-    listSecrets.mockReset();
-  });
-
-  afterEach(() => {
-    authStore.set(null);
+    expect(await screen.findByText("可更新")).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText("操作 演示技能"));
+    await userEvent.click(await screen.findByText("更新"));
+    await waitFor(() => expect(install).toHaveBeenCalledWith({
+      capability_id: "skillsaaaaa2",
+      version: "2.0.0",
+      archive_sha256: "b".repeat(64),
+    }));
   });
 
   it("市场来源行用云端运营维护值覆盖本地名称/摘要", async () => {

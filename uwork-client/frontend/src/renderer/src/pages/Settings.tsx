@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "antd";
 import { useState } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { useAuthStore } from "../authStore";
 import { accountKey } from "../queries/keys";
 import { settingsSections, type SettingsSectionId } from "../components/SettingsNav";
@@ -30,7 +30,17 @@ export function Settings({ section = "general" }: SettingsProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const accountId = useAuthStore((session) => session?.accountId ?? null);
-  const [importOpen, setImportOpen] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  // 市场发现页「添加插件/技能/连接器」深链：带 import=1 进入即打开导入弹窗（2026-12-25）
+  const [importOpen, setImportOpen] = useState(searchParams.get("import") === "1");
+  const closeImport = () => {
+    setImportOpen(false);
+    if (searchParams.get("import") === "1") {
+      const next = new URLSearchParams(searchParams);
+      next.delete("import");
+      setSearchParams(next, { replace: true });
+    }
+  };
   const invalidateCapabilities = () => void queryClient.invalidateQueries({
     queryKey: accountKey(accountId, "capabilities-installed"),
   });
@@ -72,7 +82,7 @@ export function Settings({ section = "general" }: SettingsProps) {
         {section === "capabilities" && (
           <ImportCapabilityModal
             open={importOpen}
-            onClose={() => setImportOpen(false)}
+            onClose={closeImport}
             onImported={invalidateCapabilities}
           />
         )}

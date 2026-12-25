@@ -4,7 +4,7 @@
 
 import {render, screen, waitFor} from '@testing-library/react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {useIconDataUrl} from '../CapabilitiesPage';
+import {useIconDataUrl} from '../../../components/CapabilityIcon';
 
 function Harness({iconKey}: {iconKey: string | null}) {
   const src = useIconDataUrl(iconKey);

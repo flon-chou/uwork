@@ -7,7 +7,8 @@ import { App as AntdApp } from "antd";
 import { MemoryRouter } from "react-router";
 import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CapabilitiesPage, iconKeyOfItem } from "../CapabilitiesPage";
+import { CapabilitiesPage } from "../CapabilitiesPage";
+import { capabilityIconKey } from "../../../components/CapabilityIcon";
 
 const PNG_DATA_URL = "data:image/png;base64,iVBORw0KGgo=";
 
@@ -91,15 +92,15 @@ afterEach(() => {
 describe("我的能力资产图标（G1）", () => {
   it("图标键解析：能力级 icon_key → 版本 capability_json.icon_key → 无", () => {
     const base = { capability_id: "x", kind: "plugin", publisher: "p", display_name: "x", summary: null };
-    expect(iconKeyOfItem({
+    expect(capabilityIconKey({
       ...base, icon_key: "icon-level",
       versions: [{ version: "1.0.0", archive_sha256: "s" }],
     })).toBe("icon-level");
-    expect(iconKeyOfItem({
+    expect(capabilityIconKey({
       ...base, icon_key: null,
       versions: [{ version: "1.0.0", archive_sha256: "s", capability_json: { icon_key: "icon-version" } }],
     })).toBe("icon-version");
-    expect(iconKeyOfItem({
+    expect(capabilityIconKey({
       ...base, icon_key: null,
       versions: [{ version: "1.0.0", archive_sha256: "s" }],
     })).toBeNull();
@@ -116,14 +117,14 @@ describe("我的能力资产图标（G1）", () => {
 
     await waitFor(() => {
       expect(document.querySelectorAll(
-        ".uw-model-row-icon img:not([data-capability-icon])")).toHaveLength(1);
+        ".uw-cap-row-icon img:not([data-capability-icon])")).toHaveLength(1);
     });
     const image = document.querySelector(
-      ".uw-model-row-icon img:not([data-capability-icon])") as HTMLImageElement;
+      ".uw-cap-row-icon img:not([data-capability-icon])") as HTMLImageElement;
     expect(image.getAttribute("src")).toBe(PNG_DATA_URL);
     expect(requested).toContain("icon-level-a");
 
-    const tiles = [...document.querySelectorAll(".uw-model-row-icon")];
+    const tiles = [...document.querySelectorAll(".uw-cap-row-icon")];
     expect(tiles).toHaveLength(2);
     expect(tiles[1].querySelector("img:not([data-capability-icon])")).toBeNull();
     expect(tiles[1].querySelector('img[data-capability-icon="plugin"]')).not.toBeNull();
@@ -139,9 +140,9 @@ describe("我的能力资产图标（G1）", () => {
     await screen.findByText("带资产图标的插件");
     await waitFor(() => {
       expect(document.querySelectorAll(
-        ".uw-model-row-icon img:not([data-capability-icon])")).toHaveLength(0);
+        ".uw-cap-row-icon img:not([data-capability-icon])")).toHaveLength(0);
     });
     expect(document.querySelectorAll(
-      ".uw-model-row-icon img[data-capability-icon]").length).toBe(2);
+      ".uw-cap-row-icon img[data-capability-icon]").length).toBe(2);
   });
 });

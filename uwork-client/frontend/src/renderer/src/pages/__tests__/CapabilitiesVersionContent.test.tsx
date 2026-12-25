@@ -1,12 +1,12 @@
-// 市场详情内容预览（T1-6/C2）：技能全文渲染与截断提示、版本切换预览、
+// 市场详情整页 · 内容预览（T1-6/C2）：技能全文渲染与截断提示、版本切换预览、
 // 连接器/插件入口结构化（键名/key_ref、组件清单，零凭证值）、无版本空态与失败重试。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import Capabilities from "../Capabilities";
+import CapabilityDetailPage from "../CapabilityDetailPage";
 import type { AuthCallResult } from "../../api";
 
 const versionContent = vi.fn();
@@ -47,6 +47,7 @@ function stubBridge(items: Record<string, unknown>[]): void {
   vi.stubGlobal("uwork", {
     capabilities: {
       market: vi.fn(async () => ({ status: 200, body: { items } })),
+      marketCategories: vi.fn(async () => ({ status: 200, body: { categories: [] } })),
       installed: vi.fn(async () => ({ status: 200, body: { capabilities: [] } })),
       versionContent,
       install: vi.fn(async () => ({ status: 200, body: {} })),
@@ -63,19 +64,17 @@ function stubBridge(items: Record<string, unknown>[]): void {
   });
 }
 
-function renderPage() {
+function renderDetail(kind: string, id: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
-        <Capabilities />
+      <MemoryRouter initialEntries={[`/capabilities/${kind}/${id}`]}>
+        <Routes>
+          <Route path="/capabilities/:kind/:id" element={<CapabilityDetailPage />} />
+        </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   );
-}
-
-async function openDetail(): Promise<void> {
-  await userEvent.click(await screen.findByTestId("card-title-button"));
 }
 
 const ok = (body: Record<string, unknown>): Promise<AuthCallResult> =>
@@ -111,9 +110,8 @@ describe("市场详情内容预览（T1-6/C2）", () => {
         truncated: true,
       })));
     stubBridge([skillItem]);
-    renderPage();
+    renderDetail("skill", "skillaaaaa01");
 
-    await openDetail();
     expect(await screen.findByText(/第一步：核对版记/)).toBeInTheDocument();
     expect(versionContent).toHaveBeenCalledWith("skillaaaaa01", "1.2.0");
     expect(screen.getByText(/已截断展示/)).toBeInTheDocument();
@@ -129,9 +127,8 @@ describe("市场详情内容预览（T1-6/C2）", () => {
         content: version === "1.2.0" ? "新版本内容" : "旧版本内容",
       })));
     stubBridge([skillItem]);
-    renderPage();
+    renderDetail("skill", "skillaaaaa01");
 
-    await openDetail();
     expect(await screen.findByText(/新版本内容/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: "v1.0.0" }));
     expect(await screen.findByText(/旧版本内容/)).toBeInTheDocument();
@@ -166,9 +163,8 @@ describe("市场详情内容预览（T1-6/C2）", () => {
       display_name: "文档解析连接器",
       versions: [{ version: "2.0.0", archive_sha256: "c".repeat(64) }],
     })]);
-    const { container } = renderPage();
+    const { container } = renderDetail("connector", "connaaaaaa01");
 
-    await openDetail();
     expect(await screen.findByText("TOKEN")).toBeInTheDocument();
     expect(screen.getByText("服务令牌")).toBeInTheDocument();
     expect(screen.getByText("uwork:connector:connaaaaaa01:TOKEN")).toBeInTheDocument();
@@ -203,9 +199,8 @@ describe("市场详情内容预览（T1-6/C2）", () => {
       display_name: "办公插件",
       versions: [{ version: "1.0.0", archive_sha256: "d".repeat(64) }],
     })]);
-    renderPage();
+    renderDetail("plugin", "pluginaaaaa01");
 
-    await openDetail();
     expect(await screen.findByText("skillsaaaaa01")).toBeInTheDocument();
     expect(screen.getByText("connaaaaaa01")).toBeInTheDocument();
     expect(screen.getByText("skills/archive")).toBeInTheDocument();
@@ -219,10 +214,9 @@ describe("市场详情内容预览（T1-6/C2）", () => {
       display_name: "空版本插件",
       versions: [],
     })]);
-    renderPage();
+    renderDetail("plugin", "pluginaaaaa02");
 
-    await openDetail();
-    expect(await screen.findByText("暂无已发布版本，无内容可预览")).toBeInTheDocument();
+    expect(await screen.findByText("该能力暂无可预览的内容。")).toBeInTheDocument();
     expect(versionContent).not.toHaveBeenCalled();
   });
 
@@ -237,9 +231,8 @@ describe("市场详情内容预览（T1-6/C2）", () => {
         content: "恢复后的技能内容",
       })));
     stubBridge([skillItem]);
-    renderPage();
+    renderDetail("skill", "skillaaaaa01");
 
-    await openDetail();
     expect(await screen.findByText("内容读取失败，请重试。")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /重\s*试/ }));
     expect(await screen.findByText(/恢复后的技能内容/)).toBeInTheDocument();

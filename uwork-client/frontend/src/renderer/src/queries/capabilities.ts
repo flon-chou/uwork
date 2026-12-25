@@ -20,6 +20,10 @@ export interface CapabilityMarketItem {
   publisher: string;
   display_name: string;
   summary: string | null;
+  /** 分类单值（§3.17 消费面下发；未分类为 null）。 */
+  category_code?: string | null;
+  /** 连接器需授权标记（消费面下发；非连接器恒 false）。 */
+  requires_credential?: boolean;
   icon_key?: string | null;
   source_type?: string | null;
   source_external_id?: string | null;
@@ -36,6 +40,25 @@ export function useCapabilityMarket(kind: string) {
     if (result.status !== 200) throw new Error("能力市场读取失败");
     return result;
   } });
+}
+
+/** 消费面分类字典行（§3.17：仅 published 分类；code/label/sort_order）。 */
+export interface CapabilityMarketCategory {
+  code: string;
+  label: string;
+  sort_order: number;
+}
+
+/** 消费面分类字典（按 kind 过滤 applies_to；仅 published）。 */
+export function useCapabilityMarketCategories(kind: string) {
+  return useQuery({
+    queryKey: publicKey("capability-market-categories", kind),
+    queryFn: async (): Promise<AuthCallResult> => {
+      const result = await window.uwork.capabilities.marketCategories(kind);
+      if (result.status !== 200) throw new Error("分类字典读取失败");
+      return result;
+    },
+  });
 }
 
 export function useInstalledCapabilities() {

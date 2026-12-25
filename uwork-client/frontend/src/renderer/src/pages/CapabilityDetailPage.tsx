@@ -1,0 +1,632 @@
+// 能力详情整页（2026-12-25 版式整改轮）：/capabilities/:kind/:id
+// 面包屑＋头部（图标／名称／版本／发布者／分类）＋页面级动作（安装／更新／已安装；已安装时给
+// 「在任务中启用」开关＝本机启停）＋正文（摘要＋内容预览＋版本历史）。
+// 市场条目与本机已装条目同页呈现：市场条目给版本内容预览，本机独有条目（自定义导入）给本地安装内容。
+
+import { PlusOutlined } from "@ant-design/icons";
+import { XMarkdown } from "@ant-design/x-markdown";
+import { useQueryClient } from "@tanstack/react-query";
+import { App as AntdApp, Button, Segmented, Skeleton, Switch, Typography } from "antd";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router";
+import { capabilityOriginLabel } from "../copy/labels";
+import { formatDateTime } from "../format/datetime";
+import { isUpdateAvailable } from "../format/capabilityVersion";
+import {
+  useCapabilityMarket,
+  useCapabilityMarketCategories,
+  useCapabilityVersionContent,
+  useInstalledCapabilities,
+  type CapabilityMarketCategory,
+  type CapabilityMarketItem,
+  type InstalledCapabilityDetail,
+} from "../queries/capabilities";
+import { useAuthStore } from "../authStore";
+import { accountKey } from "../queries/keys";
+import { CapabilityAssetIcon, capabilityIconKey } from "../components/CapabilityIcon";
+import type { CapabilityKindKey } from "../components/CapabilityKindTabs";
+import { CardTitleButton } from "../components/ui/CardTitleButton";
+import { markdownConfig, markdownStreaming } from "./chat/markdownConfig";
+import ConnectorAuthorizationModal, {
+  STATUS_LABEL,
+  statusText,
+  type SecretConnectorRow,
+  type SecretKeyRow,
+  type SecretStatus,
+} from "./settings/ConnectorAuthorizationModal";
+
+const KIND_LABEL: Record<string, string> = { plugin: "插件", skill: "技能", connector: "连接器" };
+
+/** 凭证状态着色（与授权弹窗三态同义）。 */
+const SECRET_STATUS_COLOR: Record<SecretStatus, string> = {
+  missing: "warning",
+  configured: "success",
+  invalid: "error",
+};
+
+/** 制品摘要短码：完整 hash 展示前 12 位。 */
+function shortDigest(value: string): string {
+  return value.length > 12 ? `${value.slice(0, 12)}…` : value;
+}
+
+/** 入口 JSON 解析（connector.json/plugin.json；非法 JSON 回退 null，由调用方按原文展示）。 */
+function parseEntryJson(content: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(content);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** JSON 内对象数组读取（过滤非对象元素）。 */
+function readObjectArray(value: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (item): item is Record<string, unknown> =>
+      typeof item === "object" && item !== null && !Array.isArray(item));
+}
+
+/** name→key_ref 映射读取（connector.json env_key_refs/headers_key_refs）。 */
+function readStringMap(value: unknown): Record<string, string> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  const result: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item === "string") result[key] = item;
+  }
+  return result;
+}
+
+/** 截断提示（入口文件超 256KB 上限时由服务端置 truncated）。 */
+function TruncatedHint() {
+  return <Typography.Text type="secondary">内容超过展示上限，已截断展示。</Typography.Text>;
+}
+
+/** 连接器凭证键（市场入口结构化）：只呈键名/用途/key_ref，零凭证值。 */
+function ConnectorEntryView({ entry, truncated }: {
+  entry: Record<string, unknown>;
+  truncated: boolean;
+}) {
+  const declared = readObjectArray(entry.credential_keys);
+  const keyRefs = {
+    ...readStringMap(entry.env_key_refs),
+    ...readStringMap(entry.headers_key_refs),
+  };
+  const rows = declared.length > 0
+    ? declared.map((key) => ({
+      name: typeof key.name === "string" ? key.name : "",
+      description: typeof key.description === "string" ? key.description : "",
+      optional: key.isRequired !== true,
+      secret: key.isSecret === true,
+      keyRef: typeof key.name === "string" ? keyRefs[key.name] ?? "" : "",
+    }))
+    : Object.entries(keyRefs).map(([name, keyRef]) => ({
+      name, description: "", optional: false, secret: false, keyRef,
+    }));
+  return (
+    <section aria-label="连接器凭证键">
+      {rows.length === 0 ? (
+        <Typography.Text type="secondary">该连接器未声明凭证键。</Typography.Text>
+      ) : (
+        <ul /* style-dynamic：内容列表缩进 */ style={{ margin: 0, paddingLeft: 18 }}>
+          {rows.map((row, index) => (
+            <li key={`${row.name}-${index}`}>
+              <Typography.Text strong>{row.name !== "" ? row.name : "未命名键"}</Typography.Text>
+              {row.description !== "" && (
+                <> <Typography.Text type="secondary">{row.description}</Typography.Text></>
+              )}
+              {row.secret && (<> <Typography.Text type="secondary">· 密钥</Typography.Text></>)}
+              {row.optional && (<> <Typography.Text type="secondary">· 可选</Typography.Text></>)}
+              {row.keyRef !== "" && (
+                <> <Typography.Text className="uw-market-mono" type="secondary">{row.keyRef}</Typography.Text></>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {truncated && <TruncatedHint />}
+    </section>
+  );
+}
+
+/** 插件入口结构化（plugin.json）：组件清单（skills[]/connectors[]）。 */
+function PluginEntryView({ entry, truncated }: {
+  entry: Record<string, unknown>;
+  truncated: boolean;
+}) {
+  const groups = [
+    { label: "技能", items: readObjectArray(entry.skills) },
+    { label: "连接器", items: readObjectArray(entry.connectors) },
+  ];
+  const total = groups.reduce((count, group) => count + group.items.length, 0);
+  return (
+    <section aria-label="插件组件">
+      {total === 0 ? (
+        <Typography.Text type="secondary">该插件未声明组件。</Typography.Text>
+      ) : (
+        <ul /* style-dynamic：内容列表缩进 */ style={{ margin: 0, paddingLeft: 18 }}>
+          {groups.flatMap((group) => group.items.map((entryItem, index) => {
+            const componentId = typeof entryItem.capability_id === "string" ? entryItem.capability_id : "";
+            const componentVersion = typeof entryItem.version === "string" ? entryItem.version : "";
+            const componentPath = typeof entryItem.path === "string" ? entryItem.path : "";
+            return (
+              <li key={`${group.label}-${componentId}-${index}`}>
+                {group.label} <span className="uw-market-mono">{componentId}</span>
+                {componentVersion !== "" && ` · v${componentVersion}`}
+                {componentPath !== "" && (
+                  <> <Typography.Text className="uw-market-mono" type="secondary">{componentPath}</Typography.Text></>
+                )}
+              </li>
+            );
+          }))}
+        </ul>
+      )}
+      {truncated && <TruncatedHint />}
+    </section>
+  );
+}
+
+/** 市场版本内容预览：技能全文（Markdown）／连接器与插件入口结构化。 */
+function MarketContent({ capabilityId, version, kind }: {
+  capabilityId: string;
+  version: string;
+  kind: string;
+}) {
+  const content = useCapabilityVersionContent(capabilityId, version);
+  if (content.isPending) {
+    return (
+      <div aria-busy="true" aria-label="内容加载中">
+        <Skeleton active title={false} paragraph={{ rows: 4 }} />
+      </div>
+    );
+  }
+  if (content.isError || content.data === undefined) {
+    return (
+      <div role="alert">
+        <Typography.Text type="danger">内容读取失败，请重试。</Typography.Text>{" "}
+        <Button size="small" onClick={() => void content.refetch()}>重试</Button>
+      </div>
+    );
+  }
+  const data = content.data;
+  if (kind === "skill") {
+    return (
+      <section aria-label="技能内容">
+        <XMarkdown {...markdownConfig} content={data.content} streaming={markdownStreaming(false)} />
+        {data.truncated && <TruncatedHint />}
+      </section>
+    );
+  }
+  const entry = parseEntryJson(data.content);
+  if (entry === null) {
+    return (
+      <section aria-label="能力内容">
+        <pre /* style-dynamic：入口 JSON 解析失败/截断时按原文回退展示 */
+          style={{ margin: 0, maxHeight: 320, overflow: "auto", whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
+          {data.content}
+        </pre>
+        {data.truncated && <TruncatedHint />}
+      </section>
+    );
+  }
+  return kind === "connector"
+    ? <ConnectorEntryView entry={entry} truncated={data.truncated} />
+    : <PluginEntryView entry={entry} truncated={data.truncated} />;
+}
+
+/** 本机已装内容：技能全文／连接器凭证键态／插件组件清单（零凭证值）。 */
+function InstalledContent({ detail, secretRows }: {
+  detail: InstalledCapabilityDetail;
+  secretRows: SecretConnectorRow[];
+}) {
+  if (detail.kind === "connector") {
+    return (
+      <section aria-label="连接器凭证键">
+        {detail.credential_keys.length === 0 ? (
+          <Typography.Text type="secondary">该连接器未声明凭证键。</Typography.Text>
+        ) : (
+          <ul /* style-dynamic：内容列表缩进 */ style={{ margin: 0, paddingLeft: 18 }}>
+            {detail.credential_keys.map((key) => {
+              const secret = secretRows
+                .flatMap((row) => row.keys)
+                .find((item) => item.key_ref === key.key_ref);
+              return (
+                <li key={key.key_ref}>
+                  <Typography.Text strong>{key.name}</Typography.Text>{" "}
+                  <Typography.Text type="secondary">
+                    {key.target === "header" ? "请求头" : "环境变量"}
+                    {key.description !== "" ? ` · ${key.description}` : ""}
+                    {key.is_required ? "" : " · 可选"}
+                  </Typography.Text>{" "}
+                  {secret !== undefined ? (
+                    <span className={`uw-cap-status uw-cap-status-${SECRET_STATUS_COLOR[secret.status]}`}>
+                      {STATUS_LABEL[secret.status]}
+                    </span>
+                  ) : (
+                    <Typography.Text type="secondary">状态未同步</Typography.Text>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    );
+  }
+  if (detail.kind === "plugin") {
+    return (
+      <section aria-label="插件组件">
+        {detail.components.length === 0 ? (
+          <Typography.Text type="secondary">该插件未声明组件。</Typography.Text>
+        ) : (
+          <ul /* style-dynamic：内容列表缩进 */ style={{ margin: 0, paddingLeft: 18 }}>
+            {detail.components.map((component) => (
+              <li key={`${component.kind}-${component.capability_id}`}>
+                {KIND_LABEL[component.kind] ?? component.kind}{" "}
+                {component.capability_id} · v{component.version}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    );
+  }
+  return (
+    <section aria-label="技能内容">
+      <XMarkdown {...markdownConfig} content={detail.content.text} streaming={markdownStreaming(false)} />
+      {detail.content.truncated && <TruncatedHint />}
+    </section>
+  );
+}
+
+export default function CapabilityDetailPage() {
+  // antd App 容器提供主题化反馈（与市场发现页同口径：静态 message 不吃主题 context）
+  return (
+    <AntdApp component={false}>
+      <CapabilityDetailView />
+    </AntdApp>
+  );
+}
+
+function CapabilityDetailView() {
+  const { kind = "plugin", id = "" } = useParams();
+  const capabilityId = decodeURIComponent(id);
+  const navigate = useNavigate();
+  // 类型页签以路由参数为准（未知类型回落插件）
+  const kindKey: CapabilityKindKey =
+    kind === "skill" || kind === "connector" || kind === "plugin" ? kind : "plugin";
+  const kindLabel = KIND_LABEL[kindKey] ?? "能力";
+  const { message } = AntdApp.useApp();
+  const queryClient = useQueryClient();
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
+  const [installing, setInstalling] = useState(false);
+  // 内容预览版本选择（默认最新；列表刷新后旧选择退役则回退最新）
+  const [previewVersion, setPreviewVersion] = useState<string | null>(null);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [secretRows, setSecretRows] = useState<SecretConnectorRow[]>([]);
+  const market = useCapabilityMarket(kind);
+  const categories = useCapabilityMarketCategories(kind);
+  const installed = useInstalledCapabilities();
+  const items = (market.data?.body.items ?? []) as CapabilityMarketItem[];
+  const categoryRows = (categories.data?.body.categories ?? []) as CapabilityMarketCategory[];
+  const installedRows = (installed.data?.body.capabilities ?? []) as Array<{
+    capability_id: string;
+    kind: string;
+    version: string;
+    origin: string;
+    enabled?: boolean;
+  }>;
+  const item = items.find((row) => row.capability_id === capabilityId);
+  const installedRow = installedRows.find((row) => row.capability_id === capabilityId);
+  const categoryLabel = item?.category_code === null || item?.category_code === undefined
+    ? ""
+    : categoryRows.find((row) => row.code === item.category_code)?.label ?? item.category_code;
+
+  // 连接器授权三态（与「我的能力」同源口径；只读键名与状态，永不回显值）
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const result = await window.uwork.capabilities.secrets.list(null);
+        if (alive && result.status === 200) {
+          setSecretRows((result.body.connectors ?? []) as SecretConnectorRow[]);
+        }
+      } catch {
+        // 授权声明读取失败：不阻断详情页，页面只展示市场与本机信息
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [capabilityId]);
+
+  const invalidate = () => void queryClient.invalidateQueries({
+    queryKey: accountKey(accountId, "capabilities-installed"),
+  });
+  const installedVersion = installedRow?.version;
+  const latestVersion = item?.versions[0]?.version;
+  const selectedVersion = previewVersion !== null
+    && item !== undefined
+    && item.versions.some((version) => version.version === previewVersion)
+    ? previewVersion
+    : latestVersion;
+  const canUpdate = installedRow !== undefined && isUpdateAvailable(installedVersion, latestVersion);
+  const authStatus = kind === "connector"
+    ? statusText(secretRows.filter((row) => row.capability_id === capabilityId))
+    : null;
+  const secretKeys: SecretKeyRow[] = useMemo(
+    () => secretRows.flatMap((row) => row.keys),
+    [secretRows],
+  );
+
+  const install = async () => {
+    if (item === undefined) return;
+    const version = item.versions[0]?.version;
+    if (version === undefined) return;
+    setInstalling(true);
+    try {
+      const result = await window.uwork.capabilities.install({
+        capability_id: item.capability_id,
+        version,
+        archive_sha256: item.versions[0]?.archive_sha256,
+      });
+      if (result.status === 200) {
+        message.success(`${canUpdate ? "已更新" : "已安装"} ${item.display_name}`);
+        invalidate();
+      } else {
+        message.error("安装失败，请重试");
+      }
+    } catch {
+      message.error("安装失败，请检查网络后重试");
+    } finally {
+      setInstalling(false);
+    }
+  };
+
+  const toggleEnabled = async (enabled: boolean) => {
+    const result = await window.uwork.capabilities.setEnabled(capabilityId, enabled);
+    if (result.status === 200) {
+      invalidate();
+      message.success(enabled ? "已启用" : "已停用");
+    } else {
+      message.error("启停失败，请重试");
+    }
+  };
+
+  const displayName = item?.display_name
+    ?? installedRows.find((row) => row.capability_id === capabilityId)?.capability_id
+    ?? capabilityId;
+
+  return (
+    <div className="uw-page uw-market-page">
+      <div className="uw-page-inner">
+        <div className="uw-detail-path">
+          <nav className="uw-detail-crumb" aria-label="路径">
+            <Link className="uw-detail-crumb-link" to={`/capabilities?kind=${kindKey}`}>
+              {kindLabel}
+            </Link>
+            <span className="uw-detail-crumb-sep" aria-hidden="true">/</span>
+            <span className="uw-detail-crumb-current">{displayName}</span>
+          </nav>
+          {installedRow !== undefined && (
+            <label className="uw-detail-toggle">
+              <Switch
+                size="small"
+                checked={installedRow.enabled !== false}
+                aria-label="在任务中启用"
+                onChange={(checked) => void toggleEnabled(checked)}
+              />
+              <span>在任务中启用</span>
+            </label>
+          )}
+        </div>
+
+        <header className="uw-detail-head">
+          <div className="uw-detail-head-main">
+            <CapabilityAssetIcon
+              className="uw-market-card-icon uw-detail-icon"
+              iconKey={item === undefined ? null : capabilityIconKey(item)}
+              kind={kind}
+              sourceType={item?.source_type ?? null}
+            />
+            <div className="uw-detail-head-text">
+              <h1 className="uw-detail-title">{displayName}</h1>
+              <div className="uw-detail-meta">
+                {latestVersion !== undefined && <span className="uw-detail-meta-item">v{latestVersion}</span>}
+                {item !== undefined && (
+                  <span className="uw-detail-meta-item">发布者：{item.publisher}</span>
+                )}
+                {categoryLabel !== "" && (
+                  <span className="uw-detail-meta-item">分类：{categoryLabel}</span>
+                )}
+                {installedRow !== undefined && (
+                  <span className="uw-detail-meta-item">本机版本：v{installedRow.version}</span>
+                )}
+              </div>
+            </div>
+          </div>
+          <div className="uw-detail-head-actions">
+            {item !== undefined && (
+              canUpdate ? (
+                <Button type="primary" loading={installing} onClick={() => void install()}>
+                  更新
+                </Button>
+              ) : installedRow === undefined ? (
+                <Button type="primary" loading={installing} icon={<PlusOutlined aria-hidden />} onClick={() => void install()}>
+                  安装
+                </Button>
+              ) : (
+                <Button disabled>已安装</Button>
+              )
+            )}
+          </div>
+        </header>
+
+        {item?.summary !== undefined && item.summary !== "" && (
+          <section className="uw-detail-section" aria-label="简介">
+            <Typography.Paragraph className="uw-detail-summary">{item.summary}</Typography.Paragraph>
+          </section>
+        )}
+
+        {kind === "connector" && installedRow !== undefined && (
+          <section className="uw-detail-section" aria-label="授权状态">
+            <div className="uw-detail-section-head">
+              <h2 className="uw-detail-section-title">授权状态</h2>
+              {secretKeys.some((key) => key.key_ref !== "") && (
+                <Button size="small" onClick={() => setAuthOpen(true)}>授权</Button>
+              )}
+            </div>
+            <Typography.Text type="secondary">
+              {authStatus ?? "状态未同步"}；凭证只存本机安全存储，永不回显值。
+            </Typography.Text>
+          </section>
+        )}
+
+        <section className="uw-detail-section" aria-label="内容预览">
+          <h2 className="uw-detail-section-title">内容预览</h2>
+          {item !== undefined && selectedVersion !== undefined ? (
+            <>
+              {item.versions.length > 1 && (
+                <Segmented
+                  aria-label="内容预览版本"
+                  size="small"
+                  value={selectedVersion}
+                  onChange={(value) => setPreviewVersion(String(value))}
+                  options={item.versions.map((version) => ({
+                    label: `v${version.version}`,
+                    value: version.version,
+                  }))}
+                />
+              )}
+              <MarketContent capabilityId={capabilityId} version={selectedVersion} kind={kind} />
+            </>
+          ) : installedRow !== undefined ? (
+            <InstalledOnlyContent capabilityId={capabilityId} />
+          ) : (
+            <Typography.Text type="secondary">该能力暂无可预览的内容。</Typography.Text>
+          )}
+        </section>
+
+        {item !== undefined && item.versions.length > 0 && (
+          <section className="uw-detail-section" aria-label="版本历史">
+            <h2 className="uw-detail-section-title">版本历史</h2>
+            <ul className="uw-market-versions">
+              {item.versions.map((version) => (
+                <li key={version.version} className="uw-market-version">
+                  <div className="uw-market-version-head">
+                    <span className="uw-market-version-tag">v{version.version}</span>
+                    <span className="uw-market-version-time">
+                      {version.published_at != null
+                        ? formatDateTime(version.published_at)
+                        : "未记录发布时间"}
+                    </span>
+                  </div>
+                  <div className="uw-market-version-meta">
+                    <span>
+                      制品摘要 SHA-256 ·{" "}
+                      <span className="uw-market-mono">{shortDigest(version.archive_sha256)}</span>
+                    </span>
+                    <span>{version.signature != null && version.signature !== "" ? "签名已下发" : "未签名"}</span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {item !== undefined && (
+          <section className="uw-detail-section" aria-label="来源信息">
+            <h2 className="uw-detail-section-title">来源信息</h2>
+            <dl className="uw-market-facts">
+              <div className="uw-market-fact">
+                <dt>来源</dt>
+                <dd>{item.source_type ? capabilityOriginLabel(item.source_type) : "能力市场"}</dd>
+              </div>
+              {item.source_license != null && item.source_license !== "" && (
+                <div className="uw-market-fact"><dt>许可</dt><dd>{item.source_license}</dd></div>
+              )}
+              {item.source_url != null && item.source_url !== "" && (
+                <div className="uw-market-fact">
+                  <dt>来源地址</dt>
+                  <dd className="uw-market-mono">{item.source_url}</dd>
+                </div>
+              )}
+              {item.last_synced_at != null && item.last_synced_at !== "" && (
+                <div className="uw-market-fact">
+                  <dt>最近同步</dt>
+                  <dd>{formatDateTime(item.last_synced_at)}</dd>
+                </div>
+              )}
+            </dl>
+          </section>
+        )}
+
+        <ConnectorAuthorizationModal
+          capabilityId={capabilityId}
+          displayName={displayName}
+          open={authOpen}
+          onClose={() => setAuthOpen(false)}
+          onChanged={() => {
+            void (async () => {
+              const result = await window.uwork.capabilities.secrets.list(null);
+              if (result.status === 200) {
+                setSecretRows((result.body.connectors ?? []) as SecretConnectorRow[]);
+              }
+            })();
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** 本机独有条目（自定义导入）的内容：读本地安装目录（内核详情端点）。 */
+function InstalledOnlyContent({ capabilityId }: { capabilityId: string }) {
+  const [detail, setDetail] = useState<InstalledCapabilityDetail | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [secretRows, setSecretRows] = useState<SecretConnectorRow[]>([]);
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const result = await window.uwork.capabilities.detail(capabilityId);
+        if (!alive) return;
+        if (result.status !== 200) {
+          setFailed(true);
+          return;
+        }
+        setDetail(result.body as unknown as InstalledCapabilityDetail);
+      } catch {
+        if (alive) setFailed(true);
+      }
+      try {
+        const secrets = await window.uwork.capabilities.secrets.list(null);
+        if (alive && secrets.status === 200) {
+          setSecretRows((secrets.body.connectors ?? []) as SecretConnectorRow[]);
+        }
+      } catch {
+        // 授权声明读取失败：内容照常展示，凭证态显示「状态未同步」
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [capabilityId]);
+  if (failed) {
+    return (
+      <div role="alert">
+        <Typography.Text type="danger">内容读取失败，请重试。</Typography.Text>
+      </div>
+    );
+  }
+  if (detail === null) {
+    return (
+      <div aria-busy="true" aria-label="内容加载中">
+        <Skeleton active title={false} paragraph={{ rows: 4 }} />
+      </div>
+    );
+  }
+  return <InstalledContent detail={detail} secretRows={secretRows} />;
+}

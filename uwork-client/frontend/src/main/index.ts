@@ -2,7 +2,7 @@ import { app, BrowserWindow, nativeTheme } from "electron";
 import { mkdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
-import { registerAuthIpc, supervisor } from "./auth";
+import { activeAccountId, registerAuthIpc, supervisor } from "./auth";
 import { startAccountObserver, triggerAccountObserverCheck } from "./account-observer";
 import { registerOrgIpc } from "./org";
 import { registerCapabilitiesIpc } from "./capabilities";
@@ -19,7 +19,7 @@ import {
   destroyTray,
   focusMainWindow,
   installTray,
-  probeLocalState,
+  probeKernelLocalState,
   readCloseAction,
   registerExitCheckResponse,
 } from "./app-lifecycle";
@@ -454,7 +454,12 @@ let closeHintShown = false;
 // 同一次检查、同一次内核停止、同一次确认，避免重复确认框与重复退出检查。
 const quitGate = createQuitGate({
   getWindow: () => currentWindow(),
-  probeKernel: () => probeLocalState((requestPath, init) => supervisor.request(requestPath, init)),
+  probeKernel: () => probeKernelLocalState({
+    account: supervisor.account,
+    activeAccount: activeAccountId(),
+    request: (requestPath, init) => supervisor.request(requestPath, init),
+    ticket: (accountId) => supervisor.ticket(accountId),
+  }),
   stopKernel: () => supervisor.stop(),
   quit: () => app.quit(),
   logStopFailure: (error) => mainLog("WARN", "main", "kernel.stop_failed", { error: errorNameOf(error) }),

@@ -19,6 +19,7 @@ vi.mock("../tray-icon", () => ({ trayIconPng: () => Buffer.alloc(0) }));
 
 import {
   createQuitGate,
+  probeKernelLocalState,
   probeLocalState,
   readOpenAtLogin,
   writeOpenAtLogin,
@@ -168,5 +169,34 @@ describe("统一退出门禁", () => {
     expect(stopKernel).not.toHaveBeenCalled();
     expect(quit).toHaveBeenCalledTimes(1);
     expect(instance.isAuthorized()).toBe(true);
+  });
+});
+
+describe("内核本地状态探测（票据通道）", () => {
+  const okState = () =>
+    new Response(JSON.stringify({ running: 0, waiting: 0, sealed: 0 }), { status: 200 });
+
+  it("账号运行时携带内核票据请求本地状态端点", async () => {
+    const request = vi.fn(async () => okState());
+    const result = await probeKernelLocalState({
+      account: "qz4m2xk7ab3c",
+      activeAccount: "qz4m2xk7ab3c",
+      request,
+      ticket: (id) => `ticket-${id}`,
+    });
+    expect(result).toEqual({ state: "idle", blockers: [] });
+    const [requestPath, init] = request.mock.calls[0] as unknown as [string, RequestInit];
+    expect(requestPath).toBe("/v1/local-data/state");
+    expect(new Headers(init.headers).get("x-uwork-kernel-ticket")).toBe("ticket-qz4m2xk7ab3c");
+  });
+
+  it("未登录且无账号运行时视为空闲；运行时未就绪视为 unknown 且不发请求", async () => {
+    const request = vi.fn(async () => okState());
+    const host = { request, ticket: (id: string) => id };
+    expect(await probeKernelLocalState({ ...host, account: null, activeAccount: null }))
+      .toEqual({ state: "idle", blockers: [] });
+    expect(await probeKernelLocalState({ ...host, account: null, activeAccount: "qz4m2xk7ab3c" }))
+      .toEqual({ state: "unknown", blockers: [] });
+    expect(request).not.toHaveBeenCalled();
   });
 });

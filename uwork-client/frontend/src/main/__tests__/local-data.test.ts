@@ -20,15 +20,20 @@ const kernelState = {
   unknown_occupancy: [] as unknown[],
 };
 const suspendMock = vi.hoisted(() => vi.fn(async () => {}));
+const kernelRequests = vi.hoisted(() => [] as { path: string; init?: { headers?: unknown } }[]);
 
 vi.mock("../auth", () => ({
   activeAccountId: () => accountId,
   supervisor: {
     account: "qz4m2xk7ab3c",
-    request: async (requestPath: string) => ({
-      ok: true,
-      json: async () => (requestPath.includes("state") ? kernelState : quiesceResult),
-    }),
+    ticket: (id: string) => `ticket-${id}`,
+    request: async (requestPath: string, init?: { headers?: unknown }) => {
+      kernelRequests.push({ path: requestPath, init });
+      return {
+        ok: true,
+        json: async () => (requestPath.includes("state") ? kernelState : quiesceResult),
+      };
+    },
     stop: async () => undefined,
   },
   suspendAccountForLocalClear: suspendMock,
@@ -42,6 +47,7 @@ import {
   continueClearOperation,
   getClearOperation,
   isOccupied,
+  readKernelOccupancy,
   readLocalDataView,
   releasePath,
   reservePath,
@@ -61,6 +67,7 @@ beforeEach(() => {
 
 afterEach(() => {
   delete process.env.UWORK_DATA_ROOT;
+  kernelRequests.length = 0;
   vi.clearAllMocks();
 });
 
@@ -117,6 +124,19 @@ describe("当前账号清除与操作记录", () => {
   const guards = {
     exitSummary: async () => ({ unsaved_files: [], unsaved_unknown: false }),
   };
+
+  it("读取内核占用与封账请求携带内核票据", async () => {
+    await readKernelOccupancy();
+    expect(kernelRequests[0]?.path).toBe("/v1/local-data/state");
+    expect(new Headers(kernelRequests[0]?.init?.headers as HeadersInit).get("x-uwork-kernel-ticket"))
+      .toBe(`ticket-${accountId}`);
+    kernelRequests.length = 0;
+    await clearAccountData(accountId, guards);
+    const quiesce = kernelRequests.find((item) => item.path === "/v1/local-data/quiesce");
+    expect(quiesce).toBeDefined();
+    expect(new Headers(quiesce?.init?.headers as HeadersInit).get("x-uwork-kernel-ticket"))
+      .toBe(`ticket-${accountId}`);
+  });
 
   it("成功后移除操作记录；失败时保留记录", async () => {
     const result = await clearAccountData(accountId, guards);

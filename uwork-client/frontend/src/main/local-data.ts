@@ -153,7 +153,10 @@ export async function readKernelOccupancy(): Promise<KernelOccupancy> {
   }
   try {
     const response = await supervisor.request("/v1/local-data/state", {
-      headers: { accept: "application/json" },
+      headers: {
+        accept: "application/json",
+        "x-uwork-kernel-ticket": supervisor.ticket(account),
+      },
     });
     if (!response.ok) {
       return {
@@ -170,9 +173,12 @@ export async function readKernelOccupancy(): Promise<KernelOccupancy> {
   }
 }
 
-async function postKernelQuiesce(): Promise<{ ok: boolean; blockers: string[] }> {
+async function postKernelQuiesce(accountId: string): Promise<{ ok: boolean; blockers: string[] }> {
   try {
-    const response = await supervisor.request("/v1/local-data/quiesce", { method: "POST" });
+    const response = await supervisor.request("/v1/local-data/quiesce", {
+      method: "POST",
+      headers: { "x-uwork-kernel-ticket": supervisor.ticket(accountId) },
+    });
     if (!response.ok) {
       return { ok: false, blockers: [`内核拒绝封账（HTTP ${response.status}）`] };
     }
@@ -663,8 +669,9 @@ async function preflightKernel(): Promise<string | null> {
 }
 
 async function confirmKernelQuiesced(): Promise<string | null> {
-  if (supervisorAccount() !== null) {
-    const result = await postKernelQuiesce();
+  const account = supervisorAccount();
+  if (account !== null) {
+    const result = await postKernelQuiesce(account);
     if (!result.ok) {
       return `内核存在在途操作：${result.blockers.join("；") || "未知阻塞"}`;
     }

@@ -423,3 +423,33 @@ export async function probeLocalState(
     return { state: "unknown", blockers: [] };
   }
 }
+
+export interface KernelProbeHost {
+  /** 当前运行的内核账号（引导运行时/未启动为 null）。 */
+  account: string | null;
+  /** 当前登录账号（区分未登录与运行时未就绪）。 */
+  activeAccount: string | null;
+  request: (path: string, init?: RequestInit) => Promise<Response>;
+  ticket: (accountId: string) => string;
+}
+
+/**
+ * 内核本地占用状态探测（票据通道；退出检查与更新安装共用）：`/v1/local-data/state`
+ * 属账号运行时票据保护端点，必须携带账号票据，否则一律 401 被当成 unknown。
+ * 无账号运行时且未登录＝空闲（引导运行时不承载账号级任务）；账号运行时未就绪＝unknown。
+ */
+export function probeKernelLocalState(host: KernelProbeHost): Promise<KernelStateProbeResult> {
+  if (host.account === null) {
+    return Promise.resolve(
+      host.activeAccount === null
+        ? { state: "idle", blockers: [] }
+        : { state: "unknown", blockers: [] },
+    );
+  }
+  const accountId = host.account;
+  return probeLocalState((requestPath, init) => {
+    const headers = new Headers(init?.headers);
+    headers.set("x-uwork-kernel-ticket", host.ticket(accountId));
+    return host.request(requestPath, { ...init, headers });
+  });
+}

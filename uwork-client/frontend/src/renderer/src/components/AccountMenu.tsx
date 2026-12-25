@@ -1,6 +1,6 @@
 import {
   BarChartOutlined, BankOutlined, BgColorsOutlined, CheckOutlined,
-  FileTextOutlined, LogoutOutlined, RocketOutlined, SettingOutlined,
+  FileTextOutlined, LogoutOutlined, RocketOutlined, SettingOutlined, UserOutlined,
 } from "@ant-design/icons";
 import { Dropdown, Modal, Tooltip, Typography, message, type MenuProps } from "antd";
 import { useRef, useState } from "react";
@@ -116,7 +116,7 @@ export function AccountMenu({ email, displayName, hasOrg, memoryOnly = false }: 
       type: "group" as const,
       label: (
         <div className="uw-account-identity">
-          <span className="uw-account-identity-avatar" aria-hidden="true">{name.slice(0, 1).toUpperCase() || "U"}</span>
+          <span className="uw-account-identity-avatar" aria-hidden="true"><UserOutlined /></span>
           <div className="uw-account-identity-text">
             <div className="uw-account-identity-name">{name}</div>
             <div className="uw-account-identity-mail">{email}</div>
@@ -209,7 +209,7 @@ export function AccountMenu({ email, displayName, hasOrg, memoryOnly = false }: 
     <>
       <Dropdown menu={{ items, selectable: false }} trigger={["click"]} placement="topLeft">
         <button type="button" className="uw-account-trigger" aria-label="账户菜单">
-          <span className="uw-avatar" aria-hidden="true">{name.slice(0, 1).toUpperCase() || "U"}</span>
+          <span className="uw-avatar" aria-hidden="true"><UserOutlined /></span>
           <span className="uw-account-name">{name}</span>
         </button>
       </Dropdown>

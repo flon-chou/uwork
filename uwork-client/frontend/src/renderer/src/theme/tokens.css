@@ -217,7 +217,6 @@
   /* 渐变（配额制：同屏 hero ≤1；导航/侧栏/气泡/表格零渐变） */
   --uw-gradient-hero: linear-gradient(135deg, #ECECEC, #F8F8F8);
   --uw-gradient-text: linear-gradient(135deg, #202020, #5F5F5F);
-  --uw-gradient-avatar-teal: linear-gradient(135deg, #4A4A4A, #8C8C8C);
   --uw-gradient-avatar-seal: linear-gradient(135deg, #3D3D3D, #6B6B6B);
 
   /* 壁纸遮罩（新任务空态/外观预览专用；按固定明度取中性幕） */
@@ -367,7 +366,6 @@
   /* hero 带取 container→canvas 之间的自定义洗染：同屏唯一渐变，与画布拉开可辨层次 */
   --uw-gradient-hero: linear-gradient(135deg, #2A2A2A, #1F1F1F);
   --uw-gradient-text: linear-gradient(135deg, #EDEDED, #B4B4B4);
-  --uw-gradient-avatar-teal: linear-gradient(135deg, #3D3D3D, #6B6B6B);
   --uw-gradient-avatar-seal: linear-gradient(135deg, #565656, #2E2E2E);
 
   /* 壁纸遮罩（按固定明度取中性幕） */
@@ -421,7 +419,6 @@
     radial-gradient(50% 46% at 88% 100%, rgba(79, 111, 92, 0.04), transparent 72%);
   --uw-gradient-hero: linear-gradient(135deg, #E6EBE7, #F4F6F4);
   --uw-gradient-text: linear-gradient(135deg, #4F6F5C, #7E9C8C);
-  --uw-gradient-avatar-teal: linear-gradient(135deg, #4F6F5C, #7E9C8C);
   --uw-gradient-avatar-seal: linear-gradient(135deg, #4F6F5C, #9A6248);
 }
 
@@ -445,7 +442,6 @@
     radial-gradient(50% 46% at 88% 100%, rgba(154, 98, 72, 0.04), transparent 72%);
   --uw-gradient-hero: linear-gradient(135deg, #F2E8E3, #F9F4F1);
   --uw-gradient-text: linear-gradient(135deg, #9A6248, #C08A6E);
-  --uw-gradient-avatar-teal: linear-gradient(135deg, #9A6248, #C08A6E);
   --uw-gradient-avatar-seal: linear-gradient(135deg, #9A6248, #4F6F5C);
 }
 
@@ -469,7 +465,6 @@
     radial-gradient(50% 46% at 88% 100%, rgba(79, 111, 140, 0.04), transparent 72%);
   --uw-gradient-hero: linear-gradient(135deg, #E5EAEF, #F3F6F9);
   --uw-gradient-text: linear-gradient(135deg, #4F6F8C, #7E9CB8);
-  --uw-gradient-avatar-teal: linear-gradient(135deg, #4F6F8C, #7E9CB8);
   --uw-gradient-avatar-seal: linear-gradient(135deg, #4F6F8C, #9A6248);
 }
 
@@ -494,6 +489,5 @@
     radial-gradient(50% 46% at 88% 100%, rgba(126, 140, 184, 0.06), transparent 72%);
   --uw-gradient-hero: linear-gradient(135deg, #242A3A, #171B26);
   --uw-gradient-text: linear-gradient(135deg, #A9B4D8, #C8D0E8);
-  --uw-gradient-avatar-teal: linear-gradient(135deg, #7E8CB8, #56608C);
   --uw-gradient-avatar-seal: linear-gradient(135deg, #7E8CB8, #8A6248);
 }

@@ -8,8 +8,8 @@
   卡恢复可交互（Chat.tsx revertSubmittedToPending 同形制）。
 - HitlReceipt：已决回执（ask answered／permission allowed|rejected）＝链内原位一等行，
   不归组、可点击展开详情；挂起卡在发送框槽（Chat.tsx 承载），不进链。
-- TurnHeader：头像＋名称行常显；链级头仅终态在位（dot＋状态词·耗时＋共享细箭头），
-  忙态不出链级头。
+- TurnHeader：不设头像与名称，仅终态状态行在位（dot＋状态词·耗时＋共享细箭头），
+  忙态不渲染回合头。
 */
 
 import { readFileSync } from "node:fs";
@@ -359,6 +359,16 @@ describe("执行链回执行行与链级头（五轮反馈；七轮分段）", (
     expect(screen.getByRole("button", { name: /已处理/ })).toBeInTheDocument();
     expect(screen.getByText(/已执行 2/)).toBeInTheDocument();
     expect(screen.getByText(/失败 1/)).toBeInTheDocument();
+  });
+
+  it("回合头不渲染头像与名称：忙态为空，终态仅状态行", () => {
+    const { container, rerender } = render(headerOf(125_000, true));
+    expect(container.firstChild).toBeNull();
+    rerender(headerOf(125_000, false));
+    expect(screen.queryByText("UWork")).toBeNull();
+    expect(container.querySelector(".uw-chat-turn-avatar")).toBeNull();
+    expect(container.querySelector(".uw-chat-turn-id")).toBeNull();
+    expect(screen.getByText(/已完成 · 耗时 2分5秒/)).toBeInTheDocument();
   });
 
   it("链级头终态耗时：秒级「N秒」/「M分S秒」；忙态不出链级头", () => {

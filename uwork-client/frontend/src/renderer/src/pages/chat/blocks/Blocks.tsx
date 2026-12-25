@@ -314,7 +314,7 @@ function shallowEqual<T extends object>(a: T | undefined, b: T | undefined): boo
   return keys.every((key) => Object.is(a[key], b[key]));
 }
 
-/** 助手消息：回合头（头像＋名称常显＋终态链级头）＋过程区（过程组/回执行/叙事）＋系统结束说明。
+/** 助手消息：回合头（不设头像与名称，仅终态状态行）＋过程区（过程组/回执行/叙事）＋系统结束说明。
 
 折叠态只留回合头＋链外最终回复与回执（末组之后的段）；轮真实终止且没有模型最终正文时，
 在内容末尾给出明确标注「系统结束说明」的收束（原因＋结束时间），不冒充模型回复、不隐藏已有输出。
@@ -328,7 +328,7 @@ export const AssistantMessageView = memo(function AssistantMessageView({ item, e
   attachmentActions?: MessageAttachmentActions;
   /** 提示条关闭后由气泡结论行尾内联承接的终态动作（仅最新待处理终态传入）。 */
   inlineActions?: InlineAction[];
-  /** 右栏子 Agent 详情内嵌渲染：不出回合头身份行、过程链默认展开（成员头部已承载身份与状态）。 */
+  /** 右栏子 Agent 详情内嵌渲染：不出回合头状态行、过程链默认展开（成员头部已承载身份与状态）。 */
   embedded?: boolean;
 }) {
   const running = runningOf(item, extras);

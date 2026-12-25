@@ -93,7 +93,11 @@ describe("AccountMenu", () => {
   it("浮窗头块显示头像、用户名、邮箱，快捷入口与外观行、退出登录分组齐备", async () => {
     renderMenu({ displayName: "冯工", hasOrg: true });
     const { identity, info } = await openMenu();
-    expect(identity.querySelector(".uw-account-identity-avatar")).toHaveTextContent("冯");
+    const avatar = identity.querySelector(".uw-account-identity-avatar");
+    expect(avatar).not.toBeNull();
+    expect(avatar).toHaveTextContent("");
+    expect(avatar?.querySelector("svg")).not.toBeNull();
+    expect(document.querySelector(".uw-avatar")?.querySelector("svg")).not.toBeNull();
     expect(info.getByText("冯工")).toBeInTheDocument();
     expect(info.getByText("user@example.com")).toBeInTheDocument();
     expect(info.queryByText(/账号 ID/)).toBeNull();

@@ -363,22 +363,6 @@ html[data-uw-font-size="large"] .uw-app-dock {
   color: var(--uw-text-tertiary);
   font-size: var(--uw-text-sm);
 }
-.uw-chat .ant-bubble-avatar {
-  width: 26px;
-  height: 26px;
-}
-.uw-chat-ai-avatar {
-  width: 26px;
-  height: 26px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--uw-radius-sm);
-  background: var(--uw-action-primary);
-  color: var(--uw-text-on-primary);
-  font-size: var(--uw-text-sm);
-}
-
 /* —— Task 12：权限卡／轮次账本／附件／终态弱文字／用户消息操作 —— */
 .uw-chat-terminal-actions {
   display: flex;
@@ -1248,33 +1232,9 @@ html[data-uw-font-size="large"] .uw-app-dock {
   max-width: 100%;
   min-width: 0;
 }
-/* —— 回合头（2026-12-02 七轮反馈）：头像＋名称行常显；链级头仅终态在位（dot＋状态·耗时＋共享细箭头） —— */
+/* —— 回合头（2026-12-25 裁定去掉头像与名称）：仅终态状态行在位（dot＋状态·耗时＋共享细箭头）；忙态不渲染 —— */
 .uw-chat-turn-head {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.uw-chat-turn-id {
-  display: flex;
-  align-items: center;
-  gap: var(--uw-space-2);
-}
-.uw-chat-turn-avatar {
-  width: 22px;
-  height: 22px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--uw-radius-pill);
-  background: var(--uw-gradient-avatar-teal);
-  color: var(--uw-text-on-primary);
-  font-size: var(--uw-text-xs);
-  font-weight: 600;
-}
-.uw-chat-turn-name {
-  font-size: var(--uw-text-sm);
-  font-weight: 600;
-  color: var(--uw-text-secondary);
 }
 .uw-chat-turn-status {
   display: inline-flex;

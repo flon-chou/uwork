@@ -1,7 +1,7 @@
 /** 过程区分段组件（2026-12-02 七轮反馈：参考 WorkDeck 分段折叠；设计 §5.3）。
 
-- 回合头＝头像＋名称行（常显）＋链级头（仅终态在位：dot＋状态词·耗时＋共享细箭头，
-  收起态箭头隐藏）；忙态不出链级头，链体恒展开；
+- 回合头不设头像与名称，仅终态状态行在位（dot＋状态词·耗时＋共享细箭头，收起态箭头隐藏）；
+  忙态不渲染回合头，链体恒展开；
 - 过程组＝连续 thinking/tool 游程（组头＝状态词＋计数副串「已执行 N · 失败 M」；
   单行组无组头平铺）；组内「深度思考」行与工具行同款（无参数摘要，正文走同一代码块）；
 - 已决 HITL 回执＝链内原位一等行（不归组，可点击展开详情）；挂起卡在发送框槽（Chat.tsx 承载）；
@@ -76,10 +76,11 @@ export interface TurnHeaderProps {
   workedMs?: number;
 }
 
-/** 回合头：头像＋名称行常显；链级头仅终态在位（dot＋状态·耗时＋共享细箭头）。 */
+/** 回合头：不设头像与名称，仅终态状态行在位（dot＋状态·耗时＋共享细箭头）；忙态不渲染。 */
 export function TurnHeader({
   lifecycle, running, hasProcess, open, onToggle, workedMs,
 }: TurnHeaderProps) {
+  if (running) return null;
   const status = chainStatusOf(lifecycle);
   const body = (
     <>
@@ -96,17 +97,13 @@ export function TurnHeader({
   );
   return (
     <div className="uw-chat-turn-head">
-      <span className="uw-chat-turn-id">
-        <span className="uw-chat-turn-avatar" aria-hidden="true">U</span>
-        <span className="uw-chat-turn-name">UWork</span>
-      </span>
-      {!running && (hasProcess ? (
+      {hasProcess ? (
         <button type="button" className="uw-chat-turn-status" aria-expanded={open} onClick={onToggle}>
           {body}
         </button>
       ) : (
         <span className="uw-chat-turn-status is-static">{body}</span>
-      ))}
+      )}
     </div>
   );
 }

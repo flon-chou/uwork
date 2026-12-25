@@ -58,8 +58,13 @@ class FakeRuntime:
 
 
 class FakePreheat:
+    def __init__(self, connectors: list[dict[str, str]] | None = None) -> None:
+        self._connectors = connectors or [
+            {"capability_id": CONNECTOR, "name": CONNECTOR, "reason": "连接超时"}
+        ]
+
     def round_state(self, workspace: Any, agent_id: str, session_id: str):
-        return [{"capability_id": CONNECTOR, "name": CONNECTOR, "reason": "连接超时"}]
+        return list(self._connectors)
 
 
 async def _wait_ready(preheat: ConnectorPreheat, workspace: Any) -> None:
@@ -109,6 +114,9 @@ def test_connector_round_records_degraded_monitor_without_inline_event(tmp_path:
         reply_id="r1", session_id="s1", space_id="sp1", model_id="m1",
         billable=False, batch_state=BatchState.NO,
     )
+    pending.update_monitor("r1", lambda monitor: monitor.update(capability_references=[{
+        "capability_id": CONNECTOR, "kind": "connector", "display_name": "文档库",
+    }]))
     bus = InMemoryMessageBus()
     middleware = ConnectorRoundMiddleware(
         FakePreheat(), object(), "a", "s1", pending, bus,  # type: ignore[arg-type]
@@ -151,6 +159,81 @@ def test_connector_round_records_degraded_monitor_without_inline_event(tmp_path:
         )
         for value in pushed
     )
+
+
+def test_unreferenced_connector_never_projected_degraded(tmp_path: Path) -> None:
+    """新任务未引入连接器：预热降级不写 monitor.capabilities，也不推送降级告警。"""
+    db = tmp_path / "platform.db"
+    create_platform_schema(db)
+    pending = PendingReplyStore(db)
+    pending.upsert_started(
+        reply_id="r0", session_id="s1", space_id="sp1", model_id="m1",
+        billable=False, batch_state=BatchState.NO,
+    )
+    pending.update_monitor("r0", lambda monitor: monitor.update(capability_references=[]))
+    bus = InMemoryMessageBus()
+    middleware = ConnectorRoundMiddleware(
+        FakePreheat(), object(), "a", "s1", pending, bus,  # type: ignore[arg-type]
+    )
+
+    async def next_handler(**_kwargs: Any):
+        yield SimpleNamespace(type="REPLY_START", reply_id="r0")
+        yield SimpleNamespace(type="REPLY_END", reply_id="r0", finished_reason="completed")
+
+    async def run() -> list[Any]:
+        _ = [event async for event in middleware.on_reply(object(), {}, next_handler)]
+        return await bus.log_read(MessageBusKeys.session_events("s1"))
+
+    entries = asyncio.run(run())
+    with sqlite3.connect(db) as conn:
+        (monitor_json,) = conn.execute(
+            "SELECT monitor_json FROM business_pending_reply WHERE reply_id='r0'"
+        ).fetchone()
+    assert json.loads(monitor_json)["capabilities"] == []
+    assert not [
+        value for _, payload in entries
+        if payload.get("name") == "chat_monitor_updated"
+        for value in [payload["value"]]
+        if value.get("monitor", {}).get("capabilities")
+    ]
+
+
+def test_only_referenced_degraded_connector_is_projected(tmp_path: Path) -> None:
+    """同轮多个连接器降级时，只投影本轮引入（已引用）的那一个。"""
+    other = "dddddddddddd"
+    db = tmp_path / "platform.db"
+    create_platform_schema(db)
+    pending = PendingReplyStore(db)
+    pending.upsert_started(
+        reply_id="r2", session_id="s1", space_id="sp1", model_id="m1",
+        billable=False, batch_state=BatchState.NO,
+    )
+    pending.update_monitor("r2", lambda monitor: monitor.update(capability_references=[{
+        "capability_id": CONNECTOR, "kind": "connector", "display_name": "文档库",
+    }]))
+    preheat = FakePreheat([
+        {"capability_id": CONNECTOR, "name": "文档库", "reason": "连接超时"},
+        {"capability_id": other, "name": "未引入连接器", "reason": "连接超时"},
+    ])
+    middleware = ConnectorRoundMiddleware(
+        preheat, object(), "a", "s1", pending, InMemoryMessageBus(),  # type: ignore[arg-type]
+    )
+
+    async def next_handler(**_kwargs: Any):
+        yield SimpleNamespace(type="REPLY_START", reply_id="r2")
+        yield SimpleNamespace(type="REPLY_END", reply_id="r2", finished_reason="completed")
+
+    async def run() -> None:
+        _ = [event async for event in middleware.on_reply(object(), {}, next_handler)]
+
+    asyncio.run(run())
+    with sqlite3.connect(db) as conn:
+        (monitor_json,) = conn.execute(
+            "SELECT monitor_json FROM business_pending_reply WHERE reply_id='r2'"
+        ).fetchone()
+    degraded = json.loads(monitor_json)["capabilities"]
+    assert [item["capability_id"] for item in degraded] == [CONNECTOR]
+    assert degraded[0]["error_detail"] == "连接超时"
 
 
 @pytest.mark.asyncio
@@ -481,13 +564,19 @@ def test_bootstrap_ineligible_connector_projected_degraded(tmp_path: Path) -> No
 
 
 def test_degraded_snapshot_never_overwrites_assembled_capability() -> None:
-    """能力装配晚于 REPLY_START 成功时，快照降级不得覆盖已装配结果。"""
+    """能力装配晚于 REPLY_START 成功时，快照降级不得覆盖已装配结果；未引入的不投影。"""
     from uwork_kernel.connector.round import _mark_degraded
 
-    monitor: dict[str, Any] = {"capabilities": [{
+    referenced = [{
         "capability_id": CONNECTOR, "kind": "connector", "display_name": "文档库",
-        "assembly": "assembled", "tools": [f"mcp__{CONNECTOR}__fetch"], "calls": [],
-    }]}
+    }]
+    monitor: dict[str, Any] = {
+        "capability_references": referenced,
+        "capabilities": [{
+            "capability_id": CONNECTOR, "kind": "connector", "display_name": "文档库",
+            "assembly": "assembled", "tools": [f"mcp__{CONNECTOR}__fetch"], "calls": [],
+        }],
+    }
     _mark_degraded(monitor, [{
         "capability_id": CONNECTOR, "name": "文档库", "reason": "预热未完成",
     }])
@@ -495,9 +584,15 @@ def test_degraded_snapshot_never_overwrites_assembled_capability() -> None:
     assert item["assembly"] == "assembled"
     assert "error_code" not in item
 
-    fresh: dict[str, Any] = {"capabilities": []}
+    fresh: dict[str, Any] = {"capability_references": referenced, "capabilities": []}
     _mark_degraded(fresh, [{
         "capability_id": CONNECTOR, "name": "文档库", "reason": "预热未完成",
     }])
     assert fresh["capabilities"][0]["assembly"] == "degraded"
     assert fresh["capabilities"][0]["error_detail"] == "预热未完成"
+
+    unreferenced: dict[str, Any] = {"capability_references": [], "capabilities": []}
+    _mark_degraded(unreferenced, [{
+        "capability_id": CONNECTOR, "name": "文档库", "reason": "预热未完成",
+    }])
+    assert unreferenced["capabilities"] == []

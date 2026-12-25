@@ -1668,8 +1668,6 @@ button.uw-step-row:hover {
 .uw-monitor-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
 }
 .uw-monitor-alert {
   display: inline-flex;
@@ -1724,9 +1722,22 @@ button.uw-step-row:hover {
 .uw-monitor-list li {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
   font-size: var(--uw-text-sm);
+}
+/* 面板列宽即能力名称可用宽度：不套用行内 chip 的 12em 截断，长名换行完整展示 */
+.uw-monitor-list .uw-cap-chip {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+}
+.uw-monitor-list .uw-cap-chip-name {
+  max-width: none;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 /* 任务监控新增两区（2026-12-18 走查）：执行清单与子 Agent（与胶囊/卡片共用同一图标映射与状态点） */
 .uw-monitor-checklist {

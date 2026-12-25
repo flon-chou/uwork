@@ -310,7 +310,7 @@
 | `CHAT_ADMISSION_UNKNOWN` | 准入网络/5xx 不可达 | 权限卡/轮末 | 「暂时无法确认准入，决定未提交」 | 重新核对 |
 | `CHAT_CREDENTIAL_INVALID` | 云端轮读 401 | 轮末 | 「登录凭证已失效，请重新登录」 | 重新登录 |
 | `CHAT_ROUND_TERMINAL` | 云端轮已终态 | 轮末 | 「本轮已结束」 | 收口该轮 |
-| `CONNECTOR_DEGRADED` | 部分连接器本轮不可用 | 任务监控面板告警 icon（悬停/聚焦提示） | 面板头部告警 icon，悬停列出「{name}：{reason}」 | 无（轮次继续） |
+| `CONNECTOR_DEGRADED` | 部分连接器本轮不可用（仅本轮引入的连接器） | 任务监控面板能力区对应能力之后告警 icon（悬停/聚焦提示） | 对应能力 chip 之后告警 icon，悬停列出「{name}：{reason}」；未引入连接器不投影不提示 | 无（轮次继续） |
 | `CHAT_STREAM_SUPERSEDED` | 订阅代际作废 | 不呈现 | — | 不重连、不对账（§11.17.4） |
 | `CHAT_SESSION_TITLE_INVALID` | 手动改名不合法 | 改名弹窗 | 「标题需为 1–50 个字符且不能为空」 | 就地修改后重提 |
 | `BILLING_*` / `model_provider_error` | 计费拒绝或供应商错误 | 气泡内终态块 | 沿用既有域文案 | 重试／编辑后重发（计费拒绝需先处理余额） |

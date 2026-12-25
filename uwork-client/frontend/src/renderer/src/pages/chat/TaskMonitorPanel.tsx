@@ -1,6 +1,6 @@
 // 当前任务监控（US-CLI-71/60；software-design §8.16.4/§8.18）：唯一聊天状态的只读派生视图。
 // 恒为会话任务整体（聚合全部轮的能力/产物/来源并集，稳定 ID 去重），不提供轮次选择、
-// 不展示调用时间线与能力装配/调用状态（2026-12-07 走查；2026-12-25 例外：头部连接器降级告警 icon）；不另订阅 SSE、不建 store。
+// 不展示调用时间线与能力装配/调用状态（2026-12-07 走查；2026-12-25 例外：能力区对应能力之后显示降级告警 icon）；不另订阅 SSE、不建 store。
 // 2026-12-18 走查：「产物」前新增「执行清单」（同源 chat.checklist）与「子 Agent」（团队全部成员）两区，
 // 无数据的区不出现；有清单或团队时不显示「暂无当前任务记录」空态。
 import { useMemo } from "react";
@@ -18,12 +18,6 @@ import { subAgentMemberViews, type SubAgentMemberView } from "./subAgentModel";
 import { useSubAgentState } from "./subAgentStore";
 import { parseTimestamp } from "../../format/datetime";
 
-export interface DegradedConnectorAlert {
-  capability_id: string;
-  name: string;
-  reason: string;
-}
-
 /** 最新一轮（按 started_at 取最新；全部缺失时间时回落数组末位，兼容旧数据）。 */
 export function latestRoundOf(rounds: MonitorRound[]): MonitorRound | undefined {
   let latest: MonitorRound | undefined;
@@ -39,20 +33,19 @@ export function latestRoundOf(rounds: MonitorRound[]): MonitorRound | undefined 
   return latestMs === null ? rounds[rounds.length - 1] : latest;
 }
 
-/** 最新一轮监控中的连接器降级告警（无 monitor 的轮不推断；原因缺失回落通用文案）。 */
-export function degradedAlertsOf(rounds: MonitorRound[]): DegradedConnectorAlert[] {
+/** 最新一轮中本轮引入且降级的能力（capability_id → 原因）；未引用能力不告警，原因缺失回落通用文案。 */
+export function degradedReasonsOf(rounds: MonitorRound[]): Map<string, string> {
   const latest = latestRoundOf(rounds);
-  if (latest?.monitor == null) return [];
-  const alerts = new Map<string, DegradedConnectorAlert>();
+  const reasons = new Map<string, string>();
+  if (latest?.monitor == null) return reasons;
+  const introduced = new Set(
+    latest.monitor.capability_references.map((ref) => ref.capability_id),
+  );
   for (const item of latest.monitor.capabilities) {
-    if (item.assembly !== "degraded") continue;
-    alerts.set(item.capability_id, {
-      capability_id: item.capability_id,
-      name: item.display_name || item.capability_id,
-      reason: item.error_detail || "连接器本轮不可用",
-    });
+    if (item.assembly !== "degraded" || !introduced.has(item.capability_id)) continue;
+    reasons.set(item.capability_id, item.error_detail || "连接器本轮不可用");
   }
-  return [...alerts.values()];
+  return reasons;
 }
 
 export interface AggregatedMonitor {
@@ -175,10 +168,11 @@ function SubAgentZone({ members, onOpenSubAgent }: {
   );
 }
 
-function MonitorSections({ hasMonitorData, references, resources, onOpen, checklist, members, onOpenSubAgent }: {
+function MonitorSections({ hasMonitorData, references, resources, degradedReasons, onOpen, checklist, members, onOpenSubAgent }: {
   hasMonitorData: boolean;
   references: TaskMonitor["capability_references"];
   resources: MonitorResource[];
+  degradedReasons: Map<string, string>;
   onOpen: (resource: MonitorResource) => void;
   checklist: ChecklistItem[];
   members: SubAgentMemberView[];
@@ -206,11 +200,29 @@ function MonitorSections({ hasMonitorData, references, resources, onOpen, checkl
             <Typography.Text type="secondary" className="uw-monitor-zone-title">能力</Typography.Text>
             {references.length === 0 && <Typography.Text type="secondary" className="uw-monitor-empty">未引用能力</Typography.Text>}
             <ul className="uw-monitor-list">
-              {references.map((ref) => (
-                <li key={ref.capability_id}>
-                  <CapabilityChip kind={ref.kind} iconKey={ref.icon_key} name={ref.display_name} />
-                </li>
-              ))}
+              {references.map((ref) => {
+                const reason = degradedReasons.get(ref.capability_id);
+                const name = ref.display_name || ref.capability_id;
+                return (
+                  <li key={ref.capability_id}>
+                    <CapabilityChip kind={ref.kind} iconKey={ref.icon_key} name={name} />
+                    {reason !== undefined && (
+                      <Tooltip title={(
+                        <div className="uw-monitor-alert-tip">{`${name}：${reason}`}</div>
+                      )}>
+                        <span
+                          className="uw-monitor-alert"
+                          role="img"
+                          tabIndex={0}
+                          aria-label={`连接器降级：${name}，${reason}`}
+                        >
+                          <ExclamationCircleOutlined aria-hidden="true" />
+                        </span>
+                      </Tooltip>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </section>
           <section aria-label="来源">
@@ -245,7 +257,7 @@ export function TaskMonitorPanel({ rounds, loading, error, checklist = [], onRet
   onOpen: (resource: MonitorResource) => void;
 }) {
   const aggregate = aggregateMonitors(rounds);
-  const degradedAlerts = degradedAlertsOf(rounds);
+  const degradedReasons = degradedReasonsOf(rounds);
   const subAgentState = useSubAgentState();
   const { openSubAgentTab } = useAttachmentPanel();
   const members = useMemo(() => subAgentMemberViews(subAgentState), [subAgentState]);
@@ -259,28 +271,6 @@ export function TaskMonitorPanel({ rounds, loading, error, checklist = [], onRet
     <aside className="uw-monitor" aria-label="当前任务监控">
       <div className="uw-monitor-head">
         <Typography.Text className="uw-monitor-title">当前任务</Typography.Text>
-        {degradedAlerts.length > 0 && (
-          <Tooltip
-            title={(
-              <div className="uw-monitor-alert-tip">
-                {degradedAlerts.map((alert) => (
-                  <div key={alert.capability_id}>{`${alert.name}：${alert.reason}`}</div>
-                ))}
-              </div>
-            )}
-          >
-            <span
-              className="uw-monitor-alert"
-              role="img"
-              tabIndex={0}
-              aria-label={
-                `连接器降级：${degradedAlerts.map((alert) => `${alert.name}，${alert.reason}`).join("；")}`
-              }
-            >
-              <ExclamationCircleOutlined aria-hidden="true" />
-            </span>
-          </Tooltip>
-        )}
       </div>
       {loading && <Typography.Text type="secondary" role="status" className="uw-monitor-empty">监控加载中…</Typography.Text>}
       {error && (
@@ -307,6 +297,7 @@ export function TaskMonitorPanel({ rounds, loading, error, checklist = [], onRet
           hasMonitorData={aggregate.hasData}
           references={aggregate.references}
           resources={aggregate.resources}
+          degradedReasons={degradedReasons}
           onOpen={onOpen}
           checklist={checklist}
           members={members}

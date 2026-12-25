@@ -1,8 +1,9 @@
 """轮内连接器降级投影（设计 §8.17.6/§8.17.8）。
 
-轮次只读预热状态，不执行连接/刷新；未就绪项在 REPLY_START 后写入
-``monitor.capabilities`` 的 ``assembly=degraded`` 条目（``error_code`` 与
-``error_detail`` 同源），由任务监控面板告警展示。轮次继续，不按失败轮处理。
+轮次只读预热状态，不执行连接/刷新；仅对本轮引入（``capability_references``
+已引用）的连接器写入 ``monitor.capabilities`` 的 ``assembly=degraded`` 条目
+（``error_code`` 与 ``error_detail`` 同源），由任务监控面板在对应能力后告警。
+未引入连接器的预热/刷新失败与当前任务无关，不投影。轮次继续，不按失败轮处理。
 """
 
 from __future__ import annotations
@@ -20,14 +21,30 @@ from uwork_kernel.turn.monitor import record_monitor
 from uwork_kernel.turn.store import PendingReplyStore
 
 
+def _referenced_ids(monitor: dict[str, Any]) -> set[str]:
+    references = monitor.get("capability_references")
+    if not isinstance(references, list):
+        return set()
+    return {
+        str(item.get("capability_id"))
+        for item in references
+        if isinstance(item, dict) and item.get("capability_id")
+    }
+
+
 def _mark_degraded(monitor: dict[str, Any], connectors: list[dict[str, str]]) -> None:
+    """只投影本轮引入（capability_references 已引用）的连接器降级。"""
+    referenced = _referenced_ids(monitor)
+    targets = [item for item in connectors if item["capability_id"] in referenced]
+    if not targets:
+        return
     capabilities = monitor.setdefault("capabilities", [])
     by_id = {
         str(item.get("capability_id")): item
         for item in capabilities
         if isinstance(item, dict)
     }
-    for connector in connectors:
+    for connector in targets:
         capability_id = connector["capability_id"]
         error_detail = str(connector.get("reason") or "")
         existing = by_id.get(capability_id)

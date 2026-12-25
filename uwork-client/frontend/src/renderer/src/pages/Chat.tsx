@@ -13,6 +13,7 @@
 */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { BubbleListRef } from "@ant-design/x/es/bubble/interface";
 import { App, Button, Tooltip, Typography } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { Prompts } from "@ant-design/x";
@@ -21,6 +22,7 @@ import { useLocation, useNavigate } from "react-router";
 import { fromHistory } from "./chat/fromHistory";
 import type { SafeHistorySnapshot } from "./chat/fromHistory";
 import { ChatView } from "./chat/ChatView";
+import { UserMessageAnchors, userAnchorEntriesOf } from "./chat/UserMessageAnchors";
 import { pendingTerminalOf } from "./chat/pendingTerminal";
 import { TerminalNoticeBar } from "./chat/TerminalNoticeBar";
 import { EditGateContext } from "./chat/blocks/Blocks";
@@ -248,6 +250,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   attachmentsRef.current = attachments;
   // —— U-1 历史触顶自动分页：滚动容器引用／在途守卫／锚定基准（前插后视口不跳） ——
   const listRef = useRef<HTMLDivElement | null>(null);
+  const chatListRef = useRef<BubbleListRef | null>(null);
   const loadingEarlierRef = useRef(false);
   const anchorRef = useRef<{ scrollTop: number; height: number } | null>(null);
   const probedSessionRef = useRef<string | null>(null);
@@ -271,11 +274,13 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     allowed_model_ids: space.owner_type === "organization"
       && space.owner_id === org?.organization?.id ? org?.allowed_model_ids : undefined,
   })), [spacesQuery.data, org]);
-  const pickerSpaces = useMemo<PickerSpace[]>(() => (spacesQuery.data ?? []).map((space, index) => {
+  // 工作空间选择器只列自定义空间（kind=normal）；按会话默认空间（kind=default）不出现在列表中
+  const pickerSpaces = useMemo<PickerSpace[]>(() => (spacesQuery.data ?? []).flatMap((space, index) => {
+    if (space.kind !== "normal") return [];
     const query = folderQueries[index];
     const folders = query?.data ?? [];
     const primary = folders.find((folder) => folder.is_primary) ?? folders[0];
-    return {
+    return [{
       id: space.id,
       name: space.name,
       icon: space.icon,
@@ -285,7 +290,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       folderAvailable: query?.isPending || query?.isError
         ? null
         : primary ? primary.available : true,
-    };
+    }];
   }), [spacesQuery.data, folderQueries]);
 
   const sidebarSession = useSidebarSessions().data;
@@ -444,6 +449,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
 
   // —— 最新可见轮派生（轮询/停止/权限卡数据源）——
   const messages = chat.messages;
+  const userAnchors = useMemo(() => userAnchorEntriesOf(messages), [messages]);
   const latestAssistant = useMemo(
     () => [...messages].reverse().find((info) => info.message.role === "assistant"),
     [messages],
@@ -1706,6 +1712,8 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
             <EditGateContext.Provider value={editLocked}>
               <ChatView
                 messages={messages}
+                sessionKey={sessionId ?? "draft"}
+                listRef={chatListRef}
                 assistantExtras={assistantExtras}
                 attachmentActions={attachmentActions}
                 onListScroll={() => maybeLoadEarlier()}
@@ -1748,6 +1756,9 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
         {!emptyLayout && <ChecklistCapsule items={chat.checklist} />}
         {!emptyLayout && (askSlotNode ?? composerNode)}
         </div>
+        {!emptyLayout && userAnchors.length > 1 && (
+          <UserMessageAnchors entries={userAnchors} listRef={chatListRef} />
+        )}
         {monitorOpen && !emptyLayout && (
           <TaskMonitorPanel
             rounds={monitorRounds}

@@ -1,9 +1,11 @@
+import { useState } from "react";
 import { Select, Switch } from "antd";
 import {
   useGeneralSettings,
   useSetCloseAction,
   useSetOpenAtLogin,
 } from "../../queries/basicSettings";
+import { chatDisplayStore, useExpandRunningDetail } from "../../chatDisplayStore";
 import {
   SettingsCard,
   SettingsInlineError,
@@ -18,11 +20,28 @@ import {
  *
  * 关闭行为与开机启动都以主进程读回的系统实际状态为准：
  * 本地选中态不等于系统已启用（开发态下开机启动不可写，界面如实说明）。
+ * 对话展示设置（执行时自动展开详情）即时生效并持久化，保存失败回滚并提示。
  */
 export function GeneralPage() {
   const { data, isPending, error, refetch } = useGeneralSettings();
   const setCloseAction = useSetCloseAction();
   const setOpenAtLogin = useSetOpenAtLogin();
+  const expandRunningDetail = useExpandRunningDetail();
+  const [chatSavePending, setChatSavePending] = useState(false);
+  const [chatSaveFailed, setChatSaveFailed] = useState(false);
+
+  const toggleExpandRunningDetail = (checked: boolean): void => {
+    const previous = expandRunningDetail;
+    chatDisplayStore.setExpandRunningDetail(checked);
+    setChatSaveFailed(false);
+    const save = window.uwork.settings?.setChatDisplay;
+    if (save === undefined) return;
+    setChatSavePending(true);
+    void save({ expand_running_detail: checked }).catch(() => {
+      chatDisplayStore.setExpandRunningDetail(previous);
+      setChatSaveFailed(true);
+    }).finally(() => setChatSavePending(false));
+  };
 
   if (isPending) {
     return (
@@ -124,6 +143,33 @@ export function GeneralPage() {
           )}
         />
       </SettingsCard>
+      </SettingsSection>
+      <SettingsSection title="对话">
+        <SettingsCard data-testid="general-chat-display">
+          <SettingsRow
+            title="执行时自动展开详情"
+            description={(
+              <>
+                <p className="uw-settings-inline-note">
+                  开启后，工具执行与思考进行中时自动展开当前步骤的详情；关闭时只显示步骤头与摘要。
+                </p>
+                {chatSaveFailed && (
+                  <SettingsInlineError onRetry={() => toggleExpandRunningDetail(!expandRunningDetail)}>
+                    对话设置保存失败，请重试。
+                  </SettingsInlineError>
+                )}
+              </>
+            )}
+            control={(
+              <Switch
+                aria-label="执行时自动展开详情"
+                checked={expandRunningDetail}
+                disabled={chatSavePending}
+                onChange={toggleExpandRunningDetail}
+              />
+            )}
+          />
+        </SettingsCard>
       </SettingsSection>
     </SettingsSections>
   );

@@ -8,7 +8,8 @@
  * - tray.close_action/close_hint_seen（US-CLI-55，§11.18.1）；
  * - storage.default_base_path（US-CLI-201，§11.18.5）；
  * - shortcuts.overrides/send_mode（US-CLI-202，§11.18.3）；
- * - notifications.enabled/enabled_types/dnd_window（US-CLI-57，§11.18.4）。
+ * - notifications.enabled/enabled_types/dnd_window（US-CLI-57，§11.18.4）；
+ * - chat.expand_running_detail（执行时自动展开当前步骤详情；默认关闭）。
  *
  * 迁移（schema v2）：v1 文件读旧 mode 映射为 v2 selection；旧 theme 字段用解构读取后
  * 只忽略，不恢复、不迁移、不形成第二外观轴。退役项护栏（scripts/client-retirement-check.mjs）
@@ -66,6 +67,8 @@ export type DeviceSettings = {
   shortcuts?: { overrides?: ShortcutOverrides; send_mode?: SendMode };
   /** 通知开关、分类与免打扰（§11.18.4） */
   notifications?: { enabled?: boolean; enabled_types?: NotificationType[]; dnd_window?: DndWindow | null };
+  /** 对话展示偏好（设备级）：执行时是否自动展开当前步骤详情 */
+  chat?: { expand_running_detail?: boolean };
 } & Record<string, unknown>;
 
 export interface LoadResult {
@@ -88,6 +91,7 @@ function defaults(): DeviceSettings {
     tray: { close_action: DEFAULT_CLOSE_ACTION, close_hint_seen: false },
     shortcuts: { overrides: {}, send_mode: DEFAULT_SEND_MODE },
     notifications: { enabled: true, enabled_types: [...NOTIFICATION_TYPES], dnd_window: null },
+    chat: { expand_running_detail: false },
   };
 }
 
@@ -174,6 +178,7 @@ function carryOverV2Keys(parsed: Record<string, unknown>, selection: AppearanceS
     storage: sanitizeStorage(parsed.storage),
     shortcuts: sanitizeShortcuts(parsed.shortcuts),
     notifications: sanitizeNotifications(parsed.notifications),
+    chat: sanitizeChat(parsed.chat),
   } as DeviceSettings;
 }
 
@@ -193,6 +198,11 @@ function sanitizeStorage(value: unknown): { default_base_path?: string } {
   const source = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
   if (!isAbsolutePath(source.default_base_path)) return {};
   return { default_base_path: path.normalize(source.default_base_path.trim()) };
+}
+
+function sanitizeChat(value: unknown): { expand_running_detail: boolean } {
+  const source = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  return { expand_running_detail: source.expand_running_detail === true };
 }
 
 function sanitizeShortcuts(value: unknown): { overrides: ShortcutOverrides; send_mode: SendMode } {
@@ -290,6 +300,7 @@ export type DeviceSettingsPatch = {
   storage?: { default_base_path?: string };
   shortcuts?: { overrides?: ShortcutOverrides; send_mode?: SendMode };
   notifications?: { enabled?: boolean; enabled_types?: NotificationType[]; dnd_window?: DndWindow | null };
+  chat?: { expand_running_detail?: boolean };
 } & Record<string, unknown>;
 
 /**
@@ -464,6 +475,16 @@ export function saveDeviceSettings(
     next.shortcuts = {
       overrides: patch.shortcuts.overrides ?? currentShortcuts.overrides,
       send_mode: patch.shortcuts.send_mode ?? currentShortcuts.send_mode,
+    };
+  }
+  if (patch.chat !== undefined) {
+    const value = patch.chat.expand_running_detail;
+    if (value !== undefined && typeof value !== "boolean") {
+      throw new Error("执行时展开详情须为布尔值");
+    }
+    const currentChat = sanitizeChat(current.chat);
+    next.chat = {
+      expand_running_detail: value ?? currentChat.expand_running_detail,
     };
   }
   if (patch.notifications !== undefined) {

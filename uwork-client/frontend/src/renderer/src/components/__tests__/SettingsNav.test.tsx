@@ -39,7 +39,7 @@ describe("SettingsNav", () => {
   });
 
   it("导航描述与设置页职责一致", () => {
-    expect(settingsSections.find((section) => section.id === "general")?.description).toBe("关闭行为与开机启动");
+    expect(settingsSections.find((section) => section.id === "general")?.description).toBe("关闭行为、开机启动与对话展示");
     expect(settingsSections.find((section) => section.id === "models")?.description).toBe("自定义模型");
   });
 

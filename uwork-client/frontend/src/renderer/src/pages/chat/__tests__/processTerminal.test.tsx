@@ -1,9 +1,14 @@
 /** 终态工具呈现与自动展开（W7c/W8；设计 §5.2/§5.3、client-ui §5）。 */
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { chatDisplayStore } from "../../../chatDisplayStore";
 import { groupStatusOf, ProcessGroup } from "../blocks/ProcessBlocks";
 import type { ChatRound, RoundStep } from "../UWorkChatProvider";
 import type { RowBlock } from "../blocks/stepRows";
+
+afterEach(() => {
+  chatDisplayStore.setExpandRunningDetail(false);
+});
 
 let seq = 0;
 const tool = (state: string, extra: Partial<RowBlock> = {}): RowBlock => ({
@@ -98,7 +103,23 @@ describe("等待不算运行也不算失败（W7c）", () => {
   });
 });
 
-describe("当前步骤自动展开（W8）", () => {
+describe("当前步骤自动展开（W8；默认关闭，设置 chat.expand_running_detail 开启）", () => {
+  beforeEach(() => {
+    chatDisplayStore.setExpandRunningDetail(true);
+  });
+
+  it("默认不自动展开当前执行步骤详情（仅显示步骤头）", () => {
+    chatDisplayStore.setExpandRunningDetail(false);
+    render(<ProcessGroup
+      round={roundOf([tool("running", { result_text: "进行中输出" })])}
+      status="处理中" open onToggle={() => {}} active
+    />);
+    expect(screen.getByText("写入")).toBeInTheDocument();
+    expect(document.querySelector(".uw-step-code")).toBeNull();
+    act(() => { chatDisplayStore.setExpandRunningDetail(true); });
+    expect(screen.getByText("进行中输出")).toBeInTheDocument();
+  });
+
   it("当前工具步骤开始即自动展开当前行", () => {
     render(<ProcessGroup
       round={roundOf([tool("success", { result_text: "旧结果" }), tool("running", { result_text: "进行中输出" })])}
@@ -235,16 +256,41 @@ describe("思考行转圈口径同 stepRows（S5）", () => {
     expect(document.querySelector(".anticon-loading")).not.toBeNull();
   });
 
-  it("思考行与工具行同款：流式自动展开正文到代码块，无参数摘要", () => {
+  it("思考行摘要取首行文案；流式详情仅设置开启时自动展开到代码块", () => {
+    chatDisplayStore.setExpandRunningDetail(true);
+    const streaming: RowBlock = { type: "thinking", id: "th-multi", text: "\n第一行思考\n第二行思考", stream_state: "streaming" } as RowBlock;
+    const multiline = roundOf([streaming]);
     const { rerender } = render(<ProcessGroup
-      round={roundOf([thinking("streaming")])}
+      round={multiline}
       status="正在思考" open onToggle={() => {}} active />);
-    expect(document.querySelector(".uw-step-code")?.textContent).toContain("想");
+    expect(document.querySelector(".uw-step-summary")?.textContent).toBe("第一行思考");
+    expect(document.querySelector(".uw-step-code")?.textContent).toContain("第一行思考");
     expect(document.querySelector(".uw-thinking-body")).toBeNull();
-    expect(document.querySelector(".uw-step-summary")).toBeNull();
+    act(() => { chatDisplayStore.setExpandRunningDetail(false); });
+    expect(document.querySelector(".uw-step-summary")?.textContent).toBe("第一行思考");
+    expect(document.querySelector(".uw-step-code")).toBeNull();
     rerender(<ProcessGroup
       round={roundOf([thinking("done")])}
       status="已处理" open onToggle={() => {}} settled />);
     expect(document.querySelector(".uw-step-code")).toBeNull();
+  });
+
+  it("单行思考组同样渲染组头（已处理），行区随组开合", () => {
+    const { rerender } = render(<ProcessGroup
+      round={roundOf([thinking("done")])}
+      status="已处理" open={false} onToggle={() => {}} settled />);
+    expect(screen.getByRole("button", { name: /已处理/ })).toBeInTheDocument();
+    expect(document.querySelector(".uw-step-rows")).toBeNull();
+    rerender(<ProcessGroup
+      round={roundOf([thinking("done")])}
+      status="已处理" open onToggle={() => {}} settled />);
+    expect(screen.getByText("深度思考")).toBeInTheDocument();
+  });
+
+  it("运行中步骤头带 data-running（光影扫过标记）", () => {
+    render(<ProcessGroup
+      round={roundOf([tool("running", { result_text: "输出" })])}
+      status="处理中" open onToggle={() => {}} active />);
+    expect(document.querySelector('.uw-step-item[data-kind="tool"][data-running]')).not.toBeNull();
   });
 });

@@ -36,7 +36,7 @@ export type SettingsSectionId =
   | "capabilities" | "experts" | "memory" | "storage" | "archive" | "data" | "about";
 
 export const settingsSections: readonly SettingsSectionMeta[] = [
-  { id: "general", label: "通用", title: "通用", icon: "general", group: "设置", description: "关闭行为与开机启动" },
+  { id: "general", label: "通用", title: "通用", icon: "general", group: "设置", description: "关闭行为、开机启动与对话展示" },
   { id: "billing", label: "套餐与积分", title: "计费与套餐", icon: "wallet", group: "设置", description: "额度资源、积分记录与个人套餐" },
   { id: "appearance", label: "外观", icon: "skin", group: "设置", description: "主题库与明度：默认浅色/深色、跟随系统与壁纸主题，仅对本设备生效" },
   { id: "shortcuts", label: "快捷键", icon: "shortcuts", group: "设置", description: "命令键位、冲突检查与发送方式，仅在应用内生效" },

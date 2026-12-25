@@ -125,12 +125,13 @@ export function askReceiptOf(block: RowBlock): AskReceiptItem[] {
 export function rowOf(step: StepLike, settled: boolean, waiting = false): ProcessRow {
   const block = step.block as unknown as Record<string, unknown>;
   if (step.kind === "thinking") {
-    // 思考行与工具行同款：无输入参数摘要，正文走同一代码块
+    // 思考行摘要＝思考正文首行非空文案（行内单行溢出省略），正文走同一代码块
     const text = typeof block.text === "string" ? block.text : "";
     const streamState = typeof block.stream_state === "string" ? block.stream_state : "";
+    const firstLine = text.split(/\r?\n/).map((line) => line.trim()).find((line) => line !== "") ?? "";
     return {
       label: "深度思考",
-      summary: "",
+      summary: firstLine,
       ...(streamState === "streaming" && !settled && !waiting
         ? { tone: "running", icon: <LoadingOutlined spin /> }
         : { tone: "muted", icon: <BulbOutlined /> }),

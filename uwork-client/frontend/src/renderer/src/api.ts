@@ -425,6 +425,10 @@ interface UworkBridge {
     // 字体大小（六轮反馈）：可选形沿模型偏好域口径，缺桥时画廊只即时生效不持久化
     getFontSize?: () => Promise<{ font_size: AppearanceFontSize }>;
     setFontSize?: (size: string) => Promise<{ font_size: AppearanceFontSize }>;
+    // 对话展示偏好（设备级）：执行时是否自动展开当前步骤详情，默认关闭
+    getChatDisplay?: () => Promise<{ expand_running_detail: boolean }>;
+    setChatDisplay?: (payload: { expand_running_detail: boolean }) =>
+      Promise<{ expand_running_detail: boolean }>;
     // 阶段 5 T-c03＋M-4 收口：模型偏好域（内核 /v1/models 合并视图＋云端偏好读写）；
     // 成员保持可选形——消费方保留缺桥显式提示分支，页面测试以桩桥承载
     models?: () => Promise<ModelsCatalogResult>;

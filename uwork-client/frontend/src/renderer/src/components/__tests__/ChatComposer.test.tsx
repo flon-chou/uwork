@@ -379,11 +379,12 @@ describe("修正轮 3：U6/D10 样式契约", () => {
     expect(css).toMatch(/\.uw-composer-shell textarea,\s*\.uw-composer-shell \[contenteditable\] \{[^}]*text-align: left/s);
   });
 
-  it("D10 壳层 positioned 祖先＋浮层宽度随卡", () => {
+  it("D10 壳层 positioned 祖先＋浮层宽度随卡并对齐左右外缘", () => {
     const css = readFileSync(
       `${process.cwd()}/src/renderer/src/components/chat-composer.css`, "utf8",
     );
     expect(css).toMatch(/\.uw-composer-shell \{[^}]*position: relative/s);
-    expect(css).toMatch(/\.uw-cap-popover \{[^}]*width: 100%/s);
+    expect(css).toMatch(/\.uw-cap-popover \{[^}]*width: calc\(100% \+ 2px\) !important/s);
+    expect(css).toMatch(/\.uw-cap-popover \{[^}]*left: -1px !important/s);
   });
 });

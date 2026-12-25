@@ -41,7 +41,7 @@ describe("ChatView", () => {
     fireEvent.click(screen.getByRole("button", { name: /已处理/ }));
     expect(screen.getByText("深度思考")).toBeInTheDocument();
     fireEvent.click(screen.getByText("深度思考"));
-    expect(screen.getByText("分析一下")).toBeInTheDocument();
+    expect(document.querySelector(".uw-step-code")?.textContent).toBe("分析一下");
     expect(screen.getByText("读取")).toBeInTheDocument();
     fireEvent.click(screen.getByText("读取"));
     expect(screen.getByText("结果正文")).toBeInTheDocument();
@@ -58,7 +58,7 @@ describe("ChatView", () => {
     expect(screen.getByText("正文")).toBeInTheDocument();
   });
 
-  it("活跃且无可见块时走官方 Bubble loading（loadingRender 出点＋阶段文案）；有内容后切到消息末尾 footer 活动指示", () => {
+  it("活跃且无可见块时走官方 Bubble loading（loadingRender 出图标＋阶段文案）；有内容后切到消息末尾 footer 活动指示", () => {
     const { rerender } = render(<MemoryRouter><ChatView messages={[{
       id: "a-1", status: "loading", message: assistant([], "draft"),
     }]} /></MemoryRouter>);
@@ -68,7 +68,7 @@ describe("ChatView", () => {
     expect(document.querySelector(".uw-chat-assistant-footer")).toBeNull();
     const loadingActivity = document.querySelector(".uw-chat-assistant-loading .uw-chat-activity");
     expect(loadingActivity?.textContent).toContain("处理中");
-    expect(loadingActivity?.querySelector(".uw-chat-turn-dot")).not.toBeNull();
+    expect(loadingActivity?.querySelector(".uw-chat-activity-icon.is-running")).not.toBeNull();
     rerender(<MemoryRouter><ChatView messages={[{
       id: "a-1", status: "updating", message: assistant([
         { type: "text", id: "b1", markdown: "正文", stream_state: "streaming" },
@@ -100,7 +100,7 @@ describe("ChatView", () => {
     }]} /></MemoryRouter>);
     const waitingActivity = document.querySelector(".uw-chat-assistant-loading .uw-chat-activity");
     expect(waitingActivity?.textContent).toContain("等待工具确认");
-    expect(waitingActivity?.querySelector(".uw-chat-turn-dot.is-muted")).not.toBeNull();
+    expect(waitingActivity?.querySelector(".uw-chat-activity-icon.is-muted")).not.toBeNull();
     expect(document.querySelector(".uw-chat-assistant-footer")).toBeNull();
   });
 
@@ -248,6 +248,7 @@ describe("块容器节奏（UI 修正轮 U-3）", () => {
     expect(document.querySelector('[data-block-type="text"]')).not.toBeNull();
     expect(screen.getByText("正文").tagName).toBe("STRONG");
     fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
+    fireEvent.click(screen.getByRole("button", { name: /已处理/ }));
     expect(document.querySelector('.uw-step-item[data-kind="thinking"]')).not.toBeNull();
   });
 
@@ -713,11 +714,53 @@ describe("工具结果全文与限高滚动（显示披露）", () => {
       ]),
     }]} /></MemoryRouter>);
     fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
+    fireEvent.click(screen.getByRole("button", { name: /已处理/ }));
     fireEvent.click(screen.getByText("读取"));
     const pres = [...document.querySelectorAll("pre.uw-step-code")];
     expect(pres.some((pre) => pre.textContent === big)).toBe(true);
     const css = chatCss();
     expect(css).toMatch(/\.uw-step-rows\s*\{[^}]*max-height:\s*320px/s);
     expect(css).toMatch(/\.uw-step-rows\s*\{[^}]*overflow-y:\s*auto/s);
+  });
+});
+
+describe("会话打开定位与过程组（2026-12-26）", () => {
+  const userMsg = (id: string, text: string): ChatMessage => ({
+    schema_version: 1, message_id: id, role: "user", lifecycle: "completed",
+    blocks: [{ type: "text", id: `${id}-b`, markdown: text, stream_state: "done" }],
+    transport: "connected",
+  });
+
+  it("打开/切换会话首批消息落地即经官方 scrollTo 瞬时定位底部", async () => {
+    const scrollSpy = vi.spyOn(Element.prototype, "scrollTo");
+    scrollSpy.mockClear();
+    const { rerender } = render(<MemoryRouter><ChatView sessionKey="sess-a" messages={[]} /></MemoryRouter>);
+    expect(scrollSpy).not.toHaveBeenCalled();
+    rerender(<MemoryRouter><ChatView sessionKey="sess-a" messages={[
+      { id: "u-1", status: "success", message: userMsg("u-1", "第一条") },
+    ]} /></MemoryRouter>);
+    await waitFor(() => expect(scrollSpy).toHaveBeenCalledWith({ top: 0, behavior: "auto" }));
+    scrollSpy.mockClear();
+    rerender(<MemoryRouter><ChatView sessionKey="sess-b" messages={[
+      { id: "u-2", status: "success", message: userMsg("u-2", "第二条") },
+    ]} /></MemoryRouter>);
+    await waitFor(() => expect(scrollSpy).toHaveBeenCalledWith({ top: 0, behavior: "auto" }));
+    scrollSpy.mockRestore();
+  });
+
+  it("单行思考组同样显示「已处理」组头；展开组后可见思考行与首行摘要", () => {
+    render(<MemoryRouter><ChatView messages={[{
+      id: "a-1", status: "success", message: assistant([
+        { type: "thinking", id: "b2", text: "第一行思考\n第二行思考", stream_state: "done" },
+        { type: "text", id: "b1", markdown: "正文", stream_state: "done" },
+      ]),
+    }]} /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
+    const groupHead = screen.getByRole("button", { name: /已处理/ });
+    expect(groupHead).toBeInTheDocument();
+    expect(screen.queryByText("深度思考")).toBeNull();
+    fireEvent.click(groupHead);
+    expect(screen.getByText("深度思考")).toBeInTheDocument();
+    expect(document.querySelector(".uw-step-summary")?.textContent).toBe("第一行思考");
   });
 });

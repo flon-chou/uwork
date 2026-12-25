@@ -22,6 +22,7 @@ import { RestoreRecovery, type RestoreFailure } from "./components/RestoreRecove
 import { LocalDataRecovery } from "./components/LocalDataRecovery";
 import { authStore, useAuthStore, useRestoreStatus } from "./authStore";
 import { appearanceStore } from "./appearanceStore";
+import { chatDisplayStore } from "./chatDisplayStore";
 import { isAppearanceFontSize, isAppearanceSelection } from "../../shared/appearance";
 import { SETTINGS_HOME, settingsPath, settingsSections } from "./components/SettingsNav";
 import { dismissStartupScreen } from "./startup";
@@ -62,9 +63,10 @@ export function App() {
   const runRestore = useCallback(async () => {
     authStore.setRestoreStatus("restoring");
     try {
-      const [result, appearance] = await Promise.all([
+      const [result, appearance, chatDisplay] = await Promise.all([
         window.uwork.auth.restore(),
         Promise.resolve(window.uwork.settings.getAppearance?.() ?? null).catch(() => null),
+        Promise.resolve(window.uwork.settings.getChatDisplay?.() ?? null).catch(() => null),
       ]);
       // schema v2：恢复设备外观 selection（共享契约值域守卫拒绝非法值）
       if (appearance !== null && isAppearanceSelection(appearance.selection)) {
@@ -72,6 +74,9 @@ export function App() {
       }
       if (appearance !== null && isAppearanceFontSize(appearance.font_size)) {
         appearanceStore.setFontSize(appearance.font_size);
+      }
+      if (chatDisplay !== null && typeof chatDisplay.expand_running_detail === "boolean") {
+        chatDisplayStore.setExpandRunningDetail(chatDisplay.expand_running_detail);
       }
       if (result.restore_status === "unavailable") {
         if (result.code === "LOCAL_DATA_CLEAR_PENDING") {

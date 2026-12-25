@@ -45,6 +45,24 @@ describe("settings.device.json schema v2（US-CLI-70）", () => {
     expect(raw.appearance).toEqual({ selection: "forest-mist", font_size: "standard" });
   });
 
+  it("对话展示偏好：默认关闭，读写往返且非法值拒写/回落默认", () => {
+    const root = tempRoot();
+    expect(loadDeviceSettings(root).settings.chat?.expand_running_detail).toBe(false);
+    saveDeviceSettings(root, { chat: { expand_running_detail: true } });
+    expect(loadDeviceSettings(root).settings.chat?.expand_running_detail).toBe(true);
+    expect(() => saveDeviceSettings(root, { chat: { expand_running_detail: "yes" as unknown as boolean } })).toThrow();
+    // 非法存量值读取回落默认（不牵连其他键域）
+    writeFileSync(
+      path.join(root, "settings.device.json"),
+      JSON.stringify({ schema_version: 2, appearance: { selection: "dark", font_size: "standard" }, chat: { expand_running_detail: "yes" } }),
+      "utf8",
+    );
+    const loaded = loadDeviceSettings(root);
+    expect(loaded.recovered).toBe(false);
+    expect(loaded.settings.chat?.expand_running_detail).toBe(false);
+    expect(loaded.settings.appearance.selection).toBe("dark");
+  });
+
   it("文件损坏（非法 JSON）回退默认并标记 recovered", () => {
     const root = tempRoot();
     writeFileSync(path.join(root, "settings.device.json"), "{not-json", "utf8");

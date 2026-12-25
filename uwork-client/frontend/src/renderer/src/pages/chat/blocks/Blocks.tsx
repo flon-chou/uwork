@@ -204,7 +204,7 @@ export function UserMessageView({ item, attachmentActions }: {
   const otherBlocks = item.blocks.filter((block) => block.type !== "text" && block.type !== "attachment" && block.type !== "capability");
   const clamped = text.length > USER_TEXT_CLAMP_CHARS;
   return (
-    <div className="uw-chat-user-blocks">
+    <div className="uw-chat-user-blocks" data-user-anchor={item.message_id}>
       <div className="uw-chat-user-content" data-clamped={clamped || undefined}>
         {hasCapabilities ? (
           <div className="uw-chat-user-text uw-chat-user-mixed">

@@ -319,6 +319,25 @@ describe("Chat 会话工作台（新桥）", () => {
     expect(bar.textContent).not.toContain("空闲");
   });
 
+  it("工作空间选择器只列自定义空间，不显示按会话默认空间", async () => {
+    const stub = stubChat({ snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT) });
+    stub.workspace.list.mockResolvedValue({ status: 200, body: { spaces: [
+      { id: "sp-default-1", name: "202612260014-0", kind: "default", status: "active",
+        owner_type: "account", owner_id: "account-a", icon: null, color: null,
+        updated_at: "2026-12-26T00:14:00Z" },
+      { id: "sp-normal-1", name: "公文整理", kind: "normal", status: "active",
+        owner_type: "account", owner_id: "account-a", icon: "doc", color: "seal",
+        updated_at: "2026-12-25T09:30:00Z" },
+    ] } });
+    stub.chat.listSessions.mockResolvedValue({ status: 200, by_session: [], spaces: [] });
+    renderWorkspace(["/chat"]);
+    fireEvent.click(await screen.findByRole("button", { name: "工作空间" }));
+    const dialog = await screen.findByRole("dialog", { name: "选择工作空间" });
+    expect(within(dialog).getByRole("option", { name: /不指定工作空间/ })).toBeInTheDocument();
+    expect(within(dialog).getByRole("option", { name: /公文整理/ })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("option", { name: /202612260014-0/ })).toBeNull();
+  });
+
   it("无空间会话标题栏回退文件夹图标，不再显示默认空间文字", async () => {
     const stub = stubChat({ snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT) });
     stub.chat.listSessions.mockResolvedValue({ status: 200, by_session: [{

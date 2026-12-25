@@ -3,11 +3,11 @@
 - 回合头不设头像与名称，仅终态状态行在位（dot＋状态词·耗时＋共享细箭头，收起态箭头隐藏）；
   忙态不渲染回合头，链体恒展开；
 - 过程组＝连续 thinking/tool 游程（组头＝状态词＋计数副串「已执行 N · 失败 M」；
-  单行组无组头平铺）；组内「深度思考」行与工具行同款（无参数摘要，正文走同一代码块）；
+  单行组同样保留组头，不再平铺）；组内「深度思考」行摘要取思考正文首行（溢出省略），正文走同一代码块；
 - 已决 HITL 回执＝链内原位一等行（不归组，可点击展开详情）；挂起卡在发送框槽（Chat.tsx 承载）；
 - 叙事正文夹在组间常显（deriveRounds 分段）；步骤行（工具与思考）点击二级展开全文（灰底代码块）；
 - 组内行区是唯一滚动容器（限高内滚、展开行头贴顶、流式贴底跟随），代码块不自带滚动层；
-- 当前步骤开始即自动展开当前组与当前行；用户显式收起优先，后续结果帧不抢；
+- 当前步骤开始不再默认自动展开详情（设置 chat.expand_running_detail 开启后恢复）；用户显式收起优先，后续结果帧不抢；
 - 轮终态后无结果证据的行＝静态「结果未确认」（行模型见 stepRows）；
 - 不使用 Think/ThoughtChain；颜色/动效全部走 token（chat.css）。
 */
@@ -19,6 +19,7 @@ import type { AskReceiptItem, ProcessRow, RowBlock } from "./stepRows";
 import { IconChevronDown, IconChevronRight } from "../../../components/ui/ChevronIcon";
 import { useAttachmentPanel } from "../../../components/attachmentPanelStore";
 import { useSubAgentState } from "../subAgentStore";
+import { useExpandRunningDetail } from "../../../chatDisplayStore";
 import {
   createdSubAgentMember, subAgentCardResolvable, subAgentInfoOfBlock,
   subAgentRoleLabel, subAgentStatusOf,
@@ -182,8 +183,14 @@ function StepRow({ kind, row, expanded, onToggle, details }: {
       )}
     </>
   );
+  const running = row.tone === "running";
   return (
-    <div className="uw-step-item" data-kind={kind} data-expanded={hasDetail && expanded ? "" : undefined}>
+    <div
+      className="uw-step-item"
+      data-kind={kind}
+      data-running={running ? "" : undefined}
+      data-expanded={hasDetail && expanded ? "" : undefined}
+    >
       {hasDetail ? (
         <button type="button" className="uw-step-row" aria-expanded={expanded} onClick={onToggle}>
           {head}
@@ -306,7 +313,7 @@ function groupRowsOf(steps: RoundStep<RowBlock>[]): GroupRow[] {
   return rows;
 }
 
-/** 组内行统一取步骤：思考行把连续思考块合并为一条无参数步骤。 */
+/** 组内行统一取步骤：思考行把连续思考块合并为一条（摘要取合并正文首行）。 */
 function stepOfRow(row: GroupRow): RoundStep<RowBlock> | null {
   if (row.kind === "row") return row.step;
   const first = row.blocks[0];
@@ -330,7 +337,7 @@ export interface ProcessGroupProps {
   /** 受控开合（用户显式优先，不被后续帧覆盖）。 */
   open: boolean;
   onToggle: () => void;
-  /** 轮次进行中（当前工具步骤自动展开）。 */
+  /** 轮次进行中（设置开启时自动展开当前步骤详情）。 */
   active?: boolean;
   /** 轮次已终态（无结果证据的行显示静态「结果未确认」，禁转圈）。 */
   settled?: boolean;
@@ -340,10 +347,11 @@ export interface ProcessGroupProps {
   waiting?: boolean;
 }
 
-/** 过程组：组头＝状态词＋计数副串；单行组无组头平铺；行点击二级展开全文。 */
+/** 过程组：组头＝状态词＋计数副串（单行组同样保留组头）；行点击二级展开全文。 */
 export function ProcessGroup({
   round, status, open, onToggle, active = false, settled = false, failed = false, waiting = false,
 }: ProcessGroupProps) {
+  const expandRunningDetail = useExpandRunningDetail();
   // 行级开合两轴：显式展开/显式收起都记用户意图，自动展开只在无显式记录时生效
   const [openRows, setOpenRows] = useState<ReadonlySet<string>>(new Set());
   const [closedRows, setClosedRows] = useState<ReadonlySet<string>>(new Set());
@@ -353,9 +361,9 @@ export function ProcessGroup({
     round.failed > 0 ? `失败 ${round.failed}` : "",
   ].filter(Boolean).join(" · ");
 
-  // 当前步骤＝组内最后一个尚无终态证据的行（工具或流式思考开始时自动展开）
+  // 当前步骤＝组内最后一个尚无终态证据的行（仅设置开启时自动展开）
   const currentKey = (() => {
-    if (!active) return null;
+    if (!active || !expandRunningDetail) return null;
     const last = rows[rows.length - 1];
     if (last === undefined) return null;
     const step = stepOfRow(last);
@@ -413,21 +421,17 @@ export function ProcessGroup({
     );
   });
 
-  // 单行组无组头平铺（段头是组级语汇，单行无组可陈）
-  const single = rows.length <= 1;
   return (
     <section className="uw-step-group">
-      {!single && (
-        <button type="button" className="uw-step-group-head" aria-expanded={open}
-          data-status={status} onClick={onToggle}>
-          {open ? <IconChevronDown className="uw-step-chevron" /> : <IconChevronRight className="uw-step-chevron" />}
-          <span className="uw-step-group-title">
-            {status}
-            {countText !== "" && <span className="uw-step-group-counts"> · {countText}</span>}
-          </span>
-        </button>
-      )}
-      {(single || open) && <div className="uw-step-rows" ref={followRef}>{renderRows()}</div>}
+      <button type="button" className="uw-step-group-head" aria-expanded={open}
+        data-status={status} onClick={onToggle}>
+        {open ? <IconChevronDown className="uw-step-chevron" /> : <IconChevronRight className="uw-step-chevron" />}
+        <span className="uw-step-group-title">
+          {status}
+          {countText !== "" && <span className="uw-step-group-counts"> · {countText}</span>}
+        </span>
+      </button>
+      {open && <div className="uw-step-rows" ref={followRef}>{renderRows()}</div>}
     </section>
   );
 }

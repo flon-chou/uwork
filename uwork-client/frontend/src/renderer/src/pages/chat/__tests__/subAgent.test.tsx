@@ -540,7 +540,9 @@ describe("子 Agent 卡片行与右栏成员标签（全页）", () => {
     // 种子初始化 + 实时事件增量归并
     act(() => { seedSubagentEvents(harness); });
     expect((await screen.findAllByText(/已检索 3 份材料/)).length).toBeGreaterThan(0);
-    expect(screen.getByText("搜索内容")).toBeInTheDocument();
+    const scoutDetail = screen.getByRole("article", { name: "子 Agent 检索员" });
+    fireEvent.click(within(scoutDetail).getByRole("button", { name: /已处理/ }));
+    expect(within(scoutDetail).getByText("搜索内容")).toBeInTheDocument();
     act(() => {
       harness.emitSubagent({
         leader_session_id: "s-leader", session_id: "s-scout",

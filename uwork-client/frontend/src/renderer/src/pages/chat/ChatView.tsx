@@ -4,7 +4,7 @@
 助手消息左裸排（无操作按钮），系统消息弱化；块渲染统一走 blocks/Blocks。
 */
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Bubble } from "@ant-design/x";
 import type { MessageInfo } from "@ant-design/x-sdk";
 import type { BubbleListRef } from "@ant-design/x/es/bubble/interface";
@@ -20,6 +20,10 @@ import { parseTimestamp } from "../../format/datetime";
 
 export interface ChatViewProps {
   messages: MessageInfo<ChatMessage>[];
+  /** 会话标识（切换会话/首次打开首批消息落地时瞬时定位视觉底部）。 */
+  sessionKey?: string;
+  /** 外部持有官方 Bubble.List ref（用户消息锚点经官方 scrollTo 跳转共用）。 */
+  listRef?: RefObject<BubbleListRef | null>;
   onUserAction?: (action: UserMessageAction, item: ChatItem) => void;
   /** 失败终态「重试」：以新幂等键重发该轮前的用户消息（编辑入口复用 onUserAction）。 */
   onTerminalRetry?: (item: ChatItem) => void;
@@ -59,8 +63,11 @@ function formatMessageTime(value?: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+const FADE_BAND = 24;
+
 export function ChatView({
-  messages, onUserAction, onTerminalRetry, onTerminalReconcile, onTerminalRecheck,
+  messages, sessionKey = "", listRef: externalListRef,
+  onUserAction, onTerminalRetry, onTerminalReconcile, onTerminalRecheck,
   assistantExtras, attachmentActions, onListScroll, noticeOwnerKey = null, inlineOwnerKey = null,
 }: ChatViewProps) {
   const latestUserId = (() => {
@@ -70,49 +77,97 @@ export function ChatView({
     }
     return null;
   })();
+  // 未开轮的失败占位不渲染助手气泡（2026-12-24 裁定）：聊天区只留用户消息，
+  // 原因与「重试 / 编辑后重发」由发送框上方提示条承接；进行中的占位保留以显示活动指示。
+  const visibleMessages = messages.filter((info) => !(
+    isUnstartedPlaceholder(info.message) && isTerminalLifecycle(info.message.lifecycle)
+  ));
+  const visibleCount = visibleMessages.length;
   // 内容不足一屏时靠顶（uw-chat-list-top）；溢出后回退官方默认 packing——column-reverse
   // 容器在 flex-end 下溢出落到不可滚动侧，整列表不可滚且不定位最新（四轮反馈修复）。
   // 同一观察机制上挂下缘渐隐（2026-12 走查：内容在容器底缘被硬裁切）；上缘不渐隐，
   // 用户裁定回原样式。列反向坐标：scrollTop∈[-overflow, 0]（0＝贴最新），下侧被裁量＝-scrollTop
-  const listRef = useRef<BubbleListRef | null>(null);
+  const internalListRef = useRef<BubbleListRef | null>(null);
+  const listRef = externalListRef ?? internalListRef;
   const [topAligned, setTopAligned] = useState(false);
+  const updateScrollChrome = useCallback((): void => {
+    const root = listRef.current?.nativeElement;
+    if (root === undefined || root === null) return;
+    const box = root.querySelector<HTMLElement>(".ant-bubble-list-scroll-box");
+    const content = root.querySelector<HTMLElement>(".ant-bubble-list-scroll-content");
+    if (box === null || content === null) return;
+    setTopAligned(content.offsetHeight <= box.clientHeight);
+    const hiddenBelow = Math.max(0, -Math.min(box.scrollTop, 0));
+    box.classList.toggle("uw-chat-fade-bottom", hiddenBelow > FADE_BAND);
+  }, [listRef]);
   useEffect(() => {
     const root = listRef.current?.nativeElement;
     if (root === undefined || root === null || typeof ResizeObserver === "undefined") return undefined;
     const box = root.querySelector<HTMLElement>(".ant-bubble-list-scroll-box");
     const content = root.querySelector<HTMLElement>(".ant-bubble-list-scroll-content");
     if (box === null || content === null) return undefined;
-    const FADE_BAND = 24;
-    const update = (): void => {
-      setTopAligned(content.offsetHeight <= box.clientHeight);
-      const hiddenBelow = Math.max(0, -Math.min(box.scrollTop, 0));
-      box.classList.toggle("uw-chat-fade-bottom", hiddenBelow > FADE_BAND);
-    };
-    update();
-    const observer = new ResizeObserver(update);
+    updateScrollChrome();
+    const observer = new ResizeObserver(updateScrollChrome);
     observer.observe(box);
     observer.observe(content);
-    box.addEventListener("scroll", update, { passive: true });
+    box.addEventListener("scroll", updateScrollChrome, { passive: true });
     return () => {
       observer.disconnect();
-      box.removeEventListener("scroll", update);
+      box.removeEventListener("scroll", updateScrollChrome);
     };
-  }, []);
+  }, [listRef, updateScrollChrome]);
+  // 消息到达/会话切换后同步靠顶判定，避免旧会话「内容不足一屏」状态在新会话首批消息渲染前残留
+  useLayoutEffect(() => {
+    updateScrollChrome();
+  }, [sessionKey, visibleCount, updateScrollChrome]);
+  // 首次打开/切换会话：首批消息落地即瞬时定位视觉底部（官方 Bubble.List scrollTo，不做平滑动画）。
+  // Bubble.List 的滚动节点由 ref 回调经状态回填，首帧可能尚未就绪，逐帧重试至就绪（有界）。
+  const landedSessionRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (visibleCount === 0 || landedSessionRef.current === sessionKey) return undefined;
+    landedSessionRef.current = sessionKey;
+    let frame: number | null = null;
+    let attempts = 0;
+    const land = (): void => {
+      const ref = listRef.current;
+      if (
+        ref === null
+        || ref.scrollBoxNativeElement === undefined
+        || ref.scrollBoxNativeElement === null
+      ) {
+        attempts += 1;
+        if (attempts <= 30) frame = window.requestAnimationFrame(land);
+        return;
+      }
+      ref.scrollTo({ top: "bottom", behavior: "auto" });
+      updateScrollChrome();
+    };
+    land();
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  }, [sessionKey, visibleCount, listRef, updateScrollChrome]);
   // 新用户消息到达时平滑滚到视觉底部（官方 scrollTo，behavior 默认 smooth）；
   // 贴底钉住/上翻锁定/历史前插校正等其余滚动保持原生瞬时，不叠加 scroll-behavior
   const lastUserKeyRef = useRef<string | null>(null);
+  const lastSessionKeyRef = useRef(sessionKey);
   useEffect(() => {
     const previous = lastUserKeyRef.current;
+    const sessionChanged = lastSessionKeyRef.current !== sessionKey;
+    lastSessionKeyRef.current = sessionKey;
     lastUserKeyRef.current = latestUserId;
+    if (sessionChanged) return; // 会话切换/首次打开由落地定位接管，不叠加平滑动画
     if (previous !== null && latestUserId !== null && previous !== latestUserId) {
-      listRef.current?.scrollTo({ top: "bottom" });
+      const ref = listRef.current;
+      if (
+        ref !== null
+        && ref.scrollBoxNativeElement !== undefined
+        && ref.scrollBoxNativeElement !== null
+      ) {
+        ref.scrollTo({ top: "bottom" });
+      }
     }
-  }, [latestUserId]);
-  // 未开轮的失败占位不渲染助手气泡（2026-12-24 裁定）：聊天区只留用户消息，
-  // 原因与「重试 / 编辑后重发」由发送框上方提示条承接；进行中的占位保留以显示活动指示。
-  const visibleMessages = messages.filter((info) => !(
-    isUnstartedPlaceholder(info.message) && isTerminalLifecycle(info.message.lifecycle)
-  ));
+  }, [latestUserId, sessionKey, listRef]);
   // 「最新可重发终态」：仅最后一条终态助手消息给重试/编辑（§11.17.8），历史终态只复制
   const latestTerminalKey = (() => {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -163,7 +218,7 @@ export function ChatView({
       items={visibleMessages.map((info) => {
         const item = toChatItem(info);
         const extras = item.role === "assistant" ? assistantExtras?.(info.message) : undefined;
-        // 首帧前无可见内容占位走官方 Bubble loading：loadingRender 承载唯一活动指示（点＋阶段文案）。
+        // 首帧前无可见内容占位走官方 Bubble loading：loadingRender 承载唯一活动指示（图标＋阶段文案）。
         // 可见性按 deriveRounds 判（隐藏清单工具与挂起 HITL 块不渲染为内容）。
         const pendingLoading = item.role === "assistant"
           && runningOf(item, extras)

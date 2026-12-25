@@ -802,6 +802,7 @@ const installedExpertSeed = {
 };
 const orders = new Map<string, OrderView>();
 let closeAction: "background" | "quit" = "background";
+let expandRunningDetail = false;
 let sendModeValue: "enter" | "modifier_enter" = "enter";
 let notificationsEnabled = true;
 const orderPolls = new Map<string, number>();
@@ -989,6 +990,11 @@ const stub = {
       appearanceSelection = selection;
       localStorage.setItem("uw-qa-mode", selection);
       return Promise.resolve({ selection });
+    },
+    getChatDisplay: () => Promise.resolve({ expand_running_detail: expandRunningDetail }),
+    setChatDisplay: (payload: { expand_running_detail: boolean }) => {
+      expandRunningDetail = payload.expand_running_detail;
+      return Promise.resolve(payload);
     },
     models: () => Promise.resolve({ overlay_available: true, models: [
       { model_id: "model-a", model_class: "openai_chat", label: "公文模型 A", provider: "gateway", status: "active", context_size: 128000, output_size: 8192, supports_thinking: false, thinking_forced: false, is_available: true, unavailable_reason: null, display_group: "推荐", sort_order: 0, default_level: null, thinking_levels: null, default_window_tokens: 102400, level_map: {}, price: null, slider_bounds: [38400, 115200], has_official_card: true, model_purpose: "chat" },

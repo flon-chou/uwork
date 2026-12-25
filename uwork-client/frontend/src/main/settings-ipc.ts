@@ -43,6 +43,22 @@ export function registerSettingsIpc(): void {
     return { font_size: size };
   });
 
+  // 对话展示偏好（设备级）：执行时是否自动展开当前步骤详情，默认关闭
+  ipcMain.handle("settings:getChatDisplay", async (): Promise<{ expand_running_detail: boolean }> => ({
+    expand_running_detail: loadDeviceSettings(dataRoot()).settings.chat?.expand_running_detail === true,
+  }));
+
+  ipcMain.handle(
+    "settings:setChatDisplay",
+    async (_e, payload: unknown): Promise<{ expand_running_detail: boolean }> => {
+      if (typeof payload !== "object" || payload === null) throw new Error("对话展示设置载荷不合法");
+      const value = (payload as Record<string, unknown>).expand_running_detail;
+      if (typeof value !== "boolean") throw new Error("执行时展开详情须为布尔值");
+      saveDeviceSettings(dataRoot(), { chat: { expand_running_detail: value } });
+      return { expand_running_detail: value };
+    },
+  );
+
   ipcMain.handle("settings:getSidebarCollapsed", async (): Promise<{ collapsed: boolean }> => ({
     collapsed: loadDeviceSettings(dataRoot()).settings.sidebar?.collapsed === true,
   }));

@@ -3,8 +3,8 @@
 - 活动指示只按真实事件阶段派生（排队/准备/思考/生成回答/执行工具/等待/断线），
   无事实为中性「处理中」，不定时轮换同义词伪造活动；等待静态、终态移除；
 - 唯一活动指示组件：首帧前无内容占位经官方 Bubble `loading` + `loadingRender` 承载，
-  有内容后运行态位于消息末尾 footer 行内；两处同形制（呼吸点＋阶段文案，非纯图标）；
-- 运行态（进行中/等待/断线）footer 行只显示活动指示（点＋阶段文案，占原复制按钮位置），
+  有内容后运行态位于消息末尾 footer 行内；两处同形制（原子轨道图标＋阶段文案，非纯图标）；
+- 运行态（进行中/等待/断线）footer 行只显示活动指示（原子轨道图标＋阶段文案，占原复制按钮位置），
   不显示复制、结束时间与核对入口；终态才显示复制（有正文时）＋核对入口＋结束时间；
 - 终态核对由 ChatView 按消息注入（重试/编辑已迁至发送框上方提示条），结束时间取同 reply 的 terminal_at；
 - 终态缺记录时明示「结束时间未记录」，不以页面时间代填。
@@ -18,6 +18,7 @@ import type { ChatBlock, ChatItem } from "../model";
 import { formatDateTime, parseTimestamp } from "../../../format/datetime";
 import { EditGateContext, isTerminalLifecycle } from "./chatGate";
 import type { TerminalCheckActions } from "./Blocks";
+import { ActivityAtomIcon } from "./ActivityAtomIcon";
 
 /** 领域进行中生命周期（消息与轮记录同源取或）。 */
 const ACTIVE_LIFECYCLES = new Set([
@@ -103,7 +104,7 @@ export function activityPhaseOf(item: ChatItem, extras?: AssistantExtras): Activ
   return { key: "neutral", label: "处理中", waiting: false };
 }
 
-/** 活动指示（首帧前官方 Bubble loadingRender 与运行态 footer 共用）：呼吸点＋阶段文案，非纯动画图标。 */
+/** 活动指示（首帧前官方 Bubble loadingRender 与运行态 footer 共用）：原子轨道图标＋阶段文案。 */
 export function ActivityIndicator({ item, extras }: {
   item: ChatItem;
   extras?: AssistantExtras;
@@ -112,7 +113,7 @@ export function ActivityIndicator({ item, extras }: {
   if (phase === null) return null;
   return (
     <span className="uw-chat-activity" role="status" data-phase={phase.key}>
-      <span className={`uw-chat-turn-dot ${phase.waiting ? "is-muted" : "is-running"}`} aria-hidden="true" />
+      <ActivityAtomIcon running={!phase.waiting} />
       <span className="uw-chat-activity-text">{phase.label}</span>
     </span>
   );

@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Settings } from "../Settings";
+import { chatDisplayStore } from "../../chatDisplayStore";
 import type { SettingsSectionId } from "../../components/SettingsNav";
 
 function renderSettings(section: SettingsSectionId) {
@@ -27,11 +28,12 @@ function shortcutsView() {
 }
 
 afterEach(() => {
+  chatDisplayStore.setExpandRunningDetail(false);
   vi.unstubAllGlobals();
 });
 
 describe("设置中心基础页行式整改", () => {
-  it("通用页只有一个分区两行，无版本区块", async () => {
+  it("通用页为窗口与启动、对话两分区，无版本区块", async () => {
     vi.stubGlobal("uwork", {
       basic: {
         getGeneral: vi.fn(async () => ({
@@ -46,11 +48,44 @@ describe("设置中心基础页行式整改", () => {
     });
     renderSettings("general");
     expect(await screen.findByText("关闭窗口时")).toBeInTheDocument();
-    expect(screen.getAllByRole("heading", { level: 2 }).map((node) => node.textContent)).toEqual(["窗口与启动"]);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((node) => node.textContent)).toEqual(["窗口与启动", "对话"]);
     expect(screen.getByRole("combobox", { name: "关闭窗口时" })).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "开机自动启动" })).toBeDisabled();
     expect(screen.getByText(/开发运行形态不写入系统启动项/)).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "执行时自动展开详情" })).not.toBeChecked();
     expect(screen.queryByTestId("general-version")).not.toBeInTheDocument();
+  });
+
+  it("对话展示设置默认关闭，切换即时生效并调用主进程持久化；失败回滚并提示", async () => {
+    const setChatDisplay = vi.fn(async (payload: { expand_running_detail: boolean }) => {
+      if (payload.expand_running_detail) throw new Error("写盘失败");
+      return payload;
+    });
+    vi.stubGlobal("uwork", {
+      basic: {
+        getGeneral: vi.fn(async () => ({
+          close_action: "background",
+          close_hint_seen: false,
+          open_at_login: { enabled: false, supported: false, requires_approval: false },
+          app_version: "1.0.0",
+        })),
+        setCloseAction: vi.fn(async () => ({})),
+        setOpenAtLogin: vi.fn(async () => ({})),
+      },
+      settings: {
+        getChatDisplay: vi.fn(async () => ({ expand_running_detail: false })),
+        setChatDisplay,
+      },
+    });
+    renderSettings("general");
+    const toggle = await screen.findByRole("switch", { name: "执行时自动展开详情" });
+    expect(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
+    await waitFor(() => expect(setChatDisplay).toHaveBeenCalledWith({ expand_running_detail: true }));
+    // 保存失败回滚到关闭并给出可重试行内错误
+    expect(await screen.findByText("对话设置保存失败，请重试。")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "执行时自动展开详情" })).not.toBeChecked();
+    expect(chatDisplayStore.getExpandRunningDetail()).toBe(false);
   });
 
   it("通知页分区与逐行开关，免打扰开关选完即存", async () => {

@@ -108,3 +108,11 @@ describe("运行态 footer 行内活动指示（D4）", () => {
     expect(css).not.toMatch(/\.uw-chat-assistant-footer\s*>\s*\.uw-chat-activity\s*\{/s);
   });
 });
+
+describe("运行中步骤头光影（2026-12-26）", () => {
+  it("data-running 行头文字挂循环扫光，reduced-motion 关闭", () => {
+    expect(css).toMatch(/\.uw-step-item\[data-running\]\s+\.uw-step-label[^{]*\{[^}]*animation:\s*uw-step-head-shimmer/s);
+    expect(css).toMatch(/@keyframes uw-step-head-shimmer\s*\{/);
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[^}]*\.uw-step-item\[data-running\]\s+\.uw-step-label/s);
+  });
+});

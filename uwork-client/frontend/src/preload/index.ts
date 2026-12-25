@@ -211,6 +211,9 @@ const api = {
     setAppearance: (selection: string) => ipcRenderer.invoke("settings:setAppearance", selection),
     getFontSize: () => ipcRenderer.invoke("settings:getFontSize"),
     setFontSize: (size: string) => ipcRenderer.invoke("settings:setFontSize", size),
+    getChatDisplay: () => ipcRenderer.invoke("settings:getChatDisplay"),
+    setChatDisplay: (payload: { expand_running_detail: boolean }) =>
+      ipcRenderer.invoke("settings:setChatDisplay", payload),
     models: () => ipcRenderer.invoke("settings:models"),
     getLastModel: () => ipcRenderer.invoke("settings:getLastModel"),
     setLastModel: (modelId: string) => ipcRenderer.invoke("settings:setLastModel", modelId),

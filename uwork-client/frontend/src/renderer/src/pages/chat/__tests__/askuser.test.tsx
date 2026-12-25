@@ -412,7 +412,7 @@ describe("执行链回执行行与链级头（五轮反馈；七轮分段）", (
     }
   });
 
-  it("过程组：组头＝状态词＋计数副串；单行组无组头平铺", () => {
+  it("过程组：组头＝状态词＋计数副串；单行组同样保留组头", () => {
     const toolBlock = (id: string, title: string, state = "success"): ToolBlock => ({
       type: "tool", id, tool_call_id: id, title, summary: `${title} · /tmp/a.txt`, state,
       result_summary: "完成",
@@ -421,8 +421,8 @@ describe("执行链回执行行与链级头（五轮反馈；七轮分段）", (
       <ProcessGroup round={roundOf([{ kind: "tool", block: toolBlock("t1", "读取") }])}
         status="已处理" open onToggle={() => {}} />,
     );
-    // 单行组无组头：行直接平铺
-    expect(screen.queryByRole("button", { name: /已处理/ })).toBeNull();
+    // 单行组同样渲染组头（不再平铺）
+    expect(screen.getByRole("button", { name: /已处理/ })).toBeInTheDocument();
     expect(screen.getByText("读取")).toBeInTheDocument();
 
     rerender(

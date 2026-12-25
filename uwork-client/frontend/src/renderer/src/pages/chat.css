@@ -1276,15 +1276,73 @@ html[data-uw-font-size="large"] .uw-app-dock {
   height: 6px;
   border-radius: 50%;
 }
-.uw-chat-turn-dot.is-running {
-  background: var(--uw-action-primary);
-  animation: uw-chat-status-pulse 1.6s var(--uw-ease) infinite;
-}
 .uw-chat-turn-dot.is-success { background: var(--uw-status-success-icon); }
 .uw-chat-turn-dot.is-error { background: var(--uw-status-error-icon); }
 .uw-chat-turn-dot.is-muted { background: var(--uw-text-tertiary); }
+/* 活动指示图标（2026-12-26）：原子轨道线条＋沿轨道循环运动的圆点；等待态同图标静态中性色 */
+.uw-chat-activity-icon {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  color: var(--uw-text-secondary);
+}
+.uw-chat-activity-atom {
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+}
+.uw-chat-activity-atom-shape {
+  opacity: 0.5;
+}
+.uw-chat-activity-shine-stop { stop-color: var(--uw-action-primary); stop-opacity: 0; }
+.uw-chat-activity-shine-stop-mid { stop-color: var(--uw-action-primary); stop-opacity: 0.95; }
+.uw-chat-activity-shine-band {
+  transform: translateX(-260px);
+}
+.uw-chat-activity-orbit-dot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 3px;
+  height: 3px;
+  border-radius: var(--uw-radius-pill);
+  background: var(--uw-action-primary);
+  offset-path: path("M 8 5.15 C 12 5.15 14.95 6.4 14.95 8 C 14.95 9.6 12 10.85 8 10.85 C 4 10.85 1.05 9.6 1.05 8 C 1.05 6.4 4 5.15 8 5.15 Z");
+  offset-anchor: center;
+  offset-rotate: 0deg;
+  offset-distance: 0%;
+}
+.uw-chat-activity-icon.is-running .uw-chat-activity-orbit-dot {
+  animation: uw-chat-atom-orbit 1.6s linear infinite;
+}
+.uw-chat-activity-icon.is-running .uw-chat-activity-atom-shape {
+  animation: uw-chat-atom-breathe 1.6s ease-in-out infinite;
+}
+.uw-chat-activity-icon.is-running .uw-chat-activity-shine-band {
+  animation: uw-chat-atom-shine 1.5s linear infinite;
+}
+.uw-chat-activity-icon.is-muted { color: var(--uw-text-tertiary); }
+.uw-chat-activity-icon.is-muted .uw-chat-activity-orbit-dot { background: var(--uw-text-tertiary); }
+@keyframes uw-chat-atom-orbit {
+  from { offset-distance: 0%; }
+  to { offset-distance: 100%; }
+}
+@keyframes uw-chat-atom-breathe {
+  0%, 100% { opacity: 0.42; }
+  50% { opacity: 0.62; }
+}
+@keyframes uw-chat-atom-shine {
+  from { transform: translateX(-260px); }
+  to { transform: translateX(1024px); }
+}
 @media (prefers-reduced-motion: reduce) {
-  .uw-chat-turn-dot.is-running { animation: none; }
+  .uw-chat-activity-icon.is-running .uw-chat-activity-orbit-dot,
+  .uw-chat-activity-icon.is-running .uw-chat-activity-atom-shape,
+  .uw-chat-activity-icon.is-running .uw-chat-activity-shine-band { animation: none; }
 }
 /* 链级头折叠箭头：收起态隐藏（整体收起后链头是最小噪声形态），hover/焦点复现保可发现性 */
 .uw-chat-turn-toggle {
@@ -1316,7 +1374,7 @@ html[data-uw-font-size="large"] .uw-app-dock {
   gap: var(--uw-space-1);
   color: var(--uw-text-secondary);
 }
-/* 首帧前占位（官方 Bubble loading＋loadingRender）：活动指示与运行态 footer 同形制（点＋阶段文案，非纯图标） */
+/* 首帧前占位（官方 Bubble loading＋loadingRender）：活动指示与运行态 footer 同形制（原子轨道图标＋阶段文案，非纯图标） */
 .uw-chat-assistant-loading {
   display: flex;
   align-items: center;
@@ -1331,6 +1389,64 @@ html[data-uw-font-size="large"] .uw-app-dock {
   align-items: center;
   gap: var(--uw-space-2);
   min-height: var(--uw-space-6);
+}
+/* —— 用户消息锚点（2026-12-26）：聊天区右侧纵向刻度条，用户消息 ≥2 时显示 —— */
+.uw-chat-anchors {
+  position: absolute;
+  top: 45%;
+  right: 4px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+  transform: translateY(-50%);
+}
+.uw-chat-anchor {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+.uw-chat-anchor-tick {
+  display: block;
+  width: 10px;
+  height: 2px;
+  border-radius: var(--uw-radius-pill);
+  background: var(--uw-text-quaternary);
+  transition: width var(--uw-t-fast) var(--uw-ease), background var(--uw-t-fast) var(--uw-ease);
+}
+.uw-chat-anchor:hover .uw-chat-anchor-tick,
+.uw-chat-anchor:focus-visible .uw-chat-anchor-tick {
+  width: 14px;
+  background: var(--uw-text-secondary);
+}
+.uw-chat-anchor[aria-current="true"] .uw-chat-anchor-tick {
+  width: 14px;
+  background: var(--uw-action-primary);
+}
+.uw-chat-anchor-popover .ant-popover-container {
+  box-shadow: var(--uw-shadow-lg);
+}
+.uw-chat-anchor-preview {
+  width: 300px;
+  max-height: 176px;
+  overflow: hidden;
+  color: var(--uw-text-primary);
+  font-size: var(--uw-text-sm);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 7;
 }
 /* 复制与结束时间、终态操作一样常显（§5 交互基线）；用户气泡操作仍为 hover/焦点显现 */
 .uw-chat-end-time {
@@ -1451,6 +1567,44 @@ button.uw-step-row:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--uw-text-tertiary);
+}
+/* 运行中步骤头光影：自首字扫向尾部循环（reduced-motion 关闭） */
+.uw-step-item[data-running] .uw-step-label,
+.uw-step-item[data-running] .uw-step-sep,
+.uw-step-item[data-running] .uw-step-summary {
+  background-image: linear-gradient(
+    90deg,
+    var(--uw-text-secondary) 0%,
+    var(--uw-text-secondary) 38%,
+    var(--uw-action-primary) 50%,
+    var(--uw-text-secondary) 62%,
+    var(--uw-text-secondary) 100%
+  );
+  background-size: 220% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: uw-step-head-shimmer 1.4s linear infinite;
+}
+@keyframes uw-step-head-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: 0% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .uw-step-item[data-running] .uw-step-label,
+  .uw-step-item[data-running] .uw-step-sep {
+    background: none;
+    color: var(--uw-text-secondary);
+    -webkit-text-fill-color: currentColor;
+    animation: none;
+  }
+  .uw-step-item[data-running] .uw-step-summary {
+    background: none;
+    color: var(--uw-text-tertiary);
+    -webkit-text-fill-color: currentColor;
+    animation: none;
+  }
 }
 .uw-step-detail {
   display: flex;
@@ -1634,6 +1788,7 @@ button.uw-step-row:hover {
    底色与聊天卡/停靠区同一 Token（--uw-bg-container 平铺，禁 elevated 白与氛围渐变），
    浮空感只由 md 投影承担。 */
 .uw-chat-main {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;

@@ -214,19 +214,23 @@ describe("消息外活动指示（W9）", () => {
     expect(screen.getByRole("status").textContent).toContain("处理中");
   });
 
-  it("活动指示＝呼吸点＋阶段文案（非纯动画图标）", () => {
+  it("活动指示＝原子轨道图标＋阶段文案（非纯动画图标）", () => {
     render(<AssistantFooter item={item({ lifecycle: "running", terminal: undefined, blocks: [] })} />);
     const status = screen.getByRole("status");
-    expect(status.querySelector(".uw-chat-turn-dot.is-running")).not.toBeNull();
+    expect(status.querySelector(".uw-chat-activity-icon.is-running .uw-chat-activity-atom")).not.toBeNull();
+    // 原 path 与水平镜像取并集补齐右上角缺口（线条连续）
+    expect(status.querySelectorAll(".uw-chat-activity-icon.is-running .uw-chat-activity-atom-shape path")).toHaveLength(2);
+    expect(status.querySelector(".uw-chat-activity-icon.is-running .uw-chat-activity-orbit-dot")).not.toBeNull();
+    expect(status.querySelector(".uw-chat-activity-icon.is-running .uw-chat-activity-shine-band")).not.toBeNull();
     expect(status.querySelector(".uw-chat-activity-text")?.textContent).toBe("处理中");
   });
 
-  it("等待为静态圆点；断线如实显示；终态移除指示", () => {
+  it("等待为静态图标；断线如实显示；终态移除指示", () => {
     const { rerender } = render(<AssistantFooter
       item={item({ lifecycle: "awaiting_permission", terminal: undefined })}
     />);
     expect(screen.getByRole("status").textContent).toContain("等待工具确认");
-    expect(document.querySelector(".uw-chat-activity .uw-chat-turn-dot.is-muted")).not.toBeNull();
+    expect(document.querySelector(".uw-chat-activity .uw-chat-activity-icon.is-muted")).not.toBeNull();
 
     rerender(<AssistantFooter
       item={item({ lifecycle: "running", terminal: undefined, transport: "offline" })}
@@ -247,6 +251,9 @@ describe("消息外活动指示（W9）", () => {
     expect(css).toMatch(/\.uw-chat-assistant-footer\s*\{[^}]*margin-top:\s*var\(--uw-space-2\)/s);
     expect(css).toMatch(/\.uw-chat-assistant-bubble\s+\.ant-bubble-footer\s*\{[^}]*margin-block-start:\s*0/s);
     expect(css).toMatch(/\.uw-chat-activity\s*\{[^}]*color:\s*var\(--uw-text-secondary\)/s);
-    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[^}]*\.uw-chat-turn-dot\.is-running\s*\{\s*animation:\s*none/s);
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[^}]*\.uw-chat-activity-icon\.is-running \.uw-chat-activity-orbit-dot[^{]*\{[^}]*animation:\s*none/s);
+    expect(css).toMatch(/\.uw-chat-activity-icon\.is-running \.uw-chat-activity-orbit-dot\s*\{[^}]*animation:\s*uw-chat-atom-orbit 1\.6s linear infinite/s);
+    expect(css).toMatch(/\.uw-chat-activity-icon\.is-running \.uw-chat-activity-shine-band\s*\{[^}]*animation:\s*uw-chat-atom-shine/s);
+    expect(css).toMatch(/\.uw-chat-activity-icon\.is-running \.uw-chat-activity-atom-shape\s*\{[^}]*animation:\s*uw-chat-atom-breathe/s);
   });
 });

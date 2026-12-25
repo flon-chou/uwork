@@ -17,7 +17,7 @@
 | browser tabs 浏览器标签 | Electron `WebContentsView` | 标签管理+导航拦截 ≈220 | US-CLI-68 |
 | tray/窗口 | Electron Tray/窗口 API | 菜单+关闭策略 ≈100 | US-CLI-55 |
 
-- **设备级设置载体**：`settings.device.json`（数据根，§1.3/§1.4 已登记）——键域：`appearance.selection`（US-CLI-70，schema v2）、`appearance.font_size`（2026-12-02 六轮反馈，三档仅对话区）、`sidebar.collapsed`、`composer.last_model_id`（按账号映射）、`composer.last_permission_mode`（2026-12-01 整改轮）、`migration.hint_dismissed`、`auth.last_account_email`、`notifications.enabled_types` / `notifications.dnd_window`（US-CLI-57）、`tray.close_action`（US-CLI-55）、`network.proxy` / `network.trusted_certs`（US-CLI-66，P2）。主进程读写、schema 版本化（当前 v2）、损坏回退默认并提示；账号级设置不经此文件（§3.11.1）。
+- **设备级设置载体**：`settings.device.json`（数据根，§1.3/§1.4 已登记）——键域：`appearance.selection`（US-CLI-70，schema v2）、`appearance.font_size`（2026-12-02 六轮反馈，三档仅对话区）、`sidebar.collapsed`、`composer.last_model_id`（按账号映射）、`composer.last_permission_mode`（2026-12-01 整改轮）、`migration.hint_dismissed`、`auth.last_account_email`、`notifications.enabled_types` / `notifications.dnd_window`（US-CLI-57）、`tray.close_action`（US-CLI-55）、`chat.expand_running_detail`（2026-12-26，执行时自动展开步骤详情，默认关闭）、`network.proxy` / `network.trusted_certs`（US-CLI-66，P2）。主进程读写、schema 版本化（当前 v2）、损坏回退默认并提示；账号级设置不经此文件（§3.11.1）。
 - **外观 schema v2 与迁移（2026-12 主题库登记，US-CLI-70；2026-12-02 六轮反馈补字号键）**：`appearance` 载体为 `{ selection, font_size }`，selection 值域＝`light|dark|system|forest-mist|sea-sunset|mountain-breeze|night-galaxy`、font_size 值域＝`small|standard|large`（`shared/appearance.ts` 主/渲染共享单源）。规则：v1 文件读旧 mode 恒等映射为 v2 selection（recovered=false）；v1 旧 theme 字段解构后只忽略（不恢复、不迁移、不形成第二外观轴）；v2 非法 selection 读取回退 `system` 并标记 recovered；font_size 缺失/非法回退 `standard` 不标 recovered；写入非法 selection/font_size 直接抛错不落盘；其他未知键域透传保留。IPC 契约：`settings:getAppearance → {selection, font_size}`、`settings:setAppearance(selection) → {selection, recovered}`、`settings:getFontSize → {font_size}`、`settings:setFontSize(size) → {font_size}`。
 - **主题注册表与壁纸资产（US-CLI-70）**：渲染层 `theme/registry.ts` 登记六个真实主题——light（浅色，亮，主题色石墨蓝 `#2F4E6F`）、dark（深色，暗，主题色石墨蓝 `#456A92`）两套默认外观（瓷白/冷石墨中性表面＋石墨蓝主色，无壁纸）；壁纸四款 forest-mist（林间晨雾，亮，`#4F6F5C`）、sea-sunset（海边落日，亮，`#9A6248`）、mountain-breeze（山野清风，亮，`#4F6F8C`）、night-galaxy（暗夜星河，暗，`#7E8CB8`）。壁纸＝内置 PNG 资产（`theme/assets/`，1792×1024，随客户端打包，禁远程 URL）；壁纸主题固定明度、不派生浅/深版本；壁纸只用于新任务空态与外观页大预览，正式会话/设置/内容页面实色表面；禁 backdrop-filter、用户 CSS、动态主题下载与第二套 Provider。解析链：`selection → ResolvedAppearance{selection, themeId, brightness, wallpaper} → themeForAppearance（THEME_SOLIDS）＋CSS 轴（data-uw-brightness/data-uw-theme/--uw-theme-wallpaper）`。
 - **网关令牌载体**：Electron `userData/gateway-tokens/<account_id>.enc`，safeStorage 密文、原子替换；内容 `{id, token}`。签发后先推送 `RuntimeAuthState`，空闲期再 `DELETE /api/v1/gateway-tokens/{old_id}`；404 视为已吊销，其他失败显式上报并保留旧记录，不静默双活。退出/切号/清本地数据删除。
@@ -373,6 +373,7 @@
 | `storage` | `default_base_path: string`（主进程选取、规范化并校验后的绝对目录） | OS 文档目录下的 `UWork` | 内核每次新任务绑定只读；无需重启 |
 | `shortcuts` | `overrides: Record<commandId, string｜null>`（`null`＝禁用该键位）；`send_mode: "enter"｜"modifier_enter"` | 空表 / `enter` | 主窗口命令与 Sender；保存成功后即时 |
 | `notifications` | `enabled: boolean`；`enabled_types: NotificationType[]`；`dnd_window: {start:"HH:mm", end:"HH:mm"}｜null` | `true` / 全类型 / `null` | 主进程每次投递读取当前成功值 |
+| `chat` | `expand_running_detail: boolean`（执行时自动展开当前步骤详情） | `false` | 渲染层会话过程组；设置页通用→对话，保存后即时生效 |
 | `appearance`／`composer`／`auth`／`sidebar` | 见 §3.11.1 与 §11.1 既有登记 | — | 保持 |
 
 - **写入规则**：主进程串行执行「读当前值 → 校验最终值 → 写同目录临时文件 → 原子替换 → 发布成功值」。同一配置域按字段合并，不用页面旧副本整包覆盖其他键域；写失败不更新运行值、不宣布生效。
@@ -383,6 +384,8 @@
 
 | 通道 | 方向 | 参数 | 返回与失败语义 |
 |---|---|---|---|
+| `settings:getChatDisplay` | 读 | 无 | `{expand_running_detail:boolean}`（默认 false） |
+| `settings:setChatDisplay` | 写 | `{expand_running_detail:boolean}` | `{expand_running_detail:boolean}`；非布尔值拒写并回抛 |
 | `settings:getGeneral` | 读 | 无 | `{close_action, close_hint_seen, open_at_login:{enabled,supported,requires_approval}, app_version}` |
 | `settings:setCloseAction` | 写 | `action` | `{close_action}`；非法值拒写并回抛 |
 | `settings:setOpenAtLogin` | 写 | `enabled` | `{open_at_login:{enabled,supported,requires_approval}}`；开发态返回「不支持」 |

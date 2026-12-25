@@ -10,6 +10,7 @@ dependencies = [
     "agentscope[service,storage-sql,vdb-qdrant,memory-reme,rag,tools]==2.0.12",
     "aiosqlite>=0.20",
     "httpx>=0.27",
+    "python-frontmatter>=1.1",
     "regex>=2026.11.18",
     "tzdata>=2024.1",
 ]
@@ -38,6 +39,10 @@ select = ["E", "F", "I", "UP", "B"]
 [tool.mypy]
 strict = true
 files = ["uwork_kernel"]
+
+[[tool.mypy.overrides]]
+module = ["frontmatter"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

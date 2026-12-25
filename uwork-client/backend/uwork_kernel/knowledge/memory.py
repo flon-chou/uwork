@@ -132,6 +132,14 @@ class MemoryExclusive:
     models: MemoryModels
 
 
+@dataclass(frozen=True, slots=True)
+class MemoryLease:
+    """空间目录变更租约（条目文件操作与索引重建；不解析模型）。"""
+
+    space_id: str
+    root: Path
+
+
 class MemoryRegistry:
     """按 space_id 的官方 ReMe 中间件单例注册表（§8.7）。"""
 
@@ -169,11 +177,7 @@ class MemoryRegistry:
             if entry is not None:
                 self._entries[space_id] = (entry[0], entry[1] + 1)
                 return entry[0]
-            if self._models_factory is None:
-                raise ModelConfigUnavailable(
-                    MEMORY_MODEL_REQUIRED, "账号级记忆模型未配置"
-                )
-            models = await self._models_factory()
+            models = await self.resolve_models()
             root = self.memory_root(space_id)
             root.mkdir(parents=True, exist_ok=True)
             space = space_id
@@ -201,9 +205,16 @@ class MemoryRegistry:
                 self._entries[space_id] = (instance, count - 1)
             self._condition.notify_all()
 
+    async def resolve_models(self) -> MemoryModels:
+        """解析账号级记忆模型与向量模型；未提供工厂显式拒绝。"""
+        if self._models_factory is None:
+            raise ModelConfigUnavailable(
+                MEMORY_MODEL_REQUIRED, "账号级记忆模型未配置"
+            )
+        return await self._models_factory()
+
     @asynccontextmanager
-    async def exclusive(self, space_id: str) -> AsyncIterator[MemoryExclusive]:
-        """独占空间目录（§8.19.1 整理与写回中间件互斥；整理期间暂停装配）。"""
+    async def _hold_exclusive(self, space_id: str) -> AsyncIterator[Path]:
         async with self._condition:
             if space_id in self._exclusive:
                 raise RuntimeError(f"空间记忆已被独占：{space_id}")
@@ -214,18 +225,24 @@ class MemoryRegistry:
             if entry is not None:
                 await entry[0].close()
         try:
-            if self._models_factory is None:
-                raise ModelConfigUnavailable(
-                    MEMORY_MODEL_REQUIRED, "账号级记忆模型未配置"
-                )
-            models = await self._models_factory()
-            yield MemoryExclusive(
-                space_id=space_id, root=self.memory_root(space_id), models=models
-            )
+            yield self.memory_root(space_id)
         finally:
             async with self._condition:
                 self._exclusive.discard(space_id)
                 self._condition.notify_all()
+
+    @asynccontextmanager
+    async def exclusive(self, space_id: str) -> AsyncIterator[MemoryExclusive]:
+        """独占空间目录（§8.19.1 整理与写回中间件互斥；整理期间暂停装配）。"""
+        async with self._hold_exclusive(space_id) as root:
+            models = await self.resolve_models()
+            yield MemoryExclusive(space_id=space_id, root=root, models=models)
+
+    @asynccontextmanager
+    async def mutation_lease(self, space_id: str) -> AsyncIterator[MemoryLease]:
+        """条目变更租约：等待引用计数归零并关闭实例，不解析模型。"""
+        async with self._hold_exclusive(space_id) as root:
+            yield MemoryLease(space_id=space_id, root=root)
 
     async def close_space(self, space_id: str) -> None:
         """删除语义强制关闭（§8.15）：不看 refcount，摘除并关闭官方实例。"""

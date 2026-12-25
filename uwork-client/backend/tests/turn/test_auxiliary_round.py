@@ -464,7 +464,7 @@ async def test_dream_endpoint_maps_auxiliary_rejection_to_http() -> None:
 
     class _Manager:
         def get_space(self, _space_id: str) -> Any:
-            return SimpleNamespace(status="active")
+            return SimpleNamespace(status="active", kind="normal")
 
     app = FastAPI()
     app.include_router(build_dream_router(_Service(), _Manager()))

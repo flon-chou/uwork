@@ -94,6 +94,41 @@ async def test_acquire_rejects_without_model_provider(tmp_path: Path) -> None:
     assert exc.value.code == MEMORY_MODEL_REQUIRED
 
 
+async def test_mutation_lease_waits_for_refs_without_resolving_models(
+    tmp_path: Path,
+) -> None:
+    """条目变更租约：不解析模型、不抛 ModelConfigUnavailable；等待引用释放并关闭实例。"""
+    no_models = MemoryRegistry(tmp_path)
+    space = "spaaaaaaaaaa01"
+    async with no_models.mutation_lease(space) as lease:
+        assert lease.root == tmp_path / "memory" / space / ".reme"
+        lease.root.mkdir(parents=True, exist_ok=True)
+        (lease.root / "probe.md").write_text("ok", encoding="utf-8")
+    with pytest.raises(ModelConfigUnavailable):
+        await no_models.acquire(space)
+
+    registry = _registry(tmp_path)
+    held = await registry.acquire(space)
+    assert held is not None
+    entered = asyncio.Event()
+
+    async def hold_lease() -> None:
+        async with registry.mutation_lease(space) as lease:
+            entered.set()
+            assert lease.space_id == space
+            await asyncio.sleep(0.05)
+
+    task = asyncio.create_task(hold_lease())
+    await asyncio.sleep(0)
+    assert await registry.acquire(space) is None  # 租约期间暂停装配
+    await registry.release(space)
+    await asyncio.wait_for(task, timeout=5)
+    assert entered.is_set()
+    revived = await registry.acquire(space)
+    assert revived is not None
+    await registry.aclose()
+
+
 async def test_archived_and_deleted_spaces_write_gate(tmp_path: Path) -> None:
     """写入门禁（§8.7）：归档与回收站空间不装配、不写入。"""
     registry = _registry(tmp_path)

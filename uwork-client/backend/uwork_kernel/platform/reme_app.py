@@ -152,6 +152,11 @@ def _memory_jobs() -> dict[str, Any]:
             "List memory cards under one day.",
             {"date": {"type": "string", "default": ""}},
         ),
+        "daily_reindex": _job(
+            "daily_reindex_step",
+            "Rebuild the day-index page daily/<date>.md.",
+            {"date": {"type": "string", "default": ""}},
+        ),
         "frontmatter_update": _job(
             "frontmatter_update_step",
             "Merge fields into a memory card's frontmatter.",

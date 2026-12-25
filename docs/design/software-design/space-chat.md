@@ -246,6 +246,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | PATCH/DELETE | `/v1/custom-models/{id}` | 改显示名、启用态、思考能力与上下文窗口/删除（DELETE 204）；用途维度登记见 §8.19.3 |
 | PUT | `/v1/custom-models/{id}/secret` | 主进程推送第三方密钥到内核内存（204；不落盘、不写日志） |
 | PUT | `/v1/kernel/auth` | 运行时认证状态更新（仅账号运行时；票据门；字段/错误码/原子性见 §7.1.1） |
+| PUT | `/v1/device/environment` | 设备时区推送（主进程唯一入口；票据门；`{timezone}` 须为可解析 IANA 时区，非法 422 `KERNEL_ENVIRONMENT_INVALID`；只更新时区，不回显其他状态；2026-12-25 登记，US-CLI-209） |
 | GET | `/sessions/{session_id}/stream?agent_id=...&after?` | 官方流 relay（main 唯一直连例外）；`after` 用最新历史页 `event_cursor`。`REPLY_END` 为正常收尾；回复挂起（等待权限/等待客户端结果）时无 `REPLY_END`，财务轮保持 open，恢复与统一封账见 §8.14。官方历史读改走聊天域 `GET /v1/chat/{session_id}/snapshot` 与 `/history`（2026-11-29 登记） |
 | GET | `/v1/models` | 能力注册表合并视图（US-CLI-22：官方 ModelCard 能力/窗口基线＋云端覆盖层可用性/默认档/展示；在平台合并视图之后追加本机启用的自定义模型，`model_id=byok:<id>`、`source='custom'`，合并规则 §9.2；渲染层偏好页消费；Authorization 由调用方透传，云端不可达降级仅官方卡并显式标注——2026-11-23 T-c03 登记；云端可达而平台模型不在目录→不可用、原因「未配置模型渠道」——2026-11-24 登记）；平台行透传 `provider/icon_url`，自定义行透传 `provider` 且 `icon_url=null`，由渲染层按 BYOK 供应商预设解析品牌图标；2026-12 增：透出 `capabilities`（平台行透传云端 `GET /api/v1/models` 下发的平台能力标签数组，`null`＝上游未提供；自定义行按本地用途映射：对话用途 `["text"]`、向量用途 `["embedding"]`，本地档同）；供客户端与内核筛出向量模型候选（含 `embedding`）与排除非对话模型进入聊天选择器，只用于展示、筛选与识别，不参与路由、计费与就绪判定（§9.2、§9.11） |
 | GET/DELETE | `/v1/spaces/{id}/memories` · `/v1/spaces/{id}/memories/{mid}` | 记忆条目查看/删除（digest/procedure 列表；不暴露记忆库物理路径，US-CLI-21） |

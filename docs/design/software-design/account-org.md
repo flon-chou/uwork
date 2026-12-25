@@ -218,6 +218,7 @@
 | POST | `/api/v1/invitations/{token}/resend` · DELETE（撤销） | 邀请管理（重发重置过期幂等；**组织管理侧重发无次数限制**——≤3 次上限仅迁入工具 resend-pending（§7.4.6），两侧口径不混用） |
 | GET | `/api/v1/organizations/{id}` | 组织详情：名称/信用代码/状态＋席位三数（总量/active 已用/pending 邀请数，§7.11 口径）（2026-11-22 阶段 4 Q-1 登记） |
 | GET | `/api/v1/me/organization` | 当前会话组织归属与角色（无归属空响应）；返回体含**成员可见授权模型集摘要 `allowed_model_ids`**（member 不可读 policy 端点，授权集经本端点下发——console 企业域门控与客户端组织页/授权模型置灰视图共用数据源，US-ENT-09 界面层）（2026-11-22 阶段 4 Q-1 登记）；**另含本人当期额度行 `quota{period,quota_credits,used_credits,remaining_credits}`**（member 不可读管理面 quota 端点，客户端组织页额度展示数据源——实现既有字段回写登记，2026-11-22 整改登记）；**另含成员可见授权能力集摘要 `allowed_capability_ids`**（与 allowed_model_ids 同型下发——客户端市场页「组织未授权」置灰与安装禁用视图数据源，US-CLI-35/US-ENT-09 界面层；2026-11-23 阶段 5 Q-1 登记）；**另含成员可见策略摘要 `custom_capability_disabled`**（§3.12.3 内核双层强制之内核层数据源——内核经控制面以调用方令牌核验后拒绝三方式创建，T-b06 绕界面直调内核负例的判定字段；2026-11-23 阶段 5 T-b06 登记） |
+| GET | `/api/v1/me/environment` | 当前会话所在地的粗定位（登录态；按调用方 `remoteAddr` 离线解析 ip2region，返回 `{"location":{"country","province","city"}}` 或 `{"location":null}`；私有/回环/链路本地/ULA/CGNAT 地址与查不到一律 `null`；不落库、不写日志与审计；2026-12-25 登记，US-PLT-23） |
 | GET | `/api/v1/organizations/{id}/members` | 成员列表（owner/admin）（2026-11-22 阶段 4 Q-1 登记） |
 | DELETE | `/api/v1/organizations/{id}/members/{account_id}` | 移除成员（US-ENT-05；owner/admin；目标 owner 拒 `ORG_OWNER_TRANSFER_REQUIRED`；active→leaving→left＋membership_version+1、席位即时释放；锁序 §7.12）（2026-11-22 阶段 4 Q-1 登记） |
 | POST | `/api/v1/organizations/{id}/leave` | 自助退出（US-ENT-06；owner 退出拒 `ORG_OWNER_TRANSFER_REQUIRED`；即时失效同 §7.12）（2026-11-22 阶段 4 Q-1 登记） |
@@ -341,6 +342,7 @@
 - **禁止账号 ID 冒充设备 ID**：`device.json` 缺失/损坏时严格读取结果为「未登记」，只能经本协议重新登记；任何读写路径不得回落 `account_id` 作为 device_id，也不得据此签发网关令牌或读写设备隔离凭证。
 - **令牌设备绑定**：网关令牌签发要求登录会话已绑定设备，且 `principal.device_id` 与请求 `device_id` 完全一致；不一致返回 `GATEWAY_TOKEN_INVALID` 403，且不得写令牌行。设备指纹查询按 `account_id + public_key_fingerprint` 联合条件执行，禁止跨账号 `findFirst`。
 - **调用关联**：网关四关联校验（架构 §4）取 device_id＋网关令牌；指纹用于注册时防伪造与后续安全轮升级位，不做逐调用验签（性能边界，如实披露）。
+- **设备环境推送（2026-12-25，US-CLI-209）**：主进程在账号运行时就绪后与系统唤醒（`powerMonitor` resume）后各推送一次 `PUT /v1/device/environment`，请求体 `{timezone}`（Electron `Intl.DateTimeFormat().resolvedOptions().timeZone`）；票据门与设备通道同口径；未知时区名、非法类型或空串返回 422 `KERNEL_ENVIRONMENT_INVALID`；内核只接受经 `zoneinfo` 校验的 IANA 时区，时区未知期间不注入任何环境事实（见 §4.12 环境事实）。
 
 ---
 

@@ -1,4 +1,6 @@
-"""系统提示词分层（§4.12）：L0 不可覆盖、L2 条件注入、L3 独立 user 快照。"""
+"""系统提示词分层（§4.12）：L0 不可覆盖、L2 条件注入、L3 独立 user 快照
+（不含时间，时间归官方注入）。
+"""
 
 from __future__ import annotations
 
@@ -90,3 +92,5 @@ def test_snapshot_unknown_fields_not_fabricated() -> None:
     assert "权限模式：未知" in text
     assert "未登记" in text
     assert "平台计费" in text
+    assert "当前时间" not in text  # 时间与时区归官方注入（ADR-041）
+    assert "本地时区" not in text

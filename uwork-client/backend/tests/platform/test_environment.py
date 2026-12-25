@@ -161,3 +161,33 @@ def test_location_text_ignores_non_dict_and_blank_parts() -> None:
     assert environment._location_text({"location": {"city": 1}}) is None
     text: Any = environment._location_text({"location": {"city": " 杭州市 "}})
     assert text.startswith("杭州市")
+
+
+def test_traced_agent_wires_official_injection_config(
+    _state: tuple[environment.EnvironmentState, Any],
+) -> None:
+    from agentscope.model import DashScopeChatModel
+
+    from uwork_kernel.platform.assembly_timing import TracedAgent
+
+    state, _ = _state
+
+    class _StubModel:
+        """官方 Agent 构造所需的最小模型面（不发起调用）。"""
+
+        def __init__(self) -> None:
+            self.model = "stub-model"
+            self.context_size = 1_000_000
+            self.parameters = DashScopeChatModel.Parameters()
+
+    agent = TracedAgent(name="env-agent", system_prompt="", model=_StubModel())
+    assert agent.injection_config.inject_runtime_state is False
+
+    state.set_timezone("Asia/Shanghai")
+    state.remember(
+        "中国·浙江省·杭州市（按网络 IP 粗略推断，可能与实际不符；需要精确位置时请向用户确认）"
+    )
+    wired = TracedAgent(name="env-agent", system_prompt="", model=_StubModel())
+
+    assert wired.injection_config.timezone == "Asia/Shanghai"
+    assert set(wired.injection_config.extra_fields) == {"location"}

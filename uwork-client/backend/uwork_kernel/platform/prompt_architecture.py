@@ -7,9 +7,9 @@
   不可覆盖 L0）。
 - L2 能力：skill 注入沿用装配层；本模块只按**已装配工具**条件注入工具纪律
   （未装不注入，省 token 抑幻觉）。
-- L3 运行时上下文：权限模式、可写根、计费态、当前时间（cwd 事实归工作区
-  instructions 单源，§8.3，本层不重复）；以独立 user-role 快照在每次模型调用
-  前追加，不进缓存系统头、不落历史。
+- L3 运行时上下文：权限模式、可写根、计费态（当前时间、时区与所在地归官方
+  运行时注入，ADR-041；cwd 事实归工作区 instructions 单源，§8.3，本层不重复）；
+  以独立 user-role 快照在每次模型调用前追加，不进缓存系统头、不落历史。
 
 软提示≠硬约束：危险操作的真实拦截在官方权限引擎与产品策略（§8.5）。
 """
@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
 from typing import Any
 
 from agentscope.message import Msg, TextBlock
@@ -121,10 +120,8 @@ def runtime_snapshot(
     permission_mode: str | None,
     working_directories: list[str],
     billable: bool,
-    now: datetime | None = None,
 ) -> str:
     """L3 运行时快照（易变事实；独立 user-role，不进缓存系统头）。"""
-    moment = (now or datetime.now()).strftime("%Y-%m-%d %H:%M")
     roots = [path for path in working_directories if path]
     shown = roots[:8]
     root_lines = "\n".join(f"  - {path}" for path in shown)
@@ -133,7 +130,6 @@ def runtime_snapshot(
     mode = _MODE_LABELS.get(permission_mode or "", permission_mode or "未知")
     return (
         "<runtime_context>\n"
-        f"当前时间：{moment}（本地时区）\n"
         f"权限模式：{mode}\n"
         f"可写根：\n{root_lines or '  - 未登记'}\n"
         f"计费：{'平台计费（经模型网关）' if billable else '自带密钥（BYOK，免平台计费）'}\n"

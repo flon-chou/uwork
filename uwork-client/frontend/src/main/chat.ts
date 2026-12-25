@@ -43,6 +43,13 @@ export interface ChatRuntime {
   ticket: (accountId: string) => string;
 }
 
+/** 停内核前断开全部内核长连接（退出/更新安装共用）；装配后有效。 */
+let closeAllStreams: (() => Promise<void>) | null = null;
+
+export function cancelAllChatStreams(): Promise<void> {
+  return closeAllStreams?.() ?? Promise.resolve();
+}
+
 interface AccountOwnership {
   accountId: string;
   epoch: number;
@@ -486,10 +493,17 @@ export function registerChatIpc(
     if (next === ownedAccountId) return;
     ownedAccountId = next;
     ownedEpoch += 1;
+    void closeKernelStreams();
+  }
+
+  /** 断开全部内核长连接：焦点 SSE、附属订阅、会话状态流。 */
+  function closeKernelStreams(): Promise<void> {
     cancelAllChatSubscriptions();
     clearAttached();
-    void stopStatusOwnership();
+    return stopStatusOwnership();
   }
+
+  closeAllStreams = closeKernelStreams;
 
   function syncAccount(): void {
     applyAccountOwnership(runtime.activeAccountId());

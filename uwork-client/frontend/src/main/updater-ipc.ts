@@ -12,6 +12,7 @@ import { app, BrowserWindow, ipcMain } from "electron";
 import { updateStagingDir } from "./paths";
 import { reservePath, releasePath } from "./local-data";
 import { activeAccountId, supervisor } from "./auth";
+import { cancelAllChatStreams } from "./chat";
 import { deliverBackgroundEvent } from "./notifications";
 import { launchInstaller } from "./installer-launch";
 import { mainLog } from "./logging";
@@ -177,6 +178,7 @@ export function registerUpdaterIpc(quitGate: QuitGate): void {
       return { status: "rejected", reason: reverified.reason ?? "安装前重验失败" };
     }
     const file = pendingFile;
+    await cancelAllChatStreams(); // 同停内核前收束：活跃 SSE 会让内核优雅关闭等超时
     await supervisor.stop(); // §11.3/§11.8：确认后才优雅停内核
     const launch = launchInstaller(process.platform, file);
     if (!launch.ok) {

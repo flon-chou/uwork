@@ -84,6 +84,9 @@ def main() -> None:
                 port=args.port,
                 lifespan="on",
                 log_config=None,  # 统一走根日志（持久滚动文件＋stderr）
+                # 优雅关闭宽限：SSE 等活跃长连接任务须在宽限内结束，超时取消后退出，
+                # 避免停内核时无限等待活跃连接（§11.8）
+                timeout_graceful_shutdown=3,
             )
         )
         watching = start_parent_watchdog(lambda: setattr(server, "should_exit", True))

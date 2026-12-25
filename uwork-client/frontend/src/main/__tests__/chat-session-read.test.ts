@@ -62,7 +62,7 @@ vi.mock("../auth", () => ({
   },
 }));
 
-import { registerChatIpc, type ChatRuntime } from "../chat";
+import { cancelAllChatStreams, registerChatIpc, type ChatRuntime } from "../chat";
 
 const ACCOUNT_A = "aaaaaaaaaaaa";
 const ACCOUNT_B = "bbbbbbbbbbbb";
@@ -240,6 +240,14 @@ afterEach(() => {
 });
 
 describe("会话状态流与已读 store 同一账号所有权", () => {
+  it("停内核前 cancelAllChatStreams 中止会话状态流", async () => {
+    await startOwner(ACCOUNT_A);
+    const signal = requests.find((request) => request.account === ACCOUNT_A)?.signal;
+    expect(signal?.aborted).toBe(false);
+    await cancelAllChatStreams();
+    expect(signal?.aborted).toBe(true);
+  });
+
   it("正常切换 A→B→A：种子与已读写隔离，旧事件/旧读取/旧已读/旧 stop 均 no-op，B 首份种子只来自 B", async () => {
     await startOwner(ACCOUNT_A);
     const aStream = latestStream(ACCOUNT_A);

@@ -42,7 +42,7 @@ import { KernelSupervisor } from "./kernel";
 // 阶段 5 T-a02：工作空间域 IPC（内核本地 /v1/spaces 票据通道）
 import { registerWorkspaceIpc } from "./workspace";
 // 阶段 5 T-a07：会话工作台 IPC（SSE 通道＋打断）
-import { registerChatIpc } from "./chat";
+import { cancelAllChatStreams, registerChatIpc } from "./chat";
 import { cancelChatSubscriptionsForWindow } from "./chat-subscriptions";
 import { attachFullscreenBridge, registerWindowIpc } from "./window-ipc";
 // 聊天窗口重设计 Task 9：附件 IPC（限定区 drop/paste、grant、预览、系统打开、外链白名单）
@@ -460,7 +460,11 @@ const quitGate = createQuitGate({
     request: (requestPath, init) => supervisor.request(requestPath, init),
     ticket: (accountId) => supervisor.ticket(accountId),
   }),
-  stopKernel: () => supervisor.stop(),
+  stopKernel: async () => {
+    // 先断开全部内核长连接（焦点/附属 SSE、会话状态流），否则内核优雅关闭会等待活跃流直到强杀
+    await cancelAllChatStreams();
+    await supervisor.stop();
+  },
   quit: () => app.quit(),
   logStopFailure: (error) => mainLog("WARN", "main", "kernel.stop_failed", { error: errorNameOf(error) }),
 });

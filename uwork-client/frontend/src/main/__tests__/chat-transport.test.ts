@@ -36,7 +36,7 @@ vi.mock("../auth", () => ({
   },
 }));
 
-import { registerChatIpc } from "../chat";
+import { cancelAllChatStreams, registerChatIpc } from "../chat";
 import { cancelAllChatSubscriptions, cancelChatSubscriptionsForWindow, chatSubscriptionRegistry } from "../chat-subscriptions";
 import {
   computeEventId,
@@ -648,6 +648,57 @@ describe("附属订阅接线（§11.17.12）", () => {
 });
 
 describe("账号切换与登出隔离（复审收口）", () => {
+  it("停内核前 cancelAllChatStreams 中止焦点与附属 SSE 并清注册表", async () => {
+    installWindow();
+    const focusStream = controlledStream();
+    const memberStream = controlledStream();
+    const signals = new Map<string, AbortSignal[]>();
+    mocks.request.mockImplementation(async (url: string, init?: RequestInit) => {
+      const pushSignal = (key: string): void => {
+        const list = signals.get(key) ?? [];
+        if (init?.signal != null) list.push(init.signal);
+        signals.set(key, list);
+      };
+      if (url === "/v1/chat/sess-1/team") {
+        return jsonResponse({
+          team: {
+            id: "team-1",
+            leader: { agent_id: "a-leader", session_id: "sess-1", name: "工作台" },
+            members: [{ agent_id: "a-worker", session_id: "s-worker", name: "检索员", status: "running" }],
+          },
+        });
+      }
+      if (url === "/sessions/s-worker/messages?agent_id=a-worker&limit=200") {
+        return jsonResponse({ messages: [], event_cursor: null, has_more: false });
+      }
+      if (url === "/sessions/s-worker/stream?agent_id=a-worker") {
+        pushSignal("member");
+        return new Response(memberStream.body, { status: 200 });
+      }
+      if (url.startsWith("/sessions/sess-1/stream")) {
+        pushSignal("focus");
+        return new Response(focusStream.body, { status: 200 });
+      }
+      if (url === "/v1/chat/sess-1/snapshot") {
+        return jsonResponse({
+          session_id: "sess-1", agent_id: "a-leader", editing: false, messages: [],
+          event_cursor: "cur-1", round_start_cursor: "cur-1",
+        });
+      }
+      return jsonResponse({});
+    });
+    registerChatIpc(() => fakeWindowRef.current as never);
+    const opened = await invoke("chat:open", { session_id: "sess-1", agent_id: "a-leader", after: null });
+    await invoke("chat:attachReady", String(opened.stream_id));
+    await vi.waitFor(() => expect(signals.get("member")?.length ?? 0).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(signals.get("focus")?.length ?? 0).toBeGreaterThan(0));
+
+    await cancelAllChatStreams();
+    expect(signals.get("focus")?.[0]?.aborted).toBe(true);
+    expect(signals.get("member")?.[0]?.aborted).toBe(true);
+    expect(chatSubscriptionRegistry.currentEntry(String(opened.stream_id))).toBeNull();
+  });
+
   it("账号变化主动撤销焦点/附属订阅与游标：迟到事件不投出，不等下一次 chat IPC", async () => {
     installWindow();
     const focusStream = controlledStream();

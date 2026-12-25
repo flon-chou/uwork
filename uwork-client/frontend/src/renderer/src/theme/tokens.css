@@ -90,68 +90,68 @@
 }
 
 [data-uw-brightness="light"] {
-  /* 文本（中性石墨） */
-  --uw-text-primary: #202020;
-  --uw-text-secondary: #5F5F5F;
-  --uw-text-nav: #3D3D3D;
-  --uw-text-tertiary: #666666;
-  --uw-text-quaternary: #666666;
-  --uw-text-disabled: rgba(32, 32, 32, 0.38);
+  /* 文本（冷石墨） */
+  --uw-text-primary: #1A1F26;
+  --uw-text-secondary: #545D69;
+  --uw-text-nav: #3A424D;
+  --uw-text-tertiary: #6A7380;
+  --uw-text-quaternary: #6A7380;
+  --uw-text-disabled: rgba(26, 31, 38, 0.38);
   --uw-text-on-primary: #FFFFFF;
   --uw-text-on-status: #ffffff;
   --uw-text-on-tooltip: #ffffff;
   --uw-text-link: var(--uw-action-primary-text);
 
-  /* 表面（中性灰） */
-  --uw-bg-layout: #F2F2F2;
+  /* 表面（瓷白冷灰） */
+  --uw-bg-layout: #F0F3F6;
   --uw-bg-elevated: #FFFFFF;
-  --uw-bg-container: #F8F8F8;
-  --uw-bg-sidebar: #E6E6E6;
-  --uw-bg-sunken: #ECECEC;
-  --uw-bg-canvas: #F2F2F2;
-  --uw-bg-subtle: rgba(0, 0, 0, 0.05);
+  --uw-bg-container: #F8F9FA;
+  --uw-bg-sidebar: #E3E7EB;
+  --uw-bg-sunken: #E9EDF0;
+  --uw-bg-canvas: #F0F3F6;
+  --uw-bg-subtle: rgba(20, 28, 40, 0.05);
   --uw-icon-plate-bg: #ffffff;
   --uw-icon-plate-fg: var(--uw-action-primary);
-  --uw-code-bg: #EFEFEF;
-  --uw-code-fg: #2A2A2A;
-  --uw-bg-mask: rgba(20, 20, 20, 0.5);
-  --uw-bg-skeleton: #E4E4E4;
-  --uw-bg-tooltip: rgba(32, 32, 32, 0.92);
-  --uw-bg-shimmer: rgba(32, 32, 32, 0.05);
+  --uw-code-bg: #ECF0F3;
+  --uw-code-fg: #28303A;
+  --uw-bg-mask: rgba(12, 16, 22, 0.5);
+  --uw-bg-skeleton: #DFE4E9;
+  --uw-bg-tooltip: rgba(26, 32, 40, 0.94);
+  --uw-bg-shimmer: rgba(20, 28, 40, 0.05);
 
   /* 描边 */
-  --uw-border-default: #D9D9D9;
-  --uw-border-subtle: #E3E3E3;
-  --uw-border-strong: #C7C7C7;
+  --uw-border-default: #D7DDE4;
+  --uw-border-subtle: #E4E9EE;
+  --uw-border-strong: #BFC8D2;
   --uw-border-divider: color-mix(in srgb, var(--uw-text-primary) 10%, transparent);
 
-  /* 动作（默认＝中性石墨：填充与文字双职分离） */
-  --uw-action-primary: #202020;
+  /* 动作（默认＝石墨蓝：填充与文字双职分离） */
+  --uw-action-primary: #2F4E6F;
   /* 用户气泡品牌淡染实底（2026-12-05 R8）：面级品牌淡染，随主题 action-primary 派生 */
   --uw-bubble-user-bg: color-mix(in srgb, var(--uw-action-primary) 9%, var(--uw-bg-container));
-  --uw-action-primary-text: #202020;
-  --uw-action-primary-hover: #0F0F0F;
-  --uw-action-primary-active: #050505;
-  --uw-action-primary-soft: rgba(32, 32, 32, 0.08);
-  --uw-action-ring: rgba(32, 32, 32, 0.35);
-  --uw-action-gradient-primary: linear-gradient(180deg, #2A2A2A, #0F0F0F);
-  --uw-action-disabled-bg: #EDEDED;
-  --uw-action-keylight: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  --uw-action-primary-text: #2B4A6B;
+  --uw-action-primary-hover: #27435F;
+  --uw-action-primary-active: #203650;
+  --uw-action-primary-soft: rgba(47, 78, 111, 0.10);
+  --uw-action-ring: rgba(47, 78, 111, 0.35);
+  --uw-action-gradient-primary: linear-gradient(180deg, #3A5B7E, #294562);
+  --uw-action-disabled-bg: #E4E8ED;
+  --uw-action-keylight: inset 0 1px 0 rgba(255, 255, 255, 0.30);
 
   /* 选中（双通道：底色＋字重/指示条） */
-  --uw-selected-bg: rgba(32, 32, 32, 0.08);
-  --uw-selected-fg: #202020;
+  --uw-selected-bg: rgba(47, 78, 111, 0.09);
+  --uw-selected-fg: #234160;
   --uw-selected-ring: none;
-  --uw-selected-indicator: 2px solid #202020;
+  --uw-selected-indicator: 2px solid #2F4E6F;
   --uw-selected-weight: 500;
-  --uw-selected-solid-bg: #202020;
+  --uw-selected-solid-bg: #2F4E6F;
   --uw-selected-solid-fg: #FFFFFF;
 
   /* 悬停与按下（控件级中性洗染；面级品牌淡染） */
-  --uw-hover-bg: rgba(0, 0, 0, 0.045);
-  --uw-nav-item-bg: rgba(0, 0, 0, 0.06);
-  --uw-hover-brand: rgba(32, 32, 32, 0.06);
-  --uw-pressed-bg: rgba(0, 0, 0, 0.08);
+  --uw-hover-bg: rgba(20, 28, 40, 0.045);
+  --uw-nav-item-bg: rgba(20, 28, 40, 0.06);
+  --uw-hover-brand: rgba(47, 78, 111, 0.07);
+  --uw-pressed-bg: rgba(20, 28, 40, 0.085);
 
   /* 状态色容器 */
   --uw-status-success-text: #137540;
@@ -211,16 +211,16 @@
   --uw-shadow-xl: 0 16px 24px rgba(0, 0, 0, 0.2);
   --uw-glow-primary: none;
   --uw-ambient-field:
-    radial-gradient(56% 42% at 12% 0%, rgba(0, 0, 0, 0.03), transparent 70%),
-    radial-gradient(50% 46% at 88% 100%, rgba(0, 0, 0, 0.02), transparent 72%);
+    radial-gradient(56% 42% at 12% 0%, rgba(47, 78, 111, 0.045), transparent 70%),
+    radial-gradient(50% 46% at 88% 100%, rgba(47, 78, 111, 0.025), transparent 72%);
 
   /* 渐变（配额制：同屏 hero ≤1；导航/侧栏/气泡/表格零渐变） */
-  --uw-gradient-hero: linear-gradient(135deg, #ECECEC, #F8F8F8);
-  --uw-gradient-text: linear-gradient(135deg, #202020, #5F5F5F);
-  --uw-gradient-avatar-seal: linear-gradient(135deg, #3D3D3D, #6B6B6B);
+  --uw-gradient-hero: linear-gradient(135deg, #EAEEF2, #F8F9FA);
+  --uw-gradient-text: linear-gradient(135deg, #1A1F26, #545D69);
+  --uw-gradient-avatar-seal: linear-gradient(135deg, #2F4E6F, #56789B);
 
   /* 壁纸遮罩（新任务空态/外观预览专用；按固定明度取中性幕） */
-  --uw-wallpaper-mask: rgba(248, 248, 248, 0.78);
+  --uw-wallpaper-mask: rgba(248, 249, 250, 0.78);
 
   /* —— 能力市场表面板（与管理端同源）：墨族/表面/描边/状态三元组 —— */
   --uw-market-text-primary: #0a1a2e;
@@ -249,63 +249,63 @@
 }
 
 [data-uw-brightness="dark"] {
-  /* 文本（中性灰白） */
-  --uw-text-primary: #EDEDED;
-  --uw-text-secondary: #B4B4B4;
-  --uw-text-nav: #D6D6D6;
-  --uw-text-tertiary: #A8A8A8;
-  --uw-text-quaternary: #9E9E9E;
-  --uw-text-disabled: rgba(237, 237, 237, 0.34);
-  --uw-text-on-primary: #020806;
+  /* 文本（冷灰白） */
+  --uw-text-primary: #ECEFF3;
+  --uw-text-secondary: #B4BCC7;
+  --uw-text-nav: #D4DAE2;
+  --uw-text-tertiary: #99A2AE;
+  --uw-text-quaternary: #939CA8;
+  --uw-text-disabled: rgba(236, 239, 243, 0.34);
+  --uw-text-on-primary: #FFFFFF;
   --uw-text-on-status: #0b0b0b;
-  --uw-text-on-tooltip: #101010;
+  --uw-text-on-tooltip: #101418;
   --uw-text-link: var(--uw-action-primary-text);
 
-  /* 表面（中性暗轴六档；海拔只升不降） */
-  --uw-bg-layout: #101010;
-  --uw-bg-elevated: #292929;
-  --uw-bg-container: #222222;
-  --uw-bg-sidebar: #151515;
-  --uw-bg-sunken: #080808;
-  --uw-bg-canvas: #1B1B1B;
-  --uw-bg-subtle: rgba(237, 237, 237, 0.06);
+  /* 表面（冷石墨暗轴六档；海拔只升不降） */
+  --uw-bg-layout: #0E1012;
+  --uw-bg-elevated: #2B3036;
+  --uw-bg-container: #22262B;
+  --uw-bg-sidebar: #141619;
+  --uw-bg-sunken: #08090B;
+  --uw-bg-canvas: #1A1D21;
+  --uw-bg-subtle: rgba(236, 239, 243, 0.06);
   --uw-icon-plate-bg: #ffffff;
   --uw-icon-plate-fg: var(--uw-action-primary);
-  --uw-code-bg: #191919;
-  --uw-code-fg: #D6D6D6;
+  --uw-code-bg: #1B1E23;
+  --uw-code-fg: #D7DCE3;
   --uw-bg-mask: rgba(0, 0, 0, 0.62);
-  --uw-bg-skeleton: #323232;
-  --uw-bg-tooltip: rgba(237, 237, 237, 0.94);
-  --uw-bg-shimmer: rgba(237, 237, 237, 0.08);
+  --uw-bg-skeleton: #333A42;
+  --uw-bg-tooltip: rgba(236, 239, 243, 0.94);
+  --uw-bg-shimmer: rgba(236, 239, 243, 0.08);
 
-  --uw-border-default: #3A3A3A;
-  --uw-border-subtle: #303030;
-  --uw-border-strong: #4A4A4A;
+  --uw-border-default: #383F48;
+  --uw-border-subtle: #2D333B;
+  --uw-border-strong: #4A535E;
   --uw-border-divider: color-mix(in srgb, var(--uw-text-primary) 10%, transparent);
 
-  --uw-action-primary: #EDEDED;
-  --uw-bubble-user-bg: color-mix(in srgb, var(--uw-action-primary) 16%, var(--uw-bg-container));
-  --uw-action-primary-text: #EDEDED;
-  --uw-action-primary-hover: #F5F5F5;
-  --uw-action-primary-active: #FFFFFF;
-  --uw-action-primary-soft: rgba(237, 237, 237, 0.14);
-  --uw-action-ring: rgba(237, 237, 237, 0.4);
-  --uw-action-gradient-primary: linear-gradient(180deg, #F5F5F5, #E6E6E6);
-  --uw-action-disabled-bg: #2A2A2A;
-  --uw-action-keylight: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  --uw-action-primary: #456A92;
+  --uw-bubble-user-bg: color-mix(in srgb, var(--uw-action-primary) 18%, var(--uw-bg-container));
+  --uw-action-primary-text: #A9C2DD;
+  --uw-action-primary-hover: #5078A3;
+  --uw-action-primary-active: #3A5B7F;
+  --uw-action-primary-soft: rgba(126, 156, 190, 0.16);
+  --uw-action-ring: rgba(132, 163, 197, 0.45);
+  --uw-action-gradient-primary: linear-gradient(180deg, #5279A4, #3B5F86);
+  --uw-action-disabled-bg: #2E343B;
+  --uw-action-keylight: inset 0 1px 0 rgba(255, 255, 255, 0.16);
 
-  --uw-selected-bg: rgba(237, 237, 237, 0.12);
-  --uw-selected-fg: #EDEDED;
+  --uw-selected-bg: rgba(132, 163, 197, 0.16);
+  --uw-selected-fg: #C9DAEC;
   --uw-selected-ring: none;
-  --uw-selected-indicator: 2px solid #EDEDED;
+  --uw-selected-indicator: 2px solid #7C9BBE;
   --uw-selected-weight: 500;
-  --uw-selected-solid-bg: #EDEDED;
-  --uw-selected-solid-fg: #020806;
+  --uw-selected-solid-bg: #456A92;
+  --uw-selected-solid-fg: #FFFFFF;
 
-  --uw-hover-bg: rgba(255, 255, 255, 0.06);
-  --uw-nav-item-bg: rgba(255, 255, 255, 0.08);
-  --uw-hover-brand: rgba(237, 237, 237, 0.08);
-  --uw-pressed-bg: rgba(255, 255, 255, 0.1);
+  --uw-hover-bg: rgba(255, 255, 255, 0.055);
+  --uw-nav-item-bg: rgba(255, 255, 255, 0.075);
+  --uw-hover-brand: rgba(132, 163, 197, 0.12);
+  --uw-pressed-bg: rgba(255, 255, 255, 0.095);
 
   --uw-status-success-text: #4ade80;
   --uw-status-success-icon: #4ade80;
@@ -358,18 +358,18 @@
   --uw-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.5);
   --uw-shadow-lg: 0 8px 20px rgba(0, 0, 0, 0.55);
   --uw-shadow-xl: 0 16px 24px rgba(0, 0, 0, 0.6);
-  --uw-glow-primary: 0 0 14px rgba(237, 237, 237, 0.14);
+  --uw-glow-primary: 0 0 14px rgba(69, 106, 146, 0.22);
   --uw-ambient-field:
-    radial-gradient(56% 42% at 12% 0%, rgba(255, 255, 255, 0.04), transparent 70%),
-    radial-gradient(50% 46% at 88% 100%, rgba(255, 255, 255, 0.03), transparent 72%);
+    radial-gradient(56% 42% at 12% 0%, rgba(132, 163, 197, 0.07), transparent 70%),
+    radial-gradient(50% 46% at 88% 100%, rgba(132, 163, 197, 0.04), transparent 72%);
 
   /* hero 带取 container→canvas 之间的自定义洗染：同屏唯一渐变，与画布拉开可辨层次 */
-  --uw-gradient-hero: linear-gradient(135deg, #2A2A2A, #1F1F1F);
-  --uw-gradient-text: linear-gradient(135deg, #EDEDED, #B4B4B4);
-  --uw-gradient-avatar-seal: linear-gradient(135deg, #565656, #2E2E2E);
+  --uw-gradient-hero: linear-gradient(135deg, #262B32, #1D2126);
+  --uw-gradient-text: linear-gradient(135deg, #ECEFF3, #B4BCC7);
+  --uw-gradient-avatar-seal: linear-gradient(135deg, #456A92, #2C3E52);
 
   /* 壁纸遮罩（按固定明度取中性幕） */
-  --uw-wallpaper-mask: rgba(8, 8, 8, 0.72);
+  --uw-wallpaper-mask: rgba(8, 9, 11, 0.72);
 
   /* —— 能力市场表面板（与管理端同源）：暗轴同键全量声明 —— */
   --uw-market-text-primary: #ffffff;
@@ -470,6 +470,7 @@
 
 [data-uw-theme="night-galaxy"] {
   --uw-action-primary: #7E8CB8;
+  --uw-text-on-primary: #020806;
   --uw-action-primary-text: #A9B4D8;
   --uw-action-primary-hover: #8E9CC4;
   --uw-action-primary-active: #9AA8CE;

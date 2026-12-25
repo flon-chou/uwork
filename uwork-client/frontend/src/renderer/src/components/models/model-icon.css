@@ -9,7 +9,7 @@
   overflow: hidden;
   border-radius: var(--uw-radius-sm);
   background: var(--uw-icon-plate-bg);
-  color: var(--uw-text-secondary);
+  color: var(--uw-icon-plate-fg);
 }
 
 .uw-model-icon[data-size="16"] {

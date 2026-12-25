@@ -103,6 +103,7 @@ export function themeForAppearance(resolved: ResolvedAppearance) {
     algorithm: resolved.brightness === "dark" ? theme.darkAlgorithm : theme.defaultAlgorithm,
     token: {
       colorPrimary: primary,
+      colorPrimaryHover: solids.actionPrimaryHover,
       colorText: solids.textPrimary,
       colorTextSecondary: solids.textSecondary,
       colorTextDescription: solids.textSecondary,

@@ -20,15 +20,15 @@ export interface ThemeMeta {
   kind: ThemeKind;
   /** 固定明度：默认两套即亮/暗轴本身；壁纸主题钉死、忽略 OS 明暗。 */
   brightness: EffectiveBrightness;
-  /** 主题色（动作/选中覆盖族种子；默认两套为中性主色）。 */
+  /** 主题色（动作/选中覆盖族种子；默认两套为石墨蓝主色）。 */
   accent: string;
   /** 壁纸资产 URL（vite 打包内置；默认两套为 null）。 */
   wallpaper: string | null;
 }
 
 export const THEMES: readonly ThemeMeta[] = [
-  { id: "light", name: "浅色", kind: "default", brightness: "light", accent: "#202020", wallpaper: null },
-  { id: "dark", name: "深色", kind: "default", brightness: "dark", accent: "#EDEDED", wallpaper: null },
+  { id: "light", name: "浅色", kind: "default", brightness: "light", accent: "#2F4E6F", wallpaper: null },
+  { id: "dark", name: "深色", kind: "default", brightness: "dark", accent: "#456A92", wallpaper: null },
   {
     id: "forest-mist", name: "林间晨雾", kind: "wallpaper", brightness: "light",
     accent: "#4F6F5C", wallpaper: forestMistWallpaper,

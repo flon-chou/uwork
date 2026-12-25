@@ -46,6 +46,14 @@
   outline-offset: 1px;
 }
 
+/* 开关：关态轨道改走明度令牌（组件库默认取 colorTextQuaternary，暗轴偏亮） */
+.ant-switch:not(.ant-switch-checked) {
+  background: var(--uw-border-strong);
+}
+.ant-switch:not(.ant-switch-checked):hover:not(.ant-switch-disabled) {
+  background: var(--uw-text-tertiary);
+}
+
 /* 滚动条始终不可见但保留滚动功能 */
 * {
   scrollbar-width: none;

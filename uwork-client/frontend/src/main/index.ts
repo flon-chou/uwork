@@ -279,8 +279,8 @@ async function bootstrap(): Promise<void> {
     // macOS 红绿灯内嵌侧栏顶部拖拽区；其余平台保留系统框
     titleBarStyle: process.platform === "darwin" ? "hidden" : "default",
     trafficLightPosition: { x: 16, y: 18 },
-    // 中性首帧底色（与 tokens.css 中性表面梯同源：亮 #E6E6E6 / 暗 #080808）
-    backgroundColor: appearanceSeed === "dark" ? "#080808" : "#E6E6E6",
+    // 中性首帧底色（与 tokens.css 中性表面梯同源：亮 #E9EDF0 / 暗 #08090B）
+    backgroundColor: appearanceSeed === "dark" ? "#08090B" : "#E9EDF0",
     // Windows/Linux 的任务栏/窗口图标走品牌标识；macOS 由 Dock 图标承担
     ...(process.platform === "darwin" ? {} : { icon: appIconImage() }),
     // plugins:true 供 PDF 内置查看器承载附件预览（§11.7/§13.7）；

@@ -19,6 +19,19 @@ interface WorkspaceUpdatePatch {
   color?: string;
 }
 
+interface MemoryCreatePayload {
+  category: "personal" | "procedure" | "wiki";
+  title: string;
+  content: string;
+  description?: string;
+}
+
+interface MemorySavePayload {
+  id: string;
+  content: string;
+  baseMtime: string;
+}
+
 interface CustomModelCreateInput {
   label: string;
   provider: string;
@@ -348,10 +361,16 @@ const api = {
       ipcRenderer.invoke("workspace:setPrimary", spaceId, folderId),
     unbind: (spaceId: string, folderId: string) =>
       ipcRenderer.invoke("workspace:unbind", spaceId, folderId),
-    // 阶段 5 T-a06：记忆页与 dream 双形态（追加段）
+    // 记忆页与手动 dream 整理（US-CLI-21；§8.7/§8.13）
     memories: (spaceId: string) => ipcRenderer.invoke("workspace:memories", spaceId),
-    deleteMemory: (spaceId: string, memoryId: string) =>
-      ipcRenderer.invoke("workspace:deleteMemory", spaceId, memoryId),
+    memoryEntry: (spaceId: string, entryId: string) =>
+      ipcRenderer.invoke("workspace:memoryEntry", spaceId, entryId),
+    createMemory: (spaceId: string, payload: MemoryCreatePayload) =>
+      ipcRenderer.invoke("workspace:createMemory", spaceId, payload),
+    saveMemory: (spaceId: string, payload: MemorySavePayload) =>
+      ipcRenderer.invoke("workspace:saveMemory", spaceId, payload),
+    deleteMemory: (spaceId: string, entryId: string) =>
+      ipcRenderer.invoke("workspace:deleteMemory", spaceId, entryId),
     dream: (spaceId: string) => ipcRenderer.invoke("workspace:dream", spaceId),
   },
   // 阶段 5 T-a07 → 聊天窗口重设计 Task 10/12：chat 域＝内核产品代理＋官方 SSE 代际 relay。

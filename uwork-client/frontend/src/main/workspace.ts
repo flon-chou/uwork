@@ -24,6 +24,19 @@ interface WorkspaceUpdatePatch {
   color?: string;
 }
 
+interface MemoryCreatePayload {
+  category: "personal" | "procedure" | "wiki";
+  title: string;
+  content: string;
+  description?: string;
+}
+
+interface MemorySavePayload {
+  id: string;
+  content: string;
+  baseMtime: string;
+}
+
 async function pickFolder(win: BrowserWindow | null): Promise<{ canceled: boolean; path: string | null }> {
   if (win === null) return { canceled: true, path: null };
   const result = await dialog.showOpenDialog(win, {
@@ -189,21 +202,46 @@ export function registerWorkspaceIpc(): void {
       ),
   );
 
-  // —— T-a06 记忆页与 dream 双形态（US-CLI-21；§8.7/§8.13）——
+  // —— 记忆页与手动 dream 整理（US-CLI-21；§8.7/§8.13）——
 
-  // 记忆条目清单（digest/daily 卡片投影；不暴露记忆库物理路径）
+  // 记忆条目清单（四类真实卡片元数据；不暴露记忆库物理路径）
   ipcMain.handle("workspace:memories", (_e, spaceId: string) =>
     kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}/memories`),
   );
 
-  // 删除记忆条目（内核删卡＋reindex 先于返回）
+  // 新建记忆条目（写入 digest/<category>/<清洗标题>.md；重名去重不覆盖）
   ipcMain.handle(
-    "workspace:deleteMemory",
-    (_e, spaceId: string, memoryId: string) =>
-      kernelSpaceJson(
-        `/v1/spaces/${encodeURIComponent(spaceId)}/memories/${encodeURIComponent(memoryId)}`,
-        { method: "DELETE" },
-      ),
+    "workspace:createMemory",
+    (_e, spaceId: string, payload: MemoryCreatePayload) =>
+      kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}/memories`, {
+        method: "POST",
+        body: payload,
+      }),
+  );
+
+  // 记忆条目详情（原文含 frontmatter 与版本标识 mtime）
+  ipcMain.handle("workspace:memoryEntry", (_e, spaceId: string, entryId: string) =>
+    kernelSpaceJson(
+      `/v1/spaces/${encodeURIComponent(spaceId)}/memory-entry?id=${encodeURIComponent(entryId)}`,
+    ),
+  );
+
+  // 保存记忆条目（整文件原文＋基准 mtime；409 冲突）
+  ipcMain.handle(
+    "workspace:saveMemory",
+    (_e, spaceId: string, payload: MemorySavePayload) =>
+      kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}/memory-entry`, {
+        method: "PUT",
+        body: payload,
+      }),
+  );
+
+  // 删除记忆条目（daily 笔记先重建天索引再重建检索索引；索引失败只标注不回滚）
+  ipcMain.handle("workspace:deleteMemory", (_e, spaceId: string, entryId: string) =>
+    kernelSpaceJson(
+      `/v1/spaces/${encodeURIComponent(spaceId)}/memory-entry?id=${encodeURIComponent(entryId)}`,
+      { method: "DELETE" },
+    ),
   );
 
   // 立即整理记忆（manual→官方 auto_dream；计费独立项经既有云端链）

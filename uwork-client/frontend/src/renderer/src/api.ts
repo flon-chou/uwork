@@ -532,9 +532,12 @@ interface UworkBridge {
     bindFolder: (spaceId: string, realPath: string, confirmed: boolean) => Promise<AuthCallResult>;
     setPrimary: (spaceId: string, folderId: string) => Promise<AuthCallResult>;
     unbind: (spaceId: string, folderId: string) => Promise<AuthCallResult>;
-    // 阶段 5 T-a06：记忆页与 dream（追加段）
+    // 记忆页与手动 dream 整理（US-CLI-21；§8.7/§8.13）
     memories: (spaceId: string) => Promise<AuthCallResult>;
-    deleteMemory: (spaceId: string, memoryId: string) => Promise<AuthCallResult>;
+    memoryEntry: (spaceId: string, entryId: string) => Promise<AuthCallResult>;
+    createMemory: (spaceId: string, payload: MemoryCreatePayload) => Promise<AuthCallResult>;
+    saveMemory: (spaceId: string, payload: MemorySavePayload) => Promise<AuthCallResult>;
+    deleteMemory: (spaceId: string, entryId: string) => Promise<AuthCallResult>;
     dream: (spaceId: string) => Promise<AuthCallResult>;
   };
   // 阶段 5 T-a07 → 聊天窗口重设计 Task 10/12：chat 域＝内核产品代理＋官方 SSE 代际 relay。
@@ -1135,13 +1138,46 @@ export interface FolderRowView {
   available: boolean;
 }
 
-/** 记忆条目投影（US-CLI-21：kind=digest/daily；不含记忆库物理路径）。 */
+/** 记忆分类（US-CLI-21；§8.7）：digest 三桶＋会话记忆 daily。 */
+export type MemoryCategory = "personal" | "procedure" | "wiki" | "daily";
+
+/** 可新建的记忆分类（仅 digest 三桶）。 */
+export type MemoryDigestCategory = Exclude<MemoryCategory, "daily">;
+
+/** 记忆条目列表投影（不含正文与记忆库物理路径；id 为 vault 相对路径）。 */
 export interface MemoryEntryView {
   id: string;
-  kind: "digest" | "daily";
+  category: MemoryCategory;
+  title: string;
+  description: string;
+  date: string | null;
+  updated_at: string;
+}
+
+/** 记忆条目详情（原文含 frontmatter 与版本标识 mtime）。 */
+export interface MemoryEntryDetail extends MemoryEntryView {
+  content: string;
+  mtime: string;
+}
+
+export interface MemoryCreatePayload {
+  category: MemoryDigestCategory;
   title: string;
   content: string;
-  updated_at: string;
+  description?: string;
+}
+
+export interface MemorySavePayload {
+  id: string;
+  content: string;
+  baseMtime: string;
+}
+
+/** 条目写操作结果：文件成功即 ok；索引重建失败只标注不回滚。 */
+export interface MemoryMutationResult {
+  ok: boolean;
+  indexUpdated: boolean;
+  indexError?: string;
 }
 
 export function codeOf(result: AuthCallResult): string | undefined {

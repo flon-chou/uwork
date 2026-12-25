@@ -1,6 +1,7 @@
 /** 计费页筛选与来源分组展示辅助（§5.14；日期结束日转换为下一日零点，带时区 ISO）。 */
 
-export const BILLING_PAGE_SIZES = [20, 50, 100] as const;
+export const BILLING_PAGE_SIZES = [5, 10, 20, 50, 100] as const;
+export const BILLING_DEFAULT_PAGE_SIZE = BILLING_PAGE_SIZES[0];
 
 export function parsePage(value: string | null): number {
   const parsed = Number(value);
@@ -9,7 +10,7 @@ export function parsePage(value: string | null): number {
 
 export function parseSize(value: string | null): number {
   const parsed = Number(value);
-  return (BILLING_PAGE_SIZES as readonly number[]).includes(parsed) ? parsed : 20;
+  return (BILLING_PAGE_SIZES as readonly number[]).includes(parsed) ? parsed : BILLING_DEFAULT_PAGE_SIZE;
 }
 
 function parseDate(value: string | null): Date | null {

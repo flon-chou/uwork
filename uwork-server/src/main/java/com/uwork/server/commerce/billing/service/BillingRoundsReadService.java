@@ -27,7 +27,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class BillingRoundsReadService {
 
-    private static final Set<Integer> SIZES = Set.of(20, 50, 100);
+    private static final Set<Integer> SIZES = Set.of(5, 10, 20, 50, 100);
     private static final Set<String> KINDS = Set.of("chat", "auxiliary");
 
     private final JdbcTemplate jdbc;
@@ -48,7 +48,7 @@ public class BillingRoundsReadService {
             throw badRequest("page 须为非负整数");
         }
         if (!SIZES.contains(size)) {
-            throw badRequest("size 仅支持 20/50/100");
+            throw badRequest("size 仅支持 5/10/20/50/100");
         }
         Instant fromAt = parseInstant(from, "from");
         Instant toAt = parseInstant(to, "to");

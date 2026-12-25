@@ -1,34 +1,72 @@
-/* 计费页：余额统计行（基线对齐，数值走共享统计档） */
+/* 计费页：余额统计行（基线对齐，数值走共享统计档）与列表筛选/分页版式 */
 
 .uw-billing-balance {
   display: flex;
   align-items: baseline;
   gap: 8px;
 }
+
+.uw-billing-table-card {
+  padding: 16px 20px;
+}
+
 .uw-billing-filters {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   flex-wrap: wrap;
   gap: var(--uw-space-2);
   margin-bottom: var(--uw-space-3);
 }
 
 .uw-billing-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--uw-text-secondary);
   font-size: var(--uw-text-xs);
+  white-space: nowrap;
 }
 
 .uw-billing-date {
+  width: 136px;
   height: 32px;
   padding: 0 8px;
   border: 1px solid var(--uw-border-subtle);
   border-radius: var(--uw-radius-sm);
   background: var(--uw-bg-container);
-  color: inherit;
+  color: var(--uw-text-primary);
+  font-size: var(--uw-text-sm);
+}
+
+.uw-billing-filter-input {
+  width: 200px;
 }
 
 .uw-billing-filter-select {
-  min-width: 140px;
+  width: 128px;
+}
+
+.uw-billing-number {
+  font-variant-numeric: tabular-nums;
+}
+
+.uw-billing-table-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--uw-space-3);
+  margin-top: var(--uw-space-3);
+}
+
+.uw-billing-table-note {
+  flex: 1 1 320px;
+  min-width: 0;
+  font-size: var(--uw-text-sm);
+  line-height: 1.5;
+}
+
+.uw-billing-pagination {
+  display: flex;
+  justify-content: flex-end;
 }

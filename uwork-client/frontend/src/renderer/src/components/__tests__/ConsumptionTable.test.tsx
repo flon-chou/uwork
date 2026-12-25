@@ -60,6 +60,7 @@ describe("ConsumptionTable", () => {
     });
     renderTable(rounds, lookup);
     const row = await screen.findByTestId("round-row-rep-1");
+    expect(rounds).toHaveBeenCalledWith(expect.objectContaining({ page: 0, size: 5 }));
     expect(await within(row).findByRole("link", { name: "政务纪要" })).toHaveAttribute("href", "/chat/sess-1/agent-1");
     expect(within(row).getByText("主轮")).toBeInTheDocument();
     expect(within(row).getByText("混合精度")).toBeInTheDocument();
@@ -109,6 +110,7 @@ describe("ConsumptionTable", () => {
     const lookup = vi.fn().mockResolvedValue({ status: 502, body: { detail: "会话查询失败" } });
     renderTable(rounds, lookup);
     const row = await screen.findByTestId("round-row-rep-1");
+    expect(rounds).toHaveBeenCalledWith(expect.objectContaining({ page: 0, size: 5 }));
     expect(within(row).getByText("10")).toBeInTheDocument();
     expect(await screen.findByTestId("lookup-error")).toBeInTheDocument();
     expect(within(row).queryByRole("link")).toBeNull();

@@ -4,7 +4,7 @@
 // 聊天窗口重设计后轮次尾部无「消耗明细」链接（旧 RoundCostTail 已删），账本唯一入口在计费页。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BillingPage } from "../../pages/billing/BillingPage";
@@ -15,6 +15,9 @@ const ok = (body: unknown) => Promise.resolve({ status: 200, body: body as Recor
 
 function stubLedger(items: unknown[]) {
   authStore.set({ accountId: "acct00000001", email: "a@b.c" });
+  const ledger = vi.fn((params?: { page?: number; size?: number }) => ok({
+    page: params?.page ?? 0, size: params?.size ?? 5, total: items.length, items,
+  }));
   vi.stubGlobal("uwork", {
     billing: {
       balance: () => ok({ account_id: "a", balance: "10.0", lots: [] }),
@@ -26,9 +29,10 @@ function stubLedger(items: unknown[]) {
       subscription: () => Promise.resolve({ status: 404, body: { code: "SUBSCRIPTION_NOT_FOUND" } } as AuthCallResult),
       setAutoRenew: () => ok({}),
       cancelSubscription: () => ok({}),
-      ledger: () => ok({ page: 0, size: 20, total: items.length, items }),
+      ledger,
     },
   });
+  return ledger;
 }
 
 function renderBilling() {
@@ -127,6 +131,14 @@ describe("消费明细页（T-d04 半边）", () => {
 
   // 旧「轮次尾部消耗明细链接」用例随 RoundCostTail 删除：新红线（轮尾无链接）
   // 已由 pages/chat/__tests__/roundSummary.test.tsx「无消耗明细链接」断言承接。
+
+  it("缺省请求每页 5 条", async () => {
+    const ledger = stubLedger([]);
+    renderBilling();
+    await waitFor(() => expect(ledger).toHaveBeenCalledWith(expect.objectContaining({
+      page: 0, size: 5,
+    })));
+  });
 
   it("分页信息展示（page/size/total）", async () => {
     stubLedger(

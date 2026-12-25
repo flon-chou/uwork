@@ -372,9 +372,9 @@ cost = ceil4((12000+13000)/1000000×210 + (600+900)/1000000×840 + 3×2)
 | 端点 | 参数 | 数据来源与返回 |
 |---|---|---|
 | `GET /api/v1/me/balance`（扩充既有读取） | 无；本人账号 | 同一读取内返回有效批次 `amount/remaining/source/plan_snapshot_id` 与来源分组；**有效已耗尽批次包含**，作废/过期排除；`balance` 仍为有效 `remaining` 之和。所有余额消费者同源，不新增概览余额真源 |
-| `GET /api/v1/me/billing/rounds` | `page=0`、`size=20`（`size∈{20,50,100}`）、`from`/`to`/`model_id`/`kind` 可选 | 本人 account 主体结算批次分页；返回 `reply_id/session_id`/时间、状态、模型列表、`round_kind`、用户实扣与平台承担、精度摘要 |
+| `GET /api/v1/me/billing/rounds` | `page=0`、`size=20`（`size∈{5,10,20,50,100}`；页面缺省传 5）、`from`/`to`/`model_id`/`kind` 可选 | 本人 account 主体结算批次分页；返回 `reply_id/session_id`/时间、状态、模型列表、`round_kind`、用户实扣与平台承担、精度摘要 |
 | `GET /api/v1/me/ledger`（扩充既有读取） | 原 `page/size`；新增 `from`/`to`/`type` | 既有账本＋平台尾差读面；同过滤用于 `items` 与 `count`；行键命名空间为 `ledger:{id}` 与 `platform:{reply_id}`，不改变 `delta` |
-| `GET /api/v1/me/orders` | `page/size/status` | 仅本人个人订单；返回订单与套餐快照名称、周期、金额/币种、状态、`created_at`/`paid_at` 与冲突说明；不含组织总账或他人订单 |
+| `GET /api/v1/me/orders` | `page/size/status`（`size∈{5,10,20,50,100}`） | 仅本人个人订单；返回订单与套餐快照名称、周期、金额/币种、状态、`created_at`/`paid_at` 与冲突说明；不含组织总账或他人订单 |
 | `GET /api/v1/orders/{id}`（保持） | 原 `id` | 只读状态与金额；不请求渠道支付凭据，不改订单 |
 | `POST /api/v1/orders/{id}/payment`（保持） | 原订单 `id`，**无商品/金额参数** | 校验本人、`created`、原快照与订阅前置后调用既有 `credentialFor`，返回原订单金额/币种与渠道二维码；`paid`/`closed`/`payment_conflict` 禁止再取；不替换 `out_trade_no` |
 

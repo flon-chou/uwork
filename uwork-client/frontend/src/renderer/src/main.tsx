@@ -1,6 +1,7 @@
 import { XProvider } from "@ant-design/x";
-// X 的 zhCN 文案（不能用 antd zhCN 代替；XProvider 内部同时下发 antd locale/theme）。
+// X 的 zhCN 只含 X 组件字段；XProvider 会同时把它传给 antd，需与 antd 文案合并，避免分页等回退英文。
 import zhCN from "@ant-design/x/es/locale/zh_CN";
+import antdZhCN from "antd/locale/zh_CN";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App as AntdApp } from "antd";
 import { useEffect, type ReactNode } from "react";
@@ -37,7 +38,7 @@ export function RootProviders({ children }: { children: ReactNode }) {
     applyRootFontSize(fontSize);
   }, [fontSize]);
   return (
-    <XProvider locale={zhCN} theme={themeForAppearance(resolved)}>
+    <XProvider locale={{ ...antdZhCN, ...zhCN }} theme={themeForAppearance(resolved)}>
       {/* 根级 antd App 容器：设置页等未局部包裹处经 App.useApp() 取主题化 message/modal */}
       <AntdApp component={false}>
         <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>

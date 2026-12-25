@@ -5,37 +5,21 @@
  */
 
 import { useEffect, type HTMLAttributes } from "react";
-import { Alert, Button, Pagination, Select, Table, Tag, Typography } from "antd";
+import { Alert, Button, Select, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useSearchParams } from "react-router";
-import { ceilCredits, type LedgerEntryView } from "../api";
+import type { LedgerEntryView } from "../api";
 import { ledgerRefLabel, ledgerTypeLabel } from "../copy/labels";
 import { formatDateTime } from "../format/datetime";
+import { BillingCredit, BillingFilterBar, BillingPrecisionTag, BillingTableFooter } from "./BillingTableParts";
 import { SettingsEmpty } from "./settings/SettingsLayout";
 import { useLedger } from "../queries/billing";
 import {
-  BILLING_PAGE_SIZES,
   dateEndExclusiveIso,
   dateStartIso,
   parsePage,
   parseSize,
 } from "../billingFilters";
-
-const TYPE_COLORS: Record<string, string> = {
-  grant: "success", consume: "blue", expire: "default", adjust: "purple", platform_covered: "orange",
-};
-
-function typeTag(entry: LedgerEntryView) {
-  return <Tag color={TYPE_COLORS[entry.type]}>{ledgerTypeLabel(entry.type)}</Tag>;
-}
-
-function precisionTag(entry: LedgerEntryView) {
-  return entry.precision === "estimated" ? (
-    <Tag color="processing">在途估算</Tag>
-  ) : (
-    <Tag>最终实测</Tag>
-  );
-}
 
 const COLUMNS: ColumnsType<LedgerEntryView> = [
   {
@@ -45,21 +29,18 @@ const COLUMNS: ColumnsType<LedgerEntryView> = [
     render: (v: string) => formatDateTime(v),
     width: 170,
   },
-  { title: "类型", dataIndex: "type", key: "type", render: (_: unknown, e: LedgerEntryView) => typeTag(e) },
+  { title: "类型", dataIndex: "type", key: "type", render: (v: string) => <Tag>{ledgerTypeLabel(v)}</Tag> },
   {
     title: "积分",
     dataIndex: "credits",
     key: "credits",
-    render: (v: string) => {
-      const ceil = ceilCredits(v);
-      return <Typography.Text type={ceil < 0 ? undefined : "success"}>{ceil}</Typography.Text>;
-    },
+    render: (v: string) => <BillingCredit value={v} />,
   },
   {
     title: "精度",
     dataIndex: "precision",
     key: "precision",
-    render: (_: unknown, e: LedgerEntryView) => precisionTag(e),
+    render: (v: string) => <BillingPrecisionTag precision={v} />,
   },
   {
     title: "说明",
@@ -115,17 +96,16 @@ export function LedgerTable() {
   const items = data?.items ?? [];
   return (
     <div data-testid="ledger-table">
-      <div className="uw-billing-filters" role="search" aria-label="账本筛选">
-        <label className="uw-billing-field">
-          <span>开始日期</span>
-          <input type="date" aria-label="账本开始日期" className="uw-billing-date"
-            value={fromDate ?? ""} onChange={(event) => update({ from: event.target.value || null, page: "1" })} />
-        </label>
-        <label className="uw-billing-field">
-          <span>结束日期</span>
-          <input type="date" aria-label="账本结束日期" className="uw-billing-date"
-            value={toDate ?? ""} onChange={(event) => update({ to: event.target.value || null, page: "1" })} />
-        </label>
+      <BillingFilterBar
+        ariaLabel="账本筛选"
+        from={fromDate}
+        to={toDate}
+        fromAriaLabel="账本开始日期"
+        toAriaLabel="账本结束日期"
+        onFromChange={(value) => update({ from: value, page: "1" })}
+        onToChange={(value) => update({ to: value, page: "1" })}
+        onClear={() => update({ from: null, to: null, type: null, page: "1" })}
+      >
         <Select
           aria-label="账本类型筛选"
           value={type}
@@ -140,8 +120,7 @@ export function LedgerTable() {
           ]}
           onChange={(value) => update({ type: value || null, page: "1" })}
         />
-        <Button onClick={() => update({ from: null, to: null, type: null, page: "1" })}>清除筛选</Button>
-      </div>
+      </BillingFilterBar>
       <Table
         loading={isLoading}
         size="small"
@@ -156,19 +135,13 @@ export function LedgerTable() {
         }
       />
       {!isLoading && items.length === 0 && <SettingsEmpty>暂无流水记录</SettingsEmpty>}
-      <Pagination
+      <BillingTableFooter
+        note="积分展示为整数向上取整（账本保留四位小数精度）；平台尾差由平台承担，不占用你的积分。"
         current={data?.page !== undefined ? data.page + 1 : page}
         pageSize={data?.size ?? size}
         total={data?.total ?? 0}
-        size="small"
-        showSizeChanger
-        pageSizeOptions={BILLING_PAGE_SIZES.map(String)}
         onChange={(nextPage, nextSize) => update({ page: String(nextPage), size: String(nextSize) })}
       />
-      <Typography.Paragraph type="secondary" className="uw-ledger-note">
-        共 {data?.total ?? 0} 条（第 {(data?.page ?? 0) + 1} 页）；积分展示为整数向上取整（账本保留四位小数精度）；
-        平台尾差由平台承担，不占用你的积分。
-      </Typography.Paragraph>
     </div>
   );
 }

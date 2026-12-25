@@ -1,19 +1,18 @@
 import { useEffect, useMemo, type HTMLAttributes } from "react";
-import { Alert, Button, Input, Pagination, Select, Table, Tag, Typography } from "antd";
+import { Alert, Button, Input, Select, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { Link, useSearchParams } from "react-router";
-import { ceilCredits, type RoundUsageItemView } from "../api";
+import type { RoundUsageItemView } from "../api";
 import { useRounds, useSessionLookup } from "../queries/billing";
 import { formatDateTime } from "../format/datetime";
+import { BillingCredit, BillingFilterBar, BillingPrecisionTag, BillingTableFooter } from "./BillingTableParts";
 import { SettingsEmpty } from "./settings/SettingsLayout";
 import {
-  BILLING_PAGE_SIZES,
   dateEndExclusiveIso,
   dateStartIso,
   parsePage,
   parseSize,
   roundKindLabel,
-  roundPrecisionLabel,
 } from "../billingFilters";
 
 /** 结算轮用量分页（US-CLI-204）：金额取 batch 真源，模型/精度按本页批量关联，标题本机 lookup。 */
@@ -97,37 +96,39 @@ export function ConsumptionTable() {
       title: "用户实扣",
       dataIndex: "settled_credits",
       key: "settled_credits",
-      render: (value: string | number) => ceilCredits(value),
+      render: (value: string | number) => <BillingCredit value={value} />,
     },
     {
       title: "平台承担",
       dataIndex: "platform_covered_credits",
       key: "platform_covered_credits",
-      render: (value: string | number) => ceilCredits(value),
+      render: (value: string | number) => <BillingCredit value={value} />,
     },
     {
       title: "精度",
       dataIndex: "precision_summary",
       key: "precision_summary",
-      render: (value: string) => <Tag>{roundPrecisionLabel(value)}</Tag>,
+      render: (value: string) => <BillingPrecisionTag precision={value} />,
     },
   ];
 
   return (
     <div data-testid="consumption-table">
-      <div className="uw-billing-filters" role="search" aria-label="用量筛选">
-        <label className="uw-billing-field">
-          <span>开始日期</span>
-          <input type="date" aria-label="开始日期" className="uw-billing-date"
-            value={fromDate ?? ""} onChange={(event) => update({ from: event.target.value || null, page: "1" })} />
-        </label>
-        <label className="uw-billing-field">
-          <span>结束日期</span>
-          <input type="date" aria-label="结束日期" className="uw-billing-date"
-            value={toDate ?? ""} onChange={(event) => update({ to: event.target.value || null, page: "1" })} />
-        </label>
-        <Input aria-label="模型筛选" placeholder="模型 ID"
-          value={model} onChange={(event) => update({ model: event.target.value || null, page: "1" })} />
+      <BillingFilterBar
+        ariaLabel="用量筛选"
+        from={fromDate}
+        to={toDate}
+        onFromChange={(value) => update({ from: value, page: "1" })}
+        onToChange={(value) => update({ to: value, page: "1" })}
+        onClear={() => update({ from: null, to: null, model: null, kind: null, page: "1" })}
+      >
+        <Input
+          aria-label="模型筛选"
+          placeholder="模型 ID"
+          className="uw-billing-filter-input"
+          value={model}
+          onChange={(event) => update({ model: event.target.value || null, page: "1" })}
+        />
         <Select
           aria-label="轮类型筛选"
           value={kind}
@@ -139,10 +140,7 @@ export function ConsumptionTable() {
           ]}
           onChange={(value) => update({ kind: value || null, page: "1" })}
         />
-        <Button onClick={() => update({
-          from: null, to: null, model: null, kind: null, page: "1",
-        })}>清除筛选</Button>
-      </div>
+      </BillingFilterBar>
       {rounds.isError && (
         <Alert type="error" showIcon title="轮次用量读取失败"
           action={<Button onClick={() => void rounds.refetch()}>重试</Button>} />
@@ -164,13 +162,10 @@ export function ConsumptionTable() {
       {!rounds.isLoading && !rounds.isError && items.length === 0 && (
         <SettingsEmpty>暂无结算轮用量</SettingsEmpty>
       )}
-      <Pagination
+      <BillingTableFooter
         current={rounds.data?.page !== undefined ? rounds.data.page + 1 : page}
         pageSize={rounds.data?.size ?? size}
         total={rounds.data?.total ?? 0}
-        size="small"
-        showSizeChanger
-        pageSizeOptions={BILLING_PAGE_SIZES.map(String)}
         onChange={(nextPage, nextSize) => update({ page: String(nextPage), size: String(nextSize) })}
       />
     </div>

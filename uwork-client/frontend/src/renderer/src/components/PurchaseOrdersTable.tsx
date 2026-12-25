@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type HTMLAttributes } from "react";
-import { Alert, App, Button, Pagination, Select, Table, Tag, Typography } from "antd";
+import { Alert, App, Button, Select, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useQueryClient } from "@tanstack/react-query";
 import type { OrderView, PersonalOrderView } from "../api";
@@ -9,7 +9,8 @@ import { useOrders, useOrderPoll } from "../queries/billing";
 import { billingCycleLabel } from "../copy/labels";
 import { errorMessage } from "../copy/errors";
 import { formatDateTime } from "../format/datetime";
-import { BILLING_PAGE_SIZES, orderStatusLabel } from "../billingFilters";
+import { BILLING_DEFAULT_PAGE_SIZE, orderStatusLabel } from "../billingFilters";
+import { BillingTableFooter } from "./BillingTableParts";
 import { PaymentQrModal } from "./PaymentQrModal";
 import { SettingsEmpty } from "./settings/SettingsLayout";
 
@@ -17,7 +18,7 @@ import { SettingsEmpty } from "./settings/SettingsLayout";
 export function PurchaseOrdersTable() {
   const { message } = App.useApp();
   const [page, setPage] = useState(1);
-  const [size, setSize] = useState(20);
+  const [size, setSize] = useState<number>(BILLING_DEFAULT_PAGE_SIZE);
   const [status, setStatus] = useState("");
   const orders = useOrders({ page: page - 1, size, status });
   const queryClient = useQueryClient();
@@ -151,13 +152,10 @@ export function PurchaseOrdersTable() {
       {!orders.isLoading && !orders.isError && (orders.data?.items.length ?? 0) === 0 && (
         <SettingsEmpty>暂无购买记录</SettingsEmpty>
       )}
-      <Pagination
+      <BillingTableFooter
         current={orders.data?.page !== undefined ? orders.data.page + 1 : page}
         pageSize={orders.data?.size ?? size}
         total={orders.data?.total ?? 0}
-        size="small"
-        showSizeChanger
-        pageSizeOptions={BILLING_PAGE_SIZES.map(String)}
         onChange={(nextPage, nextSize) => { setPage(nextPage); setSize(nextSize); }}
       />
       <PaymentQrModal

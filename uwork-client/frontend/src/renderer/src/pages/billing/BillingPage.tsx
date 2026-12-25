@@ -103,7 +103,7 @@ export function BillingPage() {
           {
             key: "ledger",
             label: "积分记录",
-            children: <SettingsCard><LedgerTable /></SettingsCard>,
+            children: <SettingsCard className="uw-billing-table-card"><LedgerTable /></SettingsCard>,
           },
         ]}
       />

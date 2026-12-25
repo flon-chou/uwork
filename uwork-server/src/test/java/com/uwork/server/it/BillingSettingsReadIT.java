@@ -132,7 +132,7 @@ class BillingSettingsReadIT extends ItBase {
         insertBatch("rep-rs-b", accountB, "sess-b", "chat", "closed", "99", "0",
                 "2026-12-10 02:00:00", "2026-12-10 02:10:00");
 
-        MvcResult all = mvc.perform(get("/api/v1/me/billing/rounds?page=0&size=20")
+        MvcResult all = mvc.perform(get("/api/v1/me/billing/rounds?page=0&size=5")
                         .header("Authorization", ItAccounts.bearer(tokenA)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(3))
@@ -195,7 +195,7 @@ class BillingSettingsReadIT extends ItBase {
         String token = ItAccounts.registerUser(mvc, mailBox, jdbc, "bs-rounds-bad@example.com");
         for (String query : List.of(
                 "?page=-1&size=20",
-                "?page=0&size=10",
+                "?page=0&size=7",
                 "?page=0&size=20&from=not-a-time",
                 "?page=0&size=20&from=2026-12-10T00:00:00Z&to=2026-12-10T00:00:00Z",
                 "?page=0&size=20&kind=other")) {
@@ -308,7 +308,11 @@ class BillingSettingsReadIT extends ItBase {
                         .header("Authorization", ItAccounts.bearer(otherToken)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(0));
-        mvc.perform(get("/api/v1/me/orders?size=10")
+        mvc.perform(get("/api/v1/me/orders?size=5")
+                        .header("Authorization", ItAccounts.bearer(token)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1));
+        mvc.perform(get("/api/v1/me/orders?size=7")
                         .header("Authorization", ItAccounts.bearer(token)))
                 .andExpect(status().isBadRequest());
         mvc.perform(get("/api/v1/me/orders?status=bogus")

@@ -49,7 +49,7 @@ public class OrderService {
 
     private static final Set<String> ORDER_STATUSES = Set.of(
             "created", "paid", "payment_conflict", "refunding", "refunded", "closed");
-    private static final Set<Integer> ORDER_PAGE_SIZES = Set.of(20, 50, 100);
+    private static final Set<Integer> ORDER_PAGE_SIZES = Set.of(5, 10, 20, 50, 100);
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final DateTimeFormatter TRADE_NO_TIME =
             DateTimeFormatter.ofPattern("yyyyMMddHHmmss").withZone(java.time.ZoneOffset.UTC);
@@ -260,7 +260,7 @@ public class OrderService {
         }
         if (!ORDER_PAGE_SIZES.contains(size)) {
             throw new ApiException(
-                    ApiError.ORDER_INVALID_STATE, HttpStatus.BAD_REQUEST, "size 仅支持 20/50/100");
+                    ApiError.ORDER_INVALID_STATE, HttpStatus.BAD_REQUEST, "size 仅支持 5/10/20/50/100");
         }
         String safeStatus = status == null || status.isBlank() ? null : status.trim();
         if (safeStatus != null && !ORDER_STATUSES.contains(safeStatus)) {

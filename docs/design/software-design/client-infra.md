@@ -11,7 +11,7 @@
 | notifier 通知服务 | OS 通知 API | 四类源接入+合并+免打扰 ≈180 | US-CLI-57 |
 | power 防休眠 | Electron `powerSaveBlocker` | 引用计数 ≈40 | US-CLI-58 |
 | attachment 附件登记 | 客户端界面+内核会话数据目录 | 引用清单+失效探测 ≈150 | US-CLI-59 |
-| preview 受限预览协议 | 自定义 protocol handler | 路径校验+类型分派 ≈160 | US-CLI-60 |
+| preview 受限预览协议与统一文件预览 | 自定义 protocol handler ＋ 渲染层统一预览组件 | 单一通道（附件／知识库）+ 按类型渲染（§11.7） | US-CLI-60/207 |
 | supervisor 内核监管 | 主进程子进程管理 | 状态机+退避拉起 ≈140 | US-CLI-62 |
 | diagnostics 诊断导出 | — | 收集+脱敏+裁剪打包 ≈120 | US-CLI-63 |
 | browser tabs 浏览器标签 | Electron `WebContentsView` | 标签管理+导航拦截 ≈220 | US-CLI-68 |
@@ -62,13 +62,16 @@
 - **授权闭环**：预览/系统打开/预览联网/编辑共用单次授权表 `business_attachment_grant`（§2.7.2；nonce 只存哈希、条件更新原子消费、绑定文件身份与策略版本；preview_network 另绑规范化目标 URL 并拒绝 loopback/私网/link-local、重定向逐跳重验）；初版 TTL：preview/system_open/preview_network/edit 5 分钟（edit 为经验值），不开放配置面。
 - **统一优先级（2026-12-04 附件整改改写）**：附件域退出 PermissionEngine，只保留身份门——hard deny→denied、身份/存在失败→stale、否则按来源就绪放行。上传即同意：`registration_origin=upload` 的附件，添加/读取/预览/系统打开四道询问全免；hard deny（含 pem）不可由任何选择/确认覆盖。tool 来源附件的根策略仅作用于预览/系统打开（`_resolve_view`），读取与上传同走全局只读放行。HITL 确认卡只服务工具执行确认，不再出现附件询问。附件路径不注入 working_directories，写原路径仍受写范围约束；审计只记元数据。此口径不声称修复 §8.5 的 R-1~R-3 官方字符串匹配/只读沙箱局限。
 
-## 11.7 受限预览协议（US-CLI-60，P1）
+## 11.7 受限预览协议与统一文件预览（US-CLI-60/207，2026-12-25 统一）
 
-- 自定义 scheme（`uwork-preview`，协议名已定）**仅服务内核 preview/resolve 校验通过的已登记附件**：main 校验预览会话绑定，内核校验已消费 preview grant、文件身份、hard deny 与来源根策略（tool 来源限两类根——绑定根 `business_space_folder.real_path` 与数据根账号层 `spaces/`/会话数据；上传即同意来源不设根限制）；real_path 解析后越界一律拒绝（协议层防任意文件读取，沿用旧仓受限协议思路）。
-- 类型分派：图片/文本/Markdown/HTML/PDF，统一在窗口级预览停靠区的沙箱 iframe 呈现（[聊天窗口重设计 §13.7）；文本/代码由 main 以 highlight.js 预渲染、Markdown 由 main 以 markdown-it 渲染＋sanitize 预渲染为静态 HTML（CSP `script-src 'none'` 不变），HTML 原文直出；默认禁网络请求（已裁 2026-11-06），外联时提示「本次允许」单次放行（preview_network）、下次预览重置。主窗 `plugins:true` 供 PDF 内置查看器；`will-frame-navigate` 仅放行 `uwork-preview:`；HTML 独立沙箱窗已删除。
+- 单一受限协议 `uwork-preview` 承载两类来源：host `attachment`（内核 preview/resolve 校验通过的已登记附件）与 host `kb`（知识库文档原件与文字视图）；**知识库专用协议 `uwork-kb-doc` 删除**（零双轨）。会话签发、续期、拒绝与零正文日志收敛为同一模块：main 校验预览会话绑定（附件按 `attachment_id`、知识库按 `kb_id`＋`doc_id` 签发，单次五分钟、按访问续期），内核侧分别校验附件授权／文件身份／hard deny／来源根策略与库文档归属当前账号运行时；不服务两类来源以外的任意路径，越界一律拒绝（协议层防任意文件读取）。
+- 主进程只回原件字节与必要响应头（`Content-Type`、`nosniff`、`no-store`），**不再生成预览 HTML**：`renderMarkdownHtml`／`renderTextHtml`／`generatedPreviewResponse`／`languageOf` 随统一预览删除；下载写盘仍在主进程流式完成、不经渲染层。
+- 渲染层统一预览组件按类型渲染，**不使用 iframe 沙箱与主进程预渲染**：PDF 用 pdf.js 分页渲染、Word（.docx）用 docx-preview、Excel（.xlsx／.xls／.csv）用 SheetJS 渲染表格并支持多工作表切换、PPT（.pptx）用 pptx-preview、Markdown 用 markdown-it＋DOMPurify、文本与代码原文（可高亮）、图片直显；旧版二进制格式（.doc／.ppt）与不支持格式给文字视图或只提供下载；渲染失败回落文字视图，文字视图也不可用时如实提示不支持在线查看并保留下载。知识库文档阅读区与对话右侧工作区文件面板共用同一组件、同一工具组（预览／文字视图切换、复制、下载、用系统应用打开）与四态（加载／失败／不支持／处理中）。
+- 安全口径（2026-12-25 改写，取代原「沙箱 iframe＋CSP `script-src 'none'`」）：渲染层不执行文件内脚本——HTML 经 DOMPurify 消毒并剥离脚本与事件属性；不加载外链资源（远程图片／字体不加载，需要时沿用既有 preview_network 单次授权代理）；响应保持 `nosniff`；仅本机访问；日志零正文（只记来源类型、对象标识、内容类型、字节数与结果）；预览会话过期须重新签发。
 - 预览先校验 §11.6 同一 hard deny→范围优先级（上传即同意免询问，单次 grant 为机械闭环）；任何授权不能覆盖硬 deny 或协议根范围。「用系统应用打开」不经协议，但仍先做同一校验，deny 命中不可预览亦不可系统打开。此受限协议不是通用工具沙箱修复。
-- 失败显式：文件已删/越界/类型不支持给明确原因；正文不缓存到云端；在线网页预览归 §11.10、远端文件预览归 US-CLI-69（P2，待定稿）。
-- **知识库文档通道（2026-12-24）**：新增受限协议 `uwork-kb-doc`（协议名已定），仅服务知识库文档原件与文本视图——main 校验预览会话绑定（会话按 `kb_id`＋`doc_id` 签发、单次五分钟），内核校验库与文档归属当前账号运行时；原件字节流式读取、**不进渲染层内存**（下载写盘与预览签发均不回渲染层）；类型分派与安全口径沿用本节附件预览（沙箱呈现、`script-src 'none'`、nosniff、仅本机、默认禁网络请求、失败显式）；不服务已登记附件与知识库文档以外的任意路径，越界一律拒绝。2026-12-25：**PDF 不在主窗口内嵌渲染**（同一 Electron 构建、同一协议、同一字节下，Chromium 内置阅读器在主窗口内只出空壳，独立窗口可正常渲染——沙箱、插件开关、祖先裁剪与滚动容器、协议标准性、响应头（inline／定长／分块）、会话门、Range 与内核字节（SHA-256 一致）均已逐项排除），故 PDF 在阅读区以**文字视图**呈现，工具组「用系统应用打开」把原文件交系统默认应用（PDF 用系统阅读器看原始排版；原件按原文件名落一份临时副本，字节只在本机）；子帧导航守卫放行 `uwork-kb-doc:`（此前只放行 `uwork-preview:`，导致知识库预览的 iframe 连请求都不发出）。
+- 失败显式：文件已删／越界／类型不支持给明确原因；正文不缓存到云端；在线网页预览归 §11.10、远端文件预览归 US-CLI-69（P2，待定稿）。
+- PDF 说明（2026-12-25）：应用内 Chromium 内置阅读器在主窗口只出空壳、沙箱帧内被屏蔽（同一构建、同一协议、同一字节下已逐项排除并登记），统一预览改用 pdf.js 自渲染、不再依赖内置阅读器；「用系统应用打开」保留为看原始排版的补充入口（原件按原文件名落临时副本，字节只在本机）。
+- 依赖与风险：pdfjs-dist（需随包 worker 与 cMaps／standard fonts）、docx-preview、xlsx、pptx-preview；体积与打包方式在实施阶段核验；SheetJS npm 版最后发布于 2023-07、pptx-preview 还原度有限，均登记为风险。
 
 ## 11.8 内核监管守护（US-CLI-62，P1）
 
@@ -397,15 +400,21 @@
 | `settings:getLocalDataClear` | 读 | 无 | `{operation_id, account_id, categories, phase, status}｜null`（仅登录前恢复面读取） |
 | `settings:continueLocalDataClear` | 写 | `{operation_id}` | 同上；只接受记录中的操作 ID |
 | `settings:stopLocalDataClear` | 写 | `{operation_id, confirmed}` | `{status:"stopped", remaining}`；停止态持久化并阻断自动恢复 |
-| `kb:update` | 写 | `{kb_id, name?, description?}` | `{kb_id,name,description,created_at}`；空名 422、库不存在 404 |
+| `kb:update` | 写 | `{kb_id, name?}` | `{kb_id,name,description,created_at}`；空名 422、库不存在 404；2026-12-25 起不接受 `description`（简介由内核自动维护，US-CLI-208） |
 | `kb:createReadiness` | 读 | 无 | `{ready:boolean}`；主进程调内核 `GET /v1/model-defaults` 后只保留账号级向量模型可用性布尔，不向渲染层透出模型标识、来源、维度与配置版本（2026-12-24） |
 | `kb:removeDoc` | 写 | `{kb_id, doc_id}` | `{doc_id}`；文档不存在回抛 `KB_DOC_NOT_FOUND` |
 | `kb:docText` | 读 | `{kb_id, doc_id}` | `{text, text_size}`；无文本视图回抛 `KB_DOC_TEXT_UNAVAILABLE` |
 | `kb:retryDoc` | 写 | `{kb_id, doc_id}` | `{doc_id, state}`（`doc_id` 为重传后的新标识）；源文件不可用回抛 `KB_DOC_RETRY_UNSUPPORTED` |
 | `kb:supportedTypes` | 读 | 无 | `{media_types, extensions}` |
 | `kb:download` | 写 | `{kb_id, doc_id}` | `{saved:boolean, path｜null, canceled}`；保存对话框只在主进程，渲染层不得提交任意路径 |
-| `kb:previewDoc` | 写 | `{kb_id, doc_id}` | `{url, expires_at}`；签发 `uwork-kb-doc` 受限预览会话（§11.7） |
+| `kb:previewDoc` | 写 | `{kb_id, doc_id}` | `{url, expires_at}`；签发 `uwork-preview://kb/...` 受限预览会话（§11.7；2026-12-25 统一通道，原 `uwork-kb-doc` 删除） |
 | `kb:openDocExternally` | 写 | `{kb_id, doc_id}` | 取原件并交系统默认应用打开（原件按原文件名落临时副本；2026-12-25） |
+| `kb:listSpaces` | 读 | `{kb_id}` | `{spaces:[{space_id,name}]}`；库已绑定的工作空间清单（2026-12-25，US-CLI-206） |
+| `workspace:listKbs` | 读 | `{space_id}` | `{kbs:[{kb_id,name,doc_count}]}`；空间绑定的知识库清单（2026-12-25） |
+| `workspace:bindKb` | 写 | `{space_id, kb_id}` | 绑定（多对多；重复绑定幂等；按会话默认空间回抛 `SPACE_KB_DEFAULT_SPACE_FORBIDDEN`、库不存在回抛 `SPACE_KB_NOT_FOUND`） |
+| `workspace:unbindKb` | 写 | `{space_id, kb_id}` | 解绑（幂等） |
+| `chat:listKbs` | 读 | `{session_id}` | `{kb_ids:[...]}`；会话显式挂接的知识库清单（2026-12-25） |
+| `chat:setKbs` | 写 | `{session_id, kb_ids}` | 整体设置会话挂接（写官方会话配置字段；库不存在回抛 `SESSION_KB_NOT_FOUND`） |
 
 - 错误语义统一用既有 IPC 错误体（`detail` 文本）；**不新增平行错误码体系**。渲染层不得自行判定系统状态，主进程返回值是唯一依据。
 - 账号清除面**不接受**任意路径、其他 `account_id` 或账号选择：账号从主进程捕获的活跃所有权取得。

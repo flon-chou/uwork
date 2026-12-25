@@ -191,6 +191,9 @@
 | US-CLI-203 | REQ-BILLING-01/02/10 | P0 | 本轮补齐，待审核 | 套餐摘要、积分概览与购买弹窗；见 billing.md §3.23 |
 | US-CLI-204 | REQ-BILLING-02/04 | P0 | 本轮补齐，待审核 | 分页用量与积分记录；见 billing.md §3.23 |
 | US-CLI-205 | —（2026-12-24 知识库体验重构增补） | P0 | MVP 必须（GA 前） | 知识库文档阅读与操作、技术概念零暴露；见 workspace.md §3.20 |
+| US-CLI-206 | —（2026-12-25 知识库优化增补） | P0 | MVP 必须（GA 前） | 知识库绑定工作空间与会话挂接；见 workspace.md §3.21 |
+| US-CLI-207 | —（2026-12-25 知识库优化增补） | P0 | MVP 必须（GA 前） | 统一文件预览（知识库文档与工作区文件共用）；见 workspace.md §3.22 |
+| US-CLI-208 | —（2026-12-25 知识库优化增补） | P0 | MVP 必须（GA 前） | 文档摘要与库简介自动维护；见 workspace.md §3.23 |
 
 > 客户端共 106 条故事（US-CLI-01~106）：US-CLI-01~89 为 P0×55、P1×31、P2×3；US-CLI-90~106 的优先级以各故事正文为准。其中 US-CLI-01~52 对应源 REQ（REQ-MODEL-08、REQ-WORKSPACE-12 已于 2026-11-05 经用户评审采纳为正式需求）；US-CLI-53~71 为旧仓对照增补（19 条，无源 REQ 映射，2026-11-05 第二轮裁定合并，见 [README.md](../README.md) §2.10/§5.3）；US-CLI-72~73 为完善增补（2 条，无源 REQ 映射，2026-11-06，见 [README.md](../README.md) §2.11）；US-CLI-74~76 为第三轮增补（3 条，无源 REQ 映射，2026-11-10，见 [README.md](../README.md) §2.12 与 audit-us-2026-11.md）；US-CLI-77~78 为第四轮增补（2 条，无源 REQ 映射，2026-11-13，见 [README.md](../README.md) §2.13/§5.5）；US-CLI-90~93 见 model.md §3.16、US-CLI-94~99 见 settings.md §3.17（2026-11-28 增补，本覆盖率表未逐条列出）；US-CLI-100 关联 REQ-EXPERT-03、US-CLI-101 无源 REQ 映射（2026-12-12 增补，见 [README.md](../README.md) §5.11）；US-CLI-102~106 无源 REQ 映射（2026-12 记忆与向量模型能力补齐增补，见 workspace.md §3.18、settings.md §3.19、model.md §3.20、billing.md §3.21）。
 > 原 REQ 中不在本端主责的条目（组织管理、平台配置、上架、对账等）见 enterprise.md 与 platform.md 的覆盖率表；72 条 REQ 的全量双向映射见 [README.md](../README.md)。

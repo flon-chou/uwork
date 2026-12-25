@@ -1,11 +1,11 @@
 """stdio spawn-env 间接层（§3.18；2026-12-02 拍板实施）。
 
-官方 ``add_mcp`` 会把 ``StdioMCPConfig.env`` 写入工作区 ``.mcp``（数据根），与 §1.4
-零明文红线冲突，故 stdio 凭证不得经官方 env 面持久化。间接层口径：
+``add_mcp`` 收到的 stdio 凭证值不得进入任何持久化面（数据根零明文红线），故 stdio
+凭证一律经间接层注入（连接器声明 ``.mcp`` 已关闭持久化，stdio 由会话预热重建）。口径：
 
 - 装配面为声明凭证的 stdio 连接器写**产品启动器**（``uwork-connector-launch``）＋
   ``capability_id``＋一次性 spawn 令牌（短 TTL、单次消费、绑定能力）＋短 TTL 内核票据；
-  ``env`` 恒空——``.mcp`` 零凭证值；
+  ``env`` 恒空——任何落盘面零凭证值；
 - 启动器 spawn 时凭票据＋令牌调 ``POST /v1/connector-secrets/spawn-env`` 换取
   ``{command, args, env}`` 内存副本（令牌即消费），随后以该 env exec 真实命令，
   凭证只存活于子进程内存环境；

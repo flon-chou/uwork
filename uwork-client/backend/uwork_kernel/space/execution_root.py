@@ -65,8 +65,27 @@ def purge_official_skill_partitions(basedir: str | Path) -> None:
             LOGGER.warning("官方技能分区清理失败（残留不进可见面）：%s（%s）", agent.name, exc)
 
 
+def purge_legacy_mcp_files(basedir: str | Path) -> None:
+    """清理旧版官方 `.mcp` 声明文件（§8.17.8：持久化已关闭，旧文件不再读取）。
+
+    历史版本可能写入过启动器参数（短 TTL 票据/令牌）或旧 env；启动即清除，
+    避免遗留敏感参数长期滞留磁盘。
+    """
+    agents = Path(basedir) / "agents"
+    if not agents.is_dir():
+        return
+    for agent in agents.iterdir():
+        legacy = agent / ".mcp"
+        if not legacy.exists() and not legacy.is_symlink():
+            continue
+        try:
+            legacy.unlink()
+        except OSError as exc:
+            LOGGER.warning("旧 .mcp 声明清理失败（不再读取）：%s（%s）", agent.name, exc)
+
+
 class SpaceExecutionWorkspace(LocalWorkspace):
-    """workdir＝执行根；内部状态根（data/skills/sessions/.mcp）留账号内部根。"""
+    """workdir＝执行根；内部状态根（data/skills/sessions）留账号内部根；`.mcp` 不持久化。"""
 
     def __init__(self, *, workdir: str, state_root: str,
                  skills: SkillSource | None = None, **kwargs: Any) -> None:
@@ -74,6 +93,16 @@ class SpaceExecutionWorkspace(LocalWorkspace):
         self._skill_source = skills
         kwargs.setdefault("instructions", SPACE_WORKSPACE_INSTRUCTIONS)
         super().__init__(workdir=workdir, **kwargs)
+
+    @property
+    def is_persistent(self) -> bool:
+        """连接器声明真源＝启用目录＋启停状态表；会话激活重建，`.mcp` 不落盘。
+
+        官方 ``is_persistent`` 只门控 ``_save_mcp_file``/``_restore_mcp_specs``（2.0.12）。
+        关闭后避免多会话 workspace 实例共享 ``agents/<agent_id>/.mcp``、实例级锁下
+        互相覆盖丢声明；旧文件不再读取。
+        """
+        return False
 
     async def list_skills(self, *, agent_id: str | None = None) -> list[Skill]:
         """技能只来自自持技能目录（§3.2.1）；官方种子与分区不再参与可见性。"""

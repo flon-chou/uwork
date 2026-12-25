@@ -156,8 +156,6 @@ async def test_eligibility_and_runtime_header_injection(env, tmp_path: Path) -> 
     workdir = account_dir / "agentA"
     (workdir / "skills").mkdir(parents=True)
     (account_dir / "agents" / workdir.name / "skills").mkdir(parents=True, exist_ok=True)
-    (workdir / ".mcp").write_text(json.dumps(
-        {"version": 2, "mcps": {"agentA": {"s1": []}}}), encoding="utf-8")
 
     store = ConnectorSecretStore()
     live_clients = []
@@ -174,17 +172,21 @@ async def test_eligibility_and_runtime_header_injection(env, tmp_path: Path) -> 
     assert "CONNECTOR_SECRET_INJECTION_UNSUPPORTED" in codes
     assert live_clients == []  # 不静默装配
 
-    # 授权后：http 装配；# .mcp 持久化声明不含凭证值（§1.4 数据根零明文）
+    # 授权后：http 模板装配；会话跟踪后刷新运行时头（§1.4 数据根零明文）
     store.replace({KEY_HTTP: "plain-secret-value"})
     applied = await runtime.apply(specs)
     assert [client.name for client in live_clients] == [CID_HTTP]
-    assert any(item.endswith(f":{CID_HTTP}") for item in applied["applied"])
-    persisted = (workdir / ".mcp").read_text(encoding="utf-8")
-    assert "plain-secret-value" not in persisted
+    assert applied["errors"]  # stdio 缺授权仍逐项上报
+    await runtime.prepare_session(workspace, "agentA", "s1")
+    await runtime.apply(specs, refresh_existing=True)
     (live,) = await workspace.list_mcps(agent_id="agentA", session_id="s1")
     # 官方运行时请求头（set_runtime_headers 活实例状态；不入 model_dump/持久化）
     assert live._runtime_headers == {"X-API-Key": "plain-secret-value"}
     assert live.model_dump()["mcp_config"]["headers"] in ({}, None)
+    for path in account_dir.rglob("*"):
+        if path.is_file():
+            assert "plain-secret-value" not in path.read_text(
+                encoding="utf-8", errors="ignore")
 
     # 凭证轮换：既有活实例刷新运行时头（下一轮生效）
     store.replace({KEY_HTTP: "rotated-value"})
@@ -197,6 +199,7 @@ async def test_eligibility_and_runtime_header_injection(env, tmp_path: Path) -> 
     assert any(error.get("code") == CONNECTOR_AUTHORIZATION_MISSING
                for error in revoked["errors"])
     assert live_clients == []
+    assert await workspace.list_mcps(agent_id="agentA", session_id="s1") == []
 
 async def test_stdio_eligibility_and_spawn_payload_with_launcher(env) -> None:
     """间接层接入后：stdio 缺授权报 AUTHORIZATION_MISSING（非 UNSUPPORTED），
@@ -418,7 +421,7 @@ async def test_connector_refresh_serializes_with_account_lock(env) -> None:
     """M2：凭证刷新与启停/卸载共享账号级锁（锁被占用时刷新等待）。"""
     import asyncio
 
-    from uwork_kernel.connector.runtime import connector_refresh
+    from uwork_kernel.connector.sync import connector_refresh
 
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -522,8 +525,6 @@ async def test_refresh_failure_surfaces_in_assembly_errors(env, monkeypatch) -> 
     workdir = account_dir / "agentR"
     (workdir / "skills").mkdir(parents=True)
     (account_dir / "agents" / workdir.name / "skills").mkdir(parents=True, exist_ok=True)
-    (workdir / ".mcp").write_text(json.dumps(
-        {"version": 2, "mcps": {"agentR": {"s1": []}}}), encoding="utf-8")
 
     store = ConnectorSecretStore()
     store.replace({KEY_HTTP: "value"})
@@ -531,7 +532,9 @@ async def test_refresh_failure_surfaces_in_assembly_errors(env, monkeypatch) -> 
     manager = LocalWorkspaceManager(basedir=str(account_dir))
     runtime = ConnectorRuntime(basedir=account_dir, user_id="acct-r", manager=manager,
                                default_mcps=live, secret_fetch=store.fetch)
-    await runtime.apply(specs)  # 首次：模板注入 agentR/s1 活实例
+    await runtime.apply(specs)
+    workspace = await manager.get_workspace("acct-r", "agentR", "")
+    await runtime.prepare_session(workspace, "agentR", "s1")
 
     async def boom(workspace, client, spec) -> None:  # noqa: ANN001
         raise RuntimeError("运行时头注入失败")
@@ -547,36 +550,48 @@ async def test_slow_mcp_times_out_without_holding_account_lock(env, monkeypatch)
     import asyncio
     import time
 
+    from agentscope.mcp import HttpMCPConfig
     from agentscope.workspace import LocalWorkspace
 
-    from uwork_kernel.connector.runtime import connector_refresh
+    from uwork_kernel.connector.launcher import LauncherFactory, SpawnTokenRegistry
+    from uwork_kernel.connector.sync import connector_refresh
 
-    root, connectors, _ = env
+    root, connectors, specs = env
     account_dir = root / "accounts" / "slow-acct"
     workdir = account_dir / "agentS"
     (workdir / "skills").mkdir(parents=True)
     (account_dir / "agents" / workdir.name / "skills").mkdir(parents=True, exist_ok=True)
-    (workdir / ".mcp").write_text(json.dumps(
-        {"version": 2, "mcps": {"agentS": {"s1": []}}}), encoding="utf-8")
 
     store = ConnectorSecretStore()
-    store.replace({KEY_HTTP: "value"})
+    store.replace({KEY_HTTP: "value", KEY_STDIO: "value"})
+    registry = SpawnTokenRegistry()
+    launcher = LauncherFactory(kernel_url="http://127.0.0.1:1",
+                               ticket_factory=lambda: "t", registry=registry)
     manager = LocalWorkspaceManager(basedir=str(account_dir))
     runtime = ConnectorRuntime(basedir=account_dir, user_id="slow-acct",
                                manager=manager, secret_fetch=store.fetch,
-                               op_timeout=0.2)
+                               launcher=launcher, op_timeout=0.2)
+    await runtime.apply(specs)
+    workspace = await manager.get_workspace("slow-acct", "agentS", "")
+    runtime._build = lambda items: [  # type: ignore[method-assign]
+        MCPClient(name=spec.capability_id, is_stateful=False,
+                  mcp_config=HttpMCPConfig(url="https://mcp.example.invalid/mcp"))
+        for spec in items
+    ]
+    await runtime.ensure_session(workspace, "agentS", "s1")
 
     original = LocalWorkspace.add_mcp
 
     async def slow_add(self, client, *, agent_id=None, session_id=None):  # noqa: ANN001
-        if client.name == CID_HTTP:
+        if client.name == CID_STDIO_AUTH:
             await asyncio.sleep(10)  # 模拟连接挂死的 MCP
         return await original(self, client, agent_id=agent_id, session_id=session_id)
 
     monkeypatch.setattr(LocalWorkspace, "add_mcp", slow_add)
 
     lock = asyncio.Lock()
-    refresh = connector_refresh(runtime, lambda: [connectors / CID_HTTP], lock=lock)
+    refresh = connector_refresh(
+        runtime, lambda: [connectors / CID_HTTP, connectors / CID_STDIO_AUTH], lock=lock)
     task = asyncio.create_task(refresh())
     await asyncio.sleep(0.05)  # 刷新已持锁并在慢连接上等待
 
@@ -598,7 +613,9 @@ async def test_slow_mcp_times_out_without_holding_account_lock(env, monkeypatch)
 # —— FINAL M2：凭证刷新上下文的 stdio 重建失败带 refresh 标记 ——
 
 
-async def _refresh_runtime(root: Path, *, op_timeout: float):  # noqa: ANN001
+async def _refresh_runtime(root: Path, specs, *, op_timeout: float):  # noqa: ANN001
+    from agentscope.mcp import HttpMCPConfig
+
     from uwork_kernel.connector.launcher import LauncherFactory, SpawnTokenRegistry
 
     account_dir = root / "accounts" / "acct-refresh"
@@ -614,22 +631,22 @@ async def _refresh_runtime(root: Path, *, op_timeout: float):  # noqa: ANN001
     runtime = ConnectorRuntime(basedir=account_dir, user_id="acct-refresh",
                                manager=manager, secret_fetch=store.fetch,
                                launcher=launcher, op_timeout=op_timeout)
+    await runtime.apply(specs)
     workspace = await manager.get_workspace("acct-refresh", "agentR2", "")
-    # 已声明客户端（无状态 http，避免真实连接）：模拟既有会话的 stdio 重建位
-    from agentscope.mcp import HttpMCPConfig
-    from agentscope.mcp import MCPClient as _MCPClient
-
-    await workspace.add_mcp(
-        _MCPClient(name=CID_STDIO_AUTH, is_stateful=False,
-                   mcp_config=HttpMCPConfig(url="https://mcp.example.com/mcp")),
-        agent_id="agentR2", session_id="s1")
-    return runtime, store
+    runtime._build = lambda items: [  # type: ignore[method-assign]
+        MCPClient(name=spec.capability_id, is_stateful=False,
+                  mcp_config=HttpMCPConfig(url="https://mcp.example.com/mcp"))
+        for spec in items
+    ]
+    # 已声明客户端（无状态替身，避免真实连接）：模拟既有会话的 stdio 重建位
+    await runtime.ensure_session(workspace, "agentR2", "s1")
+    return runtime, store, manager
 
 
 async def test_refresh_rebuild_failure_marked_refresh(env) -> None:
     """FINAL M2：轮换后 stdio 重建连接失败——错误带 refresh 标记（推送端点回 502）。"""
     root, _, specs = env
-    runtime, store = await _refresh_runtime(root, op_timeout=0.5)
+    runtime, store, _manager = await _refresh_runtime(root, specs, op_timeout=0.5)
 
     async def refused(workspace, agent_id, session_id, name) -> None:  # noqa: ANN001
         raise RuntimeError("stdio 重建连接失败")
@@ -653,7 +670,7 @@ async def test_refresh_rebuild_timeout_marked_refresh(env) -> None:
     import asyncio
 
     root, _, specs = env
-    runtime, _ = await _refresh_runtime(root, op_timeout=0.05)
+    runtime, _store, _manager = await _refresh_runtime(root, specs, op_timeout=0.05)
 
     async def hung(workspace, agent_id, session_id, name) -> None:  # noqa: ANN001
         await asyncio.sleep(10)

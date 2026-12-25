@@ -1,7 +1,8 @@
 """本轮硬装配（§3.2.1/§3.19.3）：显式引用项与插件组件经自持目录与官方连接器面装配。
 
-由 ``CapabilityRoundMiddleware._assemble`` 调用；失败即抛（执行边界 fail-closed），
-逐能力快照交调用方登记监控。
+由 ``CapabilityRoundMiddleware._assemble`` 调用；非连接器失败即抛（执行边界
+fail-closed），逐能力快照交调用方登记监控。连接器本轮未就绪（预热超时/失败）
+记 ``degraded`` 快照并继续，不阻断整轮（§8.17.8）；续接路径保留失败快照语义。
 """
 
 from __future__ import annotations
@@ -82,7 +83,7 @@ async def assemble_referenced(
             status = "loaded" if cid in required else "assembled"
         elif item.kind == "connector":
             client = clients.get(cid)
-            if client is None:
+            if client is None or (client.is_stateful and not client.is_connected):
                 if resume:
                     snapshots.append(_failed_snapshot(
                         {**item.view, "digest": item.digest,
@@ -92,10 +93,20 @@ async def assemble_referenced(
                         previous.get("tools", []) if previous else [],
                     ))
                     continue
-                raise ReferenceError("CAPABILITY_ASSEMBLY_FAILED", "连接器未进入会话工具集")
+                # 预热超时/未就绪：本轮显式降级并继续，不阻断整轮（§8.17.8）；
+                # 外层连接器中间件按预热状态归并具体原因。
+                snapshots.append({
+                    **item.view,
+                    "digest": item.digest,
+                    "components": item.components,
+                    "tools": [],
+                    "calls": [],
+                    "assembly": "degraded",
+                    "error_code": "CONNECTOR_DEGRADED",
+                    "error_detail": "连接器未就绪",
+                })
+                continue
             try:
-                if client.is_stateful and not client.is_connected:
-                    await client.connect()
                 discovered = await client.list_tools()
             except Exception:
                 if resume:
@@ -126,12 +137,23 @@ async def assemble_referenced(
         })
     for snap in snapshots:
         if snap["kind"] == "plugin":
-            snap["tools"] = [
-                name
-                for child in snapshots
+            children = [
+                child for child in snapshots
                 if child["capability_id"] in snap["components"]
-                for name in child["tools"]
             ]
+            snap["tools"] = [name for child in children for name in child["tools"]]
+            failed = next(
+                (child for child in children if child.get("assembly") == "failed"), None)
+            degraded = next(
+                (child for child in children if child.get("assembly") == "degraded"), None)
+            if failed is not None:
+                snap["assembly"] = "failed"
+                snap["error_code"] = failed.get("error_code", "CAPABILITY_ASSEMBLY_FAILED")
+                snap["error_detail"] = failed.get("error_detail", "插件组件装配失败")
+            elif degraded is not None:
+                snap["assembly"] = "degraded"
+                snap["error_code"] = degraded.get("error_code", "CONNECTOR_DEGRADED")
+                snap["error_detail"] = degraded.get("error_detail", "插件组件连接器未就绪")
     if len({tool.name for tool in tools}) != len(tools):
         raise ReferenceError("CAPABILITY_ASSEMBLY_FAILED", "实例工具名称冲突")
     toolkit = Toolkit(

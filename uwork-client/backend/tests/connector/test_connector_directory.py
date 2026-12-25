@@ -223,14 +223,12 @@ def test_build_configs_stdio_override_for_launcher(data_root: Path) -> None:
 
 
 async def test_runtime_injects_and_revokes_existing_workspace(data_root: Path) -> None:
+    """http 模板随 apply 更新并作用于既有会话默认面；停用后下一轮可见面清空。"""
     account_dir = data_root / "accounts" / "acct"
     account_dir.mkdir(parents=True)
     workdir = account_dir / "agentA"
     (workdir / "skills").mkdir(parents=True)
     (account_dir / "agents" / workdir.name / "skills").mkdir(parents=True, exist_ok=True)
-    # 已分叉会话（.mcp 显式声明为空）：运行时须逐对 add_mcp/remove_mcp
-    (workdir / ".mcp").write_text(json.dumps(
-        {"version": 2, "mcps": {"agentA": {"s1": []}}}), encoding="utf-8")
     _make_connector(data_root, CID_HTTP, _http_manifest())
     specs = ConnectorDirectory.scan(data_root / "capabilities" / "connectors")
     live: list[MCPClient] = []
@@ -238,24 +236,20 @@ async def test_runtime_injects_and_revokes_existing_workspace(data_root: Path) -
     runtime = ConnectorRuntime(basedir=account_dir, user_id="acct",
                                manager=manager, default_mcps=live,
                                secret_fetch=lambda ref: "tok")
-    await manager.get_workspace("acct", "agentA", "")  # 先建实例（模拟在跑的工作区）
+    workspace = await manager.get_workspace("acct", "agentA", "s1")
 
     first = await runtime.apply(specs)
+    assert first["errors"] == []
     assert [c.name for c in live] == [CID_HTTP]  # 活列表（新工作区播种面）
-    assert any(item.endswith(f":{CID_HTTP}") for item in first["applied"])
-    persisted_text = (workdir / ".mcp").read_text(encoding="utf-8")
-    persisted = json.loads(persisted_text)
-    assert any(entry["name"] == CID_HTTP
-               for entry in persisted["mcps"]["agentA"]["s1"])
-    # 零明文：持久化声明不含凭证值（http 凭证只存活在运行时状态）
-    assert "tok" not in persisted_text
+    await runtime.prepare_session(workspace, "agentA", "s1")
+    assert [c.name for c in await workspace.list_mcps(
+        agent_id="agentA", session_id="s1")] == [CID_HTTP]
+    assert not (workdir / ".mcp").exists()  # 声明不落盘
 
-    second = await runtime.apply([])  # 停用/卸载：从既有工作区移除
+    second = await runtime.apply([])  # 停用/卸载：下一轮默认面清空
     assert live == []
-    assert any(item.endswith(f":{CID_HTTP}") for item in second["removed"])
-    persisted = json.loads((workdir / ".mcp").read_text(encoding="utf-8"))
-    assert not any(entry["name"] == CID_HTTP
-                   for entry in persisted["mcps"]["agentA"]["s1"])
+    assert second["errors"] == []
+    assert await workspace.list_mcps(agent_id="agentA", session_id="s1") == []
 
 
 # —— GUARDRAIL-19：目录内零凭证明文 ——

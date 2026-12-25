@@ -36,11 +36,11 @@
 - **唯一有效集**：安装记录已安装 ∩ 实体可用 ∩ 本机启停真源（无行＝启用，§3.11.1）∩ 组织策略（§3.11）。候选项、默认面、显式引用共用同一解析结果，不得各算各的。已安装技能为空时不读取组织策略。
 - **可见性不变量**：模型可见技能只由有效集决定。磁盘上的任何残留（旧 `.seed`、旧分区、自持目录里的多余文件）都不参与判定；自持目录可整目录删除，下次对账重建。
 - **对账**：每轮工作区列举技能时幂等执行一次——补缺失或过期的条目（制品摘要变化即新条目）、删除不在有效集的条目；并发对账经目录自身锁串行。安装器对实体的切换是原子改名：切换窗口内物化失败则本轮跳过该技能并记日志，下一轮自动补齐；条目损坏（正文不可读）时删除并重建。组织策略读取失败按装配失败处理（fail-closed），与带显式引用的轮次一致。
-- **官方面**：不向 `LocalWorkspace` 传 `skill_paths`，播种自然关闭，`initialize()` 仍恢复 `.mcp`（连接器面不变）；产品覆写公开的 `list_skills()` 返回有效集。官方 `add_skill` / `add_skill_archive` / `remove_skill` 在产品中不使用，其分区写入不进入可见面；旧分区 `agents/<agent_id>/skills/` 由内核启动时清理。
+- **官方面**：不向 `LocalWorkspace` 传 `skill_paths`，播种自然关闭；产品覆写公开的 `list_skills()` 返回有效集。官方 `add_skill` / `add_skill_archive` / `remove_skill` 在产品中不使用，其分区写入不进入可见面；旧分区 `agents/<agent_id>/skills/` 由内核启动时清理。连接器面 `.mcp` 持久化已关闭（§3.2.2），`initialize()` 不恢复/不写 `.mcp`。
 - **生命周期**：停用、卸载后下一轮不可见、不可调用，物化条目一并删除；升级后新摘要即新条目，旧内容不可能残留；重启、换账号无状态，按有效集重建。卸载不删启停状态行（§3.11.1），重装沿用上次显式选择。
 - **在途边界**：本轮技能正文是轮初快照，附属文件实时读取；其他会话下一轮对账删除条目后，在途轮读取该文件会失败；升级时在途轮读到新版本附属文件。
 - **运行名**：默认面保留 `SKILL.md` 声明的原始名；该名在有效集内不唯一、或恰为其他有效能力的回退名时，冲突各方统一改用 `cap_<capability_id>`；显式引用沿用 `cap_<capability_id>`。
-- **连接器面不变**：无 `.seed` 等价模板；过滤 `default_mcps` ＋ 逐 (agent, session) `remove_mcp` 为完整公开撤销组合，存活实例的内存窗口由本轮默认面按名过滤兜住。
+- **连接器面**：`default_mcps` 仅 stateless http 模板；全部 stdio 由会话预热注入（§3.2.2）；`.mcp` 不持久化；停用/卸载由运行时对已跟踪会话移除声明并关闭进程，存活实例窗口由本轮默认面按名过滤兜住。
 
 ### 3.2.2 连接器：自研适配模块（唯一、可替换）
 
@@ -51,9 +51,14 @@
 命令或 URL、启动参数、认证方式 auth_type（none/bearer/custom-header，oauth2 预留）、
 所需凭证 key_ref（name→key_ref 映射）与键元数据、权限声明）
   → 构造 StdioMCPConfig / HttpMCPConfig（官方类型）
-  → 经 default_mcps（新工作区播种）与 add_mcp（已存在工作区，逐 agent 装配）注入
+  → http 经 default_mcps（新工作区播种）与 add_mcp（已分叉会话补齐）注入；
+    全部 stdio 经会话预热「锁外并行 connect()（单连接器 30s 硬超时）→ add_mcp(已连接)」注入
   → 凭证运行时从 OS 钥匙串取（§3.10），目录内不落任何凭证
 ```
+
+- **状态真源与持久化**：连接器声明真源＝启用目录＋启停状态表；`SpaceExecutionWorkspace` 覆写官方 `is_persistent=False`，关闭 `.mcp` 读写，会话声明由运行时按内存跟踪（`workspace → (agent, session) → 声明名集`＋就绪规格快照）按需重建（新会话/缺失声明/规格变更），避免多会话 workspace 实例共享 `agents/<agent_id>/.mcp` 的丢更新竞态；旧 `.mcp` 文件不再读取并于启动时清理。技能自持目录与插件装配不依赖 `.mcp`。
+- **会话预热与轮内 join**：会话读路径（快照/发送）与轮内 `ConnectorRoundMiddleware.list_tools()` 触发预热；各连接器单飞异步连接（锁外）并登记独立状态与退避（1s 起 ×2、上限 60s，成功/刷新/spec 变更重置）。轮内 join 共享一个 10s 截止时间（不按连接器累加），到期不取消后台连接，本轮缺失并记 `degraded` 原因（`预热未完成`/`预热超时`/`连接超时`/`凭证未授权`/`连接失败`），后续轮自动恢复；预热任务随 app shutdown `aclose` 取消。规格变更（同 ID 更新）后下一次激活按就绪规格快照对比并重建。
+- **失败与刷新语义**：connect 超时/失败关闭新副本（不写声明）；连接/登记后校验 `spec_revision` 与规格，过期即回滚关闭；凭证刷新对已跟踪会话按「移除旧声明 → 新副本 connect → `add_mcp`」重建 stdio 并刷新 http 运行时头，失败带 `refresh` 标记上报。未就绪的连接器不进入官方声明，正常单会话路径下官方 `list_mcps` 不再触发无超时冷连接（团队共享工作区 LRU 淘汰残留边界见 §8.17.8）；显式引用连接器未就绪时能力装配记 `degraded` 快照继续（§3.19.3），其他装配错误仍阻断。
 
 适配器是**唯一**允许触碰连接器目录结构的模块（对应基线「自研集中在单一可替换模块」要求）；AgentScope 升级只影响此一个文件。
 
@@ -184,8 +189,8 @@
 - **凭证存储同步与设备绑定（R2）**：safeStorage 密文载荷含 `device_id`＋`pending_push`（待补推标记）；录入/轮换/撤销后全量推送内核，推送失败持久化 `pending_push=true`，内核就绪或下次变更自动补推、补推成功清除标记；设备不一致＝`invalid` 且**禁推送**，撤销返回 `409 SECURE_STORAGE_DEVICE_MISMATCH`（须重新授权覆盖；录入/重新授权可用当前设备覆盖不可信密文，不按本机撤销处理）。
 - **跨账号边界（CRED3 B1/M1 修复后口径，2026-12-03 SEC3 登记）**：主进程内核票据签发在 `ensureKernel()` 之后、发起请求之前**同步**复核内核运行时账号＝载荷账号（`expectedAccountId`），不一致即拒签（409）且零请求、零跨账号写入；禁止空账号主体回退签票。就绪补推与退避重试以**内核运行时账号**为锚（登录落定前亦可补推本账号既有凭证），迟到就绪回调（运行时已切走）不推送；凭证刷新失败（活实例列举/请求头注入）由推送端点回 `502` 如实上报，主进程保留 `pending_push` 重试，不以 200 掩盖未注入。
 - **退出重启屏障（FINAL M1 修复后口径，2026-12-03 登记）**：普通 IPC 的 `ensureKernel` 必须等待 `runtimeRestart`（退出触发的 stopLocked→引导运行时重启）完成后才发内核请求，避免打到正在退场的旧端口；**仅**账号运行时启动中（`supervisor.start` 内部回调的 onReady 调用链）显式豁免（start 等 onReady、onReady 等排在其后的重启会互锁），不以 account 非空全局跳过等待。
-- **刷新/重建失败标记（FINAL M2 修复后口径，2026-12-03 登记）**：凭证刷新上下文的 stdio 重建（`remove_mcp`→`add_mcp`）超时/连接失败与活实例列举/注入失败统一带 `refresh` 标记进装配结果，推送端点据此回 `502`，主进程保留 `pending_push` 退避重试；期望的缺授权拒装配（`CONNECTOR_AUTHORIZATION_MISSING`，无 `refresh` 标记）不触发失败重试。
-- **已知另期加固项（FINAL 复核登记，2026-12-03；本期不实施）**：① 服务端生成面（`McpImportService`）对 `credential_keys[].prefix` 仍按 `String.valueOf` 强转非字符串，未与内核解析/制品扫描面同锚（非字符串拒绝）——待生成面补齐同判据；② `_refresh_live` 以整批 `list_mcps` 的 `wait_for` 限时，超时会把同批健康客户端一并判失败（误杀）——待改逐客户端限时；③ `remove_mcp` 与 `ensure_session` 内的 `add_mcp` 尚未纳入 `op_timeout` 单能力限时——待补。
+- **刷新/重建失败标记（FINAL M2 修复后口径，2026-12-03 登记；2026-12-25 补充）**：凭证刷新上下文的 stdio 重建（`remove_mcp`→重新 `connect`→`add_mcp`）超时/连接失败与活实例列举/注入失败统一带 `refresh` 标记进装配结果，推送端点据此回 `502`，主进程保留 `pending_push` 退避重试；期望的缺授权拒装配（`CONNECTOR_AUTHORIZATION_MISSING`，无 `refresh` 标记）不触发失败重试。
+- **已知另期加固项（FINAL 复核登记，2026-12-03；2026-12-25 连接器预热整改更新）**：① 服务端生成面（`McpImportService`）对 `credential_keys[].prefix` 仍按 `String.valueOf` 强转非字符串，未与内核解析/制品扫描面同锚（非字符串拒绝）——待生成面补齐同判据；② `_refresh_live` 以整批 `list_mcps` 的 `wait_for` 限时，超时会把同批健康客户端一并判失败（误杀）——待改逐客户端限时。（原③ `remove_mcp`／会话 `add_mcp` 未纳入 `op_timeout` 已随 2026-12-25 接口整改收口。）
 - **可选凭证（R2 M5）**：`credential_keys.is_required=false` 的键缺失**不阻断装配**，注入时省略该 env/header（不注入空值冒充成功）；未声明元数据的键保守按必填处理。
 - **跳过授权**：允许安装和启用，但调用时返回 `CONNECTOR_AUTHORIZATION_MISSING`，不静默降级、不注入空值冒充成功。
 - **发布前置 blocker**：第三方 MCP 导入在客户端钥匙串桥、授权界面与主进程 `secret_fetch` 注入链路完成前不得开放可用入口；仅生成 key_ref 不等于连接器已可用。
@@ -340,7 +345,7 @@
 | POST | `/api/v1/admin/capabilities/{id}/versions/{v}/publish` | 版本发布（发布记录含 sha256/签名/扫描结论/published_at） |
 | POST | `/api/v1/admin/capabilities/{id}/versions/{v}/retire` | 版本行退役 |
 | POST | `/api/v1/admin/capabilities/{id}/retire` | 能力下架（`business_capability.status→retired`，市场接口不再返回；版本行与制品文件不动，§3.3.3） |
-| GET | `/api/v1/capabilities`（`?kind=` 分页） | 消费面市场列表（仅 published 能力与其 published 版本，元数据分页；返回能力级 `source_*` 与版本 `capability_json`） |
+| GET | `/api/v1/capabilities`（`?kind=` 分页） | 消费面市场列表（仅 published 能力与其 published 版本，元数据分页；返回能力级 `source_*` 与版本 `capability_json`；**消费面分类下发（2026-12-25）**：items 增 `category_code`（分类单值，与分类字典同源；未分类为 null）＋`requires_credential`（连接器需授权标记，非连接器恒 false）） |
 | GET | `/api/v1/capabilities/{id}` | 能力详情＋版本列表；返回能力级 `source_*` 与版本 `capability_json` |
 | GET | `/api/v1/capabilities/{id}/versions/{v}/archive` | 制品下载（登录态流式返回，响应头含 Content-Length 与 sha256；响应头 `X-UWork-Signature` 与版本 DTO `signature` 随制品下发，内核 marketplace 源凭其验签） |
 | GET | `/api/v1/capabilities/{id}/versions/{v}/content` | **消费面内容读（C2，2026-12-04）**：仅 published 能力与版本；打开制品 zip 只读固定入口文件（skill=SKILL.md、connector=connector.json、plugin=plugin.json，判据以 ArtifactScanner.ENTRY_FILES 为准）；响应 `capability_id/version/kind/entry_file/content/size/truncated`；单文件上限 256KB 超限截断并置 truncated；不接受 path 参数（D3，不开放任意条目读取）；能力/版本不存在或未发布复用 `CAPABILITY_NOT_FOUND`；制品对象缺失改用 `CAPABILITY_ARTIFACT_MISSING`（500），入口缺失复用 `CAPABILITY_MANIFEST_MISSING`；公开口径与市场 list/detail 一致（内容为公开制品材料，非会话数据）；客户端市场详情经 preload `capabilities.versionContent`→主进程 IPC `capabilities:versionContent` 代理本端点消费（T1-6，桥登记见 §3.18） |
@@ -352,6 +357,7 @@
 | POST | `/api/v1/admin/capabilities/external/connectors/modelscope/import` | **目标**：批量导入 MCP 连接器，`Idempotency-Key` 必填，单批 ≤20；请求只含 `publisher/display_name/env_keys` 等非敏感元数据，服务端生成 `env_key_refs`，逐项返回结果，默认落草稿。body 增 `categories`（批次单选分类，整批先校验再对成功项落库；2026-12-02）。**重复导入语义（2026-12-04 D2）**：同来源已存在时刷新元数据（上游图标非空才更新；展示名/分类不动），结果 `result`∈`created/refreshed/unchanged`，不再报 `CAPABILITY_EXTERNAL_DUPLICATE`。 |
 | POST | `/api/v1/admin/capabilities/import/mcp` | **目标**：手动注册 MCP，`Idempotency-Key` 必填；只接收命令/URL/参数/权限与环境变量键名；生成 `key_ref` 清单，不接收凭证值。body 增 `categories`（批次单选分类，校验口径同技能同步；2026-12-02）；body 增认证声明 `auth_type`（none/bearer/custom-header，oauth2 置灰预留）与键元数据（header/env 名、description、isRequired、isSecret；D9）；`env_key_refs/headers_key_refs` 落 name→key_ref 映射（§3.10 纠错）。body 增可选 `icon_key`（2026-12-04 R4：随注册一次保存，须命中本地注册表；空/缺省＝无图标）。body 增可选 `summary`（C6，2026-12-04 D8：描述文本，空白→null；删除服务端硬编码占位摘要；该值同时作为连接器组包清单 `summary` 来源） |
 | POST | `/api/v1/admin/capabilities/import/openapi` | **目标且阻塞**：内核当前只支持 MCP `stdio/http`，须先补 OpenAPI 连接器适配与制品契约，未满足前管理端不得开放可点击入口 |
+| GET | `/api/v1/capability-categories`（`?kind=`） | **消费面分类字典读面（2026-12-25）**：仅 published 分类；`kind` 非空时按 `applies_to` 覆盖过滤，为空返回全部 published 分类；`sort_order`/`code` 升序；响应 `{categories:[{code,label,sort_order}]}`，零管理面字段（不含 `reference_count`、不含 unpublished）；供客户端市场发现页分组与筛选（D10e） |
 | GET | `/api/v1/admin/capability-categories?appliesTo=` | 分类字典读面（仅 published；侧栏与表单选择器消费；2026-12-02 登记） |
 | GET | `/api/v1/admin/capability-categories/manage` | 字典维护读面（全量含 unpublished＋referenceCount；平台运营专属） |
 | POST/PUT/DELETE | `/api/v1/admin/capability-categories`、`/{code}` | 字典新建/编辑（code 不可改）/逻辑下架；写面 operator 鉴权＋审计 |
@@ -426,19 +432,21 @@
 
 **能力市场详情内容读客户端桥（T1-6，2026-12-04 补登；计划登记空洞按 C9 最接近模式扩展）**：渲染层经 preload `capabilities.versionContent(capabilityId, version)`→主进程 IPC `capabilities:versionContent` 代理云端 C2 消费面端点 `GET /api/v1/capabilities/{id}/versions/{v}/content`（§3.17；沿用能力桥登录态口径，令牌只留主进程、渲染层零凭据）；响应 `capability_id/version/kind/entry_file/content/size/truncated`，只含制品公开材料——技能入口全文按 Markdown 渲染并带截断提示，连接器/插件入口 JSON 结构化呈现（键名/key_ref、组件清单），零凭证值。
 
+**能力分类字典客户端桥（D10e，2026-12-25 补登）**：渲染层经 preload `capabilities.marketCategories(kind)`→主进程 IPC `capabilities:marketCategories` 代理云端消费面端点 `GET /api/v1/capability-categories?kind=`（§3.17；沿用能力桥登录态口径，令牌只留主进程、渲染层零凭据）；响应 `categories[]`＝`code/label/sort_order`，零管理面字段（不含 `reference_count`、不含 unpublished 分类）。
+
 **平台公钥注入（2026-12-05 补登记）**：`UWORK_PLATFORM_PUBLIC_KEY` 由客户端主进程 spawn 内核时注入，值取主进程内置常量 `ARTIFACT_PUBLIC_KEY`（Ed25519 raw 32 字节 base64），可用同名环境变量覆盖；与更新包公钥（`updater.ts` 的 SPKI DER 常量）不是同一密钥，禁止复用。
 
-**装配运行时增量与卸载影响面（2026-12-02 D11）**：安装/启用成功后经官方公开 `add_skill`（技能）/`add_mcp`（连接器，`ConnectorDirectory.scan`→`build_clients` 产物）把合格能力注入既有工作区；停用/卸载经 `remove_skill`/移除 MCP 撤销播种与 Agent 副本（必须覆盖真实会话工作区而非仅管理实例；种子/分区的公开撤销能力以钉版探针为准，未核证不能宣称全量撤销，验收见 §3.19.3）。连接器装配按启用∩安装∩组织策略交集逐能力构造，凭证运行时经钥匙串取数器注入（http 经 `set_runtime_headers`，stdio 更新触发进程重建）。卸载前内核校验 `references_json` 引用影响面并在确认文案展示；卸载不删除本机启停状态行，重装沿用用户上次显式选择；装配一律按本机有效集过滤，不静默装配停用能力。**安装路径单源（2026-12-08）**：插件一律经 `PluginInstaller` 七步（组件补装/链接/引用登记），技能与连接器经核心阶段机；`POST /v1/capabilities/install` 与自定义创建共用同一分派，市场与自定义不再分叉。
+**装配运行时增量与卸载影响面（2026-12-02 D11；2026-12-25 连接器口径更新）**：技能无官方装配/撤销动作，下一轮由自持技能目录按有效集对账生效（§3.2.1）。连接器经 `ConnectorDirectory.scan`→`build_clients` 构造：http 模板经 `default_mcps` 播种，全部 stdio 由会话预热在激活或规格变更时按需「锁外 connect → add_mcp(已连接)」注入；运行时按内存跟踪的已会话声明（`workspace → (agent, session) → 声明名集`）在停用/卸载时移除对应声明并关闭进程，必须覆盖真实会话工作区实例而非仅管理实例（验收见 §3.19.3）。连接器装配按启用∩安装∩组织策略交集逐能力构造，凭证运行时经钥匙串取数器注入（http 经 `set_runtime_headers`，stdio 刷新按移除旧声明→新副本 connect→`add_mcp` 重建进程）。`.mcp` 不落盘（`SpaceExecutionWorkspace.is_persistent=False`），旧文件不再读取并于启动清理。卸载前内核校验 `references_json` 引用影响面并在确认文案展示；卸载不删除本机启停状态行，重装沿用用户上次显式选择；装配一律按本机有效集过滤，不静默装配停用能力。**安装路径单源（2026-12-08）**：插件一律经 `PluginInstaller` 七步（组件补装/链接/引用登记），技能与连接器经核心阶段机；`POST /v1/capabilities/install` 与自定义创建共用同一分派，市场与自定义不再分叉。
 
 **账号级变更锁（R2 M2）**：`app` 创建单一 `asyncio.Lock` 并注入安装/卸载/启停路由；安装、启停、卸载串行执行，锁内复核启用集合与安装实体后再装配；卸载按事前元数据强制撤销（避免卸载后实体已清空而找不到副本漏撤销）。
 
 **连接器凭证钥匙串桥（C2 已实施；2026-12-02 登记）**：主进程为凭证唯一真源（Electron safeStorage 密文落 userData `connector-secrets/{account_id}.enc`，载荷含 device_id＋key_ref 条目，按 account＋device＋key_ref 隔离；安全存储不可用不落盘、拒明文）；渲染层经 preload `capabilities:secrets:list/set/revoke` 只见键名/用途/授权三态（missing/configured/invalid）与更新时间，零回显；变更即全量推送内核内存（PUT /v1/connector-secrets），内核就绪补推。内核 `ConnectorSecretStore` 仅内存副本；http 经官方 `set_runtime_headers` 注入活实例（不入 `.mcp` 持久化）；缺授权拒装配报 `CONNECTOR_AUTHORIZATION_MISSING`（§4.6 复用）。错误码（本节登记）：`CONNECTOR_SECRET_INJECTION_UNSUPPORTED`（仅未注内核地址的构造面：stdio 声明凭证而间接层不可用，装配面逐项 fail-closed 上报，不静默注入；产品装配面已走启动器间接层）。
 
-**stdio spawn-env 间接层（2026-12-02 拍板本期实施；已实施，真实边界登记）**：官方 `add_mcp` 会把 `StdioMCPConfig.env` 写入工作区 `.mcp`（数据根），与 §1.4 数据根零明文红线冲突，故 stdio 凭证不得经官方 env 面持久化。间接层口径：
+**stdio spawn-env 间接层（2026-12-02 拍板本期实施；已实施，真实边界登记）**：官方 `add_mcp` 会把 `StdioMCPConfig.env` 写入工作区声明文件，与 §1.4 数据根零明文红线冲突；产品已关闭 `.mcp` 持久化（§3.2.2）且 stdio 凭证仍不经 config env 面传递。间接层口径：
 
-- 装配面为声明凭证的 stdio 连接器构造**启动器命令**（产品随客户端分发的 `uwork-connector-launch`）替代真实 command 写入 `StdioMCPConfig`；`env` 置空；args 携 `capability_id`＋**一次性 spawn 令牌**（非凭证值、单次消费、短 TTL 120s、绑定 capability）＋**60s loopback 内核票据**＋`--kernel-url`。票据按非凭证处理、TTL 仅覆盖「add_mcp 建连→启动器取数」窗口，过期即无害；`.mcp` 落盘面零长期凭据、零凭证值。
-- **stdio 凭证客户端不进 default_mcps 模板**（模板令牌会被多会话复用）：由每轮首见会话经 `ensure_session` 按会话播种启动器客户端（已有同名先 `remove_mcp` 换新令牌）；http 与无凭证 stdio 才进模板。
-- **LRU 淘汰/重启恢复边界**：管理器淘汰重建工作区后，`.mcp` 恢复的声明含已消费令牌，官方重连会 skip/失败；每 workspace 实例首见会话集合为弱引用，重建后 `ensure_session` 自动重新播种（新实例新令牌，同名先 remove 再 add），重启经 `bootstrap`/启用面重签令牌恢复；不依赖进程级去重、不私改官方 `.mcp`。
+- 装配面为声明凭证的 stdio 连接器构造**启动器命令**（产品随客户端分发的 `uwork-connector-launch`）替代真实 command 写入 `StdioMCPConfig`；`env` 置空；args 携 `capability_id`＋**一次性 spawn 令牌**（非凭证值、单次消费、短 TTL 120s、绑定 capability）＋**60s loopback 内核票据**＋`--kernel-url`。票据按非凭证处理、TTL 仅覆盖「add_mcp 建连→启动器取数」窗口，过期即无害；落盘面（`.mcp` 已不写）零长期凭据、零凭证值。
+- **stdio 客户端不进 default_mcps 模板**：全部 stdio（含无凭证默认连接器）都由会话预热统一注入；凭证 stdio 走启动器、无凭证 stdio 直接按清单构造；http 才进模板。
+- **LRU 淘汰/重启恢复边界**：`.mcp` 已关闭持久化，工作区实例重建或重启无残留声明；运行时按当前启用集通过会话预热重新建立 stdio 进程（凭证 stdio 重新走启动器取新令牌）；每 workspace 实例会话跟踪为弱引用，不依赖进程级去重、不私改官方 `.mcp`。
 - 内核内存 spawn 令牌登记 `{token, capability_id, issued_at, ttl, consumed}`；状态 pending→consumed/expired；重放/过期拒。
 - 启动器 spawn 时调 `POST /v1/connector-secrets/spawn-env`（内核票据＋一次性令牌）换 `{command, args, env}` 内存副本（env＝name→凭证值），令牌即消费；随后以该 env **exec 真实命令**（command/args 来自 connector.json 非敏感面），凭证只存活于子进程内存环境。
 - 凭证更新＝撤销旧 spawn 令牌＋经官方 `remove_mcp`/`add_mcp` 重建 stdio 客户端→新 spawn 取新 env（兑现需求 §8.5「stdio 凭证更新触发进程重建」）；撤销授权＝清空内存副本＋令牌失效，下一轮装配报 `CONNECTOR_AUTHORIZATION_MISSING`。
@@ -476,16 +484,16 @@
 
 - **技能**：经自持技能目录物化后由产品覆写的 `LocalWorkspace.list_skills()` 返回真实 `Skill`（官方 `Skill` dataclass ＋ 公开 `LocalSkillLoader`），按能力 ID 关联，校验后装入该 Agent 实例的官方 Toolkit（§3.2.1）。
 - **插件**：复用 `PluginInstaller` 安装登记和 `plugin.json` 的 skills/connectors 组件声明、兼容版本与链接映射；组件实体仍从固定目录解析，不直接运行插件任意入口脚本。插件本体及所需组件分别通过安装、启停（本机状态表）、策略、凭证门；共享组件按 ID＋解析版本去重，并保留父插件引用边。零可装配组件、缺件或冲突必须可解释，不把插件误报成「未安装技能」。安装/卸载/启停的现有三类识别缺口须在同一能力域内补通；卸载插件不得删除组件的本机启停状态行。
-- **连接器**：复用唯一 `ConnectorDirectory` → 官方 MCPClient → `ConnectorRuntime` 凭证注入；以真实 `list_tools` 与本轮 Toolkit schema 验证装配结果，不以 `add_mcp` 返回或进程启动即宣称工具可用。保留 http 运行时头与 stdio 一次性 spawn-env，不另建凭证路径。连接/工具发现失败显式报告，不自动调用业务工具测试「已使用」。
+- **连接器**：复用唯一 `ConnectorDirectory` → 官方 MCPClient → `ConnectorRuntime` 凭证注入；以真实 `list_tools` 与本轮 Toolkit schema 验证装配结果，不以 `add_mcp` 返回或进程启动即宣称工具可用。保留 http 运行时头与 stdio 一次性 spawn-env，不另建凭证路径。连接器未就绪（预热超时/失败）时本轮记 `degraded` 快照继续、不阻断整轮；连接成功后的工具发现失败显式报告，不自动调用业务工具测试「已使用」。
 - **实例隔离**：每个官方 Agent 实例的能力输入固定为本轮快照；用户引用不修改工作区/会话/账号的持久启停设置。续接时按 `reply_id` 回读原快照；当前凭证撤销、组织禁用及安全硬拒仍即时阻止新执行。不能通过全局 `add/remove` 的临时来回切换实现本轮引用。装配快照应含版本/摘要及工具到能力的映射；正在运行的实体更新/卸载必须避免让快照悄悄指向新版本，无法保留原实体时明确失败。
 - **同名**：展示名不是身份。官方 Toolkit 对同名 Skill 有后者覆盖行为，产品在进入 Toolkit 前确定唯一运行名：默认面保留 `SKILL.md` 声明的原始名，该名在有效集内不唯一时冲突各方统一改用 `cap_<capability_id>`；显式引用沿用 `cap_<capability_id>`（Skill 为公开 dataclass，按其字段构造实例副本，不改安装文件）；不依赖目录扫描顺序。同一连接器使用能力 ID 作为 MCP 名，保留工具真实命名映射，不能只按末尾工具名归因。
 - **实际调用证据**：`TOOL_CALL_START` 是模型生成请求，不是执行；`TOOL_RESULT_START` 在拒绝/参数错误路径也存在，仍不能单独证明执行。内部工具以官方 `on_acting` 进入真实工具执行链的持久记录为准，结果结合同 `tool_call_id` 的 ToolResponse/ToolResultBlock；拒绝留为「已拒绝，未执行」。外部执行须匹配已提交调用和已校验回投，不能以请求到达冒充远端成功。
 - 技能「已加载」与工具「已调用」是不同事实；插件显示已使用组件及其真实调用，不生成虚假的插件函数调用。已装配未使用是合法终态。所有真实执行保持原审批、计费和路径策略；严禁通过直接 `Toolkit.call_tool` 绕过普通工具权限检查。
 - **全部能力路径使用同一有效集**：默认能力、显式引用与候选项共用同一解析结果（§3.2.1 唯一有效集：安装 ∩ 实体可用 ∩ 本机启停 ∩ 组织策略），不能只重验引用项。技能面已无分区副本，不存在装配侧撤销；连接器面按其公开撤销组合维护。下一轮停用隐藏与不可调用同时成立；当前在途快照沿用既定边界，凭证撤销/组织禁用仍即时阻止新调用。
-- **新轮默认面过滤只保留连接器**：技能不再按摘要过滤（可见性由自持目录有效集决定，§3.2.1）；连接器按 `MCPClient.name`（＝`capability_id`）过滤停用项，存活会话实例的内存 `_mcp_specs` 不随 `.mcp` 更新的窗口由该过滤兜住；无停用连接器时不重建 Toolkit。
+- **新轮默认面过滤只保留连接器**：技能不再按摘要过滤（可见性由自持目录有效集决定，§3.2.1）；连接器按 `MCPClient.name`（＝`capability_id`）过滤停用项，覆盖停用/卸载与预热切换窗口；无停用连接器时不重建 Toolkit。
 - **「停用后再卸载」已根治**：该场景曾因过滤身份取自安装实体而失效（卸载后实体消失、官方 `.seed` 仍装备该技能）。自持技能目录按有效集求值，卸载后该技能不进入任何 agent 的可发现面，旧 `.seed` 与旧分区不再被读取；特征化测试见 `tests/capability/test_skill_store.py`。
 - **能力自述**：优先消费官方已提供的技能名称/描述发现与 `Toolkit.get_tool_schemas()`，仅把已核实的能力 ID/显示名/插件组件关系投影为产品语义，不另造独立发现服务/能力表。默认能力也在有效面中，显式引用的 monitor 为空不表示未装配。已安装但未就绪、缺凭证须区分，不能声称可调用；插件是组件组合而非虚构函数。
 - **参数与观测边界**：官方负责工具参数修复、schema 校验、权限与执行。我方 `on_acting` 的能力归属、产物观测不得对全部工具原始 input 再做无保护严格解析而改变执行结果。安全校验在其所属边界继续失败即拒；非安全观测无法取得参数则不输出虚假证据、补 DEBUG 元数据，不能把观测失败升级为整轮失败。仅复用公开可得的规范化数据；公开面不足须在实施设计审核中明确，禁私有导入/二次修复器。
 
-能力域新增错误码：`CAPABILITY_REFERENCE_INVALID`（parts/类型/身份非法，422）、`CAPABILITY_REFERENCE_UNAVAILABLE`（停用、零组件、组件缺件/冲突、发送后状态变化，**或引用目录读取组织策略失败**，409，安全 detail 指明引用与原因）、`CAPABILITY_ASSEMBLY_FAILED`（本轮目录解析/工具发现/技能加载失败，执行前阻断并记录失败项）。未安装、策略拒绝、连接器缺授权复用已有 `CAPABILITY_NOT_INSTALLED`、`CAPABILITY_POLICY_DENIED`、`CONNECTOR_AUTHORIZATION_MISSING` 等码，不输出原始异常、目录或凭证值。
+能力域新增错误码：`CAPABILITY_REFERENCE_INVALID`（parts/类型/身份非法，422）、`CAPABILITY_REFERENCE_UNAVAILABLE`（停用、零组件、组件缺件/冲突、发送后状态变化，**或引用目录读取组织策略失败**，409，安全 detail 指明引用与原因）、`CAPABILITY_ASSEMBLY_FAILED`（本轮目录解析/工具发现/技能加载失败，执行前阻断并记录失败项；**连接器本轮未就绪不在其列**——预热超时/失败记 `CONNECTOR_DEGRADED` 的 `degraded` 快照并继续，§8.17.8）。未安装、策略拒绝、连接器缺授权复用已有 `CAPABILITY_NOT_INSTALLED`、`CAPABILITY_POLICY_DENIED`、`CONNECTOR_AUTHORIZATION_MISSING` 等码，不输出原始异常、目录或凭证值。
 

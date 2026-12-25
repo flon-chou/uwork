@@ -24,6 +24,7 @@ async def test_workdir_is_execution_root_and_state_stays_internal(tmp_path: Path
     )
     workspace = await manager.get_workspace("acc", "agent1", "session1", "ws-1")
     try:
+        assert workspace.is_persistent is False
         assert workspace.workdir == str(space)
         assert await workspace.get_backend().getcwd() == str(space)
         assert workspace._skills_dir == str(account / "agents" / "agent1" / "skills")
@@ -33,6 +34,46 @@ async def test_workdir_is_execution_root_and_state_stays_internal(tmp_path: Path
         assert not (space / "skills").exists()  # 用户执行根不被能力分区污染
     finally:
         await manager.close_all()
+
+
+async def test_mcp_declarations_are_not_persisted_while_skills_stay_self_held(
+    tmp_path: Path,
+) -> None:
+    """关闭 `.mcp` 持久化：add_mcp 不落盘；技能列举仍走自持目录覆写（不受影响）。"""
+    from agentscope.mcp import HttpMCPConfig, MCPClient
+
+    workspace = SpaceExecutionWorkspace(
+        workdir=str(tmp_path / "exec"), state_root=str(tmp_path / "state")
+    )
+    await workspace.initialize()
+    await workspace.add_mcp(
+        MCPClient(name="connector-a", is_stateful=False,
+                  mcp_config=HttpMCPConfig(url="https://example.invalid/mcp")),
+        agent_id="agent1", session_id="s1",
+    )
+    live = await workspace.list_mcps(agent_id="agent1", session_id="s1")
+    assert [client.name for client in live] == ["connector-a"]
+    assert not (tmp_path / "state" / ".mcp").exists()
+    assert not (tmp_path / "exec" / ".mcp").exists()
+    assert await workspace.list_skills() == []  # 未传 SkillSource：仍由覆写面返回空
+
+
+def test_purge_legacy_mcp_files_removes_old_declarations(tmp_path: Path) -> None:
+    """旧版 `.mcp` 声明不再读取，启动清理删除残留且幂等。"""
+    from uwork_kernel.space.execution_root import purge_legacy_mcp_files
+
+    for agent in ("a1", "a2"):
+        directory = tmp_path / "agents" / agent
+        directory.mkdir(parents=True)
+        (directory / ".mcp").write_text("{}", encoding="utf-8")
+    (tmp_path / "agents" / "a3" / "skills").mkdir(parents=True)  # 无 .mcp 不受影响
+
+    purge_legacy_mcp_files(tmp_path)
+
+    assert not (tmp_path / "agents" / "a1" / ".mcp").exists()
+    assert not (tmp_path / "agents" / "a2" / ".mcp").exists()
+    assert (tmp_path / "agents" / "a3" / "skills").is_dir()
+    purge_legacy_mcp_files(tmp_path)  # 幂等
 
 
 async def test_sessions_with_different_roots_do_not_share_workspace(

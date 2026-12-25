@@ -4,12 +4,13 @@
 命令或 URL、启动参数、认证方式 auth_type（none/bearer/custom-header，oauth2 预留拒）、
 所需凭证 key_ref（name→key_ref 映射，§3.10 2026-12-02 纠错）与键元数据、权限声明）
 → 构造官方 ``StdioMCPConfig``/``HttpMCPConfig``（2.0.12 类型面=P-10f 核证回写 §3.10）
-→ 经 ``default_mcps``（新工作区播种，取 build_clients 产物）与公开
-``add_mcp(client, *, agent_id, session_id)``（既有工作区逐 agent 持久化注入）。
+→ http 模板经 ``default_mcps``（新工作区播种，取 build_clients 产物）；
+  全部 stdio 由会话预热经公开 ``add_mcp(client, *, agent_id, session_id)`` 注入
+  （锁外 connect 后只登记；``.mcp`` 不持久化）。
 
 运行时增量装配（§3.18 D11）由 ``connector_runtime.ConnectorRuntime`` 承担：按启用∩
-安装∩策略交集重建 default_mcps 活列表（管理器新建工作区取其当前内容），并对既有工作区
-增量增删——未分叉会话继承 default_mcps，``.mcp`` 已分叉 (agent, session) 逐对维护。
+安装∩策略交集重建 http 模板活列表；stdio 由会话预热逐连接器单飞连接；已分叉会话
+声明由运行时内存跟踪（弱引用）维护增删，不读 ``.mcp``。
 
 凭证红线：目录内零凭证明文——清单只存 key_ref；http 凭证只经运行时请求头注入，
 stdio 凭证只经 spawn-env 间接层（启动器命令由 LauncherFactory 覆盖，env 恒空），
@@ -312,24 +313,3 @@ def existing_agent_ids(basedir: Path) -> list[str]:
     if not root.is_dir():
         return []
     return sorted(entry.name for entry in root.iterdir() if entry.is_dir())
-
-
-def declared_mcp_sessions(workdir: Path) -> dict[tuple[str, str], set[str]]:
-    """``.mcp`` 已分叉 (agent_id, session_id) → 客户端名集（官方持久化格式，只读）。"""
-    path = workdir / ".mcp"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-    mcps = data.get("mcps") if isinstance(data, dict) else None
-    declared: dict[tuple[str, str], set[str]] = {}
-    if not isinstance(mcps, dict):
-        return declared
-    for agent_id, sessions in mcps.items():
-        if not isinstance(sessions, dict):
-            continue
-        for session_id, entries in sessions.items():
-            if isinstance(entries, list):
-                declared[(str(agent_id), str(session_id))] = {
-                    str(entry.get("name")) for entry in entries if isinstance(entry, dict)}
-    return declared

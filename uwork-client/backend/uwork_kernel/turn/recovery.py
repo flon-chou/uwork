@@ -371,9 +371,8 @@ def _handoff_reclaimable(
 
 
 def chain_round_services_lifespan(
-    app: Any,
-    recovery: RoundRecoveryService,
-    worker: SettleOutboxWorker,
+    app: Any, recovery: RoundRecoveryService, worker: SettleOutboxWorker,
+    *, preheat: Any = None,
 ) -> None:
     """官方 lifespan 后启动恢复/outbox，shutdown 反序清理所有已启动服务。"""
     official_lifespan = app.router.lifespan_context
@@ -381,8 +380,7 @@ def chain_round_services_lifespan(
     @asynccontextmanager
     async def chained(fa_app: Any) -> Any:
         async with official_lifespan(fa_app):
-            recovery_started = False
-            worker_started = False
+            recovery_started = worker_started = False
             try:
                 await recovery.start()
                 recovery_started = True
@@ -390,6 +388,8 @@ def chain_round_services_lifespan(
                 worker_started = True
                 yield
             finally:
+                if preheat is not None:
+                    await preheat.aclose()
                 try:
                     if worker_started:
                         await worker.stop()

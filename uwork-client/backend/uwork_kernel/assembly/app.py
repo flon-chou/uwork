@@ -74,8 +74,8 @@ from uwork_kernel.platform.identity import ticket_middleware_entry
 from uwork_kernel.platform.prompt_architecture import build_prompt_layering_factory
 from uwork_kernel.platform.runtime_auth import RuntimeAuthState, configure_auth
 from uwork_kernel.session.status_stream import TerminalStatusNotifier
+from uwork_kernel.space import execution_root as space_execution_root
 from uwork_kernel.space.delete_space import OfficialDeleteGateway
-from uwork_kernel.space.execution_root import purge_official_skill_partitions
 from uwork_kernel.space.manager import SpaceWorkspaceManager
 from uwork_kernel.space.policy import (
     PermissionModeWhitelistFilter,
@@ -204,8 +204,9 @@ def build_app(
         assembly_input = AssemblyInput(data_root, account_dir)
         # 首次发现已安装能力幂等初始化（仅无行时插 enabled=1；不覆盖既有显式停用）
         assembly_input.initialize_installed()
-        # 官方技能分区与种子退役（§3.2.1）：残留不再被读取，启动即清理
-        purge_official_skill_partitions(account_dir)
+        # 官方技能分区与旧 `.mcp` 声明退役：残留不再读取，启动即清理
+        space_execution_root.purge_official_skill_partitions(account_dir)
+        space_execution_root.purge_legacy_mcp_files(account_dir)
         secrets_store = ConnectorSecretStore()  # C2：主进程推送的内存副本（不落盘）
         spawn_tokens, launcher = build_indirection(  # §3.18 stdio spawn-env 间接层
             secret=secret, account_id=account_id, kernel_base_url=kernel_base_url)
@@ -317,7 +318,7 @@ def build_app(
         )
         app.state.round_recovery = recovery
         app.state.settle_worker = worker
-        chain_round_services_lifespan(app, recovery, worker)
+        chain_round_services_lifespan(app, recovery, worker, preheat=connector_preheat)
     if account_id is not None:
         app.add_middleware(PermissionModeWhitelistFilter)
         assert spaces_manager is not None  # 账号运行时必建（上文分支）

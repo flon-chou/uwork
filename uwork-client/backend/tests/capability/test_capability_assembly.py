@@ -128,41 +128,36 @@ def test_installed_capability_resolves_kind(env) -> None:
 
 async def _runtime(env) -> tuple[RuntimeAssembly, object]:
     """生产形态：账号级管理器，内部状态根＝accounts/<key>/agents/<agent_id>。"""
+    from uwork_kernel.connector.runtime import LiveSeedList
     from uwork_kernel.space.execution_root import ExecutionWorkspaceManager
 
     root, account_dir, _, tmp = env
-    manager = ExecutionWorkspaceManager(
-        str(account_dir), resolve_execution_root=lambda sid: str(tmp / f"exec-{sid}"))
     connectors = ConnectorRuntime(basedir=account_dir, user_id=ACCOUNT,
+                                  default_mcps=LiveSeedList(),
                                   secret_fetch=lambda ref: "tok")
+    manager = ExecutionWorkspaceManager(
+        str(account_dir), resolve_execution_root=lambda sid: str(tmp / f"exec-{sid}"),
+        default_mcps=connectors.default_mcps)
     runtime = RuntimeAssembly(AssemblyInput(root, account_dir), user_id=ACCOUNT,
                               basedir=account_dir, connectors=connectors, manager=manager)
     connectors.bind_manager(manager)
     return runtime, manager
 
 
-def _mcp_names(state_root: Path) -> list[str]:
-    persisted = json.loads((state_root / ".mcp").read_text(encoding="utf-8"))
-    return sorted(entry["name"] for entry in persisted["mcps"]["agent1"]["s1"])
-
-
-async def test_apply_connectors_injects_into_diverged_session_and_removes_on_disable(
-    env,
-) -> None:
+async def test_apply_connectors_injects_and_removes_on_disable(env) -> None:
     root, account_dir, _, _ = env
-    state_root = account_dir / "agents" / "agent1"  # 已分叉 (agent, session) 声明
-    state_root.mkdir(parents=True)
-    (state_root / ".mcp").write_text(json.dumps(
-        {"version": 2, "mcps": {"agent1": {"s1": []}}}), encoding="utf-8")
     runtime, manager = await _runtime(env)
-    await manager.get_workspace(ACCOUNT, "agent1", "s1")
+    workspace = await manager.get_workspace(ACCOUNT, "agent1", "s1")
 
-    assert (await runtime.apply_connectors())["applied"]
-    assert _mcp_names(state_root) == [CONNECTOR]
+    await runtime.apply_connectors()
+    await runtime.connectors.prepare_session(workspace, "agent1", "s1")  # type: ignore[attr-defined]
+    assert [client.name for client in await workspace.list_mcps(
+        agent_id="agent1", session_id="s1")] == [CONNECTOR]
+    assert not (account_dir / "agents" / "agent1" / ".mcp").exists()  # 不落盘
 
     _disable(account_dir, CONNECTOR)  # 停用先落本机状态表，再同步
-    assert (await runtime.apply_connectors())["removed"]
-    assert _mcp_names(state_root) == []
+    await runtime.apply_connectors()
+    assert await workspace.list_mcps(agent_id="agent1", session_id="s1") == []
 
 
 # —— 启停端点（§3.18；§3.11.1 契约） ——
@@ -515,3 +510,116 @@ async def test_market_plugin_install_goes_through_plugin_installer(env) -> None:
     store.set_enabled(child, False)
     assert store.is_enabled(pid) is True  # 父停用不关子项；子停用不关父项
     assert store.is_enabled(child) is False
+
+
+async def test_missing_referenced_connector_degrades_without_blocking_round() -> None:
+    """显式引用连接器未就绪（预热超时/失败）：本轮记 degraded 快照继续，不阻断整轮。"""
+    from types import SimpleNamespace
+
+    from uwork_kernel.capability.round_assembly import assemble_referenced
+
+    cid = "conncccc4444"
+    entry = SimpleNamespace(
+        view={
+            "capability_id": cid, "kind": "connector", "display_name": "文档库",
+            "version": "1.0.0", "selectable": True,
+        },
+        digest="d" * 64,
+        components=[],
+        kind="connector",
+    )
+
+    class Directory:
+        async def read(self) -> dict[str, object]:
+            return {cid: entry}
+
+        def require(self, entries: dict[str, object], capability_id: str, kind: str) -> object:
+            assert (capability_id, kind) == (cid, "connector")
+            return entry
+
+    class SkillStore:
+        async def entries(self) -> list[object]:
+            return []
+
+    class Workspace:
+        async def list_mcps(self, **_kwargs: object) -> list[object]:
+            return []
+
+    base_basic = SimpleNamespace(tools=[], skills_or_loaders=[], mcps=[])
+    toolkit, skills, snapshots = await assemble_referenced(
+        base_basic, directory=Directory(), skill_store=SkillStore(),  # type: ignore[arg-type]
+        workspace=Workspace(), agent_id="a", session_id="s",
+        selected=[{"capability_id": cid, "kind": "connector"}],
+        fixed=[], resume=False, default_mcps=None, other_groups=[],
+    )
+    assert skills == []
+    assert toolkit is not None
+    assert snapshots == [{
+        **entry.view,
+        "digest": entry.digest,
+        "components": [],
+        "tools": [],
+        "calls": [],
+        "assembly": "degraded",
+        "error_code": "CONNECTOR_DEGRADED",
+        "error_detail": "连接器未就绪",
+    }]
+
+
+async def test_plugin_snapshot_propagates_degraded_component_connector() -> None:
+    """插件内连接器组件本轮未就绪：父插件快照同步标 degraded，不显示已装配空工具。"""
+    from types import SimpleNamespace
+
+    from uwork_kernel.capability.round_assembly import assemble_referenced
+
+    plugin_id = "pluginaa2222"
+    cid = "conncccc4444"
+    connector_entry = SimpleNamespace(
+        view={
+            "capability_id": cid, "kind": "connector", "display_name": "文档库",
+            "version": "1.0.0", "selectable": True,
+        },
+        digest="d" * 64,
+        components=[],
+        kind="connector",
+    )
+    plugin_entry = SimpleNamespace(
+        view={
+            "capability_id": plugin_id, "kind": "plugin", "display_name": "组合包",
+            "version": "1.0.0", "selectable": True,
+        },
+        digest="p" * 64,
+        components=[cid],
+        kind="plugin",
+    )
+    entries = {cid: connector_entry, plugin_id: plugin_entry}
+
+    class Directory:
+        async def read(self) -> dict[str, object]:
+            return entries
+
+        def require(self, entries: dict[str, object], capability_id: str, kind: str) -> object:
+            assert kind == entries[capability_id].kind
+            return entries[capability_id]
+
+    class SkillStore:
+        async def entries(self) -> list[object]:
+            return []
+
+    class Workspace:
+        async def list_mcps(self, **_kwargs: object) -> list[object]:
+            return []
+
+    base_basic = SimpleNamespace(tools=[], skills_or_loaders=[], mcps=[])
+    _toolkit, _skills, snapshots = await assemble_referenced(
+        base_basic, directory=Directory(), skill_store=SkillStore(),  # type: ignore[arg-type]
+        workspace=Workspace(), agent_id="a", session_id="s",
+        selected=[{"capability_id": plugin_id, "kind": "plugin"}],
+        fixed=[], resume=False, default_mcps=None, other_groups=[],
+    )
+    by_id = {item["capability_id"]: item for item in snapshots}
+    assert by_id[cid]["assembly"] == "degraded"
+    assert by_id[plugin_id]["assembly"] == "degraded"
+    assert by_id[plugin_id]["error_code"] == "CONNECTOR_DEGRADED"
+    assert by_id[plugin_id]["error_detail"] == "连接器未就绪"
+    assert by_id[plugin_id]["tools"] == []

@@ -1,9 +1,11 @@
-"""轮内连接器降级投影（设计 §8.17.6/§8.17.8）。
+"""轮内连接器有界 join 与降级投影（设计 §8.17.6/§8.17.8）。
 
-轮次只读预热状态，不执行连接/刷新；仅对本轮引入（``capability_references``
-已引用）的连接器写入 ``monitor.capabilities`` 的 ``assembly=degraded`` 条目
-（``error_code`` 与 ``error_detail`` 同源），由任务监控面板在对应能力后告警。
-未引入连接器的预热/刷新失败与当前任务无关，不投影。轮次继续，不按失败轮处理。
+``list_tools()`` 在官方 ``get_toolkit`` 调用 ``workspace.list_mcps`` 前触发预热并做
+共享截止时间的有界 join（到期不取消后台连接，本轮显式降级）。仅对本轮引入
+（``capability_references`` 已引用）的连接器写入 ``monitor.capabilities`` 的
+``assembly=degraded`` 条目（``error_code`` 与 ``error_detail`` 同源），由任务监控
+面板在对应能力后告警。未引入连接器的预热/刷新失败与当前任务无关，不投影。
+轮次继续，不按失败轮处理。
 """
 
 from __future__ import annotations
@@ -15,7 +17,10 @@ from typing import Any
 from agentscope.middleware import MiddlewareBase
 from agentscope.workspace import LocalWorkspace
 
-from uwork_kernel.connector.preheat import ConnectorPreheat
+from uwork_kernel.connector.preheat import (
+    CONNECTOR_ROUND_JOIN_TIMEOUT,
+    ConnectorPreheat,
+)
 from uwork_kernel.turn.contract import event_type
 from uwork_kernel.turn.monitor import record_monitor
 from uwork_kernel.turn.store import PendingReplyStore
@@ -25,11 +30,21 @@ def _referenced_ids(monitor: dict[str, Any]) -> set[str]:
     references = monitor.get("capability_references")
     if not isinstance(references, list):
         return set()
-    return {
-        str(item.get("capability_id"))
-        for item in references
-        if isinstance(item, dict) and item.get("capability_id")
-    }
+    ids: set[str] = set()
+    for item in references:
+        if not isinstance(item, dict):
+            continue
+        capability_id = item.get("capability_id")
+        if capability_id:
+            ids.add(str(capability_id))
+        components = item.get("components")
+        if isinstance(components, list):
+            for child in components:
+                if isinstance(child, str) and child:
+                    ids.add(child)
+                elif isinstance(child, dict) and child.get("capability_id"):
+                    ids.add(str(child["capability_id"]))
+    return ids
 
 
 def _mark_degraded(monitor: dict[str, Any], connectors: list[dict[str, str]]) -> None:
@@ -49,8 +64,9 @@ def _mark_degraded(monitor: dict[str, Any], connectors: list[dict[str, str]]) ->
         error_detail = str(connector.get("reason") or "")
         existing = by_id.get(capability_id)
         if existing is not None:
-            if existing.get("assembly") in ("assembled", "loaded"):
-                continue  # 能力装配已证实可用，快照降级不得覆盖真实装配结果
+            if existing.get("assembly") in ("assembled", "loaded", "failed"):
+                # 已证实可用或续接 fail-closed 失败快照：不得被降级快照改写
+                continue
             existing["assembly"] = "degraded"
             existing["error_code"] = "CONNECTOR_DEGRADED"
             existing["error_detail"] = error_detail
@@ -76,7 +92,7 @@ def _mark_degraded(monitor: dict[str, Any], connectors: list[dict[str, str]]) ->
 
 
 class ConnectorRoundMiddleware(MiddlewareBase):
-    """只读预热状态；降级提示与 monitor 同源，不阻塞装配。"""
+    """轮内有界 join 预热；降级提示与 monitor 同源。"""
 
     def __init__(
         self,
@@ -90,11 +106,22 @@ class ConnectorRoundMiddleware(MiddlewareBase):
         self._preheat = preheat
         self._workspace = workspace
         self._agent_id = agent_id
+        self._session_id = session_id
         self._pending = pending
         self._bus = bus
-        # 装配第 2 步快照；REPLY_START 时再按实际 toolkit 复核（步骤 2–3 间预热
-        # 补齐的连接器已注入，不再报降级）
+        # 装配第 2 步快照；list_tools join 后刷新，REPLY_START 时再按实际 toolkit
+        # 复核（步骤 2–3 间预热补齐的连接器已注入，不再报降级）
         self._degraded = preheat.round_state(workspace, agent_id, session_id)
+
+    async def list_tools(self) -> list[Any]:
+        """官方 get_toolkit 在 workspace.list_mcps 前调用：触发预热并做有界 join。"""
+        await self._preheat.join(
+            self._workspace, self._agent_id, self._session_id,
+            timeout=CONNECTOR_ROUND_JOIN_TIMEOUT,
+        )
+        self._degraded = self._preheat.round_state(
+            self._workspace, self._agent_id, self._session_id)
+        return []
 
     def _verified_degraded(self, agent: Any) -> list[dict[str, str]]:
         """按实际 toolkit 复核降级快照：已在 basic 工具组挂载的 MCP 不算不可用。"""

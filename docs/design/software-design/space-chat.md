@@ -588,22 +588,25 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 - 每段以单调时钟记录耗时，`REPLY_START` 结束装配计时；`monitor.assembly = {segments:[{step, key, duration_ms}], total_ms}` 随该轮 `monitor_json` 持久化，经既有轮读形状返回，另打 DEBUG 日志。入队到开轮的总延迟减去装配各段之和＝队列/调度等待；未定位的剩余时间不得声称已解决。
 - 口径以官方第 1–6 步为准；新增/合并段必须同步本节与 `MonitorRound` 契约，不另立私有口径。
 
-**连接器预热与降级状态机**（会话/工作区生命周期，轮次内只读）：
+**连接器预热与降级状态机**（会话/工作区生命周期；轮内一次有界 join）：
 
 | 状态 | 进入 | 轮次行为 |
 |---|---|---|
-| `cold` | 会话创建或工作区激活前（尚未触发预热） | 轮次只读、不等待预热；默认继承/已声明默认连接器照常可用，依赖会话级注入的连接器记降级原因（`预热未完成`） |
-| `warming` | 预热开始（会话/工作区生命周期或凭证变更事件） | 同 cold：不等待预热；仅依赖会话级注入的连接器记降级原因 |
-| `ready` | 全部启用连接器凭证与连接就绪 | 正常注入 |
-| `degraded` | 本轮引入的单个连接器超时/失败/未授权 | 跳过该连接器并在 `monitor.capabilities` 写 `degraded` 条目（含 `error_detail` 原因）；轮次继续，面板能力区对应能力之后告警 icon 悬停展示 |
+| `cold` | 会话创建或工作区激活前（尚未触发预热） | `ConnectorRoundMiddleware.list_tools()` 触发预热并做有界 join；未就绪连接器记降级原因（`预热未完成`） |
+| `warming` | 预热开始（会话读路径、凭证变更或轮内触发） | 共享一个 join 截止时间（10s）；到时不取消后台连接，未就绪连接器本轮缺失并记降级原因（`预热超时`） |
+| `ready` | 全部启用 stdio 连接器连接就绪 | 正常注入 |
+| `degraded` | 轮内 join 超时、单连接器 connect 超时/失败/未授权 | 跳过该连接器并在 `monitor.capabilities` 写 `degraded` 条目（含 `error_detail` 原因）；轮次继续，面板能力区对应能力之后告警 icon 悬停展示 |
 
-- 凭证刷新为事件驱动（凭证变更时），不得每轮同步刷新；刷新失败把对应连接器置 `degraded`。降级连接器的重试触发面固定为：下次发送或进入会话时预热重试，或能力规格变更（`spec_revision` 递增）使就绪态失效后重试；不设后台轮询。
-- `CONNECTOR_OPERATION_TIMEOUT` 只是单连接器操作超时：超时只放弃该连接器并置降级，不得推迟开轮、不得阻塞其他连接器与工具装配。
-- 降级只经 `monitor.capabilities` 的 `degraded` 状态投影（`error_code=CONNECTOR_DEGRADED`、`error_detail` 为原因），不另发轮内提示事件；告警由当前任务监控面板展示（§8.16.4），`CONNECTOR_DEGRADED` 不算失败轮。
-- **降级投影范围（2026-12-25 系统化修订）**：`monitor.capabilities` 的 `degraded` 条目只针对本轮 `capability_references` 已引入的连接器投影（`_mark_degraded` 按引用过滤）；未引入的连接器即使预热失败、凭证刷新失败或缺授权也不写降级条目、面板不提示（新任务不引入连接器即零告警）。
-- **冷/预热中降级范围（2026-12-25 走查登记）**：cold/warming 只报依赖会话级注入的连接器（凭证 stdio，或已分叉 `.mcp` 声明缺该连接器的会话）；默认模板继承或分叉已声明的默认连接器不依赖预热补齐，冷/预热中一律不报不可用（避免新会话首轮预热竞态误报）。
+- **连接边界**：`default_mcps` 只保留 stateless http 模板；全部 stdio（含无凭证默认连接器）移出模板，由 UWork 会话预热统一「锁外并行 `connect()`（单连接器 `CONNECTOR_OPERATION_TIMEOUT=30s` 硬超时）→ 成功后 `add_mcp(已连接)`」注入；失败或超时不写新声明（重建/刷新路径先移除旧声明），正常单会话路径下官方 `list_mcps` 不再触发冷连接。
+- **轮内有界 join**：`ConnectorRoundMiddleware.list_tools()`（官方 `get_toolkit` 在 `workspace.list_mcps` 之前调用）对该会话在途预热做整体 join，共享截止时间 `CONNECTOR_ROUND_JOIN_TIMEOUT=10s`（不按连接器累加）；到期后本轮显式降级、缺该连接器，后台任务继续连接，后续轮自动恢复；同一连接器 join 超时后在其任务落定前不重复等待。预热任务在 app shutdown 经 `ConnectorPreheat.aclose()` 取消并等待。
+- **失败退避**：单连接器失败记原因并按指数退避（1s 起 ×2、上限 60s）计算下次可重试时间；成功、凭证刷新或 `spec_revision` 变更重置；重试触发面为下次发送、进入会话或轮内 join 触发预热（到期重试），不设后台轮询。原因区分 `预热超时`/`连接超时`/`凭证未授权`/`连接失败`。声明记录就绪规格快照：连接器规格变更（同 ID 升级/更新）后下一次激活预热按新规格「移除旧声明→重连→`add_mcp`」重建。
+- **已知残留边界（团队共享工作区）**：多个会话共享同一官方工作区实例且 live stateful 数超过官方容量上限时，官方 LRU 淘汰可移除某会话 live 实例，随后官方 `list_mcps` 重建该实例仍走官方无超时懒连接（官方容量机制；`PER_SESSION` 独立工作区不触发）。预热就绪状态基于 UWork 已声明/已注入事实，不感知该外部淘汰。
+- 凭证刷新为事件驱动（凭证变更时），不得每轮同步刷新；刷新失败把对应连接器置 `degraded`。stdio 刷新重建按「移除旧声明 → 新副本 connect → `add_mcp`」顺序，超出单连接器超时带 `refresh` 标记上报。
+- 降级只经 `monitor.capabilities` 的 `degraded` 状态投影（`error_code=CONNECTOR_DEGRADED`、`error_detail` 为原因），不另发轮内提示事件；告警由当前任务监控面板展示（§8.16.4），`CONNECTOR_DEGRADED` 不算失败轮。显式引用连接器本轮未就绪时能力装配记 `degraded` 快照并继续（不再以 `CAPABILITY_ASSEMBLY_FAILED` 阻断整轮）；其他装配错误仍执行前阻断。
+- **降级投影范围（2026-12-25 系统化修订）**：`monitor.capabilities` 的 `degraded` 条目只针对本轮 `capability_references` 已引入的连接器投影（`_mark_degraded` 按引用过滤，并展开引用项的插件 `components`）；未引入的连接器即使预热失败、凭证刷新失败或缺授权也不写降级条目、面板不提示（新任务不引入连接器即零告警）。插件组件连接器降级时父插件快照同步标记 degraded/failed。
+- **连接器持久化（2026-12-25 竞品对照裁定）**：连接器声明真源＝启用目录＋启停状态表，运行时按会话激活重建；`SpaceExecutionWorkspace` 关闭官方 `.mcp` 持久化（`is_persistent=False`），不再读取或写入 `.mcp`，避免多会话 workspace 实例共享 `agents/<agent_id>/.mcp` 时丢更新。技能自持目录与插件装配不受影响。
 - **工作区实例归属（2026-12-25 走查登记）**：预热状态按会话实际使用的官方工作区实例缓存（官方会话记录 `config.workspace_id` 经工作区管理器解析，轮内中间件与预热共用同一实例；不得按缺省 `workspace_id` 取实例——按会话隔离会新发实例，状态查不到将误报降级）。刷新错误按 `agent_id/session_id` 归属过滤，无归属的装配级错误（如缺授权）全局生效；降级条目的连接器展示名取 `capability.json` 的 `display_name`（缺失回落能力 ID）。
-- **启动错误登记与装配复核（2026-12-25 走查登记）**：`bootstrap` 启动播种的缺授权等装配级错误同样登记并参与全局降级投影（不再只记 WARN）；`ConnectorRoundMiddleware` 在 `REPLY_START` 时按实际 toolkit basic 工具组的 MCP 复核降级快照，步骤 2–3 间预热补齐的连接器不再报降级；能力装配晚于 `REPLY_START` 成功（`assembled/loaded`）的条目也不被降级快照覆盖。
+- **启动错误登记与装配复核（2026-12-25 走查登记）**：`bootstrap` 启动播种的缺授权等装配级错误同样登记并参与全局降级投影（不再只记 WARN）；`ConnectorRoundMiddleware` 在 `list_tools` join 后刷新降级快照，`REPLY_START` 时按实际 toolkit basic 工具组的 MCP 复核降级快照，步骤 2–3 间预热补齐的连接器不再报降级；能力装配晚于 `REPLY_START` 成功（`assembled/loaded`）的条目也不被降级快照覆盖。
 
 ### 8.17.9 错误码索引（定义以 §8.14 为准）
 
@@ -611,7 +614,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 |---|---|---|
 | `CHAT_RESULT_UNKNOWN`（既有） | 发送/编辑结果无法确认（超时或无官方回执；计划所称「调度超时」落到此码，不新增同义码） | 只显式 reconcile；不自动重发；核对前不提供重试入口 |
 | `CHAT_DISPATCH_CONFLICT`（既有） | 同 `client_message_id` 载荷摘要不一致（发送幂等冲突） | 409；新幂等键重试或编辑后重发 |
-| `CONNECTOR_DEGRADED`（新增） | 本轮引入的连接器不可用（超时/失败/未授权），轮次继续 | 仅对本轮引入连接器落 `monitor.capabilities` 的 `degraded` 条目（`error_detail` 为原因），能力区对应能力之后告警 icon 悬停展示；不阻塞开轮；不算失败轮 |
+| `CONNECTOR_DEGRADED`（新增） | 本轮引入的连接器不可用（预热超时/连接超时/失败/未授权），轮次继续 | 仅对本轮引入连接器落 `monitor.capabilities` 的 `degraded` 条目（`error_detail` 为原因），能力区对应能力之后告警 icon 悬停展示；有界 join 后仍未就绪才降级，后台继续连接、后续轮恢复；不算失败轮 |
 | `CHAT_DISPATCH_ORPHANED`（新增） | 受理记录所属轮次已失活（§8.17.7 无痕失活支） | 对账与读取路径置 `failed`；气泡内原因＋重试/编辑后重发 |
 | `CHAT_DISPATCH_SETUP_FAILED`（新增） | 装配阶段失败：官方已写该派发的失败终态轮但内核未开轮（§8.17.7 装配失败支） | 对账补记本地终态事实并置 `failed`；气泡内原因＋重试/编辑后重发 |
 | `CHAT_SESSION_TITLE_INVALID`（新增） | 手动改名不合法（空或超过 1–50 字符；计数单位按 UAX #29 字素簇） | 422；改名弹窗内就地提示，不关闭弹窗 |

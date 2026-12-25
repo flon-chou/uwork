@@ -22,8 +22,9 @@ from uwork_kernel.assembly.cli import load_platform_public_key
 from uwork_kernel.capability.assembly import AssemblyInput, RuntimeAssembly
 from uwork_kernel.capability.org import OrgFetch
 from uwork_kernel.connector.launcher import LauncherFactory
-from uwork_kernel.connector.runtime import ConnectorRuntime, connector_refresh
+from uwork_kernel.connector.runtime import ConnectorRuntime
 from uwork_kernel.connector.secrets import ConnectorSecretStore
+from uwork_kernel.connector.sync import connector_refresh
 from uwork_kernel.expert.sync import ExpertSync
 from uwork_kernel.installer.core import CapabilityInstaller
 from uwork_kernel.installer.recover import reconcile

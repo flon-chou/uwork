@@ -356,6 +356,19 @@ html[data-uw-font-size="large"] .uw-app-dock {
   color: var(--uw-text-primary);
   padding: 0;
 }
+/* 助手气泡铺满阅读列（2026-12-25）：AntD start 气泡默认 padding-inline-end:15% 会把
+   状态分割线与展开详情收窄到列宽 85%；助手裸排占满整列并随窗口自适应。
+   用户气泡仍保留默认左留白，维持左右视觉区分。 */
+.uw-chat .ant-bubble-list .ant-bubble.ant-bubble-start:not(.ant-bubble-divider):not(.ant-bubble-system) {
+  padding-inline-end: 0;
+}
+.uw-chat .ant-bubble.uw-chat-assistant-bubble {
+  width: 100%;
+}
+.uw-chat .ant-bubble.uw-chat-assistant-bubble .ant-bubble-body,
+.uw-chat .ant-bubble.uw-chat-assistant-bubble .ant-bubble-content {
+  width: 100%;
+}
 .uw-chat .ant-bubble-content-outlined {
   background: var(--uw-bg-subtle);
   border-color: var(--uw-border-subtle);
@@ -1229,6 +1242,7 @@ html[data-uw-font-size="large"] .uw-app-dock {
   display: flex;
   flex-direction: column;
   gap: var(--uw-space-2);
+  width: 100%;
   max-width: 100%;
   min-width: 0;
 }
@@ -1373,9 +1387,10 @@ html[data-uw-font-size="large"] .uw-app-dock {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin-top: 2px;
-  /* 顶层零左缩进、组内子项 2px 极紧（层级靠图标/颜色区分）；组内唯一滚动容器，限高纵向滚动 */
-  padding-left: 2px;
+  margin: 2px 0 0 8px;
+  /* 常驻左侧导引竖线（2026-12-25）：对齐组头折角列，折叠与展开同一结构不跳变；组内唯一滚动容器，限高纵向滚动 */
+  padding-left: 10px;
+  border-left: 1px solid var(--uw-border-divider);
   max-height: 320px;
   overflow-y: auto;
 }

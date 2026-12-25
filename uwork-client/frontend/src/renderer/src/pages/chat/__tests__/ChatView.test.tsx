@@ -371,6 +371,19 @@ describe("执行链样式契约", () => {
     const css = chatCss();
     expect(css).toMatch(/\.uw-step-group-head\[data-status="已失败"\] \.uw-step-group-title\s*\{[^}]*color:\s*var\(--uw-status-error-text\)/s);
   });
+
+  it("助手气泡铺满阅读列：取消 15% 右留白，分割线与展开详情随列宽自适应", () => {
+    const css = chatCss();
+    expect(css).toMatch(/\.uw-chat \.ant-bubble-list \.ant-bubble\.ant-bubble-start:not\(\.ant-bubble-divider\):not\(\.ant-bubble-system\)\s*\{[^}]*padding-inline-end:\s*0/s);
+    expect(css).toMatch(/\.uw-chat \.ant-bubble\.uw-chat-assistant-bubble\s*\{[^}]*width:\s*100%/s);
+    expect(css).toMatch(/\.uw-chat-assistant-blocks\s*\{[^}]*width:\s*100%/s);
+  });
+
+  it("行区常驻左侧导引竖线（折叠与展开一致），使用分割线 token", () => {
+    const css = chatCss();
+    expect(css).toMatch(/\.uw-step-rows\s*\{[^}]*border-left:\s*1px solid var\(--uw-border-divider\)/s);
+    expect(css).not.toMatch(/\.uw-step-rows\[data-rail\]/);
+  });
 });
 
 // ---------------------------------------------------------------------------

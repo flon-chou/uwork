@@ -47,6 +47,35 @@ describe("终态工具呈现（W7c）", () => {
   });
 });
 
+describe("行区常驻左侧导引竖线", () => {
+  const twoSteps = roundOf([
+    tool("success", { title: "读取", result_text: "第一份" }),
+    tool("success", { title: "写入", result_text: "第二份" }),
+  ]);
+
+  it("多行组展开后行区存在且不依赖展开态切换导引线标记", () => {
+    const { rerender } = render(
+      <ProcessGroup round={twoSteps} status="已处理" open onToggle={() => {}} settled />,
+    );
+    const rows = document.querySelector(".uw-step-rows");
+    expect(rows).not.toBeNull();
+    expect(rows?.hasAttribute("data-rail")).toBe(false);
+    rerender(<ProcessGroup round={twoSteps} status="已处理" open={false} onToggle={() => {}} settled />);
+    expect(document.querySelector(".uw-step-rows")).toBeNull();
+  });
+
+  it("单行组折叠与展开态行区一致（竖线常驻）", () => {
+    render(
+      <ProcessGroup round={roundOf([tool("success", { title: "读取", result_text: "详情" })])}
+        status="已处理" open onToggle={() => {}} settled />,
+    );
+    expect(document.querySelector(".uw-step-rows")?.hasAttribute("data-rail")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /读取/ }));
+    expect(document.querySelector(".uw-step-rows")?.hasAttribute("data-rail")).toBe(false);
+    expect(screen.getByText("详情")).toBeInTheDocument();
+  });
+});
+
 describe("等待不算运行也不算失败（W7c）", () => {
   it("等待用户决定时工具行静态呈现，不转执行圈、不标失败", () => {
     render(<ProcessGroup

@@ -11,6 +11,7 @@ import { formatTimestamp, mainLog, resolvedLogLevel } from "./logging";
 import { withTraceHeader } from "./trace";
 import { isAccountKey } from "../shared/safe-ids";
 import { errorNameOf } from "../shared/safe-error";
+import { deviceTimezone } from "./device-environment";
 
 const clientRoot = path.resolve(__dirname, "..", "..");
 
@@ -164,6 +165,14 @@ export class KernelSupervisor {
     while (Date.now() < deadline) {
       if (await this.healthy(port)) {
         mainLog("INFO", "main", "kernel.ready", { ...accountKeyField(accountId), port });
+        try {
+          await this.pushEnvironment();
+        } catch (error) {
+          mainLog("WARN", "main", "kernel.environment_push_failed", {
+            ...accountKeyField(accountId),
+            error: errorNameOf(error),
+          });
+        }
         await this.onReady?.(accountId);
         return port;
       }
@@ -212,6 +221,21 @@ export class KernelSupervisor {
       }),
     });
     if (!response.ok) throw new Error(`内核认证状态推送失败（${response.status}）`);
+  }
+
+  /** 设备环境唯一推送点：内核就绪后与系统唤醒后各推一次（时区变更无需重启内核）。 */
+  async pushEnvironment(): Promise<void> {
+    const timezone = deviceTimezone();
+    if (timezone === null) return; // 探测失败不推：内核保持无环境事实，不写错误时区
+    const response = await this.request("/v1/device/environment", {
+      method: "PUT",
+      headers: {
+        "content-type": "application/json",
+        "x-uwork-kernel-ticket": this.ticket(this.activeAccount ?? "healthcheck"),
+      },
+      body: JSON.stringify({ timezone }),
+    });
+    if (!response.ok) throw new Error(`内核环境状态推送失败（${response.status}）`);
   }
 
   /** 停止并等待被监管进程退出（§3.2：切号前完全停止旧运行时）。 */

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, nativeTheme } from "electron";
+import { app, BrowserWindow, nativeTheme, powerMonitor } from "electron";
 import { mkdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
@@ -256,6 +256,12 @@ async function bootstrap(): Promise<void> {
   registerKbDocStream();
   registerCapabilitiesIpc(); // 阶段 5 T-b03：能力市场消费面 IPC
   registerExpertsIpc(); // 阶段 5 T-b08：专家域 IPC
+  // 系统唤醒后重推时区：运行中改时区或出差换时区无需重启内核（US-CLI-209）。
+  powerMonitor.on("resume", () => {
+    void supervisor.pushEnvironment().catch((error: unknown) => {
+      mainLog("WARN", "main", "kernel.environment_push_failed", { error: errorNameOf(error) });
+    });
+  });
   // 窗口态 IPC：全屏判定官方事件桥（切换钮锚点消费，见 AppShell）
   registerWindowIpc(() => (win.isDestroyed() ? null : win));
   // 首帧种子携带同一 selection 的明度与壁纸主题 ID，启动层在 bundle 到达前即可正确配色；

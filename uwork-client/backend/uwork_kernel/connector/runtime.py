@@ -44,7 +44,7 @@ from uwork_kernel.connector.secrets import (
 )
 
 
-def _state_root(workspace: LocalWorkspace) -> Path:
+def workspace_state_root(workspace: LocalWorkspace) -> Path:
     """内部状态根：执行根工作区的 skills/sessions/.mcp 落账号内部（§8.3 解耦）。"""
     state_root = getattr(workspace, "state_root", None)
     return Path(state_root if state_root is not None else workspace.workdir)
@@ -117,6 +117,7 @@ class ConnectorRuntime:
             eligible, errors = self._eligible(load_specs(capability_dirs))
             for problem in errors:
                 LOGGER.warning("连接器启动播种跳过：%s", problem["message"])
+            self.last_apply_errors = list(errors)
             self._specs = {spec.capability_id: spec for spec in eligible}
             self.default_mcps[:] = self._build(
                 [spec for spec in eligible if not self._is_stdio_credentialed(spec)])
@@ -146,8 +147,7 @@ class ConnectorRuntime:
             missing = missing_key_refs(spec, self._secret_fetch)
             if missing:
                 errors.append({
-                    "capability_id": spec.capability_id,
-                    "code": CONNECTOR_AUTHORIZATION_MISSING,
+                    "capability_id": spec.capability_id, "code": CONNECTOR_AUTHORIZATION_MISSING,
                     "message": "连接器凭证未授权，拒绝装配：" + ",".join(
                         ref.rsplit(":", 1)[-1] for ref in missing),
                 })
@@ -180,8 +180,7 @@ class ConnectorRuntime:
         return {"command": spec.command, "args": list(spec.args), "env": env}
 
     async def _add(self, workspace: LocalWorkspace, agent_id: str, session_id: str,
-                   name: str, applied: list[str],
-                   errors: list[dict[str, object]], *,
+                   name: str, applied: list[str], errors: list[dict[str, object]], *,
                    refresh: bool = False) -> None:
         """逐会话注入一个客户端；``refresh``＝凭证刷新上下文（stdio 重建）。
 
@@ -190,7 +189,8 @@ class ConnectorRuntime:
         """
 
         def failure(message: str) -> dict[str, object]:
-            entry: dict[str, object] = {"capability_id": name, "message": message}
+            entry: dict[str, object] = {"capability_id": name, "message": message,
+                                        "agent_id": agent_id, "session_id": session_id}
             if refresh:
                 entry["refresh"] = True
             return entry
@@ -256,7 +256,7 @@ class ConnectorRuntime:
             workspace = await self._manager.get_workspace(self._user_id, agent_id, "")
             workspace.default_mcps = list(self.default_mcps)  # 未分叉会话继承面
             for (mcp_agent, session_id), names in declared_mcp_sessions(
-                    _state_root(workspace)).items():
+                    workspace_state_root(workspace)).items():
                 for name in sorted(set(templates) - names):
                     await self._add(workspace, mcp_agent, session_id, name, applied, errors)
                 for name in sorted(seeded - names):
@@ -295,14 +295,13 @@ class ConnectorRuntime:
 
         def record(capability_id: str, message: str) -> None:
             failures.append({"capability_id": capability_id, "message": message,
-                             "refresh": True})
+                             "refresh": True, "agent_id": agent_id, "session_id": session_id})
             LOGGER.warning("连接器凭证刷新失败（%s/%s:%s）：%s",
                            agent_id, session_id, capability_id, message)
 
         try:
             live = await asyncio.wait_for(
-                workspace.list_mcps(
-                    agent_id=agent_id or None, session_id=session_id or None),
+                workspace.list_mcps(agent_id=agent_id or None, session_id=session_id or None),
                 timeout=self._op_timeout)
         except TimeoutError:
             record("", _timeout_message(self._op_timeout))
@@ -327,7 +326,8 @@ class ConnectorRuntime:
 
     def enabled_connectors(self) -> list[dict[str, str]]:
         """当前启用连接器清单（预热未完成时的降级提示面）。"""
-        return [{"capability_id": cid, "name": cid} for cid in sorted(self._specs)]
+        return [{"capability_id": cid, "name": self._specs[cid].display_name or cid}
+                for cid in sorted(self._specs)]
 
     async def ensure_session(
             self, workspace: LocalWorkspace, agent_id: str, session_id: str
@@ -339,7 +339,7 @@ class ConnectorRuntime:
         """
         key = (agent_id, session_id)
         seen = self._ensured.setdefault(workspace, set())
-        declared = declared_mcp_sessions(_state_root(workspace))
+        declared = declared_mcp_sessions(workspace_state_root(workspace))
         explicit = declared.get(key)
         failures: list[dict[str, object]] = []
         if key not in seen:
@@ -348,8 +348,7 @@ class ConnectorRuntime:
                     if explicit is not None and name in explicit:
                         await asyncio.wait_for(
                             workspace.remove_mcp(
-                                name, agent_id=agent_id or None,
-                                session_id=session_id or None),
+                                name, agent_id=agent_id or None, session_id=session_id or None),
                             timeout=self._op_timeout)
                 elif explicit is None or name in explicit:
                     continue

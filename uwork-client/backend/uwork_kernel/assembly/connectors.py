@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from agentscope.tool import AskUser
@@ -19,15 +20,21 @@ def build_connector_wiring(
     workspace_manager: Any,
     account_id: str,
     attachment_tools: Any,
+    workspace_id_of: Callable[[str, str, str], Awaitable[str | None]],
 ) -> tuple[ConnectorPreheat, Any, Any]:
     """返回预热器、轮内降级中间件工厂与带步骤 3 打点的工具工厂。"""
 
-    preheat = ConnectorPreheat(
-        connectors,
-        workspace_of=lambda session_id, agent_id: workspace_manager.get_workspace(
-            account_id, agent_id, session_id
-        ),
-    )
+    async def workspace_of(session_id: str, agent_id: str) -> Any:
+        # 必须用官方会话记录的 workspace_id 取实例：按会话隔离的工作区管理器在
+        # 缺省 id 时会现发新实例，预热状态便挂不到轮次实际使用的工作区上。
+        workspace_id = await workspace_id_of(account_id, agent_id, session_id)
+        if workspace_id is None:
+            raise LookupError(f"会话未绑定官方工作区实例：{session_id}")
+        return await workspace_manager.get_workspace(
+            account_id, agent_id, session_id, workspace_id
+        )
+
+    preheat = ConnectorPreheat(connectors, workspace_of=workspace_of)
     round_factory = build_connector_round_factory(preheat, pending, bus)
     traced_tools = attachment_tools
     if attachment_tools is not None:

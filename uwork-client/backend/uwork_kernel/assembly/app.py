@@ -73,6 +73,7 @@ from uwork_kernel.platform.device import read_device_record
 from uwork_kernel.platform.identity import ticket_middleware_entry
 from uwork_kernel.platform.prompt_architecture import build_prompt_layering_factory
 from uwork_kernel.platform.runtime_auth import RuntimeAuthState, configure_auth
+from uwork_kernel.session.status_stream import TerminalStatusNotifier
 from uwork_kernel.space.delete_space import OfficialDeleteGateway
 from uwork_kernel.space.execution_root import purge_official_skill_partitions
 from uwork_kernel.space.manager import SpaceWorkspaceManager
@@ -126,6 +127,7 @@ def build_app(
     enable_engine_wal(engine_db)
     storage = AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{engine_db}")
     message_bus = InMemoryMessageBus()
+    workspace_id_of = build_workspace_id_of(storage)
     diagnostics_sink = DiagnosticsQueue()
     kb_runtime: KbRuntime | None = None
     # 登录态经 UWORK_KERNEL_BEARER 注入（未注入＝离线透传）；轮登记/outbox 落 platform.db（§7.2）。
@@ -141,8 +143,11 @@ def build_app(
         pending_store = PendingReplyStore(account_dir / "platform.db")
         resolver = RoundContextResolver(spaces_manager.workspace_space_status)
         platform_db = account_dir / "platform.db"
-        coordinator = RoundCloseCoordinator(pending_store, db_path=platform_db, cloud=billing)
-        workspace_id_of = build_workspace_id_of(storage)
+        status_notifier = TerminalStatusNotifier()
+        coordinator = RoundCloseCoordinator(
+            pending_store, db_path=platform_db, cloud=billing,
+            on_terminal=status_notifier.notify,
+        )
         billing_factory = build_billing_middleware_factory(
             billing, pending_store, coordinator, resolver, platform_db, message_bus, workspace_id_of
         )
@@ -243,9 +248,10 @@ def build_app(
             workspace_manager=workspace_manager,
             account_id=account_id,
             attachment_tools=attachment_assembly.tools,
+            workspace_id_of=workspace_id_of,
         )
         agent_middlewares = build_agent_middlewares_factory(AgentMiddlewareDeps(
-            round_timing_factory=build_round_timing_factory(pending_store),
+            round_timing_factory=build_round_timing_factory(pending_store, message_bus),
             prompt_factory=prompt_factory,
             billing_factory=billing_factory,
             connector_round_factory=connector_round_factory,
@@ -340,7 +346,7 @@ def build_app(
         app.include_router(build_runtime_auth_router(auth_state))
         assert pending_store is not None and coordinator is not None
         app.include_router(build_interrupt_router(pending_store, coordinator))
-        register_account_chat_routes(
+        hub = register_account_chat_routes(
             app,
             account_id=account_id,
             account_dir=account_dir,
@@ -356,6 +362,8 @@ def build_app(
             references=references,
             preheat=(connector_preheat.schedule if connector_preheat is not None else None),
         )
+        status_notifier.attach(hub.refresh)
+        status_notifier.bind_lifespan(app)
         app.include_router(
             build_attachment_router(
                 account_id=account_id, db_path=account_dir / "platform.db",

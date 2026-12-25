@@ -177,6 +177,30 @@ async def test_terminal_paths_share_one_outbox_row(tmp_path: Path) -> None:
     assert pending == ("terminal", "interrupted", None, 2)
     # 云端终态延迟到官方运行真正结束，由 settle outbox 投递；REPLY_END 不直接 transition。
     assert cloud.calls == []
+    # batch yes 不依赖云端轮读：终态落库不等网络（只 unknown 需先核对云端）
+    assert cloud.reads == []
+
+
+async def test_terminal_write_notifies_listener(
+    store: PendingReplyStore, db: Path,
+) -> None:
+    """终态落库即通知（状态通道即时刷新），不等周期扫描。"""
+    cloud = RecordingCloud()
+    calls: list[str] = []
+    coordinator = RoundCloseCoordinator(
+        store, db_path=db, cloud=cloud, on_terminal=lambda: calls.append("terminal"),
+    )
+    store.upsert_started(
+        reply_id="reply-notify", session_id=SESSION, space_id=SPACE,
+        model_id=MODEL, billable=True, batch_state=BatchState.YES,
+        expires_at=EXPIRES,
+    )
+    await coordinator.mark_terminal(
+        "reply-notify", product_state="completed",
+        finished_reason="completed", stop_reason=None,
+    )
+    assert calls == ["terminal"]
+    assert cloud.reads == []
 
 
 async def test_second_terminal_call_stays_idempotent(
@@ -1167,6 +1191,29 @@ async def test_round_read_carries_terminal_at_only_after_terminal(tmp_path: Path
     assert terminal["terminal_at"] is not None
     moment = datetime.fromisoformat(str(terminal["terminal_at"]))
     assert moment.tzinfo is not None  # 带时区 ISO8601（§8.17.3）
+
+
+async def test_round_read_rereads_terminal_after_cloud_wait(tmp_path: Path) -> None:
+    """云端轮读期间终态落库：返回形状必须带最新终态事实（不得回退为旧快照）。"""
+    db_path = tmp_path / "platform.db"
+    create_platform_schema(db_path)
+    store = PendingReplyStore(db_path)
+    store.upsert_started("r-race", "s-race", billable=True, batch_state="yes")
+
+    class RacingCloud(RecordingCloud):
+        async def get_round(self, reply_id: str) -> dict:
+            store.transition(
+                reply_id, run_state="terminal", close_finished_reason="completed",
+            )
+            return await super().get_round(reply_id)
+
+    service = RoundReadService(
+        account_id="account-round", db_path=db_path,
+        cloud=RacingCloud(status="closed"), pending=store,
+    )
+    view = await service.round("s-race", "r-race")
+    assert view["run_state"] == "terminal"
+    assert view["terminal_at"] is not None
 
 
 class _RejectingWaitCloud(ScriptedPrecheckCloud):

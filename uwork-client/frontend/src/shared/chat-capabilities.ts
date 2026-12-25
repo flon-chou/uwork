@@ -25,6 +25,8 @@ export interface CapabilityCall {
 export interface AssembledCapability extends CapabilityReference {
   assembly: "assembled" | "loaded" | "failed" | "degraded";
   error_code?: string;
+  /** 装配降级/失败原因（用户语言；监控面板告警悬停展示）。 */
+  error_detail?: string;
   tools: string[];
   calls: CapabilityCall[];
 }
@@ -72,6 +74,8 @@ export interface MonitorRound {
   session_id: string;
   reply_id: string;
   local_version: number;
+  /** 轮次开始时刻（带时区 ISO8601；监控面板聚合按此判最新轮，缺失时回落数组顺序）。 */
+  started_at?: string | null;
   run_state: string;
   finished_reason?: string;
   /** 停止原因（§8.17.1；终态/拒绝轮与 finished_reason 同源）。 */

@@ -1762,3 +1762,55 @@ describe("终态补读：terminal_at 后到时 footer 即时补齐（W7 真机�
     expect(getRound.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe("终态轮投影随流推送（结束时间不靠轮询）", () => {
+  it("REPLY_END 后 chat_monitor_updated 携带终态事实即刻补齐 footer 结束时间", async () => {
+    // 轮读始终停在未封账形态：证明 footer 的结束时间来自实时推送而非轮询回包
+    const getRound = vi.fn(async () => ({
+      status: 200,
+      body: {
+        session_id: "s-chat-1", reply_id: "r1", status: "open", state_version: 1,
+        local_version: 5, run_state: "running", finished_reason: "",
+        worked_ms: 0, segment_started_at: null, terminal_at: null, monitor: null,
+      },
+    }));
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
+      send: sessionEchoSend(),
+      getRound,
+    });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
+    const cmid = await sendFirst(stub, "给我一段总结");
+    const footerOf = (): string | null => {
+      const node = [...document.querySelectorAll(".uw-chat-end-time")].at(-1);
+      return node?.textContent ?? null;
+    };
+    act(() => {
+      stub.emit(envelope("s-chat-1", "st-1", 1, {
+        type: "CUSTOM:chat_dispatch_started",
+        value: { client_message_id: cmid, reply_id: "r1" },
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 2, { type: "REPLY_START", reply_id: "r1" }));
+      stub.emit(envelope("s-chat-1", "st-1", 3, {
+        type: "TEXT_BLOCK_DELTA", reply_id: "r1", block_id: "b1", delta: "回复正文",
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 4, {
+        type: "REPLY_END", reply_id: "r1", finished_reason: "completed",
+      }));
+    });
+    await waitFor(() => expect(footerOf()).toBe("结束时间未记录"));
+    act(() => {
+      stub.emit(envelope("s-chat-1", "st-1", 5, {
+        type: "CUSTOM:chat_monitor_updated",
+        value: {
+          session_id: "s-chat-1", reply_id: "r1", local_version: 6,
+          run_state: "terminal", finished_reason: "completed", stop_reason: null,
+          worked_ms: 42000, segment_started_at: null,
+          terminal_at: "2026-12-25T07:30:54.967185+00:00", monitor: null,
+        },
+      }));
+    });
+    await waitFor(() => expect(footerOf()).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/));
+  });
+});

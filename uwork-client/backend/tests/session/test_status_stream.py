@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from uwork_kernel.api.session_status import build_session_status_router
 from uwork_kernel.platform import db
-from uwork_kernel.session.status_stream import SessionStatusHub
+from uwork_kernel.session.status_stream import SessionStatusHub, TerminalStatusNotifier
 from uwork_kernel.session.store import ChatStore
 from uwork_kernel.turn.store import PendingReplyStore
 
@@ -325,3 +325,37 @@ def test_snapshot_and_refresh_exclude_non_leader_team_sessions(
         await asyncio.sleep(0.05)
 
     asyncio.run(scenario())
+
+
+async def test_terminal_notifier_runs_attached_refresh() -> None:
+    """终态落库后的即时刷新以短任务执行，不阻塞调用方。"""
+    calls: list[str] = []
+
+    async def refresh() -> None:
+        calls.append("refreshed")
+
+    notifier = TerminalStatusNotifier()
+    notifier.attach(refresh)
+    notifier.notify()
+    for _ in range(100):
+        if calls:
+            break
+        await asyncio.sleep(0.01)
+    assert calls == ["refreshed"]
+
+
+async def test_terminal_notifier_stop_cancels_pending_refreshes() -> None:
+    """关闭时 stop 取消在途即时刷新任务并尽快返回。"""
+    started = asyncio.Event()
+    blocked = asyncio.Event()
+
+    async def refresh() -> None:
+        started.set()
+        await blocked.wait()
+
+    notifier = TerminalStatusNotifier()
+    notifier.attach(refresh)
+    notifier.notify()
+    await started.wait()
+    await asyncio.wait_for(notifier.stop(), timeout=1)
+    assert notifier._tasks == set()  # type: ignore[attr-defined]

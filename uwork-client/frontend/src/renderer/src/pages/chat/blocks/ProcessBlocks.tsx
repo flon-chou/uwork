@@ -45,22 +45,20 @@ function chainStatusOf(lifecycle: string): { tone: string; label: string } {
 
 /**
  * 组头状态词：等待用户时＝等待中；忙态末组按组内末帧分档（思考＝正在思考，其余＝处理中）；
- * 「已失败」只给含真实失败步骤的组（不把轮末失败摊派给已恢复的早期工具）；
- * 终态末组按 lifecycle（interrupted＝已中断）；其余（历史组）＝已处理。
+ * 终态末组按 lifecycle（interrupted＝已中断）；其余（历史组与成功/失败轮的已收尾组）＝已处理。
+ * 组级不设失败状态词：工具失败由计数「失败 M」与行内失败标记保真，轮级失败由回合头承担。
  */
 export function groupStatusOf(opts: {
   busy: boolean;
   isTail: boolean;
   lifecycle: string;
   lastKind: RoundStepKind;
-  failedStep?: boolean;
   waiting?: boolean;
 }): string {
   if (opts.busy && opts.isTail) {
     if (opts.waiting === true) return "等待中";
     return opts.lastKind === "thinking" ? "正在思考" : "处理中";
   }
-  if (opts.failedStep === true) return "已失败";
   if (opts.isTail && opts.lifecycle === "interrupted") return "已中断";
   return "已处理";
 }

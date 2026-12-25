@@ -263,7 +263,8 @@ class BillingRoundMiddleware(MiddlewareBase):
             await mark_quietly(self._coordinator, reply_id, args)
             raise
         if finished_args is not None:
-            # REPLY_END 先 yield（循环内），再按映射调 coordinator（§11.4）
+            # REPLY_END 先 yield（循环内），再按映射调 coordinator（§11.4）；
+            # 终态轮投影由最外层 RoundTimingMiddleware 在耗时结算后统一补广播
             await self._coordinator.mark_terminal(
                 reply_id,
                 product_state=finished_args[0],

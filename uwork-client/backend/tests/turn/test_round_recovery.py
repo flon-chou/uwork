@@ -1608,8 +1608,8 @@ async def test_recovery_discards_stale_precheck_rejection_after_resume(db: Path)
 async def test_recovery_skips_terminal_write_when_resumed_during_coordinator_read(
     db: Path,
 ) -> None:
-    """coordinator 内部云轮读挂起期间被 resume：条件写按 local_version 拒绝旧终态。"""
-    store = _prepare(db, "reply-stale-inner")
+    """coordinator 云轮读（batch unknown）挂起期间被 resume：条件写按版本拒绝旧终态。"""
+    store = _prepare(db, "reply-stale-inner", batch_state=BatchState.UNKNOWN)
     barrier = _Barrier()
 
     class _BarrierCloud(RecordingCloud):

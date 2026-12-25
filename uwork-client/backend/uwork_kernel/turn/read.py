@@ -73,9 +73,11 @@ class RoundReadService:
             cloud_round: dict[str, Any] | None = await self._cloud.get_round(reply_id)
         except CloudRoundUnavailable:
             cloud_round = None  # R-15：404 存在性未知，轮读是读操作——syncing 即可
+        # 云端轮读是异步边界：期间可能已落终态/计时，本地投影须按最新行重组
+        latest = self._pending.get(reply_id) or record
         if cloud_round is None:
-            return _syncing_shape(record)
-        return {**_cloud_shape(reply_id, cloud_round), **monitor_view(record)}
+            return _syncing_shape(latest)
+        return {**_cloud_shape(reply_id, cloud_round), **monitor_view(latest)}
 
 
 def _local_shape(record: PendingReplyRecord, status: str) -> dict[str, Any]:

@@ -239,7 +239,6 @@ const SAFE_CUSTOM_NAMES = new Set([
   "context_compacted", "context_compaction_failed",
   "assistant_output_rejected",
   "model_provider_error",
-  "connector_degraded",
 ]);
 
 function pickSafeFields(raw: StreamEvent): StreamEvent {
@@ -591,26 +590,6 @@ export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): 
       const replyId = typeof value.reply_id === "string" ? value.reply_id
         : typeof raw.reply_id === "string" ? raw.reply_id : "";
       return [customEvent(name, { reply_id: replyId, value: error })];
-    }
-    if (name === "connector_degraded") {
-      const value = (typeof raw.value === "object" && raw.value !== null ? raw.value : {}) as Record<string, unknown>;
-      const connectors = (Array.isArray(value.connectors) ? value.connectors : []).flatMap((item) => {
-        if (typeof item !== "object" || item === null) return [];
-        const record = item as Record<string, unknown>;
-        const capabilityId = typeof record.capability_id === "string" ? record.capability_id : "";
-        const connectorName = typeof record.name === "string" ? record.name : capabilityId;
-        const reason = typeof record.reason === "string" ? record.reason : "";
-        return capabilityId === "" ? [] : [{ capability_id: capabilityId, name: connectorName, reason }];
-      });
-      if (connectors.length === 0) return [];
-      return [customEvent(name, {
-        reply_id: typeof value.reply_id === "string" ? value.reply_id : "",
-        value: {
-          session_id: typeof value.session_id === "string" ? value.session_id : "",
-          reply_id: typeof value.reply_id === "string" ? value.reply_id : "",
-          connectors,
-        },
-      })];
     }
     if (name === "chat_dispatch_started") {
       const value = (typeof raw.value === "object" && raw.value !== null ? raw.value : {}) as Record<string, unknown>;

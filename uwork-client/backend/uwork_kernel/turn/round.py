@@ -9,11 +9,14 @@ outbox 再核对。可确认本地终态时单事务更新 pending 与 settle ou
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from uwork_kernel.platform.db import tx_db
+from uwork_kernel.platform.safe_log import safe_error_name
 from uwork_kernel.turn.contract import (
     BatchState,
     PendingReplyView,
@@ -26,6 +29,8 @@ from uwork_kernel.turn.store import (
     PendingReplyStateError,
     PendingReplyStore,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _utc_now() -> str:
@@ -45,12 +50,41 @@ class RoundCloseCoordinator:
         store: PendingReplyStore,
         db_path: Path,
         cloud: Any,
+        on_terminal: Callable[[], None] | None = None,
     ) -> None:
         self._store = store
         self._db_path = db_path
         self._cloud = cloud
+        self._on_terminal = on_terminal
 
     async def mark_terminal(
+        self,
+        reply_id: str,
+        *,
+        product_state: str,
+        finished_reason: str | None,
+        stop_reason: str | None,
+        expected_local_version: int | None = None,
+    ) -> PendingReplyView:
+        view = await self._mark_terminal(
+            reply_id,
+            product_state=product_state,
+            finished_reason=finished_reason,
+            stop_reason=stop_reason,
+            expected_local_version=expected_local_version,
+        )
+        self._notify_terminal()
+        return view
+
+    def _notify_terminal(self) -> None:
+        if self._on_terminal is None:
+            return
+        try:
+            self._on_terminal()
+        except Exception as exc:
+            logger.warning("会话终态通知失败 error=%s", safe_error_name(exc))
+
+    async def _mark_terminal(
         self,
         reply_id: str,
         *,
@@ -85,8 +119,9 @@ class RoundCloseCoordinator:
             return view_of(updated)
         finished, stop = terminal_mapping(product_state, finished_reason, stop_reason)
         cloud_round: dict[str, Any] | None = None
-        # batch_state=no 是云端明确拒绝预检（未建批）：无需轮读，收口不产生财务 close
-        if record.billable and record.batch_state != BatchState.NO:
+        # 仅 batch unknown 需先读云端定收口分支（不可达保留 unknown/close_intent）；
+        # batch yes / no 直接本地终态入 outbox，不把网络依赖挂在结束时间落库前。
+        if record.billable and record.batch_state == BatchState.UNKNOWN:
             cloud_round = await self._cloud_round(reply_id)
             # 轮读是异步边界：期间本地可能已续接或收口，过期观测不得再写终态
             latest = self._store.get(reply_id)

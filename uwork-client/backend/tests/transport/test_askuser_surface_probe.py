@@ -62,6 +62,11 @@ def test_two_first_questions_keep_official_askuser_surface(tmp_path):
     ) -> list:
         return []
 
+    async def _no_workspace_id(
+        _user_id: str, _agent_id: str, _session_id: str
+    ) -> str | None:
+        return None
+
     _preheat, _round_factory, extra_agent_tools = build_connector_wiring(
         connectors=SimpleNamespace(),
         pending=None,
@@ -69,6 +74,7 @@ def test_two_first_questions_keep_official_askuser_surface(tmp_path):
         workspace_manager=SimpleNamespace(),
         account_id=ACCOUNT,
         attachment_tools=_empty_attachment_tools,
+        workspace_id_of=_no_workspace_id,
     )
     app = create_app(
         storage=AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{data_root / 'engine.db'}"),

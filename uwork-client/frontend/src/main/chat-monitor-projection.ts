@@ -55,6 +55,7 @@ export function projectMonitorRound(raw: unknown): MonitorRound | null {
   if (!text(source.session_id) || !text(source.reply_id) || !Number.isSafeInteger(source.local_version)) return null;
   const round: MonitorRound = {
     session_id: text(source.session_id), reply_id: text(source.reply_id), local_version: Number(source.local_version),
+    started_at: typeof source.started_at === "string" ? source.started_at : null,
     run_state: text(source.run_state), finished_reason: text(source.finished_reason),
     stop_reason: typeof source.stop_reason === "string" ? source.stop_reason : null,
     worked_ms: Number.isSafeInteger(source.worked_ms) ? Number(source.worked_ms) : 0,
@@ -72,7 +73,9 @@ export function projectMonitorRound(raw: unknown): MonitorRound | null {
       if (!text(call.tool_call_id) || !["requested", "awaiting_permission", "invoked", "succeeded", "failed", "denied", "interrupted"].includes(text(call.state))) return [];
       return [{ tool_call_id: text(call.tool_call_id), name: label(call.name), state: call.state as CapabilityCall["state"], executed: call.executed === true }];
     });
-    return [{ ...ref, assembly: item.assembly as AssembledCapability["assembly"], error_code: text(item.error_code), tools: strings(item.tools), calls }];
+    const errorDetail = label(item.error_detail);
+    return [{ ...ref, assembly: item.assembly as AssembledCapability["assembly"], error_code: text(item.error_code),
+      ...(errorDetail !== "" ? { error_detail: errorDetail } : {}), tools: strings(item.tools), calls }];
   });
   const resources: MonitorResource[] = list(input.resources).flatMap((value) => {
     const item = obj(value);

@@ -111,7 +111,7 @@ describe("UWorkChatProvider", () => {
     expect(after.terminal).toBeUndefined();
   });
 
-  it("connector_degraded 落弱提示 notice，轮次继续", () => {
+  it("connector_degraded 不再落轮内 notice（告警改由任务监控面板承载）", () => {
     let state = stateOf(assistantWithReply("r-1"));
     state = applyStreamEnvelope(state, envelope(1, {
       type: "CUSTOM:connector_degraded",
@@ -123,11 +123,7 @@ describe("UWorkChatProvider", () => {
     }));
     const message = state.messages[0]?.message;
     expect(message?.lifecycle).toBe("running");
-    const notice = message?.blocks.find((block) => block.type === "notice");
-    expect(notice).toMatchObject({
-      level: "warning",
-      text: "以下连接器本轮不可用：文档库",
-    });
+    expect(message?.blocks.filter((block) => block.type === "notice")).toEqual([]);
   });
 
   it("applyStreamEnvelope 块归并：TEXT_BLOCK_DELTA 累积到同块（补测）", () => {

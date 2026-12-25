@@ -30,7 +30,8 @@ describe("轮次计时事件投影", () => {
     const [projected] = projectRendererEvent({
       type: "CUSTOM:chat_monitor_updated",
       value: {
-        session_id: "s1", reply_id: "r1", local_version: 2, run_state: "running",
+        session_id: "s1", reply_id: "r1", local_version: 2,
+        started_at: "2026-12-07T09:59:00Z", run_state: "running",
         finished_reason: null, stop_reason: null,
         worked_ms: 4_200, segment_started_at: "2026-12-07T10:00:00Z",
         monitor: {
@@ -40,7 +41,7 @@ describe("轮次计时事件投影", () => {
       },
     }, createProjectionState());
     expect(projected?.value).toMatchObject({
-      reply_id: "r1", worked_ms: 4_200,
+      reply_id: "r1", started_at: "2026-12-07T09:59:00Z", worked_ms: 4_200,
       segment_started_at: "2026-12-07T10:00:00Z", stop_reason: null,
     });
   });
@@ -62,25 +63,47 @@ describe("轮次计时事件投影", () => {
     }, createProjectionState());
     expect(running?.value).toMatchObject({ terminal_at: null });
   });
+
+  it("monitor.capabilities 降级条目保留 error_code 与 error_detail（面板告警数据源）", () => {
+    const [projected] = projectRendererEvent({
+      type: "CUSTOM:chat_monitor_updated",
+      value: {
+        session_id: "s1", reply_id: "r1", local_version: 3, run_state: "running",
+        finished_reason: null, stop_reason: null, worked_ms: 0,
+        segment_started_at: null, terminal_at: null,
+        monitor: {
+          schema_version: 1, capability_references: [], resources: [], coverage: [],
+          capabilities: [{
+            capability_id: "cccccccccccc", kind: "connector", display_name: "文档库",
+            summary: "", icon_key: "", version: "", origin: "", publisher: "",
+            selectable: false, components: [],
+            assembly: "degraded", error_code: "CONNECTOR_DEGRADED", error_detail: "连接超时",
+            tools: [], calls: [],
+          }],
+        },
+      },
+    }, createProjectionState());
+    expect(projected?.value).toMatchObject({
+      monitor: { capabilities: [{
+        capability_id: "cccccccccccc", assembly: "degraded",
+        error_code: "CONNECTOR_DEGRADED", error_detail: "连接超时",
+      }] },
+    });
+  });
 });
 
-describe("连接器降级事件", () => {
-  it("只透传 capability_id/name/reason（弱提示），丢弃其它载荷", () => {
-    const [projected] = projectRendererEvent({
+describe("连接器降级（轮内事件已移除）", () => {
+  it("connector_degraded 不再透传：告警改由 monitor.capabilities 的 degraded 条目承载", () => {
+    const projected = projectRendererEvent({
       type: "CUSTOM:connector_degraded",
       name: "connector_degraded",
       value: {
         session_id: "s1",
         reply_id: "r1",
-        connectors: [{ capability_id: "cccccccccccc", name: "文档库", reason: "连接超时", secret: "drop" }],
+        connectors: [{ capability_id: "cccccccccccc", name: "文档库", reason: "连接超时" }],
       },
     }, createProjectionState());
-    expect(projected).toMatchObject({
-      type: "CUSTOM:connector_degraded",
-      reply_id: "r1",
-      value: { connectors: [{ capability_id: "cccccccccccc", name: "文档库", reason: "连接超时" }] },
-    });
-    expect(JSON.stringify(projected)).not.toContain("drop");
+    expect(projected).toEqual([]);
   });
 });
 

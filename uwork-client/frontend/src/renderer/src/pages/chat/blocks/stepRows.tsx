@@ -66,11 +66,6 @@ export function stepFailed(step: StepLike): boolean {
   return state === "error" || state === "denied";
 }
 
-/** 组内是否存在真实失败步骤（error/denied；组头「已失败」只据此判定）。 */
-export function hasFailingStep(steps: ReadonlyArray<StepLike>): boolean {
-  return steps.some(stepFailed);
-}
-
 const WAITING_TONE = { tone: "muted", icon: <ClockCircleOutlined /> };
 
 /**

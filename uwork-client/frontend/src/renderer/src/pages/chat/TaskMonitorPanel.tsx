@@ -1,12 +1,14 @@
 // 当前任务监控（US-CLI-71/60；software-design §8.16.4/§8.18）：唯一聊天状态的只读派生视图。
 // 恒为会话任务整体（聚合全部轮的能力/产物/来源并集，稳定 ID 去重），不提供轮次选择、
-// 不展示调用时间线与能力装配/调用状态（2026-12-07 走查）；不另订阅 SSE、不建 store。
+// 不展示调用时间线与能力装配/调用状态（2026-12-07 走查；2026-12-25 例外：头部连接器降级告警 icon）；不另订阅 SSE、不建 store。
 // 2026-12-18 走查：「产物」前新增「执行清单」（同源 chat.checklist）与「子 Agent」（团队全部成员）两区，
 // 无数据的区不出现；有清单或团队时不显示「暂无当前任务记录」空态。
 import { useMemo } from "react";
-import { Empty, Typography } from "antd";
+import { Empty, Tooltip, Typography } from "antd";
 import { Sources } from "@ant-design/x";
-import { FileTextOutlined, FolderOutlined, LinkOutlined } from "@ant-design/icons";
+import {
+  ExclamationCircleOutlined, FileTextOutlined, FolderOutlined, LinkOutlined,
+} from "@ant-design/icons";
 import type { MonitorResource, MonitorRound, TaskMonitor } from "../../../../shared/chat-capabilities";
 import type { ChecklistItem } from "../../../../shared/chat-checklist";
 import { CapabilityChip } from "../../components/CapabilityChip";
@@ -14,6 +16,44 @@ import { useAttachmentPanel } from "../../components/attachmentPanelStore";
 import { checklistStateIcon, checklistStateLabel } from "./ChecklistCapsule";
 import { subAgentMemberViews, type SubAgentMemberView } from "./subAgentModel";
 import { useSubAgentState } from "./subAgentStore";
+import { parseTimestamp } from "../../format/datetime";
+
+export interface DegradedConnectorAlert {
+  capability_id: string;
+  name: string;
+  reason: string;
+}
+
+/** 最新一轮（按 started_at 取最新；全部缺失时间时回落数组末位，兼容旧数据）。 */
+export function latestRoundOf(rounds: MonitorRound[]): MonitorRound | undefined {
+  let latest: MonitorRound | undefined;
+  let latestMs: number | null = null;
+  for (const round of rounds) {
+    const parsed = typeof round.started_at === "string" ? parseTimestamp(round.started_at) : null;
+    const ms = parsed !== null ? parsed.getTime() : null;
+    if (ms !== null && (latestMs === null || ms >= latestMs)) {
+      latest = round;
+      latestMs = ms;
+    }
+  }
+  return latestMs === null ? rounds[rounds.length - 1] : latest;
+}
+
+/** 最新一轮监控中的连接器降级告警（无 monitor 的轮不推断；原因缺失回落通用文案）。 */
+export function degradedAlertsOf(rounds: MonitorRound[]): DegradedConnectorAlert[] {
+  const latest = latestRoundOf(rounds);
+  if (latest?.monitor == null) return [];
+  const alerts = new Map<string, DegradedConnectorAlert>();
+  for (const item of latest.monitor.capabilities) {
+    if (item.assembly !== "degraded") continue;
+    alerts.set(item.capability_id, {
+      capability_id: item.capability_id,
+      name: item.display_name || item.capability_id,
+      reason: item.error_detail || "连接器本轮不可用",
+    });
+  }
+  return [...alerts.values()];
+}
 
 export interface AggregatedMonitor {
   hasData: boolean;
@@ -205,6 +245,7 @@ export function TaskMonitorPanel({ rounds, loading, error, checklist = [], onRet
   onOpen: (resource: MonitorResource) => void;
 }) {
   const aggregate = aggregateMonitors(rounds);
+  const degradedAlerts = degradedAlertsOf(rounds);
   const subAgentState = useSubAgentState();
   const { openSubAgentTab } = useAttachmentPanel();
   const members = useMemo(() => subAgentMemberViews(subAgentState), [subAgentState]);
@@ -218,6 +259,28 @@ export function TaskMonitorPanel({ rounds, loading, error, checklist = [], onRet
     <aside className="uw-monitor" aria-label="当前任务监控">
       <div className="uw-monitor-head">
         <Typography.Text className="uw-monitor-title">当前任务</Typography.Text>
+        {degradedAlerts.length > 0 && (
+          <Tooltip
+            title={(
+              <div className="uw-monitor-alert-tip">
+                {degradedAlerts.map((alert) => (
+                  <div key={alert.capability_id}>{`${alert.name}：${alert.reason}`}</div>
+                ))}
+              </div>
+            )}
+          >
+            <span
+              className="uw-monitor-alert"
+              role="img"
+              tabIndex={0}
+              aria-label={
+                `连接器降级：${degradedAlerts.map((alert) => `${alert.name}，${alert.reason}`).join("；")}`
+              }
+            >
+              <ExclamationCircleOutlined aria-hidden="true" />
+            </span>
+          </Tooltip>
+        )}
       </div>
       {loading && <Typography.Text type="secondary" role="status" className="uw-monitor-empty">监控加载中…</Typography.Text>}
       {error && (

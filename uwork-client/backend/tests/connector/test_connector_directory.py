@@ -150,8 +150,13 @@ def test_scan_rejects_invalid_credential_prefix(data_root: Path) -> None:
 
 def test_load_reads_single_capability_dir(data_root: Path) -> None:
     directory = _make_connector(data_root, CID_HTTP, _http_manifest())
+    (directory / "capability.json").write_text(
+        json.dumps({"capability_id": CID_HTTP, "display_name": "检索连接器"}),
+        encoding="utf-8",
+    )
     spec = ConnectorDirectory.load(directory)
     assert spec.capability_id == CID_HTTP and spec.auth_type == "custom-header"
+    assert spec.display_name == "检索连接器"
     (specs,) = load_specs([directory])
     assert specs == spec
 

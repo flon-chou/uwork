@@ -19,6 +19,7 @@ def monitor_view(record: PendingReplyRecord) -> dict[str, Any]:
         "session_id": record.session_id,
         "reply_id": record.reply_id,
         "local_version": record.local_version,
+        "started_at": record.started_at,
         "run_state": record.run_state,
         "finished_reason": record.close_finished_reason,
         "stop_reason": record.stop_reason,
@@ -27,6 +28,14 @@ def monitor_view(record: PendingReplyRecord) -> dict[str, Any]:
         "terminal_at": record.terminal_at,
         "monitor": json.loads(record.monitor_json) if record.monitor_json else None,
     }
+
+
+async def _publish_monitor_view(bus: MessageBus, record: PendingReplyRecord) -> None:
+    event = CustomEvent(name="chat_monitor_updated", value=monitor_view(record))
+    payload = event.model_dump(mode="json")
+    key = MessageBusKeys.session_events(record.session_id)
+    entry_id = await bus.log_append(key, payload, max_len=MessageBusKeys.SESSION_REPLAY_MAX_LEN)
+    await bus.publish(key, {**payload, "_entry_id": entry_id})
 
 
 async def record_monitor(
@@ -40,11 +49,19 @@ async def record_monitor(
     record = store.update_monitor(reply_id, change)
     if before is not None and before.local_version == record.local_version:
         return
-    event = CustomEvent(name="chat_monitor_updated", value=monitor_view(record))
-    payload = event.model_dump(mode="json")
-    key = MessageBusKeys.session_events(record.session_id)
-    entry_id = await bus.log_append(key, payload, max_len=MessageBusKeys.SESSION_REPLAY_MAX_LEN)
-    await bus.publish(key, {**payload, "_entry_id": entry_id})
+    await _publish_monitor_view(bus, record)
+
+
+async def publish_monitor(
+    pending: PendingReplyStore,
+    bus: MessageBus,
+    reply_id: str,
+) -> None:
+    """主动广播当前轮投影（终态落库等非 monitor 写路径的 live 补齐）。"""
+    record = pending.get(reply_id)
+    if record is None:
+        return
+    await _publish_monitor_view(bus, record)
 
 
 def _mapped_tool_name(name: str, raw_input: str) -> str:

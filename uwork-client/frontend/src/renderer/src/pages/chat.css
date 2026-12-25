@@ -1365,10 +1365,6 @@ html[data-uw-font-size="large"] .uw-app-dock {
 .uw-step-group-head:hover {
   color: var(--uw-text-primary);
 }
-/* 失败组头状态词用错误色，折叠态也能一眼看到失败 */
-.uw-step-group-head[data-status="已失败"] .uw-step-group-title {
-  color: var(--uw-status-error-text);
-}
 .uw-step-chevron {
   flex: none;
   color: var(--uw-text-quaternary);
@@ -1674,6 +1670,24 @@ button.uw-step-row:hover {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+.uw-monitor-alert {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: var(--uw-status-warning-icon);
+  font-size: var(--uw-text-md);
+  cursor: default;
+}
+.uw-monitor-alert:focus-visible {
+  outline: none;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--uw-action-ring);
+}
+.uw-monitor-alert-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .uw-monitor-zones {
   display: flex;

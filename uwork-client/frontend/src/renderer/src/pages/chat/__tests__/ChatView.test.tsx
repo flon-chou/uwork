@@ -367,9 +367,9 @@ describe("执行链样式契约", () => {
     expect(css).not.toMatch(/\.uw-step-code\s*\{[^}]*max-height/s);
   });
 
-  it("失败组头状态词使用错误色 token", () => {
+  it("过程组组头不设失败状态色（组级无失败状态词，失败由行内与计数表达）", () => {
     const css = chatCss();
-    expect(css).toMatch(/\.uw-step-group-head\[data-status="已失败"\] \.uw-step-group-title\s*\{[^}]*color:\s*var\(--uw-status-error-text\)/s);
+    expect(css).not.toMatch(/\.uw-step-group-head\[data-status="已失败"\]/s);
   });
 
   it("助手气泡铺满阅读列：取消 15% 右留白，分割线与展开详情随列宽自适应", () => {
@@ -418,7 +418,7 @@ describe("执行链分段与折叠（七轮反馈）", () => {
     expect(screen.getByText(/失败 1/)).toBeInTheDocument();
   });
 
-  it("被拒工具计入失败：组头「已失败 · 已执行 1 · 失败 1」", () => {
+  it("被拒工具计入失败：组头「已处理 · 已执行 1 · 失败 1」", () => {
     render(<MemoryRouter><ChatView messages={[{
       id: "a-1", status: "success", message: assistant([
         toolBlock("t1", "读取", "success"),
@@ -426,7 +426,7 @@ describe("执行链分段与折叠（七轮反馈）", () => {
       ]),
     }]} /></MemoryRouter>);
     fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
-    expect(screen.getByRole("button", { name: /已失败/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /已处理/ })).toBeInTheDocument();
     expect(screen.getByText(/已执行 1 · 失败 1/)).toBeInTheDocument();
   });
 

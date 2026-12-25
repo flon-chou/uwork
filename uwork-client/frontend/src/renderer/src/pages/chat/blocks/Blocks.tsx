@@ -22,7 +22,6 @@ import type { ProviderError } from "../../../../../shared/chat-capabilities";
 import type { ChatBlock, ChatItem, UserMessageAction } from "../model";
 import { deriveRounds } from "../UWorkChatProvider";
 import { groupStatusOf, HitlReceipt, ProcessGroup, SubAgentCard, TurnHeader } from "./ProcessBlocks";
-import { hasFailingStep } from "./stepRows";
 import { MessageAttachmentList } from "../AttachmentList";
 import type { MessageAttachmentActions } from "../AttachmentList";
 import type { AttachmentView } from "../../../api";
@@ -429,13 +428,11 @@ export const AssistantMessageView = memo(function AssistantMessageView({ item, e
           );
         }
         const isTail = index === lastGroupIndex;
-        const failedStep = hasFailingStep(segment.round.steps);
         const status = groupStatusOf({
           busy: running,
           isTail,
           lifecycle: item.lifecycle,
           lastKind: segment.round.lastKind,
-          failedStep,
           waiting,
         });
         const explicit = segment.round.steps

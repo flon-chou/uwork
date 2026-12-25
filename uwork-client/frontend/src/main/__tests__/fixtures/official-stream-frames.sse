@@ -11,7 +11,7 @@ event: message
 data: {"type":"CUSTOM","name":"chat_dispatch_started","value":{"reply_id":"<reply-id>"}}
 
 event: message
-data: {"type":"CUSTOM","name":"chat_monitor_updated","value":{"session_id":"<session-id>","reply_id":"<reply-id>","local_version":2,"run_state":"running","finished_reason":null,"stop_reason":null,"worked_ms":0,"segment_started_at":null,"terminal_at":null,"monitor":{"capabilities":[],"capability_references":[],"coverage":[],"resources":[],"schema_version":1}}}
+data: {"type":"CUSTOM","name":"chat_monitor_updated","value":{"session_id":"<session-id>","reply_id":"<reply-id>","local_version":2,"started_at":"<started-at>","run_state":"running","finished_reason":null,"stop_reason":null,"worked_ms":0,"segment_started_at":null,"terminal_at":null,"monitor":{"capabilities":[],"capability_references":[],"coverage":[],"resources":[],"schema_version":1}}}
 
 event: message
 data: {"type":"HINT_BLOCK","reply_id":"<reply-id>","block_id":"<block-id>"}
@@ -35,7 +35,7 @@ event: message
 data: {"type":"TOOL_RESULT_START","reply_id":"<reply-id>","tool_call_id":"<tool-call-id>","tool_call_name":"Read"}
 
 event: message
-data: {"type":"CUSTOM","name":"chat_monitor_updated","value":{"session_id":"<session-id>","reply_id":"<reply-id>","local_version":3,"run_state":"running","finished_reason":null,"stop_reason":null,"worked_ms":0,"segment_started_at":"<segment-started-at>","terminal_at":null,"monitor":{"capabilities":[],"capability_references":[],"coverage":[{"name":"Read","reason":"未提供可核验的资料记录","tool_call_id":"<tool-call-id>"}],"resources":[],"schema_version":1}}}
+data: {"type":"CUSTOM","name":"chat_monitor_updated","value":{"session_id":"<session-id>","reply_id":"<reply-id>","local_version":3,"started_at":"<started-at>","run_state":"running","finished_reason":null,"stop_reason":null,"worked_ms":0,"segment_started_at":"<segment-started-at>","terminal_at":null,"monitor":{"capabilities":[],"capability_references":[],"coverage":[{"name":"Read","reason":"未提供可核验的资料记录","tool_call_id":"<tool-call-id>"}],"resources":[],"schema_version":1}}}
 
 event: message
 data: {"type":"TOOL_RESULT_TEXT_DELTA","reply_id":"<reply-id>","tool_call_id":"<tool-call-id>","delta":"     1\tfixture tool content"}

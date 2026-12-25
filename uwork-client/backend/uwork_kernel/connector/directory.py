@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from agentscope.mcp import HttpMCPConfig, MCPClient, StdioMCPConfig
@@ -73,6 +73,7 @@ class ConnectorSpec:
     headers_key_refs: dict[str, str] = field(default_factory=dict)
     credential_keys: tuple[CredentialKeyMeta, ...] = ()
     permissions: tuple[str, ...] = ()
+    display_name: str = ""
 
 
 def _contains_credential(text: str) -> str | None:
@@ -230,7 +231,21 @@ class ConnectorDirectory:
             raise ConnectorError(
                 CONNECTOR_MANIFEST_INVALID,
                 f"{capability_dir.name} 清单缺失或不可解析：{exc}") from exc
-        return _parse_manifest(capability_dir.name, raw)
+        return replace(
+            _parse_manifest(capability_dir.name, raw),
+            display_name=_display_name_of(capability_dir),
+        )
+
+
+def _display_name_of(capability_dir: Path) -> str:
+    """能力目录 capability.json 的展示名（缺失或非法回落空串，展示面自行回退能力 ID）。"""
+    try:
+        raw: object = json.loads(
+            (capability_dir / "capability.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return ""
+    name = raw.get("display_name") if isinstance(raw, dict) else None
+    return name.strip() if isinstance(name, str) else ""
 
 
 def build_configs(

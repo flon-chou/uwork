@@ -167,7 +167,7 @@ describe("当前步骤自动展开（W8）", () => {
         tool("success", { result_text: "成功结果" }),
         tool("error", { result_text: "轮末失败步骤" }),
       ])}
-      status="已失败" open onToggle={() => {}} settled failed
+      status="已处理" open onToggle={() => {}} settled failed
     />);
     expect(screen.getByText("轮末失败步骤")).toBeInTheDocument();
     expect(screen.queryByText("早期已恢复的错误")).toBeNull();
@@ -192,23 +192,26 @@ describe("当前步骤自动展开（W8）", () => {
 });
 
 describe("组头状态词闭集", () => {
-  it("含真实失败步骤＝已失败；中断轮末组＝已中断；仅中断的历史组＝已处理", () => {
+  it("组级不设失败状态词：稳定组＝已处理；中断轮末组＝已中断；仅中断的历史组＝已处理", () => {
     expect(groupStatusOf({
-      busy: false, isTail: false, lifecycle: "completed", lastKind: "tool", failedStep: true,
-    })).toBe("已失败");
+      busy: false, isTail: false, lifecycle: "completed", lastKind: "tool",
+    })).toBe("已处理");
     expect(groupStatusOf({
-      busy: false, isTail: true, lifecycle: "interrupted", lastKind: "tool", failedStep: false,
+      busy: false, isTail: true, lifecycle: "interrupted", lastKind: "tool",
     })).toBe("已中断");
     expect(groupStatusOf({
-      busy: false, isTail: false, lifecycle: "interrupted", lastKind: "tool", failedStep: false,
+      busy: false, isTail: false, lifecycle: "interrupted", lastKind: "tool",
     })).toBe("已处理");
   });
 
-  it("失败组头带 data-status，供错误色样式命中", () => {
+  it("含失败步骤的组头仍显示「已处理」并保留失败计数与行内失败标记", () => {
     render(<ProcessGroup
       round={roundOf([tool("success"), tool("error", { result_text: "失败输出" })])}
-      status="已失败" open onToggle={() => {}} settled failed />);
-    expect(screen.getByRole("button", { name: /已失败/ }).getAttribute("data-status")).toBe("已失败");
+      status="已处理" open onToggle={() => {}} settled failed />);
+    const head = screen.getByRole("button", { name: /已处理/ });
+    expect(head.getAttribute("data-status")).toBe("已处理");
+    expect(head.textContent).toContain("已执行 2 · 失败 1");
+    expect(document.querySelectorAll(".uw-step-icon.is-error").length).toBeGreaterThan(0);
   });
 });
 

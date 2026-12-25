@@ -195,10 +195,12 @@ def test_official_stream_fixture_matches_kernel(tmp_path, monkeypatch):
                     "chat_dispatch_started", "chat_monitor_updated",
                 ):
                     value = _mask_ids(value)
-                    if (frame.get("name") == "chat_monitor_updated"
-                            and isinstance(value, dict)
-                            and value.get("segment_started_at") is not None):
-                        value["segment_started_at"] = "<segment-started-at>"
+                    if isinstance(value, dict):
+                        if value.get("started_at") is not None:
+                            value["started_at"] = "<started-at>"
+                        if (frame.get("name") == "chat_monitor_updated"
+                                and value.get("segment_started_at") is not None):
+                            value["segment_started_at"] = "<segment-started-at>"
                 if key == "delta" and frame.get("type") == "TOOL_CALL_DELTA":
                     payload = json.loads(value)
                     payload["file_path"] = "<path>"

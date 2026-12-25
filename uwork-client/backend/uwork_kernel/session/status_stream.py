@@ -12,7 +12,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,56 @@ from uwork_kernel.session.title import (
 from uwork_kernel.transport.time import normalize_time
 
 logger = logging.getLogger(__name__)
+
+
+class TerminalStatusNotifier:
+    """终态落库后即时触发一次状态刷新（失败由状态通道 1s 周期扫描兜底）。"""
+
+    def __init__(self) -> None:
+        self._refreshers: list[Callable[[], Awaitable[Any]]] = []
+        self._tasks: set[asyncio.Task[None]] = set()
+        self._closed = False
+
+    def attach(self, refresh: Callable[[], Awaitable[Any]]) -> None:
+        self._refreshers.append(refresh)
+
+    def notify(self) -> None:
+        if self._closed:
+            return
+        for refresh in list(self._refreshers):
+            task = asyncio.create_task(self._run(refresh))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+
+    def bind_lifespan(self, app: Any) -> None:
+        """关闭时先取消在途即时刷新任务，再交还外层 lifespan 收尾。"""
+        official_lifespan = app.router.lifespan_context
+
+        @asynccontextmanager
+        async def chained(fa_app: Any) -> Any:
+            async with official_lifespan(fa_app):
+                try:
+                    yield
+                finally:
+                    await self.stop()
+
+        app.router.lifespan_context = chained
+
+    async def stop(self) -> None:
+        self._closed = True
+        tasks = list(self._tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._tasks.clear()
+
+    @staticmethod
+    async def _run(refresh: Callable[[], Awaitable[Any]]) -> None:
+        try:
+            await refresh()
+        except Exception as exc:
+            logger.warning("会话状态即时刷新失败 error=%s", safe_error_name(exc))
 
 SESSION_STATUS = "session_status"
 SESSION_TITLE_CHANGED = "session_title_changed"

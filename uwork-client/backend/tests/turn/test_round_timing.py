@@ -16,6 +16,7 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 
 import pytest
+from agentscope.app.message_bus import InMemoryMessageBus, MessageBusKeys
 from agentscope.event import ReplyEndEvent, ReplyStartEvent
 
 from tests.support.schema import create_platform_schema
@@ -179,3 +180,103 @@ async def test_factory_three_param_shape(tmp_path: Path) -> None:
     middlewares = await factory("user", "agent", "s-1")
     assert len(middlewares) == 1
     assert isinstance(middlewares[0], RoundTimingMiddleware)
+
+
+async def test_reply_end_settles_before_post_reply_tail(tmp_path: Path) -> None:
+    """REPLY_END 时即定稿净执行时长：其后收尾（封账等）不计入且不重复累计。"""
+    store = _store(tmp_path)
+    store.upsert_started("r-7", "s-1", billable=False, batch_state="no")
+    middleware = RoundTimingMiddleware(pending=store)
+    settled_at_end: list[int] = []
+
+    async def tail_flow(**_: object) -> AsyncGenerator[object, None]:
+        yield _start("r-7")
+        yield _end("r-7")
+        await asyncio.sleep(0.25)  # 模拟 REPLY_END 之后的封账/清理耗时
+        yield "late"
+
+    agen = middleware.on_reply(agent=None, input_kwargs={}, next_handler=tail_flow)
+    async for item in agen:
+        if getattr(item, "type", "") == "REPLY_END":
+            record = store.get("r-7")
+            settled_at_end.append(record.worked_ms if record is not None else -1)
+    await agen.aclose()
+
+    record = store.get("r-7")
+    assert record is not None
+    assert record.segment_started_at is None
+    assert record.worked_ms < 200  # 0.25s 后置收尾未计入
+    assert settled_at_end and settled_at_end[-1] == record.worked_ms  # 出口不重复累计
+
+
+async def test_reply_end_publishes_terminal_monitor_after_timing_settled(tmp_path: Path) -> None:
+    """正常 REPLY_END：内层落终态后由外层 timing 在结算后广播含最终耗时/终态的轮投影。"""
+    store = _store(tmp_path)
+    store.upsert_started("r-8", "s-1", billable=False, batch_state="no")
+    bus = InMemoryMessageBus()
+    middleware = RoundTimingMiddleware(pending=store, bus=bus)
+
+    async def flow(**_: object) -> AsyncGenerator[object, None]:
+        yield _start("r-8")
+        yield _end("r-8")
+        # 模拟内层 billing 在 REPLY_END 之后落终态
+        store.transition("r-8", run_state="terminal", close_finished_reason="completed")
+
+    agen = middleware.on_reply(agent=None, input_kwargs={}, next_handler=flow)
+    async for _ in agen:
+        pass
+    await agen.aclose()
+
+    record = store.get("r-8")
+    assert record is not None and record.terminal_at is not None
+    entries = await bus.log_read(MessageBusKeys.session_events("s-1"))
+    monitors = [
+        payload["value"] for _, payload in entries
+        if payload.get("name") == "chat_monitor_updated"
+    ]
+    assert monitors
+    assert monitors[-1]["terminal_at"] == record.terminal_at
+    assert monitors[-1]["worked_ms"] == record.worked_ms
+
+
+async def test_exception_path_publishes_terminal_monitor_after_settle(tmp_path: Path) -> None:
+    """异常收尾路径：内层 mark_quietly 落终态后，外层 finally 结算耗时并广播终态投影。"""
+    store = _store(tmp_path)
+    store.upsert_started("r-9", "s-1", billable=False, batch_state="no")
+    bus = InMemoryMessageBus()
+    middleware = RoundTimingMiddleware(pending=store, bus=bus)
+
+    async def flow(**_: object) -> AsyncGenerator[object, None]:
+        yield _start("r-9")
+        store.transition("r-9", run_state="terminal", close_finished_reason="error")
+        raise RuntimeError("upstream boom")
+
+    agen = middleware.on_reply(agent=None, input_kwargs={}, next_handler=flow)
+    with pytest.raises(RuntimeError, match="upstream boom"):
+        async for _ in agen:
+            pass
+    await agen.aclose()
+
+    record = store.get("r-9")
+    assert record is not None and record.terminal_at is not None
+    entries = await bus.log_read(MessageBusKeys.session_events("s-1"))
+    monitors = [
+        payload["value"] for _, payload in entries
+        if payload.get("name") == "chat_monitor_updated"
+    ]
+    assert monitors
+    assert monitors[-1]["terminal_at"] == record.terminal_at
+    assert monitors[-1]["worked_ms"] == record.worked_ms
+
+
+async def test_parked_stream_does_not_publish_terminal_monitor(tmp_path: Path) -> None:
+    """挂起等非终态路径不广播终态投影。"""
+    store = _store(tmp_path)
+    store.upsert_started("r-10", "s-1", billable=False, batch_state="no")
+    bus = InMemoryMessageBus()
+    middleware = RoundTimingMiddleware(pending=store, bus=bus)
+
+    await _run(middleware, [_start("r-10"), "tool_call"], pause=0.01)
+
+    entries = await bus.log_read(MessageBusKeys.session_events("s-1"))
+    assert [payload.get("name") for _, payload in entries] == []

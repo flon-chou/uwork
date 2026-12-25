@@ -7,12 +7,12 @@
  * 依赖注入：electron 能力以窄接口注入，主进程装配与定向测试共用同一实现。
  */
 
-import { BrowserWindow, Menu, Tray, app, dialog, ipcMain, nativeImage } from "electron";
+import { BrowserWindow, Menu, Tray, app, dialog, ipcMain } from "electron";
 import { randomUUID } from "node:crypto";
 import { loadDeviceSettings } from "./settings";
 import { dataRoot } from "./paths";
 import { activeAccountId } from "./auth";
-import { trayIconPng } from "./tray-icon";
+import { trayIconImage } from "./app-icon";
 import type { CloseAction } from "../shared/basic-settings";
 
 export interface OpenAtLoginState {
@@ -112,8 +112,7 @@ let trayInstance: Tray | null = null;
 /** 官方托盘：单实例图标；菜单动作走既有应用动作，不自造任务状态机。 */
 export function installTray(handlers: TrayHandlers): Tray {
   destroyTray();
-  const image = nativeImage.createFromBuffer(trayIconPng(32));
-  if (process.platform === "darwin") image.setTemplateImage(true);
+  const image = trayIconImage();
   // 托盘创建失败（无系统托盘/受限环境）不阻断应用启动：窗口生命周期仍按关闭行为工作
   let tray: Tray;
   try {

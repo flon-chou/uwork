@@ -1,4 +1,5 @@
 import {BrowserWindow} from "electron";
+import { appIconImage } from "./app-icon";
 
 /**
  * 人机验证受控窗口（T12；§3.6）：Electron file 页面不承载验证——本模块打开所属栈托管的
@@ -25,6 +26,7 @@ export function openHumanVerificationWindow(): Promise<string | null> {
     width: 420,
     height: 560,
     title: "UWork 人机验证",
+    ...(process.platform === "darwin" ? {} : { icon: appIconImage() }),
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,

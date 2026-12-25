@@ -7,7 +7,6 @@ vi.mock("electron", () => ({
   Menu: { buildFromTemplate: vi.fn() },
   Tray: class {},
   dialog: { showMessageBox: vi.fn() },
-  nativeImage: { createFromBuffer: vi.fn(() => ({ setTemplateImage: vi.fn() })) },
   ipcMain: { handle: vi.fn() },
 }));
 vi.mock("../settings", () => ({
@@ -15,7 +14,7 @@ vi.mock("../settings", () => ({
 }));
 vi.mock("../paths", () => ({ dataRoot: () => "/tmp" }));
 vi.mock("../auth", () => ({ activeAccountId: () => null }));
-vi.mock("../tray-icon", () => ({ trayIconPng: () => Buffer.alloc(0) }));
+vi.mock("../app-icon", () => ({ trayIconImage: () => ({}) }));
 
 import {
   createQuitGate,

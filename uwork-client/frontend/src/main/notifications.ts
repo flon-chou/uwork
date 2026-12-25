@@ -13,6 +13,7 @@ import path from "node:path";
 import { BrowserWindow, Notification } from "electron";
 import { loadDeviceSettings } from "./settings";
 import { accountDir, dataRoot } from "./paths";
+import { appIconImage } from "./app-icon";
 import {
   NOTIFICATION_TYPES,
   isWithinDndWindow,
@@ -179,7 +180,12 @@ export function deliver(
   if (!Notification.isSupported()) {
     return { delivered: false, reason: "unsupported" };
   }
-  const notification = new Notification({ title: event.title, body: event.body ?? "" });
+  const notification = new Notification({
+    title: event.title,
+    body: event.body ?? "",
+    // macOS 通知图标取应用图标，不接受覆盖；其余平台显式带品牌标识
+    ...(process.platform === "darwin" ? {} : { icon: appIconImage() }),
+  });
   createdNotifications.add(notification);
   notification.on("close", () => {
     createdNotifications.delete(notification);

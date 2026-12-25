@@ -52,6 +52,7 @@ import {
   registerPreviewStream,
 } from "./attachments";
 import { configureAppIdentity } from "./app-identity";
+import { appIconImage, installAppIcon } from "./app-icon";
 // 修复域 D1：主窗导航/开窗守卫（window.open 一律 deny；will-navigate/will-redirect 白名单）
 import { installMainWindowGuards } from "./navigation-guard";
 // US-CLI-70 主题库：外观共享契约（选择值域＋明度解析，主/渲染两侧同源）
@@ -221,6 +222,7 @@ async function bootstrap(): Promise<void> {
     }
     return;
   }
+  installAppIcon();
   registerAuthIpc();
   startAccountObserver();
   // 阶段 4 T13：组织域 IPC＋邀请链 IPC（唤起协议注册已前置到 whenReady 之前）
@@ -279,6 +281,8 @@ async function bootstrap(): Promise<void> {
     trafficLightPosition: { x: 16, y: 18 },
     // 中性首帧底色（与 tokens.css 中性表面梯同源：亮 #E6E6E6 / 暗 #080808）
     backgroundColor: appearanceSeed === "dark" ? "#080808" : "#E6E6E6",
+    // Windows/Linux 的任务栏/窗口图标走品牌标识；macOS 由 Dock 图标承担
+    ...(process.platform === "darwin" ? {} : { icon: appIconImage() }),
     // plugins:true 供 PDF 内置查看器承载附件预览（§11.7/§13.7）；
     // webviewTag 供内置浏览器面板承载网页（挂载面见上方 will-attach-webview 守卫）
     webPreferences: {

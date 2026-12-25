@@ -52,6 +52,9 @@ vi.mock("electron", () => ({
     }
   },
   shell: { openExternal: vi.fn() },
+  nativeImage: {
+    createFromDataURL: () => ({ addRepresentation: vi.fn(), setTemplateImage: vi.fn() }),
+  },
 }));
 vi.mock("../auth", () => ({
   activeAccountId: () => null,

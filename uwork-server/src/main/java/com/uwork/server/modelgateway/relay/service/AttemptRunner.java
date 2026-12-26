@@ -34,6 +34,8 @@ public class AttemptRunner {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final int ERROR_BRIEF_BYTES = 2048;
     private static final int ERROR_BRIEF_CHARS = 200;
+    /** 决策入口上游短超时（代码常量，非配置面；§6.5.8）。 */
+    private static final Duration DECISION_UPSTREAM_TIMEOUT = Duration.ofSeconds(5);
 
     public record SentAttempt(UpstreamClient.UpstreamResponse response, int retrySeq, ChannelDO channel) {}
 
@@ -127,11 +129,20 @@ public class AttemptRunner {
                     throw failure(ApiError.GATEWAY_CHANNEL_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE,
                             "渠道不支持重排调用", null, attempts, channelId);
                 }
+                if (callKind == GatewayCallKind.DECISION
+                        && (config.decisionUrl() == null || config.decisionUrl().isBlank())) {
+                    deps.admission().markAttemptFailed(adm.requestId(), retrySeq, "DECISION_TARGET_UNSUPPORTED", null);
+                    deps.metrics().attempt("failed", channelId);
+                    throw failure(ApiError.GATEWAY_CHANNEL_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE,
+                            "渠道不支持决策调用", null, attempts, channelId);
+                }
                 response = switch (callKind) {
                     case EMBEDDING -> deps.upstream().sendEmbeddings(config.baseUrl(), key, body,
                             Duration.ofMillis(config.timeoutMs()));
                     case RERANK -> deps.upstream().sendRerank(config.rerankUrl(), key, body,
                             Duration.ofMillis(config.timeoutMs()));
+                    case DECISION -> deps.upstream().sendDecision(config.decisionUrl(), key, body,
+                            DECISION_UPSTREAM_TIMEOUT);
                     case CHAT -> deps.upstream().send(config.baseUrl(), key, body, stream, anthropicProtocol,
                             Duration.ofMillis(config.timeoutMs()));
                 };
@@ -141,7 +152,10 @@ public class AttemptRunner {
                 }
             } catch (ApiException e) {
                 // 目标地址缺失/非法等配置故障：显式失败，不进入网络错误重试
-                deps.admission().markAttemptFailed(adm.requestId(), retrySeq, "RERANK_TARGET_UNSUPPORTED", null);
+                String targetReason = callKind == GatewayCallKind.RERANK
+                        ? "RERANK_TARGET_UNSUPPORTED"
+                        : callKind == GatewayCallKind.DECISION ? "DECISION_TARGET_UNSUPPORTED" : "TARGET_UNSUPPORTED";
+                deps.admission().markAttemptFailed(adm.requestId(), retrySeq, targetReason, null);
                 deps.metrics().attempt("failed", channelId);
                 throw failure(e.code(), e.status(), e.getMessage(), null, attempts, channelId);
             } catch (InterruptedException e) {

@@ -395,4 +395,17 @@ describe("ModelManagementModal", () => {
     const row = toModelRow(customModel("m1", {context_size: 128_000}));
     expect(row.default_window_tokens).toBe(115_200);
   });
+
+  it("自定义页聊天选择器不包含决策用途模型", async () => {
+    stubBridge({
+      customModels: [
+        customModel("chat-model", { label: "对话模型", purpose: "chat" }),
+        customModel("decision-model", { label: "决策模型", purpose: "decision", protocol: "systemone" }),
+      ],
+    });
+    renderModal();
+    await chooseCustomTab();
+    expect(await screen.findByText("对话模型")).toBeInTheDocument();
+    expect(screen.queryByText("决策模型")).toBeNull();
+  });
 });

@@ -29,7 +29,6 @@ import tools.jackson.databind.JsonNode;
  * output_token_batch_chat）保留原始快照并标记 batch_unsupported，不进入当前平台价；
  * 向量/重排形态 embedding_token → 实时输入（input_uncached），
  * embedding_token_batch → Batch 输入（保留原始快照并标记 batch_unsupported，不进入当前平台价）；
- * 决策形态 decision_input 只接受实测 input_token → 实时输入（input_uncached），其余维度不适用；
  * 未知 type 显式失败并列出未知项，不静默跳过。
  */
 @Component
@@ -66,6 +65,7 @@ public class DashScopePriceAdapter implements ProviderPriceAdapter {
     private static final Set<String> EMBEDDING_REALTIME = Set.of(EMBEDDING_TOKEN);
     private static final Set<String> EMBEDDING_BATCH_TYPES = Set.of(EMBEDDING_TOKEN_BATCH);
     private static final Set<String> RERANK_REALTIME = Set.of(EMBEDDING_TOKEN);
+    // 决策模型百炼价格 type 待真实凭据同步核对；先按对话输入 token 形态最小登记
     private static final Set<String> DECISION_REALTIME = Set.of(INPUT_TOKEN);
 
     private static Set<String> realtimeFor(BillingProfile profile) {
@@ -159,8 +159,8 @@ public class DashScopePriceAdapter implements ProviderPriceAdapter {
             }
             entries.merge(type, price, (left, right) -> left.compareTo(right) >= 0 ? left : right);
         }
-        String inputType = profile == BillingProfile.DECISION_INPUT ? INPUT_TOKEN : EMBEDDING_TOKEN;
-        BigDecimal inputPrice = entries.get(inputType);
+        BigDecimal inputPrice = entries.get(profile == BillingProfile.DECISION_INPUT
+                ? INPUT_TOKEN : EMBEDDING_TOKEN);
         if (inputPrice == null) return Optional.empty();
         return Optional.of(new ProviderPriceInput(CURRENCY, PRICE_UNIT,
                 priced(inputPrice),

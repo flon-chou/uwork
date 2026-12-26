@@ -29,7 +29,7 @@ from uwork_kernel.model.custom_store import (
 class CustomModelCreate(BaseModel):
     label: str = Field(default="", max_length=60)
     provider: str = Field(min_length=1, max_length=64)
-    protocol: str = Field(pattern="^(openai|anthropic)$")
+    protocol: str = Field(pattern="^(openai|anthropic|systemone)$")
     base_url: str = Field(min_length=8, max_length=512)
     upstream_model: str = Field(min_length=1, max_length=200)
     context_size: int = Field(default=128000, ge=1024, le=10_000_000)

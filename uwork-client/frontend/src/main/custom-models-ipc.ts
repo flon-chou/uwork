@@ -18,7 +18,7 @@ export interface CustomModelCreateInput {
   context_size: number;
   supports_thinking: boolean;
   api_key: string;
-  purpose?: "chat" | "embedding";
+  purpose?: "chat" | "embedding" | "decision";
   dimensions?: number | null;
 }
 
@@ -26,10 +26,12 @@ const cloudOrigin = () => process.env.UWORK_SERVER_URL ?? "http://127.0.0.1:8080
 const secretsRoot = () => app.getPath("userData");
 
 function credentialType(protocol: string): string {
+  if (protocol === "systemone") return "uwork_byok_systemone_credential";
   return protocol === "anthropic" ? "uwork_byok_anthropic_credential" : "uwork_byok_credential";
 }
 
 function credentialBaseUrl(protocol: string): string {
+  if (protocol === "systemone") return `${cloudOrigin()}/api/v1/model-gateway/v1/decisions`;
   return protocol === "anthropic"
     ? `${cloudOrigin()}/api/v1/model-gateway/byok/anthropic`
     : `${cloudOrigin()}/api/v1/model-gateway/byok/v1`;

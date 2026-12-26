@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from agentscope.credential import AnthropicCredential
+from agentscope.credential import AnthropicCredential, TypeSafeCredential
 from agentscope.model import AnthropicChatModel
 from fastapi import HTTPException
 from pydantic import SecretStr
@@ -143,6 +143,12 @@ class ByokGatewayCredential(GatewayCredential):
     @classmethod
     def get_chat_model_class(cls) -> Any:
         return ByokGatewayChatModel
+
+
+class ByokSystemOneCredential(TypeSafeCredential):
+    """BYOK 决策模型凭证（System One 协议）：继承官方凭证字段面，仅作登记占位。"""
+
+    type: Literal["uwork_byok_systemone_credential"] = "uwork_byok_systemone_credential"  # type: ignore[assignment]
 
 
 class ByokAnthropicGatewayCredential(AnthropicCredential):

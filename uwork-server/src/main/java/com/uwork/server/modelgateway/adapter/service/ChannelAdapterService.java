@@ -48,6 +48,7 @@ public class ChannelAdapterService {
                 }
                 String nativeModelsUrl = optionalText(channel, "native_models_url");
                 String rerankUrl = optionalText(channel, "rerank_url");
+                String decisionUrl = optionalText(channel, "decision_url");
                 loaded.add(new ChannelAdapterDefinition(
                         provider,
                         requiredText(channel, "label"),
@@ -56,7 +57,8 @@ public class ChannelAdapterService {
                         requiredPositiveInt(channel, "max_retries"),
                         requiredPositiveInt(channel, "timeout_ms"),
                         nativeModelsUrl,
-                        rerankUrl));
+                        rerankUrl,
+                        decisionUrl));
             }
         } catch (IOException | RuntimeException e) {
             throw new IllegalStateException("供应商适配器资源加载失败", e);
@@ -101,7 +103,7 @@ public class ChannelAdapterService {
         return find(provider)
                 .map(adapter -> new ChannelRuntimeConfig(
                         adapter.baseUrl(), adapter.protocol(), adapter.maxRetries(), adapter.timeoutMs(),
-                        adapter.rerankUrl()))
+                        adapter.rerankUrl(), resolveDecisionUrl(adapter.decisionUrl())))
                 .orElseThrow(() -> new IllegalArgumentException("未知供应商必须提供自定义地址与协议"));
     }
 
@@ -124,6 +126,30 @@ public class ChannelAdapterService {
                 RetryPolicy.DEFAULT_MAX_RETRIES,
                 RetryPolicy.DEFAULT_TIMEOUT_MS,
                 normalizedBase + "/reranks");
+    }
+
+    /** 决策端点模板占位符（业务空间子域/地域）解析；缺失必要取值时返回 null（渠道不承载决策调用）。 */
+    private static String resolveDecisionUrl(String template) {
+        if (template == null || template.isBlank()) return null;
+        if (!template.contains("{")) return template;
+        String workspaceId = firstNonBlank(
+                System.getProperty("uwork.dashscope.workspace-id"),
+                System.getenv("UWORK_DASHSCOPE_WORKSPACE_ID"));
+        String region = firstNonBlank(
+                System.getProperty("uwork.dashscope.region"),
+                System.getenv("UWORK_DASHSCOPE_REGION"));
+        if (workspaceId == null || region == null) return null;
+        return template
+                .replace("{WorkspaceId}", workspaceId)
+                .replace("{workspace_id}", workspaceId)
+                .replace("{region}", region);
+    }
+
+    private static String firstNonBlank(String... values) {
+        for (String value : values) {
+            if (value != null && !value.isBlank()) return value.trim();
+        }
+        return null;
     }
 
     private static String optionalText(JsonNode node, String field) {

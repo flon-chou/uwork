@@ -23,6 +23,7 @@ class AgentMiddlewareDeps:
     guard_factory: Any
     rag_factory: Any
     memory_factory: Any = None
+    decision_permission_factory: Any = None
 
 
 def build_agent_middlewares_factory(
@@ -61,6 +62,12 @@ def build_agent_middlewares_factory(
             user_id, agent_id, session_id, workspace))
         middlewares.extend(await deps.preference_factory(user_id, agent_id, session_id))
         middlewares.extend(await deps.guard_factory(user_id, agent_id, session_id))
+        if deps.decision_permission_factory is not None:
+            middlewares.extend(
+                await deps.decision_permission_factory(
+                    user_id, agent_id, session_id, workspace
+                )
+            )
         middlewares.extend(await deps.rag_factory(user_id, agent_id, session_id))
         return middlewares
 

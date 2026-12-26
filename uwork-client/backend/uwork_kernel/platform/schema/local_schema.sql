@@ -294,12 +294,12 @@ CREATE TABLE business_custom_model (        -- 自定义模型（BYOK）本地�
   id TEXT PRIMARY KEY,
   label TEXT NOT NULL,
   provider TEXT NOT NULL,
-  protocol TEXT NOT NULL CHECK (protocol IN ('openai','anthropic')),
+  protocol TEXT NOT NULL CHECK (protocol IN ('openai','anthropic','systemone')),
   base_url TEXT NOT NULL,
   upstream_model TEXT NOT NULL,
   context_size INTEGER NOT NULL CHECK (context_size >= 1024),
   supports_thinking INTEGER NOT NULL DEFAULT 0,
-  purpose TEXT NOT NULL DEFAULT 'chat' CHECK (purpose IN ('chat','embedding')), -- 用途维度（2026-12-23，ADR-034）：chat=对话模型，embedding=向量模型（含本地档）
+  purpose TEXT NOT NULL DEFAULT 'chat' CHECK (purpose IN ('chat','embedding','decision')), -- 用途维度（2026-12-23，ADR-034；2026-12 决策用途扩展）：chat=对话，embedding=向量（含本地档），decision=决策（协议仅 systemone）
   dimensions INTEGER CHECK (dimensions IS NULL OR dimensions > 0), -- 向量维度（2026-12-23，ADR-034）：向量用途本地档必填正整数，对话用途为 NULL
   enabled INTEGER NOT NULL DEFAULT 1,
   credential_id TEXT NOT NULL UNIQUE,

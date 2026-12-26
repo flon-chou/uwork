@@ -21,34 +21,32 @@ public class ModelDefaultsRepository {
 
     public Optional<ModelDefaultsDO> findLatest() {
         return jdbc.query(
-                        "SELECT version, memory_model_id, embedding_model_id, rerank_model_id, updated_by, created_at"
+                        "SELECT version, memory_model_id, embedding_model_id, rerank_model_id,"
+                                + " decision_model_id, updated_by, created_at"
                                 + " FROM system_model_defaults ORDER BY version DESC LIMIT 1",
                         (rs, i) -> new ModelDefaultsDO(
                                 rs.getInt(1),
                                 configValue(rs.getString(2)),
                                 configValue(rs.getString(3)),
                                 configValue(rs.getString(4)),
-                                rs.getString(5),
-                                toInstant(rs.getTimestamp(6))))
+                                configValue(rs.getString(5)),
+                                rs.getString(6),
+                                toInstant(rs.getTimestamp(7))))
                 .stream()
                 .findFirst();
     }
 
     public void insert(int version, String memoryModelId, String embeddingModelId,
-            String rerankModelId, String updatedBy) {
+            String rerankModelId, String decisionModelId, String updatedBy) {
         jdbc.update(
                 "INSERT INTO system_model_defaults (version, memory_model_id, embedding_model_id,"
-                        + " rerank_model_id, updated_by) VALUES (?, ?, ?, ?, ?)",
+                        + " rerank_model_id, decision_model_id, updated_by) VALUES (?, ?, ?, ?, ?, ?)",
                 version,
                 storageValue(memoryModelId),
                 storageValue(embeddingModelId),
                 storageValue(rerankModelId),
+                storageValue(decisionModelId),
                 updatedBy);
-    }
-
-    /** 旧签名兼容：未配置重排模型。 */
-    public void insert(int version, String memoryModelId, String embeddingModelId, String updatedBy) {
-        insert(version, memoryModelId, embeddingModelId, null, updatedBy);
     }
 
     // 设计 DDL 模型列为 NOT NULL，而 wire 形状字段可空＝未配置：库内以空串作未配置载体，读侧映射回 null。

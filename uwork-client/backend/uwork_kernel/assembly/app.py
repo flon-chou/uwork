@@ -51,9 +51,11 @@ from uwork_kernel.knowledge.base import KbRuntime, build_kb_runtime
 from uwork_kernel.knowledge.jobs import build_kb_jobs_provider
 from uwork_kernel.knowledge.memory import build_account_memory_wiring
 from uwork_kernel.model.catalog import ModelLevelCatalog, level_map_provider
+from uwork_kernel.model.config import AccountMemoryModels
 from uwork_kernel.model.custom import (
     ByokAnthropicGatewayCredential,
     ByokGatewayCredential,
+    ByokSystemOneCredential,
     configure_custom_models,
 )
 from uwork_kernel.model.custom_store import CustomModelSecretStore, CustomModelStore
@@ -79,6 +81,10 @@ from uwork_kernel.platform.prompt_architecture import build_prompt_layering_fact
 from uwork_kernel.platform.runtime_auth import RuntimeAuthState, configure_auth
 from uwork_kernel.session.status_stream import TerminalStatusNotifier
 from uwork_kernel.space import execution_root as space_execution_root
+from uwork_kernel.space.decision_permission import (
+    PermissionDecisionAudit,
+    build_decision_permission_middleware_factory,
+)
 from uwork_kernel.space.delete_space import OfficialDeleteGateway
 from uwork_kernel.space.manager import SpaceWorkspaceManager
 from uwork_kernel.space.policy import (
@@ -167,6 +173,17 @@ def build_app(
             server_url=server_url, auth_state=auth_state, billing=billing,
             pending=pending_store, coordinator=coordinator,
             platform_db=platform_db, spaces_manager=spaces_manager,
+        )
+        decision_models = AccountMemoryModels(server_url, auth_state=auth_state)
+
+        def decision_space_id(workspace_id: Any) -> str:
+            bound = spaces_manager.workspace_space_status(workspace_id)
+            return bound[0] if bound is not None else ""
+
+        decision_permission_factory = build_decision_permission_middleware_factory(
+            decision_models,
+            audit=PermissionDecisionAudit(platform_db),
+            space_id_of=decision_space_id,
         )
         store = PreferenceStore(account_dir / "platform.db", account_id)
 
@@ -272,6 +289,7 @@ def build_app(
             guard_factory=guard_factory,
             rag_factory=rag_factory,
             memory_factory=memory_factory,
+            decision_permission_factory=decision_permission_factory,
         ))
     app = create_app(
         storage=storage,
@@ -286,6 +304,7 @@ def build_app(
             GatewayCredential,
             ByokGatewayCredential,
             ByokAnthropicGatewayCredential,
+            ByokSystemOneCredential,
         ],
         extra_middlewares=[ticket_middleware_entry(secret, expected_account=official_account)],
         extra_agent_middlewares=agent_middlewares,

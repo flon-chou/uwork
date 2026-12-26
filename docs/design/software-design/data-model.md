@@ -158,7 +158,7 @@
 
 | 域 | 表 |
 |---|---|
-| 系统 | system_auth_config、system_audit_event（含链校验列）、system_email_config（2026-11-20 阶段 3 Q-5 裁定登记）、system_pricing_config（公告配置，2026-11-20 底座整改 T12 登记）、system_reconcile_run（对账任务结果，2026-11-20 底座整改 T09 登记）、system_exchange_ratio（平台积分兑换比例，2026-12-22 用户裁定登记）、system_usage_profile（平台用量画像，2026-12-22 ADR-030 登记）、system_model_defaults（平台级默认模型配置：记忆模型、向量模型、默认重排模型与默认决策模型，2026-12-23 登记，ADR-034；决策模型列候选 V34） |
+| 系统 | system_auth_config、system_audit_event（含链校验列）、system_email_config（2026-11-20 阶段 3 Q-5 裁定登记）、system_pricing_config（公告配置，2026-11-20 底座整改 T12 登记）、system_reconcile_run（对账任务结果，2026-11-20 底座整改 T09 登记）、system_exchange_ratio（平台积分兑换比例，2026-12-22 用户裁定登记）、system_usage_profile（平台用量画像，2026-12-22 ADR-030 登记）、system_model_defaults（平台级默认模型配置：记忆/向量/重排/决策模型，2026-12-23 登记 ADR-034；决策模型 2026-12 登记 ADR-044/045） |
 | 身份 | business_account、business_account_identity、business_registration_ticket、business_auth_session、business_auth_refresh_token（轮换历史，2026-11-20 底座整改 T02 登记）、business_account_deletion_request、business_email_reuse_blocklist、business_account_merge_log |
 | 组织 | business_organization、business_membership、business_organization_invitation、business_organization_policy、business_organization_member_quota、business_organization_space |
 | 计费 | business_plan、business_plan_snapshot、business_subscription、business_order、business_refund、business_invoice、business_billing_subject、business_credit_lot、business_credit_ledger_entry、business_settle_batch（status 含 closing）、business_usage_record |
@@ -206,7 +206,9 @@ business_space、business_space_folder、business_space_session、business_space
 
 **V33 价格版本计价形态与不适用状态（2026-12 模型描述/计价形态/重排纠正版登记）**：`V33__billing_profile_and_not_applicable.sql` 做三件事：① `business_provider_price_version` 新增可空列 `billing_profile VARCHAR(32)`（历史版本保留 NULL，仅保留回放、不得用于新调用）；② 重建四个维度状态 CHECK 约束（`business_provider_price_version_chk_1`～`_chk_4`），允许 `not_applicable`（与 `priced`/`missing`/`declared_free` 语义分离）；③ `business_model_price_version` 新增可空列 `billing_profile VARCHAR(32)`（新发布版本必须非空）。
 
-**V34 默认决策模型（2026-12-27 目标态，ADR-044；迁移目录当前最大 V33，V34 实施前重核未被占用）**：候选 `V34__default_decision_model.sql` 只给 `system_model_defaults` 新增 `decision_model_id VARCHAR(96) NOT NULL DEFAULT '' AFTER rerank_model_id`（空串＝未配置，不改写既有行、历史账务、调用记录与价格快照）；实施前按最新最大迁移号重核顺延。
+**V34 平台默认决策模型（2026-12 决策模型接入登记，ADR-044/045，迁移目录当前最大 V33 顺延）**：`V34__default_decision_model.sql` 只给 `system_model_defaults` 新增列 `decision_model_id VARCHAR(96) NOT NULL DEFAULT '' AFTER rerank_model_id`（空串＝未配置，不改写历史行/账务/调用记录/价格快照）。
+
+**V35 决策用量明细来源（2026-12 决策模型接入登记，ADR-044）**：`V35__usage_source_decision.sql` 重建 `business_usage_record.source` CHECK 约束（原名 `business_usage_record_chk_1` 替换为 `business_usage_record_source_chk`），在既有 source 值域中新增 `decision`（§5.4.3/§5.13.3）；只改约束，不改写既有行与历史账务。本地 `business_custom_model.purpose` 增 `decision`、`protocol` 允许 `systemone` 随 §2.7.2 本地 schema 清库重建落地，不占 Flyway 迁移号。
 
 **阶段 5 价格模型迁移（2026-12-21 登记，迁移目录当前最大 V22 顺延）**：`V23__price_three_layer_tables.sql` 只新增独立命名的新价格四表 `business_provider_price_version`（供应商原价版本）、`business_provider_price_tier`（阶梯原价）、`business_provider_price_time_band`（忙闲时段原价）、`business_model_price_version`（平台价版本）（DDL 见下方 §2.7.1 定价段）；旧表 `business_provider_price`、`business_model_price` 保持原名、原结构、原数据不动（随后由 V24 守卫清空并退役，见下）。本迁移不改写或删除任何既有数据，不触碰历史账务与调用记录；本批不动 `business_model_time_band`、`business_discount_rule`、`business_exchange_rate`。
 **V24 旧价格表退役迁移（2026-12-21 登记，迁移目录当前最大 V23 顺延）**：`V24__retire_legacy_price_tables.sql` 清空 `business_model_price`、`business_provider_price`、`business_model_time_band` 并 DROP TABLE 五张旧/死表（含 `business_discount_rule`、`business_exchange_rate`）；以 Flyway placeholder `price_legacy_reset_authorized` 守卫（默认 false，旧价格表或死表存在数据且未授权时在任何数据改写前失败，空库可直接迁移）；历史账单、调用记录、账本与价格快照不动。
@@ -254,7 +256,7 @@ CREATE TABLE system_model_defaults (             -- 平台级默认模型配置�
   memory_model_id VARCHAR(96) NOT NULL,          -- 默认记忆模型（对话模型，平台模型 ID）；记忆写回与记忆整理的默认对话模型
   embedding_model_id VARCHAR(96) NOT NULL,       -- 默认向量模型（平台模型 ID，descriptor purpose=embedding）；记忆与知识库共用同一向量模型（M6）
   rerank_model_id VARCHAR(96) NOT NULL DEFAULT '', -- 默认重排模型（平台模型 ID，descriptor purpose=rerank；V32；空串＝未配置，关闭重排）
-  decision_model_id VARCHAR(96) NOT NULL DEFAULT '', -- 默认决策模型（平台模型 ID，descriptor purpose=decision；候选 V34；空串＝未配置，不启用不阻断）
+  decision_model_id VARCHAR(96) NOT NULL DEFAULT '', -- 默认决策模型（平台模型 ID，descriptor purpose=decision；V34；空串＝未配置，关闭决策辅助）
   updated_by VARCHAR(64) NOT NULL,
   created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
 ) ENGINE=InnoDB;
@@ -706,7 +708,7 @@ CREATE TABLE business_provider_price_version (        -- 供应商原价版本�
   rate_version INT NOT NULL,
   currency CHAR(3) NOT NULL,                  -- 原价真实币种（不写死 CNY，不做无凭据换算）
   price_unit VARCHAR(32) NOT NULL,            -- 受控单位：仅受理「每百万tokens」（2026-12-22 ADR-030 起拒绝其它值），平台价推导按此口径不再硬编码换算
-  billing_profile VARCHAR(32),                 -- 计价形态（V33）：chat_token/embedding_input/rerank_input/decision_input；历史 NULL 仅保留回放，不得用于新调用
+  billing_profile VARCHAR(32),                 -- 计价形态（V33）：chat_token/embedding_input/rerank_input；历史 NULL 仅保留回放，不得用于新调用
   input_uncached_state VARCHAR(16) NOT NULL CHECK (input_uncached_state IN ('priced','missing','declared_free','not_applicable')),
   input_uncached_price DECIMAL(20,8),         -- priced 时非空且可为 0（0 只表示真免费）；missing/declared_free/not_applicable 为 NULL
   cache_read_state VARCHAR(16) NOT NULL CHECK (cache_read_state IN ('priced','missing','declared_free','not_applicable')),
@@ -757,7 +759,7 @@ CREATE TABLE business_model_price_version (           -- 平台价版本（模�
   id VARCHAR(12) PRIMARY KEY,
   model_id VARCHAR(96) NOT NULL,
   rate_version INT NOT NULL,
-  billing_profile VARCHAR(32),                 -- 计价形态（V33）：新发布版本必须非空（chat_token/embedding_input/rerank_input/decision_input）；历史 NULL 版本仅保留回放
+  billing_profile VARCHAR(32),                 -- 计价形态（V33）：新发布版本必须非空（chat_token/embedding_input/rerank_input）；历史 NULL 版本仅保留回放
   coefficient DECIMAL(12,6) NOT NULL,          -- 模型级系数：必填、无缺省值、无全局默认；改系数生成新版本
   exchange_ratio DECIMAL(18,8) NOT NULL,       -- 元→积分兑换比例：发布时按 system_exchange_ratio 当前版本冻结进版本（历史回放用冻结值）
   input_uncached_credits_per_mtok DECIMAL(16,6), -- 平台价（积分/百万 token）= 原价 × 兑换比例 × 系数；原价维度 missing 时为 NULL；整数位 10 位以容纳每千→每百万 ×1000 后的值域
@@ -1183,7 +1185,7 @@ CREATE TABLE business_custom_model (
   upstream_model TEXT NOT NULL,
   context_size INTEGER NOT NULL CHECK (context_size >= 1024),
   supports_thinking INTEGER NOT NULL DEFAULT 0,
-  purpose TEXT NOT NULL DEFAULT 'chat' CHECK (purpose IN ('chat','embedding','decision')), -- 用途维度（2026-12-23，ADR-034；2026-12-27 目标态增 decision：chat=对话模型，embedding=向量模型（含本地档），decision=决策模型（协议 systemone））
+  purpose TEXT NOT NULL DEFAULT 'chat' CHECK (purpose IN ('chat','embedding','decision')), -- 用途维度（2026-12-23，ADR-034；2026-12 决策用途扩展）：chat=对话模型，embedding=向量模型（含本地档），decision=决策模型（协议仅 systemone）
   dimensions INTEGER CHECK (dimensions IS NULL OR dimensions > 0), -- 向量维度（2026-12-23，ADR-034）：向量用途本地档必填正整数，对话用途为 NULL
   enabled INTEGER NOT NULL DEFAULT 1,
   credential_id TEXT NOT NULL UNIQUE,

@@ -19,6 +19,7 @@ EXCLUDED = {"runtime_paths.py", "__init__.py"}
 # 允许超限的登记清单（ADR-042）：键＝相对内核根的路径，值＝登记理由。
 OVER_LIMIT_REGISTERED: dict[str, str] = {
     "assembly/app.py": "装配入口：官方 create_app 接线与产品路由注册职责内聚，继续拆分会割裂装配语义（2026-12-25 用户裁定）",
+    "model/config.py": "模型配置解析入口：平台/BYOK 对话、嵌入、重排与决策模型解析内聚（§9.11/§9.12/§6.5.8），继续拆分会割裂账号级默认模型解析与错误码映射（2026-12 决策模型接入登记）",
 }
 
 

@@ -329,4 +329,43 @@ describe("AddCustomModelModal 用途与向量维度（US-CLI-105）", () => {
     expect(await screen.findByText("deepseek-chat：向量用途模型必须提供正整数维度")).toBeInTheDocument();
     expect(create).toHaveBeenCalledTimes(1);
   });
+
+  it("决策用途仅允许 System One 协议、直填模型名并提交 purpose=decision 且不做云端探测", async () => {
+    const create = vi.fn(async () => ({ status: 201, body: { model_id: "byok:d1", id: "d1" } }));
+    const customModels = stubCustomModels({ create });
+    renderModal();
+
+    await choosePurpose("决策");
+    // 决策用途不显示向量维度、上下文窗口与支持思考
+    expect(screen.queryByLabelText("向量维度")).toBeNull();
+    await userEvent.click(screen.getByLabelText("供应商"));
+    expect(await screen.findByText("自定义 · System One 兼容")).toBeInTheDocument();
+    expect(screen.queryByText("DeepSeek")).toBeNull();
+    expect(screen.queryByText("自定义 · OpenAI 兼容")).toBeNull();
+    await userEvent.click(screen.getByText("自定义 · System One 兼容"));
+
+    expect(screen.getAllByText("System One 兼容").length).toBeGreaterThan(0);
+    expect(screen.queryByText("OpenAI 兼容")).toBeNull();
+    expect(screen.queryByRole("button", { name: /连\s*接/ })).toBeNull();
+
+    await userEvent.type(screen.getByLabelText("API 地址"), "https://decision.intra.example/systemone");
+    await userEvent.type(screen.getByLabelText("API Key"), "sk-decision");
+    const modelInput = screen.getByLabelText("模型名");
+    await userEvent.clear(modelInput);
+    await userEvent.type(modelInput, "decision-model");
+
+    await userEvent.click(screen.getByRole("button", { name: "校验并添加模型" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      protocol: "systemone",
+      base_url: "https://decision.intra.example/systemone",
+      upstream_model: "decision-model",
+      api_key: "sk-decision",
+      purpose: "decision",
+      dimensions: null,
+      supports_thinking: false,
+      context_size: 128000,
+    }));
+    expect(customModels.probe).not.toHaveBeenCalled();
+  });
 });

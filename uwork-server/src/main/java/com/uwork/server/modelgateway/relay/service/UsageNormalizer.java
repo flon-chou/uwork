@@ -142,6 +142,41 @@ public class UsageNormalizer {
                 NormalizedUsage.Precision.MEASURED, "rerank");
     }
 
+    /**
+     * 决策用量归一（§6.5.8）：认 input_tokens（缺则 prompt_tokens、缺则 total_tokens），
+     * 输出/缓存读/缓存写/思考明确记 0；无可用输入记 UNKNOWN（不当 0）。
+     */
+    public NormalizedUsage normalizeDecision(String json) {
+        if (json == null) {
+            return NormalizedUsage.unknown();
+        }
+        try {
+            JsonNode root = MAPPER.readTree(json);
+            JsonNode usage = root.path("usage");
+            return normalizeDecision(usage.isMissingNode() ? root : usage);
+        } catch (Exception e) {
+            return NormalizedUsage.unknown();
+        }
+    }
+
+    public NormalizedUsage normalizeDecision(JsonNode usage) {
+        if (usage == null || !usage.isObject()) {
+            return NormalizedUsage.unknown();
+        }
+        Long input = first(usage, "input_tokens");
+        if (input == null) {
+            input = first(usage, "prompt_tokens");
+        }
+        if (input == null) {
+            input = first(usage, "total_tokens");
+        }
+        if (input == null) {
+            return NormalizedUsage.unknown();
+        }
+        return new NormalizedUsage(input, 0L, 0L, 0L, 0L,
+                NormalizedUsage.Precision.MEASURED, "decision");
+    }
+
     /** Anthropic 形态用量 JSON（final_usage_json 落库用）：保留 input_tokens 不含缓存的形态与思考判定标记。 */
     public static String toAnthropicJson(NormalizedUsage usage) {
         ObjectNode node = MAPPER.createObjectNode();

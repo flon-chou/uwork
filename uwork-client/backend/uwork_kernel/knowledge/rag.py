@@ -242,12 +242,34 @@ async def resolve_platform_rerank_model(
         return None
 
 
+def _requires_outbound_disclosure(model: Any) -> bool:
+    """平台决策模型经网关外发需既有告知确认；自定义决策模型本机直连不外发。"""
+    from uwork_kernel.model.gateway_decision import GatewayDecisionClassifierModel
+
+    return isinstance(model, GatewayDecisionClassifierModel)
+
+
+def _embedding_disclosure_confirmed(handle: Any) -> bool:
+    """库锁定平台嵌入模型时导入已确认查询＋片段外发；本地档库未确认平台外发。"""
+    from uwork_kernel.model.gateway import GATEWAY_CREDENTIAL_TYPE
+
+    embedding = getattr(handle, "embedding_model", None)
+    credential = getattr(embedding, "credential", None)
+    credential_type = getattr(credential, "type", None)
+    if credential_type is None and isinstance(credential, dict):
+        credential_type = credential.get("type")
+    return credential_type == GATEWAY_CREDENTIAL_TYPE
+
+
 def build_rag_middleware_factory(
     manager: Any,
     session_kb_ids_of: SessionKbIdsOf,
     monitor: RetrievalMonitor | None = None,
     rerank_model_of: Callable[[], ChatModelBase | None] | None = None,
     rerank_model_provider: Callable[[], Awaitable[ChatModelBase | None]] | None = None,
+    decision_model_provider: Any = None,
+    decision_audit: Any = None,
+    space_id_of: Callable[[], str] | None = None,
 ) -> Callable[..., Awaitable[list[MiddlewareBase]]]:
     """RAG 工厂（agentic 模式；平台默认重排模型驱动检索，未配置时关闭）。
 
@@ -279,6 +301,51 @@ def build_rag_middleware_factory(
                     f"知识库不可用（不存在或锁定嵌入模型不可用）：{kb_id}",
                 ) from exc
             handles.append(handle)
+        decision_model: Any = None
+        if decision_model_provider is not None:
+            resolver = getattr(
+                decision_model_provider, "resolve_decision_model", decision_model_provider
+            )
+            try:
+                decision_model = await resolver()
+            except Exception as exc:
+                from uwork_kernel.knowledge import decision_filter
+
+                decision_filter._record_degraded(
+                    decision_audit,
+                    scene=decision_filter.SCENE_KB_RETRIEVAL_FILTER,
+                    exc=exc,
+                    space_id=space_id_of() if space_id_of is not None else "",
+                    session_id=session_id,
+                )
+                logger.warning(
+                    "kb.decision_filter_unavailable reason=%s error_class=%s",
+                    decision_filter.degraded_reason(exc),
+                    type(exc).__name__,
+                )
+                decision_model = None
+        if decision_model is not None:
+            from uwork_kernel.knowledge.decision_filter import DecisionFilteringHandle
+
+            space_id = space_id_of() if space_id_of is not None else ""
+            wrapped: list[Any] = []
+            for handle in handles:
+                if (
+                    _requires_outbound_disclosure(decision_model)
+                    and not _embedding_disclosure_confirmed(handle)
+                ):
+                    wrapped.append(handle)
+                    continue
+                wrapped.append(
+                    DecisionFilteringHandle(
+                        handle,
+                        decision_model,
+                        audit=decision_audit,
+                        space_id=space_id,
+                        session_id=session_id,
+                    )
+                )
+            handles = wrapped
         rerank: ChatModelBase | None = None
         if rerank_model_of is not None:
             try:

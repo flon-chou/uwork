@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
+from agentscope.classifier import ClassifierModelBase
 from agentscope.credential import OllamaCredential
 from agentscope.embedding import EmbeddingModelBase, OllamaEmbeddingModel
 from agentscope.model import ChatModelBase
@@ -35,6 +36,11 @@ MODEL_DEFAULTS_PATH = "/api/v1/model-defaults"
 MEMORY_MODEL_REQUIRED = "MEMORY_MODEL_REQUIRED"
 VECTOR_MODEL_REQUIRED = "VECTOR_MODEL_REQUIRED"
 RERANK_MODEL_UNAVAILABLE = "RERANK_MODEL_UNAVAILABLE"
+DECISION_MODEL_UNAVAILABLE = "DECISION_MODEL_UNAVAILABLE"
+
+
+def _decision_unavailable(message: str, reason: str) -> ModelConfigUnavailable:
+    return ModelConfigUnavailable(DECISION_MODEL_UNAVAILABLE, message, reason=reason)
 
 
 class ModelConfigUnavailable(RuntimeError):
@@ -75,6 +81,7 @@ class AccountModelDefaults:
     embedding_model_id: str | None
     updated_at: str | None
     rerank_model_id: str | None = None
+    decision_model_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -139,15 +146,12 @@ class AccountMemoryModels:
         memory_model_id = body.get("memory_model_id")
         embedding_model_id = body.get("embedding_model_id")
         rerank_model_id = body.get("rerank_model_id")
+        decision_model_id = body.get("decision_model_id")
         updated_at = body.get("updated_at")
-        if (
-            not isinstance(version, int)
-            or isinstance(version, bool)
-            or (memory_model_id is not None and not isinstance(memory_model_id, str))
-            or (embedding_model_id is not None and not isinstance(embedding_model_id, str))
-            or (rerank_model_id is not None and not isinstance(rerank_model_id, str))
-            or (updated_at is not None and not isinstance(updated_at, str))
-        ):
+        if (not isinstance(version, int) or isinstance(version, bool) or any(
+                value is not None and not isinstance(value, str)
+                for value in (memory_model_id, embedding_model_id, rerank_model_id,
+                              decision_model_id, updated_at))):
             raise _DefaultsUnavailable("账号级模型默认配置形状非法")
         return AccountModelDefaults(
             version=version,
@@ -155,6 +159,7 @@ class AccountMemoryModels:
             embedding_model_id=embedding_model_id,
             updated_at=updated_at,
             rerank_model_id=rerank_model_id,
+            decision_model_id=decision_model_id,
         )
 
     async def resolve(self) -> MemoryModels:
@@ -233,6 +238,49 @@ class AccountMemoryModels:
         return model_catalog.build_gateway_rerank_model(
             self._server_url, model_id
         )
+
+    async def resolve_decision_model(self) -> ClassifierModelBase | None:
+        """账号级默认决策模型：未配置返回 None；平台/自定义不可用抛 ModelConfigUnavailable。"""
+        try:
+            defaults = await self.read_defaults()
+        except _DefaultsUnavailable as exc:
+            raise _decision_unavailable(f"账号级默认决策模型配置不可达：{exc}",
+                                        model_catalog.REASON_DEFAULTS_UNREACHABLE) from exc
+        model_id = (defaults.decision_model_id or "").strip()
+        if not model_id:
+            return None
+        if model_id.startswith(BYOK_MODEL_PREFIX):
+            return self._custom_decision_model(model_id)
+        try:
+            rows = await self.read_models_catalog()
+        except model_catalog.ModelCatalogUnavailable as exc:
+            raise _decision_unavailable(f"云端模型目录不可达（{exc}）",
+                                        model_catalog.REASON_DEFAULTS_UNREACHABLE) from exc
+        try:
+            model_descriptor.require_decision_model(rows, model_id)
+        except model_descriptor.PlatformModelError as exc:
+            raise _decision_unavailable(str(exc), exc.reason) from exc
+        return model_catalog.build_gateway_decision_model(  # type: ignore[no-any-return]
+            self._server_url, model_id)
+
+    def _custom_decision_model(self, model_id: str) -> ClassifierModelBase:
+        accessor = configured_custom_models()
+        if accessor is None:
+            raise _decision_unavailable("自定义模型登记未就绪",
+                                         model_descriptor.REASON_MODEL_UNAVAILABLE)
+        store, secrets = accessor
+        row = store.get(model_id.removeprefix(BYOK_MODEL_PREFIX))
+        if (row is None or not row.enabled or row.purpose != "decision"
+                or row.protocol != "systemone"):
+            raise _decision_unavailable(f"自定义决策模型不可用：{model_id}",
+                                         model_descriptor.REASON_MODEL_UNAVAILABLE)
+        api_key = secrets.get(row.id)
+        if not api_key:
+            raise _decision_unavailable(f"自定义决策模型密钥尚未就绪：{model_id}",
+                                         model_descriptor.REASON_MODEL_UNAVAILABLE)
+        from uwork_kernel.model.gateway_decision import CustomDecisionClassifierModel
+        return CustomDecisionClassifierModel(base_url=row.base_url, api_key=api_key,
+                                              model=row.upstream_model)
 
     async def read_platform_embedding_dimensions(self, model_id: str) -> int:
         """平台向量模型维度取云端目录下发 embedding_dimensions（不猜维度）。"""

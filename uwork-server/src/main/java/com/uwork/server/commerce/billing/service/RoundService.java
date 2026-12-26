@@ -441,6 +441,16 @@ public class RoundService {
             throw new ApiException(
                     ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT, "规则快照不可解析");
         }
+        // 账号级默认决策模型：轮内决策辅助可能调用，须一并冻结平台价快照（§5.5.2-1，ADR-044）
+        List<String> decisionDefaults = jdbc.queryForList(
+                "SELECT decision_model_id FROM system_model_defaults ORDER BY version DESC LIMIT 1",
+                String.class);
+        if (!decisionDefaults.isEmpty()) {
+            String decisionModelId = decisionDefaults.get(0);
+            if (decisionModelId != null && !decisionModelId.isBlank()) {
+                granted.add(decisionModelId);
+            }
+        }
         Map<String, PricingSnapshot.ModelPriceSet> models = new java.util.LinkedHashMap<>();
         for (String model : granted) {
             Optional<PriceModelQueryService.EffectivePrice> effective = model.equals(modelId)

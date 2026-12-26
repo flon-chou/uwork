@@ -8,5 +8,6 @@ public record ModelDefaultsDO(
         String memoryModelId,
         String embeddingModelId,
         String rerankModelId,
+        String decisionModelId,
         String updatedBy,
         Instant createdAt) {}

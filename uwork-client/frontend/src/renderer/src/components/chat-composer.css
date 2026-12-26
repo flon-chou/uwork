@@ -508,10 +508,7 @@
   white-space: nowrap;
 }
 .uw-cap-popover {
-  /* 浮层随输入卡等宽并对齐左右外缘：Popover 内联 left 按触发器（Sender 内缩 12px）定位，
-     这里覆盖为壳层 padding 盒左缘外 1px 并补回两侧边框宽 */
-  width: calc(100% + 2px) !important;
-  left: -1px !important;
+  /* 浮层宽度与左缘偏移经 Popover styles.root 内联设置（覆盖定位内联样式，避免 important 覆写） */
 }
 .uw-cap-popover .ant-popover-inner {
   padding: 8px 10px;

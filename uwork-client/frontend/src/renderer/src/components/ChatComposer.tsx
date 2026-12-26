@@ -294,6 +294,7 @@ export function ChatComposer(props: ChatComposerProps) {
           trigger={[]}
           arrow={false}
           overlayClassName="uw-cap-popover"
+          styles={{ root: { width: "calc(100% + 2px)", left: -1 } }}
           getPopupContainer={() => shellRef.current ?? document.body}
           content={layerNode}
         >

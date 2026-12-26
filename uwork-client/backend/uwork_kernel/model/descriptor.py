@@ -20,7 +20,7 @@ class PlatformModelError(RuntimeError):
 
 def parse_purpose(raw: Any) -> str:
     """模型用途：仅接受登记枚举，缺失/非法按 unknown fail-closed。"""
-    if isinstance(raw, str) and raw in {"chat", "embedding", "rerank", "unknown"}:
+    if isinstance(raw, str) and raw in {"chat", "embedding", "rerank", "decision", "unknown"}:
         return raw
     return "unknown"
 
@@ -31,6 +31,7 @@ def parse_billing_profile(raw: Any) -> str:
         "chat_token",
         "embedding_input",
         "rerank_input",
+        "decision_input",
         "unknown",
     }:
         return raw
@@ -140,5 +141,25 @@ def require_rerank_model(
     if not entry.is_available:
         raise PlatformModelError(
             REASON_MODEL_UNAVAILABLE, f"重排模型不可用：{model_id}"
+        )
+    return entry
+
+
+def require_decision_model(
+    rows: list[dict[str, Any]] | None, model_id: str
+) -> PlatformCatalogEntry:
+    """平台默认决策模型：purpose=decision、形态=decision_input 且可用。"""
+    entry = platform_catalog_entry(rows, model_id)
+    if entry is None:
+        raise PlatformModelError(
+            REASON_MODEL_UNAVAILABLE, f"决策模型不在平台目录：{model_id}"
+        )
+    if entry.model_purpose != "decision" or entry.billing_profile != "decision_input":
+        raise PlatformModelError(
+            REASON_MODEL_UNAVAILABLE, f"模型用途或计价形态不是决策模型：{model_id}"
+        )
+    if not entry.is_available:
+        raise PlatformModelError(
+            REASON_MODEL_UNAVAILABLE, f"决策模型不可用：{model_id}"
         )
     return entry

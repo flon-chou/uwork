@@ -134,7 +134,7 @@
 - **错误体同源**：`GlobalExceptionHandler` 的 `trace_id` 读 `TraceContext.current()`（MDC）；邮件域 `MailConfigService`／`MailConnectionTester` 同改；`ShortId.next()` 不再用于 trace。
 - **异步与定时**：`MdcPropagationConfig` 注册选择性 `Slf4jThreadLocalAccessor("trace_id", "job")`＋`ContextPropagatingTaskDecorator`（只复制两个键；`StreamingResponseBody` 异步体沿用入口 `trace_id`）；`@Scheduled`（`ReconcileJob`、`RenewalRetryJob`、`SubscriptionExpiryJob`、`InvitationExpiryJob`）与启动恢复 `recoveryOnStartup` 经 `TraceContext.inJob(job, ...)` 入口生成 `trace_id`、写 `job`、开始/结束仅记 DEBUG（默认 INFO 不产生每分钟噪声）并在结束时清理 MDC。
 - **记录规范**：SLF4J `{}` 占位符；**异常一律不传 Throwable、不记 `Throwable.getMessage()`**——经 `SafeLog.errorName`／`SafeLog.stackFrames` 只记异常类名与安全栈帧（避免 Boot ECS 输出 `error.message` 或 dev 堆栈带出原文消息）；禁字符串拼接与 `String.format`；禁把 DTO／响应体／请求体 `toString` 进日志，只记标识与计数；消息中文、键名英文。
-- **访问日志 `GATEWAY_ACCESS`**：维持专有 logger 一行 JSON（字段真源 §6.9）；prod 结构化后该行 `message` 仍为内嵌 JSON，采集规则＝按 logger 名分流再二次解析；每次调用恰一行，终局失败/拒绝/中断同样留行。
+- **访问日志 `GATEWAY_ACCESS`**：维持专有 logger 一行 JSON（字段真源 §6.9）；prod 结构化后该行 `message` 仍为内嵌 JSON，采集规则＝按 logger 名分流再二次解析；每次调用恰一行，终局失败/拒绝/中断同样留行；`protocol` 取值含 `decisions`（§6.5.8），字段集沿用 §6.9 既有字段，不落 `state`/`questions`/`answers`/`probabilities`/图片字节。
 - **第三方噪声**：JDBC/连接池/ORM 的 SQL 语句级日志任何档位不开（语句含用户数据等价于正文）；`org.springframework.jdbc.core`／`org.springframework.jdbc.datasource`／`com.zaxxer.hikari` 固定 `WARN`、Flyway 保持默认；不得用 DEBUG 做 SQL 调试。
 - **指标与日志分工不变**（§6.9）：聚合量走 actuator＋micrometer，事件行看日志；不新增日志查询端点。
 
@@ -175,6 +175,7 @@
 4. 专家人设与委派档案正文（expert.md §4.2 内存生命周期同口径：不写日志、不写磁盘、不进诊断事件）。
 5. 凭证与密钥：登录令牌、网关令牌、内核票据、BYOK 上游密钥、代理凭据、钥匙串内容（§3.10 红线）；连接串与环境变量值。
 6. 邮箱正文与收件人地址（只允许阶段、耗时与 `trace_id`）；上游原始响应体。
+7. 决策模型判定正文：`state`、`questions`、`answers`、`probabilities`、图片字节与工具入参原文（不得进入运行日志、访问日志（含 `GATEWAY_ACCESS` `protocol=decisions`）、审计事件、指标、错误摘要与诊断包；决策辅助降级审计仅允许 `scene`/`reason`/`error_class`/`space_id`/`session_id`，§8.19.1）。
 
 唯一豁免沿用既有登记口径：**上游拒绝用户参数时的脱敏摘要**（错误首行截 200 字，§6.5.2/术语表 A.2.6）——仅限云端错误面与网关拒绝记录，不构成把正文写入日志的通道。
 

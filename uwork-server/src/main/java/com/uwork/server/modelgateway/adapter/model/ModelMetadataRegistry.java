@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
@@ -47,18 +48,26 @@ public class ModelMetadataRegistry {
 
     private final Map<String, Entry> entries;
 
+    @Autowired
     public ModelMetadataRegistry(ObjectMapper mapper) {
-        this.entries = load(mapper);
+        this(loadTree(mapper));
     }
 
-    private static Map<String, Entry> load(ObjectMapper mapper) {
+    /** 供加载校验测试注入任意登记树；正常运行时由类路径资源解析。 */
+    ModelMetadataRegistry(JsonNode root) {
+        this.entries = load(root);
+    }
+
+    private static JsonNode loadTree(ObjectMapper mapper) {
         ClassPathResource resource = new ClassPathResource(RESOURCE);
-        JsonNode root;
         try (InputStream input = resource.getInputStream()) {
-            root = mapper.readTree(input);
+            return mapper.readTree(input);
         } catch (IOException e) {
             throw new IllegalStateException("模型元数据登记资源加载失败", e);
         }
+    }
+
+    private static Map<String, Entry> load(JsonNode root) {
         JsonNode providers = root == null ? null : root.path("providers");
         if (providers == null || !providers.isObject() || providers.isEmpty()) {
             throw new IllegalStateException("模型元数据登记缺少 providers 对象");

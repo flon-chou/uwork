@@ -1,6 +1,7 @@
 // 平台默认模型候选筛选（console-ui.md §7.2 / §6.5.7 纠正版）：
 // 一律按云端模型描述的 model_purpose 分型；capabilities 仅展示不参与筛选；unknown fail-closed 不进入任何候选。
-// 记忆模型=chat；向量模型=embedding 且维度规格有效（允许值非空且有效维度存在）；重排模型=rerank。
+// 记忆模型=chat；向量模型=embedding 且维度规格有效（允许值非空且有效维度存在）；重排模型=rerank；
+// 决策模型=decision 且 billing_profile=decision_input。
 
 import type {AdminModel, AdminModelState} from '@/api/model';
 
@@ -38,6 +39,10 @@ export function isRerankModel(model: AdminModel): boolean {
   return modelPurpose(model) === 'rerank';
 }
 
+export function isDecisionModel(model: AdminModel): boolean {
+  return modelPurpose(model) === 'decision' && model.billing_profile === 'decision_input';
+}
+
 export function effectiveEmbeddingDimension(model: AdminModel): number | null {
   return model.effective_dimension ?? model.embedding_dimensions ?? null;
 }
@@ -65,6 +70,11 @@ export function embeddingModelsMissingDimensions(models: AdminModel[]): AdminMod
 /** 重排模型候选：只来自 purpose=rerank。 */
 export function rerankModelCandidates(models: AdminModel[]): AdminModel[] {
   return models.filter(isRerankModel);
+}
+
+/** 决策模型候选：purpose=decision 且 billing_profile=decision_input（unknown 不进入）。 */
+export function decisionModelCandidates(models: AdminModel[]): AdminModel[] {
+  return models.filter(isDecisionModel);
 }
 
 export function effectiveModelState(model: AdminModel): AdminModelState {

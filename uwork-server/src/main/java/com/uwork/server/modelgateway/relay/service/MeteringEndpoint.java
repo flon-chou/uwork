@@ -64,6 +64,7 @@ public class MeteringEndpoint {
         NormalizedUsage usage = switch (callKind) {
             case EMBEDDING -> normalizer.normalizeEmbedding(usageJson);
             case RERANK -> normalizer.normalizeRerank(usageJson);
+            case DECISION -> normalizer.normalizeDecision(usageJson);
             case CHAT -> normalizer.normalize(usageJson);
         };
         Long input = usage.measured() ? usage.input() : null;
@@ -94,6 +95,7 @@ public class MeteringEndpoint {
         String source = switch (callKind) {
             case EMBEDDING -> "embedding";
             case RERANK -> "rerank";
+            case DECISION -> "decision";
             case CHAT -> "model_call";
         };
         accounting.settleCall(requestId, retrySeq, source);

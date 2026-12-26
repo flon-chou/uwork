@@ -138,11 +138,11 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | 项 | 规则 |
 |---|---|
 | 触发 | 创建会话时未指定 `space_id` |
-| 粒度 | **按会话**（D-09 已决）：每个未指定空间的会话各自创建一个默认空间（`kind=default`，`default_session_id` 记录归属会话；不再按天聚合） |
+| 粒度 | **按会话**（D-09 已决）：每个未指定空间的会话各自创建一个默认空间（`kind=default`，`default_session_id` 记录归属会话；不再按天聚合）；默认空间只作执行根，不持有独立记忆库（记忆归「默认对话」共享域，§8.7，2026-12-26 v3） |
 | 执行根 | 无绑定文件夹时=数据根账号层 `spaces/<space_id>/`（该路径不在绑定表中，产品绑定校验须拒绝绑定此路径） |
 | 命名 | `YYYYMMDDHHMM-X`（2026-12-05 全生命周期整改战役裁定，取代原「默认空间 · <会话名或序号>」）：创建时刻本地时区年月日时分＋序号 X，X 按同前缀既有默认空间数量从 0 递增（同分钟碰撞递增）；用户可改名 |
 | 转换 | 可改名、绑定文件夹、转普通空间（`kind='normal'`） |
-| 删除 | 归档与永久删除双轨（2026-11-29 聊天窗口重设计，30 天回收站作废，§8.15）：默认空间不作为独立删除对象，随归属任务级联永久删除、已转普通空间的保留；普通空间经 `DELETE /v1/spaces/{id}` 永久删除并级联其下全部任务；组织空间只归档（`SPACE_DELETE_FORBIDDEN`） |
+| 删除 | 归档与永久删除双轨（2026-11-29 聊天窗口重设计，30 天回收站作废，§8.15）：默认空间不作为独立删除对象，随归属任务级联永久删除、已转普通空间的保留；普通空间经 `DELETE /v1/spaces/{id}` 永久删除并级联其下全部任务；组织空间只归档（`SPACE_DELETE_FORBIDDEN`）。默认空间删除**不删**默认对话域记忆；旧默认空间遗留的 `memory/<space_id>` 目录随旧会话级联清理（2026-12-26 v3） |
 | 界面分组 | 左侧会话/任务列表两组、均可收起：上组=「按会话」（未选空间的默认会话，**平铺不支持分组**），下组=「自定义空间」（用户所建空间及其会话）（D-09 裁定，REQ-WORKSPACE-06⑤） |
 | 展示元数据 | `icon`（图标编号八选一：`folder/doc/table/chart/seal/robot/bell/experiment`，缺省 `folder`）与 `color`（色板编号八选一：`teal/blue/amber/seal/violet/cyan/rose/slate`，缺省 `teal`）；仅展示用途，不参与能力与权限判定；PATCH 可改，越界编号 422（2026-11-24 登记） |
 | 创建与首文件夹 | `POST /v1/spaces` 可带 `folder{real_path,confirmed}`：先做绑定校验（存在且为目录、可读、红线、网络盘/可移动盘确认），通过后同一事务落空间行与首文件夹并设为主；校验失败不落空间行（2026-11-24 登记） |
@@ -158,19 +158,19 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 | 项 | 规则 |
 |---|---|
-| 根目录 | 数据根账号层 `memory/<space_id>/.reme`（官方 ReMe 中间件按此目录隔离；**不在** `spaces/` 下——防被文件工具或备份误扫） |
+| 根目录 | 数据根账号层 `memory/<space_id>/.reme`（自定义空间各自独立）与 `memory/default/.reme`（默认对话共享域，仅 `kind=default` 会话挂入；2026-12-26 v3）；官方 ReMe 中间件按此目录隔离；**不在** `spaces/` 下——防被文件工具或备份误扫 |
 | 写入门禁 | 中间件每轮装配前校验空间状态：已归档空间**不装配、不写入**——否则删除空间后的残留会话仍会往其记忆库追加 |
 | 默认开启 | 记忆默认开启、每轮写回（2026-12 记忆与向量模型能力补齐裁定，M1）；装配、模型注入与轮归属见 §8.19.1 |
-| 注入 | 中间件按 `space_id` 经单例注册表构造官方 ReMe 中间件实例（`workspace_dir=绝对路径`）；构造时经官方公开参数 `ReMeMiddleware.Parameters.chat_model` 注入账号级记忆模型、经 `embedding_model` 注入账号级向量模型（模型不可用时的会话轮装配降级语义与主动操作显式拒绝见 §8.19.1） |
-| 隔离 | 目录级物理隔离；跨空间检索物理不可达；`space_id` 只作目录名不参与检索条件（避免「过滤写错就串」） |
-| 单例 | 同一目录在进程内**只允许一个**实例：注册表 `registry[space_id]=(实例, 引用计数)`，所有使用方共享；最后一个引用释放时显式关闭。**禁止每轮新建**（会并发写坏同一存储） |
-| 条目管理 | 记忆页按自定义空间展示四类真实卡片：`digest/personal`（个人偏好）、`digest/procedure`（流程手册）、`digest/wiki`（知识）与 `daily/<日期>/<slug>`（会话记忆）；天索引 `daily/<日期>.md`、隐藏目录与内部目录（`metadata`/`session`/`mem_session`/`resource`）不列入；条目标识为该空间记忆库相对路径（不暴露 `.reme` 与绝对路径），标题取 frontmatter `name` → 首个 `# ` 标题 → 文件名。新建写入 `digest/<分类>/<清洗标题>.md`（标题清洗、重名去重、不覆盖，`source: manual`）；编辑/删除直接操作文件（文件为源真相，路径白名单校验、`mtime` 冲突 409、原子写）。默认空间（`kind=default`）不列入记忆页，条目与手动整理接口拒绝默认空间（422） |
-| 索引与互斥 | 条目新建/编辑/删除与索引重建在同一空间独占租约内完成（注册表 `exclusive` 关闭现有 ReMe 实例、等待在途轮释放）；daily 笔记编辑/删除先经官方 `daily_reindex` job 重建对应日期天索引（该 job 在 `platform/reme_app.py` 产品配置中补入，官方 `default.yaml` 已有），再经官方 `reindex` job 重建检索索引。重建在返回前尝试完成；失败不回滚文件操作，响应返回 `indexUpdated=false` 与 `indexError`，界面显式提示「已保存/已删除，但检索索引更新未完成」，不谎报成功。重建走辅助轮与向量模型，计费口径同整理行 |
-| 备份 | 空间备份只含空间/文件夹/会话配置 + 记忆目录；**不含用户文件**（裁定：文件不云端备份；P1 提供手动导出 zip） |
+| 注入 | 中间件按记忆作用域（`default` 或自定义空间 id；`kind=default` 会话解析为 `default`）经单例注册表构造官方 ReMe 中间件实例（`workspace_dir=绝对路径`）；构造时经官方公开参数 `ReMeMiddleware.Parameters.chat_model` 注入账号级记忆模型、经 `embedding_model` 注入账号级向量模型（模型不可用时的会话轮装配降级语义与主动操作显式拒绝见 §8.19.1） |
+| 隔离 | 目录级物理隔离；自定义空间之间及默认对话域与自定义空间/组织空间之间检索物理不可达（仅 `kind=default` 会话之间共享默认对话域，2026-12-26 v3）；作用域标识只作目录名不参与检索条件（避免「过滤写错就串」） |
+| 单例 | 同一目录在进程内**只允许一个**实例：注册表 `registry[作用域标识]=(实例, 引用计数)`，所有使用方共享（默认对话域由全部默认会话共享同一实例）；最后一个引用释放时显式关闭。**禁止每轮新建**（会并发写坏同一存储） |
+| 条目管理 | 记忆页以记忆作用域组织：固定首位「默认对话」（`default` 域，可见可管理可整理可清空）＋各活跃自定义空间（`kind=normal`，`space_id` 域）；作用域内提交四类真实卡片：`digest/personal`（展示名「约定」：默认对话域「对话约定」、自定义空间「空间约定」）、`digest/procedure`（操作流程）、`digest/wiki`（知识摘录）与 `daily/<日期>/<slug>`（会话记录）；天索引 `daily/<日期>.md`、隐藏目录与内部目录（`metadata`/`session`/`mem_session`/`resource`）不列入；条目标识为记忆域相对路径（不暴露 `.reme` 与绝对路径），标题取 frontmatter `name` → 首个 `# ` 标题 → 文件名。新建写入 `digest/<分类>/<清洗标题>.md`（标题清洗、重名去重、不覆盖，`source: manual`）；编辑/删除直接操作文件（文件为源真相，路径白名单校验、`mtime` 冲突 409、原子写）。默认对话域提供「清空默认对话记忆」；「个人偏好」不属于记忆分类（账号级独立功能另案，2026-12-26 v3）。旧默认空间遗留的 `memory/<space_id>` 不迁移、不展示，随旧会话删除清理 |
+| 索引与互斥 | 条目新建/编辑/删除/清空与索引重建在同一记忆作用域独占租约内完成（注册表 `exclusive`/`mutation_lease` 关闭现有 ReMe 实例、等待在途轮释放）；daily 笔记编辑/删除先经官方 `daily_reindex` job 重建对应日期天索引（该 job 在 `platform/reme_app.py` 产品配置中补入，官方 `default.yaml` 已有），再经官方 `reindex` job 重建检索索引。重建在返回前尝试完成；失败不回滚文件操作，响应返回 `indexUpdated=false` 与 `indexError`，界面显式提示「已保存/已删除，但检索索引更新未完成」，不谎报成功。重建走辅助轮与向量模型，计费口径同整理行；默认对话域的辅助轮以保留作用域标识 `default` 作为 `space_id` 归属（云端对非组织 id 按个人主体计费；本地 pending 行可存） |
+| 备份 | 空间备份只含空间/文件夹/会话配置 + 该空间记忆目录；**不含用户文件**（裁定：文件不云端备份；P1 提供手动导出 zip）；默认对话域 `memory/default` 为账号级共享记忆，不随单个空间备份（随清除本账号本地数据整域清除，2026-12-26 v3） |
 | 计费 | 记忆写回与记忆整理按模型价格计费：平台记忆模型经模型网关计费（独立计费项，明细单列；网关原生 usage 为实际收费依据、estimated 仅在途——见 §5.4.3）；自定义模型不收费；写回归属当前轮、整理走辅助轮（§8.19.1） |
-| dream 触发 | **手动触发（2026-12-26 修订，取代 2026-11-10 裁定 R-D 双形态）**：记忆页「立即整理记忆」按自定义空间手动触发（内核产品接口，`source=manual`）；客户端不提供空闲每日自动整理，也不接 ReMe 应用内 `dream_cron`（UWork 按轮经注册表释放并关闭 ReMe 实例，cron 不会运行）；后续「决策模型判定是否触发 `auto_dream`」由决策模型任务另行登记，本域不实现。计费沿本表计费行。产物为 `digest/personal`（个人偏好）、`digest/procedure`（流程手册）、`digest/wiki`（知识），记忆页可读可删可编辑。2026-12 修订：整理改走辅助轮且不读取官方中间件私有属性（§8.19.1） |
+| dream 触发 | **手动触发（2026-12-26 修订，取代 2026-11-10 裁定 R-D 双形态）**：记忆页「立即整理记忆」按记忆作用域（默认对话域或自定义空间）手动触发（内核产品接口，`source=manual`）；客户端不提供空闲每日自动整理，也不接 ReMe 应用内 `dream_cron`（UWork 按轮经注册表释放并关闭 ReMe 实例，cron 不会运行）；后续「决策模型判定是否触发 `auto_dream`」由决策模型任务另行登记，本域不实现。计费沿本表计费行；默认对话域整理走辅助轮并以保留标识 `default` 作为 `space_id` 归属。产物为 `digest/personal`（约定）、`digest/procedure`（操作流程）、`digest/wiki`（知识摘录），记忆页可读可删可编辑。2026-12 修订：整理改走辅助轮且不读取官方中间件私有属性（§8.19.1） |
 
-**跨空间绝不串忆**由「不同目录 + 不同实例」双保证。
+**跨空间绝不串忆**由「不同目录 + 不同实例」双保证；默认对话域是唯一共享例外——仅 `kind=default` 会话之间共享 `memory/default/.reme`，其与自定义空间、组织空间之间仍互不检索（2026-12-26 v3）。
 
 ## 8.8 组织空间：P0 仅共享云端元数据
 
@@ -250,9 +250,10 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | PUT | `/v1/device/environment` | 设备时区推送（主进程唯一入口；票据门；`{timezone}` 须为可解析 IANA 时区，非法 422 `KERNEL_ENVIRONMENT_INVALID`；只更新时区，不回显其他状态；2026-12-25 登记，US-CLI-209） |
 | GET | `/sessions/{session_id}/stream?agent_id=...&after?` | 官方流 relay（main 唯一直连例外）；`after` 用最新历史页 `event_cursor`。`REPLY_END` 为正常收尾；回复挂起（等待权限/等待客户端结果）时无 `REPLY_END`，财务轮保持 open，恢复与统一封账见 §8.14。官方历史读改走聊天域 `GET /v1/chat/{session_id}/snapshot` 与 `/history`（2026-11-29 登记） |
 | GET | `/v1/models` | 能力注册表合并视图（US-CLI-22：官方 ModelCard 能力/窗口基线＋云端覆盖层可用性/默认档/展示；在平台合并视图之后追加本机启用的自定义模型，`model_id=byok:<id>`、`source='custom'`，合并规则 §9.2；渲染层偏好页消费；Authorization 由调用方透传，云端不可达降级仅官方卡并显式标注——2026-11-23 T-c03 登记；云端可达而平台模型不在目录→不可用、原因「未配置模型渠道」——2026-11-24 登记）；平台行透传 `provider/icon_url`，自定义行透传 `provider` 且 `icon_url=null`，由渲染层按 BYOK 供应商预设解析品牌图标；2026-12 增：透出 `capabilities`（平台行透传云端 `GET /api/v1/models` 下发的平台能力标签数组，`null`＝上游未提供；自定义行按本地用途映射：对话用途 `["text"]`、向量用途 `["embedding"]`，本地档同）；供客户端与内核筛出向量模型候选（含 `embedding`）与排除非对话模型进入聊天选择器，只用于展示、筛选与识别，不参与路由、计费与就绪判定（§9.2、§9.11） |
-| GET/POST | `/v1/spaces/{id}/memories` | 记忆条目列表/新建（2026-12-26 改写；仅 `kind=normal` 空间，默认空间 422）：列表返回四类真实卡片元数据 `{id,category,title,description,date?,updated_at}`（`category ∈ personal/procedure/wiki/daily`；排除天索引与内部目录；不含正文；不暴露记忆库物理路径，US-CLI-21）；新建载荷 `{category,title,content,description?}` 写 `digest/<category>/<清洗标题>.md`（重名去重、不覆盖，`source: manual`），响应 `{ok,indexUpdated,indexError?}` |
-| GET/PUT/DELETE | `/v1/spaces/{id}/memory-entry` | 记忆条目详情/保存/删除（2026-12-26 新增；`id` 为列表返回的 vault 相对路径，经查询参数/请求体传递）：GET 返回原文（含 frontmatter）、`mtime` 与元数据；PUT 载荷 `{id,content,baseMtime}`（`mtime` 不一致 409，原子写）；DELETE 按 `id` 删除；daily 笔记编辑/删除先经官方 `daily_reindex` 重建该日天索引，再重建检索索引；响应 `{ok,indexUpdated,indexError?}`（文件操作成功即 200，索引重建失败只标注不谎报）；路径白名单校验（四类目录、`.md`、禁 `..`/隐藏段/天索引）；默认空间 422 |
-| POST | `/v1/spaces/{id}/dream` | 手动触发记忆整理（官方 `auto_dream` 能力适配；仅 `source=manual`、仅自定义空间，默认空间 422；2026-12-26 修订：取消 idle 来源与空闲自动整理）；计费独立项经既有云端链（§8.7）；2026-12 修订：整理走辅助轮、不读取官方私有属性（§8.19.1） |
+| GET/POST | `/v1/spaces/{id}/memories` | 记忆条目列表/新建（2026-12-26 改写；`id` 为记忆作用域：`default` 或自定义空间 id；传默认空间 id 也解析到 `default` 域；2026-12-26 v3 取消默认空间 422）：列表返回四类真实卡片元数据 `{id,category,title,description,date?,updated_at}`（`category ∈ personal/procedure/wiki/daily`；排除天索引与内部目录；不含正文；不暴露记忆库物理路径，US-CLI-21）；新建载荷 `{category,title,content,description?}` 写 `digest/<category>/<清洗标题>.md`（重名去重、不覆盖，`source: manual`），响应 `{ok,indexUpdated,indexError?}` |
+| GET/PUT/DELETE | `/v1/spaces/{id}/memory-entry` | 记忆条目详情/保存/删除（2026-12-26 新增；`id` 为记忆作用域，同上；条目 `id` 为列表返回的记忆域相对路径，经查询参数/请求体传递）：GET 返回原文（含 frontmatter）、`mtime` 与元数据；PUT 载荷 `{id,content,baseMtime}`（`mtime` 不一致 409，原子写）；DELETE 按 `id` 删除；daily 笔记编辑/删除先经官方 `daily_reindex` 重建该日天索引，再重建检索索引；响应 `{ok,indexUpdated,indexError?}`（文件操作成功即 200，索引重建失败只标注不谎报）；路径白名单校验（四类目录、`.md`、禁 `..`/隐藏段/天索引） |
+| DELETE | `/v1/spaces/{id}/memories` | 清空记忆作用域全部条目（2026-12-26 v3 新增；仅默认对话域提供：`id` 为 `default` 或默认空间 id；删除该域 `daily`/`digest` 全部卡片与派生天索引后重建检索索引；响应 `{ok,indexUpdated,indexError?}`；非默认对话域 422） |
+| POST | `/v1/spaces/{id}/dream` | 手动触发记忆整理（官方 `auto_dream` 能力适配；仅 `source=manual`；`id` 为记忆作用域：`default`/默认空间 id 解析到默认对话域，自定义空间 id 解析到自身；默认对话域整理的辅助轮 `space_id` 以保留标识 `default` 归属；2026-12-26 修订：取消 idle 来源与空闲自动整理，v3 开放默认对话域）；计费独立项经既有云端链（§8.7）；2026-12 修订：整理走辅助轮、不读取官方私有属性（§8.19.1） |
 | GET/POST/DELETE | `/v1/kb` | 知识库清单/创建/删除（级联清理，§8.12）：创建取账号级向量模型并在建库时锁定（2026-12 修订，§8.19.2；不再由请求体自由指定嵌入模型与维度）；记录/文档/索引经官方管理器承载。2026-12-24 用户可见投影：清单与创建响应只含 `{kb_id,name,description,doc_count,created_at,updated_at,state}`（`state` 为 `kb_state` 三态），不含嵌入模型、维度、来源、集合名与索引状态；删除响应 `{kb_id,removed_docs}`；2026-12-25：创建请求体只含 `{name}`（简介由内核按文档摘要自动维护、不接受外部写入，§8.19.2 保留件 7），删除另级联清理该库全部摘要、空间绑定与会话挂接 |
 | PATCH | `/v1/kb/{id}` | 库重命名（`{name?}`；官方 PATCH；空名 422、库不存在 404；库名允许重复）；2026-12-24 新增；2026-12-25：产品端点不接受 `description`——简介由内核自动重算后经官方 PATCH 写回，用户不可编辑（US-CLI-208） |
 | GET | `/v1/kb/{id}/docs` | 文档清单（`keyword` 按名称过滤；响应 `{docs:[{doc_id,filename,size,content_type,state,error_code,error_detail,summary,created_at,updated_at}]}`，`state` 为 `doc_state` 三态 processing／ready／failed，不含块数与六态官方状态；`summary` 为文档摘要，未生成或生成失败为空串，2026-12-25）；2026-12-24 新增用户可见投影 |
@@ -372,7 +373,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 - **空间级联**：删除工作空间级联永久删除其下全部任务，确认弹窗显示任务数、记忆清理说明与「磁盘文件不会删除」提示；同一真实路径可被多个空间绑定，只删本空间绑定行。
 - **默认空间随任务删除**：删除任务时其专属默认空间一并永久删除；已转为普通空间的保留；组织空间只归档不永久删除，其下任务可单独删除。
 - **前置检查**：在途会话（官方 `running`；或官方停驻态且本地存在未收尾执行轮）、dispatching/unknown 的发送或编辑 dispatch、未结清计费（billable 轮云端批次未达终态 closed/stopped/expired——与聊天窗口重设计 §11.5 域内终态同口径）一律拒绝删除且零改动（`SPACE_DELETE_BLOCKED`）；官方停驻态但本地无未收尾执行轮＝失败轮残留 ASKING 工具调用的陈旧停驻，不构成删除阻塞（快照/重试时经官方 `interrupt` 尽力收尾并按 idle 投影；2026-12-06 修复登记）；专家团/标准作业流程/消息渠道外部托管会话拒绝（`MANAGED_SESSION_DELETE_FORBIDDEN`，§8.14），避免官方级联超出产品清理范围。官方 session 不存在视为已删（`already_deleted`）继续本地清理；官方 5xx 后复查不存在同样处理。
-- **清理范围**：官方 session/message 删除（官方总线/workspace purge 为 best-effort，产品按记录已不存在即删除成功处理并记审计 warning）；本地删 `business_space_session`、附件引用与授权、dispatch 与终态 pending；保留全部 settle outbox 行、云端批次、账本与审计（pending 由 outbox worker 继续幂等关闭）；端侧写 `session.deleted`/`space.deleted` 元数据审计（唯一 `AuditWriter`，§2.6.1 链协议）。记忆目录在删除对应空间行之前清理；本地清理失败保留尚未完成的空间/会话行供重试，已成功的官方删除不恢复。
+- **清理范围**：官方 session/message 删除（官方总线/workspace purge 为 best-effort，产品按记录已不存在即删除成功处理并记审计 warning）；本地删 `business_space_session`、附件引用与授权、dispatch 与终态 pending；保留全部 settle outbox 行、云端批次、账本与审计（pending 由 outbox worker 继续幂等关闭）；端侧写 `session.deleted`/`space.deleted` 元数据审计（唯一 `AuditWriter`，§2.6.1 链协议）。记忆目录在删除对应空间行之前清理（2026-12-26 v3：默认空间删除不删默认对话域 `memory/default`，仅清理旧默认空间遗留的 `memory/<space_id>`；自定义空间照旧清理自身记忆目录）；本地清理失败保留尚未完成的空间/会话行供重试，已成功的官方删除不恢复。
 - **边界**：不调用官方 `Workspace.reset()`（会清整个 agent 工作区），不承诺删除共享 `data/` 内容寻址 blob（后续如需回收另立引用计数 GC）；用户绑定文件夹永不删除。
 - **交互**：任务和空间统一普通危险确认弹窗，不输入名称；入口＝侧栏任务/空间菜单＋设置「归档」页；侧栏删除置灰用本地投影 `delete_block_reason`（§8.14）；删除当前打开任务时关闭 relay、中止传输、清空 store 并回到草稿。
 
@@ -671,7 +672,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | 模型注入 | 按空间经 `MemoryRegistry` 单例构造官方 `ReMeMiddleware` 时，经官方公开参数 `ReMeMiddleware.Parameters.chat_model` 注入账号级记忆模型（对话）、经 `embedding_model` 注入账号级向量模型（嵌入）；两模型实例固定于构造、不取自 Agent；不得回落官方环境变量默认模型（第二出网点）或仅关键词检索 |
 | 必配与失败 | 会话轮装配：账号级记忆模型或向量模型不可用（未配置默认模型、云端默认接口不可达、模型缺失或不可用、向量模型维度缺失）→ 记忆中间件降级为**空装配**（本轮不装配记忆中间件、不写回、不发起记忆模型或嵌入调用），会话照常继续，不阻断整轮装配、不发产品事件、不做任何界面提示。每次降级经内核 `AuditWriter`（`uwork_kernel/platform/audit.py` 端侧哈希链 `business_audit_outbox`）追加审计事件 `memory.assembly_degraded`（本节唯一登记）：载荷仅含原因分类 `reason`（`defaults_unconfigured`＝未配置默认模型、`defaults_unreachable`＝云端默认接口不可达、`model_unavailable`＝模型不可用、`dimension_missing`＝向量维度缺失）、异常类名 `error_class`、空间标识 `space_id` 与会话标识 `session_id`，零正文（不含提示词、会话正文、记忆内容、文件正文与凭证），符合 §12.1 审计通道与 REQ-QUALITY-04 隐私上限。主动操作与 API 面仍显式失败、不降级（记忆整理与重建索引等主动操作返回 `MEMORY_MODEL_REQUIRED`／`VECTOR_MODEL_REQUIRED`；`GET /v1/model-defaults` 只读投影如实返回 `available=false` 与原因）：`MEMORY_MODEL_REQUIRED`／`VECTOR_MODEL_REQUIRED` 保留供主动操作与 API 面使用（§8.19.4）；不降级为仅关键词检索、不静默回落其他模型、不回落官方环境变量默认模型（第二出网点） |
 | 轮归属 | 记忆模型是与会话聊天模型相互独立的实例，官方会话模型的轮归属种入不作用于它：写回发生在轮内，由记忆中间件在其每轮执行上下文内自行种入轮归属槽位（`X-UWork-Reply-Id` 归属当前轮）；记忆整理与索引重建走辅助轮（M5），逐调用带该辅助轮的轮归属头与 `X-UWork-Request-Id`。平台模型经模型网关按模型价格计费；自定义模型不建轮、不计费（辅助轮内核侧契约见 §8.19.6） |
-| 记忆整理 | 触发形态（2026-12-26 修订）：记忆页按自定义工作空间手动触发（取消空闲每日窗口自动整理；决策模型判定触发另案登记）；整理改走辅助轮，不再读取官方中间件私有属性（不读内嵌应用私有属性、不导入 `agentscope` 私有模块）：内核经官方 ReMe 公开应用入口按 `run_job("auto_dream")` 驱动，配置口径与官方 memory-reme 嵌入应用一致并注入同一账号级记忆模型与向量模型（构造或同配置）；同一空间目录同进程内同一时刻只允许一个 ReMe 应用打开——整理经记忆注册表独占取得该空间（与写回中间件实例互斥，整理期间暂停装配），结束释放 |
+| 记忆整理 | 触发形态（2026-12-26 修订）：记忆页按记忆作用域（默认对话域或自定义空间）手动触发（取消空闲每日窗口自动整理；决策模型判定触发另案登记）；整理改走辅助轮，不再读取官方中间件私有属性（不读内嵌应用私有属性、不导入 `agentscope` 私有模块）：内核经官方 ReMe 公开应用入口按 `run_job("auto_dream")` 驱动，配置口径与官方 memory-reme 嵌入应用一致并注入同一账号级记忆模型与向量模型（构造或同配置）；同一空间/记忆域目录同进程内同一时刻只允许一个 ReMe 应用打开——整理经记忆注册表独占取得该记忆域（与写回中间件实例互斥，整理期间暂停装配），结束释放；默认对话域的辅助轮以保留标识 `default` 作为 `space_id` 归属（2026-12-26 v3） |
 | 索引重建 | 删除记忆条目后的索引重建先于成功返回不变；切换账号级向量模型后记忆侧须重建索引（经辅助轮、公开 `reindex` 任务）；按新模型维度与向量重写，不迁移既有索引 |
 
 **向量模型与记忆索引**：记忆索引的向量维度由账号级向量模型决定（平台向量模型维度取云端目录下发 `embedding_dimensions`，由运营在管理端补齐、未补齐不可用于向量用途；本地档维度取自定义模型登记值；内核不按官方嵌入模型卡解析平台模型维度）；切换账号级向量模型后须重建该空间记忆索引，重建完成前不承诺向量检索可用（显式状态，不静默混用旧维度）。

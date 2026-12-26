@@ -39,6 +39,7 @@ SPEC = [
     "accounts/<account_key>/agents/<agent_id>/",
     "accounts/<account_key>/spaces/<space_id>/",
     "accounts/<account_key>/memory/<space_id>/.reme/",
+    "accounts/<account_key>/memory/default/.reme/",
     "accounts/<account_key>/knowledge_bases/",
     "accounts/<account_key>/knowledge_bases/<kb_id>/raw/",
     "accounts/<account_key>/knowledge_bases/<kb_id>/manifest.json",

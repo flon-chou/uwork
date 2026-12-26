@@ -361,17 +361,19 @@ const api = {
       ipcRenderer.invoke("workspace:setPrimary", spaceId, folderId),
     unbind: (spaceId: string, folderId: string) =>
       ipcRenderer.invoke("workspace:unbind", spaceId, folderId),
-    // 记忆页与手动 dream 整理（US-CLI-21；§8.7/§8.13）
-    memories: (spaceId: string) => ipcRenderer.invoke("workspace:memories", spaceId),
-    memoryEntry: (spaceId: string, entryId: string) =>
-      ipcRenderer.invoke("workspace:memoryEntry", spaceId, entryId),
-    createMemory: (spaceId: string, payload: MemoryCreatePayload) =>
-      ipcRenderer.invoke("workspace:createMemory", spaceId, payload),
-    saveMemory: (spaceId: string, payload: MemorySavePayload) =>
-      ipcRenderer.invoke("workspace:saveMemory", spaceId, payload),
-    deleteMemory: (spaceId: string, entryId: string) =>
-      ipcRenderer.invoke("workspace:deleteMemory", spaceId, entryId),
-    dream: (spaceId: string) => ipcRenderer.invoke("workspace:dream", spaceId),
+    // 记忆页与手动 dream 整理（US-CLI-21；§8.7/§8.13）：scope 为记忆作用域 default 或空间 id
+    memories: (scope: string) => ipcRenderer.invoke("workspace:memories", scope),
+    memoryEntry: (scope: string, entryId: string) =>
+      ipcRenderer.invoke("workspace:memoryEntry", scope, entryId),
+    createMemory: (scope: string, payload: MemoryCreatePayload) =>
+      ipcRenderer.invoke("workspace:createMemory", scope, payload),
+    saveMemory: (scope: string, payload: MemorySavePayload) =>
+      ipcRenderer.invoke("workspace:saveMemory", scope, payload),
+    deleteMemory: (scope: string, entryId: string) =>
+      ipcRenderer.invoke("workspace:deleteMemory", scope, entryId),
+    clearMemories: (scope: string) =>
+      ipcRenderer.invoke("workspace:clearMemories", scope),
+    dream: (scope: string) => ipcRenderer.invoke("workspace:dream", scope),
   },
   // 阶段 5 T-a07 → 聊天窗口重设计 Task 10/12：chat 域＝内核产品代理＋官方 SSE 代际 relay。
   // T12 收敛：prepareDraft/ensureSession/modelConfig 410 过渡与旧 onEvent 双参回调删除；

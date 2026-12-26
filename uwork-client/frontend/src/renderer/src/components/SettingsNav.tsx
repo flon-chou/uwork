@@ -44,7 +44,7 @@ export const settingsSections: readonly SettingsSectionMeta[] = [
   { id: "models", label: "模型", icon: "robot", group: "功能", description: "自定义模型" },
   { id: "capabilities", label: "我的能力", icon: "appstore", group: "功能", description: "管理本机已安装的插件、技能与连接器" },
   { id: "experts", label: "专家", icon: "team", group: "功能", description: "管理本机已安装的专家" },
-  { id: "memory", label: "记忆", icon: "database", group: "功能", description: "查看、编辑、新建与整理长期记忆" },
+  { id: "memory", label: "记忆", icon: "database", group: "功能", description: "查看、编辑、新建、整理与清空长期记忆" },
   { id: "storage", label: "存储", icon: "storage", group: "数据与安全", description: "应用数据目录与新任务的默认文件位置" },
   { id: "data", label: "本地数据", title: "本地数据", icon: "cloud", group: "数据与安全", description: "缓存、临时文件、历史日志与当前账号本地数据" },
   { id: "archive", label: "归档", icon: "inbox", group: "数据与安全", description: "查看与恢复已归档的工作空间和任务" },

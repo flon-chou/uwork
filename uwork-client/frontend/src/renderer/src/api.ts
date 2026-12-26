@@ -532,13 +532,14 @@ interface UworkBridge {
     bindFolder: (spaceId: string, realPath: string, confirmed: boolean) => Promise<AuthCallResult>;
     setPrimary: (spaceId: string, folderId: string) => Promise<AuthCallResult>;
     unbind: (spaceId: string, folderId: string) => Promise<AuthCallResult>;
-    // 记忆页与手动 dream 整理（US-CLI-21；§8.7/§8.13）
-    memories: (spaceId: string) => Promise<AuthCallResult>;
-    memoryEntry: (spaceId: string, entryId: string) => Promise<AuthCallResult>;
-    createMemory: (spaceId: string, payload: MemoryCreatePayload) => Promise<AuthCallResult>;
-    saveMemory: (spaceId: string, payload: MemorySavePayload) => Promise<AuthCallResult>;
-    deleteMemory: (spaceId: string, entryId: string) => Promise<AuthCallResult>;
-    dream: (spaceId: string) => Promise<AuthCallResult>;
+    // 记忆页与手动 dream 整理（US-CLI-21；§8.7/§8.13）：scope 为记忆作用域 default 或空间 id
+    memories: (scope: string) => Promise<AuthCallResult>;
+    memoryEntry: (scope: string, entryId: string) => Promise<AuthCallResult>;
+    createMemory: (scope: string, payload: MemoryCreatePayload) => Promise<AuthCallResult>;
+    saveMemory: (scope: string, payload: MemorySavePayload) => Promise<AuthCallResult>;
+    deleteMemory: (scope: string, entryId: string) => Promise<AuthCallResult>;
+    clearMemories: (scope: string) => Promise<AuthCallResult>;
+    dream: (scope: string) => Promise<AuthCallResult>;
   };
   // 阶段 5 T-a07 → 聊天窗口重设计 Task 10/12：chat 域＝内核产品代理＋官方 SSE 代际 relay。
   // T12 已收敛：prepareDraft/ensureSession/modelConfig 与旧 (sessionId,event) onEvent 删除；
@@ -1138,7 +1139,7 @@ export interface FolderRowView {
   available: boolean;
 }
 
-/** 记忆分类（US-CLI-21；§8.7）：digest 三桶＋会话记忆 daily。 */
+/** 记忆分类（US-CLI-21；§8.7）：digest 三桶（约定/操作流程/知识摘录）＋会话记录 daily。 */
 export type MemoryCategory = "personal" | "procedure" | "wiki" | "daily";
 
 /** 可新建的记忆分类（仅 digest 三桶）。 */

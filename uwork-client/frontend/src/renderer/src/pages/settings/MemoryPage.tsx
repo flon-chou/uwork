@@ -9,9 +9,7 @@ import {
   type MemoryCategory,
   type MemoryDigestCategory,
   type MemoryEntryView,
-  type SpaceRowView,
 } from "../../api";
-import { CreateWorkspaceModal } from "../../components/CreateWorkspaceModal";
 import { SettingsEmpty } from "../../components/settings/SettingsLayout";
 import { IconChevronDown, IconChevronRight } from "../../components/ui/ChevronIcon";
 import { DangerButton } from "../../components/ui/DangerButton";
@@ -21,6 +19,7 @@ import { markdownConfig, markdownStreaming } from "../chat/markdownConfig";
 import { accountKey } from "../../queries/keys";
 import {
   MemoryCallError,
+  useClearMemories,
   useCreateMemory,
   useDeleteMemory,
   useMemories,
@@ -29,36 +28,54 @@ import {
   useWorkspaces,
 } from "../../queries/workspace";
 
-const CATEGORY_LABELS: Record<MemoryCategory, string> = {
-  personal: "个人偏好",
-  procedure: "流程手册",
-  wiki: "知识",
-  daily: "会话记忆",
-};
+const DEFAULT_SCOPE_ID = "default";
+const DEFAULT_SCOPE_NAME = "默认对话";
 
 const CATEGORY_ORDER: MemoryCategory[] = ["personal", "procedure", "wiki", "daily"];
 
-const CATEGORY_EMPTY: Record<MemoryCategory, string> = {
-  personal: "暂无个人偏好记忆，整理后可生成",
-  procedure: "暂无流程手册记忆",
-  wiki: "暂无知识记忆",
-  daily: "暂无会话记忆",
-};
-
-const DIGEST_CATEGORY_OPTIONS: Array<{ value: MemoryDigestCategory; label: string }> = [
-  { value: "personal", label: "个人偏好" },
-  { value: "procedure", label: "流程手册" },
-  { value: "wiki", label: "知识" },
-];
-
-const NO_ENTRIES: MemoryEntryView[] = [];
+const LONG_TERM_CATEGORIES: MemoryCategory[] = ["personal", "procedure", "wiki"];
 
 const INITIAL_EXPANDED: Record<MemoryCategory, boolean> = {
   personal: true,
-  procedure: false,
-  wiki: false,
+  procedure: true,
+  wiki: true,
   daily: false,
 };
+
+const NO_ENTRIES: MemoryEntryView[] = [];
+
+interface MemoryScope {
+  id: string;
+  name: string;
+  isDefault: boolean;
+  icon: string | null;
+  color: string | null;
+}
+
+const DEFAULT_SCOPE: MemoryScope = {
+  id: DEFAULT_SCOPE_ID,
+  name: DEFAULT_SCOPE_NAME,
+  isDefault: true,
+  icon: null,
+  color: null,
+};
+
+function categoryLabel(category: MemoryCategory, isDefault: boolean): string {
+  if (category === "personal") return isDefault ? "对话约定" : "空间约定";
+  if (category === "procedure") return "操作流程";
+  if (category === "wiki") return "知识摘录";
+  return "会话记录";
+}
+
+function pickDefaultEntry(entries: MemoryEntryView[]): MemoryEntryView | null {
+  for (const category of LONG_TERM_CATEGORIES) {
+    const first = entries.find((entry) => entry.category === category);
+    if (first !== undefined) return first;
+  }
+  if (entries.length === 0) return null;
+  const sorted = [...entries].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  return sorted[0] ?? null;
+}
 
 interface CreateDraft {
   category: MemoryDigestCategory;
@@ -76,7 +93,7 @@ const EMPTY_CREATE_DRAFT: CreateDraft = {
 
 type PendingSwitch =
   | { kind: "entry"; id: string }
-  | { kind: "space"; id: string }
+  | { kind: "scope"; id: string }
   | { kind: "create" };
 
 /** 阅读态与复制只展示正文：剥离 frontmatter 头。 */
@@ -87,11 +104,21 @@ function stripFrontmatter(content: string): string {
 }
 
 export function MemoryPage() {
-  const [selectedSpaceId, setSelectedSpaceId] = useState<string | null>(null);
-  const [createOpen, setCreateOpen] = useState(false);
+  const [selectedScopeId, setSelectedScopeId] = useState<string>(DEFAULT_SCOPE_ID);
   const { data, isPending, error, refetch } = useWorkspaces();
-  const spaces = (data ?? []).filter((space) => space.kind === "normal");
-  const selected = spaces.find((space) => space.id === selectedSpaceId) ?? spaces[0] ?? null;
+  const scopes: MemoryScope[] = [
+    DEFAULT_SCOPE,
+    ...(data ?? [])
+      .filter((space) => space.kind === "normal")
+      .map((space) => ({
+        id: space.id,
+        name: space.name,
+        isDefault: false,
+        icon: space.icon,
+        color: space.color,
+      })),
+  ];
+  const selected = scopes.find((scope) => scope.id === selectedScopeId) ?? DEFAULT_SCOPE;
 
   if (isPending) {
     return (
@@ -122,57 +149,37 @@ export function MemoryPage() {
     );
   }
 
-  if (selected === null) {
-    return (
-      <div className="uw-settings-empty">
-        <SettingsEmpty
-          action={<Button type="primary" onClick={() => setCreateOpen(true)}>新建工作空间</Button>}
-        >
-          还没有自定义工作空间
-        </SettingsEmpty>
-        <CreateWorkspaceModal
-          open={createOpen}
-          onCancel={() => setCreateOpen(false)}
-          onCreated={(spaceId) => {
-            setCreateOpen(false);
-            setSelectedSpaceId(spaceId);
-            void refetch();
-          }}
-        />
-      </div>
-    );
-  }
-
   return (
-    <MemorySpaceLayout
+    <MemoryScopeLayout
       key={selected.id}
-      space={selected}
-      spaces={spaces}
-      onSelectSpace={setSelectedSpaceId}
+      scope={selected}
+      scopes={scopes}
+      onSelectScope={setSelectedScopeId}
     />
   );
 }
 
-function MemorySpaceLayout({
-  space,
-  spaces,
-  onSelectSpace,
+function MemoryScopeLayout({
+  scope,
+  scopes,
+  onSelectScope,
 }: {
-  space: SpaceRowView;
-  spaces: SpaceRowView[];
-  onSelectSpace: (spaceId: string) => void;
+  scope: MemoryScope;
+  scopes: MemoryScope[];
+  onSelectScope: (scopeId: string) => void;
 }) {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const accountId = useAuthStore((session) => session?.accountId ?? null);
-  const memoriesQuery = useMemories(space.id);
+  const memoriesQuery = useMemories(scope.id);
   const entries = memoriesQuery.data ?? NO_ENTRIES;
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
   const selectedEntry = entries.find((entry) => entry.id === selectedEntryId) ?? null;
-  const entryQuery = useMemoryEntry(space.id, selectedEntry?.id ?? null);
-  const createMemory = useCreateMemory(space.id);
-  const saveMemory = useSaveMemory(space.id);
-  const deleteMemory = useDeleteMemory(space.id);
+  const entryQuery = useMemoryEntry(scope.id, selectedEntry?.id ?? null);
+  const createMemory = useCreateMemory(scope.id);
+  const saveMemory = useSaveMemory(scope.id);
+  const deleteMemory = useDeleteMemory(scope.id);
+  const clearMemories = useClearMemories(scope.id);
 
   const [expanded, setExpanded] = useState<Record<MemoryCategory, boolean>>(INITIAL_EXPANDED);
   const [editing, setEditing] = useState(false);
@@ -200,8 +207,7 @@ function MemorySpaceLayout({
       }
     }
     if (selectedEntryId !== null && entries.some((entry) => entry.id === selectedEntryId)) return;
-    const personal = entries.find((entry) => entry.category === "personal");
-    setSelectedEntryId(personal?.id ?? entries[0]?.id ?? null);
+    setSelectedEntryId(pickDefaultEntry(entries)?.id ?? null);
   }, [
     entries,
     memoriesQuery.error,
@@ -212,7 +218,7 @@ function MemorySpaceLayout({
   ]);
 
   const dreamMutation = useMutation({
-    mutationFn: () => window.uwork.workspace.dream(space.id),
+    mutationFn: () => window.uwork.workspace.dream(scope.id),
     onSuccess: async (outcome) => {
       if (outcome.status !== 200) {
         message.error(detailOf(outcome) || "记忆整理失败，请重试");
@@ -221,7 +227,7 @@ function MemorySpaceLayout({
       if (outcome.body.ran === true) {
         message.success("记忆整理已触发");
         await queryClient.invalidateQueries({
-          queryKey: accountKey(accountId, "memories", space.id),
+          queryKey: accountKey(accountId, "memories", scope.id),
         });
       } else {
         message.info(
@@ -285,13 +291,13 @@ function MemorySpaceLayout({
     selectEntryNow(entryId);
   };
 
-  const requestSwitchSpace = (spaceId: string) => {
-    if (spaceId === space.id) return;
+  const requestSwitchScope = (scopeId: string) => {
+    if (scopeId === scope.id) return;
     if (isEditingDirty) {
-      setPendingSwitch({ kind: "space", id: spaceId });
+      setPendingSwitch({ kind: "scope", id: scopeId });
       return;
     }
-    onSelectSpace(spaceId);
+    onSelectScope(scopeId);
   };
 
   const requestCreate = () => {
@@ -381,6 +387,29 @@ function MemorySpaceLayout({
     }
   };
 
+  const clearDefaultMemories = async () => {
+    setNotice(null);
+    try {
+      const result = await clearMemories.mutateAsync();
+      setEditing(false);
+      setEditDraft("");
+      setConflictMessage(null);
+      setEditError(null);
+      setCreating(false);
+      setCreateDraft(EMPTY_CREATE_DRAFT);
+      setCreateError(null);
+      setSelectedEntryId(null);
+      message.success("默认对话记忆已清空");
+      if (!result.indexUpdated) {
+        setNotice(`已清空，但检索索引更新未完成：${result.indexError ?? "请稍后重试"}`);
+      }
+    } catch (caught) {
+      message.error(
+        caught instanceof Error && caught.message !== "" ? caught.message : "清空默认对话记忆失败，请重试",
+      );
+    }
+  };
+
   const copySelectedBody = () => {
     if (entryQuery.data === undefined) return;
     const body = stripFrontmatter(entryQuery.data.content);
@@ -399,6 +428,8 @@ function MemorySpaceLayout({
   const entriesOf = (category: MemoryCategory) =>
     entries.filter((entry) => entry.category === category);
 
+  const visibleCategories = CATEGORY_ORDER.filter((category) => entriesOf(category).length > 0);
+
   const dailyGroups = new Map<string, MemoryEntryView[]>();
   for (const entry of entriesOf("daily")) {
     const key = entry.date ?? "";
@@ -407,6 +438,12 @@ function MemorySpaceLayout({
     else dailyGroups.set(key, [entry]);
   }
   const dailyDates = Array.from(dailyGroups.keys()).sort((a, b) => b.localeCompare(a));
+
+  const digestCategoryOptions: Array<{ value: MemoryDigestCategory; label: string }> = [
+    { value: "personal", label: categoryLabel("personal", scope.isDefault) },
+    { value: "procedure", label: "操作流程" },
+    { value: "wiki", label: "知识摘录" },
+  ];
 
   const renderEntryButtons = (rows: MemoryEntryView[]) =>
     rows.map((entry) => (
@@ -434,7 +471,7 @@ function MemorySpaceLayout({
       return <Typography.Text type="secondary">记忆加载中…</Typography.Text>;
     }
     if (memoriesQuery.error !== null) return memoryError;
-    if (entries.length === 0) return <SettingsEmpty>该空间暂无记忆</SettingsEmpty>;
+    if (entries.length === 0) return <SettingsEmpty>该作用域暂无记忆</SettingsEmpty>;
     if (selectedEntry === null) {
       return <Typography.Text type="secondary">选择一条记忆查看详情</Typography.Text>;
     }
@@ -459,7 +496,7 @@ function MemorySpaceLayout({
               {detail.title}
             </Typography.Title>
             <div className="uw-memory-detail-meta">
-              <Tag>{CATEGORY_LABELS[detail.category]}</Tag>
+              <Tag>{categoryLabel(detail.category, scope.isDefault)}</Tag>
               {detail.category === "daily" && detail.date !== null && (
                 <Typography.Text type="secondary">{detail.date}</Typography.Text>
               )}
@@ -542,7 +579,7 @@ function MemorySpaceLayout({
             aria-label="分类"
             optionType="button"
             value={createDraft.category}
-            options={DIGEST_CATEGORY_OPTIONS}
+            options={digestCategoryOptions}
             onChange={(event) => {
               const category = event.target.value as MemoryDigestCategory;
               setCreateDraft((draft) => ({ ...draft, category }));
@@ -587,21 +624,21 @@ function MemorySpaceLayout({
   return (
     <div className="uw-settings-split">
       <aside className="uw-settings-split-side uw-memory-side">
-        <section aria-label="自定义工作空间" className="uw-memory-spaces">
-          {spaces.map((item) => (
+        <section aria-label="记忆作用域" className="uw-memory-spaces">
+          {scopes.map((item) => (
             <Button
               key={item.id}
               type="text"
               size="small"
-              className={`uw-memory-space${item.id === space.id ? " uw-memory-space-active" : ""}`}
-              icon={<WorkspaceIcon icon={item.icon} color={item.color} />}
-              onClick={() => requestSwitchSpace(item.id)}
+              className={`uw-memory-space${item.id === scope.id ? " uw-memory-space-active" : ""}`}
+              icon={item.isDefault ? undefined : <WorkspaceIcon icon={item.icon} color={item.color} />}
+              onClick={() => requestSwitchScope(item.id)}
             >
               <span className="uw-memory-space-name">{item.name}</span>
             </Button>
           ))}
         </section>
-        <section aria-label={`${space.name} 记忆分类`} className="uw-memory-tree">
+        <section aria-label={`${scope.name} 记忆分类`} className="uw-memory-tree">
           <div className="uw-memory-tree-actions">
             <Button size="small" onClick={requestCreate}>新建记忆</Button>
             <Button
@@ -612,6 +649,18 @@ function MemorySpaceLayout({
             >
               立即整理记忆
             </Button>
+            {scope.isDefault && (
+              <DangerButton
+                size="small"
+                confirmTitle="确认清空默认对话记忆"
+                confirmDescription="清空后默认对话的全部记忆条目将被删除且无法恢复，后续检索不再命中。"
+                okText="确认清空"
+                loading={clearMemories.isPending}
+                onConfirm={clearDefaultMemories}
+              >
+                清空默认对话记忆
+              </DangerButton>
+            )}
           </div>
           {memoriesQuery.isPending ? (
             <Typography.Text type="secondary">记忆加载中…</Typography.Text>
@@ -619,7 +668,7 @@ function MemorySpaceLayout({
             <Typography.Text type="secondary">记忆暂不可用</Typography.Text>
           ) : (
             <div className="uw-memory-categories">
-              {CATEGORY_ORDER.map((category) => {
+              {visibleCategories.map((category) => {
                 const open = expanded[category];
                 const rows = entriesOf(category);
                 return (
@@ -635,15 +684,16 @@ function MemorySpaceLayout({
                         {open
                           ? <IconChevronDown size={14} />
                           : <IconChevronRight size={14} />}
-                        <span className="uw-memory-cat-label">{CATEGORY_LABELS[category]}</span>
+                        <span className="uw-memory-cat-label">
+                          {categoryLabel(category, scope.isDefault)}
+                        </span>
+                        {category === "daily" && (
+                          <span className="uw-memory-cat-hint">整理原料</span>
+                        )}
                         <span className="uw-memory-cat-count">{rows.length}</span>
                       </Button>
                     </div>
-                    {open && (rows.length === 0 ? (
-                      <Typography.Text type="secondary" className="uw-memory-cat-empty">
-                        {CATEGORY_EMPTY[category]}
-                      </Typography.Text>
-                    ) : category === "daily" ? (
+                    {open && (category === "daily" ? (
                       <div className="uw-memory-daily-groups">
                         {dailyDates.map((day) => (
                           <div key={day} className="uw-memory-daily-group">
@@ -681,7 +731,7 @@ function MemorySpaceLayout({
           setPendingSwitch(null);
           if (target === null) return;
           if (target.kind === "entry") selectEntryNow(target.id);
-          else if (target.kind === "space") onSelectSpace(target.id);
+          else if (target.kind === "scope") onSelectScope(target.id);
           else startCreate();
         }}
       >

@@ -269,7 +269,7 @@
   background: var(--uw-status-warning-bg);
 }
 
-/* —— 记忆页（US-CLI-21；§8.7）：自定义空间四分类树＋条目详情/编辑/新建 —— */
+/* —— 记忆页（US-CLI-21；§8.7）：记忆作用域四分类树＋条目详情/编辑/新建 —— */
 .uw-memory-side {
   display: flex;
   flex-direction: column;
@@ -365,6 +365,13 @@
   color: var(--uw-text-quaternary);
   font-size: var(--uw-text-xs);
   font-variant-numeric: tabular-nums;
+}
+
+.uw-memory-cat-hint {
+  flex: none;
+  color: var(--uw-text-quaternary);
+  font-size: var(--uw-text-xs);
+  white-space: nowrap;
 }
 
 .uw-memory-cat-empty {

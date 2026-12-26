@@ -202,51 +202,58 @@ export function registerWorkspaceIpc(): void {
       ),
   );
 
-  // —— 记忆页与手动 dream 整理（US-CLI-21；§8.7/§8.13）——
+  // —— 记忆页与手动 dream 整理（US-CLI-21；§8.7/§8.13）：scope 为记忆作用域 ——
 
   // 记忆条目清单（四类真实卡片元数据；不暴露记忆库物理路径）
-  ipcMain.handle("workspace:memories", (_e, spaceId: string) =>
-    kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}/memories`),
+  ipcMain.handle("workspace:memories", (_e, scope: string) =>
+    kernelSpaceJson(`/v1/spaces/${encodeURIComponent(scope)}/memories`),
   );
 
   // 新建记忆条目（写入 digest/<category>/<清洗标题>.md；重名去重不覆盖）
   ipcMain.handle(
     "workspace:createMemory",
-    (_e, spaceId: string, payload: MemoryCreatePayload) =>
-      kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}/memories`, {
+    (_e, scope: string, payload: MemoryCreatePayload) =>
+      kernelSpaceJson(`/v1/spaces/${encodeURIComponent(scope)}/memories`, {
         method: "POST",
         body: payload,
       }),
   );
 
   // 记忆条目详情（原文含 frontmatter 与版本标识 mtime）
-  ipcMain.handle("workspace:memoryEntry", (_e, spaceId: string, entryId: string) =>
+  ipcMain.handle("workspace:memoryEntry", (_e, scope: string, entryId: string) =>
     kernelSpaceJson(
-      `/v1/spaces/${encodeURIComponent(spaceId)}/memory-entry?id=${encodeURIComponent(entryId)}`,
+      `/v1/spaces/${encodeURIComponent(scope)}/memory-entry?id=${encodeURIComponent(entryId)}`,
     ),
   );
 
   // 保存记忆条目（整文件原文＋基准 mtime；409 冲突）
   ipcMain.handle(
     "workspace:saveMemory",
-    (_e, spaceId: string, payload: MemorySavePayload) =>
-      kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}/memory-entry`, {
+    (_e, scope: string, payload: MemorySavePayload) =>
+      kernelSpaceJson(`/v1/spaces/${encodeURIComponent(scope)}/memory-entry`, {
         method: "PUT",
         body: payload,
       }),
   );
 
   // 删除记忆条目（daily 笔记先重建天索引再重建检索索引；索引失败只标注不回滚）
-  ipcMain.handle("workspace:deleteMemory", (_e, spaceId: string, entryId: string) =>
+  ipcMain.handle("workspace:deleteMemory", (_e, scope: string, entryId: string) =>
     kernelSpaceJson(
-      `/v1/spaces/${encodeURIComponent(spaceId)}/memory-entry?id=${encodeURIComponent(entryId)}`,
+      `/v1/spaces/${encodeURIComponent(scope)}/memory-entry?id=${encodeURIComponent(entryId)}`,
       { method: "DELETE" },
     ),
   );
 
+  // 清空默认对话记忆（仅默认对话域；删 daily/digest 卡片与天索引后重建检索索引）
+  ipcMain.handle("workspace:clearMemories", (_e, scope: string) =>
+    kernelSpaceJson(`/v1/spaces/${encodeURIComponent(scope)}/memories`, {
+      method: "DELETE",
+    }),
+  );
+
   // 立即整理记忆（manual→官方 auto_dream；计费独立项经既有云端链）
-  ipcMain.handle("workspace:dream", (_e, spaceId: string) =>
-    kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}/dream`, {
+  ipcMain.handle("workspace:dream", (_e, scope: string) =>
+    kernelSpaceJson(`/v1/spaces/${encodeURIComponent(scope)}/dream`, {
       method: "POST",
       body: { source: "manual" },
     }),

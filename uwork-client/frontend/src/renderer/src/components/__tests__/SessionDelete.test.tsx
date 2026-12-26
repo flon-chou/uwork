@@ -99,6 +99,7 @@ function installBridge(options: {
     createMemory: vi.fn().mockResolvedValue({ status: 200, body: { ok: true, indexUpdated: true } }),
     saveMemory: vi.fn().mockResolvedValue({ status: 200, body: { ok: true, indexUpdated: true } }),
     deleteMemory: vi.fn().mockResolvedValue({ status: 200, body: { ok: true, indexUpdated: true } }),
+    clearMemories: vi.fn().mockResolvedValue({ status: 200, body: { ok: true, indexUpdated: true } }),
     dream: vi.fn().mockResolvedValue({ status: 200, body: { ran: false } }),
     deleteSession: (options.deleteSession as ReturnType<typeof vi.fn>)
       ?? vi.fn().mockResolvedValue({ status: 204, body: {} }),

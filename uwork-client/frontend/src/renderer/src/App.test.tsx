@@ -114,6 +114,7 @@ const uworkStub: Window["uwork"] = {
     createMemory: () => ok({ ok: true, indexUpdated: true }),
     saveMemory: () => ok({ ok: true, indexUpdated: true }),
     deleteMemory: () => ok({ ok: true, indexUpdated: true }),
+    clearMemories: () => ok({ ok: true, indexUpdated: true }),
     dream: () => ok({ ran: false, reason: "stub" }),
   },
   // 阶段 5 T-a07 → 聊天窗口重设计 Task 12：chat 桥新面（AppShell/ChatWorkspace 消费；空态即可）

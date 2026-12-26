@@ -123,75 +123,92 @@ async function memoryMutationOf(result: AuthCallResult): Promise<MemoryMutationR
   };
 }
 
-export function useMemories(spaceId: string | null) {
+export function useMemories(scope: string | null) {
   const accountId = useAuthStore((session) => session?.accountId ?? null);
   return useQuery({
-    queryKey: accountKey(accountId, "memories", spaceId),
-    enabled: spaceId !== null,
+    queryKey: accountKey(accountId, "memories", scope),
+    enabled: scope !== null,
     queryFn: async () => {
-      const result = await window.uwork.workspace.memories(spaceId as string);
+      const result = await window.uwork.workspace.memories(scope as string);
       const body = await bodyOf(result);
       return parseMemoryEntries(body);
     },
   });
 }
 
-export function useMemoryEntry(spaceId: string | null, entryId: string | null) {
+export function useMemoryEntry(scope: string | null, entryId: string | null) {
   const accountId = useAuthStore((session) => session?.accountId ?? null);
   return useQuery({
-    queryKey: accountKey(accountId, "memory-entry", spaceId, entryId),
-    enabled: spaceId !== null && entryId !== null,
+    queryKey: accountKey(accountId, "memory-entry", scope, entryId),
+    enabled: scope !== null && entryId !== null,
     queryFn: async () => {
-      const result = await window.uwork.workspace.memoryEntry(spaceId as string, entryId as string);
+      const result = await window.uwork.workspace.memoryEntry(scope as string, entryId as string);
       const body = await bodyOf(result);
       return parseMemoryDetail(body, entryId as string);
     },
   });
 }
 
-export function useCreateMemory(spaceId: string | null) {
+export function useCreateMemory(scope: string | null) {
   const accountId = useAuthStore((session) => session?.accountId ?? null);
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (payload: MemoryCreatePayload) =>
-      memoryMutationOf(await window.uwork.workspace.createMemory(spaceId as string, payload)),
+      memoryMutationOf(await window.uwork.workspace.createMemory(scope as string, payload)),
     onSuccess: async () => {
       await queryClient.invalidateQueries({
-        queryKey: accountKey(accountId, "memories", spaceId),
+        queryKey: accountKey(accountId, "memories", scope),
       });
     },
   });
 }
 
-export function useSaveMemory(spaceId: string | null) {
+export function useSaveMemory(scope: string | null) {
   const accountId = useAuthStore((session) => session?.accountId ?? null);
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (payload: MemorySavePayload) =>
-      memoryMutationOf(await window.uwork.workspace.saveMemory(spaceId as string, payload)),
+      memoryMutationOf(await window.uwork.workspace.saveMemory(scope as string, payload)),
     onSuccess: async (_data, payload) => {
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: accountKey(accountId, "memories", spaceId) }),
+        queryClient.invalidateQueries({ queryKey: accountKey(accountId, "memories", scope) }),
         queryClient.invalidateQueries({
-          queryKey: accountKey(accountId, "memory-entry", spaceId, payload.id),
+          queryKey: accountKey(accountId, "memory-entry", scope, payload.id),
         }),
       ]);
     },
   });
 }
 
-export function useDeleteMemory(spaceId: string | null) {
+export function useDeleteMemory(scope: string | null) {
   const accountId = useAuthStore((session) => session?.accountId ?? null);
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (entryId: string) =>
-      memoryMutationOf(await window.uwork.workspace.deleteMemory(spaceId as string, entryId)),
+      memoryMutationOf(await window.uwork.workspace.deleteMemory(scope as string, entryId)),
     onSuccess: async (_data, entryId) => {
       queryClient.removeQueries({
-        queryKey: accountKey(accountId, "memory-entry", spaceId, entryId),
+        queryKey: accountKey(accountId, "memory-entry", scope, entryId),
       });
       await queryClient.invalidateQueries({
-        queryKey: accountKey(accountId, "memories", spaceId),
+        queryKey: accountKey(accountId, "memories", scope),
+      });
+    },
+  });
+}
+
+export function useClearMemories(scope: string | null) {
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () =>
+      memoryMutationOf(await window.uwork.workspace.clearMemories(scope as string)),
+    onSuccess: async () => {
+      queryClient.removeQueries({
+        queryKey: accountKey(accountId, "memory-entry", scope),
+      });
+      await queryClient.invalidateQueries({
+        queryKey: accountKey(accountId, "memories", scope),
       });
     },
   });

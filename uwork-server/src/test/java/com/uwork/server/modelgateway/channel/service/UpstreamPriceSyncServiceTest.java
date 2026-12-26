@@ -167,6 +167,33 @@ class UpstreamPriceSyncServiceTest {
     }
 
     @Test
+    void changeFlagsLegacyProviderPriceWithoutBillingProfileForRepublish() throws Exception {
+        ProviderPriceVersionDO legacy = new ProviderPriceVersionDO("pp1", "m", 1, "CNY", "每百万tokens",
+                BillingProfile.UNKNOWN,
+                PriceDimensionState.PRICED, new BigDecimal("10"),
+                PriceDimensionState.PRICED, new BigDecimal("0.5"),
+                PriceDimensionState.PRICED, new BigDecimal("20"),
+                PriceDimensionState.PRICED, new BigDecimal("30"), null);
+        when(repository.findLatestProviderPrice("m")).thenReturn(Optional.of(legacy));
+        when(repository.findTiers(eq("m"), any(Integer.class))).thenReturn(List.of());
+        when(repository.findTimeBands(eq("m"), any(Integer.class))).thenReturn(List.of());
+
+        var changeOpt = service.change("m", json.readTree(RAW_10_30), json.readTree(RAW_10_30));
+        assertThat(changeOpt).isPresent();
+        var change = changeOpt.get();
+        assertThat(change.changed()).isTrue();
+        assertThat(change.operatorMaintained()).isFalse();
+        assertThat(change.before().path("billing_profile").asText()).isEqualTo("unknown");
+        assertThat(change.after().path("billing_profile").asText()).isEqualTo("chat_token");
+        assertThat(change.before().path("input_uncached").path("price").asText()).isEqualTo("10");
+
+        service.publishConfirmed("m", json.readTree(RAW_10_30), json.readTree(RAW_10_30));
+        ArgumentCaptor<ProviderPriceInput> captor = ArgumentCaptor.forClass(ProviderPriceInput.class);
+        verify(providerPrices).publish(eq("m"), captor.capture());
+        assertThat(captor.getValue().billingProfile()).isEqualTo(BillingProfile.CHAT_TOKEN);
+    }
+
+    @Test
     void publishConfirmedRepublishesPlatformPriceWithSameCoefficientWhenPresent() throws Exception {
         ProviderPriceVersionDO current = version("10", "30", "0.5", "20");
         when(repository.findLatestProviderPrice("m")).thenReturn(Optional.of(current));
@@ -230,7 +257,7 @@ class UpstreamPriceSyncServiceTest {
     }
 
     private ProviderPriceVersionDO version(String input, String output, String cacheRead, String cacheWrite) {
-        return new ProviderPriceVersionDO("pp1", "m", 1, "CNY", "每百万tokens",
+        return new ProviderPriceVersionDO("pp1", "m", 1, "CNY", "每百万tokens", BillingProfile.CHAT_TOKEN,
                 PriceDimensionState.PRICED, new BigDecimal(input),
                 PriceDimensionState.PRICED, new BigDecimal(cacheRead),
                 PriceDimensionState.PRICED, new BigDecimal(cacheWrite),

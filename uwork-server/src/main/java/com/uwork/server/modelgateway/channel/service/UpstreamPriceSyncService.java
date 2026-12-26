@@ -136,7 +136,7 @@ public class UpstreamPriceSyncService {
         if (next.isEmpty()) {
             return Optional.empty();
         }
-        ProviderPriceInput current = currentInput(modelId, profile);
+        ProviderPriceInput current = currentInput(modelId);
         ProviderPriceInput lastMapped = mapPrices(currentSnapshotPricesRaw, profile).orElse(null);
         Merge merge = merge(next.get(), current, lastMapped);
         JsonNode before = current == null ? mapper.nullNode() : summary(current);
@@ -150,8 +150,7 @@ public class UpstreamPriceSyncService {
 
     /** 当前最新原价摘要（无原价版本时为 null 节点）；确认前作差异过期校验。 */
     public JsonNode currentSummary(String modelId) {
-        BillingProfile profile = profileOf(modelId);
-        ProviderPriceInput current = currentInput(modelId, profile);
+        ProviderPriceInput current = currentInput(modelId);
         return current == null ? mapper.nullNode() : summary(current);
     }
 
@@ -171,7 +170,7 @@ public class UpstreamPriceSyncService {
         if (next.isEmpty()) {
             throw new IllegalArgumentException("上游原价无法映射：" + modelId);
         }
-        ProviderPriceInput current = currentInput(modelId, profile);
+        ProviderPriceInput current = currentInput(modelId);
         ProviderPriceInput lastMapped = mapPrices(currentSnapshotPricesRaw, profile).orElse(null);
         Merge merge = merge(next.get(), current, lastMapped);
         ProviderPriceAdminService.validate(modelId, merge.input());
@@ -296,7 +295,7 @@ public class UpstreamPriceSyncService {
         return true;
     }
 
-    private ProviderPriceInput currentInput(String modelId, BillingProfile profile) {
+    private ProviderPriceInput currentInput(String modelId) {
         Optional<ProviderPriceVersionDO> latest = repository.findLatestProviderPrice(modelId);
         if (latest.isEmpty()) {
             return null;
@@ -317,7 +316,7 @@ public class UpstreamPriceSyncService {
                 new DimensionInput(version.cacheWriteState(), version.cacheWritePrice()),
                 new DimensionInput(version.outputState(), version.outputPrice()),
                 version.thinkingOutputPrice(), tiers, bands,
-                version.billingProfile() == BillingProfile.UNKNOWN ? profile : version.billingProfile());
+                version.billingProfile());
     }
 
     /** 原价摘要（字符串化数值，避免 DECIMAL 标度差异导致相等性误判；供差异展示与过期校验）。 */

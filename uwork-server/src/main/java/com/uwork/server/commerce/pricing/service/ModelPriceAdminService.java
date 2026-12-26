@@ -94,32 +94,32 @@ public class ModelPriceAdminService {
         }
         int providerVersion = provider.rateVersion();
         boolean paired = repository.findModelPrice(modelId, providerVersion).isPresent();
-        if (!paired) {
-            // 最新原价版本尚未发布平台价：直接以同版本号发布平台价
-            return insertVersion(modelId, provider, provider.rateVersion(), profile, coefficient, exchangeRatio,
+        if (paired || provider.billingProfile() == BillingProfile.UNKNOWN) {
+            // 改系数（原价版本已发布过平台价）：原价版本/阶梯/时段复制到新共享版本，再按新系数推导平台价；
+            // 历史 NULL 形态原价版本不得进入生效价格对，同样复制到新共享版本并按当前描述固化形态
+            List<ProviderPriceTierDO> tiers = repository.findTiers(modelId, providerVersion);
+            List<ProviderPriceTimeBandDO> bands = repository.findTimeBands(modelId, providerVersion);
+            int newVersion = repository.nextSharedRateVersion(modelId);
+            ProviderPriceVersionDO copiedProvider = new ProviderPriceVersionDO(ShortId.next(), modelId, newVersion,
+                    provider.currency(), provider.priceUnit(), profile,
+                    provider.inputUncachedState(), provider.inputUncachedPrice(),
+                    provider.cacheReadState(), provider.cacheReadPrice(),
+                    provider.cacheWriteState(), provider.cacheWritePrice(),
+                    provider.outputState(), provider.outputPrice(), provider.thinkingOutputPrice());
+            repository.insertProviderPrice(copiedProvider);
+            for (ProviderPriceTierDO tier : tiers) {
+                repository.insertTier(new ProviderPriceTierDO(ShortId.next(), modelId, newVersion, tier.upToInputTokens(),
+                        tier.inputUncachedPrice(), tier.cacheReadPrice(), tier.cacheWritePrice(), tier.outputPrice()));
+            }
+            for (ProviderPriceTimeBandDO band : bands) {
+                repository.insertTimeBand(new ProviderPriceTimeBandDO(ShortId.next(), modelId, newVersion,
+                        band.bandName(), band.bandStart(), band.bandEnd(), band.weekdays(),
+                        band.inputUncachedPrice(), band.cacheReadPrice(), band.cacheWritePrice(), band.outputPrice()));
+            }
+            return insertVersion(modelId, copiedProvider, newVersion, profile, coefficient, exchangeRatio,
                     minCharge, effectiveFrom);
         }
-        // 改系数（原价版本已发布过平台价）：原价版本/阶梯/时段复制到新共享版本，再按新系数推导平台价
-        List<ProviderPriceTierDO> tiers = repository.findTiers(modelId, providerVersion);
-        List<ProviderPriceTimeBandDO> bands = repository.findTimeBands(modelId, providerVersion);
-        int newVersion = repository.nextSharedRateVersion(modelId);
-        ProviderPriceVersionDO copiedProvider = new ProviderPriceVersionDO(ShortId.next(), modelId, newVersion,
-                provider.currency(), provider.priceUnit(), profile,
-                provider.inputUncachedState(), provider.inputUncachedPrice(),
-                provider.cacheReadState(), provider.cacheReadPrice(),
-                provider.cacheWriteState(), provider.cacheWritePrice(),
-                provider.outputState(), provider.outputPrice(), provider.thinkingOutputPrice());
-        repository.insertProviderPrice(copiedProvider);
-        for (ProviderPriceTierDO tier : tiers) {
-            repository.insertTier(new ProviderPriceTierDO(ShortId.next(), modelId, newVersion, tier.upToInputTokens(),
-                    tier.inputUncachedPrice(), tier.cacheReadPrice(), tier.cacheWritePrice(), tier.outputPrice()));
-        }
-        for (ProviderPriceTimeBandDO band : bands) {
-            repository.insertTimeBand(new ProviderPriceTimeBandDO(ShortId.next(), modelId, newVersion,
-                    band.bandName(), band.bandStart(), band.bandEnd(), band.weekdays(),
-                    band.inputUncachedPrice(), band.cacheReadPrice(), band.cacheWritePrice(), band.outputPrice()));
-        }
-        return insertVersion(modelId, copiedProvider, newVersion, profile, coefficient, exchangeRatio,
+        return insertVersion(modelId, provider, providerVersion, profile, coefficient, exchangeRatio,
                 minCharge, effectiveFrom);
     }
 

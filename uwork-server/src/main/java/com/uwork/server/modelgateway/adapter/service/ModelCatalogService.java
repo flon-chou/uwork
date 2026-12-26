@@ -193,6 +193,9 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
                     || effective.get().billingProfile() != descriptor.billingProfile()) {
                 coreState = "price_profile_mismatch";
                 coreReason = "价格版本计价形态与模型描述不一致（历史版本须按当前描述重新发布）";
+            } else if (pair.get().providerPrice().billingProfile() != descriptor.billingProfile()) {
+                coreState = "price_profile_mismatch";
+                coreReason = "供应商原价计价形态未记录或与模型描述不一致（历史版本须按当前描述重新发布原价）";
             } else if (!PriceModelCalculator.isComplete(pair.get().providerPrice(), descriptor.billingProfile())) {
                 coreState = "price_incomplete";
                 coreReason = "价格维度未补齐（存在未提供的适用原价维度）";

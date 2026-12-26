@@ -124,6 +124,19 @@ export interface LocalDataView {
   account: { account_id: string | null; active: boolean };
 }
 
+/** 个人偏好视图（内核 GET/PUT /v1/personal-preference；账号级本机）。 */
+export interface PersonalPreferenceView {
+  enabled: boolean;
+  content: string;
+  max_chars: number;
+  updated_at: string | null;
+}
+
+export interface PersonalPreferenceSavePayload {
+  enabled: boolean;
+  content: string;
+}
+
 export interface LocalDataClearResult {
   kind: string;
   cleared_bytes: number;
@@ -476,6 +489,11 @@ interface UworkBridge {
     onNewTask: (listener: () => void) => () => void;
     onOpenSettings: (listener: () => void) => () => void;
     onCloseHint: (listener: (payload: { message: string }) => void) => () => void;
+  };
+  // 个人偏好域（账号级本机，仅当前账号；内核 /v1/personal-preference 票据通道）
+  personalPreference: {
+    get: () => Promise<AuthCallResult>;
+    save: (payload: PersonalPreferenceSavePayload) => Promise<AuthCallResult>;
   };
   // 本地数据域（US-CLI-52；§11.18.6）
   localData?: {

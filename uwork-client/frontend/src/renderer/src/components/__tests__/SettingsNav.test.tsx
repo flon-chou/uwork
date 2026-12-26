@@ -19,12 +19,13 @@ describe("SettingsNav", () => {
     expect(screen.getByRole("link", { name: "套餐与积分" })).toHaveAttribute("href", "/settings/billing");
     expect(screen.getByRole("link", { name: "我的能力" })).toHaveAttribute("href", "/settings/capabilities");
     expect(screen.getByRole("link", { name: "专家" })).toHaveAttribute("href", "/settings/experts");
+    expect(screen.getByRole("link", { name: "个人偏好" })).toHaveAttribute("href", "/settings/personal-preference");
     expect(screen.getByRole("link", { name: "归档" })).toHaveAttribute("href", "/settings/archive");
     expect(screen.getAllByRole("link").at(-1)).toHaveAccessibleName("关于");
     expect(screen.queryByRole("link", { name: "工作空间" })).toBeNull();
     expect(screen.getByRole("link", { name: "模型" })).toHaveClass("uw-nav-item-active");
 
-    // 正典分组归属：设置（通用、套餐与积分、外观、快捷键、通知）｜功能（模型、我的能力、专家、记忆）｜
+    // 正典分组归属：设置（通用、套餐与积分、外观、快捷键、通知）｜功能（模型、我的能力、专家、个人偏好、记忆）｜
     // 数据与安全（存储、本地数据、归档）；关于末位独立
     const groups = [...container.querySelectorAll(".uw-settings-nav-group")].map((group) => ({
       label: group.querySelector("[data-testid='settings-group-label']")?.textContent,
@@ -32,7 +33,7 @@ describe("SettingsNav", () => {
     }));
     expect(groups).toEqual([
       { label: "设置", links: ["通用", "套餐与积分", "外观", "快捷键", "通知"] },
-      { label: "功能", links: ["模型", "我的能力", "专家", "记忆"] },
+      { label: "功能", links: ["模型", "我的能力", "专家", "个人偏好", "记忆"] },
       { label: "数据与安全", links: ["存储", "本地数据", "归档"] },
     ]);
     expect(container.querySelector(".uw-settings-nav-tail a")).toHaveAttribute("aria-label", "关于");
@@ -41,6 +42,8 @@ describe("SettingsNav", () => {
   it("导航描述与设置页职责一致", () => {
     expect(settingsSections.find((section) => section.id === "general")?.description).toBe("关闭行为、开机启动与对话展示");
     expect(settingsSections.find((section) => section.id === "models")?.description).toBe("自定义模型");
+    expect(settingsSections.find((section) => section.id === "personal-preference")?.description)
+      .toBe("设置所有对话默认遵循的回答风格与个人背景");
   });
 
   it("返回按钮调用 onBack", async () => {

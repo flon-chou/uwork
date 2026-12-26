@@ -26,7 +26,7 @@ from agentscope.permission import (
     PermissionMode,
     PermissionRule,
 )
-from agentscope.tool import Bash, Glob, Grep, Read, Write
+from agentscope.tool import Bash, Edit, Glob, Grep, Read, Write
 
 from tests.support import official_probe as probe
 from uwork_kernel.platform.identity import sign_ticket
@@ -402,6 +402,62 @@ async def test_account_db_hard_deny_not_overridden_by_allow_rule(
     assert await _decision(context, Read(), {"file_path": str(db_path)}) == (
         PermissionBehavior.DENY
     )
+
+
+# ---------------------------------------------------------------------------
+# 账号级个人偏好（§11.19）：偏好文件与临时文件 hard deny
+# ---------------------------------------------------------------------------
+
+
+async def test_personal_preference_files_hard_denied_for_file_tools(
+    policy_env: SimpleNamespace,
+) -> None:
+    """偏好文件与临时文件在 Read/Write/Edit/Grep/Glob 均 hard deny。"""
+    account_dir = policy_env.data_root / "accounts" / ACCOUNT
+    account_dir.mkdir(parents=True)
+    targets = [
+        account_dir / "personal-preference.json",
+        account_dir / ".personal-preference.json.ab12cd34.tmp",
+    ]
+    for target in targets:
+        target.write_text('{"version":1}', encoding="utf-8")
+    context = _session_like_context(policy_env.execution_root)
+    _apply(policy_env, context)
+    for target in targets:
+        assert await _decision(context, Read(), {"file_path": str(target)}) == (
+            PermissionBehavior.DENY
+        ), target
+        assert await _decision(
+            context, Write(), {"file_path": str(target), "content": "x"}
+        ) == PermissionBehavior.DENY, target
+        assert await _decision(
+            context,
+            Edit(),
+            {"file_path": str(target), "old_string": "1", "new_string": "2"},
+        ) == PermissionBehavior.DENY, target
+        assert await _decision(
+            context, Grep(), {"path": str(target), "pattern": "version"}
+        ) == PermissionBehavior.DENY, target
+        assert await _decision(
+            context, Glob(), {"path": str(target), "pattern": "*.json"}
+        ) == PermissionBehavior.DENY, target
+
+
+async def test_personal_preference_bash_substring_hard_denied(
+    policy_env: SimpleNamespace,
+) -> None:
+    """Bash 命令出现 personal-preference.json 子串即 hard deny（含临时文件）。"""
+    context = _session_like_context(policy_env.execution_root)
+    _apply(policy_env, context)
+    account_dir = policy_env.data_root / "accounts" / ACCOUNT
+    for command in (
+        f"cat {account_dir / 'personal-preference.json'}",
+        f"echo x > {account_dir / '.personal-preference.json.ab12.tmp'}",
+        "cat ~/.uwork-dev/accounts/foo/personal-preference.json",
+    ):
+        assert await _decision(context, Bash(), {"command": command}) == (
+            PermissionBehavior.DENY
+        ), command
 
 
 @pytest.mark.parametrize(

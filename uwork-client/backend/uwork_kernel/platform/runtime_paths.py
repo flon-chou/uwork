@@ -81,3 +81,9 @@ def account_notification_state_file(account_id: str) -> Path:
     if not _ACCOUNT_KEY_RE.match(account_id):
         raise ValueError(f"非法账号键（须 {ACCOUNT_KEY_PATTERN}）：{account_id!r}")
     return account_dir(account_id) / "notification-state.json"
+
+
+def account_personal_preference_file(account_id: str) -> Path:
+    if not _ACCOUNT_KEY_RE.match(account_id):
+        raise ValueError(f"非法账号键（须 {ACCOUNT_KEY_PATTERN}）：{account_id!r}")
+    return account_dir(account_id) / "personal-preference.json"

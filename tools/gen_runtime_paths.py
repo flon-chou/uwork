@@ -31,6 +31,7 @@ SPEC = [
     "accounts/<account_key>/platform.db",
     "accounts/<account_key>/session-read.json",
     "accounts/<account_key>/notification-state.json",
+    "accounts/<account_key>/personal-preference.json",
     "accounts/<account_key>/capabilities/",
     "accounts/<account_key>/capabilities/skills/<capability_id>/",
     "accounts/<account_key>/capabilities/connectors/",
@@ -142,6 +143,12 @@ def account_notification_state_file(account_id: str) -> Path:
     if not _ACCOUNT_KEY_RE.match(account_id):
         raise ValueError(f"非法账号键（须 {ACCOUNT_KEY_PATTERN}）：{account_id!r}")
     return account_dir(account_id) / "notification-state.json"
+
+
+def account_personal_preference_file(account_id: str) -> Path:
+    if not _ACCOUNT_KEY_RE.match(account_id):
+        raise ValueError(f"非法账号键（须 {ACCOUNT_KEY_PATTERN}）：{account_id!r}")
+    return account_dir(account_id) / "personal-preference.json"
 '''
 
 TS_TEMPLATE = '''// 运行时数据根路径常量（生成物：tools/gen_runtime_paths.py；真源=software-design/data-root.md §1.3，勿手改）
@@ -216,6 +223,10 @@ export function localDataClearFile(): string {
 
 export function accountNotificationStateFile(accountId: string): string {
   return path.join(accountDir(accountId), "notification-state.json");
+}
+
+export function accountPersonalPreferenceFile(accountId: string): string {
+  return path.join(accountDir(accountId), "personal-preference.json");
 }
 '''
 

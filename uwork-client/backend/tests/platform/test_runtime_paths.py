@@ -55,5 +55,23 @@ def test_account_skills_dir(tmp_path: Path) -> None:
         runtime_paths.account_skills_dir("short1")
 
 
+def test_account_personal_preference_file(tmp_path: Path) -> None:
+    """账号级个人偏好文件（§1.3/§11.19）：账号层派生，入口与账号目录同口径校验。"""
+    assert runtime_paths.account_personal_preference_file("qz4m2xk7ab3c") == (
+        tmp_path / "accounts" / "qz4m2xk7ab3c" / "personal-preference.json"
+    )
+    with pytest.raises(ValueError):
+        runtime_paths.account_personal_preference_file("short1")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["", "short1", "QZ4M2XK7AB3C", "qz4m2xk7ab3c0", "018945abcdef", "qz4m2xk7ab3"],
+)
+def test_account_personal_preference_file_rejects_invalid_key(bad: str) -> None:
+    with pytest.raises(ValueError):
+        runtime_paths.account_personal_preference_file(bad)
+
+
 def test_quarantine_dir(tmp_path: Path) -> None:
     assert runtime_paths.quarantine_dir() == tmp_path / "quarantine"

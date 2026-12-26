@@ -74,6 +74,10 @@ const uworkStub: Window["uwork"] = {
     getLastModel: () => Promise.resolve({ model_id: null }),
     setLastModel: () => Promise.resolve({ ok: true }),
   },
+  personalPreference: {
+    get: () => ok({ enabled: true, content: "", max_chars: 2000, updated_at: null }),
+    save: () => ok({ enabled: true, content: "", max_chars: 2000, updated_at: null }),
+  },
   customModels: {
     list: () => Promise.resolve({ status: 200, body: { custom_models: [] } }),
     providers: () => Promise.resolve({ status: 200, body: { providers: [] } }),

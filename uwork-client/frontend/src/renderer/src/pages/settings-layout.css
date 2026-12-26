@@ -578,3 +578,54 @@
   font-size: var(--uw-text-sm);
   font-weight: 500;
 }
+
+/* 个人偏好页（账号级本机） */
+.uw-preference-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  padding: 16px 20px;
+  border-top: 1px solid var(--uw-border-divider);
+}
+.uw-preference-textarea {
+  width: 100%;
+}
+.uw-preference-guide {
+  margin: 0;
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-sm);
+  line-height: 1.5;
+}
+.uw-preference-count {
+  margin: 0;
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-sm);
+  text-align: right;
+}
+.uw-preference-count-over {
+  color: var(--uw-status-error-text);
+}
+.uw-preference-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--uw-space-3);
+  flex-wrap: wrap;
+  padding: 14px 20px;
+  border-top: 1px solid var(--uw-border-divider);
+}
+.uw-preference-status {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  flex-wrap: wrap;
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-sm);
+  line-height: 1.5;
+}
+.uw-preference-action-buttons {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  flex-wrap: wrap;
+}

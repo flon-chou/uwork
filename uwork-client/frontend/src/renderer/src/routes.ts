@@ -26,6 +26,7 @@ export const routeItems: RouteItem[] = [
   { path: "/settings/models", label: "模型" },
   { path: "/settings/capabilities", label: "我的能力" },
   { path: "/settings/experts", label: "专家" },
+  { path: "/settings/personal-preference", label: "个人偏好" },
   { path: "/settings/memory", label: "记忆" },
   { path: "/settings/storage", label: "存储" },
   { path: "/settings/archive", label: "归档" },

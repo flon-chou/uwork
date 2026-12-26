@@ -18,6 +18,18 @@ describe("错误文案映射", () => {
     expect(errorMessage(result("FUTURE_CODE"))).toBe("操作未完成，请稍后重试");
   });
 
+  it("个人偏好错误码映射为可读产品文案", () => {
+    const expected: Array<[string, string]> = [
+      ["PERSONAL_PREFERENCE_INVALID", "个人偏好内容不符合要求，请修改后再保存。"],
+      ["PERSONAL_PREFERENCE_CORRUPT", "个人偏好数据异常，请稍后重试。"],
+      ["PERSONAL_PREFERENCE_READ_FAILED", "个人偏好读取失败，请稍后重试。"],
+      ["PERSONAL_PREFERENCE_WRITE_FAILED", "个人偏好保存失败，请稍后重试。"],
+    ];
+    for (const [code, message] of expected) {
+      expect(errorMessage(result(code))).toBe(message);
+    }
+  });
+
   it("向量模型未就绪文案与知识库无关，且不含技术名词", () => {
     const message = errorMessage(result("VECTOR_MODEL_REQUIRED"));
     expect(message).not.toContain("知识库");

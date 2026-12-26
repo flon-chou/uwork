@@ -41,6 +41,8 @@ import { dataRoot } from "./paths";
 import { KernelSupervisor } from "./kernel";
 // 阶段 5 T-a02：工作空间域 IPC（内核本地 /v1/spaces 票据通道）
 import { registerWorkspaceIpc } from "./workspace";
+// 个人偏好域 IPC（内核本地 /v1/personal-preference 票据通道）
+import { registerPersonalPreferenceIpc } from "./personal-preference";
 // 阶段 5 T-a07：会话工作台 IPC（SSE 通道＋打断）
 import { cancelAllChatStreams, registerChatIpc } from "./chat";
 import { cancelChatSubscriptionsForWindow } from "./chat-subscriptions";
@@ -247,6 +249,7 @@ async function bootstrap(): Promise<void> {
   ensureDataRoot(dataRoot());
   // 阶段 5 T-a02：工作空间域 IPC（追加挂接段；跨泳道共享文件不重排他人段）
   registerWorkspaceIpc();
+  registerPersonalPreferenceIpc();
   // 阶段 5 T-a07：会话工作台 IPC（SSE 转发＋打断；窗口解析沿 invite 形制）
   registerChatIpc(() => (win.isDestroyed() ? null : win));
   // 聊天窗口重设计 Task 9：附件 IPC＋uwork-preview 流处理器（流挂接须在 ready 后；

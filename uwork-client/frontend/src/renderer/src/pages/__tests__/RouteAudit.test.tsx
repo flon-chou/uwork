@@ -23,7 +23,7 @@ describe("路由清单", () => {
     expect(app).not.toMatch(/<Route\s+path=/);
     expect(routeItems.some((item) => item.path === "/home")).toBe(false);
     expect(routeItems.some((item) => item.path === "/workspace")).toBe(false);
-    for (const path of ["/settings/appearance", "/settings/models", "/settings/capabilities", "/settings/experts", "/settings/memory", "/settings/archive", "/settings/data", "/settings/about"]) {
+    for (const path of ["/settings/appearance", "/settings/models", "/settings/capabilities", "/settings/experts", "/settings/personal-preference", "/settings/memory", "/settings/archive", "/settings/data", "/settings/about"]) {
       expect(routeItems.some((item) => item.path === path)).toBe(true);
     }
     expect(new Set(routeItems.map((item) => item.path)).size).toBe(routeItems.length);

@@ -263,6 +263,12 @@ const api = {
     }) => ipcRenderer.invoke("settings:setNotifications", payload),
     testNotification: () => ipcRenderer.invoke("settings:testNotification"),
   },
+  // 个人偏好域（账号级本机，仅当前账号；内核 /v1/personal-preference 票据通道）
+  personalPreference: {
+    get: () => ipcRenderer.invoke("personalPreference:get"),
+    save: (payload: { enabled: boolean; content: string }) =>
+      ipcRenderer.invoke("personalPreference:save", payload),
+  },
   // 本地数据域（US-CLI-52；§11.18.6）：统计、单清与当前账号清除
   localData: {
     get: () => ipcRenderer.invoke("settings:getLocalData"),

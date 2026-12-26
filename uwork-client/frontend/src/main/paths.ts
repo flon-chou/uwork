@@ -71,3 +71,7 @@ export function localDataClearFile(): string {
 export function accountNotificationStateFile(accountId: string): string {
   return path.join(accountDir(accountId), "notification-state.json");
 }
+
+export function accountPersonalPreferenceFile(accountId: string): string {
+  return path.join(accountDir(accountId), "personal-preference.json");
+}

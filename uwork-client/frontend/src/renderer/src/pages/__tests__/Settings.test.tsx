@@ -115,9 +115,19 @@ export function windowUwork(overrides: Record<string, unknown> = {}): Window["uw
         body: { rate_version: 1, generated_at: "2026-11-01T00:00:00Z", models: [] },
       })),
     },
+    personalPreference: {
+      get: vi.fn(async () => ({
+        status: 200,
+        body: { enabled: true, content: "", max_chars: 2000, updated_at: null },
+      })),
+      save: vi.fn(async (payload: { enabled: boolean; content: string }) => ({
+        status: 200,
+        body: { ...payload, max_chars: 2000, updated_at: "2026-12-26T10:00:00Z" },
+      })),
+    },
   };
   const merged: Record<string, unknown> = { ...base, ...overrides };
-  for (const key of ["customModels", "capabilities", "experts"]) {
+  for (const key of ["customModels", "capabilities", "experts", "personalPreference"]) {
     const override = overrides[key];
     if (override !== null && typeof override === "object") {
       merged[key] = { ...(base[key] as Record<string, unknown>), ...(override as Record<string, unknown>) };
@@ -330,6 +340,7 @@ describe("设置中心页面", () => {
   it.each([
     ["capabilities", "我的能力"],
     ["experts", "专家"],
+    ["personal-preference", "个人偏好"],
     ["archive", "归档"],
   ] as const)("设置 %s 页有独立标题", async (section, title) => {
     vi.stubGlobal("uwork", windowUwork());

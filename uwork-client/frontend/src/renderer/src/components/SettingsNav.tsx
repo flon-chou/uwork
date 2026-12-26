@@ -12,13 +12,14 @@ import {
   SettingOutlined,
   SkinOutlined,
   TeamOutlined,
+  UserOutlined,
   WalletOutlined,
 } from "@ant-design/icons";
 import { NavLink } from "react-router";
 
 export type SettingsIcon =
   | "general" | "wallet" | "skin" | "shortcuts" | "bell" | "robot" | "database"
-  | "appstore" | "team" | "storage" | "inbox" | "cloud" | "info";
+  | "appstore" | "team" | "user" | "storage" | "inbox" | "cloud" | "info";
 export type SettingsGroup = "设置" | "功能" | "数据与安全";
 export interface SettingsSectionMeta {
   readonly id: SettingsSectionId;
@@ -33,7 +34,7 @@ export interface SettingsSectionMeta {
 
 export type SettingsSectionId =
   | "general" | "billing" | "appearance" | "shortcuts" | "notifications" | "models"
-  | "capabilities" | "experts" | "memory" | "storage" | "archive" | "data" | "about";
+  | "capabilities" | "experts" | "personal-preference" | "memory" | "storage" | "archive" | "data" | "about";
 
 export const settingsSections: readonly SettingsSectionMeta[] = [
   { id: "general", label: "通用", title: "通用", icon: "general", group: "设置", description: "关闭行为、开机启动与对话展示" },
@@ -44,6 +45,7 @@ export const settingsSections: readonly SettingsSectionMeta[] = [
   { id: "models", label: "模型", icon: "robot", group: "功能", description: "自定义模型" },
   { id: "capabilities", label: "我的能力", icon: "appstore", group: "功能", description: "管理本机已安装的插件、技能与连接器" },
   { id: "experts", label: "专家", icon: "team", group: "功能", description: "管理本机已安装的专家" },
+  { id: "personal-preference", label: "个人偏好", icon: "user", group: "功能", description: "设置所有对话默认遵循的回答风格与个人背景" },
   { id: "memory", label: "记忆", icon: "database", group: "功能", description: "查看、编辑、新建、整理与清空长期记忆" },
   { id: "storage", label: "存储", icon: "storage", group: "数据与安全", description: "应用数据目录与新任务的默认文件位置" },
   { id: "data", label: "本地数据", title: "本地数据", icon: "cloud", group: "数据与安全", description: "缓存、临时文件、历史日志与当前账号本地数据" },
@@ -65,6 +67,7 @@ const ICONS = {
   inbox: <InboxOutlined />,
   appstore: <AppstoreOutlined />,
   team: <TeamOutlined />,
+  user: <UserOutlined />,
   storage: <FolderOutlined />,
   cloud: <ImportOutlined />,
   info: <InfoCircleOutlined />,

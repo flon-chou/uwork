@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -224,6 +224,8 @@ describe("当前账号清除与操作记录", () => {
     seed(path.join(dirA, "platform.db-wal"));
     seed(path.join(dirA, "session-read.json"));
     seed(path.join(dirA, "notification-state.json"));
+    seed(path.join(dirA, "personal-preference.json"));
+    seed(path.join(dirA, ".personal-preference.json.abc123.tmp"));
     seed(path.join(dirA, "memory", "m1"));
     seed(path.join(dirA, "knowledge_bases", "kb1", "raw", "doc.txt"));
     seed(path.join(dirA, "capabilities", "skills", "s1", "SKILL.md"));
@@ -234,6 +236,7 @@ describe("当前账号清除与操作记录", () => {
     seed(path.join(dirA, "agents", "ag1", ".mcp", "mcp.json"));
     // 永不误清：其他账号、工作文件、agents 未知文件、共享能力、设备身份
     seed(path.join(dirB, "engine.db"));
+    seed(path.join(dirB, "personal-preference.json"));
     seed(path.join(dirB, "memory", "m"));
     seed(path.join(dirA, "spaces", "sp1", "report.docx"));
     seed(path.join(dirA, "agents", "ag1", "user-note.txt"));
@@ -275,6 +278,8 @@ describe("当前账号清除与操作记录", () => {
       path.join(dirA, "agents", "ag1", ".mcp"),
       path.join(dirA, "notification-state.json"),
       path.join(dirA, "notification-state.json.removed"),
+      path.join(dirA, "personal-preference.json"),
+      path.join(dirA, ".personal-preference.json.abc123.tmp"),
       path.join(userData, "auth-session.enc"),
       path.join(userData, "auth-session.enc.7.tmp"),
       path.join(userData, "gateway-tokens", `${accountId}.enc`),
@@ -284,10 +289,12 @@ describe("当前账号清除与操作记录", () => {
       expect(existsSync(removed), removed).toBe(false);
     }
     expect(existsSync(path.join(dataRoot, "local-data-clear.json"))).toBe(false);
+    expect(readdirSync(dirA).filter((name) => name.startsWith(".personal-preference.json."))).toEqual([]);
     expect(existsSync(path.join(dataRoot, "local-data-clear.json.done"))).toBe(false);
     // 永不误清哨兵
     for (const kept of [
       path.join(dirB, "engine.db"), path.join(dirB, "memory", "m"),
+      path.join(dirB, "personal-preference.json"),
       path.join(dirA, "spaces", "sp1", "report.docx"),
       path.join(dirA, "agents", "ag1", "user-note.txt"),
       path.join(dataRoot, "capabilities", "skills", "shared", "SKILL.md"),

@@ -17,6 +17,7 @@ import ImportCapabilityModal from "./settings/ImportCapabilityModal";
 import { MemoryPage } from "./settings/MemoryPage";
 import { ModelsPage } from "./settings/ModelsPage";
 import { NotificationsPage } from "./settings/NotificationsPage";
+import { PersonalPreferencePage } from "./settings/PersonalPreferencePage";
 import { ShortcutsPage } from "./settings/ShortcutsPage";
 import { StoragePage } from "./settings/StoragePage";
 import "./settings.css";
@@ -76,6 +77,7 @@ export function Settings({ section = "general" }: SettingsProps) {
         {section === "memory" && <MemoryPage />}
         {section === "capabilities" && <CapabilitiesPage />}
         {section === "experts" && <ExpertsPage />}
+        {section === "personal-preference" && <PersonalPreferencePage />}
         {section === "archive" && <ArchivePage />}
         {section === "data" && <DataPage />}
         {section === "about" && <AboutPage />}

@@ -20,6 +20,7 @@ from uwork_kernel.api.kb import build_kb_router
 from uwork_kernel.api.local_data import LocalDataQuiesceMiddleware
 from uwork_kernel.api.model_defaults import build_model_defaults_router
 from uwork_kernel.api.models import build_models_router
+from uwork_kernel.api.personal_preference import build_personal_preference_router
 from uwork_kernel.api.proxy import build_proxy_router
 from uwork_kernel.api.runtime_auth import build_runtime_auth_router
 from uwork_kernel.api.spaces import build_spaces_router
@@ -73,6 +74,7 @@ from uwork_kernel.platform.db import enable_engine_wal, init_databases
 from uwork_kernel.platform.device import read_device_record
 from uwork_kernel.platform.environment import configure_environment
 from uwork_kernel.platform.identity import ticket_middleware_entry
+from uwork_kernel.platform.personal_preference import PersonalPreferenceStore
 from uwork_kernel.platform.prompt_architecture import build_prompt_layering_factory
 from uwork_kernel.platform.runtime_auth import RuntimeAuthState, configure_auth
 from uwork_kernel.session.status_stream import TerminalStatusNotifier
@@ -141,6 +143,7 @@ def build_app(
     pending_store: PendingReplyStore | None = None
     coordinator: RoundCloseCoordinator | None = None
     resolver: RoundContextResolver | None = None
+    personal_preference_store: PersonalPreferenceStore | None = None
     if account_id is not None:
         assert spaces_manager is not None
         pending_store = PendingReplyStore(account_dir / "platform.db")
@@ -191,7 +194,10 @@ def build_app(
         rag_factory = kb_runtime.rag_factory
 
         assert policy_factory is not None
-        prompt_factory = build_prompt_layering_factory()
+        personal_preference_store = PersonalPreferenceStore(account_dir)
+        prompt_factory = build_prompt_layering_factory(
+            personal_preference_store.injection_text
+        )
     agent_middlewares: Any = None
     skill_store: SkillStore | None = None
     assembly_input: AssemblyInput | None = None
@@ -348,6 +354,8 @@ def build_app(
             build_custom_models_router(custom_store, app_state_extras["custom_model_secrets"])
         )
         app.include_router(build_runtime_auth_router(auth_state))
+        assert personal_preference_store is not None
+        app.include_router(build_personal_preference_router(personal_preference_store))
         assert pending_store is not None and coordinator is not None
         app.include_router(build_interrupt_router(pending_store, coordinator))
         hub = register_account_chat_routes(

@@ -420,6 +420,7 @@
 | `chat:setKbs` | 写 | `{session_id, kb_ids}` | 整体设置会话挂接（写官方会话配置字段；库不存在回抛 `SESSION_KB_NOT_FOUND`） |
 
 - 错误语义统一用既有 IPC 错误体（`detail` 文本）；**不新增平行错误码体系**。渲染层不得自行判定系统状态，主进程返回值是唯一依据。
+- 个人偏好为账号级功能而非设备设置，不经 `settings.device.json`；其 IPC 通道 `personalPreference:get`／`personalPreference:save` 见 §11.19（2026-12-26，US-CLI-210）。
 - 账号清除面**不接受**任意路径、其他 `account_id` 或账号选择：账号从主进程捕获的活跃所有权取得。
 - 渲染层不再消费 `modelDefaults:get`（知识库建库可用性改走 `kb:createReadiness` 布尔，2026-12-24）；该通道与 preload `uwork.modelDefaults` 随实现阶段删除、不留双轨，内核 `GET /v1/model-defaults` 保留为 API 面只读投影（US-CLI-107）。
 
@@ -471,7 +472,7 @@
 | 可重建缓存 | 本产品专用下载/导入/更新目录中已结束且无引用文件 | 用户 `browser-downloads`、已确认更新包、活动 staging、未知目录 |
 | 临时文件 | 持久安装记录已终态、无恢复引用的 staging；主进程自产已释放暂存 | 当前内核握手、实例锁、活动/待恢复操作路径 |
 | 历史日志 | 已关闭滚动历史 `main/kernel` 日志 | `main.log`、`kernel.log`、`kernel-exit.log`、`crash` 与未知文件 |
-| 当前账号库 | 关闭写者后清 `engine.db`/`platform.db` 及各自 `-wal`/`-shm`、`session-read.json` | 其他账号库、设备 `install.db`、设备身份 |
+| 当前账号库 | 关闭写者后清 `engine.db`/`platform.db` 及各自 `-wal`/`-shm`、`session-read.json`、`personal-preference.json` 及 `.personal-preference.json.*.tmp` 临时文件 | 其他账号库、设备 `install.db`、设备身份 |
 | 当前账号内部目录 | 账号 `memory`/`knowledge_bases`/私有 `capabilities`/派生 `skills`，`agents/<id>` 内 `data/skills/sessions/.mcp` 内部状态 | 工作文件、`agents` 根未知用户文件、其他账号目录 |
 | 当前账号凭据 | Electron `userData` 下 `auth-session.enc`、`gateway-tokens/<id>.enc`、`connector-secrets/<id>.enc`、`custom-model-keys/<id>.enc` 及自产暂存（**数据根外唯一例外**） | 其他账号密文、OS `safeStorage` 主密钥、设备私钥、任意根外路径 |
 | 当前账号内存与映射 | 先失效 epoch，停止/等待凭据推送、已读写队列与查询；清草稿/附件授权/状态订阅、本账号 composer 映射 | 设备全局外观/快捷键/通知/关闭/存储设置、共享能力 |
@@ -491,5 +492,62 @@
 | `/v1/chat/sessions/lookup` | POST | `{session_ids:[...]}`（本页去重，上限 100） | `{sessions:[{session_id, agent_id, title}]}`：本机票据与当前账号校验，只回存在项；不读文件、不对云上传、不拉全量侧栏 |
 
 > 知识库域端点（含 2026-12-24 新增的库 PATCH、文档清单用户可见投影、单文档删除、原件流、文本视图、失败重试与支持类型清单）以 §8.13 为唯一登记处，本节不重复登记。
+
+---
+
+## 11.19 账号级个人偏好（US-CLI-210，2026-12-26）
+
+> 本节是账号级个人偏好唯一登记处：定位与边界、载体与 schema、路径、原子写、内核端点与错误码、主进程 IPC、设置页入口、注入与优先级、生命周期与隐私。需求真源见 [client/settings.md](../../specs/client/settings.md)（US-CLI-210）；目录真源见 §1.3；提示词分层见 §4.12；界面规格见 [client-ui.md](../client-ui.md) §5「个人偏好页」。
+
+### 11.19.1 定位与边界
+
+- 个人偏好是**账号级、本机当前账号、用户手写、默认常驻**的显式偏好层：承载回答语言/语气/格式、角色与领域背景、跨空间通用约定与常用术语称呼；只影响风格、背景与通用协作默认，不构成安全、权限或计费策略。
+- **不是记忆**：不进入任何记忆库、记忆页、记忆分类、ReMe 写回/整理/检索或辅助轮；记忆页「对话约定/空间约定」（`digest/personal`）不自动升级为个人偏好，也不从记忆自动搬运。**不是云同步设置**：不参与 `system_preference_cache`，不写云端持久存储与审计。**不是设备设置**：不经 `settings.device.json`（§11.18.1）。
+- MVP 仅手写：不做自动提取、模型改写/摘要/压缩、模板库、版本历史、多套画像、导入导出或云同步；「从某条记忆显式设为个人偏好」后置为显式单条确认动作（本期不实现）。
+
+### 11.19.2 载体、schema 与原子写
+
+- **路径**：`accounts/<account_key>/personal-preference.json`（§1.3；路径常量由生成物 `runtime_paths.account_personal_preference_file(account_id)`／`paths.ts` 生成，禁止手拼）。所有者进程＝内核；主进程只经 IPC 代理读取/保存与本地数据清除，不缓存正文。
+- **schema v1**：`{version:1, enabled:boolean, content:string, updated_at:string}`，`updated_at` 为 UTC ISO8601（保存成功时由内核生成）；无文件＝默认态 `{version:1, enabled:true, content:"", updated_at:null}`，读取不惰性创建文件，首次保存才落盘。未来结构升级显式处理，不静默兼容未知版本。
+- **校验**：`enabled` 严格布尔；`content` 为字符串、允许空串；换行 `\r\n`/`\r` 统一为 `\n`；禁止 NUL 等控制字符（允许 `\n`、`\t`）；按 Unicode 码点计数（Python `len()` 与前端 `Array.from` 同口径），**上限 2000 码点**（固定产品常量，不开放配置面）；超限拒绝（422）并拒绝落盘，不静默截断；保存不改写正文（仅换行归一），注入时仅 `strip()` 首尾空白。
+- **原子写**：同目录临时文件 `.personal-preference.json.<随机>.tmp` → flush/fsync → `os.replace` 原子替换；失败清理临时文件并保持旧文件完整；并发不共用固定临时名。主进程清除当前账号本地数据时一并清理 `.personal-preference.json.*.tmp`。
+- **损坏与失败**：文件损坏、`version != 1`、字段类型错或内容超限（手工篡改）→ 读取显式失败（`PERSONAL_PREFERENCE_CORRUPT`，500）；IO 读取失败 `PERSONAL_PREFERENCE_READ_FAILED`（503）；注入路径 fail-safe 跳过本段并记录零正文告警（不阻断对话、不注入半截内容）；写盘失败 `PERSONAL_PREFERENCE_WRITE_FAILED`（503）且旧文件保留。设置页读取失败显示错误与重试，绝不当空内容预填（防止保存覆盖损坏文件）。
+
+### 11.19.3 内核本地端点与错误码（本节唯一登记）
+
+| 方法 | 路径 | 入参/返回 | 错误 |
+|---|---|---|---|
+| GET | `/v1/personal-preference` | 无；返回 `{enabled:boolean, content:string, max_chars:2000, updated_at:string|null}`；无文件返回默认视图（`enabled:true, content:"", updated_at:null`） | 500 `PERSONAL_PREFERENCE_CORRUPT`；503 `PERSONAL_PREFERENCE_READ_FAILED` |
+| PUT | `/v1/personal-preference` | 严格载荷 `{enabled:boolean, content:string}`（`extra=forbid`；缺字段/多字段/非严格类型/超 2000 码点/控制字符 → 422）；成功返回同 GET 视图（`updated_at` 更新） | 422 `PERSONAL_PREFERENCE_INVALID`；503 `PERSONAL_PREFERENCE_WRITE_FAILED` |
+
+- 端点仅账号运行时注册（引导态无该端点），复用内核票据门；响应不暴露物理路径；错误 detail 为 `{code, message}`（可读 message 不回显正文）。
+- 错误码：`PERSONAL_PREFERENCE_INVALID`（422，载荷/内容校验失败）；`PERSONAL_PREFERENCE_CORRUPT`（500，存储损坏/版本不符/超限）；`PERSONAL_PREFERENCE_READ_FAILED`（503，读盘 IO 失败）；`PERSONAL_PREFERENCE_WRITE_FAILED`（503，写盘失败、旧值保留）。
+
+### 11.19.4 主进程 IPC 与渲染层页面
+
+| 通道 | 方向 | 参数 | 返回与失败语义 |
+|---|---|---|---|
+| `personalPreference:get` | 读 | 无 | 代理内核 `GET /v1/personal-preference`，返回 `{status, body}`；无活跃账号 401、内核不可达 503；不缓存正文 |
+| `personalPreference:save` | 写 | `{enabled:boolean, content:string}` | 代理内核 `PUT /v1/personal-preference`（票据绑定活跃账号），返回 `{status, body}`；载荷/写失败透传内核错误；不误用 POST |
+
+- 主进程按活跃账号取内核票据（`x-uwork-kernel-ticket`），不按邮箱选择目录、不在主进程保存正文；渲染层查询键含 `accountId`，切账号不残留；preload 白名单桥 `uwork.personalPreference.{get,save}`。
+- 设置中心「功能」组独立页「个人偏好」，置于「记忆」之前，路由 `/settings/personal-preference`（`id=personal-preference`，图标 `UserOutlined`）；页面结构、状态与文案见 [client-ui.md](../client-ui.md) §5「个人偏好页」。显式保存 `{enabled, content}` 全量提交，保存成功下一轮对话生效；读取失败不显示空表单；清空二次确认后以空内容保存并保留启用位。
+
+### 11.19.5 注入、覆盖范围与优先级
+
+- **注入点**：官方 `on_system_prompt` 扩展点，由 `PromptLayeringMiddleware` 在 L1 persona 之后、基础/空间提示与 L2 之前输出「账号个人偏好层」（`account_preference`）；固定包装＋`<personal_preference>` 正文（不注入 `updated_at` 等易变字段）；禁用、空串或全空白不输出偏好段（无空标题）。
+- **每 run 快照**：`build_prompt_layering_factory(preference_of=...)` 在每次 run 的 Agent 装配调用一次 `preference_of()` 并把结果传入 `PromptLayeringMiddleware`；同轮内多次模型调用复用同一快照，保存后下一轮生效；读取/解析失败返回 `None`，仅记零正文告警，不阻断对话。
+- **覆盖范围**：默认对话（`kind=default`）、自定义工作空间（`kind=normal`）、组织空间（所有空间统一注入，不按 `owner_type` 过滤）、专家会话、团队子 Agent/worker（同一装配路径）；**不注入**辅助轮（ReMe 整理/索引、知识库摘要/简介等）与 ReMe 记忆检索/写入。空间 `AGENTS.md` 经 `SpacePolicyMiddleware` 在偏好段之后追加（更具体优先）；未来专家人设接入须位于 L1 persona 层（偏好段之前），不得以后置中间件倒置优先级。
+- **优先级（高→低）**：L0 第一方纪律/安全与平台约束（固定，不可覆盖）> 本轮用户明确要求（仅风格/格式且不越 L0）> 专家角色/空间约定（AGENTS.md）> 账号个人偏好 > 默认工作台人设的通用默认；记忆检索命中/知识库命中仅为参考信息，不是常驻指令。
+- **软提示≠硬约束**：偏好文本试图覆盖 L0 时由 L0 与包装声明兜底，但权限/安全仍由官方 PermissionEngine、产品策略与工具解析保证；偏好不得写入 L0 或工具纪律段。
+
+### 11.19.6 生命周期、清除、备份与隐私
+
+- **账号切换/退出**：文件按账号目录隔离；退出登录保留当前账号文件（重新登录同账号继续生效）；切账号互不可见、新账号读自己的文件；主进程不缓存正文、渲染层按 `accountId` 隔离查询。
+- **清除当前账号本地数据**：删除 `personal-preference.json` 及 `.personal-preference.json.*.tmp`（§11.18.6），不触碰其他账号、设备设置与工作文件。
+- **不备份/不迁移/不进诊断包**：空间备份导出（§8.11）不含账号级个人偏好；换机迁移默认不携带；诊断包导出明确排除正文（§12.9/§12.10）；不写云端持久存储与审计事件。
+- **读黑名单**：`accounts/*/personal-preference.json` 及临时文件纳入数据根读/写硬拒与 Bash 子串硬拒（§8.5 读黑名单），防止模型经 Read/Write/Edit/Grep/Glob/Bash 读取或改写；内核内部直接读写不受 PermissionEngine 影响。
+- **隐私与计费**：功能自身零模型调用、零云端请求、零辅助轮、零独立计费项；注入文本作为系统提示上下文可经模型网关传给所选模型，随正常对话输入按既有口径计 token（与系统提示、AGENTS.md 同口径，不宣称零 token 成本）；正文不落运行日志、访问日志、诊断事件、审计事件与诊断包；读取/保存/注入失败只记错误类名/固定事件，不记正文、首尾片段或物理路径。
+- **验收**：路径与 schema/校验/原子写/损坏/写失败、端点错误码、禁用/空白/启用三态注入、每 run 快照、覆盖范围（含组织空间、专家与 worker、排除辅助轮）、优先级、零正文日志、不写记忆库/记忆页、清除与临时文件删除、备份排除、读黑名单、页面状态均有测试取证。
 
 ---

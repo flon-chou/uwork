@@ -104,7 +104,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 - `deny_rules`（规则引擎第 1 步，硬拒，含最高权限模式）：`Read/Write/Edit` 匹配文件路径，`Grep` 匹配搜索根，`Glob` 匹配模式或根；`fnmatch` 的 `*` 跨分隔符，一条 `*/.ssh/*` 同时覆盖 `~/.ssh/id_rsa` 与绝对路径形态。
 - `ask_rules`（第 2 步，必确认，探索模式也生效）：适合「用户可能确实要读」的路径（如 `*/.env`）。
 
-**读黑名单预置（本节为语义唯一处，配置默认值与 CI 比对一致）**：硬 deny 路径为 `*/.ssh/*`、`*/.aws/*`、`*/.gnupg/*`、`*/.config/gcloud/*`、`*/Library/Keychains/*`、`*.p12`、`*id_rsa*`、两级能力目录（设备级 `capabilities/**` 与账号级 `accounts/*/capabilities/**`）及记忆根 `accounts/*/memory/**`；Bash 子串规则为 `.ssh`、`.aws`、`id_rsa`、`Keychains`。`*.pem` 的内容访问由 Read/Write/Edit 文件路径规则硬拒；Glob 的 PEM 名称搜索在未命中其他硬 deny 时走 ask，保留 US-CLI-14 样本 6 的用户确认语义。确认仅授权本次搜索，不授权读取 PEM 正文或修改文件，也不覆盖其他硬 deny。
+**读黑名单预置（本节为语义唯一处，配置默认值与 CI 比对一致）**：硬 deny 路径为 `*/.ssh/*`、`*/.aws/*`、`*/.gnupg/*`、`*/.config/gcloud/*`、`*/Library/Keychains/*`、`*.p12`、`*id_rsa*`、两级能力目录（设备级 `capabilities/**` 与账号级 `accounts/*/capabilities/**`）、记忆根 `accounts/*/memory/**` 及账号级个人偏好文件 `accounts/*/personal-preference.json`（含临时文件 `accounts/*/.personal-preference.json.*.tmp`）；Bash 子串规则为 `.ssh`、`.aws`、`id_rsa`、`Keychains`、`personal-preference.json`。`*.pem` 的内容访问由 Read/Write/Edit 文件路径规则硬拒；Glob 的 PEM 名称搜索在未命中其他硬 deny 时走 ask，保留 US-CLI-14 样本 6 的用户确认语义。确认仅授权本次搜索，不授权读取 PEM 正文或修改文件，也不覆盖其他硬 deny。
 
 **文件树列举收窄（2026-12-04 附件整改登记）**：工作区文件面板的目录列举 `GET /v1/spaces/{space_id}/files`（§8.14）属产品读面——相对路径必须落在绑定根内（越界 403），hard deny 路径与条目过滤后不出现（过滤而非报错）；仅下发元数据，正文一律经附件登记转已登记附件后走受限预览链（§11.6/§11.7），不提供直接读正文旁路。
 
@@ -164,7 +164,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | 注入 | 中间件按记忆作用域（`default` 或自定义空间 id；`kind=default` 会话解析为 `default`）经单例注册表构造官方 ReMe 中间件实例（`workspace_dir=绝对路径`）；构造时经官方公开参数 `ReMeMiddleware.Parameters.chat_model` 注入账号级记忆模型、经 `embedding_model` 注入账号级向量模型（模型不可用时的会话轮装配降级语义与主动操作显式拒绝见 §8.19.1） |
 | 隔离 | 目录级物理隔离；自定义空间之间及默认对话域与自定义空间/组织空间之间检索物理不可达（仅 `kind=default` 会话之间共享默认对话域，2026-12-26 v3）；作用域标识只作目录名不参与检索条件（避免「过滤写错就串」） |
 | 单例 | 同一目录在进程内**只允许一个**实例：注册表 `registry[作用域标识]=(实例, 引用计数)`，所有使用方共享（默认对话域由全部默认会话共享同一实例）；最后一个引用释放时显式关闭。**禁止每轮新建**（会并发写坏同一存储） |
-| 条目管理 | 记忆页以记忆作用域组织：固定首位「默认对话」（`default` 域，可见可管理可整理可清空）＋各活跃自定义空间（`kind=normal`，`space_id` 域）；作用域内提交四类真实卡片：`digest/personal`（展示名「约定」：默认对话域「对话约定」、自定义空间「空间约定」）、`digest/procedure`（操作流程）、`digest/wiki`（知识摘录）与 `daily/<日期>/<slug>`（会话记录）；天索引 `daily/<日期>.md`、隐藏目录与内部目录（`metadata`/`session`/`mem_session`/`resource`）不列入；条目标识为记忆域相对路径（不暴露 `.reme` 与绝对路径），标题取 frontmatter `name` → 首个 `# ` 标题 → 文件名。新建写入 `digest/<分类>/<清洗标题>.md`（标题清洗、重名去重、不覆盖，`source: manual`）；编辑/删除直接操作文件（文件为源真相，路径白名单校验、`mtime` 冲突 409、原子写）。默认对话域提供「清空默认对话记忆」；「个人偏好」不属于记忆分类（账号级独立功能另案，2026-12-26 v3）。旧默认空间遗留的 `memory/<space_id>` 不迁移、不展示，随旧会话删除清理 |
+| 条目管理 | 记忆页以记忆作用域组织：固定首位「默认对话」（`default` 域，可见可管理可整理可清空）＋各活跃自定义空间（`kind=normal`，`space_id` 域）；作用域内提交四类真实卡片：`digest/personal`（展示名「约定」：默认对话域「对话约定」、自定义空间「空间约定」）、`digest/procedure`（操作流程）、`digest/wiki`（知识摘录）与 `daily/<日期>/<slug>`（会话记录）；天索引 `daily/<日期>.md`、隐藏目录与内部目录（`metadata`/`session`/`mem_session`/`resource`）不列入；条目标识为记忆域相对路径（不暴露 `.reme` 与绝对路径），标题取 frontmatter `name` → 首个 `# ` 标题 → 文件名。新建写入 `digest/<分类>/<清洗标题>.md`（标题清洗、重名去重、不覆盖，`source: manual`）；编辑/删除直接操作文件（文件为源真相，路径白名单校验、`mtime` 冲突 409、原子写）。默认对话域提供「清空默认对话记忆」；「个人偏好」不属于记忆分类（账号级独立功能，见 §11.19 与 US-CLI-210；不属记忆作用域、不进记忆页，2026-12-26 v3）。旧默认空间遗留的 `memory/<space_id>` 不迁移、不展示，随旧会话删除清理 |
 | 索引与互斥 | 条目新建/编辑/删除/清空与索引重建在同一记忆作用域独占租约内完成（注册表 `exclusive`/`mutation_lease` 关闭现有 ReMe 实例、等待在途轮释放）；daily 笔记编辑/删除先经官方 `daily_reindex` job 重建对应日期天索引（该 job 在 `platform/reme_app.py` 产品配置中补入，官方 `default.yaml` 已有），再经官方 `reindex` job 重建检索索引。重建在返回前尝试完成；失败不回滚文件操作，响应返回 `indexUpdated=false` 与 `indexError`，界面显式提示「已保存/已删除，但检索索引更新未完成」，不谎报成功。重建走辅助轮与向量模型，计费口径同整理行；默认对话域的辅助轮以保留作用域标识 `default` 作为 `space_id` 归属（云端对非组织 id 按个人主体计费；本地 pending 行可存） |
 | 备份 | 空间备份只含空间/文件夹/会话配置 + 该空间记忆目录；**不含用户文件**（裁定：文件不云端备份；P1 提供手动导出 zip）；默认对话域 `memory/default` 为账号级共享记忆，不随单个空间备份（随清除本账号本地数据整域清除，2026-12-26 v3） |
 | 计费 | 记忆写回与记忆整理按模型价格计费：平台记忆模型经模型网关计费（独立计费项，明细单列；网关原生 usage 为实际收费依据、estimated 仅在途——见 §5.4.3）；自定义模型不收费；写回归属当前轮、整理走辅助轮（§8.19.1） |
@@ -270,6 +270,8 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | GET/PUT | `/v1/sessions/{session_id}/knowledge-bases` | 会话挂接知识库清单/整体设置（写官方会话配置字段 `knowledge_config.knowledge_base_ids`，跨重启保持；与空间绑定并集构成会话可用知识库，按库标识去重；库不存在 `SESSION_KB_NOT_FOUND`；会话未建立空间关联时仍可挂接，2026-12-25，US-CLI-206） |
 
 自定义模型错误码（本节唯一登记）：`CUSTOM_MODEL_NOT_FOUND`（404，模型不存在或已删除）、`CUSTOM_MODEL_SECRET_MISSING`（409，主进程尚未推送密钥或密钥未就绪）、`CUSTOM_MODEL_CREDENTIAL_REUSED`（409，凭证实例已被其他自定义模型占用）、`CUSTOM_MODEL_AUTO_NAME_TOO_LONG`（422，自动生成的显示名超过 60 字符，需手动填写；创建与清空显示名的 PATCH 共用）；2026-12 新增 `CUSTOM_MODEL_PURPOSE_INVALID`，与记忆/知识库域新增码集中登记于 §8.19.4。
+
+> 账号级个人偏好为独立功能（单一登记见 §11.19，US-CLI-210），不属记忆作用域、不进记忆页，也不属于本节 `/v1/spaces/{id}/memories` 系列记忆端点语义；其端点见 §11.19.3。
 
 ## 8.14 内核本地端点登记（聊天域；2026-11-29 聊天窗口重设计契约前置回写）
 

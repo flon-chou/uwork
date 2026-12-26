@@ -537,6 +537,7 @@ function accountClearTargets(accountId: string): string[] {
     path.join(dir, "session-read.json"),
     path.join(dir, "notification-state.json"),
     path.join(dir, "notification-state.json.removed"),
+    path.join(dir, "personal-preference.json"),
     path.join(dir, "memory"),
     path.join(dir, "knowledge_bases"),
     path.join(dir, "capabilities"),
@@ -545,7 +546,10 @@ function accountClearTargets(accountId: string): string[] {
   if (existsSync(dir)) {
     try {
       for (const entry of readdirSync(dir)) {
-        if (entry.startsWith(".notification-state.json.tmp-")) {
+        if (
+          entry.startsWith(".notification-state.json.tmp-")
+          || (entry.startsWith(".personal-preference.json.") && entry.endsWith(".tmp"))
+        ) {
           targets.push(path.join(dir, entry));
         }
       }

@@ -7,10 +7,13 @@
 - 整理经注册表 ``exclusive`` 独占空间目录（与写回中间件实例互斥，整理期间
   暂停装配），经官方 ReMe 公开应用入口 ``run_job`` 驱动，注入与记忆写回同源
   的账号级记忆模型与向量模型；不读取官方中间件私有属性。
-- 条目 CRUD 以文件为源真相（``memory_entries``）；文件操作在 ``mutation_lease``
-  内完成（不解析模型），随后尝试重建索引：daily 笔记编辑/删除先删派生天索引
-  再经官方 ``daily_reindex`` → ``reindex``。索引失败不回滚文件，结果标注
+- 条目 CRUD 与清空以文件为源真相（``memory_entries``）；所有方法接收记忆作用域
+  键（``default`` 或空间 id）；文件操作在 ``mutation_lease`` 内完成（不解析
+  模型），随后尝试重建索引：daily 笔记编辑/删除先删派生天索引再经官方
+  ``daily_reindex`` → ``reindex``。索引失败不回滚文件，结果标注
   ``index_updated=False`` 与可读原因；投影不暴露记忆库物理路径。
+- 默认对话域不依赖真实空间行；辅助轮归属的 ``space_id`` 使用作用域键（默认域
+  传保留标识 ``default``，自定义空间传真实 space_id）。
 """
 
 from __future__ import annotations
@@ -23,7 +26,11 @@ from pathlib import Path
 from typing import Any
 
 from uwork_kernel.knowledge import memory_entries
-from uwork_kernel.knowledge.memory import MemoryRegistry
+from uwork_kernel.knowledge.memory import (
+    MEMORY_DEFAULT_SCOPE,
+    MemoryRegistry,
+    resolve_memory_scope,
+)
 from uwork_kernel.knowledge.memory_entries import (
     EntryDetail,
     EntryView,
@@ -151,7 +158,7 @@ class DreamService:
             memory_entries.create_entry(
                 lease.root, category, title, description, content
             )
-            return await self._rebuild_index(space_id, lease.root, daily_date=None)
+            return await self._rebuild_index(space_id, lease.root, daily_dates=())
 
     async def update_entry(
         self, space_id: str, entry_id: str, content: str, base_mtime: str
@@ -163,7 +170,9 @@ class DreamService:
             day = detail.date if detail.category == "daily" else None
             if day is not None:
                 _remove_day_index(lease.root, day)
-            return await self._rebuild_index(space_id, lease.root, daily_date=day)
+            return await self._rebuild_index(
+                space_id, lease.root, daily_dates=(day,) if day is not None else ()
+            )
 
     async def delete_entry(self, space_id: str, entry_id: str) -> EntryMutationResult:
         async with self._registry.mutation_lease(space_id) as lease:
@@ -171,16 +180,24 @@ class DreamService:
             if outcome.date is not None:
                 _remove_day_index(lease.root, outcome.date)
             return await self._rebuild_index(
-                space_id, lease.root, daily_date=outcome.date
+                space_id,
+                lease.root,
+                daily_dates=(outcome.date,) if outcome.date is not None else (),
             )
 
+    async def clear_entries(self, space_id: str) -> EntryMutationResult:
+        """清空作用域卡片与派生天索引后重建检索索引（文件操作不回滚）。"""
+        async with self._registry.mutation_lease(space_id) as lease:
+            dates = memory_entries.clear_entries(lease.root)
+            return await self._rebuild_index(space_id, lease.root, daily_dates=dates)
+
     async def _rebuild_index(
-        self, space_id: str, root: Path, *, daily_date: str | None
+        self, space_id: str, root: Path, *, daily_dates: tuple[str, ...]
     ) -> EntryMutationResult:
         """尝试重建索引（文件操作已完成，任何失败只标注不回滚）。"""
         try:
             models = await self._registry.resolve_models()
-            await self._execute_index_jobs(space_id, root, models, daily_date)
+            await self._execute_index_jobs(space_id, root, models, daily_dates)
         except Exception as exc:
             logger.warning(
                 "memory.index_update_failed space_id=%s error_class=%s",
@@ -193,7 +210,11 @@ class DreamService:
         return EntryMutationResult(ok=True, index_updated=True)
 
     async def _execute_index_jobs(
-        self, space_id: str, root: Path, models: MemoryModels, daily_date: str | None
+        self,
+        space_id: str,
+        root: Path,
+        models: MemoryModels,
+        daily_dates: tuple[str, ...],
     ) -> None:
         async with self._aux_round.open(
             space_id=space_id, model_id=models.embedding_model_id
@@ -201,32 +222,39 @@ class DreamService:
             seed_auxiliary_reply_hint(models, reply_id)
             app = await self._app_factory(root, models)
             try:
-                if daily_date is not None:
-                    await _run_app_job(app, "daily_reindex", date=daily_date)
+                for day in daily_dates:
+                    await _run_app_job(app, "daily_reindex", date=day)
                 await _run_app_job(app, "reindex")
             finally:
                 await app.close()
 
 
-def _require_normal_space(space: Any) -> None:
-    if space.kind != "normal":
-        raise ValueError("仅自定义空间可管理记忆")
+def resolve_scope(manager: Any, scope_id: str) -> tuple[str, str]:
+    """记忆作用域标识解析：``default`` 或默认空间 id → 默认对话域；自定义空间 → 自身。
+
+    返回 ``(作用域键, 空间状态)``；未知空间抛 LookupError（API 映射 404）。
+    默认对话域不依赖真实空间行，状态恒按 active 处理。
+    """
+    if scope_id == MEMORY_DEFAULT_SCOPE:
+        return MEMORY_DEFAULT_SCOPE, "active"
+    space = manager.get_space(scope_id)
+    if space.kind == "default":
+        return resolve_memory_scope(scope_id, space.kind), "active"
+    return resolve_memory_scope(scope_id, space.kind), space.status
 
 
 async def list_space_entries(
     service: DreamService, manager: Any, space_id: str
 ) -> list[EntryView]:
-    space = manager.get_space(space_id)
-    _require_normal_space(space)
-    return await service.list_entries(space_id)
+    scope, _ = resolve_scope(manager, space_id)
+    return await service.list_entries(scope)
 
 
 async def get_space_entry(
     service: DreamService, manager: Any, space_id: str, entry_id: str
 ) -> EntryDetail:
-    space = manager.get_space(space_id)
-    _require_normal_space(space)
-    return await service.get_entry(space_id, entry_id)
+    scope, _ = resolve_scope(manager, space_id)
+    return await service.get_entry(scope, entry_id)
 
 
 async def create_space_entry(
@@ -239,10 +267,9 @@ async def create_space_entry(
     description: str | None,
     content: str,
 ) -> EntryMutationResult:
-    space = manager.get_space(space_id)
-    _require_normal_space(space)
+    scope, _ = resolve_scope(manager, space_id)
     return await service.create_entry(
-        space_id, category=category, title=title, description=description, content=content
+        scope, category=category, title=title, description=description, content=content
     )
 
 
@@ -254,23 +281,30 @@ async def update_space_entry(
     content: str,
     base_mtime: str,
 ) -> EntryMutationResult:
-    space = manager.get_space(space_id)
-    _require_normal_space(space)
-    return await service.update_entry(space_id, entry_id, content, base_mtime)
+    scope, _ = resolve_scope(manager, space_id)
+    return await service.update_entry(scope, entry_id, content, base_mtime)
 
 
 async def delete_space_entry(
     service: DreamService, manager: Any, space_id: str, entry_id: str
 ) -> EntryMutationResult:
-    space = manager.get_space(space_id)
-    _require_normal_space(space)
-    return await service.delete_entry(space_id, entry_id)
+    scope, _ = resolve_scope(manager, space_id)
+    return await service.delete_entry(scope, entry_id)
+
+
+async def clear_space_entries(
+    service: DreamService, manager: Any, space_id: str
+) -> EntryMutationResult:
+    """清空记忆作用域全部条目：仅默认对话域提供（非默认域 422）。"""
+    scope, _ = resolve_scope(manager, space_id)
+    if scope != MEMORY_DEFAULT_SCOPE:
+        raise ValueError("仅默认对话域可清空记忆")
+    return await service.clear_entries(scope)
 
 
 async def trigger_space_dream(
     service: DreamService, manager: Any, space_id: str, source: str
 ) -> DreamRun:
-    """空间存在性（含未删除）与自定义空间门禁通过后才触发整理。"""
-    space = manager.get_space(space_id)
-    _require_normal_space(space)
-    return await service.trigger(space_id, source, space_status=space.status)
+    """作用域解析后触发整理（归档自定义空间不整理；默认对话域不依赖空间行）。"""
+    scope, status = resolve_scope(manager, space_id)
+    return await service.trigger(scope, source, space_status=status)

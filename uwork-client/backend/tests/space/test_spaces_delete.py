@@ -354,6 +354,64 @@ class RecordingCloud:
 # ---------------------------------------------------------------------------
 
 
+async def test_default_space_delete_clears_legacy_only_and_keeps_default_domain(
+    platform_db: Path,
+) -> None:
+    """删除默认空间会话：只清遗留 memory/<space_id>，保留 memory/default。"""
+    from uwork_kernel.knowledge.memory import MemoryRegistry
+
+    db = platform_db
+    account_dir = db.parent
+    space_id = "spdefaaaaaa2"
+    seed_space(db, space_id, ["s-def"], kind="default")
+    legacy = account_dir / "memory" / space_id / ".reme" / "digest" / "personal"
+    legacy.mkdir(parents=True)
+    (legacy / "old.md").write_text("- 遗留\n", encoding="utf-8")
+    shared = account_dir / "memory" / "default" / ".reme" / "digest" / "personal"
+    shared.mkdir(parents=True)
+    (shared / "keep.md").write_text("- 共享\n", encoding="utf-8")
+    service = SessionDeleteService(
+        account_id=ACCOUNT, db_path=db,
+        official=RecordingOfficialClient(session_id="s-def", workspace_id="w"),
+        attachments=RecordingAttachmentCleanup(), audit=AuditWriter(),
+        memory=MemoryRegistry(account_dir),
+    )
+
+    result = await service.delete_session(
+        DeleteSessionCommand(session_id="s-def", agent_id="a-1")
+    )
+
+    assert result.space_deleted is True
+    assert not (account_dir / "memory" / space_id).exists()
+    assert (shared / "keep.md").is_file()
+
+
+async def test_normal_space_delete_cleans_own_memory_domain(platform_db: Path) -> None:
+    """删除普通空间：清理自身 memory/<space_id> 记忆目录。"""
+    from uwork_kernel.knowledge.memory import MemoryRegistry
+
+    db = platform_db
+    account_dir = db.parent
+    space_id = "spnormalaaa2"
+    seed_space(db, space_id, ["s-normal"])
+    own = account_dir / "memory" / space_id / ".reme"
+    (own / "digest" / "personal").mkdir(parents=True)
+    (own / "digest" / "personal" / "card.md").write_text("- 空间\n", encoding="utf-8")
+    service = SpaceDeleteService(
+        account_id=ACCOUNT, db_path=db,
+        official=RecordingOfficialClient(session_id="s-normal", workspace_id="w"),
+        attachments=RecordingAttachmentCleanup(), audit=AuditWriter(),
+        memory=MemoryRegistry(account_dir),
+    )
+
+    result = await service.delete_space(
+        DeleteSpaceCommand(space_id=space_id, confirm=True)
+    )
+
+    assert result.session_count == 1
+    assert not (account_dir / "memory" / space_id).exists()
+
+
 async def test_delete_session_cleans_local_rows_but_keeps_disk_files(platform_db: Path) -> None:
     db = platform_db
     user_file = db.parent / "brief.md"

@@ -1,7 +1,8 @@
 """§8.13 记忆条目与 dream 端点（memories / memory-entry / dream）。
 
-- 仅 ``kind=normal`` 自定义空间可管理记忆；默认空间返回 422
-  「仅自定义空间可管理记忆」。
+- ``{space_id}`` 为记忆作用域：``default`` 或自定义空间 id；传 kind=default
+  空间 id 也解析到默认对话域，未知 404。
+- 清空记忆（DELETE /v1/spaces/{id}/memories）仅默认对话域提供，非默认域 422。
 - 文件操作成功即 200；索引重建失败只标注（``indexUpdated=false``、
   ``indexError``），不谎报成功也不回滚文件操作。
 - 路径非法 422、条目不存在 404、编辑 mtime 冲突 409。
@@ -17,6 +18,7 @@ from pydantic import BaseModel
 from uwork_kernel.knowledge.dream import (
     DreamService,
     EntryMutationResult,
+    clear_space_entries,
     create_space_entry,
     delete_space_entry,
     get_space_entry,
@@ -34,7 +36,7 @@ from uwork_kernel.turn.auxiliary import AuxiliaryRoundError
 
 
 class CreateMemoryPayload(BaseModel):
-    """新建记忆载荷（分类默认个人偏好）。"""
+    """新建记忆载荷（分类默认约定）。"""
 
     category: str = "personal"
     title: str
@@ -175,6 +177,14 @@ def build_dream_router(service: DreamService, manager: Any) -> APIRouter:
     ) -> dict[str, object]:
         try:
             result = await delete_space_entry(service, manager, space_id, entry_id)
+        except _ERRORS as exc:
+            raise _error_http(exc) from exc
+        return _mutation_body(result)
+
+    @router.delete("/v1/spaces/{space_id}/memories")
+    async def clear_memories(space_id: str) -> dict[str, object]:
+        try:
+            result = await clear_space_entries(service, manager, space_id)
         except _ERRORS as exc:
             raise _error_http(exc) from exc
         return _mutation_body(result)

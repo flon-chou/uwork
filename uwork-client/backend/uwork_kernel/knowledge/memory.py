@@ -1,22 +1,17 @@
 """记忆单例注册表（T-a05；US-CLI-18；§8.7/§8.19.1）。
 
-- 根目录＝数据根账号层 ``memory/<space_id>/.reme``（官方 ReMe 中间件按此
-  目录隔离；不在 ``spaces/`` 下——防被文件工具或备份误扫）。
-- 单例：``registry[space_id]=(实例, 引用计数)``，同一空间进程内只允许一个
+- 根目录＝数据根账号层 ``memory/<scope>/.reme``：自定义空间按自身 space_id
+  隔离，默认对话域以保留标识 ``default`` 供全部 kind=default 会话共享。
+- 单例：``registry[scope]=(实例, 引用计数)``，同一作用域进程内只允许一个
   官方 ``ReMeMiddleware`` 实例（**禁止每轮新建**——会并发写坏同一存储）；
   最后一个引用释放时显式 ``close``（官方公开拆除面）。
-- 模型注入：按空间构造时经官方公开参数 ``ReMeMiddleware.Parameters`` 注入
+- 模型注入：按作用域构造时经官方公开参数 ``ReMeMiddleware.Parameters`` 注入
   账号级记忆模型（对话）与账号级向量模型（嵌入）；两模型实例固定于构造、
-  不取自 Agent。会话轮装配工厂捕获模型解析与构造异常后降级为空装配并写
-  审计事件 ``memory.assembly_degraded``（不阻断整轮、不回落官方环境变量
-  默认模型或仅关键词检索）；注册表直调与主动操作（整理/重建索引）仍显式
-  拒绝（§8.19.1）。
-- 轮归属：记忆模型是独立实例，官方会话模型的轮归属种入不作用于它；记忆
-  中间件在其每轮执行上下文内自行种入 ``reply_hint``（写回归属当前轮）。
-- 写入门禁：非 active 状态（归档 status='archived' 等）空间
-  ``acquire`` 返回 None——不装配、不写入。
-- 独占：整理/重建索引经 ``exclusive`` 独占空间目录（与写回中间件实例互斥，
-  整理期间暂停装配），同一时刻只允许一个 ReMe 应用打开。
+  不取自 Agent。会话轮装配降级为空装配并写审计（不阻断整轮）；注册表直调
+  与主动操作（整理/重建索引）仍显式拒绝（§8.19.1）。
+- 轮归属：记忆模型在其每轮执行上下文内自行种入 ``reply_hint``（写回归属当前轮）。
+- 写入门禁：非 active 状态空间 ``acquire`` 返回 None——不装配、不写入。
+- 独占：整理/重建索引经 ``exclusive`` 独占该作用域目录（与写回中间件实例互斥）。
 """
 
 from __future__ import annotations
@@ -47,6 +42,8 @@ from uwork_kernel.platform.runtime_auth import RuntimeAuthState
 _REME_DIR_NAME = ".reme"
 _RESUME_EVENT_TYPES = frozenset({"USER_CONFIRM_RESULT", "EXTERNAL_EXECUTION_RESULT"})
 MEMORY_ASSEMBLY_DEGRADED_EVENT = "memory.assembly_degraded"
+MEMORY_DEFAULT_SCOPE = "default"
+"""默认对话共享域保留标识（§8.7：kind=default 会话与默认空间 id 解析到此）。"""
 
 logger = logging.getLogger("uwork_kernel.knowledge.memory")
 
@@ -63,6 +60,11 @@ def _require_safe_space_id(space_id: str) -> None:
     """校验 space_id 短 ID 形状；空值或字符面外（含路径分隔符/..）抛 ValueError。"""
     if not space_id or not set(space_id) <= _SPACE_ID_CHARS:
         raise ValueError(f"非法 space_id：{space_id!r}")
+
+
+def resolve_memory_scope(space_id: str, kind: str) -> str:
+    """记忆作用域解析：kind=default → 默认对话共享域；自定义空间 → 自身。"""
+    return MEMORY_DEFAULT_SCOPE if kind == "default" else space_id
 
 
 def _event_type(value: Any) -> str:
@@ -141,7 +143,7 @@ class MemoryLease:
 
 
 class MemoryRegistry:
-    """按 space_id 的官方 ReMe 中间件单例注册表（§8.7）。"""
+    """按记忆作用域（default 或 space_id）的官方 ReMe 中间件单例注册表（§8.7）。"""
 
     def __init__(
         self,
@@ -156,7 +158,7 @@ class MemoryRegistry:
         self._condition = asyncio.Condition()
 
     def memory_root(self, space_id: str) -> Path:
-        """空间记忆根（§8.7 根目录行；space_id 只作目录名）。"""
+        """记忆作用域根（§8.7 根目录行；作用域标识只作目录名）。"""
         return self.account_dir / "memory" / space_id / _REME_DIR_NAME
 
     async def acquire(
@@ -253,13 +255,14 @@ class MemoryRegistry:
             self._condition.notify_all()
 
     def cleanup_directory(self, space_id: str) -> None:
-        """清理空间记忆目录（§8.15：删对应空间行之前执行）。
+        """清理空间遗留记忆目录（§8.15：删对应空间行之前执行）。
 
-        只删内核管理的 ``memory/<space_id>`` 子树；用户绑定文件夹与磁盘
-        文件不在此范围内。目录不存在视为已清理。space_id 先过短 ID 形状
-        校验（T17 P2-1 纵深防御）：非法形状抛 ValueError，不删任何东西。
+        只删内核管理的 ``memory/<space_id>`` 子树；保留标识 ``default`` 永不按
+        空间清理（默认对话域只由显式清空端点清除）；非法短 ID 形状抛 ValueError。
         """
         _require_safe_space_id(space_id)
+        if space_id == MEMORY_DEFAULT_SCOPE:
+            raise ValueError("默认对话域不可按空间删除清理")
         root = self.account_dir / "memory" / space_id
         if root.exists():
             shutil.rmtree(root)
@@ -338,7 +341,7 @@ def build_memory_middleware_factory(
     """装配工厂（create_app extra_agent_middlewares 公开签名，§8.7 注入行）。
 
     ``resolve_binding(user_id, agent_id, session_id)`` 返回该会话所属空间的
-    ``(space_id, status)``（可为协程；None=无绑定/空间已删除）；非 active
+    ``(scope, status)``（可为协程；None=无绑定/空间已删除）；非 active
     状态与无绑定返回空装配（不装配即不写入）。模型解析或构造异常按 §8.19.1
     降级为空装配并写审计事件（不阻断整轮）。
     """
@@ -351,11 +354,11 @@ def build_memory_middleware_factory(
             binding = await binding
         if binding is None:
             return []
-        space_id, status = binding
+        scope, status = binding
         try:
-            instance = await registry.acquire(space_id, space_status=status)
+            instance = await registry.acquire(scope, space_status=status)
         except Exception as exc:
-            _record_degraded(audit, exc, space_id, session_id)
+            _record_degraded(audit, exc, scope, session_id)
             return []
         return [instance] if instance is not None else []
 
@@ -386,7 +389,7 @@ def build_account_memory_wiring(
             space = spaces_manager.get_space(str(row[0]))
         except LookupError:
             return None
-        return space.id, space.status
+        return resolve_memory_scope(space.id, space.kind), space.status
 
     return registry, build_memory_middleware_factory(
         resolve_binding,

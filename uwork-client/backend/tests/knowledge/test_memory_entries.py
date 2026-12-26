@@ -23,6 +23,7 @@ from uwork_kernel.knowledge.memory_entries import (
     EntryDetail,
     EntryView,
     MemoryEntryConflict,
+    clear_entries,
     create_entry,
     delete_entry,
     get_entry,
@@ -274,6 +275,34 @@ def test_update_entry_checks_mtime_and_writes_atomically(tmp_path: Path) -> None
     with pytest.raises(MemoryEntryConflict):
         update_entry(root, created.id, "覆盖内容", before.mtime)
     assert get_entry(root, created.id).content == current.content
+
+
+def test_clear_entries_removes_cards_and_day_indexes_keeps_internal(
+    tmp_path: Path,
+) -> None:
+    """清空作用域：删 daily/digest 卡片与天索引，保留内部目录与非 md 文件。"""
+    root = tmp_path / "vault"
+    _seed_vault(root)
+    _write(root / "daily/2026-11-24/other.md", "# 另一天\n")
+    _write(root / "daily/2026-11-24.md", "# 天索引二\n")
+    _write(root / "metadata/keep.json", "{}\n")
+    _write(root / "resource/keep.bin", "bin")
+    _write(root / "digest/personal/keep.txt", "非卡片\n")
+
+    dates = clear_entries(root)
+    assert list(dates) == ["2026-11-23", "2026-11-24"]
+    assert list_entries(root) == []
+    assert not (root / "daily/2026-11-23.md").exists()
+    assert not (root / "daily/2026-11-24.md").exists()
+    assert not (root / "daily/2026-11-24").exists()
+    # 内部目录与内部文件保留（供 ReMe 继续使用）
+    for internal in ("metadata", "session", "mem_session", "resource"):
+        assert (root / internal / "index.md").is_file()
+    assert (root / "metadata/keep.json").is_file()
+    assert (root / "resource/keep.bin").is_file()
+    assert (root / "digest/personal/keep.txt").is_file()
+    # 幂等：再清空零变更
+    assert clear_entries(root) == ()
 
 
 def test_delete_entry_returns_date_for_daily_notes(tmp_path: Path) -> None:

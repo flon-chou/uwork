@@ -114,6 +114,62 @@ async def test_factory_binding_gates_assembly(tmp_path: Path) -> None:
     await registry.aclose()
 
 
+async def test_account_wiring_resolves_default_space_sessions_to_default_scope(
+    tmp_path: Path,
+) -> None:
+    """默认空间会话→default 共享域且共享实例；自定义空间→自身；归档默认空间门禁。"""
+    import sqlite3
+
+    from tests.support.schema import create_platform_schema
+    from uwork_kernel.knowledge.memory import build_account_memory_wiring
+    from uwork_kernel.platform.runtime_auth import RuntimeAuthState
+
+    account_dir = tmp_path / "qz4m2xk7ab3c"
+    db = account_dir / "platform.db"
+    create_platform_schema(db)
+    with sqlite3.connect(db) as conn:
+        for session_id, space_id in (
+            ("session-default-a", "spdefault001"),
+            ("session-default-b", "spdefault002"),
+            ("session-normal", "spnormal0001"),
+        ):
+            conn.execute(
+                "INSERT INTO business_space_session"
+                " (session_id, workspace_id, space_id, execution_root, device_id, created_at)"
+                " VALUES (?, ?, ?, ?, 'dev', '2026-12-26T00:00:00Z')",
+                (session_id, f"uwdraft_{session_id}", space_id, "/tmp/root"),
+            )
+        conn.commit()
+    spaces = {
+        "spdefault001": SimpleNamespace(id="spdefault001", kind="default", status="active"),
+        "spdefault002": SimpleNamespace(id="spdefault002", kind="default", status="active"),
+        "spnormal0001": SimpleNamespace(id="spnormal0001", kind="normal", status="active"),
+    }
+
+    class _Manager:
+        def get_space(self, space_id: str) -> Any:
+            return spaces[space_id]
+
+    registry, factory = build_account_memory_wiring(
+        account_dir, _Manager(), "http://cloud.test", RuntimeAuthState("login", "gateway"),
+    )
+    registry._models_factory = stub_models_factory  # noqa: SLF001 —— 测试绕过云端模型解析
+    first = await factory("u", "a", "session-default-a")
+    second = await factory("u", "a", "session-default-b")
+    assert len(first) == 1 and len(second) == 1
+    assert first[0] is second[0]  # 默认对话域单例共享
+    assert Path(first[0]._workspace_dir) == account_dir / "memory" / "default" / ".reme"  # noqa: SLF001
+    normal = await factory("u", "a", "session-normal")
+    assert len(normal) == 1 and normal[0] is not first[0]
+    assert Path(normal[0]._workspace_dir) == (  # noqa: SLF001
+        account_dir / "memory" / "spnormal0001" / ".reme"
+    )
+    # 归档默认空间：写入门禁按所属空间状态拒绝装配
+    spaces["spdefault001"] = SimpleNamespace(id="spdefault001", kind="default", status="archived")
+    assert await factory("u", "a", "session-default-a") == []
+    await registry.aclose()
+
+
 async def test_factory_degrades_with_audit_when_models_unavailable(tmp_path: Path) -> None:
     """账号级模型缺失时装配降级为空装配并写审计（不阻断整轮）。"""
     import json

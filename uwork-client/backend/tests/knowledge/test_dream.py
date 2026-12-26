@@ -5,7 +5,7 @@
 - 条目列表/详情/新建/编辑/删除：文件为源真相；索引重建在返回前尝试完成，
   失败不回滚文件操作、响应标注 ``indexUpdated=false`` 与 ``indexError``；
 - daily 笔记编辑/删除先删派生天索引，再经官方 ``daily_reindex`` → ``reindex``；
-- 默认空间（kind=default）条目与手动整理接口拒绝（422）；
+- 记忆作用域：``default`` 或 kind=default 空间 id 解析到默认对话共享域（无 422）；
 - 投影不暴露记忆库物理路径。
 """
 
@@ -23,7 +23,7 @@ from httpx import ASGITransport, AsyncClient
 from tests.support.memory_models import stub_models_factory
 from uwork_kernel.api.memories import build_dream_router
 from uwork_kernel.knowledge.dream import DreamService
-from uwork_kernel.knowledge.memory import MemoryRegistry
+from uwork_kernel.knowledge.memory import MEMORY_DEFAULT_SCOPE, MemoryRegistry
 from uwork_kernel.knowledge.memory_entries import MemoryEntryConflict
 from uwork_kernel.model.config import MEMORY_MODEL_REQUIRED, ModelConfigUnavailable
 from uwork_kernel.platform.reme_app import build_reme_app_config
@@ -128,6 +128,82 @@ async def test_manual_dream_triggers_auto_dream_job(tmp_path: Path) -> None:
     assert again.ran is True
     assert len(factory.calls) == 2
     assert len(aux.opened) == 2
+
+
+async def test_default_scope_dream_uses_default_auxiliary_space_id(tmp_path: Path) -> None:
+    """默认对话域整理：辅助轮 space_id 使用保留标识 default，文件落在 memory/default/.reme。"""
+    factory = RecordingAppFactory()
+    aux = FakeAuxRound()
+    service = DreamService(_registry(tmp_path), aux_round=aux, app_factory=factory)
+    run = await service.trigger(MEMORY_DEFAULT_SCOPE, "manual")
+    assert run.ran is True
+    assert run.space_id == MEMORY_DEFAULT_SCOPE
+    assert [call[0] for call in factory.calls] == ["auto_dream"]
+    assert aux.opened == [(MEMORY_DEFAULT_SCOPE, "stub-memory-chat")]
+
+    created = await service.create_entry(
+        MEMORY_DEFAULT_SCOPE,
+        category="personal",
+        title="对话约定",
+        description=None,
+        content="- 默认对话共享\n",
+    )
+    assert created.ok is True and created.index_updated is True
+    entry_id = "digest/personal/对话约定.md"
+    assert (tmp_path / "memory" / "default" / ".reme" / entry_id).is_file()
+    assert aux.opened[-1] == (MEMORY_DEFAULT_SCOPE, "stub-memory-embedding")
+    assert [entry.id for entry in await service.list_entries(MEMORY_DEFAULT_SCOPE)] == [entry_id]
+    assert not (tmp_path / "memory" / "spaaaaaaaaaa01").exists()
+
+
+async def test_clear_entries_removes_cards_day_indexes_and_rebuilds(tmp_path: Path) -> None:
+    """清空作用域：移除 daily/digest 卡片与天索引，保留内部目录并重建索引。"""
+    factory = RecordingAppFactory()
+    aux = FakeAuxRound()
+    service = DreamService(_registry(tmp_path), aux_round=aux, app_factory=factory)
+    root = tmp_path / "memory" / "default" / ".reme"
+    created = await service.create_entry(
+        MEMORY_DEFAULT_SCOPE, category="wiki", title="摘录", description=None, content="- 正文\n"
+    )
+    assert created.index_updated is True
+    (root / "daily" / "2026-11-23").mkdir(parents=True)
+    (root / "daily" / "2026-11-23" / "session-a.md").write_text(
+        "---\nname: 会话甲\n---\n\n- 要点\n", encoding="utf-8"
+    )
+    (root / "daily" / "2026-11-23.md").write_text(
+        "---\nname: 2026-11-23\n---\n\n- 旧索引\n", encoding="utf-8"
+    )
+    (root / "metadata").mkdir(parents=True)
+    (root / "metadata" / "state.json").write_text("{}", encoding="utf-8")
+    factory.calls.clear()
+    aux.opened.clear()
+
+    result = await service.clear_entries(MEMORY_DEFAULT_SCOPE)
+    assert result.ok is True and result.index_updated is True
+    assert [call[0] for call in factory.calls] == ["daily_reindex", "reindex"]
+    assert factory.calls[0][1] == {"date": "2026-11-23"}
+    assert aux.opened == [(MEMORY_DEFAULT_SCOPE, "stub-memory-embedding")]
+    assert await service.list_entries(MEMORY_DEFAULT_SCOPE) == []
+    assert not (root / "digest" / "wiki" / "摘录.md").exists()
+    assert not (root / "daily" / "2026-11-23" / "session-a.md").exists()
+    assert not (root / "daily" / "2026-11-23.md").exists()
+    assert (root / "metadata" / "state.json").is_file()
+
+
+async def test_clear_entries_index_failure_keeps_files_cleared_and_reports(tmp_path: Path) -> None:
+    """清空索引失败：文件已清不回滚，返回 ok=true、indexUpdated=false 与原因。"""
+    service = DreamService(
+        _registry(tmp_path), aux_round=FakeAuxRound(),
+        app_factory=RecordingAppFactory(fail=RuntimeError("boom")),
+    )
+    root = tmp_path / "memory" / "default" / ".reme"
+    (root / "digest" / "personal").mkdir(parents=True)
+    (root / "digest" / "personal" / "card.md").write_text("- 正文\n", encoding="utf-8")
+    result = await service.clear_entries(MEMORY_DEFAULT_SCOPE)
+    assert result.ok is True
+    assert result.index_updated is False
+    assert result.index_error
+    assert not (root / "digest" / "personal" / "card.md").exists()
 
 
 async def test_trigger_only_accepts_manual_source(tmp_path: Path) -> None:
@@ -384,7 +460,7 @@ async def test_real_reme_rebuild_makes_edits_and_deletes_effective(tmp_path: Pat
 
 
 async def test_memory_http_endpoints(tmp_path: Path) -> None:
-    """§8.13 端点：列表/详情/新建/保存/删除/dream；默认空间 422；路径与冲突映射。"""
+    """§8.13 端点：列表/详情/新建/保存/删除/dream/清空；作用域解析与冲突映射。"""
     import os
 
     from uwork_kernel.api.device import build_device_router
@@ -527,43 +603,53 @@ async def test_memory_http_endpoints(tmp_path: Path) -> None:
             idle = await c.post(f"/v1/spaces/{space.id}/dream", json={"source": "idle"})
             assert idle.status_code == 422, idle.text
 
-            # 默认空间：记忆条目与手动整理接口一律 422
-            default_dir = account_dir / "memory" / default_space_id / ".reme"
-            (default_dir / "digest" / "personal").mkdir(parents=True, exist_ok=True)
-            (default_dir / "digest" / "personal" / "secret.md").write_text(
-                "---\nname: 默认空间记忆\n---\n\n正文\n", encoding="utf-8"
+            # 默认对话域：scope=default 与默认空间 id 均解析到 default 域（取消 422）
+            legacy_dir = account_dir / "memory" / default_space_id / ".reme"
+            (legacy_dir / "digest" / "personal").mkdir(parents=True, exist_ok=True)
+            (legacy_dir / "digest" / "personal" / "secret.md").write_text(
+                "---\nname: 旧默认空间记忆\n---\n\n正文\n", encoding="utf-8"
             )
-            forbidden: list[Any] = [
-                await c.get(f"/v1/spaces/{default_space_id}/memories"),
-                await c.post(
-                    f"/v1/spaces/{default_space_id}/memories",
-                    json={"title": "标题", "content": "正文"},
-                ),
-                await c.get(
-                    f"/v1/spaces/{default_space_id}/memory-entry",
-                    params={"id": "digest/personal/secret.md"},
-                ),
-                await c.put(
-                    f"/v1/spaces/{default_space_id}/memory-entry",
-                    json={
-                        "id": "digest/personal/secret.md",
-                        "content": "正文",
-                        "baseMtime": "2026-01-01T00:00:00+00:00",
-                    },
-                ),
-                await c.delete(
-                    f"/v1/spaces/{default_space_id}/memory-entry",
-                    params={"id": "digest/personal/secret.md"},
-                ),
-                await c.post(f"/v1/spaces/{default_space_id}/dream", json={}),
-            ]
-            for response in forbidden:
-                assert response.status_code == 422, response.text
-                assert response.json()["detail"]["message"] == "仅自定义空间可管理记忆"
-            # 默认空间记忆文件未被触碰
-            assert (
-                default_dir / "digest" / "personal" / "secret.md"
-            ).is_file()
+            default_created = await c.post(
+                "/v1/spaces/default/memories",
+                json={"category": "procedure", "title": "默认对话条目", "content": "- 共享\n"},
+            )
+            assert default_created.status_code == 200, default_created.text
+            assert default_created.json() == {"ok": True, "indexUpdated": True}
+            default_file = (
+                account_dir / "memory" / "default" / ".reme" / "digest" / "procedure"
+                / "默认对话条目.md"
+            )
+            assert default_file.is_file()
+
+            via_default_space = await c.get(f"/v1/spaces/{default_space_id}/memories")
+            assert via_default_space.status_code == 200, via_default_space.text
+            default_rows = via_default_space.json()["memories"]
+            assert [row["title"] for row in default_rows] == ["默认对话条目"]
+            assert all("secret" not in row["id"] for row in default_rows)
+            default_direct = await c.get("/v1/spaces/default/memories")
+            assert default_direct.status_code == 200
+            assert default_direct.json() == via_default_space.json()
+            # 旧默认空间遗留目录不展示、不被触碰
+            assert (legacy_dir / "digest" / "personal" / "secret.md").is_file()
+
+            default_dreamed = await c.post(f"/v1/spaces/{default_space_id}/dream", json={})
+            assert default_dreamed.status_code == 200, default_dreamed.text
+            assert default_dreamed.json()["ran"] is True
+            assert default_dreamed.json()["space_id"] == "default"
+            assert aux.opened[-1] == ("default", "stub-memory-chat")
+
+            default_cleared = await c.delete("/v1/spaces/default/memories")
+            assert default_cleared.status_code == 200, default_cleared.text
+            assert default_cleared.json() == {"ok": True, "indexUpdated": True}
+            after_clear = await c.get(f"/v1/spaces/{default_space_id}/memories")
+            assert after_clear.json() == {"memories": []}
+            assert not default_file.exists()
+            assert (legacy_dir / "digest" / "personal" / "secret.md").is_file()
+
+            non_default_clear = await c.delete(f"/v1/spaces/{space.id}/memories")
+            assert non_default_clear.status_code == 422, non_default_clear.text
+            nosuch_clear = await c.delete("/v1/spaces/nosuchspace00/memories")
+            assert nosuch_clear.status_code == 404, nosuch_clear.text
 
             nosuch_space = await c.get("/v1/spaces/nosuchspace00/memories")
             assert nosuch_space.status_code == 404, nosuch_space.text

@@ -24,7 +24,11 @@ import pytest
 from agentscope.middleware import ReMeMiddleware
 
 from tests.support.memory_models import stub_models_factory
-from uwork_kernel.knowledge.memory import MemoryRegistry
+from uwork_kernel.knowledge.memory import (
+    MEMORY_DEFAULT_SCOPE,
+    MemoryRegistry,
+    resolve_memory_scope,
+)
 from uwork_kernel.model.config import MEMORY_MODEL_REQUIRED, ModelConfigUnavailable
 
 ACCOUNT = "qz4m2xk7ab3c"
@@ -202,6 +206,74 @@ async def test_shared_directory_counter_example_crosses(tmp_path: Path) -> None:
     assert await _search_hit(middleware_b, "共享目录串忆标记")  # 反例成立（串）
     await middleware_a.close()
     await middleware_b.close()
+
+
+def test_resolve_memory_scope_maps_default_kind_to_shared_domain() -> None:
+    """作用域解析：kind=default → default 共享域；kind=normal → 自身 space_id。"""
+    assert MEMORY_DEFAULT_SCOPE == "default"
+    assert resolve_memory_scope("spdefault001", "default") == MEMORY_DEFAULT_SCOPE
+    assert resolve_memory_scope("spaaaaaaaaaa01", "normal") == "spaaaaaaaaaa01"
+
+
+async def _search_text(middleware: ReMeMiddleware, query: str) -> str:
+    (tool,) = await middleware.list_tools()
+    result = await tool(query=query, limit=5)
+    return _text_of(result)
+
+
+async def test_default_domain_singleton_shared_and_isolated_from_custom_space(
+    tmp_path: Path,
+) -> None:
+    """默认对话域：全部默认会话共享同一实例；与自定义空间互相检索零命中。"""
+    registry = _registry(tmp_path)
+    first = await registry.acquire(MEMORY_DEFAULT_SCOPE)
+    second = await registry.acquire(MEMORY_DEFAULT_SCOPE)
+    custom = await registry.acquire("spaaaaaaaaa2")
+    assert first is not None and second is not None and custom is not None
+    assert first is second  # 默认对话域单例共享同一实例（§8.7 单例行）
+    assert first is not custom
+    assert registry.refcount(MEMORY_DEFAULT_SCOPE) == 2
+    assert Path(first._workspace_dir) == tmp_path / "memory" / "default" / ".reme"  # noqa: SLF001
+    assert Path(custom._workspace_dir) == (  # noqa: SLF001
+        tmp_path / "memory" / "spaaaaaaaaa2" / ".reme"
+    )
+
+    _write_card(first, "默认对话共享标记")
+    _write_card(custom, "自定义空间专属标记")
+    try:
+        assert await _search_hit(first, "默认对话共享标记")
+        assert await _search_hit(custom, "自定义空间专属标记")
+        assert "默认对话共享标记" not in await _search_text(custom, "默认对话共享标记")
+        assert "自定义空间专属标记" not in await _search_text(first, "自定义空间专属标记")
+    finally:
+        await registry.aclose()
+
+
+def test_cleanup_directory_never_removes_default_domain(tmp_path: Path) -> None:
+    """删除默认空间只清遗留 memory/<space_id>，保留 memory/default；清理拒绝保留标识。"""
+    registry = _registry(tmp_path)
+    default_root = tmp_path / "memory" / "default"
+    (default_root / ".reme" / "digest" / "personal").mkdir(parents=True)
+    (default_root / ".reme" / "digest" / "personal" / "card.md").write_text(
+        "保留", encoding="utf-8"
+    )
+    legacy = tmp_path / "memory" / "spdefaultaaa2"
+    (legacy / ".reme" / "digest" / "personal").mkdir(parents=True)
+    (legacy / ".reme" / "digest" / "personal" / "old.md").write_text(
+        "遗留", encoding="utf-8"
+    )
+    registry.cleanup_directory("spdefaultaaa2")
+    assert not legacy.exists()
+    assert (default_root / ".reme" / "digest" / "personal" / "card.md").is_file()
+    with pytest.raises(ValueError):
+        registry.cleanup_directory(MEMORY_DEFAULT_SCOPE)
+    assert (default_root / ".reme" / "digest" / "personal" / "card.md").is_file()
+
+    normal = tmp_path / "memory" / "spaaaaaaaaa2"
+    (normal / ".reme").mkdir(parents=True)
+    (normal / ".reme" / "card.md").write_text("普通", encoding="utf-8")
+    registry.cleanup_directory("spaaaaaaaaa2")
+    assert not normal.exists()
 
 
 def test_cleanup_directory_rejects_malicious_space_id(tmp_path: Path) -> None:

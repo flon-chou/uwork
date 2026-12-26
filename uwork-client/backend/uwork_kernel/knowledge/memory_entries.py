@@ -323,6 +323,39 @@ def update_entry(
     return get_entry(root, entry_id)
 
 
+def clear_entries(root: Path) -> tuple[str, ...]:
+    """清空记忆作用域卡片与派生天索引，保留内部目录（metadata 等）与非卡片文件。
+
+    返回受影响日期（升序），供调用方按需调用官方 ``daily_reindex``。
+    """
+    for category in DIGEST_CATEGORIES:
+        for path in _iter_markdown(root / "digest" / category, root):
+            path.unlink(missing_ok=True)
+    dates: set[str] = set()
+    daily_root = root / "daily"
+    if daily_root.is_dir():
+        for day_dir in daily_root.iterdir():
+            if not day_dir.is_dir() or not _is_date_dir(day_dir.name):
+                continue
+            cards = _iter_markdown(day_dir, root)
+            for path in cards:
+                path.unlink(missing_ok=True)
+            if cards:
+                dates.add(day_dir.name)
+            try:
+                day_dir.rmdir()  # 空日期目录清理；仍含非卡片文件则保留
+            except OSError:
+                pass
+        for path in daily_root.iterdir():
+            if not path.is_file() or not path.name.endswith(".md"):
+                continue
+            day = path.name[:-3]
+            if _is_date_dir(day):
+                dates.add(day)
+                path.unlink(missing_ok=True)
+    return tuple(sorted(dates))
+
+
 def delete_entry(root: Path, entry_id: str) -> DeletedEntry:
     """删除条目文件；daily 笔记返回日期供重建天索引。"""
     path, _, day = _target(root, entry_id)

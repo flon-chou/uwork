@@ -4,5 +4,6 @@ package com.uwork.server.modelgateway.relay.model;
 public enum GatewayCallKind {
     CHAT,
     EMBEDDING,
-    RERANK
+    RERANK,
+    DECISION
 }

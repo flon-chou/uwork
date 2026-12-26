@@ -3,6 +3,7 @@ package com.uwork.server.modelgateway.adapter.service;
 import com.uwork.server.modelgateway.relay.model.AnthropicMessagesRequest;
 import com.uwork.server.modelgateway.relay.model.GatewayChatRequest;
 import com.uwork.server.modelgateway.relay.model.GatewayEmbeddingsRequest;
+import com.uwork.server.modelgateway.relay.model.GatewayDecisionRequest;
 import com.uwork.server.modelgateway.relay.model.GatewayRerankRequest;
 import cn.hutool.crypto.digest.DigestUtil;
 import java.util.ArrayList;
@@ -249,6 +250,193 @@ public class GatewayCodec {
                 out.put("top_n", request.top_n());
             }
         }
+        return lenient.writeValueAsBytes(out);
+    }
+
+
+    private static final int DECISION_MAX_BODY_BYTES = 8 * 1024 * 1024;
+    private static final int DECISION_MAX_QUESTIONS = 16;
+    private static final int DECISION_MAX_IMAGES = 4;
+    private static final int DECISION_MAX_CHOICE_CRITERIA = 255;
+    private static final int DECISION_MAX_SCORE_CRITERIA = 255;
+    private static final int DECISION_MIN_SCORE_CRITERIA = 2;
+    private static final Set<String> DECISION_FIELDS =
+            Set.of("model", "state", "questions", "image", "images", "assets");
+    private static final Set<String> DECISION_QUESTION_FIELDS = Set.of("type", "instructions", "criteria");
+    private static final Set<String> DECISION_QUESTION_TYPES = Set.of("noul", "choice", "score");
+    private static final Set<String> DECISION_IMAGE_FIELDS = Set.of("data_base64", "data", "type");
+
+    /** 统一决策出口严格解码（§6.5.8）：白名单、题型/题数/图片 Base64 与单请求字节上限。 */
+    public GatewayDecisionRequest decodeDecision(byte[] rawBody) {
+        if (rawBody == null || rawBody.length == 0) {
+            throw new IllegalArgumentException("请求体不能为空");
+        }
+        if (rawBody.length > DECISION_MAX_BODY_BYTES) {
+            throw new IllegalArgumentException("请求体超过 8 MiB 上限");
+        }
+        tools.jackson.databind.JsonNode root;
+        try {
+            root = lenient.readTree(rawBody);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("请求体不是合法 JSON");
+        }
+        if (root == null || !root.isObject()) {
+            throw new IllegalArgumentException("请求体必须是 JSON 对象");
+        }
+        for (String field : root.propertyNames()) {
+            if (!DECISION_FIELDS.contains(field)) {
+                throw new IllegalArgumentException("请求含未登记顶层字段：" + field);
+            }
+        }
+        tools.jackson.databind.JsonNode model = root.get("model");
+        if (model == null || !model.isTextual() || model.asText().isBlank()) {
+            throw new IllegalArgumentException("model 必须是非空字符串");
+        }
+        tools.jackson.databind.JsonNode state = root.get("state");
+        if (state == null || state.isNull() || !(state.isTextual() || state.isObject() || state.isArray())) {
+            throw new IllegalArgumentException("state 必填且必须为字符串、对象或数组");
+        }
+        tools.jackson.databind.JsonNode questions = root.get("questions");
+        if (questions == null || !questions.isObject()) {
+            throw new IllegalArgumentException("questions 必须是非空对象");
+        }
+        int questionCount = 0;
+        for (String questionId : questions.propertyNames()) {
+            questionCount++;
+            if (questionCount > DECISION_MAX_QUESTIONS) {
+                throw new IllegalArgumentException("questions 不得超过 16 题");
+            }
+            if (questionId.isBlank()) {
+                throw new IllegalArgumentException("questions 键不得为空白");
+            }
+            validateQuestion(questions.get(questionId));
+        }
+        if (questionCount == 0) {
+            throw new IllegalArgumentException("questions 必须是非空对象");
+        }
+        validateDecisionImages(root);
+        return new GatewayDecisionRequest(model.asText(), root);
+    }
+
+    private static void validateQuestion(tools.jackson.databind.JsonNode question) {
+        if (question == null || !question.isObject()) {
+            throw new IllegalArgumentException("题目必须是对象");
+        }
+        for (String field : question.propertyNames()) {
+            if (!DECISION_QUESTION_FIELDS.contains(field)) {
+                throw new IllegalArgumentException("题目含未登记字段：" + field);
+            }
+        }
+        tools.jackson.databind.JsonNode typeNode = question.get("type");
+        if (typeNode == null || !typeNode.isTextual() || !DECISION_QUESTION_TYPES.contains(typeNode.asText())) {
+            throw new IllegalArgumentException("题目 type 必须为 noul/choice/score");
+        }
+        String type = typeNode.asText();
+        tools.jackson.databind.JsonNode instructions = question.get("instructions");
+        if (instructions != null && !instructions.isNull()
+                && !(instructions.isTextual() || instructions.isObject() || instructions.isArray())) {
+            throw new IllegalArgumentException("instructions 必须为字符串、对象或数组");
+        }
+        tools.jackson.databind.JsonNode criteria = question.get("criteria");
+        if ("choice".equals(type)) {
+            if (criteria == null || !criteria.isObject() || objectSize(criteria) < 1
+                    || objectSize(criteria) > DECISION_MAX_CHOICE_CRITERIA) {
+                throw new IllegalArgumentException("choice criteria 必须为 1–255 项对象");
+            }
+        } else if ("score".equals(type)) {
+            if (criteria == null || !criteria.isArray() || criteria.size() < DECISION_MIN_SCORE_CRITERIA
+                    || criteria.size() > DECISION_MAX_SCORE_CRITERIA) {
+                throw new IllegalArgumentException("score criteria 必须为 2–255 级数组");
+            }
+        } else if (criteria != null && !criteria.isNull() && !criteria.isObject()) {
+            throw new IllegalArgumentException("noul criteria 必须为对象");
+        }
+    }
+
+    private static int objectSize(tools.jackson.databind.JsonNode node) {
+        int count = 0;
+        for (String ignored : node.propertyNames()) {
+            count++;
+        }
+        return count;
+    }
+
+    private static void validateDecisionImages(tools.jackson.databind.JsonNode root) {
+        int presentFields = 0;
+        int totalImages = 0;
+        tools.jackson.databind.JsonNode image = root.get("image");
+        if (image != null && !image.isNull()) {
+            presentFields++;
+            validateImagePayload(image, "image");
+            totalImages += 1;
+        }
+        for (String listField : new String[] {"images", "assets"}) {
+            tools.jackson.databind.JsonNode list = root.get(listField);
+            if (list == null || list.isNull()) continue;
+            presentFields++;
+            if (!list.isArray()) {
+                throw new IllegalArgumentException(listField + " 必须为数组");
+            }
+            for (tools.jackson.databind.JsonNode item : list) {
+                validateImagePayload(item, listField);
+                totalImages++;
+            }
+        }
+        if (presentFields > 1) {
+            throw new IllegalArgumentException("image/images/assets 至多提供一个");
+        }
+        if (totalImages > DECISION_MAX_IMAGES) {
+            throw new IllegalArgumentException("图片不得超过 4 张");
+        }
+    }
+
+    private static void validateImagePayload(tools.jackson.databind.JsonNode node, String field) {
+        if (node.isTextual()) {
+            String value = node.asText();
+            if (value.startsWith("data:image/")) return;
+            throw new IllegalArgumentException(field + " 仅允许 Base64/Data URL 图片");
+        }
+        if (!node.isObject()) {
+            throw new IllegalArgumentException(field + " 图片格式无效");
+        }
+        boolean base64 = false;
+        for (String key : node.propertyNames()) {
+            if (!DECISION_IMAGE_FIELDS.contains(key)) {
+                throw new IllegalArgumentException(field + " 图片含未登记字段：" + key);
+            }
+            tools.jackson.databind.JsonNode value = node.get(key);
+            if (value == null || !value.isTextual()) {
+                throw new IllegalArgumentException(field + " 图片字段必须为字符串");
+            }
+            String text = value.asText();
+            if (text.contains("http://") || text.contains("https://")) {
+                throw new IllegalArgumentException(field + " 禁止外部 HTTP(S) 图片地址");
+            }
+            if ("data_base64".equals(key) && !text.isBlank()) {
+                base64 = true;
+            } else if ("data".equals(key) && text.startsWith("data:image/")) {
+                base64 = true;
+            }
+        }
+        if (!base64) {
+            throw new IllegalArgumentException(field + " 仅允许 Base64/Data URL 图片");
+        }
+    }
+
+    /** 决策上游请求体（§6.5.8）：System One 形状；去除内部字段并替换为上游模型 ID。 */
+    public byte[] encodeDecisionUpstream(GatewayDecisionRequest request, String upstreamModelId) {
+        tools.jackson.databind.node.ObjectNode out;
+        if (request.payload() instanceof tools.jackson.databind.node.ObjectNode object) {
+            out = object.deepCopy();
+        } else {
+            out = lenient.createObjectNode();
+            if (request.payload() != null) {
+                for (String field : request.payload().propertyNames()) {
+                    out.set(field, request.payload().get(field));
+                }
+            }
+        }
+        out.put("model", upstreamModelId);
         return lenient.writeValueAsBytes(out);
     }
 

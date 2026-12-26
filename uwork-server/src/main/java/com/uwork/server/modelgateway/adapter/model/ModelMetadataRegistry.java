@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
@@ -47,6 +48,7 @@ public class ModelMetadataRegistry {
 
     private final Map<String, Entry> entries;
 
+    @Autowired
     public ModelMetadataRegistry(ObjectMapper mapper) {
         this(loadTree(mapper));
     }

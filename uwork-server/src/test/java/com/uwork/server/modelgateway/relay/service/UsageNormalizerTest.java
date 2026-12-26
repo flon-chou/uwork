@@ -143,6 +143,27 @@ class UsageNormalizerTest {
     }
 
     @Test
+    void 决策用量认input_tokens并明确记零_缺失usage记unknown() {
+        NormalizedUsage decision = normalizer.normalizeDecision(
+                "{\"answers\":{},\"usage\":{\"input_tokens\":125}}");
+        assertThat(decision.measured()).isTrue();
+        assertThat(decision.input()).isEqualTo(125L);
+        assertThat(decision.output()).isZero();
+        assertThat(decision.cacheRead()).isZero();
+        assertThat(decision.cacheWrite()).isZero();
+        assertThat(decision.reasoning()).isZero();
+        assertThat(decision.sourceForm()).isEqualTo("decision");
+        assertThat(normalizer.normalizeDecision("{\"usage\":{\"input_tokens\":3,\"prompt_tokens\":9}}")
+                .input()).isEqualTo(3L);
+        assertThat(normalizer.normalizeDecision("{\"usage\":{\"prompt_tokens\":9}}").input()).isEqualTo(9L);
+        assertThat(normalizer.normalizeDecision("{\"usage\":{\"total_tokens\":7}}").input()).isEqualTo(7L);
+        assertThat(normalizer.normalizeDecision("{\"answers\":{}}").measured()).isFalse();
+        assertThat(normalizer.normalizeDecision("{\"usage\":null}").measured()).isFalse();
+        assertThat(normalizer.normalizeDecision("{not-json").measured()).isFalse();
+        assertThat(normalizer.normalizeDecision((String) null).measured()).isFalse();
+    }
+
+    @Test
     void 转回OpenAI形态只保留已知键() {
         String json = UsageNormalizer.toOpenAiJson(new NormalizedUsage(3L, 1L, 2L, null, null,
                 NormalizedUsage.Precision.MEASURED, "openai"));

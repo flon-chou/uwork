@@ -16,6 +16,7 @@ type ModelTab = "platform" | "custom";
 const PROTOCOL_LABEL: Record<string, string> = {
   openai: "OpenAI 兼容",
   anthropic: "Anthropic",
+  systemone: "System One",
 };
 
 function ColumnHelp({ label, help }: { label: string; help: string }) {

@@ -342,3 +342,55 @@ async def test_models_endpoint_distinguishes_platform_and_local_tier(
     assert local["purpose"] == "embedding"
     assert local["dimensions"] == 768
     assert local["capabilities"] == ["embedding"]
+
+
+async def test_create_decision_model_requires_systemone_and_no_dimensions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with _api_client(tmp_path, monkeypatch) as client:
+        created = await client.post(
+            "/v1/custom-models",
+            json=_payload(
+                credential_id="cred-decision",
+                protocol="systemone",
+                base_url="https://decision.intra.example/systemone",
+                upstream_model="decision-model",
+                purpose="decision",
+            ),
+        )
+        assert created.status_code == 201, created.text
+        assert created.json()["purpose"] == "decision"
+        assert created.json()["protocol"] == "systemone"
+        assert created.json()["credential_type"] == "uwork_byok_systemone_credential"
+        assert created.json()["dimensions"] is None
+
+        for overrides in (
+            {"purpose": "decision", "protocol": "openai"},
+            {"purpose": "decision", "protocol": "anthropic"},
+            {
+                "purpose": "decision",
+                "protocol": "systemone",
+                "credential_id": "cred-decision-dim",
+                "dimensions": 1536,
+            },
+        ):
+            rejected = await client.post("/v1/custom-models", json=_payload(**overrides))
+            assert rejected.status_code == 422, rejected.text
+            assert rejected.json()["detail"]["code"] == CUSTOM_MODEL_PURPOSE_INVALID
+
+        listed = (await client.get("/v1/custom-models")).json()["custom_models"]
+        assert [(row["purpose"], row["protocol"]) for row in listed] == [
+            ("decision", "systemone")
+        ]
+
+        openai_row = await client.post(
+            "/v1/custom-models",
+            json=_payload(credential_id="cred-chat", upstream_model="m-chat"),
+        )
+        assert openai_row.status_code == 201, openai_row.text
+        rejected_patch = await client.patch(
+            f"/v1/custom-models/{openai_row.json()['id']}",
+            json={"purpose": "decision"},
+        )
+        assert rejected_patch.status_code == 422, rejected_patch.text
+        assert rejected_patch.json()["detail"]["code"] == CUSTOM_MODEL_PURPOSE_INVALID

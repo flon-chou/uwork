@@ -48,4 +48,33 @@ describe("CustomModelDialog 错误文案", () => {
     await userEvent.click(screen.getByText("技术详情"));
     expect(await screen.findByText("向量用途模型必须提供正整数维度")).toBeInTheDocument();
   });
+
+  it("决策用途模型编辑仅允许改显示名称，不出现上下文窗口/思考/维度控件", async () => {
+    const update = vi.fn(async () => ({ status: 200, body: {} }));
+    vi.stubGlobal("uwork", { customModels: { update } });
+    const decisionRow: CustomModelRow = {
+      ...row,
+      id: "d1",
+      model_id: "byok:d1",
+      purpose: "decision",
+      protocol: "systemone",
+      base_url: "https://decision.intra.example/systemone",
+      upstream_model: "decision-model",
+      context_size: 8192,
+      credential_type: "uwork_byok_systemone_credential",
+    };
+    render(
+      <AntdApp>
+        <CustomModelDialog open row={decisionRow} onClose={() => {}} onSaved={() => {}} />
+      </AntdApp>,
+    );
+    expect(screen.queryByLabelText("上下文窗口（tokens）")).toBeNull();
+    expect(screen.queryByLabelText("支持思考")).toBeNull();
+    expect(screen.queryByLabelText("向量维度")).toBeNull();
+    const label = screen.getByLabelText("显示名称");
+    await userEvent.clear(label);
+    await userEvent.type(label, "内网决策");
+    await userEvent.click(screen.getByRole("button", { name: /保\s*存/ }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ id: "d1", patch: { label: "内网决策" } }));
+  });
 });

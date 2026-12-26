@@ -54,6 +54,7 @@ from uwork_kernel.model.catalog import ModelLevelCatalog, level_map_provider
 from uwork_kernel.model.custom import (
     ByokAnthropicGatewayCredential,
     ByokGatewayCredential,
+    ByokSystemOneCredential,
     configure_custom_models,
 )
 from uwork_kernel.model.custom_store import CustomModelSecretStore, CustomModelStore
@@ -286,6 +287,7 @@ def build_app(
             GatewayCredential,
             ByokGatewayCredential,
             ByokAnthropicGatewayCredential,
+            ByokSystemOneCredential,
         ],
         extra_middlewares=[ticket_middleware_entry(secret, expected_account=official_account)],
         extra_agent_middlewares=agent_middlewares,

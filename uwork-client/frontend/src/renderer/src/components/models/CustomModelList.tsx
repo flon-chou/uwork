@@ -14,6 +14,7 @@ import { ModelIcon } from "./ModelIcon";
 const PROTOCOL_LABEL: Record<string, string> = {
   openai: "OpenAI 兼容",
   anthropic: "Anthropic",
+  systemone: "System One",
 };
 
 export function hostOf(baseUrl: string): string {
@@ -88,7 +89,9 @@ export function CustomModelList({ onAdd }: { onAdd: () => void }) {
                     {providerLabel(row.provider)} · {PROTOCOL_LABEL[row.protocol] ?? row.protocol} · {hostOf(row.base_url)}
                   </Typography.Text>
                 </div>
-                <span className="uw-settings-muted">{row.purpose === "embedding" ? "向量 · 本地档" : "对话"}</span>
+                <span className="uw-settings-muted">
+                  {row.purpose === "embedding" ? "向量 · 本地档" : row.purpose === "decision" ? "决策" : "对话"}
+                </span>
                 <span className="uw-settings-muted">不消耗积分</span>
                 <Switch
                   aria-label={`启用 ${row.label}`}

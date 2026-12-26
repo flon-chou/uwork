@@ -12,10 +12,11 @@ import { ModelIcon } from "./ModelIcon";
 const CUSTOM_OPTIONS = [
   { value: "custom:openai", label: "自定义 · OpenAI 兼容", protocol: "openai", base_url: "" },
   { value: "custom:anthropic", label: "自定义 · Anthropic 兼容", protocol: "anthropic", base_url: "" },
+  { value: "custom:systemone", label: "自定义 · System One 兼容", protocol: "systemone", base_url: "" },
 ] as const;
 
-type Protocol = "openai" | "anthropic";
-type Purpose = "chat" | "embedding";
+type Protocol = "openai" | "anthropic" | "systemone";
+type Purpose = "chat" | "embedding" | "decision";
 interface FailureDetail {
   message: string;
   technicalDetail?: string;
@@ -47,6 +48,7 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
   const probeSequence = useRef(0);
   const [purpose, setPurpose] = useState<Purpose>("chat");
   const [dimensions, setDimensions] = useState<number | null>(null);
+  const [decisionModel, setDecisionModel] = useState("decision-model");
   const [provider, setProvider] = useState("");
   const [protocol, setProtocol] = useState<Protocol>("openai");
   const [baseUrl, setBaseUrl] = useState("");
@@ -63,6 +65,7 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
     probeSequence.current += 1;
     setPurpose("chat");
     setDimensions(null);
+    setDecisionModel("decision-model");
     setProvider("");
     setProtocol("openai");
     setBaseUrl("");
@@ -99,6 +102,28 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
     if (next === purpose) return;
     setPurpose(next);
     setSubmitErrors([]);
+    if (next === "decision") {
+      // 决策用途仅接受 System One 协议的自定义端点，不提供供应商预设与云端探测
+      setProtocol("systemone");
+      if (effectiveProtocol !== "systemone") {
+        setProvider("");
+        setBaseUrl("");
+        setApiKey("");
+        setManual("");
+        setAdvanced({ label: "", context_size: 128000, supports_thinking: false });
+        invalidateProbe();
+      }
+      return;
+    }
+    if (effectiveProtocol === "systemone") {
+      setProtocol("openai");
+      setProvider("");
+      setBaseUrl("");
+      setApiKey("");
+      setManual("");
+      setAdvanced({ label: "", context_size: 128000, supports_thinking: false });
+      invalidateProbe();
+    }
     if (next === "embedding") {
       setProtocol("openai");
       if (effectiveProtocol === "anthropic") {
@@ -159,15 +184,19 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
 
   const dimensionsValid = purpose !== "embedding"
     || (dimensions !== null && Number.isInteger(dimensions) && dimensions > 0);
-  const canSubmit = probeState.status === "ok"
-    && selected.length > 0
-    && effectiveBaseUrl.trim() !== ""
+  const baseReady = effectiveBaseUrl.trim() !== ""
     && apiKey !== ""
     && advanced.context_size >= 1024
     && dimensionsValid
+    && !customModels.isPending;
+  const decisionReady = decisionModel.trim() !== ""
+    && effectiveProtocol === "systemone"
+    && !added.has(`${effectiveBaseUrl.trim()}|${decisionModel.trim()}`);
+  const otherReady = probeState.status === "ok"
+    && selected.length > 0
     && (purpose !== "embedding" || effectiveProtocol === "openai")
-    && !customModels.isPending
     && selected.every((id) => !added.has(`${effectiveBaseUrl}|${id}`));
+  const canSubmit = baseReady && (purpose === "decision" ? decisionReady : otherReady);
 
   const submit = async () => {
     if (!canSubmit || submitting) return;
@@ -175,7 +204,8 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
     setSubmitErrors([]);
     const failures: SubmitFailure[] = [];
     const failedModels: string[] = [];
-    for (const name of selected) {
+    const targets = purpose === "decision" ? [decisionModel.trim()] : selected;
+    for (const name of targets) {
       try {
         const result = await window.uwork.customModels.create({
           label: selected.length > 1 ? "" : advanced.label.trim(),
@@ -184,7 +214,7 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
           base_url: effectiveBaseUrl.trim(),
           upstream_model: name,
           context_size: advanced.context_size,
-          supports_thinking: purpose === "embedding" ? false : advanced.supports_thinking,
+          supports_thinking: purpose === "embedding" || purpose === "decision" ? false : advanced.supports_thinking,
           api_key: apiKey,
           purpose,
           dimensions: purpose === "embedding" ? dimensions : null,
@@ -247,6 +277,7 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
             options={[
               { value: "chat", label: "对话" },
               { value: "embedding", label: "向量" },
+              { value: "decision", label: "决策" },
             ]}
           />
         </Form.Item>
@@ -281,24 +312,29 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
             onChange={chooseProvider}
             placeholder="选择供应商"
             options={[
-              {
-                label: "预设",
-                options: (providers.data ?? [])
-                  .filter((item) => purpose !== "embedding" || item.protocol === "openai")
-                  .map((item) => ({
-                    value: item.provider,
-                    label: (
-                      <span className="uw-byok-option">
-                        <ModelIcon iconUrl={item.icon_url} size={20} />
-                        <span>{item.label}</span>
-                      </span>
-                    ),
-                  })),
-              },
+              ...(purpose === "decision"
+                ? []
+                : [{
+                  label: "预设",
+                  options: (providers.data ?? [])
+                    .filter((item) => purpose !== "embedding" || item.protocol === "openai")
+                    .map((item) => ({
+                      value: item.provider,
+                      label: (
+                        <span className="uw-byok-option">
+                          <ModelIcon iconUrl={item.icon_url} size={20} />
+                          <span>{item.label}</span>
+                        </span>
+                      ),
+                    })),
+                }]),
               {
                 label: "自定义",
                 options: CUSTOM_OPTIONS
-                  .filter((item) => purpose !== "embedding" || item.protocol === "openai")
+                  .filter((item) => purpose === "decision"
+                    ? item.protocol === "systemone"
+                    : item.protocol !== "systemone"
+                      && (purpose !== "embedding" || item.protocol === "openai"))
                   .map((item) => ({
                     value: item.value,
                     label: (
@@ -323,12 +359,14 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
                 invalidateProbe();
                 setProtocol(value);
               }}
-              options={purpose === "embedding"
-                ? [{ value: "openai", label: "OpenAI 兼容" }]
-                : [
-                  { value: "openai", label: "OpenAI 兼容" },
-                  { value: "anthropic", label: "Anthropic 兼容" },
-                ]}
+              options={purpose === "decision"
+                ? [{ value: "systemone", label: "System One 兼容" }]
+                : purpose === "embedding"
+                  ? [{ value: "openai", label: "OpenAI 兼容" }]
+                  : [
+                    { value: "openai", label: "OpenAI 兼容" },
+                    { value: "anthropic", label: "Anthropic 兼容" },
+                  ]}
             />
           </Form.Item>
         )}
@@ -341,7 +379,9 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
               disabled={submitting}
               autoCapitalize="none"
               spellCheck={false}
-              placeholder="https://api.example.com/v1"
+              placeholder={purpose === "decision"
+                ? "https://decision.example.com/systemone"
+                : "https://api.example.com/v1"}
               onChange={(event) => {
                 invalidateProbe();
                 setBaseUrl(event.target.value);
@@ -371,7 +411,7 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
           )}
           htmlFor="byok-api-key"
           required
-          extra={(
+          extra={purpose === "decision" ? undefined : (
             <Button
               type="default"
               className="uw-byok-connect"
@@ -418,54 +458,69 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
             ) : undefined}
           />
         )}
-        <Form.Item label="模型" htmlFor="byok-models" required>
-          <Select
-            id="byok-models"
-            aria-label="模型"
-            mode="multiple"
-            value={selected}
-            disabled={submitting || probeState.status !== "ok"}
-            onChange={setSelected}
-            placeholder="选择模型"
-            options={modelOptions.map((id) => {
-              const exists = added.has(`${effectiveBaseUrl}|${id}`);
-              return {
-                value: id,
-                disabled: exists,
-                label: (
-                  <span className="uw-byok-option">
-                    <ModelIcon iconUrl={preset?.icon_url} custom={preset === undefined} size={20} />
-                    <span>{id}{exists && <Tag>已添加</Tag>}</span>
-                  </span>
-                ),
-              };
-            })}
-          />
-          <Space className="uw-byok-manual">
+        {purpose === "decision" ? (
+          <Form.Item label="模型名" htmlFor="byok-decision-model" required>
             <Input
-              aria-label="手填模型名"
-              value={manual}
-              disabled={submitting || probeState.status !== "ok"}
+              id="byok-decision-model"
+              aria-label="模型名"
+              value={decisionModel}
+              disabled={submitting}
               autoCapitalize="none"
               spellCheck={false}
-              placeholder="列表里没有？手填模型名"
-              onChange={(event) => setManual(event.target.value)}
+              placeholder="例如：decision-model"
+              onChange={(event) => setDecisionModel(event.target.value)}
             />
-            <Button
-              type="default"
-              disabled={probeState.status !== "ok" || manual.trim() === "" || submitting}
-              onClick={() => {
-                const name = manual.trim();
-                if (name === "" || added.has(`${effectiveBaseUrl}|${name}`)) return;
-                setModelOptions((current) => current.includes(name) ? current : [...current, name]);
-                setSelected((current) => current.includes(name) ? current : [...current, name]);
-                setManual("");
-              }}
-            >
-              添加到列表
-            </Button>
-          </Space>
-        </Form.Item>
+          </Form.Item>
+        ) : (
+          <Form.Item label="模型" htmlFor="byok-models" required>
+            <Select
+              id="byok-models"
+              aria-label="模型"
+              mode="multiple"
+              value={selected}
+              disabled={submitting || probeState.status !== "ok"}
+              onChange={setSelected}
+              placeholder="选择模型"
+              options={modelOptions.map((id) => {
+                const exists = added.has(`${effectiveBaseUrl}|${id}`);
+                return {
+                  value: id,
+                  disabled: exists,
+                  label: (
+                    <span className="uw-byok-option">
+                      <ModelIcon iconUrl={preset?.icon_url} custom={preset === undefined} size={20} />
+                      <span>{id}{exists && <Tag>已添加</Tag>}</span>
+                    </span>
+                  ),
+                };
+              })}
+            />
+            <Space className="uw-byok-manual">
+              <Input
+                aria-label="手填模型名"
+                value={manual}
+                disabled={submitting || probeState.status !== "ok"}
+                autoCapitalize="none"
+                spellCheck={false}
+                placeholder="列表里没有？手填模型名"
+                onChange={(event) => setManual(event.target.value)}
+              />
+              <Button
+                type="default"
+                disabled={probeState.status !== "ok" || manual.trim() === "" || submitting}
+                onClick={() => {
+                  const name = manual.trim();
+                  if (name === "" || added.has(`${effectiveBaseUrl}|${name}`)) return;
+                  setModelOptions((current) => current.includes(name) ? current : [...current, name]);
+                  setSelected((current) => current.includes(name) ? current : [...current, name]);
+                  setManual("");
+                }}
+              >
+                添加到列表
+              </Button>
+            </Space>
+          </Form.Item>
+        )}
         <Collapse
           size="small"
           items={[{
@@ -484,7 +539,7 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
                     onChange={(event) => setAdvanced({ ...advanced, label: event.target.value })}
                   />
                 </Form.Item>
-                {purpose !== "embedding" && (
+                {purpose === "chat" && (
                   <>
                     <Form.Item label="上下文窗口（tokens）" htmlFor="byok-context-size">
                       <InputNumber

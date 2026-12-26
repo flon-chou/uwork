@@ -21,6 +21,7 @@ export function CustomModelDialog({ open, row, onClose, onSaved }: {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<DescribedError | null>(null);
   const embedding = row?.purpose === "embedding";
+  const decision = row?.purpose === "decision";
 
   useEffect(() => {
     if (open && row !== null) {
@@ -42,7 +43,9 @@ export function CustomModelDialog({ open, row, onClose, onSaved }: {
       const base = { label: values.label.trim() };
       const patch = embedding
         ? { ...base, dimensions: values.dimensions }
-        : { ...base, context_size: values.context_size, supports_thinking: values.supports_thinking };
+        : decision
+          ? base
+          : { ...base, context_size: values.context_size, supports_thinking: values.supports_thinking };
       const result = await window.uwork.customModels.update({ id: row.id, patch });
       if (result.status === 200) {
         message.success("已保存");
@@ -103,7 +106,7 @@ export function CustomModelDialog({ open, row, onClose, onSaved }: {
           >
             <InputNumber id="custom-model-dimensions" min={1} max={10_000_000} step={1} precision={0} />
           </Form.Item>
-        ) : (
+        ) : decision ? null : (
           <>
             <Form.Item label="上下文窗口（tokens）" name="context_size" htmlFor="custom-model-context-size">
               <InputNumber id="custom-model-context-size" min={1024} max={10_000_000} step={1024} />

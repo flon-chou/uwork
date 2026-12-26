@@ -10,9 +10,12 @@
 
 from __future__ import annotations
 
+import ipaddress
+import os
 from collections.abc import Mapping
 from time import perf_counter
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from agentscope.classifier import (
@@ -42,6 +45,55 @@ from uwork_kernel.platform.runtime_auth import (
 )
 
 DECISION_CALL_TIMEOUT_SECONDS = 2.0
+_PRIVATE_NETWORK_ENV = "UWORK_BYOK_ALLOW_PRIVATE_NETWORK"
+_METADATA_HOSTS = frozenset(
+    {"metadata.google.internal", "metadata.google", "metadata.azure.com"}
+)
+
+
+def _allow_private_network() -> bool:
+    return os.environ.get(_PRIVATE_NETWORK_ENV, "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def _validate_custom_endpoint(url: str) -> None:
+    """自定义决策端点校验：仅 http(s) 完整地址；私网/回环/元数据按 BYOK 私网策略。"""
+    if not isinstance(url, str) or not url.strip() or any(
+        ord(char) < 0x20 or ord(char) == 0x7F for char in url
+    ):
+        raise ValueError("自定义决策模型地址格式无效")
+    parts = urlsplit(url.strip())
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+        or parts.query
+        or parts.fragment
+    ):
+        raise ValueError("自定义决策模型地址格式无效")
+    host = parts.hostname.lower().strip("[]")
+    if host in _METADATA_HOSTS:
+        raise ValueError("自定义决策模型地址不允许指向云元数据")
+    if _allow_private_network():
+        return
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return
+    if (
+        address.is_private
+        or address.is_loopback
+        or address.is_link_local
+        or address.is_multicast
+        or address.is_reserved
+        or address.is_unspecified
+    ):
+        raise ValueError("自定义决策模型地址不允许指向内网或本机")
 
 
 def _serialize_question(question: ClassifierQuestion) -> dict[str, Any]:
@@ -277,6 +329,7 @@ class CustomDecisionClassifierModel(ClassifierModelBase):
         timeout: float = DECISION_CALL_TIMEOUT_SECONDS,
     ) -> None:
         mark_assembly("model")
+        _validate_custom_endpoint(base_url)
         self._endpoint = base_url
         self._api_key = api_key
         self._timeout = timeout

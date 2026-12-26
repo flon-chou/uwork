@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -27,7 +28,10 @@ from uwork_kernel.model.descriptor import (
     parse_purpose,
 )
 from uwork_kernel.model.gateway import GatewayCredential
-from uwork_kernel.model.gateway_decision import GatewayDecisionClassifierModel
+from uwork_kernel.model.gateway_decision import (
+    CustomDecisionClassifierModel,
+    GatewayDecisionClassifierModel,
+)
 from uwork_kernel.platform.runtime_auth import (
     GATEWAY_TOKEN_PLACEHOLDER,
     RuntimeAuthState,
@@ -319,3 +323,130 @@ async def test_resolve_decision_model_validates_and_builds_gateway_model() -> No
     assert unreachable.value.reason == REASON_DEFAULTS_UNREACHABLE
 
     assert await _client({"decision_model_id": " "}).resolve_decision_model() is None
+
+
+async def test_custom_decision_model_posts_to_full_endpoint_without_gateway_headers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+    _install_fake_http(monkeypatch, captured, _FakeResponse(200, _response_body()))
+    model = CustomDecisionClassifierModel(
+        base_url="https://decision.intra.example/custom/systemone",
+        api_key="sk-custom-decision",
+        model="decision-model",
+    )
+    response = await model("state-text", {"q1": BinaryQuestion(instructions="相关?")})
+    assert response.content["q1"] == BinaryAnswer(probability=pytest.approx(0.83))
+    assert captured["url"] == "https://decision.intra.example/custom/systemone"
+    assert captured["headers"]["Authorization"] == "Bearer sk-custom-decision"
+    assert "X-UWork-Reply-Id" not in captured["headers"]
+    assert captured["json"] == {
+        "model": "decision-model",
+        "state": "state-text",
+        "questions": {"q1": {"type": "noul", "instructions": "相关?"}},
+    }
+
+
+def test_custom_decision_model_rejects_private_literal_unless_allowed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("UWORK_BYOK_ALLOW_PRIVATE_NETWORK", raising=False)
+    with pytest.raises(ValueError):
+        CustomDecisionClassifierModel(
+            base_url="http://127.0.0.1:9999/systemone",
+            api_key="sk",
+            model="decision-model",
+        )
+    with pytest.raises(ValueError):
+        CustomDecisionClassifierModel(
+            base_url="http://169.254.169.254/latest/systemone",
+            api_key="sk",
+            model="decision-model",
+        )
+    monkeypatch.setenv("UWORK_BYOK_ALLOW_PRIVATE_NETWORK", "true")
+    model = CustomDecisionClassifierModel(
+        base_url="http://127.0.0.1:9999/systemone",
+        api_key="sk",
+        model="decision-model",
+    )
+    assert model.model == "decision-model"
+
+
+async def test_resolve_decision_model_byok_returns_custom_without_gateway_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import uwork_kernel.model.custom as custom_models
+    from tests.support.schema import create_platform_schema
+    from uwork_kernel.model.custom_store import CustomModelSecretStore, CustomModelStore
+
+    db = tmp_path / "platform.db"
+    create_platform_schema(db)
+    store = CustomModelStore(db)
+    secrets = CustomModelSecretStore()
+    monkeypatch.setattr(custom_models, "_STORE", store)
+    monkeypatch.setattr(custom_models, "_SECRETS", secrets)
+    row = store.create(
+        label="内网决策",
+        provider="custom",
+        protocol="systemone",
+        base_url="https://decision.intra.example/systemone",
+        upstream_model="decision-model",
+        context_size=8192,
+        supports_thinking=False,
+        credential_id="cred-decision",
+        purpose="decision",
+    )
+    model_id = f"byok:{row.id}"
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(200, json={"version": 1, "decision_model_id": model_id,
+                                         "memory_model_id": None, "embedding_model_id": None,
+                                         "rerank_model_id": None, "updated_at": None})
+
+    models = AccountMemoryModels(
+        "http://cloud.test",
+        transport=httpx.MockTransport(handler),
+        auth_state=RuntimeAuthState("login-token", "gw-token"),
+    )
+    with pytest.raises(ModelConfigUnavailable) as missing_secret:
+        await models.resolve_decision_model()
+    assert missing_secret.value.reason == REASON_MODEL_UNAVAILABLE
+
+    secrets.put(row.id, "sk-custom")
+    model = await models.resolve_decision_model()
+    assert isinstance(model, CustomDecisionClassifierModel)
+    assert model.model == "decision-model"
+    assert [request.url.path for request in captured] == [
+        "/api/v1/model-defaults",
+        "/api/v1/model-defaults",
+    ]
+    assert all("model-gateway" not in request.url.path for request in captured)
+
+    chat_row = store.create(
+        label="对话",
+        provider="custom",
+        protocol="openai",
+        base_url="https://api.example.com/v1",
+        upstream_model="m-chat",
+        context_size=8192,
+        supports_thinking=False,
+        credential_id="cred-chat",
+        purpose="chat",
+    )
+    secrets.put(chat_row.id, "sk-chat")
+
+    def wrong_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"version": 1, "decision_model_id": f"byok:{chat_row.id}",
+                                         "memory_model_id": None, "embedding_model_id": None,
+                                         "rerank_model_id": None, "updated_at": None})
+
+    wrong = AccountMemoryModels(
+        "http://cloud.test",
+        transport=httpx.MockTransport(wrong_handler),
+        auth_state=RuntimeAuthState("login-token", "gw-token"),
+    )
+    with pytest.raises(ModelConfigUnavailable) as wrong_purpose:
+        await wrong.resolve_decision_model()
+    assert wrong_purpose.value.reason == REASON_MODEL_UNAVAILABLE

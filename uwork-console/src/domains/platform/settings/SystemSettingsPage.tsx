@@ -47,6 +47,8 @@ export default function SystemSettingsPage() {
     paddingBottom: token.paddingLG,
   };
 
+  const sectionNavWidth = token.controlHeightLG * 5;
+
   return (
     <div
       style={{
@@ -88,7 +90,7 @@ export default function SystemSettingsPage() {
             gap: token.marginLG,
             paddingInline: token.paddingLG,
           }}>
-            <nav aria-label="系统设置分节" style={{width: 200, flex: '0 0 200px'}}>
+            <nav aria-label="系统设置分节" style={{width: sectionNavWidth, flex: `0 0 ${sectionNavWidth}px`}}>
               <Menu
                 mode="inline"
                 theme={resolved === 'dark' ? 'dark' : 'light'}

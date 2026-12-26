@@ -1,4 +1,4 @@
-import {Alert, Button, Checkbox, Flex, Modal, Typography} from 'antd';
+import {Alert, App, Button, Checkbox, Flex, Modal, Typography} from 'antd';
 import {useState} from 'react';
 import {
   confirmModelSyncDiff,
@@ -99,6 +99,7 @@ function failureText(cause: unknown) {
 export default function ModelResyncButton({channelId, disabled, onSynced}: {
   channelId: string; disabled?: boolean; onSynced: () => void;
 }) {
+  const {message} = App.useApp();
   const [diffs, setDiffs] = useState<ModelSyncDiff[] | null>(null);
   const [missing, setMissing] = useState<ModelResyncResult['missing_models']>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -114,7 +115,15 @@ export default function ModelResyncButton({channelId, disabled, onSynced}: {
     setError(null);
     try {
       const result = await resyncChannelModels(channelId);
-      setDiffs(result.diffs);
+      const changed = result.diffs.filter(diff => diff.items.length > 0);
+      if (changed.length === 0 && result.missing_models.length === 0) {
+        setDiffs(null);
+        setMissing([]);
+        setSelected(new Set());
+        message.info('上游无变化');
+        return;
+      }
+      setDiffs(changed);
       setMissing(result.missing_models);
       setSelected(new Set());
     } catch (cause) {

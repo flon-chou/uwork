@@ -25,6 +25,7 @@ import {
   type ChannelModelPatchRequest,
   type ModelDefaultsRequest,
   type ModelPricePublishInput,
+  type ModelPurpose,
   type ProviderPricePublishInput,
 } from '@/api/model';
 import {ApiRequestError, formatApiError} from '@/api/http';
@@ -62,13 +63,16 @@ interface DrawerValues extends ProviderPriceValues, PlatformPriceValues {
   default_level: string | null;
   display_name: string;
   embedding_dimensions: number | null;
+  model_purpose: ModelPurpose | null;
+  embedding_dimension_options_text: string;
+  embedding_dimension_default: number | null;
 }
 
-type SaveStep = 'defaults' | 'embedding' | 'providerPrice' | 'price';
+type SaveStep = 'defaults' | 'descriptor' | 'providerPrice' | 'price';
 
 const SAVE_STEP_LABELS: Record<SaveStep, string> = {
   defaults: '默认体验',
-  embedding: '向量维度',
+  descriptor: '模型用途与维度',
   providerPrice: '供应商原价',
   price: '平台价',
 };
@@ -77,7 +81,7 @@ interface PendingChange {
   title: string;
   defaultsChanged: boolean;
   defaults: ModelDefaultsRequest;
-  embedding: {channelId: string; body: ChannelModelPatchRequest} | null;
+  descriptor: {channelId: string; body: ChannelModelPatchRequest} | null;
   providerPrice: ProviderPricePublishInput | null;
   price: ModelPricePublishInput | null;
   diffRows: DiffRow[];
@@ -111,6 +115,12 @@ const PURPOSE_LABELS: Record<string, string> = {
   unknown: '未确定',
 };
 
+const PURPOSE_OPTIONS: Array<{value: ModelPurpose; label: string}> = [
+  {value: 'chat', label: '对话'},
+  {value: 'embedding', label: '向量'},
+  {value: 'rerank', label: '重排'},
+];
+
 const PROFILE_LABELS: Record<string, string> = {
   chat_token: '对话四维',
   embedding_input: '向量输入',
@@ -132,6 +142,7 @@ export default function ModelConfigDrawer({
   const {token} = theme.useToken();
   const [form] = Form.useForm<DrawerValues>();
   const embeddingDraft = Form.useWatch('embedding_dimensions', form) as number | null | undefined;
+  const dimensionOptionsDraft = Form.useWatch('embedding_dimension_options_text', form) as string | undefined;
   const [pending, setPending] = useState<PendingChange | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -165,6 +176,14 @@ export default function ModelConfigDrawer({
   const dimensionOptions = model.dimension_options ?? [];
   const dimensionDefault = model.dimension_default ?? null;
   const liveEmbeddingValue = embeddingDraft !== undefined ? embeddingDraft : embeddingDimensions;
+  const storedPurposeOverride = modelPurposeOverride(model);
+  const storedDimensionOptions = modelDimensionOptionsOverride(model);
+  const storedDimensionDefault = modelDimensionDefaultOverride(model);
+  const showDimensionSpec = isEmbeddingModel
+    && (dimensionOptions.length === 0 || storedDimensionOptions !== null || storedDimensionDefault !== null);
+  const dimensionDefaultOptions = (
+    parseDimensionOptions(dimensionOptionsDraft ?? (dimensionOptionsBaseline(model) ?? []).join(',')).values ?? []
+  ).map(value => ({value, label: String(value)}));
   const inputOnlyProfile = isInputOnlyBillingProfile(modelBillingProfile(model));
   // 默认档下拉按该模型支持档位过滤；覆盖层已存值不在支持集内时给出提示与清除入口（服务端校验口径不变）
   // 区分「上游未提供/未知」（null）与「明确无档位」（空数组）
@@ -204,41 +223,85 @@ export default function ModelConfigDrawer({
       && providerProfile !== model.billing_profile;
     const providerChanged = hasProviderPriceChanges(model, values) || providerProfileMismatch;
     const platformChanged = hasPlatformPriceChanges(model, values) || profileRepublish;
-    // 向量维度：仅可从允许值选择有效维度；留空清除运营覆盖并回落登记默认维度
-    const nextEmbedding = values.embedding_dimensions ?? null;
-    let embeddingPatch: number | null | undefined;
-    if (isEmbeddingModel) {
-      if (nextEmbedding !== embeddingDimensions) {
-        embeddingPatch = nextEmbedding;
+    // 模型描述运营覆盖：用途、维度规格与有效维度共用渠道快照契约；留空清除覆盖并回落登记
+    const descriptorBody: ChannelModelPatchRequest = {};
+    const nextPurpose = values.model_purpose ?? null;
+    const purposeChanged = nextPurpose !== storedPurposeOverride
+      && !(storedPurposeOverride === null
+        && (nextPurpose === null || nextPurpose === (model.model_purpose ?? 'unknown')));
+    if (purposeChanged) {
+      descriptorBody.model_purpose = nextPurpose;
+    }
+    if (showDimensionSpec) {
+      const parsedOptions = parseDimensionOptions(values.embedding_dimension_options_text ?? '');
+      if (parsedOptions.error) {
+        setError(parsedOptions.error);
+        message.error(parsedOptions.error);
+        return;
+      }
+      const baselineOptions = dimensionOptionsBaseline(model);
+      const baselineDefault = storedDimensionDefault ?? dimensionDefault;
+      const nextOptions = parsedOptions.values;
+      const nextDefault = nextOptions === null ? null : (values.embedding_dimension_default ?? null);
+      if (nextOptions !== null && nextDefault === null) {
+        const missingDefault = '请选择默认维度（须属于维度允许值）';
+        setError(missingDefault);
+        message.error(missingDefault);
+        return;
+      }
+      if (nextOptions !== null && nextDefault !== null && !nextOptions.includes(nextDefault)) {
+        const invalidDefault = '默认维度必须属于维度允许值';
+        setError(invalidDefault);
+        message.error(invalidDefault);
+        return;
+      }
+      const optionsChanged = !sameNumberList(nextOptions, baselineOptions);
+      const defaultChanged = nextDefault !== baselineDefault;
+      if (optionsChanged || defaultChanged) {
+        descriptorBody.embedding_dimension_options = nextOptions;
+        descriptorBody.embedding_dimension_default = nextDefault;
       }
     }
-    const embeddingChanged = embeddingPatch !== undefined;
-    if (!defaultsChanged && !providerChanged && !platformChanged && !embeddingChanged) {
+    // 向量维度：仅可从允许值选择有效维度；留空清除运营覆盖并回落登记默认维度
+    const nextEmbedding = values.embedding_dimensions ?? null;
+    if (isEmbeddingModel && nextEmbedding !== embeddingDimensions) {
+      if (nextEmbedding !== null
+        && (!Number.isInteger(nextEmbedding) || nextEmbedding <= 0
+          || dimensionOptions.length === 0 || !dimensionOptions.includes(nextEmbedding))) {
+        const invalidEmbedding = dimensionOptions.length === 0
+          ? '未登记维度规格，不能设置向量维度'
+          : '向量维度必须从登记的允许值中选择';
+        setError(invalidEmbedding);
+        message.error(invalidEmbedding);
+        return;
+      }
+      descriptorBody.embedding_dimensions = nextEmbedding;
+    }
+    const descriptorChanged = Object.keys(descriptorBody).length > 0;
+    if (!defaultsChanged && !providerChanged && !platformChanged && !descriptorChanged) {
       message.info('模型配置未变更');
       return;
     }
-    if (embeddingPatch !== undefined && embeddingPatch !== null
-      && (!Number.isInteger(embeddingPatch) || embeddingPatch <= 0
-        || dimensionOptions.length === 0 || !dimensionOptions.includes(embeddingPatch))) {
-      const invalidEmbedding = dimensionOptions.length === 0
-        ? '未登记维度规格，不能设置向量维度'
-        : '向量维度必须从登记的允许值中选择';
-      setError(invalidEmbedding);
-      message.error(invalidEmbedding);
-      return;
-    }
-    const embeddingChannelId = model.channel_ids[0] ?? null;
-    if (embeddingChanged && embeddingChannelId === null) {
-      const noChannel = '该模型尚未关联模型渠道，无法保存向量维度；请先在模型渠道添加模型';
+    const descriptorChannelId = model.channel_ids[0] ?? null;
+    if (descriptorChanged && descriptorChannelId === null) {
+      const noChannel = '该模型尚未关联可用渠道，无法保存模型用途或维度覆盖；请先在模型渠道启用渠道';
       setError(noChannel);
       message.error(noChannel);
       return;
     }
-    const embedding = embeddingPatch !== undefined && embeddingChannelId !== null
-      ? {channelId: embeddingChannelId, body: {embedding_dimensions: embeddingPatch} as ChannelModelPatchRequest}
+    const descriptor = descriptorChanged && descriptorChannelId !== null
+      ? {channelId: descriptorChannelId, body: descriptorBody}
       : null;
     let providerPrice: ProviderPricePublishInput | null = null;
     let price: ModelPricePublishInput | null = null;
+    if (platformChanged && (modelBillingProfile(model) === 'unknown' || !model.provider_price)) {
+      const blocked = modelBillingProfile(model) === 'unknown'
+        ? '请先选择并保存模型用途，再配置平台价'
+        : '尚无供应商原价版本：请先在模型渠道页执行「重新同步」拉取上游价目，再配置平台价';
+      setError(blocked);
+      message.error(blocked);
+      return;
+    }
     if (providerChanged) {
       const invalidProvider = validateProviderPriceValues(values, inputOnlyProfile);
       if (invalidProvider) {
@@ -264,7 +327,7 @@ export default function ModelConfigDrawer({
       price = buildModelPriceInput(model, values);
     }
     setError(null);
-    const change = buildChange(model, values, defaultsChanged, defaults, embedding, providerPrice, price, platformRatio);
+    const change = buildChange(model, values, defaultsChanged, defaults, descriptor, providerPrice, price, platformRatio);
     completedSteps.current.clear();
     setPartialSuccess([]);
     if (change.impact.length > 0) {
@@ -293,12 +356,12 @@ export default function ModelConfigDrawer({
       if (change.defaultsChanged) {
         await runStep('defaults', () => updateModelDefaults(model.model_id, change.defaults));
       }
-      if (change.embedding) {
-        const embeddingChange = change.embedding;
-        await runStep('embedding', () => updateChannelModel(
-          embeddingChange.channelId,
+      if (change.descriptor) {
+        const descriptorChange = change.descriptor;
+        await runStep('descriptor', () => updateChannelModel(
+          descriptorChange.channelId,
           model.model_id,
-          embeddingChange.body,
+          descriptorChange.body,
         ));
       }
       if (change.providerPrice) {
@@ -423,6 +486,24 @@ export default function ModelConfigDrawer({
               </Typography.Text>
               <Row gutter={[16, 8]}>
                 <Col xs={24} sm={12}>
+                  <Form.Item
+                    name="model_purpose"
+                    label="模型用途"
+                    extra={storedPurposeOverride
+                      ? '已设置运营覆盖；留空清除覆盖并跟随供应商登记。保存后按新用途生效。'
+                      : '运营覆盖优先于供应商登记；未登记模型须先选择用途并保存，才能配置价格与上架。'}>
+                    <Select
+                      allowClear
+                      options={PURPOSE_OPTIONS}
+                      placeholder={storedPurposeOverride
+                        ? '跟随供应商登记（清除覆盖）'
+                        : `跟随供应商登记（当前：${PURPOSE_LABELS[model.model_purpose ?? 'unknown'] ?? '未确定'}）`}
+                    />
+                  </Form.Item>
+                </Col>
+              </Row>
+              <Row gutter={[16, 8]}>
+                <Col xs={24} sm={12}>
                   <Form.Item name="display_name" label="显示名称">
                     <Input placeholder={autoDisplayName(model.model_id)} maxLength={96} allowClear />
                   </Form.Item>
@@ -495,6 +576,33 @@ export default function ModelConfigDrawer({
                   </Col>
                 </Row>
               )}
+              {showDimensionSpec && (
+                <Row gutter={[16, 8]}>
+                  <Col xs={24} sm={12}>
+                    <Form.Item
+                      name="embedding_dimension_options_text"
+                      label="维度允许值"
+                      extra={storedDimensionOptions !== null
+                        ? '逗号分隔正整数；留空清除运营覆盖并回落登记规格。'
+                        : '未登记维度规格：由运营补齐允许值（逗号分隔正整数）。'}>
+                      <Input placeholder="例如 256,512,768,1024" />
+                    </Form.Item>
+                  </Col>
+                  <Col xs={24} sm={12}>
+                    <Form.Item
+                      name="embedding_dimension_default"
+                      label="默认维度"
+                      extra="须属于维度允许值；补齐后该模型才可用于向量用途。">
+                      <Select
+                        allowClear
+                        placeholder="请选择默认维度"
+                        options={dimensionDefaultOptions}
+                        style={{width: CONTROLS.fieldMd}}
+                      />
+                    </Form.Item>
+                  </Col>
+                </Row>
+              )}
             </Flex>
             <Flex vertical gap={8} style={{paddingTop: 10, borderTop: `1px solid ${token.colorBorderSecondary}`}}>
               <Flex justify="space-between" align="baseline" gap={12} wrap>
@@ -552,11 +660,59 @@ function autoDisplayName(modelId: string): string {
   }).join('');
 }
 
+function modelPurposeOverride(model: AdminModel): ModelPurpose | null {
+  const value = model.operator_overrides?.model_purpose;
+  return value === 'chat' || value === 'embedding' || value === 'rerank' ? value : null;
+}
+
+function modelDimensionOptionsOverride(model: AdminModel): number[] | null {
+  const value = model.operator_overrides?.embedding_dimension_options;
+  if (!Array.isArray(value) || value.length === 0) return null;
+  return [...value].sort((left, right) => left - right);
+}
+
+function modelDimensionDefaultOverride(model: AdminModel): number | null {
+  const value = model.operator_overrides?.embedding_dimension_default;
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null;
+}
+
+function dimensionOptionsBaseline(model: AdminModel): number[] | null {
+  const override = modelDimensionOptionsOverride(model);
+  if (override !== null) return override;
+  const registered = model.dimension_options ?? [];
+  return registered.length > 0 ? [...registered].sort((left, right) => left - right) : null;
+}
+
+function parseDimensionOptions(text: string): {values: number[] | null; error: string | null} {
+  const parts = text.split(/[,，\s]+/).map(part => part.trim()).filter(Boolean);
+  if (parts.length === 0) return {values: null, error: null};
+  const values: number[] = [];
+  for (const part of parts) {
+    if (!/^\d+$/.test(part)) return {values: null, error: '维度允许值必须为正整数，逗号分隔'};
+    const value = Number(part);
+    if (!Number.isSafeInteger(value) || value <= 0) {
+      return {values: null, error: '维度允许值必须为正整数，逗号分隔'};
+    }
+    if (values.includes(value)) return {values: null, error: '维度允许值不得重复'};
+    values.push(value);
+  }
+  return {values: values.sort((left, right) => left - right), error: null};
+}
+
+function sameNumberList(left: number[] | null, right: number[] | null): boolean {
+  if (left === null || right === null) return left === right;
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
 function initialValues(model: AdminModel): DrawerValues {
+  const storedOptions = dimensionOptionsBaseline(model) ?? [];
   return {
     default_level: model.default_level_override ?? null,
     display_name: model.display_name ?? '',
     embedding_dimensions: model.effective_dimension ?? model.embedding_dimensions ?? null,
+    model_purpose: modelPurposeOverride(model),
+    embedding_dimension_options_text: storedOptions.join(','),
+    embedding_dimension_default: modelDimensionDefaultOverride(model) ?? model.dimension_default ?? null,
     ...providerPriceInitialValues(model),
     ...platformPriceInitialValues(model),
   };
@@ -574,20 +730,43 @@ function buildChange(
   values: DrawerValues,
   defaultsChanged: boolean,
   defaults: ModelDefaultsRequest,
-  embedding: PendingChange['embedding'],
+  descriptor: PendingChange['descriptor'],
   providerPrice: ProviderPricePublishInput | null,
   price: ModelPricePublishInput | null,
   platformRatio: number | null,
 ): PendingChange {
   const diffRows: DiffRow[] = [];
   const impact: string[] = [];
-  if (embedding) {
-    const afterValue = embedding.body.embedding_dimensions;
-    diffRows.push({
-      field: '向量维度',
-      before: model.effective_dimension ?? model.embedding_dimensions ?? '未补齐',
-      after: afterValue === null ? '清除运营覆盖（回落登记默认维度）' : afterValue,
-    });
+  if (descriptor) {
+    const {body} = descriptor;
+    if (body.model_purpose !== undefined) {
+      diffRows.push({
+        field: '模型用途',
+        before: PURPOSE_LABELS[model.model_purpose ?? 'unknown'] ?? '未确定',
+        after: body.model_purpose ? PURPOSE_LABELS[body.model_purpose] : '跟随供应商登记',
+      });
+    }
+    if (body.embedding_dimension_options !== undefined) {
+      diffRows.push({
+        field: '维度允许值',
+        before: dimensionOptionsBaseline(model)?.join('/') ?? '未登记',
+        after: body.embedding_dimension_options?.join('/') ?? '清除运营覆盖',
+      });
+    }
+    if (body.embedding_dimension_default !== undefined) {
+      diffRows.push({
+        field: '默认维度',
+        before: modelDimensionDefaultOverride(model) ?? model.dimension_default ?? '未设置',
+        after: body.embedding_dimension_default ?? '清除运营覆盖',
+      });
+    }
+    if (body.embedding_dimensions !== undefined) {
+      diffRows.push({
+        field: '向量维度',
+        before: model.effective_dimension ?? model.embedding_dimensions ?? '未补齐',
+        after: body.embedding_dimensions === null ? '清除运营覆盖（回落登记默认维度）' : body.embedding_dimensions,
+      });
+    }
   }
   if (defaults.display_name !== undefined) {
     diffRows.push({
@@ -649,7 +828,7 @@ function buildChange(
       },
     );
   }
-  return {title, defaultsChanged, defaults, embedding, providerPrice, price, diffRows, impact};
+  return {title, defaultsChanged, defaults, descriptor, providerPrice, price, diffRows, impact};
 }
 
 function derivePlatformSummary(values: DrawerValues, platformRatio: number | null, inputOnly = false): string | null {

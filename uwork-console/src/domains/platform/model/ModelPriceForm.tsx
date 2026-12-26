@@ -360,11 +360,12 @@ export default function ProviderPriceForm({model}: {model: AdminModel}) {
       <Alert
         type="warning"
         showIcon
-        title="模型计价形态未确定（未登记且无运营覆盖）：不可编辑价格"
-        description="请先在渠道模型覆盖中设置模型用途与计价形态，再发布供应商原价。"
+        title="模型用途未确定（未登记且无运营覆盖）：不可编辑价格"
+        description="请先在上方「模型用途」选择用途并保存；保存后按新计价形态显示原价表单，尚未同步原价时再到模型渠道页执行「重新同步」。"
       />
     );
   }
+  const missingProviderPrice = !model.provider_price;
   if (inputOnly) {
     const inputMissing = inputUncached === null || inputUncached === undefined;
     return (
@@ -372,6 +373,13 @@ export default function ProviderPriceForm({model}: {model: AdminModel}) {
         <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
           当前计价形态仅实时输入适用：留空表示未提供（告警，模型不可用），填 0 表示不收费；缓存读/缓存写/输出为不适用。
         </Typography.Text>
+        {missingProviderPrice && (
+          <Alert
+            type="warning"
+            showIcon
+            title="尚无供应商原价版本：请先在模型渠道页执行「重新同步」拉取上游价目，再回来补齐原价与平台价"
+          />
+        )}
         {providerProfileMismatch && (
           <Alert
             type="warning"
@@ -424,6 +432,13 @@ export default function ProviderPriceForm({model}: {model: AdminModel}) {
       <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
         留空表示未提供（告警，模型不可用），填 0 表示不收费。
       </Typography.Text>
+      {missingProviderPrice && (
+        <Alert
+          type="warning"
+          showIcon
+          title="尚无供应商原价版本：请先在模型渠道页执行「重新同步」拉取上游价目，再回来补齐原价与平台价"
+        />
+      )}
       {providerProfileMismatch && (
         <Alert
           type="warning"
@@ -702,6 +717,13 @@ export function PlatformPriceForm({
             {`当前生效版本${model.rate_version != null ? ` v${model.rate_version}` : '未发布'}`}
           </Typography.Text>
         </Flex>
+        {model.state === 'model_unknown' && (
+          <Alert
+            type="warning"
+            showIcon
+            title="模型用途未确定：请先设置并保存模型用途，再配置系数与平台价"
+          />
+        )}
         {model.state === 'missing_coefficient' && (
           <Alert type="warning" showIcon title="模型系数未填：模型不可用，请填写系数并发布平台价" />
         )}

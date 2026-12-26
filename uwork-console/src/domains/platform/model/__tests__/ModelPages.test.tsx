@@ -2317,6 +2317,116 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     expect(screen.getByText('Batch 未接入')).toBeInTheDocument();
   });
 
+  it('未登记模型展示模型用途运营覆盖，选择用途后经渠道契约保存', async () => {
+    const model = adminModelFixture({
+      model_id: 'dashscope/qwen4-35b-a3b',
+      label: 'Qwen4-35B-A3B',
+      model_purpose: 'unknown',
+      billing_profile: 'unknown',
+      descriptor_source: 'unknown',
+      state: 'model_unknown',
+      state_reason: '模型用途或计价形态未确定（未登记且无运营覆盖）',
+      is_available: false,
+      provider_price: null,
+      rate_version: null,
+      effective_from: null,
+      coefficient: null,
+      exchange_ratio: null,
+      input_uncached_credits_per_mtok: null,
+      cache_read_credits_per_mtok: null,
+      cache_write_credits_per_mtok: null,
+      output_credits_per_mtok: null,
+      min_charge_credits: null,
+      channel_ids: ['ch1'],
+      operator_overrides: {},
+    });
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) =>
+      init?.method === 'PATCH' ? jsonResponse(200, channelFixture()) : jsonResponse(200, [model]),
+    );
+    await openModelWith(fetchMock, model);
+    expect(screen.getByText('模型用途未确定（未登记且无运营覆盖）：不可编辑价格')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('combobox', {name: '模型用途'}));
+    await userEvent.click(await screen.findByText('对话', {selector: '.ant-select-item-option-content'}));
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'PATCH')).toHaveLength(1));
+    const [target, init] = callsWithMethod(fetchMock, 'PATCH')[0];
+    expect(target).toBe('/api/v1/admin/channels/ch1/models?model_id=dashscope%2Fqwen4-35b-a3b');
+    expect(requestBody([target, init])).toEqual({model_purpose: 'chat'});
+    expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(0);
+  });
+
+  it('已设置模型用途覆盖时清空回落供应商登记', async () => {
+    const model = adminModelFixture({
+      model_id: 'dashscope/qwen4-35b-a3b',
+      label: 'Qwen4-35B-A3B',
+      descriptor_source: 'operator',
+      channel_ids: ['ch1'],
+      operator_overrides: {model_purpose: 'chat', billing_profile: 'chat_token'},
+    });
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) =>
+      init?.method === 'PATCH' ? jsonResponse(200, channelFixture()) : jsonResponse(200, [model]),
+    );
+    await openModelWith(fetchMock, model);
+    const select = screen.getByRole('combobox', {name: '模型用途'}).closest('.ant-select');
+    expect(select).toHaveTextContent('对话');
+    const clear = select?.querySelector('.ant-select-clear');
+    expect(clear).not.toBeNull();
+    fireEvent.mouseDown(clear as Element);
+    fireEvent.click(clear as Element);
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'PATCH')).toHaveLength(1));
+    const [target, init] = callsWithMethod(fetchMock, 'PATCH')[0];
+    expect(target).toBe('/api/v1/admin/channels/ch1/models?model_id=dashscope%2Fqwen4-35b-a3b');
+    expect(requestBody([target, init])).toEqual({model_purpose: null});
+  });
+
+  it('未登记向量模型可由运营补齐维度允许值与默认维度', async () => {
+    const model = adminModelFixture({
+      model_id: 'dashscope/new-embed',
+      label: 'New Embed',
+      capabilities: ['embedding'],
+      model_purpose: 'embedding',
+      billing_profile: 'embedding_input',
+      descriptor_source: 'operator',
+      operator_overrides: {model_purpose: 'embedding', billing_profile: 'embedding_input'},
+      dimension_options: [],
+      dimension_default: null,
+      effective_dimension: null,
+      embedding_dimensions: null,
+      field_sources: {embedding_dimensions: 'unknown'},
+      state: 'embedding_dimension_incomplete',
+      channel_ids: ['ch1'],
+      provider_price: null,
+      rate_version: null,
+      effective_from: null,
+      coefficient: null,
+      exchange_ratio: null,
+      input_uncached_credits_per_mtok: null,
+      cache_read_credits_per_mtok: null,
+      cache_write_credits_per_mtok: null,
+      output_credits_per_mtok: null,
+      min_charge_credits: null,
+    });
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) =>
+      init?.method === 'PATCH' ? jsonResponse(200, channelFixture()) : jsonResponse(200, [model]),
+    );
+    await openModelWith(fetchMock, model);
+    await userEvent.type(screen.getByLabelText('维度允许值'), '128, 256');
+    await userEvent.click(screen.getByRole('combobox', {name: '默认维度'}));
+    await userEvent.click(await screen.findByText('256', {selector: '.ant-select-item-option-content'}));
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'PATCH')).toHaveLength(1));
+    const [target, init] = callsWithMethod(fetchMock, 'PATCH')[0];
+    expect(target).toBe('/api/v1/admin/channels/ch1/models?model_id=dashscope%2Fnew-embed');
+    expect(requestBody([target, init])).toEqual({
+      embedding_dimension_options: [128, 256],
+      embedding_dimension_default: 256,
+    });
+  });
+
   it('空列表与加载失败都有明确反馈', async () => {
     const fetchMock = vi.fn(async () => jsonResponse(200, []));
     vi.stubGlobal('fetch', fetchMock);

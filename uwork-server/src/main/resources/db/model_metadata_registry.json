@@ -121,6 +121,40 @@
             }
           }
         },
+        "qwen4-35b-a3b": {
+          "purpose": "chat",
+          "billing_profile": "chat_token",
+          "price_type_bindings": {
+            "input_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "input_uncached"
+            },
+            "output_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "output"
+            },
+            "input_token_cache": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_read"
+            },
+            "input_token_cache_read": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_read"
+            },
+            "input_token_cache_creation_5m": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_write"
+            },
+            "input_token_cache_creation_1h": {
+              "mode": "REALTIME",
+              "platform_dimension": "cache_write"
+            },
+            "thinking_output_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "thinking_output"
+            }
+          }
+        },
         "qwen4-max": {
           "purpose": "chat",
           "billing_profile": "chat_token",

@@ -84,6 +84,15 @@ class ModelDescriptorResolverTest {
     }
 
     @Test
+    void dashscopeQwen435bRegisteredAsChat() throws Exception {
+        Fixture fixture = fixture();
+        ModelDescriptor descriptor = fixture.resolver.resolve("dashscope/qwen4-35b-a3b");
+        assertThat(descriptor.purpose()).isEqualTo(ModelPurpose.CHAT);
+        assertThat(descriptor.billingProfile()).isEqualTo(BillingProfile.CHAT_TOKEN);
+        assertThat(descriptor.source()).isEqualTo(DescriptorSource.REGISTRY);
+    }
+
+    @Test
     void operatorOverrideWinsOverRegistryAndSurvivesSnapshotRefresh() throws Exception {
         Fixture fixture = fixture();
         ObjectNode overrides = (ObjectNode) json.readTree("""

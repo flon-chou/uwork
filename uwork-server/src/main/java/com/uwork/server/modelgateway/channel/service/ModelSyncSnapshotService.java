@@ -17,6 +17,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -424,7 +425,7 @@ public class ModelSyncSnapshotService {
         return levels.isArray() ? ThinkingLevelPolicy.intersect(levels) : null;
     }
 
-    public ObjectNode createDiff(CatalogEntry entry, ObjectNode candidate, String actor) {
+    public Optional<ObjectNode> createDiff(CatalogEntry entry, ObjectNode candidate, String actor) {
         ObjectNode before = upstream(entry.modelId());
         ArrayNode items = mapper.createArrayNode();
         for (String field : DIFF_FIELDS) {
@@ -438,7 +439,6 @@ public class ModelSyncSnapshotService {
             item.put("operator_maintained", "capabilities".equals(field) ? !entry.capabilities().isEmpty()
                     : before.path("operator_overrides").has(field));
         }
-        String id = com.uwork.server.common.ShortId.next();
         priceSync.change(entry.modelId(), before.path("prices_raw"), candidate.path("prices_raw"))
                 .filter(UpstreamPriceSyncService.PriceChange::changed)
                 .ifPresent(change -> {
@@ -448,6 +448,10 @@ public class ModelSyncSnapshotService {
                     item.set("after", change.after());
                     item.put("operator_maintained", change.operatorMaintained());
                 });
+        if (items.isEmpty()) {
+            return Optional.empty();
+        }
+        String id = com.uwork.server.common.ShortId.next();
         ObjectNode proposed = candidate.deepCopy();
         proposed.put("model_id", entry.modelId());
         repository.createDiff(id, entry.modelId(), proposed, items, actor);
@@ -458,7 +462,7 @@ public class ModelSyncSnapshotService {
         result.set("items", items);
         audit.write("admin.channel.models.sync", "model_channel", entry.modelId(), null,
                 Map.of("diff_id", id, "difference_count", items.size()));
-        return result;
+        return Optional.of(result);
     }
 
     /**

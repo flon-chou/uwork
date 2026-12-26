@@ -277,7 +277,7 @@ public class ChannelModelSyncService {
                     .filter(v -> entry.upstreamModelId().equals(v.path("upstream_model_id").asText()))
                     .findFirst().orElse(null);
             if (candidate != null) {
-                diffs.add(snapshots.createDiff(entry, candidate, actor));
+                snapshots.createDiff(entry, candidate, actor).ifPresent(diffs::add);
             } else if (modelId != null) {
                 throw upstreamError("上游列表未返回模型：" + entry.upstreamModelId(), 200);
             } else {

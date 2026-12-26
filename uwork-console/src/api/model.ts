@@ -340,6 +340,15 @@ export interface UsageProfileUpdate {
   expected_version: number;
 }
 
+export interface AdminModelOverrides {
+  model_purpose?: ModelPurpose | null;
+  billing_profile?: BillingProfile | null;
+  embedding_dimension_options?: number[] | null;
+  embedding_dimension_default?: number | null;
+  embedding_dimensions?: number | null;
+  [key: string]: unknown;
+}
+
 export interface AdminModel {
   capabilities?: ModelCapability[] | null;
   capabilities_raw?: unknown;
@@ -359,6 +368,8 @@ export interface AdminModel {
   thinking_levels_hint?: string | null;
   synced_at?: string | null;
   field_sources?: Record<string, 'upstream' | 'preset' | 'operator' | 'registry' | 'unknown'>;
+  /** 快照运营覆盖（管理端视图下发）：用途/计价形态/维度规格与已维护字段的实际存储值。 */
+  operator_overrides?: AdminModelOverrides | null;
   model_id: string;
   label: string;
   provider: string;

@@ -398,6 +398,24 @@ class ModelSyncSnapshotIT extends ItBase {
     }
 
     @Test
+    void resyncSkipsModelsWithoutDifferences() throws Exception {
+        add();
+        String single = mvc.perform(post("/api/v1/admin/channels/syncfixture/models/resync")
+                        .param("model_id", MODEL).header("Authorization", token))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(json.readTree(single).path("diffs").isEmpty()).isTrue();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_model_sync_diff", Integer.class)).isZero();
+
+        String whole = mvc.perform(post("/api/v1/admin/channels/syncfixture/models/resync")
+                        .header("Authorization", token))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        JsonNode result = json.readTree(whole);
+        assertThat(result.path("diffs").isEmpty()).isTrue();
+        assertThat(result.path("missing_models").isEmpty()).isTrue();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_model_sync_diff", Integer.class)).isZero();
+    }
+
+    @Test
     void channelWideResyncListsMissingModelsWithoutTouchingThem() throws Exception {
         body.set(nativePayload(model("MiniMax/MiniMax-M4", "[\"TG\"]", 1000000, 131072) + ","
                 + model("qwen-b", "[\"TG\"]", 32000, 8192)));

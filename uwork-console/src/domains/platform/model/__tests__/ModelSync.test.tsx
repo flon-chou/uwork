@@ -79,6 +79,21 @@ it('窗口单元格为受控草稿：编辑与清空只回调草稿值，不直�
   await waitFor(() => expect(onChange).toHaveBeenCalledWith(null));
 });
 
+it('重新同步无差异时不展示空模型行并提示上游无变化', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+    diffs: [
+      {id: 'diff-empty', model_id: 'dashscope/qwen4-max', status: 'pending', items: []},
+      {id: 'diff-empty-2', model_id: 'dashscope/kimi-k3.1-pro', status: 'pending', items: []},
+    ],
+    missing_models: [],
+  }), {status: 200, headers: {'Content-Type': 'application/json'}})));
+  render(<ModelResyncButton channelId="ch1" onSynced={() => {}} />);
+  await userEvent.click(screen.getByRole('button', {name: '重新同步'}));
+  expect(await screen.findByText('上游无变化')).toBeInTheDocument();
+  expect(screen.queryByRole('dialog', {name: '确认上游变化'})).not.toBeInTheDocument();
+  expect(screen.queryByText('dashscope/qwen4-max')).not.toBeInTheDocument();
+});
+
 it('重新同步价格差异以摘要展示', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (url.endsWith('/resync')) return new Response(JSON.stringify({diffs: [{

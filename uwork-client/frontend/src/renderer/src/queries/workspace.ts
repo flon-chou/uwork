@@ -197,13 +197,13 @@ export function useDeleteMemory(scope: string | null) {
   });
 }
 
-export function useClearMemories(scope: string | null) {
+export function useClearMemories() {
   const accountId = useAuthStore((session) => session?.accountId ?? null);
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async () =>
-      memoryMutationOf(await window.uwork.workspace.clearMemories(scope as string)),
-    onSuccess: async () => {
+    mutationFn: async (scope: string) =>
+      memoryMutationOf(await window.uwork.workspace.clearMemories(scope)),
+    onSuccess: async (_data, scope) => {
       queryClient.removeQueries({
         queryKey: accountKey(accountId, "memory-entry", scope),
       });

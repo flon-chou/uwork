@@ -197,7 +197,9 @@
   display: grid;
   flex: 1;
   grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   min-height: 0;
+  min-width: 0;
   overflow: hidden;
   border: 1px solid var(--uw-border-subtle);
   border-radius: var(--uw-radius-md);
@@ -208,6 +210,8 @@
 .uw-settings-split-side,
 .uw-settings-split-main {
   min-height: 0;
+  min-width: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   padding: var(--uw-space-4);
 }
@@ -274,61 +278,113 @@
   display: flex;
   flex-direction: column;
   gap: var(--uw-space-3);
+  min-width: 0;
+  overflow-x: hidden;
 }
 
 .uw-memory-spaces {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
+  min-width: 0;
   padding-bottom: var(--uw-space-2);
   border-bottom: thin solid var(--uw-border-divider);
 }
 
-.uw-memory-space.ant-btn {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: var(--uw-space-2);
-  width: 100%;
-  height: auto;
-  padding: var(--uw-space-1) var(--uw-space-2);
-  color: var(--uw-text-primary);
+.uw-memory-group-label {
+  padding: var(--uw-space-2) var(--uw-space-2) var(--uw-space-1);
+  color: var(--uw-text-quaternary);
   font-size: var(--uw-text-sm);
-  text-align: left;
+  font-weight: 400;
 }
 
-.uw-memory-space.ant-btn:hover {
+.uw-memory-scope-row {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  min-width: 0;
+  border-radius: var(--uw-radius-sm);
+  transition: background var(--uw-t-fast) var(--uw-ease);
+}
+
+.uw-memory-scope-row:hover {
   background: var(--uw-hover-bg);
 }
 
-.uw-memory-space-active.ant-btn,
-.uw-memory-space-active.ant-btn:hover {
+.uw-memory-scope-row-active,
+.uw-memory-scope-row-active:hover {
   background: var(--uw-selected-bg);
+}
+
+.uw-memory-space.ant-btn {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--uw-space-2);
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  height: auto;
+  padding: var(--uw-space-1) var(--uw-space-2);
+  overflow: hidden;
+  color: var(--uw-text-primary);
+  font-size: var(--uw-text-sm);
+  text-align: left;
+  background: transparent;
+}
+
+.uw-memory-space.ant-btn:hover {
+  background: transparent;
+}
+
+.uw-memory-scope-row-active .uw-memory-space.ant-btn {
   color: var(--uw-selected-fg);
   font-weight: var(--uw-selected-weight);
 }
 
 .uw-memory-space-name {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.uw-memory-tree {
-  display: grid;
-  gap: var(--uw-space-1);
-  min-height: 0;
+.uw-memory-scope-more.ant-btn {
+  flex: none;
+  width: var(--uw-space-6);
+  height: var(--uw-space-6);
+  min-width: var(--uw-space-6);
+  padding: 0;
+  color: var(--uw-text-tertiary);
 }
 
-.uw-memory-tree-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--uw-space-2);
+.uw-memory-scope-more.ant-btn:hover {
+  background: var(--uw-hover-bg);
+}
+
+.uw-memory-scope-row-active .uw-memory-scope-more.ant-btn {
+  color: var(--uw-selected-fg);
+}
+
+.uw-memory-tree {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--uw-space-1);
+  min-height: 0;
+  min-width: 0;
 }
 
 .uw-memory-categories {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
+  min-width: 0;
+}
+
+.uw-memory-cat {
+  min-width: 0;
 }
 
 .uw-memory-cat-head {
@@ -382,8 +438,12 @@
 
 .uw-memory-entry {
   display: block;
+  box-sizing: border-box;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   padding: var(--uw-space-1) var(--uw-space-2) var(--uw-space-1) var(--uw-space-6);
+  overflow: hidden;
   border: 0;
   border-radius: var(--uw-radius-sm);
   background: transparent;
@@ -411,6 +471,8 @@
 
 .uw-memory-entry-title {
   display: block;
+  width: 100%;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -418,12 +480,16 @@
 
 .uw-memory-daily-groups {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--uw-space-1);
+  min-width: 0;
 }
 
 .uw-memory-daily-group {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
+  min-width: 0;
 }
 
 .uw-memory-daily-date {

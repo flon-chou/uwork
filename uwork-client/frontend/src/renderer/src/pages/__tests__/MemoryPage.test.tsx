@@ -140,10 +140,16 @@ describe("MemoryPage", () => {
     expect(
       defaultButton.compareDocumentPosition(spaceButton) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+    expect(screen.getByText("工作空间")).toBeInTheDocument();
     expect(screen.queryByText("默认空间 · 1")).toBeNull();
     expect(await screen.findByRole("button", { name: "简洁文风" })).toBeInTheDocument();
     expect(memories).toHaveBeenCalledWith("default");
     expect(memories).not.toHaveBeenCalledWith("sp-default");
+    expect(screen.getByRole("button", { name: "操作 默认对话" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "操作 公文整理" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "新建记忆" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "立即整理记忆" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "清空默认对话记忆" })).toBeNull();
 
     expect(screen.getByRole("button", { name: /对话约定/ })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("button", { name: /操作流程/ })).toHaveAttribute("aria-expanded", "true");
@@ -187,6 +193,23 @@ describe("MemoryPage", () => {
     expect(await screen.findByText("较新会话正文")).toBeInTheDocument();
   });
 
+  it("作用域行「···」菜单收拢操作：默认对话含清空，工作空间不含清空", async () => {
+    const first = setup();
+    await screen.findByText("回复简洁");
+    await userEvent.click(screen.getByRole("button", { name: "操作 默认对话" }));
+    expect(screen.getByRole("menuitem", { name: "新建记忆" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "立即整理记忆" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "清空默认对话记忆" })).toBeInTheDocument();
+    first.unmount();
+
+    setup();
+    await screen.findByText("回复简洁");
+    await userEvent.click(screen.getByRole("button", { name: "操作 公文整理" }));
+    expect(screen.getByRole("menuitem", { name: "新建记忆" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "立即整理记忆" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "清空默认对话记忆" })).toBeNull();
+  });
+
   it("切换到自定义空间：分类名为空间约定，通道传空间 id", async () => {
     const { memories, memoryEntry } = setup({
       rowsByScope: { default: [pref1], "sp-work": [pref2, know1] },
@@ -212,6 +235,7 @@ describe("MemoryPage", () => {
     expect(memories).toHaveBeenCalledWith("default");
     expect(screen.queryByText("还没有自定义工作空间")).toBeNull();
     expect(screen.queryByRole("button", { name: "公文整理" })).toBeNull();
+    expect(screen.getByText("工作空间")).toBeInTheDocument();
   });
 
   it("空分类隐藏；作用域无任何记忆时右栏空态", async () => {
@@ -318,7 +342,8 @@ describe("MemoryPage", () => {
   it("新建记忆：默认对话域分类为对话约定/操作流程/知识摘录，不含个人偏好", async () => {
     const { createMemory, memories, memoryEntry } = setup();
     await screen.findByText("回复简洁");
-    await userEvent.click(screen.getByRole("button", { name: "新建记忆" }));
+    await userEvent.click(screen.getByRole("button", { name: "操作 默认对话" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "新建记忆" }));
     expect(screen.getByRole("radio", { name: "对话约定" })).toBeChecked();
     expect(screen.getByRole("radio", { name: "操作流程" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "知识摘录" })).toBeInTheDocument();
@@ -354,20 +379,21 @@ describe("MemoryPage", () => {
   });
 
   it("新建记忆：自定义空间域分类默认空间约定", async () => {
-    setup();
+    const { memories } = setup();
     await screen.findByText("回复简洁");
-    await userEvent.click(screen.getByRole("button", { name: "公文整理" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: /空间约定/ })).toBeInTheDocument());
-    await userEvent.click(screen.getByRole("button", { name: "新建记忆" }));
-    expect(screen.getByRole("radio", { name: "空间约定" })).toBeChecked();
+    await userEvent.click(screen.getByRole("button", { name: "操作 公文整理" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "新建记忆" }));
+    await waitFor(() => expect(memories).toHaveBeenCalledWith("sp-work"));
+    expect(await screen.findByRole("radio", { name: "空间约定" })).toBeChecked();
     expect(screen.queryByRole("radio", { name: "对话约定" })).toBeNull();
   });
 
   it("清空默认对话记忆：危险二次确认后调用通道、刷清选中并提示索引未更新", async () => {
     const { clearMemories, memories } = setup();
     await screen.findByText("回复简洁");
-    await userEvent.click(screen.getByRole("button", { name: "清空默认对话记忆" }));
-    expect(await screen.findByText("确认清空默认对话记忆")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "操作 默认对话" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "清空默认对话记忆" }));
+    expect(await screen.findByRole("dialog", { name: "确认清空默认对话记忆" })).toBeInTheDocument();
     expect(clearMemories).not.toHaveBeenCalled();
     clearMemories.mockImplementation(async () => {
       memories.mockResolvedValue(ok({ memories: [] }));
@@ -407,13 +433,15 @@ describe("MemoryPage", () => {
     const { dream, memories } = setup();
     await screen.findByText("回复简洁");
     const callsBefore = memories.mock.calls.length;
-    await userEvent.click(screen.getByRole("button", { name: /立即整理记忆/ }));
+    await userEvent.click(screen.getByRole("button", { name: "操作 默认对话" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "立即整理记忆" }));
     await waitFor(() => expect(dream).toHaveBeenCalledWith("default"));
     await waitFor(() => expect(memories.mock.calls.length).toBeGreaterThan(callsBefore));
 
     await userEvent.click(screen.getByRole("button", { name: "公文整理" }));
     await waitFor(() => expect(memories).toHaveBeenCalledWith("sp-work"));
-    await userEvent.click(screen.getByRole("button", { name: /立即整理记忆/ }));
+    await userEvent.click(screen.getByRole("button", { name: "操作 公文整理" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "立即整理记忆" }));
     await waitFor(() => expect(dream).toHaveBeenCalledWith("sp-work"));
   });
 

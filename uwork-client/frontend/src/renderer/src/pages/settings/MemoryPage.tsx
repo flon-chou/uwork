@@ -1,8 +1,18 @@
-import { ThunderboltOutlined } from "@ant-design/icons";
+import { EllipsisOutlined } from "@ant-design/icons";
 import { XMarkdown } from "@ant-design/x-markdown";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { App, Button, Input, Modal, Radio, Tag, Typography } from "antd";
-import { useEffect, useState } from "react";
+import {
+  App,
+  Button,
+  Dropdown,
+  Input,
+  Modal,
+  Radio,
+  Tag,
+  Typography,
+  type MenuProps,
+} from "antd";
+import { useCallback, useEffect, useState } from "react";
 import { useAuthStore } from "../../authStore";
 import {
   detailOf,
@@ -93,7 +103,7 @@ const EMPTY_CREATE_DRAFT: CreateDraft = {
 
 type PendingSwitch =
   | { kind: "entry"; id: string }
-  | { kind: "scope"; id: string }
+  | { kind: "scope"; id: string; create?: boolean }
   | { kind: "create" };
 
 /** 阅读态与复制只展示正文：剥离 frontmatter 头。 */
@@ -105,7 +115,13 @@ function stripFrontmatter(content: string): string {
 
 export function MemoryPage() {
   const [selectedScopeId, setSelectedScopeId] = useState<string>(DEFAULT_SCOPE_ID);
+  const [pendingCreateScopeId, setPendingCreateScopeId] = useState<string | null>(null);
   const { data, isPending, error, refetch } = useWorkspaces();
+  const requestScopeCreate = useCallback((scopeId: string) => {
+    setSelectedScopeId(scopeId);
+    setPendingCreateScopeId(scopeId);
+  }, []);
+  const consumePendingCreate = useCallback(() => setPendingCreateScopeId(null), []);
   const scopes: MemoryScope[] = [
     DEFAULT_SCOPE,
     ...(data ?? [])
@@ -154,7 +170,10 @@ export function MemoryPage() {
       key={selected.id}
       scope={selected}
       scopes={scopes}
+      pendingCreate={pendingCreateScopeId === selected.id}
       onSelectScope={setSelectedScopeId}
+      onRequestCreateScope={requestScopeCreate}
+      onPendingCreateConsumed={consumePendingCreate}
     />
   );
 }
@@ -162,13 +181,19 @@ export function MemoryPage() {
 function MemoryScopeLayout({
   scope,
   scopes,
+  pendingCreate,
   onSelectScope,
+  onRequestCreateScope,
+  onPendingCreateConsumed,
 }: {
   scope: MemoryScope;
   scopes: MemoryScope[];
+  pendingCreate: boolean;
   onSelectScope: (scopeId: string) => void;
+  onRequestCreateScope: (scopeId: string) => void;
+  onPendingCreateConsumed: () => void;
 }) {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const queryClient = useQueryClient();
   const accountId = useAuthStore((session) => session?.accountId ?? null);
   const memoriesQuery = useMemories(scope.id);
@@ -179,7 +204,7 @@ function MemoryScopeLayout({
   const createMemory = useCreateMemory(scope.id);
   const saveMemory = useSaveMemory(scope.id);
   const deleteMemory = useDeleteMemory(scope.id);
-  const clearMemories = useClearMemories(scope.id);
+  const clearMemories = useClearMemories();
 
   const [expanded, setExpanded] = useState<Record<MemoryCategory, boolean>>(INITIAL_EXPANDED);
   const [editing, setEditing] = useState(false);
@@ -218,8 +243,8 @@ function MemoryScopeLayout({
   ]);
 
   const dreamMutation = useMutation({
-    mutationFn: () => window.uwork.workspace.dream(scope.id),
-    onSuccess: async (outcome) => {
+    mutationFn: (scopeId: string) => window.uwork.workspace.dream(scopeId),
+    onSuccess: async (outcome, scopeId) => {
       if (outcome.status !== 200) {
         message.error(detailOf(outcome) || "记忆整理失败，请重试");
         return;
@@ -227,7 +252,7 @@ function MemoryScopeLayout({
       if (outcome.body.ran === true) {
         message.success("记忆整理已触发");
         await queryClient.invalidateQueries({
-          queryKey: accountKey(accountId, "memories", scope.id),
+          queryKey: accountKey(accountId, "memories", scopeId),
         });
       } else {
         message.info(
@@ -276,6 +301,12 @@ function MemoryScopeLayout({
     setNotice(null);
   };
 
+  useEffect(() => {
+    if (!pendingCreate) return;
+    startCreate();
+    onPendingCreateConsumed();
+  }, [pendingCreate, onPendingCreateConsumed]);
+
   const cancelCreate = () => {
     setCreating(false);
     setCreateDraft(EMPTY_CREATE_DRAFT);
@@ -306,6 +337,18 @@ function MemoryScopeLayout({
       return;
     }
     startCreate();
+  };
+
+  const requestCreateForScope = (scopeId: string) => {
+    if (scopeId === scope.id) {
+      requestCreate();
+      return;
+    }
+    if (isEditingDirty) {
+      setPendingSwitch({ kind: "scope", id: scopeId, create: true });
+      return;
+    }
+    onRequestCreateScope(scopeId);
   };
 
   const submitEdit = async () => {
@@ -387,27 +430,43 @@ function MemoryScopeLayout({
     }
   };
 
-  const clearDefaultMemories = async () => {
+  const requestClearDefaultMemories = async () => {
     setNotice(null);
     try {
-      const result = await clearMemories.mutateAsync();
-      setEditing(false);
-      setEditDraft("");
-      setConflictMessage(null);
-      setEditError(null);
-      setCreating(false);
-      setCreateDraft(EMPTY_CREATE_DRAFT);
-      setCreateError(null);
-      setSelectedEntryId(null);
+      const result = await clearMemories.mutateAsync(DEFAULT_SCOPE_ID);
+      if (scope.isDefault) {
+        setEditing(false);
+        setEditDraft("");
+        setConflictMessage(null);
+        setEditError(null);
+        setCreating(false);
+        setCreateDraft(EMPTY_CREATE_DRAFT);
+        setCreateError(null);
+        setSelectedEntryId(null);
+      }
       message.success("默认对话记忆已清空");
       if (!result.indexUpdated) {
-        setNotice(`已清空，但检索索引更新未完成：${result.indexError ?? "请稍后重试"}`);
+        const text = `已清空，但检索索引更新未完成：${result.indexError ?? "请稍后重试"}`;
+        if (scope.isDefault) setNotice(text);
+        else message.warning(text);
       }
     } catch (caught) {
       message.error(
         caught instanceof Error && caught.message !== "" ? caught.message : "清空默认对话记忆失败，请重试",
       );
     }
+  };
+
+  const confirmClearDefaultMemories = () => {
+    modal.confirm({
+      title: "确认清空默认对话记忆",
+      content: "清空后默认对话的全部记忆条目将被删除且无法恢复，后续检索不再命中。",
+      okText: "确认清空",
+      cancelText: "取消",
+      okButtonProps: { danger: true },
+      cancelButtonProps: { autoFocus: true },
+      onOk: () => requestClearDefaultMemories(),
+    });
   };
 
   const copySelectedBody = () => {
@@ -621,47 +680,60 @@ function MemoryScopeLayout({
 
   const rightPanel = creating ? renderCreate() : editing ? renderEdit() : renderDetail();
 
+  const scopeMenuItems = (item: MemoryScope): MenuProps["items"] => [
+    { key: "create", label: "新建记忆", onClick: () => requestCreateForScope(item.id) },
+    { key: "dream", label: "立即整理记忆", onClick: () => dreamMutation.mutate(item.id) },
+    ...(item.isDefault
+      ? [
+          { type: "divider" as const },
+          {
+            key: "clear",
+            label: "清空默认对话记忆",
+            danger: true,
+            onClick: confirmClearDefaultMemories,
+          },
+        ]
+      : []),
+  ];
+
+  const renderScopeRow = (item: MemoryScope) => {
+    const active = item.id === scope.id;
+    return (
+      <div
+        key={item.id}
+        className={`uw-memory-scope-row${active ? " uw-memory-scope-row-active" : ""}`}
+      >
+        <Button
+          type="text"
+          size="small"
+          className="uw-memory-space"
+          icon={item.isDefault ? undefined : <WorkspaceIcon icon={item.icon} color={item.color} />}
+          onClick={() => requestSwitchScope(item.id)}
+        >
+          <span className="uw-memory-space-name">{item.name}</span>
+        </Button>
+        <Dropdown trigger={["click"]} placement="bottomRight" menu={{ items: scopeMenuItems(item) }}>
+          <Button
+            type="text"
+            size="small"
+            className="uw-memory-scope-more"
+            icon={<EllipsisOutlined />}
+            aria-label={`操作 ${item.name}`}
+          />
+        </Dropdown>
+      </div>
+    );
+  };
+
   return (
     <div className="uw-settings-split">
       <aside className="uw-settings-split-side uw-memory-side">
         <section aria-label="记忆作用域" className="uw-memory-spaces">
-          {scopes.map((item) => (
-            <Button
-              key={item.id}
-              type="text"
-              size="small"
-              className={`uw-memory-space${item.id === scope.id ? " uw-memory-space-active" : ""}`}
-              icon={item.isDefault ? undefined : <WorkspaceIcon icon={item.icon} color={item.color} />}
-              onClick={() => requestSwitchScope(item.id)}
-            >
-              <span className="uw-memory-space-name">{item.name}</span>
-            </Button>
-          ))}
+          {renderScopeRow(DEFAULT_SCOPE)}
+          <div className="uw-memory-group-label">工作空间</div>
+          {scopes.filter((item) => !item.isDefault).map(renderScopeRow)}
         </section>
         <section aria-label={`${scope.name} 记忆分类`} className="uw-memory-tree">
-          <div className="uw-memory-tree-actions">
-            <Button size="small" onClick={requestCreate}>新建记忆</Button>
-            <Button
-              size="small"
-              icon={<ThunderboltOutlined />}
-              loading={dreamMutation.isPending}
-              onClick={() => dreamMutation.mutate()}
-            >
-              立即整理记忆
-            </Button>
-            {scope.isDefault && (
-              <DangerButton
-                size="small"
-                confirmTitle="确认清空默认对话记忆"
-                confirmDescription="清空后默认对话的全部记忆条目将被删除且无法恢复，后续检索不再命中。"
-                okText="确认清空"
-                loading={clearMemories.isPending}
-                onConfirm={clearDefaultMemories}
-              >
-                清空默认对话记忆
-              </DangerButton>
-            )}
-          </div>
           {memoriesQuery.isPending ? (
             <Typography.Text type="secondary">记忆加载中…</Typography.Text>
           ) : memoriesQuery.error !== null ? (
@@ -731,8 +803,10 @@ function MemoryScopeLayout({
           setPendingSwitch(null);
           if (target === null) return;
           if (target.kind === "entry") selectEntryNow(target.id);
-          else if (target.kind === "scope") onSelectScope(target.id);
-          else startCreate();
+          else if (target.kind === "scope") {
+            if (target.create === true) onRequestCreateScope(target.id);
+            else onSelectScope(target.id);
+          } else startCreate();
         }}
       >
         当前编辑内容尚未保存，切换后修改将丢失。

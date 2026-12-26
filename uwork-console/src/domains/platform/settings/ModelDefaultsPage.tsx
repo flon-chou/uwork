@@ -18,6 +18,7 @@ import {MetricGrid} from '@/components/MetricGrid';
 import SectionTitle from '@/components/SectionTitle';
 import {SaveBar, SaveBarSpacer} from '@/domains/platform/settings/SaveBar';
 import {
+  decisionModelCandidates,
   effectiveEmbeddingDimension,
   effectiveModelState,
   embeddingModelCandidates,
@@ -31,12 +32,14 @@ interface DefaultsFormValues {
   memory_model_id?: string | null;
   embedding_model_id?: string | null;
   rerank_model_id?: string | null;
+  decision_model_id?: string | null;
 }
 
 interface DefaultsSnapshot {
   memory_model_id: string | null;
   embedding_model_id: string | null;
   rerank_model_id: string | null;
+  decision_model_id: string | null;
 }
 
 const ERROR_CODE_MEANING: Record<string, string> = {
@@ -205,7 +208,7 @@ function SelectedModelLabel({model}: {model: AdminModel}) {
   );
 }
 
-type CandidateKind = 'chat' | 'embedding' | 'rerank';
+type CandidateKind = 'chat' | 'embedding' | 'rerank' | 'decision';
 
 interface ModelOption {
   value: string;
@@ -310,7 +313,7 @@ function modelIssueNote(
     return null;
   }
   if (modelId === null) {
-    if (kind === 'rerank') {
+    if (kind === 'rerank' || kind === 'decision') {
       return null;
     }
     const impact = kind === 'chat'
@@ -422,6 +425,7 @@ export default function ModelDefaultsPage() {
       memory_model_id: defaults.memory_model_id,
       embedding_model_id: defaults.embedding_model_id,
       rerank_model_id: defaults.rerank_model_id,
+      decision_model_id: defaults.decision_model_id,
     };
     setBaseline(next);
     form.setFieldsValue(next);
@@ -446,6 +450,10 @@ export default function ModelDefaultsPage() {
     ? failedCard
     : modelCardView('rerank', defaults?.rerank_model_id ?? null, models, modelsReady, modelsFailed,
       '未配置：知识库检索重排关闭（保留向量序）', true);
+  const decisionView = defaultsFailed
+    ? failedCard
+    : modelCardView('decision', defaults?.decision_model_id ?? null, models, modelsReady, modelsFailed,
+      '未配置：决策辅助关闭（知识检索过滤与权限确认风险辅助不启用）', true);
 
   const memoryIssue = modelIssueNote(
     'chat', '记忆模型', defaults === undefined ? undefined : defaults.memory_model_id,
@@ -459,14 +467,20 @@ export default function ModelDefaultsPage() {
     'rerank', '默认重排模型', defaults === undefined ? undefined : defaults.rerank_model_id,
     models, modelsReady, modelsFailed,
   );
+  const decisionIssue = modelIssueNote(
+    'decision', '决策模型', defaults === undefined ? undefined : defaults.decision_model_id,
+    models, modelsReady, modelsFailed,
+  );
 
   const memoryCandidates = memoryModelCandidates(models);
   const embeddingCandidates = embeddingModelCandidates(models);
   const rerankCandidates = rerankModelCandidates(models);
+  const decisionCandidates = decisionModelCandidates(models);
   const excludedEmbedding = embeddingModelsMissingDimensions(models);
   const memoryOptions = candidateOptions(memoryCandidates, 'chat');
   const embeddingOptions = candidateOptions(embeddingCandidates, 'embedding');
   const rerankOptions = candidateOptions(rerankCandidates, 'rerank');
+  const decisionOptions = candidateOptions(decisionCandidates, 'decision');
   const memoryEmptyHint =
     modelsReady && memoryCandidates.length === 0
       ? '暂无对话模型候选：请先在模型渠道维护 purpose=chat 的模型描述。'
@@ -483,6 +497,10 @@ export default function ModelDefaultsPage() {
   const rerankEmptyHint =
     modelsReady && rerankCandidates.length === 0
       ? '暂无重排模型候选：请先在模型渠道维护 purpose=rerank 的模型。'
+      : null;
+  const decisionEmptyHint =
+    modelsReady && decisionCandidates.length === 0
+      ? '暂无决策模型候选：请先在模型渠道维护 purpose=decision 且 billing_profile=decision_input 的模型。'
       : null;
 
   const memoryFieldLines = [
@@ -501,10 +519,16 @@ export default function ModelDefaultsPage() {
     ...(rerankIssue ? [rerankIssue] : []),
     ...(rerankEmptyHint ? [rerankEmptyHint] : []),
   ];
+  const decisionFieldLines = [
+    '未配置时决策辅助关闭；用于知识检索相关性过滤与普通权限确认风险辅助。',
+    ...(decisionIssue ? [decisionIssue] : []),
+    ...(decisionEmptyHint ? [decisionEmptyHint] : []),
+  ];
   const memoryFieldTone = memoryIssue || memoryEmptyHint ? 'warning' : 'info';
   const embeddingFieldTone =
     embeddingIssue || embeddingEmptyHint || excludedEmbeddingHint ? 'warning' : 'info';
   const rerankFieldTone = rerankIssue || rerankEmptyHint ? 'warning' : 'info';
+  const decisionFieldTone = decisionIssue || decisionEmptyHint ? 'warning' : 'info';
 
   const selectedLabelRender = ({value}: {value: unknown}) => {
     const id = typeof value === 'string' ? value : null;
@@ -542,6 +566,7 @@ export default function ModelDefaultsPage() {
         memory_model_id: latest.memory_model_id,
         embedding_model_id: latest.embedding_model_id,
         rerank_model_id: latest.rerank_model_id,
+        decision_model_id: latest.decision_model_id,
       });
       setConflict(null);
       message.info(`已重新读取最新配置（v${latest.version}）；当前未保存的选择已保留，请确认后重新保存`);
@@ -567,12 +592,14 @@ export default function ModelDefaultsPage() {
         memory_model_id: values.memory_model_id ?? null,
         embedding_model_id: values.embedding_model_id ?? null,
         rerank_model_id: values.rerank_model_id ?? null,
+        decision_model_id: values.decision_model_id ?? null,
       });
       queryClient.setQueryData(['platform-model-defaults'], result);
       const next: DefaultsSnapshot = {
         memory_model_id: result.memory_model_id,
         embedding_model_id: result.embedding_model_id,
         rerank_model_id: result.rerank_model_id,
+        decision_model_id: result.decision_model_id,
       };
       setBaseline(next);
       form.setFieldsValue(next);
@@ -672,6 +699,27 @@ export default function ModelDefaultsPage() {
               <SummaryValue
                 text={cardsLoading ? '—' : rerankView.value}
                 muted={cardsLoading || rerankView.muted}
+              />
+            )}
+            loading={cardsLoading}
+          />
+          <MetricCard
+            label={(
+              <InlineLabel
+                text="决策模型"
+                icon={cardsLoading ? undefined : (
+                  <HintIcon
+                    label={`决策模型状态：${decisionView.statusShort}`}
+                    tone={decisionView.tone}
+                    lines={decisionView.lines}
+                  />
+                )}
+              />
+            )}
+            value={(
+              <SummaryValue
+                text={cardsLoading ? '—' : decisionView.value}
+                muted={cardsLoading || decisionView.muted}
               />
             )}
             loading={cardsLoading}
@@ -827,6 +875,30 @@ export default function ModelDefaultsPage() {
                 )}
                 labelRender={selectedLabelRender}
                 notFoundContent={emptyOptions(rerankEmptyHint)}
+              />
+            </Form.Item>
+            <Form.Item
+              name="decision_model_id"
+              label={(
+                <InlineLabel
+                  text="决策模型"
+                  icon={<HintIcon label="决策模型提示" tone={decisionFieldTone} lines={decisionFieldLines} />}
+                />
+              )}
+              style={{marginBottom: 0}}>
+              <Select
+                aria-label="决策模型"
+                allowClear
+                showSearch
+                optionFilterProp="label"
+                placeholder="未配置决策模型"
+                loading={modelsQuery.isLoading}
+                options={decisionOptions}
+                optionRender={option => (
+                  <ModelOptionContent model={option.data.model} kind={option.data.kind} />
+                )}
+                labelRender={selectedLabelRender}
+                notFoundContent={emptyOptions(decisionEmptyHint)}
               />
             </Form.Item>
           </FormGrid>

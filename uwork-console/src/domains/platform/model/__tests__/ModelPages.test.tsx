@@ -2317,6 +2317,79 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     expect(screen.getByText('Batch 未接入')).toBeInTheDocument();
   });
 
+  it('决策模型不作为聊天上架、只显示实时输入价格摘要与价格表单且不显示向量维度', async () => {
+    const decision = adminModelFixture({
+      model_id: 'dashscope/decision-model',
+      label: 'Decision Model',
+      capabilities: [],
+      model_purpose: 'decision',
+      billing_profile: 'decision_input',
+      is_available: false,
+      input_uncached_credits_per_mtok: 120,
+      cache_read_credits_per_mtok: null,
+      cache_write_credits_per_mtok: null,
+      output_credits_per_mtok: null,
+      provider_price: {
+        rate_version: 1,
+        currency: 'CNY',
+        price_unit: '每百万 tokens',
+        billing_profile: 'decision_input',
+        input_uncached_state: 'priced',
+        input_uncached_price: 0.6,
+        cache_read_state: 'not_applicable',
+        cache_read_price: null,
+        cache_write_state: 'not_applicable',
+        cache_write_price: null,
+        output_state: 'not_applicable',
+        output_price: null,
+        thinking_output_price: null,
+        tiers: [],
+        time_bands: [],
+      },
+    });
+    const fetchMock = await openModel(decision);
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.getByLabelText('上架不适用 Decision Model')).toBeInTheDocument();
+    expect(screen.getByText('输入 120 积分/百万 token')).toBeInTheDocument();
+    expect(screen.getByText('缓存读/缓存写/输出不适用 · Batch 未接入')).toBeInTheDocument();
+    expect(screen.queryByLabelText('向量维度')).toBeNull();
+    expect(screen.getByLabelText('输入（实时，每百万 tokens）')).toBeInTheDocument();
+    expect(screen.queryByLabelText('输出')).toBeNull();
+    expect(screen.getByText('Batch 未接入')).toBeInTheDocument();
+    void fetchMock;
+  });
+
+  it('模型用途运营覆盖可选决策用途', async () => {
+    const model = adminModelFixture({
+      model_id: 'dashscope/qwen4-35b-a3b',
+      label: 'Qwen4-35B-A3B',
+      model_purpose: 'unknown',
+      billing_profile: 'unknown',
+      descriptor_source: 'unknown',
+      state: 'model_unknown',
+      state_reason: '模型用途或计价形态未确定（未登记且无运营覆盖）',
+      is_available: false,
+      provider_price: null,
+      rate_version: null,
+      effective_from: null,
+      coefficient: null,
+      exchange_ratio: null,
+      input_uncached_credits_per_mtok: null,
+      cache_read_credits_per_mtok: null,
+      cache_write_credits_per_mtok: null,
+      output_credits_per_mtok: null,
+      min_charge_credits: null,
+      channel_ids: ['ch1'],
+      operator_overrides: {},
+    });
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) =>
+      init?.method === 'PATCH' ? jsonResponse(200, channelFixture()) : jsonResponse(200, [model]),
+    );
+    await openModelWith(fetchMock, model);
+    await userEvent.click(screen.getByRole('combobox', {name: '模型用途'}));
+    expect(await screen.findByText('决策', {selector: '.ant-select-item-option-content'})).toBeInTheDocument();
+  });
+
   it('未登记模型展示模型用途运营覆盖，选择用途后经渠道契约保存', async () => {
     const model = adminModelFixture({
       model_id: 'dashscope/qwen4-35b-a3b',

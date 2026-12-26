@@ -113,8 +113,8 @@ export interface ChannelPreflightRequest {
   custom_protocol?: ChannelProtocol | null;
 }
 
-export type ModelPurpose = 'chat' | 'embedding' | 'rerank' | 'unknown';
-export type BillingProfile = 'chat_token' | 'embedding_input' | 'rerank_input' | 'unknown';
+export type ModelPurpose = 'chat' | 'embedding' | 'rerank' | 'decision' | 'unknown';
+export type BillingProfile = 'chat_token' | 'embedding_input' | 'rerank_input' | 'decision_input' | 'unknown';
 
 export interface PriceTypeBinding {
   mode: 'realtime' | 'batch' | 'REALTIME' | 'BATCH';
@@ -485,12 +485,21 @@ export const updateModelDefaults = (modelId: string, body: ModelDefaultsRequest)
     body,
   });
 
-/** 平台级默认模型配置（system_model_defaults，ADR-034）：记忆模型/向量模型/默认重排模型，缺省 null 表示未配置。 */
+export interface DecisionModelStatus {
+  model_id: string | null;
+  source: 'platform' | null;
+  available: boolean;
+  reason: string | null;
+}
+
+/** 平台级默认模型配置（system_model_defaults，ADR-034/ADR-044）：记忆/向量/重排/决策模型，缺省 null 表示未配置。 */
 export interface PlatformModelDefaults {
   version: number;
   memory_model_id: string | null;
   embedding_model_id: string | null;
   rerank_model_id: string | null;
+  decision_model_id: string | null;
+  decision_model?: DecisionModelStatus;
   updated_at: string | null;
 }
 
@@ -498,6 +507,7 @@ export interface PlatformModelDefaultsUpdate {
   memory_model_id: string | null;
   embedding_model_id: string | null;
   rerank_model_id: string | null;
+  decision_model_id: string | null;
 }
 
 export const getPlatformModelDefaults = () =>

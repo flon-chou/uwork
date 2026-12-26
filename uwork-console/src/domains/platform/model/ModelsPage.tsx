@@ -201,7 +201,7 @@ function PriceSummary({model}: {model: AdminModel}) {
   const detailsId = useId();
   const [detailsOpen, setDetailsOpen] = useState(false);
   const profile = model.billing_profile ?? model.provider_price?.billing_profile ?? 'unknown';
-  const inputOnly = profile === 'embedding_input' || profile === 'rerank_input';
+  const inputOnly = profile === 'embedding_input' || profile === 'rerank_input' || profile === 'decision_input';
   const hasPlatformPrice = inputOnly
     ? model.input_uncached_credits_per_mtok != null
     : model.input_uncached_credits_per_mtok != null

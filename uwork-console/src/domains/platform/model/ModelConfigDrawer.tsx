@@ -112,6 +112,7 @@ const PURPOSE_LABELS: Record<string, string> = {
   chat: '对话',
   embedding: '向量',
   rerank: '重排',
+  decision: '决策',
   unknown: '未确定',
 };
 
@@ -119,12 +120,14 @@ const PURPOSE_OPTIONS: Array<{value: ModelPurpose; label: string}> = [
   {value: 'chat', label: '对话'},
   {value: 'embedding', label: '向量'},
   {value: 'rerank', label: '重排'},
+  {value: 'decision', label: '决策'},
 ];
 
 const PROFILE_LABELS: Record<string, string> = {
   chat_token: '对话四维',
   embedding_input: '向量输入',
   rerank_input: '重排输入',
+  decision_input: '决策输入',
   unknown: '未确定',
 };
 
@@ -170,7 +173,7 @@ export default function ModelConfigDrawer({
     return null;
   }
   const isEmbeddingModel = model.model_purpose === 'embedding';
-  const isNonChatModel = model.model_purpose === 'embedding' || model.model_purpose === 'rerank';
+  const isNonChatModel = model.model_purpose === 'embedding' || model.model_purpose === 'rerank' || model.model_purpose === 'decision';
   const embeddingDimensions = model.effective_dimension ?? model.embedding_dimensions ?? null;
   const embeddingSource = model.field_sources?.embedding_dimensions;
   const dimensionOptions = model.dimension_options ?? [];
@@ -662,7 +665,7 @@ function autoDisplayName(modelId: string): string {
 
 function modelPurposeOverride(model: AdminModel): ModelPurpose | null {
   const value = model.operator_overrides?.model_purpose;
-  return value === 'chat' || value === 'embedding' || value === 'rerank' ? value : null;
+  return value === 'chat' || value === 'embedding' || value === 'rerank' || value === 'decision' ? value : null;
 }
 
 function modelDimensionOptionsOverride(model: AdminModel): number[] | null {

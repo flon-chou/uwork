@@ -383,8 +383,10 @@ describe("修正轮 3：U6/D10 样式契约", () => {
     const css = readFileSync(
       `${process.cwd()}/src/renderer/src/components/chat-composer.css`, "utf8",
     );
+    const source = readFileSync(
+      `${process.cwd()}/src/renderer/src/components/ChatComposer.tsx`, "utf8",
+    );
     expect(css).toMatch(/\.uw-composer-shell \{[^}]*position: relative/s);
-    expect(css).toMatch(/\.uw-cap-popover \{[^}]*width: calc\(100% \+ 2px\) !important/s);
-    expect(css).toMatch(/\.uw-cap-popover \{[^}]*left: -1px !important/s);
+    expect(source).toMatch(/styles=\{\{ root: \{ width: "calc\(100% \+ 2px\)", left: -1 \} \}\}/s);
   });
 });

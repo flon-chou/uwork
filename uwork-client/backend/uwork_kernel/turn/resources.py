@@ -1,4 +1,4 @@
-"""工具成功结果的资料适配：内置文件工具与钉版 MCP 标准资源，不猜 stdout。"""
+"""工具成功结果的资料适配：内置文件/网页工具与钉版 MCP 标准资源，不猜 stdout。"""
 
 from __future__ import annotations
 
@@ -144,6 +144,15 @@ class MonitorResources:
                         "file",
                     )
                 )
+        elif name == "WebFetch":
+            metadata = result.metadata if isinstance(result.metadata, dict) else {}
+            raw_url = metadata.get("url")
+            if isinstance(raw_url, str):
+                resources.append(
+                    self._website(
+                        raw_url, metadata.get("title"), reply_id, call_id
+                    )
+                )
         elif name.startswith("mcp__"):
             for block in result.content:
                 if isinstance(block, TextBlock):
@@ -153,25 +162,9 @@ class MonitorResources:
                             doc.get("text"), str
                         ):
                             continue
-                        raw = doc["uri"]
-                        if urlsplit(raw).scheme not in ("http", "https"):
-                            continue
-                        url = display_url(raw)
-                        rid = "source_" + hashlib.sha256(raw.encode()).hexdigest()[:24]
-                        resource = {
-                            "resource_id": rid,
-                            "role": "source",
-                            "origin": "web_fetch",
-                            "title": urlsplit(raw).hostname or "网页来源",
-                            "entry_kind": "website",
-                            "evidence": [self._evidence(reply_id, call_id, "read")],
-                        }
-                        if url is not None:
-                            resource["url"] = url
-                            resource["resource_id"] = (
-                                "source_" + hashlib.sha256(url.encode()).hexdigest()[:24]
-                            )
-                        resources.append(resource)
+                        resources.append(
+                            self._website(doc["uri"], None, reply_id, call_id)
+                        )
                 elif isinstance(block, DataBlock) and isinstance(block.source, URLSource):
                     uri = urlsplit(str(block.source.url))
                     if (
@@ -195,6 +188,38 @@ class MonitorResources:
                             )
                         )
         return [resource for resource in resources if resource]
+
+    def _website(
+        self,
+        raw_url: str,
+        raw_title: Any,
+        reply_id: str,
+        call_id: str,
+    ) -> dict[str, Any]:
+        """网页来源记录（内置 WebFetch 与连接器 EmbeddedResource 共用口径）。"""
+        try:
+            parts = urlsplit(raw_url)
+        except ValueError:
+            return {}
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            return {}
+        title = raw_title.strip() if isinstance(raw_title, str) else ""
+        title = title[:200] if title else (parts.hostname or "网页来源")
+        resource: dict[str, Any] = {
+            "resource_id": "source_" + hashlib.sha256(raw_url.encode()).hexdigest()[:24],
+            "role": "source",
+            "origin": "web_fetch",
+            "title": title,
+            "entry_kind": "website",
+            "evidence": [self._evidence(reply_id, call_id, "read")],
+        }
+        url = display_url(raw_url)
+        if url is not None:
+            resource["url"] = url
+            resource["resource_id"] = (
+                "source_" + hashlib.sha256(url.encode()).hexdigest()[:24]
+            )
+        return resource
 
     def _file(
         self, path: str, role: str, origin: str, action: str, reply_id: str, call_id: str, kind: str

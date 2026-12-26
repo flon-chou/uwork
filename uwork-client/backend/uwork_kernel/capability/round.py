@@ -262,7 +262,10 @@ class CapabilityRoundMiddleware(MiddlewareBase):
                     add_call(monitor, call.id, mapped_name, state, executed=True)
                     merge_resources(monitor, resources)
                     if arguments is None or (not resources and (
-                        name in ("Bash", "PowerShell", "Read", "Write", "Edit", "read_attachment")
+                        name in (
+                            "Bash", "PowerShell", "Read", "Write", "Edit",
+                            "read_attachment", "WebFetch",
+                        )
                         or name.startswith("mcp__")
                     )):
                         gap = {

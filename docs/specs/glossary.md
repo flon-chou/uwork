@@ -98,6 +98,7 @@
 | 执行清单 | `tasks_context`（官方字段） | 会话内由官方规划工具 `TaskCreate`/`TaskList`/`TaskGet`/`TaskUpdate` 维护的规划项清单，落在 `state.tasks_context.tasks`；项含 subject、description 与 `pending`/`in_progress`/`completed` 三态及 blocks/blocked_by 依赖；变化经官方 `CUSTOM:state_updated` 推送。与「任务监控」（产物与来源投影）、「自动任务」、「委派任务」均不同；界面可称「进度」 | 待办清单、任务列表（指本概念时） | 三处统一 |
 | 输出产物 | `run_output` | 本轮成功写入、修改或由工具明确返回且经核验的交付文件或文件夹；不含仅被读取的文件，与市场分发的「制品」不同 | — | 客户端 |
 | 资料来源 | `run_source` | 本轮消息提交的附件，或本轮工具成功读取、获取的文件/网页，带消息或工具证据；提交未读取与实际读取分开，不含模型自由文本中的网址 | — | 客户端 |
+| 网页抓取 | `WebFetch` | 内置只读工具：匿名 HTTP GET 获取 http/https 网页并转为可读 Markdown；不携带认证、不执行脚本、不做浏览器渲染 | 网页读取、网页爬取（泛称） | 客户端与内核 |
 | 免计费轮 | — | 使用自定义模型的一轮：内核登记 `billable=false`，不调云端预检并跳过逐调用守卫与封账；BYOK 网关只记用量，不生成云端轮次、账务与结算记录 | — | 三处统一 |
 | 自动任务 | `automated_task` | 用户配置的按计划或事件触发的任务（客户端执行） | 定时任务（仅时间触发子集）、cron | 三处统一 |
 | 消息渠道 | `message_channel` | 钉钉、飞书、企业微信等即时消息平台的机器人接入（旧仓「IM 渠道」） | IM 渠道、渠道（不带修饰） | 三处统一 |

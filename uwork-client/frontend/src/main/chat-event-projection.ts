@@ -49,6 +49,7 @@ const TOOL_TITLES: Record<string, string> = {
   Grep: "搜索内容",
   Glob: "查找文件",
   read_attachment: "读取附件",
+  WebFetch: "抓取网页",
   AgentCreate: "子 Agent",
   AgentInvite: "邀请成员",
   TeamCreate: "组建团队",
@@ -68,6 +69,7 @@ const TOOL_RISK: Record<string, string> = {
   Grep: "在工作区检索文本",
   Glob: "按模式匹配文件名",
   read_attachment: "读取已登记附件",
+  WebFetch: "抓取外部网页内容",
 };
 
 const TOOL_SCOPE: Record<string, string> = {
@@ -78,6 +80,7 @@ const TOOL_SCOPE: Record<string, string> = {
   Grep: "当前会话工作区",
   Glob: "当前会话工作区",
   read_attachment: "本会话附件",
+  WebFetch: "外部网页",
 };
 
 export function toolRisk(name: string): string {

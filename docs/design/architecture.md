@@ -114,7 +114,7 @@
 | OFFICIAL-09 | 模型与参数 | ChatModel.Parameters | 经平台网关转发，验证参数保真 |
 | OFFICIAL-10 | 模型能力卡 | ModelCard | 官方基线加云端覆盖 |
 | OFFICIAL-11 | 模型凭证工厂 | CredentialFactory、get_model | 使用网关凭证；持久化红线另验 |
-| OFFICIAL-12 | 工具注册 | Toolkit、FunctionTool、MCPTool、公开 AskUser | 直接复用；AskUser 经 `create_app(extra_agent_tools=...)` 全量装配（含 inbox 唤醒的委派 worker），不依赖请求级 `client_builtin_tools` 声明（软件设计 §8.14） |
+| OFFICIAL-12 | 工具注册 | Toolkit、FunctionTool、MCPTool、公开 AskUser | 直接复用；AskUser 与产品内置只读 `WebFetch` 经 `create_app(extra_agent_tools=...)` 全量装配（含 inbox 唤醒的委派 worker），不依赖请求级 `client_builtin_tools` 声明（软件设计 §8.14/§8.16.5） |
 | OFFICIAL-13 | MCP 客户端 | MCPClient、Stdio/HttpMCPConfig | 目录适配器构造配置 |
 | OFFICIAL-14 | 技能装载 | LocalSkillLoader；官方分区技能接口（上传/移除）在产品中不使用 | 安装实体为真相；自持技能目录为可删派生物（软件设计 §3.2.1） |
 | OFFICIAL-15 | 工作区管理 | LocalWorkspaceManager、default_mcps、LocalWorkspace.list_skills | 技能不传 skill_paths（播种关闭），由产品覆写 list_skills 返回自持目录有效集；连接器按有效集构造 default_mcps 并同步已分叉会话 |

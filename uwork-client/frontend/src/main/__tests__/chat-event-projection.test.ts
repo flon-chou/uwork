@@ -418,6 +418,7 @@ describe("工具中文标题映射", () => {
     ["Read", "读取文件"], ["Write", "写入文件"], ["Edit", "编辑文件"],
     ["Bash", "执行命令"], ["Grep", "搜索内容"], ["Glob", "查找文件"],
     ["read_attachment", "读取附件"],
+    ["WebFetch", "抓取网页"],
   ])("%s → %s", (name, title) => {
     const state = createProjectionState();
     const projected = projectRendererEvent({
@@ -798,6 +799,13 @@ describe("团队变更与子 Agent 事件投影（US-CLI-100）", () => {
     expect(toolTitle("TeamCreate")).toBe("组建团队");
     expect(toolTitle("TeamSay")).toBe("团队消息");
     expect(toolTitle("TeamDelete")).toBe("解散团队");
+  });
+
+  it("WebFetch 行摘要展示 URL 目标", () => {
+    expect(toolTitle("WebFetch")).toBe("抓取网页");
+    expect(
+      summarizeToolInput("WebFetch", JSON.stringify({ url: "https://example.com/a" })),
+    ).toBe("抓取网页 · https://example.com/a");
   });
 
   it("AgentCreate 结束投影携带结构化子 Agent 信息：任务原文进专用字段、默认角色归一 GeneralPurpose", () => {

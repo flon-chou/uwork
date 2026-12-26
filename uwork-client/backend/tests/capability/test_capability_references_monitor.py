@@ -233,6 +233,61 @@ def test_monitor_resources_adapts_mcp_text_and_links_only(tmp_path: Path) -> Non
     )
 
 
+def test_monitor_resources_adapts_webfetch_metadata_only(tmp_path: Path) -> None:
+    root = tmp_path / "space"
+    root.mkdir()
+    create_platform_schema(tmp_path / "platform.db")
+    resources = MonitorResources(
+        "acc", tmp_path / "platform.db", "s-1", _Spaces(root), "uwdraft-x"
+    )
+    unsafe = ToolResponse(
+        content=[TextBlock(text="# 示例\n正文")],
+        metadata={"url": "https://example.com/a/b?token=1", "title": "示例标题"},
+    )
+    got = resources.collect(
+        "WebFetch",
+        {"url": "https://example.com/a/b?token=1"},
+        unsafe,
+        "r-1",
+        "wf-1",
+    )
+    assert len(got) == 1
+    item = got[0]
+    assert (item["role"], item["origin"], item["entry_kind"]) == ("source", "web_fetch", "website")
+    assert item["title"] == "示例标题"
+    assert "url" not in item  # 带查询串不暴露可打开地址
+    assert item["evidence"] == [
+        {"reply_id": "r-1", "tool_call_id": "wf-1", "fact": "read", "state": "succeeded"}
+    ]
+
+    safe = resources.collect(
+        "WebFetch",
+        {},
+        ToolResponse(
+            content=[TextBlock(text="x")],
+            metadata={"url": "https://example.com/a", "title": ""},
+        ),
+        "r-1",
+        "wf-2",
+    )
+    assert safe[0]["url"] == "https://example.com/a"
+    assert safe[0]["title"] == "example.com"
+
+    failed = ToolResponse(
+        content=[TextBlock(text="WebFetch 失败：example.com：请求超时")],
+        state="error",
+        metadata={"url": "https://example.com/a", "title": "示例"},
+    )
+    assert resources.collect("WebFetch", {}, failed, "r-1", "wf-3") == []
+    missing = ToolResponse(content=[TextBlock(text="ok")])
+    assert (
+        resources.collect(
+            "WebFetch", {"url": "https://example.com/a"}, missing, "r-1", "wf-4"
+        )
+        == []
+    )
+
+
 def test_monitor_store_versions_and_terminal_facts(tmp_path: Path) -> None:
     db = tmp_path / "platform.db"
     create_platform_schema(db)
@@ -703,6 +758,33 @@ def test_on_acting_unparseable_input_never_blocks_official_next(
         and "不可安全解析" in str(item.get("reason"))
         for item in monitor["coverage"]
     )
+
+
+def test_webfetch_failure_records_coverage_gap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WebFetch 失败无资源证据时仍随投影记录覆盖缺口（§8.16.3）。"""
+    from agentscope.message import ToolCallBlock
+
+    env = _round_env(tmp_path, monkeypatch, "r-1")
+    env["mw"].reply_id = "r-1"
+    call = ToolCallBlock(
+        id="wf1", name="WebFetch", input=json.dumps({"url": "https://example.com/"})
+    )
+
+    async def _result(**kwargs: Any) -> Any:
+        yield ToolResponse(
+            content=[TextBlock(text="WebFetch 失败：example.com：请求超时")],
+            state="error",
+        )
+
+    async def drive() -> None:
+        async for _ in env["mw"].on_acting(_AgentShell(env), {"tool_call": call}, _result):
+            pass
+
+    asyncio.run(drive())
+    monitor = json.loads(env["store"].get("r-1").monitor_json)
+    assert any(item.get("tool_call_id") == "wf1" for item in monitor["coverage"])
 
 
 def test_relative_write_overwrite_recorded_as_modify(

@@ -411,6 +411,41 @@ class DecisionGatewayIT extends ItBase {
                 Integer.class)).isZero();
     }
 
+    @Test
+    void 预检价格快照冻结已配置的默认决策模型价集() throws Exception {
+        mvc.perform(put("/api/v1/admin/model-defaults")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision_model_id\":\"" + DECISION_MODEL + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.decision_model_id").value(DECISION_MODEL))
+                .andExpect(jsonPath("$.decision_model.available").value(true));
+        mvc.perform(post("/api/v1/admin/provider-prices")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"model_id\":\"" + CHAT_MODEL + "\",\"currency\":\"CNY\","
+                                + "\"price_unit\":\"每百万tokens\","
+                                + "\"input_uncached_state\":\"priced\",\"input_uncached_price\":0.6,"
+                                + "\"cache_read_state\":\"priced\",\"cache_read_price\":0.1,"
+                                + "\"cache_write_state\":\"priced\",\"cache_write_price\":0.2,"
+                                + "\"output_state\":\"priced\",\"output_price\":1.2}"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/v1/admin/model-prices")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"model_id\":\"" + CHAT_MODEL + "\",\"coefficient\":1,"
+                                + "\"min_charge_credits\":0,\"effective_from\":\"2026-01-01T00:00:00Z\"}"))
+                .andExpect(status().isOk());
+        jdbc.update("INSERT INTO business_model_overlay (model_id, is_available) VALUES (?, 1)"
+                + " ON DUPLICATE KEY UPDATE is_available = 1", CHAT_MODEL);
+        GatewayProvision.precheck(mvc, accessToken, "reply-dec-freeze", "sess-dec-freeze",
+                "spc000000031", CHAT_MODEL);
+        String snapshot = jdbc.queryForObject(
+                "SELECT pricing_snapshot FROM business_settle_batch WHERE reply_id = 'reply-dec-freeze'",
+                String.class);
+        assertThat(snapshot).contains(CHAT_MODEL, DECISION_MODEL);
+    }
+
     private MvcResult captureLogs(List<String> access, List<String> allLogs, Callable<MvcResult> action)
             throws Exception {
         Logger accessLogger = (Logger) LoggerFactory.getLogger(GatewayAccessLogger.LOGGER_NAME);

@@ -25,7 +25,7 @@ import tools.jackson.databind.JsonNode;
 public class ModelDefaultsService {
 
     private static final Set<String> FIELDS =
-            Set.of("memory_model_id", "embedding_model_id", "rerank_model_id");
+            Set.of("memory_model_id", "embedding_model_id", "rerank_model_id", "decision_model_id");
 
     private final ModelDefaultsRepository repository;
     private final ModelCatalogService models;
@@ -38,7 +38,7 @@ public class ModelDefaultsService {
         this.audit = audit;
     }
 
-    /** 当前生效视图；无行＝未配置（version=0，三模型与 updated_at 为 null）。 */
+    /** 当前生效视图；无行＝未配置（version=0，模型字段与 updated_at 为 null）。 */
     public Map<String, Object> view() {
         return toView(repository.findLatest().orElse(null));
     }
@@ -56,6 +56,7 @@ public class ModelDefaultsService {
         String memoryModelId = parseModelId(body, "memory_model_id");
         String embeddingModelId = parseModelId(body, "embedding_model_id");
         String rerankModelId = parseModelId(body, "rerank_model_id");
+        String decisionModelId = parseModelId(body, "decision_model_id");
         if (memoryModelId != null) {
             models.requireDefaultReady(memoryModelId, ModelPurpose.CHAT, BillingProfile.CHAT_TOKEN);
         }
@@ -65,10 +66,14 @@ public class ModelDefaultsService {
         if (rerankModelId != null) {
             models.requireDefaultReady(rerankModelId, ModelPurpose.RERANK, BillingProfile.RERANK_INPUT);
         }
+        if (decisionModelId != null) {
+            models.requireDefaultReady(decisionModelId, ModelPurpose.DECISION, BillingProfile.DECISION_INPUT);
+        }
         ModelDefaultsDO before = repository.findLatest().orElse(null);
         int nextVersion = (before == null ? 0 : before.version()) + 1;
         try {
-            repository.insert(nextVersion, memoryModelId, embeddingModelId, rerankModelId, operatorId);
+            repository.insert(nextVersion, memoryModelId, embeddingModelId, rerankModelId,
+                    decisionModelId, operatorId);
         } catch (DuplicateKeyException e) {
             throw new ApiException(ApiError.MODEL_DEFAULTS_VERSION_CONFLICT, HttpStatus.CONFLICT,
                     "默认模型配置版本冲突（他人已更新，请刷新后重试）");
@@ -91,14 +96,40 @@ public class ModelDefaultsService {
         return value.asText();
     }
 
-    private static Map<String, Object> toView(ModelDefaultsDO row) {
+    private Map<String, Object> toView(ModelDefaultsDO row) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("version", row == null ? 0 : row.version());
         view.put("memory_model_id", row == null ? null : row.memoryModelId());
         view.put("embedding_model_id", row == null ? null : row.embeddingModelId());
         view.put("rerank_model_id", row == null ? null : row.rerankModelId());
+        view.put("decision_model_id", row == null ? null : row.decisionModelId());
+        view.put("decision_model", decisionStatus(row == null ? null : row.decisionModelId()));
         view.put("updated_at", row == null ? null : row.createdAt());
         return view;
+    }
+
+    private Map<String, Object> decisionStatus(String modelId) {
+        Map<String, Object> status = new LinkedHashMap<>();
+        if (modelId == null) {
+            status.put("model_id", null);
+            status.put("source", null);
+            status.put("available", false);
+            status.put("reason", "账号级默认决策模型未配置");
+            return status;
+        }
+        status.put("model_id", modelId);
+        status.put("source", "platform");
+        var found = models.findSnapshot(modelId);
+        if (found.isEmpty()) {
+            status.put("available", false);
+            status.put("reason", "模型不在平台目录");
+            return status;
+        }
+        var snapshot = found.get();
+        boolean available = "ready".equals(snapshot.defaultState()) && snapshot.descriptor().isKnown();
+        status.put("available", available);
+        status.put("reason", available ? null : snapshot.defaultReason());
+        return status;
     }
 
     private static Map<String, Object> snapshot(ModelDefaultsDO row) {
@@ -107,6 +138,7 @@ public class ModelDefaultsService {
         snapshot.put("memory_model_id", row == null ? null : row.memoryModelId());
         snapshot.put("embedding_model_id", row == null ? null : row.embeddingModelId());
         snapshot.put("rerank_model_id", row == null ? null : row.rerankModelId());
+        snapshot.put("decision_model_id", row == null ? null : row.decisionModelId());
         return snapshot;
     }
 

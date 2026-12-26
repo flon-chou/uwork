@@ -114,7 +114,7 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
                         "模型不在平台目录：" + modelId));
     }
 
-    private Optional<ModelSnapshot> findSnapshot(String modelId) {
+    public Optional<ModelSnapshot> findSnapshot(String modelId) {
         OverlayDO overlay = overlays.find(modelId).orElse(null);
         List<ChannelDO> allChannels = channels.list();
         boolean inCatalog = allChannels.stream().anyMatch(channel -> matchingEntry(channel, modelId) != null);
@@ -331,7 +331,8 @@ public class ModelCatalogService implements com.uwork.server.commerce.model.Mode
         return defaults.findLatest()
                 .map(row -> modelId.equals(row.memoryModelId())
                         || modelId.equals(row.embeddingModelId())
-                        || modelId.equals(row.rerankModelId()))
+                        || modelId.equals(row.rerankModelId())
+                        || modelId.equals(row.decisionModelId()))
                 .orElse(false);
     }
 

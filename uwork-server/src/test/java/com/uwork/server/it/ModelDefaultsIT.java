@@ -36,6 +36,7 @@ class ModelDefaultsIT extends ItBase {
     private static final String CHAT_MODEL = "dashscope/qwen4-max";
     private static final String EMBED_MODEL = "dashscope/text-embedding-v4";
     private static final String RERANK_MODEL = "dashscope/qwen3-rerank";
+    private static final String DECISION_MODEL = "dashscope/decision-model";
     private static final String UNREADY_MODEL = "dashscope/kimi-k3.1-pro";
     private static final String UNKNOWN_MODEL = "dashscope/qwen-new-unknown";
 
@@ -69,6 +70,7 @@ class ModelDefaultsIT extends ItBase {
         seedPrice(CHAT_MODEL, "chat_token", "1");
         seedPrice(EMBED_MODEL, "embedding_input", "0.5");
         seedPrice(RERANK_MODEL, "rerank_input", "0.6");
+        seedPrice(DECISION_MODEL, "decision_input", "0.6");
         seedPrice(UNREADY_MODEL, "chat_token", "1");
         seedPrice(UNKNOWN_MODEL, "chat_token", "1"); // 即使有价格，unknown 仍 fail-closed
         // 在目录但显式下架（覆盖层 is_available=false）→ default_state=disabled，不可作默认
@@ -80,6 +82,7 @@ class ModelDefaultsIT extends ItBase {
                 + entry(CHAT_MODEL, "qwen4-max") + ","
                 + entry(EMBED_MODEL, "text-embedding-v4") + ","
                 + entry(RERANK_MODEL, "qwen3-rerank") + ","
+                + entry(DECISION_MODEL, "decision-model") + ","
                 + entry(UNREADY_MODEL, "kimi-k3.1-pro") + ","
                 + entry(UNKNOWN_MODEL, "qwen-new-unknown")
                 + "]";
@@ -126,6 +129,8 @@ class ModelDefaultsIT extends ItBase {
                 .andExpect(jsonPath("$.memory_model_id").value(nullValue()))
                 .andExpect(jsonPath("$.embedding_model_id").value(nullValue()))
                 .andExpect(jsonPath("$.rerank_model_id").value(nullValue()))
+                .andExpect(jsonPath("$.decision_model_id").value(nullValue()))
+                .andExpect(jsonPath("$.decision_model.available").value(false))
                 .andExpect(jsonPath("$.updated_at").value(nullValue()));
         mvc.perform(get("/api/v1/model-defaults")
                         .header("Authorization", ItAccounts.bearer(userToken)))
@@ -134,6 +139,8 @@ class ModelDefaultsIT extends ItBase {
                 .andExpect(jsonPath("$.memory_model_id").value(nullValue()))
                 .andExpect(jsonPath("$.embedding_model_id").value(nullValue()))
                 .andExpect(jsonPath("$.rerank_model_id").value(nullValue()))
+                .andExpect(jsonPath("$.decision_model_id").value(nullValue()))
+                .andExpect(jsonPath("$.decision_model.available").value(false))
                 .andExpect(jsonPath("$.updated_at").value(nullValue()));
         mvc.perform(get("/api/v1/model-defaults")).andExpect(status().isUnauthorized());
 
@@ -142,12 +149,18 @@ class ModelDefaultsIT extends ItBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"memory_model_id\":\"" + CHAT_MODEL + "\","
                                 + "\"embedding_model_id\":\"" + EMBED_MODEL + "\","
-                                + "\"rerank_model_id\":\"" + RERANK_MODEL + "\"}"))
+                                + "\"rerank_model_id\":\"" + RERANK_MODEL + "\","
+                                + "\"decision_model_id\":\"" + DECISION_MODEL + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.version").value(1))
                 .andExpect(jsonPath("$.memory_model_id").value(CHAT_MODEL))
                 .andExpect(jsonPath("$.embedding_model_id").value(EMBED_MODEL))
                 .andExpect(jsonPath("$.rerank_model_id").value(RERANK_MODEL))
+                .andExpect(jsonPath("$.decision_model_id").value(DECISION_MODEL))
+                .andExpect(jsonPath("$.decision_model.model_id").value(DECISION_MODEL))
+                .andExpect(jsonPath("$.decision_model.source").value("platform"))
+                .andExpect(jsonPath("$.decision_model.available").value(true))
+                .andExpect(jsonPath("$.decision_model.reason").value(nullValue()))
                 .andExpect(jsonPath("$.updated_at").isString());
 
         mvc.perform(get("/api/v1/admin/model-defaults")
@@ -156,7 +169,8 @@ class ModelDefaultsIT extends ItBase {
                 .andExpect(jsonPath("$.version").value(1))
                 .andExpect(jsonPath("$.memory_model_id").value(CHAT_MODEL))
                 .andExpect(jsonPath("$.embedding_model_id").value(EMBED_MODEL))
-                .andExpect(jsonPath("$.rerank_model_id").value(RERANK_MODEL));
+                .andExpect(jsonPath("$.rerank_model_id").value(RERANK_MODEL))
+                .andExpect(jsonPath("$.decision_model_id").value(DECISION_MODEL));
         MvcResult client = mvc.perform(get("/api/v1/model-defaults")
                         .header("Authorization", ItAccounts.bearer(userToken)))
                 .andExpect(status().isOk())
@@ -164,16 +178,20 @@ class ModelDefaultsIT extends ItBase {
                 .andExpect(jsonPath("$.memory_model_id").value(CHAT_MODEL))
                 .andExpect(jsonPath("$.embedding_model_id").value(EMBED_MODEL))
                 .andExpect(jsonPath("$.rerank_model_id").value(RERANK_MODEL))
+                .andExpect(jsonPath("$.decision_model_id").value(DECISION_MODEL))
+                .andExpect(jsonPath("$.decision_model.available").value(true))
                 .andReturn();
         JsonNode clientBody = JSON.readTree(client.getResponse().getContentAsString());
-        assertThat(clientBody.size()).as("客户端只读五字段").isEqualTo(5);
+        assertThat(clientBody.size()).as("客户端只读字段与只读决策状态").isEqualTo(7);
 
         var row = jdbc.queryForMap(
-                "SELECT version, memory_model_id, embedding_model_id, rerank_model_id, updated_by"
+                "SELECT version, memory_model_id, embedding_model_id, rerank_model_id,"
+                        + " decision_model_id, updated_by"
                         + " FROM system_model_defaults ORDER BY version DESC LIMIT 1");
         assertThat(((Number) row.get("version")).intValue()).isEqualTo(1);
         assertThat(row.get("updated_by")).isEqualTo(operatorId);
         assertThat(row.get("rerank_model_id")).isEqualTo(RERANK_MODEL);
+        assertThat(row.get("decision_model_id")).isEqualTo(DECISION_MODEL);
         JsonNode auditMeta = JSON.readTree(String.valueOf(jdbc.queryForObject(
                 "SELECT metadata FROM system_audit_event"
                         + " WHERE action = 'admin.model-defaults.updated' AND subject_id = '1'",
@@ -181,27 +199,31 @@ class ModelDefaultsIT extends ItBase {
         assertThat(auditMeta.path("before").path("version").asInt()).isZero();
         assertThat(auditMeta.path("after").path("version").asInt()).isEqualTo(1);
         assertThat(auditMeta.path("after").path("rerank_model_id").asText()).isEqualTo(RERANK_MODEL);
+        assertThat(auditMeta.path("after").path("decision_model_id").asText()).isEqualTo(DECISION_MODEL);
 
         mvc.perform(put("/api/v1/admin/model-defaults")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"memory_model_id\":\"" + CHAT_MODEL + "\","
-                                + "\"embedding_model_id\":null,\"rerank_model_id\":null}"))
+                                + "\"embedding_model_id\":null,\"rerank_model_id\":null,"
+                                + "\"decision_model_id\":null}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.version").value(2))
                 .andExpect(jsonPath("$.memory_model_id").value(CHAT_MODEL))
                 .andExpect(jsonPath("$.embedding_model_id").value(nullValue()))
-                .andExpect(jsonPath("$.rerank_model_id").value(nullValue()));
+                .andExpect(jsonPath("$.rerank_model_id").value(nullValue()))
+                .andExpect(jsonPath("$.decision_model_id").value(nullValue()));
         mvc.perform(put("/api/v1/admin/model-defaults")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"memory_model_id\":null,\"embedding_model_id\":null,"
-                                + "\"rerank_model_id\":null}"))
+                                + "\"rerank_model_id\":null,\"decision_model_id\":null}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.version").value(3))
                 .andExpect(jsonPath("$.memory_model_id").value(nullValue()))
                 .andExpect(jsonPath("$.embedding_model_id").value(nullValue()))
-                .andExpect(jsonPath("$.rerank_model_id").value(nullValue()));
+                .andExpect(jsonPath("$.rerank_model_id").value(nullValue()))
+                .andExpect(jsonPath("$.decision_model_id").value(nullValue()));
     }
 
     @Test
@@ -274,6 +296,12 @@ class ModelDefaultsIT extends ItBase {
         mvc.perform(put("/api/v1/admin/model-defaults")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision_model_id\":123}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("GATEWAY_PARAM_REJECTED"));
+        mvc.perform(put("/api/v1/admin/model-defaults")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"memory_model_id\":\"dashscope/not-in-catalog\"}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("MODEL_NOT_READY"));
@@ -292,7 +320,11 @@ class ModelDefaultsIT extends ItBase {
                 "{\"embedding_model_id\":\"" + CHAT_MODEL + "\"}",
                 "{\"embedding_model_id\":\"" + RERANK_MODEL + "\"}",
                 "{\"rerank_model_id\":\"" + CHAT_MODEL + "\"}",
-                "{\"rerank_model_id\":\"" + EMBED_MODEL + "\"}")) {
+                "{\"rerank_model_id\":\"" + EMBED_MODEL + "\"}",
+                "{\"decision_model_id\":\"" + CHAT_MODEL + "\"}",
+                "{\"decision_model_id\":\"" + EMBED_MODEL + "\"}",
+                "{\"decision_model_id\":\"" + RERANK_MODEL + "\"}",
+                "{\"decision_model_id\":\"" + UNKNOWN_MODEL + "\"}")) {
             mvc.perform(put("/api/v1/admin/model-defaults")
                             .header("Authorization", ItAccounts.bearer(operatorToken))
                             .contentType(MediaType.APPLICATION_JSON)

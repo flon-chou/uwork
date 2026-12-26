@@ -36,7 +36,7 @@ class ModelDefaultsServiceTest {
         AuditPort audit = mock(AuditPort.class);
         when(repository.findLatest()).thenReturn(Optional.empty());
         doThrow(new DuplicateKeyException("duplicate version"))
-                .when(repository).insert(anyInt(), any(), any(), any(), anyString());
+                .when(repository).insert(anyInt(), any(), any(), any(), any(), anyString());
         ModelDefaultsService service = new ModelDefaultsService(repository, models, audit);
 
         assertThatThrownBy(() -> service.update(mapper.createObjectNode(), "op-1"))
@@ -53,12 +53,13 @@ class ModelDefaultsServiceTest {
         AuditPort audit = mock(AuditPort.class);
         when(repository.findLatest()).thenReturn(Optional.empty(),
                 Optional.of(new ModelDefaultsDO(1, "dashscope/qwen4-max", "dashscope/text-embedding-v4",
-                        "dashscope/qwen3-rerank", "op-1", Instant.now())));
+                        "dashscope/qwen3-rerank", "dashscope/decision-model", "op-1", Instant.now())));
         ModelDefaultsService service = new ModelDefaultsService(repository, models, audit);
         var result = service.update(mapper.readTree("""
                 {"memory_model_id":"dashscope/qwen4-max",
                  "embedding_model_id":"dashscope/text-embedding-v4",
-                 "rerank_model_id":"dashscope/qwen3-rerank"}
+                 "rerank_model_id":"dashscope/qwen3-rerank",
+                 "decision_model_id":"dashscope/decision-model"}
                 """), "op-1");
 
         verify(models).requireDefaultReady("dashscope/qwen4-max", ModelPurpose.CHAT, BillingProfile.CHAT_TOKEN);
@@ -66,10 +67,29 @@ class ModelDefaultsServiceTest {
                 ModelPurpose.EMBEDDING, BillingProfile.EMBEDDING_INPUT);
         verify(models).requireDefaultReady("dashscope/qwen3-rerank",
                 ModelPurpose.RERANK, BillingProfile.RERANK_INPUT);
+        verify(models).requireDefaultReady("dashscope/decision-model",
+                ModelPurpose.DECISION, BillingProfile.DECISION_INPUT);
         verify(repository).insert(1, "dashscope/qwen4-max", "dashscope/text-embedding-v4",
-                "dashscope/qwen3-rerank", "op-1");
+                "dashscope/qwen3-rerank", "dashscope/decision-model", "op-1");
         assertThat(result.get("rerank_model_id")).isEqualTo("dashscope/qwen3-rerank");
+        assertThat(result.get("decision_model_id")).isEqualTo("dashscope/decision-model");
         assertThat(result.get("version")).isEqualTo(1);
+        assertThat(((java.util.Map<?, ?>) result.get("decision_model")).get("available")).isEqualTo(false);
+    }
+
+    @Test
+    void decisionModelWrongPurposeIsRejectedWithModelNotReady() {
+        ModelDefaultsRepository repository = mock(ModelDefaultsRepository.class);
+        ModelCatalogService models = mock(ModelCatalogService.class);
+        AuditPort audit = mock(AuditPort.class);
+        doThrow(new ApiException(ApiError.MODEL_NOT_READY, HttpStatus.CONFLICT, "模型未就绪：类型不匹配"))
+                .when(models).requireDefaultReady(eq("dashscope/qwen4-max"),
+                        eq(ModelPurpose.DECISION), eq(BillingProfile.DECISION_INPUT));
+        ModelDefaultsService service = new ModelDefaultsService(repository, models, audit);
+        assertThatThrownBy(() -> service.update(
+                mapper.readTree("{\"decision_model_id\":\"dashscope/qwen4-max\"}"), "op-1"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.code()).isEqualTo(ApiError.MODEL_NOT_READY));
     }
 
     @Test

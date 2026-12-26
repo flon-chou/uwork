@@ -627,6 +627,32 @@ flowchart TD
 | 异常 | 权重和不为 1 | 输入 0.5/输出 0.6 | 保存 | 拒绝并提示四组和须为 1 |
 | 红线 | 不触发重估 | 已发布平台价与套餐 | 修改画像 | 平台价版本、套餐积分与历史账单均不变 |
 
+#### US-PLT-24 决策模型接入、默认决策模型与统一决策出口（2026-12 决策模型接入增补，P1）
+
+- **故事**：作为平台运营，我希望将百炼 `decision-model` 登记为决策用途、配置平台默认决策模型并通过网关统一决策出口按输入 token 计费，以便平台以供应商托管决策模型支撑内核辅助场景且判定正文不进入任何留痕通道。
+- **优先级 / 交付范围**：P1 · GA 后首个版本
+- **关联**：—（无源 REQ 映射；关联 REQ-MODEL-01、REQ-BILLING-02、REQ-QUALITY-04）；US-PLT-06/07/22；软件设计 §6.5.4、§6.5.7、§6.5.8、§5.13.3、§5.5.2、§9.12、§2.7.1 V34；ADR-044/045
+- **验收标准**：
+  - Given 百炼目录含 `decision-model`，When 同步与登记，Then 解析为 `purpose=decision`、`billing_profile=decision_input`（`price_type_bindings` 按同步实测 type 绑定 `REALTIME`+`input_uncached`），平台价只适用输入维度、其余维度 `not_applicable`（不得 `declared_free`）；运营覆盖 `model_purpose=decision`/`billing_profile=decision_input` 可接入其他供应商决策模型；未登记模型仍 `unknown` fail-closed。
+  - Given 管理端默认模型设置，When 配置 `decision_model_id`，Then 只接受 `purpose=decision` 且 `billing_profile=decision_input` 且默认用途就绪（`default_state=ready`，不要求上架；显式下架不可选）的模型；保存版本递增并回显；未就绪拒绝 `MODEL_NOT_READY`，版本冲突 409 `MODEL_DEFAULTS_VERSION_CONFLICT`。
+  - Given 网关决策调用，When 合法请求，Then `POST /api/v1/model-gateway/v1/decisions` 按白名单受理（`model/state/questions`：题型 `noul/choice/score`，题数 ≤16、choice 1–255 项、score 2–255 级；未定义字段、外部 `http(s)://` 图片 URL 400 `GATEWAY_PARAM_REJECTED`；图片至多一个字段且仅 Base64/Data URL、≤4 张，单请求 ≤8 MiB），经配置的 `decisionUrl` 按 `systemone` 转发（`model` 替换为 `upstream_model_id`），响应原样透传；类型不符 `GATEWAY_MODEL_NOT_FOUND` + `model_state=kind_mismatch` 零上游；缺 `X-UWork-Reply-Id`/`X-UWork-Request-Id` 401；同 `request_id` 重放 409 `BILLING_CALL_REPLAYED`。
+  - Given 决策调用用量，When 上游返回 `usage={"input_tokens":N}`，Then 归一仅输入 token、输出/缓存读/缓存写/思考明确 0，`precision=MEASURED`、`source=decision`，按平台价快照仅 `input_uncached` 维度结算；上游无 usage 记 `unknown`（不当 0）；无生效价或缺输入维度预检/网关拒绝（`MODEL_NOT_READY`/`BILLING_ROUND_INVALID`/`GATEWAY_MODEL_NOT_FOUND`）且零上游。
+  - Given 上游异常，When 上游 400 参数/超长，Then 不重试并返回 `GATEWAY_UPSTREAM_REJECTED`（附脱敏摘要）；503/网络/超时最多 1 次切换健康渠道，耗尽 `GATEWAY_CHANNEL_UNAVAILABLE`；上游短超时为代码常量（非配置面）。
+  - Given 任意决策调用，When 检查运行日志、`GATEWAY_ACCESS`（`protocol=decisions`）、审计、指标与错误摘要，Then 不出现 `state`/`questions`/`answers`/`probabilities` 与唯一标记文本（零正文红线）；正常响应仍携带 `answers`。
+- **界面与交互要点**：ModelDefaultsPage 第四下拉「决策模型」（读写 `decision_model_id`）；模型列表非 chat 不上架列含 `decision`、`billing_profile=decision_input` 价格摘要只显示实时输入价与「Batch 未接入」只读提示；配置抽屉 `purpose=decision` 不显示向量维度、`decision_input` 价格表单只显示实时输入原价与平台价、其余维度「不适用」。
+
+**分场景表**：
+
+| 场景类型 | 场景 | 前置条件 | 操作 | 预期结果 |
+|---|---|---|---|---|
+| 正常 | 百炼决策模型登记 | 目录含 decision-model | 同步与解析 | decision/decision_input；仅输入维度适用 |
+| 正常 | 默认决策模型 | 候选就绪 | 管理端保存 decision_model_id | 版本+1、回显；候选仅 decision+decision_input 就绪模型 |
+| 正常 | 决策出口 | 合法 questions 三类题型 | 调用 /decisions | 转发至 decisionUrl；透传 answers；结算 source=decision |
+| 边界 | 未知模型 | 未登记/未覆盖 | 解析/默认候选 | unknown fail-closed，不入候选 |
+| 异常 | 上游 400 | 参数/超长 | 调用决策出口 | 不重试，返回 GATEWAY_UPSTREAM_REJECTED |
+| 异常 | 上游 503/超时 | 首个渠道故障 | 调用决策出口 | 最多 1 次切换健康渠道；耗尽 GATEWAY_CHANNEL_UNAVAILABLE |
+| 红线 | 零正文与仅输入计费 | 唯一标记 state/问题 | 调用并检查留痕 | 日志/访问日志/审计/指标/错误摘要零命中；仅按输入 token 结算 |
+
 ---
 
 ## 4. 覆盖率对照表（US-PLT ↔ 原 REQ）
@@ -656,6 +682,7 @@ flowchart TD
 | US-PLT-21 | —（2026-12-22 用户裁定增补） | P0 | MVP 必须（GA 前） | 平台用量画像设置；仅推导客户端相对消耗参考，不触发重估 |
 | US-PLT-22 | —（2026-12 模型描述/计价形态/重排纠正版增补） | P0 | MVP 必须（GA 前） | 模型描述、维度规格与重排接入；无源 REQ 映射 |
 | US-PLT-23 | —（2026-12-25 用户裁定增补） | P0 | MVP 必须（GA 前） | 所在地 IP 粗定位端点；客户端消费侧为 US-CLI-209 |
+| US-PLT-24 | —（2026-12 决策模型接入增补） | P1 | GA 后首个版本 | 决策模型登记、默认决策模型与统一决策出口；关联 REQ-MODEL-01/BILLING-02/QUALITY-04 |
 
-> 平台端共 23 条故事：P0×21、P1×2（US-PLT-18 为 2026-11-06 完善增补、US-PLT-19 为 2026-11-10 第三轮增补、US-PLT-20 与 US-PLT-21 为 2026-12-22 用户裁定增补、US-PLT-22 为 2026-12 纠正版增补、US-PLT-23 为 2026-12-25 用户裁定增补，均无源 REQ 映射）。
+> 平台端共 24 条故事：P0×21、P1×3（US-PLT-18 为 2026-11-06 完善增补、US-PLT-19 为 2026-11-10 第三轮增补、US-PLT-20 与 US-PLT-21 为 2026-12-22 用户裁定增补、US-PLT-22 为 2026-12 纠正版增补、US-PLT-23 为 2026-12-25 用户裁定增补、US-PLT-24 为 2026-12 决策模型接入增补，均无源 REQ 映射）。
 > 72 条 REQ 全量双向映射见 [README.md](README.md)。

@@ -192,3 +192,28 @@
   - Given 任意一轮对话，When 检查运行日志、访问日志与审计事件，Then 其中不出现我的 IP 与所在城市。
   - Given 我未做任何设置，When 使用客户端，Then 不需要手动填写所在地即可获得上述行为；产品不提供手动所在地设置入口。
 
+#### US-CLI-213 普通权限确认的决策模型风险辅助（2026-12 决策模型接入，P1）
+
+- **故事**：作为用户，我希望普通工具确认在决策模型判定高风险时被显著提示并需要明确确认，同时模型不能替我自动放行，也不能绕过已有的拒绝与允许规则。
+- **优先级 / 交付范围**：P1 · GA 后首个版本
+- **关联**：—（无源 REQ 映射；关联 REQ-QUALITY-04）；US-CLI-14；软件设计 §8.4 修订、§8.19.1、§5.13.3、§6.5.8；ADR-045
+- **验收标准**：
+  - Given 官方内建判定为 `DENY`、`ALLOW`（含只读快路）、`bypass_immune=True` 的 ASK 或调用已 `ALLOWED`，When 权限检查，Then 原样返回且不调用决策模型（只读命令零调用、不可绕过 ASK 零调用）。
+  - Given 普通 ASK（`bypass_immune=False`），When 决策模型判高风险（2–3 道 `noul`，阈值与截断为代码常量），Then 返回升级为 `bypass_immune=True` 的 ASK（保留 `updated_input`/`suggested_rules`，`message`/`decision_reason` 附辅助风险提示），仍由用户确认、既有允许规则不能静默放行；确认卡不新增控件、不显示模型名与判定明细。
+  - Given 普通 ASK 判非高风险或模型未配置/不可用/超时，Then 原样返回官方 `PermissionDecision`（不转 ALLOW、不改硬 DENY、不写「安全」结论）；异常写零正文审计 `decision.assist_degraded`（scene=`permission_risk_assist`）。
+  - Given 决策调用，Then 归属当前轮 `reply_id`；平台决策模型经网关按输入计费 `source=decision`，自定义决策模型本机直连不收费不建轮；提示词、命令与工具入参不落运行日志、访问日志与审计；不改官方事件 schema、不把提示词当放行依据。
+  - Given 网关或模型辅助失败，Then 不自动放行、不阻断主流程、不产生客户端错误码。
+- **界面与交互要点**：官方确认卡不新增控件，高风险升级时仅在官方确认卡消息文案位附辅助风险提示行；拒绝/允许一次/总是允许动作不变；轮终态与既有卡片失效规则不变。
+- **异常与边界**：`on_check_permission` 必须委托 `next_handler` 取得官方结果，绝不短路；辅助仅在普通 ASK 后置执行；模型异常降级为原样返回 `base` 并写零正文审计；不改 `SpacePolicyMiddleware` 规则集与 `hitl/confirm.py` 回投链。
+
+**分场景表**：
+
+| 场景类型 | 场景 | 前置条件 | 操作 | 预期结果 |
+|---|---|---|---|---|
+| 正常 | 普通 ASK 高风险 | 官方判普通 ASK，模型判高风险 | 权限检查 | 升级为 bypass_immune=True 的 ASK＋辅助提示；仍由用户确认 |
+| 正常 | 非高风险 | 官方判普通 ASK，模型判非高风险 | 权限检查 | 原样返回 base（不转 ALLOW） |
+| 边界 | 只读命令 | 官方只读快路判 ALLOW | 权限检查 | 原样返回，模型零调用 |
+| 边界 | 硬拒绝/不可绕过 ASK | 官方判 DENY 或 bypass_immune=True ASK | 权限检查 | 原样返回，模型零调用 |
+| 异常 | 模型不可用/超时 | 决策模型失败或未配置 | 权限检查 | 原样返回 base；异常写 decision.assist_degraded 零正文审计 |
+| 红线 | 零正文与不自动放行 | 唯一标记命令 | 检查留痕与判定 | 日志/审计零命中；绝不自动转 ALLOW |
+

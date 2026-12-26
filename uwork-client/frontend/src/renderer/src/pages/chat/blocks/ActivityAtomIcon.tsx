@@ -16,7 +16,7 @@ export function ActivityAtomIcon({ running }: { running: boolean }) {
       <svg className="uw-chat-activity-atom" viewBox="0 0 1024 1024" focusable="false" aria-hidden="true">
         <defs>
           <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
-            <g fill="#ffffff">
+            <g fill="white">
               <path d={ATOM_PATH} />
               <path d={ATOM_PATH} transform={MIRROR_TRANSFORM} />
             </g>

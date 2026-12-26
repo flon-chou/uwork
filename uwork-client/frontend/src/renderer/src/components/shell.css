@@ -167,7 +167,8 @@
 }
 .uw-tree .ant-conversations .ant-conversations-item {
   position: relative;
-  min-height: 32px;
+  /* 行高 28（2026-12-26 用户裁定：任务行上下间距收小，列表更紧凑） */
+  min-height: 28px;
   border-radius: var(--uw-radius-sm);
   color: var(--uw-text-nav);
 }
@@ -433,6 +434,28 @@
 /* 空「工作空间」分组的隐藏锚点：官方分组由条目派生，锚点不可见且不参与布局 */
 .uw-tree .ant-conversations-item.uw-workspace-group-anchor {
   display: none;
+}
+/* 「更多/收起」行：长列表默认收起时的展开入口；文字按钮，行高随任务行 */
+.uw-tree-more {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  min-width: 0;
+}
+.uw-tree-more-btn {
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  font-size: var(--uw-text-sm);
+  color: var(--uw-text-tertiary);
+  cursor: pointer;
+}
+.uw-tree-more-btn:hover {
+  color: var(--uw-text-primary);
+}
+.uw-tree .uw-tree-more-row .ant-conversations-label {
+  color: var(--uw-text-tertiary);
 }
 .uw-tree-empty {
   padding: var(--uw-space-3) var(--uw-sidebar-row-inline);

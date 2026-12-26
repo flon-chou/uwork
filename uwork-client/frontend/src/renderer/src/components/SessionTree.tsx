@@ -25,6 +25,10 @@ type SidebarView = { by_session: SidebarSessionView[]; spaces: SidebarSpaceView[
 type ConversationItems = NonNullable<ComponentProps<typeof Conversations>["items"]>;
 
 const EMPTY_VIEW: SidebarView = { by_session: [], spaces: [] };
+/** 侧栏长列表默认只露出前几行（工作空间行、空间内任务、最近任务同口径）；
+    超出的默认收起，点「更多」每次多展开若干行，点「收起」回到默认行数（2026-12-26 用户裁定） */
+const DEFAULT_VISIBLE_ROWS = 5;
+const EXPAND_STEP_ROWS = 5;
 /** Conversations 的“无选中项”：空串不会匹配任何条目 key，同时保持 activeKey 受控 */
 const NO_ACTIVE_KEY = "";
 /** 官方分组只从 items 派生：无自定义空间时挂隐藏锚点，保住「工作空间」分组标题与「+」新建入口 */
@@ -68,6 +72,24 @@ function allSessions(view: SidebarView): SidebarSessionView[] {
   return [...view.by_session, ...view.spaces.flatMap((space) => space.sessions)];
 }
 
+/** 侧栏当前实际露出的任务顺序（工作空间子任务在前、最近任务在后）；
+    快捷键 task.select.N 与渲染同口径，只落在露出的任务上（client-infra §快捷键） */
+function visibleSessions(view: SidebarView, options: {
+  visibleSpaceCount: number;
+  visibleRecentCount: number;
+  visibleSpaceSessionCounts: Record<string, number>;
+  collapsedSpaceIds: string[];
+}): SidebarSessionView[] {
+  const rows: SidebarSessionView[] = [];
+  for (const space of view.spaces.slice(0, options.visibleSpaceCount)) {
+    if (options.collapsedSpaceIds.includes(space.space_id)) continue;
+    const limit = options.visibleSpaceSessionCounts[space.space_id] ?? DEFAULT_VISIBLE_ROWS;
+    rows.push(...space.sessions.slice(0, limit));
+  }
+  rows.push(...view.by_session.slice(0, options.visibleRecentCount));
+  return rows;
+}
+
 export function SessionTree({ collapsed }: { collapsed: boolean }) {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
@@ -87,6 +109,10 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
   const [expandedKeys, setExpandedKeys] = useState<string[]>([SPACE_GROUP_IDS.workspaces, SPACE_GROUP_IDS.recentTasks]);
   // 工作空间级折叠：官方 Conversations.groupable 只支持单层分组，这里按展开状态过滤条目；默认全部展开
   const [collapsedSpaceIds, setCollapsedSpaceIds] = useState<string[]>([]);
+  // 长列表默认收起：工作空间行数、空间内任务数、最近任务数各自记已展开行数
+  const [visibleSpaceCount, setVisibleSpaceCount] = useState(DEFAULT_VISIBLE_ROWS);
+  const [visibleRecentCount, setVisibleRecentCount] = useState(DEFAULT_VISIBLE_ROWS);
+  const [visibleSpaceSessionCounts, setVisibleSpaceSessionCounts] = useState<Record<string, number>>({});
   const [renamingSpaceId, setRenamingSpaceId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [metaSpace, setMetaSpace] = useState<SidebarSpaceView | null>(null);
@@ -104,14 +130,12 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
     ? (location.state as { spaceId?: string } | null)?.spaceId ?? null
     : null;
   const shortcutView = data ?? EMPTY_VIEW;
-  const shortcutVisibleSessions = useMemo(() => {
-    const rows: SidebarSessionView[] = [];
-    for (const space of shortcutView.spaces) {
-      if (!collapsedSpaceIds.includes(space.space_id)) rows.push(...space.sessions);
-    }
-    rows.push(...shortcutView.by_session);
-    return rows;
-  }, [shortcutView, collapsedSpaceIds]);
+  const shortcutVisibleSessions = useMemo(() => visibleSessions(shortcutView, {
+    visibleSpaceCount,
+    visibleRecentCount,
+    visibleSpaceSessionCounts,
+    collapsedSpaceIds,
+  }), [shortcutView, visibleSpaceCount, visibleRecentCount, visibleSpaceSessionCounts, collapsedSpaceIds]);
   const visibleSessionsRef = useRef(shortcutVisibleSessions);
   visibleSessionsRef.current = shortcutVisibleSessions;
   useEffect(() => {
@@ -233,6 +257,8 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
 
   // 行点击经官方 onActiveChange 汇到这里（点击与 Alt+数字快捷键；组件无方向键导航路径）
   const activate = (key: string) => {
+    // 「更多/收起」行不承担激活（交互在标签内的原生按钮上）
+    if (key.startsWith("more:")) return;
     if (key.startsWith("space:")) {
       // 点击工作空间行＝切换展开/收起；进入该空间新建任务走行尾新建钮
       const spaceId = key.slice(6);
@@ -280,9 +306,53 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
     ),
   });
 
+  // 「更多/收起」行：条目本身不承担交互（点击会落到行激活），交互在标签内的原生按钮上
+  const moreRow = (options: {
+    key: string;
+    group: string;
+    withIconSlot: boolean;
+    canExpand: boolean;
+    expanded: boolean;
+    expandLabel: string;
+    collapseLabel: string;
+    onExpand: () => void;
+    onCollapse: () => void;
+  }): ConversationItems[number] => ({
+    key: options.key,
+    group: options.group,
+    className: "uw-tree-more-row",
+    icon: options.withIconSlot ? <span className="uw-row-icon-slot" aria-hidden="true" /> : undefined,
+    label: (
+      <span className="uw-tree-more">
+        {options.canExpand && (
+          <button
+            type="button"
+            className="uw-tree-more-btn"
+            aria-label={options.expandLabel}
+            onClick={(event) => { event.stopPropagation(); options.onExpand(); }}
+          >
+            更多
+          </button>
+        )}
+        {options.expanded && (
+          <button
+            type="button"
+            className="uw-tree-more-btn"
+            aria-label={options.collapseLabel}
+            onClick={(event) => { event.stopPropagation(); options.onCollapse(); }}
+          >
+            收起
+          </button>
+        )}
+      </span>
+    ),
+  });
+
   const items: ConversationItems = [];
-  if (view.spaces.length > 0) {
-    for (const space of view.spaces) {
+  // 工作空间行本身也按默认行数收起：超出部分经「更多/收起」按需展开
+  const visibleSpaces = view.spaces.slice(0, visibleSpaceCount);
+  if (visibleSpaces.length > 0) {
+    for (const space of visibleSpaces) {
       const key = `space:${space.space_id}`;
       const spaceCollapsed = collapsedSpaceIds.includes(space.space_id);
       items.push({
@@ -339,15 +409,68 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
         ),
       });
       if (!spaceCollapsed) {
-        for (const session of space.sessions) items.push(sessionItem(session, SPACE_GROUP_IDS.workspaces, true));
+        // 空间内任务同样默认只露出前几行：超出的经「更多/收起」按需展开
+        const sessionLimit = visibleSpaceSessionCounts[space.space_id] ?? DEFAULT_VISIBLE_ROWS;
+        for (const session of space.sessions.slice(0, sessionLimit)) {
+          items.push(sessionItem(session, SPACE_GROUP_IDS.workspaces, true));
+        }
+        if (space.sessions.length > DEFAULT_VISIBLE_ROWS) {
+          items.push(moreRow({
+            key: `more:space:${space.space_id}`,
+            group: SPACE_GROUP_IDS.workspaces,
+            withIconSlot: true,
+            canExpand: sessionLimit < space.sessions.length,
+            expanded: sessionLimit > DEFAULT_VISIBLE_ROWS,
+            expandLabel: `展开更多${space.name}的任务`,
+            collapseLabel: `收起${space.name}的任务`,
+            onExpand: () => setVisibleSpaceSessionCounts((current) => ({
+              ...current,
+              [space.space_id]: Math.min(sessionLimit + EXPAND_STEP_ROWS, space.sessions.length),
+            })),
+            onCollapse: () => setVisibleSpaceSessionCounts((current) => ({
+              ...current,
+              [space.space_id]: DEFAULT_VISIBLE_ROWS,
+            })),
+          }));
+        }
       }
+    }
+    if (view.spaces.length > visibleSpaceCount) {
+      items.push(moreRow({
+        key: "more:spaces",
+        group: SPACE_GROUP_IDS.workspaces,
+        withIconSlot: true,
+        canExpand: visibleSpaceCount < view.spaces.length,
+        expanded: visibleSpaceCount > DEFAULT_VISIBLE_ROWS,
+        expandLabel: "展开更多工作空间",
+        collapseLabel: "收起工作空间",
+        onExpand: () => setVisibleSpaceCount((current) => Math.min(current + EXPAND_STEP_ROWS, view.spaces.length)),
+        onCollapse: () => setVisibleSpaceCount(DEFAULT_VISIBLE_ROWS),
+      }));
     }
   } else {
     items.push(WORKSPACE_GROUP_ANCHOR);
   }
-  items.push(...view.by_session.map((session) => sessionItem(session, SPACE_GROUP_IDS.recentTasks)));
+  // 「最近任务」默认只露出前几行：超出的经「更多/收起」按需展开
+  const visibleRecentSessions = view.by_session.slice(0, visibleRecentCount);
+  items.push(...visibleRecentSessions.map((session) => sessionItem(session, SPACE_GROUP_IDS.recentTasks)));
+  if (view.by_session.length > DEFAULT_VISIBLE_ROWS) {
+    items.push(moreRow({
+      key: "more:recent",
+      group: SPACE_GROUP_IDS.recentTasks,
+      withIconSlot: false,
+      canExpand: visibleRecentCount < view.by_session.length,
+      expanded: visibleRecentCount > DEFAULT_VISIBLE_ROWS,
+      expandLabel: "展开更多最近任务",
+      collapseLabel: "收起最近任务",
+      onExpand: () => setVisibleRecentCount((current) => Math.min(current + EXPAND_STEP_ROWS, view.by_session.length)),
+      onCollapse: () => setVisibleRecentCount(DEFAULT_VISIBLE_ROWS),
+    }));
+  }
 
   const menu = (conversation: { key: string }) => {
+    // 「更多/收起」行不是会话，不给行尾「···」菜单
+    if (conversation.key.startsWith("more:")) return undefined;
     if (conversation.key.startsWith("space:")) {
       const space = view.spaces.find((item) => `space:${item.space_id}` === conversation.key);
       if (space === undefined) return { items: [] };
@@ -436,7 +559,7 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
           ),
         }}
         menu={menu}
-        styles={{ item: { height: 32, minHeight: 32, paddingInlineStart: "var(--uw-sidebar-row-inline)", paddingInlineEnd: "var(--uw-sidebar-row-inline)" } }}
+        styles={{ item: { height: 28, minHeight: 28, paddingInlineStart: "var(--uw-sidebar-row-inline)", paddingInlineEnd: "var(--uw-sidebar-row-inline)" } }}
         classNames={{ group: "uw-session-group" }}
       />
       <SpaceMetaDialog

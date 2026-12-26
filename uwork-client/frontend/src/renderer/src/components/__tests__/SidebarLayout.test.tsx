@@ -308,3 +308,66 @@ describe("SidebarLayout 工作空间行（整行切换、新建任务钮、无�
     expect(css).not.toMatch(/\.uw-space-node-label\s*\{[^}]*font-weight/s);
   });
 });
+
+describe("SidebarLayout 长列表默认收起（更多/收起）", () => {
+  const buildView = (recentCount: number, spaceSessionCount: number) => ({
+    status: 200,
+    by_session: Array.from({ length: recentCount }, (_, index) => ({
+      session_id: `s-${index}`, agent_id: "a1", name: `最近任务${index}`,
+      updated_at: "2026-11-24T07:05:00Z", status: "idle", model: "model-a",
+    })),
+    spaces: [{
+      space_id: "sp1", name: "公文整理", icon: "doc", color: "seal",
+      sessions: Array.from({ length: spaceSessionCount }, (_, index) => ({
+        session_id: `w-${index}`, agent_id: "a1", name: `空间任务${index}`,
+        updated_at: "2026-11-24T07:05:00Z", status: "idle", model: "model-a",
+      })),
+    }],
+  });
+
+  it("默认只露出前 5 条，最近任务与工作空间内任务同口径，超出的收起", async () => {
+    renderTree("/", buildView(8, 8));
+    expect(await screen.findByText("最近任务4")).toBeInTheDocument();
+    expect(screen.queryByText("最近任务5")).toBeNull();
+    expect(screen.getByText("空间任务4")).toBeInTheDocument();
+    expect(screen.queryByText("空间任务5")).toBeNull();
+    expect(screen.getByRole("button", { name: "展开更多最近任务" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "展开更多公文整理的任务" })).toBeInTheDocument();
+  });
+
+  it("「更多」每次多展开 5 条，「收起」回到默认行数", async () => {
+    renderTree("/", buildView(12, 12));
+    await userEvent.click(await screen.findByRole("button", { name: "展开更多最近任务" }));
+    expect(await screen.findByText("最近任务9")).toBeInTheDocument();
+    expect(screen.queryByText("最近任务10")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "展开更多最近任务" }));
+    expect(await screen.findByText("最近任务11")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "展开更多最近任务" })).toBeNull();
+    expect(screen.getByRole("button", { name: "收起最近任务" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "收起最近任务" }));
+    expect(await screen.findByText("最近任务4")).toBeInTheDocument();
+    expect(screen.queryByText("最近任务5")).toBeNull();
+  });
+
+  it("工作空间内任务的「更多/收起」独立于最近任务", async () => {
+    renderTree("/", buildView(3, 8));
+    await userEvent.click(await screen.findByRole("button", { name: "展开更多公文整理的任务" }));
+    expect(await screen.findByText("空间任务7")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "收起公文整理的任务" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "展开更多最近任务" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "收起公文整理的任务" }));
+    expect(await screen.findByText("空间任务4")).toBeInTheDocument();
+    expect(screen.queryByText("空间任务5")).toBeNull();
+  });
+
+  it("任务行行高 28，收起入口是文字按钮且不带行尾菜单", async () => {
+    renderTree("/", buildView(8, 1));
+    const row = (await screen.findByText("最近任务0")).closest("li")!;
+    expect(row).toHaveStyle({ height: "28px" });
+    const moreRow = (await screen.findByRole("button", { name: "展开更多最近任务" })).closest("li")!;
+    expect(moreRow.querySelector(".uw-row-menu")).toBeNull();
+    const css = shellCss();
+    expect(css).toMatch(/\.uw-tree \.ant-conversations \.ant-conversations-item\s*\{[^}]*min-height:\s*28px/s);
+  });
+});
+

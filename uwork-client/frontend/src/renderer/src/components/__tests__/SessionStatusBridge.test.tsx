@@ -140,6 +140,8 @@ describe("SessionStatusBridge 行尾状态槽", () => {
     listSessions.mockResolvedValue({ status: 200, ...view });
     renderBridge(view);
     await screen.findByText("运行中任务");
+    // 侧栏长列表默认只露出前 5 条：先展开，第六条任务才进入列表（状态槽覆盖需全部 6 条）
+    await userEvent.click(await screen.findByRole("button", { name: "展开更多最近任务" }));
 
     await emitStatus({
       type: "sessions_snapshot",

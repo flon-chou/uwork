@@ -627,7 +627,33 @@ flowchart TD
 | 异常 | 权重和不为 1 | 输入 0.5/输出 0.6 | 保存 | 拒绝并提示四组和须为 1 |
 | 红线 | 不触发重估 | 已发布平台价与套餐 | 修改画像 | 平台价版本、套餐积分与历史账单均不变 |
 
+#### US-PLT-24 决策模型接入与决策出口（2026-12-27 目标态，ADR-044/ADR-045）
+- **故事**：作为平台运营，我希望把供应商托管决策模型（首期百炼 `decision-model`）接入模型网关并配置为默认决策模型，以便知识检索过滤与权限风险辅助按输入 token 透明计费，同时不污染对话模型目录。
+- **优先级 / 交付范围**：P1 · GA 后首个版本（增强能力）
+- **关联**：US-PLT-06/07/22；软件设计 §6.5.8、§5.13.3、§9.12、§8.19.3；ADR-044/ADR-045
+- **验收标准**：
+  - Given 百炼 `decision-model` 同步/登记，When 解析模型描述，Then 解析为 `purpose=decision`、`billing_profile=decision_input`，仅输入维度计价（其余 `not_applicable`）；价格 type 按实测 `input_token` 映射实时 `input_uncached`；未登记模型仍 `unknown` fail-closed 不回退 chat。
+  - Given 运营覆盖，When 提交 `model_purpose=decision`/`billing_profile=decision_input`，Then 校验通过并写入快照 `operator_overrides`，重新同步不冲掉；枚举非法值返回 400；其他供应商可经登记或运营覆盖接入候选。
+  - Given 默认决策模型，When 管理端配置 `decision_model_id`，Then 版本递增并回显状态（来源/就绪/原因）；候选仅 `purpose=decision` 且 `billing_profile=decision_input` 且就绪（启用渠道、平台价与原价完整，不要求上架，显式下架不可选）；版本冲突 409 `MODEL_DEFAULTS_VERSION_CONFLICT`。
+  - Given 统一决策出口，When 合法请求 `POST /api/v1/model-gateway/v1/decisions`，Then 按白名单与题型上限（题数≤16、choice≤255、score≤255）受理；类型不符返回 `GATEWAY_MODEL_NOT_FOUND`＋`model_state=kind_mismatch` 零上游；上游 `systemone` 适配替换 `upstream_model_id`；上游 400 不重试、503/超时有界 1 次切换健康渠道；用量 `input_tokens` 归一、`source=decision` 仅输入计费；访问日志 `protocol=decisions` 且零正文（不落 `state/questions/answers/probabilities`/图片字节）。
+  - Given 图片字段，When 提交 `image/images/assets`，Then 最多一个且仅接受 Base64（`data_base64` 或 Data URL）；外部 HTTP(S) URL 返回 400 `GATEWAY_PARAM_REJECTED` 且不触达上游。
+- **界面与交互要点**：模型配置抽屉用途可选「决策」（不显示向量维度）；`decision_input` 价格表单只显示实时输入原价/平台价，其余维度显示「不适用」、Batch 未接入只读提示；默认模型页增第四下拉「决策模型」；客户端不展示决策模型、不进入聊天选择器与偏好表。
+- **异常与边界**：未配置/未就绪/不可用/超时按降级矩阵静默降级并写零正文审计 `decision.assist_degraded`，不阻断会话；策略阈值/超时预算/请求上限为代码常量非配置面。
+
+**分场景表**：
+
+| 场景类型 | 场景 | 前置条件 | 操作 | 预期结果 |
+|---|---|---|---|---|
+| 正常 | 登记与计价 | `dashscope/decision-model` | 同步登记并发布平台价 | `decision/decision_input`，仅输入维度计价 |
+| 正常 | 运营覆盖接入 | 其他供应商决策模型 | 覆盖 `decision/decision_input` | 进入候选，重新同步保留覆盖 |
+| 边界 | 未登记模型 | 未知模型 | 解析/默认候选 | `unknown` fail-closed，不回退 chat |
+| 异常 | 上游 400 | 决策出口参数非法 | 调用上游 | 不重试，返回标准错误体 |
+| 异常 | 类型不符 | 非决策模型调用 `/decisions` | 发起请求 | `GATEWAY_MODEL_NOT_FOUND`＋`kind_mismatch`，零上游 |
+| 红线 | 零正文与仅输入计费 | 决策调用成功 | 查访问日志与用量 | 无 `state/questions/answers`；`source=decision` 仅输入计费 |
+
 ---
+
+## 4. 覆盖率对照表（US-PLT ↔ 原 REQ）---
 
 ## 4. 覆盖率对照表（US-PLT ↔ 原 REQ）
 
@@ -656,6 +682,7 @@ flowchart TD
 | US-PLT-21 | —（2026-12-22 用户裁定增补） | P0 | MVP 必须（GA 前） | 平台用量画像设置；仅推导客户端相对消耗参考，不触发重估 |
 | US-PLT-22 | —（2026-12 模型描述/计价形态/重排纠正版增补） | P0 | MVP 必须（GA 前） | 模型描述、维度规格与重排接入；无源 REQ 映射 |
 | US-PLT-23 | —（2026-12-25 用户裁定增补） | P0 | MVP 必须（GA 前） | 所在地 IP 粗定位端点；客户端消费侧为 US-CLI-209 |
+| US-PLT-24 | —（2026-12-27 决策模型接入目标态增补） | P1 | GA 后首个版本 | 决策模型接入与统一决策出口；客户端侧为 US-CLI-211～213 |
 
 > 平台端共 23 条故事：P0×21、P1×2（US-PLT-18 为 2026-11-06 完善增补、US-PLT-19 为 2026-11-10 第三轮增补、US-PLT-20 与 US-PLT-21 为 2026-12-22 用户裁定增补、US-PLT-22 为 2026-12 纠正版增补、US-PLT-23 为 2026-12-25 用户裁定增补，均无源 REQ 映射）。
 > 72 条 REQ 全量双向映射见 [README.md](README.md)。

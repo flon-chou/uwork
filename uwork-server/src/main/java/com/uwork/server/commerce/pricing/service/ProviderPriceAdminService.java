@@ -69,7 +69,7 @@ public class ProviderPriceAdminService {
     }
 
     /**
-     * 按 billing_profile 规范化原价输入：输入单向计价形态（embedding/rerank）仅 input_uncached 适用，
+     * 按 billing_profile 规范化原价输入：输入单向计价形态（embedding/rerank/decision）仅 input_uncached 适用，
      * 缓存读/缓存写/输出统一写 NOT_APPLICABLE（不得写成 declared_free），思考输出价/阶梯/忙闲不适用并清空。
      */
     public static ProviderPriceInput normalize(ProviderPriceInput input, BillingProfile profile) {

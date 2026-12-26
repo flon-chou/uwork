@@ -242,7 +242,20 @@
 | US-PLT-20 | 平台积分兑换比例设置 | P0 | MVP 必须（GA 前） | 平台端 | 2026-12-22 用户裁定 |
 | US-PLT-21 | 平台用量画像设置 | P0 | MVP 必须（GA 前） | 平台端 | 2026-12-22 用户裁定 |
 
+### 2.16 第七轮增补故事（4 条，2026-12-27，无源 REQ 映射）
+
+> 来源：2026-12-27 决策模型接入目标态（ADR-044/ADR-045）：模型网关新增 `DECISION` 用途与统一决策出口，内核首期落地知识检索相关性过滤与普通权限确认风险辅助；登记见软件设计 §6.5.8/§5.13.3/§9.12/§8.19.2 保留件 10、[platform.md](platform.md) US-PLT-24、client/model.md US-CLI-211、client/workspace.md US-CLI-212、client/chat.md US-CLI-213。
+
+| 编号 | 名称 | 优先级 | 交付范围 | 端 | 来源 |
+|---|---|---|---|---|---|
+| US-PLT-24 | 决策模型接入与决策出口 | P1 | GA 后首个版本 | 平台端 | 2026-12-27 决策模型接入目标态 |
+| US-CLI-211 | 决策模型用途排除与默认决策模型只读 | P1 | GA 后首个版本 | 客户端 | 同上 |
+| US-CLI-212 | 知识检索决策模型过滤 | P1 | GA 后首个版本 | 客户端 | 同上 |
+| US-CLI-213 | 权限确认决策模型风险辅助 | P1 | GA 后首个版本 | 客户端 | 同上 |
+
 ---
+
+## 3. 优先级与交付范围分布---
 
 ## 3. 优先级与交付范围分布
 
@@ -485,7 +498,16 @@
 | R-4 | 术语 | 新增「工作区实例」（官方 `SessionConfig.workspace_id`） | glossary A.2.3 |
 | R-5 | 阶段 0 判定 | 最终通过：B-1/B-2 修复后第六次复跑完成两个成员执行、TeamSay 与 Leader 最终汇报，全部云端批次封账、容量释放；主进程主动续期已运行时验证。后续按 A→B→C 推进，不把本次通过等同于界面功能已交付 | software-design §8.18；2026-12 子 Agent 与执行清单整改轮取证结论与风险与未决 |
 
-## 6. 需求写作纪律（本目录特有；通用文档治理规约见根 AGENTS.md）
+### 5.13 决策模型接入目标态登记（2026-12-27）
+
+| # | 登记项 | 裁定/口径 | 落点 |
+|---|---|---|---|
+| D-1 | 模型用途与计价形态 | 新增 `purpose=decision`、`billing_profile=decision_input`（仅输入维度适用，其余 `not_applicable`）；`dashscope/decision-model` 按实测 `input_token` 登记 | software-design §6.5.7、§6.5.8、§5.13.3；US-PLT-24 |
+| D-2 | 统一决策出口与默认决策模型 | `POST /api/v1/model-gateway/v1/decisions` 白名单/类型校验/上游 `systemone`/用量 `input_tokens`/`source=decision`/零正文；`system_model_defaults.decision_model_id` 候选 V34 | software-design §6.5.8、§9.12、§2.7.1；ADR-044 |
+| D-3 | 首期应用边界 | 仅知识检索相关性过滤＋普通权限确认 ASK 风险辅助；官方 `PermissionEngine` 唯一权威、只收紧/提示、失败静默降级写 `decision.assist_degraded`；记忆工具仅官方 `memory_search` | software-design §8.4 修订、§8.19.1/§8.19.2 保留件 10；ADR-045 |
+| D-4 | 客户端边界与增补故事 | 客户端不展示决策模型、不进聊天选择器；新增 US-PLT-24、US-CLI-211～213（US-CLI-210 已被个人偏好占用，编号顺延） | [platform.md](platform.md)；[client/model.md](client/model.md)；[client/workspace.md](client/workspace.md)；[client/chat.md](client/chat.md) |
+
+## 6. 需求写作纪律（本目录特有；通用文档治理规约见根 AGENTS.md）## 6. 需求写作纪律（本目录特有；通用文档治理规约见根 AGENTS.md）
 
 1. **术语**：全文遵守 [glossary.md](glossary.md) 的标准词与易混词簇裁定（标准词清单以 glossary 为唯一真源，本文不复制）；glossary.md A.5 禁用词清单在本文档集零命中（仅官方字段名必要引用除外，自检见交付报告）。
 2. **不编造**：错误码、表名、字段名、事件名只引用源文档已登记者（如 `BILLING_INSUFFICIENT_CREDIT`、`EXPERT_SYNC_FAILED`、`CONNECTOR_AUTHORIZATION_MISSING`、`CAPABILITY_NOT_INSTALLED`、`context_compacted`、`param_ineffective` 等）；确需新增的列入 §5 评审记录。

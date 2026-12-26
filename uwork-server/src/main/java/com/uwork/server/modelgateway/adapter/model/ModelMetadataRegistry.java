@@ -190,6 +190,7 @@ public class ModelMetadataRegistry {
             case CHAT -> BillingProfile.CHAT_TOKEN;
             case EMBEDDING -> BillingProfile.EMBEDDING_INPUT;
             case RERANK -> BillingProfile.RERANK_INPUT;
+            case DECISION -> BillingProfile.DECISION_INPUT;
             case UNKNOWN -> BillingProfile.UNKNOWN;
         };
     }
@@ -199,6 +200,7 @@ public class ModelMetadataRegistry {
             case CHAT_TOKEN -> ModelPurpose.CHAT;
             case EMBEDDING_INPUT -> ModelPurpose.EMBEDDING;
             case RERANK_INPUT -> ModelPurpose.RERANK;
+            case DECISION_INPUT -> ModelPurpose.DECISION;
             case UNKNOWN -> ModelPurpose.UNKNOWN;
         };
     }

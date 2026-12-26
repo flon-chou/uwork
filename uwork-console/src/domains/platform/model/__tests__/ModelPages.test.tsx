@@ -2427,6 +2427,59 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 120_
     });
   });
 
+  it('决策模型按输入单向计价展示并保持非对话上架不适用', async () => {
+    const model = adminModelFixture({
+      model_id: 'dashscope/decision-model',
+      label: 'Decision-Model',
+      capabilities: ['text', 'vision'],
+      model_purpose: 'decision',
+      billing_profile: 'decision_input',
+      descriptor_source: 'registry',
+      dimension_options: [],
+      dimension_default: null,
+      effective_dimension: null,
+      embedding_dimensions: null,
+      state: 'ready',
+      is_available: false,
+      channel_ids: ['ch1'],
+      input_uncached_credits_per_mtok: 300,
+      cache_read_credits_per_mtok: null,
+      cache_write_credits_per_mtok: null,
+      output_credits_per_mtok: null,
+      thinking_output_credits_per_mtok: null,
+      provider_price: {
+        rate_version: 1,
+        currency: 'CNY',
+        price_unit: '每百万tokens',
+        billing_profile: 'decision_input',
+        input_uncached_state: 'priced',
+        input_uncached_price: 0.3,
+        cache_read_state: 'not_applicable',
+        cache_read_price: null,
+        cache_write_state: 'not_applicable',
+        cache_write_price: null,
+        output_state: 'not_applicable',
+        output_price: null,
+        thinking_output_price: null,
+        tiers: [],
+        time_bands: [],
+      },
+    });
+    const fetchMock = vi.fn(async () => jsonResponse(200, [model]));
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ModelsPage />);
+    expect(await screen.findByText('Decision-Model')).toBeInTheDocument();
+    expect(screen.getByText('输入 300 积分/百万 token')).toBeInTheDocument();
+    expect(screen.getByText('缓存读/缓存写/输出不适用 · Batch 未接入')).toBeInTheDocument();
+    expect(screen.getByLabelText('上架不适用 Decision-Model')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', {name: '配置'}));
+    expect(await screen.findByText('模型描述：用途 决策 · 计价形态 决策输入 · 来源 registry')).toBeInTheDocument();
+    expect(screen.getByLabelText('输入（实时，每百万 tokens）')).toBeInTheDocument();
+    expect(screen.queryByLabelText('输出')).toBeNull();
+    expect(screen.queryByLabelText('向量维度')).toBeNull();
+  });
+
   it('空列表与加载失败都有明确反馈', async () => {
     const fetchMock = vi.fn(async () => jsonResponse(200, []));
     vi.stubGlobal('fetch', fetchMock);

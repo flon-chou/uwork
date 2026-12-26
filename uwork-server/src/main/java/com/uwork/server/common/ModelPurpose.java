@@ -5,6 +5,7 @@ public enum ModelPurpose {
     CHAT,
     EMBEDDING,
     RERANK,
+    DECISION,
     UNKNOWN;
 
     public String code() {
@@ -18,6 +19,7 @@ public enum ModelPurpose {
             case "chat" -> CHAT;
             case "embedding" -> EMBEDDING;
             case "rerank" -> RERANK;
+            case "decision" -> DECISION;
             case "unknown" -> UNKNOWN;
             default -> null;
         };

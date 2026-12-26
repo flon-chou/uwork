@@ -84,6 +84,27 @@ class ModelDescriptorResolverTest {
     }
 
     @Test
+    void decisionPurposeAndProfileArePairedAndRegistered() throws Exception {
+        assertThat(ModelPurpose.ofCode("decision")).isEqualTo(ModelPurpose.DECISION);
+        assertThat(BillingProfile.ofCode("decision_input")).isEqualTo(BillingProfile.DECISION_INPUT);
+        assertThat(BillingProfile.DECISION_INPUT.inputOnly()).isTrue();
+        assertThat(BillingProfile.DECISION_INPUT.appliesTo("input_uncached")).isTrue();
+        assertThat(BillingProfile.DECISION_INPUT.appliesTo("output")).isFalse();
+        assertThat(ModelMetadataRegistry.profileFor(ModelPurpose.DECISION))
+                .isEqualTo(BillingProfile.DECISION_INPUT);
+        assertThat(ModelMetadataRegistry.purposeFor(BillingProfile.DECISION_INPUT))
+                .isEqualTo(ModelPurpose.DECISION);
+        Fixture fixture = fixture();
+        ModelDescriptor descriptor = fixture.resolver.resolve("dashscope/decision-model");
+        assertThat(descriptor.purpose()).isEqualTo(ModelPurpose.DECISION);
+        assertThat(descriptor.billingProfile()).isEqualTo(BillingProfile.DECISION_INPUT);
+        assertThat(descriptor.source()).isEqualTo(DescriptorSource.REGISTRY);
+        assertThat(descriptor.priceTypeBindings().get("input_token"))
+                .isEqualTo(new com.uwork.server.modelgateway.adapter.model.PriceTypeBinding(
+                        PriceCallMode.REALTIME, "input_uncached"));
+    }
+
+    @Test
     void dashscopeQwen435bRegisteredAsChat() throws Exception {
         Fixture fixture = fixture();
         ModelDescriptor descriptor = fixture.resolver.resolve("dashscope/qwen4-35b-a3b");

@@ -45,6 +45,7 @@ class ProviderPriceProfileTest {
         ModelPurpose purpose = switch (profile) {
             case EMBEDDING_INPUT -> ModelPurpose.EMBEDDING;
             case RERANK_INPUT -> ModelPurpose.RERANK;
+            case DECISION_INPUT -> ModelPurpose.DECISION;
             case CHAT_TOKEN -> ModelPurpose.CHAT;
             case UNKNOWN -> ModelPurpose.UNKNOWN;
         };
@@ -106,6 +107,27 @@ class ProviderPriceProfileTest {
                 .isInstanceOfSatisfying(ApiException.class,
                         e -> assertThat(e.code()).isEqualTo(ApiError.MODEL_NOT_READY));
         verify(repository, never()).insertProviderPrice(any());
+    }
+
+    @Test
+    void decisionPublishAcceptsInputOnlyFromInputToken() throws Exception {
+        when(descriptors.billingProfileOf("dashscope/decision-model")).thenReturn(BillingProfile.DECISION_INPUT);
+        when(repository.nextSharedRateVersion("dashscope/decision-model")).thenReturn(1);
+        ProviderPriceInput mapped = new DashScopePriceAdapter().map(json.readTree("""
+                [{"range_name":"Default","prices":[
+                  {"type":"input_token","price":"0.3","price_unit":"每百万tokens","time_band":"standard"}
+                ]}]
+                """), BillingProfile.DECISION_INPUT).orElseThrow();
+        ProviderPriceVersionDO published = service.publish("dashscope/decision-model", mapped);
+        assertThat(published.billingProfile()).isEqualTo(BillingProfile.DECISION_INPUT);
+        assertThat(published.inputUncachedState()).isEqualTo(PriceDimensionState.PRICED);
+        assertThat(published.inputUncachedPrice()).isEqualByComparingTo("0.3");
+        assertThat(published.cacheReadState()).isEqualTo(PriceDimensionState.NOT_APPLICABLE);
+        assertThat(published.cacheWriteState()).isEqualTo(PriceDimensionState.NOT_APPLICABLE);
+        assertThat(published.outputState()).isEqualTo(PriceDimensionState.NOT_APPLICABLE);
+        assertThat(published.outputPrice()).isNull();
+        assertThat(PriceModelCalculator.isComplete(published, BillingProfile.DECISION_INPUT)).isTrue();
+        assertThat(PriceModelCalculator.isComplete(published, BillingProfile.CHAT_TOKEN)).isFalse();
     }
 
     @Test

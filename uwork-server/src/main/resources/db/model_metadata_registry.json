@@ -121,6 +121,16 @@
             }
           }
         },
+        "decision-model": {
+          "purpose": "decision",
+          "billing_profile": "decision_input",
+          "price_type_bindings": {
+            "input_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "input_uncached"
+            }
+          }
+        },
         "qwen4-35b-a3b": {
           "purpose": "chat",
           "billing_profile": "chat_token",

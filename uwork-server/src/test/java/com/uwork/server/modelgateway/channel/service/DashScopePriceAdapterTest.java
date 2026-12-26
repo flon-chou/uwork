@@ -56,6 +56,34 @@ class DashScopePriceAdapterTest {
     }
 
     @Test
+    void decisionInputTokenMapsRealtimeInputOnly() throws Exception {
+        var raw = json.readTree("""
+                [{"range_name":"Default","prices":[
+                  {"type":"input_token","price":"0.3","price_unit":"每百万tokens",
+                   "price_name":"输入","time_band":"standard"}
+                ]}]
+                """);
+        var result = adapter.map(raw, BillingProfile.DECISION_INPUT).orElseThrow();
+        assertThat(result.billingProfile()).isEqualTo(BillingProfile.DECISION_INPUT);
+        assertThat(result.inputUncached().state()).isEqualTo(PriceDimensionState.PRICED);
+        assertThat(result.inputUncached().price()).isEqualByComparingTo("0.3");
+        assertThat(result.cacheRead().state()).isEqualTo(PriceDimensionState.NOT_APPLICABLE);
+        assertThat(result.cacheWrite().state()).isEqualTo(PriceDimensionState.NOT_APPLICABLE);
+        assertThat(result.output().state()).isEqualTo(PriceDimensionState.NOT_APPLICABLE);
+        assertThat(adapter.unknownTypes(raw, BillingProfile.DECISION_INPUT)).isEmpty();
+        assertThat(adapter.unsupportedTypes(raw, BillingProfile.DECISION_INPUT)).isEmpty();
+        // 决策形态不接受输出/缓存/思考维度（未登记价格类型显式失败）
+        var extra = json.readTree("""
+                [{"range_name":"Default","prices":[
+                  {"type":"input_token","price":"0.3","price_unit":"每百万tokens","time_band":"standard"},
+                  {"type":"output_token","price":"1","price_unit":"每百万tokens","time_band":"standard"}
+                ]}]
+                """);
+        assertThat(adapter.unknownTypes(extra, BillingProfile.DECISION_INPUT)).containsExactly("output_token");
+        assertThat(adapter.map(extra, BillingProfile.DECISION_INPUT)).isEmpty();
+    }
+
+    @Test
     void unknownPriceTypeFailsExplicitlyAndListsUnknownItems() throws Exception {
         var raw = json.readTree("""
                 [{"range_name":"Default","prices":[

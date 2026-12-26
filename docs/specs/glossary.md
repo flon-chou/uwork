@@ -217,14 +217,17 @@
 | 阶梯价 | `tier_price` | 供应商原价按单次请求输入长度分档的绝对单价（`up_to_input_tokens` + 该档单价）；计费真实支持 | 分段计价 | 计费与定价 |
 | 忙闲时段价 | `time_band_price` | 供应商原价按调用发生时刻的北京时间（UTC+8）时段与星期匹配的绝对单价（跨零点环绕，起止不得相同、不按全天处理）；法定节假日按空闲未实现，另立事项；旧分时计价（折扣/绝对双模式）按本条重构 | — | 计费与定价 |
 | 模型显示名 | `display_name` | 模型人可读名称；平台模型运营覆盖优先，空值按模型 ID 分段首字母大写自动生成，且去掉供应商标识前缀（平台模型 ID = 供应商标识 + "/" + 上游模型 ID） | 模型标签（运营语境） | 模型配置与客户端 |
-| 模型描述 | `model_descriptor` | 由「运营覆盖 > 供应商模型元数据登记 > unknown」解析生成的规范化模型描述：明确给出 `purpose`（`chat`/`embedding`/`rerank`/`unknown`）、`billing_profile`（`chat_token`/`embedding_input`/`rerank_input`/`unknown`）、展示用 `capabilities`、向量维度允许值/默认值/有效值、供应商价格 type 绑定与来源（`registry`/`operator`/`unknown`）；`unknown` 一律 fail-closed，不得回退为对话模型；能力标签不参与用途、计价、就绪、路由或默认模型选择 | 模型分类、模型类型（派生用途时） | 模型网关与三端 |
-| 模型用途 | `model_purpose` | 模型描述字段：`chat`（对话）、`embedding`（向量）、`rerank`（重排）、`unknown`（未登记/未覆盖，fail-closed）；由模型元数据登记与运营覆盖决定，不由 `capabilities` 推导（供应商快照 `TR`/`ME` 均只映射展示能力 `embedding`，不映射为重排） | — | 模型网关与三端 |
-| 计价形态 | `billing_profile` | 模型描述字段：`chat_token`（对话四维计价）、`embedding_input`（向量输入计价）、`rerank_input`（重排输入计价）、`unknown`（未确定，fail-closed）；决定价格维度适用性与就绪判定，随价格版本持久化 | — | 计费、定价与模型网关 |
-| 不适用 | `not_applicable` | 价格维度状态第四态：该维度对当前 `billing_profile` 不适用（如向量/重排的缓存读、缓存写、输出），价格必须为 null、平台价推导为 null、不参与就绪判定；与 `declared_free`（运营显式声明不收费、按 0 计）语义分离，不得互相替代 | — | 计费与定价 |
+| 模型描述 | `model_descriptor` | 由「运营覆盖 > 供应商模型元数据登记 > unknown」解析生成的规范化模型描述：明确给出 `purpose`（`chat`/`embedding`/`rerank`/`decision`/`unknown`）、`billing_profile`（`chat_token`/`embedding_input`/`rerank_input`/`decision_input`/`unknown`）、展示用 `capabilities`、向量维度允许值/默认值/有效值、供应商价格 type 绑定与来源（`registry`/`operator`/`unknown`）；`unknown` 一律 fail-closed，不得回退为对话模型；能力标签不参与用途、计价、就绪、路由或默认模型选择 | 模型分类、模型类型（派生用途时） | 模型网关与三端 |
+| 模型用途 | `model_purpose` | 模型描述字段：`chat`（对话）、`embedding`（向量）、`rerank`（重排）、`decision`（决策）、`unknown`（未登记/未覆盖，fail-closed）；由模型元数据登记与运营覆盖决定，不由 `capabilities` 推导（供应商快照 `TR`/`ME` 均只映射展示能力 `embedding`，不映射为重排） | — | 模型网关与三端 |
+| 计价形态 | `billing_profile` | 模型描述字段：`chat_token`（对话四维计价）、`embedding_input`（向量输入计价）、`rerank_input`（重排输入计价）、`decision_input`（决策输入计价，仅输入维度适用）、`unknown`（未确定，fail-closed）；决定价格维度适用性与就绪判定，随价格版本持久化 | — | 计费、定价与模型网关 |
+| 不适用 | `not_applicable` | 价格维度状态第四态：该维度对当前 `billing_profile` 不适用（如向量/重排/决策的缓存读、缓存写、输出），价格必须为 null、平台价推导为 null、不参与就绪判定；与 `declared_free`（运营显式声明不收费、按 0 计）语义分离，不得互相替代 | — | 计费与定价 |
 | 模型元数据登记 | `model_metadata_registry` | 代码资产 `uwork-server/src/main/resources/db/model_metadata_registry.json`：按 `provider + upstream_model_id` 登记已知模型的用途、计价形态、向量维度允许值/默认值与供应商价格 type 绑定；上游 `capabilities` 与 `prices_raw` 只作原始证据和登记输入，不直接决定用途或计价形态 | — | 模型网关 |
 | 运营覆盖 | `operator_overrides` | 上游同步快照中的运营覆盖 JSON（重新同步不冲掉）：可覆盖 `model_purpose`、`billing_profile`、`embedding_dimension_options`、`embedding_dimension_default`、`embedding_dimensions`（当前有效维度）等；覆盖值须通过枚举、数组与正整数校验 | — | 模型渠道与网关 |
 | Batch 未接入 | `batch_unsupported` | 供应商 Batch 价目（如 DashScope `embedding_token_batch`）只保留在原始快照中并显式标记 Batch 未接入，不进入当前平台价；平台当前无 Batch 调用链路 | — | 计费与定价 |
 | 默认重排模型 | `rerank_model` | 平台级默认模型配置的第三项（`system_model_defaults.rerank_model_id`，空串＝未配置）：只接受 `purpose=rerank` 且 `billing_profile=rerank_input` 的模型；已配置时驱动检索重排，未配置时关闭；不可用或调用失败必须记录 `rerank_failed` 或审计原因，不得静默关闭 | — | 模型偏好与知识库 |
+| 决策模型 | `decision_model` | 平台供应商标注为决策用途的模型（`purpose=decision`、`billing_profile=decision_input`，首个为百炼 `decision-model`）：经网关统一决策出口按输入 token 计费（`source=decision`）；自定义决策模型本机直连不收费不建轮；客户端不展示、不进聊天选择器（2026-12-27 目标态，ADR-044） | — | 模型网关与计费 |
+| 默认决策模型 | `default_decision_model` | 平台级默认模型配置的第四项（`system_model_defaults.decision_model_id`，空串＝未配置不启用不阻断）：只接受 `purpose=decision` 且 `billing_profile=decision_input` 且就绪的模型；用作内核决策辅助；客户端不提供设置入口（2026-12-27 目标态，ADR-044/ADR-045） | — | 模型偏好与内核 |
+| 决策辅助降级 | `decision.assist_degraded` | 决策模型辅助（知识检索相关性过滤、权限确认风险辅助）未配置/不可用/超时/失败时静默降级的审计事件：只记 `scene`/`reason`/`error_class`/`space_id`/`session_id`，零正文，不阻断会话（2026-12-27 目标态，ADR-045） | — | 内核与审计 |
 | 重排失败 | `rerank_failed` | 重排调用失败或平台默认重排模型不可用时显式记录的产品事件/审计原因：保留向量序结果并标注，不静默伪装为未开启重排 | — | 知识库与模型偏好 |
 | 模型能力标签 | `capabilities` | 平台统一能力标签集共 14 项（可覆盖上游已有能力扩充）：文本模型 `text`、深度思考 `thinking`、视觉理解 `vision`、全模态 `omni`、语音识别 `speech-recognition`、语音合成 `speech-synthesis`、实时语音交互 `realtime-voice`、图像生成 `image`、视频生成 `video`、3D 生成 `3d-generation`、世界模型 `world-model`、音频理解 `audio-understanding`、向量模型 `embedding`、重排模型 `rerank`；只用于展示、筛选与识别上游模型，不参与路由、计费与就绪判定，不代表新增调用或计费能力，与「能力（capability）」无关；供应商原始取值保留在同步快照中 | 模型类型标签、多模态模型（已拆分为视觉理解＋全模态）、语音模型（已拆分） | 模型渠道与客户端 |
 | 视觉理解 | `vision` | 模型能力标签：能看懂图片或视频输入的模型（原「多模态模型」拆分改名） | 多模态模型（指本标签时） | 模型能力标签 |
@@ -239,6 +242,7 @@
 | 音频理解 | `audio-understanding` | 模型能力标签：音频输入→文本的音频理解（识别/转写/音频问答） | — | 模型能力标签 |
 | 模型网关 | `model_gateway` | 云端承接模型调用、聚合上游供应商的转发服务，也是消费鉴权与计量强制边界；逐调用校验主体/余额/成员余量，不仅信任内核预检或上报 | 网关（不带修饰） | 三处统一 |
 | 自定义模型 | `custom_model` | 用户在个人空间为本设备添加的模型；密钥只在本机安全存储，调用经独立 BYOK 网关通道，不消耗积分、不跨设备同步 | — | 三处统一 |
+| 自定义模型用途 | `custom_model_purpose` | 自定义模型的用途维度 `purpose`：`chat`（对话）、`embedding`（向量）、`decision`（决策，协议仅 `systemone`，本机直连不收费不建轮不进聊天选择器，2026-12-27 目标态）；用途与协议不匹配拒绝 `CUSTOM_MODEL_PURPOSE_INVALID` | — | 客户端与内核 |
 | 供应商预设 | — | BYOK 添加模型时可选的上游供应商默认连接定义，含标识、名称、协议、地址与获取密钥的链接，不含密钥；与邮件服务商预设分属不同域 | — | 客户端设置与模型网关 |
 | 模型渠道 | `model_channel` | 模型网关中一条上游供应商接入配置（含密钥与模型目录；连接策略由模型适配器提供） | 渠道（不带修饰）、供应商通道 | 三处统一 |
 | 上游供应商 | `upstream_provider` | 模型能力的实际提供方（百炼、Anthropic、OpenAI 等） | 厂商（歧义时） | 三处统一 |

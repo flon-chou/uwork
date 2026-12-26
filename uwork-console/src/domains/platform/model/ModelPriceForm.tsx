@@ -60,7 +60,7 @@ export function modelBillingProfile(model: AdminModel): BillingProfile {
 }
 
 export function isInputOnlyBillingProfile(profile: BillingProfile | undefined): boolean {
-  return profile === 'embedding_input' || profile === 'rerank_input';
+  return profile === 'embedding_input' || profile === 'rerank_input' || profile === 'decision_input';
 }
 
 /** 原价版本值 → 表单数字：missing/not_applicable 留空（null），declared_free 显示 0（不收费），priced 显示原价（含 0）。 */

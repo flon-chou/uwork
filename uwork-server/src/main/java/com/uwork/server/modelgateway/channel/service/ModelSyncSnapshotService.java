@@ -256,7 +256,7 @@ public class ModelSyncSnapshotService {
             } else {
                 ModelPurpose purpose = item.isTextual() ? ModelPurpose.ofCode(item.asText()) : null;
                 if (purpose == null || purpose == ModelPurpose.UNKNOWN) {
-                    throw new IllegalArgumentException("model_purpose 必须是 chat/embedding/rerank");
+                    throw new IllegalArgumentException("model_purpose 必须是 chat/embedding/rerank/decision");
                 }
                 overrides.put("model_purpose", purpose.code());
             }

@@ -29,6 +29,7 @@ import tools.jackson.databind.JsonNode;
  * output_token_batch_chat）保留原始快照并标记 batch_unsupported，不进入当前平台价；
  * 向量/重排形态 embedding_token → 实时输入（input_uncached），
  * embedding_token_batch → Batch 输入（保留原始快照并标记 batch_unsupported，不进入当前平台价）；
+ * 决策形态 decision_input 只接受实测 input_token → 实时输入（input_uncached），其余维度不适用；
  * 未知 type 显式失败并列出未知项，不静默跳过。
  */
 @Component
@@ -65,6 +66,7 @@ public class DashScopePriceAdapter implements ProviderPriceAdapter {
     private static final Set<String> EMBEDDING_REALTIME = Set.of(EMBEDDING_TOKEN);
     private static final Set<String> EMBEDDING_BATCH_TYPES = Set.of(EMBEDDING_TOKEN_BATCH);
     private static final Set<String> RERANK_REALTIME = Set.of(EMBEDDING_TOKEN);
+    private static final Set<String> DECISION_REALTIME = Set.of(INPUT_TOKEN);
 
     private static Set<String> realtimeFor(BillingProfile profile) {
         if (profile == null) return Set.of();
@@ -72,6 +74,7 @@ public class DashScopePriceAdapter implements ProviderPriceAdapter {
             case CHAT_TOKEN -> CHAT_REALTIME;
             case EMBEDDING_INPUT -> EMBEDDING_REALTIME;
             case RERANK_INPUT -> RERANK_REALTIME;
+            case DECISION_INPUT -> DECISION_REALTIME;
             case UNKNOWN -> Set.of();
         };
     }
@@ -81,7 +84,7 @@ public class DashScopePriceAdapter implements ProviderPriceAdapter {
         return switch (profile) {
             case CHAT_TOKEN -> CHAT_BATCH_TYPES;
             case EMBEDDING_INPUT -> EMBEDDING_BATCH_TYPES;
-            case RERANK_INPUT, UNKNOWN -> Set.of();
+            case RERANK_INPUT, DECISION_INPUT, UNKNOWN -> Set.of();
         };
     }
 
@@ -156,7 +159,8 @@ public class DashScopePriceAdapter implements ProviderPriceAdapter {
             }
             entries.merge(type, price, (left, right) -> left.compareTo(right) >= 0 ? left : right);
         }
-        BigDecimal inputPrice = entries.get(EMBEDDING_TOKEN);
+        String inputType = profile == BillingProfile.DECISION_INPUT ? INPUT_TOKEN : EMBEDDING_TOKEN;
+        BigDecimal inputPrice = entries.get(inputType);
         if (inputPrice == null) return Optional.empty();
         return Optional.of(new ProviderPriceInput(CURRENCY, PRICE_UNIT,
                 priced(inputPrice),

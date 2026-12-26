@@ -113,8 +113,8 @@ export interface ChannelPreflightRequest {
   custom_protocol?: ChannelProtocol | null;
 }
 
-export type ModelPurpose = 'chat' | 'embedding' | 'rerank' | 'unknown';
-export type BillingProfile = 'chat_token' | 'embedding_input' | 'rerank_input' | 'unknown';
+export type ModelPurpose = 'chat' | 'embedding' | 'rerank' | 'decision' | 'unknown';
+export type BillingProfile = 'chat_token' | 'embedding_input' | 'rerank_input' | 'decision_input' | 'unknown';
 
 export interface PriceTypeBinding {
   mode: 'realtime' | 'batch' | 'REALTIME' | 'BATCH';

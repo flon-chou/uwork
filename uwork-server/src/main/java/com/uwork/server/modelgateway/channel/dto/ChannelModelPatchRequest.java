@@ -96,11 +96,11 @@ public record ChannelModelPatchRequest(String upstream_model_id, List<String> ca
                     windows.putNull("model_purpose");
                 } else {
                     if (!value.isTextual()) {
-                        throw new IllegalArgumentException("model_purpose 必须是 chat/embedding/rerank");
+                        throw new IllegalArgumentException("model_purpose 必须是 chat/embedding/rerank/decision");
                     }
                     ModelPurpose purpose = ModelPurpose.ofCode(value.asText());
                     if (purpose == null || purpose == ModelPurpose.UNKNOWN) {
-                        throw new IllegalArgumentException("model_purpose 必须是 chat/embedding/rerank");
+                        throw new IllegalArgumentException("model_purpose 必须是 chat/embedding/rerank/decision");
                     }
                     windows.put("model_purpose", purpose.code());
                 }

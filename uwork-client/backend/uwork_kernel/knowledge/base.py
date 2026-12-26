@@ -267,6 +267,7 @@ class KbRuntime:
         account_models: AccountMemoryModels,
         aux_round: Any,
         space_id_of: SpaceIdOf,
+        platform_db: Path,
         server_url: str,
     ) -> None:
         self.account_id = account_id
@@ -283,12 +284,16 @@ class KbRuntime:
         self.chunkers: list[type[ChunkerBase]] = [ApproxTokenChunker]
         self.blob_store = blob_store
         self._service: Any = None
+        from uwork_kernel.knowledge.decision_filter import DecisionAssistAudit
         from uwork_kernel.knowledge.rag import build_rag_middleware_factory
 
         self.rag_factory = build_rag_middleware_factory(
             manager,
             session_kb_ids_reader(storage),
             rerank_model_provider=self._account_models.resolve_platform_rerank_model,
+            decision_model_provider=self._account_models,
+            decision_audit=DecisionAssistAudit(platform_db),
+            space_id_of=space_id_of,
         )
 
     def bind_app(self, app: Any, secret: bytes) -> None:
@@ -356,5 +361,6 @@ def build_kb_runtime(
         account_models=account_models,
         aux_round=aux_round,
         space_id_of=space_id_of,
+        platform_db=platform_db,
         server_url=server_url,
     )

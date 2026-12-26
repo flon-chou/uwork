@@ -17,7 +17,7 @@ CUSTOM_MODEL_SECRET_MISSING = "CUSTOM_MODEL_SECRET_MISSING"
 CUSTOM_MODEL_CREDENTIAL_REUSED = "CUSTOM_MODEL_CREDENTIAL_REUSED"
 CUSTOM_MODEL_AUTO_NAME_TOO_LONG = "CUSTOM_MODEL_AUTO_NAME_TOO_LONG"
 CUSTOM_MODEL_PURPOSE_INVALID = "CUSTOM_MODEL_PURPOSE_INVALID"
-CUSTOM_MODEL_PURPOSES = ("chat", "embedding")
+CUSTOM_MODEL_PURPOSES = ("chat", "embedding", "decision")
 DEFAULT_CUSTOM_MODEL_PURPOSE = "chat"
 _COLUMNS = (
     "id",
@@ -35,20 +35,25 @@ _COLUMNS = (
 )
 BYOK_OPENAI_CREDENTIAL_TYPE = "uwork_byok_credential"
 BYOK_ANTHROPIC_CREDENTIAL_TYPE = "uwork_byok_anthropic_credential"
+BYOK_SYSTEMONE_CREDENTIAL_TYPE = "uwork_byok_systemone_credential"
 
 
 def credential_type_of(protocol: str) -> str:
+    if protocol == "systemone":
+        return BYOK_SYSTEMONE_CREDENTIAL_TYPE
     if protocol == "anthropic":
         return BYOK_ANTHROPIC_CREDENTIAL_TYPE
     return BYOK_OPENAI_CREDENTIAL_TYPE
 
 
 def purpose_protocol_valid(purpose: str, protocol: str) -> bool:
-    """用途值域与协议匹配：对话两协议均可；向量仅 openai（本地档本机直连）。"""
+    """用途值域与协议匹配：对话两协议均可；向量仅 openai；决策仅 systemone。"""
     if purpose not in CUSTOM_MODEL_PURPOSES:
         return False
     if purpose == "embedding":
         return protocol == "openai"
+    if purpose == "decision":
+        return protocol == "systemone"
     return protocol in ("openai", "anthropic")
 
 
@@ -67,7 +72,7 @@ def validate_dimensions(purpose: str, dimensions: int | None) -> None:
             raise CustomModelDimensionsInvalid("向量用途模型必须提供正整数维度")
         return
     if dimensions is not None:
-        raise CustomModelDimensionsInvalid("对话用途模型不得填写向量维度")
+        raise CustomModelDimensionsInvalid("非向量用途模型不得填写向量维度")
 
 
 class _UnsetType:

@@ -265,6 +265,84 @@ async def _describe_rerank_model(
     }
 
 
+def _describe_custom_decision(model_id: str) -> dict[str, Any]:
+    accessor = configured_custom_models()
+    if accessor is None:
+        return _unavailable("自定义模型登记未就绪", model_id=model_id, source="custom")
+    store, secrets = accessor
+    row = store.get(model_id.removeprefix(BYOK_MODEL_PREFIX))
+    label = None if row is None else row.label
+    if row is None or not row.enabled or row.purpose != "decision":
+        return _unavailable(
+            f"自定义决策模型不可用：{model_id}",
+            model_id=model_id,
+            label=label,
+            source="custom",
+        )
+    if not secrets.get(row.id):
+        return _unavailable(
+            f"自定义决策模型密钥尚未就绪：{model_id}",
+            model_id=model_id,
+            label=label,
+            source="custom",
+        )
+    return {
+        "model_id": model_id,
+        "label": label,
+        "source": "custom",
+        "available": True,
+        "reason": None,
+    }
+
+
+async def _describe_decision_model(
+    resolver: AccountMemoryModels, model_id: str | None, cache: dict[str, Any]
+) -> dict[str, Any]:
+    cleaned = (model_id or "").strip()
+    if not cleaned:
+        return _unavailable("账号级默认决策模型未配置")
+    if cleaned.startswith(BYOK_MODEL_PREFIX):
+        return _describe_custom_decision(cleaned)
+    label = display_name_of(cleaned)
+    rows, catalog_error = await _read_catalog_cached(resolver, cache)
+    if catalog_error is not None or rows is None:
+        return _unavailable(
+            f"云端模型目录不可达（{catalog_error}）",
+            model_id=cleaned,
+            label=label,
+            source="platform",
+        )
+    entry = platform_catalog_entry(rows, cleaned)
+    if entry is None:
+        return _unavailable(
+            f"决策模型不在平台目录：{cleaned}",
+            model_id=cleaned,
+            label=label,
+            source="platform",
+        )
+    if entry.model_purpose != "decision" or entry.billing_profile != "decision_input":
+        return _unavailable(
+            f"模型用途或计价形态不是决策模型：{cleaned}",
+            model_id=cleaned,
+            label=label,
+            source="platform",
+        )
+    if not entry.is_available:
+        return _unavailable(
+            f"决策模型不可用：{cleaned}",
+            model_id=cleaned,
+            label=label,
+            source="platform",
+        )
+    return {
+        "model_id": cleaned,
+        "label": label,
+        "source": "platform",
+        "available": True,
+        "reason": None,
+    }
+
+
 def build_model_defaults_router(
     server_url: str,
     *,
@@ -286,6 +364,7 @@ def build_model_defaults_router(
                 "memory_model": _unavailable(reason),
                 "embedding_model": {**_unavailable(reason), "dimensions": None},
                 "rerank_model": _unavailable(reason),
+                "decision_model": _unavailable(reason),
                 "updated_at": None,
             }
         catalog_cache: dict[str, Any] = {}
@@ -297,6 +376,9 @@ def build_model_defaults_router(
             ),
             "rerank_model": await _describe_rerank_model(
                 resolver, defaults.rerank_model_id, catalog_cache
+            ),
+            "decision_model": await _describe_decision_model(
+                resolver, defaults.decision_model_id, catalog_cache
             ),
             "updated_at": defaults.updated_at,
         }

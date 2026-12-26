@@ -130,6 +130,24 @@ def build_gateway_rerank_model(
     return model
 
 
+def build_gateway_decision_model(
+    server_url: str,
+    model_id: str,
+    *,
+    reply_hint: str = "unattributed",
+) -> Any:
+    """平台决策模型网关实例：经统一决策出口调用，逐调用带轮归属头（§6.5.8）。"""
+    from uwork_kernel.model.gateway_decision import GatewayDecisionClassifierModel
+
+    credential = GatewayCredential(
+        api_key=SecretStr(GATEWAY_TOKEN_PLACEHOLDER),
+        base_url=_gateway_base_url(server_url),
+    )
+    model = GatewayDecisionClassifierModel(credential=credential, model=model_id)
+    model.reply_hint = reply_hint
+    return model
+
+
 def build_gateway_embedding_model(
     server_url: str,
     model_id: str,

@@ -102,6 +102,21 @@ SYMBOL_ITEMS = [
         ],
     ),
     ("S-42", [("agentscope.tool", "AskUser")]),
+    (
+        "S-43",
+        [
+            ("agentscope.classifier", "ClassifierModelBase"),
+            ("agentscope.classifier", "BinaryQuestion"),
+            ("agentscope.classifier", "ChoiceQuestion"),
+            ("agentscope.classifier", "ScoreQuestion"),
+            ("agentscope.classifier", "BinaryAnswer"),
+            ("agentscope.classifier", "ChoiceAnswer"),
+            ("agentscope.classifier", "ScoreAnswer"),
+            ("agentscope.classifier", "RefusalAnswer"),
+            ("agentscope.classifier", "ClassifierResponse"),
+            ("agentscope.classifier", "ClassifierUsage"),
+        ],
+    ),
 ]
 
 # 2026-12-05 全生命周期整改新增依赖的官方 protected/公开成员面（子类覆写与混入截获点）。
@@ -119,6 +134,8 @@ MEMBER_ITEMS = [
      ["session_events", "SESSION_REPLAY_MAX_LEN"]),
     ("S-40", "agentscope.app.workspace_manager", "IsolationPolicy", ["PER_SESSION"]),
     ("S-41", "agentscope.workspace", "LocalWorkspace", ["list_skills"]),
+    ("S-44", "agentscope.permission", "PermissionDecision", ["bypass_immune"]),
+    ("S-45", "agentscope.middleware", "MiddlewareBase", ["on_check_permission"]),
 ]
 
 
@@ -184,7 +201,7 @@ def test_sentinel_registry_count():
     # 注册项＋独立哨兵测试（workspace_manager 隔离参数、LocalWorkspace instructions 参数、
     # LocalWorkspace list_skills 签名、ChatModelBase.Parameters、N-01～N-09、
     # ConfirmResult.rules、官方部分确认语义）
-    assert len(SYMBOL_ITEMS) + len(ASSEMBLY_ITEMS) + len(MEMBER_ITEMS) + 16 == 58
+    assert len(SYMBOL_ITEMS) + len(ASSEMBLY_ITEMS) + len(MEMBER_ITEMS) + 16 == 61
 
 
 def walk_routes(routes):

@@ -176,6 +176,13 @@ async def test_unconfigured_defaults_report_missing_without_fake_names() -> None
         "available": False,
         "reason": "账号级默认重排模型未配置",
     }
+    assert body["decision_model"] == {
+        "model_id": None,
+        "label": None,
+        "source": None,
+        "available": False,
+        "reason": "账号级默认决策模型未配置",
+    }
 
 
 @pytest.mark.parametrize(
@@ -202,6 +209,106 @@ async def test_unreachable_or_invalid_defaults_report_unavailable(kwargs: dict[s
     assert body["memory_model"] == expected
     assert body["embedding_model"] == {**expected, "dimensions": None}
     assert body["rerank_model"] == expected
+    assert body["decision_model"] == expected
+
+
+DECISION_CATALOG: list[dict[str, Any]] = [
+    {
+        "model_id": "dashscope/decision-model",
+        "is_available": True,
+        "model_purpose": "decision",
+        "billing_profile": "decision_input",
+    },
+]
+
+
+async def test_platform_decision_model_status_by_descriptor() -> None:
+    unconfigured, _ = _app()
+    body = await _get(unconfigured)
+    assert body["decision_model"] == {
+        "model_id": None,
+        "label": None,
+        "source": None,
+        "available": False,
+        "reason": "账号级默认决策模型未配置",
+    }
+
+    ready, _ = _app(
+        {**DEFAULTS, "decision_model_id": "dashscope/decision-model"},
+        catalog=[*CATALOG, *DECISION_CATALOG],
+    )
+    ready_body = await _get(ready)
+    assert ready_body["decision_model"] == {
+        "model_id": "dashscope/decision-model",
+        "label": "Dashscope/decision-Model",
+        "source": "platform",
+        "available": True,
+        "reason": None,
+    }
+
+    wrong_purpose, _ = _app(
+        {**DEFAULTS, "decision_model_id": "openai/text-embedding-3-small"},
+        catalog=[*CATALOG, *DECISION_CATALOG],
+    )
+    wrong_body = await _get(wrong_purpose)
+    assert wrong_body["decision_model"]["available"] is False
+    assert wrong_body["decision_model"]["reason"] == (
+        "模型用途或计价形态不是决策模型：openai/text-embedding-3-small"
+    )
+
+    unavailable, _ = _app(
+        {**DEFAULTS, "decision_model_id": "dashscope/decision-model"},
+        catalog=[
+            *CATALOG,
+            {**DECISION_CATALOG[0], "is_available": False},
+        ],
+    )
+    down = await _get(unavailable)
+    assert down["decision_model"]["available"] is False
+    assert down["decision_model"]["reason"] == "决策模型不可用：dashscope/decision-model"
+
+
+async def test_custom_decision_model_status_reflects_registry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, secrets = _store(tmp_path, monkeypatch)
+    row = store.create(
+        label="内网决策模型",
+        provider="custom",
+        protocol="systemone",
+        base_url="https://decision.intra.example/systemone",
+        upstream_model="decision-model",
+        context_size=8192,
+        supports_thinking=False,
+        credential_id="cred-decision",
+        purpose="decision",
+    )
+    model_id = f"byok:{row.id}"
+    app, _ = _app({**DEFAULTS, "decision_model_id": model_id})
+
+    missing_secret = await _get(app)
+    assert missing_secret["decision_model"] == {
+        "model_id": model_id,
+        "label": "内网决策模型",
+        "source": "custom",
+        "available": False,
+        "reason": f"自定义决策模型密钥尚未就绪：{model_id}",
+    }
+
+    secrets.put(row.id, "sk-user")
+    ready = await _get(app)
+    assert ready["decision_model"] == {
+        "model_id": model_id,
+        "label": "内网决策模型",
+        "source": "custom",
+        "available": True,
+        "reason": None,
+    }
+
+    store.update(row.id, enabled=False)
+    disabled = await _get(app)
+    assert disabled["decision_model"]["available"] is False
+    assert disabled["decision_model"]["reason"] == f"自定义决策模型不可用：{model_id}"
 
 
 async def test_custom_chat_model_status_reflects_registry(

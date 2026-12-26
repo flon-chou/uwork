@@ -311,6 +311,70 @@ async def test_custom_decision_model_status_reflects_registry(
     assert disabled["decision_model"]["reason"] == f"自定义决策模型不可用：{model_id}"
 
 
+async def test_enabled_custom_decision_overrides_platform_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, secrets = _store(tmp_path, monkeypatch)
+    row = store.create(
+        label="内网决策模型",
+        provider="custom",
+        protocol="systemone",
+        base_url="https://decision.intra.example/systemone",
+        upstream_model="decision-model",
+        context_size=8192,
+        supports_thinking=False,
+        credential_id="cred-decision-override",
+        purpose="decision",
+    )
+    secrets.put(row.id, "sk-user")
+    custom_id = f"byok:{row.id}"
+    app, _ = _app(
+        {**DEFAULTS, "decision_model_id": "dashscope/decision-model"},
+        catalog=[*CATALOG, *DECISION_CATALOG],
+    )
+    body = await _get(app)
+    assert body["decision_model"] == {
+        "model_id": custom_id,
+        "label": "内网决策模型",
+        "source": "custom",
+        "available": True,
+        "reason": None,
+    }
+
+    store.update(row.id, enabled=False)
+    fallback = await _get(app)
+    assert fallback["decision_model"] == {
+        "model_id": "dashscope/decision-model",
+        "label": "Dashscope/decision-Model",
+        "source": "platform",
+        "available": True,
+        "reason": None,
+    }
+
+
+async def test_custom_decision_with_non_systemone_protocol_reports_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, secrets = _store(tmp_path, monkeypatch)
+    row = store.create(
+        label="协议不符决策模型",
+        provider="custom",
+        protocol="openai",
+        base_url="https://decision.intra.example/systemone",
+        upstream_model="decision-model",
+        context_size=8192,
+        supports_thinking=False,
+        credential_id="cred-decision-protocol",
+        purpose="decision",
+    )
+    secrets.put(row.id, "sk-user")
+    model_id = f"byok:{row.id}"
+    app, _ = _app({**DEFAULTS, "decision_model_id": model_id})
+    body = await _get(app)
+    assert body["decision_model"]["available"] is False
+    assert body["decision_model"]["reason"] == f"自定义决策模型不可用：{model_id}"
+
+
 async def test_custom_chat_model_status_reflects_registry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

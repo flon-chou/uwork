@@ -39,6 +39,7 @@ from pydantic import SecretStr
 from uwork_kernel.model.gateway import GatewayCredential, gateway_headers
 from uwork_kernel.platform import runtime_auth as auth
 from uwork_kernel.platform.assembly_timing import mark_assembly
+from uwork_kernel.platform.path_policy import system_resolve
 from uwork_kernel.platform.runtime_auth import (
     GATEWAY_TOKEN_PLACEHOLDER,
     KERNEL_AUTH_UNAVAILABLE,
@@ -76,24 +77,33 @@ def _validate_custom_endpoint(url: str) -> None:
         or parts.fragment
     ):
         raise ValueError("自定义决策模型地址格式无效")
-    host = parts.hostname.lower().strip("[]")
-    if host in _METADATA_HOSTS:
-        raise ValueError("自定义决策模型地址不允许指向云元数据")
+    host = parts.hostname.lower().rstrip(".")
+    if host in _METADATA_HOSTS or host == "localhost" or host.endswith(".localhost"):
+        raise ValueError("自定义决策模型地址不允许指向云元数据或本机")
     if _allow_private_network():
         return
     try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        return
-    if (
-        address.is_private
-        or address.is_loopback
-        or address.is_link_local
-        or address.is_multicast
-        or address.is_reserved
-        or address.is_unspecified
-    ):
-        raise ValueError("自定义决策模型地址不允许指向内网或本机")
+        addresses = system_resolve(host)
+    except OSError as exc:
+        raise ValueError("自定义决策模型地址无法解析") from exc
+    if not addresses:
+        raise ValueError("自定义决策模型地址无法解析")
+    for raw in addresses:
+        try:
+            address = ipaddress.ip_address(raw.split("%", 1)[0])
+        except ValueError as exc:
+            raise ValueError("自定义决策模型地址解析结果无效") from exc
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+            address = address.ipv4_mapped
+        if (
+            address.is_private
+            or address.is_loopback
+            or address.is_link_local
+            or address.is_multicast
+            or address.is_reserved
+            or address.is_unspecified
+        ):
+            raise ValueError("自定义决策模型地址不允许指向内网或本机")
 
 
 def _serialize_question(question: ClassifierQuestion) -> dict[str, Any]:

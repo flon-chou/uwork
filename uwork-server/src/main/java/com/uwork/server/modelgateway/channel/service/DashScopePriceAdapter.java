@@ -65,7 +65,7 @@ public class DashScopePriceAdapter implements ProviderPriceAdapter {
     private static final Set<String> EMBEDDING_REALTIME = Set.of(EMBEDDING_TOKEN);
     private static final Set<String> EMBEDDING_BATCH_TYPES = Set.of(EMBEDDING_TOKEN_BATCH);
     private static final Set<String> RERANK_REALTIME = Set.of(EMBEDDING_TOKEN);
-    // 决策模型百炼价格 type 待真实凭据同步核对；先按对话输入 token 形态最小登记
+    // 决策模型百炼价格 type 首期按对话输入 token 形态（input_token）绑定；上线前须以真实百炼价格同步输出核对
     private static final Set<String> DECISION_REALTIME = Set.of(INPUT_TOKEN);
 
     private static Set<String> realtimeFor(BillingProfile profile) {

@@ -263,6 +263,7 @@
   - Given 平台目录含 `model_purpose=decision` 模型，When 客户端筛选聊天模型，Then `decision` 与 `unknown` 一并排除；不进聊天模型选择器（含草稿默认模型解析）、模型偏好管理弹窗偏好表与组织授权模型展示；不按 `capabilities` 推断用途。
   - Given 账号级默认模型只读状态，When 读取 `GET /v1/model-defaults`，Then 响应增 `decision_model`（含可用/来源/原因；未配置为未配置状态、不显示假模型名）；客户端任何位置不展示决策模型（名称、来源、配置版本与就绪状态），不提供选择、切换或保存控件。
   - Given 自定义模型登记，When 选择用途「决策」，Then 仅接受 System One 协议（`systemone`）并登记完整端点 URL 与自有密钥；提交 `purpose=decision`、`dimensions` 为空；该模型不进聊天模型选择器；协议不匹配拒绝 `CUSTOM_MODEL_PURPOSE_INVALID`、不写入。
+  - Given 本机自定义模型，When 启用用途为「决策」的自定义模型，Then 账号级决策模型优先使用该自定义模型（本机覆盖；本机最多启用一条决策用途自定义模型，新建/启用一条自动停用其他决策用途自定义模型；禁用后回落平台默认 `decision_model_id`，均无则关闭）；客户端不新增决策模型选择/切换控件；`GET /v1/model-defaults` 的 `decision_model` 如实反映来源（custom/platform）与可用性。
   - Given 自定义模型列表与编辑，Then 列表标签区分对话/向量/决策；决策用途不出现思考档位、上下文窗口与向量维度控件。
   - Given 决策模型用于知识检索过滤与权限确认风险辅助，Then 客户端不新增设置项或控件（策略参数为代码常量）；权限确认卡仅在官方确认卡消息文案位附辅助风险提示，不显示模型名与判定明细。
 - **界面与交互要点**：设置中心「模型」页只承载自定义模型；决策用途行标签为「决策」，协议选项仅 System One；决策模型不在客户端任何位置展示。

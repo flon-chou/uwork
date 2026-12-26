@@ -264,13 +264,15 @@ async def test_kb_attribution_middleware_seeds_reply_hint() -> None:
         yield SimpleNamespace(type="REPLY_END")
 
     rerank = SimpleNamespace(reply_hint="unattributed")
-    middleware = KbAttributionMiddleware([handle], rerank)
+    decision = SimpleNamespace(reply_hint="unattributed")
+    middleware = KbAttributionMiddleware([handle], rerank, decision)
     events = []
     async for event in middleware.on_reply(agent, {"inputs": None}, stream):
         events.append(event)
     assert [event.type for event in events] == ["REPLY_START", "REPLY_END"]
     assert model.reply_hint == "reply-round-1"
     assert rerank.reply_hint == "reply-round-1"
+    assert decision.reply_hint == "reply-round-1"
 
     async def stream_resume(**kwargs: Any) -> AsyncIterator[Any]:
         del kwargs
@@ -281,6 +283,7 @@ async def test_kb_attribution_middleware_seeds_reply_hint() -> None:
         pass
     assert model.reply_hint == "reply-continued-1"
     assert rerank.reply_hint == "reply-continued-1"
+    assert decision.reply_hint == "reply-continued-1"
 
 
 async def test_retrieval_failure_explicit_retryable_event() -> None:

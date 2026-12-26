@@ -107,25 +107,58 @@ class DecisionGatewayCodecTest {
     }
 
     @Test
-    void imagesAcceptBase64AndDataUrlOnlyAndAtMostFour() throws Exception {
+    void imagesAcceptOfficialBase64AndDataUrlAndAssetsMapOnly() throws Exception {
         var dataUrl = codec.decodeDecision(bytes(
                 "{\"model\":\"m\",\"state\":\"s\",\"questions\":{\"q1\":{\"type\":\"noul\"}},"
-                        + "\"images\":[\"data:image/png;base64,aGVsbG8=\"]}"));
-        assertThat(dataUrl.payload().path("images").size()).isEqualTo(1);
+                        + "\"image\":{\"url\":\"data:image/png;base64,aGVsbG8=\",\"type\":\"image\"}}"));
+        assertThat(dataUrl.payload().path("image").path("url").asText()).startsWith("data:image/");
+
+        var images = codec.decodeDecision(bytes(
+                "{\"model\":\"m\",\"state\":\"s\",\"questions\":{\"q1\":{\"type\":\"noul\"}},"
+                        + "\"images\":[{\"url\":\"data:image/png;base64,aGVsbG8=\"},"
+                        + "{\"data_base64\":\"aGVsbG8=\",\"type\":\"image\"}]}"));
+        assertThat(images.payload().path("images").size()).isEqualTo(2);
+
+        var assets = codec.decodeDecision(bytes(
+                "{\"model\":\"m\",\"state\":\"s\",\"questions\":{\"q1\":{\"type\":\"noul\"}},"
+                        + "\"assets\":{\"order\":{\"type\":\"image\",\"data_base64\":\"aGVsbG8=\"}}}"));
+        assertThat(assets.payload().path("assets").path("order").path("type").asText())
+                .isEqualTo("image");
 
         for (String body : new String[] {
                 "{\"model\":\"m\",\"state\":\"s\",\"questions\":{\"q1\":{\"type\":\"noul\"}},"
                         + "\"image\":\"https://evil.invalid/x.png\"}",
                 "{\"model\":\"m\",\"state\":\"s\",\"questions\":{\"q1\":{\"type\":\"noul\"}},"
+                        + "\"image\":\"data:image/png;base64,aGVsbG8=\"}",
+                "{\"model\":\"m\",\"state\":\"s\",\"questions\":{\"q1\":{\"type\":\"noul\"}},"
                         + "\"image\":{\"url\":\"https://evil.invalid/x.png\"}}",
+                "{\"model\":\"m\",\"state\":\"s\",\"questions\":{\"q1\":{\"type\":\"noul\"}},"
+                        + "\"image\":{\"url\":\"http://evil.invalid/x.png\"}}",
+                "{\"model\":\"m\",\"state\":\"s\",\"questions\":{\"q1\":{\"type\":\"noul\"}},"
+                        + "\"image\":{\"data\":\"data:image/png;base64,aGVsbG8=\"}}",
                 "{\"model\":\"m\",\"state\":\"s\",\"questions\":{\"q1\":{\"type\":\"noul\"}},"
                         + "\"image\":{\"data_base64\":\"http://evil.invalid/x.png\"}}",
                 "{\"model\":\"m\",\"state\":\"s\",\"questions\":{\"q1\":{\"type\":\"noul\"}},"
+                        + "\"image\":{\"data_base64\":\"data:image/png;base64,aGVsbG8=\"}}",
+                "{\"model\":\"m\",\"state\":\"s\",\"questions\":{\"q1\":{\"type\":\"noul\"}},"
+                        + "\"image\":{\"data_base64\":\"aGVsbG8=\",\"url\":\"data:image/png;base64,aGVsbG8=\"}}",
+                "{\"model\":\"m\",\"state\":\"s\",\"questions\":{\"q1\":{\"type\":\"noul\"}},"
+                        + "\"image\":{\"data_base64\":\"aGVsbG8=\",\"type\":\"photo\"}}",
+                "{\"model\":\"m\",\"state\":\"s\",\"questions\":{\"q1\":{\"type\":\"noul\"}},"
                         + "\"image\":{},\"images\":[]}",
                 "{\"model\":\"m\",\"state\":\"s\",\"questions\":{\"q1\":{\"type\":\"noul\"}},"
-                        + "\"images\":[\"a\",\"b\",\"c\",\"d\",\"e\"]}",
+                        + "\"images\":[\"data:image/png;base64,aGVsbG8=\"]}",
                 "{\"model\":\"m\",\"state\":\"s\",\"questions\":{\"q1\":{\"type\":\"noul\"}},"
-                        + "\"image\":{\"data_base64\":\"aGVsbG8=\"},\"images\":[\"data:image/png;base64,aGVsbG8=\"]}",
+                        + "\"images\":[{\"data_base64\":\"aGVsbG8=\"},{\"data_base64\":\"aGVsbG8=\"},"
+                        + "{\"data_base64\":\"aGVsbG8=\"},{\"data_base64\":\"aGVsbG8=\"},"
+                        + "{\"data_base64\":\"aGVsbG8=\"}]}",
+                "{\"model\":\"m\",\"state\":\"s\",\"questions\":{\"q1\":{\"type\":\"noul\"}},"
+                        + "\"assets\":[{\"type\":\"image\",\"data_base64\":\"aGVsbG8=\"}]}",
+                "{\"model\":\"m\",\"state\":\"s\",\"questions\":{\"q1\":{\"type\":\"noul\"}},"
+                        + "\"assets\":{\"order\":{\"data_base64\":\"aGVsbG8=\"}}}",
+                "{\"model\":\"m\",\"state\":\"s\",\"questions\":{\"q1\":{\"type\":\"noul\"}},"
+                        + "\"image\":{\"data_base64\":\"aGVsbG8=\"},"
+                        + "\"images\":[{\"data_base64\":\"aGVsbG8=\"}]}",
         }) {
             assertThatThrownBy(() -> codec.decodeDecision(bytes(body)))
                     .as(body)

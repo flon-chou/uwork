@@ -26,6 +26,7 @@ def test_custom_model_capabilities_follow_local_purpose() -> None:
     assert custom_model_capabilities("chat") == ["text"]
     assert custom_model_capabilities(None) == ["text"]
     assert custom_model_capabilities("embedding") == ["embedding"]
+    assert custom_model_capabilities("decision") == []
 
 
 async def test_models_endpoint_emits_capabilities_for_platform_rows() -> None:

@@ -187,11 +187,17 @@ class RecordingRerankModel(ChatModelBase):
 
 
 class KbAttributionMiddleware(MiddlewareBase):
-    """会话内检索轮归属：每轮把 reply_id 种入挂接库句柄的嵌入模型。"""
+    """会话内检索轮归属：每轮把 reply_id 种入挂接库句柄的嵌入模型与重排/决策模型。"""
 
-    def __init__(self, handles: list[Any], rerank_model: Any = None) -> None:
+    def __init__(
+        self,
+        handles: list[Any],
+        rerank_model: Any = None,
+        decision_model: Any = None,
+    ) -> None:
         self._handles = handles
         self._rerank_model = rerank_model
+        self._decision_model = decision_model
 
     def _seed(self, reply_id: str) -> None:
         for handle in self._handles:
@@ -200,6 +206,8 @@ class KbAttributionMiddleware(MiddlewareBase):
                 model.reply_hint = reply_id
         if self._rerank_model is not None and hasattr(self._rerank_model, "reply_hint"):
             self._rerank_model.reply_hint = reply_id
+        if self._decision_model is not None and hasattr(self._decision_model, "reply_hint"):
+            self._decision_model.reply_hint = reply_id
 
     async def on_reply(
         self,
@@ -359,7 +367,7 @@ def build_rag_middleware_factory(
                 rerank = None
         elif rerank_model_provider is not None:
             rerank = await resolve_platform_rerank_model(rerank_model_provider, monitor)
-        middlewares.append(KbAttributionMiddleware(handles, rerank))
+        middlewares.append(KbAttributionMiddleware(handles, rerank, decision_model))
         rag = RAGMiddleware(
             knowledge_bases=handles,
             parameters=RAGMiddleware.Parameters(mode="agentic", top_k=5),

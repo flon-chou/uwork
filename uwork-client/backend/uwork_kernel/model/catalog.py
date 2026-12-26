@@ -209,7 +209,11 @@ def _capabilities_of(raw: Any) -> list[str] | None:
 
 def custom_model_capabilities(purpose: str | None) -> list[str]:
     """自定义模型行按本机用途映射能力标签（仅展示与筛选，不参与路由/计费）。"""
-    return ["embedding"] if purpose == "embedding" else ["text"]
+    if purpose == "embedding":
+        return ["embedding"]
+    if purpose == "decision":
+        return []
+    return ["text"]
 
 
 def official_cards() -> list[ModelCard]:

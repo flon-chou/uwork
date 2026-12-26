@@ -233,7 +233,7 @@ buffer  = min(0.20, trigger - 0.05)
 |---|---|
 | 账号级第四项 | `system_model_defaults.decision_model_id`（平台级默认决策模型，空串＝未配置，关闭决策辅助）；与记忆/向量/重排并列（§9.11、§2.7.1 V34）；客户端不提供设置入口、客户端任何位置不展示决策模型（名称、来源、配置版本与就绪状态），不进聊天模型选择器、模型偏好表与组织授权展示 |
 | 默认来源与候选 | 默认值取平台管理端配置；候选按 descriptor `model_purpose=decision` 且 `billing_profile=decision_input` 且默认用途就绪（启用渠道、生效平台价与供应商原价按 profile 完整），不要求模型已上架；显式下架（`is_available=false`）不可选；`unknown` fail-closed 不入候选；用途/计价形态不符或未就绪拒绝设置（`MODEL_NOT_READY`）；并发写入版本冲突 409 `MODEL_DEFAULTS_VERSION_CONFLICT`；`GET /v1/model-defaults` 增只读 `decision_model` 状态（可用/来源/原因），未配置显式表示未配置、不编造假模型名 |
-| 平台与自定义 | 平台决策模型经模型网关统一决策出口（§6.5.8）调用并按输入维度计费（§5.13.3，`source=decision`）；自定义决策模型（§8.19.3，`purpose=decision`、协议 `systemone`）本机直连、不收费、不建轮不计费 |
+| 平台与自定义 | 平台决策模型经模型网关统一决策出口（§6.5.8）调用并按输入维度计费（§5.13.3，`source=decision`）；自定义决策模型（§8.19.3，`purpose=decision`、协议 `systemone`）本机直连、不收费、不建轮不计费；**本机存在已启用的自定义决策模型时优先于平台默认（本机覆盖；本机最多启用一条决策用途自定义模型，新建/启用一条自动停用其他决策用途自定义模型；客户端不新增控件，由自定义模型列表既有启用开关控制），未启用时使用平台默认 `decision_model_id`，均无则关闭**；`GET /v1/model-defaults` 只读投影如实反映生效来源（custom/platform）与可用性 |
 | 消费场景 | 首期用于知识库检索相关性过滤（§8.19.2 保留件 10）与普通权限确认风险辅助（§8.4）；未配置/不可用/超时静默降级并按场景写零正文审计 `decision.assist_degraded`（§8.19.1）；未配置＝关闭，不阻断、不改既有检索与权限判定语义 |
 | 验收 | 管理端可配置 `decision_model_id` 且仅接受 `decision`+`decision_input` 就绪模型；内核只读投影如实返回 `decision_model` 状态；决策调用按输入计费 `source=decision`；未配置/不可用按矩阵降级并写 `decision.assist_degraded` 审计（US-PLT-24、US-CLI-211～213） |
 

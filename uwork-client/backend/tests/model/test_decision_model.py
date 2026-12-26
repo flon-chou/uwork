@@ -330,6 +330,9 @@ async def test_custom_decision_model_posts_to_full_endpoint_without_gateway_head
 ) -> None:
     captured: dict[str, Any] = {}
     _install_fake_http(monkeypatch, captured, _FakeResponse(200, _response_body()))
+    monkeypatch.setattr(
+        decision_module, "system_resolve", lambda host: ["93.184.216.34"]
+    )
     model = CustomDecisionClassifierModel(
         base_url="https://decision.intra.example/custom/systemone",
         api_key="sk-custom-decision",
@@ -345,6 +348,42 @@ async def test_custom_decision_model_posts_to_full_endpoint_without_gateway_head
         "state": "state-text",
         "questions": {"q1": {"type": "noul", "instructions": "相关?"}},
     }
+
+
+def test_custom_decision_model_rejects_private_hostname_and_dns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("UWORK_BYOK_ALLOW_PRIVATE_NETWORK", raising=False)
+    with pytest.raises(ValueError):
+        CustomDecisionClassifierModel(
+            base_url="http://localhost:9999/systemone",
+            api_key="sk",
+            model="decision-model",
+        )
+    with pytest.raises(ValueError):
+        CustomDecisionClassifierModel(
+            base_url="http://metadata.google.internal/systemone",
+            api_key="sk",
+            model="decision-model",
+        )
+    monkeypatch.setattr(
+        decision_module, "system_resolve", lambda host: ["10.0.0.7"]
+    )
+    with pytest.raises(ValueError):
+        CustomDecisionClassifierModel(
+            base_url="https://decision.intra.example/systemone",
+            api_key="sk",
+            model="decision-model",
+        )
+    monkeypatch.setattr(
+        decision_module, "system_resolve", lambda host: ["93.184.216.34"]
+    )
+    model = CustomDecisionClassifierModel(
+        base_url="https://decision.intra.example/systemone",
+        api_key="sk",
+        model="decision-model",
+    )
+    assert model.model == "decision-model"
 
 
 def test_custom_decision_model_rejects_private_literal_unless_allowed(
@@ -385,6 +424,9 @@ async def test_resolve_decision_model_byok_returns_custom_without_gateway_calls(
     secrets = CustomModelSecretStore()
     monkeypatch.setattr(custom_models, "_STORE", store)
     monkeypatch.setattr(custom_models, "_SECRETS", secrets)
+    monkeypatch.setattr(
+        decision_module, "system_resolve", lambda host: ["93.184.216.34"]
+    )
     row = store.create(
         label="内网决策",
         provider="custom",
@@ -418,11 +460,7 @@ async def test_resolve_decision_model_byok_returns_custom_without_gateway_calls(
     model = await models.resolve_decision_model()
     assert isinstance(model, CustomDecisionClassifierModel)
     assert model.model == "decision-model"
-    assert [request.url.path for request in captured] == [
-        "/api/v1/model-defaults",
-        "/api/v1/model-defaults",
-    ]
-    assert all("model-gateway" not in request.url.path for request in captured)
+    assert captured == []
 
     chat_row = store.create(
         label="对话",
@@ -436,6 +474,7 @@ async def test_resolve_decision_model_byok_returns_custom_without_gateway_calls(
         purpose="chat",
     )
     secrets.put(chat_row.id, "sk-chat")
+    store.update(row.id, enabled=False)
 
     def wrong_handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"version": 1, "decision_model_id": f"byok:{chat_row.id}",
@@ -450,3 +489,106 @@ async def test_resolve_decision_model_byok_returns_custom_without_gateway_calls(
     with pytest.raises(ModelConfigUnavailable) as wrong_purpose:
         await wrong.resolve_decision_model()
     assert wrong_purpose.value.reason == REASON_MODEL_UNAVAILABLE
+
+
+async def test_enabled_custom_decision_model_selection_order_and_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import uwork_kernel.model.custom as custom_models
+    from tests.support.schema import create_platform_schema
+    from uwork_kernel.model.config import enabled_custom_model_id
+    from uwork_kernel.model.custom_store import CustomModelSecretStore, CustomModelStore
+
+    db = tmp_path / "platform.db"
+    create_platform_schema(db)
+    store = CustomModelStore(db)
+    secrets = CustomModelSecretStore()
+    monkeypatch.setattr(custom_models, "_STORE", store)
+    monkeypatch.setattr(custom_models, "_SECRETS", secrets)
+    monkeypatch.setattr(
+        decision_module, "system_resolve", lambda host: ["93.184.216.34"]
+    )
+    first = store.create(
+        label="内网决策一",
+        provider="custom",
+        protocol="systemone",
+        base_url="https://decision.intra.example/systemone",
+        upstream_model="decision-model",
+        context_size=8192,
+        supports_thinking=False,
+        credential_id="cred-decision-1",
+        purpose="decision",
+    )
+    secrets.put(first.id, "sk-one")
+    second = store.create(
+        label="内网决策二",
+        provider="custom",
+        protocol="systemone",
+        base_url="https://decision.intra.example/systemone",
+        upstream_model="decision-model",
+        context_size=8192,
+        supports_thinking=False,
+        credential_id="cred-decision-2",
+        purpose="decision",
+    )
+    secrets.put(second.id, "sk-two")
+    assert enabled_custom_model_id("decision") == f"byok:{second.id}"
+    assert store.get(first.id).enabled is False
+    store.update(first.id, enabled=True)
+    assert enabled_custom_model_id("decision") == f"byok:{first.id}"
+    assert store.get(second.id).enabled is False
+    store.update(first.id, enabled=False)
+    assert enabled_custom_model_id("decision") is None
+
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        if request.url.path == "/api/v1/models":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "model_id": "dashscope/decision-model",
+                        "is_available": True,
+                        "model_purpose": "decision",
+                        "billing_profile": "decision_input",
+                    }
+                ],
+            )
+        return httpx.Response(
+            200,
+            json={
+                "version": 1,
+                "decision_model_id": "dashscope/decision-model",
+                "memory_model_id": None,
+                "embedding_model_id": None,
+                "rerank_model_id": None,
+                "updated_at": None,
+            },
+        )
+
+    models = AccountMemoryModels(
+        "http://cloud.test",
+        transport=httpx.MockTransport(handler),
+        auth_state=RuntimeAuthState("login-token", "gw-token"),
+    )
+    store.update(second.id, enabled=True)
+    custom_model = await models.resolve_decision_model()
+    assert isinstance(custom_model, CustomDecisionClassifierModel)
+    assert store.get(first.id).enabled is False
+    assert captured == []
+
+    store.update(first.id, enabled=True)
+    resolved = await models.resolve_decision_model()
+    assert isinstance(resolved, CustomDecisionClassifierModel)
+    assert store.get(second.id).enabled is False
+    assert captured == []
+
+    store.update(first.id, enabled=False)
+    platform_model = await models.resolve_decision_model()
+    assert isinstance(platform_model, GatewayDecisionClassifierModel)
+    assert [request.url.path for request in captured] == [
+        "/api/v1/model-defaults",
+        "/api/v1/models",
+    ]

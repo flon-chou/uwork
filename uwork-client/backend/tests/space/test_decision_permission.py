@@ -175,6 +175,7 @@ async def test_high_risk_ordinary_ask_escalates_to_bypass_immune_keeping_fields(
     assert base.message in result.message
     assert "辅助风险" in result.message
     assert result.decision_reason is not None and result.decision_reason != base.decision_reason
+    assert base.decision_reason in result.decision_reason
     assert "辅助风险" in result.decision_reason
     state, qs = model.calls[0]
     assert state["tool"] == "Bash"
@@ -192,6 +193,43 @@ async def test_low_risk_returns_base_identity() -> None:
     assert len(calls) == 1
     assert len(model.calls) == 1
     assert PERMISSION_ASSIST_RISK_THRESHOLD == 0.6
+
+
+async def test_on_check_permission_seeds_current_reply_hint() -> None:
+    class ReplyAwareModel(FakeDecisionModel):
+        def __init__(self) -> None:
+            super().__init__({})
+            self.reply_hint = "unattributed"
+            self.seen_reply_hints: list[str] = []
+
+        async def __call__(
+            self, state: Any, qs: dict[str, ClassifierQuestion], **kwargs: Any
+        ) -> ClassifierResponse:
+            self.seen_reply_hints.append(self.reply_hint)
+            return await super().__call__(state, qs, **kwargs)
+
+    model = ReplyAwareModel()
+    middleware = DecisionPermissionAssistMiddleware(model)
+    tool_call = SimpleNamespace(state=ToolCallState.PENDING)
+    tool = SimpleNamespace(name="Bash")
+    input_kwargs = {
+        "tool_call": tool_call,
+        "tool": tool,
+        "tool_input": {"command": "rm -rf /tmp/x"},
+    }
+
+    async def next_handler(**kwargs: Any) -> PermissionDecision:
+        del kwargs
+        return _ask()
+
+    result = await middleware.on_check_permission(
+        SimpleNamespace(state=SimpleNamespace(reply_id="reply-perm-1")),
+        input_kwargs,
+        next_handler,
+    )
+    assert result.behavior == PermissionBehavior.ASK
+    assert model.reply_hint == "reply-perm-1"
+    assert model.seen_reply_hints == ["reply-perm-1"]
 
 
 async def test_model_failure_timeout_returns_base_and_writes_zero_body_audit(

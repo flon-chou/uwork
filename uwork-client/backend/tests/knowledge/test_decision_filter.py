@@ -302,9 +302,7 @@ async def test_factory_wraps_handles_only_when_model_available_and_disclosure_co
     local_handle = SimpleNamespace(
         name="本地库",
         description="",
-        embedding_model=SimpleNamespace(
-            credential=SimpleNamespace(type="uwork_byok_systemone_credential")
-        ),
+        embedding_model=SimpleNamespace(credential=SimpleNamespace(type="ollama_credential")),
         searches=0,
     )
 
@@ -335,6 +333,23 @@ async def test_factory_wraps_handles_only_when_model_available_and_disclosure_co
     confirmed = await platform_kb_factory("user", "agent", "session-1")
     rag_confirmed = next(m for m in confirmed if type(m).__name__ == "RAGMiddleware")
     assert isinstance(rag_confirmed._knowledge_bases[0], DecisionFilteringHandle)
+
+    # 工厂装配的 KbAttributionMiddleware 须把当前轮 reply_id 种入决策模型
+    attribution = next(
+        m for m in confirmed if type(m).__name__ == "KbAttributionMiddleware"
+    )
+
+    async def reply_stream(**kwargs: Any) -> Any:
+        del kwargs
+        yield SimpleNamespace(type="REPLY_START", reply_id="reply-kb-1")
+
+    async for _ in attribution.on_reply(
+        SimpleNamespace(state=SimpleNamespace(reply_id="")),
+        {"inputs": None},
+        reply_stream,
+    ):
+        pass
+    assert platform_model.reply_hint == "reply-kb-1"
 
     async def failing_provider() -> ClassifierModelBase:
         raise ModelConfigUnavailable(

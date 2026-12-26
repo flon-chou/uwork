@@ -43,6 +43,16 @@ def _decision_unavailable(message: str, reason: str) -> ModelConfigUnavailable:
     return ModelConfigUnavailable(DECISION_MODEL_UNAVAILABLE, message, reason=reason)
 
 
+def enabled_custom_model_id(purpose: str) -> str | None:
+    """本机启用的自定义模型 ID；同一用途最多启用一条，未启用返回 None。"""
+    accessor = configured_custom_models()
+    if accessor is None:
+        return None
+    store, _ = accessor
+    rows = [row for row in store.list(enabled_only=True) if row.purpose == purpose]
+    return f"{BYOK_MODEL_PREFIX}{rows[0].id}" if rows else None
+
+
 class ModelConfigUnavailable(RuntimeError):
     """模型或凭证不可用，沿用已登记产品错误码；reason 供装配降级审计分类。"""
 
@@ -240,7 +250,10 @@ class AccountMemoryModels:
         )
 
     async def resolve_decision_model(self) -> ClassifierModelBase | None:
-        """账号级默认决策模型：未配置返回 None；平台/自定义不可用抛 ModelConfigUnavailable。"""
+        """账号级决策模型：本机启用自定义模型优先，否则平台默认；均未配置返回 None。"""
+        custom_model_id = enabled_custom_model_id("decision")
+        if custom_model_id is not None:
+            return self._custom_decision_model(custom_model_id)
         try:
             defaults = await self.read_defaults()
         except _DefaultsUnavailable as exc:

@@ -15,7 +15,7 @@ import httpx
 from fastapi import APIRouter
 
 from uwork_kernel.model.catalog import ModelCatalogUnavailable
-from uwork_kernel.model.config import AccountMemoryModels
+from uwork_kernel.model.config import AccountMemoryModels, enabled_custom_model_id
 from uwork_kernel.model.custom import configured_custom_models
 from uwork_kernel.model.custom_store import BYOK_MODEL_PREFIX
 from uwork_kernel.model.descriptor import platform_catalog_entry
@@ -272,7 +272,12 @@ def _describe_custom_decision(model_id: str) -> dict[str, Any]:
     store, secrets = accessor
     row = store.get(model_id.removeprefix(BYOK_MODEL_PREFIX))
     label = None if row is None else row.label
-    if row is None or not row.enabled or row.purpose != "decision":
+    if (
+        row is None
+        or not row.enabled
+        or row.purpose != "decision"
+        or row.protocol != "systemone"
+    ):
         return _unavailable(
             f"自定义决策模型不可用：{model_id}",
             model_id=model_id,
@@ -298,6 +303,9 @@ def _describe_custom_decision(model_id: str) -> dict[str, Any]:
 async def _describe_decision_model(
     resolver: AccountMemoryModels, model_id: str | None, cache: dict[str, Any]
 ) -> dict[str, Any]:
+    custom_model_id = enabled_custom_model_id("decision")
+    if custom_model_id is not None:
+        return _describe_custom_decision(custom_model_id)
     cleaned = (model_id or "").strip()
     if not cleaned:
         return _unavailable("账号级默认决策模型未配置")

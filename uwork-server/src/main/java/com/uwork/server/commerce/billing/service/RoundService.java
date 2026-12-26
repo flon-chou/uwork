@@ -418,6 +418,7 @@ public class RoundService {
             String resolvedRulesJson, String modelId, PriceModelQueryService.EffectivePrice mainPrice, Instant now) {
         java.util.LinkedHashSet<String> granted = new java.util.LinkedHashSet<>();
         granted.add(modelId);
+        java.util.Set<String> allowedModels = java.util.Set.of();
         try {
             var root = new tools.jackson.databind.ObjectMapper().readTree(resolvedRulesJson);
             var allowed = root.path("allowed_model_ids");
@@ -427,6 +428,7 @@ public class RoundService {
                 for (var entry : allowed) {
                     fromRules.add(entry.asString());
                 }
+                allowedModels = fromRules;
                 granted.clear();
                 granted.addAll(fromRules);
             } else {
@@ -441,13 +443,15 @@ public class RoundService {
             throw new ApiException(
                     ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT, "规则快照不可解析");
         }
-        // 账号级默认决策模型：轮内决策辅助可能调用，须一并冻结平台价快照（§5.5.2-1，ADR-044）
+        // 账号级默认决策模型：轮内决策辅助可能调用，须一并冻结平台价快照（§5.5.2-1，ADR-044）；
+        // 组织规则收窄 allowed_model_ids 时同样受该许可集约束，不在许可集内则不冻结（决策辅助降级关闭）。
         List<String> decisionDefaults = jdbc.queryForList(
                 "SELECT decision_model_id FROM system_model_defaults ORDER BY version DESC LIMIT 1",
                 String.class);
         if (!decisionDefaults.isEmpty()) {
             String decisionModelId = decisionDefaults.get(0);
-            if (decisionModelId != null && !decisionModelId.isBlank()) {
+            if (decisionModelId != null && !decisionModelId.isBlank()
+                    && (allowedModels.isEmpty() || allowedModels.contains(decisionModelId))) {
                 granted.add(decisionModelId);
             }
         }

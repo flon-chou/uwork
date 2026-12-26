@@ -178,6 +178,12 @@ class CustomModelStore:
         model_id = secrets.token_hex(6)
         now = _now()
         with tx_db(self._db_path) as conn:
+            if purpose == "decision":
+                conn.execute(
+                    "UPDATE business_custom_model SET enabled = 0, updated_at = ?"
+                    " WHERE purpose = 'decision' AND enabled = 1",
+                    (now,),
+                )
             conn.execute(
                 "INSERT INTO business_custom_model (id, label, provider, protocol, base_url,"
                 " upstream_model, context_size, supports_thinking, purpose, dimensions, enabled,"
@@ -217,6 +223,7 @@ class CustomModelStore:
         current = self.get(model_id)
         assert current is not None
         effective_purpose = purpose if purpose is not None else current.purpose
+        effective_enabled = current.enabled if enabled is None else enabled
         effective_dimensions = (
             current.dimensions if isinstance(dimensions, _UnsetType) else dimensions
         )
@@ -242,10 +249,17 @@ class CustomModelStore:
             assignments.append("context_size = ?")
             values.append(context_size)
         if assignments:
+            now = _now()
             assignments.append("updated_at = ?")
-            values.append(_now())
+            values.append(now)
             values.append(model_id)
             with tx_db(self._db_path) as conn:
+                if effective_purpose == "decision" and effective_enabled:
+                    conn.execute(
+                        "UPDATE business_custom_model SET enabled = 0, updated_at = ?"
+                        " WHERE purpose = 'decision' AND enabled = 1 AND id <> ?",
+                        (now, model_id),
+                    )
                 conn.execute(
                     f"UPDATE business_custom_model SET {', '.join(assignments)} WHERE id = ?",
                     values,

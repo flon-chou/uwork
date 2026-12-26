@@ -273,9 +273,22 @@ def test_custom_views_map_capabilities_and_source_by_purpose(
         dimensions=768,
     )
     assert custom_model_capabilities(embedding_row.purpose) == ["embedding"]
+    decision_row = store.create(
+        label="内网决策",
+        provider="custom",
+        protocol="systemone",
+        base_url="https://decision.intra.example/systemone",
+        upstream_model="decision-model",
+        context_size=8192,
+        supports_thinking=False,
+        credential_id="cred-decision-view",
+        purpose="decision",
+    )
+    assert custom_model_capabilities(decision_row.purpose) == []
     views = {view["model_id"]: view for view in custom_model_views()}
     chat_view = views["byok:" + chat_row.id]
     embedding_view = views["byok:" + embedding_row.id]
+    decision_view = views["byok:" + decision_row.id]
     assert chat_view["purpose"] == "chat"
     assert chat_view["dimensions"] is None
     assert chat_view["capabilities"] == ["text"]
@@ -285,6 +298,10 @@ def test_custom_views_map_capabilities_and_source_by_purpose(
     assert embedding_view["capabilities"] == ["embedding"]
     assert "text" not in embedding_view["capabilities"]
     assert embedding_view["source"] == "custom"
+    assert decision_view["purpose"] == "decision"
+    assert decision_view["dimensions"] is None
+    assert decision_view["capabilities"] == []
+    assert decision_view["source"] == "custom"
 
     platform = merged_models(
         [{"model_id": "openai/text-embedding-3-small", "capabilities": ["embedding"]}],

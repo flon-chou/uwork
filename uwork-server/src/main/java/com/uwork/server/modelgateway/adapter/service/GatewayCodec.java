@@ -264,7 +264,7 @@ public class GatewayCodec {
             Set.of("model", "state", "questions", "image", "images", "assets");
     private static final Set<String> DECISION_QUESTION_FIELDS = Set.of("type", "instructions", "criteria");
     private static final Set<String> DECISION_QUESTION_TYPES = Set.of("noul", "choice", "score");
-    private static final Set<String> DECISION_IMAGE_FIELDS = Set.of("data_base64", "data", "type");
+    private static final Set<String> DECISION_IMAGE_FIELDS = Set.of("url", "data_base64", "type");
 
     /** 统一决策出口严格解码（§6.5.8）：白名单、题型/题数/图片 Base64 与单请求字节上限。 */
     public GatewayDecisionRequest decodeDecision(byte[] rawBody) {
@@ -367,18 +367,31 @@ public class GatewayCodec {
         tools.jackson.databind.JsonNode image = root.get("image");
         if (image != null && !image.isNull()) {
             presentFields++;
-            validateImagePayload(image, "image");
+            validateImagePayload(image, "image", false);
             totalImages += 1;
         }
-        for (String listField : new String[] {"images", "assets"}) {
-            tools.jackson.databind.JsonNode list = root.get(listField);
-            if (list == null || list.isNull()) continue;
+        tools.jackson.databind.JsonNode images = root.get("images");
+        if (images != null && !images.isNull()) {
             presentFields++;
-            if (!list.isArray()) {
-                throw new IllegalArgumentException(listField + " 必须为数组");
+            if (!images.isArray() || images.isEmpty()) {
+                throw new IllegalArgumentException("images 必须为非空数组");
             }
-            for (tools.jackson.databind.JsonNode item : list) {
-                validateImagePayload(item, listField);
+            for (tools.jackson.databind.JsonNode item : images) {
+                validateImagePayload(item, "images", false);
+                totalImages++;
+            }
+        }
+        tools.jackson.databind.JsonNode assets = root.get("assets");
+        if (assets != null && !assets.isNull()) {
+            presentFields++;
+            if (!assets.isObject() || assets.isEmpty()) {
+                throw new IllegalArgumentException("assets 必须为非空对象");
+            }
+            for (String assetId : assets.propertyNames()) {
+                if (assetId == null || assetId.isBlank()) {
+                    throw new IllegalArgumentException("assets 键不得为空白");
+                }
+                validateImagePayload(assets.get(assetId), "assets", true);
                 totalImages++;
             }
         }
@@ -390,16 +403,14 @@ public class GatewayCodec {
         }
     }
 
-    private static void validateImagePayload(tools.jackson.databind.JsonNode node, String field) {
-        if (node.isTextual()) {
-            String value = node.asText();
-            if (value.startsWith("data:image/")) return;
-            throw new IllegalArgumentException(field + " 仅允许 Base64/Data URL 图片");
-        }
+    private static void validateImagePayload(
+            tools.jackson.databind.JsonNode node, String field, boolean requireType) {
         if (!node.isObject()) {
-            throw new IllegalArgumentException(field + " 图片格式无效");
+            throw new IllegalArgumentException(field + " 图片必须为对象");
         }
-        boolean base64 = false;
+        boolean hasUrl = false;
+        boolean hasBase64 = false;
+        boolean hasType = false;
         for (String key : node.propertyNames()) {
             if (!DECISION_IMAGE_FIELDS.contains(key)) {
                 throw new IllegalArgumentException(field + " 图片含未登记字段：" + key);
@@ -409,17 +420,28 @@ public class GatewayCodec {
                 throw new IllegalArgumentException(field + " 图片字段必须为字符串");
             }
             String text = value.asText();
-            if (text.contains("http://") || text.contains("https://")) {
-                throw new IllegalArgumentException(field + " 禁止外部 HTTP(S) 图片地址");
-            }
-            if ("data_base64".equals(key) && !text.isBlank()) {
-                base64 = true;
-            } else if ("data".equals(key) && text.startsWith("data:image/")) {
-                base64 = true;
+            if ("type".equals(key)) {
+                if (!"image".equals(text)) {
+                    throw new IllegalArgumentException(field + " 图片 type 必须为 image");
+                }
+                hasType = true;
+            } else if ("url".equals(key)) {
+                if (!text.startsWith("data:image/")) {
+                    throw new IllegalArgumentException(field + " url 仅允许 data:image/ Data URL");
+                }
+                hasUrl = true;
+            } else {
+                if (text.isBlank() || text.contains("://") || text.startsWith("data:")) {
+                    throw new IllegalArgumentException(field + " data_base64 必须为纯 Base64");
+                }
+                hasBase64 = true;
             }
         }
-        if (!base64) {
-            throw new IllegalArgumentException(field + " 仅允许 Base64/Data URL 图片");
+        if (requireType && !hasType) {
+            throw new IllegalArgumentException(field + " 图片缺少 type=image");
+        }
+        if (hasUrl == hasBase64) {
+            throw new IllegalArgumentException(field + " 图片必须且只能提供 url(Data URL) 或 data_base64 之一");
         }
     }
 

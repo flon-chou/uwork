@@ -882,11 +882,11 @@ export interface ModelRow {
   upstream_model?: string;
   /** 平台行由云端下发的模型能力标签（null/缺省＝上游未提供）；自定义行按用途映射。 */
   capabilities?: string[] | null;
-  /** 自定义行用途（chat／embedding）；平台行缺省。 */
-  purpose?: "chat" | "embedding";
-  /** 平台行模型描述用途（chat/embedding/rerank/unknown）；unknown 一律 fail-closed 不入任何模型面。 */
-  model_purpose?: "chat" | "embedding" | "rerank" | "unknown";
-  billing_profile?: "chat_token" | "embedding_input" | "rerank_input" | "unknown";
+  /** 自定义行用途（chat／embedding／decision）；平台行缺省。 */
+  purpose?: "chat" | "embedding" | "decision";
+  /** 平台行模型描述用途（chat/embedding/rerank/decision/unknown）；unknown 一律 fail-closed 不入任何模型面。 */
+  model_purpose?: "chat" | "embedding" | "rerank" | "decision" | "unknown";
+  billing_profile?: "chat_token" | "embedding_input" | "rerank_input" | "decision_input" | "unknown";
   embedding_dimension_options?: number[];
   embedding_dimension_default?: number | null;
   dimensions?: number | null;

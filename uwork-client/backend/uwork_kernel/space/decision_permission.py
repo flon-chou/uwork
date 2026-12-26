@@ -206,7 +206,6 @@ class DecisionPermissionAssistMiddleware(MiddlewareBase):
         input_kwargs: dict[str, Any],
         next_handler: Callable[..., Any],
     ) -> PermissionDecision:
-        del agent
         base: PermissionDecision = await next_handler(**input_kwargs)
         if base.behavior != PermissionBehavior.ASK or base.bypass_immune:
             return base
@@ -215,6 +214,11 @@ class DecisionPermissionAssistMiddleware(MiddlewareBase):
             return base
         if self._model is None:
             return base
+        reply_id = str(
+            getattr(getattr(agent, "state", None), "reply_id", "") or ""
+        )
+        if reply_id and hasattr(self._model, "reply_hint"):
+            self._model.reply_hint = reply_id
         try:
             risk = await assess_tool_risk(
                 self._model,
@@ -238,10 +242,18 @@ class DecisionPermissionAssistMiddleware(MiddlewareBase):
         if not risk.high:
             return base
         message = f"{base.message}\n{risk.hint}" if base.message else risk.hint
+        base_reason = (
+            base.decision_reason.strip()
+            if isinstance(base.decision_reason, str)
+            else ""
+        )
+        decision_reason = (
+            f"{base_reason}；{risk.reason}" if base_reason else risk.reason
+        )
         return PermissionDecision(
             behavior=PermissionBehavior.ASK,
             message=message,
-            decision_reason=risk.reason,
+            decision_reason=decision_reason,
             updated_input=base.updated_input,
             suggested_rules=base.suggested_rules,
             bypass_immune=True,

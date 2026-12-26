@@ -3,6 +3,16 @@
   "providers": {
     "dashscope": {
       "models": {
+        "decision-model": {
+          "purpose": "decision",
+          "billing_profile": "decision_input",
+          "price_type_bindings": {
+            "input_token": {
+              "mode": "REALTIME",
+              "platform_dimension": "input_uncached"
+            }
+          }
+        },
         "qwen3.7-text-embedding": {
           "purpose": "embedding",
           "billing_profile": "embedding_input",

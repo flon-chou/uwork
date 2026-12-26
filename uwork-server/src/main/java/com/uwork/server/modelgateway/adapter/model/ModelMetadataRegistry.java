@@ -48,17 +48,24 @@ public class ModelMetadataRegistry {
     private final Map<String, Entry> entries;
 
     public ModelMetadataRegistry(ObjectMapper mapper) {
-        this.entries = load(mapper);
+        this(loadTree(mapper));
     }
 
-    private static Map<String, Entry> load(ObjectMapper mapper) {
+    /** 供加载校验测试注入任意登记树；正常运行时由类路径资源解析。 */
+    ModelMetadataRegistry(JsonNode root) {
+        this.entries = load(root);
+    }
+
+    private static JsonNode loadTree(ObjectMapper mapper) {
         ClassPathResource resource = new ClassPathResource(RESOURCE);
-        JsonNode root;
         try (InputStream input = resource.getInputStream()) {
-            root = mapper.readTree(input);
+            return mapper.readTree(input);
         } catch (IOException e) {
             throw new IllegalStateException("模型元数据登记资源加载失败", e);
         }
+    }
+
+    private static Map<String, Entry> load(JsonNode root) {
         JsonNode providers = root == null ? null : root.path("providers");
         if (providers == null || !providers.isObject() || providers.isEmpty()) {
             throw new IllegalStateException("模型元数据登记缺少 providers 对象");
@@ -190,6 +197,7 @@ public class ModelMetadataRegistry {
             case CHAT -> BillingProfile.CHAT_TOKEN;
             case EMBEDDING -> BillingProfile.EMBEDDING_INPUT;
             case RERANK -> BillingProfile.RERANK_INPUT;
+            case DECISION -> BillingProfile.DECISION_INPUT;
             case UNKNOWN -> BillingProfile.UNKNOWN;
         };
     }
@@ -199,6 +207,7 @@ public class ModelMetadataRegistry {
             case CHAT_TOKEN -> ModelPurpose.CHAT;
             case EMBEDDING_INPUT -> ModelPurpose.EMBEDDING;
             case RERANK_INPUT -> ModelPurpose.RERANK;
+            case DECISION_INPUT -> ModelPurpose.DECISION;
             case UNKNOWN -> ModelPurpose.UNKNOWN;
         };
     }

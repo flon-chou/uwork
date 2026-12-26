@@ -45,6 +45,7 @@ class ProviderPriceProfileTest {
         ModelPurpose purpose = switch (profile) {
             case EMBEDDING_INPUT -> ModelPurpose.EMBEDDING;
             case RERANK_INPUT -> ModelPurpose.RERANK;
+            case DECISION_INPUT -> ModelPurpose.DECISION;
             case CHAT_TOKEN -> ModelPurpose.CHAT;
             case UNKNOWN -> ModelPurpose.UNKNOWN;
         };

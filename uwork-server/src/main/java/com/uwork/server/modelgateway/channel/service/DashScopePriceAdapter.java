@@ -65,6 +65,8 @@ public class DashScopePriceAdapter implements ProviderPriceAdapter {
     private static final Set<String> EMBEDDING_REALTIME = Set.of(EMBEDDING_TOKEN);
     private static final Set<String> EMBEDDING_BATCH_TYPES = Set.of(EMBEDDING_TOKEN_BATCH);
     private static final Set<String> RERANK_REALTIME = Set.of(EMBEDDING_TOKEN);
+    // 决策模型百炼价格 type 待真实凭据同步核对；先按对话输入 token 形态最小登记
+    private static final Set<String> DECISION_REALTIME = Set.of(INPUT_TOKEN);
 
     private static Set<String> realtimeFor(BillingProfile profile) {
         if (profile == null) return Set.of();
@@ -72,6 +74,7 @@ public class DashScopePriceAdapter implements ProviderPriceAdapter {
             case CHAT_TOKEN -> CHAT_REALTIME;
             case EMBEDDING_INPUT -> EMBEDDING_REALTIME;
             case RERANK_INPUT -> RERANK_REALTIME;
+            case DECISION_INPUT -> DECISION_REALTIME;
             case UNKNOWN -> Set.of();
         };
     }
@@ -81,7 +84,7 @@ public class DashScopePriceAdapter implements ProviderPriceAdapter {
         return switch (profile) {
             case CHAT_TOKEN -> CHAT_BATCH_TYPES;
             case EMBEDDING_INPUT -> EMBEDDING_BATCH_TYPES;
-            case RERANK_INPUT, UNKNOWN -> Set.of();
+            case RERANK_INPUT, DECISION_INPUT, UNKNOWN -> Set.of();
         };
     }
 
@@ -156,7 +159,8 @@ public class DashScopePriceAdapter implements ProviderPriceAdapter {
             }
             entries.merge(type, price, (left, right) -> left.compareTo(right) >= 0 ? left : right);
         }
-        BigDecimal inputPrice = entries.get(EMBEDDING_TOKEN);
+        BigDecimal inputPrice = entries.get(profile == BillingProfile.DECISION_INPUT
+                ? INPUT_TOKEN : EMBEDDING_TOKEN);
         if (inputPrice == null) return Optional.empty();
         return Optional.of(new ProviderPriceInput(CURRENCY, PRICE_UNIT,
                 priced(inputPrice),

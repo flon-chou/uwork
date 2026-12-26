@@ -148,6 +148,22 @@ public final class ChannelUpstreamRequest {
                 .build();
     }
 
+    /** 统一决策出口上游请求（§6.5.8）：POST 完整决策端点（业务空间域名不拼接路径），Bearer 鉴权。 */
+    public static Request decisionRequest(String decisionUrl, String apiKey, byte[] body) {
+        if (decisionUrl == null || decisionUrl.isBlank()) {
+            throw new ApiException(ApiError.GATEWAY_CHANNEL_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE,
+                    "渠道未配置决策调用地址");
+        }
+        validateBaseUrl(decisionUrl);
+        validateApiKey(apiKey);
+        return new Request.Builder()
+                .url(decisionUrl)
+                .post(RequestBody.create(body))
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer " + apiKey)
+                .build();
+    }
+
     private static boolean containsControl(String value) {
         for (int index = 0; index < value.length(); index++) {
             char current = value.charAt(index);

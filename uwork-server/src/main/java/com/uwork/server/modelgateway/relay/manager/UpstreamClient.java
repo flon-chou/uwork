@@ -96,6 +96,13 @@ public class UpstreamClient {
         return execute(ChannelUpstreamRequest.rerankRequest(rerankUrl, apiKey, body), requestTimeout, false);
     }
 
+    /** 统一决策出口上游发送（§6.5.8）：目标为渠道配置的完整决策端点。 */
+    public UpstreamResponse sendDecision(
+            String decisionUrl, String apiKey, byte[] body, Duration requestTimeout)
+            throws IOException, InterruptedException {
+        return execute(ChannelUpstreamRequest.decisionRequest(decisionUrl, apiKey, body), requestTimeout, false);
+    }
+
     private UpstreamResponse execute(
             okhttp3.Request request, Duration requestTimeout, boolean strictUpstream)
             throws IOException, InterruptedException {

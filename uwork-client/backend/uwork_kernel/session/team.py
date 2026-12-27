@@ -1,8 +1,8 @@
 """团队详情读（设计 §8.14 ``GET /v1/chat/{session_id}/team``；§8.18）。
 
-只读官方会话视图的 ``team`` 字段（Leader 与成员及其 ``session_id``）与成员
-官方 status；不新增官方路由、不建缓存。成员角色由渲染层从 ``AgentCreate``
-行取，这里不伪造。
+只读官方会话视图的 ``team`` 字段（Leader 与成员及其 ``session_id``）、成员
+官方 status，以及 idle 成员最近助手回复的官方 finished_reason 终态事实；
+不新增官方路由、不建缓存。成员角色由渲染层从 ``AgentCreate`` 行取，这里不伪造。
 """
 
 from __future__ import annotations
@@ -10,6 +10,21 @@ from __future__ import annotations
 from typing import Any
 
 from uwork_kernel.transport.client import OfficialClientError
+
+_REPLY_FINISHED_REASONS = frozenset(
+    {"completed", "interrupted", "exceed_max_iters", "error"}
+)
+_LAST_REPLY_PAGE_LIMIT = 20
+
+
+def _last_reply_finished_reason(messages: list[Any]) -> str | None:
+    """最新一条助手回复的官方 finished_reason；无终态（未 REPLY_END）返回 None。"""
+    for item in reversed(messages):
+        if not isinstance(item, dict) or str(item.get("role") or "") != "assistant":
+            continue
+        reason = str(item.get("finished_reason") or "")
+        return reason if reason in _REPLY_FINISHED_REASONS else None
+    return None
 
 
 def _session_id_of(item: dict[str, Any]) -> str:
@@ -110,11 +125,35 @@ class TeamDetailService:
                 if exc.status_code != 404:
                     raise
                 continue
+            status = str(status_body.get("status") or "")
+            last_reason: str | None = None
+            if status == "idle":
+                # idle 不是终态：读官方持久化消息里最新助手回复的 finished_reason
+                try:
+                    history_body = await self._official.history(
+                        member_agent_id,
+                        member_session_id,
+                        limit=_LAST_REPLY_PAGE_LIMIT,
+                    )
+                except OfficialClientError as exc:
+                    if exc.status_code != 404:
+                        raise
+                    continue
+                raw_messages = (
+                    history_body.get("messages")
+                    if isinstance(history_body, dict)
+                    else None
+                )
+                messages: list[Any] = (
+                    raw_messages if isinstance(raw_messages, list) else []
+                )
+                last_reason = _last_reply_finished_reason(messages)
             member_views.append({
                 "agent_id": member_agent_id,
                 "session_id": member_session_id,
                 "name": _agent_name_of(agent),
-                "status": str(status_body.get("status") or ""),
+                "status": status,
+                "last_reply_finished_reason": last_reason,
                 "role": member_roles.get(member_session_id, ""),
             })
         return {

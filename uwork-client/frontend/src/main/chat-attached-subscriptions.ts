@@ -20,9 +20,15 @@ export interface TeamMember {
   session_id: string;
   name: string;
   status: string;
+  /** 官方最新助手回复 finished_reason（仅 idle 读取；无终态为空串）。 */
+  last_reply_finished_reason?: string;
   /** 官方 TeamRecord.data.members.role：created=AgentCreate 生成，invited=借用，""=未知。 */
   role: "created" | "invited" | "";
 }
+
+const OFFICIAL_FINISHED_REASONS = new Set([
+  "completed", "interrupted", "exceed_max_iters", "error",
+]);
 
 export interface TeamDetail {
   id: string;
@@ -73,11 +79,13 @@ export function parseTeamDetail(raw: unknown): TeamDetail | null {
       if (agentId === "" || sessionId === "") return [];
       const rawRole = stringOf(record.role);
       const role: TeamMember["role"] = rawRole === "created" || rawRole === "invited" ? rawRole : "";
+      const rawReason = stringOf(record.last_reply_finished_reason);
       return [{
         agent_id: agentId,
         session_id: sessionId,
         name: stringOf(record.name),
         status: stringOf(record.status),
+        last_reply_finished_reason: OFFICIAL_FINISHED_REASONS.has(rawReason) ? rawReason : "",
         role,
       }];
     })

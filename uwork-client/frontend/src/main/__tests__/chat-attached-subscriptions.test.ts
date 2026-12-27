@@ -577,15 +577,31 @@ describe("附属订阅", () => {
       id: "team-1",
       leader: { agent_id: "a-leader", session_id: "s-leader", name: "工作台" },
       members: [
-        { agent_id: "a-worker", session_id: "s-worker", name: "检索员", status: "running", secret: "drop" },
+        {
+          agent_id: "a-worker", session_id: "s-worker", name: "检索员", status: "running",
+          last_reply_finished_reason: "error", secret: "drop",
+        },
         { agent_id: "", session_id: "s-x", name: "坏", status: "idle" },
+        {
+          agent_id: "a-2", session_id: "s-2", name: "写作", status: "idle",
+          last_reply_finished_reason: "bogus",
+        },
         null,
       ],
       extra: "drop",
     })).toEqual({
       id: "team-1",
       leader: { agent_id: "a-leader", session_id: "s-leader", name: "工作台" },
-      members: [{ agent_id: "a-worker", session_id: "s-worker", name: "检索员", status: "running", role: "" }],
+      members: [
+        {
+          agent_id: "a-worker", session_id: "s-worker", name: "检索员", status: "running",
+          last_reply_finished_reason: "error", role: "",
+        },
+        {
+          agent_id: "a-2", session_id: "s-2", name: "写作", status: "idle",
+          last_reply_finished_reason: "", role: "",
+        },
+      ],
     });
   });
 });

@@ -131,39 +131,108 @@ describe("子 Agent 状态与成员流归并", () => {
   beforeEach(() => { resetSubAgents(); });
   afterEach(() => { resetSubAgents(); });
 
-  it("状态按证据新近性判定：快照等待不压过更新的成员流完成，历史种子不压过官方运行中", () => {
-    const seededMessages = [{
-      id: "r-seed", status: "success" as const,
-      message: {
-        schema_version: 1 as const, message_id: "r-seed", reply_id: "r-seed",
-        role: "assistant" as const, lifecycle: "completed" as const,
-        blocks: [{ type: "text" as const, id: "t-seed", markdown: "历史完成", stream_state: "done" as const }],
-        transport: "connected" as const,
-      },
-    }];
-    // 团队快照等待确认（序 1）旧于成员流实时完成（序 2）
+  it("成员状态按官方显式事实直映：活跃取官方 status，idle 取最近回复 finished_reason", () => {
     expect(subAgentStatusOf({
-      toolState: "success", memberStatus: "awaiting_permission", teamSeq: 1,
-      liveLifecycle: "completed", liveSeq: 2, seeded: true,
-    })).toMatchObject({ label: "已完成" });
-    // 团队快照运行中（序 2）新于成员流旧完成（序 1）
+      toolState: "success", memberStatus: "running", lastReplyFinishedReason: "error",
+    })).toMatchObject({ label: "运行中", tone: "running" });
     expect(subAgentStatusOf({
-      toolState: "success", memberStatus: "running", teamSeq: 2,
-      liveLifecycle: "completed", liveSeq: 1, seeded: true,
-    })).toMatchObject({ label: "运行中" });
-    // 仅历史种子（强制 completed）不压过官方 running
+      toolState: "success", memberStatus: "awaiting_permission",
+    })).toMatchObject({ label: "等待确认", tone: "warning" });
     expect(subAgentStatusOf({
-      toolState: "success", memberStatus: "running", teamSeq: 1,
-      messages: seededMessages, seeded: true, liveLifecycle: null, liveSeq: null,
-    })).toMatchObject({ label: "运行中" });
+      toolState: "success", memberStatus: "awaiting_external_result",
+    })).toMatchObject({ label: "等待回答", tone: "warning" });
+    expect(subAgentStatusOf({
+      toolState: "success", memberStatus: "idle", lastReplyFinishedReason: "error",
+    })).toMatchObject({ label: "已失败", tone: "error" });
+    expect(subAgentStatusOf({
+      toolState: "success", memberStatus: "idle", lastReplyFinishedReason: "completed",
+    })).toMatchObject({ label: "已完成", tone: "success" });
+    expect(subAgentStatusOf({
+      toolState: "success", memberStatus: "idle", lastReplyFinishedReason: "interrupted",
+    })).toMatchObject({ label: "已中断", tone: "muted" });
+    expect(subAgentStatusOf({
+      toolState: "success", memberStatus: "idle", lastReplyFinishedReason: "exceed_max_iters",
+    })).toMatchObject({ label: "已停止", tone: "muted" });
+    expect(subAgentStatusOf({
+      toolState: "success", memberStatus: "idle",
+    })).toMatchObject({ label: "空闲", tone: "muted" });
   });
 
-  it("成员状态新近性贯穿存储：历史种子不覆盖团队运行态，实时完成覆盖旧等待快照", () => {
+  it("团队快照直接呈现官方失败终态（idle + finished_reason error）", () => {
     beginSubAgentSession("s-leader");
     setSubAgentTeam({
       id: "team-1",
       leader: { agent_id: "a-leader", session_id: "s-leader", name: "工作台" },
-      members: [{ agent_id: "a-scout", session_id: "s-scout", name: "检索员", status: "awaiting_permission", role: "created" }],
+      members: [{
+        agent_id: "a-scout", session_id: "s-scout", name: "检索员", status: "idle",
+        last_reply_finished_reason: "error", role: "created",
+      }],
+    });
+    setSubAgentMeta({ 检索员: { name: "检索员", role: "Explore", task: "检索任务", toolState: "success" } });
+    expect(subAgentMemberViews(getSubAgentState())[0]?.statusLabel).toBe("已失败");
+  });
+
+  it("成员流官方事件直接更新成员状态：等待、获准、运行与终态", () => {
+    beginSubAgentSession("s-leader");
+    setSubAgentTeam({
+      id: "team-1",
+      leader: { agent_id: "a-leader", session_id: "s-leader", name: "工作台" },
+      members: [{
+        agent_id: "a-scout", session_id: "s-scout", name: "检索员", status: "running",
+        last_reply_finished_reason: "", role: "created",
+      }],
+    });
+    setSubAgentMeta({ 检索员: { name: "检索员", role: "Explore", task: "检索任务", toolState: "success" } });
+    applySubAgentEnvelope({
+      leader_session_id: "s-leader", session_id: "s-scout",
+      event: {
+        type: "CUSTOM:chat_subagent_history", name: "chat_subagent_history", has_more: false,
+        messages: [{
+          message_id: "r-seed", role: "assistant",
+          blocks: [{ type: "text", id: "b-seed", markdown: "历史完成", stream_state: "done" }],
+        }],
+      },
+    });
+    expect(subAgentMemberViews(getSubAgentState())[0]?.statusLabel).toBe("运行中");
+    applySubAgentEnvelope({
+      leader_session_id: "s-leader", session_id: "s-scout",
+      event: { type: "REPLY_END", reply_id: "r-live", finished_reason: "error" },
+    });
+    expect(subAgentMemberViews(getSubAgentState())[0]?.statusLabel).toBe("已失败");
+    applySubAgentEnvelope({
+      leader_session_id: "s-leader", session_id: "s-scout",
+      event: { type: "REPLY_START", reply_id: "r-next", block_id: "", name: "检索员", role: "assistant" },
+    });
+    expect(subAgentMemberViews(getSubAgentState())[0]?.statusLabel).toBe("运行中");
+    applySubAgentEnvelope({
+      leader_session_id: "s-leader", session_id: "s-scout",
+      event: {
+        type: "CUSTOM:chat_permission_request", name: "chat_permission_request",
+        reply_id: "r-next", permission_request_id: "pr-1", tool_call_id: "tc-1", title: "写入文件",
+      },
+    });
+    expect(subAgentMemberViews(getSubAgentState())[0]?.statusLabel).toBe("等待确认");
+    applySubAgentEnvelope({
+      leader_session_id: "s-leader", session_id: "s-scout",
+      event: { type: "USER_CONFIRM_RESULT", reply_id: "r-next", tool_call_ids: ["tc-1"] },
+    });
+    expect(subAgentMemberViews(getSubAgentState())[0]?.statusLabel).toBe("运行中");
+    applySubAgentEnvelope({
+      leader_session_id: "s-leader", session_id: "s-scout",
+      event: { type: "REPLY_END", reply_id: "r-next", finished_reason: "completed" },
+    });
+    expect(subAgentMemberViews(getSubAgentState())[0]?.statusLabel).toBe("已完成");
+  });
+
+  it("历史种子不影响成员状态；快照等待经获准切换为运行中", () => {
+    beginSubAgentSession("s-leader");
+    setSubAgentTeam({
+      id: "team-1",
+      leader: { agent_id: "a-leader", session_id: "s-leader", name: "工作台" },
+      members: [{
+        agent_id: "a-scout", session_id: "s-scout", name: "检索员", status: "awaiting_permission",
+        last_reply_finished_reason: "error", role: "created",
+      }],
     });
     setSubAgentMeta({ 检索员: { name: "检索员", role: "Explore", task: "检索任务", toolState: "success" } });
     applySubAgentEnvelope({
@@ -179,40 +248,6 @@ describe("子 Agent 状态与成员流归并", () => {
     expect(subAgentMemberViews(getSubAgentState())[0]?.statusLabel).toBe("等待确认");
     applySubAgentEnvelope({
       leader_session_id: "s-leader", session_id: "s-scout",
-      event: { type: "REPLY_END", reply_id: "r-live", finished_reason: "completed" },
-    });
-    expect(subAgentMemberViews(getSubAgentState())[0]?.statusLabel).toBe("已完成");
-
-    beginSubAgentSession("s-leader-2");
-    setSubAgentTeam({
-      id: "team-2",
-      leader: { agent_id: "a-leader", session_id: "s-leader-2", name: "工作台" },
-      members: [{ agent_id: "a-writer", session_id: "s-writer-2", name: "汇总员", status: "running", role: "created" }],
-    });
-    setSubAgentMeta({ 汇总员: { name: "汇总员", role: "GeneralPurpose", task: "汇总任务", toolState: "success" } });
-    applySubAgentEnvelope({
-      leader_session_id: "s-leader-2", session_id: "s-writer-2",
-      event: {
-        type: "CUSTOM:chat_subagent_history", name: "chat_subagent_history", has_more: false,
-        messages: [{
-          message_id: "r-seed-2", role: "assistant",
-          blocks: [{ type: "text", id: "b-seed-2", markdown: "历史完成", stream_state: "done" }],
-        }],
-      },
-    });
-    expect(subAgentMemberViews(getSubAgentState())[0]?.statusLabel).toBe("运行中");
-  });
-
-  it("获准后同一消息 lifecycle 变化构成新证据：等待确认转回运行中", () => {
-    beginSubAgentSession("s-leader");
-    setSubAgentTeam({
-      id: "team-1",
-      leader: { agent_id: "a-leader", session_id: "s-leader", name: "工作台" },
-      members: [{ agent_id: "a-scout", session_id: "s-scout", name: "检索员", status: "awaiting_permission", role: "created" }],
-    });
-    setSubAgentMeta({ 检索员: { name: "检索员", role: "Explore", task: "检索任务", toolState: "success" } });
-    applySubAgentEnvelope({
-      leader_session_id: "s-leader", session_id: "s-scout",
       event: {
         type: "CUSTOM:chat_permission_request", name: "chat_permission_request",
         reply_id: "r-live", permission_request_id: "pr-1", tool_call_id: "tc-1", title: "写入文件",
@@ -223,7 +258,6 @@ describe("子 Agent 状态与成员流归并", () => {
       leader_session_id: "s-leader", session_id: "s-scout",
       event: { type: "USER_CONFIRM_RESULT", reply_id: "r-live", tool_call_ids: ["tc-1"] },
     });
-    expect(getSubAgentState().streams["s-scout"]?.liveLifecycle).toBe("running");
     expect(subAgentMemberViews(getSubAgentState())[0]?.statusLabel).toBe("运行中");
   });
 

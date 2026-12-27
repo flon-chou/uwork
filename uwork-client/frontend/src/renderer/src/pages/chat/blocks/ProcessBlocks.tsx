@@ -221,17 +221,12 @@ export function SubAgentCard({ block, settled }: { block: RowBlock; settled: boo
   const member = resolvable && subAgents.team !== null
     ? createdSubAgentMember(subAgents.team, info.name)
     : null;
-  const stream = member !== null ? subAgents.streams[member.session_id] : undefined;
   const status = subAgentStatusOf({
     toolState: typeof block.state === "string" ? block.state : "",
-    ...(member !== null ? { memberStatus: member.status } : {}),
-    ...(stream !== undefined ? {
-      messages: stream.chat.messages,
-      seeded: stream.seeded,
-      liveLifecycle: stream.liveLifecycle,
-      liveSeq: stream.liveSeq,
+    ...(member !== null ? {
+      memberStatus: member.status,
+      lastReplyFinishedReason: member.last_reply_finished_reason ?? "",
     } : {}),
-    teamSeq: subAgents.teamObservedSeq,
     settled,
   });
   const roleLabel = subAgentRoleLabel(info.role);

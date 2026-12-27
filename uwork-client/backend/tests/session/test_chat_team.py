@@ -98,10 +98,14 @@ class OfficialStub:
         agents: dict[str, list[dict[str, Any]]],
         statuses: dict[str, str] | None = None,
         failures: dict[str, int] | None = None,
+        histories: dict[str, list[dict[str, Any]]] | None = None,
+        history_failures: dict[str, int] | None = None,
     ) -> None:
         self.agents = agents
         self.statuses = statuses or {}
         self.failures = failures or {}
+        self.histories = histories or {}
+        self.history_failures = history_failures or {}
         self.calls: list[tuple[str, str]] = []
 
     async def list_agents(self) -> list[str]:
@@ -128,6 +132,22 @@ class OfficialStub:
                 status_code=self.failures[session_id],
             )
         return {"session_id": session_id, "status": self.statuses.get(session_id, "idle")}
+
+    async def history(
+        self,
+        agent_id: str,
+        session_id: str,
+        *,
+        before: str | None = None,
+        limit: int = 200,
+    ) -> dict[str, Any]:
+        self.calls.append(("history", f"{agent_id}/{session_id}"))
+        if session_id in self.history_failures:
+            raise OfficialClientError(
+                f"官方调用返回 {self.history_failures[session_id]}",
+                status_code=self.history_failures[session_id],
+            )
+        return {"messages": list(self.histories.get(session_id, []))}
 
 
 def _client(official: OfficialStub, tmp_path: Path) -> TestClient:
@@ -162,6 +182,7 @@ def test_team_endpoint_returns_leader_and_members(tmp_path: Path) -> None:
                 "session_id": "s-worker",
                 "name": "检索员",
                 "status": "running",
+                "last_reply_finished_reason": None,
                 "role": "created",
             }],
         },
@@ -172,6 +193,54 @@ def test_team_endpoint_returns_leader_and_members(tmp_path: Path) -> None:
         ("list_sessions", "a-leader"),
     ]
     assert ("status", "a-worker/s-worker") in official.calls
+    # active 状态直接展示官方状态，不读成员历史
+    assert [call for call in official.calls if call[0] == "history"] == []
+
+
+def test_team_endpoint_idle_member_reports_last_reply_finished_reason(tmp_path: Path) -> None:
+    """官方 status=idle 时补读成员最近助手回复的官方 finished_reason 终态事实。"""
+    official = OfficialStub(
+        {"a-leader": [_view("s-leader", team=_team())]},
+        statuses={"s-worker": "idle"},
+        histories={"s-worker": [
+            {"role": "assistant", "finished_reason": "completed"},
+            {"role": "assistant", "finished_reason": "error"},
+        ]},
+    )
+    response = _client(official, tmp_path).get("/v1/chat/s-leader/team")
+    assert response.status_code == 200, response.text
+    member = response.json()["team"]["members"][0]
+    assert member["status"] == "idle"
+    assert member["last_reply_finished_reason"] == "error"
+    assert ("history", "a-worker/s-worker") in official.calls
+
+
+def test_team_endpoint_idle_member_unfinished_latest_reply_has_null_reason(
+    tmp_path: Path,
+) -> None:
+    """最近助手回复未应用 REPLY_END（finished_reason=None）时不回退旧回复终态。"""
+    official = OfficialStub(
+        {"a-leader": [_view("s-leader", team=_team())]},
+        statuses={"s-worker": "idle"},
+        histories={"s-worker": [
+            {"role": "assistant", "finished_reason": "error"},
+            {"role": "assistant", "finished_reason": None},
+        ]},
+    )
+    response = _client(official, tmp_path).get("/v1/chat/s-leader/team")
+    assert response.status_code == 200, response.text
+    assert response.json()["team"]["members"][0]["last_reply_finished_reason"] is None
+
+
+def test_team_endpoint_fails_on_non_404_member_history_error(tmp_path: Path) -> None:
+    """成员历史读取非 404 失败不是删除证据：整体读取失败。"""
+    official = OfficialStub(
+        {"a-leader": [_view("s-leader", team=_team())]},
+        statuses={"s-worker": "idle"},
+        history_failures={"s-worker": 502},
+    )
+    response = _client(official, tmp_path).get("/v1/chat/s-leader/team")
+    assert response.status_code == 502, response.text
 
 
 def test_team_endpoint_returns_null_without_team(tmp_path: Path) -> None:
@@ -320,6 +389,7 @@ def test_team_endpoint_drops_member_on_status_delete_race(tmp_path: Path) -> Non
         "session_id": "s-invited",
         "name": "写手",
         "status": "running",
+        "last_reply_finished_reason": None,
         "role": "invited",
     }]
 

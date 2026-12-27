@@ -9,8 +9,10 @@ import type { StreamEnvelope, StreamEvent } from "../../../../shared/chat-events
 import { fromHistory } from "./fromHistory";
 import { applyStreamEnvelope, emptyStreamState } from "./UWorkChatProvider";
 import type { ChatMessage, ChatStreamState } from "./UWorkChatProvider";
+import { finishedReasonOf } from "./subAgentModel";
 import type {
-  SubAgentCardMeta, SubAgentMeta, SubAgentMemberStream, SubAgentStoreState, SubAgentTeamView,
+  SubAgentCardMeta, SubAgentFinishedReason, SubAgentMeta, SubAgentMemberStream,
+  SubAgentStoreState, SubAgentTeamView,
 } from "./subAgentModel";
 
 export interface SubAgentEnvelope {
@@ -22,18 +24,11 @@ export interface SubAgentEnvelope {
 const EMPTY_STATE: SubAgentStoreState = {
   leaderSessionId: null,
   team: null,
-  teamObservedSeq: null,
   meta: {},
   cards: {},
   activeGeneration: null,
   streams: {},
 };
-
-let evidenceSeq = 0;
-function nextEvidenceSeq(): number {
-  evidenceSeq += 1;
-  return evidenceSeq;
-}
 
 let state: SubAgentStoreState = EMPTY_STATE;
 const listeners = new Set<() => void>();
@@ -70,7 +65,6 @@ export function beginSubAgentSession(leaderSessionId: string | null): void {
   emit({
     leaderSessionId,
     team: null,
-    teamObservedSeq: null,
     meta: {},
     cards: {},
     activeGeneration: null,
@@ -81,10 +75,10 @@ export function beginSubAgentSession(leaderSessionId: string | null): void {
 export function setSubAgentTeam(team: SubAgentTeamView | null): void {
   if (state.leaderSessionId === null) return;
   if (team === null) {
-    emit({ ...state, team: null, teamObservedSeq: null, streams: {} });
+    emit({ ...state, team: null, streams: {} });
     return;
   }
-  emit({ ...state, team, teamObservedSeq: nextEvidenceSeq() });
+  emit({ ...state, team });
 }
 
 export function setSubAgentMeta(meta: Record<string, SubAgentMeta>): void {
@@ -110,55 +104,48 @@ function seedMessagesOf(event: StreamEvent): MessageInfo<ChatMessage>[] {
   return page.messages;
 }
 
-function lastAssistantOf(messages: MessageInfo<ChatMessage>[]): MessageInfo<ChatMessage> | null {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const info = messages[index];
-    if (info?.message.role === "assistant") return info;
-  }
-  return null;
+/** 成员状态字段（官方显式事实）：活跃/停驻 status 与最新助手回复 finished_reason。 */
+interface MemberPatch {
+  status?: string;
+  last_reply_finished_reason?: SubAgentFinishedReason;
 }
 
-function lifecycleFromEvent(event: StreamEvent): string | null {
+/** 官方生命周期事件 → 成员状态字段更新；仅映射官方显式事实（含内核显式准入终态）。 */
+function memberPatchFromEvent(event: StreamEvent): MemberPatch | null {
   switch (event.type) {
-    case "REPLY_START": return "running";
+    case "REPLY_START": return { status: "running" };
     case "REPLY_END": {
-      const reason = typeof event.finished_reason === "string" ? event.finished_reason : "";
-      if (reason === "interrupted") return "interrupted";
-      if (reason === "exceed_max_iters") return "stopped";
-      if (reason === "error") return "error";
-      return "completed";
+      const reason = finishedReasonOf(event.finished_reason);
+      return { status: "idle", last_reply_finished_reason: reason === "" ? "completed" : reason };
     }
-    case "EXCEED_MAX_ITERS": return "stopped";
-    case "USER_INTERRUPT": return "interrupted";
-    case "error":
-    case "ERROR": return "error";
-    case "CUSTOM:chat_admission_rejected": return "admission_rejected";
-    case "CUSTOM:chat_permission_request": return "awaiting_permission";
-    case "CUSTOM:chat_awaiting_external": return "awaiting_external_result";
+    case "EXCEED_MAX_ITERS": return { status: "idle", last_reply_finished_reason: "exceed_max_iters" };
+    case "USER_INTERRUPT": return { status: "idle", last_reply_finished_reason: "interrupted" };
+    case "USER_CONFIRM_RESULT":
+    case "EXTERNAL_EXECUTION_RESULT": return { status: "running" };
+    case "CUSTOM:chat_permission_request": return { status: "awaiting_permission" };
+    case "CUSTOM:chat_awaiting_external": return { status: "awaiting_external_result" };
+    case "CUSTOM:chat_admission_rejected": return { status: "idle", last_reply_finished_reason: "error" };
     default: return null;
   }
 }
 
-/** 实时 lifecycle 证据：生命周期事件、新生成的实时助手消息，或同一条助手消息的 lifecycle 变化
- *  （获准/已答后 awaiting 转回 running，官方续接不发 REPLY_START）构成证据；
- *  历史种子消息被工具结果等事件更新不算新的 lifecycle 证据（种子 lifecycle 已强制 completed）。 */
-function liveLifecycleEvidenceOf(
-  event: StreamEvent,
-  before: ChatStreamState,
-  after: ChatStreamState,
-): string | null {
-  const fromEvent = lifecycleFromEvent(event);
-  if (fromEvent !== null) return fromEvent;
-  const beforeLast = lastAssistantOf(before.messages);
-  const afterLast = lastAssistantOf(after.messages);
-  if (afterLast === null) return null;
-  if (beforeLast === null) return afterLast.message.lifecycle;
-  if (afterLast.message.message_id !== beforeLast.message.message_id
-      || afterLast.message.reply_id !== beforeLast.message.reply_id
-      || afterLast.message.lifecycle !== beforeLast.message.lifecycle) {
-    return afterLast.message.lifecycle;
-  }
-  return null;
+function patchedTeam(
+  team: SubAgentTeamView | null, sessionId: string, patch: MemberPatch,
+): SubAgentTeamView | null {
+  if (team === null) return null;
+  let changed = false;
+  const members = team.members.map((member) => {
+    if (member.session_id !== sessionId) return member;
+    changed = true;
+    return {
+      ...member,
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+      ...(patch.last_reply_finished_reason !== undefined
+        ? { last_reply_finished_reason: patch.last_reply_finished_reason }
+        : {}),
+    };
+  });
+  return changed ? { ...team, members } : team;
 }
 
 /** 附属订阅信封入口：只接受当前 Leader 会话的信封（stale 会话一律丢弃）。 */
@@ -170,15 +157,13 @@ export function applySubAgentEnvelope(envelope: SubAgentEnvelope): void {
   const existing = state.streams[sessionId];
   if (event.type === "CUSTOM:chat_subagent_history") {
     const chat: ChatStreamState = { ...emptyStreamState(), messages: seedMessagesOf(event) };
-    const stream: SubAgentMemberStream = {
-      chat, seeded: true, unavailable: false, liveLifecycle: null, liveSeq: null,
-    };
+    const stream: SubAgentMemberStream = { chat, seeded: true, unavailable: false };
     emit({ ...state, streams: { ...state.streams, [sessionId]: stream } });
     return;
   }
   if (event.type === "CUSTOM:chat_subagent_unavailable") {
     const current: SubAgentMemberStream = existing ?? {
-      chat: emptyStreamState(), seeded: false, unavailable: false, liveLifecycle: null, liveSeq: null,
+      chat: emptyStreamState(), seeded: false, unavailable: false,
     };
     emit({
       ...state,
@@ -187,7 +172,7 @@ export function applySubAgentEnvelope(envelope: SubAgentEnvelope): void {
     return;
   }
   const current: SubAgentMemberStream = existing ?? {
-    chat: emptyStreamState(), seeded: false, unavailable: false, liveLifecycle: null, liveSeq: null,
+    chat: emptyStreamState(), seeded: false, unavailable: false,
   };
   const wrapped: StreamEnvelope = {
     stream_id: `subagent:${sessionId}`,
@@ -197,17 +182,14 @@ export function applySubAgentEnvelope(envelope: SubAgentEnvelope): void {
     event,
   };
   const nextChat = applyStreamEnvelope(current.chat, wrapped);
-  const evidence = liveLifecycleEvidenceOf(event, current.chat, nextChat);
+  const patch = memberPatchFromEvent(event);
+  const nextTeam = patch !== null ? patchedTeam(state.team, sessionId, patch) : state.team;
   emit({
     ...state,
+    ...(nextTeam !== null && nextTeam !== state.team ? { team: nextTeam } : {}),
     streams: {
       ...state.streams,
-      [sessionId]: {
-        ...current,
-        chat: nextChat,
-        liveLifecycle: evidence ?? current.liveLifecycle,
-        liveSeq: evidence !== null ? nextEvidenceSeq() : current.liveSeq,
-      },
+      [sessionId]: { ...current, chat: nextChat },
     },
   });
 }

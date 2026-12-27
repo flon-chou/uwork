@@ -140,6 +140,23 @@ describe("任务监控新增执行清单与子 Agent 两区（D3）", () => {
     expect(rows[0]?.querySelector(".uw-subagent-status-dot")).not.toBeNull();
   });
 
+  it("成员官方终态为失败时子 Agent 区显示已失败而非空闲", () => {
+    beginSubAgentSession("s-leader");
+    setSubAgentTeam({
+      id: "team-1",
+      leader: { agent_id: "a-leader", session_id: "s-leader", name: "工作台" },
+      members: [{
+        agent_id: "a-1", session_id: "s-created", name: "检索员", status: "idle",
+        last_reply_finished_reason: "error", role: "created",
+      }],
+    });
+    render(<TaskMonitorPanel rounds={[]} checklist={[]}
+      loading={false} error={false} onRetry={() => {}} onOpen={() => {}} />);
+    const zone = screen.getByRole("region", { name: "子 Agent" });
+    expect(within(zone).getByRole("button")).toHaveTextContent("已失败");
+    expect(within(zone).queryByText("空闲")).toBeNull();
+  });
+
   it("无清单且无团队时保留空态；有清单或团队时不显示空态", () => {
     const { rerender } = render(<TaskMonitorPanel rounds={[]} loading={false} error={false}
       onRetry={() => {}} onOpen={() => {}} />);

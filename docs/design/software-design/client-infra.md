@@ -403,6 +403,7 @@
 | `settings:getLocalDataClear` | 读 | 无 | `{operation_id, account_id, categories, phase, status}｜null`（仅登录前恢复面读取） |
 | `settings:continueLocalDataClear` | 写 | `{operation_id}` | 同上；只接受记录中的操作 ID |
 | `settings:stopLocalDataClear` | 写 | `{operation_id, confirmed}` | `{status:"stopped", remaining}`；停止态持久化并阻断自动恢复 |
+| `attachments:download` | 写 | `attachmentId` | `{saved:boolean, path｜null, canceled, detail?}`；经 `system_open` 单次授权解析原件后由主进程保存对话框写盘（§11.7 统一工具组；2026-12-25 实施回写） |
 | `kb:update` | 写 | `{kb_id, name?}` | `{kb_id,name,description,created_at}`；空名 422、库不存在 404；2026-12-25 起不接受 `description`（简介由内核自动维护，US-CLI-208） |
 | `kb:createReadiness` | 读 | 无 | `{ready:boolean}`；主进程调内核 `GET /v1/model-defaults` 后只保留账号级向量模型可用性布尔，不向渲染层透出模型标识、来源、维度与配置版本（2026-12-24） |
 | `kb:removeDoc` | 写 | `{kb_id, doc_id}` | `{doc_id}`；文档不存在回抛 `KB_DOC_NOT_FOUND` |

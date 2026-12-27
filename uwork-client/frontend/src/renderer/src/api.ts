@@ -309,27 +309,27 @@ export interface AttachmentPickResult {
   detail?: string;
 }
 
-/** 预览开启结果：ask_required 先返回确认意图；确认后返回内置预览 URL 或 html 沙箱窗口标记。 */
+/** 统一预览开启结果（main IPC 返回 {status,body}；上传即同意，直接签发受限预览会话）。 */
 export interface AttachmentPreviewResult {
   status: number;
+  body?: {
+    ok?: boolean;
+    preview_kind?: "image" | "text" | "markdown" | "pdf" | "html" | "other";
+    preview_url?: string;
+    preview_session_id?: string;
+    code?: string;
+    detail?: unknown;
+  };
   requires_confirm?: boolean;
   attachment?: AttachmentView;
-  ok?: boolean;
-  preview_kind?: "image" | "text" | "markdown" | "pdf" | "html" | "other";
-  preview_url?: string;
-  preview_session_id?: string;
-  code?: string;
-  detail?: string;
 }
 
 /** 系统打开结果（exact path 不出 main）。 */
 export interface AttachmentSystemOpenResult {
   status: number;
+  body?: { ok?: boolean; code?: string; detail?: unknown };
   requires_confirm?: boolean;
   attachment?: AttachmentView;
-  ok?: boolean;
-  code?: string;
-  detail?: string;
 }
 
 interface UworkBridge {
@@ -689,6 +689,15 @@ interface UworkBridge {
     closePreview: (previewSessionId: string) => Promise<{ status: number; body: { ok: boolean } }>;
     openSystem: (attachmentId: string) => Promise<AttachmentSystemOpenResult>;
     download: (attachmentId: string) => Promise<KbDownloadResult>;
+    showInFolder: (attachmentId: string) => Promise<{ status: number; body: { ok?: boolean; code?: string; detail?: unknown } }>;
+    editContent: (attachmentId: string) => Promise<{
+      status: number;
+      body?: { content?: string; file_identity?: string; detail?: unknown; code?: string };
+    }>;
+    saveContent: (attachmentId: string, content: string, baseIdentity: string) => Promise<{
+      status: number;
+      body?: { ok?: boolean; size?: number; file_identity?: string; code?: string; detail?: unknown };
+    }>;
     /** 预览联网单次授权（仅 http/https；main 校验 DNS/私网并受限抓取，正文经 uwork-preview 通道返回）。 */
     grantPreviewNetwork: (previewSessionId: string, url: string) => Promise<{
       status: number;

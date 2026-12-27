@@ -1,10 +1,11 @@
-/** 预览渲染安全（client-infra §11.7）：消毒脚本/事件属性、禁外链资源、禁内联外联样式。 */
+/** 预览渲染安全（client-infra §11.7）：消毒脚本/事件属性、禁外链资源、消毒 CSS 外联与执行入口。 */
 
 import DOMPurify from "dompurify";
 
 const FORBID_TAGS = [
   "script", "iframe", "frame", "frameset", "object", "embed", "applet",
   "form", "input", "button", "select", "textarea", "base", "meta", "link",
+  "style",
 ];
 
 const FORBID_ATTR = [
@@ -13,6 +14,7 @@ const FORBID_ATTR = [
 ];
 
 const URL_ATTRS = new Set(["src", "href", "poster", "data", "cite"]);
+const REMOVE_ATTRS = new Set(["xlink:href"]);
 
 function safeResourceUrl(value: string): string | null {
   const trimmed = value.trim();
@@ -28,16 +30,54 @@ function safeLinkUrl(value: string): string | null {
   return null;
 }
 
-/** 清理渲染容器内危险节点与外部资源引用（docx/pptx 渲染后、片段注入前后共用）。 */
+function unescapeCss(value: string): string {
+  return value
+    .replace(/\/\*[\s\S]*?\*\//g, " ")
+    .replace(/\\([0-9a-fA-F]{1,6})\s?/g, (_match, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : "";
+    })
+    .replace(/\\(.)/g, "$1");
+}
+
+/** 消毒 CSS：剥 @import、url()、image-set()、expression()、behavior/-moz-binding 等外联与执行入口。 */
+export function scrubCss(css: string): string {
+  return unescapeCss(css)
+    .replace(/@import\b[^;]*(?:;|$)/gi, " ")
+    .replace(/(^|[;{])\s*(?:behavior|-moz-binding)\s*:[^;}]*/gi, "$1")
+    .replace(/(^|[;{])\s*@?(?:-webkit-)?image-set\s*\(/gi, "$1none(")
+    .replace(/\bexpression\s*\(/gi, "none(")
+    .replace(/\burl\s*\(/gi, "none(")
+    .replace(/\bjavascript\s*:/gi, "none:");
+}
+
+/** 清理渲染容器内危险节点与外部资源引用（docx/pptx 渲染后、片段注入前后共用）。
+ *  <style> 不做整段删除（docx/pptx 排版依赖），改 CSS 消毒剥外联与执行入口。 */
 export function sanitizeRenderedDom(container: HTMLElement): void {
-  container.querySelectorAll(FORBID_TAGS.join(",")).forEach((node) => node.remove());
+  container.querySelectorAll(FORBID_TAGS.join(",")).forEach((node) => {
+    if (node.tagName.toLowerCase() === "style") {
+      const scrubbed = scrubCss(node.textContent ?? "");
+      if (scrubbed.trim() === "") node.remove();
+      else node.textContent = scrubbed;
+      return;
+    }
+    node.remove();
+  });
   container.querySelectorAll("*").forEach((element) => {
     const attrs = [...element.attributes];
     for (const attr of attrs) {
       const name = attr.name.toLowerCase();
       const value = attr.value;
-      if (name.startsWith("on") || name === "style" || name === "srcset") {
+      if (REMOVE_ATTRS.has(name) || name.startsWith("on") || name === "srcset") {
         element.removeAttribute(attr.name);
+        continue;
+      }
+      if (name === "style") {
+        const safeStyle = scrubCss(value);
+        if (safeStyle.trim() === "") element.removeAttribute(attr.name);
+        else if (safeStyle !== value) element.setAttribute("style", safeStyle);
         continue;
       }
       if (URL_ATTRS.has(name)) {

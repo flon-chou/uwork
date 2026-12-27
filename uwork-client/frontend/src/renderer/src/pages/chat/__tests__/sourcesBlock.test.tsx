@@ -49,20 +49,36 @@ describe("SourcesBlockView（US-CLI-76/207）", () => {
     expect(screen.getByRole("button", { name: "用系统应用打开" })).toBeInTheDocument();
   });
 
-  it("预览会话签发失败提示用户语言且不打开弹窗", async () => {
+  it("预览加载失败显示统一预览错误态，重试重新签发预览会话", async () => {
+    let issued = 0;
     const kb = {
-      previewDoc: vi.fn(async () => { throw { body: { detail: { code: "KB_DOC_NOT_FOUND" } } }; }),
-      docText: vi.fn(),
+      previewDoc: vi.fn(async () => {
+        issued += 1;
+        return {
+          url: `uwork-preview://kb/kb-1/doc-1?session=s${issued}`,
+          expires_at: "2030-01-01T00:00:00Z",
+        };
+      }),
+      docText: vi.fn(async () => ({ status: 200, body: { text: "全文" } })),
       download: vi.fn(),
       openDocExternally: vi.fn(),
     };
     vi.stubGlobal("uwork", { kb });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("session=s1")) return new Response("expired", { status: 404 });
+      return new Response(new TextEncoder().encode("重试后正文"), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
     render(
       <AntdApp>
         <SourcesBlockView hits={HITS} />
       </AntdApp>,
     );
     fireEvent.click(screen.getAllByRole("listitem")[0]);
-    expect(await screen.findByText("文档不存在或已删除")).toBeInTheDocument();
+    expect(await screen.findByText("读取失败，请稍后重试")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /重\s*试/ }));
+    await waitFor(() => expect(kb.previewDoc).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText("重试后正文")).toBeInTheDocument();
   });
 });

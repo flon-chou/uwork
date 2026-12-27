@@ -68,7 +68,7 @@ export function previewKindOf(filename: string, mime: string | null | undefined)
   if (IMAGE_MEDIA.has(baseMime) || ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"].includes(ext)) {
     return "image";
   }
-  if (baseMime.startsWith("text/") || ["txt", "log", "json", "xml", "yaml", "yml", "ini", "toml", "ini"].includes(ext)) {
+  if (baseMime.startsWith("text/") || ["txt", "log", "json", "xml", "yaml", "yml", "ini", "toml"].includes(ext)) {
     return "text";
   }
   // 代码与其他纯文本：按扩展名可读 UTF-8 的常见类型一律文本视图

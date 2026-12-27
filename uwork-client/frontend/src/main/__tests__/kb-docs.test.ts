@@ -1,4 +1,13 @@
-import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   privilegedSchemes: [] as Array<Record<string, unknown>>,
   request: vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(),
   showSaveDialog: vi.fn(),
+  openPath: vi.fn<(target: string) => Promise<string>>(),
+  tempRoot: "",
   logs: [] as Array<{
     level: string;
     logger: string;
@@ -18,7 +29,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("electron", () => ({
-  app: { getPath: () => "/tmp/uwork-test-downloads" },
+  app: {
+    getPath: (name: string) => (name === "temp" ? mocks.tempRoot : "/tmp/uwork-test-downloads"),
+  },
   BrowserWindow: class {},
   dialog: { showSaveDialog: mocks.showSaveDialog },
   ipcMain: {
@@ -34,7 +47,7 @@ vi.mock("electron", () => ({
       mocks.protocolHandlers.set(scheme, handler);
     },
   },
-  shell: {},
+  shell: { openPath: mocks.openPath },
 }));
 
 vi.mock("../auth", () => ({
@@ -96,6 +109,8 @@ beforeEach(() => {
   mocks.logs.length = 0;
   mocks.request.mockReset();
   mocks.showSaveDialog.mockReset();
+  mocks.openPath.mockReset().mockResolvedValue("");
+  mocks.tempRoot = tempDir();
   registerKbIpc();
   registerKbDocIpc();
   registerPreviewStream();
@@ -359,5 +374,51 @@ describe("知识库文档主进程 IPC", () => {
     expect(existsSync(target)).toBe(false);
     const downloadLog = mocks.logs.find((item) => item.event === "kb.doc.download");
     expect(downloadLog?.fields).toMatchObject({ result: "canceled" });
+  });
+
+  it("kb:openDocExternally 临时副本文件名净化并清理过期副本", async () => {
+    const openDir = path.join(mocks.tempRoot, "uwork-kb-open");
+    mkdirSync(openDir, { recursive: true });
+    const stale = path.join(openDir, "stale.pdf");
+    const recent = path.join(openDir, "recent.pdf");
+    writeFileSync(stale, "old");
+    writeFileSync(recent, "new");
+    const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    utimesSync(stale, old, old);
+    mocks.request.mockResolvedValue(
+      new Response(Buffer.from("%PDF-1"), {
+        status: 200,
+        headers: {
+          "content-type": "application/pdf",
+          "content-disposition": "inline; filename*=UTF-8''..%2F..%2Freport%00%2Fevil.pdf",
+        },
+      }),
+    );
+    const result = await invoke("kb:openDocExternally", { kb_id: "kb-1", doc_id: "doc-1" });
+    expect(result).toEqual({ status: 200, body: { ok: true } });
+    const pushed = mocks.openPath.mock.calls[0]?.[0] ?? "";
+    expect(path.dirname(pushed)).toBe(openDir);
+    expect(path.basename(pushed).endsWith("-evil.pdf")).toBe(true);
+    expect(existsSync(pushed)).toBe(true);
+    const names = readdirSync(openDir).sort();
+    expect(names).not.toContain("stale.pdf");
+    expect(names).toContain("recent.pdf");
+    expect(names.some((name) => name.endsWith("-evil.pdf"))).toBe(true);
+  });
+
+  it("kb:importDocs 只传 files（无 confirmed_disclosure），kb:disclosure 通道退役", async () => {
+    mocks.request.mockResolvedValue(jsonResponse(200, { runs: [{ doc_id: "new-1", state: "processing" }] }));
+    const result = await invoke(
+      "kb:importDocs",
+      "kb-1",
+      [{ filename: "note.md", content: "aGVsbG8=" }],
+    );
+    expect(result.status).toBe(200);
+    const [url, init] = mocks.request.mock.calls[0] ?? [];
+    expect(url).toBe("/v1/kb/kb-1/import");
+    expect(JSON.parse(String(init?.body))).toEqual({
+      files: [{ filename: "note.md", content_b64: "aGVsbG8=" }],
+    });
+    expect(mocks.handlers.get("kb:disclosure")).toBeUndefined();
   });
 });

@@ -6,6 +6,8 @@ const mocks = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   request: vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(),
   showOpenDialog: vi.fn(),
+  showSaveDialog: vi.fn(),
+  copyFile: vi.fn<(src: string, dst: string) => Promise<void>>(),
   openPath: vi.fn<(path: string) => Promise<string>>(),
   showItemInFolder: vi.fn<(path: string) => void>(),
   openExternal: vi.fn<(url: string) => Promise<void>>(),
@@ -50,7 +52,7 @@ vi.mock("electron", () => {
   return {
     app: { getPath: () => "/tmp/uwork-test" },
     BrowserWindow: FakeWindow,
-    dialog: { showOpenDialog: mocks.showOpenDialog },
+    dialog: { showOpenDialog: mocks.showOpenDialog, showSaveDialog: mocks.showSaveDialog },
     ipcMain: {
       handle: (channel: string, handler: (...args: unknown[]) => unknown) => {
         mocks.handlers.set(channel, handler);
@@ -95,6 +97,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     realpath: (p: string) => mocks.realpath(p),
     lstat: (p: string) => mocks.lstat(p),
     readFile: (p: string) => mocks.readFile(p),
+    copyFile: (src: string, dst: string) => mocks.copyFile(src, dst),
   };
 });
 
@@ -142,6 +145,7 @@ vi.mock("node:http", () => ({
 }));
 
 import {
+  issueKbPreviewSession,
   registerAttachmentIpc,
   registerPreviewScheme,
   registerPreviewStream,
@@ -228,6 +232,8 @@ beforeEach(async () => {
   mocks.createdWindows.length = 0;
   mocks.windowCtorArgs.length = 0;
   mocks.showOpenDialog.mockReset();
+  mocks.showSaveDialog.mockReset();
+  mocks.copyFile.mockReset().mockResolvedValue(undefined);
   mocks.openPath.mockReset().mockResolvedValue("");
   mocks.showItemInFolder.mockReset();
   mocks.openExternal.mockReset().mockResolvedValue(undefined);
@@ -1468,6 +1474,93 @@ describe("在访达中显示（showInFolder）", () => {
     expect(result.status).toBe(502);
     expect(mocks.showItemInFolder).not.toHaveBeenCalled();
     expect(JSON.stringify(result)).not.toContain("/tmp/secret-report.pdf");
+  });
+});
+
+describe("下载附件原件（attachments:download）", () => {
+  function stubDownload(resolve: Response): void {
+    kernelRoute((url, method) => {
+      if (method === "POST" && url.endsWith("/validate")) {
+        return response(200, {
+          attachment: { attachment_id: "att-9", name: "报告.pdf", size: 99, mime: "application/pdf", status: "ready" },
+        });
+      }
+      if (method === "POST" && url.endsWith("/grants")) return response(200, { grant_id: "g-7" });
+      if (method === "POST" && url.endsWith("/grants/consume")) return response(200, { ok: true });
+      if (method === "POST" && url.endsWith("/system-open/resolve")) return resolve;
+      return undefined;
+    });
+  }
+
+  it("保存对话框取消：canceled=true 且不写盘", async () => {
+    stubDownload(response(200, { real_path: "/tmp/secret-report.pdf", mime: "application/pdf" }));
+    mocks.showSaveDialog.mockResolvedValue({ canceled: true, filePath: undefined });
+    await setDraftOwner();
+
+    const result = await invoke("attachments:download", "att-9");
+
+    expect(result).toMatchObject({ saved: false, path: null, canceled: true });
+    expect(mocks.copyFile).not.toHaveBeenCalled();
+    expect(JSON.stringify(result)).not.toContain("/tmp/secret-report.pdf");
+  });
+
+  it("写盘失败：saved=false 并给用户语言原因，不泄露路径", async () => {
+    stubDownload(response(200, { real_path: "/tmp/secret-report.pdf", mime: "application/pdf" }));
+    mocks.showSaveDialog.mockResolvedValue({ canceled: false, filePath: "/tmp/out.pdf" });
+    mocks.copyFile.mockRejectedValue(new Error("disk full"));
+    await setDraftOwner();
+
+    const result = await invoke("attachments:download", "att-9");
+
+    expect(result).toMatchObject({ saved: false, path: null, canceled: false, detail: "保存失败，请重试" });
+    expect(mocks.copyFile).toHaveBeenCalledWith("/tmp/secret-report.pdf", "/tmp/out.pdf");
+    expect(JSON.stringify(result)).not.toContain("/tmp/secret-report.pdf");
+  });
+
+  it("硬拒（denied）：不签发 grant、不弹保存框、不写盘", async () => {
+    kernelRoute((url, method) => {
+      if (method === "POST" && url.endsWith("/validate")) {
+        return response(200, {
+          attachment: { attachment_id: "att-pem", name: "key.pem", size: 9, mime: "text/plain", status: "denied" },
+        });
+      }
+      return undefined;
+    });
+    await setDraftOwner();
+
+    const result = await invoke("attachments:download", "att-pem");
+
+    expect(result.saved).toBe(false);
+    expect(result.canceled).toBe(false);
+    expect(mocks.showSaveDialog).not.toHaveBeenCalled();
+    expect(mocks.copyFile).not.toHaveBeenCalled();
+    expect(kernelCalls().filter(([, , body]) => "nonce" in body)).toHaveLength(0);
+  });
+});
+
+describe("预览协议边界与知识库预览会话生命周期", () => {
+  it("attachment 路径非法百分号编码：干净 400 且不查会话", async () => {
+    const denied = await previewFetch("uwork-preview://attachment/%E0%A4%A?session=s1");
+    expect(denied.status).toBe(400);
+  });
+
+  it("owner 清理（切账号/退出）同时撤销知识库文档预览会话", async () => {
+    kernelRoute((url) => {
+      if (url === "/v1/kb/kb-1/docs/doc-1/content") {
+        return new Response(new Uint8Array([1, 2, 3]), {
+          status: 200,
+          headers: { "content-type": "application/pdf" },
+        });
+      }
+      return undefined;
+    });
+    const issued = issueKbPreviewSession("kb-1", "doc-1");
+    const before = await previewFetch(issued.url);
+    expect(before.status).toBe(200);
+    await setDraftOwner();
+    await invoke("attachments:clearOwner");
+    const after = await previewFetch(issued.url);
+    expect(after.status).toBe(403);
   });
 });
 

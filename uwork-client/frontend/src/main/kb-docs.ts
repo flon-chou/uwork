@@ -5,7 +5,7 @@
  * 零正文：日志只记 kb_id／doc_id、内容类型、字节数与结果，不落文档名、正文与保存路径。
  */
 
-import { createWriteStream, mkdirSync } from "node:fs";
+import { createWriteStream, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -160,6 +160,39 @@ function filenameFromDisposition(value: string | null): string {
   return "document";
 }
 
+const KB_OPEN_TEMP_TTL_MS = 24 * 60 * 60 * 1000;
+const KB_OPEN_MAX_NAME_CHARS = 120;
+
+/** 临时副本文件名净化：仅取 basename、剥路径分隔与控制字符、保留扩展名并限长。 */
+function sanitizeTempFilename(value: string): string {
+  const base = path
+    .basename(value)
+    .replace(/[\\/\u0000-\u001f\u007f]/g, "_")
+    .trim();
+  if (base === "" || base === "." || base === "..") return "document";
+  if (base.length <= KB_OPEN_MAX_NAME_CHARS) return base;
+  const ext = path.extname(base).slice(0, 24);
+  const stem = base.slice(0, KB_OPEN_MAX_NAME_CHARS - ext.length);
+  return `${stem}${ext}`;
+}
+
+function purgeOldOpenTempFiles(dir: string): void {
+  const cutoff = Date.now() - KB_OPEN_TEMP_TTL_MS;
+  try {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const target = path.join(dir, entry.name);
+      try {
+        if (statSync(target).mtimeMs < cutoff) unlinkSync(target);
+      } catch {
+        // 单项清理失败不影响打开
+      }
+    }
+  } catch {
+    // 目录不可读时跳过清理
+  }
+}
+
 async function downloadDocument(payload: unknown): Promise<Record<string, unknown>> {
   const ref = docRefOf(payload);
   if (ref === null) {
@@ -287,9 +320,12 @@ export function registerKbDocIpc(): void {
     }
     // 原件按原文件名落一份临时副本再交系统默认应用打开（PDF 用系统阅读器看原始排版）；
     // 字节只在本机，不进渲染层内存。
-    const filename = filenameFromDisposition(response.headers.get("content-disposition"));
+    const filename = sanitizeTempFilename(
+      filenameFromDisposition(response.headers.get("content-disposition")),
+    );
     const dir = path.join(app.getPath("temp"), "uwork-kb-open");
     mkdirSync(dir, { recursive: true });
+    purgeOldOpenTempFiles(dir);
     const target = path.join(dir, `${Date.now()}-${filename}`);
     await pipeline(
       Readable.fromWeb(response.body as import("node:stream/web").ReadableStream),

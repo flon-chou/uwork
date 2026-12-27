@@ -205,8 +205,9 @@ export function useKbDocText(kbId: string, docId: string | null, enabled: boolea
 }
 
 export function useKbDocPreview(kbId: string, docId: string | null, enabled: boolean) {
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
   return useQuery({
-    queryKey: ["kb-doc-preview", kbId, docId],
+    queryKey: accountKey(accountId, "kb-doc-preview", kbId, docId),
     queryFn: async (): Promise<{ url: string; expires_at: string }> => {
       const bridge = window.uwork.kb;
       if (bridge?.previewDoc === undefined || docId === null) throw new Error("预览失败");

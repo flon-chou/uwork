@@ -25,38 +25,54 @@ export function SourcesBlockView({ hits }: { hits: RetrievalHit[] }) {
     setOpenHit(null);
   };
 
+  const issueSource = async (hit: RetrievalHit): Promise<PreviewSource> => {
+    const bridge = window.uwork.kb;
+    if (bridge?.previewDoc === undefined) throw new Error("preview unavailable");
+    const result = await bridge.previewDoc({ kb_id: hit.kb_id, doc_id: hit.document_id });
+    const url = result.url;
+    if (typeof url !== "string" || url === "") throw new Error("preview unavailable");
+    return {
+      filename: hit.filename,
+      mime: "",
+      previewUrl: url,
+      textUrl: `${url}&view=text`,
+      copyText: async () => {
+        const text = await bridge.docText({ kb_id: hit.kb_id, doc_id: hit.document_id });
+        return text.status === 200 && typeof text.body.text === "string" ? text.body.text : null;
+      },
+    };
+  };
+
+  const showIssueError = (error: unknown) => {
+    const failure = error as { body?: Record<string, unknown> };
+    if (failure.body !== undefined) {
+      message.error(kbErrorMessage({ status: 0, body: failure.body }));
+    } else {
+      message.error(KB_COPY.readFail);
+    }
+  };
+
   const openPreview = async (hit: RetrievalHit) => {
     const key = hitKeyOf(hit);
     setLoadingKey(key);
     try {
-      const bridge = window.uwork.kb;
-      if (bridge?.previewDoc === undefined) {
-        message.error(KB_COPY.readFail);
-        return;
-      }
-      const result = await bridge.previewDoc({ kb_id: hit.kb_id, doc_id: hit.document_id });
-      const url = result.url;
-      if (typeof url !== "string" || url === "") {
-        message.error(KB_COPY.readFail);
-        return;
-      }
+      const next = await issueSource(hit);
       setOpenHit(hit);
-      setSource({
-        filename: hit.filename,
-        mime: "",
-        previewUrl: url,
-        textUrl: `${url}&view=text`,
-        copyText: async () => {
-          const text = await bridge.docText({ kb_id: hit.kb_id, doc_id: hit.document_id });
-          return text.status === 200 && typeof text.body.text === "string" ? text.body.text : null;
-        },
-      });
+      setSource(next);
       setOpen(true);
     } catch (error) {
-      const failure = error as { body?: Record<string, unknown> };
-      message.error(kbErrorMessage({ status: 0, body: failure.body ?? {} }));
+      showIssueError(error);
     } finally {
       setLoadingKey(null);
+    }
+  };
+
+  const retryPreview = async () => {
+    if (openHit === null) return;
+    try {
+      setSource(await issueSource(openHit));
+    } catch (error) {
+      showIssueError(error);
     }
   };
 
@@ -126,6 +142,7 @@ export function SourcesBlockView({ hits }: { hits: RetrievalHit[] }) {
             className="uw-chat-preview-modal"
             onDownload={() => void download()}
             onOpenExternal={() => void openExternal()}
+            onRetry={() => retryPreview()}
           />
         )}
       </Modal>

@@ -3,9 +3,34 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { UnifiedPreview, type PreviewSource } from "../preview/UnifiedPreview";
 
+const pdfState = vi.hoisted(() => ({ mode: "reject" as "reject" | "pages" }));
+
 vi.mock("pdfjs-dist", () => ({
   GlobalWorkerOptions: { workerSrc: "" },
-  getDocument: () => ({ promise: Promise.reject(new Error("pdf unavailable")) }),
+  getDocument: () => {
+    if (pdfState.mode === "reject") {
+      return { promise: Promise.reject(new Error("pdf unavailable")) };
+    }
+    const page = {
+      getViewport: ({ scale }: { scale: number }) => ({ width: 100 * scale, height: 120 * scale }),
+      render: () => ({ promise: Promise.resolve() }),
+      getTextContent: async () => ({ items: [{ str: "PDF 提取文本" }] }),
+    };
+    return {
+      promise: Promise.resolve({
+        numPages: 1,
+        getPage: async () => page,
+        destroy: async () => {},
+      }),
+    };
+  },
+}));
+
+vi.mock("docx-preview", () => ({
+  renderAsync: async (_blob: unknown, host: HTMLElement) => {
+    const image = document.createElement("img");
+    host.appendChild(image);
+  },
 }));
 
 function installFetch(text: string, rawText: string | null = text) {
@@ -44,6 +69,7 @@ function renderPreview(props: Partial<React.ComponentProps<typeof UnifiedPreview
 }
 
 afterEach(() => {
+  pdfState.mode = "reject";
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -127,5 +153,143 @@ describe("UnifiedPreview（US-CLI-207）", () => {
     expect(fetchMock).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "下载" }));
     expect(onDownload).toHaveBeenCalled();
+  });
+
+  it("图片型 docx 提取文字为空：文字视图不再死转圈，提示不支持并保留下载", async () => {
+    installFetch("docx-binary");
+    const onDownload = vi.fn();
+    renderPreview({
+      source: {
+        filename: "扫描件.docx",
+        mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        previewUrl: "uwork-preview://kb/kb-1/doc-5?session=s1",
+      },
+      onDownload,
+    });
+    await screen.findByRole("button", { name: "文本视图" });
+    await waitFor(() => {
+      expect(document.querySelector(".uw-preview-docx img")).not.toBeNull();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "文本视图" }));
+    expect(await screen.findByText("此格式暂不支持在线查看")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "下载" })).toBeInTheDocument();
+    expect(screen.queryByText("正在加载文字视图…")).toBeNull();
+  });
+
+  it("旧版 .doc/.ppt 回落文字视图并提示不支持在线查看，保留下载", async () => {
+    installFetch("legacy-binary");
+    const onDownload = vi.fn();
+    renderPreview({
+      source: {
+        filename: "旧文档.doc",
+        mime: "application/msword",
+        previewUrl: "uwork-preview://kb/kb-1/doc-6?session=s1",
+      },
+      onDownload,
+    });
+    expect(await screen.findByText("此格式暂不支持在线查看")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "复制" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "下载" }));
+    expect(onDownload).toHaveBeenCalled();
+  });
+
+  it("渲染失败且文字视图也不可用时：提示不支持并保留下载", async () => {
+    installFetch("pdf-bytes", null);
+    const onDownload = vi.fn();
+    renderPreview({
+      source: {
+        filename: "报告.pdf",
+        mime: "application/pdf",
+        previewUrl: "uwork-preview://kb/kb-1/doc-7?session=s1",
+        textUrl: "uwork-preview://kb/kb-1/doc-7?session=s1&view=text",
+      },
+      onDownload,
+    });
+    expect(await screen.findByText("此格式暂不支持在线查看")).toBeInTheDocument();
+    expect(screen.getByText("预览渲染失败，已切换为文字视图")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "下载" }));
+    expect(onDownload).toHaveBeenCalled();
+  });
+
+  it("文字视图端点失败时回落本地提取文本", async () => {
+    installFetch("本地兜底文本", null);
+    renderPreview({
+      source: {
+        filename: "说明.txt",
+        mime: "text/plain",
+        previewUrl: "uwork-preview://kb/kb-1/doc-8?session=s1",
+        textUrl: "uwork-preview://kb/kb-1/doc-8?session=s1&view=text",
+      },
+    });
+    await screen.findByRole("button", { name: "文本视图" });
+    fireEvent.click(screen.getByRole("button", { name: "文本视图" }));
+    await waitFor(() => {
+      expect(document.querySelector(".uw-preview-text-view")?.textContent).toContain("本地兜底文本");
+    });
+    expect(screen.queryByText("此格式暂不支持在线查看")).toBeNull();
+  });
+
+  it("宿主 copyText 失败时回落本地提取文本复制", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    installFetch("本地正文");
+    renderPreview({
+      source: {
+        ...DEFAULT_SOURCE,
+        copyText: async () => { throw new Error("host copy failed"); },
+      },
+    });
+    await screen.findByText("本地正文");
+    fireEvent.click(screen.getByRole("button", { name: "复制" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("本地正文"));
+  });
+
+  it("PDF 预览态（工作区无 copyText）也可复制：按需提取文本", async () => {
+    pdfState.mode = "pages";
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    installFetch("pdf-bytes");
+    renderPreview({
+      source: {
+        filename: "报告.pdf",
+        mime: "application/pdf",
+        previewUrl: "uwork-preview://attachment/att-1?session=s2",
+      },
+    });
+    expect(await screen.findByRole("button", { name: "复制" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "复制" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("PDF 提取文本"));
+  });
+
+  it("超长文本按上限截断渲染并提示下载查看完整内容", async () => {
+    const big = "甲".repeat(90_000);
+    installFetch(big);
+    const { container } = renderPreview({
+      source: {
+        filename: "长文.txt",
+        mime: "text/plain",
+        previewUrl: "uwork-preview://kb/kb-1/doc-9?session=s1",
+      },
+    });
+    expect(await screen.findByText("文件较大，仅显示前部分内容，下载可查看完整内容")).toBeInTheDocument();
+    const rendered = container.querySelector(".uw-preview-text code")?.textContent ?? "";
+    expect(rendered.length).toBeGreaterThan(0);
+    expect(rendered.length).toBeLessThan(big.length);
+  });
+
+  it("HTML 内 <style> 整体剥离，不存活外链样式", async () => {
+    const html = '<style>@import url(https://evil.example/x.css); body{background:url(https://evil.example/a.png)}</style><h1>标题</h1>';
+    installFetch(html);
+    renderPreview({
+      source: {
+        filename: "page.html",
+        mime: "text/html",
+        previewUrl: "uwork-preview://kb/kb-1/doc-10?session=s1",
+      },
+    });
+    expect(await screen.findByText("标题")).toBeInTheDocument();
+    const preview = document.querySelector(".uw-preview");
+    expect(preview?.querySelector("style")).toBeNull();
+    expect(preview?.querySelector(".uw-preview-richtext")?.innerHTML ?? "").not.toContain("@import");
   });
 });

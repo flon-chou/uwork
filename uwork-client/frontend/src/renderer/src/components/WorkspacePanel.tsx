@@ -14,7 +14,7 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { App, Button, Dropdown, Tooltip, Typography } from "antd";
 import {
-  CloseOutlined, CodeOutlined, ExportOutlined, EyeOutlined, FolderOpenOutlined,
+  CloseOutlined, CodeOutlined, EyeOutlined, FolderOpenOutlined,
   GlobalOutlined, MoreOutlined, PlusOutlined, ProfileOutlined, TeamOutlined,
 } from "@ant-design/icons";
 import { AttachmentTree } from "./AttachmentTree";
@@ -34,39 +34,8 @@ interface PreviewSession {
   sessionId: string;
 }
 
-/** 附件桥的真实 IPC 体（{status,body}）：api.ts 类型声明滞后于 main 实现，以 main 为真源收窄。 */
-interface PanelBridge {
-  preview?: (attachmentId: string) => Promise<{
-    status: number;
-    body?: { ok?: boolean; preview_url?: string; preview_session_id?: string; detail?: unknown };
-  }>;
-  closePreview?: (previewSessionId: string) => Promise<{ status: number }>;
-  openSystem?: (attachmentId: string) => Promise<{
-    status: number;
-    body?: { ok?: boolean; detail?: unknown };
-  }>;
-  download?: (attachmentId: string) => Promise<{
-    saved?: boolean;
-    path?: string | null;
-    canceled?: boolean;
-    detail?: unknown;
-  }>;
-  showInFolder?: (attachmentId: string) => Promise<{
-    status: number;
-    body?: { ok?: boolean; code?: string; detail?: unknown };
-  }>;
-  editContent?: (attachmentId: string) => Promise<{
-    status: number;
-    body?: { content?: string; file_identity?: string; detail?: unknown };
-  }>;
-  saveContent?: (attachmentId: string, content: string, baseIdentity: string) => Promise<{
-    status: number;
-    body?: { ok?: boolean; file_identity?: string; code?: string; detail?: unknown };
-  }>;
-}
-
-function attachmentBridge(): PanelBridge | undefined {
-  return window.uwork?.attachments as unknown as PanelBridge | undefined;
+function attachmentBridge() {
+  return window.uwork?.attachments;
 }
 
 /** 预览失败文案：detail 可能是纯文本或 {code,message} 嵌套（main/内核两种错误体）。 */

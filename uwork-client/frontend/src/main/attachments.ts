@@ -1329,7 +1329,12 @@ async function handlePreviewRequest(request: { url: string; headers?: Headers })
   if (parsed.protocol !== "uwork-preview:") return previewDeny(403);
   if (parsed.host === "kb") return handleKbPreviewRequest(request);
   if (parsed.host !== "attachment") return previewDeny(403);
-  const attachmentId = decodeURIComponent(parsed.pathname.replace(/^\//, ""));
+  let attachmentId: string;
+  try {
+    attachmentId = decodeURIComponent(parsed.pathname.replace(/^\//, ""));
+  } catch {
+    return previewDeny(400);
+  }
   const previewSessionId = parsed.searchParams.get("session") ?? "";
   const netHash = parsed.searchParams.get("net");
   const session = previewSessions.get(previewSessionId);
@@ -1480,6 +1485,7 @@ export function registerAttachmentIpc(getWin: WindowGetter = () => null): void {
 function clearOwnerLocked(): void {
   currentOwner = null;
   revokeAllPreviewSessions();
+  kbDocSessions.clear();
   editGrants.clear(); // 编辑授权随 owner 切换作废（不跨 owner 复用）
 }
 

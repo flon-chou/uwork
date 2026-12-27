@@ -12,7 +12,9 @@ import { codeLanguageOf, type PreviewKind } from "./previewKind";
 export interface RendererProps {
   bytes: Uint8Array;
   filename: string;
+  mime?: string;
   kind: PreviewKind;
+  truncated?: boolean;
   onText?: (text: string) => void;
   onError: (error: unknown) => void;
 }
@@ -65,8 +67,25 @@ function useObjectUrl(bytes: Uint8Array, mime: string): string | null {
 
 // —— 图片 ——
 
-export function ImagePreview({ bytes, filename, onText, onError }: RendererProps) {
-  const url = useObjectUrl(bytes, "image/*");
+const IMAGE_MIME_BY_EXT: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  bmp: "image/bmp",
+  svg: "image/svg+xml",
+};
+
+function imageMimeOf(mime: string | undefined, filename: string): string {
+  const base = (mime ?? "").split(";")[0].trim().toLowerCase();
+  if (base.startsWith("image/")) return base;
+  const ext = filename.toLowerCase().split(".").pop() ?? "";
+  return IMAGE_MIME_BY_EXT[ext] ?? "application/octet-stream";
+}
+
+export function ImagePreview({ bytes, filename, mime, onText, onError }: RendererProps) {
+  const url = useObjectUrl(bytes, imageMimeOf(mime, filename));
   useEffect(() => { onText?.(filename); }, [filename, onText]);
   if (url === null) return null;
   return (
@@ -86,9 +105,10 @@ export function ImagePreview({ bytes, filename, onText, onError }: RendererProps
 export function TextPreview({
   bytes,
   filename,
+  truncated = false,
   onText,
   onError,
-}: Pick<RendererProps, "bytes" | "filename" | "onText" | "onError">) {
+}: Pick<RendererProps, "bytes" | "filename" | "truncated" | "onText" | "onError">) {
   const decoded = useMemo(
     () => ({ text: new TextDecoder("utf-8", { fatal: false }).decode(bytes) }),
     [bytes],
@@ -96,7 +116,7 @@ export function TextPreview({
   useEffect(() => { onText?.(decoded.text); }, [decoded, onText]);
   const language = codeLanguageOf(filename);
   const html = useMemo(() => {
-    if (language !== null && hljs.getLanguage(language) !== undefined) {
+    if (!truncated && language !== null && hljs.getLanguage(language) !== undefined) {
       try {
         return hljs.highlight(decoded.text, { language, ignoreIllegals: true }).value;
       } catch {
@@ -104,7 +124,7 @@ export function TextPreview({
       }
     }
     return escapeText(decoded.text);
-  }, [decoded.text, language]);
+  }, [decoded.text, language, truncated]);
   return (
     <pre className="uw-preview-text">
       <code dangerouslySetInnerHTML={{ __html: html }} />
@@ -375,9 +395,11 @@ export async function extractExcelText(bytes: Uint8Array, filename: string): Pro
 export function ExcelPreview({ bytes, filename, onText, onError }: RendererProps) {
   const [sheets, setSheets] = useState<Array<{ name: string; rows: string[][]; truncated: boolean }>>([]);
   const [active, setActive] = useState(0);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     let disposed = false;
+    setLoaded(false);
     void (async () => {
       try {
         const XLSX = await import("xlsx");
@@ -396,21 +418,28 @@ export function ExcelPreview({ bytes, filename, onText, onError }: RendererProps
         if (disposed) return;
         setSheets(parsed);
         setActive(0);
+        setLoaded(true);
         const text = book.SheetNames.map((name) => {
           const sheet = book.Sheets[name];
           return sheet === undefined ? "" : XLSX.utils.sheet_to_csv(sheet);
         }).filter((part) => part !== "").join("\n\n").trim();
         onText?.(text);
       } catch (error) {
-        if (!disposed) onError(error);
+        if (!disposed) {
+          setLoaded(true);
+          onError(error);
+        }
       }
     })();
     return () => { disposed = true; };
   }, [bytes, filename, onText, onError]);
 
+  if (!loaded) {
+    return <div className="uw-preview-status" role="status">正在解析表格…</div>;
+  }
   const current = sheets[active];
   if (current === undefined) {
-    return <div className="uw-preview-status" role="status">正在解析表格…</div>;
+    return <div className="uw-preview-status" role="status">此表格没有可显示的内容</div>;
   }
   return (
     <div className="uw-preview-excel">

@@ -2,7 +2,7 @@
  * 面板共用同一组件、同一工具组（预览／文字视图切换、复制、下载、用系统应用打开）与
  * 四态（加载／失败／不支持／处理中）；渲染失败回落文字视图，再失败提示不支持并保留下载。 */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { App, Button, Typography } from "antd";
 import {
   CodeOutlined,
@@ -24,11 +24,35 @@ import {
   extractExcelText,
   extractPdfText,
 } from "./renderers";
-import { isLegacyOfficeKind, isVisualPreviewKind, previewKindOf, type PreviewKind } from "./previewKind";
+import {
+  isLegacyOfficeKind,
+  isTextOnlyKind,
+  isVisualPreviewKind,
+  previewKindOf,
+  type PreviewKind,
+} from "./previewKind";
 import "./preview.css";
 
 const PREVIEW_RENDER_MAX_BYTES = 10 * 1024 * 1024;
 const LARGE_RENDER_KINDS = new Set<PreviewKind>(["docx", "pptx", "xlsx", "xls", "csv"]);
+const TEXT_RENDER_MAX_BYTES = 256 * 1024;
+const TEXT_RENDER_MAX_CHARS = 256 * 1024;
+const LARGE_TEXT_NOTICE = "文件较大，仅显示前部分内容，下载可查看完整内容";
+const LARGE_OFFICE_TEXT_NOTICE = "文件较大，仅显示文字视图，下载可查看完整内容";
+const RENDER_FAILED_NOTICE = "预览渲染失败，已切换为文字视图";
+
+function clipDisplayText(value: string, truncated: boolean): { text: string; clipped: boolean } {
+  if (value.length > TEXT_RENDER_MAX_CHARS) {
+    return { text: value.slice(0, TEXT_RENDER_MAX_CHARS), clipped: true };
+  }
+  return { text: value, clipped: truncated };
+}
+
+function decodeTextLimited(bytes: Uint8Array): { text: string; truncated: boolean } {
+  const truncated = bytes.byteLength > TEXT_RENDER_MAX_BYTES;
+  const slice = truncated ? bytes.subarray(0, TEXT_RENDER_MAX_BYTES) : bytes;
+  return { text: new TextDecoder("utf-8", { fatal: false }).decode(slice), truncated };
+}
 
 export interface PreviewSource {
   filename: string;
@@ -87,14 +111,15 @@ export function UnifiedPreview({
   const [retryTick, setRetryTick] = useState(0);
   const [extractedText, setExtractedText] = useState<string | null>(null);
   const [textValue, setTextValue] = useState<string | null>(null);
+  const [textClipped, setTextClipped] = useState(false);
   const [textState, setTextState] = useState<"idle" | "loading" | "ready" | "unavailable">("idle");
   const [renderFailed, setRenderFailed] = useState(false);
   const [largeSkipped, setLargeSkipped] = useState(false);
   const [copying, setCopying] = useState(false);
-  const bytesRef = useRef<Uint8Array | null>(null);
-  bytesRef.current = bytes;
 
   const changeView = useCallback((next: "preview" | "text") => {
+    // 从文字视图切回预览视为重试渲染
+    if (next === "preview") setRenderFailed(false);
     setView(next);
     onViewChange?.(next);
   }, [onViewChange]);
@@ -106,11 +131,12 @@ export function UnifiedPreview({
     setLoadState("idle");
     setExtractedText(null);
     setTextValue(null);
+    setTextClipped(false);
     setTextState("idle");
     setRenderFailed(false);
     setLargeSkipped(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewUrl, filename, mime, reloadToken]);
+  }, [previewUrl, filename, mime, reloadToken, retryTick]);
 
   // 拉取原件字节（统一通道）；处理中不拉取
   useEffect(() => {
@@ -139,102 +165,150 @@ export function UnifiedPreview({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [processing, previewUrl, kind, reloadToken, retryTick]);
 
-  // 文字视图内容：优先主进程 textUrl，否则按类型在渲染层提取
+  // 文字视图内容：优先主进程 textUrl，失败回落渲染层本地提取（预览 minor ②）
   useEffect(() => {
     if (processing || view !== "text") return undefined;
     if (textValue !== null) return undefined;
-    if (textUrl !== null) {
-      let cancelled = false;
-      setTextState("loading");
-      void (async () => {
-        try {
-          const response = await fetch(textUrl, { cache: "no-store" });
-          if (!response.ok) throw new Error(`text ${response.status}`);
-          const value = await response.text();
-          if (cancelled) return;
-          setTextValue(value);
-          setTextState("ready");
-        } catch {
-          if (!cancelled) setTextState("unavailable");
-        }
-      })();
-      return () => { cancelled = true; };
-    }
-    if (bytes === null) return undefined;
-    if (kind === "markdown" || kind === "html" || kind === "text") {
-      setTextValue(new TextDecoder("utf-8", { fatal: false }).decode(bytes));
-      setTextState("ready");
-      return undefined;
-    }
-    if (kind === "docx" || kind === "pptx") {
-      if (extractedText !== null && extractedText.trim() !== "") {
-        setTextValue(extractedText);
-        setTextState("ready");
-      } else if (renderFailed || largeSkipped) {
+    let cancelled = false;
+    const setReady = (value: string, truncated: boolean) => {
+      if (cancelled) return;
+      if (value.trim() === "") {
         setTextState("unavailable");
-      } else {
-        setTextState("loading");
+        return;
       }
-      return undefined;
-    }
-    if (kind === "pdf" || kind === "xlsx" || kind === "xls" || kind === "csv") {
-      let cancelled = false;
-      setTextState("loading");
-      void (async () => {
+      const clipped = clipDisplayText(value, truncated);
+      setTextValue(clipped.text);
+      setTextClipped(clipped.clipped);
+      setTextState("ready");
+    };
+    const extractLocal = async (): Promise<void> => {
+      if (bytes === null) {
+        if (!cancelled) setTextState("idle");
+        return;
+      }
+      if (kind === "markdown" || kind === "html" || kind === "text") {
+        const decoded = decodeTextLimited(bytes);
+        setReady(decoded.text, decoded.truncated);
+        return;
+      }
+      if (kind === "docx" || kind === "pptx") {
+        if (extractedText !== null) {
+          setReady(extractedText, false);
+          return;
+        }
+        if (renderFailed || largeSkipped) {
+          if (!cancelled) setTextState("unavailable");
+          return;
+        }
+        if (!cancelled) setTextState("loading");
+        return;
+      }
+      if (kind === "pdf" || kind === "xlsx" || kind === "xls" || kind === "csv") {
+        setTextState("loading");
         try {
           const value = kind === "pdf"
             ? await extractPdfText(bytes)
             : await extractExcelText(bytes, filename);
           if (cancelled) return;
-          if (value.trim() === "") {
-            setTextState("unavailable");
-            return;
-          }
-          setTextValue(value);
-          setTextState("ready");
+          setReady(value, false);
         } catch {
           if (!cancelled) setTextState("unavailable");
         }
-      })();
-      return () => { cancelled = true; };
-    }
-    setTextState("unavailable");
-    return undefined;
+        return;
+      }
+      if (!cancelled) setTextState("unavailable");
+    };
+    void (async () => {
+      if (textUrl !== null) {
+        setTextState("loading");
+        try {
+          const response = await fetch(textUrl, { cache: "no-store" });
+          if (!response.ok) throw new Error(`text ${response.status}`);
+          const value = await response.text();
+          if (cancelled) return;
+          setReady(value, false);
+          return;
+        } catch {
+          if (cancelled) return;
+          // 文字端点失败（如 /text 404）时回落本地提取
+        }
+      }
+      await extractLocal();
+    })();
+    return () => { cancelled = true; };
   }, [processing, view, textValue, textUrl, bytes, kind, filename, extractedText, renderFailed, largeSkipped]);
 
   const onRendererText = useCallback((text: string) => {
     setExtractedText(text);
   }, []);
 
-  // 渲染失败回落文字视图（再失败由文字视图 effect 标 unavailable）
+  // 渲染失败回落文字视图（再失败由文字视图标 unavailable）
   const onRenderError = useCallback(() => {
     setRenderFailed(true);
     setView("text");
     onViewChange?.("text");
   }, [onViewChange]);
 
+  const largeTextBytes = bytes !== null && isTextOnlyKind(kind) && bytes.byteLength > TEXT_RENDER_MAX_BYTES;
+  const displayBytes = bytes === null
+    ? null
+    : largeTextBytes
+      ? bytes.subarray(0, TEXT_RENDER_MAX_BYTES)
+      : bytes;
   const canPreview = isVisualPreviewKind(kind) && !largeSkipped;
   const textAvailable = textValue !== null || kind === "markdown" || kind === "html" || kind === "text";
-  const allowTextToggle = canPreview && (kind !== "image");
+  const allowTextToggle = canPreview && kind !== "image";
   const copyAllowed = !processing && kind !== "image" && kind !== "unsupported" && (
     isLegacyOfficeKind(kind)
       ? textValue !== null || extractedText !== null
-      : source?.copyText !== undefined || textAvailable || extractedText !== null
+      : source?.copyText !== undefined
+        || textAvailable
+        || extractedText !== null
+        || (kind === "pdf" && bytes !== null)
   );
+
+  const resolveCopyText = async (): Promise<string | null> => {
+    if (source?.copyText !== undefined) {
+      try {
+        const fromHost = await source.copyText();
+        if (fromHost !== null && fromHost !== "") return fromHost;
+      } catch {
+        // 宿主读取失败回落本地提取
+      }
+    }
+    if (bytes !== null) {
+      if (kind === "markdown" || kind === "html" || kind === "text") {
+        return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+      }
+      if (kind === "docx" || kind === "pptx") {
+        if (extractedText !== null && extractedText.trim() !== "") return extractedText;
+      }
+      if (kind === "pdf") {
+        try {
+          const extracted = await extractPdfText(bytes);
+          setExtractedText(extracted);
+          return extracted;
+        } catch {
+          return null;
+        }
+      }
+      if (kind === "xlsx" || kind === "xls" || kind === "csv") {
+        try {
+          return await extractExcelText(bytes, filename);
+        } catch {
+          return null;
+        }
+      }
+    }
+    if (view === "text" && textValue !== null && !textClipped) return textValue;
+    if (extractedText !== null && extractedText.trim() !== "") return extractedText;
+    return null;
+  };
 
   const copyCurrent = async () => {
     setCopying(true);
     try {
-      let value: string | null = null;
-      if (source?.copyText !== undefined) {
-        value = await source.copyText();
-      } else if (view === "text") {
-        value = textValue;
-      } else if (extractedText !== null) {
-        value = extractedText;
-      } else if (bytes !== null && (kind === "markdown" || kind === "html" || kind === "text")) {
-        value = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
-      }
+      const value = await resolveCopyText();
       if (value === null || value === "") {
         message.error(KB_COPY.copiedFail);
         return;
@@ -255,9 +329,25 @@ export function UnifiedPreview({
     || (view === "text" && textState === "unavailable" && !canPreview)
   );
 
-  const rendererProps = bytes === null
+  const textNotice = renderFailed
+    ? RENDER_FAILED_NOTICE
+    : largeSkipped
+      ? LARGE_OFFICE_TEXT_NOTICE
+      : (view === "text" ? textClipped : largeTextBytes)
+        ? LARGE_TEXT_NOTICE
+        : null;
+
+  const rendererProps = displayBytes === null
     ? null
-    : { bytes, filename, kind, onText: onRendererText, onError: onRenderError };
+    : {
+        bytes: displayBytes,
+        filename,
+        mime,
+        kind,
+        truncated: largeTextBytes,
+        onText: onRendererText,
+        onError: onRenderError,
+      };
 
   const body = (() => {
     if (processing) {
@@ -284,43 +374,32 @@ export function UnifiedPreview({
       );
     }
     if (view === "text") {
-      if (renderFailed || largeSkipped || isLegacyOfficeKind(kind) || kind === "unsupported") {
-        const note = renderFailed
-          ? "预览渲染失败，已切换为文字视图"
-          : largeSkipped
-            ? "文件较大，仅显示文字视图，下载可查看完整内容"
-            : undefined;
-        if (textState === "ready" && textValue !== null) {
-          return (
-            <>
-              {note !== undefined && (
-                <Typography.Text type="secondary" className="uw-preview-hint" role="status">
-                  {note}
-                </Typography.Text>
-              )}
-              <pre className="uw-preview-text-view">{textValue}</pre>
-            </>
-          );
-        }
-        if (textState === "loading" || textState === "idle") {
-          return <div className="uw-preview-status" role="status">正在加载文字视图…</div>;
-        }
+      if (textState === "ready" && textValue !== null) {
         return (
-          <div className="uw-preview-status" role="status">
-            {note !== undefined && (
-              <Typography.Text type="secondary" className="uw-preview-hint">{note}</Typography.Text>
+          <>
+            {textNotice !== null && (
+              <Typography.Text type="secondary" className="uw-preview-hint" role="status">
+                {textNotice}
+              </Typography.Text>
             )}
-            <Typography.Text type="secondary">{KB_COPY.unsupportedPreview}</Typography.Text>
-            {onDownload !== undefined && (
-              <Button size="small" onClick={() => void onDownload()}>{KB_COPY.download}</Button>
-            )}
-          </div>
+            <pre className="uw-preview-text-view">{textValue}</pre>
+          </>
         );
       }
-      if (textState === "loading" || textState === "idle" || textValue === null) {
+      if (textState === "loading" || textState === "idle") {
         return <div className="uw-preview-status" role="status">正在加载文字视图…</div>;
       }
-      return <pre className="uw-preview-text-view">{textValue}</pre>;
+      return (
+        <div className="uw-preview-status" role="status">
+          {textNotice !== null && (
+            <Typography.Text type="secondary" className="uw-preview-hint">{textNotice}</Typography.Text>
+          )}
+          <Typography.Text type="secondary">{KB_COPY.unsupportedPreview}</Typography.Text>
+          {onDownload !== undefined && (
+            <Button size="small" onClick={() => void onDownload()}>{KB_COPY.download}</Button>
+          )}
+        </div>
+      );
     }
     if (bytes === null || rendererProps === null) {
       return <div className="uw-preview-status" role="status">正在加载预览…</div>;
@@ -335,6 +414,11 @@ export function UnifiedPreview({
         </div>
       );
     }
+    const largeTextHint = largeTextBytes ? (
+      <Typography.Text type="secondary" className="uw-preview-hint" role="status">
+        {LARGE_TEXT_NOTICE}
+      </Typography.Text>
+    ) : null;
     switch (kind) {
       case "pdf":
         return <PdfPreview {...rendererProps} />;
@@ -349,17 +433,31 @@ export function UnifiedPreview({
       case "image":
         return <ImagePreview {...rendererProps} />;
       case "markdown":
-        return <MarkdownPreview {...rendererProps} />;
+        return (
+          <>
+            {largeTextHint}
+            <MarkdownPreview {...rendererProps} />
+          </>
+        );
       case "html":
-        return <HtmlPreview {...rendererProps} />;
+        return (
+          <>
+            {largeTextHint}
+            <HtmlPreview {...rendererProps} />
+          </>
+        );
       case "text":
         return (
-          <TextPreview
-            bytes={rendererProps.bytes}
-            filename={rendererProps.filename}
-            onText={rendererProps.onText}
-            onError={rendererProps.onError}
-          />
+          <>
+            {largeTextHint}
+            <TextPreview
+              bytes={rendererProps.bytes}
+              filename={rendererProps.filename}
+              truncated={rendererProps.truncated}
+              onText={rendererProps.onText}
+              onError={rendererProps.onError}
+            />
+          </>
         );
       default:
         return (

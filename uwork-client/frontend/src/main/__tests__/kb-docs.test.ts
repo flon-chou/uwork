@@ -124,7 +124,7 @@ afterEach(() => {
 });
 
 describe("uwork-preview（host kb）统一受限预览协议", () => {
-  it("统一协议 app ready 前注册为 privileged scheme（标准/安全/fetch/流），不注册 uwork-kb-doc", () => {
+  it("统一协议 app ready 前注册为 privileged scheme（标准/安全/fetch/跨源/流），不注册 uwork-kb-doc", () => {
     registerPreviewScheme();
     const scheme = mocks.privilegedSchemes.find((item) => item.scheme === "uwork-preview");
     expect(scheme).toBeDefined();
@@ -132,6 +132,7 @@ describe("uwork-preview（host kb）统一受限预览协议", () => {
       standard: true,
       secure: true,
       supportFetchAPI: true,
+      corsEnabled: true,
       stream: true,
     });
     expect(mocks.privilegedSchemes.find((item) => item.scheme === "uwork-kb-doc")).toBeUndefined();

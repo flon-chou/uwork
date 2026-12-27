@@ -236,6 +236,22 @@ describe("文档阅读区六类分派", () => {
     expect(await screen.findByText("已保存")).toBeInTheDocument();
   });
 
+  it("阅读区工具栏挂在标题行右侧，不再单独占用预览上方一行", async () => {
+    stubBridge({ docs: [doc({ doc_id: "d1", filename: "brief.md" })] });
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "查看文档 brief.md" }));
+    await waitFor(() => {
+      expect(document.querySelector(".uw-kb-reader-head .uw-preview-toolbar")).not.toBeNull();
+    });
+    expect(document.querySelector(".uw-kb-reader-body .uw-preview-toolbar")).toBeNull();
+    const head = document.querySelector(".uw-kb-reader-head") as HTMLElement;
+    expect(within(head).getByRole("toolbar", { name: "预览工具" })).toBeInTheDocument();
+    await waitFor(() => expect(within(head).getByRole("button", { name: "预览" })).toBeInTheDocument());
+    for (const name of ["预览", "文本视图", "复制", "下载", "用系统应用打开"]) {
+      expect(within(head).getByRole("button", { name })).toBeInTheDocument();
+    }
+  });
+
   it("文本显示原文等宽内容并支持复制", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });

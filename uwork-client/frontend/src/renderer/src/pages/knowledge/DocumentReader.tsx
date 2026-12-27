@@ -10,7 +10,7 @@ import {
   FileWordOutlined,
 } from "@ant-design/icons";
 import { Button, Collapse, Popover, Tag, Typography } from "antd";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { KbDocRun } from "../../api";
 import { UnifiedPreview, type PreviewSource } from "../../components/preview/UnifiedPreview";
 import {
@@ -70,6 +70,7 @@ export function DocumentReader({
   onViewCredits,
   onOpenExternally,
 }: DocumentReaderProps) {
+  const [toolsHost, setToolsHost] = useState<HTMLDivElement | null>(null);
   const kind = docKindOf(doc);
   const ready = doc.state === "ready";
   // 失败文档的原件仍在本机：预览、文字视图、复制与下载与可用文档同权（US-CLI-205，2026-12-25）
@@ -179,6 +180,7 @@ export function DocumentReader({
             </Popover>
           )}
         </div>
+        <div ref={setToolsHost} className="uw-kb-reader-tools" />
       </div>
       <div className="uw-kb-reader-body">
         {doc.summary.trim() !== "" && (
@@ -200,6 +202,7 @@ export function DocumentReader({
             source={source}
             processing={doc.state === "processing"}
             processingText={KB_COPY.processingDoc}
+            toolbarContainer={toolsHost}
             onDownload={onDownload}
             onOpenExternal={onOpenExternally}
             onRetry={async () => { await previewQuery.refetch(); }}

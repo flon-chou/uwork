@@ -214,15 +214,32 @@ interface PdfDocumentLike {
   destroy?: () => Promise<void>;
   getPage: (pageNo: number) => Promise<{
     getViewport: (params: { scale: number }) => { width: number; height: number };
-    render: (params: unknown) => { promise: Promise<void> };
+    render: (params: unknown) => { promise: Promise<void>; cancel?: () => void };
   }>;
+}
+
+export const PDF_FIT_MIN_SCALE = 0.5;
+export const PDF_FIT_MAX_SCALE = 1.6;
+/** 纸张卡片左右各 1px 边框：适配宽度需扣除，避免页面恒宽出滚动区 1-2px。 */
+const PDF_PAGE_BORDER_TOTAL = 2;
+
+/** PDF 适配容器宽度的缩放比例：宽栏封顶避免过大、窄栏保底并允许横向滚动。 */
+export function pdfFitScale(containerWidth: number, pageWidth: number): number {
+  if (!Number.isFinite(containerWidth) || !Number.isFinite(pageWidth) || containerWidth <= 0 || pageWidth <= 0) {
+    return 1;
+  }
+  return Math.min(PDF_FIT_MAX_SCALE, Math.max(PDF_FIT_MIN_SCALE, containerWidth / pageWidth));
 }
 
 export function PdfPreview({ bytes, onError }: RendererProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const [pageCount, setPageCount] = useState(0);
   const [pageNo, setPageNo] = useState(1);
+  const [containerWidth, setContainerWidth] = useState(0);
   const pdfRef = useRef<PdfDocumentLike | null>(null);
+  const renderTaskRef = useRef<{ cancel?: () => void } | null>(null);
+  const renderChainRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     let cancelled = false;
@@ -259,43 +276,100 @@ export function PdfPreview({ bytes, onError }: RendererProps) {
   }, [bytes, onError]);
 
   useEffect(() => {
+    const scroll = scrollRef.current;
+    if (scroll === null) return undefined;
+    const measure = () => {
+      const next = Math.floor(scroll.clientWidth);
+      if (next > 0) setContainerWidth((prev) => (prev === next ? prev : next));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    let timer: number | undefined;
+    const observer = new ResizeObserver(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(measure, 120);
+    });
+    observer.observe(scroll);
+    return () => {
+      window.clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, []);
+
+  useEffect(() => {
     if (pageCount === 0) return undefined;
+    const pdf = pdfRef.current;
+    if (pdf === null) return undefined;
     let cancelled = false;
-    void (async () => {
+    const run = async (): Promise<void> => {
+      if (cancelled) return;
       try {
-        const pdf = pdfRef.current;
-        if (pdf === null) return;
         const page = await pdf.getPage(pageNo);
         if (cancelled) return;
-        const viewport = page.getViewport({ scale: 1.25 });
+        const base = page.getViewport({ scale: 1 });
+        const measured = containerWidth > 0 ? containerWidth : (scrollRef.current?.clientWidth ?? 0);
+        const available = measured > 0 ? Math.max(1, measured - PDF_PAGE_BORDER_TOTAL) : 0;
+        const scale = pdfFitScale(available, base.width);
+        const dpr = Math.max(1, window.devicePixelRatio || 1);
+        const cssViewport = page.getViewport({ scale });
+        const pixelViewport = page.getViewport({ scale: scale * dpr });
         const canvas = canvasRef.current;
         const context = canvas?.getContext("2d");
         if (canvas === null || context === null || context === undefined) return;
-        canvas.width = Math.floor(viewport.width);
-        canvas.height = Math.floor(viewport.height);
-        await page.render({ canvasContext: context, viewport, canvas }).promise;
+        canvas.width = Math.floor(pixelViewport.width);
+        canvas.height = Math.floor(pixelViewport.height);
+        canvas.style.width = `${Math.floor(cssViewport.width)}px`;
+        canvas.style.height = `${Math.floor(cssViewport.height)}px`;
+        const task = page.render({ canvasContext: context, viewport: pixelViewport, canvas });
+        renderTaskRef.current = task;
+        try {
+          await task.promise;
+        } catch (error) {
+          if (!cancelled) onError(error);
+        } finally {
+          if (renderTaskRef.current === task) renderTaskRef.current = null;
+        }
       } catch (error) {
         if (!cancelled) onError(error);
       }
-    })();
-    return () => { cancelled = true; };
-  }, [pageCount, pageNo, onError]);
+    };
+    // 同一 canvas 的渲染串行化：翻页/resize 先取消旧任务，再等其落定后渲染新任务
+    const chained = renderChainRef.current.then(run);
+    renderChainRef.current = chained.catch(() => undefined);
+    return () => {
+      cancelled = true;
+      renderTaskRef.current?.cancel?.();
+      renderTaskRef.current = null;
+    };
+  }, [pageCount, pageNo, containerWidth, onError]);
 
   return (
     <div className="uw-preview-pdf">
       {pageCount > 1 && (
         <div className="uw-preview-pager" role="group" aria-label="PDF 分页">
-          <Button size="small" disabled={pageNo <= 1} onClick={() => setPageNo((n) => Math.max(1, n - 1))}>
+          <Button
+            size="small"
+            type="text"
+            disabled={pageNo <= 1}
+            onClick={() => setPageNo((n) => Math.max(1, n - 1))}
+          >
             上一页
           </Button>
           <span className="uw-preview-page-indicator">{`第 ${pageNo} / ${pageCount} 页`}</span>
-          <Button size="small" disabled={pageNo >= pageCount} onClick={() => setPageNo((n) => Math.min(pageCount, n + 1))}>
+          <Button
+            size="small"
+            type="text"
+            disabled={pageNo >= pageCount}
+            onClick={() => setPageNo((n) => Math.min(pageCount, n + 1))}
+          >
             下一页
           </Button>
         </div>
       )}
-      <div className="uw-preview-pdf-scroll">
-        <canvas ref={canvasRef} className="uw-preview-pdf-canvas" aria-label="PDF 预览" />
+      <div ref={scrollRef} className="uw-preview-pdf-scroll">
+        <div className="uw-preview-pdf-page">
+          <canvas ref={canvasRef} className="uw-preview-pdf-canvas" aria-label="PDF 预览" />
+        </div>
       </div>
     </div>
   );
@@ -341,23 +415,71 @@ export function DocxPreview({ bytes, onText, onError }: RendererProps) {
 
 // —— PPT (.pptx) ——
 
+const PPTX_FALLBACK_WIDTH = 960;
+
+/** 清掉预览库自带的黑底等包装内联样式（防御性清理高度/滚动），幻灯片间距收归统一纸面节奏。 */
+function decoratePptxHost(host: HTMLElement): void {
+  const wrapper = host.querySelector<HTMLElement>(".pptx-preview-wrapper");
+  if (wrapper !== null) {
+    wrapper.style.backgroundColor = "transparent";
+    wrapper.style.removeProperty("height");
+    wrapper.style.removeProperty("overflow-y");
+    wrapper.style.margin = "0 auto";
+  }
+  host.querySelectorAll<HTMLElement>(".pptx-preview-slide-wrapper").forEach((slide) => {
+    slide.style.marginBottom = "var(--uw-space-4)";
+  });
+}
+
 export function PptxPreview({ bytes, onText, onError }: RendererProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const lastWidthRef = useRef(0);
+  const [widthTick, setWidthTick] = useState(0);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (host === null) return undefined;
+    lastWidthRef.current = Math.floor(host.clientWidth);
+    if (typeof ResizeObserver === "undefined") return undefined;
+    let timer: number | undefined;
+    const observer = new ResizeObserver(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const current = hostRef.current;
+        if (current === null) return;
+        const next = Math.floor(current.clientWidth);
+        if (next > 0 && next !== lastWidthRef.current) {
+          lastWidthRef.current = next;
+          setWidthTick((tick) => tick + 1);
+        }
+      }, 150);
+    });
+    observer.observe(host);
+    return () => {
+      window.clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, []);
+
   useEffect(() => {
     let disposed = false;
     let previewer: { destroy?: () => void; preview: (file: ArrayBuffer) => Promise<unknown> } | null = null;
     const host = hostRef.current;
     if (host === null) return undefined;
     host.innerHTML = "";
+    const measured = Math.floor(host.clientWidth);
+    if (measured > 0) lastWidthRef.current = measured;
+    const width = measured > 0 ? measured : PPTX_FALLBACK_WIDTH;
     void (async () => {
       try {
         const { init } = await import("pptx-preview");
         if (disposed) return;
-        previewer = init(host, { width: 960, height: 540, mode: "list" });
+        previewer = init(host, { width, mode: "list" });
         const buffer = bytes.slice().buffer;
         await previewer.preview(buffer);
         if (disposed) return;
         sanitizeRenderedDom(host);
+        decoratePptxHost(host);
         onText?.(textOfRenderedDom(host));
       } catch (error) {
         if (!disposed) onError(error);
@@ -368,7 +490,7 @@ export function PptxPreview({ bytes, onText, onError }: RendererProps) {
       previewer?.destroy?.();
       host.innerHTML = "";
     };
-  }, [bytes, onText, onError]);
+  }, [bytes, widthTick, onText, onError]);
   return <div ref={hostRef} className="uw-preview-pptx" />;
 }
 

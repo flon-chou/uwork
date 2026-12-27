@@ -374,9 +374,15 @@
 
 .uw-kb-reader-tools {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--uw-space-2);
+  margin-left: auto;
+}
+
+.uw-kb-reader-tools .uw-preview-toolbar {
+  padding: 0;
 }
 
 .uw-kb-reader-body {
@@ -496,9 +502,9 @@
   white-space: nowrap;
 }
 
-.uw-kb-reader-summary {
+.uw-kb-reader-body .uw-kb-reader-summary {
   flex: none;
-  margin-bottom: var(--uw-space-2);
+  margin: 0;
   font-size: var(--uw-text-xs);
 }
 

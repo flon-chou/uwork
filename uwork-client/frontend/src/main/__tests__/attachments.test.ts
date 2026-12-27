@@ -662,7 +662,7 @@ describe("grant 与预览", () => {
     expect(mocks.privilegedSchemes).toHaveLength(before + 1);
     expect(mocks.privilegedSchemes.at(-1)).toEqual({
       scheme: "uwork-preview",
-      privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
+      privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
     });
   });
 

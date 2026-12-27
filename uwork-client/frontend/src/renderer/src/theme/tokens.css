@@ -120,6 +120,8 @@
   --uw-bg-skeleton: #DFE4E9;
   --uw-bg-tooltip: rgba(26, 32, 40, 0.94);
   --uw-bg-shimmer: rgba(20, 28, 40, 0.05);
+  /* 文档预览纸面：PDF/PPTX/DOCX 纸张在亮/暗两套明度下都保持白纸 */
+  --uw-preview-paper: #FFFFFF;
 
   /* 描边 */
   --uw-border-default: #D7DDE4;

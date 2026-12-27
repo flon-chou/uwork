@@ -3,7 +3,13 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { UnifiedPreview, type PreviewSource } from "../preview/UnifiedPreview";
 
-const pdfState = vi.hoisted(() => ({ mode: "reject" as "reject" | "pages" }));
+const pdfState = vi.hoisted(() => ({
+  mode: "reject" as "reject" | "pages",
+  pages: 1,
+  activeRender: false,
+  holdFirstRender: false,
+  cancels: 0,
+}));
 
 vi.mock("pdfjs-dist", () => ({
   GlobalWorkerOptions: { workerSrc: "" },
@@ -13,12 +19,40 @@ vi.mock("pdfjs-dist", () => ({
     }
     const page = {
       getViewport: ({ scale }: { scale: number }) => ({ width: 100 * scale, height: 120 * scale }),
-      render: () => ({ promise: Promise.resolve() }),
+      render: () => {
+        if (pdfState.activeRender) {
+          throw new Error("Cannot use the same canvas during multiple render() operations");
+        }
+        pdfState.activeRender = true;
+        if (pdfState.holdFirstRender) {
+          pdfState.holdFirstRender = false;
+          let rejectTask: (error: Error) => void = () => {};
+          const promise = new Promise<void>((_resolve, reject) => {
+            rejectTask = reject;
+          }).finally(() => {
+            pdfState.activeRender = false;
+          });
+          let cancelled = false;
+          return {
+            promise,
+            cancel: () => {
+              if (cancelled) return;
+              cancelled = true;
+              pdfState.cancels += 1;
+              rejectTask(new Error("RenderingCancelledException"));
+            },
+          };
+        }
+        const promise = Promise.resolve().finally(() => {
+          pdfState.activeRender = false;
+        });
+        return { promise, cancel: () => {} };
+      },
       getTextContent: async () => ({ items: [{ str: "PDF 提取文本" }] }),
     };
     return {
       promise: Promise.resolve({
-        numPages: 1,
+        numPages: pdfState.pages,
         getPage: async () => page,
         destroy: async () => {},
       }),
@@ -70,6 +104,11 @@ function renderPreview(props: Partial<React.ComponentProps<typeof UnifiedPreview
 
 afterEach(() => {
   pdfState.mode = "reject";
+  pdfState.pages = 1;
+  pdfState.activeRender = false;
+  pdfState.holdFirstRender = false;
+  pdfState.cancels = 0;
+  Object.defineProperty(window, "devicePixelRatio", { value: 1, configurable: true });
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -94,6 +133,18 @@ describe("UnifiedPreview（US-CLI-207）", () => {
     expect(onDownload).toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "用系统应用打开" }));
     expect(onOpenExternal).toHaveBeenCalled();
+  });
+
+  it("提供 toolbarContainer 时工具栏 Portal 到宿主容器，预览区内不再渲染工具栏", async () => {
+    installFetch("纯文本内容");
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    renderPreview({ toolbarContainer: host });
+    expect(await screen.findByText("纯文本内容")).toBeInTheDocument();
+    expect(host.querySelector('.uw-preview-toolbar[role="toolbar"]')).not.toBeNull();
+    expect(document.querySelector(".uw-preview .uw-preview-toolbar")).toBeNull();
+    expect(host.querySelector("button")).not.toBeNull();
+    host.remove();
   });
 
   it("HTML 预览经消毒：剥离脚本、事件属性与外部资源，不执行文件内脚本", async () => {
@@ -242,6 +293,69 @@ describe("UnifiedPreview（US-CLI-207）", () => {
     await screen.findByText("本地正文");
     fireEvent.click(screen.getByRole("button", { name: "复制" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("本地正文"));
+  });
+
+  it("PDF 多页：页面套纸张容器，分页条可翻页", async () => {
+    pdfState.mode = "pages";
+    pdfState.pages = 3;
+    installFetch("pdf-bytes");
+    renderPreview({
+      source: {
+        filename: "报告.pdf",
+        mime: "application/pdf",
+        previewUrl: "uwork-preview://kb/kb-1/doc-11?session=s1",
+      },
+    });
+    expect(await screen.findByText("第 1 / 3 页")).toBeInTheDocument();
+    expect(document.querySelector(".uw-preview-pdf-page canvas")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    expect(await screen.findByText("第 2 / 3 页")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "上一页" }));
+    expect(await screen.findByText("第 1 / 3 页")).toBeInTheDocument();
+  });
+
+  it("PDF 渲染中翻页会取消旧渲染并串行执行，不因同画布并发渲染回落失败界面", async () => {
+    pdfState.mode = "pages";
+    pdfState.pages = 2;
+    pdfState.holdFirstRender = true;
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
+    installFetch("pdf-bytes");
+    renderPreview({
+      source: {
+        filename: "报告.pdf",
+        mime: "application/pdf",
+        previewUrl: "uwork-preview://kb/kb-1/doc-12?session=s1",
+      },
+    });
+    expect(await screen.findByText("第 1 / 2 页")).toBeInTheDocument();
+    await waitFor(() => expect(pdfState.activeRender).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    expect(await screen.findByText("第 2 / 2 页")).toBeInTheDocument();
+    await waitFor(() => expect(pdfState.cancels).toBe(1));
+    await waitFor(() => expect(pdfState.activeRender).toBe(false));
+    expect(screen.queryByText("预览渲染失败，已切换为文字视图")).toBeNull();
+  });
+
+  it("PDF 按容器宽度（扣除纸张边框）与设备像素比渲染画布", async () => {
+    pdfState.mode = "pages";
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(152);
+    Object.defineProperty(window, "devicePixelRatio", { value: 2, configurable: true });
+    installFetch("pdf-bytes");
+    renderPreview({
+      source: {
+        filename: "报告.pdf",
+        mime: "application/pdf",
+        previewUrl: "uwork-preview://kb/kb-1/doc-13?session=s1",
+      },
+    });
+    await waitFor(() => {
+      const canvas = document.querySelector(".uw-preview-pdf-page canvas") as HTMLCanvasElement | null;
+      expect(canvas?.style.width).toBe("150px");
+      expect(canvas?.style.height).toBe("180px");
+      expect(canvas?.width).toBe(300);
+      expect(canvas?.height).toBe(360);
+    });
   });
 
   it("PDF 预览态（工作区无 copyText）也可复制：按需提取文本", async () => {

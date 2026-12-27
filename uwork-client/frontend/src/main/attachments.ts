@@ -1021,14 +1021,22 @@ async function grantPreviewNetwork(previewSessionId: unknown, rawUrl: unknown): 
 
 let previewSchemeRegistered = false;
 
-/** app ready 前调用：uwork-preview 注册为 privileged scheme（standard/secure/supportFetchAPI/stream）。 */
+/** app ready 前调用：uwork-preview 注册为 privileged scheme（standard/secure/supportFetchAPI/corsEnabled/stream）。
+ * corsEnabled 不可省：渲染层从 http://localhost（dev）或 file://（生产）fetch 该自定义协议，
+ * 缺此项 Chromium 按 CORS 直接拒绝，请求到不了主进程处理器。 */
 export function registerPreviewScheme(): void {
   if (previewSchemeRegistered) return;
   previewSchemeRegistered = true;
   protocol.registerSchemesAsPrivileged([
     {
       scheme: "uwork-preview",
-      privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
+      privileges: {
+        standard: true,
+        secure: true,
+        supportFetchAPI: true,
+        corsEnabled: true,
+        stream: true,
+      },
     },
   ]);
 }

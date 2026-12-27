@@ -3,6 +3,7 @@
  * 四态（加载／失败／不支持／处理中）；渲染失败回落文字视图，再失败提示不支持并保留下载。 */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { App, Button, Typography } from "antd";
 import {
   CodeOutlined,
@@ -78,6 +79,8 @@ export interface UnifiedPreviewProps {
   onRetry?: () => void | Promise<void>;
   initialView?: "preview" | "text";
   onViewChange?: (view: "preview" | "text") => void;
+  /** 工具栏挂载容器（如阅读区标题行）；提供时工具栏 Portal 到容器内，不再占用预览区顶部一行 */
+  toolbarContainer?: HTMLElement | null;
   className?: string;
 }
 
@@ -96,6 +99,7 @@ export function UnifiedPreview({
   onRetry,
   initialView,
   onViewChange,
+  toolbarContainer = null,
   className,
 }: UnifiedPreviewProps) {
   const { message } = App.useApp();
@@ -471,62 +475,66 @@ export function UnifiedPreview({
     }
   })();
 
+  const toolbar = (
+    <div className="uw-preview-toolbar" role="toolbar" aria-label="预览工具">
+      {allowTextToggle && (
+        <>
+          <Button
+            size="small"
+            type={view === "preview" ? "primary" : "default"}
+            icon={<EyeOutlined />}
+            aria-label={KB_COPY.preview}
+            aria-pressed={view === "preview"}
+            title={KB_COPY.preview}
+            disabled={processing}
+            onClick={() => changeView("preview")}
+          />
+          <Button
+            size="small"
+            type={view === "text" ? "primary" : "default"}
+            icon={<CodeOutlined />}
+            aria-label={KB_COPY.textView}
+            aria-pressed={view === "text"}
+            title={KB_COPY.textView}
+            disabled={processing}
+            onClick={() => changeView("text")}
+          />
+        </>
+      )}
+      {copyAllowed && (
+        <Button
+          size="small"
+          icon={<CopyOutlined />}
+          aria-label={KB_COPY.copy}
+          title={KB_COPY.copy}
+          loading={copying}
+          onClick={() => void copyCurrent()}
+        />
+      )}
+      {onDownload !== undefined && (
+        <Button
+          size="small"
+          icon={<DownloadOutlined />}
+          aria-label={KB_COPY.download}
+          title={KB_COPY.download}
+          onClick={() => void onDownload()}
+        />
+      )}
+      {onOpenExternal !== undefined && (
+        <Button
+          size="small"
+          icon={<ExportOutlined />}
+          aria-label={KB_COPY.openExternal}
+          title={KB_COPY.openExternal}
+          onClick={() => void onOpenExternal()}
+        />
+      )}
+    </div>
+  );
+
   return (
     <div className={`uw-preview${className !== undefined ? ` ${className}` : ""}`}>
-      <div className="uw-preview-toolbar" role="toolbar" aria-label="预览工具">
-        {allowTextToggle && (
-          <>
-            <Button
-              size="small"
-              type={view === "preview" ? "primary" : "default"}
-              icon={<EyeOutlined />}
-              aria-label={KB_COPY.preview}
-              aria-pressed={view === "preview"}
-              title={KB_COPY.preview}
-              disabled={processing}
-              onClick={() => changeView("preview")}
-            />
-            <Button
-              size="small"
-              type={view === "text" ? "primary" : "default"}
-              icon={<CodeOutlined />}
-              aria-label={KB_COPY.textView}
-              aria-pressed={view === "text"}
-              title={KB_COPY.textView}
-              disabled={processing}
-              onClick={() => changeView("text")}
-            />
-          </>
-        )}
-        {copyAllowed && (
-          <Button
-            size="small"
-            icon={<CopyOutlined />}
-            aria-label={KB_COPY.copy}
-            title={KB_COPY.copy}
-            loading={copying}
-            onClick={() => void copyCurrent()}
-          />
-        )}
-        {onDownload !== undefined && (
-          <Button
-            size="small"
-            icon={<DownloadOutlined />}
-            aria-label={KB_COPY.download}
-            title={KB_COPY.download}
-            onClick={() => void onDownload()}
-          />
-        )}
-        {onOpenExternal !== undefined && (
-          <Button
-            size="small"
-            icon={<ExportOutlined />}
-            aria-label={KB_COPY.openExternal}
-            title={KB_COPY.openExternal}
-            onClick={() => void onOpenExternal()}
-          />
-        )}
-      </div>
+      {toolbarContainer !== null ? createPortal(toolbar, toolbarContainer) : toolbar}
       <div className="uw-preview-body">{body}</div>
     </div>
   );

@@ -42,15 +42,70 @@ function unescapeCss(value: string): string {
     .replace(/\\(.)/g, "$1");
 }
 
-/** 消毒 CSS：剥 @import、url()、image-set()、expression()、behavior/-moz-binding 等外联与执行入口。 */
+/** 允许保留在 CSS 中的本地引用：同文档片段（#id，SVG 渐变/裁剪等）与内嵌资源；其余 URL 一律剥离。 */
+const SAFE_CSS_URL = /^(?:#|blob:|data:image\/|data:font\/)/i;
+
+/** 扫描 url(...)：合法本地引用原样保留，其余整体替换为括号平衡的 none()；未闭合 url( 前缀同样中和。 */
+function scrubCssUrls(css: string): string {
+  const opener = /\burl\s*\(/gi;
+  let result = "";
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = opener.exec(css)) !== null) {
+    const start = match.index;
+    const contentStart = start + match[0].length;
+    let quote: string | null = null;
+    let closeIndex = -1;
+    for (let i = contentStart; i < css.length; i += 1) {
+      const ch = css[i];
+      if (quote !== null) {
+        if (ch === "\\") {
+          i += 1;
+          continue;
+        }
+        if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        continue;
+      }
+      if (ch === ")") {
+        closeIndex = i;
+        break;
+      }
+    }
+    if (closeIndex === -1) {
+      result += `${css.slice(cursor, start)}none()`;
+      cursor = contentStart;
+      opener.lastIndex = contentStart;
+      continue;
+    }
+    const raw = css.slice(contentStart, closeIndex).trim();
+    const quoted = raw.length >= 2
+      && ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'")));
+    const target = quoted ? raw.slice(1, -1).trim() : raw;
+    result += SAFE_CSS_URL.test(target)
+      ? css.slice(cursor, closeIndex + 1)
+      : `${css.slice(cursor, start)}none()`;
+    cursor = closeIndex + 1;
+    opener.lastIndex = closeIndex + 1;
+  }
+  result += css.slice(cursor);
+  return result;
+}
+
+/** 消毒 CSS：剥 @import、外链 url()、image-set()、expression()、behavior/-moz-binding 等外联与执行入口；
+ *  保留同文档片段与内嵌 data/blob 资源引用。 */
 export function scrubCss(css: string): string {
-  return unescapeCss(css)
-    .replace(/@import\b[^;]*(?:;|$)/gi, " ")
-    .replace(/(^|[;{])\s*(?:behavior|-moz-binding)\s*:[^;}]*/gi, "$1")
-    .replace(/(^|[;{])\s*@?(?:-webkit-)?image-set\s*\(/gi, "$1none(")
-    .replace(/\bexpression\s*\(/gi, "none(")
-    .replace(/\burl\s*\(/gi, "none(")
-    .replace(/\bjavascript\s*:/gi, "none:");
+  return scrubCssUrls(
+    unescapeCss(css)
+      .replace(/@import\b[^;]*(?:;|$)/gi, " ")
+      .replace(/(^|[;{])\s*(?:behavior|-moz-binding)\s*:[^;}]*/gi, "$1")
+      .replace(/(^|[^a-z0-9_-])(?:-webkit-)?image-set\s*\(/gi, "$1none(")
+      .replace(/\bexpression\s*\(/gi, "none(")
+      .replace(/\bjavascript\s*:/gi, "none:"),
+  );
 }
 
 /** 清理渲染容器内危险节点与外部资源引用（docx/pptx 渲染后、片段注入前后共用）。

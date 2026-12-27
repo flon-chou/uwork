@@ -55,14 +55,14 @@ describe("KbBindingPanel（US-CLI-206）", () => {
       allKbs: [{ kb_id: "kb-2", name: "待绑库", doc_count: 1 }],
     });
     expect(await screen.findByText(/不会检索任何知识库/)).toBeInTheDocument();
-    const select = screen.getByRole("combobox", { name: "选择要绑定的知识库" });
+    const select = screen.getByRole("combobox", { name: "选择要添加的知识库" });
     fireEvent.mouseDown(select);
     const option = await screen.findByTitle("待绑库（1 份文档）");
     fireEvent.click(option);
-    fireEvent.click(screen.getByRole("button", { name: /绑定知识库/ }));
+    fireEvent.click(screen.getByRole("button", { name: /添加知识库/ }));
     await waitFor(() => expect(workspace.bindKb).toHaveBeenCalledWith("space-1", "kb-2"));
     const section = screen.getByRole("region", { name: "政务空间 知识库" });
-    expect(within(section).getByText("「政务空间」绑定知识库")).toBeInTheDocument();
+    expect(within(section).getByText(/在此工作空间的会话中/)).toBeInTheDocument();
   });
 
   it("绑定失败按内核错误码给用户语言提示", async () => {
@@ -86,9 +86,9 @@ describe("KbBindingPanel（US-CLI-206）", () => {
         </AntdApp>
       </QueryClientProvider>,
     );
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "选择要绑定的知识库" }));
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "选择要添加的知识库" }));
     fireEvent.click(await screen.findByTitle("待绑库（0 份文档）"));
-    fireEvent.click(screen.getByRole("button", { name: /绑定知识库/ }));
+    fireEvent.click(screen.getByRole("button", { name: /添加知识库/ }));
     expect((await screen.findAllByText("默认工作空间不支持绑定知识库")).length).toBeGreaterThan(0);
   });
 
@@ -110,9 +110,9 @@ describe("KbBindingPanel（US-CLI-206）", () => {
         </AntdApp>
       </QueryClientProvider>,
     );
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "选择要绑定的知识库" }));
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "选择要添加的知识库" }));
     fireEvent.click(await screen.findByTitle("待绑库（0 份文档）"));
-    fireEvent.click(screen.getByRole("button", { name: /绑定知识库/ }));
+    fireEvent.click(screen.getByRole("button", { name: /添加知识库/ }));
     expect((await screen.findAllByText("操作未完成，请稍后重试")).length).toBeGreaterThan(0);
   });
 

@@ -56,6 +56,7 @@ function stubBridge(options: {
   files?: { status?: number; body?: object }[];
   docText?: (docId: string) => AuthCallResult;
   spaces?: { space_id: string; name: string }[];
+  allSpaces?: Record<string, unknown>[];
   preview?: (docId: string) => Promise<{ url: string; expires_at: string }>;
   download?: () => Promise<Record<string, unknown>>;
   retry?: () => Promise<AuthCallResult>;
@@ -84,7 +85,13 @@ function stubBridge(options: {
     update: vi.fn(async () => ok({ kb_id: KB_ID, name: "政务档案库", description: "整理政务资料", created_at: "2026-12-20T00:00:00Z" })),
     importDocs: vi.fn(async () => ok({ runs: [{ doc_id: "new1" }] })),
   };
-  vi.stubGlobal("uwork", { kb: calls });
+  const workspace = {
+    list: vi.fn(async () => ok({ spaces: options.allSpaces ?? [] })),
+    listKbs: vi.fn(async () => ok({ kbs: [] })),
+    bindKb: vi.fn(async () => ok({ space_id: "sp2", kb_id: KB_ID })),
+    unbindKb: vi.fn(async () => ok({ space_id: "sp1", kb_id: KB_ID })),
+  };
+  vi.stubGlobal("uwork", { kb: calls, workspace });
   Object.defineProperty(URL, "createObjectURL", {
     value: vi.fn(() => "blob:preview"),
     configurable: true,
@@ -105,7 +112,7 @@ function stubBridge(options: {
     return new Response(new TextEncoder().encode(String(textResult.body.text ?? "")), { status: 200 });
   });
   vi.stubGlobal("fetch", fetchMock);
-  return { calls };
+  return { calls, workspace };
 }
 
 function renderDetail(kbId = KB_ID) {
@@ -448,5 +455,31 @@ describe("类型分派与轮询规则", () => {
     expect(kbDocsPollInterval({ docs: [doc({ state: "processing" })] })).toBe(KB_DOCS_POLL_INTERVAL_MS);
     expect(kbDocsPollInterval({ docs: [doc({ state: "ready" }), doc({ state: "failed" })] })).toBe(false);
     expect(kbDocsPollInterval(undefined)).toBe(false);
+  });
+});
+
+
+describe("知识库详情页绑定工作空间入口（US-CLI-206）", () => {
+  it("顶栏「绑定工作空间」按钮打开多选弹窗，已绑空间回显并可差异提交", async () => {
+    const { workspace } = stubBridge({
+      spaces: [{ space_id: "sp1", name: "政务空间" }],
+      allSpaces: [
+        { id: "sp1", name: "政务空间", kind: "normal", status: "active", owner_type: "account", icon: "doc", color: "seal" },
+        { id: "sp2", name: "项目空间", kind: "normal", status: "active", owner_type: "account", icon: "folder", color: "blue" },
+        { id: "def", name: "默认空间", kind: "default", status: "active", owner_type: "account" },
+      ],
+    });
+    renderDetail();
+    await screen.findByText("政务档案库");
+    fireEvent.click(screen.getByRole("button", { name: /绑定工作空间/ }));
+    const dialog = await screen.findByRole("dialog", { name: "绑定工作空间 · 政务档案库" });
+    const first = await within(dialog).findByRole("checkbox", { name: /政务空间/ });
+    expect(first).toBeChecked();
+    expect(within(dialog).getByRole("checkbox", { name: /项目空间/ })).not.toBeChecked();
+    expect(within(dialog).queryByText("默认空间")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /项目空间/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /确\s*定/ }));
+    await waitFor(() => expect(workspace.bindKb).toHaveBeenCalledWith("sp2", KB_ID));
+    expect(workspace.unbindKb).not.toHaveBeenCalled();
   });
 });

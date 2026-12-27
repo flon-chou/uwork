@@ -45,6 +45,12 @@ function renderList(route = "/chat", view: typeof sessions | { status: number; b
       bindFolder: vi.fn().mockResolvedValue({ status: 200, body: {} }),
       setPrimary: vi.fn().mockResolvedValue({ status: 200, body: {} }),
       unbind: vi.fn().mockResolvedValue({ status: 200, body: {} }),
+      listKbs: vi.fn().mockResolvedValue({ status: 200, body: { kbs: [] } }),
+      bindKb: vi.fn().mockResolvedValue({ status: 200, body: {} }),
+      unbindKb: vi.fn().mockResolvedValue({ status: 200, body: {} }),
+    },
+    kb: {
+      list: vi.fn().mockResolvedValue({ status: 200, body: { kbs: [] } }),
     },
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -256,10 +262,16 @@ describe("SessionList（Conversations）", () => {
     expect(screen.queryByText(/迁移到/)).toBeNull();
   });
 
-  it("空间菜单提供知识库绑定入口（US-CLI-206）", async () => {
+  it("空间菜单知识库入口打开 Modal 绑定弹窗（US-CLI-206）", async () => {
     renderList();
     await userEvent.click(await screen.findByRole("button", { name: "空间操作 公文整理" }));
     expect(await screen.findByRole("menuitem", { name: "知识库" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("menuitem", { name: "知识库" }));
+    const dialog = await screen.findByRole("dialog", { name: "知识库 · 公文整理" });
+    expect(dialog.closest(".ant-modal")).not.toBeNull();
+    expect(dialog.closest(".ant-drawer")).toBeNull();
+    expect(await within(dialog).findByText(/暂无绑定知识库/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /关\s*闭/ })).toBeInTheDocument();
   });
 
   it("会话行重命名走内核改名端点", async () => {

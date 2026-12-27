@@ -48,6 +48,8 @@ function stubBridge(options: {
   create?: () => Promise<AuthCallResult>;
   update?: () => Promise<AuthCallResult>;
   remove?: () => Promise<AuthCallResult>;
+  allSpaces?: Record<string, unknown>[];
+  boundSpaces?: { space_id: string; name: string }[];
 } = {}) {
   const calls = {
     list: vi.fn(async (): Promise<AuthCallResult> => {
@@ -62,6 +64,7 @@ function stubBridge(options: {
       if (options.readinessError === true) throw new Error("读取失败");
       return { ready: options.readiness ?? true };
     }),
+    listSpaces: vi.fn(async () => ok({ spaces: options.boundSpaces ?? [] })),
   };
   const kb = {
     list: calls.list,
@@ -70,9 +73,16 @@ function stubBridge(options: {
     update: calls.update,
     docs: calls.docs,
     remove: calls.remove,
+    listSpaces: calls.listSpaces,
   };
-  vi.stubGlobal("uwork", { kb });
-  return { calls, kb };
+  const workspace = {
+    list: vi.fn(async () => ok({ spaces: options.allSpaces ?? [] })),
+    listKbs: vi.fn(async () => ok({ kbs: [] })),
+    bindKb: vi.fn(async () => ok({})),
+    unbindKb: vi.fn(async () => ok({})),
+  };
+  vi.stubGlobal("uwork", { kb, workspace });
+  return { calls, kb, workspace };
 }
 
 function renderKnowledge() {
@@ -184,11 +194,12 @@ describe("知识库列表页（US-CLI-205）", () => {
     expect(await screen.findByText("知识库详情占位")).toBeInTheDocument();
   });
 
-  it("菜单含重命名与删除（无编辑简介）；重命名弹窗只有库名并只传 name", async () => {
+  it("菜单含绑定工作空间、重命名与删除（无编辑简介）；重命名弹窗只有库名并只传 name", async () => {
     const { calls } = stubBridge();
     renderKnowledge();
     await screen.findByText("政务档案库");
     fireEvent.click(screen.getByRole("button", { name: "更多操作 政务档案库" }));
+    expect(await screen.findByText("绑定工作空间")).toBeInTheDocument();
     expect(await screen.findByText("重命名")).toBeInTheDocument();
     expect(screen.queryByText("编辑简介")).toBeNull();
     expect(screen.getByText("删除")).toBeInTheDocument();
@@ -287,5 +298,34 @@ describe("知识库列表页（US-CLI-205）", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "创 建" }));
     expect(await within(dialog).findByText("请输入知识库名称")).toBeInTheDocument();
     expect(calls.create).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("知识库列表页绑定工作空间入口（US-CLI-206）", () => {
+  it("卡片菜单「绑定工作空间」打开多选弹窗并按勾选差异提交", async () => {
+    const { workspace } = stubBridge({
+      allSpaces: [
+        { id: "sp1", name: "政务空间", kind: "normal", status: "active", owner_type: "account", icon: "doc", color: "seal" },
+        { id: "sp2", name: "项目空间", kind: "normal", status: "active", owner_type: "account", icon: "folder", color: "blue" },
+      ],
+      boundSpaces: [{ space_id: "sp1", name: "政务空间" }],
+    });
+    renderKnowledge();
+    await screen.findByText("政务档案库");
+    fireEvent.click(screen.getByRole("button", { name: "更多操作 政务档案库" }));
+    fireEvent.click(await screen.findByText("绑定工作空间"));
+    const dialog = await screen.findByRole("dialog", { name: "绑定工作空间 · 政务档案库" });
+    const first = await within(dialog).findByRole("checkbox", { name: /政务空间/ });
+    expect(first).toBeChecked();
+    const second = within(dialog).getByRole("checkbox", { name: /项目空间/ });
+    expect(second).not.toBeChecked();
+    fireEvent.click(second);
+    fireEvent.click(within(dialog).getByRole("button", { name: /确\s*定/ }));
+    await waitFor(() =>
+      expect(workspace.bindKb).toHaveBeenCalledWith("sp2", "kb0000000001"),
+    );
+    expect(workspace.unbindKb).not.toHaveBeenCalled();
+    expect(await screen.findByText("已保存")).toBeInTheDocument();
   });
 });

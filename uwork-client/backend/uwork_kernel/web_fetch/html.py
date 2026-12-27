@@ -8,15 +8,14 @@
 from __future__ import annotations
 
 import re
-from html import unescape
 from html.parser import HTMLParser
 
-_TITLE_PATTERN = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 _WHITESPACE = re.compile(r"\s+")
 _LINK_ESCAPES = str.maketrans({"(": "\\(", ")": "\\)", " ": "%20"})
+_MAX_MARK_DEPTH = 64
 
 _SKIP_TAGS = frozenset({
-    "script", "style", "title", "iframe", "nav", "footer", "aside", "header",
+    "script", "style", "iframe", "nav", "footer", "aside", "header",
     "form", "noscript",
 })
 _BLOCK_TAGS = frozenset({
@@ -35,18 +34,37 @@ class _MarkdownParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self._out: list[str] = []
         self._skip: str | None = None
+        self._skip_depth = 0
+        self._in_title = False
+        self._title_done = False
+        self._title_parts: list[str] = []
+        self._title = ""
         self._pre = 0
         self._tables: list[bool] = []
         self._lists: list[int | None] = []
         self._pending_newlines = 0
         self._item_pending = False
         self._marks: list[tuple[str, int, str | None]] = []
+        self._mark_counts: dict[str, int] = {}
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if self._skip is not None:
+            if tag == self._skip:
+                self._skip_depth += 1
+            return
+        if self._in_title:
+            return
+        if tag == "title":
+            if not self._title_done:
+                self._in_title = True
+                self._title_parts = []
+            else:
+                self._skip = tag
+                self._skip_depth = 1
             return
         if tag in _SKIP_TAGS:
             self._skip = tag
+            self._skip_depth = 1
             return
         if tag == "table":
             self._tables.append(False)
@@ -78,15 +96,25 @@ class _MarkdownParser(HTMLParser):
                 self._tables[-1] = True
             self._write(" ")
         if tag in ("a", "pre", "blockquote", *_INLINE_MARKS):
-            self._pre += int(tag == "pre")
-            self._marks.append((tag, len(self._out), dict(attrs).get("href")))
+            if len(self._marks) < _MAX_MARK_DEPTH:
+                if tag == "pre":
+                    self._pre += 1
+                self._marks.append((tag, len(self._out), dict(attrs).get("href")))
+                self._mark_counts[tag] = self._mark_counts.get(tag, 0) + 1
 
     def handle_endtag(self, tag: str) -> None:
         if self._skip is not None:
             if tag == self._skip:
-                self._skip = None
+                self._skip_depth -= 1
+                if self._skip_depth <= 0:
+                    self._skip = None
+                    self._skip_depth = 0
             return
-        if any(mark[0] == tag for mark in self._marks):
+        if self._in_title:
+            if tag == "title":
+                self._finish_title()
+            return
+        if self._mark_counts.get(tag, 0) > 0:
             while self._close_mark() != tag:
                 pass
         if tag in ("tr", "td", "th", "table"):
@@ -107,6 +135,9 @@ class _MarkdownParser(HTMLParser):
     def handle_data(self, data: str) -> None:
         if self._skip is not None:
             return
+        if self._in_title:
+            self._title_parts.append(data)
+            return
         if self._pre:
             self._write(data)
             return
@@ -122,9 +153,23 @@ class _MarkdownParser(HTMLParser):
         self._write(data)
 
     def result(self) -> str:
+        if self._in_title:
+            self._finish_title()
         while self._marks:
             self._close_mark()
         return "".join(self._out).strip()
+
+    @property
+    def title(self) -> str:
+        if self._in_title:
+            self._finish_title()
+        return self._title
+
+    def _finish_title(self) -> None:
+        if not self._title_done:
+            self._title = _WHITESPACE.sub(" ", "".join(self._title_parts)).strip()[:200]
+        self._in_title = False
+        self._title_done = True
 
     def _newline(self, count: int) -> None:
         self._pending_newlines = max(self._pending_newlines, count)
@@ -171,6 +216,11 @@ class _MarkdownParser(HTMLParser):
 
     def _close_mark(self) -> str:
         tag, start, href = self._marks.pop()
+        remaining = self._mark_counts.get(tag, 0) - 1
+        if remaining > 0:
+            self._mark_counts[tag] = remaining
+        else:
+            self._mark_counts.pop(tag, None)
         text = "".join(self._out[start:])
         del self._out[start:]
         if tag == "pre":
@@ -225,28 +275,38 @@ def _ordered_start(attrs: list[tuple[str, str | None]]) -> int:
         return 0
 
 
-def extract_title(markup: str) -> str:
-    """提取 ``<title>`` 并归一空白与实体；缺失返回空串（截断 200 字符）。"""
-    match = _TITLE_PATTERN.search(markup)
-    if match is None:
-        return ""
-    return _WHITESPACE.sub(" ", unescape(match.group(1))).strip()[:200]
-
-
-def html_to_markdown(markup: str) -> str:
-    """HTML → 可读 Markdown（链接保留、图片与噪音区块丢弃）。"""
+def _parse(markup: str) -> tuple[str, str]:
     parser = _MarkdownParser()
     parser.feed(markup)
     parser.close()
-    return parser.result()
+    body = parser.result()
+    return parser.title, body
 
 
-def html_to_text(markup: str) -> str:
-    """HTML → 带标题的可读正文：有 ``<title>`` 时前置 ``# 标题``。"""
-    title = extract_title(markup)
-    body = html_to_markdown(markup)
+def _join_title(title: str, body: str) -> str:
     if title and body:
         return f"# {title}\n\n{body}"
     if title:
         return f"# {title}"
     return body
+
+
+def extract_title(markup: str) -> str:
+    """提取首个 ``<title>`` 文本并归一空白；缺失返回空串（截断 200 字符）。"""
+    return _parse(markup)[0]
+
+
+def html_to_markdown(markup: str) -> str:
+    """HTML → 可读 Markdown（链接保留、图片与噪音区块丢弃）。"""
+    return _parse(markup)[1]
+
+
+def html_to_content(markup: str) -> tuple[str, str]:
+    """单次解析返回（标题, 带标题的可读正文）。"""
+    title, body = _parse(markup)
+    return title, _join_title(title, body)
+
+
+def html_to_text(markup: str) -> str:
+    """HTML → 带标题的可读正文：有 ``<title>`` 时前置 ``# 标题``。"""
+    return html_to_content(markup)[1]

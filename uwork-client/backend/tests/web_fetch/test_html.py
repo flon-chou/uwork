@@ -61,3 +61,21 @@ def test_links_keep_safe_href_and_drop_fake_schemes() -> None:
 
 def test_entities_are_decoded_once() -> None:
     assert html_to_markdown("<p>A &amp; B &lt;tag&gt;</p>") == "A & B <tag>"
+
+
+def test_nested_skip_tags_do_not_leak_content() -> None:
+    assert html_to_markdown("<nav><nav>x</nav>leak</nav><p>正文</p>") == "正文"
+
+
+def test_title_ignores_script_text_and_captures_first_title() -> None:
+    markup = (
+        '<html><head><script>var s = "<title>fake</title>";</script>'
+        "<title>真实标题</title></head><body><p>正文</p></body></html>"
+    )
+    assert extract_title(markup) == "真实标题"
+
+
+def test_deeply_nested_inline_marks_are_capped() -> None:
+    text = html_to_markdown("<b>" * 500 + "x" + "</b>" * 500)
+    assert "x" in text
+    assert text.count("**") <= 128

@@ -24,9 +24,8 @@ from agentscope.permission import (
 from agentscope.tool import ParamsBase, ToolBase, ToolChunk
 from pydantic import Field
 
-from uwork_kernel.web_fetch.html import extract_title, html_to_text
+from uwork_kernel.web_fetch.html import html_to_content
 from uwork_kernel.web_fetch.net import (
-    FetchedPage,
     FetchFailure,
     classify_exception,
     failure_receipt,
@@ -112,14 +111,13 @@ class WebFetchTool(ToolBase):
         started = time.monotonic()
         try:
             page = await fetch_page(normalized, transport=self._transport)
-            title = extract_title(page.html)
-            text = html_to_text(page.html)
+            title, text = html_to_content(page.html)
             metadata = {"url": page.url, "title": title}
             if not text:
                 return _chunk(
                     "未从页面提取到正文内容。", ToolResultState.SUCCESS, metadata
                 )
-            return self._windowed_receipt(page, text, start, metadata)
+            return self._windowed_receipt(text, start, metadata)
         except Exception as exc:
             failure = classify_exception(exc)
             LOGGER.warning(
@@ -133,7 +131,6 @@ class WebFetchTool(ToolBase):
 
     @staticmethod
     def _windowed_receipt(
-        page: FetchedPage,
         text: str,
         start_index: int,
         metadata: dict[str, Any],

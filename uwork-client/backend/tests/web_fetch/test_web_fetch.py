@@ -172,6 +172,24 @@ async def test_failure_receipts_capped_and_logged_without_url_or_body(
     assert "不支持的内容类型" in _text_of(content_chunk)
 
 
+async def test_meta_charset_decodes_legacy_chinese_page() -> None:
+    html_bytes = (
+        '<html><head><meta charset="gbk"><title>中文标题</title></head>'
+        "<body><p>中文正文</p></body></html>"
+    ).encode("gbk")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, headers={"content-type": "text/html"}, content=html_bytes
+        )
+
+    chunk = await WebFetchTool(transport=httpx.MockTransport(handler)).call(url=_URL)
+    assert chunk.state == ToolResultState.SUCCESS
+    assert "中文标题" in _text_of(chunk)
+    assert "中文正文" in _text_of(chunk)
+    assert chunk.metadata == {"url": _URL, "title": "中文标题"}
+
+
 async def test_ssl_failure_has_no_verify_downgrade_retry() -> None:
     calls: list[int] = []
 

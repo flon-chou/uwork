@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import re
 import ssl
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -25,6 +26,9 @@ _FETCH_HEADERS = {
     ),
 }
 _ALLOWED_CONTENT_PREFIXES = ("text/", "application/xhtml", "application/xml")
+_META_CHARSET = re.compile(
+    rb"<meta[^>]*charset\s*=\s*[\"']?\s*([a-zA-Z0-9_\-]+)", re.IGNORECASE
+)
 
 
 class FetchFailure(RuntimeError):
@@ -75,7 +79,8 @@ async def fetch_page(
                 reason = response.reason_phrase or ""
                 detail = f"HTTP {status} {reason}".strip()
                 raise FetchFailure("http", detail)
-            content_type = (response.headers.get("content-type") or "").lower()
+            raw_content_type = response.headers.get("content-type") or ""
+            content_type = raw_content_type.split(";", 1)[0].strip().lower()
             if content_type and not content_type.startswith(
                 _ALLOWED_CONTENT_PREFIXES
             ):
@@ -94,12 +99,33 @@ async def fetch_page(
                 if len(buffer) + len(chunk) > WEB_FETCH_MAX_BYTES:
                     raise FetchFailure("too_large", "页面内容超过 5 MiB 上限")
                 buffer.extend(chunk)
-            encoding = response.charset_encoding or "utf-8"
-            try:
-                html = bytes(buffer).decode(encoding, errors="replace")
-            except LookupError:
-                html = bytes(buffer).decode("utf-8", errors="replace")
+            html = _decode_body(bytes(buffer), response.charset_encoding)
             return FetchedPage(url=str(response.url), html=html)
+
+
+def _meta_charset(body: bytes) -> str | None:
+    """从 HTML 头部嗅探 ``<meta charset>``（覆盖仅 meta 声明编码的中文旧站）。"""
+    match = _META_CHARSET.search(body[:4096])
+    if match is None:
+        return None
+    return match.group(1).decode("ascii").lower()
+
+
+def _decode_body(body: bytes, header_charset: str | None) -> str:
+    """响应头 charset → meta charset → UTF-8 严格/容错回退。"""
+    candidates: list[str] = []
+    if header_charset:
+        candidates.append(header_charset)
+    meta = _meta_charset(body)
+    if meta:
+        candidates.append(meta)
+    candidates.append("utf-8")
+    for encoding in dict.fromkeys(candidates):
+        try:
+            return body.decode(encoding)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return body.decode("utf-8", errors="replace")
 
 
 def _is_ssl_error(exc: BaseException) -> bool:

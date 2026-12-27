@@ -260,7 +260,7 @@ const auditFunction = `() => {
     const threshold = fontSize >= 24 || (fontSize >= 18.66 && bold) ? 3 : 4.5;
     if (value < threshold) violations.push({ text: ownText.slice(0, 80), fg: style.color, bg: style.backgroundColor, ratio: Number(value.toFixed(2)), threshold });
   }
-  // 侧栏几何以侧栏左缘为原点（补充计划 S1/S5：图标线 20、文字线 44、子会话 60、高亮统一内缩 gutter）
+  // 侧栏几何以侧栏左缘为原点（补充计划 S1/S5：图标线 20、文字线 44、高亮统一内缩 gutter）
   const sidebar = document.querySelector(".uw-sidebar");
   const sidebarLeft = sidebar ? sidebar.getBoundingClientRect().left : 0;
   const sidebarRight = sidebar ? sidebar.getBoundingClientRect().right : 0;
@@ -269,7 +269,9 @@ const auditFunction = `() => {
   const overlap = (a, b) => Boolean(a && b) && a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
   const opacityOf = (element) => (element ? Number.parseFloat(getComputedStyle(element).opacity) : null);
   const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  const rows = Array.from(document.querySelectorAll(".ant-conversations-item")).filter(visible);
+  const rows = Array.from(document.querySelectorAll(".ant-conversations-item"))
+    .filter(visible)
+    .filter((row) => !row.classList.contains("uw-tree-more-row"));
   for (const row of rows) {
     const rect = row.getBoundingClientRect();
     const title = row.querySelector(".uw-session-name, .uw-space-node-name");
@@ -743,13 +745,13 @@ try {
         failures.push(`${result.route}: 账户行高亮左缘 ${item.highlightLeft} ≠ 8`);
       }
       if (item.kind === "session-row") {
-        if (item.height !== 32) failures.push(`${result.route}: 会话行高 ${item.height} ≠ 32`);
-        // 图标线 20、文字线 44（工作空间子会话缩进一级为 60）：以侧栏左缘为原点量测
+        if (item.height !== 28) failures.push(`${result.route}: 会话行高 ${item.height} ≠ 28`);
+        // 图标线 20、文字线 44：以侧栏左缘为原点量测
         // 「最近任务」会话不留图标位，标题与分组名同线（20）；工作空间行与子会话留图标位，标题与工作空间名同线（44）
         if (item.rowKind === "recent") {
-          if (item.iconLineX !== null || item.textLineX !== 16) failures.push(`${result.route}: 最近任务会话应不留图标位且标题落 16（图标线 ${item.iconLineX}，文字线 ${item.textLineX}）`);
-        } else if (item.iconLineX !== 16 || item.textLineX !== 40) {
-          failures.push(`${result.route}: ${item.rowKind === "workspace" ? "工作空间行" : "工作空间子会话"}图标线/文字线 ${item.iconLineX}/${item.textLineX} ≠ 16/40`);
+          if (item.iconLineX !== null || item.textLineX !== 20) failures.push(`${result.route}: 最近任务会话应不留图标位且标题落 20（图标线 ${item.iconLineX}，文字线 ${item.textLineX}）`);
+        } else if (item.iconLineX !== 20 || item.textLineX !== 44) {
+          failures.push(`${result.route}: ${item.rowKind === "workspace" ? "工作空间行" : "工作空间子会话"}图标线/文字线 ${item.iconLineX}/${item.textLineX} ≠ 20/44`);
         }
         if (item.titleCenterDelta !== null && item.titleCenterDelta > 1) failures.push(`${result.route}: 会话标题未与行中线同线`);
         if (item.hasInlineTime) failures.push(`${result.route}: 会话行仍显示行内时间`);
@@ -761,10 +763,10 @@ try {
         }
       } else if (item.kind === "nav-row") {
         if (item.height !== 32) failures.push(`${result.route}: 导航行高 ${item.height} ≠ 32`);
-        if (item.iconLineX !== 16 || item.textLineX !== 40) failures.push(`${result.route}: 导航图标线/文字线 ${item.iconLineX}/${item.textLineX} ≠ 16/40`);
+        if (item.iconLineX !== 20 || item.textLineX !== 44) failures.push(`${result.route}: 导航图标线/文字线 ${item.iconLineX}/${item.textLineX} ≠ 20/44`);
       } else if (item.kind === "group-title") {
         if (item.height !== 32) failures.push(`${result.route}: 分组行高 ${item.height} ≠ 32`);
-        if (item.labelX !== 16) failures.push(`${result.route}: 分组标题左缘 x=${item.labelX} ≠ 16`);
+        if (item.labelX !== 20) failures.push(`${result.route}: 分组标题左缘 x=${item.labelX} ≠ 20`);
         if (item.labelFontSize !== "13px") failures.push(`${result.route} ${result.brightness}: 分组名字号 ${item.labelFontSize} ≠ 13px`);
         if (!item.toggleAfterText) failures.push(`${result.route}: 分组折叠箭头未置于文字之后`);
         if (item.toggleRest !== 0 || item.addRest === 1) failures.push(`${result.route}: 分组行折叠箭头或「+」未默认隐藏`);
@@ -787,8 +789,8 @@ try {
         if (sidebarAudit.groupLabels.includes(legacy)) failures.push(`${result.route} ${result.brightness}: 侧栏分组仍使用旧名「${legacy}」`);
       }
     }
-    if (sidebarAudit.present && (sidebarAudit.tokens.iconLine !== "16px" || sidebarAudit.tokens.textLine !== "40px" || sidebarAudit.tokens.gutter !== "8px")) {
-      failures.push(`${result.route} ${result.brightness}: 侧栏对齐 token ${JSON.stringify(sidebarAudit.tokens)} ≠ 16/40/8`);
+    if (sidebarAudit.present && (sidebarAudit.tokens.iconLine !== "20px" || sidebarAudit.tokens.textLine !== "44px" || sidebarAudit.tokens.gutter !== "8px")) {
+      failures.push(`${result.route} ${result.brightness}: 侧栏对齐 token ${JSON.stringify(sidebarAudit.tokens)} ≠ 20/44/8`);
     }
     // 底部：主视图分割线在导航上方、导航与账户行之间留白 ≥16 且无线；设置页账户行上方有线
     const footer = result.audit.footer;

@@ -25,12 +25,12 @@
   --uw-page-block-start: 28px;
   --uw-page-block-end: 36px;
   --uw-chat-inline: 20px;
-  /* 侧栏两条对齐线：图标线 16、文字线 40（＝图标线＋16 图标＋8 间距）；
-     行高 32、图标 16、图标与文字间距 8（2026-11-29 第三轮裁定：内容离窗口左缘再收小，覆盖 20/44） */
-  --uw-sidebar-icon-line: 16px;
-  --uw-sidebar-text-line: 40px;
+  /* 侧栏两条对齐线：图标线 20、文字线 44（＝图标线＋16 图标＋8 间距）；
+     行高 32、图标 16、图标与文字间距 8（2026-12-27 用户反馈内容整体偏左，由 16/40 右移至 20/44） */
+  --uw-sidebar-icon-line: 20px;
+  --uw-sidebar-text-line: 44px;
   /* 侧栏统一内缩：各可选行的高亮不贴满侧栏全宽；
-     行内缩＝图标线－内缩，使图标仍落 20px 线（随两条线联动，不另写数值） */
+     行内缩＝图标线－内缩，使图标仍落图标线（随两条线联动，不另写数值） */
   --uw-sidebar-gutter: 8px;
   --uw-sidebar-row-inline: calc(var(--uw-sidebar-icon-line) - var(--uw-sidebar-gutter));
   /* 输入卡未聚焦描边（随明度轴取 border-default；聚焦态由组件切主色） */

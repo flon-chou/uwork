@@ -183,6 +183,8 @@
   font-weight: var(--uw-selected-weight);
 }
 .uw-tree .ant-conversations-group-collapsible-list { padding-inline-start: 0; }
+/* 任务行上下间距 4 → 2（2026-12-27 用户反馈收紧）：行高 28 不变，行高亮之间保留细缝 */
+.uw-tree .ant-conversations .ant-conversations-list { gap: 2px; }
 .uw-tree .ant-conversations-group-title {
   /* 左缘落在图标线（20px）；无前导图标，分组名直接落 20px 线；
      行高覆盖 AntD X 默认 36 → 32（S1 分组行高口径）；
@@ -436,6 +438,12 @@
   display: none;
 }
 /* 「更多/收起」行：长列表默认收起时的展开入口；文字按钮，行高随任务行 */
+.uw-tree .ant-conversations .ant-conversations-item.uw-tree-more-row,
+.uw-tree .ant-conversations .ant-conversations-item.uw-tree-more-row:hover {
+  /* 该行不承担行激活，悬停/聚焦不给行底色与指针态，交互只由行内文字按钮承担 */
+  background: transparent;
+  cursor: default;
+}
 .uw-tree-more {
   display: inline-flex;
   align-items: center;

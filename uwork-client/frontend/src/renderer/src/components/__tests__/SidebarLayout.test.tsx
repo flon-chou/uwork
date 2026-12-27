@@ -64,12 +64,12 @@ beforeEach(() => vi.stubGlobal("matchMedia", vi.fn().mockImplementation(() => ({
 }))));
 afterEach(() => vi.unstubAllGlobals());
 
-describe("SidebarLayout 侧栏几何契约（对齐线 16/40、统一内缩）", () => {
-  it("侧栏使用 16/40 对齐线且分组标题不换行", () => {
+describe("SidebarLayout 侧栏几何契约（对齐线 20/44、统一内缩）", () => {
+  it("侧栏使用 20/44 对齐线且分组标题不换行", () => {
     const css = shellCss();
     const tokens = tokensCss();
-    expect(tokens).toContain("--uw-sidebar-icon-line: 16px");
-    expect(tokens).toContain("--uw-sidebar-text-line: 40px");
+    expect(tokens).toContain("--uw-sidebar-icon-line: 20px");
+    expect(tokens).toContain("--uw-sidebar-text-line: 44px");
     expect(css).toContain("var(--uw-sidebar-icon-line)");
     expect(css).toContain("var(--uw-sidebar-text-line)");
     expect(css).toMatch(/\.uw-conversation-group-head > button:first-child span\s*\{[^}]*white-space:\s*nowrap/s);
@@ -360,7 +360,7 @@ describe("SidebarLayout 长列表默认收起（更多/收起）", () => {
     expect(screen.queryByText("空间任务5")).toBeNull();
   });
 
-  it("任务行行高 28，收起入口是文字按钮且不带行尾菜单", async () => {
+  it("任务行行高 28、列表行间距 2，收起入口是文字按钮且无悬停行底色、不带行尾菜单", async () => {
     renderTree("/", buildView(8, 1));
     const row = (await screen.findByText("最近任务0")).closest("li")!;
     expect(row).toHaveStyle({ height: "28px" });
@@ -368,6 +368,8 @@ describe("SidebarLayout 长列表默认收起（更多/收起）", () => {
     expect(moreRow.querySelector(".uw-row-menu")).toBeNull();
     const css = shellCss();
     expect(css).toMatch(/\.uw-tree \.ant-conversations \.ant-conversations-item\s*\{[^}]*min-height:\s*28px/s);
+    expect(css).toMatch(/\.uw-tree \.ant-conversations \.ant-conversations-list\s*\{[^}]*gap:\s*2px/s);
+    expect(css).toMatch(/\.uw-tree \.ant-conversations \.ant-conversations-item\.uw-tree-more-row,\s*\.uw-tree \.ant-conversations \.ant-conversations-item\.uw-tree-more-row:hover\s*\{[^}]*background:\s*transparent/s);
   });
 });
 

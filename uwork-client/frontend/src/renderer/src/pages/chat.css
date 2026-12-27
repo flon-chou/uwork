@@ -1417,15 +1417,15 @@ html[data-uw-font-size="large"] .uw-app-dock {
   min-height: var(--uw-space-6);
 }
 /* —— 用户消息锚点（2026-12-26）：聊天区右侧纵向刻度条，用户消息 ≥2 时显示 —— */
+/* 刻度右缘对齐：悬停/聚焦加长向左延伸，未聚焦短浅、当前消息仅加深（不靠加宽强调） */
 .uw-chat-anchors {
   position: absolute;
   top: 45%;
-  right: 4px;
+  right: 11px;
   z-index: 4;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 2px;
+  align-items: flex-end;
   max-height: calc(100% - 24px);
   overflow-y: auto;
   transform: translateY(-50%);
@@ -1433,9 +1433,9 @@ html[data-uw-font-size="large"] .uw-app-dock {
 .uw-chat-anchor {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-end;
   width: 24px;
-  height: 16px;
+  height: 14px;
   padding: 0;
   border: none;
   background: transparent;
@@ -1443,20 +1443,32 @@ html[data-uw-font-size="large"] .uw-app-dock {
 }
 .uw-chat-anchor-tick {
   display: block;
-  width: 10px;
+  width: 6px;
   height: 2px;
   border-radius: var(--uw-radius-pill);
-  background: var(--uw-text-quaternary);
+  background: color-mix(in srgb, var(--uw-text-quaternary) 32%, transparent);
   transition: width var(--uw-t-fast) var(--uw-ease), background var(--uw-t-fast) var(--uw-ease);
 }
+.uw-chat-anchor[aria-current="true"] .uw-chat-anchor-tick {
+  background: var(--uw-text-tertiary);
+}
+/* 悬停/聚焦：自身最长最深，近邻两档递减聚拢（相邻刻度保持自身明度） */
 .uw-chat-anchor:hover .uw-chat-anchor-tick,
 .uw-chat-anchor:focus-visible .uw-chat-anchor-tick {
-  width: 14px;
+  width: 20px;
   background: var(--uw-text-secondary);
 }
-.uw-chat-anchor[aria-current="true"] .uw-chat-anchor-tick {
-  width: 14px;
-  background: var(--uw-action-primary);
+.uw-chat-anchor:hover + .uw-chat-anchor .uw-chat-anchor-tick,
+.uw-chat-anchor:has(+ .uw-chat-anchor:hover) .uw-chat-anchor-tick,
+.uw-chat-anchor:focus-visible + .uw-chat-anchor .uw-chat-anchor-tick,
+.uw-chat-anchor:has(+ .uw-chat-anchor:focus-visible) .uw-chat-anchor-tick {
+  width: 13px;
+}
+.uw-chat-anchor:hover + .uw-chat-anchor + .uw-chat-anchor .uw-chat-anchor-tick,
+.uw-chat-anchor:has(+ .uw-chat-anchor + .uw-chat-anchor:hover) .uw-chat-anchor-tick,
+.uw-chat-anchor:focus-visible + .uw-chat-anchor + .uw-chat-anchor .uw-chat-anchor-tick,
+.uw-chat-anchor:has(+ .uw-chat-anchor + .uw-chat-anchor:focus-visible) .uw-chat-anchor-tick {
+  width: 9px;
 }
 .uw-chat-anchor-popover .ant-popover-container {
   box-shadow: var(--uw-shadow-lg);

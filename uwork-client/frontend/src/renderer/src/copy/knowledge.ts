@@ -147,7 +147,7 @@ export const KB_COPY = {
   boundSpaces: (count: number) => `已绑定到 ${count} 个工作空间`,
   bindKbTitle: (name: string) => `知识库 · ${name}`,
   close: "关闭",
-  bindIntro: "在此工作空间的会话中，Agent 会检索以下已绑定的知识库。",
+  bindIntro: "在此工作空间的会话中，会自动检索以下已绑定的知识库。",
   boundKbsLabel: "已绑定的知识库",
   bindLoading: "知识库加载中…",
   bindLoadFail: "知识库加载失败",

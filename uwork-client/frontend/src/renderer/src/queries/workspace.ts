@@ -20,7 +20,7 @@ async function bodyOf(result: AuthCallResult): Promise<Record<string, unknown>> 
   return result.body;
 }
 
-export function useWorkspaces() {
+export function useWorkspaces(options: { enabled?: boolean } = {}) {
   const accountId = useAuthStore((session) => session?.accountId ?? null);
   return useQuery({
     queryKey: accountKey(accountId, "workspaces"),
@@ -29,6 +29,7 @@ export function useWorkspaces() {
       if (result.status !== 200) throw new Error(detailOf(result));
       return parseSpaces(result);
     },
+    enabled: options.enabled ?? true,
   });
 }
 

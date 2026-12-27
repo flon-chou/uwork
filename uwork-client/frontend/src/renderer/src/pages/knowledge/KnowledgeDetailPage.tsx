@@ -2,6 +2,7 @@ import {
   ArrowLeftOutlined,
   EllipsisOutlined,
   ExclamationCircleOutlined,
+  LinkOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
 } from "@ant-design/icons";
@@ -40,6 +41,7 @@ import {
 import { AddDocumentDialog } from "./AddDocumentDialog";
 import { DocumentReader, docIconOf } from "./DocumentReader";
 import { KbMetaDialog } from "./KbMetaDialog";
+import { KbSpaceBindingDialog } from "./KbSpaceBindingDialog";
 import "./knowledge.css";
 
 type EditDialogState = KbCard | null;
@@ -148,6 +150,7 @@ export default function KnowledgeDetailPage() {
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [removingKb, setRemovingKb] = useState(false);
   const [removingDoc, setRemovingDoc] = useState(false);
+  const [bindDialogOpen, setBindDialogOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const copyDoc = async (doc: KbDocRun) => {
@@ -329,6 +332,14 @@ export default function KnowledgeDetailPage() {
                     <h1 className="uw-kb-detail-title" title={kb.name}>{kb.name}</h1>
                   </div>
                   <div className="uw-kb-detail-top-right">
+                    <Button
+                      type="text"
+                      size="small"
+                      icon={<LinkOutlined />}
+                      onClick={() => setBindDialogOpen(true)}
+                    >
+                      {KB_COPY.bindSpaceEntry}
+                    </Button>
                     <Dropdown
                       trigger={["click"]}
                       placement="bottomRight"
@@ -449,6 +460,12 @@ export default function KnowledgeDetailPage() {
                   initialName={editDialog?.name}
                   onCancel={() => setEditDialog(null)}
                   onSaved={() => setEditDialog(null)}
+                />
+                <KbSpaceBindingDialog
+                  open={bindDialogOpen}
+                  kbId={kbId}
+                  kbName={kb.name}
+                  onClose={() => setBindDialogOpen(false)}
                 />
                 <Modal
                   open={deleteKbTarget !== null}

@@ -162,6 +162,16 @@ export const KB_COPY = {
   unbindConfirmTitle: "确认解绑知识库",
   unbindConfirmDescription: "解绑只移除工作空间与知识库的关联，知识库本体与文档保留。",
   unbindConfirmOk: "确认解绑",
+  bindSpaceEntry: "绑定工作空间",
+  bindSpaceDialogTitle: (kbName: string) => `绑定工作空间 · ${kbName}`,
+  bindSpaceIntro: "选择要使用这个知识库的工作空间；这些工作空间的会话会自动检索它。",
+  bindSpaceLoading: "工作空间加载中…",
+  bindSpaceLoadFail: "工作空间加载失败",
+  bindSpaceEmpty: "还没有可绑定的工作空间，请先新建工作空间。",
+  bindSpaceNoMatch: "没有找到匹配的工作空间",
+  searchSpace: "搜索工作空间",
+  bindSpaceListAria: "选择要绑定的工作空间",
+  bindSpaceOk: "确定",
 } as const;
 
 const KB_ERROR_MESSAGES: Record<string, string> = {

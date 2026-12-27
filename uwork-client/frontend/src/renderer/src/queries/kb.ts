@@ -291,6 +291,44 @@ export function useUnbindSpaceKb(spaceId: string) {
   });
 }
 
+export function useBindKbToSpace() {
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { spaceId: string; kbId: string }): Promise<AuthCallResult> =>
+      window.uwork.workspace.bindKb(input.spaceId, input.kbId),
+    onSuccess: async (result, input) => {
+      if (result.status === 200) {
+        await queryClient.invalidateQueries({
+          queryKey: accountKey(accountId, "kb-spaces", input.kbId),
+        });
+        await queryClient.invalidateQueries({
+          queryKey: accountKey(accountId, "space-kbs", input.spaceId),
+        });
+      }
+    },
+  });
+}
+
+export function useUnbindKbFromSpace() {
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { spaceId: string; kbId: string }): Promise<AuthCallResult> =>
+      window.uwork.workspace.unbindKb(input.spaceId, input.kbId),
+    onSuccess: async (result, input) => {
+      if (result.status === 200) {
+        await queryClient.invalidateQueries({
+          queryKey: accountKey(accountId, "kb-spaces", input.kbId),
+        });
+        await queryClient.invalidateQueries({
+          queryKey: accountKey(accountId, "space-kbs", input.spaceId),
+        });
+      }
+    },
+  });
+}
+
 export function useSessionKbs(sessionId: string | null) {
   return useQuery({
     queryKey: ["session-kbs", sessionId],

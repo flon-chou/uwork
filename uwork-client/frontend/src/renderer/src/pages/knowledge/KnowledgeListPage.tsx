@@ -17,6 +17,7 @@ import {
   useRemoveKb,
 } from "../../queries/kb";
 import { KbMetaDialog } from "./KbMetaDialog";
+import { KbSpaceBindingDialog } from "./KbSpaceBindingDialog";
 import "./knowledge.css";
 
 type DialogState =
@@ -26,11 +27,13 @@ type DialogState =
 function KbCardItem({
   kb,
   onOpen,
+  onBind,
   onRename,
   onDelete,
 }: {
   kb: KbCard;
   onOpen: (kb: KbCard) => void;
+  onBind: (kb: KbCard) => void;
   onRename: (kb: KbCard) => void;
   onDelete: (kb: KbCard) => void;
 }) {
@@ -44,13 +47,15 @@ function KbCardItem({
     ? kb.description
     : KB_COPY.noDescription;
   const menuItems: MenuProps["items"] = [
+    { key: "bind", label: KB_COPY.bindSpaceEntry },
     { key: "rename", label: KB_COPY.rename },
     { type: "divider" },
     { key: "delete", label: KB_COPY.delete, danger: true },
   ];
   const onMenuClick: MenuProps["onClick"] = ({ key, domEvent }) => {
     domEvent.stopPropagation();
-    if (key === "rename") onRename(kb);
+    if (key === "bind") onBind(kb);
+    else if (key === "rename") onRename(kb);
     else if (key === "delete") onDelete(kb);
   };
   return (
@@ -102,6 +107,7 @@ export default function KnowledgeListPage() {
   const [keyword, setKeyword] = useState("");
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<KbCard | null>(null);
+  const [bindTarget, setBindTarget] = useState<KbCard | null>(null);
   const [removing, setRemoving] = useState(false);
 
   const cards = list.data?.kbs ?? [];
@@ -182,6 +188,7 @@ export default function KnowledgeListPage() {
                       key={kb.kb_id}
                       kb={kb}
                       onOpen={(card) => navigate(`/knowledge/${card.kb_id}`)}
+                      onBind={setBindTarget}
                       onRename={(card) => setDialog({ mode: "edit", kb: card })}
                       onDelete={setDeleteTarget}
                     />
@@ -200,6 +207,14 @@ export default function KnowledgeListPage() {
         onCancel={() => setDialog(null)}
         onSaved={() => setDialog(null)}
       />
+      {bindTarget !== null && (
+        <KbSpaceBindingDialog
+          open
+          kbId={bindTarget.kb_id}
+          kbName={bindTarget.name}
+          onClose={() => setBindTarget(null)}
+        />
+      )}
       <Modal
         open={deleteTarget !== null}
         title={deleteTarget === null ? "" : KB_COPY.deleteKbTitle(deleteTarget.name)}

@@ -576,3 +576,44 @@
   border-radius: var(--uw-radius-md);
   text-align: center;
 }
+
+/* KB 侧绑定工作空间弹窗（US-CLI-206；Modal 多选形制） */
+.uw-kb-space-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-1);
+  max-height: 320px;
+  overflow-y: auto;
+  padding: var(--uw-space-1) var(--uw-space-2);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-md);
+}
+
+.uw-kb-space-item.ant-checkbox-wrapper {
+  display: flex;
+  align-items: center;
+  margin-inline-end: 0;
+  padding: var(--uw-space-1) var(--uw-space-2);
+  border-radius: var(--uw-radius-sm);
+}
+
+.uw-kb-space-item.ant-checkbox-wrapper:hover {
+  background: var(--uw-hover-bg);
+}
+
+.uw-kb-space-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  min-width: 0;
+}
+
+.uw-kb-space-icon {
+  flex: none;
+}
+
+.uw-kb-space-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

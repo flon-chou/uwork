@@ -39,6 +39,7 @@ from tests.support.knowledge_stack import (
     wait_docs,
     write_import_file,
 )
+from uwork_kernel.knowledge.availability import build_kb_ids_of
 from uwork_kernel.knowledge.base import session_kb_ids_reader
 from uwork_kernel.knowledge.rag import (
     RETRIEVAL_FATAL_AUTH,
@@ -51,10 +52,12 @@ from uwork_kernel.knowledge.rag import (
     RetrievalMonitor,
     build_rag_middleware_factory,
 )
+from uwork_kernel.knowledge.store import KbLocalStore
 from uwork_kernel.model import gateway as gateway_module
 from uwork_kernel.model.config import ModelConfigUnavailable
 from uwork_kernel.model.descriptor import REASON_MODEL_UNAVAILABLE
 from uwork_kernel.model.gateway import GatewayCredential, GatewayRerankModel
+from uwork_kernel.platform.db import tx_db
 from uwork_kernel.platform.runtime_auth import RuntimeAuthState
 
 
@@ -122,6 +125,14 @@ def _text_of(chunk: Any) -> str:
     return " ".join(block.text for block in chunk.content if hasattr(block, "text"))
 
 
+def _resolver(stack: Any) -> Any:
+    return build_kb_ids_of(
+        storage=stack.storage,
+        local_store=KbLocalStore(stack.platform_db),
+        workspace_space_status=stack.spaces.workspace_space_status,
+    )
+
+
 async def test_agentic_mode_and_cross_kb_isolation_from_session_config(
     tmp_path: Path, cloud: FakeCloud
 ) -> None:
@@ -134,9 +145,7 @@ async def test_agentic_mode_and_cross_kb_isolation_from_session_config(
         _agent_b, session_b = await _attach_session(
             stack.app, name="attach-b", kb_ids=[kb_b]
         )
-        factory = build_rag_middleware_factory(
-            stack.manager, session_kb_ids_reader(stack.storage)
-        )
+        factory = build_rag_middleware_factory(stack.manager, _resolver(stack))
         middlewares = await factory(ACCOUNT, agent_id, session_a)
         rag = next(m for m in middlewares if type(m).__name__ == "RAGMiddleware")
         assert any(isinstance(m, RetrievalFailureMiddleware) for m in middlewares)
@@ -168,7 +177,9 @@ async def test_no_attachment_assembles_only_failure_middleware(
     tmp_path: Path, cloud: FakeCloud
 ) -> None:
     async with official_kb_stack(tmp_path, cloud) as stack:
-        async def no_kb_ids(_user: str, _agent: str, _session: str) -> list[str]:
+        async def no_kb_ids(
+            _user: str, _agent: str, _session: str, _workspace: Any = None
+        ) -> list[str]:
             return []
 
         factory = build_rag_middleware_factory(stack.manager, no_kb_ids)
@@ -187,7 +198,11 @@ async def test_session_kb_read_failure_degrades_to_no_kb_without_blocking_assemb
             url=f"sqlite+aiosqlite:///{tmp_path / 'uninit.db'}"
         )
         factory = build_rag_middleware_factory(
-            stack.manager, session_kb_ids_reader(uninitialized)
+            stack.manager,
+            build_kb_ids_of(
+                storage=uninitialized,
+                local_store=KbLocalStore(stack.platform_db),
+            ),
         )
         caplog.clear()
         with caplog.at_level(logging.WARNING, logger="uwork_kernel.knowledge.base"):
@@ -211,7 +226,9 @@ async def test_session_kb_read_failure_degrades_to_no_kb_without_blocking_assemb
         assert str(tmp_path) not in messages[0]
         assert meta.kb_id  # 有库存在也不得回退为全部库
 
-        async def broken_provider(_u: str, _a: str, _s: str) -> list[str]:
+        async def broken_provider(
+            _u: str, _a: str, _s: str, _w: Any = None
+        ) -> list[str]:
             raise ValueError("boom-body")
 
         broken_factory = build_rag_middleware_factory(stack.manager, broken_provider)
@@ -365,7 +382,9 @@ async def test_rerank_default_off_and_failure_keeps_vector_order(
     async with official_kb_stack(tmp_path, cloud) as stack:
         meta = await stack.service.create_kb("重排库")
 
-        async def session_ids(_u: str, _a: str, _s: str) -> list[str]:
+        async def session_ids(
+            _u: str, _a: str, _s: str, _w: Any = None
+        ) -> list[str]:
             return [meta.kb_id]
 
         factory = build_rag_middleware_factory(stack.manager, session_ids)
@@ -394,7 +413,9 @@ async def test_platform_rerank_model_provider_assembly_and_unavailable_event(
     async with official_kb_stack(tmp_path, cloud) as stack:
         meta = await stack.service.create_kb("平台重排库")
 
-        async def session_ids(_u: str, _a: str, _s: str) -> list[str]:
+        async def session_ids(
+            _u: str, _a: str, _s: str, _w: Any = None
+        ) -> list[str]:
             return [meta.kb_id]
 
         rerank_obj = SimpleNamespace(model="dashscope/qwen3-rerank", reply_hint="unattributed")
@@ -578,6 +599,156 @@ async def test_session_attachments_persist_across_restart(
         reader = session_kb_ids_reader(reopened.storage)
         assert await reader(ACCOUNT, agent_id, session_id) == [meta.kb_id]
         assert await reader(ACCOUNT, agent_id, "no-such-session") == []
-        factory = build_rag_middleware_factory(reopened.manager, reader)
+        factory = build_rag_middleware_factory(reopened.manager, _resolver(reopened))
         middlewares = await factory(ACCOUNT, agent_id, session_id)
         assert any(type(m).__name__ == "RAGMiddleware" for m in middlewares)
+
+
+async def _create_session_with_workspace(
+    app: Any, *, name: str, workspace_id: str
+) -> tuple[str, str]:
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://kernel",
+        headers={"x-user-id": ACCOUNT},
+        trust_env=False,
+    ) as client:
+        agent = await client.post("/agent/", json={"name": f"{name}-agent"})
+        assert agent.status_code == 201, agent.text
+        agent_id = agent.json()["agent_id"]
+        session = await client.post(
+            "/sessions/",
+            json={
+                "agent_id": agent_id,
+                "name": f"{name}-session",
+                "workspace_id": workspace_id,
+            },
+        )
+        assert session.status_code == 201, session.text
+        return agent_id, session.json()["session_id"]
+
+
+def _bind_session_workspace_to_space(
+    stack: Any, *, workspace_id: str, space_id: str
+) -> None:
+    with tx_db(stack.platform_db) as conn:
+        conn.execute(
+            "INSERT INTO business_space_session"
+            " (session_id, workspace_id, space_id, execution_root, device_id, created_at)"
+            " VALUES (?, ?, ?, ?, 'dev-1', 't')",
+            (f"session-{workspace_id}", workspace_id, space_id, str(stack.account_dir)),
+        )
+
+
+async def test_available_kbs_union_space_bound_and_session_attached_dedup(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        kb_a, _doc_a = await _make_kb_with_doc(stack, tmp_path, "甲库", "AlphaMark")
+        kb_b, _doc_b = await _make_kb_with_doc(stack, tmp_path, "乙库", "BetaMark")
+        kb_c, _doc_c = await _make_kb_with_doc(stack, tmp_path, "丙库", "GammaMark")
+        space = stack.spaces.create_space("空间")
+        await stack.service.bindings.bind_space_kb(space.id, kb_a)
+        workspace_id = "ws-union-1"
+        _bind_session_workspace_to_space(
+            stack, workspace_id=workspace_id, space_id=space.id
+        )
+        agent_id, session_id = await _create_session_with_workspace(
+            stack.app, name="union", workspace_id=workspace_id
+        )
+        # 会话挂接乙库（重复项去重）；丙库未绑定未挂接
+        await stack.service.bindings.set_session_kb_ids(session_id, [kb_b, kb_b])
+        workspace = SimpleNamespace(workspace_id=workspace_id)
+        resolver = _resolver(stack)
+        assert await resolver(ACCOUNT, agent_id, session_id, workspace) == [
+            kb_a,
+            kb_b,
+        ]
+
+        factory = build_rag_middleware_factory(stack.manager, resolver)
+        middlewares = await factory(ACCOUNT, agent_id, session_id, workspace)
+        rag = next(m for m in middlewares if type(m).__name__ == "RAGMiddleware")
+        tool = next(
+            tool
+            for tool in await rag.list_tools()
+            if getattr(tool, "name", "") == "search_knowledge"
+        )
+        assert "甲库" in tool.description and "乙库" in tool.description
+        assert "丙库" not in tool.description, "未绑定且未挂接的库不参与检索"
+        text = _text_of(await tool.call("AlphaMark 独特内容"))
+        assert "AlphaMark" in text and "GammaMark" not in text
+        assert kb_c and kb_b
+
+        # 空间归档后其绑定不再参与检索（会话显式挂接不受影响）
+        stack.spaces.archive_space(space.id)
+        assert await resolver(ACCOUNT, agent_id, session_id, workspace) == [kb_b]
+        archived_middlewares = await factory(ACCOUNT, agent_id, session_id, workspace)
+        rag_archived = next(
+            m for m in archived_middlewares if type(m).__name__ == "RAGMiddleware"
+        )
+        tool_archived = next(
+            tool
+            for tool in await rag_archived.list_tools()
+            if getattr(tool, "name", "") == "search_knowledge"
+        )
+        assert "甲库" not in tool_archived.description
+        assert "乙库" in tool_archived.description
+
+
+async def test_rag_factory_wraps_handles_with_observing_proxy_and_hits_event(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    from uwork_kernel.knowledge.retrieval_hits import RetrievalHitsMiddleware
+
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        kb_id, _doc_id = await _make_kb_with_doc(stack, tmp_path, "观测库", "ObserveMark")
+
+        async def session_ids(
+            _u: str, _a: str, _s: str, _w: Any = None
+        ) -> list[str]:
+            return [kb_id]
+
+        factory = build_rag_middleware_factory(stack.manager, session_ids)
+        middlewares = await factory(ACCOUNT, "agent-1", "session-1")
+        rag = next(m for m in middlewares if type(m).__name__ == "RAGMiddleware")
+        hits_mw = next(m for m in middlewares if isinstance(m, RetrievalHitsMiddleware))
+        tool = next(
+            tool
+            for tool in await rag.list_tools()
+            if getattr(tool, "name", "") == "search_knowledge"
+        )
+        embedding_before = len(cloud.embedding_snapshot())
+        chunk = await tool.call("ObserveMark 独特内容")
+        result_text = "\n".join(
+            getattr(block, "text", "") for block in chunk.content
+        )
+        assert "(source: ObserveMark.md)" in result_text
+        assert len(cloud.embedding_snapshot()) == embedding_before + 1
+
+        delta = ToolResultTextDeltaEvent(
+            reply_id="r1", tool_call_id="t1", delta=result_text
+        )
+        end = ToolResultEndEvent(
+            reply_id="r1", tool_call_id="t1", state=ToolResultState.SUCCESS
+        )
+
+        async def stream(**_kwargs: Any) -> AsyncIterator[Any]:
+            yield delta
+            yield end
+
+        events = [event async for event in hits_mw.on_reply(object(), {}, stream)]
+        assert isinstance(events[0], ToolResultTextDeltaEvent), "原事件原样放行"
+        assert isinstance(events[1], ToolResultEndEvent)
+        hit_events = [event for event in events if isinstance(event, CustomEvent)]
+        assert len(hit_events) == 1
+        hits = hit_events[0].value["hits"]
+        assert hits, "最终结果中的命中必须入流"
+        assert hits[0]["kb_id"] == kb_id
+        assert hits[0]["kb_name"] == "观测库"
+        assert hits[0]["filename"] == "ObserveMark.md"
+        assert hits[0]["snippet"].startswith("ObserveMark")
+        assert set(hits[0]) <= {
+            "kb_id", "kb_name", "document_id", "filename",
+            "chunk_index", "total_chunks", "score", "snippet", "page", "slide",
+        }
+        assert len(cloud.embedding_snapshot()) == embedding_before + 1, "无额外检索调用"

@@ -286,12 +286,23 @@ class KbRuntime:
         self.chunkers: list[type[ChunkerBase]] = [ApproxTokenChunker]
         self.blob_store = blob_store
         self._service: Any = None
+        from uwork_kernel.knowledge.availability import build_kb_ids_of
         from uwork_kernel.knowledge.decision_filter import DecisionAssistAudit
         from uwork_kernel.knowledge.rag import build_rag_middleware_factory
+        from uwork_kernel.knowledge.store import KbLocalStore
 
+        kb_ids_of = build_kb_ids_of(
+            storage=storage,
+            local_store=KbLocalStore(platform_db),
+            workspace_space_status=(
+                spaces_manager.workspace_space_status
+                if spaces_manager is not None
+                else None
+            ),
+        )
         self.rag_factory = build_rag_middleware_factory(
             manager,
-            session_kb_ids_reader(storage),
+            kb_ids_of,
             rerank_model_provider=self._account_models.resolve_platform_rerank_model,
             decision_model_provider=self._account_models,
             decision_audit=DecisionAssistAudit(platform_db),

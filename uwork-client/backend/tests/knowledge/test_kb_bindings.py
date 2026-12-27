@@ -11,9 +11,11 @@ from pathlib import Path
 
 import httpx
 import pytest
+from fastapi import FastAPI
 
 from tests.support.knowledge_fake_cloud import FakeCloud
 from tests.support.knowledge_stack import ACCOUNT, official_kb_stack
+from uwork_kernel.api.kb_bindings import build_kb_bindings_router
 from uwork_kernel.knowledge.base import KB_NOT_FOUND, KbError
 from uwork_kernel.knowledge.bindings import (
     SESSION_KB_NOT_FOUND,
@@ -165,3 +167,98 @@ async def test_session_attachment_set_get_and_cascade_on_kb_delete(
 
         with pytest.raises(LookupError):
             await bindings.get_session_kb_ids("no-such-session")
+
+
+async def test_binding_endpoints_contract_and_error_codes(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        kb = await stack.service.create_kb("端点库")
+        space = stack.spaces.create_space("端点空间")
+        default_id = _insert_default_space(stack.platform_db)
+        app = FastAPI()
+        app.include_router(build_kb_bindings_router(stack.service))
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://kernel",
+            trust_env=False,
+        ) as client:
+            empty = await client.get(f"/v1/spaces/{space.id}/kbs")
+            assert empty.status_code == 200
+            assert empty.json() == {"kbs": []}
+
+            bound = await client.post(
+                f"/v1/spaces/{space.id}/kbs", json={"kb_id": kb.kb_id}
+            )
+            assert bound.status_code == 200, bound.text
+            assert bound.json() == {"space_id": space.id, "kb_id": kb.kb_id}
+            again = await client.post(
+                f"/v1/spaces/{space.id}/kbs", json={"kb_id": kb.kb_id}
+            )
+            assert again.status_code == 200, "重复绑定幂等"
+
+            listed = await client.get(f"/v1/spaces/{space.id}/kbs")
+            assert listed.json()["kbs"] == [
+                {"kb_id": kb.kb_id, "name": "端点库", "doc_count": 0}
+            ]
+            spaces = await client.get(f"/v1/kb/{kb.kb_id}/spaces")
+            assert spaces.status_code == 200
+            assert spaces.json() == {
+                "spaces": [{"space_id": space.id, "name": "端点空间"}]
+            }
+
+            default_reject = await client.post(
+                f"/v1/spaces/{default_id}/kbs", json={"kb_id": kb.kb_id}
+            )
+            assert default_reject.status_code == 409
+            assert (
+                default_reject.json()["detail"]["code"]
+                == SPACE_KB_DEFAULT_SPACE_FORBIDDEN
+            )
+            missing_kb = await client.post(
+                f"/v1/spaces/{space.id}/kbs", json={"kb_id": "missing"}
+            )
+            assert missing_kb.status_code == 404
+            assert missing_kb.json()["detail"]["code"] == SPACE_KB_NOT_FOUND
+            missing_space = await client.get("/v1/spaces/no-such/kbs")
+            assert missing_space.status_code == 404
+            missing_kb_spaces = await client.get("/v1/kb/missing/spaces")
+            assert missing_kb_spaces.status_code == 404
+            assert missing_kb_spaces.json()["detail"]["code"] == KB_NOT_FOUND
+
+            removed = await client.request(
+                "DELETE",
+                f"/v1/spaces/{space.id}/kbs",
+                json={"kb_id": kb.kb_id},
+            )
+            assert removed.status_code == 200
+            assert (await client.get(f"/v1/spaces/{space.id}/kbs")).json() == {
+                "kbs": []
+            }
+
+            agent_id, session_id = await _make_session(stack.app, "endpoint-session")
+            initial = await client.get(
+                f"/v1/sessions/{session_id}/knowledge-bases"
+            )
+            assert initial.status_code == 200
+            assert initial.json() == {"kb_ids": []}
+            rejected = await client.put(
+                f"/v1/sessions/{session_id}/knowledge-bases",
+                json={"kb_ids": [kb.kb_id, "missing"]},
+            )
+            assert rejected.status_code == 404
+            assert rejected.json()["detail"]["code"] == SESSION_KB_NOT_FOUND
+            saved = await client.put(
+                f"/v1/sessions/{session_id}/knowledge-bases",
+                json={"kb_ids": [kb.kb_id, kb.kb_id]},
+            )
+            assert saved.status_code == 200, saved.text
+            assert saved.json() == {"kb_ids": [kb.kb_id]}
+            record = await stack.storage.get_session(ACCOUNT, agent_id, session_id)
+            assert record is not None
+            assert record.config.knowledge_config is not None
+            assert record.config.knowledge_config.knowledge_base_ids == [kb.kb_id]
+            read_back = await client.get(
+                f"/v1/sessions/{session_id}/knowledge-bases"
+            )
+            assert read_back.json() == {"kb_ids": [kb.kb_id]}

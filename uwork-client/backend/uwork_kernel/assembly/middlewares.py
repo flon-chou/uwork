@@ -70,7 +70,7 @@ def build_agent_middlewares_factory(
                     user_id, agent_id, session_id, workspace
                 )
             )
-        middlewares.extend(await deps.rag_factory(user_id, agent_id, session_id))
+        middlewares.extend(await deps.rag_factory(user_id, agent_id, session_id, workspace))
         return middlewares
 
     return factory

@@ -26,7 +26,13 @@ from agentscope.event import ToolResultEndEvent, ToolResultTextDeltaEvent
 from agentscope.middleware import MiddlewareBase, RAGMiddleware
 from agentscope.model import ChatModelBase
 
-from uwork_kernel.knowledge.base import SessionKbIdsOf, log_session_read_degraded
+from uwork_kernel.knowledge.availability import KbIdsOf
+from uwork_kernel.knowledge.base import log_session_read_degraded
+from uwork_kernel.knowledge.retrieval_hits import (
+    HitsCollector,
+    ObservingKnowledgeBase,
+    RetrievalHitsMiddleware,
+)
 from uwork_kernel.knowledge.service import KB_EMBEDDING_UNAVAILABLE, KbError
 
 # 检索失败分型（US-CLI-46 停链 vs 普通故障）
@@ -271,7 +277,7 @@ def _embedding_disclosure_confirmed(handle: Any) -> bool:
 
 def build_rag_middleware_factory(
     manager: Any,
-    session_kb_ids_of: SessionKbIdsOf,
+    kb_ids_of: KbIdsOf,
     monitor: RetrievalMonitor | None = None,
     rerank_model_of: Callable[[], ChatModelBase | None] | None = None,
     rerank_model_provider: Callable[[], Awaitable[ChatModelBase | None]] | None = None,
@@ -281,7 +287,7 @@ def build_rag_middleware_factory(
 ) -> Callable[..., Awaitable[list[MiddlewareBase]]]:
     """RAG 工厂（agentic 模式；平台默认重排模型驱动检索，未配置时关闭）。
 
-    挂接库范围来自官方会话配置字段（``session_kb_ids_of``）；句柄经官方
+    可用库范围来自 ``kb_ids_of``（空间绑定 ∪ 会话挂接，按库去重）；句柄经官方
     管理器内核解析（``resolve_knowledge``），跨库不串。句柄解析失败显式
     报 ``KB_EMBEDDING_UNAVAILABLE``，不静默回退其他模型/其他库。
     """
@@ -290,15 +296,15 @@ def build_rag_middleware_factory(
     async def factory(
         user_id: str, agent_id: str, session_id: str, workspace: Any = None
     ) -> list[MiddlewareBase]:
-        del workspace
-        middlewares: list[MiddlewareBase] = [RetrievalFailureMiddleware(monitor)]
+        collector = HitsCollector()
+        failure_middleware = RetrievalFailureMiddleware(monitor)
         try:
-            kb_ids = await session_kb_ids_of(user_id, agent_id, session_id)
+            kb_ids = await kb_ids_of(user_id, agent_id, session_id, workspace)
         except Exception as exc:
             log_session_read_degraded(exc)
             kb_ids = []
         if not kb_ids:
-            return middlewares
+            return [failure_middleware]
         handles: list[Any] = []
         for kb_id in kb_ids:
             try:
@@ -332,15 +338,26 @@ def build_rag_middleware_factory(
                     type(exc).__name__,
                 )
                 decision_model = None
+        base_handles = list(handles)
+        observed = [
+            ObservingKnowledgeBase(
+                handle,
+                kb_id=kb_id,
+                kb_name=str(getattr(handle, "name", "") or kb_id),
+                collector=collector,
+            )
+            for handle, kb_id in zip(base_handles, kb_ids, strict=True)
+        ]
+        handles = observed
         if decision_model is not None:
             from uwork_kernel.knowledge.decision_filter import DecisionFilteringHandle
 
             space_id = space_id_of() if space_id_of is not None else ""
             wrapped: list[Any] = []
-            for handle in handles:
+            for base, handle in zip(base_handles, observed, strict=True):
                 if (
                     _requires_outbound_disclosure(decision_model)
-                    and not _embedding_disclosure_confirmed(handle)
+                    and not _embedding_disclosure_confirmed(base)
                 ):
                     wrapped.append(handle)
                     continue
@@ -367,9 +384,13 @@ def build_rag_middleware_factory(
                 rerank = None
         elif rerank_model_provider is not None:
             rerank = await resolve_platform_rerank_model(rerank_model_provider, monitor)
-        middlewares.append(KbAttributionMiddleware(handles, rerank, decision_model))
+        middlewares = [
+            failure_middleware,
+            RetrievalHitsMiddleware(collector),
+            KbAttributionMiddleware(handles, rerank, decision_model),
+        ]
         rag = RAGMiddleware(
-            knowledge_bases=handles,
+            knowledge_bases=cast(Any, handles),
             parameters=RAGMiddleware.Parameters(mode="agentic", top_k=5),
             rerank_model=(
                 RecordingRerankModel(rerank, monitor) if rerank is not None else None

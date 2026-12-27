@@ -34,6 +34,14 @@ from uwork_kernel.model.config import ModelConfigUnavailable
 from uwork_kernel.platform.runtime_auth import RuntimeAuthState
 
 
+def _base_handle(handle: Any) -> Any:
+    from uwork_kernel.knowledge.retrieval_hits import ObservingKnowledgeBase
+
+    while isinstance(handle, ObservingKnowledgeBase):
+        handle = handle._inner  # noqa: SLF001
+    return handle
+
+
 class FakeDecisionModel(ClassifierModelBase):
     def __init__(
         self,
@@ -262,7 +270,9 @@ async def test_factory_wraps_handles_only_when_model_available_and_disclosure_co
             del user_id, kb_id
             return handle
 
-    async def kb_ids(_u: str, _a: str, _s: str) -> list[str]:
+    async def kb_ids(
+        _u: str, _a: str, _s: str, _w: Any = None
+    ) -> list[str]:
         return ["kb-1"]
 
     async def provider() -> ClassifierModelBase:
@@ -320,7 +330,7 @@ async def test_factory_wraps_handles_only_when_model_available_and_disclosure_co
     )
     unconfirmed = await factory_platform("user", "agent", "session-1")
     rag_unconfirmed = next(m for m in unconfirmed if type(m).__name__ == "RAGMiddleware")
-    assert rag_unconfirmed._knowledge_bases[0] is local_handle
+    assert _base_handle(rag_unconfirmed._knowledge_bases[0]) is local_handle
 
     # 平台决策模型 + 平台嵌入库（既有告知已确认）→ 包装
     platform_kb_factory = build_rag_middleware_factory(
@@ -365,7 +375,7 @@ async def test_factory_wraps_handles_only_when_model_available_and_disclosure_co
     )
     failed = await failing_factory("user", "agent", "session-1")
     rag_failed = next(m for m in failed if type(m).__name__ == "RAGMiddleware")
-    assert rag_failed._knowledge_bases[0] is handle
+    assert _base_handle(rag_failed._knowledge_bases[0]) is handle
     events = [
         event for event in _audit_events(db)
         if event["event_type"] == "decision.assist_degraded"
@@ -388,7 +398,7 @@ async def test_factory_wraps_handles_only_when_model_available_and_disclosure_co
     )
     disabled = await none_factory("user", "agent", "session-1")
     rag_disabled = next(m for m in disabled if type(m).__name__ == "RAGMiddleware")
-    assert rag_disabled._knowledge_bases[0] is handle
+    assert _base_handle(rag_disabled._knowledge_bases[0]) is handle
     assert (
         len([e for e in _audit_events(db) if e["event_type"] == "decision.assist_degraded"])
         == len(events)

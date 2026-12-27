@@ -475,9 +475,10 @@ async function openSpaceFile(spaceId: unknown, relPath: unknown): Promise<IpcRes
     },
   });
   const projected = attachmentBodyOf(res);
-  // 广播只走安全投影：attachmentBodyOf 在投影失败时原样透传，原始字段（real_path 等）不得外发
+  // 广播只走安全投影：attachmentBodyOf 在投影失败时原样透传，原始字段（real_path 等）不得外发。
+  // 预览打开只刷新列表、不携带新登记载荷——带载荷会被聊天页当作“选中附件”并入发送框。
   const safe = safeAttachment((projected.body.attachment ?? {}) as Record<string, unknown>);
-  if (projected.status === 200 && safe !== null) notifyChanged([safe]);
+  if (projected.status === 200 && safe !== null) notifyChanged();
   return projected;
 }
 

@@ -1843,9 +1843,9 @@ describe("工作区文件面板通道（W 泳道）", () => {
     const attachment = result.body.attachment as Record<string, unknown>;
     expect(attachment.attachment_id).toBe("att-space-1");
     expect(attachment.real_path).toBeUndefined(); // 绝对路径不出 main
-    expect(mocks.webSend).toHaveBeenCalledWith(
+    expect(mocks.webSend).toHaveBeenLastCalledWith(
       "attachments:changed",
-      expect.objectContaining({ owner: OWNER }),
+      expect.objectContaining({ owner: OWNER, attachments: [] }),
     );
   });
 

@@ -292,7 +292,6 @@ def build_rag_middleware_factory(
     报 ``KB_EMBEDDING_UNAVAILABLE``，不静默回退其他模型/其他库。
     """
     monitor = monitor or RetrievalMonitor()
-
     async def factory(
         user_id: str, agent_id: str, session_id: str, workspace: Any = None
     ) -> list[MiddlewareBase]:

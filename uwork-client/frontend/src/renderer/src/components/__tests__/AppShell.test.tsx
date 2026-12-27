@@ -421,13 +421,38 @@ describe("快捷键补齐（主导航与工作面）", () => {
     await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/capabilities"));
   });
 
+  it("Alt+1 切换到侧栏首个可见任务", async () => {
+    renderShell("/experts");
+    await screen.findByText("纪要提取");
+    await userEvent.keyboard("{Alt>}1{/Alt}");
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent("/chat/sess-b/agent-1"));
+  });
+
+  it("设置页不可执行的任务切换命令不抢按键", async () => {
+    renderShell("/settings/general");
+    await screen.findByText("页面");
+    const event = new KeyboardEvent("keydown", {
+      key: "1", code: "Digit1", altKey: true, bubbles: true, cancelable: true,
+    });
+    act(() => {
+      window.dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(false);
+  });
+
   it("任务页工作面快捷键打开工作区文件/浏览器并切换全屏，收起后全屏复位", async () => {
     const originalUA = window.navigator.userAgent;
     Object.defineProperty(window.navigator, "userAgent", { value: "Mozilla/5.0 (Macintosh)", configurable: true });
     function DockProbe() {
       const store = useAttachmentPanel();
       const state = [store.dockHidden, store.fullscreen, store.browserOpen, store.activeKey ?? "none"].join("|");
-      return <span data-testid="dock-probe">{state}</span>;
+      return (
+        <>
+          <span data-testid="dock-probe">{state}</span>
+          <span data-testid="dock-pages">{store.browser.pages.length}</span>
+        </>
+      );
     }
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     try {
@@ -448,6 +473,10 @@ describe("快捷键补齐（主导航与工作面）", () => {
       await waitFor(() => expect(screen.getByTestId("dock-probe")).toHaveTextContent("false|false|false|home"));
       await userEvent.keyboard("{Meta>}{Alt>}t{/Alt}{/Meta}");
       await waitFor(() => expect(screen.getByTestId("dock-probe")).toHaveTextContent("false|false|true|browser"));
+      expect(screen.getByTestId("dock-pages")).toHaveTextContent("1");
+      // 浏览器已打开时再次触发不重复新建网页标签
+      await userEvent.keyboard("{Meta>}{Alt>}t{/Alt}{/Meta}");
+      await waitFor(() => expect(screen.getByTestId("dock-pages")).toHaveTextContent("1"));
       await userEvent.keyboard("{Meta>}{Alt>}f{/Alt}{/Meta}");
       await waitFor(() => expect(screen.getByTestId("dock-probe")).toHaveTextContent("false|true|true|browser"));
       await userEvent.keyboard("{Meta>}{Alt>}f{/Alt}{/Meta}");

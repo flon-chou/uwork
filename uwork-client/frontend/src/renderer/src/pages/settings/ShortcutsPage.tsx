@@ -8,7 +8,7 @@ import {
   useSetShortcuts,
   useShortcuts,
 } from "../../queries/basicSettings";
-import { findShortcutConflicts, isMacPlatform, platformKey } from "../../../../shared/basic-settings";
+import { findShortcutConflicts, isMacPlatform, keyNameFromCode, platformKey } from "../../../../shared/basic-settings";
 import type { ShortcutCommandView } from "../../api";
 import {
   Keycaps,
@@ -22,7 +22,7 @@ import {
   shortcutDisplayText,
 } from "../../components/settings/SettingsLayout";
 
-/** 键事件 → 规范键串（Meta/Ctrl 按事件原样记录，展示层再映射为平台主修饰键）。 */
+/** 键事件 → 规范键串（Meta/Ctrl 按事件原样记录，展示层再映射为平台主修饰键；主键优先取物理键位）。 */
 function comboFromEvent(event: ReactKeyboardEvent): string | null {
   const key = event.key;
   if (key === "Control" || key === "Shift" || key === "Alt" || key === "Meta") return null;
@@ -31,7 +31,8 @@ function comboFromEvent(event: ReactKeyboardEvent): string | null {
   if (event.altKey) parts.push("Alt");
   if (event.shiftKey) parts.push("Shift");
   if (event.metaKey) parts.push("Meta");
-  const named = key === " " ? "Space" : key.length === 1 ? key.toUpperCase() : key;
+  const named = keyNameFromCode(event.code)
+    ?? (key === " " ? "Space" : key.length === 1 ? key.toUpperCase() : key);
   parts.push(named);
   return parts.join("+");
 }
@@ -172,7 +173,9 @@ export function ShortcutsPage() {
     event.preventDefault();
     const combo = comboFromEvent(event);
     if (combo === null) return;
-    if (combo === (event.key.length === 1 ? event.key.toUpperCase() : event.key)) {
+    const bareKey = keyNameFromCode(event.code)
+      ?? (event.key === " " ? "Space" : event.key.length === 1 ? event.key.toUpperCase() : event.key);
+    if (combo === bareKey) {
       setRecordError("单字符主键需要搭配修饰键。");
       return;
     }

@@ -99,6 +99,37 @@ describe("快捷键规范键解析", () => {
     expect(winDefaults.get("workspace.browser")).toBe("Mod+Alt+T");
     expect(winDefaults.get("workspace.fullscreen")).toBe("Mod+Alt+F");
   });
+
+  it("主键优先按物理键位匹配：macOS Option 组合的变换字符不影响命中", () => {
+    const base = { ctrlKey: false, metaKey: false, altKey: false, shiftKey: false };
+    // Option+1 → event.key=¡；Cmd+Option+E → 死键；Cmd+Option+T → †；Cmd+Option+F → ƒ
+    expect(eventMatchesCombo({ ...base, key: "¡", code: "Digit1", altKey: true }, "Alt+1", "darwin")).toBe(true);
+    expect(eventMatchesCombo(
+      { ...base, key: "Dead", code: "KeyE", altKey: true, metaKey: true }, "Mod+Alt+E", "darwin",
+    )).toBe(true);
+    expect(eventMatchesCombo(
+      { ...base, key: "†", code: "KeyT", altKey: true, metaKey: true }, "Mod+Alt+T", "darwin",
+    )).toBe(true);
+    expect(eventMatchesCombo(
+      { ...base, key: "ƒ", code: "KeyF", altKey: true, metaKey: true }, "Mod+Alt+F", "darwin",
+    )).toBe(true);
+    expect(eventMatchesCombo(
+      { ...base, key: " ", code: "Space", metaKey: true }, "Mod+Space", "darwin",
+    )).toBe(true);
+    // 无 code 的合成事件与未映射 code 仍回落 event.key
+    expect(eventMatchesCombo({ ...base, key: "k", metaKey: true }, "Mod+K", "darwin")).toBe(true);
+    expect(eventMatchesCombo(
+      { ...base, key: "1", code: "F1", altKey: true }, "Alt+1", "darwin",
+    )).toBe(true);
+  });
+
+  it("修饰键按规范顺序归一：录入顺序不同不影响展示与冲突判定", () => {
+    expect(parseKeyCombo("Alt+Meta+E")).toEqual({ modifiers: ["Mod", "Alt"], key: "E" });
+    expect(platformKey("Alt+Meta+E", "darwin")).toBe(platformKey("Mod+Alt+E", "darwin"));
+    expect(keyComboDisplayParts("Alt+Meta+E", "darwin")).toEqual(["⌘", "⌥", "E"]);
+    const conflicts = findShortcutConflicts({ "settings.open": "Alt+Mod+E" }, "darwin");
+    expect(conflicts).toHaveLength(1);
+  });
 });
 
 describe("快捷键最终生效表与冲突", () => {

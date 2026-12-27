@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatComposer, matchTrigger, type ChatComposerProps } from "../ChatComposer";
+import { SHORTCUT_EVENT } from "../../shortcuts";
 import type { ModelRow } from "../../api";
 
 const model = (id: string, available = true): ModelRow => ({
@@ -48,6 +49,16 @@ describe("ChatComposer", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     window.localStorage.clear();
+  });
+
+  it("聚焦发送框命令把焦点移入消息输入框", async () => {
+    wrapper(<ChatComposer {...baseProps} />);
+    const input = screen.getByRole("textbox");
+    expect(input).not.toHaveFocus();
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(SHORTCUT_EVENT, { detail: "composer.focus" }));
+    });
+    expect(input).toHaveFocus();
   });
 
   it("发送框不挂模型价格悬浮（2026-12-01 整改轮整块移除）", () => {

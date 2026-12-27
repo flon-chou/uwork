@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -233,6 +233,47 @@ describe("设置中心基础页行式整改", () => {
       overrides: {},
       send_mode: "enter",
     }));
+  });
+
+  it("macOS Option 组合录入按物理键位记录，不受字符变换影响", async () => {
+    const originalUA = window.navigator.userAgent;
+    const view = {
+      send_mode: "enter" as const,
+      commands: [
+        { id: "task.new", label: "新建任务", scope: "global" as const, defaultKeys: "Mod+N", keys: "Mod+N", enabled: true, customized: false },
+      ],
+      conflicts: [],
+    };
+    const setShortcuts = vi.fn(async () => view);
+    vi.stubGlobal("uwork", {
+      basic: {
+        getShortcuts: vi.fn(async () => view),
+        setShortcuts,
+        resetShortcut: vi.fn(async () => view),
+        resetShortcuts: vi.fn(async () => view),
+      },
+    });
+    try {
+      Object.defineProperty(window.navigator, "userAgent", { value: "Mozilla/5.0 (Macintosh)", configurable: true });
+      renderSettings("shortcuts");
+      const row = await screen.findByTestId("shortcut-task.new");
+      await userEvent.click(within(row).getByRole("button", { name: "设置新建任务的快捷键" }));
+      const dialog = await screen.findByRole("dialog", { name: "设置「新建任务」快捷键" });
+      const capture = dialog.querySelector(".uw-shortcuts-edit-capture") as HTMLElement;
+      fireEvent.keyDown(capture, { key: "Dead", code: "KeyE", altKey: true, metaKey: true });
+      const keyRows = dialog.querySelectorAll(".uw-shortcuts-edit-keys");
+      const draftRow = keyRows[1] as HTMLElement;
+      expect(within(draftRow).getByText("⌘")).toBeInTheDocument();
+      expect(within(draftRow).getByText("⌥")).toBeInTheDocument();
+      expect(within(draftRow).getByText("E")).toBeInTheDocument();
+      await userEvent.click(within(dialog).getByRole("button", { name: /保\s*存/ }));
+      await waitFor(() => expect(setShortcuts).toHaveBeenCalledWith({
+        overrides: { "task.new": "Alt+Meta+E" },
+        send_mode: "enter",
+      }));
+    } finally {
+      Object.defineProperty(window.navigator, "userAgent", { value: originalUA, configurable: true });
+    }
   });
 
   it("快捷键展示按平台区分：macOS 用符号，Windows 用 Ctrl/Alt 与方向箭头", async () => {

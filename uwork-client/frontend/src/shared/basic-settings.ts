@@ -125,6 +125,9 @@ const MODIFIER_ALIASES: Record<string, string> = {
   shift: "Shift",
 };
 
+/** 修饰键规范顺序（录入顺序不同也归一到同一键串，避免展示/冲突比对因顺序而漏判）。 */
+const MODIFIER_ORDER: Record<string, number> = { Mod: 0, Control: 1, Alt: 2, Shift: 3 };
+
 /**
  * 保留键：原生退出/关闭与标准编辑组合（§11.18.3）。
  *
@@ -173,6 +176,7 @@ export function parseKeyCombo(raw: unknown): ParsedKeyCombo | null {
     key = KEY_ALIASES[lower] ?? normalizeKeyName(part);
   }
   if (key === "") return null;
+  modifiers.sort((left, right) => (MODIFIER_ORDER[left] ?? 9) - (MODIFIER_ORDER[right] ?? 9));
   return { modifiers, key };
 }
 
@@ -362,18 +366,63 @@ export function isMacPlatform(): boolean {
 /** 键盘事件最小形状（主文档与测试共用）。 */
 export interface ShortcutKeyEvent {
   key: string;
+  code?: string;
   ctrlKey: boolean;
   metaKey: boolean;
   altKey: boolean;
   shiftKey: boolean;
 }
 
-/** 键名归一比较：单字母不分大小写；方向键等按 DOM `key` 名。 */
-function sameKey(eventKey: string, comboKey: string): boolean {
-  if (eventKey.length === 1 && comboKey.length === 1) {
-    return eventKey.toLowerCase() === comboKey.toLowerCase();
+/** 物理键位 code → 规范主键名：规避 macOS Option 组合字符变换与 Shift 符号变换。 */
+const EVENT_CODE_KEYS: Record<string, string> = {
+  Space: "Space",
+  Enter: "Enter",
+  NumpadEnter: "Enter",
+  Tab: "Tab",
+  Escape: "Escape",
+  Backspace: "Backspace",
+  Delete: "Delete",
+  ArrowUp: "ArrowUp",
+  ArrowDown: "ArrowDown",
+  ArrowLeft: "ArrowLeft",
+  ArrowRight: "ArrowRight",
+  Home: "Home",
+  End: "End",
+  PageUp: "PageUp",
+  PageDown: "PageDown",
+  Comma: ",",
+  Period: ".",
+  Slash: "/",
+  Semicolon: ";",
+  Quote: "'",
+  Backquote: "`",
+  BracketLeft: "[",
+  BracketRight: "]",
+  Backslash: "\\",
+  Minus: "-",
+  Equal: "=",
+};
+
+/** 物理键位 code 归一为规范主键名；未知 code 返回 null（调用方回退 event.key）。 */
+export function keyNameFromCode(code: string): string | null {
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  return EVENT_CODE_KEYS[code] ?? null;
+}
+
+/** 键名归一比较：优先物理键位，其次事件 key（字母不分大小写）。 */
+function sameKey(eventKey: string, comboKey: string, code?: string): boolean {
+  const matches = (candidate: string): boolean => {
+    if (candidate.length === 1 && comboKey.length === 1) {
+      return candidate.toLowerCase() === comboKey.toLowerCase();
+    }
+    return candidate === comboKey;
+  };
+  if (code !== undefined) {
+    const physical = keyNameFromCode(code);
+    if (physical !== null && matches(physical)) return true;
   }
-  return eventKey === comboKey;
+  return matches(eventKey);
 }
 
 /**
@@ -398,7 +447,7 @@ export function eventMatchesCombo(
   if (wantMeta !== event.metaKey) return false;
   if (wantAlt !== event.altKey) return false;
   if (wantShift !== event.shiftKey) return false;
-  return sameKey(event.key, resolved.key);
+  return sameKey(event.key, resolved.key, event.code);
 }
 
 /** 免打扰时段命中：半开区间 [start, end)；跨午夜（start > end）按跨日处理。 */

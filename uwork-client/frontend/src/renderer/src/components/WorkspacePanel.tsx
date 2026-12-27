@@ -498,6 +498,12 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
     registerMonacoAction(editorRef.current, monacoRef.current);
   }, [registerMonacoAction]);
 
+  // 键位异步读取晚于 Monaco 挂载（或改键后）时重注册保存动作，避免停留在旧键位
+  useEffect(() => {
+    if (editorRef.current === null || monacoRef.current === null) return;
+    registerMonacoAction(editorRef.current, monacoRef.current);
+  }, [fileSaveKeys, registerMonacoAction]);
+
   useEffect(() => {
     if (view === "source") return undefined;
     actionRef.current?.dispose();

@@ -446,7 +446,8 @@
 | `task.select.1`～`task.select.9` | `Alt+1`～`Alt+9` | 全局（按当前可见任务列表选择） |
 | `file.save` | `Mod+S` | 编辑器作用域（Monaco 公开 `addAction`） |
 
-- **键串规范**：`Mod` 按实际 OS 解析（macOS＝Command，其余＝Control）；注册表可声明 macOS 专属默认键（`macDefaultKeys`，如返回/前进），未声明时两平台共用 `defaultKeys`；修饰键大小写不敏感；`Mod+Shift+K` 形式，逗号分隔不支持。
+- **键串规范**：`Mod` 按实际 OS 解析（macOS＝Command，其余＝Control）；注册表可声明 macOS 专属默认键（`macDefaultKeys`，如返回/前进），未声明时两平台共用 `defaultKeys`；修饰键大小写不敏感且按固定顺序归一；`Mod+Shift+K` 形式，逗号分隔不支持。
+- **主键匹配**：主键优先按物理键位 `code` 归一（字母/数字/标点/空格/方向键），规避 macOS Option 组合的字符变换（`Option+1`→`¡`、`Option+E`→死键）与 Shift 符号变换；无 `code` 时回落 `event.key`；改键录入按同一规则记录。
 - **展示口径**：快捷键页键帽、侧栏提示、发送方式选项与冲突提示按当前 OS 渲染——macOS 用 `⌘`/`⌃`/`⌥`/`⇧`（`Mod`＝`⌘`），Windows/Linux 用 `Ctrl`/`Alt`/`Shift`（`Mod`＝`Ctrl`），两平台方向键统一用 `←`/`→`/`↑`/`↓`；`Meta` 等录入别名归一后展示与默认键一致。
 - **保留键**：原生退出/关闭、标准编辑组合（复制/粘贴/剪切/撤销/重做/全选/查找）与输入法控制键列为保留，不在执行时临时猜冲突。
 - **冲突判定**：保存、单项恢复、全部恢复均构造**完整最终生效表**再检查冲突，不只比较本次 override。

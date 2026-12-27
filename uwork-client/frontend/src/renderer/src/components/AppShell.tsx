@@ -59,7 +59,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const email = useAuthStore((session) => session?.email ?? "");
   const displayName = useAuthStore((session) => session?.displayName ?? "");
   const memoryOnly = useAuthStore((session) => session?.sessionPersistence === "memory_only");
-  const { setDockHidden, dockHidden, fullscreen, setFullscreen, openHome, openBrowserPage } = useAttachmentPanel();
+  const { setDockHidden, dockHidden, fullscreen, setFullscreen, openHome, openBrowserPage, browserOpen, activateTab } = useAttachmentPanel();
   const location = useLocation();
   const navigate = useNavigate();
   // 新会话＝导航到聊天工作台草稿视图；pending 守卫与草稿收起由 ChatWorkspace/useActiveChat 处理（§6.2）
@@ -153,11 +153,15 @@ export function AppShell({ children }: { children: ReactNode }) {
       registerCommandAvailability("workspace.home", () => inTask),
       registerCommandAvailability("workspace.browser", () => inTask),
       registerCommandAvailability("workspace.fullscreen", () => inTask),
+      registerCommandAvailability("composer.focus", () => inChatRoute),
+      registerCommandAvailability("model.picker", () => inChatRoute),
+      ...Array.from({ length: 9 }, (_, index) =>
+        registerCommandAvailability(`task.select.${index + 1}`, () => !inSettings)),
     ];
     return () => {
       for (const release of releases) release();
     };
-  }, [inTask]);
+  }, [inTask, inChatRoute, inSettings]);
   // 快捷键命令唯一分发（US-CLI-202；§11.18.3）：键位来自主进程最终生效表，
   // 不保留旧硬编码监听；外壳拥有的命令就地执行，其他命令经同一命令总线路由到归属组件。
   useEffect(() => {
@@ -197,7 +201,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           openHome();
           return;
         case "workspace.browser":
-          openBrowserPage();
+          if (browserOpen) activateTab("browser");
+          else openBrowserPage();
           return;
         case "workspace.fullscreen":
           if (dockHidden) {
@@ -213,7 +218,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     }, { canExecute: isCommandAvailable });
     window.addEventListener("keydown", dispatcher);
     return () => window.removeEventListener("keydown", dispatcher);
-  }, [globalBindings, collapsed, dockHidden, fullscreen, location.pathname, navigate, openBrowserPage, openHome, setDockHidden, setFullscreen, startDraft]);
+  }, [globalBindings, collapsed, dockHidden, fullscreen, location.pathname, navigate, openBrowserPage, openHome, setDockHidden, setFullscreen, startDraft, browserOpen, activateTab]);
 
   const renderItem = (item: ReturnType<typeof navigationItems>[number]) => (
     <NavLink key={item.path} to={item.path}

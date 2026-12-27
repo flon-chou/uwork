@@ -117,7 +117,8 @@ export function monacoKeybindingOf(
   if (combo === null) return null;
   const parsed = parseKeyCombo(combo);
   if (parsed === null) return null;
-  const resolved = resolveModifiers(parsed, platform ?? (isMacPlatform() ? "darwin" : "win32"));
+  const targetPlatform = platform ?? (isMacPlatform() ? "darwin" : "win32");
+  const resolved = resolveModifiers(parsed, targetPlatform);
   const named = MONACO_KEY_NAMES[resolved.key] ?? (
     resolved.key.length === 1 && /[A-Z0-9]/.test(resolved.key)
       ? (/[0-9]/.test(resolved.key) ? `Digit${resolved.key}` : `Key${resolved.key}`)
@@ -126,8 +127,14 @@ export function monacoKeybindingOf(
   const keyCode = api.KeyCode[named];
   if (typeof keyCode !== "number") return null;
   let binding = keyCode;
-  if (resolved.modifiers.includes("Control") || resolved.modifiers.includes("Meta")) {
-    binding |= api.KeyMod.CtrlCmd;
+  if (resolved.modifiers.includes("Meta")) binding |= api.KeyMod.CtrlCmd;
+  if (resolved.modifiers.includes("Control")) {
+    if (targetPlatform === "darwin") {
+      const winCtrl = api.KeyMod.WinCtrl;
+      binding |= typeof winCtrl === "number" ? winCtrl : api.KeyMod.CtrlCmd;
+    } else {
+      binding |= api.KeyMod.CtrlCmd;
+    }
   }
   if (resolved.modifiers.includes("Alt")) binding |= api.KeyMod.Alt;
   if (resolved.modifiers.includes("Shift")) binding |= api.KeyMod.Shift;

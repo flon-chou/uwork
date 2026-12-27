@@ -39,6 +39,20 @@ describe("基础组件", () => {
     expect(screen.getByText("第一条")).toBeInTheDocument();
   });
 
+  it("DataList 透传列表根与行容器类名", () => {
+    const { container } = render(
+      <DataList
+        items={items}
+        rowKey="id"
+        className="list-x"
+        itemClassName="row-x"
+        render={(item) => <span>{item.title}</span>}
+      />,
+    );
+    expect(container.querySelector(".ant-listy.list-x")).not.toBeNull();
+    expect(container.querySelectorAll(".ant-listy-item.row-x")).toHaveLength(2);
+  });
+
   it("CardGrid 卡片等高", () => {
     const { container } = render(<CardGrid minItemWidth={240}>{items.map((item) => <div key={item.id}>{item.title}</div>)}</CardGrid>);
     const grid = container.firstElementChild as HTMLElement;

@@ -85,6 +85,12 @@ export function matchTrigger(before: string): { query: string; replace: string }
   return match ? { query: match[1].slice(1), replace: match[1] } : null;
 }
 
+type Trigger = { query: string; replace: string };
+
+function triggerKeyOf(match: Trigger | null): string | null {
+  return match === null ? null : `${match.replace}\u0000${match.query}`;
+}
+
 function fromSlots(slots: SlotConfigType[]): ContentPart[] {
   const parts: ContentPart[] = [];
   for (const slot of slots) {
@@ -129,11 +135,17 @@ export function ChatComposer(props: ChatComposerProps) {
   }, []);
   const refsById = useMemo(() => new Map([...snapshots, ...references].map((ref) => [ref.capability_id, ref])), [references, snapshots]);
   const [slots, setSlots] = useState<SlotConfigType[]>(() => toSlots(parts, refsById));
-  const [layer, setLayer] = useState<{ query: string; replace: string } | null>(null);
+  const [layer, setLayer] = useState<Trigger | null>(null);
   const [kind, setKind] = useState<CapabilityKind>("skill");
   const [active, setActive] = useState(0);
+  const dismissedTrigger = useRef<string | null>(null);
+  const layerRootRef = useRef<HTMLDivElement | null>(null);
   // 词槽只在外部重置（草稿恢复/编辑载入/受理清空）时重建，避免每次 onChange 回灌重建光标。
-  useEffect(() => { setSlots(toSlots(parts, refsById)); setLayer(null); }, [resetKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    setSlots(toSlots(parts, refsById));
+    setLayer(null);
+    dismissedTrigger.current = null;
+  }, [resetKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const busy = running || awaitingConfirmation || waitingAdmission;
   const text = contentText(parts);
   const canSend = text.trim() !== "" && !busy && !loading && !catalogUnavailable && modelId !== null && models.some((model) => model.model_id === modelId && model.is_available);
@@ -142,7 +154,20 @@ export function ChatComposer(props: ChatComposerProps) {
     return references.filter((ref) => ref.kind === kind
       && (query === "" || ref.display_name.toLowerCase().includes(query) || ref.summary.toLowerCase().includes(query)));
   }, [references, kind, layer]);
-  const current = candidates[Math.min(active, Math.max(candidates.length - 1, 0))];
+  const activeIndex = candidates.length === 0 ? -1 : Math.min(active, candidates.length - 1);
+  const current = activeIndex >= 0 ? candidates[activeIndex] : undefined;
+  const indexByCapability = useMemo(
+    () => new Map(candidates.map((ref, index) => [ref.capability_id, index])),
+    [candidates],
+  );
+
+  // 候选高亮只在类别或查询词变化时回到首项；按键抬起/光标移动不得覆盖上下键选择。
+  useEffect(() => { setActive(0); }, [kind, layer?.query]);
+  useEffect(() => {
+    if (layer === null || activeIndex < 0) return;
+    const node = layerRootRef.current?.querySelector<HTMLElement>(".uw-cap-layer-item.is-active");
+    if (typeof node?.scrollIntoView === "function") node.scrollIntoView({ block: "nearest" });
+  }, [kind, layer, activeIndex]);
 
   // D5：触发判定基于光标前文本（起点/空白后/标签后），不再仅末槽尾片段。
   const updateLayer = (): void => {
@@ -157,13 +182,19 @@ export function ChatComposer(props: ChatComposerProps) {
     pre.setEnd(range.endContainer, range.endOffset);
     const match = matchTrigger(pre.toString());
     savedRange.current = match ? range.cloneRange() : null;
-    setLayer(match);
-    if (match) setActive(0);
+    const key = triggerKeyOf(match);
+    if (key !== null && dismissedTrigger.current === key) return;
+    dismissedTrigger.current = null;
+    setLayer((prev) => {
+      if (prev === null || match === null) return prev === match ? prev : match;
+      return prev.query === match.query && prev.replace === match.replace ? prev : match;
+    });
   };
   const insertRef = (ref: CapabilityReference): boolean => {
     if (!ref.selectable || layer === null) return false;
     if (parts.some((part) => part.type === "capability" && part.capability_id === ref.capability_id)) {
       setLayer(null);
+      dismissedTrigger.current = null;
       return true;
     }
     const sel = window.getSelection();
@@ -176,6 +207,7 @@ export function ChatComposer(props: ChatComposerProps) {
       props: { value: ref.kind, label: <CapabilityChip kind={ref.kind} iconKey={ref.icon_key} name={ref.display_name} /> },
     }], "cursor", layer.replace);
     setLayer(null);
+    dismissedTrigger.current = null;
     return true;
   };
   const insertCurrent = (): boolean => current !== undefined && insertRef(current);
@@ -185,8 +217,13 @@ export function ChatComposer(props: ChatComposerProps) {
     if (layer !== null) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
-        setActive((index) => candidates.length === 0 ? 0
-          : (index + (event.key === "ArrowDown" ? 1 : -1) + candidates.length) % candidates.length);
+        if (candidates.length > 0) {
+          const delta = event.key === "ArrowDown" ? 1 : -1;
+          setActive((index) => {
+            const clamped = Math.min(index, candidates.length - 1);
+            return (clamped + delta + candidates.length) % candidates.length;
+          });
+        }
         return false;
       }
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
@@ -201,7 +238,12 @@ export function ChatComposer(props: ChatComposerProps) {
         setLayer(null); // 无可选项：Tab 关层后按正常焦点序离开
         return;
       }
-      if (event.key === "Escape") { event.preventDefault(); setLayer(null); return false; }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        dismissedTrigger.current = triggerKeyOf(layer);
+        setLayer(null);
+        return false;
+      }
     }
     if (event.key !== "Enter") return;
     // 发送方式（§11.18.3）：缺省 Enter 发送；modifier_enter 时只有 Mod+Enter 发送。
@@ -219,14 +261,21 @@ export function ChatComposer(props: ChatComposerProps) {
   };
 
   const layerNode = (
-    <div className="uw-cap-layer" role="dialog" aria-label="选择能力引用">
+    <div className="uw-cap-layer" role="dialog" aria-label="选择能力引用" ref={layerRootRef}>
       <Tabs
         size="small"
+        tabBarGutter={16}
         activeKey={kind}
         onChange={(key) => { setKind(key as CapabilityKind); setActive(0); }}
+        styles={{
+          header: { marginBottom: "var(--uw-space-1)" },
+          item: { padding: "4px 0", fontSize: "var(--uw-text-sm)", lineHeight: 1.4 },
+        }}
         items={KINDS.map((value) => ({ key: value, label: KIND_LABEL[value] }))}
       />
-      {referencesState === "loading" && <Typography.Text type="secondary">能力目录加载中…</Typography.Text>}
+      {referencesState === "loading" && (
+        <Typography.Text type="secondary" className="uw-cap-layer-state">能力目录加载中…</Typography.Text>
+      )}
       {referencesState === "error" && (
         <div className="uw-cap-layer-error" role="alert">
           <Typography.Text type="danger">能力目录读取失败</Typography.Text>
@@ -238,29 +287,35 @@ export function ChatComposer(props: ChatComposerProps) {
           items={candidates}
           rowKey="capability_id"
           empty="当前分类无匹配能力"
-          render={(ref) => (
-            <div
-              className={`uw-cap-layer-item${candidates.indexOf(ref) === active ? " is-active" : ""}${ref.selectable ? "" : " is-disabled"}`}
-              role="option"
-              aria-selected={candidates.indexOf(ref) === active}
-              aria-disabled={!ref.selectable}
-              onMouseEnter={() => setActive(candidates.indexOf(ref))}
-              onClick={() => { setActive(candidates.indexOf(ref)); insertRef(ref); }}
-            >
-              <CapabilityDefaultIcon type={capabilityDisplayType(ref.kind)} size={16} />
-              <span className="uw-cap-layer-name">{ref.display_name}</span>
-              <span className="uw-cap-layer-summary">
-                {ref.selectable ? ref.summary : (ref.unavailable_reason ?? "不可用")}
-              </span>
-              <span className="uw-cap-layer-origin" title={`${ref.display_name}（${ref.capability_id}）`}>
-                {ref.publisher || ref.origin}
-                {candidates.filter((item) => item.display_name === ref.display_name).length > 1
-                  ? ` · ${ref.capability_id.slice(-4)}` : ""}
-              </span>
-              {parts.some((part) => part.type === "capability" && part.capability_id === ref.capability_id)
-                && <span className="uw-cap-layer-added">已添加</span>}
-            </div>
-          )}
+          className="uw-cap-layer-list"
+          itemClassName="uw-cap-layer-row"
+          render={(ref) => {
+            const index = indexByCapability.get(ref.capability_id) ?? 0;
+            const isActive = current?.capability_id === ref.capability_id;
+            return (
+              <div
+                className={`uw-cap-layer-item${isActive ? " is-active" : ""}${ref.selectable ? "" : " is-disabled"}`}
+                role="option"
+                aria-selected={isActive}
+                aria-disabled={!ref.selectable}
+                onMouseEnter={() => setActive(index)}
+                onClick={() => { setActive(index); insertRef(ref); }}
+              >
+                <CapabilityDefaultIcon type={capabilityDisplayType(ref.kind)} size={16} />
+                <span className="uw-cap-layer-name">{ref.display_name}</span>
+                <span className="uw-cap-layer-summary">
+                  {ref.selectable ? ref.summary : (ref.unavailable_reason ?? "不可用")}
+                </span>
+                <span className="uw-cap-layer-origin" title={`${ref.display_name}（${ref.capability_id}）`}>
+                  {ref.publisher || ref.origin}
+                  {candidates.filter((item) => item.display_name === ref.display_name).length > 1
+                    ? ` · ${ref.capability_id.slice(-4)}` : ""}
+                </span>
+                {parts.some((part) => part.type === "capability" && part.capability_id === ref.capability_id)
+                  && <span className="uw-cap-layer-added">已添加</span>}
+              </div>
+            );
+          }}
         />
       )}
       <div className="uw-cap-layer-keys" aria-hidden="true">
@@ -295,7 +350,7 @@ export function ChatComposer(props: ChatComposerProps) {
           trigger={[]}
           arrow={false}
           overlayClassName="uw-cap-popover"
-          styles={{ root: { width: "calc(100% + 2px)", left: -1 } }}
+          styles={{ root: { left: -1, maxWidth: "calc(100% + 2px)" } }}
           getPopupContainer={() => shellRef.current ?? document.body}
           content={layerNode}
         >

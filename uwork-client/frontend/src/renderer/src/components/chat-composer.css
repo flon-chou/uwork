@@ -507,30 +507,43 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.uw-cap-popover {
-  /* 浮层宽度与左缘偏移经 Popover styles.root 内联设置（覆盖定位内联样式，避免 important 覆写） */
-}
-.uw-cap-popover .ant-popover-inner {
-  padding: 8px 10px;
-  border-radius: 10px;
+/* 浮层宽度随内容自适应，最大不超输入卡：最大宽度与左缘偏移经 Popover styles.root 内联设置 */
+.uw-cap-popover .ant-popover-container {
+  padding: var(--uw-space-2);
+  border-radius: var(--uw-radius-md);
 }
 .uw-cap-layer {
-  width: min(560px, 72vw);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--uw-space-1);
+  min-width: 0;
+}
+.uw-cap-layer-state {
+  padding: 4px var(--uw-space-2);
+  font-size: var(--uw-text-sm);
 }
 .uw-cap-layer-list {
   max-height: 240px;
   overflow-y: auto;
 }
+/* DataList 经 Listy 渲染，默认 item 自带 12/16 内边距与分隔线；行高与高亮统一交给 .uw-cap-layer-item。 */
+.uw-cap-layer .uw-cap-layer-list .uw-cap-layer-row {
+  padding: 0;
+  border-bottom: 0;
+}
 .uw-cap-layer-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border-radius: 6px;
+  gap: var(--uw-space-2);
+  min-height: 28px;
+  padding: 4px var(--uw-space-2);
+  border-radius: var(--uw-radius-sm);
+  font-size: var(--uw-text-sm);
+  line-height: 1.4;
   cursor: pointer;
+}
+.uw-cap-layer-item > .uw-cap-default-icon {
+  flex: none;
 }
 .uw-cap-layer-item.is-active {
   background: var(--uw-hover-brand);
@@ -541,11 +554,12 @@
   opacity: 0.6;
 }
 .uw-cap-layer-name {
-  font-weight: 600;
+  flex: none;
   white-space: nowrap;
+  font-weight: 600;
 }
 .uw-cap-layer-summary {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -553,20 +567,38 @@
   color: var(--uw-text-secondary);
   font-size: var(--uw-text-xs);
 }
+.uw-cap-layer-origin {
+  flex: none;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
 .uw-cap-layer-added {
+  flex: none;
   font-size: var(--uw-text-xs);
   color: var(--uw-text-secondary);
 }
 .uw-cap-layer-error {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--uw-space-2);
+  padding: 4px var(--uw-space-2);
+}
+.uw-cap-layer .uw-settings-empty-state {
+  align-items: flex-start;
+  padding: var(--uw-space-2) var(--uw-space-1);
 }
 .uw-cap-layer-keys {
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 2px var(--uw-space-3);
+  padding: 0 var(--uw-space-1);
   font-size: var(--uw-text-xs);
-  color: var(--uw-text-secondary);
+  line-height: 1.4;
+  color: var(--uw-text-tertiary);
 }
 .uw-chat-user-mixed {
   display: inline;

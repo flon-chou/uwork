@@ -8,10 +8,23 @@ export interface DataListProps<T> {
   render: (item: T) => ReactNode;
   loading?: boolean;
   empty?: ReactNode;
+  className?: string;
+  itemClassName?: string;
 }
 
-export function DataList<T>({ items, rowKey, render, loading = false, empty = "暂无内容" }: DataListProps<T>) {
+export function DataList<T>({
+  items, rowKey, render, loading = false, empty = "暂无内容", className, itemClassName,
+}: DataListProps<T>) {
   if (loading) return <div role="status" aria-label="加载中"><Skeleton active paragraph={{ rows: 3 }} /></div>;
   if (items.length === 0) return <SettingsEmpty>{empty}</SettingsEmpty>;
-  return <Listy items={items} rowKey={rowKey} virtual={false} itemRender={render} />;
+  return (
+    <Listy
+      items={items}
+      rowKey={rowKey}
+      virtual={false}
+      itemRender={render}
+      className={className}
+      classNames={itemClassName === undefined ? undefined : { item: itemClassName }}
+    />
+  );
 }

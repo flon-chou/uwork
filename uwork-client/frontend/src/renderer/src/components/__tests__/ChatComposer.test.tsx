@@ -318,7 +318,7 @@ describe("修正轮：/ 浮层触发与空态键盘（US-CLI-98）", () => {
     ).toBe("closed"));
   });
 
-  it("空候选 Enter 不发送；Esc 关层保留焦点", async () => {
+  it("空候选 Enter 不发送；Esc 关层后按键抬起不重新打开且保留焦点", async () => {
     const submit = vi.fn();
     wrapper(<StatefulComposer models={[model("m-a")]} modelId="m-a"
       references={[]} referencesState="ready" onSubmit={submit} />);
@@ -328,10 +328,37 @@ describe("修正轮：/ 浮层触发与空态键盘（US-CLI-98）", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     expect(submit).not.toHaveBeenCalled();
     fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.keyUp(input, { key: "Escape" });
     await waitFor(() => expect(
       (document.querySelector(".uw-composer-shell") as HTMLElement).dataset.capLayer,
     ).toBe("closed"));
     expect(document.activeElement).toBe(input);
+  });
+
+  it("上下键切换候选后按键抬起不回到第一项", async () => {
+    const second = {
+      ...ref, capability_id: "bbbbbbbbbbbb", display_name: "第二技能", summary: "第二项简介",
+    };
+    wrapper(<StatefulComposer models={[model("m-a")]} modelId="m-a"
+      references={[ref, second]} referencesState="ready" />);
+    const input = screen.getByRole("textbox");
+    await userEvent.type(input, "/");
+    await screen.findByRole("dialog", { name: "选择能力引用" });
+    const options = () => screen.getAllByRole("option");
+    expect(options()[0]).toHaveAttribute("aria-selected", "true");
+    expect(options()[1]).toHaveAttribute("aria-selected", "false");
+
+    await userEvent.keyboard("{ArrowDown}");
+    await waitFor(() => expect(options()[1]).toHaveAttribute("aria-selected", "true"));
+    expect(options()[0]).toHaveAttribute("aria-selected", "false");
+
+    fireEvent.keyUp(input, { key: "ArrowDown" });
+    await waitFor(() => expect(options()[1]).toHaveAttribute("aria-selected", "true"));
+
+    await userEvent.keyboard("{ArrowDown}");
+    await waitFor(() => expect(options()[0]).toHaveAttribute("aria-selected", "true"));
+    await userEvent.keyboard("{ArrowUp}");
+    await waitFor(() => expect(options()[1]).toHaveAttribute("aria-selected", "true"));
   });
 });
 
@@ -390,7 +417,7 @@ describe("修正轮 3：U6/D10 样式契约", () => {
     expect(css).toMatch(/\.uw-composer-shell textarea,\s*\.uw-composer-shell \[contenteditable\] \{[^}]*text-align: left/s);
   });
 
-  it("D10 壳层 positioned 祖先＋浮层宽度随卡并对齐左右外缘", () => {
+  it("D10 浮层宽度随内容自适应并封顶输入卡左缘对齐", () => {
     const css = readFileSync(
       `${process.cwd()}/src/renderer/src/components/chat-composer.css`, "utf8",
     );
@@ -398,6 +425,38 @@ describe("修正轮 3：U6/D10 样式契约", () => {
       `${process.cwd()}/src/renderer/src/components/ChatComposer.tsx`, "utf8",
     );
     expect(css).toMatch(/\.uw-composer-shell \{[^}]*position: relative/s);
-    expect(source).toMatch(/styles=\{\{ root: \{ width: "calc\(100% \+ 2px\)", left: -1 \} \}\}/s);
+    expect(source).toMatch(/styles=\{\{ root: \{ left: -1, maxWidth: "calc\(100% \+ 2px\)" \} \}\}/s);
+    expect(source).not.toMatch(/styles=\{\{ root: \{[^}]*\bwidth:/s);
+    expect(css).not.toMatch(/\.uw-cap-layer\s*\{[^}]*[;{\s]width:/s);
+    expect(css).toMatch(/\.uw-cap-popover \.ant-popover-container\s*\{[^}]*padding:\s*var\(--uw-space-2\)/s);
+    expect(css).not.toMatch(/ant-popover-inner/);
+  });
+
+  it("能力浮层行紧凑且列表滚动区落在真实 Listy 容器上", () => {
+    const css = readFileSync(
+      `${process.cwd()}/src/renderer/src/components/chat-composer.css`, "utf8",
+    );
+    const source = readFileSync(
+      `${process.cwd()}/src/renderer/src/components/ChatComposer.tsx`, "utf8",
+    );
+    expect(source).toMatch(/className="uw-cap-layer-list"/);
+    expect(source).toMatch(/itemClassName="uw-cap-layer-row"/);
+    expect(css).toMatch(/\.uw-cap-layer \.uw-cap-layer-list \.uw-cap-layer-row\s*\{[^}]*padding:\s*0/s);
+    expect(css).toMatch(/\.uw-cap-layer \.uw-cap-layer-list \.uw-cap-layer-row\s*\{[^}]*border-bottom:\s*0/s);
+    expect(css).toMatch(/\.uw-cap-layer-list\s*\{[^}]*max-height:\s*240px/s);
+    expect(css).toMatch(/\.uw-cap-layer-item\s*\{[^}]*min-height:\s*28px/s);
+    expect(css).not.toMatch(/\.uw-cap-layer-item\s*\{[^}]*padding:\s*6px/s);
+  });
+
+  it("能力浮层名称完整显示，仅简介允许省略", () => {
+    const css = readFileSync(
+      `${process.cwd()}/src/renderer/src/components/chat-composer.css`, "utf8",
+    );
+    expect(css).toMatch(/\.uw-cap-layer-name\s*\{[^}]*flex:\s*none/s);
+    expect(css).toMatch(/\.uw-cap-layer-name\s*\{[^}]*white-space:\s*nowrap/s);
+    expect(css).not.toMatch(/\.uw-cap-layer-name\s*\{[^}]*overflow:\s*hidden/s);
+    expect(css).not.toMatch(/\.uw-cap-layer-name\s*\{[^}]*text-overflow:\s*ellipsis/s);
+    expect(css).toMatch(/\.uw-cap-layer-summary\s*\{[^}]*min-width:\s*0/s);
+    expect(css).toMatch(/\.uw-cap-layer-summary\s*\{[^}]*text-overflow:\s*ellipsis/s);
   });
 });

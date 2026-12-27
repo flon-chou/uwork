@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App as AntdApp } from "antd";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AuthCallResult } from "../../api";
 import { SessionKbDialog } from "../SessionKbDialog";
@@ -34,7 +34,7 @@ function renderDialog(options: {
       </AntdApp>
     </QueryClientProvider>,
   );
-  return { chat, onClose };
+  return { chat, onClose, client };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -75,5 +75,30 @@ describe("SessionKbDialog（US-CLI-206）", () => {
     fireEvent.click(screen.getByRole("button", { name: "保 存" }));
     expect(await screen.findByText("知识库不存在或已删除")).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("保存桥调用抛出时给用户语言提示并保持弹窗", async () => {
+    const { onClose } = renderDialog({
+      attached: ["kb-1"],
+      setKbs: () => Promise.reject(new Error("ipc failed")),
+    });
+    await screen.findByRole("checkbox", { name: /甲库/ });
+    fireEvent.click(screen.getByRole("button", { name: "保 存" }));
+    expect(await screen.findByText("操作未完成，请稍后重试")).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("打开期间后台 refetch 不覆盖未保存勾选", async () => {
+    const { chat, client } = renderDialog({ attached: ["kb-1"] });
+    const first = await screen.findByRole("checkbox", { name: /甲库/ });
+    expect(first).toBeChecked();
+    fireEvent.click(screen.getByRole("checkbox", { name: /乙库/ }));
+    expect(screen.getByRole("checkbox", { name: /乙库/ })).toBeChecked();
+    chat.listKbs.mockImplementation(() => ok({ kb_ids: [] }));
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["session-kbs", "session-1"] });
+    });
+    expect(screen.getByRole("checkbox", { name: /甲库/ })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /乙库/ })).toBeChecked();
   });
 });

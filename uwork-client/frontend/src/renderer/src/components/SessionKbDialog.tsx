@@ -1,5 +1,5 @@
 import { App, Button, Checkbox, Modal, Typography } from "antd";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { KB_COPY, kbErrorMessage } from "../copy/knowledge";
 import {
   useKnowledgeBases,
@@ -26,12 +26,23 @@ export function SessionKbDialog({
   const current = useSessionKbs(open ? sessionId : null);
   const [selected, setSelected] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const seededForRef = useRef<string | null>(null);
   const setKbs = useSetSessionKbs(sessionId ?? "");
 
   useEffect(() => {
-    if (!open) return;
-    setSubmitting(false);
-    if (current.data !== undefined) setSelected(current.data);
+    if (!open) {
+      seededForRef.current = null;
+      setSubmitting(false);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || current.data === undefined) return;
+    const key = sessionId ?? "";
+    // 仅打开边沿（或切换会话）播种一次：后台 refetch 不覆盖未保存勾选
+    if (seededForRef.current === key) return;
+    setSelected(current.data);
+    seededForRef.current = key;
   }, [open, current.data, sessionId]);
 
   const toggle = (kbId: string, checked: boolean) => {
@@ -53,6 +64,8 @@ export function SessionKbDialog({
       }
       message.success(KB_COPY.saveSuccess);
       onClose();
+    } catch {
+      message.error(KB_COPY.actionFail);
     } finally {
       setSubmitting(false);
     }

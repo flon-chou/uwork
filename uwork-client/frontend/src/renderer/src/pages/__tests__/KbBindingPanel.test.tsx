@@ -91,4 +91,52 @@ describe("KbBindingPanel（US-CLI-206）", () => {
     fireEvent.click(screen.getByRole("button", { name: /绑定知识库/ }));
     expect((await screen.findAllByText("默认工作空间不支持绑定知识库")).length).toBeGreaterThan(0);
   });
+
+  it("绑定桥调用抛出时给用户语言提示", async () => {
+    const workspace = {
+      listKbs: vi.fn(() => ok({ kbs: [] })),
+      bindKb: vi.fn(() => Promise.reject(new Error("ipc failed"))),
+      unbindKb: vi.fn(),
+    };
+    vi.stubGlobal("uwork", {
+      workspace,
+      kb: { list: vi.fn(() => ok({ kbs: [{ kb_id: "kb-2", name: "待绑库", doc_count: 0 }] })) },
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <AntdApp>
+          <KbBindingPanel space={{ id: "space-1", name: "政务空间" }} />
+        </AntdApp>
+      </QueryClientProvider>,
+    );
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "选择要绑定的知识库" }));
+    fireEvent.click(await screen.findByTitle("待绑库（0 份文档）"));
+    fireEvent.click(screen.getByRole("button", { name: /绑定知识库/ }));
+    expect((await screen.findAllByText("操作未完成，请稍后重试")).length).toBeGreaterThan(0);
+  });
+
+  it("解绑桥调用抛出时给用户语言提示", async () => {
+    const workspace = {
+      listKbs: vi.fn(() => ok({ kbs: [{ kb_id: "kb-1", name: "政务库", doc_count: 1 }] })),
+      bindKb: vi.fn(),
+      unbindKb: vi.fn(() => Promise.reject(new Error("ipc failed"))),
+    };
+    vi.stubGlobal("uwork", {
+      workspace,
+      kb: { list: vi.fn(() => ok({ kbs: [] })) },
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <AntdApp>
+          <KbBindingPanel space={{ id: "space-1", name: "政务空间" }} />
+        </AntdApp>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("政务库")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /解\s*绑/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认解绑" }));
+    expect((await screen.findAllByText("操作未完成，请稍后重试")).length).toBeGreaterThan(0);
+  });
 });

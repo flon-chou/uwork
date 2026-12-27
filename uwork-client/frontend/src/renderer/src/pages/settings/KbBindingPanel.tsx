@@ -35,28 +35,38 @@ export function KbBindingPanel({ space }: { space: { id: string; name: string } 
 
   const bind = async () => {
     if (selectedId === null) return;
-    const result = await bindKb.mutateAsync(selectedId);
-    if (result.status === 200) {
-      message.success("知识库已绑定");
-      setSelectedId(null);
-      setActionError(null);
-      return;
+    try {
+      const result = await bindKb.mutateAsync(selectedId);
+      if (result.status === 200) {
+        message.success("知识库已绑定");
+        setSelectedId(null);
+        setActionError(null);
+        return;
+      }
+      const detail = kbErrorMessage(result);
+      setActionError(detail);
+      message.error(detail);
+    } catch {
+      setActionError(KB_COPY.actionFail);
+      message.error(KB_COPY.actionFail);
     }
-    const detail = kbErrorMessage(result);
-    setActionError(detail);
-    message.error(detail);
   };
 
   const unbind = async (kbId: string) => {
-    const result = await unbindKb.mutateAsync(kbId);
-    if (result.status === 200) {
-      message.success("已解绑（知识库与文档保留）");
-      setActionError(null);
-      return;
+    try {
+      const result = await unbindKb.mutateAsync(kbId);
+      if (result.status === 200) {
+        message.success("已解绑（知识库与文档保留）");
+        setActionError(null);
+        return;
+      }
+      const detail = kbErrorMessage(result);
+      setActionError(detail);
+      message.error(detail);
+    } catch {
+      setActionError(KB_COPY.actionFail);
+      message.error(KB_COPY.actionFail);
     }
-    const detail = kbErrorMessage(result);
-    setActionError(detail);
-    message.error(detail);
   };
 
   return (

@@ -196,8 +196,13 @@ def build_attachment_router(
             )
         try:
             service = await _service(command.owner_type, command.owner_id)
+            # 工作区文件预览属本地引用而非用户上传：以 tool 来源登记，
+            # 避免混入本会话附件清单与活跃上限
             outcome = await service.register(
-                (command.owner_type, command.owner_id), str(real_path), device_id
+                (command.owner_type, command.owner_id),
+                str(real_path),
+                device_id,
+                registration_origin="tool",
             )
         except (AttachmentServiceError, AttachmentStoreError) as exc:
             raise _http(exc) from exc

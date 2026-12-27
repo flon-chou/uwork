@@ -380,12 +380,13 @@ describe("App 冒烟", () => {
     expect(screen.queryByRole("button", { name: "展开工作面" })).toBeNull();
     // 拖宽：手柄上报期望宽度，store 收口后表面宽度随动
     const surface = document.querySelector<HTMLElement>(".uw-dock-surface")!;
-    expect(surface.style.width).toBe("520px");
+    // 默认与聊天面板平分主内容区（1440 − 232 侧栏 − 16 卡缘）/2 = 596
+    expect(surface.style.width).toBe("596px");
     const handle = within(surface).getByRole("separator", { name: "调整停靠区宽度" });
     fireEvent.pointerDown(handle, { clientX: 800 });
-    fireEvent.pointerMove(handle, { clientX: 700 });
-    expect(document.querySelector<HTMLElement>(".uw-dock-surface")?.style.width).toBe("620px");
-    fireEvent.pointerUp(handle, { clientX: 700 });
+    fireEvent.pointerMove(handle, { clientX: 750 });
+    expect(document.querySelector<HTMLElement>(".uw-dock-surface")?.style.width).toBe("646px");
+    fireEvent.pointerUp(handle, { clientX: 750 });
     // 头行收起：dock 不渲染，聊天主区保留；顶栏开关复原 home 内容
     fireEvent.click(within(surface).getByRole("button", { name: "收起工作面" }));
     await waitFor(() => { expect(document.querySelector(".uw-dock-surface")).toBeNull(); });

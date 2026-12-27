@@ -828,6 +828,21 @@ html[data-uw-font-size="large"] .uw-app-dock {
   min-height: 0;
   display: flex;
 }
+/* 文件树挂在头行下方（头行保持全宽，不被右侧树挤压；与参考布局一致） */
+.uw-doc-body.is-tree-visible {
+  position: relative;
+}
+.uw-doc-body.is-tree-visible .uw-attachment-panel-body {
+  padding-right: 260px;
+}
+.uw-doc-body.is-tree-visible .uw-attachment-tree {
+  position: absolute;
+  top: 37px;
+  right: 0;
+  bottom: 0;
+  z-index: 1;
+  background: var(--uw-bg-container);
+}
 .uw-doc-empty-hint {
   flex: 1;
   min-width: 0;
@@ -956,6 +971,44 @@ html[data-uw-font-size="large"] .uw-app-dock {
 .uw-attachment-panel-tools .ant-btn.is-active {
   color: var(--uw-text-primary);
   background: var(--uw-selected-bg);
+}
+/* 知识库文档在工作区预览：知识库工具组 Portal 到工作区头行工具位 */
+.uw-pane-kb-tools .uw-preview-toolbar {
+  padding: 0;
+  min-height: 0;
+}
+/* 工作区文件打开方式下拉：描边胶囊（图标｜分隔｜细箭头） */
+.uw-attachment-panel-tools .ant-btn.uw-pane-open-with {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-md);
+  color: var(--uw-text-secondary);
+  background: var(--uw-bg-container);
+}
+.uw-attachment-panel-tools .ant-btn.uw-pane-open-with:hover {
+  border-color: var(--uw-border-default);
+  color: var(--uw-text-primary);
+  background: var(--uw-bg-container);
+}
+.uw-pane-open-with-divider {
+  width: 1px;
+  height: 14px;
+  background: var(--uw-border-divider);
+}
+.uw-pane-openwith-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--uw-space-6);
+  min-width: 140px;
+}
+.uw-pane-openwith-check {
+  color: var(--uw-text-primary);
+  font-size: var(--uw-text-xs);
 }
 /* 工作区文件视图分段控件（源码/预览；选中档浮起） */
 .uw-pane-segments {

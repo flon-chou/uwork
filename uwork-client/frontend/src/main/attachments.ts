@@ -13,7 +13,7 @@
  *   attachment_tool.ATTACHMENT_OUTPUT_LIMIT_BYTES 同值语义，1 MiB，不开放配置面）。
  */
 
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createReadStream, readFileSync } from "node:fs";
 import { copyFile, lstat, realpath } from "node:fs/promises";
@@ -23,7 +23,7 @@ import http from "node:http";
 import https from "node:https";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, protocol, shell } from "electron";
 import type { IpcMainInvokeEvent } from "electron";
 import { activeAccountId, supervisor } from "./auth";
 import { registerAttachmentResetter } from "./attachment-state";
@@ -598,6 +598,32 @@ async function showInFolder(attachmentId: unknown): Promise<IpcResult> {
   const target = await resolveSystemTarget(attachmentId);
   if (target.kind === "result") return target.result;
   shell.showItemInFolder(target.exactPath);
+  return { status: 200, body: { ok: true } };
+}
+
+/** 复制原件路径：复用 system_open 授权解析 exact path 后写系统剪贴板，路径不出 main。 */
+async function copyPath(attachmentId: unknown): Promise<IpcResult> {
+  const target = await resolveSystemTarget(attachmentId);
+  if (target.kind === "result") return target.result;
+  clipboard.writeText(target.exactPath);
+  return { status: 200, body: { ok: true } };
+}
+
+function openTerminalAt(directory: string): void {
+  const child = process.platform === "darwin"
+    ? spawn("open", ["-a", "Terminal", directory], { detached: true, stdio: "ignore" })
+    : process.platform === "win32"
+      ? spawn("cmd.exe", ["/K"], { cwd: directory, detached: true, stdio: "ignore" })
+      : spawn("x-terminal-emulator", [], { cwd: directory, detached: true, stdio: "ignore" });
+  child.on("error", () => undefined);
+  child.unref();
+}
+
+/** 在终端中打开文件所在目录（复用 system_open 授权；路径不出 main）。 */
+async function openInTerminal(attachmentId: unknown): Promise<IpcResult> {
+  const target = await resolveSystemTarget(attachmentId);
+  if (target.kind === "result") return target.result;
+  openTerminalAt(path.dirname(target.exactPath));
   return { status: 200, body: { ok: true } };
 }
 
@@ -1477,6 +1503,8 @@ export function registerAttachmentIpc(getWin: WindowGetter = () => null): void {
   ipcMain.handle("attachments:openSystem", (_e, attachmentId: unknown) => systemOpen(attachmentId));
   ipcMain.handle("attachments:download", (_e, attachmentId: unknown) => downloadAttachment(attachmentId));
   ipcMain.handle("attachments:showInFolder", (_e, attachmentId: unknown) => showInFolder(attachmentId));
+  ipcMain.handle("attachments:copyPath", (_e, attachmentId: unknown) => copyPath(attachmentId));
+  ipcMain.handle("attachments:openInTerminal", (_e, attachmentId: unknown) => openInTerminal(attachmentId));
   ipcMain.handle("attachments:editContent", (_e, attachmentId: unknown) => editContent(attachmentId));
   ipcMain.handle(
     "attachments:saveContent",

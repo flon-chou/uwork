@@ -13,7 +13,7 @@
  *  全屏（内容占满窗口宽、聊天列隐藏）与收起（dockHidden，保留已开文件与网页）。
  */
 
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AttachmentView } from "../api";
 
 export const MIN_PANEL_WIDTH = 420;
@@ -24,12 +24,26 @@ const SIDEBAR_WIDTH = 232;
 const CHAT_MIN_WIDTH = 520;
 const DOCK_GUTTER = 16;
 
+function clampPanelWidth(requested: number, windowWidth: number): number {
+  const ceiling = Math.max(MIN_PANEL_WIDTH,
+    windowWidth - SIDEBAR_WIDTH - CHAT_MIN_WIDTH - DOCK_GUTTER);
+  return Math.min(Math.max(MIN_PANEL_WIDTH, requested), ceiling);
+}
+
+/** 默认停靠宽度＝与聊天面板平分主内容区剩余宽度（窗口宽扣除侧栏与卡缘后取半）。 */
+export function defaultPanelWidthOf(windowWidth: number): number {
+  return clampPanelWidth(
+    Math.floor((windowWidth - SIDEBAR_WIDTH - DOCK_GUTTER) / 2),
+    windowWidth,
+  );
+}
+
 const SUBAGENT_TAB_PREFIX = "subagent:";
 
 /** 工作区面板内的一份已打开文档（附件、空间文件或知识库来源文档）。 */
 export interface WorkspaceFileTab {
   key: string;
-  source: "attachment" | "space" | "kb";
+  source: "attachment" | "workspace" | "space" | "kb";
   attachmentId?: string;
   relPath?: string;
   kbId?: string;
@@ -147,8 +161,8 @@ export interface AttachmentPanelStore {
   spaceId: string | null;
   /** 「+」菜单重开 home tab 并激活。 */
   openHome: () => void;
-  /** 会话附件开文件 tab（同附件已开则激活并刷新元数据）。 */
-  openAttachmentTab: (attachment: AttachmentView) => void;
+  /** 会话附件/工作区资源开文件 tab（同附件已开则激活并刷新元数据；workspace＝监控产物/来源）。 */
+  openAttachmentTab: (attachment: AttachmentView, source?: "attachment" | "workspace") => void;
   /** 知识库来源文档开文件 tab（同文档已开则激活，展开停靠区）。 */
   openKbDocTab: (target: KbDocTabTarget) => void;
   /** 空间文件经附件桥登记后开文件 tab；失败抛出可展示的错误文案。 */
@@ -297,16 +311,23 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
   });
   const [activeKey, setActiveKey] = useState<string | null>("home");
   const [dockHidden, setDockHiddenState] = useState(true);
-  const [width, setWidthState] = useState(DEFAULT_PANEL_WIDTH);
+  const [width, setWidthState] = useState(() => (
+    typeof window === "undefined" ? DEFAULT_PANEL_WIDTH : defaultPanelWidthOf(window.innerWidth)
+  ));
+  const widthCustomizedRef = useRef(false);
   const [fullscreen, setFullscreenState] = useState(false);
   const [spaceId, setSpaceIdState] = useState<string | null>(null);
   const nextPageId = useRef(1);
   const dockSessionRef = useRef<string | null>(null);
   const hiddenBySessionRef = useRef<Record<string, boolean>>({});
 
-  // 开合跳变同时写入当前任务记忆；非任务（null）只改显隐不落记忆
+  // 开合跳变同时写入当前任务记忆；非任务（null）只改显隐不落记忆。
+  // 未手动拖宽时，展开即按当前主窗口区宽度重算默认（与聊天面板平分）。
   const applyHidden = useCallback((hidden: boolean) => {
     setDockHiddenState(hidden);
+    if (!hidden && !widthCustomizedRef.current && typeof window !== "undefined") {
+      setWidthState(defaultPanelWidthOf(window.innerWidth));
+    }
     const session = dockSessionRef.current;
     if (session !== null) hiddenBySessionRef.current[session] = hidden;
   }, []);
@@ -317,10 +338,13 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
     applyHidden(false);
   }, [applyHidden]);
 
-  const openAttachmentTab = useCallback((attachment: AttachmentView) => {
+  const openAttachmentTab = useCallback((
+    attachment: AttachmentView,
+    source: "attachment" | "workspace" = "attachment",
+  ) => {
     const file: WorkspaceFileTab = {
       key: `attachment:${attachment.attachment_id}`,
-      source: "attachment",
+      source,
       attachmentId: attachment.attachment_id,
       name: attachment.name,
       mime: attachment.mime,
@@ -623,9 +647,15 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
     setDockHiddenState(next === null ? true : hiddenBySessionRef.current[next] ?? true);
   }, []);
   const setWidth = useCallback((next: number) => {
-    const ceiling = Math.max(MIN_PANEL_WIDTH,
-      window.innerWidth - SIDEBAR_WIDTH - CHAT_MIN_WIDTH - DOCK_GUTTER);
-    setWidthState(Math.min(Math.max(MIN_PANEL_WIDTH, next), ceiling));
+    widthCustomizedRef.current = true;
+    setWidthState(clampPanelWidth(next, window.innerWidth));
+  }, []);
+  useEffect(() => {
+    const onResize = (): void => {
+      if (!widthCustomizedRef.current) setWidthState(defaultPanelWidthOf(window.innerWidth));
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
   }, []);
   const setFullscreen = useCallback((next: boolean) => setFullscreenState(next), []);
   const setSpaceId = useCallback((next: string | null) => setSpaceIdState(next), []);

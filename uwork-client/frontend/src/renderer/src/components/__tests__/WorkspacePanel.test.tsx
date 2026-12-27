@@ -3,7 +3,7 @@
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkspacePanel } from "../WorkspacePanel";
@@ -44,6 +44,8 @@ function stubBridge(overrides: Record<string, unknown> = {}) {
     openSystem: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
     download: vi.fn().mockResolvedValue({ saved: true, path: "/tmp/a", canceled: false }),
     showInFolder: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
+    copyPath: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
+    openInTerminal: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
     editContent: vi.fn().mockResolvedValue({ status: 200, body: { content: "# 标题", file_identity: "i1" } }),
     saveContent: vi.fn().mockResolvedValue({ status: 200, body: { ok: true, size: 8, file_identity: "i2" } }),
     ...overrides,
@@ -136,6 +138,26 @@ describe("WorkspacePanel", () => {
     expect(screen.getByTestId("files").textContent?.split(",")).toEqual(["kb:kb-1:doc-1"]);
   });
 
+  it("本会话附件不重复展示工作区已列出的同名同大小文件（历史遗留 upload 登记兜底）", async () => {
+    stubBridge({
+      list: vi.fn().mockResolvedValue({
+        status: 200,
+        body: {
+          attachments: [
+            { attachment_id: "att-space", name: "报告.txt", size: 12, mime: "text/plain", status: "ready" },
+            { attachment_id: "att-1", name: "纪要.docx", size: 2048, mime: "text/markdown", status: "ready" },
+          ],
+        },
+      }),
+    });
+    renderPanel();
+    const sessionSection = await screen.findByRole("region", { name: "本会话附件" });
+    await waitFor(() => expect(within(sessionSection).getByText("纪要.docx")).toBeInTheDocument());
+    expect(within(sessionSection).queryByText("报告.txt")).toBeNull();
+    const workspaceSection = screen.getByRole("region", { name: "工作区文件" });
+    expect(within(workspaceSection).getByText("报告.txt")).toBeInTheDocument();
+  });
+
   it("空间文件行经桥登记后开 space tab，面包屑按相对路径展开", async () => {
     const bridge = stubBridge();
     renderPanel();
@@ -155,7 +177,7 @@ describe("WorkspacePanel", () => {
     await waitFor(() => {
       expect(document.querySelectorAll(".uw-preview")).toHaveLength(1);
     });
-    fireEvent.click(screen.getByRole("button", { name: "文件列表" }));
+    fireEvent.click(screen.getByRole("button", { name: "显示文件树" }));
     fireEvent.click(await screen.findByText("通知.pdf"));
     await waitFor(() => {
       expect(document.querySelectorAll(".uw-preview")).toHaveLength(2);
@@ -195,17 +217,17 @@ describe("WorkspacePanel", () => {
     expect(screen.getByTestId("content").textContent).toBe("home");
   });
 
-  it("工具行：工作区文件不显示知识库工具组；用系统应用打开与在访达中显示收在更多菜单", async () => {
+  it("工具行：工作区文件不显示知识库工具组；打开方式下拉含系统默认应用/在访达中显示/在终端中打开目录", async () => {
     const bridge = stubBridge();
     renderPanel();
     fireEvent.click(await screen.findByText("纪要.docx"));
     await screen.findByRole("tab", { name: "纪要.docx" });
     await waitFor(() => expect(document.querySelector(".uw-preview")).not.toBeNull());
     expect(document.querySelector(".uw-preview-toolbar")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "更多" }));
-    fireEvent.click(await screen.findByText("用系统应用打开"));
+    fireEvent.click(screen.getByRole("button", { name: "打开方式" }));
+    fireEvent.click(await screen.findByText("系统默认应用"));
     await waitFor(() => expect(bridge.openSystem).toHaveBeenCalledWith("att-1"));
-    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    fireEvent.click(screen.getByRole("button", { name: "打开方式" }));
     fireEvent.click(await screen.findByText("在访达中显示"));
     expect(bridge.showInFolder).toHaveBeenCalledWith("att-1");
   });
@@ -294,6 +316,9 @@ describe("停靠区与聊天主卡融合（样式契约）", () => {
     expect(css).toMatch(/html\[data-uw-font-size="large"\] \.uw-app-dock/s);
     // 展开态收起钮选中面染
     expect(css).toMatch(/\.uw-doc-tab-actions \.ant-btn\.is-active \{[^}]*background: var\(--uw-selected-bg\)/s);
+    // 文件树挂在头行下方：内容右侧留 260，头行保持全宽不被树挤压
+    expect(css).toMatch(/\.uw-doc-body\.is-tree-visible \.uw-attachment-panel-body \{[^}]*padding-right: 260px/s);
+    expect(css).toMatch(/\.uw-doc-body\.is-tree-visible \.uw-attachment-tree \{[^}]*position: absolute[^}]*top: 37px/s);
     // 多标签不挤压：定宽上限＋标题省略，溢出横向滚动并隐藏滚动条
     expect(css).toMatch(/\.uw-doc-tab \{[^}]*flex: 0 0 auto[^}]*max-width: 200px/s);
     expect(css).toMatch(/\.uw-doc-tab-list \{[^}]*overflow-x: auto[^}]*scrollbar-width: none/s);

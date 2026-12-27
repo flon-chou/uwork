@@ -360,6 +360,19 @@ def test_truncation_clears_round_evidence_not_files(tmp_path: Path) -> None:
         mime="text/plain",
         status="attached",
     )
+    preview_row, _ = attachments.register(
+        "acc",
+        "session",
+        "s-1",
+        real_path=str(source),
+        device_id="dev",
+        file_identity="id-preview",
+        name="preview.txt",
+        size=3,
+        mime="text/plain",
+        status="ready",
+        registration_origin="tool",
+    )
     attachments.add_ref(
         "acc", tool_row.attachment_id, source_message_id="r-victim", source_block_id="c1"
     )
@@ -380,12 +393,16 @@ def test_truncation_clears_round_evidence_not_files(tmp_path: Path) -> None:
     ]
     from uwork_kernel.dispatch.recover import prune_refs
 
-    prune_refs(attachments, "acc", "s-1", {"r-keep"})
-    prune_truncated_evidence(db, attachments, store, "acc", "s-1", {"r-keep"}, messages)
+    pruned = prune_refs(attachments, "acc", "s-1", {"r-keep"})
+    prune_truncated_evidence(
+        db, attachments, store, "acc", "s-1", {"r-keep"}, messages, pruned
+    )
     assert store.get("r-victim").monitor_json is None
     assert store.get("r-keep").monitor_json is not None
     assert attachments.get("acc", tool_row.attachment_id) is None
     assert attachments.get("acc", upload_row.attachment_id) is not None
+    # 无引用的本地引用登记（工作区文件预览）不得被截断清理误删
+    assert attachments.get("acc", preview_row.attachment_id) is not None
     assert source.read_text() == "产物"
     with sqlite3.connect(db) as conn:
         row = conn.execute(

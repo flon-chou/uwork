@@ -1436,7 +1436,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     void bridge?.validate?.(resource.attachment_id).then((result) => {
       const attachment = result.status === 200 ? result.body.attachment : undefined;
       if (attachment !== undefined && attachment.status !== "stale" && attachment.status !== "denied") {
-        openAttachmentTab(attachment);
+        openAttachmentTab(attachment, resource.origin === "upload" ? "attachment" : "workspace");
         return;
       }
       message.error(attachment?.status === "denied" ? "附件被策略拒绝" : "文件无法打开，可能已被移动或删除");

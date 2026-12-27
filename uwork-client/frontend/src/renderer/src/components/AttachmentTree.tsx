@@ -196,10 +196,19 @@ export function AttachmentTree({ spaceId, activeKey }: AttachmentTreeProps) {
 
   const keyword = filter.trim().toLowerCase();
   const filtering = keyword !== "";
+  // 历史空间文件预览曾以 upload 来源登记；工作区文件分组已列出同名同大小条目时，
+  // 本会话附件不再重复展示（新登记已改用非上传来源，不进入 owner 附件清单）。
+  const workspaceFileKeys = useMemo(() => new Set(
+    [...entryIndex.values()].filter((entry) => !entry.is_dir)
+      .map((entry) => `${entry.name}:${entry.size}`),
+  ), [entryIndex]);
   const visibleAttachments = useMemo(() => {
-    if (!filtering) return attachments;
-    return attachments.filter((item) => item.name.toLowerCase().includes(keyword));
-  }, [attachments, filtering, keyword]);
+    const candidates = attachments.filter(
+      (item) => !workspaceFileKeys.has(`${item.name}:${item.size}`),
+    );
+    if (!filtering) return candidates;
+    return candidates.filter((item) => item.name.toLowerCase().includes(keyword));
+  }, [attachments, filtering, keyword, workspaceFileKeys]);
   const matchedSpaceFiles = useMemo(() => {
     if (!filtering) return [];
     return [...entryIndex.values()]

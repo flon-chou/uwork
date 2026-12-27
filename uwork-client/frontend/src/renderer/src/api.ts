@@ -690,6 +690,8 @@ interface UworkBridge {
     openSystem: (attachmentId: string) => Promise<AttachmentSystemOpenResult>;
     download: (attachmentId: string) => Promise<KbDownloadResult>;
     showInFolder: (attachmentId: string) => Promise<{ status: number; body: { ok?: boolean; code?: string; detail?: unknown } }>;
+    copyPath?: (attachmentId: string) => Promise<{ status: number; body: { ok?: boolean; code?: string; detail?: unknown } }>;
+    openInTerminal?: (attachmentId: string) => Promise<{ status: number; body: { ok?: boolean; code?: string; detail?: unknown } }>;
     editContent: (attachmentId: string) => Promise<{
       status: number;
       body?: { content?: string; file_identity?: string; detail?: unknown; code?: string };

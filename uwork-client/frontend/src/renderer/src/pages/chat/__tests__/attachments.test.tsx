@@ -156,17 +156,20 @@ describe("MessageAttachmentList", () => {
 
 describe("WorkspacePanel 文档面板", () => {
   /** 挂具：模拟聊天页经 store 打开附件文档 tab，再渲染工作区面板。 */
-  function PanelHarness({ initial }: { initial: AttachmentView }) {
+  function PanelHarness({ initial, source }: {
+    initial: AttachmentView;
+    source?: "attachment" | "workspace";
+  }) {
     const { openAttachmentTab } = useAttachmentPanel();
-    useEffect(() => { openAttachmentTab(initial); }, [initial.attachment_id]);
+    useEffect(() => { openAttachmentTab(initial, source); }, [initial.attachment_id, source]);
     return <WorkspacePanel />;
   }
 
-  function renderPanel(initial: AttachmentView) {
+  function renderPanel(initial: AttachmentView, source?: "attachment" | "workspace") {
     return render(
       <AntdApp>
         <AttachmentPanelProvider>
-          <PanelHarness initial={initial} />
+          <PanelHarness initial={initial} source={source} />
         </AttachmentPanelProvider>
       </AntdApp>,
     );
@@ -185,6 +188,8 @@ describe("WorkspacePanel 文档面板", () => {
       openSystem: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
       download: vi.fn().mockResolvedValue({ saved: true, path: "/tmp/att-1", canceled: false }),
       showInFolder: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
+      copyPath: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
+      openInTerminal: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
       editContent: vi.fn().mockResolvedValue({ status: 200, body: { content: "# 标题", file_identity: "i1" } }),
       saveContent: vi.fn().mockResolvedValue({ status: 200, body: { ok: true, size: 8, file_identity: "i2" } }),
       list: vi.fn().mockResolvedValue({ status: 200, body: { attachments: [] } }),
@@ -207,28 +212,52 @@ describe("WorkspacePanel 文档面板", () => {
     expect(bridge.closePreview).toHaveBeenCalledWith("s-att-1");
   });
 
-  it("工作区文件工具：不显示知识库工具组；用系统应用打开与在访达中显示收在更多菜单", async () => {
+  it("工作区文件：不显示知识库工具组；打开方式下拉含系统默认应用、在访达中显示、在终端中打开目录", async () => {
     const bridge = stubBridge();
     renderPanel(view());
     await waitFor(() => expect(document.querySelector(".uw-preview")).not.toBeNull());
     expect(document.querySelector(".uw-preview-toolbar")).toBeNull();
     expect(screen.queryByRole("button", { name: "复制" })).toBeNull();
     expect(screen.queryByRole("button", { name: "文本视图" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "更多" }));
-    fireEvent.click(await screen.findByText("用系统应用打开"));
+    fireEvent.click(screen.getByRole("button", { name: "打开方式" }));
+    expect(await screen.findByText("系统默认应用")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("系统默认应用"));
     expect(bridge.openSystem).toHaveBeenCalledWith("att-1");
-    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    fireEvent.click(screen.getByRole("button", { name: "打开方式" }));
     fireEvent.click(await screen.findByText("在访达中显示"));
     expect(bridge.showInFolder).toHaveBeenCalledWith("att-1");
+    fireEvent.click(screen.getByRole("button", { name: "打开方式" }));
+    fireEvent.click(await screen.findByText("在终端中打开目录"));
+    expect(bridge.openInTerminal).toHaveBeenCalledWith("att-1");
   });
 
-  it("工作区文件工具：下载收在更多菜单并经主进程保存对话框写盘", async () => {
+  it("工作区文件更多菜单简化为复制路径/复制文件内容，不堆叠文件管理动作", async () => {
     const bridge = stubBridge();
-    renderPanel(view());
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    renderPanel(view({ name: "纪要.md", mime: "text/markdown" }));
     await waitFor(() => expect(document.querySelector(".uw-preview")).not.toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "更多" }));
-    fireEvent.click(await screen.findByText("下载"));
-    await waitFor(() => expect(bridge.download).toHaveBeenCalledWith("att-1"));
+    expect(await screen.findByText("复制路径")).toBeInTheDocument();
+    expect(screen.getByText("复制文件内容")).toBeInTheDocument();
+    expect(screen.queryByText("下载")).toBeNull();
+    expect(screen.queryByText("用系统应用打开")).toBeNull();
+    expect(screen.queryByText("刷新预览")).toBeNull();
+    expect(screen.queryByText("在访达中显示")).toBeNull();
+    fireEvent.click(await screen.findByText("复制路径"));
+    await waitFor(() => expect(bridge.copyPath).toHaveBeenCalledWith("att-1"));
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    fireEvent.click(await screen.findByText("复制文件内容"));
+    await waitFor(() => expect(bridge.editContent).toHaveBeenCalledWith("att-1"));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("# 标题"));
+  });
+
+  it("任务监控产物/文件来源打开的文件面包屑标记为「工作区文件」而非本会话附件", async () => {
+    stubBridge();
+    renderPanel(view({ name: "2026-12-28-日记.md", mime: "text/markdown" }), "workspace");
+    await waitFor(() => expect(document.querySelector(".uw-preview")).not.toBeNull());
+    expect(document.querySelector(".uw-attachment-panel-crumb")?.textContent).toBe("工作区文件");
+    expect(screen.queryByText("本会话附件")).toBeNull();
   });
 
   it("工具行：面包屑（本会话附件 › 文件名）＋工具组；面板名与全屏/关闭归头行1", async () => {
@@ -258,6 +287,11 @@ describe("WorkspacePanel 文档面板", () => {
     const editor = await screen.findByTestId("monaco");
     expect(editor).toHaveValue("# 标题");
     expect(screen.getByRole("button", { name: "源码" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    fireEvent.click(await screen.findByText("启用自动换行"));
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    expect(await screen.findByText("关闭自动换行")).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "Escape" });
     expect(screen.queryByRole("button", { name: /保\s*存/ })).toBeNull();
     fireEvent.change(editor, { target: { value: "# 新标题" } });
     fireEvent.click(await screen.findByRole("button", { name: /保\s*存/ }));
@@ -306,18 +340,6 @@ describe("WorkspacePanel 文档面板", () => {
     await waitFor(() => expect(screen.getByTestId("monaco")).toHaveValue("# 标题"));
   });
 
-  it("··· 菜单：刷新预览重新签发预览会话", async () => {
-    const bridge = stubBridge();
-    renderPanel(view());
-    await waitFor(() => {
-      expect(document.querySelector(".uw-preview")).not.toBeNull();
-    });
-    fireEvent.click(screen.getByRole("button", { name: "更多" }));
-    fireEvent.click(await screen.findByText("刷新预览"));
-    await waitFor(() => expect(bridge.preview).toHaveBeenCalledTimes(2));
-    expect(bridge.closePreview).toHaveBeenCalledWith("s-att-1"); // 旧会话先撤销
-  });
-
   it("文件列表内栏：两来源渲染、筛选与点击开对应文档 tab", async () => {
     const bridge = stubBridge({
       list: vi.fn().mockResolvedValue({
@@ -335,7 +357,7 @@ describe("WorkspacePanel 文档面板", () => {
     await waitFor(() => {
       expect(document.querySelector(".uw-preview")).not.toBeNull();
     });
-    fireEvent.click(screen.getByRole("button", { name: "文件列表" }));
+    fireEvent.click(screen.getByRole("button", { name: "显示文件树" }));
     await waitFor(() => expect(bridge.list).toHaveBeenCalled());
     const tree = await screen.findByRole("complementary", { name: "文件列表" });
     expect(within(tree).getByText("通知.pdf")).toBeInTheDocument();
@@ -363,7 +385,7 @@ describe("WorkspacePanel 文档面板", () => {
     await waitFor(() => {
       expect(document.querySelector(".uw-preview")).not.toBeNull();
     });
-    fireEvent.click(screen.getByRole("button", { name: "文件列表" }));
+    fireEvent.click(screen.getByRole("button", { name: "显示文件树" }));
     fireEvent.click(await screen.findByText("通知.pdf"));
     await waitFor(() => {
       expect(document.querySelector(".uw-preview")).not.toBeNull();
@@ -433,6 +455,10 @@ describe("WorkspacePanel 文档面板", () => {
     expect(await screen.findByRole("tab", { name: "通知.md" }))
       .toHaveAttribute("aria-selected", "true");
     await waitFor(() => expect(document.querySelector(".uw-preview")).not.toBeNull());
+    await waitFor(() => expect(
+      document.querySelector(".uw-attachment-panel-head .uw-preview-toolbar"),
+    ).not.toBeNull());
+    expect(document.querySelector(".uw-attachment-panel-content .uw-preview-toolbar")).toBeNull();
     expect(document.querySelector(".ant-modal")).toBeNull();
     expect(kb.previewDoc).toHaveBeenCalledWith({ kb_id: "kb-1", doc_id: "doc-1" });
     expect(screen.getByText("知识库文档")).toBeInTheDocument();

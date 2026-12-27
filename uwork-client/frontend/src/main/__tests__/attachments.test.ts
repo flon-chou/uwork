@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   copyFile: vi.fn<(src: string, dst: string) => Promise<void>>(),
   openPath: vi.fn<(path: string) => Promise<string>>(),
   showItemInFolder: vi.fn<(path: string) => void>(),
+  writeText: vi.fn<(text: string) => void>(),
+  spawn: vi.fn<(command: string, args?: string[], options?: { cwd?: string }) => { on: (event: string, listener: () => void) => void; unref: () => void }>(),
   openExternal: vi.fn<(url: string) => Promise<void>>(),
   webSend: vi.fn(),
   protocolHandlers: new Map<string, (request: { url: string }) => unknown>(),
@@ -58,6 +60,7 @@ vi.mock("electron", () => {
         mocks.handlers.set(channel, handler);
       },
     },
+    clipboard: { writeText: mocks.writeText },
     shell: { openPath: mocks.openPath, showItemInFolder: mocks.showItemInFolder, openExternal: mocks.openExternal },
     protocol: {
       registerSchemesAsPrivileged: (schemes: Array<Record<string, unknown>>) => {
@@ -124,6 +127,7 @@ vi.mock("node:child_process", async (importOriginal) => {
   return {
     ...actual,
     execFile: mocks.execFile,
+    spawn: mocks.spawn,
   };
 });
 
@@ -236,6 +240,8 @@ beforeEach(async () => {
   mocks.copyFile.mockReset().mockResolvedValue(undefined);
   mocks.openPath.mockReset().mockResolvedValue("");
   mocks.showItemInFolder.mockReset();
+  mocks.writeText.mockReset();
+  mocks.spawn.mockReset().mockReturnValue({ on: vi.fn(), unref: vi.fn() });
   mocks.openExternal.mockReset().mockResolvedValue(undefined);
   mocks.getPathForFile.mockReset();
   mocks.realpath.mockReset().mockImplementation(async (p: string) => p);
@@ -1475,6 +1481,31 @@ describe("在访达中显示（showInFolder）", () => {
     expect(mocks.showItemInFolder).not.toHaveBeenCalled();
     expect(JSON.stringify(result)).not.toContain("/tmp/secret-report.pdf");
   });
+
+  it("复制路径复用 system_open 授权写剪贴板，路径不出 main", async () => {
+    stubShowInFolder(response(200, { real_path: "/tmp/secret-report.pdf", mime: "application/pdf" }));
+    await setDraftOwner();
+
+    const result = await invoke("attachments:copyPath", "att-9");
+
+    expect(result.status).toBe(200);
+    expect(result.body.ok).toBe(true);
+    expect(mocks.writeText).toHaveBeenCalledWith("/tmp/secret-report.pdf");
+    expect(JSON.stringify(result)).not.toContain("/tmp/secret-report.pdf");
+  });
+
+  it("在终端中打开目录复用 system_open 授权并拉起终端，路径不出 main", async () => {
+    stubShowInFolder(response(200, { real_path: "/tmp/work/secret-report.pdf", mime: "application/pdf" }));
+    await setDraftOwner();
+
+    const result = await invoke("attachments:openInTerminal", "att-9");
+
+    expect(result.status).toBe(200);
+    expect(JSON.stringify(result)).not.toContain("/tmp/work");
+    expect(mocks.spawn).toHaveBeenCalledTimes(1);
+    const call = mocks.spawn.mock.calls[0];
+    expect(call?.[2]?.cwd === "/tmp/work" || call?.[1]?.includes("/tmp/work")).toBe(true);
+  });
 });
 
 describe("下载附件原件（attachments:download）", () => {
@@ -1890,12 +1921,14 @@ describe("preload 桥", () => {
         "cleanupOwner",
         "clearOwner",
         "closePreview",
+        "copyPath",
         "download",
         "editContent",
         "grantPreviewNetwork",
         "list",
         "listSpaceFiles",
         "onChanged",
+        "openInTerminal",
         "openSpaceFile",
         "openSystem",
         "pick",

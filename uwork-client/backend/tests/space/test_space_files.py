@@ -36,11 +36,16 @@ def _build_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNames
     manager = SpaceWorkspaceManager(account_dir)
     app = FastAPI()
     app.include_router(build_spaces_router(manager))
+    class _Official:
+        async def workspace_id_of(self, session_id: str) -> str:
+            return f"ws-{session_id}"
+
     app.include_router(
         build_attachment_router(
             account_id=ACCOUNT,
             db_path=account_dir / "platform.db",
             spaces=manager,
+            official=_Official(),
         )
     )
     client = httpx.AsyncClient(
@@ -161,13 +166,58 @@ async def test_space_file_register_returns_attachment_view(
     assert attachment["name"] == "子文件.txt"
     assert attachment["status"] == "ready"
     assert attachment["mime"] == "text/plain"
+    assert attachment["registration_origin"] == "tool"
     assert body["deduplicated"] is False
 
+    # 工作区文件预览属本地引用，不计入本会话附件清单（仅 upload 来源可见）
     owner_list = await stack.client.get("/v1/chat/owners/draft/draft-1/attachments")
     assert owner_list.status_code == 200
-    assert [row["attachment_id"] for row in owner_list.json()["attachments"]] == [
-        attachment["attachment_id"]
-    ]
+    assert owner_list.json()["attachments"] == []
+
+
+async def test_space_file_session_preview_allowed_and_hidden_from_owner_list(
+    stack: SimpleNamespace, tmp_path: Path
+) -> None:
+    folder = _seed_folder(tmp_path)
+    space = stack.manager.create_with_folder("材料空间", str(folder))
+    prepared = stack.manager.prepare_session_binding(
+        space.id, owner_key="draft-key", workspace_id="ws-s-1"
+    )
+    stack.manager.bind_prepared("s-1", prepared)
+
+    created = await stack.client.post(
+        "/v1/chat/attachments/space-file",
+        json={
+            "owner_type": "session",
+            "owner_id": "s-1",
+            "space_id": space.id,
+            "rel_path": "材料/子文件.txt",
+        },
+    )
+    assert created.status_code == 200, created.text
+    attachment_id = created.json()["attachment"]["attachment_id"]
+
+    nonce = "space-preview-nonce-1"
+    issued = await stack.client.post(
+        f"/v1/chat/attachments/{attachment_id}/grants",
+        json={"operation": "preview", "nonce": nonce, "preview_session_id": "pv-1"},
+    )
+    assert issued.status_code == 200, issued.text
+    consumed = await stack.client.post(
+        f"/v1/chat/attachments/{attachment_id}/grants/consume",
+        json={"grant_id": issued.json()["grant_id"], "nonce": nonce},
+    )
+    assert consumed.status_code == 200, consumed.text
+    resolved = await stack.client.post(
+        f"/v1/chat/attachments/{attachment_id}/preview/resolve",
+        json={"preview_session_id": "pv-1"},
+    )
+    assert resolved.status_code == 200, resolved.text
+    assert resolved.json()["real_path"].endswith("子文件.txt")
+
+    listed = await stack.client.get("/v1/chat/owners/session/s-1/attachments")
+    assert listed.status_code == 200
+    assert listed.json()["attachments"] == []
 
 
 async def test_space_file_register_rejects_bad_paths(

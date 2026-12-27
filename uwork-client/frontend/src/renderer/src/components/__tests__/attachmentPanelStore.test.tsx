@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  AttachmentPanelProvider, MIN_PANEL_WIDTH, useAttachmentPanel,
+  AttachmentPanelProvider, MIN_PANEL_WIDTH, defaultPanelWidthOf, useAttachmentPanel,
 } from "../attachmentPanelStore";
 import type { AttachmentView } from "../../api";
 
@@ -230,6 +230,12 @@ describe("attachmentPanelStore 顶层 tab 与网页 tab", () => {
     expect(probe.browserOpen()).toBe("false");
     expect(probe.files()).toBe("none");
     expect(probe.pages()).toBe("none");
+  });
+
+  it("默认宽度与聊天面板平分主内容区：扣侧栏与卡缘后取半，受上下限约束", () => {
+    expect(defaultPanelWidthOf(1440)).toBe(596);
+    expect(defaultPanelWidthOf(1600)).toBe(676);
+    expect(defaultPanelWidthOf(1024)).toBe(MIN_PANEL_WIDTH);
   });
 
   it("宽度下限 420；空间标识可上报", () => {

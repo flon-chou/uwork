@@ -14,8 +14,9 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { App, Button, Dropdown, Tooltip, Typography } from "antd";
 import {
-  ApartmentOutlined, CloseOutlined, CodeOutlined, EyeOutlined, FolderOpenOutlined,
-  GlobalOutlined, MoreOutlined, PlusOutlined, TeamOutlined,
+  CheckOutlined, CloseOutlined, CodeOutlined, CopyOutlined, EyeOutlined, FileTextOutlined,
+  FolderOpenOutlined, FolderOutlined, GlobalOutlined, MenuUnfoldOutlined, MoreOutlined,
+  PlusOutlined, TeamOutlined,
 } from "@ant-design/icons";
 import { AttachmentTree } from "./AttachmentTree";
 import { BrowserPanel } from "./BrowserPanel";
@@ -24,7 +25,8 @@ import { DockWindowActions } from "./DockLauncher";
 import { useAttachmentPanel, EMPTY_FILE_EDIT_STATE, type WorkspaceFileEditState, type WorkspaceFileTab } from "./attachmentPanelStore";
 import { monacoKeybindingOf, onShortcut, registerCommandAvailability, type MonacoKeyApi } from "../shortcuts";
 import { SHORTCUT_COMMANDS } from "../../../shared/basic-settings";
-import { IconChevronRight } from "./ui/ChevronIcon";
+import { IconChevronDown, IconChevronRight } from "./ui/ChevronIcon";
+import { IconFileTree } from "./ui/FileTreeIcon";
 import { UnifiedPreview, type PreviewSource } from "./preview/UnifiedPreview";
 import { issueKbDocPreview, kbPreviewErrorMessage } from "./preview/kbDocPreview";
 import { codeLanguageOf, previewKindOf } from "./preview/previewKind";
@@ -260,7 +262,7 @@ export function WorkspacePanel() {
           <SubAgentPanel tab={activeSubAgentTab} />
         </div>
       )}
-      <div className="uw-doc-body" hidden={!fileActive}>
+      <div className={`uw-doc-body${treeVisible ? " is-tree-visible" : ""}`} hidden={!fileActive}>
         <div className="uw-doc-panes">
           {workspace.openFiles.map((file) => (
             <div key={file.key} className="uw-doc-pane"
@@ -322,6 +324,16 @@ function useFileSaveKeys(): string | null {
   return keys;
 }
 
+function IconOpenWith({ size = 15 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" focusable="false" aria-hidden="true">
+      <rect x="2.25" y="3.25" width="13.5" height="11.5" rx="2" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M2.5 6.5h13" stroke="currentColor" strokeWidth="1.4" />
+      <rect x="4.4" y="4.4" width="2" height="1.1" rx="0.4" fill="currentColor" />
+    </svg>
+  );
+}
+
 function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: WorkspaceFilePaneProps) {
   const { message } = App.useApp();
   const { editStates, setFileEdit } = useAttachmentPanel();
@@ -346,6 +358,8 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
   const [reloading, setReloading] = useState(false);
   /** 保存写回/刷新预览后重建加载（预览始终呈现盘上内容）。 */
   const [reloadTick, setReloadTick] = useState(0);
+  const [wordWrap, setWordWrap] = useState(false);
+  const [kbToolsHost, setKbToolsHost] = useState<HTMLDivElement | null>(null);
   const sessionRef = useRef<PreviewSession | null>(null);
   const attachmentId = file.attachmentId;
   const fileSaveKeys = useFileSaveKeys();
@@ -598,15 +612,55 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
     });
   };
 
-  const copyFileName = (): void => {
-    if (typeof navigator !== "undefined" && navigator.clipboard !== undefined) {
-      void navigator.clipboard.writeText(file.name).then(
-        () => void message.success("已复制文件名"),
-        () => void message.error("复制失败"),
-      );
+  const copyPath = (): void => {
+    if (attachmentId === undefined) return;
+    const bridge = attachmentBridge();
+    if (bridge?.copyPath === undefined) {
+      void message.error("复制失败");
       return;
     }
-    void message.error("复制失败");
+    void bridge.copyPath(attachmentId).then((result) => {
+      if (result.status === 200) {
+        void message.success("已复制路径");
+        return;
+      }
+      void message.error(errorTextOf(result.body));
+    });
+  };
+
+  const copyContent = async (): Promise<void> => {
+    if (attachmentId === undefined) return;
+    let content = sourceText;
+    if (content === null) {
+      const result = await attachmentBridge()?.editContent?.(attachmentId);
+      if (result?.status === 200 && typeof result.body?.content === "string") content = result.body.content;
+    }
+    if (content === null) {
+      void message.error("复制失败，请重试");
+      return;
+    }
+    if (typeof navigator === "undefined" || navigator.clipboard === undefined) {
+      void message.error("复制失败");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(content);
+      void message.success("已复制文件内容");
+    } catch {
+      void message.error("复制失败");
+    }
+  };
+
+  const openInTerminal = (): void => {
+    if (attachmentId === undefined) return;
+    const bridge = attachmentBridge();
+    if (bridge?.openInTerminal === undefined) {
+      void message.error("无法在终端中打开");
+      return;
+    }
+    void bridge.openInTerminal(attachmentId).then((result) => {
+      if (result.status !== 200) void message.error(errorTextOf(result.body));
+    });
   };
 
   const downloadFile = (): void => {
@@ -645,22 +699,47 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
 
   const moreMenu = {
     items: [
-      { key: "copy-name", label: "复制文件名" },
-      { key: "refresh", label: "刷新预览" },
-      ...(workspaceFile
-        ? [
-            { key: "open-system", label: KB_COPY.openExternal },
-            { key: "download", label: "下载" },
-            { key: "show-in-folder", label: "在访达中显示" },
-          ]
+      ...(attachmentId === undefined
+        ? []
+        : [{ key: "copy-path", label: "复制路径", icon: <CopyOutlined /> }]),
+      ...(textLike && attachmentId !== undefined
+        ? [{ key: "copy-content", label: "复制文件内容", icon: <FileTextOutlined /> }]
+        : []),
+      ...(textLike && effectiveView === "source"
+        ? [{
+            key: "toggle-wrap",
+            label: wordWrap ? "关闭自动换行" : "启用自动换行",
+            icon: <MenuUnfoldOutlined />,
+          }]
         : []),
     ],
     onClick: ({ key }: { key: string }) => {
-      if (key === "copy-name") copyFileName();
-      if (key === "refresh") setReloadTick((tick) => tick + 1);
-      if (key === "open-system") openSystem();
-      if (key === "download") downloadFile();
+      if (key === "copy-path") copyPath();
+      if (key === "copy-content") void copyContent();
+      if (key === "toggle-wrap") setWordWrap((prev) => !prev);
+    },
+  };
+
+  const openWithMenu = {
+    items: [
+      {
+        key: "system-default",
+        icon: <IconOpenWith size={14} />,
+        label: (
+          <span className="uw-pane-openwith-item">
+            <span>系统默认应用</span>
+            <CheckOutlined className="uw-pane-openwith-check" aria-hidden="true" />
+          </span>
+        ),
+      },
+      { type: "divider" as const },
+      { key: "show-in-folder", label: "在访达中显示", icon: <FolderOutlined /> },
+      { key: "open-in-terminal", label: "在终端中打开目录", icon: <CodeOutlined /> },
+    ],
+    onClick: ({ key }: { key: string }) => {
+      if (key === "system-default") openSystem();
       if (key === "show-in-folder") showInFolder();
+      if (key === "open-in-terminal") openInTerminal();
     },
   };
 
@@ -694,7 +773,7 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
               options={{
                 minimap: { enabled: false },
                 fontSize: 13,
-                wordWrap: "off",
+                wordWrap: wordWrap ? "on" : "off",
                 scrollBeyondLastLine: false,
                 automaticLayout: true,
                 padding: { top: 12, bottom: 12 },
@@ -723,6 +802,7 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
         source={source}
         reloadToken={reloadTick}
         showToolbar={!workspaceFile}
+        toolbarContainer={workspaceFile ? null : kbToolsHost}
         className={workspaceDocPreview ? "uw-preview-workspace-doc" : undefined}
         onDownload={downloadFile}
         onOpenExternal={openSystem}
@@ -734,7 +814,7 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
   const trail = file.source === "space" && file.relPath !== undefined
     ? file.relPath.split("/")
     : [file.name];
-  const sourceLabel = file.source === "space"
+  const sourceLabel = file.source === "space" || file.source === "workspace"
     ? "工作区文件"
     : file.source === "kb"
       ? "知识库文档"
@@ -756,6 +836,7 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
             ))}
           </div>
           <div className="uw-attachment-panel-tools">
+            {!workspaceFile && <div ref={setKbToolsHost} className="uw-pane-kb-tools" />}
             {viewSwitchable && (
               <div className="uw-pane-segments" role="group" aria-label="视图切换">
                 <Tooltip title="源码（可编辑）">
@@ -792,18 +873,31 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
                 保存
               </Button>
             )}
-            <Dropdown trigger={["click"]} placement="bottomRight" menu={moreMenu}>
-              <Button type="text" size="small" aria-label="更多" title="更多">
-                <MoreOutlined />
-              </Button>
-            </Dropdown>
-            <Tooltip title="文件列表">
-              <Button type="text" size="small" aria-label="文件列表"
+            {workspaceFile && (
+              <Dropdown trigger={["click"]} placement="bottomRight" menu={moreMenu}>
+                <Button type="text" size="small" aria-label="更多" title="更多">
+                  <MoreOutlined />
+                </Button>
+              </Dropdown>
+            )}
+            <Tooltip title={treeVisible ? "隐藏文件树" : "显示文件树"}>
+              <Button type="text" size="small"
+                aria-label={treeVisible ? "隐藏文件树" : "显示文件树"}
                 className={treeVisible ? "is-active" : undefined}
                 onClick={onToggleTree}>
-                <ApartmentOutlined />
+                <IconFileTree size={15} />
               </Button>
             </Tooltip>
+            {workspaceFile && (
+              <Dropdown trigger={["click"]} placement="bottomRight" menu={openWithMenu}>
+                <Button type="text" size="small" className="uw-pane-open-with"
+                  aria-label="打开方式" title="打开方式">
+                  <IconOpenWith />
+                  <span className="uw-pane-open-with-divider" aria-hidden="true" />
+                  <IconChevronDown size={12} />
+                </Button>
+              </Dropdown>
+            )}
           </div>
         </div>
       </div>

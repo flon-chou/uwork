@@ -108,9 +108,18 @@ class AttachmentService:
     # —— 登记与查询 ——
 
     async def register(
-        self, owner: tuple[str, str], raw_path: str, device_id: str
+        self,
+        owner: tuple[str, str],
+        raw_path: str,
+        device_id: str,
+        *,
+        registration_origin: str = "upload",
     ) -> RegisterOutcome:
-        """登记附件：归一→目录判别→先持久化 validating 再终判（§13.1/§13.2）。"""
+        """登记附件：归一→目录判别→先持久化 validating 再终判（§13.1/§13.2）。
+
+        ``registration_origin`` 区分用户上传（upload，计入本会话附件）与本地引用
+        （tool，工作区文件预览等，不进本会话附件清单/活跃上限）。
+        """
         try:
             canonical = path_policy.canonical_file(raw_path)
         except OSError as exc:
@@ -132,6 +141,7 @@ class AttachmentService:
             size=canonical.size,
             mime=mimetypes.guess_type(canonical.real_path)[0] or "application/octet-stream",
             status="validating",
+            registration_origin=registration_origin,
         )
         if created:
             record = self._apply_policy(record, operation="upload")

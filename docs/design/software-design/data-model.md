@@ -1328,7 +1328,7 @@ CREATE TABLE business_chat_attachment (   -- 附件元数据按 owner（draft/se
   owner_type TEXT NOT NULL CHECK (owner_type IN ('draft','session')),
   owner_id TEXT NOT NULL,
   attachment_id TEXT PRIMARY KEY,
-  registration_origin TEXT NOT NULL DEFAULT 'upload' CHECK (registration_origin IN ('upload','tool')), -- 登记来源，§8.16
+  registration_origin TEXT NOT NULL DEFAULT 'upload' CHECK (registration_origin IN ('upload','tool')), -- 登记来源，§8.16：upload=用户上传会话附件；tool=非上传本地引用（工具资源／工作区文件预览），不进本会话附件清单与活跃上限
   entry_kind TEXT NOT NULL DEFAULT 'file' CHECK (entry_kind IN ('file','directory')), -- 条目类型，§8.16；目录不作正文预览
   real_path TEXT NOT NULL,
   device_id TEXT NOT NULL,

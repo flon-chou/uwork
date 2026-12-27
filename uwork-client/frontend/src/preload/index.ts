@@ -523,6 +523,9 @@ const api = {
     download: (attachmentId: string) => ipcRenderer.invoke("attachments:download", attachmentId),
     // 在访达中显示：复用 system_open 单次 grant（main 侧签发消费后 shell.showItemInFolder）
     showInFolder: (attachmentId: string) => ipcRenderer.invoke("attachments:showInFolder", attachmentId),
+    copyPath: (attachmentId: string) => ipcRenderer.invoke("attachments:copyPath", attachmentId),
+    openInTerminal: (attachmentId: string) =>
+      ipcRenderer.invoke("attachments:openInTerminal", attachmentId),
     // 编辑内容通道（§13.8）：正文进 renderer 的唯一受控开口，须持 main 侧编辑授权
     editContent: (attachmentId: string) => ipcRenderer.invoke("attachments:editContent", attachmentId),
     saveContent: (attachmentId: string, content: string, baseIdentity: string) =>

@@ -105,15 +105,20 @@ async def clear_bus(bus: MessageBus | None, session_id: str) -> None:
 
 def prune_refs(
     attachments: AttachmentStore, account_id: str, session_id: str, remaining_ids: set[str]
-) -> None:
-    """被截断消息只删引用行（不动附件元数据与磁盘）；空消息 ID 引用保留。"""
-    stale = [
-        source_message_id
-        for attachment in attachments.list_by_owner(account_id, "session", session_id)
-        for source_message_id, _block, _cmid in attachments.list_refs(attachment.attachment_id)
-        if source_message_id and source_message_id not in remaining_ids
-    ]
+) -> set[str]:
+    """被截断消息只删引用行（不动附件元数据与磁盘）；空消息 ID 引用保留。
+
+    返回被清掉引用的附件 ID 集合，供 evidence 清理精确限定删除范围。
+    """
+    stale: list[str] = []
+    affected: set[str] = set()
+    for attachment in attachments.list_by_owner(account_id, "session", session_id):
+        for source_message_id, _block, _cmid in attachments.list_refs(attachment.attachment_id):
+            if source_message_id and source_message_id not in remaining_ids:
+                stale.append(source_message_id)
+                affected.add(attachment.attachment_id)
     attachments.delete_refs_for_messages(stale)
+    return affected
 
 
 def prune_truncated(
@@ -126,9 +131,10 @@ def prune_truncated(
     messages: list[Msg],
 ) -> None:
     """截断清理单入口：附件引用＋被截断轮监控/资源关联（§8.16-7）。"""
-    prune_refs(attachments, account_id, session_id, remaining_ids)
+    pruned_ids = prune_refs(attachments, account_id, session_id, remaining_ids)
     prune_truncated_evidence(
-        db_path, attachments, pending, account_id, session_id, remaining_ids, messages
+        db_path, attachments, pending, account_id, session_id, remaining_ids, messages,
+        pruned_ids,
     )
 
 
@@ -140,10 +146,12 @@ def prune_truncated_evidence(
     session_id: str,
     remaining_ids: set[str],
     messages: list[Msg],
+    pruned_ids: set[str],
 ) -> None:
     """截断重发：清被截断轮监控快照与仅属该轮的 tool 资源登记/授权（§8.16-7）。
 
-    只清关联与登记行，不删用户磁盘文件；其他轮监控与共享附件不受影响。
+    只清关联与登记行，不删用户磁盘文件；其他轮监控与共享附件不受影响；
+    仅删除本次被截断消息引用过的 tool 登记（工作区预览等无引用本地引用不受影响）。
     """
     from uwork_kernel.attachment.grant import GrantStore
 
@@ -156,9 +164,9 @@ def prune_truncated_evidence(
             pending.clear_monitor(reply_id)
     grants = GrantStore(db_path)
     for record in attachments.list_by_owner(account_id, "session", session_id):
-        if record.registration_origin != "tool":
+        if record.registration_origin != "tool" or record.attachment_id not in pruned_ids:
             continue
-        # prune_refs 已删被截断消息引用；仅属被截断轮的 tool 登记此时无引用残留。
+        # 仅被截断消息引用过、且已无其他引用残留的 tool 登记才清理。
         if attachments.list_refs(record.attachment_id):
             continue
         grants.revoke_for_attachment(record.attachment_id)

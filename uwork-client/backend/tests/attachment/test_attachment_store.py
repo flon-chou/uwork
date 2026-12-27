@@ -79,6 +79,30 @@ def test_register_dedupes_same_device_and_real_path(attachments: AttachmentStore
     assert attachments.count_active(ACCOUNT, "draft", "draft-1") == 1
 
 
+def test_same_identity_keeps_separate_registration_origins(attachments: AttachmentStore) -> None:
+    upload, created_upload = _register(attachments, "/tmp/a.txt")
+    tool, created_tool = attachments.register(
+        ACCOUNT,
+        "draft",
+        "draft-1",
+        real_path="/tmp/a.txt",
+        device_id=DEVICE,
+        file_identity="ident:/tmp/a.txt",
+        name="a.txt",
+        size=10,
+        mime="text/plain",
+        status="selected",
+        registration_origin="tool",
+    )
+    assert created_upload is True
+    assert created_tool is True
+    assert tool.attachment_id != upload.attachment_id
+    assert tool.registration_origin == "tool"
+    # 真实上传附件不被本地引用登记覆盖或挤出清单/活跃计数
+    assert attachments.count_active(ACCOUNT, "draft", "draft-1") == 1
+    assert attachments.get(ACCOUNT, upload.attachment_id).registration_origin == "upload"
+
+
 def test_same_identity_under_different_draft_owner_reuses_row(attachments: AttachmentStore) -> None:
     """草稿轮换：同账号同 file_identity 的草稿行改属复用，attachment_id 不变。"""
     first, created_first = _register(attachments, "/tmp/a.txt", owner_id="draft-1")

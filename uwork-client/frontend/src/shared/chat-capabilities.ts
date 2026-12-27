@@ -33,10 +33,12 @@ export interface AssembledCapability extends CapabilityReference {
 export interface MonitorResource {
   resource_id: string;
   role: "source" | "output";
-  origin: "upload" | "file_read" | "web_fetch" | "tool_output";
+  origin: "upload" | "file_read" | "web_fetch" | "tool_output" | "knowledge_base";
   entry_kind: "file" | "directory" | "website";
   title: string;
   attachment_id?: string;
+  kb_id?: string;
+  document_id?: string;
   url?: string;
   change?: string;
   evidence: Array<{ reply_id: string; tool_call_id?: string; message_id?: string; fact: string; state: string }>;

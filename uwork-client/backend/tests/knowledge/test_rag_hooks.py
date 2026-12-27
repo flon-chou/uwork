@@ -773,7 +773,14 @@ async def test_rag_factory_wraps_handles_with_observing_proxy_and_hits_event(
         ) -> list[str]:
             return [kb_id]
 
-        factory = build_rag_middleware_factory(stack.manager, session_ids)
+        reported: list[tuple[str, list[dict[str, Any]]]] = []
+
+        async def hits_sink(reply_id: str, hits: list[dict[str, Any]]) -> None:
+            reported.append((reply_id, hits))
+
+        factory = build_rag_middleware_factory(
+            stack.manager, session_ids, hits_sink=hits_sink
+        )
         middlewares = await factory(ACCOUNT, "agent-1", "session-1")
         rag = next(m for m in middlewares if type(m).__name__ == "RAGMiddleware")
         hits_mw = next(m for m in middlewares if isinstance(m, RetrievalHitsMiddleware))
@@ -806,7 +813,9 @@ async def test_rag_factory_wraps_handles_with_observing_proxy_and_hits_event(
         assert isinstance(events[1], ToolResultEndEvent)
         hit_events = [event for event in events if isinstance(event, CustomEvent)]
         assert len(hit_events) == 1
+        assert hit_events[0].value["reply_id"] == "r1"
         hits = hit_events[0].value["hits"]
+        assert reported == [("r1", hits)], "命中同步登记到本轮监控来源"
         assert hits, "最终结果中的命中必须入流"
         assert hits[0]["kb_id"] == kb_id
         assert hits[0]["kb_name"] == "观测库"

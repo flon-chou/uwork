@@ -265,6 +265,7 @@ def build_rag_middleware_factory(
     decision_model_provider: Any = None,
     decision_audit: Any = None,
     space_id_of: Callable[[], str] | None = None,
+    hits_sink: Callable[[str, list[dict[str, Any]]], Awaitable[None]] | None = None,
 ) -> Callable[..., Awaitable[list[MiddlewareBase]]]:
     """RAG 工厂（agentic 模式；平台默认重排模型驱动检索，未配置时关闭）。
 
@@ -375,7 +376,7 @@ def build_rag_middleware_factory(
             rerank = await resolve_platform_rerank_model(rerank_model_provider, monitor)
         middlewares = [
             failure_middleware,
-            RetrievalHitsMiddleware(collector),
+            RetrievalHitsMiddleware(collector, on_hits=hits_sink),
             KbAttributionMiddleware(handles, rerank, decision_model),
         ]
         rag = RAGMiddleware(

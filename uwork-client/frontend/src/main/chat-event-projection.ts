@@ -605,6 +605,7 @@ export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): 
     }
     if (name === "retrieval_hits") {
       const value = (typeof raw.value === "object" && raw.value !== null ? raw.value : {}) as Record<string, unknown>;
+      const replyId = typeof value.reply_id === "string" ? value.reply_id : "";
       const rawHits = Array.isArray(value.hits) ? value.hits : [];
       const hits = rawHits.flatMap((item) => {
         if (typeof item !== "object" || item === null) return [];
@@ -631,8 +632,8 @@ export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): 
           ...(slide === undefined ? {} : { slide }),
         }];
       });
-      if (hits.length === 0) return [];
-      return [customEvent(name, { value: { hits } })];
+      if (hits.length === 0 || replyId === "") return [];
+      return [customEvent(name, { reply_id: replyId, value: { hits } })];
     }
     // 其余安全 CUSTOM 由内核中间件产出，载荷本身安全；白名单原样转发
     const safe: StreamEvent = { type, name };

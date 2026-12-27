@@ -286,6 +286,7 @@ class KbRuntime:
         platform_db: Path,
         server_url: str,
         spaces_manager: Any = None,
+        hits_sink: Any = None,
     ) -> None:
         self.account_id = account_id
         self._account_dir = account_dir
@@ -323,6 +324,7 @@ class KbRuntime:
             decision_model_provider=self._account_models,
             decision_audit=DecisionAssistAudit(platform_db),
             space_id_of=space_id_of,
+            hits_sink=hits_sink,
         )
 
     def bind_app(self, app: Any, secret: bytes) -> None:
@@ -364,6 +366,7 @@ def build_kb_runtime(
     coordinator: Any,
     platform_db: Path,
     spaces_manager: Any,
+    hits_sink: Any = None,
 ) -> KbRuntime:
     """账号级知识库装配：官方管理器用一库一 collection，向量库与 raw 落账号目录。"""
     index_dir = account_dir / "knowledge_bases" / "index"
@@ -393,5 +396,5 @@ def build_kb_runtime(
         space_id_of=space_id_of,
         platform_db=platform_db,
         server_url=server_url,
-        spaces_manager=spaces_manager,
+        spaces_manager=spaces_manager, hits_sink=hits_sink,
     )

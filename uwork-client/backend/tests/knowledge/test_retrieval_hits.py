@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -19,6 +21,7 @@ from agentscope.event import (
 from agentscope.message import TextBlock, ToolResultState
 from agentscope.rag import Chunk, VectorSearchResult
 
+from uwork_kernel.knowledge.hit_sources import hit_resources, record_hits_monitor
 from uwork_kernel.knowledge.retrieval_hits import (
     RETRIEVAL_HITS_EVENT,
     SNIPPET_MAX_CHARS,
@@ -104,9 +107,10 @@ async def test_proxy_forwards_attributes_and_records_candidates() -> None:
 
     # 与最终结果文本（按 source 文件名＋片段）取交集：仅最终出现的命中入流
     collector.consume(_formatted([results[0]]))
-    events = collector.take_events()
+    events = collector.take_events("r1")
     assert len(events) == 1
     assert events[0].name == RETRIEVAL_HITS_EVENT
+    assert events[0].value["reply_id"] == "r1", "事件携带 reply_id 供消息归属"
     hits = events[0].value["hits"]
     assert hits == [
         {
@@ -160,6 +164,7 @@ async def test_middleware_merges_multiple_searches_and_emits_once() -> None:
     events = [event async for event in mw.on_reply(object(), {}, handler)]
     custom = [event for event in events if isinstance(event, CustomEvent)]
     assert len(custom) == 1, "一轮多次检索按 reply_id 归并为单一事件"
+    assert custom[0].value["reply_id"] == "r1"
     hits = custom[0].value["hits"]
     assert [hit["document_id"] for hit in hits] == ["doc-1", "doc-2"]
 
@@ -212,3 +217,110 @@ async def test_final_text_without_matching_source_emits_no_hit() -> None:
 
     events = [event async for event in mw.on_reply(object(), {}, handler)]
     assert not any(isinstance(event, CustomEvent) for event in events)
+
+
+async def test_middleware_reports_hits_to_monitor_sink_and_resources_dedupe_documents() -> None:
+    results = [
+        _result("doc-1", "通知.pdf", "第一段内容", chunk_index=0),
+        _result("doc-1", "通知.pdf", "第二段内容", chunk_index=1),
+        _result("doc-2", "批复.docx", "另一文档"),
+    ]
+    collector = HitsCollector()
+    inner = _InnerKb(results)
+    proxy = ObservingKnowledgeBase(inner, kb_id="kb-1", kb_name="库", collector=collector)
+    reported: list[tuple[str, list[dict[str, Any]]]] = []
+
+    async def on_hits(reply_id: str, hits: list[dict[str, Any]]) -> None:
+        reported.append((reply_id, hits))
+
+    mw = RetrievalHitsMiddleware(collector, on_hits=on_hits)
+    await proxy.search(["q"])
+
+    async def handler(**_kwargs: Any) -> AsyncIterator[Any]:
+        yield ToolResultTextDeltaEvent(
+            reply_id="r1", tool_call_id="t1", delta=_formatted(results)
+        )
+        yield ToolResultEndEvent(
+            reply_id="r1", tool_call_id="t1", state=ToolResultState.SUCCESS
+        )
+
+    events = [event async for event in mw.on_reply(object(), {}, handler)]
+    custom = [event for event in events if isinstance(event, CustomEvent)]
+    assert len(custom) == 1
+    assert len(reported) == 1 and reported[0][0] == "r1"
+    assert reported[0][1] == custom[0].value["hits"]
+    resources = hit_resources("r1", reported[0][1])
+    assert len(resources) == 2, "同一文档多分块只登记一个来源"
+    assert {item["title"] for item in resources} == {"通知.pdf", "批复.docx"}
+    for item in resources:
+        assert item["role"] == "source"
+        assert item["origin"] == "knowledge_base"
+        assert item["entry_kind"] == "file"
+        assert item["kb_id"] == "kb-1"
+        assert item["evidence"] == [
+            {"reply_id": "r1", "fact": "retrieved", "state": "succeeded"}
+        ]
+        assert "snippet" not in item, "监控来源不落片段正文"
+        assert str(item["resource_id"]).startswith("source_kb_")
+
+
+async def test_record_hits_monitor_merges_document_resources_without_snippet(
+    tmp_path: Path,
+) -> None:
+    from tests.support.schema import create_platform_schema
+    from uwork_kernel.turn.store import PendingReplyStore
+
+    class _Bus:
+        def __init__(self) -> None:
+            self.logged: list[dict[str, Any]] = []
+            self.published: list[dict[str, Any]] = []
+
+        async def log_append(
+            self, _key: str, payload: dict[str, Any], max_len: int = 0
+        ) -> str:
+            self.logged.append(payload)
+            return "e1"
+
+        async def publish(self, _key: str, payload: dict[str, Any]) -> None:
+            self.published.append(payload)
+
+    db = tmp_path / "platform.db"
+    create_platform_schema(db)
+    pending = PendingReplyStore(db)
+    pending.upsert_started(
+        "r1", "s1", billable=False, batch_state="no", admission_status="accepted"
+    )
+    bus = _Bus()
+    hits = [
+        {
+            "kb_id": "kb-1", "kb_name": "库", "document_id": "doc-1", "filename": "通知.pdf",
+            "chunk_index": 0, "total_chunks": 2, "score": 0.9, "snippet": "正文片段",
+        },
+        {
+            "kb_id": "kb-1", "kb_name": "库", "document_id": "doc-1", "filename": "通知.pdf",
+            "chunk_index": 1, "total_chunks": 2, "score": 0.8, "snippet": "另一段",
+        },
+    ]
+    await record_hits_monitor(pending, bus, "r1", hits)
+    record = pending.get("r1")
+    assert record is not None and record.monitor_json is not None
+    monitor = json.loads(record.monitor_json)
+    assert len(monitor["resources"]) == 1
+    resource = monitor["resources"][0]
+    assert resource["role"] == "source"
+    assert resource["origin"] == "knowledge_base"
+    assert resource["title"] == "通知.pdf"
+    assert resource["kb_id"] == "kb-1"
+    assert resource["document_id"] == "doc-1"
+    assert resource["evidence"] == [
+        {"reply_id": "r1", "fact": "retrieved", "state": "succeeded"}
+    ]
+    assert "snippet" not in json.dumps(monitor, ensure_ascii=False)
+    assert any(
+        item.get("name") == "chat_monitor_updated" for item in bus.published
+    )
+
+
+def test_hit_resources_skips_incomplete_hits() -> None:
+    assert hit_resources("r1", [{"kb_id": "kb-1", "document_id": "", "filename": "a.md"}]) == []
+    assert hit_resources("r1", []) == []

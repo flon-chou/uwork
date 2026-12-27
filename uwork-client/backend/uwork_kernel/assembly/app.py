@@ -50,6 +50,7 @@ from uwork_kernel.connector.runtime import ConnectorRuntime, LiveSeedList
 from uwork_kernel.connector.secrets import ConnectorSecretStore
 from uwork_kernel.expert.sub_agent_templates import sub_agent_templates
 from uwork_kernel.knowledge.base import KbRuntime, build_kb_runtime
+from uwork_kernel.knowledge.hit_sources import build_hits_sink
 from uwork_kernel.knowledge.jobs import build_kb_jobs_provider
 from uwork_kernel.knowledge.memory import build_account_memory_wiring
 from uwork_kernel.model.catalog import ModelLevelCatalog, level_map_provider
@@ -187,6 +188,7 @@ def build_app(
             server_url=server_url, auth_state=auth_state, billing=billing,
             pending=pending_store, coordinator=coordinator,
             platform_db=platform_db, spaces_manager=spaces_manager,
+            hits_sink=build_hits_sink(pending_store, message_bus),
         )
         decision_models = AccountMemoryModels(server_url, auth_state=auth_state)
 

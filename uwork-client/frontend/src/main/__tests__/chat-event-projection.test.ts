@@ -90,6 +90,39 @@ describe("轮次计时事件投影", () => {
       }] },
     });
   });
+
+  it("monitor.resources 接受 knowledge_base 来源并保留 kb_id/document_id 白名单", () => {
+    const base = {
+      resource_id: "source_kb_abc", role: "source", origin: "knowledge_base",
+      entry_kind: "file", title: "通知.md", kb_id: "kb-1", document_id: "doc-1",
+      evidence: [{ reply_id: "r1", fact: "retrieved", state: "succeeded" }],
+      snippet: "正文不外发",
+    };
+    const [projected] = projectRendererEvent({
+      type: "CUSTOM:chat_monitor_updated",
+      value: {
+        session_id: "s1", reply_id: "r1", local_version: 3, run_state: "running",
+        finished_reason: null, stop_reason: null, worked_ms: 0,
+        segment_started_at: null, terminal_at: null,
+        monitor: {
+          schema_version: 1, capability_references: [], capabilities: [], coverage: [],
+          resources: [
+            base,
+            { ...base, resource_id: "source_kb_bad", kb_id: 42 },
+          ],
+        },
+      },
+    }, createProjectionState());
+    const resources = (projected?.value as {
+      monitor: { resources: Array<Record<string, unknown>> };
+    }).monitor.resources;
+    expect(resources).toHaveLength(1);
+    expect(resources[0]).toMatchObject({
+      origin: "knowledge_base", entry_kind: "file", title: "通知.md",
+      kb_id: "kb-1", document_id: "doc-1",
+    });
+    expect("snippet" in resources[0]).toBe(false);
+  });
 });
 
 describe("连接器降级（轮内事件已移除）", () => {
@@ -429,11 +462,12 @@ describe("工具中文标题映射", () => {
 });
 
 describe("检索命中来源事件（retrieval_hits）", () => {
-  it("字段白名单投影：丢弃缺标识项、截断片段、剥离额外键", () => {
+  it("字段白名单投影：reply_id 提升到信封顶层、丢弃缺标识项、截断片段、剥离额外键", () => {
     const [event] = projectRendererEvent({
       type: "CUSTOM:retrieval_hits",
       name: "retrieval_hits",
       value: {
+        reply_id: "r-1",
         hits: [
           {
             kb_id: "kb-1", kb_name: "甲库", document_id: "doc-1", filename: "通知.md",
@@ -445,6 +479,8 @@ describe("检索命中来源事件（retrieval_hits）", () => {
       },
     }, createProjectionState());
     expect(event?.type).toBe("CUSTOM:retrieval_hits");
+    expect(event?.reply_id).toBe("r-1");
+    expect((event?.value as Record<string, unknown>).reply_id).toBeUndefined();
     const hits = (event?.value as { hits: Array<Record<string, unknown>> }).hits;
     expect(hits).toHaveLength(1);
     expect(hits[0]).toMatchObject({
@@ -455,9 +491,14 @@ describe("检索命中来源事件（retrieval_hits）", () => {
     expect("secret" in hits[0]).toBe(false);
   });
 
-  it("空命中列表不转发事件", () => {
+  it("缺 reply_id 或空命中列表不转发事件", () => {
     expect(projectRendererEvent({
-      type: "CUSTOM:retrieval_hits", name: "retrieval_hits", value: { hits: [] },
+      type: "CUSTOM:retrieval_hits", name: "retrieval_hits",
+      value: { hits: [{ kb_id: "kb-1", document_id: "doc-1", filename: "通知.md" }] },
+    }, createProjectionState())).toEqual([]);
+    expect(projectRendererEvent({
+      type: "CUSTOM:retrieval_hits", name: "retrieval_hits",
+      value: { reply_id: "r-1", hits: [] },
     }, createProjectionState())).toEqual([]);
   });
 });

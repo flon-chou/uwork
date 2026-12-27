@@ -80,12 +80,17 @@ export function projectMonitorRound(raw: unknown): MonitorRound | null {
   const resources: MonitorResource[] = list(input.resources).flatMap((value) => {
     const item = obj(value);
     if (!text(item.resource_id) || !["source", "output"].includes(text(item.role))
-      || !["upload", "file_read", "web_fetch", "tool_output"].includes(text(item.origin))
+      || !["upload", "file_read", "web_fetch", "tool_output", "knowledge_base"].includes(text(item.origin))
       || !["file", "directory", "website"].includes(text(item.entry_kind))) return [];
+    const kbId = /^[A-Za-z0-9_-]{1,128}$/.test(text(item.kb_id)) ? text(item.kb_id) : "";
+    const documentId = /^[A-Za-z0-9_-]{1,128}$/.test(text(item.document_id)) ? text(item.document_id) : "";
+    if (item.origin === "knowledge_base" && (kbId === "" || documentId === "")) return [];
     const url = safeSourceUrl(item.url);
     return [{ resource_id: text(item.resource_id), role: item.role as MonitorResource["role"],
       origin: item.origin as MonitorResource["origin"], entry_kind: item.entry_kind as MonitorResource["entry_kind"], title: label(item.title),
       ...(typeof item.attachment_id === "string" ? { attachment_id: item.attachment_id } : {}),
+      ...(kbId !== "" ? { kb_id: kbId } : {}),
+      ...(documentId !== "" ? { document_id: documentId } : {}),
       ...(url ? { url } : {}), change: label(item.change),
       evidence: list(item.evidence).flatMap((rawFact) => {
         const fact = obj(rawFact);

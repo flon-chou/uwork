@@ -3,15 +3,16 @@
 代理对象包装官方 ``KnowledgeBase`` 句柄（转发全部属性；不改官方 RAGMiddleware 与
 ``search_knowledge`` 工具、不导入私有模块、无额外检索与费用），在 ``search`` 返回时
 记录结构化候选到本轮缓冲；观测中间件把候选与最终工具结果文本（按 ``source`` 文件名
-＋片段）取交集，仅把真正进入最终结果的命中经 ``retrieval_hits`` 产品事件入流。
+＋片段）取交集，仅把真正进入最终结果的命中经 ``retrieval_hits`` 产品事件入流
+（命中来源登记见 ``hit_sources``）。
 字段白名单：kb_id、kb_name、document_id、filename、chunk_index、total_chunks、
-score、snippet（可选 page/slide）。不落运行日志与审计（零正文）。
+score、snippet（可选 page/slide）；事件另带 reply_id 供消息归属。不落运行日志与审计。
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -228,21 +229,32 @@ class HitsCollector:
             self._hits.append(candidate.payload())
         self._pending = remaining
 
-    def take_events(self) -> list[CustomEvent]:
+    def take_events(self, reply_id: str = "") -> list[CustomEvent]:
         self._pending.clear()
         if not self._hits:
             return []
         hits = list(self._hits)
         self._hits.clear()
         self._seen.clear()
-        return [CustomEvent(name=RETRIEVAL_HITS_EVENT, value={"hits": hits})]
+        return [
+            CustomEvent(
+                name=RETRIEVAL_HITS_EVENT,
+                value={"reply_id": reply_id, "hits": hits},
+            )
+        ]
 
 
 class RetrievalHitsMiddleware(MiddlewareBase):
     """观测检索工具结果文本并与候选对账，回复末尾入流 ``retrieval_hits``。"""
 
-    def __init__(self, collector: HitsCollector) -> None:
+    def __init__(
+        self,
+        collector: HitsCollector,
+        *,
+        on_hits: Callable[[str, list[dict[str, Any]]], Awaitable[None]] | None = None,
+    ) -> None:
         self._collector = collector
+        self._on_hits = on_hits
         self._deltas: dict[str, list[str]] = {}
 
     async def on_reply(
@@ -251,7 +263,11 @@ class RetrievalHitsMiddleware(MiddlewareBase):
         input_kwargs: dict[str, Any],
         next_handler: Callable[[], Any],
     ) -> AsyncGenerator[Any, None]:
+        reply_id = ""
         async for event in next_handler(**input_kwargs):
+            event_reply_id = str(getattr(event, "reply_id", "") or "")
+            if event_reply_id:
+                reply_id = event_reply_id
             if isinstance(event, ToolResultTextDeltaEvent):
                 self._deltas.setdefault(event.tool_call_id, []).append(event.delta)
             yield event
@@ -259,7 +275,15 @@ class RetrievalHitsMiddleware(MiddlewareBase):
                 text = "".join(self._deltas.pop(event.tool_call_id, []))
                 if _SOURCE_PREFIX in text:
                     self._collector.consume(text)
-        for product_event in self._collector.take_events():
+        for product_event in self._collector.take_events(reply_id):
+            if self._on_hits is not None:
+                try:
+                    await self._on_hits(reply_id, list(product_event.value["hits"]))
+                except Exception as exc:  # noqa: BLE001 - 观测失败不影响检索结果
+                    logger.debug(
+                        "kb.retrieval_monitor_record_failed error_class=%s",
+                        type(exc).__name__,
+                    )
             yield product_event
 
 

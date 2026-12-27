@@ -46,6 +46,7 @@ from uwork_kernel.knowledge.projection import (
     project_document,
     project_uploaded_document,
 )
+from uwork_kernel.knowledge.provisioning import KbProvisioner
 from uwork_kernel.knowledge.service import (
     KB_CONFIRM_REQUIRED,
     KB_DISCLOSURE_REQUIRED,
@@ -175,6 +176,7 @@ async def test_import_pipeline_reaches_ready_and_embeds_via_aux_round(
             "state",
             "error_code",
             "error_detail",
+            "summary",
             "created_at",
             "updated_at",
         }
@@ -468,22 +470,18 @@ async def test_update_kb_metadata_and_listing(
 ) -> None:
     async with official_kb_stack(tmp_path, cloud) as stack:
         assert isinstance(stack.service.metadata, KbMetadata)
-        kb = await stack.service.create_kb("旧名", description="旧简介")
-        updated = await stack.service.metadata.update_kb(
-            kb.kb_id, name=" 新名 ", description=" 新简介 "
-        )
+        kb = await stack.service.create_kb("旧名")
+        updated = await stack.service.metadata.update_kb(kb.kb_id, name=" 新名 ")
         assert updated["kb_id"] == kb.kb_id
         assert updated["name"] == "新名"
-        assert updated["description"] == "新简介"
+        assert updated["description"] == ""
         assert updated["created_at"]
         views = await stack.service.list_kbs()
         assert views[0]["name"] == "新名"
-        assert views[0]["description"] == "新简介"
-        partial = await stack.service.metadata.update_kb(
-            kb.kb_id, description="仅改简介"
-        )
+        assert views[0]["description"] == ""
+        partial = await stack.service.metadata.update_kb(kb.kb_id)
         assert partial["name"] == "新名"
-        assert partial["description"] == "仅改简介"
+        assert partial["description"] == ""
         duplicate = await stack.service.create_kb("新名")
         listed = await stack.service.list_kbs()
         assert len(listed) == 2
@@ -503,15 +501,18 @@ async def test_update_kb_endpoint_validation_and_missing(
             trust_env=False,
         ) as client:
             updated = await client.patch(
-                f"/v1/kb/{kb.kb_id}",
-                json={"name": "端点新名", "description": "端点简介"},
+                f"/v1/kb/{kb.kb_id}", json={"name": "端点新名"}
             )
             assert updated.status_code == 200, updated.text
             body = updated.json()
             assert body["kb_id"] == kb.kb_id
             assert body["name"] == "端点新名"
-            assert body["description"] == "端点简介"
+            assert body["description"] == ""
             assert body["created_at"]
+            rejected = await client.patch(
+                f"/v1/kb/{kb.kb_id}", json={"description": "手写简介"}
+            )
+            assert rejected.status_code == 422, "产品端点不接受 description 写入"
             empty = await client.patch(
                 f"/v1/kb/{kb.kb_id}", json={"name": "   "}
             )
@@ -523,6 +524,10 @@ async def test_update_kb_endpoint_validation_and_missing(
             assert missing.json()["detail"]["code"] == KB_NOT_FOUND
             created_empty = await client.post("/v1/kb", json={"name": " "})
             assert created_empty.status_code == 422
+            created_with_description = await client.post(
+                "/v1/kb", json={"name": "带简介", "description": "手写简介"}
+            )
+            assert created_with_description.status_code == 422, "建库请求体只含名称"
 
 
 def test_projection_error_classification_covers_six_classes() -> None:
@@ -582,9 +587,11 @@ def test_projection_states_and_document_fields() -> None:
         "state",
         "error_code",
         "error_detail",
+        "summary",
         "created_at",
         "updated_at",
     }
+    assert doc["summary"] == ""
     assert doc["state"] == "failed"
     assert doc["error_code"] == "unreadable"
     assert doc["error_detail"].startswith("ValueError:")
@@ -598,6 +605,7 @@ def test_projection_states_and_document_fields() -> None:
         now=0.0,
     )
     assert uploaded["state"] == "processing"
+    assert uploaded["summary"] == ""
     assert uploaded["created_at"] == "1970-01-01T00:00:00Z"
 
 
@@ -617,6 +625,7 @@ async def test_list_docs_keyword_filters_by_name(
 
 def test_kb_router_builder_exposed() -> None:
     assert callable(build_kb_router)
+    assert callable(KbProvisioner.create_kb)
 
 
 def test_blob_store_raw_layout_and_filename_sanitize(tmp_path: Path) -> None:
@@ -727,6 +736,7 @@ async def test_build_app_kb_wiring_and_endpoints_with_ticket(
                         "state",
                         "error_code",
                         "error_detail",
+                        "summary",
                         "created_at",
                         "updated_at",
                     }

@@ -1,12 +1,11 @@
-"""本地知识库服务（US-CLI-75/103；§8.19.2；ADR-033）：官方管理器/索引
-worker 承载记录与索引，内核保留告知确认门、锁模型、端点调用、辅助轮与重建。
+"""本地知识库服务（US-CLI-75/103/206/208；§8.19.2；ADR-033/038/040）：官方管理器/索引
+worker 承载记录与索引，内核保留告知确认门、锁模型、端点调用、辅助轮、摘要与重建。
 """
 
 from __future__ import annotations
 
 import mimetypes
 import shutil
-import time
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +22,8 @@ from uwork_kernel.knowledge.base import (
     require_disclosure,
     require_locked_embedding_available,
 )
-from uwork_kernel.knowledge.description import KbDescriptionGenerator
+from uwork_kernel.knowledge.bindings import KbBindings
+from uwork_kernel.knowledge.disclosure import build_disclosure
 from uwork_kernel.knowledge.documents import KbDocuments
 from uwork_kernel.knowledge.importer import (
     RAW_DIR,
@@ -38,15 +38,9 @@ from uwork_kernel.knowledge.projection import (
     project_uploaded_document,
     timestamp_of,
 )
+from uwork_kernel.knowledge.provisioning import KbProvisioner
 from uwork_kernel.knowledge.store import KbLocalStore
-from uwork_kernel.model.config import (
-    PLATFORM_CREDENTIAL_ID,
-    VECTOR_MODEL_REQUIRED,
-    ModelConfigUnavailable,
-)
-from uwork_kernel.model.custom_store import BYOK_MODEL_PREFIX
-from uwork_kernel.model.gateway import GATEWAY_CREDENTIAL_TYPE
-from uwork_kernel.transport.client import OfficialClientError
+from uwork_kernel.knowledge.summary import KbSummaryService
 
 __all__ = [
     "KB_NOT_FOUND",
@@ -81,6 +75,7 @@ class KbService:
         aux_round: Any,
         space_id_of: Any,
         server_url: str = "",
+        spaces_manager: Any = None,
     ) -> None:
         self._account_id = account_id
         self._account_dir = account_dir
@@ -95,26 +90,50 @@ class KbService:
         self._space_id_of = space_id_of
         self._server_url = server_url.rstrip("/")
         self.store = KbLocalStore(account_dir / "platform.db")
+        self._summaries = KbSummaryService(
+            account_id=account_id,
+            storage=storage,
+            local_store=self.store,
+            blob_store=blob_store,
+            kb_api=kb_api,
+            account_models=account_models,
+            aux_round=aux_round,
+            space_id_of=space_id_of,
+        )
+        self._backfill_requested: set[str] = set()
+        self.bindings = KbBindings(
+            account_id=account_id,
+            storage=storage,
+            local_store=self.store,
+            spaces_manager=spaces_manager,
+        )
+        self._provisioner = KbProvisioner(
+            account_id=account_id,
+            account_dir=account_dir,
+            official=official,
+            kb_api=kb_api,
+            manager=manager,
+            storage=storage,
+            account_models=account_models,
+            server_url=self._server_url,
+        )
         self.documents = KbDocuments(
             account_id=account_id,
             kb_api=kb_api,
             storage=storage,
             blob_store=blob_store,
             manager=manager,
+            local_store=self.store,
+            on_documents_changed=self._on_documents_changed,
         )
         self.metadata = KbMetadata(
             account_id=account_id,
             kb_api=kb_api,
             storage=storage,
         )
-        self._description = KbDescriptionGenerator(
-            account_id=account_id,
-            account_models=account_models,
-            aux_round=aux_round,
-            kb_api=kb_api,
-            storage=storage,
-            space_id_of=space_id_of,
-        )
+
+    def _on_documents_changed(self, kb_id: str) -> None:
+        self._summaries.schedule(kb_id)
 
     # —— 错误映射 ——
 
@@ -137,77 +156,10 @@ class KbService:
 
     # —— 建库 ——
 
-    async def _resolve_account_embedding_model(self) -> tuple[str, int]:
-        if self._account_models is None:
-            raise ModelConfigUnavailable(VECTOR_MODEL_REQUIRED, "账号级向量模型解析器未装配")
-        try:
-            defaults = await self._account_models.read_defaults()
-        except Exception as exc:
-            raise ModelConfigUnavailable(VECTOR_MODEL_REQUIRED, "账号级向量模型不可用") from exc
-        model_id = (defaults.embedding_model_id or "").strip()
-        if not model_id:
-            raise ModelConfigUnavailable(VECTOR_MODEL_REQUIRED, "账号级向量模型未配置")
-        if model_id.startswith(BYOK_MODEL_PREFIX):
-            raise ModelConfigUnavailable(
-                VECTOR_MODEL_REQUIRED, f"本地档向量模型尚未接入，不回落其他模型：{model_id}"
-            )
-        dimensions = await self._account_models.read_platform_embedding_dimensions(model_id)
-        policy = await self._manager.get_dimension_policy()
-        if not policy.accepts(dimensions):
-            raise KbError(KB_EMBEDDING_LOCKED, "嵌入维度不符合官方维度策略")
-        return model_id, dimensions
+    async def create_kb(self, name: str) -> KbMeta:
+        return await self._provisioner.create_kb(name)
 
-    async def _ensure_platform_credential(self, model_id: str) -> str:
-        config = {
-            "type": GATEWAY_CREDENTIAL_TYPE,
-            "credential_id": PLATFORM_CREDENTIAL_ID,
-            "base_url": f"{self._server_url}/api/v1/model-gateway/v1",
-            "model": model_id,
-            "model_class": "",
-            "parameters": {},
-        }
-        try:
-            credential_id = await self._official.ensure_credential(config)
-        except OfficialClientError as exc:
-            raise KbError(KB_EMBEDDING_UNAVAILABLE, "平台向量模型凭据未就绪") from exc
-        return str(credential_id)
-
-    async def create_kb(self, name: str, description: str = "") -> KbMeta:
-        clean = name.strip()
-        if not clean:
-            raise ValueError("请输入知识库名称")
-        model_id, dimensions = await self._resolve_account_embedding_model()
-        credential_id = await self._ensure_platform_credential(model_id)
-        payload = {
-            "name": clean,
-            "description": description.strip(),
-            "embedding_model_config": {
-                "type": GATEWAY_CREDENTIAL_TYPE,
-                "credential_id": credential_id,
-                "model": model_id,
-                "dimensions": dimensions,
-                "parameters": {},
-            },
-            "chunker_config": {"type": "approx_token", "parameters": {}},
-        }
-        try:
-            kb_id = await self._kb_api.create_knowledge_base(payload)
-        except OfficialKbError as exc:
-            raise self._api_error(exc) from exc
-        (self._account_dir / "knowledge_bases" / kb_id / RAW_DIR).mkdir(parents=True, exist_ok=True)
-        record = await self._storage.get_knowledge_base(self._account_id, kb_id)
-        collection = record.data.collection_name if record is not None else f"kb_{kb_id}"
-        return KbMeta(
-            kb_id=kb_id,
-            name=clean,
-            embedding_model=model_id,
-            dimensions=dimensions,
-            collection=collection,
-            created_at=time.time(),
-            description=description.strip(),
-        )
-
-    # —— 清单 ——
+    # —— 清单与文档 ——
 
     async def list_kbs(self) -> list[dict[str, Any]]:
         try:
@@ -232,7 +184,21 @@ class KbService:
         except OfficialKbError as exc:
             raise self._api_error(exc) from exc
         ordered = sorted(rows, key=lambda row: timestamp_of(row.get("created_at")))
-        return [project_document(row) for row in ordered]
+        summaries = self.store.list_summaries(kb_id)
+        docs = [
+            project_document(row, summary=summaries.get(str(row.get("id", "")), ""))
+            for row in ordered
+        ]
+        if any(doc["state"] == "ready" and not doc["summary"] for doc in docs):
+            self._request_backfill(kb_id)
+        return docs
+
+    def _request_backfill(self, kb_id: str) -> None:
+        # 库内缺摘要补齐：每库每进程至多从读路径触发一次（失败静默不反复重试）
+        if kb_id in self._backfill_requested:
+            return
+        self._backfill_requested.add(kb_id)
+        self._summaries.schedule(kb_id)
 
     # —— 导入（官方 worker 与状态机） ——
 
@@ -240,22 +206,7 @@ class KbService:
         self, kb_id: str, files: list[ImportFile]
     ) -> dict[str, Any]:
         record = await self._require_record(kb_id)
-        cfg = record.data.embedding_model_config
-        if cfg.type != GATEWAY_CREDENTIAL_TYPE:
-            return {
-                "outbound": "文件只在本机处理，不会发送到平台",
-                "target_service": "本机",
-                "cost": "不收费",
-                "file_count": len(files),
-                "requires_confirmation": False,
-            }
-        return {
-            "outbound": "文档中的文字片段和文档名，以及你在对话中提出的问题",
-            "target_service": "平台的文档处理服务",
-            "cost": "按用量计费，从积分中扣除",
-            "file_count": len(files),
-            "requires_confirmation": True,
-        }
+        return await build_disclosure(record, self._account_models, len(files))
 
     async def import_docs(
         self,
@@ -286,15 +237,12 @@ class KbService:
                     status=body.get("status", "pending"),
                 )
             )
-        # 简介为空时异步补写一次（§8.19.2 保留件 7）：失败静默、不阻断导入响应；
-        # 本地档库不生成，保持「文件只在本机处理」的外发承诺。
-        if record.data.embedding_model_config.type == GATEWAY_CREDENTIAL_TYPE:
-            self._description.schedule(
-                kb_id, [str(run["filename"]) for run in runs]
-            )
+        if runs:
+            # 全部库一律生成摘要与库简介（不按向量模型档位区分；失败静默不阻断导入）
+            self._on_documents_changed(kb_id)
         return runs
 
-    # —— 删除与重建 ——
+    # —— 删除、摘要级联与重建 ——
 
     async def delete_kb(self, kb_id: str, confirm: bool) -> dict[str, Any]:
         if not confirm:
@@ -305,6 +253,11 @@ class KbService:
             await self._kb_api.delete_knowledge_base(kb_id)
         except OfficialKbError as exc:
             raise self._api_error(exc) from exc
+        self._summaries.cancel(kb_id)
+        self.store.delete_kb_summaries(kb_id)
+        self.store.delete_kb_bindings(kb_id)
+        await self.bindings.clear_kb_from_sessions(kb_id)
+        self._backfill_requested.discard(kb_id)
         shutil.rmtree(self._account_dir / "knowledge_bases" / kb_id, ignore_errors=True)
         return {"kb_id": kb_id, "removed_docs": len(docs)}
 
@@ -358,6 +311,8 @@ class KbService:
                 await self._blob_store.delete(doc.data.blob_uri)
             except Exception:
                 pass  # 旧源文件清理为 best-effort；新源文件已落盘
+        if runs:
+            self._on_documents_changed(kb_id)
         return runs
 
     # —— 检索（轮外辅助轮归属） ——
@@ -397,4 +352,3 @@ class KbService:
             space_id=self._space_id_of(), model_id=model_id
         ) as reply_id:
             return await self._search_with_round(kb_id, query, top_k, reply_id)
-

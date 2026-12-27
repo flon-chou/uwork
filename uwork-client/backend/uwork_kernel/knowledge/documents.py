@@ -7,14 +7,10 @@
 
 from __future__ import annotations
 
-import mimetypes
-import tempfile
-from pathlib import Path
+from collections.abc import Callable
+from typing import Any
 from urllib.parse import quote
 
-from agentscope.rag import TextParser
-
-from uwork_kernel.attachment.extract import AttachmentExtractError, text_view_bytes
 from uwork_kernel.knowledge.base import (
     KB_EMBEDDING_UNAVAILABLE,
     KB_NOT_FOUND,
@@ -22,21 +18,12 @@ from uwork_kernel.knowledge.base import (
 )
 from uwork_kernel.knowledge.importer import OfficialKbError
 from uwork_kernel.knowledge.projection import doc_state_of
+from uwork_kernel.knowledge.textview import text_view_text
 
 # §8.19.4 唯一登记（本模块消费；不新增平行错误码体系）
 KB_DOC_NOT_FOUND = "KB_DOC_NOT_FOUND"
 KB_DOC_TEXT_UNAVAILABLE = "KB_DOC_TEXT_UNAVAILABLE"
 KB_DOC_RETRY_UNSUPPORTED = "KB_DOC_RETRY_UNSUPPORTED"
-
-_TEXT_MEDIA_TYPES = frozenset(TextParser().supported_media_types)
-
-
-def _mime_of(content_type: str | None, filename: str) -> str:
-    if content_type:
-        return content_type.split(";", 1)[0].strip().lower()
-    guessed = mimetypes.guess_type(filename)[0]
-    return guessed.lower() if guessed else ""
-
 
 def _doc_api_error(exc: OfficialKbError) -> KbError:
     if exc.status_code == 404:
@@ -57,12 +44,22 @@ class KbDocuments:
         storage: object,
         blob_store: object,
         manager: object,
+        local_store: Any = None,
+        on_documents_changed: Callable[[str], None] | None = None,
     ) -> None:
         self._account_id = account_id
         self._kb_api = kb_api
         self._storage = storage
         self._blob_store = blob_store
         self._manager = manager
+        self._local_store = local_store
+        self._on_documents_changed = on_documents_changed
+
+    def _documents_changed(self, kb_id: str, *, removed_doc_id: str | None = None) -> None:
+        if removed_doc_id is not None and self._local_store is not None:
+            self._local_store.delete_summary(kb_id, removed_doc_id)
+        if self._on_documents_changed is not None:
+            self._on_documents_changed(kb_id)
 
     async def _require_kb(self, kb_id: str) -> object:
         record = await self._storage.get_knowledge_base(self._account_id, kb_id)  # type: ignore[attr-defined]
@@ -113,6 +110,7 @@ class KbDocuments:
             await self._kb_api.delete_document(kb_id, doc_id)  # type: ignore[attr-defined]
         except OfficialKbError as exc:
             raise _doc_api_error(exc) from exc
+        self._documents_changed(kb_id, removed_doc_id=doc_id)
         return {"doc_id": doc_id}
 
     async def document_content(
@@ -142,33 +140,10 @@ class KbDocuments:
         content, _media_type, _disposition = await self.document_content(
             kb_id, doc_id
         )
-        mime = _mime_of(data.content_type, data.filename)
-        view: bytes | None
-        if mime in _TEXT_MEDIA_TYPES:
-            view = content
-        else:
-            view = await self._office_text_view(content, data.filename, mime)
-        if view is None:
+        text = await text_view_text(content, data.filename, data.content_type)
+        if text is None:
             raise KbError(KB_DOC_TEXT_UNAVAILABLE, "此格式暂不支持在线查看")
-        try:
-            text = view.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise KbError(KB_DOC_TEXT_UNAVAILABLE, "此格式暂不支持在线查看") from exc
-        return {"text": text, "text_size": len(view)}
-
-    async def _office_text_view(
-        self, content: bytes, filename: str, mime: str
-    ) -> bytes | None:
-        name = Path(filename).name or "document"
-        with tempfile.TemporaryDirectory(prefix="uwork-kb-text-") as tmp:
-            path = Path(tmp) / name
-            path.write_bytes(content)
-            try:
-                return await text_view_bytes(path, mime)
-            except AttachmentExtractError as exc:
-                raise KbError(
-                    KB_DOC_TEXT_UNAVAILABLE, "此格式暂不支持在线查看"
-                ) from exc
+        return {"text": text, "text_size": len(text.encode("utf-8"))}
 
     async def retry_document(self, kb_id: str, doc_id: str) -> dict[str, object]:
         record = await self._require_doc(kb_id, doc_id)
@@ -193,6 +168,7 @@ class KbDocuments:
             # 新文档已建成、重试目标达成；旧失败文档留在列表里由用户自行删除，
             # 不因清理失败回滚已成功的重传。
             pass
+        self._documents_changed(kb_id, removed_doc_id=doc_id)
         return {
             "doc_id": str(body.get("document_id", "")),
             "state": doc_state_of(body.get("status", "pending")),

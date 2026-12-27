@@ -269,6 +269,7 @@ class KbRuntime:
         space_id_of: SpaceIdOf,
         platform_db: Path,
         server_url: str,
+        spaces_manager: Any = None,
     ) -> None:
         self.account_id = account_id
         self._account_dir = account_dir
@@ -280,6 +281,7 @@ class KbRuntime:
         self._aux_round = aux_round
         self._space_id_of = space_id_of
         self._server_url = server_url
+        self._spaces_manager = spaces_manager
         self.parsers = list(LOCAL_PARSERS)
         self.chunkers: list[type[ChunkerBase]] = [ApproxTokenChunker]
         self.blob_store = blob_store
@@ -313,6 +315,7 @@ class KbRuntime:
             aux_round=self._aux_round,
             space_id_of=self._space_id_of,
             server_url=self._server_url,
+            spaces_manager=self._spaces_manager,
         )
 
     @property
@@ -363,4 +366,5 @@ def build_kb_runtime(
         space_id_of=space_id_of,
         platform_db=platform_db,
         server_url=server_url,
+        spaces_manager=spaces_manager,
     )

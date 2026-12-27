@@ -47,6 +47,9 @@ class FakeCloud:
         self.embedding_calls: list[dict[str, Any]] = []
         self.precheck_calls: list[dict[str, Any]] = []
         self.close_calls: list[dict[str, Any]] = []
+        # 记忆模型（平台对话模型）应答：None＝未启用（404）；字符串或 (请求体)->字符串
+        self.chat_text: Any = None
+        self.chat_calls: list[dict[str, Any]] = []
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self.base_url = ""
@@ -105,6 +108,41 @@ class FakeCloud:
             def do_POST(self) -> None:  # noqa: N802
                 path = self.path.split("?", 1)[0]
                 body = self._body()
+                if path == "/api/v1/model-gateway/v1/chat/completions":
+                    if cloud.chat_text is None:
+                        self._reply(404, {"detail": "not found"})
+                        return
+                    with cloud._lock:
+                        cloud.chat_calls.append(
+                            {"headers": dict(self.headers.items()), "body": body}
+                        )
+                    text = (
+                        cloud.chat_text(body)
+                        if callable(cloud.chat_text)
+                        else str(cloud.chat_text)
+                    )
+                    self._reply(
+                        200,
+                        {
+                            "id": "chatcmpl-fake",
+                            "object": "chat.completion",
+                            "created": 0,
+                            "model": body.get("model") or "fake",
+                            "choices": [
+                                {
+                                    "index": 0,
+                                    "message": {"role": "assistant", "content": text},
+                                    "finish_reason": "stop",
+                                }
+                            ],
+                            "usage": {
+                                "prompt_tokens": 10,
+                                "completion_tokens": 5,
+                                "total_tokens": 15,
+                            },
+                        },
+                    )
+                    return
                 if path == "/api/v1/model-gateway/v1/embeddings":
                     inputs = body.get("input") or []
                     if isinstance(inputs, str):
@@ -187,3 +225,7 @@ class FakeCloud:
     def close_snapshot(self) -> list[dict[str, Any]]:
         with self._lock:
             return list(self.close_calls)
+
+    def chat_snapshot(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return list(self.chat_calls)

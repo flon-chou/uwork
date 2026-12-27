@@ -171,7 +171,9 @@ def project_created_kb(
     }
 
 
-def project_document(row: Mapping[str, Any]) -> dict[str, Any]:
+def project_document(
+    row: Mapping[str, Any], *, summary: str = ""
+) -> dict[str, Any]:
     """官方文档视图 → 用户可见文档投影（不含块数与六态阶段）。"""
     state = doc_state_of(row.get("status"))
     raw_error = row.get("error")
@@ -185,6 +187,7 @@ def project_document(row: Mapping[str, Any]) -> dict[str, Any]:
         "state": state,
         "error_code": classify_error(detail) if state == "failed" else None,
         "error_detail": detail if state == "failed" else None,
+        "summary": summary,
         "created_at": iso_time(row.get("created_at")),
         "updated_at": iso_time(row.get("updated_at")),
     }
@@ -209,6 +212,7 @@ def project_uploaded_document(
         "state": doc_state_of(status),
         "error_code": None,
         "error_detail": None,
+        "summary": "",
         "created_at": stamp,
         "updated_at": stamp,
     }

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from fastapi import APIRouter, HTTPException, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from uwork_kernel.knowledge.documents import (
     KB_DOC_NOT_FOUND,
@@ -49,13 +49,19 @@ class ImportFilePayload(BaseModel):
 
 
 class KbCreateRequest(BaseModel):
+    """建库请求体只含库名（简介由内核按文档摘要自动维护，US-CLI-208）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
     name: str
-    description: str = ""
 
 
 class KbUpdateRequest(BaseModel):
+    """库元数据产品端点只收库名；不接受 description 写入。"""
+
+    model_config = ConfigDict(extra="forbid")
+
     name: str | None = None
-    description: str | None = None
 
 
 class KbImportRequest(BaseModel):
@@ -107,7 +113,7 @@ def build_kb_router(service: KbService) -> APIRouter:
     @router.post("/v1/kb")
     async def create_kb(body: KbCreateRequest) -> dict[str, Any]:
         async def call() -> dict[str, Any]:
-            meta = await service.create_kb(body.name, description=body.description)
+            meta = await service.create_kb(body.name)
             return project_created_kb(
                 kb_id=meta.kb_id,
                 name=meta.name,
@@ -120,9 +126,7 @@ def build_kb_router(service: KbService) -> APIRouter:
     @router.patch("/v1/kb/{kb_id}")
     async def update_kb(kb_id: str, body: KbUpdateRequest) -> dict[str, Any]:
         return await _guard(
-            lambda: service.metadata.update_kb(
-                kb_id, name=body.name, description=body.description
-            )
+            lambda: service.metadata.update_kb(kb_id, name=body.name)
         )
 
     @router.delete("/v1/kb/{kb_id}")

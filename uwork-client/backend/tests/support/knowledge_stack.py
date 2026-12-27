@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -26,6 +27,7 @@ from uwork_kernel.knowledge.service import KbService
 from uwork_kernel.model.config import AccountMemoryModels
 from uwork_kernel.model.gateway import GatewayCredential
 from uwork_kernel.platform.runtime_auth import RuntimeAuthState
+from uwork_kernel.space.manager import SpaceWorkspaceManager
 from uwork_kernel.transport.client import OfficialClient
 
 ACCOUNT = "qz4m2xk7ab3c"
@@ -65,6 +67,8 @@ class KbStack:
     account: str
     account_dir: Path
     app: Any
+    spaces: SpaceWorkspaceManager
+    platform_db: Path
 
 
 @asynccontextmanager
@@ -78,6 +82,22 @@ async def official_kb_stack(
 ) -> AsyncIterator[KbStack]:
     account_dir = tmp_path / "accounts" / account
     account_dir.mkdir(parents=True, exist_ok=True)
+    platform_db = account_dir / "platform.db"
+    schema_path = (
+        Path(__file__).resolve().parents[2]
+        / "uwork_kernel"
+        / "platform"
+        / "schema"
+        / "local_schema.sql"
+    )
+    with sqlite3.connect(platform_db) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        exists = conn.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table'"
+        ).fetchone()[0]
+        if exists == 0:
+            conn.executescript(schema_path.read_text(encoding="utf-8"))
+    spaces_manager = SpaceWorkspaceManager(account_dir)
     engine_db = account_dir / "engine.db"
     storage = AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{engine_db}")
     message_bus = InMemoryMessageBus()
@@ -117,6 +137,7 @@ async def official_kb_stack(
             aux_round=aux_round,
             space_id_of=space_provider,
             server_url=cloud.base_url,
+            spaces_manager=spaces_manager,
         )
         yield KbStack(
             service=service,
@@ -129,6 +150,8 @@ async def official_kb_stack(
             account=account,
             account_dir=account_dir,
             app=app,
+            spaces=spaces_manager,
+            platform_db=platform_db,
         )
 
 

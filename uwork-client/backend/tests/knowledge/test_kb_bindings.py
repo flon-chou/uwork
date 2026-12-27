@@ -1,0 +1,167 @@
+"""空间绑定与会话挂接知识库判据（US-CLI-206；§8.19.2 保留件 8；ADR-038）。
+
+- 多对多、重复绑定幂等、默认空间拒绝、库不存在显式失败；
+- 会话挂接写官方会话配置字段且跨重启保持；删库级联清理绑定与会话挂接。
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+import httpx
+import pytest
+
+from tests.support.knowledge_fake_cloud import FakeCloud
+from tests.support.knowledge_stack import ACCOUNT, official_kb_stack
+from uwork_kernel.knowledge.base import KB_NOT_FOUND, KbError
+from uwork_kernel.knowledge.bindings import (
+    SESSION_KB_NOT_FOUND,
+    SPACE_KB_DEFAULT_SPACE_FORBIDDEN,
+    SPACE_KB_NOT_FOUND,
+    KbBindings,
+)
+
+
+@pytest.fixture()
+def cloud() -> FakeCloud:
+    server = FakeCloud().start()
+    try:
+        yield server
+    finally:
+        server.stop()
+
+
+async def _make_session(app: object, name: str) -> tuple[str, str]:
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),  # type: ignore[arg-type]
+        base_url="http://kernel",
+        headers={"x-user-id": ACCOUNT},
+        trust_env=False,
+    ) as client:
+        agent = await client.post("/agent/", json={"name": f"{name}-agent"})
+        assert agent.status_code == 201, agent.text
+        agent_id = agent.json()["agent_id"]
+        session = await client.post(
+            "/sessions/", json={"agent_id": agent_id, "name": f"{name}-session"}
+        )
+        assert session.status_code == 201, session.text
+        return agent_id, session.json()["session_id"]
+
+
+def _insert_default_space(db_path: Path) -> str:
+    space_id = "default00001"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute(
+            "INSERT INTO business_space (id, owner_type, owner_id, name, kind,"
+            " default_session_id, status, folder_limit, created_at, updated_at)"
+            " VALUES (?, 'account', ?, '默认', 'default', 'sess-default',"
+            " 'active', 16, 't', 't')",
+            (space_id, ACCOUNT),
+        )
+    return space_id
+
+
+async def test_bind_unbind_many_to_many_idempotent_and_list(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        bindings: KbBindings = stack.service.bindings
+        kb_a = await stack.service.create_kb("甲库")
+        kb_b = await stack.service.create_kb("乙库")
+        space_a = stack.spaces.create_space("空间甲")
+        space_b = stack.spaces.create_space("空间乙")
+
+        await bindings.bind_space_kb(space_a.id, kb_a.kb_id)
+        await bindings.bind_space_kb(space_a.id, kb_b.kb_id)
+        await bindings.bind_space_kb(space_b.id, kb_a.kb_id)
+        await bindings.bind_space_kb(space_a.id, kb_a.kb_id)  # 幂等
+
+        views = await bindings.list_space_kbs(space_a.id)
+        assert [view["kb_id"] for view in views] == [kb_a.kb_id, kb_b.kb_id]
+        assert {view["name"] for view in views} == {"甲库", "乙库"}
+        assert all(view["doc_count"] == 0 for view in views)
+        spaces = await bindings.list_kb_spaces(kb_a.kb_id)
+        assert {item["space_id"] for item in spaces} == {space_a.id, space_b.id}
+        assert {item["name"] for item in spaces} == {"空间甲", "空间乙"}
+
+        await bindings.unbind_space_kb(space_a.id, kb_b.kb_id)
+        await bindings.unbind_space_kb(space_a.id, kb_b.kb_id)  # 幂等
+        assert [view["kb_id"] for view in await bindings.list_space_kbs(space_a.id)] == [
+            kb_a.kb_id
+        ]
+
+
+async def test_bind_rejects_default_space_and_missing_kb(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        bindings = stack.service.bindings
+        kb = await stack.service.create_kb("库")
+        default_space_id = _insert_default_space(stack.platform_db)
+
+        with pytest.raises(KbError) as default_exc:
+            await bindings.bind_space_kb(default_space_id, kb.kb_id)
+        assert default_exc.value.code == SPACE_KB_DEFAULT_SPACE_FORBIDDEN
+
+        space = stack.spaces.create_space("普通空间")
+        with pytest.raises(KbError) as missing_kb:
+            await bindings.bind_space_kb(space.id, "no-such-kb")
+        assert missing_kb.value.code == SPACE_KB_NOT_FOUND
+
+        with pytest.raises(KbError) as missing_kb_spaces:
+            await bindings.list_kb_spaces("no-such-kb")
+        assert missing_kb_spaces.value.code == KB_NOT_FOUND
+
+        with pytest.raises(LookupError):
+            await bindings.bind_space_kb("no-such-space", kb.kb_id)
+
+
+async def test_session_attachment_set_get_and_cascade_on_kb_delete(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        bindings = stack.service.bindings
+        kb_a = await stack.service.create_kb("甲库")
+        kb_b = await stack.service.create_kb("乙库")
+        agent_id, session_id = await _make_session(stack.app, "attach")
+
+        assert await bindings.get_session_kb_ids(session_id) == []
+        assert await bindings.set_session_kb_ids(
+            session_id, [kb_a.kb_id, kb_b.kb_id, kb_a.kb_id]
+        ) == [kb_a.kb_id, kb_b.kb_id]
+        assert await bindings.get_session_kb_ids(session_id) == [
+            kb_a.kb_id,
+            kb_b.kb_id,
+        ]
+        record = await stack.storage.get_session(ACCOUNT, agent_id, session_id)
+        assert record is not None
+        assert record.config.knowledge_config is not None
+        assert record.config.knowledge_config.knowledge_base_ids == [
+            kb_a.kb_id,
+            kb_b.kb_id,
+        ]
+
+        with pytest.raises(KbError) as missing:
+            await bindings.set_session_kb_ids(session_id, [kb_a.kb_id, "missing"])
+        assert missing.value.code == SESSION_KB_NOT_FOUND
+        # 失败不改变既有挂接
+        assert await bindings.get_session_kb_ids(session_id) == [
+            kb_a.kb_id,
+            kb_b.kb_id,
+        ]
+
+        # 删库级联清理空间绑定与会话挂接，不影响其它库与绑定
+        space = stack.spaces.create_space("空间")
+        await bindings.bind_space_kb(space.id, kb_a.kb_id)
+        await bindings.bind_space_kb(space.id, kb_b.kb_id)
+        await stack.service.delete_kb(kb_a.kb_id, confirm=True)
+        assert await bindings.get_session_kb_ids(session_id) == [kb_b.kb_id]
+        assert [view["kb_id"] for view in await bindings.list_space_kbs(space.id)] == [
+            kb_b.kb_id
+        ]
+        assert stack.service.store.list_kb_space_ids(kb_a.kb_id) == []
+
+        with pytest.raises(LookupError):
+            await bindings.get_session_kb_ids("no-such-session")

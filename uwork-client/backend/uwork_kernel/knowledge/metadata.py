@@ -1,7 +1,7 @@
-"""知识库元数据修改（US-CLI-205；§8.13）。
+"""知识库元数据修改（US-CLI-205/208；§8.13）。
 
-只允许修改库名与简介（官方 PATCH），模型与维度锁定于建库记录不可改；
-库名允许重复，不做唯一性校验。
+产品端点只允许修改库名（官方 PATCH）；简介由内核按文档摘要自动维护并写回，
+不接受外部写入；模型与维度锁定于建库记录不可改；库名允许重复。
 """
 
 from __future__ import annotations
@@ -38,7 +38,6 @@ class KbMetadata:
         kb_id: str,
         *,
         name: str | None = None,
-        description: str | None = None,
     ) -> dict[str, Any]:
         record = await self._storage.get_knowledge_base(self._account_id, kb_id)
         if record is None:
@@ -49,8 +48,6 @@ class KbMetadata:
             if not clean:
                 raise ValueError("请输入知识库名称")
             payload["name"] = clean
-        if description is not None:
-            payload["description"] = description.strip()
         if not payload:
             return {
                 "kb_id": kb_id,

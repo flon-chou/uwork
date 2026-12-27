@@ -155,18 +155,19 @@ class _AccountModels:
 
 
 class _AuxRound:
-    def __init__(self, failures: int = 0) -> None:
+    def __init__(
+        self, failures: int = 0, code: str = "BILLING_CONCURRENCY_LIMIT"
+    ) -> None:
         self.opened: list[tuple[str, str]] = []
         self._failures = failures
+        self._code = code
 
     @asynccontextmanager
     async def open(self, *, space_id: str, model_id: str) -> AsyncIterator[str]:
         self.opened.append((space_id, model_id))
         if self._failures > 0:
             self._failures -= 1
-            raise AuxiliaryRoundError(
-                "BILLING_CONCURRENCY_LIMIT", "并发名额已满，辅助轮未启动"
-            )
+            raise AuxiliaryRoundError(self._code, "辅助轮未启动")
         yield "aux_aaaaaaaaaaaa"
 
 
@@ -259,10 +260,7 @@ async def test_platform_model_summarizes_and_writes_description_back() -> None:
     await service._run_once(KB_ID)  # noqa: SLF001
 
     assert local.list_summaries(KB_ID) == {"doc-1": "收录政务通知与批复"}
-    assert aux.opened == [
-        (SPACE_ID, "platform-chat"),
-        (SPACE_ID, "platform-chat"),
-    ]
+    assert aux.opened == [(SPACE_ID, "platform-chat")], "摘要与简介共用同一辅助轮"
     assert model.reply_hint == "aux_aaaaaaaaaaaa"
     assert kb_api.updates == [
         {"kb_id": KB_ID, "description": "本库收录政务通知与批复"}
@@ -364,7 +362,9 @@ async def test_clears_description_when_no_summaries_remain() -> None:
 async def test_auxiliary_round_rejection_retries_then_stays_silent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(summary_module, "_RETRY_DELAY_SECONDS", 0.01)
+    monkeypatch.setattr(
+        summary_module, "_RETRY_DELAYS_SECONDS", (0.01, 0.01, 0.01, 0.01)
+    )
     model = _Model(["摘要"])
     service, _storage, kb_api, local, aux = _service(
         docs=[_doc("doc-1")],
@@ -375,9 +375,59 @@ async def test_auxiliary_round_rejection_retries_then_stays_silent(
 
     await service._run_once(KB_ID)  # noqa: SLF001
 
-    assert len(aux.opened) == 3
+    assert len(aux.opened) == 5, "首次＋4 次退避重试"
+    assert model.calls == 0
     assert local.list_summaries(KB_ID) == {}
     assert kb_api.updates == []
+
+
+async def test_auxiliary_rejection_recovers_once_capacity_released(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(summary_module, "_RETRY_DELAYS_SECONDS", (0.01, 0.01))
+    model = _Model(["摘要", "简介"])
+    service, _storage, kb_api, local, aux = _service(
+        docs=[_doc("doc-1")],
+        payloads={"local://kb/kb-1/doc-1": "正文".encode()},
+        model=model,
+        aux=_AuxRound(failures=2),
+    )
+
+    await service._run_once(KB_ID)  # noqa: SLF001
+
+    assert len(aux.opened) == 3
+    assert model.calls == 2, "容量释放后摘要与简介在同一轮内补齐"
+    assert local.list_summaries(KB_ID) == {"doc-1": "摘要"}
+    assert kb_api.updates == [{"kb_id": KB_ID, "description": "简介"}]
+
+
+async def test_non_retryable_auxiliary_rejection_fails_fast(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(summary_module, "_RETRY_DELAYS_SECONDS", (0.01, 0.01))
+    model = _Model(["摘要"])
+    service, _storage, kb_api, local, aux = _service(
+        docs=[_doc("doc-1")],
+        payloads={"local://kb/kb-1/doc-1": "正文".encode()},
+        model=model,
+        aux=_AuxRound(failures=1, code="BILLING_INSUFFICIENT_CREDIT"),
+    )
+
+    await service._run_once(KB_ID)  # noqa: SLF001
+
+    assert len(aux.opened) == 1, "积分不足等非容量拒绝不重试"
+    assert model.calls == 0
+    assert local.list_summaries(KB_ID) == {}
+    assert kb_api.updates == []
+
+
+def test_retry_budget_covers_settle_outbox_scan_interval() -> None:
+    from uwork_kernel.turn.settle import OUTBOX_SCAN_INTERVAL_SECONDS
+
+    assert (
+        sum(summary_module._RETRY_DELAYS_SECONDS)  # noqa: SLF001
+        >= 2 * OUTBOX_SCAN_INTERVAL_SECONDS
+    )
 
 
 async def test_schedule_coalesces_multiple_triggers_into_one_run(
@@ -486,7 +536,7 @@ async def test_partial_summary_write_still_recomputes_description() -> None:
         "local://kb/kb-1/doc-2": "乙正文".encode(),
     }
     model = _PartialModel(["甲摘要", "新简介"])
-    service, _storage, kb_api, local, _aux = _service(
+    service, _storage, kb_api, local, aux = _service(
         docs=docs, payloads=payloads, description="旧简介", model=model
     )
 
@@ -494,6 +544,7 @@ async def test_partial_summary_write_still_recomputes_description() -> None:
 
     assert local.list_summaries(KB_ID) == {"doc-1": "甲摘要"}
     assert kb_api.updates == [{"kb_id": KB_ID, "description": "新简介"}]
+    assert aux.opened == [(SPACE_ID, "platform-chat")], "部分摘要失败仍在同一轮补写简介"
 
 
 async def test_pending_docs_followup_reschedules_after_settle_timeout(

@@ -7,7 +7,9 @@
 - 模型＝账号级记忆模型（对话用途）：平台模型走辅助轮按模型价格计费，自定义模型
   不建轮直接调用；全部知识库一律生成，不按向量模型档位区分；
 - 触发＝导入、删文档、删库、重试与缺摘要补齐；串行＋去抖，批量导入在批次收敛后
-  重算一次；等库内文档处理完（ready/error）再开轮，避免抢嵌入并发名额；
+  重算一次；等库内文档处理完（ready/error）再开轮，避免抢嵌入并发名额；摘要与
+  简介共用同一辅助轮，避免前一轮收口窗口内再开轮被并发名额拒绝；预检因并发名额
+  被拒时按收口投递的扫描周期有界退避重试；
 - 任何失败静默不写、不阻断操作、不产生错误码；摘要与简介不落运行日志与审计。
 """
 
@@ -27,6 +29,7 @@ from uwork_kernel.knowledge.store import KbLocalStore
 from uwork_kernel.knowledge.textview import text_view_text
 from uwork_kernel.model.custom_store import BYOK_MODEL_PREFIX
 from uwork_kernel.turn.auxiliary import AuxiliaryRoundError
+from uwork_kernel.turn.ledger import BILLING_CONCURRENCY_LIMIT, BILLING_PRECHECK_REQUIRED
 
 LOGGER = logging.getLogger("uwork_kernel.knowledge.summary")
 
@@ -39,8 +42,10 @@ _SETTLE_POLL_SECONDS = 3.0
 _SETTLE_TIMEOUT_SECONDS = 180.0
 _SETTLE_RETRY_SECONDS = 5.0
 _DEBOUNCE_SECONDS = 0.05
-_MAX_ATTEMPTS = 3
-_RETRY_DELAY_SECONDS = 5.0
+# 辅助轮收口经 settle outbox 周期扫描（30 秒）才在云端释放并发名额，
+# 被拒重试窗口须覆盖该延迟（5+10+20+30=65 秒）。
+_RETRY_DELAYS_SECONDS: tuple[float, ...] = (5.0, 10.0, 20.0, 30.0)
+_RETRYABLE_ROUND_CODES = frozenset({BILLING_CONCURRENCY_LIMIT, BILLING_PRECHECK_REQUIRED})
 
 _DOC_PROMPT = (
     "以下是一份文档的内容（可能已截断）：\n<<<\n{content}\n>>>\n\n"
@@ -198,9 +203,7 @@ class KbSummaryService:
             for doc in docs
             if str(doc.status) == "ready" and not summaries.get(str(doc.id), "").strip()
         ]
-        if missing:
-            changed = await self._generate_summaries(kb_id, missing) or changed
-        await self._recompute_description(kb_id, docs, force=changed or force)
+        await self._generate_and_describe(kb_id, docs, missing, force=changed or force)
         return any(
             str(getattr(doc, "status", "")) not in ("ready", "error") for doc in docs
         )
@@ -251,42 +254,70 @@ class KbSummaryService:
                 model.reply_hint = reply_id
             yield
 
-    # —— 文档摘要 ——
+    # —— 摘要与简介（同一辅助轮内完成） ——
 
-    async def _generate_summaries(self, kb_id: str, docs: list[Any]) -> bool:
+    @staticmethod
+    def _summary_lines(docs: list[Any], summaries: dict[str, str]) -> list[str]:
+        return [
+            f"- {doc.data.filename}：{summaries[str(doc.id)].strip()}"
+            for doc in docs
+            if summaries.get(str(doc.id), "").strip()
+        ]
+
+    async def _generate_and_describe(
+        self, kb_id: str, docs: list[Any], missing: list[Any], *, force: bool
+    ) -> None:
+        record = await self._storage.get_knowledge_base(self._account_id, kb_id)
+        if record is None or kb_id in self._cancelled:
+            return
+        current = str(record.data.description or "").strip()
+        lines = self._summary_lines(docs, self._local_store.list_summaries(kb_id))
+        if not docs:
+            # 仅当库内已无文档（全部删除）才清空简介；文档仍在但摘要缺失属生成失败，保持原值
+            if current:
+                await self._write_description(kb_id, "")
+            return
+        if not missing and (not lines or (not force and current)):
+            return
         resolved = await self._resolve_model()
         if resolved is None:
-            return False
+            return
         model, model_id, is_platform = resolved
         limit = summary_input_limit(getattr(model, "context_size", None))
-        prepared = await self._prepare_docs(docs, limit)
-        if not prepared:
-            return False
-        for attempt in range(_MAX_ATTEMPTS):
-            wrote = [False]
+        prepared = await self._prepare_docs(missing, limit) if missing else []
+        if not prepared and (not lines or (not force and current)):
+            return
+        delays = iter(_RETRY_DELAYS_SECONDS)
+        while True:
             try:
                 async with self._call_scope(model, model_id, is_platform):
-                    await self._summarize_docs(kb_id, prepared, model, wrote)
-                return wrote[0]
+                    wrote = False
+                    if prepared:
+                        wrote = await self._summarize_docs(kb_id, prepared, model)
+                    if wrote:
+                        lines = self._summary_lines(
+                            docs, self._local_store.list_summaries(kb_id)
+                        )
+                    if lines and (wrote or force or not current):
+                        await self._describe(kb_id, lines, model, limit)
+                return
             except AuxiliaryRoundError as exc:
-                if attempt + 1 >= _MAX_ATTEMPTS:
+                delay = next(delays, None)
+                if exc.code not in _RETRYABLE_ROUND_CODES or delay is None:
                     LOGGER.debug(
                         "kb.summary_round_rejected kb_id=%s error_class=%s",
                         kb_id,
                         type(exc).__name__,
                     )
-                    return wrote[0]
-                await asyncio.sleep(_RETRY_DELAY_SECONDS)
-            except Exception as exc:  # noqa: BLE001 - 生成失败静默不写
+                    return
+                await asyncio.sleep(delay)
+            except Exception as exc:  # noqa: BLE001 - 摘要/简介失败一律静默不写
                 LOGGER.debug(
                     "kb.summary_failed kb_id=%s error_class=%s", kb_id, type(exc).__name__
                 )
-                return wrote[0]
-        return False
+                return
 
-    async def _prepare_docs(
-        self, docs: list[Any], limit: int
-    ) -> list[tuple[str, str]]:
+    async def _prepare_docs(self, docs: list[Any], limit: int) -> list[tuple[str, str]]:
         """先取文本视图（无文字视图跳过，不报错），无可用文档时不建模型轮。"""
         prepared: list[tuple[str, str]] = []
         for doc in docs:
@@ -300,17 +331,24 @@ class KbSummaryService:
         return prepared
 
     async def _summarize_docs(
-        self, kb_id: str, prepared: list[tuple[str, str]], model: Any, wrote: list[bool]
-    ) -> None:
-        for doc_id, text in prepared:
-            if kb_id in self._cancelled:
-                break
-            response = await model([_message(_DOC_PROMPT.format(content=text))])
-            summary = clean_line(response_text(response), DOC_SUMMARY_MAX_CHARS)
-            if not summary:
-                continue
-            self._local_store.put_summary(kb_id, doc_id, summary)
-            wrote[0] = True
+        self, kb_id: str, prepared: list[tuple[str, str]], model: Any
+    ) -> bool:
+        wrote = False
+        try:
+            for doc_id, text in prepared:
+                if kb_id in self._cancelled:
+                    break
+                response = await model([_message(_DOC_PROMPT.format(content=text))])
+                summary = clean_line(response_text(response), DOC_SUMMARY_MAX_CHARS)
+                if not summary:
+                    continue
+                self._local_store.put_summary(kb_id, doc_id, summary)
+                wrote = True
+        except Exception as exc:  # noqa: BLE001 - 生成失败静默不写，保留已写入摘要
+            LOGGER.debug(
+                "kb.summary_failed kb_id=%s error_class=%s", kb_id, type(exc).__name__
+            )
+        return wrote
 
     async def _read_blob(self, blob_uri: str) -> bytes:
         chunks: list[bytes] = []
@@ -324,64 +362,24 @@ class KbSummaryService:
 
     # —— 库简介 ——
 
-    async def _recompute_description(
-        self, kb_id: str, docs: list[Any], *, force: bool
-    ) -> None:
-        record = await self._storage.get_knowledge_base(self._account_id, kb_id)
-        if record is None or kb_id in self._cancelled:
-            return
-        current = str(record.data.description or "").strip()
-        summaries = self._local_store.list_summaries(kb_id)
-        lines = [
-            f"- {doc.data.filename}：{summaries[str(doc.id)].strip()}"
-            for doc in docs
-            if summaries.get(str(doc.id), "").strip()
-        ]
-        if not lines:
-            # 仅当库内已无文档（全部删除）才清空简介；文档仍在但摘要缺失属生成失败，保持原值
-            if not docs and current:
-                await self._write_description(kb_id, "")
-            return
-        if not force and current:
-            return
-        resolved = await self._resolve_model()
-        if resolved is None:
-            return
-        model, model_id, is_platform = resolved
-        limit = summary_input_limit(getattr(model, "context_size", None))
+    async def _describe(self, kb_id: str, lines: list[str], model: Any, limit: int) -> None:
         prompt = _DESC_PROMPT.format(listing="\n".join(lines)[:limit])
-        for attempt in range(_MAX_ATTEMPTS):
-            try:
-                async with self._call_scope(model, model_id, is_platform):
-                    response = await model([_message(prompt)])
-                text = clean_line(response_text(response), KB_DESCRIPTION_MAX_CHARS)
-                if text:
-                    await self._write_description(kb_id, text)
-                return
-            except AuxiliaryRoundError as exc:
-                if attempt + 1 >= _MAX_ATTEMPTS:
-                    LOGGER.debug(
-                        "kb.description_round_rejected kb_id=%s error_class=%s",
-                        kb_id,
-                        type(exc).__name__,
-                    )
-                    return
-                await asyncio.sleep(_RETRY_DELAY_SECONDS)
-            except Exception as exc:  # noqa: BLE001 - 简介失败保持原值
-                LOGGER.debug(
-                    "kb.description_failed kb_id=%s error_class=%s",
-                    kb_id,
-                    type(exc).__name__,
-                )
-                return
+        try:
+            response = await model([_message(prompt)])
+        except Exception as exc:  # noqa: BLE001 - 简介失败保持原值
+            LOGGER.debug(
+                "kb.description_failed kb_id=%s error_class=%s", kb_id, type(exc).__name__
+            )
+            return
+        text = clean_line(response_text(response), KB_DESCRIPTION_MAX_CHARS)
+        if text:
+            await self._write_description(kb_id, text)
 
     async def _write_description(self, kb_id: str, description: str) -> None:
         if kb_id in self._cancelled:
             return
         try:
-            await self._kb_api.update_knowledge_base(
-                kb_id, {"description": description}
-            )
+            await self._kb_api.update_knowledge_base(kb_id, {"description": description})
         except Exception as exc:  # noqa: BLE001 - 写回失败静默
             LOGGER.debug(
                 "kb.description_write_failed kb_id=%s error_class=%s",

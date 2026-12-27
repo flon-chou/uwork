@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -38,6 +39,7 @@ class KbBindings:
         self._storage = storage
         self._store = local_store
         self._spaces = spaces_manager
+        self._session_lock = asyncio.Lock()
 
     # —— 空间绑定 ——
 
@@ -111,10 +113,11 @@ class KbBindings:
         return found
 
     async def _find_session(self, session_id: str) -> tuple[str, Any]:
-        for agent_id, session in await self._list_all_sessions():
-            if str(session.id) == session_id:
-                return agent_id, session
-        raise LookupError("会话不存在")
+        # 官方存储 get_session 仅按 (user_id, session_id) 取行（忽略 agent_id），免全量扫描
+        record = await self._storage.get_session(self._account_id, "", session_id)
+        if record is None:
+            raise LookupError("会话不存在")
+        return str(record.agent_id), record
 
     @staticmethod
     def _attached_ids(record: Any) -> list[str]:
@@ -149,32 +152,34 @@ class KbBindings:
         self, session_id: str, kb_ids: list[str]
     ) -> list[str]:
         clean = list(dict.fromkeys(str(kb_id) for kb_id in kb_ids))
-        for kb_id in clean:
-            if not await self._kb_exists(kb_id):
-                raise KbError(SESSION_KB_NOT_FOUND, "会话挂接的知识库不存在或已删除")
-        agent_id, record = await self._find_session(session_id)
-        await self._write_session_ids(agent_id, session_id, record, clean)
+        async with self._session_lock:
+            for kb_id in clean:
+                if not await self._kb_exists(kb_id):
+                    raise KbError(SESSION_KB_NOT_FOUND, "会话挂接的知识库不存在或已删除")
+            agent_id, record = await self._find_session(session_id)
+            await self._write_session_ids(agent_id, session_id, record, clean)
         return clean
 
     async def clear_kb_from_sessions(self, kb_id: str) -> int:
         """删库级联：从全部会话挂接中移除该库（失败按单会话跳过，不影响删库）。"""
         cleaned = 0
-        for agent_id, record in await self._list_all_sessions():
-            ids = self._attached_ids(record)
-            if kb_id not in ids:
-                continue
-            remaining = [item for item in ids if item != kb_id]
-            try:
-                await self._write_session_ids(
-                    agent_id, str(record.id), record, remaining
-                )
-                cleaned += 1
-            except Exception as exc:  # noqa: BLE001 - 删库级联清理尽力而为
-                LOGGER.debug(
-                    "kb.session_attach_cleanup_skipped kb_id=%s error_class=%s",
-                    kb_id,
-                    type(exc).__name__,
-                )
+        async with self._session_lock:
+            for agent_id, record in await self._list_all_sessions():
+                ids = self._attached_ids(record)
+                if kb_id not in ids:
+                    continue
+                remaining = [item for item in ids if item != kb_id]
+                try:
+                    await self._write_session_ids(
+                        agent_id, str(record.id), record, remaining
+                    )
+                    cleaned += 1
+                except Exception as exc:  # noqa: BLE001 - 删库级联清理尽力而为
+                    LOGGER.debug(
+                        "kb.session_attach_cleanup_skipped kb_id=%s error_class=%s",
+                        kb_id,
+                        type(exc).__name__,
+                    )
         return cleaned
 
 

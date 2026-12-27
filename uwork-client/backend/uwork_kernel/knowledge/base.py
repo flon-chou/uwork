@@ -28,8 +28,10 @@ from agentscope.app.storage import KnowledgeBaseRecord
 from agentscope.rag import ApproxTokenChunker, Chunk, ChunkerBase, KnowledgeBase, QdrantStore
 
 from uwork_kernel.knowledge.importer import LOCAL_PARSERS, OfficialKbApi
+from uwork_kernel.model import config as model_config
 from uwork_kernel.model.catalog import ModelCatalogUnavailable
 from uwork_kernel.model.config import AccountMemoryModels
+from uwork_kernel.model.custom import configured_custom_models
 from uwork_kernel.model.descriptor import platform_catalog_entry
 from uwork_kernel.model.gateway import GATEWAY_CREDENTIAL_TYPE
 from uwork_kernel.platform.errors import CodeMessageError
@@ -101,14 +103,33 @@ class KbBlobStore(LocalBlobStore):
         return super()._path_for(key)
 
 
+def _require_local_embedding_available(cfg: Any) -> None:
+    """本地档建库锁定校验：依赖在位、自定义登记仍启用且维度一致（不回落其他模型）。"""
+    if not model_config.ollama_available():
+        raise KbError(KB_EMBEDDING_UNAVAILABLE, "建库锁定的嵌入模型不可用（本地依赖缺失）")
+    credential_id = str(cfg.credential_id)
+    if not credential_id.startswith(model_config.LOCAL_EMBEDDING_CREDENTIAL_PREFIX):
+        return
+    row_id = credential_id.removeprefix(model_config.LOCAL_EMBEDDING_CREDENTIAL_PREFIX)
+    accessor = configured_custom_models()
+    row = None if accessor is None else accessor[0].get(row_id)
+    if row is None or not row.enabled or row.purpose != "embedding":
+        raise KbError(KB_EMBEDDING_UNAVAILABLE, "建库锁定的嵌入模型不可用（已停用或删除）")
+    if row.dimensions != cfg.dimensions:
+        raise KbError(KB_EMBEDDING_UNAVAILABLE, "建库锁定的嵌入模型不可用（维度不一致）")
+
+
 async def require_locked_embedding_available(
     storage: Any, account_id: str, account_models: Any, record: Any
 ) -> None:
-    """建库锁定嵌入模型仍可用（凭据存在；平台模型须在云端目录且可用）。"""
+    """建库锁定嵌入模型仍可用（凭据存在；平台模型须在云端目录且可用；本地档须登记可用）。"""
     cfg = record.data.embedding_model_config
     credential = await storage.get_credential(account_id, cfg.credential_id)
     if credential is None:
         raise KbError(KB_EMBEDDING_UNAVAILABLE, "建库锁定的嵌入模型不可用（凭据缺失）")
+    if cfg.type == model_config.OLLAMA_CREDENTIAL_TYPE:
+        _require_local_embedding_available(cfg)
+        return
     if cfg.type != GATEWAY_CREDENTIAL_TYPE:
         return
     try:
@@ -154,6 +175,12 @@ class IndexingKnowledgeBase(KnowledgeBase):
         document_metadata: dict[str, Any] | None = None,
     ) -> str:
         model = self.embedding_model
+        credential = getattr(model, "credential", None)
+        if getattr(credential, "type", None) == model_config.OLLAMA_CREDENTIAL_TYPE:
+            # 本地档本机直连：不收费、不建辅助轮
+            return await super().insert_document(
+                chunks, document_id=document_id, document_metadata=document_metadata
+            )
         model_id = str(getattr(model, "model", ""))
         async with self._aux_round.open(
             space_id=self._space_id_of(), model_id=model_id

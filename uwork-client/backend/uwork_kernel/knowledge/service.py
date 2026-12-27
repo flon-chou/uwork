@@ -38,6 +38,7 @@ from uwork_kernel.knowledge.projection import (
 from uwork_kernel.knowledge.provisioning import KbProvisioner
 from uwork_kernel.knowledge.store import KbLocalStore
 from uwork_kernel.knowledge.summary import KbSummaryService
+from uwork_kernel.model.gateway import GATEWAY_CREDENTIAL_TYPE
 
 __all__ = [
     "KB_NOT_FOUND",
@@ -127,8 +128,8 @@ class KbService:
             storage=storage,
         )
 
-    def _on_documents_changed(self, kb_id: str) -> None:
-        self._summaries.schedule(kb_id)
+    def _on_documents_changed(self, kb_id: str, removed: bool = False) -> None:
+        self._summaries.schedule(kb_id, force=removed)
 
     # —— 错误映射 ——
 
@@ -305,7 +306,7 @@ class KbService:
     # —— 检索（轮外辅助轮归属） ——
 
     async def _search_with_round(
-        self, kb_id: str, query: str, top_k: int, reply_id: str
+        self, kb_id: str, query: str, top_k: int, reply_id: str | None
     ) -> list[dict[str, Any]]:
         try:
             handle = await self._manager.resolve_knowledge(self._account_id, kb_id)
@@ -315,7 +316,7 @@ class KbService:
                 "建库锁定的嵌入模型不可用，不回落其他模型",
             ) from exc
         model = getattr(handle, "embedding_model", None)
-        if model is not None and hasattr(model, "reply_hint"):
+        if reply_id is not None and model is not None and hasattr(model, "reply_hint"):
             model.reply_hint = reply_id
         results = await handle.search([query], top_k=top_k)
         return [
@@ -334,8 +335,11 @@ class KbService:
     ) -> list[dict[str, Any]]:
         record = await self._require_record(kb_id)
         await self._ensure_embedding_available(record)
-        model_id = record.data.embedding_model_config.model
+        cfg = record.data.embedding_model_config
+        if cfg.type != GATEWAY_CREDENTIAL_TYPE:
+            # 本地档本机直连：不收费、不建辅助轮
+            return await self._search_with_round(kb_id, query, top_k, None)
         async with self._aux_round.open(
-            space_id=self._space_id_of(), model_id=model_id
+            space_id=self._space_id_of(), model_id=str(cfg.model)
         ) as reply_id:
             return await self._search_with_round(kb_id, query, top_k, reply_id)

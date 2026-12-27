@@ -262,3 +262,46 @@ async def test_binding_endpoints_contract_and_error_codes(
                 f"/v1/sessions/{session_id}/knowledge-bases"
             )
             assert read_back.json() == {"kb_ids": [kb.kb_id]}
+
+
+async def test_session_attach_lookup_uses_direct_get_session_without_full_scan(
+    tmp_path: Path, cloud: FakeCloud, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        kb = await stack.service.create_kb("直查库")
+        _agent_id, session_id = await _make_session(stack.app, "direct")
+
+        async def _no_scan(_user_id: str) -> list[object]:
+            raise AssertionError("会话挂接读写不应全量扫描 agent/session")
+
+        monkeypatch.setattr(stack.storage, "list_agents", _no_scan)
+        assert await stack.service.bindings.set_session_kb_ids(
+            session_id, [kb.kb_id]
+        ) == [kb.kb_id]
+        assert await stack.service.bindings.get_session_kb_ids(session_id) == [
+            kb.kb_id
+        ]
+
+
+async def test_org_space_binding_allowed_and_listed(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        bindings = stack.service.bindings
+        kb = await stack.service.create_kb("组织库")
+        org_space_id = "orgspace00001"
+        with sqlite3.connect(stack.platform_db) as conn:
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute(
+                "INSERT INTO business_space"
+                " (id, owner_type, owner_id, name, kind, default_session_id, status,"
+                "  folder_limit, cloud_version, synced_at, created_at, updated_at)"
+                " VALUES (?, 'organization', 'org-1', '组织空间', 'normal', NULL,"
+                " 'active', 16, 3, '2026-12-27T00:00:00+00:00', 't', 't')",
+                (org_space_id,),
+            )
+        await bindings.bind_space_kb(org_space_id, kb.kb_id)
+        views = await bindings.list_space_kbs(org_space_id)
+        assert [view["kb_id"] for view in views] == [kb.kb_id]
+        spaces = await bindings.list_kb_spaces(kb.kb_id)
+        assert {"space_id": org_space_id, "name": "组织空间"} in spaces

@@ -812,3 +812,94 @@ async def test_build_app_kb_wiring_and_endpoints_with_ticket(
         ) as anonymous:
             denied = await anonymous.get("/v1/kb")
             assert denied.status_code == 401, "票据门"
+
+
+async def test_create_import_search_kb_with_local_embedding_tier(
+    tmp_path: Path, cloud: FakeCloud, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+    from types import ModuleType, SimpleNamespace
+    from typing import Any
+
+    from tests.support.knowledge_fake_cloud import vector_of
+    from uwork_kernel.model import config as model_config
+    from uwork_kernel.model import custom as custom_models
+    from uwork_kernel.model.custom_store import CustomModelSecretStore, CustomModelStore
+
+    fake_clients: list[Any] = []
+
+    class FakeOllamaClient:
+        def __init__(self, host: str | None = None) -> None:
+            self.host = host
+            self._client = SimpleNamespace(base_url=host or "http://localhost:11434")
+
+        async def embed(self, **kwargs: Any) -> Any:
+            dimensions = int(kwargs["dimensions"])
+            embeddings = [vector_of(str(item), dimensions) for item in kwargs["input"]]
+            return SimpleNamespace(
+                embeddings=embeddings, prompt_eval_count=len(kwargs["input"])
+            )
+
+    def fake_async_client(host: str | None = None) -> FakeOllamaClient:
+        client = FakeOllamaClient(host)
+        fake_clients.append(client)
+        return client
+
+    fake_ollama = ModuleType("ollama")
+    fake_ollama.AsyncClient = fake_async_client  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "ollama", fake_ollama)
+    monkeypatch.setattr(model_config, "ollama_available", lambda: True)
+
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        store = CustomModelStore(stack.platform_db)
+        monkeypatch.setattr(custom_models, "_STORE", store)
+        monkeypatch.setattr(custom_models, "_SECRETS", CustomModelSecretStore())
+        row = store.create(
+            label="本地向量",
+            provider="custom",
+            protocol="openai",
+            base_url="http://127.0.0.1:11434",
+            upstream_model="nomic-embed-text",
+            context_size=8192,
+            supports_thinking=False,
+            credential_id="cred-local-kb-1",
+            purpose="embedding",
+            dimensions=8,
+        )
+        cloud.defaults["memory_model_id"] = None
+        cloud.defaults["embedding_model_id"] = f"byok:{row.id}"
+
+        meta = await stack.service.create_kb("本地档库")
+        assert meta.embedding_model == f"byok:{row.id}"
+        assert meta.dimensions == 8
+        record = await stack.storage.get_knowledge_base(stack.account, meta.kb_id)
+        assert record is not None
+        cfg = record.data.embedding_model_config
+        assert cfg.type == "ollama_credential"
+        assert cfg.model == "nomic-embed-text"
+        assert cfg.dimensions == 8
+        credential = await stack.storage.get_credential(stack.account, cfg.credential_id)
+        assert credential is not None
+        assert credential.data.get("type") == "ollama_credential"
+        assert credential.data.get("host") == "http://127.0.0.1:11434"
+
+        doc = write_import_file(tmp_path, "本地.md", "本地档检索素材 AlphaLocal。" * 100)
+        runs = await stack.service.import_docs(meta.kb_id, [doc])
+        settled = await wait_docs(stack.service, meta.kb_id, [runs[0]["doc_id"]])
+        assert settled[0]["state"] == "ready", settled[0]["error_detail"]
+        assert cloud.embedding_snapshot() == []
+        assert fake_clients and fake_clients[0].host == "http://127.0.0.1:11434"
+        hits = await stack.service.search(meta.kb_id, "AlphaLocal")
+        assert hits, "本地档检索命中"
+        assert cloud.embedding_snapshot() == [], "本地档不经网关"
+        assert stack.aux.opened == [], "本地档不建辅助轮"
+
+        store.delete(row.id)
+        with pytest.raises(KbError) as search_exc:
+            await stack.service.search(meta.kb_id, "AlphaLocal")
+        assert search_exc.value.code == KB_EMBEDDING_UNAVAILABLE
+        with pytest.raises(KbError) as import_exc:
+            await stack.service.import_docs(
+                meta.kb_id, [write_import_file(tmp_path, "x.md", "x")]
+            )
+        assert import_exc.value.code == KB_EMBEDDING_UNAVAILABLE

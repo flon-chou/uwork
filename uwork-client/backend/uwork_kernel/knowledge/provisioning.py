@@ -1,7 +1,8 @@
-"""知识库建库编排（§8.19.2；US-CLI-103）：账号级向量模型解析、平台凭据与官方建库。
+"""知识库建库编排（§8.19.2；US-CLI-103）：账号级向量模型解析、平台/本地档凭据与官方建库。
 
-建库取账号级向量模型（平台向量模型经网关）并锁定于官方库记录；维度按云端目录与
-官方 DimensionPolicy 校验；模型缺失/本地档未接入时显式 VECTOR_MODEL_REQUIRED 不回落。
+建库取账号级向量模型并锁定于官方库记录：平台向量模型经网关凭据；本地档（自定义模型
+BYOK 前缀）经官方 OllamaCredential 本机直连，不收费不建轮；维度按云端目录/自定义登记值与
+官方 DimensionPolicy 校验；模型缺失/不可用显式 VECTOR_MODEL_REQUIRED 不回落。
 """
 
 from __future__ import annotations
@@ -18,12 +19,14 @@ from uwork_kernel.knowledge.base import (
     KbMeta,
 )
 from uwork_kernel.knowledge.importer import RAW_DIR, OfficialKbError
+from uwork_kernel.model import config as model_config
 from uwork_kernel.model.config import (
     PLATFORM_CREDENTIAL_ID,
     VECTOR_MODEL_REQUIRED,
     ModelConfigUnavailable,
 )
 from uwork_kernel.model.custom_store import BYOK_MODEL_PREFIX
+from uwork_kernel.model.descriptor import REASON_MODEL_UNAVAILABLE
 from uwork_kernel.model.gateway import GATEWAY_CREDENTIAL_TYPE
 from uwork_kernel.transport.client import OfficialClientError
 
@@ -52,7 +55,12 @@ class KbProvisioner:
         self._account_models = account_models
         self._server_url = server_url.rstrip("/")
 
-    async def _resolve_account_embedding_model(self) -> tuple[str, int]:
+    async def _require_dimension_policy(self, dimensions: int) -> None:
+        policy = await self._manager.get_dimension_policy()
+        if not policy.accepts(dimensions):
+            raise KbError(KB_EMBEDDING_LOCKED, "嵌入维度不符合官方维度策略")
+
+    async def _resolve_account_embedding_model(self) -> tuple[str, int, Any | None]:
         if self._account_models is None:
             raise ModelConfigUnavailable(VECTOR_MODEL_REQUIRED, "账号级向量模型解析器未装配")
         try:
@@ -63,14 +71,19 @@ class KbProvisioner:
         if not model_id:
             raise ModelConfigUnavailable(VECTOR_MODEL_REQUIRED, "账号级向量模型未配置")
         if model_id.startswith(BYOK_MODEL_PREFIX):
-            raise ModelConfigUnavailable(
-                VECTOR_MODEL_REQUIRED, f"本地档向量模型尚未接入，不回落其他模型：{model_id}"
-            )
+            local_row = self._account_models.local_embedding_row(model_id)
+            if not model_config.ollama_available():
+                raise ModelConfigUnavailable(
+                    VECTOR_MODEL_REQUIRED,
+                    "本地档向量模型运行依赖缺失：ollama",
+                    reason=REASON_MODEL_UNAVAILABLE,
+                )
+            dimensions = int(local_row.dimensions)
+            await self._require_dimension_policy(dimensions)
+            return model_id, dimensions, local_row
         dimensions = await self._account_models.read_platform_embedding_dimensions(model_id)
-        policy = await self._manager.get_dimension_policy()
-        if not policy.accepts(dimensions):
-            raise KbError(KB_EMBEDDING_LOCKED, "嵌入维度不符合官方维度策略")
-        return model_id, dimensions
+        await self._require_dimension_policy(dimensions)
+        return model_id, dimensions, None
 
     async def _ensure_platform_credential(self, model_id: str) -> str:
         config = {
@@ -87,21 +100,45 @@ class KbProvisioner:
             raise KbError(KB_EMBEDDING_UNAVAILABLE, "平台向量模型凭据未就绪") from exc
         return str(credential_id)
 
+    async def _ensure_local_credential(self, local_row: Any) -> str:
+        config = {
+            "type": model_config.OLLAMA_CREDENTIAL_TYPE,
+            "credential_id": model_config.local_embedding_credential_id(str(local_row.id)),
+            "base_url": str(local_row.base_url),
+            "model": str(local_row.upstream_model),
+        }
+        try:
+            credential_id = await self._official.ensure_credential(config)
+        except OfficialClientError as exc:
+            raise KbError(KB_EMBEDDING_UNAVAILABLE, "本地档向量模型凭据未就绪") from exc
+        return str(credential_id)
+
     async def create_kb(self, name: str) -> KbMeta:
         clean = name.strip()
         if not clean:
             raise ValueError("请输入知识库名称")
-        model_id, dimensions = await self._resolve_account_embedding_model()
-        credential_id = await self._ensure_platform_credential(model_id)
-        payload = {
-            "name": clean,
-            "embedding_model_config": {
+        model_id, dimensions, local_row = await self._resolve_account_embedding_model()
+        if local_row is None:
+            credential_id = await self._ensure_platform_credential(model_id)
+            embedding_config: dict[str, Any] = {
                 "type": GATEWAY_CREDENTIAL_TYPE,
                 "credential_id": credential_id,
                 "model": model_id,
                 "dimensions": dimensions,
                 "parameters": {},
-            },
+            }
+        else:
+            credential_id = await self._ensure_local_credential(local_row)
+            embedding_config = {
+                "type": model_config.OLLAMA_CREDENTIAL_TYPE,
+                "credential_id": credential_id,
+                "model": str(local_row.upstream_model),
+                "dimensions": dimensions,
+                "parameters": {},
+            }
+        payload = {
+            "name": clean,
+            "embedding_model_config": embedding_config,
             "chunker_config": {"type": "approx_token", "parameters": {}},
         }
         try:

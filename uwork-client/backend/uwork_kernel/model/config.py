@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 from dataclasses import dataclass
 from typing import Any
 
@@ -37,6 +38,17 @@ MEMORY_MODEL_REQUIRED = "MEMORY_MODEL_REQUIRED"
 VECTOR_MODEL_REQUIRED = "VECTOR_MODEL_REQUIRED"
 RERANK_MODEL_UNAVAILABLE = "RERANK_MODEL_UNAVAILABLE"
 DECISION_MODEL_UNAVAILABLE = "DECISION_MODEL_UNAVAILABLE"
+OLLAMA_CREDENTIAL_TYPE = "ollama_credential"
+LOCAL_EMBEDDING_CREDENTIAL_PREFIX = "uwork-local-embedding-"
+
+
+def ollama_available() -> bool:
+    """本地档嵌入依赖官方 OllamaEmbeddingModel 运行期所需的 ``ollama`` 包。"""
+    return importlib.util.find_spec("ollama") is not None
+
+
+def local_embedding_credential_id(row_id: str) -> str:
+    return f"{LOCAL_EMBEDDING_CREDENTIAL_PREFIX}{row_id}"
 
 
 def _decision_unavailable(message: str, reason: str) -> ModelConfigUnavailable:
@@ -197,7 +209,7 @@ class AccountMemoryModels:
                 reason=model_catalog.REASON_DEFAULTS_UNCONFIGURED,
             )
 
-        chat_model = self._build_chat_model(memory_model_id)
+        chat_model = await self._build_chat_model(memory_model_id)
         embedding_model = await self._build_embedding_model(embedding_model_id)
         return MemoryModels(
             chat_model=chat_model,
@@ -332,14 +344,23 @@ class AccountMemoryModels:
                 "账号级记忆模型未配置",
                 reason=model_catalog.REASON_DEFAULTS_UNCONFIGURED,
             )
-        return self._build_chat_model(model_id, stream=stream), model_id
+        return await self._build_chat_model(model_id, stream=stream), model_id
 
-    def _build_chat_model(self, model_id: str, *, stream: bool = True) -> ChatModelBase:
+    async def _build_chat_model(self, model_id: str, *, stream: bool = True) -> ChatModelBase:
         if model_id.startswith(BYOK_MODEL_PREFIX):
             return self._custom_chat_model(model_id)
+        context_size = await self._platform_chat_context_window(model_id)
         return model_catalog.build_gateway_chat_model(
-            self._server_url, model_id, stream=stream
+            self._server_url, model_id, stream=stream, context_size=context_size
         )
+
+    async def _platform_chat_context_window(self, model_id: str) -> int | None:
+        """平台记忆模型上下文窗口取云端目录真实值（不可达时不阻断，回落网关默认值）。"""
+        try:
+            rows = await self.read_models_catalog()
+        except model_catalog.ModelCatalogUnavailable:
+            return None
+        return model_descriptor.platform_context_window(rows, model_id)
 
     async def _build_embedding_model(self, model_id: str) -> EmbeddingModelBase[Any]:
         if model_id.startswith(BYOK_MODEL_PREFIX):
@@ -394,8 +415,11 @@ class AccountMemoryModels:
             parameters=ByokGatewayChatModel.Parameters(thinking_enable=False),
         )
 
-    def _custom_embedding_model(self, model_id: str) -> EmbeddingModelBase[Any]:
-        """本地档向量模型：官方 OllamaCredential＋OllamaEmbeddingModel 本机直连。"""
+    def local_embedding_row(self, model_id: str) -> Any:
+        """本地档向量模型登记行校验（启用态/用途/维度）；不可用显式拒绝不回落。"""
+        return self._custom_embedding_row(model_id)
+
+    def _custom_embedding_row(self, model_id: str) -> Any:
         accessor = configured_custom_models()
         if accessor is None:
             raise ModelConfigUnavailable(
@@ -411,13 +435,18 @@ class AccountMemoryModels:
                 f"自定义向量模型不可用：{model_id}",
                 reason=model_descriptor.REASON_MODEL_UNAVAILABLE,
             )
-        dimensions = row.dimensions
-        if dimensions is None or dimensions <= 0:
+        if row.dimensions is None or row.dimensions <= 0:
             raise ModelConfigUnavailable(
                 VECTOR_MODEL_REQUIRED,
                 f"向量模型缺少维度信息：{model_id}",
                 reason=model_descriptor.REASON_DIMENSION_MISSING,
             )
+        return row
+
+    def _custom_embedding_model(self, model_id: str) -> EmbeddingModelBase[Any]:
+        """本地档向量模型：官方 OllamaCredential＋OllamaEmbeddingModel 本机直连。"""
+        row = self._custom_embedding_row(model_id)
+        dimensions = int(row.dimensions)
         credential = OllamaCredential(host=row.base_url)
         try:
             model: EmbeddingModelBase[Any] = OllamaEmbeddingModel(

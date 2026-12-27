@@ -18,6 +18,7 @@ import logging
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from functools import partial
 from typing import Any
 
 from agentscope.message import Msg, TextBlock
@@ -36,6 +37,7 @@ CONTEXT_SAFETY_RATIO = 0.5
 _MIN_INPUT_CHARS = 64
 _SETTLE_POLL_SECONDS = 3.0
 _SETTLE_TIMEOUT_SECONDS = 180.0
+_SETTLE_RETRY_SECONDS = 5.0
 _DEBOUNCE_SECONDS = 0.05
 _MAX_ATTEMPTS = 3
 _RETRY_DELAY_SECONDS = 5.0
@@ -119,13 +121,16 @@ class KbSummaryService:
         self._space_id_of = space_id_of
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._dirty: set[str] = set()
+        self._force: set[str] = set()
         self._cancelled: set[str] = set()
 
     # —— 调度 ——
 
-    def schedule(self, kb_id: str) -> None:
+    def schedule(self, kb_id: str, *, force: bool = False) -> None:
         """请求一次重算（调度即返回；同库在途时合并为一次尾部重跑）。"""
         self._cancelled.discard(kb_id)
+        if force:
+            self._force.add(kb_id)
         task = self._tasks.get(kb_id)
         if task is not None and not task.done():
             self._dirty.add(kb_id)
@@ -133,16 +138,13 @@ class KbSummaryService:
         self._dirty.discard(kb_id)
         task = asyncio.create_task(self._drain(kb_id), name=f"kb-summary:{kb_id}")
         self._tasks[kb_id] = task
-
-        def _cleanup(done: asyncio.Task[None], key: str = kb_id) -> None:
-            self._on_done(key, done)
-
-        task.add_done_callback(_cleanup)
+        task.add_done_callback(partial(self._on_done, kb_id))
 
     def cancel(self, kb_id: str) -> None:
         """删库时停止在途任务，防止清理后回写摘要。"""
         self._cancelled.add(kb_id)
         self._dirty.discard(kb_id)
+        self._force.discard(kb_id)
         task = self._tasks.pop(kb_id, None)
         if task is not None and not task.done():
             task.cancel()
@@ -155,28 +157,38 @@ class KbSummaryService:
         await asyncio.sleep(_DEBOUNCE_SECONDS)
         while True:
             self._dirty.discard(kb_id)
+            force = kb_id in self._force
+            self._force.discard(kb_id)
+            pending = False
             try:
-                await self._run_once(kb_id)
+                pending = await self._run_once(kb_id, force=force)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - 摘要/简介失败一律静默不写
                 LOGGER.debug(
                     "kb.summary_skipped kb_id=%s error_class=%s", kb_id, type(exc).__name__
                 )
-            if kb_id not in self._dirty:
+            if kb_id in self._cancelled:
                 break
+            if kb_id in self._dirty:
+                continue
+            if not pending:
+                break
+            # 等库内文档处理完超时后仍有在途文档：延迟复检，避免大片就绪摘要长期挂起
+            await asyncio.sleep(_SETTLE_RETRY_SECONDS)
+            self._dirty.add(kb_id)
 
     # —— 单次运行 ——
 
-    async def _run_once(self, kb_id: str) -> None:
+    async def _run_once(self, kb_id: str, *, force: bool = False) -> bool:
         if kb_id in self._cancelled:
-            return
+            return False
         record = await self._storage.get_knowledge_base(self._account_id, kb_id)
         if record is None:
-            return
+            return False
         await self._await_settled(kb_id)
         if kb_id in self._cancelled:
-            return
+            return False
         docs = await self._storage.list_knowledge_documents(self._account_id, kb_id)
         doc_ids = {str(doc.id) for doc in docs}
         changed = self._prune_orphans(kb_id, doc_ids)
@@ -188,7 +200,10 @@ class KbSummaryService:
         ]
         if missing:
             changed = await self._generate_summaries(kb_id, missing) or changed
-        await self._recompute_description(kb_id, docs, force=changed)
+        await self._recompute_description(kb_id, docs, force=changed or force)
+        return any(
+            str(getattr(doc, "status", "")) not in ("ready", "error") for doc in docs
+        )
 
     def _prune_orphans(self, kb_id: str, doc_ids: set[str]) -> bool:
         changed = False
@@ -248,11 +263,11 @@ class KbSummaryService:
         if not prepared:
             return False
         for attempt in range(_MAX_ATTEMPTS):
-            wrote = False
+            wrote = [False]
             try:
                 async with self._call_scope(model, model_id, is_platform):
-                    wrote = await self._summarize_docs(kb_id, prepared, model)
-                return wrote
+                    await self._summarize_docs(kb_id, prepared, model, wrote)
+                return wrote[0]
             except AuxiliaryRoundError as exc:
                 if attempt + 1 >= _MAX_ATTEMPTS:
                     LOGGER.debug(
@@ -260,13 +275,13 @@ class KbSummaryService:
                         kb_id,
                         type(exc).__name__,
                     )
-                    return wrote
+                    return wrote[0]
                 await asyncio.sleep(_RETRY_DELAY_SECONDS)
             except Exception as exc:  # noqa: BLE001 - 生成失败静默不写
                 LOGGER.debug(
                     "kb.summary_failed kb_id=%s error_class=%s", kb_id, type(exc).__name__
                 )
-                return wrote
+                return wrote[0]
         return False
 
     async def _prepare_docs(
@@ -285,9 +300,8 @@ class KbSummaryService:
         return prepared
 
     async def _summarize_docs(
-        self, kb_id: str, prepared: list[tuple[str, str]], model: Any
-    ) -> bool:
-        wrote = False
+        self, kb_id: str, prepared: list[tuple[str, str]], model: Any, wrote: list[bool]
+    ) -> None:
         for doc_id, text in prepared:
             if kb_id in self._cancelled:
                 break
@@ -296,8 +310,7 @@ class KbSummaryService:
             if not summary:
                 continue
             self._local_store.put_summary(kb_id, doc_id, summary)
-            wrote = True
-        return wrote
+            wrote[0] = True
 
     async def _read_blob(self, blob_uri: str) -> bytes:
         chunks: list[bytes] = []

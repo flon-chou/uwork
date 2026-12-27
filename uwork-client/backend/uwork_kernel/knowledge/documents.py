@@ -45,7 +45,7 @@ class KbDocuments:
         blob_store: object,
         manager: object,
         local_store: Any = None,
-        on_documents_changed: Callable[[str], None] | None = None,
+        on_documents_changed: Callable[[str, bool], None] | None = None,
     ) -> None:
         self._account_id = account_id
         self._kb_api = kb_api
@@ -59,7 +59,7 @@ class KbDocuments:
         if removed_doc_id is not None and self._local_store is not None:
             self._local_store.delete_summary(kb_id, removed_doc_id)
         if self._on_documents_changed is not None:
-            self._on_documents_changed(kb_id)
+            self._on_documents_changed(kb_id, removed_doc_id is not None)
 
     async def _require_kb(self, kb_id: str) -> object:
         record = await self._storage.get_knowledge_base(self._account_id, kb_id)  # type: ignore[attr-defined]

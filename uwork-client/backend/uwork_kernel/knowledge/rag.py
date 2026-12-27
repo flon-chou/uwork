@@ -29,21 +29,13 @@ from agentscope.model import ChatModelBase
 from uwork_kernel.knowledge.availability import KbIdsOf
 from uwork_kernel.knowledge.base import log_session_read_degraded
 from uwork_kernel.knowledge.retrieval_hits import (
+    FATAL_MARKERS,
+    RETRIEVAL_RETRYABLE,
     HitsCollector,
     ObservingKnowledgeBase,
     RetrievalHitsMiddleware,
 )
 from uwork_kernel.knowledge.service import KB_EMBEDDING_UNAVAILABLE, KbError
-
-# 检索失败分型（US-CLI-46 停链 vs 普通故障）
-RETRIEVAL_RETRYABLE = "retryable"
-RETRIEVAL_FATAL_QUOTA = "quota_exhausted"
-RETRIEVAL_FATAL_AUTH = "auth_rejected"
-
-_FATAL_MARKERS = {
-    "[FATAL:QUOTA]": RETRIEVAL_FATAL_QUOTA,
-    "[FATAL:AUTH]": RETRIEVAL_FATAL_AUTH,
-}
 
 # agentic 模式（D-2 落定：工具行判据承载）
 RAG_MODE_AGENTIC = "agentic"
@@ -52,22 +44,6 @@ RAG_MODE_AGENTIC = "agentic"
 _RESUME_EVENT_TYPES = frozenset({"USER_CONFIRM_RESULT", "EXTERNAL_EXECUTION_RESULT"})
 
 logger = logging.getLogger("uwork_kernel.knowledge.rag")
-
-
-class RetrievalFailure(Exception):
-    """检索失败（分类供显式化；官方工具会转为 ERROR 工具结果文本）。"""
-
-    def __init__(self, code: str, detail: str) -> None:
-        marker = (
-            "[FATAL:QUOTA]"
-            if code == RETRIEVAL_FATAL_QUOTA
-            else "[FATAL:AUTH]"
-            if code == RETRIEVAL_FATAL_AUTH
-            else ""
-        )
-        super().__init__(f"{marker}{detail}" if marker else detail)
-        self.code = code
-        self.detail = detail
 
 
 class RetrievalMonitor:
@@ -105,24 +81,29 @@ class RetrievalFailureMiddleware(MiddlewareBase):
         input_kwargs: dict[str, Any],
         next_handler: Callable[[], Any],
     ) -> Any:
-        async for event in next_handler(**input_kwargs):
-            if isinstance(event, ToolResultTextDeltaEvent):
-                self._deltas.setdefault(event.tool_call_id, []).append(event.delta)
-            yield event
-            if isinstance(event, ToolResultEndEvent):
-                for product_event in self._events_for(event):
-                    yield product_event
-        for product_event in self._flush_rerank():
-            yield product_event
+        try:
+            async for event in next_handler(**input_kwargs):
+                if isinstance(event, ToolResultTextDeltaEvent):
+                    self._deltas.setdefault(event.tool_call_id, []).append(event.delta)
+                yield event
+                if isinstance(event, ToolResultEndEvent):
+                    for product_event in self._events_for(event):
+                        yield product_event
+            for product_event in self._flush_rerank():
+                yield product_event
+        finally:
+            # 每轮收口清理，避免共享 monitor 随轮数只增不清
+            self._monitor.failures.clear()
+            self._monitor.rerank_failures.clear()
 
     def _events_for(self, event: ToolResultEndEvent) -> list[Any]:
         from agentscope.event import CustomEvent
 
-        text = "\n".join(self._deltas.pop(event.tool_call_id, []))
+        text = "".join(self._deltas.pop(event.tool_call_id, []))
         if "Search failed" not in text and "No relevant content" not in text:
             return []
         fatal = next(
-            (code for marker, code in _FATAL_MARKERS.items() if marker in text),
+            (code for marker, code in FATAL_MARKERS.items() if marker in text),
             None,
         )
         detail = text.replace("Search failed:", "").strip()
@@ -312,6 +293,15 @@ def build_rag_middleware_factory(
                 raise KbError(
                     KB_EMBEDDING_UNAVAILABLE,
                     f"知识库不可用（不存在或锁定嵌入模型不可用）：{kb_id}",
+                ) from exc
+            except KbError:
+                raise
+            except Exception as exc:  # 构造失败（如网关令牌缺失）统一显式映射，不原样穿透轮装配
+                logger.debug(
+                    "kb.resolve_unavailable kb_id=%s error_class=%s", kb_id, type(exc).__name__
+                )
+                raise KbError(
+                    KB_EMBEDDING_UNAVAILABLE, f"知识库不可用：{kb_id}"
                 ) from exc
             handles.append(handle)
         decision_model: Any = None

@@ -468,3 +468,95 @@ async def test_import_generates_summary_and_description_then_delete_clears(
         await wait_cleared()
         assert stack.service.store.list_summaries(meta.kb_id) == {}
         assert len(cloud.chat_snapshot()) == 2, "清空简介无需再调用模型"
+
+
+async def test_partial_summary_write_still_recomputes_description() -> None:
+    class _PartialModel(_Model):
+        async def __call__(self, messages: list[Any], **_kwargs: Any) -> Any:
+            self.calls += 1
+            self.prompts.append(messages[0].content[0].text)
+            if self.calls == 2:
+                raise RuntimeError("模型调用中断")
+            text = self.texts[min(self.calls - 1, len(self.texts) - 1)]
+            return SimpleNamespace(content=[{"type": "text", "text": text}])
+
+    docs = [_doc("doc-1", "甲.md"), _doc("doc-2", "乙.md")]
+    payloads = {
+        "local://kb/kb-1/doc-1": "甲正文".encode(),
+        "local://kb/kb-1/doc-2": "乙正文".encode(),
+    }
+    model = _PartialModel(["甲摘要", "新简介"])
+    service, _storage, kb_api, local, _aux = _service(
+        docs=docs, payloads=payloads, description="旧简介", model=model
+    )
+
+    await service._run_once(KB_ID)  # noqa: SLF001
+
+    assert local.list_summaries(KB_ID) == {"doc-1": "甲摘要"}
+    assert kb_api.updates == [{"kb_id": KB_ID, "description": "新简介"}]
+
+
+async def test_pending_docs_followup_reschedules_after_settle_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(summary_module, "_DEBOUNCE_SECONDS", 0.0)
+    monkeypatch.setattr(summary_module, "_SETTLE_POLL_SECONDS", 0.005)
+    monkeypatch.setattr(summary_module, "_SETTLE_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr(summary_module, "_SETTLE_RETRY_SECONDS", 0.02)
+    docs = [_doc("doc-1", "甲.md", status="pending"), _doc("doc-2", "乙.md")]
+    payloads = {
+        "local://kb/kb-1/doc-1": "甲正文".encode(),
+        "local://kb/kb-1/doc-2": "乙正文".encode(),
+    }
+    model = _Model(["摘要二", "简介一", "摘要一", "简介二"])
+    service, _storage, kb_api, local, _aux = _service(
+        docs=docs, payloads=payloads, model=model
+    )
+
+    service.schedule(KB_ID)
+    task = service._tasks[KB_ID]  # noqa: SLF001
+    for _ in range(200):
+        if local.get_summary(KB_ID, "doc-2") == "摘要二":
+            break
+        await asyncio.sleep(0.005)
+    assert local.get_summary(KB_ID, "doc-2") == "摘要二"
+    docs[0].status = "ready"
+    await asyncio.wait_for(task, timeout=2.0)
+
+    assert local.list_summaries(KB_ID) == {"doc-1": "摘要一", "doc-2": "摘要二"}
+    assert kb_api.updates[-1]["description"] == "简介二"
+
+
+async def test_partial_delete_updates_description_from_remaining_summary(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    def responder(body: dict[str, Any]) -> str:
+        prompt = str(body.get("messages", [{}])[-1].get("content", ""))
+        if "请用一句" in prompt:
+            return "甲文档摘要" if "甲文档内容" in prompt else "乙文档摘要"
+        if "甲文档摘要" in prompt and "乙文档摘要" in prompt:
+            return "同时收录甲与乙"
+        return "仅收录甲文档"
+
+    cloud.chat_text = responder
+    async with official_kb_stack(tmp_path, cloud) as stack:
+        meta = await stack.service.create_kb("部分删除库")
+        doc_a = write_import_file(tmp_path, "甲.md", "甲文档内容" * 80)
+        doc_b = write_import_file(tmp_path, "乙.md", "乙文档内容" * 80)
+        runs = await stack.service.import_docs(meta.kb_id, [doc_a, doc_b])
+        doc_ids = [run["doc_id"] for run in runs]
+        await wait_docs(stack.service, meta.kb_id, doc_ids)
+
+        async def wait_for(description: str) -> None:
+            deadline = asyncio.get_running_loop().time() + 10
+            while asyncio.get_running_loop().time() < deadline:
+                kbs = await stack.service.list_kbs()
+                if kbs[0]["description"] == description:
+                    return
+                await asyncio.sleep(0.05)
+            raise AssertionError(f"库简介未更新为：{description}")
+
+        await wait_for("同时收录甲与乙")
+        await stack.service.documents.delete_document(meta.kb_id, doc_ids[1])
+        await wait_for("仅收录甲文档")
+        assert set(stack.service.store.list_summaries(meta.kb_id)) == {doc_ids[0]}

@@ -96,18 +96,22 @@ def build_gateway_chat_model(
     *,
     reply_hint: str = "unattributed",
     stream: bool = True,
+    context_size: int | None = None,
 ) -> GatewayChatModel:
     """记忆模型专用网关实例：恒 ``thinking_enable=False``（不跟随用户档位）。"""
     credential = GatewayCredential(
         api_key=SecretStr(GATEWAY_TOKEN_PLACEHOLDER),
         base_url=_gateway_base_url(server_url),
     )
-    model = GatewayChatModel(
-        credential=credential,
-        model=model_id,
-        parameters=GatewayChatModel.Parameters(thinking_enable=False),
-        stream=stream,
-    )
+    kwargs: dict[str, Any] = {
+        "credential": credential,
+        "model": model_id,
+        "parameters": GatewayChatModel.Parameters(thinking_enable=False),
+        "stream": stream,
+    }
+    if context_size is not None:
+        kwargs["context_size"] = context_size
+    model = GatewayChatModel(**kwargs)
     model.reply_hint = reply_hint
     return model
 

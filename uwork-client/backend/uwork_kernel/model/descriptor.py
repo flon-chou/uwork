@@ -70,6 +70,14 @@ def parse_embedding_dimensions(raw: Any) -> int | None:
     return raw
 
 
+def platform_context_window(rows: list[dict[str, Any]] | None, model_id: str) -> int | None:
+    """目录下发的模型上下文窗口：仅接受正整数，缺失/非法返回 None。"""
+    for row in rows or []:
+        if isinstance(row, dict) and row.get("model_id") == model_id:
+            return parse_embedding_dimensions(row.get("context_window"))
+    return None
+
+
 def platform_catalog_entry(
     rows: list[dict[str, Any]] | None, model_id: str
 ) -> PlatformCatalogEntry | None:

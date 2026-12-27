@@ -138,10 +138,14 @@ class OfficialClient:
         raise OfficialClientError("官方建 agent 响应缺少 agent_id")
 
     def _credential_data(self, config: dict[str, Any]) -> dict[str, Any]:
-        if str(config["type"]) == "uwork_gateway_credential":
+        credential_type = str(config["type"])
+        if credential_type == "uwork_gateway_credential":
             return platform_credential_data(str(config["credential_id"]), str(config["base_url"]))
+        if credential_type == "ollama_credential":
+            return {"id": str(config["credential_id"]), "type": "ollama_credential",
+                    "name": "UWork Local Embedding", "host": str(config.get("base_url") or "")}
         return {
-            "type": str(config["type"]),
+            "type": credential_type,
             "name": "UWork BYOK Model Gateway",
             "api_key": GATEWAY_TOKEN_PLACEHOLDER,
             "base_url": str(config["base_url"]),

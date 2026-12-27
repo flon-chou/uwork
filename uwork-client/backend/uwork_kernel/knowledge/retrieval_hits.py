@@ -18,12 +18,94 @@ from typing import Any
 from agentscope.event import CustomEvent, ToolResultEndEvent, ToolResultTextDeltaEvent
 from agentscope.middleware import MiddlewareBase
 
+from uwork_kernel.platform.runtime_auth import KERNEL_AUTH_UNAVAILABLE
+from uwork_kernel.turn.provider_error import extract_provider_error
+
 logger = logging.getLogger("uwork_kernel.knowledge.retrieval_hits")
 
 RETRIEVAL_HITS_EVENT = "retrieval_hits"
 SNIPPET_MAX_CHARS = 300
 _MATCH_TEXT_CHARS = 60
 _SOURCE_PREFIX = "(source: "
+
+# 检索失败分型（US-CLI-46 停链 vs 普通故障）
+RETRIEVAL_RETRYABLE = "retryable"
+RETRIEVAL_FATAL_QUOTA = "quota_exhausted"
+RETRIEVAL_FATAL_AUTH = "auth_rejected"
+
+FATAL_MARKERS = {
+    "[FATAL:QUOTA]": RETRIEVAL_FATAL_QUOTA,
+    "[FATAL:AUTH]": RETRIEVAL_FATAL_AUTH,
+}
+_QUOTA_CODES = frozenset({"BILLING_QUOTA_EXCEEDED", "BILLING_INSUFFICIENT_CREDIT"})
+_AUTH_CODES = frozenset(
+    {"GATEWAY_TOKEN_INVALID", "BILLING_SUBJECT_SUSPENDED", KERNEL_AUTH_UNAVAILABLE}
+)
+
+
+class RetrievalFailure(Exception):
+    """检索失败（分类供显式化；官方工具会转为 ERROR 工具结果文本）。"""
+
+    def __init__(self, code: str, detail: str) -> None:
+        marker = (
+            "[FATAL:QUOTA]"
+            if code == RETRIEVAL_FATAL_QUOTA
+            else "[FATAL:AUTH]"
+            if code == RETRIEVAL_FATAL_AUTH
+            else ""
+        )
+        super().__init__(f"{marker}{detail}" if marker else detail)
+        self.code = code
+        self.detail = detail
+
+
+def _exception_chain(exc: BaseException) -> list[BaseException]:
+    chain: list[BaseException] = []
+    seen: set[int] = set()
+    stack: list[BaseException | None] = [exc]
+    while stack:
+        current = stack.pop()
+        while current is not None and id(current) not in seen:
+            seen.add(id(current))
+            chain.append(current)
+            nested = getattr(current, "exceptions", None)
+            if isinstance(nested, (list, tuple)):
+                stack.extend(item for item in nested if isinstance(item, BaseException))
+            current = current.__cause__ or current.__context__
+    return chain
+
+
+def classify_retrieval_fatal(exc: BaseException) -> str | None:
+    """网关配额耗尽/鉴权拒绝 → fatal 分类；普通检索故障返回 None（G1）。"""
+    statuses: set[int] = set()
+    codes: set[str] = set()
+    for item in _exception_chain(exc):
+        for attr in ("status_code", "status"):
+            value = getattr(item, attr, None)
+            if isinstance(value, int) and not isinstance(value, bool):
+                statuses.add(value)
+        response = getattr(item, "response", None)
+        status = getattr(response, "status_code", None)
+        if isinstance(status, int) and not isinstance(status, bool):
+            statuses.add(status)
+        for attr in ("body", "detail"):
+            raw = getattr(item, attr, None)
+            if isinstance(raw, dict):
+                code = raw.get("code") or raw.get("type")
+                if isinstance(code, str) and code:
+                    codes.add(code)
+    payload = extract_provider_error(exc)
+    if payload is not None:
+        provider_code = str(payload.get("provider_code") or "")
+        if provider_code:
+            codes.add(provider_code)
+        if str(payload.get("error_type") or "") in ("authentication", "permission"):
+            return RETRIEVAL_FATAL_AUTH
+    if codes & _QUOTA_CODES or 402 in statuses:
+        return RETRIEVAL_FATAL_QUOTA
+    if codes & _AUTH_CODES or statuses & {401, 403}:
+        return RETRIEVAL_FATAL_AUTH
+    return None
 
 
 def _chunk_text(content: Any) -> str:
@@ -207,12 +289,20 @@ class ObservingKnowledgeBase:
         score_threshold: Any = None,
         **kwargs: Any,
     ) -> list[Any]:
-        results = await self._inner.search(
-            queries,
-            top_k=top_k,
-            score_threshold=score_threshold,
-            **kwargs,
-        )
+        try:
+            results = await self._inner.search(
+                queries,
+                top_k=top_k,
+                score_threshold=score_threshold,
+                **kwargs,
+            )
+        except Exception as exc:
+            fatal = classify_retrieval_fatal(exc)
+            if fatal is not None:
+                raise RetrievalFailure(
+                    fatal, "检索依赖的模型调用配额耗尽或鉴权被拒"
+                ) from exc
+            raise
         try:
             self._collector.record_candidates(
                 str(self._kb_id), str(self._kb_name), list(results)
@@ -225,9 +315,15 @@ class ObservingKnowledgeBase:
 
 
 __all__ = [
+    "FATAL_MARKERS",
     "HitsCollector",
     "ObservingKnowledgeBase",
+    "RETRIEVAL_FATAL_AUTH",
+    "RETRIEVAL_FATAL_QUOTA",
     "RETRIEVAL_HITS_EVENT",
+    "RETRIEVAL_RETRYABLE",
+    "RetrievalFailure",
     "RetrievalHitsMiddleware",
     "SNIPPET_MAX_CHARS",
+    "classify_retrieval_fatal",
 ]

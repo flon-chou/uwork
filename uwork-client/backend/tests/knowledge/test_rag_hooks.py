@@ -42,15 +42,20 @@ from tests.support.knowledge_stack import (
 from uwork_kernel.knowledge.availability import build_kb_ids_of
 from uwork_kernel.knowledge.base import session_kb_ids_reader
 from uwork_kernel.knowledge.rag import (
-    RETRIEVAL_FATAL_AUTH,
-    RETRIEVAL_FATAL_QUOTA,
-    RETRIEVAL_RETRYABLE,
     KbAttributionMiddleware,
     RecordingRerankModel,
-    RetrievalFailure,
     RetrievalFailureMiddleware,
     RetrievalMonitor,
     build_rag_middleware_factory,
+)
+from uwork_kernel.knowledge.retrieval_hits import (
+    RETRIEVAL_FATAL_AUTH,
+    RETRIEVAL_FATAL_QUOTA,
+    RETRIEVAL_RETRYABLE,
+    HitsCollector,
+    ObservingKnowledgeBase,
+    RetrievalFailure,
+    classify_retrieval_fatal,
 )
 from uwork_kernel.knowledge.store import KbLocalStore
 from uwork_kernel.model import gateway as gateway_module
@@ -319,7 +324,7 @@ async def test_retrieval_failure_explicit_retryable_event() -> None:
     assert "retrieval_failed" in names
     failed = next(e for e in events if getattr(e, "name", "") == "retrieval_failed")
     assert failed.value["retryable"] is True
-    assert monitor.failures[0]["code"] == RETRIEVAL_RETRYABLE
+    assert monitor.failures == [], "每轮收口清理 monitor，避免只增不清"
 
 
 async def test_retrieval_fatal_quota_and_auth_stop_chain() -> None:
@@ -344,7 +349,7 @@ async def test_retrieval_fatal_quota_and_auth_stop_chain() -> None:
         assert fatal.value["code"] == code
         assert fatal.value["retryable"] is False
         assert "停止后续调用" in fatal.value["detail"]
-        assert monitor.failures[-1]["code"] == code
+        assert monitor.failures == [], "每轮收口清理 monitor，避免只增不清"
 
 
 def _stream_of(*events: Any) -> Any:
@@ -582,6 +587,66 @@ def test_retrieval_failure_marker_strings() -> None:
     assert "[FATAL" not in str(normal)
 
 
+class _GatewayError(RuntimeError):
+    def __init__(self, status_code: int, body: dict[str, Any] | None = None) -> None:
+        super().__init__("gateway call failed")
+        self.status_code = status_code
+        self.body = body or {}
+
+
+class _FailingSearchKb:
+    def __init__(self, error: Exception) -> None:
+        self.name = "kb-fatal"
+        self.description = ""
+        self._error = error
+
+    async def search(self, _queries: Any, **_kwargs: Any) -> list[Any]:
+        raise self._error
+
+
+async def test_gateway_quota_and_auth_errors_raise_fatal_marker() -> None:
+    cases = [
+        (_GatewayError(402, {"code": "BILLING_INSUFFICIENT_CREDIT"}), RETRIEVAL_FATAL_QUOTA),
+        (_GatewayError(200, {"code": "BILLING_QUOTA_EXCEEDED"}), RETRIEVAL_FATAL_QUOTA),
+        (_GatewayError(401, {"code": "GATEWAY_TOKEN_INVALID"}), RETRIEVAL_FATAL_AUTH),
+        (_GatewayError(403), RETRIEVAL_FATAL_AUTH),
+        (RuntimeError("连接超时"), None),
+    ]
+    for error, expected in cases:
+        assert classify_retrieval_fatal(error) == expected
+        collector = HitsCollector()
+        proxy = ObservingKnowledgeBase(
+            _FailingSearchKb(error), kb_id="kb-1", kb_name="库", collector=collector
+        )
+        if expected is None:
+            with pytest.raises(RuntimeError):
+                await proxy.search(["问题"])
+            continue
+        with pytest.raises(RetrievalFailure) as exc:
+            await proxy.search(["问题"])
+        assert exc.value.code == expected
+        assert "[FATAL:" in str(exc.value)
+
+
+async def test_retrieval_fatal_marker_reaches_official_tool_result() -> None:
+    class _FakeManager:
+        async def resolve_knowledge(self, _user_id: str, _kb_id: str) -> Any:
+            return _FailingSearchKb(_GatewayError(402, {"code": "BILLING_QUOTA_EXCEEDED"}))
+
+    async def kb_ids_of(
+        _u: str, _a: str, _s: str, _w: Any = None
+    ) -> list[str]:
+        return ["kb-1"]
+
+    factory = build_rag_middleware_factory(_FakeManager(), kb_ids_of)
+    middlewares = await factory(ACCOUNT, "agent", "session-fatal")
+    rag = next(m for m in middlewares if type(m).__name__ == "RAGMiddleware")
+    tool = (await rag.list_tools())[0]
+    result = await tool.call(query="问题")
+    text = "".join(getattr(block, "text", "") for block in result.content)
+    assert "[FATAL:QUOTA]" in text
+
+
 async def test_session_attachments_persist_across_restart(
     tmp_path: Path, cloud: FakeCloud
 ) -> None:
@@ -752,3 +817,26 @@ async def test_rag_factory_wraps_handles_with_observing_proxy_and_hits_event(
             "chunk_index", "total_chunks", "score", "snippet", "page", "slide",
         }
         assert len(cloud.embedding_snapshot()) == embedding_before + 1, "无额外检索调用"
+
+
+async def test_handle_resolution_construction_failure_maps_kb_embedding_unavailable() -> None:
+    from fastapi import HTTPException
+
+    from uwork_kernel.knowledge.service import KB_EMBEDDING_UNAVAILABLE, KbError
+
+    class _BadManager:
+        async def resolve_knowledge(self, _user_id: str, _kb_id: str) -> Any:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "KERNEL_AUTH_UNAVAILABLE", "message": "内核未持有网关令牌"},
+            )
+
+    async def kb_ids_of(
+        _u: str, _a: str, _s: str, _w: Any = None
+    ) -> list[str]:
+        return ["kb-1"]
+
+    factory = build_rag_middleware_factory(_BadManager(), kb_ids_of)
+    with pytest.raises(KbError) as exc:
+        await factory(ACCOUNT, "agent", "session-map")
+    assert exc.value.code == KB_EMBEDDING_UNAVAILABLE

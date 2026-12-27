@@ -100,6 +100,7 @@ async def test_resolve_builds_gateway_models_from_defaults() -> None:
     assert [request.url.path for request in captured] == [
         "/api/v1/model-defaults",
         "/api/v1/models",
+        "/api/v1/models",
     ]
     assert captured[0].headers["authorization"] == "Bearer login-token"
     assert isinstance(models.chat_model, GatewayChatModel)
@@ -343,8 +344,11 @@ async def test_custom_embedding_model_uses_official_ollama_direct_connection(
         {**DEFAULTS, "embedding_model_id": BYOK_MODEL_PREFIX + row.id},
         captured=requests,
     ).resolve()
-    # 解析只读账号默认配置；不经网关、不触发预检或建轮
-    assert [request.url.path for request in requests] == ["/api/v1/model-defaults"]
+    # 解析只读账号默认配置与模型目录（窗口）；不经网关、不触发预检或建轮
+    assert [request.url.path for request in requests] == [
+        "/api/v1/model-defaults",
+        "/api/v1/models",
+    ]
     assert isinstance(models.embedding_model, OllamaEmbeddingModel)
     assert not isinstance(models.embedding_model, GatewayEmbeddingModel)
     credential = models.embedding_model.credential
@@ -638,3 +642,21 @@ def test_gateway_credential_is_official_credential_type() -> None:
     credential = GatewayCredential(api_key="sk-not-placeholder", base_url="http://x/v1")
     assert isinstance(credential, CredentialBase)
     assert credential.type == "uwork_gateway_credential"
+
+
+async def test_platform_memory_model_uses_catalog_context_window() -> None:
+    catalog = [
+        {
+            "model_id": "qwen3.8-flash",
+            "is_available": True,
+            "capabilities": ["text"],
+            "context_window": 65536,
+        },
+        *CATALOG,
+    ]
+    models = await _client(
+        {**DEFAULTS, "memory_model_id": "qwen3.8-flash"},
+        catalog=catalog,
+    ).resolve()
+    assert isinstance(models.chat_model, GatewayChatModel)
+    assert models.chat_model.context_size == 65536

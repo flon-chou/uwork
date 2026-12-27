@@ -71,7 +71,7 @@
 - 预览先校验 §11.6 同一 hard deny→范围优先级（上传即同意免询问，单次 grant 为机械闭环）；任何授权不能覆盖硬 deny 或协议根范围。「用系统应用打开」不经协议，但仍先做同一校验，deny 命中不可预览亦不可系统打开。此受限协议不是通用工具沙箱修复。
 - 失败显式：文件已删／越界／类型不支持给明确原因；正文不缓存到云端；在线网页预览归 §11.10、远端文件预览归 US-CLI-69（P2，待定稿）。
 - PDF 说明（2026-12-25）：应用内 Chromium 内置阅读器在主窗口只出空壳、沙箱帧内被屏蔽（同一构建、同一协议、同一字节下已逐项排除并登记），统一预览改用 pdf.js 自渲染、不再依赖内置阅读器；「用系统应用打开」保留为看原始排版的补充入口（原件按原文件名落临时副本，字节只在本机）。
-- 依赖与风险：pdfjs-dist（需随包 worker 与 cMaps／standard fonts）、docx-preview、xlsx、pptx-preview；体积与打包方式在实施阶段核验；SheetJS npm 版最后发布于 2023-07、pptx-preview 还原度有限，均登记为风险。
+- 依赖与风险：pdfjs-dist（需随包 worker 与 cMaps／standard fonts）、docx-preview、SheetJS、pptx-preview；体积与打包方式在实施阶段核验。**SheetJS 安全**：npm 公开版 0.18.5 受原型污染（CVE-2023-30533）与 ReDoS（CVE-2024-22363）影响，修复版（≥0.20.2）仅在 SheetJS 官方 CDN 分发——解析的是用户不可信文件，故 Excel 渲染取官方 CDN ≥0.20.2（或改 exceljs，但仅支持 .xlsx、不支持 .xls／.csv），不用 npm 0.18.5；pptx-preview 还原度有限，渲染失败回落文字视图。
 
 ## 11.8 内核监管守护（US-CLI-62，P1）
 

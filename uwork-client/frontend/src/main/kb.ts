@@ -1,8 +1,8 @@
 /**
  * 本地知识库 IPC 面（阶段 5 M-4「留统筹」收口；US-CLI-75；§8.13 /v1/kb 面）：
  * renderer → preload → main → 内核本地 /v1/kb 端点族（票据通道，形制沿 workspace.ts）。
- * 文件经 b64 载体过 IPC（渲染层 content 文本 → content_b64）；云嵌入告知先于导入
- * （confirmed_disclosure 由渲染层确认后置真）。渲染层零 electron 导入（GUARDRAIL-14）。
+ * 文件经 b64 载体过 IPC（渲染层 content 文本 → content_b64）；无外发告知确认门（ADR-046）。
+ * 渲染层零 electron 导入（GUARDRAIL-14）。
  */
 
 import { ipcMain } from "electron";
@@ -114,23 +114,13 @@ export function registerKbIpc(): void {
     kernelKbJson(`/v1/kb/${encodeURIComponent(kbId)}/docs`),
   );
 
-  // 云嵌入告知（POST /v1/kb/{id}/disclosure；先告知后导入，US-CLI-75）
-  ipcMain.handle(
-    "kb:disclosure",
-    (_e, kbId: string, files: { filename: string }[]) =>
-      kernelKbJson(`/v1/kb/${encodeURIComponent(kbId)}/disclosure`, {
-        method: "POST",
-        body: { files: toB64Files((files ?? []).map((f) => ({ ...f, content: "" }))), confirmed_disclosure: false },
-      }),
-  );
-
-  // 文档导入（POST /v1/kb/{id}/import；告知确认后置真）
+  // 文档导入（POST /v1/kb/{id}/import；无外发告知确认门，直接受理）
   ipcMain.handle(
     "kb:importDocs",
-    (_e, kbId: string, files: { filename: string; content: string }[], confirmed: boolean) =>
+    (_e, kbId: string, files: { filename: string; content: string }[]) =>
       kernelKbJson(`/v1/kb/${encodeURIComponent(kbId)}/import`, {
         method: "POST",
-        body: { files: toB64Files(files ?? []), confirmed_disclosure: confirmed === true },
+        body: { files: toB64Files(files ?? []) },
       }),
   );
 

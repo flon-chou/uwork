@@ -66,21 +66,10 @@ KB_NOT_FOUND = "KB_NOT_FOUND"
 KB_EMBEDDING_LOCKED = "KB_EMBEDDING_LOCKED"
 KB_EMBEDDING_UNAVAILABLE = "KB_EMBEDDING_UNAVAILABLE"
 KB_CONFIRM_REQUIRED = "KB_CONFIRM_REQUIRED"
-KB_DISCLOSURE_REQUIRED = "KB_DISCLOSURE_REQUIRED"
 
 
 class KbError(CodeMessageError):
     """知识库域产品错误（code＋中文提示）。"""
-
-
-def require_disclosure(confirmed: bool) -> None:
-    """云嵌入告知确认门（H-1：b64 物化前先过门，未确认零落盘）。"""
-    if confirmed:
-        return
-    raise KbError(
-        KB_DISCLOSURE_REQUIRED,
-        "云嵌入告知未确认：须先确认外发片段/目标服务/费用（US-CLI-75）",
-    )
 
 
 @dataclass

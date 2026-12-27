@@ -4,7 +4,7 @@
   ``embedding_dimensions`` 与 DimensionPolicy 校验；缺失/本地档未就绪显式拒绝不回落；
 - 导入经官方端点与索引 worker（本地 Parser 解析、状态机 ready/error 显式），
   文档嵌入走辅助轮归属并逐调用带合成轮标识；
-- 云嵌入告知确认门先行（未确认零落盘）；删库级联＋二次确认；锁定模型不可用
+- 导入直接受理（无外发告知确认门，2026-12-27 裁定）；删库级联＋二次确认；锁定模型不可用
   显式失败；检索辅助轮归属；重建索引按保留源文件重派生态；跨账号隔离；
 - 旧自研 manifest/docs.json 与自研句柄注册表不再产生。
 """
@@ -49,7 +49,6 @@ from uwork_kernel.knowledge.projection import (
 from uwork_kernel.knowledge.provisioning import KbProvisioner
 from uwork_kernel.knowledge.service import (
     KB_CONFIRM_REQUIRED,
-    KB_DISCLOSURE_REQUIRED,
     KB_EMBEDDING_LOCKED,
     KB_EMBEDDING_UNAVAILABLE,
     KB_NOT_FOUND,
@@ -156,12 +155,7 @@ async def test_import_pipeline_reaches_ready_and_embeds_via_aux_round(
         doc = write_import_file(
             tmp_path, "note.md", "# 标题\n" + "政务文档整理素材。" * 400
         )
-        disclosure = await stack.service.cloud_embedding_disclosure(meta.kb_id, [doc])
-        assert disclosure["outbound"] == "文档中的文字片段和文档名，以及你在对话中提出的问题"
-        assert disclosure["target_service"] == "平台的文档处理服务"
-        assert disclosure["cost"] == "按用量计费，从积分中扣除"
-        assert disclosure["requires_confirmation"] is True
-        runs = await stack.service.import_docs(meta.kb_id, [doc], confirmed_disclosure=True)
+        runs = await stack.service.import_docs(meta.kb_id, [doc])
         assert runs[0]["state"] == "processing"
         assert runs[0]["size"] == doc.path.stat().st_size
         assert "status" not in runs[0] and "chunks" not in runs[0]
@@ -215,19 +209,32 @@ async def test_import_pipeline_reaches_ready_and_embeds_via_aux_round(
         }
 
 
-async def test_import_requires_disclosure_confirmation_zero_disk(
+async def test_import_accepts_directly_without_disclosure_gate(
     tmp_path: Path, cloud: FakeCloud
 ) -> None:
+    """取消外发告知确认门后导入直接受理，disclosure 端点退役（ADR-046）。"""
     async with official_kb_stack(tmp_path, cloud) as stack:
         meta = await stack.service.create_kb("资料")
         doc = write_import_file(tmp_path, "a.txt", "内容")
-        with pytest.raises(KbError) as exc:
-            await stack.service.import_docs(meta.kb_id, [doc], confirmed_disclosure=False)
-        assert exc.value.code == KB_DISCLOSURE_REQUIRED
-        assert await stack.storage.list_knowledge_documents(stack.account, meta.kb_id) == []
-        raw_dir = stack.account_dir / "knowledge_bases" / meta.kb_id / "raw"
-        assert list(raw_dir.iterdir()) == []
-        assert cloud.embedding_snapshot() == []
+        runs = await stack.service.import_docs(meta.kb_id, [doc])
+        assert runs and runs[0]["state"] == "processing"
+        app = FastAPI()
+        app.include_router(build_kb_router(stack.service))
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://kernel",
+            trust_env=False,
+        ) as client:
+            retired = await client.post(
+                f"/v1/kb/{meta.kb_id}/disclosure", json={"files": []}
+            )
+            assert retired.status_code == 404
+            direct = await client.post(
+                f"/v1/kb/{meta.kb_id}/import",
+                json={"files": [{"filename": "b.txt", "content_b64": "eA=="}]},
+            )
+            assert direct.status_code == 200, direct.text
+            assert direct.json()["runs"][0]["state"] == "processing"
 
 
 async def test_import_failure_explicit_error_state(
@@ -237,7 +244,7 @@ async def test_import_failure_explicit_error_state(
         meta = await stack.service.create_kb("失败显式")
         bad = write_import_file(tmp_path, "broken.pdf", b"\x00\x01 not a pdf")
         runs = await stack.service.import_docs(
-            meta.kb_id, [bad], confirmed_disclosure=True
+            meta.kb_id, [bad]
         )
         run = (await wait_docs(stack.service, meta.kb_id, [runs[0]["doc_id"]]))[0]
         assert run["state"] == "failed"
@@ -254,7 +261,7 @@ async def test_delete_kb_cascades_with_confirmation(
         meta = await stack.service.create_kb("待删")
         doc = write_import_file(tmp_path, "x.txt", "素材" * 50)
         runs = await stack.service.import_docs(
-            meta.kb_id, [doc], confirmed_disclosure=True
+            meta.kb_id, [doc]
         )
         await wait_docs(stack.service, meta.kb_id, [runs[0]["doc_id"]])
         with pytest.raises(KbError) as exc:
@@ -298,7 +305,7 @@ async def test_locked_embedding_unavailable_explicit_without_fallback(
         doc = write_import_file(tmp_path, "u.md", "素材" * 20)
         with pytest.raises(KbError) as import_exc:
             await stack.service.import_docs(
-                meta.kb_id, [doc], confirmed_disclosure=True
+                meta.kb_id, [doc]
             )
         assert import_exc.value.code == KB_EMBEDDING_UNAVAILABLE
         with pytest.raises(KbError) as search_exc:
@@ -325,12 +332,12 @@ async def test_search_scoped_to_attached_kb_only(
         )
         run_a = (
             await stack.service.import_docs(
-                kb_a.kb_id, [doc_a], confirmed_disclosure=True
+                kb_a.kb_id, [doc_a]
             )
         )[0]
         run_b = (
             await stack.service.import_docs(
-                kb_b.kb_id, [doc_b], confirmed_disclosure=True
+                kb_b.kb_id, [doc_b]
             )
         )[0]
         await wait_docs(stack.service, kb_a.kb_id, [run_a["doc_id"]])
@@ -355,7 +362,7 @@ async def test_rebuild_index_derived_state(
         meta = await stack.service.create_kb("重建")
         doc = write_import_file(tmp_path, "r.md", "重建素材 RebuildMark。" * 400)
         runs = await stack.service.import_docs(
-            meta.kb_id, [doc], confirmed_disclosure=True
+            meta.kb_id, [doc]
         )
         old_id = runs[0]["doc_id"]
         first = (await wait_docs(stack.service, meta.kb_id, [old_id]))[0]
@@ -453,7 +460,7 @@ async def test_locked_embedding_unavailable_when_catalog_unavailable(
         doc = write_import_file(tmp_path, "gone.md", "素材" * 20)
         with pytest.raises(KbError) as import_exc:
             await stack.service.import_docs(
-                meta.kb_id, [doc], confirmed_disclosure=True
+                meta.kb_id, [doc]
             )
         assert import_exc.value.code == KB_EMBEDDING_UNAVAILABLE
         with pytest.raises(KbError) as search_exc:
@@ -617,7 +624,7 @@ async def test_list_docs_keyword_filters_by_name(
         alpha = write_import_file(tmp_path, "alpha.md", "Alpha 内容")
         beta = write_import_file(tmp_path, "beta.md", "Beta 内容")
         await stack.service.import_docs(
-            meta.kb_id, [alpha, beta], confirmed_disclosure=True
+            meta.kb_id, [alpha, beta]
         )
         rows = await stack.service.list_docs(meta.kb_id, keyword="alpha")
         assert [row["filename"] for row in rows] == ["alpha.md"]
@@ -693,24 +700,9 @@ async def test_build_app_kb_wiring_and_endpoints_with_ticket(
             content = ("端点素材 AlphaMark 独特内容。" * 200).encode()
             payload_b64 = base64.b64encode(content).decode()
             files = [{"filename": "note.md", "content_b64": payload_b64}]
-            disc = await client.post(
-                f"/v1/kb/{kb_id}/disclosure",
-                json={"files": files, "confirmed_disclosure": False},
-            )
-            assert disc.status_code == 200, disc.text
-            assert disc.json()["requires_confirmation"] is True
-            denied = await client.post(
-                f"/v1/kb/{kb_id}/import",
-                json={
-                    "files": [{"filename": "note.md", "content_b64": payload_b64}],
-                    "confirmed_disclosure": False,
-                },
-            )
-            assert denied.status_code == 400
-            assert denied.json()["detail"]["code"] == KB_DISCLOSURE_REQUIRED
             imported = await client.post(
                 f"/v1/kb/{kb_id}/import",
-                json={"files": files, "confirmed_disclosure": True},
+                json={"files": files},
             )
             assert imported.status_code == 200, imported.text
             runs = imported.json()["runs"]

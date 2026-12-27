@@ -126,7 +126,7 @@ async def test_delete_document_removes_list_storage_and_raw(
         kb = await stack.service.create_kb("删文档")
         source = write_import_file(tmp_path, "note.md", "删除测试素材。" * 50)
         runs = await stack.service.import_docs(
-            kb.kb_id, [source], confirmed_disclosure=True
+            kb.kb_id, [source]
         )
         doc_id = runs[0]["doc_id"]
         await wait_docs(stack.service, kb.kb_id, [doc_id])
@@ -161,7 +161,7 @@ async def test_document_content_matches_uploaded_bytes(
         kb = await stack.service.create_kb("原件")
         source = write_import_file(tmp_path, "content.md", content)
         runs = await stack.service.import_docs(
-            kb.kb_id, [source], confirmed_disclosure=True
+            kb.kb_id, [source]
         )
         doc_id = runs[0]["doc_id"]
 
@@ -197,7 +197,7 @@ async def test_document_text_view_matches_official_parser(
         kb = await stack.service.create_kb("文本视图")
         source = ImportFile(path=docx_path, filename="报告.docx")
         runs = await stack.service.import_docs(
-            kb.kb_id, [source], confirmed_disclosure=True
+            kb.kb_id, [source]
         )
         doc_id = runs[0]["doc_id"]
         settled = (await wait_docs(stack.service, kb.kb_id, [doc_id]))[0]
@@ -225,7 +225,7 @@ async def test_document_text_plain_utf8_and_unsupported(
         text = "# 标题\n正文内容"
         plain = write_import_file(tmp_path, "说明.md", text)
         runs = await stack.service.import_docs(
-            kb.kb_id, [plain], confirmed_disclosure=True
+            kb.kb_id, [plain]
         )
         body = await stack.service.documents.document_text(
             kb.kb_id, runs[0]["doc_id"]
@@ -234,7 +234,7 @@ async def test_document_text_plain_utf8_and_unsupported(
 
         binary = write_import_file(tmp_path, "data.bin", b"\x00\x01\x02")
         runs = await stack.service.import_docs(
-            kb.kb_id, [binary], confirmed_disclosure=True
+            kb.kb_id, [binary]
         )
         async with _client_for(stack.service) as client:
             response = await client.get(
@@ -251,7 +251,7 @@ async def test_retry_failed_document_creates_new_id_searchable(
         kb = await stack.service.create_kb("重试")
         broken = write_import_file(tmp_path, "broken.pdf", b"\x00\x01 not a pdf")
         runs = await stack.service.import_docs(
-            kb.kb_id, [broken], confirmed_disclosure=True
+            kb.kb_id, [broken]
         )
         old_id = runs[0]["doc_id"]
         failed = (await wait_docs(stack.service, kb.kb_id, [old_id]))[0]
@@ -284,7 +284,7 @@ async def test_retry_rejects_missing_source_file(
         kb = await stack.service.create_kb("重试拒绝")
         broken = write_import_file(tmp_path, "broken.pdf", b"\x00\x01 not a pdf")
         runs = await stack.service.import_docs(
-            kb.kb_id, [broken], confirmed_disclosure=True
+            kb.kb_id, [broken]
         )
         old_id = runs[0]["doc_id"]
         await wait_docs(stack.service, kb.kb_id, [old_id])
@@ -304,7 +304,7 @@ async def test_retry_keeps_original_when_reupload_fails(
         kb = await stack.service.create_kb("重试保留")
         broken = write_import_file(tmp_path, "broken.pdf", b"\x00\x01 not a pdf")
         runs = await stack.service.import_docs(
-            kb.kb_id, [broken], confirmed_disclosure=True
+            kb.kb_id, [broken]
         )
         old_id = runs[0]["doc_id"]
         await wait_docs(stack.service, kb.kb_id, [old_id])

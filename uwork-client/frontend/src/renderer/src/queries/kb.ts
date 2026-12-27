@@ -142,13 +142,12 @@ export function useImportDocs(kbId: string) {
   return useMutation({
     mutationFn: async (input: {
       files: { filename: string; content: string }[];
-      confirmed: boolean;
     }): Promise<AuthCallResult> => {
       const bridge = window.uwork.kb;
       if (bridge === undefined) {
         return { status: 503, body: { detail: "知识库通道不可用" } };
       }
-      return bridge.importDocs(kbId, input.files, input.confirmed);
+      return bridge.importDocs(kbId, input.files);
     },
     onSuccess: async (result) => {
       if (result.status === 200) await invalidate();

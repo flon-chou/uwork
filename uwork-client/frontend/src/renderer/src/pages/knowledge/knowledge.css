@@ -198,6 +198,11 @@
   border-inline-end: 1px solid var(--uw-border-subtle);
 }
 
+.uw-kb-add-cost-note {
+  font-size: var(--uw-text-xs);
+  text-align: center;
+}
+
 .uw-kb-doc-list {
   display: flex;
   flex: 1;
@@ -455,22 +460,6 @@
 
 .uw-kb-reader-detail {
   background: transparent;
-}
-
-.uw-kb-disclosure {
-  display: flex;
-  flex-direction: column;
-  gap: var(--uw-space-3);
-}
-
-.uw-kb-disclosure-row {
-  display: grid;
-  gap: var(--uw-space-1);
-  font-size: var(--uw-text-sm);
-}
-
-.uw-kb-disclosure-foot {
-  font-size: var(--uw-text-xs);
 }
 
 .uw-kb-detail-meta {

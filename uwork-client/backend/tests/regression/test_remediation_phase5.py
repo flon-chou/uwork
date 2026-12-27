@@ -1,8 +1,8 @@
 """阶段 5 复审修复轮判据（audit-phase5-client-core-2026-11.md §4/§5）。
 
 - H-1 KB 导入路径劫持：filename 净化统一两处落盘（b64 物化与 raw/）；非法
-  （绝对路径/``..``/分隔符/控制字符/超长）即拒且零落盘；物化时点在云嵌入
-  告知确认之后（未确认＝零物化）。
+  （绝对路径/``..``/分隔符/控制字符/超长）即拒且零落盘；2026-12-27 取消外发
+  告知确认门后导入直接受理（ADR-046），非法文件名仍在物化前拒（零物化）。
 - H-2 marketplace 强制验签 fail-closed：origin=marketplace 缺签名/缺公钥即拒
   ``CAPABILITY_SIGNATURE_REQUIRED``；带签名通过；非市场源不受影响；公钥经
   env ``UWORK_PLATFORM_PUBLIC_KEY`` 装配注入（读取/解码失败视同未注入）；
@@ -121,16 +121,15 @@ def test_h1_materialize_b64_sanitized_landing() -> None:
     assert staged[0].path.read_bytes() == content
 
 
-async def test_h1_import_requires_disclosure_before_materialize(
+async def test_h1_import_sanitizes_filename_without_disclosure_gate(
     tmp_path: Path,
 ) -> None:
-    """未确认告知＝b64 零物化（H-1：物化时点后移至确认之后）。"""
+    """非法文件名在 b64 物化前拒（零物化）；无外发告知确认门，合法导入直接受理。"""
     import httpx
 
     from tests.support.knowledge_fake_cloud import FakeCloud
     from tests.support.knowledge_stack import official_kb_stack
     from uwork_kernel.api.kb import build_kb_router
-    from uwork_kernel.knowledge.service import KB_DISCLOSURE_REQUIRED
 
     cloud = FakeCloud().start()
     try:
@@ -144,25 +143,21 @@ async def test_h1_import_requires_disclosure_before_materialize(
                 base_url="http://kernel",
                 trust_env=False,
             ) as client:
-                denied = await client.post(
-                    f"/v1/kb/{meta.kb_id}/import",
-                    json={"files": [{"filename": "/tmp/evil.md",
-                                     "content_b64": base64.b64encode(b"x").decode()}],
-                          "confirmed_disclosure": False},
-                )
-                assert denied.status_code == 400
-                assert denied.json()["detail"]["code"] == KB_DISCLOSURE_REQUIRED
-                assert _temp_staged() == before  # 未确认＝零物化
-
                 rejected = await client.post(
                     f"/v1/kb/{meta.kb_id}/import",
                     json={"files": [{"filename": "/etc/evil.md",
-                                     "content_b64": base64.b64encode(b"x").decode()}],
-                          "confirmed_disclosure": True},
+                                     "content_b64": base64.b64encode(b"x").decode()}]},
                 )
-                assert rejected.status_code == 422  # 非法文件名拒（确认之后仍拒）
+                assert rejected.status_code == 422  # 非法文件名拒
                 assert not Path("/etc/evil.md").exists()
-                assert _temp_staged() == before
+                assert _temp_staged() == before  # 零物化
+
+                accepted = await client.post(
+                    f"/v1/kb/{meta.kb_id}/import",
+                    json={"files": [{"filename": "ok.md",
+                                     "content_b64": base64.b64encode(b"x").decode()}]},
+                )
+                assert accepted.status_code == 200, accepted.text
     finally:
         cloud.stop()
 
@@ -185,7 +180,6 @@ async def test_h1_stage_rejects_evil_filename_into_raw(tmp_path: Path) -> None:
                 await stack.service.import_docs(
                     meta.kb_id,
                     [ImportFile(path=source, filename="../escape.md")],
-                    confirmed_disclosure=True,
                 )
             assert set(raw_dir.iterdir()) == before  # raw/ 零落盘
     finally:

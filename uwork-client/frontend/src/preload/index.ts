@@ -544,13 +544,10 @@ const api = {
     update: (payload: { kb_id: string; name?: string }) =>
       ipcRenderer.invoke("kb:update", payload),
     docs: (kbId: string) => ipcRenderer.invoke("kb:docs", kbId),
-    disclosure: (kbId: string, files: { filename: string }[]) =>
-      ipcRenderer.invoke("kb:disclosure", kbId, files),
     importDocs: (
       kbId: string,
       files: { filename: string; content: string }[],
-      confirmed: boolean,
-    ) => ipcRenderer.invoke("kb:importDocs", kbId, files, confirmed),
+    ) => ipcRenderer.invoke("kb:importDocs", kbId, files),
     remove: (kbId: string, confirm: boolean) => ipcRenderer.invoke("kb:remove", kbId, confirm),
     removeDoc: (payload: { kb_id: string; doc_id: string }) =>
       ipcRenderer.invoke("kb:removeDoc", payload),

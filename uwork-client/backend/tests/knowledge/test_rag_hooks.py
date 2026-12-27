@@ -87,7 +87,7 @@ async def _make_kb_with_doc(
         f"{keyword} 独有素材：独特内容标记 {keyword}。" * 200,
     )
     runs = await stack.service.import_docs(
-        meta.kb_id, [source], confirmed_disclosure=True
+        meta.kb_id, [source]
     )
     doc_id = runs[0]["doc_id"]
     settled = await wait_docs(stack.service, meta.kb_id, [doc_id])

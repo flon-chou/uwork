@@ -1,13 +1,13 @@
 // 知识库详情页与阅读区判据（US-CLI-205）：左列表右阅读区、六类文档分派、
-// 预览/原文切换、复制/下载/删除、处理中与失败文案、添加文档告知确认门与上限。
+// 预览/原文切换、复制/下载/删除、处理中与失败文案、添加文档直接导入与上限。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App as AntdApp } from "antd";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AuthCallResult, KbCard, KbDocRun, KbDisclosure, KbListResult } from "../../api";
-import { KB_MAX_BATCH_FILES, KB_MAX_FILE_BYTES, docErrorPresentation, docKindOf, docTypeLabel, isCopyableKind } from "../../copy/knowledge";
+import type { AuthCallResult, KbCard, KbDocRun, KbListResult } from "../../api";
+import { KB_COPY, KB_MAX_BATCH_FILES, KB_MAX_FILE_BYTES, docErrorPresentation, docKindOf, docTypeLabel, isCopyableKind } from "../../copy/knowledge";
 import { KB_DOCS_POLL_INTERVAL_MS, kbDocsPollInterval } from "../../queries/kb";
 import KnowledgeDetailPage from "../knowledge/KnowledgeDetailPage";
 
@@ -51,18 +51,9 @@ function ok(body: object = {}): AuthCallResult {
   return { status: 200, body: body as Record<string, unknown> };
 }
 
-const disclosure: KbDisclosure = {
-  outbound: "文档中的文字片段和文档名，以及你在对话中提出的问题",
-  target_service: "平台的文档处理服务",
-  cost: "按用量计费，从积分中扣除",
-  file_count: 1,
-  requires_confirmation: true,
-};
-
 function stubBridge(options: {
   docs?: KbDocRun[];
   files?: { status?: number; body?: object }[];
-  disclosure?: Partial<KbDisclosure>;
   docText?: (docId: string) => AuthCallResult;
   spaces?: { space_id: string; name: string }[];
   preview?: (docId: string) => Promise<{ url: string; expires_at: string }>;
@@ -91,7 +82,6 @@ function stubBridge(options: {
     removeDoc: vi.fn(options.removeDoc ?? (async () => ok({ doc_id: "doc1" }))),
     remove: vi.fn(options.remove ?? (async () => ok({ kb_id: KB_ID, removed_docs: 0 }))),
     update: vi.fn(async () => ok({ kb_id: KB_ID, name: "政务档案库", description: "整理政务资料", created_at: "2026-12-20T00:00:00Z" })),
-    disclosure: vi.fn(async () => ok({ ...disclosure, ...options.disclosure })),
     importDocs: vi.fn(async () => ok({ runs: [{ doc_id: "new1" }] })),
   };
   vi.stubGlobal("uwork", { kb: calls });
@@ -376,52 +366,28 @@ describe("处理中、失败与文档操作", () => {
   });
 });
 
-describe("添加文档与告知确认门", () => {
-  it("选择文件后先出告知确认，确认才导入；措辞为用户语言", async () => {
+describe("添加文档与上限", () => {
+  it("选择文件后直接导入（无外发告知确认门），页面显示非阻断费用提示", async () => {
     const { calls } = stubBridge();
     renderDetail();
     await screen.findByText("政务档案库");
+    expect(screen.getByText(KB_COPY.addCostNotice)).toBeInTheDocument();
     const input = screen.getByLabelText("选择文档");
     fireEvent.change(input, {
       target: { files: [new File(["hello"], "note.md", { type: "text/markdown" })] },
     });
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("添加前请确认")).toBeInTheDocument();
-    expect(within(dialog).getByText("将发送到平台")).toBeInTheDocument();
-    expect(within(dialog).getByText("文档中的文字片段和文档名，以及你在对话中提出的问题")).toBeInTheDocument();
-    expect(within(dialog).getByText("平台的文档处理服务")).toBeInTheDocument();
-    expect(within(dialog).getByText("按用量计费，从积分中扣除")).toBeInTheDocument();
-    expect(within(dialog).getByText("文件本身保存在本机，只有文字片段和文档名会发送")).toBeInTheDocument();
-    expect(calls.importDocs).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole("button", { name: "已知悉，添加文档" }));
     await waitFor(() =>
       expect(calls.importDocs).toHaveBeenCalledWith(
         KB_ID,
         [{ filename: "note.md", content: btoa("hello") }],
-        true,
       ),
     );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText("添加前请确认")).toBeNull();
     expect(await screen.findByText("已添加 1 份文档，正在处理")).toBeInTheDocument();
   });
 
-  it("本地路径不触发告知弹窗直接导入", async () => {
-    const { calls } = stubBridge({ disclosure: { requires_confirmation: false } });
-    renderDetail();
-    await screen.findByText("政务档案库");
-    fireEvent.change(screen.getByLabelText("选择文档"), {
-      target: { files: [new File(["local"], "local.txt", { type: "text/plain" })] },
-    });
-    await waitFor(() =>
-      expect(calls.importDocs).toHaveBeenCalledWith(
-        KB_ID,
-        [{ filename: "local.txt", content: btoa("local") }],
-        true,
-      ),
-    );
-    expect(screen.queryByText("添加前请确认")).toBeNull();
-  });
-
-  it("超出单文件上限提示文件过大且不进入告知", async () => {
+  it("超出单文件上限提示文件过大且不进入导入", async () => {
     const { calls } = stubBridge();
     renderDetail();
     await screen.findByText("政务档案库");
@@ -429,7 +395,7 @@ describe("添加文档与告知确认门", () => {
     Object.defineProperty(big, "size", { value: KB_MAX_FILE_BYTES + 1 });
     fireEvent.change(screen.getByLabelText("选择文档"), { target: { files: [big] } });
     expect(await screen.findByText("文件过大，请拆分后再添加")).toBeInTheDocument();
-    expect(calls.disclosure).not.toHaveBeenCalled();
+    expect(calls.importDocs).not.toHaveBeenCalled();
   });
 
   it("超出单次数量上限提示分批添加", async () => {
@@ -441,11 +407,11 @@ describe("添加文档与告知确认门", () => {
     );
     fireEvent.change(screen.getByLabelText("选择文档"), { target: { files } });
     expect(await screen.findByText(`一次最多添加 ${KB_MAX_BATCH_FILES} 份文档，请分批添加`)).toBeInTheDocument();
-    expect(calls.disclosure).not.toHaveBeenCalled();
+    expect(calls.importDocs).not.toHaveBeenCalled();
   });
 
   it("拖入文件同样走添加流程", async () => {
-    const { calls } = stubBridge({ disclosure: { requires_confirmation: false } });
+    const { calls } = stubBridge();
     renderDetail();
     await screen.findByText("政务档案库");
     const dropzone = screen.getByTestId("kb-dropzone");
@@ -457,7 +423,6 @@ describe("添加文档与告知确认门", () => {
       expect(calls.importDocs).toHaveBeenCalledWith(
         KB_ID,
         [{ filename: "drop.md", content: btoa("drop") }],
-        true,
       ),
     );
   });

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any, cast
 
 from fastapi import APIRouter, HTTPException, Response
@@ -15,17 +14,15 @@ from uwork_kernel.knowledge.documents import (
     KB_DOC_RETRY_UNSUPPORTED,
     KB_DOC_TEXT_UNAVAILABLE,
 )
-from uwork_kernel.knowledge.importer import ImportFile, materialize_b64
+from uwork_kernel.knowledge.importer import materialize_b64
 from uwork_kernel.knowledge.projection import project_created_kb
 from uwork_kernel.knowledge.service import (
     KB_CONFIRM_REQUIRED,
-    KB_DISCLOSURE_REQUIRED,
     KB_EMBEDDING_LOCKED,
     KB_EMBEDDING_UNAVAILABLE,
     KB_NOT_FOUND,
     KbError,
     KbService,
-    require_disclosure,
 )
 from uwork_kernel.model.config import ModelConfigUnavailable, model_config_http_error
 from uwork_kernel.platform.errors import error_to_http
@@ -36,7 +33,6 @@ _STATUS_BY_CODE = {
     KB_CONFIRM_REQUIRED: 422,
     KB_EMBEDDING_LOCKED: 409,
     KB_EMBEDDING_UNAVAILABLE: 409,
-    KB_DISCLOSURE_REQUIRED: 400,
     KB_DOC_NOT_FOUND: 404,
     KB_DOC_TEXT_UNAVAILABLE: 404,
     KB_DOC_RETRY_UNSUPPORTED: 409,
@@ -66,7 +62,6 @@ class KbUpdateRequest(BaseModel):
 
 class KbImportRequest(BaseModel):
     files: list[ImportFilePayload]
-    confirmed_disclosure: bool = False
 
 
 class KbConfirmRequest(BaseModel):
@@ -178,22 +173,13 @@ def build_kb_router(service: KbService) -> APIRouter:
             lambda: service.documents.retry_document(kb_id, doc_id)
         )
 
-    @router.post("/v1/kb/{kb_id}/disclosure")
-    async def disclosure(kb_id: str, body: KbImportRequest) -> dict[str, Any]:
-        files = [
-            ImportFile(path=Path("/dev/null"), filename=f.filename)
-            for f in body.files
-        ]
-        return await _guard(lambda: service.cloud_embedding_disclosure(kb_id, files))
-
     @router.post("/v1/kb/{kb_id}/import")
     async def import_docs(kb_id: str, body: KbImportRequest) -> dict[str, Any]:
-        async def call() -> dict[str, Any]:  # H-1：确认门先行，b64 物化后移至门后
-            require_disclosure(body.confirmed_disclosure)
+        async def call() -> dict[str, Any]:
             staged = materialize_b64(
                 [(item.filename, item.content_b64) for item in body.files]
             )
-            runs = await service.import_docs(kb_id, staged, confirmed_disclosure=True)
+            runs = await service.import_docs(kb_id, staged)
             return {"runs": runs}
 
         payload = await _guard(call)

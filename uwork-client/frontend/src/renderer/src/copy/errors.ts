@@ -37,7 +37,6 @@ const MESSAGES: Record<string, string> = {
   KB_CONFIRM_REQUIRED: "请确认后再继续操作",
   KB_EMBEDDING_LOCKED: "暂时无法继续操作，请稍后重试",
   KB_EMBEDDING_UNAVAILABLE: "暂时无法继续操作，请稍后重试",
-  KB_DISCLOSURE_REQUIRED: "请先确认添加文档的告知内容",
   KB_DOC_NOT_FOUND: "文档不存在或已删除",
   KB_DOC_TEXT_UNAVAILABLE: "此格式暂不支持在线查看",
   KB_DOC_RETRY_UNSUPPORTED: "无法重试，请重新添加文档",

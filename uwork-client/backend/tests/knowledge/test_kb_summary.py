@@ -423,7 +423,7 @@ async def test_import_generates_summary_and_description_then_delete_clears(
             tmp_path, "通知.md", "# 政务通知\n办理流程说明。" * 100
         )
         runs = await stack.service.import_docs(
-            meta.kb_id, [doc], confirmed_disclosure=True
+            meta.kb_id, [doc]
         )
         doc_id = runs[0]["doc_id"]
         settled = await wait_docs(stack.service, meta.kb_id, [doc_id])

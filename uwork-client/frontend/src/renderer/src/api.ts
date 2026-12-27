@@ -707,8 +707,7 @@ interface UworkBridge {
     createReadiness: () => Promise<{ ready: boolean }>;
     update: (payload: KbUpdateInput) => Promise<AuthCallResult>;
     docs: (kbId: string) => Promise<AuthCallResult>;
-    disclosure: (kbId: string, files: {filename: string}[]) => Promise<AuthCallResult>;
-    importDocs: (kbId: string, files: {filename: string; content: string}[], confirmed: boolean) => Promise<AuthCallResult>;
+    importDocs: (kbId: string, files: {filename: string; content: string}[]) => Promise<AuthCallResult>;
     remove: (kbId: string, confirm: boolean) => Promise<AuthCallResult>;
     removeDoc: (payload: KbDocRef) => Promise<AuthCallResult>;
     docText: (payload: KbDocRef) => Promise<AuthCallResult>;
@@ -799,15 +798,6 @@ export interface KbDocRun {
   summary: string;
   created_at: string;
   updated_at: string;
-}
-
-/** 云嵌入告知（US-CLI-75：外发片段/目标服务/费用分别明示）。 */
-export interface KbDisclosure {
-  outbound: string;
-  target_service: string;
-  cost: string;
-  file_count: number;
-  requires_confirmation: boolean;
 }
 
 export interface KbImportResult {

@@ -1,5 +1,5 @@
 """本地知识库服务（US-CLI-75/103/206/208；§8.19.2；ADR-033/038/040）：官方管理器/索引
-worker 承载记录与索引，内核保留告知确认门、锁模型、端点调用、辅助轮、摘要与重建。
+worker 承载记录与索引，内核保留锁模型、端点调用、辅助轮、摘要与重建。
 """
 
 from __future__ import annotations
@@ -13,17 +13,14 @@ from agentscope.app.rag.knowledge_base_manager import KnowledgeBaseNotFoundError
 
 from uwork_kernel.knowledge.base import (
     KB_CONFIRM_REQUIRED,
-    KB_DISCLOSURE_REQUIRED,
     KB_EMBEDDING_LOCKED,
     KB_EMBEDDING_UNAVAILABLE,
     KB_NOT_FOUND,
     KbError,
     KbMeta,
-    require_disclosure,
     require_locked_embedding_available,
 )
 from uwork_kernel.knowledge.bindings import KbBindings
-from uwork_kernel.knowledge.disclosure import build_disclosure
 from uwork_kernel.knowledge.documents import KbDocuments
 from uwork_kernel.knowledge.importer import (
     RAW_DIR,
@@ -47,13 +44,11 @@ __all__ = [
     "KB_EMBEDDING_LOCKED",
     "KB_EMBEDDING_UNAVAILABLE",
     "KB_CONFIRM_REQUIRED",
-    "KB_DISCLOSURE_REQUIRED",
     "RAW_DIR",
     "ImportFile",
     "KbError",
     "KbMeta",
     "KbService",
-    "require_disclosure",
 ]
 
 
@@ -202,19 +197,11 @@ class KbService:
 
     # —— 导入（官方 worker 与状态机） ——
 
-    async def cloud_embedding_disclosure(
-        self, kb_id: str, files: list[ImportFile]
-    ) -> dict[str, Any]:
-        record = await self._require_record(kb_id)
-        return await build_disclosure(record, self._account_models, len(files))
-
     async def import_docs(
         self,
         kb_id: str,
         files: list[ImportFile],
-        confirmed_disclosure: bool,
     ) -> list[dict[str, Any]]:
-        require_disclosure(confirmed_disclosure)
         record = await self._require_record(kb_id)
         await self._ensure_embedding_available(record)
         runs: list[dict[str, Any]] = []

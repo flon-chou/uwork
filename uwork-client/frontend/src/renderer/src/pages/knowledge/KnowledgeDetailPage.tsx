@@ -377,6 +377,9 @@ export default function KnowledgeDetailPage() {
                       <Button type="primary" block onClick={openPicker}>
                         {KB_COPY.addDoc}
                       </Button>
+                      <Typography.Text type="secondary" className="uw-kb-add-cost-note">
+                        {KB_COPY.addCostNotice}
+                      </Typography.Text>
                       <div className="uw-kb-doc-list">
                         {docs.isPending ? (
                           <Skeleton active paragraph={{ rows: 3 }} />

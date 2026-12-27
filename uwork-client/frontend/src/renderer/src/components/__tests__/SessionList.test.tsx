@@ -242,16 +242,24 @@ describe("SessionList（Conversations）", () => {
     await waitFor(() => expect(update).toHaveBeenCalledWith("sp1", { name: "公文整理二" }));
   });
 
-  it("会话菜单含重命名、归档与删除（后两者危险项），不再提供迁移到工作空间", async () => {
+  it("会话菜单含重命名、挂接知识库、归档与删除（后两者危险项），不再提供迁移到工作空间", async () => {
     renderList();
     await userEvent.click(await screen.findByRole("button", { name: "会话操作 按会话一" }));
     expect(screen.getByRole("menuitem", { name: "重命名" }))
       .not.toHaveClass("ant-dropdown-menu-item-danger");
+    expect(screen.getByRole("menuitem", { name: "挂接知识库" }))
+      .not.toHaveClass("ant-dropdown-menu-item-danger");
     const archive = await screen.findByRole("menuitem", { name: "归档" });
     expect(archive).toHaveClass("ant-dropdown-menu-item-danger");
     expect(screen.getByRole("menuitem", { name: "删除" })).toHaveClass("ant-dropdown-menu-item-danger");
-    expect(screen.getAllByRole("menuitem")).toHaveLength(3);
+    expect(screen.getAllByRole("menuitem")).toHaveLength(4);
     expect(screen.queryByText(/迁移到/)).toBeNull();
+  });
+
+  it("空间菜单提供知识库绑定入口（US-CLI-206）", async () => {
+    renderList();
+    await userEvent.click(await screen.findByRole("button", { name: "空间操作 公文整理" }));
+    expect(await screen.findByRole("menuitem", { name: "知识库" })).toBeInTheDocument();
   });
 
   it("会话行重命名走内核改名端点", async () => {

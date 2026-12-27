@@ -11,6 +11,17 @@ import { KB_MAX_BATCH_FILES, KB_MAX_FILE_BYTES, docErrorPresentation, docKindOf,
 import { KB_DOCS_POLL_INTERVAL_MS, kbDocsPollInterval } from "../../queries/kb";
 import KnowledgeDetailPage from "../knowledge/KnowledgeDetailPage";
 
+vi.mock("pdfjs-dist", () => ({
+  GlobalWorkerOptions: { workerSrc: "" },
+  getDocument: () => ({ promise: Promise.reject(new Error("pdf render unavailable in test")) }),
+}));
+vi.mock("docx-preview", () => ({
+  renderAsync: () => Promise.reject(new Error("docx render unavailable in test")),
+}));
+vi.mock("pptx-preview", () => ({
+  init: () => { throw new Error("pptx render unavailable in test"); },
+}));
+
 const KB_ID = "kb0000000001";
 const card: KbCard = {
   kb_id: KB_ID,
@@ -30,6 +41,7 @@ const doc = (overrides: Partial<KbDocRun> = {}): KbDocRun => ({
   state: "ready",
   error_code: null,
   error_detail: null,
+  summary: "",
   created_at: "2026-12-24T10:00:00Z",
   updated_at: "2026-12-24T10:00:00Z",
   ...overrides,
@@ -52,6 +64,7 @@ function stubBridge(options: {
   files?: { status?: number; body?: object }[];
   disclosure?: Partial<KbDisclosure>;
   docText?: (docId: string) => AuthCallResult;
+  spaces?: { space_id: string; name: string }[];
   preview?: (docId: string) => Promise<{ url: string; expires_at: string }>;
   download?: () => Promise<Record<string, unknown>>;
   retry?: () => Promise<AuthCallResult>;
@@ -65,9 +78,10 @@ function stubBridge(options: {
       ok({ media_types: ["text/markdown", "text/plain", "application/pdf"], extensions: [".md", ".txt", ".pdf"] }),
     ),
     previewDoc: vi.fn(options.preview ?? (async (payload: { doc_id: string }) => ({
-      url: `uwork-kb-doc://doc/${KB_ID}/${payload.doc_id}?session=test`,
+      url: `uwork-preview://kb/${KB_ID}/${payload.doc_id}?session=test`,
       expires_at: "2030-01-01T00:00:00Z",
     }))),
+    listSpaces: vi.fn(async () => ok({ spaces: options.spaces ?? [] })),
     openDocExternally: vi.fn(async () => ok({ ok: true })),
     docText: vi.fn(async (payload: { doc_id: string }) =>
       options.docText?.(payload.doc_id) ?? ok({ text: `# 档案内容 ${payload.doc_id}`, text_size: 20 }),
@@ -81,6 +95,26 @@ function stubBridge(options: {
     importDocs: vi.fn(async () => ok({ runs: [{ doc_id: "new1" }] })),
   };
   vi.stubGlobal("uwork", { kb: calls });
+  Object.defineProperty(URL, "createObjectURL", {
+    value: vi.fn(() => "blob:preview"),
+    configurable: true,
+  });
+  Object.defineProperty(URL, "revokeObjectURL", { value: vi.fn(), configurable: true });
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const match = /uwork-preview:\/\/kb\/[^/]+\/([^?]+)/.exec(url);
+    const docId = match ? decodeURIComponent(match[1]) : "";
+    const textResult = options.docText?.(docId) ?? ok({ text: `# 档案内容 ${docId}`, text_size: 20 });
+    if (url.includes("&view=text")) {
+      if (textResult.status !== 200) return new Response("unavailable", { status: 404 });
+      return new Response(String(textResult.body.text ?? ""), { status: 200, headers: { "content-type": "text/plain" } });
+    }
+    if (textResult.status !== 200) {
+      return new Response(new TextEncoder().encode("binary"), { status: 200 });
+    }
+    return new Response(new TextEncoder().encode(String(textResult.body.text ?? "")), { status: 200 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
   return { calls };
 }
 
@@ -126,6 +160,37 @@ describe("详情页布局与状态提示", () => {
     expect(screen.getByRole("button", { name: "添加文档" })).toBeInTheDocument();
   });
 
+  it("详情页展示只读简介、已绑定工作空间数与文档摘要（摘要不阻断阅读）", async () => {
+    stubBridge({
+      docs: [doc({ doc_id: "d1", filename: "档案A.md", summary: "这份文档介绍了办理流程" })],
+      spaces: [{ space_id: "s1", name: "空间甲" }, { space_id: "s2", name: "空间乙" }],
+    });
+    renderDetail();
+    expect(await screen.findByText("整理政务资料")).toBeInTheDocument();
+    expect(await screen.findByText("已绑定到 2 个工作空间")).toBeInTheDocument();
+    expect(screen.getAllByText("这份文档介绍了办理流程").length).toBeGreaterThan(0);
+    // 阅读区显示同一摘要（文档行＋阅读区）
+    fireEvent.click(await screen.findByRole("button", { name: "查看文档 档案A.md" }));
+    await waitFor(() => {
+      expect(document.querySelectorAll(".uw-kb-reader-summary")).toHaveLength(1);
+    });
+  });
+
+  it("无简介显示「暂无简介」，不提供简介编辑入口", async () => {
+    const original = card;
+    vi.stubGlobal("uwork", {
+      kb: {
+        list: vi.fn(async () => ok({ kbs: [{ ...original, description: "" }] })),
+        docs: vi.fn(async () => ok({ docs: [] })),
+        supportedTypes: vi.fn(async () => ok({ media_types: [], extensions: [] })),
+        listSpaces: vi.fn(async () => ok({ spaces: [] })),
+      },
+    });
+    renderDetail();
+    expect(await screen.findByText("暂无简介")).toBeInTheDocument();
+    expect(screen.queryByText("编辑简介")).toBeNull();
+  });
+
   it("空文档列表只保留一个「添加文档」入口", async () => {
     stubBridge({ docs: [] });
     renderDetail();
@@ -153,16 +218,14 @@ describe("文档阅读区六类分派", () => {
     });
     renderDetail();
     fireEvent.click(await screen.findByRole("button", { name: "查看文档 brief.md" }));
-    await waitFor(() => expect(document.querySelector("iframe.uw-kb-reader-frame")).not.toBeNull());
-    const frame = document.querySelector("iframe.uw-kb-reader-frame") as HTMLIFrameElement;
-    expect(frame.getAttribute("src")).toContain("uwork-kb-doc://doc/");
-    expect(frame.getAttribute("sandbox")).toBe("");
+    await waitFor(() => expect(document.querySelector(".uw-preview")).not.toBeNull());
+    expect(document.querySelector("iframe")).toBeNull();
     expect(screen.getByText("Markdown")).toBeInTheDocument();
     expect(screen.getByText(/添加于 2026-12-24/)).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "复制" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "下载" })).toBeInTheDocument();
 
-    const rawButton = screen.getByRole("button", { name: /原\s*文/ });
+    const rawButton = screen.getByRole("button", { name: "文本视图" });
     fireEvent.click(rawButton);
     expect(await screen.findByText("# 原文标题")).toBeInTheDocument();
     expect(rawButton).toHaveAttribute("aria-pressed", "true");
@@ -192,7 +255,7 @@ describe("文档阅读区六类分派", () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("纯文本内容"));
   });
 
-  it("PDF 以文字视图呈现，可用系统应用打开原文件", async () => {
+  it("PDF 走统一预览（pdf.js 自渲染，不再用 iframe）；渲染失败回落文字视图，可系统打开与复制", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const { calls } = stubBridge({
@@ -202,10 +265,10 @@ describe("文档阅读区六类分派", () => {
     renderDetail();
     fireEvent.click(await screen.findByRole("button", { name: "查看文档 报告.pdf" }));
     expect(await screen.findByText("PDF 文本视图")).toBeInTheDocument();
-    expect(screen.getByText("以文字方式显示；原始排版可用系统应用打开")).toBeInTheDocument();
+    expect(screen.getByText("预览渲染失败，已切换为文字视图")).toBeInTheDocument();
     expect(screen.getByText("PDF")).toBeInTheDocument();
-    // PDF 不内嵌渲染（内置阅读器在本应用进程内只出空壳），原文件交给系统应用打开。
-    expect(document.querySelector("iframe.uw-kb-reader-frame")).toBeNull();
+    expect(document.querySelector("iframe")).toBeNull();
+    expect(document.querySelector(".uw-preview")).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "用系统应用打开" }));
     await waitFor(() =>
       expect(calls.openDocExternally).toHaveBeenCalledWith({ kb_id: KB_ID, doc_id: "d3" }),
@@ -222,7 +285,7 @@ describe("文档阅读区六类分派", () => {
     renderDetail();
     fireEvent.click(await screen.findByRole("button", { name: "查看文档 照片.png" }));
     const image = await screen.findByAltText("照片.png");
-    expect(image.getAttribute("src")).toContain("uwork-kb-doc://doc/");
+    expect(image.getAttribute("src")).toContain("blob:");
     expect(screen.queryByRole("button", { name: "复制" })).toBeNull();
     expect(screen.getByRole("button", { name: "下载" })).toBeInTheDocument();
   });
@@ -231,15 +294,15 @@ describe("文档阅读区六类分派", () => {
     ["方案.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Word"],
     ["表格.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Excel"],
     ["汇报.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "PPT"],
-  ])("办公文档 %s 显示文本视图与排版提示", async (filename, contentType, label) => {
+  ])("办公文档 %s 由统一预览渲染并可切文字视图", async (filename, contentType, label) => {
     stubBridge({
       docs: [doc({ doc_id: "d5", filename, content_type: contentType })],
       docText: () => ok({ text: "办公文本内容", text_size: 18 }),
     });
     renderDetail();
     fireEvent.click(await screen.findByRole("button", { name: `查看文档 ${filename}` }));
+    fireEvent.click(await screen.findByRole("button", { name: "文本视图" }));
     expect(await screen.findByText("办公文本内容")).toBeInTheDocument();
-    expect(screen.getByText("仅显示文字内容，下载可查看完整排版")).toBeInTheDocument();
     expect(screen.getByText(label)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "复制" })).toBeInTheDocument();
   });
@@ -247,6 +310,7 @@ describe("文档阅读区六类分派", () => {
   it("其他格式提示暂不支持在线查看，仅提供下载", async () => {
     stubBridge({
       docs: [doc({ doc_id: "d6", filename: "压缩包.zip", content_type: "application/zip" })],
+      docText: () => ({ status: 404, body: { detail: { code: "KB_DOC_TEXT_UNAVAILABLE", message: "此格式暂不支持在线查看" } } }),
     });
     renderDetail();
     fireEvent.click(await screen.findByRole("button", { name: "查看文档 压缩包.zip" }));
@@ -264,7 +328,7 @@ describe("处理中、失败与文档操作", () => {
     renderDetail();
     fireEvent.click(await screen.findByRole("button", { name: "查看文档 处理中.pdf" }));
     expect(await screen.findByText("正在处理这份文档，完成后即可查看内容")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "下载原件" }));
+    fireEvent.click(screen.getByRole("button", { name: "下载" }));
     await waitFor(() => expect(calls.download).toHaveBeenCalledWith({ kb_id: KB_ID, doc_id: "d7" }));
   });
 

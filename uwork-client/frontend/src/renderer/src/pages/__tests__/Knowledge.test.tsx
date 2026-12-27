@@ -30,6 +30,7 @@ const doc = (overrides: Partial<KbDocRun> = {}): KbDocRun => ({
   state: "ready",
   error_code: null,
   error_detail: null,
+  summary: "",
   created_at: "2026-12-24T00:00:00Z",
   updated_at: "2026-12-24T00:00:00Z",
   ...overrides,
@@ -183,13 +184,13 @@ describe("知识库列表页（US-CLI-205）", () => {
     expect(await screen.findByText("知识库详情占位")).toBeInTheDocument();
   });
 
-  it("菜单含重命名、编辑简介、删除；重命名保存后调用改名并提示已保存", async () => {
+  it("菜单含重命名与删除（无编辑简介）；重命名弹窗只有库名并只传 name", async () => {
     const { calls } = stubBridge();
     renderKnowledge();
     await screen.findByText("政务档案库");
     fireEvent.click(screen.getByRole("button", { name: "更多操作 政务档案库" }));
     expect(await screen.findByText("重命名")).toBeInTheDocument();
-    expect(screen.getByText("编辑简介")).toBeInTheDocument();
+    expect(screen.queryByText("编辑简介")).toBeNull();
     expect(screen.getByText("删除")).toBeInTheDocument();
     expect(screen.queryByText("知识库详情占位")).toBeNull();
 
@@ -197,14 +198,13 @@ describe("知识库列表页（US-CLI-205）", () => {
     const dialog = await screen.findByRole("dialog");
     const nameInput = within(dialog).getByLabelText("库名");
     expect(nameInput).toHaveValue("政务档案库");
-    expect(within(dialog).getByLabelText("简介")).toHaveValue("整理政务资料，方便查阅");
+    expect(within(dialog).queryByLabelText("简介")).toBeNull();
     fireEvent.change(nameInput, { target: { value: "新名称" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "保 存" }));
     await waitFor(() =>
       expect(calls.update).toHaveBeenCalledWith({
         kb_id: "kb0000000001",
         name: "新名称",
-        description: "整理政务资料，方便查阅",
       }),
     );
     expect(await screen.findByText("已保存")).toBeInTheDocument();
@@ -224,24 +224,23 @@ describe("知识库列表页（US-CLI-205）", () => {
     expect(await screen.findByText("知识库已删除")).toBeInTheDocument();
   });
 
-  it("新建弹窗只有库名与简介，不展示模型信息；提交只传名称与简介", async () => {
+  it("新建弹窗只有库名（无简介输入），不展示模型信息；提交只传名称", async () => {
     const { calls } = stubBridge({ create: async () => ok({ kb_id: "kb-new", name: "新库", description: "" }) });
     renderKnowledge();
     await screen.findByText("政务档案库");
     fireEvent.click(screen.getByRole("button", { name: "新建知识库" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByLabelText("库名")).toBeInTheDocument();
-    expect(within(dialog).getByLabelText("简介")).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("简介")).toBeNull();
     expect(dialog.textContent ?? "").not.toMatch(FORBIDDEN);
     expect(within(dialog).queryByRole("region")).toBeNull();
     fireEvent.change(within(dialog).getByLabelText("库名"), { target: { value: "新库" } });
-    fireEvent.change(within(dialog).getByLabelText("简介"), { target: { value: "新简介" } });
     await waitFor(() =>
       expect(within(dialog).getByRole("button", { name: "创 建" })).toBeEnabled(),
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "创 建" }));
     await waitFor(() =>
-      expect(calls.create).toHaveBeenCalledWith({ name: "新库", description: "新简介" }),
+      expect(calls.create).toHaveBeenCalledWith({ name: "新库" }),
     );
     expect(await screen.findByText("知识库已创建")).toBeInTheDocument();
     expect(calls.createReadiness).toHaveBeenCalled();

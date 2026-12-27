@@ -65,7 +65,7 @@
 ## 11.7 受限预览协议与统一文件预览（US-CLI-60/207，2026-12-25 统一）
 
 - 单一受限协议 `uwork-preview` 承载两类来源：host `attachment`（内核 preview/resolve 校验通过的已登记附件）与 host `kb`（知识库文档原件与文字视图）；**知识库专用协议 `uwork-kb-doc` 删除**（零双轨）。会话签发、续期、拒绝与零正文日志收敛为同一模块：main 校验预览会话绑定（附件按 `attachment_id`、知识库按 `kb_id`＋`doc_id` 签发，单次五分钟、按访问续期），内核侧分别校验附件授权／文件身份／hard deny／来源根策略与库文档归属当前账号运行时；不服务两类来源以外的任意路径，越界一律拒绝（协议层防任意文件读取）。
-- 主进程只回原件字节与必要响应头（`Content-Type`、`nosniff`、`no-store`），**不再生成预览 HTML**：`renderMarkdownHtml`／`renderTextHtml`／`generatedPreviewResponse`／`languageOf` 随统一预览删除；下载写盘仍在主进程流式完成、不经渲染层。
+- 主进程只回原件字节与必要响应头（`Content-Type`、`nosniff`、`no-store`），**不再生成预览 HTML**：`renderMarkdownHtml`／`renderTextHtml`／`generatedPreviewResponse`／`languageOf` 随统一预览删除；下载写盘仍在主进程流式完成、不经渲染层（知识库经 `kb:download`；工作区附件经 `attachments:download` 复用 `system_open` 单次授权解析原件后由保存对话框写盘，2026-12-25 实施回写）。
 - 渲染层统一预览组件按类型渲染，**不使用 iframe 沙箱与主进程预渲染**：PDF 用 pdf.js 分页渲染、Word（.docx）用 docx-preview、Excel（.xlsx／.xls／.csv）用 SheetJS 渲染表格并支持多工作表切换、PPT（.pptx）用 pptx-preview、Markdown 用 markdown-it＋DOMPurify、文本与代码原文（可高亮）、图片直显；旧版二进制格式（.doc／.ppt）与不支持格式给文字视图或只提供下载；渲染失败回落文字视图，文字视图也不可用时如实提示不支持在线查看并保留下载。知识库文档阅读区与对话右侧工作区文件面板共用同一组件、同一工具组（预览／文字视图切换、复制、下载、用系统应用打开）与四态（加载／失败／不支持／处理中）。
 - 安全口径（2026-12-25 改写，取代原「沙箱 iframe＋CSP `script-src 'none'`」）：渲染层不执行文件内脚本——HTML 经 DOMPurify 消毒并剥离脚本与事件属性；不加载外链资源（远程图片／字体不加载，需要时沿用既有 preview_network 单次授权代理）；响应保持 `nosniff`；仅本机访问；日志零正文（只记来源类型、对象标识、内容类型、字节数与结果）；预览会话过期须重新签发。
 - 预览先校验 §11.6 同一 hard deny→范围优先级（上传即同意免询问，单次 grant 为机械闭环）；任何授权不能覆盖硬 deny 或协议根范围。「用系统应用打开」不经协议，但仍先做同一校验，deny 命中不可预览亦不可系统打开。此受限协议不是通用工具沙箱修复。

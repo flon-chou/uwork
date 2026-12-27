@@ -8,25 +8,20 @@ export interface KbMetaDialogProps {
   mode: "create" | "edit";
   kbId?: string;
   initialName?: string;
-  initialDescription?: string;
-  focusField?: "name" | "description";
   onCancel: () => void;
   onSaved: () => void;
 }
 
 interface KbMetaForm {
   name: string;
-  description?: string;
 }
 
-/** 新建与编辑复用同一弹窗：只有库名与简介，不展示任何模型信息。 */
+/** 新建与编辑复用同一弹窗：只有库名（简介由系统自动维护、不提供输入，US-CLI-208）。 */
 export function KbMetaDialog({
   open,
   mode,
   kbId,
   initialName,
-  initialDescription,
-  focusField,
   onCancel,
   onSaved,
 }: KbMetaDialogProps) {
@@ -43,12 +38,9 @@ export function KbMetaDialog({
     if (mode === "create") {
       form.resetFields();
     } else {
-      form.setFieldsValue({
-        name: initialName ?? "",
-        description: initialDescription ?? "",
-      });
+      form.setFieldsValue({ name: initialName ?? "" });
     }
-  }, [open, mode, kbId, initialName, initialDescription, form]);
+  }, [open, mode, kbId, initialName, form]);
 
   // 只有明确「未就绪」才禁用并提示管理员配置；读取失败不阻断创建（提交时按内核错误码提示）。
   const showUnavailable = mode === "create" && readiness.data?.ready === false;
@@ -64,14 +56,10 @@ export function KbMetaDialog({
       return;
     }
     const name = values.name.trim();
-    const description = (values.description ?? "").trim();
     setSubmitting(true);
     try {
       if (mode === "create") {
-        const result = await createKb.mutateAsync({
-          name,
-          ...(description.length > 0 ? { description } : {}),
-        });
+        const result = await createKb.mutateAsync({ name });
         if (result.status !== 200) {
           message.error(kbCreateErrorMessage(result));
           return;
@@ -79,11 +67,7 @@ export function KbMetaDialog({
         message.success(KB_COPY.createSuccess);
       } else {
         if (kbId === undefined) return;
-        const result = await updateKb.mutateAsync({
-          kb_id: kbId,
-          name,
-          description,
-        });
+        const result = await updateKb.mutateAsync({ kb_id: kbId, name });
         if (result.status !== 200) {
           message.error(kbErrorMessage(result));
           return;
@@ -96,12 +80,9 @@ export function KbMetaDialog({
     }
   };
 
-  const editingDescription = mode === "edit" && focusField === "description";
   const title = mode === "create"
     ? KB_COPY.createDialogTitle
-    : editingDescription
-      ? KB_COPY.editDescriptionDialogTitle
-      : KB_COPY.renameDialogTitle;
+    : KB_COPY.renameDialogTitle;
 
   return (
     <Modal
@@ -128,19 +109,7 @@ export function KbMetaDialog({
           <Input
             placeholder={KB_COPY.namePlaceholder}
             maxLength={60}
-            autoFocus={mode === "create" || focusField === "name"}
-          />
-        </Form.Item>
-        <Form.Item
-          name="description"
-          label={KB_COPY.descriptionLabel}
-          rules={[{ max: 200, message: "简介不能超过 200 字" }]}
-        >
-          <Input.TextArea
-            placeholder={KB_COPY.descriptionPlaceholder}
-            maxLength={200}
-            rows={3}
-            autoFocus={mode === "edit" && focusField === "description"}
+            autoFocus
           />
         </Form.Item>
       </Form>

@@ -1,0 +1,151 @@
+.uw-preview {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.uw-preview-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--uw-space-1);
+  padding: var(--uw-space-1) 0;
+}
+
+.uw-preview-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  min-height: 0;
+  overflow: auto;
+  padding: var(--uw-space-2);
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-container);
+}
+
+.uw-preview-status {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--uw-space-2);
+  padding: var(--uw-space-4);
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-sm);
+}
+
+.uw-preview-hint {
+  flex: none;
+  font-size: var(--uw-text-xs);
+}
+
+.uw-preview-image-wrap {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  overflow: auto;
+}
+
+.uw-preview-image {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.uw-preview-text,
+.uw-preview-text-view {
+  margin: 0;
+  color: var(--uw-text-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--uw-text-xs);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.uw-preview-richtext {
+  color: var(--uw-text-primary);
+  font-size: var(--uw-text-sm);
+  line-height: 1.6;
+}
+
+.uw-preview-richtext img {
+  max-width: 100%;
+}
+
+.uw-preview-pdf {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  min-height: 0;
+}
+
+.uw-preview-pager {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: var(--uw-space-2);
+}
+
+.uw-preview-page-indicator {
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-xs);
+}
+
+.uw-preview-pdf-scroll {
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  min-height: 0;
+  overflow: auto;
+}
+
+.uw-preview-pdf-canvas {
+  max-width: 100%;
+  height: auto;
+  box-shadow: var(--uw-shadow-sm, none);
+}
+
+.uw-preview-docx,
+.uw-preview-pptx {
+  max-width: 100%;
+  overflow: auto;
+}
+
+.uw-preview-excel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  min-height: 0;
+}
+
+.uw-preview-sheet-select {
+  align-self: flex-start;
+}
+
+.uw-preview-table-wrap {
+  overflow: auto;
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-sm);
+}
+
+.uw-preview-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--uw-text-xs);
+}
+
+.uw-preview-table td {
+  padding: var(--uw-space-1) var(--uw-space-2);
+  border: 1px solid var(--uw-border-subtle);
+  color: var(--uw-text-primary);
+  white-space: nowrap;
+}

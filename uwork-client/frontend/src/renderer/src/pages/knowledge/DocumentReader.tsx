@@ -1,10 +1,5 @@
 import {
-  CodeOutlined,
-  CopyOutlined,
-  DownloadOutlined,
   ExclamationCircleOutlined,
-  ExportOutlined,
-  EyeOutlined,
   FileExcelOutlined,
   FileImageOutlined,
   FileMarkdownOutlined,
@@ -14,31 +9,27 @@ import {
   FileUnknownOutlined,
   FileWordOutlined,
 } from "@ant-design/icons";
-import { Button, Collapse, Popover, Skeleton, Tag, Typography } from "antd";
+import { Button, Collapse, Popover, Tag, Typography } from "antd";
 import type { ReactNode } from "react";
-import { useState } from "react";
 import type { KbDocRun } from "../../api";
+import { UnifiedPreview, type PreviewSource } from "../../components/preview/UnifiedPreview";
 import {
   DOC_ACTION_LABELS,
   KB_COPY,
   docErrorPresentation,
   docKindOf,
   docTypeLabel,
-  isCopyableKind,
-  isOfficeKind,
   type DocKind,
 } from "../../copy/knowledge";
 import { formatDateTime } from "../../format/datetime";
 import { DangerButton } from "../../components/ui/DangerButton";
-import { useKbDocPreview, useKbDocText } from "../../queries/kb";
+import { useKbDocPreview } from "../../queries/kb";
 
 export interface DocumentReaderProps {
   kbId: string;
   doc: KbDocRun;
-  copying: boolean;
   downloading: boolean;
   retrying: boolean;
-  onCopy: () => void;
   onDownload: () => void;
   onDelete: () => void;
   onRetry: () => void;
@@ -67,36 +58,12 @@ export function docIconOf(kind: DocKind): ReactNode {
   }
 }
 
-function QueryBlock({
-  pending,
-  failed,
-  onRetry,
-  children,
-}: {
-  pending: boolean;
-  failed: boolean;
-  onRetry: () => void;
-  children: ReactNode;
-}) {
-  if (pending) return <Skeleton active paragraph={{ rows: 4 }} />;
-  if (failed) {
-    return (
-      <div className="uw-kb-reader-status" role="alert">
-        <Typography.Text type="secondary">{KB_COPY.readFail}</Typography.Text>
-        <Button size="small" onClick={onRetry}>{KB_COPY.retry}</Button>
-      </div>
-    );
-  }
-  return <>{children}</>;
-}
-
+/** 文档阅读区（US-CLI-205/207/208）：统一文件预览承载按类型渲染；失败文档原件同权可读。 */
 export function DocumentReader({
   kbId,
   doc,
-  copying,
   downloading,
   retrying,
-  onCopy,
   onDownload,
   onDelete,
   onRetry,
@@ -104,66 +71,29 @@ export function DocumentReader({
   onOpenExternally,
 }: DocumentReaderProps) {
   const kind = docKindOf(doc);
-  const [markdownView, setMarkdownView] = useState<"preview" | "raw">("preview");
   const ready = doc.state === "ready";
-  // 失败文档的原件仍在本机：预览、文本视图、复制与下载与可用文档同权（US-CLI-205，2026-12-25）
+  // 失败文档的原件仍在本机：预览、文字视图、复制与下载与可用文档同权（US-CLI-205，2026-12-25）
   const usable = ready || doc.state === "failed";
-  // PDF 不内嵌渲染：Chromium 的内置阅读器在本应用窗口内只出空壳（实测），改为文字视图＋独立阅读器窗口。
-  const isPdf = kind === "pdf";
-  const needText =
-    usable &&
-    (isPdf ||
-      kind === "text" ||
-      isOfficeKind(kind) ||
-      (kind === "markdown" && markdownView === "raw"));
-  const needPreview =
-    usable &&
-    !isPdf &&
-    ((kind === "markdown" && markdownView === "preview") || kind === "image");
-  const textQuery = useKbDocText(kbId, doc.doc_id, needText);
-  const previewQuery = useKbDocPreview(kbId, doc.doc_id, needPreview);
-
-  // PDF 不能进沙箱 iframe：Chromium 会屏蔽沙箱帧里的内置 PDF 查看器（实测 ERR_BLOCKED_BY_CLIENT，
-  // 画面空白）；该协议对 PDF 只回原件字节并带 nosniff，不回可执行内容，故只对 PDF 去掉沙箱。
-  const frame = (url: string) => (
-    <iframe
-      className={kind === "pdf" ? "uw-kb-reader-frame uw-kb-reader-frame-pdf" : "uw-kb-reader-frame"}
-      {...(kind === "pdf" ? {} : { sandbox: "" })}
-      src={url}
-      title={doc.filename}
-    />
-  );
-
-  const textBlock = (text: string) => (
-    <pre className="uw-kb-reader-text">{text}</pre>
-  );
-
-  const renderText = () => (
-    <QueryBlock
-      pending={textQuery.isPending}
-      failed={textQuery.isError}
-      onRetry={() => void textQuery.refetch()}
-    >
-      {textBlock(textQuery.data?.text ?? "")}
-    </QueryBlock>
-  );
-
-  const renderPreview = () => (
-    <QueryBlock
-      pending={previewQuery.isPending}
-      failed={previewQuery.isError}
-      onRetry={() => void previewQuery.refetch()}
-    >
-      {kind === "image" ? (
-        <img className="uw-kb-reader-image" src={previewQuery.data?.url ?? ""} alt={doc.filename} />
-      ) : (
-        frame(previewQuery.data?.url ?? "")
-      )}
-    </QueryBlock>
-  );
-
-  const copyable = isCopyableKind(kind);
+  const previewQuery = useKbDocPreview(kbId, doc.doc_id, usable);
   const errorCopy = docErrorPresentation(doc.error_code);
+
+  const previewUrl = previewQuery.data?.url ?? "";
+  const source: PreviewSource | null = usable && previewUrl !== ""
+    ? {
+        filename: doc.filename,
+        mime: doc.content_type ?? "",
+        previewUrl,
+        textUrl: `${previewUrl}&view=text`,
+        copyText: async () => {
+          const bridge = window.uwork.kb;
+          if (bridge === undefined) return null;
+          const result = await bridge.docText({ kb_id: kbId, doc_id: doc.doc_id });
+          return result.status === 200 && typeof result.body.text === "string"
+            ? result.body.text
+            : null;
+        },
+      }
+    : null;
 
   // 失败原因收进标题栏提示图标：错误提示不占据文档原文位置（US-CLI-205，2026-12-25）
   const failureDetail = (
@@ -249,92 +179,31 @@ export function DocumentReader({
             </Popover>
           )}
         </div>
-        {usable && (
-          <div className="uw-kb-reader-tools">
-            {kind === "markdown" && (
-              <>
-                <Button
-                  size="small"
-                  type={markdownView === "preview" ? "primary" : "default"}
-                  icon={<EyeOutlined />}
-                  aria-label={KB_COPY.preview}
-                  aria-pressed={markdownView === "preview"}
-                  title={KB_COPY.preview}
-                  onClick={() => setMarkdownView("preview")}
-                />
-                <Button
-                  size="small"
-                  type={markdownView === "raw" ? "primary" : "default"}
-                  icon={<CodeOutlined />}
-                  aria-label={KB_COPY.rawView}
-                  aria-pressed={markdownView === "raw"}
-                  title={KB_COPY.rawView}
-                  onClick={() => setMarkdownView("raw")}
-                />
-              </>
-            )}
-            {isPdf && (
-              <Button
-                size="small"
-                icon={<ExportOutlined />}
-                aria-label={KB_COPY.openExternal}
-                title={KB_COPY.openExternal}
-                onClick={onOpenExternally}
-              />
-            )}
-            {copyable && (
-              <Button
-                size="small"
-                icon={<CopyOutlined />}
-                aria-label={KB_COPY.copy}
-                title={KB_COPY.copy}
-                loading={copying}
-                onClick={onCopy}
-              />
-            )}
-            <Button
-              size="small"
-              icon={<DownloadOutlined />}
-              aria-label={KB_COPY.download}
-              title={KB_COPY.download}
-              loading={downloading}
-              onClick={onDownload}
-            />
-          </div>
-        )}
       </div>
       <div className="uw-kb-reader-body">
-        {doc.state === "processing" && (
-          <div className="uw-kb-reader-status" role="status">
-            <Typography.Text type="secondary">{KB_COPY.processingDoc}</Typography.Text>
-            <Button size="small" loading={downloading} onClick={onDownload}>
-              {KB_COPY.processingDownload}
-            </Button>
+        {doc.summary.trim() !== "" && (
+          <Typography.Paragraph
+            type="secondary"
+            className="uw-kb-reader-summary"
+            ellipsis={{ rows: 2, tooltip: doc.summary }}
+          >
+            {doc.summary}
+          </Typography.Paragraph>
+        )}
+        {usable && previewQuery.isError ? (
+          <div className="uw-kb-reader-status" role="alert">
+            <Typography.Text type="secondary">{KB_COPY.readFail}</Typography.Text>
+            <Button size="small" onClick={() => void previewQuery.refetch()}>{KB_COPY.retry}</Button>
           </div>
-        )}
-        {usable && kind === "markdown" && (markdownView === "preview" ? renderPreview() : renderText())}
-        {usable && kind === "text" && renderText()}
-        {usable && isPdf && (
-          <>
-            <Typography.Text type="secondary" className="uw-kb-reader-hint">
-              {KB_COPY.pdfTextHint}
-            </Typography.Text>
-            {renderText()}
-          </>
-        )}
-        {usable && kind === "image" && renderPreview()}
-        {usable && isOfficeKind(kind) && (
-          <>
-            <Typography.Text type="secondary" className="uw-kb-reader-hint">
-              {KB_COPY.officeHint}
-            </Typography.Text>
-            {renderText()}
-          </>
-        )}
-        {usable && kind === "other" && (
-          <div className="uw-kb-reader-status" role="status">
-            <Typography.Text type="secondary">{KB_COPY.unsupportedPreview}</Typography.Text>
-          </div>
+        ) : (
+          <UnifiedPreview
+            source={source}
+            processing={doc.state === "processing"}
+            processingText={KB_COPY.processingDoc}
+            onDownload={onDownload}
+            onOpenExternal={onOpenExternally}
+            onRetry={async () => { await previewQuery.refetch(); }}
+          />
         )}
       </div>
     </div>

@@ -238,7 +238,7 @@ const SAFE_CUSTOM_NAMES = new Set([
   "chat_input_failed", "chat_input_cancelled",
   "billing_stopped",
   "retrieval_failed", "retrieval_fatal",
-  "rerank_failed",
+  "rerank_failed", "retrieval_hits",
   "context_compacted", "context_compaction_failed",
   "assistant_output_rejected",
   "model_provider_error",
@@ -602,6 +602,37 @@ export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): 
           reply_id: typeof value.reply_id === "string" ? value.reply_id : "",
         },
       })];
+    }
+    if (name === "retrieval_hits") {
+      const value = (typeof raw.value === "object" && raw.value !== null ? raw.value : {}) as Record<string, unknown>;
+      const rawHits = Array.isArray(value.hits) ? value.hits : [];
+      const hits = rawHits.flatMap((item) => {
+        if (typeof item !== "object" || item === null) return [];
+        const hit = item as Record<string, unknown>;
+        const kbId = typeof hit.kb_id === "string" ? hit.kb_id : "";
+        const documentId = typeof hit.document_id === "string" ? hit.document_id : "";
+        const filename = typeof hit.filename === "string" ? hit.filename : "";
+        if (kbId === "" || documentId === "" || filename === "") return [];
+        const optionalInt = (key: string): number | undefined => (
+          typeof hit[key] === "number" && Number.isInteger(hit[key]) ? hit[key] as number : undefined
+        );
+        const page = optionalInt("page");
+        const slide = optionalInt("slide");
+        return [{
+          kb_id: kbId,
+          kb_name: typeof hit.kb_name === "string" ? hit.kb_name : "",
+          document_id: documentId,
+          filename,
+          chunk_index: typeof hit.chunk_index === "number" ? hit.chunk_index : 0,
+          total_chunks: typeof hit.total_chunks === "number" ? hit.total_chunks : 0,
+          score: typeof hit.score === "number" ? hit.score : 0,
+          snippet: typeof hit.snippet === "string" ? hit.snippet.slice(0, 500) : "",
+          ...(page === undefined ? {} : { page }),
+          ...(slide === undefined ? {} : { slide }),
+        }];
+      });
+      if (hits.length === 0) return [];
+      return [customEvent(name, { value: { hits } })];
     }
     // 其余安全 CUSTOM 由内核中间件产出，载荷本身安全；白名单原样转发
     const safe: StreamEvent = { type, name };

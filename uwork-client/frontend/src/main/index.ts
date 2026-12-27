@@ -28,11 +28,7 @@ import { registerCapabilitiesSecretsIpc } from "./capabilities-secrets";
 import { loadDeviceSettings, setDocumentsDirectoryProvider } from "./settings";
 // 阶段 5 M-4 收口：本地知识库 IPC（内核 /v1/kb 面）
 import { registerKbIpc } from "./kb";
-import {
-  registerKbDocIpc,
-  registerKbDocScheme,
-  registerKbDocStream,
-} from "./kb-docs";
+import { registerKbDocIpc } from "./kb-docs";
 // 阶段 5 T-d08：应用内更新（策略层＋安装链挂接）
 import { registerUpdaterIpc, scheduleUpdateChecks } from "./updater-ipc";
 // 首启建目录（幂等；旧能力导入已整链退役，此处不再探测旧产品目录）
@@ -256,7 +252,6 @@ async function bootstrap(): Promise<void> {
   // privileged scheme 注册在 whenReady 前完成，见下）
   registerAttachmentIpc(() => (win.isDestroyed() ? null : win));
   registerPreviewStream();
-  registerKbDocStream();
   registerCapabilitiesIpc(); // 阶段 5 T-b03：能力市场消费面 IPC
   registerExpertsIpc(); // 阶段 5 T-b08：专家域 IPC
   // 系统唤醒后重推时区：运行中改时区或出差换时区无需重启内核（US-CLI-209）。
@@ -341,12 +336,10 @@ async function bootstrap(): Promise<void> {
   } catch {
     mainLog("WARN", "main", "tray.unavailable", {});
   }
-  // 预览子帧只允许加载应用自有预览通道：uwork-preview:（附件预览）与 uwork-kb-doc:
-  // （知识库文档预览）——两者都是主进程签发会话、受限流处理器；其余子帧导航一律拦截（§13.7）。
+  // 预览只允许加载应用自有统一预览通道 uwork-preview:（附件与知识库文档共用）；
+  // 其余子帧导航一律拦截（§11.7）。
   win.webContents.on("will-frame-navigate", (details) => {
-    const allowed =
-      details.url.startsWith("uwork-preview:") || details.url.startsWith("uwork-kb-doc:");
-    if (!allowed) details.preventDefault();
+    if (!details.url.startsWith("uwork-preview:")) details.preventDefault();
   });
   attachFullscreenBridge(win);
   win.on("focus", () => {
@@ -433,7 +426,6 @@ if (!app.requestSingleInstanceLock()) {
   // uwork-preview privileged scheme（Task 9）：必须在 app ready 前注册（进程内注册，
   // 无系统级副作用，冒烟分支同样安全）——standard/secure/supportFetchAPI/stream
   registerPreviewScheme();
-  registerKbDocScheme();
   void app.whenReady().then(bootstrap);
 }
 

@@ -62,29 +62,25 @@ export function registerKbIpc(): void {
   // 知识库清单（GET /v1/kb；§8.13）
   ipcMain.handle("kb:list", () => kernelKbJson("/v1/kb"));
 
-  // 建库（POST /v1/kb；§8.12）：嵌入模型与维度由内核取账号级向量模型并锁定，请求体只传名称/描述
-  ipcMain.handle("kb:create", (_e, payload: { name: string; description?: string }) => {
+  // 建库（POST /v1/kb；§8.12）：嵌入模型与维度由内核取账号级向量模型并锁定，
+  // 请求体只传名称（简介由内核按文档摘要自动维护，US-CLI-208）
+  ipcMain.handle("kb:create", (_e, payload: { name: string }) => {
     if (typeof payload?.name !== "string" || !payload.name.trim()) {
       return Promise.resolve({ status: 422, body: { detail: "建库参数不合法" } });
     }
-    const body: { name: string; description?: string } = { name: payload.name };
-    if (typeof payload.description === "string" && payload.description !== "") {
-      body.description = payload.description;
-    }
-    return kernelKbJson("/v1/kb", { method: "POST", body });
+    return kernelKbJson("/v1/kb", { method: "POST", body: { name: payload.name } });
   });
 
-  // 改名与简介编辑（PATCH /v1/kb/{id}；§8.13，库名允许重复）
+  // 改名（PATCH /v1/kb/{id}；§8.13，库名允许重复；不接受 description）
   ipcMain.handle(
     "kb:update",
-    (_e, payload: { kb_id?: unknown; name?: unknown; description?: unknown }) => {
+    (_e, payload: { kb_id?: unknown; name?: unknown }) => {
       const kbId = typeof payload?.kb_id === "string" ? payload.kb_id : "";
       if (!kbId) {
         return Promise.resolve({ status: 422, body: { detail: "缺少知识库标识" } });
       }
-      const body: { name?: string; description?: string } = {};
+      const body: { name?: string } = {};
       if (typeof payload.name === "string") body.name = payload.name;
-      if (typeof payload.description === "string") body.description = payload.description;
       return kernelKbJson(`/v1/kb/${encodeURIComponent(kbId)}`, {
         method: "PATCH",
         body,
@@ -138,4 +134,10 @@ export function registerKbIpc(): void {
       }),
   );
 
+  // 知识库已绑定的工作空间清单（GET /v1/kb/{id}/spaces；US-CLI-206，2026-12-25）
+  ipcMain.handle("kb:listSpaces", (_e, payload: { kb_id?: unknown }) => {
+    const kbId = typeof payload?.kb_id === "string" ? payload.kb_id : "";
+    if (!kbId) return Promise.resolve({ status: 422, body: { detail: "缺少知识库标识" } });
+    return kernelKbJson(`/v1/kb/${encodeURIComponent(kbId)}/spaces`);
+  });
 }

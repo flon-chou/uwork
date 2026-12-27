@@ -26,6 +26,7 @@ import { MessageAttachmentList } from "../AttachmentList";
 import type { MessageAttachmentActions } from "../AttachmentList";
 import type { AttachmentView } from "../../../api";
 import { CapabilityChip } from "../../../components/CapabilityChip";
+import { SourcesBlockView } from "./SourcesBlock";
 import { EditGateContext, isTerminalLifecycle } from "./chatGate";
 import { ActivityIndicator, AssistantFooter, modelBodyTextOf, runningOf, systemEndOf } from "./AssistantFooter";
 import type { AssistantExtras } from "./AssistantFooter";
@@ -158,6 +159,7 @@ function BlockView({ block, attachmentActions }: {
     return <CapabilityChip kind={block.kind} iconKey={block.icon_key} name={block.display_name} />;
   }
   if (block.type === "notice") return <NoticeBlockView block={block} />;
+  if (block.type === "sources") return <SourcesBlockView hits={block.hits} />;
   if (block.type === "thinking") {
     return <TextBlockView markdown={block.text} streaming={block.stream_state === "streaming"} />;
   }

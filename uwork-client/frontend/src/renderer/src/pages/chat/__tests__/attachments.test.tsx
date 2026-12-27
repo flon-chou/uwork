@@ -1,5 +1,5 @@
 // 附件整改 R5：消息区纯卡点击开右侧文档面板（无问询动作）；工作区面板经 preview
-// 桥取沙箱 iframe，关闭 tab 撤销预览会话；动作只传 attachment_id，不传路径。
+// 桥取统一预览组件，关闭 tab 撤销预览会话；动作只传 attachment_id，不传路径。
 
 import { useEffect, useRef } from "react";
 import { App as AntdApp } from "antd";
@@ -183,6 +183,7 @@ describe("WorkspacePanel 文档面板", () => {
       })),
       closePreview: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
       openSystem: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
+      download: vi.fn().mockResolvedValue({ saved: true, path: "/tmp/att-1", canceled: false }),
       showInFolder: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
       editContent: vi.fn().mockResolvedValue({ status: 200, body: { content: "# 标题", file_identity: "i1" } }),
       saveContent: vi.fn().mockResolvedValue({ status: 200, body: { ok: true, size: 8, file_identity: "i2" } }),
@@ -194,43 +195,34 @@ describe("WorkspacePanel 文档面板", () => {
     return bridge;
   }
 
-  it("打开经 preview 桥取沙箱 iframe；面板卸载（关尽 tab）撤销预览会话", async () => {
+  it("打开经 preview 桥取统一预览组件；面板卸载（关尽 tab）撤销预览会话", async () => {
     const bridge = stubBridge();
     const { unmount } = renderPanel(view());
-    const frame = await waitFor(() => {
-      const node = document.querySelector<HTMLIFrameElement>("iframe.uw-attachment-panel-frame");
-      expect(node).not.toBeNull();
-      return node!;
+    await waitFor(() => {
+      expect(document.querySelector(".uw-preview")).not.toBeNull();
     });
-    expect(frame.getAttribute("sandbox")).toBe("");
-    expect(frame.getAttribute("src")).toBe("uwork-preview://attachment/att-1?session=s-att-1");
+    expect(document.querySelector("iframe")).toBeNull();
     expect(bridge.preview).toHaveBeenCalledWith("att-1");
     unmount();
     expect(bridge.closePreview).toHaveBeenCalledWith("s-att-1");
   });
 
-  it("系统打开为下拉：系统默认应用走 openSystem，在访达中显示走 showInFolder", async () => {
+  it("统一预览工具组：用系统应用打开走 openSystem，在访达中显示收在更多菜单", async () => {
     const bridge = stubBridge();
     renderPanel(view());
-    await waitFor(() => {
-      expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
-    });
-    fireEvent.click(screen.getByRole("button", { name: "系统打开" }));
-    expect(await screen.findByText("系统默认应用")).toBeInTheDocument();
-    expect(screen.getByText("在访达中显示")).toBeInTheDocument();
-    fireEvent.click(screen.getByText("在访达中显示"));
+    await screen.findByRole("button", { name: "用系统应用打开" });
+    fireEvent.click(screen.getByRole("button", { name: "用系统应用打开" }));
+    expect(bridge.openSystem).toHaveBeenCalledWith("att-1");
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    fireEvent.click(await screen.findByText("在访达中显示"));
     expect(bridge.showInFolder).toHaveBeenCalledWith("att-1");
   });
 
-  it("系统打开下拉：系统默认应用走 openSystem 桥", async () => {
+  it("统一预览工具组：下载经主进程保存对话框写盘", async () => {
     const bridge = stubBridge();
     renderPanel(view());
-    await waitFor(() => {
-      expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
-    });
-    fireEvent.click(screen.getByRole("button", { name: "系统打开" }));
-    fireEvent.click(await screen.findByText("系统默认应用"));
-    expect(bridge.openSystem).toHaveBeenCalledWith("att-1");
+    fireEvent.click(await screen.findByRole("button", { name: "下载" }));
+    await waitFor(() => expect(bridge.download).toHaveBeenCalledWith("att-1"));
   });
 
   it("工具行：面包屑（本会话附件 › 文件名）＋工具组；面板名与全屏/关闭归头行1", async () => {
@@ -244,28 +236,24 @@ describe("WorkspacePanel 文档面板", () => {
     expect(screen.queryByRole("button", { name: "关闭预览" })).toBeNull();
   });
 
-  it("预览/源码切换带选中态；源码直接可编辑，改动后出现保存并写回身份基线", async () => {
+  it("源码（可编辑）直接编辑，改动后出现保存并写回身份基线；返回预览恢复统一组件", async () => {
     const bridge = stubBridge();
     renderPanel(view({ name: "纪要.md", mime: "text/markdown" }));
     await waitFor(() => {
-      expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
+      expect(document.querySelector(".uw-preview")).not.toBeNull();
     });
-    const previewButton = screen.getByRole("button", { name: "预览" });
     const sourceButton = screen.getByRole("button", { name: "源码" });
-    expect(previewButton.className).toContain("is-active");
     fireEvent.click(sourceButton);
     await waitFor(() => expect(bridge.editContent).toHaveBeenCalledWith("att-1"));
     const editor = await screen.findByTestId("monaco");
     expect(editor).toHaveValue("# 标题");
-    expect(sourceButton.className).toContain("is-active");
-    expect(previewButton.className).not.toContain("is-active");
     expect(screen.queryByRole("button", { name: /保\s*存/ })).toBeNull();
     fireEvent.change(editor, { target: { value: "# 新标题" } });
     fireEvent.click(await screen.findByRole("button", { name: /保\s*存/ }));
     await waitFor(() => expect(bridge.saveContent).toHaveBeenCalledWith("att-1", "# 新标题", "i1"));
-    fireEvent.click(previewButton);
+    fireEvent.click(screen.getByRole("button", { name: "返回预览" }));
     await waitFor(() => {
-      expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
+      expect(document.querySelector(".uw-preview")).not.toBeNull();
     });
   });
 
@@ -300,7 +288,7 @@ describe("WorkspacePanel 文档面板", () => {
     const bridge = stubBridge();
     renderPanel(view());
     await waitFor(() => {
-      expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
+      expect(document.querySelector(".uw-preview")).not.toBeNull();
     });
     fireEvent.click(screen.getByRole("button", { name: "更多" }));
     fireEvent.click(await screen.findByText("刷新预览"));
@@ -323,7 +311,7 @@ describe("WorkspacePanel 文档面板", () => {
     });
     renderPanel(view({ name: "纪要.md", mime: "text/markdown" }));
     await waitFor(() => {
-      expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
+      expect(document.querySelector(".uw-preview")).not.toBeNull();
     });
     fireEvent.click(screen.getByRole("button", { name: "文件列表" }));
     await waitFor(() => expect(bridge.list).toHaveBeenCalled());
@@ -351,29 +339,29 @@ describe("WorkspacePanel 文档面板", () => {
     });
     renderPanel(view());
     await waitFor(() => {
-      expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
+      expect(document.querySelector(".uw-preview")).not.toBeNull();
     });
     fireEvent.click(screen.getByRole("button", { name: "文件列表" }));
     fireEvent.click(await screen.findByText("通知.pdf"));
     await waitFor(() => {
-      const node = document.querySelector<HTMLIFrameElement>("iframe.uw-attachment-panel-frame");
-      expect(node?.getAttribute("src")).toBe("uwork-preview://attachment/att-1?session=s-att-1");
+      expect(document.querySelector(".uw-preview")).not.toBeNull();
     });
     expect(bridge.preview).toHaveBeenCalledWith("att-2");
     expect(bridge.closePreview).not.toHaveBeenCalledWith("s-att-1");
   });
 
-  it("二进制附件不提供源码/预览切换", async () => {
+  it("二进制附件不提供源码编辑入口；统一预览工具组含预览/文本视图切换", async () => {
     stubBridge();
     renderPanel(view({ mime: "application/pdf" }));
     await waitFor(() => {
-      expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
+      expect(document.querySelector(".uw-preview")).not.toBeNull();
     });
     expect(screen.queryByRole("button", { name: "源码" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "预览" })).toBeNull();
+    expect(await screen.findByRole("button", { name: "预览" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "文本视图" })).toBeInTheDocument();
   });
 
-  it("预览失败展示错误文案且不渲染 iframe", async () => {
+  it("预览会话签发失败展示错误文案且不渲染统一预览", async () => {
     stubBridge({
       preview: vi.fn().mockResolvedValue({
         status: 422,
@@ -382,6 +370,6 @@ describe("WorkspacePanel 文档面板", () => {
     });
     renderPanel(view({ mime: "application/msword" }));
     expect(await screen.findByText("仅图片/文本/Markdown/PDF/HTML 支持预览")).toBeInTheDocument();
-    expect(document.querySelector("iframe")).toBeNull();
+    expect(document.querySelector(".uw-preview")).toBeNull();
   });
 });

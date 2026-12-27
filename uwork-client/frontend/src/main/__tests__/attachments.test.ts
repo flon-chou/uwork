@@ -723,11 +723,12 @@ describe("grant 与预览", () => {
 
     const fetched = await previewFetch(url);
     expect(fetched.status).toBe(200);
-    expect(fetched.headers.get("content-type")).toBe("text/html; charset=utf-8");
-    expect(await fetched.text()).toContain("file-body");
+    expect(fetched.headers.get("content-type")).toBe("text/markdown");
+    expect(fetched.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(await fetched.text()).toBe("file-body");
   });
 
-  it("markdown 预览由 main 预渲染为静态 HTML：CSP 禁脚本且正文无 script 标签", async () => {
+  it("markdown 原件按原字节返回（主进程不预渲染 HTML，消毒与渲染在渲染层）", async () => {
     kernelRoute((url, method) => {
       if (method === "POST" && url.endsWith("/validate")) {
         return response(200, {
@@ -741,7 +742,8 @@ describe("grant 与预览", () => {
       }
       return undefined;
     });
-    mocks.readFile.mockResolvedValue("# 一级标题\n\n<script>alert(1)</script>\n\n- 列表项\n");
+    const markdown = "# 一级标题\n\n<script>alert(1)</script>\n\n- 列表项\n";
+    mocks.createReadStream.mockImplementation(() => Readable.from([Buffer.from(markdown)]));
     await setDraftOwner();
 
     const opened = await invoke("attachments:preview", "att-md");
@@ -749,18 +751,16 @@ describe("grant 与预览", () => {
     const fetched = await previewFetch(String(opened.body.preview_url));
 
     expect(fetched.status).toBe(200);
-    expect(fetched.headers.get("content-type")).toBe("text/html; charset=utf-8");
-    const csp = fetched.headers.get("content-security-policy") ?? "";
-    expect(csp).toContain("script-src 'none'");
+    expect(fetched.headers.get("content-type")).toBe("text/markdown");
+    expect(fetched.headers.get("cache-control")).toBe("no-store");
+    expect(fetched.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(fetched.headers.get("content-security-policy")).toBeNull();
     const body = await fetched.text();
-    expect(body).toContain("<h1");
-    expect(body).toContain("一级标题");
-    expect(body).toContain("<li>");
-    expect(body).not.toContain("<script");
-    expect(body).toContain("&lt;script&gt;");
+    expect(body).toBe(markdown);
+    expect(body).not.toContain("<html");
   });
 
-  it("text/* 预览高亮为静态 HTML 并转义标签", async () => {
+  it("text/* 原件按原字节返回（主进程不生成预览 HTML）", async () => {
     kernelRoute((url, method) => {
       if (method === "POST" && url.endsWith("/validate")) {
         return response(200, {
@@ -774,19 +774,17 @@ describe("grant 与预览", () => {
       }
       return undefined;
     });
-    mocks.readFile.mockResolvedValue('if (a < b) { console.log("<script>"); }');
+    const source = 'if (a < b) { console.log("<script>"); }';
+    mocks.createReadStream.mockImplementation(() => Readable.from([Buffer.from(source)]));
     await setDraftOwner();
 
     const opened = await invoke("attachments:preview", "att-txt");
     const fetched = await previewFetch(String(opened.body.preview_url));
 
     expect(fetched.status).toBe(200);
-    expect(fetched.headers.get("content-type")).toBe("text/html; charset=utf-8");
-    expect(fetched.headers.get("content-security-policy")).toContain("script-src 'none'");
-    const body = await fetched.text();
-    expect(body).toContain('<pre class="hljs">');
-    expect(body).toContain("&lt;script&gt;");
-    expect(body).not.toContain("<script");
+    expect(fetched.headers.get("content-type")).toBe("text/plain");
+    expect(fetched.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(await fetched.text()).toBe(source);
   });
 
   it("内核 resolve 视图以 real_path 为真源：完整视图返回 200 且非 denied", async () => {
@@ -916,7 +914,7 @@ describe("grant 与预览", () => {
     expect(await missing.text()).not.toContain("/tmp/cross-secret.md");
   });
 
-  it("HTML 附件统一返回 preview_url 进面板：协议原文直出＋CSP 禁脚本，不创建独立窗", async () => {
+  it("HTML 附件返回 preview_url 与原件字节（消毒在渲染层完成，不创建独立窗）", async () => {
     kernelRoute((url, method) => {
       if (method === "POST" && url.endsWith("/validate")) {
         return response(200, {
@@ -941,11 +939,9 @@ describe("grant 与预览", () => {
     expect(mocks.createdWindows).toHaveLength(0);
     const served = await previewFetch(String(result.body.preview_url));
     expect(served.status).toBe(200);
-    // P0 守护：CSP 禁脚本（script-src 'none'）且无 unsafe-inline
-    const csp = served.headers.get("content-security-policy") ?? "";
-    expect(csp).toContain("script-src 'none'");
-    expect(csp).not.toContain("unsafe-inline");
-    expect(csp).toContain("connect-src 'none'");
+    expect(served.headers.get("content-type")).toBe("text/html");
+    expect(served.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(served.headers.get("cache-control")).toBe("no-store");
     expect(await served.text()).toBe("file-body");
   });
 
@@ -978,7 +974,7 @@ describe("grant 与预览", () => {
     expect(ghost.body.ok).toBe(true);
   });
 
-  it("other 类型不签发授权、不返回 preview_url（仅图片/文本/Markdown/PDF/HTML 内置集合）", async () => {
+  it("任意已登记类型统一签发预览会话并返回原字节（渲染层按类型渲染或回落）", async () => {
     kernelRoute((url, method) => {
       if (method === "POST" && url.endsWith("/validate")) {
         return response(200, {
@@ -991,16 +987,22 @@ describe("grant 与预览", () => {
           },
         });
       }
+      if (method === "POST" && url.endsWith("/grants")) return response(200, { grant_id: "g-11" });
+      if (method === "POST" && url.endsWith("/grants/consume")) return response(200, { ok: true });
+      if (method === "POST" && url.endsWith("/preview/resolve")) {
+        return response(200, { real_path: "/tmp/blob.bin", mime: "application/octet-stream" });
+      }
       return undefined;
     });
     await setDraftOwner();
-    const baseline = nonceCallCount();
     const result = await invoke("attachments:preview", "att-11");
 
-    expect(result.status).toBe(422);
-    expect(result.body.detail).toMatchObject({ code: "ATTACHMENT_PREVIEW_UNSUPPORTED" });
-    expect(result.body.preview_url).toBeUndefined();
-    expect(nonceCallCount()).toBe(baseline);
+    expect(result.status).toBe(200);
+    expect(result.body.preview_kind).toBe("other");
+    expect(String(result.body.preview_url)).toMatch(/^uwork-preview:\/\/attachment\/att-11\?session=/);
+    const served = await previewFetch(String(result.body.preview_url));
+    expect(served.status).toBe(200);
+    expect(served.headers.get("content-type")).toBe("application/octet-stream");
     expect(mocks.createdWindows).toHaveLength(0);
   });
 });
@@ -1795,6 +1797,7 @@ describe("preload 桥", () => {
         "cleanupOwner",
         "clearOwner",
         "closePreview",
+        "download",
         "editContent",
         "grantPreviewNetwork",
         "list",

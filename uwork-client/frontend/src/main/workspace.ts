@@ -202,6 +202,44 @@ export function registerWorkspaceIpc(): void {
       ),
   );
 
+  // —— 知识库绑定（US-CLI-206；§8.13；2026-12-25）：空间↔知识库多对多 ——
+
+  ipcMain.handle("workspace:listKbs", (_e, payload: { space_id?: unknown }) => {
+    const spaceId = typeof payload?.space_id === "string" ? payload.space_id : "";
+    if (!spaceId) return Promise.resolve({ status: 422, body: { detail: "缺少空间标识" } });
+    return kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}/kbs`);
+  });
+
+  ipcMain.handle(
+    "workspace:bindKb",
+    (_e, payload: { space_id?: unknown; kb_id?: unknown }) => {
+      const spaceId = typeof payload?.space_id === "string" ? payload.space_id : "";
+      const kbId = typeof payload?.kb_id === "string" ? payload.kb_id : "";
+      if (!spaceId || !kbId) {
+        return Promise.resolve({ status: 422, body: { detail: "参数不完整" } });
+      }
+      return kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}/kbs`, {
+        method: "POST",
+        body: { kb_id: kbId },
+      });
+    },
+  );
+
+  ipcMain.handle(
+    "workspace:unbindKb",
+    (_e, payload: { space_id?: unknown; kb_id?: unknown }) => {
+      const spaceId = typeof payload?.space_id === "string" ? payload.space_id : "";
+      const kbId = typeof payload?.kb_id === "string" ? payload.kb_id : "";
+      if (!spaceId || !kbId) {
+        return Promise.resolve({ status: 422, body: { detail: "参数不完整" } });
+      }
+      return kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}/kbs`, {
+        method: "DELETE",
+        body: { kb_id: kbId },
+      });
+    },
+  );
+
   // —— 记忆页与手动 dream 整理（US-CLI-21；§8.7/§8.13）：scope 为记忆作用域 ——
 
   // 记忆条目清单（四类真实卡片元数据；不暴露记忆库物理路径）

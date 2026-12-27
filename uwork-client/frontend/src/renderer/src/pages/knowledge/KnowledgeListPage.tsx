@@ -21,19 +21,17 @@ import "./knowledge.css";
 
 type DialogState =
   | { mode: "create" }
-  | { mode: "edit"; kb: KbCard; focusField?: "name" | "description" };
+  | { mode: "edit"; kb: KbCard };
 
 function KbCardItem({
   kb,
   onOpen,
   onRename,
-  onEditDescription,
   onDelete,
 }: {
   kb: KbCard;
   onOpen: (kb: KbCard) => void;
   onRename: (kb: KbCard) => void;
-  onEditDescription: (kb: KbCard) => void;
   onDelete: (kb: KbCard) => void;
 }) {
   const docs = useKbDocs(kb.state === "attention" ? kb.kb_id : null);
@@ -47,14 +45,12 @@ function KbCardItem({
     : KB_COPY.noDescription;
   const menuItems: MenuProps["items"] = [
     { key: "rename", label: KB_COPY.rename },
-    { key: "edit-description", label: KB_COPY.editDescription },
     { type: "divider" },
     { key: "delete", label: KB_COPY.delete, danger: true },
   ];
   const onMenuClick: MenuProps["onClick"] = ({ key, domEvent }) => {
     domEvent.stopPropagation();
     if (key === "rename") onRename(kb);
-    else if (key === "edit-description") onEditDescription(kb);
     else if (key === "delete") onDelete(kb);
   };
   return (
@@ -186,16 +182,7 @@ export default function KnowledgeListPage() {
                       key={kb.kb_id}
                       kb={kb}
                       onOpen={(card) => navigate(`/knowledge/${card.kb_id}`)}
-                      onRename={(card) =>
-                        setDialog({ mode: "edit", kb: card, focusField: "name" })
-                      }
-                      onEditDescription={(card) =>
-                        setDialog({
-                          mode: "edit",
-                          kb: card,
-                          focusField: "description",
-                        })
-                      }
+                      onRename={(card) => setDialog({ mode: "edit", kb: card })}
                       onDelete={setDeleteTarget}
                     />
                   ))}
@@ -210,8 +197,6 @@ export default function KnowledgeListPage() {
         mode={dialog?.mode ?? "create"}
         kbId={dialog?.mode === "edit" ? dialog.kb.kb_id : undefined}
         initialName={dialog?.mode === "edit" ? dialog.kb.name : undefined}
-        initialDescription={dialog?.mode === "edit" ? dialog.kb.description : undefined}
-        focusField={dialog?.mode === "edit" ? dialog.focusField : undefined}
         onCancel={() => setDialog(null)}
         onSaved={() => setDialog(null)}
       />

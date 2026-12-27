@@ -57,11 +57,8 @@ vi.mock("../logging", () => ({
 }));
 
 import { registerKbIpc } from "../kb";
-import {
-  registerKbDocIpc,
-  registerKbDocScheme,
-  registerKbDocStream,
-} from "../kb-docs";
+import { registerKbDocIpc } from "../kb-docs";
+import { registerPreviewScheme, registerPreviewStream } from "../attachments";
 
 function jsonResponse(status: number, body: Record<string, unknown> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -80,8 +77,8 @@ async function invoke(
 }
 
 async function protocolFetch(url: string): Promise<Response> {
-  const handler = mocks.protocolHandlers.get("uwork-kb-doc");
-  if (handler === undefined) throw new Error("未注册 uwork-kb-doc 处理器");
+  const handler = mocks.protocolHandlers.get("uwork-preview");
+  if (handler === undefined) throw new Error("未注册 uwork-preview 处理器");
   return (await handler({ url })) as Response;
 }
 
@@ -101,7 +98,7 @@ beforeEach(() => {
   mocks.showSaveDialog.mockReset();
   registerKbIpc();
   registerKbDocIpc();
-  registerKbDocStream();
+  registerPreviewStream();
 });
 
 afterEach(() => {
@@ -111,10 +108,10 @@ afterEach(() => {
   }
 });
 
-describe("uwork-kb-doc 受限预览协议", () => {
-  it("app ready 前注册为 privileged scheme（标准/安全/fetch/流）", () => {
-    registerKbDocScheme();
-    const scheme = mocks.privilegedSchemes.find((item) => item.scheme === "uwork-kb-doc");
+describe("uwork-preview（host kb）统一受限预览协议", () => {
+  it("统一协议 app ready 前注册为 privileged scheme（标准/安全/fetch/流），不注册 uwork-kb-doc", () => {
+    registerPreviewScheme();
+    const scheme = mocks.privilegedSchemes.find((item) => item.scheme === "uwork-preview");
     expect(scheme).toBeDefined();
     expect(scheme?.privileges).toEqual({
       standard: true,
@@ -122,25 +119,27 @@ describe("uwork-kb-doc 受限预览协议", () => {
       supportFetchAPI: true,
       stream: true,
     });
+    expect(mocks.privilegedSchemes.find((item) => item.scheme === "uwork-kb-doc")).toBeUndefined();
   });
 
   it("bind 会话到 kb_id+doc_id：篡改路径或会话一律拒绝", async () => {
     const issued = await invoke("kb:previewDoc", { kb_id: "kb-1", doc_id: "doc-1" });
     const url = String(issued.url);
-    expect(url.startsWith("uwork-kb-doc://doc/kb-1/doc-1?session=")).toBe(true);
+    expect(url.startsWith("uwork-preview://kb/kb-1/doc-1?session=")).toBe(true);
     expect(typeof issued.expires_at).toBe("string");
 
     const tamperedDoc = await protocolFetch(url.replace("/doc-1?", "/doc-2?"));
     expect(tamperedDoc.status).toBe(403);
     const tamperedSession = await protocolFetch(url.replace(/session=[^&]+/, "session=bad"));
     expect(tamperedSession.status).toBe(403);
-    const otherHost = await protocolFetch(url.replace("uwork-kb-doc://doc/", "uwork-kb-doc://attachment/"));
-    expect(otherHost.status).toBe(400);
+    const otherHost = await protocolFetch(url.replace("uwork-preview://kb/", "uwork-preview://other/"));
+    expect(otherHost.status).toBe(403);
   });
 
-  it("Markdown 预览由 main 渲染为静态 HTML：CSP 禁脚本、nosniff、正文转义", async () => {
+  it("主进程只回原件字节与安全响应头（不再生成预览 HTML）", async () => {
+    const bytes = new TextEncoder().encode("# 标题\n\n<script>alert(1)</script>");
     mocks.request.mockResolvedValue(
-      new Response("# 标题\n\n<script>alert(1)</script>\n\n- 列表", {
+      new Response(bytes, {
         status: 200,
         headers: {
           "content-type": "text/markdown; charset=utf-8",
@@ -151,17 +150,15 @@ describe("uwork-kb-doc 受限预览协议", () => {
     const issued = await invoke("kb:previewDoc", { kb_id: "kb-1", doc_id: "doc-1" });
     const fetched = await protocolFetch(String(issued.url));
     expect(fetched.status).toBe(200);
-    expect(fetched.headers.get("content-type")).toBe("text/html; charset=utf-8");
-    expect(fetched.headers.get("content-security-policy")).toContain("script-src 'none'");
+    expect(fetched.headers.get("content-type")).toBe("text/markdown");
+    expect(fetched.headers.get("cache-control")).toBe("no-store");
     expect(fetched.headers.get("x-content-type-options")).toBe("nosniff");
-    const body = await fetched.text();
-    expect(body).toContain("<h1");
-    expect(body).toContain("标题");
-    expect(body).not.toContain("<script");
-    expect(body).toContain("&lt;script&gt;");
+    const body = new TextDecoder().decode(new Uint8Array(await fetched.arrayBuffer()));
+    expect(body).toContain("<script>alert(1)</script>");
+    expect(body).not.toContain("<html");
   });
 
-  it("PDF 原件流式返回且带 nosniff；文本视图走 /text 并转义", async () => {
+  it("PDF 原件流式返回且带 nosniff；文字视图走 /text 返回 text/plain", async () => {
     const pdfBytes = new Uint8Array([37, 80, 68, 70, 45, 49]);
     mocks.request.mockImplementation(async (url, init) => {
       if (url.endsWith("/content")) {
@@ -189,14 +186,13 @@ describe("uwork-kb-doc 受限预览协议", () => {
 
     const textView = await protocolFetch(`${String(issued.url)}&view=text`);
     expect(textView.status).toBe(200);
-    expect(textView.headers.get("content-security-policy")).toContain("script-src 'none'");
+    expect(textView.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(textView.headers.get("x-content-type-options")).toBe("nosniff");
     const body = await textView.text();
-    expect(body).toContain("第一行");
-    expect(body).not.toContain("<script>");
-    expect(body).toContain("&lt;script&gt;");
+    expect(body).toBe("第一行 <script>x</script>");
   });
 
-  it("不支持的格式且无文本视图时显式拒绝，不落正文日志", async () => {
+  it("文本视图不可用时显式拒绝且日志零正文", async () => {
     mocks.request.mockImplementation(async (url) => {
       if (url.endsWith("/content")) {
         return new Response(new Uint8Array([1, 2, 3]), {
@@ -212,22 +208,25 @@ describe("uwork-kb-doc 受限预览协议", () => {
       return jsonResponse(404, {});
     });
     const issued = await invoke("kb:previewDoc", { kb_id: "kb-1", doc_id: "doc-1" });
-    const denied = await protocolFetch(String(issued.url));
-    expect(denied.status).toBe(404);
+    const raw = await protocolFetch(String(issued.url));
+    expect(raw.status).toBe(200);
+    expect(raw.headers.get("content-type")).toBe("application/zip");
+    const textView = await protocolFetch(`${String(issued.url)}&view=text`);
+    expect(textView.status).toBe(404);
     expect(JSON.stringify(mocks.logs)).not.toContain("secret-doc-name");
     expect(JSON.stringify(mocks.logs)).not.toContain("doc-1-secret-body");
   });
 });
 
 describe("知识库文档主进程 IPC", () => {
-  it("kb:update 走 PATCH 并透传用户可见字段；createReadiness 只回布尔", async () => {
+  it("kb:update 只传 name（不接受 description）；createReadiness 只回布尔", async () => {
     mocks.request.mockImplementation(async (url, init) => {
       if (url === "/v1/kb/kb-1" && init?.method === "PATCH") {
-        expect(init.body).toBe(JSON.stringify({ name: "新名", description: "简介" }));
+        expect(init.body).toBe(JSON.stringify({ name: "新名" }));
         return jsonResponse(200, {
           kb_id: "kb-1",
           name: "新名",
-          description: "简介",
+          description: "自动简介",
           created_at: "2026-12-24T00:00:00Z",
         });
       }
@@ -248,13 +247,13 @@ describe("知识库文档主进程 IPC", () => {
     const updated = await invoke("kb:update", {
       kb_id: "kb-1",
       name: "新名",
-      description: "简介",
+      description: "手写简介",
     });
     expect(updated.status).toBe(200);
     expect(updated.body).toEqual({
       kb_id: "kb-1",
       name: "新名",
-      description: "简介",
+      description: "自动简介",
       created_at: "2026-12-24T00:00:00Z",
     });
     const readiness = await invoke("kb:createReadiness");

@@ -30,6 +30,7 @@ import {
 import { formatDateTime } from "../../format/datetime";
 import {
   useKbDocs,
+  useKbSpaces,
   useKbSupportedTypes,
   useKnowledgeBases,
   useRemoveDoc,
@@ -41,9 +42,7 @@ import { DocumentReader, docIconOf } from "./DocumentReader";
 import { KbMetaDialog } from "./KbMetaDialog";
 import "./knowledge.css";
 
-type EditDialogState =
-  | { kb: KbCard; focusField: "name" | "description" }
-  | null;
+type EditDialogState = KbCard | null;
 
 function DocRow({
   doc,
@@ -92,6 +91,9 @@ function DocRow({
           <span className="uw-kb-doc-sub">
             {`${formatFileSize(doc.size)} · ${formatDateTime(doc.created_at)}`}
           </span>
+          {doc.summary.trim() !== "" && (
+            <span className="uw-kb-doc-summary" title={doc.summary}>{doc.summary}</span>
+          )}
         </span>
         {doc.state === "processing" && <Spin size="small" aria-label="处理中" />}
         {doc.state === "failed" && (
@@ -128,6 +130,7 @@ export default function KnowledgeDetailPage() {
   const navigate = useNavigate();
   const list = useKnowledgeBases();
   const docs = useKbDocs(kbId.length > 0 ? kbId : null);
+  const spaces = useKbSpaces(kbId.length > 0 ? kbId : null);
   const supported = useKbSupportedTypes();
   const removeKb = useRemoveKb();
   const removeDoc = useRemoveDoc(kbId);
@@ -297,15 +300,14 @@ export default function KnowledgeDetailPage() {
               allDocs.find((doc) => doc.doc_id === selectedDocId) ?? null;
             const kbMenuItems: MenuProps["items"] = [
               { key: "rename", label: KB_COPY.rename },
-              { key: "edit-description", label: KB_COPY.editDescription },
               { type: "divider" },
               { key: "delete", label: KB_COPY.delete, danger: true },
             ];
             const onKbMenuClick: MenuProps["onClick"] = ({ key }) => {
-              if (key === "rename") setEditDialog({ kb, focusField: "name" });
-              else if (key === "edit-description") setEditDialog({ kb, focusField: "description" });
+              if (key === "rename") setEditDialog(kb);
               else if (key === "delete") setDeleteKbTarget(kb);
             };
+            const spaceCount = spaces.data?.length ?? 0;
             return (
               <div className="uw-kb-detail">
                 <header className="uw-kb-detail-top">
@@ -336,6 +338,14 @@ export default function KnowledgeDetailPage() {
                     </Dropdown>
                   </div>
                 </header>
+                <div className="uw-kb-detail-meta">
+                  <span className="uw-kb-detail-desc" title={kb.description}>
+                    {kb.description.trim().length > 0 ? kb.description : KB_COPY.noDescription}
+                  </span>
+                  <span className="uw-kb-detail-spaces">
+                    {KB_COPY.boundSpaces(spaceCount)}
+                  </span>
+                </div>
                 <div
                   className="uw-kb-detail-body"
                   data-testid="kb-dropzone"
@@ -412,10 +422,8 @@ export default function KnowledgeDetailPage() {
                         key={selectedDoc.doc_id}
                         kbId={kbId}
                         doc={selectedDoc}
-                        copying={copyingId === selectedDoc.doc_id}
                         downloading={downloadingId === selectedDoc.doc_id}
                         retrying={retryingId === selectedDoc.doc_id}
-                        onCopy={() => void copyDoc(selectedDoc)}
                         onDownload={() => void downloadDoc(selectedDoc)}
                         onDelete={() => deleteDocNow(selectedDoc)}
                         onRetry={() => void retryDocument(selectedDoc)}
@@ -434,10 +442,8 @@ export default function KnowledgeDetailPage() {
                 <KbMetaDialog
                   open={editDialog !== null}
                   mode="edit"
-                  kbId={editDialog?.kb.kb_id}
-                  initialName={editDialog?.kb.name}
-                  initialDescription={editDialog?.kb.description}
-                  focusField={editDialog?.focusField}
+                  kbId={editDialog?.kb_id}
+                  initialName={editDialog?.name}
                   onCancel={() => setEditDialog(null)}
                   onSaved={() => setEditDialog(null)}
                 />

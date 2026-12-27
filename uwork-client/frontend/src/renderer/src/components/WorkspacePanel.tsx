@@ -4,8 +4,8 @@
   各 tab 悬停显关闭钮；右侧「+」菜单重开 home/浏览器＋全屏/收起图标；
 - 关最后一个文件 tab 回 home；关尽顶层 tab 为空态提示；home/浏览器/文件三体常驻挂载、
   只切可见性（保留预览会话与 webview 状态）；
-- 附件与空间文件同面板打开：附件经 preload 附件桥签预览授权，沙箱 iframe 加载
-  uwork-preview；空间文件先由 store 经附件桥登记，再以同一预览通道呈现；
+- 附件与空间文件同面板打开：附件经 preload 附件桥签预览授权，统一 uwork-preview 通道
+  交渲染层统一预览组件（US-CLI-207）呈现；空间文件先由 store 经附件桥登记，再以同一通道呈现；
 - 源码视图经 edit 内容通道取全文、Monaco 直接编辑（不再有独立编辑态）；有改动
   时工具行出现「保存」，写回冲突（409）保留内容并可重新加载；
 - 本组件不读文件、不持有路径。
@@ -25,6 +25,7 @@ import { useAttachmentPanel, EMPTY_FILE_EDIT_STATE, type WorkspaceFileEditState,
 import { monacoKeybindingOf, onShortcut, registerCommandAvailability, type MonacoKeyApi } from "../shortcuts";
 import { SHORTCUT_COMMANDS } from "../../../shared/basic-settings";
 import { IconChevronRight } from "./ui/ChevronIcon";
+import { UnifiedPreview, type PreviewSource } from "./preview/UnifiedPreview";
 
 const MonacoEditor = lazy(() => import("@monaco-editor/react"));
 
@@ -43,6 +44,12 @@ interface PanelBridge {
   openSystem?: (attachmentId: string) => Promise<{
     status: number;
     body?: { ok?: boolean; detail?: unknown };
+  }>;
+  download?: (attachmentId: string) => Promise<{
+    saved?: boolean;
+    path?: string | null;
+    canceled?: boolean;
+    detail?: unknown;
   }>;
   showInFolder?: (attachmentId: string) => Promise<{
     status: number;
@@ -429,7 +436,7 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
         sourceError: null,
         conflict: false,
       });
-      // 预览 iframe 呈现盘上内容：写回成功后重建以加载最新文本
+      // 预览呈现盘上内容：写回成功后重建以加载最新文本
       setReloadTick((tick) => tick + 1);
       void message.success("已保存");
       // 写回即消耗本次 edit 授权：后台静默重签，源码态可继续编辑并再次保存；
@@ -551,25 +558,32 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
     void message.error("复制失败");
   };
 
+  const downloadFile = (): void => {
+    if (attachmentId === undefined) return;
+    void attachmentBridge()?.download?.(attachmentId).then((result) => {
+      if (result === undefined) {
+        void message.error("下载失败，请稍后重试");
+        return;
+      }
+      if (result.canceled === true) return;
+      if (result.saved === true) {
+        void message.success("已保存");
+        return;
+      }
+      const detail = result.detail;
+      void message.error(typeof detail === "string" && detail !== "" ? detail : "保存失败，请重试");
+    });
+  };
+
   const moreMenu = {
     items: [
       { key: "copy-name", label: "复制文件名" },
       { key: "refresh", label: "刷新预览" },
+      { key: "show-in-folder", label: "在访达中显示" },
     ],
     onClick: ({ key }: { key: string }) => {
       if (key === "copy-name") copyFileName();
       if (key === "refresh") setReloadTick((tick) => tick + 1);
-    },
-  };
-
-  // 打开方式下拉（参考图4 形态）：系统默认应用＋在访达中显示（复用 system_open 授权）
-  const systemMenu = {
-    items: [
-      { key: "system-default", label: "系统默认应用", icon: <ExportOutlined /> },
-      { key: "show-in-folder", label: "在访达中显示", icon: <FolderOpenOutlined /> },
-    ],
-    onClick: ({ key }: { key: string }) => {
-      if (key === "system-default") openSystem();
       if (key === "show-in-folder") showInFolder();
     },
   };
@@ -619,16 +633,19 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
     if (session === null) {
       return <div className="uw-attachment-panel-status" role="status">正在打开预览…</div>;
     }
-    // PDF 不能进沙箱 iframe：Chromium 会屏蔽沙箱帧里的内置 PDF 查看器（实测 ERR_BLOCKED_BY_CLIENT，
-    // 画面空白）；预览协议对 PDF 只回原件字节并带 nosniff，故只对 PDF 去掉沙箱。
-    const sandboxProps = file.mime === "application/pdf" ? {} : { sandbox: "" };
+    const source: PreviewSource = {
+      filename: file.name,
+      mime: file.mime,
+      previewUrl: session.url,
+    };
     return (
-      <iframe
+      <UnifiedPreview
         key={session.sessionId}
-        className="uw-attachment-panel-frame"
-        {...sandboxProps}
-        src={session.url}
-        title={file.name}
+        source={source}
+        reloadToken={reloadTick}
+        onDownload={downloadFile}
+        onOpenExternal={openSystem}
+        onRetry={() => setReloadTick((tick) => tick + 1)}
       />
     );
   })();
@@ -656,19 +673,12 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
           <div className="uw-attachment-panel-tools">
             {textLike && (
               <>
-                <Tooltip title="预览">
-                  <Button type="text" size="small" aria-label="预览"
-                    className={view === "preview" ? "is-active" : undefined}
-                    onClick={() => setEdit({ view: "preview" })}>
-                    <EyeOutlined />
-                  </Button>
-                </Tooltip>
-                <Tooltip title="源码（可编辑）">
-                  <Button type="text" size="small" aria-label="源码"
+                <Tooltip title={view === "source" ? "返回预览" : "源码（可编辑）"}>
+                  <Button type="text" size="small" aria-label={view === "source" ? "返回预览" : "源码"}
                     className={view === "source" ? "is-active" : undefined}
                     disabled={attachmentId === undefined}
-                    onClick={() => setEdit({ view: "source" })}>
-                    <CodeOutlined />
+                    onClick={() => setEdit({ view: view === "source" ? "preview" : "source" })}>
+                    {view === "source" ? <EyeOutlined /> : <CodeOutlined />}
                   </Button>
                 </Tooltip>
                 {view === "source" && sourceDirty && (
@@ -679,7 +689,7 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
                 )}
               </>
             )}
-              <Dropdown trigger={["click"]} placement="bottomRight" menu={moreMenu}>
+            <Dropdown trigger={["click"]} placement="bottomRight" menu={moreMenu}>
               <Button type="text" size="small" aria-label="更多" title="更多">
                 <MoreOutlined />
               </Button>
@@ -691,12 +701,6 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
                 <ProfileOutlined />
               </Button>
             </Tooltip>
-            <Dropdown trigger={["click"]} placement="bottomRight" menu={systemMenu}>
-              <Button type="text" size="small" aria-label="系统打开" title="系统打开"
-                disabled={attachmentId === undefined}>
-                <ExportOutlined />
-              </Button>
-            </Dropdown>
           </div>
         </div>
       </div>

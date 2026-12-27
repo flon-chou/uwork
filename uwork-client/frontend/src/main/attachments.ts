@@ -16,7 +16,7 @@
 import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createReadStream, readFileSync } from "node:fs";
-import { lstat, readFile, realpath } from "node:fs/promises";
+import { copyFile, lstat, realpath } from "node:fs/promises";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { hostname } from "node:os";
 import http from "node:http";
@@ -25,11 +25,9 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from "electron";
 import type { IpcMainInvokeEvent } from "electron";
-import hljs from "highlight.js/lib/common";
-import MarkdownIt from "markdown-it";
-import type { WindowLike } from "dompurify";
 import { activeAccountId, supervisor } from "./auth";
 import { registerAttachmentResetter } from "./attachment-state";
+import { handleKbPreviewRequest } from "./kb-docs";
 
 interface IpcResult {
   status: number;
@@ -46,141 +44,6 @@ type WindowGetter = () => BrowserWindow | null;
 /** 预览联网单次抓取上限：与内核校准常量对齐（1 MiB；read_attachment 同源语义）。 */
 const PREVIEW_NETWORK_MAX_BYTES = 1024 * 1024;
 const PREVIEW_NETWORK_MAX_REDIRECTS = 5;
-/** HTML 预览沙箱 CSP：默认禁网（外联资源经 preview_network 单次授权后由 main 抓取、
- * 经 uwork-preview 通道受限返回）。脚本一律禁执行（预览是查看文件内容，不是运行它）；
- * 全头无 unsafe-inline——内联样式同样不放行，样式表资源仅来自受限通道。 */
-const HTML_PREVIEW_CSP =
-  "default-src 'none'; img-src uwork-preview: data: blob:; " +
-  "style-src uwork-preview: data: blob:; font-src data:; script-src 'none'; " +
-  "connect-src 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'";
-
-// —— main 侧预渲染（文本/代码高亮、Markdown 渲染；设计 §13.7）——
-// 预渲染产物是 main 自己生成的静态 HTML：脚本一律禁执行，内联样式仅服务高亮与排版，
-// 不加载任何外部资源（文档内图片经 data: 或受限通道）。
-
-const GENERATED_PREVIEW_CSP =
-  "default-src 'none'; style-src 'unsafe-inline'; img-src data:; " +
-  "font-src data:; script-src 'none'; connect-src 'none'; form-action 'none'; " +
-  "frame-src 'none'; object-src 'none'; base-uri 'none'";
-
-const HTML_ESCAPES: Record<string, string> = {
-  "&": "&amp;",
-  "<": "&lt;",
-  ">": "&gt;",
-  '"': "&quot;",
-  "'": "&#39;",
-};
-
-function escapeHtml(text: string): string {
-  return text.replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch]);
-}
-
-/** 高亮 token 取 GitHub 亮/暗同源口径；页面零外部资源。 */
-const TEXT_PREVIEW_CSS = `
-:root{color-scheme:light dark}
-body{margin:0;padding:16px;font:14px/1.6 ui-sans-serif,system-ui,-apple-system,"PingFang SC",sans-serif;color:#1f2328;background:#ffffff}
-@media (prefers-color-scheme: dark){body{color:#e6edf3;background:#0d1117}}
-pre{margin:0;white-space:pre-wrap;word-break:break-word}
-code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;font-size:13px}
-.hljs-comment,.hljs-quote{color:#6e7781}
-.hljs-keyword,.hljs-selector-tag,.hljs-type{color:#cf222e}
-.hljs-string,.hljs-attr,.hljs-template-tag{color:#0a3069}
-.hljs-number,.hljs-literal,.hljs-variable,.hljs-template-variable{color:#0550ae}
-.hljs-title,.hljs-section,.hljs-name{color:#8250df}
-.hljs-built_in,.hljs-symbol{color:#953800}
-.hljs-meta,.hljs-doctag{color:#116329}
-.hljs-deletion{color:#82071e;background:#ffebe9}
-.hljs-addition{color:#116329;background:#dafbe1}
-a{color:#0969da}
-img{max-width:100%}
-h1,h2,h3{margin:0.6em 0 0.4em;line-height:1.3}
-p{margin:0.4em 0}
-blockquote{margin:0.4em 0;padding:0 0.8em;border-left:3px solid #d0d7de}
-`;
-
-function previewDocument(title: string, bodyHtml: string): string {
-  return [
-    "<!doctype html>",
-    '<html lang="zh-CN">',
-    "<head>",
-    '<meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    `<title>${escapeHtml(title)}</title>`,
-    `<style>${TEXT_PREVIEW_CSS}</style>`,
-    "</head>",
-    `<body>${bodyHtml}</body>`,
-    "</html>",
-  ].join("");
-}
-
-const LANGUAGE_BY_EXTENSION: Record<string, string> = {
-  c: "c", cc: "cpp", cpp: "cpp", cs: "csharp", css: "css", go: "go",
-  h: "c", hpp: "cpp", html: "xml", java: "java", js: "javascript",
-  json: "json", jsx: "javascript", kt: "kotlin", md: "markdown", php: "php",
-  py: "python", rb: "ruby", rs: "rust", sh: "shell", sql: "sql",
-  swift: "swift", toml: "ini", ts: "typescript", tsx: "typescript",
-  xml: "xml", yaml: "yaml", yml: "yaml",
-};
-
-const LANGUAGE_BY_MIME_SUBTYPE: Record<string, string> = {
-  "x-python": "python", "x-typescript": "typescript", typescript: "typescript",
-  javascript: "javascript", "x-javascript": "javascript", json: "json",
-  css: "css", xml: "xml", "x-sh": "shell", "x-shellscript": "shell",
-  yaml: "yaml", "x-yaml": "yaml", sql: "sql", "x-java": "java",
-  "x-c": "c", "x-c++": "cpp", markdown: "markdown", "x-markdown": "markdown",
-};
-
-export function languageOf(name: string, mime: string): string | null {
-  const extension = path.extname(name).slice(1).toLowerCase();
-  if (LANGUAGE_BY_EXTENSION[extension] !== undefined) return LANGUAGE_BY_EXTENSION[extension];
-  const subtype = mime.split("/")[1] ?? "";
-  return LANGUAGE_BY_MIME_SUBTYPE[subtype] ?? null;
-}
-
-export function renderTextHtml(name: string, text: string, language: string | null): string {
-  const body = language !== null && hljs.getLanguage(language) !== undefined
-    ? hljs.highlight(text, { language, ignoreIllegals: true }).value
-    : escapeHtml(text);
-  return previewDocument(name, `<pre class="hljs"><code>${body}</code></pre>`);
-}
-
-let markdownRenderer: InstanceType<typeof MarkdownIt> | null = null;
-let sanitizerPromise: Promise<(html: string) => string> | null = null;
-
-/** DOMPurify 需要 DOM：renderer 测试环境直接用全局 window；
- * 主进程无 DOM，按 dompurify 官方 Node 用法按需装配 jsdom。 */
-async function getSanitizer(): Promise<(html: string) => string> {
-  sanitizerPromise ??= (async () => {
-    const { default: createDOMPurify } = await import("dompurify");
-    let purify: ReturnType<typeof createDOMPurify>;
-    if (typeof window !== "undefined") {
-      purify = createDOMPurify(window as unknown as WindowLike);
-    } else {
-      const { JSDOM } = await import("jsdom");
-      purify = createDOMPurify(new JSDOM("").window as unknown as WindowLike);
-    }
-    return (html: string) => purify.sanitize(html, { USE_PROFILES: { html: true } }) as string;
-  })();
-  return sanitizerPromise;
-}
-
-export async function renderMarkdownHtml(name: string, text: string): Promise<string> {
-  markdownRenderer ??= new MarkdownIt({ html: false, linkify: true });
-  const sanitize = await getSanitizer();
-  return previewDocument(name, sanitize(markdownRenderer.render(text)));
-}
-
-export function generatedPreviewResponse(html: string): Response {
-  return new Response(html, {
-    headers: {
-      "content-type": "text/html; charset=utf-8",
-      "content-security-policy": GENERATED_PREVIEW_CSP,
-      "cache-control": "no-store",
-      "x-content-type-options": "nosniff",
-    },
-  });
-}
-
 // —— 内核本地产品端点通道（票据绑定活跃账号；与 workspace/auth 同形）——
 
 async function kernelJson(
@@ -637,15 +500,7 @@ function previewUrlOf(attachmentId: string, previewSessionId: string): string {
 
 async function openPreview(attachmentId: string, mime: string): Promise<IpcResult> {
   const kind = previewKindOf(mime);
-  // 内置预览集合＝图片/文本/Markdown/PDF/HTML；其余类型不签发授权、不返回预览 URL
-  if (kind === "other") {
-    return {
-      status: 422,
-      body: {
-        detail: { code: "ATTACHMENT_PREVIEW_UNSUPPORTED", message: "仅图片/文本/Markdown/PDF/HTML 支持预览" },
-      },
-    };
-  }
+  // 统一预览：所有已登记附件都签发受限预览会话，按类型由渲染层统一组件渲染
   // main 生成 preview_session_id（crypto.randomUUID 级）；issue+consume 后内核同一行写入
   const previewSessionId = randomUUID();
   const outcome = await runGrant(attachmentId, {
@@ -656,7 +511,7 @@ async function openPreview(attachmentId: string, mime: string): Promise<IpcResul
     return { status: outcome.status, body: { ok: false, code: outcome.code, detail: "预览授权失败" } };
   }
   previewSessions.set(previewSessionId, { attachmentId, network: new Map() });
-  // HTML 与其他类型同口径：一律返回 preview_url，由面板沙箱 iframe 加载
+  // 全类型同口径：一律返回 preview_url，由渲染层统一预览组件经 fetch 消费
   return {
     status: 200,
     body: {
@@ -743,6 +598,53 @@ async function showInFolder(attachmentId: unknown): Promise<IpcResult> {
   if (target.kind === "result") return target.result;
   shell.showItemInFolder(target.exactPath);
   return { status: 200, body: { ok: true } };
+}
+
+/** 下载附件原件：经既有 system_open 授权解析原件路径，由 main 保存对话框写盘（流式语义同 KB 下载）。 */
+async function downloadAttachment(attachmentId: unknown): Promise<Record<string, unknown>> {
+  const checked = await checkBeforeSensitiveOp(attachmentId);
+  if (checked.kind === "result") {
+    const detail = checked.result.body.detail;
+    return {
+      saved: false,
+      path: null,
+      canceled: false,
+      detail: typeof detail === "string" ? detail : "下载失败，请稍后重试",
+    };
+  }
+  const validated = await validateOne(checked.attachmentId);
+  const attachment = (validated.body.attachment ?? {}) as Record<string, unknown>;
+  const filename = typeof attachment.name === "string" && attachment.name.length > 0
+    ? path.basename(attachment.name)
+    : "attachment";
+  const target = await resolveSystemTarget(checked.attachmentId);
+  if (target.kind === "result") {
+    const detail = target.result.body.detail;
+    return {
+      saved: false,
+      path: null,
+      canceled: false,
+      detail: typeof detail === "string" ? detail : "下载失败，请稍后重试",
+    };
+  }
+  let picked: { canceled: boolean; filePath?: string };
+  try {
+    picked = await dialog.showSaveDialog({
+      title: "保存文件",
+      defaultPath: path.join(app.getPath("downloads"), filename),
+    });
+  } catch {
+    return { saved: false, path: null, canceled: false, detail: "保存失败，请重试" };
+  }
+  if (picked.canceled || picked.filePath === undefined || picked.filePath.length === 0) {
+    return { saved: false, path: null, canceled: true };
+  }
+  try {
+    await copyFile(target.exactPath, picked.filePath);
+    return { saved: true, path: picked.filePath, canceled: false };
+  } catch {
+    return { saved: false, path: null, canceled: false, detail: "保存失败，请重试" };
+  }
 }
 
 // —— 编辑内容通道（§13.8）：正文进 renderer 的唯一受控开口；edit grant 由 main 持有 ——
@@ -1131,21 +1033,32 @@ export function registerPreviewScheme(): void {
   ]);
 }
 
+const PREVIEW_ACCESS_HEADERS: Record<string, string> = {
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
+  "access-control-allow-origin": "*",
+};
+
 function previewDeny(status: number): Response {
   return new Response("denied", {
     status,
-    headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+    headers: {
+      "content-type": "text/plain; charset=utf-8",
+      ...PREVIEW_ACCESS_HEADERS,
+    },
   });
 }
 
-async function handlePreviewRequest(request: { url: string }): Promise<Response> {
+async function handlePreviewRequest(request: { url: string; headers?: Headers }): Promise<Response> {
   let parsed: URL;
   try {
     parsed = new URL(request.url);
   } catch {
     return previewDeny(400);
   }
-  if (parsed.protocol !== "uwork-preview:" || parsed.host !== "attachment") return previewDeny(403);
+  if (parsed.protocol !== "uwork-preview:") return previewDeny(403);
+  if (parsed.host === "kb") return handleKbPreviewRequest(request);
+  if (parsed.host !== "attachment") return previewDeny(403);
   const attachmentId = decodeURIComponent(parsed.pathname.replace(/^\//, ""));
   const previewSessionId = parsed.searchParams.get("session") ?? "";
   const netHash = parsed.searchParams.get("net");
@@ -1160,8 +1073,7 @@ async function handlePreviewRequest(request: { url: string }): Promise<Response>
     return new Response(new Uint8Array(cached.bytes), {
       headers: {
         "content-type": cached.mime,
-        "cache-control": "no-store",
-        "x-content-type-options": "nosniff",
+        ...PREVIEW_ACCESS_HEADERS,
       },
     });
   }
@@ -1181,31 +1093,11 @@ async function handlePreviewRequest(request: { url: string }): Promise<Response>
   }
   if (stat.isDirectory()) return previewDeny(403);
   const mime = typeof resolved.body.mime === "string" ? resolved.body.mime : "application/octet-stream";
-  const kind = previewKindOf(mime);
-  // 文本/代码与 Markdown 在 main 预渲染为静态 HTML（脚本禁执行，CSP 随响应下发）
-  if (kind === "text" || kind === "markdown") {
-    let text: string;
-    try {
-      text = await readFile(filePath, "utf8");
-    } catch {
-      return previewDeny(404);
-    }
-    const name = path.basename(filePath);
-    return generatedPreviewResponse(
-      kind === "markdown"
-        ? await renderMarkdownHtml(name, text)
-        : renderTextHtml(name, text, languageOf(name, mime)),
-    );
-  }
+  // 统一预览主进程只回原件字节＋必要响应头；渲染、消毒与回落全部在渲染层完成
   const headers: Record<string, string> = {
     "content-type": mime,
-    "cache-control": "no-store",
-    "x-content-type-options": "nosniff",
+    ...PREVIEW_ACCESS_HEADERS,
   };
-  // HTML 沙箱默认禁网：CSP 随文档响应下发（connect-src 'none'；外联经 preview_network 受限）
-  if (mime === "text/html" || mime === "application/xhtml+xml") {
-    headers["content-security-policy"] = HTML_PREVIEW_CSP;
-  }
   const stream = Readable.toWeb(createReadStream(filePath)) as unknown as ReadableStream;
   return new Response(stream, { headers });
 }
@@ -1299,6 +1191,7 @@ export function registerAttachmentIpc(getWin: WindowGetter = () => null): void {
     return { status: 200, body: { ok: true } };
   });
   ipcMain.handle("attachments:openSystem", (_e, attachmentId: unknown) => systemOpen(attachmentId));
+  ipcMain.handle("attachments:download", (_e, attachmentId: unknown) => downloadAttachment(attachmentId));
   ipcMain.handle("attachments:showInFolder", (_e, attachmentId: unknown) => showInFolder(attachmentId));
   ipcMain.handle("attachments:editContent", (_e, attachmentId: unknown) => editContent(attachmentId));
   ipcMain.handle(

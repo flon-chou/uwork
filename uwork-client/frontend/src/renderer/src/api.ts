@@ -550,6 +550,10 @@ interface UworkBridge {
     bindFolder: (spaceId: string, realPath: string, confirmed: boolean) => Promise<AuthCallResult>;
     setPrimary: (spaceId: string, folderId: string) => Promise<AuthCallResult>;
     unbind: (spaceId: string, folderId: string) => Promise<AuthCallResult>;
+    // 知识库绑定（US-CLI-206；§8.13；2026-12-25）
+    listKbs: (spaceId: string) => Promise<AuthCallResult>;
+    bindKb: (spaceId: string, kbId: string) => Promise<AuthCallResult>;
+    unbindKb: (spaceId: string, kbId: string) => Promise<AuthCallResult>;
     // 记忆页与手动 dream 整理（US-CLI-21；§8.7/§8.13）：scope 为记忆作用域 default 或空间 id
     memories: (scope: string) => Promise<AuthCallResult>;
     memoryEntry: (scope: string, entryId: string) => Promise<AuthCallResult>;
@@ -642,6 +646,9 @@ interface UworkBridge {
     onStream: (listener: (envelope: StreamEnvelope) => void) => () => void;
     /** 当前会话官方团队详情（无团队为 team:null；成员状态取官方读面）。 */
     team: (sessionId: string) => Promise<{ status: number; body: Record<string, unknown> }>;
+    /** 会话挂接知识库清单/整体设置（US-CLI-206；§8.13）。 */
+    listKbs: (sessionId: string) => Promise<AuthCallResult>;
+    setKbs: (sessionId: string, kbIds: string[]) => Promise<AuthCallResult>;
     /** 附属订阅事件（成员历史种子与实时安全事件，§11.17.12）。 */
     onSubagentEvent: (listener: (payload: {
       leader_session_id: string; session_id: string; event: StreamEvent;
@@ -681,6 +688,7 @@ interface UworkBridge {
     /** 内置预览关闭通道（main 删预览会话表项即撤销授权面；幂等）。 */
     closePreview: (previewSessionId: string) => Promise<{ status: number; body: { ok: boolean } }>;
     openSystem: (attachmentId: string) => Promise<AttachmentSystemOpenResult>;
+    download: (attachmentId: string) => Promise<KbDownloadResult>;
     /** 预览联网单次授权（仅 http/https；main 校验 DNS/私网并受限抓取，正文经 uwork-preview 通道返回）。 */
     grantPreviewNetwork: (previewSessionId: string, url: string) => Promise<{
       status: number;
@@ -695,7 +703,7 @@ interface UworkBridge {
   // 成员保持可选形——消费方保留缺桥显式提示分支）
   kb?: {
     list: () => Promise<AuthCallResult>;
-    create: (payload: {name: string; description?: string}) => Promise<AuthCallResult>;
+    create: (payload: {name: string}) => Promise<AuthCallResult>;
     createReadiness: () => Promise<{ ready: boolean }>;
     update: (payload: KbUpdateInput) => Promise<AuthCallResult>;
     docs: (kbId: string) => Promise<AuthCallResult>;
@@ -709,6 +717,7 @@ interface UworkBridge {
     download: (payload: KbDocRef) => Promise<KbDownloadResult>;
     previewDoc: (payload: KbDocRef) => Promise<KbPreviewDocResult>;
     openDocExternally: (payload: KbDocRef) => Promise<AuthCallResult>;
+    listSpaces: (kbId: string) => Promise<AuthCallResult>;
   };
 }
 
@@ -786,6 +795,8 @@ export interface KbDocRun {
   state: KbDocState;
   error_code: KbDocErrorCode | null;
   error_detail: string | null;
+  /** 文档摘要（未生成或生成失败为空串；US-CLI-208）。 */
+  summary: string;
   created_at: string;
   updated_at: string;
 }
@@ -803,11 +814,23 @@ export interface KbImportResult {
   runs: KbDocRun[];
 }
 
-/** 知识库改名与简介编辑输入（PATCH /v1/kb/{id}；库名允许重复）。 */
+/** 知识库改名输入（PATCH /v1/kb/{id}；库名允许重复；简介由内核自动维护）。 */
 export interface KbUpdateInput {
   kb_id: string;
   name?: string;
-  description?: string;
+}
+
+/** 空间绑定知识库项（GET /v1/spaces/{id}/kbs；只展示库名与文档数）。 */
+export interface SpaceKbView {
+  kb_id: string;
+  name: string;
+  doc_count: number;
+}
+
+/** 知识库已绑定的工作空间（GET /v1/kb/{id}/spaces）。 */
+export interface KbSpaceView {
+  space_id: string;
+  name: string;
 }
 
 /** 知识库文档引用（文档操作 IPC 通道的统一入参）。 */
@@ -842,7 +865,7 @@ export interface KbDownloadResult {
   detail?: string;
 }
 
-/** 受限预览会话签发结果（uwork-kb-doc，五分钟有效）。 */
+/** 受限预览会话签发结果（uwork-preview host kb，五分钟有效，按访问续期）。 */
 export interface KbPreviewDocResult {
   url: string;
   expires_at: string;

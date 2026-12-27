@@ -1,7 +1,7 @@
 /**
- * 知识库文档操作主进程面（US-CLI-205；§8.13／§11.7／§11.18.2）：
+ * 知识库文档操作主进程面（US-CLI-205/207；§8.13／§11.7／§11.18.2）：
  * renderer → preload → main → 内核本地 /v1/kb 文档端点族；原件字节流只在主进程
- * 消费（下载写盘与 uwork-kb-doc 受限预览协议），不进渲染层内存。
+ * 消费（下载写盘、系统打开与统一 uwork-preview 受限预览协议 host kb），不生成预览 HTML。
  * 零正文：日志只记 kb_id／doc_id、内容类型、字节数与结果，不落文档名、正文与保存路径。
  */
 
@@ -12,12 +12,6 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { app, dialog, ipcMain, protocol, shell } from "electron";
 import { activeAccountId, supervisor } from "./auth";
-import {
-  generatedPreviewResponse,
-  languageOf,
-  renderMarkdownHtml,
-  renderTextHtml,
-} from "./attachments";
 import { mainLog } from "./logging";
 import { errorNameOf } from "../shared/safe-error";
 
@@ -203,7 +197,7 @@ function safeId(value: string): boolean {
 }
 
 function previewUrlOf(kbId: string, docId: string, sessionId: string): string {
-  return `uwork-kb-doc://doc/${encodeURIComponent(kbId)}/${encodeURIComponent(
+  return `uwork-preview://kb/${encodeURIComponent(kbId)}/${encodeURIComponent(
     docId,
   )}?session=${encodeURIComponent(sessionId)}`;
 }
@@ -214,33 +208,38 @@ function purgeExpiredSessions(now: number): void {
   }
 }
 
-function kbDocDeny(status: number): Response {
+function kbPreviewHeaders(contentType: string): Record<string, string> {
+  return {
+    "content-type": contentType,
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    // 渲染层经 fetch 消费统一预览通道（origin 为应用页面）：允许本机受限会话响应
+    "access-control-allow-origin": "*",
+  };
+}
+
+function kbPreviewDeny(status: number): Response {
   return new Response(status === 404 ? "not found" : "denied", {
     status,
-    headers: {
-      "content-type": "text/plain; charset=utf-8",
-      "cache-control": "no-store",
-      "x-content-type-options": "nosniff",
-      "content-security-policy": "default-src 'none'; script-src 'none'",
-    },
+    headers: kbPreviewHeaders("text/plain; charset=utf-8"),
   });
 }
 
-interface ParsedKbDocUrl {
+interface ParsedKbPreviewUrl {
   kbId: string;
   docId: string;
   sessionId: string;
   view: "content" | "text";
 }
 
-function parseKbDocUrl(rawUrl: string): ParsedKbDocUrl | null {
+function parseKbPreviewUrl(rawUrl: string): ParsedKbPreviewUrl | null {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
   } catch {
     return null;
   }
-  if (parsed.protocol !== "uwork-kb-doc:" || parsed.host !== "doc") return null;
+  if (parsed.protocol !== "uwork-preview:" || parsed.host !== "kb") return null;
   const segments = parsed.pathname.split("/").filter((part) => part.length > 0);
   if (segments.length !== 2) return null;
   let kbId: string;
@@ -259,6 +258,7 @@ function parseKbDocUrl(rawUrl: string): ParsedKbDocUrl | null {
   return { kbId, docId, sessionId, view: view === "text" ? "text" : "content" };
 }
 
+/** 文字视图：内核 /text 返回纯文本，main 只回 text/plain 字节（不再拼 HTML）。 */
 async function serveKbDocText(kbId: string, docId: string): Promise<Response> {
   const result = await kernelJson(`${docPath(kbId, docId)}/text`);
   if (result.status !== 200) {
@@ -269,7 +269,7 @@ async function serveKbDocText(kbId: string, docId: string): Promise<Response> {
       reason: reasonOfStatus(result.status),
       result: "text_unavailable",
     });
-    return kbDocDeny(result.status === 404 ? 404 : 502);
+    return kbPreviewDeny(result.status === 404 ? 404 : 502);
   }
   const text = typeof result.body.text === "string" ? result.body.text : "";
   const textSize =
@@ -283,25 +283,12 @@ async function serveKbDocText(kbId: string, docId: string): Promise<Response> {
     bytes: textSize,
     result: "text_view",
   });
-  return generatedPreviewResponse(renderTextHtml("document", text, null));
+  return new Response(text, {
+    headers: kbPreviewHeaders("text/plain; charset=utf-8"),
+  });
 }
 
-/** 解析 Range 头（仅 bytes 单区间）；解析不了返回 null（按整块返回）。 */
-function rangeOf(headers: Headers | undefined): { start: number; end: number } | null {
-  const raw = headers?.get("range") ?? "";
-  const match = /^bytes=(\d*)-(\d*)$/.exec(raw.trim());
-  if (match === null) return null;
-  const start = match[1] === "" ? 0 : Number.parseInt(match[1], 10);
-  const end = match[2] === "" ? Number.NaN : Number.parseInt(match[2], 10);
-  if (!Number.isInteger(start) || start < 0) return null;
-  return { start, end: Number.isInteger(end) && end >= start ? end : Number.NaN };
-}
-
-async function serveKbDocContent(
-  kbId: string,
-  docId: string,
-  requestHeaders?: Headers,
-): Promise<Response> {
+async function serveKbDocContent(kbId: string, docId: string): Promise<Response> {
   const response = await kernelFetch(`${docPath(kbId, docId)}/content`);
   const contentType = baseMime(response.headers.get("content-type"));
   if (response.status !== 200 || response.body === null) {
@@ -314,64 +301,22 @@ async function serveKbDocContent(
       reason: reasonOfStatus(response.status),
       result: "denied",
     });
-    return kbDocDeny(response.status === 404 ? 404 : response.status === 401 ? 403 : 502);
+    return kbPreviewDeny(
+      response.status === 404 ? 404 : response.status === 401 ? 403 : 502,
+    );
   }
-  const filename = filenameFromDisposition(response.headers.get("content-disposition"));
-  if (contentType === "application/pdf" || INLINE_IMAGE_MEDIA.has(contentType)) {
-    // 与附件预览通道（uwork-preview:）同款响应形态：分块流、不带 content-length 与
-    // content-disposition。Chromium 的 PDF 内置查看器只认这一形态——定长或带
-    // attachment 处置头时，应用内只会出空壳（探针：同形态在独立窗口可正常渲染）。
-    const headers: Record<string, string> = {
-      "content-type": contentType,
-      "cache-control": "no-store",
-      "x-content-type-options": "nosniff",
-    };
-    const bytes = contentLengthOf(response);
-    logKbDoc("INFO", "kb.doc.preview", {
-      kbId,
-      docId,
-      contentType,
-      ...(bytes === undefined ? {} : { bytes }),
-      result: "streamed",
-    });
-    return new Response(response.body, { status: 200, headers });
-  }
-  if (contentType.startsWith("text/")) {
-    const text = await response.text();
-    logKbDoc("INFO", "kb.doc.preview", {
-      kbId,
-      docId,
-      contentType,
-      bytes: Buffer.byteLength(text, "utf8"),
-      result: "rendered",
-    });
-    const html =
-      contentType === "text/markdown"
-        ? await renderMarkdownHtml(filename, text)
-        : renderTextHtml(filename, text, languageOf(filename, contentType));
-    return generatedPreviewResponse(html);
-  }
-  await response.body.cancel().catch(() => undefined);
-  const textResult = await kernelJson(`${docPath(kbId, docId)}/text`);
-  if (textResult.status === 200 && typeof textResult.body.text === "string") {
-    const text = textResult.body.text;
-    logKbDoc("INFO", "kb.doc.preview", {
-      kbId,
-      docId,
-      contentType: "text/plain",
-      bytes: Buffer.byteLength(text, "utf8"),
-      result: "text_view",
-    });
-    return generatedPreviewResponse(renderTextHtml(filename, text, null));
-  }
-  logKbDoc("WARN", "kb.doc.preview", {
+  const bytes = contentLengthOf(response);
+  logKbDoc("INFO", "kb.doc.preview", {
     kbId,
     docId,
     contentType,
-    result: "denied",
-    reason: "unsupported_type",
+    ...(bytes === undefined ? {} : { bytes }),
+    result: "streamed",
   });
-  return kbDocDeny(404);
+  return new Response(response.body, {
+    status: 200,
+    headers: kbPreviewHeaders(contentType),
+  });
 }
 
 /** 请求 URL 的路径段（不含查询串，会话标识等敏感值不入日志）。 */
@@ -383,17 +328,17 @@ function pathOf(rawUrl: string): string {
   }
 }
 
-function handleKbDocRequest(request: { url: string; headers?: Headers }): Response | Promise<Response> {
-  const parsed = parseKbDocUrl(request.url);
+/** 统一 uwork-preview 协议 host=kb：校验预览会话绑定并按访问续期，只服务已签发对象。 */
+export function handleKbPreviewRequest(request: { url: string }): Response | Promise<Response> {
+  const parsed = parseKbPreviewUrl(request.url);
   if (parsed === null) {
-    // URL 形状非法也要留痕：PDF 查看器二次取文档可能带不同变体，拦下时无痕会难查。
     logKbDoc("WARN", "kb.doc.preview", {
       kbId: "",
       docId: "",
       result: "denied",
       reason: `url_invalid ${pathOf(request.url)}`,
     });
-    return kbDocDeny(400);
+    return kbPreviewDeny(400);
   }
   const session = kbDocSessions.get(parsed.sessionId);
   const now = Date.now();
@@ -408,7 +353,7 @@ function handleKbDocRequest(request: { url: string; headers?: Headers }): Respon
       result: "denied",
       reason: "session_invalid",
     });
-    return kbDocDeny(403);
+    return kbPreviewDeny(403);
   }
   if (session.expiresAt <= now) {
     kbDocSessions.delete(parsed.sessionId);
@@ -418,31 +363,11 @@ function handleKbDocRequest(request: { url: string; headers?: Headers }): Respon
       result: "denied",
       reason: "session_expired",
     });
-    return kbDocDeny(403);
+    return kbPreviewDeny(403);
   }
-  // 按访问续期：PDF 查看器会分多次取流，固定到期时间会让长文档看到一半变成 403。
   session.expiresAt = now + KB_DOC_PREVIEW_TTL_MS;
   if (parsed.view === "text") return serveKbDocText(parsed.kbId, parsed.docId);
-  return serveKbDocContent(parsed.kbId, parsed.docId, request.headers);
-}
-
-let kbDocSchemeRegistered = false;
-
-/** app ready 前调用：uwork-kb-doc 注册为 privileged scheme（与 uwork-preview 同口径）。 */
-export function registerKbDocScheme(): void {
-  if (kbDocSchemeRegistered) return;
-  kbDocSchemeRegistered = true;
-  protocol.registerSchemesAsPrivileged([
-    {
-      scheme: "uwork-kb-doc",
-      privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
-    },
-  ]);
-}
-
-/** app ready 后调用：挂接 uwork-kb-doc 受限预览流处理器。 */
-export function registerKbDocStream(): void {
-  protocol.handle("uwork-kb-doc", (request) => handleKbDocRequest(request));
+  return serveKbDocContent(parsed.kbId, parsed.docId);
 }
 
 async function downloadDocument(payload: unknown): Promise<Record<string, unknown>> {

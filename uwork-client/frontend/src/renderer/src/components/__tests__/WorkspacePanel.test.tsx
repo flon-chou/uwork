@@ -42,6 +42,7 @@ function stubBridge(overrides: Record<string, unknown> = {}) {
     })),
     closePreview: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
     openSystem: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
+    download: vi.fn().mockResolvedValue({ saved: true, path: "/tmp/a", canceled: false }),
     showInFolder: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
     editContent: vi.fn().mockResolvedValue({ status: 200, body: { content: "# 标题", file_identity: "i1" } }),
     saveContent: vi.fn().mockResolvedValue({ status: 200, body: { ok: true, size: 8, file_identity: "i2" } }),
@@ -100,18 +101,16 @@ describe("WorkspacePanel", () => {
     expect(screen.getByTestId("content").textContent).toBe("home");
   });
 
-  it("点附件行开文件 tab：预览 iframe＋面包屑来源", async () => {
+  it("点附件行开文件 tab：统一预览组件＋面包屑来源", async () => {
     const bridge = stubBridge();
     renderPanel();
     fireEvent.click(await screen.findByText("纪要.docx"));
     expect(await screen.findByRole("tab", { name: "纪要.docx" }))
       .toHaveAttribute("aria-selected", "true");
-    const frame = await waitFor(() => {
-      const node = document.querySelector<HTMLIFrameElement>("iframe.uw-attachment-panel-frame");
-      expect(node).not.toBeNull();
-      return node!;
+    await waitFor(() => {
+      expect(document.querySelector(".uw-preview")).not.toBeNull();
     });
-    expect(frame.getAttribute("src")).toBe("uwork-preview://attachment/att-1?session=s-att-1");
+    expect(document.querySelector("iframe")).toBeNull();
     expect(screen.getByText("本会话附件")).toBeInTheDocument();
     expect(bridge.preview).toHaveBeenCalledWith("att-1");
   });
@@ -123,24 +122,22 @@ describe("WorkspacePanel", () => {
     expect(await screen.findByRole("tab", { name: "报告.txt" })).toHaveAttribute("aria-selected", "true");
     expect(bridge.openSpaceFile).toHaveBeenCalledWith("space-1", "报告.txt");
     expect(screen.getAllByText("工作区文件").length).toBeGreaterThan(0);
-    expect(await waitFor(() => {
-      const node = document.querySelector<HTMLIFrameElement>("iframe.uw-attachment-panel-frame");
-      expect(node).not.toBeNull();
-      return node!;
-    })).toBeTruthy();
+    await waitFor(() => {
+      expect(document.querySelector(".uw-preview")).not.toBeNull();
+    });
   });
 
-  it("切换文件 tab 保留各 pane 状态（预览 iframe 常驻）", async () => {
+  it("切换文件 tab 保留各 pane 状态（统一预览常驻）", async () => {
     stubBridge();
     renderPanel();
     fireEvent.click(await screen.findByText("纪要.docx"));
     await waitFor(() => {
-      expect(document.querySelectorAll("iframe.uw-attachment-panel-frame")).toHaveLength(1);
+      expect(document.querySelectorAll(".uw-preview")).toHaveLength(1);
     });
     fireEvent.click(screen.getByRole("button", { name: "文件列表" }));
     fireEvent.click(await screen.findByText("通知.pdf"));
     await waitFor(() => {
-      expect(document.querySelectorAll("iframe.uw-attachment-panel-frame")).toHaveLength(2);
+      expect(document.querySelectorAll(".uw-preview")).toHaveLength(2);
     });
     expect(screen.getByRole("tab", { name: "通知.pdf" })).toHaveAttribute("aria-selected", "true");
     fireEvent.click(screen.getByRole("tab", { name: "纪要.docx" }));
@@ -149,7 +146,7 @@ describe("WorkspacePanel", () => {
     const panes = [...document.querySelectorAll<HTMLElement>(".uw-doc-pane")];
     expect(panes).toHaveLength(2);
     expect(panes.filter((pane) => pane.hidden)).toHaveLength(1);
-    expect(document.querySelectorAll("iframe.uw-attachment-panel-frame")).toHaveLength(2);
+    expect(document.querySelectorAll(".uw-preview")).toHaveLength(2);
   });
 
   it("关 tab：移除文档；关最后一个文件回 home tab", async () => {
@@ -177,15 +174,15 @@ describe("WorkspacePanel", () => {
     expect(screen.getByTestId("content").textContent).toBe("home");
   });
 
-  it("工具行：系统打开下拉两项（系统默认应用/在访达中显示）", async () => {
+  it("工具行：统一预览用系统应用打开；在访达中显示收在更多菜单", async () => {
     const bridge = stubBridge();
     renderPanel();
     fireEvent.click(await screen.findByText("纪要.docx"));
     await screen.findByRole("tab", { name: "纪要.docx" });
-    fireEvent.click(screen.getByRole("button", { name: "系统打开" }));
-    expect(await screen.findByText("系统默认应用")).toBeInTheDocument();
-    expect(screen.getByText("在访达中显示")).toBeInTheDocument();
-    fireEvent.click(screen.getByText("在访达中显示"));
+    fireEvent.click(await screen.findByRole("button", { name: "用系统应用打开" }));
+    await waitFor(() => expect(bridge.openSystem).toHaveBeenCalledWith("att-1"));
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    fireEvent.click(await screen.findByText("在访达中显示"));
     expect(bridge.showInFolder).toHaveBeenCalledWith("att-1");
   });
 

@@ -196,7 +196,7 @@ describe("SessionTree 永久删除（Task 18）", () => {
     await userEvent.click(screen.getByRole("menuitem", { name: "删除" }));
     const dialog = await screen.findByRole("dialog", { name: "永久删除工作空间" });
     expect(within(dialog).getByText("将永久删除该空间及其中 3 个任务，删除后不可恢复。")).toBeInTheDocument();
-    expect(within(dialog).getByText("空间的记忆目录会一并清理；用户磁盘文件不会被删除。")).toBeInTheDocument();
+    expect(within(dialog).getByText("空间的记忆目录会一并清理；将解除该空间与知识库的绑定，且不删除知识库本体与文档；用户磁盘文件不会被删除。")).toBeInTheDocument();
     // 普通危险确认：不要求输入空间名称
     expect(within(dialog).queryByRole("textbox")).not.toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: /永\s*久\s*删\s*除/ })).toBeEnabled();

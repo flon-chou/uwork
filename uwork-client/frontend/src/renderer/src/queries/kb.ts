@@ -4,8 +4,10 @@ import type {
   KbCreateReadiness,
   KbDocsResult,
   KbListResult,
+  KbSpaceView,
   KbSupportedTypes,
   KbUpdateInput,
+  SpaceKbView,
 } from "../api";
 import { useAuthStore } from "../authStore";
 import { accountKey } from "./keys";
@@ -90,7 +92,7 @@ function useInvalidateKb(kbId: string | null) {
 export function useCreateKb() {
   const invalidate = useInvalidateKb(null);
   return useMutation({
-    mutationFn: async (input: { name: string; description?: string }): Promise<AuthCallResult> => {
+    mutationFn: async (input: { name: string }): Promise<AuthCallResult> => {
       const bridge = window.uwork.kb;
       if (bridge === undefined) {
         return { status: 503, body: { detail: "知识库通道不可用" } };
@@ -213,5 +215,105 @@ export function useKbDocPreview(kbId: string, docId: string | null, enabled: boo
     },
     enabled: enabled && docId !== null,
     staleTime: 60_000,
+  });
+}
+
+export function useKbSpaces(kbId: string | null) {
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
+  return useQuery({
+    queryKey: accountKey(accountId, "kb-spaces", kbId),
+    queryFn: async (): Promise<KbSpaceView[]> => {
+      const bridge = window.uwork.kb;
+      if (bridge?.listSpaces === undefined || kbId === null) throw new Error("读取失败");
+      const result = await bridge.listSpaces(kbId);
+      if (result.status !== 200) throw new Error("读取失败");
+      const raw = result.body.spaces;
+      if (!Array.isArray(raw)) return [];
+      return raw
+        .filter((row): row is Record<string, unknown> => typeof row === "object" && row !== null)
+        .map((row) => ({ space_id: String(row.space_id ?? ""), name: String(row.name ?? "") }))
+        .filter((row) => row.space_id !== "");
+    },
+    enabled: kbId !== null,
+  });
+}
+
+export function useSpaceKbs(spaceId: string | null) {
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
+  return useQuery({
+    queryKey: accountKey(accountId, "space-kbs", spaceId),
+    queryFn: async (): Promise<SpaceKbView[]> => {
+      if (spaceId === null) throw new Error("读取失败");
+      const result = await window.uwork.workspace.listKbs(spaceId);
+      if (result.status !== 200) throw new Error("读取失败");
+      const raw = result.body.kbs;
+      if (!Array.isArray(raw)) return [];
+      return raw
+        .filter((row): row is Record<string, unknown> => typeof row === "object" && row !== null)
+        .map((row) => ({
+          kb_id: String(row.kb_id ?? ""),
+          name: String(row.name ?? ""),
+          doc_count: typeof row.doc_count === "number" ? row.doc_count : 0,
+        }))
+        .filter((row) => row.kb_id !== "");
+    },
+    enabled: spaceId !== null,
+  });
+}
+
+export function useBindSpaceKb(spaceId: string) {
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (kbId: string): Promise<AuthCallResult> =>
+      window.uwork.workspace.bindKb(spaceId, kbId),
+    onSuccess: async (result) => {
+      if (result.status === 200) {
+        await queryClient.invalidateQueries({ queryKey: accountKey(accountId, "space-kbs", spaceId) });
+        await queryClient.invalidateQueries({ queryKey: accountKey(accountId, "kb-spaces") });
+      }
+    },
+  });
+}
+
+export function useUnbindSpaceKb(spaceId: string) {
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (kbId: string): Promise<AuthCallResult> =>
+      window.uwork.workspace.unbindKb(spaceId, kbId),
+    onSuccess: async (result) => {
+      if (result.status === 200) {
+        await queryClient.invalidateQueries({ queryKey: accountKey(accountId, "space-kbs", spaceId) });
+        await queryClient.invalidateQueries({ queryKey: accountKey(accountId, "kb-spaces") });
+      }
+    },
+  });
+}
+
+export function useSessionKbs(sessionId: string | null) {
+  return useQuery({
+    queryKey: ["session-kbs", sessionId],
+    queryFn: async (): Promise<string[]> => {
+      if (sessionId === null) throw new Error("读取失败");
+      const result = await window.uwork.chat.listKbs(sessionId);
+      if (result.status !== 200) throw new Error("读取失败");
+      const raw = result.body.kb_ids;
+      return Array.isArray(raw) ? raw.filter((value): value is string => typeof value === "string") : [];
+    },
+    enabled: sessionId !== null,
+  });
+}
+
+export function useSetSessionKbs(sessionId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (kbIds: string[]): Promise<AuthCallResult> =>
+      window.uwork.chat.setKbs(sessionId, kbIds),
+    onSuccess: async (result) => {
+      if (result.status === 200) {
+        await queryClient.invalidateQueries({ queryKey: ["session-kbs", sessionId] });
+      }
+    },
   });
 }

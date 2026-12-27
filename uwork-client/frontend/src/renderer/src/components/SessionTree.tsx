@@ -10,6 +10,8 @@ import { deleteBlockLabel, deleteBlockedMessage } from "../copy/errors";
 import { SPACE_GROUP_IDS, SPACE_GROUP_LABELS, sessionStatusLabel } from "../copy/labels";
 import { CreateWorkspaceModal } from "./CreateWorkspaceModal";
 import { FolderPanel } from "../pages/settings/FolderPanel";
+import { KbBindingPanel } from "../pages/settings/KbBindingPanel";
+import { SessionKbDialog } from "./SessionKbDialog";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { useAuthStore } from "../authStore";
 import { useSidebarSessions } from "../queries/identity";
@@ -117,6 +119,8 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
   const [renameValue, setRenameValue] = useState("");
   const [metaSpace, setMetaSpace] = useState<SidebarSpaceView | null>(null);
   const [folderSpace, setFolderSpace] = useState<SidebarSpaceView | null>(null);
+  const [kbSpace, setKbSpace] = useState<SidebarSpaceView | null>(null);
+  const [kbSession, setKbSession] = useState<SidebarSessionView | null>(null);
   const [archiveSpaceTarget, setArchiveSpaceTarget] = useState<SidebarSpaceView | null>(null);
   const [archiveSessionTarget, setArchiveSessionTarget] = useState<SidebarSessionView | null>(null);
   const [deleteSpaceTarget, setDeleteSpaceTarget] = useState<SidebarSpaceView | null>(null);
@@ -486,6 +490,7 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
           },
           { key: "meta", label: "图标与颜色", onClick: () => setMetaSpace(space) },
           { key: "folders", label: "文件夹", onClick: () => setFolderSpace(space) },
+          { key: "kbs", label: "知识库", onClick: () => setKbSpace(space) },
           // 破坏性操作用危险项（红色）与普通操作区分；「删除」排「归档」后（T18）。
           // 组织空间/默认空间不在侧栏投影（composeSidebar 只收 normal 活跃空间），天然无删除入口
           { key: "archive", label: "归档", danger: true, onClick: () => setArchiveSpaceTarget(space) },
@@ -505,6 +510,7 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
     return {
       items: [
         { key: "rename", label: "重命名", onClick: () => setRenameSessionTarget(session) },
+        { key: "kbs", label: "挂接知识库", onClick: () => setKbSession(session) },
         { key: "archive", label: "归档", danger: true, onClick: () => setArchiveSessionTarget(session) },
         {
           key: "delete",
@@ -620,9 +626,9 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
         onCancel={() => setDeleteSpaceTarget(null)}
         destroyOnHidden
       >
-        {/* 普通危险确认：不输入空间名称；文案含任务数、记忆清理与磁盘边界（§14.6） */}
+        {/* 普通危险确认：不输入空间名称；文案含任务数、记忆清理、知识库解绑与磁盘边界（§14.6） */}
         <p>将永久删除该空间及其中 {deleteSpaceTarget?.session_count ?? deleteSpaceTarget?.sessions.length ?? 0} 个任务，删除后不可恢复。</p>
-        <p>空间的记忆目录会一并清理；用户磁盘文件不会被删除。</p>
+        <p>空间的记忆目录会一并清理；将解除该空间与知识库的绑定，且不删除知识库本体与文档；用户磁盘文件不会被删除。</p>
       </Modal>
       <Modal
         open={deleteSessionTarget !== null}
@@ -651,6 +657,21 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
       >
         {folderSpace !== null && <FolderPanel space={{ id: folderSpace.space_id, name: folderSpace.name }} />}
       </Drawer>
+      <Drawer
+        open={kbSpace !== null}
+        title={kbSpace === null ? "知识库" : `知识库 · ${kbSpace.name}`}
+        size={480}
+        onClose={() => setKbSpace(null)}
+        destroyOnHidden
+      >
+        {kbSpace !== null && <KbBindingPanel space={{ id: kbSpace.space_id, name: kbSpace.name }} />}
+      </Drawer>
+      <SessionKbDialog
+        open={kbSession !== null}
+        sessionId={kbSession?.session_id ?? null}
+        sessionName={kbSession === null ? "" : sessionLabel(kbSession)}
+        onClose={() => setKbSession(null)}
+      />
       <RenameSessionModal
         open={renameSessionTarget !== null}
         sessionId={renameSessionTarget?.session_id ?? null}

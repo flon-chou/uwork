@@ -1151,4 +1151,52 @@ export function registerChatIpc(
   // —— 外链白名单（自 attachments.ts 迁入 chat 域注册）——
 
   ipcMain.handle("chat:openExternal", (_e, url: unknown) => openExternalUrl(url));
+
+  // —— 会话挂接知识库（US-CLI-206；§8.13；2026-12-25）：写官方会话配置字段 ——
+
+  ipcMain.handle("chat:listKbs", async (_e, input: unknown) => {
+    const ownership = captureOwnership();
+    if (ownership === null) return unauthorized;
+    const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
+    const sessionId = readString(source, "session_id", "sessionId");
+    if (sessionId === undefined) return { status: 422, body: { detail: "缺少会话标识" } };
+    try {
+      const response = await kernelFetch(
+        `/v1/sessions/${encodeURIComponent(sessionId)}/knowledge-bases`,
+      );
+      if (!isOwned(ownership)) return unauthorized;
+      const body = await readJson(response);
+      if (!isOwned(ownership)) return unauthorized;
+      return { status: response.status, body };
+    } catch (error) {
+      if (!isOwned(ownership)) return unauthorized;
+      return { status: 503, body: { detail: String(error) } };
+    }
+  });
+
+  ipcMain.handle("chat:setKbs", async (_e, input: unknown) => {
+    const ownership = captureOwnership();
+    if (ownership === null) return unauthorized;
+    const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
+    const sessionId = readString(source, "session_id", "sessionId");
+    const kbIds = Array.isArray(source.kb_ids)
+      ? source.kb_ids.filter((value): value is string => typeof value === "string")
+      : null;
+    if (sessionId === undefined || kbIds === null) {
+      return { status: 422, body: { detail: "setKbs 载荷需含 session_id 与 kb_ids" } };
+    }
+    try {
+      const response = await kernelFetch(
+        `/v1/sessions/${encodeURIComponent(sessionId)}/knowledge-bases`,
+        { method: "PUT", body: JSON.stringify({ kb_ids: kbIds }) },
+      );
+      if (!isOwned(ownership)) return unauthorized;
+      const body = await readJson(response);
+      if (!isOwned(ownership)) return unauthorized;
+      return { status: response.status, body };
+    } catch (error) {
+      if (!isOwned(ownership)) return unauthorized;
+      return { status: 503, body: { detail: String(error) } };
+    }
+  });
 }

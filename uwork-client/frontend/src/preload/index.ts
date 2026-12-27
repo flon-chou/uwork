@@ -367,6 +367,13 @@ const api = {
       ipcRenderer.invoke("workspace:setPrimary", spaceId, folderId),
     unbind: (spaceId: string, folderId: string) =>
       ipcRenderer.invoke("workspace:unbind", spaceId, folderId),
+    // 知识库绑定（US-CLI-206；§8.13；2026-12-25）
+    listKbs: (spaceId: string) =>
+      ipcRenderer.invoke("workspace:listKbs", { space_id: spaceId }),
+    bindKb: (spaceId: string, kbId: string) =>
+      ipcRenderer.invoke("workspace:bindKb", { space_id: spaceId, kb_id: kbId }),
+    unbindKb: (spaceId: string, kbId: string) =>
+      ipcRenderer.invoke("workspace:unbindKb", { space_id: spaceId, kb_id: kbId }),
     // 记忆页与手动 dream 整理（US-CLI-21；§8.7/§8.13）：scope 为记忆作用域 default 或空间 id
     memories: (scope: string) => ipcRenderer.invoke("workspace:memories", scope),
     memoryEntry: (scope: string, entryId: string) =>
@@ -446,6 +453,11 @@ const api = {
     },
     /** 当前会话的官方团队详情（§8.14；无团队为 team:null）。 */
     team: (sessionId: string) => ipcRenderer.invoke("chat:team", sessionId),
+    /** 会话挂接知识库（US-CLI-206；§8.13）：会话级显式挂接清单/整体设置。 */
+    listKbs: (sessionId: string) =>
+      ipcRenderer.invoke("chat:listKbs", { session_id: sessionId }),
+    setKbs: (sessionId: string, kbIds: string[]) =>
+      ipcRenderer.invoke("chat:setKbs", { session_id: sessionId, kb_ids: kbIds }),
     /** 附属订阅事件（§11.17.12）：信封含 Leader 来源与成员会话标识，事件为同款安全投影。 */
     onSubagentEvent: (listener: (payload: {
       leader_session_id: string; session_id: string; event: StreamEvent;
@@ -508,6 +520,7 @@ const api = {
     closePreview: (previewSessionId: string) =>
       ipcRenderer.invoke("attachments:closePreview", previewSessionId),
     openSystem: (attachmentId: string) => ipcRenderer.invoke("attachments:openSystem", attachmentId),
+    download: (attachmentId: string) => ipcRenderer.invoke("attachments:download", attachmentId),
     // 在访达中显示：复用 system_open 单次 grant（main 侧签发消费后 shell.showItemInFolder）
     showInFolder: (attachmentId: string) => ipcRenderer.invoke("attachments:showInFolder", attachmentId),
     // 编辑内容通道（§13.8）：正文进 renderer 的唯一受控开口，须持 main 侧编辑授权
@@ -525,10 +538,10 @@ const api = {
   // 阶段 5 T-c07＋M-4 收口：本地知识库域（内核 /v1/kb 面，§8.13；b64 载体过 IPC）
   kb: {
     list: () => ipcRenderer.invoke("kb:list"),
-    create: (payload: { name: string; description?: string }) =>
+    create: (payload: { name: string }) =>
       ipcRenderer.invoke("kb:create", payload),
     createReadiness: () => ipcRenderer.invoke("kb:createReadiness"),
-    update: (payload: { kb_id: string; name?: string; description?: string }) =>
+    update: (payload: { kb_id: string; name?: string }) =>
       ipcRenderer.invoke("kb:update", payload),
     docs: (kbId: string) => ipcRenderer.invoke("kb:docs", kbId),
     disclosure: (kbId: string, files: { filename: string }[]) =>
@@ -552,6 +565,8 @@ const api = {
       ipcRenderer.invoke("kb:previewDoc", payload),
     openDocExternally: (payload: { kb_id: string; doc_id: string }) =>
       ipcRenderer.invoke("kb:openDocExternally", payload),
+    listSpaces: (kbId: string) =>
+      ipcRenderer.invoke("kb:listSpaces", { kb_id: kbId }),
   },
 };
 

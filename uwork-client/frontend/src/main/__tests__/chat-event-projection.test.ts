@@ -428,6 +428,40 @@ describe("工具中文标题映射", () => {
   });
 });
 
+describe("检索命中来源事件（retrieval_hits）", () => {
+  it("字段白名单投影：丢弃缺标识项、截断片段、剥离额外键", () => {
+    const [event] = projectRendererEvent({
+      type: "CUSTOM:retrieval_hits",
+      name: "retrieval_hits",
+      value: {
+        hits: [
+          {
+            kb_id: "kb-1", kb_name: "甲库", document_id: "doc-1", filename: "通知.md",
+            chunk_index: 0, total_chunks: 2, score: 0.9, snippet: "片".repeat(600),
+            page: 3, secret: "leak",
+          },
+          { kb_id: "kb-1", document_id: "missing-filename" },
+        ],
+      },
+    }, createProjectionState());
+    expect(event?.type).toBe("CUSTOM:retrieval_hits");
+    const hits = (event?.value as { hits: Array<Record<string, unknown>> }).hits;
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatchObject({
+      kb_id: "kb-1", kb_name: "甲库", document_id: "doc-1", filename: "通知.md",
+      chunk_index: 0, total_chunks: 2, score: 0.9, page: 3,
+    });
+    expect((hits[0].snippet as string).length).toBe(500);
+    expect("secret" in hits[0]).toBe(false);
+  });
+
+  it("空命中列表不转发事件", () => {
+    expect(projectRendererEvent({
+      type: "CUSTOM:retrieval_hits", name: "retrieval_hits", value: { hits: [] },
+    }, createProjectionState())).toEqual([]);
+  });
+});
+
 describe("CUSTOM 与 error 白名单", () => {
   it("dispatch_started 只留 client_message_id/reply_id", () => {
     const projected = projectRendererEvent({

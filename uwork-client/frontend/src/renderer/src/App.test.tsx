@@ -113,6 +113,9 @@ const uworkStub: Window["uwork"] = {
     bindFolder: () => ok({}),
     setPrimary: () => ok({}),
     unbind: () => ok({}),
+    listKbs: () => ok({ kbs: [] }),
+    bindKb: () => ok({}),
+    unbindKb: () => ok({}),
     memories: () => ok({ memories: [] }),
     memoryEntry: () => ok({}),
     createMemory: () => ok({ ok: true, indexUpdated: true }),
@@ -153,6 +156,8 @@ const uworkStub: Window["uwork"] = {
     onSessionOpen: () => () => {},
     // US-CLI-16 侧栏两组列表（AppShell/SessionTree 消费；空态即可）
     listSessions: () => Promise.resolve({ status: 200, by_session: [], spaces: [] }),
+    listKbs: () => Promise.resolve({ status: 200, body: { kb_ids: [] } }),
+    setKbs: () => Promise.resolve({ status: 200, body: { kb_ids: [] } }),
   },
   capabilities: {
     market: () => ok({}),

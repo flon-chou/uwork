@@ -472,3 +472,78 @@
 .uw-kb-disclosure-foot {
   font-size: var(--uw-text-xs);
 }
+
+.uw-kb-detail-meta {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--uw-space-3);
+  margin-bottom: var(--uw-space-2);
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-xs);
+}
+
+.uw-kb-detail-desc {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  line-height: 1.5;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.uw-kb-detail-spaces {
+  flex: none;
+  color: var(--uw-text-tertiary);
+  white-space: nowrap;
+}
+
+.uw-kb-doc-summary {
+  overflow: hidden;
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.uw-kb-reader-summary {
+  flex: none;
+  margin-bottom: var(--uw-space-2);
+  font-size: var(--uw-text-xs);
+}
+
+.uw-kb-bind-row {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+}
+
+.uw-kb-bind-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.uw-kb-attach-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.uw-kb-attach-name {
+  margin-inline-end: var(--uw-space-2);
+}
+
+.uw-kb-attach-count {
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+
+.uw-kb-attach-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--uw-space-2);
+}

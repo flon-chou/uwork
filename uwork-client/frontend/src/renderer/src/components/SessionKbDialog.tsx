@@ -26,26 +26,24 @@ export function SessionKbDialog({
   const current = useSessionKbs(open ? sessionId : null);
   const [selected, setSelected] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
-  const seededForRef = useRef<string | null>(null);
+  const dirtyRef = useRef(false);
   const setKbs = useSetSessionKbs(sessionId ?? "");
 
   useEffect(() => {
     if (!open) {
-      seededForRef.current = null;
+      dirtyRef.current = false;
       setSubmitting(false);
     }
   }, [open]);
 
   useEffect(() => {
-    if (!open || current.data === undefined) return;
-    const key = sessionId ?? "";
-    // 仅打开边沿（或切换会话）播种一次：后台 refetch 不覆盖未保存勾选
-    if (seededForRef.current === key) return;
+    if (!open || current.data === undefined || dirtyRef.current) return;
+    // 用户未改动前跟随最新数据；一旦勾选即不再被后台 refetch 覆盖
     setSelected(current.data);
-    seededForRef.current = key;
   }, [open, current.data, sessionId]);
 
   const toggle = (kbId: string, checked: boolean) => {
+    dirtyRef.current = true;
     setSelected((previous) => (
       checked
         ? (previous.includes(kbId) ? previous : [...previous, kbId])

@@ -349,8 +349,8 @@ async def test_search_scoped_to_attached_kb_only(
         hits_b = await stack.service.search(kb_b.kb_id, "BetaMark 项目")
         assert hits_b, "乙库检索命中"
         assert all(hit["document_id"] == run_b["doc_id"] for hit in hits_b)
-        # 检索查询嵌入走辅助轮归属并带合成轮标识
-        assert stack.aux.opened[-1] == (SPACE_ID, kb_a.embedding_model or kb_b.embedding_model)
+        # 检索查询嵌入走辅助轮归属并带合成轮标识（后台摘要辅助轮可能并发插入，不取末位）
+        assert (SPACE_ID, kb_a.embedding_model or kb_b.embedding_model) in stack.aux.opened
         headers = _headers_of(cloud.embedding_snapshot()[-1])
         assert headers["x-uwork-reply-id"] == stack.aux.reply_id
 

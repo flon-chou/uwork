@@ -38,6 +38,7 @@ from uwork_kernel.knowledge.projection import (
     project_uploaded_document,
     timestamp_of,
 )
+from uwork_kernel.knowledge.store import KbLocalStore
 from uwork_kernel.model.config import (
     PLATFORM_CREDENTIAL_ID,
     VECTOR_MODEL_REQUIRED,
@@ -93,6 +94,7 @@ class KbService:
         self._aux_round = aux_round
         self._space_id_of = space_id_of
         self._server_url = server_url.rstrip("/")
+        self.store = KbLocalStore(account_dir / "platform.db")
         self.documents = KbDocuments(
             account_id=account_id,
             kb_api=kb_api,

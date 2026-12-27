@@ -42,6 +42,22 @@ CREATE TABLE business_space_session (
 CREATE INDEX ix_space_session_space ON business_space_session (space_id);
 CREATE UNIQUE INDEX uq_space_session_workspace ON business_space_session (workspace_id);
 
+CREATE TABLE business_space_kb (          -- 空间↔知识库多对多绑定（§8.12／§8.19.2 保留件 8，2026-12-25）
+  space_id TEXT NOT NULL REFERENCES business_space(id) ON DELETE CASCADE,
+  kb_id TEXT NOT NULL,                    -- 官方知识库记录标识（engine.db，跨库不建外键）
+  added_at TEXT NOT NULL,
+  PRIMARY KEY (space_id, kb_id)
+);
+CREATE INDEX ix_space_kb_kb ON business_space_kb (kb_id);
+
+CREATE TABLE business_kb_doc_summary (    -- 知识库文档摘要（§8.19.2 保留件 7，2026-12-25）
+  kb_id TEXT NOT NULL,                    -- 官方知识库记录标识（engine.db，跨库不建外键）
+  doc_id TEXT NOT NULL,                   -- 官方文档记录标识；文档重试后标识变更，旧行随旧文档删除
+  summary TEXT NOT NULL,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  PRIMARY KEY (kb_id, doc_id)
+);
+
 CREATE TABLE business_space_member (      -- P2 组织共享空间模型位
   space_id TEXT NOT NULL REFERENCES business_space(id) ON DELETE CASCADE,
   account_id TEXT NOT NULL,

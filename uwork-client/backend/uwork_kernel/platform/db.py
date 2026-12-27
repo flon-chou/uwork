@@ -49,9 +49,14 @@ def assert_local_schema(account_dir: Path) -> None:
     ) | (
         {"purpose", "dimensions"} - custom_model_columns
     )
-    # 能力启停本机真源表（§3.11.1）：缺失即不兼容，不自动补表
-    if "business_capability_state" not in tables:
-        missing = missing | {"business_capability_state"}
+    # 能力启停本机真源表（§3.11.1）与知识库本地两表（data-model §2.7.2，2026-12-25）：
+    # 缺失即不兼容，不自动补表
+    required_tables = {
+        "business_capability_state",
+        "business_space_kb",
+        "business_kb_doc_summary",
+    }
+    missing = missing | (required_tables - tables)
     if missing:
         raise LocalSchemaError(missing)
 

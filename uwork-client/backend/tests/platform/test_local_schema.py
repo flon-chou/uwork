@@ -11,6 +11,8 @@ PLATFORM_TABLES = {
     "business_space",
     "business_space_folder",
     "business_space_session",
+    "business_space_kb",
+    "business_kb_doc_summary",
     "business_space_member",
     "business_capability_install",
     "business_capability_install_operation",

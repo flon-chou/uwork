@@ -212,11 +212,16 @@ describe("SessionList（Conversations）", () => {
     }));
   });
 
-  it("文件夹菜单打开绑定文件夹抽屉", async () => {
+  it("空间菜单文件夹入口打开 Modal 绑定弹窗", async () => {
     renderList();
     await userEvent.click(await screen.findByRole("button", { name: "空间操作 公文整理" }));
-    await userEvent.click(await screen.findByText("文件夹"));
-    expect(await screen.findByText("「公文整理」绑定文件夹")).toBeInTheDocument();
+    expect(await screen.findByRole("menuitem", { name: "文件夹" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("menuitem", { name: "文件夹" }));
+    const dialog = await screen.findByRole("dialog", { name: "文件夹 · 公文整理" });
+    expect(dialog.closest(".ant-modal")).not.toBeNull();
+    expect(dialog.closest(".ant-drawer")).toBeNull();
+    expect(await within(dialog).findByText(/暂无绑定文件夹/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /关\s*闭/ })).toBeInTheDocument();
   });
 
   it("空间归档需二次确认并调用归档接口", async () => {

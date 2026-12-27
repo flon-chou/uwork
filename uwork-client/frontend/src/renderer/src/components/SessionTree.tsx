@@ -1,7 +1,7 @@
 import { EllipsisOutlined, PlusOutlined } from "@ant-design/icons";
 import { Conversations } from "@ant-design/x";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { App, Button, Drawer, Input, Modal, Typography } from "antd";
+import { App, Button, Input, Modal, Typography } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { detailOf, type SidebarSessionView, type SidebarSpaceView } from "../api";
@@ -649,15 +649,17 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
       >
         将永久删除该任务「{deleteSessionTarget === null ? "" : sessionLabel(deleteSessionTarget)}」及全部对话记录，且不可恢复。
       </Modal>
-      <Drawer
+      <Modal
         open={folderSpace !== null}
         title={folderSpace === null ? "文件夹" : `文件夹 · ${folderSpace.name}`}
-        size={480}
-        onClose={() => setFolderSpace(null)}
+        width={520}
+        centered
+        onCancel={() => setFolderSpace(null)}
         destroyOnHidden
+        footer={<Button onClick={() => setFolderSpace(null)}>关闭</Button>}
       >
         {folderSpace !== null && <FolderPanel space={{ id: folderSpace.space_id, name: folderSpace.name }} />}
-      </Drawer>
+      </Modal>
       <Modal
         open={kbSpace !== null}
         title={kbSpace === null ? KB_COPY.title : KB_COPY.bindKbTitle(kbSpace.name)}

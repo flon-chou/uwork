@@ -233,22 +233,37 @@
   min-width: 0;
 }
 
-.uw-ws-panel {
-  display: grid;
+/* 侧栏工作空间文件夹绑定弹窗（US-CLI-12；Modal 形制） */
+.uw-folder-bind-panel {
+  display: flex;
+  flex-direction: column;
   gap: var(--uw-space-3);
-  margin: 0;
-  padding: var(--uw-space-4);
-  border: 1px solid var(--uw-border-subtle);
-  border-radius: var(--uw-radius-md);
-  background: var(--uw-bg-container);
-  
+  min-width: 0;
 }
 
-.uw-ws-panel-head {
+.uw-folder-bind-intro {
+  font-size: var(--uw-text-xs);
+  line-height: 1.6;
+}
+
+.uw-folder-bind-list {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--uw-space-3);
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  padding: var(--uw-space-2) var(--uw-space-3);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-md);
+}
+
+.uw-folder-bind-caption {
+  font-size: var(--uw-text-xs);
+}
+
+.uw-folder-bind-empty {
+  padding: var(--uw-space-4) var(--uw-space-3);
+  border: 1px dashed var(--uw-border-subtle);
+  border-radius: var(--uw-radius-md);
+  text-align: center;
 }
 
 .uw-ws-query-error {

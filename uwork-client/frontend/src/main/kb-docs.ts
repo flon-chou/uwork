@@ -5,13 +5,13 @@
  * 零正文：日志只记 kb_id／doc_id、内容类型、字节数与结果，不落文档名、正文与保存路径。
  */
 
-import { randomUUID } from "node:crypto";
 import { createWriteStream, mkdirSync } from "node:fs";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { app, dialog, ipcMain, protocol, shell } from "electron";
+import { app, dialog, ipcMain, shell } from "electron";
 import { activeAccountId, supervisor } from "./auth";
+import { issueKbPreviewSession } from "./attachments";
 import { mainLog } from "./logging";
 import { errorNameOf } from "../shared/safe-error";
 
@@ -25,28 +25,11 @@ interface DocRef {
   docId: string;
 }
 
-interface KbDocPreviewSession {
-  kbId: string;
-  docId: string;
-  expiresAt: number;
-}
-
 interface KernelInit {
   method?: string;
   headers?: Record<string, string>;
   body?: string;
 }
-
-const KB_DOC_PREVIEW_TTL_MS = 5 * 60 * 1000;
-const INLINE_IMAGE_MEDIA = new Set([
-  "image/png",
-  "image/jpeg",
-  "image/gif",
-  "image/webp",
-  "image/bmp",
-]);
-
-const kbDocSessions = new Map<string, KbDocPreviewSession>();
 
 function docRefOf(payload: unknown): DocRef | null {
   if (typeof payload !== "object" || payload === null) return null;
@@ -146,9 +129,7 @@ async function readJsonBody(response: Response): Promise<Record<string, unknown>
 }
 
 async function kernelJson(kernelPath: string, init?: KernelInit): Promise<IpcResult> {
-  const headers: Record<string, string> = {
-    ...(init?.headers ?? {}),
-  };
+  const headers: Record<string, string> = { ...(init?.headers ?? {}) };
   if (init?.body !== undefined) headers["content-type"] = "application/json";
   const response = await kernelFetch(kernelPath, { ...init, headers });
   const body = await readJsonBody(response);
@@ -177,197 +158,6 @@ function filenameFromDisposition(value: string | null): string {
   const plain = /filename="?([^";]+)"?/i.exec(value);
   if (plain !== null && plain[1].trim().length > 0) return plain[1].trim();
   return "document";
-}
-
-function contentLengthOf(response: Response): number | undefined {
-  const raw = response.headers.get("content-length");
-  if (raw === null) return undefined;
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
-}
-
-function safeId(value: string): boolean {
-  return (
-    value.length > 0 &&
-    value.length <= 256 &&
-    value !== "." &&
-    value !== ".." &&
-    !/[\\/\u0000-\u001f]/.test(value)
-  );
-}
-
-function previewUrlOf(kbId: string, docId: string, sessionId: string): string {
-  return `uwork-preview://kb/${encodeURIComponent(kbId)}/${encodeURIComponent(
-    docId,
-  )}?session=${encodeURIComponent(sessionId)}`;
-}
-
-function purgeExpiredSessions(now: number): void {
-  for (const [sid, session] of kbDocSessions) {
-    if (session.expiresAt <= now) kbDocSessions.delete(sid);
-  }
-}
-
-function kbPreviewHeaders(contentType: string): Record<string, string> {
-  return {
-    "content-type": contentType,
-    "cache-control": "no-store",
-    "x-content-type-options": "nosniff",
-    // 渲染层经 fetch 消费统一预览通道（origin 为应用页面）：允许本机受限会话响应
-    "access-control-allow-origin": "*",
-  };
-}
-
-function kbPreviewDeny(status: number): Response {
-  return new Response(status === 404 ? "not found" : "denied", {
-    status,
-    headers: kbPreviewHeaders("text/plain; charset=utf-8"),
-  });
-}
-
-interface ParsedKbPreviewUrl {
-  kbId: string;
-  docId: string;
-  sessionId: string;
-  view: "content" | "text";
-}
-
-function parseKbPreviewUrl(rawUrl: string): ParsedKbPreviewUrl | null {
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    return null;
-  }
-  if (parsed.protocol !== "uwork-preview:" || parsed.host !== "kb") return null;
-  const segments = parsed.pathname.split("/").filter((part) => part.length > 0);
-  if (segments.length !== 2) return null;
-  let kbId: string;
-  let docId: string;
-  try {
-    kbId = decodeURIComponent(segments[0]);
-    docId = decodeURIComponent(segments[1]);
-  } catch {
-    return null;
-  }
-  if (!safeId(kbId) || !safeId(docId)) return null;
-  const sessionId = parsed.searchParams.get("session") ?? "";
-  if (sessionId.length === 0) return null;
-  const view = parsed.searchParams.get("view") ?? "";
-  if (view !== "" && view !== "text") return null;
-  return { kbId, docId, sessionId, view: view === "text" ? "text" : "content" };
-}
-
-/** 文字视图：内核 /text 返回纯文本，main 只回 text/plain 字节（不再拼 HTML）。 */
-async function serveKbDocText(kbId: string, docId: string): Promise<Response> {
-  const result = await kernelJson(`${docPath(kbId, docId)}/text`);
-  if (result.status !== 200) {
-    logKbDoc("WARN", "kb.doc.preview", {
-      kbId,
-      docId,
-      errorClass: "KernelResponse",
-      reason: reasonOfStatus(result.status),
-      result: "text_unavailable",
-    });
-    return kbPreviewDeny(result.status === 404 ? 404 : 502);
-  }
-  const text = typeof result.body.text === "string" ? result.body.text : "";
-  const textSize =
-    typeof result.body.text_size === "number"
-      ? result.body.text_size
-      : Buffer.byteLength(text, "utf8");
-  logKbDoc("INFO", "kb.doc.preview", {
-    kbId,
-    docId,
-    contentType: "text/plain",
-    bytes: textSize,
-    result: "text_view",
-  });
-  return new Response(text, {
-    headers: kbPreviewHeaders("text/plain; charset=utf-8"),
-  });
-}
-
-async function serveKbDocContent(kbId: string, docId: string): Promise<Response> {
-  const response = await kernelFetch(`${docPath(kbId, docId)}/content`);
-  const contentType = baseMime(response.headers.get("content-type"));
-  if (response.status !== 200 || response.body === null) {
-    await response.body?.cancel().catch(() => undefined);
-    logKbDoc("WARN", "kb.doc.preview", {
-      kbId,
-      docId,
-      contentType,
-      errorClass: "KernelResponse",
-      reason: reasonOfStatus(response.status),
-      result: "denied",
-    });
-    return kbPreviewDeny(
-      response.status === 404 ? 404 : response.status === 401 ? 403 : 502,
-    );
-  }
-  const bytes = contentLengthOf(response);
-  logKbDoc("INFO", "kb.doc.preview", {
-    kbId,
-    docId,
-    contentType,
-    ...(bytes === undefined ? {} : { bytes }),
-    result: "streamed",
-  });
-  return new Response(response.body, {
-    status: 200,
-    headers: kbPreviewHeaders(contentType),
-  });
-}
-
-/** 请求 URL 的路径段（不含查询串，会话标识等敏感值不入日志）。 */
-function pathOf(rawUrl: string): string {
-  try {
-    return new URL(rawUrl).pathname;
-  } catch {
-    return "";
-  }
-}
-
-/** 统一 uwork-preview 协议 host=kb：校验预览会话绑定并按访问续期，只服务已签发对象。 */
-export function handleKbPreviewRequest(request: { url: string }): Response | Promise<Response> {
-  const parsed = parseKbPreviewUrl(request.url);
-  if (parsed === null) {
-    logKbDoc("WARN", "kb.doc.preview", {
-      kbId: "",
-      docId: "",
-      result: "denied",
-      reason: `url_invalid ${pathOf(request.url)}`,
-    });
-    return kbPreviewDeny(400);
-  }
-  const session = kbDocSessions.get(parsed.sessionId);
-  const now = Date.now();
-  if (
-    session === undefined ||
-    session.kbId !== parsed.kbId ||
-    session.docId !== parsed.docId
-  ) {
-    logKbDoc("WARN", "kb.doc.preview", {
-      kbId: parsed.kbId,
-      docId: parsed.docId,
-      result: "denied",
-      reason: "session_invalid",
-    });
-    return kbPreviewDeny(403);
-  }
-  if (session.expiresAt <= now) {
-    kbDocSessions.delete(parsed.sessionId);
-    logKbDoc("WARN", "kb.doc.preview", {
-      kbId: parsed.kbId,
-      docId: parsed.docId,
-      result: "denied",
-      reason: "session_expired",
-    });
-    return kbPreviewDeny(403);
-  }
-  session.expiresAt = now + KB_DOC_PREVIEW_TTL_MS;
-  if (parsed.view === "text") return serveKbDocText(parsed.kbId, parsed.docId);
-  return serveKbDocContent(parsed.kbId, parsed.docId);
 }
 
 async function downloadDocument(payload: unknown): Promise<Record<string, unknown>> {
@@ -520,23 +310,6 @@ export function registerKbDocIpc(): void {
   ipcMain.handle("kb:previewDoc", (_e, payload: unknown) => {
     const ref = docRefOf(payload);
     if (ref === null) throw new Error("参数不完整");
-    const now = Date.now();
-    purgeExpiredSessions(now);
-    const sessionId = randomUUID();
-    const expiresAt = now + KB_DOC_PREVIEW_TTL_MS;
-    kbDocSessions.set(sessionId, {
-      kbId: ref.kbId,
-      docId: ref.docId,
-      expiresAt,
-    });
-    logKbDoc("INFO", "kb.doc.preview_session", {
-      kbId: ref.kbId,
-      docId: ref.docId,
-      result: "issued",
-    });
-    return {
-      url: previewUrlOf(ref.kbId, ref.docId, sessionId),
-      expires_at: new Date(expiresAt).toISOString(),
-    };
+    return issueKbPreviewSession(ref.kbId, ref.docId);
   });
 }

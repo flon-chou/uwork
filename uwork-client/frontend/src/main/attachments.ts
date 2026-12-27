@@ -27,7 +27,7 @@ import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from "electron";
 import type { IpcMainInvokeEvent } from "electron";
 import { activeAccountId, supervisor } from "./auth";
 import { registerAttachmentResetter } from "./attachment-state";
-import { handleKbPreviewRequest } from "./kb-docs";
+import { mainLog } from "./logging";
 
 interface IpcResult {
   status: number;
@@ -1047,6 +1047,276 @@ function previewDeny(status: number): Response {
       ...PREVIEW_ACCESS_HEADERS,
     },
   });
+}
+
+// —— 统一预览 host=kb（US-CLI-207；§11.7；2026-12-25 与附件同模块收敛） ——
+
+interface KbDocPreviewSession {
+  kbId: string;
+  docId: string;
+  expiresAt: number;
+}
+
+const KB_DOC_PREVIEW_TTL_MS = 5 * 60 * 1000;
+const kbDocSessions = new Map<string, KbDocPreviewSession>();
+
+function kbDocPath(kbId: string, docId: string): string {
+  return `/v1/kb/${encodeURIComponent(kbId)}/docs/${encodeURIComponent(docId)}`;
+}
+
+function kbSafeId(value: string): boolean {
+  return (
+    value.length > 0 &&
+    value.length <= 256 &&
+    value !== "." &&
+    value !== ".." &&
+    !/[\\/\u0000-\u001f]/.test(value)
+  );
+}
+
+function kbBaseMime(value: string | null): string {
+  return (value ?? "application/octet-stream").split(";")[0].trim().toLowerCase();
+}
+
+function kbReasonOfStatus(status: number): string {
+  if (status === 401 || status === 403) return "denied";
+  if (status === 404) return "not_found";
+  if (status >= 500) return "service_unavailable";
+  return "rejected";
+}
+
+function kbLogPreview(
+  level: "INFO" | "WARN" | "ERROR",
+  event: string,
+  fields: {
+    kbId: string;
+    docId: string;
+    contentType?: string;
+    bytes?: number;
+    result?: string;
+    errorClass?: string;
+    reason?: string;
+  },
+): void {
+  const safe: Record<string, string | number | boolean> = {
+    kb_id: fields.kbId,
+    doc_id: fields.docId,
+  };
+  if (fields.contentType !== undefined) safe.content_type = kbBaseMime(fields.contentType);
+  if (fields.bytes !== undefined) safe.bytes = fields.bytes;
+  if (fields.result !== undefined) safe.result = fields.result;
+  if (fields.errorClass !== undefined) safe.error_class = fields.errorClass;
+  if (fields.reason !== undefined) safe.reason = fields.reason;
+  mainLog(level, "main", event, safe);
+}
+
+async function kbRawFetch(kernelPath: string): Promise<Response> {
+  const accountId = activeAccountId();
+  if (accountId === null) {
+    return new Response(JSON.stringify({ detail: "未登录" }), {
+      status: 401,
+      headers: { "content-type": "application/json" },
+    });
+  }
+  try {
+    return await supervisor.request(kernelPath, {
+      method: "GET",
+      headers: { "x-uwork-kernel-ticket": supervisor.ticket(accountId) },
+    });
+  } catch {
+    return new Response(JSON.stringify({ detail: "内核未启动或不可达" }), {
+      status: 503,
+      headers: { "content-type": "application/json" },
+    });
+  }
+}
+
+function purgeExpiredKbSessions(now: number): void {
+  for (const [sid, session] of kbDocSessions) {
+    if (session.expiresAt <= now) kbDocSessions.delete(sid);
+  }
+}
+
+function kbPreviewUrlOf(kbId: string, docId: string, sessionId: string): string {
+  return `uwork-preview://kb/${encodeURIComponent(kbId)}/${encodeURIComponent(
+    docId,
+  )}?session=${encodeURIComponent(sessionId)}`;
+}
+
+/** 签发知识库文档预览会话（单次五分钟、按访问续期；统一由本模块持有）。 */
+export function issueKbPreviewSession(
+  kbId: string,
+  docId: string,
+): { url: string; expires_at: string } {
+  const now = Date.now();
+  purgeExpiredKbSessions(now);
+  const sessionId = randomUUID();
+  const expiresAt = now + KB_DOC_PREVIEW_TTL_MS;
+  kbDocSessions.set(sessionId, { kbId, docId, expiresAt });
+  kbLogPreview("INFO", "kb.doc.preview_session", { kbId, docId, result: "issued" });
+  return {
+    url: kbPreviewUrlOf(kbId, docId, sessionId),
+    expires_at: new Date(expiresAt).toISOString(),
+  };
+}
+
+function kbPreviewHeaders(contentType: string): Record<string, string> {
+  return {
+    "content-type": contentType,
+    ...PREVIEW_ACCESS_HEADERS,
+  };
+}
+
+function kbPreviewDeny(status: number): Response {
+  return new Response(status === 404 ? "not found" : "denied", {
+    status,
+    headers: kbPreviewHeaders("text/plain; charset=utf-8"),
+  });
+}
+
+interface ParsedKbPreviewUrl {
+  kbId: string;
+  docId: string;
+  sessionId: string;
+  view: "content" | "text";
+}
+
+function parseKbPreviewUrl(rawUrl: string): ParsedKbPreviewUrl | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "uwork-preview:" || parsed.host !== "kb") return null;
+  const segments = parsed.pathname.split("/").filter((part) => part.length > 0);
+  if (segments.length !== 2) return null;
+  let kbId: string;
+  let docId: string;
+  try {
+    kbId = decodeURIComponent(segments[0]);
+    docId = decodeURIComponent(segments[1]);
+  } catch {
+    return null;
+  }
+  if (!kbSafeId(kbId) || !kbSafeId(docId)) return null;
+  const sessionId = parsed.searchParams.get("session") ?? "";
+  if (sessionId.length === 0) return null;
+  const view = parsed.searchParams.get("view") ?? "";
+  if (view !== "" && view !== "text") return null;
+  return { kbId, docId, sessionId, view: view === "text" ? "text" : "content" };
+}
+
+async function serveKbDocText(kbId: string, docId: string): Promise<Response> {
+  const result = await kernelJson(`${kbDocPath(kbId, docId)}/text`);
+  if (result.status !== 200) {
+    kbLogPreview("WARN", "kb.doc.preview", {
+      kbId,
+      docId,
+      errorClass: "KernelResponse",
+      reason: kbReasonOfStatus(result.status),
+      result: "text_unavailable",
+    });
+    return kbPreviewDeny(result.status === 404 ? 404 : 502);
+  }
+  const text = typeof result.body.text === "string" ? result.body.text : "";
+  const textSize =
+    typeof result.body.text_size === "number"
+      ? result.body.text_size
+      : Buffer.byteLength(text, "utf8");
+  kbLogPreview("INFO", "kb.doc.preview", {
+    kbId,
+    docId,
+    contentType: "text/plain",
+    bytes: textSize,
+    result: "text_view",
+  });
+  return new Response(text, {
+    headers: kbPreviewHeaders("text/plain; charset=utf-8"),
+  });
+}
+
+async function serveKbDocContent(kbId: string, docId: string): Promise<Response> {
+  const response = await kbRawFetch(`${kbDocPath(kbId, docId)}/content`);
+  const contentType = kbBaseMime(response.headers.get("content-type"));
+  if (response.status !== 200 || response.body === null) {
+    await response.body?.cancel().catch(() => undefined);
+    kbLogPreview("WARN", "kb.doc.preview", {
+      kbId,
+      docId,
+      contentType,
+      errorClass: "KernelResponse",
+      reason: kbReasonOfStatus(response.status),
+      result: "denied",
+    });
+    return kbPreviewDeny(
+      response.status === 404 ? 404 : response.status === 401 ? 403 : 502,
+    );
+  }
+  const rawLength = response.headers.get("content-length");
+  const parsedLength = rawLength === null ? Number.NaN : Number.parseInt(rawLength, 10);
+  const bytes = Number.isFinite(parsedLength) && parsedLength >= 0 ? parsedLength : undefined;
+  kbLogPreview("INFO", "kb.doc.preview", {
+    kbId,
+    docId,
+    contentType,
+    ...(bytes === undefined ? {} : { bytes }),
+    result: "streamed",
+  });
+  return new Response(response.body, {
+    status: 200,
+    headers: kbPreviewHeaders(contentType),
+  });
+}
+
+function kbPathOf(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).pathname;
+  } catch {
+    return "";
+  }
+}
+
+/** 统一 uwork-preview 协议 host=kb：校验预览会话绑定并按访问续期，只服务已签发对象。 */
+function handleKbPreviewRequest(request: { url: string }): Response | Promise<Response> {
+  const parsed = parseKbPreviewUrl(request.url);
+  if (parsed === null) {
+    kbLogPreview("WARN", "kb.doc.preview", {
+      kbId: "",
+      docId: "",
+      result: "denied",
+      reason: `url_invalid ${kbPathOf(request.url)}`,
+    });
+    return kbPreviewDeny(400);
+  }
+  const session = kbDocSessions.get(parsed.sessionId);
+  const now = Date.now();
+  if (
+    session === undefined ||
+    session.kbId !== parsed.kbId ||
+    session.docId !== parsed.docId
+  ) {
+    kbLogPreview("WARN", "kb.doc.preview", {
+      kbId: parsed.kbId,
+      docId: parsed.docId,
+      result: "denied",
+      reason: "session_invalid",
+    });
+    return kbPreviewDeny(403);
+  }
+  if (session.expiresAt <= now) {
+    kbDocSessions.delete(parsed.sessionId);
+    kbLogPreview("WARN", "kb.doc.preview", {
+      kbId: parsed.kbId,
+      docId: parsed.docId,
+      result: "denied",
+      reason: "session_expired",
+    });
+    return kbPreviewDeny(403);
+  }
+  session.expiresAt = now + KB_DOC_PREVIEW_TTL_MS;
+  if (parsed.view === "text") return serveKbDocText(parsed.kbId, parsed.docId);
+  return serveKbDocContent(parsed.kbId, parsed.docId);
 }
 
 async function handlePreviewRequest(request: { url: string; headers?: Headers }): Promise<Response> {

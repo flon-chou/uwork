@@ -145,6 +145,23 @@ export const KB_COPY = {
   textView: "文本视图",
   addedAt: (value: string) => `添加于 ${value}`,
   boundSpaces: (count: number) => `已绑定到 ${count} 个工作空间`,
+  bindKbTitle: (name: string) => `知识库 · ${name}`,
+  close: "关闭",
+  bindIntro: "在此工作空间的会话中，Agent 会检索以下已绑定的知识库。",
+  boundKbsLabel: "已绑定的知识库",
+  bindLoading: "知识库加载中…",
+  bindLoadFail: "知识库加载失败",
+  bindEmpty: "暂无绑定知识库；该工作空间的会话将不会检索任何知识库。",
+  bindSelectPlaceholder: "选择知识库",
+  bindSelectAria: "选择要添加的知识库",
+  addKb: "添加知识库",
+  noBindableKb: "没有可添加的知识库",
+  bindSuccess: "知识库已绑定",
+  unbind: "解绑",
+  unbindSuccess: "已解绑（知识库与文档保留）",
+  unbindConfirmTitle: "确认解绑知识库",
+  unbindConfirmDescription: "解绑只移除工作空间与知识库的关联，知识库本体与文档保留。",
+  unbindConfirmOk: "确认解绑",
 } as const;
 
 const KB_ERROR_MESSAGES: Record<string, string> = {

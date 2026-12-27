@@ -536,3 +536,43 @@
   justify-content: space-between;
   gap: var(--uw-space-2);
 }
+
+/* 空间侧知识库绑定弹窗（US-CLI-206；Modal 形制） */
+.uw-kb-bind-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-3);
+  min-width: 0;
+}
+
+.uw-kb-bind-intro {
+  font-size: var(--uw-text-xs);
+  line-height: 1.6;
+}
+
+.uw-kb-bind-status {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  font-size: var(--uw-text-sm);
+}
+
+.uw-kb-bind-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  padding: var(--uw-space-2) var(--uw-space-3);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-md);
+}
+
+.uw-kb-bind-caption {
+  font-size: var(--uw-text-xs);
+}
+
+.uw-kb-bind-empty {
+  padding: var(--uw-space-4) var(--uw-space-3);
+  border: 1px dashed var(--uw-border-subtle);
+  border-radius: var(--uw-radius-md);
+  text-align: center;
+}

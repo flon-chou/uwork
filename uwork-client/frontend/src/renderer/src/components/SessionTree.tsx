@@ -7,6 +7,7 @@ import { useLocation, useNavigate } from "react-router";
 import { detailOf, type SidebarSessionView, type SidebarSpaceView } from "../api";
 import { onShortcut, registerCommandAvailability } from "../shortcuts";
 import { deleteBlockLabel, deleteBlockedMessage } from "../copy/errors";
+import { KB_COPY } from "../copy/knowledge";
 import { SPACE_GROUP_IDS, SPACE_GROUP_LABELS, sessionStatusLabel } from "../copy/labels";
 import { CreateWorkspaceModal } from "./CreateWorkspaceModal";
 import { FolderPanel } from "../pages/settings/FolderPanel";
@@ -657,15 +658,18 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
       >
         {folderSpace !== null && <FolderPanel space={{ id: folderSpace.space_id, name: folderSpace.name }} />}
       </Drawer>
-      <Drawer
+      <Modal
         open={kbSpace !== null}
-        title={kbSpace === null ? "知识库" : `知识库 · ${kbSpace.name}`}
-        size={480}
-        onClose={() => setKbSpace(null)}
+        title={kbSpace === null ? KB_COPY.title : KB_COPY.bindKbTitle(kbSpace.name)}
+        width={520}
+        centered
+        onCancel={() => setKbSpace(null)}
         destroyOnHidden
+        className="uw-kb-bind-modal"
+        footer={<Button onClick={() => setKbSpace(null)}>{KB_COPY.close}</Button>}
       >
         {kbSpace !== null && <KbBindingPanel space={{ id: kbSpace.space_id, name: kbSpace.name }} />}
-      </Drawer>
+      </Modal>
       <SessionKbDialog
         open={kbSession !== null}
         sessionId={kbSession?.session_id ?? null}

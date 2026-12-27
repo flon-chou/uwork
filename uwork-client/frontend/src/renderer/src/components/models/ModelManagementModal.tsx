@@ -40,7 +40,7 @@ function baseValue(row: ModelRow): OverrideEntry {
   return {
     thinking: row.supports_thinking ? row.thinking_forced || row.default_level !== "off" : false,
     level: hasLevels ? (row.supports_thinking ? defaultLevel : "off") : undefined,
-    display: row.supports_thinking ?? false,
+    display: true,
     window_tokens: row.default_window_tokens ?? undefined,
   };
 }
@@ -148,7 +148,6 @@ export function ModelManagementModal({ open, onClose, onAdd }: {
       }
       setEdits({});
       await preferences.refetch();
-      message.success("已保存，下一轮生效");
       onClose();
     } catch {
       message.error("保存失败，请稍后重试");
@@ -197,9 +196,19 @@ export function ModelManagementModal({ open, onClose, onAdd }: {
         <LevelCell row={row} value={valueOf(row)} onChange={(patch) => applyEdit(row.model_id, patch)} />
       ),
     },
-    { title: "显示状态", key: "display", width: 96, render: (_: unknown, row) => (
-      <DisplayCell row={row} value={valueOf(row)} onChange={(patch) => applyEdit(row.model_id, patch)} />
-    ) },
+    {
+      title: (
+        <ColumnHelp
+          label="显示状态"
+          help="关闭后该模型不出现在模型选择器的下拉列表中；已有会话仍可继续使用该模型。"
+        />
+      ),
+      key: "display",
+      width: 96,
+      render: (_: unknown, row) => (
+        <DisplayCell row={row} value={valueOf(row)} onChange={(patch) => applyEdit(row.model_id, patch)} />
+      ),
+    },
     {
       title: (
         <ColumnHelp

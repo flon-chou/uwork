@@ -73,6 +73,7 @@ function stubChat(overrides: {
   };
   const settings = {
     models: vi.fn().mockResolvedValue({ overlay_available: true, models: [model("m-a"), model("m-b")] }),
+    preferences: vi.fn().mockResolvedValue({ status: 200, pref_version: 1, defaults: {}, overrides: {} }),
     getLastModel: vi.fn().mockResolvedValue({ model_id: null }),
     setLastModel: vi.fn().mockResolvedValue({ ok: true }),
     getLastPermissionMode: vi.fn().mockResolvedValue({ permission_mode: "accept_edits" }),
@@ -1031,6 +1032,19 @@ describe("Chat 会话工作台（新桥）", () => {
     await userEvent.click(await screen.findByRole("option", { name: "m-b" }));
     await waitFor(() => expect(stub.settings.setLastModel).toHaveBeenCalledWith("m-b"));
     expect(stub.chat.setModel).not.toHaveBeenCalled();
+  });
+
+  it("显示状态关闭的模型不出现在选择器，草稿默认模型跳过它", async () => {
+    const stub = stubChat();
+    stub.settings.preferences.mockResolvedValue({
+      status: 200, pref_version: 1, defaults: {}, overrides: { "m-a": { display: false } },
+    });
+    renderWorkspace(["/chat"]);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "模型" })).toHaveTextContent("m-b"));
+    await userEvent.click(screen.getByRole("button", { name: "模型" }));
+    expect(screen.getByRole("option", { name: "m-b" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "m-a" })).toBeNull();
   });
 
   it("会话内模型切换走 chat.setModel 新形；冲突不改本地值", async () => {

@@ -178,15 +178,14 @@ def test_translate_off_clears_anthropic_mode_and_disables():
     assert merged.thinking_enable is False
 
 
-def test_translate_budget_level_and_display():
+def test_translate_budget_level_ignores_display_override():
     updates = translate_preference(
-        RoundPreference(level="high", display=True, window_tokens=None),
+        RoundPreference(level="high", window_tokens=None),
         LEVEL_PARAM_DEFAULT,
     )
     assert updates["thinking_budget"] == 16384
-    assert updates["thinking_display"] == "summarized"
-    updates_off_display = translate_preference(RoundPreference(display=False))
-    assert updates_off_display["thinking_display"] == "omitted"
+    # 显示状态只控制模型选择器可见性，不联动厂商 thinking_display 参数
+    assert "thinking_display" not in updates
 
 
 # ---------------------------------------------------------------------------

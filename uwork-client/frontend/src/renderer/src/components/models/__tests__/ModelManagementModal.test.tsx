@@ -185,9 +185,10 @@ describe("ModelManagementModal", () => {
     expect(await screen.findByRole("columnheader", { name: "模型名称" })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "思考" })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: /思考强度/ })).toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: "显示状态" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /显示状态/ })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: /上下文窗口/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "思考强度说明" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "显示状态说明" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "上下文窗口说明" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "保存设置" })).toBeDisabled();
     expect(screen.queryByText("极速")).toBeNull();
@@ -237,18 +238,41 @@ describe("ModelManagementModal", () => {
     renderModal();
     await screen.findByRole("switch", { name: "thinking-p1" });
     expect(screen.getByRole("switch", { name: "thinking-p1" })).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: "display-p1" })).not.toBeChecked();
     expect(screen.queryByRole("button", { name: "恢复默认" })).toBeNull();
     expect(screen.getByRole("button", { name: "保存设置" })).toBeDisabled();
   });
 
-  it("自定义模型未声明思考时后三列置灰", async () => {
+  it("保存成功直接关闭且不弹成功提示", async () => {
+    const save = stubBridge();
+    const onClose = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <AntdApp>
+          <ModelManagementModal open onClose={onClose} />
+        </AntdApp>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("switch", { name: "display-p1" });
+    await userEvent.click(screen.getByRole("switch", { name: "display-p1" }));
+    await userEvent.click(screen.getByRole("button", { name: "保存设置" }));
+
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(/已保存，下一轮生效/)).toBeNull();
+  });
+
+  it("自定义模型未声明思考时思考与窗口置灰，显示状态仍可开关且默认开启", async () => {
     stubBridge({ customModels: [customModel("m1", { supports_thinking: false, context_size: 1_000_000 })] });
     renderModal();
     await chooseCustomTab();
 
     expect(await screen.findByText("不支持思考")).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "thinking-byok:m1" })).toBeDisabled();
-    expect(screen.getByRole("switch", { name: "display-byok:m1" })).toBeDisabled();
+    const display = screen.getByRole("switch", { name: "display-byok:m1" });
+    expect(display).toBeEnabled();
+    expect(display).toBeChecked();
     expect(screen.getByRole("slider", { name: "window-byok:m1" }))
       .toHaveAttribute("aria-disabled", "true");
   });

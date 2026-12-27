@@ -221,9 +221,6 @@ def translate_preference(
             updates.update(table[degraded])
         else:
             updates["thinking_enable"] = True
-    if pref.display is not None:
-        # §9.6：Anthropic 新模型开显示必须显式设摘要档，关显示=省略
-        updates["thinking_display"] = "summarized" if pref.display else "omitted"
     return updates
 
 

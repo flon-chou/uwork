@@ -87,8 +87,8 @@ export function DisplayCell({ row, value, onChange }: CellProps) {
   return (
     <Switch
       aria-label={`display-${row.model_id}`}
-      checked={value.display ?? false}
-      disabled={!row.is_available || !row.supports_thinking}
+      checked={value.display ?? true}
+      disabled={!row.is_available}
       onChange={(checked) => onChange({ display: checked })}
     />
   );

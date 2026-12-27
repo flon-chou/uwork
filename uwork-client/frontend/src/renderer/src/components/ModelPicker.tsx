@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { SettingOutlined } from "@ant-design/icons";
 import { Button, Popover, Segmented, Tag } from "antd";
 import { useNavigate } from "react-router";
-import type { AuthCallResult, ModelRow } from "../api";
+import type { AuthCallResult, ModelRow, OverrideEntry } from "../api";
 import { errorMessage } from "../copy/errors";
 import { useByokProviders } from "../queries/customModels";
 import { ModelIcon } from "./models/ModelIcon";
@@ -28,6 +28,8 @@ export interface ModelPickerProps {
   loading?: boolean;
   space?: ModelPolicySpace;
   onManage?: () => void;
+  /** 显示状态关闭的模型：不出现在下拉列表，当前模型触发器仍回显。 */
+  hiddenModelIds?: ReadonlySet<string>;
 }
 
 type ModelTab = "platform" | "custom";
@@ -98,6 +100,17 @@ export function splitModels(models: ModelRow[], space?: ModelPolicySpace) {
   };
 }
 
+/** 显示状态关闭＝偏好覆盖显式 `display: false`；未设置或读取失败视为显示。 */
+export function hiddenModelIdsOf(
+  overrides: Record<string, OverrideEntry> | undefined,
+): ReadonlySet<string> {
+  const hidden = new Set<string>();
+  for (const [modelId, entry] of Object.entries(overrides ?? {})) {
+    if (entry?.display === false) hidden.add(modelId);
+  }
+  return hidden;
+}
+
 export function ModelPicker({
   models,
   value,
@@ -107,6 +120,7 @@ export function ModelPicker({
   loading = false,
   space,
   onManage,
+  hiddenModelIds,
 }: ModelPickerProps) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
@@ -150,7 +164,10 @@ export function ModelPicker({
     );
   }
 
-  const rows = activeTab === "platform" ? platform : custom;
+  const allRows = activeTab === "platform" ? platform : custom;
+  const rows = hiddenModelIds === undefined || hiddenModelIds.size === 0
+    ? allRows
+    : allRows.filter((model) => !hiddenModelIds.has(model.model_id));
   const current = [...platform, ...custom].find((model) => model.model_id === value);
   const choose = (modelId: string) => {
     onChange(modelId);
@@ -239,12 +256,12 @@ export function ModelPicker({
         })}
         {rows.length === 0 && (
           <div className="uw-model-panel-empty">
-            {activeTab === "custom" ? "还没有自定义模型" : "暂无可用模型"}
+            {activeTab === "custom" && custom.length === 0 ? "还没有自定义模型" : "暂无可用模型"}
           </div>
         )}
       </div>
       <div className="uw-model-panel-foot">
-        {activeTab === "custom" && rows.length === 0 && (
+        {activeTab === "custom" && custom.length === 0 && (
           <Button
             size="small"
             type="link"

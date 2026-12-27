@@ -55,10 +55,10 @@ import { RenameSessionModal } from "../components/RenameSessionModal";
 import { ModelManagementModal } from "../components/models/ModelManagementModal";
 import { WorkspaceIcon } from "../components/WorkspaceIcon";
 import {
-  applySpaceModelPolicy, modelSwitchPresentation, resolveComposerModel,
+  applySpaceModelPolicy, hiddenModelIdsOf, modelSwitchPresentation, resolveComposerModel,
 } from "../components/ModelPicker";
 import type { AttachmentView } from "../api";
-import { useLastModel, useLastPermissionMode, useModelCatalog } from "../queries/settings";
+import { useLastModel, useLastPermissionMode, useModelCatalog, useModelPreferences } from "../queries/settings";
 import { useShortcuts } from "../queries/basicSettings";
 import { authStore, useAuthStore } from "../authStore";
 import { useOrgMe, useSidebarSessions } from "../queries/identity";
@@ -256,6 +256,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   const probedSessionRef = useRef<string | null>(null);
 
   const modelsQuery = useModelCatalog();
+  const preferencesQuery = useModelPreferences();
   const spacesQuery = useWorkspaces();
   const folderQueries = useWorkspaceFolderQueries(spacesQuery.data ?? []);
   const orgQuery = useOrgMe();
@@ -329,6 +330,14 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     () => catalogUnavailable ? [] : applySpaceModelPolicy(modelsQuery.data?.models ?? [], selectedSpace),
     [modelsQuery.data, selectedSpace, catalogUnavailable],
   );
+  const hiddenModelIds = useMemo(
+    () => hiddenModelIdsOf(preferencesQuery.data?.overrides),
+    [preferencesQuery.data],
+  );
+  const chooserModels = useMemo(
+    () => visibleModels.filter((model) => !hiddenModelIds.has(model.model_id)),
+    [visibleModels, hiddenModelIds],
+  );
 
   // 草稿上下文（工作空间入口经 router state 带入 space/model；§6.2 草稿直达）
   useEffect(() => {
@@ -347,8 +356,8 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       setModelId((current) => historyModelId ?? currentSession?.model ?? current);
       return;
     }
-    setModelId(resolveComposerModel(visibleModels, draftContextModel ?? draftModel ?? lastModelQuery.data, selectedSpace));
-  }, [modelsQuery.data, lastModelQuery.data, visibleModels, selectedSpace, sessionId, historyModelId, draftModel, draftContextModel, currentSession?.model]);
+    setModelId(resolveComposerModel(chooserModels, draftContextModel ?? draftModel ?? lastModelQuery.data, selectedSpace));
+  }, [modelsQuery.data, lastModelQuery.data, chooserModels, selectedSpace, sessionId, historyModelId, draftModel, draftContextModel, currentSession?.model]);
 
   // 新会话权限档：沿用上次选择（settings last_permission_mode），缺省自动审批（§8.4 档位登记）
   useEffect(() => {
@@ -1554,6 +1563,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       onSubmit={(text) => (editTarget !== null ? submitEdit() : send(text))}
       onInterrupt={() => void chat.stop()}
       models={visibleModels} modelId={modelId} onModelChange={(next) => void changeModel(next)}
+      hiddenModelIds={hiddenModelIds}
       spaces={pickerSpaces} spaceId={effectiveSpaceId} onSpaceChange={setSpaceId}
       onSpacesChanged={() => {
         void spacesQuery.refetch();

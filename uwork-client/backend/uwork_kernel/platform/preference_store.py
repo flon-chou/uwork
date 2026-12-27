@@ -37,7 +37,6 @@ class RoundPreference:
 
     thinking: bool | None = None
     level: str | None = None
-    display: bool | None = None
     window_tokens: int | None = None
 
 # ---------------------------------------------------------------------------
@@ -97,7 +96,6 @@ class PreferenceStore:
         return RoundPreference(
             thinking=entry.get("thinking"),
             level=entry.get("level"),
-            display=entry.get("display"),
             window_tokens=entry.get("window_tokens"),
         )
 

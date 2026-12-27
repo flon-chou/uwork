@@ -40,6 +40,7 @@ export interface ChatComposerProps {
   models: ModelRow[];
   modelId: string | null;
   onModelChange: (modelId: string) => void;
+  hiddenModelIds?: ReadonlySet<string>;
   spaces: PickerSpace[];
   spaceId: string | null;
   onSpaceChange: (spaceId: string | null) => void;
@@ -109,7 +110,7 @@ export function ChatComposer(props: ChatComposerProps) {
     attachments = [], onAttachmentPick, onAttachmentRemove,
     permissionMode, onPermissionModeChange,
     modelSwitching = false, catalogUnavailable = false, loading = false,
-    policySpace, onManageModels, sendMode = "enter" } = props;
+    policySpace, onManageModels, sendMode = "enter", hiddenModelIds } = props;
   const composing = useRef(false);
   const savedRange = useRef<Range | null>(null);
   const shellRef = useRef<HTMLDivElement | null>(null);
@@ -341,6 +342,7 @@ export function ChatComposer(props: ChatComposerProps) {
           </div>
           <div className="uw-composer-actions">
             <ModelPicker models={models} value={modelId} onChange={onModelChange}
+              hiddenModelIds={hiddenModelIds}
               disabled={busy || modelSwitching} loading={loading}
               catalogUnavailable={catalogUnavailable} space={policySpace} onManage={onManageModels} />
             {busy ? (

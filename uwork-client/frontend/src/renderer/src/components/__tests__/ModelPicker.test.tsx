@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ModelPicker,
   applySpaceModelPolicy,
+  hiddenModelIdsOf,
   isChatModel,
   modelSwitchPresentation,
   resolveComposerModel,
@@ -220,6 +221,47 @@ describe("ModelPicker", () => {
     await openPicker();
     expect(screen.queryByRole("radio", { name: "自定义" })).toBeNull();
     expect(screen.queryByRole("option", { name: /我的模型/ })).toBeNull();
+  });
+
+  it("显示状态关闭的模型不出现在下拉列表，当前模型触发器仍回显", async () => {
+    wrapper(
+      <ModelPicker
+        models={[model("p1"), model("p2")]}
+        value="p2"
+        onChange={vi.fn()}
+        hiddenModelIds={new Set(["p2"])}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "模型" })).toHaveTextContent("p2");
+    await openPicker();
+    expect(screen.getByRole("option", { name: "p1" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "p2" })).toBeNull();
+  });
+
+  it("全部模型隐藏时仍可打开面板进入模型管理", async () => {
+    const manage = vi.fn();
+    wrapper(
+      <ModelPicker
+        models={[model("p1")]}
+        value={null}
+        onChange={vi.fn()}
+        hiddenModelIds={new Set(["p1"])}
+        onManage={manage}
+      />,
+    );
+    await openPicker();
+    expect(screen.getByText("暂无可用模型")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "模型管理" }));
+    expect(manage).toHaveBeenCalledTimes(1);
+  });
+
+  it("隐藏模型集合只取显式关闭显示的覆盖项", () => {
+    expect([...hiddenModelIdsOf({
+      hidden: { display: false },
+      shown: { display: true },
+      untouched: { thinking: false },
+    })]).toEqual(["hidden"]);
+    expect(hiddenModelIdsOf(undefined).size).toBe(0);
   });
 
   it("点击模型管理回调上层", async () => {

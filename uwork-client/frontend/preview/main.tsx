@@ -1572,8 +1572,11 @@ const stub = {
     createReadiness: () => Promise.resolve({ ready: true }),
     update: () => ok({ kb_id: "kb1", name: "公文模板库", description: "整理常用公文模板与写作口径，方便随时查阅", created_at: "2026-12-20T09:00:00Z" }),
     docs: () => ok({ docs: [
-      { doc_id: "doc-1", filename: "政务公文写作规范.md", size: 2048, content_type: "text/markdown", state: "ready", error_code: null, error_detail: null, created_at: "2026-12-24T09:00:00Z", updated_at: "2026-12-24T09:00:00Z" },
-      { doc_id: "doc-2", filename: "历史档案扫描样本.pdf", size: 4096, content_type: "application/pdf", state: "failed", error_code: "unreadable", error_detail: "扫描件缺少可读取的文字层", created_at: "2026-12-24T09:10:00Z", updated_at: "2026-12-24T09:10:00Z" },
+      { doc_id: "doc-1", filename: "政务公文写作规范.md", size: 2048, content_type: "text/markdown", state: "ready", error_code: null, error_detail: null, summary: "汇总公文标题、正文层次与落款格式的写作规范，便于整理时对照口径。", created_at: "2026-12-24T09:00:00Z", updated_at: "2026-12-24T09:00:00Z" },
+      { doc_id: "doc-2", filename: "历史档案扫描样本.pdf", size: 4096, content_type: "application/pdf", state: "failed", error_code: "unreadable", error_detail: "扫描件缺少可读取的文字层", summary: "", created_at: "2026-12-24T09:10:00Z", updated_at: "2026-12-24T09:10:00Z" },
+    ] }),
+    listSpaces: () => ok({ spaces: [
+      { space_id: "sp-normal-1", name: "公文整理" },
     ] }),
     disclosure: () => ok({ outbound: "文档中的文字片段和文档名，以及你在对话中提出的问题", target_service: "平台的文档处理服务", cost: "按用量计费，从积分中扣除", file_count: 1, requires_confirmation: true }),
     importDocs: () => ok({ runs: [] }),

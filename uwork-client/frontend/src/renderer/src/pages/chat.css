@@ -1418,10 +1418,11 @@ html[data-uw-font-size="large"] .uw-app-dock {
 }
 /* —— 用户消息锚点（2026-12-26）：聊天区右侧纵向刻度条，用户消息 ≥2 时显示 —— */
 /* 刻度右缘对齐：悬停/聚焦加长向左延伸，未聚焦短浅、当前消息仅加深（不靠加宽强调） */
+/* 外挂到主区右缘外：有任务监控时落进主区与监控的 16px 间距紧贴监控，无监控/工作面展开时落进 body 右内边距靠右边，默认不与消息正文重叠 */
 .uw-chat-anchors {
   position: absolute;
   top: 45%;
-  right: 11px;
+  right: -10px;
   z-index: 4;
   display: flex;
   flex-direction: column;

@@ -174,7 +174,7 @@ class RetrievalHitsMiddleware(MiddlewareBase):
                 self._deltas.setdefault(event.tool_call_id, []).append(event.delta)
             yield event
             if isinstance(event, ToolResultEndEvent):
-                text = "\n".join(self._deltas.pop(event.tool_call_id, []))
+                text = "".join(self._deltas.pop(event.tool_call_id, []))
                 if _SOURCE_PREFIX in text:
                     self._collector.consume(text)
         for product_event in self._collector.take_events():

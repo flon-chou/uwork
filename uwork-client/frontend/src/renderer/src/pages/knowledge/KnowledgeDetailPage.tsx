@@ -278,8 +278,6 @@ export default function KnowledgeDetailPage() {
     setPendingFiles(files);
   };
 
-  const accept = (supported.data?.extensions ?? []).join(",");
-
   return (
     <div className="uw-page uw-kb-detail-page">
       <div className="uw-page-inner uw-kb-detail-inner">
@@ -378,7 +376,6 @@ export default function KnowledgeDetailPage() {
                         multiple
                         hidden
                         aria-label="选择文档"
-                        accept={accept.length > 0 ? accept : undefined}
                         onChange={(event) => {
                           const files = Array.from(event.target.files ?? []);
                           event.target.value = "";

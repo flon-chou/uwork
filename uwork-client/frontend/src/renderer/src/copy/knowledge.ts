@@ -270,4 +270,14 @@ export const KB_MAX_FILE_BYTES = 20 * 1024 * 1024;
 export const KB_MAX_BATCH_FILES = 20;
 export const KB_FILE_TOO_LARGE = "文件过大，请拆分后再添加";
 export const KB_TOO_MANY_FILES = `一次最多添加 ${KB_MAX_BATCH_FILES} 份文档，请分批添加`;
-export const KB_UNSUPPORTED_FILES = "包含暂不支持的文件格式";
+/** 不支持的文件格式提示：点出文件名；旧版 .doc／.ppt 给出另存为指引。 */
+export function kbUnsupportedFilesMessage(names: string[]): string {
+  const unique = Array.from(new Set(names));
+  const shown = unique.slice(0, 3).join("、");
+  const more = unique.length > 3 ? ` 等 ${unique.length} 份文件` : "";
+  const hasLegacyOffice = unique.some((name) => /\.(doc|ppt)$/i.test(name));
+  if (hasLegacyOffice) {
+    return `暂不支持 ${shown}${more}；旧版 .doc / .ppt 请另存为 .docx / .pptx 后上传`;
+  }
+  return `暂不支持的文件格式：${shown}${more}`;
+}

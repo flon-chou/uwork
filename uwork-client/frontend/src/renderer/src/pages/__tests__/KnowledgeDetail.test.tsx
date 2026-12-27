@@ -449,6 +449,26 @@ describe("添加文档与上限", () => {
       ),
     );
   });
+
+  it("选择旧版 .doc / .ppt 时提示不支持并给出另存为指引", async () => {
+    const { calls } = stubBridge();
+    renderDetail();
+    await screen.findByText("政务档案库");
+    fireEvent.change(screen.getByLabelText("选择文档"), {
+      target: {
+        files: [
+          new File(["x"], "旧稿.ppt", { type: "application/vnd.ms-powerpoint" }),
+          new File(["x"], "方案.doc", { type: "application/msword" }),
+        ],
+      },
+    });
+    expect(
+      await screen.findByText(
+        "暂不支持 旧稿.ppt、方案.doc；旧版 .doc / .ppt 请另存为 .docx / .pptx 后上传",
+      ),
+    ).toBeInTheDocument();
+    expect(calls.importDocs).not.toHaveBeenCalled();
+  });
 });
 
 describe("类型分派与轮询规则", () => {

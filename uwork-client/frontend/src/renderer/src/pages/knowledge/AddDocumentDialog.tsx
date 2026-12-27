@@ -7,8 +7,8 @@ import {
   KB_MAX_BATCH_FILES,
   KB_MAX_FILE_BYTES,
   KB_TOO_MANY_FILES,
-  KB_UNSUPPORTED_FILES,
   kbErrorMessage,
+  kbUnsupportedFilesMessage,
 } from "../../copy/knowledge";
 import { useImportDocs } from "../../queries/kb";
 
@@ -68,8 +68,9 @@ export function AddDocumentDialog({ kbId, files, supported, onClose }: AddDocume
           if (!cancelled) onClose();
           return;
         }
-        if (files.some((file) => !isSupportedFile(file, supported))) {
-          message.error(KB_UNSUPPORTED_FILES);
+        const unsupported = files.filter((file) => !isSupportedFile(file, supported));
+        if (unsupported.length > 0) {
+          message.error(kbUnsupportedFilesMessage(unsupported.map((file) => file.name)));
           if (!cancelled) onClose();
           return;
         }

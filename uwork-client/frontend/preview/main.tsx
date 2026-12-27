@@ -235,7 +235,7 @@ checklistLongSession.checklist = checklistLong;
 
 // 统一折叠链会话（四轮反馈走查）：复刻真实多轮块序——思考/中间回复/工具（含权限回执）交织，
 // 尾部文本游程＝最终回复平铺；终态链块折叠、展开按时序可见
-seedSession("sess-chain", "广州未来7天天气预报（统一折叠链）", "idle", [
+seedSession("sess-chain", "广州未来7天天气预报", "idle", [
   userMessage("c1", "你好啊，查下广州未来7天的天气"),
   assistantMessage("c2", [
     thinkingBlock("c-th1", "The user asks about Guangzhou weather for the next 7 days."),
@@ -805,6 +805,90 @@ let closeAction: "background" | "quit" = "background";
 let expandRunningDetail = false;
 let sendModeValue: "enter" | "modifier_enter" = "enter";
 let notificationsEnabled = true;
+let previewPersonalPreference = {
+  enabled: true,
+  content: "回答使用简体中文，先给结论再列依据。\n公文改写保留原文的发文对象与时限表述，不确定处标记“待确认”。\n涉及数字、日期与机构名称时逐项核对原文，不自行补全。",
+  max_chars: 2000,
+  updated_at: "2026-12-26 10:00:00",
+};
+
+type PreviewMemoryCategory = "personal" | "procedure" | "wiki" | "daily";
+interface PreviewMemoryEntry {
+  id: string;
+  category: PreviewMemoryCategory;
+  title: string;
+  description: string;
+  date: string | null;
+  updated_at: string;
+  content: string;
+  mtime: string;
+}
+const previewMemoryEntry = (
+  id: string,
+  category: PreviewMemoryCategory,
+  title: string,
+  description: string,
+  updated_at: string,
+  body: string,
+  date: string | null = null,
+): PreviewMemoryEntry => ({
+  id,
+  category,
+  title,
+  description,
+  date,
+  updated_at,
+  mtime: `${updated_at.replace(" ", "T")}Z`,
+  content: `---\nname: ${title}\ndescription: ${description}\n---\n\n${body}`,
+});
+const previewMemories: Record<string, PreviewMemoryEntry[]> = {
+  default: [
+    previewMemoryEntry(
+      "digest/personal/reply-tone",
+      "personal",
+      "回复口径约定",
+      "公文改写保持正式书面口径，保留发文对象与时限",
+      "2026-12-24 10:20:00",
+      "- 通知、通报类材料默认使用正式书面口径，保留发文对象、完成时限等要素。\n- 原文没有写明责任处室或时限时标记“待确认”，不自行补写。\n",
+    ),
+    previewMemoryEntry(
+      "digest/procedure/minutes-flow",
+      "procedure",
+      "会议纪要整理流程",
+      "读取原文、提取待办、按处室归类并标注时限",
+      "2026-12-23 16:05:00",
+      "1. 通读原文，识别会议主题、参会范围与时间要求。\n2. 按责任处室提取待办事项，保留原文表述。\n3. 核对附件与引用出处，缺失项列为待确认。\n",
+    ),
+    previewMemoryEntry(
+      "digest/wiki/doc-format",
+      "wiki",
+      "公文格式要点",
+      "发文字号、标题、主送机关与落款的基本口径",
+      "2026-12-22 09:40:00",
+      "- 标题采用「发文机关＋事由＋文种」结构。\n- 正文层次序数依次为「一、」「（一）」「1.」「（1）」。\n- 成文日期用阿拉伯数字标注年月日。\n",
+    ),
+    previewMemoryEntry(
+      "daily/2026-12-24/minutes",
+      "daily",
+      "会议纪要要点整理",
+      "整理季度工作会议纪要，提取待办 3 项",
+      "2026-12-24 17:51:00",
+      "本次会话整理了季度工作会议纪要，提取待办事项 3 项并标注责任处室与完成时限。\n",
+      "2026-12-24",
+    ),
+  ],
+  "sp-normal-1": [
+    previewMemoryEntry(
+      "digest/personal/space-style",
+      "personal",
+      "空间约定",
+      "此工作空间内的整理稿保留原文标题层级",
+      "2026-12-24 11:15:00",
+      "- 整理稿保留原文标题层级与序号，不合并相邻条目。\n- 引用附件时在句末标注文件名。\n",
+    ),
+  ],
+  "sp-normal-2": [],
+};
 const orderPolls = new Map<string, number>();
 
 function createPreviewOrder(body: CreateOrderInput) {
@@ -1010,8 +1094,13 @@ const stub = {
     setSidebarCollapsed: (value: boolean) => Promise.resolve({ collapsed: value }),
   },
   customModels: {
-    list: () => Promise.resolve({ status: 200, body: { custom_models: [] } }),
-    providers: () => Promise.resolve({ status: 200, body: { providers: [] } }),
+    list: () => Promise.resolve({ status: 200, body: { custom_models: [
+      { model_id: "byok-deepseek-chat", id: "cm-1", label: "DeepSeek V4", provider: "deepseek", protocol: "openai", base_url: "https://api.deepseek.com", upstream_model: "deepseek-chat", context_size: 128000, supports_thinking: true, purpose: "chat", dimensions: null, enabled: true, credential_id: "cred-1", credential_type: "api_key" },
+      { model_id: "byok-bge-m3", id: "cm-2", label: "本地向量 bge-m3", provider: "custom", protocol: "openai", base_url: "http://127.0.0.1:11434/v1", upstream_model: "bge-m3", context_size: 8192, supports_thinking: false, purpose: "embedding", dimensions: 1024, enabled: true, credential_id: "cred-2", credential_type: "api_key" },
+    ] } }),
+    providers: () => Promise.resolve({ status: 200, body: { providers: [
+      { provider: "deepseek", label: "DeepSeek", protocol: "openai", base_url: "https://api.deepseek.com", key_url: "https://platform.deepseek.com/api_keys", icon_url: null },
+    ] } }),
     probe: () => Promise.resolve({ status: 200, body: { models: [] } }),
     create: () => Promise.resolve({ status: 201, body: {} }),
     update: () => Promise.resolve({ status: 200, body: {} }),
@@ -1089,14 +1178,81 @@ const stub = {
     bindFolder: () => ok({}),
     setPrimary: () => ok({}),
     unbind: () => ok({}),
-    memories: () =>
+    memories: (scope: string) =>
       ok({
-        memories: [
-          { id: "m1", kind: "digest", title: "会议纪要要点", content: "待办 3 项；责任处室已标注；期限本周五。", updated_at: "2026-11-23 09:30:00" },
-        ],
+        memories: (previewMemories[scope] ?? []).map((entry) => ({
+          id: entry.id,
+          category: entry.category,
+          title: entry.title,
+          description: entry.description,
+          date: entry.date,
+          updated_at: entry.updated_at,
+        })),
       }),
-    deleteMemory: () => ok({}),
+    memoryEntry: (scope: string, entryId: string) => {
+      const entry = (previewMemories[scope] ?? []).find((item) => item.id === entryId);
+      return entry === undefined
+        ? Promise.resolve({ status: 404, body: { detail: "记忆条目不存在" } })
+        : ok({
+            id: entry.id,
+            category: entry.category,
+            title: entry.title,
+            description: entry.description,
+            date: entry.date,
+            updated_at: entry.updated_at,
+            content: entry.content,
+            mtime: entry.mtime,
+          });
+    },
+    createMemory: (
+      scope: string,
+      payload: { category: PreviewMemoryCategory; title: string; description?: string; content: string },
+    ) => {
+      const title = payload.title.trim();
+      const entry = previewMemoryEntry(
+        `digest/${payload.category}/${title}`,
+        payload.category,
+        title,
+        payload.description ?? "",
+        "2026-12-26 10:00:00",
+        payload.content,
+      );
+      previewMemories[scope] = [entry, ...(previewMemories[scope] ?? [])];
+      return ok({ ok: true, indexUpdated: true });
+    },
+    saveMemory: (scope: string, payload: { id: string; content: string }) => {
+      const list = previewMemories[scope] ?? [];
+      const index = list.findIndex((item) => item.id === payload.id);
+      if (index < 0) return Promise.resolve({ status: 404, body: { detail: "记忆条目不存在" } });
+      list[index] = {
+        ...list[index],
+        content: payload.content,
+        updated_at: "2026-12-26 11:00:00",
+        mtime: "2026-12-26T11:00:00Z",
+      };
+      return ok({ ok: true, indexUpdated: true });
+    },
+    deleteMemory: (scope: string, entryId: string) => {
+      previewMemories[scope] = (previewMemories[scope] ?? []).filter((item) => item.id !== entryId);
+      return ok({ ok: true, indexUpdated: true });
+    },
+    clearMemories: (scope: string) => {
+      previewMemories[scope] = [];
+      return ok({ ok: true, indexUpdated: true });
+    },
     dream: () => ok({ ran: true }),
+  },
+  personalPreference: {
+    get: () => ok(previewPersonalPreference),
+    save: (payload: { enabled: boolean; content: string }) => {
+      previewPersonalPreference = {
+        ...previewPersonalPreference,
+        enabled: payload.enabled,
+        content: payload.content,
+        updated_at: "2026-12-26 10:00:00",
+      };
+      return ok(previewPersonalPreference);
+    },
   },
   // —— chat 域（T10~T12 新桥形状；成员与签名对齐 src/preload/index.ts）——
   chat: {
@@ -1398,6 +1554,7 @@ const stub = {
       ok({
         items: [
           { expert_id: "expertaaaa222", name: "公文专家", definition_version: 3, summary: "政务公文口径", capability_ids: ["skillaaaa222"], authorization_statuses: [{ state: "authorized" }] },
+          { expert_id: "expertaaaa333", name: "会议纪要专家", definition_version: 2, summary: "会议纪要与待办整理", capability_ids: ["skillaaaa222"], authorization_statuses: [{ state: "authorized" }] },
         ],
       }),
     installed: () => qaDelayed(qaState === "empty"
@@ -1422,7 +1579,23 @@ const stub = {
     importDocs: () => ok({ runs: [] }),
     remove: () => ok({ kb_id: "kb1", removed_docs: 0 }),
     removeDoc: () => ok({ doc_id: "doc-1" }),
-    docText: () => ok({ text: "政务公文写作规范（预览样例文本）", text_size: 14 }),
+    docText: () => ok({
+      text: [
+        "政务公文写作规范（节选）",
+        "",
+        "一、标题",
+        "标题应当准确概括公文主要内容，采用「发文机关＋事由＋文种」结构，不加标点。",
+        "",
+        "二、正文",
+        "1. 正文层次序数依次为「一、」「（一）」「1.」「（1）」。",
+        "2. 涉及数字、日期、机构名称时与来文保持一致。",
+        "3. 引用附件时在句末注明附件名称与序号。",
+        "",
+        "三、落款",
+        "成文日期用阿拉伯数字标注年月日，加盖发文机关印章。",
+      ].join("\n"),
+      text_size: 204,
+    }),
     retryDoc: () => ok({ doc_id: "doc-retry", state: "processing" }),
     supportedTypes: () => ok({ media_types: ["text/markdown", "text/plain", "application/pdf"], extensions: [".md", ".txt", ".pdf"] }),
     download: () => Promise.resolve({ saved: true, path: "/tmp/preview-doc.md", canceled: false }),

@@ -343,9 +343,10 @@ export function PdfPreview({ bytes, onError }: RendererProps) {
     };
   }, [pageCount, pageNo, containerWidth, onError]);
 
+  const paged = pageCount > 1;
   return (
     <div className="uw-preview-pdf">
-      {pageCount > 1 && (
+      {paged && (
         <div className="uw-preview-pager" role="group" aria-label="PDF 分页">
           <Button
             size="small"
@@ -366,7 +367,7 @@ export function PdfPreview({ bytes, onError }: RendererProps) {
           </Button>
         </div>
       )}
-      <div ref={scrollRef} className="uw-preview-pdf-scroll">
+      <div ref={scrollRef} className={`uw-preview-pdf-scroll${paged ? " has-pager" : ""}`}>
         <div className="uw-preview-pdf-page">
           <canvas ref={canvasRef} className="uw-preview-pdf-canvas" aria-label="PDF 预览" />
         </div>

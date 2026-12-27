@@ -122,11 +122,12 @@
 
 
 /* 知识库详情：顶栏 42 + 左文档列表 300 可折叠 + 右文档阅读区（最小宽 480） */
-/* 详情页按可用高度弹性铺满（写死 calc(100vh - N) 会在窗口底部留白） */
-.uw-kb-detail-page {
+/* 详情页按可用高度弹性铺满（写死 calc(100vh - N) 会在窗口底部留白）；上下内边距对称 16，
+   不沿用 shell.css 滚动页的 28/36 纵距；选择器提权以压过后加载的 .uw-page 简写 */
+.uw-page.uw-kb-detail-page {
   display: flex;
   flex-direction: column;
-  padding-top: var(--uw-space-4);
+  padding: var(--uw-space-4) var(--uw-page-inline);
 }
 
 /* 详情页全宽：不吃通用 1080 通栏容器（左文档列表固定宽，右阅读区铺满余量）。

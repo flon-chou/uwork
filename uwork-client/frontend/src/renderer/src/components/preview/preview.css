@@ -212,24 +212,29 @@
 }
 
 .uw-preview-pdf {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: var(--uw-space-3);
   min-height: 0;
 }
 
+/* 翻页胶囊悬浮在预览区底部居中，不占顶部布局行；滚动内容从纸面顶部直接起排 */
 .uw-preview-pager {
+  position: absolute;
+  z-index: 2;
+  inset-inline: 0;
+  bottom: var(--uw-space-3);
   display: inline-flex;
-  flex: none;
-  align-self: center;
   align-items: center;
   gap: var(--uw-space-1);
+  width: fit-content;
+  margin-inline: auto;
   padding: var(--uw-space-1);
   border: 1px solid var(--uw-border-subtle);
   border-radius: var(--uw-radius-pill);
   background: var(--uw-bg-elevated);
-  box-shadow: var(--uw-shadow-xs);
+  box-shadow: var(--uw-shadow-md);
 }
 
 .uw-preview-page-indicator {
@@ -245,6 +250,11 @@
   min-height: 0;
   overflow: auto;
   padding: var(--uw-space-1) 0 var(--uw-space-4);
+}
+
+/* 悬浮胶囊覆盖滚动区底部：预留胶囊高度＋底距＋余量，保证末行可滚到胶囊上方 */
+.uw-preview-pdf-scroll.has-pager {
+  padding-bottom: calc(var(--uw-space-8) + var(--uw-space-6));
 }
 
 .uw-preview-pdf-page {

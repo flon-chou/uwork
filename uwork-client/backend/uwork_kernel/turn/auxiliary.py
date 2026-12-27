@@ -88,8 +88,8 @@ def auxiliary_mode_of(record: PendingReplyRecord) -> str | None:
     return "auxiliary" if kind_auxiliary else "chat"
 
 
-async def precheck_round(cloud: Any, record: PendingReplyRecord) -> Any:
-    """按轮类型发起预检（辅助轮携 round_kind=auxiliary 与空 session）。"""
+async def precheck_round(cloud: Any, record: PendingReplyRecord, official: Any = None) -> Any:
+    """按轮类型发起预检（辅助轮携 round_kind=auxiliary 与空 session；团队 chat 轮携并发组）。"""
     if record.round_kind == "auxiliary":
         return await cloud.precheck(
             record.reply_id,
@@ -98,8 +98,15 @@ async def precheck_round(cloud: Any, record: PendingReplyRecord) -> Any:
             record.model_id,
             round_kind="auxiliary",
         )
+    resolver = getattr(official, "team_group_of", None)
+    concurrency_group = (
+        await resolver(record.session_id) if resolver is not None else None
+    )
+    extra: dict[str, Any] = (
+        {"concurrency_group": concurrency_group} if concurrency_group else {}
+    )
     return await cloud.precheck(
-        record.reply_id, record.session_id, record.space_id, record.model_id
+        record.reply_id, record.session_id, record.space_id, record.model_id, **extra
     )
 
 

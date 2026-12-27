@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from agentscope.app import create_app
-from agentscope.app.message_bus import InMemoryMessageBus, MessageBusKeys
+from agentscope.app.message_bus import MessageBusKeys
 from agentscope.app.storage import AsyncSQLAlchemyStorage
 from fastapi import FastAPI
 
@@ -30,6 +30,7 @@ from uwork_kernel.assembly.connectors import build_connector_wiring
 from uwork_kernel.assembly.middlewares import (
     AgentMiddlewareDeps,
     build_agent_middlewares_factory,
+    build_billing_middleware_factory,
     build_dream_wiring,
 )
 from uwork_kernel.assembly.wiring import register_capability_routers
@@ -79,6 +80,7 @@ from uwork_kernel.platform.identity import ticket_middleware_entry
 from uwork_kernel.platform.personal_preference import PersonalPreferenceStore
 from uwork_kernel.platform.prompt_architecture import build_prompt_layering_factory
 from uwork_kernel.platform.runtime_auth import RuntimeAuthState, configure_auth
+from uwork_kernel.platform.wake_bus import WakePolicyMessageBus
 from uwork_kernel.session.status_stream import TerminalStatusNotifier
 from uwork_kernel.space import execution_root as space_execution_root
 from uwork_kernel.space.decision_permission import (
@@ -92,7 +94,6 @@ from uwork_kernel.space.policy import (
     build_space_policy_factory,
 )
 from uwork_kernel.transport.client import OfficialClient
-from uwork_kernel.turn.admission import build_billing_middleware_factory
 from uwork_kernel.turn.contract import RoundContextResolver
 from uwork_kernel.turn.ledger import RoundBilling
 from uwork_kernel.turn.recovery import (
@@ -137,7 +138,8 @@ def build_app(
     # engine.db 启 WAL（§1.4）：官方存储建库前后均可幂等设置，消除多进程共写阻塞
     enable_engine_wal(engine_db)
     storage = AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{engine_db}")
-    message_bus = InMemoryMessageBus()
+    message_bus = WakePolicyMessageBus()
+    wake_gate = message_bus.wake_gate
     workspace_id_of = build_workspace_id_of(storage)
     diagnostics_sink = DiagnosticsQueue()
     kb_runtime: KbRuntime | None = None
@@ -155,13 +157,24 @@ def build_app(
         pending_store = PendingReplyStore(account_dir / "platform.db")
         resolver = RoundContextResolver(spaces_manager.workspace_space_status)
         platform_db = account_dir / "platform.db"
+
+        async def team_group_of(session_id: str) -> str | None:
+            """官方会话所属团队标识（团队内会话轮共享 1 个并发名额，§5.5.2）。"""
+            try:
+                record = await storage.get_session(account_id, "", session_id)
+            except Exception:
+                return None
+            team_id = getattr(record, "team_id", None)
+            return str(team_id) if isinstance(team_id, str) and team_id else None
+
         status_notifier = TerminalStatusNotifier()
         coordinator = RoundCloseCoordinator(
             pending_store, db_path=platform_db, cloud=billing,
             on_terminal=status_notifier.notify,
         )
         billing_factory = build_billing_middleware_factory(
-            billing, pending_store, coordinator, resolver, platform_db, message_bus, workspace_id_of
+            billing, pending_store, coordinator, resolver, platform_db, message_bus,
+            workspace_id_of, team_group_of=team_group_of, wake_gate=wake_gate,
         )
         memory_registry, memory_factory = build_account_memory_wiring(
             account_dir, spaces_manager, server_url, auth_state)

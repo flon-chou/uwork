@@ -27,13 +27,21 @@ from uwork_kernel.turn.contract import (
 )
 from uwork_kernel.turn.ledger import (
     BILLING_CONCURRENCY_LIMIT,
+    BILLING_INSUFFICIENT_CREDIT,
+    BILLING_QUOTA_EXCEEDED,
     BILLING_ROUND_INVALID,
+    BILLING_SUBJECT_SUSPENDED,
     PrecheckVerdict,
     parse_precheck,
 )
 from uwork_kernel.turn.store import PendingReplyStateError
 
 _ADMISSION_STATES = (RunState.TERMINAL, RunState.ADMISSION_REJECTED)
+_TERMINAL_WAKE_CODES: frozenset[str] = frozenset({
+    BILLING_INSUFFICIENT_CREDIT,
+    BILLING_QUOTA_EXCEEDED,
+    BILLING_SUBJECT_SUSPENDED,
+})
 
 
 def _closed_code(record: Any) -> str:
@@ -103,11 +111,15 @@ async def admission_gate(
     billable: bool,
     client_message_id: str | None,
     db_path: Path,
+    concurrency_group: str | None = None,
+    wake_gate: Any = None,
 ) -> AsyncGenerator[Any, None]:
     """通过时无产出；明确拒绝/未知时 yield CUSTOM 相对事件并抛 BillingStopError。"""
     if not billable:
         return
-    verdict = parse_precheck(await precheck_or_none(billing, record, session_id))
+    verdict = parse_precheck(await precheck_or_none(
+        billing, record, session_id, concurrency_group=concurrency_group
+    ))
     if (
         verdict.kind == "rejected"
         and verdict.code == BILLING_CONCURRENCY_LIMIT
@@ -117,6 +129,7 @@ async def admission_gate(
         mark_precheck_no_batch(pending, reply_id)
         verdict = await await_capacity(
             billing=billing, pending=pending, record=record, session_id=session_id,
+            concurrency_group=concurrency_group,
         )
     if verdict.kind == "accepted":
         verdict = _commit_accepted(
@@ -124,6 +137,8 @@ async def admission_gate(
             reply_id=reply_id, verdict=verdict,
         )
     if verdict.kind == "rejected":
+        if wake_gate is not None and (verdict.code or "") in _TERMINAL_WAKE_CODES:
+            wake_gate.block(session_id)
         # 明确拒绝：先 coordinator 标 admission_rejected，再发 CUSTOM（§8.3）
         await coordinator.mark_terminal(
             reply_id,

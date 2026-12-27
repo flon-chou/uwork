@@ -295,7 +295,7 @@ class RoundRecoveryService:
         if is_inflight(record.reply_id):
             return None
         try:
-            response = await precheck_round(self._cloud, record)
+            response = await precheck_round(self._cloud, record, self._official)
         except Exception:
             return fresh_owned_record(self._store, record.reply_id, record.local_version)
         verdict = parse_precheck(response)

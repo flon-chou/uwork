@@ -57,32 +57,51 @@ export interface ActiveSessionRef {
   agent_id: string;
 }
 
-/** 快照/重连补读：轮 monitor 已落供应商错误时回填失败终态卡（§8.16.2 快照重读）。 */
-function attachMonitorProviderErrors(
+/** 快照/重连补读：轮记录（终态/供应商错误）回填消息终态卡（§8.16.2 快照重读）。
+ * admission_rejected 以本地轮状态为准，避免官方 error 消息回落成通用失败。 */
+export function attachMonitorProviderErrors(
   messages: MessageInfo<ChatMessage>[],
   rounds: MonitorRound[],
 ): MessageInfo<ChatMessage>[] {
-  const errors = new Map<string, ProviderError>();
-  for (const round of rounds) {
-    const error = round.monitor?.provider_error;
-    if (error !== undefined) errors.set(round.reply_id, error);
-  }
-  if (errors.size === 0) return messages;
+  const byReply = new Map<string, MonitorRound>();
+  for (const round of rounds) byReply.set(round.reply_id, round);
+  if (byReply.size === 0) return messages;
   let changed = false;
   const next = messages.map((info) => {
     const message = info.message;
-    const error = message.reply_id !== undefined ? errors.get(message.reply_id) : undefined;
-    if (error === undefined || message.lifecycle !== "error"
-        || message.terminal === undefined || message.terminal.provider_error !== undefined) return info;
-    changed = true;
-    return {
-      ...info,
-      message: {
-        ...message,
+    const round = message.reply_id !== undefined ? byReply.get(message.reply_id) : undefined;
+    if (round === undefined) return info;
+    let nextMessage = message;
+    if (round.run_state === "admission_rejected") {
+      const stopReason = round.stop_reason ?? undefined;
+      const terminal = nextMessage.terminal ?? { finished_reason: "error" };
+      if (
+        nextMessage.lifecycle !== "admission_rejected"
+        || terminal.stop_reason !== stopReason
+      ) {
+        nextMessage = {
+          ...nextMessage,
+          lifecycle: "admission_rejected",
+          terminal: {
+            ...terminal,
+            finished_reason: "error",
+            ...(stopReason !== undefined ? { stop_reason: stopReason } : {}),
+          },
+        };
+      }
+    }
+    const error = round.monitor?.provider_error;
+    if (error !== undefined && nextMessage.lifecycle === "error"
+        && nextMessage.terminal !== undefined && nextMessage.terminal.provider_error === undefined) {
+      nextMessage = {
+        ...nextMessage,
         provider_error: error,
-        terminal: { ...message.terminal, provider_error: error },
-      },
-    };
+        terminal: { ...nextMessage.terminal, provider_error: error },
+      };
+    }
+    if (nextMessage === message) return info;
+    changed = true;
+    return { ...info, message: nextMessage };
   });
   return changed ? next : messages;
 }

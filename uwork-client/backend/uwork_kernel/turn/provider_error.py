@@ -154,12 +154,36 @@ def extract_provider_error(exc: BaseException) -> dict[str, Any] | None:
     error_type = _STATUS_TYPES.get(status or 0, "invalid_request" if status else "unknown")
     if status is not None and status >= 500:
         error_type = "upstream"
+    if code == "BILLING_CALL_REPLAYED":
+        # 网关重放守卫拒绝的是同 request_id 的内部重试，不是用户请求参数错误
+        error_type = "unknown"
     return {
         "error_type": error_type,
         "provider_code": code,
         "detail": detail,
         "suggestion": _SUGGESTION_BY_TYPE.get(error_type, "retry_later"),
     }
+
+
+_TERMINAL_WAKE_TYPES: Final[frozenset[str]] = frozenset({
+    "authentication", "permission", "upstream",
+})
+_TERMINAL_WAKE_CODES: Final[frozenset[str]] = frozenset({
+    "GATEWAY_CHANNEL_UNAVAILABLE",
+    "GATEWAY_UPSTREAM_REJECTED",
+    "BILLING_INSUFFICIENT_CREDIT",
+    "BILLING_QUOTA_EXCEEDED",
+    "BILLING_SUBJECT_SUSPENDED",
+    "MODEL_NOT_READY",
+})
+
+
+def blocks_background_wake(payload: dict[str, Any]) -> bool:
+    """模型终态不可用（额度/鉴权/渠道）→ 熔断该会话后台唤醒，参考 Codex 终态采样结局。"""
+    return (
+        str(payload.get("error_type") or "") in _TERMINAL_WAKE_TYPES
+        or str(payload.get("provider_code") or "") in _TERMINAL_WAKE_CODES
+    )
 
 
 async def _publish(sink: _Sink, reply_id: str, payload: dict[str, Any]) -> None:
@@ -191,10 +215,13 @@ def provider_error_publisher(
     bus: MessageBus,
     session_id: str,
     reply_id: str,
+    wake_gate: Any = None,
 ) -> Callable[[dict[str, Any]], Awaitable[None]]:
-    """sink 发布实现：先更新轮 monitor，再追加官方回放日志并通知。"""
+    """sink 发布实现：终态不可用熔断后台唤醒；再更新轮 monitor 并写官方回放日志。"""
 
     async def publish(value: dict[str, Any]) -> None:
+        if wake_gate is not None and blocks_background_wake(value):
+            wake_gate.block(session_id)
         await record_monitor(
             pending, bus, reply_id, lambda monitor: monitor.update(provider_error=value)
         )

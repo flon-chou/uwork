@@ -12,7 +12,7 @@ import type {
   PermissionBlock, TextBlock, ThinkingBlock, ToolBlock,
 } from "./UWorkChatProvider";
 import type { CapabilityReference, ContentPart, ProviderError, TaskMonitor } from "../../../../shared/chat-capabilities";
-import { MODEL_UNAVAILABLE_MESSAGE, chatSendMessage, modelUnavailableKindOf } from "../../copy/errors";
+import { MODEL_UNAVAILABLE_MESSAGE, chatSendMessage, errorCodeMessage, modelUnavailableKindOf } from "../../copy/errors";
 
 export type { AskBlock, AskQuestion, AttachmentBlock, CapabilityBlock, ChatTerminal, ChatTransport, NoticeBlock, PermissionBlock, TextBlock, ThinkingBlock, ToolBlock };
 
@@ -132,13 +132,16 @@ export function terminalUserText(lifecycle: ChatLifecycle, stopReason?: string):
     case "interrupted": return "已打断，本轮按已产生用量结算。";
     case "stopped": return "已达迭代上限，本轮到此结束。";
     case "expired": return "本轮已过期，请发起新任务。";
-    case "admission_rejected":
+    case "admission_rejected": {
       if (stopReason !== undefined && modelUnavailableKindOf({ code: stopReason }) !== null) {
         return MODEL_UNAVAILABLE_MESSAGE;
       }
+      const known = stopReason !== undefined && stopReason !== "" ? errorCodeMessage(stopReason) : undefined;
+      if (known !== undefined) return `本轮未获准入：${known}`;
       return stopReason !== undefined && stopReason !== ""
         ? `本轮未获准入（${stopReason}），修正后可重新发送。`
         : "本轮未获准入，修正后可重新发送。";
+    }
     case "error": return stopReason !== undefined && stopReason !== ""
       ? chatSendMessage({ code: stopReason })
       : "本轮失败，可安全重试。";

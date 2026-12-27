@@ -19,7 +19,12 @@ from uwork_kernel.model.custom_store import (
     CustomModelStore,
     credential_type_of,
 )
-from uwork_kernel.model.gateway import GatewayChatModel, GatewayCredential, gateway_headers
+from uwork_kernel.model.gateway import (
+    GatewayChatModel,
+    GatewayCredential,
+    disable_sdk_retries,
+    gateway_headers,
+)
 from uwork_kernel.model.level_params import PLATFORM_LEVELS, byok_level_map
 from uwork_kernel.model.preference import window_bounds
 from uwork_kernel.model.window import default_window_tokens as compute_default_window_tokens
@@ -196,31 +201,28 @@ class ByokAnthropicGatewayModel(ProviderErrorCapture, AnthropicChatModel):
                 )
             kwargs["credential"] = credential.model_copy(update={"api_key": SecretStr(token)})
         kwargs.setdefault("context_size", row.context_size)
-        # 重放契约（§6.3.3）：关闭 SDK 自动重试，重试只留内核自身一层
+        # 重放契约（§6.3.3）：关闭模型层与 SDK 内置重试，重试只由网关渠道层承担
         kwargs.setdefault("max_retries", 0)
+        disable_sdk_retries(kwargs)
         super().__init__(**kwargs)
         self.preference_key = BYOK_MODEL_PREFIX + row.id
 
     def _gateway_headers(self) -> dict[str, str]:
         return {**gateway_headers(self.reply_hint), **_byok_headers(self.credential.id)}
 
-    async def __call__(
-        self, messages: Any, tools: Any = None, tool_choice: Any = None, **kwargs: Any
+    async def _call_api(
+        self,
+        model_name: str,
+        messages: Any,
+        tools: Any = None,
+        tool_choice: Any = None,
+        **generate_kwargs: Any,
     ) -> Any:
-        return await super().__call__(
+        generate_kwargs["extra_headers"] = self._gateway_headers()
+        return await super()._call_api(
+            model_name,
             messages,
             tools=tools,
             tool_choice=tool_choice,
-            extra_headers=self._gateway_headers(),
-            **kwargs,
-        )
-
-    async def generate_structured_output(
-        self, messages: Any, structured_model: Any, **kwargs: Any
-    ) -> Any:
-        return await super().generate_structured_output(
-            messages,
-            structured_model,
-            extra_headers=self._gateway_headers(),
-            **kwargs,
+            **generate_kwargs,
         )

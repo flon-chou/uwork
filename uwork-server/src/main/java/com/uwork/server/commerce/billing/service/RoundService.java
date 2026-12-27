@@ -52,6 +52,9 @@ public class RoundService {
     private static final java.util.regex.Pattern AUXILIARY_REPLY_ID =
             java.util.regex.Pattern.compile("^aux_[a-z2-7]{12}$");
 
+    /** 团队并发组最大长度（V36 DDL 列宽；§5.5.2）。 */
+    private static final int MAX_CONCURRENCY_GROUP_LENGTH = 64;
+
     /** 执行状态枚举（§5.6 登记：running/awaiting_permission/waiting_admission/terminal）。 */
     static final Set<String> EXECUTION_STATES =
             Set.of("running", "awaiting_permission", "waiting_admission", "terminal");
@@ -161,11 +164,13 @@ public class RoundService {
     }
 
     /**
-     * 预检请求形状校验（§5.6 2026-12-23 辅助轮协议扩展）：chat 四项必填；auxiliary 合成轮标识、
-     * 会话为空、真实 space/model 标识必填；round_kind 缺省 chat、非法值拒绝。
+     * 预检请求形状校验（§5.6 2026-12-23 辅助轮协议扩展；§5.5.2 团队并发组）：chat 四项必填；
+     * auxiliary 合成轮标识、会话为空、真实 space/model 标识必填且不得携 concurrency_group；
+     * round_kind 缺省 chat、非法值拒绝；concurrency_group 仅 chat 可带、≤64 字符。
      */
     public static void validatePrecheckRequest(PrecheckRequest request) {
         String kind = roundKindOf(request);
+        concurrencyGroupOf(request, kind);
         if ("auxiliary".equals(kind)) {
             if (request.reply_id() == null || !AUXILIARY_REPLY_ID.matcher(request.reply_id()).matches()) {
                 throw new ApiException(
@@ -194,6 +199,34 @@ public class RoundService {
                 || request.model_id() == null || request.model_id().isBlank()) {
             throw new IllegalArgumentException("reply_id/session_id/space_id/model_id 必填");
         }
+    }
+
+    /** 团队并发组归一：chat 可带（去首尾空白、空串视为无组、≤64 字符）；辅助轮不得携带。 */
+    static String concurrencyGroupOf(PrecheckRequest request, String roundKind) {
+        String raw = request.concurrency_group();
+        if ("auxiliary".equals(roundKind)) {
+            if (raw != null && !raw.isBlank()) {
+                throw new ApiException(
+                        ApiError.GATEWAY_PARAM_REJECTED,
+                        HttpStatus.BAD_REQUEST,
+                        "辅助轮不允许携 concurrency_group");
+            }
+            return null;
+        }
+        if (raw == null) {
+            return null;
+        }
+        String group = raw.trim();
+        if (group.isEmpty()) {
+            return null;
+        }
+        if (group.length() > MAX_CONCURRENCY_GROUP_LENGTH) {
+            throw new ApiException(
+                    ApiError.GATEWAY_PARAM_REJECTED,
+                    HttpStatus.BAD_REQUEST,
+                    "concurrency_group 超长（上限 " + MAX_CONCURRENCY_GROUP_LENGTH + "）");
+        }
+        return group;
     }
 
     /** 轮类型归一：缺省 chat，取值仅 chat/auxiliary（非法值 400 GATEWAY_PARAM_REJECTED）。 */
@@ -229,6 +262,7 @@ public class RoundService {
         }
         String roundKind = roundKindOf(request);
         String sessionId = "auxiliary".equals(roundKind) ? null : request.session_id();
+        String concurrencyGroup = concurrencyGroupOf(request, roundKind);
         Instant now = clock.now();
         // 非锁定预读判定重放路径：已知批次走冻结快照（不查可变目录/价格）；判定竞态由
         // 主体锁内二次查重兜底
@@ -285,7 +319,11 @@ public class RoundService {
             int limit = "organization".equals(subject.ownerType())
                     ? rules.effectiveMaxConcurrentRunsForOrganization(subject.organizationId())
                     : rules.effectiveMaxConcurrentRunsForAccount(subject.ownerId());
-            if (occupied >= limit) {
+            // 团队并发组：同组已有运行中批次则共享既有名额，加入不再另占席
+            boolean groupAlreadyRunning = concurrencyGroup != null
+                    && batches.hasOccupiedGroup(
+                            subject.ownerType(), subject.ownerId(), concurrencyGroup, now);
+            if (!groupAlreadyRunning && occupied >= limit) {
                 throw new ApiException(
                         ApiError.BILLING_CONCURRENCY_LIMIT,
                         HttpStatus.TOO_MANY_REQUESTS,
@@ -324,7 +362,8 @@ public class RoundService {
                     now.plus(ROUND_LEASE),
                     now,
                     null,
-                    roundKind);
+                    roundKind,
+                    concurrencyGroup);
             batches.insert(row);
             return batches.findByReplyId(request.reply_id()).orElse(row);
         });
@@ -566,7 +605,10 @@ public class RoundService {
                 int limit = "organization".equals(current.ownerType())
                         ? rules.effectiveMaxConcurrentRunsForOrganization(current.ownerId())
                         : rules.effectiveMaxConcurrentRunsForAccount(current.ownerId());
-                if (occupied >= limit) {
+                boolean groupAlreadyRunning = current.concurrencyGroup() != null
+                        && batches.hasOccupiedGroup(current.ownerType(), current.ownerId(),
+                                current.concurrencyGroup(), now);
+                if (!groupAlreadyRunning && occupied >= limit) {
                     int written = batches.transitionExecution(replyId, "waiting_admission", expected);
                     if (written == 0) {
                         return new TransitionOutcome(current, casConflict(current));

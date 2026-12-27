@@ -321,7 +321,10 @@ class PendingReplyStore:
                 and changed.get("run_state") not in (None, "admission_rejected")
             ):
                 raise PendingReplyStateError("admission_rejected 不允许被覆盖")
-            if changed.get("run_state") == "terminal" and current.terminal_at is None:
+            if (
+                changed.get("run_state") in ("terminal", "admission_rejected")
+                and current.terminal_at is None
+            ):
                 changed["terminal_at"] = _utc_now()
             set_clause = ", ".join(f"{column}=?" for column in changed)
             where = " WHERE reply_id=? AND run_state NOT IN ('terminal')"

@@ -625,12 +625,13 @@ def test_gateway_embedding_model_defaults_max_retries_to_zero(
         captured.update(kwargs)
 
     monkeypatch.setattr(embedding_side.OpenAIEmbeddingModel, "__init__", fake_init)
-    GatewayEmbeddingModel(
+    model = GatewayEmbeddingModel(
         credential=GatewayCredential(api_key="sk-not-placeholder"),
         model="text-embedding-3-small",
         dimensions=1536,
     )
     assert captured["max_retries"] == 0
+    assert model.client.max_retries == 0
 
 
 def test_gateway_credential_is_official_credential_type() -> None:

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from uwork_kernel.platform.assembly_timing import bind_assembly_session, mark_assembly
 from uwork_kernel.platform.environment import refresh_if_stale
+from uwork_kernel.turn.admission import BillingRoundMiddleware
 
 
 @dataclass(frozen=True)
@@ -93,3 +95,29 @@ def build_dream_wiring(
     return build_dream_router(
         DreamService(memory_registry, aux_round=aux_round), spaces_manager
     )
+
+
+def build_billing_middleware_factory(
+    billing: Any,
+    pending: Any,
+    coordinator: Any,
+    resolver: Any,
+    db_path: Path,
+    bus: Any,
+    workspace_id_of: Callable[[str, str, str], Awaitable[str | None]],
+    *,
+    team_group_of: Callable[[str], Awaitable[str | None]] | None = None,
+    wake_gate: Any = None,
+) -> Callable[[str, str, str], Awaitable[list[Any]]]:
+    """AgentMiddlewareFactory 公开签名（create_app extra_agent_middlewares）。"""
+
+    async def factory(user_id: str, agent_id: str, session_id: str) -> list[Any]:
+        return [
+            BillingRoundMiddleware(
+                billing, pending, coordinator, resolver, session_id, db_path, bus,
+                user_id, agent_id, workspace_id_of,
+                team_group_of=team_group_of, wake_gate=wake_gate,
+            )
+        ]
+
+    return factory

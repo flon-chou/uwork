@@ -156,8 +156,16 @@ async def test_rejected_precheck_does_not_leak_provider_sink(tmp_path: Path) -> 
         "user-x", "agent-x", _workspace_id_of,
     )
 
+    async def reasoning_handler(**_kwargs: object):
+        if False:  # pragma: no cover - 空推理流，预检拒绝先于模型调用
+            yield _Event()
+
     async def next_handler(**_kwargs: object):
         yield _Event()
+        async for event in middleware.on_reasoning(
+            _Agent(), {"tool_choice": None}, reasoning_handler
+        ):
+            yield event
 
     before = dict(provider_error._SINKS)
     with pytest.raises(BillingStopError):
@@ -243,3 +251,68 @@ async def test_capture_stream_mid_raise(tmp_path: Path) -> None:
 
 async def test_capture_stream_ok_stays_asyncgen(tmp_path: Path) -> None:
     await _capture_case(tmp_path, "stream_ok")
+
+
+class _GatewayError(Exception):
+    def __init__(self, status: int, body: dict[str, object]) -> None:
+        super().__init__("gateway rejected")
+        self.status_code = status
+
+        class _Resp:
+            status_code = status
+
+            def json(self) -> dict[str, object]:
+                return body
+
+        self.response = _Resp()
+
+
+def test_replay_rejection_is_not_classified_as_invalid_request() -> None:
+    payload = extract_provider_error(
+        _GatewayError(
+            409, {"code": "BILLING_CALL_REPLAYED", "detail": "该请求已受理，拒绝重放：krq1"}
+        )
+    )
+    assert payload is not None
+    assert payload["error_type"] == "unknown"
+    assert payload["provider_code"] == "BILLING_CALL_REPLAYED"
+    assert payload["suggestion"] == "retry_later"
+
+
+def test_gateway_channel_unavailable_is_upstream_and_blocks_wake() -> None:
+    payload = extract_provider_error(
+        _GatewayError(503, {"code": "GATEWAY_CHANNEL_UNAVAILABLE", "detail": "无可用渠道"})
+    )
+    assert payload is not None
+    assert payload["error_type"] == "upstream"
+    from uwork_kernel.turn.provider_error import blocks_background_wake
+
+    assert blocks_background_wake(payload) is True
+
+
+async def test_terminal_provider_error_blocks_session_wake_gate(tmp_path: Path) -> None:
+    from uwork_kernel.platform.wake_bus import WakeGate
+
+    db = tmp_path / "platform.db"
+    create_platform_schema(db)
+    store = PendingReplyStore(db)
+    store.upsert_started(
+        reply_id="r-gate", session_id=SESSION, space_id="sp-1", model_id="m-1",
+        billable=True, batch_state="yes", admission_status="accepted",
+    )
+    bus = InMemoryMessageBus()
+    gate = WakeGate()
+    register_provider_error_sink(
+        "r-gate",
+        publish=provider_error_publisher(store, bus, SESSION, "r-gate", wake_gate=gate),
+    )
+    try:
+        report_provider_error(
+            "r-gate",
+            _GatewayError(503, {"code": "GATEWAY_CHANNEL_UNAVAILABLE", "detail": "无可用渠道"}),
+        )
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+    finally:
+        unregister_provider_error_sink("r-gate")
+    assert gate.is_blocked(SESSION)

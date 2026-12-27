@@ -34,7 +34,7 @@ public class RoundController {
         this.rounds = rounds;
     }
 
-    /** 预检登记（PrecheckRequest(reply_id, session_id, space_id, model_id, round_kind?)；chat 四项必填，auxiliary 会话为空）。 */
+    /** 预检登记（PrecheckRequest(reply_id, session_id, space_id, model_id, round_kind?, concurrency_group?)；chat 四项必填，auxiliary 会话为空）。 */
     @PostMapping("/api/v1/billing/rounds")
     PrecheckResponse precheck(
             @RequestHeader(value = "Authorization", required = false) String authorization,

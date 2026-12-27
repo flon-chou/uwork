@@ -36,3 +36,48 @@ describe("mergeMonitorRounds", () => {
     expect(mergeMonitorRounds([], [round({ local_version: 2 })])[0]?.terminal_at).toBeNull();
   });
 });
+
+import { attachMonitorProviderErrors } from "../useActiveChat";
+import type { MessageInfo } from "@ant-design/x-sdk";
+import type { ChatMessage } from "../UWorkChatProvider";
+
+function assistantInfo(message: Partial<ChatMessage> = {}): MessageInfo<ChatMessage> {
+  return {
+    id: String(message.message_id ?? "r-1"),
+    message: {
+      schema_version: 1,
+      message_id: "r-1",
+      reply_id: "r-1",
+      role: "assistant",
+      lifecycle: "error",
+      terminal: { finished_reason: "error" },
+      blocks: [],
+      transport: "connected",
+      ...message,
+    },
+    status: "success",
+  };
+}
+
+describe("attachMonitorProviderErrors（轮记录终态回填）", () => {
+  it("本地 admission_rejected 轮覆盖官方 error 消息的生命周期与停止原因", () => {
+    const info = assistantInfo();
+    const rounds = [round({
+      reply_id: "r-1", run_state: "admission_rejected",
+      stop_reason: "BILLING_CONCURRENCY_LIMIT", terminal_at: "2026-12-27T02:03:15+08:00",
+    })];
+    const [next] = attachMonitorProviderErrors([info], rounds);
+    expect(next?.message.lifecycle).toBe("admission_rejected");
+    expect(next?.message.terminal).toEqual({
+      finished_reason: "error", stop_reason: "BILLING_CONCURRENCY_LIMIT",
+    });
+  });
+
+  it("非拒绝轮保持原消息不变", () => {
+    const info = assistantInfo();
+    const rounds = [round({ reply_id: "r-1", run_state: "terminal", stop_reason: "error" })];
+    const out = attachMonitorProviderErrors([info], rounds);
+    expect(out[0]).toBe(info);
+    expect(out[0]?.message.lifecycle).toBe("error");
+  });
+});

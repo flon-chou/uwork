@@ -84,8 +84,12 @@ class RoundBilling:
         model_id: str,
         *,
         round_kind: str = "chat",
+        concurrency_group: str | None = None,
     ) -> httpx.Response:
-        """预检登记；辅助轮携 ``round_kind=auxiliary`` 且 ``session_id=null``。"""
+        """预检登记；辅助轮携 ``round_kind=auxiliary`` 且 ``session_id=null``。
+
+        ``concurrency_group`` 仅 chat 轮可带（团队会话共享 1 个并发名额，§5.5.2）。
+        """
         if round_kind not in ("chat", "auxiliary"):
             raise ValueError(f"非法 round_kind：{round_kind!r}")
         payload: dict[str, Any] = {
@@ -96,6 +100,8 @@ class RoundBilling:
         }
         if round_kind == "auxiliary":
             payload["round_kind"] = "auxiliary"
+        elif concurrency_group:
+            payload["concurrency_group"] = concurrency_group
         return await self._client.post(
             _PRECHECK_PATH,
             json=payload,

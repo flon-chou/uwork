@@ -86,7 +86,9 @@ export function terminalNoticeOf(pending: PendingTerminal): TerminalNoticeModel 
   return {
     tone: billing ? "warning" : "error",
     title: item.lifecycle === "admission_rejected" ? "本轮未获准入" : "本轮失败",
-    description: billing ? errorCodeMessage(stopReason) ?? "" : "",
+    description: (billing || item.lifecycle === "admission_rejected")
+      ? errorCodeMessage(stopReason) ?? ""
+      : "",
     billing,
   };
 }

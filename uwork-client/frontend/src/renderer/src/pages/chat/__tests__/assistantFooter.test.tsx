@@ -46,6 +46,19 @@ describe("系统结束说明（W7a）", () => {
     expect(document.querySelector("[data-system-end]")?.textContent).toContain("请检查模型配置与请求参数");
   });
 
+  it("未获准入：显示真实拒绝原因与结束时间", () => {
+    render(<AssistantMessageView
+      item={item({
+        lifecycle: "admission_rejected",
+        terminal: { finished_reason: "error", stop_reason: "BILLING_CONCURRENCY_LIMIT" },
+      })}
+      extras={{ lifecycle: "admission_rejected", terminalAt: "2026-12-08T02:03:04+00:00" }}
+    />);
+    const notice = document.querySelector("[data-system-end]");
+    expect(notice?.textContent).toContain("本轮未获准入：并发名额已满，请稍后重试。");
+    expect(notice?.textContent).toMatch(/结束于 \d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
+  });
+
   it("终态缺记录：不猜时间，明示未记录", () => {
     render(<AssistantMessageView item={item()} extras={{ lifecycle: "error", terminalAt: null }} />);
     expect(document.querySelector("[data-system-end]")?.textContent).toContain("结束时间未记录");

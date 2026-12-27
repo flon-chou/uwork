@@ -23,6 +23,7 @@ const MESSAGES: Record<string, string> = {
   ORG_OWNER_TRANSFER_REQUIRED: "所有者需先移交组织，不能直接退出。",
   BILLING_INSUFFICIENT_CREDIT: "积分不足，请先补充积分。",
   BILLING_QUOTA_EXCEEDED: "本月组织额度已用完，请联系管理员。",
+  BILLING_CONCURRENCY_LIMIT: "并发名额已满，请稍后重试。",
   MODEL_NOT_READY: "该模型当前不可用，请选择其他模型。",
   MODEL_SWITCH_CONFLICT: "当前轮次不能切换模型，请结束后重试。",
   PERSONAL_PREFERENCE_INVALID: "个人偏好内容不符合要求，请修改后再保存。",

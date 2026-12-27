@@ -111,7 +111,13 @@ def seed_reply_hint(agent: Any, reply_id: str) -> None:
     model.reply_hint = reply_id
 
 
-async def precheck_or_none(billing: Any, record: Any, session_id: str) -> httpx.Response | None:
+async def precheck_or_none(
+    billing: Any,
+    record: Any,
+    session_id: str,
+    *,
+    concurrency_group: str | None = None,
+) -> httpx.Response | None:
     """云端预检；网络失败返回 None（parse_precheck 判 unknown）。"""
     if record.space_id is None or record.model_id is None:
         # 无空间关联的平台模型无法预检（§8.3：会话须先绑定空间）
@@ -121,8 +127,15 @@ async def precheck_or_none(billing: Any, record: Any, session_id: str) -> httpx.
             headers={"content-type": "application/problem+json"},
         )
     try:
+        extra: dict[str, Any] = (
+            {"concurrency_group": concurrency_group} if concurrency_group else {}
+        )
         response: httpx.Response | None = await billing.precheck(
-            record.reply_id, session_id, record.space_id, record.model_id
+            record.reply_id,
+            session_id,
+            record.space_id,
+            record.model_id,
+            **extra,
         )
         return response
     except Exception:

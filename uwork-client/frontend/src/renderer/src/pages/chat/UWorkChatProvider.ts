@@ -855,12 +855,23 @@ function mergeMessageEnvelope(message: ChatMessage, envelope: StreamEnvelope): C
       }
       return { ...message, blocks: nextBlocks, lifecycle: "awaiting_external_result" };
     }
-    case "CUSTOM:chat_admission_rejected":
-      // 终态收口：流式块停止（否则思考行按 streaming 标记继续转圈）
+    case "CUSTOM:chat_admission_rejected": {
+      // 终态收口：流式块停止（否则思考行按 streaming 标记继续转圈）；业务码进终态供展示真实原因
+      const code = typeof eventValue(event).code === "string" ? String(eventValue(event).code) : "";
       return {
         ...message, lifecycle: "admission_rejected",
+        ...(code !== ""
+          ? {
+              terminal: {
+                ...(message.terminal ?? { finished_reason: "error" }),
+                finished_reason: "error",
+                stop_reason: code,
+              },
+            }
+          : {}),
         blocks: settleStreamingBlocks(blocks, true),
       };
+    }
     case "CUSTOM:chat_admission_unknown": {
       // 准入未知终态：业务码进终态供「错误码→文案→重新核对」链路消费；调用方显式核对。
       const noticeId = `${replyId}:chat_admission_unknown`;

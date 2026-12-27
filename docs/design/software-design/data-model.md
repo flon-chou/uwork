@@ -210,6 +210,8 @@ business_space、business_space_folder、business_space_session、business_space
 
 **V35 决策用量明细来源（2026-12 决策模型接入登记，ADR-044）**：`V35__usage_source_decision.sql` 重建 `business_usage_record.source` CHECK 约束（原名 `business_usage_record_chk_1` 替换为 `business_usage_record_source_chk`），在既有 source 值域中新增 `decision`（§5.4.3/§5.13.3）；只改约束，不改写既有行与历史账务。本地 `business_custom_model.purpose` 增 `decision`、`protocol` 允许 `systemone` 随 §2.7.2 本地 schema 清库重建落地，不占 Flyway 迁移号。
 
+**V36 团队并发组（2026-12-27 登记，§5.5.2）**：`V36__team_concurrency_group.sql` 给 `business_settle_batch` 新增可空列 `concurrency_group VARCHAR(64) NULL AFTER round_kind`；只增列，不改写既有表结构与数据，存量行保持 NULL（各自独立占席）。
+
 **阶段 5 价格模型迁移（2026-12-21 登记，迁移目录当前最大 V22 顺延）**：`V23__price_three_layer_tables.sql` 只新增独立命名的新价格四表 `business_provider_price_version`（供应商原价版本）、`business_provider_price_tier`（阶梯原价）、`business_provider_price_time_band`（忙闲时段原价）、`business_model_price_version`（平台价版本）（DDL 见下方 §2.7.1 定价段）；旧表 `business_provider_price`、`business_model_price` 保持原名、原结构、原数据不动（随后由 V24 守卫清空并退役，见下）。本迁移不改写或删除任何既有数据，不触碰历史账务与调用记录；本批不动 `business_model_time_band`、`business_discount_rule`、`business_exchange_rate`。
 **V24 旧价格表退役迁移（2026-12-21 登记，迁移目录当前最大 V23 顺延）**：`V24__retire_legacy_price_tables.sql` 清空 `business_model_price`、`business_provider_price`、`business_model_time_band` 并 DROP TABLE 五张旧/死表（含 `business_discount_rule`、`business_exchange_rate`）；以 Flyway placeholder `price_legacy_reset_authorized` 守卫（默认 false，旧价格表或死表存在数据且未授权时在任何数据改写前失败，空库可直接迁移）；历史账单、调用记录、账本与价格快照不动。
 **V25 忙闲时段移除节假日列（2026-12-21 登记，迁移目录当前最大 V24 顺延）**：`V25__drop_time_band_holiday.sql` 删除 `business_provider_price_time_band.holiday_as_idle` 列（本阶段不实现法定节假日按空闲，另立事项）；以 Flyway placeholder `price_time_band_holiday_drop_authorized` 守卫（默认 false，表内存在时段行且未授权时在任何结构或数据改写前失败，空库可直接迁移）；仅删列，保留时段行与其它列。
@@ -656,6 +658,7 @@ CREATE TABLE business_settle_batch (
   auth_session_id VARCHAR(12) NOT NULL,
   space_id VARCHAR(12) NOT NULL,
   round_kind VARCHAR(16) NOT NULL DEFAULT 'chat' CHECK (round_kind IN ('chat','auxiliary')), -- 轮类型（V30 候选，ADR-032）：chat=聊天轮（含官方内部唤醒/委派轮，默认），auxiliary=轮外辅助轮（合成轮标识与专用行为见 §5.13）
+  concurrency_group VARCHAR(64) NULL, -- 团队并发组（V36，§5.5.2）：同非空组运行中批次共享 1 个顶层并发名额；无组各自占席
   owner_type VARCHAR(16) NOT NULL CHECK (owner_type IN ('account','organization')),
   owner_id VARCHAR(12) NOT NULL,
   membership_version INT, quota_period CHAR(7),

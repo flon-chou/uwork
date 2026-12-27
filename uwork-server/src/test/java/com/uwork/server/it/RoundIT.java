@@ -552,6 +552,38 @@ class RoundIT extends ItBase {
     // 不复制生产状态机；Step 7 收口后为 RoundIT 唯一入口）=====
 
     /** 预检（会话 ID 必填口径）：POST /api/v1/billing/rounds。 */
+    /** 团队并发组（V36）：同非空组运行中批次共享 1 个顶层并发名额，普通批次各自占席。 */
+    @Test
+    void 团队并发组共享一个并发名额() throws Exception {
+        registerDevice();
+        precheckGroup("reply-g1", "sess-g1", "team-1").andExpect(status().isOk());
+        precheckGroup("reply-g2", "sess-g2", "team-1").andExpect(status().isOk());
+        precheckGroup("reply-g3", "sess-g3", "team-1").andExpect(status().isOk());
+        // 组占 1 席；普通轮占第 2 席后仍满额，再开普通轮 429
+        precheck("reply-g4", "sess-g4", "spc000000002", "deepseek-chat").andExpect(status().isOk());
+        precheck("reply-g5", "sess-g5", "spc000000002", "deepseek-chat")
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("BILLING_CONCURRENCY_LIMIT"));
+        assertThat(jdbc.queryForObject(
+                "SELECT concurrency_group FROM business_settle_batch WHERE reply_id = 'reply-g1'",
+                String.class)).isEqualTo("team-1");
+        // 名额已满但同组已有运行中批次：新成员加入共享既有组名额，不另占席
+        precheckGroup("reply-g6", "sess-g6", "team-1").andExpect(status().isOk());
+        // 关掉普通轮释放其名额后，普通轮可再开
+        close("reply-g4", "completed", null);
+        precheck("reply-g7", "sess-g7", "spc000000002", "deepseek-chat").andExpect(status().isOk());
+    }
+
+    private org.springframework.test.web.servlet.ResultActions precheckGroup(
+            String replyId, String sessionId, String group) throws Exception {
+        return mvc.perform(post("/api/v1/billing/rounds")
+                .header("Authorization", "Bearer " + accessToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reply_id\":\"" + replyId + "\",\"session_id\":\"" + sessionId
+                        + "\",\"space_id\":\"spc000000002\",\"model_id\":\"deepseek-chat\","
+                        + "\"concurrency_group\":\"" + group + "\"}"));
+    }
+
     private org.springframework.test.web.servlet.ResultActions precheck(
             String replyId, String sessionId, String spaceId, String modelId) throws Exception {
         return mvc.perform(post("/api/v1/billing/rounds")

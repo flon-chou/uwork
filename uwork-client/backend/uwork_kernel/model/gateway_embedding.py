@@ -68,12 +68,12 @@ class GatewayEmbeddingModel(OpenAIEmbeddingModel):
 
     def __init__(self, **kwargs: Any) -> None:
         mark_assembly("model")
-        # 重放契约（§6.3.3）：关闭 SDK 自动重试，重试只留内核自身一层
+        # 重放契约（§6.3.3）：关闭模型层与 SDK 内置重试，重试只由网关渠道层承担
         kwargs.setdefault("max_retries", 0)
-        credential = kwargs.get("credential")
+        raw_credential = kwargs.get("credential")
         if (
-            isinstance(credential, GatewayCredential)
-            and credential.api_key.get_secret_value() == GATEWAY_TOKEN_PLACEHOLDER
+            isinstance(raw_credential, GatewayCredential)
+            and raw_credential.api_key.get_secret_value() == GATEWAY_TOKEN_PLACEHOLDER
         ):
             token = auth.current.snapshot().gateway_token
             if not token:
@@ -82,10 +82,23 @@ class GatewayEmbeddingModel(OpenAIEmbeddingModel):
                     detail={"code": KERNEL_AUTH_UNAVAILABLE,
                             "message": "内核未持有网关令牌"},
                 )
-            kwargs["credential"] = credential.model_copy(
+            kwargs["credential"] = raw_credential.model_copy(
                 update={"api_key": SecretStr(token)}
             )
         super().__init__(**kwargs)
+        # 官方 OpenAIEmbeddingModel 不透传 client_kwargs；显式重建关闭 SDK 重试的共享 client
+        import openai
+
+        credential = kwargs["credential"]
+        client_kwargs: dict[str, Any] = {"max_retries": 0}
+        if getattr(credential, "base_url", None) is not None:
+            client_kwargs["base_url"] = credential.base_url
+        if getattr(credential, "organization", None) is not None:
+            client_kwargs["organization"] = credential.organization
+        self.client = openai.AsyncClient(
+            api_key=credential.api_key.get_secret_value(),
+            **client_kwargs,
+        )
 
     def _gateway_headers(self) -> dict[str, str]:
         return gateway_headers(self.reply_hint)

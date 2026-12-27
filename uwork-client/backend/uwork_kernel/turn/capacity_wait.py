@@ -32,7 +32,12 @@ CAPACITY_WAIT_LIMIT = 60.0
 
 
 async def await_capacity(
-    *, billing: Any, pending: Any, record: Any, session_id: str,
+    *,
+    billing: Any,
+    pending: Any,
+    record: Any,
+    session_id: str,
+    concurrency_group: str | None = None,
 ) -> PrecheckVerdict:
     if (closed := locally_closed_code(pending, record.reply_id)) is not None:
         return PrecheckVerdict(kind="rejected", code=closed)
@@ -48,7 +53,9 @@ async def await_capacity(
         # 每个新请求前恢复 unknown/在途：未决不能沿用已确认 no
         if (closed := restore_precheck_unknown(pending, record.reply_id)) is not None:
             return PrecheckVerdict(kind="rejected", code=closed)
-        verdict = parse_precheck(await precheck_or_none(billing, record, session_id))
+        verdict = parse_precheck(await precheck_or_none(
+            billing, record, session_id, concurrency_group=concurrency_group
+        ))
         if not (
             verdict.kind == "rejected"
             and verdict.code == BILLING_CONCURRENCY_LIMIT

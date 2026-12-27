@@ -22,6 +22,7 @@ from typing import Any
 
 import httpx
 import pytest
+from agentscope.app.message_bus import MessageBusKeys
 from agentscope.event import CustomEvent, ReplyEndEvent, ReplyStartEvent
 from agentscope.types import ReplyFinishedReason
 
@@ -53,6 +54,10 @@ USER = "user-1"
 AGENT = "agent-1"
 MODEL = "model-1"
 EXPIRES = "2026-11-29T12:00:00Z"
+
+
+def _inbox(session_id: str) -> str:
+    return MessageBusKeys.inbox(session_id)
 
 
 # ---------------------------------------------------------------------------
@@ -463,12 +468,15 @@ class PrecheckCloud:
         return self.armed_value
 
     async def precheck(
-        self, reply_id: str, session_id: str, space_id: str, model_id: str
+        self, reply_id: str, session_id: str, space_id: str, model_id: str, **kwargs: Any
     ) -> httpx.Response | None:
-        self.precheck_calls.append({
+        record = {
             "reply_id": reply_id, "session_id": session_id,
             "space_id": space_id, "model_id": model_id,
-        })
+        }
+        if kwargs.get("concurrency_group"):
+            record["concurrency_group"] = kwargs["concurrency_group"]
+        self.precheck_calls.append(record)
         return self.verdict
 
     async def checkpoint(self, reply_id: str) -> tuple[bool, str, str | None]:
@@ -541,6 +549,9 @@ class MiddlewareRig:
         session_space: tuple[str, str] | None = (SPACE, "active"),
         workspace_id: str | None = WORKSPACE,
         coordinator: RoundCloseCoordinator | None = None,
+        team_group_of: Any | None = None,
+        wake_gate: Any | None = None,
+        bus: Any | None = None,
     ) -> None:
         self.billing = billing
         self.events = events
@@ -557,7 +568,9 @@ class MiddlewareRig:
         self.resolver = RoundContextResolver(lambda _wid: session_space)
         from agentscope.app.message_bus import InMemoryMessageBus
 
-        self._bus = InMemoryMessageBus()
+        self._bus = bus if bus is not None else InMemoryMessageBus()
+        self._team_group_of = team_group_of
+        self._wake_gate = wake_gate
         self.emitted: list[Any] = []
         self.released: list[str] = []
 
@@ -572,18 +585,29 @@ class MiddlewareRig:
         return BillingRoundMiddleware(
             self.billing, self.store, self.coordinator, self.resolver, SESSION,
             self.db, self._bus, USER, AGENT, _workspace_id_of,
+            team_group_of=self._team_group_of, wake_gate=self._wake_gate,
         )
 
     async def run(self) -> list[Any]:
-        stream = [REPLY_START, *self.events]  # 官方流以 REPLY_START 起头
+        mw = self.middleware
 
-        async def next_handler(**_kwargs: Any):
-            for event in stream:
+        async def reasoning_handler(**_kwargs: Any):
+            for event in self.events:
                 self.released.append(getattr(event, "type", "?"))
                 yield event
 
+        async def next_handler(**_kwargs: Any):
+            self.released.append(getattr(REPLY_START, "type", "?"))
+            yield REPLY_START
+            # 官方 InboxMiddleware.on_reasoning 在核心推理前消费收件箱
+            await self._bus.queue_drain(_inbox(SESSION))
+            async for event in mw.on_reasoning(
+                self.agent_instance, {"tool_choice": None}, reasoning_handler
+            ):
+                yield event
+
         try:
-            async for event in self.middleware.on_reply(
+            async for event in mw.on_reply(
                 self.agent_instance, {"inputs": self.inputs}, next_handler
             ):
                 self.emitted.append(event)
@@ -623,6 +647,7 @@ async def test_reject_emits_event_and_stops_before_model_events(
     assert record.run_state == "admission_rejected"
     assert record.rejection_code == "BILLING_INSUFFICIENT_CREDIT"
     assert record.local_version == 2  # started=1 → admission_rejected 递增
+    assert record.terminal_at is not None
     # 预检明确拒绝：TEXT/REPLY_END 未放行（预检通过前不继续模型/工具事件）
     assert rig.released == ["REPLY_START"]
 
@@ -1112,12 +1137,15 @@ class ScriptedPrecheckCloud(PrecheckCloud):
         self._responses = list(responses)
 
     async def precheck(
-        self, reply_id: str, session_id: str, space_id: str, model_id: str
+        self, reply_id: str, session_id: str, space_id: str, model_id: str, **kwargs: Any
     ) -> httpx.Response | None:
-        self.precheck_calls.append({
+        record = {
             "reply_id": reply_id, "session_id": session_id,
             "space_id": space_id, "model_id": model_id,
-        })
+        }
+        if kwargs.get("concurrency_group"):
+            record["concurrency_group"] = kwargs["concurrency_group"]
+        self.precheck_calls.append(record)
         return self._responses.pop(0) if self._responses else self.verdict
 
 
@@ -1697,3 +1725,79 @@ async def test_accepted_conditional_write_race_releases_orphan_batch(
             "SELECT status, attempt_count FROM business_settle_outbox WHERE reply_id='reply-mid'"
         ).fetchall()
     assert rows == [("pending", 0)]
+
+
+async def test_terminal_admission_reject_drains_inbox_before_gate_and_blocks_wake(
+    store: PendingReplyStore, db: Path
+) -> None:
+    """准入拒绝发生在收件箱消费之后（无孤儿唤醒），终态额度拒绝熔断后台唤醒。"""
+    from uwork_kernel.platform.wake_bus import WakePolicyMessageBus
+
+    bus = WakePolicyMessageBus()
+    await bus.queue_push(MessageBusKeys.inbox(SESSION), {"hint": "team-message"})
+    billing = PrecheckCloud(REJECTED)
+    rig = MiddlewareRig(
+        billing, store, db, [TEXT, REPLY_END_OK], wake_gate=bus.wake_gate, bus=bus,
+    )
+    with pytest.raises(BillingStopError):
+        await rig.run()
+    assert await bus.queue_read(MessageBusKeys.inbox(SESSION)) == []
+    assert bus.wake_gate.is_blocked(SESSION)
+
+
+async def test_interactive_send_unblocks_session_wake_gate(
+    store: PendingReplyStore, db: Path
+) -> None:
+    from uwork_kernel.platform.wake_bus import WakePolicyMessageBus
+
+    bus = WakePolicyMessageBus()
+    bus.wake_gate.block(SESSION)
+    rig = MiddlewareRig(
+        PrecheckCloud(ACCEPTED), store, db, [TEXT, REPLY_END_OK],
+        inputs=[MsgLike("cmid-unblock")], wake_gate=bus.wake_gate, bus=bus,
+    )
+    await rig.run()
+    assert not bus.wake_gate.is_blocked(SESSION)
+
+
+async def test_team_session_precheck_carries_concurrency_group(
+    store: PendingReplyStore, db: Path
+) -> None:
+    async def team_group_of(_session_id: str) -> str | None:
+        return "team-123"
+
+    billing = PrecheckCloud(ACCEPTED)
+    rig = MiddlewareRig(
+        billing, store, db, [TEXT, REPLY_END_OK], team_group_of=team_group_of,
+    )
+    await rig.run()
+    assert billing.precheck_calls == [{
+        "reply_id": "reply-mid", "session_id": SESSION,
+        "space_id": SPACE, "model_id": MODEL, "concurrency_group": "team-123",
+    }]
+
+
+async def test_recovery_precheck_carries_team_concurrency_group() -> None:
+    from uwork_kernel.turn.auxiliary import precheck_round
+
+    class _Cloud:
+        def __init__(self) -> None:
+            self.kwargs: dict[str, Any] = {}
+
+        async def precheck(
+            self, reply_id: str, session_id: str, space_id: str, model_id: str, **kwargs: Any
+        ) -> httpx.Response:
+            self.kwargs = kwargs
+            return httpx.Response(200, json={})
+
+    class _Official:
+        async def team_group_of(self, session_id: str) -> str:
+            return f"team-{session_id}"
+
+    record = SimpleNamespace(
+        round_kind="chat", reply_id="r-team", session_id="s-team",
+        space_id="sp-1", model_id="m-1",
+    )
+    cloud = _Cloud()
+    await precheck_round(cloud, record, _Official())
+    assert cloud.kwargs == {"concurrency_group": "team-s-team"}

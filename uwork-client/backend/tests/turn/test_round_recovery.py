@@ -2073,3 +2073,17 @@ async def test_middleware_on_reply_adopts_handoff_claim_and_releases_own(db: Pat
         assert not is_inflight(reply_id)
     finally:
         release_inflight(handoff)
+
+
+async def test_official_probe_team_group_of_reads_session_team_id() -> None:
+    class _Storage:
+        def __init__(self, team_id: str | None) -> None:
+            self.team_id = team_id
+
+        async def get_session(self, user_id: str, agent_id: str, session_id: str) -> Any:
+            return SimpleNamespace(team_id=self.team_id)
+
+    for team_id, expected in (("team-9", "team-9"), (None, None)):
+        app = SimpleNamespace(state=SimpleNamespace(storage=_Storage(team_id)))
+        probe = OfficialRuntimeProbe(app, "user-1")
+        assert await probe.team_group_of(SESSION) == expected

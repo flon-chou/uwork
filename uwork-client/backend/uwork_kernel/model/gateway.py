@@ -35,6 +35,17 @@ def gateway_headers(reply_hint: str) -> dict[str, str]:
     }
 
 
+def disable_sdk_retries(kwargs: dict[str, Any]) -> None:
+    """§6.3.3：SDK 内置重试一律关闭，避免同 request_id 重放撞网关 409。
+
+    官方模型类把 ``max_retries`` 交给 ChatModelBase 重试循环，内部 SDK client
+    只读 ``client_kwargs``；必须显式把 ``max_retries=0`` 写进 client_kwargs。
+    """
+    client_kwargs = dict(kwargs.get("client_kwargs") or {})
+    client_kwargs.setdefault("max_retries", 0)
+    kwargs["client_kwargs"] = client_kwargs
+
+
 class GatewayCredential(CredentialBase):
     """官方凭证注册面；api_key 只存占位串，真实令牌构造模型时解析。"""
 
@@ -85,8 +96,9 @@ class GatewayChatModel(ProviderErrorCapture, OpenAIChatModel):
     def __init__(self, **kwargs: Any) -> None:
         mark_assembly("model")
         kwargs.setdefault("context_size", 100000)
-        # 重放契约（§6.3.3）：关闭 SDK 自动重试，重试只留内核自身一层
+        # 重放契约（§6.3.3）：关闭模型层与 SDK 内置重试，重试只由网关渠道层承担
         kwargs.setdefault("max_retries", 0)
+        disable_sdk_retries(kwargs)
         # DashScope 兼容层要求 assistant 消息 content 非 null（工具调用轮次必现，见类注释）
         kwargs.setdefault("formatter", GatewayChatFormatter())
         credential = kwargs.get("credential")
@@ -109,29 +121,22 @@ class GatewayChatModel(ProviderErrorCapture, OpenAIChatModel):
     def _gateway_headers(self) -> dict[str, str]:
         return gateway_headers(self.reply_hint)
 
-    async def __call__(
+    async def _call_api(
         self,
+        model_name: str,
         messages: Any,
         tools: Any = None,
         tool_choice: Any = None,
-        **kwargs: Any,
+        **generate_kwargs: Any,
     ) -> Any:
-        return await super().__call__(
+        # 逐尝试生成新 X-UWork-Request-Id，重试不复用已受理请求标识
+        generate_kwargs["extra_headers"] = self._gateway_headers()
+        return await super()._call_api(
+            model_name,
             messages,
             tools=tools,
             tool_choice=tool_choice,
-            extra_headers=self._gateway_headers(),
-            **kwargs,
-        )
-
-    async def generate_structured_output(
-        self, messages: Any, structured_model: Any, **kwargs: Any
-    ) -> Any:
-        return await super().generate_structured_output(
-            messages,
-            structured_model,
-            extra_headers=self._gateway_headers(),
-            **kwargs,
+            **generate_kwargs,
         )
 
 

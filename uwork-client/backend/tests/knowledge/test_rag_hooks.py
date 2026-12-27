@@ -616,7 +616,7 @@ async def test_gateway_quota_and_auth_errors_raise_fatal_marker() -> None:
         assert classify_retrieval_fatal(error) == expected
         collector = HitsCollector()
         proxy = ObservingKnowledgeBase(
-            _FailingSearchKb(error), kb_id="kb-1", kb_name="库", collector=collector
+            _FailingSearchKb(error), kb_id="kb-1", collector=collector
         )
         if expected is None:
             with pytest.raises(RuntimeError):
@@ -760,13 +760,13 @@ async def test_available_kbs_union_space_bound_and_session_attached_dedup(
         assert "乙库" in tool_archived.description
 
 
-async def test_rag_factory_wraps_handles_with_observing_proxy_and_hits_event(
+async def test_rag_factory_wraps_handles_with_observing_proxy_and_hits_sink(
     tmp_path: Path, cloud: FakeCloud
 ) -> None:
     from uwork_kernel.knowledge.retrieval_hits import RetrievalHitsMiddleware
 
     async with official_kb_stack(tmp_path, cloud) as stack:
-        kb_id, _doc_id = await _make_kb_with_doc(stack, tmp_path, "观测库", "ObserveMark")
+        kb_id, doc_id = await _make_kb_with_doc(stack, tmp_path, "观测库", "ObserveMark")
 
         async def session_ids(
             _u: str, _a: str, _s: str, _w: Any = None
@@ -809,22 +809,11 @@ async def test_rag_factory_wraps_handles_with_observing_proxy_and_hits_event(
             yield end
 
         events = [event async for event in hits_mw.on_reply(object(), {}, stream)]
-        assert isinstance(events[0], ToolResultTextDeltaEvent), "原事件原样放行"
-        assert isinstance(events[1], ToolResultEndEvent)
-        hit_events = [event for event in events if isinstance(event, CustomEvent)]
-        assert len(hit_events) == 1
-        assert hit_events[0].value["reply_id"] == "r1"
-        hits = hit_events[0].value["hits"]
-        assert reported == [("r1", hits)], "命中同步登记到本轮监控来源"
-        assert hits, "最终结果中的命中必须入流"
-        assert hits[0]["kb_id"] == kb_id
-        assert hits[0]["kb_name"] == "观测库"
-        assert hits[0]["filename"] == "ObserveMark.md"
-        assert hits[0]["snippet"].startswith("ObserveMark")
-        assert set(hits[0]) <= {
-            "kb_id", "kb_name", "document_id", "filename",
-            "chunk_index", "total_chunks", "score", "snippet", "page", "slide",
-        }
+        assert events == [delta, end], "原事件原样放行且不再追加产品事件"
+        assert not any(isinstance(event, CustomEvent) for event in events)
+        assert reported == [
+            ("r1", [{"kb_id": kb_id, "document_id": doc_id, "filename": "ObserveMark.md"}])
+        ], "命中同步登记到本轮监控来源"
         assert len(cloud.embedding_snapshot()) == embedding_before + 1, "无额外检索调用"
 
 

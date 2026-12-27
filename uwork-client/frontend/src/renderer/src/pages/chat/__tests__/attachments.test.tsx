@@ -207,21 +207,27 @@ describe("WorkspacePanel 文档面板", () => {
     expect(bridge.closePreview).toHaveBeenCalledWith("s-att-1");
   });
 
-  it("统一预览工具组：用系统应用打开走 openSystem，在访达中显示收在更多菜单", async () => {
+  it("工作区文件工具：不显示知识库工具组；用系统应用打开与在访达中显示收在更多菜单", async () => {
     const bridge = stubBridge();
     renderPanel(view());
-    await screen.findByRole("button", { name: "用系统应用打开" });
-    fireEvent.click(screen.getByRole("button", { name: "用系统应用打开" }));
+    await waitFor(() => expect(document.querySelector(".uw-preview")).not.toBeNull());
+    expect(document.querySelector(".uw-preview-toolbar")).toBeNull();
+    expect(screen.queryByRole("button", { name: "复制" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "文本视图" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    fireEvent.click(await screen.findByText("用系统应用打开"));
     expect(bridge.openSystem).toHaveBeenCalledWith("att-1");
     fireEvent.click(screen.getByRole("button", { name: "更多" }));
     fireEvent.click(await screen.findByText("在访达中显示"));
     expect(bridge.showInFolder).toHaveBeenCalledWith("att-1");
   });
 
-  it("统一预览工具组：下载经主进程保存对话框写盘", async () => {
+  it("工作区文件工具：下载收在更多菜单并经主进程保存对话框写盘", async () => {
     const bridge = stubBridge();
     renderPanel(view());
-    fireEvent.click(await screen.findByRole("button", { name: "下载" }));
+    await waitFor(() => expect(document.querySelector(".uw-preview")).not.toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    fireEvent.click(await screen.findByText("下载"));
     await waitFor(() => expect(bridge.download).toHaveBeenCalledWith("att-1"));
   });
 
@@ -236,25 +242,41 @@ describe("WorkspacePanel 文档面板", () => {
     expect(screen.queryByRole("button", { name: "关闭预览" })).toBeNull();
   });
 
-  it("源码（可编辑）直接编辑，改动后出现保存并写回身份基线；返回预览恢复统一组件", async () => {
+  it("工作区文本文件用视图分段切换源码/预览；源码可编辑并写回身份基线", async () => {
     const bridge = stubBridge();
     renderPanel(view({ name: "纪要.md", mime: "text/markdown" }));
     await waitFor(() => {
       expect(document.querySelector(".uw-preview")).not.toBeNull();
     });
+    expect(document.querySelector(".uw-preview-workspace-doc")).not.toBeNull();
+    expect(document.querySelector(".uw-preview-toolbar")).toBeNull();
+    expect(screen.getByRole("group", { name: "视图切换" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "预览" })).toHaveAttribute("aria-pressed", "true");
     const sourceButton = screen.getByRole("button", { name: "源码" });
     fireEvent.click(sourceButton);
     await waitFor(() => expect(bridge.editContent).toHaveBeenCalledWith("att-1"));
     const editor = await screen.findByTestId("monaco");
     expect(editor).toHaveValue("# 标题");
+    expect(screen.getByRole("button", { name: "源码" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByRole("button", { name: /保\s*存/ })).toBeNull();
     fireEvent.change(editor, { target: { value: "# 新标题" } });
     fireEvent.click(await screen.findByRole("button", { name: /保\s*存/ }));
     await waitFor(() => expect(bridge.saveContent).toHaveBeenCalledWith("att-1", "# 新标题", "i1"));
-    fireEvent.click(screen.getByRole("button", { name: "返回预览" }));
+    fireEvent.click(screen.getByRole("button", { name: "预览" }));
     await waitFor(() => {
       expect(document.querySelector(".uw-preview")).not.toBeNull();
     });
+  });
+
+  it("工作区代码文件默认以 Monaco 源码编辑器呈现，不显示视图分段与知识库工具组", async () => {
+    const bridge = stubBridge();
+    renderPanel(view({ name: "main.py", mime: "text/x-python" }));
+    const editor = await screen.findByTestId("monaco");
+    expect(editor).toHaveValue("# 标题");
+    expect(bridge.editContent).toHaveBeenCalledWith("att-1");
+    expect(screen.queryByRole("group", { name: "视图切换" })).toBeNull();
+    expect(document.querySelector(".uw-preview-toolbar")).toBeNull();
+    expect(document.querySelector(".uw-preview")).toBeNull();
   });
 
   it("源码态保存经 Monaco 公开 addAction 执行（旧窗口监听已删）", async () => {
@@ -350,15 +372,19 @@ describe("WorkspacePanel 文档面板", () => {
     expect(bridge.closePreview).not.toHaveBeenCalledWith("s-att-1");
   });
 
-  it("二进制附件不提供源码编辑入口；统一预览工具组含预览/文本视图切换", async () => {
+  it("工作区二进制附件不显示源码入口与知识库工具组（预览/文本视图/复制/下载）", async () => {
     stubBridge();
     renderPanel(view({ mime: "application/pdf" }));
     await waitFor(() => {
       expect(document.querySelector(".uw-preview")).not.toBeNull();
     });
+    expect(screen.queryByRole("group", { name: "视图切换" })).toBeNull();
     expect(screen.queryByRole("button", { name: "源码" })).toBeNull();
-    expect(await screen.findByRole("button", { name: "预览" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "文本视图" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "预览" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "文本视图" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "复制" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "下载" })).toBeNull();
+    expect(document.querySelector(".uw-preview-toolbar")).toBeNull();
   });
 
   it("预览会话签发失败展示错误文案且不渲染统一预览", async () => {
@@ -370,6 +396,66 @@ describe("WorkspacePanel 文档面板", () => {
     });
     renderPanel(view({ mime: "application/msword" }));
     expect(await screen.findByText("仅图片/文本/Markdown/PDF/HTML 支持预览")).toBeInTheDocument();
+    expect(document.querySelector(".uw-preview")).toBeNull();
+  });
+
+  /** 知识库来源文档打开挂具：模拟监控「来源」区经 store 开 kb tab。 */
+  function KbPanelHarness() {
+    const { openKbDocTab } = useAttachmentPanel();
+    useEffect(() => {
+      openKbDocTab({ kbId: "kb-1", documentId: "doc-1", filename: "通知.md" });
+    }, [openKbDocTab]);
+    return <WorkspacePanel />;
+  }
+
+  it("知识库来源文档在停靠区 tab 用统一预览打开（不弹窗），工具组走 kb 桥", async () => {
+    const kb = {
+      previewDoc: vi.fn(async () => ({
+        url: "uwork-preview://kb/kb-1/doc-1?session=s1",
+        expires_at: "2030-01-01T00:00:00Z",
+      })),
+      docText: vi.fn(async () => ({ status: 200, body: { text: "全文" } })),
+      download: vi.fn(async () => ({ saved: true, path: "/tmp/a", canceled: false })),
+      openDocExternally: vi.fn(async () => ({ status: 200, body: { ok: true } })),
+    };
+    vi.stubGlobal("uwork", { kb });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(
+      new TextEncoder().encode("# 通知标题"),
+      { status: 200 },
+    )));
+    render(
+      <AntdApp>
+        <AttachmentPanelProvider>
+          <KbPanelHarness />
+        </AttachmentPanelProvider>
+      </AntdApp>,
+    );
+    expect(await screen.findByRole("tab", { name: "通知.md" }))
+      .toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(document.querySelector(".uw-preview")).not.toBeNull());
+    expect(document.querySelector(".ant-modal")).toBeNull();
+    expect(kb.previewDoc).toHaveBeenCalledWith({ kb_id: "kb-1", doc_id: "doc-1" });
+    expect(screen.getByText("知识库文档")).toBeInTheDocument();
+    await screen.findByText("通知标题");
+    fireEvent.click(screen.getByRole("button", { name: "下载" }));
+    await waitFor(() => expect(kb.download).toHaveBeenCalledWith({ kb_id: "kb-1", doc_id: "doc-1" }));
+    fireEvent.click(screen.getByRole("button", { name: "用系统应用打开" }));
+    await waitFor(() => expect(kb.openDocExternally)
+      .toHaveBeenCalledWith({ kb_id: "kb-1", doc_id: "doc-1" }));
+  });
+
+  it("知识库来源预览签发失败展示错误文案且不渲染统一预览", async () => {
+    vi.stubGlobal("uwork", {
+      kb: { previewDoc: vi.fn(async () => { throw new Error("preview unavailable"); }) },
+    });
+    render(
+      <AntdApp>
+        <AttachmentPanelProvider>
+          <KbPanelHarness />
+        </AttachmentPanelProvider>
+      </AntdApp>,
+    );
+    expect(await screen.findByText("读取失败，请稍后重试")).toBeInTheDocument();
     expect(document.querySelector(".uw-preview")).toBeNull();
   });
 });

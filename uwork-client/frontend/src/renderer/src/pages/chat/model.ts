@@ -9,12 +9,12 @@ useActiveChat 的 store，不再有平行归约器。
 
 import type {
   AskBlock, AskQuestion, AttachmentBlock, CapabilityBlock, ChatTerminal, ChatTransport, NoticeBlock,
-  PermissionBlock, RetrievalHit, SourcesBlock, TextBlock, ThinkingBlock, ToolBlock,
+  PermissionBlock, TextBlock, ThinkingBlock, ToolBlock,
 } from "./UWorkChatProvider";
 import type { CapabilityReference, ContentPart, ProviderError, TaskMonitor } from "../../../../shared/chat-capabilities";
 import { MODEL_UNAVAILABLE_MESSAGE, chatSendMessage, errorCodeMessage, modelUnavailableKindOf } from "../../copy/errors";
 
-export type { AskBlock, AskQuestion, AttachmentBlock, CapabilityBlock, ChatTerminal, ChatTransport, NoticeBlock, PermissionBlock, RetrievalHit, SourcesBlock, TextBlock, ThinkingBlock, ToolBlock };
+export type { AskBlock, AskQuestion, AttachmentBlock, CapabilityBlock, ChatTerminal, ChatTransport, NoticeBlock, PermissionBlock, TextBlock, ThinkingBlock, ToolBlock };
 
 /** 消息领域生命周期（设计 §5.2）。 */
 export type ChatLifecycle =
@@ -47,7 +47,6 @@ export type ChatBlock =
   | AttachmentBlock
   | CapabilityBlock
   | NoticeBlock
-  | SourcesBlock
   | UnsupportedBlock;
 
 /** 归约视图条目（生产归并产物；官方 ID 保留）。 */

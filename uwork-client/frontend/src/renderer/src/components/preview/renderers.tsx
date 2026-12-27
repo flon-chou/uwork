@@ -378,8 +378,55 @@ export function PdfPreview({ bytes, onError }: RendererProps) {
 
 // —— Word (.docx) ——
 
+export const DOCX_FIT_MIN_SCALE = 0.4;
+
+/** DOCX 纸张适配容器宽度：仅缩小不放大，窄栏保底并允许横向滚动。 */
+export function docxFitScale(containerWidth: number, pageWidth: number): number {
+  if (!Number.isFinite(containerWidth) || !Number.isFinite(pageWidth) || containerWidth <= 0 || pageWidth <= 0) {
+    return 1;
+  }
+  return Math.min(1, Math.max(DOCX_FIT_MIN_SCALE, containerWidth / pageWidth));
+}
+
+/** 按容器宽度缩放 docx-preview 的纸张页（原库按文档页宽固定像素渲染）。 */
+function fitDocxSections(host: HTMLElement): void {
+  const sections = [...host.querySelectorAll<HTMLElement>(".docx-wrapper > section")];
+  if (sections.length === 0) return;
+  const available = Math.max(1, Math.floor(host.clientWidth));
+  for (const section of sections) {
+    const cached = Number(section.dataset.uwBaseWidth ?? "");
+    let baseWidth = Number.isFinite(cached) && cached > 0 ? cached : 0;
+    if (baseWidth <= 0) {
+      section.style.removeProperty("zoom");
+      baseWidth = section.offsetWidth || Math.floor(section.getBoundingClientRect().width);
+      if (baseWidth > 0) section.dataset.uwBaseWidth = String(baseWidth);
+    }
+    if (baseWidth <= 0) continue;
+    const scale = docxFitScale(available, baseWidth);
+    if (scale >= 0.999) section.style.removeProperty("zoom");
+    else section.style.setProperty("zoom", scale.toFixed(4));
+  }
+}
+
 export function DocxPreview({ bytes, onText, onError }: RendererProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const host = hostRef.current;
+    if (host === null || typeof ResizeObserver === "undefined") return undefined;
+    let timer: number | undefined;
+    const observer = new ResizeObserver(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const current = hostRef.current;
+        if (current !== null) fitDocxSections(current);
+      }, 120);
+    });
+    observer.observe(host);
+    return () => {
+      window.clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, []);
   useEffect(() => {
     let disposed = false;
     const host = hostRef.current;
@@ -401,6 +448,7 @@ export function DocxPreview({ bytes, onText, onError }: RendererProps) {
         });
         if (disposed) return;
         sanitizeRenderedDom(host);
+        fitDocxSections(host);
         onText?.(textOfRenderedDom(host));
       } catch (error) {
         if (!disposed) onError(error);

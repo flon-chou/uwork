@@ -45,13 +45,6 @@ import { isTerminalLifecycle } from "./chat/blocks/Blocks";
 import type { ChatItem, RoundSummary } from "./chat/model";
 import { ChatComposer, type ComposerSpace } from "../components/ChatComposer";
 import { TaskMonitorPanel } from "./chat/TaskMonitorPanel";
-import {
-  issueKbDocPreview,
-  KbDocPreviewModal,
-  showKbDocPreviewError,
-  type KbDocRef,
-} from "./chat/blocks/KbDocPreviewModal";
-import type { PreviewSource } from "../components/preview/UnifiedPreview";
 import { contentText, trimContentParts, type CapabilityReference, type ContentPart, type MonitorResource, type MonitorRound } from "../../../shared/chat-capabilities";
 import { useAttachmentPanel } from "../components/attachmentPanelStore";
 import { IconDockPanel } from "../components/DockLauncher";
@@ -219,7 +212,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   const [historyRefs, setHistoryRefs] = useState<CapabilityReference[]>([]);
   const [referencesState, setReferencesState] = useState<"loading" | "error" | "ready">("loading");
   const [monitorOpen, setMonitorOpen] = useState(true);
-  const [kbPreview, setKbPreview] = useState<{ doc: KbDocRef; source: PreviewSource } | null>(null);
   const [spaceId, setSpaceId] = useState<string | null>(null);
   const [modelId, setModelId] = useState<string | null>(null);
   const [draftModel, setDraftModel] = useState<string | null>(null);
@@ -1414,25 +1406,18 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     void window.uwork.attachments?.remove?.(attachmentId);
   };
   const {
-    openAttachmentTab, dockHidden, fullscreen, setDockHidden, setSpaceId: setDockSpaceId,
-    setDockSession,
+    openAttachmentTab, openKbDocTab, dockHidden, fullscreen, setDockHidden,
+    setSpaceId: setDockSpaceId, setDockSession,
   } = useAttachmentPanel();
 
-  /** 产物/来源的打开动作：文件只带附件 ID，经内核校验取回安全元数据后开文档 tab（正文走预览链）。 */
-  const openKbDoc = async (doc: KbDocRef): Promise<void> => {
-    try {
-      setKbPreview({ doc, source: await issueKbDocPreview(doc) });
-    } catch (error) {
-      showKbDocPreviewError(error, (text) => message.error(text));
-    }
-  };
-
+  /** 产物/来源的打开动作：文件只带附件 ID，经内核校验取回安全元数据后开文档 tab；
+   * 知识库来源按文档标识开停靠区文档 tab（统一预览，不弹窗）。 */
   const openResource = (resource: MonitorResource): void => {
     if (resource.origin === "knowledge_base") {
       if (resource.kb_id !== undefined && resource.document_id !== undefined) {
-        void openKbDoc({
-          kb_id: resource.kb_id,
-          document_id: resource.document_id,
+        openKbDocTab({
+          kbId: resource.kb_id,
+          documentId: resource.document_id,
           filename: resource.title,
         });
       }
@@ -1823,14 +1808,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
         }}
       />
       <ModelManagementModal open={modelManageOpen} onClose={() => setModelManageOpen(false)} />
-      <KbDocPreviewModal
-        doc={kbPreview?.doc ?? null}
-        source={kbPreview?.source ?? null}
-        onClose={() => setKbPreview(null)}
-        onRetry={() => {
-          if (kbPreview !== null) void openKbDoc(kbPreview.doc);
-        }}
-      />
     </div>
   );
 }

@@ -60,6 +60,11 @@ function Probe() {
       <output data-testid="hidden">{String(store.dockHidden)}</output>
       <output data-testid="fullscreen">{String(store.fullscreen)}</output>
       <output data-testid="files">{store.workspace.openFiles.map((file) => file.key).join(",") || "none"}</output>
+      <button type="button" onClick={() => store.openKbDocTab({
+        kbId: "kb-1", documentId: "doc-1", filename: "通知.md",
+      })}>
+        打开知识库来源
+      </button>
     </div>
   );
 }
@@ -113,6 +118,22 @@ describe("WorkspacePanel", () => {
     expect(document.querySelector("iframe")).toBeNull();
     expect(screen.getByText("本会话附件")).toBeInTheDocument();
     expect(bridge.preview).toHaveBeenCalledWith("att-1");
+  });
+
+  it("知识库来源按文档标识开 tab 并展开停靠区，重复打开激活既有 tab", () => {
+    const attachments = stubBridge();
+    vi.stubGlobal("uwork", {
+      attachments,
+      kb: { previewDoc: vi.fn(async () => ({ url: "uwork-preview://kb/kb-1/doc-1?session=s1" })) },
+    });
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: "打开知识库来源" }));
+    expect(screen.getByTestId("content").textContent).toBe("kb:kb-1:doc-1");
+    expect(screen.getByTestId("hidden").textContent).toBe("false");
+    expect(screen.getByTestId("files").textContent).toContain("kb:kb-1:doc-1");
+    expect(screen.getByRole("tab", { name: "通知.md" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("button", { name: "打开知识库来源" }));
+    expect(screen.getByTestId("files").textContent?.split(",")).toEqual(["kb:kb-1:doc-1"]);
   });
 
   it("空间文件行经桥登记后开 space tab，面包屑按相对路径展开", async () => {
@@ -174,12 +195,15 @@ describe("WorkspacePanel", () => {
     expect(screen.getByTestId("content").textContent).toBe("home");
   });
 
-  it("工具行：统一预览用系统应用打开；在访达中显示收在更多菜单", async () => {
+  it("工具行：工作区文件不显示知识库工具组；用系统应用打开与在访达中显示收在更多菜单", async () => {
     const bridge = stubBridge();
     renderPanel();
     fireEvent.click(await screen.findByText("纪要.docx"));
     await screen.findByRole("tab", { name: "纪要.docx" });
-    fireEvent.click(await screen.findByRole("button", { name: "用系统应用打开" }));
+    await waitFor(() => expect(document.querySelector(".uw-preview")).not.toBeNull());
+    expect(document.querySelector(".uw-preview-toolbar")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    fireEvent.click(await screen.findByText("用系统应用打开"));
     await waitFor(() => expect(bridge.openSystem).toHaveBeenCalledWith("att-1"));
     fireEvent.click(screen.getByRole("button", { name: "更多" }));
     fireEvent.click(await screen.findByText("在访达中显示"));
@@ -270,6 +294,9 @@ describe("停靠区与聊天主卡融合（样式契约）", () => {
     expect(css).toMatch(/html\[data-uw-font-size="large"\] \.uw-app-dock/s);
     // 展开态收起钮选中面染
     expect(css).toMatch(/\.uw-doc-tab-actions \.ant-btn\.is-active \{[^}]*background: var\(--uw-selected-bg\)/s);
+    // 多标签不挤压：定宽上限＋标题省略，溢出横向滚动并隐藏滚动条
+    expect(css).toMatch(/\.uw-doc-tab \{[^}]*flex: 0 0 auto[^}]*max-width: 200px/s);
+    expect(css).toMatch(/\.uw-doc-tab-list \{[^}]*overflow-x: auto[^}]*scrollbar-width: none/s);
     const shell = readFileSync(path.resolve(__dirname, "../shell.css"), "utf8");
     expect(shell).toMatch(/\.uw-main \{[^}]*min-width: 520px/s);
   });

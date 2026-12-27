@@ -11,6 +11,7 @@ import {
   DownloadOutlined,
   ExportOutlined,
   EyeOutlined,
+  FileUnknownOutlined,
 } from "@ant-design/icons";
 import { KB_COPY } from "../../copy/knowledge";
 import {
@@ -81,12 +82,34 @@ export interface UnifiedPreviewProps {
   onViewChange?: (view: "preview" | "text") => void;
   /** 工具栏挂载容器（如阅读区标题行）；提供时工具栏 Portal 到容器内，不再占用预览区顶部一行 */
   toolbarContainer?: HTMLElement | null;
+  /** 是否渲染工具栏（工作区文件预览使用自身工具栏，不显示知识库预览工具组） */
+  showToolbar?: boolean;
   className?: string;
 }
 
 function defaultViewOf(kind: PreviewKind): "preview" | "text" {
   if (isLegacyOfficeKind(kind) || kind === "unsupported") return "text";
   return "preview";
+}
+
+function UnsupportedState({ onDownload, notice }: {
+  onDownload?: () => void | Promise<void>;
+  notice?: string | null;
+}) {
+  return (
+    <div className="uw-preview-empty" role="status">
+      <FileUnknownOutlined className="uw-preview-empty-icon" aria-hidden="true" />
+      {notice !== undefined && notice !== null && (
+        <Typography.Text type="secondary" className="uw-preview-hint">{notice}</Typography.Text>
+      )}
+      <Typography.Text type="secondary" className="uw-preview-empty-text">
+        {KB_COPY.unsupportedPreview}
+      </Typography.Text>
+      {onDownload !== undefined && (
+        <Button size="small" onClick={() => void onDownload()}>{KB_COPY.download}</Button>
+      )}
+    </div>
+  );
 }
 
 export function UnifiedPreview({
@@ -100,6 +123,7 @@ export function UnifiedPreview({
   initialView,
   onViewChange,
   toolbarContainer = null,
+  showToolbar = true,
   className,
 }: UnifiedPreviewProps) {
   const { message } = App.useApp();
@@ -393,30 +417,13 @@ export function UnifiedPreview({
       if (textState === "loading" || textState === "idle") {
         return <div className="uw-preview-status" role="status">正在加载文字视图…</div>;
       }
-      return (
-        <div className="uw-preview-status" role="status">
-          {textNotice !== null && (
-            <Typography.Text type="secondary" className="uw-preview-hint">{textNotice}</Typography.Text>
-          )}
-          <Typography.Text type="secondary">{KB_COPY.unsupportedPreview}</Typography.Text>
-          {onDownload !== undefined && (
-            <Button size="small" onClick={() => void onDownload()}>{KB_COPY.download}</Button>
-          )}
-        </div>
-      );
+      return <UnsupportedState onDownload={onDownload} notice={textNotice} />;
     }
     if (bytes === null || rendererProps === null) {
       return <div className="uw-preview-status" role="status">正在加载预览…</div>;
     }
     if (showUnsupported) {
-      return (
-        <div className="uw-preview-status" role="status">
-          <Typography.Text type="secondary">{KB_COPY.unsupportedPreview}</Typography.Text>
-          {onDownload !== undefined && (
-            <Button size="small" onClick={() => void onDownload()}>{KB_COPY.download}</Button>
-          )}
-        </div>
-      );
+      return <UnsupportedState onDownload={onDownload} />;
     }
     const largeTextHint = largeTextBytes ? (
       <Typography.Text type="secondary" className="uw-preview-hint" role="status">
@@ -464,24 +471,18 @@ export function UnifiedPreview({
           </>
         );
       default:
-        return (
-          <div className="uw-preview-status" role="status">
-            <Typography.Text type="secondary">{KB_COPY.unsupportedPreview}</Typography.Text>
-            {onDownload !== undefined && (
-              <Button size="small" onClick={() => void onDownload()}>{KB_COPY.download}</Button>
-            )}
-          </div>
-        );
+        return <UnsupportedState onDownload={onDownload} />;
     }
   })();
 
-  const toolbar = (
+  const toolbar = showToolbar ? (
     <div className="uw-preview-toolbar" role="toolbar" aria-label="预览工具">
       {allowTextToggle && (
         <>
           <Button
             size="small"
-            type={view === "preview" ? "primary" : "default"}
+            type="text"
+            className={view === "preview" ? "is-active" : undefined}
             icon={<EyeOutlined />}
             aria-label={KB_COPY.preview}
             aria-pressed={view === "preview"}
@@ -491,7 +492,8 @@ export function UnifiedPreview({
           />
           <Button
             size="small"
-            type={view === "text" ? "primary" : "default"}
+            type="text"
+            className={view === "text" ? "is-active" : undefined}
             icon={<CodeOutlined />}
             aria-label={KB_COPY.textView}
             aria-pressed={view === "text"}
@@ -504,6 +506,7 @@ export function UnifiedPreview({
       {copyAllowed && (
         <Button
           size="small"
+          type="text"
           icon={<CopyOutlined />}
           aria-label={KB_COPY.copy}
           title={KB_COPY.copy}
@@ -514,6 +517,7 @@ export function UnifiedPreview({
       {onDownload !== undefined && (
         <Button
           size="small"
+          type="text"
           icon={<DownloadOutlined />}
           aria-label={KB_COPY.download}
           title={KB_COPY.download}
@@ -523,6 +527,7 @@ export function UnifiedPreview({
       {onOpenExternal !== undefined && (
         <Button
           size="small"
+          type="text"
           icon={<ExportOutlined />}
           aria-label={KB_COPY.openExternal}
           title={KB_COPY.openExternal}
@@ -530,11 +535,11 @@ export function UnifiedPreview({
         />
       )}
     </div>
-  );
+  ) : null;
 
   return (
     <div className={`uw-preview${className !== undefined ? ` ${className}` : ""}`}>
-      {toolbarContainer !== null ? createPortal(toolbar, toolbarContainer) : toolbar}
+      {toolbar !== null && (toolbarContainer !== null ? createPortal(toolbar, toolbarContainer) : toolbar)}
       <div className="uw-preview-body">{body}</div>
     </div>
   );

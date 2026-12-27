@@ -1,13 +1,17 @@
 import { App as AntdApp } from "antd";
 import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ExcelPreview, ImagePreview, pdfFitScale, PptxPreview } from "../renderers";
+import { DocxPreview, ExcelPreview, ImagePreview, docxFitScale, pdfFitScale, PptxPreview } from "../renderers";
 
 const pptxState = vi.hoisted(() => ({
   init: vi.fn(),
 }));
+const docxState = vi.hoisted(() => ({
+  renderAsync: vi.fn(),
+}));
 
 vi.mock("pptx-preview", () => ({ init: pptxState.init }));
+vi.mock("docx-preview", () => ({ renderAsync: docxState.renderAsync }));
 
 vi.mock("xlsx", () => ({
   read: () => ({ SheetNames: [], Sheets: {} }),
@@ -16,6 +20,7 @@ vi.mock("xlsx", () => ({
 
 afterEach(() => {
   pptxState.init.mockReset();
+  docxState.renderAsync.mockReset();
   window.ResizeObserver = ORIGINAL_RESIZE_OBSERVER;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -38,6 +43,36 @@ describe("预览渲染器边界（client-infra §11.7）", () => {
     );
     expect(await screen.findByText("此表格没有可显示的内容")).toBeInTheDocument();
     expect(screen.queryByText("正在解析表格…")).toBeNull();
+  });
+
+
+  it("DOCX 适配比例仅缩小不放大并保底；预览按容器宽度缩放纸张页", async () => {
+    expect(docxFitScale(800, 600)).toBe(1);
+    expect(docxFitScale(400, 800)).toBe(0.5);
+    expect(docxFitScale(100, 1000)).toBe(0.4);
+    expect(docxFitScale(0, 600)).toBe(1);
+    expect(docxFitScale(800, 0)).toBe(1);
+    expect(docxFitScale(Number.NaN, 600)).toBe(1);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
+    docxState.renderAsync.mockImplementation(async (_blob: unknown, host: HTMLElement) => {
+      const wrapper = document.createElement("div");
+      wrapper.className = "docx-wrapper";
+      const section = document.createElement("section");
+      section.className = "docx";
+      Object.defineProperty(section, "offsetWidth", { configurable: true, get: () => 800 });
+      wrapper.appendChild(section);
+      host.appendChild(wrapper);
+    });
+    render(
+      <AntdApp>
+        <DocxPreview bytes={new Uint8Array([1])} filename="a.docx" kind="docx" onText={vi.fn()} onError={vi.fn()} />
+      </AntdApp>,
+    );
+    await waitFor(() => expect(docxState.renderAsync).toHaveBeenCalled());
+    await waitFor(() => {
+      const style = document.querySelector("section.docx")?.getAttribute("style") ?? "";
+      expect(style).toContain("zoom: 0.5");
+    });
   });
 
   it("PDF 适配比例按容器宽度计算并受上下限约束，非法输入回落 1", () => {

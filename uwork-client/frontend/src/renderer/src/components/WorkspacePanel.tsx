@@ -14,8 +14,8 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { App, Button, Dropdown, Tooltip, Typography } from "antd";
 import {
-  CloseOutlined, CodeOutlined, EyeOutlined, FolderOpenOutlined,
-  GlobalOutlined, MoreOutlined, PlusOutlined, ProfileOutlined, TeamOutlined,
+  ApartmentOutlined, CloseOutlined, CodeOutlined, EyeOutlined, FolderOpenOutlined,
+  GlobalOutlined, MoreOutlined, PlusOutlined, TeamOutlined,
 } from "@ant-design/icons";
 import { AttachmentTree } from "./AttachmentTree";
 import { BrowserPanel } from "./BrowserPanel";
@@ -26,12 +26,17 @@ import { monacoKeybindingOf, onShortcut, registerCommandAvailability, type Monac
 import { SHORTCUT_COMMANDS } from "../../../shared/basic-settings";
 import { IconChevronRight } from "./ui/ChevronIcon";
 import { UnifiedPreview, type PreviewSource } from "./preview/UnifiedPreview";
+import { issueKbDocPreview, kbPreviewErrorMessage } from "./preview/kbDocPreview";
+import { codeLanguageOf, previewKindOf } from "./preview/previewKind";
+import { KB_COPY, kbErrorMessage } from "../copy/knowledge";
 
 const MonacoEditor = lazy(() => import("@monaco-editor/react"));
 
 interface PreviewSession {
-  url: string;
-  sessionId: string;
+  previewUrl: string;
+  sessionId?: string;
+  textUrl?: string;
+  copyText?: () => Promise<string | null>;
 }
 
 function attachmentBridge() {
@@ -77,10 +82,25 @@ export function WorkspacePanel() {
     };
   }, [dockHidden, setDockHidden]);
   const [treeVisible, setTreeVisible] = useState(false);
+  const tabListRef = useRef<HTMLDivElement | null>(null);
   const activeFile = workspace.openFiles.find((file) => file.key === activeKey);
   const activeSubAgentTab = subAgentTabs.find((tab) => tab.key === activeKey) ?? null;
   const fileActive = activeKey !== null && activeKey !== "home"
     && activeKey !== "browser" && activeSubAgentTab === null;
+
+  // 多标签溢出时横向滚动并保持当前标签可见
+  useEffect(() => {
+    const list = tabListRef.current;
+    if (list === null) return;
+    const tab = list.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    if (tab === null) return;
+    const item = tab.closest<HTMLElement>(".uw-doc-tab") ?? tab;
+    const listRect = list.getBoundingClientRect();
+    const itemRect = item.getBoundingClientRect();
+    if (itemRect.width === 0) return;
+    if (itemRect.left < listRect.left) list.scrollLeft -= listRect.left - itemRect.left;
+    else if (itemRect.right > listRect.right) list.scrollLeft += itemRect.right - listRect.right;
+  }, [activeKey, homeOpen, browserOpen, workspace.openFiles.length, subAgentTabs.length]);
 
   const newTabMenu = {
     items: [
@@ -95,7 +115,17 @@ export function WorkspacePanel() {
 
   const tabBar = (
     <div className="uw-doc-tabbar">
-      <div className="uw-doc-tab-list" role="tablist" aria-label="已打开标签">
+      <div
+        ref={tabListRef}
+        className="uw-doc-tab-list"
+        role="tablist"
+        aria-label="已打开标签"
+        onWheel={(event) => {
+          const list = event.currentTarget;
+          if (list.scrollWidth <= list.clientWidth) return;
+          if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) list.scrollLeft += event.deltaY;
+        }}
+      >
         {homeOpen && (
           <div className={`uw-doc-tab${activeKey === "home" ? " is-active" : ""}`}>
             <button
@@ -295,8 +325,17 @@ function useFileSaveKeys(): string | null {
 function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: WorkspaceFilePaneProps) {
   const { message } = App.useApp();
   const { editStates, setFileEdit } = useAttachmentPanel();
-  const edit = editStates[file.key] ?? EMPTY_FILE_EDIT_STATE;
+  const workspaceFile = file.source !== "kb";
+  const textLike = file.mime.startsWith("text/");
+  const previewKind = previewKindOf(file.name, file.mime);
+  // 代码文件在工作区走源码编辑器（语法高亮/行号），不再提供文本卡片预览；其余文本仍预览/源码可切
+  const codeFile = workspaceFile && textLike && previewKind === "text" && codeLanguageOf(file.name) !== null;
+  const edit = editStates[file.key]
+    ?? { ...EMPTY_FILE_EDIT_STATE, view: codeFile ? "source" as const : "preview" as const };
   const { view, sourceText, sourceIdentity, dirty: sourceDirty, saving, conflict, sourceError } = edit;
+  const effectiveView = codeFile ? "source" : view;
+  const viewSwitchable = workspaceFile && textLike && !codeFile;
+  const workspaceDocPreview = workspaceFile && (previewKind === "markdown" || previewKind === "html" || previewKind === "text");
   const editRef = useRef(edit);
   editRef.current = edit;
   const setEdit = useCallback((patch: Partial<WorkspaceFileEditState>) => {
@@ -309,7 +348,6 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
   const [reloadTick, setReloadTick] = useState(0);
   const sessionRef = useRef<PreviewSession | null>(null);
   const attachmentId = file.attachmentId;
-  const textLike = file.mime.startsWith("text/");
   const fileSaveKeys = useFileSaveKeys();
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -323,6 +361,33 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
     sessionRef.current = null;
     setSession(null);
     setError(null);
+    if (file.source === "kb") {
+      const kbId = file.kbId;
+      const documentId = file.documentId;
+      if (kbId === undefined || documentId === undefined) {
+        setError("文件尚未登记，无法预览");
+        return undefined;
+      }
+      void (async () => {
+        try {
+          const next = await issueKbDocPreview({
+            kb_id: kbId,
+            document_id: documentId,
+            filename: file.name,
+          });
+          if (!disposed) {
+            setSession({
+              previewUrl: next.previewUrl,
+              ...(next.textUrl !== undefined ? { textUrl: next.textUrl } : {}),
+              ...(next.copyText !== undefined ? { copyText: next.copyText } : {}),
+            });
+          }
+        } catch (error) {
+          if (!disposed) setError(kbPreviewErrorMessage(error));
+        }
+      })();
+      return () => { disposed = true; };
+    }
     if (attachmentId === undefined) {
       setError("文件尚未登记，无法预览");
       return undefined;
@@ -339,10 +404,13 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
         && typeof body?.preview_url === "string"
         && typeof body?.preview_session_id === "string"
       ) {
-        const next = { url: body.preview_url, sessionId: body.preview_session_id };
+        const next: PreviewSession = {
+          previewUrl: body.preview_url,
+          sessionId: body.preview_session_id,
+        };
         if (disposed) {
           // tab 已关闭或切换文件：撤销这次迟到的预览会话
-          void attachmentBridge()?.closePreview?.(next.sessionId);
+          void attachmentBridge()?.closePreview?.(body.preview_session_id);
           return;
         }
         sessionRef.current = next;
@@ -356,15 +424,17 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
       const current = sessionRef.current;
       if (current !== null) {
         sessionRef.current = null;
-        void attachmentBridge()?.closePreview?.(current.sessionId);
+        if (current.sessionId !== undefined) {
+          void attachmentBridge()?.closePreview?.(current.sessionId);
+        }
       }
     };
-  }, [attachmentId, reloadTick]);
+  }, [file.source, file.name, file.kbId, file.documentId, attachmentId, reloadTick]);
 
   // 源码视图：经 edit 内容通道取全文（main 唯一文本开口），Monaco 直接编辑；
   // 已有缓冲区（含未保存改动）时不在视图往返/离页返回间重取，避免丢失编辑内容
   useEffect(() => {
-    if (view !== "source" || attachmentId === undefined || sourceText !== null) return undefined;
+    if (effectiveView !== "source" || attachmentId === undefined || sourceText !== null) return undefined;
     let disposed = false;
     setEdit({ sourceError: null, dirty: false, conflict: false });
     void (async () => {
@@ -380,7 +450,7 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
       setEdit({ sourceError: result === undefined ? "源码通道不可用" : errorTextOf(result.body) });
     })();
     return () => { disposed = true; };
-  }, [view, attachmentId, sourceText, setEdit]);
+  }, [effectiveView, attachmentId, sourceText, setEdit]);
 
   const saveSource = useCallback(async (): Promise<void> => {
     const current = editRef.current;
@@ -481,13 +551,13 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
   }, [fileSaveKeys, registerMonacoAction]);
 
   useEffect(() => {
-    if (view === "source") return undefined;
+    if (effectiveView === "source") return undefined;
     actionRef.current?.dispose();
     actionRef.current = null;
     editorRef.current = null;
     monacoRef.current = null;
     return undefined;
-  }, [view]);
+  }, [effectiveView]);
 
   useEffect(() => () => {
     actionRef.current?.dispose();
@@ -495,6 +565,18 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
   }, []);
 
   const openSystem = (): void => {
+    if (file.source === "kb") {
+      if (file.kbId === undefined || file.documentId === undefined) return;
+      const bridge = window.uwork.kb;
+      if (bridge?.openDocExternally === undefined) {
+        void message.error(KB_COPY.openExternalFailed);
+        return;
+      }
+      void bridge.openDocExternally({ kb_id: file.kbId, doc_id: file.documentId }).then((result) => {
+        if (result.status !== 200) void message.error(kbErrorMessage(result));
+      });
+      return;
+    }
     if (attachmentId === undefined) return;
     void attachmentBridge()?.openSystem?.(attachmentId).then((result) => {
       if (result !== undefined && result.status !== 200) {
@@ -528,6 +610,23 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
   };
 
   const downloadFile = (): void => {
+    if (file.source === "kb") {
+      if (file.kbId === undefined || file.documentId === undefined) return;
+      const bridge = window.uwork.kb;
+      if (bridge?.download === undefined) {
+        void message.error("保存失败，请重试");
+        return;
+      }
+      void bridge.download({ kb_id: file.kbId, doc_id: file.documentId }).then((result) => {
+        if (result.canceled) return;
+        if (result.saved) {
+          void message.success(KB_COPY.saveSuccess);
+          return;
+        }
+        void message.error(result.detail ?? "保存失败，请重试");
+      });
+      return;
+    }
     if (attachmentId === undefined) return;
     void attachmentBridge()?.download?.(attachmentId).then((result) => {
       if (result === undefined) {
@@ -548,17 +647,25 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
     items: [
       { key: "copy-name", label: "复制文件名" },
       { key: "refresh", label: "刷新预览" },
-      { key: "show-in-folder", label: "在访达中显示" },
+      ...(workspaceFile
+        ? [
+            { key: "open-system", label: KB_COPY.openExternal },
+            { key: "download", label: "下载" },
+            { key: "show-in-folder", label: "在访达中显示" },
+          ]
+        : []),
     ],
     onClick: ({ key }: { key: string }) => {
       if (key === "copy-name") copyFileName();
       if (key === "refresh") setReloadTick((tick) => tick + 1);
+      if (key === "open-system") openSystem();
+      if (key === "download") downloadFile();
       if (key === "show-in-folder") showInFolder();
     },
   };
 
   const contentNode = ((): ReactNode => {
-    if (view === "source") {
+    if (effectiveView === "source") {
       if (sourceText === null) {
         return <div className="uw-attachment-panel-status" role="status">{sourceError ?? "正在载入源码…"}</div>;
       }
@@ -576,7 +683,7 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
           )}
           <Suspense fallback={<div className="uw-attachment-panel-status">源码加载中…</div>}>
             <MonacoEditor
-              language={sourceLanguageOf(file.mime)}
+              language={codeLanguageOf(file.name) ?? sourceLanguageOf(file.mime)}
               value={sourceText}
               onMount={onEditorMount}
               onChange={(next) => {
@@ -586,10 +693,11 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
               height="100%"
               options={{
                 minimap: { enabled: false },
-                fontSize: 12,
+                fontSize: 13,
                 wordWrap: "off",
                 scrollBeyondLastLine: false,
                 automaticLayout: true,
+                padding: { top: 12, bottom: 12 },
               }}
             />
           </Suspense>
@@ -605,13 +713,17 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
     const source: PreviewSource = {
       filename: file.name,
       mime: file.mime,
-      previewUrl: session.url,
+      previewUrl: session.previewUrl,
+      ...(session.textUrl === undefined ? {} : { textUrl: session.textUrl }),
+      ...(session.copyText === undefined ? {} : { copyText: session.copyText }),
     };
     return (
       <UnifiedPreview
-        key={session.sessionId}
+        key={session.sessionId ?? session.previewUrl}
         source={source}
         reloadToken={reloadTick}
+        showToolbar={!workspaceFile}
+        className={workspaceDocPreview ? "uw-preview-workspace-doc" : undefined}
         onDownload={downloadFile}
         onOpenExternal={openSystem}
         onRetry={() => setReloadTick((tick) => tick + 1)}
@@ -622,7 +734,11 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
   const trail = file.source === "space" && file.relPath !== undefined
     ? file.relPath.split("/")
     : [file.name];
-  const sourceLabel = file.source === "space" ? "工作区文件" : "本会话附件";
+  const sourceLabel = file.source === "space"
+    ? "工作区文件"
+    : file.source === "kb"
+      ? "知识库文档"
+      : "本会话附件";
 
   return (
     <div className="uw-attachment-pane">
@@ -640,23 +756,41 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
             ))}
           </div>
           <div className="uw-attachment-panel-tools">
-            {textLike && (
-              <>
-                <Tooltip title={view === "source" ? "返回预览" : "源码（可编辑）"}>
-                  <Button type="text" size="small" aria-label={view === "source" ? "返回预览" : "源码"}
-                    className={view === "source" ? "is-active" : undefined}
+            {viewSwitchable && (
+              <div className="uw-pane-segments" role="group" aria-label="视图切换">
+                <Tooltip title="源码（可编辑）">
+                  <Button
+                    type="text"
+                    size="small"
+                    aria-label="源码"
+                    aria-pressed={effectiveView === "source"}
+                    className={effectiveView === "source" ? "is-active" : undefined}
                     disabled={attachmentId === undefined}
-                    onClick={() => setEdit({ view: view === "source" ? "preview" : "source" })}>
-                    {view === "source" ? <EyeOutlined /> : <CodeOutlined />}
+                    onClick={() => setEdit({ view: "source" })}
+                  >
+                    <CodeOutlined />
                   </Button>
                 </Tooltip>
-                {view === "source" && sourceDirty && (
-                  <Button size="small" type="primary" className="uw-source-save"
-                    loading={saving} onClick={() => void saveSource()}>
-                    保存
+                <Tooltip title="预览">
+                  <Button
+                    type="text"
+                    size="small"
+                    aria-label="预览"
+                    aria-pressed={effectiveView === "preview"}
+                    className={effectiveView === "preview" ? "is-active" : undefined}
+                    disabled={attachmentId === undefined}
+                    onClick={() => setEdit({ view: "preview" })}
+                  >
+                    <EyeOutlined />
                   </Button>
-                )}
-              </>
+                </Tooltip>
+              </div>
+            )}
+            {effectiveView === "source" && sourceDirty && (
+              <Button size="small" type="primary" className="uw-source-save"
+                loading={saving} onClick={() => void saveSource()}>
+                保存
+              </Button>
             )}
             <Dropdown trigger={["click"]} placement="bottomRight" menu={moreMenu}>
               <Button type="text" size="small" aria-label="更多" title="更多">
@@ -667,7 +801,7 @@ function WorkspaceFilePane({ file, active, treeVisible, onToggleTree }: Workspac
               <Button type="text" size="small" aria-label="文件列表"
                 className={treeVisible ? "is-active" : undefined}
                 onClick={onToggleTree}>
-                <ProfileOutlined />
+                <ApartmentOutlined />
               </Button>
             </Tooltip>
           </div>

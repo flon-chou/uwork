@@ -219,25 +219,6 @@ export interface NoticeBlock {
   text: string;
 }
 
-export interface RetrievalHit {
-  kb_id: string;
-  kb_name: string;
-  document_id: string;
-  filename: string;
-  chunk_index: number;
-  total_chunks: number;
-  score: number;
-  snippet: string;
-  page?: number;
-  slide?: number;
-}
-
-export interface SourcesBlock {
-  type: "sources";
-  id: string;
-  hits: RetrievalHit[];
-}
-
 export type ChatBlock =
   | TextBlock
   | ThinkingBlock
@@ -246,8 +227,7 @@ export type ChatBlock =
   | AskBlock
   | AttachmentBlock
   | CapabilityBlock
-  | NoticeBlock
-  | SourcesBlock;
+  | NoticeBlock;
 
 // —— 执行链分段聚合（2026-12-02 七轮反馈：参考 WorkDeck 分段折叠；设计 §5.3） ——
 
@@ -526,36 +506,6 @@ function eventValue(event: StreamEvent): Record<string, unknown> {
 
 function blockIndexOf(blocks: ChatBlock[], predicate: (block: ChatBlock) => boolean): number {
   return blocks.findIndex(predicate);
-}
-
-function hitKeyOf(hit: RetrievalHit): string {
-  return `${hit.kb_id}:${hit.document_id}:${hit.chunk_index}`;
-}
-
-/** 检索命中事件载荷防御解析（main 已白名单投影；渲染侧再按类型清洗）。 */
-function retrievalHitsOf(event: StreamEvent): RetrievalHit[] {
-  const value = eventValue(event);
-  const list = Array.isArray(value.hits) ? value.hits : [];
-  return list.flatMap((item) => {
-    if (typeof item !== "object" || item === null) return [];
-    const record = item as Record<string, unknown>;
-    const kbId = typeof record.kb_id === "string" ? record.kb_id : "";
-    const documentId = typeof record.document_id === "string" ? record.document_id : "";
-    const filename = typeof record.filename === "string" ? record.filename : "";
-    if (kbId === "" || documentId === "" || filename === "") return [];
-    return [{
-      kb_id: kbId,
-      kb_name: typeof record.kb_name === "string" ? record.kb_name : "",
-      document_id: documentId,
-      filename,
-      chunk_index: typeof record.chunk_index === "number" ? record.chunk_index : 0,
-      total_chunks: typeof record.total_chunks === "number" ? record.total_chunks : 0,
-      score: typeof record.score === "number" ? record.score : 0,
-      snippet: typeof record.snippet === "string" ? record.snippet : "",
-      ...(typeof record.page === "number" ? { page: record.page } : {}),
-      ...(typeof record.slide === "number" ? { slide: record.slide } : {}),
-    }];
-  });
 }
 
 const PROVIDER_ERROR_TYPES = new Set<ProviderError["error_type"]>([
@@ -938,24 +888,6 @@ function mergeMessageEnvelope(message: ChatMessage, envelope: StreamEnvelope): C
         terminal: { finished_reason: "admission_unknown", stop_reason: "CHAT_ADMISSION_UNKNOWN" },
         blocks: settleStreamingBlocks(blocks, true),
       };
-    }
-    case "CUSTOM:retrieval_hits": {
-      const hits = retrievalHitsOf(event);
-      if (hits.length === 0) break;
-      const sourceIndex = blockIndexOf(blocks, (block) => block.type === "sources");
-      const existing = sourceIndex === -1 ? [] : (blocks[sourceIndex] as SourcesBlock).hits;
-      const seen = new Set(existing.map(hitKeyOf));
-      const merged = [...existing];
-      for (const hit of hits) {
-        const key = hitKeyOf(hit);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        merged.push(hit);
-      }
-      const block: SourcesBlock = { type: "sources", id: `${replyId}:retrieval_hits`, hits: merged };
-      if (sourceIndex === -1) blocks.push(block);
-      else blocks[sourceIndex] = block;
-      break;
     }
     case "CUSTOM:chat_input_failed":
     case "CUSTOM:chat_input_cancelled":

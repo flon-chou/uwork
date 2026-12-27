@@ -26,15 +26,24 @@ const DOCK_GUTTER = 16;
 
 const SUBAGENT_TAB_PREFIX = "subagent:";
 
-/** 工作区面板内的一份已打开文档（附件来源或空间文件来源）。 */
+/** 工作区面板内的一份已打开文档（附件、空间文件或知识库来源文档）。 */
 export interface WorkspaceFileTab {
   key: string;
-  source: "attachment" | "space";
+  source: "attachment" | "space" | "kb";
   attachmentId?: string;
   relPath?: string;
+  kbId?: string;
+  documentId?: string;
   name: string;
   mime: string;
   size: number;
+}
+
+/** 知识库来源文档打开目标（监控「来源」区点击：按文档标识开停靠区 tab，不弹窗）。 */
+export interface KbDocTabTarget {
+  kbId: string;
+  documentId: string;
+  filename: string;
 }
 
 /** 内置浏览器的网页 tab。 */
@@ -140,6 +149,8 @@ export interface AttachmentPanelStore {
   openHome: () => void;
   /** 会话附件开文件 tab（同附件已开则激活并刷新元数据）。 */
   openAttachmentTab: (attachment: AttachmentView) => void;
+  /** 知识库来源文档开文件 tab（同文档已开则激活，展开停靠区）。 */
+  openKbDocTab: (target: KbDocTabTarget) => void;
   /** 空间文件经附件桥登记后开文件 tab；失败抛出可展示的错误文案。 */
   openSpaceFileTab: (relPath: string) => Promise<void>;
   /** 开浏览器顶层 tab 并新建网页 tab（可带初始地址）。 */
@@ -188,6 +199,7 @@ const detachedStore: AttachmentPanelStore = {
   spaceId: null,
   openHome: () => {},
   openAttachmentTab: () => {},
+  openKbDocTab: () => {},
   openSpaceFileTab: () => Promise.resolve(),
   openBrowserPage: () => {},
   setBrowserPageUrl: () => {},
@@ -313,6 +325,21 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
       name: attachment.name,
       mime: attachment.mime,
       size: attachment.size,
+    };
+    setWorkspace((previous) => ({ openFiles: upsertFile(previous.openFiles, file) }));
+    setActiveKey(file.key);
+    applyHidden(false);
+  }, [applyHidden]);
+
+  const openKbDocTab = useCallback((target: KbDocTabTarget) => {
+    const file: WorkspaceFileTab = {
+      key: `kb:${target.kbId}:${target.documentId}`,
+      source: "kb",
+      kbId: target.kbId,
+      documentId: target.documentId,
+      name: target.filename,
+      mime: "",
+      size: 0,
     };
     setWorkspace((previous) => ({ openFiles: upsertFile(previous.openFiles, file) }));
     setActiveKey(file.key);
@@ -607,7 +634,7 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
     () => ({
       homeOpen, browserOpen, subAgentTabs, workspace, editStates, browser, activeKey,
       dockHidden, fullscreen, width, spaceId,
-      openHome, openAttachmentTab, openSpaceFileTab, openBrowserPage, setBrowserPageUrl,
+      openHome, openAttachmentTab, openKbDocTab, openSpaceFileTab, openBrowserPage, setBrowserPageUrl,
       openSubAgentTab, reconcileSubAgentTabs, clearSubAgentTabs,
       activateTab, activateBrowserPage, setFileEdit, clearFileEdit, closeTab, closeBrowserPage, resetDock,
       setDockHidden, setDockSession, setWidth, setFullscreen, setSpaceId,
@@ -615,7 +642,7 @@ export function AttachmentPanelProvider({ children }: { children: ReactNode }) {
     [
       homeOpen, browserOpen, subAgentTabs, workspace, editStates, browser, activeKey,
       dockHidden, fullscreen, width, spaceId,
-      openHome, openAttachmentTab, openSpaceFileTab, openBrowserPage, setBrowserPageUrl,
+      openHome, openAttachmentTab, openKbDocTab, openSpaceFileTab, openBrowserPage, setBrowserPageUrl,
       openSubAgentTab, reconcileSubAgentTabs, clearSubAgentTabs,
       activateTab, activateBrowserPage, setFileEdit, clearFileEdit, closeTab, closeBrowserPage, resetDock,
       setDockHidden, setDockSession, setWidth, setFullscreen, setSpaceId,

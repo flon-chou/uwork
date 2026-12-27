@@ -34,43 +34,6 @@ const DISPATCH_EVENT = {
   value: { client_message_id: CMID, reply_id: "r-1" },
 } as const;
 
-describe("UWorkChatProvider 检索来源归并", () => {
-  it("经 relay 信封路由：dispatch_started 建立映射后 retrieval_hits 归并到对应回复", () => {
-    const input = { client_message_id: CMID, text: "hello", modelId: "m-1", attachmentIds: [] };
-    let state = stateOf(localUserMessage(input), requestPlaceholder(input));
-    state = applyStreamEnvelope(state, envelope(1, DISPATCH_EVENT));
-    const hit = {
-      kb_id: "kb-1", kb_name: "甲库", document_id: "doc-1", filename: "通知.md",
-      chunk_index: 0, total_chunks: 1, score: 0.9, snippet: "命中片段",
-    };
-    state = applyStreamEnvelope(state, envelope(2, {
-      type: "CUSTOM:retrieval_hits", reply_id: "r-1", value: { hits: [hit] },
-    }));
-    const assistant = state.messages.find((info) => info.message.role === "assistant")?.message;
-    const sources = assistant?.blocks.filter((block) => block.type === "sources") ?? [];
-    expect(sources).toHaveLength(1);
-  });
-
-  it("同一回复多次 retrieval_hits 归并为单一来源块并按库/文档/块去重", () => {
-    const hit = (overrides: Record<string, unknown> = {}) => ({
-      kb_id: "kb-1", kb_name: "甲库", document_id: "doc-1", filename: "通知.md",
-      chunk_index: 0, total_chunks: 1, score: 0.9, snippet: "命中片段", ...overrides,
-    });
-    let message: ChatMessage = assistantWithReply("r-1");
-    const apply = (hits: unknown[]) => {
-      message = applyMessageEnvelope(message, envelope(1, {
-        type: "CUSTOM:retrieval_hits", reply_id: "r-1", value: { hits },
-      }));
-    };
-    apply([hit()]);
-    apply([hit(), hit({ document_id: "doc-2", filename: "批复.md", snippet: "第二段" })]);
-    const blocks = message.blocks.filter((block) => block.type === "sources");
-    expect(blocks).toHaveLength(1);
-    const sources = blocks[0] as { type: "sources"; hits: Array<{ document_id: string }> };
-    expect(sources.hits.map((item) => item.document_id)).toEqual(["doc-1", "doc-2"]);
-  });
-});
-
 describe("UWorkChatProvider", () => {
   it("工具结果按单一权威结算权限块：error/interrupted 也必结算（防幽灵卡）", () => {
     const permission = (state: string) => ({

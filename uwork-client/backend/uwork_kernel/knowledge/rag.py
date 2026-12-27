@@ -333,7 +333,6 @@ def build_rag_middleware_factory(
             ObservingKnowledgeBase(
                 handle,
                 kb_id=kb_id,
-                kb_name=str(getattr(handle, "name", "") or kb_id),
                 collector=collector,
             )
             for handle, kb_id in zip(base_handles, kb_ids, strict=True)

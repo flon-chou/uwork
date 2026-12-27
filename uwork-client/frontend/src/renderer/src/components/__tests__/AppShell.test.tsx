@@ -10,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell, sidebarToggleLeft } from "../AppShell";
+import { AttachmentPanelProvider, useAttachmentPanel } from "../attachmentPanelStore";
 import { authStore } from "../../authStore";
 import type { AuthCallResult } from "../../api";
 
@@ -404,6 +405,61 @@ describe("外壳导航（Q6/Q13）", () => {
   });
 });
 
+describe("快捷键补齐（主导航与工作面）", () => {
+  it("Ctrl+1/2/3 直达主导航，Ctrl+Tab 按主导航顺序循环", async () => {
+    renderShell("/chat");
+    await screen.findByLabelText("会话与空间列表");
+    await userEvent.keyboard("{Control>}1{/Control}");
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/experts"));
+    await userEvent.keyboard("{Control>}2{/Control}");
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/capabilities"));
+    await userEvent.keyboard("{Control>}3{/Control}");
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/knowledge"));
+    await userEvent.keyboard("{Control>}{Tab}{/Control}");
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/experts"));
+    await userEvent.keyboard("{Control>}{Tab}{/Control}");
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/capabilities"));
+  });
+
+  it("任务页工作面快捷键打开工作区文件/浏览器并切换全屏，收起后全屏复位", async () => {
+    const originalUA = window.navigator.userAgent;
+    Object.defineProperty(window.navigator, "userAgent", { value: "Mozilla/5.0 (Macintosh)", configurable: true });
+    function DockProbe() {
+      const store = useAttachmentPanel();
+      const state = [store.dockHidden, store.fullscreen, store.browserOpen, store.activeKey ?? "none"].join("|");
+      return <span data-testid="dock-probe">{state}</span>;
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    try {
+      render(
+        <QueryClientProvider client={client}>
+          <AttachmentPanelProvider>
+            <MemoryRouter initialEntries={["/chat/sess-a/agent-1"]}>
+              <Routes>
+                <Route path="*" element={<AppShell><DockProbe /></AppShell>} />
+              </Routes>
+            </MemoryRouter>
+          </AttachmentPanelProvider>
+        </QueryClientProvider>,
+      );
+      await screen.findByTestId("dock-probe");
+      expect(screen.getByTestId("dock-probe")).toHaveTextContent("true|false|false|home");
+      await userEvent.keyboard("{Meta>}{Alt>}e{/Alt}{/Meta}");
+      await waitFor(() => expect(screen.getByTestId("dock-probe")).toHaveTextContent("false|false|false|home"));
+      await userEvent.keyboard("{Meta>}{Alt>}t{/Alt}{/Meta}");
+      await waitFor(() => expect(screen.getByTestId("dock-probe")).toHaveTextContent("false|false|true|browser"));
+      await userEvent.keyboard("{Meta>}{Alt>}f{/Alt}{/Meta}");
+      await waitFor(() => expect(screen.getByTestId("dock-probe")).toHaveTextContent("false|true|true|browser"));
+      await userEvent.keyboard("{Meta>}{Alt>}f{/Alt}{/Meta}");
+      await waitFor(() => expect(screen.getByTestId("dock-probe")).toHaveTextContent("false|false|true|browser"));
+      await userEvent.keyboard("{Meta>}{Shift>}b{/Shift}{/Meta}");
+      await waitFor(() => expect(screen.getByTestId("dock-probe")).toHaveTextContent("true|false|true|browser"));
+    } finally {
+      Object.defineProperty(window.navigator, "userAgent", { value: originalUA, configurable: true });
+    }
+  });
+});
+
 describe("新建任务导航行与折叠避让（client-ui §2）", () => {
   it("品牌行提供与导航同宽的图标位", () => {
     renderShell();
@@ -436,7 +492,7 @@ describe("新建任务导航行与折叠避让（client-ui §2）", () => {
     };
     const { queryClient } = renderShell();
     await waitFor(() =>
-      expect(document.querySelector(".uw-newchat")?.textContent).toContain("⌘ Shift K"));
+      expect(document.querySelector(".uw-newchat")?.textContent).toContain("⌘ ⇧ K"));
     keys = null;
     await act(async () => {
       await queryClient.invalidateQueries();

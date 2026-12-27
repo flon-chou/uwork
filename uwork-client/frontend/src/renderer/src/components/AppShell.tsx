@@ -10,7 +10,7 @@ import { useOrgMe } from "../queries/identity";
 import { useSidebarCollapsed } from "../queries/settings";
 import { shortcutBindings, useShortcuts } from "../queries/basicSettings";
 import { createShortcutDispatcher, emitShortcut, isCommandAvailable, registerCommandAvailability } from "../shortcuts";
-import { SHORTCUT_COMMANDS } from "../../../shared/basic-settings";
+import { SHORTCUT_COMMANDS, commandDefaultKeys } from "../../../shared/basic-settings";
 import { useAttachmentPanel } from "./attachmentPanelStore";
 import { navigationItems, type RouteIcon } from "../routes";
 import { AccountMenu } from "./AccountMenu";
@@ -35,6 +35,8 @@ const ICONS: Record<RouteIcon, ReactNode> = {
   book: <BookOutlined />, appstore: <AppstoreOutlined />, team: <TeamOutlined />,
 };
 
+const BOTTOM_NAV_ITEMS = navigationItems("bottom");
+
 /** 切换钮左缘锚点：mac 非全屏与红绿灯末点（68px）留 16px；全屏红绿灯隐藏，落到原红点位置（16px）；非 mac 落窗口左上 */
 export function sidebarToggleLeft(isMac: boolean, isFullscreen: boolean): number {
   if (!isMac) return 12;
@@ -57,7 +59,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const email = useAuthStore((session) => session?.email ?? "");
   const displayName = useAuthStore((session) => session?.displayName ?? "");
   const memoryOnly = useAuthStore((session) => session?.sessionPersistence === "memory_only");
-  const { setDockHidden, dockHidden } = useAttachmentPanel();
+  const { setDockHidden, dockHidden, fullscreen, setFullscreen, openHome, openBrowserPage } = useAttachmentPanel();
   const location = useLocation();
   const navigate = useNavigate();
   // 新会话＝导航到聊天工作台草稿视图；pending 守卫与草稿收起由 ChatWorkspace/useActiveChat 处理（§6.2）
@@ -106,8 +108,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   const taskNewBinding = Object.prototype.hasOwnProperty.call(bindings, "task.new")
     ? bindings["task.new"]
     : undefined;
+  const taskNewCommand = SHORTCUT_COMMANDS.find((command) => command.id === "task.new");
   const taskNewKeys = taskNewBinding === undefined
-    ? SHORTCUT_COMMANDS.find((command) => command.id === "task.new")?.defaultKeys ?? null
+    ? (taskNewCommand === undefined
+      ? null
+      : commandDefaultKeys(taskNewCommand, isMac ? "darwin" : "win32"))
     : taskNewBinding;
   const taskNewHint = shortcutHintText(taskNewKeys);
   // 编辑器作用域的 file.save 由 Monaco 公开 addAction 消费；主文档分发只接全局作用域命令
@@ -143,16 +148,26 @@ export function AppShell({ children }: { children: ReactNode }) {
     });
   };
   useEffect(() => {
-    const offWorkspaceAvailability = registerCommandAvailability(
-      "workspace.toggle",
-      () => inTask,
-    );
-    return offWorkspaceAvailability;
+    const releases = [
+      registerCommandAvailability("workspace.toggle", () => inTask),
+      registerCommandAvailability("workspace.home", () => inTask),
+      registerCommandAvailability("workspace.browser", () => inTask),
+      registerCommandAvailability("workspace.fullscreen", () => inTask),
+    ];
+    return () => {
+      for (const release of releases) release();
+    };
   }, [inTask]);
   // 快捷键命令唯一分发（US-CLI-202；§11.18.3）：键位来自主进程最终生效表，
   // 不保留旧硬编码监听；外壳拥有的命令就地执行，其他命令经同一命令总线路由到归属组件。
   useEffect(() => {
     const dispatcher = createShortcutDispatcher(globalBindings, (commandId) => {
+      const gotoMatch = /^navigation\.goto\.([1-9]\d*)$/.exec(commandId);
+      if (gotoMatch !== null) {
+        const target = BOTTOM_NAV_ITEMS[Number(gotoMatch[1]) - 1];
+        if (target !== undefined) navigate(target.path);
+        return;
+      }
       switch (commandId) {
         case "task.new":
           startDraft();
@@ -169,8 +184,28 @@ export function AppShell({ children }: { children: ReactNode }) {
         case "navigation.forward":
           window.history.forward();
           return;
+        case "navigation.next": {
+          const index = BOTTOM_NAV_ITEMS.findIndex((item) => item.path === location.pathname);
+          const next = BOTTOM_NAV_ITEMS[(index + 1) % BOTTOM_NAV_ITEMS.length];
+          if (next !== undefined) navigate(next.path);
+          return;
+        }
         case "workspace.toggle":
           setDockHidden(!dockHidden);
+          return;
+        case "workspace.home":
+          openHome();
+          return;
+        case "workspace.browser":
+          openBrowserPage();
+          return;
+        case "workspace.fullscreen":
+          if (dockHidden) {
+            setDockHidden(false);
+            setFullscreen(true);
+          } else {
+            setFullscreen(!fullscreen);
+          }
           return;
         default:
           emitShortcut(commandId);
@@ -178,7 +213,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     }, { canExecute: isCommandAvailable });
     window.addEventListener("keydown", dispatcher);
     return () => window.removeEventListener("keydown", dispatcher);
-  }, [globalBindings, collapsed, dockHidden, navigate, setDockHidden, startDraft]);
+  }, [globalBindings, collapsed, dockHidden, fullscreen, location.pathname, navigate, openBrowserPage, openHome, setDockHidden, setFullscreen, startDraft]);
 
   const renderItem = (item: ReturnType<typeof navigationItems>[number]) => (
     <NavLink key={item.path} to={item.path}
@@ -219,7 +254,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </button>
             <SessionTree collapsed={collapsed} />
             <nav className="uw-nav" aria-label="主导航">
-              {navigationItems("bottom").map(renderItem)}
+              {BOTTOM_NAV_ITEMS.map(renderItem)}
             </nav>
           </>
         )}

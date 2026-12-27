@@ -42,6 +42,7 @@ import {
   buildEffectiveShortcuts,
   findShortcutConflicts,
   isReservedKeyCombo,
+  keyComboDisplayParts,
   validateShortcutOverrides,
   type ShortcutOverrides,
 } from "../shared/basic-settings";
@@ -150,14 +151,18 @@ export function registerBasicSettingsIpc(): void {
       for (const [commandId, keys] of Object.entries(validated.value)) {
         if (keys === null) continue;
         if (isReservedKeyCombo(keys, process.platform)) {
-          throw new Error(`键位为系统保留组合：${commandId} = ${keys}`);
+          const display = keyComboDisplayParts(keys, process.platform).join("+");
+          throw new Error(`键位为系统保留组合：${commandId} = ${display}`);
         }
       }
       // 冲突判定基于完整最终生效表，不只比较本次 override
       const conflicts = findShortcutConflicts(validated.value, process.platform);
       if (conflicts.length > 0) {
         const detail = conflicts
-          .map((conflict) => `${conflict.keys}（${conflict.commandIds.join("、")}）`)
+          .map((conflict) => {
+            const display = keyComboDisplayParts(conflict.keys, process.platform).join("+");
+            return `${display}（${conflict.commandIds.join("、")}）`;
+          })
           .join("；");
         throw new Error(`快捷键冲突：${detail}`);
       }

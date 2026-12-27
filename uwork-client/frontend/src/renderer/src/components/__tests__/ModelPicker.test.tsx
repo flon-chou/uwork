@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { useState } from "react";
@@ -14,6 +14,7 @@ import {
   splitModels,
 } from "../ModelPicker";
 import type { ModelRow } from "../../api";
+import { SHORTCUT_EVENT, isCommandAvailable } from "../../shortcuts";
 
 const pricingModel = {
   model_id: "p1",
@@ -457,5 +458,25 @@ describe("聊天模型选择器按 model_purpose 排除非对话模型", () => {
     expect(isChatModel(embeddingPlatform)).toBe(false);
     expect(isChatModel(rerankPlatform)).toBe(false);
     expect(isChatModel(unknownPlatform)).toBe(false);
+  });
+});
+
+describe("切换模型快捷键（model.picker）", () => {
+  it("收到命令后打开模型面板并聚焦当前模型项", async () => {
+    wrapper(<ModelPicker models={[model("p1"), model("p2")]} value="p2" onChange={vi.fn()} />);
+    await screen.findByRole("button", { name: "模型" });
+    expect(isCommandAvailable("model.picker")).toBe(true);
+    act(() => {
+      window.dispatchEvent(new CustomEvent(SHORTCUT_EVENT, { detail: "model.picker" }));
+    });
+    expect(await screen.findByRole("dialog", { name: "选择模型" })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("option", { name: "p2" })).toHaveFocus());
+  });
+
+  it("禁用时命令不可执行", async () => {
+    wrapper(<ModelPicker models={[model("p1")]} value="p1" disabled onChange={vi.fn()} />);
+    await screen.findByRole("button", { name: "模型" });
+    expect(isCommandAvailable("model.picker")).toBe(false);
   });
 });

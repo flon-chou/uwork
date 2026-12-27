@@ -7,7 +7,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { deviceKey } from "./keys";
-import { SHORTCUT_COMMANDS } from "../../../shared/basic-settings";
+import { SHORTCUT_COMMANDS, commandDefaultKeys, isMacPlatform } from "../../../shared/basic-settings";
 import type {
   GeneralSettingsView,
   LocalDataView,
@@ -96,7 +96,10 @@ export function shortcutBindings(view: ShortcutsView | undefined): Record<string
   const bindings: Record<string, string | null> = {};
   if (view === undefined) {
     // 桥接缺失时回落共享注册表的默认键（同一真源，不是第二份默认键表）
-    for (const command of SHORTCUT_COMMANDS) bindings[command.id] = command.defaultKeys;
+    const platform = isMacPlatform() ? "darwin" : "win32";
+    for (const command of SHORTCUT_COMMANDS) {
+      bindings[command.id] = commandDefaultKeys(command, platform);
+    }
     return bindings;
   }
   for (const command of view.commands) bindings[command.id] = command.keys;

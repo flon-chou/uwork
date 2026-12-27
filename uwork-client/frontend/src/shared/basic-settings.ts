@@ -39,18 +39,29 @@ export interface ShortcutCommand {
   readonly id: string;
   readonly label: string;
   readonly scope: ShortcutScope;
+  /** 非 macOS 默认键；未声明 macDefaultKeys 时 macOS 也沿用 */
   readonly defaultKeys: string;
+  /** macOS 专属默认键（缺省沿用 defaultKeys） */
+  readonly macDefaultKeys?: string;
 }
 
 /** 命令注册表：唯一生效表（§11.18.3）。新增命令先在此登记。 */
 export const SHORTCUT_COMMANDS: readonly ShortcutCommand[] = [
   { id: "settings.open", label: "打开设置", scope: "global", defaultKeys: "Mod+," },
-  { id: "navigation.back", label: "后退", scope: "global", defaultKeys: "Alt+Left" },
-  { id: "navigation.forward", label: "前进", scope: "global", defaultKeys: "Alt+Right" },
+  { id: "navigation.back", label: "后退", scope: "global", defaultKeys: "Alt+Left", macDefaultKeys: "Mod+[" },
+  { id: "navigation.forward", label: "前进", scope: "global", defaultKeys: "Alt+Right", macDefaultKeys: "Mod+]" },
+  { id: "navigation.next", label: "切换到下一个导航入口", scope: "global", defaultKeys: "Ctrl+Tab" },
+  { id: "navigation.goto.1", label: "打开专家", scope: "global", defaultKeys: "Ctrl+1" },
+  { id: "navigation.goto.2", label: "打开能力市场", scope: "global", defaultKeys: "Ctrl+2" },
+  { id: "navigation.goto.3", label: "打开知识库", scope: "global", defaultKeys: "Ctrl+3" },
   { id: "sidebar.toggle", label: "折叠/展开侧栏", scope: "global", defaultKeys: "Mod+B" },
   { id: "task.new", label: "新建任务", scope: "global", defaultKeys: "Mod+N" },
   { id: "composer.focus", label: "聚焦发送框", scope: "global", defaultKeys: "Mod+L" },
-  { id: "workspace.toggle", label: "展开/收起工作区", scope: "global", defaultKeys: "Mod+J" },
+  { id: "model.picker", label: "切换模型", scope: "global", defaultKeys: "Mod+I" },
+  { id: "workspace.toggle", label: "展开/收起工作区", scope: "global", defaultKeys: "Mod+Shift+B" },
+  { id: "workspace.home", label: "打开工作区文件", scope: "global", defaultKeys: "Mod+Alt+E" },
+  { id: "workspace.browser", label: "打开内置浏览器", scope: "global", defaultKeys: "Mod+Alt+T" },
+  { id: "workspace.fullscreen", label: "全屏显示或退出工作区", scope: "global", defaultKeys: "Mod+Alt+F" },
   { id: "task.select.1", label: "切换到第 1 个任务", scope: "global", defaultKeys: "Alt+1" },
   { id: "task.select.2", label: "切换到第 2 个任务", scope: "global", defaultKeys: "Alt+2" },
   { id: "task.select.3", label: "切换到第 3 个任务", scope: "global", defaultKeys: "Alt+3" },
@@ -107,8 +118,8 @@ const MODIFIER_ALIASES: Record<string, string> = {
   cmd: "Mod",
   command: "Mod",
   meta: "Mod",
-  ctrl: "Ctrl",
-  control: "Ctrl",
+  ctrl: "Control",
+  control: "Control",
   alt: "Alt",
   option: "Alt",
   shift: "Shift",
@@ -207,6 +218,43 @@ export function isReservedKeyCombo(raw: string, platform: string): boolean {
   return RESERVED_KEY_COMBOS.map((combo) => family(platformKey(combo, platform) ?? combo)).includes(target);
 }
 
+/** 展示层修饰键标签：macOS 用系统符号，Windows/Linux 用文字键名。 */
+const MAC_MODIFIER_LABELS: Record<string, string> = {
+  Mod: "⌘",
+  Control: "⌃",
+  Alt: "⌥",
+  Shift: "⇧",
+};
+
+const DEFAULT_MODIFIER_LABELS: Record<string, string> = {
+  Mod: "Ctrl",
+  Control: "Ctrl",
+  Alt: "Alt",
+  Shift: "Shift",
+};
+
+const KEY_DISPLAY_LABELS: Record<string, string> = {
+  ArrowUp: "↑",
+  ArrowDown: "↓",
+  ArrowLeft: "←",
+  ArrowRight: "→",
+};
+
+/**
+ * 快捷键展示分段：按平台把规范键串映射为键帽文字。
+ * macOS 用 ⌘/⌃/⌥/⇧＋方向箭头，Windows/Linux 用 Ctrl/Alt/Shift/方向箭头。
+ * 非法键串按 `+` 原样拆分（不让展示层抛错）。
+ */
+export function keyComboDisplayParts(raw: string, platform: string): string[] {
+  const parsed = parseKeyCombo(raw);
+  if (parsed === null) return raw.split("+");
+  const labels = platform === "darwin" ? MAC_MODIFIER_LABELS : DEFAULT_MODIFIER_LABELS;
+  return [
+    ...parsed.modifiers.map((modifier) => labels[modifier] ?? modifier),
+    KEY_DISPLAY_LABELS[parsed.key] ?? parsed.key,
+  ];
+}
+
 /** 命令最终生效表条目。 */
 export interface EffectiveShortcut {
   id: string;
@@ -220,6 +268,14 @@ export interface EffectiveShortcut {
   customized: boolean;
 }
 
+/** 命令在指定平台上的默认键串（有 macDefaultKeys 时 macOS 优先）。 */
+export function commandDefaultKeys(command: ShortcutCommand, platform: string): string {
+  if (platform === "darwin" && command.macDefaultKeys !== undefined) {
+    return command.macDefaultKeys;
+  }
+  return command.defaultKeys;
+}
+
 /** 构造完整最终生效表（默认值＋override）。override 中 null 表示禁用该键位。 */
 export function buildEffectiveShortcuts(
   overrides: ShortcutOverrides,
@@ -228,12 +284,13 @@ export function buildEffectiveShortcuts(
   return SHORTCUT_COMMANDS.map((command) => {
     const hasOverride = Object.prototype.hasOwnProperty.call(overrides, command.id);
     const override = hasOverride ? overrides[command.id] : undefined;
-    const keys = hasOverride ? (override ?? null) : command.defaultKeys;
+    const defaultKeys = commandDefaultKeys(command, platform);
+    const keys = hasOverride ? (override ?? null) : defaultKeys;
     return {
       id: command.id,
       label: command.label,
       scope: command.scope,
-      defaultKeys: command.defaultKeys,
+      defaultKeys,
       keys,
       enabled: keys !== null,
       customized: hasOverride,

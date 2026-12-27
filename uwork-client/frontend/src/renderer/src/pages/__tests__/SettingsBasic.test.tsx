@@ -194,13 +194,87 @@ describe("设置中心基础页行式整改", () => {
     await userEvent.click(within(row).getByRole("button", { name: "设置新建任务的快捷键" }));
     const dialog = await screen.findByRole("dialog", { name: "设置「新建任务」快捷键" });
     await userEvent.keyboard("{Control>}k{/Control}");
-    expect(within(dialog).getByText("Ctrl")).toBeInTheDocument();
-    expect(within(dialog).getByText("K")).toBeInTheDocument();
+    const keyRows = dialog.querySelectorAll(".uw-shortcuts-edit-keys");
+    expect(within(keyRows[0] as HTMLElement).getByText("Ctrl")).toBeInTheDocument();
+    expect(within(keyRows[0] as HTMLElement).getByText("N")).toBeInTheDocument();
+    expect(within(keyRows[1] as HTMLElement).getByText("Ctrl")).toBeInTheDocument();
+    expect(within(keyRows[1] as HTMLElement).getByText("K")).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole("button", { name: /保\s*存/ }));
     await waitFor(() => expect(setShortcuts).toHaveBeenCalledWith({
       overrides: { "settings.open": "Mod+P", "task.new": "Ctrl+K" },
       send_mode: "enter",
     }));
+  });
+
+  it("按当前平台默认键录入不产生自定义覆盖", async () => {
+    const setShortcuts = vi.fn(async () => shortcutsView());
+    const view = {
+      send_mode: "enter" as const,
+      commands: [
+        { id: "task.new", label: "新建任务", scope: "global" as const, defaultKeys: "Mod+N", keys: "Mod+N", enabled: true, customized: false },
+      ],
+      conflicts: [],
+    };
+    vi.stubGlobal("uwork", {
+      basic: {
+        getShortcuts: vi.fn(async () => view),
+        setShortcuts,
+        resetShortcut: vi.fn(async () => view),
+        resetShortcuts: vi.fn(async () => view),
+      },
+    });
+    renderSettings("shortcuts");
+    const row = await screen.findByTestId("shortcut-task.new");
+    await userEvent.click(within(row).getByRole("button", { name: "设置新建任务的快捷键" }));
+    const dialog = await screen.findByRole("dialog", { name: "设置「新建任务」快捷键" });
+    await userEvent.keyboard("{Control>}n{/Control}");
+    await userEvent.click(within(dialog).getByRole("button", { name: /保\s*存/ }));
+    await waitFor(() => expect(setShortcuts).toHaveBeenCalledWith({
+      overrides: {},
+      send_mode: "enter",
+    }));
+  });
+
+  it("快捷键展示按平台区分：macOS 用符号，Windows 用 Ctrl/Alt 与方向箭头", async () => {
+    const originalUA = window.navigator.userAgent;
+    const view = {
+      send_mode: "enter" as const,
+      commands: [
+        { id: "sidebar.toggle", label: "折叠/展开侧栏", scope: "global" as const, defaultKeys: "Mod+B", keys: "Mod+B", enabled: true, customized: false },
+        { id: "navigation.back", label: "后退", scope: "global" as const, defaultKeys: "Alt+Left", keys: "Alt+Left", enabled: true, customized: false },
+      ],
+      conflicts: [],
+    };
+    vi.stubGlobal("uwork", {
+      basic: {
+        getShortcuts: vi.fn(async () => view),
+        setShortcuts: vi.fn(async () => view),
+        resetShortcut: vi.fn(async () => view),
+        resetShortcuts: vi.fn(async () => view),
+      },
+    });
+    try {
+      Object.defineProperty(window.navigator, "userAgent", { value: "Mozilla/5.0 (Macintosh)", configurable: true });
+      const mac = renderSettings("shortcuts");
+      const macRow = await screen.findByTestId("shortcut-sidebar.toggle");
+      expect(within(macRow).getByText("⌘")).toBeInTheDocument();
+      expect(within(macRow).getByText("B")).toBeInTheDocument();
+      const macBack = screen.getByTestId("shortcut-navigation.back");
+      expect(within(macBack).getByText("⌥")).toBeInTheDocument();
+      expect(within(macBack).getByText("←")).toBeInTheDocument();
+      mac.unmount();
+
+      Object.defineProperty(window.navigator, "userAgent", { value: "Mozilla/5.0 (Windows NT 10.0)", configurable: true });
+      renderSettings("shortcuts");
+      const winRow = await screen.findByTestId("shortcut-sidebar.toggle");
+      expect(within(winRow).getByText("Ctrl")).toBeInTheDocument();
+      expect(within(winRow).getByText("B")).toBeInTheDocument();
+      const winBack = screen.getByTestId("shortcut-navigation.back");
+      expect(within(winBack).getByText("Alt")).toBeInTheDocument();
+      expect(within(winBack).getByText("←")).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window.navigator, "userAgent", { value: originalUA, configurable: true });
+    }
   });
 
   it("快捷键单条保存失败时弹窗内提示并保留旧键位", async () => {

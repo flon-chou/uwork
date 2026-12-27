@@ -8,7 +8,7 @@ import {
   useSetShortcuts,
   useShortcuts,
 } from "../../queries/basicSettings";
-import { findShortcutConflicts, isMacPlatform } from "../../../../shared/basic-settings";
+import { findShortcutConflicts, isMacPlatform, platformKey } from "../../../../shared/basic-settings";
 import type { ShortcutCommandView } from "../../api";
 import {
   Keycaps,
@@ -85,10 +85,12 @@ export function ShortcutsPage() {
     const list = data?.commands ?? [];
     const trimmed = keyword.trim();
     if (trimmed === "") return list;
+    const needle = trimmed.toLowerCase();
     return list.filter((command) =>
       command.label.includes(trimmed)
       || command.id.includes(trimmed)
-      || (command.keys ?? "").toLowerCase().includes(trimmed.toLowerCase()),
+      || (command.keys ?? "").toLowerCase().includes(needle)
+      || shortcutDisplayText(command.keys).toLowerCase().includes(needle),
     );
   }, [data, keyword]);
 
@@ -136,8 +138,12 @@ export function ShortcutsPage() {
     if (locked || editing === null || draftKeys === null) return;
     setModalError(null);
     const overrides = overridesOf(data.commands);
-    if (draftKeys === editing.defaultKeys) delete overrides[editing.id];
-    else overrides[editing.id] = draftKeys;
+    // 录入事件按原键记录（macOS 的 Cmd 记为 Meta、Windows 的 Ctrl 记为 Ctrl），与默认键比较须按平台归一
+    if (platformKey(draftKeys, platform) === platformKey(editing.defaultKeys, platform)) {
+      delete overrides[editing.id];
+    } else {
+      overrides[editing.id] = draftKeys;
+    }
     try {
       await setShortcuts.mutateAsync({ overrides, send_mode: data.send_mode });
       setEditing(null);
@@ -192,7 +198,7 @@ export function ShortcutsPage() {
     const conflicts = findShortcutConflicts(nextOverrides, platform);
     if (conflicts.length > 0) {
       setActionError({
-        message: `恢复默认会造成键位冲突：${conflicts.map((item) => item.keys).join("；")}`,
+        message: `恢复默认会造成键位冲突：${conflicts.map((item) => shortcutDisplayText(item.keys)).join("；")}`,
       });
       return;
     }
@@ -241,7 +247,7 @@ export function ShortcutsPage() {
       )}
       {conflicts.length > 0 && (
         <p className="uw-settings-inline-note uw-settings-warning-text" role="status">
-          存在键位冲突：{conflicts.map((conflict) => conflict.keys).join("；")}
+          存在键位冲突：{conflicts.map((conflict) => shortcutDisplayText(conflict.keys)).join("；")}
         </p>
       )}
       <SettingsSection title="输入">
@@ -259,7 +265,7 @@ export function ShortcutsPage() {
                 onChange={changeSendMode}
                 options={[
                   { value: "enter", label: "Enter 发送" },
-                  { value: "modifier_enter", label: "Mod+Enter 发送" },
+                  { value: "modifier_enter", label: `${shortcutDisplayText("Mod+Enter")} 发送` },
                 ]}
               />
             )}

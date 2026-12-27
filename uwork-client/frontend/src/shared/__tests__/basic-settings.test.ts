@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  SHORTCUT_COMMANDS,
   buildEffectiveShortcuts,
+  commandDefaultKeys,
   eventMatchesCombo,
   findShortcutConflicts,
   isReservedKeyCombo,
   isValidKeyCombo,
   isWithinDndWindow,
+  keyComboDisplayParts,
   parseKeyCombo,
   platformKey,
   sanitizeNotificationTypes,
@@ -40,6 +43,61 @@ describe("快捷键规范键解析", () => {
     expect(isReservedKeyCombo("Mod+C", "win32")).toBe(true);
     expect(isReservedKeyCombo("Mod+S", "darwin")).toBe(false);
     expect(isReservedKeyCombo("Alt+Left", "darwin")).toBe(false);
+  });
+
+  it("展示分段按平台映射：macOS 用符号，Windows 用文字键名与方向箭头", () => {
+    expect(keyComboDisplayParts("Mod+,", "darwin")).toEqual(["⌘", ","]);
+    expect(keyComboDisplayParts("Mod+B", "darwin")).toEqual(["⌘", "B"]);
+    expect(keyComboDisplayParts("Alt+Left", "darwin")).toEqual(["⌥", "←"]);
+    expect(keyComboDisplayParts("Mod+Shift+K", "darwin")).toEqual(["⌘", "⇧", "K"]);
+    expect(keyComboDisplayParts("Mod+,", "win32")).toEqual(["Ctrl", ","]);
+    expect(keyComboDisplayParts("Alt+Left", "win32")).toEqual(["Alt", "←"]);
+    expect(keyComboDisplayParts("Alt+Right", "win32")).toEqual(["Alt", "→"]);
+    expect(keyComboDisplayParts("Mod+Shift+K", "win32")).toEqual(["Ctrl", "Shift", "K"]);
+    // 录入事件记录的 Meta/Ctrl 与默认键 Mod 归一后展示一致
+    expect(keyComboDisplayParts("Meta+B", "darwin")).toEqual(["⌘", "B"]);
+    expect(keyComboDisplayParts("Control+B", "win32")).toEqual(["Ctrl", "B"]);
+    expect(keyComboDisplayParts("", "darwin")).toEqual([""]);
+  });
+
+  it("注册表默认键按平台解析：macOS 返回/前进为 Mod+[/Mod+]，其余平台为 Alt+Left/Alt+Right", () => {
+    const back = SHORTCUT_COMMANDS.find((command) => command.id === "navigation.back");
+    const forward = SHORTCUT_COMMANDS.find((command) => command.id === "navigation.forward");
+    const taskNew = SHORTCUT_COMMANDS.find((command) => command.id === "task.new");
+    if (back === undefined || forward === undefined || taskNew === undefined) {
+      throw new Error("注册表缺少导航或新建命令");
+    }
+    expect(commandDefaultKeys(back, "darwin")).toBe("Mod+[");
+    expect(commandDefaultKeys(back, "win32")).toBe("Alt+Left");
+    expect(commandDefaultKeys(forward, "darwin")).toBe("Mod+]");
+    expect(commandDefaultKeys(forward, "win32")).toBe("Alt+Right");
+    expect(commandDefaultKeys(taskNew, "darwin")).toBe("Mod+N");
+    expect(commandDefaultKeys(taskNew, "win32")).toBe("Mod+N");
+    const macBack = buildEffectiveShortcuts({}, "darwin").find((item) => item.id === "navigation.back");
+    expect(macBack?.defaultKeys).toBe("Mod+[");
+    expect(macBack?.keys).toBe("Mod+[");
+  });
+
+  it("补齐主导航、模型菜单与工作面命令，两平台默认键无冲突", () => {
+    const ids = SHORTCUT_COMMANDS.map((command) => command.id);
+    for (const id of [
+      "navigation.next", "navigation.goto.1", "navigation.goto.2", "navigation.goto.3",
+      "model.picker", "workspace.home", "workspace.browser", "workspace.fullscreen",
+    ]) {
+      expect(ids).toContain(id);
+    }
+    expect(findShortcutConflicts({}, "darwin")).toEqual([]);
+    expect(findShortcutConflicts({}, "win32")).toEqual([]);
+    const winDefaults = new Map(
+      buildEffectiveShortcuts({}, "win32").map((item) => [item.id, item.defaultKeys]),
+    );
+    expect(winDefaults.get("navigation.next")).toBe("Ctrl+Tab");
+    expect(winDefaults.get("navigation.goto.1")).toBe("Ctrl+1");
+    expect(winDefaults.get("model.picker")).toBe("Mod+I");
+    expect(winDefaults.get("workspace.toggle")).toBe("Mod+Shift+B");
+    expect(winDefaults.get("workspace.home")).toBe("Mod+Alt+E");
+    expect(winDefaults.get("workspace.browser")).toBe("Mod+Alt+T");
+    expect(winDefaults.get("workspace.fullscreen")).toBe("Mod+Alt+F");
   });
 });
 

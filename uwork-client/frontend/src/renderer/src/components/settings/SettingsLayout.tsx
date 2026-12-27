@@ -1,7 +1,7 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { Button } from "antd";
 import type { HTMLAttributes, ReactNode } from "react";
-import { isMacPlatform } from "../../../../shared/basic-settings";
+import { isMacPlatform, keyComboDisplayParts } from "../../../../shared/basic-settings";
 import { queryErrorMessage } from "../../copy/errors";
 
 /** 设置中心共享版式：分区、分组卡片、设置行与行内状态。 */
@@ -183,12 +183,7 @@ export function Keycaps({ keys }: { keys: string | null }) {
 }
 
 export function displayKeyParts(keys: string): string[] {
-  const isMac = isMacPlatform();
-  return keys.split("+").map((part) => {
-    if (part === "Meta") return "Mod";
-    if (part === "Ctrl") return isMac ? "Control" : "Ctrl";
-    return part;
-  });
+  return keyComboDisplayParts(keys, isMacPlatform() ? "darwin" : "win32");
 }
 
 export function shortcutDisplayText(keys: string | null): string {
@@ -196,13 +191,10 @@ export function shortcutDisplayText(keys: string | null): string {
   return displayKeyParts(keys).join("+");
 }
 
-/** 单行快捷键提示（外壳导航等紧凑场景）：平台化 Mod 并空格分隔；null 表示不展示。 */
+/** 单行快捷键提示（外壳导航等紧凑场景）：平台化键名并空格分隔；null 表示不展示。 */
 export function shortcutHintText(keys: string | null): string | null {
   if (keys === null) return null;
-  const isMac = isMacPlatform();
-  return displayKeyParts(keys)
-    .map((part) => (part === "Mod" ? (isMac ? "⌘" : "Ctrl") : part))
-    .join(" ");
+  return displayKeyParts(keys).join(" ");
 }
 
 export function SettingsIconButton({ label, icon, disabled = false, onClick }: {

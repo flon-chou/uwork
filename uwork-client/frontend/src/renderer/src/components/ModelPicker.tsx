@@ -5,6 +5,7 @@ import { useNavigate } from "react-router";
 import type { AuthCallResult, ModelRow, OverrideEntry } from "../api";
 import { errorMessage } from "../copy/errors";
 import { useByokProviders } from "../queries/customModels";
+import { onShortcut, registerCommandAvailability } from "../shortcuts";
 import { ModelIcon } from "./models/ModelIcon";
 import { ModelPriceHover } from "./ModelPriceHover";
 import { IconChevronDown } from "./ui/ChevronIcon";
@@ -135,6 +136,28 @@ export function ModelPicker({
   const iconUrlFor = (model: ModelRow) => model.icon_url
     ?? providers.data?.find((item) => item.provider === model.provider)?.icon_url;
   const activeTab: ModelTab = customAllowed ? tab : "platform";
+  const hasSelectable = platform.length > 0 || (custom.length > 0 && customAllowed);
+  useEffect(() => {
+    const offAvailability = registerCommandAvailability(
+      "model.picker",
+      () => !disabled && !loading && !catalogUnavailable && hasSelectable,
+    );
+    const offCommand = onShortcut((commandId) => {
+      if (commandId !== "model.picker") return;
+      setOpen(true);
+      // Popover 内容异步挂载：延后一帧把焦点落到当前项，方向键/Enter 可直接选择
+      window.setTimeout(() => {
+        const panel = document.querySelector<HTMLElement>(".uw-model-panel");
+        const target = panel?.querySelector<HTMLElement>(".uw-model-option-row.is-selected")
+          ?? panel?.querySelector<HTMLElement>(".uw-model-option-row");
+        target?.focus();
+      }, 0);
+    });
+    return () => {
+      offAvailability();
+      offCommand();
+    };
+  }, [disabled, loading, catalogUnavailable, hasSelectable]);
 
   if (loading) {
     return <Button size="small" disabled className="uw-model-trigger">模型加载中…</Button>;

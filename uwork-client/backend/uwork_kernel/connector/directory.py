@@ -161,6 +161,20 @@ def _credential_keys(capability_id: str, raw: object) -> tuple[CredentialKeyMeta
     return tuple(metas)
 
 
+def _declared_name(capability_id: str, raw: dict[str, object]) -> None:
+    """入口清单可选声明名（V38；与云端 ArtifactScanner 同锚）：存在须非空字符串且 ≤128。"""
+    value = raw.get("name")
+    if value is None:
+        return
+    if not isinstance(value, str):
+        raise ConnectorError(
+            CONNECTOR_MANIFEST_INVALID, f"{capability_id} name 须为字符串")
+    name = value.strip()
+    if not name or len(name) > 128:
+        raise ConnectorError(
+            CONNECTOR_MANIFEST_INVALID, f"{capability_id} name 须非空且不超过 128 字符")
+
+
 def _parse_manifest(capability_id: str, raw: object) -> ConnectorSpec:
     if not isinstance(raw, dict):
         raise ConnectorError(
@@ -169,6 +183,7 @@ def _parse_manifest(capability_id: str, raw: object) -> ConnectorSpec:
     if mcp_type not in ("stdio", "http"):
         raise ConnectorError(
             CONNECTOR_MANIFEST_INVALID, f"{capability_id} mcp_type 非法：{mcp_type!r}")
+    _declared_name(capability_id, raw)
     auth_type = raw.get("auth_type", "none")
     if auth_type not in AUTH_TYPES:
         raise ConnectorError(

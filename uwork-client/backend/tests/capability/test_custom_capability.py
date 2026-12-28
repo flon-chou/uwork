@@ -126,6 +126,18 @@ def test_matrix_form_create(env, kind, payload_builder) -> None:
     assert row["scope"] == "account"
 
 
+def test_form_connector_writes_declared_name(env) -> None:
+    """表单创建连接器：connector.json 写入声明名 name（同展示名，V38）。"""
+    manager = _manager(env, _enabled_org())
+    result = manager.create_custom(_connector_payload(), "custom", confirmed=True,
+                                   method="form")
+    row = next(r for r in _rows(env[1]) if r["capability_id"] == result.capability_id)
+    manifest = json.loads(
+        (env[1] / str(row["directory"]) / "connector.json").read_text(encoding="utf-8"))
+    assert manifest["name"] == "文档解析"
+    assert manifest["mcp_type"] == "http"
+
+
 def test_matrix_import_selfsigned(env) -> None:
     root, account_dir, installer = env
     manager = _manager(env, _enabled_org())

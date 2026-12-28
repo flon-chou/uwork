@@ -102,6 +102,24 @@ def test_scan_parses_manifests(data_root: Path) -> None:
     assert ConnectorDirectory.scan(data_root / "capabilities" / "skills") == []
 
 
+def test_scan_validates_optional_declared_name(data_root: Path) -> None:
+    """入口清单 name（V38）：可选；存在须字符串/非空/≤128，畸形拒；合法与缺失均通过。"""
+    for bad in (123, "", "   ", "x" * 129):
+        _make_connector(data_root, CID_STDIO, _stdio_manifest() | {"name": bad})
+        with pytest.raises(ConnectorError) as ei:
+            ConnectorDirectory.scan(data_root / "capabilities" / "connectors")
+        assert ei.value.code == CONNECTOR_MANIFEST_INVALID
+
+    _make_connector(data_root, CID_STDIO, _stdio_manifest() | {"name": "fetch"})
+    (spec,) = ConnectorDirectory.scan(data_root / "capabilities" / "connectors")
+    assert spec.capability_id == CID_STDIO
+
+    for valid in (_stdio_manifest() | {"name": None}, _stdio_manifest()):
+        _make_connector(data_root, CID_STDIO, valid)
+        (spec,) = ConnectorDirectory.scan(data_root / "capabilities" / "connectors")
+        assert spec.capability_id == CID_STDIO
+
+
 def test_scan_rejects_legacy_array_key_refs(data_root: Path) -> None:
     """旧数组形态负例（开发期不留兼容）：含空数组亦拒 CONNECTOR_MANIFEST_INVALID。"""
     for key_refs in (["uwork:connector:cnnaaaaaaaa:API_KEY"], []):

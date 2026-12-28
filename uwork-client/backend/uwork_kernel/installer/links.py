@@ -224,6 +224,13 @@ class PluginInstaller:
         except (OSError, json.JSONDecodeError) as exc:
             raise PluginInstallError(CAPABILITY_MANIFEST_INVALID,
                                      f"plugin.json 不可解析：{exc}") from exc
+        # 入口清单可选声明名（V38；与云端 ArtifactScanner 同锚）：存在须非空字符串且 ≤128
+        if isinstance(raw, dict) and raw.get("name") is not None:
+            name = raw.get("name")
+            if not isinstance(name, str) or not name.strip() or len(name.strip()) > 128:
+                raise PluginInstallError(
+                    CAPABILITY_MANIFEST_INVALID,
+                    "plugin.json name 须为非空字符串且不超过 128 字符")
         declared: list[dict[str, str]] = []
         for kind, key in COMPONENT_KINDS.items():
             entries = raw.get(key) if isinstance(raw, dict) else None

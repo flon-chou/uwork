@@ -17,7 +17,11 @@ import pytest
 
 from uwork_kernel.installer.core import CapabilityInstaller
 from uwork_kernel.installer.guard import satisfies_range
-from uwork_kernel.installer.links import PluginInstaller, PluginInstallError
+from uwork_kernel.installer.links import (
+    CAPABILITY_MANIFEST_INVALID,
+    PluginInstaller,
+    PluginInstallError,
+)
 from uwork_kernel.installer.recover import (
     CAPABILITY_LINK_ESCAPE,
     CAPABILITY_LINK_UNREGISTERED,
@@ -71,6 +75,26 @@ def _plugin_archive(
         for name, data in files.items():
             zf.writestr(name, data)
     return path
+
+
+def test_plugin_manifest_validates_optional_declared_name(tmp_path: Path) -> None:
+    """plugin.json 可选 name（V38）：存在须字符串/非空/≤128，畸形拒；缺失合法。"""
+    payload = tmp_path / "payload"
+    payload.mkdir()
+    for bad in (123, "", "   ", "x" * 129):
+        (payload / "plugin.json").write_text(
+            json.dumps({"skills": [], "connectors": [], "name": bad}), encoding="utf-8")
+        with pytest.raises(PluginInstallError) as ei:
+            PluginInstaller.declared_components(payload)
+        assert ei.value.code == CAPABILITY_MANIFEST_INVALID
+
+    (payload / "plugin.json").write_text(
+        json.dumps({"skills": [], "connectors": [], "name": "my-plugin"}), encoding="utf-8")
+    assert PluginInstaller.declared_components(payload) == []
+
+    (payload / "plugin.json").write_text(
+        json.dumps({"skills": [], "connectors": []}), encoding="utf-8")
+    assert PluginInstaller.declared_components(payload) == []
 
 
 @pytest.fixture

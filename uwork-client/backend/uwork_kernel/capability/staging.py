@@ -289,7 +289,7 @@ def _stage_form(payload: dict[str, object], kind: str, cid: str,
         if mcp_type not in ("stdio", "http"):
             raise CustomCapabilityError(
                 CAPABILITY_CUSTOM_INVALID, "连接器 mcp_type 须为 stdio/http")
-        manifest: dict[str, object] = {"mcp_type": mcp_type}
+        manifest: dict[str, object] = {"mcp_type": mcp_type, "name": display.strip()}
         if mcp_type == "stdio":
             command = payload.get("command")
             if not isinstance(command, str) or not command.strip():

@@ -179,9 +179,8 @@ async def test_allowed_tools_applied_as_official_permission_rules(tmp_path: Path
     context.working_directories[str(root)] = __import__(
         "agentscope.permission", fromlist=["AdditionalWorkingDirectory"]
     ).AdditionalWorkingDirectory(path=str(root), source="session")
-    assert (await engine.check_permission(Write(), {"file_path": str(root / "a.txt")})).behavior == (
-        PermissionBehavior.ASK
-    )
+    base = await engine.check_permission(Write(), {"file_path": str(root / "a.txt")})
+    assert base.behavior == PermissionBehavior.ASK
     # 命令允许 Write：当轮 ALLOW
     apply_space_policy(
         context,

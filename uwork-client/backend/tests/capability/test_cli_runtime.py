@@ -302,7 +302,8 @@ def test_cli_router_registry_and_secret_pipeline_zero_echo(
     assert pushed.status_code == 200
     assert pushed.json()["stored"] == 1
     assert SECRET_VALUE not in pushed.text
-    assert client.get("/v1/cli-secrets").json()["components"][0]["keys"][0]["status"] == "configured"
+    status_row = client.get("/v1/cli-secrets").json()["components"][0]["keys"][0]
+    assert status_row["status"] == "configured"
     registry2 = client.get("/v1/capabilities/cli")
     entries = registry2.json()["entries"]
     assert len(entries) == 1 and entries[0]["name"] == "demo-cli"

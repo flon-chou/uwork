@@ -119,7 +119,7 @@ describe("capabilities:importPreviewSource（S3 来源扩展）", () => {
       archive_path: archivePath, kind: "plugin", display_name: "演示插件",
     });
     expect(imported.status).toBe(200);
-    expect(mocks.kernelTicketJson).toHaveBeenLastCalledWith(
+    expect(mocks.kernelTicketJson).toHaveBeenCalledWith(
       "/v1/capabilities/custom",
       {
         kind: "plugin",

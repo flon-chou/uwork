@@ -169,9 +169,9 @@
 
 **审计查询与端侧上送关联（2026-11-20 阶段 3 Q-1 裁定登记；`system_audit_event` 唯一承载）**：管理面 `GET /api/v1/admin/audit-events`（operator 鉴权；按时间/操作人/对象筛选，响应只读元数据列白名单——不含提示词、会话与文件正文，元数据级上限 REQ-QUALITY-04）；端侧上送 `POST /api/v1/audit/events`（登录态 Bearer＋设备一致校验，形制同 §7.14 设备注册；body=设备批次 events[]，逐条校验 entry_hash/prev_hash 哈希链——断链批次整体拒绝并写告警审计）。错误码（审计域，本段登记，2026-11-20 阶段 3 裁定登记）：`AUDIT_CHAIN_BROKEN`（端侧链断链批次拒绝）。**链协议与写入边界（2026-11-20 底座整改 T01/T04 登记）**：链作用域为账号在该设备上的连续链，创世前哈希为 64 个零、`chain_index` 从 1 递增；采用明确字节协议 `SHA-256(hex_decode(prev_hash) || uint64_be(chain_index) || UTF8(payload_json))`，`payload_json` 为原始传输字符串——服务端按同一字节串验摘要，再以标准 JSON 解析器做 action 字段/类型/嵌套白名单校验与重复键检查，不手写第二套跨语言规范化算法；批次传输 `chain_index/prev_hash/entry_hash/payload_json`，在对应设备行锁下校验跨批续接并整批写入（`uq_audit_chain (source_device, chain_index)` 数据库兜底链位置唯一）；完全相同的重传只确认不追加，不同摘要占同链位置整批拒绝；白名单外的 metadata/嵌套正文整批拒绝（`AUDIT_PAYLOAD_INVALID`）且零正文落库。
 
-### 2.6.2 本地（18 张逻辑表，SQLite；安装表与操作表按 scope 分库）
+### 2.6.2 本地（23 张逻辑表，SQLite；安装表与操作表按 scope 分库）
 
-business_space、business_space_folder、business_space_session、business_space_member（P1 位）、business_custom_model、business_capability_install、business_capability_install_operation、business_capability_state（能力启停本机真源，2026-12-08 裁定，§3.11.1）、business_expert_install、business_chat_dispatch（发送/编辑重发幂等，2026-11-29 聊天窗口重设计登记）、business_pending_reply、business_settle_outbox、business_chat_attachment、business_chat_attachment_ref、business_attachment_grant（附件与单次授权，2026-11-29 聊天窗口重设计登记，§8.14）、**business_audit_outbox（审计哈希链）**、system_preference_cache、business_automation_task_definition（P1）、business_automation_task_occurrence（P1）。
+business_space、business_space_folder、business_space_session、business_space_kb、business_kb_doc_summary、business_space_member（P1 位）、business_custom_model、business_capability_install、business_capability_install_operation、business_capability_state（能力启停本机真源，2026-12-08 裁定，§3.11.1）、business_expert_install、business_chat_dispatch（发送/编辑重发幂等，2026-11-29 聊天窗口重设计登记）、business_pending_reply、business_settle_outbox、business_chat_attachment、business_chat_attachment_ref、business_attachment_grant（附件与单次授权，2026-11-29 聊天窗口重设计登记，§8.14）、business_session_branch（消息级分支来源与幂等，2026-12-28 登记，US-CLI-215）、business_branch_inherited_round（分支继承轮只读终态证据，2026-12-28 登记，US-CLI-215）、**business_audit_outbox（审计哈希链）**、system_preference_cache、business_automation_task_definition（P1）、business_automation_task_occurrence（P1）。
 
 ## 2.7 初始化与迁移（云端 Flyway 迁移链；本地每库一个脚本）
 
@@ -1117,7 +1117,7 @@ CREATE TABLE business_diagnostic_event (
 
 本段为本地逻辑表完整 DDL。platform.db 创建全部表，其中 install/operation 仅写 account scope；install.db 仅提取 `business_capability_install`、`business_capability_install_operation` 及其 `uq_capability_active`、`uq_install_operation_active` 索引，且仅写 device scope；`business_capability_state` 只在 platform.db（启停为账号本机真源，不进 install.db 裁剪）。应用层按库校验 scope，禁止跨库外键；每个 SQLite 连接均须执行 `PRAGMA foreign_keys=ON`，包括 install.db 裁剪脚本的执行连接；官方 engine.db 不在本脚本中。
 
-启动期结构保护：`init_databases` 完成新库初始化后必须调用 `assert_local_schema(account_dir)`，校验 `business_space.icon`、`business_space.color`、`business_space_session.title_source`、`business_space_session.workspace_id`、`business_pending_reply.round_kind`、`business_settle_outbox.round_kind`、`business_custom_model.purpose`、`business_custom_model.dimensions` 与 `business_capability_state` 表存在性（2026-12-08 启停真源改本地后新增；2026-12-12 增执行根键列；2026-12-23 增辅助轮标识列与自定义模型用途/向量维度列；2026-12-25 增 `business_space_kb` 与 `business_kb_doc_summary` 表存在性）。账号库缺表或缺少任一新列时抛出 `LocalSchemaError`，`code=LOCAL_SCHEMA_INCOMPATIBLE`，消息列出缺失项并要求备份后按 `local_schema.sql` 清库重建。该保护只明确失败，不自动补列、迁移、备份、移动或删除既有账号库；不保留 `user_version` 增量段或经批准的迁移路径；真实账号库处置须由用户单独授权。
+启动期结构保护：`init_databases` 完成新库初始化后必须调用 `assert_local_schema(account_dir)`，校验 `business_space.icon`、`business_space.color`、`business_space_session.title_source`、`business_space_session.workspace_id`、`business_pending_reply.round_kind`、`business_settle_outbox.round_kind`、`business_custom_model.purpose`、`business_custom_model.dimensions` 与 `business_capability_state` 表存在性（2026-12-08 启停真源改本地后新增；2026-12-12 增执行根键列；2026-12-23 增辅助轮标识列与自定义模型用途/向量维度列；2026-12-25 增 `business_space_kb` 与 `business_kb_doc_summary` 表存在性；2026-12-28 增 `business_session_branch` 与 `business_branch_inherited_round` 表存在性）。账号库缺表或缺少任一新列时抛出 `LocalSchemaError`，`code=LOCAL_SCHEMA_INCOMPATIBLE`，消息列出缺失项并要求备份后按 `local_schema.sql` 清库重建。该保护只明确失败，不自动补列、迁移、备份、移动或删除既有账号库；不保留 `user_version` 增量段或经批准的迁移路径；真实账号库处置须由用户单独授权。
 
 ```sql
 PRAGMA foreign_keys=ON;
@@ -1362,6 +1362,34 @@ CREATE TABLE business_chat_attachment_ref ( -- 消息块↔附件多对多引用
 );
 CREATE INDEX ix_attachment_ref_message
   ON business_chat_attachment_ref (source_message_id, source_block_id);
+
+CREATE TABLE business_session_branch (      -- 消息级分支来源与幂等（2026-12-28 登记，US-CLI-215，§8.14.1）
+  branch_request_id TEXT PRIMARY KEY,       -- 分支请求幂等键（renderer 生成 UUID）
+  account_id TEXT NOT NULL,
+  source_session_id TEXT NOT NULL,
+  source_agent_id TEXT NOT NULL,
+  source_message_id TEXT NOT NULL,
+  source_title TEXT NOT NULL,               -- 分支时刻源任务显示标题快照（源删除后回链仍可显示）
+  target_session_id TEXT,                   -- 官方新会话 ID（创建后立即回填）
+  target_agent_id TEXT,
+  status TEXT NOT NULL CHECK (status IN ('preparing','created')),
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX uq_session_branch_target ON business_session_branch (target_session_id)
+  WHERE target_session_id IS NOT NULL;
+-- 幂等：同 branch_request_id 同来源同目标返回既有 created 新会话；异来源/异目标或仍 preparing 拒绝（CHAT_BRANCH_CONFLICT）；
+-- 新会话创建失败清理本次行；分支来源回链读 target_session_id 对应行，不另建第二来源表。
+
+CREATE TABLE business_branch_inherited_round ( -- 分支继承历史的只读终态证据（2026-12-28 登记，US-CLI-215，§8.14.1）
+  session_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,                 -- 继承消息 ID（与源会话同 ID；本表按新会话隔离，不撞源轮表主键）
+  terminal_at TEXT NOT NULL,                -- 来源轮终态时刻（原样继承）
+  worked_ms INTEGER NOT NULL DEFAULT 0 CHECK (worked_ms >= 0), -- 来源轮净执行耗时（原样继承）
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (session_id, message_id)
+);
+-- 只读继承结束时间与耗时；不复制任务监控、计费、结算与授权；快照/历史 rounds[] 合并投影并合成
+-- run_state=terminal、monitor=null 的只读轮；同一 session_id+message_id 幂等覆盖。
 
 CREATE TABLE business_attachment_grant (  -- 单次授权（术语表 A.2.4）：预览/系统打开/预览联网/编辑共用一张表（2026-12-04 附件整改去 attachment_add）
   grant_id TEXT PRIMARY KEY,

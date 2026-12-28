@@ -270,3 +270,56 @@ describe("消息外活动指示（W9）", () => {
     expect(css).toMatch(/\.uw-chat-activity-icon\.is-running \.uw-chat-activity-atom-shape\s*\{[^}]*animation:\s*uw-chat-atom-breathe/s);
   });
 });
+
+describe("消息级分支入口（US-CLI-215）", () => {
+  it("完成且有模型正文的助手消息显示分支图标，点击触发 onBranch", async () => {
+    const onBranch = vi.fn();
+    render(<AssistantFooter
+      item={item({
+        lifecycle: "completed",
+        terminal: { finished_reason: "completed" },
+        blocks: [{ type: "text", id: "b1", markdown: "已完成", stream_state: "done" }],
+      })}
+      extras={{ lifecycle: "completed", terminalAt: "2026-12-08T02:03:04+00:00" }}
+      onBranch={onBranch}
+    />);
+    const button = screen.getByRole("button", { name: "从此处创建新的分支任务" });
+    expect(button).toBeInTheDocument();
+    await userEvent.click(button);
+    expect(onBranch).toHaveBeenCalledTimes(1);
+  });
+
+  it("失败/中断/无正文/运行态不显示分支入口", () => {
+    const onBranch = vi.fn();
+    const cases: Array<Partial<ChatItem>> = [
+      { lifecycle: "error", terminal: { finished_reason: "error" }, blocks: [{ type: "text", id: "b1", markdown: "失败前", stream_state: "done" }] },
+      { lifecycle: "interrupted", terminal: { finished_reason: "interrupted" }, blocks: [{ type: "text", id: "b1", markdown: "中断前", stream_state: "done" }] },
+      { lifecycle: "completed", terminal: { finished_reason: "completed" }, blocks: [{ type: "thinking", id: "t1", text: "仅在思考", stream_state: "done" }] },
+      { lifecycle: "running", terminal: undefined, blocks: [{ type: "text", id: "b1", markdown: "进行中", stream_state: "streaming" }] },
+    ];
+    for (const overrides of cases) {
+      const { unmount } = render(
+        <AssistantFooter item={item(overrides)} onBranch={onBranch} />,
+      );
+      expect(screen.queryByRole("button", { name: "从此处创建新的分支任务" })).toBeNull();
+      unmount();
+    }
+  });
+
+  it("创建中禁用分支按钮且不重复触发", async () => {
+    const onBranch = vi.fn();
+    render(<AssistantFooter
+      item={item({
+        lifecycle: "completed",
+        terminal: { finished_reason: "completed" },
+        blocks: [{ type: "text", id: "b1", markdown: "已完成", stream_state: "done" }],
+      })}
+      onBranch={onBranch}
+      branching
+    />);
+    const button = screen.getByRole("button", { name: "从此处创建新的分支任务" });
+    expect(button).toBeDisabled();
+    await userEvent.click(button);
+    expect(onBranch).not.toHaveBeenCalled();
+  });
+});

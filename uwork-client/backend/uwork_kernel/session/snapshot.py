@@ -24,7 +24,12 @@ from typing import Any
 
 from uwork_kernel.attachment.store import AttachmentStore
 from uwork_kernel.model.custom_store import BYOK_MODEL_PREFIX, CustomModelStore
+from uwork_kernel.session.branch_store import BranchStore
 from uwork_kernel.session.locks import SessionEditLocks
+from uwork_kernel.session.snapshot_support import (
+    _checklist_of,
+    _session_view_of,
+)
 from uwork_kernel.session.status import repair_stale_parked
 from uwork_kernel.session.store import ChatStore, DispatchRecord
 from uwork_kernel.session.title import SessionTitleStore
@@ -69,6 +74,7 @@ class ChatSnapshotService:
         self._edits = edits
         # 标题投影缓存（§8.17.5）：只读官方 name/naming.auto 与本地投影，不生成标题。
         self._title_store = SessionTitleStore(db_path)
+        self._branches = BranchStore(db_path)
         # 会话进入即连接器生命周期预热入口（不等待，不阻塞快照）。
         self._preheat = preheat
 
@@ -88,12 +94,15 @@ class ChatSnapshotService:
             official_name=_title_of(view),
             naming_auto=_naming_auto_of(view),
         )
+        branch_origin = self._branches.origin_of(session_id)
         async with self._locks.for_session(session_id):
             active = self._store.active_edit(self._account, session_id)
             if active is not None:
                 active = await self._settle_active(session_id, active)
                 if active is not None:
-                    return _editing_view(session_id, agent_id, active, title, title_source)
+                    return _editing_view(
+                        session_id, agent_id, active, title, title_source, branch_origin
+                    )
             history, official_status = await asyncio.gather(
                 self._official.history(agent_id, session_id),
                 self._official.status(agent_id, session_id),
@@ -139,6 +148,7 @@ class ChatSnapshotService:
                 "checklist": _checklist_of(fresh_view),
                 "active_edit": None,
                 "editing": False,
+                "branch_origin": branch_origin,
             }
 
     async def history(
@@ -170,7 +180,8 @@ class ChatSnapshotService:
 
     def _rounds(self, session_id: str, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         ids = [str(m["id"]) for m in messages if m.get("role") == "assistant"]
-        return [monitor_view(row) for row in self._pending.list_session(session_id, ids)]
+        rounds = [monitor_view(row) for row in self._pending.list_session(session_id, ids)]
+        return [*rounds, *self._branches.inherited_rounds(session_id, ids)]
 
     def _model_id_of(self, view: dict[str, Any]) -> str | None:
         """恢复产品模型身份：官方会话只存上游名，BYOK 凭据可反查本地 byok ID。"""
@@ -284,6 +295,7 @@ def _needs_cloud_round(record: PendingReplyRecord) -> bool:
 def _editing_view(
     session_id: str, agent_id: str, active: DispatchRecord,
     title: str = "", title_source: str | None = None,
+    branch_origin: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     return {
         "session_id": session_id,
@@ -291,6 +303,7 @@ def _editing_view(
         "editing": True,
         "title": title,
         "title_source": title_source,
+        "branch_origin": branch_origin,
         "active_edit": {
             "client_message_id": active.client_message_id,
             "target_message_id": active.target_message_id,
@@ -329,60 +342,6 @@ def _permission_mode_of(view: dict[str, Any]) -> str | None:
         mode = context.get("mode")
         return str(mode) if mode else None
     return None
-
-
-def _session_view_of(
-    views: list[dict[str, Any]], session_id: str
-) -> dict[str, Any] | None:
-    for view in views:
-        if not isinstance(view, dict):
-            continue
-        session = view.get("session", view)
-        if isinstance(session, dict) and str(session.get("id")) == session_id:
-            return view
-    return None
-
-
-def _checklist_of(view: dict[str, Any]) -> list[dict[str, Any]]:
-    """官方执行清单安全投影（§8.18）：只留 id/subject/state/blocks/blocked_by。
-
-    直接消费 ``session.state.tasks_context.tasks``，不建第二权威、不调用云端。
-    """
-    session = view.get("session", view)
-    state = session.get("state") if isinstance(session, dict) else None
-    context = state.get("tasks_context") if isinstance(state, dict) else None
-    tasks = context.get("tasks") if isinstance(context, dict) else None
-    if not isinstance(tasks, list):
-        return []
-    safe: list[dict[str, Any]] = []
-    for item in tasks:
-        if not isinstance(item, dict):
-            continue
-        task_id = item.get("id")
-        subject = item.get("subject")
-        state_value = item.get("state")
-        if not isinstance(task_id, str) or not task_id:
-            continue
-        if not isinstance(subject, str) or not subject:
-            continue
-        if not isinstance(state_value, str) or not state_value:
-            continue
-        safe.append(
-            {
-                "id": task_id,
-                "subject": subject,
-                "state": state_value,
-                "blocks": _string_list_of(item.get("blocks")),
-                "blocked_by": _string_list_of(item.get("blocked_by")),
-            }
-        )
-    return safe
-
-
-def _string_list_of(value: Any) -> list[str]:
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, str)]
 
 
 def _last_assistant_id(messages: list[dict[str, Any]]) -> str | None:

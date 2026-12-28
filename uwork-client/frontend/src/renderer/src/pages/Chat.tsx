@@ -9,7 +9,7 @@
   四域分流文案与动作）；「已派发」按本轮已成功提交的 permission_request_id 集合派生，
   失败回退只作用本次决定的请求；waiting_admission 重试复用同一组决定；
 - useRoundPolling 仅当前可见轮，轮读仅用于净执行时长与结束时间回填；
-- 不渲染「消耗明细」链接；LLM 回复无操作按钮（红线）。
+- 不渲染「消耗明细」链接；完成且有正文的助手回复 footer 提供复制与分支任务入口（US-CLI-215）。
 */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -19,8 +19,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Prompts } from "@ant-design/x";
 import { ArrowUpOutlined, ClockCircleOutlined, HourglassOutlined, LoadingOutlined } from "@ant-design/icons";
 import { useLocation, useNavigate } from "react-router";
-import { fromHistory } from "./chat/fromHistory";
-import type { SafeHistorySnapshot } from "./chat/fromHistory";
+import { fromHistory, branchOriginOf } from "./chat/fromHistory";
+import type { BranchOriginView, SafeHistorySnapshot } from "./chat/fromHistory";
 import { ChatView } from "./chat/ChatView";
 import { UserMessageAnchors, userAnchorEntriesOf } from "./chat/UserMessageAnchors";
 import { pendingTerminalOf } from "./chat/pendingTerminal";
@@ -43,6 +43,7 @@ import { AskUserCard } from "./chat/AskUserCard";
 import { isPermissionMode } from "./chat/UWorkChatProvider";
 import { isTerminalLifecycle } from "./chat/blocks/Blocks";
 import type { ChatItem, RoundSummary } from "./chat/model";
+import { errorMessage } from "../copy/errors";
 import { ChatComposer, type ComposerSpace } from "../components/ChatComposer";
 import { TaskMonitorPanel } from "./chat/TaskMonitorPanel";
 import { contentText, trimContentParts, type CapabilityReference, type ContentPart, type MonitorResource, type MonitorRound } from "../../../shared/chat-capabilities";
@@ -224,6 +225,8 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [historyModelId, setHistoryModelId] = useState<string | null>(null);
   const [snapshotTitle, setSnapshotTitle] = useState<string | null>(null);
+  const [branchOrigin, setBranchOrigin] = useState<BranchOriginView | null>(null);
+  const [branchingKey, setBranchingKey] = useState<string | null>(null);
   const [renamingSession, setRenamingSession] = useState(false);
   const [draftContextModel, setDraftContextModel] = useState<string | null>(null);
   /** 当前权限档（发送框选择器；新建会话缺省 accept_edits，会话内以快照回显为准）。 */
@@ -370,12 +373,14 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     if (sessionId === null) {
       setHistoryModelId(null);
       setSnapshotTitle(null);
+      setBranchOrigin(null);
       hasMoreRef.current = false;
       setHasMore(false);
       return;
     }
     let cancelled = false;
     setSnapshotTitle(null);
+    setBranchOrigin(null);
     hasMoreRef.current = true;
     setHasMore(true);
     if (window.uwork === undefined) return;
@@ -384,9 +389,11 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       const page = fromHistory(result.body as SafeHistorySnapshot);
       if (cancelled) return;
       if (page.modelId !== null) setHistoryModelId(page.modelId);
-      const title = (result.body as SafeHistorySnapshot).title;
+      const snapshotBody = result.body as SafeHistorySnapshot;
+      const title = snapshotBody.title;
       if (typeof title === "string" && title !== "") setSnapshotTitle(title);
-      const mode = (result.body as SafeHistorySnapshot).permission_mode;
+      setBranchOrigin(branchOriginOf(snapshotBody.branch_origin));
+      const mode = snapshotBody.permission_mode;
       setPermissionMode(isPermissionMode(mode) ? mode : null);
     });
     return () => { cancelled = true; };
@@ -918,9 +925,40 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     setResetKey((key) => key + 1);
   };
 
+  /** 从完成助手回复创建分支任务：成功切到新任务并刷新侧栏；失败保持当前视图并提示。 */
+  const branchFromReply = (item: ChatItem) => {
+    if (sessionId === null || branchingKey !== null) return;
+    const branchRequestId = crypto.randomUUID();
+    setBranchingKey(item.key);
+    void window.uwork.chat.branch({ sessionId, messageId: item.message_id, branchRequestId })
+      .then((result) => {
+        if (result.status === 200) {
+          const body = result.body as { session_id?: unknown; agent_id?: unknown };
+          const newSessionId = typeof body.session_id === "string" ? body.session_id : "";
+          const newAgentId = typeof body.agent_id === "string" && body.agent_id !== ""
+            ? body.agent_id
+            : agentId ?? "";
+          if (newSessionId === "") {
+            message.error("创建分支任务失败，请重试");
+            return;
+          }
+          message.success("已创建分支任务");
+          invalidateSidebar(queryClient);
+          navigate(`/chat/${encodeURIComponent(newSessionId)}/${encodeURIComponent(newAgentId)}`);
+          return;
+        }
+        if (result.status === 503) {
+          message.error("创建分支任务失败，请重试");
+          return;
+        }
+        message.error(errorMessage(result));
+      })
+      .catch(() => { message.error("创建分支任务失败，请重试"); })
+      .finally(() => { setBranchingKey(null); });
+  };
+
   /** 失败轮「重试」：新幂等键重发原用户消息（文本/内容片段/附件/模型/空间一致）。 */
-  const retryFailedTurn = (item: ChatItem) => {
-    if (chat.isRequesting || roundRunning || editLocked) return;
+  const retryFailedTurn = (item: ChatItem) => {    if (chat.isRequesting || roundRunning || editLocked) return;
     const sourceAttachments = item.blocks.flatMap((block) => (
       block.type === "attachment"
         ? [{
@@ -1709,6 +1747,25 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       <div className={chatBodyClassOf(layoutState)}>
         <div className="uw-chat-main">
         <div className="uw-chat-col" ref={listRef}>
+          {!emptyLayout && branchOrigin !== null && (
+            <div
+              className="uw-chat-branch-origin"
+              role="note"
+              aria-label={`分支自 ${branchOrigin.source_title || "未命名任务"}`}
+            >
+              <span className="uw-chat-branch-origin-label">分支自</span>
+              <button
+                type="button"
+                className="uw-chat-branch-origin-source"
+                title={branchOrigin.source_title || "未命名任务"}
+                onClick={() => navigate(
+                  `/chat/${encodeURIComponent(branchOrigin.source_session_id)}/${encodeURIComponent(branchOrigin.source_agent_id || agentId || "")}`,
+                )}
+              >
+                {branchOrigin.source_title || "未命名任务"}
+              </button>
+            </div>
+          )}
           {loadingEarlier && (
             <div className="uw-chat-earlier-status" role="status">正在加载更早消息…</div>
           )}
@@ -1743,6 +1800,8 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
                 onTerminalRecheck={recheckAdmission}
                 noticeOwnerKey={noticePending?.key ?? null}
                 inlineOwnerKey={noticePending === null && pendingTerminal !== null ? pendingTerminal.key : null}
+                onBranch={branchFromReply}
+                branchingKey={branchingKey}
                 onUserAction={(action, item) => {
                   if (action === "copy") return; // 复制在 UserMessageView 内处理
                   editUserMessage(item);

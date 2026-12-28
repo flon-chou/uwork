@@ -1839,6 +1839,50 @@ button.uw-step-row:hover {
   font-size: var(--uw-text-xs);
 }
 
+/* 分支任务来源分隔线（US-CLI-215）：会话顶部细分隔线 + 可点击源任务标题 */
+.uw-chat-branch-origin {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  min-width: 0;
+  padding: var(--uw-space-1) 0;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+.uw-chat-branch-origin::before,
+.uw-chat-branch-origin::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--uw-border-default);
+}
+.uw-chat-branch-origin-label {
+  flex: none;
+}
+.uw-chat-branch-origin-source {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 60%;
+  padding: 0;
+  border: none;
+  border-radius: var(--uw-radius-sm);
+  background: transparent;
+  color: var(--uw-text-secondary);
+  font: inherit;
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.uw-chat-branch-origin-source:hover {
+  color: var(--uw-text-primary);
+  text-decoration: underline;
+}
+.uw-chat-branch-origin-source:focus-visible {
+  box-shadow: 0 0 0 2px var(--uw-action-ring);
+}
+
 /* —— Task 13：XMarkdown 渲染面（§15/§18；零色值字面量，色轴全部走 token） —— */
 
 /* 围栏代码：内部滚动，长代码不撑破气泡（U-3：max-width 修全宽出血） */

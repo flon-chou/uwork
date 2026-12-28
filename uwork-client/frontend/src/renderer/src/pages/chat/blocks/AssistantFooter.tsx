@@ -11,7 +11,7 @@
 */
 
 import { useContext, useEffect, useRef, useState } from "react";
-import { CopyOutlined } from "@ant-design/icons";
+import { BranchesOutlined, CopyOutlined } from "@ant-design/icons";
 import { Button, Typography } from "antd";
 import { providerErrorTitle, terminalUserText } from "../model";
 import type { ChatBlock, ChatItem } from "../model";
@@ -150,12 +150,16 @@ export function systemEndOf(
  * 消息外下方 footer（W7b/W9；D4）：运行态 footer 行只显示活动指示（占复制位）；
  * 终态才显示正文复制＋核对入口＋真实结束时间（缺记录明示「结束时间未记录」）。
  */
-export function AssistantFooter({ item, extras, terminalActions }: {
+export function AssistantFooter({ item, extras, terminalActions, onBranch, branching = false }: {
   item: ChatItem;
   extras?: AssistantExtras;
   terminalActions?: TerminalCheckActions;
+  /** 分支任务入口（仅完成且有模型正文的助手消息显示；US-CLI-215）。 */
+  onBranch?: () => void;
+  branching?: boolean;
 }) {
   const [copyFailed, setCopyFailed] = useState(false);
+  const editLocked = useContext(EditGateContext);
   const copyTimerRef = useRef<number | null>(null);
   useEffect(() => () => {
     if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
@@ -163,6 +167,7 @@ export function AssistantFooter({ item, extras, terminalActions }: {
   const phase = activityPhaseOf(item, extras);
   const bodyText = modelBodyTextOf(item.blocks);
   const terminal = isTerminalLifecycle(item.lifecycle);
+  const showBranch = item.lifecycle === "completed" && bodyText !== "" && onBranch !== undefined;
   const endTime = terminal ? endTimeOf(extras?.terminalAt) : null;
   const copy = (): void => {
     const done = (ok: boolean): void => {
@@ -191,6 +196,19 @@ export function AssistantFooter({ item, extras, terminalActions }: {
         {bodyText !== "" && (
           <button type="button" className="uw-chat-user-action" title="复制" aria-label="复制回复" onClick={copy}>
             <CopyOutlined />
+          </button>
+        )}
+        {showBranch && (
+          <button
+            type="button"
+            className="uw-chat-user-action"
+            title="从此处创建新的分支任务"
+            aria-label="从此处创建新的分支任务"
+            disabled={editLocked || branching}
+            aria-busy={branching || undefined}
+            onClick={() => { if (!branching) onBranch?.(); }}
+          >
+            <BranchesOutlined />
           </button>
         )}
         {copyFailed && (

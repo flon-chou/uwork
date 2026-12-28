@@ -10,6 +10,21 @@ from uwork_kernel.model.config import platform_credential_data
 from uwork_kernel.platform.identity import sign_ticket
 from uwork_kernel.platform.observability import current_trace_headers
 from uwork_kernel.platform.runtime_auth import GATEWAY_TOKEN_PLACEHOLDER
+from uwork_kernel.transport.client_support import (
+    _agent_id,
+    _chat_config,
+    _credential_drifted,
+    _route_key,
+)
+from uwork_kernel.transport.client_support import (
+    history_message as history_message,
+)
+from uwork_kernel.transport.client_support import (
+    queue_evidence as queue_evidence,
+)
+from uwork_kernel.transport.client_support import (
+    reply_after as reply_after,
+)
 from uwork_kernel.transport.internal import INTERNAL_MODE_KEY, MODE_INTERNAL_HEADER
 
 # re-export（既有 import 面稳定；冗余别名形式防 ruff 误删）
@@ -193,6 +208,34 @@ class OfficialClient:
         body = await self._request("POST", "/sessions/", json=payload, expected=(201,))
         return str(body.get("session_id", ""))
 
+    async def create_session(
+        self,
+        agent_id: str,
+        *,
+        workspace_id: str,
+        name: str,
+        chat_model_config: dict[str, Any] | None,
+        fallback_chat_model_config: dict[str, Any] | None = None,
+        knowledge_config: dict[str, Any] | None = None,
+    ) -> str:
+        """创建独立官方会话（分支任务：显式标题＋复制来源配置；不落首条消息）。"""
+        payload: dict[str, Any] = {
+            "agent_id": agent_id,
+            "workspace_id": workspace_id,
+            "name": name,
+        }
+        if chat_model_config is not None:
+            payload["chat_model_config"] = chat_model_config
+        if fallback_chat_model_config is not None:
+            payload["fallback_chat_model_config"] = fallback_chat_model_config
+        if knowledge_config is not None:
+            payload["knowledge_config"] = knowledge_config
+        body = await self._request("POST", "/sessions/", json=payload, expected=(201,))
+        session_id = str(body.get("session_id", ""))
+        if session_id == "":
+            raise OfficialClientError("官方建会话响应缺少 session_id")
+        return session_id
+
     async def rename_session(self, agent_id: str, session_id: str, name: str) -> None:
         """手动改名 transport 封装（官方 PATCH sessions；签名不含轮次上下文）。"""
         await self._request(
@@ -327,71 +370,3 @@ class OfficialClient:
             params={"agent_id": agent_id},
             expected=(204,),
         )
-
-
-def _route_key(method: str, path: str) -> str:
-    if method not in ("GET", "POST", "PATCH", "DELETE"):
-        return path
-    parts = path.strip("/").split("/")
-    if len(parts) >= 2 and parts[0] == "sessions":
-        parts[1] = "{id}"
-    elif len(parts) >= 2 and parts[0] == "credential":
-        parts[1] = "{id}"
-    return "/" + "/".join(parts) + ("/" if path.endswith("/") else "")
-
-
-def _agent_id(body: dict[str, Any], name: str) -> str:
-    for item in body.get("agents", []):
-        if item.get("data", {}).get("name") == name:
-            return str(item.get("id", ""))
-    return ""
-
-
-def _chat_config(config: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "type": str(config["type"]),
-        "credential_id": str(config["credential_id"]),
-        "model": str(config["model"]),
-        "model_class": str(config.get("model_class", "")),
-        "parameters": dict(config.get("parameters", {})),
-    }
-
-
-def history_message(history: dict[str, Any], client_message_id: str) -> dict[str, Any] | None:
-    """按官方 metadata 幂等键定位用户消息，不解析正文。"""
-    return next(
-        (
-            message
-            for message in history.get("messages", [])
-            if message.get("metadata", {}).get("client_message_id") == client_message_id
-        ),
-        None,
-    )
-
-
-def queue_evidence(queue: list[dict[str, Any]], client_message_id: str) -> str | None:
-    """按 metadata 幂等键在官方待发送队列中定位 queue_item。"""
-    for item in queue:
-        inputs = item.get("input", [])
-        if not isinstance(inputs, list):
-            inputs = [inputs]
-        if any(
-            msg.get("metadata", {}).get("client_message_id") == client_message_id
-            for msg in inputs
-        ):
-            return str(item["id"])
-    return None
-
-
-def reply_after(history: dict[str, Any], message: dict[str, Any]) -> str | None:
-    """官方历史中该用户消息之后第一条 assistant 消息 ID，即本轮 reply 定位。"""
-    messages = history.get("messages", [])
-    for item in messages[messages.index(message) + 1 :]:
-        if item.get("role") == "assistant":
-            return str(item.get("id"))
-    return None
-
-
-def _credential_drifted(current: dict[str, Any], authoritative: dict[str, Any]) -> bool:
-    keys = ("type", "name", "api_key", "base_url")
-    return any(str(current.get(key, "")) != str(authoritative.get(key, "")) for key in keys)

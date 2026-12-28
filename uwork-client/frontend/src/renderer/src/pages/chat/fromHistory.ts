@@ -44,11 +44,38 @@ export interface SafeHistorySnapshot {
   title_source?: unknown;
   /** 官方会话权限档回显（2026-12-01 整改轮）：字符串三档，renderer 用守卫归一。 */
   permission_mode?: unknown;
+  /** 分支来源回链（US-CLI-215）：仅分支会话携带。 */
+  branch_origin?: unknown;
   lifecycle?: unknown;
   status?: unknown;
   current_round?: unknown;
   messages?: unknown;
   has_more?: unknown;
+}
+
+export interface BranchOriginView {
+  source_session_id: string;
+  source_agent_id: string;
+  source_message_id: string;
+  source_title: string;
+}
+
+/** 分支来源守卫（main 已白名单投影，renderer 再做一次形状校验）。 */
+export function branchOriginOf(value: unknown): BranchOriginView | null {
+  if (typeof value !== "object" || value === null) return null;
+  const source = value as Record<string, unknown>;
+  if (
+    typeof source.source_session_id !== "string"
+    || typeof source.source_agent_id !== "string"
+    || typeof source.source_message_id !== "string"
+    || typeof source.source_title !== "string"
+  ) return null;
+  return {
+    source_session_id: source.source_session_id,
+    source_agent_id: source.source_agent_id,
+    source_message_id: source.source_message_id,
+    source_title: source.source_title,
+  };
 }
 
 export interface SafeActiveEdit {

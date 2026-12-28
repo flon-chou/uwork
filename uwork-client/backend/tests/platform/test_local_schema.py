@@ -25,6 +25,8 @@ PLATFORM_TABLES = {
     "business_chat_attachment",
     "business_chat_attachment_ref",
     "business_attachment_grant",
+    "business_session_branch",
+    "business_branch_inherited_round",
     "business_audit_outbox",
     "system_preference_cache",
     "business_automation_task_definition",

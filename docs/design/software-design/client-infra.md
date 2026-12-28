@@ -196,6 +196,7 @@
 ## 11.16 聊天窗口消息操作与轮次展示（2026-11-29 聊天窗口重设计登记）
 
 - **消息操作收敛**：用户消息仅「复制」与「重新编辑」两个操作；重新编辑载入原文与可用附件进入编辑模式，确认后按「编辑截断重发」（术语表 A.2.4）执行——截断目标消息及后续上下文，以新发送幂等键重新发送（§8.14 `edit-and-resend`）；unknown 显示「正在核对编辑」、保持截断视图并禁用发送/删除，不自动重发；编辑中快照（`editing=true`）渲染层不落地，由恢复态轮询收口（2026-12-05 编辑截断重发整改登记）。LLM 消息在内容外下方显示适用操作与真实结束时间，规则见 §11.17.8（2026-12-07 九项基线修订，取代原「不显示操作按钮」）。
+- **LLM 消息分支入口与快照回链（2026-12-28，US-CLI-215）**：仅完成且有模型正文的助手消息 footer 在复制按钮旁显示分支图标（title／aria-label「从此处创建新的分支任务」，创建中禁用）；点击经白名单 IPC `chat:branch({sessionId, messageId, branchRequestId})` 代理内核 `POST /v1/chat/{session_id}/messages/{message_id}/branch`，`branchRequestId` 由渲染层生成 UUID 且在单次点击内稳定，用于幂等重试；成功返回 `{session_id, agent_id, title}`，渲染层提示已创建、刷新侧栏并切到新任务，失败提示原因且不改当前视图。快照 `branch_origin` 经 main `SafeSnapshot` 白名单投影（只放行 `source_session_id`/`source_agent_id`/`source_message_id`/`source_title` 四个字符串）供会话顶部「分支自」回链分隔线使用；点击切回源任务。点赞／点踩不在本轮范围，footer 不增加无真实入口的按钮。
 - **消耗明细入口收敛**：聊天窗口不显示「消耗明细」链接，账本查看唯一入口在计费页（§5.9 轮次账本视图）；轮次尾部按 open（观测/估算、余额或等待）／closing（「正在收尾」，可刷新）／closed（最终金额＋精度摘要＋尾差）／mixed（部分明细仍估算）／nonbillable/admission_rejected/syncing/error 各自文案呈现；云端金额、closing 与容量可延迟展示，但不因本地超时或轮询失败推断执行终态。
 - **轮次归因**：`RoundSummary.state_version` 对 billable 轮来自云端批次、对免计费轮来自本地，并以 `version_source=cloud|local` 明示；云端 `execution_state`（§5.5.2 枚举）与 `GuardService` 读取口径（§5.5.2 第 4 条）是容量提示与停止判定的唯一权威，仅当前可见聊天轮轮询，旧 `state_version` 响应忽略，不设主进程轮询服务。
 - **单 Provider**：渲染层根唯一 XProvider（主题与 zhCN locale 由其传入，不嵌套第二套 ConfigProvider）；同一时刻只持有一个 useXChat store 与一个 Provider，外部切换走 abort→清空→snapshot→attach 屏障（§8.14 snapshot）；活动流代际（术语表 A.2.4 `stream_id`）隔离旧事件。

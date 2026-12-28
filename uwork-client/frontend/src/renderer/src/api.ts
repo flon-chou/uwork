@@ -633,6 +633,10 @@ interface UworkBridge {
     reconcile: (clientMessageId: string) => Promise<AuthCallResult>;
     /** 编辑截断重发（Task 15 端点；请求期间不乐观截断，unknown 由 renderer 周期重读 snapshot 收口）。 */
     editAndResend: (input: EditResendCommand) => Promise<EditResendResult>;
+    /** 消息级分支任务（US-CLI-215；成功返回 {session_id, agent_id, title}）。 */
+    branch: (input: {
+      sessionId: string; messageId: string; branchRequestId: string;
+    }) => Promise<AuthCallResult>;
     /** 重启后未完成发送/编辑核对（body.dispatches 为 DispatchRecord 行投影，PendingDispatchView）。 */
     pendingDispatches: (
       ownerType: "draft" | "session",

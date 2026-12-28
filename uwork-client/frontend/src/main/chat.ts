@@ -146,6 +146,21 @@ function parseSendInput(input: unknown): Record<string, unknown> | null {
 
 // —— 编辑重发载荷校验（内核 edit-and-resend 同形状；Task 15 端点，独立于 send）——
 
+function parseBranchInput(input: unknown): {
+  sessionId: string; messageId: string; branchRequestId: string;
+} | null {
+  if (typeof input !== "object" || input === null) return null;
+  const source = input as Record<string, unknown>;
+  const sessionId = readString(source, "sessionId", "session_id");
+  const messageId = readString(source, "messageId", "message_id");
+  const branchRequestId = readString(source, "branchRequestId", "branch_request_id");
+  if (sessionId === undefined || messageId === undefined || branchRequestId === undefined) {
+    return null;
+  }
+  if (!UUID_RE.test(branchRequestId)) return null;
+  return { sessionId, messageId, branchRequestId };
+}
+
 function parseEditResendInput(input: unknown): Record<string, unknown> | null {
   if (typeof input !== "object" || input === null) return null;
   const source = input as Record<string, unknown>;
@@ -1013,6 +1028,31 @@ export function registerChatIpc(
 
   // 编辑截断重发（Task 15 端点：POST /v1/chat/{sid}/messages/{mid}/edit-and-resend；
   // 200 DispatchRecord、409 冲突、422、502 原样透传，不投影 DispatchRecord 正文）
+  ipcMain.handle("chat:branch", async (_e, input: unknown) => {
+    const ownership = captureOwnership();
+    if (ownership === null) return unauthorized;
+    const payload = parseBranchInput(input);
+    if (payload === null) {
+      return {
+        status: 422,
+        body: { detail: "branch 载荷需含 sessionId、messageId 与 UUID branchRequestId" },
+      };
+    }
+    try {
+      const response = await kernelFetch(
+        `/v1/chat/${encodeURIComponent(payload.sessionId)}/messages/${encodeURIComponent(payload.messageId)}/branch`,
+        { method: "POST", body: JSON.stringify({ branch_request_id: payload.branchRequestId }) },
+      );
+      if (!isOwned(ownership)) return unauthorized;
+      const body = await readJson(response);
+      if (!isOwned(ownership)) return unauthorized;
+      return { status: response.status, body };
+    } catch (error) {
+      if (!isOwned(ownership)) return unauthorized;
+      return { status: 503, code: "CHAT_BRANCH_FAILED", detail: String(error), body: {} };
+    }
+  });
+
   ipcMain.handle("chat:editAndResend", async (_e, input: unknown) => {
     const ownership = captureOwnership();
     if (ownership === null) return unauthorized;

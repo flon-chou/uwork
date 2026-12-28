@@ -141,6 +141,8 @@ const uworkStub: Window["uwork"] = {
     reconcile: () => ok({}),
     // Task 16：编辑截断重发桥成员（新面必选，空态 stub 补形）
     editAndResend: () => ok({ status: "accepted" }),
+    // US-CLI-215：消息级分支任务桥成员（新面必选，空态 stub 补形）
+    branch: () => ok({ session_id: "s-new", agent_id: "agent-1", title: "分支" }),
     pendingDispatches: () => ok({ dispatches: [] }),
     getDispatch: () => ok({ status: "accepted" }),
     attachReady: () => Promise.resolve({ ok: true, count: 0 }),

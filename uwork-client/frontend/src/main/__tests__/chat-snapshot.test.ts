@@ -446,3 +446,32 @@ describe("畸形工具输入快照投影（复审收口）", () => {
     expect(serialized).not.toContain("raw:");
   });
 });
+
+describe("分支来源安全投影（US-CLI-215）", () => {
+  it("branch_origin 只放行四个字符串字段，其余字段不外发", () => {
+    const safe = projectSnapshotForRenderer({
+      ...RAW_SNAPSHOT,
+      branch_origin: {
+        source_session_id: "s-src",
+        source_agent_id: "agent-1",
+        source_message_id: "a-2",
+        source_title: "源任务",
+        secret_path: "/Users/nobody/private",
+      },
+    });
+    expect(safe.branch_origin).toEqual({
+      source_session_id: "s-src",
+      source_agent_id: "agent-1",
+      source_message_id: "a-2",
+      source_title: "源任务",
+    });
+    expect(JSON.stringify(safe)).not.toContain("private");
+  });
+
+  it("非分支快照不携带 branch_origin；畸形来源被丢弃", () => {
+    const plain = projectSnapshotForRenderer(RAW_SNAPSHOT);
+    expect(plain.branch_origin).toBeUndefined();
+    const broken = projectSnapshotForRenderer({ ...RAW_SNAPSHOT, branch_origin: { source_session_id: 1 } });
+    expect(broken.branch_origin).toBeUndefined();
+  });
+});

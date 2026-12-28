@@ -72,6 +72,22 @@ INDIRECT: dict[str, tuple[str, str]] = {
         "tests/attachment/test_attachment_api.py",
         "附件查询经 attachment.service / attachment.store 覆盖",
     ),
+    "uwork_kernel.attachment.branch_clone": (
+        "tests/session/test_chat_branch.py",
+        "分支历史附件复制与消息块改写经 dispatch.branch 调用覆盖",
+    ),
+    "uwork_kernel.space.branch_binding": (
+        "tests/session/test_chat_branch.py",
+        "分支空间绑定预检与失败清理经 dispatch.branch 调用覆盖",
+    ),
+    "uwork_kernel.session.snapshot_support": (
+        "tests/session/test_chat_snapshot.py",
+        "快照安全投影辅助经 ChatSnapshotService 覆盖",
+    ),
+    "uwork_kernel.transport.client_support": (
+        "tests/session/test_chat_snapshot.py",
+        "官方客户端纯辅助经 transport.client 覆盖",
+    ),
     "uwork_kernel.attachment.send": (
         "tests/dispatch/test_chat_send.py",
         "附件随消息发送经 dispatch.send 覆盖",

@@ -55,12 +55,21 @@ export interface SafeMessage {
   finished_reason?: string;
 }
 
+export interface BranchOrigin {
+  source_session_id: string;
+  source_agent_id: string;
+  source_message_id: string;
+  source_title: string;
+}
+
 export interface SafeSnapshot {
   session_id: string;
   agent_id: string;
   editing: boolean;
   active_edit: Record<string, unknown> | null;
   event_cursor?: unknown;
+  /** 分支来源回链（§8.14.1；仅分支会话携带，非分支缺省）。 */
+  branch_origin?: BranchOrigin;
   /** 进行中轮起点游标（内核 §8.17.2；无进行中轮为 null）。 */
   round_start_cursor?: unknown;
   /** 主进程记录的最后已知事件游标（本次快照写入前值，§11.17.5）。 */
@@ -110,6 +119,20 @@ function safeActiveEdit(value: unknown): Record<string, unknown> | null {
     if (typeof source[key] === "string") safe[key] = source[key];
   }
   return safe;
+}
+
+/** 分支来源白名单投影：只放行四个字符串字段，其余字段不外发。 */
+export function safeBranchOrigin(value: unknown): BranchOrigin | null {
+  if (typeof value !== "object" || value === null) return null;
+  const source = value as Record<string, unknown>;
+  const fields = ["source_session_id", "source_agent_id", "source_message_id", "source_title"] as const;
+  if (!fields.every((key) => typeof source[key] === "string")) return null;
+  return {
+    source_session_id: source.source_session_id as string,
+    source_agent_id: source.source_agent_id as string,
+    source_message_id: source.source_message_id as string,
+    source_title: source.source_title as string,
+  };
 }
 
 /** 官方 status＋pending.run_state 合并映射 lifecycle（设计 §5.2）。 */
@@ -381,6 +404,7 @@ export function projectSnapshotForRenderer(raw: unknown): SafeSnapshot {
   const sessionId = typeof source.session_id === "string" ? source.session_id : "";
   const agentId = typeof source.agent_id === "string" ? source.agent_id : "";
   const activeEdit = safeActiveEdit(source.active_edit);
+  const branchOrigin = safeBranchOrigin(source.branch_origin);
   if (source.editing === true) {
     return {
       session_id: sessionId,
@@ -388,6 +412,7 @@ export function projectSnapshotForRenderer(raw: unknown): SafeSnapshot {
       editing: true,
       active_edit: activeEdit,
       lifecycle: "editing",
+      ...(branchOrigin !== null ? { branch_origin: branchOrigin } : {}),
     };
   }
   const refs = refIndex(source.attachment_refs);
@@ -410,6 +435,7 @@ export function projectSnapshotForRenderer(raw: unknown): SafeSnapshot {
     attachments,
   };
   if (source.event_cursor !== undefined) safe.event_cursor = source.event_cursor;
+  if (branchOrigin !== null) safe.branch_origin = branchOrigin;
   if (source.round_start_cursor !== undefined) safe.round_start_cursor = source.round_start_cursor;
   if (source.last_known_cursor !== undefined) safe.last_known_cursor = source.last_known_cursor;
   if (typeof source.model_id === "string" || source.model_id === null) safe.model_id = source.model_id;

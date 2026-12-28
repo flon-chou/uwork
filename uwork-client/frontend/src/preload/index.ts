@@ -419,6 +419,9 @@ const api = {
       ipcRenderer.invoke("chat:reconcile", clientMessageId),
     /** 编辑截断重发（Task 15 端点；独立桥成员，不并入 chat:send）。 */
     editAndResend: (input: unknown) => ipcRenderer.invoke("chat:editAndResend", input),
+    /** 消息级分支任务（US-CLI-215；内核 POST .../branch）。 */
+    branch: (input: { sessionId: string; messageId: string; branchRequestId: string }) =>
+      ipcRenderer.invoke("chat:branch", input),
     pendingDispatches: (ownerType: "draft" | "session", ownerId: string) =>
       ipcRenderer.invoke("chat:pendingDispatches", ownerType, ownerId),
     /** 单派发读取（含失活受理判定；失败落 failed＋CHAT_DISPATCH_ORPHANED/CHAT_DISPATCH_SETUP_FAILED）。 */

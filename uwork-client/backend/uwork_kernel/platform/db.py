@@ -55,6 +55,8 @@ def assert_local_schema(account_dir: Path) -> None:
         "business_capability_state",
         "business_space_kb",
         "business_kb_doc_summary",
+        "business_session_branch",
+        "business_branch_inherited_round",
     }
     missing = missing | (required_tables - tables)
     if missing:

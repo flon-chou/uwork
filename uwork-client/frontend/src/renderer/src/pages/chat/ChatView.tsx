@@ -1,7 +1,7 @@
 /** 气泡列表（聊天窗口重设计 Task 12；计划 §14 Step5；设计 §5.2/§17）。
 
 消费 useActiveChat 的 MessageInfo<ChatMessage>[] store：用户消息右实底（复制/重新编辑），
-助手消息左裸排（无操作按钮），系统消息弱化；块渲染统一走 blocks/Blocks。
+助手消息左裸排（终态 footer 复制/分支与结束时间），系统消息弱化；块渲染统一走 blocks/Blocks。
 */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
@@ -40,6 +40,10 @@ export interface ChatViewProps {
   noticeOwnerKey?: string | null;
   /** 提示条关闭时改由气泡结论行内联承接动作的待处理终态键。 */
   inlineOwnerKey?: string | null;
+  /** 从助手回复创建分支任务（US-CLI-215；仅完成且有正文的助手消息显示入口）。 */
+  onBranch?: (item: ChatItem) => void;
+  /** 正在创建分支的消息键（请求中禁用防连点）。 */
+  branchingKey?: string | null;
 }
 
 /** 终态动作面 → 气泡结论行内联文字动作（提示条关闭后的替代入口）。 */
@@ -69,6 +73,7 @@ export function ChatView({
   messages, sessionKey = "", listRef: externalListRef,
   onUserAction, onTerminalRetry, onTerminalReconcile, onTerminalRecheck,
   assistantExtras, attachmentActions, onListScroll, noticeOwnerKey = null, inlineOwnerKey = null,
+  onBranch, branchingKey = null,
 }: ChatViewProps) {
   const latestUserId = (() => {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -298,6 +303,8 @@ export function ChatView({
                 item={item}
                 extras={assistantExtras?.(entry.message)}
                 terminalActions={owned ? undefined : terminalActionsOf(item, entry)}
+                onBranch={onBranch === undefined ? undefined : () => onBranch(item)}
+                branching={branchingKey === key}
               />
             );
           },

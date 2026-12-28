@@ -14,6 +14,10 @@ from pydantic import BaseModel, ValidationError
 
 from uwork_kernel.attachment.store import AttachmentStoreError
 from uwork_kernel.capability.references import ReferenceError
+from uwork_kernel.dispatch.branch import (
+    CHAT_BRANCH_TARGET_INVALID,
+    ChatBranchRejected,
+)
 from uwork_kernel.dispatch.edit import ChatEditRejected
 from uwork_kernel.dispatch.send import SendPayloadConflict, SendPayloadInvalid
 from uwork_kernel.hitl.mode import (
@@ -61,8 +65,8 @@ async def mapped[T](operation: Callable[[], Awaitable[T]]) -> T:
     try:
         return await operation()
     except (
-        ChatEditRejected, ReferenceError, SendPayloadConflict, SendPayloadInvalid,
-        AttachmentStoreError, PermissionModeApplyError, SpaceError,
+        ChatBranchRejected, ChatEditRejected, ReferenceError, SendPayloadConflict,
+        SendPayloadInvalid, AttachmentStoreError, PermissionModeApplyError, SpaceError,
         ModelConfigUnavailable, OfficialClientError, LookupError,
     ) as exc:
         raise chat_http_error(exc) from exc
@@ -70,6 +74,9 @@ async def mapped[T](operation: Callable[[], Awaitable[T]]) -> T:
 
 def chat_http_error(exc: Exception) -> HTTPException:
     """发送/编辑/对账域错误 → HTTP（空间域/模型域/官方调用失败均带已登记码）。"""
+    if isinstance(exc, ChatBranchRejected):
+        status = 422 if exc.code == CHAT_BRANCH_TARGET_INVALID else 409
+        return HTTPException(status, detail={"code": exc.code, "message": exc.message})
     if isinstance(exc, ChatEditRejected):
         return HTTPException(409, detail={"code": exc.code, "message": exc.message})
     if isinstance(exc, ReferenceError):

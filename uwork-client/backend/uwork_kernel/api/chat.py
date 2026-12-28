@@ -28,6 +28,11 @@ from uwork_kernel.api.chat_errors import (
 from uwork_kernel.api.team import register_team_route
 from uwork_kernel.api.title import register_title_route
 from uwork_kernel.capability.references import ReferenceDirectory, ReferenceError
+from uwork_kernel.dispatch.branch import (
+    BranchCommand,
+    BranchRequest,
+    ChatBranchService,
+)
 from uwork_kernel.dispatch.edit import ChatEditService, EditResendCommand
 from uwork_kernel.dispatch.send import (
     ChatSendService,
@@ -116,6 +121,14 @@ def build_chat_router(
     snapshot = ChatSnapshotService(
         account_id=account_id, db_path=db_path, official=official, locks=edit_locks,
         edits=edits, preheat=preheat,
+    )
+    branch = ChatBranchService(
+        account_id=account_id,
+        db_path=db_path,
+        storage=storage,
+        official=official,
+        spaces=spaces,
+        locks=edit_locks,
     )
     sidebar = ChatSidebarService(
         account_id=account_id, db_path=db_path, official=official, spaces=spaces,
@@ -243,6 +256,28 @@ def build_chat_router(
             ) from exc
         record = await mapped(lambda: edits.edit_and_resend(command))
         return asdict(record)
+
+    @router.post("/v1/chat/{session_id}/messages/{message_id}/branch")
+    async def post_branch(
+        session_id: str, message_id: str, request: Request
+    ) -> dict[str, Any]:
+        payload = await parse_request(request, BranchRequest, code=CHAT_DISPATCH_INVALID)
+        try:
+            uuid.UUID(payload.branch_request_id)
+        except ValueError as exc:
+            raise HTTPException(
+                422,
+                detail={
+                    "code": CHAT_DISPATCH_INVALID,
+                    "message": "branch_request_id 必须为 UUID",
+                },
+            ) from exc
+        command = BranchCommand(
+            branch_request_id=payload.branch_request_id,
+            session_id=session_id,
+            message_id=message_id,
+        )
+        return await mapped(lambda: branch.branch(command))
 
     @router.patch("/v1/sessions/{session_id}/model")
     async def patch_model(session_id: str, request: Request) -> Response:

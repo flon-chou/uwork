@@ -212,6 +212,30 @@ CREATE TABLE business_chat_attachment_ref ( -- 消息块↔附件多对多引用
 CREATE INDEX ix_attachment_ref_message
   ON business_chat_attachment_ref (source_message_id, source_block_id);
 
+CREATE TABLE business_session_branch (      -- 消息级分支来源与幂等（2026-12-28 登记，US-CLI-215，§8.14.1）
+  branch_request_id TEXT PRIMARY KEY,       -- 分支请求幂等键（renderer 生成 UUID）
+  account_id TEXT NOT NULL,
+  source_session_id TEXT NOT NULL,
+  source_agent_id TEXT NOT NULL,
+  source_message_id TEXT NOT NULL,
+  source_title TEXT NOT NULL,               -- 分支时刻源任务显示标题快照（源删除后回链仍可显示）
+  target_session_id TEXT,                   -- 官方新会话 ID（创建后立即回填）
+  target_agent_id TEXT,
+  status TEXT NOT NULL CHECK (status IN ('preparing','created')),
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX uq_session_branch_target ON business_session_branch (target_session_id)
+  WHERE target_session_id IS NOT NULL;
+
+CREATE TABLE business_branch_inherited_round ( -- 分支继承历史的只读终态证据（2026-12-28 登记，US-CLI-215，§8.14.1）
+  session_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  terminal_at TEXT NOT NULL,
+  worked_ms INTEGER NOT NULL DEFAULT 0 CHECK (worked_ms >= 0),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (session_id, message_id)
+);
+
 CREATE TABLE business_attachment_grant (  -- 单次授权（术语表 A.2.4）：附件预览/系统打开/预览联网/编辑共用一张表
   grant_id TEXT PRIMARY KEY,
   account_id TEXT NOT NULL,

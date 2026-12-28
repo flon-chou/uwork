@@ -53,6 +53,15 @@ class CapabilityStateStore:
                     "SELECT capability_id FROM business_capability_state WHERE enabled=0")
             }
 
+    def explicitly_enabled_ids(self) -> set[str]:
+        """用户显式启用的能力（source='user' 且 enabled=1；孤儿判定用）。"""
+        with connect_db(self._db_path) as conn:
+            return {
+                str(cid) for (cid,) in conn.execute(
+                    "SELECT capability_id FROM business_capability_state"
+                    " WHERE enabled=1 AND source='user'")
+            }
+
     # —— 写（单事务） ——
 
     def initialize(self, capability_id: str, source: str = INSTALL_DEFAULT) -> bool:

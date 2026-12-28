@@ -46,6 +46,12 @@ class PreviewPayload(BaseModel):
     archive_path: str
 
 
+class RollbackPayload(BaseModel):
+    """§3.18 POST /v1/capabilities/{id}/rollback 请求体。"""
+
+    version: str
+
+
 _CUSTOM_STATUS_BY_CODE: dict[str, int] = {
     CAPABILITY_CONFIRM_REQUIRED: 409,
     CAPABILITY_CUSTOM_INVALID: 422,
@@ -87,6 +93,18 @@ def build_custom_router(installer: CapabilityInstaller, *,
                 result = manager.create_custom(
                     payload.payload, payload.origin, confirmed=payload.confirmed,
                     method=payload.method)
+            except CustomCapabilityError as exc:
+                _raise_custom_error(exc)
+        return {"capability_id": result.capability_id, "kind": result.kind,
+                "version": result.version, "origin": result.origin,
+                "directory": result.directory}
+
+    @router.post("/v1/capabilities/{capability_id}/rollback")
+    async def rollback_capability(capability_id: str,
+                                  payload: RollbackPayload) -> dict[str, object]:
+        async with lock:
+            try:
+                result = manager.rollback(capability_id, payload.version)
             except CustomCapabilityError as exc:
                 _raise_custom_error(exc)
         return {"capability_id": result.capability_id, "kind": result.kind,

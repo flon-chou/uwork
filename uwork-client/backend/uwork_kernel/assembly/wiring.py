@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import FastAPI
 
 from uwork_kernel.api.capabilities import build_enable_disable_router
+from uwork_kernel.api.capability_cleanup import build_capability_cleanup_router
 from uwork_kernel.api.connector_secrets import build_connector_secrets_router
 from uwork_kernel.api.custom import build_custom_router
 from uwork_kernel.api.expert import build_experts_router
@@ -61,6 +62,9 @@ def register_capability_routers(
         runtime=runtime_assembly,
         mutation_lock=mutation_lock,
     ))
+    app.include_router(build_capability_cleanup_router(
+        data_root, account_dir=account_dir, state=assembly_input.state,
+        mutation_lock=mutation_lock))
     app.include_router(build_custom_router(
         CapabilityInstaller(
             data_root, scope="account", account_dir=account_dir,

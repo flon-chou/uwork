@@ -20,6 +20,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from uwork_kernel.capability.plugin_manifest import (
+    PluginManifestError,
+    component_capability_id,
+    discover_components,
+)
+
 CAPABILITY_LINK_IN_FIXED_DIR = "CAPABILITY_LINK_IN_FIXED_DIR"  # §3.6③
 INSTALL_MANIFEST_FILENAME = "uwork-install.json"
 
@@ -143,12 +149,14 @@ def reconcile(data_root: Path, account_dir: Path | None = None) -> RecoverReport
         found = _scan_orphans(data_root, set())
         return RecoverReport(tuple(found[0]), tuple(found[1]), tuple(found[2]),
                              tuple(found[3]), tuple(check_link_invariants(data_root)))
+    device_account = account_dir.name if account_dir is not None else ""
     referenced = _reconcile_ops(db_path, data_root, "device", data_root,
-                                actions, broken)
+                                actions, broken, device_account)
     if account_dir is not None and (account_dir / "platform.db").is_file():
         # M-5：账号库同协议对账（staging 一律在数据根 tmp/，基目录换账号目录）
         referenced |= _reconcile_ops(account_dir / "platform.db", data_root,
-                                     "account", account_dir, actions, broken)
+                                     "account", account_dir, actions, broken,
+                                     account_dir.name)
     quarantined: list[Path] = []
     cleaned: list[Path] = []
     # ⑥ 无主目录 → quarantine（无 TTL 自动删除，只准用户确认清理）
@@ -181,7 +189,8 @@ def reconcile(data_root: Path, account_dir: Path | None = None) -> RecoverReport
 
 
 def _reconcile_ops(db_path: Path, data_root: Path, scope: str, base_dir: Path,
-                   actions: list[RecoverAction], broken: list[str]) -> set[str]:
+                   actions: list[RecoverAction], broken: list[str],
+                   account_id: str) -> set[str]:
     """单库非终态操作七分支处置＋⑦内容复验（device=install.db／account=
     platform.db，M-5）；actions/broken 就地累积，返回活跃目标路径集。"""
     with contextlib.closing(sqlite3.connect(db_path)) as conn:
@@ -212,7 +221,49 @@ def _reconcile_ops(db_path: Path, data_root: Path, scope: str, base_dir: Path,
                     actions.append(RecoverAction(
                         None, str(row["capability_id"]), "content_mismatch",
                         "已提交内容与制品内容清单不符（§3.7 分支⑦）"))
+            _rederive_plugin_edges(conn, base_dir, scope, account_id, actions)
     return active_targets
+
+
+def _rederive_plugin_edges(conn: sqlite3.Connection, base_dir: Path, scope: str,
+                           account_id: str, actions: list[RecoverAction]) -> None:
+    """半写态对账：插件本体已提交而组件引用边未登记→按标准容器重派生（幂等）。"""
+    rows = conn.execute(
+        "SELECT capability_id, directory FROM business_capability_install"
+        " WHERE scope=? AND kind='plugin' AND status='installed'"
+        " AND deleted_at IS NULL", (scope,)).fetchall()
+    for row in rows:
+        plugin_id, directory = str(row[0]), base_dir / str(row[1])
+        try:
+            decls = discover_components(directory)
+        except (PluginManifestError, OSError, ValueError):
+            actions.append(RecoverAction(
+                None, plugin_id, "reference_rederive_skipped", "插件标准容器不可读"))
+            continue
+        for decl in decls:
+            cid = component_capability_id(decl.kind, decl.name)
+            comp = conn.execute(
+                "SELECT references_json FROM business_capability_install"
+                " WHERE scope=? AND capability_id=? AND status!='uninstalled'"
+                " AND deleted_at IS NULL", (scope, cid)).fetchone()
+            if comp is None:
+                continue
+            try:
+                refs: list[dict[str, object]] = json.loads(str(comp[0]))
+            except ValueError:
+                refs = []
+            if any(r.get("kind") == "plugin" and r.get("ref_id") == plugin_id
+                   and r.get("account_id") == account_id for r in refs):
+                continue
+            refs.append({"kind": "plugin", "ref_id": plugin_id,
+                         "account_id": account_id,
+                         "compat_range": decl.compat_range})
+            conn.execute(
+                "UPDATE business_capability_install SET references_json=?"
+                " WHERE scope=? AND capability_id=?", (json.dumps(refs), scope, cid))
+            actions.append(RecoverAction(
+                None, cid, "rederive_reference",
+                f"重派生插件 {plugin_id} 引用边（account_id={account_id}）"))
 
 
 def _scan_orphans(data_root: Path, referenced: set[str]

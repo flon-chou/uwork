@@ -217,6 +217,45 @@ def test_r7_fixed_dir_link_reports_invariant_violation(
     assert _row(data_root, PID)["status"] == "installed"  # 不置插件 broken
 
 
+# —— r7b：插件本体已提交、组件引用边未登记 → 按标准容器重派生（半写态对账） ——
+
+
+def test_recover_rederives_reference_edges(data_root: Path, tmp_path: Path) -> None:
+    from uwork_kernel.capability.plugin_manifest import component_capability_id
+    from uwork_kernel.platform.db import init_databases
+
+    account = "qz4m2xk7ab3c"
+    account_dir = data_root / "accounts" / account
+    init_databases(account_dir)
+    plugins = PluginInstaller(
+        CapabilityInstaller(data_root, account_dir=account_dir),
+        crash_hooks={"after_body": Crash},
+    )
+    with zipfile.ZipFile(tmp_path / "p.zip", "w") as zf:
+        zf.writestr("capability.json", json.dumps(
+            {"capability_id": PID, "kind": "plugin", "version": "1.0.0",
+             "display_name": "P"}))
+        zf.writestr("plugin.json", json.dumps({
+            "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+            "name": "demo-plugin", "version": "1.0.0"}))
+        zf.writestr("skills/greet/SKILL.md",
+                    "---\nname: greet\ndescription: d\n---\nbody\n")
+    with pytest.raises(Crash):
+        plugins.install_plugin(tmp_path / "p.zip", PID, "organization")
+    greet = component_capability_id("skill", "greet")
+    assert json.loads(_row(data_root, greet)["references_json"]) == []  # 边缺失半写态
+    assert _row(data_root, PID)["status"] == "installed"
+
+    report = reconcile(data_root, account_dir)
+    refs = json.loads(_row(data_root, greet)["references_json"])
+    assert refs == [{"kind": "plugin", "ref_id": PID, "account_id": account,
+                     "compat_range": "1.0.0"}]
+    assert any(a.action == "rederive_reference" for a in report.actions)
+    report2 = reconcile(data_root, account_dir)
+    assert not any(a.action == "rederive_reference" for a in report2.actions)
+    assert json.loads(_row(data_root, greet)["references_json"]) == refs
+
+
 # —— r8：已终态 staging 才可清理（非终态负例在 r1 覆盖保留前态） ——
 
 

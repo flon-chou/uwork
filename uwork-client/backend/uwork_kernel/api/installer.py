@@ -265,18 +265,26 @@ def build_installer_router(
                 if row is None:
                     raise InstallError(CAPABILITY_NOT_INSTALLED, f"能力未安装：{capability_id}")
                 kind = str(row["kind"])
-                result = installer.uninstall(capability_id)
-            except InstallError as exc:
-                _raise_install_error(exc)
+                kept: list[str] = []
+                orphaned: list[str] = []
+                if kind == "plugin":
+                    report = PluginInstaller(installer).uninstall_plugin(capability_id)
+                    kept, orphaned = list(report.kept_components), list(report.orphaned_components)
+                else:
+                    installer.uninstall(capability_id)
+            except (InstallError, PluginInstallError) as exc:
+                _raise_install_error(InstallError(exc.code, exc.message))
             # 技能副本随下一轮自持目录对账删除（§3.2.1）；连接器与插件变更触发连接器同步
             if runtime is not None and kind != "skill":
                 await runtime.apply_connectors()
-            # 卸载不删本机启停状态行（§3.11.1：意图不可推断，重装沿用上次显式选择）
+            # 卸载不删提取组件启停状态行（§3.11.1）；插件绑定组件状态行由 uninstall_plugin 清理
             return {
-                "install_id": result.install_id,
+                "install_id": str(row["id"]),
                 "capability_id": capability_id,
-                "status": result.status,
+                "status": "uninstalled",
                 "impact": impact,
+                "kept_components": kept,
+                "orphaned_components": orphaned,
             }
 
     @router.get("/v1/capabilities/operations")

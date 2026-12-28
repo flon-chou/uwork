@@ -58,7 +58,10 @@
 
 - **状态真源与持久化**：连接器声明真源＝启用目录＋启停状态表；`SpaceExecutionWorkspace` 覆写官方 `is_persistent=False`，关闭 `.mcp` 读写，会话声明由运行时按内存跟踪（`workspace → (agent, session) → 声明名集`＋就绪规格快照）按需重建（新会话/缺失声明/规格变更），避免多会话 workspace 实例共享 `agents/<agent_id>/.mcp` 的丢更新竞态；旧 `.mcp` 文件不再读取并于启动时清理。技能自持目录与插件装配不依赖 `.mcp`。
 - **会话预热与轮内 join**：会话读路径（快照/发送）与轮内 `ConnectorRoundMiddleware.list_tools()` 触发预热；各连接器单飞异步连接（锁外）并登记独立状态与退避（1s 起 ×2、上限 60s，成功/刷新/spec 变更重置）。轮内 join 共享一个 10s 截止时间（不按连接器累加），到期不取消后台连接，本轮缺失并记 `degraded` 原因（`预热未完成`/`预热超时`/`连接超时`/`凭证未授权`/`连接失败`），后续轮自动恢复；预热任务随 app shutdown `aclose` 取消。规格变更（同 ID 更新）后下一次激活按就绪规格快照对比并重建。
-- **失败与刷新语义**：connect 超时/失败关闭新副本（不写声明）；连接/登记后校验 `spec_revision` 与规格，过期即回滚关闭；凭证刷新对已跟踪会话按「移除旧声明 → 新副本 connect → `add_mcp`」重建 stdio 并刷新 http 运行时头，失败带 `refresh` 标记上报。未就绪的连接器不进入官方声明，正常单会话路径下官方 `list_mcps` 不再触发无超时冷连接（团队共享工作区 LRU 淘汰残留边界见 §8.17.8）；显式引用连接器未就绪时能力装配记 `degraded` 快照继续（§3.19.3），其他装配错误仍阻断。
+- **失败与刷新语义**：connect 超时/失败关闭新副本（不写声明）；连接/登记后校验 `spec_revision` 与规格，过期即回滚关闭；凭证刷新对已跟踪会话按「移除旧声明 → 新副本 connect → `add_mcp`」重建 stdio 并刷新 http 运行时头，失败带 `refresh` 标记上报；对 SSE 连接器按「移除旧声明 → 按新凭证重建客户端（携带初始 headers）→ `add_mcp`」重连生效（官方 `set_runtime_headers` 拒绝 SSE）。未就绪的连接器不进入官方声明，正常单会话路径下官方 `list_mcps` 不再触发无超时冷连接（团队共享工作区 LRU 淘汰残留边界见 §8.17.8）；显式引用连接器未就绪时能力装配记 `degraded` 快照继续（§3.19.3），其他装配错误仍阻断。
+
+- **传输与认证声明（2026-12-28 S1-B 登记；官方机制实证）**：`connector.json` 的 `mcp_type=stdio` 传输固定为 `stdio`（`transport` 若声明须为 `stdio`）；`mcp_type=http` 增显式 `transport ∈ streamable-http|sse`（缺省按官方 URL 路径启发式归一化为显式值）。官方 `HttpMCPConfig` 无 `transport` 字段，`MCPClient` 仅按 URL 路径后缀（`/sse` 或 `/messages/`）判定是否走 SSE；为避免显式 `sse` 被官方误走 streamable-http（或反向），解析面校验声明 `transport` 与官方 URL 路径启发式一致，不一致即拒 `CONNECTOR_MANIFEST_INVALID`（fail-closed，不改写 URL、不 monkeypatch 官方）。`auth_type` 优先取清单显式值（none/bearer/custom-header，oauth2 预留拒）；清单缺失时由 `headers_key_refs` 推导：含 `Authorization`（大小写不敏感）→`bearer`，其余非空 header →`custom-header`，无 →`none`；标准容器 `mcp.json` 提取时由 `headers` 声明推导：`Authorization` 值以 `Bearer` 开头 →`bearer`，其它自定义头 →`custom-header`，无 →`none`；只存 `key_ref` 与推导结论，不存凭证值。
+- **SSE 凭证注入（2026-12-28 S1-B 裁定，官方机制实证）**：官方 `MCPClient.set_runtime_headers` 对 SSE 客户端显式拒绝（`ValueError`：仅 Streamable HTTP 支持运行时头），SSE 的请求头只能在建立连接时经 `HttpMCPConfig.headers` 传入并固定；因此 SSE 连接器凭证在构造客户端时从钥匙串取数写入内存配置（`HttpMCPConfig.headers`，不落盘——产品 `SpaceExecutionWorkspace.is_persistent=False` 关闭 `.mcp` 持久化，目录/日志零明文），凭证轮换/撤销经「移除声明 → 按新凭证重建客户端 → `add_mcp`」重连生效；streamable-http 继续走官方 `set_runtime_headers` 活实例刷新，二者不混用。SSE 仅在 URL 路径以 `/sse` 或 `/messages/` 结尾时可用（官方判定），不满足按上条拒清单。
 
 适配器是**唯一**允许触碰连接器目录结构的模块（对应基线「自研集中在单一可替换模块」要求）；AgentScope 升级只影响此一个文件。
 
@@ -179,6 +182,7 @@
 - 高版本也必须严格满足 `compat_range`；不能假设向后兼容。不满足则记录冲突并禁止该不兼容绑定装配；插件实体可装完但缺件状态明确。验收包含「已装 3.0、要求 >=1.0 <2.0」不得跳过为兼容。
 - **约束保留与波及**：引用边 `compat_range`（含 `account_id`）与运行时装配门（§3.19.3）为版本治理保留面（2026-12-28 裁定 DEC-1）；专家绑定定版（`api/expert.py` 以 binding 的 `compat_range` 选择版本并定版）沿用同一约束语义，不受标准容器迁移影响。
 - **内容身份与运行时钉扎**：去重/物化锚＝组件安装行 `archive_sha256`（确定性组件归档摘要；skill_store 物化目录名同源）；运行时在途快照钉扎＝`references.resolve()` 计算的入口文件（marker）摘要 `digest`，两者职责不同。同 ID＋区间满足视为已装复用（不覆盖已装内容）。
+- **同版本不同内容去重语义（2026-12-28 S1-B 评估结论，细化接受）**：组件共享复用以「确定性组件短 ID（kind+name）＋已装版本满足 `compat_range`」为准；版本号相同（精确 pin 或已装版本落在区间且与声明版本相同）时，安装器再比对确定性组件归档的 `archive_sha256`：相同＝同内容强判据，只补引用边（skipped）；不同＝同版本内容漂移，按版本冲突态处理（记录 `conflict`、不覆盖已装内容、不写引用边，插件运行时 `selectable=False`），不静默复用其他内容。已装版本与声明版本不同但满足 `compat_range` 时按 DEC-1 版本治理复用（不要求内容一致）；`archive_sha256` 仍是组件内容身份与物化目录名来源。
 
 ## 3.9 卸载与孤儿处理
 
@@ -218,6 +222,8 @@
 | 设备级能力实体 | 同机所有账号共享磁盘实体（去重） |
 | 启用状态 | **客户端本地真源（每设备独立）**：账号库 `business_capability_state`（§2.7.2/§3.11.1）；不读不写云端偏好；设备上存在 ≠ 本账号启用 ≠ 已获授权；无云端同步即无跨设备一致（已知边界，非缺陷） |
 | 组织分发能力 | 云端组织策略决定该账号**能否在组织空间启用/装配**（2026-12-28 DEC-4 翻 OQ-09：治理类策略作用域＝组织空间上下文——带组织空间上下文的启用门、组织空间引用目录与轮次装配门校验组织批准；个人空间创建/启用/装配不受治理类组织策略约束，个人创建自由；组织策略读取失败时组织空间门 fail-closed 拒，个人空间启用不依赖组织策略；三层拒绝：① 云端对策略外能力下发拒绝；② 界面过滤并说明；③ 内核组织空间启用/装配门校验组织批准——绕过界面直调内核同样被拒）；同机其他账号不可见的场景不存在「隐藏磁盘文件」承诺——界面只显示本账号可启用项 |
+
+- **空间上下文贯通（2026-12-28 S1-B 登记）**：启停请求的 `space_id` 由客户端能力页透视传（渲染层→preload→主进程 IPC→内核 `enable|disable?space_id=`），当前空间为组织空间时触发组织批准门（§3.12.3），个人空间/缺省不校验治理类组织策略。消息发送前预校验与轮次装配使用同一空间上下文：会话消息取 `business_space_session` 绑定的空间 ID（工作区实例空间），新建会话取载荷 `space_id`（缺省为账号默认空间）；组织空间下显式引用策略外能力拒 `CAPABILITY_POLICY_DENIED`，与轮内 `CapabilityRoundMiddleware`（经工作区 `workspace_space_status` 取空间）同口径；空间归属读取校验 `business_space.owner_type/owner_id` 且排除已删除空间（`deleted_at IS NULL`）。
 | 自定义能力 | 账号级目录，其他账号不可见（文件系统层面隔离于其账号目录之外） |
 
 ### 3.11.1 设置存储层级与多端同步（US-CLI-72，P1；2026-11-07 源文档同步增补）
@@ -398,6 +404,8 @@
 > **两平面派生与预填（2026-12-28 登记）**：管理面 list/detail、技能草稿 `skills/draft` listFiles 与插件 `confirm` projection 均回 `name` 与 `summary_override`，`summary` 回有效值 `COALESCE(summary_override, summary)`。同步/导入首次预填规则：技能展示名＝上游 name/slug、派生 `summary`＝SKILL.md frontmatter description、`name`＝frontmatter name；MCP 导入展示名＝上游 ChineseName→Name→publisher、`name`＝上游 Name、派生 `summary`＝上游 AbstractCN→Abstract（补上现状漏接）；手动注册 MCP 的 `name` 缺省回退 display_name。重复同步/导入不覆盖运营字段（`display_name/summary_override/category_code`）。插件 `confirm` 的 `summary` 输入写运营覆盖 `summary_override`。
 >
 > **能力包唯一契约**：zip 根清单为 `capability.json`，必填 `capability_id/kind/version/display_name`，可选 `icon_key/source/permissions`；入口文件按 §3.3.1。`business_capability_version.manifest` 列存该清单的规范化 JSON，API 字段名为 `capability_json`。不再接受 `manifest.json` 作为第二清单。
+>
+> **插件标准容器扫描、预览与组包（2026-12-28 S1-B 登记）**：`ArtifactScanner` 的 plugin 分支按 Agent Plugins 1.1.0 标准容器闭包校验（与内核 `plugin_manifest` 单源同锚）：`plugin.json` 必填 `$schema=...1.1.0/plugin.schema.json` 与合法 `name`（1–64、首尾字母数字、禁 `--`/`..`），已知字段类型违例致命、未知顶层字段忽略；`skills/<name>/SKILL.md` 固定位（frontmatter `name` 须与目录同名、`description` 必填）；`mcp.json` 固定位（`$schema` 1.1.0、`mcpServers` 对象、每项显式 `type ∈ stdio|streamable-http|sse` 且按类型含合法 `command`/`url`）；非法闭包拒 `CAPABILITY_MANIFEST_INVALID`。旧 `skills[]`/`connectors[]` 数组格式拒（clean break，不留双轨）。`PluginUploadService.componentsOf` 按标准固定位发现组件（`skills/` 子目录名＋`mcp.json` server 名）并投影 `{kind,name,version,path,compat_range}`；`CapabilityPackageBuilder.plugin` 组装标准容器（`capability.json`＋`plugin.json` 闭包＋`skills/`＋`mcp.json`）。
 >
 > **SkillHub 身份键与图标映射（2026-12-04 D-2）**：SkillHub 条目的 `external_id` 统一取上游 `namespace.canonicalName`（`@handle/slug`），用于图标映射键、`exists`/去重、同步定位与能力级 `source_external_id`；slug 仅用于召回/展示，不唯一。下载地址以 `slug={canonicalName}&source=dsh` 调用（上游接受 canonicalName）；预览/图标召回按 publicSlug 分页检索并匹配 canonicalName（最多 5 页）。开发期未发布口径：不做 slug 旧键双读、别名或迁移；dev 库既有 slug 行为历史残留，不删不迁。ModelScope 技能与 MCP 的 `external_id` 本已唯一，不变。
 >

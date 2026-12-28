@@ -1481,7 +1481,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 
 **插件标准化登记（2026-12-28；§3.20）**：
 - `business_capability_install` **删除 `links_json` 列**（无链接机器；本地 schema 唯一真源 `local_schema.sql` 同步删除，清库重建口径）；`references_json` 契约补全 `account_id`：每项 `{kind: plugin|expert|direct, ref_id, account_id, compat_range}`，`kind=plugin` 边由插件安装写入提取组件行，卸载按 `account_id` 释放，孤儿判定以 `origin=plugin_component`＋引用边为空＋未显式启用为准（§3.9）。
-- **组件清单不设 DB 列**：由插件标准容器目录推导——`skills/<name>`（kind=skill）、`mcp.json` 每 server（kind=connector）、`com.uwork/{commands,agents,cli}`（S2 占位，path＋kind 登记）；解析单源 `plugin_manifest.discover_components`（含 `{kind,name,version,path,compat_range}`，短 ID 确定性铸造，§3.20.1）。插件相关字段：`plugin.json` 标准 1.1.0 闭包＋`extensions.com.uwork`；连接器 `connector.json` 增显式 `transport`（stdio/streamable-http/sse）登记位；`cli.json`（S2）字段 `name/command/args/env/credential key_ref`。
+- **组件清单不设 DB 列**：由插件标准容器目录推导——`skills/<name>`（kind=skill）、`mcp.json` 每 server（kind=connector）、`com.uwork/{commands,agents,cli}`（S2 占位，path＋kind 登记）；解析单源 `plugin_manifest.discover_components`（含 `{kind,name,version,path,compat_range}`，短 ID 确定性铸造，§3.20.1）。插件相关字段：`plugin.json` 标准 1.1.0 闭包＋`extensions.com.uwork`；连接器 `connector.json` 的 `transport`（stdio/streamable-http/sse；`mcp_type=http` 显式声明且须与官方 URL 路径启发式一致，缺省归一化）与 `auth_type`（none/bearer/custom-header；显式优先，缺失由 `headers_key_refs` 推导：`Authorization`→bearer、其它头→custom-header、无→none；`mcp.json` 提取时由 `headers` 声明值推导且只存 key_ref，§3.2.2）；`cli.json`（S2）字段 `name/command/args/env/credential key_ref`。
 - `business_capability_state.capability_id` 可取值：能力短 ID（提取组件/独立能力）或插件绑定组件身份键 `plugin:<plugin_id>:<component_path>`（DEC-3，S2 写入；卸载插件清理该前缀行，提取组件行保留）。
 
 

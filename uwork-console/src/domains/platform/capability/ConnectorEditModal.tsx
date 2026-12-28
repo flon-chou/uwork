@@ -1,4 +1,4 @@
-import {Alert, App, Button, Flex, Form, Input, Modal, Skeleton, theme} from 'antd';
+import {Alert, App, Button, Flex, Form, Input, Modal, Skeleton, Typography, theme} from 'antd';
 import {useEffect, useMemo, useState, type ReactNode} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {
@@ -32,10 +32,13 @@ import '@/theme/market.css';
  */
 
 type Transport = 'stdio' | 'http';
+type HttpTransport = 'streamable-http' | 'sse';
 
 /** 连接声明表单值（提交前组装为 connector.json）。 */
 export interface ConnectorDeclarationValues {
   transport: Transport;
+  /** HTTP 连接的显式 transport（stdio 恒写 stdio；缺省 streamable-http）。 */
+  httpTransport?: HttpTransport;
   command?: string;
   args: string[];
   url?: string;
@@ -44,11 +47,26 @@ export interface ConnectorDeclarationValues {
   credentialKeys: CredentialKeyDraft[];
 }
 
+/** connector.json 显式 transport（§3.2.2：http 须与官方 URL 路径判定一致）。 */
+function connectorTransportOf(values: ConnectorDeclarationValues): string {
+  if (values.transport === 'stdio') {
+    return 'stdio';
+  }
+  return values.httpTransport === 'sse' ? 'sse' : 'streamable-http';
+}
+
+/** 官方 URL 路径启发式：仅 path 以 /sse 或 /messages/ 结尾走 SSE。 */
+function urlPathLooksSse(url: unknown): boolean {
+  if (typeof url !== 'string') return false;
+  const withoutQuery = url.split('#')[0]?.split('?')[0] ?? '';
+  return withoutQuery.endsWith('/sse') || withoutQuery.endsWith('/messages/');
+}
+
 /**
  * 组装 connector.json（§3.10 纠错后同锚形态）：
  * stdio→command/args/auth_type=none/env_key_refs（name→key_ref）；
  * http→url/auth_type/headers_key_refs（name→key_ref；bearer 固定 Authorization）；
- * 两分支均写 credential_keys 元数据（只含键名与用途，零凭证值）。
+ * 两分支均写 credential_keys 元数据（只含键名与用途，零凭证值）与显式 transport。
  */
 export function composeConnectorJson(
   capabilityId: string,
@@ -57,7 +75,10 @@ export function composeConnectorJson(
 ): Record<string, unknown> {
   const target = values.transport === 'stdio' ? 'env' : 'header';
   const authType: AuthType = values.transport === 'stdio' ? 'none' : values.authType;
-  const connector: Record<string, unknown> = {mcp_type: values.transport};
+  const connector: Record<string, unknown> = {
+    mcp_type: values.transport,
+    transport: connectorTransportOf(values),
+  };
   // 入口清单声明名（V38）：缺省不写，服务端按缺失回退展示名
   const declaredName = name?.trim();
   if (declaredName) {
@@ -277,13 +298,40 @@ export function parseConnectorJsonContent(content: string): ConnectorDeclaration
     throw new Error('connector.json 必须是 JSON 对象');
   }
   const raw = parsed as Record<string, unknown>;
-  const rawTransport = raw.mcp_type ?? raw.transport;
+  const rawMcpType = raw.mcp_type;
+  const rawTransport = raw.transport;
   let transport: Transport;
-  if (rawTransport === 'stdio' || rawTransport === 'http') {
-    transport = rawTransport;
-  } else if (rawTransport === undefined || rawTransport === null || rawTransport === '') {
-    transport = typeof raw.url === 'string' && raw.url.trim() ? 'http' : 'stdio';
+  if (rawMcpType === 'stdio' || rawMcpType === 'http') {
+    transport = rawMcpType;
+  } else if (rawMcpType === undefined || rawMcpType === null || rawMcpType === '') {
+    if (rawTransport === 'stdio') {
+      transport = 'stdio';
+    } else if (rawTransport === 'http' || rawTransport === 'streamable-http'
+      || rawTransport === 'sse') {
+      transport = 'http';
+    } else if (rawTransport !== undefined && rawTransport !== null && rawTransport !== '') {
+      throw new Error(`传输形态非法：${String(rawTransport)}`);
+    } else {
+      transport = typeof raw.url === 'string' && raw.url.trim() ? 'http' : 'stdio';
+    }
   } else {
+    throw new Error(`传输形态非法：${String(rawMcpType)}`);
+  }
+  let httpTransport: HttpTransport = 'streamable-http';
+  if (transport === 'http') {
+    if (rawTransport === 'sse') {
+      httpTransport = 'sse';
+    } else if (rawTransport === 'streamable-http' || rawTransport === 'http'
+      || rawTransport === undefined || rawTransport === null || rawTransport === '') {
+      const looksSse = urlPathLooksSse(raw.url);
+      httpTransport = rawTransport === 'streamable-http' || rawTransport === 'http'
+        ? 'streamable-http'
+        : (looksSse ? 'sse' : 'streamable-http');
+    } else {
+      throw new Error(`传输形态非法：${String(rawTransport)}`);
+    }
+  } else if (rawTransport !== undefined && rawTransport !== null && rawTransport !== ''
+    && rawTransport !== 'stdio') {
     throw new Error(`传输形态非法：${String(rawTransport)}`);
   }
   let authType: AuthType = 'none';
@@ -302,6 +350,7 @@ export function parseConnectorJsonContent(content: string): ConnectorDeclaration
     : [];
   return {
     transport,
+    httpTransport,
     command: typeof raw.command === 'string' ? raw.command : undefined,
     args,
     url: typeof raw.url === 'string' ? raw.url : undefined,
@@ -340,6 +389,7 @@ export default function ConnectorEditModal({
   const {message} = App.useApp();
   const [form] = Form.useForm<FormValues>();
   const [transport, setTransport] = useState<Transport>('stdio');
+  const [httpTransport, setHttpTransport] = useState<HttpTransport>('streamable-http');
   const [authType, setAuthType] = useState<AuthType>('none');
   const [credentialKeys, setCredentialKeys] = useState<CredentialKeyDraft[]>([]);
   const [busy, setBusy] = useState(false);
@@ -371,6 +421,7 @@ export default function ConnectorEditModal({
     const declaration = parsedDeclaration?.declaration;
     if (!declaration) return;
     setTransport(declaration.transport);
+    setHttpTransport(declaration.httpTransport ?? 'streamable-http');
     setAuthType(declaration.authType);
     setCredentialKeys(declaration.credentialKeys);
     form.setFieldsValue({
@@ -394,6 +445,7 @@ export default function ConnectorEditModal({
     try {
       const declaration: ConnectorDeclarationValues = {
         transport,
+        httpTransport,
         command: values.command?.trim(),
         args: splitKeys(values.args),
         url: values.url?.trim(),
@@ -528,6 +580,7 @@ export default function ConnectorEditModal({
                   const next = value as Transport;
                   if (next === transport) return;
                   setTransport(next);
+                  setHttpTransport('streamable-http');
                   // 键落点随 transport 变化：清空残留键并复位认证，保证可提交
                   setAuthType('none');
                   if (credentialKeys.some(item => item.key.trim())) {
@@ -572,6 +625,27 @@ export default function ConnectorEditModal({
                     label="服务 URL"
                     rules={[{required: true, message: '请输入 http/https URL'}]}>
                     <Input placeholder="https://mcp.example.com/mcp" />
+                  </Form.Item>
+                  <Form.Item label="HTTP 传输" style={{marginBottom: token.marginSM}}>
+                    <MarketSegmented
+                      ariaLabel="HTTP 传输"
+                      value={httpTransport}
+                      onChange={value => {
+                        if (busy) return;
+                        setHttpTransport(value as HttpTransport);
+                      }}
+                      options={[
+                        {label: 'Streamable HTTP', value: 'streamable-http'},
+                        {label: 'SSE', value: 'sse'},
+                      ]}
+                    />
+                    {httpTransport === 'sse' && (
+                      <Typography.Text
+                        type="secondary"
+                        style={{display: 'block', marginTop: token.marginXS, fontSize: token.fontSizeSM}}>
+                        SSE 地址须以 /sse 或 /messages/ 结尾（服务端按 URL 路径判定 SSE 传输）。
+                      </Typography.Text>
+                    )}
                   </Form.Item>
                   <Form.Item label="认证方式" style={{marginBottom: token.marginSM}}>
                     <MarketSegmented

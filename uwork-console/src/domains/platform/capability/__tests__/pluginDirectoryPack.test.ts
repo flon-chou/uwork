@@ -40,10 +40,17 @@ describe('pluginDirectoryPack 纯逻辑（§7.4 插件目录打包）', () => {
     expect(entryPathOf(fileOf('plugin.json'))).toBe('plugin.json');
   });
 
-  it('目录打包：容器根即所选文件夹、杂物不入包、可被 JSZip 复核', async () => {
+  it('目录打包：容器根即所选文件夹、标准容器固定位原样保留、杂物不入包、可被 JSZip 复核', async () => {
+    const pluginSchema = 'https://agent-plugins.org/schemas/1.1.0/plugin.schema.json';
+    const mcpSchema = 'https://agent-plugins.org/schemas/1.1.0/mcp.schema.json';
     const files = [
       fileOf('capability.json', '{"a":1}', 'demo-plugin/capability.json'),
-      fileOf('plugin.json', '{"skills":[]}', 'demo-plugin/plugin.json'),
+      fileOf('plugin.json', JSON.stringify({$schema: pluginSchema, name: 'demo-plugin'}),
+        'demo-plugin/plugin.json'),
+      fileOf('SKILL.md', '---\nname: greet\ndescription: d\n---\n',
+        'demo-plugin/skills/greet/SKILL.md'),
+      fileOf('mcp.json', JSON.stringify({$schema: mcpSchema, mcpServers: {}}),
+        'demo-plugin/mcp.json'),
       fileOf('.DS_Store', 'junk', 'demo-plugin/.DS_Store'),
       fileOf('._capability.json', 'junk', 'demo-plugin/__MACOSX/._capability.json'),
       fileOf('Thumbs.db', 'junk', 'demo-plugin/Thumbs.db'),
@@ -52,7 +59,13 @@ describe('pluginDirectoryPack 纯逻辑（§7.4 插件目录打包）', () => {
     expect(name).toBe('plugin-directory.zip');
     const zip = await JSZip.loadAsync(blob);
     const entries = Object.keys(zip.files).filter(entry => !zip.files[entry]!.dir).sort();
-    expect(entries).toEqual(['capability.json', 'plugin.json']);
+    expect(entries).toEqual([
+      'capability.json',
+      'mcp.json',
+      'plugin.json',
+      'skills/greet/SKILL.md',
+    ]);
     expect(await zip.file('capability.json')!.async('string')).toBe('{"a":1}');
+    expect(JSON.parse(await zip.file('plugin.json')!.async('string')).name).toBe('demo-plugin');
   });
 });

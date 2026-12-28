@@ -218,6 +218,9 @@ function ConnectorManifestView({manifest}: {manifest: Record<string, unknown>}) 
   if (typeof manifest['mcp_type'] === 'string') {
     configRows.push({key: 'mcp_type', label: '传输方式', children: manifest['mcp_type']});
   }
+  if (typeof manifest['transport'] === 'string') {
+    configRows.push({key: 'transport', label: '传输类型', children: manifest['transport']});
+  }
   if (typeof manifest['command'] === 'string') {
     const args = Array.isArray(manifest['args']) ? manifest['args'].map(String).join(' ') : '';
     configRows.push({
@@ -286,54 +289,61 @@ function ConnectorManifestView({manifest}: {manifest: Record<string, unknown>}) 
   );
 }
 
-interface PluginComponentRow {
-  type: string;
-  capabilityId: string;
-  version: string;
-  path: string;
-  compatRange: string;
-}
-
-/** 插件清单（plugin.json）：组件绑定清单（skills[]/connectors[]）。 */
+/** 插件标准清单元信息（plugin.json 1.1.0 闭包）：展示标准字段；组件位于固定位 skills/ 与 mcp.json。 */
 function PluginManifestView({manifest}: {manifest: Record<string, unknown>}) {
-  const rows: PluginComponentRow[] = [];
-  const groups: Array<[string, string]> = [['skills', '技能'], ['connectors', '连接器']];
-  for (const [group, label] of groups) {
-    const list = Array.isArray(manifest[group]) ? (manifest[group] as unknown[]) : [];
-    for (const item of list) {
-      if (item === null || typeof item !== 'object' || Array.isArray(item)) {
-        continue;
-      }
-      const record = item as Record<string, unknown>;
-      rows.push({
-        type: label,
-        capabilityId: textOf(record['capability_id']),
-        version: textOf(record['version']),
-        path: textOf(record['path']),
-        compatRange: textOf(record['compat_range']),
-      });
+  const rows: Array<{key: string; label: string; children: ReactNode}> = [];
+  const addText = (key: string, label: string) => {
+    const value = manifest[key];
+    if (typeof value === 'string' && value !== '') {
+      rows.push({key, label, children: value});
+    }
+  };
+  addText('$schema', '清单规范');
+  addText('name', '名称');
+  addText('version', '版本');
+  addText('displayName', '展示名称');
+  addText('description', '描述');
+  addText('homepage', '主页');
+  addText('repository', '仓库');
+  addText('license', '许可');
+  addText('privacyPolicyUrl', '隐私政策');
+  addText('termsOfServiceUrl', '服务条款');
+  if (Array.isArray(manifest['keywords']) && manifest['keywords'].length > 0) {
+    rows.push({
+      key: 'keywords',
+      label: '关键词',
+      children: manifest['keywords'].map(String).join('、'),
+    });
+  }
+  const author = manifest['author'];
+  if (author !== null && typeof author === 'object' && !Array.isArray(author)) {
+    const parts = Object.entries(author as Record<string, unknown>)
+      .filter(([, value]) => typeof value === 'string' && value !== '')
+      .map(([field, value]) => `${field}: ${String(value)}`);
+    if (parts.length > 0) {
+      rows.push({key: 'author', label: '作者', children: parts.join('；')});
     }
   }
+  const extensions = manifest['extensions'];
+  if (extensions !== null && typeof extensions === 'object' && !Array.isArray(extensions)) {
+    rows.push({
+      key: 'extensions',
+      label: '扩展',
+      children: <Typography.Text code>{JSON.stringify(extensions)}</Typography.Text>,
+    });
+  }
   return (
-    <Table<PluginComponentRow>
-      rowKey={row => `${row.type}:${row.capabilityId}:${row.path}`}
-      size="small"
-      pagination={false}
-      dataSource={rows}
-      locale={{emptyText: 'plugin.json 未声明组件'}}
-      columns={[
-        {title: '类型', dataIndex: 'type', key: 'type'},
-        {
-          title: '能力 ID',
-          dataIndex: 'capabilityId',
-          key: 'capabilityId',
-          render: (value: string) => <Typography.Text code>{value}</Typography.Text>,
-        },
-        {title: '版本', dataIndex: 'version', key: 'version'},
-        {title: '路径', dataIndex: 'path', key: 'path'},
-        {title: '兼容范围', dataIndex: 'compatRange', key: 'compatRange'},
-      ]}
-    />
+    <div>
+      <div style={SECTION_LABEL}>插件清单（plugin.json）</div>
+      {rows.length > 0 ? (
+        <Descriptions size="small" column={1} items={rows} />
+      ) : (
+        <Typography.Text type="secondary">未声明标准清单字段</Typography.Text>
+      )}
+      <Typography.Text type="secondary" style={{display: 'block', marginTop: 'var(--ant-margin-xs)'}}>
+        标准容器组件按固定位发现：skills/ 与 mcp.json。
+      </Typography.Text>
+    </div>
   );
 }
 

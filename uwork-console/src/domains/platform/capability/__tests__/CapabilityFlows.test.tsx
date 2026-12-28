@@ -295,25 +295,21 @@ describe('详情抽屉内容预览（T1-3）', () => {
     expect(within(region).queryAllByRole('button')).toHaveLength(0);
   });
 
-  it('插件展示 plugin.json 声明的组件清单（T1-3）', async () => {
+  it('插件展示标准容器清单元信息（插件级标准闭包，非旧组件数组）', async () => {
     const pluginContent = {
       capability_id: 'cap-plugin',
       version: '1.0.0',
       kind: 'plugin',
       entry_file: 'plugin.json',
       content: JSON.stringify({
-        skills: [{
-          capability_id: 'skaaaaaaaaaaa',
-          version: '1.2.0',
-          path: 'skills/checker',
-          compat_range: '>=1.0.0',
-        }],
-        connectors: [{
-          capability_id: 'cnbbbbbbbbbbb',
-          version: '0.9.0',
-          path: 'connectors/archive',
-          compat_range: '>=0.5.0',
-        }],
+        $schema: 'https://agent-plugins.org/schemas/1.1.0/plugin.schema.json',
+        name: 'demo-plugin',
+        version: '1.2.0',
+        displayName: '档案插件',
+        description: '整理档案',
+        license: 'MIT',
+        keywords: ['archive', 'doc'],
+        extensions: {'com.uwork': {}},
       }),
       size: 320,
       truncated: false,
@@ -322,13 +318,14 @@ describe('详情抽屉内容预览（T1-3）', () => {
     renderDrawer({...capability, capability_id: 'cap-plugin', kind: 'plugin',
       display_name: '档案插件'});
 
-    expect(await screen.findByText('skaaaaaaaaaaa')).toBeInTheDocument();
-    expect(screen.getByText('cnbbbbbbbbbbb')).toBeInTheDocument();
-    expect(screen.getByText('skills/checker')).toBeInTheDocument();
-    expect(screen.getByText('connectors/archive')).toBeInTheDocument();
-    expect(screen.getByText('技能')).toBeInTheDocument();
-    expect(screen.getByText('连接器')).toBeInTheDocument();
-    expect(screen.getByText('>=1.0.0')).toBeInTheDocument();
+    expect(await screen.findByText('demo-plugin')).toBeInTheDocument();
+    expect(screen.getByText('1.2.0')).toBeInTheDocument();
+    expect(screen.getByText('整理档案')).toBeInTheDocument();
+    expect(screen.getByText('MIT')).toBeInTheDocument();
+    expect(screen.getByText('archive、doc')).toBeInTheDocument();
+    expect(screen.getByText('清单规范')).toBeInTheDocument();
+    expect(screen.getByText(/skills\/ 与 mcp\.json/)).toBeInTheDocument();
+    expect(screen.queryByText('兼容范围')).toBeNull();
   });
 
   it('读取失败显示错误与重试，重试成功不白屏（T1-3）', async () => {

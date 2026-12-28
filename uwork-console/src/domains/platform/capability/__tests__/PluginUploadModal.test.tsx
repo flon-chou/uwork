@@ -147,6 +147,32 @@ describe('PluginUploadModal（T3-2 描述预填）', () => {
     expect(await screen.findByText('demo-plugin')).toBeInTheDocument();
   });
 
+  it('确认预览按标准容器固定位展示组件（skills/ 名称＋mcp servers，无旧 capability_id 数组）', async () => {
+    const staged = staging();
+    staged.parse_result.components = {
+      skills: [{
+        name: 'greet',
+        path: 'skills/greet',
+        version: '1.0.0',
+        compat_range: '1.0.0',
+      }],
+      connectors: [{
+        name: 'srv',
+        path: 'mcp.json',
+        transport: 'sse',
+        version: '1.0.0',
+        compat_range: '1.0.0',
+      }],
+    };
+    vi.mocked(uploadPluginZip).mockResolvedValueOnce(staged);
+    renderModal();
+    pickZip();
+
+    expect(await screen.findByText('标准组件（skills/ · mcp.json）')).toBeInTheDocument();
+    expect(screen.getByText('技能 · greet（skills/greet）')).toBeInTheDocument();
+    expect(screen.getByText('连接器 · srv（sse）')).toBeInTheDocument();
+  });
+
   it('清单无该字段：描述留空且未改动时省略 summary（不写覆盖）', async () => {
     vi.mocked(uploadPluginZip).mockResolvedValueOnce(staging());
     renderModal();

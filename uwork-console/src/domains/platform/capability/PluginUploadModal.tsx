@@ -402,24 +402,34 @@ export default function PluginUploadModal({
                 },
               ]}
             />
-            <div style={{fontWeight: 600, marginBottom: token.marginXS}}>组件绑定（plugin.json）</div>
+            <div style={{fontWeight: 600, marginBottom: token.marginXS}}>
+              标准组件（skills/ · mcp.json）
+            </div>
             {staging.parse_result.components.skills.length === 0
               && staging.parse_result.components.connectors.length === 0 && (
                 <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
-                  无随包组件绑定
+                  无随包组件
                 </Typography.Text>
               )}
             <Space size={[4, 4]} wrap style={{marginBottom: token.marginMD}}>
-              {staging.parse_result.components.skills.map(item => (
-                <Tag key={`skill-${item.capability_id}-${item.path}`} color="green" style={{marginInlineEnd: 0}}>
-                  技能 · {item.capability_id ?? item.path}（v{item.version}）
-                </Tag>
-              ))}
-              {staging.parse_result.components.connectors.map(item => (
-                <Tag key={`connector-${item.capability_id}-${item.path}`} color="blue" style={{marginInlineEnd: 0}}>
-                  连接器 · {item.capability_id ?? item.path}（v{item.version}）
-                </Tag>
-              ))}
+              {staging.parse_result.components.skills.map(item => {
+                const name = item.name ?? item.path ?? '';
+                const path = item.path && item.path !== name ? `（${item.path}）` : '';
+                return (
+                  <Tag key={`skill-${item.path ?? name}`} color="green" style={{marginInlineEnd: 0}}>
+                    技能 · {name}{path}
+                  </Tag>
+                );
+              })}
+              {staging.parse_result.components.connectors.map(item => {
+                const name = item.name ?? item.path ?? '';
+                const transport = item.transport ?? '—';
+                return (
+                  <Tag key={`connector-${item.path ?? name}-${name}`} color="blue" style={{marginInlineEnd: 0}}>
+                    连接器 · {name}（{transport}）
+                  </Tag>
+                );
+              })}
             </Space>
             <Form layout="vertical">
               <Form.Item label="发布者" required={!isUpgrade} style={{marginBottom: token.marginSM}}>

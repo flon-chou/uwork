@@ -11,7 +11,7 @@ import {
   uploadVersion,
   type Capability,
 } from '@/api/catalog';
-import ConnectorEditModal from '../ConnectorEditModal';
+import ConnectorEditModal, {composeConnectorJson, parseConnectorJsonContent} from '../ConnectorEditModal';
 
 vi.mock('@/api/catalog', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/catalog')>()),
@@ -197,6 +197,56 @@ describe('ConnectorEditModal（第二轮：回填与受控）', () => {
       expect.any(File),
     ));
     expect(updateCapabilityInfo).not.toHaveBeenCalled();
+  });
+
+  it('composeConnectorJson 写入显式 transport（stdio / streamable-http / sse）', () => {
+    const stdio = composeConnectorJson('cnabcdefghij', {
+      transport: 'stdio', command: 'npx', args: [], authType: 'none', credentialKeys: [],
+    });
+    expect(stdio.transport).toBe('stdio');
+    expect(stdio.mcp_type).toBe('stdio');
+    const streamable = composeConnectorJson('cnabcdefghij', {
+      transport: 'http', httpTransport: 'streamable-http', url: 'https://x/mcp',
+      args: [], authType: 'none', credentialKeys: [],
+    });
+    expect(streamable.mcp_type).toBe('http');
+    expect(streamable.transport).toBe('streamable-http');
+    const sse = composeConnectorJson('cnabcdefghij', {
+      transport: 'http', httpTransport: 'sse', url: 'https://x/sse',
+      args: [], authType: 'none', credentialKeys: [],
+    });
+    expect(sse.mcp_type).toBe('http');
+    expect(sse.transport).toBe('sse');
+  });
+
+  it('parseConnectorJsonContent 回填 HTTP 传输（显式 sse 与 URL 后缀推断）', () => {
+    const sse = parseConnectorJsonContent(JSON.stringify({
+      mcp_type: 'http', transport: 'sse', url: 'https://x/sse',
+    }));
+    expect(sse.transport).toBe('http');
+    expect(sse.httpTransport).toBe('sse');
+    const streamable = parseConnectorJsonContent(JSON.stringify({
+      mcp_type: 'http', transport: 'streamable-http', url: 'https://x/mcp',
+    }));
+    expect(streamable.httpTransport).toBe('streamable-http');
+    const inferred = parseConnectorJsonContent(JSON.stringify({
+      mcp_type: 'http', url: 'https://x/messages/',
+    }));
+    expect(inferred.httpTransport).toBe('sse');
+  });
+
+  it('http 连接可切换 HTTP 传输为 SSE 并按 sse 回填', async () => {
+    vi.mocked(readVersionContent).mockResolvedValue(versionContent(JSON.stringify({
+      mcp_type: 'http',
+      transport: 'sse',
+      url: 'https://mcp.example.com/sse',
+      auth_type: 'none',
+      credential_keys: [],
+    })));
+    renderModal();
+
+    expect(await screen.findByRole('radio', {name: 'SSE'})).toBeChecked();
+    expect(screen.getByText(/以 \/sse 或 \/messages\/ 结尾/)).toBeInTheDocument();
   });
 
   it('切换 transport 清空凭证键并复位认证方式', async () => {

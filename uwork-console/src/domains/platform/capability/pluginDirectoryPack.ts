@@ -31,12 +31,18 @@ export function entryPathOf(file: File): string {
   return file.name;
 }
 
-/** 目录选择 → zip Blob（剔除系统杂物、按相对路径写入；产物身份由包内 capability.json 决定）。 */
+/**
+ * 目录选择 → 标准容器 zip Blob（Agent Plugins 1.1.0 布局：capability.json/plugin.json 根清单、
+ * skills/<name>/SKILL.md、mcp.json 等固定位原样保留；剔除系统杂物后按相对路径排序写入，
+ * 同目录同内容产物字节稳定）。产物身份由包内 capability.json 决定。
+ */
 export async function packDirectoryToZip(files: File[]): Promise<{blob: Blob; name: string}> {
   const zip = new JSZip();
-  for (const file of files) {
-    const path = entryPathOf(file);
-    if (isJunkEntry(path)) continue;
+  const entries = files
+    .map(file => ({file, path: entryPathOf(file)}))
+    .filter(entry => !isJunkEntry(entry.path))
+    .sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+  for (const {file, path} of entries) {
     zip.file(path, file);
   }
   const blob = await zip.generateAsync({type: 'blob', compression: 'DEFLATE'});

@@ -235,15 +235,20 @@ export interface PluginManifest {
   [key: string]: unknown;
 }
 
-/** plugin.json 组件绑定声明（skills[]/connectors[] 元素）。 */
-export interface PluginComponentBinding {
-  capability_id?: string | null;
-  version?: string | null;
+/** 插件标准容器组件（固定位发现：skills/<name>/SKILL.md；版本取插件治理版本，区间取扩展声明）。 */
+export interface PluginComponentSkill {
+  name?: string | null;
   path?: string | null;
+  version?: string | null;
   compat_range?: string | null;
 }
 
-/** 阶段一解析结果（确认页预览：清单/条目数/解压大小/扫描结论/组件绑定）。 */
+/** 插件标准容器连接器组件（mcp.json server：显式 transport）。 */
+export interface PluginComponentConnector extends PluginComponentSkill {
+  transport?: string | null;
+}
+
+/** 阶段一解析结果（确认页预览：清单/条目数/解压大小/扫描结论/标准组件）。 */
 export interface PluginParseResult {
   manifest: PluginManifest;
   /** 入口清单声明名（V38：plugin.json name 优先，缺失回退 manifest.display_name）。 */
@@ -251,7 +256,7 @@ export interface PluginParseResult {
   entry_count: number;
   uncompressed_bytes: number;
   scan_verdict: string;
-  components: {skills: PluginComponentBinding[]; connectors: PluginComponentBinding[]};
+  components: {skills: PluginComponentSkill[]; connectors: PluginComponentConnector[]};
 }
 
 /** 命中的既有能力投影（确认页沿用态；publisher 等身份信息以既有行为准）。 */

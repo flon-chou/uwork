@@ -213,6 +213,21 @@ describe('composeCapabilityJson', () => {
     });
     expect(manifest).not.toHaveProperty('source');
   });
+
+  it('携带最近版本清单 summary（保留派生摘要，防上传写 NULL）', () => {
+    const manifest = composeCapabilityJson(
+      capability,
+      {...(capability.versions![0].capability_json as Record<string, unknown>), summary: '派生摘要'},
+      '1.0.1',
+    );
+    expect(manifest.summary).toBe('派生摘要');
+    const noSummary = composeCapabilityJson(
+      capability,
+      capability.versions![0].capability_json as Record<string, unknown>,
+      '1.0.1',
+    );
+    expect(noSummary).not.toHaveProperty('summary');
+  });
 });
 
 describe('nextPatchVersion', () => {

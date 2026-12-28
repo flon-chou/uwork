@@ -1,8 +1,9 @@
-import {Button, Flex, Form, Input, Modal, theme} from 'antd';
-import {App} from 'antd';
-import {useState, type ReactNode} from 'react';
+import {Alert, App, Button, Flex, Form, Input, Modal, Skeleton, theme} from 'antd';
+import {useEffect, useMemo, useState, type ReactNode} from 'react';
+import {useQuery} from '@tanstack/react-query';
 import {
   capabilityErrorText,
+  readVersionContent,
   updateCapabilityInfo,
   uploadVersion,
   type Capability,
@@ -15,6 +16,7 @@ import CapabilityIconPicker, {
 } from '@/components/capability/CapabilityIconPicker';
 import CategorySelect from '@/components/capability/CategorySelect';
 import CredentialKeyEditor, {
+  emptyCredentialKey,
   type AuthType,
   type CredentialKeyDraft,
   toCredentialKeys,
@@ -100,6 +102,10 @@ export function composeCapabilityJson(
   };
   if (typeof base.icon_key === 'string' && base.icon_key) {
     manifest.icon_key = base.icon_key;
+  }
+  // 派生摘要随清单保留：缺失会被上传扫描写成 NULL 清空能力级派生摘要
+  if (typeof base.summary === 'string' && base.summary.trim()) {
+    manifest.summary = base.summary;
   }
   const source = base.source as Record<string, unknown> | undefined;
   if (source && typeof source.type === 'string' && source.type
@@ -219,7 +225,96 @@ interface FormValues {
   command?: string;
   args?: string;
   url?: string;
-  category_code?: string;
+}
+
+/** 最新版本 connector.json 解析结果（用于打开编辑弹窗时回填表单）。 */
+export interface ConnectorDeclarationInit extends ConnectorDeclarationValues {}
+
+const CREDENTIAL_KEY_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
+
+function parseCredentialKeysInit(
+  raw: Record<string, unknown>,
+  transport: Transport,
+  authType: AuthType,
+): CredentialKeyDraft[] {
+  if (Array.isArray(raw.credential_keys)) {
+    return raw.credential_keys
+      .filter((item): item is Record<string, unknown> =>
+        typeof item === 'object' && item !== null && !Array.isArray(item))
+      .map(item => ({
+        key: typeof item.key === 'string' ? item.key : '',
+        name: typeof item.name === 'string' ? item.name : '',
+        prefix: typeof item.prefix === 'string' ? item.prefix : '',
+        description: typeof item.description === 'string' ? item.description : '',
+        isRequired: typeof item.isRequired === 'boolean' ? item.isRequired : true,
+        isSecret: typeof item.isSecret === 'boolean' ? item.isSecret : true,
+      }));
+  }
+  // 旧制品缺 credential_keys：从 key_ref 映射反推键名（不读/不存凭证值）
+  const refs = raw[transport === 'stdio' ? 'env_key_refs' : 'headers_key_refs'];
+  if (typeof refs !== 'object' || refs === null || Array.isArray(refs)) {
+    return [];
+  }
+  return Object.entries(refs as Record<string, unknown>).map(([name, ref]) => {
+    const refKey = typeof ref === 'string' ? (ref.split(':').pop() ?? '') : '';
+    let key = CREDENTIAL_KEY_PATTERN.test(refKey) ? refKey : name;
+    if (transport === 'http' && authType === 'bearer') {
+      key = CREDENTIAL_KEY_PATTERN.test(refKey) ? refKey : 'API_TOKEN';
+    }
+    return {
+      key,
+      name: transport === 'http' && authType === 'bearer' ? 'Authorization' : name,
+      prefix: '',
+      description: '',
+      isRequired: true,
+      isSecret: true,
+    };
+  });
+}
+
+/** 解析最新版本 connector.json 文本为编辑表单初始值；非法内容抛 Error 由界面展示错误态。 */
+export function parseConnectorJsonContent(content: string): ConnectorDeclarationInit {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch (error) {
+    throw new Error(`不是合法 JSON：${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('connector.json 必须是 JSON 对象');
+  }
+  const raw = parsed as Record<string, unknown>;
+  const rawTransport = raw.mcp_type ?? raw.transport;
+  let transport: Transport;
+  if (rawTransport === 'stdio' || rawTransport === 'http') {
+    transport = rawTransport;
+  } else if (rawTransport === undefined || rawTransport === null || rawTransport === '') {
+    transport = typeof raw.url === 'string' && raw.url.trim() ? 'http' : 'stdio';
+  } else {
+    throw new Error(`传输形态非法：${String(rawTransport)}`);
+  }
+  let authType: AuthType = 'none';
+  if (transport === 'http') {
+    const rawAuth = raw.auth_type;
+    if (rawAuth === undefined || rawAuth === null || rawAuth === '' || rawAuth === 'none') {
+      authType = 'none';
+    } else if (rawAuth === 'bearer' || rawAuth === 'custom-header') {
+      authType = rawAuth;
+    } else {
+      throw new Error(`认证方式非法：${String(rawAuth)}`);
+    }
+  }
+  const args = Array.isArray(raw.args)
+    ? raw.args.filter((item): item is string => typeof item === 'string')
+    : [];
+  return {
+    transport,
+    command: typeof raw.command === 'string' ? raw.command : undefined,
+    args,
+    url: typeof raw.url === 'string' ? raw.url : undefined,
+    authType,
+    credentialKeys: parseCredentialKeysInit(raw, transport, authType),
+  };
 }
 
 /** 分区标题（小字次要）。 */
@@ -228,6 +323,12 @@ function SectionTitle({children}: {children: ReactNode}) {
   return (
     <div style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>{children}</div>
   );
+}
+
+function errorText(cause: unknown, fallback: string): string {
+  return cause instanceof ApiRequestError
+    ? capabilityErrorText(cause.problem.code, cause.problem.detail)
+    : fallback;
 }
 
 export default function ConnectorEditModal({
@@ -248,6 +349,8 @@ export default function ConnectorEditModal({
   const [transport, setTransport] = useState<Transport>('stdio');
   const [authType, setAuthType] = useState<AuthType>('none');
   const [credentialKeys, setCredentialKeys] = useState<CredentialKeyDraft[]>([]);
+  const [categoryCode, setCategoryCode] = useState<string | null>(
+    capability.category_code ?? null);
   const [iconSelection, setIconSelection] =
     useState<CapabilityIconSelection>(EMPTY_ICON_SELECTION);
   const [busy, setBusy] = useState(false);
@@ -255,7 +358,52 @@ export default function ConnectorEditModal({
   const versions = capability.versions ?? [];
   const latest = versions[0];
 
+  const contentQuery = useQuery({
+    queryKey: ['connector-version-content', capability.capability_id, latest?.version],
+    queryFn: () => readVersionContent(capability.capability_id, latest!.version),
+    enabled: open && Boolean(latest?.version),
+    retry: false,
+  });
+  const parsedDeclaration = useMemo<{
+    declaration?: ConnectorDeclarationInit;
+    error?: string;
+  } | null>(() => {
+    if (!contentQuery.data) return null;
+    try {
+      return {declaration: parseConnectorJsonContent(String(contentQuery.data.content ?? ''))};
+    } catch (cause) {
+      return {error: cause instanceof Error ? cause.message : 'connector.json 解析失败'};
+    }
+  }, [contentQuery.data]);
+  const declarationReady = Boolean(latest && parsedDeclaration?.declaration);
+
+  useEffect(() => {
+    if (!open) return;
+    const declaration = parsedDeclaration?.declaration;
+    if (!declaration) return;
+    setTransport(declaration.transport);
+    setAuthType(declaration.authType);
+    setCredentialKeys(declaration.credentialKeys);
+    setCategoryCode(capability.category_code ?? null);
+    setIconSelection(EMPTY_ICON_SELECTION);
+    form.setFieldsValue({
+      version: nextPatchVersion(latest?.version),
+      command: declaration.command ?? '',
+      args: declaration.args.join(' '),
+      url: declaration.url ?? '',
+    });
+  }, [
+    open,
+    parsedDeclaration,
+    latest?.version,
+    capability.capability_id,
+    capability.category_code,
+    capability.icon_key,
+    form,
+  ]);
+
   const submit = async (values: FormValues) => {
+    if (!declarationReady) return;
     const version = values.version.trim();
     setBusy(true);
     try {
@@ -297,7 +445,7 @@ export default function ConnectorEditModal({
       await uploadVersion(capability.capability_id, version, file);
 
       // 分类/图标补录（§3.17 编辑信息端点）；失败不吞掉已成功的版本入库
-      const nextCategory = values.category_code || null;
+      const nextCategory = categoryCode ?? null;
       const categoryChanged = (capability.category_code ?? null) !== nextCategory;
       const iconChanged = (capability.icon_key ?? null) !== iconKey;
       if (categoryChanged || iconChanged) {
@@ -331,7 +479,11 @@ export default function ConnectorEditModal({
   const footer: ReactNode = (
     <Flex justify="flex-end" gap={token.marginSM}>
       <Button onClick={onClose} disabled={busy}>取消</Button>
-      <Button type="primary" loading={busy} onClick={() => form.submit()}>
+      <Button
+        type="primary"
+        loading={busy}
+        disabled={!declarationReady}
+        onClick={() => form.submit()}>
         保存为草稿版本
       </Button>
     </Flex>
@@ -358,134 +510,185 @@ export default function ConnectorEditModal({
         连接声明随版本制品落库（版本不可变）：保存后生成新草稿版本，发布仍走版本历史。
         平台不收集任何密钥值——只登记键名，值由客户端 OS 钥匙串授权。
       </div>
-      <Form
-        form={form}
-        layout="vertical"
-        onFinish={submit}
-        disabled={busy}
-        initialValues={{
-          version: nextPatchVersion(latest?.version),
-          category_code: capability.category_code ?? undefined,
-        }}>
-        <section style={{marginBottom: token.marginMD}}>
-          <SectionTitle>基本信息</SectionTitle>
-          <Flex align="flex-start" gap={token.marginMD} style={{marginTop: token.marginSM}}>
-            <CapabilityIconPicker
-              value={capability.icon_key ?? null}
-              kind="connector"
-              sourceType={capability.source_type}
-              onChange={setIconSelection}
-              disabled={busy}
-              busy={busy}
-              label="图标"
-            />
-            <Flex vertical gap={token.marginSM} style={{flex: 1, minWidth: 0}}>
-              <Form.Item label="名称" style={{marginBottom: 0}}>
-                <Input value={capability.name} disabled
-                  aria-label="名称（声明名，不可修改）" />
-              </Form.Item>
-              <Form.Item label="展示名称" style={{marginBottom: 0}}>
-                <Input value={capability.display_name} disabled />
-              </Form.Item>
+      {!latest ? (
+        <Alert
+          type="error"
+          showIcon
+          title="该连接器尚无版本，无法回填连接声明"
+          description="请先在版本历史中上传连接器制品后再编辑连接。"
+        />
+      ) : contentQuery.isLoading ? (
+        <Skeleton active paragraph={{rows: 8}} />
+      ) : contentQuery.isError ? (
+        <Alert
+          type="error"
+          showIcon
+          title={errorText(contentQuery.error, '连接声明读取失败，请稍后重试')}
+          action={<Button onClick={() => void contentQuery.refetch()}>重试</Button>}
+        />
+      ) : parsedDeclaration?.error ? (
+        <Alert
+          type="error"
+          showIcon
+          title={`连接声明解析失败：${parsedDeclaration.error}`}
+          action={<Button onClick={() => void contentQuery.refetch()}>重试</Button>}
+        />
+      ) : (
+        <Form
+          form={form}
+          layout="vertical"
+          onFinish={submit}
+          disabled={busy}
+          initialValues={{version: nextPatchVersion(latest?.version)}}>
+          <section style={{marginBottom: token.marginMD}}>
+            <SectionTitle>基本信息</SectionTitle>
+            <Flex align="flex-start" gap={token.marginMD} style={{marginTop: token.marginSM}}>
+              <CapabilityIconPicker
+                value={capability.icon_key ?? null}
+                kind="connector"
+                sourceType={capability.source_type}
+                onChange={setIconSelection}
+                disabled={busy}
+                busy={busy}
+                label="图标"
+              />
+              <Flex vertical gap={token.marginSM} style={{flex: 1, minWidth: 0}}>
+                <Form.Item label="名称" style={{marginBottom: 0}}>
+                  <Input value={capability.name} disabled
+                    aria-label="名称（声明名，不可修改）" />
+                </Form.Item>
+                <Form.Item label="展示名称" style={{marginBottom: 0}}>
+                  <Input value={capability.display_name} disabled />
+                </Form.Item>
+              </Flex>
             </Flex>
-          </Flex>
-        </section>
-        <section style={{marginBottom: token.marginMD}}>
-          <SectionTitle>版本与传输形态</SectionTitle>
-          <Form.Item
-            name="version"
-            label="新版本号"
-            style={{marginTop: token.marginSM, marginBottom: token.marginSM}}
-            rules={[
-              {required: true, message: '请输入版本号'},
-              {pattern: /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/, message: '须为语义化版本（如 1.0.1）'},
-            ]}>
-            <Input placeholder={nextPatchVersion(latest?.version)} />
-          </Form.Item>
-          <Form.Item label="传输形态" style={{marginBottom: 0}}>
-            <MarketSegmented
-              ariaLabel="传输形态"
-              value={transport}
-              onChange={value => {
-                if (!busy) setTransport(value as Transport);
-              }}
-              options={[{label: 'stdio', value: 'stdio'}, {label: 'http', value: 'http'}]}
-            />
-          </Form.Item>
-        </section>
-        <section style={{marginBottom: token.marginMD}}>
-          <SectionTitle>连接声明（只登记键名，值走客户端钥匙串）</SectionTitle>
-          <div style={{marginTop: token.marginSM}}>
-            {transport === 'stdio' ? (
-              <>
-                <Form.Item
-                  name="command"
-                  label="启动命令"
-                  rules={[{required: true, message: '请输入启动命令'}]}>
-                  <Input placeholder="如 npx" />
-                </Form.Item>
-                <Form.Item name="args" label="参数（空格分隔）">
-                  <Input placeholder="-y @scope/pkg" />
-                </Form.Item>
-                <Form.Item
-                  label="环境变量凭证键（只登记键名与用途，值走客户端钥匙串）"
-                  style={{marginBottom: 0}}>
-                  <CredentialKeyEditor
-                    value={credentialKeys}
-                    onChange={setCredentialKeys}
-                    target="env"
-                    authType="none"
-                    disabled={busy}
-                  />
-                </Form.Item>
-              </>
-            ) : (
-              <>
-                <Form.Item
-                  name="url"
-                  label="服务 URL"
-                  rules={[{required: true, message: '请输入 http/https URL'}]}>
-                  <Input placeholder="https://mcp.example.com/mcp" />
-                </Form.Item>
-                <Form.Item label="认证方式" style={{marginBottom: token.marginSM}}>
-                  <MarketSegmented
-                    ariaLabel="认证方式"
-                    value={authType}
-                    onChange={value => {
-                      if (!busy) setAuthType(value as AuthType);
-                    }}
-                    options={[
-                      {label: '无认证', value: 'none'},
-                      {label: 'Bearer', value: 'bearer'},
-                      {label: '自定义头', value: 'custom-header'},
-                      {label: 'OAuth2（另期）', value: 'oauth2', disabled: true},
-                    ]}
-                  />
-                </Form.Item>
-                {authType !== 'none' && (
+          </section>
+          <section style={{marginBottom: token.marginMD}}>
+            <SectionTitle>版本与传输形态</SectionTitle>
+            <Form.Item
+              name="version"
+              label="新版本号"
+              style={{marginTop: token.marginSM, marginBottom: token.marginSM}}
+              rules={[
+                {required: true, message: '请输入版本号'},
+                {
+                  pattern: /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/,
+                  message: '须为语义化版本（如 1.0.1）',
+                },
+              ]}>
+              <Input placeholder={nextPatchVersion(latest?.version)} />
+            </Form.Item>
+            <Form.Item label="传输形态" style={{marginBottom: 0}}>
+              <MarketSegmented
+                ariaLabel="传输形态"
+                value={transport}
+                onChange={value => {
+                  if (busy) return;
+                  const next = value as Transport;
+                  if (next === transport) return;
+                  setTransport(next);
+                  // 键落点随 transport 变化：清空残留键并复位认证，保证可提交
+                  setAuthType('none');
+                  setCredentialKeys([]);
+                }}
+                options={[{label: 'stdio', value: 'stdio'}, {label: 'http', value: 'http'}]}
+              />
+            </Form.Item>
+          </section>
+          <section style={{marginBottom: token.marginMD}}>
+            <SectionTitle>连接声明（只登记键名，值走客户端钥匙串）</SectionTitle>
+            <div style={{marginTop: token.marginSM}}>
+              {transport === 'stdio' ? (
+                <>
                   <Form.Item
-                    label="请求头凭证键（只登记键名与用途，值走客户端钥匙串）"
+                    name="command"
+                    label="启动命令"
+                    rules={[{required: true, message: '请输入启动命令'}]}>
+                    <Input placeholder="如 npx" />
+                  </Form.Item>
+                  <Form.Item name="args" label="参数（空格分隔）">
+                    <Input placeholder="-y @scope/pkg" />
+                  </Form.Item>
+                  <Form.Item
+                    label="环境变量凭证键（只登记键名与用途，值走客户端钥匙串）"
                     style={{marginBottom: 0}}>
                     <CredentialKeyEditor
                       value={credentialKeys}
                       onChange={setCredentialKeys}
-                      target="header"
-                      authType={authType}
+                      target="env"
+                      authType="none"
                       disabled={busy}
                     />
                   </Form.Item>
-                )}
-              </>
-            )}
-          </div>
-        </section>
-        <section>
-          <SectionTitle>分类</SectionTitle>
-          <Form.Item label="能力类别" style={{marginTop: token.marginSM, marginBottom: 0}}>
-            <CategorySelect kind="connector" />
-          </Form.Item>
-        </section>
-      </Form>
+                </>
+              ) : (
+                <>
+                  <Form.Item
+                    name="url"
+                    label="服务 URL"
+                    rules={[{required: true, message: '请输入 http/https URL'}]}>
+                    <Input placeholder="https://mcp.example.com/mcp" />
+                  </Form.Item>
+                  <Form.Item label="认证方式" style={{marginBottom: token.marginSM}}>
+                    <MarketSegmented
+                      ariaLabel="认证方式"
+                      value={authType}
+                      onChange={value => {
+                        if (busy) return;
+                        const next = value as AuthType;
+                        setAuthType(next);
+                        // 切换认证方式过滤键集（none 清空；bearer 取一键并固定
+                        // Authorization；custom-header 至少留一行可填）
+                        setCredentialKeys(previous => {
+                          if (next === 'none') return [];
+                          if (next === 'bearer') {
+                            const first = previous.find(item => item.key.trim())
+                              ?? {...emptyCredentialKey(), key: 'API_TOKEN'};
+                            return [{...first, name: 'Authorization'}];
+                          }
+                          return previous.length > 0
+                            ? previous.map(item => ({...item}))
+                            : [{...emptyCredentialKey()}];
+                        });
+                      }}
+                      options={[
+                        {label: '无认证', value: 'none'},
+                        {label: 'Bearer', value: 'bearer'},
+                        {label: '自定义头', value: 'custom-header'},
+                        {label: 'OAuth2（另期）', value: 'oauth2', disabled: true},
+                      ]}
+                    />
+                  </Form.Item>
+                  {authType !== 'none' && (
+                    <Form.Item
+                      label="请求头凭证键（只登记键名与用途，值走客户端钥匙串）"
+                      style={{marginBottom: 0}}>
+                      <CredentialKeyEditor
+                        value={credentialKeys}
+                        onChange={setCredentialKeys}
+                        target="header"
+                        authType={authType}
+                        disabled={busy}
+                      />
+                    </Form.Item>
+                  )}
+                </>
+              )}
+            </div>
+          </section>
+          <section>
+            <SectionTitle>分类</SectionTitle>
+            <Form.Item label="能力类别" style={{marginTop: token.marginSM, marginBottom: 0}}>
+              <CategorySelect
+                kind="connector"
+                value={categoryCode}
+                onChange={setCategoryCode}
+                disabled={busy}
+              />
+            </Form.Item>
+          </section>
+        </Form>
+      )}
     </Modal>
   );
 }

@@ -21,6 +21,7 @@ export interface CapabilityVersion {
     kind?: string;
     version?: string;
     display_name?: string;
+    summary?: string;
     icon_key?: string;
     source?: {type?: string; external_id?: string; url?: string; license?: string};
     uwork_scan?: {verdict?: string; note?: string; entry_count?: number; uncompressed_bytes?: number};

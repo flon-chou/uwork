@@ -1,7 +1,7 @@
 // 技能在线编辑器（§7.4 Task 17）：左文件树＋右 Monaco 编辑/预览（按扩展名映射语言）；
 // SKILL.md 全文含 frontmatter 即事实源；显式保存＋脏标记；「更新技能」复用 EditInfoModal；
-// published 进入须先生成草稿基线（revert）；发布＝版本号＋changelog→draft/publish（二次确认展示
-// 扫描/签名闸与版本不可变影响）。
+// published 无草稿默认只读预览；点击顶栏「编辑」自动 revert 生成草稿基线后进入可编辑（无手动基线横幅）；
+// 发布＝版本号＋changelog→draft/publish（二次确认展示扫描/签名闸与版本不可变影响）。
 // 预览（2026-12-04 T2-1/T1-3）：共用 MarketMarkdown（react-markdown＋remark-gfm 渲染正文，
 // 原文 HTML 按文本展示、不注入；frontmatter 分离为元信息卡）。
 // 版式（2026-12-04 T2-2）：单一描边工作面，顶栏/主体/底栏以分隔线分区；返回入口与状态位全页唯一。
@@ -300,6 +300,7 @@ export default function SkillEditorPage() {
     try {
       await revertSkillDraft(id);
       message.success('已从最新已发布版本生成草稿基线（可编辑与发布）');
+      setPreviewMode('edit');
       void draft.refetch();
     } catch (cause) {
       message.error(errorText(cause, '生成草稿基线失败，请稍后重试'));
@@ -452,7 +453,7 @@ export default function SkillEditorPage() {
   // 全页唯一状态位：保存态与发布提示合并（底栏左侧）
   const noDraftReason = capability && !hasDraft
     ? capability.status === 'published'
-      ? '生成草稿基线后可编辑并发布'
+      ? '点击「编辑」自动生成草稿基线后可编辑并发布'
       : capability.status === 'retired'
         ? '已下架，不可编辑或发布'
         : '草稿工作区缺失，不可编辑或发布'
@@ -480,7 +481,7 @@ export default function SkillEditorPage() {
   // 告警栈按需渲染（含无草稿三态与加载/失败），避免空容器留下分隔线
   const showAlertStack = draft.isError
     || draft.isLoading
-    || Boolean(draft.data && capability && !hasDraft);
+    || Boolean(draft.data && capability && !hasDraft && capability.status !== 'published');
 
   return (
     <div data-mk-theme={resolved} className="mk-editor-page">
@@ -522,6 +523,17 @@ export default function SkillEditorPage() {
               ]}
             />
           )}
+          {publishedReadonly && (
+            <Button
+              type="primary"
+              icon={<EditOutlined />}
+              aria-label="编辑"
+              loading={reverting}
+              onClick={() => void revert()}
+            >
+              编辑
+            </Button>
+          )}
           {capabilityForInfo && editInfoGate.allowed && (
             <Tooltip title="编辑信息（图标/描述/分类）">
               <Button
@@ -547,20 +559,6 @@ export default function SkillEditorPage() {
             )}
 
             {draft.isLoading && <Skeleton active paragraph={{rows: 6}} />}
-
-            {draft.data && capability && !hasDraft && capability.status === 'published' && (
-              <Alert
-                type="info"
-                showIcon
-                title="该技能已发布；编辑前须从最新已发布版本生成草稿基线"
-                description="生成后将复制最新已发布版本的 SKILL.md 与资源到草稿工作区，不会影响线上版本。"
-                action={
-                  <Button type="primary" loading={reverting} onClick={() => void revert()}>
-                    生成草稿基线
-                  </Button>
-                }
-              />
-            )}
 
             {draft.data && capability && !hasDraft && capability.status === 'retired' && (
               <Alert type="warning" showIcon title="该技能已下架，不能编辑或发布草稿" />
@@ -651,7 +649,7 @@ export default function SkillEditorPage() {
                     ) : (
                       <Empty
                         image={Empty.PRESENTED_IMAGE_SIMPLE}
-                        description="只读预览仅展示入口文件，生成草稿基线后可查看该文件"
+                        description="只读预览仅展示入口文件，点击「编辑」生成草稿基线后可查看该文件"
                       />
                     )
                 ) : (

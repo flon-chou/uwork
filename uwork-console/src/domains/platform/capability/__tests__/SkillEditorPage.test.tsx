@@ -430,16 +430,16 @@ describe('SkillEditorPage（第二轮：已发布只读视图与编辑态保护�
     vi.mocked(getSkillDraft).mockResolvedValueOnce(publishedDraftData);
     renderEditor();
 
-    expect(await screen.findByText(
-      '该技能已发布；编辑前须从最新已发布版本生成草稿基线')).toBeInTheDocument();
-    expect(screen.getByRole('button', {name: /生成草稿基线/})).toBeInTheDocument();
+    // 无手动「生成草稿基线」横幅；顶栏「编辑」按钮自动生成基线
+    expect(screen.queryByText(/编辑前须从最新已发布版本生成草稿基线/)).toBeNull();
+    expect(await screen.findByRole('button', {name: '编辑'})).toBeInTheDocument();
     expect(await screen.findByLabelText('已发布版本文件')).toBeInTheDocument();
     expect(await screen.findByText('run.py')).toBeInTheDocument();
     expect(await screen.findByRole('heading', {name: '已发布正文'})).toBeInTheDocument();
     expect(readVersionContent).toHaveBeenCalledWith('cap-skill-1', '1.2.0');
     expect(screen.getByRole('button', {name: /保存草稿/})).toBeDisabled();
     expect(screen.getByRole('button', {name: /发布/})).toBeDisabled();
-    expect(screen.getByText(/生成草稿基线后可编辑并发布/)).toBeInTheDocument();
+    expect(screen.getByText(/点击「编辑」自动生成草稿基线后可编辑并发布/)).toBeInTheDocument();
   });
 
   it('published 版本内容读取失败展示错误态并可重试', async () => {
@@ -451,11 +451,11 @@ describe('SkillEditorPage（第二轮：已发布只读视图与编辑态保护�
     expect(screen.getByRole('button', {name: /重\s*试/})).toBeInTheDocument();
   });
 
-  it('点击生成草稿基线后切换为可编辑工作区', async () => {
+  it('点击「编辑」自动生成草稿基线并切换为可编辑工作区', async () => {
     vi.mocked(getSkillDraft).mockResolvedValueOnce(publishedDraftData);
     renderEditor();
 
-    await userEvent.click(await screen.findByRole('button', {name: /生成草稿基线/}));
+    await userEvent.click(await screen.findByRole('button', {name: '编辑'}));
 
     await waitFor(() => expect(revertSkillDraft).toHaveBeenCalledWith('cap-skill-1'));
     expect(await screen.findByLabelText('工作区文件')).toBeInTheDocument();

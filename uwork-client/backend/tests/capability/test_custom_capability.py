@@ -31,6 +31,7 @@ from uwork_kernel.capability.custom import (
     CustomCapabilityError,
     CustomCapabilityManager,
 )
+from uwork_kernel.capability.dialect import CAPABILITY_DIALECT_INVALID
 from uwork_kernel.capability.installed import list_installed_view
 from uwork_kernel.capability.staging import parse_import_manifest
 from uwork_kernel.installer.core import CapabilityInstaller
@@ -512,3 +513,122 @@ def test_custom_create_runs_before_install_reconcile(env) -> None:
               "origin": "custom", "confirmed": True, "method": "form"})
     assert resp.status_code == 200, resp.text
     assert calls, "custom 安装未触发安装前对账"
+
+
+# —— S3 方言导入（§3.20.5）：预览赋值 dialect/skipped＋confirmed 安装 ——
+
+
+def _claude_plugin_zip(root: Path, name: str = "claude-plugin.zip") -> Path:
+    return _import_archive(root, name, {
+        ".claude-plugin/plugin.json": json.dumps({
+            "name": "claude-demo",
+            "version": "1.0.0",
+            "displayName": "Claude 演示",
+            "description": "demo plugin",
+        }).encode(),
+        "skills/greet/SKILL.md": (
+            "---\nname: greet\ndescription: 问候\n---\nbody\n"
+        ).encode(),
+        ".mcp.json": json.dumps({
+            "mcpServers": {"srv": {"command": "node", "args": ["s.js"]}},
+        }).encode(),
+        "commands/status.md": b"---\ndescription: status\n---\nstatus\n",
+        "agents/reviewer.md": b"---\ndescription: reviewer\n---\nreview\n",
+        "hooks/hooks.json": json.dumps({"PreToolUse": []}).encode(),
+    })
+
+
+def test_import_preview_claude_code_dialect(env) -> None:
+    root, _, _ = env
+    manifest = parse_import_manifest(_claude_plugin_zip(root))
+    assert manifest.kind == "plugin"
+    assert manifest.dialect == "claude-code"
+    assert "hooks" in manifest.skipped
+    assert manifest.display_name == "Claude 演示"
+    bindings = next(
+        item["values"] for item in manifest.authorization if item["label"] == "组件绑定"
+    )
+    assert {"skill:greet", "connector:srv", "command:status", "agent:reviewer"} <= set(bindings)
+    assert "com.uwork/commands/status.md" in manifest.entries
+    assert "com.uwork/agents/reviewer.md" in manifest.entries
+    assert "hooks/hooks.json" not in manifest.entries  # 归一化产物条目：hooks 被跳过
+
+
+def test_import_preview_directory_dialect(env) -> None:
+    """目录形态与 zip 同治：方言识别与 skipped 披露一致。"""
+    source = env[0] / "cache" / "claude-dir"
+    (source / ".claude-plugin").mkdir(parents=True)
+    (source / ".claude-plugin/plugin.json").write_text(
+        '{"name":"claude-dir"}', encoding="utf-8")
+    (source / "hooks").mkdir()
+    (source / "hooks/hooks.json").write_text('{"PreToolUse":[]}', encoding="utf-8")
+    manifest = parse_import_manifest(source)
+    assert manifest.kind == "plugin"
+    assert manifest.dialect == "claude-code"
+    assert "hooks" in manifest.skipped
+
+
+def test_import_claude_code_confirmed_installs(env) -> None:
+    from uwork_kernel.capability.plugin_manifest import component_capability_id
+
+    root, account_dir, _ = env
+    manager = _manager(env)
+    result = manager.create_custom(
+        {"kind": "plugin", "archive_path": str(_claude_plugin_zip(root))},
+        "custom", confirmed=True, method="import")
+    assert result.kind == "plugin"
+    row = next(r for r in _rows(account_dir) if r["capability_id"] == result.capability_id)
+    assert row["origin_ref"] == "未验证发布者"
+    plugin_dir = account_dir / str(row["directory"])
+    plugin = json.loads((plugin_dir / "plugin.json").read_text(encoding="utf-8"))
+    assert plugin["$schema"] == "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json"
+    assert plugin["displayName"] == "Claude 演示"
+    assert plugin["extensions"]["com.uwork"]["source"] == {"dialect": "claude-code"}
+    assert (plugin_dir / "com.uwork/commands/status.md").is_file()
+    assert (plugin_dir / "com.uwork/agents/reviewer.md").is_file()
+    assert not (plugin_dir / "hooks").exists()
+    skill_cid = component_capability_id("skill", "greet")
+    conn_cid = component_capability_id("connector", "srv")
+    assert (account_dir / "capabilities/skills" / skill_cid / "SKILL.md").is_file()
+    assert (account_dir / "capabilities/connectors" / conn_cid / "connector.json").is_file()
+    rows = {r["capability_id"]: r for r in _rows(account_dir)}
+    assert skill_cid in rows and conn_cid in rows
+    assert rows[conn_cid]["origin"] == "plugin_component"
+
+
+def test_import_unconfirmed_rejected(env) -> None:
+    root, account_dir, _ = env
+    manager = _manager(env)
+    with pytest.raises(CustomCapabilityError) as ei:
+        manager.create_custom(
+            {"kind": "plugin", "archive_path": str(_claude_plugin_zip(root))},
+            "custom", confirmed=False, method="import")
+    assert ei.value.code == CAPABILITY_CONFIRM_REQUIRED
+    assert _rows(account_dir) == []
+
+
+def test_import_preview_endpoint_dialect_disclosure(env) -> None:
+    root, account_dir, installer = env
+    resp = TestClient(_custom_app(installer)).post(
+        "/v1/capabilities/import/preview",
+        json={"archive_path": str(_claude_plugin_zip(root))})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["kind"] == "plugin"
+    assert body["dialect"] == "claude-code"
+    assert "hooks" in body["skipped"]
+    assert body["display_name"] == "Claude 演示"
+    assert _rows(account_dir) == []
+
+
+def test_import_unknown_dialect_rejected(env) -> None:
+    root, _, _ = env
+    archive = _import_archive(root, "unknown-dialect.zip", {
+        "plugin.json": json.dumps({
+            "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+            "name": "unknown-dialect",
+        }).encode(),
+    })
+    with pytest.raises(CustomCapabilityError) as ei:
+        parse_import_manifest(archive)
+    assert ei.value.code == CAPABILITY_DIALECT_INVALID

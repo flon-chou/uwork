@@ -107,7 +107,8 @@ class CustomCapabilityManager:
         try:
             if kind == "plugin":
                 result = PluginInstaller(self.installer).install_plugin(
-                    archive, cid, origin)
+                    archive, cid, origin,
+                    origin_ref="未验证发布者" if method == "import" else None)
                 version, directory = result.version, ""
                 row = self._row(cid)
                 directory = str(self.installer.base_dir / str(row["directory"])) \

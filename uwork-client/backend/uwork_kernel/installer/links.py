@@ -80,13 +80,16 @@ class PluginInstaller:
 
     def install_plugin(self, archive: Path, plugin_id: str, origin: str,
                        *, signature: bytes | None = None,
-                       expected_sha256: str | None = None) -> PluginInstallResult:
+                       expected_sha256: str | None = None,
+                       origin_ref: str | None = None) -> PluginInstallResult:
         # 七步共用一个安装编排：安装前对账只在此触发一次，避免中途清扫本编排的 tmp/ 暂存
         with self.installer.prechecked():
-            return self._run_plugin(archive, plugin_id, origin, signature, expected_sha256)
+            return self._run_plugin(
+                archive, plugin_id, origin, signature, expected_sha256, origin_ref)
 
     def _run_plugin(self, archive: Path, plugin_id: str, origin: str, signature: bytes | None,
-                    expected_sha256: str | None) -> PluginInstallResult:
+                    expected_sha256: str | None,
+                    origin_ref: str | None = None) -> PluginInstallResult:
         existing = self._plugin_row(plugin_id)
         staging_root = self.installer.data_root / "tmp" / f"plugin-{plugin_id}"
         shutil.rmtree(staging_root, ignore_errors=True)
@@ -152,7 +155,7 @@ class PluginInstaller:
                                            comp.version, rng))
         self._crash("after_components")
         # 第 4 步：本体原子 rename 入 plugins/<pid>/（经核心阶段机）
-        self._install_body(archive, plugin_id, origin, signature)
+        self._install_body(archive, plugin_id, origin, signature, origin_ref)
         self._crash("after_body")
         # 第 5/6 步：无链接；写引用边（含 account_id）＋冲突记录
         self._record_plugin(plugin_id, conflicts, actions)
@@ -263,8 +266,8 @@ class PluginInstaller:
             archive.unlink(missing_ok=True)
 
     def _install_body(self, archive: Path, plugin_id: str, origin: str,
-                      signature: bytes | None) -> None:
-        self._via_core(archive, plugin_id, origin, signature, None)
+                      signature: bytes | None, origin_ref: str | None = None) -> None:
+        self._via_core(archive, plugin_id, origin, signature, origin_ref)
 
     def _via_core(self, archive: Path, cid: str, origin: str,
                   signature: bytes | None, origin_ref: str | None) -> None:

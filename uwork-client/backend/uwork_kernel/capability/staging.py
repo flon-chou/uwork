@@ -2,47 +2,66 @@
 
 import 本地导入：cache/ 白名单（文件或目录）→目录归一为 staging zip→三防
 （InstallerGuard）→解析单源 parse_import_manifest（kind/display_name/
-entries/authorization）→凭证明文扫描→重打包补内核清单（capability.json 缺失
-时合成）。form 界面创建：skill 生成 SKILL.md／connector 生成 connector.json
-（只存 key_ref，§3.10）／plugin 组合组件清单与资源（路径防逃逸）。解析单源
-（C1，2026-12-06）：zip 与目录同治，预览端点与 _stage_import 共消费，主进程
-仅传输暂存零解析；产出 zip 落 cache/custom-staging/（§1.4），交安装器走阶段机。
+entries/authorization；方言插件经 normalize_to_standard 归一化为标准容器后解析）
+→凭证明文扫描→重打包补内核清单（capability.json 缺失时合成）。form 界面创建：
+skill 生成 SKILL.md／connector 生成 connector.json（只存 key_ref，§3.10）／
+plugin 组合组件清单与资源（路径防逃逸）。解析单源（C1，2026-12-06）：zip 与
+目录同治，预览端点与 _stage_import 共消费，主进程仅传输暂存零解析；产出 zip
+落 cache/custom-staging/（§1.4），交安装器走阶段机。投影/披露与错误类型见
+staging_manifest（§3.20.5）。
 """
 
 from __future__ import annotations
 
 import json
 import os
-import re
 import secrets
+import tempfile
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import cast
 
+from uwork_kernel.capability.dialect import (
+    DialectError,
+    NormalizeResult,
+    detect_archive_dialect,
+    normalize_to_standard,
+)
+from uwork_kernel.capability.plugin_manifest import PluginManifestError
+from uwork_kernel.capability.staging_manifest import (
+    CAPABILITY_CUSTOM_INVALID,
+    CAPABILITY_CUSTOM_SCAN_REJECTED,
+    CustomCapabilityError,
+    authorization,
+    display_name,
+    scan_payload,
+)
 from uwork_kernel.capability.staging_plugin import PluginFormError, build_plugin_form_files
 from uwork_kernel.installer.guard import (
     CAPABILITY_ARCHIVE_INVALID,
     CAPABILITY_MANIFEST_INVALID,
     CAPABILITY_MANIFEST_MISSING,
     CAPABILITY_SYMLINK_FOUND,
+    GuardViolation,
     InstallerGuard,
 )
-from uwork_kernel.platform.errors import CodeMessageError
+
+__all__ = [  # 再导出（域错误面单一入口，消费方不直连 staging_manifest）
+    "CAPABILITY_CONFIRM_REQUIRED", "CAPABILITY_CUSTOM_INVALID",
+    "CAPABILITY_CUSTOM_SCAN_REJECTED", "CAPABILITY_POLICY_DENIED",
+    "CustomCapabilityError", "ImportManifest", "parse_import_manifest",
+    "scan_import_archive", "stage_custom_archive", "validated_import_path",
+]
 
 CAPABILITY_POLICY_DENIED = "CAPABILITY_POLICY_DENIED"          # §3.11.1 复用
 CAPABILITY_CONFIRM_REQUIRED = "CAPABILITY_CONFIRM_REQUIRED"
-CAPABILITY_CUSTOM_INVALID = "CAPABILITY_CUSTOM_INVALID"
-CAPABILITY_CUSTOM_SCAN_REJECTED = "CAPABILITY_CUSTOM_SCAN_REJECTED"
 
-_ENTRY_KINDS = {"SKILL.md": "skill", "connector.json": "connector", "plugin.json": "plugin"}
+_PLUGIN_ENTRY_FILES = frozenset(
+    {"plugin.json", ".claude-plugin/plugin.json", ".qoder-plugin/plugin.json"}
+)
 # 导入制品常规不带内核清单（装配时按载荷合成），仅该拒绝码放行三防之外
 _GUARD_TOLERATED_CODES = frozenset({CAPABILITY_MANIFEST_MISSING})
-
-
-class CustomCapabilityError(CodeMessageError):
-    """自定义能力域产品错误（code 为登记错误码）。"""
 
 
 @dataclass(frozen=True)
@@ -55,12 +74,6 @@ class ImportManifest:
     authorization: tuple[dict[str, object], ...]
     dialect: str = "standard"
     skipped: tuple[str, ...] = ()
-
-
-_SECRET_PATTERNS = (
-    re.compile(rb"sk-[A-Za-z0-9]{16,}"),
-    re.compile(rb"(?:api[_-]?key|secret|token|password)\s*[=:]\s*['\"]?[A-Za-z0-9/_+-]{16,}", re.I),
-)
 
 
 def validated_import_path(payload: dict[str, object], data_root: Path) -> Path:
@@ -106,133 +119,91 @@ def scan_import_archive(archive: Path, *, data_root: Path) -> tuple[Path, Import
 
 
 def parse_import_manifest(archive: Path) -> ImportManifest:
-    """导入解析单源（zip 与目录同治）：kind 按根级入口文件判定，零正文披露。"""
+    """导入解析单源（zip 与目录同治）：kind 按根级入口判定，方言归一化后投影披露。"""
+    entries = _archive_entries(archive)
+    kind = _import_kind(entries)
+    if kind == "plugin" and _archive_dialect(archive, entries) != "standard":
+        return _parse_dialect_plugin(archive)
+    names = ("capability.json", "mcp.json", "plugin.json", "SKILL.md", "connector.json")
+    contents = _read_contents(archive, names)
+    display = display_name(archive, kind, contents)
+    return ImportManifest(kind, display, entries,
+                          authorization(kind, contents, entries, display))
+
+
+def _archive_entries(archive: Path) -> tuple[str, ...]:
     if archive.is_dir():
-        entries = tuple(sorted(path.relative_to(archive).as_posix()
-                               for path in archive.rglob("*") if path.is_file()))
-    else:
-        with zipfile.ZipFile(archive) as zf:
-            entries = tuple(sorted(n for n in zf.namelist() if not n.endswith("/")))
-    roots = [name for name in _ENTRY_KINDS if name in entries]
-    if len(roots) != 1:
+        return tuple(sorted(path.relative_to(archive).as_posix()
+                            for path in archive.rglob("*") if path.is_file()))
+    with zipfile.ZipFile(archive) as zf:
+        return tuple(sorted(n for n in zf.namelist() if not n.endswith("/")))
+
+
+def _import_kind(entries: tuple[str, ...]) -> str:
+    present = set(entries)
+    kinds: list[str] = []
+    if "SKILL.md" in present:
+        kinds.append("skill")
+    if "connector.json" in present:
+        kinds.append("connector")
+    if present & _PLUGIN_ENTRY_FILES:
+        kinds.append("plugin")
+    if len(kinds) != 1:
         raise CustomCapabilityError(
             CAPABILITY_MANIFEST_INVALID,
             "导入制品须恰含一个根级入口文件（SKILL.md/connector.json/plugin.json）")
-    names = roots + [n for n in ("capability.json", "mcp.json") if n in entries]
+    return kinds[0]
+
+
+def _archive_dialect(archive: Path, entries: tuple[str, ...]) -> str:
     if archive.is_dir():
-        contents = {name: (archive / name).read_bytes() for name in names}
-    else:
-        with zipfile.ZipFile(archive) as zf:
-            contents = {name: zf.read(name) for name in names}
-    kind = _ENTRY_KINDS[roots[0]]
-    display = _display_name(archive, kind, contents)
-    return ImportManifest(kind, display, entries,
-                          _authorization(kind, contents, entries, display))
+        return detect_archive_dialect(
+            entries, lambda name: (archive / name).read_bytes())
+    with zipfile.ZipFile(archive) as zf:
+        return detect_archive_dialect(entries, zf.read)
 
 
-def _display_name(archive: Path, kind: str, contents: dict[str, bytes]) -> str:
-    raw = contents.get("capability.json")
-    if raw is not None:
-        try:
-            manifest = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            manifest = None
-        display = manifest.get("display_name") if isinstance(manifest, dict) else None
-        if isinstance(display, str) and display.strip():
-            return display.strip()[:100]
-    if kind == "skill":
-        name = _skill_frontmatter(
-            contents["SKILL.md"].decode("utf-8", "replace")).get("name")
-        if name:
-            return name[:100]
-    return archive.stem[:100] or archive.name[:100]
+def _read_contents(archive: Path, names: tuple[str, ...]) -> dict[str, bytes]:
+    if archive.is_dir():
+        return {name: (archive / name).read_bytes()
+                for name in names if (archive / name).is_file()}
+    with zipfile.ZipFile(archive) as zf:
+        available = set(zf.namelist())
+        return {name: zf.read(name) for name in names if name in available}
 
 
-def _skill_frontmatter(text: str) -> dict[str, str]:
-    """SKILL.md 简单 frontmatter（仅取 name/description 供授权披露）。"""
-    lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
-        return {}
-    fields: dict[str, str] = {}
-    for line in lines[1:]:
-        if line.strip() == "---":
-            break
-        key, sep, value = line.partition(":")
-        if sep and key.strip() in ("name", "description"):
-            fields[key.strip()] = value.strip().strip("\"'")
-    return fields
-
-
-def _json_object(data: bytes, label: str) -> dict[str, object]:
+def _normalize_dialect(archive: Path, workdir: Path, target: Path) -> NormalizeResult:
+    """方言归一化边界：Dialect/标准清单/三防错误统一映射为自定义能力域错误。"""
     try:
-        raw = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise CustomCapabilityError(
-            CAPABILITY_MANIFEST_INVALID, f"{label} 不可解析：{exc}") from None
-    if not isinstance(raw, dict):
-        raise CustomCapabilityError(CAPABILITY_MANIFEST_INVALID, f"{label} 须为对象")
-    return cast("dict[str, object]", raw)
+        if archive.is_dir():
+            return normalize_to_standard(archive, target)
+        source = workdir / "src"
+        InstallerGuard().safe_extract(archive, source)
+        return normalize_to_standard(source, target)
+    except (DialectError, PluginManifestError, GuardViolation) as exc:
+        raise CustomCapabilityError(exc.code, exc.message) from exc
 
 
-def _authorization(kind: str, contents: dict[str, bytes], entries: tuple[str, ...],
-                   display: str) -> tuple[dict[str, object], ...]:
-    """授权披露逐项要素（R7）：只投影声明字段，零制品正文。"""
-    if kind == "skill":
-        front = _skill_frontmatter(contents["SKILL.md"].decode("utf-8", "replace"))
-        return (
-            {"label": "技能名称", "values": [front.get("name") or display]},
-            {"label": "描述",
-             "values": [front["description"]] if front.get("description") else []},
-            {"label": "入口文件", "values": ["SKILL.md"]},
-            {"label": "资源清单",
-             "values": [n for n in entries if n not in ("SKILL.md", "capability.json")]},
-        )
-    if kind == "connector":
-        return tuple(_connector_items(
-            _json_object(contents["connector.json"], "connector.json")))
-    _json_object(contents["plugin.json"], "plugin.json")
-    return ({"label": "组件绑定", "values": _plugin_bindings(contents, entries)},)
+def _parse_dialect_plugin(archive: Path) -> ImportManifest:
+    with tempfile.TemporaryDirectory(prefix="uwork-dialect-") as tmp:
+        target = Path(tmp) / "out"
+        result = _normalize_dialect(archive, Path(tmp), target)
+        entries = tuple(sorted(p.relative_to(target).as_posix()
+                               for p in target.rglob("*") if p.is_file()))
+        contents = _read_contents(target, ("plugin.json", "mcp.json", "capability.json"))
+        display = display_name(target, "plugin", contents)
+        return ImportManifest("plugin", display, entries,
+                              authorization("plugin", contents, entries, display),
+                              result.dialect, result.skipped)
 
 
-def _connector_items(payload: dict[str, object]) -> list[dict[str, object]]:
-    """连接器授权项：命令/参数/URL/凭证键逐项（凭证只披露键名）。"""
-    items: list[dict[str, object]] = []
-    command = payload.get("command")
-    if isinstance(command, str) and command.strip():
-        items.append({"label": "命令", "values": [command]})
-    args = payload.get("args")
-    if isinstance(args, list) and args:
-        items.append({"label": "参数", "values": [str(arg) for arg in args]})
-    url = payload.get("url")
-    if isinstance(url, str) and url.strip():
-        items.append({"label": "URL", "values": [url]})
-    env_refs = payload.get("env_key_refs")
-    key_names = [str(key) for key in env_refs] if isinstance(env_refs, dict) else []
-    key_ref = payload.get("key_ref")
-    if isinstance(key_ref, str) and key_ref.strip():
-        key_names.append(key_ref)
-    if key_names:
-        items.append({"label": "凭证键", "values": sorted(set(key_names))})
-    return items
-
-
-def _plugin_bindings(contents: dict[str, bytes], entries: tuple[str, ...]) -> list[str]:
-    """标准容器组件绑定披露（skills/<name>/SKILL.md＋mcp.json mcpServers；零正文）。"""
-    bindings: list[str] = []
-    for name in entries:
-        parts = PurePosixPath(name).parts
-        if len(parts) == 3 and parts[0] == "skills" and parts[2] == "SKILL.md":
-            bindings.append(f"skill:{parts[1]}")
-    raw = contents.get("mcp.json")
-    if raw is not None:
-        try:
-            mcp = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            mcp = None
-        servers = mcp.get("mcpServers") if isinstance(mcp, dict) else None
-        if isinstance(servers, dict):
-            bindings.extend(f"connector:{name}" for name in sorted(servers))
-    return bindings
+def _dialect_contents(archive: Path) -> dict[str, bytes]:
+    """导入落盘面：方言归一化为标准容器文件映射（重打包前扫描）。"""
+    with tempfile.TemporaryDirectory(prefix="uwork-dialect-") as tmp:
+        target = Path(tmp) / "out"
+        _normalize_dialect(archive, Path(tmp), target)
+        return {p.relative_to(target).as_posix(): p.read_bytes()
+                for p in sorted(target.rglob("*")) if p.is_file()}
 
 
 def _stage_import(payload: dict[str, object], kind: str, cid: str,
@@ -244,15 +215,19 @@ def _stage_import(payload: dict[str, object], kind: str, cid: str,
             CAPABILITY_MANIFEST_INVALID,
             f"载荷种类与导入制品不符：{kind}≠{manifest.kind}")
     try:
-        contents: dict[str, bytes] = {}
-        with zipfile.ZipFile(normalized) as zf:
-            for name in zf.namelist():
-                if not name.endswith("/"):
-                    contents[name] = zf.read(name)
-                    _scan_payload(contents[name], name)  # 同级安全扫描（§3.12.3）
+        if manifest.kind == "plugin" and manifest.dialect != "standard":
+            contents = _dialect_contents(normalized)
+        else:
+            contents = {}
+            with zipfile.ZipFile(normalized) as zf:
+                for name in zf.namelist():
+                    if not name.endswith("/"):
+                        contents[name] = zf.read(name)
     finally:
         if normalized != archive:  # 目录归一临时 zip 即时清理
             normalized.unlink(missing_ok=True)
+    for name, data in contents.items():
+        scan_payload(data, name)  # 同级安全扫描（§3.12.3）
     # 重打包：补内核清单（capability.json 缺失时按载荷合成，版本取下一版）
     if "capability.json" not in contents:
         display = str(payload.get("display_name") or manifest.display_name or cid)
@@ -335,7 +310,7 @@ def _stage_form(payload: dict[str, object], kind: str, cid: str,
         if isinstance(resources, dict):
             files.update(_stage_resources(resources))
     for data in files.values():
-        _scan_payload(data, "form payload")
+        scan_payload(data, "form payload")
     files["capability.json"] = json.dumps({
         "capability_id": cid, "kind": kind,
         "version": version,
@@ -357,18 +332,9 @@ def _stage_resources(resources: dict[object, object]) -> dict[str, bytes]:
             raise CustomCapabilityError(
                 CAPABILITY_CUSTOM_INVALID, f"资源路径非法：{name!r}")
         data = content if isinstance(content, bytes) else str(content).encode()
-        _scan_payload(data, name)
+        scan_payload(data, name)
         staged[f"resources/{name}"] = data
     return staged
-
-
-def _scan_payload(data: bytes, label: str) -> None:
-    """同级安全扫描（§3.12.3）：凭证明文模式拒（§3.10 红线前置）。"""
-    for pattern in _SECRET_PATTERNS:
-        if pattern.search(data):
-            raise CustomCapabilityError(
-                CAPABILITY_CUSTOM_SCAN_REJECTED,
-                f"安全扫描拒：{label} 含疑似凭证明文（§3.10 红线前置）")
 
 
 def stage_custom_archive(payload: dict[str, object], kind: str, cid: str, *,

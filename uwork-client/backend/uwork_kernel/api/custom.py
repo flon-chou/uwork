@@ -21,6 +21,7 @@ from uwork_kernel.capability.custom import (
     CustomCapabilityError,
     CustomCapabilityManager,
 )
+from uwork_kernel.capability.dialect import CAPABILITY_DIALECT_INVALID
 from uwork_kernel.capability.staging import scan_import_archive, validated_import_path
 from uwork_kernel.capability.state import CapabilityStateStore
 from uwork_kernel.installer.core import (
@@ -56,6 +57,7 @@ _CUSTOM_STATUS_BY_CODE: dict[str, int] = {
     CAPABILITY_CONFIRM_REQUIRED: 409,
     CAPABILITY_CUSTOM_INVALID: 422,
     CAPABILITY_CUSTOM_SCAN_REJECTED: 422,
+    CAPABILITY_DIALECT_INVALID: 422,
     CAPABILITY_MANIFEST_INVALID: 422,
     CAPABILITY_NOT_INSTALLED: 404,
 }

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -57,16 +58,38 @@ def detect_dialect(payload: Path) -> str:
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         # 根 plugin.json 损坏交由标准解析报 CAPABILITY_MANIFEST_INVALID（非方言问题）
         return "standard"
-    if not isinstance(loaded, dict):
+    return classify_manifest(loaded)
+
+
+def classify_manifest(raw: object) -> str:
+    """根 plugin.json 内容判方言（standard/workdeck/unknown；zip 免解包预判同源）。"""
+    if not isinstance(raw, dict):
         return "standard"
-    schema = loaded.get("$schema")
-    if schema == PLUGIN_SCHEMA_1_1_0:
+    if raw.get("$schema") == PLUGIN_SCHEMA_1_1_0:
         return "standard"
-    extensions = loaded.get("extensions")
+    extensions = raw.get("extensions")
     workdeck = extensions.get("io.workdeck") if isinstance(extensions, dict) else None
-    if schema == _PLUGIN_SCHEMA_1_0_0 and isinstance(workdeck, dict):
+    if raw.get("$schema") == _PLUGIN_SCHEMA_1_0_0 and isinstance(workdeck, dict):
         return "workdeck"
     return "unknown"
+
+
+def detect_archive_dialect(
+    entries: tuple[str, ...], read_bytes: Callable[[str], bytes]
+) -> str:
+    """zip 免解包/目录清单判方言：入口位置优先，根清单按内容判（与 detect_dialect 同源）。"""
+    entry_set = set(entries)
+    if ".qoder-plugin/plugin.json" in entry_set:
+        return "qoder"
+    if ".claude-plugin/plugin.json" in entry_set:
+        return "claude-code"
+    if "plugin.json" not in entry_set:
+        return "unknown"
+    try:
+        loaded: Any = json.loads(read_bytes("plugin.json").decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return "standard"
+    return classify_manifest(loaded)
 
 
 def normalize_to_standard(payload: Path, target: Path) -> NormalizeResult:

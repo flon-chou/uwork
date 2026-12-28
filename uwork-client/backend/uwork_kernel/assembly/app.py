@@ -252,10 +252,6 @@ def build_app(
         account_dir = runtime_paths.account_dir(account_id)
         init_databases(account_dir)
         assembly_input = AssemblyInput(data_root, account_dir)
-        hooks_factory = build_hooks_middleware_factory(
-            assembly_input, db_path=platform_db)
-        product_hooks = ProductHooks.from_assembly(
-            assembly_input, db_path=platform_db)
         # 首次发现已安装能力幂等初始化（仅无行时插 enabled=1；不覆盖既有显式停用）
         assembly_input.initialize_installed()
         # 官方技能分区与旧 `.mcp` 声明退役：残留不再读取，启动即清理
@@ -271,6 +267,11 @@ def build_app(
             assembly_input, server_url=server_url,
             token=lambda: auth_state.authorization() or "",
             secrets=secrets_store.fetch, stdio_injectable=launcher is not None)
+        hooks_factory = build_hooks_middleware_factory(
+            assembly_input, db_path=platform_db, references=references,
+            spaces=spaces_manager)
+        product_hooks = ProductHooks.from_assembly(
+            assembly_input, db_path=platform_db, references=references)
         skill_store = SkillStore(
             runtime_paths.account_skills_dir(account_id), references)
         capability_round_factory = build_capability_round_factory(

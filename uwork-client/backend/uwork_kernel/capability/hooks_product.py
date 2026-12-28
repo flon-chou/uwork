@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import inspect
 import os
 import sqlite3
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from uwork_kernel.capability.hooks_registry import HookRegistry
+from uwork_kernel.capability.hooks_registry import HookRegistry, load_hook_registry
 from uwork_kernel.capability.hooks_runtime import (
     HOOK_TIMEOUT_SECONDS,
     HookAggregate,
@@ -16,6 +17,7 @@ from uwork_kernel.capability.hooks_runtime import (
     HooksDeniedError,
     run_event,
 )
+from uwork_kernel.capability.references import ReferenceDirectory
 from uwork_kernel.platform.db import connect_db
 
 
@@ -24,7 +26,7 @@ class ProductHooks:
 
     def __init__(
         self,
-        registry_provider: Callable[[], HookRegistry],
+        registry_provider: Callable[[str], HookRegistry | Awaitable[HookRegistry]],
         *,
         db_path: Path,
         runner: HookRunner | None = None,
@@ -43,20 +45,32 @@ class ProductHooks:
         db_path: Path,
         runner: HookRunner | None = None,
         timeout: float = HOOK_TIMEOUT_SECONDS,
+        references: ReferenceDirectory | None = None,
     ) -> ProductHooks:
         if assembly is None:
-            return cls(HookRegistry, db_path=db_path, runner=runner, timeout=timeout)
-        return cls(
-            lambda: HookRegistry.load(assembly),
-            db_path=db_path,
-            runner=runner,
-            timeout=timeout,
-        )
+            return cls(lambda _session_id: HookRegistry(), db_path=db_path,
+                       runner=runner, timeout=timeout)
+        if references is None:
+            return cls(
+                lambda _session_id: HookRegistry.load(assembly),
+                db_path=db_path,
+                runner=runner,
+                timeout=timeout,
+            )
+
+        def provider(session_id: str) -> Awaitable[HookRegistry]:
+            return load_hook_registry(
+                assembly, references, space_id=session_space_id(db_path, session_id))
+
+        return cls(provider, db_path=db_path, runner=runner, timeout=timeout)
 
     async def _dispatch(
         self, event: str, session_id: str, extra: dict[str, Any]
     ) -> HookAggregate | None:
-        bindings = self._registry_provider().bindings(event)
+        registry = self._registry_provider(session_id)
+        if inspect.isawaitable(registry):
+            registry = await registry
+        bindings = registry.bindings(event)
         if not bindings:
             return None
         payload = {
@@ -139,6 +153,21 @@ def contexts_from_inputs(inputs: Any) -> list[str]:
                 str(text) for text in raw if isinstance(text, str) and text.strip()
             )
     return contexts
+
+
+def session_space_id(db_path: Path, session_id: str) -> str | None:
+    """会话绑定的空间 ID（business_space_session 唯一真源；无绑定返回 None）。"""
+    if not session_id:
+        return None
+    try:
+        with connect_db(db_path) as conn:
+            row = conn.execute(
+                "SELECT space_id FROM business_space_session WHERE session_id=?",
+                (session_id,),
+            ).fetchone()
+    except (sqlite3.Error, OSError):
+        return None
+    return None if row is None else str(row[0])
 
 
 def resolve_agent_cwd(db_path: Path, session_id: str) -> str:

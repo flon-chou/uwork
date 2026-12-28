@@ -15,6 +15,7 @@ from uwork_kernel.capability.hooks_manifest import (
 )
 from uwork_kernel.capability.hooks_runtime import HookBinding
 from uwork_kernel.capability.plugin_manifest import component_binding_id
+from uwork_kernel.capability.references import ReferenceDirectory, plugin_gate
 from uwork_kernel.platform import runtime_paths
 
 if TYPE_CHECKING:
@@ -38,13 +39,20 @@ class HookRegistry:
         })
 
     @classmethod
-    def load(cls, assembly: AssemblyInput | None) -> HookRegistry:
+    def load(
+        cls,
+        assembly: AssemblyInput | None,
+        *,
+        allowed_plugins: set[str] | None = None,
+    ) -> HookRegistry:
         if assembly is None:
             return cls()
         state = assembly.state
         events: dict[str, list[HookBinding]] = {}
         skipped: list[str] = []
         for plugin_id, directory in sorted(assembly.installed_dirs("plugin").items()):
+            if allowed_plugins is not None and plugin_id not in allowed_plugins:
+                continue
             if not state.is_enabled(plugin_id):
                 continue
             if not state.is_enabled(
@@ -74,6 +82,20 @@ class HookRegistry:
             {event: tuple(items) for event, items in events.items()},
             tuple(skipped),
         )
+
+
+async def load_hook_registry(
+    assembly: AssemblyInput | None,
+    references: ReferenceDirectory | None,
+    *,
+    space_id: str | None = None,
+) -> HookRegistry:
+    """按当前空间上下文的插件可用集加载 hooks（单源解析派生）。
+
+    references 缺省时保持既有全量加载语义（测试直接装配用）。
+    """
+    allowed = await plugin_gate(references, space_id=space_id)
+    return HookRegistry.load(assembly, allowed_plugins=allowed)
 
 
 def plugin_data_dir(assembly: AssemblyInput, plugin_id: str) -> Path:

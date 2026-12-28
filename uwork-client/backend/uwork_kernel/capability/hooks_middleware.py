@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 import os
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -23,8 +24,12 @@ from agentscope.permission import PermissionBehavior, PermissionDecision
 from agentscope.tool import ToolResponse
 
 from uwork_kernel.capability.acting import normalized_tool_arguments
-from uwork_kernel.capability.hooks_product import contexts_from_inputs, resolve_agent_cwd
-from uwork_kernel.capability.hooks_registry import HookRegistry
+from uwork_kernel.capability.hooks_product import (
+    contexts_from_inputs,
+    resolve_agent_cwd,
+    session_space_id,
+)
+from uwork_kernel.capability.hooks_registry import HookRegistry, load_hook_registry
 from uwork_kernel.capability.hooks_runtime import (
     HOOK_TIMEOUT_SECONDS,
     HookAggregate,
@@ -46,7 +51,9 @@ _DISCRETIONARY_BLOCK_PREFIXES = ("Rule:", "Safety check:")
 class HooksMiddleware(MiddlewareBase):
     def __init__(
         self,
-        registry_provider: Callable[[], HookRegistry],
+        registry_provider: Callable[
+            [], HookRegistry | Awaitable[HookRegistry]
+        ],
         *,
         cwd: str,
         runner: HookRunner | None = None,
@@ -58,6 +65,12 @@ class HooksMiddleware(MiddlewareBase):
         self._timeout = timeout
         self._pending_contexts: list[str] = []
 
+    async def _registry(self) -> HookRegistry:
+        registry = self._registry_provider()
+        if inspect.isawaitable(registry):
+            return await registry
+        return registry
+
     async def on_check_permission(
         self,
         agent: Any,
@@ -65,7 +78,7 @@ class HooksMiddleware(MiddlewareBase):
         next_handler: Callable[..., Awaitable[PermissionDecision]],
     ) -> PermissionDecision:
         base: PermissionDecision = await next_handler(**input_kwargs)
-        bindings = self._registry_provider().bindings("PreToolUse")
+        bindings = (await self._registry()).bindings("PreToolUse")
         if not bindings:
             return base
         tool_call = input_kwargs.get("tool_call")
@@ -93,7 +106,7 @@ class HooksMiddleware(MiddlewareBase):
         input_kwargs: dict[str, Any],
         next_handler: Callable[..., Any],
     ) -> AsyncGenerator[Any, None]:
-        bindings = self._registry_provider().bindings("PostToolUse")
+        bindings = (await self._registry()).bindings("PostToolUse")
         call = input_kwargs.get("tool_call")
         arguments: dict[str, Any] | None = None
         tool: Any = None
@@ -142,7 +155,7 @@ class HooksMiddleware(MiddlewareBase):
         next_handler: Callable[..., Any],
     ) -> AsyncGenerator[Any, None]:
         self._pending_contexts = contexts_from_inputs(input_kwargs.get("inputs"))
-        stop_bindings = self._registry_provider().bindings("Stop")
+        stop_bindings = (await self._registry()).bindings("Stop")
         continuation_active = False
         continuations = 0
         async for event in next_handler(**input_kwargs):
@@ -195,6 +208,8 @@ def build_hooks_middleware_factory(
     db_path: Path,
     runner: HookRunner | None = None,
     timeout: float = HOOK_TIMEOUT_SECONDS,
+    references: Any | None = None,
+    spaces: Any | None = None,
 ) -> Callable[..., Awaitable[list[HooksMiddleware]]]:
     async def factory(
         user_id: str, agent_id: str, session_id: str, workspace: Any = None
@@ -206,9 +221,25 @@ def build_hooks_middleware_factory(
         cwd = workdir if isinstance(workdir, str) and workdir else resolve_agent_cwd(
             db_path, session_id
         )
+        space_id: str | None = None
+        workspace_id = (
+            str(getattr(workspace, "workspace_id", "") or "")
+            if workspace is not None else ""
+        )
+        status_of = getattr(spaces, "workspace_space_status", None)
+        if workspace_id and callable(status_of):
+            status = status_of(workspace_id)
+            if isinstance(status, tuple) and status:
+                space_id = str(status[0])
+        if space_id is None:
+            space_id = session_space_id(db_path, session_id)
+
+        async def provider() -> HookRegistry:
+            return await load_hook_registry(assembly, references, space_id=space_id)
+
         return [
             HooksMiddleware(
-                lambda: HookRegistry.load(assembly),
+                provider,
                 cwd=cwd,
                 runner=runner,
                 timeout=timeout,

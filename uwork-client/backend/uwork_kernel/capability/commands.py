@@ -207,9 +207,13 @@ def plugin_commands(plugin_dir: Path, *, plugin_id: str | None = None) -> list[C
     return out
 
 
-def available_commands(assembly: AssemblyInput) -> list[Command]:
+def available_commands(
+    assembly: AssemblyInput, *, allowed_plugins: set[str] | None = None
+) -> list[Command]:
     out: list[Command] = []
     for plugin_id, directory in sorted(assembly.installed_dirs("plugin").items()):
+        if allowed_plugins is not None and plugin_id not in allowed_plugins:
+            continue
         if not assembly.state.is_enabled(plugin_id):
             continue
         for command in plugin_commands(directory, plugin_id=plugin_id):
@@ -222,14 +226,11 @@ def available_commands(assembly: AssemblyInput) -> list[Command]:
 
 
 def list_command_catalog(
-    assembly: AssemblyInput, *, excluded: set[str] | None = None
+    assembly: AssemblyInput, *, allowed_plugins: set[str] | None = None
 ) -> list[dict[str, Any]]:
     """引用目录下发的命令清单（零正文，仅展示与权限元数据）。"""
-    blocked = excluded or set()
     rows: list[dict[str, Any]] = []
-    for command in available_commands(assembly):
-        if command.plugin_id in blocked:
-            continue
+    for command in available_commands(assembly, allowed_plugins=allowed_plugins):
         rows.append({
             "key": command.key,
             "plugin": command.plugin,
@@ -305,6 +306,8 @@ def prepare_user_message(
     assembly: AssemblyInput | None,
     text: str,
     content_parts: Sequence[Any] | None,
+    *,
+    allowed_plugins: set[str] | None = None,
 ) -> PreparedMessage:
     """发送期命令展开：命中则替换正文与 content_parts 文本并附 metadata.command。"""
     original_parts = (
@@ -313,7 +316,8 @@ def prepare_user_message(
     )
     if assembly is None:
         return PreparedMessage(text, original_parts, None)
-    expanded = expand_slash_command(text, available_commands(assembly))
+    expanded = expand_slash_command(
+        text, available_commands(assembly, allowed_plugins=allowed_plugins))
     if expanded is None:
         return PreparedMessage(text, original_parts, None)
     return PreparedMessage(

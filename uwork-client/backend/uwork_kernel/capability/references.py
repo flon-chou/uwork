@@ -101,6 +101,13 @@ class ReferenceDirectory:
         """目录失败与空目录不同；不在读面启动 MCP 或获取业务结果。"""
         return self.resolve(await self.load_policy(), space_id=space_id)
 
+    async def usable_plugins(self, *, space_id: str | None = None) -> set[str]:
+        """当前空间上下文可用插件集（唯一解析点派生；插件绑定组件加载共用门）。"""
+        policy: dict[str, Any] = {}
+        if self.assembly.org_space_owner(space_id) is not None:
+            policy = await self.load_policy()
+        return usable_plugin_ids(self.resolve(policy, space_id=space_id))
+
     def builtin_skills(
         self, policy: dict[str, Any], *, space_id: str | None = None,
         sources: list[BuiltinSkillSource] | None = None,
@@ -309,6 +316,31 @@ def _is_custom_row(row: dict[str, Any], origins: dict[str, str]) -> bool:
         if isinstance(parent, str) and origins.get(parent) == "custom":
             return True
     return False
+
+
+def usable_plugin_ids(entries: dict[str, InstalledReference]) -> set[str]:
+    """从唯一解析结果派生可用插件集（绑定组件加载共用门）。"""
+    return {
+        cid for cid, item in entries.items()
+        if item.kind == "plugin" and bool(item.view.get("selectable"))
+    }
+
+
+async def plugin_gate(
+    directory: ReferenceDirectory | None, *, space_id: str | None = None
+) -> set[str] | None:
+    """插件绑定组件可用集（单源解析派生）。
+
+    directory 缺省返回 None（不适用过滤）；组织空间策略读取失败 fail-closed 空集。
+    """
+    if directory is None:
+        return None
+    try:
+        return await directory.usable_plugins(space_id=space_id)
+    except ReferenceError:
+        if directory.assembly.org_space_owner(space_id) is None:
+            raise
+        return set()
 
 
 def build_reference_directory(

@@ -28,7 +28,11 @@ from uwork_kernel.api.chat_errors import (
 from uwork_kernel.api.team import register_team_route
 from uwork_kernel.api.title import register_title_route
 from uwork_kernel.capability.commands import list_command_catalog
-from uwork_kernel.capability.references import ReferenceDirectory, ReferenceError
+from uwork_kernel.capability.references import (
+    ReferenceDirectory,
+    ReferenceError,
+    usable_plugin_ids,
+)
 from uwork_kernel.dispatch.branch import (
     BranchCommand,
     BranchRequest,
@@ -176,8 +180,7 @@ def build_chat_router(
         try:
             entries = await references.read(space_id=space_id)
             commands = list_command_catalog(
-                references.assembly,
-                excluded=references.disabled | references.policy_excluded)
+                references.assembly, allowed_plugins=usable_plugin_ids(entries))
             return {
                 "capabilities": [item.view for item in entries.values()],
                 "commands": commands,

@@ -10,13 +10,15 @@ from typing import Any
 from agentscope.app.message_bus import MessageBus
 from agentscope.message import Msg
 from agentscope.middleware import MiddlewareBase
+from agentscope.permission import PermissionBehavior, PermissionDecision
 from agentscope.skill import Skill
 from agentscope.tool import Toolkit, ToolResponse
 
 from uwork_kernel.capability.acting import normalized_tool_arguments
-from uwork_kernel.capability.references import ReferenceDirectory, ReferenceError
+from uwork_kernel.capability.references import ReferenceDirectory, ReferenceError, plugin_gate
 from uwork_kernel.capability.round_assembly import assemble_referenced
 from uwork_kernel.capability.skill_store import SkillStore
+from uwork_kernel.expert.sub_agent_templates import template_plugin_id
 from uwork_kernel.session.contract import ChatSendPayload
 from uwork_kernel.session.store import ChatStore
 from uwork_kernel.turn.contract import event_type
@@ -74,11 +76,41 @@ class CapabilityRoundMiddleware(MiddlewareBase):
         self.external: set[str] = set()
         self.selected: list[dict[str, Any]] = []
 
+    async def on_check_permission(
+        self,
+        agent: Any,
+        input_kwargs: dict[str, Any],
+        next_handler: Callable[..., Any],
+    ) -> PermissionDecision:
+        base: PermissionDecision = await next_handler(**input_kwargs)
+        tool_call = input_kwargs.get("tool_call")
+        tool_input = input_kwargs.get("tool_input")
+        if getattr(tool_call, "name", "") != "AgentCreate" or not isinstance(
+            tool_input, dict
+        ):
+            return base
+        template_type = tool_input.get("subagent_type")
+        if not isinstance(template_type, str):
+            return base
+        plugin_dirs = sorted(self.directory.assembly.installed_dirs("plugin").values())
+        plugin_id = template_plugin_id(plugin_dirs, template_type)
+        if plugin_id is None:
+            return base
+        allowed = await plugin_gate(self.directory, space_id=self.space_id)
+        if allowed is not None and plugin_id not in allowed:
+            return PermissionDecision(
+                behavior=PermissionBehavior.DENY,
+                message="当前空间未批准该插件子代理，已拒绝创建",
+                decision_reason="plugin:org_space",
+            )
+        return base
+
     async def on_reply(
         self, agent: Any, input_kwargs: dict[str, Any], next_handler: Callable[..., Any]
     ) -> AsyncGenerator[Any, None]:
         if self.cli_runtime is not None:
-            self.cli_runtime.refresh()  # 每轮按当前启停/凭证刷新 CLI env 注入
+            allowed = await plugin_gate(self.directory, space_id=self.space_id)
+            self.cli_runtime.refresh(allowed_plugins=allowed)  # 每轮按启停/空间门刷新 CLI env 注入
         inputs = input_kwargs.get("inputs")
         continuation = event_type(inputs) in (
             "USER_CONFIRM_RESULT",
@@ -313,7 +345,7 @@ def build_capability_round_factory(
             directory=directory, skill_store=skill_store,
             account_id=user_id, db_path=db_path,
             session_id=session_id, agent_id=agent_id, workspace=workspace,
-            bus=bus, spaces=spaces,
+            bus=bus, spaces=spaces, cli_runtime=cli_runtime,
         )]
 
     return factory

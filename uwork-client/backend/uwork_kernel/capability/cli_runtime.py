@@ -160,9 +160,13 @@ def _installed_candidates(assembly: AssemblyInput) -> list[_Candidate]:
     return candidates
 
 
-def _enabled_candidates(assembly: AssemblyInput) -> list[_Candidate]:
+def _enabled_candidates(
+    assembly: AssemblyInput, *, allowed_plugins: set[str] | None = None
+) -> list[_Candidate]:
     out: list[_Candidate] = []
     for candidate in _installed_candidates(assembly):
+        if allowed_plugins is not None and candidate.plugin_id not in allowed_plugins:
+            continue
         if not assembly.state.is_enabled(candidate.plugin_id):
             continue
         if not assembly.state.is_enabled(
@@ -234,8 +238,8 @@ class CliRuntime:
         except Exception:
             return False
 
-    def refresh(self) -> CliRuntimeSnapshot:
-        candidates = _enabled_candidates(self.assembly)
+    def refresh(self, *, allowed_plugins: set[str] | None = None) -> CliRuntimeSnapshot:
+        candidates = _enabled_candidates(self.assembly, allowed_plugins=allowed_plugins)
         by_name: dict[str, list[_Candidate]] = {}
         for candidate in candidates:
             by_name.setdefault(candidate.name, []).append(candidate)

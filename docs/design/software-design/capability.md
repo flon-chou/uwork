@@ -562,7 +562,7 @@
 | hooks `hooks.json` | 生命周期级（**仅 hooks 需独立沙箱**：最小权限＋fail-closed） | 插件绑定不提取（S2b 已实施，§3.20.8） |
 
 - **安全三分口径**（按执行性质分界，不混称）：① 提示级＝技能/命令/子代理（Markdown，不执行脚本）；② 工具级＝MCP/CLI（审批＋路径策略＋凭证间接，**无沙箱**；不得宣称已沙箱）；③ 生命周期级＝仅 hooks（独立进程沙箱、最小权限、失败 fail-closed，§3.20.8 已实施）。
-- **组件解析落点**：`references.resolve()` 是组件可用性唯一解析点（固定目录实体＋kind 匹配＋本机启停＋组织空间门＋`satisfies_range(version, compat_range)`）；`round_assembly` 只做聚合快照；插件详情与卸载去向由标准容器目录推导。
+- **组件解析落点**：`references.resolve()` 是组件可用性唯一解析点（固定目录实体＋kind 匹配＋本机启停＋组织空间门＋`satisfies_range(version, compat_range)`）；`round_assembly` 只做聚合快照；插件详情与卸载去向由标准容器目录推导。**插件绑定组件（hooks/命令/子代理/CLI）可用性同源派生**：`references.usable_plugins()`/`plugin_gate()` 从唯一解析结果给出当前空间可用插件集，hooks 加载、命令目录与 slash 展开、CLI 注册表、子代理加载与 AgentCreate 均按该集过滤（组织空间策略外插件的绑定组件不加载/不展开/不注册；组织策略读取失败 fail-closed 按空集处理）。
 
 ### 3.20.3 PLUGIN_DATA 数据位
 

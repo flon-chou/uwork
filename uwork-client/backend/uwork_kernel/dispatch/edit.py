@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from uwork_kernel.attachment.store import AttachmentStore
 from uwork_kernel.capability.commands import prepare_user_message
-from uwork_kernel.capability.references import ReferenceDirectory
+from uwork_kernel.capability.references import ReferenceDirectory, plugin_gate
 from uwork_kernel.dispatch.binding import bound_space_id, validate_references
 from uwork_kernel.dispatch.edit_attachments import validate_attachments
 from uwork_kernel.dispatch.recover import (
@@ -174,9 +174,11 @@ class ChatEditService:
         self, record: DispatchRecord, agent_id: str, command: EditResendCommand
     ) -> DispatchRecord:
         """发送包装：send_new 失败返回原行（dispatching），此处统一落 unknown。"""
+        space_id = bound_space_id(self._db_path, command.session_id)
         prepared = prepare_user_message(
             getattr(self._references, "assembly", None),
-            command.payload.text, command.payload.content_parts)
+            command.payload.text, command.payload.content_parts,
+            allowed_plugins=await plugin_gate(self._references, space_id=space_id))
         result = await send_new(
             self._storage,
             self._official,
@@ -187,8 +189,7 @@ class ChatEditService:
             agent_id,
             command,
             capability_references=await validate_references(
-                self._references, command.payload,
-                space_id=bound_space_id(self._db_path, command.session_id)),
+                self._references, command.payload, space_id=space_id),
             prepared=prepared,
         )
         if result.status == "accepted":

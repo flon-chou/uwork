@@ -94,9 +94,12 @@ def _plugin_templates(
     *,
     seen: set[str],
     is_component_enabled: ComponentGate | None,
+    allowed_plugins: set[str] | None = None,
 ) -> list[SubAgentTemplate]:
     templates: list[SubAgentTemplate] = []
     for plugin_dir in plugin_dirs:
+        if allowed_plugins is not None and plugin_dir.name not in allowed_plugins:
+            continue
         try:
             manifest = parse_plugin_manifest(plugin_dir)
         except (PluginManifestError, OSError):
@@ -148,10 +151,27 @@ def sub_agent_templates(
     plugin_dirs: Iterable[Path] | None = None,
     *,
     is_component_enabled: ComponentGate | None = None,
+    allowed_plugins: set[str] | None = None,
 ) -> list[SubAgentTemplate]:
     builtins = _builtin_templates()
     if not plugin_dirs:
         return builtins
     seen = {template.type for template in builtins}
     return builtins + _plugin_templates(
-        plugin_dirs, seen=seen, is_component_enabled=is_component_enabled)
+        plugin_dirs, seen=seen, is_component_enabled=is_component_enabled,
+        allowed_plugins=allowed_plugins)
+
+
+def template_plugin_id(plugin_dirs: Iterable[Path], template_type: str) -> str | None:
+    """由子代理模板 type（`<插件名>:<代理名>`）反查所属插件 ID（未命中返回 None）。"""
+    if ":" not in template_type:
+        return None
+    plugin_name = template_type.partition(":")[0]
+    for plugin_dir in plugin_dirs:
+        try:
+            manifest = parse_plugin_manifest(plugin_dir)
+        except (PluginManifestError, OSError):
+            continue
+        if manifest.name == plugin_name:
+            return plugin_dir.name
+    return None

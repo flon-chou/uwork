@@ -20,7 +20,7 @@ from uwork_kernel.attachment.store import (
 )
 from uwork_kernel.capability.commands import prepare_user_message
 from uwork_kernel.capability.hooks_product import apply_send_hooks
-from uwork_kernel.capability.references import ReferenceDirectory
+from uwork_kernel.capability.references import ReferenceDirectory, plugin_gate
 from uwork_kernel.dispatch.binding import (
     complete_binding,
     instance_mismatch,
@@ -276,12 +276,13 @@ class ChatSendService:
             attachment_meta_of(self._attachments, self._account_id, attachment_id)
             for attachment_id in attached_ids
         ]
+        space_id = space_context(self._db_path, record, payload)
         snapshots = await validate_references(
-            self._references, payload,
-            space_id=space_context(self._db_path, record, payload))
+            self._references, payload, space_id=space_id)
         prepared = prepare_user_message(
             getattr(self._references, "assembly", None), payload.text,
-            payload.content_parts)
+            payload.content_parts,
+            allowed_plugins=await plugin_gate(self._references, space_id=space_id))
         message, block_ids = user_message(
             record.client_message_id, prepared.text, metas,
             content_parts=prepared.content_parts,

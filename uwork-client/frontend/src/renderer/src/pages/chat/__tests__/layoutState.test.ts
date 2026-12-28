@@ -53,8 +53,13 @@ describe("布局状态枚举（阶段 6）", () => {
     const monitor = block(".uw-monitor");
     expect(monitor).toContain("width: 260px");
     expect(monitor).toContain("flex: none");
-    // 停靠区展开时监控浮卡不占布局列；停靠区宽度上限预留主卡最小宽（520）。
-    expect(block('.uw-app-dock[data-dock="open"] .uw-monitor')).toContain("position: absolute");
+    expect(monitor).toContain(
+      "margin-right: calc(var(--uw-space-4) - var(--uw-chat-inline) - var(--uw-space-3))",
+    );
+    // 停靠区展开时监控浮卡不占布局列（继承的内联右负边距须归零）；停靠区宽度上限预留主卡最小宽（520）。
+    const floatingMonitor = block('.uw-app-dock[data-dock="open"] .uw-monitor');
+    expect(floatingMonitor).toContain("position: absolute");
+    expect(floatingMonitor).toContain("margin-right: 0");
     const shell = readFileSync(`${process.cwd()}/src/renderer/src/components/shell.css`, "utf8");
     const shellBlock = (selector: string): string => {
       const start = shell.indexOf(`${selector} {`);

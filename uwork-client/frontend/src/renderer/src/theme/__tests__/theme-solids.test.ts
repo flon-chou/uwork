@@ -12,6 +12,7 @@ import { THEME_SOLIDS, type SolidValues } from "../solids";
 
 const themeDir = path.resolve(process.cwd(), "src/renderer/src/theme");
 const tokensCss = readFileSync(path.join(themeDir, "tokens.css"), "utf-8");
+const recipesCss = readFileSync(path.join(themeDir, "recipes.css"), "utf-8");
 const KEY_TO_CSS: Record<keyof SolidValues, string> = {
   textPrimary: "--uw-text-primary", textSecondary: "--uw-text-secondary",
   textTertiary: "--uw-text-tertiary", bgContainer: "--uw-bg-container",
@@ -86,6 +87,9 @@ describe("主题实色单源（US-CLI-70）", () => {
       ).toBeGreaterThanOrEqual(4.5);
       const selectedGround = compositeOver(solids.selectedBg, solids.bgContainer);
       expect(contrastRatio(solids.selectedFg, selectedGround), `${meta.id} 选中`).toBeGreaterThanOrEqual(4.5);
+      const tooltipText = effectiveCssVar(meta.id, "--uw-text-on-tooltip");
+      const tooltipGround = compositeOver(effectiveCssVar(meta.id, "--uw-bg-tooltip"), solids.bgContainer);
+      expect(contrastRatio(tooltipText, tooltipGround), `${meta.id} 提示`).toBeGreaterThanOrEqual(4.5);
     });
 
     it(`${meta.id}：antd 派生健康且种子面零 var()`, () => {
@@ -114,6 +118,12 @@ describe("主题实色单源（US-CLI-70）", () => {
       expect(config.components.Button?.fontWeight).toBe(500);
     });
   }
+
+  it("Tooltip 前景走 --uw-text-on-tooltip（组件默认 colorTextLightSolid 在暗轴会白字白底）", () => {
+    expect(recipesCss).toMatch(
+      /\.ant-tooltip\s+\.ant-tooltip-container\s*\{[^}]*color:\s*var\(--uw-text-on-tooltip\)/s,
+    );
+  });
 
   it("明暗算法分轴：默认浅/深算法不同", () => {
     const light = themeForAppearance(resolveAppearance("light", false));

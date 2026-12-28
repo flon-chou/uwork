@@ -46,6 +46,11 @@
   outline-offset: 1px;
 }
 
+/* 文字提示前景：暗轴提示为亮底反色面，组件默认 colorTextLightSolid（主色反白）会白字白底，走专用令牌 */
+.ant-tooltip .ant-tooltip-container {
+  color: var(--uw-text-on-tooltip);
+}
+
 /* 开关：关态轨道改走明度令牌（组件库默认取 colorTextQuaternary，暗轴偏亮） */
 .ant-switch:not(.ant-switch-checked) {
   background: var(--uw-border-strong);

@@ -1947,6 +1947,8 @@ button.uw-step-row:hover {
   flex: none;
   align-self: stretch;
   margin-left: var(--uw-space-4);
+  /* 内联右栏内容右缘与顶栏 16px 内容线对齐（抵消 body 右内边距与栏内右衬） */
+  margin-right: calc(var(--uw-space-4) - var(--uw-chat-inline) - var(--uw-space-3));
   overflow-y: auto;
   padding: var(--uw-space-2) var(--uw-space-3);
   display: flex;
@@ -1962,6 +1964,7 @@ button.uw-step-row:hover {
   max-height: 50%;
   z-index: 30;
   margin-left: 0;
+  margin-right: 0;
   padding: var(--uw-space-3);
   border-radius: var(--uw-radius-xl);
   background: var(--uw-bg-container);

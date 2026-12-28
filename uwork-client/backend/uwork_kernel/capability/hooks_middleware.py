@@ -31,6 +31,10 @@ from uwork_kernel.capability.hooks_runtime import (
     HookRunner,
     run_event,
 )
+from uwork_kernel.capability.tool_profile import (
+    project_tool_profile,
+    project_tool_result,
+)
 
 logger = logging.getLogger("uwork_kernel.capability.hooks_middleware")
 
@@ -66,14 +70,18 @@ class HooksMiddleware(MiddlewareBase):
             return base
         tool_call = input_kwargs.get("tool_call")
         tool_input = input_kwargs.get("tool_input")
+        tool_input_map = tool_input if isinstance(tool_input, dict) else {}
         payload: dict[str, Any] = {
             "hook_event_name": "PreToolUse",
             "session_id": _session_id(agent),
             "cwd": self._cwd,
             "tool_use_id": str(getattr(tool_call, "id", "")),
             "tool_name": str(getattr(tool_call, "name", "")),
-            "tool_input": tool_input if isinstance(tool_input, dict) else {},
+            "tool_input": tool_input_map,
         }
+        profile = project_tool_profile(input_kwargs.get("tool"), tool_input_map)
+        if profile is not None:
+            payload["tool_profile"] = profile.to_payload()
         aggregate = await run_event(
             "PreToolUse", bindings, payload, runner=self._runner, timeout=self._timeout
         )
@@ -88,11 +96,13 @@ class HooksMiddleware(MiddlewareBase):
         bindings = self._registry_provider().bindings("PostToolUse")
         call = input_kwargs.get("tool_call")
         arguments: dict[str, Any] | None = None
+        tool: Any = None
         if bindings:
             try:
                 arguments = await normalized_tool_arguments(agent, call)
+                tool = await _acting_tool(agent, call)
             except Exception:
-                arguments = None
+                arguments, tool = None, None
         last_response: ToolResponse | None = None
         async for item in next_handler(**input_kwargs):
             if isinstance(item, ToolResponse):
@@ -103,15 +113,22 @@ class HooksMiddleware(MiddlewareBase):
         state_value = getattr(last_response.state, "value", last_response.state)
         if str(state_value) == ToolResultState.INTERRUPTED.value:
             return
+        arguments_map = arguments if isinstance(arguments, dict) else {}
         payload: dict[str, Any] = {
             "hook_event_name": "PostToolUse",
             "session_id": _session_id(agent),
             "cwd": self._cwd,
             "tool_use_id": str(getattr(call, "id", "")),
             "tool_name": str(getattr(call, "name", "")),
-            "tool_input": arguments if isinstance(arguments, dict) else {},
+            "tool_input": arguments_map,
             "tool_result": _response_text(last_response),
         }
+        if tool is not None:
+            profile = project_tool_profile(tool, arguments_map)
+            if profile is not None:
+                with_result = project_tool_result(profile, last_response)
+                if with_result is not None:
+                    payload["tool_profile"] = with_result.to_payload()
         aggregate = await run_event(
             "PostToolUse", bindings, payload, runner=self._runner, timeout=self._timeout
         )
@@ -241,6 +258,20 @@ def _discretionary_ask(decision: PermissionDecision) -> bool:
         return False
     reason = str(decision.decision_reason or "")
     return not reason.startswith(_DISCRETIONARY_BLOCK_PREFIXES)
+
+
+async def _acting_tool(agent: Any, call: Any) -> Any:
+    toolkit = getattr(agent, "toolkit", None)
+    checker = getattr(toolkit, "check_tool_available", None)
+    if not callable(checker):
+        return None
+    state = getattr(agent, "state", None)
+    context = getattr(state, "tool_context", None)
+    groups = list(getattr(context, "activated_groups", None) or [])
+    try:
+        return await checker(str(getattr(call, "name", "")), groups)
+    except Exception:
+        return None
 
 
 def _response_text(response: ToolResponse) -> str:

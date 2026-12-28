@@ -70,7 +70,11 @@
 
 ### 3.3.1 单个技能/连接器（市场或自定义导入）
 
-**能力包唯一契约（2026-11-30）**：zip 根目录必须包含 `capability.json`，不再接受 `manifest.json` 作为第二清单。必填字段为 `capability_id/kind/version/display_name`；可选字段为 `icon_key/source/permissions`、`summary`（**作者声明面**，2026-12-04 D9：市场能力展示以云端 DB 为准，本字段服务 custom/本机能力与离线回退；`capability_id` 须符合 §2.3 短 ID，`version` 须为语义化版本，`kind` 仅允许 `skill/connector/plugin`。入口文件固定为 skill=`SKILL.md`、connector=`connector.json`、plugin=`plugin.json`。服务端上传扫描、第三方转换器与客户端安装器必须校验同一结构；未发布阶段不做双清单兼容。
+**能力包唯一契约（2026-11-30；2026-12-28 补入口清单 `name` 声明）**：zip 根目录必须包含 `capability.json`，不再接受 `manifest.json` 作为第二清单。必填字段为 `capability_id/kind/version/display_name`；可选字段为 `icon_key/source/permissions`、`summary`（**作者声明面**，2026-12-04 D9：市场能力展示以云端 DB 为准，本字段服务 custom/本机能力与离线回退；`capability_id` 须符合 §2.3 短 ID，`version` 须为语义化版本，`kind` 仅允许 `skill/connector/plugin`。入口文件固定为 skill=`SKILL.md`、connector=`connector.json`、plugin=`plugin.json`。服务端上传扫描、第三方转换器与客户端安装器必须校验同一结构；未发布阶段不做双清单兼容。
+
+**入口清单 `name` 声明（2026-12-28 登记）**：能力声明名取入口文件——skill=`SKILL.md` frontmatter `name`（必填，既有）；plugin=`plugin.json.name`、connector=`connector.json.name`（可选，缺失回退 `capability.json.display_name`）。`name` 存在时须为字符串、trim 后非空、≤128，畸形拒 `CAPABILITY_MANIFEST_INVALID`（内核解析面拒 `CONNECTOR_MANIFEST_INVALID`／`CAPABILITY_MANIFEST_INVALID`）；服务端 `ArtifactScanner` 扫描与内核安装器同锚。
+
+**两平面所有权与覆盖优先级（2026-12-28 登记）**：`business_capability` 行分两平面——**制品面**（版本不可变，运行时事实源）：SKILL.md(`name`,`description`)、connector.json(连接配置+`name`)、plugin.json(组件+`name`)、capability.json(作者 `summary`)；**目录面**（`business_capability` 行）：身份锚点 `capability_id/kind/publisher` 不可改；**派生镜像** `name`+`summary` 随制品/来源自动刷新（提取单源在服务端 `ArtifactScanner`，经 `uploadBytes` 统一回写，覆盖上传/同步/导入/发布全链路）；**运营覆盖** `summary_override`（nullable）优先于派生 `summary`，制品刷新不清除，经 `PUT /info` 提交空串清除恢复自动；**运营展示** `display_name/category_code/icon_key` 仅经 `PUT /info` 变更，制品写入不覆盖。对外 `summary`＝`COALESCE(summary_override, summary)`；管理面另回 `summary_override` 供判覆盖态；`name` 仅管理面下发，市场消费面与客户端展示不变（仍用 `display_name`）。`name` 不设唯一键；身份唯一键仍为 `(kind,publisher,display_name)`。
 
 `source` 仅保存非敏感溯源元数据 `{type,external_id,url,license}`；能力级来源真源仍为 `business_capability.source_*` 列。`icon_key` 只允许本地注册表键，禁远程 URL。`permissions` 沿用能力权限声明，不含凭证值。
 
@@ -340,7 +344,7 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST/GET | `/api/v1/admin/capabilities`（建草稿 / 列表） | 能力管理面（operator 鉴权＋写审计；kind/publisher/display_name/summary → draft 行；响应返回能力级 `source_*` 与版本 `capability_json`）。列表扩展 `keyword/source/category/sort(latest\|name)`（category 哨兵 `unclassified`＝IS NULL），响应 items 增 `category_code/requires_credential`（2026-12-02） |
+| POST/GET | `/api/v1/admin/capabilities`（建草稿 / 列表） | 能力管理面（operator 鉴权＋写审计；kind/publisher/display_name/summary → draft 行；响应返回能力级 `source_*` 与版本 `capability_json`）。列表扩展 `keyword/source/category/sort(latest\|name)`（category 哨兵 `unclassified`＝IS NULL），响应 items 增 `category_code/requires_credential`（2026-12-02）；items 增 `name` 与 `summary_override`，`summary` 回有效值 `COALESCE(summary_override, summary)`（2026-12-28） |
 | POST | `/api/v1/admin/capabilities/{id}/versions` | 版本草稿上传（multipart zip：根清单 `capability.json` + 类型入口文件；落盘→sha256→解析三分类→结构校验→Ed25519 签名→draft 版本行，§3.3.1 verifying 口径） |
 | POST | `/api/v1/admin/capabilities/{id}/versions/{v}/publish` | 版本发布（发布记录含 sha256/签名/扫描结论/published_at） |
 | POST | `/api/v1/admin/capabilities/{id}/versions/{v}/retire` | 版本行退役 |
@@ -370,13 +374,15 @@
 | POST | `/api/v1/admin/capabilities/{id}/draft/revert` | published→草稿基线：解最新 published 版本制品回工作区 |
 | POST | `/api/v1/admin/capabilities/{id}/draft/publish` | `version/changelog?`：读工作区→建包→扫描→签名→draft 版本→发布→清草稿；SemVer 严格递增；扫描/签名失败不清草稿。**发布必填 frontmatter `description`（C4，2026-12-04 D4）**：与官方 LocalSkillLoader 同判据（name 与 description 缺一即跳过技能），缺任一复用 `CAPABILITY_SKILL_MD_INVALID`；空白创建模板生成非空 description 占位 |
 | GET | `/api/v1/admin/capabilities/{id}/versions/{v}/content` | **管理端内容读（C1，2026-12-04）**：响应与约束同 C2；`/api/v1/admin/**` 受 AdminAuthInterceptor 保护（仅平台运营） |
-| PUT | `/api/v1/admin/capabilities/{id}/info` | 编辑信息：仅能力级 `display_name/summary/category_code/icon_key`（icon_key 须命中注册表，D5）；身份锚点（capability_id/kind/publisher/manifest）禁改 |
+| PUT | `/api/v1/admin/capabilities/{id}/info` | 编辑信息：运营面仅能力级 `display_name/summary/category_code/icon_key`（icon_key 须命中注册表，D5）；其中 `summary` 写 `summary_override`（空串＝清除覆盖恢复自动派生，2026-12-28），不再直接写派生 `summary`；身份锚点（capability_id/kind/publisher/manifest）与派生 `name/summary` 禁改 |
 | DELETE | `/api/v1/admin/capabilities/{id}` | 能力删除（D3）：前置看**能力级 status**（draft/retired 可删、published 拒 409 `CAPABILITY_DELETE_STATE_INVALID`）并在 M3 能力行锁事务内重读；物理删＝版本行＋能力行＋制品＋草稿工作区；不触碰客户端已安装实体；写审计（元数据级）；制品清理失败逐项 warning（行已删、另行对账）。**当前不要求全部版本退役**（并发口径与待裁决见下） |
 | POST | `/api/v1/admin/capability-icons` | 图标上传（multipart image，D4）：png/jpg/svg；技术安全界（2026-12-02 口径化登记）：体积 1B–512KB、栅格单边 ≤1024px（SVG 矢量不设像素上限、体积同口径）、SVG 严格 XML/元素/属性白名单校验（禁 DOCTYPE/外部实体/script/style/image/foreignObject/a/animate/事件属性/style 属性/外部引用；以拒绝方式执行、不改写字节，R1）；校验通过→base64 存 `business_capability_icon.content_base64`（V17，不落盘）→回 `icon_key`；非法拒 `CAPABILITY_ICON_UPLOAD_INVALID` |
 | GET | `/api/v1/capability-icons/{key}` | 图标资产读取面（登录态，三端同源消费）：从 DB `content_base64` 解码回字节（V17）；已发布能力图标消费面可读；仅草稿引用的图标仅运营可见；未注册键或空内容 404；响应带 `X-Content-Type-Options: nosniff` 与沙箱 `Content-Security-Policy: default-src 'none'; sandbox`（2026-12-02 R1 登记：直接打开图标 URL 不执行脚本、不加载外部资源） |
 | POST | `/api/v1/admin/capabilities/{id}/draft/files/upload` | 草稿二进制单文件上传（multipart file＋path，D7）：字节无损写工作区（复用扩展名白名单与路径越界校验）；文件夹上传由前端逐文件调本端点；仅草稿态 |
 
 > 管理端信息架构：平台运营端使用「能力市场」单入口，按 `kind` 分为插件／技能／连接器三个 Tab；API、`business_capability` 与版本表保持统一，不按类型拆端点或拆表。「制品」仅指上传与下载的 zip 包。
+>
+> **两平面派生与预填（2026-12-28 登记）**：管理面 list/detail、技能草稿 `skills/draft` listFiles 与插件 `confirm` projection 均回 `name` 与 `summary_override`，`summary` 回有效值 `COALESCE(summary_override, summary)`。同步/导入首次预填规则：技能展示名＝上游 name/slug、派生 `summary`＝SKILL.md frontmatter description、`name`＝frontmatter name；MCP 导入展示名＝上游 ChineseName→Name→publisher、`name`＝上游 Name、派生 `summary`＝上游 AbstractCN→Abstract（补上现状漏接）；手动注册 MCP 的 `name` 缺省回退 display_name。重复同步/导入不覆盖运营字段（`display_name/summary_override/category_code`）。插件 `confirm` 的 `summary` 输入写运营覆盖 `summary_override`。
 >
 > **能力包唯一契约**：zip 根清单为 `capability.json`，必填 `capability_id/kind/version/display_name`，可选 `icon_key/source/permissions`；入口文件按 §3.3.1。`business_capability_version.manifest` 列存该清单的规范化 JSON，API 字段名为 `capability_json`。不再接受 `manifest.json` 作为第二清单。
 >

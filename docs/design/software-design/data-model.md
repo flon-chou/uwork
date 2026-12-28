@@ -212,6 +212,7 @@ business_space、business_space_folder、business_space_session、business_space
 
 **V36 团队并发组（2026-12-27 登记，§5.5.2）**：`V36__team_concurrency_group.sql` 给 `business_settle_batch` 新增可空列 `concurrency_group VARCHAR(64) NULL AFTER round_kind`；只增列，不改写既有表结构与数据，存量行保持 NULL（各自独立占席）。
 **V37 顶层执行并发上限移除（2026-12-28 产品裁定，§5.5.2）**：`V37__drop_concurrency_limits.sql` 删除 `business_organization_policy.max_concurrent_runs` 与 `business_settle_batch.concurrency_group`；以 Flyway placeholder `concurrency_limit_drop_authorized` 守卫（默认 false，两表任一存在行且未授权时在任何结构改写前失败，空库可直接迁移）。
+**V38 能力名称与描述覆盖（2026-12-28 能力名称/展示名称语义整正登记，迁移目录当前最大 V37 顺延）**：`V38__capability_name.sql` 给 `business_capability` 加 `name VARCHAR(128) NOT NULL AFTER publisher` 与 `summary_override TEXT NULL`；回填 `name`：有 `source_external_id` 取 `SUBSTRING_INDEX(source_external_id, '/', -1)`，其余＝`display_name`（空值再按 display_name 兜底）后置 NOT NULL；`summary_override` 默认 NULL＝无运营覆盖；既有 `summary` 列语义转为派生值（随制品/来源自动刷新），对外有效描述＝`COALESCE(summary_override, summary)`。
 
 **阶段 5 价格模型迁移（2026-12-21 登记，迁移目录当前最大 V22 顺延）**：`V23__price_three_layer_tables.sql` 只新增独立命名的新价格四表 `business_provider_price_version`（供应商原价版本）、`business_provider_price_tier`（阶梯原价）、`business_provider_price_time_band`（忙闲时段原价）、`business_model_price_version`（平台价版本）（DDL 见下方 §2.7.1 定价段）；旧表 `business_provider_price`、`business_model_price` 保持原名、原结构、原数据不动（随后由 V24 守卫清空并退役，见下）。本迁移不改写或删除任何既有数据，不触碰历史账务与调用记录；本批不动 `business_model_time_band`、`business_discount_rule`、`business_exchange_rate`。
 **V24 旧价格表退役迁移（2026-12-21 登记，迁移目录当前最大 V23 顺延）**：`V24__retire_legacy_price_tables.sql` 清空 `business_model_price`、`business_provider_price`、`business_model_time_band` 并 DROP TABLE 五张旧/死表（含 `business_discount_rule`、`business_exchange_rate`）；以 Flyway placeholder `price_legacy_reset_authorized` 守卫（默认 false，旧价格表或死表存在数据且未授权时在任何数据改写前失败，空库可直接迁移）；历史账单、调用记录、账本与价格快照不动。
@@ -948,8 +949,10 @@ CREATE TABLE business_capability (
   capability_id VARCHAR(12) PRIMARY KEY,
   kind VARCHAR(16) NOT NULL CHECK (kind IN ('skill','connector','plugin')),
   publisher VARCHAR(32) NOT NULL,
-  display_name VARCHAR(128) NOT NULL,
-  summary TEXT,
+  name VARCHAR(128) NOT NULL,                    -- 声明名（V38）：入口清单 name，制品写入刷新；缺失回退 display_name；不唯一
+  display_name VARCHAR(128) NOT NULL,            -- 展示名称：运营维护，制品写入不覆盖
+  summary TEXT,                                  -- 派生摘要：随制品/来源自动刷新；对外有效值=COALESCE(summary_override, summary)
+  summary_override TEXT NULL,                    -- 运营覆盖描述（V38，NULL＝无覆盖）；PUT /info 空串清除恢复自动
   category_code VARCHAR(32) NULL,
   requires_credential TINYINT(1) NOT NULL DEFAULT 0,
   status VARCHAR(16) NOT NULL CHECK (status IN ('draft','published','retired')),

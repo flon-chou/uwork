@@ -118,7 +118,9 @@
   - Given 技能同步完成，When 结果页渲染，Then 默认草稿态逐项呈现；「发布所选」经 ConfirmChange 后逐项走发布端点，失败项不动（2026-12-02 裁定）。
   - Given 插件上传，When upload 阶段，Then 仅暂存与解析预览不落库；confirm 阶段补录 publisher/分类后建草稿；同版本拒绝覆盖。
   - Given 技能在线编辑，When 能力为 published，Then 须先 revert 取基线再编辑；发布经扫描＋签名闸，失败不清草稿。
-  - Given 编辑信息，When 提交，Then 仅能力级 display_name/summary/category_code/icon_key 变更；capability_id/kind/publisher/manifest 不变。
+  - Given 编辑信息，When 提交，Then 仅运营面 display_name/category_code/icon_key/summary（写 `summary_override` 覆盖）变更、`name`/身份锚点/派生 `summary` 不变；Given 提交空串，Then 清除覆盖恢复派生 summary（2026-12-28）。
+  - Given 保存 SKILL.md，When 落库，Then 刷新 `name` 与派生 `summary`，不覆盖 `display_name` 与 `summary_override`（2026-12-28）。
+  - Given 导入/同步首次落库，When 建能力行，Then 预填展示名与派生 `summary`、`name` 取声明（skill=SKILL.md frontmatter name；MCP=上游 Name，派生 summary=上游 AbstractCN/Abstract）；重复同步不覆盖运营字段（2026-12-28）。
   - Given 图标上传/编辑，When 提交合法图标，Then 落本地资产注册表并回 icon_key，卡片/详情渲染该图标；非法类型/超限拒绝（D4/D5，`CAPABILITY_ICON_UPLOAD_INVALID`）。
   - Given 同步上游含资源包，When 同步成功，Then 草稿工作区含 SKILL.md 与资源文件（D8）；上游图标字段下载落注册表并写 icon_key（D4）。
   - Given 技能编辑器，When 新建/上传单文件/上传文件夹/删除，Then 文件树即时反映、发布制品含对应文件；保存/发布仅底部固定栏、编辑信息单入口（D6/D7）。

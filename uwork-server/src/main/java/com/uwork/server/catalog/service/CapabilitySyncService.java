@@ -264,13 +264,13 @@ public class CapabilitySyncService {
                         List.of(),
                         pkg.skill_md(),
                         extraFiles);
-                insertCapabilityRow(source, pkg, resolvedDisplayName, resolvedSummary,
+                insertCapabilityRow(source, pkg, fm.name(), resolvedDisplayName, resolvedSummary,
                         capabilityId, resolvedVersion, iconKey);
                 admin.uploadBytes(capabilityId, resolvedVersion, packageBytes);
                 // 批次分类只对成功项落库（失败项在下载/建行前已中断）
                 if (batchCategory != null) {
                     capabilities.updateCapabilityInfo(
-                            capabilityId, resolvedDisplayName, resolvedSummary, batchCategory);
+                            capabilityId, resolvedDisplayName, batchCategory);
                 }
                 // M4：同步资源进草稿工作区（编辑器首屏可见 SKILL.md＋resources/scripts）
                 openDraftWorkspace(capabilityId, pkg, extraFiles, actor);
@@ -411,11 +411,14 @@ public class CapabilitySyncService {
     private void insertCapabilityRow(
             String source,
             CapabilityExternalDtos.SkillPackage pkg,
+            String declaredName,
             String displayName,
             String summary,
             String capabilityId,
             String version,
             String iconKey) {
+        String name = declaredName == null || declaredName.isBlank()
+                ? displayName : declaredName.trim();
         CapabilityDO capability = new CapabilityDO(
                 capabilityId,
                 "skill",
@@ -430,7 +433,9 @@ public class CapabilitySyncService {
                 version,
                 Timestamp.from(clock.now()),
                 Timestamp.from(clock.now()),
-                iconKey);
+                iconKey,
+                name,
+                null);
         capabilities.insertCapability(capability);
     }
 

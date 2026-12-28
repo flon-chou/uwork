@@ -151,6 +151,18 @@ class ModelScopeMcpGatewayTest {
     }
 
     @Test
+    void directoryMetaMapsNameDisplayAndSummary() {
+        var meta = gateway.directoryMeta("org/demo-mcp");
+        assertThat(meta.name()).isEqualTo("demo-mcp");
+        assertThat(meta.displayName()).isEqualTo("演示MCP");
+        assertThat(meta.summary()).isEqualTo("中文摘要");
+        var hosted = gateway.directoryMeta("org/hosted-mcp");
+        assertThat(hosted.name()).isEqualTo("hosted-mcp");
+        assertThat(hosted.displayName()).isEqualTo("托管MCP");
+        assertThat(hosted.summary()).isEqualTo("en summary");
+    }
+
+    @Test
     void unknownPublisherRecallMissMapsToItemNotFound() {
         assertThatThrownBy(() -> gateway.preview("org/unknown"))
                 .isInstanceOfSatisfying(ApiException.class, e ->

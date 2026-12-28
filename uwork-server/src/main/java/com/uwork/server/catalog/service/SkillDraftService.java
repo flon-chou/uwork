@@ -19,7 +19,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
@@ -40,7 +39,7 @@ import tools.jackson.databind.ObjectMapper;
  * 顶层包装目录、必含 frontmatter 开头且带 name 的 SKILL.md，不建版本；编辑仅草稿态（published 须先
  * revert 生成基线）；revert 从最新 published 制品解出 SKILL.md 与资源；publish 组包（capability.json＋
  * SKILL.md＋工作区资源）→uploadBytes（扫描＋Ed25519 签名）→publish→清草稿；扫描/签名失败不清草稿。
- * SKILL.md 是事实源：保存时按 frontmatter 同步回写能力级 display_name/summary。
+ * SKILL.md 是事实源：保存时按 frontmatter 刷新能力级派生 name/summary（不触碰运营展示/覆盖字段）。
  */
 @Service
 public class SkillDraftService {
@@ -113,7 +112,7 @@ public class SkillDraftService {
 
         final String finalDisplay = resolvedDisplay;
         tx.execute(status -> {
-            insertCapabilityRow(capabilityId, finalDisplay, summary, category, resolvedIcon);
+            insertCapabilityRow(capabilityId, fm.name(), finalDisplay, summary, category, resolvedIcon);
             return null;
         });
         store.open(capabilityId, null, actor);
@@ -155,7 +154,7 @@ public class SkillDraftService {
         String summary = trimToNull(fm.description());
 
         tx.execute(status -> {
-            insertCapabilityRow(capabilityId, display, summary, category, resolvedIcon);
+            insertCapabilityRow(capabilityId, fm.name(), display, summary, category, resolvedIcon);
             return null;
         });
         store.open(capabilityId, null, actor);
@@ -184,8 +183,11 @@ public class SkillDraftService {
         capability.put("capability_id", info.capability().capabilityId());
         capability.put("kind", info.capability().kind());
         capability.put("publisher", info.capability().publisher());
+        capability.put("name", info.capability().name());
         capability.put("display_name", info.capability().displayName());
-        capability.put("summary", info.capability().summary());
+        capability.put("summary", info.capability().summaryOverride() != null
+                ? info.capability().summaryOverride() : info.capability().summary());
+        capability.put("summary_override", info.capability().summaryOverride());
         capability.put("status", info.capability().status());
         capability.put("category_code", info.categoryCode());
         // M10：能力级 icon_key 随投影下发——编辑信息保存不得清空已有图标
@@ -207,7 +209,7 @@ public class SkillDraftService {
         return view;
     }
 
-    /** 保存草稿文件；SKILL.md 保存时按 frontmatter 同步能力级 display_name/summary（事实源口径）。 */
+    /** 保存草稿文件；SKILL.md 保存时按 frontmatter 刷新派生 name/summary（不触碰运营展示/覆盖字段）。 */
     public Map<String, Object> writeFile(String capabilityId, String path, String content) {
         requireDraftWorkspace(requireSkill(capabilityId));
         if (content == null) {
@@ -215,7 +217,7 @@ public class SkillDraftService {
         }
         store.write(capabilityId, path, content);
         if (SKILL_MD.equals(SkillDraftStore.normalizePath(path))) {
-            syncDisplayFieldsFromSkillMd(capabilityId, content);
+            syncDerivedFromSkillMd(capabilityId, content);
         }
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("path", path);
@@ -355,7 +357,8 @@ public class SkillDraftService {
             throw new IllegalArgumentException(
                     "新版本必须严格大于当前最新版本 " + latestVersion + "（当前提交 " + version + "）");
         }
-        String displayName = firstNonBlank(fm.displayName(), fm.name(), capability.displayName());
+        // 展示名归属运营（V38）：制品清单写能力行既有 display_name，派生摘要取 frontmatter description
+        String displayName = capability.displayName();
         Map<String, byte[]> extras = new LinkedHashMap<>();
         for (SkillDraftStore.FileEntry file : store.list(capabilityId)) {
             if (SKILL_MD.equals(file.path()) || MANIFEST.equals(file.path())) {
@@ -522,11 +525,12 @@ public class SkillDraftService {
     }
 
     private void insertCapabilityRow(
-            String capabilityId, String displayName, String summary, String categoryCode,
-            String iconKey) {
+            String capabilityId, String declaredName, String displayName, String summary,
+            String categoryCode, String iconKey) {
         CapabilityDO row = new CapabilityDO(
                 capabilityId, "skill", MANUAL_PUBLISHER, displayName, summary, "draft",
-                "manual", null, null, null, null, null, Timestamp.from(clock.now()), iconKey);
+                "manual", null, null, null, null, null, Timestamp.from(clock.now()), iconKey,
+                firstNonBlank(declaredName, displayName), null);
         try {
             capabilities.insertCapability(row);
         } catch (DuplicateKeyException e) {
@@ -536,37 +540,22 @@ public class SkillDraftService {
                     "名称已存在（同类型/发布者/展示名唯一，重复创建拒绝覆盖）：" + displayName);
         }
         if (categoryCode != null) {
-            capabilities.updateCapabilityInfo(capabilityId, displayName, summary, categoryCode);
+            capabilities.updateCapabilityInfo(capabilityId, displayName, categoryCode);
         }
     }
 
-    private void syncDisplayFieldsFromSkillMd(String capabilityId, String content) {
+    /** 保存 SKILL.md 时刷新派生 name/summary；运营展示字段与 summary_override 不受影响。 */
+    private void syncDerivedFromSkillMd(String capabilityId, String content) {
         Frontmatter fm = parseFrontmatter(content);
         if (!fm.hasFrontmatter()) {
             return;
         }
-        String newDisplay = firstNonBlank(fm.displayName(), fm.name());
-        String newSummary = trimToNull(fm.description());
-        if (newDisplay == null && newSummary == null) {
+        String name = trimToNull(fm.name());
+        String summary = trimToNull(fm.description());
+        if (name == null && summary == null) {
             return;
         }
-        Optional<CapabilityRepository.CapabilityInfoRow> info =
-                capabilities.findCapabilityInfo(capabilityId);
-        if (info.isEmpty()) {
-            return;
-        }
-        String display = newDisplay != null ? newDisplay : info.get().capability().displayName();
-        String summary = newSummary != null ? newSummary : info.get().capability().summary();
-        if (display.equals(info.get().capability().displayName())
-                && Objects.equals(summary, info.get().capability().summary())) {
-            return;
-        }
-        try {
-            capabilities.updateCapabilityInfo(capabilityId, display, summary, info.get().categoryCode());
-        } catch (DuplicateKeyException e) {
-            throw new IllegalArgumentException(
-                    "名称已存在（同类型/发布者/展示名唯一，拒绝覆盖）：" + display);
-        }
+        capabilities.updateCapabilityDerived(capabilityId, name, summary);
     }
 
     private void requireDraftWorkspace(CapabilityDO capability) {

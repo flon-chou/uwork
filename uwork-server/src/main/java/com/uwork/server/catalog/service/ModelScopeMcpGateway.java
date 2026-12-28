@@ -89,6 +89,17 @@ public class ModelScopeMcpGateway {
                 rawSource(publisher));
     }
 
+    /** 目录元数据（导入首次预填：声明名 Name、展示名 ChineseName→Name→publisher、派生摘要 AbstractCN→Abstract）。 */
+    public record McpDirectoryMeta(String name, String displayName, String summary) {}
+
+    public McpDirectoryMeta directoryMeta(String publisher) {
+        JsonNode entry = findEntry(publisher);
+        return new McpDirectoryMeta(
+                SkillHubGateway.textOrNull(entry, "Name"),
+                displayName(entry, publisher),
+                summary(entry));
+    }
+
     /** 上游图标地址（FromSiteIcon；导入侧下载落本地注册表用，仅服务端内部消费，不进 API 响应）。 */
     public String iconUrl(String publisher) {
         return SkillHubGateway.textOrNull(findEntry(publisher), "FromSiteIcon");

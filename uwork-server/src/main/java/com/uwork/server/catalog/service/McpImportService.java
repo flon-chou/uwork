@@ -245,9 +245,14 @@ public class McpImportService {
                 }
             }
             String capabilityId = ShortId.next();
-            String displayName = item.get("display_name") != null
-                    && !String.valueOf(item.get("display_name")).isBlank()
-                    ? String.valueOf(item.get("display_name")) : publisher;
+            // 目录元数据（V38 首次预填）：name=上游 Name（回退 publisher 末段）、展示名=上游中文名
+            ModelScopeMcpGateway.McpDirectoryMeta meta = gateway.directoryMeta(publisher);
+            String name = firstNonBlank(meta.name(), publisherTail(publisher));
+            String requestDisplay = StrUtil.trimToNull(text(item.get("display_name")));
+            String displayName = requestDisplay != null
+                    ? requestDisplay : firstNonBlank(meta.displayName(), publisher);
+            // 派生摘要补接上游 AbstractCN→Abstract（此前遗漏恒 null）
+            String summary = StrUtil.trimToNull(meta.summary());
             // 图标（§1.5 B-5/D4；2026-12-04 D1）：搜索阶段已登记则复用，否则在此**下载**
             // （网络在事务外）；注册随建行事务（SEC2/m1）
             String cachedIconKey = externalIcons
@@ -275,6 +280,7 @@ public class McpImportService {
                     credentialKeys(envKeys, "stdio", "none", null);
             Map<String, Object> connectorManifest = new LinkedHashMap<>();
             connectorManifest.put("mcp_type", "stdio");
+            connectorManifest.put("name", name);
             connectorManifest.put("command", config.command());
             connectorManifest.put("args", config.args());
             connectorManifest.put("auth_type", "none");
@@ -284,7 +290,7 @@ public class McpImportService {
             source.put("type", "modelscope");
             source.put("external_id", "mcp/" + publisher);
             source.put("url", "https://www.modelscope.cn/mcps/" + publisher);
-            registerConnector(capabilityId, "modelscope", displayName, null, source,
+            registerConnector(capabilityId, name, "modelscope", displayName, summary, source,
                     "modelscope", "mcp/" + publisher, "1.0.0", connectorManifest,
                     iconBytes, cachedIconKey, categoryCode, registryWarning);
             if (iconWarning == null) {
@@ -393,6 +399,12 @@ public class McpImportService {
             String transport = String.valueOf(request.get("transport"));
             String authType = requireAuthType(request);
             String displayName = String.valueOf(request.getOrDefault("display_name", ""));
+            // 声明名（V38）：可选，缺省回退 display_name；存在须非空且 ≤128
+            String requestedName = StrUtil.trimToNull(text(request.get("name")));
+            String name = requestedName != null ? requestedName : displayName;
+            if (name.isBlank() || name.length() > 128) {
+                throw configInvalid("name 须非空且 ≤128");
+            }
             // 描述（C6/D8）：可选，空白→null（不再写硬编码占位摘要）
             String summary = StrUtil.trimToNull(text(request.get("summary")));
             String command = String.valueOf(request.getOrDefault("command", ""));
@@ -419,6 +431,7 @@ public class McpImportService {
                             request.get("credential_keys"));
             Map<String, Object> connectorManifest = new LinkedHashMap<>();
             connectorManifest.put("mcp_type", transport);
+            connectorManifest.put("name", name);
             if (stdio) {
                 connectorManifest.put("command", command);
                 connectorManifest.put("args", args);
@@ -432,7 +445,7 @@ public class McpImportService {
             // 手动注册非外部来源：capability.json 不写 source 节（扫描要求 source.type/external_id
             // 非空；来源归属只落 business_capability 行 source_type='mcp'，external_id 为 NULL）
             Map<String, Object> source = Map.of();
-            registerConnector(capabilityId, "mcp", displayName, summary, source,
+            registerConnector(capabilityId, name, "mcp", displayName, summary, source,
                     "mcp", null, "1.0.0", connectorManifest, null, iconKey, categoryCode, null);
             audit.write(
                     "admin.capability.external.mcp_imported",
@@ -457,10 +470,11 @@ public class McpImportService {
         return resultOf("mcp", rows);
     }
 
-    /** 建能力行（kind=connector；来源、图标与描述）＋包转换＋统一上传流水线落 draft（逐项事务；
+    /** 建能力行（kind=connector；声明名、来源、图标与派生描述）＋包转换＋统一上传流水线落 draft（逐项事务；
      * 批次分类已整批校验，仅对成功项在同事务回写 category_code）。 */
     private void registerConnector(
             String capabilityId,
+            String name,
             String publisher,
             String displayName,
             String summary,
@@ -505,7 +519,9 @@ public class McpImportService {
                     version,
                     Timestamp.from(clock.now()),
                     Timestamp.from(clock.now()),
-                    iconKey);
+                    iconKey,
+                    firstNonBlank(name, displayName),
+                    null);
             capabilities.insertCapability(capability);
             if (categoryCode != null) {
                 // 分类为能力级展示列（V13），建行后同事务回写（§3.17 批次分类落库口径）
@@ -608,6 +624,17 @@ public class McpImportService {
             rows.add(key.toManifest());
         }
         return rows;
+    }
+
+    /** publisher＝owner/name；取末段 name 作声明名回退。 */
+    private static String publisherTail(String publisher) {
+        int slash = publisher.lastIndexOf('/');
+        return slash >= 0 && slash + 1 < publisher.length()
+                ? publisher.substring(slash + 1) : publisher;
+    }
+
+    private static String firstNonBlank(String primary, String fallback) {
+        return primary == null || primary.isBlank() ? fallback : primary.trim();
     }
 
     private static String text(Object value) {

@@ -72,7 +72,8 @@ class CapabilityAdminServiceTest {
 
         service.updateInfo(CAPABILITY_ID, " 新名称 ", " 新摘要 ", "data-ai");
 
-        verify(capabilities).updateCapabilityInfo(CAPABILITY_ID, "新名称", "新摘要", "data-ai");
+        verify(capabilities).updateCapabilityInfo(CAPABILITY_ID, "新名称", "data-ai");
+        verify(capabilities).updateCapabilityOverride(CAPABILITY_ID, "新摘要");
         verify(audit).write(
                 org.mockito.ArgumentMatchers.eq("admin.capability.info.updated"),
                 org.mockito.ArgumentMatchers.eq("capability"),
@@ -225,7 +226,26 @@ class CapabilityAdminServiceTest {
 
         service.updateInfo(CAPABILITY_ID, "名称", "", "");
 
-        verify(capabilities).updateCapabilityInfo(CAPABILITY_ID, "名称", null, null);
+        verify(capabilities).updateCapabilityInfo(CAPABILITY_ID, "名称", null);
+        verify(capabilities).updateCapabilityOverride(CAPABILITY_ID, null);
+    }
+
+    @Test
+    void updateInfoSummaryWritesOverrideAndEmptyClears() {
+        when(capabilities.findCapability(CAPABILITY_ID)).thenReturn(Optional.of(capabilityRow()));
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.of(
+                new CapabilityRepository.CapabilityInfoRow(capabilityRow(), null)));
+
+        service.updateInfo(CAPABILITY_ID, "技能创建", "运营覆盖", null, false, null);
+
+        verify(capabilities).updateCapabilityOverride(CAPABILITY_ID, "运营覆盖");
+        verify(capabilities).updateCapabilityInfo(CAPABILITY_ID, "技能创建", null);
+        verify(capabilities, never()).updateCapabilityDerived(any(), any(), any());
+
+        service.updateInfo(CAPABILITY_ID, "技能创建", "", null, false, null);
+
+        verify(capabilities).updateCapabilityOverride(CAPABILITY_ID, null);
+        verify(capabilities, never()).updateCapabilityDerived(any(), any(), any());
     }
 
     @Test
@@ -238,7 +258,8 @@ class CapabilityAdminServiceTest {
 
         service.updateInfo(CAPABILITY_ID, "名称", "摘要", "legacy");
 
-        verify(capabilities).updateCapabilityInfo(CAPABILITY_ID, "名称", "摘要", "legacy");
+        verify(capabilities).updateCapabilityInfo(CAPABILITY_ID, "名称", "legacy");
+        verify(capabilities).updateCapabilityOverride(CAPABILITY_ID, "摘要");
     }
 
     @Test
@@ -253,7 +274,7 @@ class CapabilityAdminServiceTest {
         assertThatThrownBy(() -> service.updateInfo(CAPABILITY_ID, "名称", null, "ghost"))
                 .isInstanceOfSatisfying(ApiException.class, e ->
                         assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_CATEGORY_INVALID));
-        verify(capabilities, never()).updateCapabilityInfo(any(), any(), any(), any());
+        verify(capabilities, never()).updateCapabilityInfo(any(), any(), any());
     }
 
     private static CapabilityDO capabilityRow() {

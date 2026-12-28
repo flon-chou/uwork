@@ -190,14 +190,16 @@ public class CapabilityRepository {
                 .findFirst();
     }
 
-    /** 能力级展示字段更新（编辑信息与插件确认合并共用；身份锚点列不在更新面）。 */
+    /**
+     * 能力级运营展示列更新（编辑信息与插件确认合并共用）：仅 display_name/category_code；
+     * 身份锚点、派生 name/summary 与运营覆盖 summary_override 不在本更新面。
+     */
     public int updateCapabilityInfo(
-            String capabilityId, String displayName, String summary, String categoryCode) {
+            String capabilityId, String displayName, String categoryCode) {
         return jdbc.update(
-                "UPDATE business_capability SET display_name = ?, summary = ?, category_code = ?"
+                "UPDATE business_capability SET display_name = ?, category_code = ?"
                         + " WHERE capability_id = ?",
                 displayName,
-                summary,
                 categoryCode,
                 capabilityId);
     }

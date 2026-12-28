@@ -120,6 +120,9 @@ class PluginUploadServiceTest {
         Map<String, Object> existing = (Map<String, Object>) result.get("existing_capability");
         assertThat(existing).isNotNull();
         assertThat(existing.get("publisher")).isEqualTo("acme");
+        assertThat(existing.get("name")).isEqualTo("legacy-plugin");
+        assertThat(existing.get("summary")).isEqualTo("运营覆盖");
+        assertThat(existing.get("summary_override")).isEqualTo("运营覆盖");
         assertThat(existing.get("status")).isEqualTo("draft");
         assertThat(existing.get("category_code")).isEqualTo("data-ai");
         @SuppressWarnings("unchecked")
@@ -176,6 +179,7 @@ class PluginUploadServiceTest {
         assertThat(inserted.getValue().status()).isEqualTo("draft");
         assertThat(inserted.getValue().publisher()).isEqualTo("uwork");
         assertThat(inserted.getValue().displayName()).isEqualTo("演示插件");
+        assertThat(inserted.getValue().name()).isEqualTo("演示插件");
         verify(admin).uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), any());
         // 暂存消费即删
         assertThat(store.exists(stagingKey)).isFalse();
@@ -287,14 +291,14 @@ class PluginUploadServiceTest {
         ArgumentCaptor<CapabilityDO> inserted = ArgumentCaptor.forClass(CapabilityDO.class);
         verify(capabilities).insertCapability(inserted.capture());
         assertThat(inserted.getValue().summary()).isEqualTo("作者声明摘要");
+        assertThat(inserted.getValue().summaryOverride()).isNull();
         ArgumentCaptor<byte[]> uploaded = ArgumentCaptor.forClass(byte[].class);
         verify(admin).uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), uploaded.capture());
         assertThat(uploaded.getValue()).isEqualTo(zip);
     }
 
     @Test
-    void confirmWritesSubmittedSummaryOverManifestDefault() throws Exception {
-        // 确认页补录值优先于清单默认值；仍仅写 DB 摘要列，制品不改写（D11）
+    void confirmWritesSubmittedSummaryAsOverride() throws Exception {
         byte[] zip = validPluginZipWithSummary("1.0.0", "作者声明摘要");
         when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.empty());
         Map<String, Object> staged = service.upload(
@@ -309,10 +313,80 @@ class PluginUploadServiceTest {
 
         ArgumentCaptor<CapabilityDO> inserted = ArgumentCaptor.forClass(CapabilityDO.class);
         verify(capabilities).insertCapability(inserted.capture());
-        assertThat(inserted.getValue().summary()).isEqualTo("运营改写摘要");
+        // 派生摘要取清单作者声明；确认页补录值写运营覆盖，制品不改写（D11）
+        assertThat(inserted.getValue().summary()).isEqualTo("作者声明摘要");
+        assertThat(inserted.getValue().summaryOverride()).isEqualTo("运营改写摘要");
         ArgumentCaptor<byte[]> uploaded = ArgumentCaptor.forClass(byte[].class);
         verify(admin).uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), uploaded.capture());
         assertThat(uploaded.getValue()).isEqualTo(zip);
+    }
+
+    @Test
+    void confirmUsesDeclaredPluginName() throws Exception {
+        byte[] zip = pluginZipWithName("1.0.0", "demo-plugin");
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.empty());
+        Map<String, Object> staged = service.upload(
+                new MockMultipartFile("file", "plugin.zip", "application/zip", zip));
+        String stagingKey = (String) staged.get("staging_key");
+        when(capabilities.findVersion(eq(CAPABILITY_ID), anyString())).thenReturn(Optional.empty());
+        when(admin.uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), any()))
+                .thenReturn(versionRow("1.0.0", "draft"));
+
+        service.confirm(new PluginUploadService.ConfirmInput(
+                stagingKey, "uwork", null, null, null, null));
+
+        ArgumentCaptor<CapabilityDO> inserted = ArgumentCaptor.forClass(CapabilityDO.class);
+        verify(capabilities).insertCapability(inserted.capture());
+        assertThat(inserted.getValue().name()).isEqualTo("demo-plugin");
+        assertThat(inserted.getValue().displayName()).isEqualTo("演示插件");
+    }
+
+    @Test
+    void confirmWritesOverrideOnExistingCapabilityWithoutTouchingDerivedSummary() throws Exception {
+        byte[] zip = validPluginZipWithSummary("1.0.0", "新清单摘要");
+        CapabilityDO existing = new CapabilityDO(
+                CAPABILITY_ID, "plugin", "acme", "既有插件", "旧派生摘要", "draft",
+                "manual", null, null, null, null, null, Timestamp.from(Instant.now()), "icon-old",
+                "legacy-plugin", null);
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.of(
+                new CapabilityRepository.CapabilityInfoRow(existing, null)));
+        Map<String, Object> staged = service.upload(
+                new MockMultipartFile("file", "plugin.zip", "application/zip", zip));
+        String stagingKey = (String) staged.get("staging_key");
+        when(capabilities.findVersion(eq(CAPABILITY_ID), anyString())).thenReturn(Optional.empty());
+        when(admin.uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), any()))
+                .thenReturn(versionRow("1.0.0", "draft"));
+
+        service.confirm(new PluginUploadService.ConfirmInput(
+                stagingKey, "acme", null, null, "运营覆盖", null));
+
+        verify(capabilities).updateCapabilityOverride(CAPABILITY_ID, "运营覆盖");
+        verify(capabilities, never()).updateCapabilityInfo(any(), any(), any());
+        verify(capabilities, never()).insertCapability(any());
+        verify(admin).uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), any());
+    }
+
+    @Test
+    void confirmClearsOverrideOnExistingCapabilityWithEmptyString() throws Exception {
+        byte[] zip = validPluginZipWithSummary("1.0.0", "新清单摘要");
+        CapabilityDO existing = new CapabilityDO(
+                CAPABILITY_ID, "plugin", "acme", "既有插件", "旧派生摘要", "draft",
+                "manual", null, null, null, null, null, Timestamp.from(Instant.now()), "icon-old",
+                "legacy-plugin", "运营覆盖");
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.of(
+                new CapabilityRepository.CapabilityInfoRow(existing, null)));
+        Map<String, Object> staged = service.upload(
+                new MockMultipartFile("file", "plugin.zip", "application/zip", zip));
+        String stagingKey = (String) staged.get("staging_key");
+        when(capabilities.findVersion(eq(CAPABILITY_ID), anyString())).thenReturn(Optional.empty());
+        when(admin.uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), any()))
+                .thenReturn(versionRow("1.0.0", "draft"));
+
+        service.confirm(new PluginUploadService.ConfirmInput(
+                stagingKey, "acme", null, null, "", null));
+
+        verify(capabilities).updateCapabilityOverride(CAPABILITY_ID, null);
+        verify(capabilities, never()).updateCapabilityInfo(any(), any(), any());
     }
 
     @Test
@@ -334,8 +408,9 @@ class PluginUploadServiceTest {
         service.confirm(new PluginUploadService.ConfirmInput(
                 stagingKey, "acme", null, null, null, null));
 
-        // 展示字段均沿用既有值，不应触发能力信息更新
-        verify(capabilities, never()).updateCapabilityInfo(any(), any(), any(), any());
+        // 展示字段均沿用既有值，不应触发能力信息或覆盖更新
+        verify(capabilities, never()).updateCapabilityInfo(any(), any(), any());
+        verify(capabilities, never()).updateCapabilityOverride(any(), any());
         verify(capabilities, never()).insertCapability(any());
     }
 
@@ -427,9 +502,29 @@ class PluginUploadServiceTest {
         return out.toByteArray();
     }
 
+    private static byte[] pluginZipWithName(String version, String pluginName) throws IOException {
+        String capabilityJson = "{\"capability_id\":\"" + CAPABILITY_ID + "\",\"kind\":\"plugin\","
+                + "\"version\":\"" + version + "\",\"display_name\":\"演示插件\"}";
+        String pluginJson = "{\"skills\":[{\"capability_id\":\"skaaaaaaaaaa\",\"version\":\"1.0.0\","
+                + "\"path\":\"skills/demo\",\"compat_range\":\">=1.0.0\"}],\"connectors\":[],"
+                + "\"name\":\"" + pluginName + "\"}";
+        Map<String, String> entries = new LinkedHashMap<>();
+        entries.put("capability.json", capabilityJson);
+        entries.put("plugin.json", pluginJson);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(out)) {
+            for (Map.Entry<String, String> entry : entries.entrySet()) {
+                zip.putNextEntry(new ZipEntry(entry.getKey()));
+                zip.write(entry.getValue().getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        return out.toByteArray();
+    }
+
     private static CapabilityDO capabilityRow(String status) {
         return new CapabilityDO(CAPABILITY_ID, "plugin", "acme", "既有插件", "既有摘要", status,
-                "manual", null, null, null, null, null, Timestamp.from(Instant.now()));
+                "manual", null, null, null, null, null, Timestamp.from(Instant.now()), "icon-old",
+                "legacy-plugin", "运营覆盖");
     }
 
     private static CapabilityVersionDO versionRow(String version, String status) {

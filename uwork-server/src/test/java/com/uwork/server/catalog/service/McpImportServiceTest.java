@@ -89,6 +89,8 @@ class McpImportServiceTest {
         // 幂等包装直通（分类/请求校验先于幂等执行，本面不触达幂等库）
         when(idempotency.execute(any(), any(), any(), any(), any(), any(), any()))
                 .thenAnswer(invocation -> ((Supplier<?>) invocation.getArgument(4)).get());
+        when(gateway.directoryMeta("org/demo-mcp")).thenReturn(
+                new ModelScopeMcpGateway.McpDirectoryMeta("demo-mcp", "演示MCP", "中文摘要"));
     }
 
     @Test
@@ -204,12 +206,93 @@ class McpImportServiceTest {
         assertThat(manifest)
                 .contains("\"env_key_refs\":{\"API_KEY\":\"uwork:connector:"
                         + capabilityId + ":API_KEY\"}")
-                .contains("\"auth_type\":\"none\"");
+                .contains("\"auth_type\":\"none\"")
+                .contains("\"name\":\"demo-mcp\"");
         // 图标缺省：不写远程地址、不伪造品牌键；逐项 warning
         assertThat(manifest).doesNotContain("\"icon_key\"");
         @SuppressWarnings("unchecked")
         Map<String, Object> row = (Map<String, Object>) items(result).get(0);
         assertThat(String.valueOf(row.get("warning"))).contains("上游无图标字段");
+    }
+
+    @Test
+    void modelscopeImportPrefillsNameDisplayAndSummaryFromDirectoryMeta() {
+        when(gateway.authorityConfig("org/demo-mcp")).thenReturn(
+                new ModelScopeMcpGateway.McpAuthorityConfig(
+                        "org/demo-mcp", "npx", List.of("-y", "demo"), List.of()));
+        when(gateway.iconUrl("org/demo-mcp")).thenReturn(null);
+        when(gateway.directoryMeta("org/demo-mcp")).thenReturn(
+                new ModelScopeMcpGateway.McpDirectoryMeta("fetch", "魔搭抓取", "上游中文摘要"));
+
+        Map<String, Object> result = service.importModelScopeMcp(ACTOR, "key-ms-meta",
+                List.of(Map.of("publisher", "org/demo-mcp")), null);
+
+        String capabilityId = succeeded(result);
+        ArgumentCaptor<com.uwork.server.catalog.model.CapabilityDO> inserted =
+                ArgumentCaptor.forClass(com.uwork.server.catalog.model.CapabilityDO.class);
+        verify(capabilities).insertCapability(inserted.capture());
+        assertThat(inserted.getValue().name()).isEqualTo("fetch");
+        assertThat(inserted.getValue().displayName()).isEqualTo("魔搭抓取");
+        assertThat(inserted.getValue().summary()).isEqualTo("上游中文摘要");
+        assertThat(inserted.getValue().summaryOverride()).isNull();
+        // 制品入口与根清单同步承载声明名与派生摘要（扫描器单源可再次刷新）
+        ArgumentCaptor<byte[]> uploaded = ArgumentCaptor.forClass(byte[].class);
+        verify(admin).uploadBytes(eq(capabilityId), eq("1.0.0"), uploaded.capture());
+        assertThat(unzipEntry(uploaded.getValue(), "connector.json"))
+                .contains("\"name\":\"fetch\"");
+        assertThat(unzipEntry(uploaded.getValue(), "capability.json"))
+                .contains("\"display_name\":\"魔搭抓取\"")
+                .contains("\"summary\":\"上游中文摘要\"");
+    }
+
+    @Test
+    void modelscopeImportNameFallsBackToPublisherTail() {
+        when(gateway.authorityConfig("org/demo-mcp")).thenReturn(
+                new ModelScopeMcpGateway.McpAuthorityConfig(
+                        "org/demo-mcp", "npx", List.of("-y", "demo"), List.of()));
+        when(gateway.iconUrl("org/demo-mcp")).thenReturn(null);
+        when(gateway.directoryMeta("org/demo-mcp")).thenReturn(
+                new ModelScopeMcpGateway.McpDirectoryMeta(null, "演示MCP", null));
+
+        Map<String, Object> result = service.importModelScopeMcp(ACTOR, "key-ms-name-fallback",
+                List.of(Map.of("publisher", "org/demo-mcp")), null);
+
+        succeeded(result);
+        ArgumentCaptor<com.uwork.server.catalog.model.CapabilityDO> inserted =
+                ArgumentCaptor.forClass(com.uwork.server.catalog.model.CapabilityDO.class);
+        verify(capabilities).insertCapability(inserted.capture());
+        assertThat(inserted.getValue().name()).isEqualTo("demo-mcp");
+        assertThat(inserted.getValue().summary()).isNull();
+    }
+
+    @Test
+    void manualRegistrationWritesDeclaredNameIntoManifestAndRow() {
+        Map<String, Object> result = importManual(Map.of(
+                "transport", "stdio", "display_name", "抓取", "name", "fetch", "command", "npx"));
+
+        String capabilityId = succeeded(result);
+        argumentCaptorAssert(result, "fetch", "抓取");
+        assertThat(entryOf(capabilityId, "connector.json")).contains("\"name\":\"fetch\"");
+    }
+
+    @Test
+    void manualRegistrationFallsBackNameToDisplayName() {
+        Map<String, Object> result = importManual(Map.of(
+                "transport", "stdio", "display_name", "无名称MCP", "command", "npx"));
+
+        String capabilityId = succeeded(result);
+        argumentCaptorAssert(result, "无名称MCP", "无名称MCP");
+        assertThat(entryOf(capabilityId, "connector.json")).contains("\"name\":\"无名称MCP\"");
+    }
+
+    private void argumentCaptorAssert(
+            Map<String, Object> result, String expectedName, String expectedDisplay) {
+        ArgumentCaptor<com.uwork.server.catalog.model.CapabilityDO> inserted =
+                ArgumentCaptor.forClass(com.uwork.server.catalog.model.CapabilityDO.class);
+        verify(capabilities).insertCapability(inserted.capture());
+        assertThat(inserted.getValue().name()).isEqualTo(expectedName);
+        assertThat(inserted.getValue().displayName()).isEqualTo(expectedDisplay);
+        assertThat(inserted.getValue().summaryOverride()).isNull();
     }
 
     @Test
@@ -280,7 +363,7 @@ void repeatModelscopeImportRefreshesIconOnly() {
         assertThat(row.get("capability_id")).isEqualTo("connabcdef12");
         verify(capabilities, never()).insertCapability(any());
         verify(admin, never()).uploadBytes(any(), any(), any());
-        verify(capabilities, never()).updateCapabilityInfo(any(), any(), any(), any());
+        verify(capabilities, never()).updateCapabilityInfo(any(), any(), any());
         verify(capabilities).updateCapabilitySyncMeta(
                 eq("connabcdef12"), eq("icon-new"), isNull(), isNull());
     }
@@ -371,8 +454,11 @@ void repeatModelscopeImportRefreshesIconOnly() {
         ArgumentCaptor<byte[]> captor = ArgumentCaptor.forClass(byte[].class);
         verify(admin).uploadBytes(org.mockito.ArgumentMatchers.eq(capabilityId),
                 org.mockito.ArgumentMatchers.eq("1.0.0"), captor.capture());
-        try (ZipInputStream zip = new ZipInputStream(
-                new ByteArrayInputStream(captor.getValue()))) {
+        return unzipEntry(captor.getValue(), entryName);
+    }
+
+    private static String unzipEntry(byte[] archive, String entryName) {
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(archive))) {
             ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {
                 if (entryName.equals(entry.getName())) {

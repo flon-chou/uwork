@@ -118,6 +118,8 @@ public class PluginUploadService {
         parseResult.put("entry_count", scan.entryCount());
         parseResult.put("uncompressed_bytes", scan.uncompressedBytes());
         parseResult.put("scan_verdict", "structural-pass");
+        // 声明名（V38）：确认页预览显示入口清单 name（缺失回退 capability.json display_name）
+        parseResult.put("name", firstNonBlank(scan.declaredName(), text(manifest.path("display_name"))));
         parseResult.put("components", componentsOf(bytes));
 
         Map<String, Object> result = new LinkedHashMap<>();
@@ -167,21 +169,24 @@ public class PluginUploadService {
 
         String publisher;
         String displayName;
-        String summary;
+        String summaryOverride;
         if (existing == null) {
             publisher = trimToNull(input.publisher());
             if (publisher == null) {
                 throw new IllegalArgumentException("publisher 必填");
             }
             displayName = firstNonBlank(input.displayName(), manifestDisplayName);
-            // 未补录摘要时按清单作者声明默认值落库（仅 DB，制品不改写；D11/T3-2）
-            summary = input.summary() == null ? manifestSummary : trimToNull(input.summary());
+            // 确认页补录摘要写运营覆盖（null/空串＝无覆盖）；派生摘要取清单作者声明
+            summaryOverride = input.summary() == null ? null : trimToNull(input.summary());
         } else {
             // 既有能力：publisher 是身份锚点，确认不改写；展示字段留空即沿用
             publisher = existing.publisher();
             displayName = firstNonBlank(input.displayName(), existing.displayName());
-            summary = input.summary() == null ? existing.summary() : trimToNull(input.summary());
+            summaryOverride = input.summary() == null
+                    ? existing.summaryOverride() : trimToNull(input.summary());
         }
+        // 声明名（V38）：入口清单 name 优先，缺失回退 capability.json display_name
+        String declaredName = firstNonBlank(scan.declaredName(), manifestDisplayName);
         String effectiveCategory;
         if (input.categoryCode() == null) {
             effectiveCategory = existingCategory;
@@ -211,15 +216,16 @@ public class PluginUploadService {
 
         final String finalPublisher = publisher;
         final String finalDisplayName = displayName;
-        final String finalSummary = summary;
+        final String finalOverride = summaryOverride;
         final String finalCategory = effectiveCategory;
         final boolean replaceDraftRow = replaceDraft;
         Map<String, Object> committed = tx.execute(status -> {
             if (existing == null) {
                 CapabilityDO row = new CapabilityDO(
                         capabilityId, "plugin", finalPublisher, finalDisplayName,
-                        finalSummary, "draft", "manual", null, null, null, null, null,
-                        Timestamp.from(clock.now()), effectiveIcon);
+                        manifestSummary, "draft", "manual", null, null, null, null, null,
+                        Timestamp.from(clock.now()), effectiveIcon,
+                        firstNonBlank(declaredName, finalDisplayName), finalOverride);
                 try {
                     capabilities.insertCapability(row);
                 } catch (DuplicateKeyException e) {
@@ -231,13 +237,19 @@ public class PluginUploadService {
                 }
                 if (finalCategory != null) {
                     capabilities.updateCapabilityInfo(
-                            capabilityId, finalDisplayName, finalSummary, finalCategory);
+                            capabilityId, finalDisplayName, finalCategory);
                 }
-            } else if (!finalDisplayName.equals(existing.displayName())
-                    || !java.util.Objects.equals(finalSummary, existing.summary())
-                    || !java.util.Objects.equals(finalCategory, existingCategory)) {
-                capabilities.updateCapabilityInfo(
-                        capabilityId, finalDisplayName, finalSummary, finalCategory);
+            } else {
+                if (!finalDisplayName.equals(existing.displayName())
+                        || !java.util.Objects.equals(finalCategory, existingCategory)) {
+                    capabilities.updateCapabilityInfo(
+                            capabilityId, finalDisplayName, finalCategory);
+                }
+                // 摘要补录写运营覆盖（输入缺省＝沿用既有覆盖；空串＝清除）
+                if (input.summary() != null
+                        && !java.util.Objects.equals(finalOverride, existing.summaryOverride())) {
+                    capabilities.updateCapabilityOverride(capabilityId, finalOverride);
+                }
             }
             if (existing != null && iconProvided
                     && !java.util.Objects.equals(effectiveIcon, existing.iconKey())) {
@@ -305,8 +317,10 @@ public class PluginUploadService {
         view.put("capability_id", row.capabilityId());
         view.put("kind", row.kind());
         view.put("publisher", row.publisher());
+        view.put("name", row.name());
         view.put("display_name", row.displayName());
-        view.put("summary", row.summary());
+        view.put("summary", row.summaryOverride() != null ? row.summaryOverride() : row.summary());
+        view.put("summary_override", row.summaryOverride());
         view.put("status", row.status());
         view.put("icon_key", row.iconKey());
         view.put("category_code", info.categoryCode());

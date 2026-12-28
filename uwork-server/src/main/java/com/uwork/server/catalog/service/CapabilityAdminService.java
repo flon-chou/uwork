@@ -361,8 +361,9 @@ public class CapabilityAdminService {
     }
 
     /**
-     * 编辑信息（§3.17 PUT info；D5 2026-12-02）：能力级 display_name/summary/category_code/icon_key；
-     * 身份锚点（capability_id/kind/publisher/manifest）禁改。分类校验含存量豁免；
+     * 编辑信息（§3.17 PUT info；D5 2026-12-02；V38 2026-12-28）：运营面 display_name/category_code/
+     * icon_key 与描述覆盖 summary_override（空串清除覆盖恢复自动派生）；身份锚点（capability_id/
+     * kind/publisher/manifest）与派生 name/summary 禁改。分类校验含存量豁免；
      * iconKeyPresent=false（请求未携带）＝不改图标；携带且空＝清除；携带值须命中本地注册表。
      */
     public CapabilityDO updateInfo(
@@ -376,7 +377,8 @@ public class CapabilityAdminService {
         String normalizedCategory =
                 categoryCode == null || categoryCode.isBlank() ? null : categoryCode.trim();
         categories.validateSingle(existing.kind(), normalizedCategory, currentCategory);
-        String normalizedSummary = summary == null || summary.isBlank() ? null : summary.trim();
+        // 运营编辑写覆盖列（空串/缺省＝清除恢复自动派生），不直接改写派生 summary
+        String normalizedOverride = summary == null || summary.isBlank() ? null : summary.trim();
         String normalizedName = displayName.trim();
         String normalizedIcon = null;
         if (iconKeyPresent) {
@@ -388,18 +390,19 @@ public class CapabilityAdminService {
                         "图标键不在本地注册表：" + normalizedIcon);
             }
         }
-        capabilities.updateCapabilityInfo(capabilityId, normalizedName, normalizedSummary, normalizedCategory);
+        capabilities.updateCapabilityInfo(capabilityId, normalizedName, normalizedCategory);
+        capabilities.updateCapabilityOverride(capabilityId, normalizedOverride);
         if (iconKeyPresent) {
             capabilities.updateCapabilityIconKey(capabilityId, normalizedIcon);
         }
         Map<String, Object> before = new LinkedHashMap<>();
         before.put("display_name", existing.displayName());
-        before.put("summary", existing.summary() == null ? "" : existing.summary());
+        before.put("summary_override", existing.summaryOverride() == null ? "" : existing.summaryOverride());
         before.put("category_code", currentCategory == null ? "" : currentCategory);
         before.put("icon_key", existing.iconKey() == null ? "" : existing.iconKey());
         Map<String, Object> after = new LinkedHashMap<>();
         after.put("display_name", normalizedName);
-        after.put("summary", normalizedSummary == null ? "" : normalizedSummary);
+        after.put("summary_override", normalizedOverride == null ? "" : normalizedOverride);
         after.put("category_code", normalizedCategory == null ? "" : normalizedCategory);
         if (iconKeyPresent) {
             after.put("icon_key", normalizedIcon == null ? "" : normalizedIcon);

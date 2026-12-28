@@ -107,7 +107,7 @@ class CapabilitySyncServiceTest {
         // 分类只对成功项落库（失败项无能力行）
         ArgumentCaptor<String> capabilityIds = ArgumentCaptor.forClass(String.class);
         verify(capabilities, times(1)).updateCapabilityInfo(
-                capabilityIds.capture(), eq("演示技能"), any(), eq("data-ai"));
+                capabilityIds.capture(), eq("演示技能"), eq("data-ai"));
         assertThat(capabilityIds.getValue()).matches("[a-z2-7]{12}");
         // 失败项在下载阶段即中断，不建能力行
         verify(capabilities, times(1)).insertCapability(any());
@@ -121,7 +121,7 @@ class CapabilitySyncServiceTest {
         service.sync(ACTOR, "key-4", SOURCE,
                 List.of(Map.of("external_id", "demo-a")), null);
 
-        verify(capabilities, never()).updateCapabilityInfo(any(), any(), any(), any());
+        verify(capabilities, never()).updateCapabilityInfo(any(), any(), any());
         verify(admin).uploadBytes(anyString(), eq("1.0.0"), any());
     }
 
@@ -290,7 +290,7 @@ class CapabilitySyncServiceTest {
                 .contains("\"display_name\":\"运营命名\"")
                 .contains("\"summary\":\"旧摘要\"");
         verify(capabilities, never()).insertCapability(any());
-        verify(capabilities, never()).updateCapabilityInfo(any(), any(), any(), any());
+        verify(capabilities, never()).updateCapabilityInfo(any(), any(), any());
         verify(capabilities).updateCapabilitySyncMeta(
                 eq(existing.capabilityId()), isNull(), eq("MIT"), eq("1.2.0"));
     }
@@ -312,7 +312,7 @@ class CapabilitySyncServiceTest {
         assertThat(row.get("result")).isEqualTo("unchanged");
         verify(capabilities, never()).insertCapability(any());
         verify(admin, never()).uploadBytes(any(), any(), any());
-        verify(capabilities, never()).updateCapabilityInfo(any(), any(), any(), any());
+        verify(capabilities, never()).updateCapabilityInfo(any(), any(), any());
         verify(capabilities).updateCapabilitySyncMeta(
                 eq(existing.capabilityId()), isNull(), eq("MIT"), eq("1.0.0"));
     }
@@ -352,6 +352,8 @@ class CapabilitySyncServiceTest {
                 ArgumentCaptor.forClass(com.uwork.server.catalog.model.CapabilityDO.class);
         verify(capabilities).insertCapability(row.capture());
         assertThat(row.getValue().summary()).isEqualTo("演示技能用途");
+        assertThat(row.getValue().name()).isEqualTo("demo-skill");
+        assertThat(row.getValue().summaryOverride()).isNull();
     }
 
     @Test

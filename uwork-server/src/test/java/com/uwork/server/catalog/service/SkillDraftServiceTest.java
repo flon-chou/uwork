@@ -96,7 +96,8 @@ class SkillDraftServiceTest {
         assertThat(inserted.getValue().kind()).isEqualTo("skill");
         assertThat(inserted.getValue().status()).isEqualTo("draft");
         assertThat(inserted.getValue().displayName()).isEqualTo("演示技能");
-        verify(capabilities).updateCapabilityInfo(id, "演示技能", null, "data-ai");
+        assertThat(inserted.getValue().name()).isEqualTo("演示技能");
+        verify(capabilities).updateCapabilityInfo(id, "演示技能", "data-ai");
         SkillDraftStore.DraftRow row = store.find(id).orElseThrow();
         assertThat(row.updatedBy()).isEqualTo(ACTOR);
         String md = new String(store.read(id, "SKILL.md"), StandardCharsets.UTF_8);
@@ -133,10 +134,12 @@ class SkillDraftServiceTest {
         ArgumentCaptor<CapabilityDO> inserted = ArgumentCaptor.forClass(CapabilityDO.class);
         verify(capabilities).insertCapability(inserted.capture());
         assertThat(inserted.getValue().displayName()).isEqualTo("周报助手");
+        assertThat(inserted.getValue().name()).isEqualTo("weekly-report");
         assertThat(inserted.getValue().summary()).isEqualTo("汇总一周文档");
+        assertThat(inserted.getValue().summaryOverride()).isNull();
         assertThat(new String(store.read(id, "SKILL.md"), StandardCharsets.UTF_8)).isEqualTo(raw);
         // 未选分类不触发分类落库
-        verify(capabilities, never()).updateCapabilityInfo(any(), any(), any(), any());
+        verify(capabilities, never()).updateCapabilityInfo(any(), any(), any());
     }
 
     @Test
@@ -167,6 +170,7 @@ class SkillDraftServiceTest {
         ArgumentCaptor<CapabilityDO> inserted = ArgumentCaptor.forClass(CapabilityDO.class);
         verify(capabilities).insertCapability(inserted.capture());
         assertThat(inserted.getValue().displayName()).isEqualTo("周报助手");
+        assertThat(inserted.getValue().name()).isEqualTo("weekly-report");
         // 导入不建版本行
         verify(admin, never()).uploadBytes(any(), any(), any());
         verify(capabilities, never()).insertVersion(any());
@@ -224,6 +228,9 @@ class SkillDraftServiceTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> capability = (Map<String, Object>) view.get("capability");
         assertThat(capability.get("status")).isEqualTo("published");
+        assertThat(capability.get("name")).isEqualTo("周报助手");
+        assertThat(capability.get("summary")).isEqualTo("汇总");
+        assertThat(capability.get("summary_override")).isNull();
         // M10：编辑器投影携带能力级 icon_key（编辑信息保存不得清空已有图标）
         assertThat(capability.get("icon_key")).isEqualTo("icon-keep");
 
@@ -233,20 +240,65 @@ class SkillDraftServiceTest {
     }
 
     @Test
-    void writeSkillMdSyncsDisplayFieldsFromFrontmatter() {
-        when(capabilities.findCapability(CAPABILITY_ID))
-                .thenReturn(Optional.of(capabilityRow("draft")));
+    void listFilesProjectsDeclaredNameAndEffectiveSummary() {
+        CapabilityDO row = new CapabilityDO(CAPABILITY_ID, "skill", "uwork", "技能创建", "派生摘要",
+                "draft", "manual", null, null, null, null, null, Timestamp.from(Instant.now()),
+                "icon-keep", "skill-creator", "运营覆盖");
         when(capabilities.findCapabilityInfo(CAPABILITY_ID))
-                .thenReturn(Optional.of(new CapabilityRepository.CapabilityInfoRow(
-                        capabilityRow("draft"), "data-ai")));
+                .thenReturn(Optional.of(new CapabilityRepository.CapabilityInfoRow(row, null)));
+
+        Map<String, Object> view = service.listFiles(CAPABILITY_ID);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> capability = (Map<String, Object>) view.get("capability");
+        assertThat(capability.get("name")).isEqualTo("skill-creator");
+        assertThat(capability.get("display_name")).isEqualTo("技能创建");
+        assertThat(capability.get("summary")).isEqualTo("运营覆盖");
+        assertThat(capability.get("summary_override")).isEqualTo("运营覆盖");
+    }
+
+    @Test
+    void writeSkillMdRefreshesDerivedNotOverrideNorDisplay() {
+        CapabilityDO row = new CapabilityDO(CAPABILITY_ID, "skill", "uwork", "技能创建", "旧", "draft",
+                "manual", null, null, null, null, null, Timestamp.from(Instant.now()),
+                "icon-keep", "old-name", "运营覆盖");
+        when(capabilities.findCapability(CAPABILITY_ID)).thenReturn(Optional.of(row));
         store.open(CAPABILITY_ID, null, ACTOR);
 
         service.writeFile(CAPABILITY_ID, "SKILL.md",
-                "---\nname: report\ndisplay-name: 新名字\ndescription: 新摘要\n---\n# 正文\n");
+                "---\nname: skill-creator\ndescription: 新描述\n---\n# 正文\n");
 
-        verify(capabilities).updateCapabilityInfo(CAPABILITY_ID, "新名字", "新摘要", "data-ai");
+        verify(capabilities).updateCapabilityDerived(CAPABILITY_ID, "skill-creator", "新描述");
+        verify(capabilities, never()).updateCapabilityInfo(any(), any(), any());
+        verify(capabilities, never()).updateCapabilityOverride(any(), any());
         assertThat(new String(store.read(CAPABILITY_ID, "SKILL.md"), StandardCharsets.UTF_8))
-                .contains("新名字");
+                .contains("skill-creator");
+    }
+
+    @Test
+    void publishManifestUsesOperatorDisplayAndDerivedSummary() throws IOException {
+        CapabilityDO row = new CapabilityDO(CAPABILITY_ID, "skill", "uwork", "技能创建", "旧", "draft",
+                "manual", null, null, null, null, null, Timestamp.from(Instant.now()),
+                "icon-keep", "old-name", "运营覆盖");
+        when(capabilities.findCapability(CAPABILITY_ID)).thenReturn(Optional.of(row));
+        store.open(CAPABILITY_ID, null, ACTOR);
+        store.write(CAPABILITY_ID, "SKILL.md",
+                "---\nname: skill-creator\ndisplay-name: 新名字\ndescription: 新描述\n---\n# 正文\n");
+        when(capabilities.listVersions(CAPABILITY_ID, false)).thenReturn(List.of());
+        when(admin.uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), any()))
+                .thenReturn(versionRow("1.0.0", "draft", "k1"));
+        when(admin.publish(CAPABILITY_ID, "1.0.0"))
+                .thenReturn(versionRow("1.0.0", "published", "k1"));
+
+        service.publish(ACTOR, CAPABILITY_ID, "1.0.0", null);
+
+        ArgumentCaptor<byte[]> bytes = ArgumentCaptor.forClass(byte[].class);
+        verify(admin).uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), bytes.capture());
+        Map<String, String> entries = unzip(bytes.getValue());
+        assertThat(entries.get("capability.json"))
+                .contains("\"display_name\":\"技能创建\"")
+                .contains("\"summary\":\"新描述\"");
+        assertThat(entries.get("SKILL.md")).contains("name: skill-creator");
     }
 
     @Test

@@ -91,6 +91,7 @@ def build_chat_router(
     bus: Any = None,
     references: ReferenceDirectory | None = None,
     preheat: Callable[[str, str], None] | None = None,
+    hooks: Any | None = None,
     status_hub: Any = None,
 ) -> APIRouter:
     """账号运行时聊天域路由；``cloud``/``close`` 与 ``storage``/``bus`` 为云端/官方依赖，
@@ -105,6 +106,7 @@ def build_chat_router(
         model_config=models,
         references=references,
         preheat=preheat,
+        hooks=hooks,
     )
     edits = ChatEditService(
         account_id=account_id,

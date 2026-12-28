@@ -19,6 +19,7 @@ from uwork_kernel.attachment.store import (
     fill_refs_by_block_ids,
 )
 from uwork_kernel.capability.commands import prepare_user_message
+from uwork_kernel.capability.hooks_product import apply_send_hooks
 from uwork_kernel.capability.references import ReferenceDirectory
 from uwork_kernel.dispatch.binding import (
     complete_binding,
@@ -80,17 +81,15 @@ class ChatSendService:
         spaces: Any,
         model_config: Any,
         references: ReferenceDirectory | None = None,
-        preheat: Callable[[str, str], None] | None = None,
+        preheat: Callable[[str, str], None] | None = None, hooks: Any | None = None,
     ) -> None:
-        self._account_id = account_id
+        self._account_id, self._hooks = account_id, hooks
         self._db_path = db_path
         self._store = ChatStore(db_path)
         self._attachments = AttachmentStore(db_path)
         self._pending = PendingReplyStore(db_path)
-        self._official = official
-        self._spaces = spaces
-        self._models = model_config
-        self._references = references
+        self._official, self._spaces = official, spaces
+        self._models, self._references = model_config, references
         self._preheat = preheat  # (session_id, agent_id)；轮次内只读预热结果，不等待
         self._reconciler = DispatchReconciler(
             account_id=account_id, db_path=self._db_path, official=official)
@@ -219,6 +218,7 @@ class ChatSendService:
             return self._error(accepted, None)
 
     async def _dispatch(self, record: DispatchRecord, payload: ChatSendPayload) -> DispatchRecord:
+        new_session = record.session_id is None
         workspace_id = None
         if record.owner_type == "draft":
             workspace_id = draft_workspace_id(self._account_id, record.owner_id)
@@ -288,6 +288,7 @@ class ChatSendService:
             capability_references=snapshots,
             extra_metadata=prepared.extra_metadata,
         )
+        await apply_send_hooks(self._hooks, message, record, prepared.text, new_session)
         for attachment_id in attached_ids:
             self._attachments.add_ref(
                 self._account_id,

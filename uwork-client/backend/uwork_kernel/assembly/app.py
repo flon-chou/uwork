@@ -42,6 +42,8 @@ from uwork_kernel.assembly.workspace_instance import (
 from uwork_kernel.attachment.policy import build_attachment_assembly
 from uwork_kernel.capability.assembly import AssemblyInput, RuntimeAssembly
 from uwork_kernel.capability.cli_runtime import CliRuntime
+from uwork_kernel.capability.hooks_middleware import build_hooks_middleware_factory
+from uwork_kernel.capability.hooks_product import ProductHooks
 from uwork_kernel.capability.org import org_default
 from uwork_kernel.capability.references import build_reference_directory
 from uwork_kernel.capability.round import build_capability_round_factory
@@ -243,11 +245,17 @@ def build_app(
     custom_store: CustomModelStore | None = None
     references = None
     capability_round_factory = None
+    hooks_factory = None
+    product_hooks = None
     org_fetch = org_default(server_url)
     if account_id is not None:
         account_dir = runtime_paths.account_dir(account_id)
         init_databases(account_dir)
         assembly_input = AssemblyInput(data_root, account_dir)
+        hooks_factory = build_hooks_middleware_factory(
+            assembly_input, db_path=platform_db)
+        product_hooks = ProductHooks.from_assembly(
+            assembly_input, db_path=platform_db)
         # 首次发现已安装能力幂等初始化（仅无行时插 enabled=1；不覆盖既有显式停用）
         assembly_input.initialize_installed()
         # 官方技能分区与旧 `.mcp` 声明退役：残留不再读取，启动即清理
@@ -312,6 +320,7 @@ def build_app(
             guard_factory=guard_factory,
             rag_factory=rag_factory,
             memory_factory=memory_factory,
+            hooks_factory=hooks_factory,
             decision_permission_factory=decision_permission_factory,
         ))
     plugin_agent_dirs: list[Path] = []
@@ -432,6 +441,7 @@ def build_app(
             bus=message_bus,
             references=references,
             preheat=(connector_preheat.schedule if connector_preheat is not None else None),
+            hooks=product_hooks,
         )
         status_notifier.attach(hub.refresh)
         status_notifier.bind_lifespan(app)

@@ -1,0 +1,283 @@
+"""hooks 五事件运行时挂点（§3.20.8）：PreToolUse/PostToolUse/Stop 挂官方钩子。
+
+- PreToolUse = on_check_permission：先委托 next_handler 取引擎/组织策略决策，再按
+  deny>allow>无意见 合并替换；allow 仅把非安全、非策略的 ASK 转 ALLOW。
+- PostToolUse = on_acting：工具完成（非 INTERRUPTED）后观测并把 additional_context
+  以官方 HintBlock 注入上下文；原工具结果不改写。
+- Stop = on_reply：仅 COMPLETED/EXCEED_MAX_ITERS 边界调用；成功 continue 吞
+  ReplyEndEvent 续轮（INTERRUPTED/ERROR 不可吞；EXCEED_MAX_ITERS 先解阻；有限次数）。
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+from agentscope.event import ReplyEndEvent
+from agentscope.message import HintBlock, ToolResultState
+from agentscope.middleware import MiddlewareBase
+from agentscope.permission import PermissionBehavior, PermissionDecision
+from agentscope.tool import ToolResponse
+
+from uwork_kernel.capability.acting import normalized_tool_arguments
+from uwork_kernel.capability.hooks_product import contexts_from_inputs, resolve_agent_cwd
+from uwork_kernel.capability.hooks_registry import HookRegistry
+from uwork_kernel.capability.hooks_runtime import (
+    HOOK_TIMEOUT_SECONDS,
+    HookAggregate,
+    HookRunner,
+    run_event,
+)
+
+logger = logging.getLogger("uwork_kernel.capability.hooks_middleware")
+
+MAX_STOP_CONTINUATIONS = 3
+_CONTINUABLE_REASONS = frozenset({"completed", "exceed_max_iters"})
+_DISCRETIONARY_BLOCK_PREFIXES = ("Rule:", "Safety check:")
+
+
+class HooksMiddleware(MiddlewareBase):
+    def __init__(
+        self,
+        registry_provider: Callable[[], HookRegistry],
+        *,
+        cwd: str,
+        runner: HookRunner | None = None,
+        timeout: float = HOOK_TIMEOUT_SECONDS,
+    ) -> None:
+        self._registry_provider = registry_provider
+        self._cwd = os.path.abspath(cwd) if cwd else ""
+        self._runner = runner
+        self._timeout = timeout
+        self._pending_contexts: list[str] = []
+
+    async def on_check_permission(
+        self,
+        agent: Any,
+        input_kwargs: dict[str, Any],
+        next_handler: Callable[..., Awaitable[PermissionDecision]],
+    ) -> PermissionDecision:
+        base: PermissionDecision = await next_handler(**input_kwargs)
+        bindings = self._registry_provider().bindings("PreToolUse")
+        if not bindings:
+            return base
+        tool_call = input_kwargs.get("tool_call")
+        tool_input = input_kwargs.get("tool_input")
+        payload: dict[str, Any] = {
+            "hook_event_name": "PreToolUse",
+            "session_id": _session_id(agent),
+            "cwd": self._cwd,
+            "tool_use_id": str(getattr(tool_call, "id", "")),
+            "tool_name": str(getattr(tool_call, "name", "")),
+            "tool_input": tool_input if isinstance(tool_input, dict) else {},
+        }
+        aggregate = await run_event(
+            "PreToolUse", bindings, payload, runner=self._runner, timeout=self._timeout
+        )
+        return _merge_permission_decision(base, aggregate)
+
+    async def on_acting(
+        self,
+        agent: Any,
+        input_kwargs: dict[str, Any],
+        next_handler: Callable[..., Any],
+    ) -> AsyncGenerator[Any, None]:
+        bindings = self._registry_provider().bindings("PostToolUse")
+        call = input_kwargs.get("tool_call")
+        arguments: dict[str, Any] | None = None
+        if bindings:
+            try:
+                arguments = await normalized_tool_arguments(agent, call)
+            except Exception:
+                arguments = None
+        last_response: ToolResponse | None = None
+        async for item in next_handler(**input_kwargs):
+            if isinstance(item, ToolResponse):
+                last_response = item
+            yield item
+        if not bindings or last_response is None:
+            return
+        state_value = getattr(last_response.state, "value", last_response.state)
+        if str(state_value) == ToolResultState.INTERRUPTED.value:
+            return
+        payload: dict[str, Any] = {
+            "hook_event_name": "PostToolUse",
+            "session_id": _session_id(agent),
+            "cwd": self._cwd,
+            "tool_use_id": str(getattr(call, "id", "")),
+            "tool_name": str(getattr(call, "name", "")),
+            "tool_input": arguments if isinstance(arguments, dict) else {},
+            "tool_result": _response_text(last_response),
+        }
+        aggregate = await run_event(
+            "PostToolUse", bindings, payload, runner=self._runner, timeout=self._timeout
+        )
+        if aggregate.contexts:
+            _inject_context(agent, aggregate.contexts, source="hooks")
+
+    async def on_reply(
+        self,
+        agent: Any,
+        input_kwargs: dict[str, Any],
+        next_handler: Callable[..., Any],
+    ) -> AsyncGenerator[Any, None]:
+        self._pending_contexts = contexts_from_inputs(input_kwargs.get("inputs"))
+        stop_bindings = self._registry_provider().bindings("Stop")
+        continuation_active = False
+        continuations = 0
+        async for event in next_handler(**input_kwargs):
+            if (
+                isinstance(event, ReplyEndEvent)
+                and stop_bindings
+                and continuations < MAX_STOP_CONTINUATIONS
+                and _reply_reason(event) in _CONTINUABLE_REASONS
+            ):
+                payload: dict[str, Any] = {
+                    "hook_event_name": "Stop",
+                    "session_id": str(
+                        getattr(event, "session_id", "") or _session_id(agent)
+                    ),
+                    "cwd": self._cwd,
+                    "continuation_active": continuation_active,
+                }
+                aggregate = await run_event(
+                    "Stop",
+                    stop_bindings,
+                    payload,
+                    runner=self._runner,
+                    timeout=self._timeout,
+                )
+                if aggregate.decision == "continue" and aggregate.reasons:
+                    _inject_context(agent, aggregate.reasons, source="hooks:stop")
+                    continuations += 1
+                    continuation_active = True
+                    if _reply_reason(event) == "exceed_max_iters":
+                        _unblock_exceeded(agent)
+                    continue
+            yield event
+
+    async def on_reasoning(
+        self,
+        agent: Any,
+        input_kwargs: dict[str, Any],
+        next_handler: Callable[..., Any],
+    ) -> AsyncGenerator[Any, None]:
+        pending, self._pending_contexts = self._pending_contexts, []
+        if pending:
+            _inject_context(agent, pending, source="hooks:prompt")
+        async for event in next_handler(**input_kwargs):
+            yield event
+
+
+def build_hooks_middleware_factory(
+    assembly: Any | None,
+    *,
+    db_path: Path,
+    runner: HookRunner | None = None,
+    timeout: float = HOOK_TIMEOUT_SECONDS,
+) -> Callable[..., Awaitable[list[HooksMiddleware]]]:
+    async def factory(
+        user_id: str, agent_id: str, session_id: str, workspace: Any = None
+    ) -> list[HooksMiddleware]:
+        del user_id, agent_id
+        if assembly is None:
+            return []
+        workdir = getattr(workspace, "workdir", None) if workspace is not None else None
+        cwd = workdir if isinstance(workdir, str) and workdir else resolve_agent_cwd(
+            db_path, session_id
+        )
+        return [
+            HooksMiddleware(
+                lambda: HookRegistry.load(assembly),
+                cwd=cwd,
+                runner=runner,
+                timeout=timeout,
+            )
+        ]
+
+    return factory
+
+
+def _session_id(agent: Any) -> str:
+    state = getattr(agent, "state", None)
+    return str(getattr(state, "session_id", "") or "")
+
+
+def _merge_permission_decision(
+    base: PermissionDecision, aggregate: HookAggregate
+) -> PermissionDecision:
+    if aggregate.decision == "deny":
+        return PermissionDecision(
+            behavior=PermissionBehavior.DENY,
+            message="；".join(aggregate.reasons) or "插件 hooks 拒绝本次工具调用",
+            decision_reason="hooks:deny",
+        )
+    if aggregate.failed:
+        message = (
+            "本平台 hooks 不可用（沙箱不可用），已按 fail-closed 拒绝本次工具调用"
+            if aggregate.unavailable
+            else "插件 hooks 执行失败，已按 fail-closed 拒绝本次工具调用"
+        )
+        return PermissionDecision(
+            behavior=PermissionBehavior.DENY,
+            message=message,
+            decision_reason="hooks:fail_closed",
+        )
+    if aggregate.decision == "allow" and _discretionary_ask(base):
+        return PermissionDecision(
+            behavior=PermissionBehavior.ALLOW,
+            message="hooks 允许本次工具调用",
+            decision_reason="hooks:allow",
+            updated_input=base.updated_input,
+        )
+    return base
+
+
+def _discretionary_ask(decision: PermissionDecision) -> bool:
+    if decision.behavior != PermissionBehavior.ASK or decision.bypass_immune:
+        return False
+    reason = str(decision.decision_reason or "")
+    return not reason.startswith(_DISCRETIONARY_BLOCK_PREFIXES)
+
+
+def _response_text(response: ToolResponse) -> str:
+    parts: list[str] = []
+    for block in response.content:
+        text = getattr(block, "text", None)
+        if isinstance(text, str):
+            parts.append(text)
+    return "\n".join(parts)
+
+
+def _inject_context(agent: Any, contexts: list[str] | tuple[str, ...], *, source: str) -> None:
+    state = getattr(agent, "state", None)
+    append = getattr(state, "append_context", None)
+    if not callable(append):
+        return
+    blocks = [HintBlock(hint=text, source=source) for text in contexts if text.strip()]
+    if blocks:
+        append(getattr(agent, "name", "agent"), blocks)
+
+
+def _reply_reason(event: ReplyEndEvent) -> str:
+    raw = getattr(event, "finished_reason", "")
+    value = getattr(raw, "value", raw)
+    return str(value or "").lower()
+
+
+def _unblock_exceeded(agent: Any) -> None:
+    state = getattr(agent, "state", None)
+    if state is None:
+        return
+    cur_iter = getattr(state, "cur_iter", None)
+    if not isinstance(cur_iter, int):
+        return
+    react = getattr(agent, "react_config", None)
+    max_iters = getattr(react, "max_iters", None)
+    if isinstance(max_iters, int) and max_iters > 0:
+        state.cur_iter = min(cur_iter, max_iters - 1)
+    else:
+        state.cur_iter = max(0, cur_iter - 1)

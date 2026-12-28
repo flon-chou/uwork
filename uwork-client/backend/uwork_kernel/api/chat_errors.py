@@ -13,6 +13,7 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, ValidationError
 
 from uwork_kernel.attachment.store import AttachmentStoreError
+from uwork_kernel.capability.hooks_runtime import HooksDeniedError
 from uwork_kernel.capability.references import ReferenceError
 from uwork_kernel.dispatch.branch import (
     CHAT_BRANCH_TARGET_INVALID,
@@ -65,9 +66,10 @@ async def mapped[T](operation: Callable[[], Awaitable[T]]) -> T:
     try:
         return await operation()
     except (
-        ChatBranchRejected, ChatEditRejected, ReferenceError, SendPayloadConflict,
-        SendPayloadInvalid, AttachmentStoreError, PermissionModeApplyError, SpaceError,
-        ModelConfigUnavailable, OfficialClientError, LookupError,
+        ChatBranchRejected, ChatEditRejected, ReferenceError, HooksDeniedError,
+        SendPayloadConflict, SendPayloadInvalid, AttachmentStoreError,
+        PermissionModeApplyError, SpaceError, ModelConfigUnavailable,
+        OfficialClientError, LookupError,
     ) as exc:
         raise chat_http_error(exc) from exc
 
@@ -82,6 +84,8 @@ def chat_http_error(exc: Exception) -> HTTPException:
     if isinstance(exc, ReferenceError):
         status = 422 if exc.code == "CAPABILITY_REFERENCE_INVALID" else 409
         return HTTPException(status, detail={"code": exc.code, "message": exc.message})
+    if isinstance(exc, HooksDeniedError):
+        return HTTPException(403, detail={"code": exc.code, "message": exc.message})
     if isinstance(exc, SendPayloadConflict):
         return HTTPException(
             409, detail={"code": "CHAT_DISPATCH_CONFLICT", "message": str(exc)}

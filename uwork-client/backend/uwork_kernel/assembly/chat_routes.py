@@ -31,6 +31,7 @@ def register_account_chat_routes(
     bus: Any = None,
     references: Any = None,
     preheat: Any = None,
+    hooks: Any = None,
 ) -> SessionStatusHub:
     """构造状态通道与会话路由；侧栏种子与推送共用同一修订号轴。"""
     hub = SessionStatusHub(
@@ -58,6 +59,7 @@ def register_account_chat_routes(
             bus=bus,
             references=references,
             preheat=preheat,
+            hooks=hooks,
             status_hub=hub,
         )
     )

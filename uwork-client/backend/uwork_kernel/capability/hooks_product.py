@@ -1,0 +1,159 @@
+"""产品层 hooks：SessionStart / UserPromptSubmit 自挂（§3.20.8）。"""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+from uwork_kernel.capability.hooks_registry import HookRegistry
+from uwork_kernel.capability.hooks_runtime import (
+    HOOK_TIMEOUT_SECONDS,
+    HookAggregate,
+    HookRunner,
+    HooksDeniedError,
+    run_event,
+)
+from uwork_kernel.platform.db import connect_db
+
+
+class ProductHooks:
+    """发送链路的用户请求级 hooks（SessionStart/UserPromptSubmit）。"""
+
+    def __init__(
+        self,
+        registry_provider: Callable[[], HookRegistry],
+        *,
+        db_path: Path,
+        runner: HookRunner | None = None,
+        timeout: float = HOOK_TIMEOUT_SECONDS,
+    ) -> None:
+        self._registry_provider = registry_provider
+        self._db_path = db_path
+        self._runner = runner
+        self._timeout = timeout
+
+    @classmethod
+    def from_assembly(
+        cls,
+        assembly: Any | None,
+        *,
+        db_path: Path,
+        runner: HookRunner | None = None,
+        timeout: float = HOOK_TIMEOUT_SECONDS,
+    ) -> ProductHooks:
+        if assembly is None:
+            return cls(HookRegistry, db_path=db_path, runner=runner, timeout=timeout)
+        return cls(
+            lambda: HookRegistry.load(assembly),
+            db_path=db_path,
+            runner=runner,
+            timeout=timeout,
+        )
+
+    async def _dispatch(
+        self, event: str, session_id: str, extra: dict[str, Any]
+    ) -> HookAggregate | None:
+        bindings = self._registry_provider().bindings(event)
+        if not bindings:
+            return None
+        payload = {
+            "hook_event_name": event,
+            "session_id": session_id,
+            "cwd": resolve_agent_cwd(self._db_path, session_id),
+            **extra,
+        }
+        return await run_event(
+            event, bindings, payload, runner=self._runner, timeout=self._timeout
+        )
+
+    async def session_start(self, session_id: str) -> list[str]:
+        """新根会话首次模型请求前运行；失败不阻断请求（规范要求）。"""
+        aggregate = await self._dispatch("SessionStart", session_id, {})
+        return [] if aggregate is None else list(aggregate.contexts)
+
+    async def user_prompt_submit(self, session_id: str, prompt: str) -> list[str]:
+        """每次外部用户提交前运行；成功 deny 或 fail-closed 失败拒整请求。"""
+        aggregate = await self._dispatch(
+            "UserPromptSubmit", session_id, {"prompt": prompt}
+        )
+        if aggregate is None:
+            return []
+        if aggregate.decision == "deny":
+            reason = "；".join(aggregate.reasons) or "插件 hooks 拒绝本次请求"
+            raise HooksDeniedError(reason)
+        if aggregate.failed:
+            if aggregate.unavailable:
+                raise HooksDeniedError("本平台 hooks 不可用（沙箱不可用），已拒绝本次请求")
+            raise HooksDeniedError("插件 hooks 执行失败，已按 fail-closed 拒绝本次请求")
+        return list(aggregate.contexts)
+
+
+def append_hook_context(message: dict[str, Any], contexts: Sequence[str]) -> None:
+    """把 hook 上下文挂入用户消息 metadata（由 HooksMiddleware 于推理前注入）。"""
+    filtered = [text for text in contexts if isinstance(text, str) and text.strip()]
+    if not filtered:
+        return
+    metadata = message.setdefault("metadata", {})
+    if not isinstance(metadata, dict):
+        return
+    existing = metadata.get("hook_context")
+    values = list(existing) if isinstance(existing, list) else []
+    values.extend(filtered)
+    metadata["hook_context"] = values
+
+
+async def apply_send_hooks(
+    hooks: Any,
+    message: dict[str, Any],
+    record: Any,
+    prompt: str,
+    new_session: bool,
+) -> None:
+    """发送期 hook 编排（SessionStart 仅新会话；UserPromptSubmit 每次提交）。"""
+    if hooks is None or not record.session_id or not record.agent_id:
+        return
+    contexts: list[str] = []
+    if new_session:
+        contexts.extend(await hooks.session_start(record.session_id))
+    contexts.extend(await hooks.user_prompt_submit(record.session_id, prompt))
+    append_hook_context(message, contexts)
+
+
+def contexts_from_inputs(inputs: Any) -> list[str]:
+    """从官方 Msg 输入 metadata 提取 hook_context（兼容 Msg 对象/字典）。"""
+    items = inputs if isinstance(inputs, list) else [inputs] if inputs is not None else []
+    contexts: list[str] = []
+    for item in items:
+        metadata = (
+            item.get("metadata") if isinstance(item, dict)
+            else getattr(item, "metadata", None)
+        )
+        if not isinstance(metadata, dict):
+            continue
+        raw = metadata.get("hook_context")
+        if isinstance(raw, list):
+            contexts.extend(
+                str(text) for text in raw if isinstance(text, str) and text.strip()
+            )
+    return contexts
+
+
+def resolve_agent_cwd(db_path: Path, session_id: str) -> str:
+    """Agent 工作目录（hook 事件 cwd 字段）：取会话执行根快照，缺失回落账号目录。"""
+    fallback = str(Path(db_path).resolve().parent)
+    if not session_id:
+        return fallback
+    try:
+        with connect_db(db_path) as conn:
+            row = conn.execute(
+                "SELECT execution_root FROM business_space_session WHERE session_id=?",
+                (session_id,),
+            ).fetchone()
+    except (sqlite3.Error, OSError):
+        return fallback
+    if row is not None and isinstance(row[0], str) and os.path.isabs(row[0]):
+        return str(row[0])
+    return fallback

@@ -145,16 +145,16 @@ export default function CapabilityIconPicker(props: {
       aria-label="替换图标"
       disabled={inactive}
       style={{
-        width: 40,
-        height: 40,
+        width: token.controlHeightLG,
+        height: token.controlHeightLG,
         // 有图直渲：无背景框、无内边距、不强制圆角（2026-12-04 F2）
-        padding: imageSrc ? 0 : 4,
+        padding: imageSrc ? 0 : token.marginXXS,
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
         background: imageSrc ? 'transparent' : 'var(--mk-bg-container)',
         border: imageSrc ? 'none' : '1px solid var(--mk-border-default)',
-        borderRadius: imageSrc ? 0 : 10,
+        borderRadius: imageSrc ? 0 : token.borderRadiusLG,
         cursor: inactive ? 'not-allowed' : 'pointer',
         overflow: imageSrc ? 'visible' : 'hidden',
       }}>
@@ -183,14 +183,14 @@ export default function CapabilityIconPicker(props: {
       aria-label="上传图标"
       disabled={inactive}
       style={{
-        width: 40,
-        height: 40,
+        width: token.controlHeightLG,
+        height: token.controlHeightLG,
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
         background: 'transparent',
         border: '1px dashed var(--mk-border-strong)',
-        borderRadius: 10,
+        borderRadius: token.borderRadiusLG,
         color: 'var(--mk-text-tertiary)',
         cursor: inactive ? 'not-allowed' : 'pointer',
       }}>
@@ -203,7 +203,7 @@ export default function CapabilityIconPicker(props: {
       {label && (
         <span style={{color: 'var(--mk-text-secondary)', fontSize: token.fontSizeSM}}>{label}</span>
       )}
-      <div style={{position: 'relative', width: 44, height: 44}}>
+      <div style={{position: 'relative', width: token.controlHeightLG + token.marginXXS, height: token.controlHeightLG + token.marginXXS}}>
         <Upload
           accept={ICON_ACCEPT}
           showUploadList={false}
@@ -225,10 +225,10 @@ export default function CapabilityIconPicker(props: {
             }}
             style={{
               position: 'absolute',
-              top: -8,
-              right: -8,
-              width: 24,
-              height: 24,
+              top: -token.marginXS,
+              right: -token.marginXS,
+              width: token.controlHeightSM,
+              height: token.controlHeightSM,
               padding: 0,
               display: 'inline-flex',
               alignItems: 'center',
@@ -239,15 +239,15 @@ export default function CapabilityIconPicker(props: {
             }}>
             <span
               style={{
-                width: 16,
-                height: 16,
+                width: token.controlHeightXS,
+                height: token.controlHeightXS,
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                borderRadius: 999,
+                borderRadius: '50%',
                 background: token.colorError,
                 color: token.colorTextLightSolid,
-                fontSize: 10,
+                fontSize: token.fontSizeSM - 2,
               }}>
               <CloseOutlined />
             </span>

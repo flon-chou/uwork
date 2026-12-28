@@ -170,7 +170,7 @@ export default function ModelResyncButton({channelId, disabled, onSynced}: {
         {missing.length > 0 && <Alert type="warning" title={`上游列表未返回 ${missing.length} 个模型，未生成差异，快照与运营值保持不变：${
           missing.map(model => model.model_id).join('、')}`} />}
         {error && <Alert type="error" title={error} />}
-        <div style={{maxHeight: 'min(58vh, 560px)', overflowY: 'auto', paddingRight: 4}}>
+        <div style={{maxHeight: 'min(58vh, 560px)', overflowY: 'auto', paddingRight: 'var(--ant-padding-xxs)'}}>
           <Flex vertical gap={16}>
             {diffs?.map(diff => <Flex vertical gap={8} key={diff.id}>
               <Flex justify="space-between" align="center" gap={8}>

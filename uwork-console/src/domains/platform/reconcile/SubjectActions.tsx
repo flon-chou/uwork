@@ -47,7 +47,7 @@ export default function SubjectActions({
   return (
     <>
       <a onClick={() => setReactivating(true)}>恢复消费</a>
-      <Button size="small" style={{marginLeft: 8}} onClick={() => setAdjusting(true)}>
+      <Button size="small" style={{marginLeft: 'var(--ant-margin-xs)'}} onClick={() => setAdjusting(true)}>
         正向调整
       </Button>
       <ConfirmChange

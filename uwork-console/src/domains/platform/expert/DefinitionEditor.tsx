@@ -91,7 +91,7 @@ export default function DefinitionEditor({
       <Alert
         type="info"
         showIcon
-        style={{marginBottom: 16}}
+        style={{marginBottom: 'var(--ant-margin)'}}
         title="人设与指令在会话时从云端读取，不在本地磁盘留存；平台无法承诺内容不可被提取。"
       />
       <Form form={form} layout="vertical" onFinish={submit} disabled={busy}>

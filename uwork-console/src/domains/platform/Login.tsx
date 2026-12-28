@@ -92,7 +92,7 @@ export default function Login({
           </Typography.Title>
           <Typography.Text type="secondary">{profile.subtitle}</Typography.Text>
         </Flex>
-        {error && <Alert type="error" showIcon title={error} style={{marginBottom: 16}} />}
+        {error && <Alert type="error" showIcon title={error} style={{marginBottom: token.margin}} />}
         <Form<LoginFormData> layout="vertical" onFinish={submit} disabled={submitting}>
           <Form.Item
             name="email"

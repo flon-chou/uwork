@@ -77,10 +77,10 @@ export default function ConfirmChange({
         <Alert
           type="warning"
           showIcon
-          style={{marginBottom: 16}}
+          style={{marginBottom: 'var(--ant-margin)'}}
           message="影响面"
           description={
-            <ul style={{margin: 0, paddingLeft: 18}}>
+            <ul style={{margin: 0, paddingLeft: 'var(--ant-padding)'}}>
               {(Array.isArray(impact) ? impact : [impact]).map((line) => (
                 <li key={line}>{line}</li>
               ))}

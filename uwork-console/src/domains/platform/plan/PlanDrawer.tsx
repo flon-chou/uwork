@@ -320,7 +320,7 @@ export default function PlanDrawer({
             )}
           </FormGrid>
           {selectedAudience === 'trial' && (
-            <Alert type="info" showIcon title="新注册自动发放一次" style={{marginBottom: 16}} />
+            <Alert type="info" showIcon title="新注册自动发放一次" style={{marginBottom: 'var(--ant-margin)'}} />
           )}
           <FormGrid>
             <FormGridFull>

@@ -28,4 +28,12 @@ export const CONTROLS = {
   loginCard: 380,
   /** 说明文字最大测宽（Alert description / ellipsis 文本） */
   measure: 480,
+  /** 连接器凭证键名输入宽 */
+  credentialKey: 190,
+  /** 连接器请求头名输入宽 */
+  credentialHeader: 180,
+  /** 连接器凭证前缀输入宽 */
+  credentialPrefix: 150,
+  /** 连接器凭证用途说明最小宽 */
+  credentialDescMin: 150,
 } as const;

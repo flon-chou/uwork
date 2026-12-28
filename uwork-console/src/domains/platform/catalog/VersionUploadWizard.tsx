@@ -121,9 +121,9 @@ export default function VersionUploadWizard({
           {title: '发布'},
         ]}
       />
-      {error && <Alert type="error" showIcon title={error} style={{marginTop: 16}} />}
+      {error && <Alert type="error" showIcon title={error} style={{marginTop: token.margin}} />}
       {!uploaded && (
-        <Form layout="vertical" onFinish={submit} style={{marginTop: 16}}>
+        <Form layout="vertical" onFinish={submit} style={{marginTop: token.margin}}>
           {capability && (
             <div style={{marginBottom: token.marginMD}}>
               <div style={{
@@ -168,14 +168,14 @@ export default function VersionUploadWizard({
         </Form>
       )}
       {uploaded && scan && (
-        <div style={{marginTop: 16}}>
+        <div style={{marginTop: token.margin}}>
           <Alert
             type="success"
             showIcon
             title={`扫描结论：${scan.verdict ?? 'structural-pass'}（条目 ${scan.entry_count ?? '-'}／解压 ${(scan.uncompressed_bytes ?? 0) + ' 字节'}）`}
             description={scan.note}
           />
-          <p style={{marginTop: 12}}>
+          <p style={{marginTop: token.marginSM}}>
             sha256：<code>{uploaded.archive_sha256}</code>
             <br />
             签名（Ed25519，base64）：<code>{uploaded.signature.slice(0, 24)}…</code>
@@ -192,7 +192,7 @@ export default function VersionUploadWizard({
           />
           <a onClick={() => setPublishing(true)}>进入发布确认 →</a>
           <br />
-          <a style={{marginTop: 8, display: 'inline-block'}} onClick={() => { reset(); onDone(); }}>
+          <a style={{marginTop: token.marginXS, display: 'inline-block'}} onClick={() => { reset(); onDone(); }}>
             保留草稿，稍后发布
           </a>
         </div>

@@ -94,7 +94,7 @@ export default function OrgMigrationPage() {
         <Alert
           type="info"
           showIcon
-          style={{marginBottom: 16}}
+          style={{marginBottom: 'var(--ant-margin)'}}
           title="本页提供迁入核验看板、重发（≤3 次）与标记完成；建组织引导、组织套餐/席位开通与 CSV 批量邀请暂不可用。不迁移旧组织体与用户数据（成员一律新注册）。"
         />
         <Space wrap>

@@ -767,7 +767,7 @@ export function PlatformPriceForm({
                 style={{display: 'block', fontSize: token.fontSizeSM, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'}}>
                 {label}
               </Typography.Text>
-              <Typography.Text strong style={{display: 'block', marginTop: 2, fontVariantNumeric: 'tabular-nums'}}>
+              <Typography.Text strong style={{display: 'block', marginTop: 'var(--ant-margin-xxs)', fontVariantNumeric: 'tabular-nums'}}>
                 {value}
               </Typography.Text>
             </div>

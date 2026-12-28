@@ -162,7 +162,7 @@ export default function ReconcilePage() {
               <>
                 <HealthTag healthy={daily.data?.healthy} />
                 <Alert type="info" showIcon title={daily.data?.note} />
-                <ul style={{marginTop: 8}}>
+                <ul style={{marginTop: 'var(--ant-margin-xs)'}}>
                   {(daily.data?.violations ?? []).map(violation => (
                     <li key={violation}>{violation}</li>
                   ))}
@@ -179,7 +179,7 @@ export default function ReconcilePage() {
                 <Alert type="info" showIcon title={hourly.data?.note} />
                 {(hourly.data?.frozen_subjects ?? []).length > 0 && (
                   <Table
-                    style={{marginTop: 8}}
+                    style={{marginTop: 'var(--ant-margin-xs)'}}
                     size="small"
                     rowKey={row => row.owner_type + row.owner_id}
                     dataSource={hourly.data?.frozen_subjects ?? []}
@@ -212,7 +212,7 @@ export default function ReconcilePage() {
               <>
                 <Alert type="info" showIcon title={unpaired.data?.note} />
                 <Table
-                  style={{marginTop: 8}}
+                  style={{marginTop: 'var(--ant-margin-xs)'}}
                   size="small"
                   rowKey="request_id"
                   dataSource={unpaired.data?.items ?? []}
@@ -247,7 +247,7 @@ export default function ReconcilePage() {
                 {detail.data && (
                   <Typography.Paragraph
                     code
-                    style={{marginTop: 12, maxHeight: 480, overflow: 'auto', whiteSpace: 'pre'}}>
+                    style={{marginTop: 'var(--ant-margin-sm)', maxHeight: 480, overflow: 'auto', whiteSpace: 'pre'}}>
                     {JSON.stringify(detail.data, null, 2)}
                   </Typography.Paragraph>
                 )}

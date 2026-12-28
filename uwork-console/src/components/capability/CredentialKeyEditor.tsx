@@ -3,6 +3,7 @@
 
 import {DeleteOutlined, PlusOutlined} from '@ant-design/icons';
 import {Button, Checkbox, Flex, Input, theme} from 'antd';
+import {CONTROLS} from '@/theme/controls';
 
 /** 凭证键落点：stdio 环境变量 / http 请求头。 */
 export type CredentialTarget = 'env' | 'header';
@@ -152,7 +153,7 @@ export default function CredentialKeyEditor({
             size="small"
             aria-label={`凭证键 ${index + 1}`}
             placeholder={target === 'env' ? '环境变量键名（如 API_KEY）' : '凭证键（如 API_TOKEN）'}
-            style={{width: 190}}
+            style={{width: CONTROLS.credentialKey}}
             value={row.key}
             disabled={disabled}
             onChange={event => update(index, {key: event.target.value})}
@@ -163,7 +164,7 @@ export default function CredentialKeyEditor({
                 size="small"
                 aria-label={`请求头名 ${index + 1}`}
                 placeholder="请求头名（如 X-API-Key）"
-                style={{width: 180}}
+                style={{width: CONTROLS.credentialHeader}}
                 value={row.name}
                 disabled={disabled}
                 onChange={event => update(index, {name: event.target.value})}
@@ -172,7 +173,7 @@ export default function CredentialKeyEditor({
                 size="small"
                 aria-label={`前缀 ${index + 1}`}
                 placeholder="可选前缀（如 Token ）"
-                style={{width: 150}}
+                style={{width: CONTROLS.credentialPrefix}}
                 maxLength={32}
                 value={row.prefix ?? ''}
                 disabled={disabled}
@@ -184,7 +185,7 @@ export default function CredentialKeyEditor({
             size="small"
             aria-label={`用途说明 ${index + 1}`}
             placeholder="用途说明（可选）"
-            style={{flex: 1, minWidth: 150}}
+            style={{flex: 1, minWidth: CONTROLS.credentialDescMin}}
             value={row.description}
             disabled={disabled}
             onChange={event => update(index, {description: event.target.value})}

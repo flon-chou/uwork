@@ -92,7 +92,7 @@ export default function VersionHistory({
               },
             ]}
           />
-          <Space style={{marginTop: 16}}>
+          <Space style={{marginTop: 'var(--ant-margin)'}}>
             <Select
               placeholder="对比基准版本"
               style={{width: CONTROLS.fieldSm}}
@@ -111,7 +111,7 @@ export default function VersionHistory({
           </Space>
           {base && target && (
             <Table
-              style={{marginTop: 12}}
+              style={{marginTop: 'var(--ant-margin-sm)'}}
               size="small"
               rowKey="field"
               pagination={false}

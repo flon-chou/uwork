@@ -529,7 +529,7 @@ export default function ChannelSetupDrawer({
                   label: '已添加模型',
                   children: (
                     <div className="channel-model-list-fill">
-                      <Flex gap="small" wrap align="center" style={{paddingBottom: 12}}>
+                      <Flex gap="small" wrap align="center" style={{paddingBottom: 'var(--ant-padding-sm)'}}>
                         <ModelResyncButton
                           channelId={currentChannel.id}
                           disabled={

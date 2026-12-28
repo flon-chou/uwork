@@ -443,7 +443,7 @@ export default function ModelConfigDrawer({
               type="warning"
               showIcon
               title={`部分保存成功：${partialSuccess.join('、')}。重试将跳过这些步骤。`}
-              style={{marginBottom: 16}}
+              style={{marginBottom: 'var(--ant-margin)'}}
             />
           )}
           {error && (
@@ -453,7 +453,7 @@ export default function ModelConfigDrawer({
               closable
               title={error}
               onClose={() => setError(null)}
-              style={{marginBottom: 16}}
+              style={{marginBottom: 'var(--ant-margin)'}}
             />
           )}
           <Flex vertical gap={12}>
@@ -607,7 +607,7 @@ export default function ModelConfigDrawer({
                 </Row>
               )}
             </Flex>
-            <Flex vertical gap={8} style={{paddingTop: 10, borderTop: `1px solid ${token.colorBorderSecondary}`}}>
+            <Flex vertical gap={8} style={{paddingTop: 'var(--ant-padding-sm)', borderTop: `1px solid ${token.colorBorderSecondary}`}}>
               <Flex justify="space-between" align="baseline" gap={12} wrap>
                 <Typography.Title level={5} style={{margin: 0}}>
                   供应商原价
@@ -620,7 +620,7 @@ export default function ModelConfigDrawer({
               </Flex>
               <ModelPriceForm model={model} />
             </Flex>
-            <Flex vertical gap={8} style={{paddingTop: 10, borderTop: `1px solid ${token.colorBorderSecondary}`}}>
+            <Flex vertical gap={8} style={{paddingTop: 'var(--ant-padding-sm)', borderTop: `1px solid ${token.colorBorderSecondary}`}}>
               <Typography.Title level={5} style={{margin: 0}}>
                 平台价格设置
               </Typography.Title>

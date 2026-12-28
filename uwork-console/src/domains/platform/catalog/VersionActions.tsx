@@ -23,6 +23,7 @@ export function VersionActions({
   onChanged: () => void;
 }) {
   const {message} = App.useApp(); // 反馈走 hook 版（禁静态 message，吃主题 context，UI-13）
+  const {token} = theme.useToken();
   const [confirming, setConfirming] = useState<'publish' | 'retire' | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -74,7 +75,7 @@ export function VersionActions({
         onConfirm={() => execute('retire')}
         onCancel={() => setConfirming(null)}
       />
-      {busy && <span style={{marginLeft: 8}}>处理中…</span>}
+      {busy && <span style={{marginLeft: token.marginXS}}>处理中…</span>}
     </>
   );
 }

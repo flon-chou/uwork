@@ -63,27 +63,27 @@ const AUTH_TYPE_LABELS: Record<string, string> = {
   'custom-header': '自定义请求头',
 };
 
-/** 内容区外壳：样式走 market token，暗色由 data-mk-theme 双声明解析。 */
+/** 内容区外壳：样式走 market token，暗色由 AntD cssVar 自动切换。 */
 const CONTENT_SHELL: CSSProperties = {
   maxHeight: 360,
   overflow: 'auto',
-  padding: '12px 14px',
+  padding: 'var(--ant-padding-sm) var(--ant-padding)',
   border: '1px solid var(--mk-border-subtle)',
   borderRadius: 'var(--mk-radius-card)',
   background: 'var(--mk-bg-subtle)',
 };
 
 const SECTION_LABEL: CSSProperties = {
-  marginBottom: 8,
+  marginBottom: 'var(--ant-margin-xs)',
   color: 'var(--mk-text-tertiary)',
-  fontSize: 12,
+  fontSize: 'var(--ant-font-size-sm)',
 };
 
 /** 清单 JSON 解析失败时的原文降级样式（清单本身不含凭证值）。 */
 const RAW_PRE: CSSProperties = {
   margin: 0,
   color: 'var(--mk-text-secondary)',
-  fontSize: 12,
+  fontSize: 'var(--ant-font-size-sm)',
   lineHeight: 1.6,
   whiteSpace: 'pre-wrap',
   overflowWrap: 'anywhere',
@@ -233,7 +233,7 @@ function ConnectorManifestView({manifest}: {manifest: Record<string, unknown>}) 
       ) : (
         <Typography.Text type="secondary">未声明连接配置</Typography.Text>
       )}
-      <div style={{...SECTION_LABEL, marginTop: 16}}>凭证键清单</div>
+      <div style={{...SECTION_LABEL, marginTop: 'var(--ant-margin)'}}>凭证键清单</div>
       <Table<CredentialKeyRow>
         rowKey="name"
         size="small"
@@ -450,7 +450,7 @@ export default function CapabilityDetailDrawer({
           span: 2,
         },
       ]} />
-      <Typography.Title level={2} style={{marginTop: 24}}>内容预览</Typography.Title>
+      <Typography.Title level={2} style={{marginTop: token.marginLG}}>内容预览</Typography.Title>
       {versions.length === 0 ? (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚无版本，发布后即可预览内容" />
       ) : (
@@ -500,7 +500,7 @@ export default function CapabilityDetailDrawer({
           </div>
         </>
       )}
-      <Typography.Title level={2} style={{marginTop: 24}}>版本历史</Typography.Title>
+      <Typography.Title level={2} style={{marginTop: token.marginLG}}>版本历史</Typography.Title>
       <Table
         rowKey="version"
         size="small"

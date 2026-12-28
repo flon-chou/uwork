@@ -188,20 +188,14 @@ describe("市场详情内容预览（T1-6/C2）", () => {
     expect(container.innerHTML).not.toMatch(/"command"/);
   });
 
-  it("插件详情结构化展示组件清单", async () => {
+  it("插件详情按标准容器展示清单元信息（非旧组件数组）", async () => {
     const pluginJson = JSON.stringify({
-      skills: [{
-        capability_id: "skillsaaaaa01",
-        version: "1.0.0",
-        path: "skills/archive",
-        compat_range: ">=1",
-      }],
-      connectors: [{
-        capability_id: "connaaaaaa01",
-        version: "2.0.0",
-        path: "connectors/office",
-        compat_range: ">=1",
-      }],
+      $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+      name: "demo-plugin",
+      version: "1.2.0",
+      displayName: "办公插件",
+      description: "整理办公文档",
+      license: "MIT",
     });
     versionContent.mockResolvedValue(ok(contentPayload({
       capability_id: "pluginaaaaa01",
@@ -218,10 +212,11 @@ describe("市场详情内容预览（T1-6/C2）", () => {
     })]);
     renderDetail("plugin", "pluginaaaaa01");
 
-    expect(await screen.findByText("skillsaaaaa01")).toBeInTheDocument();
-    expect(screen.getByText("connaaaaaa01")).toBeInTheDocument();
-    expect(screen.getByText("skills/archive")).toBeInTheDocument();
-    expect(screen.getByText("connectors/office")).toBeInTheDocument();
+    expect(await screen.findByText("demo-plugin")).toBeInTheDocument();
+    expect(screen.getByText("1.2.0")).toBeInTheDocument();
+    expect(screen.getByText("整理办公文档")).toBeInTheDocument();
+    expect(screen.getByText("MIT")).toBeInTheDocument();
+    expect(screen.getByText(/skills\/ 与 mcp\.json/)).toBeInTheDocument();
   });
 
   it("无已发布版本时内容区为空态，不请求内容", async () => {

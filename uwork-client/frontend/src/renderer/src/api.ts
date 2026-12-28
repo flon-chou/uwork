@@ -383,7 +383,7 @@ interface UworkBridge {
     import: (input: {archive_path: string; kind: string; display_name?: string}) =>
       Promise<AuthCallResult>;
     uninstall: (capabilityId: string) => Promise<AuthCallResult>;
-    setEnabled: (capabilityId: string, enabled: boolean) => Promise<AuthCallResult>;
+    setEnabled: (capabilityId: string, enabled: boolean, spaceId?: string | null) => Promise<AuthCallResult>;
     // D10a：能力资产图标数据 URL（主进程持登录态取资产；失败回退 null → 类型默认图标）
     iconDataUrl: (iconKey: string) => Promise<string | null>;
     // C2：连接器凭证授权（只回键名/状态/更新时间；值经安全存储，永不回显）

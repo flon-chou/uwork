@@ -453,7 +453,8 @@ describe("设置中心页面", () => {
     expect(await screen.findByText("技能一")).toBeInTheDocument();
     expect(screen.getByRole("radiogroup", { name: "能力类型" })).toHaveTextContent("技能 1");
     await userEvent.click(screen.getByRole("switch", { name: "启用 技能一" }));
-    await waitFor(() => expect(window.uwork.capabilities.setEnabled).toHaveBeenCalledWith("c1", false));
+    await waitFor(() => expect(window.uwork.capabilities.setEnabled)
+      .toHaveBeenCalledWith("c1", false, null));
   });
 
   it("专家页行尾开关停用后保留条目", async () => {

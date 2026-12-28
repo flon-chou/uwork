@@ -159,8 +159,8 @@ const api = {
       ipcRenderer.invoke("capabilities:import", input),
     uninstall: (capabilityId: string) =>
       ipcRenderer.invoke("capabilities:uninstall", capabilityId),
-    setEnabled: (capabilityId: string, enabled: boolean) =>
-      ipcRenderer.invoke("capabilities:setEnabled", capabilityId, enabled),
+    setEnabled: (capabilityId: string, enabled: boolean, spaceId?: string | null) =>
+      ipcRenderer.invoke("capabilities:setEnabled", capabilityId, enabled, spaceId ?? null),
     // D10a：能力资产图标（主进程持登录态取图标资产 → 数据 URL；失败回退 null）
     iconDataUrl: (iconKey: string) =>
       ipcRenderer.invoke("capabilities:iconDataUrl", iconKey),

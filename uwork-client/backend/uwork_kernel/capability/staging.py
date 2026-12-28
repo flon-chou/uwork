@@ -53,6 +53,8 @@ class ImportManifest:
     display_name: str
     entries: tuple[str, ...]
     authorization: tuple[dict[str, object], ...]
+    dialect: str = "standard"
+    skipped: tuple[str, ...] = ()
 
 
 _SECRET_PATTERNS = (

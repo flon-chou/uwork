@@ -345,15 +345,18 @@ export function registerCapabilitiesIpc(): void {
     },
   );
 
-  // 启停（云端偏好单源；请求同时携带登录令牌供内核回写偏好）
+  // 启停（本机启停真源；当前空间 space_id 透传触发组织空间启用门）
   ipcMain.handle(
     "capabilities:setEnabled",
-    async (_e, capabilityId: string, enabled: boolean): Promise<IpcResult> => {
+    async (_e, capabilityId: string, enabled: boolean, spaceId?: string | null): Promise<IpcResult> => {
       if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
       const token = await currentBearerToken();
       if (token === null) return { status: 401, body: { detail: "会话失效，请重新登录" } };
+      const spaceQuery = typeof spaceId === "string" && spaceId !== ""
+        ? `?space_id=${encodeURIComponent(spaceId)}`
+        : "";
       return kernelTicketJson(
-        `/v1/capabilities/${encodeURIComponent(capabilityId)}/${enabled ? "enable" : "disable"}`,
+        `/v1/capabilities/${encodeURIComponent(capabilityId)}/${enabled ? "enable" : "disable"}${spaceQuery}`,
         {},
         { "x-uwork-cloud-token": token },
       );

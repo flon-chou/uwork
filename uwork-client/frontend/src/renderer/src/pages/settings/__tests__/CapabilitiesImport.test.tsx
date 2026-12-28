@@ -52,4 +52,24 @@ describe("我的能力 · 导入预览披露（F）", () => {
     const urlItem = screen.getByText("URL").closest("li");
     expect(urlItem?.textContent).toBe("URL");
   });
+
+  it("导入预览披露方言识别与跳过组件分区（skipped/dialect）", async () => {
+    stubPreview({
+      kind: "plugin",
+      display_name: "方言插件",
+      entries: ["plugin.json", "commands/review.md"],
+      authorization: [{ label: "组件绑定", values: ["skill:review"] }],
+      dialect: "claude-code",
+      skipped: ["output-styles:compact", "lsp:server-x"],
+      archive_path: "/data/cache/import-staging/bb/demo.zip",
+    });
+    renderModal();
+    await userEvent.click(screen.getByRole("button", { name: "选择 zip 文件" }));
+
+    expect(await screen.findByText("方言识别")).toBeInTheDocument();
+    expect(screen.getByText(/Claude Code/)).toBeInTheDocument();
+    expect(screen.getByText("跳过组件（2）")).toBeInTheDocument();
+    expect(screen.getByText("output-styles:compact")).toBeInTheDocument();
+    expect(screen.getByText("lsp:server-x")).toBeInTheDocument();
+  });
 });

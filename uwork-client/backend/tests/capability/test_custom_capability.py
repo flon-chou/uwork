@@ -292,6 +292,8 @@ def test_preview_endpoint_zero_persist(env) -> None:
     assert body["display_name"] == "预览技能"
     assert "SKILL.md" in body["entries"]
     assert body["authorization"]
+    assert body["dialect"] == "standard"
+    assert body["skipped"] == []
     assert _rows(account_dir) == []  # 预览不落盘：安装表零行
 
 

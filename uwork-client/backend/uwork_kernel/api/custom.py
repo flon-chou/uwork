@@ -127,6 +127,8 @@ def build_custom_router(installer: CapabilityInstaller, *,
                 "display_name": manifest.display_name,
                 "entries": list(manifest.entries),
                 "authorization": list(manifest.authorization),
+                "dialect": manifest.dialect,
+                "skipped": list(manifest.skipped),
             }
         finally:
             if normalized != archive:  # 目录归一临时 zip：预览不留物

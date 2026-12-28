@@ -19,6 +19,13 @@ const KIND_LABEL: Record<CapabilityImportPreview["kind"], string> = {
   connector: "连接器",
 };
 
+const DIALECT_LABEL: Record<string, string> = {
+  standard: "标准容器（Agent Plugins 1.1.0）",
+  "claude-code": "Claude Code 方言",
+  qoder: "Qoder 方言",
+  workdeck: "WorkDeck 方言",
+};
+
 type ImportMode = "zip" | "directory";
 
 function reasonOf(reason: unknown, fallback: string): string {
@@ -155,6 +162,22 @@ export default function ImportCapabilityModal({
               </ul>
             )}
           </section>
+          {preview.dialect !== null && (
+            <section className="uw-import-section" aria-label="方言识别">
+              <Typography.Title level={5}>方言识别</Typography.Title>
+              <Typography.Text>{DIALECT_LABEL[preview.dialect] ?? preview.dialect}</Typography.Text>
+            </section>
+          )}
+          {preview.skipped.length > 0 && (
+            <section className="uw-import-section" aria-label="跳过组件">
+              <Typography.Title level={5}>跳过组件（{preview.skipped.length}）</Typography.Title>
+              <ul className="uw-import-list">
+                {preview.skipped.map((item, index) => (
+                  <li key={`${item}-${index}`}>{item}</li>
+                ))}
+              </ul>
+            </section>
+          )}
           <section className="uw-import-section" aria-label="文件清单">
             <Typography.Title level={5}>文件清单（{preview.entries.length}）</Typography.Title>
             {preview.entries.length === 0 ? (

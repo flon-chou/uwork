@@ -8,7 +8,7 @@ import { XMarkdown } from "@ant-design/x-markdown";
 import { useQueryClient } from "@tanstack/react-query";
 import { App as AntdApp, Button, Segmented, Skeleton, Switch, Typography } from "antd";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { capabilityOriginLabel } from "../copy/labels";
 import { formatDateTime } from "../format/datetime";
 import { stripFrontmatter } from "../format/frontmatter";
@@ -130,38 +130,52 @@ function ConnectorEntryView({ entry, truncated }: {
   );
 }
 
-/** 插件入口结构化（plugin.json）：组件清单（skills[]/connectors[]）。 */
+/** 插件标准清单元信息（plugin.json 1.1.0 闭包）：展示标准字段；组件位于固定位 skills/ 与 mcp.json。 */
 function PluginEntryView({ entry, truncated }: {
   entry: Record<string, unknown>;
   truncated: boolean;
 }) {
-  const groups = [
-    { label: "技能", items: readObjectArray(entry.skills) },
-    { label: "连接器", items: readObjectArray(entry.connectors) },
-  ];
-  const total = groups.reduce((count, group) => count + group.items.length, 0);
+  const rows: Array<{ label: string; value: string }> = [];
+  const addText = (key: string, label: string) => {
+    const value = entry[key];
+    if (typeof value === "string" && value !== "") rows.push({ label, value });
+  };
+  addText("$schema", "清单规范");
+  addText("name", "名称");
+  addText("version", "版本");
+  addText("displayName", "展示名称");
+  addText("description", "描述");
+  addText("license", "许可");
+  addText("homepage", "主页");
+  addText("repository", "仓库");
+  if (Array.isArray(entry.keywords) && entry.keywords.length > 0) {
+    rows.push({ label: "关键词", value: entry.keywords.map(String).join("、") });
+  }
+  const extensions = entry.extensions;
+  if (typeof extensions === "object" && extensions !== null && !Array.isArray(extensions)
+    && Object.keys(extensions).length > 0) {
+    rows.push({ label: "扩展", value: JSON.stringify(extensions) });
+  }
   return (
-    <section aria-label="插件组件">
-      {total === 0 ? (
-        <Typography.Text type="secondary">该插件未声明组件。</Typography.Text>
+    <section aria-label="插件清单">
+      {rows.length === 0 ? (
+        <Typography.Text type="secondary">未声明标准清单字段。</Typography.Text>
       ) : (
         <ul /* style-dynamic：内容列表缩进 */ style={{ margin: 0, paddingLeft: 18 }}>
-          {groups.flatMap((group) => group.items.map((entryItem, index) => {
-            const componentId = typeof entryItem.capability_id === "string" ? entryItem.capability_id : "";
-            const componentVersion = typeof entryItem.version === "string" ? entryItem.version : "";
-            const componentPath = typeof entryItem.path === "string" ? entryItem.path : "";
-            return (
-              <li key={`${group.label}-${componentId}-${index}`}>
-                {group.label} <span className="uw-market-mono">{componentId}</span>
-                {componentVersion !== "" && ` · v${componentVersion}`}
-                {componentPath !== "" && (
-                  <> <Typography.Text className="uw-market-mono" type="secondary">{componentPath}</Typography.Text></>
-                )}
-              </li>
-            );
-          }))}
+          {rows.map((row) => (
+            <li key={row.label}>
+              <Typography.Text type="secondary">{row.label}：</Typography.Text>
+              <Typography.Text className="uw-market-mono">{row.value}</Typography.Text>
+            </li>
+          ))}
         </ul>
       )}
+      <Typography.Paragraph
+        type="secondary"
+        /* style-dynamic：标准容器固定位说明与列表间留白 */
+        style={{ margin: "8px 0 0" }}>
+        标准容器组件按固定位发现：skills/ 与 mcp.json。
+      </Typography.Paragraph>
       {truncated && <TruncatedHint />}
     </section>
   );
@@ -295,6 +309,8 @@ export default function CapabilityDetailPage() {
 
 function CapabilityDetailView() {
   const { kind = "plugin", id = "" } = useParams();
+  const [searchParams] = useSearchParams();
+  const spaceId = searchParams.get("space_id");
   const capabilityId = decodeURIComponent(id);
   const navigate = useNavigate();
   // 类型页签以路由参数为准（未知类型回落插件）
@@ -386,7 +402,7 @@ function CapabilityDetailView() {
   };
 
   const toggleEnabled = async (enabled: boolean) => {
-    const result = await window.uwork.capabilities.setEnabled(capabilityId, enabled);
+    const result = await window.uwork.capabilities.setEnabled(capabilityId, enabled, spaceId);
     if (result.status === 200) {
       invalidate();
       message.success(enabled ? "已启用" : "已停用");

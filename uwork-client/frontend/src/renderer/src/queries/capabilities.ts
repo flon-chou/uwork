@@ -156,6 +156,10 @@ export interface CapabilityImportPreview {
   display_name: string;
   entries: string[];
   authorization: CapabilityImportAuthorizationItem[];
+  /** 方言识别结论（标准容器为 standard；方言导入 S3 扩展）。 */
+  dialect: string | null;
+  /** 不支持组件跳过清单（逐项披露）。 */
+  skipped: string[];
 }
 
 export interface CapabilityImportPreviewResult {
@@ -202,12 +206,20 @@ export async function previewCapabilityImport(
         }];
       })
     : [];
+  const dialect = typeof body.dialect === "string" && body.dialect !== ""
+    ? body.dialect
+    : null;
+  const skipped = Array.isArray(body.skipped)
+    ? body.skipped.filter((item): item is string => typeof item === "string")
+    : [];
   return {
     preview: {
       kind: kind as CapabilityImportPreview["kind"],
       display_name: typeof body.display_name === "string" ? body.display_name : "",
       entries,
       authorization,
+      dialect,
+      skipped,
     },
     archivePath,
   };

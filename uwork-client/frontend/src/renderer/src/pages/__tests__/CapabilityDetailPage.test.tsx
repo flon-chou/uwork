@@ -48,11 +48,11 @@ function CurrentPath() {
   return <output data-testid="current-path">{location.pathname}{location.search}</output>;
 }
 
-function renderDetail(kind: string, id: string): void {
+function renderDetail(kind: string, id: string, query = ""): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[`/capabilities/${kind}/${id}`]}>
+      <MemoryRouter initialEntries={[`/capabilities/${kind}/${id}${query}`]}>
         <CurrentPath />
         <Routes>
           <Route path="/capabilities/:kind/:id" element={<CapabilityDetailPage />} />
@@ -173,7 +173,28 @@ describe("能力详情整页", () => {
     expect(screen.getByRole("switch", { name: "在任务中启用" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /已\s*安\s*装/ })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("switch", { name: "在任务中启用" }));
-    await waitFor(() => expect(setEnabled).toHaveBeenCalledWith("skillaaaa222", false));
+    await waitFor(() => expect(setEnabled).toHaveBeenCalledWith("skillaaaa222", false, null));
+  });
+
+  it("启停调用透传当前空间 space_id（组织空间启用门）", async () => {
+    setEnabled.mockResolvedValue({ status: 200, body: {} });
+    stubBridge({
+      marketItems: [marketSkill],
+      installedRows: [{
+        capability_id: "skillaaaa222",
+        kind: "skill",
+        version: "1.2.0",
+        origin: "marketplace",
+        status: "installed",
+        directory: "/tmp/skillaaaa222",
+        enabled: true,
+      }],
+    });
+    renderDetail("skill", "skillaaaa222", "?space_id=orgspace0001");
+    await screen.findAllByText("公文著录技能");
+    await userEvent.click(screen.getByRole("switch", { name: "在任务中启用" }));
+    await waitFor(() => expect(setEnabled)
+      .toHaveBeenCalledWith("skillaaaa222", false, "orgspace0001"));
   });
 
   it("本机版本落后市场最新版本时给更新动作", async () => {

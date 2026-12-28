@@ -6,7 +6,7 @@ import { EllipsisOutlined, PlusOutlined } from "@ant-design/icons";
 import { useQueryClient } from "@tanstack/react-query";
 import { App, Button, Dropdown, Input, Segmented, Switch } from "antd";
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { useAuthStore } from "../../authStore";
 import { capabilityOriginLabel } from "../../copy/labels";
 import {
@@ -89,6 +89,8 @@ const KIND_LABEL: Record<CapabilityKind, string> = {
 
 export function CapabilitiesPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const spaceId = searchParams.get("space_id");
   const queryClient = useQueryClient();
   const accountId = useAuthStore((session) => session?.accountId ?? null);
   const installed = useInstalledCapabilities();
@@ -154,7 +156,7 @@ export function CapabilitiesPage() {
     search.trim() === "" || (mergedOf(row).displayName || row.capability_id).includes(search.trim())
   ));
   const setEnabled = async (capabilityId: string, enabled: boolean) => {
-    const result = await window.uwork.capabilities.setEnabled(capabilityId, enabled);
+    const result = await window.uwork.capabilities.setEnabled(capabilityId, enabled, spaceId);
     if (result.status === 200) invalidate();
     else message.error("启停失败，请重试");
   };

@@ -41,4 +41,22 @@ describe("capabilities:setEnabled", () => {
       { "x-uwork-cloud-token": "bearer-token" },
     );
   });
+
+  it("带 space_id 时编码为查询参数并透传（组织空间启用门）", async () => {
+    await invoke("capabilities:setEnabled", "cap-1", true, "org space/1");
+    expect(mocks.kernelTicketJson).toHaveBeenCalledWith(
+      "/v1/capabilities/cap-1/enable?space_id=org%20space%2F1",
+      {},
+      { "x-uwork-cloud-token": "bearer-token" },
+    );
+  });
+
+  it("space_id 为空串或 null 时不追加查询参数", async () => {
+    await invoke("capabilities:setEnabled", "cap-1", false, "");
+    await invoke("capabilities:setEnabled", "cap-1", false, null);
+    expect(mocks.kernelTicketJson).toHaveBeenNthCalledWith(
+      1, "/v1/capabilities/cap-1/disable", {}, { "x-uwork-cloud-token": "bearer-token" });
+    expect(mocks.kernelTicketJson).toHaveBeenNthCalledWith(
+      2, "/v1/capabilities/cap-1/disable", {}, { "x-uwork-cloud-token": "bearer-token" });
+  });
 });

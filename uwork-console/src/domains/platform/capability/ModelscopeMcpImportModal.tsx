@@ -129,7 +129,7 @@ export default function ModelscopeMcpImportModal({
       title="从魔搭导入 MCP（草稿）"
       footer={null}
       onCancel={onClose}
-      width={760}
+      width={880}
       destroyOnHidden
       centered={surface.centered}
       modalRender={surface.modalRender}
@@ -162,7 +162,7 @@ export default function ModelscopeMcpImportModal({
             </div>
           ) : items.length === 0 ? (
             <div style={{color: 'var(--mk-text-tertiary)', textAlign: 'center', padding: token.paddingLG}}>
-              无匹配条目
+              未找到匹配条目，请更换关键词后重试
             </div>
           ) : (
             <>
@@ -209,13 +209,17 @@ export default function ModelscopeMcpImportModal({
               </section>
               <Flex justify="flex-end" gap={token.marginSM}>
                 <Button onClick={onClose}>取消</Button>
-                <Button
-                  type="primary"
-                  disabled={selected.length === 0 || busy}
-                  loading={busy}
-                  onClick={() => void runImport(selected)}>
-                  导入或刷新所选（仅 stdio）
-                </Button>
+                <Tooltip title={selected.length === 0 ? '请先选择至少一个可导入条目' : undefined}>
+                  <span>
+                    <Button
+                      type="primary"
+                      disabled={selected.length === 0 || busy}
+                      loading={busy}
+                      onClick={() => void runImport(selected)}>
+                      导入或刷新所选（仅 stdio）
+                    </Button>
+                  </span>
+                </Tooltip>
               </Flex>
             </>
           )}

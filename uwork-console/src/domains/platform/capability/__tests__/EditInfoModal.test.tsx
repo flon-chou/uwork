@@ -164,6 +164,13 @@ describe('EditInfoModal（M10 图标保留）', () => {
     ));
   });
 
+  it('描述 placeholder 说明清空后恢复自动描述', async () => {
+    renderModal();
+    await screen.findByText('编辑信息');
+    expect(screen.getByLabelText('描述'))
+      .toHaveAttribute('placeholder', '清空后恢复自动描述');
+  });
+
   it('展示名称为空时提示且不提交', async () => {
     renderModal();
     await screen.findByText('编辑信息');

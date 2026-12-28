@@ -66,6 +66,15 @@ describe('ModelscopeMcpImportModal（第二轮：跨页选择）', () => {
     });
   });
 
+  it('未选择条目时导入按钮禁用并提示原因', async () => {
+    renderModal();
+    await screen.findByRole('checkbox', {name: '第一项'});
+    const submit = screen.getByRole('button', {name: /导入或刷新所选/});
+    expect(submit).toBeDisabled();
+    await userEvent.hover(submit.parentElement!);
+    expect(await screen.findByText('请先选择至少一个可导入条目')).toBeInTheDocument();
+  });
+
   it('跨页多选后导入载荷保留各条 env_keys', async () => {
     renderModal();
     await userEvent.click(await screen.findByRole('checkbox', {name: '第一项'}));

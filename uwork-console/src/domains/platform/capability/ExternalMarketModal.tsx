@@ -8,6 +8,7 @@ import {
   Modal,
   Pagination,
   Spin,
+  Tooltip,
   theme,
 } from 'antd';
 import {useQuery} from '@tanstack/react-query';
@@ -200,7 +201,7 @@ function SkillDirectoryModal({
       title={title}
       footer={null}
       onCancel={onClose}
-      width={760}
+      width={880}
       destroyOnHidden
       centered={surface.centered}
       modalRender={surface.modalRender}
@@ -265,7 +266,7 @@ function SkillDirectoryModal({
             </div>
           ) : items.length === 0 ? (
             <div style={{color: 'var(--mk-text-tertiary)', textAlign: 'center', padding: token.paddingLG}}>
-              无匹配条目
+              未找到匹配条目，请更换关键词后重试
             </div>
           ) : (
             <>
@@ -303,12 +304,16 @@ function SkillDirectoryModal({
               </section>
               <Flex justify="flex-end" gap={token.marginSM}>
                 <Button onClick={onClose}>取消</Button>
-                <Button
-                  type="primary"
-                  disabled={selected.length === 0 || busy}
-                  onClick={() => setStep('settings')}>
-                  下一步：导入设置
-                </Button>
+                <Tooltip title={selected.length === 0 ? '请先选择至少一个条目' : undefined}>
+                  <span>
+                    <Button
+                      type="primary"
+                      disabled={selected.length === 0 || busy}
+                      onClick={() => setStep('settings')}>
+                      下一步：导入设置
+                    </Button>
+                  </span>
+                </Tooltip>
               </Flex>
             </>
           )}
@@ -542,13 +547,17 @@ function ImportResults({
       </section>
       <Flex justify="flex-end" gap={token.marginSM}>
         <Button onClick={onBack}>返回目录</Button>
-        <Button
-          type="primary"
-          danger
-          disabled={publishCount === 0}
-          onClick={onPublish}>
-          发布所选{publishCount > 0 ? `（${publishCount}）` : ''}
-        </Button>
+        <Tooltip title={publishCount === 0 ? '仅产生新版本的结果可发布，当前无可发布项' : undefined}>
+          <span>
+            <Button
+              type="primary"
+              danger
+              disabled={publishCount === 0}
+              onClick={onPublish}>
+              发布所选{publishCount > 0 ? `（${publishCount}）` : ''}
+            </Button>
+          </span>
+        </Tooltip>
         <Button onClick={onClose}>完成</Button>
       </Flex>
     </>

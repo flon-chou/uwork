@@ -72,6 +72,7 @@ export default function ConfirmChange({
       okButtonProps={{danger: true, loading: confirming}}
       onOk={doConfirm}
       onCancel={onCancel}
+      width={480}
       destroyOnHidden>
       {impact && (
         <Alert

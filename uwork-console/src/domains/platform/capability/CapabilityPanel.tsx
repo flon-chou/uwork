@@ -191,8 +191,8 @@ export default function CapabilityPanel({kind}: {kind: CapabilityKind}) {
                     }}>
                     <span>
                       {filtersActive
-                        ? `无匹配的${meta.label}，调整关键词或筛选条件后重试`
-                        : `暂无${meta.label}；点击上方虚线卡片${meta.createLabel}，发布后在此展示`}
+                        ? `无匹配的${meta.label}，请调整或清除筛选条件`
+                        : `暂无${meta.label}；点击「${meta.createLabel}」卡片创建草稿，发布后在此展示`}
                     </span>
                     {filtersActive && (
                       <Button size="small" onClick={clearFilters}>清除筛选</Button>

@@ -110,7 +110,7 @@ export default function CapabilityCreateChooser({
             key: 'blank',
             icon: <EditOutlined />,
             title: '从空白创建',
-            description: '创建草稿后在在线编辑器填写 SKILL.md',
+            description: '创建草稿后进入在线编辑器填写 SKILL.md',
             onClick: openBlank,
           },
           {
@@ -283,14 +283,14 @@ function BlankSkillCreateModal({
   const {token} = theme.useToken();
   const {resolved} = useThemeMode();
   const {message} = App.useApp();
-  const [displayName, setDisplayName] = useState('');
+  const [form] = Form.useForm<{display_name: string}>();
   const [iconSelection, setIconSelection] =
     useState<CapabilityIconSelection>(EMPTY_ICON_SELECTION);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const reset = () => {
-    setDisplayName('');
+    form.resetFields();
     setIconSelection(EMPTY_ICON_SELECTION);
     setError(null);
     setBusy(false);
@@ -304,16 +304,22 @@ function BlankSkillCreateModal({
 
   const submit = async () => {
     if (busy) return;
+    let values: {display_name: string};
+    try {
+      values = await form.validateFields();
+    } catch {
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       // R4：保存时才注册图标；上传失败停留表单并可见
       const iconKey = await resolveIconSelection(null, iconSelection);
       const created = await createSkillDraft({
-        display_name: displayName.trim() || undefined,
+        display_name: values.display_name.trim(),
         icon_key: iconKey,
       });
-      message.success('技能草稿已创建');
+      message.success('技能草稿已创建，已进入在线编辑器');
       reset();
       onCreated(created.capability_id);
     } catch (cause) {
@@ -362,17 +368,20 @@ function BlankSkillCreateModal({
           label="图标"
         />
         <div style={{flex: 1, minWidth: 0}}>
-          <div style={{color: 'var(--mk-text-secondary)', fontSize: token.fontSizeSM,
-            marginBottom: token.marginXXS}}>
-            展示名称
-          </div>
-          <Input
-            aria-label="展示名称"
-            value={displayName}
-            maxLength={128}
-            placeholder="未命名技能（可稍后在编辑器中修改）"
-            onChange={event => setDisplayName(event.target.value)}
-          />
+          <Form form={form} layout="vertical" preserve={false}>
+            <Form.Item
+              name="display_name"
+              label="展示名称"
+              htmlFor="blank-skill-display-name"
+              rules={[{required: true, whitespace: true, message: '请输入展示名称'}]}
+              style={{marginBottom: 0}}>
+              <Input
+                id="blank-skill-display-name"
+                maxLength={128}
+                placeholder="如 公文校对"
+              />
+            </Form.Item>
+          </Form>
         </div>
       </Flex>
       {error && (

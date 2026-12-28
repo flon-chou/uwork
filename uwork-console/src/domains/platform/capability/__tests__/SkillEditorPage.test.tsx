@@ -1,5 +1,5 @@
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
-import {MemoryRouter, Route, Routes} from 'react-router';
+import {MemoryRouter, Route, Routes, useLocation} from 'react-router';
 import {fireEvent, render, screen, waitFor, within} from '@/test/render';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
@@ -132,11 +132,17 @@ vi.mock('@/api/catalog', async importOriginal => ({
   fetchCapabilityIconObjectUrl: vi.fn(async () => null),
 }));
 
+function LocationProbe() {
+  const location = useLocation();
+  return <output data-testid="location">{location.pathname}{location.search}</output>;
+}
+
 function renderEditor() {
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
   const result = render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/ops/capability-market/skills/cap-skill-1/edit']}>
+        <LocationProbe />
         <Routes>
           <Route
             path="/ops/capability-market/skills/:id/edit"
@@ -194,6 +200,14 @@ describe('SkillEditorPage（B-3：文件管理＋动作条 D6/D7）', () => {
     expect(screen.getAllByRole('button', {name: /发布/})).toHaveLength(1);
     // 顶栏改名并入编辑信息：无 title 内联编辑入口（AntD Typography editable 的铅笔按钮）
     expect(document.querySelector('.ant-typography-edit')).toBeNull();
+  });
+
+  it('返回市场保留技能 Tab（?tab=skills）', async () => {
+    renderEditor();
+    await screen.findByText('演示技能');
+    await userEvent.click(screen.getByLabelText('返回市场'));
+    await waitFor(() => expect(screen.getByTestId('location').textContent)
+      .toBe('/ops/capability-market?tab=skills'));
   });
 
   it('M10：编辑信息回填并保留已有 icon_key（保存不清除图标）', async () => {

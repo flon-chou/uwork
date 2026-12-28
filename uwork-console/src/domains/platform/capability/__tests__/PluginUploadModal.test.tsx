@@ -4,6 +4,7 @@
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {App as AntdApp} from 'antd';
 import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   confirmPluginUpload,
@@ -34,6 +35,7 @@ vi.mock('@/components/capability/CategorySelect', () => ({
 function staging(options?: {
   defaultSummary?: string | null;
   existingSummary?: string | null;
+  existingVersions?: Array<{version: string; status: 'published' | 'draft' | 'retired'}>;
 }): PluginUploadStaging {
   const existingSummary = options?.existingSummary;
   return {
@@ -62,7 +64,7 @@ function staging(options?: {
         status: 'draft',
         icon_key: null,
         category_code: null,
-        versions: [{version: '0.9.0', status: 'published'}],
+        versions: options?.existingVersions ?? [{version: '0.9.0', status: 'published'}],
       },
   };
 }
@@ -120,6 +122,21 @@ describe('PluginUploadModal（T3-2 描述预填）', () => {
     pickZip();
 
     expect(await summaryBox()).toHaveValue('既有摘要');
+  });
+
+  it('同版本已发布冲突：存为草稿禁用并说明版本不可变原因', async () => {
+    vi.mocked(uploadPluginZip).mockResolvedValueOnce(staging({
+      existingSummary: '既有摘要',
+      existingVersions: [{version: '1.0.0', status: 'published'}],
+    }));
+    renderModal();
+    pickZip();
+
+    const submit = await screen.findByRole('button', {name: /存为草稿/});
+    expect(submit).toBeDisabled();
+    await userEvent.hover(submit);
+    expect(await screen.findByText('版本 v1.0.0 已存在且不可覆盖，请升级版本号后重新上传'))
+      .toBeInTheDocument();
   });
 
   it('确认预览显示入口清单声明名（V38）', async () => {

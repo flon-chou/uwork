@@ -224,5 +224,7 @@ describe('ConnectorEditModal（第二轮：回填与受控）', () => {
     expect(screen.queryByLabelText('凭证键 1')).toBeNull();
     expect(screen.getByRole('radio', {name: '无认证'})).toBeChecked();
     expect(screen.getByLabelText('服务 URL')).toHaveValue('');
+    expect(await screen.findByText('已切换传输形态，原有凭证键已清空，请重新登记'))
+      .toBeInTheDocument();
   });
 });

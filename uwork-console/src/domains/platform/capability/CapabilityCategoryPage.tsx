@@ -12,7 +12,6 @@ import {
   Input,
   InputNumber,
   Modal,
-  Popconfirm,
   Select,
   Space,
   Spin,
@@ -35,7 +34,11 @@ import {
   type CapabilityKind,
 } from '@/api/capabilityCategories';
 import {formatApiError} from '@/api/http';
+import ConfirmChange from '@/components/ConfirmChange';
 import PageHeader from '@/components/PageHeader';
+import StatusTag from '@/components/StatusTag';
+import {useThemeMode} from '@/theme/ThemeProvider';
+import '@/theme/market.css';
 
 const KIND_OPTIONS = [
   {label: '插件', value: 'plugin'},
@@ -54,9 +57,11 @@ function failureText(cause: unknown, fallback: string) {
 export default function CapabilityCategoryPage() {
   const {message} = App.useApp();
   const {token} = theme.useToken();
+  const {resolved} = useThemeMode();
   const queryClient = useQueryClient();
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<CapabilityCategory | null>(null);
+  const [delistTarget, setDelistTarget] = useState<CapabilityCategory | null>(null);
   const [form] = Form.useForm<CapabilityCategoryPayload>();
 
   const list = useQuery({
@@ -71,7 +76,7 @@ export default function CapabilityCategoryPage() {
     mutationFn: (values: CapabilityCategoryPayload) =>
       editing ? updateCategory(editing.code, values) : createCategory(values),
     onSuccess: async () => {
-      message.success(editing ? '类别已更新' : '类别已创建');
+      message.success(editing ? '类别已更新（新选择即时生效）' : '类别已创建（新选择即时生效）');
       setModalOpen(false);
       setEditing(null);
       form.resetFields();
@@ -84,11 +89,20 @@ export default function CapabilityCategoryPage() {
     mutationFn: ({code, delist}: {code: string; delist: boolean}) =>
       delist ? delistCategory(code) : restoreCategory(code),
     onSuccess: async (_, vars) => {
-      message.success(vars.delist ? '类别已下架' : '类别已重新启用');
+      message.success(vars.delist
+        ? '类别已下架（存量能力仍显示类别名，新选择不可用）'
+        : '类别已重新启用（新选择即时生效）');
       await invalidate();
     },
-    onError: cause => message.error(failureText(cause, '操作失败')),
   });
+
+  const restoreCategoryRow = async (record: CapabilityCategory) => {
+    try {
+      await statusMutation.mutateAsync({code: record.code, delist: false});
+    } catch (cause) {
+      message.error(failureText(cause, '操作失败'));
+    }
+  };
 
   const submit = async () => {
     let values: CapabilityCategoryPayload;
@@ -148,8 +162,9 @@ export default function CapabilityCategoryPage() {
       title: '状态',
       dataIndex: 'status',
       width: 100,
-      render: value =>
-        value === 'published' ? <Tag color="success">已启用</Tag> : <Tag>已下架</Tag>,
+      render: value => (value === 'published'
+        ? <StatusTag status="published" label="已启用" />
+        : <StatusTag status="retired" label="已下架" />),
     },
     {title: '被引用', dataIndex: 'reference_count', width: 80, render: value => value ?? 0},
     {
@@ -162,21 +177,14 @@ export default function CapabilityCategoryPage() {
             编辑
           </Button>
           {record.status === 'published' ? (
-            <Popconfirm
-              title="下架该类别？"
-              description={`当前被 ${record.reference_count ?? 0} 个能力引用；存量仍显示类别名，新选择不可用，不阻断。`}
-              okText="下架"
-              cancelText="取消"
-              onConfirm={() => statusMutation.mutate({code: record.code, delist: true})}>
-              <Button size="small" type="text" danger>
-                下架
-              </Button>
-            </Popconfirm>
+            <Button size="small" type="text" danger onClick={() => setDelistTarget(record)}>
+              下架
+            </Button>
           ) : (
             <Button
               size="small"
               type="text"
-              onClick={() => statusMutation.mutate({code: record.code, delist: false})}>
+              onClick={() => void restoreCategoryRow(record)}>
               重新启用
             </Button>
           )}
@@ -232,7 +240,16 @@ export default function CapabilityCategoryPage() {
         confirmLoading={saveMutation.isPending}
         okText={editing ? '保存' : '创建'}
         cancelText="取消"
-        destroyOnHidden>
+        centered
+        destroyOnHidden
+        modalRender={node => <div data-mk-theme={resolved}>{node}</div>}
+        styles={{
+          container: {
+            background: 'var(--mk-bg-elevated)',
+            border: '1px solid var(--mk-border-default)',
+            boxShadow: token.boxShadowSecondary,
+          },
+        }}>
         <Form form={form} layout="vertical">
           <Form.Item
             name="code"
@@ -267,6 +284,23 @@ export default function CapabilityCategoryPage() {
           </Form.Item>
         </Form>
       </Modal>
+
+      <ConfirmChange
+        open={delistTarget !== null}
+        title={`下架类别 ${delistTarget?.label ?? ''}`}
+        diffRows={[{field: '状态', before: '已启用', after: '已下架'}]}
+        impact={[
+          `当前被 ${delistTarget?.reference_count ?? 0} 个能力引用；存量仍显示类别名，新选择不可用，不阻断`,
+          '下架后可随时重新启用（重新启用后新选择恢复可选）',
+        ]}
+        confirmText="确认下架"
+        onConfirm={async () => {
+          if (!delistTarget) return;
+          await statusMutation.mutateAsync({code: delistTarget.code, delist: true});
+          setDelistTarget(null);
+        }}
+        onCancel={() => setDelistTarget(null)}
+      />
     </div>
   );
 }

@@ -281,7 +281,7 @@ export default function SkillEditorPage() {
         path: selectedPath,
         content: editorValue,
       });
-      message.success('草稿已保存');
+      message.success('草稿已保存（发布后市场可见）');
       if (selectedPath === 'SKILL.md') {
         // frontmatter 为事实源：保存后刷新能力级展示字段
         void draft.refetch();
@@ -298,7 +298,7 @@ export default function SkillEditorPage() {
     setReverting(true);
     try {
       await revertSkillDraft(id);
-      message.success('已从最新已发布版本生成草稿基线');
+      message.success('已从最新已发布版本生成草稿基线（可编辑与发布）');
       void draft.refetch();
     } catch (cause) {
       message.error(errorText(cause, '生成草稿基线失败，请稍后重试'));
@@ -479,7 +479,7 @@ export default function SkillEditorPage() {
             icon={<ArrowLeftOutlined />}
             aria-label="返回市场"
             style={controlStyle(token)}
-            onClick={() => navigate('/ops/capability-market')}
+            onClick={() => navigate('/ops/capability-market?tab=skills')}
           />
           <Typography.Text
             ellipsis
@@ -898,7 +898,7 @@ export default function SkillEditorPage() {
           if (!id || !pendingPublish) return;
           const result = await publishSkillDraft(
             id, pendingPublish.version, pendingPublish.changelog);
-          message.success(`已发布 v${result.version}（扫描结论：${result.scan_verdict}）`);
+          message.success(`已发布 v${result.version}（市场即时可见；扫描结论：${result.scan_verdict}）`);
           setPendingPublish(null);
           void draft.refetch();
         }}

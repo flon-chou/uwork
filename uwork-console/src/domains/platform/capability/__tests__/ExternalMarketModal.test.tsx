@@ -91,6 +91,17 @@ describe('ExternalMarketModal', () => {
     expect(screen.getByText(/cap123456789/)).toBeInTheDocument();
   });
 
+  it('未选择条目时「下一步」禁用并提示原因', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, SKILL_ITEMS)));
+    renderModal('skills-skillhub');
+
+    await screen.findByRole('checkbox', {name: /演示A/});
+    const next = screen.getByRole('button', {name: '下一步：导入设置'});
+    expect(next).toBeDisabled();
+    await userEvent.hover(next);
+    expect(await screen.findByText('请先选择至少一个条目')).toBeInTheDocument();
+  });
+
   it('魔搭 MCP 目录 hosted-only 禁选并给出原因', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);

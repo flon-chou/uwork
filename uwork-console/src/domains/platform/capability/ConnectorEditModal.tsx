@@ -589,6 +589,9 @@ export default function ConnectorEditModal({
                   setTransport(next);
                   // 键落点随 transport 变化：清空残留键并复位认证，保证可提交
                   setAuthType('none');
+                  if (credentialKeys.some(item => item.key.trim())) {
+                    message.info('已切换传输形态，原有凭证键已清空，请重新登记');
+                  }
                   setCredentialKeys([]);
                 }}
                 options={[{label: 'stdio', value: 'stdio'}, {label: 'http', value: 'http'}]}

@@ -87,7 +87,7 @@ export default function EditInfoModal({
         // D5：图标随编辑信息保存（携带空串＝清除；服务端校验须命中本地注册表）
         icon_key: iconKey ?? '',
       });
-      message.success('能力信息已更新');
+      message.success('能力信息已更新（即时生效）');
       onSaved();
       onClose();
     } catch (e) {
@@ -175,7 +175,7 @@ export default function EditInfoModal({
               rows={3}
               maxLength={1000}
               aria-label="描述"
-              placeholder="一句话说明能力用途（可留空）"
+              placeholder="清空后恢复自动描述"
               onChange={event => setSummary(event.target.value)}
             />
           </Form.Item>

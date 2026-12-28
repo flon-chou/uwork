@@ -14,6 +14,7 @@ import {
   Modal,
   Space,
   Tag,
+  Tooltip,
   Typography,
   Upload,
   theme,
@@ -35,7 +36,9 @@ import CapabilityIconPicker, {
 } from '@/components/capability/CapabilityIconPicker';
 import CategorySelect from '@/components/capability/CategorySelect';
 import StatusTag from '@/components/StatusTag';
+import {useThemeMode} from '@/theme/ThemeProvider';
 import {PLUGIN_UPLOAD_MAX_BYTES, packDirectoryToZip} from './pluginDirectoryPack';
+import '@/theme/market.css';
 
 type Stage = 'select' | 'confirm';
 
@@ -62,6 +65,7 @@ export default function PluginUploadModal({
   onUploaded: () => void;
 }) {
   const {token} = theme.useToken();
+  const {resolved} = useThemeMode();
   const {message} = App.useApp(); // 反馈走 hook 版（禁静态 message，UI-13）
   const [stage, setStage] = useState<Stage>('select');
   const [staging, setStaging] = useState<PluginUploadStaging | null>(null);
@@ -206,6 +210,7 @@ export default function PluginUploadModal({
   const clash = manifest?.version
     ? existing?.versions.find(item => item.version === manifest.version)
     : undefined;
+  const clashBlocked = Boolean(clash && clash.status !== 'draft');
   const isUpgrade = existing !== null;
 
   return (
@@ -215,8 +220,17 @@ export default function PluginUploadModal({
       onCancel={() => {
         if (!busy) handleClose();
       }}
-      width={stage === 'select' ? 560 : 760}
+      width={stage === 'select' ? 560 : 720}
       destroyOnHidden
+      centered
+      modalRender={node => <div data-mk-theme={resolved}>{node}</div>}
+      styles={{
+        container: {
+          background: 'var(--mk-bg-elevated)',
+          border: '1px solid var(--mk-border-default)',
+          boxShadow: token.boxShadowSecondary,
+        },
+      }}
       footer={
         stage === 'select'
           ? null
@@ -225,9 +239,16 @@ export default function PluginUploadModal({
               <Button icon={<RedoOutlined />} disabled={busy} onClick={backToSelect}>
                 重新选择
               </Button>
-              <Button type="primary" loading={busy} onClick={confirm}>
-                存为草稿
-              </Button>
+              <Tooltip
+                title={clashBlocked
+                  ? `版本 v${clash?.version} 已存在且不可覆盖，请升级版本号后重新上传`
+                  : undefined}>
+                <span>
+                  <Button type="primary" loading={busy} disabled={clashBlocked} onClick={confirm}>
+                    存为草稿
+                  </Button>
+                </span>
+              </Tooltip>
             </Space>
           )
       }>

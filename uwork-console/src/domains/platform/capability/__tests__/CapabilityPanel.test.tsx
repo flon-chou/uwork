@@ -53,6 +53,28 @@ describe('CapabilityPanel', () => {
     expect(screen.getAllByText('暂不可用')).toHaveLength(2);
   });
 
+  it('空白创建技能：展示名称 Form.Item 必填且 label 与输入框关联', async () => {
+    const fetchMock = vi.fn(async (
+      _input: RequestInfo | URL,
+      _init?: RequestInit,
+    ) => jsonResponse(200, {items: [], page: 0, size: 20, total: 0}));
+    vi.stubGlobal('fetch', fetchMock);
+    renderPanel('skill');
+
+    await userEvent.click(await screen.findByRole('button', {name: /新建技能/}));
+    await userEvent.click(await screen.findByRole('button', {name: /从空白创建/}));
+    const input = await screen.findByLabelText('展示名称');
+    expect(input.id).toBe('blank-skill-display-name');
+    expect(document.querySelector('label[for="blank-skill-display-name"]')?.textContent)
+      .toContain('展示名称');
+    expect(document.querySelector('.ant-form-item-required')).not.toBeNull();
+
+    await userEvent.click(screen.getByRole('button', {name: '创建并进入编辑器'}));
+    expect(await screen.findByText('请输入展示名称')).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST'))
+      .toBe(false);
+  });
+
   it('技能 Tab 固定请求 kind=skill 且不渲染类型筛选', async () => {
     const fetchMock = vi.fn(async () => jsonResponse(200, {items: [], page: 0, size: 20, total: 0}));
     vi.stubGlobal('fetch', fetchMock);

@@ -35,10 +35,10 @@ export function VersionActions({
     try {
       if (action === 'publish') {
         await publishVersion(capability.capability_id, version.version);
-        message.success(`版本 ${version.version} 已发布`);
+        message.success(`版本 ${version.version} 已发布（市场即时可见）`);
       } else {
         await retireVersion(capability.capability_id, version.version);
-        message.success(`版本 ${version.version} 已退役`);
+        message.success(`版本 ${version.version} 已退役（市场不再返回）`);
       }
       setConfirming(null);
       onChanged();
@@ -115,7 +115,7 @@ export function CapabilityDeleteDialog({
   const remove = async () => {
     const result = await deleteCapability(capability.capability_id);
     const suffix = result.warnings?.length ? `（${result.warnings.length} 项清理警告）` : '';
-    message.success(`能力已删除${suffix}`);
+    message.success(`能力已删除（即时生效）${suffix}`);
     onClose();
     onChanged();
   };
@@ -124,7 +124,7 @@ export function CapabilityDeleteDialog({
     <ConfirmChange
       open={open}
       title={`删除能力 ${capability.display_name}`}
-        diffRows={[
+      diffRows={[
           {field: '能力状态', before: capability.status, after: '已删除'},
           {field: '版本记录', before: versions.length, after: 0},
         ]}
@@ -190,7 +190,7 @@ export function CapabilityActions({
 
   const retire = async () => {
     await retireCapability(capability.capability_id);
-    message.success('能力已下架');
+    message.success('能力已下架（市场即时不可见）');
     setConfirming(null);
     onChanged();
   };
@@ -201,7 +201,7 @@ export function CapabilityActions({
     }
     await retireVersion(capability.capability_id, currentPublished.version);
     await publishVersion(capability.capability_id, rollbackTarget.version);
-    message.success(`已回滚到 ${rollbackTarget.version}（版本内容未变）`);
+    message.success(`已回滚到 ${rollbackTarget.version}（市场即时生效，版本内容未变）`);
     setConfirming(null);
     onChanged();
   };

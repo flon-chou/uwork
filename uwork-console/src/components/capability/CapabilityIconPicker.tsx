@@ -246,7 +246,7 @@ export default function CapabilityIconPicker(props: {
                 justifyContent: 'center',
                 borderRadius: 999,
                 background: token.colorError,
-                color: '#fff',
+                color: token.colorTextLightSolid,
                 fontSize: 10,
               }}>
               <CloseOutlined />

@@ -101,9 +101,8 @@ export default function StatusTag({
   const spec = SEMANTIC[classifyStatus(status)];
   const resolvedTone = tone ?? spec.tone;
   const tint = TONE_STYLE[resolvedTone];
-  // F-01：11px 小字颜色取 market.css 变量（同色相收深到 AA）；内联仅引用变量，禁字面色值。
-  // M4：标签自持 data-mk-theme——市场外的暗色页（账号/总览/迁移/专家）没有市场根节点，
-  // 由标签自身承载暗色变量作用域，避免落回 :root 浅色底造成对比冲突。
+  // F-01：11px 小字颜色取 market.css 变量（映射 AntD cssVar，浅/暗均达 AA）；内联仅引用变量。
+  // data-mk-theme 保留为作用域标记（暗色变量由 AntD cssVar 在 .uwork-console 作用域自动切换）。
   return (
     <Tag
       data-mk-theme={resolved}

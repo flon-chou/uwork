@@ -1,5 +1,4 @@
-// M4：StatusTag 自持主题作用域——市场外暗色页（账号/总览/迁移/专家）没有市场根节点，
-// 标签自身携带 data-mk-theme，暗色变量作用域不落回 :root 浅色底。
+// M4：StatusTag 携带 data-mk-theme 作用域标记；暗色 --mk-* 变量由 AntD cssVar 自动切换。
 
 import {render, screen} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
@@ -22,7 +21,7 @@ describe('StatusTag 主题作用域（M4）', () => {
     theme.resolved = 'light';
   });
 
-  it('暗色主题下标签自持 data-mk-theme=dark（无市场根节点亦生效）', () => {
+  it('暗色主题下标签保留 data-mk-theme=dark 标记', () => {
     theme.resolved = 'dark';
     renderTag(<StatusTag status="published" />);
     const tag = screen.getByText('已发布').closest('.ant-tag') as HTMLElement;
@@ -31,7 +30,7 @@ describe('StatusTag 主题作用域（M4）', () => {
     expect(tag.className).toContain('mk-chip--success');
   });
 
-  it('浅色主题下标签自持 data-mk-theme=light；状态语义与 tone 覆盖保持', () => {
+  it('浅色主题下标签保留 data-mk-theme=light 标记；状态语义与 tone 覆盖保持', () => {
     renderTag(<>
       <StatusTag status="published" />
       <StatusTag status="pending" tone="neutral" label="自定义" />

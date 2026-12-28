@@ -1,6 +1,6 @@
 # console 统一界面设计（平台运营 + 企业管理）
 
-> 元信息：角色=uwork-console 界面设计落地细化｜状态=基线 v6（2026-11-30 审查闭环：能力包、来源幂等、钥匙串前置、深色链接与单层浮层）｜更新=2026-11-30（运营端双入口 IA 保留，2026-11 裁定）
+> 元信息：角色=uwork-console 界面设计落地细化｜状态=基线 v6（2026-11-30 审查闭环：能力包、来源幂等、钥匙串前置、深色链接与单层浮层）｜更新=2026-12-28（能力市场 `--mk-*` 收敛为 AntD cssVar 单源映射，§3.9）
 > 上游真源：[architecture.md](architecture.md) §13.5（界面规范）、[glossary.md](../specs/glossary.md)（术语）、[README.md](../specs/README.md) §1（分端与工程结构）
 > 关联：[software-design/](software-design/README.md) §7（接口唯一登记）、[platform.md](../specs/platform.md)（US-PLT 判据）、[enterprise.md](../specs/enterprise.md)（US-ENT 判据）（历史整改载体：阶段 0–3 基础整改轮）
 > 本文是 §13.5 在 console 的**落地细化**，不推翻 §13.5；如有冲突以 §13.5 为准并回写正文，不另立平行口径。
@@ -21,7 +21,7 @@
 - **视觉方向**：深海蓝 `#1F4FA6` + 冷灰中性，现代智能平台气质。**无 AI 味**：不用紫/靛套路色、不用霓虹渐变、不用玻璃拟态/壁纸、不用无数据源趋势图与装饰 Hero（§13.5 硬禁）。性格靠中性层次 + 一个克制主色 + 清晰排版取胜。
 - **页面文案**：不展示 REQ/US/ADR/Task 等需求设计编号；内部字段名只在详情、错误诊断或复制场景出现。页面描述只写用户任务与数据口径，不写“只读源指标、不含正文”等设计约束。
 - **治理硬约束（§13.5，逐条承接）**：
-  1. AntD ConfigProvider token 是**唯一主题来源**，必要时 `theme.cssVar` 桥接 CSS 变量；不引入第二套主题系统，不写自定义 CSS。
+  1. AntD ConfigProvider token 是**唯一主题来源**，经 `theme.cssVar`（`key=uwork-console`）桥接 CSS 变量（实际 `--ant-*`）；`market.css` 的 `--mk-*` 仅是语义别名映射（§3.9），不维护并列色板；不引入第二套主题系统，不写自定义 CSS。
   2. 外观支持**浅色 / 深色 / 跟随系统**三态。
   3. 正文对比度 **≥4.5**（GUARDRAIL-20 渲染验证）。
   4. 状态以**图标形状 + 颜色**共同表达，终态弱化。
@@ -192,6 +192,16 @@ uwork-console/src/
 
 - 靠**色相 + 明度 + 图案 + 直接标签**共同区分，不单靠颜色；**不含紫**。
 - 用于概览/对账/用量等图表（现无图表库，引入时按此色板，见 §12）。
+
+### 3.9 市场域 `--mk-*` 单源映射（2026-12-28）
+
+- **单源**：`ThemeProvider` 的 `ConfigProvider` 启用 `cssVar.key='uwork-console'`，AntD v6 按 `--ant-<token>` 命名在 `.uwork-console` 作用域类（`App` 根与各组件/portal 根自带）声明全部 CSS 变量；同一作用域内 `market.css` 只保留 `--mk-*: var(--ant-*)` 语义别名与 `.mk-*` recipe，**删除并列字面量色板**，页面组件零改动。
+- **暗色**：不再以 `[data-mk-theme='dark']` 手工反色；浅/暗变量由 `defaultAlgorithm`/`darkAlgorithm`（§3.5）自动派生并在 `.uwork-console` 切换。`data-mk-theme` 属性保留为作用域/测试标记，不参与配色。
+- **映射口径**（`market.css` 顶部为真源）：
+  - 主色/文本/表面/描边/悬停/选中 → `colorPrimary*`、`colorText*`、`colorBg*`、`colorBorder*`、`colorFillTertiary` 等 AntD 语义 token；主色 `#1F4FA6` 仅由 `presets.ts` 种子单源派生。焦点环 `--mk-ring` 取 `colorPrimaryText`（`colorPrimaryBorder` 在暗色对比不足 3:1）。AntD 无独立强描边档，`--mk-border-strong` 收编 `colorBorder`。
+  - 圆角/控件高 → `borderRadiusLG`（卡片 8）/`borderRadius`（控件 6）/`controlHeight`（32），与 §4 及 `controls.ts` 口径一致；`--mk-gap`/`--mk-ease`/`--mk-t-fast` 为零主题感知版式/动效常量保留。
+  - 状态 chip（`--mk-success/warning/error-{fg,bg,border}`）→ AntD 预设色板 `--ant-{green,gold,red}-{9,1,3}`。原因：语义状态 token（`colorSuccessText/Bg` 等）在浅色 2.63、暗色 2.71，不达 11px chip 的 AA 4.5；预设色板由同一主题算法浅/暗自动派生且实测 ≥4.5（对比度断言见 `theme/__tests__/marketChipContrast.test.ts`，从 `getDesignToken` 实派生解析，不抄色值）。
+  - 骨架底 → `colorFillTertiary`/`colorFillAlter`；阴影 → `boxShadowTertiary`。
 
 ## 4. 字体 / 间距 / 圆角 / 阴影 / 动效
 
@@ -466,8 +476,8 @@ uwork-console/src/
 ## 10. 落地约束
 
 - **零内联硬编码样式**：业务页不写色值与魔法数，改 token 驱动 AntD props / `theme.useToken()` / `Flex`/`Space`。
-- **零自定义 CSS 文件**：不新增 css/less/scss（§13.5）；必要 CSS 变量经 `theme.cssVar` 桥接。
-- **token 单源**：所有颜色/间距/圆角/字体/动效读 token，禁硬编码 `#fff`/`#fafafa`/魔法数。
+- **零自定义 CSS 文件**：不新增 css/less/scss（§13.5）；必要 CSS 变量经 `theme.cssVar` 桥接；`market.css` 只承载 `--mk-*` 语义别名映射与 `.mk-*` recipe（§3.9），不得再写色值字面量或暗色手工反色。
+- **token 单源**：所有颜色/间距/圆角/字体/动效读 token（主题 token / `theme.useToken()` / AntD cssVar 或 `--mk-*` 别名），禁硬编码 `#fff`/`#fafafa`/魔法数；市场面零改动仍只消费 `--mk-*`/`.mk-*`。
 - **三态主题持久化**：浅/深/跟随存 localStorage，刷新保持。
 - **去 AI 味**：禁紫靛渐变、玻璃拟态、装饰 Hero、无数据源趋势图、文字图标占位与无意义大数字。
 - **去设计痕迹**：页面不展示 REQ/US/ADR/Task 等编号，不把内部字段名当主文案，不展示“只读源指标、不含正文”等设计约束。

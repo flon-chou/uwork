@@ -1,25 +1,57 @@
-// F-01 对比度回归（11px 状态/标签 chip）：按有效合成背景 ≥4.5。
-// 数值真源＝market.css 的 --mk-* 声明（浅色 :root 兜底；暗色 [data-mk-theme='dark'] 覆盖），
-// 与 StatusTag 消费的 `.mk-chip--*` 配方同源；不在此处维护第二套色值。
+// F-01 对比度回归（11px 状态/标签 chip）：market.css 的 --mk-* 是 AntD cssVar（--ant-*）的单源别名，
+// 测试从 theme.getDesignToken 实派生解析映射值，确保浅/暗均 ≥4.5（AA 不降）；不在此处维护第二套色值。
 
 import {readFileSync} from 'node:fs';
 import path from 'node:path';
+import {theme} from 'antd';
 import {describe, expect, it} from 'vitest';
+import {buildThemeConfig} from '../tokens';
 
 const css = readFileSync(path.resolve(process.cwd(), 'src/theme/market.css'), 'utf8');
 
-function block(selector: string): string {
-  const start = css.indexOf(selector);
-  if (start < 0) throw new Error(`缺少选择器：${selector}`);
-  const open = css.indexOf('{', start);
-  const close = css.indexOf('}', open);
-  return css.slice(open + 1, close);
+/** 与 AntD cssinjs token2CSSVar 同规则（camelCase → kebab-case），由派生 token 生成 CSS 变量名。 */
+function toCssVarName(key: string): string {
+  const kebab = key
+    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+    .replace(/([A-Z]+)([A-Z][a-z0-9]+)/g, '$1-$2')
+    .replace(/([a-z])([A-Z0-9])/g, '$1-$2')
+    .toLowerCase();
+  return `--ant-${kebab}`;
 }
 
-function variable(scope: string, name: string): string {
-  const match = block(scope).match(new RegExp(`--${name}:\\s*([^;]+);`));
-  if (!match) throw new Error(`缺少变量：--${name}`);
-  return match[1].trim();
+function tokenVars(dark: boolean): Record<string, string> {
+  const derived = theme.getDesignToken(buildThemeConfig(dark)) as unknown as Record<string, unknown>;
+  return Object.fromEntries(
+    Object.entries(derived)
+      .filter(([, value]) => typeof value === 'string' || typeof value === 'number')
+      .map(([key, value]) => [toCssVarName(key), String(value)]),
+  );
+}
+
+function mapping(): Record<string, string> {
+  const blockMatch = css.match(/\.uwork-console\s*\{([^}]*)\}/);
+  if (!blockMatch) throw new Error('缺少 .uwork-console 变量块');
+  const table: Record<string, string> = {};
+  for (const match of blockMatch[1].matchAll(/--(mk-[a-z-]+):\s*([^;]+);/g)) {
+    table[match[1]] = match[2].trim();
+  }
+  return table;
+}
+
+/** 允许保留在 --mk-* 的字面量（零主题感知的版式/动效常量）。 */
+const LITERAL_ALLOWED = new Set(['mk-gap', 'mk-ease', 'mk-t-fast']);
+
+function resolve(name: string, vars: Record<string, string>): string {
+  const value = mapping()[name];
+  if (!value) throw new Error(`缺少变量：--${name}`);
+  const ref = value.match(/^var\((--[a-z0-9-]+)\)$/);
+  if (!ref) {
+    if (LITERAL_ALLOWED.has(name)) return value;
+    throw new Error(`--${name} 不是 AntD cssVar 映射：${value}`);
+  }
+  const resolved = vars[ref[1]];
+  if (!resolved) throw new Error(`未解析到 AntD 变量：${ref[1]}（--${name}）`);
+  return resolved;
 }
 
 type Rgba = [number, number, number, number];
@@ -68,51 +100,57 @@ function contrast(foreground: Rgba, background: Rgba): number {
   return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
 }
 
-const LIGHT = ':root {';
-const DARK = "[data-mk-theme='dark'] {";
-
-describe('市场 chip 对比度（F-01）', () => {
-  it('浅色：已发布/需授权/失败 与 中性/弱化标签 ≥4.5（有效合成背景）', () => {
-    const container = parseColor(variable(LIGHT, 'mk-bg-container'));
-    const subtle = blend(parseColor(variable(LIGHT, 'mk-bg-subtle')), container);
-    const pairs: Array<[string, Rgba, Rgba]> = [
-      ['success', parseColor(variable(LIGHT, 'mk-success-fg')),
-        blend(parseColor(variable(LIGHT, 'mk-success-bg')), container)],
-      ['warning', parseColor(variable(LIGHT, 'mk-warning-fg')),
-        blend(parseColor(variable(LIGHT, 'mk-warning-bg')), container)],
-      ['error', parseColor(variable(LIGHT, 'mk-error-fg')),
-        blend(parseColor(variable(LIGHT, 'mk-error-bg')), container)],
-      ['neutral', parseColor(variable(LIGHT, 'mk-text-secondary')), subtle],
-      ['muted', parseColor(variable(LIGHT, 'mk-text-tertiary')), subtle],
-    ];
-    for (const [name, foreground, background] of pairs) {
-      const ratio = contrast(foreground, background);
-      expect(ratio, `${name} 对比度 ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
-    }
-  });
-
-  it('暗色：状态/中性 chip 在容器与凸起两种底面上 ≥4.5', () => {
-    const surfaces = [
-      parseColor(variable(DARK, 'mk-bg-container')),
-      parseColor(variable(DARK, 'mk-bg-elevated')),
-    ];
-    for (const surface of surfaces) {
-      const pairs: Array<[string, Rgba, Rgba]> = [
-        ['success', parseColor(variable(DARK, 'mk-success-fg')),
-          blend(parseColor(variable(DARK, 'mk-success-bg')), surface)],
-        ['warning', parseColor(variable(DARK, 'mk-warning-fg')),
-          blend(parseColor(variable(DARK, 'mk-warning-bg')), surface)],
-        ['error', parseColor(variable(DARK, 'mk-error-fg')),
-          blend(parseColor(variable(DARK, 'mk-error-bg')), surface)],
-        ['neutral', parseColor(variable(DARK, 'mk-text-secondary')),
-          blend(parseColor(variable(DARK, 'mk-bg-subtle')), surface)],
-        ['muted', parseColor(variable(DARK, 'mk-text-tertiary')),
-          blend(parseColor(variable(DARK, 'mk-bg-subtle')), surface)],
-      ];
-      for (const [name, foreground, background] of pairs) {
-        const ratio = contrast(foreground, background);
-        expect(ratio, `${name} 对比度 ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
+describe('市场 token 单源映射（AntD cssVar）', () => {
+  it('所有 --mk-* 映射 AntD cssVar，浅/暗均可解析；无并列字面量色板', () => {
+    const table = mapping();
+    expect(Object.keys(table).length).toBeGreaterThanOrEqual(30);
+    expect(css).not.toMatch(/\[data-mk-theme='dark'\]/);
+    expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(/);
+    for (const dark of [false, true]) {
+      const vars = tokenVars(dark);
+      for (const name of Object.keys(table)) {
+        expect(() => resolve(name, vars), `${dark ? 'dark' : 'light'} --${name}`).not.toThrow();
       }
     }
   });
+
+  it('主色/圆角映射到 AntD 主色与圆角 token（深海蓝与圆角由 preset 单源）', () => {
+    const table = mapping();
+    expect(table['mk-primary']).toBe('var(--ant-color-primary)');
+    expect(table['mk-radius-card']).toBe('var(--ant-border-radius-lg)');
+    expect(table['mk-radius-control']).toBe('var(--ant-border-radius)');
+  });
+});
+
+describe('市场 chip 对比度（F-01）', () => {
+  for (const dark of [false, true]) {
+    const vars = tokenVars(dark);
+    const label = dark ? '暗色' : '浅色';
+    const surfaces = [parseColor(resolve('mk-bg-container', vars)), parseColor(resolve('mk-bg-elevated', vars))];
+
+    it(`${label}：状态/中性/主色 chip 在容器与凸起两种底面上 ≥4.5`, () => {
+      for (const surface of surfaces) {
+        const pairs: Array<[string, Rgba, Rgba]> = [
+          ['success', parseColor(resolve('mk-success-fg', vars)),
+            blend(parseColor(resolve('mk-success-bg', vars)), surface)],
+          ['warning', parseColor(resolve('mk-warning-fg', vars)),
+            blend(parseColor(resolve('mk-warning-bg', vars)), surface)],
+          ['error', parseColor(resolve('mk-error-fg', vars)),
+            blend(parseColor(resolve('mk-error-bg', vars)), surface)],
+          ['neutral', parseColor(resolve('mk-text-secondary', vars)),
+            blend(parseColor(resolve('mk-bg-subtle', vars)), surface)],
+          ['muted', parseColor(resolve('mk-text-tertiary', vars)),
+            blend(parseColor(resolve('mk-bg-subtle', vars)), surface)],
+          ['primary', parseColor(resolve('mk-primary-text', vars)),
+            blend(parseColor(resolve('mk-primary-soft', vars)), surface)],
+          ['selected', parseColor(resolve('mk-selected-fg', vars)),
+            blend(parseColor(resolve('mk-selected-bg', vars)), surface)],
+        ];
+        for (const [name, foreground, background] of pairs) {
+          const ratio = contrast(foreground, background);
+          expect(ratio, `${label} ${name} 对比度 ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    });
+  }
 });

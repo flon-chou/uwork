@@ -1,105 +1,67 @@
-/* 能力市场设计 token 单源：--mk-* CSS 变量 + recipe 类。
+/* 能力市场设计 token：--mk-* 变量（映射 AntD cssVar 单源）+ recipe 类。
    所有市场面（卡片/分类栏/工具栏/空载错态/共享 chip）只消费本文件，
-   禁止各页再手写色值与几何字面量。浅色为 :root 兜底，暗色由市场根节点
-   data-mk-theme="dark" 双声明（antd 组件仍走 darkAlgorithm，双轨互不依赖）。
-   取值来源：WorkDeck theme/tokens.css 浅/暗两套语义映射与 theme/recipes.css 配方。 */
+   禁止各页再手写色值与几何字面量。
+   取值单源＝AntD ConfigProvider cssVar（ThemeProvider key=uwork-console，实际变量名 --ant-*）：
+   --mk-* 只做语义别名，浅/暗由 AntD 算法派生并在 .uwork-console 作用域自动切换，
+   不再维护并列字面量色板，也不再手工反色；data-mk-theme 仅保留为测试/作用域标记，不参与配色。
+   状态 chip 取 AntD 预设色板（-1 底/-3 描边/-9 字）：语义状态 token 在浅/暗均不达 11px AA（§3.9）。 */
 
-:root {
-  /* 动作与主色（浅档校准种子） */
-  --mk-primary: #2f5ce6;
-  --mk-primary-text: #1e4bd0;
-  --mk-primary-active: #133db9;
-  --mk-primary-soft: rgba(47, 92, 230, 0.10);
-  --mk-primary-faint: rgba(47, 92, 230, 0.055);
-  --mk-ring: rgba(47, 92, 230, 0.40);
+.uwork-console {
+  /* 动作与主色（深海蓝主色由 presets.ts 种子单源派生） */
+  --mk-primary: var(--ant-color-primary);
+  --mk-primary-text: var(--ant-color-primary-text);
+  --mk-primary-active: var(--ant-color-primary-active);
+  --mk-primary-soft: var(--ant-color-primary-bg);
+  --mk-primary-faint: var(--ant-color-primary-bg);
+  /* 焦点环取可读主色文字档：colorPrimaryBorder 在暗色与容器对比不足 3:1 */
+  --mk-ring: var(--ant-color-primary-text);
 
   /* 文本 */
-  --mk-text-primary: #0a1a2e;
-  --mk-text-secondary: #44536e;
-  --mk-text-tertiary: #5e6a84;
+  --mk-text-primary: var(--ant-color-text);
+  --mk-text-secondary: var(--ant-color-text-secondary);
+  --mk-text-tertiary: var(--ant-color-text-tertiary);
 
   /* 表面 */
-  --mk-bg-container: #ffffff;
-  --mk-bg-elevated: #fdfdff;
-  --mk-bg-subtle: rgba(15, 23, 42, 0.05);
+  --mk-bg-container: var(--ant-color-bg-container);
+  --mk-bg-elevated: var(--ant-color-bg-elevated);
+  --mk-bg-subtle: var(--ant-color-fill-tertiary);
 
-  /* 描边 */
-  --mk-border-default: #e2e6ea;
-  --mk-border-subtle: #edf0f3;
-  --mk-border-strong: #d4dae1;
+  /* 描边（AntD 仅次级/默认两档，strong 收编默认档） */
+  --mk-border-default: var(--ant-color-border);
+  --mk-border-subtle: var(--ant-color-border-secondary);
+  --mk-border-strong: var(--ant-color-border);
 
   /* 悬停 / 选中 */
-  --mk-hover-bg: rgba(15, 23, 42, 0.04);
-  --mk-hover-brand: rgba(47, 92, 230, 0.055);
-  --mk-selected-bg: rgba(47, 92, 230, 0.10);
-  --mk-selected-fg: #133db9;
+  --mk-hover-bg: var(--ant-color-fill-tertiary);
+  --mk-hover-brand: var(--ant-color-primary-bg);
+  --mk-selected-bg: var(--ant-color-primary-bg);
+  --mk-selected-fg: var(--ant-color-primary-text);
 
-  /* 状态色容器（小号文字按有效合成背景 ≥4.5：浅底上同色相收深一档；F-01） */
-  --mk-success-fg: #15803d;
-  --mk-success-bg: #ecfdf5;
-  --mk-success-border: #a7f3d0;
-  --mk-warning-fg: #b45309;
-  --mk-warning-bg: #fffbeb;
-  --mk-warning-border: #fde68a;
-  --mk-error-fg: #b91c1c;
-  --mk-error-bg: #fef2f2;
-  --mk-error-border: #fecaca;
+  /* 状态色容器（预设色板在浅/暗均由 AntD 算法派生，对比度见 theme/__tests__） */
+  --mk-success-fg: var(--ant-green-9);
+  --mk-success-bg: var(--ant-green-1);
+  --mk-success-border: var(--ant-green-3);
+  --mk-warning-fg: var(--ant-gold-9);
+  --mk-warning-bg: var(--ant-gold-1);
+  --mk-warning-border: var(--ant-gold-3);
+  --mk-error-fg: var(--ant-red-9);
+  --mk-error-bg: var(--ant-red-1);
+  --mk-error-border: var(--ant-red-3);
 
   /* 深度 */
-  --mk-shadow-sm: 0 2px 4px rgba(15, 23, 42, 0.10);
+  --mk-shadow-sm: var(--ant-box-shadow-tertiary);
 
   /* 骨架底 */
-  --mk-skeleton-bg: #eef0f3;
-  --mk-skeleton-hi: #f7f9fa;
+  --mk-skeleton-bg: var(--ant-color-fill-tertiary);
+  --mk-skeleton-hi: var(--ant-color-fill-alter);
 
-  /* 几何与动效（零主题感知） */
-  --mk-radius-card: 10px;
-  --mk-radius-control: 7px;
-  --mk-control-h: 32px;
+  /* 几何与动效（零主题感知）：圆角/控件高映射 AntD token，其余为版式常量 */
+  --mk-radius-card: var(--ant-border-radius-lg);
+  --mk-radius-control: var(--ant-border-radius);
+  --mk-control-h: var(--ant-control-height);
   --mk-gap: 12px;
   --mk-ease: cubic-bezier(0.4, 0, 0.2, 1);
   --mk-t-fast: 120ms;
-}
-
-[data-mk-theme='dark'] {
-  --mk-primary: #2f5cdc;
-  --mk-primary-text: #8eaaff;
-  --mk-primary-active: #1d4ee4;
-  --mk-primary-soft: rgba(91, 140, 255, 0.16);
-  --mk-primary-faint: rgba(91, 140, 255, 0.10);
-  --mk-ring: rgba(91, 140, 255, 0.45);
-
-  --mk-text-primary: #ffffff;
-  --mk-text-secondary: #c3c9d6;
-  --mk-text-tertiary: #9fa5b3;
-
-  --mk-bg-container: #181f33;
-  --mk-bg-elevated: #1f2942;
-  --mk-bg-subtle: rgba(255, 255, 255, 0.06);
-
-  --mk-border-default: #3a4050;
-  --mk-border-subtle: #2a2f3a;
-  --mk-border-strong: #4b5262;
-
-  --mk-hover-bg: rgba(255, 255, 255, 0.06);
-  --mk-hover-brand: rgba(91, 140, 255, 0.10);
-  --mk-selected-bg: rgba(91, 140, 255, 0.20);
-  --mk-selected-fg: #9dbaff;
-
-  --mk-success-fg: #4ade80;
-  --mk-success-bg: rgba(74, 222, 128, 0.12);
-  --mk-success-border: rgba(74, 222, 128, 0.35);
-  --mk-warning-fg: #fbbf24;
-  --mk-warning-bg: rgba(251, 191, 36, 0.12);
-  --mk-warning-border: rgba(251, 191, 36, 0.35);
-  --mk-error-fg: #fca5a5;
-  --mk-error-bg: rgba(248, 113, 113, 0.12);
-  --mk-error-border: rgba(248, 113, 113, 0.28);
-
-  --mk-shadow-sm: 0 2px 4px rgba(0, 0, 0, 0.45);
-
-  --mk-skeleton-bg: #262e42;
-  --mk-skeleton-hi: #313a52;
 }
 
 /* ─── 页面骨架：页头以下全高，内容区内滚 ─── */
@@ -287,7 +249,7 @@
   height: 34px;
   padding-inline: 10px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--ant-border-radius-lg);
   background: transparent;
   color: var(--mk-text-secondary);
   font-family: inherit;
@@ -415,7 +377,7 @@
   width: 36px;
   height: 36px;
   overflow: hidden;
-  border-radius: 10px;
+  border-radius: var(--mk-radius-card);
   background: var(--mk-primary-soft);
   color: var(--mk-primary-text);
   font-size: 15px;
@@ -474,7 +436,7 @@
 .mk-card-title:focus-visible {
   outline: 2px solid var(--mk-ring);
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: var(--ant-border-radius-sm);
 }
 
 .mk-card-chips {
@@ -565,7 +527,7 @@
   justify-content: center;
   width: 36px;
   height: 36px;
-  border-radius: 10px;
+  border-radius: var(--mk-radius-card);
   background: var(--mk-primary-soft);
   color: var(--mk-primary-text);
   font-size: 18px;
@@ -649,7 +611,7 @@
 }
 
 .mk-skeleton-block {
-  border-radius: 6px;
+  border-radius: var(--ant-border-radius);
   background: linear-gradient(
     90deg,
     var(--mk-skeleton-bg) 25%,
@@ -664,7 +626,7 @@
   flex: none;
   width: 36px;
   height: 36px;
-  border-radius: 10px;
+  border-radius: var(--mk-radius-card);
 }
 
 .mk-skeleton-line {
@@ -801,7 +763,7 @@
 }
 
 .mk-editor-tree-view .ant-tree-node-content-wrapper {
-  border-radius: 6px;
+  border-radius: var(--ant-border-radius);
   color: var(--mk-text-secondary);
 }
 
@@ -991,7 +953,7 @@
 
 .mk-md code {
   padding: 1px 5px;
-  border-radius: 5px;
+  border-radius: var(--ant-border-radius-sm);
   background: var(--mk-bg-subtle);
   color: var(--mk-text-primary);
   font-size: 12px;
@@ -1001,7 +963,7 @@
   overflow: auto;
   padding: 12px;
   border: 1px solid var(--mk-border-subtle);
-  border-radius: 8px;
+  border-radius: var(--mk-radius-card);
   background: var(--mk-bg-subtle);
 }
 
@@ -1060,7 +1022,7 @@
   margin-bottom: 16px;
   padding: 12px 14px;
   border: 1px solid var(--mk-border-subtle);
-  border-radius: 10px;
+  border-radius: var(--mk-radius-card);
   background: var(--mk-bg-subtle);
 }
 

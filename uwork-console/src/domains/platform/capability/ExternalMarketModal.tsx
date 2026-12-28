@@ -49,7 +49,7 @@ function newIdempotencyKey(): string {
 const PAGE_SIZE = 20;
 
 /** 市场弹窗表面（WdModal 语义槽观感：bg-elevated＋1px 默认描边＋浮层影，居中落位）；
- * portal 脱离市场根节点，须自持 data-mk-theme 才能解析暗色 --mk-* 变量。 */
+ * portal 根节点由 AntD 挂 .uwork-console（cssVar 作用域），data-mk-theme 保留为作用域标记。 */
 function useMarketModalSurface() {
   const {token} = theme.useToken();
   const {resolved} = useThemeMode();

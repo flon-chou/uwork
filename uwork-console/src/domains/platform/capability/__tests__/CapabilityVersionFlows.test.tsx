@@ -3,7 +3,7 @@ import {useState} from 'react';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import VersionUploadWizard from '../../catalog/VersionUploadWizard';
-import {CapabilityActions, VersionActions} from '../../catalog/VersionActions';
+import {CapabilityActions} from '../../catalog/CapabilityActions';
 import type {Capability, CapabilityVersion} from '@/api/catalog';
 
 function jsonResponse(status: number, body: unknown) {
@@ -48,65 +48,17 @@ beforeEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('VersionActions 发布二次确认', () => {
-  it('发布前 ConfirmChange 展示影响面（市场可见性变化）与版本不可变提示', async () => {
-    const fetchMock = vi.fn(async () => jsonResponse(200, {}));
-    vi.stubGlobal('fetch', fetchMock);
-    const draft: CapabilityVersion = {...CAPABILITY.versions![0]!, version: '2.0.0', status: 'draft', published_at: null};
-    render(<VersionActions capability={CAPABILITY} version={draft} onChanged={() => {}} />);
-    await userEvent.click(screen.getByText('发布'));
-    expect(screen.getByText('二次确认：发布版本 2.0.0')).toBeInTheDocument();
-    expect(screen.getByText('发布后市场可见、客户端可安装该版本')).toBeInTheDocument();
-    expect(screen.getByText(/同版本重复发布将被拒绝/)).toBeInTheDocument();
-    expect(fetchMock).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/api/v1/admin/capabilities/cap123/versions/2.0.0/publish',
-      expect.objectContaining({method: 'POST'}),
-    );
-  });
-
-  it('能力已下架时草稿发布禁用并说明原因', async () => {
-    const draft: CapabilityVersion = {...CAPABILITY.versions![0]!, version: '2.0.0', status: 'draft', published_at: null};
-    render(
-      <VersionActions
-        capability={{...CAPABILITY, status: 'retired'}}
-        version={draft}
-        onChanged={() => {}}
-      />,
-    );
-    const publish = screen.getByRole('button', {name: /发\s*布/});
-    expect(publish).toBeDisabled();
-    await userEvent.hover(publish);
-    expect(await screen.findByText('该技能已下架，不能发布草稿')).toBeInTheDocument();
-  });
-
-  it('同版本冲突错误呈现（CAPABILITY_VERSION_EXISTS）', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () =>
-        jsonResponse(409, {
-          status: 409,
-          code: 'CAPABILITY_VERSION_EXISTS',
-          detail: '同版本已发布（HAZARD-05 版本不可变）',
-        }),
-      ),
-    );
-    const published: CapabilityVersion = {...CAPABILITY.versions![1]!};
-    const onChange = vi.fn();
-    render(<VersionActions capability={CAPABILITY} version={published} onChanged={onChange} />);
-    await userEvent.click(screen.getByText('退役'));
-    expect(screen.getByText('不删除制品文件与版本记录（审计需要）')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
-    expect(await screen.findByText(/执行失败：同版本已发布（HAZARD-05 版本不可变）/)).toBeInTheDocument();
-    expect(screen.getByText(/CAPABILITY_VERSION_EXISTS/)).toBeInTheDocument();
-    expect(onChange).not.toHaveBeenCalled();
-    expect(screen.getByText('二次确认：退役版本 1.2.0')).toBeInTheDocument();
-  });
-});
-
 describe('CapabilityActions 下架与回滚', () => {
+  it('未发布能力「下架」禁用并说明原因', async () => {
+    render(
+      <CapabilityActions capability={{...CAPABILITY, status: 'draft', versions: []}} onChanged={() => {}} />,
+    );
+    const retire = screen.getByRole('button', {name: /下\s*架/});
+    expect(retire).toBeDisabled();
+    await userEvent.hover(retire);
+    expect(await screen.findByText('该技能尚未发布，无法下架')).toBeInTheDocument();
+  });
+
   it('下架二次确认含「不删除制品」说明', async () => {
     const fetchMock = vi.fn(async () => jsonResponse(200, {}));
     vi.stubGlobal('fetch', fetchMock);
@@ -209,20 +161,16 @@ describe('VersionUploadWizard 步骤与可达性', () => {
 });
 
 describe('VersionUploadWizard 三分类报错文案', () => {
-  it('D-3：草稿步骤含图标入口并回显能力当前图标', async () => {
+  it('向导不承载元信息编辑（图标/分类/展示名统一走 EditInfoModal）', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(404, {status: 404})));
-    render(
-      <VersionUploadWizard
-        open
-        capabilityId="cap123"
-        capability={{...CAPABILITY, icon_key: 'icon-keep'}}
-        onCancel={() => {}}
-        onDone={() => {}}
-      />,
-    );
-    expect(await screen.findByRole('button', {name: '替换图标'})).toBeInTheDocument();
-    expect(screen.getByText('支持 PNG/JPG/SVG，最大 512KB')).toBeInTheDocument();
+    render(<VersionUploadWizard open capabilityId="cap123" onCancel={() => {}} onDone={() => {}} />);
+
+    expect(await screen.findByLabelText('版本号（语义化，如 1.2.0）')).toBeInTheDocument();
+    expect(screen.queryByText(/图标/)).toBeNull();
+    expect(screen.queryByLabelText(/分类/)).toBeNull();
+    expect(screen.queryByLabelText('展示名称')).toBeNull();
   });
+
   async function uploadWithError(code: string, detail: string) {
     vi.stubGlobal(
       'fetch',

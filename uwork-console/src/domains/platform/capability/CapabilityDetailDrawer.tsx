@@ -33,7 +33,7 @@ import DetailDrawer from '@/components/DetailDrawer';
 import MarketChip from '@/components/market/MarketChip';
 import StatusTag from '@/components/StatusTag';
 import {useThemeMode} from '@/theme/ThemeProvider';
-import {CapabilityActions, CapabilityDeleteDialog} from '../catalog/VersionActions';
+import {CapabilityActions, CapabilityDeleteDialog} from '../catalog/CapabilityActions';
 import {
   canDelete,
   canEditContent,

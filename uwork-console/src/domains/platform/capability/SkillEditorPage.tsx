@@ -62,6 +62,7 @@ import SimpleCodeEditor from '@/components/SimpleCodeEditor';
 import StatusTag from '@/components/StatusTag';
 import {useThemeMode} from '@/theme/ThemeProvider';
 import EditInfoModal from './EditInfoModal';
+import {canEditContent, canEditInfo, canPublish} from './capabilityMeta';
 import MarketMarkdown from './MarketMarkdown';
 import '@/theme/market.css';
 
@@ -425,6 +426,15 @@ export default function SkillEditorPage() {
         icon_key: capability.icon_key ?? null,
       }
     : null;
+  const editContentGate = capability
+    ? canEditContent(capability.status, 'skill', hasDraft)
+    : {allowed: true, reason: null};
+  const editInfoGate = capability
+    ? canEditInfo(capability.status, 'skill', hasDraft)
+    : {allowed: true, reason: null};
+  const publishGate = capability
+    ? canPublish(capability.status, 'skill', hasDraft)
+    : {allowed: true, reason: null};
   const treeData = useMemo(
     () => buildFileTree(files, pendingFolders, {marginXS: token.marginXS}),
     [files, pendingFolders, token.marginXS],
@@ -447,7 +457,7 @@ export default function SkillEditorPage() {
         ? '已下架，不可编辑或发布'
         : '草稿工作区缺失，不可编辑或发布'
     : null;
-  const retiredBlocked = capability?.status === 'retired';
+  const retiredBlocked = !editContentGate.allowed;
   const statusText = saving
     ? '保存中…'
     : dirty
@@ -458,12 +468,15 @@ export default function SkillEditorPage() {
           ? '已保存；草稿保存后可发布版本'
           : noDraftReason ?? '草稿保存后即可发布版本';
   const statusState = saving ? 'saving' : dirty ? 'dirty' : 'saved';
-  const saveDisabledReason = noDraftReason
-    ?? (fileBusy ? '文件加载中，暂不可保存' : !dirty ? '没有需要保存的修改' : null);
-  const publishDisabledReason = retiredBlocked
-    ? '已下架，不可发布'
+  const saveDisabledReason = !editContentGate.allowed
+    ? editContentGate.reason
     : noDraftReason
-      ?? (dirty ? '发布前须先保存草稿' : null);
+      ?? (fileBusy ? '文件加载中，暂不可保存' : !dirty ? '没有需要保存的修改' : null);
+  const publishDisabledReason = !publishGate.allowed
+    ? publishGate.reason
+    : dirty
+      ? '发布前须先保存草稿'
+      : null;
   // 告警栈按需渲染（含无草稿三态与加载/失败），避免空容器留下分隔线
   const showAlertStack = draft.isError
     || draft.isLoading
@@ -509,7 +522,7 @@ export default function SkillEditorPage() {
               ]}
             />
           )}
-          {capabilityForInfo && (
+          {capabilityForInfo && editInfoGate.allowed && (
             <Tooltip title="编辑信息（图标/描述/分类）">
               <Button
                 type="text"
@@ -785,7 +798,7 @@ export default function SkillEditorPage() {
             <span style={{display: 'inline-flex'}}>
               <Button
                 icon={<SaveOutlined />}
-                disabled={!hasDraft || !dirty || fileBusy}
+                disabled={!hasDraft || !dirty || fileBusy || !editContentGate.allowed}
                 loading={saving}
                 style={controlStyle(token)}
                 onClick={() => void save()}>
@@ -798,7 +811,7 @@ export default function SkillEditorPage() {
               <Button
                 type="primary"
                 icon={<SendOutlined />}
-                disabled={!hasDraft || dirty || retiredBlocked}
+                disabled={!hasDraft || dirty || !publishGate.allowed}
                 style={controlStyle(token)}
                 onClick={openPublish}>
                 发布

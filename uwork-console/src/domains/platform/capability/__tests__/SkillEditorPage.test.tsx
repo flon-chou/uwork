@@ -419,8 +419,11 @@ describe('SkillEditorPage（第二轮：已发布只读视图与编辑态保护�
     renderEditor();
 
     await screen.findByText('演示技能');
-    expect(screen.getByRole('button', {name: /发\s*布/})).toBeDisabled();
+    const publish = screen.getByRole('button', {name: /发\s*布/});
+    expect(publish).toBeDisabled();
     expect(screen.getByText('已下架，不可发布')).toBeInTheDocument();
+    await userEvent.hover(publish);
+    expect(await screen.findByText('该技能已下架，不能发布草稿')).toBeInTheDocument();
   });
 
   it('published 无草稿展示最新已发布版本只读文件树与预览，保存/发布禁用并提示原因', async () => {

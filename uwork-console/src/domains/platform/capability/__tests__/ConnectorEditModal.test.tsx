@@ -1,4 +1,4 @@
-// 连接器编辑（第二轮）：打开读最新版本 connector.json 回填、读失败错误态、分类受控、transport 切换归一。
+// 连接器编辑：打开读最新版本 connector.json 回填、读失败错误态、transport 切换归一；元信息统一走 EditInfoModal。
 
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {App as AntdApp} from 'antd';
@@ -27,15 +27,6 @@ vi.mock('@/api/catalog', async importOriginal => ({
   })),
   uploadCapabilityIcon: vi.fn(async () => ({icon_key: 'icon-upload'})),
   fetchCapabilityIconObjectUrl: vi.fn(async () => null),
-}));
-
-vi.mock('@/components/capability/CategorySelect', () => ({
-  default: ({value, onChange}: {value?: string | null; onChange?: (code: string | null) => void}) => (
-    <div>
-      <output data-testid="category-value">{value ?? ''}</output>
-      <button type="button" onClick={() => onChange?.('data-ai')}>切换类别</button>
-    </div>
-  ),
 }));
 
 const capability: Capability = {
@@ -103,7 +94,7 @@ describe('ConnectorEditModal（第二轮：回填与受控）', () => {
     vi.mocked(updateCapabilityInfo).mockClear();
   });
 
-  it('打开即读最新版本 connector.json 并回填 http 全字段与分类', async () => {
+  it('打开即读最新版本 connector.json 并回填 http 全字段', async () => {
     vi.mocked(readVersionContent).mockResolvedValue(versionContent(JSON.stringify({
       mcp_type: 'http',
       url: 'https://mcp.example.com/mcp',
@@ -129,7 +120,6 @@ describe('ConnectorEditModal（第二轮：回填与受控）', () => {
     expect(screen.getByLabelText('请求头名 1')).toHaveValue('X-API-Key');
     expect(screen.getByLabelText('前缀 1')).toHaveValue('Token ');
     expect(screen.getByLabelText('用途说明 1')).toHaveValue('接口令牌');
-    expect(screen.getByTestId('category-value')).toHaveTextContent('docs');
     expect(screen.getByLabelText('新版本号')).toHaveValue('1.0.1');
   });
 
@@ -184,7 +174,7 @@ describe('ConnectorEditModal（第二轮：回填与受控）', () => {
     expect(screen.getByRole('button', {name: /保存为草稿版本/})).toBeDisabled();
   });
 
-  it('分类受控回填并可修改后随保存提交', async () => {
+  it('不承载元信息编辑（图标/分类/展示名统一 EditInfoModal），保存只上传声明版本', async () => {
     vi.mocked(readVersionContent).mockResolvedValue(versionContent(JSON.stringify({
       mcp_type: 'stdio',
       command: 'npx',
@@ -194,16 +184,19 @@ describe('ConnectorEditModal（第二轮：回填与受控）', () => {
     })));
     renderModal();
     await screen.findByLabelText('启动命令');
-    expect(screen.getByTestId('category-value')).toHaveTextContent('docs');
 
-    await userEvent.click(screen.getByRole('button', {name: '切换类别'}));
-    expect(screen.getByTestId('category-value')).toHaveTextContent('data-ai');
+    expect(screen.queryByText('基本信息')).toBeNull();
+    expect(screen.queryByText('分类')).toBeNull();
+    expect(screen.queryByLabelText('名称（声明名，不可修改）')).toBeNull();
+    expect(screen.queryByLabelText('展示名称')).toBeNull();
     fireEvent.click(screen.getByRole('button', {name: /保存为草稿版本/}));
 
-    await waitFor(() => expect(updateCapabilityInfo).toHaveBeenCalledWith(
+    await waitFor(() => expect(uploadVersion).toHaveBeenCalledWith(
       'cnabcdefghij',
-      expect.objectContaining({category_code: 'data-ai'}),
+      '1.0.1',
+      expect.any(File),
     ));
+    expect(updateCapabilityInfo).not.toHaveBeenCalled();
   });
 
   it('切换 transport 清空凭证键并复位认证方式', async () => {

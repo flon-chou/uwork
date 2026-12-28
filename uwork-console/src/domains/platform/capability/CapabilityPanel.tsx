@@ -231,7 +231,6 @@ export default function CapabilityPanel({kind}: {kind: CapabilityKind}) {
       <VersionUploadWizard
         open={uploadFor !== null}
         capabilityId={uploadFor?.capability_id ?? null}
-        capability={uploadFor}
         kindLabel={meta.label}
         onCancel={() => setUploadFor(null)}
         onDone={() => {

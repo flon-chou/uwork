@@ -4,17 +4,10 @@ import {useQuery} from '@tanstack/react-query';
 import {
   capabilityErrorText,
   readVersionContent,
-  updateCapabilityInfo,
   uploadVersion,
   type Capability,
 } from '@/api/catalog';
 import {ApiRequestError, formatApiError} from '@/api/http';
-import CapabilityIconPicker, {
-  EMPTY_ICON_SELECTION,
-  resolveIconSelection,
-  type CapabilityIconSelection,
-} from '@/components/capability/CapabilityIconPicker';
-import CategorySelect from '@/components/capability/CategorySelect';
 import CredentialKeyEditor, {
   emptyCredentialKey,
   type AuthType,
@@ -30,8 +23,8 @@ import '@/theme/market.css';
 /**
  * 编辑连接（AC ToolConnectionModal MCP 分支的 uwork 翻译；§3.17/§7.4）：
  * 连接声明内嵌于版本制品（connector.json），版本不可变——本弹窗把修订后的声明组装为新版本制品，
- * 经既有版本上传端点落草稿（复用扫描/签名链路），发布仍走既有版本发布面；
- * 能力类别经 CategorySelect 补录（走 §3.17 编辑信息端点）。
+ * 经既有版本上传端点落草稿（复用扫描/签名链路），发布走详情抽屉操作条；
+ * 能力元信息（图标/展示名/描述/分类）统一走 EditInfoModal，本弹窗不再承载。
  * 认证声明（D9；B-4）：auth_type=none/bearer/custom-header（oauth2 置灰预留）＋键元数据；
  * key_ref 为 name→key_ref 映射（§3.10 纠错，与 C1 服务端/内核同锚）。
  * 平台零密钥值：表单只收命令/URL/参数/键名与元数据，值走客户端钥匙串。
@@ -349,10 +342,6 @@ export default function ConnectorEditModal({
   const [transport, setTransport] = useState<Transport>('stdio');
   const [authType, setAuthType] = useState<AuthType>('none');
   const [credentialKeys, setCredentialKeys] = useState<CredentialKeyDraft[]>([]);
-  const [categoryCode, setCategoryCode] = useState<string | null>(
-    capability.category_code ?? null);
-  const [iconSelection, setIconSelection] =
-    useState<CapabilityIconSelection>(EMPTY_ICON_SELECTION);
   const [busy, setBusy] = useState(false);
 
   const versions = capability.versions ?? [];
@@ -384,8 +373,6 @@ export default function ConnectorEditModal({
     setTransport(declaration.transport);
     setAuthType(declaration.authType);
     setCredentialKeys(declaration.credentialKeys);
-    setCategoryCode(capability.category_code ?? null);
-    setIconSelection(EMPTY_ICON_SELECTION);
     form.setFieldsValue({
       version: nextPatchVersion(latest?.version),
       command: declaration.command ?? '',
@@ -397,8 +384,6 @@ export default function ConnectorEditModal({
     parsedDeclaration,
     latest?.version,
     capability.capability_id,
-    capability.category_code,
-    capability.icon_key,
     form,
   ]);
 
@@ -423,9 +408,7 @@ export default function ConnectorEditModal({
         setBusy(false);
         return;
       }
-      // R4：图标保存时才注册；先于版本入库执行，失败不产生半成品版本
-      const iconKey = await resolveIconSelection(
-        capability.icon_key ?? null, iconSelection);
+      // R4：元信息统一走 EditInfoModal；本弹窗只上传连接声明版本
       const manifest = composeCapabilityJson(
         capability,
         latest?.capability_json as Record<string, unknown> | undefined,
@@ -443,26 +426,7 @@ export default function ConnectorEditModal({
         {type: 'application/zip'},
       );
       await uploadVersion(capability.capability_id, version, file);
-
-      // 分类/图标补录（§3.17 编辑信息端点）；失败不吞掉已成功的版本入库
-      const nextCategory = categoryCode ?? null;
-      const categoryChanged = (capability.category_code ?? null) !== nextCategory;
-      const iconChanged = (capability.icon_key ?? null) !== iconKey;
-      if (categoryChanged || iconChanged) {
-        try {
-          // 服务端 PUT info 要求 display_name；摘要只回传既有运营覆盖（无覆盖留空，不把派生值写成覆盖）
-          await updateCapabilityInfo(capability.capability_id, {
-            display_name: capability.display_name,
-            summary: capability.summary_override ?? '',
-            category_code: nextCategory ?? '',
-            icon_key: iconKey ?? '',
-          });
-        } catch (cause) {
-          const failure = formatApiError(cause, '分类/图标更新失败');
-          message.warning(`声明版本已入库，但分类或图标更新失败：${failure.detail}`);
-        }
-      }
-      message.success(`连接声明已保存为草稿版本 v${version}；可在版本历史中发布`);
+      message.success(`连接声明已保存为草稿版本 v${version}；可在详情抽屉中发布`);
       onClose();
       onChanged();
     } catch (cause) {
@@ -507,7 +471,7 @@ export default function ConnectorEditModal({
         },
       }}>
       <div style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM, marginBottom: token.marginMD}}>
-        连接声明随版本制品落库（版本不可变）：保存后生成新草稿版本，发布仍走版本历史。
+        连接声明随版本制品落库（版本不可变）：保存后生成新草稿版本，发布走详情抽屉操作条。
         平台不收集任何密钥值——只登记键名，值由客户端 OS 钥匙串授权。
       </div>
       {!latest ? (
@@ -515,7 +479,7 @@ export default function ConnectorEditModal({
           type="error"
           showIcon
           title="该连接器尚无版本，无法回填连接声明"
-          description="请先在版本历史中上传连接器制品后再编辑连接。"
+          description="请先在详情抽屉中上传连接器制品后再编辑连接。"
         />
       ) : contentQuery.isLoading ? (
         <Skeleton active paragraph={{rows: 8}} />
@@ -540,29 +504,6 @@ export default function ConnectorEditModal({
           onFinish={submit}
           disabled={busy}
           initialValues={{version: nextPatchVersion(latest?.version)}}>
-          <section style={{marginBottom: token.marginMD}}>
-            <SectionTitle>基本信息</SectionTitle>
-            <Flex align="flex-start" gap={token.marginMD} style={{marginTop: token.marginSM}}>
-              <CapabilityIconPicker
-                value={capability.icon_key ?? null}
-                kind="connector"
-                sourceType={capability.source_type}
-                onChange={setIconSelection}
-                disabled={busy}
-                busy={busy}
-                label="图标"
-              />
-              <Flex vertical gap={token.marginSM} style={{flex: 1, minWidth: 0}}>
-                <Form.Item label="名称" style={{marginBottom: 0}}>
-                  <Input value={capability.name} disabled
-                    aria-label="名称（声明名，不可修改）" />
-                </Form.Item>
-                <Form.Item label="展示名称" style={{marginBottom: 0}}>
-                  <Input value={capability.display_name} disabled />
-                </Form.Item>
-              </Flex>
-            </Flex>
-          </section>
           <section style={{marginBottom: token.marginMD}}>
             <SectionTitle>版本与传输形态</SectionTitle>
             <Form.Item
@@ -678,17 +619,6 @@ export default function ConnectorEditModal({
                 </>
               )}
             </div>
-          </section>
-          <section>
-            <SectionTitle>分类</SectionTitle>
-            <Form.Item label="能力类别" style={{marginTop: token.marginSM, marginBottom: 0}}>
-              <CategorySelect
-                kind="connector"
-                value={categoryCode}
-                onChange={setCategoryCode}
-                disabled={busy}
-              />
-            </Form.Item>
           </section>
         </Form>
       )}

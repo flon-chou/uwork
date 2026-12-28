@@ -31,8 +31,10 @@ const capability: Capability = {
   capability_id: 'cap-skill-1',
   kind: 'skill',
   publisher: 'uwork',
+  name: 'skill-creator',
   display_name: '演示技能',
   summary: '摘要',
+  summary_override: null,
   status: 'draft',
   category_code: null,
   icon_key: 'icon-keep',
@@ -95,5 +97,75 @@ describe('EditInfoModal（M10 图标保留）', () => {
       'cap-skill-1',
       expect.objectContaining({icon_key: ''}),
     ));
+  });
+
+  it('名称显示声明名且只读；展示名称可编辑；保存不提交 name 字段', async () => {
+    renderModal();
+    await screen.findByText('编辑信息');
+
+    const declared = screen.getByLabelText('名称（声明名，不可修改）');
+    expect(declared).toHaveValue('skill-creator');
+    expect(declared).toBeDisabled();
+    const display = screen.getByLabelText('展示名称');
+    expect(display).toHaveValue('演示技能');
+    expect(display).not.toBeDisabled();
+
+    fireEvent.change(display, {target: {value: '技能创建'}});
+    fireEvent.click(screen.getByRole('button', {name: /保\s*存/}));
+
+    await waitFor(() => expect(updateCapabilityInfo).toHaveBeenCalledWith(
+      'cap-skill-1',
+      expect.objectContaining({
+        display_name: '技能创建',
+        summary: '摘要',
+        category_code: '',
+        icon_key: 'icon-keep',
+      }),
+    ));
+    const body = vi.mocked(updateCapabilityInfo).mock.calls[0][1];
+    expect(body).not.toHaveProperty('name');
+  });
+
+  it('展示名称为空时提示且不提交', async () => {
+    renderModal();
+    await screen.findByText('编辑信息');
+
+    fireEvent.change(screen.getByLabelText('展示名称'), {target: {value: '   '}});
+    fireEvent.click(screen.getByRole('button', {name: /保\s*存/}));
+
+    expect(await screen.findByText('展示名称不能为空')).toBeInTheDocument();
+    expect(updateCapabilityInfo).not.toHaveBeenCalled();
+  });
+
+  it('存在运营覆盖时提供「恢复自动描述」，点击后提交空串清除覆盖', async () => {
+    const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+    render(
+      <QueryClientProvider client={client}>
+        <AntdApp>
+          <EditInfoModal
+            capability={{...capability, summary: '运营覆盖', summary_override: '运营覆盖'}}
+            open
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+          />
+        </AntdApp>
+      </QueryClientProvider>,
+    );
+    await screen.findByText('编辑信息');
+
+    fireEvent.click(await screen.findByRole('button', {name: '恢复自动描述'}));
+    fireEvent.click(screen.getByRole('button', {name: /保\s*存/}));
+
+    await waitFor(() => expect(updateCapabilityInfo).toHaveBeenCalledWith(
+      'cap-skill-1',
+      expect.objectContaining({summary: ''}),
+    ));
+  });
+
+  it('无运营覆盖时不显示「恢复自动描述」', async () => {
+    renderModal();
+    await screen.findByText('编辑信息');
+
+    expect(screen.queryByRole('button', {name: '恢复自动描述'})).toBeNull();
   });
 });

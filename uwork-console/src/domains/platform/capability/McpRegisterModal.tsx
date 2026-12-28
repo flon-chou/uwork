@@ -176,6 +176,7 @@ export function credentialsFromParsed(parsed: ParsedMcpJson): ParsedCredentials 
 }
 
 interface FormValues {
+  name?: string;
   display_name?: string;
   summary?: string;
   command?: string;
@@ -229,6 +230,8 @@ export default function McpRegisterModal({
   const submitDeclaration = async (
     declaration: {
       transport: 'stdio' | 'http';
+      /** 声明名（V38；可选，缺省服务端回退展示名称）。 */
+      name?: string;
       display_name: string;
       /** 可选描述（C6）：空白由服务端落 null。 */
       summary?: string;
@@ -283,8 +286,10 @@ export default function McpRegisterModal({
   );
 
   const submitForm = async (values: FormValues) => {
-    const displayName = values.display_name?.trim();
-    if (!displayName) {
+    const declaredName = values.name?.trim() ?? '';
+    const displayName = values.display_name?.trim() ?? '';
+    if (!declaredName && !displayName) {
+      message.warning('请至少填写名称或展示名称');
       return;
     }
     const keyError = currentKeysError();
@@ -296,7 +301,8 @@ export default function McpRegisterModal({
     await submitDeclaration(
       {
         transport,
-        display_name: displayName,
+        ...(declaredName ? {name: declaredName} : {}),
+        display_name: displayName || declaredName,
         summary: values.summary?.trim() || undefined,
         ...(transport === 'stdio'
           ? {
@@ -324,11 +330,13 @@ export default function McpRegisterModal({
       return;
     }
     parsed.warnings.forEach(warning => message.warning(warning));
-    // mcpServers 包裹格式：名称未填时用 server 键名回填
-    const displayName = form.getFieldValue('display_name')?.trim()
-      || parsed.serverName?.trim();
-    if (!displayName) {
-      message.error('请输入名称（mcpServers 包裹格式可用键名自动回填）');
+    // mcpServers 包裹格式：名称未填时用 server 键名回填声明名；展示名称可选
+    const declaredName = form.getFieldValue('name')?.trim()
+      || parsed.serverName?.trim()
+      || '';
+    const displayName = String(form.getFieldValue('display_name') ?? '').trim();
+    if (!declaredName && !displayName) {
+      message.error('请输入名称或展示名称（mcpServers 包裹格式可用键名自动回填）');
       return;
     }
     const {authType: parsedAuth, drafts} = credentialsFromParsed(parsed);
@@ -344,7 +352,8 @@ export default function McpRegisterModal({
     await submitDeclaration(
       {
         transport: parsed.transport,
-        display_name: displayName,
+        ...(declaredName ? {name: declaredName} : {}),
+        display_name: displayName || declaredName,
         summary: String(form.getFieldValue('summary') ?? '').trim() || undefined,
         ...(parsed.transport === 'stdio'
           ? {command: parsed.command, args: parsed.args}
@@ -374,9 +383,9 @@ export default function McpRegisterModal({
         command: parsed.command,
         args: parsed.args.join(' '),
         url: parsed.url,
-        ...(form.getFieldValue('display_name')?.trim() || !parsed.serverName
+        ...(form.getFieldValue('name')?.trim() || !parsed.serverName
           ? {}
-          : {display_name: parsed.serverName}),
+          : {name: parsed.serverName}),
       });
       setInputMode('form');
     } catch (error) {
@@ -458,14 +467,20 @@ export default function McpRegisterModal({
               busy={busy}
               label="图标"
             />
-            <Form.Item
-              name="display_name"
-              label={inputMode === 'json' ? '名称（留空取 mcpServers 键名）' : '名称'}
-              rules={inputMode === 'form'
-                ? [{required: true, message: '请输入名称'}] : []}
-              style={{flex: 1, marginBottom: 0}}>
-              <Input />
-            </Form.Item>
+            <Flex vertical gap={token.marginSM} style={{flex: 1, minWidth: 0}}>
+              <Form.Item
+                name="name"
+                label="名称"
+                style={{marginBottom: 0}}>
+                <Input placeholder="能力声明名（如 fetch，可留空取展示名称）" />
+              </Form.Item>
+              <Form.Item
+                name="display_name"
+                label="展示名称"
+                style={{marginBottom: 0}}>
+                <Input placeholder="默认显示名称（可留空，留空取名称）" />
+              </Form.Item>
+            </Flex>
           </Flex>
           <Form.Item
             name="summary"

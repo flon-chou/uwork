@@ -349,8 +349,10 @@ export default function SkillEditorPage() {
         capability_id: capability.capability_id,
         kind: 'skill',
         publisher: capability.publisher,
+        name: capability.name ?? capability.display_name,
         display_name: capability.display_name,
         summary: capability.summary,
+        summary_override: capability.summary_override ?? null,
         status: capability.status,
         category_code: capability.category_code,
         // M10：编辑信息保存必须保留已有图标（缺省会被服务端按空串清除）

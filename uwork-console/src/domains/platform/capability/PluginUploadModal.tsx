@@ -343,6 +343,11 @@ export default function PluginUploadModal({
                   label: '能力标识',
                   children: <Typography.Text code>{manifest.capability_id}</Typography.Text>,
                 },
+                {
+                  key: 'name',
+                  label: '名称',
+                  children: staging.parse_result.name || manifest.display_name || '—',
+                },
                 {key: 'version', label: '版本', children: `v${manifest.version}`},
                 {key: 'entries', label: '条目数', children: String(staging.parse_result.entry_count)},
                 {

@@ -41,6 +41,7 @@ const capability: Capability = {
   capability_id: 'cnabcdefghij',
   kind: 'connector',
   publisher: 'mcp',
+  name: 'demo-connector',
   display_name: '演示连接器',
   summary: 's',
   status: 'published',
@@ -142,6 +143,26 @@ describe('composeConnectorJson（C1 契约同锚：name→key_ref 映射＋auth_
     });
     expect(none.headers_key_refs).toEqual({});
     expect(none.credential_keys).toEqual([]);
+  });
+
+  it('入口清单写入声明名 name（V38）', () => {
+    const connector = composeConnectorJson('cnabcdefghij', {
+      transport: 'stdio',
+      command: 'npx',
+      args: [],
+      authType: 'none',
+      credentialKeys: [],
+    }, 'fetch');
+    expect(connector.name).toBe('fetch');
+    // 未提供声明名时不写空 name（服务端按缺失回退展示名）
+    const unnamed = composeConnectorJson('cnabcdefghij', {
+      transport: 'stdio',
+      command: 'npx',
+      args: [],
+      authType: 'none',
+      credentialKeys: [],
+    });
+    expect(unnamed).not.toHaveProperty('name');
   });
 
   it('键集校验与 C1 同口径（命名/重复/bearer 单键/custom-header 至少一键）', () => {

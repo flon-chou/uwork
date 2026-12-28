@@ -19,6 +19,7 @@ const capability: Capability = {
   capability_id: 'cap-plugin',
   kind: 'plugin',
   publisher: '平台',
+  name: 'archive-plugin',
   display_name: '档案整理插件',
   summary: '组合文档解析与归档技能',
   status: 'published',

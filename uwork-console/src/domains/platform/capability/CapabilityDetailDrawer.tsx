@@ -399,11 +399,13 @@ export default function CapabilityDetailDrawer({
         />
       )}
       <Descriptions column={2} size="small" items={[
-        {key: 'name', label: '名称', children: capability.display_name},
+        {key: 'name', label: '名称', children: capability.name || '—'},
+        {key: 'display_name', label: '展示名称', children: capability.display_name},
         {key: 'kind', label: '类型', children: meta.label},
         {key: 'publisher', label: '发布者', children: capability.publisher},
         {key: 'status', label: '状态', children: <StatusTag status={capability.status} />},
-        {key: 'summary', label: '摘要', children: capability.summary ?? '—', span: 2},
+        {key: 'id', label: '能力 ID', children: <Typography.Text code>{capability.capability_id}</Typography.Text>},
+        {key: 'summary', label: '描述', children: capability.summary ?? '—', span: 2},
         {
           key: 'source',
           label: '来源',
@@ -431,7 +433,6 @@ export default function CapabilityDetailDrawer({
           ),
           span: 2,
         },
-        {key: 'id', label: '能力 ID', children: <Typography.Text code>{capability.capability_id}</Typography.Text>, span: 2},
       ]} />
       <Typography.Title level={2} style={{marginTop: 24}}>内容预览</Typography.Title>
       {versions.length === 0 ? (

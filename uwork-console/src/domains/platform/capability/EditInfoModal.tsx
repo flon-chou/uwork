@@ -1,8 +1,10 @@
-// 编辑信息弹窗（§7.4：插件/技能/连接器三类共用）：仅改能力级 display_name/summary/category_code/icon_key，
-// 身份锚点（capability_id/kind/publisher/manifest）禁改（服务端强制，界面不提供入口）。
-// 版式（2026-12-04 R5）：图标左上、只读身份「名称」与「展示名称」同排、「描述」在下、能力类别同表单；
-// 图标保存时才注册（R4），与字段同一次保存提交。
+// 编辑信息弹窗（§7.4：插件/技能/连接器三类共用）：运营面仅改 display_name/summary(覆盖)/category_code/icon_key，
+// 声明名 name、身份锚点（capability_id/kind/publisher/manifest）与派生 summary 禁改（服务端强制，界面只读）。
+// 版式（2026-12-04 R5）：图标左上、只读身份「名称」（V38 显示声明名 name）与「展示名称」同排、「描述」在下、
+// 能力类别同表单；图标保存时才注册（R4），与字段同一次保存提交。
 // 版式（2026-12-04 T3-3）：市场 recipe 弹窗表面＋组标题＋间距（无内层分区卡）＋底部操作条右对齐。
+// 描述覆盖（V38）：预填有效 summary；存在运营覆盖（summary_override!=null）时提供「恢复自动描述」
+// （提交空串清覆盖恢复派生值）。
 
 import {Alert, App, Button, Flex, Form, Input, Modal, theme} from 'antd';
 import {useEffect, useState, type ReactNode} from 'react';
@@ -53,7 +55,7 @@ export default function EditInfoModal({
 
   const submit = async () => {
     if (!displayName.trim()) {
-      message.warning('名称不能为空');
+      message.warning('展示名称不能为空');
       return;
     }
     setBusy(true);
@@ -125,9 +127,9 @@ export default function EditInfoModal({
             <Flex vertical gap={token.marginSM} style={{flex: 1, minWidth: 0}}>
               <Form.Item label="名称" style={{marginBottom: 0}}>
                 <Input
-                  value={capability.capability_id}
+                  value={capability.name}
                   disabled
-                  aria-label="名称（身份，不可修改）"
+                  aria-label="名称（声明名，不可修改）"
                 />
               </Form.Item>
               <Form.Item label="展示名称" required style={{marginBottom: 0}}>
@@ -135,12 +137,24 @@ export default function EditInfoModal({
                   value={displayName}
                   maxLength={128}
                   placeholder="展示名称"
+                  aria-label="展示名称"
                   onChange={event => setDisplayName(event.target.value)}
                 />
               </Form.Item>
             </Flex>
           </Flex>
-          <Form.Item label="描述" style={{marginTop: token.marginMD, marginBottom: 0}}>
+          <Form.Item
+            label="描述"
+            style={{marginTop: token.marginMD, marginBottom: 0}}
+            extra={capability.summary_override != null && summary !== '' ? (
+              <Button
+                type="link"
+                size="small"
+                style={{padding: 0}}
+                onClick={() => setSummary('')}>
+                恢复自动描述
+              </Button>
+            ) : undefined}>
             <Input.TextArea
               value={summary}
               rows={3}

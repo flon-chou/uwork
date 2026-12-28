@@ -41,8 +41,13 @@ export interface Capability extends CapabilitySource {
   capability_id: string;
   kind: CapabilityKind;
   publisher: string;
+  /** 声明名（V38；入口清单 name，缺失回退 display_name；仅管理面下发，视为只读）。 */
+  name: string;
   display_name: string;
+  /** 有效描述：COALESCE(summary_override, 派生 summary)。 */
   summary?: string | null;
+  /** 运营覆盖描述（V38；null＝无覆盖，提交空串＝清除恢复自动）。 */
+  summary_override?: string | null;
   status: CapabilityStatus;
   /** 能力级图标键（V15；只命中本地动态注册表，禁远程 URL）。 */
   icon_key?: string | null;
@@ -240,6 +245,8 @@ export interface PluginComponentBinding {
 /** 阶段一解析结果（确认页预览：清单/条目数/解压大小/扫描结论/组件绑定）。 */
 export interface PluginParseResult {
   manifest: PluginManifest;
+  /** 入口清单声明名（V38：plugin.json name 优先，缺失回退 manifest.display_name）。 */
+  name?: string | null;
   entry_count: number;
   uncompressed_bytes: number;
   scan_verdict: string;
@@ -250,8 +257,10 @@ export interface PluginParseResult {
 export interface PluginExistingCapability {
   capability_id: string;
   publisher: string;
+  name?: string | null;
   display_name: string;
   summary?: string | null;
+  summary_override?: string | null;
   status: CapabilityStatus;
   icon_key?: string | null;
   category_code?: string | null;
@@ -513,8 +522,11 @@ export interface SkillDraftFiles {
     capability_id: string;
     kind: CapabilityKind;
     publisher: string;
+    /** 声明名（V38；管理面下发）。 */
+    name?: string | null;
     display_name: string;
     summary?: string | null;
+    summary_override?: string | null;
     status: CapabilityStatus;
     category_code?: string | null;
     /** 能力级图标键（M10：编辑器投影携带，编辑信息保存不得清空）。 */

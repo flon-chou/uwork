@@ -120,7 +120,7 @@ describe('McpRegisterModal（R3）', () => {
         }),
       },
     });
-    fireEvent.change(screen.getByLabelText('名称（留空取 mcpServers 键名）'), {
+    fireEvent.change(screen.getByLabelText('名称'), {
       target: {value: 'JSON 服务器'},
     });
     submit();
@@ -210,5 +210,30 @@ describe('McpRegisterModal（R3）', () => {
     await waitFor(() => expect(importManualMcp).toHaveBeenCalled());
     const payload = vi.mocked(importManualMcp).mock.calls[0][0];
     expect((payload as {summary?: string}).summary).toBeUndefined();
+  });
+
+  it('V38：名称（声明名）与展示名称分栏均可提交', async () => {
+    renderModal();
+    fireEvent.change(screen.getByLabelText('名称'), {target: {value: 'fetch'}});
+    fireEvent.change(screen.getByLabelText('展示名称'), {target: {value: '抓取'}});
+    fireEvent.change(screen.getByLabelText('启动命令'), {target: {value: 'npx'}});
+    submit();
+
+    await waitFor(() => expect(importManualMcp).toHaveBeenCalled());
+    expect(vi.mocked(importManualMcp).mock.calls[0][0]).toMatchObject({
+      name: 'fetch', display_name: '抓取',
+    });
+  });
+
+  it('V38：展示名称留空时回退为名称', async () => {
+    renderModal();
+    fireEvent.change(screen.getByLabelText('名称'), {target: {value: 'fallback-name'}});
+    fireEvent.change(screen.getByLabelText('启动命令'), {target: {value: 'npx'}});
+    submit();
+
+    await waitFor(() => expect(importManualMcp).toHaveBeenCalled());
+    expect(vi.mocked(importManualMcp).mock.calls[0][0]).toMatchObject({
+      name: 'fallback-name', display_name: 'fallback-name',
+    });
   });
 });

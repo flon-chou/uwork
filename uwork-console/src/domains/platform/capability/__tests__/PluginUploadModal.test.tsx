@@ -45,6 +45,7 @@ function staging(options?: {
         version: '1.0.0',
         display_name: '演示插件',
       },
+      name: 'demo-plugin',
       default_summary: options?.defaultSummary ?? null,
       entry_count: 2,
       uncompressed_bytes: 2048,
@@ -119,6 +120,14 @@ describe('PluginUploadModal（T3-2 描述预填）', () => {
     pickZip();
 
     expect(await summaryBox()).toHaveValue('既有摘要');
+  });
+
+  it('确认预览显示入口清单声明名（V38）', async () => {
+    vi.mocked(uploadPluginZip).mockResolvedValueOnce(staging());
+    renderModal();
+    pickZip();
+
+    expect(await screen.findByText('demo-plugin')).toBeInTheDocument();
   });
 
   it('清单无该字段：描述留空并按空串提交（与现状一致）', async () => {

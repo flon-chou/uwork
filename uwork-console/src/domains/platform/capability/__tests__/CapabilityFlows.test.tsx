@@ -45,6 +45,7 @@ const capability: Capability = {
   capability_id: 'cap-skill',
   kind: 'skill',
   publisher: '平台',
+  name: 'proofread-skill',
   display_name: '公文校对技能',
   summary: '检查公文格式与用语',
   status: 'published',
@@ -145,6 +146,9 @@ describe('能力创建与详情', () => {
     renderDrawer(capability, {onUpload});
 
     expect(screen.getByText('公文校对技能')).toBeInTheDocument();
+    // 名称（声明名）/展示名称/能力 ID 三行并存
+    expect(screen.getByText('proofread-skill')).toBeInTheDocument();
+    expect(screen.getByText('展示名称')).toBeInTheDocument();
     expect(screen.getByText('cap-skill')).toBeInTheDocument();
     expect(screen.getByText('1.0.0')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', {name: '上传新版本'}));

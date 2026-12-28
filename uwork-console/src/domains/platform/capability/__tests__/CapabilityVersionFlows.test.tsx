@@ -16,6 +16,7 @@ const CAPABILITY: Capability = {
   capability_id: 'cap123',
   kind: 'skill',
   publisher: 'uwork',
+  name: 'demo-skill',
   display_name: '演示技能',
   status: 'published',
   versions: [

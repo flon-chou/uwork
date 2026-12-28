@@ -58,10 +58,16 @@ export interface ConnectorDeclarationValues {
 export function composeConnectorJson(
   capabilityId: string,
   values: ConnectorDeclarationValues,
+  name?: string,
 ): Record<string, unknown> {
   const target = values.transport === 'stdio' ? 'env' : 'header';
   const authType: AuthType = values.transport === 'stdio' ? 'none' : values.authType;
   const connector: Record<string, unknown> = {mcp_type: values.transport};
+  // 入口清单声明名（V38）：缺省不写，服务端按缺失回退展示名
+  const declaredName = name?.trim();
+  if (declaredName) {
+    connector.name = declaredName;
+  }
   if (values.transport === 'stdio') {
     connector.command = values.command ?? '';
     connector.args = values.args;
@@ -277,7 +283,8 @@ export default function ConnectorEditModal({
         latest?.capability_json as Record<string, unknown> | undefined,
         version,
       );
-      const connector = composeConnectorJson(capability.capability_id, declaration);
+      const connector = composeConnectorJson(
+        capability.capability_id, declaration, capability.name);
       const bytes = buildStoreZip([
         {name: 'capability.json', content: JSON.stringify(manifest, null, 2)},
         {name: 'connector.json', content: JSON.stringify(connector, null, 2)},
@@ -295,10 +302,10 @@ export default function ConnectorEditModal({
       const iconChanged = (capability.icon_key ?? null) !== iconKey;
       if (categoryChanged || iconChanged) {
         try {
-          // 服务端 PUT info 要求 display_name；摘要随当前值回传（不误清）
+          // 服务端 PUT info 要求 display_name；摘要只回传既有运营覆盖（无覆盖留空，不把派生值写成覆盖）
           await updateCapabilityInfo(capability.capability_id, {
             display_name: capability.display_name,
-            summary: capability.summary ?? '',
+            summary: capability.summary_override ?? '',
             category_code: nextCategory ?? '',
             icon_key: iconKey ?? '',
           });
@@ -374,8 +381,8 @@ export default function ConnectorEditModal({
             />
             <Flex vertical gap={token.marginSM} style={{flex: 1, minWidth: 0}}>
               <Form.Item label="名称" style={{marginBottom: 0}}>
-                <Input value={capability.capability_id} disabled
-                  aria-label="名称（身份，不可修改）" />
+                <Input value={capability.name} disabled
+                  aria-label="名称（声明名，不可修改）" />
               </Form.Item>
               <Form.Item label="展示名称" style={{marginBottom: 0}}>
                 <Input value={capability.display_name} disabled />

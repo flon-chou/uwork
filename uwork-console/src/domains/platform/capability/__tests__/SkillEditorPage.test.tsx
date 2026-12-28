@@ -20,8 +20,10 @@ vi.mock('@/api/catalog', async importOriginal => ({
       capability_id: 'cap-skill-1',
       kind: 'skill',
       publisher: 'uwork',
+      name: 'skill-creator',
       display_name: '演示技能',
       summary: '摘要',
+      summary_override: null,
       status: 'draft',
       category_code: null,
     },
@@ -99,8 +101,10 @@ describe('SkillEditorPage（B-3：文件管理＋动作条 D6/D7）', () => {
         capability_id: 'cap-skill-1',
         kind: 'skill',
         publisher: 'uwork',
+        name: 'skill-creator',
         display_name: '演示技能',
         summary: '摘要',
+        summary_override: null,
         status: 'draft',
         category_code: null,
         icon_key: 'icon-keep',
@@ -112,6 +116,8 @@ describe('SkillEditorPage（B-3：文件管理＋动作条 D6/D7）', () => {
     renderEditor();
 
     fireEvent.click(await screen.findByLabelText('编辑信息'));
+    // 编辑信息弹窗「名称」显示声明名（非随机能力 ID）
+    expect(await screen.findByLabelText('名称（声明名，不可修改）')).toHaveValue('skill-creator');
     // AntD 按钮双汉字自动插空格（"保 存"）；弹层动画在重负载下 >1s，放宽等待
     fireEvent.click(await screen.findByRole('button', {name: /^保\s*存$/}, {timeout: 4000}));
 
@@ -119,6 +125,7 @@ describe('SkillEditorPage（B-3：文件管理＋动作条 D6/D7）', () => {
       'cap-skill-1',
       expect.objectContaining({icon_key: 'icon-keep'}),
     ));
+    expect(vi.mocked(updateCapabilityInfo).mock.calls[0][1]).not.toHaveProperty('name');
   });
 
   it('文件树提供新建文件/新建文件夹/上传文件/上传文件夹入口', async () => {

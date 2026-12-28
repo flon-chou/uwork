@@ -188,6 +188,7 @@ async def send_new(
     command: Any,
     *,
     capability_references: list[dict[str, Any]] | None = None,
+    prepared: Any = None,
 ) -> DispatchRecord:
     """官方 ``/chat/`` 重发：metadata 只带 client_message_id/operation/target。
 
@@ -198,11 +199,17 @@ async def send_new(
         attachment_meta_of(attachments, account_id, aid)
         for aid in command.payload.attachment_ids
     ]
+    text = prepared.text if prepared is not None else command.payload.text
+    content_parts = (
+        prepared.content_parts if prepared is not None and prepared.content_parts is not None
+        else ([p.model_dump() for p in command.payload.content_parts]
+              if command.payload.content_parts is not None else None)
+    )
     message, block_ids = user_message(
-        command.client_message_id, command.payload.text, metas,
-        content_parts=[p.model_dump() for p in command.payload.content_parts]
-        if command.payload.content_parts is not None else None,
+        command.client_message_id, text, metas,
+        content_parts=content_parts,
         capability_references=capability_references,
+        extra_metadata=prepared.extra_metadata if prepared is not None else None,
     )
     message["metadata"] = {
         **message["metadata"],

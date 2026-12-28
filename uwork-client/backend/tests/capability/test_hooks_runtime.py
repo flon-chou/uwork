@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -258,6 +260,46 @@ async def test_event_runs_all_handlers_same_input_and_merges(tmp_path: Path) -> 
     agg = await run_event("PreToolUse", bindings, _event("PreToolUse"), runner=local_runner)
     assert agg.decision == "deny" and agg.reasons == ("policy",)
     assert agg.failed and not agg.unavailable
+
+
+SEATBELT_OK = sys.platform == "darwin" and shutil.which("sandbox-exec") is not None
+
+
+@pytest.mark.skipif(not SEATBELT_OK, reason="需要 macOS sandbox-exec")
+async def test_default_runner_uses_sandbox_deny_default(tmp_path: Path) -> None:
+    plugin = tmp_path / "plugin"
+    plugin.mkdir()
+    data = tmp_path / "data"
+    outside = tmp_path / "outside.txt"
+    cmd = _script(
+        plugin,
+        "sbx",
+        'cat > "$PLUGIN_DATA/state.txt"\n'
+        f'echo bad > "{outside}" 2>/dev/null; echo "esc_rc=$?" > "$PLUGIN_DATA/esc.txt"\n'
+        'printf \'{"additional_context":"sandboxed"}\'\n',
+    )
+    result = await run_hook(Handler(command=cmd), _event("SessionStart"), plugin, data)
+    assert result.ok and result.decision == {"additional_context": "sandboxed"}
+    assert not outside.exists()
+    assert "esc_rc=1" in (data / "esc.txt").read_text(encoding="utf-8")
+
+
+async def test_default_runner_unavailable_sandbox_is_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from uwork_kernel.sandbox import config as sandbox_config
+
+    class _Unsupported:
+        supported = False
+        mode = sandbox_config.SandboxMode.UNAVAILABLE
+        reason = "unsupported_platform"
+
+    monkeypatch.setattr(sandbox_config, "detect_capability", lambda: _Unsupported())
+    plugin = tmp_path / "plugin"
+    plugin.mkdir()
+    cmd = _script(plugin, "nop", "read line > /dev/null\nexit 0\n")
+    result = await run_hook(Handler(command=cmd), _event("PreToolUse"), plugin, tmp_path / "d")
+    assert not result.ok and result.code == HOOKS_UNAVAILABLE
 
 
 def test_merge_userpromptsubmit_deny_discards_context() -> None:

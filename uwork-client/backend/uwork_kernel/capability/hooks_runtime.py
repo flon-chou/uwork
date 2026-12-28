@@ -105,7 +105,22 @@ def hook_env(plugin_root: str, plugin_data: str) -> dict[str, str]:
 
 async def _sandbox_runner(invocation: HookInvocation) -> ExecResult:
     """默认执行器：挂官方 BackendBase 沙箱接缝（沙箱不可用即 fail-closed）。"""
-    raise HookSandboxUnavailable("sandbox runtime unavailable")
+    from uwork_kernel.sandbox.backend import SandboxedBackend
+    from uwork_kernel.sandbox.config import SandboxConfig, SandboxUnavailableError
+
+    try:
+        config = SandboxConfig.for_plugin(
+            invocation.plugin_root,
+            invocation.plugin_data,
+            stdin_data=invocation.stdin,
+            env=invocation.env,
+        )
+        backend = SandboxedBackend(config)
+        return await backend.exec_shell(
+            list(invocation.argv), cwd=invocation.cwd, timeout=invocation.timeout
+        )
+    except (SandboxUnavailableError, ValueError, OSError) as exc:
+        raise HookSandboxUnavailable(str(exc)) from exc
 
 
 async def run_hook(

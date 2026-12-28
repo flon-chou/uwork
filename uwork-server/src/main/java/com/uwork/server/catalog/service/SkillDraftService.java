@@ -216,7 +216,52 @@ public class SkillDraftService {
         view.put("has_draft", draft.isPresent());
         view.put("base_version", draft.map(SkillDraftStore.DraftRow::baseVersion).orElse(null));
         view.put("files", draft.isPresent() ? store.list(capabilityId) : List.of());
+        // 已发布无草稿：编辑器展示最新已发布版本的只读文件树（内容预览走 readVersionContent）
+        String publishedVersion = null;
+        List<Map<String, Object>> publishedFiles = List.of();
+        if (draft.isEmpty() && "published".equals(info.capability().status())) {
+            Optional<CapabilityVersionDO> latest = capabilities.listVersions(capabilityId, true)
+                    .stream()
+                    .max((left, right) -> compareSemver(left.version(), right.version()));
+            if (latest.isPresent()) {
+                publishedVersion = latest.get().version();
+                publishedFiles = publishedArchiveFiles(latest.get().archiveUrl());
+            }
+        }
+        view.put("published_version", publishedVersion);
+        view.put("published_files", publishedFiles);
         return view;
+    }
+
+    /** 已发布版本只读文件清单（SKILL.md 与资源，不含 capability.json）；制品缺失/非法返回空表。 */
+    private List<Map<String, Object>> publishedArchiveFiles(String archiveUrl) {
+        byte[] archive;
+        try {
+            archive = storage.getBytes(archiveUrl);
+        } catch (ArtifactMissingException | IllegalArgumentException e) {
+            return List.of();
+        }
+        ParsedZip parsed;
+        try {
+            parsed = parseSkillZip(archive);
+        } catch (RuntimeException e) {
+            return List.of();
+        }
+        List<Map<String, Object>> files = new ArrayList<>();
+        Map<String, Object> skillMd = new LinkedHashMap<>();
+        skillMd.put("path", SKILL_MD);
+        skillMd.put("size", parsed.skillMd().getBytes(StandardCharsets.UTF_8).length);
+        files.add(skillMd);
+        for (ZipFile file : parsed.files()) {
+            if (MANIFEST.equals(file.path())) {
+                continue;
+            }
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("path", file.path());
+            entry.put("size", file.content().length);
+            files.add(entry);
+        }
+        return files;
     }
 
     public Map<String, Object> readFile(String capabilityId, String path) {

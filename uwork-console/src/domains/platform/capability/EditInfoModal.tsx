@@ -43,6 +43,7 @@ export default function EditInfoModal({
   const [error, setError] = useState<string | null>(null);
 
   // 打开时按能力现值回填（表单受控值恒为最新快照）
+  // 仅跟原始字段变化重置，避免父级重建 capability 对象引用时覆盖正在编辑的表单
   useEffect(() => {
     if (open) {
       setDisplayName(capability.display_name);
@@ -51,7 +52,15 @@ export default function EditInfoModal({
       setIconSelection(EMPTY_ICON_SELECTION);
       setError(null);
     }
-  }, [open, capability]);
+  }, [
+    open,
+    capability.capability_id,
+    capability.display_name,
+    capability.summary,
+    capability.summary_override,
+    capability.category_code,
+    capability.icon_key,
+  ]);
 
   const submit = async () => {
     if (!displayName.trim()) {
@@ -65,9 +74,9 @@ export default function EditInfoModal({
       const iconKey = await resolveIconSelection(
         capability.icon_key ?? null, iconSelection);
       // 描述覆盖（V38）：仅当运营改动了描述才写覆盖；未改动时回传既有覆盖（无覆盖留空），
-      // 避免把派生描述误写成 summary_override 而冻结自动刷新（与 ConnectorEditModal 同口径）。
-      const baseline = capability.summary ?? '';
-      const summaryPayload = summary === baseline
+      // 避免把派生描述误写成 summary_override 而冻结自动刷新（基线两边 trim 比较）。
+      const baseline = (capability.summary ?? '').trim();
+      const summaryPayload = summary.trim() === baseline
         ? (capability.summary_override ?? '')
         : summary;
       await updateCapabilityInfo(capability.capability_id, {

@@ -308,6 +308,36 @@ class SkillDraftServiceTest {
     }
 
     @Test
+    void listFilesExposesLatestPublishedFilesWhenNoDraft() throws IOException {
+        LinkedHashMap<String, String> entries = new LinkedHashMap<>();
+        entries.put("capability.json", "{}");
+        entries.put("SKILL.md", "---\nname: report\ndescription: 汇总\n---\n# 已发布\n");
+        entries.put("scripts/run.py", "print('v1')\n");
+        byte[] archive = zipOf(entries);
+        String archiveKey = artifacts.put(
+                CAPABILITY_ID + "/2.0.0/" + DigestUtil.sha256Hex(archive) + ".zip", archive);
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.of(
+                new CapabilityRepository.CapabilityInfoRow(capabilityRow("published"), null)));
+        when(capabilities.listVersions(CAPABILITY_ID, true)).thenReturn(List.of(
+                versionRow("1.9.0", "published", "missing"),
+                versionRow("2.0.0", "published", archiveKey)));
+
+        Map<String, Object> view = service.listFiles(CAPABILITY_ID);
+
+        assertThat(view.get("published_version")).isEqualTo("2.0.0");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> publishedFiles =
+                (List<Map<String, Object>>) view.get("published_files");
+        assertThat(publishedFiles).extracting(file -> file.get("path"))
+                .containsExactly("SKILL.md", "scripts/run.py");
+        assertThat(publishedFiles.get(0).get("size")).isEqualTo(
+                "---\nname: report\ndescription: 汇总\n---\n# 已发布\n"
+                        .getBytes(StandardCharsets.UTF_8).length);
+        // 草稿工作区文件表在无草稿时保持空表（只读视图走 published_files）
+        assertThat(view.get("files")).isEqualTo(List.of());
+    }
+
+    @Test
     void writeSkillMdRefreshesDerivedNotOverrideNorDisplay() {
         CapabilityDO row = new CapabilityDO(CAPABILITY_ID, "skill", "uwork", "技能创建", "旧", "draft",
                 "manual", null, null, null, null, null, Timestamp.from(Instant.now()),

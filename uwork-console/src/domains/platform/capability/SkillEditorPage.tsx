@@ -38,7 +38,7 @@ import {
   type GlobalToken,
 } from 'antd';
 import type {DataNode} from 'antd/es/tree';
-import {useQuery} from '@tanstack/react-query';
+import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {useEffect, useMemo, useState, type CSSProperties} from 'react';
 import {useNavigate, useParams} from 'react-router';
 import {
@@ -48,6 +48,7 @@ import {
   getSkillDraft,
   publishSkillDraft,
   readSkillDraftFile,
+  readVersionContent,
   revertSkillDraft,
   saveSkillDraftFile,
   uploadSkillDraftFile,
@@ -149,6 +150,7 @@ export default function SkillEditorPage() {
   const {resolved} = useThemeMode();
   const navigate = useNavigate();
   const {id} = useParams<{id: string}>();
+  const queryClient = useQueryClient();
 
   const draft = useQuery({
     queryKey: ['skill-draft', id],
@@ -158,7 +160,10 @@ export default function SkillEditorPage() {
   });
 
   const files = draft.data?.files ?? [];
+  const capability = draft.data?.capability ?? null;
+  const hasDraft = draft.data?.has_draft === true;
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [publishedSelectedPath, setPublishedSelectedPath] = useState<string | null>(null);
   const [editorValue, setEditorValue] = useState('');
   const [savedValue, setSavedValue] = useState('');
   const [saving, setSaving] = useState(false);
@@ -198,13 +203,57 @@ export default function SkillEditorPage() {
     enabled: Boolean(id) && selectedPath !== null,
     retry: false,
   });
+  const fileBusy = selectedPath !== null && (fileQuery.isLoading || fileQuery.isFetching);
+
+  // 已发布无草稿：只读文件树由后端 published_files 提供，入口内容经 readVersionContent 读取
+  const publishedVersion = draft.data?.published_version ?? null;
+  const publishedReadonly = Boolean(
+    draft.data && capability && !hasDraft && capability.status === 'published');
+  const publishedContent = useQuery({
+    queryKey: ['skill-published-content', id, publishedVersion],
+    queryFn: () => readVersionContent(id!, publishedVersion!),
+    enabled: Boolean(id) && publishedReadonly && publishedVersion !== null,
+    retry: false,
+  });
+  const publishedFiles = useMemo(() => {
+    if (!publishedReadonly) return [];
+    const listed = draft.data?.published_files ?? [];
+    if (listed.length > 0) return listed;
+    if (publishedContent.data) {
+      return [{path: publishedContent.data.entry_file, size: publishedContent.data.size}];
+    }
+    return [];
+  }, [publishedReadonly, draft.data?.published_files, publishedContent.data]);
+  const publishedTreeData = useMemo(
+    () => buildFileTree(publishedFiles, [], {marginXS: token.marginXS}),
+    [publishedFiles, token.marginXS],
+  );
+  useEffect(() => {
+    if (!publishedReadonly) {
+      setPublishedSelectedPath(null);
+      return;
+    }
+    const paths = publishedFiles.map(file => file.path);
+    if (publishedSelectedPath !== null && paths.includes(publishedSelectedPath)) return;
+    if (paths.includes('SKILL.md')) {
+      setPublishedSelectedPath('SKILL.md');
+    } else {
+      setPublishedSelectedPath(paths.length > 0 ? paths[0] : null);
+    }
+  }, [publishedReadonly, publishedFiles, publishedSelectedPath]);
+
+  // 切换文件时先清空编辑态，避免旧文件内容被保存到新文件
+  useEffect(() => {
+    setEditorValue('');
+    setSavedValue('');
+  }, [selectedPath]);
 
   useEffect(() => {
-    if (fileQuery.data && fileQuery.data.path === selectedPath) {
-      setEditorValue(fileQuery.data.content);
-      setSavedValue(fileQuery.data.content);
-    }
-  }, [fileQuery.data, selectedPath]);
+    if (!fileQuery.data || fileQuery.data.path !== selectedPath) return;
+    if (dirty) return;
+    setEditorValue(fileQuery.data.content);
+    setSavedValue(fileQuery.data.content);
+  }, [fileQuery.data, selectedPath, dirty]);
 
   const switchFile = (path: string) => {
     if (path === selectedPath) return;
@@ -222,11 +271,16 @@ export default function SkillEditorPage() {
   };
 
   const save = async () => {
-    if (!id || !selectedPath || !dirty || saving) return;
+    if (!id || !selectedPath || !dirty || saving || !hasDraft || fileBusy) return;
     setSaving(true);
     try {
       await saveSkillDraftFile(id, selectedPath, editorValue);
       setSavedValue(editorValue);
+      // 保存后刷新查询缓存：切走再切回不得先显示旧缓存内容
+      queryClient.setQueryData(['skill-draft-file', id, selectedPath], {
+        path: selectedPath,
+        content: editorValue,
+      });
       message.success('草稿已保存');
       if (selectedPath === 'SKILL.md') {
         // frontmatter 为事实源：保存后刷新能力级展示字段
@@ -278,7 +332,7 @@ export default function SkillEditorPage() {
       setPathModal(null);
       message.success(`已新建 ${path}`);
       await draft.refetch();
-      setSelectedPath(path);
+      switchFile(path);
     } catch (cause) {
       message.error(errorText(cause, '新建文件失败，请稍后重试'));
     }
@@ -292,7 +346,7 @@ export default function SkillEditorPage() {
       setPendingFolders(previous => previous.filter(folder => !path.startsWith(`${folder}/`)));
       message.success(`已上传 ${path}`);
       await draft.refetch();
-      setSelectedPath(path);
+      switchFile(path);
     } catch (cause) {
       message.error(errorText(cause, `上传失败：${path}`));
     } finally {
@@ -316,17 +370,31 @@ export default function SkillEditorPage() {
 
   const removeSelectedFile = async () => {
     if (!id || !selectedPath || selectedPath === 'SKILL.md') return;
-    setUploading(true);
-    try {
-      await deleteSkillDraftFile(id, selectedPath);
-      message.success(`已删除 ${selectedPath}`);
-      setSelectedPath(null);
-      await draft.refetch();
-    } catch (cause) {
-      message.error(errorText(cause, '删除失败，请稍后重试'));
-    } finally {
-      setUploading(false);
+    const target = selectedPath;
+    const run = async () => {
+      setUploading(true);
+      try {
+        await deleteSkillDraftFile(id, target);
+        message.success(`已删除 ${target}`);
+        setSelectedPath(null);
+        await draft.refetch();
+      } catch (cause) {
+        message.error(errorText(cause, '删除失败，请稍后重试'));
+      } finally {
+        setUploading(false);
+      }
+    };
+    if (dirty) {
+      modal.confirm({
+        title: '存在未保存的修改',
+        content: `删除 ${target} 将丢弃未保存的修改，是否继续？`,
+        okText: '丢弃并删除',
+        cancelText: '取消',
+        onOk: () => run(),
+      });
+      return;
     }
+    await run();
   };
 
   const beginPublish = async () => {
@@ -342,8 +410,6 @@ export default function SkillEditorPage() {
     }
   };
 
-  const capability = draft.data?.capability ?? null;
-  const hasDraft = draft.data?.has_draft === true;
   const capabilityForInfo: Capability | null = capability
     ? {
         capability_id: capability.capability_id,
@@ -374,14 +440,25 @@ export default function SkillEditorPage() {
     setPublishOpen(true);
   };
   // 全页唯一状态位：保存态与发布提示合并（底栏左侧）
+  const noDraftReason = capability && !hasDraft
+    ? capability.status === 'published'
+      ? '生成草稿基线后可编辑并发布'
+      : capability.status === 'retired'
+        ? '已下架，不可编辑或发布'
+        : '草稿工作区缺失，不可编辑或发布'
+    : null;
   const statusText = saving
     ? '保存中…'
     : dirty
       ? '未保存修改；发布前须先保存草稿'
       : hasDraft
         ? '已保存；草稿保存后可发布版本'
-        : '草稿保存后即可发布版本';
+        : noDraftReason ?? '草稿保存后即可发布版本';
   const statusState = saving ? 'saving' : dirty ? 'dirty' : 'saved';
+  const saveDisabledReason = noDraftReason
+    ?? (fileBusy ? '文件加载中，暂不可保存' : !dirty ? '没有需要保存的修改' : null);
+  const publishDisabledReason = noDraftReason
+    ?? (dirty ? '发布前须先保存草稿' : null);
   // 告警栈按需渲染（含无草稿三态与加载/失败），避免空容器留下分隔线
   const showAlertStack = draft.isError
     || draft.isLoading
@@ -474,6 +551,96 @@ export default function SkillEditorPage() {
             {draft.data && capability && !hasDraft && capability.status === 'draft' && (
               <Alert type="error" showIcon title="草稿工作区缺失，请重新创建技能草稿" />
             )}
+          </div>
+        )}
+
+        {publishedReadonly && (
+          <div className="mk-editor-body">
+            {treeCollapsed ? (
+              <div className="mk-editor-rail">
+                <Tooltip title="展开文件树">
+                  <Button
+                    type="text"
+                    icon={<MenuUnfoldOutlined />}
+                    aria-label="展开文件树"
+                    style={controlStyle(token)}
+                    onClick={() => setTreeCollapsed(false)}
+                  />
+                </Tooltip>
+              </div>
+            ) : (
+              <aside className="mk-editor-tree" aria-label="已发布版本文件">
+                <Flex align="center" gap={token.marginXS} className="mk-editor-tree-head">
+                  <span className="mk-editor-tree-title">已发布文件</span>
+                  <MarketChip tone="muted">只读</MarketChip>
+                  {publishedVersion && <MarketChip tone="muted">v{publishedVersion}</MarketChip>}
+                  <div style={{flex: 1, minWidth: 0}} />
+                  <Tooltip title="折叠文件树">
+                    <Button type="text" size="small" icon={<MenuFoldOutlined />}
+                      aria-label="折叠文件树" onClick={() => setTreeCollapsed(true)} />
+                  </Tooltip>
+                </Flex>
+                <div className="mk-editor-tree-scroll">
+                  {publishedFiles.length === 0 && publishedContent.isLoading ? (
+                    <Skeleton active paragraph={{rows: 4}} />
+                  ) : publishedFiles.length === 0 ? (
+                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无已发布文件" />
+                  ) : (
+                    <Tree
+                      className="mk-editor-tree-view"
+                      showLine={{showLeafIcon: false}}
+                      showIcon={false}
+                      defaultExpandAll
+                      blockNode
+                      selectedKeys={publishedSelectedPath ? [publishedSelectedPath] : []}
+                      treeData={publishedTreeData}
+                      onSelect={keys => {
+                        const key = String(keys[0] ?? '');
+                        if (key && publishedFiles.some(file => file.path === key)) {
+                          setPublishedSelectedPath(key);
+                        }
+                      }}
+                    />
+                  )}
+                </div>
+              </aside>
+            )}
+            <div className="mk-editor-main">
+              <Flex align="center" gap={token.marginSM} className="mk-editor-main-head">
+                <Typography.Text code>{publishedSelectedPath ?? '已发布版本'}</Typography.Text>
+                <span className="mk-editor-hint">
+                  {publishedVersion ? `只读预览（v${publishedVersion}）` : '只读预览'}
+                </span>
+              </Flex>
+              <div className="mk-editor-content">
+                {publishedVersion === null ? (
+                  <Empty description="暂无已发布版本" />
+                ) : publishedContent.isLoading ? (
+                  <Skeleton active paragraph={{rows: 6}} />
+                ) : publishedContent.isError ? (
+                  <Alert
+                    type="error"
+                    showIcon
+                    title={errorText(publishedContent.error, '已发布版本内容读取失败，请稍后重试')}
+                    action={<Button onClick={() => void publishedContent.refetch()}>重试</Button>}
+                  />
+                ) : publishedContent.data ? (
+                  publishedSelectedPath === null
+                    || publishedSelectedPath === publishedContent.data.entry_file ? (
+                      <div className="mk-editor-pane mk-editor-preview">
+                        <MarketMarkdown source={publishedContent.data.content} />
+                      </div>
+                    ) : (
+                      <Empty
+                        image={Empty.PRESENTED_IMAGE_SIMPLE}
+                        description="只读预览仅展示入口文件，生成草稿基线后可查看该文件"
+                      />
+                    )
+                ) : (
+                  <Empty description="暂无已发布内容" />
+                )}
+              </div>
+            </div>
           </div>
         )}
 
@@ -609,22 +776,30 @@ export default function SkillEditorPage() {
             {statusText}
           </span>
           <div style={{flex: 1, minWidth: 0}} />
-          <Button
-            icon={<SaveOutlined />}
-            disabled={!dirty}
-            loading={saving}
-            style={controlStyle(token)}
-            onClick={() => void save()}>
-            保存草稿
-          </Button>
-          <Button
-            type="primary"
-            icon={<SendOutlined />}
-            disabled={!hasDraft || dirty}
-            style={controlStyle(token)}
-            onClick={openPublish}>
-            发布
-          </Button>
+          <Tooltip title={saveDisabledReason ?? undefined}>
+            <span style={{display: 'inline-flex'}}>
+              <Button
+                icon={<SaveOutlined />}
+                disabled={!hasDraft || !dirty || fileBusy}
+                loading={saving}
+                style={controlStyle(token)}
+                onClick={() => void save()}>
+                保存草稿
+              </Button>
+            </span>
+          </Tooltip>
+          <Tooltip title={publishDisabledReason ?? undefined}>
+            <span style={{display: 'inline-flex'}}>
+              <Button
+                type="primary"
+                icon={<SendOutlined />}
+                disabled={!hasDraft || dirty}
+                style={controlStyle(token)}
+                onClick={openPublish}>
+                发布
+              </Button>
+            </span>
+          </Tooltip>
         </div>
       </div>
 

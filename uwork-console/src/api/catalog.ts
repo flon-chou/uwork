@@ -535,6 +535,9 @@ export interface SkillDraftFiles {
   has_draft: boolean;
   base_version?: string | null;
   files: SkillDraftFileEntry[];
+  /** 已发布无草稿时的最新已发布版本号与只读文件树（编辑器只读视图）。 */
+  published_version?: string | null;
+  published_files?: SkillDraftFileEntry[];
 }
 
 export interface SkillDraftPublishResult {

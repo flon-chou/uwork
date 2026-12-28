@@ -206,4 +206,82 @@ describe('EditInfoModal（M10 图标保留）', () => {
 
     expect(screen.queryByRole('button', {name: '恢复自动描述'})).toBeNull();
   });
+
+  it('父级重建 capability 对象引用时不重置正在编辑的表单', async () => {
+    const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+    const {rerender} = render(
+      <QueryClientProvider client={client}>
+        <AntdApp>
+          <EditInfoModal capability={capability} open onClose={vi.fn()} onSaved={vi.fn()} />
+        </AntdApp>
+      </QueryClientProvider>,
+    );
+    await screen.findByText('编辑信息');
+    fireEvent.change(screen.getByLabelText('展示名称'), {target: {value: '正在编辑'}});
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <AntdApp>
+          <EditInfoModal
+            capability={{...capability}}
+            open
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+          />
+        </AntdApp>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByLabelText('展示名称')).toHaveValue('正在编辑');
+  });
+
+  it('描述基线按 trim 比较：仅首尾空白差异不回写运营覆盖', async () => {
+    const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+    render(
+      <QueryClientProvider client={client}>
+        <AntdApp>
+          <EditInfoModal
+            capability={{...capability, summary: '摘要 '}}
+            open
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+          />
+        </AntdApp>
+      </QueryClientProvider>,
+    );
+    await screen.findByText('编辑信息');
+
+    fireEvent.change(screen.getByLabelText('描述'), {target: {value: '摘要'}});
+    fireEvent.click(screen.getByRole('button', {name: /保\s*存/}));
+
+    await waitFor(() => expect(updateCapabilityInfo).toHaveBeenCalledWith(
+      'cap-skill-1',
+      expect.objectContaining({summary: ''}),
+    ));
+  });
+
+  it('恢复自动描述后取消不提交，描述保持原有效值', async () => {
+    const onClose = vi.fn();
+    const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+    render(
+      <QueryClientProvider client={client}>
+        <AntdApp>
+          <EditInfoModal
+            capability={{...capability, summary: '运营覆盖', summary_override: '运营覆盖'}}
+            open
+            onClose={onClose}
+            onSaved={vi.fn()}
+          />
+        </AntdApp>
+      </QueryClientProvider>,
+    );
+    await screen.findByText('编辑信息');
+
+    fireEvent.click(await screen.findByRole('button', {name: '恢复自动描述'}));
+    expect(screen.getByLabelText('描述')).toHaveValue('');
+    fireEvent.click(screen.getByRole('button', {name: /取\s*消/}));
+
+    expect(onClose).toHaveBeenCalled();
+    expect(updateCapabilityInfo).not.toHaveBeenCalled();
+  });
 });

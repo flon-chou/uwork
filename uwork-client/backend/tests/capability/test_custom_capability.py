@@ -175,7 +175,9 @@ def test_matrix_import_plugin(env) -> None:
     manager = _manager(env, _enabled_org())
     archive = _import_archive(
         root, "import-plugin.zip",
-        {"plugin.json": json.dumps({"skills": [], "connectors": []}).encode()})
+        {"plugin.json": json.dumps({
+            "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+            "name": "import-plugin"}).encode()})
     result = manager.create_custom({"kind": "plugin", "archive_path": str(archive)},
                                    "custom", confirmed=True, method="import")
     assert result.kind == "plugin"
@@ -343,7 +345,9 @@ def test_bv3_org_disabled_rejects_all_methods(env, method, payload_kind) -> None
             files = {"connector.json": json.dumps({"mcp_type": "stdio",
                                                    "command": "c"}).encode()}
         else:
-            files = {"plugin.json": json.dumps({"skills": [], "connectors": []}).encode()}
+            files = {"plugin.json": json.dumps({
+                "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+                "name": "bv3-plugin"}).encode()}
         payload = {"kind": payload_kind,
                    "archive_path": str(_import_archive(
                        root, f"bv3-{payload_kind}.zip", files))}

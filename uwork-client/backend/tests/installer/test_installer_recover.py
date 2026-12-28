@@ -7,7 +7,7 @@
 - r4 旧新均不可信 → broken＋证据保留（三态：明确 broken）；
 - r5 无主目录 → quarantine；quarantine 无 TTL 自动删除（负例：不删）；
 - r6 已提交内容与清单不符 → broken＋告警；
-- r7 插件链接未登记 → 插件置 broken（§3.6② 联动）；
+- r7 固定目录内出现链接 → 不变量告警（§3.6③；插件链接机器已退役）；
 - r8 已终态 staging 才可清理（非终态保留负例）；
 - r9 卸载中断 → 重放完成；
 - r10 安装前对账接线：端点先 reconcile 再安装（stale 操作不再阻塞）。
@@ -191,10 +191,10 @@ def test_r6_content_mismatch_marks_broken(data_root: Path, tmp_path: Path) -> No
     assert any(a.action == "content_mismatch" for a in report.actions)
 
 
-# —— r7：插件链接未登记 → 插件置 broken ——
+# —— r7：固定目录内出现链接 → 不变量告警（插件链接机器已退役） ——
 
 
-def test_r7_unregistered_link_marks_plugin_broken(
+def test_r7_fixed_dir_link_reports_invariant_violation(
     data_root: Path, tmp_path: Path
 ) -> None:
     plugins = PluginInstaller(CapabilityInstaller(data_root))
@@ -202,14 +202,19 @@ def test_r7_unregistered_link_marks_plugin_broken(
         zf.writestr("capability.json", json.dumps(
             {"capability_id": PID, "kind": "plugin", "version": "1.0.0",
              "display_name": "P"}))
-        zf.writestr("plugin.json", json.dumps({"skills": [], "connectors": []}))
+        zf.writestr("plugin.json", json.dumps({
+            "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+            "name": "p"}))
     plugins.install_plugin(tmp_path / "p.zip", PID, "organization")
-    rogue = data_root / "capabilities" / "plugins" / PID / "links" / "roguelink222"
-    rogue.symlink_to("../../../../../outside")
+    assert not (data_root / "capabilities" / "plugins" / PID / "links").exists()
+    core = CapabilityInstaller(data_root)
+    core.install(_archive(tmp_path / "a.zip"), CID, "organization")
+    evil = data_root / "capabilities" / "skills" / CID / "roguelink"
+    evil.symlink_to("../../../../../outside")
 
     report = reconcile(data_root)
-    assert _row(data_root, PID)["status"] == "broken"  # §3.6②：置 broken 并告警
-    assert any("未登记" in v.message for v in report.link_violations)
+    assert any("固定目录" in v.message for v in report.link_violations)
+    assert _row(data_root, PID)["status"] == "installed"  # 不置插件 broken
 
 
 # —— r8：已终态 staging 才可清理（非终态负例在 r1 覆盖保留前态） ——

@@ -131,7 +131,10 @@ def build_installer_router(
 
     installers: dict[str, CapabilityInstaller] = {
         "device": CapabilityInstaller(
-            data_root, platform_public_key=platform_public_key, before_install=before_install
+            data_root,
+            account_dir=account_dir,
+            platform_public_key=platform_public_key,
+            before_install=before_install,
         )
     }
     if account_dir is not None:

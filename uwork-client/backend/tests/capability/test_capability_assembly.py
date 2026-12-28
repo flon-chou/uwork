@@ -27,6 +27,7 @@ from uwork_kernel.capability.assembly import (
     AssemblyInput,
     RuntimeAssembly,
 )
+from uwork_kernel.capability.plugin_manifest import component_capability_id
 from uwork_kernel.capability.state import CapabilityStateStore
 from uwork_kernel.connector.runtime import ConnectorRuntime
 from uwork_kernel.installer.core import CapabilityInstaller
@@ -454,20 +455,16 @@ def test_uninstall_reports_impact_and_keeps_state_row(env) -> None:
 # —— 安装路径单源：市场插件经 PluginInstaller 七步（§3.3.2/§3.18） ——
 
 
-def _plugin_archive(path: Path, pid: str, component_id: str) -> Path:
-    """插件制品：本体＋一个技能组件（组件目录须含 SKILL.md）。"""
+def _plugin_archive(path: Path, pid: str) -> Path:
+    """标准容器插件制品：本体＋标准固定位技能组件（skills/greet/SKILL.md）。"""
     files = {
         "capability.json": json.dumps(
             {"capability_id": pid, "kind": "plugin", "version": "1.0.0",
              "display_name": f"插件 {pid}"}).encode(),
-        "plugin.json": json.dumps({"skills": [
-            {"capability_id": component_id, "kind": "skill", "version": "1.0.0",
-             "compat_range": ">=1.0", "path": f"skills/{component_id}"}],
-            "connectors": []}).encode(),
-        f"skills/{component_id}/capability.json": json.dumps(
-            {"capability_id": component_id, "kind": "skill", "version": "1.0.0",
-             "display_name": component_id}).encode(),
-        f"skills/{component_id}/SKILL.md": _skill_md("plugin-skill"),
+        "plugin.json": json.dumps({
+            "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+            "name": "demo-plugin", "version": "1.0.0"}).encode(),
+        "skills/greet/SKILL.md": _skill_md("greet"),
     }
     with zipfile.ZipFile(path, "w") as zf:
         for name, data in files.items():
@@ -476,14 +473,15 @@ def _plugin_archive(path: Path, pid: str, component_id: str) -> Path:
 
 
 async def test_market_plugin_install_goes_through_plugin_installer(env) -> None:
-    """市场与自定义不分叉：插件经端点安装也补装组件、建链接并登记引用。"""
+    """市场与自定义不分叉：插件经端点安装共享提取组件并登记引用（无链接）。"""
     import httpx
 
     root, account_dir, _, _ = env
-    pid, child = "pluginaa2222", "skilldddd555"
+    pid = "pluginaa2222"
+    child = component_capability_id("skill", "greet")
     cache = root / "cache"
     cache.mkdir(exist_ok=True)
-    archive = _plugin_archive(cache / f"{pid}.zip", pid, child)
+    archive = _plugin_archive(cache / f"{pid}.zip", pid)
     app = FastAPI()
     app.include_router(build_installer_router(
         root, account_dir=account_dir, state=_state(account_dir)))
@@ -494,15 +492,16 @@ async def test_market_plugin_install_goes_through_plugin_installer(env) -> None:
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["kind"] == "plugin"
-    # 组件补装＋链接＋引用登记（七步），非「只装本体」
+    # 标准固定位共享提取＋引用登记（七步），无 links/，非「只装本体」
     assert (root / "capabilities" / "skills" / child / "SKILL.md").is_file()
-    assert (root / "capabilities" / "plugins" / pid / "links" / child).exists()
+    assert not (root / "capabilities" / "plugins" / pid / "links").exists()
     with sqlite3.connect(root / "install.db") as conn:
         conn.row_factory = sqlite3.Row
         refs = json.loads(str(conn.execute(
             "SELECT references_json FROM business_capability_install WHERE capability_id=?",
             (child,)).fetchone()["references_json"]))
-    assert refs == [{"kind": "plugin", "ref_id": pid, "compat_range": ">=1.0"}]
+    assert refs == [{"kind": "plugin", "ref_id": pid, "account_id": ACCOUNT,
+                     "compat_range": "1.0.0"}]
     # 父与子各自本机状态行（父开启不强开已停子项）
     store = _state(account_dir)
     assert store.is_enabled(pid) is True

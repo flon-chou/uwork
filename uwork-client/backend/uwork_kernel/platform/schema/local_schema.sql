@@ -78,8 +78,7 @@ CREATE TABLE business_capability_install (
   status TEXT NOT NULL CHECK (status IN ('installed','broken','uninstalled')), -- 仅物理安装态
   directory TEXT NOT NULL,
   archive_sha256 TEXT NOT NULL CHECK (length(archive_sha256)=64),
-  links_json TEXT NOT NULL DEFAULT '[]',
-  references_json TEXT NOT NULL DEFAULT '[]', -- 完整引用来源，结构见 §3.9
+  references_json TEXT NOT NULL DEFAULT '[]', -- 完整引用来源：项 {kind:plugin|expert|direct, ref_id, account_id, compat_range}（§3.9）
   conflict TEXT,
   installed_at TEXT NOT NULL, deleted_at TEXT
 );

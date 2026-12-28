@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import cast
 
+from uwork_kernel.capability.staging_plugin import PluginFormError, build_plugin_form_files
 from uwork_kernel.installer.guard import (
     CAPABILITY_ARCHIVE_INVALID,
     CAPABILITY_MANIFEST_INVALID,
@@ -115,7 +116,7 @@ def parse_import_manifest(archive: Path) -> ImportManifest:
         raise CustomCapabilityError(
             CAPABILITY_MANIFEST_INVALID,
             "导入制品须恰含一个根级入口文件（SKILL.md/connector.json/plugin.json）")
-    names = roots + (["capability.json"] if "capability.json" in entries else [])
+    names = roots + [n for n in ("capability.json", "mcp.json") if n in entries]
     if archive.is_dir():
         contents = {name: (archive / name).read_bytes() for name in names}
     else:
@@ -187,8 +188,8 @@ def _authorization(kind: str, contents: dict[str, bytes], entries: tuple[str, ..
     if kind == "connector":
         return tuple(_connector_items(
             _json_object(contents["connector.json"], "connector.json")))
-    return ({"label": "组件绑定", "values": _plugin_bindings(
-        _json_object(contents["plugin.json"], "plugin.json"))},)
+    _json_object(contents["plugin.json"], "plugin.json")
+    return ({"label": "组件绑定", "values": _plugin_bindings(contents, entries)},)
 
 
 def _connector_items(payload: dict[str, object]) -> list[dict[str, object]]:
@@ -213,15 +214,22 @@ def _connector_items(payload: dict[str, object]) -> list[dict[str, object]]:
     return items
 
 
-def _plugin_bindings(payload: dict[str, object]) -> list[str]:
+def _plugin_bindings(contents: dict[str, bytes], entries: tuple[str, ...]) -> list[str]:
+    """标准容器组件绑定披露（skills/<name>/SKILL.md＋mcp.json mcpServers；零正文）。"""
     bindings: list[str] = []
-    for group, default_kind in (("skills", "skill"), ("connectors", "connector")):
-        items = payload.get(group)
-        for item in items if isinstance(items, list) else []:
-            if isinstance(item, dict):
-                bindings.append(
-                    f"{item.get('kind', default_kind)}:{item.get('capability_id', '?')}"
-                    f"@{item.get('version', '?')}")
+    for name in entries:
+        parts = PurePosixPath(name).parts
+        if len(parts) == 3 and parts[0] == "skills" and parts[2] == "SKILL.md":
+            bindings.append(f"skill:{parts[1]}")
+    raw = contents.get("mcp.json")
+    if raw is not None:
+        try:
+            mcp = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            mcp = None
+        servers = mcp.get("mcpServers") if isinstance(mcp, dict) else None
+        if isinstance(servers, dict):
+            bindings.extend(f"connector:{name}" for name in sorted(servers))
     return bindings
 
 
@@ -264,6 +272,7 @@ def _stage_form(payload: dict[str, object], kind: str, cid: str,
     if not isinstance(display, str) or not 1 <= len(display.strip()) <= 100:
         raise CustomCapabilityError(
             CAPABILITY_CUSTOM_INVALID, "display_name 须为 1~100 字符")
+    version = next_version(cid)
     files: dict[str, bytes] = {}
     if kind == "skill":
         instructions = payload.get("instructions")
@@ -314,43 +323,12 @@ def _stage_form(payload: dict[str, object], kind: str, cid: str,
             manifest["permissions"] = [str(p) for p in permissions]
         files["connector.json"] = json.dumps(
             manifest, ensure_ascii=False, indent=1).encode()
-    else:  # plugin：组合已装/随包组件＋资源 → 插件七步
-        components = payload.get("components")
-        if not isinstance(components, list):
-            raise CustomCapabilityError(
-                CAPABILITY_CUSTOM_INVALID, "插件组合缺 components 数组")
-        skills: list[dict[str, object]] = []
-        connectors: list[dict[str, object]] = []
-        for comp in components:
-            if not isinstance(comp, dict):
-                raise CustomCapabilityError(
-                    CAPABILITY_CUSTOM_INVALID, "组件项须为对象")
-            comp_cid = comp.get("capability_id")
-            version = comp.get("version")
-            if not isinstance(comp_cid, str) or not isinstance(version, str):
-                raise CustomCapabilityError(
-                    CAPABILITY_CUSTOM_INVALID, "组件缺 capability_id/version")
-            entry = {
-                "capability_id": comp_cid, "kind": comp.get("kind", "skill"),
-                "version": version,
-                "compat_range": str(comp.get("compat_range", version)),
-                "path": f"{comp.get('kind', 'skill')}s/{comp_cid}",
-            }
-            (skills if entry["kind"] == "skill" else connectors).append(entry)
-            payload_files = comp.get("files")
-            if isinstance(payload_files, dict):
-                base = str(entry["path"])
-                marker = "SKILL.md" if entry["kind"] == "skill" else "connector.json"
-                files[f"{base}/capability.json"] = json.dumps({
-                    "capability_id": comp_cid, "kind": entry["kind"],
-                    "version": version,
-                    "display_name": comp.get("display_name", comp_cid)},
-                    ensure_ascii=False).encode()
-                files[f"{base}/{marker}"] = str(
-                    payload_files.get(marker, "")).encode()
-        files["plugin.json"] = json.dumps(
-            {"skills": skills, "connectors": connectors},
-            ensure_ascii=False).encode()
+    else:  # plugin：标准容器（plugin.json 闭包＋skills/＋mcp.json）＋资源
+        try:
+            files.update(build_plugin_form_files(
+                payload, display=display.strip(), cid=cid, version=version))
+        except PluginFormError as exc:
+            raise CustomCapabilityError(exc.code, exc.message) from exc
         resources = payload.get("resources")
         if isinstance(resources, dict):
             files.update(_stage_resources(resources))
@@ -358,7 +336,7 @@ def _stage_form(payload: dict[str, object], kind: str, cid: str,
         _scan_payload(data, "form payload")
     files["capability.json"] = json.dumps({
         "capability_id": cid, "kind": kind,
-        "version": next_version(cid),
+        "version": version,
         "display_name": display.strip()}, ensure_ascii=False).encode()
     staging = data_root / "cache" / "custom-staging"
     staging.mkdir(parents=True, exist_ok=True)

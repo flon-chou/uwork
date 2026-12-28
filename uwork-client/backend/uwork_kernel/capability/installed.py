@@ -20,6 +20,11 @@ import re
 import sqlite3
 from pathlib import Path
 
+from uwork_kernel.capability.plugin_manifest import (
+    PluginManifestError,
+    component_capability_id,
+    discover_components,
+)
 from uwork_kernel.connector.directory import ConnectorDirectory, ConnectorError
 from uwork_kernel.installer.core import (
     CAPABILITY_NOT_INSTALLED,
@@ -150,24 +155,15 @@ def _connector_credential_keys(directory: Path) -> list[dict[str, object]]:
 
 
 def _plugin_components(directory: Path) -> list[dict[str, str]]:
-    """插件 plugin.json 声明的组件清单（安装期已校验结构；异常上抛由调用方收敛）。"""
-    raw: object = json.loads(
-        (directory / KIND_ENTRY_FILES["plugin"]).read_text(encoding="utf-8"))
-    if not isinstance(raw, dict):
-        raise ValueError("plugin.json 须为对象")
-    components: list[dict[str, str]] = []
-    for field_name, kind in (("skills", "skill"), ("connectors", "connector")):
-        entries = raw.get(field_name)
-        if not isinstance(entries, list):
-            raise ValueError(f"plugin.json {field_name} 须为数组")
-        for entry in entries:
-            if not isinstance(entry, dict):
-                raise ValueError("插件组件项须为对象")
-            cid, version = entry.get("capability_id"), entry.get("version")
-            if not isinstance(cid, str) or not isinstance(version, str):
-                raise ValueError("插件组件项缺 capability_id/version")
-            components.append({"capability_id": cid, "kind": kind, "version": version})
-    return components
+    """插件标准容器组件清单（§3.20.1：skills/＋mcp.json 固定位发现；异常上抛由调用方收敛）。"""
+    return [
+        {
+            "capability_id": component_capability_id(decl.kind, decl.name),
+            "kind": decl.kind,
+            "version": decl.version,
+        }
+        for decl in discover_components(directory)
+    ]
 
 
 def _unavailable() -> InstallError:
@@ -212,7 +208,7 @@ def installed_detail_view(installer: CapabilityInstaller,
             credential_keys = _connector_credential_keys(directory)
         elif kind == "plugin":
             components = _plugin_components(directory)
-    except (OSError, ValueError, ConnectorError):
+    except (OSError, ValueError, ConnectorError, PluginManifestError):
         raise _unavailable() from None
     return {
         "capability_id": str(row["capability_id"]),
@@ -234,7 +230,7 @@ def list_installed_view(installer: CapabilityInstaller) -> list[dict[str, object
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             "SELECT capability_id, kind, version, origin, status, directory,"
-            " archive_sha256, conflict, links_json, references_json, installed_at"
+            " archive_sha256, conflict, references_json, installed_at"
             " FROM business_capability_install"
             " WHERE scope=? AND status!='uninstalled' AND deleted_at IS NULL"
             " ORDER BY installed_at",
@@ -247,7 +243,6 @@ def list_installed_view(installer: CapabilityInstaller) -> list[dict[str, object
                 "archive_sha256", "installed_at")},
             "directory": str(installer.base_dir / str(r["directory"])),
             "conflict": r["conflict"],
-            "links": json.loads(str(r["links_json"])),
             "references": json.loads(str(r["references_json"])),
             **installed_display_meta(  # C8：展示名与摘要（读盘失败仅字段缺省，不阻断列表）
                 installer.base_dir / str(r["directory"]),

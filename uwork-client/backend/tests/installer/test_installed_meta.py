@@ -26,6 +26,7 @@ from uwork_kernel.capability.installed import (
     installed_display_meta,
     list_installed_view,
 )
+from uwork_kernel.capability.plugin_manifest import component_capability_id
 from uwork_kernel.installer.core import CapabilityInstaller
 from uwork_kernel.installer.links import PluginInstaller
 
@@ -124,7 +125,8 @@ def test_declared_name_connector_and_plugin_from_entry_json(tmp_path: Path) -> N
     (plugin_dir / "capability.json").write_bytes(
         _manifest(PLUGIN_ID, "plugin", display_name="演示插件"))
     (plugin_dir / "plugin.json").write_text(json.dumps(
-        {"skills": [], "connectors": [], "name": "my-plugin"}), encoding="utf-8")
+        {"$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+         "name": "my-plugin"}), encoding="utf-8")
     meta = installed_display_meta(
         plugin_dir, capability_id=PLUGIN_ID, kind="plugin", version="1.0.0")
     assert meta["name"] == "my-plugin"
@@ -195,7 +197,10 @@ def test_connector_and_plugin_summary_empty_without_manifest(tmp_path: Path) -> 
     installer.install(connector, CONNECTOR_ID, "custom")
     plugin = _archive(tmp_path / "plugin.zip", {
         "capability.json": _manifest(PLUGIN_ID, "plugin"),
-        "plugin.json": json.dumps({"skills": [], "connectors": []}).encode(),
+        "plugin.json": json.dumps({
+            "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+            "name": "empty-plugin",
+        }).encode(),
     })
     PluginInstaller(installer).install_plugin(plugin, PLUGIN_ID, "custom")
 
@@ -283,26 +288,25 @@ def test_detail_connector_declares_keys_without_values(tmp_path: Path) -> None:
 
 
 def test_detail_plugin_lists_declared_components(tmp_path: Path) -> None:
-    """插件详情：plugin.json 声明的组件清单（已装组件兼容跳过，不重复补装）。"""
+    """插件详情：标准容器推导组件清单（确定性短 ID；skills/ 固定位）。"""
     data_root = tmp_path / "data-root"
     data_root.mkdir()
     installer = CapabilityInstaller(data_root)
-    _install_skill(installer, tmp_path)  # 组件先装，插件安装走兼容跳过
     plugin = _archive(tmp_path / "plugin.zip", {
         "capability.json": _manifest(PLUGIN_ID, "plugin"),
         "plugin.json": json.dumps({
-            "skills": [{"capability_id": SKILL_ID, "version": "1.0.0",
-                        "path": "components/demo-skill"}],
-            "connectors": [],
+            "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+            "name": "demo-plugin",
         }).encode(),
-        "components/demo-skill/README.md": b"stub",
+        "skills/greet/SKILL.md": b"---\nname: greet\ndescription: d\n---\nbody\n",
     })
     PluginInstaller(installer).install_plugin(plugin, PLUGIN_ID, "custom")
 
     status, body = _detail_of(data_root, PLUGIN_ID)
     assert status == 200, body
-    assert body["components"] == [
-        {"capability_id": SKILL_ID, "kind": "skill", "version": "1.0.0"}]
+    assert body["components"] == [{
+        "capability_id": component_capability_id("skill", "greet"),
+        "kind": "skill", "version": "1.0.0"}]
 
 
 def test_detail_not_installed_returns_404(tmp_path: Path) -> None:

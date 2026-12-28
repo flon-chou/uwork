@@ -67,7 +67,7 @@
 | 原子工具箱 | — | 插件体系的产品定位：以标准容器分发插件，技能/连接器作为可共享、可独立治理的一等公民组件装入固定目录，形成可组合的原子能力集合；插件是组合与分发载体而非独立运行时函数（2026-12-28 D3） | 插件函数、插件工具 | 设计文档与能力域 |
 | 组件治理身份 | `component_identity` | 组件的稳定治理身份：提取组件＝确定性短 ID（`base32(sha256("uwork:plugin-component:{kind}:{name}"))[:12]`）＋版本/兼容区间＋引用边归属；插件绑定组件（hooks/命令/子代理/CLI）＝`(plugin_id, component_path)`，启停键 `plugin:<plugin_id>:<component_path>` 存账号级状态表（DEC-3，2026-12-28） | 组件 ID（指绑定组件时） | 能力域与数据模型 |
 | com.uwork | `com.uwork` | Agent Plugins 1.1.0 标准 §8 扩展命名空间（`extensions.com.uwork` 声明＋顶层 `com.uwork/` 目录）：承载命令（`commands/*.md`）、子代理（`agents/*.md`）、CLI（`cli/bin/`＋`cli.json`）与 `component_compat` 版本区间扩展（2026-12-28 D7） | uwork 扩展（指命名空间时） | 插件容器与设计文档 |
-| 方言识别 | `dialect_detection` | S3 规划项（占位登记）：识别插件容器方言（标准/UWork、Claude Code、Qoder、WorkDeck 等）并归一化为标准容器，跳过组件逐项披露；S1 不实施 | — | 插件体系规划 |
+| 方言识别 | `dialect_detection` | 识别插件容器方言（`standard`/`claude-code`/`qoder`/`workdeck`）并把第三方方言归一化为 Agent Plugins 1.1.0 标准容器的内核 staging 单源层，不支持组件逐项记入 `skipped` 披露（`hooks`/`bin`/`cli`/`mcp-extension` 与不支持组件目录）；解析单源 `capability/dialect.py`（2026-12-28 S3） | — | 插件容器与设计文档 |
 | 工具 | `tool` | Agent 运行时可调用的函数；技能脚本与连接器在运行时的统一形态 | — | 三处统一 |
 | 制品 | `artifact` | 市场分发的 zip 包（插件制品规范）；专家不再以制品分发 | 包（歧义时） | 三处统一 |
 | 市场 | `marketplace` | 云端能力与专家的发布、浏览、安装入口 | 商店 | 三处统一 |

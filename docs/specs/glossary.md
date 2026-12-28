@@ -68,6 +68,8 @@
 | 组件治理身份 | `component_identity` | 组件的稳定治理身份：提取组件＝确定性短 ID（`base32(sha256("uwork:plugin-component:{kind}:{name}"))[:12]`）＋版本/兼容区间＋引用边归属；插件绑定组件（hooks/命令/子代理/CLI）＝`(plugin_id, component_path)`，启停键 `plugin:<plugin_id>:<component_path>` 存账号级状态表（DEC-3，2026-12-28） | 组件 ID（指绑定组件时） | 能力域与数据模型 |
 | com.uwork | `com.uwork` | Agent Plugins 1.1.0 标准 §8 扩展命名空间（`extensions.com.uwork` 声明＋顶层 `com.uwork/` 目录）：承载命令（`commands/*.md`）、子代理（`agents/*.md`）、CLI（`cli/bin/`＋`cli.json`）与 `component_compat` 版本区间扩展（2026-12-28 D7） | uwork 扩展（指命名空间时） | 插件容器与设计文档 |
 | 方言识别 | `dialect_detection` | 识别插件容器方言（`standard`/`claude-code`/`qoder`/`workdeck`）并把第三方方言归一化为 Agent Plugins 1.1.0 标准容器的内核 staging 单源层，不支持组件逐项记入 `skipped` 披露（`hooks`/`bin`/`cli`/`mcp-extension` 与不支持组件目录）；解析单源 `capability/dialect.py`（2026-12-28 S3） | — | 插件容器与设计文档 |
+| 内置技能 | `builtin_skill` | 随客户端内核分发的只读内置 prompt 技能（如对话式创建器 `plugin-creator`），由 `capability/builtin_skills.py` 枚举并入 `SkillStore` 有效集（`origin=builtin`、确定性短 ID；不写安装记录、不进固定目录、不可启停/卸载）；资产位于 `uwork_kernel/assets/skills/`（2026-12-28 S4） | — | 能力域与设计文档 |
+| 对话式创建器 | `plugin_creator` | 内置 `plugin-creator` 技能承载的六步对话引导（角色询问→技能×连接器草案→MCP 解析→素材收集→确认构建→演进引导）；只在工作空间起草标准容器，安装由用户经能力页预览确认导入（不直装固定目录，不反转 2026-12-06 取消裁定）；组织空间禁用自定义能力时不下发（2026-12-28 S4） | — | 能力域与设计文档 |
 | 工具 | `tool` | Agent 运行时可调用的函数；技能脚本与连接器在运行时的统一形态 | — | 三处统一 |
 | 制品 | `artifact` | 市场分发的 zip 包（插件制品规范）；专家不再以制品分发 | 包（歧义时） | 三处统一 |
 | 市场 | `marketplace` | 云端能力与专家的发布、浏览、安装入口 | 商店 | 三处统一 |

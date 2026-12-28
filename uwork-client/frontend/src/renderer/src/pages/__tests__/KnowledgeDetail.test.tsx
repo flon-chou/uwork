@@ -4,7 +4,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App as AntdApp } from "antd";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AuthCallResult, KbCard, KbDocRun, KbListResult } from "../../api";
@@ -396,16 +395,12 @@ describe("处理中、失败与文档操作", () => {
 });
 
 describe("添加文档与上限", () => {
-  it("选择文件后直接导入（无外发告知确认门），费用提示收在添加按钮悬停提示", async () => {
+  it("选择文件后直接导入（无外发告知确认门），详情页不常显费用提示", async () => {
     const { calls } = stubBridge();
     renderDetail();
     await screen.findByText("政务档案库");
-    const addButton = screen.getByRole("button", { name: "添加文档" });
-    // 费用提示不常驻占位，悬停/聚焦添加按钮时以 Tooltip 给出
+    // 费用提示改在「创建知识库」弹窗内展示，详情页添加文档处不常显
     expect(screen.queryByText(KB_COPY.addCostNotice)).toBeNull();
-    await userEvent.hover(addButton);
-    await waitFor(() => expect(screen.getByText(KB_COPY.addCostNotice)).toBeInTheDocument());
-    await userEvent.unhover(addButton);
     const input = screen.getByLabelText("选择文档");
     fireEvent.change(input, {
       target: { files: [new File(["hello"], "note.md", { type: "text/markdown" })] },

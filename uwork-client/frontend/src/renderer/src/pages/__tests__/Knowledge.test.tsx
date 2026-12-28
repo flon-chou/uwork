@@ -9,6 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AuthCallResult, KbCard, KbDocRun, KbListResult } from "../../api";
+import { KB_COPY } from "../../copy/knowledge";
 import KnowledgeListPage from "../knowledge/KnowledgeListPage";
 
 const card = (overrides: Partial<KbCard> = {}): KbCard => ({
@@ -210,6 +211,7 @@ describe("知识库列表页（US-CLI-205）", () => {
     const nameInput = within(dialog).getByLabelText("库名");
     expect(nameInput).toHaveValue("政务档案库");
     expect(within(dialog).queryByLabelText("简介")).toBeNull();
+    expect(within(dialog).queryByText(KB_COPY.addCostNotice)).toBeNull();
     fireEvent.change(nameInput, { target: { value: "新名称" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "保 存" }));
     await waitFor(() =>
@@ -235,7 +237,7 @@ describe("知识库列表页（US-CLI-205）", () => {
     expect(await screen.findByText("知识库已删除")).toBeInTheDocument();
   });
 
-  it("新建弹窗只有库名（无简介输入），不展示模型信息；提交只传名称", async () => {
+  it("新建弹窗只有库名（无简介输入），展示费用提示，不展示模型信息；提交只传名称", async () => {
     const { calls } = stubBridge({ create: async () => ok({ kb_id: "kb-new", name: "新库", description: "" }) });
     renderKnowledge();
     await screen.findByText("政务档案库");
@@ -243,6 +245,7 @@ describe("知识库列表页（US-CLI-205）", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByLabelText("库名")).toBeInTheDocument();
     expect(within(dialog).queryByLabelText("简介")).toBeNull();
+    expect(await within(dialog).findByText(KB_COPY.addCostNotice)).toBeInTheDocument();
     expect(dialog.textContent ?? "").not.toMatch(FORBIDDEN);
     expect(within(dialog).queryByRole("region")).toBeNull();
     fireEvent.change(within(dialog).getByLabelText("库名"), { target: { value: "新库" } });

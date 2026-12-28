@@ -14,7 +14,6 @@ import {
   Modal,
   Skeleton,
   Spin,
-  Tooltip,
   Typography,
   type MenuProps,
 } from "antd";
@@ -375,11 +374,9 @@ export default function KnowledgeDetailPage() {
                           if (files.length > 0) setPendingFiles(files);
                         }}
                       />
-                      <Tooltip title={KB_COPY.addCostNotice} trigger={["hover", "focus"]}>
-                        <Button type="primary" block onClick={openPicker}>
-                          {KB_COPY.addDoc}
-                        </Button>
-                      </Tooltip>
+                      <Button type="primary" block onClick={openPicker}>
+                        {KB_COPY.addDoc}
+                      </Button>
                       <div className="uw-kb-doc-list">
                         {docs.isPending ? (
                           <Skeleton active paragraph={{ rows: 3 }} />

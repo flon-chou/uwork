@@ -45,6 +45,7 @@ export function KbMetaDialog({
   // 只有明确「未就绪」才禁用并提示管理员配置；读取失败不阻断创建（提交时按内核错误码提示）。
   const showUnavailable = mode === "create" && readiness.data?.ready === false;
   const showReadFail = mode === "create" && readiness.isError;
+  const showCostHint = mode === "create" && !showUnavailable;
   const createBlocked =
     mode === "create" && !readiness.isError && readiness.data?.ready !== true;
 
@@ -113,6 +114,11 @@ export function KbMetaDialog({
           />
         </Form.Item>
       </Form>
+      {showCostHint && (
+        <Typography.Text type="secondary" className="uw-kb-dialog-hint">
+          {KB_COPY.addCostNotice}
+        </Typography.Text>
+      )}
       {showUnavailable && (
         <Typography.Text type="secondary" className="uw-kb-dialog-hint">
           {KB_COPY.createUnavailable}

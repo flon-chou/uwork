@@ -225,9 +225,33 @@ def _reconcile_ops(db_path: Path, data_root: Path, scope: str, base_dir: Path,
     return active_targets
 
 
+def resolve_account_id(conn: sqlite3.Connection, data_root: Path, account_id: str) -> str:
+    """裸调（无 account_dir）时回读真实 account_id：已装引用边/账号目录；仍无则非空兜底。"""
+    if account_id:
+        return account_id
+    candidates: set[str] = set()
+    for (raw,) in conn.execute("SELECT references_json FROM business_capability_install"):
+        try:
+            refs = json.loads(str(raw))
+        except ValueError:
+            continue
+        for ref in refs if isinstance(refs, list) else []:
+            if isinstance(ref, dict) and str(ref.get("account_id") or ""):
+                candidates.add(str(ref["account_id"]))
+    accounts = data_root / "accounts"
+    if accounts.is_dir():
+        for entry in accounts.iterdir():
+            if entry.is_dir() and (entry / "platform.db").is_file():
+                candidates.add(entry.name)
+    if len(candidates) == 1:
+        return next(iter(candidates))
+    return "unknown"
+
+
 def _rederive_plugin_edges(conn: sqlite3.Connection, base_dir: Path, scope: str,
                            account_id: str, actions: list[RecoverAction]) -> None:
     """半写态对账：插件本体已提交而组件引用边未登记→按标准容器重派生（幂等）。"""
+    account_id = resolve_account_id(conn, base_dir, account_id)
     rows = conn.execute(
         "SELECT capability_id, directory FROM business_capability_install"
         " WHERE scope=? AND kind='plugin' AND status='installed'"

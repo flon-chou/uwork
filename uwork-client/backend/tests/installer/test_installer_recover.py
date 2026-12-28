@@ -256,6 +256,43 @@ def test_recover_rederives_reference_edges(data_root: Path, tmp_path: Path) -> N
     assert json.loads(_row(data_root, greet)["references_json"]) == refs
 
 
+def test_reconcile_bare_account_id_consistent(data_root: Path, tmp_path: Path) -> None:
+    """风险④：裸调 reconcile（无 account_dir）重派生引用边的 account_id 与真实安装账号一致。"""
+    from uwork_kernel.capability.plugin_manifest import component_capability_id
+    from uwork_kernel.platform.db import init_databases
+
+    account = "qz4m2xk7ab3c"
+    account_dir = data_root / "accounts" / account
+    init_databases(account_dir)
+    plugins = PluginInstaller(
+        CapabilityInstaller(data_root, account_dir=account_dir),
+        crash_hooks={"after_body": Crash},
+    )
+    with zipfile.ZipFile(tmp_path / "p.zip", "w") as zf:
+        zf.writestr("capability.json", json.dumps(
+            {"capability_id": PID, "kind": "plugin", "version": "1.0.0",
+             "display_name": "P"}))
+        zf.writestr("plugin.json", json.dumps({
+            "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+            "name": "demo-plugin", "version": "1.0.0"}))
+        zf.writestr("skills/greet/SKILL.md",
+                    "---\nname: greet\ndescription: d\n---\nbody\n")
+    with pytest.raises(Crash):
+        plugins.install_plugin(tmp_path / "p.zip", PID, "organization")
+    greet = component_capability_id("skill", "greet")
+    assert json.loads(_row(data_root, greet)["references_json"]) == []
+
+    report = reconcile(data_root)  # 裸调：不传 account_dir
+    refs = json.loads(_row(data_root, greet)["references_json"])
+    assert refs == [{"kind": "plugin", "ref_id": PID, "account_id": account,
+                     "compat_range": "1.0.0"}]
+    assert all(str(r.get("account_id") or "") != "" for r in refs)
+    assert any(a.action == "rederive_reference" for a in report.actions)
+
+    reconcile(data_root)  # 幂等：不重复追加
+    assert json.loads(_row(data_root, greet)["references_json"]) == refs
+
+
 # —— r8：已终态 staging 才可清理（非终态负例在 r1 覆盖保留前态） ——
 
 

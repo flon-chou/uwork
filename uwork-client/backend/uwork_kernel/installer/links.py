@@ -323,7 +323,12 @@ class PluginInstaller:
 
     def _account_id(self) -> str:
         account_dir = self.installer.account_dir
-        return account_dir.name if account_dir is not None else ""
+        if account_dir is not None:
+            return account_dir.name
+        from uwork_kernel.installer.recover import resolve_account_id
+
+        with contextlib.closing(self.installer.db_connect()) as conn:
+            return resolve_account_id(conn, self.installer.data_root, "")
 
     def _user_enabled(self, capability_id: str) -> bool:
         """用户是否单独显式启用（source='user' 且 enabled=1；无状态库＝未知按未启用）。"""

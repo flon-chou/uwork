@@ -18,12 +18,13 @@ from uwork_kernel.attachment.store import (
     attachment_meta_of,
     fill_refs_by_block_ids,
 )
-from uwork_kernel.capability.references import (
-    ReferenceDirectory,
-    ReferenceError,
-    validate_parts,
+from uwork_kernel.capability.references import ReferenceDirectory
+from uwork_kernel.dispatch.binding import (
+    complete_binding,
+    instance_mismatch,
+    space_context,
+    validate_references,
 )
-from uwork_kernel.dispatch.binding import complete_binding, instance_mismatch
 from uwork_kernel.dispatch.history import read_history
 from uwork_kernel.dispatch.reconcile import DispatchReconciler
 from uwork_kernel.hitl.mode import apply_new_session_mode
@@ -60,16 +61,6 @@ class SendCommand(BaseModel):
     owner_type: Literal["draft", "session"]
     owner_id: str = Field(min_length=1)
     payload: ChatSendPayload
-
-
-async def validate_references(directory: ReferenceDirectory | None,
-                              payload: ChatSendPayload) -> list[dict[str, Any]]:
-    validate_parts(payload.text, payload.content_parts)
-    if not any(part.type == "capability" for part in payload.content_parts or []):
-        return []
-    if directory is None:
-        raise ReferenceError("CAPABILITY_ASSEMBLY_FAILED", "能力目录尚未就绪")
-    return await directory.validate(payload.content_parts)
 
 
 def draft_workspace_id(account_id: str, draft_id: str) -> str:
@@ -132,7 +123,9 @@ class ChatSendService:
                 self._require_account(record)
                 if record.status in ("accepted", "unknown", "dispatching", "failed"):
                     return record
-            await validate_references(self._references, command.payload)
+            await validate_references(
+                self._references, command.payload,
+                space_id=space_context(self._db_path, record, command.payload))
             if record.owner_type == "draft":
                 self._validate_attachments(record.owner_id, command.payload.attachment_ids)
             elif record.session_id is not None and record.agent_id is not None:
@@ -282,7 +275,9 @@ class ChatSendService:
             attachment_meta_of(self._attachments, self._account_id, attachment_id)
             for attachment_id in attached_ids
         ]
-        snapshots = await validate_references(self._references, payload)
+        snapshots = await validate_references(
+            self._references, payload,
+            space_id=space_context(self._db_path, record, payload))
         message, block_ids = user_message(
             record.client_message_id, payload.text, metas,
             content_parts=[p.model_dump() for p in payload.content_parts]

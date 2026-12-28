@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from uwork_kernel.attachment.store import AttachmentStore
 from uwork_kernel.capability.references import ReferenceDirectory
+from uwork_kernel.dispatch.binding import bound_space_id, validate_references
 from uwork_kernel.dispatch.edit_attachments import validate_attachments
 from uwork_kernel.dispatch.recover import (
     CutoffUnknown,
@@ -40,7 +41,6 @@ from uwork_kernel.dispatch.recover import (
     send_new,
     sort_key,
 )
-from uwork_kernel.dispatch.send import validate_references
 from uwork_kernel.session.contract import ChatSendPayload
 from uwork_kernel.session.dispatch_payload import canonical_payload_json
 from uwork_kernel.session.locks import OfficialRunLease, OfficialSessionLocks, SessionEditLocks
@@ -114,7 +114,9 @@ class ChatEditService:
                     "CHAT_DISPATCH_CONFLICT", "client_message_id 已绑定不同编辑摘要，拒绝复用幂等键"
                 )
             return existing  # 同 digest 幂等返回既有状态（含 accepted/unknown）
-        await validate_references(self._references, command.payload)
+        await validate_references(
+            self._references, command.payload,
+            space_id=bound_space_id(self._db_path, session_id))
         self._reject_blocked(session_id)
         await self._require_idle_and_unqueued(agent_id, session_id)
         await self._reject_externally_hosted(agent_id, session_id)
@@ -180,7 +182,9 @@ class ChatEditService:
             record,
             agent_id,
             command,
-            capability_references=await validate_references(self._references, command.payload),
+            capability_references=await validate_references(
+                self._references, command.payload,
+                space_id=bound_space_id(self._db_path, command.session_id)),
         )
         if result.status == "accepted":
             return result

@@ -131,12 +131,21 @@ class SpaceCrudManager:
             return self._load_space(conn, space_id)
 
     def space_owner(self, space_id: str) -> tuple[str, str] | None:
-        """空间归属 (owner_type, owner_id)；不存在/已删除返回 None（读面不抛错）。"""
+        """空间归属 (owner_type, owner_id)；不存在/已删除/归属不符返回 None（读面不抛错）。"""
         with connect_db(self._db_path) as conn:
             row = conn.execute(
                 "SELECT owner_type, owner_id FROM business_space"
                 " WHERE id=? AND deleted_at IS NULL", (space_id,)).fetchone()
-        return None if row is None else (str(row[0]), str(row[1]))
+        if row is None:
+            return None
+        owner_type, owner_id = str(row[0]), str(row[1])
+        if owner_type not in ("account", "organization"):
+            return None
+        if owner_type == "account" and owner_id != self.account_id:
+            return None
+        if owner_type == "organization" and not owner_id:
+            return None
+        return (owner_type, owner_id)
 
     def list_spaces(self, *, include_archived: bool = False) -> list[SpaceRow]:
         """空间列表（左侧两组数据面：kind 供「按会话/自定义空间」分组）。"""

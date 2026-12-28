@@ -274,6 +274,20 @@ def test_same_version_different_content_conflict(
         encoding="utf-8").endswith("body-A\n")  # 不覆盖已装内容
 
 
+def test_bare_installer_reuses_installed_account_id(
+    data_root: Path, account_dir: Path, tmp_path: Path
+) -> None:
+    """风险④：无 account_dir 的插件安装复用已装引用边/账号目录里的真实 account_id。"""
+    _installer(data_root, account_dir).install_plugin(
+        _plugin_archive(tmp_path / "p.zip"), PID, "organization")
+    bare = PluginInstaller(CapabilityInstaller(data_root))
+    bare.install_plugin(
+        _plugin_archive(tmp_path / "q.zip", pid=QID), QID, "organization")
+    edges = _plugin_edges(data_root, GREET_CID)
+    assert {e["ref_id"] for e in edges} == {PID, QID}
+    assert all(e["account_id"] == ACCOUNT for e in edges)
+
+
 # —— SCENARIO-04：版本约束保留＋显式冲突态（DEC-1） ——
 
 

@@ -66,6 +66,7 @@ const marketSkill = {
   capability_id: "skillaaaa222",
   kind: "skill",
   publisher: "政务整理组",
+  name: "proofread-skill",
   display_name: "公文著录技能",
   summary: "按著录规则整理扫描件",
   category_code: null,
@@ -90,7 +91,38 @@ describe("能力详情整页", () => {
     renderDetail("skill", "skillaaaa222");
     expect((await screen.findAllByText("公文著录技能")).length).toBeGreaterThan(0);
     expect(screen.getByRole("heading", { level: 1, name: "公文著录技能" })).toBeInTheDocument();
+    // 元信息区展示声明名（名称）
+    expect(screen.getByText("名称：proofread-skill")).toBeInTheDocument();
     expect(screen.getByTestId("current-path")).toHaveTextContent("/capabilities/skill/skillaaaa222");
+  });
+
+  it("标题回退链不优先随机能力 ID：display_name → name → 能力 ID", async () => {
+    const { display_name: _omit, ...withoutDisplay } = marketSkill;
+    stubBridge({ marketItems: [withoutDisplay] });
+    renderDetail("skill", "skillaaaa222");
+    expect(await screen.findByRole("heading", { level: 1, name: "proofread-skill" }))
+      .toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 1, name: "skillaaaa222" })).toBeNull();
+  });
+
+  it("市场条目缺失时本机行展示名回退 display_name 并展示名称元信息", async () => {
+    stubBridge({
+      installedRows: [{
+        capability_id: "skillsaaaaa2",
+        kind: "skill",
+        version: "1.0.0",
+        origin: "custom",
+        status: "installed",
+        directory: "/tmp/skillsaaaaa2",
+        enabled: true,
+        name: "local-skill",
+        display_name: "本机技能",
+      }],
+    });
+    renderDetail("skill", "skillsaaaaa2");
+    expect(await screen.findByRole("heading", { level: 1, name: "本机技能" }))
+      .toBeInTheDocument();
+    expect(screen.getByText("名称：local-skill")).toBeInTheDocument();
   });
 
   it("顶部为路径（类型 › 名称），类型可点回该类型列表页；不做 Tab 页", async () => {

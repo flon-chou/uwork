@@ -319,7 +319,7 @@ public class PluginUploadService {
         view.put("publisher", row.publisher());
         view.put("name", row.name());
         view.put("display_name", row.displayName());
-        view.put("summary", row.summaryOverride() != null ? row.summaryOverride() : row.summary());
+        view.put("summary", row.effectiveSummary());
         view.put("summary_override", row.summaryOverride());
         view.put("status", row.status());
         view.put("icon_key", row.iconKey());

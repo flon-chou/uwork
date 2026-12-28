@@ -21,7 +21,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from uwork_kernel.api.installer import build_installer_router
-from uwork_kernel.capability.installed import CONTENT_MAX_BYTES, list_installed_view
+from uwork_kernel.capability.installed import (
+    CONTENT_MAX_BYTES,
+    installed_display_meta,
+    list_installed_view,
+)
 from uwork_kernel.installer.core import CapabilityInstaller
 from uwork_kernel.installer.links import PluginInstaller
 
@@ -84,6 +88,69 @@ def test_manifest_summary_precedes_frontmatter(tmp_path: Path) -> None:
 
     rows = list_installed_view(installer)
     assert rows[0]["summary"] == "清单声明摘要"
+
+
+def test_declared_name_skill_from_frontmatter(tmp_path: Path) -> None:
+    """V38：技能声明名取 SKILL.md frontmatter name；展示名取清单 display_name。"""
+    directory = tmp_path / "skills" / SKILL_ID
+    directory.mkdir(parents=True)
+    (directory / "capability.json").write_bytes(
+        _manifest(SKILL_ID, "skill", display_name="技能创建"))
+    (directory / "SKILL.md").write_bytes(
+        b"---\nname: skill-creator\ndescription: d\n---\n# x")
+
+    meta = installed_display_meta(
+        directory, capability_id=SKILL_ID, kind="skill", version="1.0.0")
+    assert meta["name"] == "skill-creator"
+    assert meta["display_name"] == "技能创建"
+    assert meta["summary"] == "d"
+
+
+def test_declared_name_connector_and_plugin_from_entry_json(tmp_path: Path) -> None:
+    """V38：连接器/插件声明名取入口 json name；缺失回退 display_name（不回退能力 ID）。"""
+    connector_dir = tmp_path / "connectors" / CONNECTOR_ID
+    connector_dir.mkdir(parents=True)
+    (connector_dir / "capability.json").write_bytes(
+        _manifest(CONNECTOR_ID, "connector", display_name="抓取连接器"))
+    (connector_dir / "connector.json").write_text(json.dumps(
+        {"mcp_type": "stdio", "command": "npx", "name": "fetch"}), encoding="utf-8")
+    meta = installed_display_meta(
+        connector_dir, capability_id=CONNECTOR_ID, kind="connector", version="1.0.0")
+    assert meta["name"] == "fetch"
+    assert meta["display_name"] == "抓取连接器"
+
+    plugin_dir = tmp_path / "plugins" / PLUGIN_ID
+    plugin_dir.mkdir(parents=True)
+    (plugin_dir / "capability.json").write_bytes(
+        _manifest(PLUGIN_ID, "plugin", display_name="演示插件"))
+    (plugin_dir / "plugin.json").write_text(json.dumps(
+        {"skills": [], "connectors": [], "name": "my-plugin"}), encoding="utf-8")
+    meta = installed_display_meta(
+        plugin_dir, capability_id=PLUGIN_ID, kind="plugin", version="1.0.0")
+    assert meta["name"] == "my-plugin"
+    assert meta["display_name"] == "演示插件"
+
+
+def test_declared_name_falls_back_to_display_name(tmp_path: Path) -> None:
+    """V38：旧制品入口无 name → 声明名回退 display_name（不回退随机能力 ID）。"""
+    skill_dir = tmp_path / "skills" / SKILL_ID
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "capability.json").write_bytes(
+        _manifest(SKILL_ID, "skill", display_name="旧技能"))
+    (skill_dir / "SKILL.md").write_bytes(b"---\ndescription: d\n---\n# x")
+    meta = installed_display_meta(
+        skill_dir, capability_id=SKILL_ID, kind="skill", version="1.0.0")
+    assert meta["name"] == "旧技能"
+    assert meta["display_name"] == "旧技能"
+
+    # 互校失败/目录缺省分支：name 同 display（=capability_id）
+    mismatch = tmp_path / "other" / SKILL_ID
+    mismatch.mkdir(parents=True)
+    (mismatch / "capability.json").write_bytes(_manifest("otherskill22", "skill"))
+    fallback = installed_display_meta(
+        mismatch, capability_id=SKILL_ID, kind="skill", version="1.0.0")
+    assert fallback["display_name"] == SKILL_ID
+    assert fallback["name"] == SKILL_ID
 
 
 def test_manifest_record_mismatch_degrades_fields(tmp_path: Path) -> None:

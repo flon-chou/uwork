@@ -185,8 +185,7 @@ public class SkillDraftService {
         capability.put("publisher", info.capability().publisher());
         capability.put("name", info.capability().name());
         capability.put("display_name", info.capability().displayName());
-        capability.put("summary", info.capability().summaryOverride() != null
-                ? info.capability().summaryOverride() : info.capability().summary());
+        capability.put("summary", info.capability().effectiveSummary());
         capability.put("summary_override", info.capability().summaryOverride());
         capability.put("status", info.capability().status());
         capability.put("category_code", info.categoryCode());

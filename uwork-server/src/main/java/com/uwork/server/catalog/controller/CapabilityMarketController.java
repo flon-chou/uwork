@@ -143,8 +143,10 @@ public class CapabilityMarketController {
         view.put("capability_id", capability.capabilityId());
         view.put("kind", capability.kind());
         view.put("publisher", capability.publisher());
+        // 声明名（V38；仅管理面与消费面详情下发，列表卡片仍用 display_name）
+        view.put("name", capability.name());
         view.put("display_name", capability.displayName());
-        view.put("summary", capability.summary());
+        view.put("summary", capability.effectiveSummary());
         // 分类单值（未分类为 null）与需授权标记：消费面分组筛选与授权入口用（2026-12-25）
         view.put("category_code", row.categoryCode());
         view.put("requires_credential", row.requiresCredential());

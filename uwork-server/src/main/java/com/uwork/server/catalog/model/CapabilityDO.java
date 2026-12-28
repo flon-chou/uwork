@@ -68,4 +68,9 @@ public record CapabilityDO(
                 sourceExternalId, sourceUrl, sourceLicense, upstreamVersion, lastSyncedAt,
                 createdAt, null, displayName, null);
     }
+
+    /** 对外有效描述（V38）：运营覆盖优先于派生的 summary。 */
+    public String effectiveSummary() {
+        return summaryOverride() != null ? summaryOverride() : summary();
+    }
 }

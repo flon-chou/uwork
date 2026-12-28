@@ -350,7 +350,7 @@
 | POST | `/api/v1/admin/capabilities/{id}/versions/{v}/retire` | 版本行退役 |
 | POST | `/api/v1/admin/capabilities/{id}/retire` | 能力下架（`business_capability.status→retired`，市场接口不再返回；版本行与制品文件不动，§3.3.3） |
 | GET | `/api/v1/capabilities`（`?kind=` 分页） | 消费面市场列表（仅 published 能力与其 published 版本，元数据分页；返回能力级 `source_*` 与版本 `capability_json`；**消费面分类下发（2026-12-25）**：items 增 `category_code`（分类单值，与分类字典同源；未分类为 null）＋`requires_credential`（连接器需授权标记，非连接器恒 false）） |
-| GET | `/api/v1/capabilities/{id}` | 能力详情＋版本列表；返回能力级 `source_*` 与版本 `capability_json` |
+| GET | `/api/v1/capabilities/{id}` | 能力详情＋版本列表；返回能力级 `source_*` 与版本 `capability_json`；增能力级 `name` 与有效 `summary`（`COALESCE(summary_override, 派生)`，2026-12-28 V38） |
 | GET | `/api/v1/capabilities/{id}/versions/{v}/archive` | 制品下载（登录态流式返回，响应头含 Content-Length 与 sha256；响应头 `X-UWork-Signature` 与版本 DTO `signature` 随制品下发，内核 marketplace 源凭其验签） |
 | GET | `/api/v1/capabilities/{id}/versions/{v}/content` | **消费面内容读（C2，2026-12-04）**：仅 published 能力与版本；打开制品 zip 只读固定入口文件（skill=SKILL.md、connector=connector.json、plugin=plugin.json，判据以 ArtifactScanner.ENTRY_FILES 为准）；响应 `capability_id/version/kind/entry_file/content/size/truncated`；单文件上限 256KB 超限截断并置 truncated；不接受 path 参数（D3，不开放任意条目读取）；能力/版本不存在或未发布复用 `CAPABILITY_NOT_FOUND`；制品对象缺失改用 `CAPABILITY_ARTIFACT_MISSING`（500），入口缺失复用 `CAPABILITY_MANIFEST_MISSING`；公开口径与市场 list/detail 一致（内容为公开制品材料，非会话数据）；客户端市场详情经 preload `capabilities.versionContent`→主进程 IPC `capabilities:versionContent` 代理本端点消费（T1-6，桥登记见 §3.18） |
 | GET | `/api/v1/admin/capabilities/external/skills/search` | **目标**：`source=skillhub\|modelscope`，后端代理搜索外部技能市场；`keyword/page` 分页，返回 `icon_key`、名称、发布者、版本、简介、许可、可同步状态与已存在标记；条目附 `downloads`（上游下载/安装量，缺省 0；2026-12-02 目录行元信息登记）。**图标（2026-12-05 裁定·直显）**：搜索**零下载**——条目直回上游 `icon_url`（公网 CDN 直链），前端 `<img>` 直渲、`onError` 回退类型默认；服务端不取图、不缓存、不代理；`icon_key` 浏览恒 null（已导入能力亦直显上游图）。**SkillHub 身份键（2026-12-04 D-2）**：`external_id`＝`namespace.canonicalName`（形如 `@handle/slug`，上游唯一；同 slug 不同发布者不同条目）；slug 不作身份键。 |
@@ -423,8 +423,8 @@
 
 | 方法 | 路径 | 语义 |
 |---|---|---|
-| GET | `/v1/capabilities` | 本地安装清单（`business_capability_install` 视图：id/版本/origin/status/引用）；响应行 `enabled` 取自本机状态表 `business_capability_state`（§2.7.2/§3.11.1），缺行按启用并幂等初始化，不依赖云端；行增 `display_name` 与 `summary`（C8，2026-12-04：读安装目录清单 display_name 缺失回退 capability_id；summary 优先清单值，技能回退 SKILL.md frontmatter description，插件/连接器留空；与安装记录互校，读盘失败不阻断列表） |
-| GET | `/v1/capabilities/{id}/detail` | **已安装详情（C7，2026-12-04）**：display_name/summary/version/origin/installed_at＋入口文件内容（固定入口文件、大小上限、truncated）＋连接器凭证键态（键名/描述/是否必填/是否已配置，零凭证值）＋插件组件清单；内容一律读本地安装目录（制品不可变 ⇒ 本地≡云端），不依赖云端可达；渲染层经 preload `capabilities.detail`→主进程 IPC `capabilities:detail` 消费（C9，沿用能力桥票据口径） |
+| GET | `/v1/capabilities` | 本地安装清单（`business_capability_install` 视图：id/版本/origin/status/引用）；响应行 `enabled` 取自本机状态表 `business_capability_state`（§2.7.2/§3.11.1），缺行按启用并幂等初始化，不依赖云端；行增 `display_name`、`name` 与 `summary`（C8，2026-12-04；V38 2026-12-28 增 `name`：读安装目录清单 display_name 缺失回退 capability_id，`name` 取入口声明——skill=SKILL.md frontmatter name、connector/plugin=入口 json name，缺失回退 display_name 不回退能力 ID；summary 优先清单值，技能回退 SKILL.md frontmatter description，插件/连接器留空；与安装记录互校，读盘失败不阻断列表） |
+| GET | `/v1/capabilities/{id}/detail` | **已安装详情（C7，2026-12-04）**：name/display_name/summary/version/origin/installed_at＋入口文件内容（固定入口文件、大小上限、truncated）＋连接器凭证键态（键名/描述/是否必填/是否已配置，零凭证值）＋插件组件清单；内容一律读本地安装目录（制品不可变 ⇒ 本地≡云端），不依赖云端可达；渲染层经 preload `capabilities.detail`→主进程 IPC `capabilities:detail` 消费（C9，沿用能力桥票据口径）；`name` 口径同列表行（V38 2026-12-28） |
 | POST | `/v1/capabilities/install` | 发起安装 `{capability_id, version}`：经云端制品端点下载→`InstallerGuard` 三防校验→固定目录落位→operation 先持久化（§3.3.1/§3.3.3 状态机） |
 | POST | `/v1/capabilities/{id}/uninstall` | 卸载（§3.9；界面二次确认；内核校验引用影响面；**不删除本机启停状态行**、不做云端偏好收敛）；技能副本随下一轮自持目录对账删除（§3.2.1） |
 | POST | `/v1/capabilities/{id}/enable` · `/disable` | 启停：写本机状态表 `business_capability_state`（§3.11.1）＋组织策略只读校验（策略外启用仍拒 `CAPABILITY_POLICY_DENIED`）；技能下一轮按自持目录有效集生效，连接器经公开面增量注入/撤销（§3.2.1、§3.2.2） |

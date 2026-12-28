@@ -18,6 +18,8 @@ export interface CapabilityMarketItem {
   capability_id: string;
   kind: string;
   publisher: string;
+  /** 声明名（V38：入口清单 name；详情页元信息展示，缺失回退 display_name）。 */
+  name?: string | null;
   display_name: string;
   summary: string | null;
   /** 分类单值（§3.17 消费面下发；未分类为 null）。 */
@@ -95,6 +97,8 @@ export interface InstalledCapabilityDetail {
   version: string;
   origin: string;
   installed_at: string;
+  /** 声明名（V38：入口清单 name，缺失回退 display_name）。 */
+  name?: string;
   display_name: string;
   summary: string;
   content: { filename: string; text: string; truncated: boolean };

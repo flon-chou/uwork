@@ -317,6 +317,8 @@ function CapabilityDetailView() {
     version: string;
     origin: string;
     enabled?: boolean;
+    name?: string | null;
+    display_name?: string | null;
   }>;
   const item = items.find((row) => row.capability_id === capabilityId);
   const installedRow = installedRows.find((row) => row.capability_id === capabilityId);
@@ -395,9 +397,13 @@ function CapabilityDetailView() {
     }
   };
 
+  // 标题回退链（V38）：展示名 → 声明名 → 能力 ID（不优先随机能力 ID）
   const displayName = item?.display_name
-    ?? installedRows.find((row) => row.capability_id === capabilityId)?.capability_id
-    ?? capabilityId;
+    || item?.name
+    || installedRow?.display_name
+    || installedRow?.name
+    || capabilityId;
+  const declaredName = item?.name || installedRow?.name || "";
 
   return (
     <div className="uw-page uw-market-page">
@@ -434,6 +440,9 @@ function CapabilityDetailView() {
             <div className="uw-detail-head-text">
               <h1 className="uw-detail-title">{displayName}</h1>
               <div className="uw-detail-meta">
+                {declaredName !== "" && (
+                  <span className="uw-detail-meta-item">名称：{declaredName}</span>
+                )}
                 {latestVersion !== undefined && <span className="uw-detail-meta-item">v{latestVersion}</span>}
                 {item !== undefined && (
                   <span className="uw-detail-meta-item">发布者：{item.publisher}</span>

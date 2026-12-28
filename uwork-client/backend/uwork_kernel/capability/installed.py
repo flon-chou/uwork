@@ -55,22 +55,49 @@ def _consistent(manifest: dict[str, object], capability_id: str, kind: str,
             and manifest.get("version") == version)
 
 
-def skill_description(directory: Path) -> str:
-    """读 SKILL.md frontmatter 的 description（旧制品摘要回退；解析失败返回空串）。"""
+def _read_head(directory: Path, filename: str) -> str:
     try:
-        with open(directory / KIND_ENTRY_FILES["skill"], encoding="utf-8",
-                  errors="replace") as fh:
-            head = fh.read(_HEAD_BYTES)
+        with open(directory / filename, encoding="utf-8", errors="replace") as fh:
+            return fh.read(_HEAD_BYTES)
     except OSError:
         return ""
+
+
+def _skill_frontmatter_field(head: str, field: str) -> str:
     match = _FRONTMATTER_RE.match(head)
     if match is None:
         return ""
     for line in match.group(1).splitlines():
         name, _, value = line.partition(":")
-        if name.strip() == "description":
+        if name.strip() == field:
             return value.strip().strip("'\"")
     return ""
+
+
+def skill_description(directory: Path) -> str:
+    """读 SKILL.md frontmatter 的 description（旧制品摘要回退；解析失败返回空串）。"""
+    return _skill_frontmatter_field(_read_head(directory, KIND_ENTRY_FILES["skill"]), "description")
+
+
+def _entry_json_name(directory: Path, filename: str) -> str:
+    """入口 json（connector.json/plugin.json）声明 name；缺失/非法返回空串。"""
+    try:
+        raw: object = json.loads((directory / filename).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    name = raw.get("name") if isinstance(raw, dict) else None
+    return name.strip() if isinstance(name, str) else ""
+
+
+def _declared_name(directory: Path, kind: str, display: str) -> str:
+    """声明名（V38）：skill=SKILL.md frontmatter name、connector/plugin=入口 json name；
+    缺失或非法回退 display_name（不回退能力 ID）。"""
+    if kind == "skill":
+        value = _skill_frontmatter_field(
+            _read_head(directory, KIND_ENTRY_FILES["skill"]), "name")
+    else:
+        value = _entry_json_name(directory, KIND_ENTRY_FILES[kind])
+    return value if value and len(value) <= 128 else display
 
 
 def _display_fields(manifest: dict[str, object], directory: Path,
@@ -83,15 +110,16 @@ def _display_fields(manifest: dict[str, object], directory: Path,
     summary = raw_summary.strip() if isinstance(raw_summary, str) else ""
     if not summary and kind == "skill":
         summary = skill_description(directory)
-    return {"display_name": display, "summary": summary}
+    return {"display_name": display, "summary": summary,
+            "name": _declared_name(directory, kind, display)}
 
 
 def installed_display_meta(directory: Path, *, capability_id: str, kind: str,
                            version: str) -> dict[str, str]:
-    """列表行展示字段（C8）：``display_name`` 与 ``summary``（互校失败仅缺省）。"""
+    """列表行展示字段（C8）：``display_name``、``name`` 与 ``summary``（互校失败仅缺省）。"""
     manifest = _read_manifest(directory)
     if manifest is None or not _consistent(manifest, capability_id, kind, version):
-        return {"display_name": capability_id, "summary": ""}
+        return {"display_name": capability_id, "summary": "", "name": capability_id}
     return _display_fields(manifest, directory, capability_id, kind)
 
 

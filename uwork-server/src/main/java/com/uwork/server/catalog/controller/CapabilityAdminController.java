@@ -167,7 +167,7 @@ public class CapabilityAdminController {
         // 声明名与运营展示/覆盖（V38）：名称只读展示 name；summary 回有效值 COALESCE(override, 派生)
         view.put("name", row.name());
         view.put("display_name", row.displayName());
-        view.put("summary", row.summaryOverride() != null ? row.summaryOverride() : row.summary());
+        view.put("summary", row.effectiveSummary());
         view.put("summary_override", row.summaryOverride());
         view.put("status", row.status());
         // 能力级图标键（V15；展示解析优先本列，回退版本 capability_json.icon_key）

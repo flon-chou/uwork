@@ -189,6 +189,27 @@ describe('CapabilityCards', () => {
     expect(screen.getByRole('button', {name: '上传新版'})).toBeDisabled();
   });
 
+  it('已下架能力草稿「发布」禁用并说明原因', async () => {
+    renderCard({
+      ...capability,
+      status: 'retired',
+      versions: [{
+        id: 'v2',
+        capability_id: 'cap-plugin',
+        version: '1.3.0',
+        archive_sha256: 'c'.repeat(64),
+        archive_url: 'cap-plugin/1.3.0/c.zip',
+        signature: 'sig',
+        status: 'draft',
+        published_at: null,
+      }],
+    });
+    const publish = screen.getByRole('button', {name: /发\s*布/});
+    expect(publish).toBeDisabled();
+    await userEvent.hover(publish);
+    expect(await screen.findByText('该插件已下架，不能发布草稿')).toBeInTheDocument();
+  });
+
   it('新建卡使用固定类型文案', async () => {
     const onClick = vi.fn();
     render(<CapabilityNewCard kind="connector" onClick={onClick} />);

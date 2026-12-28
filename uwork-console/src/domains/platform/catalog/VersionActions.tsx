@@ -1,6 +1,6 @@
 // 版本/能力操作（US-PLT-03 界面）：发布/退役/下架/回滚，全部走 ConfirmChange（二次确认＋影响面）。
 
-import {App, Button, Flex, theme} from 'antd';
+import {App, Button, Flex, Tooltip, theme} from 'antd';
 import {useState} from 'react';
 import {
   Capability,
@@ -11,6 +11,7 @@ import {
   retireVersion,
 } from '@/api/catalog';
 import ConfirmChange from '@/components/ConfirmChange';
+import {capabilityMeta} from '../capability/capabilityMeta';
 
 /** 单版本操作：发布（draft/retired→published）／退役。 */
 export function VersionActions({
@@ -24,6 +25,8 @@ export function VersionActions({
 }) {
   const {message} = App.useApp(); // 反馈走 hook 版（禁静态 message，吃主题 context，UI-13）
   const {token} = theme.useToken();
+  const meta = capabilityMeta(capability.kind);
+  const retired = capability.status === 'retired';
   const [confirming, setConfirming] = useState<'publish' | 'retire' | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -47,7 +50,15 @@ export function VersionActions({
   return (
     <>
       {version.status !== 'published' && (
-        <Button type="link" size="small" onClick={() => setConfirming('publish')}>发布</Button>
+        retired ? (
+          <Tooltip title={`该${meta.label}已下架，不能发布草稿`}>
+            <span>
+              <Button type="link" size="small" disabled>发布</Button>
+            </span>
+          </Tooltip>
+        ) : (
+          <Button type="link" size="small" onClick={() => setConfirming('publish')}>发布</Button>
+        )
       )}
       {version.status === 'published' && (
         <Button type="link" size="small" onClick={() => setConfirming('retire')}>退役</Button>

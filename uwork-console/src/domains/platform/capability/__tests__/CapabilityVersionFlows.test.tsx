@@ -66,6 +66,21 @@ describe('VersionActions 发布二次确认', () => {
     );
   });
 
+  it('能力已下架时草稿发布禁用并说明原因', async () => {
+    const draft: CapabilityVersion = {...CAPABILITY.versions![0]!, version: '2.0.0', status: 'draft', published_at: null};
+    render(
+      <VersionActions
+        capability={{...CAPABILITY, status: 'retired'}}
+        version={draft}
+        onChanged={() => {}}
+      />,
+    );
+    const publish = screen.getByRole('button', {name: /发\s*布/});
+    expect(publish).toBeDisabled();
+    await userEvent.hover(publish);
+    expect(await screen.findByText('该技能已下架，不能发布草稿')).toBeInTheDocument();
+  });
+
   it('同版本冲突错误呈现（CAPABILITY_VERSION_EXISTS）', async () => {
     vi.stubGlobal(
       'fetch',

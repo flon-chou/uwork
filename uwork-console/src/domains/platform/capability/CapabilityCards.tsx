@@ -227,7 +227,15 @@ export function CapabilityCard({
         </span>
         <div className="mk-card-actions">
           {draftVersion && (
-            <Button type="text" size="small" onClick={() => setPublishOpen(true)}>发布</Button>
+            capability.status === 'retired' ? (
+              <Tooltip title={`该${meta.label}已下架，不能发布草稿`}>
+                <span>
+                  <Button type="text" size="small" disabled>发布</Button>
+                </span>
+              </Tooltip>
+            ) : (
+              <Button type="text" size="small" onClick={() => setPublishOpen(true)}>发布</Button>
+            )
           )}
           {capability.kind === 'skill' && (
             capability.status === 'retired' ? (

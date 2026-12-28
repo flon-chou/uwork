@@ -397,6 +397,18 @@ describe('SkillEditorPage（T2：Markdown 渲染与单工作面）', () => {
 describe('SkillEditorPage（第二轮：已发布只读视图与编辑态保护）', () => {
   beforeEach(resetCatalogMocks);
 
+  it('已下架但有草稿时发布禁用并提示原因', async () => {
+    vi.mocked(getSkillDraft).mockResolvedValueOnce({
+      ...defaultDraftData,
+      capability: {...defaultDraftData.capability, status: 'retired' as const},
+    });
+    renderEditor();
+
+    await screen.findByText('演示技能');
+    expect(screen.getByRole('button', {name: /发\s*布/})).toBeDisabled();
+    expect(screen.getByText('已下架，不可发布')).toBeInTheDocument();
+  });
+
   it('published 无草稿展示最新已发布版本只读文件树与预览，保存/发布禁用并提示原因', async () => {
     vi.mocked(getSkillDraft).mockResolvedValueOnce(publishedDraftData);
     renderEditor();

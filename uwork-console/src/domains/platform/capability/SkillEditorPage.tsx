@@ -447,18 +447,23 @@ export default function SkillEditorPage() {
         ? '已下架，不可编辑或发布'
         : '草稿工作区缺失，不可编辑或发布'
     : null;
+  const retiredBlocked = capability?.status === 'retired';
   const statusText = saving
     ? '保存中…'
     : dirty
       ? '未保存修改；发布前须先保存草稿'
-      : hasDraft
-        ? '已保存；草稿保存后可发布版本'
-        : noDraftReason ?? '草稿保存后即可发布版本';
+      : retiredBlocked
+        ? noDraftReason ?? '已下架，不可发布'
+        : hasDraft
+          ? '已保存；草稿保存后可发布版本'
+          : noDraftReason ?? '草稿保存后即可发布版本';
   const statusState = saving ? 'saving' : dirty ? 'dirty' : 'saved';
   const saveDisabledReason = noDraftReason
     ?? (fileBusy ? '文件加载中，暂不可保存' : !dirty ? '没有需要保存的修改' : null);
-  const publishDisabledReason = noDraftReason
-    ?? (dirty ? '发布前须先保存草稿' : null);
+  const publishDisabledReason = retiredBlocked
+    ? '已下架，不可发布'
+    : noDraftReason
+      ?? (dirty ? '发布前须先保存草稿' : null);
   // 告警栈按需渲染（含无草稿三态与加载/失败），避免空容器留下分隔线
   const showAlertStack = draft.isError
     || draft.isLoading
@@ -793,7 +798,7 @@ export default function SkillEditorPage() {
               <Button
                 type="primary"
                 icon={<SendOutlined />}
-                disabled={!hasDraft || dirty}
+                disabled={!hasDraft || dirty || retiredBlocked}
                 style={controlStyle(token)}
                 onClick={openPublish}>
                 发布

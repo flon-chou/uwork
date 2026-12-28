@@ -24,6 +24,7 @@ from agentscope.tool import ToolResponse
 from tests.support.schema import create_platform_schema
 from uwork_kernel.capability.acting import normalized_tool_arguments
 from uwork_kernel.capability.assembly import AssemblyInput
+from uwork_kernel.capability.plugin_manifest import component_capability_id
 from uwork_kernel.capability.references import (
     CapabilityPart,
     ReferenceDirectory,
@@ -44,9 +45,9 @@ def _install_row(db: Path, cid: str, kind: str, version: str = "1.0.0") -> None:
         conn.execute(
             "INSERT INTO business_capability_install (id, capability_id, kind, version,"
             " origin,"
-            " status, directory, archive_sha256, conflict, links_json,"
+            " status, directory, archive_sha256, conflict,"
             " references_json, installed_at,"
-            " scope) VALUES (?, ?, ?, ?, 'marketplace', 'installed', ?, ?, '[]', '[]', '[]',"
+            " scope) VALUES (?, ?, ?, ?, 'marketplace', 'installed', ?, ?, '[]', '[]',"
             " '2026-12-04T00:00:00+00:00', 'device')",
             (f"ins-{cid}", cid, kind, version, f"capabilities/{kind}s/{cid}", "0" * 64),
         )
@@ -75,23 +76,32 @@ def _connector(root: Path, cid: str) -> None:
     )
 
 
-def _plugin(
-    root: Path, cid: str, components: list[dict[str, str]], links: list[dict[str, str]]
+def _standard_plugin(
+    root: Path,
+    cid: str,
+    *,
+    version: str = "1.0.0",
+    skills: dict[str, str] | None = None,
+    compat: dict[str, str] | None = None,
 ) -> None:
+    """标准容器插件目录（§3.20.1）：plugin.json 1.1.0 闭包＋skills/<name>/SKILL.md。"""
     directory = root / "capabilities" / "plugins" / cid
-    (directory / "links").mkdir(parents=True)
-    (directory / "capability.json").write_text(
-        json.dumps(
-            {"capability_id": cid, "kind": "plugin", "version": "1.0.0", "display_name": cid}
-        )
-    )
-    (directory / "plugin.json").write_text(json.dumps({"skills": components, "connectors": []}))
-    with sqlite3.connect(root / "install.db") as conn:
-        conn.execute(
-            "UPDATE business_capability_install SET links_json=? WHERE capability_id=?",
-            (json.dumps(links), cid),
-        )
-        conn.commit()
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "capability.json").write_text(json.dumps(
+        {"capability_id": cid, "kind": "plugin", "version": version, "display_name": cid}))
+    plugin: dict[str, object] = {
+        "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+        "name": f"plugin-{cid}",
+        "version": version,
+    }
+    if compat:
+        plugin["extensions"] = {"com.uwork": {"component_compat": compat}}
+    (directory / "plugin.json").write_text(json.dumps(plugin))
+    for name, body in (skills or {}).items():
+        skill_dir = directory / "skills" / name
+        skill_dir.mkdir(parents=True, exist_ok=True)
+        (skill_dir / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: d\n---\n{body}")
 
 
 def _directory(
@@ -130,66 +140,66 @@ def test_parts_validation_rejects_mismatch_and_duplicates() -> None:
         validate_parts("   ", [parts[1]])
 
 
-def test_reference_directory_covers_three_kinds_and_plugin_components(
+def test_plugin_selectable_without_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """标准插件提取后无 links/ 目录，固定目录实体＋版本约束满足→selectable。"""
+    directory = _directory(tmp_path, [], monkeypatch)
+    root = directory.assembly.data_root
+    greet = component_capability_id("skill", "greet")
+    _skill(root, greet, "greet")
+    _install_row(root / "install.db", greet, "skill")
+    pid = "cccccccccccc"
+    _install_row(root / "install.db", pid, "plugin")
+    _standard_plugin(root, pid, skills={"greet": "body"})
+    assert not (root / "capabilities" / "plugins" / pid / "links").exists()
+
+    entries = directory.resolve({})
+    assert entries[greet].view["selectable"] is True
+    assert entries[pid].view["selectable"] is True
+    assert entries[pid].components == [greet]
+
+    # 停用项在内核响应层隐藏：插件随之缺组件不可选。
+    directory.assembly.state.set_enabled(greet, False)
+    hidden = directory.resolve({})
+    assert greet not in hidden
+    assert hidden[pid].view["selectable"] is False
+    assert hidden[pid].view["unavailable_code"] == "CAPABILITY_REFERENCE_UNAVAILABLE"
+
+
+def test_plugin_component_missing_unselectable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     directory = _directory(tmp_path, [], monkeypatch)
     root = directory.assembly.data_root
-    _skill(root, "aaaaaaaaaaaa")
-    _connector(root, "bbbbbbbbbbbb")
-    _install_row(root / "install.db", "aaaaaaaaaaaa", "skill")
-    _install_row(root / "install.db", "bbbbbbbbbbbb", "connector")
-    _install_row(root / "install.db", "cccccccccccc", "plugin")
-    _plugin(
-        root,
-        "cccccccccccc",
-        [
-            {
-                "capability_id": "aaaaaaaaaaaa",
-                "kind": "skill",
-                "version": "1.0.0",
-                "path": "s",
-                "compat_range": "1.0.0",
-            },
-        ],
-        [
-            {
-                "component_id": "aaaaaaaaaaaa",
-                "type": "symlink",
-                "target": "../../../skills/aaaaaaaaaaaa",
-            }
-        ],
-    )
-    (root / "capabilities" / "plugins" / "cccccccccccc" / "links" / "aaaaaaaaaaaa").symlink_to(
-        root / "capabilities" / "skills" / "aaaaaaaaaaaa"
-    )
-    _install_row(root / "install.db", "dddddddddddd", "plugin")
-    _plugin(
-        root,
-        "dddddddddddd",
-        [
-            {
-                "capability_id": "eeeeeeeeeeee",
-                "kind": "skill",
-                "version": "1.0.0",
-                "path": "s",
-                "compat_range": "1.0.0",
-            },
-        ],
-        [],
-    )
+    pid = "dddddddddddd"
+    _install_row(root / "install.db", pid, "plugin")
+    _standard_plugin(root, pid, skills={"ghost": "body"})
     entries = directory.resolve({})
-    assert entries["aaaaaaaaaaaa"].view["selectable"] is True
-    assert entries["bbbbbbbbbbbb"].view["selectable"] is True
-    assert entries["cccccccccccc"].view["selectable"] is True
-    assert entries["cccccccccccc"].components == ["aaaaaaaaaaaa"]
-    # 缺件插件不得标可选。
-    assert entries["dddddddddddd"].view["selectable"] is False
-    # 停用项在内核响应层隐藏：候选响应根本不含该项，插件随之缺组件不可选。
-    directory.assembly.state.set_enabled("aaaaaaaaaaaa", False)
-    hidden = directory.resolve({})
-    assert "aaaaaaaaaaaa" not in hidden
-    assert hidden["cccccccccccc"].view["selectable"] is False
+    assert entries[pid].view["selectable"] is False
+
+
+def test_plugin_version_conflict_unselectable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """共享组件已装 3.0，插件要求 >=1.0 <2.0 → 冲突不可选（DEC-1 保留约束）。"""
+    directory = _directory(tmp_path, [], monkeypatch)
+    root = directory.assembly.data_root
+    greet = component_capability_id("skill", "greet")
+    _skill_dir = root / "capabilities" / "skills" / greet
+    _skill_dir.mkdir(parents=True)
+    (_skill_dir / "capability.json").write_text(json.dumps(
+        {"capability_id": greet, "kind": "skill", "version": "3.0.0", "display_name": greet}))
+    (_skill_dir / "SKILL.md").write_text("---\nname: greet\ndescription: d\n---\nbody")
+    _install_row(root / "install.db", greet, "skill", "3.0.0")
+    pid = "eeeeeeeeeeee"
+    _install_row(root / "install.db", pid, "plugin")
+    _standard_plugin(root, pid, skills={"greet": "body"},
+                     compat={"skill:greet": ">=1.0 <2.0"})
+    entries = directory.resolve({})
+    assert entries[greet].view["selectable"] is True
+    assert entries[pid].view["selectable"] is False
+    assert entries[pid].view["unavailable_reason"] == "插件组件缺失、停用、未授权或版本冲突"
 
 
 class _Spaces:

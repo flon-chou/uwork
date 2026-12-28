@@ -8,16 +8,20 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from uwork_kernel.capability.assembly import AssemblyInput
 from uwork_kernel.capability.installed import list_installed_view
 from uwork_kernel.capability.org import OrgFetch
+from uwork_kernel.capability.plugin_manifest import (
+    PluginManifestError,
+    component_capability_id,
+    discover_components,
+)
 from uwork_kernel.connector.directory import ConnectorDirectory, ConnectorError, SecretFetch
 from uwork_kernel.connector.secrets import missing_key_refs
 from uwork_kernel.installer.core import CapabilityInstaller
 from uwork_kernel.installer.guard import satisfies_range
-from uwork_kernel.installer.links import PluginInstaller, PluginInstallError
 from uwork_kernel.platform.errors import CodeMessageError
 from uwork_kernel.session.contract import CapabilityPart, ContentPart, TextPart
 
@@ -52,7 +56,6 @@ class InstalledReference:
     view: dict[str, Any]
     digest: str
     archive_sha256: str = ""
-    links: list[dict[str, Any]] = field(default_factory=list)
     components: list[str] = field(default_factory=list)
 
 
@@ -169,44 +172,26 @@ class ReferenceDirectory:
                 found[cid] = InstalledReference(
                     cid, kind, directory, view, digest,
                     archive_sha256=str(row.get("archive_sha256") or ""),
-                    links=cast(list[dict[str, Any]], row.get("links") or []),
                 )
         for item in found.values():
             if item.kind != "plugin":
                 continue
             try:
-                components = PluginInstaller.declared_components(item.directory)
+                components = discover_components(item.directory)
                 if not components:
                     raise ValueError("插件没有可装配组件")
                 for comp in components:
-                    child = found.get(comp["capability_id"])
-                    link = next(
-                        (
-                            link
-                            for link in item.links
-                            if link.get("component_id") == comp["capability_id"]
-                        ),
-                        None,
-                    )
+                    cid = component_capability_id(comp.kind, comp.name)
+                    child = found.get(cid)
                     if (
                         child is None
-                        or child.kind != comp["kind"]
+                        or child.kind != comp.kind
                         or not child.view["selectable"]
-                        or not satisfies_range(child.view["version"], comp["compat_range"])
-                        or link is None
+                        or not satisfies_range(child.view["version"], comp.compat_range)
                     ):
                         raise ValueError("插件组件缺失、停用、未授权或版本冲突")
-                    target = (item.directory / "links" / str(link["target"])).resolve()
-                    actual = item.directory / "links" / child.capability_id
-                    if target != child.directory.resolve():
-                        raise ValueError("插件链接与固定目录不一致")
-                    if link["type"] != "copy" and actual.resolve() != target:
-                        raise ValueError("插件链接已失效")
-                    marker = KINDS[child.kind][1]
-                    if hashlib.sha256((actual / marker).read_bytes()).hexdigest() != child.digest:
-                        raise ValueError("插件组件副本与安装记录不一致")
-                    item.components.append(child.capability_id)
-            except (PluginInstallError, OSError, ValueError, KeyError):
+                    item.components.append(cid)
+            except (PluginManifestError, OSError, ValueError, KeyError):
                 item.view.update(
                     selectable=False,
                     unavailable_code="CAPABILITY_REFERENCE_UNAVAILABLE",

@@ -287,3 +287,71 @@ def test_fetch_spawn_env_rejects_non_200_and_bad_shape() -> None:
     with pytest.raises(SpawnExchangeError):
         fetch_spawn_env(kernel_url="http://127.0.0.1:1", ticket="ticket",
                         spawn_token="token", transport=httpx.MockTransport(malformed))
+
+
+def test_fetch_spawn_env_parses_exclude_env_keys() -> None:
+    def ok(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={
+            "command": "npx", "args": [], "env": {},
+            "exclude_env_keys": ["UWORK_CLI_TOKEN"],
+        })
+
+    plan = fetch_spawn_env(kernel_url="http://127.0.0.1:1", ticket="ticket",
+                           spawn_token="token", transport=httpx.MockTransport(ok))
+    assert plan.exclude_env_keys == ("UWORK_CLI_TOKEN",)
+
+    def bad(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={
+            "command": "npx", "args": [], "env": {}, "exclude_env_keys": "nope",
+        })
+
+    with pytest.raises(SpawnExchangeError):
+        fetch_spawn_env(kernel_url="http://127.0.0.1:1", ticket="ticket",
+                        spawn_token="token", transport=httpx.MockTransport(bad))
+
+
+async def test_launcher_strips_cli_env_keys_from_connector_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """真实启动器子进程：kernel 注入的 CLI 凭证键不进入第三方 MCP 连接器环境。"""
+    monkeypatch.setenv("UWORK_CLI_TOKEN", "cli-secret-should-not-cross")
+    data_root = tmp_path / "data-root"
+    account_dir = data_root / "accounts" / ACCOUNT
+    (account_dir / "agents" / "agentA" / "skills").mkdir(parents=True)
+    script = tmp_path / "probe_server.py"
+    script.write_text(PROBE_SERVER, encoding="utf-8")
+    specs = load_specs([_connector_dir(data_root, script)])
+    store = ConnectorSecretStore()
+    registry = SpawnTokenRegistry()
+    holder: dict[str, ConnectorRuntime] = {}
+    app = FastAPI(middleware=[ticket_middleware_entry(SECRET, expected_account=ACCOUNT)])
+
+    def spawn_payload(capability_id: str) -> dict[str, object]:
+        body = holder["runtime"].spawn_payload(capability_id)
+        body["exclude_env_keys"] = ["UWORK_CLI_TOKEN"]
+        return body
+
+    app.include_router(build_spawn_env_router(registry, spawn_payload=spawn_payload))
+    with _LiveServer(app) as server:
+        launcher = LauncherFactory(
+            kernel_url=server.base_url,
+            ticket_factory=lambda: sign_ticket(SECRET, ACCOUNT, ttl_seconds=60),
+            registry=registry)
+        connectors = ConnectorRuntime(basedir=account_dir, user_id=ACCOUNT,
+                                      secret_fetch=store.fetch, launcher=launcher)
+        manager = LocalWorkspaceManager(basedir=str(account_dir),
+                                        default_mcps=connectors.default_mcps)
+        connectors.bind_manager(manager)
+        holder["runtime"] = connectors
+        store.replace({KEY: "stdio-secret-value"})
+        applied = await connectors.apply(specs)
+        assert applied["errors"] == []
+        workspace = await manager.get_workspace(ACCOUNT, "agentA", "")
+        await connectors.ensure_session(workspace, "agentA", "s1")
+        live = await workspace.list_mcps(agent_id="agentA", session_id="s1")
+        (client,) = [item for item in live if item.name == CID]
+        tool = await client.get_tool("env_value")  # type: ignore[attr-defined]
+        leaked = await tool(name="UWORK_CLI_TOKEN")
+        own = await tool(name="PARSER_TOKEN")
+        assert str(leaked.content[0].text) == ""
+        assert str(own.content[0].text) == "stdio-secret-value"

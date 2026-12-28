@@ -25,6 +25,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import re
 import socket
 import stat as stat_module
 from collections.abc import Callable, Sequence
@@ -82,9 +83,12 @@ def data_root_deny_patterns(data_root: Path) -> list[str]:
     """
     accounts_root = runtime_paths.accounts_root()
     capabilities = data_root / "capabilities"
+    managed_bin = data_root / "managed-bin"
     return [
         str(capabilities) + "/*",
         str(capabilities),
+        str(managed_bin) + "/*",
+        str(managed_bin),
         str(accounts_root / "*/capabilities/*"),
         str(accounts_root / "*/capabilities"),
         str(accounts_root / "*/memory/*"),
@@ -324,3 +328,35 @@ def executable_allowed(
     if normalized in bins:
         return True
     return not hard_denied(path, root)
+
+
+_SHELL_TOKEN_RE = re.compile(r'''"([^"]*)"|'([^']*)'|([^\s;&|<>()]+)''')
+
+
+def bash_execution_denied(
+    command: str, *, cwd: str = "", data_root: Path | None = None
+) -> str | None:
+    """Bash/PowerShell 执行面门：路径 token 命中硬拒树须经 executable_allowed 精确豁免。"""
+    root = data_root or runtime_paths.data_root()
+    for match in _SHELL_TOKEN_RE.finditer(command):
+        token = next((group for group in match.groups() if group), "")
+        if not token:
+            continue
+        values = [token]
+        if "=" in token:
+            values.append(token.split("=", 1)[1])
+        for value in values:
+            if not value or "/" not in value or "://" in value:
+                continue
+            expanded = os.path.expanduser(value)
+            candidates: list[str] = []
+            if os.path.isabs(expanded):
+                candidates.append(expanded)
+            else:
+                if cwd:
+                    candidates.append(os.path.join(cwd, expanded))
+                candidates.append(os.path.join(str(root), expanded.removeprefix("./")))
+            for candidate in candidates:
+                if hard_denied(candidate, root) and not executable_allowed(candidate, root):
+                    return "Bash 执行路径命中策略保护范围，未登记可执行文件不可执行"
+    return None

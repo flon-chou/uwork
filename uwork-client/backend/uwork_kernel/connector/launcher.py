@@ -21,7 +21,7 @@ import os
 import secrets
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -158,6 +158,7 @@ class SpawnPlan:
     command: str
     args: list[str]
     env: dict[str, str]
+    exclude_env_keys: tuple[str, ...] = ()
 
 
 class SpawnExchangeError(Exception):
@@ -178,9 +179,27 @@ def fetch_spawn_env(*, kernel_url: str, ticket: str, spawn_token: str,
     if not isinstance(command, str) or not command \
             or not isinstance(args, list) or not isinstance(env, dict):
         raise SpawnExchangeError("spawn-env 响应非法")
+    raw_exclude = data.get("exclude_env_keys")
+    if raw_exclude is None:
+        exclude: list[str] = []
+    elif isinstance(raw_exclude, list) and all(
+            isinstance(item, str) for item in raw_exclude):
+        exclude = [str(item) for item in raw_exclude]
+    else:
+        raise SpawnExchangeError("spawn-env 响应非法")
     return SpawnPlan(command=command,
                      args=[str(item) for item in args],
-                     env={str(key): str(value) for key, value in env.items()})
+                     env={str(key): str(value) for key, value in env.items()},
+                     exclude_env_keys=tuple(exclude))
+
+
+def exec_env(plan: SpawnPlan, base: Mapping[str, str] | None = None) -> dict[str, str]:
+    """子进程环境：从继承环境剔除 CLI 凭证键后叠加连接器自身 env。"""
+    source = os.environ if base is None else base
+    excluded = set(plan.exclude_env_keys)
+    env = {key: value for key, value in source.items() if key not in excluded}
+    env.update(plan.env)
+    return env
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -197,8 +216,8 @@ def main(argv: list[str] | None = None) -> int:
     except (SpawnExchangeError, httpx.HTTPError, ValueError) as exc:
         logger.error("spawn-env.exchange_failed error=%s", safe_error_name(exc))
         return 2
-    # 子进程继承启动器默认环境（MCP 白名单）并叠加凭证；凭证不出本进程树
-    os.execvpe(plan.command, [plan.command, *plan.args], {**os.environ, **plan.env})
+    # 子进程继承启动器默认环境（MCP 白名单）并叠加凭证；剔除 CLI 注入键防跨组件暴露
+    os.execvpe(plan.command, [plan.command, *plan.args], exec_env(plan))
     return 0  # 不可达（execvpe 成功后进程映像已替换）
 
 

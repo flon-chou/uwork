@@ -238,6 +238,10 @@ class CliRuntime:
         except Exception:
             return False
 
+    def desired_keys(self) -> tuple[str, ...]:
+        """当前已注入内核环境的 CLI env 键集（供 stdio MCP spawn-env 剔除）。"""
+        return tuple(sorted(self._original))
+
     def refresh(self, *, allowed_plugins: set[str] | None = None) -> CliRuntimeSnapshot:
         candidates = _enabled_candidates(self.assembly, allowed_plugins=allowed_plugins)
         by_name: dict[str, list[_Candidate]] = {}

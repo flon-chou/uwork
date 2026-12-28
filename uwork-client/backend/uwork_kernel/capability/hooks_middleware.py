@@ -40,6 +40,7 @@ from uwork_kernel.capability.tool_profile import (
     project_tool_profile,
     project_tool_result,
 )
+from uwork_kernel.platform.path_policy import bash_execution_denied
 
 logger = logging.getLogger("uwork_kernel.capability.hooks_middleware")
 
@@ -78,12 +79,22 @@ class HooksMiddleware(MiddlewareBase):
         next_handler: Callable[..., Awaitable[PermissionDecision]],
     ) -> PermissionDecision:
         base: PermissionDecision = await next_handler(**input_kwargs)
-        bindings = (await self._registry()).bindings("PreToolUse")
-        if not bindings:
-            return base
         tool_call = input_kwargs.get("tool_call")
         tool_input = input_kwargs.get("tool_input")
         tool_input_map = tool_input if isinstance(tool_input, dict) else {}
+        if str(getattr(tool_call, "name", "")) in ("Bash", "PowerShell"):
+            command = tool_input_map.get("command")
+            if isinstance(command, str):
+                denied = bash_execution_denied(command, cwd=self._cwd)
+                if denied is not None:
+                    return PermissionDecision(
+                        behavior=PermissionBehavior.DENY,
+                        message=denied,
+                        decision_reason="path_policy:executable",
+                    )
+        bindings = (await self._registry()).bindings("PreToolUse")
+        if not bindings:
+            return base
         payload: dict[str, Any] = {
             "hook_event_name": "PreToolUse",
             "session_id": _session_id(agent),

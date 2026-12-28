@@ -93,8 +93,15 @@ def register_capability_routers(
         stdio_injectable=launcher is not None))
     if launcher is not None:  # §3.18 stdio spawn-env 间接层（票据门由壳层收口）
         assert connectors is not None
+
+        def spawn_payload(capability_id: str) -> dict[str, object]:
+            body = connectors.spawn_payload(capability_id)
+            body["exclude_env_keys"] = (
+                list(cli_runtime.desired_keys()) if cli_runtime is not None else [])
+            return body
+
         app.include_router(build_spawn_env_router(
-            spawn_tokens, spawn_payload=connectors.spawn_payload))
+            spawn_tokens, spawn_payload=spawn_payload))
     app.include_router(build_enable_disable_router(
         assembly_input, org_fetch=org_fetch, runtime=runtime_assembly,
         mutation_lock=mutation_lock))

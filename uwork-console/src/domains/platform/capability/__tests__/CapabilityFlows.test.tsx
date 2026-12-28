@@ -151,8 +151,18 @@ describe('能力创建与详情', () => {
     expect(screen.getByText('展示名称')).toBeInTheDocument();
     expect(screen.getByText('cap-skill')).toBeInTheDocument();
     expect(screen.getByText('1.0.0')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', {name: '上传新版本'}));
+    await userEvent.click(screen.getByRole('button', {name: '上传新版'}));
     expect(onUpload).toHaveBeenCalledWith(capability);
+  });
+
+  it('来源展示复用卡片解析并使用 MarketChip（不出现裸 Tag 文案分歧）', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, skillContent)));
+    renderDrawer({...capability, source_type: 'manual'});
+
+    const chip = (await screen.findByText('手动')).closest('.mk-chip');
+    expect(chip).not.toBeNull();
+    expect(chip?.className).toContain('mk-chip--neutral');
+    expect(screen.queryByText('手动创建')).toBeNull();
   });
 
   it('技能详情 footer 提供「编辑」并进入对应能力编辑器（T0-1）', async () => {
@@ -184,7 +194,7 @@ describe('能力创建与详情', () => {
     expect(await screen.findByText('编辑连接 · 档案系统连接器')).toBeInTheDocument();
   });
 
-  it('已下架连接器禁用编辑连接与上传新版本，编辑信息保留', async () => {
+  it('已下架连接器禁用编辑连接与上传新版，编辑信息保留', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, [])));
     const onUpload = vi.fn();
     renderDrawer({
@@ -195,7 +205,7 @@ describe('能力创建与详情', () => {
       display_name: '档案系统连接器',
     }, {onUpload});
 
-    expect(screen.getByRole('button', {name: '上传新版本'})).toBeDisabled();
+    expect(screen.getByRole('button', {name: '上传新版'})).toBeDisabled();
     const editConnector = screen.getByRole('button', {name: '编辑连接'});
     expect(editConnector).toBeDisabled();
     expect(screen.getByRole('button', {name: '编辑信息'})).toBeEnabled();
@@ -204,7 +214,7 @@ describe('能力创建与详情', () => {
     expect(onUpload).not.toHaveBeenCalled();
   });
 
-  it('已下架插件禁用上传新版本，编辑信息保留', async () => {
+  it('已下架插件禁用上传新版，编辑信息保留', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, [])));
     renderDrawer({
       ...capability,
@@ -214,7 +224,7 @@ describe('能力创建与详情', () => {
       display_name: '档案整理插件',
     });
 
-    expect(screen.getByRole('button', {name: '上传新版本'})).toBeDisabled();
+    expect(screen.getByRole('button', {name: '上传新版'})).toBeDisabled();
     expect(screen.getByRole('button', {name: '编辑信息'})).toBeEnabled();
   });
 });
@@ -350,7 +360,8 @@ describe('详情抽屉内容预览（T1-3）', () => {
     })));
     renderDrawer(capability);
 
-    expect(await screen.findByText('已截断')).toBeInTheDocument();
+    const truncated = await screen.findByText('已截断');
+    expect(truncated.closest('.mk-chip--warning')).not.toBeNull();
     expect(screen.getByText('仅显示前 256KB')).toBeInTheDocument();
     expect(screen.getByText(/SKILL\.md · 500\.0 KB/)).toBeInTheDocument();
   });

@@ -17,25 +17,14 @@ import MarketChip from '@/components/market/MarketChip';
 import CapabilityIcon from '@/components/CapabilityIcon';
 import StatusTag from '@/components/StatusTag';
 import {CapabilityActions, CapabilityDeleteDialog} from '../catalog/VersionActions';
-import {capabilityMeta} from './capabilityMeta';
+import {
+  capabilityIconBinding,
+  capabilityMeta,
+  capabilitySourceLabel,
+  latestCapabilityVersion,
+} from './capabilityMeta';
 import {skillEditorPath} from './CapabilityCreateChooser';
 import ConnectorEditModal from './ConnectorEditModal';
-
-/** 来源中文名（§3.17；manual=手动创建，其余为第三方来源）。 */
-const SOURCE_LABELS: Record<string, string> = {
-  manual: '手动',
-  skillhub: 'SkillHub',
-  modelscope: '魔搭',
-  mcp: 'MCP',
-  openapi: 'OpenAPI',
-};
-
-export function latestCapabilityVersion(capability: Capability): CapabilityVersion | undefined {
-  const versions = capability.versions ?? [];
-  return versions.find(version => version.status === 'published')
-    ?? versions.find(version => version.status === 'draft')
-    ?? versions[0];
-}
 
 function metaLine(capability: Capability, latest: CapabilityVersion | undefined) {
   if (!latest) {
@@ -102,7 +91,7 @@ export function CapabilityCard({
 }) {
   const meta = capabilityMeta(capability.kind);
   const latest = latestCapabilityVersion(capability);
-  const sourceLabel = SOURCE_LABELS[capability.source_type ?? 'manual'] ?? capability.source_type;
+  const sourceLabel = capabilitySourceLabel(capability.source_type);
   const requiresCredential =
     capability.kind === 'connector' && capability.requires_credential === true;
   const navigate = useNavigate();
@@ -185,10 +174,7 @@ export function CapabilityCard({
       <div className="mk-card-head">
         {/* 图标单源（§3.17/UI-15）：能力级 icon_key → 版本 icon_key → 品牌 → 类型默认 */}
         <CapabilityIcon
-          iconKey={capability.icon_key ?? null}
-          versionIconKey={latest?.capability_json?.icon_key ?? null}
-          sourceType={capability.source_type}
-          kind={capability.kind}
+          {...capabilityIconBinding(capability)}
           size={36}
           className="mk-icon-tile"
         />
@@ -265,7 +251,7 @@ export function CapabilityCard({
             )
           )}
           {capability.status === 'retired' ? (
-            <Tooltip title={`该${meta.label}已下架，不能上传新版本`}>
+            <Tooltip title={`该${meta.label}已下架，不能上传新版`}>
               <span>
                 <Button type="text" size="small" disabled>上传新版</Button>
               </span>

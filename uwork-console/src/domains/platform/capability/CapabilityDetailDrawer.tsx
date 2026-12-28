@@ -8,7 +8,6 @@ import {
   Skeleton,
   Space,
   Table,
-  Tag,
   Tooltip,
   Typography,
   theme,
@@ -26,6 +25,7 @@ import {
 } from '@/api/catalog';
 import CapabilityIcon from '@/components/CapabilityIcon';
 import DetailDrawer from '@/components/DetailDrawer';
+import MarketChip from '@/components/market/MarketChip';
 import StatusTag from '@/components/StatusTag';
 import {useThemeMode} from '@/theme/ThemeProvider';
 import {
@@ -33,21 +33,12 @@ import {
   CapabilityDeleteAction,
   VersionActions,
 } from '../catalog/VersionActions';
-import {capabilityMeta} from './capabilityMeta';
+import {capabilityIconBinding, capabilityMeta, capabilitySourceLabel} from './capabilityMeta';
 import {skillEditorPath} from './CapabilityCreateChooser';
 import ConnectorEditModal from './ConnectorEditModal';
 import EditInfoModal from './EditInfoModal';
 import MarketMarkdown from './MarketMarkdown';
 import '@/theme/market.css';
-
-/** 来源中文名（§3.17；manual=手动创建，其余为第三方来源）。 */
-const SOURCE_LABELS: Record<string, string> = {
-  manual: '手动创建',
-  skillhub: 'SkillHub',
-  modelscope: '魔搭',
-  mcp: '手动 MCP',
-  openapi: 'OpenAPI',
-};
 
 /** 版本状态下拉文案（版本表状态仍由 StatusTag 呈现）。 */
 const VERSION_STATUS_LABELS: Record<string, string> = {
@@ -340,19 +331,12 @@ export default function CapabilityDetailDrawer({
   });
   if (!capability) return null;
   const meta = capabilityMeta(capability.kind);
-  const sourceType = capability.source_type ?? 'manual';
   return (
     <DetailDrawer
       open={open}
       title={(
         <Flex align="center" gap={token.marginSM}>
-          <CapabilityIcon
-            iconKey={capability.icon_key ?? null}
-            versionIconKey={capability.versions?.[0]?.capability_json?.icon_key ?? null}
-            sourceType={capability.source_type}
-            kind={capability.kind}
-            size={28}
-          />
+          <CapabilityIcon {...capabilityIconBinding(capability)} size={28} />
           <span>{`${meta.label}详情 · ${capability.display_name}`}</span>
         </Flex>
       )}
@@ -361,13 +345,13 @@ export default function CapabilityDetailDrawer({
       footer={
         <Space>
           {capability.status === 'retired' ? (
-            <Tooltip title={`该${meta.label}已下架，不能上传新版本`}>
+            <Tooltip title={`该${meta.label}已下架，不能上传新版`}>
               <span>
-                <Button disabled>上传新版本</Button>
+                <Button disabled>上传新版</Button>
               </span>
             </Tooltip>
           ) : (
-            <Button onClick={() => onUpload(capability)}>上传新版本</Button>
+            <Button onClick={() => onUpload(capability)}>上传新版</Button>
           )}
           {capability.kind === 'skill' && (
             capability.status === 'retired' ? (
@@ -427,9 +411,7 @@ export default function CapabilityDetailDrawer({
           label: '来源',
           children: (
             <Space size={4} wrap>
-              <Tag color={sourceType === 'manual' ? 'default' : 'blue'}>
-                {SOURCE_LABELS[sourceType] ?? sourceType}
-              </Tag>
+              <MarketChip tone="neutral">{capabilitySourceLabel(capability.source_type)}</MarketChip>
               {capability.source_external_id && (
                 <Typography.Text code style={{fontSize: token.fontSizeSM}}>
                   {capability.source_external_id}
@@ -474,7 +456,7 @@ export default function CapabilityDetailDrawer({
             )}
             {contentQuery.data?.truncated && (
               <>
-                <Tag color="warning" style={{marginInlineEnd: 0}}>已截断</Tag>
+                <MarketChip tone="warning">已截断</MarketChip>
                 <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
                   仅显示前 256KB
                 </Typography.Text>

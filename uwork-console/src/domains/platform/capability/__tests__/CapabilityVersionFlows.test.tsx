@@ -1,4 +1,5 @@
 import {render, screen, waitFor} from '@/test/render';
+import {useState} from 'react';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import VersionUploadWizard from '../../catalog/VersionUploadWizard';
@@ -143,6 +144,67 @@ describe('CapabilityActions 下架与回滚', () => {
       '/api/v1/admin/capabilities/cap123/versions/1.0.0/publish',
       expect.objectContaining({method: 'POST'}),
     );
+  });
+});
+
+function WizardHost() {
+  const [open, setOpen] = useState(true);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(value => !value)}>
+        {open ? '收起向导' : '展开向导'}
+      </button>
+      <VersionUploadWizard
+        open={open}
+        capabilityId="cap123"
+        onCancel={() => setOpen(false)}
+        onDone={() => {}}
+      />
+    </>
+  );
+}
+
+describe('VersionUploadWizard 步骤与可达性', () => {
+  it('四步说明完整，成功上传后操作入口为 Button（键盘可达）', async () => {
+    const uploaded: CapabilityVersion = {
+      ...CAPABILITY.versions![0]!,
+      version: '1.3.0',
+      status: 'draft',
+      published_at: null,
+      archive_sha256: 'c'.repeat(64),
+      signature: 'sig-new',
+      capability_json: {
+        uwork_scan: {
+          verdict: 'structural-pass',
+          entry_count: 2,
+          uncompressed_bytes: 120,
+          note: 'ok',
+        },
+      },
+    };
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, uploaded)));
+    render(<VersionUploadWizard open capabilityId="cap123" onCancel={() => {}} onDone={() => {}} />);
+
+    expect(screen.getByText('校验清单字段、条目与解压体积')).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('版本号（语义化，如 1.2.0）'), '1.3.0');
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await userEvent.upload(fileInput, new File(['zip-bytes'], 'a.zip', {type: 'application/zip'}));
+    await userEvent.click(screen.getByText('上传并解析扫描'));
+
+    const publish = await screen.findByRole('button', {name: /进入发布确认/});
+    expect(publish.tagName).toBe('BUTTON');
+    expect(screen.getByRole('button', {name: /保留草稿，稍后发布/})).toBeInTheDocument();
+    expect(screen.queryByRole('link', {name: /进入发布确认/})).toBeNull();
+  });
+
+  it('关闭即销毁内容并清空表单（destroyOnHidden + preserve=false）', async () => {
+    render(<WizardHost />);
+    await userEvent.type(screen.getByLabelText('版本号（语义化，如 1.2.0）'), '1.3.0');
+    await userEvent.click(screen.getByRole('button', {name: '收起向导'}));
+    await waitFor(() =>
+      expect(screen.queryByLabelText('版本号（语义化，如 1.2.0）')).toBeNull());
+    await userEvent.click(screen.getByRole('button', {name: '展开向导'}));
+    expect(await screen.findByLabelText('版本号（语义化，如 1.2.0）')).toHaveValue('');
   });
 });
 

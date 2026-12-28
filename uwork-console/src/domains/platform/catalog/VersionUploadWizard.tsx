@@ -1,6 +1,6 @@
 // 版本上传向导（US-PLT-02 界面）：上传→解析结果（三分类错误文案）→扫描结论摘要→草稿→发布。
 
-import {Alert, App, Button, Form, Input, Modal, Steps, Upload, theme} from 'antd';
+import {Alert, App, Button, Flex, Form, Input, Modal, Steps, Upload, theme} from 'antd';
 import {useState} from 'react';
 import {ApiRequestError} from '@/api/http';
 import {
@@ -104,26 +104,27 @@ export default function VersionUploadWizard({
   return (
     <Modal
       open={open}
-      title={`上传${kindLabel}新版本（上传→解析→扫描→草稿→发布）`}
+      title={`上传${kindLabel}新版本`}
       footer={null}
       onCancel={() => {
         reset();
         onCancel();
       }}
-      width={720}>
+      width={720}
+      destroyOnHidden>
       <Steps
         size="small"
-        current={uploaded ? 2 : 0}
+        current={publishing ? 3 : busy ? 1 : uploaded ? 2 : 0}
         items={[
-          {title: '上传 zip'},
-          {title: '解析与扫描', description: uploaded ? '结构校验' : undefined},
-          {title: '草稿'},
-          {title: '发布'},
+          {title: '上传 zip', content: '选择制品 zip（根目录须含 capability.json 与类型入口文件）'},
+          {title: '解析与扫描', content: '校验清单字段、条目与解压体积'},
+          {title: '草稿', content: '保存后进入草稿；草稿可继续修订'},
+          {title: '发布', content: '确认后上架，版本不可变'},
         ]}
       />
       {error && <Alert type="error" showIcon title={error} style={{marginTop: token.margin}} />}
       {!uploaded && (
-        <Form layout="vertical" onFinish={submit} style={{marginTop: token.margin}}>
+        <Form layout="vertical" onFinish={submit} preserve={false} style={{marginTop: token.margin}}>
           {capability && (
             <div style={{marginBottom: token.marginMD}}>
               <div style={{
@@ -190,11 +191,20 @@ export default function VersionUploadWizard({
             onConfirm={doPublish}
             onCancel={() => setPublishing(false)}
           />
-          <a onClick={() => setPublishing(true)}>进入发布确认 →</a>
-          <br />
-          <a style={{marginTop: token.marginXS, display: 'inline-block'}} onClick={() => { reset(); onDone(); }}>
-            保留草稿，稍后发布
-          </a>
+          <Flex gap={token.marginSM} wrap>
+            <Button type="link" style={{padding: 0}} onClick={() => setPublishing(true)}>
+              进入发布确认 →
+            </Button>
+            <Button
+              type="link"
+              style={{padding: 0}}
+              onClick={() => {
+                reset();
+                onDone();
+              }}>
+              保留草稿，稍后发布
+            </Button>
+          </Flex>
         </div>
       )}
     </Modal>

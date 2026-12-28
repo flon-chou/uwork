@@ -151,6 +151,37 @@ describe('CapabilityPanel', () => {
     expect(screen.queryByRole('button', {name: /重\s*试/})).toBeNull();
   });
 
+  it('列表卡片整卡点击打开详情抽屉，卡片本身无直接操作按钮', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('capability-categories')) return jsonResponse(200, []);
+      return jsonResponse(200, {
+        items: [{
+          capability_id: 'cap-p1',
+          kind: 'plugin',
+          publisher: '平台',
+          name: 'archive-plugin',
+          display_name: '档案整理插件',
+          summary: '组合文档解析与归档技能',
+          status: 'draft',
+          source_type: 'manual',
+          versions: [],
+        }],
+        page: 0,
+        size: 20,
+        total: 1,
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPanel('plugin');
+
+    const card = await screen.findByRole('button', {name: '查看插件详情：档案整理插件'});
+    expect(screen.queryByRole('button', {name: /上传新版|更多操作|编辑连接/})).toBeNull();
+    await userEvent.click(card);
+    expect(await screen.findByText('插件详情 · 档案整理插件')).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: '编辑信息'})).toBeInTheDocument();
+  });
+
   it('工具栏：圆角搜索框 + 来源/状态分段；排序仅技能 Tab', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, {items: [], page: 0, size: 20, total: 0})));
     const {container, unmount} = renderPanel('plugin');

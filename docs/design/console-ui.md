@@ -1,6 +1,6 @@
 # console 统一界面设计（平台运营 + 企业管理）
 
-> 元信息：角色=uwork-console 界面设计落地细化｜状态=基线 v6（2026-11-30 审查闭环：能力包、来源幂等、钥匙串前置、深色链接与单层浮层）｜更新=2026-12-28（能力市场 `--mk-*` 收敛为 AntD cssVar 单源映射，§3.9）
+> 元信息：角色=uwork-console 界面设计落地细化｜状态=基线 v6（2026-11-30 审查闭环：能力包、来源幂等、钥匙串前置、深色链接与单层浮层）｜更新=2026-12-28（能力市场 `--mk-*` 收敛为 AntD cssVar 单源映射，§3.9；能力市场交互收敛：卡片只开抽屉、抽屉唯一操作 hub、元信息统一 EditInfoModal，§7.4）
 > 上游真源：[architecture.md](architecture.md) §13.5（界面规范）、[glossary.md](../specs/glossary.md)（术语）、[README.md](../specs/README.md) §1（分端与工程结构）
 > 关联：[software-design/](software-design/README.md) §7（接口唯一登记）、[platform.md](../specs/platform.md)（US-PLT 判据）、[enterprise.md](../specs/enterprise.md)（US-ENT 判据）（历史整改载体：阶段 0–3 基础整改轮）
 > 本文是 §13.5 在 console 的**落地细化**，不推翻 §13.5；如有冲突以 §13.5 为准并回写正文，不另立平行口径。
@@ -371,9 +371,9 @@ uwork-console/src/
 
 | 路由 / 文件 | US | 形态 | 布局与关键组件 | 视觉/形态整改（功能接线见 T13/T12） |
 |---|---|---|---|---|
-| `/ops/capability-market` CapabilityMarketPage | PLT-02/03 | 能力市场 | PageHeader + Tabs（插件/技能/连接器，URL `?tab=`）+ 状态筛选 + 图标卡片网格 | 卡片显示图标/名称/发布者/状态/版本/两行摘要；整卡不做按钮，标题与详情按钮进同一 Drawer |
+| `/ops/capability-market` CapabilityMarketPage | PLT-02/03 | 能力市场 | PageHeader + Tabs（插件/技能/连接器，URL `?tab=`）+ 状态筛选 + 图标卡片网格 | 卡片显示图标/名称/状态/来源/版本/两行摘要；整卡点击打开详情 Drawer，卡片不承载操作按钮与下拉菜单 |
 | └ CapabilityCreateChooser / ExternalMarketModal | PLT-02 | 新建/同步/导入 | 插件：创建草稿/上传；技能：创建/上传/SkillHub/魔搭；连接器：创建/MCP/魔搭，OpenAPI 目标且阻塞 | 第三方目录搜索、多选、预览、逐项结果；凭证只生成 key_ref，客户端钥匙串授权 |
-| └ CapabilityDetailDrawer / VersionUploadWizard | PLT-02/03 | 详情/向导 | Drawer 展示图标、来源、信息与版本表；上传沿用 Modal 720 + Steps 4 步 + Upload.Dragger，根目录须含 `capability.json` 与类型入口文件 | 版本操作走 ConfirmChange；步骤说明用 `items[].content`；表单关闭用 `clearOnDestroy`/`preserve={false}` |
+| └ CapabilityDetailDrawer / VersionUploadWizard | PLT-02/03 | 详情/向导 | Drawer 展示图标、来源、信息与版本表，底部操作条为能力唯一操作 hub（编辑/编辑连接、编辑信息、上传新版、发布、下架/回滚、从上游刷新、删除）；上传沿用 Modal 720 + Steps 4 步 + Upload.Dragger，根目录须含 `capability.json` 与类型入口文件 | 操作条与禁用原因由 `capabilityMeta.ts` 单源 gating 决定；版本操作走 ConfirmChange；步骤说明用 `items[].content`；表单关闭用 `clearOnDestroy`/`preserve={false}` |
 | └ CapabilityCategoryPage / CategorySelect / CapabilityCategoryRail | PLT-02 | 分类字典维护/选择/侧栏 | 维护页新建/编辑(code 禁改)/逻辑下架/restore/referenceCount；选择器与侧栏只读 published 字典 | 单选；appliesTo 过滤；存量豁免；<2 类隐藏侧栏 |
 | └ PluginUploadModal / SkillImportModal / SkillEditorPage | PLT-02 | 插件两阶段/技能导入/在线编辑 | 插件 select→confirm；技能 zip/单 md 导入；Monaco 编辑器＋文件树＋revert＋发布闸 | 编辑器路由 `/ops/capability-market/skills/:id/edit`；预览净化 |
 | └ EditInfoModal / McpRegisterModal / ModelscopeMcpImportModal | PLT-02/03 | 编辑信息/连接器注册/魔搭导入 | 编辑信息仅能力级展示字段＋分类；MCP 表单/JSON 双模式；魔搭导入 EnvSchema 键名 chips | 密钥值零收集；resetHeaders 开关防脱敏值回写 |
@@ -439,20 +439,20 @@ uwork-console/src/
 - **图标**：每张插件/技能/连接器卡都有 40px 图标。解析顺序为 能力级 `icon_key` → 最新版本 `capability_json.icon_key` → 已知发布者品牌图标 → 类型默认图标（2026-12-02 D1/D5）。`icon_key` 只命中本地动态注册表（`business_capability_icon`），禁远程 URL、禁文字图标；资产经图标资产读取面（`GET /api/v1/capability-icons/{key}`）三端同源消费；图片失败自动回退类型默认。**四类默认图标（2026-12-04 D3）**＝用户提供的内置静态 SVG（插件/技能/MCP 连接器/OpenAPI 连接器），与原图形完全一致；判定口径：`source_type=openapi` → OpenAPI 图标，其余连接器 → MCP 图标；连接器 Tab 固定 MCP 图标（不新增第四 Tab）。全管理端不再保留能力类型的 AntD 图标兜底。**暗色前景适配（2026-12-04 F1/O-2）**：浅色主题保持原 SVG 颜色（黑 / `#595959`）与品牌前景；暗色主题图形路径不变、`fill` 改为 `currentColor`，默认图标砖容器前景取 `colorText`（#E6E9EF，与 Tab/客户端 #EDEDED 同档的浅色前景；不使用 `colorPrimary`），Tab 仍用文字前景，保证暗色下可见且与客户端观感一致。**资产图标直渲（2026-12-04 F2）**：解析到资产/品牌图标时 `<img>` 直接占满图标位，无背景、无内边距、不强制圆角或裁切（图片自身形状保留）；仅回退四类默认 SVG 时保留主题软底图标砖。图标选择器预览同口径（有图直渲，空态仍是虚线＋框）。
 - **图标控件（2026-12-04 R1–R7）**：注册/导入/编辑表单内嵌于基本信息区；空态为 40×40 虚线「＋」框并提示「支持 PNG/JPG/SVG，最大 512KB」；有图时 40×40 预览＋右上角红色圆形删除角标（真实按钮，`aria-label="删除图标"`，视觉 16×16、命中区 ≥24×24），点击预览可替换。预览一律本地对象 URL 或资产读取面 URL 经 `<img>` 渲染，绝不内联 SVG/HTML。选择文件只做本地校验与预览，**表单保存时才上传注册**（取消零孤儿资产）；保存时先注册图标再随创建/导入/confirm/编辑信息请求提交 `icon_key`。非法类型/超限在控件附近可读报错并保留原图；服务端隐藏约束（栅格单边 ≤1024px、SVG 白名单）拒绝时展示可读原因。表单内不显示类型默认图标（空态就是＋框），卡片/列表才回退四类默认。
 - **空态（D2）**：保留新建虚线卡常驻；空目录空态收为栅格内一行弱提示（去除整行虚线空态区，避免与新建卡双虚线叠加）；筛选无结果另给「清除筛选」恢复动作；加载/失败/空三态分离不变。
-- **卡片**：固定四段——head（40px 图标＋名称＋标签行：类型/来源/状态/vX/需授权）、desc（两行摘要）、foot（`制品 {sha256前8}…` Tooltip＋「上传新版」「下架」）。需授权标签仅连接器、读 `requires_credential`。标题点击进 Drawer；下架走 ConfirmChange；不把整卡做成可点击按钮。
+- **卡片**：固定四段——head（36px 图标砖＋名称＋标签行：类型/来源/状态/vX/需授权）、desc（两行摘要）、foot（`制品 {sha256前8}…` Tooltip＋发布者）。需授权标签仅连接器、读 `requires_credential`。整卡为唯一交互目标（`role=button`，Enter/Space 可达）打开详情 Drawer；卡片不渲染编辑/发布/上传/下架/删除/更多操作按钮，操作统一收口在抽屉底部操作条。
 - **筛选与排序**：搜索 Input＋来源 Segmented（all/manual/skillhub/modelscope/mcp/openapi）＋状态 Segmented（retired 文案「已下架」）；排序仅技能 Tab（latest/name）。全部进 URL 命名空间键（`pl_/sk_/cn_`，replace）。左侧「能力类别」侧栏读 published 字典，命中 <2 类整栏隐藏、单选再点取消、不渲染「未分类」入口。
 - **新建方式**：`Modal + 2x2 Card grid`。插件＝上传 zip/目录（两阶段）；技能＝从空白创建（表单含图标＋展示名称，保存后进在线编辑器）/导入已有 Skill（zip 或单 SKILL.md，含图标入口）/SkillHub 同步/魔搭同步；连接器＝OpenAPI 导入（禁用）/注册 MCP/魔搭导入/SkillHub 导入（禁用，静态 reason）。disabled 卡渲染「暂不可用」Tag 并拦截点击。空白技能创建与 MCP 注册的图标均随表单一次保存（不再创建后二次 PUT）。
 - **插件两阶段上传**：select（Upload.Dragger zip 或 webkitdirectory 目录，前端 JSZip 打包、剔除 `.DS_Store/__MACOSX/Thumbs.db`、≤200MB）→upload 回 staging 解析预览**不落库**→confirm 补录 publisher（必填）/图标/分类/名称/摘要→存草稿。同版本拒覆盖（版本不可变）。上传新版复用同弹窗：沿用态回填既有图标，删除角标可清除，未改动则保持原图标。
 - **技能在线编辑器**：Monaco＋左文件树；SKILL.md 全文含 frontmatter 即事实源；保存写草稿文件；「更新技能」弹窗改能力级展示字段＋分类；published 进入须先 revert；发布＝版本号＋changelog→扫描→签名→发布→清草稿。导入单 SKILL.md 客户端解析 frontmatter 预填。**文件管理（D7）**：文件树支持新建文件/文件夹、上传单个文件（multipart）、上传文件夹（前端逐文件）、删除文件；二进制经 multipart 单文件端点字节无损。**动作条单落点（D6）**：保存/发布仅保留底部固定栏；顶栏移除保存/发布，仅留编辑/预览分段＋单一编辑信息入口；标题改名并入编辑信息弹窗（去除标题旁独立铅笔）。
 - **分类录入**：全部表单手选单选（CategorySelect 只读 published 字典＋appliesTo 过滤，禁硬编码兜底）；上传不自动解析分类。平台专属字典维护页（新建/编辑 code 禁改/逻辑下架/restore/referenceCount）。
-- **编辑信息**：三类共用 EditInfoModal，运营面仅改能力级 display_name/summary（写 `summary_override`）/category_code/icon_key（D5；icon_key 须命中注册表）；身份锚点与派生 `name/summary` 禁改（2026-12-28）。版式（2026-12-04 R5）：图标左上，只读身份「名称」（2026-12-28 起显示能力声明名 `name`，如 `skill-creator`，随机能力 ID 不进弹窗）与「展示名称」（运营可改，必填）同排；字段标签「描述」对应有效 `summary`（预填 `COALESCE(summary_override, summary)`，运营可编辑写覆盖；存在覆盖时提供「恢复自动描述」按钮清除覆盖）＋能力类别；图标与字段随同一次保存提交。详情抽屉（2026-12-28）展示「名称 / 展示名称 / 能力 ID」三行＋描述。空白创建技能/注册 MCP/插件确认/技能导入/编辑连接/上传新版本向导表单同提供图标入口（2026-12-04 R4 全覆盖，D-3 补齐版本向导）；注册 MCP 增「名称」（可选，缺省回退展示名称）与「展示名称」（可选）；插件确认预览显示声明名。
-- **删除（D3）**：入口＝卡片「···」/详情抽屉；纯草稿可物理删、含 published 版本须先下架再删；危险操作经 ConfirmChange 展示影响面（版本数/草稿/已安装提示）；删除不触碰客户端已安装实体。
-- **从上游刷新（2026-12-04）**：能力卡「···」提供「从上游刷新」——仅第三方来源显示（技能来源 SkillHub/魔搭；连接器来源魔搭且身份为 `mcp/{publisher}`）；已下架禁用。技能重同步：上游新版本→新增草稿版本并弹发布确认（ConfirmChange），无新版本→刷新元信息（图标等）；魔搭 MCP 仅刷新元信息。结果沿用「已更新/已刷新/无变化」口径，每次点击新建 `Idempotency-Key`；手动/MCP 注册/OpenAPI 无上游，不显示。
+- **编辑信息**：三类共用 EditInfoModal，运营面仅改能力级 display_name/summary（写 `summary_override`）/category_code/icon_key（D5；icon_key 须命中注册表）；身份锚点与派生 `name/summary` 禁改（2026-12-28）。版式（2026-12-04 R5）：图标左上，只读身份「名称」（2026-12-28 起显示能力声明名 `name`，如 `skill-creator`，随机能力 ID 不进弹窗）与「展示名称」（运营可改，必填）同排；字段标签「描述」对应有效 `summary`（预填 `COALESCE(summary_override, summary)`，运营可编辑写覆盖；存在覆盖时提供「恢复自动描述」按钮清除覆盖）＋能力类别；图标与字段随同一次保存提交。详情抽屉（2026-12-28）展示「名称 / 展示名称 / 能力 ID」三行＋描述。编辑信息统一由抽屉与技能编辑器进入 EditInfoModal（唯一元信息入口，`name` 只读）；空白创建技能/注册 MCP/插件确认/技能导入仍随创建表单提供图标入口；连接器编辑弹窗只改连接声明、版本上传向导只上传 zip 制品（2026-12-28 交互收敛）；注册 MCP 增「名称」（可选，缺省回退展示名称）与「展示名称」（可选）；插件确认预览显示声明名。
+- **删除（D3）**：入口＝详情抽屉操作条（卡片无操作按钮）；纯草稿或已下架可物理删、含 published 版本禁用并说明须先下架；危险操作经 ConfirmChange 展示影响面（版本数/草稿/已安装提示）；删除不触碰客户端已安装实体。
+- **从上游刷新（2026-12-04）**：详情抽屉操作条提供「从上游刷新」——仅第三方来源显示（技能来源 SkillHub/魔搭；连接器来源魔搭且身份为 `mcp/{publisher}`）；已下架禁用。技能重同步：上游新版本→新增草稿版本并弹发布确认（ConfirmChange），无新版本→刷新元信息（图标等）；魔搭 MCP 仅刷新元信息。结果沿用「已更新/已刷新/无变化」口径，每次点击新建 `Idempotency-Key`；手动/MCP 注册/OpenAPI 无上游，不显示。
 - **第三方目录**：`Modal width=880`，搜索、来源切换、多选、分页与已选摘要；条目详情在 Modal 内用 `Collapse` 或 `Card` 行内展开，不叠 Drawer。缺连接配置、形态不受支持的条目禁选并说明原因；单批 ≤20。已导入条目可再次选择执行更新/刷新（2026-12-04 D2）：技能有上游新版本→新增草稿版本，无新版本→刷新元数据（图标等）；MCP 执行元数据刷新。结果逐项显示「已导入/已更新/已刷新/无变化」（`result` 字段）；只有产生新版本的结果进入「发布所选」。同步弹窗 browse→settings（批次分类）→done 逐项结果。
 - **导入配置**：只收集目标名称、非敏感连接元数据、权限与环境变量键名。**认证声明（D9）**：MCP 注册/编辑连接提供 `auth_type`＝none/bearer/custom-header（oauth2 置灰预留，说明客户端授权流程另期）；每凭证键携元数据（header/env 名、description、isRequired、isSecret）；bearer 默认 Authorization 头＋Bearer 前缀，custom-header 自定头名＋可选前缀。环境变量值不在管理端收集；服务端按 `uwork:connector:{capability_id}:{credential_key}` 生成 `env_key_refs/headers_key_refs`（**name→key_ref 映射**，§3.10），实际密钥由客户端钥匙串授权。魔搭 MCP 导入的 EnvSchema 键渲染为待授权键名 chips（只读）。钥匙串桥、授权界面与 `secret_fetch` 注入链路未完成前，连接器第三方入口保持 blocker。第三方 Markdown/Readme 渲染前必须净化。
 - **结果**：默认导入为草稿，逐项显示成功/失败/警告；单项失败不中断整批，已成功项不被回滚；结果页提供「发布所选」批量动作（ConfirmChange 二次确认，2026-12-02 裁定）。`Idempotency-Key` 必填；同 key 同请求哈希返回首次结果，不同哈希或处理中重放显示明确错误。
 - **详情**：显示图标、名称、状态、发布者、来源、摘要、能力 ID 与版本历史；来源用独立 Tag，不混入状态。
-- **版本上传**：`Modal width=720 + Steps + Upload.Dragger`，四步为上传 zip、解析扫描、草稿、发布；zip 根目录须含 `capability.json` 与类型入口文件。步骤说明使用 `items[].content`，弹窗关闭使用 `destroyOnHidden`，表单使用 `clearOnDestroy` 或 `preserve={false}`。**草稿图标（2026-12-04 D-3）**：草稿步骤提供图标入口，回显能力当前图标、可更换/删除，随保存时注册；保存顺序＝先注册图标→上传版本→需变更时经既有编辑信息端点回写 `icon_key`；图标更新失败仅 warning 不掩盖已入库版本。
+- **版本上传**：`Modal width=720 + Steps + Upload.Dragger`，四步为上传 zip、解析扫描、草稿、发布；zip 根目录须含 `capability.json` 与类型入口文件。步骤说明使用 `items[].content`，弹窗关闭使用 `destroyOnHidden`，表单使用 `clearOnDestroy` 或 `preserve={false}`。向导只上传制品版本，不承载图标/展示名/分类等元信息（2026-12-28 交互收敛：元信息统一 EditInfoModal，连接声明统一 ConnectorEditModal）。
 - **安全**：所有第三方请求经后端代理；上游地址仅部署配置注入；平台不执行安装命令；请求、`capability.json`、响应、日志与审计不含凭证值。来源字段与幂等记录只存非敏感元数据。
 - **响应式**：桌面三列、平板两列、窄屏单列；目录/配置弹窗与详情抽屉窄屏全宽。
 
@@ -471,7 +471,7 @@ uwork-console/src/
 - 对比度 ≥4.5（§3.7 浅色已量测；深色普通链接使用暗色板 Text[8]，Menu/Tabs/Segmented 选中态使用更亮档，落地逐页渲染验证）。
 - 状态不单靠颜色（图标形状 + 颜色，§6.1）；能力图标有 alt，加载失败回退默认图标。
 - 动效尊重 `prefers-reduced-motion`（`motion:false`）。
-- 语义化标题层级（PageHeader h1/节 h2）；表格表头语义；卡片标题与操作按钮分别可达，不用整卡点击包裹嵌套按钮。
+- 语义化标题层级（PageHeader h1/节 h2）；表格表头语义；能力卡整卡作为单一可交互目标（`role=button`，Enter/Space 可达）且内部不嵌套其他可交互元素，操作按钮集中在抽屉/弹窗内分别可达。
 
 ## 10. 落地约束
 

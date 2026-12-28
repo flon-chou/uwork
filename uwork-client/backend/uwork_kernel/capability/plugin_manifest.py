@@ -12,7 +12,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
@@ -32,6 +32,12 @@ _STRING_FIELDS = (
 )
 _MCP_TRANSPORTS = frozenset({"stdio", "streamable-http", "sse"})
 _SHORT_ID_PREFIX = "uwork:plugin-component:"
+EXTRACTED_KINDS = frozenset({"skill", "connector"})
+_CLI_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_CLI_KEY_REF_RE = re.compile(
+    r"^uwork:cli:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?:[A-Z][A-Z0-9_]{0,63}$"
+)
 
 
 class PluginManifestError(CodeMessageError):
@@ -53,7 +59,7 @@ class McpComponent:
 
 @dataclass(frozen=True)
 class ComponentDecl:
-    kind: str  # skill | connector
+    kind: str  # skill | connector | command | agent | cli
     name: str
     version: str
     path: str  # 相对插件根
@@ -74,6 +80,11 @@ def component_capability_id(kind: str, name: str) -> str:
     """确定性组件短 ID（§3.20.1）：同名同类型跨插件稳定映射，装配/对账可重算。"""
     digest = hashlib.sha256(f"{_SHORT_ID_PREFIX}{kind}:{name}".encode()).digest()
     return base64.b32encode(digest).decode("ascii").rstrip("=").lower()[:12]
+
+
+def component_binding_id(plugin_id: str, component_path: str) -> str:
+    """插件绑定组件治理身份键（DEC-3）：plugin:<plugin_id>:<component_path>。"""
+    return f"plugin:{plugin_id}:{component_path}"
 
 
 def _valid_name(name: Any) -> bool:
@@ -152,6 +163,16 @@ def discover_components(payload: Path) -> list[ComponentDecl]:
             "connector", server.name, version, "mcp.json",
             _compat_range(overrides, "connector", server.name, version),
         ))
+    for name, rel in _discover_markdown(payload / "com.uwork" / "commands"):
+        decls.append(ComponentDecl(
+            "command", name, version, f"com.uwork/commands/{rel}", version))
+    for name, rel in _discover_markdown(payload / "com.uwork" / "agents"):
+        decls.append(ComponentDecl(
+            "agent", name, version, f"com.uwork/agents/{rel}", version))
+    cli = load_cli_manifest(payload, plugin_name=manifest.name)
+    if cli is not None:
+        decls.append(ComponentDecl(
+            "cli", str(cli["name"]), version, "com.uwork/cli/cli.json", version))
     return decls
 
 
@@ -299,3 +320,82 @@ def _discover_mcp(payload: Path) -> tuple[McpComponent, ...]:
                 )
         out.append(McpComponent(name, str(transport), dict(cfg)))
     return tuple(out)
+
+
+def _discover_markdown(root: Path) -> list[tuple[str, str]]:
+    """com.uwork/{commands,agents} 下 Markdown 组件（name=相对路径去 .md）。"""
+    if not root.exists():
+        return []
+    if not root.is_dir():
+        raise PluginManifestError(CAPABILITY_MANIFEST_INVALID, f"{root.name} 须为目录")
+    out: list[tuple[str, str]] = []
+    for path in sorted(root.rglob("*.md")):
+        if path.is_symlink():
+            raise PluginManifestError(
+                CAPABILITY_MANIFEST_INVALID, f"插件组件禁符号链接：{path.name}")
+        if not path.is_file():
+            continue
+        rel = path.relative_to(root).as_posix()
+        out.append((rel[:-3], rel))
+    return out
+
+
+def load_cli_manifest(payload: Path, *, plugin_name: str | None = None) -> dict[str, Any] | None:
+    """com.uwork/cli/cli.json 声明解析（零明文；结构违例拒 CAPABILITY_MANIFEST_INVALID）。"""
+    path = payload / "com.uwork" / "cli" / "cli.json"
+    if not path.exists():
+        return None
+    if not path.is_file() or path.is_symlink():
+        raise PluginManifestError(CAPABILITY_MANIFEST_INVALID, "cli.json 须为普通文件")
+    raw = _load_json(path)
+    name = raw.get("name")
+    if (
+        not isinstance(name, str) or _CLI_NAME_RE.match(name) is None
+        or ".." in name
+    ):
+        raise PluginManifestError(CAPABILITY_MANIFEST_INVALID, "cli.json name 非法")
+    command = raw.get("command")
+    if not isinstance(command, str) or not command.strip():
+        raise PluginManifestError(CAPABILITY_MANIFEST_INVALID, "cli.json 缺 command")
+    posix = PurePosixPath(command)
+    if (
+        "\\" in command or posix.is_absolute()
+        or ".." in posix.parts or not command.strip()
+    ):
+        raise PluginManifestError(CAPABILITY_MANIFEST_INVALID, "cli.json command 路径非法")
+    args = raw.get("args")
+    if args is not None and (
+        not isinstance(args, list) or any(not isinstance(arg, str) for arg in args)
+    ):
+        raise PluginManifestError(CAPABILITY_MANIFEST_INVALID, "cli.json args 须为字符串数组")
+    env = raw.get("env")
+    if env is not None:
+        _validate_env_map(env, "env")
+    credentials = raw.get("credentials")
+    if credentials is not None:
+        if not isinstance(credentials, dict):
+            raise PluginManifestError(CAPABILITY_MANIFEST_INVALID, "credentials 须为对象映射")
+        prefix = f"uwork:cli:{plugin_name}:" if plugin_name else None
+        for env_name, key_ref in credentials.items():
+            if (
+                not isinstance(env_name, str) or _ENV_KEY_RE.match(env_name) is None
+                or not isinstance(key_ref, str) or _CLI_KEY_REF_RE.match(key_ref) is None
+            ):
+                raise PluginManifestError(
+                    CAPABILITY_MANIFEST_INVALID, f"cli.json credentials 项非法：{env_name!r}")
+            if prefix is not None and not key_ref.startswith(prefix):
+                raise PluginManifestError(
+                    CAPABILITY_MANIFEST_INVALID, "cli.json key_ref 须绑定插件名")
+    return raw
+
+
+def _validate_env_map(value: Any, label: str) -> None:
+    if not isinstance(value, dict):
+        raise PluginManifestError(CAPABILITY_MANIFEST_INVALID, f"cli.json {label} 须为对象")
+    for key, item in value.items():
+        if (
+            not isinstance(key, str) or _ENV_KEY_RE.match(key) is None
+            or not isinstance(item, str)
+        ):
+            raise PluginManifestError(
+                CAPABILITY_MANIFEST_INVALID, f"cli.json {label} 项非法：{key!r}")

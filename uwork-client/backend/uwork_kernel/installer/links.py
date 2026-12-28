@@ -21,6 +21,7 @@ from typing import cast
 
 from uwork_kernel.capability.plugin_manifest import (
     CAPABILITY_MANIFEST_INVALID,
+    EXTRACTED_KINDS,
     ComponentDecl,
     PluginManifestError,
     component_capability_id,
@@ -232,7 +233,8 @@ class PluginInstaller:
     def _declared(payload: Path) -> list[ComponentDecl]:
         """标准容器组件声明（单源 plugin_manifest；错误统一为插件域产品错误）。"""
         try:
-            return discover_components(payload)
+            # 绑定组件（命令/子代理/CLI）随插件本体留存，不参与共享提取
+            return [d for d in discover_components(payload) if d.kind in EXTRACTED_KINDS]
         except PluginManifestError as exc:
             raise PluginInstallError(exc.code, exc.message) from exc
 

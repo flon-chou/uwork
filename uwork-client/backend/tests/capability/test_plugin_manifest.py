@@ -9,7 +9,9 @@ import pytest
 
 from uwork_kernel.capability.plugin_manifest import (
     CAPABILITY_MANIFEST_INVALID,
+    EXTRACTED_KINDS,
     PluginManifestError,
+    component_binding_id,
     component_capability_id,
     discover_components,
     parse_plugin_manifest,
@@ -196,3 +198,74 @@ def test_empty_skills_and_mcp_ok(tmp_path: Path) -> None:
     m = parse_plugin_manifest(tmp_path)
     assert m.skills == () and m.mcp_servers == ()
     assert discover_components(tmp_path) == []
+
+
+def _standard_plugin(
+    root: Path,
+    *,
+    name: str = "p",
+    version: str = "1.0.0",
+    skills: dict[str, str] | None = None,
+    commands: dict[str, str] | None = None,
+    agents: dict[str, str] | None = None,
+    cli: dict[str, object] | None = None,
+) -> None:
+    _write_plugin(root, _standard(name, version), skills=skills)
+    for kind, entries in (("commands", commands), ("agents", agents)):
+        for cname, desc in (entries or {}).items():
+            target = root / "com.uwork" / kind / f"{cname}.md"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(
+                f"---\ndescription: {desc}\n---\n{cname} body\n", encoding="utf-8"
+            )
+    if cli is not None:
+        cli_dir = root / "com.uwork" / "cli"
+        command = str(cli["command"])
+        bin_file = cli_dir / command
+        bin_file.parent.mkdir(parents=True, exist_ok=True)
+        bin_file.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+        bin_file.chmod(0o755)
+        payload = {k: v for k, v in cli.items() if k != "command"}
+        payload["command"] = command
+        (cli_dir / "cli.json").write_text(json.dumps(payload), encoding="utf-8")
+
+
+def test_discover_com_uwork_components(tmp_path: Path) -> None:
+    _standard_plugin(
+        tmp_path,
+        commands={"status": "do"},
+        agents={"reviewer": "review"},
+        cli={"name": "dingtalk", "command": "dingtalk-cli"},
+    )
+    comps = discover_components(tmp_path)
+    kinds = {(c.kind, c.name) for c in comps}
+    assert ("command", "status") in kinds
+    assert ("agent", "reviewer") in kinds
+    assert ("cli", "dingtalk") in kinds
+    by_key = {(c.kind, c.name): c for c in comps}
+    assert by_key[("command", "status")].path == "com.uwork/commands/status.md"
+    assert by_key[("agent", "reviewer")].path == "com.uwork/agents/reviewer.md"
+    assert by_key[("cli", "dingtalk")].path == "com.uwork/cli/cli.json"
+    assert by_key[("command", "status")].version == "1.0.0"
+    assert EXTRACTED_KINDS == frozenset({"skill", "connector"})
+    assert component_binding_id("pluginbbbb22", "com.uwork/commands/status.md") == (
+        "plugin:pluginbbbb22:com.uwork/commands/status.md"
+    )
+
+
+def test_discover_com_uwork_nested_and_empty(tmp_path: Path) -> None:
+    _standard_plugin(tmp_path, commands={"ops/check": "nested"})
+    (tmp_path / "com.uwork" / "agents").mkdir(parents=True, exist_ok=True)
+    comps = discover_components(tmp_path)
+    assert [(c.kind, c.name) for c in comps] == [("command", "ops/check")]
+
+
+def test_cli_manifest_invalid_rejected(tmp_path: Path) -> None:
+    _write_plugin(tmp_path, _standard("p"))
+    cli_dir = tmp_path / "com.uwork" / "cli"
+    cli_dir.mkdir(parents=True)
+    (cli_dir / "cli.json").write_text(
+        json.dumps({"name": "Bad Name", "command": "bin/x"}), encoding="utf-8"
+    )
+    with pytest.raises(PluginManifestError):
+        discover_components(tmp_path)

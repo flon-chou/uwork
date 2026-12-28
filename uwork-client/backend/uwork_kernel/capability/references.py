@@ -19,6 +19,7 @@ from uwork_kernel.capability.org import (
     org_space_denied_reason,
 )
 from uwork_kernel.capability.plugin_manifest import (
+    EXTRACTED_KINDS,
     PluginManifestError,
     component_capability_id,
     discover_components,
@@ -222,6 +223,8 @@ class ReferenceDirectory:
                 if not components:
                     raise ValueError("插件没有可装配组件")
                 for comp in components:
+                    if comp.kind not in EXTRACTED_KINDS:
+                        continue
                     cid = component_capability_id(comp.kind, comp.name)
                     child = found.get(cid)
                     if (

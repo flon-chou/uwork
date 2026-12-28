@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from uwork_kernel.capability.plugin_manifest import (
+    EXTRACTED_KINDS,
     PluginManifestError,
     component_capability_id,
     discover_components,
@@ -265,6 +266,8 @@ def _rederive_plugin_edges(conn: sqlite3.Connection, base_dir: Path, scope: str,
                 None, plugin_id, "reference_rederive_skipped", "插件标准容器不可读"))
             continue
         for decl in decls:
+            if decl.kind not in EXTRACTED_KINDS:
+                continue
             cid = component_capability_id(decl.kind, decl.name)
             comp = conn.execute(
                 "SELECT references_json FROM business_capability_install"

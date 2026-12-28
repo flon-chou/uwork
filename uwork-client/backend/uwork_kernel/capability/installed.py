@@ -21,6 +21,7 @@ import sqlite3
 from pathlib import Path
 
 from uwork_kernel.capability.plugin_manifest import (
+    EXTRACTED_KINDS,
     PluginManifestError,
     component_capability_id,
     discover_components,
@@ -163,6 +164,7 @@ def _plugin_components(directory: Path) -> list[dict[str, str]]:
             "version": decl.version,
         }
         for decl in discover_components(directory)
+        if decl.kind in EXTRACTED_KINDS
     ]
 
 

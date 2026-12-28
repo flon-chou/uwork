@@ -41,7 +41,7 @@ strict = true
 files = ["uwork_kernel"]
 
 [[tool.mypy.overrides]]
-module = ["frontmatter"]
+module = ["frontmatter", "yaml"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

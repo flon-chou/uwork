@@ -262,3 +262,80 @@ def test_entries_concurrent_with_builtin(env: SimpleNamespace) -> None:
 
 async def _gather_entries(store: SkillStore) -> tuple[list[Any], list[Any]]:
     return await asyncio.gather(store.entries(), store.entries())
+
+
+def test_bundled_plugin_creator_asset_loadable() -> None:
+    """内置 plugin-creator 资产随包分发：frontmatter 合法、正文可被 SkillStore 加载。"""
+    import yaml
+    from agentscope.skill import LocalSkillLoader
+
+    sources = builtin_skill_sources()
+    assert [source.name for source in sources] == ["plugin-creator"]
+    source = sources[0]
+    text = (source.directory / "SKILL.md").read_text(encoding="utf-8")
+    assert text.startswith("---\n")
+    front = yaml.safe_load(text[3:text.find("\n---", 3)])
+    assert front["name"] == "plugin-creator"
+    assert isinstance(front["description"], str) and front["description"].strip()
+    for step in ("第 1 步", "第 2 步", "第 3 步", "第 4 步", "第 5 步", "第 6 步"):
+        assert step in text
+    for reference in ("references/standard-container.md", "references/examples.md"):
+        assert (source.directory / reference).is_file()
+    skills = asyncio.run(LocalSkillLoader(str(source.directory)).list_skills())
+    assert len(skills) == 1
+    assert skills[0].name == "plugin-creator"
+    assert skills[0].dir == str(source.directory)
+    assert "确认导入" in skills[0].markdown
+    assert "plugin.json" in skills[0].markdown
+
+
+def test_plugin_creator_skill_viewer_exposes_full_text() -> None:
+    """官方 Toolkit 可发现并全文读取创建器技能（SkillViewer 返回完整 SKILL.md）。"""
+    from agentscope.skill import LocalSkillLoader
+    from agentscope.tool import Toolkit
+
+    source = builtin_skill_sources()[0]
+    skill = asyncio.run(LocalSkillLoader(str(source.directory)).list_skills())[0]
+    toolkit = Toolkit(skills_or_loaders=[skill])
+
+    async def inspect() -> tuple[str, list[str]]:
+        instructions = await toolkit.get_skill_instructions() or ""
+        schemas = await toolkit.get_tool_schemas()
+        names = [item.get("function", {}).get("name") for item in schemas]
+        return instructions, names
+
+    instructions, tool_names = asyncio.run(inspect())
+    assert "<name>plugin-creator</name>" in instructions
+    assert f"<dir>{source.directory}</dir>" in instructions
+    assert "Skill" in tool_names
+    assert len(skill.markdown) > 1000
+    assert "第 1 步：了解角色与场景" in skill.markdown
+    assert "第 6 步：导入与演进引导" in skill.markdown
+
+
+async def test_default_store_includes_bundled_creator(env: SimpleNamespace) -> None:
+    """默认资产根（非注入）：SkillStore 有效集含内置 plugin-creator。"""
+    entries = await _store(env).entries()
+    creator = [entry for entry in entries if entry.skill.name == "plugin-creator"]
+    assert len(creator) == 1
+    assert creator[0].origin == BUILTIN_ORIGIN
+    assert creator[0].capability_id == builtin_skill_id("plugin-creator")
+
+
+def test_org_policy_excluded_projection_with_bundled_creator(
+    env: SimpleNamespace,
+) -> None:
+    """引用目录置灰投影：组织空间禁用自定义时内置创建器记入策略排除集。"""
+    _seed_space(env.account_dir / "platform.db", ORG_SPACE,
+                owner_type="organization", owner_id="o")
+    _seed_space(env.account_dir / "platform.db", PERSONAL_SPACE)
+    policy = {"organization": {"id": "o", "status": "active"},
+              "custom_capability_disabled": 1}
+    directory = ReferenceDirectory(
+        AssemblyInput(env.root, env.account_dir, state=env.state),
+        org_fetch=lambda token: policy, token=lambda: "t",
+        secrets=lambda ref: "", stdio_injectable=False)
+    directory.resolve(policy, space_id=ORG_SPACE)
+    assert builtin_skill_id("plugin-creator") in directory.policy_excluded
+    directory.resolve(policy, space_id=PERSONAL_SPACE)
+    assert directory.policy_excluded == set()

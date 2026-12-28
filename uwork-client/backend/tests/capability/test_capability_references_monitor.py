@@ -1213,7 +1213,7 @@ def test_referenced_skill_replaces_its_default_entry(
     env = _round_env(tmp_path, monkeypatch, "r-1")
     mw = env["mw"]
     default = asyncio.run(mw.skill_store.list_skills())
-    assert [s.name for s in default] == ["same"]
+    assert sorted(s.name for s in default) == ["plugin-creator", "same"]
     shell = _AgentShell(env)
     shell.toolkit = Toolkit(skills_or_loaders=default)
     mw.reply_id = env["reply_id"]
@@ -1221,8 +1221,8 @@ def test_referenced_skill_replaces_its_default_entry(
 
     asyncio.run(mw._assemble(shell, resume=False))
 
-    assert [s.name for s in shell.toolkit.tool_groups[0].skills_or_loaders] == [
-        "cap_aaaaaaaaaaaa"]
+    assert sorted(s.name for s in shell.toolkit.tool_groups[0].skills_or_loaders) == [
+        "cap_aaaaaaaaaaaa", "plugin-creator"]
 
 
 def test_resume_after_disable_records_failed_snapshot(

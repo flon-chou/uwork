@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from uwork_kernel.capability.assembly import AssemblyInput
+from uwork_kernel.capability.builtin_skills import BUILTIN_ORIGIN
 from uwork_kernel.capability.references import ReferenceDirectory, ReferenceError
 from uwork_kernel.capability.skill_store import SkillStore
 from uwork_kernel.capability.state import CapabilityStateStore
@@ -89,12 +90,22 @@ def _store_root() -> Path:
     return runtime_paths.account_skills_dir(ACCOUNT)
 
 
+def _installed(entries: list[Any]) -> list[Any]:
+    """已安装技能条目（排除随内核分发的内置技能，§3.12.4）。"""
+    return [entry for entry in entries if entry.origin != BUILTIN_ORIGIN]
+
+
+def _root_names() -> list[str]:
+    return sorted(path.name for path in _store_root().iterdir())
+
+
 async def test_enabled_skill_is_materialized_under_store_root(env: SimpleNamespace) -> None:
     _install(env, SKILL_A, "skill-a")
     entries = await _store(env).entries()
 
-    assert [e.capability_id for e in entries] == [SKILL_A]
-    entry = entries[0]
+    assert [e.capability_id for e in _installed(entries)] == [SKILL_A]
+    assert any(e.origin == BUILTIN_ORIGIN for e in entries)
+    entry = _installed(entries)[0]
     assert entry.runtime_name == "skill-a"
     # 按内容寻址：条目名＝能力 ID＋安装记录的制品摘要前 12 位
     assert entry.path.name == f"{SKILL_A}-{_archive_sha(env, SKILL_A)[:12]}"
@@ -113,17 +124,21 @@ async def test_repeated_resolution_is_idempotent(env: SimpleNamespace) -> None:
     first = await store.entries()
     second = await store.entries()
     assert [e.path for e in second] == [e.path for e in first]
-    assert [p.name for p in _store_root().iterdir()] == [first[0].path.name]
+    assert _root_names() == sorted(e.path.name for e in first)
 
 
 async def test_disabled_skill_leaves_effective_set_and_store(env: SimpleNamespace) -> None:
     _install(env, SKILL_A, "skill-a")
     store = _store(env)
-    assert await store.entries()
+    entries = await store.entries()
+    installed_path = _installed(entries)[0].path
+    assert installed_path.is_dir()
 
     env.state.set_enabled(SKILL_A, False)
-    assert await store.entries() == []
-    assert list(_store_root().iterdir()) == []
+    after = await store.entries()
+    assert _installed(after) == []
+    assert not installed_path.exists()
+    assert _root_names() == sorted(e.path.name for e in after)
 
 
 async def test_disabled_then_uninstalled_skill_is_gone(env: SimpleNamespace) -> None:
@@ -135,28 +150,30 @@ async def test_disabled_then_uninstalled_skill_is_gone(env: SimpleNamespace) -> 
     env.state.set_enabled(SKILL_A, False)
     env.installer.uninstall(SKILL_A)
     assert env.state.disabled_ids() == {SKILL_A}
-    assert await store.entries() == []
-    assert list(_store_root().iterdir()) == []
+    after = await store.entries()
+    assert _installed(after) == []
+    assert _root_names() == sorted(e.path.name for e in after)
 
 
 async def test_upgrade_replaces_entry_and_drops_old_content(env: SimpleNamespace) -> None:
     _install(env, SKILL_A, "skill-a", version="1.0.0", aux="v1")
     store = _store(env)
-    old = (await store.entries())[0].path
+    old = _installed(await store.entries())[0].path
 
     _install(env, SKILL_A, "skill-a", version="2.0.0", aux="v2")
-    new = (await store.entries())[0]
+    entries = await store.entries()
+    new = _installed(entries)[0]
 
     assert new.path != old
     assert not old.exists()
     assert (new.path / "references" / "a.md").read_text() == "v2"
-    assert [p.name for p in _store_root().iterdir()] == [new.path.name]
+    assert _root_names() == sorted(e.path.name for e in entries)
 
 
 async def test_duplicate_skill_names_fall_back_to_capability_ids(env: SimpleNamespace) -> None:
     _install(env, SKILL_A, "same")
     _install(env, SKILL_B, "same")
-    entries = await _store(env).entries()
+    entries = _installed(await _store(env).entries())
     assert [(e.capability_id, e.runtime_name) for e in entries] == [
         (SKILL_A, f"cap_{SKILL_A}"), (SKILL_B, f"cap_{SKILL_B}")]
 
@@ -169,7 +186,7 @@ async def test_raw_name_occupying_a_fallback_name_also_falls_back(
     _install(env, SKILL_A, f"cap_{SKILL_B}")  # 占用 SKILL_B 的回退名
     _install(env, SKILL_B, "dup")
     _install(env, skill_c, "dup")
-    entries = await _store(env).entries()
+    entries = _installed(await _store(env).entries())
     assert [e.runtime_name for e in entries] == [
         f"cap_{SKILL_A}", f"cap_{SKILL_B}", f"cap_{skill_c}"]
 
@@ -179,7 +196,8 @@ async def test_policy_outside_skill_is_not_effective(env: SimpleNamespace) -> No
     _install(env, SKILL_A, "skill-a")
     org = {"organization": {"id": "o", "status": "active"},
            "allowed_capability_ids": []}
-    assert [e.capability_id for e in await _store(env, org).entries()] == [SKILL_A]
+    personal = await _store(env, org).entries()
+    assert [e.capability_id for e in _installed(personal)] == [SKILL_A]
     with sqlite3.connect(env.account_dir / "platform.db") as conn:
         conn.execute(
             "INSERT INTO business_space (id, owner_type, owner_id, name, kind,"
@@ -194,7 +212,8 @@ async def test_policy_outside_skill_is_not_effective(env: SimpleNamespace) -> No
 
 async def test_without_installed_skills_policy_is_not_read(env: SimpleNamespace) -> None:
     store = _store(env, {"organization": {"status": "active"}})
-    assert await store.entries() == []
+    entries = await store.entries()
+    assert [e.skill.name for e in entries] == ["plugin-creator"]
     assert env.calls == []
 
 
@@ -208,8 +227,8 @@ async def test_foreign_entries_in_store_root_are_removed_and_never_visible(
     (_store_root() / "junk.txt").write_text("x")
 
     entries = await _store(env).entries()
-    assert [e.runtime_name for e in entries] == ["skill-a"]
-    assert [p.name for p in _store_root().iterdir()] == [entries[0].path.name]
+    assert [e.runtime_name for e in _installed(entries)] == ["skill-a"]
+    assert _root_names() == sorted(e.path.name for e in entries)
 
 
 async def test_broken_skill_entity_is_skipped_without_blocking_others(
@@ -220,7 +239,7 @@ async def test_broken_skill_entity_is_skipped_without_blocking_others(
     (env.root / "capabilities" / "skills" / SKILL_A / "SKILL.md").unlink()
 
     entries = await _store(env).entries()
-    assert [e.capability_id for e in entries] == [SKILL_B]
+    assert [e.capability_id for e in _installed(entries)] == [SKILL_B]
 
 
 async def test_policy_read_failure_fails_closed(env: SimpleNamespace) -> None:
@@ -258,9 +277,12 @@ async def test_workspace_lists_effective_set_and_ignores_legacy_seed(
         skills=_store(env))
     workspace = await manager.get_workspace(ACCOUNT, "agent1", "session1")
     try:
-        assert [s.name for s in await workspace.list_skills(agent_id="agent1")] == ["skill-a"]
-        assert [s.name for s in await workspace.list_skills(agent_id="never-seen")] == ["skill-a"]
-        assert [s.name for s in await workspace.list_skills()] == ["skill-a"]
+        assert sorted(s.name for s in await workspace.list_skills(
+            agent_id="agent1")) == ["plugin-creator", "skill-a"]
+        assert sorted(s.name for s in await workspace.list_skills(
+            agent_id="never-seen")) == ["plugin-creator", "skill-a"]
+        assert sorted(s.name for s in await workspace.list_skills()) == [
+            "plugin-creator", "skill-a"]
         # 覆写是隔离的承重点：官方实现仍会从旧种子复活
         assert [s.name for s in await LocalWorkspace.list_skills(
             workspace, agent_id="never-seen")] == ["legacy"]
@@ -281,7 +303,8 @@ async def test_workspace_hides_disabled_then_uninstalled_skill_for_unseen_agent(
         assert await workspace.list_skills(agent_id="agent1")
         env.state.set_enabled(SKILL_A, False)
         env.installer.uninstall(SKILL_A)
-        assert await workspace.list_skills(agent_id="never-seen") == []
+        assert [s.name for s in await workspace.list_skills(
+            agent_id="never-seen")] == ["plugin-creator"]
     finally:
         await manager.close_all()
 
@@ -290,13 +313,14 @@ async def test_corrupted_entry_is_rebuilt_from_install_entity(env: SimpleNamespa
     """物化条目损坏（正文缺失）时本轮跳过并删除条目，下一轮从安装实体重建。"""
     _install(env, SKILL_A, "skill-a")
     store = _store(env)
-    entry = (await store.entries())[0]
+    entry = _installed(await store.entries())[0]
     (entry.path / "SKILL.md").unlink()
 
-    assert await store.entries() == []
+    after = await store.entries()
+    assert _installed(after) == []
     assert not entry.path.exists()
 
-    rebuilt = (await store.entries())[0]
+    rebuilt = _installed(await store.entries())[0]
     assert rebuilt.path == entry.path
     assert rebuilt.skill.markdown.strip() == "# skill-a\n正文"
 
@@ -304,10 +328,11 @@ async def test_corrupted_entry_is_rebuilt_from_install_entity(env: SimpleNamespa
 async def test_new_store_instance_reuses_materialized_entries(env: SimpleNamespace) -> None:
     """内核重启（新目录实例）：已有条目直接复用，不重拷。"""
     _install(env, SKILL_A, "skill-a")
-    first = (await _store(env).entries())[0]
-    second = (await _store(env).entries())[0]
+    first_entries = await _store(env).entries()
+    first = _installed(first_entries)[0]
+    second = _installed(await _store(env).entries())[0]
     assert second.path == first.path
-    assert [p.name for p in _store_root().iterdir()] == [first.path.name]
+    assert _root_names() == sorted(e.path.name for e in first_entries)
 
 
 async def test_accounts_have_independent_effective_sets(env: SimpleNamespace) -> None:
@@ -323,12 +348,15 @@ async def test_accounts_have_independent_effective_sets(env: SimpleNamespace) ->
         secrets=lambda ref: "", stdio_injectable=False)
     other_store = SkillStore(runtime_paths.account_skills_dir(other), other_directory)
 
-    assert [e.capability_id for e in await _store(env).entries()] == [SKILL_A]
-    assert [e.capability_id for e in await other_store.entries()] == [SKILL_A]
+    assert [e.capability_id for e in _installed(
+        await _store(env).entries())] == [SKILL_A]
+    assert [e.capability_id for e in _installed(
+        await other_store.entries())] == [SKILL_A]
 
     other_state.set_enabled(SKILL_A, False)
-    assert await other_store.entries() == []
-    assert [e.capability_id for e in await _store(env).entries()] == [SKILL_A]
+    assert _installed(await other_store.entries()) == []
+    assert [e.capability_id for e in _installed(
+        await _store(env).entries())] == [SKILL_A]
 
 
 async def test_concurrent_resolution_is_serialized(env: SimpleNamespace) -> None:
@@ -356,7 +384,9 @@ async def test_materialization_failure_skips_one_skill_and_recovers(
         return real_copytree(*args, **kwargs)
 
     monkeypatch.setattr("uwork_kernel.capability.skill_store.shutil.copytree", flaky)
-    assert [e.capability_id for e in await store.entries()] == [SKILL_B]
+    assert [e.capability_id for e in _installed(
+        await store.entries())] == [SKILL_B]
 
     monkeypatch.setattr("uwork_kernel.capability.skill_store.shutil.copytree", real_copytree)
-    assert [e.capability_id for e in await store.entries()] == [SKILL_A, SKILL_B]
+    assert [e.capability_id for e in _installed(
+        await store.entries())] == [SKILL_A, SKILL_B]

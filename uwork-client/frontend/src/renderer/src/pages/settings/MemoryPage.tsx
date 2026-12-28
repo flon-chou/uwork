@@ -25,6 +25,7 @@ import { IconChevronDown, IconChevronRight } from "../../components/ui/ChevronIc
 import { DangerButton } from "../../components/ui/DangerButton";
 import { WorkspaceIcon } from "../../components/WorkspaceIcon";
 import { formatDateTime } from "../../format/datetime";
+import { stripFrontmatter } from "../../format/frontmatter";
 import { markdownConfig, markdownStreaming } from "../chat/markdownConfig";
 import { accountKey } from "../../queries/keys";
 import {
@@ -105,13 +106,6 @@ type PendingSwitch =
   | { kind: "entry"; id: string }
   | { kind: "scope"; id: string; create?: boolean }
   | { kind: "create" };
-
-/** 阅读态与复制只展示正文：剥离 frontmatter 头。 */
-function stripFrontmatter(content: string): string {
-  const match = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(content);
-  const body = match === null ? content : content.slice(match[0].length);
-  return body.replace(/^\r?\n+/, "");
-}
 
 export function MemoryPage() {
   const [selectedScopeId, setSelectedScopeId] = useState<string>(DEFAULT_SCOPE_ID);

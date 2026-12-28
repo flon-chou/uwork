@@ -117,6 +117,23 @@ describe("市场详情内容预览（T1-6/C2）", () => {
     expect(screen.getByText(/已截断展示/)).toBeInTheDocument();
   });
 
+  it("技能内容剥离 YAML frontmatter 后渲染正文", async () => {
+    versionContent.mockResolvedValue(ok(contentPayload({
+      capability_id: "skillaaaaa01",
+      version: "1.2.0",
+      kind: "skill",
+      entry_file: "SKILL.md",
+      content: "---\nname: proofread\ndescription: SHOULD_NOT_RENDER\n---\n\n# 公文著录\n\n正文段落。",
+    })));
+    stubBridge([skillItem]);
+    const { container } = renderDetail("skill", "skillaaaaa01");
+
+    expect(await screen.findByText("正文段落。")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "公文著录" })).toBeInTheDocument();
+    expect(container.textContent).not.toContain("SHOULD_NOT_RENDER");
+    expect(container.textContent).not.toContain("name: proofread");
+  });
+
   it("版本切换可预览该版本内容", async () => {
     versionContent.mockImplementation(async (id: string, version: string) =>
       ok(contentPayload({

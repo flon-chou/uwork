@@ -18,7 +18,7 @@ export interface CapabilityMarketItem {
   capability_id: string;
   kind: string;
   publisher: string;
-  /** 声明名（V38：入口清单 name；详情页元信息展示，缺失回退 display_name）。 */
+  /** 声明名（V38：入口清单 name；详情页标题在展示名缺失时回退展示）。 */
   name?: string | null;
   display_name: string;
   summary: string | null;

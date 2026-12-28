@@ -1,6 +1,6 @@
 // 能力详情整页（2026-12-25 版式整改轮）：/capabilities/:kind/:id
-// 面包屑＋头部（图标／名称／版本／发布者／分类）＋页面级动作（安装／更新／已安装；已安装时给
-// 「在任务中启用」开关＝本机启停）＋正文（摘要＋内容预览＋版本历史）。
+// 面包屑＋头部（图标／名称）＋页面级动作（安装／更新／已安装；已安装时给「在任务中启用」开关＝
+// 本机启停）＋正文（摘要＋内容预览＋版本历史）；顶部信息栏固定，正文区独立滚动。
 // 市场条目与本机已装条目同页呈现：市场条目给版本内容预览，本机独有条目（自定义导入）给本地安装内容。
 
 import { PlusOutlined } from "@ant-design/icons";
@@ -11,13 +11,12 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { capabilityOriginLabel } from "../copy/labels";
 import { formatDateTime } from "../format/datetime";
+import { stripFrontmatter } from "../format/frontmatter";
 import { isUpdateAvailable } from "../format/capabilityVersion";
 import {
   useCapabilityMarket,
-  useCapabilityMarketCategories,
   useCapabilityVersionContent,
   useInstalledCapabilities,
-  type CapabilityMarketCategory,
   type CapabilityMarketItem,
   type InstalledCapabilityDetail,
 } from "../queries/capabilities";
@@ -26,7 +25,7 @@ import { accountKey } from "../queries/keys";
 import { CapabilityAssetIcon, capabilityIconKey } from "../components/CapabilityIcon";
 import type { CapabilityKindKey } from "../components/CapabilityKindTabs";
 import { CardTitleButton } from "../components/ui/CardTitleButton";
-import { markdownConfig, markdownStreaming } from "./chat/markdownConfig";
+import { markdownPreviewConfig, markdownStreaming } from "./chat/markdownConfig";
 import ConnectorAuthorizationModal, {
   STATUS_LABEL,
   statusText,
@@ -194,7 +193,9 @@ function MarketContent({ capabilityId, version, kind }: {
   if (kind === "skill") {
     return (
       <section aria-label="技能内容">
-        <XMarkdown {...markdownConfig} content={data.content} streaming={markdownStreaming(false)} />
+        <div className="uw-detail-md">
+          <XMarkdown {...markdownPreviewConfig} content={stripFrontmatter(data.content)} streaming={markdownStreaming(false)} />
+        </div>
         {data.truncated && <TruncatedHint />}
       </section>
     );
@@ -275,7 +276,9 @@ function InstalledContent({ detail, secretRows }: {
   }
   return (
     <section aria-label="技能内容">
-      <XMarkdown {...markdownConfig} content={detail.content.text} streaming={markdownStreaming(false)} />
+      <div className="uw-detail-md">
+        <XMarkdown {...markdownPreviewConfig} content={stripFrontmatter(detail.content.text)} streaming={markdownStreaming(false)} />
+      </div>
       {detail.content.truncated && <TruncatedHint />}
     </section>
   );
@@ -307,10 +310,8 @@ function CapabilityDetailView() {
   const [authOpen, setAuthOpen] = useState(false);
   const [secretRows, setSecretRows] = useState<SecretConnectorRow[]>([]);
   const market = useCapabilityMarket(kind);
-  const categories = useCapabilityMarketCategories(kind);
   const installed = useInstalledCapabilities();
   const items = (market.data?.body.items ?? []) as CapabilityMarketItem[];
-  const categoryRows = (categories.data?.body.categories ?? []) as CapabilityMarketCategory[];
   const installedRows = (installed.data?.body.capabilities ?? []) as Array<{
     capability_id: string;
     kind: string;
@@ -322,9 +323,6 @@ function CapabilityDetailView() {
   }>;
   const item = items.find((row) => row.capability_id === capabilityId);
   const installedRow = installedRows.find((row) => row.capability_id === capabilityId);
-  const categoryLabel = item?.category_code === null || item?.category_code === undefined
-    ? ""
-    : categoryRows.find((row) => row.code === item.category_code)?.label ?? item.category_code;
 
   // 连接器授权三态（与「我的能力」同源口径；只读键名与状态，永不回显值）
   useEffect(() => {
@@ -403,10 +401,9 @@ function CapabilityDetailView() {
     || installedRow?.display_name
     || installedRow?.name
     || capabilityId;
-  const declaredName = item?.name || installedRow?.name || "";
 
   return (
-    <div className="uw-page uw-market-page">
+    <div className="uw-page uw-market-page uw-detail-page">
       <div className="uw-page-inner">
         <div className="uw-detail-path">
           <nav className="uw-detail-crumb" aria-label="路径">
@@ -439,21 +436,6 @@ function CapabilityDetailView() {
             />
             <div className="uw-detail-head-text">
               <h1 className="uw-detail-title">{displayName}</h1>
-              <div className="uw-detail-meta">
-                {declaredName !== "" && declaredName !== displayName && (
-                  <span className="uw-detail-meta-item">名称：{declaredName}</span>
-                )}
-                {latestVersion !== undefined && <span className="uw-detail-meta-item">v{latestVersion}</span>}
-                {item !== undefined && (
-                  <span className="uw-detail-meta-item">发布者：{item.publisher}</span>
-                )}
-                {categoryLabel !== "" && (
-                  <span className="uw-detail-meta-item">分类：{categoryLabel}</span>
-                )}
-                {installedRow !== undefined && (
-                  <span className="uw-detail-meta-item">本机版本：v{installedRow.version}</span>
-                )}
-              </div>
             </div>
           </div>
           <div className="uw-detail-head-actions">
@@ -473,104 +455,106 @@ function CapabilityDetailView() {
           </div>
         </header>
 
-        {item?.summary !== undefined && item.summary !== "" && (
-          <section className="uw-detail-section" aria-label="简介">
-            <Typography.Paragraph className="uw-detail-summary">{item.summary}</Typography.Paragraph>
-          </section>
-        )}
-
-        {kind === "connector" && installedRow !== undefined && (
-          <section className="uw-detail-section" aria-label="授权状态">
-            <div className="uw-detail-section-head">
-              <h2 className="uw-detail-section-title">授权状态</h2>
-              {secretKeys.some((key) => key.key_ref !== "") && (
-                <Button size="small" onClick={() => setAuthOpen(true)}>授权</Button>
-              )}
-            </div>
-            <Typography.Text type="secondary">
-              {authStatus ?? "状态未同步"}；凭证只存本机安全存储，永不回显值。
-            </Typography.Text>
-          </section>
-        )}
-
-        <section className="uw-detail-section" aria-label="内容预览">
-          <h2 className="uw-detail-section-title">内容预览</h2>
-          {item !== undefined && selectedVersion !== undefined ? (
-            <>
-              {item.versions.length > 1 && (
-                <Segmented
-                  aria-label="内容预览版本"
-                  size="small"
-                  value={selectedVersion}
-                  onChange={(value) => setPreviewVersion(String(value))}
-                  options={item.versions.map((version) => ({
-                    label: `v${version.version}`,
-                    value: version.version,
-                  }))}
-                />
-              )}
-              <MarketContent capabilityId={capabilityId} version={selectedVersion} kind={kind} />
-            </>
-          ) : installedRow !== undefined ? (
-            <InstalledOnlyContent capabilityId={capabilityId} />
-          ) : (
-            <Typography.Text type="secondary">该能力暂无可预览的内容。</Typography.Text>
+        <div className="uw-detail-body">
+          {item?.summary !== undefined && item.summary !== "" && (
+            <section className="uw-detail-section" aria-label="简介">
+              <Typography.Paragraph className="uw-detail-summary">{item.summary}</Typography.Paragraph>
+            </section>
           )}
-        </section>
 
-        {item !== undefined && item.versions.length > 0 && (
-          <section className="uw-detail-section" aria-label="版本历史">
-            <h2 className="uw-detail-section-title">版本历史</h2>
-            <ul className="uw-market-versions">
-              {item.versions.map((version) => (
-                <li key={version.version} className="uw-market-version">
-                  <div className="uw-market-version-head">
-                    <span className="uw-market-version-tag">v{version.version}</span>
-                    <span className="uw-market-version-time">
-                      {version.published_at != null
-                        ? formatDateTime(version.published_at)
-                        : "未记录发布时间"}
-                    </span>
-                  </div>
-                  <div className="uw-market-version-meta">
-                    <span>
-                      制品摘要 SHA-256 ·{" "}
-                      <span className="uw-market-mono">{shortDigest(version.archive_sha256)}</span>
-                    </span>
-                    <span>{version.signature != null && version.signature !== "" ? "签名已下发" : "未签名"}</span>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-        {item !== undefined && (
-          <section className="uw-detail-section" aria-label="来源信息">
-            <h2 className="uw-detail-section-title">来源信息</h2>
-            <dl className="uw-market-facts">
-              <div className="uw-market-fact">
-                <dt>来源</dt>
-                <dd>{item.source_type ? capabilityOriginLabel(item.source_type) : "能力市场"}</dd>
+          {kind === "connector" && installedRow !== undefined && (
+            <section className="uw-detail-section" aria-label="授权状态">
+              <div className="uw-detail-section-head">
+                <h2 className="uw-detail-section-title">授权状态</h2>
+                {secretKeys.some((key) => key.key_ref !== "") && (
+                  <Button size="small" onClick={() => setAuthOpen(true)}>授权</Button>
+                )}
               </div>
-              {item.source_license != null && item.source_license !== "" && (
-                <div className="uw-market-fact"><dt>许可</dt><dd>{item.source_license}</dd></div>
-              )}
-              {item.source_url != null && item.source_url !== "" && (
-                <div className="uw-market-fact">
-                  <dt>来源地址</dt>
-                  <dd className="uw-market-mono">{item.source_url}</dd>
-                </div>
-              )}
-              {item.last_synced_at != null && item.last_synced_at !== "" && (
-                <div className="uw-market-fact">
-                  <dt>最近同步</dt>
-                  <dd>{formatDateTime(item.last_synced_at)}</dd>
-                </div>
-              )}
-            </dl>
+              <Typography.Text type="secondary">
+                {authStatus ?? "状态未同步"}；凭证只存本机安全存储，永不回显值。
+              </Typography.Text>
+            </section>
+          )}
+
+          <section className="uw-detail-section" aria-label="内容预览">
+            <h2 className="uw-detail-section-title">内容预览</h2>
+            {item !== undefined && selectedVersion !== undefined ? (
+              <>
+                {item.versions.length > 1 && (
+                  <Segmented
+                    aria-label="内容预览版本"
+                    size="small"
+                    value={selectedVersion}
+                    onChange={(value) => setPreviewVersion(String(value))}
+                    options={item.versions.map((version) => ({
+                      label: `v${version.version}`,
+                      value: version.version,
+                    }))}
+                  />
+                )}
+                <MarketContent capabilityId={capabilityId} version={selectedVersion} kind={kind} />
+              </>
+            ) : installedRow !== undefined ? (
+              <InstalledOnlyContent capabilityId={capabilityId} />
+            ) : (
+              <Typography.Text type="secondary">该能力暂无可预览的内容。</Typography.Text>
+            )}
           </section>
-        )}
+
+          {item !== undefined && item.versions.length > 0 && (
+            <section className="uw-detail-section" aria-label="版本历史">
+              <h2 className="uw-detail-section-title">版本历史</h2>
+              <ul className="uw-market-versions">
+                {item.versions.map((version) => (
+                  <li key={version.version} className="uw-market-version">
+                    <div className="uw-market-version-head">
+                      <span className="uw-market-version-tag">v{version.version}</span>
+                      <span className="uw-market-version-time">
+                        {version.published_at != null
+                          ? formatDateTime(version.published_at)
+                          : "未记录发布时间"}
+                      </span>
+                    </div>
+                    <div className="uw-market-version-meta">
+                      <span>
+                        制品摘要 SHA-256 ·{" "}
+                        <span className="uw-market-mono">{shortDigest(version.archive_sha256)}</span>
+                      </span>
+                      <span>{version.signature != null && version.signature !== "" ? "签名已下发" : "未签名"}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {item !== undefined && (
+            <section className="uw-detail-section" aria-label="来源信息">
+              <h2 className="uw-detail-section-title">来源信息</h2>
+              <dl className="uw-market-facts">
+                <div className="uw-market-fact">
+                  <dt>来源</dt>
+                  <dd>{item.source_type ? capabilityOriginLabel(item.source_type) : "能力市场"}</dd>
+                </div>
+                {item.source_license != null && item.source_license !== "" && (
+                  <div className="uw-market-fact"><dt>许可</dt><dd>{item.source_license}</dd></div>
+                )}
+                {item.source_url != null && item.source_url !== "" && (
+                  <div className="uw-market-fact">
+                    <dt>来源地址</dt>
+                    <dd className="uw-market-mono">{item.source_url}</dd>
+                  </div>
+                )}
+                {item.last_synced_at != null && item.last_synced_at !== "" && (
+                  <div className="uw-market-fact">
+                    <dt>最近同步</dt>
+                    <dd>{formatDateTime(item.last_synced_at)}</dd>
+                  </div>
+                )}
+              </dl>
+            </section>
+          )}
+        </div>
 
         <ConnectorAuthorizationModal
           capabilityId={capabilityId}

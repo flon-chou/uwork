@@ -613,6 +613,34 @@
   max-width: var(--uw-market-detail-max-width);
 }
 
+/* 详情整页：顶部信息栏（路径行＋标题行）固定，正文区独立滚动 */
+.uw-page.uw-detail-page {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+
+.uw-page.uw-detail-page > .uw-page-inner {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+}
+
+.uw-page.uw-detail-page .uw-detail-path,
+.uw-page.uw-detail-page .uw-detail-head {
+  flex: none;
+}
+
+.uw-detail-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: var(--uw-page-block-end);
+}
+
 /* 顶部路径行：类型 › 名称（类型可点回该类型列表页） */
 .uw-detail-path {
   display: flex;
@@ -685,17 +713,6 @@
   font-weight: 600;
 }
 
-.uw-detail-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--uw-space-1) var(--uw-space-3);
-}
-
-.uw-detail-meta-item {
-  color: var(--uw-market-text-tertiary);
-  font-size: var(--uw-market-meta-size);
-}
-
 .uw-detail-head-actions {
   display: inline-flex;
   flex: none;
@@ -737,6 +754,151 @@
   color: var(--uw-market-text-secondary);
   font-size: var(--uw-market-desc-size);
   line-height: var(--uw-market-desc-line-height);
+}
+
+/* 详情内容预览 Markdown 渲染面（技能全文；零色值字面量，色轴全部走 token） */
+.uw-detail-md {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--uw-market-text-primary);
+  font-size: var(--uw-text-base);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.uw-detail-md .x-markdown {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.uw-detail-md .x-markdown > :first-child { margin-top: 0; }
+.uw-detail-md .x-markdown > :last-child { margin-bottom: 0; }
+
+.uw-detail-md .x-markdown p {
+  margin: 0 0 var(--uw-space-3);
+}
+
+.uw-detail-md .x-markdown h1,
+.uw-detail-md .x-markdown h2,
+.uw-detail-md .x-markdown h3,
+.uw-detail-md .x-markdown h4,
+.uw-detail-md .x-markdown h5,
+.uw-detail-md .x-markdown h6 {
+  margin: var(--uw-space-4) 0 var(--uw-space-2);
+  color: var(--uw-market-text-primary);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.uw-detail-md .x-markdown h1 { font-size: 1.35em; }
+.uw-detail-md .x-markdown h2 { font-size: 1.2em; }
+.uw-detail-md .x-markdown h3 { font-size: 1.05em; }
+.uw-detail-md .x-markdown h4,
+.uw-detail-md .x-markdown h5,
+.uw-detail-md .x-markdown h6 { font-size: 1em; }
+
+.uw-detail-md .x-markdown strong {
+  color: var(--uw-market-text-primary);
+  font-weight: 600;
+}
+
+.uw-detail-md .x-markdown ul,
+.uw-detail-md .x-markdown ol {
+  margin: 0 0 var(--uw-space-3);
+  padding-left: 1.5em;
+}
+
+.uw-detail-md .x-markdown li { margin: 4px 0; }
+.uw-detail-md .x-markdown li > p { margin: 0; }
+.uw-detail-md .x-markdown li > ul,
+.uw-detail-md .x-markdown li > ol { margin: 4px 0 0; }
+
+.uw-detail-md .x-markdown blockquote {
+  margin: 0 0 var(--uw-space-3);
+  padding: var(--uw-space-2) var(--uw-space-3);
+  border-left: 3px solid var(--uw-border-strong);
+  border-radius: 0 var(--uw-radius-sm) var(--uw-radius-sm) 0;
+  background: var(--uw-bg-subtle);
+  color: var(--uw-market-text-secondary);
+}
+
+.uw-detail-md .x-markdown blockquote > :last-child { margin-bottom: 0; }
+
+.uw-detail-md .x-markdown hr {
+  margin: var(--uw-space-4) 0;
+  border: none;
+  border-top: 1px solid var(--uw-border-divider);
+}
+
+.uw-detail-md .x-markdown a {
+  color: var(--uw-text-link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.uw-detail-md .x-markdown :not(pre) > code {
+  padding: 1px 4px;
+  border-radius: var(--uw-radius-sm);
+  background: var(--uw-code-bg);
+  color: var(--uw-code-fg);
+  font-family: var(--uw-font-mono);
+  font-size: 0.92em;
+}
+
+.uw-detail-md .x-markdown pre.uw-chat-md-code {
+  max-width: 100%;
+  max-height: 420px;
+  margin: 0 0 var(--uw-space-3);
+  padding: var(--uw-space-3) var(--uw-space-4);
+  border-radius: var(--uw-radius-sm);
+  background: var(--uw-code-bg);
+  color: var(--uw-code-fg);
+  font-family: var(--uw-font-mono);
+  font-size: var(--uw-text-sm);
+  line-height: 1.6;
+  overflow: auto;
+}
+
+.uw-detail-md .x-markdown pre.uw-chat-md-code code {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  white-space: pre;
+}
+
+.uw-detail-md .x-markdown table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  margin: 0 0 var(--uw-space-3);
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: var(--uw-text-sm);
+}
+
+.uw-detail-md .x-markdown th,
+.uw-detail-md .x-markdown td {
+  padding: var(--uw-space-2) var(--uw-space-3);
+  border: 1px solid var(--uw-border-subtle);
+  text-align: left;
+  vertical-align: top;
+}
+
+.uw-detail-md .x-markdown th {
+  background: var(--uw-bg-subtle);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.uw-detail-md .x-markdown th p,
+.uw-detail-md .x-markdown td p { margin: 0; }
+
+.uw-detail-md .x-markdown .uw-chat-md-img-blocked {
+  color: var(--uw-market-text-tertiary);
+  font-size: var(--uw-text-sm);
 }
 
 /* 凭证三态文字（详情整页） */

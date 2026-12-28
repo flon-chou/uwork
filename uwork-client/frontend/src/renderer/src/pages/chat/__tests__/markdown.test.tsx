@@ -7,7 +7,7 @@ import { XMarkdown } from "@ant-design/x-markdown";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { markdownConfig, markdownStreaming } from "../markdownConfig";
+import { markdownConfig, markdownPreviewConfig, markdownStreaming } from "../markdownConfig";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -89,9 +89,18 @@ describe("XMarkdown 安全配置（Task 13）", () => {
     } />);
     const code = document.querySelector("code");
     expect(code?.textContent).toContain("const x = 1");
+    expect(document.querySelector("pre")?.className).toContain("uw-chat-md-code");
     expect(document.querySelector(".token")).toBeNull();
     const th = document.querySelector("th");
     expect(th?.getAttribute("scope")).toBe("col");
+  });
+
+  it("文档预览配置：围栏代码统一纯文本 pre，不挂硬编码浅色的高亮器", () => {
+    render(<XMarkdown {...markdownPreviewConfig} content={"```markdown\n# title\n```"} />);
+    const pre = document.querySelector("pre");
+    expect(pre?.className).toContain("uw-chat-md-code");
+    expect(pre?.textContent).toContain("# title");
+    expect(document.querySelector(".ant-codeHighlighter")).toBeNull();
   });
 
   it("markdownStreaming 由块状态派生 hasNextChunk；终态/无流关打字机且永不带尾光标", () => {

@@ -113,9 +113,29 @@ function MarkdownCode(props: ComponentProps) {
     return <CodeHighlighter lang={normalizedLang}>{codeText}</CodeHighlighter>;
   }
   if (block === true) {
-    return <pre className="uw-chat-md-code" {...domRest(rest)}><code>{children}</code></pre>;
+    const { className, ...preRest } = domRest(rest);
+    const preClassName = typeof className === "string" && className !== ""
+      ? `uw-chat-md-code ${className}`
+      : "uw-chat-md-code";
+    return <pre className={preClassName} {...preRest}><code>{children}</code></pre>;
   }
   void streamStatus;
+  return <code {...domRest(rest)}>{children}</code>;
+}
+
+/** 文档预览面块级代码：不挂硬编码浅色主题的 CodeHighlighter，统一走 token 化 pre/code 样式。 */
+function MarkdownPreviewCode(props: ComponentProps) {
+  const { domNode, streamStatus, block, lang, children, ...rest } = props;
+  void domNode;
+  void streamStatus;
+  void lang;
+  if (block === true) {
+    const { className, ...preRest } = domRest(rest);
+    const preClassName = typeof className === "string" && className !== ""
+      ? `uw-chat-md-code ${className}`
+      : "uw-chat-md-code";
+    return <pre className={preClassName} {...preRest}><code>{children}</code></pre>;
+  }
   return <code {...domRest(rest)}>{children}</code>;
 }
 
@@ -126,6 +146,11 @@ const MARKDOWN_COMPONENTS: NonNullable<XMarkdownProps["components"]> = {
   th: MarkdownTableHeaderCell,
   pre: MarkdownPre,
   code: MarkdownCode,
+};
+
+const MARKDOWN_PREVIEW_COMPONENTS: NonNullable<XMarkdownProps["components"]> = {
+  ...MARKDOWN_COMPONENTS,
+  code: MarkdownPreviewCode,
 };
 
 /** 组件附加 props（模块级稳定常量；外链补 rel，防 openLinksInNewTab 之外的新窗上下文泄漏）。 */
@@ -142,6 +167,14 @@ export const markdownConfig: Pick<
   config: { gfm: true },
   components: MARKDOWN_COMPONENTS,
   componentsProps: MARKDOWN_COMPONENTS_PROPS,
+};
+
+/** 文档预览配置（能力详情等只读预览面）：安全口径同聊天，代码块纯文本走主题 token。 */
+export const markdownPreviewConfig: Pick<
+  XMarkdownProps, "escapeRawHtml" | "openLinksInNewTab" | "config" | "components" | "componentsProps"
+> = {
+  ...markdownConfig,
+  components: MARKDOWN_PREVIEW_COMPONENTS,
 };
 
 /** 系统 reduced-motion 偏好（§18：动效尊重系统设置）。 */

@@ -86,13 +86,15 @@ afterEach(() => {
 });
 
 describe("能力详情整页", () => {
-  it("详情为独立整页路由，标题给出名称", async () => {
+  it("详情为独立整页路由，标题给出名称且不展示元信息行", async () => {
     stubBridge({ marketItems: [marketSkill] });
     renderDetail("skill", "skillaaaa222");
     expect((await screen.findAllByText("公文著录技能")).length).toBeGreaterThan(0);
     expect(screen.getByRole("heading", { level: 1, name: "公文著录技能" })).toBeInTheDocument();
-    // 元信息区展示声明名（名称）
-    expect(screen.getByText("名称：proofread-skill")).toBeInTheDocument();
+    expect(screen.queryByText(/名称：/)).toBeNull();
+    expect(screen.queryByText(/发布者：/)).toBeNull();
+    expect(screen.queryByText(/分类：/)).toBeNull();
+    expect(screen.queryByText(/本机版本：/)).toBeNull();
     expect(screen.getByTestId("current-path")).toHaveTextContent("/capabilities/skill/skillaaaa222");
   });
 
@@ -105,7 +107,7 @@ describe("能力详情整页", () => {
     expect(screen.queryByRole("heading", { level: 1, name: "skillaaaa222" })).toBeNull();
   });
 
-  it("市场条目缺失时本机行展示名回退 display_name 并展示名称元信息", async () => {
+  it("市场条目缺失时本机行展示名回退 display_name 且不展示名称元信息", async () => {
     stubBridge({
       installedRows: [{
         capability_id: "skillsaaaaa2",
@@ -122,7 +124,7 @@ describe("能力详情整页", () => {
     renderDetail("skill", "skillsaaaaa2");
     expect(await screen.findByRole("heading", { level: 1, name: "本机技能" }))
       .toBeInTheDocument();
-    expect(screen.getByText("名称：local-skill")).toBeInTheDocument();
+    expect(screen.queryByText(/名称：/)).toBeNull();
   });
 
   it("顶部为路径（类型 › 名称），类型可点回该类型列表页；不做 Tab 页", async () => {

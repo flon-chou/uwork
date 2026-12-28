@@ -61,3 +61,15 @@ def org_space_denied_reason(
     if isinstance(allowed, list) and capability_id not in allowed:
         return f"组织策略外能力：{capability_id}"
     return None
+
+
+def builtin_skill_denied_reason(
+    policy: dict[str, Any] | None, *, capability_id: str, org_id: str
+) -> str | None:
+    """内置技能组织空间批准（§3.12.4）：复用自定义能力同判据。
+
+    禁用自定义能力或白名单未批准即不批准；个人空间不套治理类组织策略。
+    """
+    return org_space_denied_reason(
+        policy, capability_id=capability_id, org_id=org_id, is_custom=True
+    )

@@ -1,9 +1,9 @@
 """自持技能目录（§3.2.1）：有效集的只读物化，按内容寻址，不设清单。
 
 模型可见技能只由有效集决定：安装记录已安装 ∩ 实体可用 ∩ 本机启停 ∩ 组织策略
-（经 ``ReferenceDirectory`` 单点解析，候选项与显式引用共用同一结果）。磁盘上的任何
-残留都不参与判定——条目名＝能力 ID＋安装记录制品摘要前 12 位，安装实体一变路径即变，
-旧条目在同一次对账中删除。
+（经 ``ReferenceDirectory`` 单点解析，候选项与显式引用共用同一结果）∪ 内置技能
+（§3.12.4，随内核分发的只读资产，不写安装记录）。磁盘上的任何残留都不参与判定——
+条目名＝能力 ID＋制品/资产内容摘要前 12 位，内容一变路径即变，旧条目在同一次对账中删除。
 """
 
 from __future__ import annotations
@@ -15,10 +15,15 @@ import os
 import shutil
 import uuid
 from pathlib import Path
+from typing import Any
 
 from agentscope.skill import LocalSkillLoader, Skill
 
-from uwork_kernel.capability.references import InstalledReference, ReferenceDirectory
+from uwork_kernel.capability.builtin_skills import (
+    builtin_content_digest,
+    builtin_skill_sources,
+)
+from uwork_kernel.capability.references import ReferenceDirectory
 
 LOGGER = logging.getLogger("uwork_kernel.capability.skill_store")
 # 安装清单与版本留档不属于技能内容，不进物化条目
@@ -34,29 +39,53 @@ class SkillEntry:
     runtime_name: str
     path: Path
     skill: Skill
+    origin: str = "installed"
+
+
+@dataclasses.dataclass(frozen=True)
+class _MaterialSource:
+    """待物化技能源：实体目录、内容摘要与来源标记。"""
+
+    directory: Path
+    digest: str
+    origin: str
 
 
 class SkillStore:
     """账号级技能目录（§1.3 ``accounts/<key>/skills/``），可整目录删除后重建。"""
 
-    def __init__(self, root: Path, directory: ReferenceDirectory) -> None:
+    def __init__(
+        self, root: Path, directory: ReferenceDirectory,
+        *, builtin_root: Path | None = None,
+    ) -> None:
         self.root = root
         self._directory = directory
+        self._builtin_root = builtin_root
         self._lock = asyncio.Lock()
 
     async def entries(self, *, space_id: str | None = None) -> list[SkillEntry]:
         """本轮有效集（幂等对账后）。组织策略读取失败按装配失败处理（fail-closed）。"""
-        if not self._directory.assembly.installed_dirs("skill"):
-            # 无已安装技能：有效集必为空，不读取组织策略；仍需清掉遗留条目
-            wanted: dict[str, InstalledReference] = {}
-        else:
-            refs = await (self._directory.read() if space_id is None
-                          else self._directory.read(space_id=space_id))
-            wanted = {
-                cid: ref
-                for cid, ref in refs.items()
-                if ref.kind == "skill" and ref.view["selectable"]
-            }
+        installed = self._directory.assembly.installed_dirs("skill")
+        org_space = self._directory.assembly.org_space_owner(space_id)
+        policy: dict[str, Any] = {}
+        if installed or org_space is not None:
+            policy = await self._directory.load_policy()
+        refs = self._directory.resolve(policy, space_id=space_id) if installed else {}
+        wanted: dict[str, _MaterialSource] = {
+            cid: _MaterialSource(
+                ref.directory, ref.archive_sha256,
+                str(ref.view.get("origin") or "installed"),
+            )
+            for cid, ref in refs.items()
+            if ref.kind == "skill" and ref.view["selectable"]
+        }
+        # 内置技能并入有效集（§3.12.4）：组织空间由引用目录按组织批准置灰过滤
+        for source in self._directory.builtin_skills(
+            policy, space_id=space_id,
+            sources=builtin_skill_sources(self._builtin_root),
+        ):
+            wanted.setdefault(source.capability_id, _MaterialSource(
+                source.directory, builtin_content_digest(source.directory), source.origin))
         async with self._lock:
             paths = await asyncio.to_thread(self._reconcile, wanted)
             loaded: list[list[Skill]] = list(await asyncio.gather(
@@ -72,7 +101,8 @@ class SkillStore:
         names = {cid: self._runtime_name(cid, skill, skills) for cid, skill in skills.items()}
         return [
             SkillEntry(cid, names[cid], paths[cid],
-                       dataclasses.replace(skill, name=names[cid]))
+                       dataclasses.replace(skill, name=names[cid]),
+                       origin=wanted[cid].origin)
             for cid, skill in sorted(skills.items())
         ]
 
@@ -87,10 +117,10 @@ class SkillStore:
         duplicated = sum(1 for other in skills.values() if other.name == skill.name) > 1
         return f"cap_{cid}" if duplicated or skill.name in reserved else skill.name
 
-    def _reconcile(self, wanted: dict[str, InstalledReference]) -> dict[str, Path]:
+    def _reconcile(self, wanted: dict[str, _MaterialSource]) -> dict[str, Path]:
         """补缺失条目、删非有效条目；删除失败只留垃圾并记日志，不影响可见性。"""
         self.root.mkdir(parents=True, exist_ok=True)
-        names = {self._entry_name(cid, ref): cid for cid, ref in wanted.items()}
+        names = {self._entry_name(cid, src.digest): cid for cid, src in wanted.items()}
         for child in self.root.iterdir():
             if child.name not in names:
                 self._remove(child)
@@ -107,8 +137,8 @@ class SkillStore:
         return paths
 
     @staticmethod
-    def _entry_name(cid: str, ref: InstalledReference) -> str:
-        return f"{cid}-{ref.archive_sha256[:_DIGEST_PREFIX]}"
+    def _entry_name(cid: str, digest: str) -> str:
+        return f"{cid}-{digest[:_DIGEST_PREFIX]}"
 
     def _materialize(self, source: Path, target: Path) -> None:
         staging = self.root / f".staging-{uuid.uuid4().hex}"

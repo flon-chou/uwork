@@ -11,8 +11,13 @@ from pathlib import Path
 from typing import Any
 
 from uwork_kernel.capability.assembly import AssemblyInput
+from uwork_kernel.capability.builtin_skills import BuiltinSkillSource, builtin_skill_sources
 from uwork_kernel.capability.installed import list_installed_view
-from uwork_kernel.capability.org import OrgFetch, org_space_denied_reason
+from uwork_kernel.capability.org import (
+    OrgFetch,
+    builtin_skill_denied_reason,
+    org_space_denied_reason,
+)
 from uwork_kernel.capability.plugin_manifest import (
     PluginManifestError,
     component_capability_id,
@@ -81,21 +86,48 @@ class ReferenceDirectory:
         self.policy_excluded: set[str] = set()
         self.disabled: set[str] = set()
 
-    async def read(self, *, space_id: str | None = None) -> dict[str, InstalledReference]:
-        """目录失败与空目录不同；不在读面启动 MCP 或获取业务结果。"""
+    async def load_policy(self) -> dict[str, Any]:
+        """组织策略读取（fail-closed：读取失败与空策略不同，按引用目录不可用拒）。"""
         try:
             organization = await asyncio.to_thread(self.org_fetch, self.token())
         except (OSError, ValueError) as exc:
             raise ReferenceError(
                 "CAPABILITY_REFERENCE_UNAVAILABLE", "组织策略读取失败，请稍后重试"
             ) from exc
-        return self.resolve(organization or {}, space_id=space_id)
+        return organization or {}
+
+    async def read(self, *, space_id: str | None = None) -> dict[str, InstalledReference]:
+        """目录失败与空目录不同；不在读面启动 MCP 或获取业务结果。"""
+        return self.resolve(await self.load_policy(), space_id=space_id)
+
+    def builtin_skills(
+        self, policy: dict[str, Any], *, space_id: str | None = None,
+        sources: list[BuiltinSkillSource] | None = None,
+    ) -> list[BuiltinSkillSource]:
+        """内置技能有效集（§3.12.4）：非组织空间全量；组织空间按组织批准过滤。"""
+        candidates = builtin_skill_sources() if sources is None else sources
+        org_space = self.assembly.org_space_owner(space_id)
+        if org_space is None:
+            return candidates
+        return [
+            source
+            for source in candidates
+            if builtin_skill_denied_reason(
+                policy, capability_id=source.capability_id, org_id=org_space[1]
+            ) is None
+        ]
 
     def resolve(self, policy: dict[str, Any], *,
                 space_id: str | None = None) -> dict[str, InstalledReference]:
         self.disabled = self.assembly.state.disabled_ids()
         self.policy_excluded = set()
         org_space = self.assembly.org_space_owner(space_id)
+        if org_space is not None:
+            for source in builtin_skill_sources():
+                if builtin_skill_denied_reason(
+                    policy, capability_id=source.capability_id, org_id=org_space[1]
+                ) is not None:
+                    self.policy_excluded.add(source.capability_id)
         rows_by_scope: list[tuple[Path, dict[str, Any]]] = []
         origins: dict[str, str] = {}
         for scope, base in (

@@ -3,8 +3,8 @@
 ``default_mcps`` 仅保留 stateless http 模板（活列表，管理器新建工作区取其当前内容）；
 全部 stdio 连接器（含无凭证默认连接器）由会话预热统一按会话注入：
 
-- http：模板不含静态凭证；活实例经官方 ``set_runtime_headers`` 注入（不入持久化面）；
-  已分叉会话缺失的 http 模板由运行时补齐；
+- http：streamable-http 模板不含静态凭证，活实例经官方 ``set_runtime_headers`` 注入；
+  SSE 凭证在构造时写入内存配置（官方拒 SSE 运行时头，刷新经声明重建）；已分叉会话补齐；
 - stdio：不进入模板，由会话预热在锁外并行 ``connect()``（单连接器 ``op_timeout`` 硬超时）
   成功后 ``add_mcp(已连接)`` 登记（锁内只登记）；失败/超时不写声明。凭证 stdio 经启动器
   spawn 令牌取数（见 connector_launcher）；凭证更新经 ``remove_mcp`` 后重建进程取新 env；

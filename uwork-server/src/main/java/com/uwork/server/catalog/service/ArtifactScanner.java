@@ -20,9 +20,9 @@ import tools.jackson.databind.ObjectMapper;
  * 制品结构校验（P-6，如实披露口径：结构校验，非内容级恶意代码扫描；安装器侧执行归阶段 5）。
  * 能力包唯一契约（§3.17，2026-12-01 统一）：根清单唯一为 capability.json，必填
  * capability_id/kind/version/display_name，可选 icon_key/source/permissions；入口文件按 §3.3.1
- * （skill→SKILL.md、connector→connector.json、plugin→plugin.json）；插件组件清单固定为 plugin.json
- * （skills[]/connectors[]，元素含 capability_id/version/path/compat_range，与客户端 installer_links.py
- * 同口径），components 不再写回 capability.json。三分类错误码不变：缺清单 CAPABILITY_MANIFEST_MISSING／
+ * （skill→SKILL.md、connector→connector.json、plugin→plugin.json）；插件按 Agent Plugins 1.1.0
+ * 标准容器闭包校验（plugin.json＋固定位 skills/<name>/SKILL.md 与 mcp.json，与内核 plugin_manifest
+ * 同锚），components 不再写回 capability.json。三分类错误码不变：缺清单 CAPABILITY_MANIFEST_MISSING／
  * 清单字段非法或入口缺失 CAPABILITY_MANIFEST_INVALID／含符号链接 CAPABILITY_SYMLINK_FOUND（HAZARD-11）；
  * 另含深路径与解压尺寸阈值（未登记专属码，按参数非法 400 拒绝）。
  */

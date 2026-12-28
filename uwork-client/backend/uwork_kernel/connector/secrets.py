@@ -1,9 +1,9 @@
 """连接器凭证内核半边（C2；§3.10/§3.18；钥匙串桥的内核端点与声明面）。
 
 主进程是凭证唯一真源（Electron safeStorage，按 account+device+key_ref 隔离）；内核只在
-**内存**持有推送副本（不落盘、不写日志）。静态配置面零凭证：http 凭证只经官方
-``set_runtime_headers`` 注入活实例（不入 ``.mcp``）；stdio 凭证经 spawn-env 间接层
-（启动器一次性令牌换取，见 ``connector_launcher``），装配副作用见 ``connector_runtime``。
+**内存**持有推送副本（不落盘、不写日志）。静态配置面零凭证：streamable-http 凭证只经官方
+``set_runtime_headers`` 注入活实例；SSE 凭证经初始配置头（内存态，官方拒 SSE 运行时头）；
+stdio 凭证经 spawn-env 间接层（启动器一次性令牌换取，见 ``connector_launcher``）。
 缺授权拒绝装配并登记 ``CONNECTOR_AUTHORIZATION_MISSING``（§4.6 复用），不静默降级。
 
 本地端点（§3.18 语义；"钥匙串桥"实现面）：

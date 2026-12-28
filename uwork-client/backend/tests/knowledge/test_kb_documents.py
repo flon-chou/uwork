@@ -55,13 +55,39 @@ def cloud() -> FakeCloud:
         server.stop()
 
 
-def _write_docx(path: Path, paragraphs: list[str]) -> None:
+def _write_png(path: Path) -> None:
+    from PIL import Image
+
+    Image.new("RGB", (4, 4), (200, 30, 30)).save(str(path))
+
+
+def _write_docx(path: Path, paragraphs: list[str], *, image: Path | None = None) -> None:
     from docx import Document
 
     document = Document()
     for text in paragraphs:
         document.add_paragraph(text)
+    if image is not None:
+        document.add_picture(str(image))
     document.save(str(path))
+
+
+def _write_pptx(path: Path, texts: list[str], *, image: Path | None = None) -> None:
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[5])
+    if slide.shapes.title is not None and texts:
+        slide.shapes.title.text = texts[0]
+    for index, text in enumerate(texts[1:]):
+        box = slide.shapes.add_textbox(Inches(1), Inches(2 + index), Inches(6), Inches(1))
+        box.text_frame.text = text
+    if image is not None:
+        slide.shapes.add_picture(
+            str(image), Inches(1), Inches(4), width=Inches(2)
+        )
+    presentation.save(str(path))
 
 
 def _write_pdf(path: Path, text: str) -> None:
@@ -117,6 +143,35 @@ async def test_supported_content_types_matches_registered_parsers(
         {ext for parser in LOCAL_PARSERS for ext in parser.supported_extensions()}
     )
     assert body == {"media_types": expected_media, "extensions": expected_ext}
+
+
+@pytest.mark.parametrize(
+    ("filename", "marker"),
+    [("含图报告.docx", "Word 正文 Alpha"), ("含图演示.pptx", "PPT 正文 Beta")],
+)
+async def test_office_parsers_ignore_embedded_images(
+    tmp_path: Path, filename: str, marker: str
+) -> None:
+    """混合型 Office 文档只索引文字：内嵌图片不得产出图片块拖垮整篇文档。"""
+    png = tmp_path / "pixel.png"
+    _write_png(png)
+    path = tmp_path / filename
+    if filename.endswith(".docx"):
+        _write_docx(path, [marker], image=png)
+    else:
+        _write_pptx(path, [marker], image=png)
+    extensions = Path(filename).suffix
+    parser = next(
+        item for item in LOCAL_PARSERS if extensions in item.supported_extensions()
+    )
+    sections = await parser.parse(str(path), filename)
+    assert all(isinstance(section.content, TextBlock) for section in sections)
+    texts = "\n".join(
+        section.content.text
+        for section in sections
+        if isinstance(section.content, TextBlock)
+    )
+    assert marker in texts
 
 
 async def test_delete_document_removes_list_storage_and_raw(

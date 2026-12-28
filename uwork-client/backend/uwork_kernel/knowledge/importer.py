@@ -28,13 +28,14 @@ from agentscope.rag import (
 from uwork_kernel.platform.identity import sign_ticket
 from uwork_kernel.platform.observability import current_trace_headers
 
-# 官方本地解析器注册表（MVP：无需 OCR 的可解析文本；扫描件走 §3.15 栈内服务）
+# 官方本地解析器注册表（MVP：无需 OCR 的可解析文本；扫描件走 §3.15 栈内服务）；
+# Word/PPT 关内嵌图片：统一嵌入出口只收文本，图片块会让整篇文档显式失败（2026-12-28）
 LOCAL_PARSERS = (
     TextParser(),
     PDFParser(),
-    WordParser(),
+    WordParser(include_image=False),
     ExcelParser(),
-    PPTParser(),
+    PPTParser(include_image=False),
     ImageParser(),
 )
 

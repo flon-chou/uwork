@@ -348,29 +348,12 @@ describe("设置中心页面", () => {
     expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
   });
 
-  it("深链 import=1&path= 打开导入弹窗并预填草稿路径", async () => {
-    const stagedPath = "/data/cache/import-staging/aa/legal-assistant";
-    const importPreviewPath = vi.fn(async () => ({
-      status: 200,
-      body: {
-        kind: "plugin",
-        display_name: "法务助手",
-        entries: ["plugin.json"],
-        authorization: [],
-        archive_path: stagedPath,
-      },
-    }));
-    vi.stubGlobal("uwork", windowUwork({
-      capabilities: { importPreviewPath },
-    }));
-    renderSettings("capabilities",
-      `/settings/capabilities?import=1&path=${encodeURIComponent(stagedPath)}`);
+  it("深链 import=1 打开导入弹窗并走正常选择导入", async () => {
+    vi.stubGlobal("uwork", windowUwork());
+    renderSettings("capabilities", "/settings/capabilities?import=1");
     const dialog = await screen.findByRole("dialog", { name: "导入能力" });
-    const input = within(dialog).getByLabelText("草稿路径") as HTMLInputElement;
-    expect(input.value).toBe(stagedPath);
-    await userEvent.click(within(dialog).getByRole("button", { name: "预览草稿" }));
-    expect(await within(dialog).findByText("法务助手")).toBeInTheDocument();
-    expect(importPreviewPath).toHaveBeenCalledWith(stagedPath);
+    expect(within(dialog).getByRole("button", { name: "选择 zip 文件" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "选择目录" })).toBeInTheDocument();
   });
 
   it("我的能力页头右侧单入口：能力市场＋导入，工具条与空态不再重复导入", async () => {

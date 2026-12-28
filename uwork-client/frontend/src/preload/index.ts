@@ -155,11 +155,6 @@ const api = {
     // F：导入面（选择框在主进程；传输暂存零解析，预览解析单源在内核）
     importPreview: (mode: "zip" | "directory") =>
       ipcRenderer.invoke("capabilities:importPreview", mode),
-    // S4：工作空间草稿暂存（附件校验→复制入 cache/import-staging/）与路径预览
-    stageDraft: (attachmentId: string) =>
-      ipcRenderer.invoke("capabilities:stageDraft", attachmentId),
-    importPreviewPath: (archivePath: string) =>
-      ipcRenderer.invoke("capabilities:importPreviewPath", archivePath),
     // S3：网络来源导入预览（git/URL/marketplace.json；主进程仅来源解析与暂存）
     importPreviewSource: (input: {
       source_type: "git" | "url" | "marketplace";

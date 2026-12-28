@@ -12,7 +12,6 @@ const mocks = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   accountId: "account-a" as string | null,
   kernelTicketJson: vi.fn(),
-  resolveAttachmentPath: vi.fn(),
 }));
 
 vi.mock("electron", () => ({
@@ -33,10 +32,6 @@ vi.mock("../auth", () => ({
 vi.mock("../notifications", () => ({
   deliverBackgroundEvent: vi.fn(),
 }));
-vi.mock("../attachments", () => ({
-  resolveAttachmentPath: mocks.resolveAttachmentPath,
-}));
-
 import { registerCapabilitiesIpc } from "../capabilities";
 import { occupiedSnapshot, releasePath } from "../local-data";
 
@@ -74,7 +69,6 @@ describe("capabilities:importPreviewSource（S3 来源扩展）", () => {
     mocks.accountId = "account-a";
     mocks.handlers.clear();
     mocks.kernelTicketJson.mockReset();
-    mocks.resolveAttachmentPath.mockReset();
     mocks.kernelTicketJson.mockImplementation(async (url: string) => {
       if (url === "/v1/capabilities/import/preview") {
         return {
@@ -133,47 +127,14 @@ describe("capabilities:importPreviewSource（S3 来源扩展）", () => {
     expect(occupiedSnapshot()).not.toContain(path.resolve(path.dirname(archivePath)));
   });
 
-  it("工作空间草稿暂存→深链路径预览白名单（S4 导入桥）", async () => {
-    const draft = path.join(root, "workspace", "legal-assistant");
-    mkdirSync(path.join(draft, "skills", "review"), { recursive: true });
-    writeFileSync(path.join(draft, "plugin.json"),
-      JSON.stringify({ $schema: "s", name: "legal-assistant" }));
-    writeFileSync(path.join(draft, "skills", "review", "SKILL.md"),
-      "---\nname: review\ndescription: demo\n---\n正文");
-    mocks.resolveAttachmentPath.mockResolvedValue({ kind: "ok", exactPath: draft });
-    mocks.kernelTicketJson.mockImplementation(async (url: string) => {
-      if (url === "/v1/capabilities/import/preview") {
-        return {
-          status: 200,
-          body: { kind: "plugin", display_name: "法务助手", entries: ["plugin.json"],
-            authorization: [], archive_path: "ignored" },
-        };
-      }
-      return { status: 200, body: {} };
+  it("正常导入落盘拒绝 cache/import-staging 外路径", async () => {
+    const outside = await invoke("capabilities:import", {
+      archive_path: path.join(root, "evil.zip"), kind: "plugin",
     });
-
-    const staged = await invoke("capabilities:stageDraft", "att-draft");
-    expect(staged.status).toBe(200);
-    const archivePath = (staged.body as Record<string, unknown>).archive_path as string;
-    expect(path.resolve(archivePath).startsWith(
-      `${path.join(path.resolve(root), "cache", "import-staging")}${path.sep}`)).toBe(true);
-    expect(mocks.resolveAttachmentPath).toHaveBeenCalledWith("att-draft");
-    const preview = await invoke("capabilities:importPreviewPath", archivePath);
-    expect(preview.status).toBe(200);
-    expect((preview.body as Record<string, unknown>).archive_path).toBe(path.resolve(archivePath));
-    expect(mocks.kernelTicketJson).toHaveBeenCalledWith(
-      "/v1/capabilities/import/preview", { archive_path: path.resolve(archivePath) });
-
-    // 白名单外路径拒（任意路径读防护）
-    const outside = await invoke("capabilities:importPreviewPath", path.join(root, "evil"));
     expect(outside.status).toBe(422);
-
-    // 附件解析失败按原错误透传
-    mocks.resolveAttachmentPath.mockResolvedValue({
-      kind: "result", result: { status: 403, body: { detail: "附件被拒绝" } },
-    });
-    const denied = await invoke("capabilities:stageDraft", "att-denied");
-    expect(denied.status).toBe(403);
+    expect((outside.body as Record<string, unknown>).detail).toBe("导入暂存路径不在允许目录内");
+    expect(mocks.kernelTicketJson).not.toHaveBeenCalledWith(
+      "/v1/capabilities/custom", expect.anything(), expect.anything());
   });
 
   it("未登录 401 与非法来源 422", async () => {

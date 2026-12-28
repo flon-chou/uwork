@@ -1,5 +1,5 @@
 """S4 创建器端到端（§3.12.4/§3.20.6）：内置创建器可见→工作空间标准容器草稿→
-导入桥暂存（cache/import-staging）→import/preview 披露→create_custom confirmed 导入→
+按正常导入暂存（cache/import-staging）→import/preview 披露→create_custom confirmed 导入→
 共享提取组件可解析；负例：未确认拒、组织空间禁用自定义时创建器不进有效集且显式引用被拒。
 """
 
@@ -90,7 +90,7 @@ def _write_draft(workspace: Path) -> Path:
 
 
 def _stage_into_cache(root: Path, draft: Path) -> Path:
-    """导入桥主进程侧行为：复制入数据根 cache/import-staging/（内核白名单区）。"""
+    """正常导入主进程侧行为：复制入数据根 cache/import-staging/（内核白名单区）。"""
     target = root / "cache" / "import-staging" / "tok" / draft.name
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(draft, target)
@@ -124,7 +124,7 @@ def test_creator_draft_import_e2e_confirmed_and_components(env) -> None:
     assert creator.origin == BUILTIN_ORIGIN
     assert creator.directory.is_dir()
 
-    # 2) 工作空间起草标准容器 → 导入桥暂存 cache/import-staging/
+    # 2) 工作空间起草标准容器 → 正常导入暂存 cache/import-staging/
     staged = _stage_into_cache(root, _write_draft(root / "workspace"))
     assert staged.is_dir()
 

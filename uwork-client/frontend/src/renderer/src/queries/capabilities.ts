@@ -240,20 +240,6 @@ export async function previewCapabilityImport(
   return parsePreviewResult(result.body);
 }
 
-/** 工作空间草稿导入桥深链（§3.12.4）：暂存路径作为 path 查询参数预填导入弹窗。 */
-export function draftImportLink(stagedPath: string): string {
-  return `/settings/capabilities?import=1&path=${encodeURIComponent(stagedPath)}`;
-}
-
-/** 路径导入预览（§3.12.4）：主进程白名单校验 cache/import-staging/ 后转内核单源解析。 */
-export async function previewCapabilityImportPath(
-  archivePath: string,
-): Promise<CapabilityImportPreviewResult> {
-  const result = await window.uwork.capabilities.importPreviewPath(archivePath);
-  if (result.status !== 200) throw new Error(failureText(result));
-  return parsePreviewResult(result.body);
-}
-
 /** 网络来源导入预览（git/URL/marketplace.json；主进程仅来源解析与暂存）。 */
 export async function previewCapabilityImportSource(
   input: CapabilityImportSourceInput,

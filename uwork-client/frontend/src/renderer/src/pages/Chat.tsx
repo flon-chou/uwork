@@ -44,7 +44,6 @@ import { isPermissionMode } from "./chat/UWorkChatProvider";
 import { isTerminalLifecycle } from "./chat/blocks/Blocks";
 import type { ChatItem, RoundSummary } from "./chat/model";
 import { errorMessage } from "../copy/errors";
-import { draftImportLink } from "../queries/capabilities";
 import { ChatComposer, type ComposerSpace } from "../components/ChatComposer";
 import { TaskMonitorPanel } from "./chat/TaskMonitorPanel";
 import { contentText, trimContentParts, type CapabilityReference, type ContentPart, type MonitorResource, type MonitorRound, type SlashCommand } from "../../../shared/chat-capabilities";
@@ -1502,24 +1501,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     setMonitorOpen(dockHidden);
   }, [dockHidden]);
 
-  /** 产物目录草稿导入桥（§3.12.4）：附件校验后暂存入 cache/，深链预填导入弹窗。 */
-  const importDraft = (resource: MonitorResource): void => {
-    const attachmentId = resource.attachment_id;
-    if (attachmentId === undefined) return;
-    void (async () => {
-      try {
-        const staged = await window.uwork.capabilities.stageDraft(attachmentId);
-        if (staged.status !== 200 || typeof staged.body.archive_path !== "string") {
-          message.error("草稿暂存失败，请稍后重试");
-          return;
-        }
-        navigate(draftImportLink(staged.body.archive_path));
-      } catch {
-        message.error("草稿暂存失败，请稍后重试");
-      }
-    })();
-  };
-
   // 停靠区开合跟随任务记录：上报当前任务，切换恢复各自开合（store 缺省收起）
   useEffect(() => {
     setDockSession(sessionId);
@@ -1875,7 +1856,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
               else void chat.refreshSnapshot();
             }}
             onOpen={openResource}
-            onImportDraft={importDraft}
           />
         )}
       </div>

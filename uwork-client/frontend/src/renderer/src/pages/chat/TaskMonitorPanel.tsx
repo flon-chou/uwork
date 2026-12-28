@@ -82,10 +82,9 @@ export function aggregateMonitors(rounds: MonitorRound[]): AggregatedMonitor {
   };
 }
 
-function ResourceRow({ resource, onOpen, onImportDraft }: {
+function ResourceRow({ resource, onOpen }: {
   resource: MonitorResource;
   onOpen: (resource: MonitorResource) => void;
-  onImportDraft?: (resource: MonitorResource) => void;
 }) {
   if (resource.entry_kind === "website") {
     const openable = resource.url !== undefined;
@@ -107,24 +106,12 @@ function ResourceRow({ resource, onOpen, onImportDraft }: {
       : row;
   }
   if (resource.entry_kind === "directory") {
-    const openButton = (
+    return (
       <button type="button" className="uw-monitor-row" onClick={() => onOpen(resource)}>
         <FolderOutlined aria-hidden="true" />
         <span className="uw-monitor-row-name">{resource.title}</span>
         <span className="uw-monitor-row-note">文件夹</span>
       </button>
-    );
-    const canImport = resource.role === "output" && resource.attachment_id !== undefined
-      && onImportDraft !== undefined;
-    if (!canImport) return openButton;
-    return (
-      <div className="uw-monitor-resource-actions">
-        {openButton}
-        <button type="button" className="uw-monitor-import"
-          onClick={() => onImportDraft(resource)}>
-          导入此草稿
-        </button>
-      </div>
     );
   }
   return (
@@ -192,13 +179,12 @@ function SubAgentZone({ members, onOpenSubAgent }: {
   );
 }
 
-function MonitorSections({ hasMonitorData, references, resources, degradedReasons, onOpen, onImportDraft, checklist, members, onOpenSubAgent }: {
+function MonitorSections({ hasMonitorData, references, resources, degradedReasons, onOpen, checklist, members, onOpenSubAgent }: {
   hasMonitorData: boolean;
   references: TaskMonitor["capability_references"];
   resources: MonitorResource[];
   degradedReasons: Map<string, string>;
   onOpen: (resource: MonitorResource) => void;
-  onImportDraft?: (resource: MonitorResource) => void;
   checklist: ChecklistItem[];
   members: SubAgentMemberView[];
   onOpenSubAgent: (member: SubAgentMemberView) => void;
@@ -216,8 +202,7 @@ function MonitorSections({ hasMonitorData, references, resources, degradedReason
             {outputs.length === 0
               ? <Typography.Text type="secondary" className="uw-monitor-empty">暂无已核验产物</Typography.Text>
               : outputs.map((resource) => (
-                <ResourceRow key={`${resource.role}:${resource.resource_id}`} resource={resource}
-                  onOpen={onOpen} onImportDraft={onImportDraft} />
+                <ResourceRow key={`${resource.role}:${resource.resource_id}`} resource={resource} onOpen={onOpen} />
               ))}
           </section>
           <section aria-label="能力">
@@ -262,7 +247,7 @@ function MonitorSections({ hasMonitorData, references, resources, degradedReason
   );
 }
 
-export function TaskMonitorPanel({ rounds, loading, error, checklist = [], onRetry, onOpen, onImportDraft }: {
+export function TaskMonitorPanel({ rounds, loading, error, checklist = [], onRetry, onOpen }: {
   rounds: MonitorRound[];
   loading: boolean;
   error: boolean;
@@ -270,8 +255,6 @@ export function TaskMonitorPanel({ rounds, loading, error, checklist = [], onRet
   checklist?: ChecklistItem[];
   onRetry: () => void;
   onOpen: (resource: MonitorResource) => void;
-  /** 产物卡「导入此草稿」入口（输出目录草稿→导入桥）；缺省不显示。 */
-  onImportDraft?: (resource: MonitorResource) => void;
 }) {
   const aggregate = aggregateMonitors(rounds);
   const degradedReasons = degradedReasonsOf(rounds);
@@ -316,7 +299,6 @@ export function TaskMonitorPanel({ rounds, loading, error, checklist = [], onRet
           resources={aggregate.resources}
           degradedReasons={degradedReasons}
           onOpen={onOpen}
-          onImportDraft={onImportDraft}
           checklist={checklist}
           members={members}
           onOpenSubAgent={(member) => openSubAgentTab({

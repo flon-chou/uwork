@@ -110,7 +110,9 @@ class ConnectorRuntime:
 
     def _build(self, specs: list[ConnectorSpec]) -> list[MCPClient]:
         override = self._launcher.override if self._launcher is not None else None
-        return build_clients(specs, stdio_override=override)
+        return build_clients(
+            specs, stdio_override=override,
+            header_provider=lambda spec: sync.sse_headers(self, spec))
 
     def bootstrap(self, capability_dirs: Iterable[Path]) -> None:
         """启动播种（同步）：按交集解析并填充 http 模板活列表；坏清单记警告不阻断。"""
@@ -363,9 +365,9 @@ class ConnectorRuntime:
         """http 凭证经官方 set_runtime_headers 注入活实例（不入持久化面）。
 
         B3：声明了 headers_key_refs 的客户端**无条件**刷新——全部键被撤销时以空 map
-        清除旧运行时头，避免撤销后仍携带已失效凭证。
+        清除旧运行时头；SSE 由初始 headers 注入、刷新走声明重建，此处跳过（官方拒 SSE）。
         """
-        if spec.mcp_type != "http" or not spec.headers_key_refs:
+        if spec.mcp_type != "http" or not spec.headers_key_refs or spec.transport == "sse":
             return
         await client.set_runtime_headers(runtime_headers(spec, self._secret_fetch))
 

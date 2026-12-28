@@ -80,7 +80,11 @@ def _mcp_server(payload: Path, name: str) -> McpComponent:
 
 def _connector_manifest(cid: str, server: McpComponent) -> dict[str, Any]:
     cfg = server.config
-    manifest: dict[str, Any] = {"name": server.name[:128], "transport": server.transport}
+    manifest: dict[str, Any] = {
+        "name": server.name[:128],
+        "transport": server.transport,
+        "auth_type": _derive_auth_type(cfg.get("headers")),
+    }
     if server.transport == "stdio":
         manifest["mcp_type"] = "stdio"
         manifest["command"] = str(cfg["command"])
@@ -116,6 +120,20 @@ def _connector_manifest(cid: str, server: McpComponent) -> dict[str, Any]:
     if keys:
         manifest["credential_keys"] = keys
     return manifest
+
+
+def _derive_auth_type(headers: object) -> str:
+    """由 mcp.json headers 声明推导认证方式（只读声明值，不复制凭证）。"""
+    if not isinstance(headers, dict) or not headers:
+        return "none"
+    for raw_name, value in headers.items():
+        if (
+            str(raw_name).lower() == "authorization"
+            and isinstance(value, str)
+            and value.strip().lower().startswith("bearer")
+        ):
+            return "bearer"
+    return "custom-header"
 
 
 def _credential_key(name: str) -> str:

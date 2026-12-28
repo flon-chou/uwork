@@ -167,11 +167,36 @@ def test_mcp_env_headers_discarded_kept_as_key_refs(
     assert connector["mcp_type"] == "http"
     assert connector["transport"] == "sse"
     assert connector["url"] == "https://mcp.example.invalid/sse"
+    assert connector["auth_type"] == "custom-header"
     assert connector["headers_key_refs"] == {
         "Authorization": f"uwork:connector:{SRV_CID}:AUTHORIZATION",
     }
     assert connector["credential_keys"] == [{"key": "AUTHORIZATION", "name": "Authorization"}]
     assert "sk-live-should-not-copy" not in connector_text  # 零凭证明文复制
+
+
+def test_mcp_bearer_header_derives_auth_type(
+    data_root: Path, account_dir: Path, tmp_path: Path
+) -> None:
+    """风险①：标准容器 mcp.json 的 Authorization Bearer 声明推导 auth_type=bearer。"""
+    archive = _plugin_archive(
+        tmp_path / "p.zip",
+        include_mcp=True,
+        mcp_server={
+            "type": "sse",
+            "url": "https://mcp.example.invalid/sse",
+            "headers": {"Authorization": "Bearer ${SERVICE_TOKEN}"},
+        },
+    )
+    _installer(data_root, account_dir).install_plugin(archive, PID, "organization")
+    connector = json.loads((
+        data_root / "capabilities" / "connectors" / SRV_CID / "connector.json"
+    ).read_text(encoding="utf-8"))
+    assert connector["auth_type"] == "bearer"
+    assert connector["headers_key_refs"] == {
+        "Authorization": f"uwork:connector:{SRV_CID}:AUTHORIZATION",
+    }
+    assert "SERVICE_TOKEN" not in json.dumps(connector)
 
 
 def test_component_archive_is_content_deterministic(
@@ -226,6 +251,27 @@ def test_scenario_03_shared_component(data_root: Path, account_dir: Path, tmp_pa
     assert {e["ref_id"] for e in edges} == {PID, QID}
     assert all(e["account_id"] == ACCOUNT for e in edges)
     assert _plugin_edges(data_root, SRV_CID) and len(_plugin_edges(data_root, SRV_CID)) == 2
+
+
+# —— 风险②：同版本不同内容不得静默复用（内容身份强判据） ——
+
+
+def test_same_version_different_content_conflict(
+    data_root: Path, account_dir: Path, tmp_path: Path
+) -> None:
+    installer = _installer(data_root, account_dir)
+    installer.install_plugin(
+        _plugin_archive(tmp_path / "p.zip", skill_body="body-A"), PID, "organization")
+    result = installer.install_plugin(
+        _plugin_archive(tmp_path / "q.zip", pid=QID, skill_body="body-B"),
+        QID, "organization")
+    by_cid = {c.capability_id: c for c in result.components}
+    assert by_cid[GREET_CID].action == "conflict"
+    assert {e["ref_id"] for e in _plugin_edges(data_root, GREET_CID)} == {PID}
+    conflict = json.loads(str(_row(data_root, QID)["conflict"]))
+    assert conflict[0]["capability_id"] == GREET_CID
+    assert (data_root / "capabilities" / "skills" / GREET_CID / "SKILL.md").read_text(
+        encoding="utf-8").endswith("body-A\n")  # 不覆盖已装内容
 
 
 # —— SCENARIO-04：版本约束保留＋显式冲突态（DEC-1） ——

@@ -15,7 +15,12 @@ from typing import TYPE_CHECKING
 
 from agentscope.workspace import LocalWorkspace
 
-from uwork_kernel.connector.directory import ConnectorError, ConnectorSpec, load_specs
+from uwork_kernel.connector.directory import (
+    ConnectorError,
+    ConnectorSpec,
+    load_specs,
+)
+from uwork_kernel.connector.secrets import runtime_headers
 from uwork_kernel.platform.safe_log import safe_error_name
 
 if TYPE_CHECKING:
@@ -23,6 +28,13 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger(__name__)
 DeclaredDirs = Callable[[], list[Path]]
+
+
+def sse_headers(runtime: ConnectorRuntime, spec: ConnectorSpec) -> dict[str, str]:
+    """SSE 凭证只能在连接建立时经初始 headers 注入（官方 set_runtime_headers 拒 SSE）。"""
+    if spec.transport != "sse" or not spec.headers_key_refs:
+        return {}
+    return runtime_headers(spec, runtime._secret_fetch)
 
 
 def _timeout_message(op_timeout: float) -> str:
@@ -184,7 +196,9 @@ async def apply_config(
                 rebuild = sorted(tracked) if isinstance(tracked, set) else []
                 for cid in rebuild:
                     refresh_spec = runtime._specs.get(cid)
-                    if refresh_spec is None or not runtime._is_stdio(refresh_spec):
+                    if refresh_spec is None or not (
+                        runtime._is_stdio(refresh_spec) or refresh_spec.transport == "sse"
+                    ):
                         continue
                     try:
                         await runtime.remove_connector(workspace, agent_id, session_id, cid)

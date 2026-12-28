@@ -130,6 +130,14 @@ class PluginInstaller:
             rng = comp.compat_range or comp.version
             row = self._component_row(cid)
             if row is not None and satisfies_range(str(row["version"]), rng):
+                if str(row["version"]) == comp.version and not self._same_component_content(
+                        payload, comp, cid, staging_root,
+                        str(row["archive_sha256"] or "")):
+                    conflicts.append({"capability_id": cid, "required": rng,
+                                      "installed": str(row["version"])})
+                    actions.append(ComponentAction(cid, comp.kind, "conflict",
+                                                   str(row["version"]), rng))
+                    continue
                 actions.append(ComponentAction(cid, comp.kind, "skipped",
                                                str(row["version"]), rng))
                 continue
@@ -224,6 +232,20 @@ class PluginInstaller:
             return discover_components(payload)
         except PluginManifestError as exc:
             raise PluginInstallError(exc.code, exc.message) from exc
+
+    def _same_component_content(self, payload: Path, comp: ComponentDecl, cid: str,
+                                staging_root: Path, installed_sha: str) -> bool:
+        """同版本内容身份强判据：确定性组件归档 sha256 须与已装记录一致（不覆盖已装）。"""
+        if not installed_sha:
+            return False
+        archive = staging_root / f"compare-{cid}.zip"
+        try:
+            build_component_archive(payload, comp, cid, archive)
+            return sha256_file(archive) == installed_sha
+        except ComponentArchiveError as exc:
+            raise PluginInstallError(exc.code, exc.message) from exc
+        finally:
+            archive.unlink(missing_ok=True)
 
     def _install_component(self, payload: Path, comp: ComponentDecl, cid: str,
                            plugin_id: str, staging_root: Path,

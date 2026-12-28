@@ -26,6 +26,7 @@ import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from agentscope.mcp import HttpMCPConfig, MCPClient, StdioMCPConfig
 
@@ -35,6 +36,7 @@ CONNECTOR_CREDENTIAL_IN_MANIFEST = "CONNECTOR_CREDENTIAL_IN_MANIFEST"
 CONNECTOR_MANIFEST_INVALID = "CONNECTOR_MANIFEST_INVALID"
 MANIFEST_FILENAME = "connector.json"
 AUTH_TYPES = ("none", "bearer", "custom-header")  # oauth2 预留：本期内核不支持即拒
+HTTP_TRANSPORTS = ("streamable-http", "sse")
 _SECRET_PATTERNS = (
     re.compile(r"sk-[A-Za-z0-9-]{16,}"),
     re.compile(r"(?:api[_-]?key|secret|token|password)\s*[=:]\s*['\"]?[A-Za-z0-9/_+-]{16,}", re.I),
@@ -70,11 +72,58 @@ class ConnectorSpec:
     url: str | None = None
     timeout: float | None = None
     auth_type: str = "none"
+    transport: str = ""
     env_key_refs: dict[str, str] = field(default_factory=dict)
     headers_key_refs: dict[str, str] = field(default_factory=dict)
     credential_keys: tuple[CredentialKeyMeta, ...] = ()
     permissions: tuple[str, ...] = ()
     display_name: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.transport:
+            object.__setattr__(self, "transport", _effective_transport(
+                self.mcp_type, self.url))
+
+
+def _is_sse_url(url: str) -> bool:
+    """官方 MCPClient._is_sse 的 URL 路径启发式（仅看 path，query 不影响）。"""
+    path = urlsplit(url).path
+    return path.endswith("/sse") or path.endswith("/messages/")
+
+
+def _effective_transport(mcp_type: str, url: str | None) -> str:
+    if mcp_type == "stdio":
+        return "stdio"
+    return "sse" if _is_sse_url(url or "") else "streamable-http"
+
+
+def _parse_transport(
+    capability_id: str, mcp_type: str, raw_transport: object, url: str | None
+) -> str:
+    """消费显式 transport 并与官方 URL 路径启发式校验一致（不改写 URL/不 monkeypatch）。"""
+    if mcp_type == "stdio":
+        if raw_transport is not None and raw_transport != "stdio":
+            raise ConnectorError(
+                CONNECTOR_MANIFEST_INVALID,
+                f"{capability_id} stdio transport 非法：{raw_transport!r}")
+        return "stdio"
+    official = _effective_transport("http", url)
+    transport = raw_transport if raw_transport is not None else official
+    if transport not in HTTP_TRANSPORTS:
+        raise ConnectorError(
+            CONNECTOR_MANIFEST_INVALID, f"{capability_id} transport 非法：{transport!r}")
+    if transport != official:
+        raise ConnectorError(
+            CONNECTOR_MANIFEST_INVALID,
+            f"{capability_id} transport 与 URL 路径判定不一致"
+            "（官方按 URL 以 /sse 或 /messages/ 结尾判定 SSE）")
+    return str(transport)
+
+
+def _derive_auth_type(headers_key_refs: dict[str, str]) -> str:
+    if any(name.lower() == "authorization" for name in headers_key_refs):
+        return "bearer"
+    return "custom-header" if headers_key_refs else "none"
 
 
 def _contains_credential(text: str) -> str | None:
@@ -184,13 +233,19 @@ def _parse_manifest(capability_id: str, raw: object) -> ConnectorSpec:
         raise ConnectorError(
             CONNECTOR_MANIFEST_INVALID, f"{capability_id} mcp_type 非法：{mcp_type!r}")
     _declared_name(capability_id, raw)
-    auth_type = raw.get("auth_type", "none")
-    if auth_type not in AUTH_TYPES:
-        raise ConnectorError(
-            CONNECTOR_MANIFEST_INVALID,
-            f"{capability_id} auth_type 非法（oauth2 另期）：{auth_type!r}")
     env_refs = _key_ref_map(capability_id, raw, "env_key_refs")
     headers_refs = _key_ref_map(capability_id, raw, "headers_key_refs")
+    raw_auth = raw.get("auth_type")
+    if raw_auth is None:
+        auth_type = _derive_auth_type(headers_refs)
+    elif raw_auth in AUTH_TYPES:
+        auth_type = str(raw_auth)
+    else:
+        raise ConnectorError(
+            CONNECTOR_MANIFEST_INVALID,
+            f"{capability_id} auth_type 非法（oauth2 另期）：{raw_auth!r}")
+    url = str(raw["url"]) if isinstance(raw.get("url"), str) else None
+    transport = _parse_transport(capability_id, str(mcp_type), raw.get("transport"), url)
     # §3.10 红线在扫描面强制：清单含凭证明文即拒（只允许 key_ref 引用）
     credential = _contains_credential(json.dumps(raw, ensure_ascii=False))
     if credential is not None:
@@ -205,9 +260,10 @@ def _parse_manifest(capability_id: str, raw: object) -> ConnectorSpec:
         command=str(raw["command"]) if isinstance(raw.get("command"), str) else None,
         args=tuple(str(a) for a in args) if isinstance(args, list) else (),
         cwd=str(raw["cwd"]) if isinstance(raw.get("cwd"), str) else None,
-        url=str(raw["url"]) if isinstance(raw.get("url"), str) else None,
+        url=url,
         timeout=float(raw["timeout"]) if isinstance(raw.get("timeout"), (int, float)) else None,
-        auth_type=str(auth_type),
+        auth_type=auth_type,
+        transport=transport,
         env_key_refs=env_refs,
         headers_key_refs=headers_refs,
         credential_keys=_credential_keys(capability_id, raw.get("credential_keys")),
@@ -267,10 +323,13 @@ def _display_name_of(capability_dir: Path) -> str:
 def build_configs(
     specs: list[ConnectorSpec], *,
     stdio_override: Callable[[ConnectorSpec], tuple[str, list[str]] | None] | None = None,
+    header_provider: Callable[[ConnectorSpec], dict[str, str]] | None = None,
 ) -> list[StdioMCPConfig | HttpMCPConfig]:
     """构造官方 MCP 配置（任何静态配置零凭证）。
 
-    http 的 ``headers`` 一律空（凭证只经运行时 ``set_runtime_headers`` 注入活实例）；
+    http 的 ``headers``：streamable-http 一律空（凭证只经运行时 ``set_runtime_headers``
+    注入活实例）；SSE 因官方拒绝运行时头（``set_runtime_headers`` 仅支持 Streamable
+    HTTP），凭证经 ``header_provider`` 在构造时写入内存配置（产品关闭 ``.mcp`` 持久化）。
     stdio 的 ``env`` 一律空——声明凭证的连接器由 ``stdio_override`` 返回启动器命令
     （§3.18 spawn-env 间接层），真实 command/args 与凭证在 spawn 时经一次性令牌换取，
     不进入 ``.mcp`` 持久化面（§1.4 数据根零明文）。
@@ -293,14 +352,18 @@ def build_configs(
             if not spec.url:
                 raise ConnectorError(
                     "CONNECTOR_MANIFEST_INVALID", f"{spec.capability_id} http 缺 url")
+            headers: dict[str, str] = {}
+            if spec.transport == "sse" and header_provider is not None:
+                headers = dict(header_provider(spec))
             configs.append(HttpMCPConfig(
-                type="http_mcp", url=spec.url, headers={}, timeout=spec.timeout))
+                type="http_mcp", url=spec.url, headers=headers, timeout=spec.timeout))
     return configs
 
 
 def build_clients(
     specs: list[ConnectorSpec], *,
     stdio_override: Callable[[ConnectorSpec], tuple[str, list[str]] | None] | None = None,
+    header_provider: Callable[[ConnectorSpec], dict[str, str]] | None = None,
 ) -> list[MCPClient]:
     """构造 MCPClient 列表（新工作区 default_mcps 播种面）。
 
@@ -309,7 +372,10 @@ def build_clients(
     """
     clients: list[MCPClient] = []
     for spec, config in zip(
-            specs, build_configs(specs, stdio_override=stdio_override), strict=True):
+            specs,
+            build_configs(
+                specs, stdio_override=stdio_override, header_provider=header_provider),
+            strict=True):
         clients.append(MCPClient(
             name=spec.capability_id,
             is_stateful=isinstance(config, StdioMCPConfig),

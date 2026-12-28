@@ -36,6 +36,13 @@ export function capabilitiesDir(kind: string): string {
   return path.join(dataRoot(), "capabilities", kind);
 }
 
+export function pluginDataDir(pluginId: string): string {
+  if (!ACCOUNT_KEY_PATTERN.test(pluginId)) {
+    throw new Error(`非法插件 ID（须 ^[a-z2-7]{12}$）：${pluginId}`);
+  }
+  return path.join(dataRoot(), "plugin-data", pluginId);
+}
+
 export function quarantineDir(): string {
   return path.join(dataRoot(), "quarantine");
 }

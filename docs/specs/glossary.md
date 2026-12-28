@@ -61,7 +61,13 @@
 | 能力 | `capability` | 技能、连接器、插件三类可安装内容的总称 | 扩展、插件件 | 三处统一 |
 | 技能 | `skill` | 以 `SKILL.md` 为入口的工作流包（指令、脚本、资源），装入技能固定目录 | 技能包（指单个技能时） | 三处统一 |
 | 连接器 | `connector` | 以 MCP 形态接入外部工具或服务的封装，装入连接器固定目录 | MCP 服务器（指平台概念时）、集成 | 三处统一 |
-| 插件 | `plugin` | 组合若干技能、连接器与自身资源的分发包，装入插件固定目录；其组件按需补装入技能/连接器目录 | 扩展、addon | 三处统一 |
+| 插件 | `plugin` | 组合若干技能、连接器与自身资源的分发包，装入插件固定目录；标准容器＝Agent Plugins 1.1.0 纯净 `plugin.json` 闭包＋`capability.json` 治理权威＋标准固定位组件（`skills/`、`mcp.json`、`hooks.json`）＋`com.uwork/` 扩展；其中技能/连接器组件安装时共享提取为固定目录一等公民能力，hooks/命令/子代理/CLI 为插件绑定组件（2026-12-28） | 扩展、addon | 三处统一 |
+| 标准容器 | `plugin_container` | 插件制品的标准格式（Agent Plugins 1.1.0）：`capability.json` 治理权威（版本/展示名优先）＋`plugin.json` 标准纯净闭包（`$schema`＋`name`＋可选元数据/`extensions`，未知顶层字段忽略）＋固定位（`skills/<name>/SKILL.md`、`mcp.json` 显式 transport、`hooks.json` 占位）＋`com.uwork/` 扩展目录；解析单源 `plugin_manifest.py`（2026-12-28） | 插件包格式、组合包 | 内核与设计文档 |
+| 共享提取 | — | 插件安装时把标准固定位的技能/连接器组件提取为固定目录一等公民能力（确定性短 ID；内容身份 `archive_sha256`；引用边 `{kind:plugin,ref_id,account_id,compat_range}`），升级/共享按 ID＋版本约束复用；不建 links/ 与符号链接（2026-12-28 取代「本体+补装+链接映射」） | 补装（指插件组件时）、链接映射 | 内核与设计文档 |
+| 原子工具箱 | — | 插件体系的产品定位：以标准容器分发插件，技能/连接器作为可共享、可独立治理的一等公民组件装入固定目录，形成可组合的原子能力集合；插件是组合与分发载体而非独立运行时函数（2026-12-28 D3） | 插件函数、插件工具 | 设计文档与能力域 |
+| 组件治理身份 | `component_identity` | 组件的稳定治理身份：提取组件＝确定性短 ID（`base32(sha256("uwork:plugin-component:{kind}:{name}"))[:12]`）＋版本/兼容区间＋引用边归属；插件绑定组件（hooks/命令/子代理/CLI）＝`(plugin_id, component_path)`，启停键 `plugin:<plugin_id>:<component_path>` 存账号级状态表（DEC-3，2026-12-28） | 组件 ID（指绑定组件时） | 能力域与数据模型 |
+| com.uwork | `com.uwork` | Agent Plugins 1.1.0 标准 §8 扩展命名空间（`extensions.com.uwork` 声明＋顶层 `com.uwork/` 目录）：承载命令（`commands/*.md`）、子代理（`agents/*.md`）、CLI（`cli/bin/`＋`cli.json`）与 `component_compat` 版本区间扩展（2026-12-28 D7） | uwork 扩展（指命名空间时） | 插件容器与设计文档 |
+| 方言识别 | `dialect_detection` | S3 规划项（占位登记）：识别插件容器方言（标准/UWork、Claude Code、Qoder、WorkDeck 等）并归一化为标准容器，跳过组件逐项披露；S1 不实施 | — | 插件体系规划 |
 | 工具 | `tool` | Agent 运行时可调用的函数；技能脚本与连接器在运行时的统一形态 | — | 三处统一 |
 | 制品 | `artifact` | 市场分发的 zip 包（插件制品规范）；专家不再以制品分发 | 包（歧义时） | 三处统一 |
 | 市场 | `marketplace` | 云端能力与专家的发布、浏览、安装入口 | 商店 | 三处统一 |
@@ -264,7 +270,8 @@
 | 业务表 | — | 平台代码显式建表并管理结构的表；统一加分类前缀（见 data-model §3） | — | 文档 |
 | 能力 ID | `capability_id` | 能力标识，与全部平台 ID 同为机器生成短 ID（12 字符，见 data-model §2），兼作能力目录名；人可读名称用显示名 | — | 三处统一 |
 | 机器 ID | `short_id` | 平台生成的短资源标识（见 data-model §2.2） | — | 三处统一 |
-| 安装记录 | `install_record` | 能力安装的本地登记（来源、版本、状态、链接清单），不等同授权三态；专家默认卸载只停用并保留安装档案，purge 二次确认才删除 schema/绑定/本地登记 | 注册表（指安装态时） | 三处统一 |
+| 安装记录 | `install_record` | 能力安装的本地登记（来源、版本、状态、引用边 `references_json`），不等同授权三态；专家默认卸载只停用并保留安装档案，purge 二次确认才删除 schema/绑定/本地登记 | 注册表（指安装态时） | 三处统一 |
+| PLUGIN_DATA | `plugin_data` | 插件目录外独立数据位 `<data_root>/plugin-data/<plugin_id>/`（data-root §1.3）：跨插件更新保留、避开 `capabilities/` 工具读硬拒树；S2b hooks 等插件绑定组件按最小权限读写（写仅此位），卸载默认保留仅用户确认清理（2026-12-28 登记） | 插件数据目录、插件沙箱目录 | 内核与数据根设计 |
 
 #### A.2.8 产品与平台
 

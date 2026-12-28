@@ -26,6 +26,8 @@ SPEC = [
     "capabilities/skills/<capability_id>/",
     "capabilities/connectors/<capability_id>/",
     "capabilities/plugins/<plugin_id>/",
+    "plugin-data/",
+    "plugin-data/<plugin_id>/",
     "accounts/<account_key>/",
     "accounts/<account_key>/engine.db",
     "accounts/<account_key>/platform.db",
@@ -76,7 +78,8 @@ from pathlib import Path
 
 ACCOUNT_KEY_PATTERN = r"^[a-z2-7]{12}$"
 
-_ACCOUNT_KEY_RE = re.compile(ACCOUNT_KEY_PATTERN)
+_CAPABILITY_ID_RE = re.compile(ACCOUNT_KEY_PATTERN)
+_ACCOUNT_KEY_RE = _CAPABILITY_ID_RE
 _CAPABILITY_KINDS: frozenset[str] = frozenset({"skills", "connectors", "plugins"})
 
 
@@ -105,6 +108,13 @@ def account_skills_dir(account_id: str) -> Path:
     if not _ACCOUNT_KEY_RE.match(account_id):
         raise ValueError(f"非法账号键（须 {ACCOUNT_KEY_PATTERN}）：{account_id!r}")
     return account_dir(account_id) / "skills"
+
+
+def plugin_data_dir(plugin_id: str) -> Path:
+    """插件跨更新保留数据位（PLUGIN_DATA，§1.3；S2b 消费，S1 仅路径生成）。"""
+    if not _CAPABILITY_ID_RE.match(plugin_id):
+        raise ValueError(f"非法插件 ID（须 {ACCOUNT_KEY_PATTERN}）：{plugin_id!r}")
+    return data_root() / "plugin-data" / plugin_id
 
 
 def quarantine_dir() -> Path:
@@ -187,6 +197,13 @@ export function capabilitiesDir(kind: string): string {
     throw new Error(`非法能力种类（须 skills/connectors/plugins）：${kind}`);
   }
   return path.join(dataRoot(), "capabilities", kind);
+}
+
+export function pluginDataDir(pluginId: string): string {
+  if (!ACCOUNT_KEY_PATTERN.test(pluginId)) {
+    throw new Error(`非法插件 ID（须 ^[a-z2-7]{12}$）：${pluginId}`);
+  }
+  return path.join(dataRoot(), "plugin-data", pluginId);
 }
 
 export function quarantineDir(): string {

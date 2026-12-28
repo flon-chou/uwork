@@ -1218,8 +1218,7 @@ CREATE TABLE business_capability_install (
   status TEXT NOT NULL CHECK (status IN ('installed','broken','uninstalled')), -- 仅物理安装态
   directory TEXT NOT NULL,
   archive_sha256 TEXT NOT NULL CHECK (length(archive_sha256)=64),
-  links_json TEXT NOT NULL DEFAULT '[]',
-  references_json TEXT NOT NULL DEFAULT '[]', -- 完整引用来源，结构见 §3.9
+  references_json TEXT NOT NULL DEFAULT '[]', -- 完整引用来源：数组项 {kind: plugin|expert|direct, ref_id, account_id, compat_range}（§3.9）
   conflict TEXT,
   installed_at TEXT NOT NULL, deleted_at TEXT
 );
@@ -1479,6 +1478,11 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 ```
 
 **`business_capability_state` 的隔离边界**：本表只表达**本机启停意图**；停用或卸载后下一轮是否可见、是否可调用，由自持技能目录的唯一有效集决定（§3.2.1），不依赖安装实体是否存在。本表不新增列、不新增状态值，卸载不删除既有停用行（保留停用意图），重装沿用上次显式选择。
+
+**插件标准化登记（2026-12-28；§3.20）**：
+- `business_capability_install` **删除 `links_json` 列**（无链接机器；本地 schema 唯一真源 `local_schema.sql` 同步删除，清库重建口径）；`references_json` 契约补全 `account_id`：每项 `{kind: plugin|expert|direct, ref_id, account_id, compat_range}`，`kind=plugin` 边由插件安装写入提取组件行，卸载按 `account_id` 释放，孤儿判定以 `origin=plugin_component`＋引用边为空＋未显式启用为准（§3.9）。
+- **组件清单不设 DB 列**：由插件标准容器目录推导——`skills/<name>`（kind=skill）、`mcp.json` 每 server（kind=connector）、`com.uwork/{commands,agents,cli}`（S2 占位，path＋kind 登记）；解析单源 `plugin_manifest.discover_components`（含 `{kind,name,version,path,compat_range}`，短 ID 确定性铸造，§3.20.1）。插件相关字段：`plugin.json` 标准 1.1.0 闭包＋`extensions.com.uwork`；连接器 `connector.json` 增显式 `transport`（stdio/streamable-http/sse）登记位；`cli.json`（S2）字段 `name/command/args/env/credential key_ref`。
+- `business_capability_state.capability_id` 可取值：能力短 ID（提取组件/独立能力）或插件绑定组件身份键 `plugin:<plugin_id>:<component_path>`（DEC-3，S2 写入；卸载插件清理该前缀行，提取组件行保留）。
 
 
 **本地库 schema 唯一真源与清库重建口径（2026-12-07 会话运行时整改前置登记，取代全部历史迁移段）**：本地 schema 唯一真源＝本节的 `local_schema.sql`（与其运行期同源常量），不保留 `PRAGMA user_version` 增量段与任何历史升级函数（含 `_upgrade_pending_reply_v2`、`_upgrade_monitor_v3`、`_upgrade_attachment_v4`、`_upgrade_owner_v5`）。开发环境改表＝直接修改 `local_schema.sql` 并清库重建：停内核 → 账号库整目录备份并登记 SHA-256 → 移走旧库 → 重启按 `local_schema.sql` 新建；失败从备份完整恢复，不自动迁移、不增量补列、不保留旧字段读取路径。存量数据按计划 §6/§8 裁定 1 一次性清理（孤儿会话、prepared 残留派发行、历史失败轮次与无用会话一并删除）。产品未发布，不做旧库兼容。

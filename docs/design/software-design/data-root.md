@@ -33,7 +33,8 @@
 ├── capabilities/                          # 设备层：市场与组织分发的能力（多账号共享）
 │   ├── skills/<capability_id>/            #   技能（目录名=12 字符能力 ID）
 │   ├── connectors/<capability_id>/        #   连接器
-│   └── plugins/<plugin_id>/               #   插件本体（含 links/）
+│   └── plugins/<plugin_id>/               #   插件本体（标准容器：plugin.json＋capability.json＋固定位组件与 com.uwork，无 links/）
+├── plugin-data/<plugin_id>/               # 插件跨更新保留数据位（PLUGIN_DATA；插件目录外、避开 capabilities/ 硬拒树）
 ├── accounts/<account_key>/                # 账号层（account_key=云端不可变 account_id）
 │   ├── engine.db                          #   官方组件库（表结构由组件自管；文件名中性）
 │   ├── platform.db                        #   平台业务库（business_/system_ 表）
@@ -77,6 +78,7 @@
 | 目录 | 事实源 | 所有者进程 | 创建时机 | 清理时机 | 能否删除 | 敏感级别 | 容量上限 |
 |---|---|---|---|---|---|---|---|
 | `capabilities/**`（设备） | 安装记录 | 内核 | 能力安装 | 卸载/孤儿清理 | 可（走卸载流程） | 中（技能正文明文） | 无硬限，面板可视 |
+| `plugin-data/<plugin_id>/` | 插件标准容器（S2b hooks 等持久数据） | 内核 | 插件首次写入持久数据时 | 卸载默认保留，仅用户确认清理 | 可（删=插件数据丢失） | 中 | 随插件 |
 | `install.db` | 本文件 | 内核 | 首次安装 | — | 删=安装记录丢失（能力文件成孤儿，对账转隔离区） | 中 | — |
 | `device.json` | 云端设备注册 | 内核 | 首次启动 | 注销设备 | 删=设备身份重建（云端旧身份吊销） | 中 | — |
 | `settings.device.json` | §3.11.1/§11.1/§11.18 | 主进程 | 首次启动 | 随「清除本地数据」重置默认 | 可（重置为默认值并提示） | 低（不含凭证与账号业务数据） | — |

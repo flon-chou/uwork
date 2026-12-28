@@ -199,6 +199,10 @@
 | US-CLI-212 | —（2026-12 决策模型接入增补） | P1 | GA 后首个版本 | 知识检索决策模型相关性过滤；见 workspace.md §3.24 |
 | US-CLI-213 | —（2026-12 决策模型接入增补） | P1 | GA 后首个版本 | 普通权限确认的决策模型风险辅助；见 chat.md §3.14 |
 | US-CLI-215 | —（2026-12-28 消息级分支任务增补） | P1 | GA 后首个版本 | 消息级分支任务；见 chat.md §3.15 |
+| US-CLI-216 | REQ-CAPABILITY-07（2026-12-28 插件标准化增补） | P0 | MVP 必须（GA 前） | 标准容器插件安装与共享提取（无 links/）；见 capability-standard.md |
+| US-CLI-217 | REQ-CAPABILITY-07（2026-12-28 插件标准化增补） | P0 | MVP 必须（GA 前） | 插件组件版本约束与显式冲突态（DEC-1 保留）；见 capability-standard.md |
+| US-CLI-218 | REQ-CAPABILITY-06/07（2026-12-28 插件标准化增补） | P0 | MVP 必须（GA 前） | 卸载去向、孤儿清理、引用边对账与回滚；见 capability-standard.md |
+| US-CLI-219 | REQ-CAPABILITY-06/07（2026-12-28 插件标准化增补） | P0 | MVP 必须（GA 前） | 组织空间能力启用/装配门（OQ-09 反转）；见 capability-standard.md |
 
 > 客户端共 106 条故事（US-CLI-01~106）：US-CLI-01~89 为 P0×55、P1×31、P2×3；US-CLI-90~106 的优先级以各故事正文为准。其中 US-CLI-01~52 对应源 REQ（REQ-MODEL-08、REQ-WORKSPACE-12 已于 2026-11-05 经用户评审采纳为正式需求）；US-CLI-53~71 为旧仓对照增补（19 条，无源 REQ 映射，2026-11-05 第二轮裁定合并，见 [README.md](../README.md) §2.10/§5.3）；US-CLI-72~73 为完善增补（2 条，无源 REQ 映射，2026-11-06，见 [README.md](../README.md) §2.11）；US-CLI-74~76 为第三轮增补（3 条，无源 REQ 映射，2026-11-10，见 [README.md](../README.md) §2.12 与 audit-us-2026-11.md）；US-CLI-77~78 为第四轮增补（2 条，无源 REQ 映射，2026-11-13，见 [README.md](../README.md) §2.13/§5.5）；US-CLI-90~93 见 model.md §3.16、US-CLI-94~99 见 settings.md §3.17（2026-11-28 增补，本覆盖率表未逐条列出）；US-CLI-100 关联 REQ-EXPERT-03、US-CLI-101 无源 REQ 映射（2026-12-12 增补，见 [README.md](../README.md) §5.11）；US-CLI-102~106 无源 REQ 映射（2026-12 记忆与向量模型能力补齐增补，见 workspace.md §3.18、settings.md §3.19、model.md §3.20、billing.md §3.21）；US-CLI-210 无源 REQ 映射（2026-12-26 个人偏好增补，见 settings.md §3.23）；US-CLI-211~213 无源 REQ 映射（2026-12 决策模型接入增补，见 model.md §3.22、workspace.md §3.24、chat.md §3.14；关联 REQ-MODEL-01/WORKSPACE-11/BILLING-02/QUALITY-04）。
 > 原 REQ 中不在本端主责的条目（组织管理、平台配置、上架、对账等）见 enterprise.md 与 platform.md 的覆盖率表；72 条 REQ 的全量双向映射见 [README.md](../README.md)。

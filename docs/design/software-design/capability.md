@@ -1,8 +1,8 @@
 # 3. 能力安装与自定义能力
 
-> 元信息：角色=域设计·能力安装面｜状态=基线 v3（2026-11-30 统一能力包、第三方来源与连接器凭证授权）｜更新=2026-11-30
+> 元信息：角色=域设计·能力安装面｜状态=基线 v4（2026-12-28 插件标准化重构：Agent Plugins 1.1.0 标准容器、共享提取无链接、版本约束保留、所有权闭环、组织空间门）｜更新=2026-12-28
 > 上游：design README §2（REQ-CAPABILITY↔US 索引）、§1.3（目录位置唯一权威）、§2.3（ID 规范）｜关联：§4.3（专家绑定安装共用本流程）
-> 本文件是「技能/连接器/插件如何装入本地固定目录并由 Agent 读取」的唯一设计落点。
+> 本文件是「技能/连接器/插件如何装入本地固定目录并由 Agent 读取」的唯一设计落点。标准容器格式与组件治理登记见 §3.20。
 
 ---
 
@@ -14,7 +14,7 @@
 |---|---|---|
 | 设备级 | `<data_root>/capabilities/skills/<capability_id>/` | 市场与组织分发的技能（多账号共享、按 ID 去重） |
 | 设备级 | `<data_root>/capabilities/connectors/<capability_id>/` | 市场与组织分发的连接器 |
-| 设备级 | `<data_root>/capabilities/plugins/<plugin_id>/` | 插件本体（含自身资源与入口） |
+| 设备级 | `<data_root>/capabilities/plugins/<plugin_id>/` | 插件本体（标准容器：plugin.json＋capability.json＋固定位组件与 com.uwork 扩展；无 links/） |
 | 账号级 | `<data_root>/accounts/<account_key>/capabilities/skills/<capability_id>/` | 自定义技能（私有） |
 | 账号级 | `<data_root>/accounts/<account_key>/capabilities/connectors/<capability_id>/` | 自定义连接器 |
 | 账号级 | `<data_root>/accounts/<account_key>/capabilities/plugins/<plugin_id>/` | 自定义插件 |
@@ -62,15 +62,17 @@
 
 适配器是**唯一**允许触碰连接器目录结构的模块（对应基线「自研集中在单一可替换模块」要求）；AgentScope 升级只影响此一个文件。
 
-### 3.2.3 插件：入口与资源
+### 3.2.3 插件：标准容器与资源
 
-插件本体（入口脚本、资源、额外声明）由插件目录自持；其中技能/连接器组件一律按 §3.1.1 装入 skills/connectors 目录后对 Agent 生效（Agent 永远只读三类固定目录，不直接读插件内组件——保证「由 Agent 直接读取」的路径统一）。
+插件是 Agent Plugins 1.1.0 标准自包含容器：`capability.json` 为治理权威（`version`/`display_name` 以此为准），`plugin.json` 为标准纯净闭包，技能/连接器组件位于标准固定位（`skills/<name>/SKILL.md`、`mcp.json`），`com.uwork/` 承载标准外组件（命令/子代理/CLI）；未知顶层字段报告忽略非致命，其余 schema 违例致命拒 `CAPABILITY_MANIFEST_INVALID`。格式、短 ID 铸造、扩展命名空间与 PLUGIN_DATA 数据位完整登记见 §3.20。
+
+其中技能/连接器组件在安装时**共享提取**为固定目录一等公民能力（`skills/<capability_id>/`、`connectors/<capability_id>/`），由 `references_json` 引用边承载所有权（含 `account_id` 与 `compat_range`）；插件本体不建 `links/` 目录、不产生符号链接。Agent 永远只读三类固定目录，不直接读插件内组件——保证「由 Agent 直接读取」的路径统一。hooks/命令/子代理/CLI 属插件绑定组件，随插件本体留在 `plugins/<plugin_id>/com.uwork/`，不提取（S2 详设）。
 
 ## 3.3 安装流程
 
 ### 3.3.1 单个技能/连接器（市场或自定义导入）
 
-**能力包唯一契约（2026-11-30；2026-12-28 补入口清单 `name` 声明）**：zip 根目录必须包含 `capability.json`，不再接受 `manifest.json` 作为第二清单。必填字段为 `capability_id/kind/version/display_name`；可选字段为 `icon_key/source/permissions`、`summary`（**作者声明面**，2026-12-04 D9：市场能力展示以云端 DB 为准，本字段服务 custom/本机能力与离线回退；`capability_id` 须符合 §2.3 短 ID，`version` 须为语义化版本，`kind` 仅允许 `skill/connector/plugin`。入口文件固定为 skill=`SKILL.md`、connector=`connector.json`、plugin=`plugin.json`。服务端上传扫描、第三方转换器与客户端安装器必须校验同一结构；未发布阶段不做双清单兼容。
+**能力包唯一契约（2026-11-30；2026-12-28 补入口清单 `name` 声明与标准插件容器）**：zip 根目录必须包含 `capability.json`，不再接受 `manifest.json` 作为第二清单。必填字段为 `capability_id/kind/version/display_name`；可选字段为 `icon_key/source/permissions`、`summary`（**作者声明面**，2026-12-04 D9：市场能力展示以云端 DB 为准，本字段服务 custom/本机能力与离线回退；`capability_id` 须符合 §2.3 短 ID，`version` 须为语义化版本，`kind` 仅允许 `skill/connector/plugin`。入口文件固定为 skill=`SKILL.md`、connector=`connector.json`、plugin=`plugin.json`。服务端上传扫描、第三方转换器与客户端安装器必须校验同一结构；未发布阶段不做双清单兼容。kind=plugin 时 `plugin.json` 必须是 Agent Plugins 1.1.0 标准容器闭包（§3.20；缺失 `$schema`、name 非法、未知顶层字段忽略、技能 name 与目录同名、mcp.json 显式 transport 等；违例拒 `CAPABILITY_MANIFEST_INVALID`）。
 
 **入口清单 `name` 声明（2026-12-28 登记）**：能力声明名取入口文件——skill=`SKILL.md` frontmatter `name`（必填，既有）；plugin=`plugin.json.name`、connector=`connector.json.name`（可选，缺失回退 `capability.json.display_name`）。`name` 存在时须为字符串、trim 后非空、≤128，畸形拒 `CAPABILITY_MANIFEST_INVALID`（内核解析面拒 `CONNECTOR_MANIFEST_INVALID`／`CAPABILITY_MANIFEST_INVALID`）；服务端 `ArtifactScanner` 扫描与内核安装器同锚。
 
@@ -95,23 +97,32 @@
 
 **插件父子边界**：本体与各组件在同一本机状态表分别判断；新补装组件首次初始化可启用，已有停用组件不被父项强开。父项 enabled 不等于组件全可用，引用插件逐件核对版本、子项启停与凭证，受限则解释且阻止该显式引用。父项停用不关闭独立启用的共享组件，也不删除实体；通过停用父项不能再引用或宣称整个插件可用。插件安装统一经 `PluginInstaller`（§3.3.2），市场与自定义导入不得分叉。
 
-**错误码登记（内核安装器域，本节；云端能力管理域码见 §3.17，2026-11-23 阶段 5 T-b01 登记）**：`CAPABILITY_ARCHIVE_INVALID`（制品不可解包/损坏/文件不存在）、`CAPABILITY_ARCHIVE_DEEP_PATH`（zip 深路径/绝对路径/路径逃逸）、`CAPABILITY_ARCHIVE_BOMB`（解包总体积/单文件/压缩比/条目数超限的炸弹判定）、`CAPABILITY_DIGEST_MISMATCH`（制品摘要与预期元数据不符）、`CAPABILITY_SIGNATURE_INVALID`（平台/自签签名验证失败）、`CAPABILITY_SAME_VERSION`（同版本重复安装或更新，US-CLI-38 同版本不可覆盖）、`CAPABILITY_OPERATION_IN_PROGRESS`（同能力存在非终态安装操作，互斥用户可见面）、`CAPABILITY_ARCHIVE_LOCATION_INVALID`（安装端点收到的制品路径不在数据根 cache/ 白名单内）、`CAPABILITY_INSTALL_SWITCH_FAILED`（同卷 rename 切换或回退失败，恢复协议接管前不猜测内容）。复用关系：制品含符号链接＝§3.17 `CAPABILITY_SYMLINK_FOUND`；清单缺失/非法＝§3.17 `CAPABILITY_MANIFEST_MISSING`/`CAPABILITY_MANIFEST_INVALID`；未安装＝§4.10 `CAPABILITY_NOT_INSTALLED`；链接创建失败＝§3.5 `CAPABILITY_LINK_FAILED`。内核本地端点按 §3.18 登记消费（安装入口收 `{capability_id, version, archive_path, archive_sha256?, origin?, scope?}`——制品下载由客户端主进程编排入 cache/ 后交内核，属 §3.18 语义的实现分工，非契约分叉）。**签名强制口径（2026-11-23 复审轮 H-2 裁定登记）**：origin=marketplace 的安装必须携带制品 `signature` 且装配已注入平台公钥（env `UWORK_PLATFORM_PUBLIC_KEY`〔Ed25519 公钥 base64〕，主进程启动注入），任一缺失拒 `CAPABILITY_SIGNATURE_REQUIRED`（本节新码；fail-closed 不降级放行）；非市场源（local/custom/organization）不要求签名、按原路径校验。签名覆盖面＝制品 **sha256 摘要字节**（hex→bytes；云端 ArtifactSigner 与内核验签同约定，跨域一致性由两侧测试共锚）。安装入口载荷相应增 `signature?` 字段（marketplace 源必填；客户端下载编排自制品下载响应头 `X-UWork-Signature` 透传）。
+**错误码登记（内核安装器域，本节；云端能力管理域码见 §3.17，2026-11-23 阶段 5 T-b01 登记）**：`CAPABILITY_ARCHIVE_INVALID`（制品不可解包/损坏/文件不存在）、`CAPABILITY_ARCHIVE_DEEP_PATH`（zip 深路径/绝对路径/路径逃逸）、`CAPABILITY_ARCHIVE_BOMB`（解包总体积/单文件/压缩比/条目数超限的炸弹判定）、`CAPABILITY_DIGEST_MISMATCH`（制品摘要与预期元数据不符）、`CAPABILITY_SIGNATURE_INVALID`（平台/自签签名验证失败）、`CAPABILITY_SAME_VERSION`（同版本重复安装或更新，US-CLI-38 同版本不可覆盖）、`CAPABILITY_OPERATION_IN_PROGRESS`（同能力存在非终态安装操作，互斥用户可见面）、`CAPABILITY_ARCHIVE_LOCATION_INVALID`（安装端点收到的制品路径不在数据根 cache/ 白名单内）、`CAPABILITY_INSTALL_SWITCH_FAILED`（同卷 rename 切换或回退失败，恢复协议接管前不猜测内容）。复用关系：制品含符号链接＝§3.17 `CAPABILITY_SYMLINK_FOUND`；清单缺失/非法＝§3.17 `CAPABILITY_MANIFEST_MISSING`/`CAPABILITY_MANIFEST_INVALID`（标准插件容器闭包违例同用 `CAPABILITY_MANIFEST_INVALID`）；未安装＝§4.10 `CAPABILITY_NOT_INSTALLED`。内核本地端点按 §3.18 登记消费（安装入口收 `{capability_id, version, archive_path, archive_sha256?, origin?, scope?}`——制品下载由客户端主进程编排入 cache/ 后交内核，属 §3.18 语义的实现分工，非契约分叉）。**签名强制口径（2026-11-23 复审轮 H-2 裁定登记）**：origin=marketplace 的安装必须携带制品 `signature` 且装配已注入平台公钥（env `UWORK_PLATFORM_PUBLIC_KEY`〔Ed25519 公钥 base64〕，主进程启动注入），任一缺失拒 `CAPABILITY_SIGNATURE_REQUIRED`（本节新码；fail-closed 不降级放行）；非市场源（local/custom/organization）不要求签名、按原路径校验。签名覆盖面＝制品 **sha256 摘要字节**（hex→bytes；云端 ArtifactSigner 与内核验签同约定，跨域一致性由两侧测试共锚）。安装入口载荷相应增 `signature?` 字段（marketplace 源必填；客户端下载编排自制品下载响应头 `X-UWork-Signature` 透传）。
 
 ### 3.3.2 插件安装（七步）
 
 ```
-1 校验：平台签名（市场）或自签（自定义导入）+ 清单 schema + 安全扫描
+1 校验：平台签名（市场）或自签（自定义导入）+ 清单 schema（capability.json）+ 标准容器
+  闭包校验（plugin_manifest 单源：plugin.json/mcp.json/skills 固定位）+ 安全扫描
 2 解包：临时目录解包，三防校验
-3 逐组件检查（插件清单声明的 skills[]、connectors[]）：
-    对每个组件 → 查固定目录同 ID：
-      · 未安装 → 补装：组件实体装入对应固定目录（新安装记录，来源=「由插件 X 补装」）
-      · 已安装且版本兼容（semver 区间满足）→ 跳过
-      · 已安装但版本冲突（见 §3.8）→ 保留本地已装，记录冲突，安装继续（不阻断）
-4 插件本体 → 原子 rename 到 plugins/<plugin_id>/
-5 建立软链接（方向见 §3.4）：插件目录内 links/ 下为每个「已存在的组件实体」建链接
-6 写安装记录：插件条目 + 组件清单 + 链接清单（target/类型）+ 冲突记录
+3 共享提取（标准固定位：skills/ 每技能、mcp.json 每 server）：
+    确定性铸造组件短 ID（§3.20）；查固定目录同 ID：
+      · 未安装 → 共享提取：生成确定性组件归档（技能＝原目录文件＋合成 capability.json；
+        连接器＝mcp.json server 归一化合成 connector.json＋capability.json）→ 经核心
+        阶段机装入固定目录（origin=plugin_component，origin_ref=plugin:<plugin_id>）
+      · 已安装且版本满足 compat_range → 跳过提取（同 ID 兼容复用；同 archive_sha256
+        为同内容强判据，只补引用边）
+      · 已安装但版本不满足 compat_range（见 §3.8）→ 冲突态：保留本地已装、记录冲突、
+        不降级不覆盖，安装继续（不阻断；不写引用边）
+4 插件本体 → 原子 rename 到 plugins/<plugin_id>/（标准容器全部文件与 com.uwork 扩展）
+5 登记组件清单：无链接（§3.4 无链接机器）；组件清单由标准容器目录推导（skills/mcp.json/
+  com.uwork 的 path＋kind），不另设 DB 列
+6 写安装记录：插件条目 + 冲突记录；各提取组件的 references_json 追加引用边
+  {kind:plugin, ref_id:plugin_id, account_id, compat_range}（幂等去重）
 7 通知装配刷新（下一会话/重启内核后生效；运行中会话不中断）
 ```
+
+标准容器闭包解析发生在第 3 步（本体提交前）：非法标准清单在插件本体与组件落盘前即拒（零残留）；组件先于本体提交，本体提交失败时已提取组件保留为待确认孤儿（§3.3.3）。
 
 ### 3.3.3 安装状态与回滚
 
@@ -120,33 +131,26 @@
 - operation 与 install 按 scope 同库：device 在 install.db，account 在 platform.db；两库不假称跨库原子事务。插件每个组件先独立提交，再提交本体与引用；中断后已装组件保留待确认孤儿，不能误删共享组件。插件未完整提交不得装配。
 - 更新保留旧版到切换且保留可回滚备份直到 SQL 提交；卸载也先持久化 operation，再移至备份位、写 uninstalled、最后确认回收。启动与安装前按 §3.7 对账。
 
-## 3.4 软链接方向（两方案比较，选定 A）
+## 3.4 无链接与所有权（references_json）
 
-| 方案 | 描述 | 评价 |
-|---|---|---|
-| **A（选定）** | **插件目录内建链接 → 指向固定目录实体**（`plugins/<pid>/links/<component_id>` → `../../skills/<component_id>`，相对链接） | ✅ 卸载=只删插件目录（链接随目录消失，固定目录无残留）；固定目录永远是实体，Agent 读取路径稳定、无链接逃逸面；版本升级=替换实体，链接自动跟随。代价：插件目录不可脱离固定目录单独迁移（相对链接约束，可接受） |
-| B（否决） | 固定目录内建链接 → 指向插件目录内组件 | ❌ 卸载插件即在固定目录留下死链接（需逐链接清理，违背「仅卸载插件目录」）；Agent 读取路径含链接，安全校验面扩大；「补装组件保留」语义含糊（链接还是实体？） |
-
-**Agent 读取路径**：只有 §3.1.1 的固定目录；插件目录链接仅是插件自身的引用登记（供插件详情页展示组件去向、卸载时确认影响面），Agent 装配不经过这些链接。
+- **无链接机器**：插件目录不建 `links/`、不创建符号链接/目录联接/复制副本；原「插件目录内链接 → 固定目录实体」方案与 Windows 复制+mapping 降级已整体退役（2026-12-28 裁定：注销 links.py 建链/自检/逃逸与补装冲突协商能力）。
+- **所有权载体**：组件实体只在固定目录；组件安装行 `references_json` 的引用边 `{kind: plugin|expert|direct, ref_id, account_id, compat_range}` 是唯一所有权登记。插件安装写 `kind=plugin` 边（含 `account_id` 与 `compat_range`），卸载按 `account_id` 释放对应边；`direct`/`expert` 边独立保留。
+- **Agent 读取路径**：仍只有 §3.1.1 的固定目录；插件详情页与卸载去向确认均从标准容器目录＋引用边推导，不依赖任何链接。
+- **固定目录纯净性**：固定目录内禁止出现任何链接（§3.6③ 保留不变量）。
 
 ## 3.5 操作系统差异
 
-| 平台 | 链接实现 | 失败处理 |
-|---|---|---|
-| macOS / Linux | 符号链接（`os.symlink`，相对路径） | 创建失败（罕见）→ 安装失败显式报错 `CAPABILITY_LINK_FAILED`，不静默降级 |
-| Windows | **目录联接 junction**（`mklink /J` 等价 API，无需管理员权限） | 联接创建失败（策略/权限）→ 回退「**复制 + 链接清单**」模式：`links/` 改为 `links.json`（组件→固定目录路径映射）+ 组件副本入插件目录；卸载按清单清理固定目录中**由本插件补装且无其他引用**的组件提示（用户确认）；界面提示「本机链接降级为复制，卸载需确认组件清理」 |
-
-链接创建统一封装在安装器单点（§3.2.2 同模块族），禁止散落。
+无链接机器后不再存在链接创建/降级差异：各平台统一「固定目录实体＋references_json 引用边」，无符号链接、目录联接、复制回退或 `links.json`；`CAPABILITY_LINK_FAILED` 随链接创建路径一并退役（不再产生）。
 
 ## 3.6 与安全规则的冲突化解（基线 H-11 / UC-WS-04 语义收窄）
 
 | 规则 | 原语义 | 新语义 |
 |---|---|---|
 | 制品含符号链接即拒 | 解包/上架时发现制品内容含链接 → 拒 | **保留不变**（制品是不可信输入） |
-| 写操作遇符号链接必拒 | 工具写路径含链接 → 拒 | 收窄为「**未登记**符号链接必拒」：安装器自建的链接全部登记在安装记录（类型=插件组件引用，且位于插件目录内、不在用户工作区）；Agent 工具的工作区路径校验仍一律拒绝链接（工作区内本就不应有安装器链接） |
-| 链接逃逸防护 | — | ① 安装器只创建「插件目录内 → 数据根内固定目录」的**相对**链接，target 解析后必须仍在数据根内（越界即拒绝并告警）；② 运行时启动自检：插件目录内发现**未登记**链接或登记 target 已变更 → 该插件置 `broken` 并告警（`CAPABILITY_LINK_UNREGISTERED`）；③ 固定目录内**禁止**出现任何链接（Agent 读取路径纯净性不变量，启动自检强制） |
+| 写操作遇符号链接必拒 | 工具写路径含链接 → 拒 | Agent 工具的工作区路径校验一律拒绝链接（工作区内不存在安装器链接；插件安装不再创建任何链接） |
+| 固定目录禁链接 | — | **保留**：固定目录内禁止出现任何链接（Agent 读取路径纯净性不变量，启动自检强制，`CAPABILITY_LINK_IN_FIXED_DIR`）；引用边是所有权唯一登记，无链接 self-check/逃逸校验面 |
 
-错误码登记（本节，2026-11-23 阶段 5 T-b02）：`CAPABILITY_LINK_ESCAPE`（①：链接 target 解析越出数据根——创建即拒绝，自检发现即告警）；`CAPABILITY_LINK_IN_FIXED_DIR`（③：固定目录内出现链接——Agent 读取路径纯净性不变量违例）；② 与链接创建失败沿用既有 `CAPABILITY_LINK_UNREGISTERED`/`CAPABILITY_LINK_FAILED`。
+错误码登记（本节，2026-12-28 插件标准化修订）：保留 `CAPABILITY_LINK_IN_FIXED_DIR`（固定目录内出现链接——读取路径纯净性不变量违例）；`CAPABILITY_LINK_ESCAPE`、`CAPABILITY_LINK_UNREGISTERED`、`CAPABILITY_LINK_FAILED` 随链接机器退役删除，不再产生。
 
 ## 3.7 中断恢复与幂等修复
 
@@ -161,28 +165,34 @@
   · 旧新目标均不可信 → 标 broken、保留操作与证据，不猜测内容
   · 无任何安装/操作记录归属的目录 → 移至设备级 quarantine/，只准用户确认清理
   · 已提交安装内容与制品内容清单不符 → broken + 告警
-  · 插件链接清单 vs 实际链接 → 按 §3.6 检查；未登记/逃逸先阻断，不静默信任
+  · 插件本体已提交（installed）但组件引用边未登记（半写态）→ 按插件标准容器
+    discover_components 重派生引用边（幂等；account_id 取安装账号），不静默丢所有权
+  · 固定目录内出现链接 → 记不变量违例告警（§3.6③）
 ```
 
 实现前与功能验收：在每次阶段落库、旧版移备份、新版 rename、SQL 提交前后注入崩溃；重启后只能得到旧版可用/新版可用/明确 broken，不能把混合目录标 installed。无操作表引用且已终态的 staging 才可清理；quarantine 无 TTL 自动删除。
 
 ## 3.8 「已安装」判定与版本冲突
 
-- **判定口径：ID + 兼容版本区间**（不是只比 ID）：组件声明 `capability_id + version + compat_range`；固定目录存在同 ID 且其已装版本满足 `compat_range` → 已安装。
-- 版本冲突（已装版本不满足插件声明区间）：**不降级、不覆盖**本地已装版本；记录冲突（安装记录 `conflict` 字段 + 界面提示「插件 X 期望 ≥2.0，本机为 1.5，已保留 1.5」）；用户可选「升级组件」（走更新流程，先装新版再切）。
+- **判定口径：ID + 兼容版本区间**（不是只比 ID）：组件声明 `capability_id + version + compat_range`（标准容器由 plugin_manifest 推导：组件 version＝插件治理版本，compat_range 默认精确 pin；`extensions.com.uwork.component_compat` 可显式声明区间，§3.20）；固定目录存在同 ID 且其已装版本满足 `compat_range` → 已安装。
+- 版本冲突（已装版本不满足插件声明区间）：**不降级、不覆盖**本地已装版本；记录冲突（安装记录 `conflict` 字段 + 界面提示「插件 X 期望 ≥2.0，本机为 1.5，已保留 1.5」）；用户可选「升级组件」（走更新流程，先装新版再切）。冲突态在安装时落 `conflict`，运行时由 `references.resolve()` 判定插件 `selectable=False` 并给显式不可用原因（组件缺失、停用、未授权或版本冲突），不降级不跳过。
 - 高版本也必须严格满足 `compat_range`；不能假设向后兼容。不满足则记录冲突并禁止该不兼容绑定装配；插件实体可装完但缺件状态明确。验收包含「已装 3.0、要求 >=1.0 <2.0」不得跳过为兼容。
+- **约束保留与波及**：引用边 `compat_range`（含 `account_id`）与运行时装配门（§3.19.3）为版本治理保留面（2026-12-28 裁定 DEC-1）；专家绑定定版（`api/expert.py` 以 binding 的 `compat_range` 选择版本并定版）沿用同一约束语义，不受标准容器迁移影响。
+- **内容身份与运行时钉扎**：去重/物化锚＝组件安装行 `archive_sha256`（确定性组件归档摘要；skill_store 物化目录名同源）；运行时在途快照钉扎＝`references.resolve()` 计算的入口文件（marker）摘要 `digest`，两者职责不同。同 ID＋区间满足视为已装复用（不覆盖已装内容）。
 
 ## 3.9 卸载与孤儿处理
 
 | 操作 | 行为 |
 |---|---|
-| 卸载插件 | 只删 `plugins/<plugin_id>/`（含内部链接/链接清单）；固定目录组件**不动** |
-| 补装组件的归属 | 安装记录改写来源为「独立安装 · 原由插件 X 补装」；能力管理页显示为独立能力（带来源徽标） |
-| 孤儿判定 | 组件无任何安装记录引用（本插件卸载后无其他插件/专家/用户直装引用）且用户未单独启用 → 标记「未引用」 |
-| 孤儿清理 | 不自动删除；能力管理页「清理未引用组件」入口，用户确认后删除（列出清单与磁盘占用）；删除走回收站确认 |
+| 卸载插件 | 只删 `plugins/<plugin_id>/`（无内部链接）；按 `account_id` 释放各组件 `references_json` 中该插件的 `kind=plugin` 引用边；固定目录组件实体保留 |
+| 组件去向 | 卸载响应返回 `kept_components`（仍有其他引用或独立启用的保留组件）与 `orphaned_components`（无剩余引用即成孤儿的组件）；界面确认后按去向展示（不自动删） |
+| 提取组件归属 | 安装记录 `origin=plugin_component`；首次卸载释放全部引用后 `origin_ref` 改写为「独立安装 · 原由插件 X 补装」；能力管理页显示为独立能力（带来源徽标） |
+| 孤儿判定 | `origin=plugin_component` 且 `references_json` 无任何 plugin/expert/direct 引用边（`[]`）且用户未单独显式启用（本机状态表无 `source='user'` 的启用行）→ 标记孤儿；多账号未同步/未知引用视为仍引用，禁判孤儿 |
+| 孤儿清理 | 不自动删除；内核孤儿清理端点（§3.18 `GET /v1/capabilities/orphans` 列清单与磁盘占用；`POST /v1/capabilities/cleanup-orphans` 确认后逐项走安装器卸载并删固定目录）；执行前重扫，非孤儿拒 |
+| 插件绑定组件状态（DEC-3） | 插件绑定组件（hooks/命令/子代理/CLI，S2）启停身份键为 `plugin:<plugin_id>:<component_path>`，与提取组件同存账号级 `business_capability_state`；卸载插件清理该前缀绑定状态行，提取组件的状态行保留（§3.11.1） |
 | 卸载单个能力 | 删固定目录 `<capability_id>/` + 安装记录置 `uninstalled`（保留历史）；正在引用该能力的插件/专家详情页提示「组件缺失」 |
 
-**引用存储契约**：安装行 `references_json` 为完整引用登记数组，每项 `{kind: plugin|expert|direct, ref_id, account_id, compat_range}`。plugin 引用与其 `links_json`/组件清单对应；expert 引用由账号 `business_expert_install.bindings_json` 派生（disabled 仍保留，purge 才释放）；direct 为用户显式安装引用，不能由「插件卸载后来源徽标」伪造。设备级安装行记录各账号引用，账号层引用在本账号库；账号未加载/同步状态未知视为仍被引用，禁止猜为孤儿。跨库登记先保守添加、提交引用源后对账移除；清理前重新扫描各已知账号的引用源及云启用清单缓存，未同步/未知即禁止自动判断无引用。卸载只释放对应引用；唯一物理目录被其他引用使用时保留。
+**引用存储契约**：安装行 `references_json` 为完整引用登记数组，每项 `{kind: plugin|expert|direct, ref_id, account_id, compat_range}`。plugin 引用边由插件安装写入各提取组件（`{kind:plugin, ref_id:plugin_id, account_id, compat_range}`），卸载按 `account_id` 释放；expert 引用由账号 `business_expert_install.bindings_json` 派生（disabled 仍保留，purge 才释放）；direct 为用户显式安装引用，不能由「插件卸载后来源徽标」伪造。设备级安装行记录各账号引用（按 `account_id` 区分），账号层引用在本账号库；账号未加载/同步状态未知视为仍被引用，禁止猜为孤儿。跨库登记先保守添加、提交引用源后对账移除；清理前重新扫描各已知账号的引用源及云启用清单缓存，未同步/未知即禁止自动判断无引用。卸载只释放对应引用；唯一物理目录被其他引用使用时保留。
 
 ## 3.10 凭证（红线）
 
@@ -207,7 +217,7 @@
 |---|---|
 | 设备级能力实体 | 同机所有账号共享磁盘实体（去重） |
 | 启用状态 | **客户端本地真源（每设备独立）**：账号库 `business_capability_state`（§2.7.2/§3.11.1）；不读不写云端偏好；设备上存在 ≠ 本账号启用 ≠ 已获授权；无云端同步即无跨设备一致（已知边界，非缺陷） |
-| 组织分发能力 | 云端组织策略决定该账号**能否启用**（策略外启用被拒，三层拒绝：① 云端对策略外能力下发拒绝；② 界面过滤并说明；③ 内核装配前校验本机启停状态与安装实体——绕过界面直调内核同样被拒）；同机其他账号不可见的场景不存在「隐藏磁盘文件」承诺——界面只显示本账号可启用项 |
+| 组织分发能力 | 云端组织策略决定该账号**能否在组织空间启用/装配**（2026-12-28 DEC-4 翻 OQ-09：治理类策略作用域＝组织空间上下文——带组织空间上下文的启用门、组织空间引用目录与轮次装配门校验组织批准；个人空间创建/启用/装配不受治理类组织策略约束，个人创建自由；组织策略读取失败时组织空间门 fail-closed 拒，个人空间启用不依赖组织策略；三层拒绝：① 云端对策略外能力下发拒绝；② 界面过滤并说明；③ 内核组织空间启用/装配门校验组织批准——绕过界面直调内核同样被拒）；同机其他账号不可见的场景不存在「隐藏磁盘文件」承诺——界面只显示本账号可启用项 |
 | 自定义能力 | 账号级目录，其他账号不可见（文件系统层面隔离于其账号目录之外） |
 
 ### 3.11.1 设置存储层级与多端同步（US-CLI-72，P1；2026-11-07 源文档同步增补）
@@ -241,7 +251,8 @@
 | 边界 | 无云端同步＝无跨设备一致（已知边界，非缺陷）；旧云端偏好**不导入**（意图不可推断），旧显式停用在本设备不自动继承 |
 
 - **R3 旧取舍理由的处置**：R3 否决「缺键＝隐式启用」的理由是旧云端数组存量无法区分「从未设置」与「被全量 PUT/卸载收敛掉的明确停用」。本次真源改为本机新表且不导入云端存量，该歧义不存在于新表（无行即未初始化，默认启用无歧义）；云端旧停用意图无法恢复，按上一行边界披露，不得声称已保留。
-- **错误码**：策略外启用仍 `CAPABILITY_POLICY_DENIED`（403），组织策略读取不可达时启用同样 fail-closed 拒（不静默启用策略外能力）；`PREFERENCE_SYNC_FAILED` 随云端能力偏好退役、**不再产生**（引用目录的组织策略读取失败改报 `CAPABILITY_REFERENCE_UNAVAILABLE`，409）；`PREFERENCE_INVALID` 仍由模型偏好端点使用；未安装/引用不可用沿用 `CAPABILITY_NOT_INSTALLED`、`CAPABILITY_REFERENCE_UNAVAILABLE`。
+- **错误码**：组织空间策略外启用/装配仍 `CAPABILITY_POLICY_DENIED`（403），组织空间策略读取不可达时启用同样 fail-closed 拒（不静默启用策略外能力）；个人空间启用不校验组织策略（读取可选）；`PREFERENCE_SYNC_FAILED` 随云端能力偏好退役、**不再产生**（引用目录的组织策略读取失败改报 `CAPABILITY_REFERENCE_UNAVAILABLE`，409）；`PREFERENCE_INVALID` 仍由模型偏好端点使用；未安装/引用不可用沿用 `CAPABILITY_NOT_INSTALLED`、`CAPABILITY_REFERENCE_UNAVAILABLE`。
+- **插件绑定组件身份键（DEC-3 登记）**：插件绑定组件（hooks/命令/子代理/CLI，S2 启用写入）在 `business_capability_state.capability_id` 以 `plugin:<plugin_id>:<component_path>` 作为身份键，与提取组件的 `capability_id` 行并存同一账号级状态表；插件卸载清理该前缀绑定状态行，提取组件状态行保留（卸载不删）。
 
 ## 3.12 自定义能力（REQ-CAPABILITY-06，P0）
 
@@ -262,32 +273,34 @@
 
 ### 3.12.3 企业策略与安全
 
-- 组织策略 `custom_capability_disabled=1` 时：两种创建方式全部关闭（服务端+内核双层强制，内核校验安装来源），界面入口隐藏并说明。**作用域=该组织成员账号全域（含个人空间；OQ-09 已裁 2026-11-10）**——能力安装/启用为设备/账号级（§3.11），仅组织空间禁用会留下「个人空间创建→组织空间启用」的跨空间装配绕过路径。
+- **OQ-09 反转（2026-12-28 DEC-4 用户裁定）**：`custom_capability_disabled=1` 不再禁用个人创建——个人 form/import 创建器自由，内核 `create_custom` 不再校验组织策略；治理类组织策略（`custom_capability_disabled`、`allowed_capability_ids`）作用域收窄为**组织空间上下文**：① 组织空间启用门（启用请求带组织空间上下文时校验组织批准，策略外/禁用项拒 `CAPABILITY_POLICY_DENIED`）；② 组织空间装配/引用门（`GET /v1/capabilities/references?space_id=` 与组织空间会话轮次装配按组织批准校验，未批准项不入候选/不可选/显式引用拒）；个人空间（无空间上下文或 `owner_type=account`）不套治理类组织策略。**堵「个人创建→组织启用」绕过由组织空间启用/装配门承担**；不新增其他组织限制、不补白名单管理 UI。
+- **组织批准校验判据**：空间归属取空间域 `business_space.owner_type/owner_id`（唯一真源）；仅当空间归属 `organization` 时生效：组织策略须为 active 且空间 `owner_id` 与策略组织一致；`custom_capability_disabled` 为真时 `origin=custom`（及其提取组件父插件）不得进入组织空间；`allowed_capability_ids` 若下发，白名单外能力不得进入组织空间（原休眠门原样保留，仅作用域改为组织空间）。**空间上下文锚点**：`AssemblyInput` 可携带 `space_id`（解析 `business_space` 归属）；组织空间会话轮次经工作区实例 `workspace_space_status` 取 `space_id` 传入引用解析；`POST /v1/capabilities/{id}/enable|disable` 可选 `space_id` 查询参数（见 §3.18）。
 - 安全校验：自签+「未验证发布者」标记；导入件执行与市场件同级的安全扫描（脚本静态分析、网络域、敏感路径读取），zip 与目录双形态同一校验路径。
-- 编辑产生新版本（版本号自增，旧版可回滚——各版本制品存于能力目录内 `.uwork-versions/`，回滚＝以旧版内容产生新版本号）；删除需确认且被插件/专家引用时提示影响面（§3.9 孤儿规则）。
+- 编辑产生新版本（版本号自增，旧版可回滚——各版本制品存于能力目录内 `.uwork-versions/`，回滚＝以旧版内容产生新版本号，经回滚端点 §3.18）；删除需确认且被插件/专家引用时提示影响面（§3.9 孤儿规则）。
 
-**错误码登记（本节，2026-11-23 阶段 5 T-b06；2026-12-06 改名升通用门禁）**：`CAPABILITY_CONFIRM_REQUIRED`（创建未经用户确认不落盘——内核层通用红线，任何 origin 须 confirmed=true，先校验后落盘零残留，绕界面直调同样拒；409 映射沿用）、`CAPABILITY_CUSTOM_INVALID`（创建/编辑载荷非法：字段缺失、三类形态不符、导入路径越界）、`CAPABILITY_CUSTOM_SCAN_REJECTED`（同级安全扫描拒——载荷含疑似凭证明文，§3.10 红线前置）；组织策略禁用复用 §3.11.1 `CAPABILITY_POLICY_DENIED`（内核层：经控制面以调用方令牌核验 /me/organization，`custom_capability_disabled=1` 时两方式全拒——绕过界面直调内核同样被拒）。**自签实现口径（本节）**：自签＝内核进程密钥 HMAC-SHA256 摘要签名（私钥不入数据根，§1.4；账号级钥匙串签名密钥为主进程基建演进位），安装行 `origin_ref='未验证发布者'`＋随目录清单留签名值。
+**错误码登记（本节，2026-11-23 阶段 5 T-b06；2026-12-06 改名升通用门禁）**：`CAPABILITY_CONFIRM_REQUIRED`（创建未经用户确认不落盘——内核层通用红线，任何 origin 须 confirmed=true，先校验后落盘零残留，绕界面直调同样拒；409 映射沿用；孤儿清理确认同用）、`CAPABILITY_CUSTOM_INVALID`（创建/编辑载荷非法：字段缺失、三类形态不符、导入路径越界）、`CAPABILITY_CUSTOM_SCAN_REJECTED`（同级安全扫描拒——载荷含疑似凭证明文，§3.10 红线前置）；组织空间策略外启用/装配复用 §3.11.1 `CAPABILITY_POLICY_DENIED`（内核组织空间门经控制面以调用方令牌核验 /me/organization，`allowed_capability_ids`/`custom_capability_disabled` 对组织空间上下文生效——绕过界面直调内核同样被拒；个人创建不再受 `custom_capability_disabled` 禁止）。**自签实现口径（本节）**：自签＝内核进程密钥 HMAC-SHA256 摘要签名（私钥不入数据根，§1.4；账号级钥匙串签名密钥为主进程基建演进位），安装行 `origin_ref='未验证发布者'`＋随目录清单留签名值。
 
 ## 3.13 场景期望结果表（七场景）
 
 | # | 场景 | 期望结果 |
 |---|---|---|
-| SCENARIO-01 | 首次安装插件 P（含技能 s1、连接器 c1，均未装） | s1、c1 补装实体入固定目录（来源=插件 P 补装）；P 本体入 plugins/；P/links 含 s1、c1 链接；三者分别通过账号启用、授权与组织策略过滤后才可装配使用（安装成功不等于启用或授权） |
-| SCENARIO-02 | 重复安装插件 P（同版本，组件已装） | 幂等：组件全部跳过；插件目录已存在且校验和一致 → 返回已安装，不重复写 |
-| SCENARIO-03 | 安装插件 Q，其技能 s1 已由 P 补装（版本兼容） | s1 跳过不重复装；Q/links 增加对既有 s1 的链接；安装记录标注共享 |
-| SCENARIO-04 | 插件 Q 声明 `s1>=2.0`，本机 s1=1.5 | 不降级不覆盖；记录冲突；安装完成；界面提示版本冲突与升级入口 |
-| SCENARIO-05 | 卸载插件 P（s1、c1 由 P 补装） | 仅删 plugins/P/；s1、c1 保留（来源改「独立安装·原由 P 补装」）；Q 的链接失效场景不存在（Q 引用的是固定目录实体而非 P） |
-| SCENARIO-06 | 安装中断（staging 后进程被杀） | 下次启动对账：半装目录回滚/重放；安装记录终态一致；无 quarantine 误报 |
-| SCENARIO-07 | Windows 无链接权限 | junction 失败 → 自动回退复制+links.json；安装成功；界面提示降级；卸载按清单提示组件清理 |
+| SCENARIO-01 | 首次安装标准插件 P（skills/greet＋mcp.json server，均未装） | 组件按标准固定位共享提取入固定目录（确定性组件短 ID；来源=plugin_component/原由 P 补装）；P 本体入 plugins/；**不建 links/ 目录**；组件 references_json 含 `{kind:plugin, ref_id:P, account_id, compat_range}`；三者分别通过账号启用、授权与组织策略过滤后才可装配使用 |
+| SCENARIO-02 | 重复安装插件 P（同版本） | 幂等：目录校验和一致→返回已安装；组件全部 skipped；引用边幂等去重；不重复写 |
+| SCENARIO-03 | 安装插件 Q，其技能 greet 已由 P 提取（版本满足区间） | 不重复提取（skipped）；Q 的引用边追加到既有组件行（含 Q 的 account_id/compat_range）；无链接产物 |
+| SCENARIO-04 | 插件 Q 声明 greet 需版本区间 `>=1.0 <2.0`，本机已装 3.0 | 不降级不覆盖；记录冲突（conflict）；安装完成但组件绑定不写引用边；运行时插件 `selectable=False` 显式冲突态 |
+| SCENARIO-05 | 卸载插件 P（greet 仅由 P 引用） | 仅删 plugins/P/；按 account_id 释放 P 引用边；greet 保留且改标「独立安装 · 原由 P 补装」；无剩余引用判 `orphaned_components`（不自动删，清理端点确认后删）；其他引用方（如 Q）不受影响 |
+| SCENARIO-06 | 安装中断（组件已提交、本体未提交） | 下次启动对账：已提取组件保留待确认孤儿；无活跃插件行不可装配；无 quarantine 误报 |
+| SCENARIO-07 | 非标准插件制品（缺 plugin.json `$schema` 或技能 name 与目录不同名） | 本体提交前拒 `CAPABILITY_MANIFEST_INVALID`（零残留，不落插件行/不提取组件） |
 
 ## 3.14 验收判据（对应 REQ-CAPABILITY）
 
 | 需求 | 判据 |
 |---|---|
 | REQ-CAPABILITY-02 | 制品含符号链接的 zip 被拒；失败无可装配半版本，操作/备份证据保留到恢复终态，不误删共享组件 |
-| REQ-CAPABILITY-06 | 三类×两方式矩阵（§3.12.1）逐格可用；组织禁用时内核层拒绝（绕过界面直调内核验证）；创建未经确认不落盘（通用门禁） |
-| REQ-CAPABILITY-07 | SCENARIO-01~07 全部通过（自动化用例）；卸载后其他插件不受影响（负例） |
-| 安全 | 固定目录内出现链接 → 启动自检告警（红验）；链接 target 越出数据根 → 拒绝（红验）；连接器目录无凭证明文（扫描断言） |
+| REQ-CAPABILITY-06 | 三类×两方式矩阵（§3.12.1）逐格可用；个人创建自由（组织禁用自定义不再拒个人创建）；组织空间启用/装配门拒绝策略外/禁用项（绕过界面直调内核验证）；创建未经确认不落盘（通用门禁） |
+| REQ-CAPABILITY-07 | SCENARIO-01~07 全部通过（自动化用例）；卸载后其他插件不受影响（负例）；标准插件共享提取无 links/ 目录；卸载去向（kept/orphaned）、孤儿清理确认、引用边对账、回滚端点均有用例 |
+| 安全 | 固定目录内出现链接 → 启动自检告警（红验）；连接器目录无凭证明文（扫描断言）；标准容器非法闭包零残留拒绝（红验） |
+| 插件标准化（2026-12-28） | 标准容器解析（plugin.json 闭包＋capability.json 权威＋确定性短 ID＋extensions.com.uwork）；版本约束保留（冲突态非静默跳过）；引用边含 account_id 所有权闭环；组织空间门 OQ-09 反转（个人创建自由＋组织批准校验） |
 
 ## 3.15 文档解析连接器与政务场景包（US-CLI-77/78，2026-11-13 第四轮同步）
 
@@ -426,8 +439,11 @@
 | GET | `/v1/capabilities` | 本地安装清单（`business_capability_install` 视图：id/版本/origin/status/引用）；响应行 `enabled` 取自本机状态表 `business_capability_state`（§2.7.2/§3.11.1），缺行按启用并幂等初始化，不依赖云端；行增 `display_name`、`name` 与 `summary`（C8，2026-12-04；V38 2026-12-28 增 `name`：读安装目录清单 display_name 缺失回退 capability_id，`name` 取入口声明——skill=SKILL.md frontmatter name、connector/plugin=入口 json name，缺失回退 display_name 不回退能力 ID；summary 优先清单值，技能回退 SKILL.md frontmatter description，插件/连接器留空；与安装记录互校，读盘失败不阻断列表） |
 | GET | `/v1/capabilities/{id}/detail` | **已安装详情（C7，2026-12-04）**：name/display_name/summary/version/origin/installed_at＋入口文件内容（固定入口文件、大小上限、truncated）＋连接器凭证键态（键名/描述/是否必填/是否已配置，零凭证值）＋插件组件清单；内容一律读本地安装目录（制品不可变 ⇒ 本地≡云端），不依赖云端可达；渲染层经 preload `capabilities.detail`→主进程 IPC `capabilities:detail` 消费（C9，沿用能力桥票据口径）；`name` 口径同列表行（V38 2026-12-28） |
 | POST | `/v1/capabilities/install` | 发起安装 `{capability_id, version}`：经云端制品端点下载→`InstallerGuard` 三防校验→固定目录落位→operation 先持久化（§3.3.1/§3.3.3 状态机） |
-| POST | `/v1/capabilities/{id}/uninstall` | 卸载（§3.9；界面二次确认；内核校验引用影响面；**不删除本机启停状态行**、不做云端偏好收敛）；技能副本随下一轮自持目录对账删除（§3.2.1） |
-| POST | `/v1/capabilities/{id}/enable` · `/disable` | 启停：写本机状态表 `business_capability_state`（§3.11.1）＋组织策略只读校验（策略外启用仍拒 `CAPABILITY_POLICY_DENIED`）；技能下一轮按自持目录有效集生效，连接器经公开面增量注入/撤销（§3.2.1、§3.2.2） |
+| POST | `/v1/capabilities/{id}/uninstall` | 卸载（§3.9；界面二次确认；内核校验引用影响面；插件走 `uninstall_plugin`：删插件目录＋按 account_id 释放引用边＋返回组件去向 `kept_components`/`orphaned_components`＋清理绑定组件状态行 `plugin:<id>:*`；提取组件状态行不删除；不做云端偏好收敛）；技能副本随下一轮自持目录对账删除（§3.2.1） |
+| POST | `/v1/capabilities/{id}/enable` · `/disable` | 启停：写本机状态表 `business_capability_state`（§3.11.1）＋组织空间门（可选 `space_id` 查询参数；仅当空间归属为组织空间时校验组织批准：`allowed_capability_ids`/`custom_capability_disabled`，策略外/读取失败拒 `CAPABILITY_POLICY_DENIED`；个人空间/无 space_id 不校验治理类组织策略，2026-12-28 DEC-4）；技能下一轮按自持目录有效集生效，连接器经公开面增量注入/撤销（§3.2.1、§3.2.2） |
+| POST | `/v1/capabilities/{id}/rollback` | 回滚自定义能力版本：`{version}`；以 `.uwork-versions/<version>.zip` 旧版内容产生新版本号（`CustomCapabilityManager.rollback`；confirmed 门禁内建）；响应 `{capability_id,kind,version,origin,directory}` |
+| GET | `/v1/capabilities/orphans` | 孤儿组件清单（§3.9；`scope=device|account`）：`{orphans:[{capability_id,kind,version,origin,size_bytes,directory}]}`；只读不删、不自动清理 |
+| POST | `/v1/capabilities/cleanup-orphans` | 确认清理孤儿组件：`{capability_ids:[...], confirmed:true}`；未确认拒 `CAPABILITY_CONFIRM_REQUIRED`；执行前重扫孤儿判定，非孤儿拒 `CAPABILITY_CUSTOM_INVALID`；逐项走安装器卸载并删固定目录 |
 | POST | `/v1/capabilities/custom` | 创建自定义能力 `{kind, payload, origin:'custom', confirmed, method:'form'|'import'}`（§3.12；**通用确认门禁**：任何 origin 未经 confirmed=true 不落盘，红线在内核层强制；编辑＝同 `capability_id` 再创建走更新语义新版本；删除影响面经 GET /v1/capabilities 的 references 视图；2026-11-23 T-b06 语义回写、2026-12-06 门禁升通用） |
 | POST | `/v1/capabilities/import/preview` | **导入预览（2026-12-06 生命周期整改）**：`{archive_path}` → `{kind, display_name, entries, authorization[]}`；消费内核 `parse_import_manifest` 纯函数（zip/目录同治），不落盘；必须先过 cache/ 白名单校验；authorization 逐项授权要素（连接器命令/args/URL/凭证键；技能名称/描述/入口与资源清单；插件组件绑定清单），零制品正文；渲染层经 preload `capabilities.importPreview`→主进程 IPC `capabilities:importPreview`（主进程仅传输暂存＋转发，零解析） |
 | GET | `/v1/capabilities/migration/scan` · POST `/v1/capabilities/migration/import` | **已退役（2026-12 基础设置轮；US-CLI-48、§1.8）**：旧能力导入整链下线，内核不再装配该路由、不存在旧实现模块；正常 zip/目录导入端点照常可用 |
@@ -471,7 +487,7 @@
 - `/` 是消息编辑入口，三类为技能、插件、连接器，不是市场导航或账号启停入口。引用只属于该消息对应的官方 `reply_id`；发送前用 `client_message_id` 关联，禁止另造 `run_id`。
 - 保留既有合格默认能力集合；显式引用表示本轮必须完成该项装配校验，技能必须加载正文，不表示其他默认能力被禁用。下一条消息不自动带上引用；resume/answer 延续原 `reply_id` 的装配快照，不按当前输入框或当前目录重新选项。
 - 目录读面复用安装记录、`capability.json`、`plugin.json`、本机启停状态、组织策略和连接器凭证状态，不以市场列表（目前限 100 条）代替本机可用目录。设备级与账号级安装都覆盖；同 ID 按既有设备级优先规则取实体并校验记录与目录一致。
-- 新增只读 `GET /v1/capabilities/references?owner_type=draft|session&owner_id=…&space_id=…`：校验 owner/空间归属，返回安全候选 `capability_id/kind/display_name/summary/icon_key/version/origin/publisher?/selectable/unavailable_code?`；技能或组件运行名、磁盘路径、命令、URL 凭证与密钥不交 renderer。搜索和分类可在该安全目录内完成，不触发 MCP 业务调用。
+- 新增只读 `GET /v1/capabilities/references?owner_type=draft|session&owner_id=…&space_id=…`：校验 owner/空间归属，返回安全候选 `capability_id/kind/display_name/summary/icon_key/version/origin/publisher?/selectable/unavailable_code?`；技能或组件运行名、磁盘路径、命令、URL 凭证与密钥不交 renderer。搜索和分类可在该安全目录内完成，不触发 MCP 业务调用。`space_id` 归属为组织空间时按组织批准校验（`allowed_capability_ids`/`custom_capability_disabled`）过滤候选并在显式引用时拒 `CAPABILITY_POLICY_DENIED`；个人空间/缺省 `space_id` 不套治理类组织策略（§3.12.3）。
 - 已安装但停用、缺授权、组件冲突的候选：**停用项在内核响应层隐藏**——`GET /v1/capabilities/references` 不返回该候选，禁止前端 filter 或「隐藏/置灰二选一」（2026-12-07 走查裁定，2026-12-08 真源改本地后仍生效）；缺授权/组件冲突仍只读置灰并解释（能力已启用但当前不可用）；未安装不作为候选，策略外不暴露。选中后到发送/起轮前均须重验；任何显式引用失效（含引用后被停用）时阻止该次执行并保留草稿，不静默丢项继续回答。不影响普通目录读取、无关会话或内核启动。
 
 ### 3.19.2 消息数据与编辑边界
@@ -489,7 +505,7 @@
 ### 3.19.3 官方装配与执行证据
 
 - **技能**：经自持技能目录物化后由产品覆写的 `LocalWorkspace.list_skills()` 返回真实 `Skill`（官方 `Skill` dataclass ＋ 公开 `LocalSkillLoader`），按能力 ID 关联，校验后装入该 Agent 实例的官方 Toolkit（§3.2.1）。
-- **插件**：复用 `PluginInstaller` 安装登记和 `plugin.json` 的 skills/connectors 组件声明、兼容版本与链接映射；组件实体仍从固定目录解析，不直接运行插件任意入口脚本。插件本体及所需组件分别通过安装、启停（本机状态表）、策略、凭证门；共享组件按 ID＋解析版本去重，并保留父插件引用边。零可装配组件、缺件或冲突必须可解释，不把插件误报成「未安装技能」。安装/卸载/启停的现有三类识别缺口须在同一能力域内补通；卸载插件不得删除组件的本机启停状态行。
+- **插件**：复用 `PluginInstaller` 安装登记与标准容器解析（`plugin_manifest`：`skills/`＋`mcp.json` 组件声明、确定性组件短 ID 与版本约束）；组件实体从固定目录解析，不直接运行插件任意入口脚本，不依赖任何链接映射。组件解析单点落 **`references.resolve()`**（固定目录有效集：安装∩实体可用∩本机启停∩组织策略＋版本约束门），`round_assembly` 仅聚合调用。插件本体及所需组件分别通过安装、启停（本机状态表）、策略（组织空间门）、凭证门；共享组件按 ID＋版本约束去重，并保留父插件引用边（含 `account_id`）。零可装配组件、缺件或冲突必须可解释，不把插件误报成「未安装技能」；越权/缺失组件按显式冲突态 `selectable=False` 呈现。安装/卸载/启停的现有三类识别缺口须在同一能力域内补通；卸载插件不得删除组件（提取组件）的本机启停状态行。
 - **连接器**：复用唯一 `ConnectorDirectory` → 官方 MCPClient → `ConnectorRuntime` 凭证注入；以真实 `list_tools` 与本轮 Toolkit schema 验证装配结果，不以 `add_mcp` 返回或进程启动即宣称工具可用。保留 http 运行时头与 stdio 一次性 spawn-env，不另建凭证路径。连接器未就绪（预热超时/失败）时本轮记 `degraded` 快照继续、不阻断整轮；连接成功后的工具发现失败显式报告，不自动调用业务工具测试「已使用」。
 - **实例隔离**：每个官方 Agent 实例的能力输入固定为本轮快照；用户引用不修改工作区/会话/账号的持久启停设置。续接时按 `reply_id` 回读原快照；当前凭证撤销、组织禁用及安全硬拒仍即时阻止新执行。不能通过全局 `add/remove` 的临时来回切换实现本轮引用。装配快照应含版本/摘要及工具到能力的映射；正在运行的实体更新/卸载必须避免让快照悄悄指向新版本，无法保留原实体时明确失败。
 - **同名**：展示名不是身份。官方 Toolkit 对同名 Skill 有后者覆盖行为，产品在进入 Toolkit 前确定唯一运行名：默认面保留 `SKILL.md` 声明的原始名，该名在有效集内不唯一时冲突各方统一改用 `cap_<capability_id>`；显式引用沿用 `cap_<capability_id>`（Skill 为公开 dataclass，按其字段构造实例副本，不改安装文件）；不依赖目录扫描顺序。同一连接器使用能力 ID 作为 MCP 名，保留工具真实命名映射，不能只按末尾工具名归因。
@@ -502,4 +518,37 @@
 - **参数与观测边界**：官方负责工具参数修复、schema 校验、权限与执行。我方 `on_acting` 的能力归属、产物观测不得对全部工具原始 input 再做无保护严格解析而改变执行结果。安全校验在其所属边界继续失败即拒；非安全观测无法取得参数则不输出虚假证据、补 DEBUG 元数据，不能把观测失败升级为整轮失败。仅复用公开可得的规范化数据；公开面不足须在实施设计审核中明确，禁私有导入/二次修复器。
 
 能力域新增错误码：`CAPABILITY_REFERENCE_INVALID`（parts/类型/身份非法，422）、`CAPABILITY_REFERENCE_UNAVAILABLE`（停用、零组件、组件缺件/冲突、发送后状态变化，**或引用目录读取组织策略失败**，409，安全 detail 指明引用与原因）、`CAPABILITY_ASSEMBLY_FAILED`（本轮目录解析/工具发现/技能加载失败，执行前阻断并记录失败项；**连接器本轮未就绪不在其列**——预热超时/失败记 `CONNECTOR_DEGRADED` 的 `degraded` 快照并继续，§8.17.8）。未安装、策略拒绝、连接器缺授权复用已有 `CAPABILITY_NOT_INSTALLED`、`CAPABILITY_POLICY_DENIED`、`CONNECTOR_AUTHORIZATION_MISSING` 等码，不输出原始异常、目录或凭证值。
+
+## 3.20 插件标准容器格式与组件治理（Agent Plugins 1.1.0 地基）
+
+> 元信息：角色=域设计·插件容器与组件治理｜状态=基线 v1（2026-12-28 插件标准化重构 S1）｜上游：用户裁定 D1–D8/DEC-1–DEC-4｜关联：§3.2.3/§3.3.2/§3.4/§3.8/§3.9/§3.12.3/§3.19.3、data-root §1.3、data-model §2.7.2
+
+### 3.20.1 制品格式、双清单与短 ID 铸造
+
+- **双清单职责与优先级**：`capability.json` 为**治理权威**（`capability_id/kind=plugin/version/display_name`＋`icon_key/source/permissions/summary`，安装记录/runtime 版本展示以它为准）；`plugin.json` 为 **Agent Plugins 1.1.0 标准纯净闭包**：必填 `$schema = https://agent-plugins.org/schemas/1.1.0/plugin.schema.json` 与 `name`（1–64 字符，`^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$`，禁 `--` 与 `..`）；可选 `displayName/version/description/author/homepage/repository/license/privacyPolicyUrl/termsOfServiceUrl/keywords/extensions`（`author` 须对象；`extensions` 须对象）。**未知顶层字段报告忽略（非致命），已知字段类型违例与 `$schema`/`name` 缺失致命拒 `CAPABILITY_MANIFEST_INVALID`**。`plugin.json` 的 `displayName/version` 仅可移植展示元数据，与 `capability.json` 同名时以 `capability.json` 为准。
+- **标准固定位**（缺失不报错，类型违例该类拒 `CAPABILITY_MANIFEST_INVALID`）：`skills/<name>/SKILL.md`（Agent Skills 规范：frontmatter `name` 必填且须与目录同名、`description` 必填）；`mcp.json`（`$schema = https://agent-plugins.org/schemas/1.1.0/mcp.schema.json`，`mcpServers` 对象，每项显式 `type ∈ stdio|streamable-http|sse`）；`hooks.json`（S2b 占位，S1 不解析）。
+- **短 ID 铸造（确定性映射，不随机不另设登记表）**：标准 `skills/<name>` 与 `mcp.json` server 无短 ID → 提取时铸造 `capability_id = base32(sha256("uwork:plugin-component:{kind}:{name}"))[:12].lower()`（`^[a-z2-7]{12}$`，与默认空间 ID 同法；60 bit 碰撞可忽略）。同名同类型跨插件稳定映射到同一固定目录能力 ID，装配解析（`references.resolve`）与恢复对账（`recover`）均可从插件目录重算组件身份，无需额外映射表；若同 ID 已装但版本不满足声明区间按 §3.8 冲突态处理，不覆盖已装内容。
+- **内容身份＝archive_sha256**：共享提取生成**确定性组件归档**（相对路径排序＋固定时间戳/权限/压缩参数，同内容同字节），安装记录 `archive_sha256` 即组件内容身份（与 skill_store 物化目录名同源）；运行时在途快照钉扎 `digest` 仍为入口文件（marker）摘要（§3.8）。
+- **组件版本与版本约束（DEC-1 保留）**：组件 `version` 取插件治理版本（`capability.json.version` 优先，缺省 `plugin.json.version`，缺省 `0.0.0`）；`compat_range` 默认精确 pin（＝该版本）；可选扩展 `extensions.com.uwork.component_compat`＝映射 `"skill:<name>"|"connector:<name>" → 区间`（如 `">=1.0 <2.0"`，经 `satisfies_range` 校验）声明跨插件共享组件兼容区间。引用边写入 `compat_range`，运行时 `references.resolve()` 校验已装组件版本满足区间，不满足→插件 `selectable=False` 显式冲突态（不降级不跳过）。
+- **mcp.json 归一化为连接器组件**：`stdio` → `connector.json` `mcp_type=stdio`（`command/args/cwd`）；`streamable-http`/`sse` → `mcp_type=http`（`url/timeout`）并写显式 `transport` 字段保留原类型（登记口径；SSE 运行时传输映射沿既有连接器行为，后续接入适配）；`env`/`headers` 只保留键名为凭证键（`env_key_refs`/`headers_key_refs` 映射 `uwork:connector:{cid}:{KEY}` 与 `credential_keys` 元数据），**值不复制**（§3.10 零明文，用户授权后经钥匙串注入）；`name` 为 server 名（≤128）。
+- **技能组件提取**：组件目录文件（SKILL.md 与资源）＋合成 `capability.json`（`capability_id=组件短 ID, kind=skill, version, display_name=技能名`）组成确定性组件归档；原技能目录若含旧 `capability.json` 以合成治理清单为准。
+- **com.uwork 扩展（D7）**：标准外组件走标准 §8 扩展命名空间 `com.uwork`——声明进 `extensions.com.uwork`，文件放顶层 `com.uwork/`：`commands/*.md`（命令）、`agents/*.md`（子代理）、`cli/(bin/＋cli.json)`（CLI 工具）；`extensions.com.uwork.component_compat` 为上述版本区间声明扩展位。命名空间与代码包同域（`com.uwork`）。
+
+### 3.20.2 组件面与安全三分口径（S2 详设占位登记）
+
+| 组件类型 | 执行性质 | 落点与 S1 状态 |
+|---|---|---|
+| 技能 `skills/` | 提示级（Markdown，不执行脚本） | 共享提取为固定目录技能（S1 已实施） |
+| 连接器 `mcp.json` | 工具级（审批＋路径策略＋凭证间接，**无沙箱**） | 共享提取为固定目录连接器（S1 已实施） |
+| 命令 `com.uwork/commands/*.md` | 提示级 | 插件绑定不提取（S2a 详设占位） |
+| 子代理 `com.uwork/agents/*.md` | 提示级 | 插件绑定不提取（S2a 详设占位） |
+| CLI `com.uwork/cli/` | 工具级（审批＋capabilities/ 可执行豁免＋钥匙串→env 新注入管道，首版无沙箱；出网按数据面登记） | 插件绑定不提取（S2a 详设占位） |
+| hooks `hooks.json` | 生命周期级（**仅 hooks 需独立沙箱**：最小权限＋fail-closed） | 插件绑定不提取（S2b 详设占位） |
+
+- **安全三分口径**（更正旧叙事，内核现状无沙箱）：① 提示级＝技能/命令/子代理（Markdown，不执行脚本）；② 工具级＝MCP/CLI（审批＋路径策略＋凭证间接，**无沙箱**；不得宣称已沙箱）；③ 生命周期级＝仅 hooks（全新独立沙箱、最小权限、失败 fail-closed，S2b 实施）。
+- **组件解析落点**：`references.resolve()` 是组件可用性唯一解析点（固定目录实体＋kind 匹配＋本机启停＋组织空间门＋`satisfies_range(version, compat_range)`）；`round_assembly` 只做聚合快照；插件详情与卸载去向由标准容器目录推导。
+
+### 3.20.3 PLUGIN_DATA 数据位
+
+- 登记独立数据位 `<data_root>/plugin-data/<plugin_id>/`（data-root §1.3；`runtime_paths.plugin_data_dir` 生成物）：位于插件目录外（插件更新 rename 不丢数据）、避开 `capabilities/` 工具读硬拒树；跨插件更新保留；由插件绑定组件（S2b hooks 等）按最小权限读写（写仅 PLUGIN_DATA），插件卸载默认保留数据位（清理由用户确认）。S1 仅登记路径与生成物，运行时消费在 S2。
 

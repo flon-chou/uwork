@@ -298,7 +298,7 @@ export function confirmPluginUpload(body: {
   return request('/api/v1/admin/capabilities/plugins/confirm', {method: 'POST', body});
 }
 
-/** 编辑信息（§3.17 PUT info）：仅能力级展示字段；身份锚点禁改（服务端强制）。 */
+/** 编辑信息（§3.17 PUT info）：仅运营面展示字段；summary 写运营覆盖（空串清除）；身份锚点与派生字段禁改。 */
 export function updateCapabilityInfo(
   capabilityId: string,
   body: {

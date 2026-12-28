@@ -60,7 +60,8 @@ export default function VersionUploadWizard({
         try {
           await updateCapabilityInfo(capabilityId, {
             display_name: capability.display_name,
-            summary: capability.summary ?? '',
+            // 只回传既有运营覆盖（无覆盖留空，不把派生摘要写成覆盖）
+            summary: capability.summary_override ?? '',
             category_code: capability.category_code ?? '',
             icon_key: iconKey ?? '',
           });

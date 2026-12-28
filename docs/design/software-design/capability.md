@@ -366,7 +366,7 @@
 | GET | `/api/v1/admin/capability-categories/manage` | 字典维护读面（全量含 unpublished＋referenceCount；平台运营专属） |
 | POST/PUT/DELETE | `/api/v1/admin/capability-categories`、`/{code}` | 字典新建/编辑（code 不可改）/逻辑下架；写面 operator 鉴权＋审计 |
 | POST | `/api/v1/admin/capability-categories/{code}/restore` | 字典恢复 |
-| POST | `/api/v1/admin/capabilities/plugins/upload` | 插件两阶段之一：multipart zip→扫描解析预览＋暂存 `staging/{uuid}.zip`，**不落库**；回 `staging_key/parse_result/existing_capability` |
+| POST | `/api/v1/admin/capabilities/plugins/upload` | 插件两阶段之一：multipart zip→扫描解析预览＋暂存 `staging/{uuid}.zip`，**不落库**；回 `staging_key/parse_result/existing_capability`（V38 2026-12-28：`parse_result` 增 `name`＝入口清单声明名，缺失回退 capability.json display_name；`existing_capability` projection 增 `name` 与 `summary_override`，`summary` 回有效值） |
 | POST | `/api/v1/admin/capabilities/plugins/confirm` | 插件两阶段之二：`staging_key/publisher/category_code?/display_name?/summary?`→建能力＋draft 版本（复用扫描/签名链路）→删暂存；同版本拒 `CAPABILITY_VERSION_EXISTS`（不覆盖线上）。body 增可选 `icon_key`（2026-12-04 R4）：新建能力随确认一次写入；既有能力携带即改（空串＝清除，缺省＝不变），须命中本地注册表。 |
 | POST | `/api/v1/admin/capabilities/skills/draft` | 技能草稿创建：`skill_md_raw?/display_name?/category_code?/icon_key?`；空白生成占位 frontmatter；建能力＋草稿工作区；`icon_key` 随创建一次写入（可选，须命中本地注册表）。 |
 | POST | `/api/v1/admin/capabilities/skills/import-zip` | 技能 zip 导入：multipart file＋category_code＋可选 icon_key；≤100MB、剥共同顶层包装目录、必含 frontmatter 开头 SKILL.md；建草稿工作区不建版本；`icon_key` 随导入一次写入。 |

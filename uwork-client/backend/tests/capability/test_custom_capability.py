@@ -632,3 +632,16 @@ def test_import_unknown_dialect_rejected(env) -> None:
     with pytest.raises(CustomCapabilityError) as ei:
         parse_import_manifest(archive)
     assert ei.value.code == CAPABILITY_DIALECT_INVALID
+
+
+def test_custom_endpoint_top_level_kind_is_contract(env) -> None:
+    """§3.18：顶层 kind 为请求种类，payload 内部无需重复携带（导入前端载荷形态）。"""
+    root, account_dir, installer = env
+    archive = _claude_plugin_zip(root)
+    resp = TestClient(_custom_app(installer)).post(
+        "/v1/capabilities/custom",
+        json={"kind": "plugin", "payload": {"archive_path": str(archive)},
+              "origin": "custom", "confirmed": True, "method": "import"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["kind"] == "plugin"
+    assert _rows(account_dir)

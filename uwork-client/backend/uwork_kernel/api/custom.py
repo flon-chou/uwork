@@ -90,10 +90,12 @@ def build_custom_router(installer: CapabilityInstaller, *,
     @router.post("/v1/capabilities/custom")
     async def create_custom(payload: CustomPayload) -> dict[str, object]:
         # 账号级变更锁——与安装/启停/卸载串行（同 wiring 注入的同一把）
+        # §3.18 契约：顶层 kind 为请求载荷种类（payload 内无需重复携带，以顶层为准）
+        body: dict[str, object] = {**payload.payload, "kind": payload.kind}
         async with lock:
             try:
                 result = manager.create_custom(
-                    payload.payload, payload.origin, confirmed=payload.confirmed,
+                    body, payload.origin, confirmed=payload.confirmed,
                     method=payload.method)
             except CustomCapabilityError as exc:
                 _raise_custom_error(exc)

@@ -242,7 +242,8 @@ def test_mcp_env_headers_values_not_copied(tmp_path: Path) -> None:
     assert mcp["$schema"] == "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json"
     server = mcp["mcpServers"]["srv"]
     assert server["env"] == {"API_TOKEN": ""}
-    assert server["headers"] == {"Authorization": ""}
+    # 只保留 Bearer 方案前缀（提取器推导 auth_type=bearer，非凭证值）
+    assert server["headers"] == {"Authorization": "Bearer "}
 
 
 def test_bin_and_unsupported_components_skipped(tmp_path: Path) -> None:

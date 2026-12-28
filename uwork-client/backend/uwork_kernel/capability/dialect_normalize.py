@@ -232,8 +232,19 @@ def _normalize_server(name: str, cfg: dict[str, Any]) -> dict[str, Any]:
         )
     for field_name in ("env", "headers"):
         values = cfg.get(field_name)
-        if isinstance(values, dict) and values:
-            # 值不复制（§3.10 零明文）：只保留键名，提取器按键名生成 key_ref
+        if not isinstance(values, dict) or not values:
+            continue
+        if field_name == "headers":
+            # 只留 Bearer 方案前缀供提取器推导 auth_type=bearer（非凭证值；§3.10 零明文）
+            server[field_name] = {
+                str(key): (
+                    "Bearer "
+                    if isinstance(value, str) and value.strip().lower().startswith("bearer")
+                    else ""
+                )
+                for key, value in values.items()
+            }
+        else:
             server[field_name] = {str(key): "" for key in values}
     return server
 

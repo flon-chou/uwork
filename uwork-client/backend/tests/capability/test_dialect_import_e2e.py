@@ -110,7 +110,8 @@ def _claude_zip(root: Path) -> Path:
         ".mcp.json": json.dumps({"mcpServers": {
             "srv": {"command": "node", "args": ["s.js"],
                     "env": {"API_TOKEN": SECRET_VALUE}},
-            "evt": {"url": "https://x.example/sse"},
+            "evt": {"url": "https://x.example/sse",
+                    "headers": {"Authorization": f"Bearer {SECRET_VALUE}"}},
         }}).encode(),
         "commands/status.md": b"---\ndescription: status\n---\nstatus\n",
         "agents/reviewer.md": b"---\ndescription: reviewer\n---\nreview\n",
@@ -172,6 +173,7 @@ def test_claude_code_e2e_preview_import_components(env) -> None:
         "API_TOKEN": f"uwork:connector:{srv_cid}:API_TOKEN"}
     evt_spec = ConnectorDirectory.load(account_dir / "capabilities/connectors" / evt_cid)
     assert evt_spec.transport == "sse"
+    assert evt_spec.auth_type == "bearer"
     _assert_no_plaintext(account_dir)
 
 

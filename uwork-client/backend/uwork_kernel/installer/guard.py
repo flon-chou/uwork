@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import stat
 import zipfile
@@ -260,6 +261,11 @@ class InstallerGuard:
                     for chunk in iter(lambda: src.read(1 << 20), b""):
                         digest.update(chunk)
                         out.write(chunk)
+                # 保留制品内的可执行位（插件 com.uwork/cli/bin 捆绑可执行依赖；
+                # 不开组/其他写权限，仅归一为 0755）
+                mode = info.external_attr >> 16
+                if mode & 0o111:
+                    os.chmod(target, 0o755)
                 digests[info.filename] = digest.hexdigest()
         return digests
 

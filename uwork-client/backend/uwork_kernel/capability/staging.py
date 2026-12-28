@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import stat
 import tempfile
 import zipfile
 from collections.abc import Callable
@@ -214,15 +215,19 @@ def _stage_import(payload: dict[str, object], kind: str, cid: str,
         raise CustomCapabilityError(
             CAPABILITY_MANIFEST_INVALID,
             f"载荷种类与导入制品不符：{kind}≠{manifest.kind}")
+    executable: set[str] = set()
     try:
         if manifest.kind == "plugin" and manifest.dialect != "standard":
             contents = _dialect_contents(normalized)
         else:
             contents = {}
             with zipfile.ZipFile(normalized) as zf:
-                for name in zf.namelist():
-                    if not name.endswith("/"):
-                        contents[name] = zf.read(name)
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    contents[info.filename] = zf.read(info)
+                    if (info.external_attr >> 16) & 0o111:
+                        executable.add(info.filename)
     finally:
         if normalized != archive:  # 目录归一临时 zip 即时清理
             normalized.unlink(missing_ok=True)
@@ -240,7 +245,11 @@ def _stage_import(payload: dict[str, object], kind: str, cid: str,
     repacked = staging / f"import-{secrets.token_hex(6)}.zip"
     with zipfile.ZipFile(repacked, "w") as zf:
         for name, data in contents.items():
-            zf.writestr(name, data)
+            info = zipfile.ZipInfo(name)
+            mode = 0o755 if name in executable else 0o644
+            info.external_attr = (stat.S_IFREG | mode) << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(info, data)
     return repacked
 
 def _stage_form(payload: dict[str, object], kind: str, cid: str,

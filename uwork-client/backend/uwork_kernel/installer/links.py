@@ -33,6 +33,12 @@ from uwork_kernel.installer.links_extract import (
     ComponentArchiveError,
     build_component_archive,
 )
+from uwork_kernel.installer.plugin_edges import (
+    ComponentClaim,
+    InstalledComponentRow,
+    derive_plugin_reference_edges,
+    resolve_account_id,
+)
 from uwork_kernel.platform.errors import CodeMessageError
 
 LOGGER = logging.getLogger("uwork_kernel.installer.links")
@@ -151,7 +157,7 @@ class PluginInstaller:
                 actions.append(ComponentAction(cid, comp.kind, "conflict",
                                                str(row["version"]), rng))
                 continue
-            self._install_component(payload, comp, cid, plugin_id, staging_root, signature)
+            self._install_component(payload, comp, cid, plugin_id, staging_root)
             actions.append(ComponentAction(cid, comp.kind, "installed",
                                            comp.version, rng))
         self._crash("after_components")
@@ -253,15 +259,15 @@ class PluginInstaller:
             archive.unlink(missing_ok=True)
 
     def _install_component(self, payload: Path, comp: ComponentDecl, cid: str,
-                           plugin_id: str, staging_root: Path,
-                           signature: bytes | None) -> None:
+                           plugin_id: str, staging_root: Path) -> None:
         """共享提取：确定性组件归档→核心阶段机（origin=plugin_component）。"""
         archive = staging_root / f"component-{cid}.zip"
         archive.parent.mkdir(parents=True, exist_ok=True)
         try:
             build_component_archive(payload, comp, cid, archive)
+            # 组件归档由已验签插件 payload 本地合成，origin=plugin_component 非市场源
             self._via_core(archive, cid, "plugin_component",
-                           signature, f"plugin:{plugin_id}")
+                           None, f"plugin:{plugin_id}")
         except ComponentArchiveError as exc:
             raise PluginInstallError(exc.code, exc.message) from exc
         finally:
@@ -297,29 +303,35 @@ class PluginInstaller:
     def _record_plugin(self, plugin_id: str, conflicts: list[dict[str, str]],
                        actions: list[ComponentAction]) -> None:
         account_id = self._account_id()
+        claims = [
+            ComponentClaim(a.capability_id, a.required or a.version)
+            for a in actions
+        ]
         with contextlib.closing(self.installer.db_connect()) as conn:
+            installed: dict[str, InstalledComponentRow] = {}
+            for claim in claims:
+                row = conn.execute(
+                    "SELECT version, references_json FROM business_capability_install"
+                    " WHERE scope=? AND capability_id=? AND status!='uninstalled'",
+                    (self.installer.scope, claim.capability_id)).fetchone()
+                if row is None:
+                    continue
+                try:
+                    refs = json.loads(str(row[1]))
+                except ValueError:
+                    refs = []
+                installed[claim.capability_id] = InstalledComponentRow(
+                    str(row[0]), refs if isinstance(refs, list) else [])
+            updates = derive_plugin_reference_edges(
+                plugin_id=plugin_id, account_id=account_id, claims=claims,
+                installed=installed, conflicts=conflicts)
             with conn:
-                for action in actions:  # 引用边登记（§3.9：含 account_id 与版本约束）
-                    if action.action == "conflict":
-                        continue
-                    row = conn.execute(
-                        "SELECT references_json FROM business_capability_install"
-                        " WHERE scope=? AND capability_id=? AND status!='uninstalled'",
-                        (self.installer.scope, action.capability_id)).fetchone()
-                    if row is None:
-                        continue
-                    refs = json.loads(str(row[0]))
-                    refs = [r for r in refs if not (
-                        r.get("kind") == "plugin" and r.get("ref_id") == plugin_id
-                        and r.get("account_id") == account_id)]
-                    refs.append({"kind": "plugin", "ref_id": plugin_id,
-                                 "account_id": account_id,
-                                 "compat_range": action.required or action.version})
+                for update in updates:
                     conn.execute(
-                        "UPDATE business_capability_install SET"
-                        " references_json=? WHERE scope=? AND capability_id=?",
-                        (json.dumps(refs), self.installer.scope,
-                         action.capability_id))
+                        "UPDATE business_capability_install SET references_json=?"
+                        " WHERE scope=? AND capability_id=?",
+                        (json.dumps(update.references), self.installer.scope,
+                         update.capability_id))
                 conn.execute(
                     "UPDATE business_capability_install SET conflict=?"
                     " WHERE scope=? AND capability_id=?",
@@ -330,8 +342,6 @@ class PluginInstaller:
         account_dir = self.installer.account_dir
         if account_dir is not None:
             return account_dir.name
-        from uwork_kernel.installer.recover import resolve_account_id
-
         with contextlib.closing(self.installer.db_connect()) as conn:
             return resolve_account_id(conn, self.installer.data_root, "")
 

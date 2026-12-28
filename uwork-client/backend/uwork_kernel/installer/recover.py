@@ -26,6 +26,13 @@ from uwork_kernel.capability.plugin_manifest import (
     component_capability_id,
     discover_components,
 )
+from uwork_kernel.installer.plugin_edges import (
+    ComponentClaim,
+    InstalledComponentRow,
+    conflict_items,
+    derive_plugin_reference_edges,
+    resolve_account_id,
+)
 
 CAPABILITY_LINK_IN_FIXED_DIR = "CAPABILITY_LINK_IN_FIXED_DIR"  # §3.6③
 INSTALL_MANIFEST_FILENAME = "uwork-install.json"
@@ -226,71 +233,59 @@ def _reconcile_ops(db_path: Path, data_root: Path, scope: str, base_dir: Path,
     return active_targets
 
 
-def resolve_account_id(conn: sqlite3.Connection, data_root: Path, account_id: str) -> str:
-    """裸调（无 account_dir）时回读真实 account_id：已装引用边/账号目录；仍无则非空兜底。"""
-    if account_id:
-        return account_id
-    candidates: set[str] = set()
-    for (raw,) in conn.execute("SELECT references_json FROM business_capability_install"):
-        try:
-            refs = json.loads(str(raw))
-        except ValueError:
-            continue
-        for ref in refs if isinstance(refs, list) else []:
-            if isinstance(ref, dict) and str(ref.get("account_id") or ""):
-                candidates.add(str(ref["account_id"]))
-    accounts = data_root / "accounts"
-    if accounts.is_dir():
-        for entry in accounts.iterdir():
-            if entry.is_dir() and (entry / "platform.db").is_file():
-                candidates.add(entry.name)
-    if len(candidates) == 1:
-        return next(iter(candidates))
-    return "unknown"
-
-
 def _rederive_plugin_edges(conn: sqlite3.Connection, base_dir: Path, scope: str,
                            account_id: str, actions: list[RecoverAction]) -> None:
-    """半写态对账：插件本体已提交而组件引用边未登记→按标准容器重派生（幂等）。"""
+    """半写态对账：插件本体已提交而组件引用边未登记→按标准容器重派生（幂等）。
+
+    与安装登记共用引用边派生纯函数（冲突不写边＋版本区间门单源一致）。
+    """
     account_id = resolve_account_id(conn, base_dir, account_id)
     rows = conn.execute(
-        "SELECT capability_id, directory FROM business_capability_install"
+        "SELECT capability_id, directory, conflict FROM business_capability_install"
         " WHERE scope=? AND kind='plugin' AND status='installed'"
         " AND deleted_at IS NULL", (scope,)).fetchall()
     for row in rows:
         plugin_id, directory = str(row[0]), base_dir / str(row[1])
+        conflicts = conflict_items(row[2])
         try:
             decls = discover_components(directory)
         except (PluginManifestError, OSError, ValueError):
             actions.append(RecoverAction(
                 None, plugin_id, "reference_rederive_skipped", "插件标准容器不可读"))
             continue
-        for decl in decls:
-            if decl.kind not in EXTRACTED_KINDS:
-                continue
-            cid = component_capability_id(decl.kind, decl.name)
+        claims = [
+            ComponentClaim(
+                component_capability_id(decl.kind, decl.name), decl.compat_range)
+            for decl in decls if decl.kind in EXTRACTED_KINDS
+        ]
+        installed: dict[str, InstalledComponentRow] = {}
+        for claim in claims:
             comp = conn.execute(
-                "SELECT references_json FROM business_capability_install"
+                "SELECT version, references_json FROM business_capability_install"
                 " WHERE scope=? AND capability_id=? AND status!='uninstalled'"
-                " AND deleted_at IS NULL", (scope, cid)).fetchone()
+                " AND deleted_at IS NULL", (scope, claim.capability_id)).fetchone()
             if comp is None:
                 continue
             try:
-                refs: list[dict[str, object]] = json.loads(str(comp[0]))
+                refs = json.loads(str(comp[1]))
             except ValueError:
                 refs = []
-            if any(r.get("kind") == "plugin" and r.get("ref_id") == plugin_id
-                   and r.get("account_id") == account_id for r in refs):
+            installed[claim.capability_id] = InstalledComponentRow(
+                str(comp[0]), refs if isinstance(refs, list) else [])
+        updates = derive_plugin_reference_edges(
+            plugin_id=plugin_id, account_id=account_id, claims=claims,
+            installed=installed, conflicts=conflicts)
+        for update in updates:
+            if update.references == installed[update.capability_id].references:
                 continue
-            refs.append({"kind": "plugin", "ref_id": plugin_id,
-                         "account_id": account_id,
-                         "compat_range": decl.compat_range})
             conn.execute(
                 "UPDATE business_capability_install SET references_json=?"
-                " WHERE scope=? AND capability_id=?", (json.dumps(refs), scope, cid))
-            actions.append(RecoverAction(
-                None, cid, "rederive_reference",
-                f"重派生插件 {plugin_id} 引用边（account_id={account_id}）"))
+                " WHERE scope=? AND capability_id=?",
+                (json.dumps(update.references), scope, update.capability_id))
+            if update.added:
+                actions.append(RecoverAction(
+                    None, update.capability_id, "rederive_reference",
+                    f"重派生插件 {plugin_id} 引用边（account_id={account_id}）"))
 
 
 def _scan_orphans(data_root: Path, referenced: set[str]

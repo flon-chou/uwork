@@ -47,7 +47,7 @@ import { errorMessage } from "../copy/errors";
 import { draftImportLink } from "../queries/capabilities";
 import { ChatComposer, type ComposerSpace } from "../components/ChatComposer";
 import { TaskMonitorPanel } from "./chat/TaskMonitorPanel";
-import { contentText, trimContentParts, type CapabilityReference, type ContentPart, type MonitorResource, type MonitorRound } from "../../../shared/chat-capabilities";
+import { contentText, trimContentParts, type CapabilityReference, type ContentPart, type MonitorResource, type MonitorRound, type SlashCommand } from "../../../shared/chat-capabilities";
 import { useAttachmentPanel } from "../components/attachmentPanelStore";
 import { IconDockPanel } from "../components/DockLauncher";
 import { IconTaskMonitor } from "../components/ui/TaskMonitorIcon";
@@ -211,6 +211,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   const value = contentText(parts);
   const setValue = (text: string): void => { setParts([{ type: "text", text }]); setResetKey((key) => key + 1); };
   const [references, setReferences] = useState<CapabilityReference[]>([]);
+  const [commands, setCommands] = useState<SlashCommand[]>([]);
   const [historyRefs, setHistoryRefs] = useState<CapabilityReference[]>([]);
   const [referencesState, setReferencesState] = useState<"loading" | "error" | "ready">("loading");
   const [monitorOpen, setMonitorOpen] = useState(true);
@@ -459,6 +460,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     }).then((result) => {
       if (result.status !== 200 || !Array.isArray(result.body.capabilities)) { setReferencesState("error"); return; }
       setReferences(result.body.capabilities);
+      setCommands(Array.isArray(result.body.commands) ? result.body.commands : []);
       setReferencesState("ready");
     }).catch(() => { setReferencesState("error"); });
   }, [activeOwner, effectiveSpaceId]);
@@ -1626,6 +1628,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       onPartsChange={setParts}
       resetKey={resetKey}
       references={references}
+      commands={commands}
       snapshots={historyRefs}
       referencesState={referencesState}
       onReferencesRetry={loadReferences}

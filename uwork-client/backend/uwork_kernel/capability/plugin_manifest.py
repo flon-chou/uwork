@@ -349,24 +349,17 @@ def load_cli_manifest(payload: Path, *, plugin_name: str | None = None) -> dict[
         raise PluginManifestError(CAPABILITY_MANIFEST_INVALID, "cli.json 须为普通文件")
     raw = _load_json(path)
     name = raw.get("name")
-    if (
-        not isinstance(name, str) or _CLI_NAME_RE.match(name) is None
-        or ".." in name
-    ):
+    if not isinstance(name, str) or _CLI_NAME_RE.match(name) is None or ".." in name:
         raise PluginManifestError(CAPABILITY_MANIFEST_INVALID, "cli.json name 非法")
     command = raw.get("command")
     if not isinstance(command, str) or not command.strip():
         raise PluginManifestError(CAPABILITY_MANIFEST_INVALID, "cli.json 缺 command")
     posix = PurePosixPath(command)
-    if (
-        "\\" in command or posix.is_absolute()
-        or ".." in posix.parts or not command.strip()
-    ):
+    if "\\" in command or posix.is_absolute() or ".." in posix.parts:
         raise PluginManifestError(CAPABILITY_MANIFEST_INVALID, "cli.json command 路径非法")
     args = raw.get("args")
-    if args is not None and (
-        not isinstance(args, list) or any(not isinstance(arg, str) for arg in args)
-    ):
+    if args is not None and (not isinstance(args, list)
+                             or any(not isinstance(arg, str) for arg in args)):
         raise PluginManifestError(CAPABILITY_MANIFEST_INVALID, "cli.json args 须为字符串数组")
     env = raw.get("env")
     if env is not None:
@@ -393,9 +386,6 @@ def _validate_env_map(value: Any, label: str) -> None:
     if not isinstance(value, dict):
         raise PluginManifestError(CAPABILITY_MANIFEST_INVALID, f"cli.json {label} 须为对象")
     for key, item in value.items():
-        if (
-            not isinstance(key, str) or _ENV_KEY_RE.match(key) is None
-            or not isinstance(item, str)
-        ):
+        if not isinstance(key, str) or _ENV_KEY_RE.match(key) is None or not isinstance(item, str):
             raise PluginManifestError(
                 CAPABILITY_MANIFEST_INVALID, f"cli.json {label} 项非法：{key!r}")

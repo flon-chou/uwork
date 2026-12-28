@@ -18,6 +18,7 @@ from uwork_kernel.attachment.store import (
     attachment_meta_of,
     fill_refs_by_block_ids,
 )
+from uwork_kernel.capability.commands import prepare_user_message
 from uwork_kernel.capability.references import ReferenceDirectory
 from uwork_kernel.dispatch.binding import (
     complete_binding,
@@ -278,11 +279,14 @@ class ChatSendService:
         snapshots = await validate_references(
             self._references, payload,
             space_id=space_context(self._db_path, record, payload))
+        prepared = prepare_user_message(
+            getattr(self._references, "assembly", None), payload.text,
+            payload.content_parts)
         message, block_ids = user_message(
-            record.client_message_id, payload.text, metas,
-            content_parts=[p.model_dump() for p in payload.content_parts]
-            if payload.content_parts is not None else None,
+            record.client_message_id, prepared.text, metas,
+            content_parts=prepared.content_parts,
             capability_references=snapshots,
+            extra_metadata=prepared.extra_metadata,
         )
         for attachment_id in attached_ids:
             self._attachments.add_ref(

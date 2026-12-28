@@ -35,6 +35,11 @@ from agentscope.permission import (
 )
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from uwork_kernel.capability.commands import (
+    command_metadata_from_inputs,
+    command_rules_of,
+    is_command_rule_source,
+)
 from uwork_kernel.platform import runtime_paths
 from uwork_kernel.platform.path_policy import (
     BASH_SUBSTRING_DENY,
@@ -94,7 +99,10 @@ def _drop_stale_entries(context: PermissionContext) -> None:
         context.working_directories.pop(path, None)
     for rules_map in (context.deny_rules, context.ask_rules, context.allow_rules):
         for tool in list(rules_map):
-            kept = [r for r in rules_map[tool] if r.source != SPACE_RULE_SOURCE]
+            kept = [
+                r for r in rules_map[tool]
+                if r.source != SPACE_RULE_SOURCE and not is_command_rule_source(r.source)
+            ]
             if kept:
                 rules_map[tool] = kept
             else:
@@ -106,6 +114,7 @@ def apply_space_policy(
     *,
     execution_root: Path,
     folder_paths: list[str],
+    command_metadata: dict[str, Any] | None = None,
 ) -> None:
     """每轮策略应用（§8.4/§8.5）：目录重建＋黑名单预置＋AGENTS.md 硬拒。
 
@@ -154,6 +163,8 @@ def apply_space_policy(
                 source=SPACE_RULE_SOURCE,
             )
         )
+    for rule in command_rules_of(command_metadata):
+        engine.add_rule(rule)
 
 
 class SpacePolicyMiddleware(MiddlewareBase):
@@ -181,6 +192,8 @@ class SpacePolicyMiddleware(MiddlewareBase):
                 context,
                 execution_root=self.execution_root,
                 folder_paths=self.folder_paths,
+                command_metadata=command_metadata_from_inputs(
+                    input_kwargs.get("inputs")),
             )
         async for item in next_handler(**input_kwargs):
             yield item

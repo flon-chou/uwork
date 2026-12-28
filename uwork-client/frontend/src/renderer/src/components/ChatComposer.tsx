@@ -13,7 +13,7 @@ import { ComposerAttachments } from "../pages/chat/AttachmentList";
 import type { AttachmentView } from "../api";
 import type { ModelRow } from "../api";
 import type { PermissionMode } from "../pages/chat/UWorkChatProvider";
-import { contentText, type CapabilityKind, type CapabilityReference, type ContentPart } from "../../../shared/chat-capabilities";
+import { contentText, type CapabilityKind, type CapabilityReference, type ContentPart, type SlashCommand } from "../../../shared/chat-capabilities";
 import { isMacPlatform } from "../../../shared/basic-settings";
 import { onShortcut, registerCommandAvailability } from "../shortcuts";
 import "./chat-composer.css";
@@ -22,6 +22,7 @@ export type ComposerSpace = ModelPolicySpace;
 
 const KINDS: CapabilityKind[] = ["skill", "plugin", "connector"];
 const KIND_LABEL: Record<CapabilityKind, string> = { skill: "技能", plugin: "插件", connector: "连接器" };
+type PanelKind = CapabilityKind | "command";
 
 export interface ChatComposerProps {
   /** 发送方式（US-CLI-202；§11.18.3）：enter＝Enter 发送；modifier_enter＝Mod+Enter 发送 */
@@ -31,6 +32,8 @@ export interface ChatComposerProps {
   onPartsChange: (parts: ContentPart[]) => void;
   resetKey: number;
   references: CapabilityReference[];
+  /** 插件命令目录（/插件名:命令）；缺省空＝不显示命令类。 */
+  commands?: SlashCommand[];
   /** 历史/编辑载入的展示快照：仅供标签命名，不进 / 候选（A-3）。 */
   snapshots?: CapabilityReference[];
   referencesState: "loading" | "error" | "ready";
@@ -108,7 +111,7 @@ function fromSlots(slots: SlotConfigType[]): ContentPart[] {
 }
 
 export function ChatComposer(props: ChatComposerProps) {
-  const { parts, onPartsChange, resetKey, references, snapshots = [], referencesState, onReferencesRetry,
+  const { parts, onPartsChange, resetKey, references, commands = [], snapshots = [], referencesState, onReferencesRetry,
     onSubmit, onInterrupt, models, modelId, onModelChange,
     spaces, spaceId, onSpaceChange, onSpacesChanged, spacesLoading = false,
     spacesLoadError = false, onSpacesRetry, spaceLocked, running, awaitingConfirmation,
@@ -136,7 +139,7 @@ export function ChatComposer(props: ChatComposerProps) {
   const refsById = useMemo(() => new Map([...snapshots, ...references].map((ref) => [ref.capability_id, ref])), [references, snapshots]);
   const [slots, setSlots] = useState<SlotConfigType[]>(() => toSlots(parts, refsById));
   const [layer, setLayer] = useState<Trigger | null>(null);
-  const [kind, setKind] = useState<CapabilityKind>("skill");
+  const [kind, setKind] = useState<PanelKind>(() => (commands.length > 0 ? "command" : "skill"));
   const [active, setActive] = useState(0);
   const dismissedTrigger = useRef<string | null>(null);
   const layerRootRef = useRef<HTMLDivElement | null>(null);
@@ -149,20 +152,38 @@ export function ChatComposer(props: ChatComposerProps) {
   const busy = running || awaitingConfirmation || waitingAdmission;
   const text = contentText(parts);
   const canSend = text.trim() !== "" && !busy && !loading && !catalogUnavailable && modelId !== null && models.some((model) => model.model_id === modelId && model.is_available);
+  const availableKinds = useMemo<PanelKind[]>(
+    () => (commands.length > 0 ? ["command", ...KINDS] : KINDS),
+    [commands.length],
+  );
+  useEffect(() => {
+    if (kind === "command" && commands.length === 0) setKind("skill");
+  }, [kind, commands.length]);
+  const commandCandidates = useMemo(() => {
+    const query = (layer?.query ?? "").toLowerCase();
+    return commands.filter((cmd) => query === ""
+      || cmd.key.toLowerCase().includes(query) || cmd.name.toLowerCase().includes(query)
+      || cmd.plugin.toLowerCase().includes(query) || cmd.description.toLowerCase().includes(query));
+  }, [commands, layer]);
   const candidates = useMemo(() => {
     const query = (layer?.query ?? "").toLowerCase();
-    return references.filter((ref) => ref.kind === kind
+    return kind === "command" ? [] : references.filter((ref) => ref.kind === kind
       && (query === "" || ref.display_name.toLowerCase().includes(query) || ref.summary.toLowerCase().includes(query)));
   }, [references, kind, layer]);
-  const activeIndex = candidates.length === 0 ? -1 : Math.min(active, candidates.length - 1);
-  const current = activeIndex >= 0 ? candidates[activeIndex] : undefined;
+  const activeCount = kind === "command" ? commandCandidates.length : candidates.length;
+  const activeIndex = activeCount === 0 ? -1 : Math.min(active, activeCount - 1);
+  const current = kind === "command"
+    ? (activeIndex >= 0 ? commandCandidates[activeIndex] : undefined)
+    : (activeIndex >= 0 ? candidates[activeIndex] : undefined);
+  const currentCommand = kind === "command" ? current as SlashCommand | undefined : undefined;
+  const currentRef = kind !== "command" ? current as CapabilityReference | undefined : undefined;
   const indexByCapability = useMemo(
     () => new Map(candidates.map((ref, index) => [ref.capability_id, index])),
     [candidates],
   );
 
   // 候选高亮只在类别或查询词变化时回到首项；按键抬起/光标移动不得覆盖上下键选择。
-  useEffect(() => { setActive(0); }, [kind, layer?.query]);
+  useEffect(() => { setActive(0); }, [kind, layer?.query, commands.length]);
   useEffect(() => {
     if (layer === null || activeIndex < 0) return;
     const node = layerRootRef.current?.querySelector<HTMLElement>(".uw-cap-layer-item.is-active");
@@ -210,25 +231,43 @@ export function ChatComposer(props: ChatComposerProps) {
     dismissedTrigger.current = null;
     return true;
   };
-  const insertCurrent = (): boolean => current !== undefined && insertRef(current);
+  const insertCommand = (command: SlashCommand): boolean => {
+    if (layer === null) return false;
+    const sel = window.getSelection();
+    if (savedRange.current !== null && sel !== null) {
+      sel.removeAllRanges();
+      sel.addRange(savedRange.current);
+    }
+    senderRef.current?.insert([{ type: "text", value: `/${command.key} ` }], "cursor", layer.replace);
+    setLayer(null);
+    dismissedTrigger.current = null;
+    return true;
+  };
+  const insertCurrent = (): boolean => {
+    if (kind === "command") return currentCommand !== undefined && insertCommand(currentCommand);
+    return currentRef !== undefined && insertRef(currentRef);
+  };
 
   const handleKeyDown = (event: KeyboardEvent<Element>) => {
     if (composing.current || event.nativeEvent.isComposing) return false;
     if (layer !== null) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
-        if (candidates.length > 0) {
+        if (activeCount > 0) {
           const delta = event.key === "ArrowDown" ? 1 : -1;
           setActive((index) => {
-            const clamped = Math.min(index, candidates.length - 1);
-            return (clamped + delta + candidates.length) % candidates.length;
+            const clamped = Math.min(index, activeCount - 1);
+            return (clamped + delta + activeCount) % activeCount;
           });
         }
         return false;
       }
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
         event.preventDefault();
-        setKind((value) => KINDS[(KINDS.indexOf(value) + (event.key === "ArrowRight" ? 1 : KINDS.length - 1)) % KINDS.length]);
+        setKind((value) => availableKinds[
+          (availableKinds.indexOf(value) + (event.key === "ArrowRight" ? 1 : availableKinds.length - 1))
+          % availableKinds.length
+        ] ?? "skill");
         setActive(0);
         return false;
       }
@@ -266,12 +305,14 @@ export function ChatComposer(props: ChatComposerProps) {
         size="small"
         tabBarGutter={16}
         activeKey={kind}
-        onChange={(key) => { setKind(key as CapabilityKind); setActive(0); }}
+        onChange={(key) => { setKind(key as PanelKind); setActive(0); }}
         styles={{
           header: { marginBottom: "var(--uw-space-1)" },
           item: { padding: "4px 0", fontSize: "var(--uw-text-sm)", lineHeight: 1.4 },
         }}
-        items={KINDS.map((value) => ({ key: value, label: KIND_LABEL[value] }))}
+        items={availableKinds.map((value) => ({
+          key: value, label: value === "command" ? "命令" : KIND_LABEL[value],
+        }))}
       />
       {referencesState === "loading" && (
         <Typography.Text type="secondary" className="uw-cap-layer-state">能力目录加载中…</Typography.Text>
@@ -282,7 +323,35 @@ export function ChatComposer(props: ChatComposerProps) {
           <Button size="small" type="link" onClick={onReferencesRetry}>重试</Button>
         </div>
       )}
-      {referencesState === "ready" && (
+      {referencesState === "ready" && kind === "command" && (
+        <DataList
+          items={commandCandidates}
+          rowKey="key"
+          empty="当前分类无匹配命令"
+          className="uw-cap-layer-list"
+          itemClassName="uw-cap-layer-row"
+          render={(command) => {
+            const index = commandCandidates.findIndex((item) => item.key === command.key);
+            const isActive = currentCommand?.key === command.key;
+            return (
+              <div
+                className={`uw-cap-layer-item${isActive ? " is-active" : ""}`}
+                role="option"
+                aria-selected={isActive}
+                onMouseEnter={() => setActive(index)}
+                onClick={() => { setActive(index); insertCommand(command); }}
+              >
+                <span className="uw-cap-layer-name">/{command.key}</span>
+                <span className="uw-cap-layer-summary">
+                  {command.description}{command.argument_hint !== "" ? ` · ${command.argument_hint}` : ""}
+                </span>
+                <span className="uw-cap-layer-origin">{command.plugin}</span>
+              </div>
+            );
+          }}
+        />
+      )}
+      {referencesState === "ready" && kind !== "command" && (
         <DataList
           items={candidates}
           rowKey="capability_id"
@@ -291,7 +360,7 @@ export function ChatComposer(props: ChatComposerProps) {
           itemClassName="uw-cap-layer-row"
           render={(ref) => {
             const index = indexByCapability.get(ref.capability_id) ?? 0;
-            const isActive = current?.capability_id === ref.capability_id;
+            const isActive = currentRef?.capability_id === ref.capability_id;
             return (
               <div
                 className={`uw-cap-layer-item${isActive ? " is-active" : ""}${ref.selectable ? "" : " is-disabled"}`}
@@ -370,7 +439,7 @@ export function ChatComposer(props: ChatComposerProps) {
             submitType="enter"
             suffix={false}
             autoSize={{ minRows: 3, maxRows: 6 }}
-            placeholder="输入问题或任务，/ 引用能力"
+            placeholder={commands.length > 0 ? "输入问题或任务，/ 引用能力或命令" : "输入问题或任务，/ 引用能力"}
             aria-label="输入问题或任务"
             header={attachments.length > 0
               ? (

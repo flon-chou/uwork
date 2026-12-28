@@ -24,11 +24,34 @@ import { capabilityDownloadsDir, dataRoot } from "./paths";
 import { reservePath, releasePath } from "./local-data";
 import { deliverBackgroundEvent } from "./notifications";
 import { projectReference } from "./chat-monitor-projection";
+import type { SlashCommand } from "../shared/chat-capabilities";
 import { withTraceHeader } from "./trace";
 
 interface IpcResult {
   status: number;
   body: Record<string, unknown>;
+}
+
+/** 命令目录安全投影白名单：仅 key/plugin/name/description/argument_hint/allowed_tools。 */
+function projectCommand(value: unknown): SlashCommand | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const clean = (item: unknown, limit: number): string =>
+    typeof item === "string" ? item.replace(/[\u0000-\u001f]/g, " ").slice(0, limit) : "";
+  const key = clean(raw.key, 160);
+  const plugin = clean(raw.plugin, 64);
+  const name = clean(raw.name, 128);
+  if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?:\S+$/.test(key) || plugin === "" || name === "") return null;
+  const tools = Array.isArray(raw.allowed_tools)
+    ? raw.allowed_tools.filter((item): item is string => typeof item === "string")
+      .map((item) => item.replace(/[\u0000-\u001f]/g, " ").slice(0, 128)).slice(0, 32)
+    : [];
+  return {
+    key, plugin, name,
+    description: clean(raw.description, 200),
+    argument_hint: clean(raw.argument_hint, 80),
+    allowed_tools: tools,
+  };
 }
 
 /** 图标资产读取面上限（与服务端 512KB 一致；超限按失败回退）。 */
@@ -159,9 +182,13 @@ export function registerCapabilitiesIpc(): void {
     const result = await kernelTicketJson(`/v1/capabilities/references?${query}`);
     if (result.status !== 200) return { status: result.status, body: { detail: "能力目录读取失败" } };
     const rows = Array.isArray(result.body.capabilities) ? result.body.capabilities : [];
+    const commands = Array.isArray(result.body.commands) ? result.body.commands : [];
     return {
       status: 200,
-      body: { capabilities: rows.map(projectReference).filter((item) => item !== null) },
+      body: {
+        capabilities: rows.map(projectReference).filter((item) => item !== null),
+        commands: commands.map(projectCommand).filter((item) => item !== null),
+      },
     };
   });
 

@@ -27,6 +27,7 @@ from uwork_kernel.api.chat_errors import (
 )
 from uwork_kernel.api.team import register_team_route
 from uwork_kernel.api.title import register_title_route
+from uwork_kernel.capability.commands import list_command_catalog
 from uwork_kernel.capability.references import ReferenceDirectory, ReferenceError
 from uwork_kernel.dispatch.branch import (
     BranchCommand,
@@ -172,7 +173,13 @@ def build_chat_router(
             raise HTTPException(503, detail={"message": "能力目录尚未就绪"})
         try:
             entries = await references.read(space_id=space_id)
-            return {"capabilities": [item.view for item in entries.values()]}
+            commands = list_command_catalog(
+                references.assembly,
+                excluded=references.disabled | references.policy_excluded)
+            return {
+                "capabilities": [item.view for item in entries.values()],
+                "commands": commands,
+            }
         except ReferenceError as exc:
             raise chat_http_error(exc) from exc
 

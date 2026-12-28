@@ -2,6 +2,15 @@
 export type CapabilityKind = "skill" | "plugin" | "connector";
 export type ContentPart = { type: "text"; text: string }
   | { type: "capability"; capability_id: string; kind: CapabilityKind };
+/** 插件命令（com.uwork/commands/*.md）下发目录行：仅展示与权限元数据，不含命令正文。 */
+export interface SlashCommand {
+  key: string;
+  plugin: string;
+  name: string;
+  description: string;
+  argument_hint: string;
+  allowed_tools: string[];
+}
 export interface CapabilityReference {
   capability_id: string;
   kind: CapabilityKind;

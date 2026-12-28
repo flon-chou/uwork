@@ -460,3 +460,51 @@ describe("修正轮 3：U6/D10 样式契约", () => {
     expect(css).toMatch(/\.uw-cap-layer-summary\s*\{[^}]*text-overflow:\s*ellipsis/s);
   });
 });
+
+describe("S2a 插件命令 slash 面板", () => {
+  const cmd = {
+    key: "demo-plugin:status", plugin: "demo-plugin", name: "status",
+    description: "查看任务状态", argument_hint: "<范围>", allowed_tools: ["Read"],
+  };
+  afterEach(() => { vi.unstubAllGlobals(); window.localStorage.clear(); });
+
+  it("有命令时浮层出现命令类，输入 / 默认列命令并可插入 /插件名:命令", async () => {
+    const parts: Array<{ type: string; text?: string }> = [{ type: "text", text: "" }];
+    let latest = "";
+    function CmdComposer() {
+      const [state, setState] = useState<ChatComposerProps["parts"]>([{ type: "text", text: "" }]);
+      return <ChatComposer {...baseProps} commands={[cmd]} models={[model("m-a")]} modelId="m-a"
+        parts={state} onPartsChange={(next) => { latest = next.map((p) => p.type === "text" ? p.text : "").join(""); setState(next); }} />;
+    }
+    wrapper(<CmdComposer />);
+    const input = screen.getByRole("textbox");
+    await userEvent.type(input, "/");
+    expect(await screen.findByRole("dialog", { name: "选择能力引用" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "命令" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "技能" })).toBeInTheDocument();
+    expect(screen.getByText("/demo-plugin:status")).toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(latest).toContain("/demo-plugin:status "));
+    void parts;
+  });
+
+  it("命令候选按查询词过滤，未匹配时不显示", async () => {
+    wrapper(<StatefulComposer models={[model("m-a")]} modelId="m-a"
+      commands={[cmd]} references={[]} referencesState="ready" />);
+    const input = screen.getByRole("textbox");
+    await userEvent.type(input, "/demo");
+    expect(await screen.findByText("/demo-plugin:status")).toBeInTheDocument();
+    await userEvent.clear(input);
+    await userEvent.type(input, "/zzz");
+    await waitFor(() => expect(screen.queryByText("/demo-plugin:status")).toBeNull());
+  });
+
+  it("无命令时不出现命令类（保持既有三类能力面板）", async () => {
+    wrapper(<StatefulComposer models={[model("m-a")]} modelId="m-a"
+      references={[]} referencesState="ready" />);
+    await userEvent.type(screen.getByRole("textbox"), "/");
+    expect(await screen.findByRole("dialog", { name: "选择能力引用" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "命令" })).toBeNull();
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
+  });
+});

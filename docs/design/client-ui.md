@@ -54,7 +54,7 @@
 - 中性表面梯终值（2026-12 瓷白/冷石墨改版）：暗轴六档 `#08090B→#0E1012→#141619→#1A1D21→#22262B→#2B3036`；亮轴 `#E3E7EB→#E9EDF0→#F0F3F6→#F8F9FA→#FFFFFF`（sidebar→sunken→canvas→container→elevated；亮轴 layout 与 canvas 同值 `#F0F3F6`）。两轴为冷调中性阶（蓝灰微偏），相邻 ΔL*≥2、侧栏与画布 ΔL*≥2.5 实测达标。
 - 主色双职分离：填充用 `--uw-action-primary`，文字/图标用 `--uw-action-primary-text`；divider 恒 `color-mix(in srgb, var(--uw-text-primary) 10%, transparent)`。
 - 明度切换同步设置根元素 `color-scheme`，布局位移为 0，antd 轴与 CSS 轴同次生效。
-- 持久化：`settings.device.json` schema v2 `appearance.selection`（七值域）＋`appearance.font_size`（小/标准/大三档，仅对话区缩放；2026-12-02 六轮反馈）；v1 旧 mode 迁移映射为 selection，旧 theme 字段解构后只忽略（不报损坏、不形成第二外观轴）；App 启动同批恢复，主进程首帧以共享解析函数计算明度、设 `nativeTheme.themeSource`（system 跟随 OS，其余按固定明度钉住）与中性窗口底色（亮 `#E9EDF0`／暗 `#08090B`）。
+- 持久化：`settings.device.json` schema v2 `appearance.selection`（七值域）＋`appearance.font_size`（小/标准/大三档，仅对话区缩放；2026-12-02 六轮反馈）；v1 旧 mode 迁移映射为 selection，旧 theme 字段解构后只忽略（不报损坏、不形成第二外观轴）；App 启动同批恢复，主进程首帧以共享解析函数计算明度、设 `nativeTheme.themeSource`（system 跟随 OS，其余按固定明度钉住）与中性窗口底色（亮 `#E9EDF0`／暗 `#08090B`）；运行期经 `settings:setAppearance` 切换时主进程同步更新 `nativeTheme.themeSource`（2026-12-28：保证 webview 的 `prefers-color-scheme` 与界面明度一致，避免亮色界面下外站文本仍按深色解析成白字）。
 
 ## 4. 交互态与界面状态纪律
 

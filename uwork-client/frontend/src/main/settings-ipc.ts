@@ -7,11 +7,11 @@
  * 本文件只做 electron 挂接；渲染层零 electron 导入。
  */
 
-import { ipcMain } from "electron";
+import { ipcMain, nativeTheme } from "electron";
 import { dataRoot } from "./paths";
 import { loadDeviceSettings, saveDeviceSettings } from "./settings";
 import { activeAccountId, authedJsonDirect, currentBearerToken, supervisor } from "./auth";
-import { isAppearanceFontSize, isAppearanceSelection } from "../shared/appearance";
+import { isAppearanceFontSize, isAppearanceSelection, THEME_BRIGHTNESS } from "../shared/appearance";
 
 export function registerSettingsIpc(): void {
   ipcMain.handle("settings:getAppearance", async (): Promise<{ selection: string; font_size: string }> => {
@@ -26,6 +26,9 @@ export function registerSettingsIpc(): void {
         throw new Error(`非法外观选择：${String(selection)}`);
       }
       saveDeviceSettings(dataRoot(), { appearance: { selection } });
+      // 运行期切换同步原生明度轴（与启动口径一致）：webview 的 prefers-color-scheme 跟随 themeSource，
+      // 不同步会停留在旧明度（切到浅色后 webview 仍按深色解析 → 白字叠浅底不可读）。
+      nativeTheme.themeSource = selection === "system" ? "system" : THEME_BRIGHTNESS[selection];
       return { selection, recovered: false };
     },
   );

@@ -1,5 +1,6 @@
 import {
   Alert,
+  App,
   Button,
   Descriptions,
   Empty,
@@ -8,7 +9,6 @@ import {
   Skeleton,
   Space,
   Table,
-  Tooltip,
   Typography,
   theme,
 } from 'antd';
@@ -16,27 +16,39 @@ import type {TableColumnsType} from 'antd';
 import {useQuery} from '@tanstack/react-query';
 import {useEffect, useState, type CSSProperties, type ReactNode} from 'react';
 import {useNavigate} from 'react-router';
-import {ApiRequestError} from '@/api/http';
+import {ApiRequestError, formatApiError} from '@/api/http';
 import {
   capabilityErrorText,
+  importExternalMcp,
+  publishVersion,
   readVersionContent,
+  syncExternalSkills,
   type Capability,
   type CapabilityKind,
+  type ExternalSource,
 } from '@/api/catalog';
 import CapabilityIcon from '@/components/CapabilityIcon';
+import ConfirmChange from '@/components/ConfirmChange';
 import DetailDrawer from '@/components/DetailDrawer';
 import MarketChip from '@/components/market/MarketChip';
 import StatusTag from '@/components/StatusTag';
 import {useThemeMode} from '@/theme/ThemeProvider';
+import {CapabilityActions, CapabilityDeleteDialog} from '../catalog/VersionActions';
 import {
-  CapabilityActions,
-  CapabilityDeleteAction,
-  VersionActions,
-} from '../catalog/VersionActions';
-import {capabilityIconBinding, capabilityMeta, capabilitySourceLabel} from './capabilityMeta';
+  canDelete,
+  canEditContent,
+  canEditInfo,
+  canPublish,
+  canRefreshUpstream,
+  canUploadVersion,
+  capabilityIconBinding,
+  capabilityMeta,
+  capabilitySourceLabel,
+} from './capabilityMeta';
 import {skillEditorPath} from './CapabilityCreateChooser';
 import ConnectorEditModal from './ConnectorEditModal';
 import EditInfoModal from './EditInfoModal';
+import GatedButton from './GatedButton';
 import MarketMarkdown from './MarketMarkdown';
 import '@/theme/market.css';
 
@@ -84,6 +96,43 @@ function errorText(cause: unknown, fallback: string): string {
   return cause instanceof ApiRequestError
     ? capabilityErrorText(cause.problem.code, cause.problem.detail)
     : fallback;
+}
+
+/** 幂等键：单次刷新一个键（RFC 4122；旧浏览器回落时间基）。 */
+function newIdempotencyKey(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  return `idem-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+/** 上游刷新目标：技能走第三方目录重同步（可产出新草稿版本）；魔搭 MCP 走元数据刷新；其余来源无上游。 */
+type UpstreamTarget =
+  | {resource: 'skill'; source: ExternalSource; externalId: string}
+  | {resource: 'mcp'; publisher: string};
+
+function upstreamTargetOf(capability: Capability): UpstreamTarget | null {
+  const externalId = capability.source_external_id ?? '';
+  if (externalId === '') {
+    return null;
+  }
+  if (
+    capability.kind === 'skill'
+    && (capability.source_type === 'skillhub' || capability.source_type === 'modelscope')
+  ) {
+    return {resource: 'skill', source: capability.source_type, externalId};
+  }
+  if (
+    capability.kind === 'connector'
+    && capability.source_type === 'modelscope'
+    && externalId.startsWith('mcp/')
+  ) {
+    const publisher = externalId.slice('mcp/'.length);
+    if (publisher !== '') {
+      return {resource: 'mcp', publisher};
+    }
+  }
+  return null;
 }
 
 function formatBytes(size: number): string {
@@ -303,15 +352,24 @@ export default function CapabilityDetailDrawer({
 }) {
   const {token} = theme.useToken();
   const {resolved} = useThemeMode();
+  const {message} = App.useApp();
   const navigate = useNavigate();
   // 编辑信息弹窗（三类共用；hooks 须在 capability 判空前调用，保持顺序稳定）
   const [editOpen, setEditOpen] = useState(false);
-  // 连接器「编辑连接」弹窗（与卡片同口径，T0-1）
+  // 连接器「编辑连接」弹窗（唯一内容声明编辑入口）
   const [connectorEditOpen, setConnectorEditOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [upstreamPublish, setUpstreamPublish] = useState<string | null>(null);
   // 内容预览所选版本（null＝默认当前发布版本；切换能力时复位）
   const [previewVersion, setPreviewVersion] = useState<string | null>(null);
   useEffect(() => {
     setPreviewVersion(null);
+    setDeleteOpen(false);
+    setPublishOpen(false);
+    setUpstreamPublish(null);
   }, [capability?.capability_id]);
   const capabilityId = capability?.capability_id;
   const versions = capability?.versions ?? [];
@@ -331,6 +389,82 @@ export default function CapabilityDetailDrawer({
   });
   if (!capability) return null;
   const meta = capabilityMeta(capability.kind);
+  const draftVersion = versions.find(item => item.status === 'draft');
+  const hasDraft = draftVersion !== undefined;
+  const editContentGate = canEditContent(capability.status, capability.kind, hasDraft);
+  const editInfoGate = canEditInfo(capability.status, capability.kind, hasDraft);
+  const uploadGate = canUploadVersion(capability.status, capability.kind, hasDraft);
+  const publishGate = canPublish(capability.status, capability.kind, hasDraft);
+  const deleteGate = canDelete(capability.status, capability.kind, hasDraft);
+  const refreshGate = canRefreshUpstream(capability.status, capability.kind, hasDraft);
+  const upstreamTarget = upstreamTargetOf(capability);
+
+  const publishDraft = async () => {
+    if (!draftVersion) return;
+    setPublishing(true);
+    try {
+      await publishVersion(capability.capability_id, draftVersion.version);
+      message.success(`版本 ${draftVersion.version} 已发布`);
+      setPublishOpen(false);
+      onChanged();
+    } finally {
+      setPublishing(false);
+    }
+  };
+  const publishUpstream = async () => {
+    if (upstreamPublish === null) return;
+    setPublishing(true);
+    try {
+      await publishVersion(capability.capability_id, upstreamPublish);
+      message.success(`版本 ${upstreamPublish} 已发布`);
+      setUpstreamPublish(null);
+      onChanged();
+    } finally {
+      setPublishing(false);
+    }
+  };
+  const refreshUpstream = async () => {
+    if (upstreamTarget === null) return;
+    setRefreshing(true);
+    try {
+      const outcome = upstreamTarget.resource === 'skill'
+        ? await syncExternalSkills(
+            upstreamTarget.source,
+            [{external_id: upstreamTarget.externalId}],
+            newIdempotencyKey(),
+          )
+        : await importExternalMcp([{publisher: upstreamTarget.publisher}], newIdempotencyKey());
+      const item = outcome.items[0];
+      if (item === undefined || item.status !== 'succeeded') {
+        const reason = [item?.error ?? '刷新失败，请稍后重试', item?.error_code]
+          .filter(Boolean)
+          .join('，');
+        message.error(reason);
+        return;
+      }
+      if (item.result === 'version_added') {
+        message.success(
+          item.version ? `已同步上游新版本 v${item.version}` : '已同步上游新版本',
+        );
+        if (item.version) {
+          setUpstreamPublish(item.version);
+        }
+      } else if (item.result === 'refreshed') {
+        message.success(
+          upstreamTarget.resource === 'mcp' ? '已刷新元信息' : '上游无新版本，已刷新元信息',
+        );
+      } else if (item.result === 'unchanged') {
+        message.info('已是最新，无变化');
+      }
+      onChanged();
+    } catch (cause) {
+      const failure = formatApiError(cause, '刷新失败，请稍后重试');
+      message.error(`${failure.detail}${failure.code ? `（${failure.code}）` : ''}`);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   return (
     <DetailDrawer
       open={open}
@@ -343,45 +477,45 @@ export default function CapabilityDetailDrawer({
       onClose={onClose}
       width={720}
       footer={
-        <Space>
-          {capability.status === 'retired' ? (
-            <Tooltip title={`该${meta.label}已下架，不能上传新版`}>
-              <span>
-                <Button disabled>上传新版</Button>
-              </span>
-            </Tooltip>
-          ) : (
-            <Button onClick={() => onUpload(capability)}>上传新版</Button>
-          )}
+        <Space wrap>
           {capability.kind === 'skill' && (
-            capability.status === 'retired' ? (
-              <Tooltip title="该技能已下架，不能编辑或发布草稿">
-                <span>
-                  <Button disabled>编辑</Button>
-                </span>
-              </Tooltip>
-            ) : (
-              <Button onClick={() => navigate(skillEditorPath(capability.capability_id))}>
-                编辑
-              </Button>
-            )
+            <GatedButton
+              gate={editContentGate}
+              onClick={() => navigate(skillEditorPath(capability.capability_id))}>
+              编辑
+            </GatedButton>
           )}
           {capability.kind === 'connector' && (
-            capability.status === 'retired' ? (
-              <Tooltip title="该连接器已下架，不能编辑连接">
-                <span>
-                  <Button disabled>编辑连接</Button>
-                </span>
-              </Tooltip>
-            ) : (
-              <Button onClick={() => setConnectorEditOpen(true)}>编辑连接</Button>
-            )
+            <GatedButton gate={editContentGate} onClick={() => setConnectorEditOpen(true)}>
+              编辑连接
+            </GatedButton>
           )}
-          <Button onClick={() => setEditOpen(true)}>编辑信息</Button>
+          <GatedButton gate={editInfoGate} onClick={() => setEditOpen(true)}>
+            编辑信息
+          </GatedButton>
+          <GatedButton gate={uploadGate} onClick={() => onUpload(capability)}>
+            上传新版
+          </GatedButton>
+          {draftVersion && (
+            <GatedButton
+              gate={publishGate}
+              loading={publishing}
+              onClick={() => setPublishOpen(true)}>
+              发布
+            </GatedButton>
+          )}
           <CapabilityActions capability={capability} onChanged={onChanged} />
-          {capability.status !== 'published' ? (
-            <CapabilityDeleteAction capability={capability} onChanged={onChanged} />
-          ) : null}
+          {upstreamTarget !== null && (
+            <GatedButton
+              gate={refreshGate}
+              loading={refreshing}
+              onClick={() => void refreshUpstream()}>
+              从上游刷新
+            </GatedButton>
+          )}
+          <GatedButton gate={deleteGate} danger onClick={() => setDeleteOpen(true)}>
+            删除
+          </GatedButton>
         </Space>
       }>
       <EditInfoModal
@@ -398,6 +532,34 @@ export default function CapabilityDetailDrawer({
           onChanged={onChanged}
         />
       )}
+      <CapabilityDeleteDialog
+        capability={capability}
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        onChanged={onChanged}
+      />
+      <ConfirmChange
+        open={publishOpen && draftVersion !== undefined}
+        title={`发布版本 ${draftVersion?.version ?? ''}`}
+        diffRows={[{field: '版本状态', before: 'draft', after: 'published'}]}
+        impact={[
+          '发布后市场可见、客户端可安装该版本',
+          '同版本重复发布将被拒绝（版本不可变）',
+        ]}
+        onConfirm={publishDraft}
+        onCancel={() => setPublishOpen(false)}
+      />
+      <ConfirmChange
+        open={upstreamPublish !== null}
+        title={`发布上游新版本 ${upstreamPublish ?? ''}`}
+        diffRows={[{field: '版本状态', before: 'draft', after: 'published'}]}
+        impact={[
+          '发布后市场可见、客户端可安装该版本',
+          '同版本重复发布将被拒绝（版本不可变）',
+        ]}
+        onConfirm={publishUpstream}
+        onCancel={() => setUpstreamPublish(null)}
+      />
       <Descriptions column={2} size="small" items={[
         {key: 'name', label: '名称', children: capability.name || '—'},
         {key: 'display_name', label: '展示名称', children: capability.display_name},
@@ -503,11 +665,6 @@ export default function CapabilityDetailDrawer({
             dataIndex: 'published_at',
             key: 'published_at',
             render: (value?: string | null) => value ?? '—',
-          },
-          {
-            title: '操作',
-            key: 'actions',
-            render: (_, version) => <VersionActions capability={capability} version={version} onChanged={onChanged} />,
           },
         ]}
       />

@@ -156,6 +156,14 @@ class InstallerGuard:
     def __init__(self, limits: GuardLimits | None = None) -> None:
         self.limits = limits if limits is not None else GuardLimits()
 
+    @staticmethod
+    def valid_declared_name(value: object) -> bool:
+        """入口清单可选声明名（V38；与云端 ArtifactScanner 同锚）：缺失/null 合法，
+        存在须非空字符串且 ≤128。"""
+        if value is None:
+            return True
+        return isinstance(value, str) and bool(value.strip()) and len(value.strip()) <= 128
+
     def verify(
         self,
         archive: Path,

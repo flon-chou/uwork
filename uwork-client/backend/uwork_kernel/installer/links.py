@@ -224,27 +224,22 @@ class PluginInstaller:
         except (OSError, json.JSONDecodeError) as exc:
             raise PluginInstallError(CAPABILITY_MANIFEST_INVALID,
                                      f"plugin.json 不可解析：{exc}") from exc
-        # 入口清单可选声明名（V38；与云端 ArtifactScanner 同锚）：存在须非空字符串且 ≤128
-        if isinstance(raw, dict) and raw.get("name") is not None:
-            name = raw.get("name")
-            if not isinstance(name, str) or not name.strip() or len(name.strip()) > 128:
-                raise PluginInstallError(
-                    CAPABILITY_MANIFEST_INVALID,
-                    "plugin.json name 须为非空字符串且不超过 128 字符")
+        # 入口清单可选声明名（V38）：存在须非空字符串且 ≤128（与云端 ArtifactScanner 同锚）
+        if not InstallerGuard.valid_declared_name(
+                raw.get("name") if isinstance(raw, dict) else None):
+            raise PluginInstallError(CAPABILITY_MANIFEST_INVALID, "plugin.json name 须非空且 ≤128")
         declared: list[dict[str, str]] = []
         for kind, key in COMPONENT_KINDS.items():
             entries = raw.get(key) if isinstance(raw, dict) else None
             if not isinstance(entries, list):
-                raise PluginInstallError(CAPABILITY_MANIFEST_INVALID,
-                                         f"plugin.json {key} 须为数组")
+                raise PluginInstallError(CAPABILITY_MANIFEST_INVALID, f"plugin.json {key} 须为数组")
             for entry in entries:
                 if not isinstance(entry, dict):
                     raise PluginInstallError(CAPABILITY_MANIFEST_INVALID, "组件项须为对象")
                 cid, version, src = (entry.get("capability_id"),
                                      entry.get("version"), entry.get("path"))
                 if not isinstance(cid, str) or not re.match(r"^[a-z2-7]{12}$", cid):
-                    raise PluginInstallError(CAPABILITY_MANIFEST_INVALID,
-                                             f"组件 capability_id 非法：{cid!r}")
+                    raise PluginInstallError(CAPABILITY_MANIFEST_INVALID, f"组件 ID 非法：{cid!r}")
                 if not isinstance(version, str) or not _VERSION_RE.match(version):
                     raise PluginInstallError(CAPABILITY_MANIFEST_INVALID,
                                              f"组件 version 非法：{version!r}")
@@ -252,8 +247,7 @@ class PluginInstaller:
                     raise PluginInstallError(CAPABILITY_MANIFEST_INVALID, "组件缺 path")
                 parts = PurePosixPath(src).parts
                 if not parts or ".." in parts or src.startswith("/"):
-                    raise PluginInstallError(CAPABILITY_MANIFEST_INVALID,
-                                             f"组件 path 越界：{src!r}")
+                    raise PluginInstallError(CAPABILITY_MANIFEST_INVALID, f"组件路径越界：{src!r}")
                 declared.append({"capability_id": cid, "kind": kind, "version": version,
                                  "path": src,
                                  "compat_range": str(entry.get("compat_range", version))})
@@ -264,8 +258,7 @@ class PluginInstaller:
         """补装：组件目录重打包→核心阶段机（origin=plugin_component，§3.3.2 第 3 步）。"""
         src = payload.joinpath(*PurePosixPath(comp["path"]).parts)
         if not src.is_dir():
-            raise PluginInstallError(CAPABILITY_MANIFEST_INVALID,
-                                     f"组件目录缺失：{comp['path']!r}")
+            raise PluginInstallError(CAPABILITY_MANIFEST_INVALID, f"组件目录缺失：{comp['path']!r}")
         archive = (self.installer.data_root / "tmp"
                    / f"component-{comp['capability_id']}.zip")
         with zipfile.ZipFile(archive, "w") as zf:

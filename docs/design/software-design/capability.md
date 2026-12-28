@@ -223,7 +223,7 @@
 | 启用状态 | **客户端本地真源（每设备独立）**：账号库 `business_capability_state`（§2.7.2/§3.11.1）；不读不写云端偏好；设备上存在 ≠ 本账号启用 ≠ 已获授权；无云端同步即无跨设备一致（已知边界，非缺陷） |
 | 组织分发能力 | 云端组织策略决定该账号**能否在组织空间启用/装配**（2026-12-28 DEC-4 翻 OQ-09：治理类策略作用域＝组织空间上下文——带组织空间上下文的启用门、组织空间引用目录与轮次装配门校验组织批准；个人空间创建/启用/装配不受治理类组织策略约束，个人创建自由；组织策略读取失败时组织空间门 fail-closed 拒，个人空间启用不依赖组织策略；三层拒绝：① 云端对策略外能力下发拒绝；② 界面过滤并说明；③ 内核组织空间启用/装配门校验组织批准——绕过界面直调内核同样被拒）；同机其他账号不可见的场景不存在「隐藏磁盘文件」承诺——界面只显示本账号可启用项 |
 
-- **空间上下文贯通（2026-12-28 S1-B 登记）**：启停请求的 `space_id` 由客户端能力页透视传（渲染层→preload→主进程 IPC→内核 `enable|disable?space_id=`），当前空间为组织空间时触发组织批准门（§3.12.3），个人空间/缺省不校验治理类组织策略。消息发送前预校验与轮次装配使用同一空间上下文：会话消息取 `business_space_session` 绑定的空间 ID（工作区实例空间），新建会话取载荷 `space_id`（缺省为账号默认空间）；组织空间下显式引用策略外能力拒 `CAPABILITY_POLICY_DENIED`，与轮内 `CapabilityRoundMiddleware`（经工作区 `workspace_space_status` 取空间）同口径；空间归属读取校验 `business_space.owner_type/owner_id` 且排除已删除空间（`deleted_at IS NULL`）。
+- **空间上下文贯通（2026-12-28 S1-B 登记）**：启停请求的 `space_id` 由客户端能力页透传（页面读取当前 URL 查询参数 `space_id`，缺省 null；渲染层→preload→主进程 IPC→内核 `enable|disable?space_id=`），当前空间为组织空间时触发组织批准门（§3.12.3），个人空间/缺省不校验治理类组织策略。消息发送前预校验与轮次装配使用同一空间上下文：会话消息取 `business_space_session` 绑定的空间 ID（工作区实例空间），新建会话取载荷 `space_id`（缺省为账号默认空间）；组织空间下显式引用策略外能力拒 `CAPABILITY_POLICY_DENIED`，与轮内 `CapabilityRoundMiddleware`（经工作区 `workspace_space_status` 取空间）同口径；空间归属读取校验 `business_space.owner_type/owner_id` 且排除已删除空间（`deleted_at IS NULL`）。
 | 自定义能力 | 账号级目录，其他账号不可见（文件系统层面隔离于其账号目录之外） |
 
 ### 3.11.1 设置存储层级与多端同步（US-CLI-72，P1；2026-11-07 源文档同步增补）
@@ -453,7 +453,7 @@
 | GET | `/v1/capabilities/orphans` | 孤儿组件清单（§3.9；`scope=device|account`）：`{orphans:[{capability_id,kind,version,origin,size_bytes,directory}]}`；只读不删、不自动清理 |
 | POST | `/v1/capabilities/cleanup-orphans` | 确认清理孤儿组件：`{capability_ids:[...], confirmed:true}`；未确认拒 `CAPABILITY_CONFIRM_REQUIRED`；执行前重扫孤儿判定，非孤儿拒 `CAPABILITY_CUSTOM_INVALID`；逐项走安装器卸载并删固定目录 |
 | POST | `/v1/capabilities/custom` | 创建自定义能力 `{kind, payload, origin:'custom', confirmed, method:'form'|'import'}`（§3.12；**通用确认门禁**：任何 origin 未经 confirmed=true 不落盘，红线在内核层强制；编辑＝同 `capability_id` 再创建走更新语义新版本；删除影响面经 GET /v1/capabilities 的 references 视图；2026-11-23 T-b06 语义回写、2026-12-06 门禁升通用） |
-| POST | `/v1/capabilities/import/preview` | **导入预览（2026-12-06 生命周期整改）**：`{archive_path}` → `{kind, display_name, entries, authorization[]}`；消费内核 `parse_import_manifest` 纯函数（zip/目录同治），不落盘；必须先过 cache/ 白名单校验；authorization 逐项授权要素（连接器命令/args/URL/凭证键；技能名称/描述/入口与资源清单；插件组件绑定清单），零制品正文；渲染层经 preload `capabilities.importPreview`→主进程 IPC `capabilities:importPreview`（主进程仅传输暂存＋转发，零解析） |
+| POST | `/v1/capabilities/import/preview` | **导入预览（2026-12-06 生命周期整改；2026-12-28 S1-B 增方言/跳过披露）**：`{archive_path}` → `{kind, display_name, entries, authorization[], dialect, skipped[]}`；`dialect` 为方言识别结论（标准容器为 `standard`，方言导入 S3 扩展）、`skipped` 为不支持组件逐项跳过清单（当前标准导入空表）；消费内核 `parse_import_manifest` 纯函数（zip/目录同治），不落盘；必须先过 cache/ 白名单校验；authorization 逐项授权要素（连接器命令/args/URL/凭证键；技能名称/描述/入口与资源清单；插件组件绑定清单），零制品正文；渲染层经 preload `capabilities.importPreview`→主进程 IPC `capabilities:importPreview`（主进程仅传输暂存＋转发，零解析） |
 | GET | `/v1/capabilities/migration/scan` · POST `/v1/capabilities/migration/import` | **已退役（2026-12 基础设置轮；US-CLI-48、§1.8）**：旧能力导入整链下线，内核不再装配该路由、不存在旧实现模块；正常 zip/目录导入端点照常可用 |
 | GET | `/v1/capabilities/operations` | 安装操作对账视图（§3.7 恢复协议状态：非终态操作/隔离区/quarantine） |
 | PUT · POST | `/v1/connector-secrets` | 钥匙串桥内核端点（C2，§3.10 D12）：主进程全量推送 `{secrets: key_ref→值}`；只接受已声明 key_ref（未声明丢弃）；空值＝撤销；内核仅内存持有（不落盘/不写日志/零回显）；推送后触发装配刷新回调（http 活实例 `set_runtime_headers`）；POST 与 PUT 同义（主进程票据通道以 body 存在判定 POST）；单值上限 8KB |
@@ -559,4 +559,10 @@
 ### 3.20.3 PLUGIN_DATA 数据位
 
 - 登记独立数据位 `<data_root>/plugin-data/<plugin_id>/`（data-root §1.3；`runtime_paths.plugin_data_dir` 生成物）：位于插件目录外（插件更新 rename 不丢数据）、避开 `capabilities/` 工具读硬拒树；跨插件更新保留；由插件绑定组件（S2b hooks 等）按最小权限读写（写仅 PLUGIN_DATA），插件卸载默认保留数据位（清理由用户确认）。S1 仅登记路径与生成物，运行时消费在 S2。
+
+### 3.20.4 迁移与 clean break 验收口径（2026-12-28 S1-B）
+
+- 产品未发布，旧组合包（`plugin.json` 的 `skills[]`/`connectors[]` 数组格式）不兼容：云端 `ArtifactScanner` 扫描与内核安装器（`plugin_manifest` 闭包校验）均拒 `CAPABILITY_MANIFEST_INVALID`，零残留、不自动转换为标准容器；旧插件须显式重打包为标准容器后上传/导入（`reconcile` 只收敛安装操作，不做格式迁移）。
+- 本地库清库重建：`local_schema.sql` 已删 `links_json` 列（§2.7.2）；旧库重建沿用受权流程（停内核进程→账号库整目录备份并登记 SHA-256→移走旧库→重启按 `local_schema.sql` 新建；失败从备份完整恢复；不自动迁移、不增量补列）。清库须用户显式授权后执行。
+- 验收：旧格式制品扫描拒用例（云端/内核双端）；SCENARIO-07 零残留；dev 数据根实测无旧插件实体（`capabilities/plugins` 不存在）；S1-B 自动化门（kernel-test/kernel-lint/client-check/console-check/guardrails/paths-check＋云端单测）全绿，真机走查在合入 dev 前单独完成。
 

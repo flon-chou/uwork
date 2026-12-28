@@ -171,6 +171,7 @@ const uworkStub: Window["uwork"] = {
     install: () => ok({}),
     // F：导入面（空态 stub：预览视为用户取消）
     importPreview: () => ok({ canceled: true }),
+    importPreviewSource: () => ok({ canceled: true }),
     import: () => ok({}),
     uninstall: () => ok({}),
     setEnabled: () => ok({}),

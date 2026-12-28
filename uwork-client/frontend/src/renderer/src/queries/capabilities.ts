@@ -160,6 +160,8 @@ export interface CapabilityImportPreview {
   dialect: string | null;
   /** 不支持组件跳过清单（逐项披露）。 */
   skipped: string[];
+  /** 插件市场来源跳过清单（npm/command 等不支持类型；逐项披露）。 */
+  source_skipped: string[];
 }
 
 export interface CapabilityImportPreviewResult {
@@ -168,6 +170,12 @@ export interface CapabilityImportPreviewResult {
   archivePath: string;
 }
 
+/** 网络来源导入输入（§3.20.5：git/URL/marketplace.json）。 */
+export type CapabilityImportSourceInput =
+  | { source_type: "git"; url: string; ref?: string; subdir?: string }
+  | { source_type: "url"; url: string }
+  | { source_type: "marketplace"; manifest: string; plugin?: string };
+
 function failureText(result: AuthCallResult): string {
   const error = describeError(result);
   return error.technicalDetail ?? error.message;
@@ -175,14 +183,7 @@ function failureText(result: AuthCallResult): string {
 
 const IMPORT_KINDS = new Set(["plugin", "skill", "connector"]);
 
-/** 导入预览（选择框在主进程；用户取消返回 null；失败抛可重试原因）。 */
-export async function previewCapabilityImport(
-  mode: "zip" | "directory",
-): Promise<CapabilityImportPreviewResult | null> {
-  const result = await window.uwork.capabilities.importPreview(mode);
-  if (result.status !== 200) throw new Error(failureText(result));
-  if (result.body.canceled === true) return null;
-  const body = result.body;
+function parsePreviewResult(body: Record<string, unknown>): CapabilityImportPreviewResult {
   const archivePath = body.archive_path;
   const kind = body.kind;
   if (typeof archivePath !== "string" || archivePath === ""
@@ -212,6 +213,9 @@ export async function previewCapabilityImport(
   const skipped = Array.isArray(body.skipped)
     ? body.skipped.filter((item): item is string => typeof item === "string")
     : [];
+  const sourceSkipped = Array.isArray(body.source_skipped)
+    ? body.source_skipped.filter((item): item is string => typeof item === "string")
+    : [];
   return {
     preview: {
       kind: kind as CapabilityImportPreview["kind"],
@@ -220,9 +224,29 @@ export async function previewCapabilityImport(
       authorization,
       dialect,
       skipped,
+      source_skipped: sourceSkipped,
     },
     archivePath,
   };
+}
+
+/** 导入预览（选择框在主进程；用户取消返回 null；失败抛可重试原因）。 */
+export async function previewCapabilityImport(
+  mode: "zip" | "directory",
+): Promise<CapabilityImportPreviewResult | null> {
+  const result = await window.uwork.capabilities.importPreview(mode);
+  if (result.status !== 200) throw new Error(failureText(result));
+  if (result.body.canceled === true) return null;
+  return parsePreviewResult(result.body);
+}
+
+/** 网络来源导入预览（git/URL/marketplace.json；主进程仅来源解析与暂存）。 */
+export async function previewCapabilityImportSource(
+  input: CapabilityImportSourceInput,
+): Promise<CapabilityImportPreviewResult> {
+  const result = await window.uwork.capabilities.importPreviewSource(input);
+  if (result.status !== 200) throw new Error(failureText(result));
+  return parsePreviewResult(result.body);
 }
 
 /** 确认导入（origin=custom、confirmed=true、method=import；成功＝installed 不自动启用）。 */

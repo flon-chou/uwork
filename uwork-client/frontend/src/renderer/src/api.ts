@@ -379,6 +379,9 @@ interface UworkBridge {
       Promise<AuthCallResult>;
     /** F：导入预览（主进程弹选择框＋传输暂存→内核解析单源；取消时 body.canceled=true）。 */
     importPreview: (mode: "zip" | "directory") => Promise<AuthCallResult>;
+    /** S4：工作空间草稿暂存与路径预览（仅 cache/import-staging/ 白名单路径）。 */
+    stageDraft: (attachmentId: string) => Promise<AuthCallResult>;
+    importPreviewPath: (archivePath: string) => Promise<AuthCallResult>;
     /** S3：网络来源导入预览（git/URL/marketplace.json；主进程仅来源解析与暂存）。 */
     importPreviewSource: (input: {
       source_type: "git" | "url" | "marketplace";

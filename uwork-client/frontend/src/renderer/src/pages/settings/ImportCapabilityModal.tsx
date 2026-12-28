@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import {
   importCapability,
   previewCapabilityImport,
+  previewCapabilityImportPath,
   previewCapabilityImportSource,
   type CapabilityImportPreview,
   type CapabilityImportSourceInput,
@@ -46,16 +47,19 @@ export default function ImportCapabilityModal({
   open,
   onClose,
   onImported,
+  initialPath = null,
 }: {
   open: boolean;
   onClose: () => void;
   onImported: () => void;
+  /** 工作空间草稿深链预填的暂存路径（cache/import-staging/ 白名单内）。 */
+  initialPath?: string | null;
 }) {
   const { token } = theme.useToken();
   const { message } = App.useApp();
   const [preview, setPreview] = useState<CapabilityImportPreview | null>(null);
   const [archivePath, setArchivePath] = useState<string | null>(null);
-  const [busy, setBusy] = useState<ImportMode | "source" | "import" | null>(null);
+  const [busy, setBusy] = useState<ImportMode | "source" | "import" | "path" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sourceType, setSourceType] = useState<SourceType>("git");
   const [gitUrl, setGitUrl] = useState("");
@@ -64,6 +68,7 @@ export default function ImportCapabilityModal({
   const [archiveUrl, setArchiveUrl] = useState("");
   const [manifest, setManifest] = useState("");
   const [pluginName, setPluginName] = useState("");
+  const [draftPath, setDraftPath] = useState(initialPath ?? "");
 
   useEffect(() => {
     if (!open) return;
@@ -71,7 +76,8 @@ export default function ImportCapabilityModal({
     setArchivePath(null);
     setBusy(null);
     setError(null);
-  }, [open]);
+    setDraftPath(initialPath ?? "");
+  }, [open, initialPath]);
 
   const applyPreview = (result: { preview: CapabilityImportPreview; archivePath: string }) => {
     setPreview(result.preview);
@@ -126,6 +132,22 @@ export default function ImportCapabilityModal({
     setError(null);
     try {
       applyPreview(await previewCapabilityImportSource(input));
+    } catch (reason) {
+      setError(`预览失败：${reasonOf(reason, "请稍后重试")}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const previewDraft = async () => {
+    if (draftPath.trim() === "") {
+      setError("缺少草稿路径");
+      return;
+    }
+    setBusy("path");
+    setError(null);
+    try {
+      applyPreview(await previewCapabilityImportPath(draftPath.trim()));
     } catch (reason) {
       setError(`预览失败：${reasonOf(reason, "请稍后重试")}`);
     } finally {
@@ -198,6 +220,23 @@ export default function ImportCapabilityModal({
               选择目录
             </Button>
           </div>
+          {initialPath !== null && initialPath !== "" && (
+            <section className="uw-import-section" aria-label="从工作空间草稿导入">
+              <Typography.Title level={5}>从工作空间草稿导入</Typography.Title>
+              <Flex vertical gap={token.marginXS}>
+                <Typography.Text>草稿路径</Typography.Text>
+                <Input aria-label="草稿路径" value={draftPath}
+                  onChange={(event) => setDraftPath(event.target.value)} />
+                <Flex justify="end">
+                  <Button type="primary" loading={busy === "path"}
+                    disabled={busy !== null && busy !== "path"}
+                    onClick={() => void previewDraft()}>
+                    预览草稿
+                  </Button>
+                </Flex>
+              </Flex>
+            </section>
+          )}
           <section className="uw-import-section" aria-label="网络来源">
             <Typography.Title level={5}>从网络来源导入</Typography.Title>
             <Flex vertical gap={token.marginXS}>

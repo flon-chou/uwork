@@ -586,6 +586,13 @@ async function resolveSystemTarget(attachmentId: unknown): Promise<SystemTargetO
   return { kind: "ok", exactPath };
 }
 
+/** 工作空间草稿导入桥（§3.12.4）：解析已登记附件（含目录）exact path；路径不出 main。 */
+export async function resolveAttachmentPath(
+  attachmentId: unknown,
+): Promise<SystemTargetOutcome> {
+  return await resolveSystemTarget(attachmentId);
+}
+
 async function systemOpen(attachmentId: unknown): Promise<IpcResult> {
   const target = await resolveSystemTarget(attachmentId);
   if (target.kind === "result") return target.result;

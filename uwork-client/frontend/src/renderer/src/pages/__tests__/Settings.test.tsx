@@ -136,12 +136,12 @@ export function windowUwork(overrides: Record<string, unknown> = {}): Window["uw
   return merged as unknown as Window["uwork"];
 }
 
-export function renderSettings(section: SettingsSectionId = "models") {
+export function renderSettings(section: SettingsSectionId = "models", initialEntry?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <AntdApp>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={initialEntry === undefined ? undefined : [initialEntry]}>
           <Settings section={section} />
         </MemoryRouter>
       </AntdApp>
@@ -346,6 +346,31 @@ describe("设置中心页面", () => {
     vi.stubGlobal("uwork", windowUwork());
     renderSettings(section);
     expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
+  });
+
+  it("深链 import=1&path= 打开导入弹窗并预填草稿路径", async () => {
+    const stagedPath = "/data/cache/import-staging/aa/legal-assistant";
+    const importPreviewPath = vi.fn(async () => ({
+      status: 200,
+      body: {
+        kind: "plugin",
+        display_name: "法务助手",
+        entries: ["plugin.json"],
+        authorization: [],
+        archive_path: stagedPath,
+      },
+    }));
+    vi.stubGlobal("uwork", windowUwork({
+      capabilities: { importPreviewPath },
+    }));
+    renderSettings("capabilities",
+      `/settings/capabilities?import=1&path=${encodeURIComponent(stagedPath)}`);
+    const dialog = await screen.findByRole("dialog", { name: "导入能力" });
+    const input = within(dialog).getByLabelText("草稿路径") as HTMLInputElement;
+    expect(input.value).toBe(stagedPath);
+    await userEvent.click(within(dialog).getByRole("button", { name: "预览草稿" }));
+    expect(await within(dialog).findByText("法务助手")).toBeInTheDocument();
+    expect(importPreviewPath).toHaveBeenCalledWith(stagedPath);
   });
 
   it("我的能力页头右侧单入口：能力市场＋导入，工具条与空态不再重复导入", async () => {

@@ -19,7 +19,7 @@ vi.mock("../auth", () => ({
   kernelTicketJson: vi.fn(async () => ({ status: 200, body: {} })),
 }));
 
-import { stageIntoCache } from "../capabilities";
+import { stageIntoCache, stageWorkspaceIntoCache, stagedImportPath } from "../capabilities";
 
 describe("能力导入传输暂存（C1）", () => {
   let root = "";
@@ -80,5 +80,55 @@ describe("能力导入传输暂存（C1）", () => {
   it("包含数据根的源目录拒（复制会把自己写进自己）", () => {
     // 数据根位于所选目录内部时，递归复制会把 cache/import-staging 自身再拷入
     expect(() => stageIntoCache(path.dirname(root), "directory", root)).toThrow();
+  });
+});
+describe("工作空间草稿暂存与暂存路径白名单（S4 导入桥）", () => {
+  let root = "";
+
+  beforeEach(() => {
+    root = mkdtempSync(path.join(tmpdir(), "uwork-draft-import-"));
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const insideCacheStaging = (staged: string): boolean => {
+    const staging = `${path.join(path.resolve(root), "cache", "import-staging")}${path.sep}`;
+    return path.resolve(staged).startsWith(staging);
+  };
+
+  it("工作空间草稿目录复制入 cache/import-staging 且落点命中 cache 白名单", () => {
+    const draft = path.join(root, "workspace", "legal-assistant");
+    mkdirSync(path.join(draft, "skills", "review"), { recursive: true });
+    writeFileSync(path.join(draft, "plugin.json"), "{\"name\":\"legal-assistant\"}");
+    writeFileSync(path.join(draft, "skills", "review", "SKILL.md"),
+      "---\nname: review\ndescription: demo\n---\n正文\n");
+
+    const staged = stageWorkspaceIntoCache(draft, root);
+    expect(insideCacheStaging(staged)).toBe(true);
+    expect(readFileSync(path.join(staged, "plugin.json"), "utf8")).toContain("legal-assistant");
+    expect(readFileSync(path.join(staged, "skills", "review", "SKILL.md"), "utf8"))
+      .toContain("name: review");
+    // 源草稿原样保留
+    expect(readFileSync(path.join(draft, "plugin.json"), "utf8")).toContain("legal-assistant");
+  });
+
+  it("非目录、缺失路径与包含数据根的源目录拒", () => {
+    const file = path.join(root, "workspace", "plugin.json");
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, "{}");
+    expect(() => stageWorkspaceIntoCache(file, root)).toThrow(/草稿目录/);
+    expect(() => stageWorkspaceIntoCache(path.join(root, "missing"), root)).toThrow();
+    expect(() => stageWorkspaceIntoCache(path.dirname(root), root)).toThrow();
+  });
+
+  it("暂存路径白名单：仅接受 cache/import-staging 内路径", () => {
+    const staged = path.join(root, "cache", "import-staging", "tok", "legal-assistant");
+    expect(stagedImportPath(staged, root)).toBe(path.resolve(staged));
+    expect(() => stagedImportPath("", root)).toThrow();
+    expect(() => stagedImportPath(path.join(root, "capabilities", "skills"), root)).toThrow();
+    expect(() => stagedImportPath(path.join(path.dirname(root), "evil"), root)).toThrow();
+    expect(() => stagedImportPath(path.join(root, "cache", "import-staging-evil"), root)).toThrow();
   });
 });

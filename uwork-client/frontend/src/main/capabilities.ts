@@ -19,7 +19,8 @@ import { pipeline } from "node:stream/promises";
 import { app, BrowserWindow, dialog, ipcMain } from "electron";
 import { activeAccountId, authedJsonDirect, currentBearerToken, kernelTicketJson } from "./auth";
 import { stageImportSourceRequest } from "./capability-import-sources";
-import { capabilityDownloadsDir, dataRoot, importStagingDir } from "./paths";
+import { resolveAttachmentPath } from "./attachments";
+import { capabilityDownloadsDir, dataRoot } from "./paths";
 import { reservePath, releasePath } from "./local-data";
 import { deliverBackgroundEvent } from "./notifications";
 import { projectReference } from "./chat-monitor-projection";
@@ -98,6 +99,30 @@ export function stageIntoCache(
     throw error;
   }
   return staged;
+}
+
+/**
+ * 工作空间草稿暂存入口（§3.12.4 导入桥）：源目录须为目录且复制入
+ * cache/import-staging/（落点 cache/ 白名单校验由 stageIntoCache 统一承担）。
+ */
+export function stageWorkspaceIntoCache(source: string, root: string): string {
+  const sourcePath = path.resolve(source);
+  const info = statSync(sourcePath, { throwIfNoEntry: false });
+  if (info === undefined) throw new Error("草稿目录不存在或不可读，请重试");
+  if (!info.isDirectory()) throw new Error("请提供草稿目录");
+  return stageIntoCache(sourcePath, "directory", root);
+}
+
+/**
+ * 导入暂存路径白名单（§3.12.4）：仅接受数据根 cache/import-staging/ 内路径，
+ * 预览与确认导入共用（防任意路径读）。
+ */
+export function stagedImportPath(raw: unknown, root: string): string {
+  if (typeof raw !== "string" || raw === "") throw new Error("导入参数非法");
+  const resolved = path.resolve(raw);
+  const stagingRoot = `${path.resolve(root, "cache", "import-staging")}${path.sep}`;
+  if (!resolved.startsWith(stagingRoot)) throw new Error("导入暂存路径不在允许目录内");
+  return resolved;
 }
 
 export function registerCapabilitiesIpc(): void {
@@ -293,6 +318,51 @@ export function registerCapabilitiesIpc(): void {
     },
   );
 
+  // 工作空间草稿导入桥（§3.12.4）：附件校验解析草稿目录（内核路径策略白名单，
+  // 绝对路径不出主进程）→ 复制入 cache/import-staging/ → 返回暂存路径供深链预填
+  ipcMain.handle(
+    "capabilities:stageDraft",
+    async (_e, attachmentId: unknown): Promise<IpcResult> => {
+      if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+      if (typeof attachmentId !== "string" || attachmentId === "") {
+        return { status: 422, body: { detail: "缺少 attachment_id" } };
+      }
+      const resolved = await resolveAttachmentPath(attachmentId);
+      if (resolved.kind === "result") return resolved.result;
+      let staged: string;
+      try {
+        staged = stageWorkspaceIntoCache(resolved.exactPath, dataRoot());
+      } catch (error) {
+        return {
+          status: 422,
+          body: { detail: error instanceof Error ? error.message : "草稿暂存失败，请重试" },
+        };
+      }
+      return { status: 200, body: { archive_path: staged } };
+    },
+  );
+
+  // 路径导入预览（§3.12.4）：仅接受 cache/import-staging/ 白名单路径（深链预填场景）
+  ipcMain.handle(
+    "capabilities:importPreviewPath",
+    async (_e, archivePath: unknown): Promise<IpcResult> => {
+      if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+      let staged: string;
+      try {
+        staged = stagedImportPath(archivePath, dataRoot());
+      } catch (error) {
+        return {
+          status: 422,
+          body: { detail: error instanceof Error ? error.message : "导入参数非法" },
+        };
+      }
+      const preview = await kernelTicketJson(
+        "/v1/capabilities/import/preview", { archive_path: staged });
+      if (preview.status !== 200) return preview;
+      return { status: 200, body: { ...preview.body, archive_path: staged } };
+    },
+  );
+
   // 导入预览（网络来源 git/URL/marketplace.json；§3.20.5）：主进程来源解析与
   // 搬运暂存入 cache/import-staging/（零插件清单解析零方言转换）→内核 import/preview
   ipcMain.handle(
@@ -343,10 +413,16 @@ export function registerCapabilitiesIpc(): void {
         || (kind !== "skill" && kind !== "connector" && kind !== "plugin")) {
         return { status: 422, body: { detail: "导入参数非法" } };
       }
-      const resolvedArchive = path.resolve(archivePath);
-      const stagingRoot = `${path.resolve(importStagingDir())}${path.sep}`;
-      if (!resolvedArchive.startsWith(stagingRoot)) {
-        return { status: 422, body: { detail: "导入暂存路径不在允许目录内" } };
+      let resolvedArchive: string;
+      try {
+        resolvedArchive = stagedImportPath(archivePath, dataRoot());
+      } catch (error) {
+        return {
+          status: 422,
+          body: {
+            detail: error instanceof Error ? error.message : "导入暂存路径不在允许目录内",
+          },
+        };
       }
       const accountId = activeAccountId();
       const payload: Record<string, unknown> = { archive_path: archivePath };

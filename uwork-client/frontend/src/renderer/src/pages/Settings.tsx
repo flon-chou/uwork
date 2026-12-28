@@ -34,11 +34,13 @@ export function Settings({ section = "general" }: SettingsProps) {
   const [searchParams, setSearchParams] = useSearchParams();
   // 市场发现页「添加插件/技能/连接器」深链：带 import=1 进入即打开导入弹窗（2026-12-25）
   const [importOpen, setImportOpen] = useState(searchParams.get("import") === "1");
+  const importDraftPath = searchParams.get("path");
   const closeImport = () => {
     setImportOpen(false);
-    if (searchParams.get("import") === "1") {
+    if (searchParams.get("import") === "1" || searchParams.get("path") !== null) {
       const next = new URLSearchParams(searchParams);
       next.delete("import");
+      next.delete("path");
       setSearchParams(next, { replace: true });
     }
   };
@@ -84,6 +86,7 @@ export function Settings({ section = "general" }: SettingsProps) {
         {section === "capabilities" && (
           <ImportCapabilityModal
             open={importOpen}
+            initialPath={importDraftPath}
             onClose={closeImport}
             onImported={invalidateCapabilities}
           />

@@ -2129,6 +2129,32 @@ button.uw-step-row:hover {
   cursor: not-allowed;
   opacity: 0.6;
 }
+.uw-monitor-resource-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.uw-monitor-resource-actions .uw-monitor-row {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+.uw-monitor-import {
+  flex: none;
+  padding: 2px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--uw-action-primary-text);
+  font: inherit;
+  font-size: var(--uw-text-xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.uw-monitor-import:hover {
+  background: var(--uw-hover-brand);
+}
 .uw-monitor-row-name {
   flex: 1;
   min-width: 0;

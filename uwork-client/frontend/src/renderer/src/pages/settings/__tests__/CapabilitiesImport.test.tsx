@@ -105,3 +105,63 @@ describe("我的能力 · 导入预览披露（F）", () => {
     expect(screen.getByText("npm-plugin:npm")).toBeInTheDocument();
   });
 });
+describe("我的能力 · 工作空间草稿导入桥（S4）", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("initialPath 预填草稿路径并走路径预览与确认导入", async () => {
+    const stagedPath = "/data/cache/import-staging/aa/legal-assistant";
+    const importPreviewPath = vi.fn(async () => ({
+      status: 200,
+      body: {
+        kind: "plugin",
+        display_name: "法务助手",
+        entries: ["plugin.json", "skills/contract-review/SKILL.md"],
+        authorization: [{ label: "组件绑定", values: ["skill:contract-review"] }],
+        archive_path: stagedPath,
+      },
+    }));
+    const importFn = vi.fn(async () => ({ status: 200, body: {} }));
+    vi.stubGlobal("uwork", {
+      capabilities: {
+        importPreview: vi.fn(),
+        importPreviewPath,
+        import: importFn,
+      },
+    });
+    render(
+      <AntdApp>
+        <ImportCapabilityModal
+          open
+          initialPath={stagedPath}
+          onClose={() => {}}
+          onImported={() => {}}
+        />
+      </AntdApp>,
+    );
+    const input = screen.getByLabelText("草稿路径") as HTMLInputElement;
+    expect(input.value).toBe(stagedPath);
+    expect(importPreviewPath).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "预览草稿" }));
+    expect(await screen.findByText("法务助手")).toBeInTheDocument();
+    expect(importPreviewPath).toHaveBeenCalledWith(stagedPath);
+    await userEvent.click(screen.getByRole("button", { name: "确认导入" }));
+    expect(importFn).toHaveBeenCalledWith({
+      archive_path: stagedPath,
+      kind: "plugin",
+      display_name: "法务助手",
+    });
+  });
+
+  it("无 initialPath 时不显示草稿路径区；深链生成器带 path 参数", async () => {
+    const { draftImportLink } = await import("../../../queries/capabilities");
+    expect(draftImportLink("/data/cache/import-staging/aa/draft")).toBe(
+      "/settings/capabilities?import=1&path=%2Fdata%2Fcache%2Fimport-staging%2Faa%2Fdraft",
+    );
+    stubPreview({ kind: "skill", display_name: "x", entries: ["SKILL.md"], authorization: [] });
+    renderModal();
+    expect(screen.queryByLabelText("草稿路径")).toBeNull();
+    expect(screen.queryByRole("button", { name: "预览草稿" })).toBeNull();
+  });
+});

@@ -50,12 +50,12 @@ describe("系统结束说明（W7a）", () => {
     render(<AssistantMessageView
       item={item({
         lifecycle: "admission_rejected",
-        terminal: { finished_reason: "error", stop_reason: "BILLING_CONCURRENCY_LIMIT" },
+        terminal: { finished_reason: "error", stop_reason: "CHAT_DISPATCH_INVALID" },
       })}
       extras={{ lifecycle: "admission_rejected", terminalAt: "2026-12-08T02:03:04+00:00" }}
     />);
     const notice = document.querySelector("[data-system-end]");
-    expect(notice?.textContent).toContain("本轮未获准入：并发名额已满，请稍后重试。");
+    expect(notice?.textContent).toContain("本轮未获准入：发送请求无效，请检查后重试。");
     expect(notice?.textContent).toMatch(/结束于 \d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
   });
 

@@ -194,7 +194,8 @@ class PriceV29MigrationIT {
                 "price_legacy_reset_authorized", "false",
                 "price_time_band_holiday_drop_authorized", "false",
                 "legacy_pricing_snapshot_cleanup_authorized", "false",
-                "per_ktok_pricing_snapshot_cleanup_authorized", Boolean.toString(cleanupAuthorized));
+                "per_ktok_pricing_snapshot_cleanup_authorized", Boolean.toString(cleanupAuthorized),
+                "concurrency_limit_drop_authorized", "false");
     }
 
     @AfterAll

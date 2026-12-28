@@ -15,6 +15,7 @@ spring:
       price_time_band_holiday_drop_authorized: ${PRICE_TIME_BAND_HOLIDAY_DROP_AUTHORIZED:false}
       legacy_pricing_snapshot_cleanup_authorized: ${LEGACY_PRICING_SNAPSHOT_CLEANUP_AUTHORIZED:false}
       per_ktok_pricing_snapshot_cleanup_authorized: ${PER_KTOK_PRICING_SNAPSHOT_CLEANUP_AUTHORIZED:false}
+      concurrency_limit_drop_authorized: ${CONCURRENCY_LIMIT_DROP_AUTHORIZED:false}
 
 # 测试配置独立成文件、遮蔽主配置，故可观测暴露面在此同步登记（软件设计 §6.9）
 management:

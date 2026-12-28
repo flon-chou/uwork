@@ -33,14 +33,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 轮次时序（软件设计 §5.5.1/§5.5.2、§5.6；2026-11-29 聊天窗口重设计修订）：
+ * 轮次时序（软件设计 §5.5.1/§5.5.2、§5.6；2026-11-29 聊天窗口重设计修订；2026-12-28 顶层并发上限移除）：
  * 预检登记（session_id 必填；主体锁下插 open 批次 execution_state=running/state_version=1；
  * 同 reply 重复预检先校验 account/device/session/space 归属——closing/closed/stopped/expired
- * 直接拒绝不重开，仍 open 返回冻结快照，不查可变目录/价格、不延长 expires_at）；
- * 执行状态转换（execution-state 端点：running 幂等、其余必填 CAS、容量不足同事务置
- * waiting_admission 返回 429＋当前版本）；守卫查询（checkpoint 与 requireUsableRound 同一判断）；
- * 封账（close 只封账：同事务写 finished/stop/terminal 执行态/closing/closing_since/version+1，
- * terminal 即刻释放顶层执行名额）；超时扫描（原子收敛 expired/interrupted/terminal/closing）。
+ * 直接拒绝不重开，仍 open 返回冻结快照，不查可变目录/价格、不延长 expires_at；不再按同主体
+ * 运行中轮次数拒绝新轮）；执行状态转换（execution-state 端点：running 幂等、其余必填 CAS）；
+ * 守卫查询（checkpoint 与 requireUsableRound 同一判断）；封账（close 只封账：同事务写
+ * finished/stop/terminal 执行态/closing/closing_since/version+1）；超时扫描（原子收敛
+ * expired/interrupted/terminal/closing）。
  */
 @Service
 public class RoundService {
@@ -52,12 +52,9 @@ public class RoundService {
     private static final java.util.regex.Pattern AUXILIARY_REPLY_ID =
             java.util.regex.Pattern.compile("^aux_[a-z2-7]{12}$");
 
-    /** 团队并发组最大长度（V36 DDL 列宽；§5.5.2）。 */
-    private static final int MAX_CONCURRENCY_GROUP_LENGTH = 64;
-
-    /** 执行状态枚举（§5.6 登记：running/awaiting_permission/waiting_admission/terminal）。 */
+    /** 执行状态枚举（§5.6 登记：running/awaiting_permission/terminal；2026-12-28 移除等待名额态）。 */
     static final Set<String> EXECUTION_STATES =
-            Set.of("running", "awaiting_permission", "waiting_admission", "terminal");
+            Set.of("running", "awaiting_permission", "terminal");
 
     /** close 合法 finished_reason（V1 DDL CHECK 同域）。 */
     private static final Set<String> FINISHED_REASONS =
@@ -164,13 +161,12 @@ public class RoundService {
     }
 
     /**
-     * 预检请求形状校验（§5.6 2026-12-23 辅助轮协议扩展；§5.5.2 团队并发组）：chat 四项必填；
-     * auxiliary 合成轮标识、会话为空、真实 space/model 标识必填且不得携 concurrency_group；
-     * round_kind 缺省 chat、非法值拒绝；concurrency_group 仅 chat 可带、≤64 字符。
+     * 预检请求形状校验（§5.6 2026-12-23 辅助轮协议扩展）：chat 四项必填；
+     * auxiliary 合成轮标识、会话为空、真实 space/model 标识必填；
+     * round_kind 缺省 chat、非法值拒绝。
      */
     public static void validatePrecheckRequest(PrecheckRequest request) {
         String kind = roundKindOf(request);
-        concurrencyGroupOf(request, kind);
         if ("auxiliary".equals(kind)) {
             if (request.reply_id() == null || !AUXILIARY_REPLY_ID.matcher(request.reply_id()).matches()) {
                 throw new ApiException(
@@ -199,34 +195,6 @@ public class RoundService {
                 || request.model_id() == null || request.model_id().isBlank()) {
             throw new IllegalArgumentException("reply_id/session_id/space_id/model_id 必填");
         }
-    }
-
-    /** 团队并发组归一：chat 可带（去首尾空白、空串视为无组、≤64 字符）；辅助轮不得携带。 */
-    static String concurrencyGroupOf(PrecheckRequest request, String roundKind) {
-        String raw = request.concurrency_group();
-        if ("auxiliary".equals(roundKind)) {
-            if (raw != null && !raw.isBlank()) {
-                throw new ApiException(
-                        ApiError.GATEWAY_PARAM_REJECTED,
-                        HttpStatus.BAD_REQUEST,
-                        "辅助轮不允许携 concurrency_group");
-            }
-            return null;
-        }
-        if (raw == null) {
-            return null;
-        }
-        String group = raw.trim();
-        if (group.isEmpty()) {
-            return null;
-        }
-        if (group.length() > MAX_CONCURRENCY_GROUP_LENGTH) {
-            throw new ApiException(
-                    ApiError.GATEWAY_PARAM_REJECTED,
-                    HttpStatus.BAD_REQUEST,
-                    "concurrency_group 超长（上限 " + MAX_CONCURRENCY_GROUP_LENGTH + "）");
-        }
-        return group;
     }
 
     /** 轮类型归一：缺省 chat，取值仅 chat/auxiliary（非法值 400 GATEWAY_PARAM_REJECTED）。 */
@@ -262,7 +230,6 @@ public class RoundService {
         }
         String roundKind = roundKindOf(request);
         String sessionId = "auxiliary".equals(roundKind) ? null : request.session_id();
-        String concurrencyGroup = concurrencyGroupOf(request, roundKind);
         Instant now = clock.now();
         // 非锁定预读判定重放路径：已知批次走冻结快照（不查可变目录/价格）；判定竞态由
         // 主体锁内二次查重兜底
@@ -314,22 +281,8 @@ public class RoundService {
             if (raced.isPresent()) {
                 return replayCheck(raced.get(), principal, request, roundKind, sessionId, now);
             }
-            // 顶层执行准入计数（§5.5.2-0 修订：只计 running 且未过期）：仅新轮占用名额
-            int occupied = batches.countOccupied(subject.ownerType(), subject.ownerId(), now);
-            int limit = "organization".equals(subject.ownerType())
-                    ? rules.effectiveMaxConcurrentRunsForOrganization(subject.organizationId())
-                    : rules.effectiveMaxConcurrentRunsForAccount(subject.ownerId());
-            // 团队并发组：同组已有运行中批次则共享既有名额，加入不再另占席
-            boolean groupAlreadyRunning = concurrencyGroup != null
-                    && batches.hasOccupiedGroup(
-                            subject.ownerType(), subject.ownerId(), concurrencyGroup, now);
-            if (!groupAlreadyRunning && occupied >= limit) {
-                throw new ApiException(
-                        ApiError.BILLING_CONCURRENCY_LIMIT,
-                        HttpStatus.TOO_MANY_REQUESTS,
-                        "顶层执行并发已达上限（当前占用 " + occupied + "，上限 " + limit + "）")
-                        .withProperty("occupied", occupied)
-                        .withProperty("limit", limit);
+            if ("organization".equals(subject.ownerType())) {
+                rules.requireOrganizationEntitlement(subject.organizationId());
             }
             ResolvedRules resolved = "organization".equals(subject.ownerType())
                     ? rules.resolveForOrganization(subject.organizationId(), request.model_id())
@@ -362,8 +315,7 @@ public class RoundService {
                     now.plus(ROUND_LEASE),
                     now,
                     null,
-                    roundKind,
-                    concurrencyGroup);
+                    roundKind);
             batches.insert(row);
             return batches.findByReplyId(request.reply_id()).orElse(row);
         });
@@ -545,96 +497,53 @@ public class RoundService {
     }
 
     /**
-     * 执行状态转换（§5.6 execution-state 端点；2026-11-29 登记）：同 reply 已是目标 running
-     * 幂等返回（无 CAS）；其余必填 expected_state_version CAS（不匹配 409＋当前版本）；
-     * awaiting/waiting→running 在主体锁内重算 running 数，不足同事务置 waiting_admission
-     * 并返回 429＋当前版本；terminal 禁止转换（禁转回 running）。鉴权 account/device；
-     * 组织轮校验当前有效成员资格。
+     * 执行状态转换（§5.6 execution-state 端点；2026-11-29 登记；2026-12-28 移除容量转换）：
+     * 同 reply 已是目标 running 幂等返回（无 CAS）；其余必填 expected_state_version CAS
+     * （不匹配 409＋当前版本）；terminal 禁止转换（禁转回 running）。鉴权 account/device；
+     * 组织轮校验当前有效成员资格。不再按并发名额拦截恢复。
      */
     public SettleBatchDO transitionExecution(
             SessionPrincipal principal, String replyId, ExecutionStateRequest request) {
         String target = request.execution_state();
         if (target == null || !EXECUTION_STATES.contains(target)) {
-            throw new IllegalArgumentException("execution_state 非法（枚举 running/awaiting_permission/waiting_admission/terminal）");
+            throw new IllegalArgumentException("execution_state 非法（枚举 running/awaiting_permission/terminal）");
         }
-        // 先在锁外定位并校验归属（account/device＋组织成员资格；主体坐标随行取出供锁序使用）
-        SettleBatchDO row = requireOwnedRound(principal, replyId);
-        Instant now = clock.now();
-        // 转换结果（含拒绝载荷）：429/409 携带写入的须在事务提交后抛出——事务内抛错会回滚
-        // waiting_admission 写入（§5.5.2-0「同事务置 waiting_admission 并返回 429」）
-        record TransitionOutcome(SettleBatchDO row, ApiException rejection) {}
-        TransitionOutcome outcome = tx.execute(status -> {
-            // 固定锁序 主体→轮次（§5.5.2-0/§11.3；countOccupied javadoc 前置条件）：
-            // 容量重算须持主体行锁——与 precheck 侧同一串行化锚，并发两个 awaiting 轮同时恢复
-            // 在主体行锁上串行，第二个看到首个恢复后的 running 数，不超卖 max_concurrent_runs
-            subjects.ensure(row.ownerType(), row.ownerId()); // 幂等首触（业务锁前；T07 F19）
-            subjects.lock(row.ownerType(), row.ownerId());
+        // 先在锁外定位并校验归属（account/device＋组织成员资格）
+        requireOwnedRound(principal, replyId);
+        return tx.execute(status -> {
             SettleBatchDO current = batches.lockByReplyId(replyId)
                     .orElseThrow(() -> new ApiException(
                             ApiError.BILLING_PRECHECK_REQUIRED, HttpStatus.CONFLICT, "轮不存在（未预检）"));
             // 幂等：同 reply 已是目标 running 直接返回（重复恢复不重复推进版本）
             if ("running".equals(target) && "running".equals(current.executionState())) {
-                return new TransitionOutcome(current, null);
+                return current;
             }
-            // terminal 终态禁止转换（禁转回 running/awaiting/waiting）
+            // terminal 终态禁止转换（禁转回 running/awaiting）
             if ("terminal".equals(current.executionState())) {
-                return new TransitionOutcome(current, new ApiException(
+                throw new ApiException(
                         ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT,
                         "terminal 执行态禁止转换（终态不回退）")
                         .withProperty("current_state_version", current.stateVersion())
-                        .withProperty("execution_state", current.executionState()));
+                        .withProperty("execution_state", current.executionState());
             }
             // 辅助轮无 HITL（§5.13.1、ADR-032）：预检即 running，收口即 terminal，不进入等待态
             if ("auxiliary".equals(current.roundKind())
-                    && ("awaiting_permission".equals(target) || "waiting_admission".equals(target))) {
-                return new TransitionOutcome(current, new ApiException(
+                    && "awaiting_permission".equals(target)) {
+                throw new ApiException(
                         ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT,
-                        "辅助轮无 HITL，不可进入 " + target));
+                        "辅助轮无 HITL，不可进入 " + target);
             }
             Long expected = request.expected_state_version();
             if (expected == null) {
                 throw new IllegalArgumentException(
                         "expected_state_version 必填（CAS；仅目标 running 且当前已 running 可缺省）");
             }
-            // 容量转换（§5.5.2-0）：awaiting/waiting→running 在主体锁内重算 running 数，
-            // 不足时同事务置 waiting_admission（CAS），提交后返回 429＋当前版本
-            if ("running".equals(target)
-                    && ("awaiting_permission".equals(current.executionState())
-                            || "waiting_admission".equals(current.executionState()))) {
-                int occupied = batches.countOccupied(current.ownerType(), current.ownerId(), now);
-                int limit = "organization".equals(current.ownerType())
-                        ? rules.effectiveMaxConcurrentRunsForOrganization(current.ownerId())
-                        : rules.effectiveMaxConcurrentRunsForAccount(current.ownerId());
-                boolean groupAlreadyRunning = current.concurrencyGroup() != null
-                        && batches.hasOccupiedGroup(current.ownerType(), current.ownerId(),
-                                current.concurrencyGroup(), now);
-                if (!groupAlreadyRunning && occupied >= limit) {
-                    int written = batches.transitionExecution(replyId, "waiting_admission", expected);
-                    if (written == 0) {
-                        return new TransitionOutcome(current, casConflict(current));
-                    }
-                    SettleBatchDO after = batches.findByReplyId(replyId).orElse(current);
-                    return new TransitionOutcome(after, new ApiException(
-                            ApiError.BILLING_CONCURRENCY_LIMIT,
-                            HttpStatus.TOO_MANY_REQUESTS,
-                            "执行容量不足，轮次置 waiting_admission（当前占用 " + occupied
-                                    + "，上限 " + limit + "）")
-                            .withProperty("occupied", occupied)
-                            .withProperty("limit", limit)
-                            .withProperty("current_state_version", after.stateVersion())
-                            .withProperty("execution_state", after.executionState()));
-                }
-            }
             int written = batches.transitionExecution(replyId, target, expected);
             if (written == 0) {
-                return new TransitionOutcome(current, casConflict(current));
+                throw casConflict(current);
             }
-            return new TransitionOutcome(batches.findByReplyId(replyId).orElse(current), null);
+            return batches.findByReplyId(replyId).orElse(current);
         });
-        if (outcome.rejection() != null) {
-            throw outcome.rejection();
-        }
-        return outcome.row();
     }
 
     /** CAS 版本不匹配：409＋当前版本/执行态（调用方以当前版本重试）。 */

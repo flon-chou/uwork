@@ -21,7 +21,7 @@ describe("PolicyPage 用户文案", () => {
         return jsonResponse(200, { id: "org1", name: "测试组织", status: "active", seats: { total: 5, active_used: 1, pending_invitations: 0 } });
       }
       if (path === "/api/v1/organizations/org1/policy") {
-        return jsonResponse(200, { allowed_model_ids: [], custom_capability_disabled: false, max_concurrent_runs: null });
+        return jsonResponse(200, { allowed_model_ids: [], custom_capability_disabled: false });
       }
       return jsonResponse(404, { detail: `unmocked ${path}` });
     }));

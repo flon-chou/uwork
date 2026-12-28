@@ -48,7 +48,6 @@ export interface OrgPolicy {
   allowed_capability_ids: string[] | null;
   allowed_model_ids: string[] | null;
   custom_capability_disabled: boolean;
-  max_concurrent_runs: number | null;
 }
 
 export interface OrgSpaceRow {

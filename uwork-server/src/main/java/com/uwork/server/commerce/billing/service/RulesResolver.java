@@ -2,16 +2,13 @@ package com.uwork.server.commerce.billing.service;
 
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-/** 规则求值：个人并发固定平台默认；组织以订阅快照席位为基础，仅组织策略可收窄。 */
+/** 规则求值：组织执行资格与模型白名单；顶层执行不设并发上限（2026-12-28 移除）。 */
 @Service
 public class RulesResolver {
-
-    public static final int PERSONAL_DEFAULT_MAX_CONCURRENT_RUNS = 2;
 
     public record ResolvedRules(int version, String snapshotJson) {}
 
@@ -21,11 +18,8 @@ public class RulesResolver {
         this.jdbc = jdbc;
     }
 
-    public int effectiveMaxConcurrentRunsForAccount(String accountId) {
-        return PERSONAL_DEFAULT_MAX_CONCURRENT_RUNS;
-    }
-
-    public int effectiveMaxConcurrentRunsForOrganization(String organizationId) {
+    /** 组织执行资格：须有有效组织订阅且有效席位合计 > 0（不涉及并发名额）。 */
+    public void requireOrganizationEntitlement(String organizationId) {
         Integer seats = jdbc.queryForObject(
                 "SELECT COALESCE(SUM(ps.seat_count), 0) FROM business_subscription s"
                         + " JOIN business_plan_snapshot ps ON ps.id = s.plan_snapshot_id"
@@ -33,31 +27,9 @@ public class RulesResolver {
                         + " AND s.status = 'active'",
                 Integer.class,
                 organizationId);
-        int base = seats == null ? 0 : seats;
-        if (base <= 0) {
+        if (seats == null || seats <= 0) {
             throw notReady();
         }
-        Integer policyValue = orgPolicyConcurrency(organizationId);
-        return policyValue == null ? base : Math.min(base, policyValue);
-    }
-
-    private Integer orgPolicyConcurrency(String organizationId) {
-        List<Integer> rows = jdbc.query(
-                "SELECT max_concurrent_runs FROM business_organization_policy WHERE organization_id = ?",
-                (rs, i) -> {
-                    int value = rs.getInt(1);
-                    return rs.wasNull() ? null : value;
-                },
-                organizationId);
-        Integer value = rows.stream().filter(java.util.Objects::nonNull).findFirst().orElse(null);
-        if (value == null) {
-            return null;
-        }
-        if (value <= 0) {
-            throw new ApiException(
-                    ApiError.GATEWAY_PARAM_REJECTED, HttpStatus.BAD_REQUEST, "组织并发策略非法：" + value);
-        }
-        return value;
     }
 
     private static ApiException notReady() {
@@ -120,7 +92,6 @@ public class RulesResolver {
         sb.append("\"source\":\"").append(hasPolicy ? "platform_default+organization_policy" : "platform_default")
                 .append('"');
         sb.append(",\"retry_billable\":false");
-        sb.append(",\"max_concurrent_runs\":null");
         if (allowedModelsOverride != null) {
             sb.append(",\"allowed_model_ids\":").append(allowedModelsOverride);
         }

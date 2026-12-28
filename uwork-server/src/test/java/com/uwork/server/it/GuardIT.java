@@ -186,66 +186,6 @@ class GuardIT extends ItBase {
         checkpointExpect("reply-org", true, "quota_exhausted");
     }
 
-    /** T06 守卫-3（F17 有写无执行）：配置 max_concurrent_runs=2，三个不同设备同时申请新顶层轮
-     * ——最多两轮准入，超限响应带当前占用与上限。 */
-    @Test
-    void 三设备同时申请顶层轮最多两轮准入() throws Exception {
-        seedAccountPlanVersionNoLimits();
-        closeRound("reply-g1"); // setup 轮结束→closing；收尾为 closed 后名额才释放（T08）
-        recovery.recoverPending();
-        String token2 = com.uwork.server.it.ItAccounts.loginEmail(mvc, "guard-user@example.com");
-        String token3 = com.uwork.server.it.ItAccounts.loginEmail(mvc, "guard-user@example.com");
-        registerDevice(token2, "guard-dev-2");
-        registerDevice(token3, "guard-dev-3");
-        java.util.concurrent.ExecutorService pool =
-                java.util.concurrent.Executors.newFixedThreadPool(3);
-        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
-        String[] tokens = {accessToken, token2, token3};
-        java.util.List<java.util.concurrent.Future<Integer>> outcomes = new java.util.ArrayList<>();
-        for (int i = 0; i < 3; i++) {
-            final String token = tokens[i];
-            final String reply = "reply-gx-" + i;
-            outcomes.add(pool.submit(() -> {
-                start.await();
-                MvcResult result = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
-                                .post("/api/v1/billing/rounds")
-                                .header("Authorization", "Bearer " + token)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"reply_id\":\"" + reply + "\",\"session_id\":\"sess-" + reply + "\",\"space_id\":\"spc000000002\","
-                                        + "\"model_id\":\"deepseek-chat\"}"))
-                        .andReturn();
-                return result.getResponse().getStatus();
-            }));
-        }
-        start.countDown();
-        int admitted = 0;
-        int rejected = 0;
-        for (var future : outcomes) {
-            int status = future.get(30, java.util.concurrent.TimeUnit.SECONDS);
-            if (status == 200) {
-                admitted++;
-            } else if (status == 429) {
-                rejected++;
-            }
-        }
-        pool.shutdownNow();
-        assertThat(admitted).as("最多两轮准入").isEqualTo(2);
-        assertThat(rejected).as("第三轮拒绝").isEqualTo(1);
-        // 超限响应带当前占用与上限（BILLING_CONCURRENCY_LIMIT detail 口径；占用恰为两轮）
-        MvcResult probe = precheckRaw("reply-gx-over", "spc000000002");
-        assertThat(probe.getResponse().getStatus()).isEqualTo(429);
-        assertThat(probe.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
-                .contains("BILLING_CONCURRENCY_LIMIT")
-                .contains("\"occupied\":2")
-                .contains("\"limit\":2");
-        Integer occupied = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM business_settle_batch WHERE owner_type = 'account'"
-                        + " AND owner_id = ? AND status = 'open' AND stop_reason IS NULL",
-                Integer.class,
-                accountId);
-        assertThat(occupied).isEqualTo(2);
-    }
-
     /** T06 守卫-5（F18）：同一主体跨 UTC 月界——旧调用计旧周期；新调用检新周期；
      * 新月额度不减旧月在途观测。 */
     @Test
@@ -301,43 +241,6 @@ class GuardIT extends ItBase {
                         "1.7", "5.1", "0.17", "2.0", "0.1", true));
     }
 
-    /** T06 守卫-6：无个人订阅但有有效余额 → 个人默认 2（不因 null 放行无限）。 */
-    @Test
-    void 无个人订阅沿用个人默认并发二() throws Exception {
-        // setup 未种订阅：reply-g1 已占一名 → 第二轮准入、第三轮拒绝（默认 2）
-        precheck("reply-g6a", "sess-reply-g6a", "spc000000003");
-        MvcResult third = precheckRaw("reply-g6b", "spc000000003");
-        assertThat(third.getResponse().getStatus()).isEqualTo(429);
-        assertThat(third.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
-                .contains("BILLING_CONCURRENCY_LIMIT")
-                .contains("\"occupied\":2")
-                .contains("\"limit\":2");
-    }
-
-    /** T06 守卫-6：试用未配置 max_concurrent_runs 键 → 继承个人默认 2。 */
-    @Test
-    void 试用未配置并发键继承个人默认二() throws Exception {
-        seedAccountPlanVersionNoLimits(); // 试用形态：有订阅、无该限额键
-        precheck("reply-g6a", "sess-reply-g6a", "spc000000003");
-        MvcResult third = precheckRaw("reply-g6b", "spc000000003");
-        assertThat(third.getResponse().getStatus()).isEqualTo(429);
-        assertThat(third.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
-                .contains("\"limit\":2");
-    }
-
-    /** T06 守卫-6：组织策略缺省 → 继承有效套餐限额（此处套餐配 1）。 */
-    @Test
-    void 组织策略缺省继承套餐限额() throws Exception {
-        seedOrganizationRig(); // 无组织策略行
-        seedOrgSubscriptionWithLimit(1);
-        precheck("reply-org", "sess-reply-org", "spc000000004");
-        MvcResult second = precheckRaw("reply-org2", "spc000000004");
-        assertThat(second.getResponse().getStatus()).isEqualTo(429);
-        assertThat(second.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
-                .contains("\"occupied\":1")
-                .contains("\"limit\":1");
-    }
-
     /** T06 守卫-6：组织缺有效订阅/席位 → 拒绝组织新执行（ORG_ENTITLEMENT_NOT_READY）。 */
     @Test
     void 组织缺有效订阅拒绝新执行() throws Exception {
@@ -348,30 +251,19 @@ class GuardIT extends ItBase {
                 .contains("ORG_ENTITLEMENT_NOT_READY");
     }
 
-    /** T06 守卫-6：组织策略 max_concurrent_runs=0 非法配置 → 明确拒绝不以 0 放行。 */
+    /** 2026-12-28 顶层并发上限移除：同账号多轮并发预检均准入，无并发拒绝。 */
     @Test
-    void 组织策略非法零值拒绝() throws Exception {
-        seedOrganizationRig();
-        seedOrgSubscriptionWithLimit(2);
-        jdbc.update(
-                "INSERT INTO business_organization_policy (organization_id, max_concurrent_runs)"
-                        + " VALUES ('org000000001', 0)");
-        MvcResult result = precheckRaw("reply-org", "spc000000004");
-        assertThat(result.getResponse().getStatus()).isEqualTo(400);
-        assertThat(result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
-                .contains("GATEWAY_PARAM_REJECTED");
-    }
-
-    /** 个人套餐不再承载并发限额，平台默认二始终生效。 */
-    @Test
-    void 个人并发忽略旧套餐限额概念固定默认二() throws Exception {
-        seedAccountPlanVersionNoLimits();
-        MvcResult result = precheckRaw("reply-g6a", "spc000000003");
-        assertThat(result.getResponse().getStatus()).isEqualTo(200);
-        MvcResult third = precheckRaw("reply-g6c", "spc000000003");
-        assertThat(third.getResponse().getStatus()).isEqualTo(429);
-        assertThat(third.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
-                .contains("\"limit\":2");
+    void 同账号多轮并发预检均准入() throws Exception {
+        precheck("reply-g7a", "sess-reply-g7a", "spc000000002");
+        precheck("reply-g7b", "sess-reply-g7b", "spc000000002");
+        precheck("reply-g7c", "sess-reply-g7c", "spc000000002");
+        precheck("reply-g7d", "sess-reply-g7d", "spc000000002");
+        Integer rows = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_settle_batch WHERE owner_type = 'account'"
+                        + " AND owner_id = ? AND execution_state = 'running'",
+                Integer.class,
+                accountId);
+        assertThat(rows).as("同账号四轮同时为运行态仍全部准入").isGreaterThanOrEqualTo(4);
     }
 
     /** T07 账务-5 守卫半边：全部由平台承担也可能已有应计——不能以实扣是否大于 0 判断
@@ -600,12 +492,4 @@ class GuardIT extends ItBase {
                         "1.7", "5.1", "0.17", "2.0", "0.1", false));
     }
 
-    /** 个人订阅快照；个人并发固定平台默认，不读取套餐限额。 */
-    private void seedAccountPlanVersionNoLimits() {
-        ItPlans.insertPlan(jdbc, "pl000000g02", "personal", java.math.BigDecimal.ZERO,
-                "monthly", java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO, null, null,
-                "active");
-        String snapshotId = ItPlans.insertSnapshot(jdbc, "ps000000g02", "pl000000g02");
-        ItPlans.insertSubscription(jdbc, "sub000000g02", "account", accountId, snapshotId);
-    }
 }

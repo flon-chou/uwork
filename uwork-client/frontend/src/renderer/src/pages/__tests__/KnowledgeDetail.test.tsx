@@ -493,9 +493,10 @@ describe("类型分派与轮询规则", () => {
     expect(docErrorPresentation("unknown").actions).toEqual(["retry", "download"]);
   });
 
-  it("存在处理中文档时按 2 秒轮询，全部终态后停止", () => {
+  it("存在处理中文档或摘要简介重算在途时按 2 秒轮询，全部终态且重算完成后停止", () => {
     expect(kbDocsPollInterval({ docs: [doc({ state: "processing" })] })).toBe(KB_DOCS_POLL_INTERVAL_MS);
-    expect(kbDocsPollInterval({ docs: [doc({ state: "ready" }), doc({ state: "failed" })] })).toBe(false);
+    expect(kbDocsPollInterval({ docs: [doc({ state: "ready" })], summary_pending: true })).toBe(KB_DOCS_POLL_INTERVAL_MS);
+    expect(kbDocsPollInterval({ docs: [doc({ state: "ready" }), doc({ state: "failed" })], summary_pending: false })).toBe(false);
     expect(kbDocsPollInterval(undefined)).toBe(false);
   });
 });

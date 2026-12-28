@@ -96,6 +96,7 @@ from uwork_kernel.space.policy import (
     build_space_policy_factory,
 )
 from uwork_kernel.transport.client import OfficialClient
+from uwork_kernel.turn.auxiliary import AuxiliaryRoundService
 from uwork_kernel.turn.contract import RoundContextResolver
 from uwork_kernel.turn.ledger import RoundBilling
 from uwork_kernel.turn.recovery import (
@@ -153,30 +154,32 @@ def build_app(
     pending_store: PendingReplyStore | None = None
     coordinator: RoundCloseCoordinator | None = None
     resolver: RoundContextResolver | None = None
+    aux_round: AuxiliaryRoundService | None = None
+    outbox_worker: SettleOutboxWorker | None = None
     personal_preference_store: PersonalPreferenceStore | None = None
     if account_id is not None:
         assert spaces_manager is not None
         pending_store = PendingReplyStore(account_dir / "platform.db")
         resolver = RoundContextResolver(spaces_manager.workspace_space_status)
         platform_db = account_dir / "platform.db"
-
-        async def team_group_of(session_id: str) -> str | None:
-            """官方会话所属团队标识（团队内会话轮共享 1 个并发名额，§5.5.2）。"""
-            try:
-                record = await storage.get_session(account_id, "", session_id)
-            except Exception:
-                return None
-            team_id = getattr(record, "team_id", None)
-            return str(team_id) if isinstance(team_id, str) and team_id else None
-
         status_notifier = TerminalStatusNotifier()
+
+        def _on_terminal() -> None:
+            status_notifier.notify()
+            if outbox_worker is not None:
+                outbox_worker.kick()
+
         coordinator = RoundCloseCoordinator(
             pending_store, db_path=platform_db, cloud=billing,
-            on_terminal=status_notifier.notify,
+            on_terminal=_on_terminal,
+        )
+        aux_round = AuxiliaryRoundService(
+            billing=billing, pending=pending_store, coordinator=coordinator,
+            db_path=platform_db,
         )
         billing_factory = build_billing_middleware_factory(
             billing, pending_store, coordinator, resolver, platform_db, message_bus,
-            workspace_id_of, team_group_of=team_group_of, wake_gate=wake_gate,
+            workspace_id_of, wake_gate=wake_gate,
         )
         memory_registry, memory_factory = build_account_memory_wiring(
             account_dir, spaces_manager, server_url, auth_state)
@@ -185,9 +188,9 @@ def build_app(
         )
         kb_runtime = build_kb_runtime(
             account_id=account_id, account_dir=account_dir, storage=storage,
-            server_url=server_url, auth_state=auth_state, billing=billing,
-            pending=pending_store, coordinator=coordinator,
+            server_url=server_url, auth_state=auth_state,
             platform_db=platform_db, spaces_manager=spaces_manager,
+            aux_round=aux_round,
             hits_sink=build_hits_sink(pending_store, message_bus),
         )
         decision_models = AccountMemoryModels(server_url, auth_state=auth_state)
@@ -360,6 +363,7 @@ def build_app(
         worker = SettleOutboxWorker(
             platform_db, pending_store, billing, coordinator, run_active=_run_active
         )
+        outbox_worker = worker
         app.state.round_recovery = recovery
         app.state.settle_worker = worker
         chain_round_services_lifespan(app, recovery, worker, preheat=connector_preheat)
@@ -368,9 +372,9 @@ def build_app(
         assert spaces_manager is not None  # 账号运行时必建（上文分支）
         app.include_router(build_spaces_router(spaces_manager))
         assert memory_registry is not None
+        assert aux_round is not None
         app.include_router(build_dream_wiring(
-            memory_registry, spaces_manager, billing=billing, pending=pending_store,
-            coordinator=coordinator, db_path=platform_db))
+            memory_registry, spaces_manager, aux_round=aux_round))
         app.include_router(
             build_spaces_delete_router(
                 account_id=account_id,

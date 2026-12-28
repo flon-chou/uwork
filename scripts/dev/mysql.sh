@@ -72,6 +72,9 @@ elif action == "commercial-reset":
         per_ktok_pricing_snapshot_cleanup_authorized=(
             os.environ.get("UWORK_PER_KTOK_SNAPSHOT_CLEANUP_CONFIRM") == name
         ),
+        concurrency_limit_drop_authorized=(
+            os.environ.get("UWORK_CONCURRENCY_LIMIT_DROP_CONFIRM") == name
+        ),
     )
     print(f"已显式重置商业化域并重放 Flyway 迁移链：{name}")
 else:
@@ -90,12 +93,15 @@ else:
             per_ktok_pricing_snapshot_cleanup_authorized=(
                 os.environ.get("UWORK_PER_KTOK_SNAPSHOT_CLEANUP_CONFIRM") == name
             ),
+            concurrency_limit_drop_authorized=(
+                os.environ.get("UWORK_CONCURRENCY_LIMIT_DROP_CONFIRM") == name
+            ),
         )
     except RuntimeError as exc:
         print(
             "提示：若被 V22/V24/V25/V26 守卫拒绝，须分别另行设置 "
             "UWORK_MODEL_LEVEL_RESET_CONFIRM / UWORK_PRICE_LEGACY_RESET_CONFIRM / "
-            "UWORK_PRICE_TIME_BAND_HOLIDAY_DROP_CONFIRM / UWORK_LEGACY_SNAPSHOT_CLEANUP_CONFIRM"
+            "UWORK_PRICE_TIME_BAND_HOLIDAY_DROP_CONFIRM / UWORK_LEGACY_SNAPSHOT_CLEANUP_CONFIRM / UWORK_CONCURRENCY_LIMIT_DROP_CONFIRM"
             "=<库名> 显式授权；若前次失败留下失败迁移记录，"
             "重试时同时设置 UWORK_FLYWAY_REPAIR=1 先 repair。原始错误：",
             file=sys.stderr,

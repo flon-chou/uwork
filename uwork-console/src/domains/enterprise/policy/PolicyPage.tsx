@@ -1,9 +1,9 @@
-// 组织策略（console-ui §5.2 治理组；US-ENT-09/10/11）：模型白名单编辑器（Select tags）/
-// 自定义能力开关/并发上限；影响面提示；未启用字段不展示；
+// 组织策略（console-ui §5.2 治理组；US-ENT-09/11）：模型白名单编辑器（Select tags）/
+// 自定义能力开关；影响面提示；未启用字段不展示；
 // 保存反馈带「下一轮生效」时机说明。
 
 import {useQuery, useQueryClient} from '@tanstack/react-query';
-import {Alert, App, Button, Card, InputNumber, Select, Space, Switch, theme} from 'antd';
+import {Alert, App, Button, Card, Select, Space, Switch, theme} from 'antd';
 import {useEffect, useState} from 'react';
 import {fetchOrganization, fetchPolicy, updatePolicy} from '@/api/organization';
 import {useRunOp} from '@/api/runOp';
@@ -28,13 +28,11 @@ export default function PolicyPage() {
   });
   const [models, setModels] = useState<string[]>([]);
   const [capabilitiesDisabled, setCapabilitiesDisabled] = useState(false);
-  const [concurrency, setConcurrency] = useState<number | null>(null);
   const [dirty, setDirty] = useState(false);
   useEffect(() => {
     if (policy.data) {
       setModels(policy.data.allowed_model_ids ?? []);
       setCapabilitiesDisabled(policy.data.custom_capability_disabled);
-      setConcurrency(policy.data.max_concurrent_runs);
       setDirty(false);
     }
   }, [policy.data]);
@@ -59,7 +57,7 @@ export default function PolicyPage() {
     <>
       <PageHeader
         title="组织策略"
-        description="模型白名单/自定义能力开关/并发上限；变更下一轮生效（在途轮保持快照）"
+        description="模型白名单/自定义能力开关；变更下一轮生效（在途轮保持快照）"
       />
       <Space orientation="vertical" style={{width: '100%'}} size="middle">
         <Card title="模型白名单（allowed_model_ids）" size="small">
@@ -93,20 +91,6 @@ export default function PolicyPage() {
               <span>禁用自定义能力（三种创建方式全部关闭）</span>
             </Space>
           </Card>
-          <Card title="并发上限（max_concurrent_runs）" size="small">
-            <Space>
-              <InputNumber
-                min={1}
-                value={concurrency}
-                placeholder={`默认＝有效席位（当前 ${orgDetail.data?.seats.total ?? '-'}）`}
-                onChange={v => {
-                  setConcurrency(v);
-                  setDirty(true);
-                }}
-              />
-              <span>留空＝按席位；显式配置只能收窄</span>
-            </Space>
-          </Card>
         </FormGrid>
         {/* 保存动作固定底部（随滚动可见，不遮挡字段） */}
         <div
@@ -128,7 +112,6 @@ export default function PolicyPage() {
                 await updatePolicy(orgId, {
                   allowed_model_ids: models,
                   custom_capability_disabled: capabilitiesDisabled,
-                  max_concurrent_runs: concurrency,
                 });
                 message.success('已保存，下一轮生效');
                 setDirty(false);

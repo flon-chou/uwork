@@ -15,10 +15,10 @@ import cn.hutool.json.JSONUtil;
 import tools.jackson.databind.JsonNode;
 
 /**
- * 组织策略配置面（计划 T06；US-ENT-09/10/11；§5.3/§3.12.3）：能力/模型白名单、自定义能力开关、
- * 并发上限；max_effort_level/max_window_ratio 为 D-13 预留位不受理。变更写审计前后值，
- * 下一轮生效（rules_version 快照不热更——在途轮照旧快照收尾，新调用按当前策略逐调用复验）。
- * 求值半边复用 RulesResolver（更严格者胜），不建第二引擎。
+ * 组织策略配置面（计划 T06；US-ENT-09/11；§5.3/§3.12.3）：能力/模型白名单、自定义能力开关；
+ * max_effort_level/max_window_ratio 为 D-13 预留位不受理；max_concurrent_runs 于 2026-12-28
+ * 随顶层并发上限移除退役。变更写审计前后值，下一轮生效（rules_version 快照不热更——在途轮
+ * 照旧快照收尾，新调用按当前策略逐调用复验）。求值半边复用 RulesResolver，不建第二引擎。
  */
 @Service
 public class PolicyService {
@@ -45,8 +45,7 @@ public class PolicyService {
         Map<String, Object> before = currentPolicy(organizationId);
         Map<String, Object> after = new LinkedHashMap<>(before);
         for (String field : List.of(
-                "allowed_capability_ids", "allowed_model_ids", "custom_capability_disabled",
-                "max_concurrent_runs")) {
+                "allowed_capability_ids", "allowed_model_ids", "custom_capability_disabled")) {
             applyPatch(after, patch, field);
         }
         // 预留位不受理（D-13：思考档位/窗口上限不启用）
@@ -55,21 +54,21 @@ public class PolicyService {
                 throw invalid("字段为预留位不受理：" + reserved);
             }
         }
-        validate(after);
+        if (!patch.path("max_concurrent_runs").isMissingNode()) {
+            throw invalid("max_concurrent_runs 已退役（顶层并发上限移除）");
+        }
         jdbc.update(
                 "INSERT INTO business_organization_policy (organization_id,"
-                        + " allowed_capability_ids, allowed_model_ids, custom_capability_disabled,"
-                        + " max_concurrent_runs) VALUES (?, ?, ?, ?, ?)"
+                        + " allowed_capability_ids, allowed_model_ids, custom_capability_disabled)"
+                        + " VALUES (?, ?, ?, ?)"
                         + " ON DUPLICATE KEY UPDATE allowed_capability_ids ="
                         + " VALUES(allowed_capability_ids), allowed_model_ids ="
                         + " VALUES(allowed_model_ids), custom_capability_disabled ="
-                        + " VALUES(custom_capability_disabled), max_concurrent_runs ="
-                        + " VALUES(max_concurrent_runs)",
+                        + " VALUES(custom_capability_disabled)",
                 organizationId,
                 jsonOrNull(after.get("allowed_capability_ids")),
                 jsonOrNull(after.get("allowed_model_ids")),
-                after.get("custom_capability_disabled"),
-                after.get("max_concurrent_runs"));
+                after.get("custom_capability_disabled"));
         audit.append(
                 "policy.update",
                 actor.accountId(),
@@ -87,7 +86,7 @@ public class PolicyService {
         List<Map<String, Object>> rows =
                 jdbc.queryForList(
                         "SELECT allowed_capability_ids, allowed_model_ids,"
-                                + " custom_capability_disabled, max_concurrent_runs,"
+                                + " custom_capability_disabled,"
                                 + " max_effort_level, max_window_ratio FROM"
                                 + " business_organization_policy WHERE organization_id = ?",
                         organizationId);
@@ -96,7 +95,6 @@ public class PolicyService {
             policy.put("allowed_capability_ids", null);
             policy.put("allowed_model_ids", null);
             policy.put("custom_capability_disabled", false);
-            policy.put("max_concurrent_runs", null);
             return policy;
         }
         Map<String, Object> row = rows.get(0);
@@ -107,7 +105,6 @@ public class PolicyService {
                 Boolean.TRUE.equals(row.get("custom_capability_disabled"))
                         || (row.get("custom_capability_disabled") instanceof Number n
                                 && n.intValue() != 0));
-        policy.put("max_concurrent_runs", row.get("max_concurrent_runs"));
         return policy;
     }
 
@@ -148,20 +145,7 @@ public class PolicyService {
                 }
                 after.put(field, node.asBoolean());
             }
-            case "max_concurrent_runs" -> {
-                if (!node.isNumber() || !node.isIntegralNumber()) {
-                    throw invalid("max_concurrent_runs 须为正整数或 null");
-                }
-                after.put(field, node.asInt());
-            }
             default -> throw invalid("未知字段：" + field);
-        }
-    }
-
-    private void validate(Map<String, Object> after) {
-        Object concurrency = after.get("max_concurrent_runs");
-        if (concurrency instanceof Number number && number.intValue() <= 0) {
-            throw invalid("max_concurrent_runs 须为正整数（0/负数非法，§5.5.2-0）");
         }
     }
 

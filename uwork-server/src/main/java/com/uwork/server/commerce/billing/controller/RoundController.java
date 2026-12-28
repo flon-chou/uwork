@@ -34,7 +34,7 @@ public class RoundController {
         this.rounds = rounds;
     }
 
-    /** 预检登记（PrecheckRequest(reply_id, session_id, space_id, model_id, round_kind?, concurrency_group?)；chat 四项必填，auxiliary 会话为空）。 */
+    /** 预检登记（PrecheckRequest(reply_id, session_id, space_id, model_id, round_kind?)；chat 四项必填，auxiliary 会话为空）。 */
     @PostMapping("/api/v1/billing/rounds")
     PrecheckResponse precheck(
             @RequestHeader(value = "Authorization", required = false) String authorization,
@@ -63,7 +63,7 @@ public class RoundController {
     /**
      * 执行状态转换（§5.6 2026-11-29 登记）：ExecutionStateRequest(execution_state,
      * expected_state_version)——CAS 必填（同 reply 已是目标 running 幂等返回）；版本不匹配
-     * 409＋当前版本；容量不足 429＋当前版本（批次同事务置 waiting_admission）。
+     * 409＋当前版本。
      */
     @PostMapping("/api/v1/billing/rounds/{reply_id}/execution-state")
     Map<String, Object> transitionExecutionState(

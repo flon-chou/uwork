@@ -111,7 +111,8 @@ class PriceV25MigrationIT {
                 "model_level_reset_authorized", "true",
                 "price_legacy_reset_authorized", Boolean.toString(priceLegacyReset),
                 "price_time_band_holiday_drop_authorized", Boolean.toString(holidayDrop),
-                "legacy_pricing_snapshot_cleanup_authorized", Boolean.toString(legacySnapshotCleanup));
+                "legacy_pricing_snapshot_cleanup_authorized", Boolean.toString(legacySnapshotCleanup),
+                "concurrency_limit_drop_authorized", "false");
     }
 
     private boolean columnExists(String table, String column) {

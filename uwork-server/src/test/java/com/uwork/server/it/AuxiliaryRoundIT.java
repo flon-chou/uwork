@@ -27,7 +27,7 @@ import org.springframework.test.web.servlet.MvcResult;
 
 /**
  * 辅助轮（§5.13.1、ADR-032）：合成轮标识与会话为空建轮、round_kind 随轮读下发、
- * 与聊天轮共享并发名额、无 HITL 不进入等待态、租期固定两小时、复用预检归属校验、
+ * 不设顶层并发上限（2026-12-28）、无 HITL 不进入等待态、租期固定两小时、复用预检归属校验、
  * 经网关调用归属辅助轮并计费。
  */
 @Tag("it")
@@ -238,7 +238,7 @@ class AuxiliaryRoundIT extends ItBase {
     }
 
     @Test
-    void 辅助轮占用主体并发名额_无HITL不可进入等待态() throws Exception {
+    void 辅助轮不设并发上限_无HITL不可进入等待态() throws Exception {
         String aux2 = "aux_aaaaaaaaaaaa";
         precheck("{\"reply_id\":\"" + AUX_ID + "\",\"session_id\":null,"
                 + "\"space_id\":\"spc000000041\",\"model_id\":\"" + MODEL + "\","
@@ -248,11 +248,10 @@ class AuxiliaryRoundIT extends ItBase {
                 + "\"space_id\":\"spc000000041\",\"model_id\":\"" + MODEL + "\","
                 + "\"round_kind\":\"auxiliary\"}")
                 .andExpect(status().isOk());
-        // 个人默认并发 2：与聊天轮共用同一计数
+        // 顶层并发上限已移除：多辅助轮与聊天轮可同时预检，不返回 429
         precheck("{\"reply_id\":\"reply-chat-third\",\"session_id\":\"sess-chat-third\","
                 + "\"space_id\":\"spc000000041\",\"model_id\":\"" + MODEL + "\"}")
-                .andExpect(status().isTooManyRequests())
-                .andExpect(jsonPath("$.code").value("BILLING_CONCURRENCY_LIMIT"));
+                .andExpect(status().isOk());
         // 辅助轮无 HITL：不可转 awaiting_permission（版本与执行态不动）
         mvc.perform(post("/api/v1/billing/rounds/" + AUX_ID + "/execution-state")
                         .header("Authorization", ItAccounts.bearer(accessToken))
@@ -263,7 +262,7 @@ class AuxiliaryRoundIT extends ItBase {
         assertThat(jdbc.queryForObject(
                 "SELECT execution_state FROM business_settle_batch WHERE reply_id = ?",
                 String.class, AUX_ID)).isEqualTo("running");
-        // 显式收口释放名额后可再建辅助轮
+        // 显式收口后可再建辅助轮
         mvc.perform(post("/api/v1/billing/rounds/" + AUX_ID + "/close")
                         .header("Authorization", ItAccounts.bearer(accessToken))
                         .contentType(MediaType.APPLICATION_JSON)

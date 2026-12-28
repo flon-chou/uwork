@@ -77,7 +77,7 @@ async def official_kb_stack(
     cloud: FakeCloud,
     *,
     account: str = ACCOUNT,
-    aux: FakeAuxRound | None = None,
+    aux: Any = None,
     space_id_of: Any = None,
 ) -> AsyncIterator[KbStack]:
     account_dir = tmp_path / "accounts" / account
@@ -146,7 +146,7 @@ async def official_kb_stack(
             vector_store=vector_store,
             blob_store=blob_store,
             cloud=cloud,
-            aux=aux_round if isinstance(aux_round, FakeAuxRound) else FakeAuxRound(),
+            aux=aux_round,
             account=account,
             account_dir=account_dir,
             app=app,

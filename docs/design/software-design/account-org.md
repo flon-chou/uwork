@@ -246,7 +246,7 @@
 
 新增（2026-11-23 运营端双入口计划 T3 登记，本节）：`ACCOUNT_NOT_FOUND`（运营账号管理寻址无命中或目标已注销，404；与 `ORG_NOT_FOUND` 等寻址码并列，不暴露已注销账号的存在性）。**管理端会话域口径（同轮 T2 登记）**：`/api/v1/admin/**`（运营登录端点除外）统一校验 `platform_role='operator'`＋会话域 `admin`——非 operator 一律 403 `ADMIN_FORBIDDEN`（既有口径不变）；operator 的公共会话（会话域 `user`）→ 401 `AUTH_INVALID_CREDENTIALS`（公共令牌打管理端即被拒，见 §7.10）。
 
-**新增（2026-11-20 底座整改 T01 登记；优先复用已有同义码，无同义码才具名）**：`BILLING_CONCURRENCY_LIMIT`（顶层执行并发准入超限，429；detail 含当前占用与上限——§3.3 整改计划）、`ORG_ENTITLEMENT_NOT_READY`（组织新执行时缺有效组织订阅/席位或策略缺省不可继承，409——§3.3）、`AUDIT_PAYLOAD_INVALID`（审计批次载荷白名单/结构校验失败，400；与断链 `AUDIT_CHAIN_BROKEN` 互补——§3.5）、`HUMAN_VERIFICATION_REQUIRED`（人机验证缺失或验证失败，400——§3.6）、`HUMAN_VERIFICATION_UNAVAILABLE`（人机验证服务不可达/未就绪，503——§3.6；离线或未获准公网部署拒绝启用验证，不静默降级为 off）、`PUBLISH_STATE_CONFLICT`（发布/退役的预期状态 CAS 转换失败，409；复用于 catalog/expert/plan 及价格/登录/邮件发布——§3.6）。非法并发配置（`max_concurrent_runs` 为 0/负数）复用 `GATEWAY_PARAM_REJECTED` 不另立码。
+**新增（2026-11-20 底座整改 T01 登记；优先复用已有同义码，无同义码才具名）**：`ORG_ENTITLEMENT_NOT_READY`（组织新执行时缺有效组织订阅/席位，409——§3.3）、`AUDIT_PAYLOAD_INVALID`（审计批次载荷白名单/结构校验失败，400；与断链 `AUDIT_CHAIN_BROKEN` 互补——§3.5）、`HUMAN_VERIFICATION_REQUIRED`（人机验证缺失或验证失败，400——§3.6）、`HUMAN_VERIFICATION_UNAVAILABLE`（人机验证服务不可达/未就绪，503——§3.6；离线或未获准公网部署拒绝启用验证，不静默降级为 off）、`PUBLISH_STATE_CONFLICT`（发布/退役的预期状态 CAS 转换失败，409；复用于 catalog/expert/plan 及价格/登录/邮件发布——§3.6）。顶层并发上限与 `BILLING_CONCURRENCY_LIMIT`、`max_concurrent_runs` 配置已于 2026-12-28 移除退役；`ORG_ENTITLEMENT_NOT_READY` 仍用于组织缺有效订阅/席位的执行资格判定。
 
 ## 7.9 验收判据（对应 REQ-ACCOUNT）
 

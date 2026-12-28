@@ -1371,7 +1371,7 @@ async def test_recovery_skips_inflight_round_during_admission_wait(db: Path) -> 
     official = OfficialHistoryStub(status="idle", asking={})
     cloud = RecordingCloud()
     cloud.precheck_response = httpx.Response(
-        429, json={"code": "BILLING_CONCURRENCY_LIMIT"},
+        429, json={"code": "BILLING_QUOTA_EXCEEDED"},
         headers={"content-type": "application/problem+json"},
     )
     close = RecordingClose()
@@ -1697,8 +1697,8 @@ async def test_recovery_reprecheck_acceptance_after_local_closed_persists_close_
         else:
             store.transition(
                 reply_id, run_state=RunState.ADMISSION_REJECTED,
-                admission_status="rejected", rejection_code="BILLING_CONCURRENCY_LIMIT",
-                stop_reason="BILLING_CONCURRENCY_LIMIT", batch_state=BatchState.NO,
+                admission_status="rejected", rejection_code="BILLING_INSUFFICIENT_CREDIT",
+                stop_reason="BILLING_INSUFFICIENT_CREDIT", batch_state=BatchState.NO,
             )
 
     cloud = _RecoveryAcceptedCloud(close_local, [first_close_failure, 200])
@@ -1714,8 +1714,8 @@ async def test_recovery_reprecheck_acceptance_after_local_closed_persists_close_
     assert record.run_state == local_state
     assert record.batch_state == BatchState.YES  # 标明 accepted 云批次真实存在
     if local_state == RunState.ADMISSION_REJECTED:
-        assert record.rejection_code == "BILLING_CONCURRENCY_LIMIT"
-        assert record.stop_reason == "BILLING_CONCURRENCY_LIMIT"
+        assert record.rejection_code == "BILLING_INSUFFICIENT_CREDIT"
+        assert record.stop_reason == "BILLING_INSUFFICIENT_CREDIT"
     rows = _outbox_rows(db, reply_id)
     assert [(status, attempts) for status, attempts, _ in rows] == [("pending", 0)]
     payload = json.loads(rows[0][2])
@@ -1805,8 +1805,8 @@ async def test_recovery_reprecheck_acceptance_handles_conditional_write_race(db:
                 self._raced = True
                 super().transition(
                     reply_id, run_state=RunState.ADMISSION_REJECTED,
-                    admission_status="rejected", rejection_code="BILLING_CONCURRENCY_LIMIT",
-                    stop_reason="BILLING_CONCURRENCY_LIMIT", batch_state=BatchState.NO,
+                    admission_status="rejected", rejection_code="BILLING_INSUFFICIENT_CREDIT",
+                    stop_reason="BILLING_INSUFFICIENT_CREDIT", batch_state=BatchState.NO,
                 )
             return super().transition(reply_id, **kwargs)
 
@@ -1826,7 +1826,7 @@ async def test_recovery_reprecheck_acceptance_handles_conditional_write_race(db:
     record = store.get(reply_id)
     assert record is not None
     assert record.run_state == RunState.ADMISSION_REJECTED
-    assert record.rejection_code == "BILLING_CONCURRENCY_LIMIT"
+    assert record.rejection_code == "BILLING_INSUFFICIENT_CREDIT"
     assert record.batch_state == BatchState.YES
     assert cloud.close_calls == 0
     rows = _outbox_rows(db, reply_id)
@@ -2073,17 +2073,3 @@ async def test_middleware_on_reply_adopts_handoff_claim_and_releases_own(db: Pat
         assert not is_inflight(reply_id)
     finally:
         release_inflight(handoff)
-
-
-async def test_official_probe_team_group_of_reads_session_team_id() -> None:
-    class _Storage:
-        def __init__(self, team_id: str | None) -> None:
-            self.team_id = team_id
-
-        async def get_session(self, user_id: str, agent_id: str, session_id: str) -> Any:
-            return SimpleNamespace(team_id=self.team_id)
-
-    for team_id, expected in (("team-9", "team-9"), (None, None)):
-        app = SimpleNamespace(state=SimpleNamespace(storage=_Storage(team_id)))
-        probe = OfficialRuntimeProbe(app, "user-1")
-        assert await probe.team_group_of(SESSION) == expected

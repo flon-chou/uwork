@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -24,7 +25,7 @@ from uwork_kernel.turn.auxiliary import (
 from uwork_kernel.turn.contract import BatchState, RunState
 from uwork_kernel.turn.inflight import is_inflight
 from uwork_kernel.turn.ledger import (
-    BILLING_CONCURRENCY_LIMIT,
+    BILLING_INSUFFICIENT_CREDIT,
     BILLING_PRECHECK_REQUIRED,
     RoundBilling,
 )
@@ -196,10 +197,10 @@ async def test_job_error_closes_auxiliary_round_as_error(db: Path) -> None:
 
 
 async def test_rejected_precheck_starts_no_job_and_records_rejection(db: Path) -> None:
-    """预检被拒（429）：不启动任何模型调用、不写 outbox、显式失败。"""
+    """预检被拒：不启动任何模型调用、不写 outbox、显式失败。"""
     cloud = FakeCloud(
         precheck_response=httpx.Response(
-            429, json={"code": BILLING_CONCURRENCY_LIMIT}
+            402, json={"code": BILLING_INSUFFICIENT_CREDIT}
         )
     )
     store = _store(db)
@@ -212,13 +213,13 @@ async def test_rejected_precheck_starts_no_job_and_records_rejection(db: Path) -
         async with service.open(space_id=SPACE, model_id=MODEL) as reply_id:
             entered = True
     assert entered is False
-    assert exc.value.code == BILLING_CONCURRENCY_LIMIT
+    assert exc.value.code == BILLING_INSUFFICIENT_CREDIT
     assert exc.value.status_code == 409
     reply_id = cloud.precheck_calls[0]["reply_id"]
     record = store.get(reply_id)
     assert record is not None
     assert record.run_state == RunState.ADMISSION_REJECTED
-    assert record.rejection_code == BILLING_CONCURRENCY_LIMIT
+    assert record.rejection_code == BILLING_INSUFFICIENT_CREDIT
     assert record.batch_state == BatchState.NO
     with sqlite3.connect(db) as conn:
         assert conn.execute(
@@ -246,6 +247,80 @@ async def test_unknown_precheck_starts_no_job_and_keeps_unknown(db: Path) -> Non
     assert record is not None
     assert record.batch_state == BatchState.UNKNOWN
     assert record.admission_status == "unknown"
+
+
+async def test_concurrent_auxiliary_rounds_serialize(db: Path) -> None:
+    """同账号在途辅助轮串行：后一间等前一收口后才预检。"""
+    cloud = FakeCloud(precheck_response=_accepted(), round_read={"status": "open"})
+    store = _store(db)
+    coordinator = RoundCloseCoordinator(store, db_path=db, cloud=cloud)
+    service = AuxiliaryRoundService(
+        billing=cloud, pending=store, coordinator=coordinator, db_path=db
+    )
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    first_id = ""
+
+    async def first() -> None:
+        nonlocal first_id
+        async with service.open(space_id=SPACE, model_id=MODEL) as reply_id:
+            first_id = reply_id
+            entered.set()
+            await release.wait()
+
+    async def second() -> str:
+        async with service.open(space_id=SPACE, model_id=MODEL) as reply_id:
+            return reply_id
+
+    task1 = asyncio.create_task(first())
+    await entered.wait()
+    task2 = asyncio.create_task(second())
+    await asyncio.sleep(0.05)
+    assert len(cloud.precheck_calls) == 1, "前一轮未收口时不得并发预检"
+    release.set()
+    await task1
+    second_id = await task2
+    assert second_id != first_id
+    assert len(cloud.precheck_calls) == 2
+
+
+async def test_terminal_close_kicks_outbox_delivery(db: Path) -> None:
+    """辅助轮收口立即唤醒 outbox 投递 close，不等 30 秒周期扫描。"""
+    cloud = FakeCloud(precheck_response=_accepted(), round_read={"status": "open"})
+    store = _store(db)
+    holder: dict[str, SettleOutboxWorker] = {}
+
+    def _on_terminal() -> None:
+        worker = holder.get("worker")
+        if worker is not None:
+            worker.kick()
+
+    coordinator = RoundCloseCoordinator(
+        store, db_path=db, cloud=cloud, on_terminal=_on_terminal
+    )
+    service = AuxiliaryRoundService(
+        billing=cloud, pending=store, coordinator=coordinator, db_path=db
+    )
+    worker = SettleOutboxWorker(
+        db, store, cloud, close=coordinator, interval_seconds=3600.0
+    )
+    holder["worker"] = worker
+    await worker.start()
+    try:
+        async with service.open(space_id=SPACE, model_id=MODEL) as reply_id:
+            pass
+        deadline = asyncio.get_running_loop().time() + 2.0
+        while not cloud.close_calls and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(0.01)
+        assert cloud.close_calls == [(reply_id, "completed", None)]
+        with sqlite3.connect(db) as conn:
+            (status,) = conn.execute(
+                "SELECT status FROM business_settle_outbox WHERE reply_id=?",
+                (reply_id,),
+            ).fetchone()
+        assert status == "acked"
+    finally:
+        await worker.stop()
 
 
 async def test_seed_reply_hint_covers_chat_and_embedding_models() -> None:
@@ -456,11 +531,11 @@ async def test_dream_endpoint_maps_auxiliary_rejection_to_http() -> None:
     from httpx import ASGITransport, AsyncClient
 
     from uwork_kernel.api.memories import build_dream_router
-    from uwork_kernel.turn.ledger import BILLING_CONCURRENCY_LIMIT
+    from uwork_kernel.turn.ledger import BILLING_INSUFFICIENT_CREDIT
 
     class _Service:
         async def trigger(self, *_args: Any, **_kwargs: Any) -> Any:
-            raise AuxiliaryRoundError(BILLING_CONCURRENCY_LIMIT, "并发名额已满")
+            raise AuxiliaryRoundError(BILLING_INSUFFICIENT_CREDIT, "积分不足")
 
     class _Manager:
         def get_space(self, _space_id: str) -> Any:
@@ -473,4 +548,4 @@ async def test_dream_endpoint_maps_auxiliary_rejection_to_http() -> None:
     ) as client:
         response = await client.post("/v1/spaces/sp-aux-0001/dream", json={})
     assert response.status_code == 409
-    assert response.json()["detail"]["code"] == "BILLING_CONCURRENCY_LIMIT"
+    assert response.json()["detail"]["code"] == "BILLING_INSUFFICIENT_CREDIT"

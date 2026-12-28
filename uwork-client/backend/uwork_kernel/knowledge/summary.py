@@ -7,9 +7,8 @@
 - 模型＝账号级记忆模型（对话用途）：平台模型走辅助轮按模型价格计费，自定义模型
   不建轮直接调用；全部知识库一律生成，不按向量模型档位区分；
 - 触发＝导入、删文档、删库、重试与缺摘要补齐；串行＋去抖，批量导入在批次收敛后
-  重算一次；等库内文档处理完（ready/error）再开轮，避免抢嵌入并发名额；摘要与
-  简介共用同一辅助轮，避免前一轮收口窗口内再开轮被并发名额拒绝；预检因并发名额
-  被拒时按收口投递的扫描周期有界退避重试；
+  重算一次；等库内文档处理完（ready/error）再开轮，避免与文档嵌入轮抢上游并发；
+  摘要与简介共用同一辅助轮；预检未决（网络/5xx）按有界退避重试；
 - 任何失败静默不写、不阻断操作、不产生错误码；摘要与简介不落运行日志与审计。
 """
 
@@ -29,7 +28,7 @@ from uwork_kernel.knowledge.store import KbLocalStore
 from uwork_kernel.knowledge.textview import text_view_text
 from uwork_kernel.model.custom_store import BYOK_MODEL_PREFIX
 from uwork_kernel.turn.auxiliary import AuxiliaryRoundError
-from uwork_kernel.turn.ledger import BILLING_CONCURRENCY_LIMIT, BILLING_PRECHECK_REQUIRED
+from uwork_kernel.turn.ledger import BILLING_PRECHECK_REQUIRED
 
 LOGGER = logging.getLogger("uwork_kernel.knowledge.summary")
 
@@ -42,10 +41,9 @@ _SETTLE_POLL_SECONDS = 3.0
 _SETTLE_TIMEOUT_SECONDS = 180.0
 _SETTLE_RETRY_SECONDS = 5.0
 _DEBOUNCE_SECONDS = 0.05
-# 辅助轮收口经 settle outbox 周期扫描（30 秒）才在云端释放并发名额，
-# 被拒重试窗口须覆盖该延迟（5+10+20+30=65 秒）。
+# 辅助轮收口唤醒 outbox 立即投递 close；预检未决（网络/5xx）按有界退避重试兜底。
 _RETRY_DELAYS_SECONDS: tuple[float, ...] = (5.0, 10.0, 20.0, 30.0)
-_RETRYABLE_ROUND_CODES = frozenset({BILLING_CONCURRENCY_LIMIT, BILLING_PRECHECK_REQUIRED})
+_RETRYABLE_ROUND_CODES = frozenset({BILLING_PRECHECK_REQUIRED})
 
 _DOC_PROMPT = (
     "以下是一份文档的内容（可能已截断）：\n<<<\n{content}\n>>>\n\n"
@@ -153,6 +151,10 @@ class KbSummaryService:
         task = self._tasks.pop(kb_id, None)
         if task is not None and not task.done():
             task.cancel()
+
+    def is_pending(self, kb_id: str) -> bool:
+        task = self._tasks.get(kb_id)
+        return bool(task and not task.done()) or kb_id in self._dirty or kb_id in self._force
 
     def _on_done(self, kb_id: str, task: asyncio.Task[None]) -> None:
         if self._tasks.get(kb_id) is task:

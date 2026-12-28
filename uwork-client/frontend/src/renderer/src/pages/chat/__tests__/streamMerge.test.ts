@@ -157,11 +157,11 @@ describe("轮终态权威（W7）", () => {
   it("admission_rejected 携带业务码时落终态停止原因", () => {
     const message = applyMessageEnvelope(assistant(), envelope(1, {
       type: "CUSTOM:chat_admission_rejected", reply_id: "r1",
-      value: { code: "BILLING_CONCURRENCY_LIMIT", detail: "并发名额已满" },
+      value: { code: "BILLING_QUOTA_EXCEEDED", detail: "额度已用完" },
     } as StreamEnvelope["event"]));
     expect(message.lifecycle).toBe("admission_rejected");
     expect(message.terminal).toEqual({
-      finished_reason: "error", stop_reason: "BILLING_CONCURRENCY_LIMIT",
+      finished_reason: "error", stop_reason: "BILLING_QUOTA_EXCEEDED",
     });
   });
 

@@ -209,6 +209,68 @@ async def test_import_pipeline_reaches_ready_and_embeds_via_aux_round(
         }
 
 
+async def test_batch_import_all_documents_ready_with_serialized_auxiliary_rounds(
+    tmp_path: Path, cloud: FakeCloud
+) -> None:
+    """同时上传多份文档：辅助轮本机串行＋收口唤醒投递，全部文档就绪不判失败。"""
+    from tests.support.knowledge_stack import AUTH
+    from tests.support.schema import create_platform_schema
+    from uwork_kernel.turn.auxiliary import AuxiliaryRoundService
+    from uwork_kernel.turn.ledger import RoundBilling
+    from uwork_kernel.turn.round import RoundCloseCoordinator
+    from uwork_kernel.turn.settle import SettleOutboxWorker
+    from uwork_kernel.turn.store import PendingReplyStore
+
+    cloud.embedding_delay = 0.02
+
+    platform_db = tmp_path / "accounts" / ACCOUNT / "platform.db"
+    create_platform_schema(platform_db)
+    billing = RoundBilling(cloud.base_url, auth_state=AUTH)
+    store = PendingReplyStore(platform_db)
+    holder: dict[str, SettleOutboxWorker] = {}
+
+    def _on_terminal() -> None:
+        worker = holder.get("worker")
+        if worker is not None:
+            worker.kick()
+
+    coordinator = RoundCloseCoordinator(
+        store, db_path=platform_db, cloud=billing, on_terminal=_on_terminal
+    )
+    aux = AuxiliaryRoundService(
+        billing=billing, pending=store, coordinator=coordinator, db_path=platform_db
+    )
+    worker = SettleOutboxWorker(
+        platform_db, store, billing, coordinator, interval_seconds=3600.0
+    )
+    holder["worker"] = worker
+    await worker.start()
+    try:
+        async with official_kb_stack(tmp_path, cloud, aux=aux) as stack:
+            meta = await stack.service.create_kb("批量导入")
+            docs = [
+                write_import_file(
+                    tmp_path,
+                    f"doc-{index}.md",
+                    f"文档 {index} 正文。" + "政务文档整理素材。" * 120,
+                )
+                for index in range(4)
+            ]
+            runs = await stack.service.import_docs(meta.kb_id, docs)
+            settled = await wait_docs(
+                stack.service,
+                meta.kb_id,
+                [run["doc_id"] for run in runs],
+                timeout=20.0,
+            )
+            assert [doc["state"] for doc in settled] == ["ready"] * len(docs), [
+                (doc["doc_id"], doc["state"], doc["error_detail"]) for doc in settled
+            ]
+            assert cloud.close_snapshot()
+    finally:
+        await worker.stop()
+
+
 async def test_import_accepts_directly_without_disclosure_gate(
     tmp_path: Path, cloud: FakeCloud
 ) -> None:
@@ -714,6 +776,7 @@ async def test_build_app_kb_wiring_and_endpoints_with_ticket(
             for _ in range(int(deadline / 0.1)):
                 docs_resp = await client.get(f"/v1/kb/{kb_id}/docs")
                 assert docs_resp.status_code == 200
+                assert isinstance(docs_resp.json()["summary_pending"], bool)
                 row = next(
                     (d for d in docs_resp.json()["docs"] if d["doc_id"] == doc_id),
                     None,

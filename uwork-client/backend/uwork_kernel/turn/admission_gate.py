@@ -10,10 +10,8 @@ from agentscope.event import CustomEvent
 
 from uwork_kernel.turn.admission_support import (
     BillingStopError,
-    mark_precheck_no_batch,
     precheck_or_none,
 )
-from uwork_kernel.turn.capacity_wait import await_capacity
 from uwork_kernel.turn.contract import (
     CUSTOM_ADMISSION_REJECTED,
     CUSTOM_ADMISSION_UNKNOWN,
@@ -26,7 +24,6 @@ from uwork_kernel.turn.contract import (
     record_expires_at,
 )
 from uwork_kernel.turn.ledger import (
-    BILLING_CONCURRENCY_LIMIT,
     BILLING_INSUFFICIENT_CREDIT,
     BILLING_QUOTA_EXCEEDED,
     BILLING_ROUND_INVALID,
@@ -45,7 +42,7 @@ _TERMINAL_WAKE_CODES: frozenset[str] = frozenset({
 
 
 def _closed_code(record: Any) -> str:
-    return record.stop_reason if record.stop_reason else BILLING_CONCURRENCY_LIMIT
+    return record.stop_reason if record.stop_reason else BILLING_ROUND_INVALID
 
 
 def _commit_accepted(
@@ -60,7 +57,7 @@ def _commit_accepted(
     while True:
         record = pending.get(reply_id)
         if record is None:
-            return PrecheckVerdict(kind="rejected", code=BILLING_CONCURRENCY_LIMIT)
+            return PrecheckVerdict(kind="rejected", code=BILLING_ROUND_INVALID)
         if record.run_state in _ADMISSION_STATES:
             coordinator.release_orphan_batch(reply_id)
             return PrecheckVerdict(kind="rejected", code=_closed_code(record))
@@ -111,26 +108,14 @@ async def admission_gate(
     billable: bool,
     client_message_id: str | None,
     db_path: Path,
-    concurrency_group: str | None = None,
     wake_gate: Any = None,
 ) -> AsyncGenerator[Any, None]:
     """通过时无产出；明确拒绝/未知时 yield CUSTOM 相对事件并抛 BillingStopError。"""
     if not billable:
         return
     verdict = parse_precheck(await precheck_or_none(
-        billing, record, session_id, concurrency_group=concurrency_group
+        billing, record, session_id
     ))
-    if (
-        verdict.kind == "rejected"
-        and verdict.code == BILLING_CONCURRENCY_LIMIT
-        and client_message_id is None
-    ):  # 仅内部轮等待；交互轮容量拒绝即显式失败
-        # 云端明确 429 拒绝容量时未建批：睡眠窗口可沿用 no（新请求前 restore unknown）
-        mark_precheck_no_batch(pending, reply_id)
-        verdict = await await_capacity(
-            billing=billing, pending=pending, record=record, session_id=session_id,
-            concurrency_group=concurrency_group,
-        )
     if verdict.kind == "accepted":
         verdict = _commit_accepted(
             pending=pending, coordinator=coordinator, db_path=db_path,

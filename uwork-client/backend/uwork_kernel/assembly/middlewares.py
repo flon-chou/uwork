@@ -79,19 +79,12 @@ def build_dream_wiring(
     memory_registry: Any,
     spaces_manager: Any,
     *,
-    billing: Any,
-    pending: Any,
-    coordinator: Any,
-    db_path: Any,
+    aux_round: Any,
 ) -> Any:
-    """dream 路由装配（记忆整理/重建走辅助轮归属）。"""
+    """dream 路由装配（记忆整理/重建复用账号级辅助轮服务）。"""
     from uwork_kernel.api.memories import build_dream_router
     from uwork_kernel.knowledge.dream import DreamService
-    from uwork_kernel.turn.auxiliary import AuxiliaryRoundService
 
-    aux_round = AuxiliaryRoundService(
-        billing=billing, pending=pending, coordinator=coordinator, db_path=db_path
-    )
     return build_dream_router(
         DreamService(memory_registry, aux_round=aux_round), spaces_manager
     )
@@ -106,7 +99,6 @@ def build_billing_middleware_factory(
     bus: Any,
     workspace_id_of: Callable[[str, str, str], Awaitable[str | None]],
     *,
-    team_group_of: Callable[[str], Awaitable[str | None]] | None = None,
     wake_gate: Any = None,
 ) -> Callable[[str, str, str], Awaitable[list[Any]]]:
     """AgentMiddlewareFactory 公开签名（create_app extra_agent_middlewares）。"""
@@ -116,7 +108,7 @@ def build_billing_middleware_factory(
             BillingRoundMiddleware(
                 billing, pending, coordinator, resolver, session_id, db_path, bus,
                 user_id, agent_id, workspace_id_of,
-                team_group_of=team_group_of, wake_gate=wake_gate,
+                wake_gate=wake_gate,
             )
         ]
 

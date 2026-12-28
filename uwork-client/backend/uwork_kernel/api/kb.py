@@ -136,7 +136,10 @@ def build_kb_router(service: KbService) -> APIRouter:
     async def list_docs(kb_id: str, keyword: str | None = None) -> dict[str, Any]:
         async def call() -> dict[str, Any]:
             docs = await service.list_docs(kb_id, keyword=keyword)
-            return {"docs": docs}
+            return {
+                "docs": docs,
+                "summary_pending": service.summary_pending(kb_id),
+            }
 
         return await _guard(call)
 

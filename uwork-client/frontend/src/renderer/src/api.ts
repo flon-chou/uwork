@@ -799,6 +799,8 @@ export interface KbCreateReadiness {
 
 export interface KbDocsResult {
   docs: KbDocRun[];
+  /** 文档摘要/库简介重算是否在途（完成后前端刷新库简介）。 */
+  summary_pending?: boolean;
 }
 
 export interface KbDocRun {

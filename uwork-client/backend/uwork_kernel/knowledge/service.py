@@ -189,6 +189,10 @@ class KbService:
             self._request_backfill(kb_id)
         return docs
 
+    def summary_pending(self, kb_id: str) -> bool:
+        """文档摘要/库简介重算是否在途（供界面在完成后刷新库简介）。"""
+        return self._summaries.is_pending(kb_id)
+
     def _request_backfill(self, kb_id: str) -> None:
         # 库内缺摘要补齐：每库每进程至多从读路径触发一次（失败静默不反复重试）
         if kb_id in self._backfill_requested:

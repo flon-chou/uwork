@@ -3,6 +3,8 @@
 - 扫描 ``business_settle_outbox`` pending 行投递云端 close：2xx 在同一事务标
   acked 并写 ``committed_at``；仅 409 重查权威终态后 ack。404/不可达/open 均
   按指数退避保留（R-15：404 不能证明无轮；云端租期扫描兜底）。
+  终态入列后 ``kick()`` 立即唤醒投递（辅助轮无会话锁阻塞，收口即释放并发名额），
+  30 秒周期扫描保留为兜底。
 - 兜底补扫 pending 表：terminal 无 outbox 行（历史崩溃窗口）按 pending 记录
   补建并入列；batch unknown＋close_intent 行交 coordinator 核对（可达即收口）。
 - reply_id 唯一：同轮只 close 一次（INSERT OR IGNORE＋uq reply_id 兜底）。
@@ -61,6 +63,7 @@ class SettleOutboxWorker:
         # 官方会话锁仍在（含锁内自动命名）时不得置云端终态；无门（单测）按空闲处理。
         self._run_active = run_active
         self._task: asyncio.Task[None] | None = None
+        self._wake = asyncio.Event()
         self.stopped = False
 
     # —— 生命周期（R-6） ——
@@ -78,13 +81,21 @@ class SettleOutboxWorker:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
+    def kick(self) -> None:
+        """唤醒等待中的扫描，立即投递新入列 outbox（周期扫描保留为兜底）。"""
+        self._wake.set()
+
     async def _loop(self) -> None:
         while not self.stopped:
             try:
                 await self.run_once()
             except Exception:
                 pass  # 单轮失败不阻断周期扫描
-            await asyncio.sleep(self._interval)
+            try:
+                await asyncio.wait_for(self._wake.wait(), timeout=self._interval)
+            except TimeoutError:
+                pass
+            self._wake.clear()
 
     # —— 扫描主流程 ——
 

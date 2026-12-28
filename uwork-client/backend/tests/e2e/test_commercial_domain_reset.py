@@ -45,8 +45,8 @@ def seed_identity_and_commercial_rows(name: str) -> None:
     mysql_exec(
         name,
         "INSERT INTO business_organization_policy"
-        " (organization_id, allowed_model_ids, max_concurrent_runs)"
-        " VALUES (%s, JSON_ARRAY('legacy-model'), 3)",
+        " (organization_id, allowed_model_ids)"
+        " VALUES (%s, JSON_ARRAY('legacy-model'))",
         ("orgrst000001",),
     )
     mysql_exec(
@@ -224,12 +224,6 @@ def test_v5_requires_explicit_authorization():
         " WHERE organization_id = %s",
         ("orgrst000001",),
     ) == 1
-    assert mysql_query(
-        name,
-        "SELECT max_concurrent_runs FROM business_organization_policy"
-        " WHERE organization_id = %s",
-        ("orgrst000001",),
-    ) == 3
     assert mysql_query(
         name,
         "SELECT used_credits FROM business_organization_member_quota WHERE id = %s",

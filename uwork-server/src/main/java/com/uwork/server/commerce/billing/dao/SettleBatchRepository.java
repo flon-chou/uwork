@@ -30,7 +30,7 @@ public class SettleBatchRepository {
                     + " state_version, closing_since, stop_reason, rate_version, rules_version,"
                     + " rules_snapshot, pricing_snapshot, accrued_credits, settled_credits,"
                     + " platform_covered_credits, finished_reason, opened_at, expires_at,"
-                    + " last_activity_at, settled_at, round_kind, concurrency_group";
+                    + " last_activity_at, settled_at, round_kind";
 
     public void insert(SettleBatchDO row) {
         jdbc.update(
@@ -38,8 +38,8 @@ public class SettleBatchRepository {
                         + " session_id, space_id, owner_type, owner_id, membership_version,"
                         + " quota_period, status, execution_state, state_version, rate_version,"
                         + " rules_version, rules_snapshot, pricing_snapshot, opened_at, expires_at,"
-                        + " last_activity_at, round_kind, concurrency_group) VALUES (?, ?, ?, ?, ?,"
-                        + " ?, ?, ?, ?, ?, 'open', 'running', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        + " last_activity_at, round_kind) VALUES (?, ?, ?, ?, ?,"
+                        + " ?, ?, ?, ?, ?, 'open', 'running', 1, ?, ?, ?, ?, ?, ?, ?, ?)",
                 row.replyId(),
                 row.accountId(),
                 row.deviceId(),
@@ -57,8 +57,7 @@ public class SettleBatchRepository {
                 Timestamp.from(row.openedAt()),
                 Timestamp.from(row.expiresAt()),
                 Timestamp.from(row.openedAt()),
-                row.roundKind(),
-                row.concurrencyGroup());
+                row.roundKind());
     }
 
     public Optional<SettleBatchDO> findByReplyId(String replyId) {
@@ -176,40 +175,6 @@ public class SettleBatchRepository {
                 limit);
     }
 
-    /**
-     * 顶层执行占用数（§5.5.2-0 2026-11-29 修订；§5.5.2 团队并发组）：只计
-     * execution_state='running' 且租期未过的批次；同非空 concurrency_group 共享 1 个名额
-     * （团队成员轮共占 1 席），无组批次按 reply_id 各自占 1 席；转 awaiting_permission/
-     * waiting_admission/terminal 即释放（容量不是财务预占，崩溃残留随 expires_at 过期释放）。
-     * 调用方须持主体行锁。
-     */
-    public int countOccupied(String ownerType, String ownerId, Instant now) {
-        Integer count = jdbc.queryForObject(
-                "SELECT COUNT(DISTINCT COALESCE(concurrency_group, reply_id))"
-                        + " FROM business_settle_batch"
-                        + " WHERE owner_type = ? AND owner_id = ? AND execution_state = 'running'"
-                        + " AND expires_at >= ?",
-                Integer.class,
-                ownerType,
-                ownerId,
-                Timestamp.from(now));
-        return count == null ? 0 : count;
-    }
-
-    /** 指定并发组是否已有运行中批次（同组共享名额，加入/恢复不再另占席）。 */
-    public boolean hasOccupiedGroup(String ownerType, String ownerId, String group, Instant now) {
-        Integer count = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM business_settle_batch"
-                        + " WHERE owner_type = ? AND owner_id = ? AND execution_state = 'running'"
-                        + " AND expires_at >= ? AND concurrency_group = ?",
-                Integer.class,
-                ownerType,
-                ownerId,
-                Timestamp.from(now),
-                group);
-        return count != null && count > 0;
-    }
-
     private SettleBatchDO mapRow(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
         return new SettleBatchDO(
                 rs.getString(1),
@@ -239,7 +204,6 @@ public class SettleBatchRepository {
                 rs.getTimestamp(25).toInstant(),
                 rs.getTimestamp(26) == null ? null : rs.getTimestamp(26).toInstant(),
                 rs.getTimestamp(27) == null ? null : rs.getTimestamp(27).toInstant(),
-                rs.getString(28),
-                rs.getString(29));
+                rs.getString(28));
     }
 }

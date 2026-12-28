@@ -156,7 +156,7 @@ class _AccountModels:
 
 class _AuxRound:
     def __init__(
-        self, failures: int = 0, code: str = "BILLING_CONCURRENCY_LIMIT"
+        self, failures: int = 0, code: str = "BILLING_PRECHECK_REQUIRED"
     ) -> None:
         self.opened: list[tuple[str, str]] = []
         self._failures = failures
@@ -381,7 +381,7 @@ async def test_auxiliary_round_rejection_retries_then_stays_silent(
     assert kb_api.updates == []
 
 
-async def test_auxiliary_rejection_recovers_once_capacity_released(
+async def test_auxiliary_rejection_recovers_once_precheck_available(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(summary_module, "_RETRY_DELAYS_SECONDS", (0.01, 0.01))
@@ -396,7 +396,7 @@ async def test_auxiliary_rejection_recovers_once_capacity_released(
     await service._run_once(KB_ID)  # noqa: SLF001
 
     assert len(aux.opened) == 3
-    assert model.calls == 2, "容量释放后摘要与简介在同一轮内补齐"
+    assert model.calls == 2, "预检恢复后摘要与简介在同一轮内补齐"
     assert local.list_summaries(KB_ID) == {"doc-1": "摘要"}
     assert kb_api.updates == [{"kb_id": KB_ID, "description": "简介"}]
 
@@ -415,19 +415,34 @@ async def test_non_retryable_auxiliary_rejection_fails_fast(
 
     await service._run_once(KB_ID)  # noqa: SLF001
 
-    assert len(aux.opened) == 1, "积分不足等非容量拒绝不重试"
+    assert len(aux.opened) == 1, "积分不足等非可重试拒绝不重试"
     assert model.calls == 0
     assert local.list_summaries(KB_ID) == {}
     assert kb_api.updates == []
 
 
-def test_retry_budget_covers_settle_outbox_scan_interval() -> None:
-    from uwork_kernel.turn.settle import OUTBOX_SCAN_INTERVAL_SECONDS
+def test_retry_budget_bounded_backoff() -> None:
+    delays = summary_module._RETRY_DELAYS_SECONDS  # noqa: SLF001
+    assert len(delays) == 4
+    assert sum(delays) >= 60
 
-    assert (
-        sum(summary_module._RETRY_DELAYS_SECONDS)  # noqa: SLF001
-        >= 2 * OUTBOX_SCAN_INTERVAL_SECONDS
+
+async def test_is_pending_tracks_inflight_and_clears(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(summary_module, "_DEBOUNCE_SECONDS", 0.01)
+    model = _Model(["摘要", "简介"])
+    service, _storage, _kb_api, _local, _aux = _service(
+        docs=[_doc("doc-1")],
+        payloads={"local://kb/kb-1/doc-1": "正文".encode()},
+        model=model,
     )
+    assert service.is_pending(KB_ID) is False
+    service.schedule(KB_ID)
+    assert service.is_pending(KB_ID) is True
+    task = service._tasks[KB_ID]  # noqa: SLF001
+    await task
+    assert service.is_pending(KB_ID) is False
 
 
 async def test_schedule_coalesces_multiple_triggers_into_one_run(

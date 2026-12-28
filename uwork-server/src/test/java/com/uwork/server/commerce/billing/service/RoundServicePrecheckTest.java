@@ -1,6 +1,5 @@
 package com.uwork.server.commerce.billing.service;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.uwork.server.commerce.billing.dto.PrecheckRequest;
@@ -10,37 +9,45 @@ import org.junit.jupiter.api.Test;
 
 class RoundServicePrecheckTest {
 
-    private static PrecheckRequest chat(String group) {
-        return new PrecheckRequest(
-                "reply-1", "session-1", "space-1", "model-1", "chat", group);
+    private static PrecheckRequest chat(String kind) {
+        return new PrecheckRequest("reply-1", "session-1", "space-1", "model-1", kind);
+    }
+
+    private static PrecheckRequest auxiliary(String replyId, String sessionId) {
+        return new PrecheckRequest(replyId, sessionId, "space-1", "model-1", "auxiliary");
     }
 
     @Test
-    void 团队并发组去首尾空白且空串视为无组() {
-        assertThat(RoundService.concurrencyGroupOf(chat(" team-1 "), "chat"))
-                .isEqualTo("team-1");
-        assertThat(RoundService.concurrencyGroupOf(chat("   "), "chat")).isNull();
-        assertThat(RoundService.concurrencyGroupOf(chat(null), "chat")).isNull();
-    }
-
-    @Test
-    void 团队并发组超长与辅助轮携带均拒绝() {
-        String tooLong = "x".repeat(65);
-        assertThatThrownBy(() -> RoundService.validatePrecheckRequest(chat(tooLong)))
-                .isInstanceOf(ApiException.class)
-                .extracting(error -> ((ApiException) error).code())
-                .isEqualTo(ApiError.GATEWAY_PARAM_REJECTED);
-        PrecheckRequest auxiliary = new PrecheckRequest(
-                "aux_abcdefghijkl", null, "space-1", "model-1", "auxiliary", "team-1");
-        assertThatThrownBy(() -> RoundService.validatePrecheckRequest(auxiliary))
-                .isInstanceOf(ApiException.class)
-                .extracting(error -> ((ApiException) error).code())
-                .isEqualTo(ApiError.GATEWAY_PARAM_REJECTED);
-    }
-
-    @Test
-    void 合法团队并发组通过预检形状校验() {
-        RoundService.validatePrecheckRequest(chat("team-1"));
+    void 合法聊天与辅助轮预检形状通过() {
         RoundService.validatePrecheckRequest(chat(null));
+        RoundService.validatePrecheckRequest(chat("chat"));
+        RoundService.validatePrecheckRequest(auxiliary("aux_abcdefghijkl", null));
+        RoundService.validatePrecheckRequest(auxiliary("aux_abcdefghijkl", "   "));
+    }
+
+    @Test
+    void 辅助轮非法形状拒绝() {
+        assertRejected(auxiliary("reply-not-aux", null));
+        assertRejected(auxiliary("aux_ABCDEFGHIJKL", null));
+        assertRejected(auxiliary("aux_abcdefghijkl", "session-1"));
+        assertRejected(new PrecheckRequest("aux_abcdefghijkl", null, " ", "model-1", "auxiliary"));
+    }
+
+    @Test
+    void 非法轮类型与聊天必填项拒绝() {
+        assertRejected(chat("unknown"));
+        assertRejected(new PrecheckRequest("reply-1", " ", "space-1", "model-1", null));
+        assertRejected(new PrecheckRequest("reply-1", "session-1", "space-1", "", null));
+    }
+
+    private static void assertRejected(PrecheckRequest request) {
+        assertThatThrownBy(() -> RoundService.validatePrecheckRequest(request))
+                .isInstanceOfAny(ApiException.class, IllegalArgumentException.class)
+                .satisfies(error -> {
+                    if (error instanceof ApiException apiError) {
+                        org.assertj.core.api.Assertions.assertThat(apiError.code())
+                                .isEqualTo(ApiError.GATEWAY_PARAM_REJECTED);
+                    }
+                });
     }
 }

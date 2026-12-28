@@ -88,7 +88,6 @@ class BillingRoundMiddleware(MiddlewareBase):
         agent_id: str,
         workspace_id_of: Callable[[str, str, str], Awaitable[str | None]],
         *,
-        team_group_of: Callable[[str], Awaitable[str | None]] | None = None,
         wake_gate: Any = None,
     ) -> None:
         self._billing = billing
@@ -101,12 +100,10 @@ class BillingRoundMiddleware(MiddlewareBase):
         self._user_id = user_id
         self._agent_id = agent_id
         self._workspace_id_of = workspace_id_of
-        self._team_group_of = team_group_of
         self._wake_gate = wake_gate
         self._reply_id: str | None = None
         self._billable = False
         self._admission_request: _AdmissionRequest | None = None
-        self._concurrency_group: str | None = None
         self._admission_stop_reply: str | None = None
 
     async def on_reply(
@@ -159,7 +156,6 @@ class BillingRoundMiddleware(MiddlewareBase):
                     billable=request.billable,
                     client_message_id=request.client_message_id,
                     db_path=self._db_path,
-                    concurrency_group=self._concurrency_group,
                     wake_gate=self._wake_gate,
                 ):
                     yield event
@@ -188,7 +184,6 @@ class BillingRoundMiddleware(MiddlewareBase):
                 raise BillingStopError(BILLING_PRECHECK_REQUIRED, "续接轮登记不存在")
             self._reply_id, self._billable = reply_id, record.billable
             self._admission_request = None
-            self._concurrency_group = None
             seed_reply_hint(agent, reply_id)
             async for event in self._forward_rest(reply_id, agen):
                 yield event
@@ -376,7 +371,6 @@ class BillingRoundMiddleware(MiddlewareBase):
         effective_billable = billable and not is_byok_model(agent)
         self._reply_id = reply_id
         self._billable = effective_billable
-        self._concurrency_group = await self._resolve_concurrency_group(session_id)
         workspace_id = await self._workspace_id_of(self._user_id, self._agent_id, session_id)
         ctx = self._resolver.resolve(workspace_id, agent)
         return self._pending.upsert_started(
@@ -388,12 +382,3 @@ class BillingRoundMiddleware(MiddlewareBase):
             batch_state=BatchState.UNKNOWN if effective_billable else BatchState.NO,
             admission_status="in_progress" if effective_billable else "accepted",
         )
-
-    async def _resolve_concurrency_group(self, session_id: str) -> str | None:
-        if self._team_group_of is None:
-            return None
-        try:
-            team_id = await self._team_group_of(session_id)
-        except Exception:
-            return None
-        return team_id or None

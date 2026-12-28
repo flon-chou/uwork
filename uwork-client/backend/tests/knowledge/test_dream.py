@@ -340,7 +340,7 @@ async def test_index_failure_keeps_file_operation_and_reports_not_updated(
     assert [file.name for file in files] == ["知识条.md"]
 
     failing_aux = FakeAuxRound()
-    failing_aux.error = AuxiliaryRoundError("BILLING_CONCURRENCY_LIMIT", "并发名额已满")
+    failing_aux.error = AuxiliaryRoundError("BILLING_INSUFFICIENT_CREDIT", "积分不足")
     service2 = DreamService(
         registry, aux_round=failing_aux, app_factory=RecordingAppFactory()
     )
@@ -350,7 +350,7 @@ async def test_index_failure_keeps_file_operation_and_reports_not_updated(
         SPACE, entry_id, "---\nname: 知识条\n---\n\n- 新正文\n", detail.mtime
     )
     assert updated.ok is True and updated.index_updated is False
-    assert updated.index_error == "并发名额已满"
+    assert updated.index_error == "积分不足"
     assert "- 新正文" in (tmp_path / "memory" / SPACE / ".reme" / entry_id).read_text(
         encoding="utf-8"
     )

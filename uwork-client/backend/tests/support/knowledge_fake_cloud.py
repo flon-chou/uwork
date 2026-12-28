@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -47,6 +48,7 @@ class FakeCloud:
         self.embedding_calls: list[dict[str, Any]] = []
         self.precheck_calls: list[dict[str, Any]] = []
         self.close_calls: list[dict[str, Any]] = []
+        self.embedding_delay: float = 0.0
         # 记忆模型（平台对话模型）应答：None＝未启用（404）；字符串或 (请求体)->字符串
         self.chat_text: Any = None
         self.chat_calls: list[dict[str, Any]] = []
@@ -157,6 +159,9 @@ class FakeCloud:
                                 "dimensions": dimensions,
                             }
                         )
+                        delay = cloud.embedding_delay
+                    if delay > 0:
+                        time.sleep(delay)
                     self._reply(
                         200,
                         {

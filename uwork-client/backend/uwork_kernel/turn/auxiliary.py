@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import secrets
 from collections.abc import AsyncIterator
@@ -28,7 +29,6 @@ from uwork_kernel.turn.contract import (
 )
 from uwork_kernel.turn.inflight import acquire_inflight, release_inflight
 from uwork_kernel.turn.ledger import (
-    BILLING_CONCURRENCY_LIMIT,
     BILLING_INSUFFICIENT_CREDIT,
     BILLING_PRECHECK_REQUIRED,
     BILLING_QUOTA_EXCEEDED,
@@ -51,7 +51,6 @@ _REJECT_DETAIL = {
     BILLING_INSUFFICIENT_CREDIT: "积分余额不足，辅助轮未启动",
     BILLING_QUOTA_EXCEEDED: "额度已耗尽，辅助轮未启动",
     BILLING_SUBJECT_SUSPENDED: "主体状态不可用，辅助轮未启动",
-    BILLING_CONCURRENCY_LIMIT: "并发名额已满，辅助轮未启动",
 }
 
 
@@ -88,8 +87,8 @@ def auxiliary_mode_of(record: PendingReplyRecord) -> str | None:
     return "auxiliary" if kind_auxiliary else "chat"
 
 
-async def precheck_round(cloud: Any, record: PendingReplyRecord, official: Any = None) -> Any:
-    """按轮类型发起预检（辅助轮携 round_kind=auxiliary 与空 session；团队 chat 轮携并发组）。"""
+async def precheck_round(cloud: Any, record: PendingReplyRecord) -> Any:
+    """按轮类型发起预检（辅助轮携 round_kind=auxiliary 与空 session）。"""
     if record.round_kind == "auxiliary":
         return await cloud.precheck(
             record.reply_id,
@@ -98,15 +97,8 @@ async def precheck_round(cloud: Any, record: PendingReplyRecord, official: Any =
             record.model_id,
             round_kind="auxiliary",
         )
-    resolver = getattr(official, "team_group_of", None)
-    concurrency_group = (
-        await resolver(record.session_id) if resolver is not None else None
-    )
-    extra: dict[str, Any] = (
-        {"concurrency_group": concurrency_group} if concurrency_group else {}
-    )
     return await cloud.precheck(
-        record.reply_id, record.session_id, record.space_id, record.model_id, **extra
+        record.reply_id, record.session_id, record.space_id, record.model_id
     )
 
 
@@ -186,36 +178,39 @@ class AuxiliaryRoundService:
         self._pending = pending
         self._coordinator = coordinator
         self._db_path = db_path
+        # 本机串行保护：辅助轮逐份嵌入避免并发批次突发打满上游供应商限流；不占用计费名额。
+        self._slot = asyncio.Lock()
 
     @asynccontextmanager
     async def open(self, *, space_id: str, model_id: str) -> AsyncIterator[str]:
-        """开辅助轮：预检 accepted 才产出 reply_id；退出时显式收口。"""
-        reply_id = new_auxiliary_reply_id()
-        record = self._pending.upsert_started(
-            reply_id,
-            "",
-            space_id=space_id,
-            model_id=model_id,
-            billable=True,
-            batch_state=BatchState.UNKNOWN,
-            admission_status="in_progress",
-            round_kind="auxiliary",
-        )
-        claim = acquire_inflight(reply_id, "run")
-        try:
-            await self._admit(record, space_id, model_id)
+        """开辅助轮：同账号在途串行；预检 accepted 才产出 reply_id；退出时显式收口。"""
+        async with self._slot:
+            reply_id = new_auxiliary_reply_id()
+            record = self._pending.upsert_started(
+                reply_id,
+                "",
+                space_id=space_id,
+                model_id=model_id,
+                billable=True,
+                batch_state=BatchState.UNKNOWN,
+                admission_status="in_progress",
+                round_kind="auxiliary",
+            )
+            claim = acquire_inflight(reply_id, "run")
             try:
-                yield reply_id
-            except BaseException:
+                await self._admit(record, space_id, model_id)
                 try:
-                    await self._mark(reply_id, "error", "error", "error")
-                except Exception:
-                    pass
-                raise
-            else:
-                await self._mark(reply_id, "completed", "completed", None)
-        finally:
-            release_inflight(claim)
+                    yield reply_id
+                except BaseException:
+                    try:
+                        await self._mark(reply_id, "error", "error", "error")
+                    except Exception:
+                        pass
+                    raise
+                else:
+                    await self._mark(reply_id, "completed", "completed", None)
+            finally:
+                release_inflight(claim)
 
     async def _admit(
         self, record: PendingReplyRecord, space_id: str, model_id: str

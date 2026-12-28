@@ -23,7 +23,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
-/** 组织策略配置面（计划 T06：策略-1/4/5 配置半边；US-ENT-09/10/11；§5.3/§3.12.3）。 */
+/** 组织策略配置面（计划 T06：策略-1/4/5 配置半边；US-ENT-09/11；§5.3/§3.12.3）。 */
 @Tag("it")
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -181,43 +181,24 @@ class PolicyIT extends ItBase {
         precheck(memberToken, "reply-p4", "spcpersonal4", "deepseek-reasoner").andExpect(status().isOk());
     }
 
-    // ===== 策略-5：max_concurrent_runs（默认=席位、只能收窄、超限带占用与上限、预留位不受理）=====
+    // ===== 2026-12-28 并发上限字段退役：多轮并发均准入、字段配置拒绝、预留位与载荷校验 =====
 
     @Test
-    void 并发上限默认席位_显式配置只能收窄_预留位不受理() throws Exception {
-        // 默认＝有效席位（2）：两轮可开、第三轮 429 带占用与上限
+    void 并发上限字段退役_多轮并发均准入_预留位不受理() throws Exception {
+        // 原并发上限字段已退役：多个运行中轮同时存在仍全部准入
         precheck(memberToken, "reply-p5a", SPACE_ID, "deepseek-chat").andExpect(status().isOk());
         precheck(memberToken, "reply-p5b", SPACE_ID, "deepseek-chat").andExpect(status().isOk());
-        MvcResult third = mvc.perform(post("/api/v1/billing/rounds")
-                        .header("Authorization", "Bearer " + memberToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reply_id\":\"reply-p5c\",\"session_id\":\"sess-reply-p5c\",\"space_id\":\"" + SPACE_ID
-                                + "\",\"model_id\":\"deepseek-chat\"}"))
-                .andExpect(status().isTooManyRequests())
-                .andReturn();
-        assertThat(third.getResponse().getContentAsString())
-                .contains("BILLING_CONCURRENCY_LIMIT")
-                .contains("\"occupied\":2")
-                .contains("\"limit\":2");
-        // 显式配置 1（收窄）：在途两轮继续占用（配置变更不改变在途轮），新轮按 limit=1 拒
+        precheck(memberToken, "reply-p5c", SPACE_ID, "deepseek-chat").andExpect(status().isOk());
+        precheck(memberToken, "reply-p5d", SPACE_ID, "deepseek-chat").andExpect(status().isOk());
+        // 组织策略不再提供并发上限：读取投影不含该字段，提交配置被拒
+        mvc.perform(get("/api/v1/organizations/" + ORG_ID + "/policy")
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.max_concurrent_runs").doesNotExist());
         mvc.perform(put("/api/v1/organizations/" + ORG_ID + "/policy")
                         .header("Authorization", "Bearer " + ownerToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"max_concurrent_runs\":1}"))
-                .andExpect(status().isOk());
-        MvcResult over = mvc.perform(post("/api/v1/billing/rounds")
-                        .header("Authorization", "Bearer " + memberToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reply_id\":\"reply-p5d\",\"session_id\":\"sess-reply-p5d\",\"space_id\":\"" + SPACE_ID
-                                + "\",\"model_id\":\"deepseek-chat\"}"))
-                .andExpect(status().isTooManyRequests())
-                .andReturn();
-        assertThat(over.getResponse().getContentAsString()).contains("\"limit\":1");
-        // 非法值（0）→ ORG_POLICY_INVALID（配置时校验；直落 0 由求值 GATEWAY_PARAM_REJECTED 兜底）
-        mvc.perform(put("/api/v1/organizations/" + ORG_ID + "/policy")
-                        .header("Authorization", "Bearer " + ownerToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"max_concurrent_runs\":0}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("ORG_POLICY_INVALID"));
         // 预留位不受理（D-13：max_effort_level/max_window_ratio 界面不展示、配置拒）

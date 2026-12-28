@@ -12,7 +12,6 @@ admission_rejected 不被官方 error 覆盖，BYOK 免计费轮不产生任何�
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
@@ -27,7 +26,6 @@ from agentscope.event import CustomEvent, ReplyEndEvent, ReplyStartEvent
 from agentscope.types import ReplyFinishedReason
 
 from tests.support.schema import create_platform_schema
-from uwork_kernel.turn import capacity_wait
 from uwork_kernel.turn.admission import (
     BillingRoundMiddleware,
     BillingStopError,
@@ -431,12 +429,12 @@ def test_parse_precheck_rejection_carries_problem_code() -> None:
     assert verdict.code == "BILLING_INSUFFICIENT_CREDIT"
 
 
-def test_parse_precheck_429_is_waiting_admission() -> None:
+def test_parse_precheck_429_carries_problem_code() -> None:
     verdict = parse_precheck(httpx.Response(429, json={
-        "code": "BILLING_CONCURRENCY_LIMIT", "current_state_version": 3,
+        "code": "BILLING_QUOTA_EXCEEDED", "current_state_version": 3,
     }, headers={"content-type": "application/problem+json"}))
     assert verdict.kind == "rejected"
-    assert verdict.code == "BILLING_CONCURRENCY_LIMIT"
+    assert verdict.code == "BILLING_QUOTA_EXCEEDED"
     assert verdict.state_version == 3
 
 
@@ -468,15 +466,12 @@ class PrecheckCloud:
         return self.armed_value
 
     async def precheck(
-        self, reply_id: str, session_id: str, space_id: str, model_id: str, **kwargs: Any
+        self, reply_id: str, session_id: str, space_id: str, model_id: str
     ) -> httpx.Response | None:
-        record = {
+        self.precheck_calls.append({
             "reply_id": reply_id, "session_id": session_id,
             "space_id": space_id, "model_id": model_id,
-        }
-        if kwargs.get("concurrency_group"):
-            record["concurrency_group"] = kwargs["concurrency_group"]
-        self.precheck_calls.append(record)
+        })
         return self.verdict
 
     async def checkpoint(self, reply_id: str) -> tuple[bool, str, str | None]:
@@ -549,7 +544,6 @@ class MiddlewareRig:
         session_space: tuple[str, str] | None = (SPACE, "active"),
         workspace_id: str | None = WORKSPACE,
         coordinator: RoundCloseCoordinator | None = None,
-        team_group_of: Any | None = None,
         wake_gate: Any | None = None,
         bus: Any | None = None,
     ) -> None:
@@ -569,7 +563,6 @@ class MiddlewareRig:
         from agentscope.app.message_bus import InMemoryMessageBus
 
         self._bus = bus if bus is not None else InMemoryMessageBus()
-        self._team_group_of = team_group_of
         self._wake_gate = wake_gate
         self.emitted: list[Any] = []
         self.released: list[str] = []
@@ -585,7 +578,7 @@ class MiddlewareRig:
         return BillingRoundMiddleware(
             self.billing, self.store, self.coordinator, self.resolver, SESSION,
             self.db, self._bus, USER, AGENT, _workspace_id_of,
-            team_group_of=self._team_group_of, wake_gate=self._wake_gate,
+            wake_gate=self._wake_gate,
         )
 
     async def run(self) -> list[Any]:
@@ -1130,77 +1123,20 @@ async def test_round_context_uses_workspace_instance(
     assert other.precheck_calls == []  # 无空间归属不发起云端预检
 
 class ScriptedPrecheckCloud(PrecheckCloud):
-    """按脚本回放预检响应（容量等待用例）。"""
+    """按脚本回放预检响应。"""
 
     def __init__(self, responses: list[httpx.Response]) -> None:
         super().__init__(responses[0])
         self._responses = list(responses)
 
     async def precheck(
-        self, reply_id: str, session_id: str, space_id: str, model_id: str, **kwargs: Any
+        self, reply_id: str, session_id: str, space_id: str, model_id: str
     ) -> httpx.Response | None:
-        record = {
+        self.precheck_calls.append({
             "reply_id": reply_id, "session_id": session_id,
             "space_id": space_id, "model_id": model_id,
-        }
-        if kwargs.get("concurrency_group"):
-            record["concurrency_group"] = kwargs["concurrency_group"]
-        self.precheck_calls.append(record)
+        })
         return self._responses.pop(0) if self._responses else self.verdict
-
-
-class _CmidInput:
-    """带 client_message_id 的官方输入替身（交互轮）。"""
-
-    def __init__(self, client_message_id: str) -> None:
-        self.metadata = {"client_message_id": client_message_id}
-
-
-CAPACITY_429 = httpx.Response(
-    429, json={"code": "BILLING_CONCURRENCY_LIMIT"},
-    headers={"content-type": "application/problem+json"},
-)
-
-
-async def test_internal_round_waits_for_capacity_then_proceeds(
-    store: PendingReplyStore, db: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """官方内部唤醒轮遇容量拒绝：同轮有界等待复检后继续（§5.5.2）。"""
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_LIMIT", 0.3)
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_INITIAL", 0.01)
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_MAX", 0.01)
-    billing = ScriptedPrecheckCloud([CAPACITY_429, CAPACITY_429, ACCEPTED])
-    rig = MiddlewareRig(billing, store, db, [TEXT, REPLY_END_OK])
-    await rig.run()
-    assert len(billing.precheck_calls) == 3
-    assert rig.released == ["REPLY_START", "TEXT_BLOCK_DELTA", "REPLY_END"]
-
-
-async def test_interactive_round_rejects_capacity_immediately(
-    store: PendingReplyStore, db: Path
-) -> None:
-    """交互轮（带 client_message_id）容量拒绝即显式失败，不进入等待。"""
-    billing = ScriptedPrecheckCloud([CAPACITY_429, ACCEPTED])
-    rig = MiddlewareRig(
-        billing, store, db, [TEXT, REPLY_END_OK], inputs=[_CmidInput("cmid-1")]
-    )
-    with pytest.raises(BillingStopError):
-        await rig.run()
-    assert len(billing.precheck_calls) == 1
-
-
-async def test_capacity_wait_gives_up_after_limit(
-    store: PendingReplyStore, db: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """等待上限到达仍被拒：显式失败，不无限等待。"""
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_LIMIT", 0.05)
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_INITIAL", 0.01)
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_MAX", 0.01)
-    billing = ScriptedPrecheckCloud([CAPACITY_429] * 20)
-    rig = MiddlewareRig(billing, store, db, [TEXT, REPLY_END_OK])
-    with pytest.raises(BillingStopError):
-        await rig.run()
-    assert len(billing.precheck_calls) > 1
 
 
 # ---------------------------------------------------------------------------
@@ -1312,25 +1248,36 @@ async def test_round_read_rereads_terminal_after_cloud_wait(tmp_path: Path) -> N
     assert view["terminal_at"] is not None
 
 
-class _RejectingWaitCloud(ScriptedPrecheckCloud):
-    """第二次预检时把本地轮改成 admission_rejected（模拟他方并发收口）并记录封账。"""
+def _outbox_rows(db: Path, reply_id: str) -> list[tuple[str, int, str]]:
+    with sqlite3.connect(db) as conn:
+        return [
+            (str(row[0]), int(row[1]), str(row[2]))
+            for row in conn.execute(
+                "SELECT status, attempt_count, payload_json FROM business_settle_outbox"
+                " WHERE reply_id=?", (reply_id,),
+            ).fetchall()
+        ]
+
+
+class _AcceptThenLocalRejectCloud(PrecheckCloud):
+    """准入首次预检即 accepted，但回执到达前本地已被他方拒绝；可配置 close 结果。"""
 
     def __init__(
-        self, responses: list[httpx.Response], on_second: Any,
-        close_outcomes: list[Any] | None = None,
+        self, store: PendingReplyStore, close_outcomes: list[Any] | None = None
     ) -> None:
-        super().__init__(responses)
-        self._on_second = on_second
-        self._calls = 0
+        super().__init__(ACCEPTED)
+        self._store = store
         self.close_calls: list[tuple[str, str, str | None]] = []
         self._close_outcomes = list(close_outcomes or [])
 
     async def precheck(
         self, reply_id: str, session_id: str, space_id: str, model_id: str
     ) -> httpx.Response | None:
-        self._calls += 1
-        if self._calls == 2:
-            self._on_second()
+        self._store.transition(
+            reply_id, run_state=RunState.ADMISSION_REJECTED,
+            admission_status="rejected", rejection_code="BILLING_INSUFFICIENT_CREDIT",
+            stop_reason="BILLING_INSUFFICIENT_CREDIT", batch_state=BatchState.NO,
+        )
         return await super().precheck(reply_id, session_id, space_id, model_id)
 
     async def close(
@@ -1343,50 +1290,27 @@ class _RejectingWaitCloud(ScriptedPrecheckCloud):
         return httpx.Response(outcome, json={})
 
 
-def _outbox_rows(db: Path, reply_id: str) -> list[tuple[str, int, str]]:
-    with sqlite3.connect(db) as conn:
-        return [
-            (str(row[0]), int(row[1]), str(row[2]))
-            for row in conn.execute(
-                "SELECT status, attempt_count, payload_json FROM business_settle_outbox"
-                " WHERE reply_id=?", (reply_id,),
-            ).fetchall()
-        ]
-
-
 @pytest.mark.parametrize("first_close_failure", [503, RuntimeError("close down")])
-async def test_capacity_acceptance_after_local_reject_persists_close_intent(
-    store: PendingReplyStore, db: Path, monkeypatch: pytest.MonkeyPatch,
-    first_close_failure: Any,
+async def test_orphan_batch_close_outbox_retries_until_ack(
+    store: PendingReplyStore, db: Path, first_close_failure: Any,
 ) -> None:
     """预检已接受而本地已拒绝：经 outbox 持久关闭意图，失败退避、2xx 才 ack。"""
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_LIMIT", 5)
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_INITIAL", 0.01)
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_MAX", 0.01)
-
-    def reject_local() -> None:
-        store.transition(
-            "reply-mid", run_state=RunState.ADMISSION_REJECTED,
-            admission_status="rejected", rejection_code="BILLING_CONCURRENCY_LIMIT",
-            stop_reason="BILLING_CONCURRENCY_LIMIT", batch_state=BatchState.NO,
-        )
-
-    billing = _RejectingWaitCloud(
-        [CAPACITY_429, ACCEPTED], reject_local, [first_close_failure, 200],
+    billing = _AcceptThenLocalRejectCloud(
+        store, close_outcomes=[first_close_failure, 200]
     )
     coordinator = RoundCloseCoordinator(store, db_path=db, cloud=billing)
     rig = MiddlewareRig(billing, store, db, [TEXT, REPLY_END_OK], coordinator=coordinator)
     with pytest.raises(BillingStopError) as stopped:
         await rig.run()
-    assert stopped.value.code == "BILLING_CONCURRENCY_LIMIT"
-    assert len(billing.precheck_calls) == 2
-    assert billing.close_calls == []  # 容量等待不得直接 close
+    assert stopped.value.code == "BILLING_INSUFFICIENT_CREDIT"
+    assert len(billing.precheck_calls) == 1
+    assert billing.close_calls == []
     assert rig.released == ["REPLY_START"]
     record = store.get("reply-mid")
     assert record is not None
     assert record.run_state == "admission_rejected"
-    assert record.rejection_code == "BILLING_CONCURRENCY_LIMIT"
-    assert record.stop_reason == "BILLING_CONCURRENCY_LIMIT"
+    assert record.rejection_code == "BILLING_INSUFFICIENT_CREDIT"
+    assert record.stop_reason == "BILLING_INSUFFICIENT_CREDIT"
     assert record.batch_state == "yes"  # 明确 accepted：标明真实云批次存在
     version_after_release = record.local_version
     rows = _outbox_rows(db, "reply-mid")
@@ -1425,71 +1349,7 @@ async def test_capacity_acceptance_after_local_reject_persists_close_intent(
     assert record is not None
     assert record.committed_at is not None
     assert record.run_state == "admission_rejected"
-    assert record.rejection_code == "BILLING_CONCURRENCY_LIMIT"
-
-
-async def test_capacity_wait_skips_next_precheck_after_local_terminal_during_sleep(
-    store: PendingReplyStore, db: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """waiting_admission 睡眠期间本地已终态：不得再发起新的云端预检。"""
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_LIMIT", 0.2)
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_INITIAL", 0.05)
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_MAX", 0.05)
-
-    class _ClosingWaitCloud(ScriptedPrecheckCloud):
-        def __init__(self) -> None:
-            super().__init__([CAPACITY_429] * 10)
-            self._calls = 0
-
-        async def precheck(
-            self, reply_id: str, session_id: str, space_id: str, model_id: str
-        ) -> httpx.Response | None:
-            self._calls += 1
-            if self._calls == 2:  # await_capacity 的首次预检：安排睡眠期间本地终态
-                asyncio.get_running_loop().create_task(self._close_local())
-            return await super().precheck(reply_id, session_id, space_id, model_id)
-
-        async def _close_local(self) -> None:
-            await asyncio.sleep(0.01)
-            store.transition("reply-mid", run_state=RunState.TERMINAL)
-
-        async def close(
-            self, reply_id: str, finished_reason: str, stop_reason: str | None = None
-        ) -> httpx.Response:
-            raise AssertionError("不得直接 close")
-
-    billing = _ClosingWaitCloud()
-    rig = MiddlewareRig(billing, store, db, [TEXT, REPLY_END_OK])
-    with pytest.raises(BillingStopError):
-        await rig.run()
-    assert len(billing.precheck_calls) == 2  # 初始预检＋容量等待首检；睡眠后不再预检
-    record = store.get("reply-mid")
-    assert record is not None and record.run_state == "terminal"
-
-
-class _AcceptThenLocalRejectCloud(PrecheckCloud):
-    """准入首次预检即 accepted，但回执到达前本地已被他方拒绝。"""
-
-    def __init__(self, store: PendingReplyStore) -> None:
-        super().__init__(ACCEPTED)
-        self._store = store
-        self.close_calls: list[str] = []
-
-    async def precheck(
-        self, reply_id: str, session_id: str, space_id: str, model_id: str
-    ) -> httpx.Response | None:
-        self._store.transition(
-            reply_id, run_state=RunState.ADMISSION_REJECTED,
-            admission_status="rejected", rejection_code="BILLING_CONCURRENCY_LIMIT",
-            stop_reason="BILLING_CONCURRENCY_LIMIT", batch_state=BatchState.NO,
-        )
-        return await super().precheck(reply_id, session_id, space_id, model_id)
-
-    async def close(
-        self, reply_id: str, finished_reason: str, stop_reason: str | None = None
-    ) -> httpx.Response:
-        self.close_calls.append(reply_id)
-        return httpx.Response(200, json={})
+    assert record.rejection_code == "BILLING_INSUFFICIENT_CREDIT"
 
 
 async def test_admission_acceptance_after_local_reject_persists_close_intent(
@@ -1501,70 +1361,45 @@ async def test_admission_acceptance_after_local_reject_persists_close_intent(
     rig = MiddlewareRig(billing, store, db, [TEXT, REPLY_END_OK], coordinator=coordinator)
     with pytest.raises(BillingStopError) as stopped:
         await rig.run()
-    assert stopped.value.code == "BILLING_CONCURRENCY_LIMIT"
+    assert stopped.value.code == "BILLING_INSUFFICIENT_CREDIT"
     assert billing.close_calls == []
     assert rig.released == ["REPLY_START"]
     record = store.get("reply-mid")
     assert record is not None
     assert record.run_state == "admission_rejected"
-    assert record.rejection_code == "BILLING_CONCURRENCY_LIMIT"
+    assert record.rejection_code == "BILLING_INSUFFICIENT_CREDIT"
     assert record.batch_state == "yes"
     rows = _outbox_rows(db, "reply-mid")
     assert [(status, attempts) for status, attempts, _ in rows] == [("pending", 0)]
 
 
 async def test_interrupted_waiting_admission_round_records_terminal_at(
-    store: PendingReplyStore, db: Path, monkeypatch: pytest.MonkeyPatch
+    store: PendingReplyStore, db: Path,
 ) -> None:
-    """等待名额中被打断（D6）：显式容量拒绝落 batch_state=no，打断收口写 terminal_at。
-
-    云端明确 429 拒绝容量时未建批；旧实现 batch_state 停留在 unknown，
-    打断时轮读 404 使 coordinator 只写 close_intent、永不 terminal——快照与轮读
-    缺 terminal_at，界面只能显示「结束时间未记录」。
-    """
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_LIMIT", 30.0)
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_INITIAL", 0.05)
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_MAX", 0.05)
-    billing = ScriptedPrecheckCloud([CAPACITY_429] * 100)
+    """等待名额状态且无批次的轮被打断（D6）：打断收口写 terminal_at，不产生财务 close 意图。"""
+    store.upsert_started(
+        "reply-mid", SESSION, space_id=SPACE, model_id=MODEL,
+        billable=True, batch_state=BatchState.NO, admission_status="rejected",
+    )
+    store.transition("reply-mid", run_state=RunState.WAITING_ADMISSION)
     coordinator = RoundCloseCoordinator(store, db_path=db, cloud=NotFoundCloud())
-    rig = MiddlewareRig(billing, store, db, [TEXT, REPLY_END_OK], coordinator=coordinator)
-    task = asyncio.create_task(rig.run())
-    try:
-        record = None
-        for _ in range(300):
-            record = store.get("reply-mid")
-            if (
-                record is not None
-                and record.run_state == RunState.WAITING_ADMISSION
-                and record.batch_state == BatchState.NO
-            ):
-                break
-            await asyncio.sleep(0.01)
-        assert record is not None
-        assert record.run_state == RunState.WAITING_ADMISSION
-        assert record.batch_state == BatchState.NO  # 显式拒绝：云端未建批
-
-        view = await close_interrupted_round(store, coordinator, SESSION)
-        assert view is not None
-        closed = store.get("reply-mid")
-        assert closed is not None
-        assert closed.run_state == "terminal"
-        assert closed.close_finished_reason == "interrupted"
-        assert closed.terminal_at is not None  # 结束时间唯一来源
-        with sqlite3.connect(db) as conn:
-            rows = conn.execute(
-                "SELECT 1 FROM business_settle_outbox WHERE reply_id='reply-mid'"
-            ).fetchall()
-        assert rows == []  # 无云端批次：不产生财务 close 意图
-        read = await RoundReadService(
-            account_id="account-round", db_path=db, cloud=NotFoundCloud(), pending=store
-        ).round(SESSION, "reply-mid")
-        assert read["terminal_at"] == closed.terminal_at
-        assert read["status"] == "nonbillable"
-    finally:
-        task.cancel()
-        with contextlib.suppress(BaseException):
-            await task
+    view = await close_interrupted_round(store, coordinator, SESSION)
+    assert view is not None
+    closed = store.get("reply-mid")
+    assert closed is not None
+    assert closed.run_state == "terminal"
+    assert closed.close_finished_reason == "interrupted"
+    assert closed.terminal_at is not None  # 结束时间唯一来源
+    with sqlite3.connect(db) as conn:
+        rows = conn.execute(
+            "SELECT 1 FROM business_settle_outbox WHERE reply_id='reply-mid'"
+        ).fetchall()
+    assert rows == []  # 无云端批次：不产生财务 close 意图
+    read = await RoundReadService(
+        account_id="account-round", db_path=db, cloud=NotFoundCloud(), pending=store
+    ).round(SESSION, "reply-mid")
+    assert read["terminal_at"] == closed.terminal_at
+    assert read["status"] == "nonbillable"
 
 
 async def test_snapshot_batch_no_round_keeps_terminal_at(tmp_path: Path) -> None:
@@ -1591,107 +1426,10 @@ async def test_snapshot_batch_no_round_keeps_terminal_at(tmp_path: Path) -> None
     assert view["run_state"] == "terminal"
 
 
-# ---------------------------------------------------------------------------
-# 复审阻断 2：预检事实边界（429 只证明当次未建批；在途/未决不当 no）
-# ---------------------------------------------------------------------------
-
-
-async def test_capacity_wait_inflight_recheck_restores_unknown_and_interrupt_keeps_pending(
-    store: PendingReplyStore, db: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """开始新预检前恢复 unknown/在途：在途请求期间打断不得按 no-batch 本地收口。"""
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_LIMIT", 5.0)
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_INITIAL", 0.01)
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_MAX", 0.01)
-    started = asyncio.Event()
-    release = asyncio.Event()
-
-    class _BlockingRecheckCloud(ScriptedPrecheckCloud):
-        def __init__(self) -> None:
-            super().__init__([CAPACITY_429, None])
-            self._calls = 0
-
-        async def precheck(
-            self, reply_id: str, session_id: str, space_id: str, model_id: str
-        ) -> httpx.Response | None:
-            self.precheck_calls.append({
-                "reply_id": reply_id, "session_id": session_id,
-                "space_id": space_id, "model_id": model_id,
-            })
-            self._calls += 1
-            if self._calls == 1:
-                return CAPACITY_429
-            started.set()
-            await release.wait()
-            return None
-
-    billing = _BlockingRecheckCloud()
-    coordinator = RoundCloseCoordinator(store, db_path=db, cloud=NotFoundCloud())
-    rig = MiddlewareRig(billing, store, db, [TEXT, REPLY_END_OK], coordinator=coordinator)
-    task = asyncio.create_task(rig.run())
-    try:
-        await asyncio.wait_for(started.wait(), timeout=5)
-        record = store.get("reply-mid")
-        assert record is not None
-        assert record.run_state == RunState.WAITING_ADMISSION
-        assert record.batch_state == BatchState.UNKNOWN  # 在途请求：不得沿用 no
-        view = await close_interrupted_round(store, coordinator, SESSION)
-        assert view is not None
-        latest = store.get("reply-mid")
-        assert latest is not None
-        assert latest.run_state == RunState.WAITING_ADMISSION  # 未知+404：R-15 保留待核对
-        assert latest.close_intent == "pending_close"
-        assert latest.close_finished_reason == "interrupted"
-        with sqlite3.connect(db) as conn:
-            rows = conn.execute(
-                "SELECT 1 FROM business_settle_outbox WHERE reply_id='reply-mid'"
-            ).fetchall()
-        assert rows == []
-    finally:
-        release.set()
-        with contextlib.suppress(BaseException):
-            await task
-
-
-async def test_capacity_wait_unknown_recheck_keeps_unknown_not_no_batch(
-    store: PendingReplyStore, db: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """再次预检未知（网络/5xx）：保持 unknown/admission unknown，不得回落 no-batch。"""
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_LIMIT", 5.0)
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_INITIAL", 0.01)
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_MAX", 0.01)
-    billing = ScriptedPrecheckCloud([CAPACITY_429, None])
-    coordinator = RoundCloseCoordinator(store, db_path=db, cloud=NotFoundCloud())
-    rig = MiddlewareRig(billing, store, db, [TEXT, REPLY_END_OK], coordinator=coordinator)
-    with pytest.raises(BillingStopError):
-        await rig.run()
-    record = store.get("reply-mid")
-    assert record is not None
-    assert record.batch_state == BatchState.UNKNOWN
-    assert record.admission_status == "unknown"
-    assert record.run_state == RunState.RUNNING
-    # 未决不按 no-batch 本地收口：打断遇 404 保留 close_intent 待核对
-    await close_interrupted_round(store, coordinator, SESSION)
-    latest = store.get("reply-mid")
-    assert latest is not None
-    assert latest.run_state == RunState.RUNNING
-    assert latest.close_intent == "pending_close"
-    with sqlite3.connect(db) as conn:
-        rows = conn.execute(
-            "SELECT 1 FROM business_settle_outbox WHERE reply_id='reply-mid'"
-        ).fetchall()
-    assert rows == []
-
-
-@pytest.mark.parametrize("responses", [[ACCEPTED], [CAPACITY_429, ACCEPTED]])
 async def test_accepted_conditional_write_race_releases_orphan_batch(
-    store: PendingReplyStore, db: Path, monkeypatch: pytest.MonkeyPatch,
-    responses: list[httpx.Response],
+    store: PendingReplyStore, db: Path,
 ) -> None:
     """accepted 决定条件写错失且本地已收口：已知批次交 release_orphan_batch，单 outbox。"""
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_LIMIT", 5.0)
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_INITIAL", 0.01)
-    monkeypatch.setattr(capacity_wait, "CAPACITY_WAIT_MAX", 0.01)
 
     class _RaceStore(PendingReplyStore):
         def __init__(self, db_path: Path) -> None:
@@ -1708,7 +1446,7 @@ async def test_accepted_conditional_write_race_releases_orphan_batch(
             return super().transition(reply_id, **kwargs)
 
     race_store = _RaceStore(db)
-    billing = ScriptedPrecheckCloud(responses)
+    billing = PrecheckCloud(ACCEPTED)
     coordinator = RoundCloseCoordinator(race_store, db_path=db, cloud=NotFoundCloud())
     rig = MiddlewareRig(
         billing, race_store, db, [TEXT, REPLY_END_OK], coordinator=coordinator,
@@ -1758,46 +1496,3 @@ async def test_interactive_send_unblocks_session_wake_gate(
     )
     await rig.run()
     assert not bus.wake_gate.is_blocked(SESSION)
-
-
-async def test_team_session_precheck_carries_concurrency_group(
-    store: PendingReplyStore, db: Path
-) -> None:
-    async def team_group_of(_session_id: str) -> str | None:
-        return "team-123"
-
-    billing = PrecheckCloud(ACCEPTED)
-    rig = MiddlewareRig(
-        billing, store, db, [TEXT, REPLY_END_OK], team_group_of=team_group_of,
-    )
-    await rig.run()
-    assert billing.precheck_calls == [{
-        "reply_id": "reply-mid", "session_id": SESSION,
-        "space_id": SPACE, "model_id": MODEL, "concurrency_group": "team-123",
-    }]
-
-
-async def test_recovery_precheck_carries_team_concurrency_group() -> None:
-    from uwork_kernel.turn.auxiliary import precheck_round
-
-    class _Cloud:
-        def __init__(self) -> None:
-            self.kwargs: dict[str, Any] = {}
-
-        async def precheck(
-            self, reply_id: str, session_id: str, space_id: str, model_id: str, **kwargs: Any
-        ) -> httpx.Response:
-            self.kwargs = kwargs
-            return httpx.Response(200, json={})
-
-    class _Official:
-        async def team_group_of(self, session_id: str) -> str:
-            return f"team-{session_id}"
-
-    record = SimpleNamespace(
-        round_kind="chat", reply_id="r-team", session_id="s-team",
-        space_id="sp-1", model_id="m-1",
-    )
-    cloud = _Cloud()
-    await precheck_round(cloud, record, _Official())
-    assert cloud.kwargs == {"concurrency_group": "team-s-team"}

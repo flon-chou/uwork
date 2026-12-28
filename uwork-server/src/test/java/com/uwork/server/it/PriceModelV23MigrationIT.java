@@ -178,7 +178,8 @@ class PriceModelV23MigrationIT {
                         "model_level_reset_authorized", "true",
                         "price_legacy_reset_authorized", "false",
                         "price_time_band_holiday_drop_authorized", "false",
-                        "legacy_pricing_snapshot_cleanup_authorized", "false"))
+                        "legacy_pricing_snapshot_cleanup_authorized", "false",
+                        "concurrency_limit_drop_authorized", "false"))
                 .load().migrate();
     }
 
@@ -188,7 +189,8 @@ class PriceModelV23MigrationIT {
                         "model_level_reset_authorized", "true",
                         "price_legacy_reset_authorized", "false",
                         "price_time_band_holiday_drop_authorized", "false",
-                        "legacy_pricing_snapshot_cleanup_authorized", "false"))
+                        "legacy_pricing_snapshot_cleanup_authorized", "false",
+                        "concurrency_limit_drop_authorized", "false"))
                 .load();
     }
 

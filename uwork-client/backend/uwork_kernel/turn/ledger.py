@@ -26,7 +26,6 @@ BILLING_INSUFFICIENT_CREDIT = "BILLING_INSUFFICIENT_CREDIT"
 BILLING_QUOTA_EXCEEDED = "BILLING_QUOTA_EXCEEDED"
 BILLING_SUBJECT_SUSPENDED = "BILLING_SUBJECT_SUSPENDED"
 BILLING_ROUND_INVALID = "BILLING_ROUND_INVALID"
-BILLING_CONCURRENCY_LIMIT = "BILLING_CONCURRENCY_LIMIT"
 
 _PRECHECK_PATH = "/api/v1/billing/rounds"
 _CHECKPOINT_PATH = "/api/v1/billing/rounds/{reply_id}/checkpoint"
@@ -84,12 +83,8 @@ class RoundBilling:
         model_id: str,
         *,
         round_kind: str = "chat",
-        concurrency_group: str | None = None,
     ) -> httpx.Response:
-        """预检登记；辅助轮携 ``round_kind=auxiliary`` 且 ``session_id=null``。
-
-        ``concurrency_group`` 仅 chat 轮可带（团队会话共享 1 个并发名额，§5.5.2）。
-        """
+        """预检登记；辅助轮携 ``round_kind=auxiliary`` 且 ``session_id=null``。"""
         if round_kind not in ("chat", "auxiliary"):
             raise ValueError(f"非法 round_kind：{round_kind!r}")
         payload: dict[str, Any] = {
@@ -100,8 +95,6 @@ class RoundBilling:
         }
         if round_kind == "auxiliary":
             payload["round_kind"] = "auxiliary"
-        elif concurrency_group:
-            payload["concurrency_group"] = concurrency_group
         return await self._client.post(
             _PRECHECK_PATH,
             json=payload,

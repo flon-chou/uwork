@@ -19,6 +19,7 @@ function hasProcessingDoc(data: KbDocsResult | undefined): boolean {
 }
 
 export function kbDocsPollInterval(data: KbDocsResult | undefined): number | false {
+  if (data?.summary_pending === true) return KB_DOCS_POLL_INTERVAL_MS;
   return hasProcessingDoc(data) ? KB_DOCS_POLL_INTERVAL_MS : false;
 }
 

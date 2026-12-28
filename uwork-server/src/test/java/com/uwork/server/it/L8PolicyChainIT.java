@@ -162,31 +162,14 @@ class L8PolicyChainIT extends ItBase {
                 .contains("BILLING_QUOTA_EXCEEDED");
     }
 
-    // ===== 策略-3：组织策略在快照席位基础上只可收窄 =====
+    // ===== 2026-12-28 并发上限移除：组织多轮并发均准入，额度硬边界仍生效 =====
 
     @Test
-    void 组织策略只可收窄快照席位_额度硬边界() throws Exception {
-        jdbc.update(
-                "INSERT INTO business_organization_policy (organization_id, max_concurrent_runs)"
-                        + " VALUES (?, 1)",
-                ORG_ID);
+    void 组织多轮并发均准入_额度硬边界() throws Exception {
         precheck("reply-l8e", "deepseek/deepseek-chat-upstream").andExpect(status().isOk());
-        MvcResult second = precheckRaw("reply-l8f", "deepseek/deepseek-chat-upstream");
-        assertThat(second.getResponse().getStatus()).isEqualTo(429);
-        assertThat(second.getResponse().getContentAsString(StandardCharsets.UTF_8))
-                .contains("\"limit\":1");
-        jdbc.update(
-                "UPDATE business_organization_policy SET max_concurrent_runs = 3"
-                        + " WHERE organization_id = ?",
-                ORG_ID);
-        MvcResult third = precheckRaw("reply-l8g", "deepseek/deepseek-chat-upstream");
-        assertThat(third.getResponse().getStatus()).isEqualTo(200);
-        jdbc.update("UPDATE business_organization_policy SET max_concurrent_runs = 1"
-                + " WHERE organization_id = ?", ORG_ID);
-        MvcResult narrowed = precheckRaw("reply-l8h", "deepseek/deepseek-chat-upstream");
-        assertThat(narrowed.getResponse().getStatus()).isEqualTo(429);
-        assertThat(narrowed.getResponse().getContentAsString(StandardCharsets.UTF_8))
-                .contains("\"limit\":1");
+        precheck("reply-l8f", "deepseek/deepseek-chat-upstream").andExpect(status().isOk());
+        precheck("reply-l8g", "deepseek/deepseek-chat-upstream").andExpect(status().isOk());
+        precheck("reply-l8h", "deepseek/deepseek-chat-upstream").andExpect(status().isOk());
         jdbc.update(
                 "UPDATE business_organization_member_quota SET quota_credits = used_credits"
                         + " WHERE id = 'mqt00000l81'");

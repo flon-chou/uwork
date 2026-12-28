@@ -186,7 +186,8 @@ class PriceV26MigrationIT {
                 "model_level_reset_authorized", "true",
                 "price_legacy_reset_authorized", Boolean.toString(priceLegacyReset),
                 "price_time_band_holiday_drop_authorized", Boolean.toString(holidayDrop),
-                "legacy_pricing_snapshot_cleanup_authorized", Boolean.toString(snapshotCleanup));
+                "legacy_pricing_snapshot_cleanup_authorized", Boolean.toString(snapshotCleanup),
+                "concurrency_limit_drop_authorized", "false");
     }
 
     @AfterAll

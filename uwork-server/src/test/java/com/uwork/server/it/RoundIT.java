@@ -238,8 +238,8 @@ class RoundIT extends ItBase {
     }
 
     /** T08 恢复-3 ＋ 2026-11-29 轮契约修订：结束请求先 closing（同事务写 terminal 执行态/
-     * closing_since/version+1，即刻释放执行名额），恢复收尾后 closed；closing 拒绝新调用；
-     * 重复 close 幂等；最终摘要/金额稳定；在途轮全部终态后名额释放。 */
+     * closing_since/version+1），恢复收尾后 closed；closing 拒绝新调用；
+     * 重复 close 幂等；最终摘要/金额稳定；不设并发上限时新轮始终可准入。 */
     @Test
     void 恢复3_结束请求先closing再closed且terminal执行态释放名额() throws Exception {
         registerDevice();
@@ -267,17 +267,13 @@ class RoundIT extends ItBase {
         assertThatThrownBy(() -> guard.admitCall("reply-cl", "req-cl-1"))
                 .isInstanceOf(Exception.class)
                 .hasMessageContaining("closing");
-        // terminal 执行态即刻释放名额（§5.5.2-0 修订）：占满 2 后第三轮 429
+        // 不设并发上限：关闭后继续预检多轮均准入，不因并发名额拒绝
         precheck("reply-cl-2", "sess-reply-cl-2", "spc000000002", "deepseek-chat")
                 .andExpect(status().isOk());
         precheck("reply-cl-3", "sess-reply-cl-3", "spc000000002", "deepseek-chat")
                 .andExpect(status().isOk());
-        mvc.perform(post("/api/v1/billing/rounds")
-                        .header("Authorization", "Bearer " + accessToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reply_id\":\"reply-cl-4\",\"session_id\":\"sess-reply-cl-4\","
-                                + "\"space_id\":\"spc000000002\",\"model_id\":\"deepseek-chat\"}"))
-                .andExpect(status().isTooManyRequests());
+        precheck("reply-cl-4", "sess-reply-cl-4", "spc000000002", "deepseek-chat")
+                .andExpect(status().isOk());
         // 重复 close 幂等：仍 closing、finished_reason 稳定
         mvc.perform(post("/api/v1/billing/rounds/reply-cl/close")
                         .header("Authorization", "Bearer " + accessToken)
@@ -300,11 +296,11 @@ class RoundIT extends ItBase {
                         + " WHERE reply_id = 'reply-cl'");
         assertThat(String.valueOf(again.get("usage_digest"))).isEqualTo(digestFirst);
         assertThat(((java.math.BigDecimal) again.get("settled_credits")).signum()).isZero();
-        // 名额释放：在途两轮全部终态后第四轮准入
+        // 收口其他轮后新轮仍正常准入
         close("reply-cl-2", "completed", null);
         close("reply-cl-3", "completed", null);
         recover();
-        precheck("reply-cl-4", "sess-reply-cl-4", "spc000000002", "deepseek-chat")
+        precheck("reply-cl-5", "sess-reply-cl-5", "spc000000002", "deepseek-chat")
                 .andExpect(status().isOk());
     }
 
@@ -391,37 +387,26 @@ class RoundIT extends ItBase {
     }
 
     /**
-     * P1-1/P1-4（2026-11-30 审查）：执行状态转换契约——awaiting→running 容量不足 429＋
-     * waiting_admission 落库＋当前版本；CAS 版本不匹配 409＋current_state_version；
-     * running 幂等重放 200 不推版本；双 awaiting 恢复在主体锁内串行重算、不超卖
-     * max_concurrent_runs（§5.5.2-0/§11.3）。
+     * 执行状态转换契约（2026-11-30 审查；2026-12-28 容量转换移除）：running 幂等重放 200
+     * 不推版本；其余必填 expected_state_version CAS（不匹配 409＋当前版本）；awaiting→running
+     * 不再做容量拦截。
      */
     @Test
-    void 执行状态转换_容量转换_CAS与幂等() throws Exception {
+    void 执行状态转换_CAS与幂等_不设并发容量拦截() throws Exception {
         registerDevice();
         precheck("reply-t1", "sess-t1", "spc000000002", "deepseek-chat").andExpect(status().isOk());
         precheck("reply-t2", "sess-t2", "spc000000002", "deepseek-chat").andExpect(status().isOk());
-        // 个人默认上限 2：r1/r2 占满。r1 → awaiting_permission（释放 1，version 1→2）
         transition("reply-t1", "awaiting_permission", 1L)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.execution_state").value("awaiting_permission"))
                 .andExpect(jsonPath("$.state_version").value(2));
-        // 释放后可再开一轮：r3 → running（r2/r3 占满）
+        // 不设并发上限：继续开多轮均准入；awaiting→running 直接成功（version 2→3）
         precheck("reply-t3", "sess-t3", "spc000000002", "deepseek-chat").andExpect(status().isOk());
-        // awaiting→running 容量不足：429＋同事务置 waiting_admission＋返回当前版本（2→3）
-        mvc.perform(post("/api/v1/billing/rounds/reply-t1/execution-state")
-                        .header("Authorization", "Bearer " + accessToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"execution_state\":\"running\",\"expected_state_version\":2}"))
-                .andExpect(status().isTooManyRequests())
-                .andExpect(jsonPath("$.code").value("BILLING_CONCURRENCY_LIMIT"))
-                .andExpect(jsonPath("$.current_state_version").value(3))
-                .andExpect(jsonPath("$.execution_state").value("waiting_admission"));
-        var waiting = jdbc.queryForMap(
-                "SELECT execution_state, state_version FROM business_settle_batch"
-                        + " WHERE reply_id = 'reply-t1'");
-        assertThat(waiting.get("execution_state")).isEqualTo("waiting_admission");
-        assertThat(((Number) waiting.get("state_version")).longValue()).isEqualTo(3L);
+        precheck("reply-t4", "sess-t4", "spc000000002", "deepseek-chat").andExpect(status().isOk());
+        transition("reply-t1", "running", 2L)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.execution_state").value("running"))
+                .andExpect(jsonPath("$.state_version").value(3));
         // CAS 版本不匹配：409＋当前版本（库内状态与版本不动）
         mvc.perform(post("/api/v1/billing/rounds/reply-t1/execution-state")
                         .header("Authorization", "Bearer " + accessToken)
@@ -432,40 +417,18 @@ class RoundIT extends ItBase {
                 .andExpect(jsonPath("$.current_state_version").value(3));
         assertThat(jdbc.queryForObject(
                 "SELECT execution_state FROM business_settle_batch WHERE reply_id = 'reply-t1'",
-                String.class)).isEqualTo("waiting_admission");
+                String.class)).isEqualTo("running");
         // running 幂等重放：200 且不推进版本（version 保持 1）
         transition("reply-t2", "running", 1L)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.execution_state").value("running"))
                 .andExpect(jsonPath("$.state_version").value(1));
-        // 双 awaiting 恢复不超卖：r2 也转 awaiting（r2/r3…重排占用）后补满容量，
-        // 两个 awaiting 轮先后恢复均 429→waiting_admission，running 恒为 2
-        transition("reply-t2", "awaiting_permission", 1L)
-                .andExpect(status().isOk());
-        precheck("reply-t4", "sess-t4", "spc000000002", "deepseek-chat").andExpect(status().isOk());
-        mvc.perform(post("/api/v1/billing/rounds/reply-t1/execution-state")
-                        .header("Authorization", "Bearer " + accessToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"execution_state\":\"running\",\"expected_state_version\":3}"))
-                .andExpect(status().isTooManyRequests())
-                .andExpect(jsonPath("$.current_state_version").value(4));
+        // 等待名额态已退役：显式转换目标非法
         mvc.perform(post("/api/v1/billing/rounds/reply-t2/execution-state")
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"execution_state\":\"running\",\"expected_state_version\":2}"))
-                .andExpect(status().isTooManyRequests())
-                .andExpect(jsonPath("$.current_state_version").value(3));
-        Integer running = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM business_settle_batch WHERE owner_type = 'account'"
-                        + " AND owner_id = ? AND execution_state = 'running' AND expires_at >= NOW(6)",
-                Integer.class,
-                accountId);
-        assertThat(running).as("双 awaiting 恢复不超卖：running 恒为上限 2").isEqualTo(2);
-        var states = jdbc.queryForList(
-                "SELECT reply_id, execution_state FROM business_settle_batch"
-                        + " WHERE reply_id IN ('reply-t1','reply-t2') ORDER BY reply_id");
-        assertThat(states.get(0)).containsEntry("execution_state", "waiting_admission");
-        assertThat(states.get(1)).containsEntry("execution_state", "waiting_admission");
+                        .content("{\"execution_state\":\"waiting_admission\",\"expected_state_version\":1}"))
+                .andExpect(status().isBadRequest());
     }
 
     /** P1-2（2026-11-30 审查）：已移除成员（旧设备令牌）对原组织轮 transition 一律拒绝，
@@ -515,7 +478,7 @@ class RoundIT extends ItBase {
 
     /** P1-3（2026-11-30 审查）：precision_summary 严格口径——measured+unknown 与
      * estimated+unknown 均判 mixed（含 unknown 不得判 final/estimated），全 measured 判 final。
-     * 每轮断言后转 awaiting 释放执行名额（个人默认上限 2），新轮预检不受前轮占位影响。 */
+     * 每轮断言后转 awaiting 收口当前轮（不设并发上限，新轮始终可预检）。 */
     @Test
     void 轮读精度_measured与unknown并存判mixed() throws Exception {
         registerDevice();
@@ -552,38 +515,6 @@ class RoundIT extends ItBase {
     // 不复制生产状态机；Step 7 收口后为 RoundIT 唯一入口）=====
 
     /** 预检（会话 ID 必填口径）：POST /api/v1/billing/rounds。 */
-    /** 团队并发组（V36）：同非空组运行中批次共享 1 个顶层并发名额，普通批次各自占席。 */
-    @Test
-    void 团队并发组共享一个并发名额() throws Exception {
-        registerDevice();
-        precheckGroup("reply-g1", "sess-g1", "team-1").andExpect(status().isOk());
-        precheckGroup("reply-g2", "sess-g2", "team-1").andExpect(status().isOk());
-        precheckGroup("reply-g3", "sess-g3", "team-1").andExpect(status().isOk());
-        // 组占 1 席；普通轮占第 2 席后仍满额，再开普通轮 429
-        precheck("reply-g4", "sess-g4", "spc000000002", "deepseek-chat").andExpect(status().isOk());
-        precheck("reply-g5", "sess-g5", "spc000000002", "deepseek-chat")
-                .andExpect(status().isTooManyRequests())
-                .andExpect(jsonPath("$.code").value("BILLING_CONCURRENCY_LIMIT"));
-        assertThat(jdbc.queryForObject(
-                "SELECT concurrency_group FROM business_settle_batch WHERE reply_id = 'reply-g1'",
-                String.class)).isEqualTo("team-1");
-        // 名额已满但同组已有运行中批次：新成员加入共享既有组名额，不另占席
-        precheckGroup("reply-g6", "sess-g6", "team-1").andExpect(status().isOk());
-        // 关掉普通轮释放其名额后，普通轮可再开
-        close("reply-g4", "completed", null);
-        precheck("reply-g7", "sess-g7", "spc000000002", "deepseek-chat").andExpect(status().isOk());
-    }
-
-    private org.springframework.test.web.servlet.ResultActions precheckGroup(
-            String replyId, String sessionId, String group) throws Exception {
-        return mvc.perform(post("/api/v1/billing/rounds")
-                .header("Authorization", "Bearer " + accessToken)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"reply_id\":\"" + replyId + "\",\"session_id\":\"" + sessionId
-                        + "\",\"space_id\":\"spc000000002\",\"model_id\":\"deepseek-chat\","
-                        + "\"concurrency_group\":\"" + group + "\"}"));
-    }
-
     private org.springframework.test.web.servlet.ResultActions precheck(
             String replyId, String sessionId, String spaceId, String modelId) throws Exception {
         return mvc.perform(post("/api/v1/billing/rounds")

@@ -17,7 +17,7 @@ import {
   Typography,
   type MenuProps,
 } from "antd";
-import { useRef, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import { useNavigate, useParams } from "react-router";
 import type { KbCard, KbDocRun } from "../../api";
 import { QueryState } from "../../components/QueryState";
@@ -144,6 +144,15 @@ export default function KnowledgeDetailPage() {
   const [removingDoc, setRemovingDoc] = useState(false);
   const [bindDialogOpen, setBindDialogOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (docs.data === undefined) return;
+    if (docs.data.summary_pending === true) return;
+    if (docs.data.docs.some((doc) => doc.state === "processing")) return;
+    // 摘要/简介异步重算完成后刷新库清单，使简介展示与服务端最新值一致
+    void list.refetch();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docs.data]);
 
   const copyDoc = async (doc: KbDocRun) => {
     const kind = docKindOf(doc);

@@ -64,12 +64,12 @@ describe("attachMonitorProviderErrors（轮记录终态回填）", () => {
     const info = assistantInfo();
     const rounds = [round({
       reply_id: "r-1", run_state: "admission_rejected",
-      stop_reason: "BILLING_CONCURRENCY_LIMIT", terminal_at: "2026-12-27T02:03:15+08:00",
+      stop_reason: "BILLING_QUOTA_EXCEEDED", terminal_at: "2026-12-27T02:03:15+08:00",
     })];
     const [next] = attachMonitorProviderErrors([info], rounds);
     expect(next?.message.lifecycle).toBe("admission_rejected");
     expect(next?.message.terminal).toEqual({
-      finished_reason: "error", stop_reason: "BILLING_CONCURRENCY_LIMIT",
+      finished_reason: "error", stop_reason: "BILLING_QUOTA_EXCEEDED",
     });
   });
 

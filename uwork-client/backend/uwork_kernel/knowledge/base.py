@@ -35,7 +35,6 @@ from uwork_kernel.model.custom import configured_custom_models
 from uwork_kernel.model.descriptor import platform_catalog_entry
 from uwork_kernel.model.gateway import GATEWAY_CREDENTIAL_TYPE
 from uwork_kernel.platform.errors import CodeMessageError
-from uwork_kernel.turn.auxiliary import AuxiliaryRoundService
 
 # 官方 IndexWorker 同任务内先取库记录再取句柄；该标记只放行索引 worker，
 # 阻止官方 ChatService/RealtimeService 自动挂接 RAGMiddleware。
@@ -182,6 +181,7 @@ class IndexingKnowledgeBase(KnowledgeBase):
                 chunks, document_id=document_id, document_metadata=document_metadata
             )
         model_id = str(getattr(model, "model", ""))
+        # 辅助轮同账号串行（本机嵌入上游保护；计费并发上限已移除，见 §8.19.6）。
         async with self._aux_round.open(
             space_id=self._space_id_of(), model_id=model_id
         ) as reply_id:
@@ -361,11 +361,9 @@ def build_kb_runtime(
     storage: Any,
     server_url: str,
     auth_state: Any,
-    billing: Any,
-    pending: Any,
-    coordinator: Any,
     platform_db: Path,
     spaces_manager: Any,
+    aux_round: Any,
     hits_sink: Any = None,
 ) -> KbRuntime:
     """账号级知识库装配：官方管理器用一库一 collection，向量库与 raw 落账号目录。"""
@@ -373,12 +371,6 @@ def build_kb_runtime(
     index_dir.mkdir(parents=True, exist_ok=True)
     vector_store = QdrantStore(path=str(index_dir))
     blob_store = KbBlobStore(account_dir / "knowledge_bases")
-    aux_round = AuxiliaryRoundService(
-        billing=billing,
-        pending=pending,
-        coordinator=coordinator,
-        db_path=platform_db,
-    )
     space_id_of = space_id_provider(spaces_manager, account_id)
     manager = KbManager(
         storage, vector_store, aux_round=aux_round, space_id_of=space_id_of

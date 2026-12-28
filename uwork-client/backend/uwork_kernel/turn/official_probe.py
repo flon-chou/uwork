@@ -45,17 +45,6 @@ class OfficialRuntimeProbe:
             return None
         return agent_id
 
-    async def team_group_of(self, session_id: str) -> str | None:
-        """会话所属官方团队标识（团队并发组，§5.5.2）；无团队或读取失败返回 None。"""
-        try:
-            record = await self._app.state.storage.get_session(
-                self._user_id, "", session_id
-            )
-        except Exception:
-            return None
-        team_id = getattr(record, "team_id", None)
-        return str(team_id) if isinstance(team_id, str) and team_id else None
-
     async def snapshot(self, reply_id: str, session_id: str) -> OfficialReplySnapshot:
         unknown = OfficialReplySnapshot("unknown", None, None)
         try:

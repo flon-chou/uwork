@@ -94,7 +94,7 @@ class PluginUploadServiceTest {
         assertThat(store.exists(stagingKey)).isTrue();
         @SuppressWarnings("unchecked")
         Map<String, Object> parse = (Map<String, Object>) result.get("parse_result");
-        assertThat(parse.get("entry_count")).isEqualTo(2L);
+        assertThat(parse.get("entry_count")).isEqualTo(3L);
         assertThat(parse.get("scan_verdict")).isEqualTo("structural-pass");
         @SuppressWarnings("unchecked")
         Map<String, Object> manifest = (Map<String, Object>) parse.get("manifest");
@@ -179,7 +179,7 @@ class PluginUploadServiceTest {
         assertThat(inserted.getValue().status()).isEqualTo("draft");
         assertThat(inserted.getValue().publisher()).isEqualTo("uwork");
         assertThat(inserted.getValue().displayName()).isEqualTo("演示插件");
-        assertThat(inserted.getValue().name()).isEqualTo("演示插件");
+        assertThat(inserted.getValue().name()).isEqualTo("demo-plugin");
         verify(admin).uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), any());
         // 暂存消费即删
         assertThat(store.exists(stagingKey)).isFalse();
@@ -444,6 +444,82 @@ class PluginUploadServiceTest {
     }
 
     @Test
+    void uploadProjectsStandardComponents() throws Exception {
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.empty());
+        String pluginSchema = "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json";
+        String mcpSchema = "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json";
+        String capabilityJson = "{\"capability_id\":\"" + CAPABILITY_ID + "\",\"kind\":\"plugin\","
+                + "\"version\":\"1.2.0\",\"display_name\":\"演示插件\"}";
+        String pluginJson = "{\"$schema\":\"" + pluginSchema + "\",\"name\":\"demo-plugin\","
+                + "\"extensions\":{\"com.uwork\":{\"component_compat\":{\"skill:greet\":\">=1.0 <3.0\"}}}}";
+        String mcpJson = "{\"$schema\":\"" + mcpSchema + "\",\"mcpServers\":{"
+                + "\"srv\":{\"type\":\"stdio\",\"command\":\"./bin/s\"},"
+                + "\"events\":{\"type\":\"sse\",\"url\":\"https://x.invalid/sse\"}}}";
+        Map<String, String> entries = new LinkedHashMap<>();
+        entries.put("capability.json", capabilityJson);
+        entries.put("plugin.json", pluginJson);
+        entries.put("skills/greet/SKILL.md", "---\nname: greet\ndescription: d\n---\n");
+        entries.put("mcp.json", mcpJson);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(out)) {
+            for (Map.Entry<String, String> entry : entries.entrySet()) {
+                zip.putNextEntry(new ZipEntry(entry.getKey()));
+                zip.write(entry.getValue().getBytes(StandardCharsets.UTF_8));
+            }
+        }
+
+        Map<String, Object> result = service.upload(
+                new MockMultipartFile("file", "plugin.zip", "application/zip", out.toByteArray()));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> parse = (Map<String, Object>) result.get("parse_result");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> components = (Map<String, Object>) parse.get("components");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> skills = (List<Map<String, Object>>) components.get("skills");
+        assertThat(skills).hasSize(1);
+        assertThat(skills.get(0))
+                .containsEntry("name", "greet")
+                .containsEntry("path", "skills/greet")
+                .containsEntry("version", "1.2.0")
+                .containsEntry("compat_range", ">=1.0 <3.0");
+        assertThat(skills.get(0)).doesNotContainKey("capability_id");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> connectors =
+                (List<Map<String, Object>>) components.get("connectors");
+        assertThat(connectors).hasSize(2);
+        assertThat(connectors).extracting(row -> row.get("name"))
+                .containsExactly("events", "srv");
+        assertThat(connectors).extracting(row -> row.get("transport"))
+                .containsExactly("sse", "stdio");
+        assertThat(connectors.get(0))
+                .containsEntry("path", "mcp.json")
+                .containsEntry("version", "1.2.0");
+    }
+
+    @Test
+    void uploadRejectsLegacyPluginArrayFormat() throws Exception {
+        String legacyPluginJson = "{\"skills\":[{\"capability_id\":\"skaaaaaaaaaa\","
+                + "\"version\":\"1.0.0\",\"path\":\"skills/demo\",\"compat_range\":\">=1.0.0\"}],"
+                + "\"connectors\":[]}";
+        Map<String, String> entries = new LinkedHashMap<>();
+        entries.put("capability.json",
+                "{\"capability_id\":\"" + CAPABILITY_ID + "\",\"kind\":\"plugin\","
+                        + "\"version\":\"1.0.0\",\"display_name\":\"演示插件\"}");
+        entries.put("plugin.json", legacyPluginJson);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(out)) {
+            for (Map.Entry<String, String> entry : entries.entrySet()) {
+                zip.putNextEntry(new ZipEntry(entry.getKey()));
+                zip.write(entry.getValue().getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        assertThatThrownBy(() -> service.upload(new MockMultipartFile(
+                "file", "plugin.zip", "application/zip", out.toByteArray())))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_MANIFEST_INVALID));
+    }
+
+    @Test
     void confirmStagingCleanupFailureLogsErrorClassWithoutRawMessage(CapturedOutput output)
             throws Exception {
         ArtifactStorage failingDelete = spy(store);
@@ -481,17 +557,18 @@ class PluginUploadServiceTest {
         return validPluginZipWithSummary(version, null);
     }
 
-    /** 插件包夹具；summary 非空时写作者声明摘要（C3 作者声明面，透传不改写）。 */
+    /** 插件包夹具（标准容器）：capability.json＋plugin.json 闭包＋skills/demo/SKILL.md。 */
     private static byte[] validPluginZipWithSummary(String version, String summary)
             throws IOException {
         String capabilityJson = "{\"capability_id\":\"" + CAPABILITY_ID + "\",\"kind\":\"plugin\","
                 + "\"version\":\"" + version + "\",\"display_name\":\"演示插件\""
                 + (summary == null ? "" : ",\"summary\":\"" + summary + "\"") + "}";
-        String pluginJson = "{\"skills\":[{\"capability_id\":\"skaaaaaaaaaa\",\"version\":\"1.0.0\","
-                + "\"path\":\"skills/demo\",\"compat_range\":\">=1.0.0\"}],\"connectors\":[]}";
+        String pluginJson = "{\"$schema\":\"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json\","
+                + "\"name\":\"demo-plugin\",\"version\":\"" + version + "\"}";
         Map<String, String> entries = new LinkedHashMap<>();
         entries.put("capability.json", capabilityJson);
         entries.put("plugin.json", pluginJson);
+        entries.put("skills/demo/SKILL.md", "---\nname: demo\ndescription: 演示技能\n---\n# demo");
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (ZipOutputStream zip = new ZipOutputStream(out)) {
             for (Map.Entry<String, String> entry : entries.entrySet()) {
@@ -505,12 +582,12 @@ class PluginUploadServiceTest {
     private static byte[] pluginZipWithName(String version, String pluginName) throws IOException {
         String capabilityJson = "{\"capability_id\":\"" + CAPABILITY_ID + "\",\"kind\":\"plugin\","
                 + "\"version\":\"" + version + "\",\"display_name\":\"演示插件\"}";
-        String pluginJson = "{\"skills\":[{\"capability_id\":\"skaaaaaaaaaa\",\"version\":\"1.0.0\","
-                + "\"path\":\"skills/demo\",\"compat_range\":\">=1.0.0\"}],\"connectors\":[],"
+        String pluginJson = "{\"$schema\":\"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json\","
                 + "\"name\":\"" + pluginName + "\"}";
         Map<String, String> entries = new LinkedHashMap<>();
         entries.put("capability.json", capabilityJson);
         entries.put("plugin.json", pluginJson);
+        entries.put("skills/demo/SKILL.md", "---\nname: demo\ndescription: 演示技能\n---\n# demo");
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (ZipOutputStream zip = new ZipOutputStream(out)) {
             for (Map.Entry<String, String> entry : entries.entrySet()) {

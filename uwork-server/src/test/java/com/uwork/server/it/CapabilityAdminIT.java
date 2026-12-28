@@ -658,10 +658,10 @@ class CapabilityAdminIT extends ItBase {
                 "{\"capability_id\":\"skaaaaaaaaaa\",\"kind\":\"plugin\",\"version\":\"" + version + "\","
                         + "\"display_name\":\"demo-plugin\"}",
                 "plugin.json",
-                "{\"skills\":[{\"capability_id\":\"skbbbbbbbbbb\",\"version\":\"1.0.0\","
-                        + "\"path\":\"skills/demo\",\"compat_range\":\">=1.0.0\"}],\"connectors\":[]}",
+                "{\"$schema\":\"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json\","
+                        + "\"name\":\"demo-plugin\",\"version\":\"" + version + "\"}",
                 "skills/demo/SKILL.md",
-                "# demo");
+                "---\nname: demo\ndescription: 演示技能\n---\n# demo");
     }
 
     /** 含符号链接的 zip：JDK 26 移除 setUnixMode，改为对中央目录外部属性位直接置 S_IFLNK。 */

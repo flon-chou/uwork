@@ -270,7 +270,8 @@ class CapabilityMarketIT extends ItBase {
         };
         String entryContent = "# demo";
         if ("plugin".equals(kind)) {
-            entryContent = "{\"skills\":[],\"connectors\":[]}";
+            entryContent = "{\"$schema\":\"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json\","
+                    + "\"name\":\"demo-plugin\"}";
         }
         java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
         try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(out)) {

@@ -52,6 +52,31 @@ class CapabilityPackageBuilderTest {
         assertThat(entryOf(missing, "capability.json")).doesNotContain("\"summary\"");
     }
 
+    @Test
+    void pluginPackageBuildsStandardContainer() throws IOException {
+        Map<String, byte[]> files = Map.of(
+                "skills/greet/SKILL.md",
+                "---\nname: greet\ndescription: d\n---\n".getBytes(StandardCharsets.UTF_8),
+                "mcp.json",
+                "{\"$schema\":\"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json\","
+                        .concat("\"mcpServers\":{\"srv\":{\"type\":\"stdio\",\"command\":\"./bin/s\"}}}")
+                        .getBytes(StandardCharsets.UTF_8));
+        byte[] archive = builder.plugin(
+                "pluaaaaaaaa", "1.0.0", "演示插件", "插件用途", null, null, List.of(),
+                "demo-plugin", Map.of("com.uwork", Map.of()), files);
+
+        String pluginJson = entryOf(archive, "plugin.json");
+        assertThat(pluginJson).contains("\"$schema\":\"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json\"");
+        assertThat(pluginJson).contains("\"name\":\"demo-plugin\"");
+        assertThat(pluginJson).contains("\"version\":\"1.0.0\"");
+        assertThat(pluginJson).contains("\"displayName\":\"演示插件\"");
+        assertThat(entryOf(archive, "capability.json"))
+                .contains("\"kind\":\"plugin\"")
+                .contains("\"summary\":\"插件用途\"");
+        assertThat(entryOf(archive, "skills/greet/SKILL.md")).contains("name: greet");
+        assertThat(entryOf(archive, "mcp.json")).contains("mcpServers");
+    }
+
     private static String entryOf(byte[] archive, String name) throws IOException {
         try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(archive))) {
             ZipEntry entry;

@@ -90,6 +90,46 @@ public class CapabilityPackageBuilder {
                 "connector.json", connectorManifest == null ? "{}" : toJson(connectorManifest)));
     }
 
+    /**
+     * 插件标准容器包（Agent Plugins 1.1.0，§3.20.1）：capability.json（治理权威）＋plugin.json
+     * 标准闭包＋固定位 skills/<name>/... 与 mcp.json（files 中传入，保留键不可覆盖）。
+     */
+    public byte[] plugin(
+            String capabilityId,
+            String version,
+            String displayName,
+            String summary,
+            String iconKey,
+            Map<String, Object> source,
+            List<String> permissions,
+            String pluginName,
+            Map<String, Object> extensions,
+            Map<String, byte[]> files) {
+        if (pluginName == null || pluginName.isBlank()) {
+            throw new IllegalArgumentException("插件标准容器缺 plugin.json name");
+        }
+        Map<String, Object> manifest = baseManifest(
+                capabilityId, "plugin", version, displayName, summary, iconKey, source,
+                permissions);
+        Map<String, Object> plugin = new LinkedHashMap<>();
+        plugin.put("$schema", "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json");
+        plugin.put("name", pluginName);
+        plugin.put("version", version);
+        plugin.put("displayName", displayName);
+        if (extensions != null && !extensions.isEmpty()) {
+            plugin.put("extensions", extensions);
+        }
+        Map<String, byte[]> entries = new java.util.TreeMap<>();
+        if (files != null) {
+            entries.putAll(files);
+        }
+        entries.remove("capability.json");
+        entries.remove("plugin.json");
+        entries.put("capability.json", toJson(manifest).getBytes(StandardCharsets.UTF_8));
+        entries.put("plugin.json", toJson(plugin).getBytes(StandardCharsets.UTF_8));
+        return zipOfBytes(new LinkedHashMap<>(entries));
+    }
+
     private Map<String, Object> baseManifest(
             String capabilityId,
             String kind,

@@ -11,6 +11,7 @@ import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ClockHolder;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -335,46 +336,118 @@ public class PluginUploadService {
         return view;
     }
 
-    /** 组件清单预览（plugin.json 的 skills/connectors 绑定声明；校验已由扫描器完成，此处只读展示）。 */
+    /** 组件清单预览（标准固定位发现：skills/<name>/SKILL.md 与 mcp.json server；与内核 plugin_manifest 同锚）。 */
     private Map<String, Object> componentsOf(byte[] archive) {
-        Map<String, Object> components = new LinkedHashMap<>();
+        java.util.TreeSet<String> skillNames = new java.util.TreeSet<>();
+        String capabilityJson = null;
+        String pluginJson = null;
+        String mcpJson = null;
         try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(archive))) {
             ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {
-                if (!"plugin.json".equals(entry.getName())) {
+                String name = entry.getName();
+                String skillDir = pluginSkillDir(name);
+                if (skillDir != null) {
+                    skillNames.add(skillDir);
+                }
+                if (!"capability.json".equals(name) && !"plugin.json".equals(name)
+                        && !"mcp.json".equals(name)) {
                     continue;
                 }
                 byte[] content = zip.readNBytes(8 * 1024 * 1024 + 1);
                 if (content.length > 8 * 1024 * 1024) {
-                    throw new IllegalArgumentException("制品清单 plugin.json 超过 8MB");
+                    throw new IllegalArgumentException("制品清单 " + name + " 超过 8MB");
                 }
-                JsonNode root = mapper.readTree(content);
-                components.put("skills", componentRows(root.path("skills")));
-                components.put("connectors", componentRows(root.path("connectors")));
-                return components;
+                String text = new String(content, StandardCharsets.UTF_8);
+                if ("capability.json".equals(name)) {
+                    capabilityJson = text;
+                } else if ("plugin.json".equals(name)) {
+                    pluginJson = text;
+                } else {
+                    mcpJson = text;
+                }
             }
         } catch (IOException e) {
             throw new IllegalArgumentException("制品 zip 结构无法解析：" + e.getMessage());
         }
-        components.put("skills", List.of());
-        components.put("connectors", List.of());
+        String version = "0.0.0";
+        if (capabilityJson != null) {
+            try {
+                String value = text(mapper.readTree(capabilityJson).path("version"));
+                if (value != null && !value.isBlank()) {
+                    version = value;
+                }
+            } catch (Exception ignored) {
+                // 扫描阶段已校验，缺失时回落默认版本
+            }
+        }
+        Map<String, String> compatRanges = componentCompatRanges(pluginJson);
+        List<Map<String, Object>> skills = new ArrayList<>();
+        for (String name : skillNames) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("name", name);
+            row.put("path", "skills/" + name);
+            row.put("version", version);
+            row.put("compat_range", compatRanges.getOrDefault("skill:" + name, version));
+            skills.add(row);
+        }
+        List<Map<String, Object>> connectors = new ArrayList<>();
+        if (mcpJson != null) {
+            try {
+                JsonNode servers = mapper.readTree(mcpJson).path("mcpServers");
+                if (servers.isObject()) {
+                    List<String> names = new ArrayList<>(servers.propertyNames());
+                    names.sort(String::compareTo);
+                    for (String server : names) {
+                        Map<String, Object> row = new LinkedHashMap<>();
+                        row.put("name", server);
+                        row.put("path", "mcp.json");
+                        row.put("transport", text(servers.path(server).path("type")));
+                        row.put("version", version);
+                        row.put("compat_range",
+                                compatRanges.getOrDefault("connector:" + server, version));
+                        connectors.add(row);
+                    }
+                }
+            } catch (Exception ignored) {
+                // 扫描阶段已校验，解析失败按无连接器组件处理
+            }
+        }
+        Map<String, Object> components = new LinkedHashMap<>();
+        components.put("skills", skills);
+        components.put("connectors", connectors);
         return components;
     }
 
-    private static List<Map<String, Object>> componentRows(JsonNode list) {
-        List<Map<String, Object>> rows = new ArrayList<>();
-        if (list == null || !list.isArray()) {
-            return rows;
+    private Map<String, String> componentCompatRanges(String pluginJson) {
+        Map<String, String> ranges = new LinkedHashMap<>();
+        if (pluginJson == null) {
+            return ranges;
         }
-        for (JsonNode item : list) {
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("capability_id", text(item.path("capability_id")));
-            row.put("version", text(item.path("version")));
-            row.put("path", text(item.path("path")));
-            row.put("compat_range", text(item.path("compat_range")));
-            rows.add(row);
+        try {
+            JsonNode compat = mapper.readTree(pluginJson).path("extensions")
+                    .path("com.uwork").path("component_compat");
+            if (compat.isObject()) {
+                for (String key : compat.propertyNames()) {
+                    String value = text(compat.path(key));
+                    if (value != null) {
+                        ranges.put(key, value);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            return ranges;
         }
-        return rows;
+        return ranges;
+    }
+
+    private static String pluginSkillDir(String entryName) {
+        String[] parts = entryName.split("/", -1);
+        if (parts.length == 3 && "skills".equals(parts[0]) && !parts[1].isEmpty()
+                && "SKILL.md".equals(parts[2])) {
+            return parts[1];
+        }
+        return null;
     }
 
     private static ApiException stagingMissing() {

@@ -80,13 +80,13 @@ class CapabilityPackageContractIT extends ItBase {
         String connectorId = createCapability("connector", "E2E连接器");
         publishAndDownload(connectorId, "1.0.0", connectorZip);
 
-        // 插件：capability.json＋plugin.json 组件清单（components 只在 plugin.json）
+        // 插件：标准容器 capability.json＋plugin.json 闭包＋skills/ 固定位
         byte[] pluginZip = zipOf(Map.of(
                 "capability.json", "{\"capability_id\":\"pluaaaaaaaaa\",\"kind\":\"plugin\","
                         + "\"version\":\"2.0.0\",\"display_name\":\"E2E插件\"}",
-                "plugin.json", "{\"skills\":[{\"capability_id\":\"skaaaaaaaaaa\",\"version\":\"1.0.0\","
-                        + "\"path\":\"skills/demo\",\"compat_range\":\">=1.0.0\"}],\"connectors\":[]}",
-                "skills/demo/SKILL.md", "# bundled"));
+                "plugin.json", "{\"$schema\":\"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json\","
+                        + "\"name\":\"e2e-plugin\",\"version\":\"2.0.0\"}",
+                "skills/demo/SKILL.md", "---\nname: demo\ndescription: 演示\ndemo\n---\n# bundled"));
         String pluginId = createCapability("plugin", "E2E插件");
         publishAndDownload(pluginId, "2.0.0", pluginZip);
 

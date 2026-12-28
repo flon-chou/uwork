@@ -38,6 +38,17 @@ public class ArtifactScanner {
     private static final int MAX_NAME_LENGTH = 128;
     /** SKILL.md 仅取前 64KB 解析 frontmatter（声明名/派生摘要；不拒绝大文件）。 */
     private static final int SKILL_MD_PREFIX_BYTES = 64 * 1024;
+    /** Agent Plugins 1.1.0 标准容器清单标识（§3.20.1；与内核 plugin_manifest 同锚）。 */
+    private static final String PLUGIN_SCHEMA_1_1_0 =
+            "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json";
+    private static final String MCP_SCHEMA_1_1_0 =
+            "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json";
+    private static final String PLUGIN_NAME_REGEX = "^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$";
+    private static final int MAX_PLUGIN_NAME_LENGTH = 64;
+    private static final List<String> PLUGIN_STRING_FIELDS = List.of(
+            "displayName", "version", "description", "homepage", "repository", "license",
+            "privacyPolicyUrl", "termsOfServiceUrl");
+    private static final List<String> MCP_TRANSPORTS = List.of("stdio", "streamable-http", "sse");
 
     /** 类型入口文件（§3.3.1）：kind → 必含的根入口文件名。 */
     private static final Map<String, String> ENTRY_FILES =
@@ -73,6 +84,7 @@ public class ArtifactScanner {
         String capabilityJson = null;
         String pluginJson = null;
         String connectorJson = null;
+        String mcpJson = null;
         String skillMdPrefix = null;
         long totalBytes = 0;
         int entries = 0;
@@ -85,6 +97,11 @@ public class ArtifactScanner {
                     throw new IllegalArgumentException("制品条目数超过阈值：" + MAX_ENTRY_COUNT);
                 }
                 String name = entry.getName();
+                if ("plugin".equals(expectedKind) && "skills".equals(name)) {
+                    throw invalid("skills 须为目录");
+                }
+                String pluginSkillDir = "plugin".equals(expectedKind)
+                        ? pluginSkillDir(name) : null;
                 if (name.contains("..") || name.startsWith("/")) {
                     throw new IllegalArgumentException("制品含越界路径条目：" + name);
                 }
@@ -105,6 +122,8 @@ public class ArtifactScanner {
                         isBoundedEntry(name) ? new java.io.ByteArrayOutputStream() : null;
                 java.io.ByteArrayOutputStream skillPrefix =
                         "SKILL.md".equals(name) ? new java.io.ByteArrayOutputStream() : null;
+                java.io.ByteArrayOutputStream pluginSkillPrefix =
+                        pluginSkillDir != null ? new java.io.ByteArrayOutputStream() : null;
                 int read;
                 while ((read = zip.read(chunk)) > 0) {
                     totalBytes += read;
@@ -112,7 +131,7 @@ public class ArtifactScanner {
                         throw new IllegalArgumentException("制品解压尺寸超过阈值（200MB）");
                     }
                     if (bounded != null) {
-                        // 仅有界保留清单（§3.6）：capability.json/plugin.json/connector.json 各自累积上限 8MB（技术安全界，超限拒绝）
+                        // 仅有界保留清单（§3.6）：capability.json/plugin.json/connector.json/mcp.json 各自累积上限 8MB（技术安全界，超限拒绝）
                         if (bounded.size() + read > 8L * 1024 * 1024) {
                             throw new IllegalArgumentException("制品清单 " + name + " 超过 8MB");
                         }
@@ -122,6 +141,15 @@ public class ArtifactScanner {
                         skillPrefix.write(chunk, 0,
                                 Math.min(read, SKILL_MD_PREFIX_BYTES - skillPrefix.size()));
                     }
+                    if (pluginSkillPrefix != null
+                            && pluginSkillPrefix.size() < SKILL_MD_PREFIX_BYTES) {
+                        pluginSkillPrefix.write(chunk, 0,
+                                Math.min(read, SKILL_MD_PREFIX_BYTES - pluginSkillPrefix.size()));
+                    }
+                }
+                if (pluginSkillPrefix != null) {
+                    validatePluginSkill(pluginSkillDir,
+                            pluginSkillPrefix.toString(StandardCharsets.UTF_8));
                 }
                 if (bounded != null) {
                     String content = bounded.toString(StandardCharsets.UTF_8);
@@ -131,6 +159,8 @@ public class ArtifactScanner {
                         pluginJson = content;
                     } else if (name.equals("connector.json")) {
                         connectorJson = content;
+                    } else if (name.equals("mcp.json")) {
+                        mcpJson = content;
                     }
                 }
                 if (skillPrefix != null) {
@@ -154,7 +184,10 @@ public class ArtifactScanner {
             if (pluginJson == null) {
                 throw invalid("制品缺少类型入口文件：plugin.json");
             }
-            declaredName = parsePluginComponents(pluginJson);
+            declaredName = validatePluginManifest(pluginJson);
+            if (mcpJson != null) {
+                validatePluginMcpJson(mcpJson);
+            }
             derivedSummary = capabilitySummary(parsed);
         }
         if (!externalAttributes.containsKey(entryFile)) {
@@ -280,11 +313,12 @@ public class ArtifactScanner {
         }
     }
 
-    /** capability.json、plugin.json 与 connector.json 受 8MB 有界保留（其余条目仅流式计数）。 */
+    /** capability.json、plugin.json、connector.json 与 mcp.json 受 8MB 有界保留（其余条目仅流式计数）。 */
     private static boolean isBoundedEntry(String name) {
         return name.equals("capability.json")
                 || name.equals("plugin.json")
-                || name.equals("connector.json");
+                || name.equals("connector.json")
+                || name.equals("mcp.json");
     }
 
     /**
@@ -375,8 +409,32 @@ public class ArtifactScanner {
         return root;
     }
 
-    /** 插件组件清单 plugin.json 校验（skills[]/connectors[]，元素含 capability_id/version/path/compat_range）＋可选 name 声明。 */
-    private String parsePluginComponents(String pluginJson) {
+    /** 标准固定位技能标记：skills/<name>/SKILL.md 返回技能目录名，其余返回 null。 */
+    private static String pluginSkillDir(String entryName) {
+        String[] parts = entryName.split("/", -1);
+        if (parts.length == 3 && "skills".equals(parts[0]) && !parts[1].isEmpty()
+                && "SKILL.md".equals(parts[2])) {
+            return parts[1];
+        }
+        return null;
+    }
+
+    /** 标准固定位技能校验（与内核 plugin_manifest 同锚）：name 与目录同名、description 必填。 */
+    private static void validatePluginSkill(String dirName, String skillMdPrefix) {
+        SkillDraftService.Frontmatter fm = SkillDraftService.parseFrontmatter(skillMdPrefix);
+        if (!fm.hasFrontmatter()) {
+            throw invalid("SKILL.md 缺 frontmatter：" + dirName);
+        }
+        if (!dirName.equals(fm.name())) {
+            throw invalid("技能 name 须与目录同名：" + dirName);
+        }
+        if (fm.description() == null || fm.description().isBlank()) {
+            throw invalid("技能缺 description：" + dirName);
+        }
+    }
+
+    /** 标准 plugin.json 闭包校验（Agent Plugins 1.1.0；未知顶层字段忽略，其余违例致命）。 */
+    private String validatePluginManifest(String pluginJson) {
         JsonNode root;
         try {
             root = mapper.readTree(pluginJson);
@@ -386,23 +444,113 @@ public class ArtifactScanner {
         if (!root.isObject()) {
             throw invalid("plugin.json 必须是 JSON 对象");
         }
-        for (String group : List.of("skills", "connectors")) {
-            JsonNode list = root.path(group);
-            if (!list.isArray()) {
-                throw invalid("插件 plugin.json 必须含 " + group + " 数组");
-            }
-            list.forEach(item -> {
-                for (String field : List.of("capability_id", "version", "path")) {
-                    if (!item.path(field).isTextual() || item.path(field).asString().isBlank()) {
-                        throw invalid("插件组件声明缺必填字段 " + field + "：" + group);
-                    }
-                }
-                if (!item.path("compat_range").isTextual()) {
-                    throw invalid("插件组件声明缺 compat_range：" + group);
-                }
-            });
+        if (!PLUGIN_SCHEMA_1_1_0.equals(textOrNull(root.path("$schema")))) {
+            throw invalid("plugin.json $schema 须为 1.1.0 规范标识");
         }
-        return optionalName(root, "plugin.json");
+        JsonNode nameNode = root.path("name");
+        if (!nameNode.isTextual() || !validPluginName(nameNode.asString())) {
+            throw invalid("plugin.json name 非法");
+        }
+        JsonNode author = root.path("author");
+        if (!author.isMissingNode() && !author.isNull() && !author.isObject()) {
+            throw invalid("plugin.json author 须为对象");
+        }
+        for (String field : PLUGIN_STRING_FIELDS) {
+            JsonNode value = root.path(field);
+            if (!value.isMissingNode() && !value.isNull() && !value.isTextual()) {
+                throw invalid("plugin.json " + field + " 须为字符串");
+            }
+        }
+        JsonNode keywords = root.path("keywords");
+        if (!keywords.isMissingNode() && !keywords.isNull()) {
+            if (!keywords.isArray()) {
+                throw invalid("plugin.json keywords 须为字符串数组");
+            }
+            for (JsonNode item : keywords) {
+                if (!item.isTextual()) {
+                    throw invalid("plugin.json keywords 须为字符串数组");
+                }
+            }
+        }
+        JsonNode extensions = root.path("extensions");
+        if (!extensions.isMissingNode() && !extensions.isNull()) {
+            if (!extensions.isObject()) {
+                throw invalid("plugin.json extensions 须为对象");
+            }
+            JsonNode namespace = extensions.path("com.uwork");
+            if (!namespace.isMissingNode() && !namespace.isNull()) {
+                if (!namespace.isObject()) {
+                    throw invalid("plugin.json extensions.com.uwork 须为对象");
+                }
+                validateComponentCompat(namespace.path("component_compat"));
+            }
+        }
+        return nameNode.asString();
+    }
+
+    private static void validateComponentCompat(JsonNode compat) {
+        if (compat.isMissingNode() || compat.isNull()) {
+            return;
+        }
+        if (!compat.isObject()) {
+            throw invalid("plugin.json component_compat 须为对象映射");
+        }
+        for (String key : compat.propertyNames()) {
+            if (!key.matches("^(skill|connector):.+$") || !compat.path(key).isTextual()) {
+                throw invalid("plugin.json component_compat 项非法：" + key);
+            }
+        }
+    }
+
+    private static boolean validPluginName(String name) {
+        return name.length() >= 1 && name.length() <= MAX_PLUGIN_NAME_LENGTH
+                && name.matches(PLUGIN_NAME_REGEX)
+                && !name.contains("--") && !name.contains("..");
+    }
+
+    /** 标准固定位 mcp.json 校验（$schema 1.1.0、mcpServers 对象、每项显式 type 与命令/URL）。 */
+    private void validatePluginMcpJson(String mcpJson) {
+        JsonNode root;
+        try {
+            root = mapper.readTree(mcpJson);
+        } catch (Exception e) {
+            throw invalid("mcp.json 不是合法 JSON");
+        }
+        if (!root.isObject()) {
+            throw invalid("mcp.json 必须是 JSON 对象");
+        }
+        if (!MCP_SCHEMA_1_1_0.equals(textOrNull(root.path("$schema")))) {
+            throw invalid("mcp.json $schema 须为 1.1.0 规范标识");
+        }
+        JsonNode servers = root.path("mcpServers");
+        if (!servers.isObject()) {
+            throw invalid("mcp.json 缺 mcpServers 对象");
+        }
+        for (String server : servers.propertyNames()) {
+            JsonNode config = servers.path(server);
+            if (server.isBlank() || !config.isObject()) {
+                throw invalid("MCP server 配置非法：" + server);
+            }
+            String transport = textOrNull(config.path("type"));
+            if (transport == null || !MCP_TRANSPORTS.contains(transport)) {
+                throw invalid("MCP server " + server + " type 非法");
+            }
+            if ("stdio".equals(transport)) {
+                String command = textOrNull(config.path("command"));
+                if (command == null || command.isBlank()) {
+                    throw invalid("MCP server " + server + " 缺 command");
+                }
+            } else {
+                String url = textOrNull(config.path("url"));
+                if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) {
+                    throw invalid("MCP server " + server + " url 非法");
+                }
+            }
+        }
+    }
+
+    private static String textOrNull(JsonNode node) {
+        return node != null && node.isTextual() ? node.asString() : null;
     }
 
     private static ApiException invalid(String reason) {

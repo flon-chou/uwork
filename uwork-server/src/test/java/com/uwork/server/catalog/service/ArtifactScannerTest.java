@@ -190,28 +190,102 @@ class ArtifactScannerTest {
                 + "\"prefix\":" + prefixLiteral + "}]}";
     }
 
-    /** 插件包：plugin.json 组件清单必含 skills[]/connectors[]（元素含 capability_id/version/path/compat_range）。 */
+    private static final String PLUGIN_SCHEMA =
+            "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json";
+    private static final String MCP_SCHEMA =
+            "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json";
+
+    /** 标准插件容器（Agent Plugins 1.1.0）：plugin.json 闭包＋skills/ 与 mcp.json 固定位。 */
     @Test
-    void pluginPackageRequiresComponentDeclaration() throws Exception {
-        String pluginJson = "{\"skills\":[{\"capability_id\":\"skaaaaaaaaaa\",\"version\":\"1.0.0\","
+    void standardPluginContainerPasses() throws Exception {
+        String pluginJson = "{\"$schema\":\"" + PLUGIN_SCHEMA + "\",\"name\":\"demo-plugin\","
+                + "\"version\":\"1.0.0\",\"unknownTop\":{\"ignored\":true}}";
+        String mcpJson = "{\"$schema\":\"" + MCP_SCHEMA + "\",\"mcpServers\":{"
+                + "\"srv\":{\"type\":\"stdio\",\"command\":\"./bin/s\"},"
+                + "\"web\":{\"type\":\"streamable-http\",\"url\":\"https://x.invalid/mcp\"},"
+                + "\"events\":{\"type\":\"sse\",\"url\":\"https://x.invalid/sse\"}}}";
+        var result = scanner.scan(zipOf(java.util.Map.of(
+                "capability.json", capabilityJson("plugin", "1.0.0"),
+                "plugin.json", pluginJson,
+                "skills/greet/SKILL.md", "---\nname: greet\ndescription: d\n---\nbody",
+                "mcp.json", mcpJson)), "plugin");
+        assertThat(result.capabilityJson()).contains("\"verdict\":\"structural-pass\"");
+        assertThat(result.declaredName()).isEqualTo("demo-plugin");
+    }
+
+    /** clean break：旧 skills[]/connectors[] 数组格式（缺 $schema）拒绝。 */
+    @Test
+    void legacyPluginArrayFormatRejected() throws Exception {
+        String legacy = "{\"skills\":[{\"capability_id\":\"skaaaaaaaaaa\",\"version\":\"1.0.0\","
                 + "\"path\":\"skills/demo\",\"compat_range\":\">=1.0.0\"}],\"connectors\":[]}";
-        var ok = scanner.scan(zipOf(java.util.Map.of(
-                "capability.json", capabilityJson("plugin", "1.0.0"),
-                "plugin.json", pluginJson)), "plugin");
-        assertThat(ok.capabilityJson()).contains("\"verdict\":\"structural-pass\"");
-
-        String missingField = "{\"skills\":[{\"capability_id\":\"skaaaaaaaaaa\",\"version\":\"1.0.0\"}],"
-                + "\"connectors\":[]}";
         assertThatThrownBy(() -> scanner.scan(zipOf(java.util.Map.of(
                 "capability.json", capabilityJson("plugin", "1.0.0"),
-                "plugin.json", missingField)), "plugin"))
-                .hasMessageContaining("path");
+                "plugin.json", legacy)), "plugin"))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_MANIFEST_INVALID));
+    }
 
-        String noGroups = "{}";
-        assertThatThrownBy(() -> scanner.scan(zipOf(java.util.Map.of(
-                "capability.json", capabilityJson("plugin", "1.0.0"),
-                "plugin.json", noGroups)), "plugin"))
-                .hasMessageContaining("skills");
+    @Test
+    void standardPluginClosureViolationsRejected() throws Exception {
+        String goodSkill = "---\nname: greet\ndescription: d\n---\nbody";
+        java.util.List<java.util.Map<String, String>> bad = java.util.List.of(
+                java.util.Map.of(
+                        "plugin.json", "{\"name\":\"demo-plugin\"}"),
+                java.util.Map.of(
+                        "plugin.json", "{\"$schema\":\"" + PLUGIN_SCHEMA + "\",\"name\":\"Bad--Name\"}"),
+                java.util.Map.of(
+                        "plugin.json", "{\"$schema\":\"" + PLUGIN_SCHEMA + "\",\"name\":\"" + "a".repeat(65) + "\"}"),
+                java.util.Map.of(
+                        "plugin.json", "{\"$schema\":\"" + PLUGIN_SCHEMA + "\",\"name\":\"p\",\"author\":\"x\"}"),
+                java.util.Map.of(
+                        "plugin.json", "{\"$schema\":\"" + PLUGIN_SCHEMA + "\",\"name\":\"p\",\"keywords\":\"x\"}"),
+                java.util.Map.of(
+                        "plugin.json", "{\"$schema\":\"" + PLUGIN_SCHEMA + "\",\"name\":\"p\",\"extensions\":[]}"),
+                java.util.Map.of(
+                        "plugin.json", "{\"$schema\":\"" + PLUGIN_SCHEMA + "\",\"name\":\"p\","
+                                + "\"extensions\":{\"com.uwork\":[]}}"),
+                java.util.Map.of(
+                        "plugin.json", "{\"$schema\":\"" + PLUGIN_SCHEMA + "\",\"name\":\"p\"}",
+                        "skills/greet/SKILL.md", "---\nname: other\ndescription: d\n---\n"),
+                java.util.Map.of(
+                        "plugin.json", "{\"$schema\":\"" + PLUGIN_SCHEMA + "\",\"name\":\"p\"}",
+                        "skills/greet/SKILL.md", "---\nname: greet\n---\n"),
+                java.util.Map.of(
+                        "plugin.json", "{\"$schema\":\"" + PLUGIN_SCHEMA + "\",\"name\":\"p\"}",
+                        "skills/greet/SKILL.md", "no-frontmatter"),
+                java.util.Map.of(
+                        "plugin.json", "{\"$schema\":\"" + PLUGIN_SCHEMA + "\",\"name\":\"p\"}",
+                        "mcp.json", "{\"$schema\":\"https://x/mcp.json\",\"mcpServers\":{}}"),
+                java.util.Map.of(
+                        "plugin.json", "{\"$schema\":\"" + PLUGIN_SCHEMA + "\",\"name\":\"p\"}",
+                        "mcp.json", "{\"$schema\":\"" + MCP_SCHEMA + "\",\"mcpServers\":[]}"),
+                java.util.Map.of(
+                        "plugin.json", "{\"$schema\":\"" + PLUGIN_SCHEMA + "\",\"name\":\"p\"}",
+                        "mcp.json", "{\"$schema\":\"" + MCP_SCHEMA + "\",\"mcpServers\":{"
+                                + "\"s\":{\"type\":\"websocket\"}}}"),
+                java.util.Map.of(
+                        "plugin.json", "{\"$schema\":\"" + PLUGIN_SCHEMA + "\",\"name\":\"p\"}",
+                        "mcp.json", "{\"$schema\":\"" + MCP_SCHEMA + "\",\"mcpServers\":{"
+                                + "\"s\":{\"type\":\"stdio\"}}}"),
+                java.util.Map.of(
+                        "plugin.json", "{\"$schema\":\"" + PLUGIN_SCHEMA + "\",\"name\":\"p\"}",
+                        "mcp.json", "{\"$schema\":\"" + MCP_SCHEMA + "\",\"mcpServers\":{"
+                                + "\"s\":{\"type\":\"sse\",\"url\":\"not-url\"}}}"));
+        for (java.util.Map<String, String> extra : bad) {
+            java.util.Map<String, String> entries = new java.util.LinkedHashMap<>(extra);
+            entries.putIfAbsent("capability.json", capabilityJson("plugin", "1.0.0"));
+            if (!entries.containsKey("skills/greet/SKILL.md")) {
+                entries.put("skills/greet/SKILL.md", goodSkill);
+            }
+            if (!entries.values().stream().anyMatch(v -> v.contains("\"mcpServers\""))) {
+                entries.putIfAbsent("mcp.json",
+                        "{\"$schema\":\"" + MCP_SCHEMA + "\",\"mcpServers\":{}}");
+            }
+            assertThatThrownBy(() -> scanner.scan(zipOf(entries), "plugin"))
+                    .as("应拒绝：" + extra.keySet())
+                    .isInstanceOfSatisfying(ApiException.class, e ->
+                            assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_MANIFEST_INVALID));
+        }
     }
 
     /** 入口清单 name 声明（2026-12-28）：技能取 frontmatter name。 */
@@ -237,7 +311,7 @@ class ArtifactScannerTest {
     void pluginMalformedNameRejected() throws Exception {
         byte[] zip = zipOf(java.util.Map.of(
                 "capability.json", capabilityJson("plugin", "1.0.0"),
-                "plugin.json", "{\"skills\":[],\"connectors\":[],\"name\":123}"));
+                "plugin.json", "{\"$schema\":\"" + PLUGIN_SCHEMA + "\",\"name\":123}"));
         assertThatThrownBy(() -> scanner.scan(zip, "plugin"))
                 .isInstanceOf(ApiException.class)
                 .extracting(e -> ((ApiException) e).code())

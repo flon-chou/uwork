@@ -310,6 +310,22 @@ def build_app(
             memory_factory=memory_factory,
             decision_permission_factory=decision_permission_factory,
         ))
+    plugin_agent_dirs: list[Path] = []
+    if assembly_input is not None:
+        state_store = assembly_input.state
+        plugin_agent_dirs = [
+            directory
+            for plugin_id, directory in sorted(
+                assembly_input.installed_dirs("plugin").items())
+            if state_store.is_enabled(plugin_id)
+        ]
+    component_gate = (
+        (lambda plugin_id, path: assembly_input.state.is_enabled(
+            f"plugin:{plugin_id}:{path}"))
+        if assembly_input is not None else None
+    )
+    custom_templates = sub_agent_templates(
+        plugin_dirs=plugin_agent_dirs, is_component_enabled=component_gate)
     app = create_app(
         storage=storage,
         message_bus=message_bus,
@@ -329,7 +345,7 @@ def build_app(
         extra_agent_middlewares=agent_middlewares,
         extra_agent_tools=traced_tools,
         custom_agent_cls=TracedAgent,
-        custom_subagent_templates=sub_agent_templates(),
+        custom_subagent_templates=custom_templates,
     )
     if kb_runtime is not None:
         kb_runtime.bind_app(app, secret=secret)

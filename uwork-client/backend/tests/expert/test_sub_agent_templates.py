@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 from agentscope.permission import PermissionMode
 
 from uwork_kernel.expert.sub_agent_templates import sub_agent_templates
+
+ACCOUNT = "qz4m2xk7ab3c"
+PID = "pluginbbbb22"
+SCHEMA = "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json"
 
 PLACEHOLDERS = (
     "{team_name}",
@@ -81,3 +88,91 @@ def test_build_app_exposes_registered_templates(official_app) -> None:
     assert registered["default"].system_prompt_template == (
         registered["GeneralPurpose"].system_prompt_template
     )
+
+
+def _agent_plugin(root: Path, agents: dict[str, str], *, name: str = "p") -> Path:
+    plugin_dir = root / "capabilities" / "plugins" / PID
+    plugin_dir.mkdir(parents=True, exist_ok=True)
+    (plugin_dir / "plugin.json").write_text(
+        json.dumps({"$schema": SCHEMA, "name": name, "version": "1.0.0"}),
+        encoding="utf-8",
+    )
+    for aname, content in agents.items():
+        target = plugin_dir / "com.uwork" / "agents" / f"{aname}.md"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    return plugin_dir
+
+
+def test_plugin_agent_to_subagent_template(tmp_path: Path) -> None:
+    plugin_dir = _agent_plugin(
+        tmp_path,
+        {"reviewer": "---\ndescription: review code\nmodel: worker-model\ntools: Read\n---\n"
+                     "你是审阅者，输出 JSON 形如 {\"ok\": true}。"},
+    )
+    templates = sub_agent_templates(plugin_dirs=[plugin_dir])
+    template = next(t for t in templates if t.type == "p:reviewer")
+    assert template.description == "review code"
+    assert template.system_prompt_template  # body
+    # model/tools 官方无字段，不映射（如实断言）
+    assert "worker-model" not in template.system_prompt_template
+    rendered = template.system_prompt_template.format(
+        team_name="团队", team_description="目标", member_name="审阅者",
+        member_description="职责", leader_name="工作台",
+    )
+    assert '{"ok": true}' in rendered
+    assert template.override_leader_mode is False
+    assert template.extend_leader_permission_rules is True
+    assert template.extend_leader_working_directories is True
+    assert template.permission_context.mode is PermissionMode.DEFAULT
+
+
+def test_plugin_agent_state_gate_duplicate_and_invalid(tmp_path: Path) -> None:
+    plugin_dir = _agent_plugin(tmp_path, {"reviewer": "---\ndescription: ok\n---\nbody"})
+    assert not [
+        t for t in sub_agent_templates(
+            plugin_dirs=[plugin_dir],
+            is_component_enabled=lambda pid, path: False)
+        if t.type == "p:reviewer"
+    ]
+    assert [
+        t for t in sub_agent_templates(
+            plugin_dirs=[plugin_dir],
+            is_component_enabled=lambda pid, path: path == "com.uwork/agents/reviewer.md")
+        if t.type == "p:reviewer"
+    ]
+    # 同类型重复：确定性取首个（避免官方 create_app 重复类型 ValueError）
+    other = tmp_path / "other"
+    (other / "com.uwork" / "agents").mkdir(parents=True)
+    (other / "plugin.json").write_text(
+        json.dumps({"$schema": SCHEMA, "name": "p", "version": "2.0.0"}), encoding="utf-8")
+    (other / "com.uwork" / "agents" / "reviewer.md").write_text(
+        "---\ndescription: second\n---\nbody2", encoding="utf-8")
+    dup = sub_agent_templates(plugin_dirs=[plugin_dir, other])
+    matches = [t for t in dup if t.type == "p:reviewer"]
+    assert len(matches) == 1 and matches[0].description == "ok"
+    # 缺 description / 非法 frontmatter 跳过不阻断
+    bad_dir = tmp_path / "bad"
+    (bad_dir / "com.uwork" / "agents").mkdir(parents=True)
+    (bad_dir / "plugin.json").write_text(
+        json.dumps({"$schema": SCHEMA, "name": "bad", "version": "1.0.0"}), encoding="utf-8")
+    (bad_dir / "com.uwork" / "agents" / "broken.md").write_text(
+        "---\ndescription: [bad\n---\nbody", encoding="utf-8")
+    assert not [t for t in sub_agent_templates(plugin_dirs=[bad_dir]) if t.type.startswith("bad:")]
+
+
+def test_build_app_exposes_plugin_agent_template(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from uwork_kernel.assembly.app import build_app
+
+    data_root = tmp_path / "data"
+    data_root.mkdir()
+    monkeypatch.setenv("UWORK_DATA_ROOT", str(data_root))
+    _agent_plugin(data_root, {"reviewer": "---\ndescription: review code\n---\nreview body"},
+                  name="demo-plugin")
+    app = build_app(
+        data_root, secret=b"x" * 32, server_url="http://127.0.0.1:1", account_id=ACCOUNT)
+    registered = app.state.custom_subagent_templates
+    assert "demo-plugin:reviewer" in registered
+    assert registered["demo-plugin:reviewer"].system_prompt_template == "review body"

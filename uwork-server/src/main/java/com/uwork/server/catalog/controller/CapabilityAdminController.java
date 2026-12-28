@@ -130,6 +130,7 @@ public class CapabilityAdminController {
                 stringValue(body.get("display_name")),
                 stringValue(body.get("summary")),
                 stringValue(body.get("category_code")),
+                body.containsKey("summary"),
                 body.containsKey("icon_key"),
                 stringValue(body.get("icon_key"))), false);
     }

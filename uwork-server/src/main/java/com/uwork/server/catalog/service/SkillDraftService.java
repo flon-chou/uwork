@@ -543,18 +543,18 @@ public class SkillDraftService {
         }
     }
 
-    /** 保存 SKILL.md 时刷新派生 name/summary；运营展示字段与 summary_override 不受影响。 */
+    /** 保存 SKILL.md 时刷新派生 name/summary（镜像语义：缺 description 即清空派生摘要）；
+     * 运营展示字段与 summary_override 不受影响。 */
     private void syncDerivedFromSkillMd(String capabilityId, String content) {
         Frontmatter fm = parseFrontmatter(content);
         if (!fm.hasFrontmatter()) {
             return;
         }
         String name = trimToNull(fm.name());
-        String summary = trimToNull(fm.description());
-        if (name == null && summary == null) {
-            return;
+        if (name != null && name.length() > 128) {
+            throw skillMdInvalid("SKILL.md name 超长（须 ≤128 字符）");
         }
-        capabilities.updateCapabilityDerived(capabilityId, name, summary);
+        capabilities.updateCapabilityDerived(capabilityId, name, trimToNull(fm.description()));
     }
 
     private void requireDraftWorkspace(CapabilityDO capability) {

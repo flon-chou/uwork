@@ -205,13 +205,14 @@ public class CapabilityRepository {
     }
 
     /**
-     * 制品派生镜像刷新（V38）：name 与派生 summary 随制品写入自动刷新；
-     * 空值保持原列（合并语义），不触碰运营维护的 display_name/summary_override/category/icon。
+     * 制品派生镜像刷新（V38）：name/派生 summary 随制品写入必定刷新（镜像语义，非合并）；
+     * name 缺省回退 display_name，summary 允许写 NULL（制品无描述即清空派生）；
+     * 不触碰运营维护的 display_name/summary_override/category/icon。
      */
     public int updateCapabilityDerived(String capabilityId, String name, String summary) {
         return jdbc.update(
-                "UPDATE business_capability SET name = COALESCE(?, name),"
-                        + " summary = COALESCE(?, summary) WHERE capability_id = ?",
+                "UPDATE business_capability SET name = COALESCE(?, display_name),"
+                        + " summary = ? WHERE capability_id = ?",
                 name, summary, capabilityId);
     }
 

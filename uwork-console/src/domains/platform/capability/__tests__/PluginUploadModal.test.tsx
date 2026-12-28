@@ -130,7 +130,7 @@ describe('PluginUploadModal（T3-2 描述预填）', () => {
     expect(await screen.findByText('demo-plugin')).toBeInTheDocument();
   });
 
-  it('清单无该字段：描述留空并按空串提交（与现状一致）', async () => {
+  it('清单无该字段：描述留空且未改动时省略 summary（不写覆盖）', async () => {
     vi.mocked(uploadPluginZip).mockResolvedValueOnce(staging());
     renderModal();
     pickZip();
@@ -142,6 +142,19 @@ describe('PluginUploadModal（T3-2 描述预填）', () => {
     fireEvent.click(screen.getByRole('button', {name: /存为草稿/}));
 
     await waitFor(() => expect(confirmPluginUpload).toHaveBeenCalled());
-    expect(vi.mocked(confirmPluginUpload).mock.calls[0][0].summary).toBe('');
+    expect(vi.mocked(confirmPluginUpload).mock.calls[0][0].summary).toBeUndefined();
+  });
+
+  it('清单带 summary 未改动：省略 summary，避免把派生摘要冻结成覆盖（V38）', async () => {
+    vi.mocked(uploadPluginZip).mockResolvedValueOnce(staging({defaultSummary: '作者声明摘要'}));
+    renderModal();
+    pickZip();
+
+    expect(await summaryBox()).toHaveValue('作者声明摘要');
+    fireEvent.change(screen.getByPlaceholderText('组织或作者标识'), {target: {value: 'uwork'}});
+    fireEvent.click(screen.getByRole('button', {name: /存为草稿/}));
+
+    await waitFor(() => expect(confirmPluginUpload).toHaveBeenCalled());
+    expect(vi.mocked(confirmPluginUpload).mock.calls[0][0].summary).toBeUndefined();
   });
 });

@@ -440,7 +440,7 @@ function CapabilityDetailView() {
             <div className="uw-detail-head-text">
               <h1 className="uw-detail-title">{displayName}</h1>
               <div className="uw-detail-meta">
-                {declaredName !== "" && (
+                {declaredName !== "" && declaredName !== displayName && (
                   <span className="uw-detail-meta-item">名称：{declaredName}</span>
                 )}
                 {latestVersion !== undefined && <span className="uw-detail-meta-item">v{latestVersion}</span>}

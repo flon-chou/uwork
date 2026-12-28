@@ -276,6 +276,20 @@ class SkillDraftServiceTest {
     }
 
     @Test
+    void writeSkillMdWithoutDescriptionClearsDerivedSummary() {
+        CapabilityDO row = new CapabilityDO(CAPABILITY_ID, "skill", "uwork", "技能创建", "旧", "draft",
+                "manual", null, null, null, null, null, Timestamp.from(Instant.now()),
+                "icon-keep", "old-name", null);
+        when(capabilities.findCapability(CAPABILITY_ID)).thenReturn(Optional.of(row));
+        store.open(CAPABILITY_ID, null, ACTOR);
+
+        service.writeFile(CAPABILITY_ID, "SKILL.md", "---\nname: skill-creator\n---\n# 正文\n");
+
+        // 镜像语义：制品无 description 即清空派生摘要（不保留旧值）
+        verify(capabilities).updateCapabilityDerived(CAPABILITY_ID, "skill-creator", null);
+    }
+
+    @Test
     void publishManifestUsesOperatorDisplayAndDerivedSummary() throws IOException {
         CapabilityDO row = new CapabilityDO(CAPABILITY_ID, "skill", "uwork", "技能创建", "旧", "draft",
                 "manual", null, null, null, null, null, Timestamp.from(Instant.now()),

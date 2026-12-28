@@ -89,7 +89,7 @@ class CapabilityAdminServiceTest {
                 .thenReturn(Optional.of(new CapabilityRepository.CapabilityInfoRow(capabilityRow(), null)));
         when(icons.isValid("icon-abcdefghijk2")).thenReturn(true);
 
-        service.updateInfo(CAPABILITY_ID, "名称", null, null, true, " icon-abcdefghijk2 ");
+        service.updateInfo(CAPABILITY_ID, "名称", null, null, false, true, " icon-abcdefghijk2 ");
 
         verify(capabilities).updateCapabilityIconKey(CAPABILITY_ID, "icon-abcdefghijk2");
     }
@@ -100,7 +100,7 @@ class CapabilityAdminServiceTest {
         when(capabilities.findCapabilityInfo(CAPABILITY_ID))
                 .thenReturn(Optional.of(new CapabilityRepository.CapabilityInfoRow(capabilityRow(), null)));
 
-        service.updateInfo(CAPABILITY_ID, "名称", null, null, true, "");
+        service.updateInfo(CAPABILITY_ID, "名称", null, null, false, true, "");
 
         verify(capabilities).updateCapabilityIconKey(CAPABILITY_ID, null);
     }
@@ -124,7 +124,7 @@ class CapabilityAdminServiceTest {
         when(icons.isValid("http://evil/x.png")).thenReturn(false);
 
         assertThatThrownBy(() ->
-                service.updateInfo(CAPABILITY_ID, "名称", null, null, true, "http://evil/x.png"))
+                service.updateInfo(CAPABILITY_ID, "名称", null, null, false, true, "http://evil/x.png"))
                 .isInstanceOfSatisfying(ApiException.class, e ->
                         assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_ICON_KEY_INVALID));
         verify(capabilities, never()).updateCapabilityIconKey(any(), any());
@@ -236,15 +236,28 @@ class CapabilityAdminServiceTest {
         when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.of(
                 new CapabilityRepository.CapabilityInfoRow(capabilityRow(), null)));
 
-        service.updateInfo(CAPABILITY_ID, "技能创建", "运营覆盖", null, false, null);
+        service.updateInfo(CAPABILITY_ID, "技能创建", "运营覆盖", null, true, false, null);
 
         verify(capabilities).updateCapabilityOverride(CAPABILITY_ID, "运营覆盖");
         verify(capabilities).updateCapabilityInfo(CAPABILITY_ID, "技能创建", null);
         verify(capabilities, never()).updateCapabilityDerived(any(), any(), any());
 
-        service.updateInfo(CAPABILITY_ID, "技能创建", "", null, false, null);
+        service.updateInfo(CAPABILITY_ID, "技能创建", "", null, true, false, null);
 
         verify(capabilities).updateCapabilityOverride(CAPABILITY_ID, null);
+        verify(capabilities, never()).updateCapabilityDerived(any(), any(), any());
+    }
+
+    @Test
+    void updateInfoWithoutSummaryFieldKeepsExistingOverride() {
+        when(capabilities.findCapability(CAPABILITY_ID)).thenReturn(Optional.of(capabilityRow()));
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.of(
+                new CapabilityRepository.CapabilityInfoRow(capabilityRow(), null)));
+
+        // summaryPresent=false（请求未携带 summary 键）＝不触碰覆盖列
+        service.updateInfo(CAPABILITY_ID, "名称", null, null, false, false, null);
+
+        verify(capabilities, never()).updateCapabilityOverride(any(), any());
         verify(capabilities, never()).updateCapabilityDerived(any(), any(), any());
     }
 

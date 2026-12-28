@@ -354,21 +354,22 @@ public class CapabilityAdminService {
         return normalized;
     }
 
-    /** 编辑信息（V15 前口径：不带图标变更；既有调用与测试沿用）。 */
+    /** 编辑信息（V15 前口径：不带图标变更；既有调用与测试沿用；summary 视为携带）。 */
     public CapabilityDO updateInfo(
             String capabilityId, String displayName, String summary, String categoryCode) {
-        return updateInfo(capabilityId, displayName, summary, categoryCode, false, null);
+        return updateInfo(capabilityId, displayName, summary, categoryCode, true, false, null);
     }
 
     /**
      * 编辑信息（§3.17 PUT info；D5 2026-12-02；V38 2026-12-28）：运营面 display_name/category_code/
-     * icon_key 与描述覆盖 summary_override（空串清除覆盖恢复自动派生）；身份锚点（capability_id/
-     * kind/publisher/manifest）与派生 name/summary 禁改。分类校验含存量豁免；
+     * icon_key 与描述覆盖 summary_override；身份锚点（capability_id/kind/publisher/manifest）与派生
+     * name/summary 禁改。summaryPresent=false（请求未携带 summary 键）＝保持既有覆盖不变；
+     * 携带且空＝清除覆盖恢复自动派生；携带非空＝写覆盖。分类校验含存量豁免；
      * iconKeyPresent=false（请求未携带）＝不改图标；携带且空＝清除；携带值须命中本地注册表。
      */
     public CapabilityDO updateInfo(
             String capabilityId, String displayName, String summary, String categoryCode,
-            boolean iconKeyPresent, String iconKey) {
+            boolean summaryPresent, boolean iconKeyPresent, String iconKey) {
         CapabilityDO existing = requireCapability(capabilityId);
         requireText(displayName, "display_name");
         String currentCategory = capabilities.findCapabilityInfo(capabilityId)
@@ -377,7 +378,7 @@ public class CapabilityAdminService {
         String normalizedCategory =
                 categoryCode == null || categoryCode.isBlank() ? null : categoryCode.trim();
         categories.validateSingle(existing.kind(), normalizedCategory, currentCategory);
-        // 运营编辑写覆盖列（空串/缺省＝清除恢复自动派生），不直接改写派生 summary
+        // 运营编辑写覆盖列（携带且空＝清除恢复自动派生；未携带＝保持既有覆盖），不直接改写派生 summary
         String normalizedOverride = summary == null || summary.isBlank() ? null : summary.trim();
         String normalizedName = displayName.trim();
         String normalizedIcon = null;
@@ -391,19 +392,23 @@ public class CapabilityAdminService {
             }
         }
         capabilities.updateCapabilityInfo(capabilityId, normalizedName, normalizedCategory);
-        capabilities.updateCapabilityOverride(capabilityId, normalizedOverride);
+        if (summaryPresent) {
+            capabilities.updateCapabilityOverride(capabilityId, normalizedOverride);
+        }
         if (iconKeyPresent) {
             capabilities.updateCapabilityIconKey(capabilityId, normalizedIcon);
         }
         Map<String, Object> before = new LinkedHashMap<>();
         before.put("display_name", existing.displayName());
-        before.put("summary_override", existing.summaryOverride() == null ? "" : existing.summaryOverride());
         before.put("category_code", currentCategory == null ? "" : currentCategory);
         before.put("icon_key", existing.iconKey() == null ? "" : existing.iconKey());
         Map<String, Object> after = new LinkedHashMap<>();
         after.put("display_name", normalizedName);
-        after.put("summary_override", normalizedOverride == null ? "" : normalizedOverride);
         after.put("category_code", normalizedCategory == null ? "" : normalizedCategory);
+        if (summaryPresent) {
+            before.put("summary_override", existing.summaryOverride() == null ? "" : existing.summaryOverride());
+            after.put("summary_override", normalizedOverride == null ? "" : normalizedOverride);
+        }
         if (iconKeyPresent) {
             after.put("icon_key", normalizedIcon == null ? "" : normalizedIcon);
         }

@@ -352,8 +352,8 @@ public class ArtifactScanner {
             throw invalid("capability.json version 须为语义化版本（如 1.2.0）");
         }
         String displayName = root.path("display_name").asString();
-        if (displayName.length() > 100) {
-            throw invalid("capability.json display_name 长度须为 1–100");
+        if (displayName.length() > 128) {
+            throw invalid("capability.json display_name 长度须为 1–128");
         }
         if (root.hasNonNull("icon_key")
                 && !iconRegistry.isValid(root.path("icon_key").asString())) {

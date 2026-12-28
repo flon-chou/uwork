@@ -175,7 +175,12 @@ export default function PluginUploadModal({
         // 空串＝清除分类/摘要；分类 null 亦按清除处理（与表单受控值一致）
         category_code: categoryCode ?? '',
         display_name: displayName.trim() || undefined,
-        summary,
+        // 描述覆盖（V38）：仅当相对预填基线有改动才提交（写覆盖/清除）；未改动省略该键，
+        // 避免把清单派生摘要误写成 summary_override 而冻结自动刷新（服务端缺省＝不写覆盖）。
+        summary: summary === (existing?.summary
+          ?? (staging.parse_result as PluginParseResultWithDefault).default_summary ?? '')
+          ? undefined
+          : summary,
         // 携带即改（空串＝清除）；沿用态未改动时回传原键
         icon_key: iconKey ?? '',
       });

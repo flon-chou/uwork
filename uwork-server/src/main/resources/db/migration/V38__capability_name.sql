@@ -7,7 +7,7 @@ ALTER TABLE business_capability ADD COLUMN summary_override TEXT NULL;
 
 UPDATE business_capability SET name = CASE
   WHEN source_external_id IS NOT NULL AND source_external_id <> ''
-    THEN SUBSTRING_INDEX(source_external_id, '/', -1)
+    THEN LEFT(SUBSTRING_INDEX(source_external_id, '/', -1), 128)
   ELSE display_name END;
 
 UPDATE business_capability SET name = display_name WHERE name IS NULL OR name = '';

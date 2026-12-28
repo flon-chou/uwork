@@ -248,6 +248,9 @@ public class McpImportService {
             // 目录元数据（V38 首次预填）：name=上游 Name（回退 publisher 末段）、展示名=上游中文名
             ModelScopeMcpGateway.McpDirectoryMeta meta = gateway.directoryMeta(publisher);
             String name = firstNonBlank(meta.name(), publisherTail(publisher));
+            if (name == null || name.isBlank() || name.length() > 128) {
+                throw configInvalid("name 须非空且 ≤128");
+            }
             String requestDisplay = StrUtil.trimToNull(text(item.get("display_name")));
             String displayName = requestDisplay != null
                     ? requestDisplay : firstNonBlank(meta.displayName(), publisher);

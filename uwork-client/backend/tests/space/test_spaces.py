@@ -37,7 +37,7 @@ from uwork_kernel.platform.db import init_databases
 from uwork_kernel.platform.device import register_locally
 from uwork_kernel.platform.errors import SPACE_SESSION_UNBOUND
 from uwork_kernel.platform.identity import sign_ticket
-from uwork_kernel.space.crud import STATUS_BY_CODE
+from uwork_kernel.space.crud import STATUS_BY_CODE, SpaceCrudManager
 from uwork_kernel.space.manager import (
     SPACE_EXECUTION_ROOT_UNAVAILABLE,
     SPACE_FOLDER_DUPLICATE,
@@ -1203,3 +1203,37 @@ def test_prepare_session_binding_frontloads_and_reuses_default_space(
         ).fetchone()
     assert owner == "session-pre-1"
     assert bound == first.space_id
+
+
+def test_space_owner_excludes_deleted_and_foreign_account(tmp_path: Path) -> None:
+    """§3.12.3 空间归属读取：排除已删除空间与跨账号行；组织空间按 owner_type/owner_id 返回。"""
+    account_dir = tmp_path / "accounts" / ACCOUNT
+    init_databases(account_dir)
+    db = account_dir / "platform.db"
+    rows = [
+        ("spacct000001", "account", ACCOUNT, None),
+        ("spdel0000001", "account", ACCOUNT, "2026-12-28T00:00:00+00:00"),
+        ("spfor0000001", "account", "other-account", None),
+        ("sporg0000001", "organization", "org-1", None),
+    ]
+    with sqlite3.connect(db) as conn:
+        for space_id, owner_type, owner_id, deleted_at in rows:
+            org_sync = (
+                (1, "2026-12-28T00:00:00+00:00") if owner_type == "organization"
+                else (None, None)
+            )
+            conn.execute(
+                "INSERT INTO business_space (id, owner_type, owner_id, name, kind,"
+                " default_session_id, status, folder_limit, cloud_version, synced_at,"
+                " created_at, updated_at, deleted_at)"
+                " VALUES (?, ?, ?, ?, 'normal', NULL, 'active', 16, ?, ?,"
+                " '2026-12-28T00:00:00+00:00', '2026-12-28T00:00:00+00:00', ?)",
+                (space_id, owner_type, owner_id, f"space-{space_id}",
+                 org_sync[0], org_sync[1], deleted_at),
+            )
+    manager = SpaceCrudManager(account_dir)
+    assert manager.space_owner("spacct000001") == ("account", ACCOUNT)
+    assert manager.space_owner("spdel0000001") is None
+    assert manager.space_owner("spfor0000001") is None
+    assert manager.space_owner("sporg0000001") == ("organization", "org-1")
+    assert manager.space_owner("missing00000") is None
